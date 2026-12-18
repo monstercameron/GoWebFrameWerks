@@ -1,9 +1,9 @@
-package sync
+package idbsync
 
 import (
 	"strconv"
 	"strings"
-	gosync "sync"
+	"sync"
 	"time"
 )
 
@@ -101,7 +101,7 @@ func ParseHLC(s string) (HLC, bool) {
 // local node and merges remote HLC timestamps to preserve causal ordering
 // across skewed device clocks.
 type Clock struct {
-	mu     gosync.Mutex
+	mu     sync.Mutex
 	nodeID string
 	nowFn  func() int64
 	last   HLC

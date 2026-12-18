@@ -451,7 +451,7 @@ func StrictCSPChart(ctx context.Context, title rx.Getter[string], point rx.Gette
 
 ## Recipe 7: Multi-Tab Live Sync (`idb.Collection`, `idbsync.Collection`, `realtime.LeaderElection`, `realtime.Presence`)
 
-`web/storage/idb/sync` (`import idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"`) coordinates IndexedDB persistence, an offline outbox, single-leader connection sharing across browser tabs (`ShareConnection: true`), and live peer presence (`Presence()`) over `BroadcastChannel`. Always alias the package as `idbsync` when importing alongside Go's stdlib `sync` package so `sync.Mutex` / `sync.Once` are never shadowed:
+`web/storage/idb/sync` declares `package idbsync`, so you can import `"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"` directly alongside Go's standard `"sync"` package without an import alias or shadowing `sync.Mutex` / `sync.Once`. It coordinates IndexedDB persistence, an offline outbox, single-leader connection sharing across browser tabs (`ShareConnection: true`), and live peer presence (`Presence()`) over `BroadcastChannel`:
 
 ```go
 package cookbook
@@ -462,7 +462,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
-	idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
 )
 
 type Doc struct {

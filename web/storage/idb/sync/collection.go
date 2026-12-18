@@ -1,4 +1,4 @@
-package sync
+package idbsync
 
 import (
 	"cmp"
@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	gosync "sync"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -140,7 +140,7 @@ type Collection[T any] struct {
 	isLeaderSig *rx.Signal[bool]
 	presenceSig *rx.Signal[[]PeerState]
 
-	mu             gosync.Mutex
+	mu             sync.Mutex
 	isLeader       bool
 	knownLeader    string
 	mutSeq         uint64
@@ -148,7 +148,7 @@ type Collection[T any] struct {
 	peers          map[string]PeerState
 	ownedPeers     map[string]struct{}
 	stopStream     context.CancelFunc
-	streamWG       gosync.WaitGroup
+	streamWG       sync.WaitGroup
 	reloadPending  bool
 	syncReqPending bool
 	lastSyncErr    error

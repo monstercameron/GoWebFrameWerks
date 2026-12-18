@@ -179,6 +179,31 @@ func TestCmdHygiene(t *testing.T) {
 			t.Errorf("error missing stray file debug.tmp: %s", msg)
 		}
 	})
+
+	t.Run("enforces llms.txt version sync when present", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.25.0\n")
+		writeTestFile(t, filepath.Join(dir, "VERSION"), "1.2.0\n")
+		writeTestFile(t, filepath.Join(dir, "llms.txt"), "# GoWebFrameWerks (`llms.txt` — `v1.1`)\n")
+
+		var out bytes.Buffer
+		err := cmdHygiene([]string{"--root=" + dir}, &out)
+		if err == nil {
+			t.Fatal("cmdHygiene stale llms.txt: got nil, want error")
+		}
+		if !strings.Contains(err.Error(), "llms.txt") || !strings.Contains(err.Error(), "v1.2") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		writeTestFile(t, filepath.Join(dir, "llms.txt"), "# GoWebFrameWerks (`llms.txt` — `v1.2.0`)\n")
+		out.Reset()
+		if err := cmdHygiene([]string{"--root=" + dir}, &out); err != nil {
+			t.Fatalf("cmdHygiene synced llms.txt: got err %v, want nil\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "llms.txt: synced to VERSION v1.2") {
+			t.Fatalf("expected llms.txt sync confirmation, got:\n%s", out.String())
+		}
+	})
 }
 
 func TestAuditWasmDeps(t *testing.T) {
