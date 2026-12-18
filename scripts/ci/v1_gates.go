@@ -334,11 +334,12 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 		} else if unit == "subms" {
 			status = "PASS (<=0.3ms noise)"
 		} else if ratio > (1.0+effectiveMax)+1e-9 {
-			// Sub-millisecond scenarios (<= 1.0ms) suffer from 0.1ms browser
-			// performance.now() quantization where a single tick flip looks like
-			// a +25%..+100% regression despite <= 0.3ms absolute change.
+			// Sub-millisecond scenarios (FW <= 1.0ms or sub-ms Vanilla denominator < 1.0ms)
+			// suffer from 0.1ms browser performance.now() quantization where a 0.1-0.2ms
+			// tick flip looks like a +25%..+100% ratio regression despite <= 0.3ms FW change.
 			subMsNoise := rc.FWMedianMs > 0 && bc.FWMedianMs > 0 &&
-				rc.FWMedianMs <= 1.0 && bc.FWMedianMs <= 1.0 &&
+				((rc.FWMedianMs <= 1.0 && bc.FWMedianMs <= 1.0) ||
+					(rc.VanillaMedianMs > 0 && bc.VanillaMedianMs > 0 && rc.VanillaMedianMs < 1.0 && bc.VanillaMedianMs < 1.0)) &&
 				(rc.FWMedianMs-bc.FWMedianMs) <= subMsBaselineNoiseCeilingMs
 			if subMsNoise {
 				status = fmt.Sprintf("PASS (+%.1f%%, <=0.3ms noise)", deltaPct)

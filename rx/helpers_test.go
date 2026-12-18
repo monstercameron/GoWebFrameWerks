@@ -484,7 +484,8 @@ func TestThrottlerAndThrottle(t *testing.T) {
 		}
 
 		// Wait for post-trailing cooldown to expire, then verify next call is leading again.
-		time.Sleep(60 * time.Millisecond)
+		// Use a generous margin for Windows 15.625ms OS timer granularity.
+		time.Sleep(150 * time.Millisecond)
 		if got := count.Load(); got != 2 {
 			t.Fatalf("unexpected extra invocation: count = %d, want 2", got)
 		}
@@ -504,7 +505,7 @@ func TestThrottlerAndThrottle(t *testing.T) {
 		th.Trigger() // leading -> 1
 		th.Trigger() // schedules trailing
 		th.Cancel()  // cancels trailing and clears cooldown
-		time.Sleep(60 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 		if got := count.Load(); got != 1 {
 			t.Fatalf("cancelled trailing edge still fired: count = %d, want 1", got)
 		}
