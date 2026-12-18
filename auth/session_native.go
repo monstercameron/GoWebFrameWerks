@@ -5,7 +5,9 @@ package auth
 import (
 	"container/list"
 	"context"
-	"crypto/hmac"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -17,11 +19,13 @@ import (
 )
 
 const (
-	defaultCookieName = "fw_session"
-	defaultCookieTTL  = 24 * time.Hour
-	defaultCookiePath = "/"
-	minSecretBytes    = 32
-	maxCookieBytes    = 4096
+	defaultCookieName  = "fw_session"
+	defaultCookieTTL   = 24 * time.Hour
+	defaultCookiePath  = "/"
+	minSecretBytes     = 32
+	maxCookieBytes     = 4096
+	cookieTokenVersion = "v2"
+	cookieAEADDomain   = "fw-cookie-session-aes256gcm-v1:"
 
 	defaultLockoutMaxAttempts = 5
 	defaultLockoutWindow      = 15 * time.Minute
@@ -31,27 +35,30 @@ const (
 )
 
 var (
-	// ErrInvalidSecret is returned when a cookie signing secret is shorter than 32 bytes.
+	// ErrInvalidSecret is returned when a cookie key secret is shorter than 32 bytes.
 	ErrInvalidSecret = errors.New("auth: cookie secret must be at least 32 bytes")
 	// ErrInvalidToken is returned when a session cookie token is malformed or truncated.
 	ErrInvalidToken = errors.New("auth: invalid session token")
-	// ErrInvalidSignature is returned when HMAC-SHA256 verification fails.
+	// ErrInvalidSignature is returned when AEAD authentication fails or the token is tampered/unencrypted.
 	ErrInvalidSignature = errors.New("auth: invalid session signature")
 	// ErrSessionExpired is returned when a decoded session is past ExpiresAt.
 	ErrSessionExpired = errors.New("auth: session expired")
+	// ErrSessionRevoked is returned when a session has been revoked or removed from its SessionStore.
+	ErrSessionRevoked = errors.New("auth: session revoked")
 	// ErrCookieTooLarge is returned when an encoded or received session token exceeds 4096 bytes.
 	ErrCookieTooLarge = errors.New("auth: session cookie exceeds 4096 bytes")
-	// ErrInvalidSessionID is returned when storing a session with an empty ID.
+	// ErrInvalidSessionID is returned when storing or revoking a session with an empty ID.
 	ErrInvalidSessionID = errors.New("auth: session ID must not be empty")
 )
 
-// CookieConfig configures HMAC-SHA256 signed HTTP session cookies.
+// CookieConfig configures AES-256-GCM authenticated-encrypted HTTP session cookies.
 type CookieConfig struct {
 	// Name is the cookie name. Defaults to "fw_session".
 	Name string
-	// Secret is the primary HMAC-SHA256 signing key (minimum 32 bytes).
+	// Secret is the primary secret key material (minimum 32 bytes) from which
+	// the AES-256-GCM key is derived via domain-separated SHA-256.
 	Secret []byte
-	// PreviousSecrets are optional prior signing keys (minimum 32 bytes each)
+	// PreviousSecrets are optional prior secrets (minimum 32 bytes each)
 	// accepted during Decode/FromRequest for zero-downtime key rotation.
 	PreviousSecrets [][]byte
 	// TTL is the default session lifetime when Session.ExpiresAt is zero.
@@ -70,36 +77,61 @@ type CookieConfig struct {
 	Now func() time.Time
 }
 
-// CookieCodec encodes, signs, verifies, and manages HTTP cookies for Session[U].
+// CookieCodec encrypts, authenticates, verifies, and manages HTTP cookies for
+// Session[U] using AES-256-GCM.
+//
+// Bind a SessionStore[U] via WithSessionStore to enable server-side session
+// tracking and immediate revocation on Logout/Revoke/store.Delete; even without
+// a store, Revoke and Logout invalidate stolen cookies in memory until expiry.
 type CookieCodec[U any] struct {
-	name            string
-	secret          []byte
-	previousSecrets [][]byte
-	ttl             time.Duration
-	path            string
-	domain          string
-	sameSite        http.SameSite
-	insecureHTTP    bool
-	now             func() time.Time
+	name          string
+	aead          cipher.AEAD
+	previousAEADs []cipher.AEAD
+	ttl           time.Duration
+	path          string
+	domain        string
+	sameSite      http.SameSite
+	insecureHTTP  bool
+	now           func() time.Time
+
+	storeMu   sync.RWMutex
+	store     SessionStore[U]
+	revoked   map[string]time.Time
+	revokeOps uint64
 }
 
-// NewCookieCodec validates cfg and constructs a CookieCodec[U].
+func deriveCookieAEAD(secret []byte) (cipher.AEAD, error) {
+	h := sha256.New()
+	_, _ = h.Write([]byte(cookieAEADDomain))
+	_, _ = h.Write(secret)
+	key := h.Sum(nil) // 32 bytes -> AES-256
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// NewCookieCodec validates cfg and constructs an AES-256-GCM CookieCodec[U].
 func NewCookieCodec[U any](cfg CookieConfig) (*CookieCodec[U], error) {
 	if len(cfg.Secret) < minSecretBytes {
 		return nil, ErrInvalidSecret
 	}
-	prev := make([][]byte, 0, len(cfg.PreviousSecrets))
+	primaryAEAD, err := deriveCookieAEAD(cfg.Secret)
+	if err != nil {
+		return nil, err
+	}
+	prevAEADs := make([]cipher.AEAD, 0, len(cfg.PreviousSecrets))
 	for _, k := range cfg.PreviousSecrets {
 		if len(k) < minSecretBytes {
 			return nil, ErrInvalidSecret
 		}
-		cp := make([]byte, len(k))
-		copy(cp, k)
-		prev = append(prev, cp)
+		a, err := deriveCookieAEAD(k)
+		if err != nil {
+			return nil, err
+		}
+		prevAEADs = append(prevAEADs, a)
 	}
-
-	secretCopy := make([]byte, len(cfg.Secret))
-	copy(secretCopy, cfg.Secret)
 
 	name := cfg.Name
 	if name == "" {
@@ -123,16 +155,41 @@ func NewCookieCodec[U any](cfg CookieConfig) (*CookieCodec[U], error) {
 	}
 
 	return &CookieCodec[U]{
-		name:            name,
-		secret:          secretCopy,
-		previousSecrets: prev,
-		ttl:             ttl,
-		path:            cookiePath,
-		domain:          cfg.Domain,
-		sameSite:        sameSite,
-		insecureHTTP:    cfg.InsecureHTTP,
-		now:             nowFn,
+		name:          name,
+		aead:          primaryAEAD,
+		previousAEADs: prevAEADs,
+		ttl:           ttl,
+		path:          cookiePath,
+		domain:        cfg.Domain,
+		sameSite:      sameSite,
+		insecureHTTP:  cfg.InsecureHTTP,
+		now:           nowFn,
 	}, nil
+}
+
+// WithSessionStore binds a server-side SessionStore[U] to c and returns c.
+// When configured, SetCookie/SetCookieContext persists the session in store,
+// FromRequest/VerifyRequest verifies the session still exists and has not been
+// revoked or expired in store, and Revoke/Logout deletes it from store so
+// stolen cookies are immediately invalidated.
+func (c *CookieCodec[U]) WithSessionStore(store SessionStore[U]) *CookieCodec[U] {
+	if c == nil {
+		return nil
+	}
+	c.storeMu.Lock()
+	c.store = store
+	c.storeMu.Unlock()
+	return c
+}
+
+func (c *CookieCodec[U]) sessionStore() SessionStore[U] {
+	if c == nil {
+		return nil
+	}
+	c.storeMu.RLock()
+	st := c.store
+	c.storeMu.RUnlock()
+	return st
 }
 
 func (c *CookieCodec[U]) currentTime() time.Time {
@@ -142,17 +199,12 @@ func (c *CookieCodec[U]) currentTime() time.Time {
 	return time.Now()
 }
 
-func signPayloadB64(secret []byte, payloadB64 string) []byte {
-	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(payloadB64))
-	return mac.Sum(nil)
-}
-
-// Encode serializes s as JSON and signs it with HMAC-SHA256 in the wire format:
-// base64url(payloadJSON) + "." + base64url(HMAC-SHA256(secret, payloadB64)).
+// Encode serializes s as JSON and seals it with AES-256-GCM using a fresh
+// 12-byte CSPRNG nonce in the opaque wire format:
+// "v2." + base64url(nonce || ciphertext || tag).
 // If s.ExpiresAt is zero, it defaults to now + cfg.TTL.
 func (c *CookieCodec[U]) Encode(s Session[U]) (string, error) {
-	if c == nil || len(c.secret) < minSecretBytes {
+	if c == nil || c.aead == nil {
 		return "", ErrInvalidSecret
 	}
 	if s.ExpiresAt.IsZero() && c.ttl > 0 {
@@ -162,23 +214,28 @@ func (c *CookieCodec[U]) Encode(s Session[U]) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	payloadB64 := base64.RawURLEncoding.EncodeToString(payloadJSON)
-	sig := signPayloadB64(c.secret, payloadB64)
-	sigB64 := base64.RawURLEncoding.EncodeToString(sig)
 
-	token := payloadB64 + "." + sigB64
+	nonceSize := c.aead.NonceSize()
+	buf := make([]byte, nonceSize, nonceSize+len(payloadJSON)+c.aead.Overhead())
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	sealed := c.aead.Seal(buf, buf[:nonceSize], payloadJSON, []byte(cookieTokenVersion))
+
+	token := cookieTokenVersion + "." + base64.RawURLEncoding.EncodeToString(sealed)
 	if len(token) > maxCookieBytes {
 		return "", ErrCookieTooLarge
 	}
 	return token, nil
 }
 
-// Decode verifies the HMAC-SHA256 signature (in constant time via hmac.Equal,
-// trying Secret and then PreviousSecrets), rejects oversized, malformed,
-// truncated, tampered, or expired tokens, and returns the decoded Session[U].
+// Decode decrypts and authenticates an AES-256-GCM session token (trying
+// Secret and then PreviousSecrets), rejects oversized, malformed, truncated,
+// plaintext/unencrypted, tampered, or expired tokens, and returns the decoded
+// Session[U].
 func (c *CookieCodec[U]) Decode(val string) (Session[U], error) {
 	var zero Session[U]
-	if c == nil || len(c.secret) < minSecretBytes {
+	if c == nil || c.aead == nil {
 		return zero, ErrInvalidSecret
 	}
 	if len(val) > maxCookieBytes {
@@ -188,32 +245,35 @@ func (c *CookieCodec[U]) Decode(val string) (Session[U], error) {
 		return zero, ErrInvalidToken
 	}
 
-	payloadB64, sigB64, ok := strings.Cut(val, ".")
-	if !ok || payloadB64 == "" || sigB64 == "" || strings.Contains(sigB64, ".") {
+	prefix, bodyB64, ok := strings.Cut(val, ".")
+	if !ok || prefix == "" || bodyB64 == "" || strings.Contains(bodyB64, ".") {
 		return zero, ErrInvalidToken
 	}
 
-	sigBytes, err := base64.RawURLEncoding.DecodeString(sigB64)
-	if err != nil || len(sigBytes) != sha256.Size {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(bodyB64)
+	if err != nil || len(raw) < c.aead.NonceSize()+c.aead.Overhead() {
 		return zero, ErrInvalidToken
 	}
-
-	verified := hmac.Equal(sigBytes, signPayloadB64(c.secret, payloadB64))
-	if !verified {
-		for _, prev := range c.previousSecrets {
-			if hmac.Equal(sigBytes, signPayloadB64(prev, payloadB64)) {
-				verified = true
-				break
-			}
-		}
-	}
-	if !verified {
+	if prefix != cookieTokenVersion {
 		return zero, ErrInvalidSignature
 	}
 
-	payloadJSON, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	nonceSize := c.aead.NonceSize()
+	nonce := raw[:nonceSize]
+	ciphertext := raw[nonceSize:]
+	aad := []byte(cookieTokenVersion)
+
+	payloadJSON, err := c.aead.Open(nil, nonce, ciphertext, aad)
 	if err != nil {
-		return zero, ErrInvalidToken
+		for _, prev := range c.previousAEADs {
+			payloadJSON, err = prev.Open(nil, nonce, ciphertext, aad)
+			if err == nil {
+				break
+			}
+		}
+		if err != nil {
+			return zero, ErrInvalidSignature
+		}
 	}
 
 	var sess Session[U]
@@ -227,10 +287,17 @@ func (c *CookieCodec[U]) Decode(val string) (Session[U], error) {
 	return sess, nil
 }
 
-// SetCookie signs s and writes an HttpOnly, SameSite, Secure (unless
-// InsecureHTTP is true) session cookie to w.
+// SetCookie encrypts s, persists it in the configured SessionStore (if any),
+// and writes an HttpOnly, SameSite, Secure (unless InsecureHTTP is true)
+// session cookie to w.
 func (c *CookieCodec[U]) SetCookie(w http.ResponseWriter, s Session[U]) error {
-	if c == nil || len(c.secret) < minSecretBytes {
+	return c.SetCookieContext(context.Background(), w, s)
+}
+
+// SetCookieContext behaves like SetCookie while propagating ctx to any bound
+// SessionStore.
+func (c *CookieCodec[U]) SetCookieContext(ctx context.Context, w http.ResponseWriter, s Session[U]) error {
+	if c == nil || c.aead == nil {
 		return ErrInvalidSecret
 	}
 	now := c.currentTime()
@@ -240,6 +307,18 @@ func (c *CookieCodec[U]) SetCookie(w http.ResponseWriter, s Session[U]) error {
 	val, err := c.Encode(s)
 	if err != nil {
 		return err
+	}
+
+	if store := c.sessionStore(); store != nil {
+		if s.ID == "" {
+			return ErrInvalidSessionID
+		}
+		if err := store.Put(ctx, s); err != nil {
+			return err
+		}
+	}
+	if s.ID != "" {
+		c.clearRevocation(s.ID)
 	}
 
 	d := s.ExpiresAt.Sub(now)
@@ -265,6 +344,8 @@ func (c *CookieCodec[U]) SetCookie(w http.ResponseWriter, s Session[U]) error {
 }
 
 // ClearCookie expires and clears the session cookie on w.
+// To also revoke the session server-side so a stolen cookie can no longer be
+// replayed, use Logout(w, r) or Revoke(ctx, sessionID).
 func (c *CookieCodec[U]) ClearCookie(w http.ResponseWriter) {
 	if c == nil || w == nil {
 		return
@@ -282,18 +363,155 @@ func (c *CookieCodec[U]) ClearCookie(w http.ResponseWriter) {
 	})
 }
 
-// FromRequest reads and verifies the session cookie from r.
-func (c *CookieCodec[U]) FromRequest(r *http.Request) (Session[U], bool) {
-	var zero Session[U]
-	if c == nil || r == nil {
-		return zero, false
+// Revoke immediately invalidates sessionID so subsequent FromRequest and
+// VerifyRequest calls reject any previously issued cookie bearing that ID.
+// When a SessionStore is bound, Revoke deletes sessionID from the store;
+// otherwise it records sessionID in the codec's in-memory revocation table
+// until the codec's TTL elapses.
+func (c *CookieCodec[U]) Revoke(ctx context.Context, sessionID string) error {
+	if c == nil {
+		return ErrInvalidSecret
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if sessionID == "" {
+		return ErrInvalidSessionID
+	}
+	if store := c.sessionStore(); store != nil {
+		if err := store.Delete(ctx, sessionID); err != nil {
+			return err
+		}
+		return nil
+	}
+	c.recordRevocation(sessionID, c.currentTime().Add(c.ttl))
+	return nil
+}
+
+// Logout clears the session cookie on w and immediately revokes the session
+// carried by r (if present and valid) so a stolen copy of the cookie cannot
+// be replayed.
+func (c *CookieCodec[U]) Logout(w http.ResponseWriter, r *http.Request) error {
+	if c == nil {
+		return nil
+	}
+	c.ClearCookie(w)
+	if r == nil {
+		return nil
 	}
 	cookie, err := r.Cookie(c.name)
 	if err != nil || cookie == nil {
-		return zero, false
+		return nil
+	}
+	sess, err := c.Decode(cookie.Value)
+	if err != nil || sess.ID == "" {
+		return nil
+	}
+	if store := c.sessionStore(); store != nil {
+		return store.Delete(r.Context(), sess.ID)
+	}
+	until := sess.ExpiresAt
+	now := c.currentTime()
+	if until.IsZero() || !now.Before(until) {
+		until = now.Add(c.ttl)
+	}
+	c.recordRevocation(sess.ID, until)
+	return nil
+}
+
+func (c *CookieCodec[U]) recordRevocation(sessionID string, until time.Time) {
+	now := c.currentTime()
+	c.storeMu.Lock()
+	defer c.storeMu.Unlock()
+	if c.revoked == nil {
+		c.revoked = make(map[string]time.Time)
+	}
+	c.revokeOps++
+	if c.revokeOps%64 == 0 {
+		for id, exp := range c.revoked {
+			if !now.Before(exp) {
+				delete(c.revoked, id)
+			}
+		}
+	}
+	c.revoked[sessionID] = until
+}
+
+func (c *CookieCodec[U]) clearRevocation(sessionID string) {
+	c.storeMu.Lock()
+	if c.revoked != nil {
+		delete(c.revoked, sessionID)
+	}
+	c.storeMu.Unlock()
+}
+
+func (c *CookieCodec[U]) isRevoked(sessionID string, now time.Time) bool {
+	if sessionID == "" {
+		return false
+	}
+	c.storeMu.Lock()
+	defer c.storeMu.Unlock()
+	if c.revoked == nil {
+		return false
+	}
+	exp, ok := c.revoked[sessionID]
+	if !ok {
+		return false
+	}
+	if !now.Before(exp) {
+		delete(c.revoked, sessionID)
+		return false
+	}
+	return true
+}
+
+// VerifyRequest reads, decrypts, and validates the session cookie from r,
+// returning a typed error (ErrInvalidToken, ErrInvalidSignature,
+// ErrSessionExpired, ErrSessionRevoked, etc.) on failure.
+// When a SessionStore is bound, VerifyRequest confirms the session still
+// exists and is unexpired in the store.
+func (c *CookieCodec[U]) VerifyRequest(r *http.Request) (Session[U], error) {
+	var zero Session[U]
+	if c == nil || r == nil {
+		return zero, ErrInvalidToken
+	}
+	cookie, err := r.Cookie(c.name)
+	if err != nil || cookie == nil {
+		return zero, ErrInvalidToken
 	}
 	sess, err := c.Decode(cookie.Value)
 	if err != nil {
+		return zero, err
+	}
+	now := c.currentTime()
+	if c.isRevoked(sess.ID, now) {
+		return zero, ErrSessionRevoked
+	}
+	if store := c.sessionStore(); store != nil {
+		if sess.ID == "" {
+			return zero, ErrSessionRevoked
+		}
+		stored, ok, err := store.Get(r.Context(), sess.ID)
+		if err != nil {
+			return zero, err
+		}
+		if !ok {
+			return zero, ErrSessionRevoked
+		}
+		if !stored.ExpiresAt.IsZero() && !now.Before(stored.ExpiresAt) {
+			return zero, ErrSessionExpired
+		}
+		return stored, nil
+	}
+	return sess, nil
+}
+
+// FromRequest reads, decrypts, and verifies the session cookie from r
+// (including revocation and bound SessionStore validation).
+func (c *CookieCodec[U]) FromRequest(r *http.Request) (Session[U], bool) {
+	sess, err := c.VerifyRequest(r)
+	if err != nil {
+		var zero Session[U]
 		return zero, false
 	}
 	return sess, true
@@ -428,6 +646,10 @@ func (m *MemorySessionStore[U]) pruneLocked(now time.Time) int {
 }
 
 // LockoutConfig configures brute-force / failed-login AccountLockout behavior.
+//
+// In production, pair AccountLockout with per-IP rate limiting (for example
+// using TrustedProxyKeyFunc) so attackers cannot flood the lockout table with
+// junk usernames.
 type LockoutConfig struct {
 	// MaxAttempts is the number of failures within Window that triggers a lockout.
 	// Defaults to 5 when <= 0.
@@ -443,6 +665,9 @@ type LockoutConfig struct {
 	MaxLockout time.Duration
 	// MaxEntries bounds the maximum number of keys tracked in memory.
 	// Defaults to 10000 when <= 0.
+	// Actively locked entries are never evicted to make room for new keys; if
+	// the entire table is saturated with actively locked entries, AccountLockout
+	// fails closed for unknown keys until an active lockout expires.
 	MaxEntries int
 	// Now optionally overrides the clock for deterministic testing.
 	Now func() time.Time
@@ -455,11 +680,22 @@ type lockoutEntry struct {
 	lockoutCount int
 	lockedUntil  time.Time
 	lastSeen     time.Time
+	inLockedList bool
 	elem         *list.Element
 }
 
 // AccountLockout is a thread-safe, memory-bounded brute-force failed-login
 // tracker with exponential backoff lockouts.
+//
+// Eviction policy (anti-flooding):
+//   - Expired entries (elapsed lockouts past Window and stale attempt windows)
+//     are swept first.
+//   - If still at MaxEntries, only unlocked entries are evicted (oldest first).
+//   - Actively locked entries (now < lockedUntil) are NEVER evicted.
+//   - If the entire table is filled with actively locked entries, unknown keys
+//     fail closed (reported locked until the earliest active lockout expires)
+//     rather than evicting locked accounts. Pair AccountLockout with per-IP
+//     rate limiting (e.g. TrustedProxyKeyFunc) to prevent table saturation.
 type AccountLockout struct {
 	maxAttempts int
 	window      time.Duration
@@ -468,9 +704,11 @@ type AccountLockout struct {
 	maxEntries  int
 	now         func() time.Time
 
-	mu      sync.Mutex
-	entries map[string]*lockoutEntry
-	order   *list.List // front = most recently touched, back = oldest
+	mu             sync.Mutex
+	entries        map[string]*lockoutEntry
+	unlockedOrder  *list.List // front = most recently touched unlocked, back = oldest unlocked
+	lockedOrder    *list.List // entries placed here when actively locked; never evicted while active
+	minLockedUntil time.Time  // lower bound on earliest lockedUntil in lockedOrder
 }
 
 // NewAccountLockout constructs an AccountLockout with normalized defaults.
@@ -498,15 +736,111 @@ func NewAccountLockout(cfg LockoutConfig) *AccountLockout {
 		nowFn = time.Now
 	}
 	return &AccountLockout{
-		maxAttempts: cfg.MaxAttempts,
-		window:      cfg.Window,
-		baseLockout: cfg.BaseLockout,
-		maxLockout:  cfg.MaxLockout,
-		maxEntries:  cfg.MaxEntries,
-		now:         nowFn,
-		entries:     make(map[string]*lockoutEntry),
-		order:       list.New(),
+		maxAttempts:   cfg.MaxAttempts,
+		window:        cfg.Window,
+		baseLockout:   cfg.BaseLockout,
+		maxLockout:    cfg.MaxLockout,
+		maxEntries:    cfg.MaxEntries,
+		now:           nowFn,
+		entries:       make(map[string]*lockoutEntry),
+		unlockedOrder: list.New(),
+		lockedOrder:   list.New(),
 	}
+}
+
+func isEntryLockedAt(entry *lockoutEntry, now time.Time) bool {
+	return !entry.lockedUntil.IsZero() && now.Before(entry.lockedUntil)
+}
+
+func (a *AccountLockout) removeEntryLocked(entry *lockoutEntry) {
+	if entry.elem != nil {
+		if entry.inLockedList {
+			a.lockedOrder.Remove(entry.elem)
+			if a.lockedOrder.Len() == 0 {
+				a.minLockedUntil = time.Time{}
+			}
+		} else {
+			a.unlockedOrder.Remove(entry.elem)
+		}
+		entry.elem = nil
+	}
+	delete(a.entries, entry.key)
+}
+
+func (a *AccountLockout) moveToUnlockedLocked(entry *lockoutEntry) {
+	if entry.inLockedList {
+		if entry.elem != nil {
+			a.lockedOrder.Remove(entry.elem)
+			if a.lockedOrder.Len() == 0 {
+				a.minLockedUntil = time.Time{}
+			}
+		}
+		entry.inLockedList = false
+		entry.elem = a.unlockedOrder.PushFront(entry)
+	} else if entry.elem != nil {
+		a.unlockedOrder.MoveToFront(entry.elem)
+	} else {
+		entry.elem = a.unlockedOrder.PushFront(entry)
+	}
+}
+
+func (a *AccountLockout) moveToLockedLocked(entry *lockoutEntry) {
+	if !entry.inLockedList {
+		if entry.elem != nil {
+			a.unlockedOrder.Remove(entry.elem)
+		}
+		entry.inLockedList = true
+		entry.elem = a.lockedOrder.PushFront(entry)
+	} else if entry.elem != nil {
+		a.lockedOrder.MoveToFront(entry.elem)
+	} else {
+		entry.elem = a.lockedOrder.PushFront(entry)
+	}
+	if a.minLockedUntil.IsZero() || entry.lockedUntil.Before(a.minLockedUntil) {
+		a.minLockedUntil = entry.lockedUntil
+	}
+}
+
+func (a *AccountLockout) sweepLockedOrderLocked(now time.Time) {
+	if a.lockedOrder.Len() == 0 {
+		a.minLockedUntil = time.Time{}
+		return
+	}
+	var newMin time.Time
+	for elem := a.lockedOrder.Back(); elem != nil; {
+		prev := elem.Prev()
+		entry := elem.Value.(*lockoutEntry)
+		if !isEntryLockedAt(entry, now) {
+			a.lockedOrder.Remove(elem)
+			entry.inLockedList = false
+			entry.elem = nil
+			if a.isEntryExpiredLocked(entry, now) {
+				delete(a.entries, entry.key)
+			} else {
+				entry.elem = a.unlockedOrder.PushFront(entry)
+			}
+		} else if newMin.IsZero() || entry.lockedUntil.Before(newMin) {
+			newMin = entry.lockedUntil
+		}
+		elem = prev
+	}
+	a.minLockedUntil = newMin
+}
+
+func (a *AccountLockout) saturatedRetryAfterLocked(now time.Time) (bool, time.Duration) {
+	if len(a.entries) < a.maxEntries || a.unlockedOrder.Len() > 0 {
+		return false, 0
+	}
+	// All maxEntries slots are in lockedOrder; sweep any newly expired lockouts.
+	a.sweepLockedOrderLocked(now)
+	if len(a.entries) < a.maxEntries || a.unlockedOrder.Len() > 0 {
+		return false, 0
+	}
+	retry := a.baseLockout
+	if !a.minLockedUntil.IsZero() && now.Before(a.minLockedUntil) {
+		retry = a.minLockedUntil.Sub(now)
+	}
+	return true, retry
 }
 
 // Check reports whether key is currently locked out and the remaining duration
@@ -521,14 +855,15 @@ func (a *AccountLockout) Check(key string) (locked bool, retryAfter time.Duratio
 
 	entry, ok := a.entries[key]
 	if !ok {
-		return false, 0
+		return a.saturatedRetryAfterLocked(now)
 	}
-	if !entry.lockedUntil.IsZero() && now.Before(entry.lockedUntil) {
+	if isEntryLockedAt(entry, now) {
 		return true, entry.lockedUntil.Sub(now)
 	}
 	if a.isEntryExpiredLocked(entry, now) {
-		a.order.Remove(entry.elem)
-		delete(a.entries, key)
+		a.removeEntryLocked(entry)
+	} else if entry.inLockedList {
+		a.moveToUnlockedLocked(entry)
 	}
 	return false, 0
 }
@@ -547,9 +882,9 @@ func (a *AccountLockout) RecordFailure(key string) (locked bool, retryAfter time
 	entry, ok := a.entries[key]
 	if ok {
 		// If currently locked, keep active lockout without weakening it.
-		if !entry.lockedUntil.IsZero() && now.Before(entry.lockedUntil) {
+		if isEntryLockedAt(entry, now) {
 			entry.lastSeen = now
-			a.order.MoveToFront(entry.elem)
+			a.moveToLockedLocked(entry)
 			return true, entry.lockedUntil.Sub(now)
 		}
 		if a.isEntryExpiredLocked(entry, now) {
@@ -559,15 +894,23 @@ func (a *AccountLockout) RecordFailure(key string) (locked bool, retryAfter time
 			entry.windowStart = now
 		}
 		entry.lastSeen = now
-		a.order.MoveToFront(entry.elem)
+		a.moveToUnlockedLocked(entry)
 	} else {
-		a.evictForCapacityLocked(now)
+		if !a.evictForCapacityLocked(now) {
+			// Table is 100% full of actively locked entries; never evict them.
+			// Fail closed until the earliest active lockout expires.
+			retry := a.baseLockout
+			if !a.minLockedUntil.IsZero() && now.Before(a.minLockedUntil) {
+				retry = a.minLockedUntil.Sub(now)
+			}
+			return true, retry
+		}
 		entry = &lockoutEntry{
 			key:         key,
 			windowStart: now,
 			lastSeen:    now,
 		}
-		entry.elem = a.order.PushFront(entry)
+		entry.elem = a.unlockedOrder.PushFront(entry)
 		a.entries[key] = entry
 	}
 
@@ -576,6 +919,7 @@ func (a *AccountLockout) RecordFailure(key string) (locked bool, retryAfter time
 		entry.lockoutCount++
 		dur := a.lockoutDuration(entry.lockoutCount)
 		entry.lockedUntil = now.Add(dur)
+		a.moveToLockedLocked(entry)
 		return true, dur
 	}
 	return false, 0
@@ -588,8 +932,7 @@ func (a *AccountLockout) RecordSuccess(key string) {
 	}
 	a.mu.Lock()
 	if entry, ok := a.entries[key]; ok {
-		a.order.Remove(entry.elem)
-		delete(a.entries, key)
+		a.removeEntryLocked(entry)
 	}
 	a.mu.Unlock()
 }
@@ -615,28 +958,51 @@ func (a *AccountLockout) isEntryExpiredLocked(entry *lockoutEntry, now time.Time
 	return !now.Before(entry.windowStart.Add(a.window))
 }
 
-func (a *AccountLockout) evictForCapacityLocked(now time.Time) {
+// evictForCapacityLocked ensures len(a.entries) < a.maxEntries without ever
+// evicting an actively locked entry. Returns false if all MaxEntries slots are
+// occupied by actively locked entries.
+func (a *AccountLockout) evictForCapacityLocked(now time.Time) bool {
 	if len(a.entries) < a.maxEntries {
-		return
+		return true
 	}
-	for elem := a.order.Back(); elem != nil; {
+
+	// Pass 1a: Sweep elapsed entries in lockedOrder only if the earliest
+	// tracked lockedUntil has arrived (O(1) skip when all locks are active).
+	if a.lockedOrder.Len() > 0 && (a.minLockedUntil.IsZero() || !now.Before(a.minLockedUntil)) {
+		a.sweepLockedOrderLocked(now)
+	}
+	if len(a.entries) < a.maxEntries {
+		return true
+	}
+
+	// Pass 1b: Sweep expired entries from the oldest end of unlockedOrder.
+	for elem := a.unlockedOrder.Back(); elem != nil; {
 		prev := elem.Prev()
 		entry := elem.Value.(*lockoutEntry)
 		if a.isEntryExpiredLocked(entry, now) {
-			a.order.Remove(elem)
-			delete(a.entries, entry.key)
+			a.removeEntryLocked(entry)
+		} else {
+			// unlockedOrder is ordered by lastSeen; stop scanning once we hit
+			// a non-expired entry so flooding stays O(1) amortized.
+			break
 		}
 		elem = prev
 	}
+	if len(a.entries) < a.maxEntries {
+		return true
+	}
+
+	// Pass 2: Evict ONLY oldest unlocked entries until capacity is available.
 	for len(a.entries) >= a.maxEntries {
-		oldest := a.order.Back()
+		oldest := a.unlockedOrder.Back()
 		if oldest == nil {
-			break
+			// Every remaining entry is actively locked in lockedOrder.
+			return false
 		}
 		entry := oldest.Value.(*lockoutEntry)
-		a.order.Remove(oldest)
-		delete(a.entries, entry.key)
+		a.removeEntryLocked(entry)
 	}
+	return true
 }
 
 func (a *AccountLockout) lockoutDuration(lockoutCount int) time.Duration {

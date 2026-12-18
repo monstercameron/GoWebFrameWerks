@@ -670,7 +670,7 @@ func TestBatchHandlerAndServerCache(t *testing.T) {
 
 	batch := BatchHandler(reg, BatchOptions{MaxBatchSize: 3})
 
-	// 1. Batch execution of 3 requests (including cached repeat & error item).
+	// 1. Unauthenticated batch execution of 3 requests (including cached repeat & error item).
 	payload := []BatchRequest{
 		{ID: "1", Procedure: "math.add", Input: json.RawMessage(`{"a":2,"b":3}`)},
 		{ID: "2", Procedure: "math.add", Input: json.RawMessage(`{"a":2,"b":3}`)}, // cache hit!
@@ -679,7 +679,6 @@ func TestBatchHandlerAndServerCache(t *testing.T) {
 	raw, _ := json.Marshal(payload)
 	req := httptest.NewRequest(http.MethodPost, "/_fw/rpc/batch", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Cookie", "token=secret")
 	rec := httptest.NewRecorder()
 	batch.ServeHTTP(rec, req)
 
@@ -705,8 +704,21 @@ func TestBatchHandlerAndServerCache(t *testing.T) {
 	if addCalls.Load() != 1 {
 		t.Fatalf("math.add executed %d times, want 1 (2nd call should hit ServerCache)", addCalls.Load())
 	}
+
+	// 1b. Cookie header propagates to all sub-requests and bypasses ServerCache by default.
+	cookieReq := httptest.NewRequest(http.MethodPost, "/_fw/rpc/batch", bytes.NewReader(raw))
+	cookieReq.Header.Set("Content-Type", "application/json")
+	cookieReq.Header.Set("Cookie", "token=secret")
+	cookieRec := httptest.NewRecorder()
+	batch.ServeHTTP(cookieRec, cookieReq)
+	if cookieRec.Code != http.StatusOK {
+		t.Fatalf("cookie batch status = %d, body = %s", cookieRec.Code, cookieRec.Body.String())
+	}
 	if seenCookies.Load() != 3 {
 		t.Fatalf("middleware saw Cookie header %d times, want 3", seenCookies.Load())
+	}
+	if addCalls.Load() != 3 {
+		t.Fatalf("math.add executed %d times, want 3 (authenticated batch must bypass ServerCache)", addCalls.Load())
 	}
 
 	// 2. Set-Cookie propagation through BatchHandler.
@@ -765,8 +777,8 @@ func TestBatchHandlerAndServerCache(t *testing.T) {
 	if got := invokeAdd(2, 3); got != 5 {
 		t.Fatalf("invokeAdd after Invalidate = %d, want 5", got)
 	}
-	if addCalls.Load() != 2 {
-		t.Fatalf("addCalls after Invalidate = %d, want 2", addCalls.Load())
+	if addCalls.Load() != 4 {
+		t.Fatalf("addCalls after Invalidate = %d, want 4", addCalls.Load())
 	}
 
 	// Advance past TTL -> forces recomputation.
@@ -774,8 +786,8 @@ func TestBatchHandlerAndServerCache(t *testing.T) {
 	if got := invokeAdd(2, 3); got != 5 {
 		t.Fatalf("invokeAdd after TTL = %d, want 5", got)
 	}
-	if addCalls.Load() != 3 {
-		t.Fatalf("addCalls after TTL = %d, want 3", addCalls.Load())
+	if addCalls.Load() != 5 {
+		t.Fatalf("addCalls after TTL = %d, want 5", addCalls.Load())
 	}
 
 	// Clear removes all entries.
@@ -786,7 +798,259 @@ func TestBatchHandlerAndServerCache(t *testing.T) {
 	if got := invokeAdd(2, 3); got != 5 {
 		t.Fatalf("invokeAdd after Clear = %d, want 5", got)
 	}
-	if addCalls.Load() != 4 {
-		t.Fatalf("addCalls after Clear = %d, want 4", addCalls.Load())
+	if addCalls.Load() != 6 {
+		t.Fatalf("addCalls after Clear = %d, want 6", addCalls.Load())
+	}
+}
+
+func TestServerCacheDoesNotLeakAuthenticatedData(t *testing.T) {
+	type userCtxKey struct{}
+
+	authMiddleware := func(next HandlerFunc) HandlerFunc {
+		return func(ctx context.Context, call *Call, in any) (any, error) {
+			user := "anon"
+			if call != nil && call.Headers != nil {
+				if c := call.Headers.Get("Cookie"); strings.HasPrefix(c, "session=") {
+					user = strings.TrimPrefix(c, "session=")
+				} else if a := call.Headers.Get("Authorization"); strings.HasPrefix(a, "Bearer ") {
+					user = strings.TrimPrefix(a, "Bearer ")
+				}
+			}
+			return next(context.WithValue(ctx, userCtxKey{}, user), call, in)
+		}
+	}
+
+	callProfile := func(t *testing.T, h http.Handler, cookie, authz string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/_fw/rpc/profile.secret", strings.NewReader(`"me"`))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		if authz != "" {
+			req.Header.Set("Authorization", authz)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var out string
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		return out
+	}
+
+	t.Run("default_config_bypasses_cookie_and_authorization", func(t *testing.T) {
+		reg := NewRegistry()
+		q := Query[string, string](reg, "profile.secret")
+		var calls atomic.Int64
+		Handle(reg, q, func(ctx context.Context, in string) (string, error) {
+			calls.Add(1)
+			u, _ := ctx.Value(userCtxKey{}).(string)
+			return "secret:" + u + ":" + in, nil
+		})
+		cache := NewServerCache(ServerCacheConfig{TTL: time.Minute})
+		WithMiddleware(reg, authMiddleware, cache.Middleware())
+		h := reg.HTTPHandler()
+
+		// Alice calls with Cookie -> must NOT be stored for Bob or anon.
+		if got := callProfile(t, h, "session=alice", ""); got != "secret:alice:me" {
+			t.Fatalf("alice cookie = %q, want secret:alice:me", got)
+		}
+		if cache.Len() != 0 {
+			t.Fatalf("cache.Len() after alice cookie = %d, want 0", cache.Len())
+		}
+
+		// Bob calls with different Cookie -> must receive Bob's data, never Alice's.
+		if got := callProfile(t, h, "session=bob", ""); got != "secret:bob:me" {
+			t.Fatalf("bob cookie = %q, want secret:bob:me", got)
+		}
+
+		// Alice calls with Authorization -> must NOT leak to Bob or anon.
+		if got := callProfile(t, h, "", "Bearer alice-token"); got != "secret:alice-token:me" {
+			t.Fatalf("alice authz = %q, want secret:alice-token:me", got)
+		}
+		if got := callProfile(t, h, "", "Bearer bob-token"); got != "secret:bob-token:me" {
+			t.Fatalf("bob authz = %q, want secret:bob-token:me", got)
+		}
+
+		// Anonymous caller -> must NOT receive Alice's or Bob's data, and IS cached for anon.
+		if got := callProfile(t, h, "", ""); got != "secret:anon:me" {
+			t.Fatalf("anon 1 = %q, want secret:anon:me", got)
+		}
+		if got := callProfile(t, h, "", ""); got != "secret:anon:me" {
+			t.Fatalf("anon 2 = %q, want secret:anon:me", got)
+		}
+		if calls.Load() != 5 {
+			t.Fatalf("calls = %d, want 5 (4 auth misses + 1 anon miss + 1 anon hit)", calls.Load())
+		}
+
+		// Once anon is cached, authenticated Alice MUST still bypass cache (not receive anon's cached data).
+		if got := callProfile(t, h, "session=alice", ""); got != "secret:alice:me" {
+			t.Fatalf("alice after anon cached = %q, want secret:alice:me", got)
+		}
+		if calls.Load() != 6 {
+			t.Fatalf("calls after alice post-anon = %d, want 6", calls.Load())
+		}
+	})
+
+	t.Run("allow_authenticated_without_custom_key_still_bypasses", func(t *testing.T) {
+		reg := NewRegistry()
+		q := Query[string, string](reg, "profile.secret")
+		Handle(reg, q, func(ctx context.Context, in string) (string, error) {
+			u, _ := ctx.Value(userCtxKey{}).(string)
+			return "secret:" + u, nil
+		})
+		cache := NewServerCache(ServerCacheConfig{
+			TTL:                time.Minute,
+			AllowAuthenticated: true,
+		})
+		WithMiddleware(reg, authMiddleware, cache.Middleware())
+		h := reg.HTTPHandler()
+
+		if got := callProfile(t, h, "session=alice", ""); got != "secret:alice" {
+			t.Fatalf("alice = %q", got)
+		}
+		if got := callProfile(t, h, "session=bob", ""); got != "secret:bob" {
+			t.Fatalf("bob = %q (leaked alice!)", got)
+		}
+	})
+
+	t.Run("custom_key_without_allow_authenticated_bypasses", func(t *testing.T) {
+		reg := NewRegistry()
+		q := Query[string, string](reg, "profile.secret")
+		Handle(reg, q, func(ctx context.Context, in string) (string, error) {
+			u, _ := ctx.Value(userCtxKey{}).(string)
+			return "secret:" + u, nil
+		})
+		cache := NewServerCache(ServerCacheConfig{
+			TTL: time.Minute,
+			KeyFunc: func(_ context.Context, proc string, _ any) (string, bool) {
+				// Unsafe key omitting user ID — must still bypass authenticated requests without AllowAuthenticated!
+				return proc, true
+			},
+		})
+		WithMiddleware(reg, authMiddleware, cache.Middleware())
+		h := reg.HTTPHandler()
+
+		if got := callProfile(t, h, "session=alice", ""); got != "secret:alice" {
+			t.Fatalf("alice = %q", got)
+		}
+		if got := callProfile(t, h, "session=bob", ""); got != "secret:bob" {
+			t.Fatalf("bob = %q (leaked alice!)", got)
+		}
+	})
+
+	t.Run("user_scoped_custom_key_with_allow_authenticated_caches_per_user", func(t *testing.T) {
+		reg := NewRegistry()
+		q := Query[string, string](reg, "profile.secret")
+		var calls atomic.Int64
+		Handle(reg, q, func(ctx context.Context, in string) (string, error) {
+			n := calls.Add(1)
+			u, _ := ctx.Value(userCtxKey{}).(string)
+			return "secret:" + u + "#" + strconv.FormatInt(n, 10), nil
+		})
+		cache := NewServerCache(ServerCacheConfig{
+			TTL:                time.Minute,
+			AllowAuthenticated: true,
+			KeyFunc: func(ctx context.Context, proc string, in any) (string, bool) {
+				u, _ := ctx.Value(userCtxKey{}).(string)
+				if u == "" {
+					return "", false
+				}
+				return proc + ":" + u + ":" + in.(string), true
+			},
+		})
+		WithMiddleware(reg, authMiddleware, cache.Middleware())
+		h := reg.HTTPHandler()
+
+		alice1 := callProfile(t, h, "session=alice", "")
+		alice2 := callProfile(t, h, "session=alice", "")
+		bob1 := callProfile(t, h, "session=bob", "")
+		bob2 := callProfile(t, h, "session=bob", "")
+
+		if alice1 != "secret:alice#1" || alice2 != alice1 {
+			t.Fatalf("alice caching failed: 1=%q 2=%q", alice1, alice2)
+		}
+		if bob1 != "secret:bob#2" || bob2 != bob1 {
+			t.Fatalf("bob caching failed: 1=%q 2=%q", bob1, bob2)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("calls = %d, want 2 (1 per user)", calls.Load())
+		}
+	})
+}
+
+func TestRateLimiterIPv6Slash64AndTrustedProxy(t *testing.T) {
+	// Two distinct addresses in the same IPv6 /64 share one bucket.
+	rl := NewRateLimiter(RateLimitConfig{RatePerSec: 0.1, Burst: 1})
+	h := rl.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	r1 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/x", nil)
+	r1.RemoteAddr = "[2001:db8:cafe:1::1]:1111"
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, r1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("ipv6 #1 status = %d, want 200", rec1.Code)
+	}
+
+	r2 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/x", nil)
+	r2.RemoteAddr = "[2001:db8:cafe:1::9999]:2222"
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, r2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("ipv6 #2 in same /64 status = %d, want 429", rec2.Code)
+	}
+
+	// TrustedProxyKeyFunc trusts XFF only from configured proxy CIDRs.
+	proxyRL := NewRateLimiter(RateLimitConfig{
+		RatePerSec: 0.1,
+		Burst:      1,
+		KeyFunc:    TrustedProxyKeyFunc("10.0.0.0/8"),
+	})
+	ph := proxyRL.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Spoofed XFF from untrusted peer is ignored.
+	spoof1 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/x", nil)
+	spoof1.RemoteAddr = "198.51.100.20:1000"
+	spoof1.Header.Set("X-Forwarded-For", "1.1.1.1")
+	recS1 := httptest.NewRecorder()
+	ph.ServeHTTP(recS1, spoof1)
+	if recS1.Code != http.StatusOK {
+		t.Fatalf("spoof1 status = %d, want 200", recS1.Code)
+	}
+
+	spoof2 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/x", nil)
+	spoof2.RemoteAddr = "198.51.100.20:2000"
+	spoof2.Header.Set("X-Forwarded-For", "2.2.2.2")
+	recS2 := httptest.NewRecorder()
+	ph.ServeHTTP(recS2, spoof2)
+	if recS2.Code != http.StatusTooManyRequests {
+		t.Fatalf("spoof2 status = %d, want 429 (spoofed XFF must not bypass)", recS2.Code)
+	}
+
+	// Real XFF chain via trusted proxy uses rightmost untrusted client, ignoring spoofed leftmost.
+	prox1 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/x", nil)
+	prox1.RemoteAddr = "10.0.0.5:3000"
+	prox1.Header.Set("X-Forwarded-For", "5.5.5.5, 203.0.113.88, 10.0.0.2")
+	recP1 := httptest.NewRecorder()
+	ph.ServeHTTP(recP1, prox1)
+	if recP1.Code != http.StatusOK {
+		t.Fatalf("prox1 status = %d, want 200", recP1.Code)
+	}
+
+	prox2 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/x", nil)
+	prox2.RemoteAddr = "10.0.0.6:4000"
+	prox2.Header.Set("X-Forwarded-For", "9.9.9.9, 203.0.113.88, 10.0.0.3")
+	recP2 := httptest.NewRecorder()
+	ph.ServeHTTP(recP2, prox2)
+	if recP2.Code != http.StatusTooManyRequests {
+		t.Fatalf("prox2 same real client status = %d, want 429", recP2.Code)
 	}
 }

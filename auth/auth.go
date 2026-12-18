@@ -1,7 +1,8 @@
 // Package auth provides reactive session state, route authentication guards,
 // open-redirect-safe return URL validation, and (on native server targets)
-// HMAC-SHA256 signed cookie sessions, session stores, and brute-force account
-// lockout protection.
+// AES-256-GCM authenticated-encrypted cookie sessions with revocation, session
+// stores, brute-force account lockout protection, and WebAuthn/Passkey
+// verification.
 package auth
 
 import (

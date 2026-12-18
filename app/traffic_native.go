@@ -8,14 +8,14 @@ import (
 	"container/list"
 	"context"
 	"io"
-	"math"
 	"mime"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/ratelimit"
 )
 
 const (
@@ -28,9 +28,6 @@ const (
 	defaultMicroCacheMaxBodyBytes = 512 << 10 // 512 KiB
 
 	defaultGzipMinBytes = 512
-
-	defaultRateLimitPerSec = 10.0
-	defaultRateLimitKeys   = 10000
 
 	headerFWCache = "X-FW-Cache"
 )
@@ -243,13 +240,14 @@ type MicroCacheConfig struct {
 }
 
 type microCacheEntry struct {
-	key        string
-	path       string
-	requestURI string
-	header     http.Header
-	body       []byte
-	expiresAt  time.Time
-	elem       *list.Element
+	key               string
+	path              string
+	requestURI        string
+	header            http.Header
+	body              []byte
+	noncePlaceholders []string
+	expiresAt         time.Time
+	elem              *list.Element
 }
 
 // MicroCache caches anonymous, cacheable 200 OK GET/HEAD responses for a short TTL.
@@ -340,16 +338,17 @@ func (c *MicroCache) Wrap(next http.Handler) http.Handler {
 
 		key := c.cacheKey(r)
 		if entry, ok := c.get(key); ok {
+			hdr, body := materializeCachedCSPNonces(entry.header, entry.body, r.Method != http.MethodHead, entry.noncePlaceholders)
 			dst := w.Header()
-			for k, vals := range entry.header {
+			for k, vals := range hdr {
 				cp := make([]string, len(vals))
 				copy(cp, vals)
 				dst[k] = cp
 			}
 			dst.Set(headerFWCache, "HIT")
 			w.WriteHeader(http.StatusOK)
-			if r.Method != http.MethodHead && len(entry.body) > 0 {
-				_, _ = w.Write(entry.body)
+			if r.Method != http.MethodHead && len(body) > 0 {
+				_, _ = w.Write(body)
 			}
 			return
 		}
@@ -375,7 +374,11 @@ func (c *MicroCache) Wrap(next http.Handler) http.Handler {
 		if clonedHeaders.Get("Content-Type") == "" && len(body) > 0 {
 			clonedHeaders.Set("Content-Type", http.DetectContentType(body))
 		}
-		c.set(key, r.URL.Path, r.URL.RequestURI(), clonedHeaders, body)
+		placeholders, preparedBody, ok := prepareCacheableCSPNonces(clonedHeaders, body)
+		if !ok {
+			return
+		}
+		c.set(key, r.URL.Path, r.URL.RequestURI(), clonedHeaders, preparedBody, placeholders)
 	})
 }
 
@@ -443,7 +446,7 @@ func (c *MicroCache) get(key string) (*microCacheEntry, bool) {
 	return entry, true
 }
 
-func (c *MicroCache) set(key, path, requestURI string, header http.Header, body []byte) {
+func (c *MicroCache) set(key, path, requestURI string, header http.Header, body []byte, noncePlaceholders []string) {
 	now := c.now()
 	expiresAt := now.Add(c.ttl)
 
@@ -455,6 +458,7 @@ func (c *MicroCache) set(key, path, requestURI string, header http.Header, body 
 		existing.requestURI = requestURI
 		existing.header = header
 		existing.body = body
+		existing.noncePlaceholders = noncePlaceholders
 		existing.expiresAt = expiresAt
 		c.order.MoveToFront(existing.elem)
 		return
@@ -474,12 +478,13 @@ func (c *MicroCache) set(key, path, requestURI string, header http.Header, body 
 	}
 
 	entry := &microCacheEntry{
-		key:        key,
-		path:       path,
-		requestURI: requestURI,
-		header:     header,
-		body:       body,
-		expiresAt:  expiresAt,
+		key:               key,
+		path:              path,
+		requestURI:        requestURI,
+		header:            header,
+		body:              body,
+		noncePlaceholders: noncePlaceholders,
+		expiresAt:         expiresAt,
 	}
 	entry.elem = c.order.PushFront(entry)
 	c.entries[key] = entry
@@ -826,6 +831,24 @@ func (gw *gzipResponseWriter) close() {
 	}
 }
 
+// ClientIPKey extracts the client IP from r.RemoteAddr without trusting
+// spoofable proxy headers such as X-Forwarded-For or X-Real-IP.
+// IPv4 addresses are keyed by exact host IP; IPv6 addresses are grouped by /64
+// prefix so a single client cannot bypass rate limits across a /64 block.
+func ClientIPKey(r *http.Request) string {
+	return ratelimit.ClientIPKey(r)
+}
+
+// TrustedProxyKeyFunc returns a rate-limit key extractor that trusts
+// X-Forwarded-For ONLY when r.RemoteAddr falls inside one of trustedCIDRs.
+// When r.RemoteAddr is a trusted proxy, X-Forwarded-For is walked right-to-left
+// skipping trusted proxies and selecting the rightmost untrusted client IP,
+// normalized by exact IPv4 host or IPv6 /64 prefix. When r.RemoteAddr is not
+// trusted, X-Forwarded-For is ignored completely.
+func TrustedProxyKeyFunc(trustedCIDRs ...string) func(*http.Request) string {
+	return ratelimit.TrustedProxyKeyFunc(trustedCIDRs...)
+}
+
 // HTTPRateLimitConfig configures an in-memory per-IP / keyed token-bucket rate limiter.
 type HTTPRateLimitConfig struct {
 	// RatePerSec is the steady-state token refill rate per key. Defaults to 10 when <= 0.
@@ -834,109 +857,55 @@ type HTTPRateLimitConfig struct {
 	Burst int
 	// MaxKeys bounds the number of tracked keys via LRU eviction. Defaults to 10000 when <= 0.
 	MaxKeys int
-	// KeyFunc extracts the rate-limit key from a request. Defaults to the client IP
-	// parsed from r.RemoteAddr (does not trust X-Forwarded-For unless opted in).
+	// KeyFunc extracts the rate-limit key from a request. Defaults to ClientIPKey
+	// (exact IPv4 host / IPv6 /64 prefix from r.RemoteAddr; ignores X-Forwarded-For
+	// unless configured via TrustedProxyKeyFunc).
 	KeyFunc func(*http.Request) string
-}
-
-type httpRateBucket struct {
-	key      string
-	tokens   float64
-	lastSeen time.Time
-	elem     *list.Element
 }
 
 // HTTPRateLimiter enforces per-key token-bucket HTTP rate limits with bounded memory.
 type HTTPRateLimiter struct {
-	ratePerSec float64
-	burst      int
-	maxKeys    int
-	keyFunc    func(*http.Request) string
-	now        func() time.Time
-
-	mu      sync.Mutex
-	buckets map[string]*httpRateBucket
-	order   *list.List
+	core    *ratelimit.Limiter
+	keyFunc func(*http.Request) string
+	now     func() time.Time
 }
 
 // NewHTTPRateLimiter creates an HTTPRateLimiter with normalized defaults.
 func NewHTTPRateLimiter(cfg HTTPRateLimitConfig) *HTTPRateLimiter {
-	if cfg.RatePerSec <= 0 {
-		cfg.RatePerSec = defaultRateLimitPerSec
-	}
-	if cfg.Burst <= 0 {
-		cfg.Burst = int(math.Ceil(cfg.RatePerSec))
-		if cfg.Burst < 1 {
-			cfg.Burst = 1
-		}
-	}
-	if cfg.MaxKeys <= 0 {
-		cfg.MaxKeys = defaultRateLimitKeys
-	}
-	if cfg.KeyFunc == nil {
-		cfg.KeyFunc = defaultRateLimitKey
+	keyFunc := cfg.KeyFunc
+	if keyFunc == nil {
+		keyFunc = defaultRateLimitKey
 	}
 	return &HTTPRateLimiter{
-		ratePerSec: cfg.RatePerSec,
-		burst:      cfg.Burst,
-		maxKeys:    cfg.MaxKeys,
-		keyFunc:    cfg.KeyFunc,
-		now:        time.Now,
-		buckets:    make(map[string]*httpRateBucket),
-		order:      list.New(),
+		core: ratelimit.New(ratelimit.Config{
+			RatePerSec: cfg.RatePerSec,
+			Burst:      cfg.Burst,
+			MaxKeys:    cfg.MaxKeys,
+		}),
+		keyFunc: keyFunc,
+		now:     time.Now,
 	}
 }
 
 // Keys returns the number of currently tracked rate-limit keys.
 func (l *HTTPRateLimiter) Keys() int {
-	l.mu.Lock()
-	n := len(l.buckets)
-	l.mu.Unlock()
-	return n
+	if l == nil || l.core == nil {
+		return 0
+	}
+	return l.core.Len()
 }
 
 // Allow consumes one token for key if available, or returns false and the
 // estimated wait duration until a token becomes available.
 func (l *HTTPRateLimiter) Allow(key string) (bool, time.Duration) {
-	now := l.now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	bucket, ok := l.buckets[key]
-	if ok {
-		if elapsed := now.Sub(bucket.lastSeen).Seconds(); elapsed > 0 {
-			bucket.tokens = math.Min(float64(l.burst), bucket.tokens+elapsed*l.ratePerSec)
-			bucket.lastSeen = now
-		}
-		l.order.MoveToFront(bucket.elem)
-	} else {
-		for len(l.buckets) >= l.maxKeys {
-			oldest := l.order.Back()
-			if oldest == nil {
-				break
-			}
-			evicted := oldest.Value.(*httpRateBucket)
-			l.order.Remove(oldest)
-			delete(l.buckets, evicted.key)
-		}
-		bucket = &httpRateBucket{
-			key:      key,
-			tokens:   float64(l.burst),
-			lastSeen: now,
-		}
-		bucket.elem = l.order.PushFront(bucket)
-		l.buckets[key] = bucket
-	}
-
-	if bucket.tokens >= 1.0 {
-		bucket.tokens -= 1.0
+	if l == nil || l.core == nil {
 		return true, 0
 	}
-
-	deficit := 1.0 - bucket.tokens
-	waitSec := deficit / l.ratePerSec
-	waitDur := time.Duration(math.Ceil(waitSec * float64(time.Second)))
-	return false, waitDur
+	nowFn := l.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return l.core.AllowAt(key, nowFn())
 }
 
 // Wrap returns an http.Handler protected by the HTTPRateLimiter.
@@ -951,11 +920,7 @@ func (l *HTTPRateLimiter) Wrap(next http.Handler) http.Handler {
 		}
 		allowed, retryAfter := l.Allow(key)
 		if !allowed {
-			retrySec := int(math.Ceil(retryAfter.Seconds()))
-			if retrySec < 1 {
-				retrySec = 1
-			}
-			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			w.Header().Set("Retry-After", l.core.RetryAfterHeader(retryAfter))
 			http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 			return
 		}
@@ -964,12 +929,8 @@ func (l *HTTPRateLimiter) Wrap(next http.Handler) http.Handler {
 }
 
 func defaultRateLimitKey(r *http.Request) string {
-	addr := strings.TrimSpace(r.RemoteAddr)
-	if addr == "" {
-		return "unknown"
+	if key := ratelimit.ClientIPKey(r); key != "" {
+		return key
 	}
-	if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
-		return host
-	}
-	return addr
+	return "unknown"
 }

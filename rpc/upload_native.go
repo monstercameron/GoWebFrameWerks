@@ -3,8 +3,10 @@
 package rpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"slices"
@@ -48,18 +50,21 @@ func attachUploadHandler[Out any](m *procMeta, handler func(ctx context.Context,
 	})
 }
 
+func parseNormalizedMediaType(ct string) string {
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		mediaType = strings.TrimSpace(ct)
+	}
+	return strings.ToLower(mediaType)
+}
+
 func matchesAllowedContentType(actual string, allowed []string) bool {
 	if len(allowed) == 0 {
 		return true
 	}
-	mediaType, _, err := mime.ParseMediaType(actual)
-	if err != nil {
-		mediaType = strings.ToLower(strings.TrimSpace(actual))
-	} else {
-		mediaType = strings.ToLower(mediaType)
-	}
+	mediaType := parseNormalizedMediaType(actual)
 	for _, pat := range allowed {
-		p := strings.ToLower(strings.TrimSpace(pat))
+		p := parseNormalizedMediaType(pat)
 		if p == "" {
 			continue
 		}
@@ -72,6 +77,42 @@ func matchesAllowedContentType(actual string, allowed []string) bool {
 	}
 	return false
 }
+
+func isTextStructuredMediaType(mediaType string) bool {
+	switch mediaType {
+	case "application/json", "application/xml", "application/javascript",
+		"text/csv", "text/css", "text/markdown", "text/xml", "text/javascript",
+		"image/svg+xml":
+		return true
+	}
+	return strings.HasSuffix(mediaType, "+json") || strings.HasSuffix(mediaType, "+xml")
+}
+
+func matchesSniffedContentType(declaredCT, sniffedCT string, allowed []string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	if matchesAllowedContentType(sniffedCT, allowed) {
+		return true
+	}
+	declMedia := parseNormalizedMediaType(declaredCT)
+	sniffMedia := parseNormalizedMediaType(sniffedCT)
+	if sniffMedia == "text/plain" && isTextStructuredMediaType(declMedia) {
+		return true
+	}
+	if sniffMedia == "text/xml" && (declMedia == "image/svg+xml" || declMedia == "application/xml" || strings.HasSuffix(declMedia, "+xml")) {
+		return true
+	}
+	return false
+}
+
+type prefixReadCloser struct {
+	r io.Reader
+	c io.Closer
+}
+
+func (p *prefixReadCloser) Read(b []byte) (int, error) { return p.r.Read(b) }
+func (p *prefixReadCloser) Close() error               { return p.c.Close() }
 
 func serveUpload(
 	w http.ResponseWriter,
@@ -212,13 +253,41 @@ func serveUpload(
 	}
 	defer fileBody.Close()
 
+	var sniffBuf [512]byte
+	n, readErr := io.ReadFull(fileBody, sniffBuf[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		writeJSONError(w, http.StatusBadRequest, &StatusError{
+			Status:  http.StatusBadRequest,
+			Code:    string(errcode.RPCBadRequest),
+			Message: "failed to read uploaded file",
+		})
+		return
+	}
+
+	if len(m.allowedContentTypes) > 0 && n > 0 {
+		sniffedCT := http.DetectContentType(sniffBuf[:n])
+		if !matchesSniffedContentType(partCT, sniffedCT, m.allowedContentTypes) {
+			writeJSONError(w, http.StatusUnsupportedMediaType, &StatusError{
+				Status:  http.StatusUnsupportedMediaType,
+				Code:    string(errcode.RPCBadRequest),
+				Message: "uploaded file content does not match allowed content types",
+			})
+			return
+		}
+	}
+
+	replayedBody := &prefixReadCloser{
+		r: io.MultiReader(bytes.NewReader(sniffBuf[:n]), fileBody),
+		c: fileBody,
+	}
+
 	uploaded := UploadedFile{
 		Field:       fieldName,
-		Filename:    partHeader.Filename,
+		Filename:    SanitizeFilename(partHeader.Filename),
 		ContentType: partCT,
 		Size:        partHeader.Size,
 		Fields:      fields,
-		Body:        fileBody,
+		Body:        replayedBody,
 	}
 
 	call := &Call{

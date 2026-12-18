@@ -4,6 +4,10 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -691,4 +695,310 @@ func TestAccountLockoutBackoffResetAndBounds(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestLockoutSurvivesTableFlooding(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	lo := NewAccountLockout(LockoutConfig{
+		MaxAttempts: 3,
+		Window:      15 * time.Minute,
+		BaseLockout: 5 * time.Minute,
+		MaxLockout:  time.Hour,
+		MaxEntries:  defaultLockoutMaxEntries, // 10,000
+		Now:         func() time.Time { return now },
+	})
+
+	// Lock "alice".
+	lo.RecordFailure("alice")
+	lo.RecordFailure("alice")
+	locked, retry := lo.RecordFailure("alice")
+	if !locked || retry != 5*time.Minute {
+		t.Fatalf("expected alice locked for 5m, got locked=%v retry=%v", locked, retry)
+	}
+
+	// Flood MaxEntries + 500 unique junk usernames.
+	for i := 0; i < defaultLockoutMaxEntries+500; i++ {
+		lo.RecordFailure("junk-" + strconv.Itoa(i))
+	}
+
+	// Table memory stays bounded at MaxEntries.
+	if got := lo.Len(); got > defaultLockoutMaxEntries {
+		t.Fatalf("expected Len <= %d, got %d", defaultLockoutMaxEntries, got)
+	}
+
+	// "alice" MUST still be actively locked.
+	locked, retry = lo.Check("alice")
+	if !locked || retry != 5*time.Minute {
+		t.Fatalf("SEC-6 regression: alice unlocked after table flood! locked=%v retry=%v", locked, retry)
+	}
+
+	// Saturated table of 100% actively locked accounts must never evict any
+	// locked account and must fail closed for unknown keys until one expires.
+	satNow := now
+	sat := NewAccountLockout(LockoutConfig{
+		MaxAttempts: 2,
+		Window:      10 * time.Minute,
+		BaseLockout: time.Minute,
+		MaxLockout:  5 * time.Minute,
+		MaxEntries:  4,
+		Now:         func() time.Time { return satNow },
+	})
+
+	victims := []string{"v1", "v2", "v3", "v4"}
+	for _, v := range victims {
+		sat.RecordFailure(v)
+		if l, _ := sat.RecordFailure(v); !l {
+			t.Fatalf("expected %s to lock", v)
+		}
+	}
+
+	// Flooding unknown keys when 100% of table is locked must fail closed and
+	// preserve all 4 actively locked entries.
+	for i := 0; i < 25; i++ {
+		junk := "flood-" + strconv.Itoa(i)
+		if l, r := sat.Check(junk); !l || r <= 0 {
+			t.Fatalf("expected saturated Check(%s) to fail closed, got locked=%v retry=%v", junk, l, r)
+		}
+		if l, r := sat.RecordFailure(junk); !l || r <= 0 {
+			t.Fatalf("expected saturated RecordFailure(%s) to fail closed, got locked=%v retry=%v", junk, l, r)
+		}
+	}
+	if sat.Len() != 4 {
+		t.Fatalf("expected saturated Len == 4, got %d", sat.Len())
+	}
+	for _, v := range victims {
+		if l, r := sat.Check(v); !l || r != time.Minute {
+			t.Fatalf("actively locked victim %s was evicted or altered: locked=%v retry=%v", v, l, r)
+		}
+	}
+
+	// Once active lockouts expire, capacity recovers automatically.
+	satNow = satNow.Add(time.Minute)
+	if l, _ := sat.Check("new-user"); l {
+		t.Fatalf("expected new-user unlocked after active lockouts expired")
+	}
+	if l, _ := sat.RecordFailure("new-user"); l {
+		t.Fatalf("expected first failure for new-user not to lock after capacity recovery")
+	}
+}
+
+func TestCookieSessionPayloadIsEncrypted(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	secret := makeTestSecret(55)
+	codec, err := NewCookieCodec[testUser](CookieConfig{
+		Secret: secret,
+		TTL:    time.Hour,
+		Now:    func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewCookieCodec: %v", err)
+	}
+
+	sess := Session[testUser]{
+		User: testUser{
+			ID:    "usr-sensitive-99",
+			Email: "secret-email@example.com",
+			Role:  "admin-role",
+		},
+		ID:        "sess-secret-id-42",
+		CSRFToken: "csrf-secret-token-xyz",
+	}
+
+	rec := httptest.NewRecorder()
+	if err := codec.SetCookie(rec, sess); err != nil {
+		t.Fatalf("SetCookie: %v", err)
+	}
+	cookieVal := rec.Result().Cookies()[0].Value
+	if !strings.HasPrefix(cookieVal, "v2.") {
+		t.Fatalf("expected v2. encrypted cookie prefix, got %q", cookieVal)
+	}
+
+	sensitive := []string{
+		"secret-email@example.com",
+		"admin-role",
+		"usr-sensitive-99",
+		"sess-secret-id-42",
+		"csrf-secret-token-xyz",
+	}
+	checkNoLeak := func(label, s string) {
+		t.Helper()
+		for _, needle := range sensitive {
+			if strings.Contains(s, needle) {
+				t.Fatalf("SEC-8 leak: %s contains plaintext %q", label, needle)
+			}
+		}
+	}
+
+	checkNoLeak("raw cookie", cookieVal)
+	for i, part := range strings.Split(cookieVal, ".") {
+		checkNoLeak("part "+strconv.Itoa(i), part)
+		for _, enc := range []*base64.Encoding{
+			base64.RawURLEncoding,
+			base64.URLEncoding,
+			base64.RawStdEncoding,
+			base64.StdEncoding,
+		} {
+			if dec, err := enc.DecodeString(part); err == nil {
+				checkNoLeak("base64-decoded part "+strconv.Itoa(i), string(dec))
+			}
+		}
+	}
+
+	// Random nonce ensures two encodings of the same session differ.
+	tok1, err := codec.Encode(sess)
+	if err != nil {
+		t.Fatalf("Encode #1: %v", err)
+	}
+	tok2, err := codec.Encode(sess)
+	if err != nil {
+		t.Fatalf("Encode #2: %v", err)
+	}
+	if tok1 == tok2 {
+		t.Fatalf("expected distinct ciphertexts due to random 12-byte GCM nonce")
+	}
+
+	// Legacy unencrypted HMAC-signed token must be rejected cleanly.
+	payloadJSON, _ := json.Marshal(sess)
+	payloadB64 := base64.RawURLEncoding.EncodeToString(payloadJSON)
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(payloadB64))
+	legacyToken := payloadB64 + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if _, err := codec.Decode(legacyToken); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("expected ErrInvalidSignature for legacy plaintext HMAC token, got %v", err)
+	}
+	legacyReq := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+	legacyReq.AddCookie(&http.Cookie{Name: "fw_session", Value: legacyToken})
+	if _, ok := codec.FromRequest(legacyReq); ok {
+		t.Fatalf("FromRequest must reject legacy plaintext HMAC cookie")
+	}
+}
+
+func TestCookieSessionRevocationInvalidatesStolenCookie(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	t.Run("with SessionStore Logout Revoke and Delete", func(t *testing.T) {
+		store := NewMemorySessionStore[testUser]()
+		store.now = func() time.Time { return now }
+
+		codec, err := NewCookieCodec[testUser](CookieConfig{
+			Secret: makeTestSecret(88),
+			TTL:    time.Hour,
+			Now:    func() time.Time { return now },
+		})
+		if err != nil {
+			t.Fatalf("NewCookieCodec: %v", err)
+		}
+		codec.WithSessionStore(store)
+
+		// Issue session cookie -> persists in store.
+		sess := Session[testUser]{
+			User: testUser{ID: "u1", Email: "alice@example.com", Role: "admin"},
+			ID:   "sid-stolen-1",
+		}
+		rec := httptest.NewRecorder()
+		if err := codec.SetCookie(rec, sess); err != nil {
+			t.Fatalf("SetCookie: %v", err)
+		}
+		stolenCookie := rec.Result().Cookies()[0]
+
+		// Stolen cookie works before logout.
+		req := httptest.NewRequest(http.MethodGet, "https://example.com/admin", nil)
+		req.AddCookie(stolenCookie)
+		got, ok := codec.FromRequest(req)
+		if !ok || got.ID != sess.ID || got.User.Email != "alice@example.com" {
+			t.Fatalf("expected valid session before logout, got (%+v, %v)", got, ok)
+		}
+
+		// User logs out -> clears cookie and deletes session from store.
+		logoutRec := httptest.NewRecorder()
+		if err := codec.Logout(logoutRec, req); err != nil {
+			t.Fatalf("Logout: %v", err)
+		}
+		if cookies := logoutRec.Result().Cookies(); len(cookies) != 1 || cookies[0].MaxAge != -1 {
+			t.Fatalf("expected Logout to clear cookie, got %+v", cookies)
+		}
+
+		// Attacker replays stolen cookie -> MUST be rejected immediately!
+		replayReq := httptest.NewRequest(http.MethodGet, "https://example.com/admin", nil)
+		replayReq.AddCookie(stolenCookie)
+		if _, ok := codec.FromRequest(replayReq); ok {
+			t.Fatalf("SEC-8 regression: stolen cookie accepted after Logout!")
+		}
+		if _, err := codec.VerifyRequest(replayReq); !errors.Is(err, ErrSessionRevoked) {
+			t.Fatalf("expected ErrSessionRevoked on replay, got %v", err)
+		}
+
+		// Revoke(ctx, id) invalidates stolen cookie (e.g. admin bans user).
+		sess2 := Session[testUser]{User: testUser{ID: "u2"}, ID: "sid-ban-2"}
+		rec2 := httptest.NewRecorder()
+		if err := codec.SetCookie(rec2, sess2); err != nil {
+			t.Fatalf("SetCookie #2: %v", err)
+		}
+		stolen2 := rec2.Result().Cookies()[0]
+		if err := codec.Revoke(context.Background(), sess2.ID); err != nil {
+			t.Fatalf("Revoke: %v", err)
+		}
+		replayReq2 := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+		replayReq2.AddCookie(stolen2)
+		if _, ok := codec.FromRequest(replayReq2); ok {
+			t.Fatalf("stolen cookie accepted after Revoke!")
+		}
+
+		// Direct store.Delete(ctx, id) also invalidates stolen cookie.
+		sess3 := Session[testUser]{User: testUser{ID: "u3"}, ID: "sid-del-3"}
+		rec3 := httptest.NewRecorder()
+		if err := codec.SetCookie(rec3, sess3); err != nil {
+			t.Fatalf("SetCookie #3: %v", err)
+		}
+		stolen3 := rec3.Result().Cookies()[0]
+		if err := store.Delete(context.Background(), sess3.ID); err != nil {
+			t.Fatalf("store.Delete: %v", err)
+		}
+		replayReq3 := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+		replayReq3.AddCookie(stolen3)
+		if _, ok := codec.FromRequest(replayReq3); ok {
+			t.Fatalf("stolen cookie accepted after store.Delete!")
+		}
+
+		// Empty Session.ID rejected when SessionStore is bound.
+		emptyRec := httptest.NewRecorder()
+		if err := codec.SetCookie(emptyRec, Session[testUser]{User: testUser{ID: "no-id"}}); !errors.Is(err, ErrInvalidSessionID) {
+			t.Fatalf("expected ErrInvalidSessionID for empty session ID with bound store, got %v", err)
+		}
+	})
+
+	t.Run("in-memory revocation without SessionStore", func(t *testing.T) {
+		codec, err := NewCookieCodec[testUser](CookieConfig{
+			Secret: makeTestSecret(99),
+			TTL:    time.Hour,
+			Now:    func() time.Time { return now },
+		})
+		if err != nil {
+			t.Fatalf("NewCookieCodec: %v", err)
+		}
+
+		sess := Session[testUser]{User: testUser{ID: "u1"}, ID: "sid-stateless-1"}
+		rec := httptest.NewRecorder()
+		if err := codec.SetCookie(rec, sess); err != nil {
+			t.Fatalf("SetCookie: %v", err)
+		}
+		stolen := rec.Result().Cookies()[0]
+
+		req := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
+		req.AddCookie(stolen)
+		if _, ok := codec.FromRequest(req); !ok {
+			t.Fatalf("expected valid session before Logout")
+		}
+
+		logoutRec := httptest.NewRecorder()
+		if err := codec.Logout(logoutRec, req); err != nil {
+			t.Fatalf("Logout: %v", err)
+		}
+		if _, ok := codec.FromRequest(req); ok {
+			t.Fatalf("stolen cookie accepted after Logout without SessionStore!")
+		}
+		if _, err := codec.VerifyRequest(req); !errors.Is(err, ErrSessionRevoked) {
+			t.Fatalf("expected ErrSessionRevoked, got %v", err)
+		}
+	})
 }

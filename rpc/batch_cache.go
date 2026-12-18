@@ -236,15 +236,33 @@ func BatchHandler(reg *Registry, opts BatchOptions) http.Handler {
 }
 
 // ServerCacheConfig configures an in-memory server-side RPC response cache.
+//
+// Security: By default, requests carrying a Cookie or Authorization header
+// bypass the cache completely (neither read from nor stored in the cache) to
+// prevent cross-user data leaks when the default key only includes procedure
+// name and input. To cache authenticated RPC responses, callers MUST set
+// AllowAuthenticated: true AND provide a custom KeyFunc that incorporates the
+// authenticated caller identity (for example, a verified user or session ID
+// from ctx) into every returned cache key. When KeyFunc is nil, authenticated
+// requests always bypass the cache even if AllowAuthenticated is true.
 type ServerCacheConfig struct {
 	// TTL is the duration cached entries remain valid (default 30s).
 	TTL time.Duration
 	// MaxEntries bounds the cache size using LRU eviction (default 1000).
 	MaxEntries int
 	// KeyFunc derives a cache key for a procedure call. Returning (_, false) skips
-	// caching for that invocation. When nil, only KindQuery calls are cached using
-	// "<proc>:<json(input)>".
+	// caching for that invocation. When nil, only unauthenticated KindQuery calls
+	// are cached using "<proc>:<json(input)>".
+	//
+	// Security: Any KeyFunc used with AllowAuthenticated: true MUST include the
+	// caller's identity (e.g. session/user ID) in the cache key so private
+	// responses are never served to another user or anonymous caller.
 	KeyFunc func(ctx context.Context, proc string, input any) (string, bool)
+	// AllowAuthenticated permits caching calls whose incoming request carries a
+	// Cookie or Authorization header, provided a custom KeyFunc is also configured.
+	// When false (the default), or when KeyFunc is nil, authenticated requests
+	// bypass the cache completely.
+	AllowAuthenticated bool
 }
 
 type serverCacheEntry struct {
@@ -256,14 +274,15 @@ type serverCacheEntry struct {
 // ServerCache provides a bounded, TTL-based, thread-safe server-side RPC
 // response cache exposed as an rpc.Middleware.
 type ServerCache struct {
-	mu          sync.Mutex
-	ttl         time.Duration
-	maxEntries  int
-	keyFunc     func(ctx context.Context, proc string, input any) (string, bool)
-	customKeyFn bool
-	now         func() time.Time
-	entries     map[string]*list.Element
-	lru         *list.List
+	mu                 sync.Mutex
+	ttl                time.Duration
+	maxEntries         int
+	keyFunc            func(ctx context.Context, proc string, input any) (string, bool)
+	customKeyFn        bool
+	allowAuthenticated bool
+	now                func() time.Time
+	entries            map[string]*list.Element
+	lru                *list.List
 }
 
 // NewServerCache constructs a ServerCache from cfg.
@@ -282,14 +301,22 @@ func NewServerCache(cfg ServerCacheConfig) *ServerCache {
 		keyFn = defaultServerCacheKey
 	}
 	return &ServerCache{
-		ttl:         ttl,
-		maxEntries:  maxEntries,
-		keyFunc:     keyFn,
-		customKeyFn: custom,
-		now:         time.Now,
-		entries:     make(map[string]*list.Element),
-		lru:         list.New(),
+		ttl:                ttl,
+		maxEntries:         maxEntries,
+		keyFunc:            keyFn,
+		customKeyFn:        custom,
+		allowAuthenticated: cfg.AllowAuthenticated,
+		now:                time.Now,
+		entries:            make(map[string]*list.Element),
+		lru:                list.New(),
 	}
+}
+
+func callHasAuthHeaders(call *Call) bool {
+	if call == nil || len(call.Headers) == 0 {
+		return false
+	}
+	return len(call.Headers.Values("Cookie")) > 0 || len(call.Headers.Values("Authorization")) > 0
 }
 
 func defaultServerCacheKey(_ context.Context, proc string, input any) (string, bool) {
@@ -386,7 +413,9 @@ func (c *ServerCache) Len() int {
 }
 
 // Middleware returns an rpc.Middleware that serves cached responses for hits
-// and caches successful executions for cfg.TTL.
+// and caches successful executions for cfg.TTL. Requests carrying Cookie or
+// Authorization headers bypass the cache unless both a custom KeyFunc and
+// AllowAuthenticated: true are configured.
 func (c *ServerCache) Middleware() Middleware {
 	return func(next HandlerFunc) HandlerFunc {
 		return func(ctx context.Context, call *Call, in any) (any, error) {
@@ -394,6 +423,9 @@ func (c *ServerCache) Middleware() Middleware {
 				return next(ctx, call, in)
 			}
 			if !c.customKeyFn && call.Kind != KindQuery {
+				return next(ctx, call, in)
+			}
+			if callHasAuthHeaders(call) && (!c.customKeyFn || !c.allowAuthenticated) {
 				return next(ctx, call, in)
 			}
 			key, ok := c.keyFunc(ctx, call.Name, in)

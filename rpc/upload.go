@@ -4,13 +4,23 @@ import (
 	"context"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
+const (
+	maxUploadFilenameBytes = 255
+	defaultUploadFilename  = "upload"
+)
+
 // UploadedFile represents a single uploaded file and accompanying form fields
 // received by a typed upload procedure registered on *Registry.
+//
+// Filename is automatically sanitized with SanitizeFilename on the server
+// (stripping directory traversal paths, control characters, NUL bytes, and
+// unsafe characters, and capping length to 255 bytes) before the handler runs.
 type UploadedFile struct {
 	Field       string
 	Filename    string
@@ -18,6 +28,75 @@ type UploadedFile struct {
 	Size        int64
 	Fields      map[string]string
 	Body        io.ReadCloser
+}
+
+// SanitizeFilename normalizes an untrusted client-supplied upload filename by
+// stripping directory path components (both '/' and '\'), removing NUL bytes
+// and control characters, replacing filesystem-unsafe characters, rejecting
+// empty or "."/".." names, and capping the result to 255 UTF-8 bytes.
+func SanitizeFilename(name string) string {
+	if idx := strings.LastIndexAny(name, `/\`); idx >= 0 {
+		name = name[idx+1:]
+	}
+
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			continue
+		}
+		switch r {
+		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+
+	cleaned := strings.Trim(strings.TrimSpace(b.String()), ". ")
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return defaultUploadFilename
+	}
+
+	if len(cleaned) > maxUploadFilenameBytes {
+		cleaned = truncateFilenameUTF8(cleaned, maxUploadFilenameBytes)
+		cleaned = strings.Trim(cleaned, ". ")
+		if cleaned == "" || cleaned == "." || cleaned == ".." {
+			return defaultUploadFilename
+		}
+	}
+	return cleaned
+}
+
+func truncateFilenameUTF8(name string, maxBytes int) string {
+	if len(name) <= maxBytes {
+		return name
+	}
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		ext := name[dot:]
+		if len(ext) > 1 && len(ext) <= 32 && len(ext) < maxBytes {
+			stem := strings.TrimRight(truncateUTF8Bytes(name[:dot], maxBytes-len(ext)), ". ")
+			if stem != "" {
+				return stem + ext
+			}
+		}
+	}
+	return truncateUTF8Bytes(name, maxBytes)
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for i, r := range s {
+		end := i + utf8.RuneLen(r)
+		if end > maxBytes {
+			break
+		}
+		n = end
+	}
+	return s[:n]
 }
 
 // UploadOption configures a typed UploadDef procedure.

@@ -1050,3 +1050,160 @@ func TestRegisterUploadTypedRegistryAndMiddleware(t *testing.T) {
 		regMissing.ValidateCompleteness()
 	})
 }
+
+func TestUploadContentSniffingAndFilenameSanitization(t *testing.T) {
+	t.Run("SanitizeFilename", func(t *testing.T) {
+		longName := strings.Repeat("a", 300) + ".png"
+		gotLong := SanitizeFilename(longName)
+		if len(gotLong) > 255 {
+			t.Fatalf("long filename len = %d, want <= 255", len(gotLong))
+		}
+		if !strings.HasSuffix(gotLong, ".png") {
+			t.Fatalf("long filename should preserve .png extension, got %q", gotLong)
+		}
+
+		cases := []struct {
+			in   string
+			want string
+		}{
+			{"pic.png", "pic.png"},
+			{"../../etc/passwd", "passwd"},
+			{`..\..\evil.exe`, "evil.exe"},
+			{`C:\Users\attacker\..\shell.sh`, "shell.sh"},
+			{"report\x00.pdf", "report.pdf"},
+			{"bad\r\nheader:value?.txt", "badheader_value_.txt"},
+			{".", "upload"},
+			{"..", "upload"},
+			{"...", "upload"},
+			{"../../../", "upload"},
+			{"   ", "upload"},
+			{"", "upload"},
+			{"..hidden.txt", "hidden.txt"},
+			{"trailing.txt...", "trailing.txt"},
+		}
+		for _, tc := range cases {
+			if got := SanitizeFilename(tc.in); got != tc.want {
+				t.Errorf("SanitizeFilename(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("rejects_spoofed_content_types_and_sanitizes_filenames", func(t *testing.T) {
+		type rawUploadReceipt struct {
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			Raw         []byte `json:"raw"`
+		}
+		reg := NewRegistry()
+		uploadImg := RegisterUpload(reg, "files.img", func(_ context.Context, file UploadedFile) (rawUploadReceipt, error) {
+			raw, err := io.ReadAll(file.Body)
+			if err != nil {
+				return rawUploadReceipt{}, err
+			}
+			return rawUploadReceipt{
+				Filename:    file.Filename,
+				ContentType: file.ContentType,
+				Raw:         raw,
+			}, nil
+		}, WithAllowedContentTypes("image/png"))
+
+		uploadJSON := RegisterUpload(reg, "files.json", func(_ context.Context, file UploadedFile) (uploadReceipt, error) {
+			raw, err := io.ReadAll(file.Body)
+			if err != nil {
+				return uploadReceipt{}, err
+			}
+			return uploadReceipt{
+				Filename: file.Filename,
+				Content:  string(raw),
+			}, nil
+		}, WithAllowedContentTypes("application/json"))
+
+		srv := httptest.NewServer(reg.HTTPHandler())
+		defer srv.Close()
+		ctx := WithBaseURL(context.Background(), srv.URL)
+
+		// 1. Valid PNG magic bytes with path-traversal filename -> accepted with sanitized filename and intact body.
+		pngHeader := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, bytes.Repeat([]byte("A"), 600)...)
+		rec, err := uploadImg.Send(ctx, MultipartFile{
+			Filename:    "../../etc/avatar.png",
+			ContentType: "image/png",
+			Body:        bytes.NewReader(pngHeader),
+		})
+		if err != nil {
+			t.Fatalf("valid PNG upload failed: %v", err)
+		}
+		if rec.Filename != "avatar.png" {
+			t.Fatalf("sanitized filename = %q, want avatar.png", rec.Filename)
+		}
+		if !bytes.Equal(rec.Raw, pngHeader) {
+			t.Fatalf("replayed PNG body mismatch: got %d bytes, want %d", len(rec.Raw), len(pngHeader))
+		}
+
+		// 1b. Windows path-traversal filename over HTTP multipart -> sanitized to basename.
+		recWin, err := uploadImg.Send(ctx, MultipartFile{
+			Filename:    `..\..\subdir\photo.png`,
+			ContentType: "image/png",
+			Body:        bytes.NewReader(pngHeader),
+		})
+		if err != nil {
+			t.Fatalf("valid PNG upload with windows traversal failed: %v", err)
+		}
+		if recWin.Filename != "photo.png" {
+			t.Fatalf("sanitized windows filename = %q, want photo.png", recWin.Filename)
+		}
+
+		// 2. Spoofed HTML payload claiming Content-Type: image/png -> 415 Unsupported Media Type.
+		_, err = uploadImg.Send(ctx, MultipartFile{
+			Filename:    "xss.png",
+			ContentType: "image/png",
+			Body:        strings.NewReader("<!DOCTYPE html><html><script>alert(1)</script></html>"),
+		})
+		var se *StatusError
+		if !errors.As(err, &se) || se.HTTPStatus() != http.StatusUnsupportedMediaType {
+			t.Fatalf("expected 415 for HTML spoofed as image/png, got %v", err)
+		}
+
+		// 3. Spoofed JS/plain-text payload claiming Content-Type: image/png -> 415.
+		_, err = uploadImg.Send(ctx, MultipartFile{
+			Filename:    "script.png",
+			ContentType: "image/png",
+			Body:        strings.NewReader("alert('xss')"),
+		})
+		if !errors.As(err, &se) || se.HTTPStatus() != http.StatusUnsupportedMediaType {
+			t.Fatalf("expected 415 for JS spoofed as image/png, got %v", err)
+		}
+
+		// 4. Spoofed ELF executable claiming Content-Type: image/png -> 415.
+		_, err = uploadImg.Send(ctx, MultipartFile{
+			Filename:    `..\evil.exe`,
+			ContentType: "image/png",
+			Body:        bytes.NewReader([]byte{0x7f, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00, 0x00}),
+		})
+		if !errors.As(err, &se) || se.HTTPStatus() != http.StatusUnsupportedMediaType {
+			t.Fatalf("expected 415 for ELF spoofed as image/png, got %v", err)
+		}
+
+		// 5. Valid JSON upload (http.DetectContentType returns text/plain; charset=utf-8) -> accepted.
+		jRec, err := uploadJSON.Send(ctx, MultipartFile{
+			Filename:    `..\..\data.json`,
+			ContentType: "application/json; charset=utf-8",
+			Body:        strings.NewReader(`{"ok":true}`),
+		})
+		if err != nil {
+			t.Fatalf("valid JSON upload failed: %v", err)
+		}
+		if jRec.Filename != "data.json" || jRec.Content != `{"ok":true}` {
+			t.Fatalf("unexpected JSON upload receipt: %+v", jRec)
+		}
+
+		// 6. HTML payload spoofed as application/json -> still rejected with 415!
+		_, err = uploadJSON.Send(ctx, MultipartFile{
+			Filename:    "xss.json",
+			ContentType: "application/json",
+			Body:        strings.NewReader("<html><script>alert(1)</script></html>"),
+		})
+		if !errors.As(err, &se) || se.HTTPStatus() != http.StatusUnsupportedMediaType {
+			t.Fatalf("expected 415 for HTML spoofed as application/json, got %v", err)
+		}
+	})
+}
