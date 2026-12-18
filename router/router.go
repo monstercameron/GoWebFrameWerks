@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -230,6 +231,13 @@ type routeConfig struct {
 	prefetchBinary    string
 	prefetchLoader    func(context.Context, *Context) (any, error)
 	prefetchHooks     []func(context.Context, *Context) error
+	appShell          LayoutFunc
+	modalOps          *modalRouteOps
+	loadingWrap       func(ctx context.Context, inner h.Node) h.Node
+	errorSlot         LayoutErrorFunc
+	errorWrap         func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node
+	notFoundSlot      func(ctx context.Context) h.Node
+	notFoundOps       *notFoundSlotOps
 }
 
 // WithLayoutError attaches a per-layout error boundary view to a Layout (or route).
@@ -279,6 +287,10 @@ type Mux struct {
 	prefix            string
 	layouts           []LayoutFunc
 	layoutErrors      []LayoutErrorFunc
+	notFoundSlots     []func(ctx context.Context) h.Node
+	notFoundOps       *notFoundSlotOps
+	loadingWrap       func(ctx context.Context, inner h.Node) h.Node
+	appShell          LayoutFunc
 	guards            []GuardFunc
 	guardDepths       []int
 	keepAlive         bool
@@ -287,6 +299,12 @@ type Mux struct {
 
 type routeExtra struct {
 	layoutErrors   []LayoutErrorFunc
+	notFoundSlots  []func(ctx context.Context) h.Node
+	notFoundOps    *notFoundSlotOps
+	errorWrap      func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node
+	loadingWrap    func(ctx context.Context, inner h.Node) h.Node
+	appShell       LayoutFunc
+	modalOps       *modalRouteOps
 	guardDepths    []int
 	prefetchBinary string
 	prefetchLoader func(context.Context, *Context) (any, error)
@@ -377,6 +395,10 @@ func (m *Mux) Prefix(prefix string, fn func(r *Mux)) {
 		prefix:            joinPrefix(m.prefix, prefix),
 		layouts:           m.layouts,
 		layoutErrors:      m.layoutErrors,
+		notFoundSlots:     m.notFoundSlots,
+		notFoundOps:       m.notFoundOps,
+		loadingWrap:       m.loadingWrap,
+		appShell:          m.appShell,
 		guards:            m.guards,
 		guardDepths:       m.guardDepths,
 		keepAlive:         m.keepAlive,
@@ -398,14 +420,33 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 		}
 	}
 	parentDepth := len(m.layouts)
-	addLayer := layout != nil || cfg.layoutError != nil
+	errFn := cfg.layoutError
+	if cfg.errorSlot != nil {
+		errFn = cfg.errorSlot
+	}
+	addLayer := layout != nil || errFn != nil || cfg.notFoundSlot != nil
 	layouts := make([]LayoutFunc, len(m.layouts), len(m.layouts)+1)
 	copy(layouts, m.layouts)
 	layoutErrors := make([]LayoutErrorFunc, len(m.layoutErrors), len(m.layoutErrors)+1)
 	copy(layoutErrors, m.layoutErrors)
+	notFoundSlots := make([]func(ctx context.Context) h.Node, len(m.notFoundSlots), len(m.notFoundSlots)+1)
+	copy(notFoundSlots, m.notFoundSlots)
 	if addLayer {
 		layouts = append(layouts, layout)
-		layoutErrors = append(layoutErrors, cfg.layoutError)
+		layoutErrors = append(layoutErrors, errFn)
+		notFoundSlots = append(notFoundSlots, cfg.notFoundSlot)
+	}
+	notFoundOps := m.notFoundOps
+	if cfg.notFoundOps != nil {
+		notFoundOps = cfg.notFoundOps
+	}
+	loadingWrap := m.loadingWrap
+	if cfg.loadingWrap != nil {
+		loadingWrap = cfg.loadingWrap
+	}
+	appShell := m.appShell
+	if cfg.appShell != nil {
+		appShell = cfg.appShell
 	}
 	guards := make([]GuardFunc, len(m.guards)+len(cfg.guards))
 	copy(guards, m.guards)
@@ -426,6 +467,10 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 		prefix:            m.prefix,
 		layouts:           layouts,
 		layoutErrors:      layoutErrors,
+		notFoundSlots:     notFoundSlots,
+		notFoundOps:       notFoundOps,
+		loadingWrap:       loadingWrap,
+		appShell:          appShell,
 		guards:            guards,
 		guardDepths:       guardDepths,
 		keepAlive:         m.keepAlive || cfg.keepAlive,
@@ -491,9 +536,28 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 	copy(layouts, m.layouts)
 	layoutErrors := make([]LayoutErrorFunc, len(m.layoutErrors), len(m.layoutErrors)+1)
 	copy(layoutErrors, m.layoutErrors)
-	if cfg.layoutError != nil {
+	notFoundSlots := make([]func(ctx context.Context) h.Node, len(m.notFoundSlots), len(m.notFoundSlots)+1)
+	copy(notFoundSlots, m.notFoundSlots)
+	errFn := cfg.layoutError
+	if cfg.errorSlot != nil {
+		errFn = cfg.errorSlot
+	}
+	if errFn != nil || cfg.notFoundSlot != nil {
 		layouts = append(layouts, nil)
-		layoutErrors = append(layoutErrors, cfg.layoutError)
+		layoutErrors = append(layoutErrors, errFn)
+		notFoundSlots = append(notFoundSlots, cfg.notFoundSlot)
+	}
+	notFoundOps := m.notFoundOps
+	if cfg.notFoundOps != nil {
+		notFoundOps = cfg.notFoundOps
+	}
+	loadingWrap := m.loadingWrap
+	if cfg.loadingWrap != nil {
+		loadingWrap = cfg.loadingWrap
+	}
+	appShell := m.appShell
+	if cfg.appShell != nil {
+		appShell = cfg.appShell
 	}
 
 	reval := make([]string, len(m.revalidateOnQuery)+len(cfg.revalidateOnQuery))
@@ -510,7 +574,7 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 	}
 	m.root.routes = append(m.root.routes, compiled)
 
-	hasExtra := len(layoutErrors) > 0 || len(guardDepths) > 0 || cfg.prefetchBinary != "" || cfg.prefetchLoader != nil || len(cfg.prefetchHooks) > 0
+	hasExtra := len(layoutErrors) > 0 || len(notFoundSlots) > 0 || notFoundOps != nil || cfg.errorWrap != nil || loadingWrap != nil || appShell != nil || cfg.modalOps != nil || len(guardDepths) > 0 || cfg.prefetchBinary != "" || cfg.prefetchLoader != nil || len(cfg.prefetchHooks) > 0
 	if hasExtra {
 		if m.root.routeMeta == nil {
 			m.root.routeMeta = make(map[*compiledRoute]*routeExtra)
@@ -522,6 +586,12 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 		}
 		m.root.routeMeta[compiled] = &routeExtra{
 			layoutErrors:   layoutErrors,
+			notFoundSlots:  notFoundSlots,
+			notFoundOps:    notFoundOps,
+			errorWrap:      cfg.errorWrap,
+			loadingWrap:    loadingWrap,
+			appShell:       appShell,
+			modalOps:       cfg.modalOps,
 			guardDepths:    guardDepths,
 			prefetchBinary: cfg.prefetchBinary,
 			prefetchLoader: cfg.prefetchLoader,
@@ -607,10 +677,15 @@ func loadWithBoot[T any](ctx context.Context, rc *Context, loader func(context.C
 			}
 		}
 		if prefetched, ok := takePrefetched[T](rc); ok {
+			rc.markPrefetchHit()
 			return prefetched, nil
 		}
 	}
+	loadStart := time.Now()
 	val, err := loader(ctx, rc)
+	if rc != nil {
+		rc.addDataLoadDuration(time.Since(loadStart))
+	}
 	if err != nil {
 		var zero T
 		return zero, err

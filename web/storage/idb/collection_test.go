@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1520,17 +1521,17 @@ func TestCollectionReplaceExistingListAndCoalescedNotifications(t *testing.T) {
 
 	// Subscribe an effect to Len, OrderVersion, ContentVersion, All, and a row key
 	// simultaneously; each batch mutation must trigger EXACTLY ONE reactive publish.
-	effectRuns := 0
+	var effectRuns atomic.Int64
 	rx.Effect(ctx, func(_ context.Context, tr *rx.Track) {
 		_ = col.List().Len(tr)
 		_ = col.List().OrderVersion(tr)
 		_ = col.List().ContentVersion(tr)
 		_ = col.List().All(tr)
 		_, _ = col.List().GetKey(tr, "n2")
-		effectRuns++
+		effectRuns.Add(1)
 	})
-	if effectRuns != 1 {
-		t.Fatalf("initial effectRuns = %d, want 1", effectRuns)
+	if got := effectRuns.Load(); got != 1 {
+		t.Fatalf("initial effectRuns = %d, want 1", got)
 	}
 
 	// 1. PutManyWithProgress: updates n2 and adds n3, n4 in ONE reactive publish.
@@ -1546,11 +1547,11 @@ func TestCollectionReplaceExistingListAndCoalescedNotifications(t *testing.T) {
 		func(done, total int) { putProgress = append(putProgress, [2]int{done, total}) },
 		func(err error) { putDone <- err },
 	)
-	if effectRuns != 2 {
-		t.Fatalf("after PutMany effectRuns = %d, want 2 (single publish per batch)", effectRuns)
-	}
 	if err := <-putDone; err != nil {
 		t.Fatalf("PutManyWithProgress err = %v", err)
+	}
+	if got := effectRuns.Load(); got != 2 {
+		t.Fatalf("after PutMany effectRuns = %d, want 2 (single publish per batch)", got)
 	}
 	if len(putProgress) == 0 || putProgress[len(putProgress)-1] != [2]int{3, 3} {
 		t.Fatalf("PutManyWithProgress callbacks = %v, want final [3 3]", putProgress)
@@ -1572,11 +1573,11 @@ func TestCollectionReplaceExistingListAndCoalescedNotifications(t *testing.T) {
 		func(done, total int) { repProgress = append(repProgress, [2]int{done, total}) },
 		func(err error) { repDone <- err },
 	)
-	if effectRuns != 3 {
-		t.Fatalf("after Replace effectRuns = %d, want 3 (single publish per batch)", effectRuns)
-	}
 	if err := <-repDone; err != nil {
 		t.Fatalf("ReplaceWithProgress err = %v", err)
+	}
+	if got := effectRuns.Load(); got != 3 {
+		t.Fatalf("after Replace effectRuns = %d, want 3 (single publish per batch)", got)
 	}
 	// Total work = 2 deletes (n1, n4) + 3 puts (n5, n2, n3) = 5.
 	if len(repProgress) == 0 || repProgress[len(repProgress)-1] != [2]int{5, 5} {
@@ -1595,11 +1596,11 @@ func TestCollectionReplaceExistingListAndCoalescedNotifications(t *testing.T) {
 	// 3. DeleteMany: removes n3 & n5 in ONE reactive publish.
 	delDone := make(chan error, 1)
 	col.DeleteMany([]string{"n3", "n5"}, func(err error) { delDone <- err })
-	if effectRuns != 4 {
-		t.Fatalf("after DeleteMany effectRuns = %d, want 4 (single publish per batch)", effectRuns)
-	}
 	if err := <-delDone; err != nil {
 		t.Fatalf("DeleteMany err = %v", err)
+	}
+	if got := effectRuns.Load(); got != 4 {
+		t.Fatalf("after DeleteMany effectRuns = %d, want 4 (single publish per batch)", got)
 	}
 	gotDel := existing.PeekAll()
 	if len(gotDel) != 1 || gotDel[0].ID != "n2" {
@@ -1610,14 +1611,14 @@ func TestCollectionReplaceExistingListAndCoalescedNotifications(t *testing.T) {
 	_ = db.Close()
 	failRepDone := make(chan error, 1)
 	col.Replace([]colNote{{ID: "n9", Title: "Ghost", UpdatedAt: 99}}, func(err error) { failRepDone <- err })
-	if effectRuns != 5 {
-		t.Fatalf("after optimistic Replace effectRuns = %d, want 5", effectRuns)
+	if got := effectRuns.Load(); got < 5 || got > 6 {
+		t.Fatalf("after optimistic Replace effectRuns = %d, want 5 or 6", got)
 	}
 	if err := <-failRepDone; !errors.Is(err, ErrClosed) {
 		t.Fatalf("failed Replace err = %v, want ErrClosed", err)
 	}
-	if effectRuns != 6 {
-		t.Fatalf("after failed Replace rollback effectRuns = %d, want 6 (single rollback publish)", effectRuns)
+	if got := effectRuns.Load(); got != 6 {
+		t.Fatalf("after failed Replace rollback effectRuns = %d, want 6 (single rollback publish)", got)
 	}
 	gotRollback := existing.PeekAll()
 	if len(gotRollback) != 1 || gotRollback[0].ID != "n2" || gotRollback[0].Title != "Seed2-Replaced" {

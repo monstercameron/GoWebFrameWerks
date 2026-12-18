@@ -264,17 +264,28 @@ type Context struct {
 	leaveGuards []leaveGuardEntry
 	nextLeaveID uint64
 
-	history          *historyController
-	navID            uint64
-	navCancel        context.CancelFunc
-	disposed         bool
-	activePageOwner  *rx.Owner
-	activeLifecycle  *routeLifecycle
-	keepAlivePattern string
-	keepAliveCache   map[string]*keepAliveEntry
-	revalidator      func(context.Context) error
-	revalidatorID    uint64
-	loadErr          error
+	history           *historyController
+	navID             uint64
+	navCancel         context.CancelFunc
+	disposed          bool
+	activePageOwner   *rx.Owner
+	activeLifecycle   *routeLifecycle
+	activeNode        h.Node
+	keepAlivePattern  string
+	keepAliveCache    map[string]*keepAliveEntry
+	revalidator       func(context.Context) error
+	revalidatorID     uint64
+	loadErr           error
+	notFoundTriggered bool
+
+	navTiming     *navTimingState
+	dataLoadNanos atomic.Int64
+	prefetchHit   atomic.Bool
+	inNavigate    atomic.Bool
+
+	modal          *modalState
+	reqModalActive bool
+	reqModalBgPath string
 
 	bootCodec    rx.Codec
 	bootData     map[string][]byte
@@ -379,6 +390,12 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		} else {
 			c.keepAlivePattern = ""
 		}
+		c.mu.Unlock()
+	}
+	// Also preserve activeNode if CommitMatch is called for modal backgrounds.
+	if res.node != nil {
+		c.mu.Lock()
+		c.activeNode = res.node
 		c.mu.Unlock()
 	}
 	c.setLocation(res.Location)

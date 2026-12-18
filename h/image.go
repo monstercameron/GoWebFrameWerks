@@ -1,0 +1,380 @@
+package h
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/sanitize"
+)
+
+type imageConfig struct {
+	width       int
+	height      int
+	sizes       string
+	widths      []int
+	formats     []string
+	priority    bool
+	blurDataURL string
+	formatter   func(src string, width int, format string) string
+	items       []Item
+}
+
+// ImageOption configures an optimized image element produced by Image.
+type ImageOption func(*imageConfig)
+
+// ImageSize sets explicit width and height attributes to reserve layout space
+// and prevent Cumulative Layout Shift (CLS). Non-positive values are ignored.
+func ImageSize(width, height int) ImageOption {
+	return func(cfg *imageConfig) {
+		if width > 0 {
+			cfg.width = width
+		}
+		if height > 0 {
+			cfg.height = height
+		}
+	}
+}
+
+// ImageSizes sets the HTML sizes attribute used with responsive srcset values.
+func ImageSizes(sizes string) ImageOption {
+	return func(cfg *imageConfig) {
+		cfg.sizes = strings.TrimSpace(sizes)
+	}
+}
+
+// ImageWidths generates responsive srcset candidates for the given pixel widths
+// using ImageURLFormatter or the default "-<w>w" filename suffix.
+// Non-positive and duplicate widths are ignored.
+func ImageWidths(widths ...int) ImageOption {
+	return func(cfg *imageConfig) {
+		for _, w := range widths {
+			if w <= 0 {
+				continue
+			}
+			dup := false
+			for _, existing := range cfg.widths {
+				if existing == w {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				cfg.widths = append(cfg.widths, w)
+			}
+		}
+	}
+}
+
+// ImageFormats wraps the rendered <img> inside a <picture> element with
+// <source type="image/<fmt>" srcset="..."> elements for each valid format
+// (for example, "avif", "webp").
+func ImageFormats(formats ...string) ImageOption {
+	return func(cfg *imageConfig) {
+		for _, raw := range formats {
+			f := normalizeImageFormat(raw)
+			if f == "" {
+				continue
+			}
+			dup := false
+			for _, existing := range cfg.formats {
+				if existing == f {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				cfg.formats = append(cfg.formats, f)
+			}
+		}
+	}
+}
+
+// ImagePriority marks the image as above-the-fold LCP priority by setting
+// loading="eager", decoding="sync", and fetchpriority="high".
+func ImagePriority() ImageOption {
+	return func(cfg *imageConfig) {
+		cfg.priority = true
+	}
+}
+
+// ImageBlurPlaceholder attaches a validated data:image/ placeholder URI to the
+// data-fw-blur attribute for progressive decode without inline style attributes.
+// Non-image, javascript:, malformed, or control-character-bearing URIs are ignored.
+func ImageBlurPlaceholder(dataURL string) ImageOption {
+	return func(cfg *imageConfig) {
+		if safe, ok := sanitizeImageDataURL(dataURL); ok {
+			cfg.blurDataURL = safe
+		}
+	}
+}
+
+// ImageURLFormatter overrides how responsive and format-negotiated candidate
+// URLs are built for srcset generation. When width is 0, no width suffix is
+// requested. When format is empty, the original image format should be preserved.
+func ImageURLFormatter(fn func(src string, width int, format string) string) ImageOption {
+	return func(cfg *imageConfig) {
+		cfg.formatter = fn
+	}
+}
+
+// ImageItems forwards additional h.Item values (such as css.Class, h.ID, or
+// h.TestID) onto the rendered <img> element.
+func ImageItems(items ...Item) ImageOption {
+	return func(cfg *imageConfig) {
+		if len(items) > 0 {
+			cfg.items = append(cfg.items, items...)
+		}
+	}
+}
+
+// Image builds an optimized, CLS-safe, Strict-CSP <img> node (or <picture> when
+// ImageFormats is configured). src is sanitized via sanitize.URL, loading
+// defaults to "lazy", decoding defaults to "async", and alt is always emitted
+// (including alt="" for decorative images to satisfy FW-VET-A11Y-IMG-ALT).
+func Image(src, alt string, opts ...ImageOption) Node {
+	var cfg imageConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
+	safeSrc, srcOK := sanitize.URL(src)
+	formatter := cfg.formatter
+	if formatter == nil {
+		formatter = defaultImageURL
+	}
+
+	imgItems := make([]Item, 0, 10+len(cfg.items))
+	imgItems = append(imgItems, strAttr("src", safeSrc))
+	imgItems = append(imgItems, Alt(alt))
+
+	if cfg.width > 0 {
+		imgItems = append(imgItems, Width(strconv.Itoa(cfg.width)))
+	}
+	if cfg.height > 0 {
+		imgItems = append(imgItems, Height(strconv.Itoa(cfg.height)))
+	}
+
+	if cfg.priority {
+		imgItems = append(imgItems,
+			strAttr("loading", "eager"),
+			strAttr("decoding", "sync"),
+			strAttr("fetchpriority", "high"),
+		)
+	} else {
+		imgItems = append(imgItems,
+			strAttr("loading", "lazy"),
+			strAttr("decoding", "async"),
+		)
+	}
+
+	if srcOK && safeSrc != "" {
+		if len(cfg.widths) > 0 {
+			if safeSrcset := sanitize.Srcset(buildImageSrcset(safeSrc, cfg.widths, "", formatter)); safeSrcset != "" {
+				imgItems = append(imgItems, strAttr("srcset", safeSrcset))
+			}
+		}
+		if cfg.sizes != "" {
+			imgItems = append(imgItems, strAttr("sizes", cfg.sizes))
+		}
+	}
+
+	if cfg.blurDataURL != "" {
+		imgItems = append(imgItems, strAttr("data-fw-blur", cfg.blurDataURL))
+	}
+
+	if len(cfg.items) > 0 {
+		imgItems = append(imgItems, cfg.items...)
+	}
+
+	imgNode := elem("img", imgItems...)
+
+	if len(cfg.formats) == 0 || !srcOK || safeSrc == "" {
+		return imgNode
+	}
+
+	picItems := make([]Item, 0, len(cfg.formats)+1)
+	for _, format := range cfg.formats {
+		mime := imageFormatMIME(format)
+		if mime == "" {
+			continue
+		}
+		var rawSrcset string
+		if len(cfg.widths) > 0 {
+			rawSrcset = buildImageSrcset(safeSrc, cfg.widths, format, formatter)
+		} else {
+			rawSrcset = formatter(safeSrc, 0, format)
+		}
+		safeSrcset := sanitize.Srcset(rawSrcset)
+		if safeSrcset == "" {
+			continue
+		}
+		sourceItems := make([]Item, 0, 3)
+		sourceItems = append(sourceItems,
+			Type(mime),
+			strAttr("srcset", safeSrcset),
+		)
+		if cfg.sizes != "" {
+			sourceItems = append(sourceItems, strAttr("sizes", cfg.sizes))
+		}
+		picItems = append(picItems, elem("source", sourceItems...))
+	}
+
+	if len(picItems) == 0 {
+		return imgNode
+	}
+	picItems = append(picItems, imgNode)
+	return elem("picture", picItems...)
+}
+
+func buildImageSrcset(src string, widths []int, format string, formatter func(string, int, string) string) string {
+	var b strings.Builder
+	for _, w := range widths {
+		candidate := formatter(src, w, format)
+		if candidate == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(candidate)
+		b.WriteByte(' ')
+		b.WriteString(strconv.Itoa(w))
+		b.WriteByte('w')
+	}
+	return b.String()
+}
+
+func defaultImageURL(src string, width int, format string) string {
+	suffixIdx := strings.IndexAny(src, "?#")
+	pathPart := src
+	suffixPart := ""
+	if suffixIdx >= 0 {
+		pathPart = src[:suffixIdx]
+		suffixPart = src[suffixIdx:]
+	}
+
+	slash := strings.LastIndexByte(pathPart, '/')
+	dot := strings.LastIndexByte(pathPart, '.')
+	base := pathPart
+	ext := ""
+	if dot > slash {
+		base = pathPart[:dot]
+		ext = pathPart[dot:]
+	}
+
+	if format != "" {
+		ext = "." + format
+	}
+
+	var b strings.Builder
+	b.Grow(len(src) + 16)
+	b.WriteString(base)
+	if width > 0 {
+		b.WriteByte('-')
+		b.WriteString(strconv.Itoa(width))
+		b.WriteByte('w')
+	}
+	b.WriteString(ext)
+	b.WriteString(suffixPart)
+	return b.String()
+}
+
+func normalizeImageFormat(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, ".")
+	if s == "" {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
+		if !ok {
+			return ""
+		}
+	}
+	return s
+}
+
+func imageFormatMIME(format string) string {
+	switch format {
+	case "avif":
+		return "image/avif"
+	case "webp":
+		return "image/webp"
+	case "jpg", "jpeg":
+		return "image/jpeg"
+	case "png":
+		return "image/png"
+	case "gif":
+		return "image/gif"
+	case "svg":
+		return "image/svg+xml"
+	case "jxl":
+		return "image/jxl"
+	case "heic":
+		return "image/heic"
+	case "heif":
+		return "image/heif"
+	case "":
+		return ""
+	default:
+		return "image/" + format
+	}
+}
+
+func sanitizeImageDataURL(raw string) (string, bool) {
+	// Trim leading/trailing ASCII control characters and spaces.
+	start := 0
+	for start < len(raw) && (raw[start] <= 0x20 || raw[start] == 0x7f) {
+		start++
+	}
+	end := len(raw)
+	for end > start && (raw[end-1] <= 0x20 || raw[end-1] == 0x7f) {
+		end--
+	}
+	s := raw[start:end]
+	const prefix = "data:image/"
+	if len(s) <= len(prefix) {
+		return "", false
+	}
+	// Reject any embedded ASCII control characters.
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return "", false
+		}
+	}
+	// Case-insensitive prefix check for "data:image/".
+	for i := 0; i < len(prefix); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != prefix[i] {
+			return "", false
+		}
+	}
+	rest := s[len(prefix):]
+	comma := strings.IndexByte(rest, ',')
+	if comma <= 0 {
+		return "", false
+	}
+	header := rest[:comma]
+	subtype := header
+	if semi := strings.IndexByte(header, ';'); semi >= 0 {
+		subtype = header[:semi]
+	}
+	if subtype == "" {
+		return "", false
+	}
+	for i := 0; i < len(subtype); i++ {
+		c := subtype[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '.' || c == '+' || c == '-' || c == '_'
+		if !ok {
+			return "", false
+		}
+	}
+	return s, true
+}

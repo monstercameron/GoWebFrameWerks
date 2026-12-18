@@ -239,6 +239,20 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		return emit(exitOK, res, nil, nil)
 
+	case "gen-routes":
+		outFile, pkgName, errMsg := parseGenRoutesFlags(cmdArgs, wd)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		routes, err := tools.WriteTypedRoutes(wd, outFile, pkgName)
+		if err != nil {
+			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-GEN-ROUTES", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			fmt.Fprintf(stderr, "generated %d typed route(s) -> %s (package %s)\n", len(routes), outFile, pkgName)
+		}
+		return emit(exitOK, map[string]any{"out": outFile, "package": pkgName, "routes": routes}, nil, nil)
+
 	case "update":
 		opts, errMsg := parseUpdateFlags(cmdArgs)
 		if errMsg != "" {
@@ -1270,6 +1284,36 @@ func parseExtractI18nFlags(args []string) (tools.ExtractI18nOptions, string) {
 	return opts, ""
 }
 
+func parseGenRoutesFlags(args []string, wd string) (outFile, pkgName, errMsg string) {
+	const usage = "usage: fw gen-routes [--out <path>] [--package <name>]"
+	outFile = filepath.Join(wd, "routes_gen.go")
+	pkgName = "routes"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--out":
+			if i+1 >= len(args) {
+				return "", "", usage
+			}
+			i++
+			outFile = args[i]
+		case strings.HasPrefix(a, "--out="):
+			outFile = strings.TrimPrefix(a, "--out=")
+		case a == "--package":
+			if i+1 >= len(args) {
+				return "", "", usage
+			}
+			i++
+			pkgName = args[i]
+		case strings.HasPrefix(a, "--package="):
+			pkgName = strings.TrimPrefix(a, "--package=")
+		default:
+			return "", "", usage
+		}
+	}
+	return outFile, pkgName, ""
+}
+
 func parseUpdateFlags(args []string) (tools.UpdateOptions, string) {
 	const usage = "usage: fw update [--to <version>] [--dry-run]"
 	var opts tools.UpdateOptions
@@ -1499,6 +1543,7 @@ Commands:
   doctor              Verify toolchain dependencies (--fix)
   import <file>       Convert static HTML5/JSX to Go h.* + css.Style
   extract-i18n        Extract i18n translation keys (--format xliff|json --out <path> --locale en)
+  gen-routes          Generate compile-time type-checked route constructors (--out routes_gen.go --package routes)
   update              Upgrade go.mod version and run AST migrations (--to v1.3.0 [--dry-run])
   check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental]
   dev                 Start in-process dev server ([--prod-parity])
