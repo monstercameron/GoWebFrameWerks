@@ -8,8 +8,11 @@ This package provides a formal specification, an executable zero-dependency refe
 - [`RxScheduler.cfg`](./RxScheduler.cfg) — TLC bounded model-checking configuration (3 signals, 3 memos, 3 watches, 3 owners) checking all safety invariants.
 - [`RxInbox.tla`](./RxInbox.tla) — TLA+ formal specification extending the reactivity model with `RuntimeGoroutine` vs `WorkerGoroutines`, a buffered FIFO cross-goroutine mutation inbox, direct runtime writes, and atomic FIFO inbox drain before memo/effect propagation (TST-3 / STATE-12).
 - [`RxInbox.cfg`](./RxInbox.cfg) — TLC bounded model-checking configuration verifying `NoLostWrites`, `FIFOOrderingPerSender`, `ReadAfterWriteOnRuntime`, `GlitchFreeAfterInboxFlush`, and `DisposedOwnerSilence`.
+- [`RxAsync.tla`](./RxAsync.tla) — TLA+ formal specification of asynchronous reactive primitives `Resource` (source key changes, `Loading`/`Pending`/`Refreshing`, generation-tagged out-of-order fetch completion, stale response rejection, `Refetch`, `Cancel`, `Owner.Dispose`) and `Action` (`Run`, `Pending`, `Success`/`Error`, monotonic submission generation, `Reset`, `Owner.Dispose`) (TST-3).
+- [`RxAsync.cfg`](./RxAsync.cfg) — TLC bounded model-checking configuration verifying `TypeOK`, `NoStaleResourceOverwrite`, `NoStaleActionOverwrite`, `DisposedNeverMutatesState`, and `ConsistentLoadingFlag`.
 - [`model.go`](./model.go) — Pure Go stdlib-only executable reference interpreter (`package rxmodel`) directly implementing the TLA+ state machine and verifying all formal invariants via `VerifyInvariants()` after every transition.
 - [`diff_fuzz_test.go`](./diff_fuzz_test.go) — Differential test suite and native Go fuzzer driving `rxmodel.Model` and real `gowebframewerks/rx` in lockstep across targeted diamond/cleanup scenarios, 250 randomized reactive DAGs, and arbitrary fuzzed operation streams.
+- [`rxasync_test.go`](./rxasync_test.go) — Exhaustive finite-state BFS verifier (~96k distinct states matching `RxAsync.cfg`) plus deterministic and randomized differential property tests executing 2,000+ interleaved `Resource` and `Action` traces against both the pure-Go reference model and real `rx.NewResource` / `rx.NewResourceSource` / `rx.NewAction`.
 
 ## Modeled Semantics
 
@@ -50,7 +53,7 @@ Latest verified exhaustive breadth-first search run for `RxScheduler.tla` record
 
 TLC model checking is verified **locally / on-demand** rather than in GitHub Actions (keeping CI lightweight without a JVM/TLA+ state-space job), with the verified `RxScheduler.tla` transcript committed in [`tlc-output.txt`](./tlc-output.txt) (`884,834` states generated, `0` errors). Meanwhile, Go's executable reference interpreter and differential fuzz suite (`./formal/rxmodel`, including the `FuzzRxAgainstFormalModel` seed corpus) run automatically on every CI push and pull request via `go test ./...` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 
-To run TLC locally for both specifications, install TLA+ Tools (`tla2tools.jar` or `tlc` CLI) and run:
+To run TLC locally for all three specifications, install TLA+ Tools (`tla2tools.jar` or `tlc` CLI) and run:
 
 ```bash
 # 2-phase push-pull scheduler model
@@ -58,6 +61,9 @@ tlc RxScheduler.tla -config RxScheduler.cfg
 
 # Cross-goroutine inbox and read-after-write model
 tlc RxInbox.tla -config RxInbox.cfg
+
+# Async Resource & Action generation/disposal model
+tlc RxAsync.tla -config RxAsync.cfg
 ```
 
 Or directly via Java from the repository root:
@@ -65,6 +71,7 @@ Or directly via Java from the repository root:
 ```bash
 java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config formal/rxmodel/RxScheduler.cfg formal/rxmodel/RxScheduler.tla
 java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config formal/rxmodel/RxInbox.cfg formal/rxmodel/RxInbox.tla
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config formal/rxmodel/RxAsync.cfg formal/rxmodel/RxAsync.tla
 ```
 
 ## Running the Go Differential Verifier & Fuzzer
@@ -119,3 +126,20 @@ tlc RxInbox.tla -config RxInbox.cfg
 # or via Java:
 java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config formal/rxmodel/RxInbox.cfg formal/rxmodel/RxInbox.tla
 ```
+
+## Async `Resource` & `Action` Formal Model (`RxAsync.tla` / `RxAsync.cfg`)
+
+[`RxAsync.tla`](./RxAsync.tla) formally models GoWebFrameWerks's asynchronous reactive primitives (`rx/async.go`):
+
+- **`Resource` (`rx.NewResource` / `rx.NewResourceSource`)**: Reactive source key changes transition into `Pending` (or `Refreshing` when `WithKeepPrevious()` is enabled and a prior value exists), increment a monotonic request generation (`reqID`), cancel the prior context, and reject any out-of-order stale completion (`respGen # curGen`) so older responses never overwrite newer `Ready`, `Errored`, or `Loading` states. `Refetch`, `Cancel`, and `Owner.Dispose` are modeled with full late-response arrival.
+- **`Action` (`rx.NewAction`)**: Monotonic submission generation for `Run`/`Submit` (`ActionLatest`) transitioning `Idle` → `Pending` → `Success` / `Error`, rejecting stale out-of-order completions, invalidating in-flight runs on `Reset`, and freezing state on `Owner.Dispose`. (`rxasync_test.go` also differentially verifies `ActionDrop` and `ActionQueue`.)
+
+| Invariant | Property Verified in `RxAsync.cfg` & `rxasync_test.go` |
+| --- | --- |
+| `TypeOK` | All Resource and Action state variables, uniform sentinel records (`NoApply`, `NoResSnap`, `NoActSnap`), and in-flight request sets remain within finite typed domains. |
+| `NoStaleResourceOverwrite` | A fetch completion with `respGen # curGen` never mutates `Ready`, `Errored`, or `Loading` state; applied generations are strictly monotonic and `resVal` always agrees with the accepted ready key. |
+| `NoStaleActionOverwrite` | A completion with `respGen # actGen` never overwrites a newer submission or settled state; applied generations are strictly monotonic and `actVal` always agrees with the accepted input. |
+| `DisposedNeverMutatesState` | Once `Owner.Dispose` runs, neither `Resource` nor `Action` ever mutates its reactive state signals, even if in-flight async work finishes later. |
+| `ConsistentLoadingFlag` | `Resource.Loading()` equals `state \in {"pending", "refreshing"}`, `Action.Pending()` equals `state = "pending"`, loading/pending states always have `err = nil`, `Ready`/`Success` always carry a value with `err = nil`, and `Errored`/`Error` always carry a non-zero error. |
+
+TLC model checking for `RxAsync.tla` runs locally / on-demand (not in GitHub Actions), while the exhaustive finite-state Go BFS check (`TestRxAsyncExhaustiveModelBFS`, 95,990 distinct states) and 2,000+ randomized lockstep differential traces against real `rx.Resource` / `rx.Action` (`rxasync_test.go`) run automatically on every CI push and PR via `go test ./...`.

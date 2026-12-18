@@ -106,22 +106,25 @@ function startStaticServer(rootDir) {
   });
 }
 
-function killProcessTree(proc) {
+const CHROMIUM_STARTUP_TIMEOUT_MS = 30000;
+const CHROMIUM_STARTUP_MAX_ATTEMPTS = 2;
+
+function killProcessTree(proc, force = false) {
   if (!proc || proc.killed || !proc.pid) return;
   try {
     if (process.platform === "win32") {
       execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
     } else {
-      proc.kill("SIGTERM");
+      proc.kill(force ? "SIGKILL" : "SIGTERM");
     }
   } catch {
     try {
-      proc.kill();
+      proc.kill(force ? "SIGKILL" : undefined);
     } catch {}
   }
 }
 
-function launchChromium(binaryPath) {
+function launchChromiumOnce(binaryPath) {
   return new Promise((resolve, reject) => {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-chrome-"));
     const isHeadlessShell = binaryPath.toLowerCase().includes("headless-shell");
@@ -136,25 +139,30 @@ function launchChromium(binaryPath) {
       "--disable-renderer-backgrounding",
       "--disable-extensions",
       "--disable-sync",
+      "--disable-component-update",
+      "--password-store=basic",
+      "--use-mock-keychain",
       "--mute-audio",
       "about:blank"
     ];
 
-    const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(binaryPath, args, { stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     let settled = false;
-    const fail = (err) => {
+    const fail = (err, forceKill = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      killProcessTree(proc);
+      killProcessTree(proc, forceKill);
       try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
       reject(err);
     };
 
     const timer = setTimeout(() => {
-      fail(new Error(`Timed out waiting for Chromium DevTools port. stderr:\n${stderr}`));
-    }, 15000);
+      const err = new Error(`Timed out waiting for Chromium DevTools port after ${CHROMIUM_STARTUP_TIMEOUT_MS}ms. stderr:\n${stderr}`);
+      err.isDevToolsStartupTimeout = true;
+      fail(err, true);
+    }, CHROMIUM_STARTUP_TIMEOUT_MS);
 
     proc.stderr.on("data", (chunk) => {
       const text = chunk.toString();
@@ -176,6 +184,24 @@ function launchChromium(binaryPath) {
       fail(new Error(`Chromium exited early with code ${code}. stderr:\n${stderr}`));
     });
   });
+}
+
+async function launchChromium(binaryPath) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= CHROMIUM_STARTUP_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await launchChromiumOnce(binaryPath);
+    } catch (err) {
+      lastErr = err;
+      if (!err?.isDevToolsStartupTimeout || attempt >= CHROMIUM_STARTUP_MAX_ATTEMPTS) {
+        throw err;
+      }
+      console.warn(
+        `Chromium DevTools port startup timed out (attempt ${attempt}/${CHROMIUM_STARTUP_MAX_ATTEMPTS}); retrying with a fresh browser process...`
+      );
+    }
+  }
+  throw lastErr;
 }
 
 class CDPClient {

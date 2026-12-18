@@ -15,13 +15,15 @@ Run these steps in CI before shipping any release:
    Executes `fw vet`, `fw doclint`, unit tests, and bundle size gates.
 2. **Compile production Wasm (`fw release` or `go build`):**
    ```bash
-   # Recommended: builds production .wasm, runs 2-pass wasm-opt -Oz, generates
-   # post-opt symbol map (.sym.json), precompresses .br/.gz/.zst, and builds server binary.
+   # Recommended: builds production .wasm, runs 2-pass wasm-opt -Oz (when wasm-opt
+   # is in PATH), generates post-opt symbol map (.sym.json), precompresses .br (q11)
+   # and .gz (L9) by default (plus optional .zst), and builds the server binary.
    fw release --out dist
 
    # Equivalent manual Wasm compilation flags:
    GOOS=js GOARCH=wasm GOEXPERIMENT=nojsonv2 go build -tags production -trimpath -ldflags="-s -w" -o dist/app.wasm ./client
    ```
+   - **Default `wasm-opt -Oz` + Brotli `.wasm.br` pipeline (`PERF-20`):** `fw.json` defaults to `"build": { "wasmOpt": "auto", "compress": ["br", "gz"] }`. In release builds, `fw release` runs Binaryen 2-pass `wasm-opt -Oz --vacuum --dce` + `--strip-debug --strip-producers` automatically whenever `wasm-opt` is on `PATH` and writes precompressed `app.<hash>.wasm.br` (Brotli quality 11) and `app.<hash>.wasm.gz` (Gzip level 9) alongside `wasm_exec.<hash>.js.{br,gz}` and `loader.<hash>.js.{br,gz}`. Set `"wasmOpt": "on"` in `fw.json` for CI/release pipelines so a missing `wasm-opt` fails the build instead of silently shipping an unoptimized `.wasm` binary (and optionally append `"zst"` to `build.compress` when `zstd` is installed).
 3. **Verify compressed & raw binary budgets (`fw size`):**
    ```bash
    fw size --wasm dist/app.<hash>.wasm --json
@@ -47,7 +49,13 @@ Every host serving GoWebFrameWerks assets must satisfy four HTTP invariants:
 
 ### Go SSR + HTTP/2+3 Server (`app.Handler`)
 
-`app.Handler` automatically applies Strict CSP with per-request nonces, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, precompressed `.zst`/`.br`/`.gz` serving, immutable asset caching, and optional `COOP`/`COEP`:
+`app.Handler` automatically applies Strict CSP with per-request nonces, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, precompressed `.zst`/`.br`/`.gz` asset negotiation (priority: `zstd` &rarr; `br` &rarr; `gzip` &rarr; identity), immutable asset caching, and optional `COOP`/`COEP`. With `fw release`'s default `["br", "gz"]` sidecars, modern browsers automatically receive precompressed `app.<hash>.wasm.br` (`Content-Encoding: br`, `Content-Type: application/wasm`, `Vary: Accept-Encoding`, per-encoding `ETag`) with zero per-request CPU compression overhead — minimizing mobile cold-start transfer size (`PERF-20`):
+
+```bash
+# Verify Brotli .wasm.br delivery in staging/production:
+curl -sI -H 'Accept-Encoding: br, gzip' https://app.example.com/_fw/assets/app.<hash>.wasm
+# Expect: Content-Type: application/wasm, Content-Encoding: br, Vary: Accept-Encoding
+```
 
 ```go
 package deployguide
