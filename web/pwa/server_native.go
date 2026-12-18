@@ -15,27 +15,72 @@ type IconSpec struct {
 	Purpose string `json:"purpose,omitempty"`
 }
 
-// ServerConfig configures server-generated PWA manifest and service worker assets.
-type ServerConfig struct {
-	Name            string     `json:"name"`
-	ShortName       string     `json:"short_name,omitempty"`
-	StartURL        string     `json:"start_url"`
-	Display         string     `json:"display"`
-	ThemeColor      string     `json:"theme_color,omitempty"`
-	BackgroundColor string     `json:"background_color,omitempty"`
-	Icons           []IconSpec `json:"icons,omitempty"`
-	PrecacheURLs    []string   `json:"precache_urls,omitempty"`
-	BuildHash       string     `json:"build_hash"`
+// ShareTargetFileConfig describes an accepted file input group for Web Share Target.
+type ShareTargetFileConfig struct {
+	Name   string   `json:"name"`
+	Accept []string `json:"accept"`
 }
 
+// ShareTargetParamsConfig maps shared title/text/url/files fields to request parameters.
+type ShareTargetParamsConfig struct {
+	Title string                  `json:"title,omitempty"`
+	Text  string                  `json:"text,omitempty"`
+	URL   string                  `json:"url,omitempty"`
+	Files []ShareTargetFileConfig `json:"files,omitempty"`
+}
+
+// ShareTargetConfig configures the Web Share Target API manifest entry.
+type ShareTargetConfig struct {
+	Action  string                  `json:"action"`
+	Method  string                  `json:"method,omitempty"`
+	Enctype string                  `json:"enctype,omitempty"`
+	Params  ShareTargetParamsConfig `json:"params"`
+}
+
+// FileHandlerConfig configures a PWA File Handling API manifest entry.
+type FileHandlerConfig struct {
+	Action     string              `json:"action"`
+	Accept     map[string][]string `json:"accept"`
+	Icons      []IconSpec          `json:"icons,omitempty"`
+	LaunchType string              `json:"launch_type,omitempty"`
+}
+
+// ProtocolHandlerConfig configures a custom URL protocol handler manifest entry.
+type ProtocolHandlerConfig struct {
+	Protocol string `json:"protocol"`
+	URL      string `json:"url"`
+}
+
+// ServerConfig configures server-generated PWA manifest and service worker assets.
+type ServerConfig struct {
+	Name             string                  `json:"name"`
+	ShortName        string                  `json:"short_name,omitempty"`
+	StartURL         string                  `json:"start_url"`
+	Display          string                  `json:"display"`
+	ThemeColor       string                  `json:"theme_color,omitempty"`
+	BackgroundColor  string                  `json:"background_color,omitempty"`
+	Icons            []IconSpec              `json:"icons,omitempty"`
+	ShareTarget      *ShareTargetConfig      `json:"share_target,omitempty"`
+	FileHandlers     []FileHandlerConfig     `json:"file_handlers,omitempty"`
+	ProtocolHandlers []ProtocolHandlerConfig `json:"protocol_handlers,omitempty"`
+	PrecacheURLs     []string                `json:"precache_urls,omitempty"`
+	BuildHash        string                  `json:"build_hash"`
+}
+
+// ManifestConfig is an alias for ServerConfig for callers constructing manifest-only configs.
+type ManifestConfig = ServerConfig
+
 type manifestPayload struct {
-	Name            string     `json:"name"`
-	ShortName       string     `json:"short_name,omitempty"`
-	StartURL        string     `json:"start_url"`
-	Display         string     `json:"display"`
-	ThemeColor      string     `json:"theme_color,omitempty"`
-	BackgroundColor string     `json:"background_color,omitempty"`
-	Icons           []IconSpec `json:"icons,omitempty"`
+	Name             string                  `json:"name"`
+	ShortName        string                  `json:"short_name,omitempty"`
+	StartURL         string                  `json:"start_url"`
+	Display          string                  `json:"display"`
+	ThemeColor       string                  `json:"theme_color,omitempty"`
+	BackgroundColor  string                  `json:"background_color,omitempty"`
+	Icons            []IconSpec              `json:"icons,omitempty"`
+	ShareTarget      *ShareTargetConfig      `json:"share_target,omitempty"`
+	FileHandlers     []FileHandlerConfig     `json:"file_handlers,omitempty"`
+	ProtocolHandlers []ProtocolHandlerConfig `json:"protocol_handlers,omitempty"`
 }
 
 func normalizeServerConfig(cfg ServerConfig) ServerConfig {
@@ -55,13 +100,16 @@ func normalizeServerConfig(cfg ServerConfig) ServerConfig {
 func ManifestJSON(cfg ServerConfig) []byte {
 	cfg = normalizeServerConfig(cfg)
 	m := manifestPayload{
-		Name:            cfg.Name,
-		ShortName:       cfg.ShortName,
-		StartURL:        cfg.StartURL,
-		Display:         cfg.Display,
-		ThemeColor:      cfg.ThemeColor,
-		BackgroundColor: cfg.BackgroundColor,
-		Icons:           cfg.Icons,
+		Name:             cfg.Name,
+		ShortName:        cfg.ShortName,
+		StartURL:         cfg.StartURL,
+		Display:          cfg.Display,
+		ThemeColor:       cfg.ThemeColor,
+		BackgroundColor:  cfg.BackgroundColor,
+		Icons:            cfg.Icons,
+		ShareTarget:      cfg.ShareTarget,
+		FileHandlers:     cfg.FileHandlers,
+		ProtocolHandlers: cfg.ProtocolHandlers,
 	}
 	data, _ := json.MarshalIndent(m, "", "  ")
 	return data
@@ -167,6 +215,86 @@ self.addEventListener("fetch", (event) => {
         .catch(() => caches.match(req))
     );
   }
+});
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json() || {};
+    } catch (_) {
+      try {
+        payload = { body: event.data.text() };
+      } catch (_) {
+        payload = {};
+      }
+    }
+  }
+  const title = (typeof payload.title === "string" && payload.title) ? payload.title : "Notification";
+  const options = {
+    body: typeof payload.body === "string" ? payload.body : "",
+    data: {
+      url: typeof payload.url === "string" ? payload.url : "/",
+      data: payload.data !== undefined ? payload.data : ""
+    }
+  };
+  if (typeof payload.icon === "string" && payload.icon) {
+    options.icon = payload.icon;
+  }
+  if (typeof payload.badge === "string" && payload.badge) {
+    options.badge = payload.badge;
+  }
+  if (typeof payload.tag === "string" && payload.tag) {
+    options.tag = payload.tag;
+  }
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const rawUrl = (event.notification.data && typeof event.notification.data.url === "string" && event.notification.data.url) || "/";
+  let targetUrl = self.location.origin + "/";
+  try {
+    const parsed = new URL(rawUrl, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      targetUrl = parsed.href;
+    }
+  } catch (_) {}
+
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (let i = 0; i < windowClients.length; i++) {
+        const client = windowClients[i];
+        if (client.url === targetUrl && typeof client.focus === "function") {
+          return client.focus();
+        }
+      }
+      if (typeof self.clients.openWindow === "function") {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
+});
+
+self.addEventListener("sync", (event) => {
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (let i = 0; i < windowClients.length; i++) {
+        windowClients[i].postMessage({ type: "fw-bg-sync", tag: event.tag });
+      }
+    })
+  );
+});
+
+self.addEventListener("periodicsync", (event) => {
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (let i = 0; i < windowClients.length; i++) {
+        windowClients[i].postMessage({ type: "fw-periodic-sync", tag: event.tag });
+      }
+    })
+  );
 });
 `)
 	return buf.Bytes()

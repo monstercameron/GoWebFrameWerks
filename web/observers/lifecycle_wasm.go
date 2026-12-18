@@ -71,9 +71,15 @@ func OnPageHide(ctx context.Context, fn func()) {
 	})
 }
 
-// OnBeforeUnload attaches a synchronous browser beforeunload listener. When fn
-// returns true, ev.preventDefault() is called and ev.returnValue is set to "".
+// OnBeforeUnload is the low-level browser beforeunload leave-prompt hook. When
+// fn returns true, ev.preventDefault() is called and ev.returnValue is set to "".
 // The listener and js.Func are released automatically on Owner.Dispose() or ctx.Done().
+//
+// Note: This primitive is distinct from app.OnBeforeUnload(ctx, func()), which
+// flushes synchronous state on pagehide and beforeunload without prompting. For
+// synchronous state flushing use app.OnBeforeUnload; for unsaved-changes leave
+// prompts covering both SPA route navigation and browser unload, prefer
+// router.GuardDirty or router.GuardAutoSave.
 func OnBeforeUnload(ctx context.Context, fn func() (prompt bool)) {
 	if fn == nil || lifecycleScopeClosed(ctx) {
 		return

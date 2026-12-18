@@ -1,8 +1,9 @@
 // Package device provides typed Go wrappers for browser device and platform
-// APIs (File/FileList, Clipboard, Geolocation, Notifications, Share, Fullscreen,
-// WakeLock, Permissions, Gamepad, NetworkInfo, ScreenOrientation,
-// HardwareConcurrency, PreferredLanguages, Vibrate, and DownloadBlob) with
-// context-injectable native fallbacks.
+// APIs (File/FileList, Clipboard text & images, Geolocation get/watch,
+// Notifications & Badging, PointerLock, Share, Fullscreen, WakeLock,
+// Permissions, Gamepad, NetworkInfo, ScreenOrientation, HardwareConcurrency,
+// PreferredLanguages, Vibrate, and DownloadBlob) with context-injectable
+// native fallbacks.
 package device
 
 import (
@@ -10,8 +11,11 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 var (
@@ -99,6 +103,13 @@ type GeoPosition struct {
 	Timestamp int64
 }
 
+// GeoOptions configures Geolocation API calls such as WatchPosition.
+type GeoOptions struct {
+	EnableHighAccuracy bool
+	Timeout            time.Duration
+	MaximumAge         time.Duration
+}
+
 // NotificationPermission represents the browser notification permission state.
 type NotificationPermission string
 
@@ -110,6 +121,32 @@ const (
 	// NotificationDenied indicates the user denied notification permission.
 	NotificationDenied NotificationPermission = "denied"
 )
+
+// NotificationAction describes an interactive action button on a persistent notification.
+type NotificationAction struct {
+	Action string
+	Title  string
+	Icon   string
+}
+
+// NotificationOptions configures ShowNotificationWithOptions.
+type NotificationOptions struct {
+	Title              string
+	Body               string
+	Icon               string
+	Badge              string
+	Image              string
+	Tag                string
+	Lang               string
+	Dir                string
+	Data               string
+	Actions            []NotificationAction
+	Silent             bool
+	RequireInteraction bool
+	Renotify           bool
+	OnClick            func()
+	OnClose            func()
+}
 
 // ShareData describes content passed to the Web Share API.
 type ShareData struct {
@@ -189,4 +226,75 @@ func normalizeDownloadMimeType(mimeType string) string {
 		return "application/octet-stream"
 	}
 	return mimeType
+}
+
+func normalizeClipboardImageMIME(mimeType string) string {
+	mimeType = strings.TrimSpace(mimeType)
+	if mimeType == "" {
+		return "image/png"
+	}
+	return mimeType
+}
+
+func cloneNotificationOptions(opts NotificationOptions) NotificationOptions {
+	out := opts
+	if len(opts.Actions) > 0 {
+		out.Actions = make([]NotificationAction, len(opts.Actions))
+		copy(out.Actions, opts.Actions)
+	}
+	return out
+}
+
+func scopeClosed(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	if ctx.Err() != nil {
+		return true
+	}
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil && o.Disposed() {
+		return true
+	}
+	return false
+}
+
+// bindCleanup ties fn to both ctx cancellation and rx.Owner disposal, returning
+// an idempotent manual trigger that also unregisters the context hook.
+func bindCleanup(ctx context.Context, fn func()) func() {
+	var (
+		mu        sync.Mutex
+		done      bool
+		stopAfter func() bool
+	)
+	cleanup := func() {
+		mu.Lock()
+		if done {
+			mu.Unlock()
+			return
+		}
+		done = true
+		sa := stopAfter
+		stopAfter = nil
+		mu.Unlock()
+
+		if sa != nil {
+			sa()
+		}
+		if fn != nil {
+			fn()
+		}
+	}
+	if ctx != nil {
+		if ctx.Done() != nil {
+			mu.Lock()
+			if !done {
+				stopAfter = context.AfterFunc(ctx, cleanup)
+			}
+			mu.Unlock()
+		}
+		if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+			o.OnCleanup(cleanup)
+		}
+	}
+	return cleanup
 }

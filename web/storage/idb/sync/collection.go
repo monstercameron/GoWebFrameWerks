@@ -1,10 +1,11 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	gosync "sync"
@@ -1144,8 +1145,8 @@ func (c *Collection[T]) sortedPeersLocked() []PeerState {
 	for _, ps := range c.peers {
 		out = append(out, ps)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].PeerID < out[j].PeerID
+	slices.SortFunc(out, func(a, b PeerState) int {
+		return cmp.Compare(a.PeerID, b.PeerID)
 	})
 	return out
 }

@@ -21,6 +21,10 @@ type beforeUnloadEntry struct {
 
 // LifecycleHooks provides context-injectable synchronous triggers for pagehide,
 // visibilitychange (hidden), and beforeunload lifecycle callbacks in tests.
+//
+// For application code: use app.OnBeforeUnload for synchronous state flushing
+// on hide/unload, and router.GuardDirty or router.GuardAutoSave for
+// unsaved-changes leave-confirmation prompts.
 type LifecycleHooks struct {
 	mu           sync.Mutex
 	nextID       uint64
