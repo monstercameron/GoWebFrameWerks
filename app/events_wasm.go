@@ -5,7 +5,6 @@ package app
 import (
 	"context"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall/js"
@@ -14,6 +13,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -572,130 +572,7 @@ func (em *eventManager) execUserHandler(e *eventEntry, data view.EventData) {
 }
 
 func snapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
-	evType := jsString(ev.Get("type"))
-	d := view.EventData{
-		Type:             evType,
-		Value:            jsString(target.Get("value")),
-		Checked:          jsBool(target.Get("checked")),
-		Key:              jsString(ev.Get("key")),
-		Code:             jsString(ev.Get("code")),
-		CtrlKey:          jsBool(ev.Get("ctrlKey")),
-		MetaKey:          jsBool(ev.Get("metaKey")),
-		ShiftKey:         jsBool(ev.Get("shiftKey")),
-		AltKey:           jsBool(ev.Get("altKey")),
-		Button:           jsInt(ev.Get("button")),
-		ClientX:          jsFloat(ev.Get("clientX")),
-		ClientY:          jsFloat(ev.Get("clientY")),
-		DefaultPrevented: jsBool(ev.Get("defaultPrevented")),
-		RawVal:           ev,
-	}
-
-	// Populate specialized properties strictly by event family so common
-	// keyboard/input events avoid extra JS interop crossings.
-	switch {
-	case evType == "click" || evType == "dblclick" || evType == "auxclick" || evType == "contextmenu" ||
-		strings.HasPrefix(evType, "mouse"):
-		snapshotMouseFields(&d, ev)
-
-	case strings.HasPrefix(evType, "pointer") || evType == "gotpointercapture" || evType == "lostpointercapture":
-		snapshotMouseFields(&d, ev)
-		d.PointerID = jsInt(ev.Get("pointerId"))
-		d.PointerType = jsString(ev.Get("pointerType"))
-		d.Pressure = jsFloat(ev.Get("pressure"))
-
-	case evType == "wheel":
-		snapshotMouseFields(&d, ev)
-		d.DeltaX = jsFloat(ev.Get("deltaX"))
-		d.DeltaY = jsFloat(ev.Get("deltaY"))
-		d.DeltaZ = jsFloat(ev.Get("deltaZ"))
-		d.DeltaMode = jsInt(ev.Get("deltaMode"))
-
-	case strings.HasPrefix(evType, "key"):
-		d.Repeat = jsBool(ev.Get("repeat"))
-		d.IsComposing = jsBool(ev.Get("isComposing"))
-
-	case evType == "input" || evType == "beforeinput" || strings.HasPrefix(evType, "composition"):
-		d.IsComposing = jsBool(ev.Get("isComposing"))
-
-	case evType == "change":
-		d.FilesCount = jsFilesCount(target.Get("files"))
-
-	case strings.HasPrefix(evType, "touch"):
-		if touches := ev.Get("touches"); !touches.IsUndefined() && !touches.IsNull() {
-			d.TouchCount = jsInt(touches.Get("length"))
-		}
-
-	case evType == "paste" || evType == "copy" || evType == "cut":
-		if cd := ev.Get("clipboardData"); !cd.IsUndefined() && !cd.IsNull() {
-			d.DataText = jsPlainTextData(cd)
-			d.FilesCount = jsFilesCount(cd.Get("files"))
-		}
-
-	case evType == "drop" || strings.HasPrefix(evType, "drag"):
-		snapshotMouseFields(&d, ev)
-		if dt := ev.Get("dataTransfer"); !dt.IsUndefined() && !dt.IsNull() {
-			d.DataText = jsPlainTextData(dt)
-			d.FilesCount = jsFilesCount(dt.Get("files"))
-		}
-
-	case evType == "scroll" || evType == "scrollend":
-		top := target.Get("scrollTop")
-		left := target.Get("scrollLeft")
-		if top.Type() != js.TypeNumber && left.Type() != js.TypeNumber {
-			if se := target.Get("scrollingElement"); !se.IsUndefined() && !se.IsNull() {
-				top = se.Get("scrollTop")
-				left = se.Get("scrollLeft")
-			}
-		}
-		d.ScrollTop = jsFloat(top)
-		d.ScrollLeft = jsFloat(left)
-
-	case strings.HasPrefix(evType, "transition"):
-		d.PropertyName = jsString(ev.Get("propertyName"))
-
-	case strings.HasPrefix(evType, "animation"):
-		d.AnimationName = jsString(ev.Get("animationName"))
-	}
-
-	d.PreventFn = func() {
-		if !ev.IsUndefined() && !ev.IsNull() {
-			ev.Call("preventDefault")
-		}
-	}
-	d.StopFn = func() {
-		*stopped = true
-		if !ev.IsUndefined() && !ev.IsNull() {
-			ev.Call("stopPropagation")
-		}
-	}
-	return d
-}
-
-func snapshotMouseFields(d *view.EventData, ev js.Value) {
-	d.Buttons = jsInt(ev.Get("buttons"))
-	d.Detail = jsInt(ev.Get("detail"))
-	d.PageX = jsFloat(ev.Get("pageX"))
-	d.PageY = jsFloat(ev.Get("pageY"))
-	d.ScreenX = jsFloat(ev.Get("screenX"))
-	d.ScreenY = jsFloat(ev.Get("screenY"))
-	d.OffsetX = jsFloat(ev.Get("offsetX"))
-	d.OffsetY = jsFloat(ev.Get("offsetY"))
-	d.MovementX = jsFloat(ev.Get("movementX"))
-	d.MovementY = jsFloat(ev.Get("movementY"))
-}
-
-func jsPlainTextData(transfer js.Value) string {
-	if transfer.Get("getData").Type() != js.TypeFunction {
-		return ""
-	}
-	return jsString(transfer.Call("getData", "text/plain"))
-}
-
-func jsFilesCount(files js.Value) int {
-	if files.IsUndefined() || files.IsNull() {
-		return 0
-	}
-	return jsInt(files.Get("length"))
+	return wasmel.SnapshotEventData(ev, target, stopped)
 }
 
 func jsString(v js.Value) string {

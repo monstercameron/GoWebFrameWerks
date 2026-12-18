@@ -5,6 +5,8 @@ package virtual
 import (
 	"context"
 	"math"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
@@ -119,11 +121,16 @@ type Options struct {
 	// Overscan is the number of extra rows to render above and below the
 	// visible viewport. Values <= 0 default to 5.
 	Overscan int
-	// ViewportHeight is the initial fallback viewport height in pixels used
-	// before web/observers.ObserveResize reports the container height.
+	// ViewportHeight is an optional initial fallback viewport height in pixels used
+	// before web/observers.ObserveResize reports the container height (primarily for
+	// fluid containers such as Height: css.Percent(100) or CSS grid sizing). When
+	// Height is a pixel length (e.g. css.Px(500)) and ViewportHeight is 0, List
+	// automatically derives ViewportHeight from Height so you only need to set Height.
 	ViewportHeight float64
 	// Height, when non-empty, applies css.Height(Height) directly to the scroll
-	// container so callers do not need wrapper grid/flex sizing tricks.
+	// container so callers do not need wrapper grid/flex sizing tricks. Pixel lengths
+	// (e.g. css.Px(500)) also initialize the initial viewport range height when
+	// ViewportHeight is 0.
 	Height css.Length
 	// ContainerItems are additional items (h.ID, h.Data, tw.Class, css.Style,
 	// h.Aria, h.Role, etc.) appended directly to the scroll container element.
@@ -319,6 +326,9 @@ func newListState[K comparable, T any](ctx context.Context, list *rx.KeyedList[K
 	initVH := opts.ViewportHeight
 	if initVH < 0 || math.IsNaN(initVH) || math.IsInf(initVH, 0) {
 		initVH = 0
+	}
+	if initVH == 0 && opts.Height != "" {
+		initVH = parsePxLength(string(opts.Height))
 	}
 
 	st := &listState{
@@ -535,4 +545,16 @@ func List[K comparable, T any](
 		),
 	)
 	return h.Div(containerItems...)
+}
+
+func parsePxLength(s string) float64 {
+	s = strings.TrimSpace(s)
+	if len(s) < 3 || !strings.HasSuffix(s, "px") {
+		return 0
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s[:len(s)-2]), 64)
+	if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
 }

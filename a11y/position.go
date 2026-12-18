@@ -1,0 +1,359 @@
+package a11y
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// Placement specifies where an overlay popup is positioned relative to its anchor.
+type Placement uint8
+
+const (
+	// BottomStart aligns the popup below the anchor, flush with the start (left) edge.
+	BottomStart Placement = iota
+	// Bottom centers the popup below the anchor.
+	Bottom
+	// BottomEnd aligns the popup below the anchor, flush with the end (right) edge.
+	BottomEnd
+	// TopStart aligns the popup above the anchor, flush with the start (left) edge.
+	TopStart
+	// Top centers the popup above the anchor.
+	Top
+	// TopEnd aligns the popup above the anchor, flush with the end (right) edge.
+	TopEnd
+	// RightStart aligns the popup to the right of the anchor, flush with the top edge.
+	RightStart
+	// Right centers the popup to the right of the anchor.
+	Right
+	// RightEnd aligns the popup to the right of the anchor, flush with the bottom edge.
+	RightEnd
+	// LeftStart aligns the popup to the left of the anchor, flush with the top edge.
+	LeftStart
+	// Left centers the popup to the left of the anchor.
+	Left
+	// LeftEnd aligns the popup to the left of the anchor, flush with the bottom edge.
+	LeftEnd
+)
+
+// String returns the canonical hyphenated placement name.
+func (p Placement) String() string {
+	switch p {
+	case BottomStart:
+		return "bottom-start"
+	case Bottom:
+		return "bottom"
+	case BottomEnd:
+		return "bottom-end"
+	case TopStart:
+		return "top-start"
+	case Top:
+		return "top"
+	case TopEnd:
+		return "top-end"
+	case RightStart:
+		return "right-start"
+	case Right:
+		return "right"
+	case RightEnd:
+		return "right-end"
+	case LeftStart:
+		return "left-start"
+	case Left:
+		return "left"
+	case LeftEnd:
+		return "left-end"
+	default:
+		return "bottom-start"
+	}
+}
+
+// Rect represents a rectangle in viewport coordinates.
+type Rect struct {
+	X, Y, Width, Height float64
+}
+
+// PositionOptions configures viewport-aware overlay positioning.
+type PositionOptions struct {
+	Placement Placement
+	Offset    float64
+	Padding   float64
+	Flip      bool
+	Shift     bool
+}
+
+// DefaultPositionOptions returns the recommended defaults for overlay positioning
+// (BottomStart, 6px offset, 8px viewport padding, Flip enabled, Shift enabled).
+func DefaultPositionOptions() PositionOptions {
+	return PositionOptions{
+		Placement: BottomStart,
+		Offset:    6,
+		Padding:   8,
+		Flip:      true,
+		Shift:     true,
+	}
+}
+
+// OverlayPosition holds the resolved coordinates, final placement, and flags
+// indicating whether flipping or cross-axis shifting occurred.
+type OverlayPosition struct {
+	X, Y      float64
+	Placement Placement
+	Flipped   bool
+	Shifted   bool
+}
+
+// ComputeOverlayPosition calculates the viewport-aware position for popup
+// relative to anchor inside viewport according to opts.
+func ComputeOverlayPosition(anchor, popup, viewport Rect, opts PositionOptions) OverlayPosition {
+	placement := normalizePlacement(opts.Placement)
+	x, y := rawPlacementCoords(anchor, popup, placement, opts.Offset)
+	flipped := false
+	shifted := false
+
+	if opts.Flip && hasAxisSize(viewport, placement) {
+		curOverflow := mainAxisOverflow(x, y, popup, viewport, placement, opts.Padding)
+		if curOverflow > 0 {
+			opp := oppositePlacement(placement)
+			fx, fy := rawPlacementCoords(anchor, popup, opp, opts.Offset)
+			oppOverflow := mainAxisOverflow(fx, fy, popup, viewport, opp, opts.Padding)
+			if oppOverflow < curOverflow {
+				x, y = fx, fy
+				placement = opp
+				flipped = true
+			}
+		}
+	}
+
+	if opts.Shift {
+		if isVerticalPlacement(placement) {
+			if viewport.Width > 0 {
+				minX := viewport.X + opts.Padding
+				maxX := viewport.X + viewport.Width - popup.Width - opts.Padding
+				if maxX < minX {
+					maxX = minX
+				}
+				nx := clampFloat(x, minX, maxX)
+				if nx != x {
+					x = nx
+					shifted = true
+				}
+			}
+		} else if viewport.Height > 0 {
+			minY := viewport.Y + opts.Padding
+			maxY := viewport.Y + viewport.Height - popup.Height - opts.Padding
+			if maxY < minY {
+				maxY = minY
+			}
+			ny := clampFloat(y, minY, maxY)
+			if ny != y {
+				y = ny
+				shifted = true
+			}
+		}
+	}
+
+	return OverlayPosition{
+		X:         x,
+		Y:         y,
+		Placement: placement,
+		Flipped:   flipped,
+		Shifted:   shifted,
+	}
+}
+
+func normalizePlacement(p Placement) Placement {
+	if p > LeftEnd {
+		return BottomStart
+	}
+	return p
+}
+
+func isVerticalPlacement(p Placement) bool {
+	return p <= TopEnd
+}
+
+func hasAxisSize(viewport Rect, p Placement) bool {
+	if isVerticalPlacement(p) {
+		return viewport.Height > 0
+	}
+	return viewport.Width > 0
+}
+
+func oppositePlacement(p Placement) Placement {
+	switch p {
+	case BottomStart:
+		return TopStart
+	case Bottom:
+		return Top
+	case BottomEnd:
+		return TopEnd
+	case TopStart:
+		return BottomStart
+	case Top:
+		return Bottom
+	case TopEnd:
+		return BottomEnd
+	case RightStart:
+		return LeftStart
+	case Right:
+		return Left
+	case RightEnd:
+		return LeftEnd
+	case LeftStart:
+		return RightStart
+	case Left:
+		return Right
+	case LeftEnd:
+		return RightEnd
+	default:
+		return BottomStart
+	}
+}
+
+func rawPlacementCoords(anchor, popup Rect, p Placement, offset float64) (x, y float64) {
+	switch p {
+	case BottomStart:
+		return anchor.X, anchor.Y + anchor.Height + offset
+	case Bottom:
+		return anchor.X + (anchor.Width-popup.Width)/2, anchor.Y + anchor.Height + offset
+	case BottomEnd:
+		return anchor.X + anchor.Width - popup.Width, anchor.Y + anchor.Height + offset
+	case TopStart:
+		return anchor.X, anchor.Y - popup.Height - offset
+	case Top:
+		return anchor.X + (anchor.Width-popup.Width)/2, anchor.Y - popup.Height - offset
+	case TopEnd:
+		return anchor.X + anchor.Width - popup.Width, anchor.Y - popup.Height - offset
+	case RightStart:
+		return anchor.X + anchor.Width + offset, anchor.Y
+	case Right:
+		return anchor.X + anchor.Width + offset, anchor.Y + (anchor.Height-popup.Height)/2
+	case RightEnd:
+		return anchor.X + anchor.Width + offset, anchor.Y + anchor.Height - popup.Height
+	case LeftStart:
+		return anchor.X - popup.Width - offset, anchor.Y
+	case Left:
+		return anchor.X - popup.Width - offset, anchor.Y + (anchor.Height-popup.Height)/2
+	case LeftEnd:
+		return anchor.X - popup.Width - offset, anchor.Y + anchor.Height - popup.Height
+	default:
+		return anchor.X, anchor.Y + anchor.Height + offset
+	}
+}
+
+func mainAxisOverflow(x, y float64, popup, viewport Rect, p Placement, padding float64) float64 {
+	var ov float64
+	switch p {
+	case BottomStart, Bottom, BottomEnd:
+		ov = (y + popup.Height) - (viewport.Y + viewport.Height - padding)
+	case TopStart, Top, TopEnd:
+		ov = (viewport.Y + padding) - y
+	case RightStart, Right, RightEnd:
+		ov = (x + popup.Width) - (viewport.X + viewport.Width - padding)
+	case LeftStart, Left, LeftEnd:
+		ov = (viewport.X + padding) - x
+	}
+	if ov < 0 {
+		return 0
+	}
+	return ov
+}
+
+func clampFloat(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+var overlayBaseStyle = css.Style(
+	css.Position("fixed"),
+	css.Top(css.Px(0)),
+	css.Left(css.Px(0)),
+	css.Transform("translate3d(var(--fw-ov-x), var(--fw-ov-y), 0)"),
+)
+
+// PositionedOverlay holds reactive viewport-aware coordinates and placement
+// for an overlay popup anchored to another element.
+type PositionedOverlay struct {
+	anchor    *h.ElRef
+	popup     *h.ElRef
+	opts      PositionOptions
+	x         *rx.Signal[float64]
+	y         *rx.Signal[float64]
+	placement *rx.Signal[Placement]
+	updateFn  func()
+}
+
+// PositionOverlay binds popup to anchor using viewport-aware positioning.
+// On js/wasm it reads bounding rects from the DOM and listens for scroll
+// (capture, passive) and resize events, cleaning up automatically when ctx's
+// owner is disposed. On native builds Update is a safe no-op initialized from
+// the element refs' current BoundingRect values.
+func PositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts PositionOptions) *PositionedOverlay {
+	return platformPositionOverlay(ctx, anchor, popup, opts)
+}
+
+func newPositionedOverlay(anchor, popup *h.ElRef, opts PositionOptions, initial OverlayPosition) *PositionedOverlay {
+	return &PositionedOverlay{
+		anchor:    anchor,
+		popup:     popup,
+		opts:      opts,
+		x:         rx.New(initial.X),
+		y:         rx.New(initial.Y),
+		placement: rx.New(initial.Placement),
+	}
+}
+
+// X returns the reactive horizontal viewport offset in pixels.
+func (o *PositionedOverlay) X() rx.Read[float64] {
+	if o == nil {
+		return nil
+	}
+	return o.x
+}
+
+// Y returns the reactive vertical viewport offset in pixels.
+func (o *PositionedOverlay) Y() rx.Read[float64] {
+	if o == nil {
+		return nil
+	}
+	return o.y
+}
+
+// Placement returns the reactive resolved placement (reflecting any flip).
+func (o *PositionedOverlay) Placement() rx.Read[Placement] {
+	if o == nil {
+		return nil
+	}
+	return o.placement
+}
+
+// Update recomputes the overlay position from the current DOM geometry.
+// Safe no-op on native builds or nil receivers.
+func (o *PositionedOverlay) Update() {
+	if o == nil || o.updateFn == nil {
+		return
+	}
+	o.updateFn()
+}
+
+// Style returns a Strict-CSP composable h.Item positioning the overlay via a
+// compiled stylesheet class and reactive CSS custom properties (--fw-ov-x,
+// --fw-ov-y) with zero inline style attributes.
+func (o *PositionedOverlay) Style() h.Item {
+	if o == nil {
+		return nil
+	}
+	return h.Items(
+		overlayBaseStyle,
+		css.BindPx("--fw-ov-x", o.x.Get),
+		css.BindPx("--fw-ov-y", o.y.Get),
+	)
+}

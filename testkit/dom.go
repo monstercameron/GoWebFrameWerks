@@ -126,6 +126,300 @@ func (h *headlessHandle) IsConnected() bool {
 
 func (h *headlessHandle) RawJS() (any, bool) { return nil, false }
 
+var _ view.DOMQueryHandle = (*headlessHandle)(nil)
+
+func nodeHandle(d *TestDOM, n *domNode) view.ElementHandle {
+	if n == nil {
+		return nil
+	}
+	if n.handle != nil {
+		return n.handle
+	}
+	return &headlessHandle{dom: d, el: n}
+}
+
+func (h *headlessHandle) AddClass(classes ...string) {
+	if h == nil || h.dom == nil || h.el == nil || len(classes) == 0 {
+		return
+	}
+	h.dom.mu.Lock()
+	for _, raw := range classes {
+		for _, c := range strings.Fields(raw) {
+			if c != "" && !slices.Contains(h.el.classes, c) {
+				h.el.classes = append(h.el.classes, c)
+			}
+		}
+	}
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) RemoveClass(classes ...string) {
+	if h == nil || h.dom == nil || h.el == nil || len(classes) == 0 {
+		return
+	}
+	h.dom.mu.Lock()
+	for _, raw := range classes {
+		for _, c := range strings.Fields(raw) {
+			if c != "" {
+				h.el.classes = slices.DeleteFunc(h.el.classes, func(x string) bool { return x == c })
+			}
+		}
+	}
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) ToggleClass(class string) {
+	if h == nil || h.dom == nil || h.el == nil || class == "" {
+		return
+	}
+	h.dom.mu.Lock()
+	if slices.Contains(h.el.classes, class) {
+		h.el.classes = slices.DeleteFunc(h.el.classes, func(x string) bool { return x == class })
+	} else {
+		h.el.classes = append(h.el.classes, class)
+	}
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) HasClass(class string) bool {
+	if h == nil || h.dom == nil || h.el == nil || class == "" {
+		return false
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	return slices.Contains(h.el.classes, class)
+}
+
+func (h *headlessHandle) GetAttr(name string) (string, bool) {
+	if h == nil || h.dom == nil || h.el == nil || name == "" {
+		return "", false
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	if strings.EqualFold(name, "class") {
+		if len(h.el.classes) == 0 {
+			return "", false
+		}
+		return strings.Join(h.el.classes, " "), true
+	}
+	if v, ok := h.el.attrs[name]; ok {
+		return v, true
+	}
+	if h.el.bools[name] {
+		return "", true
+	}
+	return "", false
+}
+
+func (h *headlessHandle) SetAttr(name, value string) {
+	if h == nil || h.dom == nil || h.el == nil || name == "" {
+		return
+	}
+	h.dom.mu.Lock()
+	if h.el.attrs == nil {
+		h.el.attrs = make(map[string]string)
+	}
+	if strings.EqualFold(name, "class") {
+		h.el.classes = nil
+		for _, c := range strings.Fields(value) {
+			if c != "" && !slices.Contains(h.el.classes, c) {
+				h.el.classes = append(h.el.classes, c)
+			}
+		}
+	} else {
+		h.el.attrs[name] = value
+		if name == "value" {
+			h.el.value = value
+			h.el.hasValue = true
+		}
+	}
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) Dataset() map[string]string {
+	if h == nil || h.dom == nil || h.el == nil {
+		return nil
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	return nodeDatasetLocked(h.el)
+}
+
+func nodeDatasetLocked(n *domNode) map[string]string {
+	if n == nil || len(n.attrs) == 0 {
+		return nil
+	}
+	var out map[string]string
+	for k, v := range n.attrs {
+		if strings.HasPrefix(k, "data-") {
+			if out == nil {
+				out = make(map[string]string, 4)
+			}
+			out[strings.TrimPrefix(k, "data-")] = v
+		}
+	}
+	return out
+}
+
+func (h *headlessHandle) Closest(selector string) view.ElementHandle {
+	if h == nil || h.dom == nil || h.el == nil || selector == "" {
+		return nil
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	for cur := h.el; cur != nil; cur = cur.parent {
+		if cur.kind == kindElement && matchSelectorOrRole(cur, selector) {
+			return nodeHandle(h.dom, cur)
+		}
+	}
+	return nil
+}
+
+func (h *headlessHandle) Matches(selector string) bool {
+	if h == nil || h.dom == nil || h.el == nil || selector == "" {
+		return false
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	return h.el.kind == kindElement && matchSelectorOrRole(h.el, selector)
+}
+
+func (h *headlessHandle) Find(selector string) view.ElementHandle {
+	if h == nil || h.dom == nil || h.el == nil || selector == "" {
+		return nil
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	for _, c := range h.el.children {
+		if found := findNodeDFS(c, func(n *domNode) bool {
+			return n.kind == kindElement && matchSelectorOrRole(n, selector)
+		}); found != nil {
+			return nodeHandle(h.dom, found)
+		}
+	}
+	return nil
+}
+
+func (h *headlessHandle) FindAll(selector string) []view.ElementHandle {
+	if h == nil || h.dom == nil || h.el == nil || selector == "" {
+		return nil
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	var matches []*domNode
+	for _, c := range h.el.children {
+		collectNodesDFS(c, func(n *domNode) bool {
+			return n.kind == kindElement && matchSelectorOrRole(n, selector)
+		}, &matches)
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]view.ElementHandle, len(matches))
+	for i, m := range matches {
+		out[i] = nodeHandle(h.dom, m)
+	}
+	return out
+}
+
+type testkitEventTarget struct {
+	dom *TestDOM
+	el  *domNode
+}
+
+func (t testkitEventTarget) EventDataset() map[string]string {
+	if t.dom == nil || t.el == nil {
+		return nil
+	}
+	t.dom.mu.RLock()
+	defer t.dom.mu.RUnlock()
+	return nodeDatasetLocked(t.el)
+}
+
+var _ view.DatasetProvider = testkitEventTarget{}
+
+func (h *headlessHandle) AddListener(event string, fn func(view.EventData), capture bool) func() {
+	if h == nil || h.dom == nil || h.el == nil || event == "" || fn == nil {
+		return func() {}
+	}
+	ev := strings.ToLower(event)
+	id := h.dom.nextID.Add(1)
+	hnd := view.EventHandler{
+		Event:   ev,
+		Capture: capture,
+		Fn: func(d view.EventData) {
+			fn(d)
+		},
+	}
+	h.dom.mu.Lock()
+	if h.el.events == nil {
+		h.el.events = make(map[string][]view.EventHandler)
+	}
+	idx := len(h.el.events[ev])
+	h.el.events[ev] = append(h.el.events[ev], hnd)
+	if h.dom.removableListeners == nil {
+		h.dom.removableListeners = make(map[uint64]removableListenerRef)
+	}
+	h.dom.removableListeners[id] = removableListenerRef{node: h.el, event: ev, fnIdx: idx}
+	h.dom.mu.Unlock()
+	return h.dom.makeListenerRemover(id)
+}
+
+func (h *headlessHandle) AddDelegatedListener(event, selector string, fn func(view.EventData, view.ElementHandle)) func() {
+	if h == nil || h.dom == nil || h.el == nil || event == "" || selector == "" || fn == nil {
+		return func() {}
+	}
+	container := h.el
+	dom := h.dom
+	return h.AddListener(event, func(d view.EventData) {
+		var target *domNode
+		if tet, ok := d.RawVal.(testkitEventTarget); ok && tet.el != nil {
+			target = tet.el
+		} else {
+			return
+		}
+		dom.mu.RLock()
+		var matched *domNode
+		for cur := target; cur != nil; cur = cur.parent {
+			if cur.kind == kindElement && matchSelectorOrRole(cur, selector) {
+				matched = cur
+				break
+			}
+			if cur == container {
+				break
+			}
+		}
+		dom.mu.RUnlock()
+		if matched != nil {
+			fn(d, nodeHandle(dom, matched))
+		}
+	}, false)
+}
+
+type removableListenerRef struct {
+	node  *domNode
+	event string
+	fnIdx int
+}
+
+func (d *TestDOM) makeListenerRemover(id uint64) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			d.mu.Lock()
+			ref, ok := d.removableListeners[id]
+			if ok {
+				delete(d.removableListeners, id)
+				if ref.node != nil && ref.fnIdx >= 0 && ref.fnIdx < len(ref.node.events[ref.event]) {
+					// Zero out Fn in-place so sibling indices remain valid.
+					ref.node.events[ref.event][ref.fnIdx].Fn = nil
+				}
+			}
+			d.mu.Unlock()
+		})
+	}
+}
+
 type suspenseCtxKey struct{}
 
 type suspenseTracker struct {
@@ -160,29 +454,61 @@ type globalEventEntry struct {
 // TestDOM is a reactive headless DOM tree for testing GoWebFrameWerks UIs
 // without a browser.
 type TestDOM struct {
-	t            testing.TB
-	env          *Env
-	ctx          context.Context
-	owner        *rx.Owner
-	mu           sync.RWMutex
-	root         *domNode
-	focused      *domNode
-	title        string
-	titleTmpl    string
-	meta         map[string]string
-	globalEvents map[string][]globalEventEntry
-	nextID       atomic.Uint64
+	t                  testing.TB
+	env                *Env
+	ctx                context.Context
+	owner              *rx.Owner
+	mu                 sync.RWMutex
+	root               *domNode
+	focused            *domNode
+	title              string
+	titleTmpl          string
+	meta               map[string]string
+	globalEvents       map[string][]globalEventEntry
+	removableListeners map[uint64]removableListenerRef
+	nextID             atomic.Uint64
 }
 
 func newTestDOM(t testing.TB, env *Env, ctx context.Context, owner *rx.Owner) *TestDOM {
-	return &TestDOM{
+	d := &TestDOM{
 		t:     t,
 		env:   env,
 		ctx:   ctx,
 		owner: owner,
-		root:  &domNode{kind: kindRoot},
+		root:  &domNode{kind: kindRoot, events: make(map[string][]view.EventHandler)},
 		meta:  make(map[string]string),
 	}
+	d.root.handle = &headlessHandle{dom: d, el: d.root}
+	return d
+}
+
+func (d *TestDOM) delegateDocument(event, selector string, fn func(view.EventData, view.ElementHandle)) func() {
+	if d == nil || d.root == nil || d.root.handle == nil {
+		return func() {}
+	}
+	return d.root.handle.AddDelegatedListener(event, selector, fn)
+}
+
+// QueryAllHandles returns ElementHandles for all elements matching selector,
+// satisfying app.EnhanceRoot so app.Enhance can run in native Go tests.
+func (d *TestDOM) QueryAllHandles(selector string) []view.ElementHandle {
+	if d == nil || selector == "" {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var matches []*domNode
+	collectNodesDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && matchSelectorOrRole(n, selector)
+	}, &matches)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]view.ElementHandle, len(matches))
+	for i, m := range matches {
+		out[i] = nodeHandle(d, m)
+	}
+	return out
 }
 
 func (d *TestDOM) dispose() {
@@ -190,6 +516,7 @@ func (d *TestDOM) dispose() {
 		return
 	}
 	d.owner.Dispose()
+	d.clearChildren(d.root)
 }
 
 // Flush drains all pending reactive computations on this TestDOM's runtime.
@@ -306,6 +633,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 	if node == nil {
 		return
 	}
+	ctx = view.WithDocumentDelegator(ctx, d.delegateDocument)
 	switch n := node.(type) {
 	case view.NoneNode, *view.NoneNode:
 		return
@@ -784,6 +1112,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 		children     []view.Node
 		refs         []view.RefBinding
 		mountHooks   []view.MountHook
+		unmountHooks []view.UnmountHook
 	)
 
 	addClass := func(cls string) {
@@ -968,6 +1297,9 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 		case view.MountHook:
 			mountHooks = append(mountHooks, it)
 
+		case view.UnmountHook:
+			unmountHooks = append(unmountHooks, it)
+
 		case view.HeadDirective:
 			d.applyHeadDirective(it, ctx)
 
@@ -995,9 +1327,29 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 		d.mountNode(ctx, node, child)
 	}
 
+	owner, _ := rx.OwnerFromContext(ctx)
 	for _, ref := range refs {
 		if ref.Bind != nil {
-			ref.Bind(node.handle)
+			rb := ref
+			rb.Bind(node.handle)
+			if owner != nil {
+				owner.OnCleanup(func() {
+					rb.Bind(nil)
+				})
+			}
+		}
+	}
+	for _, uh := range unmountHooks {
+		if uh.Fn != nil && owner != nil {
+			fn := uh.Fn
+			owner.OnCleanup(func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						owner.ReportError(&app.PanicError{Value: rec})
+					}
+				}()
+				fn(node.handle)
+			})
 		}
 	}
 	for _, mh := range mountHooks {
@@ -1394,24 +1746,92 @@ func (d *TestDOM) QueryAll(selectorOrRole string) []*TestEl {
 }
 
 func matchSelectorOrRole(n *domNode, q string) bool {
-	switch {
-	case strings.HasPrefix(q, "#"):
-		return n.attrs["id"] == q[1:]
-	case strings.HasPrefix(q, "."):
-		return slices.Contains(n.classes, q[1:])
-	case strings.HasPrefix(q, "[") && strings.HasSuffix(q, "]"):
-		inner := q[1 : len(q)-1]
-		if k, v, ok := strings.Cut(inner, "="); ok {
-			v = strings.Trim(v, `"'`)
-			return n.attrs[k] == v
-		}
-		if _, ok := n.attrs[inner]; ok {
-			return true
-		}
-		return n.bools[inner]
-	default:
-		return n.tag == strings.ToLower(q) || implicitRole(n) == q
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return false
 	}
+	if strings.ContainsRune(q, ',') {
+		for _, part := range strings.Split(q, ",") {
+			if matchSimpleCSS(n, strings.TrimSpace(part)) {
+				return true
+			}
+		}
+		return false
+	}
+	return matchSimpleCSS(n, q)
+}
+
+func matchSimpleCSS(n *domNode, q string) bool {
+	if q == "" {
+		return false
+	}
+	// Fast path for single-token selectors (no compound combinators).
+	i := 0
+	matchedAny := false
+	for i < len(q) {
+		switch q[i] {
+		case '#':
+			i++
+			start := i
+			for i < len(q) && q[i] != '.' && q[i] != '#' && q[i] != '[' {
+				i++
+			}
+			id := q[start:i]
+			if id == "" || n.attrs["id"] != id {
+				return false
+			}
+			matchedAny = true
+		case '.':
+			i++
+			start := i
+			for i < len(q) && q[i] != '.' && q[i] != '#' && q[i] != '[' {
+				i++
+			}
+			cls := q[start:i]
+			if cls == "" || !slices.Contains(n.classes, cls) {
+				return false
+			}
+			matchedAny = true
+		case '[':
+			end := strings.IndexByte(q[i:], ']')
+			if end < 0 {
+				return false
+			}
+			inner := q[i+1 : i+end]
+			i += end + 1
+			if k, v, ok := strings.Cut(inner, "="); ok {
+				k = strings.TrimSpace(k)
+				v = strings.Trim(strings.TrimSpace(v), `"'`)
+				if n.attrs[k] != v {
+					return false
+				}
+			} else {
+				k = strings.TrimSpace(inner)
+				if _, ok := n.attrs[k]; !ok && !n.bools[k] {
+					return false
+				}
+			}
+			matchedAny = true
+		default:
+			start := i
+			for i < len(q) && q[i] != '.' && q[i] != '#' && q[i] != '[' {
+				i++
+			}
+			tok := q[start:i]
+			if tok == "" {
+				return false
+			}
+			if tok == "*" {
+				matchedAny = true
+				continue
+			}
+			if n.tag != strings.ToLower(tok) && implicitRole(n) != tok {
+				return false
+			}
+			matchedAny = true
+		}
+	}
+	return matchedAny
 }
 
 // TestEl wraps a queried headless DOM element for assertions and interactions.
@@ -1574,6 +1994,9 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 	if len(chain) == 0 {
 		return false
 	}
+	if data.RawVal == nil {
+		data.RawVal = testkitEventTarget{dom: e.dom, el: chain[0]}
+	}
 
 	invokeNode := func(target *domNode, captureOnly, bubbleOnly bool) {
 		e.dom.mu.RLock()
@@ -1614,6 +2037,9 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 	if !stopped && !isNonBubblingEvent(name) {
 		for i := 1; i < len(chain) && !stopped; i++ {
 			invokeNode(chain[i], false, true)
+		}
+		if !stopped && e.dom.root != nil {
+			invokeNode(e.dom.root, false, true)
 		}
 	}
 

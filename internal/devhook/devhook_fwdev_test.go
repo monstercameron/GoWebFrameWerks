@@ -146,6 +146,7 @@ func TestConcurrentDevHook(t *testing.T) {
 		ResetCausal()
 		ResetPerfTrace()
 		ResetScaleProfile()
+		ResetOwnerLifetimes()
 		UnregisterSignal("concurrent")
 	})
 
@@ -166,6 +167,11 @@ func TestConcurrentDevHook(t *testing.T) {
 				RecordListCopy("list-"+strconv.Itoa(id), i+1)
 				RecordRecompute("comp#"+strconv.Itoa(id), float64(i)+0.5)
 				_ = ScaleProfileSnapshot()
+				oid := uint64(id*100 + i + 1)
+				RecordOwnerCreate(oid, 0, "owner-"+strconv.Itoa(id))
+				RecordOwnerCleanup(oid, "site")
+				_ = OwnerLifetimes()
+				RecordOwnerDispose(oid)
 			}
 		}(g)
 	}
@@ -657,5 +663,143 @@ func TestScaleProfileRecordingAndBounds(t *testing.T) {
 	ResetScaleProfile()
 	if after := ScaleProfileSnapshot(); len(after.ListCopies) != 0 || len(after.Recomputes) != 0 {
 		t.Fatalf("ScaleProfileSnapshot() after second reset = %+v, want empty", after)
+	}
+}
+
+func TestOwnerLifetimesAndLeakDetection(t *testing.T) {
+	t.Cleanup(func() {
+		ResetOwnerLifetimes()
+		SetNowMsHook(nil)
+	})
+	ResetOwnerLifetimes()
+
+	if got := OwnerLifetimes(); got != nil {
+		t.Fatalf("OwnerLifetimes() after reset = %+v, want nil", got)
+	}
+
+	now := 100.0
+	SetNowMsHook(func() float64 { return now })
+
+	// Create root owner #1 and three sibling children #10, #11, #12.
+	RecordOwnerCreate(1, 0, "AppRoot")
+	now = 150.0
+	RecordOwnerCreate(10, 1, "RowA")
+	RecordOwnerCreate(11, 1, "RowB")
+	RecordOwnerCreate(12, 1, "RowLeak")
+
+	// Register cleanups: RowA=1, RowB=1, RowLeak=8 (sibling outlier: 8 >= 3*1 and delta >= 4).
+	RecordOwnerCleanup(10, "rowA:sub")
+	RecordOwnerCleanup(11, "rowB:sub")
+	for i := 0; i < 8; i++ {
+		RecordOwnerCleanup(12, "rowLeak:listener#"+strconv.Itoa(i))
+	}
+
+	// Create owner #20 hitting the hard leak threshold (>= 16).
+	RecordOwnerCreate(20, 0, "HeavyOwner")
+	for i := 0; i < leakCleanupThreshold+4; i++ {
+		RecordOwnerCleanup(20, "heavy:cb#"+strconv.Itoa(i))
+	}
+
+	// Auto-create via RecordOwnerCleanup for unknown owner #30 (zero ID ignored).
+	RecordOwnerCleanup(0, "ignored")
+	RecordOwnerCleanup(30, "orphan:cb")
+
+	// Advance clock to verify AgeMS calculation.
+	now = 450.0
+	snap := OwnerLifetimes()
+	if len(snap) != 6 {
+		t.Fatalf("len(OwnerLifetimes()) = %d, want 6 (%+v)", len(snap), snap)
+	}
+
+	// Sorted order: LeakSuspect first, then CleanupCount descending.
+	if snap[0].OwnerID != 20 || !snap[0].LeakSuspect || snap[0].CleanupCount != leakCleanupThreshold+4 {
+		t.Fatalf("snap[0] = %+v, want HeavyOwner #20 leak suspect with %d cleanups", snap[0], leakCleanupThreshold+4)
+	}
+	if snap[0].AgeMS != 300 {
+		t.Fatalf("snap[0].AgeMS = %d, want 300", snap[0].AgeMS)
+	}
+	if snap[1].OwnerID != 12 || !snap[1].LeakSuspect || snap[1].CleanupCount != 8 {
+		t.Fatalf("snap[1] = %+v, want RowLeak #12 sibling-outlier leak suspect with 8 cleanups", snap[1])
+	}
+
+	byID := make(map[uint64]OwnerLifetimeInfo, len(snap))
+	for _, info := range snap {
+		byID[info.OwnerID] = info
+	}
+	if byID[1].ChildCount != 3 || byID[1].AgeMS != 350 || byID[1].LeakSuspect {
+		t.Fatalf("AppRoot #1 = %+v, want ChildCount=3 AgeMS=350 LeakSuspect=false", byID[1])
+	}
+	if byID[10].LeakSuspect || byID[11].LeakSuspect {
+		t.Fatalf("RowA/RowB unexpectedly flagged: %+v / %+v", byID[10], byID[11])
+	}
+	if byID[30].CleanupCount != 1 || len(byID[30].CleanupLabels) != 1 || byID[30].CleanupLabels[0] != "orphan:cb" {
+		t.Fatalf("orphan #30 = %+v, want auto-created with 1 cleanup", byID[30])
+	}
+
+	// Verify defensive copy of CleanupLabels.
+	snap[0].CleanupLabels[0] = "mutated"
+	again := OwnerLifetimes()
+	if again[0].CleanupLabels[0] == "mutated" {
+		t.Fatal("OwnerLifetimes() did not return a defensive copy of CleanupLabels")
+	}
+
+	// Verify label cap doesn't stop CleanupCount from incrementing.
+	RecordOwnerCreate(40, 0, "ManyLabels")
+	for i := 0; i < maxOwnerCleanupLabels+10; i++ {
+		RecordOwnerCleanup(40, "lbl#"+strconv.Itoa(i))
+	}
+	for _, info := range OwnerLifetimes() {
+		if info.OwnerID == 40 {
+			if info.CleanupCount != maxOwnerCleanupLabels+10 {
+				t.Fatalf("owner #40 CleanupCount = %d, want %d", info.CleanupCount, maxOwnerCleanupLabels+10)
+			}
+			if len(info.CleanupLabels) != maxOwnerCleanupLabels {
+				t.Fatalf("owner #40 len(CleanupLabels) = %d, want cap %d", len(info.CleanupLabels), maxOwnerCleanupLabels)
+			}
+		}
+	}
+
+	// Disposing RowLeak removes it cleanly and updates AppRoot's ChildCount.
+	RecordOwnerDispose(12)
+	RecordOwnerDispose(20)
+	RecordOwnerDispose(30)
+	RecordOwnerDispose(40)
+	RecordOwnerDispose(0) // no-op
+	afterDispose := OwnerLifetimes()
+	if len(afterDispose) != 3 {
+		t.Fatalf("len(OwnerLifetimes()) after dispose = %d, want 3 (%+v)", len(afterDispose), afterDispose)
+	}
+	for _, info := range afterDispose {
+		if info.OwnerID == 12 || info.OwnerID == 20 {
+			t.Fatalf("disposed owner #%d still present in snapshot", info.OwnerID)
+		}
+		if info.OwnerID == 1 && info.ChildCount != 2 {
+			t.Fatalf("AppRoot ChildCount after disposing child = %d, want 2", info.ChildCount)
+		}
+	}
+
+	// DOM bridge: RegisterOwnerDOM/UnregisterOwnerDOM automatically track lifetime.
+	type domStub struct{ name string }
+	el := &domStub{name: "card"}
+	RegisterOwnerDOM(el, OwnerMeta{ID: 77, Name: "Card", ParentID: 1})
+	found77 := false
+	for _, info := range OwnerLifetimes() {
+		if info.OwnerID == 77 && info.Label == "Card" && info.ParentID == 1 {
+			found77 = true
+		}
+	}
+	if !found77 {
+		t.Fatal("RegisterOwnerDOM did not register owner #77 in OwnerLifetimes")
+	}
+	UnregisterOwnerDOM(el)
+	for _, info := range OwnerLifetimes() {
+		if info.OwnerID == 77 {
+			t.Fatal("UnregisterOwnerDOM did not remove owner #77 from OwnerLifetimes")
+		}
+	}
+
+	ResetOwnerLifetimes()
+	if got := OwnerLifetimes(); got != nil {
+		t.Fatalf("OwnerLifetimes() after final reset = %+v, want nil", got)
 	}
 }

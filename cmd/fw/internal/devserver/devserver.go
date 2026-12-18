@@ -40,6 +40,7 @@ type Options struct {
 	Config       config.Config
 	JSONStream   bool
 	FastNoDwarf  bool
+	ProdParity   bool
 	UpstreamAddr string
 	BuildFunc    func(context.Context) (builder.BuildResult, error)
 	OnEvent      func(Event)

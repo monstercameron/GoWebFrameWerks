@@ -1123,6 +1123,121 @@ func TestGridHelpersAndValidation(t *testing.T) {
 	}
 }
 
+func TestGridTrackBuilders(t *testing.T) {
+	trackCases := []struct {
+		name string
+		got  css.GridTrack
+		want css.GridTrack
+	}{
+		{"AutoTrack", css.AutoTrack, "auto"},
+		{"MinContent", css.MinContent, "min-content"},
+		{"MaxContent", css.MaxContent, "max-content"},
+		{"FrInt", css.Fr(1), "1fr"},
+		{"FrFloat", css.Fr(1.5), "1.5fr"},
+		{"FrZero", css.Fr(0), "0fr"},
+		{"FrNegZero", css.Fr(math.Copysign(0, -1)), "0fr"},
+		{"FrNeg", css.Fr(-2), "0fr"},
+		{"FrNaN", css.Fr(math.NaN()), "0fr"},
+		{"FrPosInf", css.Fr(math.Inf(1)), "0fr"},
+		{"FrNegInf", css.Fr(math.Inf(-1)), "0fr"},
+		{"PxTrack", css.PxTrack(240), "240px"},
+		{"PxTrackFloat", css.PxTrack(12.5), "12.5px"},
+		{"PxTrackZero", css.PxTrack(0), "0px"},
+		{"PxTrackNeg", css.PxTrack(-10), "0px"},
+		{"PxTrackNaN", css.PxTrack(math.NaN()), "0px"},
+		{"PxTrackInf", css.PxTrack(math.Inf(1)), "0px"},
+		{"PercentTrack", css.PercentTrack(50), "50%"},
+		{"PercentTrackFloat", css.PercentTrack(33.3), "33.3%"},
+		{"PercentTrackNeg", css.PercentTrack(-5), "0%"},
+		{"PercentTrackNaN", css.PercentTrack(math.NaN()), "0%"},
+		{"PercentTrackInf", css.PercentTrack(math.Inf(-1)), "0%"},
+		{"MinMaxPxFr", css.MinMax(css.PxTrack(0), css.Fr(1)), "minmax(0px, 1fr)"},
+		{"MinMaxKeywords", css.MinMax(css.MinContent, css.MaxContent), "minmax(min-content, max-content)"},
+		{"MinMaxEmptyDefaultsAuto", css.MinMax("", css.Fr(1)), "minmax(auto, 1fr)"},
+		{"Repeat", css.Repeat(3, css.Fr(1)), "repeat(3, 1fr)"},
+		{"RepeatZeroClamped", css.Repeat(0, css.Fr(1)), "repeat(1, 1fr)"},
+		{"RepeatNegClamped", css.Repeat(-4, css.PxTrack(100)), "repeat(1, 100px)"},
+		{"RepeatNestedMinMax", css.Repeat(2, css.MinMax(css.PxTrack(0), css.Fr(1))), "repeat(2, minmax(0px, 1fr))"},
+		{"RepeatAutoFill", css.RepeatAutoFill(css.PxTrack(240), css.Fr(1)), "repeat(auto-fill, minmax(240px, 1fr))"},
+		{"RepeatAutoFit", css.RepeatAutoFit(css.PxTrack(180), css.Fr(1)), "repeat(auto-fit, minmax(180px, 1fr))"},
+	}
+	for _, tc := range trackCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Fatalf("got %q, want %q", tc.got, tc.want)
+			}
+		})
+	}
+
+	ruleCases := []struct {
+		name string
+		rule css.Rule
+		want string
+	}{
+		{
+			"GridColsTracksMulti",
+			css.GridColsTracks(css.PxTrack(240), css.MinMax(css.PxTrack(0), css.Fr(1)), css.AutoTrack),
+			"grid-template-columns:240px minmax(0px, 1fr) auto",
+		},
+		{
+			"GridColsTracksRepeatAutoFit",
+			css.GridColsTracks(css.RepeatAutoFit(css.PxTrack(200), css.Fr(1))),
+			"grid-template-columns:repeat(auto-fit, minmax(200px, 1fr))",
+		},
+		{
+			"GridColsTracksEmpty",
+			css.GridColsTracks(),
+			"grid-template-columns:none",
+		},
+		{
+			"GridColsTracksBlankOnly",
+			css.GridColsTracks("", "   "),
+			"grid-template-columns:none",
+		},
+		{
+			"GridColsTracksSkipsBlank",
+			css.GridColsTracks(css.Fr(1), "", css.Fr(2)),
+			"grid-template-columns:1fr 2fr",
+		},
+		{
+			"GridRowsTracksMulti",
+			css.GridRowsTracks(css.AutoTrack, css.MinMax(css.PxTrack(0), css.Fr(1)), css.PercentTrack(20)),
+			"grid-template-rows:auto minmax(0px, 1fr) 20%",
+		},
+		{
+			"GridRowsTracksRepeat",
+			css.GridRowsTracks(css.Repeat(3, css.Fr(1))),
+			"grid-template-rows:repeat(3, 1fr)",
+		},
+		{
+			"GridRowsTracksEmpty",
+			css.GridRowsTracks(),
+			"grid-template-rows:none",
+		},
+	}
+	for _, tc := range ruleCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := css.Style(css.DisplayGrid(), tc.rule)
+			got := s.StyleEntries()[0].CSS
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("%s: got %q, want substring %q", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	// Cast raw injection payloads must still be rejected by CSS validation.
+	for _, fn := range []func(){
+		func() { _ = css.MinMax(css.GridTrack("0px; color: red"), css.Fr(1)) },
+		func() { _ = css.Repeat(2, css.GridTrack("1fr } body { display: none")) },
+		func() { _ = css.RepeatAutoFill(css.GridTrack("url(javascript:alert(1))"), css.Fr(1)) },
+		func() { _ = css.RepeatAutoFit(css.PxTrack(100), css.GridTrack("</style>")) },
+		func() { _ = css.GridColsTracks(css.GridTrack("1fr; color: red")) },
+		func() { _ = css.GridRowsTracks(css.GridTrack("1fr { background: red }")) },
+	} {
+		assertPanicsCode(t, errcode.SecRawCSSEscape, fn)
+	}
+}
+
 func BenchmarkStyle(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {

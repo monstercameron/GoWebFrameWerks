@@ -1,6 +1,7 @@
 package h
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
@@ -26,7 +27,50 @@ const (
 
 // Event represents a portable, synchronously-snapshotted browser DOM event.
 type Event struct {
-	data view.EventData
+	data      view.EventData
+	dataset   map[string]string
+	matchedEl *ElRef
+}
+
+// Data returns the value of the data-<key> attribute on the matched delegated
+// element (or event target when available), or "" if absent.
+func (e Event) Data(key string) string {
+	if key == "" {
+		return ""
+	}
+	if e.dataset != nil {
+		if v, ok := e.dataset[key]; ok {
+			return v
+		}
+	}
+	if e.matchedEl != nil {
+		return e.matchedEl.Data(key)
+	}
+	if dp, ok := e.data.RawVal.(view.DatasetProvider); ok && dp != nil {
+		if ds := dp.EventDataset(); ds != nil {
+			return ds[key]
+		}
+	}
+	return ""
+}
+
+// DataInt parses Data(key) as a base-10 integer.
+func (e Event) DataInt(key string) (int, bool) {
+	s := e.Data(key)
+	if s == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// MatchedEl returns the *ElRef matching the selector in a delegated event
+// handler (h.Delegate or h.DelegateDocument), or nil for non-delegated events.
+func (e Event) MatchedEl() *ElRef {
+	return e.matchedEl
 }
 
 // NewEvent wraps a view.EventData snapshot into a portable h.Event.

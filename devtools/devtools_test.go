@@ -303,3 +303,50 @@ func TestScaleProfileDefaultAndFWDev(t *testing.T) {
 		t.Fatalf("ScaleProfile() after ResetScaleProfile = %+v, want empty", after)
 	}
 }
+
+func TestOwnerLifetimesDefaultAndFWDev(t *testing.T) {
+	if !devhook.Enabled {
+		devhook.RecordOwnerCreate(1, 0, "Root")
+		devhook.RecordOwnerCleanup(1, "cleanup")
+		if got := devtools.OwnerLifetimes(); got != nil {
+			t.Fatalf("OwnerLifetimes() in !fwdev = %+v, want nil", got)
+		}
+		devhook.RecordOwnerDispose(1)
+		return
+	}
+
+	t.Cleanup(func() {
+		devhook.ResetOwnerLifetimes()
+		devhook.SetNowMsHook(nil)
+	})
+	devhook.ResetOwnerLifetimes()
+
+	now := 50.0
+	devhook.SetNowMsHook(func() float64 { return now })
+
+	devhook.RecordOwnerCreate(1, 0, "App")
+	devhook.RecordOwnerCreate(2, 1, "Dialog")
+	devhook.RecordOwnerCleanup(2, "dialog:esc")
+	for i := 0; i < 16; i++ {
+		devhook.RecordOwnerCleanup(2, "dialog:sub")
+	}
+
+	now = 250.0
+	snap := devtools.OwnerLifetimes()
+	if len(snap) != 2 {
+		t.Fatalf("len(devtools.OwnerLifetimes()) = %d, want 2 (%+v)", len(snap), snap)
+	}
+	if snap[0].OwnerID != 2 || snap[0].Label != "Dialog" || !snap[0].LeakSuspect || snap[0].CleanupCount != 17 || snap[0].AgeMS != 200 {
+		t.Fatalf("snap[0] = %+v, want Dialog #2 LeakSuspect=true CleanupCount=17 AgeMS=200", snap[0])
+	}
+	if snap[1].OwnerID != 1 || snap[1].ChildCount != 1 || snap[1].LeakSuspect {
+		t.Fatalf("snap[1] = %+v, want App #1 ChildCount=1 LeakSuspect=false", snap[1])
+	}
+
+	// Disposal removes owner & cleanups cleanly.
+	devhook.RecordOwnerDispose(2)
+	after := devtools.OwnerLifetimes()
+	if len(after) != 1 || after[0].OwnerID != 1 || after[0].ChildCount != 0 {
+		t.Fatalf("OwnerLifetimes() after dispose = %+v, want only App #1 with ChildCount=0", after)
+	}
+}

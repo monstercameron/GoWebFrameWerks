@@ -3,6 +3,8 @@ package rx_test
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -674,4 +676,264 @@ func BenchmarkDerivedList100kBatch1000Update(b *testing.B) {
 			}
 		})
 	}
+}
+
+type benchTaskRow struct {
+	ID       int
+	Title    string
+	Status   string
+	Category string
+	Assignee string
+	Priority int
+	Score    int
+	Done     bool
+}
+
+func makeBenchTaskRows(n int) []benchTaskRow {
+	statuses := [...]string{"open", "in-progress", "review", "blocked", "done"}
+	categories := [...]string{"backend", "frontend", "infra", "perf", "security", "docs"}
+	assignees := [...]string{"alice", "bob", "charlie", "dana", "evan", "fiona"}
+	prefixes := [...]string{"Audit", "Build", "Cache", "Debug", "Emit", "Fix", "Guard", "Harden", "Index", "Join", "Keep", "Link", "Merge", "Normalize", "Optimize", "Patch"}
+	rows := make([]benchTaskRow, n)
+	for i := range n {
+		p := prefixes[(i*7+3)%len(prefixes)]
+		rows[i] = benchTaskRow{
+			ID:       i + 1,
+			Title:    fmt.Sprintf("%s task #%06d", p, (i*7919)%n),
+			Status:   statuses[i%len(statuses)],
+			Category: categories[i%len(categories)],
+			Assignee: assignees[i%len(assignees)],
+			Priority: i % 5,
+			Score:    (i * 31) % 1000,
+			Done:     i%4 == 0,
+		}
+	}
+	return rows
+}
+
+func BenchmarkDerivedList100kSortUnderGC(b *testing.B) {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	const total = 100_000
+	items := makeBenchTaskRows(total)
+	src := rx.NewKeyedList(items, func(r benchTaskRow) int { return r.ID })
+
+	asc := rx.New(true)
+	cmpAsc := func(a, b benchTaskRow) int { return cmp.Compare(a.Title, b.Title) }
+	cmpDesc := func(a, b benchTaskRow) int { return cmp.Compare(b.Title, a.Title) }
+
+	derived := rx.NewDerivedListWithState(ctx, src, rx.DerivedListStateOptions[benchTaskRow, bool]{
+		State: func(tr *rx.Track) bool {
+			return asc.Get(tr)
+		},
+		Compare: func(isAsc bool) func(a, b benchTaskRow) int {
+			if isAsc {
+				return cmpAsc
+			}
+			return cmpDesc
+		},
+	})
+	if derived.PeekLen() != total {
+		b.Fatalf("derived PeekLen = %d, want %d", derived.PeekLen(), total)
+	}
+
+	// Warm up one flip so steady-state scratch buffers are established.
+	asc.Set(false)
+	asc.Set(true)
+
+	// Keep concurrent GC active during sorting to prove pointer-free index sorting
+	// triggers zero GC write-barrier stalls.
+	doneGC := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(15 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-doneGC:
+				return
+			case <-ticker.C:
+				runtime.GC()
+			}
+		}
+	}()
+	defer close(doneGC)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		asc.Set(i&1 == 1)
+	}
+	b.StopTimer()
+}
+
+func TestDerivedListWithStateAndDynamicNoSort(t *testing.T) {
+	t.Parallel()
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	src := rx.NewKeyedList([]derivedRow{
+		{ID: 1, Name: "charlie", Category: "a", Score: 30},
+		{ID: 2, Name: "alpha", Category: "b", Score: 10},
+		{ID: 3, Name: "bravo", Category: "a", Score: 20},
+		{ID: 4, Name: "delta", Category: "a", Score: 10},
+	}, func(r derivedRow) int { return r.ID })
+
+	type filterState struct {
+		category string
+		sortMode string // "", "score-asc", "name-desc"
+	}
+
+	catSig := rx.New("a")
+	sortSig := rx.New("")
+
+	var stats []rx.RebuildStats
+	var cmpCalls atomic.Int64
+
+	derived := rx.NewDerivedListWithState(ctx, src, rx.DerivedListStateOptions[derivedRow, filterState]{
+		State: func(tr *rx.Track) filterState {
+			return filterState{
+				category: catSig.Get(tr),
+				sortMode: sortSig.Get(tr),
+			}
+		},
+		Filter: func(item derivedRow, st filterState) bool {
+			return st.category == "" || item.Category == st.category
+		},
+		Compare: func(st filterState) func(a, b derivedRow) int {
+			switch st.sortMode {
+			case "score-asc":
+				return func(a, b derivedRow) int {
+					cmpCalls.Add(1)
+					return cmp.Compare(a.Score, b.Score)
+				}
+			case "name-desc":
+				return func(a, b derivedRow) int {
+					cmpCalls.Add(1)
+					return cmp.Compare(b.Name, a.Name)
+				}
+			default:
+				return nil // no sort!
+			}
+		},
+		OnRebuild: func(rs rx.RebuildStats) {
+			stats = append(stats, rs)
+		},
+	})
+
+	// 1. Initial build with Compare == nil must preserve source order and invoke comparator 0 times.
+	if got := derived.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 3, 4}) {
+		t.Fatalf("initial unsorted keys = %v, want [1 3 4]", got)
+	}
+	if cmpCalls.Load() != 0 {
+		t.Fatalf("comparator called %d times when Compare(state) returned nil, want 0", cmpCalls.Load())
+	}
+	if len(stats) != 1 || stats[0].Incremental || stats[0].SourceLen != 4 || stats[0].ResultLen != 3 || stats[0].Duration < 0 {
+		t.Fatalf("initial RebuildStats = %+v, want 1 full rebuild (src=4, res=3)", stats)
+	}
+
+	// 2. Enable sorting ("score-asc") -> full rebuild, sorted by Score ascending.
+	sortSig.Set("score-asc")
+	if got := derived.Keys(rx.Untracked()); !slices.Equal(got, []int{4, 3, 1}) {
+		t.Fatalf("score-asc keys = %v, want [4 3 1]", got)
+	}
+	if cmpCalls.Load() == 0 {
+		t.Fatalf("expected comparator to run when sortMode=score-asc")
+	}
+	if len(stats) != 2 || stats[1].Incremental || stats[1].SourceLen != 4 || stats[1].ResultLen != 3 {
+		t.Fatalf("after sortMode=score-asc stats = %+v", stats)
+	}
+
+	// 3. Incremental source UpdateKey -> Incremental: true!
+	src.UpdateKey(3, func(r *derivedRow) { r.Score = 25 })
+	if got := derived.Keys(rx.Untracked()); !slices.Equal(got, []int{4, 3, 1}) {
+		t.Fatalf("after incremental UpdateKey keys = %v, want [4 3 1]", got)
+	}
+	if len(stats) != 3 || !stats[2].Incremental || stats[2].SourceLen != 4 || stats[2].ResultLen != 3 {
+		t.Fatalf("expected incremental RebuildStats on UpdateKey, got %+v", stats)
+	}
+
+	// 4. Switch back to Compare == nil ("") -> skips sort completely and restores source order!
+	cmpCalls.Store(0)
+	sortSig.Set("")
+	if got := derived.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 3, 4}) {
+		t.Fatalf("back to unsorted keys = %v, want [1 3 4]", got)
+	}
+	if cmpCalls.Load() != 0 {
+		t.Fatalf("comparator called %d times when returning to no-sort, want 0", cmpCalls.Load())
+	}
+
+	// 5. Batch changing both State and source -> single full rebuild.
+	beforeCount := len(stats)
+	rx.Batch(ctx, func() {
+		catSig.Set("")
+		sortSig.Set("name-desc")
+		src.Append(derivedRow{ID: 5, Name: "echo", Category: "b", Score: 50})
+	})
+	if got := derived.Keys(rx.Untracked()); !slices.Equal(got, []int{5, 4, 1, 3, 2}) {
+		t.Fatalf("after batched State+source keys = %v, want [5 4 1 3 2]", got)
+	}
+	if len(stats) != beforeCount+1 {
+		t.Fatalf("batched State+source caused %d rebuilds, want 1", len(stats)-beforeCount)
+	}
+	last := stats[len(stats)-1]
+	if last.Incremental || last.SourceLen != 5 || last.ResultLen != 5 {
+		t.Fatalf("batched RebuildStats = %+v, want full (src=5, res=5)", last)
+	}
+
+	// 6. DerivedListOptions.SkipSort and OnRebuild also skip sort cleanly.
+	skip := rx.New(true)
+	var optCmpCalls atomic.Int64
+	var optStats []rx.RebuildStats
+	derived2 := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+		Deps:     func(tr *rx.Track) { _ = skip.Get(tr) },
+		SkipSort: func() bool { return skip.Peek() },
+		Compare: func(a, b derivedRow) int {
+			optCmpCalls.Add(1)
+			return cmp.Compare(a.Score, b.Score)
+		},
+		OnRebuild: func(rs rx.RebuildStats) {
+			optStats = append(optStats, rs)
+		},
+	})
+	if got := derived2.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("SkipSort=true keys = %v, want [1 2 3 4 5]", got)
+	}
+	if optCmpCalls.Load() != 0 {
+		t.Fatalf("SkipSort=true invoked Compare %d times, want 0", optCmpCalls.Load())
+	}
+	skip.Set(false)
+	if got := derived2.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 4, 3, 1, 5}) {
+		t.Fatalf("SkipSort=false keys = %v, want [2 4 3 1 5]", got)
+	}
+	if optCmpCalls.Load() == 0 || len(optStats) != 2 {
+		t.Fatalf("expected Compare to run and 2 RebuildStats, got cmpCalls=%d stats=%+v", optCmpCalls.Load(), optStats)
+	}
+}
+
+func TestDerivedListAndTimersNoExtraGoroutines(t *testing.T) {
+	// Not parallel to keep goroutine count checks stable.
+	runtime.GC()
+	time.Sleep(10 * time.Millisecond)
+	runtime.Gosched()
+	baseline := runtime.NumGoroutine()
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	src := rx.NewKeyedList([]derivedRow{{ID: 1, Score: 10}}, func(r derivedRow) int { return r.ID })
+
+	for range 20 {
+		_ = rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+			Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
+		})
+		_ = rx.NewDebouncer(ctx, time.Second, func() {})
+		_ = rx.After(ctx, time.Hour, func() {})
+	}
+
+	runtime.Gosched()
+	if got := runtime.NumGoroutine(); got > baseline+2 {
+		owner.Dispose()
+		t.Fatalf("unexpected goroutines spawned for owner-managed DerivedList/timers: baseline=%d current=%d", baseline, got)
+	}
+	owner.Dispose()
 }

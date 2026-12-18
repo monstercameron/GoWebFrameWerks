@@ -21,6 +21,12 @@ const (
 	perfRingSize          = 128
 	maxScaleListCopyKeys  = 128
 	maxScaleRecomputeKeys = 256
+	maxTrackedOwners      = 4096
+	maxOwnerCleanupLabels = 32
+	leakCleanupThreshold  = 16
+	siblingLeakMinCount   = 4
+	siblingLeakMultiplier = 3.0
+	siblingLeakMinDelta   = 4
 )
 
 // CausalEvent records one step in a reactive transaction chain.
@@ -56,6 +62,29 @@ type OwnerMeta struct {
 	ParentID  uint64   `json:"parentId,omitempty"`
 	Signals   []string `json:"signals,omitempty"`
 	BindCount int      `json:"bindCount,omitempty"`
+}
+
+// OwnerLifetimeInfo describes a live reactive owner's lifetime and cleanup registrations.
+type OwnerLifetimeInfo struct {
+	OwnerID       uint64   `json:"ownerId"`
+	ParentID      uint64   `json:"parentId,omitempty"`
+	Label         string   `json:"label"`
+	CreatedAtMS   int64    `json:"createdAtMs"`
+	AgeMS         int64    `json:"ageMs"`
+	CleanupCount  int      `json:"cleanupCount"`
+	CleanupLabels []string `json:"cleanupLabels,omitempty"`
+	ChildCount    int      `json:"childCount"`
+	Disposed      bool     `json:"disposed,omitempty"`
+	LeakSuspect   bool     `json:"leakSuspect,omitempty"`
+}
+
+type ownerLifetimeEntry struct {
+	ownerID       uint64
+	parentID      uint64
+	label         string
+	createdAtMS   int64
+	cleanupCount  int
+	cleanupLabels []string
 }
 
 // ListCopyStat tracks KeyedList.All(t) full-list copy hotspots for a single key.
@@ -104,6 +133,9 @@ var (
 	scaleMu         sync.Mutex
 	scaleListCopies = make(map[string]*ListCopyStat)
 	scaleRecomputes = make(map[string]*RecomputeStat)
+
+	ownerLifeMu sync.Mutex
+	ownerLives  = make(map[uint64]*ownerLifetimeEntry)
 )
 
 func RegisterSignal(key string, get func() any, set func(any) bool, typeTag string) {
@@ -435,7 +467,9 @@ func RegisterOwnerDOM(el any, meta OwnerMeta) {
 		fn(el, cloned)
 		return
 	}
-	safeOwnerSet(el, cloned)
+	if safeOwnerSet(el, cloned) && cloned.ID != 0 {
+		RecordOwnerCreate(cloned.ID, cloned.ParentID, cloned.Name)
+	}
 }
 
 // UnregisterOwnerDOM removes reactive owner metadata associated with a DOM element.
@@ -450,7 +484,9 @@ func UnregisterOwnerDOM(el any) {
 		fn(el)
 		return
 	}
-	safeOwnerDelete(el)
+	if ownerID := safeOwnerDelete(el); ownerID != 0 {
+		RecordOwnerDispose(ownerID)
+	}
 }
 
 // LookupOwnerDOM looks up reactive owner metadata associated with a DOM element.
@@ -475,18 +511,31 @@ func LookupOwnerDOM(el any) (OwnerMeta, bool) {
 	return cloneOwnerMeta(meta), true
 }
 
-func safeOwnerSet(el any, meta OwnerMeta) {
-	defer func() { _ = recover() }()
+func safeOwnerSet(el any, meta OwnerMeta) (stored bool) {
+	defer func() {
+		if recover() != nil {
+			stored = false
+		}
+	}()
 	mu.Lock()
 	defer mu.Unlock()
 	ownerDOM[el] = meta
+	return true
 }
 
-func safeOwnerDelete(el any) {
-	defer func() { _ = recover() }()
+func safeOwnerDelete(el any) (ownerID uint64) {
+	defer func() {
+		if recover() != nil {
+			ownerID = 0
+		}
+	}()
 	mu.Lock()
 	defer mu.Unlock()
+	if meta, ok := ownerDOM[el]; ok {
+		ownerID = meta.ID
+	}
 	delete(ownerDOM, el)
+	return ownerID
 }
 
 func safeOwnerLookup(el any) (meta OwnerMeta, ok bool) {
@@ -500,6 +549,186 @@ func safeOwnerLookup(el any) (meta OwnerMeta, ok bool) {
 	defer mu.RUnlock()
 	meta, ok = ownerDOM[el]
 	return meta, ok
+}
+
+// RecordOwnerCreate registers or updates a live reactive owner in the lifetime inspector.
+func RecordOwnerCreate(ownerID, parentID uint64, label string) {
+	if ownerID == 0 {
+		return
+	}
+	nowMS := int64(NowMs())
+	ownerLifeMu.Lock()
+	if existing, ok := ownerLives[ownerID]; ok {
+		if parentID != 0 {
+			existing.parentID = parentID
+		}
+		if label != "" {
+			existing.label = label
+		}
+		ownerLifeMu.Unlock()
+		return
+	}
+	if len(ownerLives) >= maxTrackedOwners {
+		ownerLifeMu.Unlock()
+		return
+	}
+	ownerLives[ownerID] = &ownerLifetimeEntry{
+		ownerID:     ownerID,
+		parentID:    parentID,
+		label:       label,
+		createdAtMS: nowMS,
+	}
+	ownerLifeMu.Unlock()
+}
+
+// RecordOwnerCleanup increments the live cleanup count for ownerID and appends non-empty
+// labels up to maxOwnerCleanupLabels. If ownerID is not yet registered, it is auto-created.
+func RecordOwnerCleanup(ownerID uint64, label string) {
+	if ownerID == 0 {
+		return
+	}
+	nowMS := int64(NowMs())
+	ownerLifeMu.Lock()
+	entry, ok := ownerLives[ownerID]
+	if !ok {
+		if len(ownerLives) >= maxTrackedOwners {
+			ownerLifeMu.Unlock()
+			return
+		}
+		entry = &ownerLifetimeEntry{
+			ownerID:     ownerID,
+			createdAtMS: nowMS,
+		}
+		ownerLives[ownerID] = entry
+	}
+	entry.cleanupCount++
+	if label != "" && len(entry.cleanupLabels) < maxOwnerCleanupLabels {
+		entry.cleanupLabels = append(entry.cleanupLabels, label)
+	}
+	ownerLifeMu.Unlock()
+}
+
+// RecordOwnerDispose removes a disposed reactive owner and its cleanup records.
+func RecordOwnerDispose(ownerID uint64) {
+	if ownerID == 0 {
+		return
+	}
+	ownerLifeMu.Lock()
+	delete(ownerLives, ownerID)
+	ownerLifeMu.Unlock()
+}
+
+func isCleanupLeakSuspect(count int, parentID uint64, siblingCounts []int) bool {
+	if count >= leakCleanupThreshold {
+		return true
+	}
+	if parentID == 0 || count < siblingLeakMinCount || len(siblingCounts) < 2 {
+		return false
+	}
+	otherSum := 0
+	otherCount := 0
+	skippedSelf := false
+	for _, sc := range siblingCounts {
+		if !skippedSelf && sc == count {
+			skippedSelf = true
+			continue
+		}
+		otherSum += sc
+		otherCount++
+	}
+	if otherCount == 0 {
+		return false
+	}
+	otherAvg := float64(otherSum) / float64(otherCount)
+	return float64(count) >= siblingLeakMultiplier*otherAvg && (count-int(otherAvg)) >= siblingLeakMinDelta
+}
+
+// OwnerLifetimes returns a sorted snapshot of all currently live reactive owners with
+// age, cleanup counts/labels, direct child counts, and leak-suspect flags.
+func OwnerLifetimes() []OwnerLifetimeInfo {
+	nowMS := int64(NowMs())
+	ownerLifeMu.Lock()
+	if len(ownerLives) == 0 {
+		ownerLifeMu.Unlock()
+		return nil
+	}
+	childCounts := make(map[uint64]int, len(ownerLives))
+	siblingCounts := make(map[uint64][]int, len(ownerLives))
+	raw := make([]ownerLifetimeEntry, 0, len(ownerLives))
+	for _, e := range ownerLives {
+		cp := ownerLifetimeEntry{
+			ownerID:      e.ownerID,
+			parentID:     e.parentID,
+			label:        e.label,
+			createdAtMS:  e.createdAtMS,
+			cleanupCount: e.cleanupCount,
+		}
+		if len(e.cleanupLabels) > 0 {
+			cp.cleanupLabels = make([]string, len(e.cleanupLabels))
+			copy(cp.cleanupLabels, e.cleanupLabels)
+		}
+		raw = append(raw, cp)
+		if e.parentID != 0 {
+			childCounts[e.parentID]++
+			siblingCounts[e.parentID] = append(siblingCounts[e.parentID], e.cleanupCount)
+		}
+	}
+	ownerLifeMu.Unlock()
+
+	out := make([]OwnerLifetimeInfo, len(raw))
+	for i, e := range raw {
+		age := nowMS - e.createdAtMS
+		if age < 0 {
+			age = 0
+		}
+		out[i] = OwnerLifetimeInfo{
+			OwnerID:       e.ownerID,
+			ParentID:      e.parentID,
+			Label:         e.label,
+			CreatedAtMS:   e.createdAtMS,
+			AgeMS:         age,
+			CleanupCount:  e.cleanupCount,
+			CleanupLabels: e.cleanupLabels,
+			ChildCount:    childCounts[e.ownerID],
+			LeakSuspect:   isCleanupLeakSuspect(e.cleanupCount, e.parentID, siblingCounts[e.parentID]),
+		}
+	}
+
+	slices.SortFunc(out, func(a, b OwnerLifetimeInfo) int {
+		if a.LeakSuspect != b.LeakSuspect {
+			if a.LeakSuspect {
+				return -1
+			}
+			return 1
+		}
+		if a.CleanupCount > b.CleanupCount {
+			return -1
+		}
+		if a.CleanupCount < b.CleanupCount {
+			return 1
+		}
+		if a.AgeMS > b.AgeMS {
+			return -1
+		}
+		if a.AgeMS < b.AgeMS {
+			return 1
+		}
+		if a.OwnerID < b.OwnerID {
+			return -1
+		}
+		if a.OwnerID > b.OwnerID {
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// ResetOwnerLifetimes clears all tracked owner lifetime entries.
+func ResetOwnerLifetimes() {
+	ownerLifeMu.Lock()
+	clear(ownerLives)
+	ownerLifeMu.Unlock()
 }
 
 // RecordListCopy records a KeyedList.All(t) full-list copy hotspot into a bounded map.

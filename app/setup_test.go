@@ -343,3 +343,93 @@ func TestMultipleWithSetupComposeInOrderAndPreserveContextOnNil(t *testing.T) {
 		t.Fatalf("HTML missing composed values %q:\n%s", wantText, res.HTML)
 	}
 }
+
+func TestWithProvideFactoryOwnerMemoCleanupSSRAndMountContext(t *testing.T) {
+	type store struct {
+		count   *rx.Signal[int]
+		doubled *rx.Memo[int]
+	}
+	storeKey := rx.NewKey[*store]()
+	nilKey := rx.NewKey[string]()
+
+	var (
+		sawOwner atomic.Int32
+		cleanups atomic.Int32
+	)
+
+	mux := router.New()
+	mux.Handle("/factory", func(ctx context.Context, _ *router.Context) h.Node {
+		st := rx.MustUse(ctx, storeKey)
+		st.count.Set(21)
+		return h.Div(h.T("doubled=" + strconv.Itoa(st.doubled.Peek())))
+	})
+
+	a := New(
+		mux,
+		WithProvideFactory(nilKey, nil), // safe no-op
+		WithProvideFactory(storeKey, func(ctx context.Context) *store {
+			if owner, ok := rx.OwnerFromContext(ctx); ok && owner != nil && !owner.Disposed() {
+				sawOwner.Add(1)
+			}
+			count := rx.New(5)
+			doubled := rx.NewMemo(ctx, func(tr *rx.Track) int {
+				return count.Get(tr) * 2
+			})
+			rx.OnCleanup(ctx, func() {
+				cleanups.Add(1)
+			})
+			return &store{count: count, doubled: doubled}
+		}),
+	)
+
+	t.Run("ssr_route_and_cleanup", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/factory", nil)
+		res, err := a.RenderToString(context.Background(), req)
+		if err != nil {
+			t.Fatalf("RenderToString error: %v", err)
+		}
+		if res.Status != http.StatusOK {
+			t.Fatalf("status = %d, want 200", res.Status)
+		}
+		if !strings.Contains(res.HTML, "doubled=42") {
+			t.Fatalf("SSR HTML missing factory memo value 'doubled=42':\n%s", res.HTML)
+		}
+		if got := sawOwner.Load(); got != 1 {
+			t.Fatalf("factory saw active owner %d times, want 1", got)
+		}
+		if got := cleanups.Load(); got != 1 {
+			t.Fatalf("SSR cleanup ran %d times, want 1", got)
+		}
+	})
+
+	t.Run("client_root_owner_mount_context", func(t *testing.T) {
+		rootCtx, rootOwner := rx.NewRootContext(context.Background())
+		rootCtx = a.ApplySetup(rootCtx)
+
+		st, ok := rx.Use(rootCtx, storeKey)
+		if !ok || st == nil {
+			t.Fatal("expected store provided on mounted root context")
+		}
+		if _, okNil := rx.Use(rootCtx, nilKey); okNil {
+			t.Fatal("nil factory must be a no-op and not provide a value")
+		}
+		if got := st.doubled.Peek(); got != 10 {
+			t.Fatalf("initial memo doubled = %d, want 10", got)
+		}
+		st.count.Set(7)
+		if got := st.doubled.Peek(); got != 14 {
+			t.Fatalf("updated memo doubled = %d, want 14", got)
+		}
+		if got := sawOwner.Load(); got != 2 {
+			t.Fatalf("factory saw active owner %d times, want 2", got)
+		}
+		if got := cleanups.Load(); got != 1 {
+			t.Fatalf("cleanup ran prematurely before rootOwner.Dispose(): %d", got)
+		}
+
+		rootOwner.Dispose()
+		if got := cleanups.Load(); got != 2 {
+			t.Fatalf("expected cleanup on rootOwner.Dispose(), got %d", got)
+		}
+	})
+}

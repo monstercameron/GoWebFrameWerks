@@ -334,7 +334,7 @@ func checkImgAlt(fset *token.FileSet, call *ast.CallExpr, relPath string, ctx a1
 		Line:     pos.Line,
 		Col:      pos.Column,
 		Message:  "h.Img is missing an accessible alt attribute",
-		Hint:     "Add h.Alt(\"description\") for informative images, or h.Alt(\"\") (or h.Aria(\"hidden\", \"true\") / h.Role(\"presentation\")) for decorative images.",
+		Hint:     "Add h.Alt(\"description\") for informative images, or h.Alt(\"\") / h.AriaHidden(true) for decorative images.",
 		Docs:     "docs/error-codes.md#fw-vet-a11y-img-alt",
 	}, true
 }
@@ -1008,6 +1008,429 @@ func checkEffectSSRServerOnly(fset *token.FileSet, f *ast.File, relPath string, 
 	})
 
 	return diags
+}
+
+type a11yDiagKey struct {
+	file string
+	line int
+	col  int
+}
+
+var nonInteractiveClickTags = map[string]bool{
+	"Div":     true,
+	"Span":    true,
+	"P":       true,
+	"Li":      true,
+	"Section": true,
+	"Article": true,
+	"Header":  true,
+	"Footer":  true,
+	"Main":    true,
+	"Img":     true,
+}
+
+var inputLabelTags = map[string]bool{
+	"Input":    true,
+	"Textarea": true,
+	"Select":   true,
+}
+
+var unlabeledInputTypes = map[string]bool{
+	"hidden": true,
+	"submit": true,
+	"button": true,
+	"reset":  true,
+}
+
+// checkA11yWarnings emits Svelte-style compile-time accessibility warnings
+// (all Severity: "warning") for files importing github.com/monstercameron/GoWebFrameWerks/h:
+//   - FW-VET-A11Y-IMG-ALT: h.Img without alt, aria-hidden, presentation role, or spread
+//   - FW-VET-A11Y-CLICK-NON-INTERACTIVE: clickable non-interactive element without role, tabindex, or key handler
+//   - FW-VET-A11Y-INPUT-LABEL: h.Input/h.Textarea/h.Select without label association or accessible name
+//   - FW-VET-A11Y-ANCHOR-HREF: h.A with click handler and missing/placeholder href without role="button"
+func checkA11yWarnings(fset *token.FileSet, f *ast.File, relPath string, diags *[]diag.Diagnostic) {
+	if f == nil || diags == nil {
+		return
+	}
+	hAlias, hDot, hFound := importIdent(f, fwHPkgPath, false)
+	if !hFound {
+		return
+	}
+
+	a11yAlias, a11yDot, a11yFound := importIdent(f, fwA11yPkgPath, false)
+	cssAlias, cssDot, cssFound := importIdent(f, fwCSSPkgPath, false)
+	twAliases, twDot := importIdents(f, fwTWPkgPath, false)
+
+	a11yVars, a11yFields := collectA11yControllerNames(f, a11yAlias, a11yDot, a11yFound)
+	styleVars, styleFields := collectStyleVarNames(f, cssAlias, cssDot, cssFound, twAliases, twDot)
+
+	ctx := a11yCheckCtx{
+		hAlias:      hAlias,
+		hDot:        hDot,
+		a11yAlias:   a11yAlias,
+		a11yDot:     a11yDot,
+		a11yFound:   a11yFound,
+		cssAlias:    cssAlias,
+		cssDot:      cssDot,
+		cssFound:    cssFound,
+		twAliases:   twAliases,
+		twDot:       twDot,
+		a11yVars:    a11yVars,
+		a11yFields:  a11yFields,
+		styleVars:   styleVars,
+		styleFields: styleFields,
+	}
+
+	seenImgAlt := make(map[a11yDiagKey]bool)
+	for _, d := range *diags {
+		if d.Code == "FW-VET-A11Y-IMG-ALT" {
+			seenImgAlt[a11yDiagKey{file: d.File, line: d.Line, col: d.Col}] = true
+		}
+	}
+
+	v := &a11yWarningsVisitor{
+		fset:       fset,
+		relPath:    relPath,
+		ctx:        ctx,
+		diags:      diags,
+		seenImgAlt: seenImgAlt,
+	}
+	ast.Walk(v, f)
+}
+
+type a11yWarningsVisitor struct {
+	fset       *token.FileSet
+	relPath    string
+	ctx        a11yCheckCtx
+	diags      *[]diag.Diagnostic
+	seenImgAlt map[a11yDiagKey]bool
+	labelDepth int
+}
+
+func (v *a11yWarningsVisitor) Visit(n ast.Node) ast.Visitor {
+	if n == nil {
+		return nil
+	}
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return v
+	}
+	fnName, isH := matchHCall(call, v.ctx.hAlias, v.ctx.hDot)
+	if !isH {
+		return v
+	}
+
+	if fnName == "Label" {
+		v.labelDepth++
+		for _, arg := range call.Args {
+			ast.Walk(v, arg)
+		}
+		v.labelDepth--
+		return nil
+	}
+
+	if fnName == "Img" {
+		if d, found := checkImgAlt(v.fset, call, v.relPath, v.ctx); found {
+			key := a11yDiagKey{file: d.File, line: d.Line, col: d.Col}
+			if !v.seenImgAlt[key] {
+				v.seenImgAlt[key] = true
+				*v.diags = append(*v.diags, d)
+			}
+		}
+	}
+	if nonInteractiveClickTags[fnName] {
+		if d, found := checkClickNonInteractive(v.fset, call, fnName, v.relPath, v.ctx); found {
+			*v.diags = append(*v.diags, d)
+		}
+	}
+	if inputLabelTags[fnName] {
+		if d, found := checkInputLabel(v.fset, call, fnName, v.relPath, v.ctx, v.labelDepth > 0); found {
+			*v.diags = append(*v.diags, d)
+		}
+	}
+	if fnName == "A" {
+		if d, found := checkAnchorHref(v.fset, call, v.relPath, v.ctx); found {
+			*v.diags = append(*v.diags, d)
+		}
+	}
+	return v
+}
+
+func checkClickNonInteractive(fset *token.FileSet, call *ast.CallExpr, tagName, relPath string, ctx a11yCheckCtx) (diag.Diagnostic, bool) {
+	if call.Ellipsis.IsValid() {
+		return diag.Diagnostic{}, false
+	}
+	items, hasSpread := flattenHItems(call.Args, ctx.hAlias, ctx.hDot)
+	if hasSpread {
+		return diag.Diagnostic{}, false
+	}
+
+	var hasClick, hasRole, hasTabIndex, hasKeyHandler, hasA11y, isAriaHidden bool
+	for _, item := range items {
+		if isA11yWidgetItem(item, ctx) {
+			hasA11y = true
+			continue
+		}
+		c, ok := item.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		name, isH := matchHCall(c, ctx.hAlias, ctx.hDot)
+		if !isH {
+			continue
+		}
+		switch name {
+		case "OnClick", "Click":
+			hasClick = true
+		case "OnKeyDown", "OnKeyUp":
+			hasKeyHandler = true
+		case "On":
+			if len(c.Args) >= 1 {
+				if ev, ok := extractStaticStringExpr(c.Args[0]); ok {
+					switch strings.ToLower(strings.TrimSpace(ev)) {
+					case "click":
+						hasClick = true
+					case "keydown", "keyup":
+						hasKeyHandler = true
+					}
+				}
+			}
+		case "Role":
+			hasRole = true
+		case "TabIndex":
+			hasTabIndex = true
+		case "AriaHidden":
+			if len(c.Args) >= 1 && !isFalseIdent(c.Args[0]) {
+				isAriaHidden = true
+			}
+		case "Aria":
+			if len(c.Args) >= 2 {
+				k, okK := extractStaticStringExpr(c.Args[0])
+				v, okV := extractStaticStringExpr(c.Args[1])
+				if okK && (strings.EqualFold(k, "hidden") || strings.EqualFold(k, "aria-hidden")) {
+					if !okV || strings.EqualFold(strings.TrimSpace(v), "true") {
+						isAriaHidden = true
+					}
+				}
+			}
+		case "Attr", "BindAttr":
+			if len(c.Args) >= 1 {
+				if attr, ok := extractStaticStringExpr(c.Args[0]); ok {
+					switch strings.ToLower(strings.TrimSpace(attr)) {
+					case "role":
+						hasRole = true
+					case "tabindex":
+						hasTabIndex = true
+					case "aria-hidden":
+						if name == "BindAttr" || len(c.Args) < 2 {
+							isAriaHidden = true
+						} else if v, okV := extractStaticStringExpr(c.Args[1]); !okV || strings.EqualFold(strings.TrimSpace(v), "true") {
+							isAriaHidden = true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if !hasClick || hasRole || hasTabIndex || hasKeyHandler || hasA11y || isAriaHidden {
+		return diag.Diagnostic{}, false
+	}
+	pos := fset.Position(call.Pos())
+	return diag.Diagnostic{
+		Code:     "FW-VET-A11Y-CLICK-NON-INTERACTIVE",
+		Severity: "warning",
+		File:     relPath,
+		Line:     pos.Line,
+		Col:      pos.Column,
+		Message:  fmt.Sprintf("clickable non-interactive h.%s has no h.Role, h.TabIndex, or keyboard handler", tagName),
+		Hint:     "Use h.Button(...) for clickable actions, or add h.Role(\"button\"), h.TabIndex(0), and keyboard handling (h.OnKeyDown).",
+		Docs:     "docs/error-codes.md#fw-vet-a11y-click-non-interactive",
+	}, true
+}
+
+func checkInputLabel(fset *token.FileSet, call *ast.CallExpr, tagName, relPath string, ctx a11yCheckCtx, insideLabel bool) (diag.Diagnostic, bool) {
+	if insideLabel || call.Ellipsis.IsValid() {
+		return diag.Diagnostic{}, false
+	}
+	items, hasSpread := flattenHItems(call.Args, ctx.hAlias, ctx.hDot)
+	if hasSpread {
+		return diag.Diagnostic{}, false
+	}
+
+	for _, item := range items {
+		if isA11yWidgetItem(item, ctx) {
+			return diag.Diagnostic{}, false
+		}
+		c, ok := item.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		name, isH := matchHCall(c, ctx.hAlias, ctx.hDot)
+		if !isH {
+			continue
+		}
+		switch name {
+		case "ID", "AriaLabel", "AriaLabelledBy", "Title", "TitleAttr", "BindField":
+			return diag.Diagnostic{}, false
+		case "Type":
+			if len(c.Args) >= 1 {
+				if typ, ok := extractStaticStringExpr(c.Args[0]); ok && unlabeledInputTypes[strings.ToLower(strings.TrimSpace(typ))] {
+					return diag.Diagnostic{}, false
+				}
+			}
+		case "AriaHidden":
+			if len(c.Args) >= 1 && !isFalseIdent(c.Args[0]) {
+				return diag.Diagnostic{}, false
+			}
+		case "Aria":
+			if len(c.Args) >= 1 {
+				if k, ok := extractStaticStringExpr(c.Args[0]); ok {
+					switch strings.ToLower(strings.TrimSpace(k)) {
+					case "label", "aria-label", "labelledby", "aria-labelledby":
+						return diag.Diagnostic{}, false
+					case "hidden", "aria-hidden":
+						if len(c.Args) < 2 {
+							return diag.Diagnostic{}, false
+						}
+						if v, okV := extractStaticStringExpr(c.Args[1]); !okV || strings.EqualFold(strings.TrimSpace(v), "true") {
+							return diag.Diagnostic{}, false
+						}
+					}
+				}
+			}
+		case "Attr", "BindAttr":
+			if len(c.Args) >= 1 {
+				if attr, ok := extractStaticStringExpr(c.Args[0]); ok {
+					switch strings.ToLower(strings.TrimSpace(attr)) {
+					case "aria-label", "aria-labelledby", "id", "title":
+						return diag.Diagnostic{}, false
+					case "type":
+						if len(c.Args) >= 2 {
+							if typ, okT := extractStaticStringExpr(c.Args[1]); okT && unlabeledInputTypes[strings.ToLower(strings.TrimSpace(typ))] {
+								return diag.Diagnostic{}, false
+							}
+						}
+					case "aria-hidden":
+						if name == "BindAttr" || len(c.Args) < 2 {
+							return diag.Diagnostic{}, false
+						}
+						if v, okV := extractStaticStringExpr(c.Args[1]); !okV || strings.EqualFold(strings.TrimSpace(v), "true") {
+							return diag.Diagnostic{}, false
+						}
+					}
+				}
+			}
+		}
+	}
+
+	pos := fset.Position(call.Pos())
+	return diag.Diagnostic{
+		Code:     "FW-VET-A11Y-INPUT-LABEL",
+		Severity: "warning",
+		File:     relPath,
+		Line:     pos.Line,
+		Col:      pos.Column,
+		Message:  fmt.Sprintf("h.%s has no associated label or accessible name", tagName),
+		Hint:     "Associate a label via h.Label(...), h.ID(...) + h.For(...), h.AriaLabel(...), or h.AriaLabelledBy(...).",
+		Docs:     "docs/error-codes.md#fw-vet-a11y-input-label",
+	}, true
+}
+
+func checkAnchorHref(fset *token.FileSet, call *ast.CallExpr, relPath string, ctx a11yCheckCtx) (diag.Diagnostic, bool) {
+	if call.Ellipsis.IsValid() {
+		return diag.Diagnostic{}, false
+	}
+	items, hasSpread := flattenHItems(call.Args, ctx.hAlias, ctx.hDot)
+	if hasSpread {
+		return diag.Diagnostic{}, false
+	}
+
+	var hasClick, hasRealHref, hasButtonRole, hasA11y bool
+	for _, item := range items {
+		if isA11yWidgetItem(item, ctx) {
+			hasA11y = true
+			continue
+		}
+		c, ok := item.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+		name, isH := matchHCall(c, ctx.hAlias, ctx.hDot)
+		if !isH {
+			continue
+		}
+		switch name {
+		case "OnClick", "Click":
+			hasClick = true
+		case "On":
+			if len(c.Args) >= 1 {
+				if ev, ok := extractStaticStringExpr(c.Args[0]); ok && strings.EqualFold(strings.TrimSpace(ev), "click") {
+					hasClick = true
+				}
+			}
+		case "Href":
+			if len(c.Args) >= 1 && isNonPlaceholderHrefExpr(c.Args[0]) {
+				hasRealHref = true
+			}
+		case "Role":
+			if len(c.Args) >= 1 {
+				if role, ok := extractStaticStringExpr(c.Args[0]); ok && strings.EqualFold(strings.TrimSpace(role), "button") {
+					hasButtonRole = true
+				}
+			}
+		case "UnsafeURL":
+			if len(c.Args) >= 2 {
+				if attr, ok := extractStaticStringExpr(c.Args[0]); ok && strings.EqualFold(strings.TrimSpace(attr), "href") {
+					if isNonPlaceholderHrefExpr(c.Args[1]) {
+						hasRealHref = true
+					}
+				}
+			}
+		case "Attr", "BindAttr":
+			if len(c.Args) >= 1 {
+				if attr, ok := extractStaticStringExpr(c.Args[0]); ok {
+					switch strings.ToLower(strings.TrimSpace(attr)) {
+					case "href":
+						if name == "BindAttr" {
+							hasRealHref = true
+						} else if len(c.Args) >= 2 && isNonPlaceholderHrefExpr(c.Args[1]) {
+							hasRealHref = true
+						}
+					case "role":
+						if len(c.Args) >= 2 {
+							if role, okR := extractStaticStringExpr(c.Args[1]); okR && strings.EqualFold(strings.TrimSpace(role), "button") {
+								hasButtonRole = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if !hasClick || hasRealHref || hasButtonRole || hasA11y {
+		return diag.Diagnostic{}, false
+	}
+	pos := fset.Position(call.Pos())
+	return diag.Diagnostic{
+		Code:     "FW-VET-A11Y-ANCHOR-HREF",
+		Severity: "warning",
+		File:     relPath,
+		Line:     pos.Line,
+		Col:      pos.Column,
+		Message:  "h.A with click handler is missing a valid h.Href",
+		Hint:     "Use h.Button(...) for click actions that do not navigate, or provide a real h.Href(...).",
+		Docs:     "docs/error-codes.md#fw-vet-a11y-anchor-href",
+	}, true
+}
+
+func isNonPlaceholderHrefExpr(expr ast.Expr) bool {
+	if s, ok := extractStaticStringExpr(expr); ok {
+		trimmed := strings.TrimSpace(s)
+		return trimmed != "" && trimmed != "#"
+	}
+	return true
 }
 
 func hasHTTPResponseWriterParam(ft *ast.FuncType, httpAlias string, httpDot bool) bool {

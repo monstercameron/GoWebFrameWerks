@@ -42,6 +42,20 @@ type OwnerMeta struct {
 	BindCount int      `json:"bindCount,omitempty"`
 }
 
+// OwnerLifetimeInfo describes a live reactive owner's lifetime and cleanup registrations (no-op when !fwdev).
+type OwnerLifetimeInfo struct {
+	OwnerID       uint64   `json:"ownerId"`
+	ParentID      uint64   `json:"parentId,omitempty"`
+	Label         string   `json:"label"`
+	CreatedAtMS   int64    `json:"createdAtMs"`
+	AgeMS         int64    `json:"ageMs"`
+	CleanupCount  int      `json:"cleanupCount"`
+	CleanupLabels []string `json:"cleanupLabels,omitempty"`
+	ChildCount    int      `json:"childCount"`
+	Disposed      bool     `json:"disposed,omitempty"`
+	LeakSuspect   bool     `json:"leakSuspect,omitempty"`
+}
+
 // ListCopyStat tracks KeyedList.All(t) full-list copy hotspots (no-op when !fwdev).
 type ListCopyStat struct {
 	Key       string `json:"key"`
@@ -124,6 +138,21 @@ func LookupOwnerDOM(el any) (OwnerMeta, bool) { return OwnerMeta{}, false }
 // SetOwnerDOMHooks overrides the DOM owner storage hooks (no-op when !fwdev).
 func SetOwnerDOMHooks(reg func(el any, meta OwnerMeta), unreg func(el any), lookup func(el any) (OwnerMeta, bool)) {
 }
+
+// RecordOwnerCreate registers a live reactive owner in the lifetime inspector (no-op when !fwdev).
+func RecordOwnerCreate(ownerID, parentID uint64, label string) {}
+
+// RecordOwnerCleanup records a cleanup registration on ownerID (no-op when !fwdev).
+func RecordOwnerCleanup(ownerID uint64, label string) {}
+
+// RecordOwnerDispose removes a disposed reactive owner from the lifetime inspector (no-op when !fwdev).
+func RecordOwnerDispose(ownerID uint64) {}
+
+// OwnerLifetimes returns nil when !fwdev.
+func OwnerLifetimes() []OwnerLifetimeInfo { return nil }
+
+// ResetOwnerLifetimes clears tracked owner lifetime entries (no-op when !fwdev).
+func ResetOwnerLifetimes() {}
 
 // RecordListCopy records a KeyedList.All(t) full-list copy (no-op when !fwdev).
 func RecordListCopy(key string, rows int) {}

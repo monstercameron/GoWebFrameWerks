@@ -11,7 +11,206 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var routerContextKey = rx.NewKey[*Context]()
+var (
+	routerContextKey  = rx.NewKey[*Context]()
+	routeLifecycleKey = rx.NewKey[*routeLifecycle]()
+)
+
+type lifecycleHook struct {
+	id uint64
+	fn func()
+}
+
+type routeLifecycle struct {
+	mu          sync.Mutex
+	pageOwner   *rx.Owner
+	nextID      uint64
+	onActivate  []lifecycleHook
+	onDeact     []lifecycleHook
+	active      bool
+	disposed    bool
+	keepAlive   bool
+	revalidator func(context.Context) error
+}
+
+func newRouteLifecycle(pageOwner *rx.Owner, keepAlive bool) *routeLifecycle {
+	return &routeLifecycle{
+		pageOwner: pageOwner,
+		keepAlive: keepAlive,
+	}
+}
+
+func withRouteLifecycle(ctx context.Context, lc *routeLifecycle) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return rx.Provide(ctx, routeLifecycleKey, lc)
+}
+
+func routeLifecycleFrom(ctx context.Context) *routeLifecycle {
+	if ctx == nil {
+		return nil
+	}
+	lc, _ := rx.Use(ctx, routeLifecycleKey)
+	return lc
+}
+
+func (lc *routeLifecycle) setKeepAlive(v bool) {
+	if lc == nil {
+		return
+	}
+	lc.mu.Lock()
+	lc.keepAlive = v
+	lc.mu.Unlock()
+}
+
+func (lc *routeLifecycle) isKeepAlive() bool {
+	if lc == nil {
+		return false
+	}
+	lc.mu.Lock()
+	v := lc.keepAlive
+	lc.mu.Unlock()
+	return v
+}
+
+func (lc *routeLifecycle) setRevalidator(fn func(context.Context) error) {
+	if lc == nil {
+		return
+	}
+	lc.mu.Lock()
+	lc.revalidator = fn
+	lc.mu.Unlock()
+}
+
+func (lc *routeLifecycle) getRevalidator() func(context.Context) error {
+	if lc == nil {
+		return nil
+	}
+	lc.mu.Lock()
+	fn := lc.revalidator
+	lc.mu.Unlock()
+	return fn
+}
+
+func (lc *routeLifecycle) addActivate(fn func()) (id uint64, fireNow bool) {
+	lc.mu.Lock()
+	if lc.disposed {
+		lc.mu.Unlock()
+		return 0, false
+	}
+	lc.nextID++
+	id = lc.nextID
+	lc.onActivate = append(lc.onActivate, lifecycleHook{id: id, fn: fn})
+	fireNow = lc.active
+	lc.mu.Unlock()
+	return id, fireNow
+}
+
+func (lc *routeLifecycle) removeActivate(id uint64) {
+	if id == 0 {
+		return
+	}
+	lc.mu.Lock()
+	for i := range lc.onActivate {
+		if lc.onActivate[i].id == id {
+			copy(lc.onActivate[i:], lc.onActivate[i+1:])
+			lc.onActivate[len(lc.onActivate)-1] = lifecycleHook{}
+			lc.onActivate = lc.onActivate[:len(lc.onActivate)-1]
+			break
+		}
+	}
+	lc.mu.Unlock()
+}
+
+func (lc *routeLifecycle) addDeactivate(fn func()) uint64 {
+	lc.mu.Lock()
+	if lc.disposed {
+		lc.mu.Unlock()
+		return 0
+	}
+	lc.nextID++
+	id := lc.nextID
+	lc.onDeact = append(lc.onDeact, lifecycleHook{id: id, fn: fn})
+	lc.mu.Unlock()
+	return id
+}
+
+func (lc *routeLifecycle) removeDeactivate(id uint64) {
+	if id == 0 {
+		return
+	}
+	lc.mu.Lock()
+	for i := range lc.onDeact {
+		if lc.onDeact[i].id == id {
+			copy(lc.onDeact[i:], lc.onDeact[i+1:])
+			lc.onDeact[len(lc.onDeact)-1] = lifecycleHook{}
+			lc.onDeact = lc.onDeact[:len(lc.onDeact)-1]
+			break
+		}
+	}
+	lc.mu.Unlock()
+}
+
+func (lc *routeLifecycle) activate() {
+	if lc == nil {
+		return
+	}
+	lc.mu.Lock()
+	if lc.disposed || lc.active {
+		lc.mu.Unlock()
+		return
+	}
+	lc.active = true
+	snap := make([]lifecycleHook, len(lc.onActivate))
+	copy(snap, lc.onActivate)
+	lc.mu.Unlock()
+	for _, h := range snap {
+		if h.fn != nil {
+			h.fn()
+		}
+	}
+}
+
+func (lc *routeLifecycle) deactivate() {
+	if lc == nil {
+		return
+	}
+	lc.mu.Lock()
+	if !lc.active {
+		lc.mu.Unlock()
+		return
+	}
+	lc.active = false
+	snap := make([]lifecycleHook, len(lc.onDeact))
+	copy(snap, lc.onDeact)
+	lc.mu.Unlock()
+	for _, h := range snap {
+		if h.fn != nil {
+			h.fn()
+		}
+	}
+}
+
+func (lc *routeLifecycle) clear() {
+	if lc == nil {
+		return
+	}
+	lc.mu.Lock()
+	lc.disposed = true
+	lc.active = false
+	lc.onActivate = nil
+	lc.onDeact = nil
+	lc.revalidator = nil
+	lc.mu.Unlock()
+}
+
+type keepAliveEntry struct {
+	pattern string
+	owner   *rx.Owner
+	node    h.Node
+	lc      *routeLifecycle
+}
 
 // NavOption configures imperative navigation via Context.Navigate or Context.SetQuery.
 type NavOption interface {
@@ -70,7 +269,9 @@ type Context struct {
 	navCancel        context.CancelFunc
 	disposed         bool
 	activePageOwner  *rx.Owner
+	activeLifecycle  *routeLifecycle
 	keepAlivePattern string
+	keepAliveCache   map[string]*keepAliveEntry
 	revalidator      func(context.Context) error
 	revalidatorID    uint64
 	loadErr          error
@@ -107,7 +308,7 @@ func (c *Context) markCommitted() {
 }
 
 // CommitMatch commits a resolved MatchResult onto this Context, updating its
-// live Location and active page owner.
+// live Location, active page owner, and route lifecycle hooks.
 func (c *Context) CommitMatch(res *MatchResult) {
 	if c == nil || res == nil {
 		return
@@ -117,18 +318,59 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		res.Context.markCommitted()
 		res.Context = c
 	}
-	if po := res.PageOwner(); po != nil {
+	po := res.PageOwner()
+	lc := res.lifecycle
+	var (
+		prevOwner     *rx.Owner
+		prevLC        *routeLifecycle
+		prevKeepAlive bool
+	)
+	if po != nil || lc != nil {
 		c.mu.Lock()
-		prev := c.activePageOwner
-		c.activePageOwner = po
-		if res.KeepAlive && !res.Denied && !res.NotFound {
+		prevOwner = c.activePageOwner
+		prevLC = c.activeLifecycle
+		prevPattern := c.keepAlivePattern
+		if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
+			if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+				prevKeepAlive = true
+			}
+		}
+		if po != nil {
+			c.activePageOwner = po
+		}
+		if lc != nil {
+			c.activeLifecycle = lc
+		}
+		if res.KeepAlive && !res.Denied && !res.NotFound && res.Location.Pattern != "" {
 			c.keepAlivePattern = res.Location.Pattern
+			if lc != nil {
+				lc.setKeepAlive(true)
+			}
+			if po != nil {
+				if c.keepAliveCache == nil {
+					c.keepAliveCache = make(map[string]*keepAliveEntry)
+				}
+				c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
+					pattern: res.Location.Pattern,
+					owner:   po,
+					lc:      lc,
+				}
+			}
 		} else {
 			c.keepAlivePattern = ""
+			if lc != nil {
+				lc.setKeepAlive(false)
+			}
 		}
 		c.mu.Unlock()
-		if prev != nil && prev != po {
-			prev.Dispose()
+		if prevLC != nil && prevLC != lc {
+			prevLC.deactivate()
+			if !prevKeepAlive {
+				prevLC.clear()
+			}
+		}
+		if prevOwner != nil && prevOwner != po && !prevKeepAlive {
+			prevOwner.Dispose()
 		}
 	} else {
 		c.mu.Lock()
@@ -140,6 +382,9 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		c.mu.Unlock()
 	}
 	c.setLocation(res.Location)
+	if lc != nil {
+		lc.activate()
+	}
 }
 
 // NewContext creates a new router *Context bound to mux and initial Location.
@@ -472,6 +717,9 @@ func (c *Context) takeLoadError() error {
 }
 
 func (c *Context) registerRevalidator(ctx context.Context, fn func(context.Context) error) {
+	if lc := routeLifecycleFrom(ctx); lc != nil {
+		lc.setRevalidator(fn)
+	}
 	c = c.target()
 	c.mu.Lock()
 	c.revalidatorID++
@@ -584,6 +832,70 @@ func OnBeforeLeave(ctx context.Context, guard func(to Location) bool) {
 	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
 		o.OnCleanup(func() {
 			rc.removeLeaveGuard(id)
+		})
+	}
+}
+
+// OnActivate registers fn to run when the current route becomes active:
+// after initial mount, and again each time a cached KeepAlive() route is
+// re-shown after navigating back to it. If registered after the route is
+// already active, fn runs immediately. Hooks registered in a child rx.Owner
+// scope are automatically removed when that child scope disposes; route-level
+// hooks are cleared when the route is finally disposed or evicted.
+func OnActivate(ctx context.Context, fn func()) {
+	if fn == nil {
+		return
+	}
+	lc := routeLifecycleFrom(ctx)
+	if lc == nil {
+		if rc := From(ctx); rc != nil {
+			rc = rc.target()
+			rc.mu.Lock()
+			lc = rc.activeLifecycle
+			rc.mu.Unlock()
+		}
+	}
+	if lc == nil {
+		return
+	}
+	id, fireNow := lc.addActivate(fn)
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil && o != lc.pageOwner {
+		o.OnCleanup(func() {
+			lc.removeActivate(id)
+		})
+	}
+	if fireNow {
+		fn()
+	}
+}
+
+// OnDeactivate registers fn to run when the current route becomes inactive:
+// when navigating away from a KeepAlive() route (before hiding it, without
+// disposing its owner), or before unmount when leaving/disposing a
+// non-KeepAlive route or evicting a cached KeepAlive() route. Hooks registered
+// in a child rx.Owner scope are automatically removed when that child scope
+// disposes; route-level hooks are cleared when the route is finally disposed
+// or evicted.
+func OnDeactivate(ctx context.Context, fn func()) {
+	if fn == nil {
+		return
+	}
+	lc := routeLifecycleFrom(ctx)
+	if lc == nil {
+		if rc := From(ctx); rc != nil {
+			rc = rc.target()
+			rc.mu.Lock()
+			lc = rc.activeLifecycle
+			rc.mu.Unlock()
+		}
+	}
+	if lc == nil {
+		return
+	}
+	id := lc.addDeactivate(fn)
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil && o != lc.pageOwner {
+		o.OnCleanup(func() {
+			lc.removeDeactivate(id)
 		})
 	}
 }

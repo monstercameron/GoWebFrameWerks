@@ -1,0 +1,296 @@
+//go:build !js || !wasm
+
+package a11y
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func TestPlacementString(t *testing.T) {
+	cases := []struct {
+		p    Placement
+		want string
+	}{
+		{BottomStart, "bottom-start"},
+		{Bottom, "bottom"},
+		{BottomEnd, "bottom-end"},
+		{TopStart, "top-start"},
+		{Top, "top"},
+		{TopEnd, "top-end"},
+		{RightStart, "right-start"},
+		{Right, "right"},
+		{RightEnd, "right-end"},
+		{LeftStart, "left-start"},
+		{Left, "left"},
+		{LeftEnd, "left-end"},
+		{Placement(99), "bottom-start"},
+	}
+	for _, tc := range cases {
+		if got := tc.p.String(); got != tc.want {
+			t.Errorf("Placement(%d).String() = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+}
+
+func TestDefaultPositionOptions(t *testing.T) {
+	opts := DefaultPositionOptions()
+	if opts.Placement != BottomStart {
+		t.Errorf("Placement = %v, want BottomStart", opts.Placement)
+	}
+	if opts.Offset != 6 {
+		t.Errorf("Offset = %v, want 6", opts.Offset)
+	}
+	if opts.Padding != 8 {
+		t.Errorf("Padding = %v, want 8", opts.Padding)
+	}
+	if !opts.Flip {
+		t.Errorf("Flip = false, want true")
+	}
+}
+
+func TestComputeOverlayPositionAllPlacements(t *testing.T) {
+	anchor := Rect{X: 300, Y: 300, Width: 100, Height: 40}
+	popup := Rect{Width: 160, Height: 80}
+	viewport := Rect{X: 0, Y: 0, Width: 1000, Height: 800}
+
+	cases := []struct {
+		name  string
+		p     Placement
+		wantX float64
+		wantY float64
+	}{
+		{"bottom-start", BottomStart, 300, 346},
+		{"bottom", Bottom, 270, 346},
+		{"bottom-end", BottomEnd, 240, 346},
+		{"top-start", TopStart, 300, 214},
+		{"top", Top, 270, 214},
+		{"top-end", TopEnd, 240, 214},
+		{"right-start", RightStart, 406, 300},
+		{"right", Right, 406, 280},
+		{"right-end", RightEnd, 406, 260},
+		{"left-start", LeftStart, 134, 300},
+		{"left", Left, 134, 280},
+		{"left-end", LeftEnd, 134, 260},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := PositionOptions{Placement: tc.p, Offset: 6, Padding: 8, Flip: true, Shift: true}
+			got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+			if got.X != tc.wantX || got.Y != tc.wantY {
+				t.Errorf("got (%v, %v), want (%v, %v)", got.X, got.Y, tc.wantX, tc.wantY)
+			}
+			if got.Placement != tc.p {
+				t.Errorf("Placement = %v, want %v", got.Placement, tc.p)
+			}
+			if got.Flipped || got.Shifted {
+				t.Errorf("Flipped=%v Shifted=%v, want false/false", got.Flipped, got.Shifted)
+			}
+		})
+	}
+}
+
+func TestComputeOverlayPositionFlips(t *testing.T) {
+	popup := Rect{Width: 120, Height: 100}
+	viewport := Rect{X: 0, Y: 0, Width: 800, Height: 600}
+
+	t.Run("bottom to top near viewport bottom", func(t *testing.T) {
+		anchor := Rect{X: 200, Y: 520, Width: 80, Height: 30}
+		opts := DefaultPositionOptions()
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if !got.Flipped {
+			t.Fatal("expected Flipped = true")
+		}
+		if got.Placement != TopStart {
+			t.Errorf("Placement = %v, want TopStart", got.Placement)
+		}
+		if got.X != 200 || got.Y != 414 {
+			t.Errorf("got (%v, %v), want (200, 414)", got.X, got.Y)
+		}
+	})
+
+	t.Run("top to bottom near viewport top", func(t *testing.T) {
+		anchor := Rect{X: 200, Y: 40, Width: 80, Height: 30}
+		opts := PositionOptions{Placement: TopStart, Offset: 6, Padding: 8, Flip: true}
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if !got.Flipped {
+			t.Fatal("expected Flipped = true")
+		}
+		if got.Placement != BottomStart {
+			t.Errorf("Placement = %v, want BottomStart", got.Placement)
+		}
+		if got.X != 200 || got.Y != 76 {
+			t.Errorf("got (%v, %v), want (200, 76)", got.X, got.Y)
+		}
+	})
+
+	t.Run("right to left near viewport right", func(t *testing.T) {
+		anchor := Rect{X: 700, Y: 200, Width: 60, Height: 40}
+		opts := PositionOptions{Placement: Right, Offset: 6, Padding: 8, Flip: true}
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if !got.Flipped {
+			t.Fatal("expected Flipped = true")
+		}
+		if got.Placement != Left {
+			t.Errorf("Placement = %v, want Left", got.Placement)
+		}
+		if got.X != 574 || got.Y != 170 {
+			t.Errorf("got (%v, %v), want (574, 170)", got.X, got.Y)
+		}
+	})
+
+	t.Run("does not flip when disabled", func(t *testing.T) {
+		anchor := Rect{X: 200, Y: 520, Width: 80, Height: 30}
+		opts := PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Flip: false}
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if got.Flipped {
+			t.Fatal("expected Flipped = false when Flip disabled")
+		}
+		if got.Placement != BottomStart {
+			t.Errorf("Placement = %v, want BottomStart", got.Placement)
+		}
+	})
+
+	t.Run("does not flip when opposite overflows more", func(t *testing.T) {
+		anchor := Rect{X: 200, Y: 20, Width: 80, Height: 30}
+		tinyVP := Rect{X: 0, Y: 0, Width: 400, Height: 120}
+		opts := PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Flip: true}
+		got := ComputeOverlayPosition(anchor, popup, tinyVP, opts)
+		// Bottom overflow = (56+100)-112 = 44; Top overflow = 8-(20-106) = 94.
+		if got.Flipped {
+			t.Fatalf("expected Flipped = false when opposite overflows worse, got %+v", got)
+		}
+	})
+}
+
+func TestComputeOverlayPositionShiftClamping(t *testing.T) {
+	viewport := Rect{X: 0, Y: 0, Width: 400, Height: 300}
+	popup := Rect{Width: 150, Height: 100}
+
+	t.Run("clamp right edge on vertical placement", func(t *testing.T) {
+		anchor := Rect{X: 350, Y: 40, Width: 30, Height: 20}
+		opts := PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Shift: true}
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if !got.Shifted {
+			t.Fatal("expected Shifted = true")
+		}
+		if got.X != 242 {
+			t.Errorf("X = %v, want 242", got.X)
+		}
+	})
+
+	t.Run("clamp left edge on vertical placement", func(t *testing.T) {
+		anchor := Rect{X: -20, Y: 40, Width: 30, Height: 20}
+		opts := PositionOptions{Placement: BottomStart, Offset: 6, Padding: 8, Shift: true}
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if !got.Shifted {
+			t.Fatal("expected Shifted = true")
+		}
+		if got.X != 8 {
+			t.Errorf("X = %v, want 8", got.X)
+		}
+	})
+
+	t.Run("clamp bottom edge on horizontal placement", func(t *testing.T) {
+		anchor := Rect{X: 40, Y: 250, Width: 30, Height: 20}
+		opts := PositionOptions{Placement: RightStart, Offset: 6, Padding: 8, Shift: true}
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if !got.Shifted {
+			t.Fatal("expected Shifted = true")
+		}
+		if got.Y != 192 {
+			t.Errorf("Y = %v, want 192", got.Y)
+		}
+	})
+
+	t.Run("clamp top edge on horizontal placement", func(t *testing.T) {
+		anchor := Rect{X: 40, Y: -10, Width: 30, Height: 20}
+		opts := PositionOptions{Placement: RightStart, Offset: 6, Padding: 8, Shift: true}
+		got := ComputeOverlayPosition(anchor, popup, viewport, opts)
+		if !got.Shifted {
+			t.Fatal("expected Shifted = true")
+		}
+		if got.Y != 8 {
+			t.Errorf("Y = %v, want 8", got.Y)
+		}
+	})
+}
+
+func TestPositionOverlayNativeAndStrictCSPStyle(t *testing.T) {
+	ctx := WithContext(context.Background())
+	anchor := &h.ElRef{}
+	popup := &h.ElRef{}
+	ov := PositionOverlay(ctx, anchor, popup, DefaultPositionOptions())
+
+	if ov.X().Peek() != 0 || ov.Y().Peek() != 6 {
+		t.Errorf("initial pos = (%v, %v), want (0, 6)", ov.X().Peek(), ov.Y().Peek())
+	}
+	if ov.Placement().Peek() != BottomStart {
+		t.Errorf("initial placement = %v, want BottomStart", ov.Placement().Peek())
+	}
+	ov.Update() // safe no-op on native
+
+	styleItem := ov.Style()
+	if styleItem == nil {
+		t.Fatal("expected non-nil Style() item")
+	}
+
+	el := h.Div(styleItem).(*view.ElementNode)
+	var (
+		hasStaticStyle bool
+		hasVarX        bool
+		hasVarY        bool
+		foundTransform bool
+	)
+	var walk func(items []h.Item)
+	walk = func(items []h.Item) {
+		for _, item := range items {
+			switch it := item.(type) {
+			case view.Attr:
+				if strings.EqualFold(it.Name, "style") {
+					t.Fatalf("Strict CSP violation: emitted raw inline style attr %q=%q", it.Name, it.Value)
+				}
+			case view.DynamicAttr:
+				if strings.EqualFold(it.Name, "style") {
+					t.Fatalf("Strict CSP violation: emitted dynamic inline style attr %q", it.Name)
+				}
+			case view.DynamicStyleItem:
+				t.Fatalf("Strict CSP violation: emitted DynamicStyleItem")
+			case view.StyleItem:
+				hasStaticStyle = true
+				for _, entry := range it.StyleEntries() {
+					if strings.Contains(entry.CSS, "translate3d(var(--fw-ov-x), var(--fw-ov-y), 0)") {
+						foundTransform = true
+					}
+				}
+			case view.DynamicCSSVarItem:
+				gotVal := it.Eval(rx.Untracked())
+				if it.VarName == "--fw-ov-x" && gotVal == "0px" {
+					hasVarX = true
+				}
+				if it.VarName == "--fw-ov-y" && gotVal == "6px" {
+					hasVarY = true
+				}
+			case view.ItemGroup:
+				walk(it.Items)
+			}
+		}
+	}
+	walk(el.Items)
+
+	if !hasStaticStyle {
+		t.Error("expected compiled static CSS style item")
+	}
+	if !foundTransform {
+		t.Error("expected compiled CSS rule with translate3d(var(--fw-ov-x), var(--fw-ov-y), 0)")
+	}
+	if !hasVarX || !hasVarY {
+		t.Errorf("expected reactive CSS vars --fw-ov-x=0px and --fw-ov-y=6px (got x=%v y=%v)", hasVarX, hasVarY)
+	}
+}

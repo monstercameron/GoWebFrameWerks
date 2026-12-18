@@ -181,6 +181,13 @@ func (h *CommandHistory) Redo() bool {
 	return true
 }
 
+// Group groups all Execute and Record calls made inside fn into a single composite
+// Command whose Undo runs sub-commands in reverse order and Do runs them in forward
+// order. Group is a clearer alias for Batch that avoids visual confusion with rx.Batch(ctx, fn).
+func (h *CommandHistory) Group(label string, fn func()) {
+	h.Batch(label, fn)
+}
+
 // Batch groups all Execute and Record calls made inside fn into a single composite
 // Command whose Undo runs sub-commands in reverse order and Do runs them in forward
 // order. If no commands are recorded inside fn, nothing is pushed to the undo stack.
@@ -268,6 +275,7 @@ func (h *CommandHistory) Batch(label string, fn func()) {
 }
 
 // CanUndo returns a reactive Getter[bool] reporting whether Undo has at least one command.
+// For direct tracked reads inside reactive closures, you can also call HasUndo(t).
 func (h *CommandHistory) CanUndo() Getter[bool] {
 	if h == nil {
 		return func(_ *Track) bool { return false }
@@ -275,12 +283,29 @@ func (h *CommandHistory) CanUndo() Getter[bool] {
 	return h.canUndoSig.Get
 }
 
+// HasUndo reads whether Undo has at least one command and subscribes t.
+func (h *CommandHistory) HasUndo(t *Track) bool {
+	if h == nil {
+		return false
+	}
+	return h.canUndoSig.Get(t)
+}
+
 // CanRedo returns a reactive Getter[bool] reporting whether Redo has at least one command.
+// For direct tracked reads inside reactive closures, you can also call HasRedo(t).
 func (h *CommandHistory) CanRedo() Getter[bool] {
 	if h == nil {
 		return func(_ *Track) bool { return false }
 	}
 	return h.canRedoSig.Get
+}
+
+// HasRedo reads whether Redo has at least one command and subscribes t.
+func (h *CommandHistory) HasRedo(t *Track) bool {
+	if h == nil {
+		return false
+	}
+	return h.canRedoSig.Get(t)
 }
 
 // UndoLen returns the number of commands currently in the undo stack.

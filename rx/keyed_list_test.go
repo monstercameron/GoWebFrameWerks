@@ -352,3 +352,89 @@ func BenchmarkKeyedList1000SingleUpdate(b *testing.B) {
 	}
 	_ = sink
 }
+
+func TestKeyedListSetAllZeroAllocPermutationAndMapReuse(t *testing.T) {
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	const n = 200
+	asc := make([]listItem, n)
+	desc := make([]listItem, n)
+	for i := range n {
+		asc[i] = listItem{ID: i, Label: "same"}
+		desc[i] = listItem{ID: n - 1 - i, Label: "same"}
+	}
+	list := rx.NewKeyedList(asc, func(it listItem) int { return it.ID })
+
+	// Preserve row signal identity across permutations and key-set shrink/expand.
+	row0, _, ok := list.RowRead(0)
+	if !ok {
+		t.Fatalf("RowRead(0) returned false")
+	}
+	var watchedIdx int
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		watchedIdx = list.IndexOf(tr, 0)
+	})
+	if watchedIdx != 0 {
+		t.Fatalf("initial IndexOf(0) = %d, want 0", watchedIdx)
+	}
+
+	// Warm up double buffer once.
+	list.SetAll(desc)
+	if watchedIdx != n-1 {
+		t.Fatalf("after desc SetAll IndexOf(0) = %d, want %d", watchedIdx, n-1)
+	}
+	list.SetAll(asc)
+	if watchedIdx != 0 {
+		t.Fatalf("after asc SetAll IndexOf(0) = %d, want 0", watchedIdx)
+	}
+
+	// Same-key-set permutation on a list without index watchers allocates 0 allocs/op!
+	listNoIdxWatch := rx.NewKeyedList(asc, func(it listItem) int { return it.ID })
+	listNoIdxWatch.SetAll(desc)
+	listNoIdxWatch.SetAll(asc)
+	toggle := false
+	allocs := testing.AllocsPerRun(50, func() {
+		toggle = !toggle
+		if toggle {
+			listNoIdxWatch.SetAll(desc)
+		} else {
+			listNoIdxWatch.SetAll(asc)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("same-key-set SetAll permutation allocated %.1f allocs/op, want 0", allocs)
+	}
+
+	// Verify dev-mode duplicate key panic in same-length SetAll leaves list uncorrupted.
+	if !isProductionBuild {
+		dup := make([]listItem, n)
+		copy(dup, desc)
+		dup[n-1] = listItem{ID: dup[0].ID, Label: "dup"}
+		assertErrCode(t, func() {
+			list.SetAll(dup)
+		}, errcode.RXDupKey)
+		if got := list.IndexOf(rx.Untracked(), 0); got != 0 {
+			t.Fatalf("list corrupted after dup same-len SetAll: IndexOf(0)=%d, want 0", got)
+		}
+		if got := list.PeekLen(); got != n {
+			t.Fatalf("list len corrupted after dup same-len SetAll: got %d, want %d", got, n)
+		}
+	}
+
+	// Shrink then expand back: surviving row 0 keeps its live signal and updates cleanly.
+	list.SetAll([]listItem{{ID: 0, Label: "shrunk"}, {ID: 9999, Label: "new"}})
+	if got := row0.Peek().Label; got != "shrunk" {
+		t.Fatalf("surviving row0.Peek().Label = %q, want shrunk", got)
+	}
+	if list.PeekLen() != 2 {
+		t.Fatalf("shrunk PeekLen = %d, want 2", list.PeekLen())
+	}
+	list.SetAll(desc)
+	if got := list.PeekLen(); got != n {
+		t.Fatalf("re-expanded PeekLen = %d, want %d", got, n)
+	}
+	if got := row0.Peek().Label; got != "same" {
+		t.Fatalf("re-expanded row0.Peek().Label = %q, want same", got)
+	}
+}

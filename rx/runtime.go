@@ -8,11 +8,19 @@ import (
 	"runtime"
 	"strconv"
 	"time"
+	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 )
+
+func ownerDevID(o *Owner) uint64 {
+	if o == nil {
+		return 0
+	}
+	return uint64(uintptr(unsafe.Pointer(o)))
+}
 
 const (
 	maxFlushIterations = 100
@@ -641,6 +649,9 @@ func NewRootContext(parent context.Context) (context.Context, *Owner) {
 			rt.mu.Unlock()
 		}
 	}
+	if devhook.Enabled {
+		devhook.RecordOwnerCreate(ownerDevID(o), 0, "root")
+	}
 	return WithOwner(parent, o), o
 }
 
@@ -666,6 +677,9 @@ func NewChildOwner(parent *Owner) *Owner {
 	}
 	parent.firstChild = child
 	parent.unlock()
+	if devhook.Enabled {
+		devhook.RecordOwnerCreate(ownerDevID(child), ownerDevID(parent), "child")
+	}
 	return child
 }
 
@@ -756,6 +770,9 @@ func (o *Owner) OnCleanup(fn func()) {
 	}
 	o.cleanups = append(o.cleanups, fn)
 	o.unlock()
+	if devhook.Enabled {
+		devhook.RecordOwnerCleanup(ownerDevID(o), "")
+	}
 }
 
 // SetErrorHandler attaches an error boundary handler to this Owner.
@@ -958,6 +975,9 @@ func (o *Owner) Dispose() {
 			o.err = context.Canceled
 		}
 		o.disposed.Store(true)
+		if devhook.Enabled {
+			devhook.RecordOwnerDispose(ownerDevID(o))
+		}
 		stop := o.stopAfterFunc
 		o.stopAfterFunc = nil
 		compsHead := o.compsHead

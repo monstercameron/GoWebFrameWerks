@@ -25,8 +25,9 @@ type ComboboxOptions struct {
 	InitialValue string
 	// Filter controls which options match the current query.
 	// Defaults to a case-insensitive substring match on Label without regexp.
-	Filter   func(opt ComboboxOption, query string) bool
-	OnSelect func(opt ComboboxOption)
+	Filter     func(opt ComboboxOption, query string) bool
+	PanelAttrs []h.Item
+	OnSelect   func(opt ComboboxOption)
 }
 
 // Combobox manages headless WAI-ARIA APG combobox state, reactive option
@@ -35,6 +36,7 @@ type Combobox struct {
 	baseID      string
 	listboxID   string
 	options     []ComboboxOption
+	panelAttrs  []h.Item
 	filter      func(opt ComboboxOption, query string) bool
 	open        *rx.Signal[bool]
 	query       *rx.Signal[string]
@@ -57,6 +59,11 @@ func NewCombobox(ctx context.Context, opts ComboboxOptions) *Combobox {
 	base := UseID(ctx, "combobox")
 	options := make([]ComboboxOption, len(opts.Options))
 	copy(options, opts.Options)
+	var panelAttrs []h.Item
+	if len(opts.PanelAttrs) > 0 {
+		panelAttrs = make([]h.Item, len(opts.PanelAttrs))
+		copy(panelAttrs, opts.PanelAttrs)
+	}
 
 	filterFn := opts.Filter
 	if filterFn == nil {
@@ -72,6 +79,7 @@ func NewCombobox(ctx context.Context, opts ComboboxOptions) *Combobox {
 		baseID:      base,
 		listboxID:   base + "-listbox",
 		options:     options,
+		panelAttrs:  panelAttrs,
 		filter:      filterFn,
 		open:        rx.New(false),
 		query:       rx.New(opts.InitialQuery),
@@ -352,8 +360,9 @@ func (c *Combobox) Option(optionIdx int) h.Item {
 // or a default <li> carrying c.Option(optIdx) and opt.Label when nil. Any
 // panelAttrs are applied directly to the outer <ul> container.
 func (c *Combobox) Panel(renderOption func(idx int, opt ComboboxOption) h.Node, panelAttrs ...h.Item) h.Node {
-	attrsCopy := make([]h.Item, len(panelAttrs))
-	copy(attrsCopy, panelAttrs)
+	attrsCopy := make([]h.Item, 0, len(c.panelAttrs)+len(panelAttrs))
+	attrsCopy = append(attrsCopy, c.panelAttrs...)
+	attrsCopy = append(attrsCopy, panelAttrs...)
 	return h.If(c.open.Get, func(_ context.Context) h.Node {
 		ulItems := make([]h.Item, 0, 2+len(attrsCopy))
 		ulItems = append(ulItems, c.Listbox())

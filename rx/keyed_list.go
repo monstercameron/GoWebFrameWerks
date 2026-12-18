@@ -101,10 +101,13 @@ type keyedListHook[K comparable] struct {
 // and separate order/content versioning for glitch-free list reconciliation.
 type KeyedList[K comparable, T any] struct {
 	mu           rwMutex
+	valWriteMu   rwMutex
 	keyFn        func(T) K
 	eq           func(a, b T) bool
 	rows         []*keyedRow[K, T]
+	rowsScratch  []*keyedRow[K, T]
 	byKey        map[K]int
+	byKeyCap     int
 	orderSig     *Signal[uint64]
 	contentSig   *Signal[uint64]
 	lenSig       *Signal[int]
@@ -114,6 +117,13 @@ type KeyedList[K comparable, T any] struct {
 	hasHooks     atomicBool
 	nextHookID   uint64
 	derivedHooks []keyedListHook[K]
+}
+
+type keyedRowUpdate[K comparable, T any] struct {
+	row    *keyedRow[K, T]
+	val    T
+	hasVal bool
+	idxSig *Signal[int]
 }
 
 // NewKeyedList creates a KeyedList for comparable item types using == equality.
@@ -130,6 +140,7 @@ func NewKeyedListEqual[K comparable, T any](initial []T, keyFn func(T) K, eq fun
 		keyFn:      keyFn,
 		eq:         eq,
 		byKey:      make(map[K]int, len(initial)),
+		byKeyCap:   len(initial),
 		orderSig:   New[uint64](0),
 		contentSig: New[uint64](0),
 		lenSig:     New[int](0),
@@ -203,6 +214,20 @@ func (l *KeyedList[K, T]) At(t *Track, idx int) (T, bool) {
 	r := l.rows[idx]
 	l.mu.RUnlock()
 	return r.val.Get(t), true
+}
+
+// PeekAt returns the item at idx without tracking dependencies (untracked
+// counterpart to At, symmetric with PeekKey/GetKey and PeekLen/Len).
+func (l *KeyedList[K, T]) PeekAt(idx int) (T, bool) {
+	l.mu.RLock()
+	if idx < 0 || idx >= len(l.rows) {
+		l.mu.RUnlock()
+		var zero T
+		return zero, false
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+	return r.val.Peek(), true
 }
 
 // GetKey returns the item for key k and subscribes t to that row's value.
@@ -388,12 +413,86 @@ func (l *KeyedList[K, T]) findSortedInsertPos(cmp func(a, b T) int, item T, excl
 	return lo
 }
 
-func (l *KeyedList[K, T]) bumpOrder() {
-	l.mu.Lock()
-	l.orderVer++
-	v := l.orderVer
-	l.mu.Unlock()
-	l.orderSig.setChecked(v)
+// snapshotRows copies the current row pointer slice into dst (reusing dst's backing
+// array when capacity suffices) under RLock so callers can scan/sort without holding
+// l.mu and without copying T values. When hasSnap is true and l.orderVer matches
+// lastOrderVer, dst already holds the exact current row pointers and is returned in
+// O(1) with zero pointer copies and zero GC write barriers.
+func (l *KeyedList[K, T]) snapshotRows(dst []*keyedRow[K, T], lastOrderVer uint64, hasSnap bool) ([]*keyedRow[K, T], uint64) {
+	l.mu.RLock()
+	ver := l.orderVer
+	n := len(l.rows)
+	if hasSnap && ver == lastOrderVer && len(dst) == n {
+		l.mu.RUnlock()
+		return dst, ver
+	}
+	oldLen := len(dst)
+	if cap(dst) < n {
+		dst = make([]*keyedRow[K, T], n)
+		oldLen = 0
+	} else {
+		dst = dst[:n]
+	}
+	copy(dst, l.rows)
+	l.mu.RUnlock()
+	if oldLen > n {
+		clear(dst[n:oldLen])
+	}
+	return dst, ver
+}
+
+// withValsFrozen acquires an exclusive lock against in-place row value mutations
+// so NewDerivedList can filter and sort directly against srcRows[i].val.val without
+// acquiring per-row Signal mutexes millions of times during sorting.
+// On js/wasm, rwMutex compiles to a zero-size no-op.
+func (l *KeyedList[K, T]) withValsFrozen(fn func()) {
+	l.valWriteMu.Lock()
+	defer l.valWriteMu.Unlock()
+	fn()
+}
+
+func (l *KeyedList[K, T]) setRowVal(r *keyedRow[K, T], next T) {
+	checkMemoWrite()
+
+	l.valWriteMu.RLock()
+	r.val.mu.Lock()
+	if r.val.eq(r.val.val, next) {
+		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
+		return
+	}
+	r.val.val = next
+	r.val.ver.Add(1)
+	head := r.val.subsHead
+	if head == nil {
+		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
+		if devhook.Enabled && r.val.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+		}
+		return
+	}
+	if head.nextSub == nil {
+		c := head.comp
+		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
+		if devhook.Enabled && r.val.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+		}
+		notifySingleSub(c)
+		return
+	}
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	for e := head; e != nil; e = e.nextSub {
+		subs = append(subs, e.comp)
+	}
+	r.val.mu.Unlock()
+	l.valWriteMu.RUnlock()
+	if devhook.Enabled && r.val.devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+	}
+	notifySubscribers(subs)
 }
 
 func (l *KeyedList[K, T]) bumpContent() {
@@ -404,43 +503,74 @@ func (l *KeyedList[K, T]) bumpContent() {
 	l.contentSig.setChecked(v)
 }
 
-// SetAll replaces the list contents while preserving per-row signals for unchanged keys.
-func (l *KeyedList[K, T]) SetAll(items []T) {
-	type rowUpdate struct {
-		row    *keyedRow[K, T]
-		val    T
-		hasVal bool
-		idxSig *Signal[int]
+// setAllFromIndexed replaces the list contents directly from a snapshot of source rows
+// and an index slice (zero intermediate []T allocation). It preserves per-row signals
+// for unchanged keys and performs same-key-set reorders with zero heap allocations.
+// When valuesUnchanged is true, surviving existing rows skip value equality checks
+// because the source ContentVersion has not changed since the last build.
+func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices []int, valuesUnchanged bool) {
+	l.mu.Lock()
+	n := len(indices)
+	oldLen := len(l.rows)
+
+	// Fast path 0: empty target.
+	if n == 0 {
+		if oldLen == 0 {
+			l.mu.Unlock()
+			return
+		}
+		clear(l.rows)
+		l.rows = l.rows[:0]
+		if len(l.rowsScratch) > 0 {
+			clear(l.rowsScratch)
+			l.rowsScratch = l.rowsScratch[:0]
+		}
+		clear(l.byKey)
+		l.orderVer++
+		orderV := l.orderVer
+		l.contentVer++
+		contentV := l.contentVer
+		l.mu.Unlock()
+
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+		l.lenSig.Set(0)
+		l.orderSig.setChecked(orderV)
+		l.contentSig.setChecked(contentV)
+		return
 	}
 
-	l.mu.Lock()
-
-	// Fast path A: prefix shrink or exact same key sequence in place (0 map allocs!).
-	if len(items) > 0 && len(items) <= len(l.rows) {
+	// Fast path A: prefix shrink or exact same key sequence in place (0 map allocs).
+	if n <= oldLen {
 		prefixMatch := true
-		for i, item := range items {
-			if l.keyFn(item) != l.rows[i].key {
+		for i, srcIdx := range indices {
+			if srcRows[srcIdx].key != l.rows[i].key {
 				prefixMatch = false
 				break
 			}
 		}
 		if prefixMatch {
-			var updates []rowUpdate
-			for i, item := range items {
-				r := l.rows[i]
-				if !l.eq(r.val.Peek(), item) {
-					updates = append(updates, rowUpdate{row: r, val: item, hasVal: true})
+			var updates []keyedRowUpdate[K, T]
+			if !valuesUnchanged {
+				for i, srcIdx := range indices {
+					r := l.rows[i]
+					item := srcRows[srcIdx].val.Peek()
+					if !l.eq(r.val.Peek(), item) {
+						updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+					}
 				}
 			}
-			orderChanged := len(items) != len(l.rows)
+			orderChanged := n != oldLen
 			if orderChanged {
-				for i := len(items); i < len(l.rows); i++ {
+				for i := n; i < oldLen; i++ {
 					delete(l.byKey, l.rows[i].key)
-					l.rows[i] = nil
 				}
-				l.rows = l.rows[:len(items)]
+				clear(l.rows[n:oldLen])
+				l.rows = l.rows[:n]
+				if len(l.rowsScratch) > 0 {
+					clear(l.rowsScratch)
+					l.rowsScratch = l.rowsScratch[:0]
+				}
 			}
-			newLen := len(l.rows)
 			var orderV, contentV uint64
 			if orderChanged {
 				l.orderVer++
@@ -454,13 +584,298 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			l.mu.Unlock()
 
 			for _, u := range updates {
-				u.row.val.Set(u.val)
+				l.setRowVal(u.row, u.val)
 			}
 			if contentChanged {
 				l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 			}
 			if orderChanged {
-				l.lenSig.Set(newLen)
+				l.lenSig.Set(n)
+				l.orderSig.setChecked(orderV)
+			}
+			if contentChanged {
+				l.contentSig.setChecked(contentV)
+			}
+			return
+		}
+	}
+
+	// Fast path B: empty -> populated (reuses pre-sized rows/byKey when available).
+	if oldLen == 0 {
+		newRows := l.rows
+		if cap(newRows) < n {
+			newRows = make([]*keyedRow[K, T], n)
+		} else {
+			newRows = newRows[:n]
+		}
+		if l.byKey == nil || l.byKeyCap < n {
+			l.byKey = make(map[K]int, n)
+			l.byKeyCap = n
+		} else if len(l.byKey) > 0 {
+			clear(l.byKey)
+		}
+		backing := make([]keyedRow[K, T], n)
+		for i, srcIdx := range indices {
+			sr := srcRows[srcIdx]
+			k := sr.key
+			l.byKey[k] = i
+			r := &backing[i]
+			r.list = l
+			r.key = k
+			r.val.val = sr.val.Peek()
+			r.val.eq = l.eq
+			r.indexVal.Store(int64(i))
+			newRows[i] = r
+		}
+		l.rows = newRows
+		l.orderVer++
+		orderV := l.orderVer
+		l.contentVer++
+		contentV := l.contentVer
+		l.mu.Unlock()
+
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+		l.lenSig.Set(n)
+		l.orderSig.setChecked(orderV)
+		l.contentSig.setChecked(contentV)
+		return
+	}
+
+	// Stage surviving *keyedRow pointers into double-buffered rowsScratch before mutating byKey.
+	prevScratchLen := len(l.rowsScratch)
+	newRows := l.rowsScratch
+	if cap(newRows) < n {
+		newRows = make([]*keyedRow[K, T], n)
+		prevScratchLen = 0
+	} else {
+		newRows = newRows[:n]
+	}
+	newCount := 0
+	for i, srcIdx := range indices {
+		if oldIdx, existed := l.byKey[srcRows[srcIdx].key]; existed {
+			newRows[i] = l.rows[oldIdx]
+		} else {
+			newRows[i] = nil
+			newCount++
+		}
+	}
+
+	var updates []keyedRowUpdate[K, T]
+
+	// Fast path C (HOT PATH): exact same-key-set permutation (sorting an existing list).
+	// Zero map allocs, zero keyedRow allocs, zero slice allocs, zero clear() write barriers.
+	if newCount == 0 && n == oldLen {
+		if valuesUnchanged {
+			for i, r := range newRows {
+				l.byKey[r.key] = i
+				if int(r.indexVal.Load()) != i {
+					r.indexVal.Store(int64(i))
+					if r.index != nil {
+						updates = append(updates, keyedRowUpdate[K, T]{row: r, idxSig: r.index})
+					}
+				}
+			}
+		} else {
+			for i, r := range newRows {
+				l.byKey[r.key] = i
+				idxChanged := int(r.indexVal.Load()) != i
+				if idxChanged {
+					r.indexVal.Store(int64(i))
+				}
+				item := srcRows[indices[i]].val.Peek()
+				valChanged := !l.eq(r.val.Peek(), item)
+				var idxSig *Signal[int]
+				if idxChanged {
+					idxSig = r.index
+				}
+				if valChanged || idxSig != nil {
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+				}
+			}
+		}
+		if prevScratchLen > n {
+			clear(newRows[n:prevScratchLen])
+		}
+		oldRows := l.rows
+		l.rows = newRows
+		l.rowsScratch = oldRows
+		l.orderVer++
+		orderV := l.orderVer
+		l.contentVer++
+		contentV := l.contentVer
+		l.mu.Unlock()
+
+		for _, u := range updates {
+			if u.idxSig != nil {
+				syncIndexSig(u.row, u.idxSig)
+			}
+			if u.hasVal {
+				l.setRowVal(u.row, u.val)
+			}
+		}
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+		l.orderSig.setChecked(orderV)
+		l.contentSig.setChecked(contentV)
+		return
+	}
+
+	// General path: key set changed (filter shrink/expand or key replacement).
+	// Reuses l.byKey via clear() and allocates exact newCount backing rows.
+	if l.byKey == nil || l.byKeyCap < n {
+		l.byKey = make(map[K]int, n)
+		l.byKeyCap = n
+	} else {
+		clear(l.byKey)
+	}
+	var backing []keyedRow[K, T]
+	if newCount > 0 {
+		backing = make([]keyedRow[K, T], newCount)
+	}
+	backIdx := 0
+	for i, srcIdx := range indices {
+		sr := srcRows[srcIdx]
+		k := sr.key
+		l.byKey[k] = i
+		r := newRows[i]
+		if r != nil {
+			idxChanged := int(r.indexVal.Load()) != i
+			if idxChanged {
+				r.indexVal.Store(int64(i))
+			}
+			if valuesUnchanged {
+				if idxChanged && r.index != nil {
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, idxSig: r.index})
+				}
+			} else {
+				item := sr.val.Peek()
+				valChanged := !l.eq(r.val.Peek(), item)
+				var idxSig *Signal[int]
+				if idxChanged {
+					idxSig = r.index
+				}
+				if valChanged || idxSig != nil {
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+				}
+			}
+		} else {
+			r = &backing[backIdx]
+			backIdx++
+			r.list = l
+			r.key = k
+			r.val.val = sr.val.Peek()
+			r.val.eq = l.eq
+			r.indexVal.Store(int64(i))
+			newRows[i] = r
+		}
+	}
+	if prevScratchLen > n {
+		clear(newRows[n:prevScratchLen])
+	}
+	oldRows := l.rows
+	clear(oldRows)
+	l.rows = newRows
+	l.rowsScratch = oldRows[:0]
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
+	l.mu.Unlock()
+
+	for _, u := range updates {
+		if u.idxSig != nil {
+			syncIndexSig(u.row, u.idxSig)
+		}
+		if u.hasVal {
+			u.row.val.Set(u.val)
+		}
+	}
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+	l.lenSig.Set(n)
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
+}
+
+// SetAll replaces the list contents while preserving per-row signals for unchanged keys.
+func (l *KeyedList[K, T]) SetAll(items []T) {
+	l.mu.Lock()
+	n := len(items)
+	oldLen := len(l.rows)
+
+	// Fast path 0: empty target.
+	if n == 0 {
+		if oldLen == 0 {
+			l.mu.Unlock()
+			return
+		}
+		clear(l.rows)
+		l.rows = l.rows[:0]
+		if len(l.rowsScratch) > 0 {
+			clear(l.rowsScratch)
+			l.rowsScratch = l.rowsScratch[:0]
+		}
+		clear(l.byKey)
+		l.orderVer++
+		orderV := l.orderVer
+		l.contentVer++
+		contentV := l.contentVer
+		l.mu.Unlock()
+
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+		l.lenSig.Set(0)
+		l.orderSig.setChecked(orderV)
+		l.contentSig.setChecked(contentV)
+		return
+	}
+
+	// Fast path A: prefix shrink or exact same key sequence in place (0 map allocs!).
+	if n <= oldLen {
+		prefixMatch := true
+		for i, item := range items {
+			if l.keyFn(item) != l.rows[i].key {
+				prefixMatch = false
+				break
+			}
+		}
+		if prefixMatch {
+			var updates []keyedRowUpdate[K, T]
+			for i, item := range items {
+				r := l.rows[i]
+				if !l.eq(r.val.Peek(), item) {
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+				}
+			}
+			orderChanged := n != oldLen
+			if orderChanged {
+				for i := n; i < oldLen; i++ {
+					delete(l.byKey, l.rows[i].key)
+				}
+				clear(l.rows[n:oldLen])
+				l.rows = l.rows[:n]
+				if len(l.rowsScratch) > 0 {
+					clear(l.rowsScratch)
+					l.rowsScratch = l.rowsScratch[:0]
+				}
+			}
+			var orderV, contentV uint64
+			if orderChanged {
+				l.orderVer++
+				orderV = l.orderVer
+			}
+			contentChanged := orderChanged || len(updates) > 0
+			if contentChanged {
+				l.contentVer++
+				contentV = l.contentVer
+			}
+			l.mu.Unlock()
+
+			for _, u := range updates {
+				l.setRowVal(u.row, u.val)
+			}
+			if contentChanged {
+				l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+			}
+			if orderChanged {
+				l.lenSig.Set(n)
 				l.orderSig.setChecked(orderV)
 			}
 			if contentChanged {
@@ -471,15 +886,25 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 	}
 
 	// Fast path B: empty -> populated (0 old-map lookups!).
-	if len(l.rows) == 0 && len(items) > 0 {
-		newRows := make([]*keyedRow[K, T], 0, len(items))
-		newByKey := make(map[K]int, len(items))
-		backing := make([]keyedRow[K, T], len(items))
+	if oldLen == 0 {
+		newRows := l.rows[:0]
+		if cap(newRows) < n {
+			newRows = make([]*keyedRow[K, T], 0, n)
+		}
+		if l.byKey == nil || l.byKeyCap < n {
+			l.byKey = make(map[K]int, n)
+			l.byKeyCap = n
+		} else if len(l.byKey) > 0 {
+			clear(l.byKey)
+		}
+		backing := make([]keyedRow[K, T], n)
 		backIdx := 0
 		for _, item := range items {
 			k := l.keyFn(item)
-			if dupIdx, exists := newByKey[k]; exists {
+			if dupIdx, exists := l.byKey[k]; exists {
 				if !isProduction {
+					clear(l.byKey)
+					clear(newRows)
 					l.mu.Unlock()
 					panic(errcode.New(errcode.RXDupKey, "", nil))
 				}
@@ -487,7 +912,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 				continue
 			}
 			idx := len(newRows)
-			newByKey[k] = idx
+			l.byKey[k] = idx
 			r := &backing[backIdx]
 			backIdx++
 			r.list = l
@@ -499,7 +924,6 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 		}
 		newLen := len(newRows)
 		l.rows = newRows
-		l.byKey = newByKey
 		l.orderVer++
 		orderV := l.orderVer
 		l.contentVer++
@@ -513,23 +937,149 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 		return
 	}
 
-	newRows := make([]*keyedRow[K, T], 0, len(items))
-	newByKey := make(map[K]int, len(items))
-	// Single contiguous backing allocation for newly created rows (eliminates N heap allocs!).
-	var backing []keyedRow[K, T]
-	backIdx := 0
-	var updates []rowUpdate
+	// Fast path C: exact same-key-set permutation (0 map allocs, 0 keyedRow allocs, 0 slice allocs!).
+	if n == oldLen {
+		prevScratchLen := len(l.rowsScratch)
+		newRows := l.rowsScratch
+		if cap(newRows) < n {
+			newRows = make([]*keyedRow[K, T], n)
+			prevScratchLen = 0
+		} else {
+			newRows = newRows[:n]
+		}
+		samePerm := true
+		dupFound := false
+		marked := 0
+		for i, item := range items {
+			k := l.keyFn(item)
+			oldIdx, existed := l.byKey[k]
+			if !existed {
+				samePerm = false
+				break
+			}
+			if oldIdx < 0 {
+				samePerm = false
+				dupFound = true
+				break
+			}
+			l.byKey[k] = ^oldIdx
+			newRows[i] = l.rows[oldIdx]
+			marked = i + 1
+		}
+		if samePerm {
+			var updates []keyedRowUpdate[K, T]
+			for i, r := range newRows {
+				l.byKey[r.key] = i
+				idxChanged := int(r.indexVal.Load()) != i
+				if idxChanged {
+					r.indexVal.Store(int64(i))
+				}
+				item := items[i]
+				valChanged := !l.eq(r.val.Peek(), item)
+				var idxSig *Signal[int]
+				if idxChanged {
+					idxSig = r.index
+				}
+				if valChanged || idxSig != nil {
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+				}
+			}
+			if prevScratchLen > n {
+				clear(newRows[n:prevScratchLen])
+			}
+			oldRows := l.rows
+			l.rows = newRows
+			l.rowsScratch = oldRows
+			l.orderVer++
+			orderV := l.orderVer
+			l.contentVer++
+			contentV := l.contentVer
+			l.mu.Unlock()
 
-	for _, item := range items {
+			for _, u := range updates {
+				if u.idxSig != nil {
+					syncIndexSig(u.row, u.idxSig)
+				}
+				if u.hasVal {
+					u.row.val.Set(u.val)
+				}
+			}
+			l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+			l.orderSig.setChecked(orderV)
+			l.contentSig.setChecked(contentV)
+			return
+		}
+		for j := 0; j < marked; j++ {
+			k := newRows[j].key
+			l.byKey[k] = ^l.byKey[k]
+		}
+		clearEnd := marked
+		if prevScratchLen > clearEnd {
+			clearEnd = prevScratchLen
+		}
+		clear(newRows[:clearEnd])
+		l.rowsScratch = newRows[:0]
+		if dupFound && !isProduction {
+			l.mu.Unlock()
+			panic(errcode.New(errcode.RXDupKey, "", nil))
+		}
+	}
+
+	// General path: stage surviving rows into rowsScratch, then reuse l.byKey via clear().
+	prevScratchLen := len(l.rowsScratch)
+	stagedRows := l.rowsScratch
+	if cap(stagedRows) < n {
+		stagedRows = make([]*keyedRow[K, T], n)
+		prevScratchLen = 0
+	} else {
+		stagedRows = stagedRows[:n]
+	}
+	newCount := 0
+	for i, item := range items {
+		if oldIdx, existed := l.byKey[l.keyFn(item)]; existed {
+			stagedRows[i] = l.rows[oldIdx]
+		} else {
+			stagedRows[i] = nil
+			newCount++
+		}
+	}
+	if l.byKey == nil || l.byKeyCap < n {
+		l.byKey = make(map[K]int, n)
+		l.byKeyCap = n
+	} else {
+		clear(l.byKey)
+	}
+
+	var backing []keyedRow[K, T]
+	if newCount > 0 {
+		backing = make([]keyedRow[K, T], newCount)
+	}
+	backIdx := 0
+	outRows := stagedRows[:0]
+	var updates []keyedRowUpdate[K, T]
+
+	for i, item := range items {
 		k := l.keyFn(item)
-		if dupIdx, exists := newByKey[k]; exists {
+		staged := stagedRows[i]
+		if dupIdx, exists := l.byKey[k]; exists {
 			if !isProduction {
+				clear(l.byKey)
+				for j, or := range l.rows {
+					l.byKey[or.key] = j
+					or.indexVal.Store(int64(j))
+				}
+				clearEnd := n
+				if prevScratchLen > clearEnd {
+					clearEnd = prevScratchLen
+				}
+				clear(stagedRows[:clearEnd])
+				l.rowsScratch = stagedRows[:0]
 				l.mu.Unlock()
 				panic(errcode.New(errcode.RXDupKey, "", nil))
 			}
 			// Production: dedupe last-wins without mutating existing rows or calling Set under l.mu.
-			r := newRows[dupIdx]
-			if _, existed := l.byKey[k]; !existed {
+			r := outRows[dupIdx]
+			if staged == nil {
 				r.val.val = item
 				continue
 			}
@@ -543,32 +1093,28 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 				}
 			}
 			if !found && !l.eq(r.val.Peek(), item) {
-				updates = append(updates, rowUpdate{row: r, val: item, hasVal: true})
+				updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
 			}
 			continue
 		}
 
-		idx := len(newRows)
-		newByKey[k] = idx
-		if oldIdx, existed := l.byKey[k]; existed {
-			r := l.rows[oldIdx]
-			newRows = append(newRows, r)
-			idxChanged := int(r.indexVal.Load()) != idx
+		idx := len(outRows)
+		l.byKey[k] = idx
+		if staged != nil {
+			outRows = append(outRows, staged)
+			idxChanged := int(staged.indexVal.Load()) != idx
 			if idxChanged {
-				r.indexVal.Store(int64(idx))
+				staged.indexVal.Store(int64(idx))
 			}
-			valChanged := !l.eq(r.val.Peek(), item)
+			valChanged := !l.eq(staged.val.Peek(), item)
 			var idxSig *Signal[int]
 			if idxChanged {
-				idxSig = r.index
+				idxSig = staged.index
 			}
 			if valChanged || idxSig != nil {
-				updates = append(updates, rowUpdate{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+				updates = append(updates, keyedRowUpdate[K, T]{row: staged, val: item, hasVal: valChanged, idxSig: idxSig})
 			}
 		} else {
-			if backing == nil {
-				backing = make([]keyedRow[K, T], len(items)-idx)
-			}
 			r := &backing[backIdx]
 			backIdx++
 			r.list = l
@@ -576,23 +1122,32 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			r.val.val = item
 			r.val.eq = l.eq
 			r.indexVal.Store(int64(idx))
-			newRows = append(newRows, r)
+			outRows = append(outRows, r)
 		}
 	}
 
-	orderChanged := len(newRows) != len(l.rows)
+	orderChanged := len(outRows) != len(l.rows)
 	if !orderChanged {
-		for i := range newRows {
-			if newRows[i].key != l.rows[i].key {
+		for i := range outRows {
+			if outRows[i].key != l.rows[i].key {
 				orderChanged = true
 				break
 			}
 		}
 	}
+	clearEnd := n
+	if prevScratchLen > clearEnd {
+		clearEnd = prevScratchLen
+	}
+	if len(outRows) < clearEnd {
+		clear(stagedRows[len(outRows):clearEnd])
+	}
 	contentChanged := orderChanged || len(updates) > 0
-	newLen := len(newRows)
-	l.rows = newRows
-	l.byKey = newByKey
+	newLen := len(outRows)
+	oldRows := l.rows
+	clear(oldRows)
+	l.rows = outRows
+	l.rowsScratch = oldRows[:0]
 	var orderV, contentV uint64
 	if orderChanged {
 		l.orderVer++
@@ -669,6 +1224,9 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 			return
 		}
 		newLen := len(l.rows)
+		if newLen > l.byKeyCap {
+			l.byKeyCap = newLen
+		}
 		l.orderVer++
 		orderV := l.orderVer
 		l.contentVer++
@@ -738,6 +1296,9 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 		l.byKey[r.key] = idx
 	}
 	newLen := len(l.rows)
+	if newLen > l.byKeyCap {
+		l.byKeyCap = newLen
+	}
 	l.orderVer++
 	orderV := l.orderVer
 	l.contentVer++
@@ -809,6 +1370,13 @@ func (l *KeyedList[K, T]) Prepend(items ...T) {
 	}
 	l.rows = combined
 	newLen := len(combined)
+	if newLen > l.byKeyCap {
+		l.byKeyCap = newLen
+	}
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
 	for _, s := range indexSyncs {
@@ -816,8 +1384,8 @@ func (l *KeyedList[K, T]) Prepend(items ...T) {
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.lenSig.Set(newLen)
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 }
 
 // InsertAt inserts item at idx (clamped to [0, len]).
@@ -859,6 +1427,13 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 		}
 	}
 	newLen := len(l.rows)
+	if newLen > l.byKeyCap {
+		l.byKeyCap = newLen
+	}
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
 	for _, s := range indexSyncs {
@@ -866,8 +1441,8 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.lenSig.Set(newLen)
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 }
 
 // Insert is an alias for InsertAt.
@@ -897,7 +1472,7 @@ func (l *KeyedList[K, T]) Set(idx int, item T) bool {
 		if l.eq(old, item) {
 			return true
 		}
-		r.val.Set(item)
+		l.setRowVal(r, item)
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: newKey})
 		l.bumpContent()
 		return true
@@ -915,7 +1490,7 @@ func (l *KeyedList[K, T]) Set(idx int, item T) bool {
 		if l.eq(old, item) {
 			return true
 		}
-		r.val.Set(item)
+		l.setRowVal(r, item)
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: newKey})
 		l.bumpContent()
 		return true
@@ -928,14 +1503,27 @@ func (l *KeyedList[K, T]) Set(idx int, item T) bool {
 		return false
 	}
 	delete(l.byKey, r.key)
-	r.key = newKey
+	nr := &keyedRow[K, T]{
+		list: l,
+		key:  newKey,
+		val:  Signal[T]{val: item, eq: l.eq},
+	}
+	nr.indexVal.Store(int64(idx))
+	l.rows[idx] = nr
 	l.byKey[newKey] = idx
+	if len(l.rowsScratch) > 0 {
+		clear(l.rowsScratch)
+		l.rowsScratch = l.rowsScratch[:0]
+	}
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
-	r.val.Set(item)
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 	return true
 }
 
@@ -966,13 +1554,16 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 		next := cur
 		fn(&next)
 
+		l.valWriteMu.RLock()
 		r.val.mu.Lock()
 		if r.val.ver.Load() != ver {
 			r.val.mu.Unlock()
+			l.valWriteMu.RUnlock()
 			continue
 		}
 		if l.eq(cur, next) {
 			r.val.mu.Unlock()
+			l.valWriteMu.RUnlock()
 			return true
 		}
 		r.val.val = next
@@ -980,6 +1571,7 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 		head := r.val.subsHead
 		if head == nil {
 			r.val.mu.Unlock()
+			l.valWriteMu.RUnlock()
 			if devhook.Enabled && r.val.devKey != "" {
 				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 			}
@@ -990,6 +1582,7 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 		if head.nextSub == nil {
 			c := head.comp
 			r.val.mu.Unlock()
+			l.valWriteMu.RUnlock()
 			if devhook.Enabled && r.val.devKey != "" {
 				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 			}
@@ -1004,6 +1597,7 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 			subs = append(subs, e.comp)
 		}
 		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
 		if devhook.Enabled && r.val.devKey != "" {
 			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 		}
@@ -1045,6 +1639,14 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 		}
 	}
 	newLen := len(l.rows)
+	if len(l.rowsScratch) > 0 {
+		clear(l.rowsScratch)
+		l.rowsScratch = l.rowsScratch[:0]
+	}
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
 	for _, s := range indexSyncs {
@@ -1052,8 +1654,8 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpRemove, key: k})
 	l.lenSig.Set(newLen)
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 	return removed.val.Peek(), true
 }
 
@@ -1104,14 +1706,18 @@ func (l *KeyedList[K, T]) MoveKey(k K, toIdx int) bool {
 			indexSyncs = append(indexSyncs, indexSync[K, T]{row: mr, sig: mr.index})
 		}
 	}
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
 	for _, s := range indexSyncs {
 		syncIndexSig(s.row, s.sig)
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 	return true
 }
 
@@ -1133,6 +1739,10 @@ func (l *KeyedList[K, T]) Swap(i, j int) bool {
 	ri.indexVal.Store(int64(j))
 	rj.indexVal.Store(int64(i))
 	sigi, sigj := ri.index, rj.index
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
 	if sigi != nil {
@@ -1142,8 +1752,8 @@ func (l *KeyedList[K, T]) Swap(i, j int) bool {
 		syncIndexSig(rj, sigj)
 	}
 	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 	return true
 }
 
@@ -1154,8 +1764,14 @@ func (l *KeyedList[K, T]) Clear() {
 		l.mu.Unlock()
 		return
 	}
+	clear(l.rows)
 	l.rows = nil
+	if len(l.rowsScratch) > 0 {
+		clear(l.rowsScratch)
+	}
+	l.rowsScratch = nil
 	l.byKey = make(map[K]int)
+	l.byKeyCap = 0
 	l.orderVer++
 	orderV := l.orderVer
 	l.contentVer++

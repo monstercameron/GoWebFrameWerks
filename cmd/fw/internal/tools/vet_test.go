@@ -940,3 +940,74 @@ func OpenDB(ctx context.Context) (*idb.DB, error) {
 		t.Fatalf("got %d FW-VET-IDB-DESTRUCTIVE-MIGRATION diagnostics, want 2: %+v", got, res.Diagnostics)
 	}
 }
+
+func TestVetTableTbody(t *testing.T) {
+	t.Run("flags_direct_tr_and_for_returning_tr", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_table.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func BadDirectTr() h.Node {
+	return h.Table(h.Tr(h.Td(h.T("x"))))
+}
+
+func BadForDirectTr(list *rx.KeyedList[string, string]) h.Node {
+	return h.Table(
+		h.Thead(h.Tr(h.Th(h.T("H")))),
+		h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
+			return h.Tr(h.Td(h.T(item.Peek())))
+		}),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TABLE-TBODY"); got != 2 {
+			t.Fatalf("got %d FW-VET-TABLE-TBODY diagnostics, want 2: %+v", got, res.Diagnostics)
+		}
+	})
+
+	t.Run("clean_with_tbody_slice_spread_or_helpers", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_table.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func renderHead() h.Node { return h.Thead(h.Tr(h.Th(h.T("H")))) }
+func renderBody() h.Node { return h.Tbody(h.Tr(h.Td(h.T("x")))) }
+
+func GoodTables(items []h.Item, list *rx.KeyedList[string, string]) h.Node {
+	return h.Div(
+		h.Table(h.Tbody(h.Tr(h.Td(h.T("x"))))),
+		h.Table(items...),
+		h.Table(renderHead(), renderBody()),
+		h.Table(h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
+			return h.Tbody(h.Tr(h.Td(h.T(item.Peek()))))
+		})),
+		h.Table(h.Id("empty-table")),
+		h.Table(),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TABLE-TBODY"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-TABLE-TBODY diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}

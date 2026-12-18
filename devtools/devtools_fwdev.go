@@ -80,6 +80,20 @@ type ProfilerStats struct {
 	TopHotFlushes  []HotFlush  `json:"topHotFlushes,omitempty"`
 }
 
+// OwnerLifetimeSnapshot describes a live reactive owner's lifetime and cleanup registrations.
+type OwnerLifetimeSnapshot struct {
+	OwnerID       uint64   `json:"ownerId"`
+	ParentID      uint64   `json:"parentId,omitempty"`
+	Label         string   `json:"label"`
+	CreatedAtMS   int64    `json:"createdAtMs"`
+	AgeMS         int64    `json:"ageMs"`
+	CleanupCount  int      `json:"cleanupCount"`
+	CleanupLabels []string `json:"cleanupLabels,omitempty"`
+	ChildCount    int      `json:"childCount"`
+	Disposed      bool     `json:"disposed,omitempty"`
+	LeakSuspect   bool     `json:"leakSuspect,omitempty"`
+}
+
 // ListCopyHotspot describes a KeyedList.All(t) full-list copy hotspot recorded by the scale profiler.
 type ListCopyHotspot struct {
 	Key       string `json:"key"`
@@ -578,6 +592,36 @@ func ResetProfiler() {
 	profMu.Unlock()
 	ResetPerfTrace()
 	devhook.ResetCausal()
+}
+
+// OwnerLifetimes returns a sorted snapshot of live reactive owners, their cleanup counts/labels,
+// parent/child relationships, age, and leak-suspect flags in -tags fwdev builds.
+func OwnerLifetimes() []OwnerLifetimeSnapshot {
+	raw := devhook.OwnerLifetimes()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]OwnerLifetimeSnapshot, len(raw))
+	for i, info := range raw {
+		var labels []string
+		if len(info.CleanupLabels) > 0 {
+			labels = make([]string, len(info.CleanupLabels))
+			copy(labels, info.CleanupLabels)
+		}
+		out[i] = OwnerLifetimeSnapshot{
+			OwnerID:       info.OwnerID,
+			ParentID:      info.ParentID,
+			Label:         info.Label,
+			CreatedAtMS:   info.CreatedAtMS,
+			AgeMS:         info.AgeMS,
+			CleanupCount:  info.CleanupCount,
+			CleanupLabels: labels,
+			ChildCount:    info.ChildCount,
+			Disposed:      info.Disposed,
+			LeakSuspect:   info.LeakSuspect,
+		}
+	}
+	return out
 }
 
 // ScaleProfile returns a sorted snapshot of top KeyedList.All(t) copy hotspots

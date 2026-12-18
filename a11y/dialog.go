@@ -34,6 +34,12 @@ type DialogOptions struct {
 	// first when the dialog opens (e.g., the Cancel / least-destructive button).
 	// Falls back to the first tabbable element or dialog container when nil or unmounted.
 	InitialFocus *h.ElRef
+	// BackdropAttrs specifies optional attributes applied to the backdrop
+	// element rendered by Panel.
+	BackdropAttrs []h.Item
+	// PanelAttrs specifies optional attributes applied to the dialog surface
+	// element rendered by Panel.
+	PanelAttrs []h.Item
 }
 
 // Dialog manages headless WAI-ARIA APG state, IDs, attributes, keyboard
@@ -52,6 +58,8 @@ type Dialog struct {
 	onOpenChange           func(open bool)
 	announceTitle          string
 	initialFocus           *h.ElRef
+	backdropAttrs          []h.Item
+	panelAttrs             []h.Item
 
 	mu          sync.Mutex
 	trapRelease func()
@@ -63,6 +71,16 @@ type Dialog struct {
 // derived from ctx via UseID.
 func NewDialog(ctx context.Context, opts DialogOptions) *Dialog {
 	id := UseID(ctx, "dialog")
+	var backdropAttrs []h.Item
+	if len(opts.BackdropAttrs) > 0 {
+		backdropAttrs = make([]h.Item, len(opts.BackdropAttrs))
+		copy(backdropAttrs, opts.BackdropAttrs)
+	}
+	var panelAttrs []h.Item
+	if len(opts.PanelAttrs) > 0 {
+		panelAttrs = make([]h.Item, len(opts.PanelAttrs))
+		copy(panelAttrs, opts.PanelAttrs)
+	}
 	return &Dialog{
 		ctx:                    ctx,
 		id:                     id,
@@ -77,6 +95,8 @@ func NewDialog(ctx context.Context, opts DialogOptions) *Dialog {
 		onOpenChange:           opts.OnOpenChange,
 		announceTitle:          opts.AnnounceTitle,
 		initialFocus:           opts.InitialFocus,
+		backdropAttrs:          backdropAttrs,
+		panelAttrs:             panelAttrs,
 	}
 }
 
@@ -336,6 +356,37 @@ func (d *Dialog) BackdropAttrs() []h.Item {
 // Backdrop returns BackdropAttrs grouped into a single composable h.Item.
 func (d *Dialog) Backdrop() h.Item {
 	return h.Items(d.BackdropAttrs()...)
+}
+
+// Panel renders a conditionally mounted WAI-ARIA dialog backdrop and surface
+// whenever the dialog is open. When title is non-empty, an <h2> carrying
+// d.Title() is rendered before body(ctx). Any panelAttrs are merged after
+// DialogOptions.PanelAttrs onto the dialog surface element.
+func (d *Dialog) Panel(title string, body func(ctx context.Context) h.Node, panelAttrs ...h.Item) h.Node {
+	backdropAttrsCopy := make([]h.Item, len(d.backdropAttrs))
+	copy(backdropAttrsCopy, d.backdropAttrs)
+	panelAttrsCopy := make([]h.Item, 0, len(d.panelAttrs)+len(panelAttrs))
+	panelAttrsCopy = append(panelAttrsCopy, d.panelAttrs...)
+	panelAttrsCopy = append(panelAttrsCopy, panelAttrs...)
+
+	return h.If(d.open.Get, func(innerCtx context.Context) h.Node {
+		dialogItems := make([]h.Item, 0, 1+len(panelAttrsCopy)+2)
+		dialogItems = append(dialogItems, d.Dialog())
+		dialogItems = append(dialogItems, panelAttrsCopy...)
+		if title != "" {
+			dialogItems = append(dialogItems, h.H2(d.Title(), h.T(title)))
+		}
+		if body != nil {
+			if node := body(innerCtx); node != nil {
+				dialogItems = append(dialogItems, node)
+			}
+		}
+		backdropItems := make([]h.Item, 0, 1+len(backdropAttrsCopy)+1)
+		backdropItems = append(backdropItems, d.Backdrop())
+		backdropItems = append(backdropItems, backdropAttrsCopy...)
+		backdropItems = append(backdropItems, h.Div(dialogItems...))
+		return h.Div(backdropItems...)
+	})
 }
 
 func boolOrDefault(p *bool, def bool) bool {

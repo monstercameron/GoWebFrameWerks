@@ -2522,3 +2522,121 @@ func TestDialogShowForwardsTrapOpts(t *testing.T) {
 		})
 	}
 }
+
+func TestMenuButtonAndSelectPanelAttrs(t *testing.T) {
+	t.Run("MenuButton applies PanelAttrs to popup ul", func(t *testing.T) {
+		opts := MenuOptions{
+			Items: []MenuItem{
+				{Label: "Edit"},
+				{Label: "Delete"},
+			},
+			PanelAttrs: []h.Item{
+				h.TestID("menu-btn-panel"),
+				h.Data("positioning", "dropdown-floating"),
+				h.Data("placement", "bottom-end"),
+			},
+		}
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			return MenuButton(ctx, "Actions", opts, h.TestID("menu-btn-trigger"))
+		})
+
+		// Mutating caller slice after MenuButton mounts must not alter stored attrs.
+		opts.PanelAttrs[1] = h.Data("positioning", "mutated")
+
+		if dom.ByTestID("menu-btn-panel").Exists() {
+			t.Fatal("expected MenuButton popup closed initially")
+		}
+
+		dom.ByTestID("menu-btn-trigger").Click()
+		panel := dom.ByTestID("menu-btn-panel")
+		if !panel.Exists() {
+			t.Fatal("expected MenuButton popup rendered with PanelAttrs testid")
+		}
+		if v, _ := panel.Attr("role"); v != "menu" {
+			t.Fatalf("MenuButton panel role = %q, want menu", v)
+		}
+		if v, _ := panel.Attr("data-positioning"); v != "dropdown-floating" {
+			t.Fatalf("MenuButton panel data-positioning = %q, want dropdown-floating", v)
+		}
+		if v, _ := panel.Attr("data-placement"); v != "bottom-end" {
+			t.Fatalf("MenuButton panel data-placement = %q, want bottom-end", v)
+		}
+	})
+
+	t.Run("Select applies PanelAttrs to popup ul", func(t *testing.T) {
+		opts := ComboboxOptions{
+			Options: []ComboboxOption{
+				{Value: "go", Label: "Go"},
+				{Value: "rust", Label: "Rust"},
+			},
+			PanelAttrs: []h.Item{
+				h.TestID("select-panel"),
+				h.Data("positioning", "listbox-floating"),
+				h.Data("placement", "top-start"),
+			},
+		}
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			return Select(ctx, opts, h.TestID("select-input"))
+		})
+
+		opts.PanelAttrs[1] = h.Data("positioning", "mutated")
+
+		if dom.ByTestID("select-panel").Exists() {
+			t.Fatal("expected Select popup closed initially")
+		}
+
+		dom.ByTestID("select-input").KeyDown("ArrowDown")
+		panel := dom.ByTestID("select-panel")
+		if !panel.Exists() {
+			t.Fatal("expected Select popup rendered with PanelAttrs testid")
+		}
+		if v, _ := panel.Attr("role"); v != "listbox" {
+			t.Fatalf("Select panel role = %q, want listbox", v)
+		}
+		if v, _ := panel.Attr("data-positioning"); v != "listbox-floating" {
+			t.Fatalf("Select panel data-positioning = %q, want listbox-floating", v)
+		}
+		if v, _ := panel.Attr("data-placement"); v != "top-start" {
+			t.Fatalf("Select panel data-placement = %q, want top-start", v)
+		}
+	})
+
+	t.Run("Panel merges option PanelAttrs with caller panelAttrs", func(t *testing.T) {
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			m := NewMenu(ctx, MenuOptions{
+				Items:      []MenuItem{{Label: "One"}},
+				PanelAttrs: []h.Item{h.Data("from-opt", "menu")},
+			})
+			c := NewCombobox(ctx, ComboboxOptions{
+				Options:    []ComboboxOption{{Value: "1", Label: "One"}},
+				PanelAttrs: []h.Item{h.Data("from-opt", "combo")},
+			})
+			return h.Div(
+				h.Button(m.Trigger(), h.TestID("m-trig")),
+				m.Panel(nil, h.TestID("m-panel"), h.Data("from-call", "menu-call")),
+				h.Input(c.Input(), h.TestID("c-in")),
+				c.Panel(nil, h.TestID("c-panel"), h.Data("from-call", "combo-call")),
+			)
+		})
+
+		dom.ByTestID("m-trig").Click()
+		mp := dom.ByTestID("m-panel")
+		if v, _ := mp.Attr("data-from-opt"); v != "menu" {
+			t.Fatalf("menu panel data-from-opt = %q, want menu", v)
+		}
+		if v, _ := mp.Attr("data-from-call"); v != "menu-call" {
+			t.Fatalf("menu panel data-from-call = %q, want menu-call", v)
+		}
+
+		dom.ByTestID("c-in").KeyDown("ArrowDown")
+		cp := dom.ByTestID("c-panel")
+		if v, _ := cp.Attr("data-from-opt"); v != "combo" {
+			t.Fatalf("combo panel data-from-opt = %q, want combo", v)
+		}
+		if v, _ := cp.Attr("data-from-call"); v != "combo-call" {
+			t.Fatalf("combo panel data-from-call = %q, want combo-call", v)
+		}
+	})
+}

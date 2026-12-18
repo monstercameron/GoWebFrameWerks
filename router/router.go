@@ -184,6 +184,18 @@ type muxConfig struct {
 	hashMode       bool
 	viewTransition bool
 	a11yFocus      bool
+	keepAliveCache *keepAliveCacheOps
+}
+
+// keepAliveCacheOps decouples Mux/Context from *KeepAliveCache methods via
+// function fields so apps that never call WithKeepAliveCache can dead-code-
+// eliminate KeepAliveCache and path.Match in Wasm builds.
+type keepAliveCacheOps struct {
+	matches      func(routePattern string) bool
+	isExcluded   func(routePattern string) bool
+	remove       func(ctx *Context, pattern string)
+	pushInactive func(ctx *Context, pattern string) []string
+	clearCtx     func(ctx *Context)
 }
 
 // WithHashMode enables CSR-only hash routing (/#/...). Mutually exclusive with SSR.

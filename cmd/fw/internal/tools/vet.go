@@ -36,6 +36,8 @@ var bannedWasmPkgs = map[string]bool{
 // RunVet performs GoWebFrameWerks static AST checks across Go source files under rootDir.
 func RunVet(rootDir string) (VetResult, error) {
 	var res VetResult
+	var serverOnlyDecls []ServerOnlyDecl
+	var serverOnlyWasmFiles []serverOnlyWasmFile
 	fset := token.NewFileSet()
 
 	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
@@ -71,6 +73,21 @@ func RunVet(rootDir string) (VetResult, error) {
 		}
 		relSlash := filepath.ToSlash(rel)
 
+		serverOnlyDecls = append(serverOnlyDecls, scanServerOnlyFile(fset, f, src, relSlash)...)
+		if isWasmOrClientFile(relSlash) && len(f.Imports) > 0 {
+			wf := serverOnlyWasmFile{
+				file:    relSlash,
+				imports: make([]serverOnlyImport, 0, len(f.Imports)),
+			}
+			for _, imp := range f.Imports {
+				wf.imports = append(wf.imports, serverOnlyImport{
+					path: strings.Trim(imp.Path.Value, `"`),
+					pos:  fset.Position(imp.Pos()),
+				})
+			}
+			serverOnlyWasmFiles = append(serverOnlyWasmFiles, wf)
+		}
+
 		checkGlobalSignals(fset, f, relSlash, &res)
 		checkCallAudits(fset, f, relSlash, &res)
 		checkWasmBannedImports(fset, f, relSlash, &res)
@@ -84,11 +101,16 @@ func RunVet(rootDir string) (VetResult, error) {
 		res.Diagnostics = append(res.Diagnostics, checkAuthLegacyLockout(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkIDBDestructiveMigration(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)
+		checkA11yWarnings(fset, f, relSlash, &res.Diagnostics)
 		res.Diagnostics = append(res.Diagnostics, checkEffectSSRServerOnly(fset, f, relSlash, res.Diagnostics)...)
 		checkPerfTraps(fset, f, relSlash, &res)
 		return nil
 	})
-	return res, err
+	if err != nil {
+		return res, err
+	}
+	res.Diagnostics = append(res.Diagnostics, checkServerOnlyDirectives(rootDir, serverOnlyDecls, serverOnlyWasmFiles)...)
+	return res, nil
 }
 
 // RunTWVet runs only the FW-VET-TW-CLASS static Tailwind utility check across
@@ -317,14 +339,21 @@ func checkCallAudits(fset *token.FileSet, f *ast.File, file string, res *VetResu
 				Hint:     "Prefer typed css.* property builders where possible.",
 			})
 		case isSelectorCall(call, "h", "Table"):
+			if call.Ellipsis.IsValid() || len(call.Args) == 0 {
+				break
+			}
 			hasTbody := false
+			hasDirectTr := false
 			for _, arg := range call.Args {
 				if isSelectorCall(arg, "h", "Tbody") {
 					hasTbody = true
 					break
 				}
+				if isSelectorCall(arg, "h", "Tr") || isDirectTrForCall(arg) {
+					hasDirectTr = true
+				}
 			}
-			if !hasTbody && len(call.Args) > 0 {
+			if !hasTbody && hasDirectTr {
 				res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
 					Code:     "FW-VET-TABLE-TBODY",
 					Severity: "warning",
@@ -338,6 +367,41 @@ func checkCallAudits(fset *token.FileSet, f *ast.File, file string, res *VetResu
 		}
 		return true
 	})
+}
+
+func isDirectTrForCall(arg ast.Expr) bool {
+	call, ok := arg.(*ast.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	if !isSelectorCall(call, "h", "For") && !isSelectorCall(call, "h", "ForSlice") {
+		return false
+	}
+	fnLit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
+	if !ok || fnLit.Body == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(fnLit.Body, func(n ast.Node) bool {
+		if found || n == nil {
+			return false
+		}
+		if _, isNestedFn := n.(*ast.FuncLit); isNestedFn {
+			return false
+		}
+		ret, ok := n.(*ast.ReturnStmt)
+		if !ok {
+			return true
+		}
+		for _, res := range ret.Results {
+			if isSelectorCall(res, "h", "Tr") {
+				found = true
+				return false
+			}
+		}
+		return false
+	})
+	return found
 }
 
 func checkWasmBannedImports(fset *token.FileSet, f *ast.File, file string, res *VetResult) {

@@ -3,6 +3,7 @@
 > Pure-Go, CSR-first full-stack WebAssembly web framework (`Go 1.25+`, zero external core deps, zero `reflect` in Wasm core, Strict CSP) with Solid-style fine-grained reactivity (`rx`), sealed HTML/SVG builders (`h`), 7-layer typed CSS (`css`) & Tailwind-esque utilities (`css/tw`), Go 1.22+ `ServeMux`-aligned routing (`router`), zero-codegen typed RPC & native gRPC-WS (`rpc`, `rpc/grpcws`), same-binary multi-core Web Workers (`parallel`), Strict-CSP JS widget interop (`web/interop`), headless WAI-ARIA widgets (`a11y`), Chrome DevTools (`devtools`), deterministic bug replay (`replay`), and LLM-first CLI/MCP (`cmd/fw`).
 
 ## Core Entry Points
+- Average App Cheat Sheet: [docs/AVERAGE_APP.md](./docs/AVERAGE_APP.md) (one blessed API per everyday job)
 - Technical Spec: [spec.md](./spec.md) | Style Guide: [AGENTS.md](./AGENTS.md) | Error Codes: [docs/error-codes.md](./docs/error-codes.md)
 - API Design Policy: [docs/API_DESIGN_POLICY.md](./docs/API_DESIGN_POLICY.md) | Compatibility & Go 1.25 Policy: [COMPATIBILITY.md](./COMPATIBILITY.md)
 - Documentation Hub: [docs/README.md](./docs/README.md) | Core Concepts: [docs/00-concepts.md](./docs/00-concepts.md) | Component Patterns: [docs/15-component-patterns.md](./docs/15-component-patterns.md)
@@ -10,6 +11,23 @@
 - Security Threat Model: [docs/12-security-threat-model.md](./docs/12-security-threat-model.md) | Scaling Playbook: [docs/13-performance-and-scaling-playbook.md](./docs/13-performance-and-scaling-playbook.md)
 - DevTools & Replay Guide: [docs/14-devtools-and-debugging.md](./docs/14-devtools-and-debugging.md) | Scaling & JS Interop: [docs/09-scaling-and-js-interop.md](./docs/09-scaling-and-js-interop.md)
 - Live Showcase: https://monstercameron.github.io/GoWebFrameWerks/ | Scaling Workbench: https://monstercameron.github.io/GoWebFrameWerks/scale/
+
+## One Blessed API Per Job (Average App)
+
+Start here for everyday web apps (full copy-paste guide: [docs/AVERAGE_APP.md](./docs/AVERAGE_APP.md)):
+
+| Job | Single Blessed API |
+| --- | --- |
+| **App State & DI** | `app.WithProvideFactory(key, func(ctx) *AppState)` + `rx.MustUse(ctx, key)` |
+| **Typed Forms & Validation** | `validate.NewTypedForm` + `validate.RegisterField` + `h.BindField` + `h.FieldError` + `form.Submit` |
+| **Fetching & Mutations** | `rpc.ProvideQueryCache` + `rpc.UseQuery` + `rpc.UseMutation` (`WithInvalidates`, `WithOptimistic`) |
+| **Conditions & Lists** | `h.If`; `h.ForEach` (keyed) / `h.Each` (plain slice); `rx.NewDerivedListWithState`; `virtual.List` (`Height: css.Px(...)`, 1,000+ rows); `column.NewTable` (100k–1M tabular rows) |
+| **Reactive Text & Projections** | `h.Text(fn)`, `h.TextOf(sig)`, `h.FieldText(item, get)` (Go 1.27 generic methods under `-tags fwexp`) |
+| **Overlays (Dialogs, Menus, Selects)** | `a11y.NewDialog` + `dlg.Panel(...)`, `a11y.NewMenu` + `menu.Panel(...)` / `a11y.MenuButton`, `a11y.NewCombobox` + `cb.Panel(...)` / `a11y.Select` (`PanelAttrs`) |
+| **Undo / Redo** | `rx.NewCommandHistory(ctx)` (default 1,000 entries, `WithMaxHistory(0)` unlimited, `Batch(label, fn)`, `CanUndo()`/`CanRedo()`) |
+| **Offline Persistence & Multi-Tab Sync** | `idbsync.NewSyncedList` (or `idb.NewKeyedCollection` with `ExistingList` + `PutMany`/`Replace`) |
+| **Typed Layout & Styling** | `css/tw` (`tw.Class`) + `css.GridColsTracks(css.PxTrack(240), css.MinMax(css.PxTrack(0), css.Fr(1)))` |
+| **JS / Test Hooks** | `app.ExposeNamespace("myapp", "status", fn)` (or `app.Expose` on `window.__FW_EXPOSED__`) |
 
 ## Core API Quick-Start (90% of Apps) vs. Advanced APIs
 
@@ -40,7 +58,7 @@ Use ONLY the canonical `v1.3.0` (`v1.1+`) symbols below. Deprecated `v1.0` alias
 | Scoped DI context key | `rx.NewKey[T]()` + `rx.Provide` / `rx.Use` / `rx.MustUse` | `rx.NewContextKey` | Request-isolated on SSR; zero global signals |
 | Resource SSR boot key & reads | `rx.WithKey[T]("key")`, `res.Get(t)` (single `T`), `res.Ready(t)` (`(T, bool)`), `res.Loading(t)`, `res.Err(t)` | `rx.WithSSRKey`, `res.Value(t)` | Hydrates via `__fw_boot`; use `res.Get(t)` (single `T`), while `rx.Action.Value(t)` returns `(Out, bool)` in `v1.x` |
 | KeyedList, `h.For` & O(1) Selector | `rx.NewKeyedList(items, keyFn)`, `InsertAt`, `UpdateKey`, `RemoveKey`, `h.For(list, fn)`, `sel := rx.NewSelector(ctx, src); sel.Is(t, k)` | `Insert`, `UpdateByKey`, `RemoveByKey`, `Items`, `Replace` | `All`, `GetKey`, `SetAll`, `InsertAt`, `UpdateKey`, `RemoveKey`, `MoveKey`, `Swap`, `Append`, `Prepend`, `Clear`, `PeekAll` |
-| Static text, item grouping & bindings | `h.T("hello")`, `h.Group(items...)`, `h.Shortcut("Mod+S", fn)`, `h.BindValueTo(w)`, `h.BindText(i18n.BindT(ctx, "key"))` | `h.Text`, `append([]h.Item{...}, ...)` | Zero `fmt`/`reflect`; use `h.Group` for reusable `h.Item` bundles and `h.BindValueTo` for any `rx.Writable[string]` |
+| Static/reactive text, item grouping & bindings | `h.T("hello")`, `h.Text(fn)`, `h.TextOf(sig)`, `h.FieldText(item, get)`, `h.Group(items...)`, `h.Shortcut("Mod+S", fn)`, `h.BindValueTo(w)`, `h.BindText(i18n.BindT(ctx, "key"))` | `h.Text("static")`, `append([]h.Item{...}, ...)` | Zero `fmt`/`reflect`; use `h.T` for static strings, `h.Text`/`h.TextOf`/`h.FieldText` for reactive text, `h.Group` for reusable `h.Item` bundles, and `h.BindValueTo` for any `rx.Writable[string]` |
 | DOM events | `h.Click(fn)`, `h.DblClick(fn)`, `h.RightClick(fn)`, `h.Submit(fn)`, `h.On(ev, fn, opts...)`, 99 typed `h.On*` helpers | `h.OnClick`, `h.OnSubmit` | `h.Submit` and `h.RightClick` auto-prevent default; 99 DOM events spanning mouse, pointer, touch, keyboard, focus, composition, form, drag, clipboard, scroll, transition/animation, popover, resource, and HTML media |
 | Styling (`css` & `css/tw`) | `css.Style(...)`, `css.When(...)`, `css.FontFamily(...)`, `css.Background(...)`/`css.Bg(...)`, `css.BindPx`/`BindProp`; `tw.Use(...)`, `tw.When(...)`, `tw.Class("...")`, `tw.ClassWhen(cond, "...")`, `tw.Parse("...")` | raw `h.Class(str)`, `css.RawDecl("font-family", ...)` | Deterministic `@layer` stylesheets; zero inline `style="..."` |
 | Headless WAI-ARIA widgets (`a11y`) | Single-item `h.Item` methods: `dlg.Trigger()`, `dlg.Dialog()`, `dlg.Title()`, `dlg.Desc()`, `dlg.Backdrop()`; `tabs.List()`, `tabs.Tab(i)`, `tabs.Panel(i)`; `menu.Trigger()`, `menu.Menu()`, `menu.Item(i)`; `cb.Input()`, `cb.Listbox()`, `cb.Option(i)`; `tp.Trigger()`, `tp.Tooltip()`; plus `TriggerItem()`/`PanelItem()`/`MenuItem()` on newer widgets | `[]h.Item` `*Attrs()` methods (`TriggerAttrs()`, `DialogAttrs()`, `TabAttrs()`, `ItemAttrs()`, etc.), custom ARIA hacks | Pass single-item methods directly inside element builders (`h.Button(dlg.Trigger(), h.T("Open"))`) |

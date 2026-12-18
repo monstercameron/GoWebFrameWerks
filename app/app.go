@@ -277,9 +277,25 @@ func WithProvide[T any](key rx.Key[T], val T) Option {
 	})
 }
 
-// ApplySetup executes all registered WithSetup and WithProvide hooks in
-// registration order against ctx and returns the resulting context.
-// If a hook returns nil, the previous context is preserved.
+// WithProvideFactory registers an owner-aware app-scoped dependency factory via
+// WithSetup. Unlike WithProvide, fn is invoked with the app's root
+// rx.Owner-backed context on both client mount (js/wasm) and each SSR request,
+// allowing state constructors that require a context or owner (such as
+// rx.NewMemo, rx.NewDerivedList, rx.NewCommandHistory, or rx.OnCleanup) to
+// provide their value in a single call. If fn is nil, WithProvideFactory is a
+// no-op.
+func WithProvideFactory[T any](key rx.Key[T], fn func(ctx context.Context) T) Option {
+	if fn == nil {
+		return optionFunc(nil)
+	}
+	return WithSetup(func(ctx context.Context) context.Context {
+		return rx.Provide(ctx, key, fn(ctx))
+	})
+}
+
+// ApplySetup executes all registered WithSetup, WithProvide, and
+// WithProvideFactory hooks in registration order against ctx and returns the
+// resulting context. If a hook returns nil, the previous context is preserved.
 func (a *App) ApplySetup(ctx context.Context) context.Context {
 	return a.applySetup(ctx)
 }

@@ -12,6 +12,7 @@
   <a href="https://monstercameron.github.io/GoWebFrameWerks/"><strong>Live Showcase &amp; 11 Interactive Demos</strong></a> &middot;
   <a href="https://monstercameron.github.io/GoWebFrameWerks/scale/"><strong>Live Scaling Workbench</strong></a> &middot;
   <a href="docs/README.md"><strong>Documentation Hub</strong></a> &middot;
+  <a href="docs/AVERAGE_APP.md"><strong>Average App Cheat Sheet</strong></a> &middot;
   <a href="docs/00-concepts.md"><strong>Core Concepts</strong></a> &middot;
   <a href="docs/16-cookbook.md"><strong>Cookbook</strong></a> &middot;
   <a href="docs/CLAIMS_LEDGER.md"><strong>Claims Ledger</strong></a> &middot;
@@ -152,7 +153,7 @@ Build with `-tags fwdev` (enabled automatically by `fw dev`) and register `app.W
 
 ## Documentation
 
-Browse the structured documentation in [docs/README.md](docs/README.md) or jump straight to a guide:
+Browse the structured documentation in [docs/README.md](docs/README.md), start with the one-page [Average App Cheat Sheet (One Blessed API Per Job)](docs/AVERAGE_APP.md), or jump straight to a guide:
 
 | # | Guide | Topics Covered |
 | --- | --- | --- |

@@ -1,6 +1,9 @@
 package css
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 func propDecl(prop, val string) Rule {
 	mustValidCSSValue(val)
@@ -38,6 +41,95 @@ func GridRows(n int) Rule {
 	}
 	return declRule{prop: "grid-template-rows", val: "repeat(" + strconv.Itoa(n) + ",minmax(0,1fr))"}
 }
+
+// GridTrack represents a typed CSS Grid track sizing expression.
+type GridTrack string
+
+const (
+	// AutoTrack represents the CSS grid track keyword auto.
+	AutoTrack GridTrack = "auto"
+	// MinContent represents the CSS grid track keyword min-content.
+	MinContent GridTrack = "min-content"
+	// MaxContent represents the CSS grid track keyword max-content.
+	MaxContent GridTrack = "max-content"
+)
+
+func gridTrackFloat(n float64) string {
+	if n < 0 {
+		n = 0
+	}
+	return formatFloat(n)
+}
+
+func normalizeGridTrack(t GridTrack) string {
+	s := strings.TrimSpace(string(t))
+	if s == "" {
+		return string(AutoTrack)
+	}
+	mustValidCSSValue(s)
+	return s
+}
+
+// Fr returns a flexible CSS Grid track sized in fr units (e.g. Fr(1.5) -> "1.5fr").
+// Non-finite and negative values are normalized to "0fr".
+func Fr(n float64) GridTrack { return GridTrack(gridTrackFloat(n) + "fr") }
+
+// PxTrack returns a fixed pixel CSS Grid track (e.g. PxTrack(240) -> "240px").
+// Non-finite and negative values are normalized to "0px".
+func PxTrack(n float64) GridTrack { return GridTrack(gridTrackFloat(n) + "px") }
+
+// PercentTrack returns a percentage CSS Grid track (e.g. PercentTrack(50) -> "50%").
+// Non-finite and negative values are normalized to "0%".
+func PercentTrack(n float64) GridTrack { return GridTrack(gridTrackFloat(n) + "%") }
+
+// MinMax returns a CSS minmax(min, max) GridTrack.
+func MinMax(min, max GridTrack) GridTrack {
+	return GridTrack("minmax(" + normalizeGridTrack(min) + ", " + normalizeGridTrack(max) + ")")
+}
+
+// Repeat returns a CSS repeat(count, track) GridTrack. Counts below 1 are clamped to 1.
+func Repeat(count int, track GridTrack) GridTrack {
+	if count < 1 {
+		count = 1
+	}
+	return GridTrack("repeat(" + strconv.Itoa(count) + ", " + normalizeGridTrack(track) + ")")
+}
+
+// RepeatAutoFill returns a CSS repeat(auto-fill, minmax(min, max)) GridTrack.
+func RepeatAutoFill(min, max GridTrack) GridTrack {
+	return GridTrack("repeat(auto-fill, " + string(MinMax(min, max)) + ")")
+}
+
+// RepeatAutoFit returns a CSS repeat(auto-fit, minmax(min, max)) GridTrack.
+func RepeatAutoFit(min, max GridTrack) GridTrack {
+	return GridTrack("repeat(auto-fit, " + string(MinMax(min, max)) + ")")
+}
+
+func gridTrackRule(prop string, tracks []GridTrack) Rule {
+	parts := make([]string, 0, len(tracks))
+	for _, tr := range tracks {
+		s := strings.TrimSpace(string(tr))
+		if s == "" {
+			continue
+		}
+		parts = append(parts, s)
+	}
+	if len(parts) == 0 {
+		return declRule{prop: prop, val: "none"}
+	}
+	return propDecl(prop, strings.Join(parts, " "))
+}
+
+// GridColsTracks sets grid-template-columns from typed GridTrack values joined by spaces.
+func GridColsTracks(tracks ...GridTrack) Rule {
+	return gridTrackRule("grid-template-columns", tracks)
+}
+
+// GridRowsTracks sets grid-template-rows from typed GridTrack values joined by spaces.
+func GridRowsTracks(tracks ...GridTrack) Rule {
+	return gridTrackRule("grid-template-rows", tracks)
+}
+
 func GridTemplateCols(v string) Rule  { return propDecl("grid-template-columns", v) }
 func GridTemplateRows(v string) Rule  { return propDecl("grid-template-rows", v) }
 func GridTemplateAreas(v string) Rule { return propDecl("grid-template-areas", v) }

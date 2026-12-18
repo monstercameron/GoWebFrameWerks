@@ -71,6 +71,20 @@ type ProfilerStats struct {
 	TopHotFlushes  []HotFlush  `json:"topHotFlushes,omitempty"`
 }
 
+// OwnerLifetimeSnapshot describes a live reactive owner's lifetime and cleanup registrations.
+type OwnerLifetimeSnapshot struct {
+	OwnerID       uint64   `json:"ownerId"`
+	ParentID      uint64   `json:"parentId,omitempty"`
+	Label         string   `json:"label"`
+	CreatedAtMS   int64    `json:"createdAtMs"`
+	AgeMS         int64    `json:"ageMs"`
+	CleanupCount  int      `json:"cleanupCount"`
+	CleanupLabels []string `json:"cleanupLabels,omitempty"`
+	ChildCount    int      `json:"childCount"`
+	Disposed      bool     `json:"disposed,omitempty"`
+	LeakSuspect   bool     `json:"leakSuspect,omitempty"`
+}
+
 // ListCopyHotspot describes a KeyedList.All(t) full-list copy hotspot recorded by the scale profiler.
 type ListCopyHotspot struct {
 	Key       string `json:"key"`
@@ -158,6 +172,9 @@ func DisableOverlay() {}
 
 // OverlayEnabled returns false outside -tags fwdev builds.
 func OverlayEnabled() bool { return false }
+
+// OwnerLifetimes returns nil outside -tags fwdev builds.
+func OwnerLifetimes() []OwnerLifetimeSnapshot { return nil }
 
 // ScaleProfile returns an empty ScaleProfileReport outside -tags fwdev builds.
 func ScaleProfile() ScaleProfileReport { return ScaleProfileReport{} }

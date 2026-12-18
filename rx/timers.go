@@ -5,6 +5,47 @@ import (
 	"time"
 )
 
+func isAncestorOwner(ancestor, o *Owner) bool {
+	if ancestor == nil || o == nil {
+		return false
+	}
+	for cur := o.parent; cur != nil; cur = cur.parent {
+		if cur == ancestor {
+			return true
+		}
+	}
+	return false
+}
+
+// watchContextCancel registers fn to run if ctx cancels independently of owner.
+// When ctx is an *ownerContext backed by owner (or an ancestor of owner) whose
+// parent cannot cancel, owner.OnCleanup already handles disposal synchronously —
+// avoiding owner.doneChan() allocation and the extra watcher goroutine that
+// context.AfterFunc spawns for custom contexts.
+func watchContextCancel(ctx context.Context, owner *Owner, fn func()) func() bool {
+	if ctx == nil || fn == nil {
+		return nil
+	}
+	for {
+		oc, ok := ctx.(*ownerContext)
+		if !ok {
+			break
+		}
+		if oc.owner == owner || isAncestorOwner(oc.owner, owner) {
+			ctx = oc.parent
+			if ctx == nil {
+				return nil
+			}
+			continue
+		}
+		break
+	}
+	if ctx.Done() == nil {
+		return nil
+	}
+	return context.AfterFunc(ctx, fn)
+}
+
 // After schedules fn to run once after duration d using time.AfterFunc.
 // The timer is automatically cancelled when the Owner attached to ctx is
 // disposed or when ctx is done. It is safe to pass a nil fn, a ctx without
@@ -55,8 +96,7 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	if hasOwner {
 		owner.OnCleanup(cancel)
 	}
-	if ctx.Done() != nil {
-		sc := context.AfterFunc(ctx, cancel)
+	if sc := watchContextCancel(ctx, owner, cancel); sc != nil {
 		mu.Lock()
 		if done {
 			mu.Unlock()
@@ -148,8 +188,7 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	if hasOwner {
 		owner.OnCleanup(cancel)
 	}
-	if ctx.Done() != nil {
-		sc := context.AfterFunc(ctx, cancel)
+	if sc := watchContextCancel(ctx, owner, cancel); sc != nil {
 		mu.Lock()
 		if stopped {
 			mu.Unlock()
@@ -179,6 +218,7 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	ticker := time.NewTicker(d)
 	go func() {
 		defer ticker.Stop()
+		defer cancel()
 		for {
 			select {
 			case <-stopCh:
@@ -238,8 +278,7 @@ func NewDebouncer(ctx context.Context, d time.Duration, fn func()) *Debouncer {
 	if hasOwner {
 		owner.OnCleanup(deb.dispose)
 	}
-	if ctx.Done() != nil {
-		sc := context.AfterFunc(ctx, deb.dispose)
+	if sc := watchContextCancel(ctx, owner, deb.dispose); sc != nil {
 		deb.mu.Lock()
 		if deb.disposed {
 			deb.mu.Unlock()

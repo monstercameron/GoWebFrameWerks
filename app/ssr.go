@@ -276,6 +276,8 @@ func (r *ssrRenderer) allocSuspenseID() int {
 
 // RenderNodeSSR renders a view.Node tree to HTML while collecting CSS rules into
 // sink, <head> directives into hc, and PortalNode output into portalSlots.
+// If ctx carries a non-empty *rx.PersistBag, the serialized state is emitted
+// at the end of the rendered output as <script type="application/json" id="__fw_persist__">.
 func RenderNodeSSR(
 	ctx context.Context,
 	node h.Node,
@@ -286,7 +288,35 @@ func RenderNodeSSR(
 	r := newSSRRenderer(nil, sink, hc, portalSlots, false)
 	var b strings.Builder
 	r.renderNode(ctx, &b, node)
+	appendPersistScript(&b, ctx)
 	return b.String()
+}
+
+func formatPersistScript(ctx context.Context) string {
+	bag, ok := rx.PersistBagFromContext(ctx)
+	if !ok || bag.Len() == 0 {
+		return ""
+	}
+	return `<script type="application/json" id="__fw_persist__">` + EscapeBootJSON([]byte(bag.EncodeWire())) + `</script>`
+}
+
+func appendPersistScript(b *strings.Builder, ctx context.Context) {
+	if s := formatPersistScript(ctx); s != "" {
+		b.WriteString(s)
+	}
+}
+
+func injectPersistScriptAtEnd(html string, ctx context.Context) string {
+	s := formatPersistScript(ctx)
+	if s == "" {
+		return html
+	}
+	// Place state script at the end of <body> (Qwik 2 style: UI HTML streams/paints first).
+	idx := strings.LastIndex(strings.ToLower(html), "</body>")
+	if idx >= 0 {
+		return html[:idx] + s + html[idx:]
+	}
+	return html + s
 }
 
 func isVoidTag(tag string) bool {
@@ -1220,6 +1250,9 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
 	defer rootOwner.Dispose()
 	rxinternal.DeferEffects(rootOwner.Runtime(), true)
+	if _, ok := rx.PersistBagFromContext(reqCtx); !ok {
+		reqCtx = rx.WithPersistBag(reqCtx, rx.NewPersistBag())
+	}
 
 	locale, dir := a.negotiateLocale(r)
 	reqCtx = i18n.WithLocale(reqCtx, locale)
@@ -1322,7 +1355,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	return RenderResult{
 		Status:   status,
 		Headers:  hdrs,
-		HTML:     docBuf.String(),
+		HTML:     injectPersistScriptAtEnd(docBuf.String(), reqCtx),
 		CSS:      cssText,
 		BootJSON: bootBytes,
 	}, nil

@@ -80,14 +80,42 @@ func decodeNativeHTTPError(status int, body []byte) error {
 	}
 }
 
+func copyNativeHeaders(h http.Header) map[string]string {
+	if len(h) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(h))
+	for k, vals := range h {
+		if len(vals) == 1 {
+			out[k] = vals[0]
+		} else if len(vals) > 1 {
+			out[k] = strings.Join(vals, ", ")
+		}
+	}
+	return out
+}
+
 func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) error {
+	if c := clientFromCtx(ctx); c != nil && c.cfg.batcher != nil && (m.kind == KindQuery || m.kind == KindAction) {
+		body, err := c.cfg.batcher.enqueue(ctx, m.name, rawIn)
+		if err != nil {
+			return err
+		}
+		if outPtr == nil || len(body) == 0 {
+			return nil
+		}
+		if err := m.codec.Unmarshal(body, outPtr); err != nil {
+			return errcode.New(errcode.RPCBadRequest, "failed to decode rpc response", err)
+		}
+		return nil
+	}
 	base, ok := baseURLFromContext(ctx)
 	if !ok {
 		return errcode.New(errcode.RPCBadRequest, "no rpc transport, SSR dispatcher, or base URL in context", nil)
 	}
-	endpoint := base + "/_fw/rpc/" + m.name
+	baseEndpoint := base + "/_fw/rpc/" + m.name
+	endpoint := baseEndpoint
 	method := http.MethodPost
-	var bodyReader io.Reader
 
 	if m.kind == KindQuery && m.allowGET {
 		q := "in=" + url.QueryEscape(string(rawIn))
@@ -96,37 +124,111 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 			endpoint += "?" + q
 		}
 	}
-	if method == http.MethodPost {
-		bodyReader = bytes.NewReader(rawIn)
+
+	var tr transportResponse
+	interceptors := clientFromCtx(ctx).clientInterceptors()
+	if len(interceptors) == 0 {
+		var bodyReader io.Reader
+		if method == http.MethodPost {
+			bodyReader = bytes.NewReader(rawIn)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
+		if err != nil {
+			return err
+		}
+		if method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cb := clientBuildFromContext(ctx); cb != "" {
+			req.Header.Set(HeaderFWBuild, cb)
+		}
+
+		resp, err := clientFromContext(ctx).Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return err
+		}
+		tr = transportResponse{
+			StatusCode: resp.StatusCode,
+			Build:      resp.Header.Get(HeaderFWBuild),
+			ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+			Revalidate: resp.Header.Get(HeaderRevalidateTags),
+			Body:       body,
+		}
+	} else {
+		hdrs := make(map[string]string, 2)
+		if method == http.MethodPost {
+			hdrs["Content-Type"] = "application/json"
+		}
+		if cb := clientBuildFromContext(ctx); cb != "" {
+			hdrs[HeaderFWBuild] = cb
+		}
+		creq := &ClientRequest{
+			Procedure: m.name,
+			Kind:      procedureKindString(m.kind),
+			Method:    method,
+			Headers:   hdrs,
+			Body:      rawIn,
+		}
+		invoke := func(ictx context.Context, r *ClientRequest) (*ClientResponse, error) {
+			reqMethod := r.Method
+			if reqMethod == "" {
+				reqMethod = method
+			}
+			targetURL := baseEndpoint
+			var bodyReader io.Reader
+			if reqMethod == http.MethodGet {
+				targetURL += "?in=" + url.QueryEscape(string(r.Body))
+			} else if len(r.Body) > 0 {
+				bodyReader = bytes.NewReader(r.Body)
+			}
+			req, err := http.NewRequestWithContext(ictx, reqMethod, targetURL, bodyReader)
+			if err != nil {
+				return nil, err
+			}
+			for k, v := range r.Headers {
+				if k != "" {
+					req.Header.Set(k, v)
+				}
+			}
+			resp, err := clientFromContext(ictx).Do(req)
+			if err != nil {
+				return nil, err
+			}
+			defer resp.Body.Close()
+
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, err
+			}
+			return &ClientResponse{
+				StatusCode: resp.StatusCode,
+				Headers:    copyNativeHeaders(resp.Header),
+				Body:       body,
+			}, nil
+		}
+		cresp, err := runClientInterceptors(ctx, interceptors, creq, invoke)
+		if err != nil {
+			return err
+		}
+		if cresp == nil {
+			return errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil)
+		}
+		tr = transportResponse{
+			StatusCode: cresp.StatusCode,
+			Build:      headerGetFold(cresp.Headers, HeaderFWBuild),
+			ReloadMax:  headerGetFold(cresp.Headers, HeaderFWReloadMax),
+			Revalidate: headerGetFold(cresp.Headers, HeaderRevalidateTags),
+			Body:       cresp.Body,
+		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
-	if err != nil {
-		return err
-	}
-	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if cb := clientBuildFromContext(ctx); cb != "" {
-		req.Header.Set(HeaderFWBuild, cb)
-	}
-
-	resp, err := clientFromContext(ctx).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-	tr := transportResponse{
-		StatusCode: resp.StatusCode,
-		Build:      resp.Header.Get(HeaderFWBuild),
-		ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
-		Body:       body,
-	}
 	inspectTransportResponse(ctx, tr)
 	if tr.StatusCode < 200 || tr.StatusCode >= 300 {
 		return decodeNativeHTTPError(tr.StatusCode, tr.Body)
@@ -149,44 +251,145 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 		return
 	}
 
+	interceptors := clientFromCtx(ctx).clientInterceptors()
+
 	go func() {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/_fw/rpc/"+m.name, bytes.NewReader(rawIn))
-		if err != nil {
-			if ctx.Err() == nil && onErr != nil {
-				onErr(err)
-			}
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "text/event-stream")
-		if cb := clientBuildFromContext(ctx); cb != "" {
-			req.Header.Set(HeaderFWBuild, cb)
-		}
+		var (
+			streamBody io.ReadCloser
+			tr         transportResponse
+		)
 
-		resp, err := clientFromContext(ctx).Do(req)
-		if err != nil {
-			if ctx.Err() == nil && onErr != nil {
-				onErr(err)
+		if len(interceptors) == 0 {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/_fw/rpc/"+m.name, bytes.NewReader(rawIn))
+			if err != nil {
+				if ctx.Err() == nil && onErr != nil {
+					onErr(err)
+				}
+				return
 			}
-			return
-		}
-		defer resp.Body.Close()
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "text/event-stream")
+			if cb := clientBuildFromContext(ctx); cb != "" {
+				req.Header.Set(HeaderFWBuild, cb)
+			}
 
-		tr := transportResponse{
-			StatusCode: resp.StatusCode,
-			Build:      resp.Header.Get(HeaderFWBuild),
-			ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+			resp, err := clientFromContext(ctx).Do(req)
+			if err != nil {
+				if ctx.Err() == nil && onErr != nil {
+					onErr(err)
+				}
+				return
+			}
+			streamBody = resp.Body
+			tr = transportResponse{
+				StatusCode: resp.StatusCode,
+				Build:      resp.Header.Get(HeaderFWBuild),
+				ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+				Revalidate: resp.Header.Get(HeaderRevalidateTags),
+			}
+		} else {
+			hdrs := map[string]string{
+				"Content-Type": "application/json",
+				"Accept":       "text/event-stream",
+			}
+			if cb := clientBuildFromContext(ctx); cb != "" {
+				hdrs[HeaderFWBuild] = cb
+			}
+			creq := &ClientRequest{
+				Procedure: m.name,
+				Kind:      procedureKindString(m.kind),
+				Method:    http.MethodPost,
+				Headers:   hdrs,
+				Body:      rawIn,
+			}
+			var lastResp *http.Response
+			invoke := func(ictx context.Context, r *ClientRequest) (*ClientResponse, error) {
+				if lastResp != nil {
+					_ = lastResp.Body.Close()
+					lastResp = nil
+				}
+				reqMethod := r.Method
+				if reqMethod == "" {
+					reqMethod = http.MethodPost
+				}
+				req, err := http.NewRequestWithContext(ictx, reqMethod, base+"/_fw/rpc/"+m.name, bytes.NewReader(r.Body))
+				if err != nil {
+					return nil, err
+				}
+				for k, v := range r.Headers {
+					if k != "" {
+						req.Header.Set(k, v)
+					}
+				}
+				resp, err := clientFromContext(ictx).Do(req)
+				if err != nil {
+					return nil, err
+				}
+				if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+					body, _ := io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					return &ClientResponse{
+						StatusCode: resp.StatusCode,
+						Headers:    copyNativeHeaders(resp.Header),
+						Body:       body,
+					}, nil
+				}
+				lastResp = resp
+				return &ClientResponse{
+					StatusCode: resp.StatusCode,
+					Headers:    copyNativeHeaders(resp.Header),
+				}, nil
+			}
+			cresp, err := runClientInterceptors(ctx, interceptors, creq, invoke)
+			if err != nil {
+				if lastResp != nil {
+					_ = lastResp.Body.Close()
+				}
+				if ctx.Err() == nil && onErr != nil {
+					onErr(err)
+				}
+				return
+			}
+			if cresp == nil {
+				if lastResp != nil {
+					_ = lastResp.Body.Close()
+				}
+				if ctx.Err() == nil && onErr != nil {
+					onErr(errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil))
+				}
+				return
+			}
+			tr = transportResponse{
+				StatusCode: cresp.StatusCode,
+				Build:      headerGetFold(cresp.Headers, HeaderFWBuild),
+				ReloadMax:  headerGetFold(cresp.Headers, HeaderFWReloadMax),
+				Revalidate: headerGetFold(cresp.Headers, HeaderRevalidateTags),
+				Body:       cresp.Body,
+			}
+			if lastResp != nil && tr.StatusCode >= 200 && tr.StatusCode < 300 {
+				streamBody = lastResp.Body
+			} else {
+				if lastResp != nil {
+					_ = lastResp.Body.Close()
+				}
+				streamBody = io.NopCloser(bytes.NewReader(cresp.Body))
+			}
 		}
+		defer streamBody.Close()
+
 		inspectTransportResponse(ctx, tr)
 		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
-			body, _ := io.ReadAll(resp.Body)
+			body := tr.Body
+			if len(body) == 0 {
+				body, _ = io.ReadAll(streamBody)
+			}
 			if ctx.Err() == nil && onErr != nil {
 				onErr(decodeNativeHTTPError(tr.StatusCode, body))
 			}
 			return
 		}
 
-		scanner := bufio.NewScanner(resp.Body)
+		scanner := bufio.NewScanner(streamBody)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
 		var eventName string
@@ -311,6 +514,7 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		StatusCode: resp.StatusCode,
 		Build:      resp.Header.Get(HeaderFWBuild),
 		ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+		Revalidate: resp.Header.Get(HeaderRevalidateTags),
 		Body:       body,
 	}
 	inspectTransportResponse(ctx, tr)
@@ -325,4 +529,76 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 
 func escapeQuotes(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s)
+}
+
+func postBatchTransport(ctx context.Context, endpoint string, rawBody []byte) (transportResponse, error) {
+	target := endpoint
+	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+		base, ok := baseURLFromContext(ctx)
+		if !ok {
+			return transportResponse{}, errcode.New(errcode.RPCBadRequest, "no rpc base URL in context for batch", nil)
+		}
+		target = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(endpoint, "/")
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(rawBody))
+	if err != nil {
+		return transportResponse{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if cb := clientBuildFromContext(ctx); cb != "" {
+		req.Header.Set(HeaderFWBuild, cb)
+	}
+
+	resp, err := clientFromContext(ctx).Do(req)
+	if err != nil {
+		return transportResponse{}, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return transportResponse{}, err
+	}
+	return transportResponse{
+		StatusCode: resp.StatusCode,
+		Build:      resp.Header.Get(HeaderFWBuild),
+		ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+		Revalidate: resp.Header.Get(HeaderRevalidateTags),
+		Body:       body,
+	}, nil
+}
+
+func syncRevalidateHeader(ctx context.Context, tags []string) {
+	if ctx == nil || len(tags) == 0 {
+		return
+	}
+	buf, _ := ctx.Value(ssrHeaderBufKey{}).(*SSRHeaderBuffer)
+	if buf == nil {
+		return
+	}
+	buf.mu.Lock()
+	defer buf.mu.Unlock()
+	if buf.flushed {
+		return
+	}
+	existing := parseRevalidateTagsHeader(buf.headers.Get(HeaderRevalidateTags))
+	merged := mergeSanitizedTags(existing, tags)
+	if len(merged) > 0 {
+		buf.headers.Set(HeaderRevalidateTags, strings.Join(merged, ","))
+	}
+}
+
+func readSSRRevalidateTags(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	buf, _ := ctx.Value(ssrHeaderBufKey{}).(*SSRHeaderBuffer)
+	if buf == nil {
+		return nil
+	}
+	buf.mu.Lock()
+	raw := buf.headers.Get(HeaderRevalidateTags)
+	buf.mu.Unlock()
+	return parseRevalidateTagsHeader(raw)
 }

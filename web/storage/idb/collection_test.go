@@ -1189,8 +1189,8 @@ func TestCollectionSingleCopyRollbackAccuracy(t *testing.T) {
 	if len(gotAfterDelFail) != 2 || gotAfterDelFail[0].ID != "n3" || gotAfterDelFail[0].Title != "PersistedN3" || gotAfterDelFail[1].ID != "n1" {
 		t.Fatalf("after failed Delete(n3) list = %+v, want [n3(PersistedN3,40) n1(V1,30)]", gotAfterDelFail)
 	}
-	if len(col1.inner.pending) != 0 {
-		t.Fatalf("expected 0 pending entries after settlement, got %d", len(col1.inner.pending))
+	if len(col1.pending) != 0 {
+		t.Fatalf("expected 0 pending entries after settlement, got %d", len(col1.pending))
 	}
 
 	// 5. Load during in-flight Put preserves optimistic edit and refreshes rollback base
@@ -1277,8 +1277,8 @@ func TestCollectionSingleCopyRollbackAccuracy(t *testing.T) {
 	if _, ok := col2.List().PeekKey("k4"); ok {
 		t.Fatal("k4 should be absent after rollback because Load observed it deleted in DB")
 	}
-	if len(col2.inner.pending) != 0 {
-		t.Fatalf("expected 0 pending entries after settlement, got %d", len(col2.inner.pending))
+	if len(col2.pending) != 0 {
+		t.Fatalf("expected 0 pending entries after settlement, got %d", len(col2.pending))
 	}
 }
 
@@ -1483,4 +1483,235 @@ func TestKeyedCollectionInt64CRUDAndCrossTabSync(t *testing.T) {
 			t.Fatalf("IDB still contains deleted key %q: found=%v err=%v", deletedKey, found, err)
 		}
 	}
+}
+
+func TestCollectionReplaceExistingListAndCoalescedNotifications(t *testing.T) {
+	ctx := testCtx(t)
+	db := openNoteTestDB(t, ctx, "replace_existing_coalesce_db")
+
+	lessDesc := func(a, b colNote) bool {
+		if a.UpdatedAt != b.UpdatedAt {
+			return a.UpdatedAt > b.UpdatedAt
+		}
+		return a.ID < b.ID
+	}
+
+	// Pre-populate an ExistingList and verify Collection reuses the exact same instance in place.
+	existing := rx.NewKeyedListEqual(
+		[]colNote{
+			{ID: "n1", Title: "Seed1", UpdatedAt: 10},
+			{ID: "n2", Title: "Seed2", UpdatedAt: 20},
+		},
+		func(n colNote) string { return n.ID },
+		func(a, b colNote) bool { return a == b },
+	)
+
+	col := NewCollection(ctx, db, CollectionOptions[colNote]{
+		Store:        "notes",
+		Codec:        colNoteCodec{},
+		Key:          func(n colNote) string { return n.ID },
+		Equal:        func(a, b colNote) bool { return a == b },
+		Less:         lessDesc,
+		ExistingList: existing,
+	})
+	if col.List() != existing {
+		t.Fatal("Collection did not reuse ExistingList pointer directly")
+	}
+
+	// Subscribe an effect to Len, OrderVersion, ContentVersion, All, and a row key
+	// simultaneously; each batch mutation must trigger EXACTLY ONE reactive publish.
+	effectRuns := 0
+	rx.Effect(ctx, func(_ context.Context, tr *rx.Track) {
+		_ = col.List().Len(tr)
+		_ = col.List().OrderVersion(tr)
+		_ = col.List().ContentVersion(tr)
+		_ = col.List().All(tr)
+		_, _ = col.List().GetKey(tr, "n2")
+		effectRuns++
+	})
+	if effectRuns != 1 {
+		t.Fatalf("initial effectRuns = %d, want 1", effectRuns)
+	}
+
+	// 1. PutManyWithProgress: updates n2 and adds n3, n4 in ONE reactive publish.
+	var putProgress [][2]int
+	putDone := make(chan error, 1)
+	col.PutManyWithProgress(
+		[]colNote{
+			{ID: "n2", Title: "Seed2-Updated", UpdatedAt: 25},
+			{ID: "n3", Title: "Three", UpdatedAt: 30},
+			{ID: "n4", Title: "Four", UpdatedAt: 15},
+			{ID: "n3", Title: "Three-Win", UpdatedAt: 35},
+		},
+		func(done, total int) { putProgress = append(putProgress, [2]int{done, total}) },
+		func(err error) { putDone <- err },
+	)
+	if effectRuns != 2 {
+		t.Fatalf("after PutMany effectRuns = %d, want 2 (single publish per batch)", effectRuns)
+	}
+	if err := <-putDone; err != nil {
+		t.Fatalf("PutManyWithProgress err = %v", err)
+	}
+	if len(putProgress) == 0 || putProgress[len(putProgress)-1] != [2]int{3, 3} {
+		t.Fatalf("PutManyWithProgress callbacks = %v, want final [3 3]", putProgress)
+	}
+	gotPut := existing.PeekAll()
+	if len(gotPut) != 4 || gotPut[0].ID != "n3" || gotPut[0].Title != "Three-Win" || gotPut[1].ID != "n2" || gotPut[2].ID != "n4" || gotPut[3].ID != "n1" {
+		t.Fatalf("after PutMany existing list = %+v, want [n3 n2 n4 n1]", gotPut)
+	}
+
+	// 2. ReplaceWithProgress: removes n1 & n4, updates n2, inserts n5 in ONE reactive publish.
+	var repProgress [][2]int
+	repDone := make(chan error, 1)
+	col.ReplaceWithProgress(
+		[]colNote{
+			{ID: "n5", Title: "Five", UpdatedAt: 50},
+			{ID: "n2", Title: "Seed2-Replaced", UpdatedAt: 40},
+			{ID: "n3", Title: "Three-Win", UpdatedAt: 35},
+		},
+		func(done, total int) { repProgress = append(repProgress, [2]int{done, total}) },
+		func(err error) { repDone <- err },
+	)
+	if effectRuns != 3 {
+		t.Fatalf("after Replace effectRuns = %d, want 3 (single publish per batch)", effectRuns)
+	}
+	if err := <-repDone; err != nil {
+		t.Fatalf("ReplaceWithProgress err = %v", err)
+	}
+	// Total work = 2 deletes (n1, n4) + 3 puts (n5, n2, n3) = 5.
+	if len(repProgress) == 0 || repProgress[len(repProgress)-1] != [2]int{5, 5} {
+		t.Fatalf("ReplaceWithProgress callbacks = %v, want final [5 5]", repProgress)
+	}
+	gotRep := existing.PeekAll()
+	if len(gotRep) != 3 || gotRep[0].ID != "n5" || gotRep[1].ID != "n2" || gotRep[1].Title != "Seed2-Replaced" || gotRep[2].ID != "n3" {
+		t.Fatalf("after Replace existing list = %+v, want [n5 n2 n3]", gotRep)
+	}
+	for _, removed := range []string{"n1", "n4"} {
+		if _, found, err := Get[colNote](ctx, db, "notes", removed, colNoteCodec{}); err != nil || found {
+			t.Fatalf("IDB still contains replaced-out key %q: found=%v err=%v", removed, found, err)
+		}
+	}
+
+	// 3. DeleteMany: removes n3 & n5 in ONE reactive publish.
+	delDone := make(chan error, 1)
+	col.DeleteMany([]string{"n3", "n5"}, func(err error) { delDone <- err })
+	if effectRuns != 4 {
+		t.Fatalf("after DeleteMany effectRuns = %d, want 4 (single publish per batch)", effectRuns)
+	}
+	if err := <-delDone; err != nil {
+		t.Fatalf("DeleteMany err = %v", err)
+	}
+	gotDel := existing.PeekAll()
+	if len(gotDel) != 1 || gotDel[0].ID != "n2" {
+		t.Fatalf("after DeleteMany existing list = %+v, want [n2]", gotDel)
+	}
+
+	// 4. Failed Replace rolls back both deleted and newly inserted items in one publish.
+	_ = db.Close()
+	failRepDone := make(chan error, 1)
+	col.Replace([]colNote{{ID: "n9", Title: "Ghost", UpdatedAt: 99}}, func(err error) { failRepDone <- err })
+	if effectRuns != 5 {
+		t.Fatalf("after optimistic Replace effectRuns = %d, want 5", effectRuns)
+	}
+	if err := <-failRepDone; !errors.Is(err, ErrClosed) {
+		t.Fatalf("failed Replace err = %v, want ErrClosed", err)
+	}
+	if effectRuns != 6 {
+		t.Fatalf("after failed Replace rollback effectRuns = %d, want 6 (single rollback publish)", effectRuns)
+	}
+	gotRollback := existing.PeekAll()
+	if len(gotRollback) != 1 || gotRollback[0].ID != "n2" || gotRollback[0].Title != "Seed2-Replaced" {
+		t.Fatalf("after failed Replace rollback existing list = %+v, want [n2(Seed2-Replaced)]", gotRollback)
+	}
+	if len(col.pending) != 0 {
+		t.Fatalf("expected 0 pending entries after failed Replace rollback, got %d", len(col.pending))
+	}
+}
+
+func BenchmarkCollectionBulkOps(b *testing.B) {
+	const n = 1000
+	items := make([]colNote, n)
+	for i := 0; i < n; i++ {
+		items[i] = colNote{
+			ID:        "n-" + strconv.Itoa(i),
+			Title:     "Note " + strconv.Itoa(i),
+			UpdatedAt: int64((i*7919 + 17) % n),
+		}
+	}
+	delIDs := make([]string, n/2)
+	for i := 0; i < n/2; i++ {
+		delIDs[i] = items[i*2].ID
+	}
+	lessDesc := func(a, b colNote) bool { return a.UpdatedAt > b.UpdatedAt }
+
+	b.Run("PutMany_Empty_1000", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			b.StopTimer()
+			ctx, owner := rx.NewRootContext(WithManager(context.Background(), NewMemoryManager()))
+			db, _ := Open(ctx, "bench_put_empty", OpenOpts{
+				Migrations: []Migration{{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "notes"}) }}},
+			})
+			col := NewCollection(ctx, db, CollectionOptions[colNote]{
+				Store: "notes",
+				Codec: colNoteCodec{},
+				Key:   func(n colNote) string { return n.ID },
+				Less:  lessDesc,
+			})
+			b.StartTimer()
+			col.PutMany(items)
+			_ = col.Flush(ctx)
+			b.StopTimer()
+			owner.Dispose()
+			_ = db.Close()
+		}
+	})
+
+	b.Run("Replace_1000", func(b *testing.B) {
+		ctx, owner := rx.NewRootContext(WithManager(context.Background(), NewMemoryManager()))
+		defer owner.Dispose()
+		db, _ := Open(ctx, "bench_replace", OpenOpts{
+			Migrations: []Migration{{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "notes"}) }}},
+		})
+		defer db.Close()
+		col := NewCollection(ctx, db, CollectionOptions[colNote]{
+			Store: "notes",
+			Codec: colNoteCodec{},
+			Key:   func(n colNote) string { return n.ID },
+			Less:  lessDesc,
+		})
+		col.PutMany(items)
+		_ = col.Flush(ctx)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			col.Replace(items)
+			_ = col.Flush(ctx)
+		}
+	})
+
+	b.Run("DeleteMany_500", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			b.StopTimer()
+			ctx, owner := rx.NewRootContext(WithManager(context.Background(), NewMemoryManager()))
+			db, _ := Open(ctx, "bench_del", OpenOpts{
+				Migrations: []Migration{{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "notes"}) }}},
+			})
+			col := NewCollection(ctx, db, CollectionOptions[colNote]{
+				Store: "notes",
+				Codec: colNoteCodec{},
+				Key:   func(n colNote) string { return n.ID },
+				Less:  lessDesc,
+			})
+			col.PutMany(items)
+			_ = col.Flush(ctx)
+			b.StartTimer()
+			col.DeleteMany(delIDs)
+			_ = col.Flush(ctx)
+			b.StopTimer()
+			owner.Dispose()
+			_ = db.Close()
+		}
+	})
 }

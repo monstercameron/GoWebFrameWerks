@@ -27,6 +27,9 @@ type BuildUpdateInfo = buildskew.Info
 type clientConfig struct {
 	buildVersion  string
 	onBuildUpdate func(BuildUpdateInfo)
+	interceptors  []ClientInterceptor
+	cache         *QueryCache
+	batcher       *batchCoalescer
 }
 
 // ClientOption configures an rpc.Client.
@@ -51,6 +54,7 @@ func WithOnBuildUpdate(fn func(BuildUpdateInfo)) ClientOption {
 // Client holds client-side RPC transport metadata (such as build version and
 // build-update callbacks) applied via WithContext or WithClient.
 type Client struct {
+	mu  sync.RWMutex
 	cfg clientConfig
 }
 
@@ -183,6 +187,7 @@ type transportResponse struct {
 	StatusCode int
 	Build      string
 	ReloadMax  string
+	Revalidate string
 	Body       []byte
 }
 
@@ -214,6 +219,9 @@ func parseBuildUpdateInfo(clientBuild string, tr transportResponse) (BuildUpdate
 }
 
 func inspectTransportResponse(ctx context.Context, tr transportResponse) {
+	if tr.Revalidate != "" {
+		applyRevalidateHeader(ctx, tr.Revalidate)
+	}
 	clientBuild := clientBuildFromContext(ctx)
 	info, ok := parseBuildUpdateInfo(clientBuild, tr)
 	if !ok {

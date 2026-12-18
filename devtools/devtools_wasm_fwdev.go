@@ -686,6 +686,9 @@ func (s *wasmSession) installOwnerHooks() {
 		if !existed {
 			incActiveOwners()
 		}
+		if meta.ID != 0 {
+			devhook.RecordOwnerCreate(meta.ID, meta.ParentID, meta.Name)
+		}
 	}
 
 	unreg := func(el any) {
@@ -697,8 +700,15 @@ func (s *wasmSession) installOwnerHooks() {
 			return
 		}
 		defer func() { _ = recover() }()
+		var ownerID uint64
+		if raw := ownerMap.Call("get", v); isJSObject(raw) {
+			ownerID = uint64(jsNum(raw.Get("id")))
+		}
 		if ownerMap.Call("delete", v).Bool() {
 			decActiveOwners()
+			if ownerID != 0 {
+				devhook.RecordOwnerDispose(ownerID)
+			}
 		}
 	}
 
@@ -968,6 +978,42 @@ func (s *wasmSession) installConsoleAPI() {
 		return arr
 	}))
 
+	obj.Set("stores", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		list := StoreTimelines()
+		arr := arrCtor.New()
+		for _, st := range list {
+			item := objCtor.New()
+			item.Set("name", st.Name)
+			item.Set("current", st.Current)
+			item.Set("total", st.Total)
+			entries := arrCtor.New()
+			for _, e := range st.Entries {
+				ent := objCtor.New()
+				ent.Set("index", e.Index)
+				ent.Set("timestampNs", float64(e.TimestampNs))
+				ent.Set("action", e.Action)
+				ent.Set("summary", e.Summary)
+				ent.Set("current", e.Current)
+				entries.Call("push", ent)
+			}
+			item.Set("entries", entries)
+			arr.Call("push", item)
+		}
+		return arr
+	}))
+
+	obj.Set("timeTravel", s.trackFunc(func(_ js.Value, args []js.Value) any {
+		if len(args) < 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeNumber {
+			return false
+		}
+		name := args[0].String()
+		idx := int(args[1].Float())
+		if idx < 0 {
+			return false
+		}
+		return TimeTravelStore(name, idx)
+	}))
+
 	obj.Set("setSignal", s.trackFunc(func(_ js.Value, args []js.Value) any {
 		if len(args) < 2 || args[0].Type() != js.TypeString {
 			return false
@@ -1152,6 +1198,30 @@ func (s *wasmSession) installConsoleAPI() {
 		return ActiveOwnerCount()
 	}))
 
+	obj.Set("ownerLifetimes", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		lifetimes := OwnerLifetimes()
+		arr := arrCtor.New()
+		for _, lt := range lifetimes {
+			item := objCtor.New()
+			item.Set("ownerId", float64(lt.OwnerID))
+			item.Set("parentId", float64(lt.ParentID))
+			item.Set("label", lt.Label)
+			item.Set("createdAtMs", float64(lt.CreatedAtMS))
+			item.Set("ageMs", float64(lt.AgeMS))
+			item.Set("cleanupCount", lt.CleanupCount)
+			labels := arrCtor.New()
+			for _, lbl := range lt.CleanupLabels {
+				labels.Call("push", lbl)
+			}
+			item.Set("cleanupLabels", labels)
+			item.Set("childCount", lt.ChildCount)
+			item.Set("disposed", lt.Disposed)
+			item.Set("leakSuspect", lt.LeakSuspect)
+			arr.Call("push", item)
+		}
+		return arr
+	}))
+
 	obj.Set("profiler", s.trackFunc(func(_ js.Value, _ []js.Value) any {
 		p := ProfilerSnapshot()
 		item := objCtor.New()
@@ -1234,8 +1304,11 @@ func (s *wasmSession) installConsoleAPI() {
 	obj.Set("help", s.trackFunc(func(_ js.Value, _ []js.Value) any {
 		const helpText = "GoWebFrameWerks DevTools v" + devtoolsVersion + "\n" +
 			"  __FW_DEVTOOLS__.signals()                         - list reactive signals\n" +
+			"  __FW_DEVTOOLS__.stores()                          - list named stores and timelines\n" +
+			"  __FW_DEVTOOLS__.timeTravel(name, idx)             - jump a named store to snapshot index\n" +
 			"  __FW_DEVTOOLS__.setSignal(key, val)               - update a dev-keyed signal\n" +
 			"  __FW_DEVTOOLS__.owners()                          - count active mounted rx.Owners\n" +
+			"  __FW_DEVTOOLS__.ownerLifetimes()                  - live owners, cleanups & leak suspects\n" +
 			"  __FW_DEVTOOLS__.profiler() / resetProfiler()      - reactive flush/effect profiler\n" +
 			"  __FW_DEVTOOLS__.scaleProfile() / resetScaleProfile() - scale hotspots (All copies & slow recomputes)\n" +
 			"  __FW_DEVTOOLS__.mountOverlay() / toggleOverlay()  - toggle in-page overlay (Ctrl+Shift+D)\n" +

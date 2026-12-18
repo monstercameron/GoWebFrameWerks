@@ -15,6 +15,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
@@ -518,7 +519,68 @@ func (sc *scopeCursor) findMarkerPair(openKey, closeKey string, isLast bool) (op
 	return o, c, ok1 && ok2
 }
 
+// withDOMPersistBag attaches the raw text of <script id="__fw_persist__"> (if
+// present in the document) as a lazy source on ctx. Actual wire decoding is
+// deferred to rx.PersistBagFromContext so apps that never call rx.Persist can
+// dead-code-eliminate rx/persist.go completely.
+func withDOMPersistBag(ctx context.Context, rt *wasmRuntime) context.Context {
+	if rt == nil || jsNil(rt.js.doc) {
+		return ctx
+	}
+	if _, ok := rxinternal.LazyPersistSourceFromContext(ctx); ok {
+		return ctx
+	}
+	el := rt.js.doc.Call("getElementById", "__fw_persist__")
+	if jsNil(el) {
+		return ctx
+	}
+	raw := jsString(el.Get("textContent"))
+	if strings.TrimSpace(raw) == "" {
+		return ctx
+	}
+	return rxinternal.WithLazyPersistSource(ctx, &rxinternal.LazyPersistSource{
+		Raw: raw,
+		OnError: func(err error) {
+			rt.reportError(context.Background(), errcode.New(
+				errcode.HydrateBootCorrupt,
+				"invalid __fw_persist__ payload",
+				err,
+			))
+		},
+	})
+}
+
+// hasStaticResumeMarker reports whether el itself carries data-fw-static="1"
+// and has zero dynamic bindings/events attached directly to its own node.
+// Checking only el.Items is O(len(el.Items)) with zero child DOM traversal.
+func hasStaticResumeMarker(el *view.ElementNode) bool {
+	if el == nil {
+		return false
+	}
+	marked := false
+	for _, item := range el.Items {
+		if item == nil {
+			continue
+		}
+		switch it := item.(type) {
+		case view.Attr:
+			if it.Name == "data-fw-static" && it.Set && it.Value == "1" {
+				marked = true
+			}
+		case view.StyleItem, view.ExternalClassItem, view.Node:
+			// Static metadata or child node (skipped in O(1) when marked).
+		default:
+			// DynamicAttr, DynamicBoolAttr, Bind*, EventHandler,
+			// GlobalEventHandler, RefBinding, MountHook, DynamicStyleItem,
+			// DynamicCSSVarItem, HeadDirective.
+			return false
+		}
+	}
+	return marked
+}
+
 func hydrateRoot(ctx context.Context, rt *wasmRuntime, rootEl js.Value, node view.Node) error {
+	ctx = withDOMPersistBag(ctx, rt)
 	sess := &hydrateSession{
 		rt:     rt,
 		rootEl: rootEl,
@@ -1324,7 +1386,7 @@ func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime
 
 func attachRefsAndMounts(ctx context.Context, owner *rx.Owner, domEl js.Value, tag string, refs []view.RefBinding, mounts []view.MountHook) {
 	for _, rb := range refs {
-		rb.Bind(wasmElHandle{el: domEl})
+		rb.Bind(wasmel.New(domEl))
 		if owner != nil {
 			r := rb
 			owner.OnCleanup(func() {
@@ -1333,7 +1395,7 @@ func attachRefsAndMounts(ctx context.Context, owner *rx.Owner, domEl js.Value, t
 		}
 	}
 	for _, mh := range mounts {
-		mh.Fn(ctx, wasmElHandle{el: domEl})
+		mh.Fn(ctx, wasmel.New(domEl))
 	}
 	if devhook.Enabled {
 		registerDevOwnerDOM(owner, domEl, tag)
@@ -1398,9 +1460,10 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 		return nil
 	}
 
-	// Fast static-subtree short-circuit: skip entire static elements without
-	// descending into their DOM children.
-	if isStaticSubtree(el, 0) {
+	// O(1) Qwik-style static-subtree skip: elements marked data-fw-static="1"
+	// with no dynamic bindings/events on their own node skip descending into
+	// DOM children completely (zero child walk, zero childNodes JS crossings).
+	if hasStaticResumeMarker(el) || isStaticSubtree(el, 0) {
 		if !isLast {
 			sc.skipStaticNode(el)
 		}

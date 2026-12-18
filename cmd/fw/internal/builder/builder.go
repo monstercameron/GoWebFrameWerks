@@ -1022,9 +1022,26 @@ func LoaderJS() string {
   const __fwBatches = new Map();
   let __fwNextBatchId = 1;
   const __fwTpl = document.createElement("template");
+  let __fwHTMLPolicy;
+  let __fwHTMLPolicyInit = false;
+  function __fwSetTplHTML(tpl, html) {
+    if (!__fwHTMLPolicyInit) {
+      __fwHTMLPolicyInit = true;
+      try {
+        if (window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
+          __fwHTMLPolicy = window.trustedTypes.createPolicy("fw", {
+            createHTML: function(s) { return s; }
+          });
+        }
+      } catch (_) {
+        __fwHTMLPolicy = undefined;
+      }
+    }
+    tpl.innerHTML = __fwHTMLPolicy ? __fwHTMLPolicy.createHTML(html) : html;
+  }
   window.__FW_DOM__ = {
     mountHTML(parent, before, html, needEls, captureChildren) {
-      __fwTpl.innerHTML = html;
+      __fwSetTplHTML(__fwTpl, html);
       const frag = __fwTpl.content;
       let id = 0;
       if (needEls || captureChildren) {

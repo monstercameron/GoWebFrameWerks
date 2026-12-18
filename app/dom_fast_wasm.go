@@ -16,6 +16,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/simdfast"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
@@ -146,91 +147,6 @@ func putHTMLBuf(b *htmlBuf) {
 	htmlBufMu.Unlock()
 }
 
-// wasmElHandle implements view.ElementHandle over a browser js.Value element.
-type wasmElHandle struct {
-	el js.Value
-}
-
-func (h wasmElHandle) Focus() {
-	if !jsNil(h.el) {
-		h.el.Call("focus")
-	}
-}
-
-func (h wasmElHandle) Blur() {
-	if !jsNil(h.el) {
-		h.el.Call("blur")
-	}
-}
-
-func (h wasmElHandle) ScrollIntoView(opts view.ScrollOpts) {
-	if jsNil(h.el) {
-		return
-	}
-	if opts.Behavior == "" && opts.Block == "" && opts.Inline == "" {
-		h.el.Call("scrollIntoView")
-		return
-	}
-	o := js.Global().Get("Object").New()
-	if opts.Behavior != "" {
-		o.Set("behavior", opts.Behavior)
-	}
-	if opts.Block != "" {
-		o.Set("block", opts.Block)
-	}
-	if opts.Inline != "" {
-		o.Set("inline", opts.Inline)
-	}
-	h.el.Call("scrollIntoView", o)
-}
-
-func (h wasmElHandle) ShowModal() {
-	if !jsNil(h.el) {
-		h.el.Call("showModal")
-	}
-}
-
-func (h wasmElHandle) Close() {
-	if !jsNil(h.el) {
-		h.el.Call("close")
-	}
-}
-
-func (h wasmElHandle) Select() {
-	if !jsNil(h.el) {
-		h.el.Call("select")
-	}
-}
-
-func (h wasmElHandle) BoundingRect() view.Rect {
-	if jsNil(h.el) {
-		return view.Rect{}
-	}
-	r := h.el.Call("getBoundingClientRect")
-	return view.Rect{
-		Top:    jsFloat(r.Get("top")),
-		Left:   jsFloat(r.Get("left")),
-		Right:  jsFloat(r.Get("right")),
-		Bottom: jsFloat(r.Get("bottom")),
-		Width:  jsFloat(r.Get("width")),
-		Height: jsFloat(r.Get("height")),
-	}
-}
-
-func (h wasmElHandle) IsConnected() bool {
-	if jsNil(h.el) {
-		return false
-	}
-	return jsBool(h.el.Get("isConnected"))
-}
-
-func (h wasmElHandle) RawJS() (any, bool) {
-	if jsNil(h.el) {
-		return nil, false
-	}
-	return h.el, true
-}
-
 // mountedRange tracks the live DOM nodes produced by a control-flow branch or node.
 type mountedRange struct {
 	nodes []js.Value
@@ -323,6 +239,7 @@ const (
 	eagerBindFiles
 	eagerRef
 	eagerMountHook
+	eagerUnmountHook
 	eagerChildControl
 	eagerChildRawHTML
 )
@@ -341,6 +258,7 @@ type eagerItem struct {
 	bindFiles    view.BindFilesItem
 	refBind      view.RefBinding
 	mountHook    view.MountHook
+	unmountHook  view.UnmountHook
 	childNode    view.Node
 	rawHTML      string
 	inSVG        bool
@@ -723,7 +641,7 @@ func mountRawHTML(rt *wasmRuntime, parent, beforeNode js.Value, raw string) moun
 				}
 			}()
 			tpl := rt.js.newElement("template")
-			tpl.Set("innerHTML", raw)
+			setTemplateHTML(tpl, raw)
 			frag := tpl.Get("content")
 			children := frag.Get("childNodes")
 			n := children.Get("length").Int()
@@ -847,7 +765,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 				ok = false
 			}
 		}()
-		tpl.Set("innerHTML", htmlStr)
+		setTemplateHTML(tpl, htmlStr)
 	}()
 	bufReturned = true
 	putHTMLBuf(b)
@@ -957,7 +875,7 @@ func (st *serializeState) resolveEager() js.Value {
 			rb := eb.refBind
 			elCopy := el
 			st.postMount = append(st.postMount, func() {
-				rb.Bind(wasmElHandle{el: elCopy})
+				rb.Bind(wasmel.New(elCopy))
 			})
 			if eb.owner != nil {
 				eb.owner.OnCleanup(func() {
@@ -970,7 +888,16 @@ func (st *serializeState) resolveEager() js.Value {
 			mCtx := eb.ctx
 			elCopy := el
 			st.postMount = append(st.postMount, func() {
-				mh.Fn(mCtx, wasmElHandle{el: elCopy})
+				mh.Fn(mCtx, wasmel.New(elCopy))
+			})
+
+		case eagerUnmountHook:
+			uh := eb.unmountHook
+			uCtx := eb.ctx
+			uOwner := eb.owner
+			elCopy := el
+			st.postMount = append(st.postMount, func() {
+				registerUnmountHook(uCtx, st.rt, uOwner, elCopy, uh)
 			})
 
 		case eagerChildRawHTML:
@@ -1153,7 +1080,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		case view.EventHandler:
 			hasHandler = true
 
-		case view.BindValueItem, view.BindCheckedItem, view.BindSelectItem, view.BindFilesItem, view.RefBinding, view.MountHook:
+		case view.BindValueItem, view.BindCheckedItem, view.BindSelectItem, view.BindFilesItem, view.RefBinding, view.MountHook, view.UnmountHook:
 			hasBindEager = true
 
 		case view.HeadDirective:
@@ -2005,6 +1932,15 @@ func (st *serializeState) serializeElementEager(ctx context.Context, owner *rx.O
 					owner:     owner,
 					mountHook: it,
 				})
+			case view.UnmountHook:
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:        eagerUnmountHook,
+					elemIdx:     elemIdx,
+					ctx:         ctx,
+					owner:       owner,
+					unmountHook: it,
+				})
 			}
 		}
 	}
@@ -2290,6 +2226,7 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 	owner, _ := rx.OwnerFromContext(ctx)
 	var (
 		items    hydrateElemItems
+		unmounts []view.UnmountHook
 		children []view.Node
 	)
 
@@ -2382,6 +2319,9 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		case view.MountHook:
 			items.mounts = append(items.mounts, it)
 
+		case view.UnmountHook:
+			unmounts = append(unmounts, it)
+
 		case view.HeadDirective:
 			rt.head.apply(ctx, it)
 
@@ -2421,7 +2361,32 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 
 	insertBeforeOrAppend(parent, domEl, beforeNode)
 	attachRefsAndMounts(ctx, owner, domEl, el.Tag, items.refs, items.mounts)
+	for _, uh := range unmounts {
+		registerUnmountHook(ctx, rt, owner, domEl, uh)
+	}
 	return domEl
+}
+
+func registerUnmountHook(ctx context.Context, rt *wasmRuntime, owner *rx.Owner, domEl js.Value, uh view.UnmountHook) {
+	if owner == nil || uh.Fn == nil {
+		return
+	}
+	fn := uh.Fn
+	elCopy := domEl
+	owner.OnCleanup(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				pe := recoverToPanicError(r)
+				if owner.ReportError(pe) {
+					return
+				}
+				if rt != nil {
+					rt.reportError(ctx, pe)
+				}
+			}
+		}()
+		fn(wasmel.New(elCopy))
+	})
 }
 
 func (st *serializeState) bindValueOnElement(ctx context.Context, el js.Value, bv view.BindValueItem, adopted bool) {
@@ -3189,7 +3154,7 @@ func (r *mountedForRow) handle() view.ElementHandle {
 	if jsNil(el) {
 		return nil
 	}
-	return wasmElHandle{el: el}
+	return wasmel.New(el)
 }
 
 func (r *mountedForRow) releaseBatch(clearSlots bool) {
@@ -3680,11 +3645,11 @@ func queueRemoveForRow(rt *wasmRuntime, r *mountedForRow) bool {
 	}
 	if len(r.nodes) == 0 && r.batch != nil && r.batch.id != 0 && rt.domBridge.enabled {
 		bid := r.batch.id
-		rt.domBridge.queueOpRaw(opRemoveEl, bid, int32(r.rootElemIdx))
-		r.rootEl = js.Undefined()
 		if r.owner != nil {
 			r.owner.Dispose()
 		}
+		rt.domBridge.queueOpRaw(opRemoveEl, bid, int32(r.rootElemIdx))
+		r.rootEl = js.Undefined()
 		r.batch.refs--
 		if r.batch.refs <= 0 {
 			rt.domBridge.queueOpRaw(opFreeBatch, bid, 0)
@@ -3706,10 +3671,10 @@ func removeForRow(fn *view.ForNode, r *mountedForRow) {
 		if h != nil {
 			r.exiting = true
 			handled := fn.OnRowExit(r.key, h, func() {
-				r.removeDOM()
 				if r.owner != nil {
 					r.owner.Dispose()
 				}
+				r.removeDOM()
 				r.releaseBatch(true)
 			})
 			if handled {
@@ -3718,10 +3683,10 @@ func removeForRow(fn *view.ForNode, r *mountedForRow) {
 			r.exiting = false
 		}
 	}
-	r.removeDOM()
 	if r.owner != nil {
 		r.owner.Dispose()
 	}
+	r.removeDOM()
 	r.releaseBatch(true)
 }
 
@@ -3853,7 +3818,7 @@ func batchCreateForRowsRange(
 							ok = false
 						}
 					}()
-					tpl.Set("innerHTML", htmlStr)
+					setTemplateHTML(tpl, htmlStr)
 				}()
 				putHTMLBuf(b)
 				if ok {

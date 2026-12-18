@@ -1,9 +1,8 @@
 package idb
 
 import (
-	"cmp"
 	"context"
-	"slices"
+	"sort"
 	"strconv"
 	"sync"
 
@@ -28,7 +27,7 @@ type KeyedCollectionOptions[K comparable, T any] struct {
 	// When nil, every update notifies row subscribers.
 	Equal func(a, b T) bool
 	// Less optionally defines the display sort order applied on Load, Reload,
-	// and optimistic Put/PutMany operations.
+	// and optimistic Put/PutMany/Replace operations.
 	Less func(a, b T) bool
 	// Channel optionally names a BroadcastChannel opened via
 	// realtime.OpenChannel for automatic cross-tab synchronization.
@@ -46,6 +45,218 @@ type KeyedCollectionOptions[K comparable, T any] struct {
 	ExistingList *rx.KeyedList[K, T]
 }
 
+// collectionCore holds all non-generic state and lifecycle methods so they are
+// compiled once per binary rather than duplicated per (K, T) instantiation.
+type collectionCore struct {
+	ctx      context.Context
+	rt       *rx.Runtime
+	db       *DB
+	store    string
+	loading  *rx.Signal[bool]
+	errSig   *rx.Signal[error]
+	queue    *WriteQueue
+	ownQueue bool
+	bus      *realtime.BroadcastBus
+	ownBus   bool
+
+	mu            sync.Mutex
+	seq           uint64
+	commitSeq     uint64
+	publishing    bool
+	reloadPending bool
+	closed        bool
+	stopAfter     func() bool
+}
+
+func nilErrEqual(a, b error) bool {
+	return a == nil && b == nil
+}
+
+func (core *collectionCore) init(
+	ctx context.Context,
+	db *DB,
+	store string,
+	channel string,
+	bus *realtime.BroadcastBus,
+	queue *WriteQueue,
+	reloadFn func(context.Context) error,
+) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rt, _ := rx.RuntimeFromContext(ctx)
+
+	ownQueue := false
+	if queue == nil {
+		queue = NewWriteQueue(ctx)
+		ownQueue = true
+	}
+
+	core.ctx = ctx
+	core.rt = rt
+	core.db = db
+	core.store = store
+	core.loading = rx.New(false)
+	core.errSig = rx.NewEqual[error](nil, nilErrEqual)
+	core.queue = queue
+	core.ownQueue = ownQueue
+
+	owner, hasOwner := rx.OwnerFromContext(ctx)
+	alreadyDone := ctx.Err() != nil || (hasOwner && owner != nil && owner.Disposed())
+
+	if alreadyDone {
+		core.closed = true
+		return
+	}
+
+	if bus != nil {
+		core.bus = bus
+	} else if channel != "" {
+		if opened, err := realtime.OpenChannel(ctx, channel); err == nil {
+			core.bus = opened
+			core.ownBus = true
+		}
+	}
+	if core.bus != nil {
+		core.bus.OnMessage(func(_ []byte) {
+			core.scheduleRemoteReload(reloadFn)
+		})
+	}
+	if hasOwner && owner != nil {
+		owner.OnCleanup(core.close)
+	}
+	if ctx.Done() != nil {
+		core.mu.Lock()
+		if !core.closed {
+			core.stopAfter = context.AfterFunc(ctx, core.close)
+		}
+		core.mu.Unlock()
+	}
+}
+
+func (core *collectionCore) checkStore() error {
+	if core.db == nil {
+		return ErrClosed
+	}
+	if core.store == "" {
+		return ErrInvalidName
+	}
+	return nil
+}
+
+func (core *collectionCore) flush(ctx context.Context) error {
+	if core.queue == nil {
+		return ErrClosed
+	}
+	return core.queue.Flush(ctx)
+}
+
+func (core *collectionCore) close() {
+	core.mu.Lock()
+	if core.closed {
+		core.mu.Unlock()
+		return
+	}
+	core.closed = true
+	stopAfter := core.stopAfter
+	core.stopAfter = nil
+	ownBus := core.ownBus
+	bus := core.bus
+	ownQueue := core.ownQueue
+	queue := core.queue
+	core.mu.Unlock()
+
+	if stopAfter != nil {
+		stopAfter()
+	}
+	if ownBus && bus != nil {
+		_ = bus.Close()
+	}
+	if ownQueue && queue != nil {
+		queue.Close()
+	}
+}
+
+func (core *collectionCore) notifyPeers(msg string) {
+	core.mu.Lock()
+	closed := core.closed
+	bus := core.bus
+	core.mu.Unlock()
+	if closed || bus == nil {
+		return
+	}
+	_ = bus.Post([]byte(msg))
+}
+
+func (core *collectionCore) scheduleRemoteReload(reloadFn func(context.Context) error) {
+	core.mu.Lock()
+	if core.closed || core.reloadPending {
+		core.mu.Unlock()
+		return
+	}
+	core.reloadPending = true
+	core.mu.Unlock()
+
+	core.queue.Enqueue(func(qctx context.Context) error {
+		core.mu.Lock()
+		core.reloadPending = false
+		closed := core.closed
+		core.mu.Unlock()
+		if closed {
+			return nil
+		}
+		return reloadFn(qctx)
+	})
+}
+
+func progressStep(total int) int {
+	if step := total / 20; step > 1 {
+		return step
+	}
+	return 1
+}
+
+func reportProgress(fn func(done, total int), done, total, step int) {
+	if fn != nil && (done%step == 0 || done == total) {
+		fn(done, total)
+	}
+}
+
+func formatAnyKey(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case int32:
+		return strconv.FormatInt(int64(x), 10)
+	case int16:
+		return strconv.FormatInt(int64(x), 10)
+	case int8:
+		return strconv.FormatInt(int64(x), 10)
+	case uint:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case uint32:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint16:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint8:
+		return strconv.FormatUint(uint64(x), 10)
+	case uintptr:
+		return strconv.FormatUint(uint64(x), 10)
+	default:
+		return ""
+	}
+}
+
+func defaultFormatKey[K comparable](k K) string {
+	return formatAnyKey(k)
+}
+
 type pendingOp[T any] struct {
 	seq           uint64
 	insertSeq     uint64
@@ -56,10 +267,20 @@ type pendingOp[T any] struct {
 	prevCommitSeq uint64
 }
 
-type putBatchEntry[K comparable, T any] struct {
-	key  K
-	item T
+type lessSorter[T any] struct {
+	items []T
+	less  func(a, b T) bool
 }
+
+func (s *lessSorter[T]) Len() int           { return len(s.items) }
+func (s *lessSorter[T]) Less(i, j int) bool { return s.less(s.items[i], s.items[j]) }
+func (s *lessSorter[T]) Swap(i, j int)      { s.items[i], s.items[j] = s.items[j], s.items[i] }
+
+type pendingSeqSorter[T any] []pendingOp[T]
+
+func (s pendingSeqSorter[T]) Len() int           { return len(s) }
+func (s pendingSeqSorter[T]) Less(i, j int) bool { return s[i].insertSeq < s[j].insertSeq }
+func (s pendingSeqSorter[T]) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
 
 type listOpKind uint8
 
@@ -73,18 +294,45 @@ const (
 )
 
 type listOp[K comparable, T any] struct {
-	kind    listOpKind
-	key     K
-	item    T
-	entries []putBatchEntry[K, T]
-	keys    []K
-	items   []T
+	kind  listOpKind
+	key   K
+	item  T
+	keys  []K
+	items []T
 
-	// Lazily populated lookup indexes used only under c.mu when a concurrent or
-	// re-entrant mutation inspects in-flight listOps while c.publishing is true.
-	entryIdx map[K]int
-	keySet   map[K]struct{}
-	itemIdx  map[K]int
+	// Pre-populated when already built during batch deduplication, or lazily
+	// populated under core.mu when a concurrent/re-entrant mutation inspects
+	// in-flight listOps while core.publishing is true.
+	keySet  map[K]struct{}
+	itemIdx map[K]int
+}
+
+func (op *listOp[K, T]) hasKey(key K) bool {
+	if len(op.keys) == 0 {
+		return false
+	}
+	if len(op.keys) == 1 {
+		return op.keys[0] == key
+	}
+	if op.keySet == nil {
+		op.keySet = buildKeySet(op.keys)
+	}
+	_, ok := op.keySet[key]
+	return ok
+}
+
+func (op *listOp[K, T]) findItem(key K, keyFn func(T) K) (T, bool) {
+	var zero T
+	if len(op.items) == 0 {
+		return zero, false
+	}
+	if op.itemIdx == nil {
+		op.itemIdx = buildItemIndex(op.items, keyFn)
+	}
+	if idx, ok := op.itemIdx[key]; ok {
+		return op.items[idx], true
+	}
+	return zero, false
 }
 
 func (op *listOp[K, T]) lookup(key K, keyFn func(T) K) (T, bool, bool) {
@@ -94,123 +342,71 @@ func (op *listOp[K, T]) lookup(key K, keyFn func(T) K) (T, bool, bool) {
 		if op.key == key {
 			return op.item, true, true
 		}
-		return zero, false, false
 	case listOpDelete:
 		if op.key == key {
 			return zero, false, true
 		}
-		return zero, false, false
 	case listOpPutMany:
-		if len(op.entries) == 0 {
-			return zero, false, false
+		if item, ok := op.findItem(key, keyFn); ok {
+			return item, true, true
 		}
-		if op.entryIdx == nil {
-			op.entryIdx = make(map[K]int, len(op.entries))
-			for i, e := range op.entries {
-				op.entryIdx[e.key] = i
-			}
-		}
-		if idx, ok := op.entryIdx[key]; ok {
-			return op.entries[idx].item, true, true
-		}
-		return zero, false, false
 	case listOpDeleteMany:
-		if len(op.keys) == 0 {
-			return zero, false, false
-		}
-		if op.keySet == nil {
-			op.keySet = make(map[K]struct{}, len(op.keys))
-			for _, k := range op.keys {
-				op.keySet[k] = struct{}{}
-			}
-		}
-		if _, ok := op.keySet[key]; ok {
+		if op.hasKey(key) {
 			return zero, false, true
 		}
-		return zero, false, false
 	case listOpRollbackBatch:
-		if len(op.keys) > 0 {
-			if op.keySet == nil {
-				op.keySet = make(map[K]struct{}, len(op.keys))
-				for _, k := range op.keys {
-					op.keySet[k] = struct{}{}
-				}
-			}
-			if _, ok := op.keySet[key]; ok {
-				return zero, false, true
-			}
-		}
-		if len(op.entries) > 0 {
-			if op.entryIdx == nil {
-				op.entryIdx = make(map[K]int, len(op.entries))
-				for i, e := range op.entries {
-					op.entryIdx[e.key] = i
-				}
-			}
-			if idx, ok := op.entryIdx[key]; ok {
-				return op.entries[idx].item, true, true
-			}
-		}
-		return zero, false, false
-	case listOpReplaceAll:
-		if len(op.items) == 0 {
+		if op.hasKey(key) {
 			return zero, false, true
 		}
-		if op.itemIdx == nil {
-			op.itemIdx = make(map[K]int, len(op.items))
-			for i, item := range op.items {
-				op.itemIdx[keyFn(item)] = i
-			}
+		if item, ok := op.findItem(key, keyFn); ok {
+			return item, true, true
 		}
-		if idx, ok := op.itemIdx[key]; ok {
-			return op.items[idx], true, true
+	case listOpReplaceAll:
+		if item, ok := op.findItem(key, keyFn); ok {
+			return item, true, true
 		}
 		return zero, false, true
-	default:
-		return zero, false, false
 	}
+	return zero, false, false
+}
+
+func buildKeySet[K comparable](keys []K) map[K]struct{} {
+	set := make(map[K]struct{}, len(keys))
+	for _, k := range keys {
+		set[k] = struct{}{}
+	}
+	return set
+}
+
+func buildItemIndex[K comparable, T any](items []T, keyFn func(T) K) map[K]int {
+	idx := make(map[K]int, len(items))
+	for i, item := range items {
+		idx[keyFn(item)] = i
+	}
+	return idx
 }
 
 // KeyedCollection binds an IndexedDB object store to a live sorted *rx.KeyedList[K, T],
 // holding a single in-memory copy of live items in List(), serializing writes via a
 // FIFO WriteQueue, and synchronizing across browser tabs via BroadcastChannel.
 type KeyedCollection[K comparable, T any] struct {
-	ctx       context.Context
-	db        *DB
-	store     string
+	core      collectionCore
 	codecs    []Codec[T]
 	keyFn     func(T) K
 	formatKey func(K) string
 	less      func(a, b T) bool
 	list      *rx.KeyedList[K, T]
-	loading   *rx.Signal[bool]
-	errSig    *rx.Signal[error]
-	queue     *WriteQueue
-	ownQueue  bool
-	bus       *realtime.BroadcastBus
-	ownBus    bool
 
-	mu            sync.Mutex
-	seq           uint64
-	commitSeq     uint64
-	pending       map[K]pendingOp[T]
-	publishing    bool
-	hasCurrentOp  bool
-	currentOp     listOp[K, T]
-	listOps       []listOp[K, T]
-	reloadPending bool
-	closed        bool
-	stopAfter     func() bool
+	pending      map[K]pendingOp[T]
+	hasCurrentOp bool
+	currentOp    listOp[K, T]
+	listOps      []listOp[K, T]
 }
 
 // NewKeyedCollection creates a live reactive KeyedCollection[K, T] backed by db
 // and opts.Store. Owned resources (WriteQueue and BroadcastChannel) are
 // automatically cleaned up when the ctx rx.Owner disposes or ctx is canceled.
 func NewKeyedCollection[K comparable, T any](ctx context.Context, db *DB, opts KeyedCollectionOptions[K, T]) *KeyedCollection[K, T] {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
 	keyFn := opts.Key
 	if keyFn == nil {
 		var zero K
@@ -227,66 +423,20 @@ func NewKeyedCollection[K comparable, T any](ctx context.Context, db *DB, opts K
 		codecs = []Codec[T]{opts.Codec}
 	}
 
-	queue := opts.Queue
-	ownQueue := false
-	if queue == nil {
-		queue = NewWriteQueue(ctx)
-		ownQueue = true
-	}
-
 	list := opts.ExistingList
 	if list == nil {
 		list = rx.NewKeyedListEqual[K, T](nil, keyFn, opts.Equal)
 	}
 
 	c := &KeyedCollection[K, T]{
-		ctx:       ctx,
-		db:        db,
-		store:     opts.Store,
 		codecs:    codecs,
 		keyFn:     keyFn,
 		formatKey: formatKey,
 		less:      opts.Less,
 		list:      list,
-		loading:   rx.New(false),
-		errSig:    rx.NewEqual[error](nil, func(a, b error) bool { return a == nil && b == nil }),
-		queue:     queue,
-		ownQueue:  ownQueue,
 		pending:   make(map[K]pendingOp[T]),
 	}
-
-	owner, hasOwner := rx.OwnerFromContext(ctx)
-	alreadyDone := ctx.Err() != nil || (hasOwner && owner != nil && owner.Disposed())
-
-	if !alreadyDone {
-		if opts.Bus != nil {
-			c.bus = opts.Bus
-		} else if opts.Channel != "" {
-			if bus, err := realtime.OpenChannel(ctx, opts.Channel); err == nil {
-				c.bus = bus
-				c.ownBus = true
-			}
-		}
-		if c.bus != nil {
-			c.bus.OnMessage(func(_ []byte) {
-				c.scheduleRemoteReload()
-			})
-		}
-
-		if hasOwner && owner != nil {
-			owner.OnCleanup(c.Close)
-		}
-		if ctx.Done() != nil {
-			c.mu.Lock()
-			if !c.closed {
-				c.stopAfter = context.AfterFunc(ctx, c.Close)
-			}
-			c.mu.Unlock()
-		}
-	} else {
-		c.closed = true
-	}
-
+	c.core.init(ctx, db, opts.Store, opts.Channel, opts.Bus, opts.Queue, c.Reload)
 	return c
 }
 
@@ -303,7 +453,7 @@ func (c *KeyedCollection[K, T]) Loading() *rx.Signal[bool] {
 	if c == nil {
 		return nil
 	}
-	return c.loading
+	return c.core.loading
 }
 
 // Err returns the reactive last-error signal.
@@ -311,7 +461,7 @@ func (c *KeyedCollection[K, T]) Err() *rx.Signal[error] {
 	if c == nil {
 		return nil
 	}
-	return c.errSig
+	return c.core.errSig
 }
 
 // Load reads all items from the IndexedDB store, overlays any in-flight optimistic
@@ -322,27 +472,23 @@ func (c *KeyedCollection[K, T]) Load(ctx context.Context) error {
 		return ErrClosed
 	}
 	if ctx == nil {
-		ctx = c.ctx
+		ctx = c.core.ctx
 	}
-	if c.db == nil {
-		c.errSig.Set(ErrClosed)
-		return ErrClosed
-	}
-	if c.store == "" {
-		c.errSig.Set(ErrInvalidName)
-		return ErrInvalidName
+	if err := c.core.checkStore(); err != nil {
+		c.core.errSig.Set(err)
+		return err
 	}
 
-	c.loading.Set(true)
-	defer c.loading.Set(false)
+	c.core.loading.Set(true)
+	defer c.core.loading.Set(false)
 
-	c.mu.Lock()
-	loadStartCommitSeq := c.commitSeq
-	c.mu.Unlock()
+	c.core.mu.Lock()
+	loadStartCommitSeq := c.core.commitSeq
+	c.core.mu.Unlock()
 
 	var items []T
-	err := c.db.ReadTx(ctx, []string{c.store}, func(tx *Tx) error {
-		f := GetAll[T](tx, c.store, c.codecs...)
+	err := c.core.db.ReadTx(ctx, []string{c.core.store}, func(tx *Tx) error {
+		f := GetAll[T](tx, c.core.store, c.codecs...)
 		Then(tx, f, func(all []T) error {
 			items = all
 			return nil
@@ -350,11 +496,11 @@ func (c *KeyedCollection[K, T]) Load(ctx context.Context) error {
 		return nil
 	})
 	if err != nil {
-		c.errSig.Set(err)
+		c.core.errSig.Set(err)
 		return err
 	}
 
-	c.mu.Lock()
+	c.core.mu.Lock()
 	var out []T
 	if len(c.pending) == 0 {
 		out = items
@@ -394,9 +540,7 @@ func (c *KeyedCollection[K, T]) Load(ctx context.Context) error {
 			}
 		}
 		if len(extra) > 1 {
-			slices.SortFunc(extra, func(a, b pendingOp[T]) int {
-				return cmp.Compare(a.insertSeq, b.insertSeq)
-			})
+			sort.Sort(pendingSeqSorter[T](extra))
 		}
 		for _, op := range extra {
 			out = append(out, op.item)
@@ -405,7 +549,7 @@ func (c *KeyedCollection[K, T]) Load(ctx context.Context) error {
 	c.sortItems(out)
 	c.enqueueListOpLocked(listOp[K, T]{kind: listOpReplaceAll, items: out})
 
-	c.errSig.Set(nil)
+	c.core.errSig.Set(nil)
 	return nil
 }
 
@@ -426,73 +570,19 @@ func (c *KeyedCollection[K, T]) Put(item T, onDone ...func(error)) {
 	key := c.keyFn(item)
 	storeKey := c.formatKey(key)
 
-	c.mu.Lock()
-	c.seq++
-	opSeq := c.seq
-	insertSeq := opSeq
-	var prevItem T
-	var hadPrev bool
-	var prevCommitSeq uint64
-	if prev, ok := c.pending[key]; ok {
-		if !prev.deleted && prev.insertSeq > 0 {
-			insertSeq = prev.insertSeq
-		}
-		prevItem = prev.prevItem
-		hadPrev = prev.hadPrev
-		prevCommitSeq = prev.prevCommitSeq
-	} else {
-		prevItem, hadPrev = c.lookupStateLocked(key)
-	}
-	c.pending[key] = pendingOp[T]{
-		seq:           opSeq,
-		insertSeq:     insertSeq,
-		item:          item,
-		prevItem:      prevItem,
-		hadPrev:       hadPrev,
-		prevCommitSeq: prevCommitSeq,
-	}
+	c.core.mu.Lock()
+	c.core.seq++
+	opSeq := c.core.seq
+	c.recordPendingLocked(key, item, opSeq, opSeq, false, true)
 	c.enqueueListOpLocked(listOp[K, T]{kind: listOpPut, key: key, item: item})
 
-	c.queue.EnqueueDone(func(qctx context.Context) error {
-		if c.db == nil {
-			return ErrClosed
+	c.core.queue.EnqueueDone(func(qctx context.Context) error {
+		if err := c.core.checkStore(); err != nil {
+			return err
 		}
-		if c.store == "" {
-			return ErrInvalidName
-		}
-		return Put[T](qctx, c.db, c.store, storeKey, item, c.codecs...)
+		return Put[T](qctx, c.core.db, c.core.store, storeKey, item, c.codecs...)
 	}, func(err error) {
-		c.mu.Lock()
-		if err == nil {
-			c.commitSeq++
-			commitSeq := c.commitSeq
-			if p, ok := c.pending[key]; ok {
-				if p.seq == opSeq {
-					delete(c.pending, key)
-				} else {
-					p.prevItem = item
-					p.hadPrev = true
-					p.prevCommitSeq = commitSeq
-					c.pending[key] = p
-				}
-			}
-			c.mu.Unlock()
-			c.errSig.Set(nil)
-			c.notifyPeers("put:" + storeKey)
-		} else {
-			if p, ok := c.pending[key]; ok && p.seq == opSeq {
-				delete(c.pending, key)
-				if p.hadPrev {
-					c.enqueueListOpLocked(listOp[K, T]{kind: listOpPut, key: key, item: p.prevItem})
-				} else {
-					c.enqueueListOpLocked(listOp[K, T]{kind: listOpDelete, key: key})
-				}
-			} else {
-				c.mu.Unlock()
-			}
-			c.errSig.Set(err)
-		}
-		callDone(onDone, err)
+		c.finishSingle(key, item, true, "put:"+storeKey, opSeq, err, onDone)
 	})
 }
 
@@ -520,110 +610,32 @@ func (c *KeyedCollection[K, T]) PutManyWithProgress(items []T, onProgress func(d
 		return
 	}
 
-	entries := make([]putBatchEntry[K, T], 0, len(items))
-	indexByKey := make(map[K]int, len(items))
-	for _, item := range items {
-		key := c.keyFn(item)
-		if idx, exists := indexByKey[key]; exists {
-			entries[idx].item = item
-			continue
+	dedup, indexByKey := c.dedupeItems(items)
+
+	c.core.mu.Lock()
+	baseSeq := c.core.seq
+	batchOpSeq := baseSeq + uint64(len(dedup))
+	c.core.seq = batchOpSeq
+	for i, item := range dedup {
+		c.recordPendingLocked(c.keyFn(item), item, batchOpSeq, baseSeq+uint64(i)+1, false, true)
+	}
+	if !c.core.publishing && c.list.PeekLen() == 0 {
+		// Fast path: empty list needs no merge or second copy — sort dedup in place
+		// before enqueueing so it is immutable for both SetAll and the WriteQueue job.
+		c.sortItems(dedup)
+		var itemIdx map[K]int
+		if c.less == nil {
+			itemIdx = indexByKey
 		}
-		indexByKey[key] = len(entries)
-		entries = append(entries, putBatchEntry[K, T]{key: key, item: item})
+		c.enqueueListOpLocked(listOp[K, T]{kind: listOpReplaceAll, items: dedup, itemIdx: itemIdx})
+	} else {
+		c.enqueueListOpLocked(listOp[K, T]{kind: listOpPutMany, items: dedup, itemIdx: indexByKey})
 	}
 
-	c.mu.Lock()
-	baseSeq := c.seq
-	batchOpSeq := baseSeq + uint64(len(entries))
-	c.seq = batchOpSeq
-	for i, e := range entries {
-		insertSeq := baseSeq + uint64(i) + 1
-		var prevItem T
-		var hadPrev bool
-		var prevCommitSeq uint64
-		if prev, ok := c.pending[e.key]; ok {
-			if !prev.deleted && prev.insertSeq > 0 {
-				insertSeq = prev.insertSeq
-			}
-			prevItem = prev.prevItem
-			hadPrev = prev.hadPrev
-			prevCommitSeq = prev.prevCommitSeq
-		} else {
-			prevItem, hadPrev = c.lookupStateLocked(e.key)
-		}
-		c.pending[e.key] = pendingOp[T]{
-			seq:           batchOpSeq,
-			insertSeq:     insertSeq,
-			item:          e.item,
-			prevItem:      prevItem,
-			hadPrev:       hadPrev,
-			prevCommitSeq: prevCommitSeq,
-		}
-	}
-	c.enqueueListOpLocked(listOp[K, T]{kind: listOpPutMany, entries: entries})
-
-	total := len(entries)
-	step := total / 20
-	if step < 1 {
-		step = 1
-	}
-
-	c.queue.EnqueueDone(func(qctx context.Context) error {
-		if c.db == nil {
-			return ErrClosed
-		}
-		if c.store == "" {
-			return ErrInvalidName
-		}
-		return c.db.WriteTx(qctx, []string{c.store}, func(tx *Tx) error {
-			for i, e := range entries {
-				f := TxPut[T](tx, c.store, c.formatKey(e.key), e.item, c.codecs...)
-				if err := f.immediateErr(); err != nil {
-					return err
-				}
-				if onProgress != nil && ((i+1)%step == 0 || i+1 == total) {
-					onProgress(i+1, total)
-				}
-			}
-			return nil
-		})
+	c.core.queue.EnqueueDone(func(qctx context.Context) error {
+		return c.writeBatch(qctx, dedup, nil, onProgress)
 	}, func(err error) {
-		c.mu.Lock()
-		if err == nil {
-			c.commitSeq++
-			commitSeq := c.commitSeq
-			for _, e := range entries {
-				if p, ok := c.pending[e.key]; ok {
-					if p.seq == batchOpSeq {
-						delete(c.pending, e.key)
-					} else {
-						p.prevItem = e.item
-						p.hadPrev = true
-						p.prevCommitSeq = commitSeq
-						c.pending[e.key] = p
-					}
-				}
-			}
-			c.mu.Unlock()
-			c.errSig.Set(nil)
-			c.notifyPeers("put-many")
-		} else {
-			var restore []putBatchEntry[K, T]
-			var remove []K
-			for _, e := range entries {
-				if p, ok := c.pending[e.key]; ok && p.seq == batchOpSeq {
-					delete(c.pending, e.key)
-					if p.hadPrev {
-						restore = append(restore, putBatchEntry[K, T]{key: e.key, item: p.prevItem})
-					} else {
-						remove = append(remove, e.key)
-					}
-				}
-			}
-			c.enqueueRollbackLocked(restore, remove)
-			c.errSig.Set(err)
-		}
-		callDone(onDone, err)
+		c.finishBatch(dedup, nil, batchOpSeq, "put-many", err, onDone)
 	})
 }
 
@@ -640,206 +652,70 @@ func (c *KeyedCollection[K, T]) ReplaceWithProgress(items []T, onProgress func(d
 		callDone(onDone, ErrClosed)
 		return
 	}
-	entries := make([]putBatchEntry[K, T], 0, len(items))
-	nextKeys := make(map[K]int, len(items))
-	for _, item := range items {
-		key := c.keyFn(item)
-		if idx, exists := nextKeys[key]; exists {
-			entries[idx].item = item
-			continue
-		}
-		nextKeys[key] = len(entries)
-		entries = append(entries, putBatchEntry[K, T]{key: key, item: item})
-	}
 
-	c.mu.Lock()
+	dedup, nextKeys := c.dedupeItems(items)
+
+	c.core.mu.Lock()
 	// Collect keys currently in the live list (or pending) that are absent from items.
-	removedSet := make(map[K]struct{})
-	nLive := c.list.PeekLen()
-	for i := 0; i < nLive; i++ {
-		if existing, ok := c.list.At(rx.Untracked(), i); ok {
-			k := c.keyFn(existing)
+	// Using Keys(Untracked()) takes a single RLock and avoids copying T values.
+	var removedKeys []K
+	if c.list.PeekLen() > 0 {
+		liveKeys := c.list.Keys(rx.Untracked())
+		n := 0
+		for _, k := range liveKeys {
 			if _, keep := nextKeys[k]; !keep {
-				removedSet[k] = struct{}{}
+				liveKeys[n] = k
+				n++
 			}
 		}
+		clear(liveKeys[n:])
+		removedKeys = liveKeys[:n]
 	}
-	for k, op := range c.pending {
-		if !op.deleted {
-			if _, keep := nextKeys[k]; !keep {
+	if len(c.pending) > 0 {
+		var removedSet map[K]struct{}
+		for k, op := range c.pending {
+			if op.deleted {
+				continue
+			}
+			if _, keep := nextKeys[k]; keep {
+				continue
+			}
+			if len(removedKeys) > 0 && removedSet == nil {
+				removedSet = buildKeySet(removedKeys)
+			}
+			if removedSet != nil {
+				if _, seen := removedSet[k]; seen {
+					continue
+				}
 				removedSet[k] = struct{}{}
 			}
+			removedKeys = append(removedKeys, k)
 		}
-	}
-	removedKeys := make([]K, 0, len(removedSet))
-	for k := range removedSet {
-		removedKeys = append(removedKeys, k)
 	}
 
-	baseSeq := c.seq
-	batchOpSeq := baseSeq + uint64(len(entries)+len(removedKeys)+1)
-	c.seq = batchOpSeq
+	baseSeq := c.core.seq
+	batchOpSeq := baseSeq + uint64(len(dedup)+len(removedKeys)+1)
+	c.core.seq = batchOpSeq
 
-	for i, e := range entries {
-		insertSeq := baseSeq + uint64(i) + 1
-		var prevItem T
-		var hadPrev bool
-		var prevCommitSeq uint64
-		if prev, ok := c.pending[e.key]; ok {
-			prevItem = prev.prevItem
-			hadPrev = prev.hadPrev
-			prevCommitSeq = prev.prevCommitSeq
-		} else {
-			prevItem, hadPrev = c.lookupStateLocked(e.key)
-		}
-		c.pending[e.key] = pendingOp[T]{
-			seq:           batchOpSeq,
-			insertSeq:     insertSeq,
-			item:          e.item,
-			prevItem:      prevItem,
-			hadPrev:       hadPrev,
-			prevCommitSeq: prevCommitSeq,
-		}
+	for i, item := range dedup {
+		c.recordPendingLocked(c.keyFn(item), item, batchOpSeq, baseSeq+uint64(i)+1, false, false)
 	}
+	var zero T
 	for _, rk := range removedKeys {
-		var prevItem T
-		var hadPrev bool
-		var prevCommitSeq uint64
-		if prev, ok := c.pending[rk]; ok {
-			prevItem = prev.prevItem
-			hadPrev = prev.hadPrev
-			prevCommitSeq = prev.prevCommitSeq
-		} else {
-			prevItem, hadPrev = c.lookupStateLocked(rk)
-		}
-		c.pending[rk] = pendingOp[T]{
-			seq:           batchOpSeq,
-			deleted:       true,
-			prevItem:      prevItem,
-			hadPrev:       hadPrev,
-			prevCommitSeq: prevCommitSeq,
-		}
+		c.recordPendingLocked(rk, zero, batchOpSeq, 0, true, false)
 	}
 
-	out := make([]T, len(entries))
-	for i, e := range entries {
-		out[i] = e.item
+	c.sortItems(dedup)
+	var itemIdx map[K]int
+	if c.less == nil {
+		itemIdx = nextKeys
 	}
-	if c.less != nil && len(out) > 1 {
-		less := c.less
-		slices.SortStableFunc(out, func(a, b T) int {
-			if less(a, b) {
-				return -1
-			}
-			if less(b, a) {
-				return 1
-			}
-			return 0
-		})
-	}
-	c.enqueueListOpLocked(listOp[K, T]{kind: listOpReplaceAll, items: out})
+	c.enqueueListOpLocked(listOp[K, T]{kind: listOpReplaceAll, items: dedup, itemIdx: itemIdx})
 
-	total := len(removedKeys) + len(entries)
-	step := total / 20
-	if step < 1 {
-		step = 1
-	}
-
-	c.queue.EnqueueDone(func(qctx context.Context) error {
-		if c.db == nil {
-			return ErrClosed
-		}
-		if c.store == "" {
-			return ErrInvalidName
-		}
-		if total == 0 {
-			if onProgress != nil {
-				onProgress(0, 0)
-			}
-			return nil
-		}
-		return c.db.WriteTx(qctx, []string{c.store}, func(tx *Tx) error {
-			done := 0
-			for _, rk := range removedKeys {
-				f := TxDelete(tx, c.store, c.formatKey(rk))
-				if err := f.immediateErr(); err != nil {
-					return err
-				}
-				done++
-				if onProgress != nil && (done%step == 0 || done == total) {
-					onProgress(done, total)
-				}
-			}
-			for _, e := range entries {
-				f := TxPut[T](tx, c.store, c.formatKey(e.key), e.item, c.codecs...)
-				if err := f.immediateErr(); err != nil {
-					return err
-				}
-				done++
-				if onProgress != nil && (done%step == 0 || done == total) {
-					onProgress(done, total)
-				}
-			}
-			return nil
-		})
+	c.core.queue.EnqueueDone(func(qctx context.Context) error {
+		return c.writeBatch(qctx, dedup, removedKeys, onProgress)
 	}, func(err error) {
-		c.mu.Lock()
-		if err == nil {
-			c.commitSeq++
-			commitSeq := c.commitSeq
-			for _, rk := range removedKeys {
-				if p, ok := c.pending[rk]; ok {
-					if p.seq == batchOpSeq {
-						delete(c.pending, rk)
-					} else {
-						var zero T
-						p.prevItem = zero
-						p.hadPrev = false
-						p.prevCommitSeq = commitSeq
-						c.pending[rk] = p
-					}
-				}
-			}
-			for _, e := range entries {
-				if p, ok := c.pending[e.key]; ok {
-					if p.seq == batchOpSeq {
-						delete(c.pending, e.key)
-					} else {
-						p.prevItem = e.item
-						p.hadPrev = true
-						p.prevCommitSeq = commitSeq
-						c.pending[e.key] = p
-					}
-				}
-			}
-			c.mu.Unlock()
-			c.errSig.Set(nil)
-			c.notifyPeers("replace")
-		} else {
-			var restore []putBatchEntry[K, T]
-			var remove []K
-			for _, rk := range removedKeys {
-				if p, ok := c.pending[rk]; ok && p.seq == batchOpSeq {
-					delete(c.pending, rk)
-					if p.hadPrev {
-						restore = append(restore, putBatchEntry[K, T]{key: rk, item: p.prevItem})
-					}
-				}
-			}
-			for _, e := range entries {
-				if p, ok := c.pending[e.key]; ok && p.seq == batchOpSeq {
-					delete(c.pending, e.key)
-					if p.hadPrev {
-						restore = append(restore, putBatchEntry[K, T]{key: e.key, item: p.prevItem})
-					} else {
-						remove = append(remove, e.key)
-					}
-				}
-			}
-			c.enqueueRollbackLocked(restore, remove)
-			c.errSig.Set(err)
-		}
-		callDone(onDone, err)
+		c.finishBatch(dedup, removedKeys, batchOpSeq, "replace", err, onDone)
 	})
 }
 
@@ -854,69 +730,20 @@ func (c *KeyedCollection[K, T]) Delete(id K, onDone ...func(error)) {
 
 	storeKey := c.formatKey(id)
 
-	c.mu.Lock()
-	c.seq++
-	opSeq := c.seq
-	var prevItem T
-	var hadPrev bool
-	var prevCommitSeq uint64
-	if prev, ok := c.pending[id]; ok {
-		prevItem = prev.prevItem
-		hadPrev = prev.hadPrev
-		prevCommitSeq = prev.prevCommitSeq
-	} else {
-		prevItem, hadPrev = c.lookupStateLocked(id)
-	}
-	c.pending[id] = pendingOp[T]{
-		seq:           opSeq,
-		deleted:       true,
-		prevItem:      prevItem,
-		hadPrev:       hadPrev,
-		prevCommitSeq: prevCommitSeq,
-	}
+	c.core.mu.Lock()
+	c.core.seq++
+	opSeq := c.core.seq
+	var zero T
+	c.recordPendingLocked(id, zero, opSeq, 0, true, false)
 	c.enqueueListOpLocked(listOp[K, T]{kind: listOpDelete, key: id})
 
-	c.queue.EnqueueDone(func(qctx context.Context) error {
-		if c.db == nil {
-			return ErrClosed
+	c.core.queue.EnqueueDone(func(qctx context.Context) error {
+		if err := c.core.checkStore(); err != nil {
+			return err
 		}
-		if c.store == "" {
-			return ErrInvalidName
-		}
-		return Delete(qctx, c.db, c.store, storeKey)
+		return Delete(qctx, c.core.db, c.core.store, storeKey)
 	}, func(err error) {
-		c.mu.Lock()
-		if err == nil {
-			c.commitSeq++
-			commitSeq := c.commitSeq
-			if p, ok := c.pending[id]; ok {
-				if p.seq == opSeq {
-					delete(c.pending, id)
-				} else {
-					var zero T
-					p.prevItem = zero
-					p.hadPrev = false
-					p.prevCommitSeq = commitSeq
-					c.pending[id] = p
-				}
-			}
-			c.mu.Unlock()
-			c.errSig.Set(nil)
-			c.notifyPeers("del:" + storeKey)
-		} else {
-			if p, ok := c.pending[id]; ok && p.seq == opSeq {
-				delete(c.pending, id)
-				if p.hadPrev {
-					c.enqueueListOpLocked(listOp[K, T]{kind: listOpPut, key: id, item: p.prevItem})
-				} else {
-					c.mu.Unlock()
-				}
-			} else {
-				c.mu.Unlock()
-			}
-			c.errSig.Set(err)
-		}
-		callDone(onDone, err)
+		c.finishSingle(id, zero, false, "del:"+storeKey, opSeq, err, onDone)
 	})
 }
 
@@ -933,101 +760,31 @@ func (c *KeyedCollection[K, T]) DeleteMany(ids []K, onDone ...func(error)) {
 		return
 	}
 
-	uniqueIDs := make([]K, 0, len(ids))
-	seen := make(map[K]struct{}, len(ids))
-	for _, id := range ids {
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		uniqueIDs = append(uniqueIDs, id)
-	}
+	uniqueIDs, seen := dedupeKeys(ids)
 
-	c.mu.Lock()
-	c.seq++
-	batchOpSeq := c.seq
+	c.core.mu.Lock()
+	c.core.seq++
+	batchOpSeq := c.core.seq
+	var zero T
 	for _, id := range uniqueIDs {
-		var prevItem T
-		var hadPrev bool
-		var prevCommitSeq uint64
-		if prev, ok := c.pending[id]; ok {
-			prevItem = prev.prevItem
-			hadPrev = prev.hadPrev
-			prevCommitSeq = prev.prevCommitSeq
-		} else {
-			prevItem, hadPrev = c.lookupStateLocked(id)
-		}
-		c.pending[id] = pendingOp[T]{
-			seq:           batchOpSeq,
-			deleted:       true,
-			prevItem:      prevItem,
-			hadPrev:       hadPrev,
-			prevCommitSeq: prevCommitSeq,
-		}
+		c.recordPendingLocked(id, zero, batchOpSeq, 0, true, false)
 	}
-	c.enqueueListOpLocked(listOp[K, T]{kind: listOpDeleteMany, keys: uniqueIDs})
+	c.enqueueListOpLocked(listOp[K, T]{kind: listOpDeleteMany, keys: uniqueIDs, keySet: seen})
 
-	c.queue.EnqueueDone(func(qctx context.Context) error {
-		if c.db == nil {
-			return ErrClosed
-		}
-		if c.store == "" {
-			return ErrInvalidName
-		}
-		return c.db.WriteTx(qctx, []string{c.store}, func(tx *Tx) error {
-			for _, id := range uniqueIDs {
-				f := TxDelete(tx, c.store, c.formatKey(id))
-				if err := f.immediateErr(); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+	c.core.queue.EnqueueDone(func(qctx context.Context) error {
+		return c.writeBatch(qctx, nil, uniqueIDs, nil)
 	}, func(err error) {
-		c.mu.Lock()
-		if err == nil {
-			c.commitSeq++
-			commitSeq := c.commitSeq
-			var zero T
-			for _, id := range uniqueIDs {
-				if p, ok := c.pending[id]; ok {
-					if p.seq == batchOpSeq {
-						delete(c.pending, id)
-					} else {
-						p.prevItem = zero
-						p.hadPrev = false
-						p.prevCommitSeq = commitSeq
-						c.pending[id] = p
-					}
-				}
-			}
-			c.mu.Unlock()
-			c.errSig.Set(nil)
-			c.notifyPeers("del-many")
-		} else {
-			var restore []putBatchEntry[K, T]
-			for _, id := range uniqueIDs {
-				if p, ok := c.pending[id]; ok && p.seq == batchOpSeq {
-					delete(c.pending, id)
-					if p.hadPrev {
-						restore = append(restore, putBatchEntry[K, T]{key: id, item: p.prevItem})
-					}
-				}
-			}
-			c.enqueueRollbackLocked(restore, nil)
-			c.errSig.Set(err)
-		}
-		callDone(onDone, err)
+		c.finishBatch(nil, uniqueIDs, batchOpSeq, "del-many", err, onDone)
 	})
 }
 
 // Flush waits until all previously enqueued writes and remote reloads on this
 // collection's WriteQueue have completed, or until ctx is canceled.
 func (c *KeyedCollection[K, T]) Flush(ctx context.Context) error {
-	if c == nil || c.queue == nil {
+	if c == nil {
 		return ErrClosed
 	}
-	return c.queue.Flush(ctx)
+	return c.core.flush(ctx)
 }
 
 // Close releases resources owned by this KeyedCollection (its BroadcastChannel
@@ -1036,33 +793,184 @@ func (c *KeyedCollection[K, T]) Close() {
 	if c == nil {
 		return
 	}
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return
-	}
-	c.closed = true
-	stopAfter := c.stopAfter
-	c.stopAfter = nil
-	ownBus := c.ownBus
-	bus := c.bus
-	ownQueue := c.ownQueue
-	queue := c.queue
-	c.mu.Unlock()
+	c.core.close()
+}
 
-	if stopAfter != nil {
-		stopAfter()
+func (c *KeyedCollection[K, T]) dedupeItems(items []T) ([]T, map[K]int) {
+	if len(items) == 0 {
+		return nil, nil
 	}
-	if ownBus && bus != nil {
-		_ = bus.Close()
+	dedup := make([]T, 0, len(items))
+	indexByKey := make(map[K]int, len(items))
+	for _, item := range items {
+		key := c.keyFn(item)
+		if idx, exists := indexByKey[key]; exists {
+			dedup[idx] = item
+			continue
+		}
+		indexByKey[key] = len(dedup)
+		dedup = append(dedup, item)
 	}
-	if ownQueue && queue != nil {
-		queue.Close()
+	return dedup, indexByKey
+}
+
+func dedupeKeys[K comparable](ids []K) ([]K, map[K]struct{}) {
+	if len(ids) == 1 {
+		return []K{ids[0]}, nil
+	}
+	unique := make([]K, 0, len(ids))
+	seen := make(map[K]struct{}, len(ids))
+	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique, seen
+}
+
+func (c *KeyedCollection[K, T]) recordPendingLocked(key K, item T, opSeq, insertSeq uint64, deleted, preserveInsertSeq bool) {
+	var prevItem T
+	var hadPrev bool
+	var prevCommitSeq uint64
+	if prev, ok := c.pending[key]; ok {
+		if preserveInsertSeq && !prev.deleted && prev.insertSeq > 0 {
+			insertSeq = prev.insertSeq
+		}
+		prevItem = prev.prevItem
+		hadPrev = prev.hadPrev
+		prevCommitSeq = prev.prevCommitSeq
+	} else {
+		prevItem, hadPrev = c.lookupStateLocked(key)
+	}
+	c.pending[key] = pendingOp[T]{
+		seq:           opSeq,
+		insertSeq:     insertSeq,
+		deleted:       deleted,
+		item:          item,
+		prevItem:      prevItem,
+		hadPrev:       hadPrev,
+		prevCommitSeq: prevCommitSeq,
 	}
 }
 
+func (c *KeyedCollection[K, T]) commitPendingLocked(key K, item T, hasItem bool, opSeq, commitSeq uint64) {
+	if p, ok := c.pending[key]; ok {
+		if p.seq == opSeq {
+			delete(c.pending, key)
+		} else {
+			p.prevItem = item
+			p.hadPrev = hasItem
+			p.prevCommitSeq = commitSeq
+			c.pending[key] = p
+		}
+	}
+}
+
+func (c *KeyedCollection[K, T]) finishSingle(key K, item T, isPut bool, peerMsg string, opSeq uint64, err error, onDone []func(error)) {
+	c.core.mu.Lock()
+	if err == nil {
+		c.core.commitSeq++
+		c.commitPendingLocked(key, item, isPut, opSeq, c.core.commitSeq)
+		c.core.mu.Unlock()
+		c.core.errSig.Set(nil)
+		c.core.notifyPeers(peerMsg)
+	} else {
+		if p, ok := c.pending[key]; ok && p.seq == opSeq {
+			delete(c.pending, key)
+			if p.hadPrev {
+				c.enqueueListOpLocked(listOp[K, T]{kind: listOpPut, key: key, item: p.prevItem})
+			} else if isPut {
+				c.enqueueListOpLocked(listOp[K, T]{kind: listOpDelete, key: key})
+			} else {
+				c.core.mu.Unlock()
+			}
+		} else {
+			c.core.mu.Unlock()
+		}
+		c.core.errSig.Set(err)
+	}
+	callDone(onDone, err)
+}
+
+func (c *KeyedCollection[K, T]) writeBatch(qctx context.Context, puts []T, deletes []K, onProgress func(done, total int)) error {
+	if err := c.core.checkStore(); err != nil {
+		return err
+	}
+	total := len(deletes) + len(puts)
+	if total == 0 {
+		if onProgress != nil {
+			onProgress(0, 0)
+		}
+		return nil
+	}
+	step := progressStep(total)
+	return c.core.db.WriteTx(qctx, []string{c.core.store}, func(tx *Tx) error {
+		done := 0
+		for _, k := range deletes {
+			if err := TxDelete(tx, c.core.store, c.formatKey(k)).immediateErr(); err != nil {
+				return err
+			}
+			done++
+			reportProgress(onProgress, done, total, step)
+		}
+		for _, item := range puts {
+			if err := TxPut[T](tx, c.core.store, c.formatKey(c.keyFn(item)), item, c.codecs...).immediateErr(); err != nil {
+				return err
+			}
+			done++
+			reportProgress(onProgress, done, total, step)
+		}
+		return nil
+	})
+}
+
+func (c *KeyedCollection[K, T]) finishBatch(puts []T, deletes []K, batchOpSeq uint64, peerMsg string, err error, onDone []func(error)) {
+	c.core.mu.Lock()
+	if err == nil {
+		c.core.commitSeq++
+		commitSeq := c.core.commitSeq
+		var zero T
+		for _, k := range deletes {
+			c.commitPendingLocked(k, zero, false, batchOpSeq, commitSeq)
+		}
+		for _, item := range puts {
+			c.commitPendingLocked(c.keyFn(item), item, true, batchOpSeq, commitSeq)
+		}
+		c.core.mu.Unlock()
+		c.core.errSig.Set(nil)
+		c.core.notifyPeers(peerMsg)
+	} else {
+		var restore []T
+		var remove []K
+		for _, k := range deletes {
+			if p, ok := c.pending[k]; ok && p.seq == batchOpSeq {
+				delete(c.pending, k)
+				if p.hadPrev {
+					restore = append(restore, p.prevItem)
+				}
+			}
+		}
+		for _, item := range puts {
+			k := c.keyFn(item)
+			if p, ok := c.pending[k]; ok && p.seq == batchOpSeq {
+				delete(c.pending, k)
+				if p.hadPrev {
+					restore = append(restore, p.prevItem)
+				} else {
+					remove = append(remove, k)
+				}
+			}
+		}
+		c.enqueueRollbackLocked(restore, remove)
+		c.core.errSig.Set(err)
+	}
+	callDone(onDone, err)
+}
+
 func (c *KeyedCollection[K, T]) lookupStateLocked(key K) (T, bool) {
-	if !c.publishing {
+	if !c.core.publishing {
 		return c.list.PeekKey(key)
 	}
 	for i := len(c.listOps) - 1; i >= 0; i-- {
@@ -1078,37 +986,37 @@ func (c *KeyedCollection[K, T]) lookupStateLocked(key K) (T, bool) {
 	return c.list.PeekKey(key)
 }
 
-// enqueueRollbackLocked must be called with c.mu held and always releases c.mu.
-func (c *KeyedCollection[K, T]) enqueueRollbackLocked(restore []putBatchEntry[K, T], remove []K) {
+// enqueueRollbackLocked must be called with c.core.mu held and always releases c.core.mu.
+func (c *KeyedCollection[K, T]) enqueueRollbackLocked(restore []T, remove []K) {
 	switch {
 	case len(restore) == 0 && len(remove) == 0:
-		c.mu.Unlock()
+		c.core.mu.Unlock()
 	case len(restore) == 1 && len(remove) == 0:
-		c.enqueueListOpLocked(listOp[K, T]{kind: listOpPut, key: restore[0].key, item: restore[0].item})
+		c.enqueueListOpLocked(listOp[K, T]{kind: listOpPut, key: c.keyFn(restore[0]), item: restore[0]})
 	case len(restore) == 0 && len(remove) == 1:
 		c.enqueueListOpLocked(listOp[K, T]{kind: listOpDelete, key: remove[0]})
 	case len(restore) == 0:
 		c.enqueueListOpLocked(listOp[K, T]{kind: listOpDeleteMany, keys: remove})
 	case len(remove) == 0:
-		c.enqueueListOpLocked(listOp[K, T]{kind: listOpPutMany, entries: restore})
+		c.enqueueListOpLocked(listOp[K, T]{kind: listOpPutMany, items: restore})
 	default:
-		c.enqueueListOpLocked(listOp[K, T]{kind: listOpRollbackBatch, entries: restore, keys: remove})
+		c.enqueueListOpLocked(listOp[K, T]{kind: listOpRollbackBatch, items: restore, keys: remove})
 	}
 }
 
-// enqueueListOpLocked must be called with c.mu held and always releases c.mu.
-// If another goroutine or outer reactive frame holds the c.publishing lease, op
+// enqueueListOpLocked must be called with c.core.mu held and always releases c.core.mu.
+// If another goroutine or outer reactive frame holds the c.core.publishing lease, op
 // is appended to c.listOps to be applied in strict FIFO order without deadlocking.
 func (c *KeyedCollection[K, T]) enqueueListOpLocked(op listOp[K, T]) {
-	if c.publishing {
+	if c.core.publishing {
 		c.listOps = append(c.listOps, op)
-		c.mu.Unlock()
+		c.core.mu.Unlock()
 		return
 	}
-	c.publishing = true
+	c.core.publishing = true
 	c.currentOp = op
 	c.hasCurrentOp = true
-	c.mu.Unlock()
+	c.core.mu.Unlock()
 	c.drainListOps(op)
 }
 
@@ -1116,23 +1024,23 @@ func (c *KeyedCollection[K, T]) drainListOps(op listOp[K, T]) {
 	finished := false
 	defer func() {
 		if !finished {
-			c.mu.Lock()
+			c.core.mu.Lock()
 			c.currentOp = listOp[K, T]{}
 			c.hasCurrentOp = false
-			c.publishing = false
-			c.mu.Unlock()
+			c.core.publishing = false
+			c.core.mu.Unlock()
 		}
 	}()
 	for {
 		c.applyListOp(op)
 
-		c.mu.Lock()
+		c.core.mu.Lock()
 		c.currentOp = listOp[K, T]{}
 		if len(c.listOps) == 0 {
 			c.hasCurrentOp = false
-			c.publishing = false
+			c.core.publishing = false
 			finished = true
-			c.mu.Unlock()
+			c.core.mu.Unlock()
 			return
 		}
 		op = c.listOps[0]
@@ -1142,40 +1050,53 @@ func (c *KeyedCollection[K, T]) drainListOps(op listOp[K, T]) {
 			c.listOps = c.listOps[:0]
 		}
 		c.currentOp = op
-		c.mu.Unlock()
+		c.core.mu.Unlock()
 	}
 }
 
 func (c *KeyedCollection[K, T]) applyListOp(op listOp[K, T]) {
-	switch op.kind {
-	case listOpPut:
-		c.applyPutToList(op.key, op.item)
-	case listOpDelete:
-		c.list.RemoveKey(op.key)
-	case listOpPutMany:
-		c.applyPutManyToList(op.entries)
-	case listOpDeleteMany:
-		c.applyDeleteManyToList(op.keys)
-	case listOpRollbackBatch:
-		c.applyRollbackBatchToList(op.entries, op.keys)
-	case listOpReplaceAll:
-		c.list.SetAll(op.items)
-	}
+	c.core.rt.Batch(func() {
+		switch op.kind {
+		case listOpPut:
+			c.applyPutToList(op.key, op.item)
+		case listOpDelete:
+			c.list.RemoveKey(op.key)
+		case listOpPutMany:
+			c.applyBatchToList(op.items, op.itemIdx, nil, nil)
+		case listOpDeleteMany:
+			c.applyBatchToList(nil, nil, op.keys, op.keySet)
+		case listOpRollbackBatch:
+			c.applyBatchToList(op.items, op.itemIdx, op.keys, op.keySet)
+		case listOpReplaceAll:
+			c.list.SetAll(op.items)
+		}
+	})
 }
 
 func (c *KeyedCollection[K, T]) sortItems(items []T) {
 	if c.less == nil || len(items) <= 1 {
 		return
 	}
-	slices.SortStableFunc(items, func(a, b T) int {
-		if c.less(a, b) {
-			return -1
+	sort.Stable(&lessSorter[T]{items: items, less: c.less})
+}
+
+func (c *KeyedCollection[K, T]) findSortedIdx(untracked *rx.Track, lo, hi int, item T, strict bool) int {
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		midItem, _ := c.list.At(untracked, mid)
+		var goRight bool
+		if strict {
+			goRight = c.less(midItem, item)
+		} else {
+			goRight = !c.less(item, midItem)
 		}
-		if c.less(b, a) {
-			return 1
+		if goRight {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
-		return 0
-	})
+	}
+	return lo
 }
 
 func (c *KeyedCollection[K, T]) applyPutToList(key K, item T) {
@@ -1208,35 +1129,12 @@ func (c *KeyedCollection[K, T]) applyPutToList(key K, item T) {
 
 		var toIdx int
 		if !leftOK {
-			lo, hi := 0, oldIdx
-			for lo < hi {
-				mid := lo + (hi-lo)/2
-				midItem, _ := c.list.At(untracked, mid)
-				if c.less(item, midItem) {
-					hi = mid
-				} else {
-					lo = mid + 1
-				}
-			}
-			toIdx = lo
+			toIdx = c.findSortedIdx(untracked, 0, oldIdx, item, false)
 		} else {
-			lo, hi := oldIdx+1, n
-			for lo < hi {
-				mid := lo + (hi-lo)/2
-				midItem, _ := c.list.At(untracked, mid)
-				if c.less(midItem, item) {
-					lo = mid + 1
-				} else {
-					hi = mid
-				}
-			}
-			toIdx = lo - 1
+			toIdx = c.findSortedIdx(untracked, oldIdx+1, n, item, true) - 1
 		}
-
-		rx.Batch(c.ctx, func() {
-			c.list.Set(oldIdx, item)
-			c.list.MoveKey(key, toIdx)
-		})
+		c.list.Set(oldIdx, item)
+		c.list.MoveKey(key, toIdx)
 		return
 	}
 
@@ -1252,173 +1150,94 @@ func (c *KeyedCollection[K, T]) applyPutToList(key K, item T) {
 		c.list.InsertAt(0, item)
 		return
 	}
-	lo, hi := 1, n
-	for lo < hi {
-		mid := lo + (hi-lo)/2
-		midItem, _ := c.list.At(untracked, mid)
-		if c.less(item, midItem) {
-			hi = mid
-		} else {
-			lo = mid + 1
-		}
-	}
-	if lo == n {
+	if lo := c.findSortedIdx(untracked, 1, n, item, false); lo == n {
 		c.list.Append(item)
 	} else {
 		c.list.InsertAt(lo, item)
 	}
 }
 
-func (c *KeyedCollection[K, T]) applyPutManyToList(entries []putBatchEntry[K, T]) {
-	if len(entries) == 0 {
+func (c *KeyedCollection[K, T]) applyBatchToList(puts []T, putIdx map[K]int, removes []K, delSet map[K]struct{}) {
+	if len(puts) == 0 && len(removes) == 0 {
 		return
 	}
-	cur := c.list.PeekAll()
-	var out []T
-	if len(cur) == 0 {
-		out = make([]T, len(entries))
-		for i, e := range entries {
-			out[i] = e.item
-		}
-	} else {
-		byKey := make(map[K]int, len(entries))
-		for i, e := range entries {
-			byKey[e.key] = i
-		}
-		replaced := make([]bool, len(entries))
-		out = make([]T, 0, len(cur)+len(entries))
-		for _, item := range cur {
-			if idx, ok := byKey[c.keyFn(item)]; ok {
-				out = append(out, entries[idx].item)
-				replaced[idx] = true
-			} else {
-				out = append(out, item)
-			}
-		}
-		for i, e := range entries {
-			if !replaced[i] {
-				out = append(out, e.item)
-			}
-		}
+	if len(puts) == 0 && len(removes) == 1 {
+		c.list.RemoveKey(removes[0])
+		return
 	}
-	c.sortItems(out)
-	c.list.SetAll(out)
-}
+	if len(removes) == 0 && c.list.PeekLen() == 0 {
+		if c.less == nil {
+			c.list.SetAll(puts)
+			return
+		}
+		out := make([]T, len(puts))
+		copy(out, puts)
+		c.sortItems(out)
+		c.list.SetAll(out)
+		return
+	}
 
-func (c *KeyedCollection[K, T]) applyDeleteManyToList(keys []K) {
-	if len(keys) == 0 {
-		return
+	if len(removes) > 0 && delSet == nil {
+		delSet = buildKeySet(removes)
 	}
-	if len(keys) == 1 {
-		c.list.RemoveKey(keys[0])
-		return
+	if len(puts) > 0 && putIdx == nil {
+		putIdx = buildItemIndex(puts, c.keyFn)
 	}
-	delSet := make(map[K]struct{}, len(keys))
-	for _, k := range keys {
-		delSet[k] = struct{}{}
-	}
-	cur := c.list.PeekAll()
-	out := make([]T, 0, len(cur))
-	for _, item := range cur {
-		if _, drop := delSet[c.keyFn(item)]; !drop {
-			out = append(out, item)
-		}
-	}
-	c.list.SetAll(out)
-}
 
-func (c *KeyedCollection[K, T]) applyRollbackBatchToList(restore []putBatchEntry[K, T], remove []K) {
-	delSet := make(map[K]struct{}, len(remove))
-	for _, k := range remove {
-		delSet[k] = struct{}{}
-	}
-	restoreIdx := make(map[K]int, len(restore))
-	for i, e := range restore {
-		restoreIdx[e.key] = i
-	}
-	replaced := make([]bool, len(restore))
 	cur := c.list.PeekAll()
-	out := make([]T, 0, len(cur)+len(restore))
+	var replaced []bool
+	newCount := len(puts)
+	if newCount > 0 {
+		replaced = make([]bool, newCount)
+	}
+	n := 0
 	for _, item := range cur {
 		k := c.keyFn(item)
-		if _, drop := delSet[k]; drop {
-			continue
+		if delSet != nil {
+			if _, drop := delSet[k]; drop {
+				continue
+			}
 		}
-		if idx, ok := restoreIdx[k]; ok {
-			out = append(out, restore[idx].item)
-			replaced[idx] = true
-			continue
+		if putIdx != nil {
+			if idx, ok := putIdx[k]; ok {
+				cur[n] = puts[idx]
+				if !replaced[idx] {
+					replaced[idx] = true
+					newCount--
+				}
+				n++
+				continue
+			}
 		}
-		out = append(out, item)
+		cur[n] = item
+		n++
 	}
-	for i, e := range restore {
-		if !replaced[i] {
-			out = append(out, e.item)
+	if len(puts) == 0 {
+		if n == len(cur) {
+			return
 		}
-	}
-	c.sortItems(out)
-	c.list.SetAll(out)
-}
-
-func (c *KeyedCollection[K, T]) notifyPeers(msg string) {
-	c.mu.Lock()
-	closed := c.closed
-	bus := c.bus
-	c.mu.Unlock()
-	if closed || bus == nil {
+		clear(cur[n:])
+		c.list.SetAll(cur[:n])
 		return
 	}
-	_ = bus.Post([]byte(msg))
-}
-
-func (c *KeyedCollection[K, T]) scheduleRemoteReload() {
-	c.mu.Lock()
-	if c.closed || c.reloadPending {
-		c.mu.Unlock()
-		return
-	}
-	c.reloadPending = true
-	c.mu.Unlock()
-
-	c.queue.Enqueue(func(qctx context.Context) error {
-		c.mu.Lock()
-		c.reloadPending = false
-		closed := c.closed
-		c.mu.Unlock()
-		if closed {
-			return nil
+	if newCount > 0 {
+		if n+newCount <= cap(cur) {
+			clear(cur[n:])
+			cur = cur[:n]
+		} else {
+			out := make([]T, n, n+newCount)
+			copy(out, cur[:n])
+			cur = out
 		}
-		return c.Reload(qctx)
-	})
-}
-
-func defaultFormatKey[K comparable](k K) string {
-	switch v := any(k).(type) {
-	case string:
-		return v
-	case int:
-		return strconv.Itoa(v)
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case int32:
-		return strconv.FormatInt(int64(v), 10)
-	case int16:
-		return strconv.FormatInt(int64(v), 10)
-	case int8:
-		return strconv.FormatInt(int64(v), 10)
-	case uint:
-		return strconv.FormatUint(uint64(v), 10)
-	case uint64:
-		return strconv.FormatUint(v, 10)
-	case uint32:
-		return strconv.FormatUint(uint64(v), 10)
-	case uint16:
-		return strconv.FormatUint(uint64(v), 10)
-	case uint8:
-		return strconv.FormatUint(uint64(v), 10)
-	case uintptr:
-		return strconv.FormatUint(uint64(v), 10)
-	default:
-		return ""
+		for i, item := range puts {
+			if !replaced[i] {
+				cur = append(cur, item)
+			}
+		}
+	} else {
+		clear(cur[n:])
+		cur = cur[:n]
 	}
+	c.sortItems(cur)
+	c.list.SetAll(cur)
 }

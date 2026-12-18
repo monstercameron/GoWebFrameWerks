@@ -157,7 +157,7 @@ func refE02FilterableKeyedTodos(ctx context.Context) h.Node {
 				list.Append(e02Todo{ID: id, Title: title, Done: false})
 				draft.Set("")
 			}),
-			h.Input(h.TestID("todo-input"), h.Type("text"), h.BindValue(draft)),
+			h.Input(h.TestID("todo-input"), h.Type("text"), h.Aria("label", "New todo"), h.BindValue(draft)),
 			h.Button(h.TestID("todo-add"), h.Type("submit"), h.T("Add")),
 		),
 		h.Div(
@@ -429,6 +429,7 @@ func refE06UndoEditor(ctx context.Context) h.Node {
 		h.Shortcut("Mod+Shift+Z", func(_ h.Event) { _ = hist.Redo() }),
 		h.Textarea(
 			h.TestID("editor-input"),
+			h.Aria("label", "Document editor"),
 			h.BindAttr("value", hist.Current()),
 			h.OnInput(func(e h.Event) { hist.Push(e.Value()) }),
 		),
@@ -522,7 +523,7 @@ func refE08DraftComposer(ctx context.Context, onSubmit func(string)) h.Node {
 			body.Set("")
 			auto.ResetBaseline("")
 		}),
-		h.Textarea(h.TestID("draft-input"), h.BindValue(body)),
+		h.Textarea(h.TestID("draft-input"), h.Aria("label", "Draft body"), h.BindValue(body)),
 		h.P(h.TestID("autosave-status"), h.BindText(func(t *rx.Track) string {
 			return auto.Status().Get(t).String()
 		})),

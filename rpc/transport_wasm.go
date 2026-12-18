@@ -200,20 +200,89 @@ func applyOutgoingFWHeaders(hdrs map[string]any, ctx context.Context) map[string
 	return hdrs
 }
 
-func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) error {
-	endpoint := "/_fw/rpc/" + m.name
-	method := "POST"
-
-	ac := js.Global().Get("AbortController").New()
-	stop := context.AfterFunc(ctx, func() {
-		ac.Call("abort")
-	})
-	defer stop()
-
-	opts := map[string]any{
-		"signal":      ac.Get("signal"),
-		"credentials": "same-origin",
+func readFetchHeaders(resp js.Value) map[string]string {
+	hdrs := resp.Get("headers")
+	if hdrs.IsUndefined() || hdrs.IsNull() {
+		return nil
 	}
+	forEachFn := hdrs.Get("forEach")
+	if forEachFn.Type() != js.TypeFunction {
+		out := make(map[string]string, 2)
+		if b := readFetchHeader(resp, HeaderFWBuild); b != "" {
+			out[HeaderFWBuild] = b
+		}
+		if rm := readFetchHeader(resp, HeaderFWReloadMax); rm != "" {
+			out[HeaderFWReloadMax] = rm
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	out := make(map[string]string)
+	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) >= 2 && args[0].Type() == js.TypeString && args[1].Type() == js.TypeString {
+			out[args[1].String()] = args[0].String()
+		}
+		return nil
+	})
+	defer cb.Release()
+	hdrs.Call("forEach", cb)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func stringMapToAnyMap(in map[string]string) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		if k != "" {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func applyOutgoingFWHeadersString(hdrs map[string]string, ctx context.Context) map[string]string {
+	if cb := clientBuildFromContext(ctx); cb != "" {
+		if hdrs == nil {
+			hdrs = make(map[string]string, 2)
+		}
+		hdrs[HeaderFWBuild] = cb
+	}
+	if cid := readCorrelationID(); cid != "" {
+		if hdrs == nil {
+			hdrs = make(map[string]string, 1)
+		}
+		hdrs[HeaderFWCorrelationID] = cid
+	}
+	return hdrs
+}
+
+func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) error {
+	if c := clientFromCtx(ctx); c != nil && c.cfg.batcher != nil && (m.kind == KindQuery || m.kind == KindAction) {
+		body, err := c.cfg.batcher.enqueue(ctx, m.name, rawIn)
+		if err != nil {
+			return err
+		}
+		if outPtr == nil || len(body) == 0 {
+			return nil
+		}
+		if err := m.codec.Unmarshal(body, outPtr); err != nil {
+			return errcode.New(errcode.RPCBadRequest, "failed to decode rpc response", err)
+		}
+		return nil
+	}
+	baseEndpoint := "/_fw/rpc/" + m.name
+	endpoint := baseEndpoint
+	method := "POST"
 
 	if m.kind == KindQuery && m.allowGET {
 		q := "in=" + url.QueryEscape(string(rawIn))
@@ -223,17 +292,6 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 		}
 	}
 
-	opts["method"] = method
-	if method == "POST" {
-		hdrs := applyOutgoingFWHeaders(map[string]any{
-			"Content-Type": "application/json",
-		}, ctx)
-		opts["headers"] = hdrs
-		opts["body"] = string(rawIn)
-	} else if hdrs := applyOutgoingFWHeaders(nil, ctx); hdrs != nil {
-		opts["headers"] = hdrs
-	}
-
 	if devhook.Enabled {
 		startMs := devhook.NowMs()
 		defer func() {
@@ -241,23 +299,123 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 		}()
 	}
 
-	resp, err := awaitPromise(ctx, js.Global().Call("fetch", endpoint, opts))
-	if err != nil {
-		return err
+	var tr transportResponse
+	interceptors := clientFromCtx(ctx).clientInterceptors()
+	if len(interceptors) == 0 {
+		ac := js.Global().Get("AbortController").New()
+		stop := context.AfterFunc(ctx, func() {
+			ac.Call("abort")
+		})
+		defer stop()
+
+		opts := map[string]any{
+			"signal":      ac.Get("signal"),
+			"credentials": "same-origin",
+			"method":      method,
+		}
+		if method == "POST" {
+			hdrs := applyOutgoingFWHeaders(map[string]any{
+				"Content-Type": "application/json",
+			}, ctx)
+			opts["headers"] = hdrs
+			opts["body"] = string(rawIn)
+		} else if hdrs := applyOutgoingFWHeaders(nil, ctx); hdrs != nil {
+			opts["headers"] = hdrs
+		}
+
+		resp, err := awaitPromise(ctx, js.Global().Call("fetch", endpoint, opts))
+		if err != nil {
+			return err
+		}
+
+		status := resp.Get("status").Int()
+		body, err := readResponseBytes(ctx, resp)
+		if err != nil {
+			return err
+		}
+
+		tr = transportResponse{
+			StatusCode: status,
+			Build:      readFetchHeader(resp, HeaderFWBuild),
+			ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+			Revalidate: readFetchHeader(resp, HeaderRevalidateTags),
+			Body:       body,
+		}
+	} else {
+		var hdrs map[string]string
+		if method == "POST" {
+			hdrs = applyOutgoingFWHeadersString(map[string]string{
+				"Content-Type": "application/json",
+			}, ctx)
+		} else {
+			hdrs = applyOutgoingFWHeadersString(nil, ctx)
+		}
+		creq := &ClientRequest{
+			Procedure: m.name,
+			Kind:      procedureKindString(m.kind),
+			Method:    method,
+			Headers:   hdrs,
+			Body:      rawIn,
+		}
+		invoke := func(ictx context.Context, r *ClientRequest) (*ClientResponse, error) {
+			reqMethod := r.Method
+			if reqMethod == "" {
+				reqMethod = method
+			}
+			targetURL := baseEndpoint
+			if reqMethod == "GET" {
+				targetURL += "?in=" + url.QueryEscape(string(r.Body))
+			}
+
+			ac := js.Global().Get("AbortController").New()
+			stop := context.AfterFunc(ictx, func() {
+				ac.Call("abort")
+			})
+			defer stop()
+
+			opts := map[string]any{
+				"signal":      ac.Get("signal"),
+				"credentials": "same-origin",
+				"method":      reqMethod,
+			}
+			if hm := stringMapToAnyMap(r.Headers); hm != nil {
+				opts["headers"] = hm
+			}
+			if reqMethod != "GET" && len(r.Body) > 0 {
+				opts["body"] = string(r.Body)
+			}
+
+			resp, err := awaitPromise(ictx, js.Global().Call("fetch", targetURL, opts))
+			if err != nil {
+				return nil, err
+			}
+			status := resp.Get("status").Int()
+			body, err := readResponseBytes(ictx, resp)
+			if err != nil {
+				return nil, err
+			}
+			return &ClientResponse{
+				StatusCode: status,
+				Headers:    readFetchHeaders(resp),
+				Body:       body,
+			}, nil
+		}
+		cresp, err := runClientInterceptors(ctx, interceptors, creq, invoke)
+		if err != nil {
+			return err
+		}
+		if cresp == nil {
+			return errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil)
+		}
+		tr = transportResponse{
+			StatusCode: cresp.StatusCode,
+			Build:      headerGetFold(cresp.Headers, HeaderFWBuild),
+			ReloadMax:  headerGetFold(cresp.Headers, HeaderFWReloadMax),
+			Revalidate: headerGetFold(cresp.Headers, HeaderRevalidateTags),
+			Body:       cresp.Body,
+		}
 	}
 
-	status := resp.Get("status").Int()
-	body, err := readResponseBytes(ctx, resp)
-	if err != nil {
-		return err
-	}
-
-	tr := transportResponse{
-		StatusCode: status,
-		Build:      readFetchHeader(resp, HeaderFWBuild),
-		ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
-		Body:       body,
-	}
 	inspectTransportResponse(ctx, tr)
 
 	if tr.StatusCode < 200 || tr.StatusCode >= 300 {
@@ -274,6 +432,8 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 }
 
 func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg func([]byte), onErr func(error)) {
+	interceptors := clientFromCtx(ctx).clientInterceptors()
+
 	go func() {
 		ac := js.Global().Get("AbortController").New()
 		stop := context.AfterFunc(ctx, func() {
@@ -281,37 +441,169 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 		})
 		defer stop()
 
-		hdrs := applyOutgoingFWHeaders(map[string]any{
-			"Content-Type": "application/json",
-			"Accept":       "text/event-stream",
-		}, ctx)
-		opts := map[string]any{
-			"method":      "POST",
-			"credentials": "same-origin",
-			"signal":      ac.Get("signal"),
-			"headers":     hdrs,
-			"body":        string(rawIn),
-		}
+		var (
+			resp js.Value
+			tr   transportResponse
+		)
 
-		resp, err := awaitPromise(ctx, js.Global().Call("fetch", "/_fw/rpc/"+m.name, opts))
-		if err != nil {
-			if ctx.Err() == nil && onErr != nil {
-				onErr(err)
+		if len(interceptors) == 0 {
+			hdrs := applyOutgoingFWHeaders(map[string]any{
+				"Content-Type": "application/json",
+				"Accept":       "text/event-stream",
+			}, ctx)
+			opts := map[string]any{
+				"method":      "POST",
+				"credentials": "same-origin",
+				"signal":      ac.Get("signal"),
+				"headers":     hdrs,
+				"body":        string(rawIn),
 			}
-			return
+
+			var err error
+			resp, err = awaitPromise(ctx, js.Global().Call("fetch", "/_fw/rpc/"+m.name, opts))
+			if err != nil {
+				if ctx.Err() == nil && onErr != nil {
+					onErr(err)
+				}
+				return
+			}
+
+			tr = transportResponse{
+				StatusCode: resp.Get("status").Int(),
+				Build:      readFetchHeader(resp, HeaderFWBuild),
+				ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+				Revalidate: readFetchHeader(resp, HeaderRevalidateTags),
+			}
+		} else {
+			hdrs := applyOutgoingFWHeadersString(map[string]string{
+				"Content-Type": "application/json",
+				"Accept":       "text/event-stream",
+			}, ctx)
+			creq := &ClientRequest{
+				Procedure: m.name,
+				Kind:      procedureKindString(m.kind),
+				Method:    "POST",
+				Headers:   hdrs,
+				Body:      rawIn,
+			}
+			var lastResp js.Value
+			invoke := func(ictx context.Context, r *ClientRequest) (*ClientResponse, error) {
+				if !lastResp.IsUndefined() && !lastResp.IsNull() {
+					if b := lastResp.Get("body"); !b.IsUndefined() && !b.IsNull() {
+						b.Call("cancel")
+					}
+					lastResp = js.Undefined()
+				}
+				reqMethod := r.Method
+				if reqMethod == "" {
+					reqMethod = "POST"
+				}
+				opts := map[string]any{
+					"method":      reqMethod,
+					"credentials": "same-origin",
+					"signal":      ac.Get("signal"),
+					"body":        string(r.Body),
+				}
+				if hm := stringMapToAnyMap(r.Headers); hm != nil {
+					opts["headers"] = hm
+				}
+				rVal, err := awaitPromise(ictx, js.Global().Call("fetch", "/_fw/rpc/"+m.name, opts))
+				if err != nil {
+					return nil, err
+				}
+				status := rVal.Get("status").Int()
+				if status < 200 || status >= 300 {
+					body, _ := readResponseBytes(ictx, rVal)
+					return &ClientResponse{
+						StatusCode: status,
+						Headers:    readFetchHeaders(rVal),
+						Body:       body,
+					}, nil
+				}
+				lastResp = rVal
+				return &ClientResponse{
+					StatusCode: status,
+					Headers:    readFetchHeaders(rVal),
+				}, nil
+			}
+			cresp, err := runClientInterceptors(ctx, interceptors, creq, invoke)
+			if err != nil {
+				if ctx.Err() == nil && onErr != nil {
+					onErr(err)
+				}
+				return
+			}
+			if cresp == nil {
+				if ctx.Err() == nil && onErr != nil {
+					onErr(errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil))
+				}
+				return
+			}
+			resp = lastResp
+			tr = transportResponse{
+				StatusCode: cresp.StatusCode,
+				Build:      headerGetFold(cresp.Headers, HeaderFWBuild),
+				ReloadMax:  headerGetFold(cresp.Headers, HeaderFWReloadMax),
+				Revalidate: headerGetFold(cresp.Headers, HeaderRevalidateTags),
+				Body:       cresp.Body,
+			}
 		}
 
-		tr := transportResponse{
-			StatusCode: resp.Get("status").Int(),
-			Build:      readFetchHeader(resp, HeaderFWBuild),
-			ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
-		}
 		inspectTransportResponse(ctx, tr)
 		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
-			body, _ := readResponseBytes(ctx, resp)
+			body := tr.Body
+			if len(body) == 0 && !resp.IsUndefined() && !resp.IsNull() {
+				body, _ = readResponseBytes(ctx, resp)
+			}
 			if ctx.Err() == nil && onErr != nil {
 				onErr(decodeHTTPError(tr.StatusCode, body))
 			}
+			return
+		}
+		if resp.IsUndefined() || resp.IsNull() {
+			// Short-circuited 2xx response from an interceptor: parse SSE frames from tr.Body.
+			var eventName string
+			var dataLines []string
+			flush := func() bool {
+				if len(dataLines) == 0 && eventName == "" {
+					return false
+				}
+				payload := strings.Join(dataLines, "\n")
+				ev := eventName
+				eventName = ""
+				dataLines = dataLines[:0]
+				switch ev {
+				case "", "data":
+					if payload != "" && onRawMsg != nil {
+						onRawMsg([]byte(payload))
+					}
+				case "error":
+					if onErr != nil {
+						onErr(decodeHTTPError(500, []byte(payload)))
+					}
+				case "end":
+					return true
+				}
+				return false
+			}
+			for _, line := range strings.Split(string(tr.Body), "\n") {
+				line = strings.TrimRight(line, "\r")
+				if line == "" {
+					if flush() {
+						return
+					}
+					continue
+				}
+				if strings.HasPrefix(line, ":") {
+					continue
+				}
+				if after, ok := strings.CutPrefix(line, "event:"); ok {
+					eventName = strings.TrimSpace(after)
+				} else if after, ok := strings.CutPrefix(line, "data:"); ok {
+					dataLines = append(dataLines, strings.TrimPrefix(after, " "))
+				}
+			}
+			flush()
 			return
 		}
 
@@ -482,6 +774,7 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 			StatusCode: status,
 			Build:      readFetchHeader(resp, HeaderFWBuild),
 			ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+			Revalidate: readFetchHeader(resp, HeaderRevalidateTags),
 			Body:       body,
 		}
 		inspectTransportResponse(ctx, tr)
@@ -506,11 +799,12 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 	}
 
 	type xhrResult struct {
-		status    int
-		build     string
-		reloadMax string
-		body      []byte
-		err       error
+		status     int
+		build      string
+		reloadMax  string
+		revalidate string
+		body       []byte
+		err        error
 	}
 	ch := make(chan xhrResult, 1)
 
@@ -535,10 +829,11 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		}
 		select {
 		case ch <- xhrResult{
-			status:    status,
-			build:     readXHRHeader(xhr, HeaderFWBuild),
-			reloadMax: readXHRHeader(xhr, HeaderFWReloadMax),
-			body:      body,
+			status:     status,
+			build:      readXHRHeader(xhr, HeaderFWBuild),
+			reloadMax:  readXHRHeader(xhr, HeaderFWReloadMax),
+			revalidate: readXHRHeader(xhr, HeaderRevalidateTags),
+			body:       body,
 		}:
 		default:
 		}
@@ -601,6 +896,7 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 			StatusCode: res.status,
 			Build:      res.build,
 			ReloadMax:  res.reloadMax,
+			Revalidate: res.revalidate,
 			Body:       res.body,
 		}
 		inspectTransportResponse(ctx, tr)
@@ -613,3 +909,43 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		return nil
 	}
 }
+
+func postBatchTransport(ctx context.Context, endpoint string, rawBody []byte) (transportResponse, error) {
+	ac := js.Global().Get("AbortController").New()
+	stop := context.AfterFunc(ctx, func() {
+		ac.Call("abort")
+	})
+	defer stop()
+
+	hdrs := applyOutgoingFWHeaders(map[string]any{
+		"Content-Type": "application/json",
+	}, ctx)
+	opts := map[string]any{
+		"method":      "POST",
+		"credentials": "same-origin",
+		"signal":      ac.Get("signal"),
+		"headers":     hdrs,
+		"body":        string(rawBody),
+	}
+
+	resp, err := awaitPromise(ctx, js.Global().Call("fetch", endpoint, opts))
+	if err != nil {
+		return transportResponse{}, err
+	}
+	status := resp.Get("status").Int()
+	body, err := readResponseBytes(ctx, resp)
+	if err != nil {
+		return transportResponse{}, err
+	}
+	return transportResponse{
+		StatusCode: status,
+		Build:      readFetchHeader(resp, HeaderFWBuild),
+		ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+		Revalidate: readFetchHeader(resp, HeaderRevalidateTags),
+		Body:       body,
+	}, nil
+}
+
+func syncRevalidateHeader(context.Context, []string) {}
+
+func readSSRRevalidateTags(context.Context) []string { return nil }

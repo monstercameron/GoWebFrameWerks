@@ -1684,6 +1684,9 @@ func runAPIDiffTo(args []string, stdout io.Writer) error {
 	strictPatchFlag := fsFlags.Bool("strict-patch", false, "alias for --forbid-additive: fail on additive exported Tier-1 symbols")
 	enforceSemverPatch := fsFlags.Bool("enforce-semver-patch", false, "automatically forbid additive exported Tier-1 symbols when --version-file specifies a patch release (Z > 0)")
 	versionFileFlag := fsFlags.String("version-file", "", "path to VERSION file for patch-version detection (defaults to <root>/VERSION when --enforce-semver-patch is set)")
+	enforceTier1 := fsFlags.Bool("enforce-tier1", false, "enforce Elm-style SemVer rules (MAJOR for breaking, MINOR+ for additive) on Tier-1 frozen packages")
+	releaseVersionFlag := fsFlags.String("release-version", "", "release SemVer (vX.Y.Z) for --enforce-tier1 (defaults to --version-file or <root>/VERSION)")
+	baseVersionFlag := fsFlags.String("base-version", "", "base SemVer (vA.B.C) for --enforce-tier1 (defaults to snapshot version when valid SemVer)")
 	if err := fsFlags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fsFlags.SetOutput(stdout)
@@ -1767,6 +1770,43 @@ func runAPIDiffTo(args []string, stdout io.Writer) error {
 	}
 
 	breaking, added := diffAPISnapshots(snap, current)
+	if *enforceTier1 {
+		relRaw := strings.TrimSpace(*releaseVersionFlag)
+		if relRaw == "" {
+			resolvedVerFile := strings.TrimSpace(*versionFileFlag)
+			if resolvedVerFile == "" {
+				resolvedVerFile = filepath.Join(rootDir, "VERSION")
+			} else if !filepath.IsAbs(resolvedVerFile) {
+				if _, statErr := os.Stat(resolvedVerFile); statErr != nil {
+					resolvedVerFile = filepath.Join(rootDir, resolvedVerFile)
+				}
+			}
+			verRaw, verErr := os.ReadFile(resolvedVerFile)
+			if verErr != nil {
+				return fmt.Errorf("api-diff: --enforce-tier1 read release version file %q: %w", resolvedVerFile, verErr)
+			}
+			relRaw = strings.TrimSpace(string(verRaw))
+		}
+		releaseVer, err := parseAPISemVer(relRaw)
+		if err != nil {
+			return fmt.Errorf("api-diff: invalid --release-version %q: %w", relRaw, err)
+		}
+		baseRaw := strings.TrimSpace(*baseVersionFlag)
+		if baseRaw == "" {
+			baseRaw = strings.TrimSpace(snap.Version)
+		}
+		baseVer, err := parseAPISemVer(baseRaw)
+		if err != nil {
+			return fmt.Errorf("api-diff: --enforce-tier1 requires a valid --base-version (vA.B.C); got %q: %w", baseRaw, err)
+		}
+		if err := enforceTier1SemVer(baseVer, releaseVer, breaking, added, stdout); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "api-diff: PASS (%d packages, %d symbols verified, %d breaking, %d additive, %s -> %s)\n",
+			len(snap.Packages), totalSymbols, len(breaking), len(added), baseVer, releaseVer)
+		return nil
+	}
+
 	for _, b := range breaking {
 		fmt.Fprintf(stdout, "  BREAKING: %s\n", b)
 	}

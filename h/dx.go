@@ -2,9 +2,65 @@ package h
 
 import (
 	"context"
+	"strconv"
+	"sync/atomic"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
+
+// Text binds a reactive string getter directly to a single DOM Text node.
+// Shorthand for h.BindText(fn).
+func Text(fn func(*rx.Track) string) Node {
+	return BindText(fn)
+}
+
+// FieldText projects a field from a reactive rx.Read[T] directly into a
+// reactive text node without func(t *rx.Track) string boilerplate.
+func FieldText[T any](r rx.Read[T], get func(T) string) Node {
+	if r == nil || get == nil {
+		return None()
+	}
+	return BindText(rx.MapRead(r, get))
+}
+
+// ForEach renders a keyed list using LIS minimal DOM moves without requiring
+// an unused index rx.Read[int] parameter in the row renderer.
+func ForEach[K comparable, T any](list *rx.KeyedList[K, T], render func(ctx context.Context, item rx.Read[T]) Node) Node {
+	if list == nil || render == nil {
+		return None()
+	}
+	return For(list, func(rowCtx context.Context, item rx.Read[T], _ rx.Read[int]) Node {
+		return render(rowCtx, item)
+	})
+}
+
+// Each renders a plain reactive slice without requiring a key function, index
+// parameter, or rx.Read wrapper. Generation-scoped keys ensure changed elements
+// re-render cleanly when the slice updates.
+func Each[T any](items rx.Getter[[]T], render func(ctx context.Context, item T) Node) Node {
+	if items == nil || render == nil {
+		return None()
+	}
+	var gen atomic.Uint64
+	return &view.ForNode{
+		Rows: func(tok view.TrackToken) []view.ForRow {
+			cur := items(toTrack(tok))
+			prefix := strconv.FormatUint(gen.Add(1), 10) + ":"
+			rows := make([]view.ForRow, len(cur))
+			for i, item := range cur {
+				it := item
+				rows[i] = view.ForRow{
+					Key: prefix + strconv.Itoa(i),
+					Render: func(rowCtx context.Context) Node {
+						return render(rowCtx, it)
+					},
+				}
+			}
+			return rows
+		},
+	}
+}
 
 // TextOf binds a reactive rx.Read[string] (such as *rx.Signal[string],
 // *rx.Memo[string], or a KeyedList row field reader) directly as a text node

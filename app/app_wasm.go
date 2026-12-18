@@ -92,7 +92,7 @@ func probeTemplateHTML(doc js.Value) bool {
 				ok = false
 			}
 		}()
-		tpl.Set("innerHTML", "<span></span>")
+		setTemplateHTML(tpl, "<span></span>")
 		content := tpl.Get("content")
 		if !jsNil(content) {
 			first := content.Get("firstChild")
@@ -876,6 +876,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		}
 		rootCtx = a.bindFlags(rootCtx, bootFlags)
 	}
+	rootCtx = withDOMPersistBag(rootCtx, rt)
 	rootCtx = a.applySetup(rootCtx)
 	if a.telemetry != nil && a.telemetry.startClient != nil {
 		a.telemetry.startClient(a, rootCtx, clientBuild)

@@ -35,6 +35,7 @@ type MatchResult struct {
 	Status            int
 	Context           *Context
 	pageOwner         *rx.Owner
+	lifecycle         *routeLifecycle
 	errPage           func(ctx context.Context, rc *Context, err error) h.Node
 	layoutErrors      []LayoutErrorFunc
 }
@@ -145,6 +146,23 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 	if rc != nil {
 		ctx = WithContext(ctx, rc)
 	}
+	lc := routeLifecycleFrom(ctx)
+	if lc == nil {
+		po := r.pageOwner
+		if po == nil {
+			po, _ = rx.OwnerFromContext(ctx)
+		}
+		isKA := r.KeepAlive && !r.Denied && !r.NotFound
+		lc = newRouteLifecycle(po, isKA)
+		ctx = withRouteLifecycle(ctx, lc)
+		if !isKA && po != nil {
+			po.OnCleanup(func() {
+				lc.deactivate()
+				lc.clear()
+			})
+		}
+	}
+	r.lifecycle = lc
 
 	if r.Denied {
 		return r.renderError(ctx, rc, r.DenyErr), r.DenyErr
@@ -326,7 +344,7 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			Page:              route.page,
 			Layouts:           route.layouts,
 			layoutErrors:      layoutErrs,
-			KeepAlive:         route.keepAlive,
+			KeepAlive:         m.shouldKeepAlive(route),
 			RevalidateOnQuery: route.revalidateOnQuery,
 			Redirected:        redirected,
 			Status:            200,
@@ -365,14 +383,39 @@ func (c *Context) dispose() {
 	c.navCancel = nil
 	c.navID++
 	activeOwner := c.activePageOwner
+	activeLC := c.activeLifecycle
 	c.activePageOwner = nil
+	c.activeLifecycle = nil
 	c.keepAlivePattern = ""
+	cache := c.keepAliveCache
+	c.keepAliveCache = nil
+	kaCache := c.mux.keepAliveCache()
 	hc := c.history
 	c.history = nil
 	c.mu.Unlock()
 
+	if kaCache != nil {
+		kaCache.clearCtx(c)
+	}
+
 	if cancel != nil {
 		cancel()
+	}
+	if activeLC != nil {
+		activeLC.deactivate()
+		activeLC.clear()
+	}
+	for _, entry := range cache {
+		if entry == nil {
+			continue
+		}
+		if entry.lc != nil && entry.lc != activeLC {
+			entry.lc.deactivate()
+			entry.lc.clear()
+		}
+		if entry.owner != nil && entry.owner != activeOwner {
+			entry.owner.Dispose()
+		}
 	}
 	if activeOwner != nil {
 		activeOwner.Dispose()
@@ -501,9 +544,18 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	defer cancel()
 
-	// Check KeepAlive on same pattern with changed params before full remount.
+	// Check KeepAlive cache (same-pattern param change or returning to a cached route) before full remount.
+	kaCache := c.mux.keepAliveCache()
 	route, params := c.mux.root.match(targetPath)
-	if route != nil && route.keepAlive && cur.Pattern == route.pattern.raw && cur.Pattern != "" && activeKeepAlivePattern == route.pattern.raw {
+	var cachedEntry *keepAliveEntry
+	if route != nil && c.mux.shouldKeepAlive(route) && route.pattern.raw != "" {
+		c.mu.Lock()
+		if e := c.keepAliveCache[route.pattern.raw]; e != nil && e.owner != nil && !e.owner.Disposed() {
+			cachedEntry = e
+		}
+		c.mu.Unlock()
+	}
+	if cachedEntry != nil {
 		nextLoc := Location{
 			Path:     targetPath,
 			RawQuery: targetQuery,
@@ -525,18 +577,93 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 				}
 			}
 		}
-		if keepAliveAllowed {
+		if !keepAliveAllowed {
+			var evictNow bool
+			c.mu.Lock()
+			if curCached := c.keepAliveCache[route.pattern.raw]; curCached == cachedEntry {
+				delete(c.keepAliveCache, route.pattern.raw)
+			}
+			evictNow = c.activePageOwner != cachedEntry.owner
+			c.mu.Unlock()
+			if kaCache != nil {
+				kaCache.remove(c, route.pattern.raw)
+			}
+			if evictNow {
+				if cachedEntry.lc != nil {
+					cachedEntry.lc.deactivate()
+					cachedEntry.lc.clear()
+				}
+				cachedEntry.owner.Dispose()
+			}
+		} else {
 			c.mu.Lock()
 			stale := c.disposed || c.navID != myID || navCtx.Err() != nil
-			reval := c.revalidator
-			hc = c.history
-			c.mu.Unlock()
 			if stale {
+				c.mu.Unlock()
 				return
 			}
+			prevOwner := c.activePageOwner
+			prevLC := c.activeLifecycle
+			prevPattern := c.keepAlivePattern
+			isSamePattern := (prevLC == cachedEntry.lc) || (activeKeepAlivePattern == route.pattern.raw && prevOwner == cachedEntry.owner)
+			var prevKeepAlive bool
+			if !isSamePattern && prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
+				if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+					prevKeepAlive = true
+				}
+			}
+			c.activePageOwner = cachedEntry.owner
+			c.activeLifecycle = cachedEntry.lc
+			c.keepAlivePattern = cachedEntry.pattern
+			reval := c.revalidator
+			if cachedEntry.lc != nil && !isSamePattern {
+				reval = cachedEntry.lc.getRevalidator()
+				c.revalidator = reval
+			}
+			var evictedEntries []*keepAliveEntry
+			if kaCache != nil {
+				if !isSamePattern {
+					kaCache.remove(c, cachedEntry.pattern)
+					if prevKeepAlive && prevPattern != cachedEntry.pattern {
+						for _, ep := range kaCache.pushInactive(c, prevPattern) {
+							if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != cachedEntry.owner && ee.owner != prevOwner {
+								evictedEntries = append(evictedEntries, ee)
+								delete(c.keepAliveCache, ep)
+							}
+						}
+					}
+				}
+			}
+			hc = c.history
+			c.mu.Unlock()
+
 			c.navigatingSig.Set(false)
+			if !isSamePattern {
+				if prevLC != nil && prevLC != cachedEntry.lc {
+					prevLC.deactivate()
+					if !prevKeepAlive {
+						prevLC.clear()
+					}
+				}
+				if !prevKeepAlive && prevOwner != nil && prevOwner != cachedEntry.owner {
+					prevOwner.Dispose()
+				}
+			}
+			for _, ee := range evictedEntries {
+				if ee.lc != nil {
+					ee.lc.deactivate()
+					ee.lc.clear()
+				}
+				if ee.owner != nil {
+					ee.owner.Dispose()
+				}
+			}
 			c.setLocation(nextLoc)
 			if hc != nil {
+				var commitNode h.Node
+				if !isSamePattern {
+					commitNode = cachedEntry.node
+				}
 				hc.commit(nextLoc, &MatchResult{
 					Location:  nextLoc,
 					Page:      route.page,
@@ -544,7 +671,12 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 					KeepAlive: true,
 					Status:    200,
 					Context:   c,
-				}, nil, cfg)
+					pageOwner: cachedEntry.owner,
+					lifecycle: cachedEntry.lc,
+				}, commitNode, cfg)
+			}
+			if !isSamePattern && cachedEntry.lc != nil {
+				cachedEntry.lc.activate()
 			}
 			if reval != nil {
 				_ = reval(WithContext(navCtx, c))
@@ -586,7 +718,9 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	baseOwner, _ := rx.OwnerFromContext(baseCtx)
 	pageOwner := baseOwner.NewChild()
-	pageCtx := rx.WithOwner(baseCtx, pageOwner)
+	isKeepAlive := res.KeepAlive && !res.Denied && !res.NotFound
+	lc := newRouteLifecycle(pageOwner, isKeepAlive)
+	pageCtx := withRouteLifecycle(rx.WithOwner(baseCtx, pageOwner), lc)
 
 	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
 	node, renderErr := res.Render(pageCtx)
@@ -599,29 +733,74 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	c.mu.Unlock()
 	if stale {
+		lc.clear()
 		pageOwner.Dispose()
 		return
 	}
+	// LIFO: registered after res.Render so OnDeactivate runs before page-level
+	// OnCleanup hooks if the root owner disposes before rc.dispose().
+	pageOwner.OnCleanup(func() {
+		lc.deactivate()
+		lc.clear()
+	})
 	res.SetPageOwner(pageOwner)
+	res.lifecycle = lc
 	c.navigatingSig.Set(false)
 
 	commitFn := func() {
 		c.mu.Lock()
 		stillValid := !c.disposed && c.navID == myID && !pageOwner.Disposed()
-		var prevOwner *rx.Owner
-		var commitHC *historyController
+		var (
+			prevOwner      *rx.Owner
+			prevLC         *routeLifecycle
+			prevKeepAlive  bool
+			evictedEntries []*keepAliveEntry
+			commitHC       *historyController
+		)
 		if stillValid {
 			prevOwner = c.activePageOwner
+			prevLC = c.activeLifecycle
+			prevPattern := c.keepAlivePattern
+			if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
+				if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+					prevKeepAlive = true
+				}
+			}
 			c.activePageOwner = pageOwner
-			if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil {
+			c.activeLifecycle = lc
+			c.revalidator = lc.getRevalidator()
+			if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil && res.Location.Pattern != "" {
+				lc.setKeepAlive(true)
 				c.keepAlivePattern = res.Location.Pattern
+				if c.keepAliveCache == nil {
+					c.keepAliveCache = make(map[string]*keepAliveEntry)
+				}
+				c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
+					pattern: res.Location.Pattern,
+					owner:   pageOwner,
+					node:    node,
+					lc:      lc,
+				}
+				if kaCache != nil {
+					kaCache.remove(c, res.Location.Pattern)
+				}
 			} else {
+				lc.setKeepAlive(false)
 				c.keepAlivePattern = ""
+			}
+			if kaCache != nil && prevKeepAlive && prevPattern != c.keepAlivePattern {
+				for _, ep := range kaCache.pushInactive(c, prevPattern) {
+					if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != pageOwner && ee.owner != prevOwner {
+						evictedEntries = append(evictedEntries, ee)
+						delete(c.keepAliveCache, ep)
+					}
+				}
 			}
 			commitHC = c.history
 		}
 		c.mu.Unlock()
 		if !stillValid {
+			lc.clear()
 			pageOwner.Dispose()
 			return
 		}
@@ -629,13 +808,29 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			res.Context.markCommitted()
 			res.Context = c
 		}
-		if prevOwner != nil && prevOwner != pageOwner {
+		if prevLC != nil && prevLC != lc {
+			prevLC.deactivate()
+			if !prevKeepAlive {
+				prevLC.clear()
+			}
+		}
+		if prevOwner != nil && prevOwner != pageOwner && !prevKeepAlive {
 			prevOwner.Dispose()
+		}
+		for _, ee := range evictedEntries {
+			if ee.lc != nil {
+				ee.lc.deactivate()
+				ee.lc.clear()
+			}
+			if ee.owner != nil {
+				ee.owner.Dispose()
+			}
 		}
 		c.setLocation(res.Location)
 		if commitHC != nil {
 			commitHC.commit(res.Location, res, node, cfg)
 		}
+		lc.activate()
 	}
 
 	if c.mux.ViewTransition() {

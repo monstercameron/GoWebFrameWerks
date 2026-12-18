@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 )
 
 func TestVetA11YClickDiv(t *testing.T) {
@@ -497,5 +499,298 @@ func TestVetA11YExistingRepoClean(t *testing.T) {
 				t.Errorf("unexpected FW-VET-A11Y-CLICK-DIV diagnostic in examples/ or site/: %+v", d)
 			}
 		}
+	}
+}
+
+func TestVetA11yClickNonInteractive(t *testing.T) {
+	t.Run("true_positives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_click_ni.go", `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/h"
+
+func BadClickNonInteractive() h.Node {
+	return h.Div(
+		h.Div(h.OnClick(func(_ h.Event) {}), h.T("Div")),
+		h.Span(h.OnClick(func(_ h.Event) {}), h.T("Span")),
+		h.P(h.OnClick(func(_ h.Event) {}), h.T("P")),
+		h.Li(h.OnClick(func(_ h.Event) {}), h.T("Li")),
+		h.Section(h.OnClick(func(_ h.Event) {}), h.T("Section")),
+		h.Article(h.OnClick(func(_ h.Event) {}), h.T("Article")),
+		h.Header(h.OnClick(func(_ h.Event) {}), h.T("Header")),
+		h.Footer(h.OnClick(func(_ h.Event) {}), h.T("Footer")),
+		h.Main(h.OnClick(func(_ h.Event) {}), h.T("Main")),
+		h.Img(h.Src("/a.png"), h.Alt("A"), h.OnClick(func(_ h.Event) {})),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-A11Y-CLICK-NON-INTERACTIVE"); got != 10 {
+			t.Fatalf("got %d FW-VET-A11Y-CLICK-NON-INTERACTIVE diagnostics, want 10: %+v", got, res.Diagnostics)
+		}
+		const wantHint = `Use h.Button(...) for clickable actions, or add h.Role("button"), h.TabIndex(0), and keyboard handling (h.OnKeyDown).`
+		for _, d := range res.Diagnostics {
+			if d.Code != "FW-VET-A11Y-CLICK-NON-INTERACTIVE" {
+				continue
+			}
+			if d.Severity != "warning" {
+				t.Errorf("expected warning severity, got %q", d.Severity)
+			}
+			if d.Hint != wantHint {
+				t.Errorf("hint = %q, want %q", d.Hint, wantHint)
+			}
+		}
+	})
+
+	t.Run("clean_negatives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_click_ni.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+func GoodClickNonInteractive(ctx context.Context, props []h.Item) h.Node {
+	dlg := a11y.NewDialog(ctx, a11y.DialogOptions{})
+	return h.Div(
+		h.Button(h.OnClick(func(_ h.Event) {}), h.T("Native")),
+		h.Div(h.Role("button"), h.OnClick(func(_ h.Event) {}), h.T("Role")),
+		h.Span(h.TabIndex(0), h.OnClick(func(_ h.Event) {}), h.T("TabIndex")),
+		h.P(h.OnKeyDown(func(_ h.Event) {}), h.OnClick(func(_ h.Event) {}), h.T("KeyDown")),
+		h.Li(h.OnKeyUp(func(_ h.Event) {}), h.OnClick(func(_ h.Event) {}), h.T("KeyUp")),
+		h.Section(dlg.Backdrop(), h.OnClick(func(_ h.Event) {})),
+		h.Article(props...),
+		h.Div(h.OnClick(func(_ h.Event) {}), props...),
+		h.Img(h.Src("/x.png"), h.Alt("X"), h.Role("button"), h.OnClick(func(_ h.Event) {})),
+		h.Header(h.OnMouseEnter(func(_ h.Event) {})),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-A11Y-CLICK-NON-INTERACTIVE"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-A11Y-CLICK-NON-INTERACTIVE diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}
+
+func TestVetA11yInputLabel(t *testing.T) {
+	t.Run("true_positives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_input.go", `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/h"
+
+func BadInputs() h.Node {
+	return h.Div(
+		h.Input(h.Type("text"), h.Placeholder("Email")),
+		h.Textarea(h.Placeholder("Notes")),
+		h.Select(h.Name("country")),
+		// Sibling label (not wrapping input and no h.ID) should still warn.
+		h.Label(h.T("Name")),
+		h.Input(h.Type("text")),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-A11Y-INPUT-LABEL"); got != 4 {
+			t.Fatalf("got %d FW-VET-A11Y-INPUT-LABEL diagnostics, want 4: %+v", got, res.Diagnostics)
+		}
+		const wantHint = `Associate a label via h.Label(...), h.ID(...) + h.For(...), h.AriaLabel(...), or h.AriaLabelledBy(...).`
+		for _, d := range res.Diagnostics {
+			if d.Code != "FW-VET-A11Y-INPUT-LABEL" {
+				continue
+			}
+			if d.Severity != "warning" {
+				t.Errorf("expected warning severity, got %q", d.Severity)
+			}
+			if d.Hint != wantHint {
+				t.Errorf("hint = %q, want %q", d.Hint, wantHint)
+			}
+		}
+	})
+
+	t.Run("clean_negatives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_input.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+func GoodInputs(ctx context.Context, bound h.BoundField, props []h.Item) h.Node {
+	cb := a11y.NewCombobox(ctx, a11y.ComboboxOptions{})
+	return h.Div(
+		// Skipped input types.
+		h.Input(h.Type("hidden"), h.Name("csrf")),
+		h.Input(h.Type("submit"), h.Value("Go")),
+		h.Input(h.Type("button"), h.Value("Click")),
+		h.Input(h.Type("reset"), h.Value("Clear")),
+		h.Input(h.Attr("type", "hidden")),
+		// Explicit label/name attributes.
+		h.Input(h.ID("email"), h.Type("email")),
+		h.Input(h.Attr("id", "username")),
+		h.Input(h.Attr("aria-label", "Search")),
+		h.Input(h.Attr("aria-labelledby", "heading-id")),
+		h.Input(h.Aria("label", "Filter")),
+		h.Input(h.Aria("labelledby", "filter-title")),
+		h.Input(h.TitleAttr("Sort column")),
+		h.Textarea(h.AriaLabel("Bio")),
+		h.Select(h.AriaLabelledBy("role-label")),
+		h.Input(h.Title("Tooltip")),
+		// BindField / a11y widget / variadic spread.
+		h.Input(h.BindField(bound)),
+		h.Input(cb.Input()),
+		h.Input(props...),
+		h.Textarea(props...),
+		h.Select(props...),
+		// Directly nested inside h.Label (direct and wrapped in h.Span / h.Items).
+		h.Label(h.T("Email"), h.Input(h.Type("email"))),
+		h.Label(h.Span(h.T("Bio")), h.Textarea()),
+		h.Label(h.Items(h.T("Role"), h.Select())),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-A11Y-INPUT-LABEL"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-A11Y-INPUT-LABEL diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}
+
+func TestVetA11yAnchorHref(t *testing.T) {
+	t.Run("true_positives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_anchor.go", `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/h"
+
+func BadAnchors() h.Node {
+	return h.Div(
+		h.A(h.OnClick(func(_ h.Event) {}), h.T("No href")),
+		h.A(h.Href("#"), h.OnClick(func(_ h.Event) {}), h.T("Hash href")),
+		h.A(h.Href(""), h.OnClick(func(_ h.Event) {}), h.T("Empty href")),
+		h.A(h.Attr("href", "#"), h.Click(func() {}), h.T("Attr hash")),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-A11Y-ANCHOR-HREF"); got != 4 {
+			t.Fatalf("got %d FW-VET-A11Y-ANCHOR-HREF diagnostics, want 4: %+v", got, res.Diagnostics)
+		}
+		const wantHint = `Use h.Button(...) for click actions that do not navigate, or provide a real h.Href(...).`
+		for _, d := range res.Diagnostics {
+			if d.Code != "FW-VET-A11Y-ANCHOR-HREF" {
+				continue
+			}
+			if d.Severity != "warning" {
+				t.Errorf("expected warning severity, got %q", d.Severity)
+			}
+			if d.Hint != wantHint {
+				t.Errorf("hint = %q, want %q", d.Hint, wantHint)
+			}
+		}
+	})
+
+	t.Run("clean_negatives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_anchor.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func GoodAnchors(dest string, hrefSig *rx.Signal[string], props []h.Item) h.Node {
+	return h.Div(
+		h.A(h.Href("/dashboard"), h.OnClick(func(_ h.Event) {}), h.T("Dashboard")),
+		h.A(h.Href(dest), h.OnClick(func(_ h.Event) {}), h.T("Dynamic")),
+		h.A(h.BindAttr("href", hrefSig.Get), h.OnClick(func(_ h.Event) {}), h.T("Bound")),
+		h.A(h.Role("button"), h.OnClick(func(_ h.Event) {}), h.T("Role button")),
+		h.A(h.Attr("role", "button"), h.Href("#"), h.OnClick(func(_ h.Event) {}), h.T("Attr button")),
+		h.A(h.Href("#"), h.T("No click handler")),
+		h.A(h.OnClick(func(_ h.Event) {}), props...),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-A11Y-ANCHOR-HREF"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-A11Y-ANCHOR-HREF diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}
+
+func TestVetA11yWarningsStandaloneAndSkipsTests(t *testing.T) {
+	src := `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/h"
+
+func AllFour() h.Node {
+	return h.Div(
+		h.Img(h.Src("/pic.png")),
+		h.P(h.OnClick(func(_ h.Event) {}), h.T("Click")),
+		h.Input(h.Type("text")),
+		h.A(h.Href("#"), h.OnClick(func(_ h.Event) {}), h.T("Action")),
+	)
+}
+`
+	fset, f := parseVetSnippet(t, "ui/all_four.go", src)
+	var diags []diag.Diagnostic
+	checkA11yWarnings(fset, f, "ui/all_four.go", &diags)
+	if len(diags) != 4 {
+		t.Fatalf("got %d diagnostics from checkA11yWarnings, want 4: %+v", len(diags), diags)
+	}
+	wantCodes := map[string]bool{
+		"FW-VET-A11Y-IMG-ALT":               false,
+		"FW-VET-A11Y-CLICK-NON-INTERACTIVE": false,
+		"FW-VET-A11Y-INPUT-LABEL":           false,
+		"FW-VET-A11Y-ANCHOR-HREF":           false,
+	}
+	for _, d := range diags {
+		if d.Severity != "warning" {
+			t.Errorf("code %s severity = %q, want warning", d.Code, d.Severity)
+		}
+		if _, ok := wantCodes[d.Code]; ok {
+			wantCodes[d.Code] = true
+		}
+	}
+	for code, seen := range wantCodes {
+		if !seen {
+			t.Errorf("missing expected diagnostic code %s", code)
+		}
+	}
+
+	// Ensure RunVet skips _test.go files.
+	dir := t.TempDir()
+	writeTempGoFile(t, dir, "ui/all_four_test.go", src)
+	res, err := RunVet(dir)
+	if err != nil {
+		t.Fatalf("RunVet() err = %v", err)
+	}
+	if len(res.Diagnostics) != 0 {
+		t.Fatalf("expected 0 diagnostics for _test.go file, got %+v", res.Diagnostics)
 	}
 }

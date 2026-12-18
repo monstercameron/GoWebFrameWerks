@@ -130,6 +130,7 @@ type Store[T any] struct {
 	whole      *Signal[T]
 	hooks      []storeHook[T]
 	nextHookID uint64
+	name       string
 }
 
 // NewStore creates a Store initialized with initial. Whole-record Set calls
@@ -211,9 +212,16 @@ func (s *Store[T]) Set(next T) {
 		return
 	}
 	subs := s.applyWholeLocked(next, stackSubs[:0])
+	var devName string
+	if devhook.Enabled {
+		devName = s.name
+	}
 	unlocked = true
 	s.mu.Unlock()
 
+	if devhook.Enabled && devName != "" {
+		devhook.RecordStoreMutation(devName, "set", next)
+	}
 	notifySubscribers(subs)
 }
 
@@ -239,6 +247,7 @@ func (s *Store[T]) Update(fn func(*T)) {
 			subs    []*compNode
 			retried bool
 			changed bool
+			devName string
 		)
 		func() {
 			s.mu.Lock()
@@ -251,12 +260,18 @@ func (s *Store[T]) Update(fn func(*T)) {
 				return
 			}
 			subs = s.applyWholeLocked(next, stackSubs[:0])
+			if devhook.Enabled {
+				devName = s.name
+			}
 			changed = true
 		}()
 		if retried {
 			continue
 		}
 		if changed {
+			if devhook.Enabled && devName != "" {
+				devhook.RecordStoreMutation(devName, "update", next)
+			}
 			notifySubscribers(subs)
 		}
 		return
@@ -426,14 +441,30 @@ func FieldEqual[T, F any](s *Store[T], lens Lens[T, F], eq func(F, F) bool) *Fie
 			checkMemoWrite()
 			var stackSubs [8]*compNode
 			var subs []*compNode
+			var (
+				devName string
+				devNext T
+			)
 			func() {
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				if disposed {
 					return
 				}
+				if devhook.Enabled {
+					prevVer := s.ver
+					subs = applyFieldLocked(v, stackSubs[:0])
+					if s.ver != prevVer {
+						devName = s.name
+						devNext = s.val
+					}
+					return
+				}
 				subs = applyFieldLocked(v, stackSubs[:0])
 			}()
+			if devhook.Enabled && devName != "" {
+				devhook.RecordStoreMutation(devName, "field.set", devNext)
+			}
 			notifySubscribers(subs)
 		},
 		update: func(fn func(F) F) {
@@ -465,6 +496,8 @@ func FieldEqual[T, F any](s *Store[T], lens Lens[T, F], eq func(F, F) bool) *Fie
 				var (
 					subs    []*compNode
 					retried bool
+					devName string
+					devNext T
 				)
 				func() {
 					s.mu.Lock()
@@ -476,10 +509,22 @@ func FieldEqual[T, F any](s *Store[T], lens Lens[T, F], eq func(F, F) bool) *Fie
 						retried = true
 						return
 					}
+					if devhook.Enabled {
+						prevVer := s.ver
+						subs = applyFieldLocked(nextVal, stackSubs[:0])
+						if s.ver != prevVer {
+							devName = s.name
+							devNext = s.val
+						}
+						return
+					}
 					subs = applyFieldLocked(nextVal, stackSubs[:0])
 				}()
 				if retried {
 					continue
+				}
+				if devhook.Enabled && devName != "" {
+					devhook.RecordStoreMutation(devName, "field.update", devNext)
 				}
 				notifySubscribers(subs)
 				return

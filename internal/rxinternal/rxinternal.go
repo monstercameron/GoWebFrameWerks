@@ -2,6 +2,11 @@
 // to internal framework packages (app, router, testkit) without polluting rx's public API.
 package rxinternal
 
+import (
+	"context"
+	"sync"
+)
+
 // Hooks holds the internal plumbing callbacks registered by package rx during init.
 type Hooks struct {
 	NewChildOwners func(parent any, n int) any
@@ -84,4 +89,33 @@ func BootData(rt any, key string) ([]byte, bool) {
 		return nil, false
 	}
 	return hooks.BootData(rt, key)
+}
+
+type lazyPersistKey struct{}
+
+// LazyPersistSource carries a deferred raw __fw_persist__ wire payload on a
+// context so app hydration does not force-link rx.PersistBag.DecodeWire into
+// Wasm bundles that never call rx.Persist / rx.PersistString / rx.PersistBagFromContext.
+type LazyPersistSource struct {
+	Raw     string
+	OnError func(error)
+	Once    sync.Once
+	Decoded any
+}
+
+// WithLazyPersistSource attaches src to ctx for lazy PersistBag decoding.
+func WithLazyPersistSource(ctx context.Context, src *LazyPersistSource) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, lazyPersistKey{}, src)
+}
+
+// LazyPersistSourceFromContext returns the deferred persist source attached to ctx, if any.
+func LazyPersistSourceFromContext(ctx context.Context) (*LazyPersistSource, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	src, ok := ctx.Value(lazyPersistKey{}).(*LazyPersistSource)
+	return src, ok && src != nil
 }

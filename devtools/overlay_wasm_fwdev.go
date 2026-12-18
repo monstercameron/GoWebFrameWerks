@@ -35,22 +35,25 @@ type devOverlay struct {
 	closed    bool
 	visible   bool
 	collapsed bool
-	activeTab string // "inspector", "profiler", or "scale"
+	activeTab string // "inspector", "profiler", "scale", "lifetimes", or "stores"
 
-	cancel    context.CancelFunc
-	cleanOnce sync.Once
-	global    js.Value
-	win       js.Value
-	doc       js.Value
-	rootEl    js.Value
-	badgeEl   js.Value
-	bodyEl    js.Value
-	contentEl js.Value
-	collapseB js.Value
-	tabInspB  js.Value
-	tabProfB  js.Value
-	tabScaleB js.Value
-	listeners []domListener
+	cancel         context.CancelFunc
+	cleanOnce      sync.Once
+	global         js.Value
+	win            js.Value
+	doc            js.Value
+	rootEl         js.Value
+	badgeEl        js.Value
+	bodyEl         js.Value
+	contentEl      js.Value
+	collapseB      js.Value
+	tabInspB       js.Value
+	tabProfB       js.Value
+	tabScaleB      js.Value
+	tabLifeB       js.Value
+	tabStoreB      js.Value
+	listeners      []domListener
+	storeListeners []domListener
 }
 
 // MountOverlay mounts the CSP-safe, collapsible in-page DevTools Signal/Owner/Profiler
@@ -275,6 +278,37 @@ func (ov *devOverlay) addListener(target js.Value, event string, handler func(th
 	safeCall(target, "addEventListener", event, fn)
 }
 
+func (ov *devOverlay) addStoreListener(target js.Value, event string, handler func(this js.Value, args []js.Value) any) {
+	if !isJSObject(target) || target.Get("addEventListener").Type() != js.TypeFunction {
+		return
+	}
+	fn := js.FuncOf(handler)
+	ov.mu.Lock()
+	if ov.closed {
+		ov.mu.Unlock()
+		fn.Release()
+		return
+	}
+	ov.storeListeners = append(ov.storeListeners, domListener{
+		target: target,
+		event:  event,
+		fn:     fn,
+	})
+	ov.mu.Unlock()
+	safeCall(target, "addEventListener", event, fn)
+}
+
+func (ov *devOverlay) clearStoreListeners() {
+	ov.mu.Lock()
+	listeners := ov.storeListeners
+	ov.storeListeners = nil
+	ov.mu.Unlock()
+	for _, l := range listeners {
+		safeCall(l.target, "removeEventListener", l.event, l.fn)
+		l.fn.Release()
+	}
+}
+
 func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -293,7 +327,7 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 		{"bottom", "12px"},
 		{"right", "12px"},
 		{"z-index", "2147483647"},
-		{"width", "360px"},
+		{"width", "400px"},
 		{"max-width", "calc(100vw - 24px)"},
 		{"max-height", "72vh"},
 		{"display", "flex"},
@@ -378,6 +412,7 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	tabs := doc.Call("createElement", "div")
 	setStyles(tabs, [][2]string{
 		{"display", "flex"},
+		{"flex-wrap", "wrap"},
 		{"gap", "4px"},
 		{"padding", "6px 10px"},
 		{"background", "#111c33"},
@@ -386,9 +421,13 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	tabInsp := createOverlayTabButton(doc, "Inspector")
 	tabProf := createOverlayTabButton(doc, "Profiler")
 	tabScale := createOverlayTabButton(doc, "Scale")
+	tabLife := createOverlayTabButton(doc, "Lifetimes")
+	tabStore := createOverlayTabButton(doc, "Stores")
 	tabs.Call("appendChild", tabInsp)
 	tabs.Call("appendChild", tabProf)
 	tabs.Call("appendChild", tabScale)
+	tabs.Call("appendChild", tabLife)
+	tabs.Call("appendChild", tabStore)
 	body.Call("appendChild", tabs)
 
 	// Scrollable content area
@@ -447,6 +486,8 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	ov.tabInspB = tabInsp
 	ov.tabProfB = tabProf
 	ov.tabScaleB = tabScale
+	ov.tabLifeB = tabLife
+	ov.tabStoreB = tabStore
 
 	ov.addListener(collapseBtn, "click", func(_ js.Value, _ []js.Value) any {
 		ov.toggleCollapsed()
@@ -470,6 +511,14 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	})
 	ov.addListener(tabScale, "click", func(_ js.Value, _ []js.Value) any {
 		ov.setTab("scale")
+		return nil
+	})
+	ov.addListener(tabLife, "click", func(_ js.Value, _ []js.Value) any {
+		ov.setTab("lifetimes")
+		return nil
+	})
+	ov.addListener(tabStore, "click", func(_ js.Value, _ []js.Value) any {
+		ov.setTab("stores")
 		return nil
 	})
 	ov.addListener(refreshBtn, "click", func(_ js.Value, _ []js.Value) any {
@@ -609,6 +658,8 @@ func (ov *devOverlay) render() {
 	tabInsp := ov.tabInspB
 	tabProf := ov.tabProfB
 	tabScale := ov.tabScaleB
+	tabLife := ov.tabLifeB
+	tabStore := ov.tabStoreB
 	ov.mu.Unlock()
 
 	sigs := Signals()
@@ -620,7 +671,10 @@ func (ov *devOverlay) render() {
 	applyTabStyle(tabInsp, tab == "inspector")
 	applyTabStyle(tabProf, tab == "profiler")
 	applyTabStyle(tabScale, tab == "scale")
+	applyTabStyle(tabLife, tab == "lifetimes")
+	applyTabStyle(tabStore, tab == "stores")
 
+	ov.clearStoreListeners()
 	clearChildren(content)
 	if tab == "profiler" {
 		ov.renderProfilerTab(doc, content, stats)
@@ -628,6 +682,14 @@ func (ov *devOverlay) render() {
 	}
 	if tab == "scale" {
 		ov.renderScaleTab(doc, content, ScaleProfile())
+		return
+	}
+	if tab == "lifetimes" {
+		ov.renderLifetimesTab(doc, content, OwnerLifetimes())
+		return
+	}
+	if tab == "stores" {
+		ov.renderStoresTab(doc, content, StoreTimelines())
 		return
 	}
 	ov.renderInspectorTab(doc, content, sigs, stats, mem)
@@ -820,6 +882,328 @@ func (ov *devOverlay) renderScaleTab(doc, content js.Value, sp ScaleProfileRepor
 	}
 }
 
+func (ov *devOverlay) renderLifetimesTab(doc, content js.Value, lifetimes []OwnerLifetimeSnapshot) {
+	totalCleanups := 0
+	suspectCount := 0
+	for _, lt := range lifetimes {
+		totalCleanups += lt.CleanupCount
+		if lt.LeakSuspect {
+			suspectCount++
+		}
+	}
+
+	suspectAccent := "#34d399"
+	if suspectCount > 0 {
+		suspectAccent = "#fb7185"
+	}
+
+	// Summary bar: live owners, active cleanups, leak suspects.
+	summary := doc.Call("createElement", "div")
+	setStyles(summary, [][2]string{
+		{"display", "grid"},
+		{"grid-template-columns", "repeat(3, minmax(0, 1fr))"},
+		{"gap", "6px"},
+	})
+	summary.Call("appendChild", createMetricCard(doc, "Live Owners", strconv.Itoa(len(lifetimes)), "#38bdf8"))
+	summary.Call("appendChild", createMetricCard(doc, "Cleanups", strconv.Itoa(totalCleanups), "#f59e0b"))
+	summary.Call("appendChild", createMetricCard(doc, "Leak Suspects", strconv.Itoa(suspectCount), suspectAccent))
+	content.Call("appendChild", summary)
+
+	content.Call("appendChild", createSectionTitle(doc, "Active Owner Lifetimes"))
+	if len(lifetimes) == 0 {
+		content.Call("appendChild", createEmptyNote(doc, "No live owners tracked yet."))
+		return
+	}
+
+	tableWrap := doc.Call("createElement", "div")
+	setStyles(tableWrap, [][2]string{
+		{"overflow-x", "auto"},
+		{"border", "1px solid #334155"},
+		{"border-radius", "6px"},
+		{"background", "#0f172a"},
+	})
+
+	table := doc.Call("createElement", "table")
+	setStyles(table, [][2]string{
+		{"width", "100%"},
+		{"border-collapse", "collapse"},
+		{"font-size", "10px"},
+		{"text-align", "left"},
+	})
+
+	thead := doc.Call("createElement", "thead")
+	headRow := doc.Call("createElement", "tr")
+	setStyles(headRow, [][2]string{
+		{"background", "#1e293b"},
+		{"border-bottom", "1px solid #334155"},
+	})
+	headers := []string{"ID", "Label", "Age", "Cleanups", "Sites"}
+	for _, h := range headers {
+		th := doc.Call("createElement", "th")
+		th.Set("textContent", h)
+		setStyles(th, [][2]string{
+			{"padding", "4px 6px"},
+			{"color", "#94a3b8"},
+			{"font-weight", "600"},
+			{"white-space", "nowrap"},
+		})
+		headRow.Call("appendChild", th)
+	}
+	thead.Call("appendChild", headRow)
+	table.Call("appendChild", thead)
+
+	tbody := doc.Call("createElement", "tbody")
+	const maxOverlayLifetimeRows = 50
+	limit := len(lifetimes)
+	if limit > maxOverlayLifetimeRows {
+		limit = maxOverlayLifetimeRows
+	}
+	for _, lt := range lifetimes[:limit] {
+		tr := doc.Call("createElement", "tr")
+		rowStyles := [][2]string{
+			{"border-bottom", "1px solid #1e293b"},
+		}
+		if lt.LeakSuspect {
+			rowStyles = append(rowStyles,
+				[2]string{"background", "rgba(127, 29, 29, 0.35)"},
+				[2]string{"border-left", "3px solid #fb7185"},
+			)
+		}
+		setStyles(tr, rowStyles)
+
+		idText := "#" + strconv.FormatUint(lt.OwnerID, 10)
+		labelText := lt.Label
+		if labelText == "" {
+			labelText = "(unnamed)"
+		}
+		if lt.LeakSuspect {
+			labelText = "! " + labelText
+		}
+		ageText := formatAgeMS(lt.AgeMS)
+		cleanupText := strconv.Itoa(lt.CleanupCount)
+		if lt.ChildCount > 0 {
+			cleanupText += " (" + strconv.Itoa(lt.ChildCount) + "ch)"
+		}
+		sitesText := "-"
+		if len(lt.CleanupLabels) > 0 {
+			s := ""
+			for i, lbl := range lt.CleanupLabels {
+				if i > 0 {
+					s += ", "
+				}
+				s += lbl
+			}
+			if len(s) > 48 {
+				s = s[:45] + "..."
+			}
+			sitesText = s
+		}
+
+		labelColor := "#e2e8f0"
+		cleanupColor := "#38bdf8"
+		if lt.LeakSuspect {
+			labelColor = "#fecaca"
+			cleanupColor = "#fb7185"
+		}
+
+		appendTableCell(doc, tr, idText, "#94a3b8", true)
+		appendTableCell(doc, tr, labelText, labelColor, false)
+		appendTableCell(doc, tr, ageText, "#94a3b8", true)
+		appendTableCell(doc, tr, cleanupText, cleanupColor, true)
+		appendTableCell(doc, tr, sitesText, "#cbd5e1", false)
+
+		tbody.Call("appendChild", tr)
+	}
+	table.Call("appendChild", tbody)
+	tableWrap.Call("appendChild", table)
+	content.Call("appendChild", tableWrap)
+
+	if len(lifetimes) > limit {
+		note := "Showing top " + strconv.Itoa(limit) + " of " + strconv.Itoa(len(lifetimes)) + " live owners."
+		content.Call("appendChild", createEmptyNote(doc, note))
+	}
+}
+
+func (ov *devOverlay) renderStoresTab(doc, content js.Value, stores []StoreSnapshot) {
+	const maxOverlayStoreEntries = 40
+
+	totalMutations := 0
+	for _, st := range stores {
+		totalMutations += st.Total
+	}
+
+	grid := createMetricGrid(doc)
+	grid.Call("appendChild", createMetricCard(doc, "Named Stores", strconv.Itoa(len(stores)), "#38bdf8"))
+	grid.Call("appendChild", createMetricCard(doc, "Mutations", strconv.Itoa(totalMutations), "#34d399"))
+	content.Call("appendChild", grid)
+
+	if len(stores) == 0 {
+		content.Call("appendChild", createEmptyNote(doc, "No named stores registered. Call store.SetDebugName(ctx, \"name\")."))
+		return
+	}
+
+	for _, st := range stores {
+		header := doc.Call("createElement", "div")
+		setStyles(header, [][2]string{
+			{"display", "flex"},
+			{"justify-content", "space-between"},
+			{"align-items", "center"},
+			{"gap", "8px"},
+			{"margin-top", "4px"},
+		})
+
+		nameEl := createSectionTitle(doc, st.Name)
+		metaEl := doc.Call("createElement", "span")
+		metaEl.Set("textContent", "#"+strconv.Itoa(st.Current)+" / "+strconv.Itoa(st.Total)+" total")
+		setStyles(metaEl, [][2]string{
+			{"color", "#64748b"},
+			{"font-size", "10px"},
+			{"white-space", "nowrap"},
+		})
+		header.Call("appendChild", nameEl)
+		header.Call("appendChild", metaEl)
+		content.Call("appendChild", header)
+
+		list := doc.Call("createElement", "div")
+		setStyles(list, [][2]string{
+			{"display", "flex"},
+			{"flex-direction", "column"},
+			{"gap", "4px"},
+		})
+
+		shown := 0
+		for i := len(st.Entries) - 1; i >= 0 && shown < maxOverlayStoreEntries; i-- {
+			entry := st.Entries[i]
+			shown++
+
+			row := doc.Call("createElement", "div")
+			rowStyles := [][2]string{
+				{"display", "flex"},
+				{"justify-content", "space-between"},
+				{"align-items", "center"},
+				{"gap", "6px"},
+				{"padding", "4px 6px"},
+				{"background", "#1e293b"},
+				{"border-radius", "6px"},
+				{"border", "1px solid transparent"},
+			}
+			if entry.Current {
+				rowStyles = append(rowStyles,
+					[2]string{"background", "#0c2d48"},
+					[2]string{"border-color", "#0ea5e9"},
+				)
+			}
+			setStyles(row, rowStyles)
+
+			left := doc.Call("createElement", "div")
+			setStyles(left, [][2]string{
+				{"display", "flex"},
+				{"flex-direction", "column"},
+				{"min-width", "0"},
+				{"flex", "1"},
+			})
+
+			topLine := doc.Call("createElement", "span")
+			topLine.Set("textContent", "#"+strconv.Itoa(entry.Index)+" "+entry.Action)
+			topColor := "#e2e8f0"
+			if entry.Current {
+				topColor = "#38bdf8"
+			}
+			setStyles(topLine, [][2]string{
+				{"color", topColor},
+				{"font-size", "11px"},
+				{"font-weight", "600"},
+				{"white-space", "nowrap"},
+				{"overflow", "hidden"},
+				{"text-overflow", "ellipsis"},
+			})
+			left.Call("appendChild", topLine)
+
+			if entry.Summary != "" {
+				sumEl := doc.Call("createElement", "span")
+				sumText := entry.Summary
+				if len(sumText) > overlayMaxValueLen {
+					sumText = sumText[:overlayMaxValueLen-3] + "..."
+				}
+				sumEl.Set("textContent", sumText)
+				setStyles(sumEl, [][2]string{
+					{"color", "#94a3b8"},
+					{"font-size", "10px"},
+					{"word-break", "break-word"},
+				})
+				left.Call("appendChild", sumEl)
+			}
+
+			row.Call("appendChild", left)
+
+			if entry.Current {
+				curBadge := doc.Call("createElement", "span")
+				curBadge.Set("textContent", "current")
+				setStyles(curBadge, [][2]string{
+					{"color", "#38bdf8"},
+					{"font-size", "10px"},
+					{"font-weight", "700"},
+					{"white-space", "nowrap"},
+				})
+				row.Call("appendChild", curBadge)
+			} else {
+				btn := createOverlayButton(doc, "Jump", "Time-travel store "+st.Name+" to #"+strconv.Itoa(entry.Index))
+				btn.Call("setAttribute", "data-fw-store-name", st.Name)
+				btn.Call("setAttribute", "data-fw-store-index", strconv.Itoa(entry.Index))
+				storeName := st.Name
+				entryIdx := entry.Index
+				ov.addStoreListener(btn, "click", func(_ js.Value, _ []js.Value) any {
+					if TimeTravelStore(storeName, entryIdx) {
+						ov.render()
+					}
+					return nil
+				})
+				row.Call("appendChild", btn)
+			}
+
+			list.Call("appendChild", row)
+		}
+		content.Call("appendChild", list)
+
+		if len(st.Entries) > maxOverlayStoreEntries {
+			note := "Showing latest " + strconv.Itoa(maxOverlayStoreEntries) + " of " + strconv.Itoa(len(st.Entries)) + " retained entries."
+			content.Call("appendChild", createEmptyNote(doc, note))
+		}
+	}
+}
+
+func appendTableCell(doc, tr js.Value, text, color string, nowrap bool) {
+	td := doc.Call("createElement", "td")
+	td.Set("textContent", text)
+	styles := [][2]string{
+		{"padding", "3px 6px"},
+		{"color", color},
+		{"vertical-align", "top"},
+	}
+	if nowrap {
+		styles = append(styles, [2]string{"white-space", "nowrap"})
+	} else {
+		styles = append(styles, [2]string{"word-break", "break-word"})
+	}
+	setStyles(td, styles)
+	tr.Call("appendChild", td)
+}
+
+func formatAgeMS(ms int64) string {
+	if ms < 0 {
+		ms = 0
+	}
+	if ms < 1000 {
+		return strconv.FormatInt(ms, 10) + "ms"
+	}
+	if ms < 60000 {
+		return strconv.FormatFloat(float64(ms)/1000.0, 'f', 1, 64) + "s"
+	}
+	mins := ms / 60000
+	secs := (ms % 60000) / 1000
+	return strconv.FormatInt(mins, 10) + "m " + strconv.FormatInt(secs, 10) + "s"
+}
+
 func (ov *devOverlay) cleanup() {
 	ov.cleanOnce.Do(func() {
 		ov.mu.Lock()
@@ -827,6 +1211,8 @@ func (ov *devOverlay) cleanup() {
 		cancel := ov.cancel
 		listeners := ov.listeners
 		ov.listeners = nil
+		storeListeners := ov.storeListeners
+		ov.storeListeners = nil
 		root := ov.rootEl
 		ov.rootEl = js.Undefined()
 		ov.badgeEl = js.Undefined()
@@ -836,6 +1222,8 @@ func (ov *devOverlay) cleanup() {
 		ov.tabInspB = js.Undefined()
 		ov.tabProfB = js.Undefined()
 		ov.tabScaleB = js.Undefined()
+		ov.tabLifeB = js.Undefined()
+		ov.tabStoreB = js.Undefined()
 		ov.mu.Unlock()
 
 		overlayMu.Lock()
@@ -848,6 +1236,10 @@ func (ov *devOverlay) cleanup() {
 			cancel()
 		}
 
+		for _, l := range storeListeners {
+			safeCall(l.target, "removeEventListener", l.event, l.fn)
+			l.fn.Release()
+		}
 		for _, l := range listeners {
 			safeCall(l.target, "removeEventListener", l.event, l.fn)
 			l.fn.Release()

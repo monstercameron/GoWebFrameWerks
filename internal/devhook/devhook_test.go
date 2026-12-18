@@ -84,4 +84,12 @@ func TestNoOpStubs(t *testing.T) {
 		t.Fatalf("ScaleProfileSnapshot() = %+v under !fwdev build, want empty", sp)
 	}
 	ResetScaleProfile()
+
+	RecordOwnerCreate(1, 0, "Root")
+	RecordOwnerCleanup(1, "listener")
+	if got := OwnerLifetimes(); got != nil {
+		t.Fatalf("OwnerLifetimes() = %+v under !fwdev build, want nil", got)
+	}
+	RecordOwnerDispose(1)
+	ResetOwnerLifetimes()
 }

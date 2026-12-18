@@ -28,6 +28,7 @@ type MenuItem struct {
 type MenuOptions struct {
 	Items        []MenuItem
 	Loop         *bool // default true
+	PanelAttrs   []h.Item
 	OnSelect     func(idx int, item MenuItem)
 	OnOpenChange func(open bool)
 }
@@ -40,6 +41,7 @@ type Menu struct {
 	triggerID         string
 	menuID            string
 	items             []MenuItem
+	panelAttrs        []h.Item
 	loop              bool
 	open              *rx.Signal[bool]
 	activeIndex       *rx.Signal[int]
@@ -58,6 +60,11 @@ func NewMenu(ctx context.Context, opts MenuOptions) *Menu {
 	base := UseID(ctx, "menu")
 	items := make([]MenuItem, len(opts.Items))
 	copy(items, opts.Items)
+	var panelAttrs []h.Item
+	if len(opts.PanelAttrs) > 0 {
+		panelAttrs = make([]h.Item, len(opts.PanelAttrs))
+		copy(panelAttrs, opts.PanelAttrs)
+	}
 	itemRefs := make([]*h.ElRef, len(items))
 	for i := range itemRefs {
 		itemRefs[i] = &h.ElRef{}
@@ -67,6 +74,7 @@ func NewMenu(ctx context.Context, opts MenuOptions) *Menu {
 		triggerID:    base + "-trigger",
 		menuID:       base,
 		items:        items,
+		panelAttrs:   panelAttrs,
 		loop:         boolOrDefault(opts.Loop, true),
 		open:         rx.New(false),
 		activeIndex:  rx.New(-1),
@@ -545,8 +553,9 @@ func (m *Menu) Item(idx int) h.Item {
 // non-nil, or a default <li> carrying m.Item(idx) and item.Label when nil.
 // Any panelAttrs are applied directly to the outer <ul> container.
 func (m *Menu) Panel(renderItem func(idx int, item MenuItem) h.Node, panelAttrs ...h.Item) h.Node {
-	attrsCopy := make([]h.Item, len(panelAttrs))
-	copy(attrsCopy, panelAttrs)
+	attrsCopy := make([]h.Item, 0, len(m.panelAttrs)+len(panelAttrs))
+	attrsCopy = append(attrsCopy, m.panelAttrs...)
+	attrsCopy = append(attrsCopy, panelAttrs...)
 	return h.If(m.open.Get, func(_ context.Context) h.Node {
 		ulItems := make([]h.Item, 0, 1+len(attrsCopy)+len(m.items))
 		ulItems = append(ulItems, m.Menu())

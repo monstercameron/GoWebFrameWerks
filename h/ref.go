@@ -2,6 +2,7 @@ package h
 
 import (
 	"context"
+	"strconv"
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
@@ -93,6 +94,126 @@ func (r *ElRef) IsConnected() bool {
 	return false
 }
 
+func (r *ElRef) queryHandle() view.DOMQueryHandle {
+	h := r.getHandle()
+	if h == nil {
+		return nil
+	}
+	qh, _ := h.(view.DOMQueryHandle)
+	return qh
+}
+
+func newElRef(handle view.ElementHandle) *ElRef {
+	if handle == nil {
+		return nil
+	}
+	ref := &ElRef{}
+	ref.Bind(handle)
+	return ref
+}
+
+// AddClass adds one or more CSS classes to the referenced element if mounted.
+// It is nil-safe, unmounted-safe, and returns r for fluent chaining.
+func (r *ElRef) AddClass(classes ...string) *ElRef {
+	if qh := r.queryHandle(); qh != nil && len(classes) > 0 {
+		qh.AddClass(classes...)
+	}
+	return r
+}
+
+// RemoveClass removes one or more CSS classes from the referenced element if mounted.
+// It is nil-safe, unmounted-safe, and returns r for fluent chaining.
+func (r *ElRef) RemoveClass(classes ...string) *ElRef {
+	if qh := r.queryHandle(); qh != nil && len(classes) > 0 {
+		qh.RemoveClass(classes...)
+	}
+	return r
+}
+
+// ToggleClass toggles a single CSS class on the referenced element if mounted.
+// It is nil-safe, unmounted-safe, and returns r for fluent chaining.
+func (r *ElRef) ToggleClass(class string) *ElRef {
+	if qh := r.queryHandle(); qh != nil && class != "" {
+		qh.ToggleClass(class)
+	}
+	return r
+}
+
+// HasClass reports whether the referenced element has CSS class.
+func (r *ElRef) HasClass(class string) bool {
+	if qh := r.queryHandle(); qh != nil && class != "" {
+		return qh.HasClass(class)
+	}
+	return false
+}
+
+// Data returns the value of the data-<key> attribute on the referenced element,
+// or "" if unmounted or absent.
+func (r *ElRef) Data(key string) string {
+	if qh := r.queryHandle(); qh != nil && key != "" {
+		v, _ := qh.GetAttr("data-" + key)
+		return v
+	}
+	return ""
+}
+
+// DataInt parses the data-<key> attribute as a base-10 integer.
+func (r *ElRef) DataInt(key string) (int, bool) {
+	s := r.Data(key)
+	if s == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// SetData sets the data-<key> attribute to value on the referenced element if mounted.
+// It is nil-safe, unmounted-safe, and returns r for fluent chaining.
+func (r *ElRef) SetData(key, value string) *ElRef {
+	if qh := r.queryHandle(); qh != nil && key != "" {
+		qh.SetAttr("data-"+key, value)
+	}
+	return r
+}
+
+// Closest returns a bound *ElRef for the nearest ancestor (including this element)
+// matching selector, or nil if unmounted or not found.
+func (r *ElRef) Closest(selector string) *ElRef {
+	if qh := r.queryHandle(); qh != nil && selector != "" {
+		return newElRef(qh.Closest(selector))
+	}
+	return nil
+}
+
+// Find returns a bound *ElRef for the first descendant matching selector,
+// or nil if unmounted or not found.
+func (r *ElRef) Find(selector string) *ElRef {
+	if qh := r.queryHandle(); qh != nil && selector != "" {
+		return newElRef(qh.Find(selector))
+	}
+	return nil
+}
+
+// FindAll returns bound *ElRef handles for all descendants matching selector,
+// or nil if unmounted or no elements match.
+func (r *ElRef) FindAll(selector string) []*ElRef {
+	if qh := r.queryHandle(); qh != nil && selector != "" {
+		handles := qh.FindAll(selector)
+		if len(handles) == 0 {
+			return nil
+		}
+		out := make([]*ElRef, len(handles))
+		for i, h := range handles {
+			out[i] = newElRef(h)
+		}
+		return out
+	}
+	return nil
+}
+
 // Ref binds the mounted element into ref and clears it when the owning scope is disposed.
 func Ref(ref *ElRef) Item {
 	if ref == nil {
@@ -120,6 +241,24 @@ func OnMount(fn func(ctx context.Context, el *ElRef)) Item {
 				})
 			}
 			fn(ctx, ref)
+		},
+	}
+}
+
+// OnUnmount registers fn to run just before the element is detached from the DOM,
+// while the element handle is still live and connected (and before any h.Ref on
+// the element is unbound). The *ElRef passed to fn is cleared automatically when
+// fn returns.
+func OnUnmount(fn func(el *ElRef)) Item {
+	if fn == nil {
+		return nil
+	}
+	return view.UnmountHook{
+		Fn: func(handle view.ElementHandle) {
+			ref := &ElRef{}
+			ref.Bind(handle)
+			defer ref.Bind(nil)
+			fn(ref)
 		},
 	}
 }

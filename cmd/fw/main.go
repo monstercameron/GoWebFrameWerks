@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -223,6 +224,42 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			return emit(exitFailure, res, diags, nil)
 		}
 		return emit(exitOK, res, res.Diagnostics, nil)
+
+	case "extract-i18n":
+		opts, errMsg := parseExtractI18nFlags(cmdArgs)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		res, err := tools.ExtractI18n(wd, opts)
+		if err != nil {
+			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-EXTRACT-I18N", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			fmt.Fprintf(stderr, "extracted %d i18n key(s) from %d file(s) -> %s (%s)\n", res.TotalKeys, res.FilesScanned, res.OutFile, res.Format)
+		}
+		return emit(exitOK, res, nil, nil)
+
+	case "update":
+		opts, errMsg := parseUpdateFlags(cmdArgs)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		res, err := tools.UpdateProject(wd, opts)
+		if err != nil {
+			return emit(exitFailure, res, []diag.Diagnostic{{Code: "FW-UPDATE", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			mode := "updated"
+			if res.DryRun {
+				mode = "dry-run"
+			}
+			fmt.Fprintf(stderr, "fw update (%s): %s -> %s, %d edit(s) across %d file(s), %d hint(s)\n",
+				mode, res.FromVersion, res.ToVersion, len(res.Edits), res.FilesModified, len(res.Hints))
+			for _, h := range res.Hints {
+				fmt.Fprintf(stderr, "hint: %s:%d [%s] %s\n", h.File, h.Line, h.Symbol, h.Message)
+			}
+		}
+		return emit(exitOK, res, nil, nil)
 	}
 
 	cfg, err := config.LoadProject(wd, configPath)
@@ -232,18 +269,31 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 
 	switch cmdName {
 	case "build":
-		profileStr, fastNoDwarf, simd, experimental, outDir, ok := parseBuildFlags(cmdArgs)
+		profileStr, fastNoDwarf, simd, experimental, islandsOnly, elementTag, outDir, ok := parseBuildCommandFlags(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw build"}}, nil)
+		}
+		if elementTag != "" {
+			if err := builder.ValidateCustomElementTag(elementTag); err != nil {
+				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: err.Error()}}, nil)
+			}
 		}
 		if twVet, vetErr := tools.RunTWVet(wd); vetErr != nil {
 			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-VET-TW-CLASS", Severity: "error", Message: vetErr.Error()}}, nil)
 		} else if len(twVet.Diagnostics) > 0 {
 			return emit(exitFailure, nil, twVet.Diagnostics, nil)
 		}
+		buildCfg := cfg
+		if islandsOnly {
+			islandEntry := filepath.Join(wd, ".fw", "islands_gen", "main.go")
+			if _, err := builder.WriteIslandEntrypoint(wd, islandEntry, ""); err != nil {
+				return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-BUILD-ISLANDS", Severity: "error", Message: err.Error()}}, nil)
+			}
+			buildCfg.App.ClientPkg = "./.fw/islands_gen"
+		}
 		res, err := builder.BuildWasm(ctx, builder.BuildOptions{
 			ProjectDir:   wd,
-			Config:       cfg,
+			Config:       buildCfg,
 			Profile:      builder.Profile(profileStr),
 			FastNoDwarf:  fastNoDwarf,
 			SIMD:         simd || cfg.Build.SIMD,
@@ -252,6 +302,19 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		})
 		if err != nil {
 			return emit(exitFailure, res, res.Diagnostics, res.Warnings)
+		}
+		if elementTag != "" {
+			targetOut := outDir
+			if targetOut == "" {
+				targetOut = res.OutDir
+			}
+			wasmURL := "/" + filepath.Base(res.WasmFile)
+			if _, err := builder.WriteElementExport(targetOut, builder.ElementExportOptions{
+				TagName: elementTag,
+				WasmURL: wasmURL,
+			}); err != nil {
+				return emit(exitFailure, res, []diag.Diagnostic{{Code: "FW-BUILD-ELEMENT", Severity: "error", Message: err.Error()}}, res.Warnings)
+			}
 		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "built %s (%d bytes raw)\n", res.WasmFile, res.RawBytes)
@@ -286,13 +349,33 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(exitOK, res, res.Wasm.Diagnostics, res.Wasm.Warnings)
 
 	case "export":
-		opts, ok := parseExportFlags(cmdArgs, wd, cfg)
+		opts, pprOpts, ok := parseExportFlagsWithPPR(cmdArgs, wd, cfg)
 		if !ok {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw export --out <dir> --target <host>"}}, nil)
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw export --out <dir> --target <host> [--ppr]"}}, nil)
 		}
 		res, err := builder.Export(opts)
 		if err != nil {
 			return emit(exitFailure, res, []diag.Diagnostic{{Code: "FW-EXPORT", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if pprOpts.Enabled {
+			routes, collectErr := builder.CollectExportedHTMLRoutes(res.OutDir)
+			if collectErr != nil {
+				return emit(exitFailure, res, []diag.Diagnostic{{Code: "FW-EXPORT-PPR", Severity: "error", Message: collectErr.Error()}}, res.Warnings)
+			}
+			manifest, pprErr := builder.WritePPRExport(res.OutDir, routes)
+			if pprErr != nil {
+				return emit(exitFailure, res, []diag.Diagnostic{{Code: "FW-EXPORT-PPR", Severity: "error", Message: pprErr.Error()}}, res.Warnings)
+			}
+			shellPaths := make([]string, 0, len(manifest.Routes))
+			for _, entry := range manifest.Routes {
+				shellPaths = append(shellPaths, entry.ShellPath)
+			}
+			sort.Strings(shellPaths)
+			res.Files = append(res.Files, shellPaths...)
+			res.Files = append(res.Files, "ppr-manifest.json")
+			if !jsonOut {
+				fmt.Fprintf(stderr, "extracted %d PPR shell(s) -> %s/ppr-manifest.json\n", len(manifest.Routes), res.OutDir)
+			}
 		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "exported %d files for %s into %s\n", len(res.Files), res.Target, res.OutDir)
@@ -517,10 +600,15 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(code, rep, allDiags, nil)
 
 	case "dev":
-		if len(cmdArgs) > 0 {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw dev"}}, nil)
+		prodParity := false
+		for _, a := range cmdArgs {
+			if a == "--prod-parity" {
+				prodParity = true
+			} else {
+				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw dev"}}, nil)
+			}
 		}
-		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut})
+		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: prodParity})
 		if errors.Is(err, devserver.ErrPortOrLockConflict) {
 			return emit(exitConflict, nil, []diag.Diagnostic{{Code: "FW-DEV-CONFLICT", Severity: "error", Message: err.Error()}}, nil)
 		}
@@ -1145,7 +1233,72 @@ func parseDocLintArgs(args []string) ([]string, string) {
 	return pos, ""
 }
 
+func parseExtractI18nFlags(args []string) (tools.ExtractI18nOptions, string) {
+	const usage = "usage: fw extract-i18n [--format xliff|json] [--out <path>] [--locale <tag>]"
+	var opts tools.ExtractI18nOptions
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--format":
+			if i+1 >= len(args) {
+				return opts, usage
+			}
+			i++
+			opts.Format = args[i]
+		case strings.HasPrefix(a, "--format="):
+			opts.Format = strings.TrimPrefix(a, "--format=")
+		case a == "--out":
+			if i+1 >= len(args) {
+				return opts, usage
+			}
+			i++
+			opts.OutPath = args[i]
+		case strings.HasPrefix(a, "--out="):
+			opts.OutPath = strings.TrimPrefix(a, "--out=")
+		case a == "--locale":
+			if i+1 >= len(args) {
+				return opts, usage
+			}
+			i++
+			opts.Locale = args[i]
+		case strings.HasPrefix(a, "--locale="):
+			opts.Locale = strings.TrimPrefix(a, "--locale=")
+		default:
+			return opts, usage
+		}
+	}
+	return opts, ""
+}
+
+func parseUpdateFlags(args []string) (tools.UpdateOptions, string) {
+	const usage = "usage: fw update [--to <version>] [--dry-run]"
+	var opts tools.UpdateOptions
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--to":
+			if i+1 >= len(args) {
+				return opts, usage
+			}
+			i++
+			opts.TargetVersion = args[i]
+		case strings.HasPrefix(a, "--to="):
+			opts.TargetVersion = strings.TrimPrefix(a, "--to=")
+		case a == "--dry-run":
+			opts.DryRun = true
+		default:
+			return opts, usage
+		}
+	}
+	return opts, ""
+}
+
 func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool, experimental bool, outDir string, ok bool) {
+	profile, fastNoDwarf, simd, experimental, _, _, outDir, ok = parseBuildCommandFlags(args)
+	return profile, fastNoDwarf, simd, experimental, outDir, ok
+}
+
+func parseBuildCommandFlags(args []string) (profile string, fastNoDwarf bool, simd bool, experimental bool, islandsOnly bool, elementTag string, outDir string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -1155,6 +1308,13 @@ func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool
 			simd = true
 		case a == "--experimental":
 			experimental = true
+		case a == "--islands":
+			islandsOnly = true
+		case a == "--element" && i+1 < len(args):
+			i++
+			elementTag = args[i]
+		case strings.HasPrefix(a, "--element="):
+			elementTag = strings.TrimPrefix(a, "--element=")
 		case a == "--profile" && i+1 < len(args):
 			i++
 			profile = args[i]
@@ -1166,10 +1326,10 @@ func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool
 		case strings.HasPrefix(a, "--out="):
 			outDir = strings.TrimPrefix(a, "--out=")
 		default:
-			return "", false, false, false, "", false
+			return "", false, false, false, false, "", "", false
 		}
 	}
-	return profile, fastNoDwarf, simd, experimental, outDir, true
+	return profile, fastNoDwarf, simd, experimental, islandsOnly, elementTag, outDir, true
 }
 
 func parseReleaseFlags(args []string) (docker bool, force bool, outBin string, ok bool) {
@@ -1207,10 +1367,16 @@ func parseReleaseCommandFlags(args []string) (docker bool, force bool, experimen
 }
 
 func parseExportFlags(args []string, wd string, cfg config.Config) (builder.ExportOptions, bool) {
+	opts, _, ok := parseExportFlagsWithPPR(args, wd, cfg)
+	return opts, ok
+}
+
+func parseExportFlagsWithPPR(args []string, wd string, cfg config.Config) (builder.ExportOptions, builder.PPROptions, bool) {
 	opts := builder.ExportOptions{
 		DistDir: cfg.App.OutDir,
 		Config:  cfg,
 	}
+	var pprOpts builder.PPROptions
 	if opts.DistDir == "" {
 		opts.DistDir = "./dist"
 	}
@@ -1231,19 +1397,21 @@ func parseExportFlags(args []string, wd string, cfg config.Config) (builder.Expo
 			opts.PrecompressedEdge = true
 		case a == "--allow-csr-fallback":
 			opts.AllowCSRFallback = true
+		case a == "--ppr":
+			pprOpts.Enabled = true
 		case a == "--api-origin" && i+1 < len(args):
 			i++
 			opts.APIOrigin = args[i]
 		case strings.HasPrefix(a, "--api-origin="):
 			opts.APIOrigin = strings.TrimPrefix(a, "--api-origin=")
 		default:
-			return opts, false
+			return opts, pprOpts, false
 		}
 	}
 	if opts.OutDir == "" || opts.Target == "" {
-		return opts, false
+		return opts, pprOpts, false
 	}
-	return opts, true
+	return opts, pprOpts, true
 }
 
 func parseDeployFlags(args []string, wd string, cfg config.Config) (builder.DeployOptions, string) {
@@ -1313,9 +1481,9 @@ Usage:
 Commands:
   new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] | new crud --table <name>)
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
-  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental])
+  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental] [--islands] [--element <tag>])
   release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
-  export              Export static/CDN bundle (--out <dir> --target <host>)
+  export              Export static/CDN bundle (--out <dir> --target <host> [--ppr])
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
   audit               Run security scorecard audit (--json)
   test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
@@ -1330,7 +1498,9 @@ Commands:
   reprobuild          Verify reproducible SHA-256 Wasm builds
   doctor              Verify toolchain dependencies (--fix)
   import <file>       Convert static HTML5/JSX to Go h.* + css.Style
+  extract-i18n        Extract i18n translation keys (--format xliff|json --out <path> --locale en)
+  update              Upgrade go.mod version and run AST migrations (--to v1.3.0 [--dry-run])
   check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental]
-  dev                 Start in-process dev server (hook)
+  dev                 Start in-process dev server ([--prod-parity])
   mcp                 Start stdio MCP server (hook)`)
 }
