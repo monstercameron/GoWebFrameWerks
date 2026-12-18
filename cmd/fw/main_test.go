@@ -615,4 +615,9 @@ func TestCLIExperimentalFlagParsing(t *testing.T) {
 	if _, errMsg := parseCheckFlags([]string{"--unknown"}); errMsg == "" {
 		t.Fatal("expected error for unknown flag in parseCheckFlags")
 	}
+
+	docker, force, relExp, dualSIMD, outBin, ok := parseReleaseCommandFlags([]string{"--docker", "--force", "--experimental", "--dual-simd", "--out=bin/srv"})
+	if !ok || !docker || !force || !relExp || !dualSIMD || outBin != "bin/srv" {
+		t.Fatalf("unexpected parseReleaseCommandFlags result: docker=%v force=%v exp=%v dualSIMD=%v outBin=%q ok=%v", docker, force, relExp, dualSIMD, outBin, ok)
+	}
 }

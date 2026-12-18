@@ -40,25 +40,31 @@ type BuildOptions struct {
 	Profile      Profile
 	FastNoDwarf  bool
 	SIMD         bool
+	DualSIMD     bool
 	Experimental bool
 	OutDir       string
 }
 
 // BuildResult summarizes the emitted Wasm bundle and diagnostics.
 type BuildResult struct {
-	BuildHash    string            `json:"buildHash"`
-	Profile      Profile           `json:"profile"`
-	OutDir       string            `json:"outDir"`
-	WasmFile     string            `json:"wasmFile"`
-	WasmExec     string            `json:"wasmExec"`
-	Loader       string            `json:"loader"`
-	SymMap       string            `json:"symMap,omitempty"`
-	Experimental bool              `json:"experimental,omitempty"`
-	RawBytes     int64             `json:"rawBytes"`
-	BrotliBytes  int64             `json:"brotliBytes,omitempty"`
-	GzipBytes    int64             `json:"gzipBytes,omitempty"`
-	Warnings     []string          `json:"warnings,omitempty"`
-	Diagnostics  []diag.Diagnostic `json:"diagnostics,omitempty"`
+	BuildHash         string            `json:"buildHash"`
+	Profile           Profile           `json:"profile"`
+	OutDir            string            `json:"outDir"`
+	WasmFile          string            `json:"wasmFile"`
+	WasmSIMD          string            `json:"wasmSimd,omitempty"`
+	WasmSIMDIntegrity string            `json:"wasmSimdIntegrity,omitempty"`
+	WasmExec          string            `json:"wasmExec"`
+	Loader            string            `json:"loader"`
+	SymMap            string            `json:"symMap,omitempty"`
+	Experimental      bool              `json:"experimental,omitempty"`
+	RawBytes          int64             `json:"rawBytes"`
+	BrotliBytes       int64             `json:"brotliBytes,omitempty"`
+	GzipBytes         int64             `json:"gzipBytes,omitempty"`
+	SIMDRawBytes      int64             `json:"simdRawBytes,omitempty"`
+	SIMDBrotliBytes   int64             `json:"simdBrotliBytes,omitempty"`
+	SIMDGzipBytes     int64             `json:"simdGzipBytes,omitempty"`
+	Warnings          []string          `json:"warnings,omitempty"`
+	Diagnostics       []diag.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // ReleaseOptions configures `fw release`.
@@ -67,9 +73,12 @@ type ReleaseOptions struct {
 	Config       config.Config
 	Docker       bool
 	Force        bool
+	DualSIMD     bool
 	Experimental bool
 	BinaryOut    string
 }
+
+const largeWasmWarningBytes int64 = 6 << 20 // 6 MiB
 
 // ReleaseResult summarizes a production release build.
 type ReleaseResult struct {
@@ -128,8 +137,15 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	rawWasmPath := filepath.Join(outDir, "app.raw.wasm")
 	defer func() { _ = os.Remove(rawWasmPath) }()
 
-	// Compile raw Wasm.
-	diags, warns, err := compileClientWasm(ctx, opts, rawWasmPath)
+	dualSIMD := opts.DualSIMD || opts.Config.Build.DualSIMD
+	primaryOpts := opts
+	if dualSIMD {
+		primaryOpts.SIMD = false
+		primaryOpts.Config.Build.SIMD = false
+	}
+
+	// Compile raw scalar (or single-variant) Wasm.
+	diags, warns, err := compileClientWasm(ctx, primaryOpts, rawWasmPath)
 	res.Diagnostics = append(res.Diagnostics, diags...)
 	res.Warnings = append(res.Warnings, warns...)
 	if err != nil {
@@ -137,7 +153,7 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	}
 
 	// Optional 2-pass wasm-opt -Oz pipeline.
-	simdEnabled := opts.SIMD || opts.Config.Build.SIMD
+	simdEnabled := primaryOpts.SIMD || primaryOpts.Config.Build.SIMD
 	finalWasmBytes, symJSONBytes, optWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, simdEnabled, rawWasmPath, outDir)
 	res.Warnings = append(res.Warnings, optWarns...)
 	if err != nil {
@@ -148,6 +164,13 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	buildHash := hex.EncodeToString(sum[:])[:12]
 	res.BuildHash = buildHash
 	res.RawBytes = int64(len(finalWasmBytes))
+
+	if opts.Profile == ProfileRelease && res.RawBytes > largeWasmWarningBytes {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(
+			"production Wasm binary is %.2f MiB raw (> 6 MiB); consider splitting secondary routes with router.LazyBinary + router.PrefetchBinary and enabling --dual-simd",
+			float64(res.RawBytes)/(1024*1024),
+		))
+	}
 
 	wasmName := fmt.Sprintf("app.%s.wasm", buildHash)
 	wasmPath := filepath.Join(outDir, wasmName)
@@ -162,6 +185,43 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 			return res, fmt.Errorf("write %s: %w", symName, err)
 		}
 		res.SymMap = symName
+	}
+
+	var (
+		simdName      string
+		simdWasmBytes []byte
+		simdSRI       string
+	)
+	if dualSIMD {
+		rawSIMDPath := filepath.Join(outDir, "app.simd.raw.wasm")
+		defer func() { _ = os.Remove(rawSIMDPath) }()
+
+		simdOpts := opts
+		simdOpts.SIMD = true
+		simdOpts.Config.Build.SIMD = true
+		simdDiags, simdWarns, err := compileClientWasm(ctx, simdOpts, rawSIMDPath)
+		res.Diagnostics = append(res.Diagnostics, simdDiags...)
+		res.Warnings = append(res.Warnings, simdWarns...)
+		if err != nil {
+			return res, err
+		}
+
+		finalSIMDBytes, _, simdOptWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, true, rawSIMDPath, outDir)
+		res.Warnings = append(res.Warnings, simdOptWarns...)
+		if err != nil {
+			return res, err
+		}
+
+		simdWasmBytes = finalSIMDBytes
+		simdName = fmt.Sprintf("app.%s.simd.wasm", buildHash)
+		simdPath := filepath.Join(outDir, simdName)
+		if err := os.WriteFile(simdPath, simdWasmBytes, 0o644); err != nil {
+			return res, fmt.Errorf("write %s: %w", simdName, err)
+		}
+		simdSRI = sriSHA384(simdWasmBytes)
+		res.WasmSIMD = simdName
+		res.WasmSIMDIntegrity = simdSRI
+		res.SIMDRawBytes = int64(len(simdWasmBytes))
 	}
 
 	// Copy toolchain-matched wasm_exec.js.
@@ -187,7 +247,11 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 
 	// Precompress .wasm and .js assets.
 	if opts.Profile != ProfileDev {
-		for _, target := range []string{wasmName, wasmExecName, loaderName} {
+		targets := []string{wasmName, wasmExecName, loaderName}
+		if simdName != "" {
+			targets = append(targets, simdName)
+		}
+		for _, target := range targets {
 			p := filepath.Join(outDir, target)
 			compInfo, cWarns, err := PrecompressFile(ctx, p, opts.Config.Build.Compress)
 			res.Warnings = append(res.Warnings, cWarns...)
@@ -197,27 +261,36 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 			if target == wasmName {
 				res.BrotliBytes = compInfo.BrotliBytes
 				res.GzipBytes = compInfo.GzipBytes
+			} else if target == simdName {
+				res.SIMDBrotliBytes = compInfo.BrotliBytes
+				res.SIMDGzipBytes = compInfo.GzipBytes
 			}
 		}
 	}
 
 	// Emit fw-manifest.json with SHA-384 SRI hashes.
+	sriMap := map[string]string{
+		wasmName:     sriSHA384(finalWasmBytes),
+		wasmExecName: sriSHA384(wasmExecBytes),
+		loaderName:   sriSHA384(loaderBytes),
+	}
+	if simdName != "" {
+		sriMap[simdName] = simdSRI
+	}
 	manifest := config.Manifest{
 		SchemaVersion: config.SchemaVersionV1,
 		BuildHash:     buildHash,
 		Features:      opts.Config.Features,
 		Security:      opts.Config.Security,
 		Assets: config.ManifestAssets{
-			Wasm:     wasmName,
-			WasmExec: wasmExecName,
-			Loader:   loaderName,
-			SymMap:   res.SymMap,
+			Wasm:              wasmName,
+			WasmSIMD:          simdName,
+			WasmSIMDIntegrity: simdSRI,
+			WasmExec:          wasmExecName,
+			Loader:            loaderName,
+			SymMap:            res.SymMap,
 		},
-		SRI: map[string]string{
-			wasmName:     sriSHA384(finalWasmBytes),
-			wasmExecName: sriSHA384(wasmExecBytes),
-			loaderName:   sriSHA384(loaderBytes),
-		},
+		SRI: sriMap,
 	}
 	if err := config.EmitManifest(outDir, manifest); err != nil {
 		return res, err
@@ -686,10 +759,19 @@ func LoaderJS() string {
     };
     return;
   }
+  function __fwSupportsSIMD(){try{return typeof WebAssembly==="object"&&typeof WebAssembly.validate==="function"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));}catch(_){return false;}}
   const meta = (n) => (document.querySelector('meta[name="' + n + '"]') || {}).content || "";
   const preload = document.querySelector('link[rel="preload"][as="fetch"][href$=".wasm"]');
   const wasmURL = meta("fw-wasm") || (preload ? preload.getAttribute("href") : "");
   const wasmSRI = meta("fw-wasm-sri") || (preload ? preload.getAttribute("integrity") || "" : "");
+  const __fwManifest = (window.__FW_MANIFEST__ && typeof window.__FW_MANIFEST__ === "object") ? window.__FW_MANIFEST__ : {};
+  const __fwManifestAssets = (__fwManifest.assets && typeof __fwManifest.assets === "object") ? __fwManifest.assets : __fwManifest;
+  const __fwOpts = (window.__FW_LOADER_OPTS__ && typeof window.__FW_LOADER_OPTS__ === "object") ? window.__FW_LOADER_OPTS__ : {};
+  const simdWasmURL = __fwOpts.wasmSimdUrl || meta("fw-wasm-simd") || __fwManifestAssets.wasmSimd || "";
+  const simdWasmSRI = __fwOpts.wasmSimdIntegrity || __fwOpts.wasmSimdSri || meta("fw-wasm-simd-sri") || __fwManifestAssets.wasmSimdIntegrity || ((__fwManifest.sri && simdWasmURL && __fwManifest.sri[simdWasmURL]) || "");
+  const __fwUseSIMD = Boolean(simdWasmURL && __fwSupportsSIMD());
+  const selectedWasmURL = __fwUseSIMD ? simdWasmURL : wasmURL;
+  const selectedWasmSRI = __fwUseSIMD ? simdWasmSRI : wasmSRI;
   const loaderScript = document.currentScript || document.querySelector('script[src*="loader."]');
   const wasmExecScript = document.querySelector('script[src*="wasm_exec"]');
   const loaderURL = loaderScript ? loaderScript.src : "";
@@ -907,7 +989,7 @@ func LoaderJS() string {
       inst = await WebAssembly.instantiate(mod, go.importObject);
     }
     const buildHashAttr = meta("fw-build") || (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
-    const hashMatch = /(?:^|\/)app\.([a-zA-Z0-9_-]+)\.wasm(?:[?#]|$)/.exec(url || "");
+    const hashMatch = /(?:^|\/)app\.([a-zA-Z0-9_-]+)(?:\.simd)?\.wasm(?:[?#]|$)/.exec(url || "");
     const buildHash = buildHashAttr || (hashMatch ? hashMatch[1] : "");
     const resolvedWorkerURL = loaderURL || (typeof Blob === "function" && typeof URL === "function" && typeof URL.createObjectURL === "function"
       ? URL.createObjectURL(new Blob([
@@ -918,6 +1000,7 @@ func LoaderJS() string {
       loaderURL: resolvedWorkerURL || loaderURL,
       workerURL: resolvedWorkerURL || loaderURL,
       wasmURL: url,
+      simd: __fwUseSIMD,
       wasmExecURL,
       buildHash,
       module: mod,
@@ -1046,7 +1129,7 @@ func LoaderJS() string {
       }
     }
   };
-  if (wasmURL) bootWasm(wasmURL, wasmSRI).catch((err) => handleWasmExit(1, err));
+  if (selectedWasmURL) bootWasm(selectedWasmURL, selectedWasmSRI).catch((err) => handleWasmExit(1, err));
 })();
 `
 }
@@ -1056,11 +1139,13 @@ func LoaderJS() string {
 func Release(ctx context.Context, opts ReleaseOptions) (ReleaseResult, error) {
 	var res ReleaseResult
 	expEnabled := opts.Experimental || opts.Config.Build.Experimental
+	dualSIMD := opts.DualSIMD || opts.Config.Build.DualSIMD
 	wasmRes, err := BuildWasm(ctx, BuildOptions{
 		ProjectDir:   opts.ProjectDir,
 		Config:       opts.Config,
 		Profile:      ProfileRelease,
-		SIMD:         opts.Config.Build.SIMD,
+		SIMD:         opts.Config.Build.SIMD && !dualSIMD,
+		DualSIMD:     dualSIMD,
 		Experimental: expEnabled,
 	})
 	res.Wasm = wasmRes

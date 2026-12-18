@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "1.0.0",
+  "harness": "visual-diff",
+  "description": "Declarative visual-regression baseline manifest for the 5 audited GoWebFrameWerks E2E routes.",
+  "updateCommand": "node bench/e2e/visual-diff.mjs --update-baselines",
+  "checkCommand": "node bench/e2e/visual-diff.mjs --check",
+  "selfTestCommand": "node --test bench/e2e/visual-diff.test.mjs",
+  "baselineLayout": "bench/e2e/baselines/<browser>/<slug>.png",
+  "baselinesStatus": "manifest-only-run-update-baselines-to-capture",
+  "browsers": [
+    "chromium",
+    "firefox",
+    "webkit"
+  ],
+  "viewport": {
+    "width": 1280,
+    "height": 800,
+    "deviceScaleFactor": 1,
+    "reducedMotion": "reduce"
+  },
+  "defaultThreshold": 0.01,
+  "defaultChannelTolerance": 0,
+  "routes": [
+    {
+      "route": "/",
+      "slug": "home",
+      "baselineFile": "home.png",
+      "title": "E2E Integration Suite (Home, Counter, Dirty Input, XSS, i18n RTL)",
+      "readySelector": "#home-title, #inc-btn",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "maxDiffRatio": 0.01,
+      "channelTolerance": 0
+    },
+    {
+      "route": "/stream",
+      "slug": "stream",
+      "baselineFile": "stream.png",
+      "title": "Streaming SSR Suspense Fallback-to-Chunk Swap",
+      "readySelector": "#stream-resolved",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "maxDiffRatio": 0.01,
+      "channelTolerance": 0
+    },
+    {
+      "route": "/parallel",
+      "slug": "parallel",
+      "baselineFile": "parallel.png",
+      "title": "Same-Binary Parallel Web Worker Pool",
+      "readySelector": "#run-worker-btn",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "maxDiffRatio": 0.01,
+      "channelTolerance": 0
+    },
+    {
+      "route": "/stress",
+      "slug": "stress",
+      "baselineFile": "stress.png",
+      "title": "1,000x Mount/Unmount Owner Lifecycle Stress",
+      "readySelector": "#run-stress-btn",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "maxDiffRatio": 0.01,
+      "channelTolerance": 0
+    },
+    {
+      "route": "/coi",
+      "slug": "coi",
+      "baselineFile": "coi.png",
+      "title": "Cross-Origin Isolation & SharedRing Buffer",
+      "readySelector": "#test-sab-btn",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "maxDiffRatio": 0.01,
+      "channelTolerance": 0
+    }
+  ]
+}

@@ -158,6 +158,138 @@ func badShortNames(ctx context.Context, db *idb.DB, items []int, x *idb.Collecti
 	}
 }
 
+func TestRunPerfVetRouteSplitRule(t *testing.T) {
+	// 1. Router with 8 distinct routes and zero LazyBinary -> FW-VET-ROUTE-SPLIT warning.
+	dir := t.TempDir()
+	srcNoSplit := `package appui
+
+import "github.com/monstercameron/GoWebFrameWerks/router"
+
+func setupRoutes(mux *router.Mux) {
+	mux.Handle("/r1", nil)
+	mux.Handle("/r2", nil)
+	mux.Page("/r3", nil)
+	mux.Page("/r4", nil)
+	mux.Page("/r5", nil)
+	mux.LoadedPage("/r6", nil)
+	mux.LoadedPage("/r7", nil)
+	mux.LoadedPage("/r8", nil)
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "routes.go"), []byte(srcNoSplit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := RunPerfVet(dir)
+	if err != nil {
+		t.Fatalf("RunPerfVet() err = %v", err)
+	}
+	found := false
+	for _, d := range res.Diagnostics {
+		if d.Code == "FW-VET-ROUTE-SPLIT" {
+			found = true
+			if d.Severity != "warning" {
+				t.Errorf("severity = %q, want warning", d.Severity)
+			}
+			if !strings.Contains(d.Hint, "router.LazyBinary") || !strings.Contains(d.Hint, "router.PrefetchBinary") {
+				t.Errorf("hint missing LazyBinary/PrefetchBinary: %q", d.Hint)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected FW-VET-ROUTE-SPLIT diagnostic, got %+v", res.Diagnostics)
+	}
+
+	// 2. With router.LazyBinary present -> no warning.
+	dirSplit := t.TempDir()
+	srcWithSplit := `package appui
+
+import "github.com/monstercameron/GoWebFrameWerks/router"
+
+func setupRoutes(mux *router.Mux) {
+	mux.Handle("/r1", nil)
+	mux.Handle("/r2", nil)
+	mux.Page("/r3", nil)
+	mux.Page("/r4", nil)
+	mux.Page("/r5", nil)
+	mux.LoadedPage("/r6", nil)
+	mux.LoadedPage("/r7", nil)
+	mux.Handle("/admin", router.LazyBinary("/_fw/assets/admin.wasm"))
+}
+`
+	if err := os.WriteFile(filepath.Join(dirSplit, "routes.go"), []byte(srcWithSplit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resSplit, err := RunPerfVet(dirSplit)
+	if err != nil {
+		t.Fatalf("RunPerfVet(split) err = %v", err)
+	}
+	for _, d := range resSplit.Diagnostics {
+		if d.Code == "FW-VET-ROUTE-SPLIT" {
+			t.Fatalf("unexpected FW-VET-ROUTE-SPLIT when router.LazyBinary is used: %+v", d)
+		}
+	}
+
+	// 3. Fewer than 8 distinct routes (duplicates collapse) -> no warning.
+	dirSmall := t.TempDir()
+	srcSmall := `package appui
+
+import "github.com/monstercameron/GoWebFrameWerks/router"
+
+func setupRoutes(mux *router.Mux) {
+	mux.Page("/a", nil)
+	mux.Page("/a", nil)
+	mux.Page("/b", nil)
+	mux.Page("/c", nil)
+	mux.Page("/d", nil)
+	mux.Page("/e", nil)
+	mux.Page("/f", nil)
+	mux.Page("/g", nil)
+}
+`
+	if err := os.WriteFile(filepath.Join(dirSmall, "routes.go"), []byte(srcSmall), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resSmall, err := RunPerfVet(dirSmall)
+	if err != nil {
+		t.Fatalf("RunPerfVet(small) err = %v", err)
+	}
+	for _, d := range resSmall.Diagnostics {
+		if d.Code == "FW-VET-ROUTE-SPLIT" {
+			t.Fatalf("unexpected FW-VET-ROUTE-SPLIT for 7 distinct routes: %+v", d)
+		}
+	}
+
+	// 4. Standard net/http ServeMux without router import -> no warning.
+	dirHTTP := t.TempDir()
+	srcHTTP := `package srv
+
+import "net/http"
+
+func setupHTTP(mux *http.ServeMux) {
+	mux.Handle("/1", nil)
+	mux.Handle("/2", nil)
+	mux.Handle("/3", nil)
+	mux.Handle("/4", nil)
+	mux.Handle("/5", nil)
+	mux.Handle("/6", nil)
+	mux.Handle("/7", nil)
+	mux.Handle("/8", nil)
+}
+`
+	if err := os.WriteFile(filepath.Join(dirHTTP, "http.go"), []byte(srcHTTP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resHTTP, err := RunPerfVet(dirHTTP)
+	if err != nil {
+		t.Fatalf("RunPerfVet(http) err = %v", err)
+	}
+	for _, d := range resHTTP.Diagnostics {
+		if d.Code == "FW-VET-ROUTE-SPLIT" {
+			t.Fatalf("unexpected FW-VET-ROUTE-SPLIT for net/http ServeMux: %+v", d)
+		}
+	}
+}
+
 func TestShouldSkipBuildTagSourceForGo(t *testing.T) {
 	cases := []struct {
 		name      string

@@ -259,7 +259,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(exitOK, res, res.Diagnostics, res.Warnings)
 
 	case "release":
-		docker, force, experimental, outBin, ok := parseReleaseOptions(cmdArgs)
+		docker, force, experimental, dualSIMD, outBin, ok := parseReleaseCommandFlags(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw release"}}, nil)
 		}
@@ -273,6 +273,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			Config:       cfg,
 			Docker:       docker,
 			Force:        force,
+			DualSIMD:     dualSIMD || cfg.Build.DualSIMD,
 			Experimental: experimental || cfg.Build.Experimental,
 			BinaryOut:    outBin,
 		})
@@ -1177,6 +1178,11 @@ func parseReleaseFlags(args []string) (docker bool, force bool, outBin string, o
 }
 
 func parseReleaseOptions(args []string) (docker bool, force bool, experimental bool, outBin string, ok bool) {
+	docker, force, experimental, _, outBin, ok = parseReleaseCommandFlags(args)
+	return docker, force, experimental, outBin, ok
+}
+
+func parseReleaseCommandFlags(args []string) (docker bool, force bool, experimental bool, dualSIMD bool, outBin string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -1186,16 +1192,18 @@ func parseReleaseOptions(args []string) (docker bool, force bool, experimental b
 			force = true
 		case a == "--experimental":
 			experimental = true
+		case a == "--dual-simd":
+			dualSIMD = true
 		case a == "--out" && i+1 < len(args):
 			i++
 			outBin = args[i]
 		case strings.HasPrefix(a, "--out="):
 			outBin = strings.TrimPrefix(a, "--out=")
 		default:
-			return false, false, false, "", false
+			return false, false, false, false, "", false
 		}
 	}
-	return docker, force, experimental, outBin, true
+	return docker, force, experimental, dualSIMD, outBin, true
 }
 
 func parseExportFlags(args []string, wd string, cfg config.Config) (builder.ExportOptions, bool) {
@@ -1306,7 +1314,7 @@ Commands:
   new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] | new crud --table <name>)
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
   build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental])
-  release             Build production Wasm + static server binary (--docker [--force] [--experimental])
+  release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
   export              Export static/CDN bundle (--out <dir> --target <host>)
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
   audit               Run security scorecard audit (--json)

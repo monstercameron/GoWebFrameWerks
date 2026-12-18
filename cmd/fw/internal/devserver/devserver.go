@@ -31,6 +31,7 @@ type Event struct {
 	DurationMs  int64             `json:"durationMs,omitempty"`
 	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
 	Message     string            `json:"message,omitempty"`
+	Files       []string          `json:"files,omitempty"`
 }
 
 // Options configures `fw dev`.
@@ -102,6 +103,17 @@ func New(opts Options) (*Server, error) {
 
 	s.watcher = newWatchCoordinator(opts.ProjectDir, opts.Config.Dev.DebounceMs, func(buildCtx context.Context) {
 		s.runBuild(buildCtx)
+	})
+	s.watcher.SetCSSReloadHandler(func(files []string) {
+		s.hub.BroadcastWS(map[string]any{
+			"type":  "css-reload",
+			"files": files,
+			"ts":    time.Now().UnixMilli(),
+		})
+		s.emitEvent(Event{
+			Type:  "css-reload",
+			Files: files,
+		})
 	})
 
 	s.mcpSrv = mcpserver.New(mcpserver.Options{

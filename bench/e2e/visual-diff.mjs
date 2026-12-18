@@ -10,8 +10,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const DIST_DIR = path.join(__dirname, "dist");
-const DEFAULT_ROUTES = ["/", "/stream", "/parallel"];
-const VIEWPORT = { width: 1280, height: 800 };
+export const DEFAULT_ROUTES = ["/", "/stream", "/parallel", "/stress", "/coi"];
+export const VIEWPORT = { width: 1280, height: 800 };
+export const MANIFEST_PATH = path.join(__dirname, "baselines", "manifest.json");
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 const CSP_LISTENER_SCRIPT = `
@@ -447,15 +448,160 @@ function runSelfTest() {
   );
 }
 
-function parseArgs(argv) {
+/**
+ * Evaluates a diffPNGs() result against a max allowed diff ratio threshold.
+ * Dimension mismatches always fail regardless of threshold.
+ */
+export function evaluateDiffResult(diff, threshold = 0.01) {
+  if (!diff || typeof diff !== "object") {
+    throw new Error("Invalid diff result object");
+  }
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+    throw new Error(`Invalid threshold "${threshold}". Expected number in [0, 1]`);
+  }
+  if (diff.dimensionMismatch) {
+    const b = diff.baselineDimensions;
+    const a = diff.actualDimensions;
+    return {
+      passed: false,
+      reason: `Dimension mismatch: baseline=${b?.width}x${b?.height}, actual=${a?.width}x${a?.height}`
+    };
+  }
+  if (!Number.isFinite(diff.diffRatio)) {
+    throw new Error(`Invalid diffRatio "${diff.diffRatio}"`);
+  }
+  if (diff.diffRatio > threshold) {
+    return {
+      passed: false,
+      reason: `Pixel diff ratio ${diff.diffRatio.toFixed(6)} exceeds threshold ${threshold}`
+    };
+  }
+  return { passed: true, reason: null };
+}
+
+/**
+ * Validates the declarative baselines manifest JSON structure.
+ * Returns an array of validation error strings (empty when valid).
+ */
+export function validateManifest(manifest) {
+  const errors = [];
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return ["Manifest must be a JSON object"];
+  }
+  if (typeof manifest.schemaVersion !== "string" || manifest.schemaVersion.trim() === "") {
+    errors.push("Missing or invalid schemaVersion");
+  }
+  if (manifest.harness !== "visual-diff") {
+    errors.push(`Unexpected harness "${manifest.harness}" (expected "visual-diff")`);
+  }
+  if (typeof manifest.updateCommand !== "string" || !manifest.updateCommand.includes("--update-baselines")) {
+    errors.push('updateCommand must include "--update-baselines"');
+  }
+  if (typeof manifest.checkCommand !== "string" || !manifest.checkCommand.includes("--check")) {
+    errors.push('checkCommand must include "--check"');
+  }
+
+  const vp = manifest.viewport;
+  if (!vp || !Number.isInteger(vp.width) || vp.width <= 0 || !Number.isInteger(vp.height) || vp.height <= 0) {
+    errors.push("Manifest viewport must have positive integer width and height");
+  }
+
+  if (!Number.isFinite(manifest.defaultThreshold) || manifest.defaultThreshold < 0 || manifest.defaultThreshold > 1) {
+    errors.push("defaultThreshold must be a finite number in [0, 1]");
+  }
+  if (
+    !Number.isFinite(manifest.defaultChannelTolerance) ||
+    manifest.defaultChannelTolerance < 0 ||
+    manifest.defaultChannelTolerance > 255
+  ) {
+    errors.push("defaultChannelTolerance must be a finite number in [0, 255]");
+  }
+
+  if (!Array.isArray(manifest.routes) || manifest.routes.length === 0) {
+    errors.push("routes must be a non-empty array");
+    return errors;
+  }
+
+  const seenRoutes = new Set();
+  const seenSlugs = new Set();
+  for (let i = 0; i < manifest.routes.length; i++) {
+    const entry = manifest.routes[i];
+    if (!entry || typeof entry !== "object") {
+      errors.push(`routes[${i}] must be an object`);
+      continue;
+    }
+    if (typeof entry.route !== "string" || !entry.route.startsWith("/")) {
+      errors.push(`routes[${i}].route must be a string starting with "/"`);
+    } else if (seenRoutes.has(entry.route)) {
+      errors.push(`Duplicate route "${entry.route}"`);
+    } else {
+      seenRoutes.add(entry.route);
+    }
+
+    const expectedSlug = typeof entry.route === "string" ? routeToFileSlug(entry.route) : null;
+    if (typeof entry.slug !== "string" || entry.slug.trim() === "") {
+      errors.push(`routes[${i}].slug must be a non-empty string`);
+    } else {
+      if (seenSlugs.has(entry.slug)) {
+        errors.push(`Duplicate slug "${entry.slug}"`);
+      } else {
+        seenSlugs.add(entry.slug);
+      }
+      if (expectedSlug && entry.slug !== expectedSlug) {
+        errors.push(`routes[${i}].slug "${entry.slug}" does not match routeToFileSlug("${entry.route}") = "${expectedSlug}"`);
+      }
+    }
+
+    if (typeof entry.baselineFile !== "string" || !entry.baselineFile.endsWith(".png")) {
+      errors.push(`routes[${i}].baselineFile must end with ".png"`);
+    } else if (entry.slug && entry.baselineFile !== `${entry.slug}.png`) {
+      errors.push(`routes[${i}].baselineFile "${entry.baselineFile}" must match "${entry.slug}.png"`);
+    }
+
+    const rvp = entry.viewport;
+    if (!rvp || !Number.isInteger(rvp.width) || rvp.width <= 0 || !Number.isInteger(rvp.height) || rvp.height <= 0) {
+      errors.push(`routes[${i}].viewport must have positive integer width and height`);
+    }
+
+    if (!Number.isFinite(entry.maxDiffRatio) || entry.maxDiffRatio < 0 || entry.maxDiffRatio > 1) {
+      errors.push(`routes[${i}].maxDiffRatio must be a finite number in [0, 1]`);
+    }
+    if (
+      !Number.isFinite(entry.channelTolerance) ||
+      entry.channelTolerance < 0 ||
+      entry.channelTolerance > 255
+    ) {
+      errors.push(`routes[${i}].channelTolerance must be a finite number in [0, 255]`);
+    }
+  }
+  return errors;
+}
+
+function loadManifestIfExists(manifestPath) {
+  if (!manifestPath || !fs.existsSync(manifestPath)) return null;
+  const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const errs = validateManifest(parsed);
+  if (errs.length > 0) {
+    throw new Error(`Invalid visual-diff manifest at ${manifestPath}:\n- ${errs.join("\n- ")}`);
+  }
+  return parsed;
+}
+
+export function parseArgs(argv) {
   const opts = {
+    mode: "check",
     update: false,
+    checkExplicit: false,
+    updateExplicit: false,
     selfTest: false,
     browser: "chromium",
     threshold: 0.01,
+    thresholdExplicit: false,
     channelTolerance: 0,
+    channelToleranceExplicit: false,
     routes: [...DEFAULT_ROUTES],
     baselineDir: null,
+    manifestPath: MANIFEST_PATH,
     diffDir: null,
     reportPath: null,
     url: null
@@ -463,15 +609,20 @@ function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--update") {
+    if (arg === "--update" || arg === "--update-baselines") {
       opts.update = true;
+      opts.updateExplicit = true;
+      opts.mode = "update-baselines";
+    } else if (arg === "--check") {
+      opts.checkExplicit = true;
+      opts.mode = "check";
     } else if (arg === "--self-test") {
       opts.selfTest = true;
     } else if (arg === "-h" || arg === "--help") {
       console.log(
-        "Usage: node bench/e2e/visual-diff.mjs [--update] [--browser=chromium|firefox|webkit] " +
-          "[--threshold=0.01] [--channel-tolerance=0] [--routes=/,/stream,/parallel] " +
-          "[--baseline-dir=DIR] [--diff-dir=DIR] [--report=FILE] [--url=URL] [--self-test]"
+        "Usage: node bench/e2e/visual-diff.mjs [--check | --update-baselines] [--browser=chromium|firefox|webkit] " +
+          "[--threshold=0.01] [--channel-tolerance=0] [--routes=/,/stream,/parallel,/stress,/coi] " +
+          "[--baseline-dir=DIR] [--manifest=FILE] [--diff-dir=DIR] [--report=FILE] [--url=URL] [--self-test]"
       );
       process.exit(0);
     } else if (arg.startsWith("--browser=")) {
@@ -480,12 +631,16 @@ function parseArgs(argv) {
       opts.browser = argv[++i].trim().toLowerCase();
     } else if (arg.startsWith("--threshold=")) {
       opts.threshold = Number(arg.slice("--threshold=".length));
+      opts.thresholdExplicit = true;
     } else if (arg === "--threshold" && i + 1 < argv.length) {
       opts.threshold = Number(argv[++i]);
+      opts.thresholdExplicit = true;
     } else if (arg.startsWith("--channel-tolerance=")) {
       opts.channelTolerance = Number(arg.slice("--channel-tolerance=".length));
+      opts.channelToleranceExplicit = true;
     } else if (arg === "--channel-tolerance" && i + 1 < argv.length) {
       opts.channelTolerance = Number(argv[++i]);
+      opts.channelToleranceExplicit = true;
     } else if (arg.startsWith("--routes=")) {
       opts.routes = arg.slice("--routes=".length).split(",").map((s) => s.trim()).filter(Boolean);
     } else if (arg === "--routes" && i + 1 < argv.length) {
@@ -494,6 +649,10 @@ function parseArgs(argv) {
       opts.baselineDir = path.resolve(arg.slice("--baseline-dir=".length));
     } else if (arg === "--baseline-dir" && i + 1 < argv.length) {
       opts.baselineDir = path.resolve(argv[++i]);
+    } else if (arg.startsWith("--manifest=")) {
+      opts.manifestPath = path.resolve(arg.slice("--manifest=".length));
+    } else if (arg === "--manifest" && i + 1 < argv.length) {
+      opts.manifestPath = path.resolve(argv[++i]);
     } else if (arg.startsWith("--diff-dir=")) {
       opts.diffDir = path.resolve(arg.slice("--diff-dir=".length));
     } else if (arg === "--diff-dir" && i + 1 < argv.length) {
@@ -511,6 +670,9 @@ function parseArgs(argv) {
     }
   }
 
+  if (opts.checkExplicit && opts.updateExplicit) {
+    throw new Error("Cannot combine --check with --update / --update-baselines");
+  }
   if (!new Set(["chromium", "firefox", "webkit"]).has(opts.browser)) {
     throw new Error(`Invalid --browser "${opts.browser}". Expected chromium|firefox|webkit`);
   }
@@ -529,7 +691,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-function routeToFileSlug(route) {
+export function routeToFileSlug(route) {
   if (route === "/") return "home";
   return route.replace(/^\/+/, "").replace(/[^a-zA-Z0-9_-]+/g, "_") || "route";
 }
@@ -964,6 +1126,8 @@ async function waitForRouteReady(driver, route) {
     await driver.waitFor(`!!document.getElementById("run-worker-btn")`, 15000);
   } else if (route === "/stress") {
     await driver.waitFor(`!!document.getElementById("run-stress-btn")`, 15000);
+  } else if (route === "/coi") {
+    await driver.waitFor(`!!document.getElementById("test-sab-btn")`, 15000);
   }
 }
 
@@ -1007,6 +1171,11 @@ async function run() {
     runSelfTest();
     return;
   }
+
+  const manifest = loadManifestIfExists(opts.manifestPath);
+  const manifestByRoute = new Map(
+    manifest ? manifest.routes.map((entry) => [entry.route, entry]) : []
+  );
 
   let serverBin = null;
   let serverProc = null;
@@ -1077,7 +1246,7 @@ async function run() {
         routeResults.push({
           route,
           status: "FAIL",
-          reason: `Missing baseline PNG at ${baselinePath} (run with --update first)`,
+          reason: `Missing baseline PNG at ${baselinePath} (run with --update-baselines first)`,
           baselinePath,
           dimensions: { width: decodedActual.width, height: decodedActual.height },
           actualSha256: actualHash
@@ -1085,13 +1254,22 @@ async function run() {
         continue;
       }
 
+      const manifestEntry = manifestByRoute.get(route);
+      const routeThreshold = opts.thresholdExplicit
+        ? opts.threshold
+        : (manifestEntry?.maxDiffRatio ?? manifest?.defaultThreshold ?? opts.threshold);
+      const routeChannelTolerance = opts.channelToleranceExplicit
+        ? opts.channelTolerance
+        : (manifestEntry?.channelTolerance ?? manifest?.defaultChannelTolerance ?? opts.channelTolerance);
+
       const baselineBuf = fs.readFileSync(baselinePath);
       const diff = diffPNGs(baselineBuf, actualBuf, {
-        channelTolerance: opts.channelTolerance,
+        channelTolerance: routeChannelTolerance,
         emitDiffImage: Boolean(opts.diffDir)
       });
 
-      const passed = !diff.dimensionMismatch && diff.diffRatio <= opts.threshold;
+      const verdict = evaluateDiffResult(diff, routeThreshold);
+      const passed = verdict.passed;
       if (!passed) anyFailed = true;
 
       let diffImagePath = null;
@@ -1103,13 +1281,15 @@ async function run() {
       routeResults.push({
         route,
         status: passed ? "PASS" : "FAIL",
+        ...(verdict.reason ? { reason: verdict.reason } : {}),
         baselinePath,
         dimensions: diff.dimensions || diff.actualDimensions,
         dimensionMismatch: diff.dimensionMismatch,
         totalPixels: diff.totalPixels,
         diffPixels: diff.diffPixels,
         diffRatio: Number(diff.diffRatio.toFixed(6)),
-        threshold: opts.threshold,
+        threshold: routeThreshold,
+        channelTolerance: routeChannelTolerance,
         maxChannelDelta: diff.maxChannelDelta,
         baselineSha256: sha256(baselineBuf),
         actualSha256: actualHash,
@@ -1119,13 +1299,14 @@ async function run() {
 
     const summary = {
       harness: "visual-diff",
-      mode: opts.update ? "update" : "compare",
+      mode: opts.mode,
       browser: opts.browser,
       engine: driver.engine,
       viewport: VIEWPORT,
       threshold: opts.threshold,
       channelTolerance: opts.channelTolerance,
       baselineDir: opts.baselineDir,
+      manifestPath: manifest ? opts.manifestPath : null,
       passed: !anyFailed,
       routes: routeResults
     };

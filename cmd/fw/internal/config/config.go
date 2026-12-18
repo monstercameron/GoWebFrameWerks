@@ -63,6 +63,7 @@ type BuildConfig struct {
 	WasmOpt      string       `json:"wasmOpt"`
 	Compress     []string     `json:"compress"`
 	SIMD         bool         `json:"simd,omitempty"`
+	DualSIMD     bool         `json:"dualSimd,omitempty"`
 	Experimental bool         `json:"experimental,omitempty"`
 	Flags        []string     `json:"flags,omitempty"`
 }
@@ -118,10 +119,12 @@ type Manifest struct {
 
 // ManifestAssets lists the content-hashed client bundle filenames.
 type ManifestAssets struct {
-	Wasm     string `json:"wasm"`
-	WasmExec string `json:"wasmExec"`
-	Loader   string `json:"loader"`
-	SymMap   string `json:"symMap,omitempty"`
+	Wasm              string `json:"wasm"`
+	WasmSIMD          string `json:"wasmSimd,omitempty"`
+	WasmSIMDIntegrity string `json:"wasmSimdIntegrity,omitempty"`
+	WasmExec          string `json:"wasmExec"`
+	Loader            string `json:"loader"`
+	SymMap            string `json:"symMap,omitempty"`
 }
 
 // Default returns a Config populated with canonical v1.0 defaults.

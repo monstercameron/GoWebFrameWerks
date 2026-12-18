@@ -12,6 +12,7 @@
   - **10 Canonical GWFW Reference Tasks (`E01`–`E10`)** under `tasks`: verified directly against live framework packages via `eval_test.go`.
 - [grade.mjs](./grade.mjs) — Pure Node ESM CLI grader (**zero external npm dependencies**) evaluating 4 objective gates (`compile`, `staticSafety`, `security`, `behavior`), computing `firstTryPass` (all 4 gates pass with zero manual edits), and generating multi-framework aggregate scorecards via `--suite`.
 - [eval_test.go](./eval_test.go) — Go test suite validating `tasks.json` integrity, `grade.mjs` syntax/CLI/scorecard smoke behavior, and 10 canonical GWFW reference implementations (`TestEval_E01_*`..`TestEval_E10_*` + `TestEval_ScorecardAndVet` running native + `js/wasm` builds and `fw --json vet`).
+- [SCORECARD.md](./SCORECARD.md) — Verified measured reference baseline (`10/10` compile, `10/10` `js/wasm`, `10/10` `fw vet` with `0` diagnostics, `8/8` `tasks.json` contracts, `grade.mjs` smoke verified) plus the open external multi-model comparison template (zero fabricated scores).
 
 ## The 8 Cross-Framework Benchmark Tasks (`t01`–`t08`)
 

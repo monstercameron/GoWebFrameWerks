@@ -15,6 +15,7 @@ type watchCoordinator struct {
 	rootDir       string
 	debounce      time.Duration
 	onTrigger     func(ctx context.Context)
+	onCSSReload   func(files []string)
 	mu            sync.Mutex
 	runCtx        context.Context
 	cancelPrev    context.CancelFunc
@@ -32,6 +33,14 @@ func newWatchCoordinator(rootDir string, debounceMs int, onTrigger func(ctx cont
 		debounce:  time.Duration(debounceMs) * time.Millisecond,
 		onTrigger: onTrigger,
 	}
+}
+
+// SetCSSReloadHandler registers a fast-path callback invoked when a watcher
+// burst contains only .css changes, skipping Go/Wasm rebuilds and server restarts.
+func (w *watchCoordinator) SetCSSReloadHandler(fn func(files []string)) {
+	w.mu.Lock()
+	w.onCSSReload = fn
+	w.mu.Unlock()
 }
 
 // CancelBuild immediately cancels any in-flight build context and pending coalesced trigger.
@@ -121,9 +130,9 @@ func (w *watchCoordinator) Run(ctx context.Context) error {
 
 	var timer *time.Timer
 	var timerCh <-chan time.Time
-	resetTimer := func() {
+	resetTimer := func(d time.Duration) {
 		if timer == nil {
-			timer = time.NewTimer(w.debounce)
+			timer = time.NewTimer(d)
 			timerCh = timer.C
 			return
 		}
@@ -133,8 +142,20 @@ func (w *watchCoordinator) Run(ctx context.Context) error {
 			default:
 			}
 		}
-		timer.Reset(w.debounce)
+		timer.Reset(d)
 		timerCh = timer.C
+	}
+
+	cssDebounce := w.debounce
+	if cssDebounce > 15*time.Millisecond {
+		cssDebounce = 15 * time.Millisecond
+	}
+
+	pendingFiles := make([]string, 0, 4)
+	pendingSeen := make(map[string]bool, 4)
+	clearPending := func() {
+		pendingFiles = pendingFiles[:0]
+		clear(pendingSeen)
 	}
 
 	for {
@@ -161,16 +182,37 @@ func (w *watchCoordinator) Run(ctx context.Context) error {
 			}
 			w.mu.Lock()
 			coalesced := time.Now().Before(w.coalesceTo)
+			hasCSSHandler := w.onCSSReload != nil
 			w.mu.Unlock()
 			if coalesced {
 				continue
 			}
-			// Immediately cancel any stale in-flight build on new save.
+			rel := relativeWatchPath(w.rootDir, ev.Name)
+			if !pendingSeen[rel] {
+				pendingSeen[rel] = true
+				pendingFiles = append(pendingFiles, rel)
+			}
+			if hasCSSHandler && isCSSOnlyChanges(pendingFiles) {
+				resetTimer(cssDebounce)
+				continue
+			}
+			// Immediately cancel any stale in-flight build on non-CSS save.
 			w.CancelBuild()
-			resetTimer()
+			resetTimer(w.debounce)
 
 		case <-timerCh:
 			timerCh = nil
+			batch := append([]string(nil), pendingFiles...)
+			clearPending()
+
+			w.mu.Lock()
+			cssHandler := w.onCSSReload
+			w.mu.Unlock()
+
+			if cssHandler != nil && isCSSOnlyChanges(batch) {
+				cssHandler(batch)
+				continue
+			}
 			w.startBuild(ctx)
 
 		case _, ok := <-fsw.Errors:
@@ -181,6 +223,27 @@ func (w *watchCoordinator) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+func isCSSOnlyChanges(files []string) bool {
+	if len(files) == 0 {
+		return false
+	}
+	for _, f := range files {
+		if !strings.EqualFold(filepath.Ext(f), ".css") {
+			return false
+		}
+	}
+	return true
+}
+
+func relativeWatchPath(rootDir, path string) string {
+	if rootDir != "" {
+		if rel, err := filepath.Rel(rootDir, path); err == nil {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(path)
 }
 
 func addWatchDirs(fsw *fsnotify.Watcher, root string) error {

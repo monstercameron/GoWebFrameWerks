@@ -56,40 +56,45 @@ node bench/e2e/mxss-diff.mjs
 
 ## 3. `visual-diff.mjs` — Visual Regression Screenshot Diff Harness (TST-7)
 
-Captures deterministic `1280x800` screenshots of key E2E routes (`/`, `/stream`, `/parallel`) with CSS animations/transitions and `prefers-reduced-motion: reduce` disabled/normalized, and compares them pixel-by-pixel using a pure Node.js PNG decoder (`node:zlib` `inflateSync` + PNG scanline unfiltering — zero external `pngjs` or `pixelmatch` dependencies).
+Captures deterministic `1280x800` screenshots of the 5 audited E2E routes (`/`, `/stream`, `/parallel`, `/stress`, `/coi`) defined in [baselines/manifest.json](./baselines/manifest.json) with CSS animations/transitions disabled and `prefers-reduced-motion: reduce` enabled, and compares them pixel-by-pixel using a pure Node.js PNG decoder (`node:zlib` `inflateSync` + PNG scanline unfiltering — zero external `pngjs` or `pixelmatch` dependencies).
 
 ### Usage
 
-Capture or update baselines under `bench/e2e/baselines/<browser>/`:
+Capture or refresh baselines under `bench/e2e/baselines/<browser>/`:
 
 ```sh
-node bench/e2e/visual-diff.mjs --update
-node bench/e2e/visual-diff.mjs --update --browser=chromium
+node bench/e2e/visual-diff.mjs --update-baselines
+node bench/e2e/visual-diff.mjs --update-baselines --browser=chromium
 ```
 
-Compare current renders against baselines (default `0.01` = 1% pixel-diff budget):
+(`--update` is kept as a backward-compatible alias for `--update-baselines`.)
+
+Compare current renders against baselines (`--check` is the default mode; exits non-zero on regression, dimension mismatch, or missing baseline; uses per-route thresholds from `baselines/manifest.json` unless overridden by `--threshold` / `--channel-tolerance`):
 
 ```sh
-node bench/e2e/visual-diff.mjs
-node bench/e2e/visual-diff.mjs --browser=chromium --threshold=0.01
-node bench/e2e/visual-diff.mjs --browser=firefox --threshold=0.01
-node bench/e2e/visual-diff.mjs --browser=webkit --threshold=0.01
+node bench/e2e/visual-diff.mjs --check
+node bench/e2e/visual-diff.mjs --check --browser=chromium --threshold=0.01
+node bench/e2e/visual-diff.mjs --check --browser=firefox --threshold=0.01
+node bench/e2e/visual-diff.mjs --check --browser=webkit --threshold=0.01
 ```
 
-Run the pure-Node PNG decoder and diff self-test (no browser required):
+Run the zero-dependency CI unit test suite (PNG filter round-trips, diff math, threshold/dimension enforcement, CLI flag parsing, and `baselines/manifest.json` integrity — no browser required):
 
 ```sh
+node --test bench/e2e/visual-diff.test.mjs
 node bench/e2e/visual-diff.mjs --self-test
 ```
 
 ### Options
 
-- `--update`: Write captured PNG baselines to `--baseline-dir` (default `bench/e2e/baselines/<browser>`).
+- `--check`: Compare current captures against baseline PNGs and exit non-zero on regression (default; mutually exclusive with `--update-baselines`).
+- `--update-baselines`: Write/refresh captured PNG baselines to `--baseline-dir` (default `bench/e2e/baselines/<browser>`; alias: `--update`).
 - `--browser=chromium|firefox|webkit`: Target browser engine (default `chromium`).
-- `--threshold=0.01`: Allowed differing pixel ratio in `[0, 1]` (default `0.01`).
-- `--channel-tolerance=0`: Per-channel RGBA delta tolerance in `[0, 255]` (default `0` for exact RGBA match).
-- `--routes=/,/stream,/parallel`: Comma-separated routes to capture.
+- `--threshold=0.01`: Override per-route allowed differing pixel ratio in `[0, 1]` (default `0.01`).
+- `--channel-tolerance=0`: Override per-route per-channel RGBA delta tolerance in `[0, 255]` (default `0` for exact RGBA match).
+- `--routes=/,/stream,/parallel,/stress,/coi`: Comma-separated routes to capture.
 - `--baseline-dir=DIR`: Override baseline PNG directory.
+- `--manifest=FILE`: Override baseline manifest JSON path (default `bench/e2e/baselines/manifest.json`).
 - `--diff-dir=DIR`: Optional directory to write visual diff highlight PNGs.
 - `--report=FILE`: Optional path to write the JSON diff summary.
 - `--url=URL`: Run against an already-running server instead of building `./bench/e2e/server`.

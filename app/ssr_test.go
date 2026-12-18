@@ -640,3 +640,101 @@ func TestSSRSuspenseAndErrorBoundaryOwnerDisposal(t *testing.T) {
 		}
 	})
 }
+
+func TestSSRWasmPreloadHint(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/", func(context.Context, *router.Context) h.Node {
+		return h.P(h.T("hello"))
+	})
+	a := New(mux)
+
+	t.Run("emitted_in_head_without_sri", func(t *testing.T) {
+		res, err := a.renderToStringWithOpts(
+			context.Background(),
+			httptest.NewRequest(http.MethodGet, "/", nil),
+			"nonce1",
+			assetRefs{buildHash: "abc123", wasm: "app.abc123.wasm"},
+		)
+		if err != nil {
+			t.Fatalf("renderToStringWithOpts error: %v", err)
+		}
+		headEnd := strings.Index(res.HTML, "</head>")
+		if headEnd < 0 {
+			t.Fatalf("missing </head> in HTML: %s", res.HTML)
+		}
+		headHTML := res.HTML[:headEnd]
+		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous">`
+		if !strings.Contains(headHTML, want) {
+			t.Fatalf("expected preload hint %s in <head>, got: %s", want, headHTML)
+		}
+		if strings.Contains(headHTML, `integrity=`) {
+			t.Fatalf("did not expect integrity attr when SRI map is empty, got: %s", headHTML)
+		}
+	})
+
+	t.Run("emitted_with_sri_and_escaped", func(t *testing.T) {
+		res, err := a.renderToStringWithOpts(
+			context.Background(),
+			httptest.NewRequest(http.MethodGet, "/", nil),
+			"nonce1",
+			assetRefs{
+				buildHash: "abc123",
+				wasm:      "app.abc123.wasm",
+				sri:       map[string]string{"app.abc123.wasm": `sha384-wasm"bad`},
+			},
+		)
+		if err != nil {
+			t.Fatalf("renderToStringWithOpts error: %v", err)
+		}
+		headHTML := res.HTML[:strings.Index(res.HTML, "</head>")]
+		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous" integrity="sha384-wasm&#34;bad">`
+		if !strings.Contains(headHTML, want) {
+			t.Fatalf("expected escaped SRI preload hint %s in <head>, got: %s", want, headHTML)
+		}
+	})
+
+	t.Run("emitted_in_csr_shell_with_sri", func(t *testing.T) {
+		htmlOut := a.renderCSRShell(
+			context.Background(),
+			httptest.NewRequest(http.MethodGet, "/", nil),
+			"nonce1",
+			assetRefs{
+				buildHash: "abc123",
+				wasm:      "app.abc123.wasm",
+				sri:       map[string]string{"app.abc123.wasm": "sha384-wasm"},
+			},
+		)
+		headHTML := htmlOut[:strings.Index(htmlOut, "</head>")]
+		want := `<link rel="preload" as="fetch" href="/_fw/assets/app.abc123.wasm" crossorigin="anonymous" integrity="sha384-wasm">`
+		if !strings.Contains(headHTML, want) {
+			t.Fatalf("expected CSR preload hint %s in <head>, got: %s", want, headHTML)
+		}
+	})
+
+	t.Run("omitted_when_wasm_empty", func(t *testing.T) {
+		res, err := a.renderToStringWithOpts(
+			context.Background(),
+			httptest.NewRequest(http.MethodGet, "/", nil),
+			"nonce1",
+			assetRefs{buildHash: "abc123"},
+		)
+		if err != nil {
+			t.Fatalf("renderToStringWithOpts error: %v", err)
+		}
+		if strings.Contains(res.HTML, `rel="preload"`) {
+			t.Fatalf("did not expect preload hint when assets.wasm is empty, got: %s", res.HTML)
+		}
+	})
+
+	t.Run("strict_csp_compatible", func(t *testing.T) {
+		hdrs := make(http.Header)
+		applySecurityHeaders(hdrs, "nonce1", false, COEPCredentialless)
+		csp := hdrs.Get("Content-Security-Policy")
+		if strings.Contains(csp, "unsafe-inline") {
+			t.Fatalf("CSP must not include unsafe-inline: %s", csp)
+		}
+		if !strings.Contains(csp, "default-src 'self'") {
+			t.Fatalf("CSP must restrict default-src to 'self' for same-origin fetch preload: %s", csp)
+		}
+	})
+}

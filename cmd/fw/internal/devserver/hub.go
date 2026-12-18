@@ -112,6 +112,29 @@ func (h *AgentHub) BroadcastSSE(name string, payload any) {
 	h.mu.RUnlock()
 }
 
+// BroadcastWS sends a JSON message over WebSocket to all connected browser sessions.
+// It is non-blocking per session and returns the number of sessions that queued the message.
+func (h *AgentHub) BroadcastWS(payload any) int {
+	msg, err := json.Marshal(payload)
+	if err != nil {
+		return 0
+	}
+	sent := 0
+	h.mu.RLock()
+	for _, st := range h.sessions {
+		if st == nil || st.sendCh == nil {
+			continue
+		}
+		select {
+		case st.sendCh <- msg:
+			sent++
+		default:
+		}
+	}
+	h.mu.RUnlock()
+	return sent
+}
+
 // RegisterSession adds or updates a browser session (useful in tests and WS auth).
 func (h *AgentHub) RegisterSession(info mcpserver.SessionInfo) {
 	now := time.Now().UTC().Format(time.RFC3339)

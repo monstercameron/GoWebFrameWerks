@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -854,5 +855,227 @@ func TestBuildArgsExperimentalTags(t *testing.T) {
 	devMerged := clientWasmBuildArgs(BuildOptions{Profile: ProfileDev, Config: cfgDevCustom}, "out.wasm", "./cmd/client")
 	if n, flag := countTagFlags(devMerged); n != 1 || flag != "-tags=fwdev,customdev" {
 		t.Fatalf("merged dev tags (no exp): count=%d flag=%q args=%v", n, flag, devMerged)
+	}
+}
+
+func TestLoaderJSSIMDAutoDetectAndFallback(t *testing.T) {
+	loader := LoaderJS()
+	if !strings.Contains(loader, "__fwSupportsSIMD") {
+		t.Fatal("LoaderJS missing __fwSupportsSIMD helper")
+	}
+
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available for LoaderJS SIMD test")
+	}
+	dir := t.TempDir()
+	loaderPath := filepath.Join(dir, "loader.js")
+	if err := os.WriteFile(loaderPath, []byte(loader), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	harness := `
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+const code = fs.readFileSync(process.argv[2], "utf8");
+
+async function runCase(opts) {
+  const fetches = [];
+  const doc = {
+    body: { appendChild() {}, getElementById() { return null; } },
+    currentScript: { src: "https://example.test/_fw/assets/loader.123.js", getAttribute() { return ""; } },
+    addEventListener() {},
+    querySelector(sel) {
+      if (sel === 'meta[name="fw-wasm"]') return { content: "/_fw/assets/app.deadbeef0123.wasm" };
+      if (sel === 'meta[name="fw-wasm-sri"]') return { content: "sha384-scalar" };
+      if (opts.metaSimd && sel === 'meta[name="fw-wasm-simd"]') return { content: opts.metaSimd };
+      if (opts.metaSimdSri && sel === 'meta[name="fw-wasm-simd-sri"]') return { content: opts.metaSimdSri };
+      return null;
+    },
+    getElementById() { return null; },
+    createElement() { return { setAttribute() {}, appendChild() {}, addEventListener() {} }; }
+  };
+
+  const sandbox = {
+    console: { error() {}, warn() {}, log() {} },
+    document: doc,
+    WebAssembly: {
+      validate(bytes) {
+        if (opts.validateThrows) throw new Error("validate unsupported");
+        return opts.validateResult;
+      },
+      compile: async () => ({}),
+      instantiate: async () => ({}),
+      instantiateStreaming: async () => ({ module: {}, instance: {} })
+    },
+    fetch: async (url, init) => {
+      fetches.push({ url, integrity: (init && init.integrity) || "" });
+      return { arrayBuffer: async () => new ArrayBuffer(0) };
+    },
+    Go: class Go {
+      constructor() { this.importObject = {}; }
+      exit() {}
+      run() { return Promise.resolve(); }
+    },
+    URL,
+    Blob,
+    Promise,
+    setTimeout
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  if (opts.manifest) sandbox.__FW_MANIFEST__ = opts.manifest;
+  if (opts.loaderOpts) sandbox.__FW_LOADER_OPTS__ = opts.loaderOpts;
+
+  vm.runInNewContext(code, sandbox);
+  await new Promise((r) => setTimeout(r, 15));
+  return { fetches, loader: sandbox.__FW_LOADER__ };
+}
+
+(async () => {
+  // 1. manifest.wasmSimd selected when WebAssembly.validate returns true.
+  const r1 = await runCase({
+    validateResult: true,
+    manifest: {
+      wasmSimd: "/_fw/assets/app.deadbeef0123.simd.wasm",
+      wasmSimdIntegrity: "sha384-simd-manifest"
+    }
+  });
+  assert.strictEqual(r1.fetches.length, 1);
+  assert.strictEqual(r1.fetches[0].url, "/_fw/assets/app.deadbeef0123.simd.wasm");
+  assert.strictEqual(r1.fetches[0].integrity, "sha384-simd-manifest");
+  assert.strictEqual(r1.loader.simd, true);
+  assert.strictEqual(r1.loader.buildHash, "deadbeef0123");
+
+  // 2. Fallback to scalar when WebAssembly.validate returns false.
+  const r2 = await runCase({
+    validateResult: false,
+    manifest: {
+      wasmSimd: "/_fw/assets/app.deadbeef0123.simd.wasm",
+      wasmSimdIntegrity: "sha384-simd-manifest"
+    }
+  });
+  assert.strictEqual(r2.fetches.length, 1);
+  assert.strictEqual(r2.fetches[0].url, "/_fw/assets/app.deadbeef0123.wasm");
+  assert.strictEqual(r2.fetches[0].integrity, "sha384-scalar");
+  assert.strictEqual(r2.loader.simd, false);
+
+  // 3. meta("fw-wasm-simd") selected when WebAssembly.validate returns true.
+  const r3 = await runCase({
+    validateResult: true,
+    metaSimd: "/_fw/assets/app.deadbeef0123.simd.wasm",
+    metaSimdSri: "sha384-simd-meta"
+  });
+  assert.strictEqual(r3.fetches[0].url, "/_fw/assets/app.deadbeef0123.simd.wasm");
+  assert.strictEqual(r3.fetches[0].integrity, "sha384-simd-meta");
+
+  // 4. opts.wasmSimdUrl overrides manifest and meta.
+  const r4 = await runCase({
+    validateResult: true,
+    metaSimd: "/_fw/assets/meta.simd.wasm",
+    loaderOpts: {
+      wasmSimdUrl: "/_fw/assets/opts.simd.wasm",
+      wasmSimdIntegrity: "sha384-simd-opts"
+    }
+  });
+  assert.strictEqual(r4.fetches[0].url, "/_fw/assets/opts.simd.wasm");
+  assert.strictEqual(r4.fetches[0].integrity, "sha384-simd-opts");
+
+  // 5. Fallback to scalar when WebAssembly.validate throws.
+  const r5 = await runCase({
+    validateThrows: true,
+    metaSimd: "/_fw/assets/app.deadbeef0123.simd.wasm",
+    metaSimdSri: "sha384-simd-meta"
+  });
+  assert.strictEqual(r5.fetches[0].url, "/_fw/assets/app.deadbeef0123.wasm");
+  assert.strictEqual(r5.fetches[0].integrity, "sha384-scalar");
+  assert.strictEqual(r5.loader.simd, false);
+
+  // 6. Real V8 WebAssembly.validate check via the exact probe bytes in LoaderJS.
+  const probe = new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]);
+  assert.strictEqual(typeof WebAssembly.validate(probe), "boolean");
+
+  console.log("ALL_LOADER_SIMD_SCENARIOS_OK");
+})().catch((err) => { console.error(err); process.exit(1); });
+`
+	harnessPath := filepath.Join(dir, "test_simd.cjs")
+	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(nodeBin, harnessPath, loaderPath).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "ALL_LOADER_SIMD_SCENARIOS_OK") {
+		t.Fatalf("LoaderJS SIMD test failed: err=%v\n%s", err, string(out))
+	}
+}
+
+func TestReleaseDualSIMDEmitsBothVariantsAndManifest(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/dualsimd\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "cmd", "client"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "cmd", "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cmd", "client", "main.go"), []byte("//go:build js && wasm\n\npackage main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cmd", "server", "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Default()
+	cfg.Build.WasmOpt = "off"
+	cfg.Build.Compress = []string{"br", "gz"}
+
+	res, err := Release(context.Background(), ReleaseOptions{
+		ProjectDir: dir,
+		Config:     cfg,
+		DualSIMD:   true,
+	})
+	if err != nil {
+		t.Fatalf("Release(DualSIMD=true) err = %v", err)
+	}
+	wantSIMD := "app." + res.Wasm.BuildHash + ".simd.wasm"
+	if res.Wasm.WasmSIMD != wantSIMD {
+		t.Fatalf("WasmSIMD = %q, want %q", res.Wasm.WasmSIMD, wantSIMD)
+	}
+	if !strings.HasPrefix(res.Wasm.WasmSIMDIntegrity, "sha384-") {
+		t.Fatalf("WasmSIMDIntegrity = %q, want sha384- prefix", res.Wasm.WasmSIMDIntegrity)
+	}
+	for _, name := range []string{
+		res.Wasm.WasmFile,
+		res.Wasm.WasmFile + ".br",
+		res.Wasm.WasmFile + ".gz",
+		res.Wasm.WasmSIMD,
+		res.Wasm.WasmSIMD + ".br",
+		res.Wasm.WasmSIMD + ".gz",
+	} {
+		fi, statErr := os.Stat(filepath.Join(res.Wasm.OutDir, name))
+		if statErr != nil || fi.Size() == 0 {
+			t.Fatalf("expected non-empty release artifact %s (err=%v)", name, statErr)
+		}
+	}
+
+	rawManifest, err := os.ReadFile(filepath.Join(res.Wasm.OutDir, "fw-manifest.json"))
+	if err != nil {
+		t.Fatalf("read fw-manifest.json: %v", err)
+	}
+	var m config.Manifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		t.Fatalf("unmarshal fw-manifest.json: %v", err)
+	}
+	if m.Assets.WasmSIMD != wantSIMD {
+		t.Fatalf("manifest wasmSimd = %q, want %q", m.Assets.WasmSIMD, wantSIMD)
+	}
+	if m.Assets.WasmSIMDIntegrity != res.Wasm.WasmSIMDIntegrity {
+		t.Fatalf("manifest wasmSimdIntegrity = %q, want %q", m.Assets.WasmSIMDIntegrity, res.Wasm.WasmSIMDIntegrity)
+	}
+	if m.SRI[wantSIMD] != res.Wasm.WasmSIMDIntegrity {
+		t.Fatalf("manifest sri[%s] = %q, want %q", wantSIMD, m.SRI[wantSIMD], res.Wasm.WasmSIMDIntegrity)
 	}
 }

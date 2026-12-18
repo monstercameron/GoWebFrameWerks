@@ -78,6 +78,7 @@ var wasmDepsPackages = []string{
 	"./web/scheduler",
 	"./web/vitals",
 	"./replay",
+	"./column",
 }
 
 var wasmTestPackages = []string{
@@ -111,6 +112,7 @@ var wasmTestPackages = []string{
 	"./web/interop",
 	"./web/scheduler",
 	"./web/vitals",
+	"./column",
 }
 
 var bannedWasmDeps = []string{

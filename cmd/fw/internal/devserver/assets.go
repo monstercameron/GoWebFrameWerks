@@ -1029,6 +1029,41 @@ const ClientJS = `(() => {
     }
   }
 
+  function reloadStylesheets(ts) {
+    const stamp = encodeURIComponent(String(ts || Date.now()));
+    const links = typeof document.querySelectorAll === "function"
+      ? document.querySelectorAll('link[rel="stylesheet"]')
+      : [];
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i];
+      if (!link) continue;
+      const rawHref = (typeof link.getAttribute === "function" ? link.getAttribute("href") : "") || link.href || "";
+      if (!rawHref) continue;
+      const hashIdx = rawHref.indexOf("#");
+      const hash = hashIdx >= 0 ? rawHref.slice(hashIdx) : "";
+      const withoutHash = hashIdx >= 0 ? rawHref.slice(0, hashIdx) : rawHref;
+      const qIdx = withoutHash.indexOf("?");
+      const base = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
+      const rawQuery = qIdx >= 0 ? withoutHash.slice(qIdx + 1) : "";
+      const parts = [];
+      if (rawQuery) {
+        const segs = rawQuery.split("&");
+        for (let j = 0; j < segs.length; j++) {
+          const seg = segs[j];
+          if (!seg || seg.indexOf("_fwcss=") === 0) continue;
+          parts.push(seg);
+        }
+      }
+      parts.push("_fwcss=" + stamp);
+      const nextHref = base + "?" + parts.join("&") + hash;
+      if ("href" in link) {
+        link.href = nextHref;
+      } else if (typeof link.setAttribute === "function") {
+        link.setAttribute("href", nextHref);
+      }
+    }
+  }
+
   function connectAgentWS(predecessor) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(proto + "//" + location.host + "/_fw/agent-ws");
@@ -1046,6 +1081,8 @@ const ClientJS = `(() => {
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
       if (msg.type === "navigate" && msg.url) {
         location.assign(msg.url);
+      } else if (msg.type === "css-reload") {
+        reloadStylesheets(msg.ts);
       } else if (msg.type === "reload") {
         if (msg.hard || !msg.wasmURL) {
           reloadWithState(!msg.hard && msg.preserveState !== false);

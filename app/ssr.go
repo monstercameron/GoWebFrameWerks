@@ -1432,12 +1432,16 @@ func (a *App) buildDocumentSlots(
 
 	var preloadNode h.Node = h.None()
 	if assets.wasm != "" {
-		preloadNode = h.Elem("link",
+		attrs := []h.Item{
 			h.Rel("preload"),
 			h.As("fetch"),
-			h.Href("/_fw/assets/"+assets.wasm),
+			h.Href("/_fw/assets/" + assets.wasm),
 			h.CrossOrigin("anonymous"),
-		)
+		}
+		if sri := assets.sri[assets.wasm]; sri != "" {
+			attrs = append(attrs, h.Attr("integrity", sri))
+		}
+		preloadNode = h.Elem("link", attrs...)
 	}
 
 	styleAttrs := []h.Item{h.Data("fw-css", "")}

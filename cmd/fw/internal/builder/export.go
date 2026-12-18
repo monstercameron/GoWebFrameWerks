@@ -117,6 +117,7 @@ func Export(opts ExportOptions) (ExportResult, error) {
 			seen[name] = true
 		}
 		addAsset(manifest.Assets.Wasm)
+		addAsset(manifest.Assets.WasmSIMD)
 		addAsset(manifest.Assets.WasmExec)
 		addAsset(manifest.Assets.Loader)
 
@@ -125,8 +126,8 @@ func Export(opts ExportOptions) (ExportResult, error) {
 			addAsset("wasm_exec.js")
 		}
 
-		exportOrder := make([]string, 0, 4)
-		for _, cand := range []string{manifest.Assets.Wasm, manifest.Assets.WasmExec, manifest.Assets.Loader, "wasm_exec.js"} {
+		exportOrder := make([]string, 0, 5)
+		for _, cand := range []string{manifest.Assets.Wasm, manifest.Assets.WasmSIMD, manifest.Assets.WasmExec, manifest.Assets.Loader, "wasm_exec.js"} {
 			if cand != "" && seen[cand] {
 				exportOrder = append(exportOrder, cand)
 				seen[cand] = false // emit once in deterministic order
@@ -255,6 +256,17 @@ func buildExportIndexHTML(m config.Manifest) []byte {
 		} else {
 			fmt.Fprintf(&headTags, `  <link rel="preload" as="fetch" href="%s" crossorigin="anonymous">`+"\n",
 				html.EscapeString(wasmHref))
+		}
+	}
+	if m.Assets.WasmSIMD != "" {
+		simdHref := "/_fw/assets/" + m.Assets.WasmSIMD
+		fmt.Fprintf(&headTags, `  <meta name="fw-wasm-simd" content="%s">`+"\n", html.EscapeString(simdHref))
+		simdSRI := m.Assets.WasmSIMDIntegrity
+		if simdSRI == "" {
+			simdSRI = m.SRI[m.Assets.WasmSIMD]
+		}
+		if simdSRI != "" {
+			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-simd-sri" content="%s">`+"\n", html.EscapeString(simdSRI))
 		}
 	}
 

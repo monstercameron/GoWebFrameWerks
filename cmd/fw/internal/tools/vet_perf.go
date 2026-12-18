@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -14,7 +15,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 )
 
-// RunPerfVet runs the 5 static performance and scaling trap checks (`fw vet --perf`)
+// RunPerfVet runs the 6 static performance and scaling trap checks (`fw vet --perf`)
 // across non-test Go files under rootDir, attaching machine-readable SuggestedPatch
 // entries so AI agents and `fw fix` can remediate them directly.
 func RunPerfVet(rootDir string) (VetResult, error) {
@@ -82,6 +83,47 @@ func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResul
 	inReactiveWatcher := 0
 	inWatchSync := 0
 	inLoop := 0
+
+	// Track router registrations for FW-VET-ROUTE-SPLIT.
+	routerAliases, routerDot := importIdents(f, "router", true)
+	hasLazyBinary := false
+	type routerReg struct {
+		name      string
+		firstPos  token.Position
+		routes    map[string]bool
+		hasPageFn bool
+	}
+	routerRegs := make(map[string]*routerReg)
+	var routerOrder []string
+	recordRoute := func(recvName string, call *ast.CallExpr, isPageMethod bool) {
+		if recvName == "" || httpAliases[recvName] {
+			return
+		}
+		if !isPageMethod && len(routerAliases) == 0 && !routerDot {
+			lower := strings.ToLower(recvName)
+			if len(httpAliases) > 0 || (!strings.Contains(lower, "mux") && !strings.Contains(lower, "router")) {
+				return
+			}
+		}
+		reg, ok := routerRegs[recvName]
+		if !ok {
+			reg = &routerReg{
+				name:     recvName,
+				firstPos: fset.Position(call.Pos()),
+				routes:   make(map[string]bool),
+			}
+			routerRegs[recvName] = reg
+			routerOrder = append(routerOrder, recvName)
+		}
+		if isPageMethod {
+			reg.hasPageFn = true
+		}
+		key := formatExpr(fset, call.Args[0])
+		if key == "" {
+			key = fmt.Sprintf("@%d", call.Pos())
+		}
+		reg.routes[key] = true
+	}
 
 	var walk func(n ast.Node)
 	walk = func(n ast.Node) {
@@ -239,6 +281,25 @@ func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResul
 				}
 			}
 
+			// Trap 6 (PERF-23): Check router.LazyBinary usage and single-router route counts.
+			if isImportedCall(node, routerAliases, routerDot, "LazyBinary") {
+				hasLazyBinary = true
+			} else if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "LazyBinary" {
+				hasLazyBinary = true
+			} else if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "LazyBinary" {
+				hasLazyBinary = true
+			}
+			if !isNativeOnly && len(node.Args) >= 2 {
+				if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
+					switch sel.Sel.Name {
+					case "Page", "LoadedPage":
+						recordRoute(formatExpr(fset, sel.X), node, true)
+					case "Handle":
+						recordRoute(formatExpr(fset, sel.X), node, false)
+					}
+				}
+			}
+
 			isWS := isImportedCall(node, rxAliases, rxDot, "WatchSync")
 			isWatcher := isWS || isImportedCall(node, rxAliases, rxDot, "Effect", "NewMemo", "NewMemoEqual")
 			if isWatcher {
@@ -269,6 +330,23 @@ func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResul
 		})
 	}
 	walk(f)
+
+	if !isNativeOnly && !hasLazyBinary {
+		for _, name := range routerOrder {
+			reg := routerRegs[name]
+			if len(reg.routes) >= 8 {
+				res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
+					Code:     "FW-VET-ROUTE-SPLIT",
+					Severity: "warning",
+					File:     file,
+					Line:     reg.firstPos.Line,
+					Col:      reg.firstPos.Column,
+					Message:  fmt.Sprintf("router %q registers %d distinct route handlers without router.LazyBinary code splitting", reg.name, len(reg.routes)),
+					Hint:     "Use router.LazyBinary to split heavy secondary routes out of the initial Wasm bundle and router.PrefetchBinary to warm them on hover or idle.",
+				})
+			}
+		}
+	}
 }
 
 func unwrapGenericExpr(expr ast.Expr) ast.Expr {
