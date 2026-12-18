@@ -114,12 +114,15 @@ func watchMemoryPressureWith(
 		owner.OnCleanup(cancel)
 	}
 
-	// If already cancelled (e.g. disposed owner or done ctx), do not spawn a goroutine.
+	// If already cancelled (e.g. disposed owner or done ctx), release the cancel
+	// handle immediately and do not spawn a goroutine.
 	if stopCtx.Err() != nil {
+		cancel()
 		return sig
 	}
 
 	go func() {
+		defer cancel()
 		ticker := time.NewTicker(opts.Interval)
 		defer ticker.Stop()
 		prev := initial
