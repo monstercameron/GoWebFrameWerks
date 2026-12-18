@@ -155,6 +155,12 @@ type EventData struct {
 	ClientY          float64
 	PageX            float64
 	PageY            float64
+	ScreenX          float64
+	ScreenY          float64
+	OffsetX          float64
+	OffsetY          float64
+	MovementX        float64
+	MovementY        float64
 	PointerID        int
 	PointerType      string
 	Pressure         float64

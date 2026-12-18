@@ -6,6 +6,24 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
 
+// W3C MouseEvent.button values identifying which mouse button triggered the event.
+const (
+	MouseButtonPrimary   = 0 // Main button (usually left button or un-initialized state)
+	MouseButtonAuxiliary = 1 // Auxiliary button (usually wheel/middle button)
+	MouseButtonSecondary = 2 // Secondary button (usually right button)
+	MouseButtonBack      = 3 // Fourth button (typically browser Back)
+	MouseButtonForward   = 4 // Fifth button (typically browser Forward)
+)
+
+// W3C MouseEvent.buttons bitmask flags identifying currently depressed mouse buttons.
+const (
+	MouseButtonsPrimary   = 1  // Primary button (usually left)
+	MouseButtonsSecondary = 2  // Secondary button (usually right)
+	MouseButtonsAuxiliary = 4  // Auxiliary button (usually middle/wheel)
+	MouseButtonsBack      = 8  // Fourth button (typically browser Back)
+	MouseButtonsForward   = 16 // Fifth button (typically browser Forward)
+)
+
 // Event represents a portable, synchronously-snapshotted browser DOM event.
 type Event struct {
 	data view.EventData
@@ -55,6 +73,18 @@ func (e Event) Button() int { return e.data.Button }
 // Buttons returns the bitmask of currently depressed mouse/pointer buttons.
 func (e Event) Buttons() int { return e.data.Buttons }
 
+// IsPrimaryButton reports whether the primary (typically left) mouse button triggered the event.
+func (e Event) IsPrimaryButton() bool { return e.data.Button == MouseButtonPrimary }
+
+// IsMiddleButton reports whether the auxiliary (typically middle/wheel) mouse button triggered the event.
+func (e Event) IsMiddleButton() bool { return e.data.Button == MouseButtonAuxiliary }
+
+// IsRightButton reports whether the secondary (typically right) mouse button triggered the event.
+func (e Event) IsRightButton() bool { return e.data.Button == MouseButtonSecondary }
+
+// HasButton reports whether any button in mask is currently depressed in Buttons().
+func (e Event) HasButton(mask int) bool { return e.data.Buttons&mask != 0 }
+
 // Detail returns the UI event detail count (e.g. click count).
 func (e Event) Detail() int { return e.data.Detail }
 
@@ -69,6 +99,24 @@ func (e Event) PageX() float64 { return e.data.PageX }
 
 // PageY returns the vertical document coordinate of a pointer/mouse event.
 func (e Event) PageY() float64 { return e.data.PageY }
+
+// ScreenX returns the horizontal screen coordinate of a pointer/mouse event.
+func (e Event) ScreenX() float64 { return e.data.ScreenX }
+
+// ScreenY returns the vertical screen coordinate of a pointer/mouse event.
+func (e Event) ScreenY() float64 { return e.data.ScreenY }
+
+// OffsetX returns the horizontal coordinate relative to the target element's padding edge.
+func (e Event) OffsetX() float64 { return e.data.OffsetX }
+
+// OffsetY returns the vertical coordinate relative to the target element's padding edge.
+func (e Event) OffsetY() float64 { return e.data.OffsetY }
+
+// MovementX returns the horizontal delta from the previous mousemove/pointermove event.
+func (e Event) MovementX() float64 { return e.data.MovementX }
+
+// MovementY returns the vertical delta from the previous mousemove/pointermove event.
+func (e Event) MovementY() float64 { return e.data.MovementY }
 
 // PointerID returns the unique pointer identifier for pointer events.
 func (e Event) PointerID() int { return e.data.PointerID }
@@ -257,14 +305,41 @@ func OnKeyUp(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("keyup", fn, false, opts)
 }
 
-// OnFocus attaches a focus event listener.
+// Focus and composition event helpers.
+
+// OnFocus attaches a non-bubbling focus event listener.
 func OnFocus(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("focus", fn, false, opts)
 }
 
-// OnBlur attaches a blur event listener.
+// OnBlur attaches a non-bubbling blur event listener.
 func OnBlur(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("blur", fn, false, opts)
+}
+
+// OnFocusIn attaches a bubbling focusin event listener.
+func OnFocusIn(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("focusin", fn, false, opts)
+}
+
+// OnFocusOut attaches a bubbling focusout event listener.
+func OnFocusOut(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("focusout", fn, false, opts)
+}
+
+// OnCompositionStart attaches an IME compositionstart event listener.
+func OnCompositionStart(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("compositionstart", fn, false, opts)
+}
+
+// OnCompositionUpdate attaches an IME compositionupdate event listener.
+func OnCompositionUpdate(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("compositionupdate", fn, false, opts)
+}
+
+// OnCompositionEnd attaches an IME compositionend event listener.
+func OnCompositionEnd(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("compositionend", fn, false, opts)
 }
 
 // OnPointerDown attaches a pointerdown event listener.
@@ -309,14 +384,59 @@ func OnError(fn func(Event), opts ...EventOption) Item {
 
 // Mouse event helpers.
 
+// OnClick attaches a click event listener.
+func OnClick(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("click", fn, false, opts)
+}
+
 // OnDblClick attaches a dblclick event listener.
 func OnDblClick(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("dblclick", fn, false, opts)
 }
 
-// OnContextMenu attaches a contextmenu event listener.
+// OnAuxClick attaches an auxclick event listener (middle, right, back, or forward clicks).
+func OnAuxClick(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("auxclick", fn, false, opts)
+}
+
+// OnContextMenu attaches a contextmenu event listener without suppressing the
+// native browser context menu by default. Use OnRightClick to automatically
+// call preventDefault() synchronously.
 func OnContextMenu(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("contextmenu", fn, false, opts)
+}
+
+// OnRightClick attaches a contextmenu event listener that calls preventDefault()
+// synchronously to suppress the native browser context menu unless AllowDefault()
+// is passed.
+func OnRightClick(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("contextmenu", fn, true, opts)
+}
+
+// OnMiddleClick attaches an auxclick event listener that invokes fn only when
+// the middle/auxiliary mouse button (MouseButtonAuxiliary) triggered the event.
+// It calls e.PreventDefault() for middle clicks unless AllowDefault() is passed.
+func OnMiddleClick(fn func(Event), opts ...EventOption) Item {
+	if fn == nil {
+		return nil
+	}
+	var cfg eventConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt.applyEvent(&cfg)
+		}
+	}
+	autoPrevent := !cfg.allowDefault
+	return buildEventHandler("auxclick", func(e Event) {
+		if !e.IsMiddleButton() {
+			return
+		}
+		if autoPrevent {
+			e.PreventDefault()
+			e.data.DefaultPrevented = true
+		}
+		fn(e)
+	}, false, opts)
 }
 
 // OnMouseDown attaches a mousedown event listener.
@@ -334,14 +454,24 @@ func OnMouseMove(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("mousemove", fn, false, opts)
 }
 
-// OnMouseEnter attaches a mouseenter event listener.
+// OnMouseEnter attaches a non-bubbling mouseenter event listener.
 func OnMouseEnter(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("mouseenter", fn, false, opts)
 }
 
-// OnMouseLeave attaches a mouseleave event listener.
+// OnMouseLeave attaches a non-bubbling mouseleave event listener.
 func OnMouseLeave(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("mouseleave", fn, false, opts)
+}
+
+// OnMouseOver attaches a bubbling mouseover event listener.
+func OnMouseOver(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("mouseover", fn, false, opts)
+}
+
+// OnMouseOut attaches a bubbling mouseout event listener.
+func OnMouseOut(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("mouseout", fn, false, opts)
 }
 
 // Pointer and wheel event helpers.
@@ -351,14 +481,34 @@ func OnPointerCancel(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("pointercancel", fn, false, opts)
 }
 
-// OnPointerEnter attaches a pointerenter event listener.
+// OnPointerEnter attaches a non-bubbling pointerenter event listener.
 func OnPointerEnter(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("pointerenter", fn, false, opts)
 }
 
-// OnPointerLeave attaches a pointerleave event listener.
+// OnPointerLeave attaches a non-bubbling pointerleave event listener.
 func OnPointerLeave(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("pointerleave", fn, false, opts)
+}
+
+// OnPointerOver attaches a bubbling pointerover event listener.
+func OnPointerOver(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("pointerover", fn, false, opts)
+}
+
+// OnPointerOut attaches a bubbling pointerout event listener.
+func OnPointerOut(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("pointerout", fn, false, opts)
+}
+
+// OnGotPointerCapture attaches a gotpointercapture event listener.
+func OnGotPointerCapture(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("gotpointercapture", fn, false, opts)
+}
+
+// OnLostPointerCapture attaches a lostpointercapture event listener.
+func OnLostPointerCapture(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("lostpointercapture", fn, false, opts)
 }
 
 // OnWheel attaches a wheel event listener.
@@ -389,6 +539,11 @@ func OnTouchCancel(fn func(Event), opts ...EventOption) Item {
 }
 
 // Drag and drop event helpers.
+
+// OnDrag attaches a drag event listener.
+func OnDrag(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("drag", fn, false, opts)
+}
 
 // OnDragStart attaches a dragstart event listener.
 func OnDragStart(fn func(Event), opts ...EventOption) Item {
@@ -429,6 +584,17 @@ func OnCut(fn func(Event), opts ...EventOption) Item {
 
 // Form and input event helpers.
 
+// OnSubmit attaches a submit event listener that calls preventDefault()
+// synchronously by default unless AllowDefault() is passed.
+func OnSubmit(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("submit", fn, true, opts)
+}
+
+// OnFormData attaches a formdata event listener.
+func OnFormData(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("formdata", fn, false, opts)
+}
+
 // OnBeforeInput attaches a beforeinput event listener.
 func OnBeforeInput(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("beforeinput", fn, false, opts)
@@ -449,7 +615,12 @@ func OnSelect(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("select", fn, false, opts)
 }
 
-// Scroll, motion, and interactive HTML event helpers.
+// OnSelectionChange attaches a selectionchange event listener.
+func OnSelectionChange(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("selectionchange", fn, false, opts)
+}
+
+// Scroll, motion, resource, and interactive HTML event helpers.
 
 // OnScroll attaches a scroll event listener.
 func OnScroll(fn func(Event), opts ...EventOption) Item {
@@ -461,14 +632,54 @@ func OnScrollEnd(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("scrollend", fn, false, opts)
 }
 
+// OnResize attaches a resize event listener.
+func OnResize(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("resize", fn, false, opts)
+}
+
+// OnTransitionStart attaches a transitionstart event listener.
+func OnTransitionStart(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("transitionstart", fn, false, opts)
+}
+
+// OnTransitionRun attaches a transitionrun event listener.
+func OnTransitionRun(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("transitionrun", fn, false, opts)
+}
+
 // OnTransitionEnd attaches a transitionend event listener.
 func OnTransitionEnd(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("transitionend", fn, false, opts)
 }
 
+// OnTransitionCancel attaches a transitioncancel event listener.
+func OnTransitionCancel(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("transitioncancel", fn, false, opts)
+}
+
+// OnAnimationStart attaches an animationstart event listener.
+func OnAnimationStart(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("animationstart", fn, false, opts)
+}
+
+// OnAnimationIteration attaches an animationiteration event listener.
+func OnAnimationIteration(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("animationiteration", fn, false, opts)
+}
+
 // OnAnimationEnd attaches an animationend event listener.
 func OnAnimationEnd(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("animationend", fn, false, opts)
+}
+
+// OnAnimationCancel attaches an animationcancel event listener.
+func OnAnimationCancel(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("animationcancel", fn, false, opts)
+}
+
+// OnBeforeToggle attaches a beforetoggle event listener (e.g. for popovers).
+func OnBeforeToggle(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("beforetoggle", fn, false, opts)
 }
 
 // OnToggle attaches a toggle event listener (e.g. for <details> or popovers).
@@ -479,4 +690,116 @@ func OnToggle(fn func(Event), opts ...EventOption) Item {
 // OnCancel attaches a cancel event listener (e.g. for <dialog>).
 func OnCancel(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("cancel", fn, false, opts)
+}
+
+// OnAbort attaches an abort event listener.
+func OnAbort(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("abort", fn, false, opts)
+}
+
+// OnLoadStart attaches a loadstart event listener.
+func OnLoadStart(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("loadstart", fn, false, opts)
+}
+
+// OnLoadEnd attaches a loadend event listener.
+func OnLoadEnd(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("loadend", fn, false, opts)
+}
+
+// OnProgress attaches a progress event listener.
+func OnProgress(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("progress", fn, false, opts)
+}
+
+// HTML media (<audio>/<video>) event helpers.
+
+// OnPlay attaches a play event listener.
+func OnPlay(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("play", fn, false, opts)
+}
+
+// OnPause attaches a pause event listener.
+func OnPause(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("pause", fn, false, opts)
+}
+
+// OnEnded attaches an ended event listener.
+func OnEnded(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("ended", fn, false, opts)
+}
+
+// OnPlaying attaches a playing event listener.
+func OnPlaying(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("playing", fn, false, opts)
+}
+
+// OnWaiting attaches a waiting event listener.
+func OnWaiting(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("waiting", fn, false, opts)
+}
+
+// OnSeeking attaches a seeking event listener.
+func OnSeeking(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("seeking", fn, false, opts)
+}
+
+// OnSeeked attaches a seeked event listener.
+func OnSeeked(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("seeked", fn, false, opts)
+}
+
+// OnTimeUpdate attaches a timeupdate event listener.
+func OnTimeUpdate(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("timeupdate", fn, false, opts)
+}
+
+// OnDurationChange attaches a durationchange event listener.
+func OnDurationChange(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("durationchange", fn, false, opts)
+}
+
+// OnLoadedMetadata attaches a loadedmetadata event listener.
+func OnLoadedMetadata(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("loadedmetadata", fn, false, opts)
+}
+
+// OnLoadedData attaches a loadeddata event listener.
+func OnLoadedData(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("loadeddata", fn, false, opts)
+}
+
+// OnCanPlay attaches a canplay event listener.
+func OnCanPlay(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("canplay", fn, false, opts)
+}
+
+// OnCanPlayThrough attaches a canplaythrough event listener.
+func OnCanPlayThrough(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("canplaythrough", fn, false, opts)
+}
+
+// OnRateChange attaches a ratechange event listener.
+func OnRateChange(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("ratechange", fn, false, opts)
+}
+
+// OnVolumeChange attaches a volumechange event listener.
+func OnVolumeChange(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("volumechange", fn, false, opts)
+}
+
+// OnStalled attaches a stalled event listener.
+func OnStalled(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("stalled", fn, false, opts)
+}
+
+// OnSuspend attaches a suspend event listener.
+func OnSuspend(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("suspend", fn, false, opts)
+}
+
+// OnEmptied attaches an emptied event listener.
+func OnEmptied(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("emptied", fn, false, opts)
 }

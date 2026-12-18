@@ -1513,7 +1513,46 @@ func (e *TestEl) CSSVar(name string) (string, bool) {
 	return v, ok
 }
 
+func isNonBubblingEvent(name string) bool {
+	switch name {
+	case "mouseenter", "mouseleave", "pointerenter", "pointerleave",
+		"focus", "blur",
+		"close", "cancel", "invalid", "scroll", "scrollend", "resize", "selectionchange",
+		"load", "error", "abort", "loadstart", "loadend", "progress",
+		"toggle", "beforetoggle",
+		"play", "pause", "ended", "playing", "waiting", "seeking", "seeked",
+		"timeupdate", "durationchange", "loadedmetadata", "loadeddata",
+		"canplay", "canplaythrough", "ratechange", "volumechange",
+		"stalled", "suspend", "emptied":
+		return true
+	default:
+		return false
+	}
+}
+
+func mouseButtonsMask(button int) int {
+	switch button {
+	case h.MouseButtonPrimary:
+		return h.MouseButtonsPrimary
+	case h.MouseButtonAuxiliary:
+		return h.MouseButtonsAuxiliary
+	case h.MouseButtonSecondary:
+		return h.MouseButtonsSecondary
+	case h.MouseButtonBack:
+		return h.MouseButtonsBack
+	case h.MouseButtonForward:
+		return h.MouseButtonsForward
+	default:
+		return 0
+	}
+}
+
 func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool) {
+	name = strings.ToLower(name)
+	if data.Type == "" {
+		data.Type = name
+	}
+
 	var stopped bool
 	data.PreventFn = func() {
 		prevented = true
@@ -1532,12 +1571,22 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 	}
 	e.dom.mu.RUnlock()
 
-	for _, target := range chain {
+	if len(chain) == 0 {
+		return false
+	}
+
+	invokeNode := func(target *domNode, captureOnly, bubbleOnly bool) {
 		e.dom.mu.RLock()
 		handlers := append([]view.EventHandler(nil), target.events[name]...)
 		e.dom.mu.RUnlock()
 
 		for _, hnd := range handlers {
+			if captureOnly && !hnd.Capture {
+				continue
+			}
+			if bubbleOnly && hnd.Capture {
+				continue
+			}
 			if hnd.Prevent {
 				prevented = true
 				data.DefaultPrevented = true
@@ -1549,10 +1598,37 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 				hnd.Fn(data)
 			}
 		}
-		if stopped {
-			break
+	}
+
+	// Capture phase: ancestors from root down to target's parent.
+	for i := len(chain) - 1; i >= 1 && !stopped; i-- {
+		invokeNode(chain[i], true, false)
+	}
+
+	// Target phase: all handlers attached directly to the target element.
+	if !stopped {
+		invokeNode(chain[0], false, false)
+	}
+
+	// Bubble phase: ancestors from target's parent up to root (only for bubbling events).
+	if !stopped && !isNonBubblingEvent(name) {
+		for i := 1; i < len(chain) && !stopped; i++ {
+			invokeNode(chain[i], false, true)
 		}
 	}
+
+	return prevented
+}
+
+// DispatchEvent dispatches an arbitrary DOM event on the element with the
+// provided snapshot data, flushes reactive updates, and reports whether
+// PreventDefault was invoked.
+func (e *TestEl) DispatchEvent(name string, data view.EventData) bool {
+	e.t.Helper()
+	e.mustExist("DispatchEvent")
+
+	prevented := e.dispatchEvent(name, data)
+	e.dom.Flush()
 	return prevented
 }
 
@@ -1583,7 +1659,11 @@ func (e *TestEl) Click() {
 		return
 	}
 
-	prevented := e.dispatchEvent("click", view.EventData{})
+	prevented := e.dispatchEvent("click", view.EventData{
+		Type:   "click",
+		Button: h.MouseButtonPrimary,
+		Detail: 1,
+	})
 
 	if tag == "input" && typ == "checkbox" && !prevented {
 		next := !checked
@@ -1607,6 +1687,172 @@ func (e *TestEl) Click() {
 	}
 
 	e.dom.Flush()
+}
+
+// RightClick dispatches a bubbling contextmenu event with Button=2 and Buttons=2,
+// flushes reactive updates, and reports whether the default context menu was prevented.
+func (e *TestEl) RightClick() bool {
+	e.t.Helper()
+	e.mustExist("RightClick")
+
+	prevented := e.dispatchEvent("contextmenu", view.EventData{
+		Type:    "contextmenu",
+		Button:  h.MouseButtonSecondary,
+		Buttons: h.MouseButtonsSecondary,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// RightClickAt dispatches a bubbling contextmenu event at the specified viewport
+// coordinates with Button=2 and Buttons=2, flushes reactive updates, and reports
+// whether the default context menu was prevented.
+func (e *TestEl) RightClickAt(clientX, clientY float64) bool {
+	e.t.Helper()
+	e.mustExist("RightClickAt")
+
+	prevented := e.dispatchEvent("contextmenu", view.EventData{
+		Type:    "contextmenu",
+		Button:  h.MouseButtonSecondary,
+		Buttons: h.MouseButtonsSecondary,
+		ClientX: clientX,
+		ClientY: clientY,
+		PageX:   clientX,
+		PageY:   clientY,
+		OffsetX: clientX,
+		OffsetY: clientY,
+		ScreenX: clientX,
+		ScreenY: clientY,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// DblClick dispatches a bubbling dblclick event with Detail=2, flushes reactive
+// updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) DblClick() bool {
+	e.t.Helper()
+	e.mustExist("DblClick")
+
+	prevented := e.dispatchEvent("dblclick", view.EventData{
+		Type:   "dblclick",
+		Button: h.MouseButtonPrimary,
+		Detail: 2,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MiddleClick dispatches a bubbling auxclick event with Button=1 (auxiliary/middle
+// button), flushes reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MiddleClick() bool {
+	e.t.Helper()
+	e.mustExist("MiddleClick")
+
+	prevented := e.dispatchEvent("auxclick", view.EventData{
+		Type:    "auxclick",
+		Button:  h.MouseButtonAuxiliary,
+		Buttons: h.MouseButtonsAuxiliary,
+		Detail:  1,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseDown dispatches a bubbling mousedown event for the given W3C button index,
+// flushes reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseDown(button int) bool {
+	e.t.Helper()
+	e.mustExist("MouseDown")
+
+	prevented := e.dispatchEvent("mousedown", view.EventData{
+		Type:    "mousedown",
+		Button:  button,
+		Buttons: mouseButtonsMask(button),
+		Detail:  1,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseUp dispatches a bubbling mouseup event for the given W3C button index,
+// flushes reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseUp(button int) bool {
+	e.t.Helper()
+	e.mustExist("MouseUp")
+
+	prevented := e.dispatchEvent("mouseup", view.EventData{
+		Type:   "mouseup",
+		Button: button,
+		Detail: 1,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseMove dispatches a bubbling mousemove event at (x, y), flushes reactive
+// updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseMove(x, y float64) bool {
+	e.t.Helper()
+	e.mustExist("MouseMove")
+
+	prevented := e.dispatchEvent("mousemove", view.EventData{
+		Type:    "mousemove",
+		ClientX: x,
+		ClientY: y,
+		PageX:   x,
+		PageY:   y,
+		OffsetX: x,
+		OffsetY: y,
+		ScreenX: x,
+		ScreenY: y,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseEnter dispatches a non-bubbling mouseenter event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseEnter() bool {
+	e.t.Helper()
+	e.mustExist("MouseEnter")
+
+	prevented := e.dispatchEvent("mouseenter", view.EventData{Type: "mouseenter"})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseLeave dispatches a non-bubbling mouseleave event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseLeave() bool {
+	e.t.Helper()
+	e.mustExist("MouseLeave")
+
+	prevented := e.dispatchEvent("mouseleave", view.EventData{Type: "mouseleave"})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseOver dispatches a bubbling mouseover event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseOver() bool {
+	e.t.Helper()
+	e.mustExist("MouseOver")
+
+	prevented := e.dispatchEvent("mouseover", view.EventData{Type: "mouseover"})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseOut dispatches a bubbling mouseout event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseOut() bool {
+	e.t.Helper()
+	e.mustExist("MouseOut")
+
+	prevented := e.dispatchEvent("mouseout", view.EventData{Type: "mouseout"})
+	e.dom.Flush()
+	return prevented
 }
 
 // Input updates the element's value, invokes BindValueItem.Write if present,

@@ -1841,3 +1841,287 @@ func TestComboboxIMEComposingAndBindValue(t *testing.T) {
 		t.Fatalf("combobox input DOM value after option select = %q, want Rust", got)
 	}
 }
+
+func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
+	t.Run("outside pointerdown, mousedown, focusin, and window blur dismiss conditionally mounted Menu", func(t *testing.T) {
+		var (
+			m        *Menu
+			selected []string
+			changes  []bool
+		)
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			m = NewMenu(ctx, MenuOptions{
+				Items: []MenuItem{
+					{ID: "oc-copy", Label: "Copy", OnSelect: func() { selected = append(selected, "Copy") }},
+					{ID: "oc-disabled", Label: "Disabled", Disabled: true},
+				},
+				OnOpenChange: func(open bool) {
+					changes = append(changes, open)
+				},
+			})
+			return h.Div(
+				h.Button(m.Trigger(), h.TestID("trigger"), h.T("Actions")),
+				h.If(m.Open().Get, func(_ context.Context) h.Node {
+					return h.Div(
+						m.Menu(),
+						h.TestID("menu"),
+						h.Button(m.Item(0), h.TestID("item-0"), h.T("Copy")),
+						h.Button(m.Item(1), h.TestID("item-1"), h.T("Disabled")),
+					)
+				}),
+			)
+		})
+
+		trigger := dom.ByTestID("trigger")
+
+		// Outside primary pointerdown closes open menu.
+		trigger.Click()
+		if !m.Open().Peek() {
+			t.Fatal("expected menu open after trigger click")
+		}
+		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
+		if m.Open().Peek() {
+			t.Fatal("expected outside primary pointerdown to close menu")
+		}
+
+		// Secondary button (right-click) outside does not close; primary mousedown closes.
+		trigger.Click()
+		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 2})
+		dom.DispatchDocumentEvent("mousedown", view.EventData{Button: 2})
+		if !m.Open().Peek() {
+			t.Fatal("non-primary outside click should not close menu")
+		}
+		dom.DispatchDocumentEvent("mousedown", view.EventData{Button: 0})
+		if m.Open().Peek() {
+			t.Fatal("expected outside primary mousedown to close menu")
+		}
+
+		// Focus moving to an element outside menu & trigger closes menu.
+		trigger.Click()
+		dom.DispatchDocumentEvent("focusin", view.EventData{})
+		if m.Open().Peek() {
+			t.Fatal("expected outside focusin to close menu")
+		}
+
+		// Window blur closes menu.
+		trigger.Click()
+		dom.DispatchWindowEvent("blur", view.EventData{})
+		if m.Open().Peek() {
+			t.Fatal("expected window blur to close menu")
+		}
+
+		// Clicking disabled item keeps menu open; clicking enabled item selects and closes.
+		trigger.Click()
+		dom.ByTestID("item-1").Click()
+		if !m.Open().Peek() || len(selected) != 0 {
+			t.Fatalf("disabled item click: open=%v selected=%v, want true/[]", m.Open().Peek(), selected)
+		}
+		dom.ByTestID("item-0").Click()
+		if m.Open().Peek() || !slices.Equal(selected, []string{"Copy"}) {
+			t.Fatalf("enabled item click: open=%v selected=%v, want false/[Copy]", m.Open().Peek(), selected)
+		}
+		if got := dom.FocusedID(); got != m.TriggerID() {
+			t.Fatalf("focus after item select = %q, want %q", got, m.TriggerID())
+		}
+
+		// Clicking trigger twice toggles open -> closed cleanly.
+		trigger.Click()
+		if !m.Open().Peek() {
+			t.Fatal("expected open on trigger click")
+		}
+		trigger.Click()
+		if m.Open().Peek() {
+			t.Fatal("expected closed on second trigger click")
+		}
+
+		// Listeners are cleaned up while unmounted; extra outside events are no-ops.
+		prevLen := len(changes)
+		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
+		dom.DispatchDocumentEvent("mousedown", view.EventData{Button: 0})
+		dom.DispatchDocumentEvent("focusin", view.EventData{})
+		dom.DispatchWindowEvent("blur", view.EventData{})
+		if len(changes) != prevLen {
+			t.Fatalf("closed/unmounted menu emitted unexpected OnOpenChange: %v", changes[prevLen:])
+		}
+	})
+
+	t.Run("capture guards keep menu open on inside clicks, trigger toggle, and internal focus handoff", func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+
+		var selected []string
+		m := NewMenu(ctx, MenuOptions{
+			Items: []MenuItem{
+				{ID: "cg-0", Label: "Edit", OnSelect: func() { selected = append(selected, "Edit") }},
+				{ID: "cg-1", Label: "Delete"},
+			},
+		})
+
+		type eventSet struct {
+			capture map[string][]view.EventHandler
+			bubble  map[string][]view.EventHandler
+			doc     map[string][]view.EventHandler
+		}
+		extract := func(items []h.Item) *eventSet {
+			es := &eventSet{
+				capture: make(map[string][]view.EventHandler),
+				bubble:  make(map[string][]view.EventHandler),
+				doc:     make(map[string][]view.EventHandler),
+			}
+			for _, it := range items {
+				switch v := it.(type) {
+				case view.EventHandler:
+					if v.Capture {
+						es.capture[v.Event] = append(es.capture[v.Event], v)
+					} else {
+						es.bubble[v.Event] = append(es.bubble[v.Event], v)
+					}
+				case view.GlobalEventHandler:
+					if v.Target == "document" {
+						es.doc[v.Handler.Event] = append(es.doc[v.Handler.Event], v.Handler)
+					}
+				}
+			}
+			return es
+		}
+		runList := func(list []view.EventHandler, data view.EventData) (stopped bool) {
+			data.PreventFn = func() { data.DefaultPrevented = true }
+			data.StopFn = func() { stopped = true }
+			for _, hnd := range list {
+				if hnd.Stop {
+					stopped = true
+				}
+				if hnd.Fn != nil {
+					hnd.Fn(data)
+				}
+			}
+			return stopped
+		}
+
+		trigEv := extract(m.TriggerAttrs())
+		menuEv := extract(m.MenuAttrs())
+
+		// Simulate real browser dispatch on target: capture on target -> bubble on target -> document bubbling.
+		dispatchOn := func(target *eventSet, ev string, data view.EventData) (bubbleStopped bool) {
+			if target != nil {
+				runList(target.capture[ev], data)
+				bubbleStopped = runList(target.bubble[ev], data)
+			}
+			runList(menuEv.doc[ev], data)
+			return bubbleStopped
+		}
+
+		// Open menu via trigger click.
+		dispatchOn(trigEv, "pointerdown", view.EventData{Button: 0})
+		dispatchOn(trigEv, "mousedown", view.EventData{Button: 0})
+		dispatchOn(trigEv, "click", view.EventData{Button: 0})
+		if !m.Open().Peek() {
+			t.Fatal("expected menu open after trigger click sequence")
+		}
+
+		// Inside-menu pointerdown & mousedown keep menu open and stop bubbling propagation.
+		if stopped := dispatchOn(menuEv, "pointerdown", view.EventData{Button: 0}); !stopped {
+			t.Fatal("expected MenuAttrs bubbling pointerdown to call StopPropagation()")
+		}
+		if !m.Open().Peek() {
+			t.Fatal("inside-menu pointerdown must keep menu open")
+		}
+		if stopped := dispatchOn(menuEv, "mousedown", view.EventData{Button: 0}); !stopped {
+			t.Fatal("expected MenuAttrs bubbling mousedown to call StopPropagation()")
+		}
+		if !m.Open().Peek() {
+			t.Fatal("inside-menu mousedown must keep menu open")
+		}
+
+		// Internal focus handoff (trigger -> menuitem, menuitem -> menuitem, menuitem -> trigger) keeps menu open.
+		dispatchOn(menuEv, "focusin", view.EventData{})
+		if !m.Open().Peek() {
+			t.Fatal("focusin inside menu must keep menu open")
+		}
+		dispatchOn(trigEv, "focusin", view.EventData{})
+		if !m.Open().Peek() {
+			t.Fatal("focusin on trigger must keep menu open")
+		}
+
+		// Clicking trigger while open: pointerdown + mousedown + focusin keep it open so click toggles cleanly closed!
+		dispatchOn(trigEv, "pointerdown", view.EventData{Button: 0})
+		dispatchOn(trigEv, "mousedown", view.EventData{Button: 0})
+		dispatchOn(trigEv, "focusin", view.EventData{})
+		if !m.Open().Peek() {
+			t.Fatal("trigger mousedown/pointerdown must not prematurely close before click toggle")
+		}
+		dispatchOn(trigEv, "click", view.EventData{Button: 0})
+		if m.Open().Peek() {
+			t.Fatal("trigger click while open must toggle menu cleanly closed")
+		}
+
+		// Reopen, then click outside (nil target -> only document listeners fire) closes menu.
+		m.Show()
+		dispatchOn(nil, "pointerdown", view.EventData{Button: 0})
+		if m.Open().Peek() {
+			t.Fatal("outside pointerdown must close menu")
+		}
+
+		// Reopen, then focus moves outside (nil target -> only document focusin fires) closes menu.
+		m.Show()
+		dispatchOn(nil, "focusin", view.EventData{})
+		if m.Open().Peek() {
+			t.Fatal("outside focusin must close menu")
+		}
+
+		// Reopen, click inside menu, and activate item 0 -> OnSelect runs and menu closes.
+		m.Show()
+		dispatchOn(menuEv, "pointerdown", view.EventData{Button: 0})
+		dispatchOn(menuEv, "mousedown", view.EventData{Button: 0})
+		m.Select(0)
+		if m.Open().Peek() || !slices.Equal(selected, []string{"Edit"}) {
+			t.Fatalf("after inside select: open=%v selected=%v, want false/[Edit]", m.Open().Peek(), selected)
+		}
+	})
+
+	t.Run("always-mounted Menu ignores outside events while closed and dismisses when open", func(t *testing.T) {
+		var (
+			m       *Menu
+			changes []bool
+		)
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			m = NewMenu(ctx, MenuOptions{
+				Items: []MenuItem{{ID: "am-oc-0", Label: "One"}},
+				OnOpenChange: func(open bool) {
+					changes = append(changes, open)
+				},
+			})
+			return h.Div(
+				h.Button(m.Trigger(), h.TestID("trigger"), h.T("Menu")),
+				h.Div(
+					m.Menu(),
+					h.TestID("menu"),
+					h.Button(m.Item(0), h.TestID("item-0"), h.T("One")),
+				),
+			)
+		})
+
+		// While closed, outside events are no-ops.
+		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
+		dom.DispatchDocumentEvent("mousedown", view.EventData{Button: 0})
+		dom.DispatchDocumentEvent("focusin", view.EventData{})
+		dom.DispatchWindowEvent("blur", view.EventData{})
+		if len(changes) != 0 {
+			t.Fatalf("expected 0 OnOpenChange while closed, got %v", changes)
+		}
+
+		// Open and dismiss via outside pointerdown.
+		dom.ByTestID("trigger").Click()
+		if !m.Open().Peek() {
+			t.Fatal("expected always-mounted menu open")
+		}
+		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
+		if m.Open().Peek() {
+			t.Fatal("expected always-mounted menu closed after outside pointerdown")
+		}
+		if !slices.Equal(changes, []bool{true, false}) {
+			t.Fatalf("OnOpenChange = %v, want [true false]", changes)
+		}
+	})
+}

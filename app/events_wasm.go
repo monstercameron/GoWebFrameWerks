@@ -149,27 +149,24 @@ func isDirectOnlyEvent(name string) bool {
 
 func isNonBubblingDelegatedEvent(name string) bool {
 	switch name {
-	case "close", "cancel", "invalid", "scroll", "scrollend", "load", "error", "toggle", "beforetoggle",
-		"gotpointercapture", "lostpointercapture",
-		"play", "pause", "ended", "timeupdate", "canplay", "canplaythrough", "progress",
-		"abort", "durationchange", "emptied", "loadstart", "stalled", "waiting",
-		"loadeddata", "loadedmetadata", "volumechange",
-		"ratechange", "seeked", "seeking", "suspend":
+	case "focus", "blur",
+		"close", "cancel", "invalid", "scroll", "scrollend", "resize", "selectionchange",
+		"load", "error", "abort", "loadstart", "loadend", "progress",
+		"toggle", "beforetoggle",
+		"play", "pause", "ended", "playing", "waiting", "seeking", "seeked",
+		"timeupdate", "durationchange", "loadedmetadata", "loadeddata",
+		"canplay", "canplaythrough", "ratechange", "volumechange",
+		"stalled", "suspend", "emptied":
 		return true
 	default:
 		return false
 	}
 }
 
-func mapDelegatedEvent(name string, capture bool) (domEvent string, logicalEvent string) {
-	if !capture {
-		switch name {
-		case "focus":
-			return "focusin", "focus"
-		case "blur":
-			return "focusout", "blur"
-		}
-	}
+func mapDelegatedEvent(name string, _ bool) (domEvent string, logicalEvent string) {
+	// focus and blur are delegated in capture phase as non-bubbling events so
+	// explicit bubbling focusin/focusout listeners dispatch cleanly without
+	// colliding with focus/blur.
 	return name, name
 }
 
@@ -361,14 +358,6 @@ func (em *eventManager) attachBindChange(ctx context.Context, el js.Value, onCha
 
 func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 	logicalEvent := domEvent
-	if !capture {
-		switch domEvent {
-		case "focusin":
-			logicalEvent = "focus"
-		case "focusout":
-			logicalEvent = "blur"
-		}
-	}
 
 	target := ev.Get("target")
 	if target.IsUndefined() || target.IsNull() {
@@ -419,14 +408,18 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 }
 
 func callBindElCallback(fn func(js.Value), el js.Value) {
-	devhook.EnterEventDispatch()
-	defer devhook.LeaveEventDispatch()
+	if devhook.Enabled {
+		devhook.EnterEventDispatch()
+		defer devhook.LeaveEventDispatch()
+	}
 	fn(el)
 }
 
 func callBindVoidCallback(fn func()) {
-	devhook.EnterEventDispatch()
-	defer devhook.LeaveEventDispatch()
+	if devhook.Enabled {
+		devhook.EnterEventDispatch()
+		defer devhook.LeaveEventDispatch()
+	}
 	fn()
 }
 
@@ -540,8 +533,10 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 }
 
 func (em *eventManager) execUserHandlerSync(e *eventEntry, data view.EventData) {
-	devhook.EnterEventDispatch()
-	defer devhook.LeaveEventDispatch()
+	if devhook.Enabled {
+		devhook.EnterEventDispatch()
+		defer devhook.LeaveEventDispatch()
+	}
 	em.execUserHandler(e, data)
 }
 
@@ -583,29 +578,20 @@ func snapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 	}
 
 	// Populate specialized properties strictly by event family so common
-	// click/input events avoid extra JS interop crossings.
+	// keyboard/input events avoid extra JS interop crossings.
 	switch {
 	case evType == "click" || evType == "dblclick" || evType == "auxclick" || evType == "contextmenu" ||
 		strings.HasPrefix(evType, "mouse"):
-		d.Buttons = jsInt(ev.Get("buttons"))
-		d.Detail = jsInt(ev.Get("detail"))
-		d.PageX = jsFloat(ev.Get("pageX"))
-		d.PageY = jsFloat(ev.Get("pageY"))
+		snapshotMouseFields(&d, ev)
 
 	case strings.HasPrefix(evType, "pointer") || evType == "gotpointercapture" || evType == "lostpointercapture":
-		d.Buttons = jsInt(ev.Get("buttons"))
-		d.Detail = jsInt(ev.Get("detail"))
-		d.PageX = jsFloat(ev.Get("pageX"))
-		d.PageY = jsFloat(ev.Get("pageY"))
+		snapshotMouseFields(&d, ev)
 		d.PointerID = jsInt(ev.Get("pointerId"))
 		d.PointerType = jsString(ev.Get("pointerType"))
 		d.Pressure = jsFloat(ev.Get("pressure"))
 
 	case evType == "wheel":
-		d.Buttons = jsInt(ev.Get("buttons"))
-		d.Detail = jsInt(ev.Get("detail"))
-		d.PageX = jsFloat(ev.Get("pageX"))
-		d.PageY = jsFloat(ev.Get("pageY"))
+		snapshotMouseFields(&d, ev)
 		d.DeltaX = jsFloat(ev.Get("deltaX"))
 		d.DeltaY = jsFloat(ev.Get("deltaY"))
 		d.DeltaZ = jsFloat(ev.Get("deltaZ"))
@@ -633,10 +619,7 @@ func snapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 		}
 
 	case evType == "drop" || strings.HasPrefix(evType, "drag"):
-		d.Buttons = jsInt(ev.Get("buttons"))
-		d.Detail = jsInt(ev.Get("detail"))
-		d.PageX = jsFloat(ev.Get("pageX"))
-		d.PageY = jsFloat(ev.Get("pageY"))
+		snapshotMouseFields(&d, ev)
 		if dt := ev.Get("dataTransfer"); !dt.IsUndefined() && !dt.IsNull() {
 			d.DataText = jsPlainTextData(dt)
 			d.FilesCount = jsFilesCount(dt.Get("files"))
@@ -673,6 +656,19 @@ func snapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 		}
 	}
 	return d
+}
+
+func snapshotMouseFields(d *view.EventData, ev js.Value) {
+	d.Buttons = jsInt(ev.Get("buttons"))
+	d.Detail = jsInt(ev.Get("detail"))
+	d.PageX = jsFloat(ev.Get("pageX"))
+	d.PageY = jsFloat(ev.Get("pageY"))
+	d.ScreenX = jsFloat(ev.Get("screenX"))
+	d.ScreenY = jsFloat(ev.Get("screenY"))
+	d.OffsetX = jsFloat(ev.Get("offsetX"))
+	d.OffsetY = jsFloat(ev.Get("offsetY"))
+	d.MovementX = jsFloat(ev.Get("movementX"))
+	d.MovementY = jsFloat(ev.Get("movementY"))
 }
 
 func jsPlainTextData(transfer js.Value) string {
