@@ -21,6 +21,9 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
 		return func() {}
 	}
+	if d < 0 {
+		d = 0
+	}
 
 	var (
 		mu      mutex

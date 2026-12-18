@@ -6,6 +6,7 @@ package router
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -25,6 +26,10 @@ type PageFunc func(ctx context.Context, rc *Context) h.Node
 
 // LayoutFunc wraps a child outlet node in a shared layout shell.
 type LayoutFunc func(ctx context.Context, rc *Context, outlet h.Node) h.Node
+
+// LayoutErrorFunc renders an error fallback inside an enclosing layout when a
+// child route's loader, guard, or render fails.
+type LayoutErrorFunc func(ctx context.Context, err error) h.Node
 
 // GuardFunc evaluates access or redirect policy before a layout or page mounts.
 type GuardFunc func(ctx context.Context, rc *Context) GuardResult
@@ -209,6 +214,22 @@ type routeConfig struct {
 	guards            []GuardFunc
 	keepAlive         bool
 	revalidateOnQuery []string
+	layoutError       LayoutErrorFunc
+	prefetchBinary    string
+	prefetchLoader    func(context.Context, *Context) (any, error)
+	prefetchHooks     []func(context.Context, *Context) error
+}
+
+// WithLayoutError attaches a per-layout error boundary view to a Layout (or route).
+// When a child route's loader, guard, or render fails inside this layout, the
+// nearest enclosing layout error view renders inside its layout chrome instead
+// of replacing the entire application with the global ErrorPage.
+func WithLayoutError(fn func(ctx context.Context, err error) h.Node) RouteOption {
+	return routeOptionFn(func(c *routeConfig) {
+		if fn != nil {
+			c.layoutError = fn
+		}
+	})
 }
 
 // WithGuard attaches a GuardFunc to run before the guarded layout or page mounts.
@@ -245,16 +266,39 @@ type Mux struct {
 	root              *muxRoot
 	prefix            string
 	layouts           []LayoutFunc
+	layoutErrors      []LayoutErrorFunc
 	guards            []GuardFunc
+	guardDepths       []int
 	keepAlive         bool
 	revalidateOnQuery []string
 }
 
+type routeExtra struct {
+	layoutErrors   []LayoutErrorFunc
+	guardDepths    []int
+	prefetchBinary string
+	prefetchLoader func(context.Context, *Context) (any, error)
+	prefetchHooks  []func(context.Context, *Context) error
+}
+
 type muxRoot struct {
-	cfg      muxConfig
-	routes   []*compiledRoute
-	notFound PageFunc
-	errPage  func(ctx context.Context, rc *Context, err error) h.Node
+	cfg       muxConfig
+	routes    []*compiledRoute
+	routeMeta map[*compiledRoute]*routeExtra
+	notFound  PageFunc
+	errPage   func(ctx context.Context, rc *Context, err error) h.Node
+
+	prefetchMu       sync.Mutex
+	prefetchInFlight map[string]struct{}
+	prefetchCache    map[string]any
+	prefetchOrder    []string
+}
+
+func (r *muxRoot) extraFor(route *compiledRoute) *routeExtra {
+	if r == nil || route == nil || r.routeMeta == nil {
+		return nil
+	}
+	return r.routeMeta[route]
 }
 
 // New creates a new Mux configured with opts.
@@ -320,7 +364,9 @@ func (m *Mux) Prefix(prefix string, fn func(r *Mux)) {
 		root:              m.root,
 		prefix:            joinPrefix(m.prefix, prefix),
 		layouts:           m.layouts,
+		layoutErrors:      m.layoutErrors,
 		guards:            m.guards,
+		guardDepths:       m.guardDepths,
 		keepAlive:         m.keepAlive,
 		revalidateOnQuery: m.revalidateOnQuery,
 	}
@@ -328,7 +374,7 @@ func (m *Mux) Prefix(prefix string, fn func(r *Mux)) {
 }
 
 // Layout wraps all routes registered inside fn with layout and optional RouteOptions
-// (such as WithGuard). Layout is orthogonal to Prefix.
+// (such as WithGuard or WithLayoutError). Layout is orthogonal to Prefix.
 func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 	if m == nil || m.root == nil || fn == nil {
 		return
@@ -339,14 +385,25 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 			opt.applyRoute(&cfg)
 		}
 	}
+	parentDepth := len(m.layouts)
+	addLayer := layout != nil || cfg.layoutError != nil
 	layouts := make([]LayoutFunc, len(m.layouts), len(m.layouts)+1)
 	copy(layouts, m.layouts)
-	if layout != nil {
+	layoutErrors := make([]LayoutErrorFunc, len(m.layoutErrors), len(m.layoutErrors)+1)
+	copy(layoutErrors, m.layoutErrors)
+	if addLayer {
 		layouts = append(layouts, layout)
+		layoutErrors = append(layoutErrors, cfg.layoutError)
 	}
 	guards := make([]GuardFunc, len(m.guards)+len(cfg.guards))
 	copy(guards, m.guards)
 	copy(guards[len(m.guards):], cfg.guards)
+
+	guardDepths := make([]int, len(m.guardDepths)+len(cfg.guards))
+	copy(guardDepths, m.guardDepths)
+	for i := len(m.guardDepths); i < len(guardDepths); i++ {
+		guardDepths[i] = parentDepth
+	}
 
 	reval := make([]string, len(m.revalidateOnQuery)+len(cfg.revalidateOnQuery))
 	copy(reval, m.revalidateOnQuery)
@@ -356,11 +413,26 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 		root:              m.root,
 		prefix:            m.prefix,
 		layouts:           layouts,
+		layoutErrors:      layoutErrors,
 		guards:            guards,
+		guardDepths:       guardDepths,
 		keepAlive:         m.keepAlive || cfg.keepAlive,
 		revalidateOnQuery: reval,
 	}
 	fn(child)
+}
+
+// LayoutWithError wraps all routes registered inside fn with layout and a
+// per-layout error boundary view errView.
+func (m *Mux) LayoutWithError(layout LayoutFunc, errView func(ctx context.Context, err error) h.Node, fn func(r *Mux), opts ...RouteOption) {
+	if errView == nil {
+		m.Layout(layout, fn, opts...)
+		return
+	}
+	allOpts := make([]RouteOption, 0, len(opts)+1)
+	allOpts = append(allOpts, WithLayoutError(errView))
+	allOpts = append(allOpts, opts...)
+	m.Layout(layout, fn, allOpts...)
 }
 
 // NotFound registers the fallback page rendered when no route matches.
@@ -396,21 +468,54 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 	copy(guards, m.guards)
 	copy(guards[len(m.guards):], cfg.guards)
 
-	layouts := make([]LayoutFunc, len(m.layouts))
+	guardDepths := make([]int, len(m.guardDepths)+len(cfg.guards))
+	copy(guardDepths, m.guardDepths)
+	routeDepth := len(m.layouts)
+	for i := len(m.guardDepths); i < len(guardDepths); i++ {
+		guardDepths[i] = routeDepth
+	}
+
+	layouts := make([]LayoutFunc, len(m.layouts), len(m.layouts)+1)
 	copy(layouts, m.layouts)
+	layoutErrors := make([]LayoutErrorFunc, len(m.layoutErrors), len(m.layoutErrors)+1)
+	copy(layoutErrors, m.layoutErrors)
+	if cfg.layoutError != nil {
+		layouts = append(layouts, nil)
+		layoutErrors = append(layoutErrors, cfg.layoutError)
+	}
 
 	reval := make([]string, len(m.revalidateOnQuery)+len(cfg.revalidateOnQuery))
 	copy(reval, m.revalidateOnQuery)
 	copy(reval[len(m.revalidateOnQuery):], cfg.revalidateOnQuery)
 
-	m.root.routes = append(m.root.routes, &compiledRoute{
+	compiled := &compiledRoute{
 		pattern:           parsed,
 		page:              page,
 		layouts:           layouts,
 		guards:            guards,
 		keepAlive:         m.keepAlive || cfg.keepAlive,
 		revalidateOnQuery: reval,
-	})
+	}
+	m.root.routes = append(m.root.routes, compiled)
+
+	hasExtra := len(layoutErrors) > 0 || len(guardDepths) > 0 || cfg.prefetchBinary != "" || cfg.prefetchLoader != nil || len(cfg.prefetchHooks) > 0
+	if hasExtra {
+		if m.root.routeMeta == nil {
+			m.root.routeMeta = make(map[*compiledRoute]*routeExtra)
+		}
+		var hooks []func(context.Context, *Context) error
+		if len(cfg.prefetchHooks) > 0 {
+			hooks = make([]func(context.Context, *Context) error, len(cfg.prefetchHooks))
+			copy(hooks, cfg.prefetchHooks)
+		}
+		m.root.routeMeta[compiled] = &routeExtra{
+			layoutErrors:   layoutErrors,
+			guardDepths:    guardDepths,
+			prefetchBinary: cfg.prefetchBinary,
+			prefetchLoader: cfg.prefetchLoader,
+			prefetchHooks:  hooks,
+		}
+	}
 }
 
 // Page adapts a Component constructor into a PageFunc.
@@ -488,6 +593,9 @@ func loadWithBoot[T any](ctx context.Context, rc *Context, loader func(context.C
 			if err := codec.Unmarshal(raw, &dst); err == nil {
 				return dst, nil
 			}
+		}
+		if prefetched, ok := takePrefetched[T](rc); ok {
+			return prefetched, nil
 		}
 	}
 	val, err := loader(ctx, rc)

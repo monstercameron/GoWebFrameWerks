@@ -28,22 +28,31 @@ type source interface {
 type depEdge struct {
 	comp        *compNode
 	src         source
+	nextDep     *depEdge
+	prevDep     *depEdge
+	nextSub     *depEdge
+	prevSub     *depEdge
 	seenVersion uint64
 	used        bool
-
-	nextDep *depEdge
-	prevDep *depEdge
-
-	nextSub *depEdge
-	prevSub *depEdge
 }
 
 type compNode struct {
 	rt            *Runtime
 	owner         *Owner
+	depsHead      *depEdge
+	nextOwnerComp *compNode
+	cleanups      []func()
+	runFn         func(t *Track)
+	memo          *memoCore
+	evalDone      chan struct{}
+	waitingOn     atomicPointer[compNode]
+	inlineTrack   Track
+	inlineDep     depEdge
+
 	creationID    uint64
 	lastFlushGen  uint64
 	flushRuns     int
+	gen           uint32
 	ownerDepth    uint16
 	state         compState
 	isMemo        bool
@@ -52,21 +61,6 @@ type compNode struct {
 	watchDone     bool
 	inlineDepUsed bool
 	disposed      atomicBool
-	gen           uint32
-	inlineTrack   Track
-	inlineDep     depEdge
-
-	depsHead      *depEdge
-	nextOwnerComp *compNode
-	cleanups      []func()
-
-	// For Effect / Watch:
-	runFn func(t *Track)
-
-	// For Memo:
-	memo      *memoCore
-	evalDone  chan struct{}
-	waitingOn atomicPointer[compNode]
 }
 
 type memoCore struct {
@@ -127,6 +121,21 @@ func (c *compNode) runCleanups() {
 }
 
 func (c *compNode) unlinkAllDeps() {
+	if d := c.depsHead; d != nil && d.nextDep == nil {
+		c.depsHead = nil
+		d.prevDep = nil
+		if d.src != nil {
+			d.src.removeSub(d)
+			d.src = nil
+		}
+		if d == &c.inlineDep {
+			d.comp = nil
+			d.seenVersion = 0
+			d.used = false
+			c.inlineDepUsed = false
+		}
+		return
+	}
 	for e := c.depsHead; e != nil; {
 		next := e.nextDep
 		e.nextDep = nil
@@ -182,15 +191,20 @@ func (c *compNode) markDepsUnused() {
 }
 
 func (c *compNode) trackSource(src source, ver uint64) {
-	for e := c.depsHead; e != nil; e = e.nextDep {
-		if e.src == src {
-			e.used = true
-			e.seenVersion = ver
+	if d := c.depsHead; d != nil {
+		if d.src == src {
+			d.used = true
+			d.seenVersion = ver
 			return
 		}
-	}
-	var e *depEdge
-	if c.depsHead == nil && !c.inlineDepUsed {
+		for e := d.nextDep; e != nil; e = e.nextDep {
+			if e.src == src {
+				e.used = true
+				e.seenVersion = ver
+				return
+			}
+		}
+	} else if !c.inlineDepUsed {
 		c.inlineDepUsed = true
 		c.inlineDep = depEdge{
 			comp:        c,
@@ -198,18 +212,19 @@ func (c *compNode) trackSource(src source, ver uint64) {
 			seenVersion: ver,
 			used:        true,
 		}
-		e = &c.inlineDep
-	} else {
-		e = &depEdge{
-			comp:        c,
-			src:         src,
-			seenVersion: ver,
-			used:        true,
-			nextDep:     c.depsHead,
-		}
-		if c.depsHead != nil {
-			c.depsHead.prevDep = e
-		}
+		c.depsHead = &c.inlineDep
+		src.addSub(&c.inlineDep)
+		return
+	}
+	e := &depEdge{
+		comp:        c,
+		src:         src,
+		seenVersion: ver,
+		used:        true,
+		nextDep:     c.depsHead,
+	}
+	if c.depsHead != nil {
+		c.depsHead.prevDep = e
 	}
 	c.depsHead = e
 	src.addSub(e)
@@ -223,39 +238,6 @@ func (c *compNode) depsChangedLocked(rt *Runtime) bool {
 		}
 	}
 	return false
-}
-
-func (c *compNode) execute() {
-	if c.disposed.Load() {
-		return
-	}
-	if len(c.cleanups) > 0 {
-		c.runCleanups()
-	}
-	c.markDepsUnused()
-	c.gen++
-	var t *Track
-	if isProduction {
-		c.inlineTrack = Track{
-			node:  c,
-			gen:   c.gen,
-			owner: c.owner,
-			rt:    c.rt,
-		}
-		t = &c.inlineTrack
-	} else {
-		t = &Track{
-			node:  c,
-			gen:   c.gen,
-			owner: c.owner,
-			rt:    c.rt,
-		}
-	}
-	defer func() {
-		c.gen++
-		c.unlinkUnusedDeps()
-	}()
-	c.runFn(t)
 }
 
 func (c *compNode) disposeLocked() bool {
@@ -272,8 +254,12 @@ func (c *compNode) disposeLocked() bool {
 }
 
 func (c *compNode) finishDispose() {
-	c.runCleanups()
-	c.unlinkAllDeps()
+	if len(c.cleanups) > 0 {
+		c.runCleanups()
+	}
+	if c.depsHead != nil {
+		c.unlinkAllDeps()
+	}
 	c.runFn = nil
 	c.owner = nil
 	c.memo = nil
@@ -491,54 +477,93 @@ func (s *Signal[T]) Set(next T) {
 	}
 	s.val = next
 	s.ver.Add(1)
-
+	head := s.subsHead
+	if head == nil {
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		}
+		return
+	}
+	if head.nextSub == nil {
+		c := head.comp
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		}
+		notifySingleSub(c)
+		return
+	}
 	var stackSubs [8]*compNode
 	subs := stackSubs[:0]
-	for e := s.subsHead; e != nil; e = e.nextSub {
+	for e := head; e != nil; e = e.nextSub {
 		subs = append(subs, e.comp)
 	}
 	s.mu.Unlock()
-
 	if devhook.Enabled && s.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{
-			Kind:   "signal.set",
-			Target: s.devKey,
-		})
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
 	}
+	notifySubscribers(subs)
+}
 
-	if len(subs) == 0 {
+// setChecked updates the Signal's value assuming the caller already verified inequality.
+func (s *Signal[T]) setChecked(next T) {
+	checkMemoWrite()
+
+	s.mu.Lock()
+	s.val = next
+	s.ver.Add(1)
+	head := s.subsHead
+	if head == nil {
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		}
 		return
 	}
-	firstRT := subs[0].rt
-	sameRT := firstRT != nil
-	if sameRT {
-		for i := 1; i < len(subs); i++ {
-			if subs[i].rt != firstRT {
-				sameRT = false
-				break
-			}
+	if head.nextSub == nil {
+		c := head.comp
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
 		}
+		notifySingleSub(c)
+		return
 	}
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	for e := head; e != nil; e = e.nextSub {
+		subs = append(subs, e.comp)
+	}
+	s.mu.Unlock()
+	if devhook.Enabled && s.devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+	}
+	notifySubscribers(subs)
+}
 
-	if sameRT {
-		firstRT.mu.Lock()
-		defer firstRT.unlockAndNotify()
-		if firstRT.flushing || firstRT.evaluating > 0 {
-			for _, c := range subs {
-				firstRT.inbox = append(firstRT.inbox, c)
-			}
+func notifySingleSub(c *compNode) {
+	rt := c.rt
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	if rt.flushing || rt.evaluating > 0 {
+		rt.inbox = append(rt.inbox, c)
+		rt.mu.Unlock()
+		return
+	}
+	markDirtyLocked(rt, c, stateDirty)
+	if rt.batchDepth > 0 {
+		if len(rt.foreignDirty) == 0 {
+			rt.mu.Unlock()
 			return
 		}
-		for _, c := range subs {
-			markDirtyLocked(firstRT, c, stateDirty)
-		}
-		if firstRT.batchDepth == 0 {
-			firstRT.flushLocked()
-		}
+		rt.unlockAndNotify()
 		return
 	}
-
-	notifySubscribersMultiRT(subs)
+	defer rt.unlockAndNotify()
+	rt.flushLocked()
 }
 
 func notifySubscribers(subs []*compNode) {
@@ -557,19 +582,26 @@ func notifySubscribers(subs []*compNode) {
 	}
 	if sameRT {
 		firstRT.mu.Lock()
-		defer firstRT.unlockAndNotify()
 		if firstRT.flushing || firstRT.evaluating > 0 {
 			for _, c := range subs {
 				firstRT.inbox = append(firstRT.inbox, c)
 			}
+			firstRT.mu.Unlock()
 			return
 		}
 		for _, c := range subs {
 			markDirtyLocked(firstRT, c, stateDirty)
 		}
-		if firstRT.batchDepth == 0 {
-			firstRT.flushLocked()
+		if firstRT.batchDepth > 0 {
+			if len(firstRT.foreignDirty) == 0 {
+				firstRT.mu.Unlock()
+				return
+			}
+			firstRT.unlockAndNotify()
+			return
 		}
+		defer firstRT.unlockAndNotify()
+		firstRT.flushLocked()
 		return
 	}
 	notifySubscribersMultiRT(subs)
@@ -813,7 +845,7 @@ func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *T
 				}
 				foreign = c.rt.takeForeignLocked()
 				if c.rt.evaluating == 0 && c.rt.batchDepth == 0 && !c.rt.flushing && c.rt.queue.len() > 0 {
-					foreign = append(foreign, c.rt.queue[0])
+					foreign = append(foreign, c.rt.queue.peek())
 				}
 				if c.rt.didFlush {
 					c.rt.didFlush = false
@@ -948,7 +980,7 @@ func (m *Memo[T]) Get(t *Track) T {
 					}
 					deferredForeign = rt.takeForeignLocked()
 					if rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && rt.queue.len() > 0 {
-						deferredForeign = append(deferredForeign, rt.queue[0])
+						deferredForeign = append(deferredForeign, rt.queue.peek())
 					}
 					if rt.didFlush {
 						rt.didFlush = false

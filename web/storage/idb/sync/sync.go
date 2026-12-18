@@ -6,10 +6,14 @@
 package sync
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"runtime"
 	"sort"
+	"strconv"
+	"strings"
 	gosync "sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -111,6 +115,12 @@ type Options[T any] struct {
 	DB *idb.DB
 	// Store is the IndexedDB object store name.
 	Store string
+	// MetaStore optionally names an IndexedDB object store used to durably
+	// persist pending outbox mutations and the pull cursor across page reloads.
+	// When non-empty, Put/Delete write outbox entries in the same IndexedDB
+	// WriteTx as the record mutation, SyncNow removes pushed outbox entries and
+	// persists the cursor atomically, and Load restores both cursor and outbox.
+	MetaStore string
 	// Codec encodes and decodes items of type T without reflection.
 	// Optional for built-in types ([]byte, string, int, int64, float64, bool).
 	Codec idb.Codec[T]
@@ -158,6 +168,7 @@ type Engine[T any] struct {
 	ctx        context.Context
 	db         *idb.DB
 	store      string
+	metaStore  string
 	codecs     []idb.Codec[T]
 	keyFn      func(T) string
 	updatedAt  func(T) int64
@@ -182,7 +193,8 @@ type Engine[T any] struct {
 	cursor        int64
 	outbox        []outboxEntry[T]
 	outboxIdx     map[string]int
-	reloadPending bool
+	reloadRunning bool
+	reloadDirty   bool
 	closed        bool
 	stopAfter     func() bool
 }
@@ -217,6 +229,7 @@ func New[T any](ctx context.Context, opts Options[T]) *Engine[T] {
 		ctx:        ctx,
 		db:         opts.DB,
 		store:      opts.Store,
+		metaStore:  opts.MetaStore,
 		codecs:     codecs,
 		keyFn:      keyFn,
 		updatedAt:  updatedAt,
@@ -339,6 +352,8 @@ func (e *Engine[T]) Close() {
 
 // Load reads all records from the local IndexedDB store immediately and updates
 // List(), enabling instant offline-first UI rendering without touching the network.
+// When Options.MetaStore is configured, Load also restores the persisted pull
+// cursor and pending outbox mutations from MetaStore.
 func (e *Engine[T]) Load(ctx context.Context) error {
 	if err := e.checkReady(); err != nil {
 		return err
@@ -352,17 +367,79 @@ func (e *Engine[T]) Load(ctx context.Context) error {
 	}
 
 	var items []T
-	err := e.db.ReadTx(ctx, []string{e.store}, func(tx *idb.Tx) error {
+	var hasCursor bool
+	var loadedCursor int64
+	var loadedOutbox []outboxEntry[T]
+
+	err := e.db.ReadTx(ctx, e.dataAndMetaStores(), func(tx *idb.Tx) error {
 		f := idb.GetAll[T](tx, e.store, e.codecs...)
 		idb.Then(tx, f, func(all []T) error {
 			items = all
 			return nil
 		})
+		if e.metaStore != "" {
+			cursorK := e.cursorKey()
+			outboxPfx := e.outboxPrefix()
+			kf := idb.GetAllKeys(tx, e.metaStore)
+			idb.Then(tx, kf, func(keys []string) error {
+				for _, k := range keys {
+					if k == cursorK {
+						cf := idb.TxGet[[]byte](tx, e.metaStore, k)
+						idb.Then(tx, cf, func(raw []byte) error {
+							c, parseErr := strconv.ParseInt(string(raw), 10, 64)
+							if parseErr != nil {
+								return parseErr
+							}
+							loadedCursor = c
+							hasCursor = true
+							return nil
+						})
+					} else if strings.HasPrefix(k, outboxPfx) {
+						of := idb.TxGet[[]byte](tx, e.metaStore, k)
+						idb.Then(tx, of, func(raw []byte) error {
+							entry, decErr := e.decodeOutboxEntry(raw)
+							if decErr != nil {
+								return decErr
+							}
+							loadedOutbox = append(loadedOutbox, entry)
+							return nil
+						})
+					}
+				}
+				return nil
+			})
+		}
 		return nil
 	})
 	if err != nil {
 		e.errSig.Set(err)
 		return err
+	}
+
+	if e.metaStore != "" {
+		sort.SliceStable(loadedOutbox, func(i, j int) bool {
+			return loadedOutbox[i].seq < loadedOutbox[j].seq
+		})
+		var maxSeq uint64
+		newIdx := make(map[string]int, len(loadedOutbox))
+		for i, entry := range loadedOutbox {
+			newIdx[entry.mut.ID] = i
+			if entry.seq > maxSeq {
+				maxSeq = entry.seq
+			}
+		}
+		e.mu.Lock()
+		if hasCursor {
+			e.cursor = loadedCursor
+		}
+		e.outbox = loadedOutbox
+		e.outboxIdx = newIdx
+		if maxSeq > e.seq {
+			e.seq = maxSeq
+		}
+		pending := len(e.outbox)
+		e.mu.Unlock()
+		e.pendingSig.Set(pending)
 	}
 
 	e.sortItems(items)
@@ -391,17 +468,38 @@ func (e *Engine[T]) Put(ctx context.Context, item T) error {
 		return ErrInvalidOptions
 	}
 
-	if err := idb.Put[T](ctx, e.db, e.store, id, item, e.codecs...); err != nil {
-		e.errSig.Set(err)
-		return err
-	}
-
-	pending := e.recordMutation(Mutation[T]{
+	mut := Mutation[T]{
 		Kind:      OpPut,
 		ID:        id,
 		Value:     item,
 		UpdatedAt: e.updatedAt(item),
-	})
+	}
+	seq := e.nextSeq()
+	if e.metaStore != "" {
+		rawEntry, err := e.encodeOutboxEntry(outboxEntry[T]{seq: seq, mut: mut})
+		if err != nil {
+			e.errSig.Set(err)
+			return err
+		}
+		err = e.db.WriteTx(ctx, e.dataAndMetaStores(), func(tx *idb.Tx) error {
+			pf := idb.TxPut[T](tx, e.store, id, item, e.codecs...)
+			idb.Then(tx, pf, func(_ struct{}) error { return nil })
+			mf := idb.TxPut[[]byte](tx, e.metaStore, e.outboxKey(id), rawEntry)
+			idb.Then(tx, mf, func(_ struct{}) error { return nil })
+			return nil
+		})
+		if err != nil {
+			e.errSig.Set(err)
+			return err
+		}
+	} else {
+		if err := idb.Put[T](ctx, e.db, e.store, id, item, e.codecs...); err != nil {
+			e.errSig.Set(err)
+			return err
+		}
+	}
+
+	pending := e.recordMutationSeq(seq, mut)
 
 	e.upsertListItem(id, item)
 	e.pendingSig.Set(pending)
@@ -429,15 +527,36 @@ func (e *Engine[T]) Delete(ctx context.Context, id string) error {
 		return ErrInvalidOptions
 	}
 
-	if err := idb.Delete(ctx, e.db, e.store, id); err != nil {
-		e.errSig.Set(err)
-		return err
-	}
-
-	pending := e.recordMutation(Mutation[T]{
+	mut := Mutation[T]{
 		Kind: OpDelete,
 		ID:   id,
-	})
+	}
+	seq := e.nextSeq()
+	if e.metaStore != "" {
+		rawEntry, err := e.encodeOutboxEntry(outboxEntry[T]{seq: seq, mut: mut})
+		if err != nil {
+			e.errSig.Set(err)
+			return err
+		}
+		err = e.db.WriteTx(ctx, e.dataAndMetaStores(), func(tx *idb.Tx) error {
+			df := idb.TxDelete(tx, e.store, id)
+			idb.Then(tx, df, func(_ struct{}) error { return nil })
+			mf := idb.TxPut[[]byte](tx, e.metaStore, e.outboxKey(id), rawEntry)
+			idb.Then(tx, mf, func(_ struct{}) error { return nil })
+			return nil
+		})
+		if err != nil {
+			e.errSig.Set(err)
+			return err
+		}
+	} else {
+		if err := idb.Delete(ctx, e.db, e.store, id); err != nil {
+			e.errSig.Set(err)
+			return err
+		}
+	}
+
+	pending := e.recordMutationSeq(seq, mut)
 
 	e.list.RemoveKey(id)
 	e.pendingSig.Set(pending)
@@ -490,6 +609,13 @@ func (e *Engine[T]) SyncNow(ctx context.Context) error {
 			e.statusSig.Set(e.statusForError(err))
 			return err
 		}
+		if e.metaStore != "" {
+			if err := e.deletePersistedOutbox(ctx, snapEntries); err != nil {
+				e.errSig.Set(err)
+				e.statusSig.Set(StatusError)
+				return err
+			}
+		}
 		remaining := e.clearPushed(snapEntries)
 		e.pendingSig.Set(remaining)
 	}
@@ -507,7 +633,12 @@ func (e *Engine[T]) SyncNow(ctx context.Context) error {
 			return err
 		}
 
-		merged, err := e.applyRemoteDelta(ctx, remoteItems, deletedIDs)
+		nextCursor := since
+		if serverCursor > nextCursor {
+			nextCursor = serverCursor
+		}
+
+		merged, err := e.applyRemoteDeltaWithCursor(ctx, remoteItems, deletedIDs, since, nextCursor)
 		if err != nil {
 			e.errSig.Set(err)
 			e.statusSig.Set(StatusError)
@@ -515,8 +646,8 @@ func (e *Engine[T]) SyncNow(ctx context.Context) error {
 		}
 
 		e.mu.Lock()
-		if serverCursor > e.cursor {
-			e.cursor = serverCursor
+		if nextCursor > e.cursor {
+			e.cursor = nextCursor
 		}
 		e.mu.Unlock()
 
@@ -530,10 +661,29 @@ func (e *Engine[T]) SyncNow(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine[T]) applyRemoteDelta(ctx context.Context, remoteItems []T, deletedIDs []string) ([]T, error) {
-	var finalItems []T
+type outboxReconcile[T any] struct {
+	id        string
+	seq       uint64
+	drop      bool
+	resolved  T
+	updatedAt int64
+}
 
-	err := e.db.WriteTx(ctx, []string{e.store}, func(tx *idb.Tx) error {
+func (e *Engine[T]) applyRemoteDelta(ctx context.Context, remoteItems []T, deletedIDs []string) ([]T, error) {
+	return e.applyRemoteDeltaWithCursor(ctx, remoteItems, deletedIDs, 0, 0)
+}
+
+func (e *Engine[T]) applyRemoteDeltaWithCursor(
+	ctx context.Context,
+	remoteItems []T,
+	deletedIDs []string,
+	prevCursor int64,
+	nextCursor int64,
+) ([]T, error) {
+	var finalItems []T
+	var reconciles []outboxReconcile[T]
+
+	err := e.db.WriteTx(ctx, e.dataAndMetaStores(), func(tx *idb.Tx) error {
 		f := idb.GetAll[T](tx, e.store, e.codecs...)
 		idb.Then(tx, f, func(localAll []T) error {
 			localMap := make(map[string]T, len(localAll)+len(remoteItems))
@@ -541,13 +691,16 @@ func (e *Engine[T]) applyRemoteDelta(ctx context.Context, remoteItems []T, delet
 				localMap[e.keyFn(item)] = item
 			}
 
-			// Snapshot any concurrent local mutations enqueued while Pull was in flight
-			// so a remote deletion cannot silently wipe a freshly created local edit.
-			dirtyPuts := e.dirtyPutKeys()
+			// Snapshot any pending local mutations so a remote deletion cannot
+			// wipe a local edit and a remote upsert cannot resurrect a pending local delete.
+			dirtyPuts, dirtyDeletes := e.dirtyOutboxKeys()
 
 			for _, remote := range remoteItems {
 				id := e.keyFn(remote)
 				if id == "" {
+					continue
+				}
+				if _, isDirtyDel := dirtyDeletes[id]; isDirtyDel {
 					continue
 				}
 				resolved := remote
@@ -559,6 +712,24 @@ func (e *Engine[T]) applyRemoteDelta(ctx context.Context, remoteItems []T, delet
 				localMap[id] = resolved
 				putFut := idb.TxPut[T](tx, e.store, id, resolved, e.codecs...)
 				idb.Then(tx, putFut, func(_ struct{}) error { return nil })
+
+				if dirtySeq, hasDirtyPut := dirtyPuts[id]; hasDirtyPut {
+					if e.itemsEqual(resolved, remote) {
+						reconciles = append(reconciles, outboxReconcile[T]{
+							id:   id,
+							seq:  dirtySeq,
+							drop: true,
+						})
+					} else {
+						reconciles = append(reconciles, outboxReconcile[T]{
+							id:        id,
+							seq:       dirtySeq,
+							drop:      false,
+							resolved:  resolved,
+							updatedAt: e.updatedAt(resolved),
+						})
+					}
+				}
 			}
 
 			for _, delID := range deletedIDs {
@@ -575,6 +746,58 @@ func (e *Engine[T]) applyRemoteDelta(ctx context.Context, remoteItems []T, delet
 				}
 			}
 
+			if e.metaStore != "" {
+				if len(reconciles) > 0 {
+					byKey := make(map[string]outboxReconcile[T], len(reconciles))
+					for _, rec := range reconciles {
+						byKey[e.outboxKey(rec.id)] = rec
+					}
+					kf := idb.GetAllKeys(tx, e.metaStore)
+					idb.Then(tx, kf, func(keys []string) error {
+						for _, k := range keys {
+							rec, ok := byKey[k]
+							if !ok {
+								continue
+							}
+							key := k
+							action := rec
+							gf := idb.TxGet[[]byte](tx, e.metaStore, key)
+							idb.Then(tx, gf, func(raw []byte) error {
+								storedSeq, valid := decodeOutboxSeq(raw)
+								if !valid || storedSeq != action.seq {
+									return nil
+								}
+								if action.drop {
+									df := idb.TxDelete(tx, e.metaStore, key)
+									idb.Then(tx, df, func(_ struct{}) error { return nil })
+									return nil
+								}
+								updatedRaw, encErr := e.encodeOutboxEntry(outboxEntry[T]{
+									seq: action.seq,
+									mut: Mutation[T]{
+										Kind:      OpPut,
+										ID:        action.id,
+										Value:     action.resolved,
+										UpdatedAt: action.updatedAt,
+									},
+								})
+								if encErr != nil {
+									return encErr
+								}
+								pf := idb.TxPut[[]byte](tx, e.metaStore, key, updatedRaw)
+								idb.Then(tx, pf, func(_ struct{}) error { return nil })
+								return nil
+							})
+						}
+						return nil
+					})
+				}
+				if nextCursor > prevCursor {
+					cf := idb.TxPut[[]byte](tx, e.metaStore, e.cursorKey(), strconv.AppendInt(nil, nextCursor, 10))
+					idb.Then(tx, cf, func(_ struct{}) error { return nil })
+				}
+			}
+
 			finalItems = make([]T, 0, len(localMap))
 			for _, item := range localMap {
 				finalItems = append(finalItems, item)
@@ -585,6 +808,10 @@ func (e *Engine[T]) applyRemoteDelta(ctx context.Context, remoteItems []T, delet
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(reconciles) > 0 {
+		remaining := e.reconcileOutbox(reconciles)
+		e.pendingSig.Set(remaining)
 	}
 	return finalItems, nil
 }
@@ -607,11 +834,24 @@ func (e *Engine[T]) checkReady() error {
 }
 
 func (e *Engine[T]) recordMutation(m Mutation[T]) int {
+	return e.recordMutationSeq(e.nextSeq(), m)
+}
+
+func (e *Engine[T]) nextSeq() uint64 {
 	e.mu.Lock()
 	e.seq++
-	entry := outboxEntry[T]{seq: e.seq, mut: m}
+	s := e.seq
+	e.mu.Unlock()
+	return s
+}
+
+func (e *Engine[T]) recordMutationSeq(seq uint64, m Mutation[T]) int {
+	e.mu.Lock()
+	entry := outboxEntry[T]{seq: seq, mut: m}
 	if idx, exists := e.outboxIdx[m.ID]; exists {
-		e.outbox[idx] = entry
+		if seq >= e.outbox[idx].seq {
+			e.outbox[idx] = entry
+		}
 	} else {
 		e.outboxIdx[m.ID] = len(e.outbox)
 		e.outbox = append(e.outbox, entry)
@@ -657,20 +897,249 @@ func (e *Engine[T]) clearPushed(pushed []outboxEntry[T]) int {
 	return n
 }
 
-func (e *Engine[T]) dirtyPutKeys() map[string]struct{} {
+func (e *Engine[T]) reconcileOutbox(reconciles []outboxReconcile[T]) int {
+	byID := make(map[string]outboxReconcile[T], len(reconciles))
+	for _, rec := range reconciles {
+		byID[rec.id] = rec
+	}
+
+	e.mu.Lock()
+	kept := e.outbox[:0]
+	newIdx := make(map[string]int, len(e.outbox))
+	for _, entry := range e.outbox {
+		if rec, ok := byID[entry.mut.ID]; ok && entry.seq == rec.seq {
+			if rec.drop {
+				continue
+			}
+			entry.mut.Value = rec.resolved
+			entry.mut.UpdatedAt = rec.updatedAt
+		}
+		newIdx[entry.mut.ID] = len(kept)
+		kept = append(kept, entry)
+	}
+	clear(e.outbox[len(kept):])
+	e.outbox = kept
+	e.outboxIdx = newIdx
+	n := len(e.outbox)
+	e.mu.Unlock()
+	return n
+}
+
+func (e *Engine[T]) dirtyOutboxKeys() (puts map[string]uint64, deletes map[string]uint64) {
 	e.mu.Lock()
 	if len(e.outbox) == 0 {
 		e.mu.Unlock()
-		return nil
+		return nil, nil
 	}
-	out := make(map[string]struct{}, len(e.outbox))
+	puts = make(map[string]uint64, len(e.outbox))
+	deletes = make(map[string]uint64)
 	for _, entry := range e.outbox {
 		if entry.mut.Kind == OpPut {
-			out[entry.mut.ID] = struct{}{}
+			puts[entry.mut.ID] = entry.seq
+		} else if entry.mut.Kind == OpDelete {
+			deletes[entry.mut.ID] = entry.seq
 		}
 	}
 	e.mu.Unlock()
-	return out
+	return puts, deletes
+}
+
+func (e *Engine[T]) itemsEqual(a, b T) bool {
+	if e.eq != nil {
+		return e.eq(a, b)
+	}
+	ea, errA := e.encodeItem(a)
+	eb, errB := e.encodeItem(b)
+	if errA == nil && errB == nil {
+		return bytes.Equal(ea, eb)
+	}
+	return false
+}
+
+func (e *Engine[T]) dataAndMetaStores() []string {
+	if e.metaStore == "" || e.metaStore == e.store {
+		return []string{e.store}
+	}
+	return []string{e.store, e.metaStore}
+}
+
+func (e *Engine[T]) metaPrefix() string {
+	return "__fw_sync_meta__:" + strconv.Itoa(len(e.store)) + ":" + e.store + ":"
+}
+
+func (e *Engine[T]) cursorKey() string {
+	return e.metaPrefix() + "cursor"
+}
+
+func (e *Engine[T]) outboxPrefix() string {
+	return e.metaPrefix() + "outbox:"
+}
+
+func (e *Engine[T]) outboxKey(id string) string {
+	return e.outboxPrefix() + id
+}
+
+const (
+	outboxEntryVersion byte = 1
+	outboxHeaderSize        = 1 + 1 + 8 + 8 + 4
+)
+
+func (e *Engine[T]) encodeOutboxEntry(entry outboxEntry[T]) ([]byte, error) {
+	var valBytes []byte
+	if entry.mut.Kind == OpPut {
+		var err error
+		valBytes, err = e.encodeItem(entry.mut.Value)
+		if err != nil {
+			return nil, err
+		}
+	}
+	idLen := len(entry.mut.ID)
+	buf := make([]byte, outboxHeaderSize+idLen+len(valBytes))
+	buf[0] = outboxEntryVersion
+	buf[1] = byte(entry.mut.Kind)
+	binary.BigEndian.PutUint64(buf[2:10], entry.seq)
+	binary.BigEndian.PutUint64(buf[10:18], uint64(entry.mut.UpdatedAt))
+	binary.BigEndian.PutUint32(buf[18:22], uint32(idLen))
+	copy(buf[22:22+idLen], entry.mut.ID)
+	copy(buf[22+idLen:], valBytes)
+	return buf, nil
+}
+
+func (e *Engine[T]) decodeOutboxEntry(raw []byte) (outboxEntry[T], error) {
+	var zero outboxEntry[T]
+	if len(raw) < outboxHeaderSize || raw[0] != outboxEntryVersion {
+		return zero, errors.New("idb/sync: corrupt outbox entry")
+	}
+	kind := OpKind(raw[1])
+	if kind != OpPut && kind != OpDelete {
+		return zero, errors.New("idb/sync: corrupt outbox op kind")
+	}
+	seq := binary.BigEndian.Uint64(raw[2:10])
+	updatedAt := int64(binary.BigEndian.Uint64(raw[10:18]))
+	idLen := int(binary.BigEndian.Uint32(raw[18:22]))
+	if len(raw) < outboxHeaderSize+idLen {
+		return zero, errors.New("idb/sync: truncated outbox entry")
+	}
+	id := string(raw[22 : 22+idLen])
+	var val T
+	if kind == OpPut {
+		var err error
+		val, err = e.decodeItem(raw[22+idLen:])
+		if err != nil {
+			return zero, err
+		}
+	}
+	return outboxEntry[T]{
+		seq: seq,
+		mut: Mutation[T]{
+			Kind:      kind,
+			ID:        id,
+			Value:     val,
+			UpdatedAt: updatedAt,
+		},
+	}, nil
+}
+
+func decodeOutboxSeq(raw []byte) (uint64, bool) {
+	if len(raw) < outboxHeaderSize || raw[0] != outboxEntryVersion {
+		return 0, false
+	}
+	return binary.BigEndian.Uint64(raw[2:10]), true
+}
+
+func (e *Engine[T]) deletePersistedOutbox(ctx context.Context, pushed []outboxEntry[T]) error {
+	pushedByKey := make(map[string]uint64, len(pushed))
+	for _, entry := range pushed {
+		pushedByKey[e.outboxKey(entry.mut.ID)] = entry.seq
+	}
+	return e.db.WriteTx(ctx, []string{e.metaStore}, func(tx *idb.Tx) error {
+		kf := idb.GetAllKeys(tx, e.metaStore)
+		idb.Then(tx, kf, func(keys []string) error {
+			for _, k := range keys {
+				pushedSeq, ok := pushedByKey[k]
+				if !ok {
+					continue
+				}
+				key := k
+				maxSeq := pushedSeq
+				gf := idb.TxGet[[]byte](tx, e.metaStore, key)
+				idb.Then(tx, gf, func(raw []byte) error {
+					if storedSeq, valid := decodeOutboxSeq(raw); !valid || storedSeq <= maxSeq {
+						df := idb.TxDelete(tx, e.metaStore, key)
+						idb.Then(tx, df, func(_ struct{}) error { return nil })
+					}
+					return nil
+				})
+			}
+			return nil
+		})
+		return nil
+	})
+}
+
+func (e *Engine[T]) encodeItem(v T) ([]byte, error) {
+	if len(e.codecs) > 0 && e.codecs[0] != nil {
+		return e.codecs[0].Encode(v)
+	}
+	switch x := any(v).(type) {
+	case []byte:
+		cp := make([]byte, len(x))
+		copy(cp, x)
+		return cp, nil
+	case string:
+		return []byte(x), nil
+	case int:
+		return strconv.AppendInt(nil, int64(x), 10), nil
+	case int64:
+		return strconv.AppendInt(nil, x, 10), nil
+	case float64:
+		return strconv.AppendFloat(nil, x, 'g', -1, 64), nil
+	case bool:
+		return strconv.AppendBool(nil, x), nil
+	default:
+		return nil, idb.ErrNoCodec
+	}
+}
+
+func (e *Engine[T]) decodeItem(data []byte) (T, error) {
+	var zero T
+	if len(e.codecs) > 0 && e.codecs[0] != nil {
+		return e.codecs[0].Decode(data)
+	}
+	switch any(zero).(type) {
+	case []byte:
+		cp := make([]byte, len(data))
+		copy(cp, data)
+		return any(cp).(T), nil
+	case string:
+		return any(string(data)).(T), nil
+	case int:
+		n, err := strconv.Atoi(string(data))
+		if err != nil {
+			return zero, err
+		}
+		return any(n).(T), nil
+	case int64:
+		n, err := strconv.ParseInt(string(data), 10, 64)
+		if err != nil {
+			return zero, err
+		}
+		return any(n).(T), nil
+	case float64:
+		f, err := strconv.ParseFloat(string(data), 64)
+		if err != nil {
+			return zero, err
+		}
+		return any(f).(T), nil
+	case bool:
+		b, err := strconv.ParseBool(string(data))
+		if err != nil {
+			return zero, err
+		}
+		return any(b).(T), nil
+	default:
+		return zero, idb.ErrNoCodec
+	}
 }
 
 func (e *Engine[T]) statusForError(err error) SyncStatus {
@@ -738,35 +1207,40 @@ func (e *Engine[T]) onPeerMessage() {
 		e.mu.Unlock()
 		return
 	}
+	e.reloadDirty = true
+	if e.reloadRunning {
+		e.mu.Unlock()
+		return
+	}
+	e.reloadRunning = true
+	e.mu.Unlock()
+
+	drain := func() {
+		for {
+			e.mu.Lock()
+			if e.closed || !e.reloadDirty {
+				e.reloadRunning = false
+				e.reloadDirty = false
+				e.mu.Unlock()
+				return
+			}
+			e.reloadDirty = false
+			e.mu.Unlock()
+
+			_ = e.Load(e.ctx)
+		}
+	}
+
 	// On js/wasm, BroadcastChannel onmessage executes inside a js.FuncOf
 	// callback where blocking on an IndexedDB transaction channel would deadlock
 	// the JS event loop, so coalesce reloads onto a goroutine.
 	if runtime.GOOS == "js" {
-		if e.reloadPending {
-			e.mu.Unlock()
-			return
-		}
-		e.reloadPending = true
-		e.mu.Unlock()
-		go func() {
-			for {
-				_ = e.Load(e.ctx)
-				e.mu.Lock()
-				if e.closed {
-					e.reloadPending = false
-					e.mu.Unlock()
-					return
-				}
-				e.reloadPending = false
-				e.mu.Unlock()
-				return
-			}
-		}()
+		go drain()
 		return
 	}
-	e.mu.Unlock()
 
 	// On native builds, in-memory IDB ReadTx is synchronous and lock-safe,
-	// yielding deterministic cross-tab convergence without sleeps or races.
-	_ = e.Load(e.ctx)
+	// yielding deterministic cross-tab convergence while still draining any
+	// peer notifications that arrive while a Load is in flight.
+	drain()
 }

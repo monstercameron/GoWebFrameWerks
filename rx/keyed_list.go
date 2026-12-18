@@ -6,10 +6,34 @@ import (
 )
 
 type keyedRow[K comparable, T any] struct {
-	key      K
-	val      Signal[T] // embedded inline: 0 extra heap alloc per row!
-	indexVal atomicInt64
+	list     *KeyedList[K, T]
 	index    *Signal[int] // allocated lazily only if Index.Get(tracked) is called
+	val      Signal[T]    // embedded inline: 0 extra heap alloc per row!
+	key      K
+	indexVal atomicInt64
+}
+
+// keyedRowIndex is a zero-allocation pointer-receiver Read[int] view of keyedRow.
+type keyedRowIndex[K comparable, T any] keyedRow[K, T]
+
+func (r *keyedRowIndex[K, T]) Get(t *Track) int {
+	if t == nil || t == &untrackedSentinel || t.untracked {
+		validateTrack(t)
+		return int(r.indexVal.Load())
+	}
+	l := r.list
+	l.mu.Lock()
+	sig := r.index
+	if sig == nil {
+		sig = New(int(r.indexVal.Load()))
+		r.index = sig
+	}
+	l.mu.Unlock()
+	return sig.Get(t)
+}
+
+func (r *keyedRowIndex[K, T]) Peek() int {
+	return int(r.indexVal.Load())
 }
 
 type indexSync[K comparable, T any] struct {
@@ -44,30 +68,6 @@ func syncIndexSig[K comparable, T any](r *keyedRow[K, T], sig *Signal[int]) {
 	}
 
 	notifySubscribers(subs)
-}
-
-type lazyIndexRead[K comparable, T any] struct {
-	l   *KeyedList[K, T]
-	row *keyedRow[K, T]
-}
-
-func (ir lazyIndexRead[K, T]) Get(t *Track) int {
-	if t == nil || t == &untrackedSentinel || t.untracked {
-		validateTrack(t)
-		return ir.Peek()
-	}
-	ir.l.mu.Lock()
-	sig := ir.row.index
-	if sig == nil {
-		sig = New(int(ir.row.indexVal.Load()))
-		ir.row.index = sig
-	}
-	ir.l.mu.Unlock()
-	return sig.Get(t)
-}
-
-func (ir lazyIndexRead[K, T]) Peek() int {
-	return int(ir.row.indexVal.Load())
 }
 
 // KeyedRow is an immutable snapshot of a row's key and reactive item/index readers
@@ -210,7 +210,7 @@ func (l *KeyedList[K, T]) IndexOf(t *Track, k K) int {
 	}
 	r := l.rows[idx]
 	l.mu.RUnlock()
-	return lazyIndexRead[K, T]{l: l, row: r}.Get(t)
+	return (*keyedRowIndex[K, T])(r).Get(t)
 }
 
 // RowRead returns the per-row item and index readers for key k.
@@ -223,7 +223,7 @@ func (l *KeyedList[K, T]) RowRead(k K) (Read[T], Read[int], bool) {
 	}
 	r := l.rows[idx]
 	l.mu.RUnlock()
-	return &r.val, lazyIndexRead[K, T]{l: l, row: r}, true
+	return &r.val, (*keyedRowIndex[K, T])(r), true
 }
 
 // Keys returns the current slice of keys and subscribes t to structural order changes.
@@ -247,7 +247,7 @@ func (l *KeyedList[K, T]) RowsSnapshot(t *Track) []KeyedRow[K, T] {
 		out[i] = KeyedRow[K, T]{
 			Key:   r.key,
 			Item:  &r.val,
-			Index: lazyIndexRead[K, T]{l: l, row: r},
+			Index: (*keyedRowIndex[K, T])(r),
 		}
 	}
 	l.mu.RUnlock()
@@ -259,7 +259,7 @@ func (l *KeyedList[K, T]) bumpOrder() {
 	l.orderVer++
 	v := l.orderVer
 	l.mu.Unlock()
-	l.orderSig.Set(v)
+	l.orderSig.setChecked(v)
 }
 
 func (l *KeyedList[K, T]) bumpContent() {
@@ -267,7 +267,7 @@ func (l *KeyedList[K, T]) bumpContent() {
 	l.contentVer++
 	v := l.contentVer
 	l.mu.Unlock()
-	l.contentSig.Set(v)
+	l.contentSig.setChecked(v)
 }
 
 // SetAll replaces the list contents while preserving per-row signals for unchanged keys.
@@ -321,6 +321,44 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			}
 			return
 		}
+	}
+
+	// Fast path B: empty -> populated (0 old-map lookups!).
+	if len(l.rows) == 0 && len(items) > 0 {
+		newRows := make([]*keyedRow[K, T], 0, len(items))
+		newByKey := make(map[K]int, len(items))
+		backing := make([]keyedRow[K, T], len(items))
+		backIdx := 0
+		for _, item := range items {
+			k := l.keyFn(item)
+			if dupIdx, exists := newByKey[k]; exists {
+				if !isProduction {
+					l.mu.Unlock()
+					panic(errcode.New(errcode.RXDupKey, "", nil))
+				}
+				newRows[dupIdx].val.val = item
+				continue
+			}
+			idx := len(newRows)
+			newByKey[k] = idx
+			r := &backing[backIdx]
+			backIdx++
+			r.list = l
+			r.key = k
+			r.val.val = item
+			r.val.eq = l.eq
+			r.indexVal.Store(int64(idx))
+			newRows = append(newRows, r)
+		}
+		newLen := len(newRows)
+		l.rows = newRows
+		l.byKey = newByKey
+		l.mu.Unlock()
+
+		l.lenSig.Set(newLen)
+		l.bumpOrder()
+		l.bumpContent()
+		return
 	}
 
 	newRows := make([]*keyedRow[K, T], 0, len(items))
@@ -381,6 +419,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			}
 			r := &backing[backIdx]
 			backIdx++
+			r.list = l
 			r.key = k
 			r.val.val = item
 			r.val.eq = l.eq
@@ -427,6 +466,39 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 		return
 	}
 	l.mu.Lock()
+	if isProduction {
+		backing := make([]keyedRow[K, T], len(items))
+		backIdx := 0
+		added := 0
+		for _, item := range items {
+			k := l.keyFn(item)
+			if _, exists := l.byKey[k]; exists {
+				continue
+			}
+			idx := len(l.rows)
+			r := &backing[backIdx]
+			backIdx++
+			r.list = l
+			r.key = k
+			r.val.val = item
+			r.val.eq = l.eq
+			r.indexVal.Store(int64(idx))
+			l.rows = append(l.rows, r)
+			l.byKey[k] = idx
+			added++
+		}
+		if added == 0 {
+			l.mu.Unlock()
+			return
+		}
+		newLen := len(l.rows)
+		l.mu.Unlock()
+
+		l.lenSig.Set(newLen)
+		l.bumpOrder()
+		l.bumpContent()
+		return
+	}
 	toAdd := make([]*keyedRow[K, T], 0, len(items))
 	backing := make([]keyedRow[K, T], len(items))
 	backIdx := 0
@@ -458,6 +530,7 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 		}
 		r := &backing[backIdx]
 		backIdx++
+		r.list = l
 		r.key = k
 		r.val.val = item
 		r.val.eq = l.eq
@@ -510,6 +583,7 @@ func (l *KeyedList[K, T]) Prepend(items ...T) {
 		seen[k] = struct{}{}
 		r := &backing[backIdx]
 		backIdx++
+		r.list = l
 		r.key = k
 		r.val.val = item
 		r.val.eq = l.eq
@@ -564,8 +638,9 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 		idx = len(l.rows)
 	}
 	r := &keyedRow[K, T]{
-		key: k,
-		val: Signal[T]{val: item, eq: l.eq},
+		list: l,
+		key:  k,
+		val:  Signal[T]{val: item, eq: l.eq},
 	}
 	r.indexVal.Store(int64(idx))
 	l.rows = append(l.rows, nil)
@@ -595,7 +670,7 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 
 // Insert is an alias for InsertAt.
 //
-// Deprecated: Use InsertAt instead. Retained through v1.x for compatibility.
+// Deprecated: Use InsertAt. Retained for v1.x compatibility; scheduled for removal in v2.
 func (l *KeyedList[K, T]) Insert(idx int, item T) {
 	l.InsertAt(idx, item)
 }
@@ -660,7 +735,8 @@ func (l *KeyedList[K, T]) Set(idx int, item T) bool {
 }
 
 // UpdateKey updates the item for key k in O(1) without triggering order notifications.
-// It copies the current value before passing &cur to fn so equality checks work reliably.
+// It copies the current value before passing &cur to fn so equality checks work reliably,
+// and retries via version check if a concurrent writer modifies the row while fn runs.
 func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 	if fn == nil {
 		return false
@@ -674,20 +750,65 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 	r := l.rows[idx]
 	l.mu.RUnlock()
 
-	cur := r.val.Peek()
-	next := cur
-	fn(&next)
-	if l.eq(cur, next) {
+	checkMemoWrite()
+
+	for {
+		r.val.mu.RLock()
+		cur := r.val.val
+		ver := r.val.ver.Load()
+		r.val.mu.RUnlock()
+
+		next := cur
+		fn(&next)
+
+		r.val.mu.Lock()
+		if r.val.ver.Load() != ver {
+			r.val.mu.Unlock()
+			continue
+		}
+		if l.eq(cur, next) {
+			r.val.mu.Unlock()
+			return true
+		}
+		r.val.val = next
+		r.val.ver.Add(1)
+		head := r.val.subsHead
+		if head == nil {
+			r.val.mu.Unlock()
+			if devhook.Enabled && r.val.devKey != "" {
+				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+			}
+			l.bumpContent()
+			return true
+		}
+		if head.nextSub == nil {
+			c := head.comp
+			r.val.mu.Unlock()
+			if devhook.Enabled && r.val.devKey != "" {
+				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+			}
+			notifySingleSub(c)
+			l.bumpContent()
+			return true
+		}
+		var stackSubs [8]*compNode
+		subs := stackSubs[:0]
+		for e := head; e != nil; e = e.nextSub {
+			subs = append(subs, e.comp)
+		}
+		r.val.mu.Unlock()
+		if devhook.Enabled && r.val.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+		}
+		notifySubscribers(subs)
+		l.bumpContent()
 		return true
 	}
-	r.val.Set(next)
-	l.bumpContent()
-	return true
 }
 
 // UpdateByKey is an alias for UpdateKey.
 //
-// Deprecated: Use UpdateKey instead. Retained through v1.x for compatibility.
+// Deprecated: Use UpdateKey. Retained for v1.x compatibility; scheduled for removal in v2.
 func (l *KeyedList[K, T]) UpdateByKey(k K, fn func(*T)) bool {
 	return l.UpdateKey(k, fn)
 }
@@ -729,7 +850,7 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 
 // RemoveByKey is an alias for RemoveKey.
 //
-// Deprecated: Use RemoveKey instead. Retained through v1.x for compatibility.
+// Deprecated: Use RemoveKey. Retained for v1.x compatibility; scheduled for removal in v2.
 func (l *KeyedList[K, T]) RemoveByKey(k K) (T, bool) {
 	return l.RemoveKey(k)
 }

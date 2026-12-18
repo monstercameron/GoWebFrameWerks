@@ -96,19 +96,22 @@ func ValidateVarName(name string) error {
 }
 
 // ValidateCSSValue validates a CSS property value using manual ASCII byte checks,
-// rejecting ';', '{', '}', '\', '</style' (case-insensitive), unbalanced quotes,
-// nul bytes, and 'url(', 'image-set(', and 'expression(' (case-insensitive).
+// rejecting ';', '{', '}', '\', '/*', '</style' (case-insensitive), unbalanced
+// quotes/parentheses/brackets, newlines inside quotes, nul bytes, and 'url(',
+// 'image-set(', and 'expression(' (case-insensitive).
 func ValidateCSSValue(val string) error {
 	if val == "" {
 		return errcode.New(errcode.SecRawCSSEscape, "css value must not be empty", nil)
 	}
 	// Fast SIMD rejection check: when val contains no disallowed delimiter/quote/
-	// escape/nul/'<' byte AND no '(' (required by url(, image-set(, expression(),
+	// escape/nul/'<' byte AND no '(', ')', '[', ']', '/', '\n', '\r', or '\f',
 	// it is guaranteed valid without a per-byte scan.
-	if simdfast.FindCSSUnsafeByte(val) < 0 && strings.IndexByte(val, '(') < 0 {
+	if simdfast.FindCSSUnsafeByte(val) < 0 && strings.IndexAny(val, "()[]/\n\r\f") < 0 {
 		return nil
 	}
 	var inSingle, inDouble bool
+	var stackBuf [16]byte
+	stack := stackBuf[:0]
 	n := len(val)
 	for i := 0; i < n; i++ {
 		b := val[i]
@@ -121,6 +124,14 @@ func ValidateCSSValue(val string) error {
 		switch b {
 		case ';', '{', '}':
 			return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed delimiter", nil)
+		case '\n', '\r', '\f':
+			if inSingle || inDouble {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains newline inside quotes", nil)
+			}
+		case '/':
+			if i+1 < n && val[i+1] == '*' {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed comment sequence /*", nil)
+			}
 		case '\'':
 			if !inDouble {
 				inSingle = !inSingle
@@ -128,6 +139,21 @@ func ValidateCSSValue(val string) error {
 		case '"':
 			if !inSingle {
 				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				stack = append(stack, ')')
+			}
+		case '[':
+			if !inSingle && !inDouble {
+				stack = append(stack, ']')
+			}
+		case ')', ']':
+			if !inSingle && !inDouble {
+				if len(stack) == 0 || stack[len(stack)-1] != b {
+					return errcode.New(errcode.SecRawCSSEscape, "css value contains unbalanced parentheses or brackets", nil)
+				}
+				stack = stack[:len(stack)-1]
 			}
 		case '<':
 			if hasPrefixFoldASCII(val[i:], "</style") {
@@ -149,6 +175,9 @@ func ValidateCSSValue(val string) error {
 	}
 	if inSingle || inDouble {
 		return errcode.New(errcode.SecRawCSSEscape, "css value contains unbalanced quotes", nil)
+	}
+	if len(stack) != 0 {
+		return errcode.New(errcode.SecRawCSSEscape, "css value contains unbalanced parentheses or brackets", nil)
 	}
 	return nil
 }

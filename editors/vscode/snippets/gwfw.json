@@ -1,0 +1,180 @@
+{
+  "GoWebFrameWerks Component": {
+    "prefix": "fwcomp",
+    "description": "Idiomatic GWFW v1.1.0 reactive component returning h.Node",
+    "body": [
+      "func ${1:Counter}(ctx context.Context) h.Node {",
+      "\t${2:count} := rx.New(${3:0})",
+      "",
+      "\treturn h.Div(",
+      "\t\ttw.Class(\"${4:flex flex-col gap-3 p-4 rounded-lg border border-slate-200 bg-white}\"),",
+      "\t\th.H2(tw.Class(\"text-lg font-semibold text-slate-900\"), h.T(\"${5:Title}\")),",
+      "\t\th.P(tw.Class(\"text-sm text-slate-600\"), h.BindText(func(t *rx.Track) string {",
+      "\t\t\treturn strconv.Itoa(${2:count}.Get(t))",
+      "\t\t})),",
+      "\t\th.Button(",
+      "\t\t\ttw.Class(\"px-3 py-1.5 rounded-md bg-blue-600 text-white hover:bg-blue-700 cursor-pointer\"),",
+      "\t\t\th.Type(\"button\"),",
+      "\t\t\th.Click(func() {",
+      "\t\t\t\t${2:count}.Update(func(n int) int { return n + 1 })",
+      "\t\t\t}),",
+      "\t\t\th.T(\"${6:Increment}\"),",
+      "\t\t),",
+      "\t)",
+      "}"
+    ]
+  },
+  "GoWebFrameWerks Signal & Memo": {
+    "prefix": "fwsig",
+    "description": "Reactive rx.New signal with derived rx.NewMemo",
+    "body": [
+      "${1:value} := rx.New(${2:0})",
+      "${3:derived} := rx.NewMemo(ctx, func(t *rx.Track) ${4:int} {",
+      "\treturn ${1:value}.Get(t)${5}",
+      "})"
+    ]
+  },
+  "GoWebFrameWerks Store": {
+    "prefix": "fwstore",
+    "description": "Fine-grained rx.NewStore with Update and FieldScoped lens",
+    "body": [
+      "type ${1:AppState} struct {",
+      "\t${2:Count} ${3:int}",
+      "}",
+      "",
+      "${4:store} := rx.NewStore(${1:AppState}{${2:Count}: ${5:0}})",
+      "${6:fieldSig} := rx.FieldScoped(ctx, ${4:store}, rx.Lens[${1:AppState}, ${3:int}]{",
+      "\tGet: func(s ${1:AppState}) ${3:int} { return s.${2:Count} },",
+      "\tSet: func(s *${1:AppState}, v ${3:int}) { s.${2:Count} = v },",
+      "})",
+      "${4:store}.Update(func(s *${1:AppState}) {",
+      "\ts.${2:Count}++",
+      "})"
+    ]
+  },
+  "GoWebFrameWerks Keyed For": {
+    "prefix": "fwfor",
+    "description": "Keyed list rendering with rx.NewKeyedList and h.For",
+    "body": [
+      "h.For(${1:items}, func(rowCtx context.Context, item rx.Read[${2:Item}], idx rx.Read[int]) h.Node {",
+      "\treturn h.Div(",
+      "\t\ttw.Class(\"${3:flex items-center justify-between py-2 border-b border-slate-200}\"),",
+      "\t\th.Span(h.BindText(func(t *rx.Track) string {",
+      "\t\t\treturn item.Get(t).${4:Label}",
+      "\t\t})),",
+      "\t)",
+      "})"
+    ]
+  },
+  "GoWebFrameWerks Conditional If": {
+    "prefix": "fwif",
+    "description": "Reactive conditional rendering with h.If",
+    "body": [
+      "h.If(${1:cond}.Get, func(branchCtx context.Context) h.Node {",
+      "\treturn h.Div(",
+      "\t\ttw.Class(\"${2:p-3 rounded-md bg-slate-100}\"),",
+      "\t\t${3:h.T(\"Visible\")},",
+      "\t)",
+      "})"
+    ]
+  },
+  "GoWebFrameWerks A11y Menu": {
+    "prefix": "fwmenu",
+    "description": "Headless WAI-ARIA APG menu using a11y.NewMenu",
+    "body": [
+      "${1:menu} := a11y.NewMenu(ctx, a11y.MenuOptions{",
+      "\tItems: []a11y.MenuItem{",
+      "\t\t{ID: \"${2:edit}\", Label: \"${3:Edit}\", OnSelect: func() { ${4} }},",
+      "\t\t{ID: \"${5:delete}\", Label: \"${6:Delete}\", OnSelect: func() { ${7} }},",
+      "\t},",
+      "})",
+      "",
+      "h.Div(",
+      "\ttw.Class(\"relative inline-block\"),",
+      "\th.Button(${1:menu}.Trigger(), tw.Class(\"px-3 py-1.5 rounded-md border border-slate-300\"), h.T(\"${8:Actions}\")),",
+      "\th.If(${1:menu}.Open().Get, func(_ context.Context) h.Node {",
+      "\t\treturn h.Div(",
+      "\t\t\t${1:menu}.Menu(),",
+      "\t\t\ttw.Class(\"absolute mt-1 min-w-0 rounded-md bg-white shadow-lg border border-slate-200 p-1\"),",
+      "\t\t\th.Button(${1:menu}.Item(0), tw.Class(\"block w-full text-left px-3 py-1.5 rounded hover:bg-slate-100\"), h.T(\"${3:Edit}\")),",
+      "\t\t\th.Button(${1:menu}.Item(1), tw.Class(\"block w-full text-left px-3 py-1.5 rounded hover:bg-slate-100\"), h.T(\"${6:Delete}\")),",
+      "\t\t)",
+      "\t}),",
+      ")"
+    ]
+  },
+  "GoWebFrameWerks A11y Dialog": {
+    "prefix": "fwdialog",
+    "description": "Headless WAI-ARIA APG modal dialog using a11y.NewDialog",
+    "body": [
+      "${1:dlg} := a11y.NewDialog(ctx, a11y.DialogOptions{",
+      "\tAnnounceTitle: \"${2:Confirm action}\",",
+      "\tCloseOnBackdrop: true,",
+      "})",
+      "",
+      "h.Div(",
+      "\th.Button(${1:dlg}.Trigger(), tw.Class(\"px-3 py-1.5 rounded-md bg-blue-600 text-white\"), h.T(\"${3:Open Dialog}\")),",
+      "\th.If(${1:dlg}.Open().Get, func(_ context.Context) h.Node {",
+      "\t\treturn h.Div(",
+      "\t\t\t${1:dlg}.Backdrop(),",
+      "\t\t\ttw.Class(\"fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60\"),",
+      "\t\t\th.Div(",
+      "\t\t\t\t${1:dlg}.Dialog(),",
+      "\t\t\t\ttw.Class(\"w-full max-w-md rounded-xl bg-white p-6 shadow-xl\"),",
+      "\t\t\t\th.H2(${1:dlg}.Title(), tw.Class(\"text-lg font-semibold\"), h.T(\"${2:Confirm action}\")),",
+      "\t\t\t\th.P(${1:dlg}.Desc(), tw.Class(\"mt-2 text-sm text-slate-600\"), h.T(\"${4:Are you sure?}\")),",
+      "\t\t\t\th.Div(",
+      "\t\t\t\t\ttw.Class(\"mt-4 flex justify-end gap-2\"),",
+      "\t\t\t\t\th.Button(h.Type(\"button\"), h.Click(${1:dlg}.Close), tw.Class(\"px-3 py-1.5 rounded-md border\"), h.T(\"Cancel\")),",
+      "\t\t\t\t),",
+      "\t\t\t),",
+      "\t\t)",
+      "\t}),",
+      ")"
+    ]
+  },
+  "GoWebFrameWerks Router Setup": {
+    "prefix": "fwroute",
+    "description": "Typed router.New mux with Handle and Link",
+    "body": [
+      "${1:mux} := router.New()",
+      "${1:mux}.Handle(\"${2:/items/{id\\}}\", func(ctx context.Context, rc *router.Context) h.Node {",
+      "\tid := rc.Param(\"${3:id}\")",
+      "\treturn h.Div(",
+      "\t\ttw.Class(\"p-4\"),",
+      "\t\th.T(\"Item: \" + id),",
+      "\t\trouter.Link(\"${4:/}\", h.T(\"Back\")),",
+      "\t)",
+      "})"
+    ]
+  },
+  "GoWebFrameWerks Typed RPC": {
+    "prefix": "fwrpc",
+    "description": "End-to-end typed rpc.Query / rpc.Action contract and server handler",
+    "body": [
+      "var ${1:getItem} = rpc.Query[${2:string}, ${3:ItemDTO}](${4:reg}, \"${5:items.get}\", rpc.AllowGET())",
+      "",
+      "rpc.Handle(${4:reg}, ${1:getItem}, func(ctx context.Context, ${6:id} ${2:string}) (${3:ItemDTO}, error) {",
+      "\treturn ${3:ItemDTO}{${7}}, nil",
+      "})"
+    ]
+  },
+  "GoWebFrameWerks Testkit Mount": {
+    "prefix": "fwtest",
+    "description": "Headless component test using testkit.Mount",
+    "body": [
+      "func Test${1:Component}(t *testing.T) {",
+      "\tdom := testkit.Mount(t, func(ctx context.Context) h.Node {",
+      "\t\treturn ${2:Counter}(ctx)",
+      "\t})",
+      "\tdom.Flush()",
+      "",
+      "\t${3:dom.ByRole(\"button\", \"Increment\").Click()}",
+      "\tdom.Flush()",
+      "\tif got := dom.ByTestID(\"${4:count}\").Text(); got != \"${5:1}\" {",
+      "\t\tt.Fatalf(\"got %q, want %q\", got, \"${5:1}\")",
+      "\t}",
+      "}"
+    ]
+  }
+}

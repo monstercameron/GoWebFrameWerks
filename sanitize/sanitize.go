@@ -457,7 +457,7 @@ func HTML(raw string, policy Policy) SafeHTML {
 		writeSanitizedAttrs(&out, attrPart, policy)
 		out.WriteByte('>')
 
-		if !voidTags[tagName] && !selfClosing {
+		if !voidTags[tagName] {
 			openStack = append(openStack, tagName)
 		}
 	}

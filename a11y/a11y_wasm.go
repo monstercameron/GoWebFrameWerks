@@ -5,6 +5,7 @@ package a11y
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -181,17 +182,53 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		}
 	}
 
-	focusables := queryFocusables(el)
-	if len(focusables) > 0 {
-		focusables[0].Call("focus")
-	} else {
-		if !el.Call("hasAttribute", "tabindex").Bool() {
-			el.Call("setAttribute", "tabindex", "-1")
+	tryFocusInitial := func() bool {
+		if opts.InitialFocus == nil {
+			return false
 		}
-		el.Call("focus")
+		target, ok := opts.InitialFocus.JS()
+		if !ok || target.IsUndefined() || target.IsNull() {
+			return false
+		}
+		if !target.Get("isConnected").Bool() {
+			return false
+		}
+		if !target.Equal(el) && !el.Call("contains", target).Bool() {
+			return false
+		}
+		if target.Get("disabled").Bool() {
+			return false
+		}
+		if target.Get("focus").Type() != js.TypeFunction {
+			return false
+		}
+		target.Call("focus")
+		return true
+	}
+
+	focusedInitial := tryFocusInitial()
+	if !focusedInitial {
+		focusables := queryFocusables(el)
+		if len(focusables) > 0 {
+			focusables[0].Call("focus")
+		} else {
+			if !el.Call("hasAttribute", "tabindex").Bool() {
+				el.Call("setAttribute", "tabindex", "-1")
+			}
+			el.Call("focus")
+		}
 	}
 
 	trapEntry := wasmTrapStack.push()
+	var released atomic.Bool
+	if opts.InitialFocus != nil && !focusedInitial {
+		rx.AfterCommit(ctx, func() {
+			if released.Load() {
+				return
+			}
+			tryFocusInitial()
+		})
+	}
 
 	keydownFn := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) == 0 {
@@ -200,7 +237,7 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		ev := args[0]
 		key := ev.Get("key").String()
 		if key == "Escape" {
-			if !wasmTrapStack.isTop(trapEntry) {
+			if ev.Get("defaultPrevented").Bool() || !wasmTrapStack.isTop(trapEntry) {
 				return nil
 			}
 			if opts.OnEscape != nil {
@@ -247,6 +284,7 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
+			released.Store(true)
 			wasmTrapStack.remove(trapEntry)
 			doc.Call("removeEventListener", "keydown", keydownFn)
 			keydownFn.Release()
@@ -278,6 +316,12 @@ func queryFocusables(root js.Value) []js.Value {
 	out := make([]js.Value, 0, n)
 	for i := 0; i < n; i++ {
 		node := list.Index(i)
+		if ti := node.Get("tabIndex"); ti.Type() == js.TypeNumber && ti.Int() < 0 {
+			continue
+		}
+		if raw := node.Call("getAttribute", "tabindex"); raw.Type() == js.TypeString && raw.String() == "-1" {
+			continue
+		}
 		if node.Call("getClientRects").Get("length").Int() > 0 {
 			out = append(out, node)
 		}

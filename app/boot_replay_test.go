@@ -43,6 +43,8 @@ func TestBootReplayScriptConstraints(t *testing.T) {
 		"preventDefault",
 		"data-fw",
 		"removeEventListener",
+		"setTimeout",
+		"15000",
 	}
 	for _, needle := range required {
 		if !strings.Contains(BootReplayScript, needle) {
@@ -84,7 +86,21 @@ const doc = {
 	},
 };
 
-const sandbox = { document: doc };
+const timers = [];
+const clearedTimers = [];
+let nextTimerID = 1;
+
+const sandbox = {
+	document: doc,
+	setTimeout(fn, delay) {
+		const id = nextTimerID++;
+		timers.push({ id, fn, delay });
+		return id;
+	},
+	clearTimeout(id) {
+		clearedTimers.push(id);
+	},
+};
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 
@@ -93,6 +109,8 @@ script.runInContext(sandbox);
 script.runInContext(sandbox);
 
 assert.strictEqual(added.length, 5, "expected 5 capture listeners");
+assert.strictEqual(timers.length, 1, "expected 1 auto-detach fallback timer");
+assert.strictEqual(timers[0].delay, 15000, "expected 15000ms auto-detach fallback timer");
 const expectedTypes = ["click", "input", "change", "keydown", "submit"];
 for (const ty of expectedTypes) {
 	assert.ok(added.some(a => a.type === ty && a.capture === true), "missing capture listener for " + ty);
@@ -122,25 +140,39 @@ dispatch({ type: "change", target: cb, timeStamp: 25 });
 
 dispatch({ type: "keydown", target: inp, key: "Enter", metaKey: true, timeStamp: 30 });
 
-let submitPrevented = false;
-const form = { nodeType: 1, id: "f1", closest() { return null; } };
-dispatch({ type: "submit", target: form, preventDefault() { submitPrevented = true; }, timeStamp: 35 });
-assert.strictEqual(submitPrevented, true, "submit must call preventDefault()");
+// Native non-FW form (no [data-fw] ancestor) must NOT have preventDefault() called or be buffered.
+let nativeSubmitPrevented = false;
+const nativeForm = { nodeType: 1, id: "native-f", closest() { return null; } };
+dispatch({ type: "submit", target: nativeForm, preventDefault() { nativeSubmitPrevented = true; }, timeStamp: 32 });
+assert.strictEqual(nativeSubmitPrevented, false, "native non-FW form submit must NOT call preventDefault()");
 
-// Fill buffer up to 64 and verify 65th is capped while submit still calls preventDefault.
+// Framework-managed form (has or inside [data-fw]) MUST call preventDefault() and be buffered.
+let submitPrevented = false;
+const fwForm = {
+	nodeType: 1,
+	id: "f1",
+	closest(sel) {
+		return sel === "[data-fw]" ? { getAttribute(k) { return k === "data-fw" ? "form-1" : null; } } : null;
+	},
+};
+dispatch({ type: "submit", target: fwForm, preventDefault() { submitPrevented = true; }, timeStamp: 35 });
+assert.strictEqual(submitPrevented, true, "FW form submit must call preventDefault()");
+
+// Fill buffer up to 64 and verify 65th is capped while FW submit still calls preventDefault.
 for (let i = 0; i < 70; i++) {
 	dispatch({ type: "click", target: btn, timeStamp: 40 + i });
 }
 assert.strictEqual(sandbox.__FW_BOOT_EVENTS__.length, 64, "buffer must cap at 64 events");
 
 let overflowSubmitPrevented = false;
-dispatch({ type: "submit", target: form, preventDefault() { overflowSubmitPrevented = true; }, timeStamp: 200 });
-assert.strictEqual(overflowSubmitPrevented, true, "submit must still call preventDefault() when buffer is full");
+dispatch({ type: "submit", target: fwForm, preventDefault() { overflowSubmitPrevented = true; }, timeStamp: 200 });
+assert.strictEqual(overflowSubmitPrevented, true, "FW submit must still call preventDefault() when buffer is full");
 
 const drained = sandbox.__FW_BOOT_DRAIN__();
 assert.strictEqual(drained.length, 64, "drain must return all 64 buffered events");
 assert.strictEqual(sandbox.__FW_BOOT_EVENTS__.length, 0, "drain must atomically clear __FW_BOOT_EVENTS__");
 assert.strictEqual(removed.length, 5, "drain must remove all 5 capture listeners");
+assert.deepStrictEqual(clearedTimers, [timers[0].id], "drain must clear auto-detach timer");
 for (const ty of expectedTypes) {
 	assert.ok(removed.some(r => r.type === ty && r.capture === true), "missing removeEventListener for " + ty);
 }
@@ -166,9 +198,32 @@ assert.strictEqual(drained[3].metaKey, true);
 
 assert.strictEqual(drained[4].type, "submit");
 assert.strictEqual(drained[4].id, "f1");
+assert.strictEqual(drained[4].fw, "form-1");
 
 // Draining again returns empty array.
 assert.strictEqual(sandbox.__FW_BOOT_DRAIN__().length, 0);
+
+// Verify 15s fallback timer auto-detaches capture listeners if Wasm never boots.
+const added2 = [];
+const removed2 = [];
+const timers2 = [];
+const doc2 = {
+	addEventListener(type, fn, capture) { added2.push({ type, fn, capture }); },
+	removeEventListener(type, fn, capture) { removed2.push({ type, fn, capture }); },
+};
+const sandbox2 = {
+	document: doc2,
+	setTimeout(fn, delay) { timers2.push({ fn, delay }); return 99; },
+	clearTimeout() {},
+};
+sandbox2.window = sandbox2;
+vm.createContext(sandbox2);
+script.runInContext(sandbox2);
+assert.strictEqual(added2.length, 5);
+assert.strictEqual(timers2.length, 1);
+assert.strictEqual(timers2[0].delay, 15000);
+timers2[0].fn();
+assert.strictEqual(removed2.length, 5, "15s fallback timer must detach all 5 capture listeners");
 `
 	cmd := exec.Command(nodePath, "-e", harness)
 	cmd.Stdin = strings.NewReader(BootReplayScript)
@@ -191,11 +246,49 @@ func TestBootReplayHandler(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/javascript; charset=utf-8" {
 		t.Fatalf("Content-Type = %q, want %q", ct, "application/javascript; charset=utf-8")
 	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
-		t.Fatalf("Cache-Control = %q, want %q", cc, "public, max-age=31536000, immutable")
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=0, must-revalidate" {
+		t.Fatalf("Cache-Control = %q, want %q", cc, "public, max-age=0, must-revalidate")
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" || !strings.HasPrefix(etag, `"`) || !strings.HasSuffix(etag, `"`) {
+		t.Fatalf("ETag = %q, want quoted deterministic ETag", etag)
 	}
 	if rec.Body.String() != BootReplayScript {
 		t.Fatalf("response body does not match BootReplayScript")
+	}
+
+	// Deterministic ETag across handler instances.
+	req2 := httptest.NewRequest(http.MethodGet, "/_fw/boot_replay.js", nil)
+	rec2 := httptest.NewRecorder()
+	BootReplayHandler().ServeHTTP(rec2, req2)
+	if rec2.Header().Get("ETag") != etag {
+		t.Fatalf("ETag not deterministic: %q != %q", rec2.Header().Get("ETag"), etag)
+	}
+
+	// Conditional GET with matching ETag, weak ETag, list, and wildcard -> 304 Not Modified.
+	for _, inm := range []string{etag, "W/" + etag, `"other", ` + etag, "*"} {
+		condReq := httptest.NewRequest(http.MethodGet, "/_fw/boot_replay.js", nil)
+		condReq.Header.Set("If-None-Match", inm)
+		condRec := httptest.NewRecorder()
+		h.ServeHTTP(condRec, condReq)
+		if condRec.Code != http.StatusNotModified {
+			t.Fatalf("If-None-Match %q status = %d, want 304", inm, condRec.Code)
+		}
+		if condRec.Body.Len() != 0 {
+			t.Fatalf("If-None-Match %q body len = %d, want 0", inm, condRec.Body.Len())
+		}
+		if condRec.Header().Get("ETag") != etag {
+			t.Fatalf("304 response missing ETag %q", etag)
+		}
+	}
+
+	// Non-matching ETag -> 200 OK with full script.
+	missReq := httptest.NewRequest(http.MethodGet, "/_fw/boot_replay.js", nil)
+	missReq.Header.Set("If-None-Match", `"stale-etag"`)
+	missRec := httptest.NewRecorder()
+	h.ServeHTTP(missRec, missReq)
+	if missRec.Code != http.StatusOK || missRec.Body.String() != BootReplayScript {
+		t.Fatalf("non-matching If-None-Match got status=%d bodyLen=%d", missRec.Code, missRec.Body.Len())
 	}
 
 	headReq := httptest.NewRequest(http.MethodHead, "/_fw/boot_replay.js", nil)
@@ -214,6 +307,71 @@ func TestBootReplayHandler(t *testing.T) {
 	if postRec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d, want 405", postRec.Code)
 	}
+}
+
+func TestBootReplayDeduplicationPlan(t *testing.T) {
+	t.Run("submit_button_click_followed_by_submit_is_skipped", func(t *testing.T) {
+		plan := []bootReplayPlanItem{
+			{Type: "click", TargetTag: "BUTTON", InputType: "submit", IsSubmitCtrl: true, SubmitFormID: 1},
+			{Type: "submit", TargetTag: "FORM", FormGroupID: 1},
+		}
+		if !shouldSkipBootReplayItem(plan, 0) {
+			t.Fatal("expected submit button click to be skipped when followed by form submit")
+		}
+		if shouldSkipBootReplayItem(plan, 1) {
+			t.Fatal("expected form submit itself to be replayed")
+		}
+	})
+
+	t.Run("submit_button_click_for_different_form_is_preserved", func(t *testing.T) {
+		plan := []bootReplayPlanItem{
+			{Type: "click", TargetTag: "INPUT", InputType: "submit", IsSubmitCtrl: true, SubmitFormID: 1},
+			{Type: "submit", TargetTag: "FORM", FormGroupID: 2},
+		}
+		if shouldSkipBootReplayItem(plan, 0) {
+			t.Fatal("submit click for form 1 must not be skipped because of form 2 submit")
+		}
+	})
+
+	t.Run("non_submit_button_click_is_preserved", func(t *testing.T) {
+		plan := []bootReplayPlanItem{
+			{Type: "click", TargetTag: "BUTTON", InputType: "button", IsSubmitCtrl: false, SubmitFormID: 0},
+			{Type: "submit", TargetTag: "FORM", FormGroupID: 1},
+		}
+		if shouldSkipBootReplayItem(plan, 0) {
+			t.Fatal("type=button click must not be skipped")
+		}
+	})
+
+	t.Run("checkbox_radio_and_label_clicks_skipped_while_change_replayed", func(t *testing.T) {
+		plan := []bootReplayPlanItem{
+			{Type: "click", TargetTag: "INPUT", InputType: "checkbox"},
+			{Type: "input", TargetTag: "INPUT", InputType: "checkbox"},
+			{Type: "change", TargetTag: "INPUT", InputType: "checkbox"},
+			{Type: "click", TargetTag: "INPUT", InputType: "radio"},
+			{Type: "change", TargetTag: "INPUT", InputType: "radio"},
+			{Type: "click", TargetTag: "LABEL", LabelCtrlTag: "INPUT", LabelCtrlType: "checkbox"},
+			{Type: "click", TargetTag: "LABEL", LabelCtrlTag: "INPUT", LabelCtrlType: "text"},
+		}
+		if !shouldSkipBootReplayItem(plan, 0) {
+			t.Fatal("checkbox click must be skipped to prevent double-toggle")
+		}
+		if shouldSkipBootReplayItem(plan, 1) || shouldSkipBootReplayItem(plan, 2) {
+			t.Fatal("checkbox input/change must be replayed")
+		}
+		if !shouldSkipBootReplayItem(plan, 3) {
+			t.Fatal("radio click must be skipped to prevent double-toggle")
+		}
+		if shouldSkipBootReplayItem(plan, 4) {
+			t.Fatal("radio change must be replayed")
+		}
+		if !shouldSkipBootReplayItem(plan, 5) {
+			t.Fatal("label-for-checkbox click must be skipped to prevent double-toggle")
+		}
+		if shouldSkipBootReplayItem(plan, 6) {
+			t.Fatal("label-for-text click must be preserved")
+		}
+	})
 }
 
 func TestBootReplayNativeNoOpsAndWithOnMount(t *testing.T) {

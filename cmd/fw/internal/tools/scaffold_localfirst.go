@@ -30,8 +30,11 @@ func Dist() fs.FS {
 		"ui/store.go": `package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
@@ -91,7 +94,7 @@ func OpenTaskDB(ctx context.Context) (*idb.DB, bool, error) {
 	})
 }
 
-// LoadTasks reads all tasks from db in ascending key order.
+// LoadTasks reads all tasks from db sorted numerically by sequence ID.
 func LoadTasks(ctx context.Context, db *idb.DB) ([]Task, error) {
 	if db == nil {
 		return nil, nil
@@ -104,7 +107,53 @@ func LoadTasks(ctx context.Context, db *idb.DB) ([]Task, error) {
 		})
 		return nil
 	})
+	if err == nil {
+		sortTasksBySeq(out)
+	}
 	return out, err
+}
+
+func taskNumericSuffix(id string) (int, bool) {
+	end := len(id)
+	start := end
+	for start > 0 && id[start-1] >= '0' && id[start-1] <= '9' {
+		start--
+	}
+	if start == end {
+		return 0, false
+	}
+	n, err := strconv.Atoi(id[start:end])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func maxNumericSuffix(tasks []Task) int {
+	maxSeq := 0
+	for _, t := range tasks {
+		if n, ok := taskNumericSuffix(t.ID); ok && n > maxSeq {
+			maxSeq = n
+		}
+	}
+	return maxSeq
+}
+
+func sortTasksBySeq(tasks []Task) {
+	slices.SortFunc(tasks, func(a, b Task) int {
+		na, okA := taskNumericSuffix(a.ID)
+		nb, okB := taskNumericSuffix(b.ID)
+		if okA != okB {
+			if okA {
+				return -1
+			}
+			return 1
+		}
+		if okA && okB && na != nb {
+			return cmp.Compare(na, nb)
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
 }
 
 // SaveTask upserts a single task into db.
@@ -260,8 +309,9 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 				degraded.Set(isDegraded)
 				loaded, loadErr := LoadTasks(bgCtx, opened)
 				if loadErr == nil && len(loaded) > 0 {
+					sortTasksBySeq(loaded)
 					tasks.SetAll(loaded)
-					nextSeq.Set(len(loaded) + 1)
+					nextSeq.Set(maxNumericSuffix(loaded) + 1)
 				}
 			})
 		}),
@@ -457,6 +507,39 @@ func TestOpenTaskDBBlockedFallback(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("LoadTasks = %+v, want [%+v]", got, want)
+	}
+}
+
+func TestLoadTasksNumericOrderAndNextSeqAfterDelete(t *testing.T) {
+	env := testkit.New(t)
+	blockedCtx := testkit.BlockStorage(env.Ctx())
+
+	db, _, err := OpenTaskDB(blockedCtx)
+	if err != nil {
+		t.Fatalf("OpenTaskDB err = %v", err)
+	}
+	for _, task := range []Task{
+		{ID: "task-10", Title: "Tenth"},
+		{ID: "task-2", Title: "Second"},
+		{ID: "task-1", Title: "First"},
+	} {
+		if err := SaveTask(blockedCtx, db, task); err != nil {
+			t.Fatalf("SaveTask(%s) err = %v", task.ID, err)
+		}
+	}
+	if err := DeleteTask(blockedCtx, db, "task-2"); err != nil {
+		t.Fatalf("DeleteTask err = %v", err)
+	}
+
+	loaded, err := LoadTasks(blockedCtx, db)
+	if err != nil {
+		t.Fatalf("LoadTasks err = %v", err)
+	}
+	if len(loaded) != 2 || loaded[0].ID != "task-1" || loaded[1].ID != "task-10" {
+		t.Fatalf("LoadTasks order = %+v, want [task-1 task-10]", loaded)
+	}
+	if got := maxNumericSuffix(loaded) + 1; got != 11 {
+		t.Fatalf("nextSeq = %d, want 11", got)
 	}
 }
 `,

@@ -13,6 +13,10 @@ type ToolbarOptions struct {
 	Label       string
 	Orientation Orientation
 	Loop        *bool // default true
+	// Disabled marks static disabled states by item index.
+	Disabled []bool
+	// DisabledFn dynamically evaluates whether item idx is disabled.
+	DisabledFn func(idx int, t *rx.Track) bool
 }
 
 // Toolbar manages headless WAI-ARIA APG toolbar roving tabindex and real DOM
@@ -23,6 +27,8 @@ type Toolbar struct {
 	label        string
 	orientation  Orientation
 	loop         bool
+	disabled     []bool
+	disabledFn   func(idx int, t *rx.Track) bool
 	focusedIndex *rx.Signal[int]
 	itemRefs     []*h.ElRef
 }
@@ -41,20 +47,24 @@ func NewToolbar(ctx context.Context, opts ToolbarOptions) *Toolbar {
 		refs[i] = &h.ElRef{}
 	}
 
-	initial := -1
-	if count > 0 {
-		initial = 0
+	var disabled []bool
+	if len(opts.Disabled) > 0 {
+		disabled = make([]bool, len(opts.Disabled))
+		copy(disabled, opts.Disabled)
 	}
 
-	return &Toolbar{
-		id:           id,
-		count:        count,
-		label:        opts.Label,
-		orientation:  opts.Orientation,
-		loop:         boolOrDefault(opts.Loop, true),
-		focusedIndex: rx.New(initial),
-		itemRefs:     refs,
+	tb := &Toolbar{
+		id:          id,
+		count:       count,
+		label:       opts.Label,
+		orientation: opts.Orientation,
+		loop:        boolOrDefault(opts.Loop, true),
+		disabled:    disabled,
+		disabledFn:  opts.DisabledFn,
+		itemRefs:    refs,
 	}
+	tb.focusedIndex = rx.New(tb.firstEnabled())
+	return tb
 }
 
 // ID returns the deterministic toolbar container ID.
@@ -63,9 +73,84 @@ func (tb *Toolbar) ID() string { return tb.id }
 // FocusedIndex returns the reactive focused toolbar item index signal.
 func (tb *Toolbar) FocusedIndex() *rx.Signal[int] { return tb.focusedIndex }
 
-// Focus updates FocusedIndex and moves DOM focus to item idx.
-func (tb *Toolbar) Focus(idx int) {
+func (tb *Toolbar) isDisabled(idx int, t *rx.Track) bool {
 	if idx < 0 || idx >= tb.count {
+		return true
+	}
+	if idx < len(tb.disabled) && tb.disabled[idx] {
+		return true
+	}
+	if tb.disabledFn != nil {
+		if t == nil {
+			t = rx.Untracked()
+		}
+		return tb.disabledFn(idx, t)
+	}
+	return false
+}
+
+func (tb *Toolbar) firstEnabled() int {
+	for i := 0; i < tb.count; i++ {
+		if !tb.isDisabled(i, rx.Untracked()) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (tb *Toolbar) lastEnabled() int {
+	for i := tb.count - 1; i >= 0; i-- {
+		if !tb.isDisabled(i, rx.Untracked()) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (tb *Toolbar) nextEnabled(from, step int) int {
+	n := tb.count
+	if n == 0 {
+		return -1
+	}
+	if from < 0 || from >= n {
+		if step > 0 {
+			return tb.firstEnabled()
+		}
+		return tb.lastEnabled()
+	}
+	for i := 1; i <= n; i++ {
+		cand := from + step*i
+		if tb.loop {
+			cand = ((cand % n) + n) % n
+		} else if cand < 0 || cand >= n {
+			if !tb.isDisabled(from, rx.Untracked()) {
+				return from
+			}
+			return -1
+		}
+		if !tb.isDisabled(cand, rx.Untracked()) {
+			return cand
+		}
+	}
+	return -1
+}
+
+func (tb *Toolbar) tabbableIndex(t *rx.Track) int {
+	cur := tb.focusedIndex.Get(t)
+	if cur >= 0 && cur < tb.count && !tb.isDisabled(cur, t) {
+		return cur
+	}
+	for i := 0; i < tb.count; i++ {
+		if !tb.isDisabled(i, t) {
+			return i
+		}
+	}
+	return -1
+}
+
+// Focus updates FocusedIndex and moves DOM focus to enabled item idx.
+func (tb *Toolbar) Focus(idx int) {
+	if idx < 0 || idx >= tb.count || tb.isDisabled(idx, rx.Untracked()) {
 		return
 	}
 	tb.focusedIndex.Set(idx)
@@ -84,42 +169,21 @@ func (tb *Toolbar) HandleKeyDown(key string) bool {
 		nextKey, prevKey = "ArrowDown", "ArrowUp"
 	}
 
-	cur := tb.focusedIndex.Peek()
-	if cur < 0 || cur >= tb.count {
-		cur = 0
-	}
-
 	switch key {
 	case nextKey:
-		next := cur + 1
-		if next >= tb.count {
-			if tb.loop {
-				next = 0
-			} else {
-				next = tb.count - 1
-			}
-		}
-		tb.Focus(next)
+		tb.Focus(tb.nextEnabled(tb.focusedIndex.Peek(), 1))
 		return true
 
 	case prevKey:
-		prev := cur - 1
-		if prev < 0 {
-			if tb.loop {
-				prev = tb.count - 1
-			} else {
-				prev = 0
-			}
-		}
-		tb.Focus(prev)
+		tb.Focus(tb.nextEnabled(tb.focusedIndex.Peek(), -1))
 		return true
 
 	case "Home":
-		tb.Focus(0)
+		tb.Focus(tb.firstEnabled())
 		return true
 
 	case "End":
-		tb.Focus(tb.count - 1)
+		tb.Focus(tb.lastEnabled())
 		return true
 
 	default:
@@ -128,6 +192,9 @@ func (tb *Toolbar) HandleKeyDown(key string) bool {
 }
 
 // ToolbarAttrs returns WAI-ARIA attributes for the toolbar container.
+//
+// Deprecated: Use Toolbar, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (tb *Toolbar) ToolbarAttrs() []h.Item {
 	items := make([]h.Item, 0, 4)
 	items = append(items,
@@ -148,27 +215,41 @@ func (tb *Toolbar) Toolbar() h.Item {
 
 // ItemAttrs returns roving tabindex, ElRef binding, and focus/keyboard
 // handlers for toolbar item idx.
+//
+// Deprecated: Use Item, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (tb *Toolbar) ItemAttrs(idx int) []h.Item {
 	if idx < 0 || idx >= tb.count {
 		return nil
 	}
-	return []h.Item{
+	items := []h.Item{
 		h.Ref(tb.itemRefs[idx]),
 		h.BindAttr("tabindex", func(t *rx.Track) string {
-			if tb.focusedIndex.Get(t) == idx {
+			if !tb.isDisabled(idx, t) && tb.tabbableIndex(t) == idx {
 				return "0"
 			}
 			return "-1"
 		}),
 		h.OnFocus(func(_ h.Event) {
-			tb.focusedIndex.Set(idx)
+			if !tb.isDisabled(idx, rx.Untracked()) {
+				tb.focusedIndex.Set(idx)
+			}
 		}),
 		h.OnKeyDown(func(e h.Event) {
+			if hasKeyModifier(e) {
+				return
+			}
 			if tb.HandleKeyDown(e.Key()) {
 				e.PreventDefault()
 			}
 		}),
 	}
+	if tb.disabledFn != nil || (idx < len(tb.disabled) && tb.disabled[idx]) {
+		items = append(items, h.BindAttr("aria-disabled", func(t *rx.Track) string {
+			return boolStr(tb.isDisabled(idx, t))
+		}))
+	}
+	return items
 }
 
 // Item returns a single composable h.Item containing ItemAttrs(idx).

@@ -196,8 +196,10 @@ type journal struct {
 	body        *rx.Signal[string]
 	status      *rx.Signal[string]
 	storageMode *rx.Signal[string]
+	memoryOnly  *rx.Signal[bool]
 	dirty       *rx.Signal[bool]
 	loading     *rx.Signal[bool]
+	ready       *rx.Signal[bool]
 
 	wordWrap   *storage.StoredSignal[bool]
 	showStatus *storage.StoredSignal[bool]
@@ -226,8 +228,10 @@ func newJournal(ctx context.Context) *journal {
 		body:        rx.New(""),
 		status:      rx.New("Loading..."),
 		storageMode: rx.New("IndexedDB"),
+		memoryOnly:  rx.New(false),
 		dirty:       rx.New(false),
 		loading:     rx.New(true),
+		ready:       rx.New(false),
 		wordWrap:    storage.LocalSignal(ctx, prefWrapKey, true),
 		showStatus:  storage.LocalSignal(ctx, prefStatusKey, true),
 		fontSize:    storage.LocalSignal(ctx, prefFontKey, defaultFontSize),
@@ -248,6 +252,16 @@ func newJournal(ctx context.Context) *journal {
 	}
 
 	rx.OnCleanup(ctx, func() {
+		var flushNote Note
+		var shouldFlush bool
+		if j.ready.Peek() && (j.dirty.Peek() || j.debouncer.Pending()) {
+			if note, ok := j.snapshotForSave(); ok {
+				j.draft.Save(note)
+				flushNote = note
+				shouldFlush = true
+			}
+		}
+
 		j.mu.Lock()
 		j.disposed = true
 		db := j.db
@@ -261,7 +275,20 @@ func newJournal(ctx context.Context) *journal {
 			_ = bus.Close()
 		}
 		if db != nil {
-			_ = db.Close()
+			if shouldFlush && !j.memoryOnly.Peek() {
+				go func(db *idb.DB, note Note) {
+					flushCtx, cancel := context.WithTimeout(context.WithoutCancel(j.ctx), 2*time.Second)
+					defer cancel()
+					if err := idb.Put(flushCtx, db, notesStore, note.ID, note, noteCodec); err == nil {
+						if d, ok := j.draft.Load(); ok && d.ID == note.ID && d.UpdatedAt <= note.UpdatedAt {
+							j.draft.Clear()
+						}
+					}
+					_ = db.Close()
+				}(db, flushNote)
+			} else {
+				_ = db.Close()
+			}
 		}
 	})
 
@@ -330,14 +357,17 @@ func (j *journal) initDB(bgCtx context.Context) {
 		return
 	}
 	if err != nil {
+		j.memoryOnly.Set(true)
 		j.storageMode.Set("Memory only")
 		j.status.Set("Storage error: " + err.Error())
 		j.loading.Set(false)
 		return
 	}
 	if degraded {
+		j.memoryOnly.Set(true)
 		j.storageMode.Set("Memory only")
 	} else {
+		j.memoryOnly.Set(false)
 		j.storageMode.Set("IndexedDB")
 	}
 
@@ -383,6 +413,7 @@ func (j *journal) initDB(bgCtx context.Context) {
 	rx.Batch(j.ctx, func() {
 		j.notes.SetAll(merged)
 		j.loading.Set(false)
+		j.ready.Set(true)
 		if didRecover && j.activeID.Peek() == "" {
 			j.activeID.Set(recovered.ID)
 			j.title.Set(recovered.Title)
@@ -418,19 +449,31 @@ func (j *journal) findNote(id string) (Note, bool) {
 	return Note{}, false
 }
 
-func (j *journal) activeNoteSnapshot() (Note, bool) {
+func (j *journal) snapshotForSave() (Note, bool) {
 	id := j.activeID.Peek()
 	if id == "" {
 		return Note{}, false
 	}
 	base, ok := j.findNote(id)
+	title := j.title.Peek()
+	body := j.body.Peek()
 	if !ok {
 		now := j.nextTimestamp(0)
-		base = Note{ID: id, CreatedAt: now, UpdatedAt: now}
+		return Note{
+			ID:        id,
+			Title:     title,
+			Body:      body,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}, true
 	}
-	base.Title = j.title.Peek()
-	base.Body = j.body.Peek()
-	return base, true
+	updated := base
+	updated.Title = title
+	updated.Body = body
+	if j.dirty.Peek() || base.Title != title || base.Body != body {
+		updated.UpdatedAt = j.nextTimestamp(base.UpdatedAt)
+	}
+	return updated, true
 }
 
 func (j *journal) upsertInList(note Note) {
@@ -465,6 +508,9 @@ func (j *journal) removeFromList(id string) []Note {
 }
 
 func (j *journal) newEntry() {
+	if !j.ready.Peek() {
+		return
+	}
 	if j.dirty.Peek() {
 		j.flush()
 	}
@@ -496,7 +542,7 @@ func (j *journal) newEntry() {
 }
 
 func (j *journal) openNote(id string) {
-	if id == "" || id == j.activeID.Peek() {
+	if !j.ready.Peek() || id == "" || id == j.activeID.Peek() {
 		return
 	}
 	if j.dirty.Peek() {
@@ -524,6 +570,9 @@ func (j *journal) editBody(val string) {
 }
 
 func (j *journal) applyEdit(title, body string) {
+	if !j.ready.Peek() {
+		return
+	}
 	id := j.activeID.Peek()
 	if id == "" {
 		return
@@ -553,32 +602,38 @@ func (j *journal) applyEdit(title, body string) {
 }
 
 func (j *journal) saveNow(_ h.Event) {
-	if j.activeID.Peek() == "" {
+	if !j.ready.Peek() || j.activeID.Peek() == "" {
 		return
 	}
 	j.saveActive()
 }
 
 func (j *journal) saveActive() {
-	note, ok := j.activeNoteSnapshot()
+	if !j.ready.Peek() {
+		return
+	}
+	note, ok := j.snapshotForSave()
 	if !ok {
 		return
 	}
 	j.debouncer.Cancel()
+	j.upsertInList(note)
+	j.draft.Save(note)
 	j.persistNote(note, true)
 }
 
 func (j *journal) flush() {
-	if !j.dirty.Peek() && !j.debouncer.Pending() {
+	if !j.ready.Peek() || (!j.dirty.Peek() && !j.debouncer.Pending()) {
 		return
 	}
-	note, ok := j.activeNoteSnapshot()
+	note, ok := j.snapshotForSave()
 	if !ok {
 		return
 	}
 	// Synchronous crash-safe localStorage snapshot before enqueueing IDB write.
 	j.draft.Save(note)
 	j.debouncer.Cancel()
+	j.upsertInList(note)
 	j.persistNote(note, true)
 }
 
@@ -600,12 +655,17 @@ func (j *journal) persistNote(note Note, clearDraft bool) {
 				j.status.Set("Save failed: " + err.Error())
 				return
 			}
-			if clearDraft {
+			if clearDraft && !j.memoryOnly.Peek() {
 				if d, ok := j.draft.Load(); ok && d.ID == note.ID && d.UpdatedAt <= note.UpdatedAt {
 					j.draft.Clear()
 				}
 			}
 			cur, hasCur := j.findNote(note.ID)
+			if !hasCur || cur.UpdatedAt < note.UpdatedAt {
+				j.upsertInList(note)
+				cur = note
+				hasCur = true
+			}
 			if j.activeID.Peek() == note.ID && (!hasCur || cur.UpdatedAt <= note.UpdatedAt) {
 				rx.Batch(j.ctx, func() {
 					j.dirty.Set(false)
@@ -619,30 +679,42 @@ func (j *journal) persistNote(note Note, clearDraft bool) {
 	)
 }
 
-func (j *journal) deleteActive() {
-	id := j.activeID.Peek()
-	if id == "" {
+func (j *journal) deleteByID(id string) {
+	if !j.ready.Peek() || id == "" {
 		return
 	}
-	j.debouncer.Cancel()
+	if _, exists := j.findNote(id); !exists {
+		if d, ok := j.draft.Load(); ok && d.ID == id {
+			j.draft.Clear()
+		}
+		return
+	}
+	deletingActive := j.activeID.Peek() == id
+	if deletingActive {
+		j.debouncer.Cancel()
+	}
 	if d, ok := j.draft.Load(); ok && d.ID == id {
 		j.draft.Clear()
 	}
 
 	remaining := j.removeFromList(id)
 	rx.Batch(j.ctx, func() {
-		if len(remaining) > 0 {
-			next := remaining[0]
-			j.activeID.Set(next.ID)
-			j.title.Set(next.Title)
-			j.body.Set(next.Body)
-		} else {
-			j.activeID.Set("")
-			j.title.Set("")
-			j.body.Set("")
+		if deletingActive {
+			if len(remaining) > 0 {
+				next := remaining[0]
+				j.activeID.Set(next.ID)
+				j.title.Set(next.Title)
+				j.body.Set(next.Body)
+			} else {
+				j.activeID.Set("")
+				j.title.Set("")
+				j.body.Set("")
+			}
+			j.dirty.Set(false)
+			j.status.Set("Deleting...")
+		} else if !j.dirty.Peek() {
+			j.status.Set("Deleting...")
 		}
-		j.dirty.Set(false)
-		j.status.Set("Deleting...")
 	})
 
 	j.queue.EnqueueDone(
@@ -661,7 +733,9 @@ func (j *journal) deleteActive() {
 				j.status.Set("Delete failed: " + err.Error())
 				return
 			}
-			j.status.Set("Deleted")
+			if !j.dirty.Peek() {
+				j.status.Set("Deleted")
+			}
 			j.broadcast("del:" + id)
 		},
 	)

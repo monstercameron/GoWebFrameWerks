@@ -431,9 +431,100 @@ func lookupVariant(name string) (variantWrapper, bool) {
 		return Disabled, true
 	case "motion-reduce":
 		return css.ReducedMotion, true
+	case "aria-expanded":
+		return AriaExpanded, true
+	case "aria-selected":
+		return AriaSelected, true
+	case "aria-disabled":
+		return AriaDisabled, true
+	case "aria-checked":
+		return AriaChecked, true
+	case "aria-current":
+		return AriaCurrent, true
+	case "aria-pressed":
+		return AriaPressed, true
+	case "aria-busy":
+		return AriaBusy, true
+	case "aria-hidden":
+		return AriaHidden, true
+	case "aria-readonly":
+		return AriaReadOnly, true
+	case "aria-required":
+		return AriaRequired, true
+	case "aria-invalid":
+		return AriaInvalid, true
 	default:
+		if strings.HasPrefix(name, "aria-[") && strings.HasSuffix(name, "]") {
+			return parseArbitraryAriaVariant(name)
+		}
 		return nil, false
 	}
+}
+
+func parseArbitraryAriaVariant(raw string) (variantWrapper, bool) {
+	inner := raw[len("aria-[") : len(raw)-1]
+	if inner == "" {
+		return nil, false
+	}
+	eq := strings.IndexByte(inner, '=')
+	if eq < 0 {
+		if !isSafeAriaAttrName(inner) {
+			return nil, false
+		}
+		expr := "aria-" + inner
+		return func(rules ...css.Rule) css.Rule {
+			return css.AttrSel(expr, rules...)
+		}, true
+	}
+	attr := inner[:eq]
+	val := inner[eq+1:]
+	if !isSafeAriaAttrName(attr) || val == "" {
+		return nil, false
+	}
+	if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+		val = val[1 : len(val)-1]
+	}
+	if !isSafeAriaAttrValue(val) {
+		return nil, false
+	}
+	expr := `aria-` + attr + `="` + val + `"`
+	return func(rules ...css.Rule) css.Rule {
+		return css.AttrSel(expr, rules...)
+	}, true
+}
+
+func isSafeAriaAttrName(s string) bool {
+	if s == "" || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	hasLetter := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'a' && b <= 'z' {
+			hasLetter = true
+			continue
+		}
+		if (b >= '0' && b <= '9') || b == '-' {
+			continue
+		}
+		return false
+	}
+	return hasLetter
+}
+
+func isSafeAriaAttrValue(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		isAlpha := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+		isDigit := b >= '0' && b <= '9'
+		if !isAlpha && !isDigit && b != '-' && b != '_' && b != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func parseUtility(u string) (css.Rule, bool) {
@@ -502,6 +593,15 @@ func parseUtility(u string) (css.Rule, bool) {
 			return css.Bg(col), true
 		}
 		return nil, false
+	case "from":
+		return parseGradientStop(val, gradientFromRule)
+	case "via":
+		if val == "none" {
+			return css.RawDecl("--tw-gradient-via-stops", "initial"), true
+		}
+		return parseGradientStop(val, gradientViaRule)
+	case "to":
+		return parseGradientStop(val, gradientToRule)
 	case "text":
 		return parseText(val)
 	case "border":
@@ -654,6 +754,16 @@ var staticUtilities = map[string]css.Rule{
 	"outline":    css.RawDecl("outline-style", "solid"),
 	"transition": TransitionColors,
 	"sr-only":    SrOnly,
+
+	"bg-none":           BgNone,
+	"bg-gradient-to-t":  BgGradientToT,
+	"bg-gradient-to-tr": BgGradientToTR,
+	"bg-gradient-to-r":  BgGradientToR,
+	"bg-gradient-to-br": BgGradientToBR,
+	"bg-gradient-to-b":  BgGradientToB,
+	"bg-gradient-to-bl": BgGradientToBL,
+	"bg-gradient-to-l":  BgGradientToL,
+	"bg-gradient-to-tl": BgGradientToTL,
 	"not-sr-only": css.Style(
 		css.Position("static"),
 		css.Width(css.Auto),
@@ -1667,4 +1777,44 @@ func parseBox(val string) (css.Rule, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func parseGradientStop(val string, build func(string) css.Rule) (css.Rule, bool) {
+	col, ok := parseGradientColor(val)
+	if !ok {
+		return nil, false
+	}
+	return build(col), true
+}
+
+func parseGradientColor(val string) (string, bool) {
+	if len(val) > 4 && val[0] == '[' {
+		if idx := strings.LastIndex(val, "]/"); idx > 1 {
+			pct, okPct := parseOpacityPercent(val[idx+2:])
+			arb, okArb := parseArbitraryColor(val[:idx+1])
+			if okPct && okArb {
+				return "color-mix(in srgb," + arb + " " + strconv.Itoa(pct) + "%,transparent)", true
+			}
+			return "", false
+		}
+	}
+	if arb, ok := parseArbitraryColor(val); ok {
+		return arb, true
+	}
+	return LookupColor(val)
+}
+
+func parseArbitraryColor(raw string) (string, bool) {
+	arb, ok := parseArbitraryValue(raw)
+	if !ok {
+		return "", false
+	}
+	if strings.HasPrefix(arb, "color:") {
+		v := strings.TrimSpace(arb[len("color:"):])
+		if v == "" {
+			return "", false
+		}
+		return v, true
+	}
+	return arb, true
 }

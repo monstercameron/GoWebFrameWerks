@@ -70,6 +70,8 @@ func RunVet(rootDir string) (VetResult, error) {
 		checkTWClassLiterals(fset, f, relSlash, &res)
 		res.Diagnostics = append(res.Diagnostics, checkBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuse(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkEffectSSRServerOnly(fset, f, relSlash, res.Diagnostics)...)
 		return nil
 	})
 	return res, err
@@ -1049,6 +1051,9 @@ var twKnownVariants = []string{
 	"sm", "md", "lg", "xl", "2xl",
 	"dark", "hover", "focus", "focus-visible", "focus-within",
 	"active", "disabled", "motion-reduce",
+	"aria-busy", "aria-checked", "aria-current", "aria-disabled",
+	"aria-expanded", "aria-hidden", "aria-invalid", "aria-pressed",
+	"aria-readonly", "aria-required", "aria-selected",
 }
 
 var twKnownVariantSet = map[string]bool{
@@ -1065,6 +1070,17 @@ var twKnownVariantSet = map[string]bool{
 	"active":        true,
 	"disabled":      true,
 	"motion-reduce": true,
+	"aria-busy":     true,
+	"aria-checked":  true,
+	"aria-current":  true,
+	"aria-disabled": true,
+	"aria-expanded": true,
+	"aria-hidden":   true,
+	"aria-invalid":  true,
+	"aria-pressed":  true,
+	"aria-readonly": true,
+	"aria-required": true,
+	"aria-selected": true,
 }
 
 var twStaticUtilitySet = map[string]bool{
@@ -1127,7 +1143,9 @@ var twSuggestionCatalog = []string{
 	"text-xs", "text-sm", "text-base", "text-lg", "text-xl", "text-2xl", "text-3xl", "text-4xl", "text-5xl",
 	"text-left", "text-center", "text-right", "text-justify", "text-start", "text-end",
 	"text-white", "text-black", "text-transparent",
-	"bg-white", "bg-black", "bg-transparent",
+	"bg-white", "bg-black", "bg-transparent", "bg-none",
+	"bg-gradient-to-t", "bg-gradient-to-tr", "bg-gradient-to-r", "bg-gradient-to-br",
+	"bg-gradient-to-b", "bg-gradient-to-bl", "bg-gradient-to-l", "bg-gradient-to-tl",
 	"font-thin", "font-extralight", "font-light", "font-normal", "font-medium", "font-semibold", "font-bold", "font-extrabold", "font-black",
 	"font-sans", "font-serif", "font-mono",
 	"leading-none", "leading-tight", "leading-snug", "leading-normal", "leading-relaxed", "leading-loose",
@@ -1153,7 +1171,7 @@ var twKnownPrefixes = []string{
 	"gap-x", "gap-y", "inset-x", "inset-y", "overflow-x", "overflow-y", "pointer-events",
 	"p", "px", "py", "pt", "pr", "pb", "pl",
 	"m", "mx", "my", "mt", "mr", "mb", "ml",
-	"gap", "w", "h", "size", "bg", "text", "border", "rounded", "ring", "shadow",
+	"gap", "w", "h", "size", "bg", "from", "via", "to", "text", "border", "rounded", "ring", "shadow",
 	"font", "leading", "tracking", "opacity", "z", "inset", "top", "right", "bottom", "left",
 	"overflow", "cursor", "select", "transition", "duration", "ease",
 	"whitespace", "break", "list", "self", "items", "justify", "flex", "outline", "box",
@@ -1177,7 +1195,14 @@ func validateTWClassToken(tok string) (reason, hint string, ok bool) {
 			return "malformed variant prefix", "Use '<variant>:<utility>' (e.g. 'hover:bg-blue-600' or 'md:flex').", false
 		}
 		if !twKnownVariantSet[prefix] {
-			hintMsg := "Supported variants: sm, md, lg, xl, 2xl, dark, hover, focus, focus-visible, focus-within, active, disabled, motion-reduce."
+			if strings.HasPrefix(prefix, "aria-[") && strings.HasSuffix(prefix, "]") {
+				if vetIsValidArbitraryAriaVariant(prefix) {
+					variantPrefixes = append(variantPrefixes, prefix)
+					continue
+				}
+				return fmt.Sprintf("invalid arbitrary aria variant %q", prefix), "Use aria-[attr] or aria-[attr=value] with safe attribute names and values.", false
+			}
+			hintMsg := "Supported variants: sm, md, lg, xl, 2xl, dark, hover, focus, focus-visible, focus-within, active, disabled, motion-reduce, aria-*."
 			if closest, found := closestTWMatch(prefix, twKnownVariants); found {
 				hintMsg = fmt.Sprintf("Did you mean %q? %s", closest, hintMsg)
 			}
@@ -1348,6 +1373,8 @@ func vetValidateCSSValue(val string) string {
 		return "empty CSS value"
 	}
 	var inSingle, inDouble bool
+	var stackBuf [16]byte
+	stack := stackBuf[:0]
 	for i := 0; i < len(val); i++ {
 		b := val[i]
 		if b == 0 {
@@ -1359,6 +1386,14 @@ func vetValidateCSSValue(val string) string {
 		switch b {
 		case ';', '{', '}':
 			return "CSS value contains disallowed delimiter"
+		case '\n', '\r', '\f':
+			if inSingle || inDouble {
+				return "CSS value contains newline inside quotes"
+			}
+		case '/':
+			if i+1 < len(val) && val[i+1] == '*' {
+				return "CSS value contains disallowed comment sequence /*"
+			}
 		case '\'':
 			if !inDouble {
 				inSingle = !inSingle
@@ -1366,6 +1401,21 @@ func vetValidateCSSValue(val string) string {
 		case '"':
 			if !inSingle {
 				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				stack = append(stack, ')')
+			}
+		case '[':
+			if !inSingle && !inDouble {
+				stack = append(stack, ']')
+			}
+		case ')', ']':
+			if !inSingle && !inDouble {
+				if len(stack) == 0 || stack[len(stack)-1] != b {
+					return "CSS value contains unbalanced parentheses or brackets"
+				}
+				stack = stack[:len(stack)-1]
 			}
 		case '<':
 			if vetHasPrefixFoldASCII(val[i:], "</style") {
@@ -1387,6 +1437,9 @@ func vetValidateCSSValue(val string) string {
 	}
 	if inSingle || inDouble {
 		return "CSS value contains unbalanced quotes"
+	}
+	if len(stack) != 0 {
+		return "CSS value contains unbalanced parentheses or brackets"
 	}
 	return ""
 }
@@ -1499,7 +1552,18 @@ func validateTWUtility(u string) (bool, string) {
 		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
 			return unsafe == "", unsafe
 		}
+		switch val {
+		case "none",
+			"gradient-to-t", "gradient-to-tr", "gradient-to-r", "gradient-to-br",
+			"gradient-to-b", "gradient-to-bl", "gradient-to-l", "gradient-to-tl":
+			return true, ""
+		}
 		return vetIsTWColor(val), ""
+	case "from", "via", "to":
+		if prefix == "via" && val == "none" {
+			return true, ""
+		}
+		return vetValidateGradientColor(val)
 	case "text":
 		if arb, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
 			if unsafe != "" {
@@ -1873,13 +1937,101 @@ func vetIsTWColor(name string) bool {
 	return twColorFamilySet[base[:dash]] && twColorShadeSet[base[dash+1:]]
 }
 
+func vetIsValidArbitraryAriaVariant(raw string) bool {
+	if !strings.HasPrefix(raw, "aria-[") || !strings.HasSuffix(raw, "]") {
+		return false
+	}
+	inner := raw[len("aria-[") : len(raw)-1]
+	if inner == "" {
+		return false
+	}
+	eq := strings.IndexByte(inner, '=')
+	if eq < 0 {
+		return vetIsSafeAriaAttrName(inner)
+	}
+	attr := inner[:eq]
+	val := inner[eq+1:]
+	if !vetIsSafeAriaAttrName(attr) || val == "" {
+		return false
+	}
+	if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+		val = val[1 : len(val)-1]
+	}
+	return vetIsSafeAriaAttrValue(val)
+}
+
+func vetIsSafeAriaAttrName(s string) bool {
+	if s == "" || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	hasLetter := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'a' && b <= 'z' {
+			hasLetter = true
+			continue
+		}
+		if (b >= '0' && b <= '9') || b == '-' {
+			continue
+		}
+		return false
+	}
+	return hasLetter
+}
+
+func vetIsSafeAriaAttrValue(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		isAlpha := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+		isDigit := b >= '0' && b <= '9'
+		if !isAlpha && !isDigit && b != '-' && b != '_' && b != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func vetValidateGradientColor(val string) (bool, string) {
+	if len(val) > 4 && val[0] == '[' {
+		if idx := strings.LastIndex(val, "]/"); idx > 1 {
+			if !vetIsOpacityPercent(val[idx+2:]) {
+				return false, ""
+			}
+			arb, isBrk, unsafe := vetParseArbitraryValue(val[:idx+1])
+			if !isBrk {
+				return false, ""
+			}
+			if unsafe != "" {
+				return false, unsafe
+			}
+			if strings.HasPrefix(arb, "color:") && strings.TrimSpace(arb[len("color:"):]) == "" {
+				return false, "empty color: arbitrary value"
+			}
+			return true, ""
+		}
+	}
+	if arb, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+		if unsafe != "" {
+			return false, unsafe
+		}
+		if strings.HasPrefix(arb, "color:") && strings.TrimSpace(arb[len("color:"):]) == "" {
+			return false, "empty color: arbitrary value"
+		}
+		return true, ""
+	}
+	return vetIsTWColor(val), ""
+}
+
 func suggestTWUtility(u string) (string, bool) {
 	if u == "" {
 		return "", false
 	}
 
 	// 1. Check color utility typos (e.g. bg-blu-600 -> bg-blue-600, text-slate-6000 -> text-slate-600).
-	for _, cp := range []string{"bg-", "text-", "border-", "ring-"} {
+	for _, cp := range []string{"bg-", "from-", "via-", "to-", "text-", "border-", "ring-"} {
 		if strings.HasPrefix(u, cp) {
 			rest := u[len(cp):]
 			opSuffix := ""

@@ -34,10 +34,48 @@ jobs:
 
       - name: Build production showcase app.wasm and scale.wasm
         run: |
-          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags='-s -w' -o site-dist/app.wasm ./site
-          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags='-s -w' -o site-dist/scale/scale.wasm ./scale-demo
+          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags="-s -w" -o site-dist/app.wasm ./site
+          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags="-s -w" -o site-dist/scale/scale.wasm ./scale-demo
           cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" site-dist/wasm_exec.js
           cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" site-dist/scale/wasm_exec.js
+
+          WASM_OPT_USED="no (not installed)"
+          if command -v wasm-opt >/dev/null 2>&1; then
+            for f in site-dist/app.wasm site-dist/scale/scale.wasm; do
+              if wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-mutable-globals -o "${f}.opt" "$f"; then
+                mv "${f}.opt" "$f"
+                WASM_OPT_USED="yes (-Oz)"
+              else
+                rm -f "${f}.opt"
+                WASM_OPT_USED="skipped (unsupported feature)"
+              fi
+            done
+          fi
+
+          {
+            echo "### GitHub Pages Production Wasm Bundle Sizes"
+            echo ""
+            echo "- Build flags: \`GOOS=js GOARCH=wasm -tags production -trimpath -ldflags=\"-s -w\"\`"
+            echo "- \`wasm-opt\`: ${WASM_OPT_USED}"
+            echo ""
+            echo "| Binary | Raw Bytes | Gzip (-9) Bytes | Brotli (-11) Bytes |"
+            echo "|---|---:|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for f in site-dist/app.wasm site-dist/scale/scale.wasm; do
+            RAW_BYTES=$(wc -c < "$f" | tr -d '[:space:]')
+            GZIP_BYTES=$(gzip -9 -c "$f" | wc -c | tr -d '[:space:]')
+            if command -v brotli >/dev/null 2>&1; then
+              BROTLI_BYTES=$(brotli -q 11 -c "$f" | wc -c | tr -d '[:space:]')
+            elif command -v node >/dev/null 2>&1; then
+              BROTLI_BYTES=$(node -e 'const fs=require("node:fs"),zlib=require("node:zlib");const buf=zlib.brotliCompressSync(fs.readFileSync(process.argv[1]),{params:{[zlib.constants.BROTLI_PARAM_QUALITY]:11}});process.stdout.write(String(buf.length));' "$f")
+            else
+              BROTLI_BYTES="n/a"
+            fi
+            echo "$f: raw=${RAW_BYTES} B, gzip=${GZIP_BYTES} B, brotli=${BROTLI_BYTES} B (wasm-opt: ${WASM_OPT_USED})"
+            echo "| \`${f}\` | ${RAW_BYTES} | ${GZIP_BYTES} | ${BROTLI_BYTES} |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
           ls -lh site-dist/app.wasm site-dist/scale/scale.wasm
 
       - name: Upload GitHub Pages artifact

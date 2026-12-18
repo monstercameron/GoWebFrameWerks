@@ -1,6 +1,12 @@
 package h
 
-import "strings"
+import (
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Group bundles multiple Items (attributes, styles, event handlers, refs, or
 // child nodes) into a single composable Item that element builders flatten
@@ -10,12 +16,21 @@ func Group(items ...Item) Item {
 }
 
 type shortcutChord struct {
-	key       string
-	wantMod   bool
-	wantCtrl  bool
-	wantMeta  bool
-	wantShift bool
-	wantAlt   bool
+	key         string
+	wantMod     bool
+	wantCtrl    bool
+	wantMeta    bool
+	wantShift   bool
+	wantAlt     bool
+	ignoreShift bool
+}
+
+func isPrintableSymbolKey(key string) bool {
+	r, size := utf8.DecodeRuneInString(key)
+	if size == 0 || size != len(key) || r == utf8.RuneError {
+		return false
+	}
+	return unicode.IsPunct(r) || unicode.IsSymbol(r)
 }
 
 func parseShortcutChord(combo string) (shortcutChord, bool) {
@@ -86,11 +101,26 @@ func parseShortcutChord(combo string) (shortcutChord, bool) {
 	default:
 		chord.key = rawKey
 	}
+
+	// Printable non-letter symbol/punctuation keys (such as "?", "+", "!", "/")
+	// often require holding Shift on physical keyboards; ignore Shift unless
+	// the combo explicitly specifies Shift.
+	if !chord.wantShift && isPrintableSymbolKey(chord.key) {
+		chord.ignoreShift = true
+	}
+
 	return chord, true
 }
 
 func (c shortcutChord) matches(e Event) bool {
-	if e.ShiftKey() != c.wantShift || e.AltKey() != c.wantAlt {
+	if e.AltKey() != c.wantAlt {
+		return false
+	}
+	if c.wantShift {
+		if !e.ShiftKey() {
+			return false
+		}
+	} else if e.ShiftKey() && !c.ignoreShift {
 		return false
 	}
 	if c.wantMod {
@@ -116,18 +146,77 @@ func (c shortcutChord) matches(e Event) bool {
 	return strings.EqualFold(evKey, c.key)
 }
 
+func wrapShortcutInvoker(fn func(Event), debounce, throttle time.Duration) func(Event) {
+	if debounce > 0 {
+		var (
+			mu    sync.Mutex
+			timer *time.Timer
+		)
+		return func(e Event) {
+			mu.Lock()
+			if timer != nil {
+				timer.Stop()
+			}
+			timer = time.AfterFunc(debounce, func() {
+				fn(e)
+			})
+			mu.Unlock()
+		}
+	}
+	if throttle > 0 {
+		var (
+			mu        sync.Mutex
+			lastRun   time.Time
+			throttled bool
+			pending   Event
+		)
+		return func(e Event) {
+			now := time.Now()
+			mu.Lock()
+			if !throttled && (lastRun.IsZero() || now.Sub(lastRun) >= throttle) {
+				lastRun = now
+				mu.Unlock()
+				fn(e)
+				return
+			}
+			pending = e
+			if !throttled {
+				throttled = true
+				rem := throttle - now.Sub(lastRun)
+				if rem < 0 {
+					rem = throttle
+				}
+				time.AfterFunc(rem, func() {
+					mu.Lock()
+					throttled = false
+					ev := pending
+					lastRun = time.Now()
+					mu.Unlock()
+					fn(ev)
+				})
+			}
+			mu.Unlock()
+		}
+	}
+	return fn
+}
+
 // Shortcut registers a document-level keyboard shortcut listener for combo
-// (such as "Mod+S", "Ctrl+Shift+K", "Alt+Enter", "Escape", "Mod+Shift+Z", or
-// "Meta+/").
+// (such as "Mod+S", "Ctrl+Shift+K", "Alt+Enter", "Escape", "Mod+Shift+Z",
+// "?", "Mod++", or "Meta+/").
 //
 // "Mod" matches Ctrl on Windows/Linux and Meta/Command on macOS. Explicit
 // modifiers ("Ctrl", "Meta"/"Cmd", "Shift", "Alt") require exact matches so
-// "Mod+S" does not match "Mod+Shift+S".
+// "Mod+S" does not match "Mod+Shift+S". For printable non-letter symbol keys
+// (such as "?", "+", "!", "/"), Shift is ignored unless explicitly included in
+// combo so shifted punctuation keys work across keyboard layouts.
 //
 // Events firing during IME composition (e.IsComposing()) are ignored. When a
-// keydown event matches combo, e.PreventDefault() is called automatically
-// before fn(e) unless AllowDefault() is passed in opts. The listener is
-// automatically removed when the enclosing element's reactive Owner disposes.
+// keydown event matches combo, e.PreventDefault() is called synchronously in
+// the event tick before invoking fn(e) unless AllowDefault() is passed in opts
+// (even when Debounce or Throttle is configured, so browser defaults like
+// Ctrl+S Save never leak). The listener is automatically removed when the
+// enclosing element's reactive Owner disposes.
 func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 	if fn == nil {
 		return nil
@@ -146,21 +235,17 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 
 	allowDefault := cfg.allowDefault
 	stopOnMatch := cfg.stop
+	invokeFn := wrapShortcutInvoker(fn, cfg.debounce, cfg.throttle)
 
-	// Forward only listener-level options to OnDocument so Prevent/Stop apply
-	// exclusively to matching shortcut keydowns rather than all document keys.
+	// Forward only Capture/Passive to OnDocument so Prevent, Stop, Debounce,
+	// and Throttle apply exclusively to matching shortcut keydowns and
+	// PreventDefault always runs synchronously in the browser event tick.
 	var docOpts []EventOption
 	if cfg.capture {
 		docOpts = append(docOpts, Capture())
 	}
 	if cfg.passive {
 		docOpts = append(docOpts, Passive())
-	}
-	if cfg.debounce > 0 {
-		docOpts = append(docOpts, Debounce(cfg.debounce))
-	}
-	if cfg.throttle > 0 {
-		docOpts = append(docOpts, Throttle(cfg.throttle))
 	}
 
 	return OnDocument("keydown", func(e Event) {
@@ -176,6 +261,6 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 		if stopOnMatch {
 			e.StopPropagation()
 		}
-		fn(e)
+		invokeFn(e)
 	}, docOpts...)
 }

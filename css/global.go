@@ -13,7 +13,9 @@ type globalRuleFunc func() string
 
 func (globalRuleFunc) globalRule() {}
 
-// Reset emits a base reset rule into @layer fw-reset targeting *,*::before,*::after.
+// Reset emits a base reset rule into @layer fw-reset targeting *,*::before,*::after,
+// along with [hidden]{display:none!important} so HTML hidden attributes override
+// utility display rules.
 func Reset(rules ...Rule) GlobalRule {
 	var acc ruleAccumulator
 	acc.collect(nil, "", false, rules)
@@ -42,6 +44,7 @@ func Reset(rules ...Rule) GlobalRule {
 		}
 		b.WriteByte('}')
 	}
+	b.WriteString("@layer fw-reset{[hidden]{display:none!important}}")
 	rendered := EscapeCSS(b.String())
 	return globalRuleFunc(func() string { return rendered })
 }

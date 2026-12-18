@@ -1616,3 +1616,228 @@ func TestTabsDOMFocusMovement(t *testing.T) {
 		}
 	})
 }
+
+func TestNestedEscapeInsideDialogPreservesDialog(t *testing.T) {
+	var (
+		dlg  *Dialog
+		menu *Menu
+		cb   *Combobox
+		tip  *Tooltip
+	)
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		dlg = NewDialog(ctx, DialogOptions{InitialOpen: true})
+		menu = NewMenu(ctx, MenuOptions{
+			Items: []MenuItem{{ID: "dlg-mi-0", Label: "Copy"}},
+		})
+		cb = NewCombobox(ctx, ComboboxOptions{
+			Options: []ComboboxOption{{Value: "go", Label: "Go"}},
+		})
+		tip = NewTooltip(ctx, TooltipOptions{})
+		return h.Div(
+			dlg.Dialog(),
+			h.TestID("dlg"),
+			h.Button(menu.Trigger(), h.TestID("m-trig"), h.T("Menu")),
+			h.If(menu.Open().Get, func(_ context.Context) h.Node {
+				return h.Div(
+					menu.Menu(),
+					h.Button(menu.Item(0), h.TestID("m-item"), h.T("Copy")),
+				)
+			}),
+			h.Input(cb.Input(), h.TestID("cb-in")),
+			h.Button(tip.Trigger(), h.TestID("tip-trig"), h.T("Help")),
+		)
+	})
+
+	// 1. Open Menu -> Escape closes Menu only; Dialog stays open.
+	dom.ByTestID("m-trig").KeyDown("ArrowDown")
+	dom.ByTestID("m-item").KeyDown("Escape")
+	if menu.Open().Peek() || !dlg.Open().Peek() {
+		t.Fatalf("after Menu Escape: menu=%v dlg=%v, want false/true", menu.Open().Peek(), dlg.Open().Peek())
+	}
+
+	// 2. Open Combobox -> Escape closes Combobox only; Dialog stays open.
+	dom.ByTestID("cb-in").KeyDown("ArrowDown")
+	dom.ByTestID("cb-in").KeyDown("Escape")
+	if cb.Open().Peek() || !dlg.Open().Peek() {
+		t.Fatalf("after Combobox Escape: cb=%v dlg=%v, want false/true", cb.Open().Peek(), dlg.Open().Peek())
+	}
+
+	// 3. Open Tooltip -> Escape closes Tooltip only; Dialog stays open.
+	tip.Show()
+	dom.Flush()
+	dom.ByTestID("tip-trig").KeyDown("Escape")
+	if tip.Open().Peek() || !dlg.Open().Peek() {
+		t.Fatalf("after Tooltip Escape: tip=%v dlg=%v, want false/true", tip.Open().Peek(), dlg.Open().Peek())
+	}
+
+	// 4. Escape when no inner widget is open closes Dialog.
+	dom.ByTestID("cb-in").KeyDown("Escape")
+	if dlg.Open().Peek() {
+		t.Fatal("expected Dialog to close when inner widget did not handle Escape")
+	}
+}
+
+func TestMenuAndComboboxTabClosesPopupWithoutPreventDefault(t *testing.T) {
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	m := NewMenu(ctx, MenuOptions{
+		Items: []MenuItem{{Label: "Copy"}, {Label: "Paste"}},
+	})
+	menuEl := mountElem(t, ctx, h.Div(m.MenuAttrs()...))
+	m.Show()
+	if prevented := menuEl.fire("keydown", view.EventData{Key: "Tab"}); prevented {
+		t.Fatal("Menu Tab must not preventDefault")
+	}
+	if m.Open().Peek() || m.ActiveIndex().Peek() != -1 {
+		t.Fatalf("Menu after Tab: open=%v active=%d, want false/-1", m.Open().Peek(), m.ActiveIndex().Peek())
+	}
+
+	cb := NewCombobox(ctx, ComboboxOptions{
+		Options: []ComboboxOption{{Value: "a", Label: "Alpha"}, {Value: "b", Label: "Beta"}},
+	})
+	cbInput := mountElem(t, ctx, h.Input(cb.InputAttrs()...))
+	cb.HandleKeyDown("ArrowDown")
+	if !cb.Open().Peek() || cb.ActiveIndex().Peek() != 0 {
+		t.Fatalf("Combobox before Tab: open=%v active=%d", cb.Open().Peek(), cb.ActiveIndex().Peek())
+	}
+	if prevented := cbInput.fire("keydown", view.EventData{Key: "Tab"}); prevented {
+		t.Fatal("Combobox Tab must not preventDefault")
+	}
+	if cb.Open().Peek() || cb.ActiveIndex().Peek() != -1 {
+		t.Fatalf("Combobox after Tab: open=%v active=%d, want false/-1", cb.Open().Peek(), cb.ActiveIndex().Peek())
+	}
+}
+
+func TestMenuHoverFocusModifiersAndCheckbox(t *testing.T) {
+	checked := rx.New(true)
+	var m *Menu
+
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		m = NewMenu(ctx, MenuOptions{
+			Items: []MenuItem{
+				{ID: "mh-save", Label: "Save"},
+				{ID: "mh-wrap", Label: "Word Wrap", CheckedFn: checked.Get, OnSelect: func() {
+					checked.Set(!checked.Peek())
+				}},
+			},
+		})
+		return h.Div(
+			h.Button(m.Trigger(), h.TestID("trig"), h.T("File")),
+			h.Div(
+				m.Menu(),
+				h.TestID("menu"),
+				h.Button(m.Item(0), h.TestID("item-0"), h.T("Save")),
+				h.Button(m.Item(1), h.TestID("item-1"), h.T("Word Wrap")),
+			),
+		)
+	})
+
+	// CheckedFn item gets role="menuitemcheckbox" and reactive aria-checked.
+	wrapEl := dom.ByTestID("item-1")
+	if v, _ := wrapEl.Attr("role"); v != "menuitemcheckbox" {
+		t.Fatalf("wrap role = %q, want menuitemcheckbox", v)
+	}
+	if v, _ := wrapEl.Attr("aria-checked"); v != "true" {
+		t.Fatalf("wrap initial aria-checked = %q, want true", v)
+	}
+
+	// Open menu inside a batch -> rx.AfterCommit focuses active item once commit completes.
+	rx.Batch(context.Background(), func() {
+		m.Show()
+	})
+	dom.Flush()
+	if got := dom.FocusedID(); got != "mh-save" {
+		t.Fatalf("focused after batched Show = %q, want mh-save", got)
+	}
+
+	// Clicking CheckedFn item toggles aria-checked.
+	wrapEl.Click()
+	if checked.Peek() {
+		t.Fatal("expected click on Word Wrap to toggle checked to false")
+	}
+	if v, _ := wrapEl.Attr("aria-checked"); v != "false" {
+		t.Fatalf("wrap aria-checked after toggle = %q, want false", v)
+	}
+
+	// Modifier keys (Ctrl+q, Alt+ArrowDown) must NOT be handled or preventDefault.
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+	m2 := NewMenu(ctx, MenuOptions{
+		Items: []MenuItem{{Label: "Save"}, {Label: "Quit"}},
+	})
+	menuEl := mountElem(t, ctx, h.Div(m2.MenuAttrs()...))
+	trigEl := mountElem(t, ctx, h.Button(m2.TriggerAttrs()...))
+	m2.Show()
+	if prevented := menuEl.fire("keydown", view.EventData{Key: "q", CtrlKey: true}); prevented {
+		t.Fatal("Ctrl+q must not trigger menu typeahead or preventDefault")
+	}
+	if m2.ActiveIndex().Peek() != 0 {
+		t.Fatalf("Ctrl+q changed active index to %d, want 0", m2.ActiveIndex().Peek())
+	}
+	if prevented := trigEl.fire("keydown", view.EventData{Key: "ArrowDown", AltKey: true}); prevented {
+		t.Fatal("Alt+ArrowDown on trigger must not be swallowed")
+	}
+
+	// Modifier keys are also ignored on Tabs, Listbox, and Toolbar.
+	tabs := NewTabs(ctx, TabsOptions{Items: []TabItem{{Label: "A"}, {Label: "B"}}})
+	tab0 := mountElem(t, ctx, h.Button(tabs.TabAttrs(0)...))
+	if tab0.fire("keydown", view.EventData{Key: "ArrowRight", CtrlKey: true}) || tabs.Active().Peek() != 0 {
+		t.Fatal("Ctrl+ArrowRight on Tabs must be ignored")
+	}
+	lb := NewListbox(ctx, ListboxOptions{Options: []ListboxOption{{Value: "a", Label: "A"}, {Value: "b", Label: "B"}}})
+	lbEl := mountElem(t, ctx, h.Div(lb.ListboxAttrs()...))
+	if lbEl.fire("keydown", view.EventData{Key: "b", MetaKey: true}) || lb.FocusedIndex().Peek() != 0 {
+		t.Fatal("Meta+b on Listbox must be ignored")
+	}
+	tb := NewToolbar(ctx, ToolbarOptions{Count: 2})
+	tb0 := mountElem(t, ctx, h.Button(tb.ItemAttrs(0)...))
+	if tb0.fire("keydown", view.EventData{Key: "ArrowRight", AltKey: true}) || tb.FocusedIndex().Peek() != 0 {
+		t.Fatal("Alt+ArrowRight on Toolbar must be ignored")
+	}
+}
+
+func TestComboboxIMEComposingAndBindValue(t *testing.T) {
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	cb := NewCombobox(ctx, ComboboxOptions{
+		Options: []ComboboxOption{
+			{Value: "go", Label: "Go"},
+			{Value: "rust", Label: "Rust"},
+		},
+	})
+	inputEl := mountElem(t, ctx, h.Input(cb.InputAttrs()...))
+	cb.HandleKeyDown("ArrowDown")
+	// Enter during IME composition must be ignored (neither selects nor prevents default).
+	if prevented := inputEl.fire("keydown", view.EventData{Key: "Enter", IsComposing: true}); prevented {
+		t.Fatal("IME composing Enter must not preventDefault")
+	}
+	if cb.Selected().Peek() != "" || !cb.Open().Peek() {
+		t.Fatalf("IME composing Enter should not select: selected=%q open=%v", cb.Selected().Peek(), cb.Open().Peek())
+	}
+
+	// Mounted via testkit: h.BindValue(c.query) keeps DOM input value synced with SelectOption!
+	var cb2 *Combobox
+	dom := testkit.Mount(t, func(mCtx context.Context) h.Node {
+		cb2 = NewCombobox(mCtx, ComboboxOptions{
+			Options: []ComboboxOption{
+				{Value: "go", Label: "Go"},
+				{Value: "rust", Label: "Rust"},
+			},
+		})
+		return h.Div(
+			h.Input(cb2.Input(), h.TestID("cb-input")),
+			h.Div(
+				cb2.Listbox(),
+				h.Div(cb2.Option(0), h.TestID("opt-0"), h.T("Go")),
+				h.Div(cb2.Option(1), h.TestID("opt-1"), h.T("Rust")),
+			),
+		)
+	})
+
+	dom.ByTestID("opt-1").Click()
+	if got := dom.ByTestID("cb-input").Value(); got != "Rust" {
+		t.Fatalf("combobox input DOM value after option select = %q, want Rust", got)
+	}
+}

@@ -368,3 +368,217 @@ func TestFlightRecorderConcurrentAccess(t *testing.T) {
 		t.Fatalf("concurrent crash report leaked email: %s", raw)
 	}
 }
+
+func TestRedactStringAdversarialPatterns(t *testing.T) {
+	p := replay.DefaultRedactPolicy()
+
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "expanded API key prefixes",
+			in:   "openai=sk-proj1234567890 stripe=rk_live_abcdef123456 wh=whsec_1234567890ab slack=xoxa-1234567890ab gitlab=glpat-abcdef123456",
+			want: "openai=[REDACTED] stripe=[REDACTED] wh=[REDACTED] slack=[REDACTED] gitlab=[REDACTED]",
+		},
+		{
+			name: "AWS and Google API key prefixes",
+			in:   "aws1=AKIAIOSFODNN7EXAMPLE aws2=ASIAIOSFODNN7EXAMPLE gcp=AIzaSyD-1234567890abcdef",
+			want: "aws1=[REDACTED] aws2=[REDACTED] gcp=[REDACTED]",
+		},
+		{
+			name: "Basic auth token case-insensitive",
+			in:   "Authorization: Basic dXNlcjpwYXNz; alt=basic YWJjOjEyMw==",
+			want: "Authorization: [REDACTED]; alt=[REDACTED]",
+		},
+		{
+			name: "URL query and fragment secrets",
+			in:   "https://app.example/cb?access_token=abc123&token=tok999&state=ok#secret=topsecret&tab=2",
+			want: "https://app.example/cb?access_token=[REDACTED]&token=[REDACTED]&state=ok#secret=[REDACTED]&tab=2",
+		},
+		{
+			name: "URL query secret with percent-encoded ampersand does not leak suffix",
+			in:   "/oauth?access_token=part1%26part2&ok=1",
+			want: "/oauth?access_token=[REDACTED]&ok=1",
+		},
+		{
+			name: "percent-decoded email, bearer, basic, card, and nested secret",
+			in:   "/login?email=ada%40example.com&h=Bearer%20tok_secret99&b=Basic%20dXNlcjpwYXNz&c=4111%201111%201111%201111%202027&next=%2Fcb%3Faccess_token%3Dhidden123%26ok%3D1",
+			want: "/login?email=[REDACTED]&h=[REDACTED]&b=[REDACTED]&c=[REDACTED]%202027&next=%2Fcb%3Faccess_token%3D[REDACTED]%26ok%3D1",
+		},
+		{
+			name: "double percent-encoded email",
+			in:   "/redir?u=ada%2540example.com",
+			want: "/redir?u=[REDACTED]",
+		},
+		{
+			name: "card followed by expiry year via Luhn sliding window",
+			in:   "4111111111111111 2027",
+			want: "[REDACTED] 2027",
+		},
+		{
+			name: "spaced card followed by expiry year via Luhn sliding window",
+			in:   "pay 4111 1111 1111 1111 2027 ok",
+			want: "pay [REDACTED] 2027 ok",
+		},
+		{
+			name: "underscore left boundary card",
+			in:   "cc_4111111111111111",
+			want: "cc_[REDACTED]",
+		},
+		{
+			name: "dot-separated card and card with expiry",
+			in:   "a=4111.1111.1111.1111 b=4111.1111.1111.1111 2027",
+			want: "a=[REDACTED] b=[REDACTED] 2027",
+		},
+		{
+			name: "two Luhn-valid cards inside one digit run",
+			in:   "99 4111111111111111 4532015112830366 2028",
+			want: "99 [REDACTED] [REDACTED] 2028",
+		},
+		{
+			name: "key=value and JSON secrets",
+			in:   `{"access_token":"tok_abc","refresh_token": "rt_xyz","ok":true} api_key=mykey123 passphrase="my secret phrase"`,
+			want: `{"access_token":"[REDACTED]","refresh_token": "[REDACTED]","ok":true} api_key=[REDACTED] passphrase="[REDACTED]"`,
+		},
+		{
+			name: "Unicode emails",
+			in:   "mail josé@example.com and müller@bücher.de",
+			want: "mail [REDACTED] and [REDACTED]",
+		},
+		{
+			name: "apostrophe emails",
+			in:   "user o'connor@example.com and 'd'angelo@example.org'",
+			want: "user [REDACTED] and '[REDACTED]'",
+		},
+		{
+			name: "email trailing dash and dot boundaries",
+			in:   "a=alice-@example.com b=alice.@example.com c=ada@example.com- d=ada@example.com-extra e=ada@example.com.",
+			want: "a=[REDACTED] b=[REDACTED] c=[REDACTED]- d=[REDACTED]-extra e=[REDACTED].",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := replay.RedactString(tc.in, p)
+			if got != tc.want {
+				t.Fatalf("RedactString(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+			}
+			// Redaction must be idempotent.
+			if again := replay.RedactString(got, p); again != got {
+				t.Fatalf("RedactString not idempotent:\nfirst:  %q\nsecond: %q", got, again)
+			}
+		})
+	}
+}
+
+func TestFlightRecorderSelectorsMetaKeysAndEncodedURLs(t *testing.T) {
+	fr := replay.NewFlightRecorder(context.Background(), replay.FlightOptions{
+		MaxSteps: 16,
+		URL:      "/auth?access_token=init_tok&email=ada%40example.com#secret=frag_sec",
+	})
+
+	// 1. Sensitive selectors: #pwd, passwd, passphrase must redact Value AND ALL Meta values.
+	fr.Record(replay.Step{
+		Kind:     replay.EventInput,
+		Selector: "#pwd",
+		Value:    "my-pwd-123",
+		Meta: map[string]string{
+			"raw":  "my-pwd-123",
+			"prev": "old-pwd",
+		},
+	})
+	fr.Record(replay.Step{
+		Kind:     replay.EventInput,
+		Selector: "input[name='user_passwd']",
+		Value:    "passwd-val",
+		Meta:     map[string]string{"note": "unredacted-unless-sensitive-step"},
+	})
+	fr.Record(replay.Step{
+		Kind:     replay.EventInput,
+		Selector: "#passphrase-box",
+		Value:    "correct horse battery staple",
+	})
+
+	// 2. Selector, Target, and Meta keys containing PII/secrets must be scrubbed.
+	fr.Record(replay.Step{
+		Kind:     replay.EventNavigate,
+		Selector: `a[href="/reset?token=sel_secret&u=ada%40example.com"]`,
+		Target:   "/cb?token=tgt_tok&u=o%27connor%40example.com#secret=tgt_frag",
+		Value:    "sensitive-nav-payload",
+		Meta: map[string]string{
+			"ada@example.com":     "cc_4111111111111111",
+			"sk-proj1234567890ab": "4111111111111111 2027",
+		},
+	})
+	fr.Record(replay.Step{
+		Kind:     replay.EventRPCResponse,
+		Selector: `div[data-user="ada@example.com"]`,
+		Target:   "/profile?u=m%C3%BCller%40b%C3%BCcher.de",
+		Value:    `{"access_token":"body_tok","ok":true}`,
+		Meta: map[string]string{
+			"ada@example.com": "cc_4111111111111111",
+		},
+	})
+
+	raw, err := fr.ExportCrashReport(errors.New("failed with Basic dXNlcjpwYXNz"))
+	if err != nil {
+		t.Fatalf("ExportCrashReport failed: %v", err)
+	}
+	rawStr := string(raw)
+	for _, leaked := range []string{
+		"init_tok", "ada%40example.com", "ada@example.com", "frag_sec",
+		"my-pwd-123", "old-pwd", "passwd-val", "unredacted-unless-sensitive-step",
+		"correct horse battery staple", "sel_secret", "tgt_tok", "o%27connor%40example.com",
+		"tgt_frag", "sensitive-nav-payload", "body_tok", "4111111111111111",
+		"sk-proj1234567890ab", "dXNlcjpwYXNz", "m%C3%BCller%40b%C3%BCcher.de",
+	} {
+		if strings.Contains(rawStr, leaked) {
+			t.Fatalf("crash report leaked %q in %s", leaked, rawStr)
+		}
+	}
+
+	snap := fr.Snapshot(nil)
+	if snap.InitialURL != "/auth?access_token=[REDACTED]&email=[REDACTED]#secret=[REDACTED]" {
+		t.Fatalf("InitialURL got %q", snap.InitialURL)
+	}
+	if len(snap.Steps) != 5 {
+		t.Fatalf("len(Steps) got %d, want 5", len(snap.Steps))
+	}
+	if snap.Steps[0].Value != "[REDACTED]" || snap.Steps[0].Meta["raw"] != "[REDACTED]" || snap.Steps[0].Meta["prev"] != "[REDACTED]" {
+		t.Fatalf("#pwd step did not redact value and all meta values: %+v", snap.Steps[0])
+	}
+	if snap.Steps[1].Value != "[REDACTED]" || snap.Steps[1].Meta["note"] != "[REDACTED]" {
+		t.Fatalf("passwd step did not redact value and meta: %+v", snap.Steps[1])
+	}
+	if snap.Steps[2].Value != "[REDACTED]" {
+		t.Fatalf("passphrase step did not redact value: %+v", snap.Steps[2])
+	}
+	nav := snap.Steps[3]
+	if nav.Selector != `a[href="/reset?token=[REDACTED]&u=[REDACTED]"]` {
+		t.Fatalf("Selector got %q", nav.Selector)
+	}
+	if nav.Target != "/cb?token=[REDACTED]&u=[REDACTED]#secret=[REDACTED]" {
+		t.Fatalf("Target got %q", nav.Target)
+	}
+	if nav.Value != "[REDACTED]" {
+		t.Fatalf("sensitive nav Value got %q, want [REDACTED]", nav.Value)
+	}
+	if _, ok := nav.Meta["[REDACTED]"]; !ok {
+		t.Fatalf("expected scrubbed Meta key [REDACTED], got %+v", nav.Meta)
+	}
+	rpcStep := snap.Steps[4]
+	if rpcStep.Selector != `div[data-user="[REDACTED]"]` {
+		t.Fatalf("rpc Selector got %q", rpcStep.Selector)
+	}
+	if rpcStep.Target != "/profile?u=[REDACTED]" {
+		t.Fatalf("rpc Target got %q", rpcStep.Target)
+	}
+	if rpcStep.Value != `{"access_token":"[REDACTED]","ok":true}` {
+		t.Fatalf("rpc Value got %q", rpcStep.Value)
+	}
+	if got := rpcStep.Meta["[REDACTED]"]; got != "cc_[REDACTED]" {
+		t.Fatalf("rpc Meta[[REDACTED]] got %q, want cc_[REDACTED]", got)
+	}
+}

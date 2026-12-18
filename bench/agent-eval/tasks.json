@@ -1,0 +1,447 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "agent-eval",
+  "title": "Reproducible Agent First-Try Benchmark Suite",
+  "description": "10 standardized, realistic UI tasks designed to score LLM first-try accuracy using llms.txt as context across compile-rate, fw vet clean-rate, and testkit behavioral pass-rate (with comparable prompts for React and Solid).",
+  "contextPack": "llms.txt",
+  "tasks": [
+    {
+      "id": "E01-counter-derived",
+      "index": 1,
+      "title": "Counter with Derived Doubled Memo & Reset",
+      "difficulty": "beginner",
+      "category": "reactivity",
+      "graderTest": "TestEval_E01_CounterDerived",
+      "targetSymbols": [
+        "rx.New",
+        "rx.NewMemo",
+        "h.BindInt",
+        "h.BindBoolAttr",
+        "h.Click",
+        "css.Style",
+        "css.When"
+      ],
+      "prompt": "Build a Counter component with an integer count initialized to 0, a derived doubled memo (count * 2), a '+1' increment button, and a 'Reset' button that sets count back to 0 and is disabled while count == 0. Style buttons with typed CSS (zero inline style attributes) and apply an active style class via css.When when count > 0.",
+      "comparableReactSolidPrompt": "Build a Counter component with integer state count=0, a derived doubled memo (count * 2), an increment (+1) button, a Reset button disabled when count === 0, and an active visual class when count > 0.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Compiles cleanly on native and js/wasm without deprecated aliases",
+          "Uses zero banned Wasm core imports (reflect, fmt, regexp, net/http)"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero errors and zero warnings"
+        ],
+        "behavior": [
+          "SSR and hydrated DOM start with count=0, doubled=0, and Reset disabled",
+          "Clicking +1 increments count and updates doubled synchronously (1->2, 2->4)",
+          "Reset button becomes enabled when count > 0 and resets count and doubled to 0"
+        ],
+        "security": [
+          "Zero inline style= attributes, javascript: URLs, or on*= attributes"
+        ],
+        "leakFree": [
+          "All reactive signals and memos dispose cleanly on unmount (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 25,
+        "vet": 20,
+        "behavior": 40,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E02-filterable-keyed-todos",
+      "index": 2,
+      "title": "Filterable Keyed Todo List with rx.KeyedList & rx.Selector",
+      "difficulty": "intermediate",
+      "category": "lists-reactivity",
+      "graderTest": "TestEval_E02_FilterableKeyedTodos",
+      "targetSymbols": [
+        "rx.NewKeyedList",
+        "rx.NewSelector",
+        "h.For",
+        "rx.NewMemo",
+        "rx.WatchSync"
+      ],
+      "prompt": "Build a filterable keyed todo list using rx.KeyedList and h.For. Support adding a todo, toggling completion, deleting a todo, displaying a derived remaining count memo, and filtering by All, Active, and Done using an O(1) rx.Selector for the active filter button's aria-pressed and active styling.",
+      "comparableReactSolidPrompt": "Build a keyed todo list supporting add, toggle, delete, remaining count derived state, and All/Active/Done filter buttons with O(1) active filter selection and aria-pressed state.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses canonical rx.NewKeyedList, h.For, and rx.NewSelector",
+          "Compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "Initial render shows seeded todos, remaining count, and All filter active",
+          "Adding, toggling, and deleting todos update the list and remaining count accurately",
+          "Switching between All, Active, and Done filters renders matching rows and updates aria-pressed via rx.Selector"
+        ],
+        "security": [
+          "Zero inline styles or unsafe HTML injection"
+        ],
+        "leakFree": [
+          "Row reactive owners dispose cleanly when rows are filtered or deleted (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E03-store-form-validation",
+      "index": 3,
+      "title": "Two-Way Bound Form with rx.Store, rx.Field, h.BindValueTo & validate.Form",
+      "difficulty": "intermediate",
+      "category": "forms-validation",
+      "graderTest": "TestEval_E03_StoreFormValidation",
+      "targetSymbols": [
+        "rx.NewStore",
+        "rx.NewLens",
+        "rx.Field",
+        "h.BindValueTo",
+        "validate.NewSchema",
+        "validate.NewForm"
+      ],
+      "prompt": "Build a two-way bound profile form backed by rx.Store and typed rx.Lens/rx.Field handles bound to <input> elements with h.BindValueTo. Validate Name (required, min 2 chars) and Email (required, valid email format) with validate.NewSchema and validate.NewForm, displaying inline field errors and a submission status banner.",
+      "comparableReactSolidPrompt": "Build a controlled two-way bound profile form with fine-grained store field bindings, schema validation (required name >= 2 chars, valid email), inline field errors, and valid submit status.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses rx.NewStore, rx.NewLens, rx.Field, h.BindValueTo, validate.NewSchema, and validate.NewForm",
+          "Zero reflect or regexp imports"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "Typing into Name/Email inputs updates both the rx.Store fields and validate.Form",
+          "Submitting invalid fields shows inline field errors and blocks submission",
+          "Submitting valid fields clears errors and updates the status banner"
+        ],
+        "security": [
+          "All field values and errors render as escaped text with zero inline styles"
+        ],
+        "leakFree": [
+          "Store hooks, field signals, and form state dispose cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E04-accessible-modal-dialog",
+      "index": 4,
+      "title": "Accessible Modal Dialog with a11y.Dialog, InitialFocus & Escape Handling",
+      "difficulty": "intermediate",
+      "category": "accessibility",
+      "graderTest": "TestEval_E04_AccessibleModalDialog",
+      "targetSymbols": [
+        "a11y.NewDialog",
+        "a11y.DialogOptions",
+        "h.ElRef",
+        "h.Ref",
+        "h.If"
+      ],
+      "prompt": "Build an accessible confirmation modal using a11y.NewDialog with CloseOnBackdrop enabled, InitialFocus targeting a safe Cancel button (*h.ElRef), aria-labelledby/aria-describedby wiring, and Escape key closing. Conditionally mount the dialog with h.If.",
+      "comparableReactSolidPrompt": "Build an accessible modal dialog with ARIA trigger state, role=dialog, aria-modal=true, initial focus placed on the Cancel button when opened, backdrop click close, and Escape key dismissal.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses a11y.NewDialog, DialogOptions.InitialFocus, Trigger/Dialog/Title/Desc/Backdrop items, and h.Ref",
+          "Compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "Dialog starts closed (aria-expanded='false') and mounts on trigger click",
+          "Opening focuses the InitialFocus Cancel button ID",
+          "Pressing Escape or clicking backdrop closes the dialog and restores aria-expanded='false'"
+        ],
+        "security": [
+          "Strict-CSP HTML with zero inline styles or unsafe attributes"
+        ],
+        "leakFree": [
+          "Focus trap and reactive ARIA watchers clean up cleanly on close/unmount (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E05-dropdown-menu",
+      "index": 5,
+      "title": "Dropdown Menu with a11y.Menu, Reactive DisabledFn & h.Group",
+      "difficulty": "intermediate",
+      "category": "accessibility-composition",
+      "graderTest": "TestEval_E05_DropdownMenu",
+      "targetSymbols": [
+        "a11y.NewMenu",
+        "a11y.MenuItem",
+        "h.Group",
+        "tw.Class",
+        "css.Shadow"
+      ],
+      "prompt": "Build an actions dropdown menu using a11y.NewMenu where the 'Publish' item uses a reactive DisabledFn(*rx.Track) bool driven by a 'canPublish' toggle signal. Use h.Group to compose shared menu container and item styling/attribute bundles.",
+      "comparableReactSolidPrompt": "Build an accessible WAI-ARIA dropdown menu with trigger button, keyboard navigation skipping dynamically disabled items, reactive disabled state toggle, and shared item styling groups.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses a11y.NewMenu, a11y.MenuItem.DisabledFn, and h.Group",
+          "Compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "Opening menu sets aria-expanded='true' and renders role='menu' with role='menuitem' children",
+          "When canPublish is false, Publish has aria-disabled='true', ignores clicks, and ArrowDown skips over it",
+          "When canPublish toggles true, Publish becomes enabled (aria-disabled='false') and selecting it updates status and closes menu"
+        ],
+        "security": [
+          "Zero inline style attributes; valid tw.Class literals"
+        ],
+        "leakFree": [
+          "Menu bindings and conditional subtree dispose cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E06-shortcut-undo-redo",
+      "index": 6,
+      "title": "Keyboard Shortcut & Undo/Redo Editor with h.Shortcut('Mod+Z') & rx.History",
+      "difficulty": "intermediate",
+      "category": "events-state",
+      "graderTest": "TestEval_E06_ShortcutUndoRedo",
+      "targetSymbols": [
+        "rx.NewHistoryEqual",
+        "rx.WithMaxHistory",
+        "h.Shortcut",
+        "h.DisabledIf",
+        "rx.Not"
+      ],
+      "prompt": "Build an undo/redo text editor backed by rx.NewHistoryEqual (with rx.WithMaxHistory). Register global document shortcuts h.Shortcut('Mod+Z', ...) for Undo and h.Shortcut('Mod+Shift+Z', ...) for Redo, alongside Undo/Redo buttons disabled via h.DisabledIf(rx.Not(...)).",
+      "comparableReactSolidPrompt": "Build an undo/redo text editor with bounded history stack, Mod+Z / Mod+Shift+Z keyboard shortcuts that prevent browser defaults, and reactive Undo/Redo button disabled states.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses rx.NewHistoryEqual, rx.WithMaxHistory, h.Shortcut('Mod+Z'), h.Shortcut('Mod+Shift+Z'), h.DisabledIf, and rx.Not",
+          "Compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "Typing text pushes history snapshots and enables Undo",
+          "Dispatching Ctrl/Mod+Z undoes the latest edit and enables Redo",
+          "Dispatching Ctrl/Mod+Shift+Z redoes the undone edit"
+        ],
+        "security": [
+          "Zero inline style attributes or unsafe HTML"
+        ],
+        "leakFree": [
+          "Document shortcut listeners and history stacks release on Owner disposal (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E07-typed-route-query",
+      "index": 7,
+      "title": "Typed Route & Query Params with router.TypedRoute & router.QueryInt",
+      "difficulty": "intermediate",
+      "category": "routing",
+      "graderTest": "TestEval_E07_TypedRouteQuery",
+      "targetSymbols": [
+        "router.NewTypedRoute",
+        "router.TypedRoute",
+        "router.QueryInt",
+        "router.From"
+      ],
+      "prompt": "Define a typed route '/catalog/{category}' using router.NewTypedRoute with type-safe Format and Parse codecs. Register it on a router.Mux, read 'page' (default 1) and 'limit' (default 20) reactively with router.QueryInt, and render a typed link to another category.",
+      "comparableReactSolidPrompt": "Define a type-safe route '/catalog/:category' with typed param parsing/formatting, reactive integer query param decoding with fallback defaults ('page'=1, 'limit'=20), and typed navigation links.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses router.NewTypedRoute, TypedRoute.Handle, TypedRoute.Link, and router.QueryInt",
+          "Compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "SSR and hydrated DOM render parsed category param and query integers ('page=3&limit=50')",
+          "Invalid query integers (e.g. 'page=abc') fall back cleanly to defaultVal (1)",
+          "Live query updates and typed route navigation update the DOM reactively"
+        ],
+        "security": [
+          "Strict-CSP HTML with zero inline styles or script injection"
+        ],
+        "leakFree": [
+          "Router contexts and query bindings dispose cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E08-offline-draft-autosave",
+      "index": 8,
+      "title": "Offline Draft & Autosave with storage.Draft & rx.AutoSave",
+      "difficulty": "advanced",
+      "category": "offline-storage",
+      "graderTest": "TestEval_E08_OfflineDraftAutosave",
+      "targetSymbols": [
+        "storage.NewDraft",
+        "rx.AutoSave",
+        "app.OnBeforeUnload",
+        "app.Go"
+      ],
+      "prompt": "Build an offline-resilient note composer using storage.NewDraft[string] for synchronous localStorage draft persistence and rx.AutoSave for debounced saves, reactive status ('idle'/'unsaved'/'saving'/'saved'), and dirty tracking. Wire app.OnBeforeUnload to flush pending edits and restore saved drafts on remount.",
+      "comparableReactSolidPrompt": "Build a note composer that restores any saved localStorage draft on mount, debounces edits into autosave with reactive status and dirty state, flushes on beforeunload, and clears the draft on explicit discard/submit.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses storage.NewDraft, rx.AutoSave, app.OnBeforeUnload, and app.Go for handler-triggered saves",
+          "Compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics (including FW-APP-BLOCKING-HANDLER)"
+        ],
+        "behavior": [
+          "Editing input transitions autosave status through unsaved to saved and persists draft synchronously",
+          "Mounting a fresh instance on the same storage recovers the unsaved draft",
+          "Submitting or discarding clears the stored draft and resets HasDraft to false"
+        ],
+        "security": [
+          "Zero inline styles or unsafe storage serialization"
+        ],
+        "leakFree": [
+          "Debounce timers and beforeunload listeners cancel on Owner disposal (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E09-optimistic-rpc-mutation",
+      "index": 9,
+      "title": "Optimistic RPC Mutation with Automatic Rollback via rpc.UseOptimistic",
+      "difficulty": "advanced",
+      "category": "rpc-async",
+      "graderTest": "TestEval_E09_OptimisticRPCMutation",
+      "targetSymbols": [
+        "rpc.UseOptimistic",
+        "rpc.OptimisticConfig",
+        "rpc.Action",
+        "rx.NewKeyedList"
+      ],
+      "prompt": "Build a task toggle list where clicking a task runs an optimistic RPC mutation via rpc.UseOptimistic. Update the rx.KeyedList synchronously inside Apply, return an idempotent rollback closure, commit server results in OnSuccess, and surface errors in OnError when the RPC rejects.",
+      "comparableReactSolidPrompt": "Build a task list with an optimistic toggle mutation that updates the UI immediately while the request is in flight, commits the server response on success, and automatically rolls back state with an error banner on failure.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses rpc.UseOptimistic, rpc.OptimisticConfig, OptimisticAction.Bind, and rx.KeyedList",
+          "Compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "Clicking toggle reflects the optimistic state immediately while the RPC is pending",
+          "When the deferred RPC rejects, the item automatically rolls back to its previous state and shows OnError text",
+          "When the deferred RPC resolves, the committed server item persists and error text clears"
+        ],
+        "security": [
+          "Strict-CSP HTML with escaped error text and zero inline styles"
+        ],
+        "leakFree": [
+          "In-flight actions and reactive bindings clean up with zero leaked goroutines (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    },
+    {
+      "id": "E10-multitab-blocked-storage",
+      "index": 10,
+      "title": "Multi-Tab Sync & Blocked-Storage Fallback with testkit.NewMultiTab & testkit.BlockStorage",
+      "difficulty": "advanced",
+      "category": "testing-resilience",
+      "graderTest": "TestEval_E10_MultiTabBlockedStorage",
+      "targetSymbols": [
+        "storage.LocalSignal",
+        "idb.OpenWithFallback",
+        "testkit.NewMultiTab",
+        "testkit.BlockStorage"
+      ],
+      "prompt": "Build a workspace preference & local note component using storage.LocalSignal and idb.OpenWithFallback so it syncs across browser tabs and degrades cleanly when storage is blocked in private browsing. Verify both cross-tab sync via testkit.NewMultiTab and SecurityError fallback via testkit.BlockStorage.",
+      "comparableReactSolidPrompt": "Build a local preference + IndexedDB component that syncs across browser tabs via storage events/BroadcastChannel and degrades gracefully to in-memory mode when storage throws SecurityError, verified with multi-tab and blocked-storage tests.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Portable component uses storage.LocalSignal and idb.OpenWithFallback cleanly; test uses testkit.NewMultiTab and testkit.BlockStorage",
+          "Component compiles cleanly on native and js/wasm"
+        ],
+        "vet": [
+          "Passes `fw vet` with zero diagnostics"
+        ],
+        "behavior": [
+          "Tab A updates to shared storage propagate to Tab B via SimulateStorageEvent while tab-local state stays isolated",
+          "Under testkit.BlockStorage, storage.LocalSignal and idb.OpenWithFallback degrade to in-memory fallback and report degraded/ErrSecurity without crashing"
+        ],
+        "security": [
+          "Strict-CSP HTML with zero inline styles"
+        ],
+        "leakFree": [
+          "All tabs, channels, IDB managers, and test environments close cleanly with zero leaks"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "vet": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 5
+      }
+    }
+  ]
+}

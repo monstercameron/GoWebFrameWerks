@@ -87,3 +87,29 @@ func ExampleRootVars() {
 	// true
 	// true
 }
+
+func ExampleFontFamily() {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	tokens := css.NewTokens("app", css.VarDecl{
+		Name:  "font-sans",
+		Value: `"Inter", system-ui, sans-serif`,
+	})
+	bodyStyle := css.Style(
+		tokens.Token("font-sans").FontFamily(),
+	)
+	headingStyle := css.Style(
+		css.FontFamily(`"JetBrains Mono", monospace`),
+	)
+
+	sink := css.NewSink()
+	_ = app.RenderNodeSSR(ctx, h.Div(bodyStyle, h.H1(headingStyle, h.T("Docs"))), sink, nil, nil)
+	rendered := sink.Render()
+
+	fmt.Println(strings.Contains(rendered, "font-family:var(--app-font-sans)"))
+	fmt.Println(strings.Contains(rendered, `font-family:"JetBrains Mono", monospace`))
+	// Output:
+	// true
+	// true
+}

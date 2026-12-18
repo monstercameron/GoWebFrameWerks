@@ -46,6 +46,11 @@ type FocusTrapOpts struct {
 	// InertBackground marks sibling background subtrees as inert while the
 	// focus trap is active, restoring them on release.
 	InertBackground bool
+	// InitialFocus, when non-nil and mounted/connected inside the trapped
+	// container, receives focus first when the focus trap activates. When nil
+	// or unmounted, focus falls back to the first tabbable descendant or the
+	// trapped container itself.
+	InitialFocus *h.ElRef
 }
 
 var scopeKey = rx.NewKey[*runtimeState]()

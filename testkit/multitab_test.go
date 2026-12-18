@@ -286,3 +286,96 @@ func TestMultiTabCloseAndSetStorageBlocked(t *testing.T) {
 		t.Fatalf("ch.Post after Close err = %v, want realtime.ErrClosed", err)
 	}
 }
+
+func TestMultiTabContextScopedRealtimeAndStorageIsolation(t *testing.T) {
+	mt1 := testkit.NewMultiTab(t, 2)
+	mt2 := testkit.NewMultiTab(t, 2)
+
+	// App code calling production realtime.OpenChannel(ctx, name) directly
+	// must route through its MultiTab's isolated BroadcastHub (not global defaultHub).
+	rtA1, err := realtime.OpenChannel(mt1.Context(0), "app-sync")
+	if err != nil {
+		t.Fatalf("mt1 tab0 realtime.OpenChannel err = %v", err)
+	}
+	rtB1, err := realtime.OpenChannel(mt1.Context(1), "app-sync")
+	if err != nil {
+		t.Fatalf("mt1 tab1 realtime.OpenChannel err = %v", err)
+	}
+	rtA2, err := realtime.OpenChannel(mt2.Context(0), "app-sync")
+	if err != nil {
+		t.Fatalf("mt2 tab0 realtime.OpenChannel err = %v", err)
+	}
+	globalRT, err := realtime.OpenChannel(context.Background(), "app-sync")
+	if err != nil {
+		t.Fatalf("global realtime.OpenChannel err = %v", err)
+	}
+	defer func() { _ = globalRT.Close() }()
+
+	var gotRTB1, gotRTA2, gotGlobalRT []string
+	rtB1.OnMessage(func(b []byte) { gotRTB1 = append(gotRTB1, string(b)) })
+	rtA2.OnMessage(func(b []byte) { gotRTA2 = append(gotRTA2, string(b)) })
+	globalRT.OnMessage(func(b []byte) { gotGlobalRT = append(gotGlobalRT, string(b)) })
+
+	if err := rtA1.Post([]byte("note:42")); err != nil {
+		t.Fatalf("rtA1.Post err = %v", err)
+	}
+	if len(gotRTB1) != 1 || gotRTB1[0] != "note:42" {
+		t.Fatalf("mt1 tab1 realtime received %v, want [note:42]", gotRTB1)
+	}
+	if len(gotRTA2) != 0 {
+		t.Fatalf("mt2 tab0 realtime leaked message from mt1: %v", gotRTA2)
+	}
+	if len(gotGlobalRT) != 0 {
+		t.Fatalf("global realtime channel leaked message from mt1: %v", gotGlobalRT)
+	}
+
+	// App code calling production storage.OpenChannel(ctx, name) and storage.LocalSignal
+	// must sync across tabs within mt1 while staying 100% isolated from mt2 and global storage.
+	stChA1, err := storage.OpenChannel(mt1.Context(0), "notes-bus")
+	if err != nil {
+		t.Fatalf("mt1 tab0 storage.OpenChannel err = %v", err)
+	}
+	stChB1, err := storage.OpenChannel(mt1.Context(1), "notes-bus")
+	if err != nil {
+		t.Fatalf("mt1 tab1 storage.OpenChannel err = %v", err)
+	}
+	stChA2, err := storage.OpenChannel(mt2.Context(0), "notes-bus")
+	if err != nil {
+		t.Fatalf("mt2 tab0 storage.OpenChannel err = %v", err)
+	}
+	globalStCh, err := storage.OpenChannel(context.Background(), "notes-bus")
+	if err != nil {
+		t.Fatalf("global storage.OpenChannel err = %v", err)
+	}
+	defer func() { _ = globalStCh.Close() }()
+
+	var gotStB1, gotStA2, gotGlobalSt []string
+	stChB1.Subscribe(func(msg string) { gotStB1 = append(gotStB1, msg) })
+	stChA2.Subscribe(func(msg string) { gotStA2 = append(gotStA2, msg) })
+	globalStCh.Subscribe(func(msg string) { gotGlobalSt = append(gotGlobalSt, msg) })
+
+	if err := stChA1.Post("reload-notes"); err != nil {
+		t.Fatalf("stChA1.Post err = %v", err)
+	}
+	if len(gotStB1) != 1 || gotStB1[0] != "reload-notes" {
+		t.Fatalf("mt1 tab1 storage.OpenChannel received %v, want [reload-notes]", gotStB1)
+	}
+	if len(gotStA2) != 0 {
+		t.Fatalf("mt2 tab0 storage.OpenChannel leaked message from mt1: %v", gotStA2)
+	}
+	if len(gotGlobalSt) != 0 {
+		t.Fatalf("global storage.OpenChannel leaked message from mt1: %v", gotGlobalSt)
+	}
+
+	// Verify LocalSignal stays isolated between mt1 and mt2 while syncing within mt1.
+	sig1A := storage.LocalSignal(mt1.Context(0), "iso-theme", "light")
+	sig1A.Set("nord")
+	sig1B := storage.LocalSignal(mt1.Context(1), "iso-theme", "light")
+	sig2A := storage.LocalSignal(mt2.Context(0), "iso-theme", "light")
+	if got := sig1B.Peek(); got != "nord" {
+		t.Fatalf("mt1 tab1 LocalSignal = %q, want nord", got)
+	}
+	if got := sig2A.Peek(); got != "light" {
+		t.Fatalf("mt2 tab0 LocalSignal = %q, want light (isolated from mt1)", got)
+	}
+}

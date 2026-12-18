@@ -318,6 +318,9 @@ func (r *Resource[T]) Get(t *Track) T {
 }
 
 // Value is an alias for Get(t).
+//
+// Deprecated: Use Get, which is the canonical name across all reactive types.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (r *Resource[T]) Value(t *Track) T {
 	return r.Get(t)
 }

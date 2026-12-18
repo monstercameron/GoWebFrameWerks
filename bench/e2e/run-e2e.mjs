@@ -810,6 +810,150 @@ function assertStrictCSP(csp, route) {
   assert(directives["frame-ancestors"] === "'none'", `${route}: missing frame-ancestors 'none': ${csp}`);
 }
 
+const A11Y_AUDIT_EXPR = `(() => {
+  const violations = [];
+  const describeEl = (el) => {
+    const tag = (el.tagName || "unknown").toLowerCase();
+    const id = el.id ? "#" + el.id : "";
+    return "<" + tag + id + ">";
+  };
+  const isVisible = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hidden) return false;
+    if (typeof el.closest === "function" && el.closest("[hidden], [aria-hidden='true'], template")) {
+      return false;
+    }
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === "none" || style.visibility === "hidden") {
+      return false;
+    }
+    return true;
+  };
+  const getAccessibleName = (el) => {
+    const ariaLabel = (el.getAttribute("aria-label") || "").trim();
+    if (ariaLabel) return ariaLabel;
+
+    const labelledBy = (el.getAttribute("aria-labelledby") || "").trim();
+    if (labelledBy) {
+      const parts = labelledBy
+        .split(/\\s+/)
+        .map((id) => {
+          const target = id ? document.getElementById(id) : null;
+          return target ? (target.textContent || "").trim() : "";
+        })
+        .filter(Boolean);
+      if (parts.length > 0) return parts.join(" ");
+    }
+
+    const inner = (typeof el.innerText === "string" ? el.innerText : el.textContent || "").trim();
+    if (inner) return inner;
+
+    const title = (el.getAttribute("title") || "").trim();
+    if (title) return title;
+
+    const imgs = el.querySelectorAll("img[alt]");
+    for (const img of imgs) {
+      const alt = (img.getAttribute("alt") || "").trim();
+      if (alt) return alt;
+    }
+    return "";
+  };
+
+  // 1. <html lang> is non-empty.
+  const lang = (document.documentElement?.getAttribute("lang") || "").trim();
+  if (!lang) {
+    violations.push("missing non-empty <html lang> attribute");
+  }
+
+  // 2. Every visible <img> has an alt attribute.
+  let checkedImages = 0;
+  for (const img of document.querySelectorAll("img")) {
+    if (!isVisible(img)) continue;
+    checkedImages++;
+    if (!img.hasAttribute("alt")) {
+      violations.push("visible <img> missing alt attribute: " + describeEl(img));
+    }
+  }
+
+  // 3. Every visible <button> and <a href> has a non-empty accessible name.
+  let checkedControls = 0;
+  for (const el of document.querySelectorAll("button, a[href]")) {
+    if (!isVisible(el)) continue;
+    checkedControls++;
+    if (!getAccessibleName(el)) {
+      violations.push("visible control missing accessible name: " + describeEl(el));
+    }
+  }
+
+  // 4. No duplicate non-empty id attributes in the document.
+  const idCounts = new Map();
+  for (const el of document.querySelectorAll("[id]")) {
+    const id = el.getAttribute("id");
+    if (!id) continue;
+    idCounts.set(id, (idCounts.get(id) || 0) + 1);
+  }
+  for (const [id, count] of idCounts.entries()) {
+    if (count > 1) {
+      violations.push('duplicate id="' + id + '" (' + count + " occurrences)");
+    }
+  }
+
+  // 5. No element uses positive tabindex > 0.
+  for (const el of document.querySelectorAll("[tabindex]")) {
+    const raw = (el.getAttribute("tabindex") || "").trim();
+    const val = Number.parseInt(raw, 10);
+    if (Number.isFinite(val) && val > 0) {
+      violations.push('positive tabindex="' + raw + '" on ' + describeEl(el));
+    }
+  }
+
+  // 6. Visible aria-labelledby, aria-describedby, and aria-activedescendant IDREFs resolve cleanly.
+  let checkedAriaRefs = 0;
+  for (const el of document.querySelectorAll("[aria-labelledby], [aria-describedby], [aria-activedescendant]")) {
+    if (!isVisible(el)) continue;
+    for (const attr of ["aria-labelledby", "aria-describedby"]) {
+      const raw = (el.getAttribute(attr) || "").trim();
+      if (!raw) continue;
+      for (const refId of raw.split(/\\s+/)) {
+        if (!refId) continue;
+        checkedAriaRefs++;
+        if (!document.getElementById(refId)) {
+          violations.push(attr + '="' + refId + '" unresolved on ' + describeEl(el));
+        }
+      }
+    }
+    const activeId = (el.getAttribute("aria-activedescendant") || "").trim();
+    if (activeId) {
+      checkedAriaRefs++;
+      if (!document.getElementById(activeId)) {
+        violations.push('aria-activedescendant="' + activeId + '" unresolved on ' + describeEl(el));
+      }
+    }
+  }
+
+  return {
+    lang,
+    checkedImages,
+    checkedControls,
+    checkedIds: idCounts.size,
+    checkedAriaRefs,
+    violations
+  };
+})()`;
+
+async function runA11yAudit(page, label) {
+  const report =
+    typeof page.evalAsync === "function"
+      ? await page.evalAsync(A11Y_AUDIT_EXPR)
+      : await page.evaluate(A11Y_AUDIT_EXPR);
+  assert(report && typeof report === "object", `${label}: a11y audit returned empty report`);
+  assert(
+    Array.isArray(report.violations) && report.violations.length === 0,
+    `${label}: a11y audit violations (${report.violations?.length || 0}): ${(report.violations || []).join("; ")}`
+  );
+  return report;
+}
+
 function expectedHashBytes(len) {
   // Matches shared.HashBytesTask: FNV-1a 64-bit over 4 passes of (uint64(pass) LE + payload).
   let h = 14695981039346656037n;
@@ -980,6 +1124,12 @@ async function runBrowserSuite(browserName, baseUrl) {
       return "hydrated, pre-boot input adopted, counter=3, dir=rtl, 0 CSP violations";
     });
 
+    // 2b. Automated Accessibility Audit on hydrated home page (/)
+    await runCheck("Automated A11y Audit (/)", async () => {
+      const r = await runA11yAudit(driver, "/");
+      return `lang=${r.lang}, controls=${r.checkedControls}, imgs=${r.checkedImages}, ids=${r.checkedIds}, ariaRefs=${r.checkedAriaRefs}, 0 violations`;
+    });
+
     // 3. Precompressed Wasm Asset Headers
     await runCheck("Precompressed Wasm Asset Headers", async () => {
       assert(driver.wasmResponses.length > 0, "no .wasm response observed");
@@ -1050,7 +1200,8 @@ async function runBrowserSuite(browserName, baseUrl) {
       await driver.waitFor(`!!window.__FW_LOADER__`);
       const cspViolations = await driver.evalAsync(`window.__fwCSPViolations`);
       assert(cspViolations.length === 0, `CSP violations on /stream: ${JSON.stringify(cspViolations)}`);
-      return `chunks=${streamInfo.chunkCount}, fallback->resolved swapped, 0 CSP violations`;
+      await runA11yAudit(driver, "/stream");
+      return `chunks=${streamInfo.chunkCount}, fallback->resolved swapped, 0 CSP violations, a11y OK`;
     });
 
     // 6. PWA (/manifest.webmanifest & /sw.js)
@@ -1107,7 +1258,8 @@ async function runBrowserSuite(browserName, baseUrl) {
 
       const cspViolations = await driver.evalAsync(`window.__fwCSPViolations`);
       assert(cspViolations.length === 0, `CSP violations on /parallel: ${JSON.stringify(cspViolations)}`);
-      return `${workerOut}, .wasm fetches=${wasmCountAfter}`;
+      await runA11yAudit(driver, "/parallel");
+      return `${workerOut}, .wasm fetches=${wasmCountAfter}, a11y OK`;
     });
 
     // 8. Cross-Origin Isolation + SharedRing (/coi)
@@ -1133,7 +1285,8 @@ async function runBrowserSuite(browserName, baseUrl) {
 
         const cspViolations = await coiPage.evalAsync(`window.__fwCSPViolations`);
         assert(cspViolations.length === 0, `CSP violations on /coi: ${JSON.stringify(cspViolations)}`);
-        return "crossOriginIsolated=true, SharedRing read/write ok, 0 CSP violations";
+        await runA11yAudit(coiPage, "/coi");
+        return "crossOriginIsolated=true, SharedRing read/write ok, 0 CSP violations, a11y OK";
       });
     });
 
@@ -1174,6 +1327,7 @@ async function runBrowserSuite(browserName, baseUrl) {
 
       const cspViolations = await driver.evalAsync(`window.__fwCSPViolations`);
       assert(cspViolations.length === 0, `CSP violations on /stress: ${JSON.stringify(cspViolations)}`);
+      await runA11yAudit(driver, "/stress");
 
       if (preMetrics.hasCDPPerf) {
         const listenersDelta = postMetrics.JSEventListeners - preMetrics.JSEventListeners;

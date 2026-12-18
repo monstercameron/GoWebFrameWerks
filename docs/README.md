@@ -24,7 +24,7 @@
 
 ## Guide Index
 
-Read `00` first to internalize the mental model, then follow `01–14` sequentially or jump directly to the subsystem you need:
+Read `00` first to internalize the mental model, then follow `01–18` sequentially or jump directly to the subsystem you need:
 
 | # | Guide | What You Will Learn |
 | --- | --- | --- |
@@ -43,6 +43,10 @@ Read `00` first to internalize the mental model, then follow `01–14` sequentia
 | 12 | [Security Threat Model](12-security-threat-model.md) | Defense-in-depth matrix (XSS, Strict CSP / Trusted Types, CSRF, HTTP/RPC/gRPC-WS DoS, open redirects, `web/interop` script allowlist, loopback MCP isolation) and explicit out-of-scope operator responsibilities. |
 | 13 | [Performance & Scaling Playbook](13-performance-and-scaling-playbook.md) | Actionable production rules: UI vs. Worker data ownership, heap budgets & `GOGC`/`GOMEMLIMIT`, `router.LazyBinary` + `WriteHandoff`/`ConsumeHandoff`, bulk mount mitigation, binary size budgets (`scripts/ci size-report`), and optional `GOEXPERIMENT=simd` / `fw build --simd`. |
 | 14 | [Chrome DevTools, Replay & Debugging Guide](14-devtools-and-debugging.md) | Practical `-tags fwdev` guide: Chrome Performance `GoWebFrameWerks` custom tracks, `window.devtoolsFormatters`, `__FW_DEVTOOLS__` console reference, `fw symbolicate` for stripped Wasm panics, deterministic `replay/` + MCP tools, and `fw vet`/`testkit` workflow. |
+| 15 | [Component Patterns & Architecture](15-component-patterns.md) | Canonical props decision table (`rx.Getter`, `rx.Read`, callbacks, `rx.Writable`), choosing state primitives (`Store`/`Lens`/`Field`/`KeyedField`, `KeyedList`+`Selector`, `storage`/`idb`), the 3-tier state placement rule, splitting large components, and `h.Group`/`a11y`/`tw`+`css`/`h.Shortcut`/`rx.AutoSave` composition. |
+| 16 | [GoWebFrameWerks Cookbook](16-cookbook.md) | Copy-pasteable task recipes: `auth` flow (`SessionState`, `CookieCodec`, `RequireAuth`, `AccountLockout`), `rpc.UseOptimistic` + `KeyedList` rollback, `rpc.UsePagedQuery` + `observers.ObserveIntersection` infinite scroll, `rpc.RegisterUpload`, offline-first `storage.Draft`+`rx.AutoSave`+`pwa.MutationQueue`, Strict-CSP `interop.Widget[P]`, multi-tab `sync.Collection`, `rx.History` undo/redo, `rx.AfterCommit` focus, `virtual.List` sortable grid, and `sim.NewHarness`+`testkit.MultiTab`. |
+| 17 | [Production Deployment Guide](17-deployment-guide.md) | Production build checklist (`fw release`, 2-pass `wasm-opt`, `fw size`, `go.env`), host-by-host configs (Go `app.Handler`, Nginx, Caddy, Cloudflare Pages, Netlify, Vercel, GitHub Pages) for `application/wasm`, Strict CSP, and `COOP`/`COEP` (`SharedRing` graceful fallback), `router.LazyBinary` splitting, and Wasm memory/GC guidance. |
+| 18 | [Troubleshooting & Diagnostics](18-troubleshooting.md) | Symptom-indexed table & fixes: blank-page `.wasm` MIME/loader issues, blocked storage in private mode (`idb.OpenWithFallback`, `interop.SafeGet`), common Go compiler errors, `Effect` vs `WatchSync` SSR rules, hydration mismatches, `SharedRing` COOP/COEP, Chrome DWARF caveats (`DX-2`), and all 11 `fw vet` codes. |
 
 ---
 
@@ -88,6 +92,10 @@ sanitize / internal/errcode / internal/devhook / internal/simdfast / internal/vi
 | [../spec.md](../spec.md) | Authoritative v1.0 technical specification and wire contracts |
 | [../AGENTS.md](../AGENTS.md) | Project-wide engineering baseline, Google Go Style Guide rules, SemVer 2.0.0 discipline |
 | [../SECURITY.md](../SECURITY.md) | Vulnerability reporting policy and high-level security boundaries |
+| [../SUPPORT.md](../SUPPORT.md) | Supported Go versions, browser matrix, `v1.x` stabilization policy, and bug reporting workflow |
+| [../COMPATIBILITY.md](../COMPATIBILITY.md) | SemVer 2.0.0 guarantees, Tier-1 vs. Tier-2 stability tiers, Go 1.25 minimum target decision (`API-9`), deprecation policy, and optional `GOEXPERIMENT=simd` status |
+| [API_DESIGN_POLICY.md](API_DESIGN_POLICY.md) | Unified option style (`API-5`), panic-vs-error policy & `-tags fwdev` parity (`API-6`), `Resource` vs. `Action` alignment (`API-4`), `New`/`NewEqual` pairing (`API-7`), deprecated aliases (`API-3`), and Core vs. Advanced surface matrix (`API-8`) |
+| [rfcs/README.md](rfcs/README.md) | Lightweight RFC proposal workflow and template for Tier-1 API additions and Tier-2 promotions |
 | [../llms.txt](../llms.txt) | Compact quick-reference ruleset tailored for LLM coding agents |
 | [error-codes.md](error-codes.md) | Complete catalog of canonical `FW-*` error and panic codes with remediation steps |
 | [../notes/DEVLOG.md](../notes/DEVLOG.md) | Chronological engineering milestones, fuzzing catches, and optimization log |

@@ -147,6 +147,15 @@ func (c *Cache) Match(ctx context.Context, reqURL string) (Entry, bool, error) {
 	}, true, nil
 }
 
+func isNullBodyStatus(status int) bool {
+	switch status {
+	case 101, 103, 204, 205, 304:
+		return true
+	default:
+		return false
+	}
+}
+
 // Put stores entry in the browser cache under reqURL.
 func (c *Cache) Put(ctx context.Context, reqURL string, entry Entry) error {
 	if err := ctx.Err(); err != nil {
@@ -159,19 +168,44 @@ func (c *Cache) Put(ctx context.Context, reqURL string, entry Entry) error {
 	if status == 0 {
 		status = 200
 	}
-	jsHeaders := js.Global().Get("Headers").New()
-	for k, v := range entry.Headers {
-		jsHeaders.Call("set", k, v)
-	}
-	initObj := js.Global().Get("Object").New()
-	initObj.Set("status", status)
-	initObj.Set("headers", jsHeaders)
+	var resp js.Value
+	var buildErr error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				switch v := r.(type) {
+				case js.Error:
+					buildErr = errors.New("cache: " + v.Error())
+				case error:
+					buildErr = v
+				default:
+					buildErr = errors.New("cache: failed to construct response")
+				}
+			}
+		}()
+		jsHeaders := js.Global().Get("Headers").New()
+		for k, v := range entry.Headers {
+			jsHeaders.Call("set", k, v)
+		}
+		initObj := js.Global().Get("Object").New()
+		initObj.Set("status", status)
+		initObj.Set("headers", jsHeaders)
 
-	u8 := js.Global().Get("Uint8Array").New(len(entry.Body))
-	if len(entry.Body) > 0 {
-		js.CopyBytesToJS(u8, entry.Body)
+		var body any
+		if isNullBodyStatus(status) {
+			body = js.Null()
+		} else {
+			u8 := js.Global().Get("Uint8Array").New(len(entry.Body))
+			if len(entry.Body) > 0 {
+				js.CopyBytesToJS(u8, entry.Body)
+			}
+			body = u8
+		}
+		resp = js.Global().Get("Response").New(body, initObj)
+	}()
+	if buildErr != nil {
+		return buildErr
 	}
-	resp := js.Global().Get("Response").New(u8, initObj)
 	_, err := awaitPromise(ctx, c.jsCache.Call("put", reqURL, resp))
 	return err
 }

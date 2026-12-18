@@ -137,6 +137,9 @@ func TestDemo10WorkerTelemetryMatchesPoolWorkerCount(t *testing.T) {
 		if strings.Contains(html, extraID) {
 			t.Fatalf("workers=%d: unexpected extra telemetry row %q in rendered HTML", wantWorkers, extraID)
 		}
+		if wantWorkers == 1 && strings.Contains(html, "4-Workers") {
+			t.Fatalf("workers=1: rendered HTML still hardcodes 4-Workers")
+		}
 	}
 }
 

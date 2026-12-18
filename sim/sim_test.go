@@ -417,7 +417,7 @@ func (m *notesAppModel) CheckInvariants() []sim.InvariantViolation {
 				if !ok {
 					violations = append(violations, sim.InvariantViolation{
 						Name:   "tabs_converge_after_sync",
-						Detail: fmt.Sprintf("tab %d missing note %q after sync (has %v, want %v)", i, id, tab.localIDs, expectedIDs),
+						Detail: fmt.Sprintf("tab %d missing note %q after sync", i, id),
 					})
 					break
 				}
@@ -722,4 +722,203 @@ func maxOriginalLen(failures []sim.Failure) int {
 		}
 	}
 	return best
+}
+
+// ---------------------------------------------------------------------------
+// Regression tests: exact Detail matching during Shrink & panic recovery
+// ---------------------------------------------------------------------------
+
+type multiErrorModel struct {
+	mode        string // "apply_error" or "invariant"
+	initialized bool
+	armed       bool
+	viol        *sim.InvariantViolation
+}
+
+func (m *multiErrorModel) Reset(_ uint64) {
+	m.initialized = false
+	m.armed = false
+	m.viol = nil
+}
+
+func (m *multiErrorModel) GenerateStep(_ *rand.Rand, idx int) sim.Step {
+	names := []string{"init", "noise_a", "arm", "noise_b", "trigger"}
+	if idx < len(names) {
+		return sim.Step{Index: idx, Kind: sim.StepAction, Name: names[idx]}
+	}
+	return sim.Step{Index: idx, Kind: sim.StepAction, Name: "noise_extra"}
+}
+
+func (m *multiErrorModel) Apply(step sim.Step) error {
+	switch step.Name {
+	case "init":
+		m.initialized = true
+	case "arm":
+		if !m.initialized {
+			if m.mode == "apply_error" {
+				return fmt.Errorf("precondition: not initialized")
+			}
+			m.viol = &sim.InvariantViolation{Name: "state_broken", Detail: "precondition: not initialized"}
+			return nil
+		}
+		m.armed = true
+	case "trigger":
+		if !m.initialized {
+			if m.mode == "apply_error" {
+				return fmt.Errorf("precondition: not initialized")
+			}
+			m.viol = &sim.InvariantViolation{Name: "state_broken", Detail: "precondition: not initialized"}
+			return nil
+		}
+		if m.armed {
+			if m.mode == "apply_error" {
+				return fmt.Errorf("real corruption bug")
+			}
+			m.viol = &sim.InvariantViolation{Name: "state_broken", Detail: "real corruption bug"}
+		}
+	}
+	return nil
+}
+
+func (m *multiErrorModel) CheckInvariants() []sim.InvariantViolation {
+	if m.viol != nil {
+		return []sim.InvariantViolation{*m.viol}
+	}
+	return nil
+}
+
+func TestSimShrinkRequiresMatchingViolationNameAndDetail(t *testing.T) {
+	for _, mode := range []string{"apply_error", "invariant"} {
+		t.Run(mode, func(t *testing.T) {
+			model := &multiErrorModel{mode: mode}
+			report := sim.Run(model, sim.Config{
+				Seeds:           1,
+				BaseSeed:        42,
+				StepsPerSeed:    10,
+				MaxShrinkRounds: 32,
+			})
+			if len(report.Failures) != 1 {
+				t.Fatalf("expected 1 failure, got %d", len(report.Failures))
+			}
+			f := report.Failures[0]
+			wantName := "apply_error"
+			if mode == "invariant" {
+				wantName = "state_broken"
+			}
+			if f.Violation.Name != wantName || f.Violation.Detail != "real corruption bug" {
+				t.Fatalf("shrunk violation swapped! got %+v, want {Name:%q Detail:%q}",
+					f.Violation, wantName, "real corruption bug")
+			}
+			// Noise steps must be removed while keeping init -> arm -> trigger.
+			if len(f.MinimalSteps) != 3 {
+				t.Fatalf("expected 3 minimal steps (init, arm, trigger), got %d: %+v", len(f.MinimalSteps), f.MinimalSteps)
+			}
+			if f.MinimalSteps[0].Name != "init" || f.MinimalSteps[1].Name != "arm" || f.MinimalSteps[2].Name != "trigger" {
+				t.Fatalf("unexpected minimal steps: %+v", f.MinimalSteps)
+			}
+			replayed, _, ok := sim.ReplaySteps(model, f.Seed, f.MinimalSteps)
+			if !ok || replayed != f.Violation {
+				t.Fatalf("ReplaySteps mismatch: ok=%v got=%+v want=%+v", ok, replayed, f.Violation)
+			}
+		})
+	}
+}
+
+type panickingModel struct {
+	panicInCheck bool
+	seed         uint64
+	armed        bool
+	shouldPanic  bool
+}
+
+func (m *panickingModel) Reset(seed uint64) {
+	m.seed = seed
+	m.armed = false
+	m.shouldPanic = false
+}
+
+func (m *panickingModel) GenerateStep(_ *rand.Rand, idx int) sim.Step {
+	// Seed 1 triggers a panic; seed 2 completes cleanly so we prove Run keeps going.
+	if m.seed == 2 {
+		return sim.Step{Index: idx, Kind: sim.StepAction, Name: "noop"}
+	}
+	switch idx {
+	case 0:
+		return sim.Step{Index: idx, Kind: sim.StepAction, Name: "noise1"}
+	case 1:
+		return sim.Step{Index: idx, Kind: sim.StepAction, Name: "arm"}
+	case 2:
+		return sim.Step{Index: idx, Kind: sim.StepAction, Name: "noise2"}
+	case 3:
+		return sim.Step{Index: idx, Kind: sim.StepAction, Name: "boom"}
+	default:
+		return sim.Step{Index: idx, Kind: sim.StepAction, Name: "noop"}
+	}
+}
+
+func (m *panickingModel) Apply(step sim.Step) error {
+	switch step.Name {
+	case "arm":
+		m.armed = true
+	case "boom":
+		if m.armed {
+			if m.panicInCheck {
+				m.shouldPanic = true
+			} else {
+				panic("apply exploded")
+			}
+		}
+	}
+	return nil
+}
+
+func (m *panickingModel) CheckInvariants() []sim.InvariantViolation {
+	if m.shouldPanic {
+		panic("invariant exploded")
+	}
+	return nil
+}
+
+func TestSimRecoversPanicsDuringRunShrinkAndReplay(t *testing.T) {
+	cases := []struct {
+		name         string
+		panicInCheck bool
+		wantDetail   string
+	}{
+		{name: "Apply panic", panicInCheck: false, wantDetail: "Apply panicked: apply exploded"},
+		{name: "CheckInvariants panic", panicInCheck: true, wantDetail: "CheckInvariants panicked: invariant exploded"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &panickingModel{panicInCheck: tc.panicInCheck}
+			report := sim.Run(model, sim.Config{
+				Seeds:              2,
+				BaseSeed:           1,
+				StepsPerSeed:       6,
+				MaxShrinkRounds:    32,
+				StopOnFirstFailure: false,
+			})
+			if report.SeedsRun != 2 {
+				t.Fatalf("SeedsRun = %d, want 2 (panic must not abort campaign)", report.SeedsRun)
+			}
+			if len(report.Failures) != 1 {
+				t.Fatalf("expected 1 failure (seed 1), got %d", len(report.Failures))
+			}
+			f := report.Failures[0]
+			if f.Seed != 1 {
+				t.Fatalf("Seed = %d, want 1", f.Seed)
+			}
+			if f.Violation.Name != "panic" || f.Violation.Detail != tc.wantDetail {
+				t.Fatalf("Violation = %+v, want {Name:panic Detail:%q}", f.Violation, tc.wantDetail)
+			}
+			if len(f.MinimalSteps) != 2 || f.MinimalSteps[0].Name != "arm" || f.MinimalSteps[1].Name != "boom" {
+				t.Fatalf("expected shrunk panic trace [arm, boom], got %+v", f.MinimalSteps)
+			}
+			replayed, hitIdx, ok := sim.ReplaySteps(model, f.Seed, f.MinimalSteps)
+			if !ok || hitIdx != 1 || replayed != f.Violation {
+				t.Fatalf("ReplaySteps = (%+v, %d, %v), want (%+v, 1, true)", replayed, hitIdx, ok, f.Violation)
+			}
+		})
+	}
 }

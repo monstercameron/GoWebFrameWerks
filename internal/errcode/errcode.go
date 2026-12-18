@@ -69,6 +69,9 @@ const (
 	// Concurrency (app)
 	ConcPanic Code = "FW-CONC-PANIC"
 	ConcLeak  Code = "FW-CONC-LEAK"
+
+	// Validation (validate)
+	ValidatePattern Code = "FW-VALIDATE-PATTERN"
 )
 
 // Spec describes static metadata for one canonical error code.
@@ -131,6 +134,8 @@ var catalog = []Spec{
 
 	{ConcPanic, "conc", "Recovered panic inside app.Go or event boundary", "Fix the panic root cause; ErrorBoundary contained the crash.", true},
 	{ConcLeak, "conc", "Leaked reactive Owner, JS listener, worker, or goroutine detected", "Ensure async resources attach to component ctx and release on disposal.", true},
+
+	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true},
 }
 
 var byCode = func() map[Code]Spec {

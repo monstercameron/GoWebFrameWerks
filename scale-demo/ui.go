@@ -293,6 +293,13 @@ func formatMs1(ms float64) string {
 	return strconv.FormatFloat(ms, 'f', 1, 64) + " ms"
 }
 
+func measureGCWallMs() float64 {
+	start := time.Now()
+	runtime.GC()
+	elapsed := time.Since(start)
+	return float64(elapsed.Nanoseconds()) / 1e6
+}
+
 func formatPrice(cents uint32) string {
 	dollars := cents / 100
 	rem := cents % 100
@@ -718,12 +725,10 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 			memLabSink ^= checksum
 			peak := readTelemetryNow(telAcc, cur.FrameDeltaMs, cur.FrameHistory)
 
-			// Release entire pointer graph and measure real main-thread wall time across runtime.GC().
+			// Release entire pointer graph and measure real monotonic wall-clock time across runtime.GC().
 			prev = nil
 			nodes = nil
-			gcT0 := nowMs()
-			runtime.GC()
-			gcWallMs := nowMs() - gcT0
+			gcWallMs := measureGCWallMs()
 
 			var msAfter runtime.MemStats
 			runtime.ReadMemStats(&msAfter)
@@ -741,7 +746,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 
 			return MemLabReport{
 				Kind: "MAIN-THREAD-GC-SPIKE",
-				Summary: "runtime.GC() main-thread wall: " + formatMs1(gcWallMs) +
+				Summary: "runtime.GC() main-thread wall: " + formatMs(gcWallMs) +
 					" · Heap: " + strconv.FormatFloat(heapPeakMB, 'f', 2, 64) +
 					" -> " + strconv.FormatFloat(heapAfterMB, 'f', 2, 64) +
 					" MB · Wasm Linear: " + strconv.FormatFloat(linearAfterMB, 'f', 2, 64) +
@@ -1213,8 +1218,16 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 										})
 									})
 								}),
+								h.Role("button"),
+								h.TabIndex(0),
 								h.Click(func() {
 									openInspector(item.Peek())
+								}),
+								h.OnKeyDown(func(ev h.Event) {
+									if ev.Key() == "Enter" || ev.Key() == " " {
+										ev.PreventDefault()
+										openInspector(item.Peek())
+									}
 								}),
 								h.Span(css.Style(css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
 									return "#" + strconv.FormatUint(uint64(item.Get(t).ID), 10)
@@ -1556,7 +1569,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 								h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
 									r := memLabReport.Get(t)
 									return "Elapsed: " + formatMs(r.DurationMs) +
-										" · Main-Thread GC Wall: " + formatMs1(r.GCWallMs) +
+										" · Main-Thread GC Wall: " + formatMs(r.GCWallMs) +
 										" · GC CPU: " + strconv.FormatFloat(r.GCCPUPct, 'f', 1, 64) + "%"
 								})),
 							),
@@ -1735,7 +1748,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 							s := telemetry.Get(t)
 							return "Go Heap: " + formatMB(s.HeapAllocBytes) +
 								" · GC #" + strconv.FormatUint(uint64(s.NumGC), 10) +
-								" · Last GC Wall: " + formatMs1(s.LastGCWallMs)
+								" · Last GC Wall: " + formatMs(s.LastGCWallMs)
 						}),
 					),
 					h.Span(
@@ -1824,6 +1837,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						drawerBackdropStyle,
 						h.BindAttr("data-theme", theme.Get),
 						h.TestID("scale-inspector-backdrop"),
+						h.Aria("hidden", "true"),
 						h.Click(func() { drawerOpen.Set(false) }),
 						h.Aside(
 							drawerPanelStyle,

@@ -15,8 +15,10 @@ import (
 )
 
 var (
-	// ErrInvalidKey indicates an empty storage or cookie key.
+	// ErrInvalidKey indicates an empty or invalid storage or cookie key.
 	ErrInvalidKey = errors.New("storage: key must not be empty")
+	// ErrInvalidValue indicates a cookie value or attribute contains forbidden characters (';', '\r', '\n').
+	ErrInvalidValue = errors.New("storage: invalid cookie value")
 	// ErrInvalidPath indicates an empty or invalid OPFS file path.
 	ErrInvalidPath = errors.New("storage: path must not be empty")
 	// ErrNotFound indicates a requested file or cookie does not exist.
@@ -374,6 +376,20 @@ func (r *keyRegistry) notifyRemote(area Area, key, newVal string, removed bool) 
 	}
 }
 
+func (r *keyRegistry) notifyRemoteClear(area Area) {
+	r.mu.Lock()
+	cbs := make([]func(string, bool), 0, len(r.entries))
+	for k, e := range r.entries {
+		if k.area == area && e != nil && e.onRemote != nil {
+			cbs = append(cbs, e.onRemote)
+		}
+	}
+	r.mu.Unlock()
+	for _, cb := range cbs {
+		cb("", true)
+	}
+}
+
 var (
 	rtRegistriesMu sync.Mutex
 	rtRegistries   = make(map[*rx.Runtime]*keyRegistry)
@@ -494,6 +510,40 @@ func newStoredSignal[T any](ctx context.Context, area Area, key string, def T, o
 		})
 	}
 	return s
+}
+
+func validateCookieName(name string) error {
+	if name == "" || strings.ContainsAny(name, ";=\r\n") {
+		return ErrInvalidKey
+	}
+	return nil
+}
+
+func validateCookieValue(val string) error {
+	if strings.ContainsAny(val, ";\r\n") {
+		return ErrInvalidValue
+	}
+	return nil
+}
+
+func validateCookie(name, val string, opts CookieOptions) error {
+	if err := validateCookieName(name); err != nil {
+		return err
+	}
+	if err := validateCookieValue(val); err != nil {
+		return err
+	}
+	if strings.ContainsAny(opts.Path, ";\r\n") || strings.ContainsAny(opts.Domain, ";\r\n") {
+		return ErrInvalidValue
+	}
+	return nil
+}
+
+func buildCookieString(name, val string, opts CookieOptions) (string, error) {
+	if err := validateCookie(name, val, opts); err != nil {
+		return "", err
+	}
+	return formatCookieString(name, val, opts), nil
 }
 
 func formatCookieString(name, val string, opts CookieOptions) string {

@@ -190,6 +190,121 @@ func TestRunBenchGate(t *testing.T) {
 			t.Fatalf("error missing failing parity scenario: %v", err)
 		}
 	})
+
+	t.Run("fails when non-mount scenario regresses over 15 percent with --current flag", func(t *testing.T) {
+		dir := t.TempDir()
+		basePath := filepath.Join(dir, "baseline.json")
+		currPath := filepath.Join(dir, "results-compare.json")
+
+		var baseDoc, currDoc benchGateFile
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &baseDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &currDoc); err != nil {
+			t.Fatal(err)
+		}
+		// Regress non-mount scenario core-update by +20% (1.5 -> 1.8), above 15% default.
+		regressed := 1.8
+		c := currDoc.Comparison["core-update"]
+		c.FwVsVanillaRatio = &regressed
+		currDoc.Comparison["core-update"] = c
+
+		baseRaw, _ := json.Marshal(baseDoc)
+		currRaw, _ := json.Marshal(currDoc)
+		writeTestFile(t, basePath, string(baseRaw))
+		writeTestFile(t, currPath, string(currRaw))
+
+		var out bytes.Buffer
+		err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+		}, &out)
+		if err == nil {
+			t.Fatalf("expected per-scenario regression failure on core-update, got nil\n%s", out.String())
+		}
+		if !strings.Contains(err.Error(), "core-update") {
+			t.Fatalf("expected core-update in error, got: %v", err)
+		}
+	})
+
+	t.Run("fails when overall geomean regresses over 10 percent even if every scenario is under 15 percent", func(t *testing.T) {
+		dir := t.TempDir()
+		basePath := filepath.Join(dir, "baseline.json")
+		currPath := filepath.Join(dir, "results-compare.json")
+
+		var baseDoc, currDoc benchGateFile
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &baseDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &currDoc); err != nil {
+			t.Fatal(err)
+		}
+		// Every scenario regresses by +12% (under 15% per-scenario limit, above 10% geomean limit).
+		for name, c := range currDoc.Comparison {
+			v := (*c.FwVsVanillaRatio) * 1.12
+			c.FwVsVanillaRatio = &v
+			currDoc.Comparison[name] = c
+		}
+
+		baseRaw, _ := json.Marshal(baseDoc)
+		currRaw, _ := json.Marshal(currDoc)
+		writeTestFile(t, basePath, string(baseRaw))
+		writeTestFile(t, currPath, string(currRaw))
+
+		var out bytes.Buffer
+		err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+			"--max-regression=0.15",
+			"--max-overall-regression=0.10",
+		}, &out)
+		if err == nil {
+			t.Fatalf("expected overall geomean regression failure, got nil\n%s", out.String())
+		}
+		if !strings.Contains(err.Error(), "overall geomean") {
+			t.Fatalf("expected overall geomean error, got: %v", err)
+		}
+	})
+
+	t.Run("handles null fwVsVanillaRatio on zero-vanilla refresh scenarios via speedupRatio fallback", func(t *testing.T) {
+		dir := t.TempDir()
+		basePath := filepath.Join(dir, "baseline.json")
+		currPath := filepath.Join(dir, "results-compare.json")
+
+		var baseDoc, currDoc benchGateFile
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &baseDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &currDoc); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"core-refresh", "deep-refresh"} {
+			bc := baseDoc.Comparison[name]
+			bc.FwVsVanillaRatio = nil
+			bc.VanillaMedianMs = 0
+			bc.SpeedupRatio = 2.0
+			baseDoc.Comparison[name] = bc
+
+			cc := currDoc.Comparison[name]
+			cc.FwVsVanillaRatio = nil
+			cc.VanillaMedianMs = 0
+			cc.SpeedupRatio = 2.5 // faster than baseline
+			currDoc.Comparison[name] = cc
+		}
+
+		baseRaw, _ := json.Marshal(baseDoc)
+		currRaw, _ := json.Marshal(currDoc)
+		writeTestFile(t, basePath, string(baseRaw))
+		writeTestFile(t, currPath, string(currRaw))
+
+		var out bytes.Buffer
+		if err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out); err != nil {
+			t.Fatalf("expected PASS with null fwVsVanillaRatio refresh scenarios, got: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "FW/R") {
+			t.Fatalf("expected FW/R fallback metric in output, got:\n%s", out.String())
+		}
+	})
 }
 
 func TestRunClaimsCheck(t *testing.T) {
@@ -651,5 +766,116 @@ func TestEvaluateBenchGateRejectsInvalidRatios(t *testing.T) {
 				t.Fatalf("expected error for invalid base ratio %v, got nil", tc.val)
 			}
 		})
+	}
+}
+
+func TestDefaultTier1APIPackagesAndHelp(t *testing.T) {
+	want := []string{
+		"./app",
+		"./css",
+		"./h",
+		"./router",
+		"./rx",
+		"./rpc",
+		"./sanitize",
+		"./validate",
+		"./head",
+		"./a11y",
+		"./testkit",
+	}
+	if len(defaultTier1APIPackages) != len(want) {
+		t.Fatalf("defaultTier1APIPackages len = %d, want %d: %v", len(defaultTier1APIPackages), len(want), defaultTier1APIPackages)
+	}
+	gotSet := make(map[string]bool, len(defaultTier1APIPackages))
+	for _, p := range defaultTier1APIPackages {
+		gotSet[p] = true
+	}
+	for _, p := range want {
+		if !gotSet[p] {
+			t.Errorf("defaultTier1APIPackages missing Tier-1 package %q", p)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := runAPIDiffTo([]string{"--help"}, &out); err != nil {
+		t.Fatalf("runAPIDiffTo --help: %v", err)
+	}
+	helpText := out.String()
+	for _, p := range want {
+		if !strings.Contains(helpText, p) {
+			t.Errorf("apidiff --help missing default Tier-1 package %q:\n%s", p, helpText)
+		}
+	}
+
+	// Verify extractPackageAPI works cleanly on all 11 Tier-1 packages in the repo.
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	for _, pkg := range defaultTier1APIPackages {
+		pkgDir := filepath.Join(repoRoot, filepath.FromSlash(strings.TrimPrefix(pkg, "./")))
+		syms, err := extractPackageAPI(pkgDir)
+		if err != nil {
+			t.Fatalf("extractPackageAPI(%s): %v", pkg, err)
+		}
+		if len(syms) == 0 {
+			t.Errorf("extractPackageAPI(%s) returned 0 exported symbols", pkg)
+		}
+	}
+}
+
+func TestDefaultMutatePackagesAndPerPackageSelection(t *testing.T) {
+	want := []string{"./sanitize", "./rx", "./h", "./router"}
+	if len(defaultMutatePackages) != len(want) {
+		t.Fatalf("defaultMutatePackages len = %d, want %d: %v", len(defaultMutatePackages), len(want), defaultMutatePackages)
+	}
+	for i, w := range want {
+		if defaultMutatePackages[i] != w {
+			t.Fatalf("defaultMutatePackages[%d] = %q, want %q", i, defaultMutatePackages[i], w)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := runMutateTo([]string{"--help"}, &out); err != nil {
+		t.Fatalf("runMutateTo --help: %v", err)
+	}
+	helpText := out.String()
+	for _, needle := range []string{"-pkgs", "-max-per-pkg", "./sanitize,./rx,./h,./router"} {
+		if !strings.Contains(helpText, needle) {
+			t.Errorf("mutate --help missing %q:\n%s", needle, helpText)
+		}
+	}
+
+	// Verify per-package selection prevents multi-file packages from starving single-file packages.
+	var all []astMutant
+	for i := 1; i <= 10; i++ {
+		all = append(all, astMutant{Pkg: "./sanitize", RelFile: "sanitize/sanitize.go", Line: i})
+	}
+	for _, f := range []string{"rx/a.go", "rx/b.go", "rx/c.go", "rx/d.go"} {
+		for i := 1; i <= 5; i++ {
+			all = append(all, astMutant{Pkg: "./rx", RelFile: f, Line: i})
+		}
+	}
+	for _, f := range []string{"h/a.go", "h/b.go"} {
+		for i := 1; i <= 5; i++ {
+			all = append(all, astMutant{Pkg: "./h", RelFile: f, Line: i})
+		}
+	}
+	for i := 1; i <= 5; i++ {
+		all = append(all, astMutant{Pkg: "./router", RelFile: "router/r.go", Line: i})
+	}
+
+	picked := selectMutantsPerPackage(all, want, 3)
+	if len(picked) != 12 {
+		t.Fatalf("selectMutantsPerPackage len = %d, want 12", len(picked))
+	}
+	counts := make(map[string]int)
+	for _, m := range picked {
+		counts[m.Pkg]++
+	}
+	for _, pkg := range want {
+		if counts[pkg] != 3 {
+			t.Errorf("package %s mutant count = %d, want 3", pkg, counts[pkg])
+		}
 	}
 }

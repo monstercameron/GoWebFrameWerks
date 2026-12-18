@@ -234,9 +234,9 @@ func (b *Bundle) MissingKeys(locale string) []string {
 	return missing
 }
 
-func (b *Bundle) lookupMessage(locale, key string) (string, bool) {
+func (b *Bundle) lookupMessage(locale, key string) (string, string, bool) {
 	if b == nil {
-		return "", false
+		return "", "", false
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -244,7 +244,7 @@ func (b *Bundle) lookupMessage(locale, key string) (string, bool) {
 	for tag := normalizeTag(locale); tag != ""; tag = parentTag(tag) {
 		if msgs := b.messages[tag]; msgs != nil {
 			if v, ok := msgs[key]; ok {
-				return v, true
+				return v, tag, true
 			}
 		}
 	}
@@ -252,11 +252,11 @@ func (b *Bundle) lookupMessage(locale, key string) (string, bool) {
 	for tag := b.defaultLocale; tag != ""; tag = parentTag(tag) {
 		if msgs := b.messages[tag]; msgs != nil {
 			if v, ok := msgs[key]; ok {
-				return v, true
+				return v, tag, true
 			}
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 func (b *Bundle) lookupPlural(locale, key string) (PluralForms, string, bool) {
@@ -307,12 +307,14 @@ func BindT(ctx context.Context, key string, args ...Arg) rx.Getter[string] {
 
 func resolveMessage(ctx context.Context, locale, key string, args []Arg) string {
 	tmpl := key
+	ruleLocale := locale
 	if b, ok := BundleFromContext(ctx); ok {
-		if resolved, found := b.lookupMessage(locale, key); found {
+		if resolved, matchedLoc, found := b.lookupMessage(locale, key); found {
 			tmpl = resolved
+			ruleLocale = matchedLoc
 		}
 	}
-	return interpolate(tmpl, args, Arg{}, false)
+	return formatMessage(ruleLocale, locale, tmpl, args, Arg{}, false)
 }
 
 // Plural resolves a CLDR pluralized message key for count using the current
@@ -336,8 +338,10 @@ func BindPlural(ctx context.Context, key string, count rx.Getter[float64], args 
 
 func resolvePlural(ctx context.Context, locale, key string, count float64, args []Arg) string {
 	tmpl := key
+	ruleLocale := locale
 	if b, ok := BundleFromContext(ctx); ok {
 		if pf, matchedLoc, found := b.lookupPlural(locale, key); found {
+			ruleLocale = matchedLoc
 			cat := intl.PluralRule(matchedLoc, count)
 			if form, hasForm := pf.selectForm(cat); hasForm {
 				tmpl = form
@@ -352,7 +356,7 @@ func resolvePlural(ctx context.Context, locale, key string, count float64, args 
 			Value: intl.FormatNumber(locale, count, intl.NumberOptions{}),
 		}
 	}
-	return interpolate(tmpl, args, extra, injectCount)
+	return formatMessage(ruleLocale, locale, tmpl, args, extra, injectCount)
 }
 
 func hasArg(args []Arg, key string) bool {
@@ -362,63 +366,6 @@ func hasArg(args []Arg, key string) bool {
 		}
 	}
 	return false
-}
-
-// interpolate replaces {name} placeholders and unescapes {{ and }} in a single
-// pass without fmt or regexp.
-func interpolate(tmpl string, args []Arg, extra Arg, hasExtra bool) string {
-	if !strings.ContainsAny(tmpl, "{}") {
-		return tmpl
-	}
-
-	var sb strings.Builder
-	sb.Grow(len(tmpl))
-
-	plainStart := 0
-	for i := 0; i < len(tmpl); i++ {
-		c := tmpl[i]
-		if c == '{' {
-			if i+1 < len(tmpl) && tmpl[i+1] == '{' {
-				sb.WriteString(tmpl[plainStart:i])
-				sb.WriteByte('{')
-				i++
-				plainStart = i + 1
-				continue
-			}
-			// Scan forward for matching '}' before another '{'.
-			end := -1
-			for j := i + 1; j < len(tmpl); j++ {
-				if tmpl[j] == '}' {
-					end = j
-					break
-				}
-				if tmpl[j] == '{' {
-					break
-				}
-			}
-			if end > i {
-				name := tmpl[i+1 : end]
-				if val, ok := findArg(args, extra, hasExtra, name); ok {
-					sb.WriteString(tmpl[plainStart:i])
-					sb.WriteString(val)
-					i = end
-					plainStart = end + 1
-					continue
-				}
-			}
-		} else if c == '}' {
-			if i+1 < len(tmpl) && tmpl[i+1] == '}' {
-				sb.WriteString(tmpl[plainStart:i])
-				sb.WriteByte('}')
-				i++
-				plainStart = i + 1
-			}
-		}
-	}
-	if plainStart < len(tmpl) {
-		sb.WriteString(tmpl[plainStart:])
-	}
-	return sb.String()
 }
 
 func findArg(args []Arg, extra Arg, hasExtra bool, key string) (string, bool) {

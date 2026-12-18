@@ -611,23 +611,31 @@ func isPathActive(cur, target string, exact bool) bool {
 	return cur == target || strings.HasPrefix(cur, target+"/")
 }
 
+func scanLinkAttrs(items []h.Item, hasBlankTarget, hasDownload *bool) {
+	for _, it := range items {
+		if it == nil {
+			continue
+		}
+		switch v := it.(type) {
+		case view.ItemGroup:
+			scanLinkAttrs(v.Items, hasBlankTarget, hasDownload)
+		case view.Attr:
+			if strings.EqualFold(v.Name, "target") && v.Value != "" && !strings.EqualFold(v.Value, "_self") {
+				*hasBlankTarget = true
+			}
+			if strings.EqualFold(v.Name, "download") && v.Set {
+				*hasDownload = true
+			}
+		}
+	}
+}
+
 // Link renders an <a> element that automatically sets aria-current="page"
 // when active and intercepts local left-clicks (without Ctrl/Cmd/Shift/Alt,
 // target="_blank", or download) to call rc.Navigate(href).
 func Link(href string, items ...h.Item) h.Node {
 	var hasBlankTarget, hasDownload bool
-	for _, it := range items {
-		a, ok := it.(view.Attr)
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(a.Name, "target") && a.Value != "" && !strings.EqualFold(a.Value, "_self") {
-			hasBlankTarget = true
-		}
-		if strings.EqualFold(a.Name, "download") && a.Set {
-			hasDownload = true
-		}
-	}
+	scanLinkAttrs(items, &hasBlankTarget, &hasDownload)
 	targetPath, _, _ := parseRawURL(href)
 	external := isExternalHref(href)
 

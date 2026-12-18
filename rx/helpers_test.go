@@ -998,3 +998,168 @@ func TestAutoSaveDisposeCleanup(t *testing.T) {
 		}
 	})
 }
+
+func TestAutoSaveReentrantSaveNowAndFlush(t *testing.T) {
+	t.Run("SaveNow inside OnError does not deadlock and retries cleanly", func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
+
+		doc := rx.New("v0")
+		boom := errors.New("transient failure")
+		var attempts atomic.Int32
+		var onErrCalls atomic.Int32
+		var ctrl *rx.AutoSaveController[string]
+
+		ctrl = rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+			if attempts.Add(1) == 1 {
+				return boom
+			}
+			return nil
+		}, 50*time.Millisecond, rx.AutoSaveOptions[string]{
+			OnError: func(_ error) {
+				if onErrCalls.Add(1) == 1 {
+					ctrl.SaveNow()
+				}
+			},
+		})
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			doc.Set("v1")
+			ctrl.Flush()
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("deadlock calling SaveNow() inside OnError")
+		}
+
+		if attempts.Load() != 2 {
+			t.Fatalf("save attempts = %d, want 2", attempts.Load())
+		}
+		if ctrl.Status().Peek() != rx.AutoSaveSaved {
+			t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
+		}
+		if ctrl.Dirty()(rx.Untracked()) {
+			t.Fatal("final Dirty = true, want false")
+		}
+	})
+
+	t.Run("SaveNow inside OnError with queued save does not deadlock", func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
+
+		doc := rx.New("v0")
+		boom := errors.New("transient failure")
+		firstStarted := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var (
+			mu       sync.Mutex
+			saved    []string
+			attempts atomic.Int32
+			ctrl     *rx.AutoSaveController[string]
+		)
+
+		ctrl = rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			n := attempts.Add(1)
+			if n == 1 {
+				close(firstStarted)
+				<-releaseFirst
+				return boom
+			}
+			mu.Lock()
+			saved = append(saved, v)
+			mu.Unlock()
+			return nil
+		}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+			OnError: func(_ error) {
+				doc.Set("v3-retry")
+				ctrl.SaveNow()
+			},
+		})
+
+		doc.Set("v1")
+		select {
+		case <-firstStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("first save did not start")
+		}
+		// Queue a trailing edit while save #1 is in flight, then let save #1 fail.
+		doc.Set("v2")
+		close(releaseFirst)
+
+		deadline := time.Now().Add(2 * time.Second)
+		for ctrl.Status().Peek() != rx.AutoSaveSaved && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if ctrl.Status().Peek() != rx.AutoSaveSaved {
+			t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
+		}
+		mu.Lock()
+		gotSaved := append([]string(nil), saved...)
+		mu.Unlock()
+		if len(gotSaved) == 0 || gotSaved[len(gotSaved)-1] != "v3-retry" {
+			t.Fatalf("saved = %v, want final save v3-retry", gotSaved)
+		}
+	})
+
+	t.Run("Flush inside WatchSync on AutoSaveSaved does not deadlock", func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
+
+		doc := rx.New("v0")
+		var (
+			mu    sync.Mutex
+			saved []string
+		)
+		ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			mu.Lock()
+			saved = append(saved, v)
+			mu.Unlock()
+			return nil
+		}, 50*time.Millisecond, rx.AutoSaveOptions[string]{
+			Equal: func(a, b string) bool { return a == b },
+		})
+
+		var savedCount atomic.Int32
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			st := ctrl.Status().Get(tr)
+			if st == rx.AutoSaveSaved {
+				n := savedCount.Add(1)
+				if n == 1 {
+					// Mutate + Flush re-entrantly from AutoSaveSaved watcher.
+					doc.Set("v2")
+					ctrl.Flush()
+				} else {
+					// Clean re-entrant Flush on AutoSaveSaved must also not deadlock or extra-save.
+					ctrl.Flush()
+				}
+			}
+		})
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			doc.Set("v1")
+			ctrl.Flush()
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("deadlock calling Flush() inside WatchSync on AutoSaveSaved")
+		}
+
+		mu.Lock()
+		gotSaved := append([]string(nil), saved...)
+		mu.Unlock()
+		if len(gotSaved) != 2 || gotSaved[0] != "v1" || gotSaved[1] != "v2" {
+			t.Fatalf("saved = %v, want [v1 v2]", gotSaved)
+		}
+		if ctrl.Status().Peek() != rx.AutoSaveSaved {
+			t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
+		}
+	})
+}

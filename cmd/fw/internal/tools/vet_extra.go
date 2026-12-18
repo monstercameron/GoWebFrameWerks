@@ -172,6 +172,30 @@ func isAppGoCall(call *ast.CallExpr, ctx handlerCheckCtx) bool {
 	return isSelectorCall(call, "app", "Go")
 }
 
+func isDotGoCall(call *ast.CallExpr) bool {
+	sel, ok := unwrapGenericFun(call.Fun).(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Go"
+}
+
+func isTimeAfterFuncCall(call *ast.CallExpr, ctx handlerCheckCtx) bool {
+	_, ok := isNamedPkgCall(call, ctx.timeAlias, ctx.timeDot, ctx.timeFound, "AfterFunc")
+	return ok
+}
+
+func isIDBTxCall(call *ast.CallExpr, ctx handlerCheckCtx) (string, bool) {
+	if !ctx.idbFound {
+		return "", false
+	}
+	sel, ok := unwrapGenericFun(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return "", false
+	}
+	if sel.Sel.Name == "ReadTx" || sel.Sel.Name == "WriteTx" {
+		return sel.Sel.Name, true
+	}
+	return "", false
+}
+
 func isWaitGroupTypeExpr(expr ast.Expr, syncAlias string, syncDot, syncFound bool) bool {
 	if !syncFound || expr == nil {
 		return false
@@ -289,14 +313,15 @@ func inspectHandlerBody(fset *token.FileSet, body *ast.BlockStmt, relPath string
 		})
 	}
 
-	// Track non-blocking select case receive statements (select with a default branch).
-	nonBlockingComms := make(map[ast.Node]bool)
+	// Track non-blocking select case receive statements (select with a default branch)
+	// and function literals passed to async launchers (.Go(...), time.AfterFunc(...)).
+	skippedNodes := make(map[ast.Node]bool)
 
 	ast.Inspect(body, func(n ast.Node) bool {
 		if n == nil {
 			return false
 		}
-		if nonBlockingComms[n] {
+		if skippedNodes[n] {
 			return false
 		}
 
@@ -317,7 +342,7 @@ func inspectHandlerBody(fset *token.FileSet, body *ast.BlockStmt, relPath string
 				if hasDefault {
 					for _, stmt := range node.Body.List {
 						if cc, ok := stmt.(*ast.CommClause); ok && cc.Comm != nil {
-							nonBlockingComms[cc.Comm] = true
+							skippedNodes[cc.Comm] = true
 						}
 					}
 				}
@@ -331,9 +356,14 @@ func inspectHandlerBody(fset *token.FileSet, body *ast.BlockStmt, relPath string
 			return true
 
 		case *ast.CallExpr:
-			if isAppGoCall(node, ctx) {
-				// app.Go runs fn in a separate goroutine; skip its body.
-				return false
+			if isAppGoCall(node, ctx) || isDotGoCall(node) || isTimeAfterFuncCall(node, ctx) {
+				// Async launchers run their function literal callbacks off the event tick.
+				for _, arg := range node.Args {
+					if fnLit, ok := arg.(*ast.FuncLit); ok {
+						skippedNodes[fnLit] = true
+					}
+				}
+				return true
 			}
 			if _, ok := isNamedPkgCall(node, ctx.timeAlias, ctx.timeDot, ctx.timeFound, "Sleep"); ok {
 				emitBlocking(node.Pos(), "time.Sleep")
@@ -347,6 +377,10 @@ func inspectHandlerBody(fset *token.FileSet, body *ast.BlockStmt, relPath string
 				emitBlocking(node.Pos(), "idb."+name)
 				return true
 			}
+			if name, ok := isIDBTxCall(node, ctx); ok {
+				emitBlocking(node.Pos(), "idb."+name)
+				return true
+			}
 			if name, ok := isNamedPkgCall(node, ctx.httpAlias, ctx.httpDot, ctx.httpFound, "Get", "Post", "PostForm", "Head"); ok {
 				emitBlocking(node.Pos(), "http."+name)
 				return true
@@ -356,12 +390,144 @@ func inspectHandlerBody(fset *token.FileSet, body *ast.BlockStmt, relPath string
 	})
 }
 
-// checkGetNilMisuse detects `.Get(nil)` calls where a nil *rx.Track is passed
-// instead of calling `.Peek()` or `.Get(rx.Untracked())`.
+var rxReadableTypeNames = map[string]bool{
+	"Signal":           true,
+	"Memo":             true,
+	"Read":             true,
+	"Writable":         true,
+	"Resource":         true,
+	"Store":            true,
+	"FieldSignal":      true,
+	"KeyedFieldSignal": true,
+	"KeyedList":        true,
+}
+
+func isRxTypeExpr(expr ast.Expr, rxAlias string, rxDot bool) bool {
+	if expr == nil {
+		return false
+	}
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	expr = unwrapGenericFun(expr)
+	switch t := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := t.X.(*ast.Ident)
+		return ok && rxAlias != "" && id.Name == rxAlias && rxReadableTypeNames[t.Sel.Name]
+	case *ast.Ident:
+		return rxDot && rxReadableTypeNames[t.Name]
+	default:
+		return false
+	}
+}
+
+func isRxValueExpr(expr ast.Expr, rxAlias string, rxDot bool) bool {
+	if expr == nil {
+		return false
+	}
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return isRxValueExpr(e.X, rxAlias, rxDot)
+	case *ast.CallExpr:
+		_, ok := isNamedPkgCall(e, rxAlias, rxDot, true,
+			"New", "NewEqual", "NewSignal",
+			"NewMemo", "NewMemoEqual",
+			"NewResource", "NewResourceSource",
+			"NewStore", "NewStoreEqual",
+			"Const",
+		)
+		return ok
+	default:
+		return false
+	}
+}
+
+func collectRxReceiverNames(f *ast.File, rxAlias string, rxDot bool) (vars map[string]bool, fields map[string]bool) {
+	vars = make(map[string]bool)
+	fields = make(map[string]bool)
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.StructType:
+			if node.Fields != nil {
+				for _, field := range node.Fields.List {
+					if isRxTypeExpr(field.Type, rxAlias, rxDot) {
+						for _, id := range field.Names {
+							if id.Name != "_" {
+								fields[id.Name] = true
+							}
+						}
+					}
+				}
+			}
+		case *ast.FuncType:
+			if node.Params != nil {
+				for _, field := range node.Params.List {
+					if isRxTypeExpr(field.Type, rxAlias, rxDot) {
+						for _, id := range field.Names {
+							if id.Name != "_" {
+								vars[id.Name] = true
+							}
+						}
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if isRxTypeExpr(node.Type, rxAlias, rxDot) {
+				for _, id := range node.Names {
+					if id.Name != "_" {
+						vars[id.Name] = true
+					}
+				}
+			}
+			for i, val := range node.Values {
+				if i < len(node.Names) && node.Names[i].Name != "_" && isRxValueExpr(val, rxAlias, rxDot) {
+					vars[node.Names[i].Name] = true
+				}
+			}
+		case *ast.AssignStmt:
+			for i, rhs := range node.Rhs {
+				if i < len(node.Lhs) && isRxValueExpr(rhs, rxAlias, rxDot) {
+					if id, ok := node.Lhs[i].(*ast.Ident); ok && id.Name != "_" {
+						vars[id.Name] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	return vars, fields
+}
+
+func isProvenRxReceiver(recv ast.Expr, rxAlias string, rxDot bool, rxVars, rxFields map[string]bool) bool {
+	if isRxValueExpr(recv, rxAlias, rxDot) {
+		return true
+	}
+	switch r := recv.(type) {
+	case *ast.ParenExpr:
+		return isProvenRxReceiver(r.X, rxAlias, rxDot, rxVars, rxFields)
+	case *ast.Ident:
+		return rxVars[r.Name]
+	case *ast.SelectorExpr:
+		return rxFields[r.Sel.Name]
+	default:
+		return false
+	}
+}
+
+// checkGetNilMisuse detects `.Get(nil)` calls in files importing
+// github.com/monstercameron/GoWebFrameWerks/rx where a nil *rx.Track is passed
+// instead of calling `.Peek()` or `.Get(rx.Untracked())`. Calls whose receiver
+// cannot be syntactically proven to be an rx type are reported as warnings.
 func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.Diagnostic {
 	if f == nil {
 		return nil
 	}
+	rxAlias, rxDot, rxFound := importIdent(f, "github.com/monstercameron/GoWebFrameWerks/rx", false)
+	if !rxFound {
+		return nil
+	}
+	rxVars, rxFields := collectRxReceiverNames(f, rxAlias, rxDot)
+
 	var diags []diag.Diagnostic
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -376,10 +542,14 @@ func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.
 		if !ok || sel.Sel.Name != "Get" {
 			return true
 		}
+		severity := "warning"
+		if isProvenRxReceiver(sel.X, rxAlias, rxDot, rxVars, rxFields) {
+			severity = "error"
+		}
 		pos := fset.Position(call.Pos())
 		diags = append(diags, diag.Diagnostic{
 			Code:     "FW-VET-GET-NIL",
-			Severity: "error",
+			Severity: severity,
 			File:     relPath,
 			Line:     pos.Line,
 			Col:      pos.Column,

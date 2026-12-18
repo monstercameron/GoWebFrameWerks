@@ -160,6 +160,10 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return cmdCoverage(rest, stdout)
 	case "verify-tag":
 		return cmdVerifyTag(rest, stdout)
+	case "verify-bench-commit":
+		return runVerifyBenchCommitTo(rest, stdout)
+	case "sbom":
+		return runSBOMTo(rest, stdout)
 	case "bench-report":
 		return cmdBenchReport(rest, stdout)
 	case "bench-gate":
@@ -193,9 +197,11 @@ Subcommands:
   simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
   wasm-examples  Build all 10 examples/*/client for js/wasm and enforce size ceilings
   coverage       Parse a Go coverprofile and enforce minimum statement coverage
-  verify-tag     Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
-  bench-report   Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates
-  bench-gate     Compare mount FW/Vanilla ratios against bench/vs-react/baseline.json (<=10% regression gate)
+  verify-tag          Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
+  verify-bench-commit Verify bench/vs-react/results-compare.json gitCommit is an ancestor of HEAD with no code drift
+  sbom                Generate a CycloneDX 1.5 JSON SBOM via go list -m -json all (zero external tools)
+  bench-report        Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates
+  bench-gate          Enforce DOM parity, per-scenario (<=15%) and geomean (<=10%) regression gates vs baseline.json
   mutate         Run AST-level -overlay mutation testing across critical-path packages
   size-report    Build production Wasm bundles, enforce size ceilings, and print per-package byte attribution
   claims-check   Verify every Verified claim in docs/CLAIMS_LEDGER.md links to an existing file/test symbol

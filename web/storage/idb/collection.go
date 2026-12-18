@@ -4,7 +4,6 @@ import (
 	"context"
 	"sort"
 	"sync"
-	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
@@ -255,18 +254,15 @@ func (c *Collection[T]) Put(item T, onDone ...func(error)) {
 
 	c.publishList()
 
-	var ran atomic.Bool
-	ch := c.queue.Enqueue(func(qctx context.Context) error {
-		ran.Store(true)
-		var err error
+	c.queue.EnqueueDone(func(qctx context.Context) error {
 		if c.db == nil {
-			err = ErrClosed
-		} else if c.store == "" {
-			err = ErrInvalidName
-		} else {
-			err = Put[T](qctx, c.db, c.store, key, item, c.codecs...)
+			return ErrClosed
 		}
-
+		if c.store == "" {
+			return ErrInvalidName
+		}
+		return Put[T](qctx, c.db, c.store, key, item, c.codecs...)
+	}, func(err error) {
 		c.mu.Lock()
 		if err == nil {
 			if _, exists := c.persisted[key]; !exists {
@@ -280,24 +276,14 @@ func (c *Collection[T]) Put(item T, onDone ...func(error)) {
 		c.mu.Unlock()
 
 		if err != nil {
+			c.publishList()
 			c.errSig.Set(err)
 		} else {
 			c.errSig.Set(nil)
 			c.notifyPeers("put:" + key)
 		}
 		callDone(onDone, err)
-		return err
 	})
-
-	select {
-	case err := <-ch:
-		if !ran.Load() {
-			c.clearPendingIfMatch(key, opSeq)
-			c.errSig.Set(err)
-			callDone(onDone, err)
-		}
-	default:
-	}
 }
 
 // Delete optimistically removes id from List(), enqueues the IndexedDB delete
@@ -317,18 +303,15 @@ func (c *Collection[T]) Delete(id string, onDone ...func(error)) {
 
 	c.publishList()
 
-	var ran atomic.Bool
-	ch := c.queue.Enqueue(func(qctx context.Context) error {
-		ran.Store(true)
-		var err error
+	c.queue.EnqueueDone(func(qctx context.Context) error {
 		if c.db == nil {
-			err = ErrClosed
-		} else if c.store == "" {
-			err = ErrInvalidName
-		} else {
-			err = Delete(qctx, c.db, c.store, id)
+			return ErrClosed
 		}
-
+		if c.store == "" {
+			return ErrInvalidName
+		}
+		return Delete(qctx, c.db, c.store, id)
+	}, func(err error) {
 		c.mu.Lock()
 		if err == nil {
 			if _, exists := c.persisted[id]; exists {
@@ -347,24 +330,14 @@ func (c *Collection[T]) Delete(id string, onDone ...func(error)) {
 		c.mu.Unlock()
 
 		if err != nil {
+			c.publishList()
 			c.errSig.Set(err)
 		} else {
 			c.errSig.Set(nil)
 			c.notifyPeers("del:" + id)
 		}
 		callDone(onDone, err)
-		return err
 	})
-
-	select {
-	case err := <-ch:
-		if !ran.Load() {
-			c.clearPendingIfMatch(id, opSeq)
-			c.errSig.Set(err)
-			callDone(onDone, err)
-		}
-	default:
-	}
 }
 
 // Flush waits until all previously enqueued writes and remote reloads on this
@@ -469,14 +442,6 @@ func (c *Collection[T]) buildListSnapshotLocked() []T {
 		})
 	}
 	return out
-}
-
-func (c *Collection[T]) clearPendingIfMatch(key string, opSeq uint64) {
-	c.mu.Lock()
-	if p, ok := c.pending[key]; ok && p.seq == opSeq {
-		delete(c.pending, key)
-	}
-	c.mu.Unlock()
 }
 
 func (c *Collection[T]) notifyPeers(msg string) {

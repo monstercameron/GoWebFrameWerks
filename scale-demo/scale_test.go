@@ -266,6 +266,20 @@ func TestTelemetryAccumulatorTracksFrameDropsAndGCWall(t *testing.T) {
 	}
 }
 
+func TestMeasureGCWallMsReportsRealDuration(t *testing.T) {
+	// Allocate temporary heap objects so runtime.GC() performs real sweep/mark work.
+	tmp := make([][]byte, 2048)
+	for i := range tmp {
+		tmp[i] = make([]byte, 256)
+	}
+	tmp = nil
+
+	ms := measureGCWallMs()
+	if ms <= 0 {
+		t.Fatalf("measureGCWallMs() = %v, want > 0", ms)
+	}
+}
+
 func TestScaleInteropChartWidgetLifecycle(t *testing.T) {
 	var (
 		mountCalls   int

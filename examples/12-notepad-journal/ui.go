@@ -192,14 +192,36 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 	j := newJournal(ctx)
 	maximized := rx.New(false)
 
-	has := func(t *rx.Track) bool { return j.activeID.Get(t) != "" }
+	has := func(t *rx.Track) bool { return j.ready.Get(t) && j.activeID.Get(t) != "" }
 	noEntry := rx.Not(has)
+	notReady := rx.Not(j.ready.Get)
+
+	deleteTargetID := rx.New("")
+	deleteTargetTitle := rx.New("")
 
 	// Headless WAI-ARIA Dialogs (single-item composable helpers: d.Dialog(), d.Backdrop(), d.Title(), d.Desc()).
 	deleteDlg := a11y.NewDialog(ctx, a11y.DialogOptions{
 		CloseOnBackdrop: true,
 		AnnounceTitle:   "Confirm delete entry",
+		OnOpenChange: func(open bool) {
+			if !open {
+				deleteTargetID.Set("")
+				deleteTargetTitle.Set("")
+			}
+		},
 	})
+	requestDelete := func() {
+		if !j.ready.Peek() {
+			return
+		}
+		id := j.activeID.Peek()
+		if id == "" {
+			return
+		}
+		deleteTargetID.Set(id)
+		deleteTargetTitle.Set(displayTitle(j.title.Peek()))
+		deleteDlg.Show()
+	}
 	aboutDlg := a11y.NewDialog(ctx, a11y.DialogOptions{
 		CloseOnBackdrop: true,
 		AnnounceTitle:   "About Classic Notepad Journal",
@@ -209,14 +231,14 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 	// Escape handling, and reactive DisabledFn.
 	fileMenu := a11y.NewMenu(ctx, a11y.MenuOptions{
 		Items: []a11y.MenuItem{
-			{ID: "notepad-file-new", Label: "New Entry", OnSelect: j.newEntry},
+			{ID: "notepad-file-new", Label: "New Entry", DisabledFn: notReady, OnSelect: j.newEntry},
 			{ID: "notepad-file-save", Label: "Save", DisabledFn: noEntry, OnSelect: j.saveActive},
-			{ID: "notepad-file-delete", Label: "Delete...", DisabledFn: noEntry, OnSelect: deleteDlg.Show},
+			{ID: "notepad-file-delete", Label: "Delete...", DisabledFn: noEntry, OnSelect: requestDelete},
 		},
 	})
 	formatMenu := a11y.NewMenu(ctx, a11y.MenuOptions{
 		Items: []a11y.MenuItem{
-			{ID: "notepad-format-wrap", Label: "Word Wrap", OnSelect: j.toggleWordWrap},
+			{ID: "notepad-format-wrap", Label: "Word Wrap", CheckedFn: j.wordWrap.Get, OnSelect: j.toggleWordWrap},
 			{ID: "notepad-format-larger", Label: "Larger Text", OnSelect: j.largerText},
 			{ID: "notepad-format-smaller", Label: "Smaller Text", OnSelect: j.smallerText},
 			{ID: "notepad-format-reset", Label: "Reset Text Size", OnSelect: j.resetTextSize},
@@ -224,7 +246,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 	})
 	viewMenu := a11y.NewMenu(ctx, a11y.MenuOptions{
 		Items: []a11y.MenuItem{
-			{ID: "notepad-view-status", Label: "Status Bar", OnSelect: j.toggleStatusBar},
+			{ID: "notepad-view-status", Label: "Status Bar", CheckedFn: j.showStatus.Get, OnSelect: j.toggleStatusBar},
 		},
 	})
 	helpMenu := a11y.NewMenu(ctx, a11y.MenuOptions{
@@ -350,17 +372,17 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 				)
 			}),
 
-			// Menubar (File, Format, View, Help + entry count badge).
-			h.Nav(
-				menubar.Bar(),
+			// Menubar strip (role="menubar" contains only menus; entry count sits outside).
+			h.Div(
 				tw.Class("relative z-40 flex items-center justify-between gap-2 px-1 py-0.5 bg-[#c0c0c0] shrink-0"),
 				css.Border("1px solid"),
 				css.BorderColor("transparent transparent #808080 transparent"),
 				h.Div(
+					menubar.Bar(),
 					tw.Class("flex items-center gap-0.5"),
 					// File menu
 					menuDropdown(menubar, fileMenu, 0, "File", "menu-trigger-file",
-						menuRow(fileMenu, 0, "New Entry", "", nil, nil),
+						menuRow(fileMenu, 0, "New Entry", "", notReady, nil),
 						menuRow(fileMenu, 1, "Save", "Ctrl+S", noEntry, nil),
 						h.Hr(win95Divider, css.Margin(css.Px(2))),
 						menuRow(fileMenu, 2, "Delete...", "", noEntry, nil),
@@ -415,14 +437,14 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 						h.Button(
 							h.Type("button"),
 							h.TestID("sidebar-new-btn"),
+							h.BindBoolAttr("disabled", notReady),
 							win95Btn,
 							tw.Class("px-2 py-0.5 text-[11px]"),
 							h.Click(j.newEntry),
 							h.T("+ New"),
 						),
 					),
-					h.Div(
-						h.Role("listbox"),
+					h.Nav(
 						h.Aria("label", "Journal entries"),
 						h.TestID("entry-list"),
 						win95Sunken,
@@ -430,39 +452,46 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 						h.IfElse(
 							func(t *rx.Track) bool { return j.notes.Len(t) > 0 },
 							func(_ context.Context) h.Node {
-								return h.For(j.notes, func(_ context.Context, item rx.Read[Note], _ rx.Read[int]) h.Node {
-									id := item.Peek().ID
-									isSel := func(t *rx.Track) bool { return sel.Is(t, id) }
-									return h.Button(
-										h.Type("button"),
-										h.Role("option"),
-										h.TestID("entry-item-"+id),
-										h.BindAttr("aria-selected", func(t *rx.Track) string {
-											if isSel(t) {
-												return "true"
-											}
-											return "false"
-										}),
-										win95ListRow,
-										tw.Class("flex flex-col gap-0.5 px-2 py-1.5"),
-										css.When(isSel, css.Bg("#000080"), css.Color("#ffffff")),
-										h.Click(func() { j.openNote(id) }),
-										h.Span(
-											tw.Class("text-[12px] font-bold truncate w-full"),
-											h.BindText(func(t *rx.Track) string {
-												return displayTitle(item.Get(t).Title)
-											}),
-										),
-										h.Span(
-											tw.Class("text-[10px] truncate w-full"),
-											css.Color("#606060"),
-											css.When(isSel, css.Color("#d0e4ff")),
-											h.BindText(func(t *rx.Track) string {
-												return formatTimestamp(item.Get(t).UpdatedAt)
-											}),
-										),
-									)
-								})
+								return h.Ul(
+									css.RawDecl("list-style", "none"),
+									css.Margin(css.Px(0)),
+									css.Padding(css.Px(0)),
+									tw.Class("flex flex-col"),
+									h.For(j.notes, func(_ context.Context, item rx.Read[Note], _ rx.Read[int]) h.Node {
+										id := item.Peek().ID
+										isSel := func(t *rx.Track) bool { return sel.Is(t, id) }
+										return h.Li(
+											h.Button(
+												h.Type("button"),
+												h.TestID("entry-item-"+id),
+												h.BindAttr("aria-current", func(t *rx.Track) string {
+													if isSel(t) {
+														return "true"
+													}
+													return ""
+												}),
+												win95ListRow,
+												tw.Class("flex flex-col gap-0.5 px-2 py-1.5"),
+												css.When(isSel, css.Bg("#000080"), css.Color("#ffffff")),
+												h.Click(func() { j.openNote(id) }),
+												h.Span(
+													tw.Class("text-[12px] font-bold truncate w-full"),
+													h.BindText(func(t *rx.Track) string {
+														return displayTitle(item.Get(t).Title)
+													}),
+												),
+												h.Span(
+													tw.Class("text-[10px] truncate w-full"),
+													css.Color("#606060"),
+													css.When(isSel, css.Color("#d0e4ff")),
+													h.BindText(func(t *rx.Track) string {
+														return formatTimestamp(item.Get(t).UpdatedAt)
+													}),
+												),
+											),
+										)
+									}),
+								)
 							},
 							func(_ context.Context) h.Node {
 								return h.Div(
@@ -545,6 +574,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 								h.Button(
 									h.Type("button"),
 									h.TestID("empty-new-btn"),
+									h.BindBoolAttr("disabled", notReady),
 									win95Btn,
 									tw.Class("px-4 py-1.5 text-[12px]"),
 									h.Click(j.newEntry),
@@ -638,9 +668,12 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 							deleteDlg.Desc(),
 							css.Margin(css.Px(0)),
 							h.T("Permanently delete "),
-							h.Strong(h.BindText(func(t *rx.Track) string {
-								return displayTitle(j.title.Get(t))
-							})),
+							h.Strong(
+								h.TestID("delete-target-title"),
+								h.BindText(func(t *rx.Track) string {
+									return displayTitle(deleteTargetTitle.Get(t))
+								}),
+							),
 							h.T("? This cannot be undone."),
 						),
 						h.Div(
@@ -651,8 +684,11 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 								win95Btn,
 								tw.Class("px-4 py-1 text-[12px]"),
 								h.Click(func() {
+									targetID := deleteTargetID.Peek()
 									deleteDlg.Close()
-									j.deleteActive()
+									if targetID != "" {
+										j.deleteByID(targetID)
+									}
 								}),
 								h.T("Delete"),
 							),

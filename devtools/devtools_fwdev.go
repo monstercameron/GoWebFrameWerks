@@ -54,6 +54,34 @@ type MemoryStats struct {
 	Goroutines      int    `json:"goroutines"`
 }
 
+// HotSignal describes a frequently updated dev-keyed signal recorded by the profiler.
+type HotSignal struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
+// HotFlush describes a slow reactive flush span recorded by the profiler.
+type HotFlush struct {
+	Label      string  `json:"label"`
+	Detail     string  `json:"detail,omitempty"`
+	DurationMs float64 `json:"durationMs"`
+}
+
+// ProfilerStats aggregates reactive flush, effect, signal, and owner metrics.
+type ProfilerStats struct {
+	FlushCount     uint64      `json:"flushCount"`
+	LastFlushMs    float64     `json:"lastFlushMs"`
+	MaxFlushMs     float64     `json:"maxFlushMs"`
+	TotalFlushMs   float64     `json:"totalFlushMs"`
+	EffectRunCount uint64      `json:"effectRunCount"`
+	SignalCount    int         `json:"signalCount"`
+	ActiveOwners   int         `json:"activeOwners"`
+	TopHotSignals  []HotSignal `json:"topHotSignals,omitempty"`
+	TopHotFlushes  []HotFlush  `json:"topHotFlushes,omitempty"`
+}
+
+const maxHotEntries = 5
+
 var (
 	errMu     sync.RWMutex
 	lastError []byte
@@ -61,10 +89,22 @@ var (
 	platformMu        sync.RWMutex
 	installPlatform   func(ctx context.Context)
 	wasmLinearBytesFn func() uint64
+	overlayToggleHook func(enabled bool)
 
 	// perfTracksDisabled uses inverted polarity so the zero value means enabled (true).
 	perfTracksDisabled  atomic.Bool
 	traceUpdatesEnabled atomic.Bool
+	overlayEnabled      atomic.Bool
+	activeOwners        atomic.Int64
+
+	profMu           sync.Mutex
+	profHookActive   bool
+	profFlushCount   uint64
+	profLastFlushMs  float64
+	profMaxFlushMs   float64
+	profTotalFlushMs float64
+	profEffectRuns   uint64
+	profHotFlushes   []HotFlush
 )
 
 func setWasmLinearBytesFn(fn func() uint64) {
@@ -257,4 +297,263 @@ func SetTraceUpdatesEnabled(enabled bool) {
 // TraceUpdatesEnabled reports whether DOM update flashing is enabled (default false).
 func TraceUpdatesEnabled() bool {
 	return traceUpdatesEnabled.Load()
+}
+
+func incActiveOwners() {
+	activeOwners.Add(1)
+}
+
+func decActiveOwners() {
+	for {
+		cur := activeOwners.Load()
+		if cur <= 0 {
+			return
+		}
+		if activeOwners.CompareAndSwap(cur, cur-1) {
+			return
+		}
+	}
+}
+
+func resetActiveOwners() {
+	activeOwners.Store(0)
+}
+
+// ActiveOwnerCount returns the number of currently mounted reactive DOM owners
+// tracked by devtools in -tags fwdev builds.
+func ActiveOwnerCount() int {
+	n := activeOwners.Load()
+	if n < 0 {
+		return 0
+	}
+	return int(n)
+}
+
+func setOverlayToggleHook(fn func(enabled bool)) {
+	platformMu.Lock()
+	overlayToggleHook = fn
+	platformMu.Unlock()
+}
+
+// EnableOverlay enables the in-page DevTools floating overlay in -tags fwdev builds.
+// When called before Install(ctx), Install automatically mounts the overlay; when called
+// after Install(ctx), the active session mounts and displays the overlay immediately.
+func EnableOverlay() {
+	overlayEnabled.Store(true)
+	platformMu.RLock()
+	fn := overlayToggleHook
+	platformMu.RUnlock()
+	if fn != nil {
+		fn(true)
+	}
+}
+
+// DisableOverlay disables and hides the in-page DevTools floating overlay.
+func DisableOverlay() {
+	overlayEnabled.Store(false)
+	platformMu.RLock()
+	fn := overlayToggleHook
+	platformMu.RUnlock()
+	if fn != nil {
+		fn(false)
+	}
+}
+
+// OverlayEnabled reports whether the in-page DevTools overlay is enabled.
+func OverlayEnabled() bool {
+	return overlayEnabled.Load()
+}
+
+func setProfilerHookActive(active bool) {
+	profMu.Lock()
+	profHookActive = active
+	profMu.Unlock()
+}
+
+func parseLeadingUint(s string) (uint64, bool) {
+	i := 0
+	for i < len(s) && s[i] == ' ' {
+		i++
+	}
+	start := i
+	var n uint64
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		n = n*10 + uint64(s[i]-'0')
+		i++
+	}
+	if i == start {
+		return 0, false
+	}
+	return n, true
+}
+
+func isFlushSpan(track, label string, marker bool) bool {
+	if marker {
+		return false
+	}
+	return track == "Reactivity" || label == "rx.Flush"
+}
+
+func insertHotFlush(list []HotFlush, candidate HotFlush) []HotFlush {
+	list = append(list, candidate)
+	slices.SortFunc(list, func(a, b HotFlush) int {
+		if a.DurationMs > b.DurationMs {
+			return -1
+		}
+		if a.DurationMs < b.DurationMs {
+			return 1
+		}
+		if c := strings.Compare(a.Label, b.Label); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Detail, b.Detail)
+	})
+	if len(list) > maxHotEntries {
+		list = list[:maxHotEntries]
+	}
+	return list
+}
+
+func recordProfilerSpan(sp devhook.PerfSpan) {
+	if sp.Marker {
+		return
+	}
+	dur := sp.EndMs - sp.StartMs
+	if dur < 0 {
+		dur = 0
+	}
+	isFlush := isFlushSpan(sp.Track, sp.Label, sp.Marker)
+	isEffectLabel := !isFlush && (strings.Contains(sp.Label, "Effect") || strings.Contains(sp.Label, "effect"))
+	if !isFlush && !isEffectLabel {
+		return
+	}
+
+	profMu.Lock()
+	defer profMu.Unlock()
+	if isFlush {
+		profFlushCount++
+		profLastFlushMs = dur
+		if dur > profMaxFlushMs {
+			profMaxFlushMs = dur
+		}
+		profTotalFlushMs += dur
+		runs, ok := parseLeadingUint(sp.Detail)
+		if !ok {
+			runs = 1
+		}
+		profEffectRuns += runs
+		profHotFlushes = insertHotFlush(profHotFlushes, HotFlush{
+			Label:      sp.Label,
+			Detail:     sp.Detail,
+			DurationMs: dur,
+		})
+	} else if isEffectLabel {
+		profEffectRuns++
+	}
+}
+
+// ProfilerSnapshot returns aggregated reactive flush, effect, signal, and owner profiler metrics.
+func ProfilerSnapshot() ProfilerStats {
+	var stats ProfilerStats
+
+	profMu.Lock()
+	hookActive := profHookActive
+	if hookActive {
+		stats.FlushCount = profFlushCount
+		stats.LastFlushMs = profLastFlushMs
+		stats.MaxFlushMs = profMaxFlushMs
+		stats.TotalFlushMs = profTotalFlushMs
+		stats.EffectRunCount = profEffectRuns
+		if len(profHotFlushes) > 0 {
+			stats.TopHotFlushes = make([]HotFlush, len(profHotFlushes))
+			copy(stats.TopHotFlushes, profHotFlushes)
+		}
+	}
+	profMu.Unlock()
+
+	if !hookActive {
+		for _, sp := range PerfTrace() {
+			if sp.Marker {
+				continue
+			}
+			dur := sp.EndMs - sp.StartMs
+			if dur < 0 {
+				dur = 0
+			}
+			if isFlushSpan(sp.Track, sp.Label, sp.Marker) {
+				stats.FlushCount++
+				stats.LastFlushMs = dur
+				if dur > stats.MaxFlushMs {
+					stats.MaxFlushMs = dur
+				}
+				stats.TotalFlushMs += dur
+				runs, ok := parseLeadingUint(sp.Detail)
+				if !ok {
+					runs = 1
+				}
+				stats.EffectRunCount += runs
+				stats.TopHotFlushes = insertHotFlush(stats.TopHotFlushes, HotFlush{
+					Label:      sp.Label,
+					Detail:     sp.Detail,
+					DurationMs: dur,
+				})
+			} else if strings.Contains(sp.Label, "Effect") || strings.Contains(sp.Label, "effect") {
+				stats.EffectRunCount++
+			}
+		}
+	}
+
+	causal := CausalTrace()
+	if len(causal) > 0 {
+		counts := make(map[string]int, len(causal))
+		var causalEffects uint64
+		for _, ev := range causal {
+			if ev.Kind == "effect" {
+				causalEffects++
+			}
+			if ev.Target != "" && (ev.Kind == "signal" || ev.Kind == "store" || ev.Kind == "keyed_list") {
+				counts[ev.Target]++
+			}
+		}
+		if stats.EffectRunCount == 0 && causalEffects > 0 {
+			stats.EffectRunCount = causalEffects
+		}
+		if len(counts) > 0 {
+			hot := make([]HotSignal, 0, len(counts))
+			for k, c := range counts {
+				hot = append(hot, HotSignal{Key: k, Count: c})
+			}
+			slices.SortFunc(hot, func(a, b HotSignal) int {
+				if a.Count > b.Count {
+					return -1
+				}
+				if a.Count < b.Count {
+					return 1
+				}
+				return strings.Compare(a.Key, b.Key)
+			})
+			if len(hot) > maxHotEntries {
+				hot = hot[:maxHotEntries]
+			}
+			stats.TopHotSignals = hot
+		}
+	}
+
+	stats.SignalCount = len(Signals())
+	stats.ActiveOwners = ActiveOwnerCount()
+	return stats
+}
+
+// ResetProfiler clears all accumulated reactive profiler metrics, perf spans, and causal events.
+func ResetProfiler() {
+	profMu.Lock()
+	profFlushCount = 0
+	profLastFlushMs = 0
+	profMaxFlushMs = 0
+	profTotalFlushMs = 0
+	profEffectRuns = 0
+	profHotFlushes = nil
+	profMu.Unlock()
+	ResetPerfTrace()
+	devhook.ResetCausal()
 }

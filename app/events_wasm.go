@@ -4,8 +4,10 @@ package app
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall/js"
 	"time"
 
@@ -15,6 +17,8 @@ import (
 )
 
 const evExpandoProp = "__fwEv"
+
+var nextEventManagerID atomic.Uint64
 
 type delegatedKey struct {
 	domEvent string
@@ -44,6 +48,7 @@ type elementEventSlot struct {
 
 type eventManager struct {
 	rt           *wasmRuntime
+	expandoProp  string
 	mu           sync.Mutex
 	nextID       uint32
 	nextDirectID uint64
@@ -61,11 +66,13 @@ type directListener struct {
 }
 
 func newEventManager(rt *wasmRuntime) *eventManager {
+	mgrID := nextEventManagerID.Add(1)
 	return &eventManager{
-		rt:        rt,
-		slots:     make(map[uint32]*elementEventSlot, 64),
-		delegated: make(map[delegatedKey]js.Func, 16),
-		direct:    make(map[uint64]directListener),
+		rt:          rt,
+		expandoProp: evExpandoProp + "_" + strconv.FormatUint(mgrID, 36),
+		slots:       make(map[uint32]*elementEventSlot, 64),
+		delegated:   make(map[delegatedKey]js.Func, 16),
+		direct:      make(map[uint64]directListener),
 	}
 }
 
@@ -133,7 +140,7 @@ func (e *eventEntry) stopTimer() {
 
 func isDirectOnlyEvent(name string) bool {
 	switch name {
-	case "mouseenter", "mouseleave", "pointerenter", "pointerleave":
+	case "mouseenter", "mouseleave", "pointerenter", "pointerleave", "reset":
 		return true
 	default:
 		return false
@@ -144,8 +151,9 @@ func isNonBubblingDelegatedEvent(name string) bool {
 	switch name {
 	case "close", "cancel", "invalid", "scroll", "scrollend", "load", "error", "toggle", "beforetoggle",
 		"gotpointercapture", "lostpointercapture",
-		"play", "pause", "ended", "timeupdate", "canplay", "progress",
-		"abort", "emptied", "stalled", "waiting", "loadeddata", "loadedmetadata", "volumechange",
+		"play", "pause", "ended", "timeupdate", "canplay", "canplaythrough", "progress",
+		"abort", "durationchange", "emptied", "loadstart", "stalled", "waiting",
+		"loadeddata", "loadedmetadata", "volumechange",
 		"ratechange", "seeked", "seeking", "suspend":
 		return true
 	default:
@@ -192,9 +200,9 @@ func (em *eventManager) ensureDelegator(domEvent string, capture bool) {
 
 func (em *eventManager) allocSlot(ctx context.Context, el js.Value) (uint32, *elementEventSlot) {
 	em.mu.Lock()
-	if existing := el.Get(evExpandoProp); existing.Type() == js.TypeNumber {
+	if existing := el.Get(em.expandoProp); existing.Type() == js.TypeNumber {
 		id := uint32(existing.Int())
-		if slot, ok := em.slots[id]; ok {
+		if slot, ok := em.slots[id]; ok && slot.el.Equal(el) {
 			em.mu.Unlock()
 			return id, slot
 		}
@@ -205,7 +213,7 @@ func (em *eventManager) allocSlot(ctx context.Context, el js.Value) (uint32, *el
 	em.slots[id] = slot
 	em.mu.Unlock()
 
-	el.Set(evExpandoProp, id)
+	el.Set(em.expandoProp, id)
 
 	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
 		o.OnCleanup(func() {
@@ -375,7 +383,7 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 		targetHasSlot := false
 		first := true
 		for cur := target; !cur.IsUndefined() && !cur.IsNull(); cur = cur.Get("parentNode") {
-			if v := cur.Get(evExpandoProp); v.Type() == js.TypeNumber {
+			if v := cur.Get(em.expandoProp); v.Type() == js.TypeNumber {
 				if first {
 					targetHasSlot = true
 				}
@@ -397,7 +405,7 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 	var idBuf [16]uint32
 	ids := idBuf[:0]
 	for cur := target; !cur.IsUndefined() && !cur.IsNull(); cur = cur.Get("parentNode") {
-		if v := cur.Get(evExpandoProp); v.Type() == js.TypeNumber {
+		if v := cur.Get(em.expandoProp); v.Type() == js.TypeNumber {
 			ids = append(ids, uint32(v.Int()))
 		}
 	}
@@ -466,11 +474,10 @@ func (em *eventManager) dispatchOnSlot(id uint32, domEvent, logicalEvent string,
 		}
 	}
 
+	// Standard DOM stopPropagation finishes remaining handlers on the current
+	// element before halting propagation to ancestor/descendant elements in dispatch.
 	for _, e := range matched {
 		em.invokeEntry(e, ev, target, stopped)
-		if *stopped {
-			break
-		}
 	}
 }
 

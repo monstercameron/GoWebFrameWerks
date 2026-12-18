@@ -16,7 +16,54 @@ var (
 	ErrNegativeLength = errors.New("crypto: length must be non-negative")
 	// ErrUnavailable indicates the browser Web Crypto API is not available.
 	ErrUnavailable = errors.New("crypto: web crypto API is unavailable")
+	// ErrInvalidKey indicates a malformed or wrong-length cryptographic key.
+	ErrInvalidKey = errors.New("crypto: invalid key")
+	// ErrInvalidNonce indicates a wrong-length AEAD nonce.
+	ErrInvalidNonce = errors.New("crypto: invalid nonce")
+	// ErrInvalidParam indicates an invalid cryptographic parameter (such as PBKDF2 iterations or key length).
+	ErrInvalidParam = errors.New("crypto: invalid parameter")
+	// ErrDecryptFailed indicates authenticated decryption failed (wrong key, nonce, AAD, or tampered ciphertext).
+	ErrDecryptFailed = errors.New("crypto: decryption failed")
 )
+
+const (
+	aesGCMNonceSize    = 12
+	aesGCMTagSize      = 16
+	ecdsaP256SigSize   = 64
+	minPBKDF2Iters     = 1000
+	maxHKDFSHA256Bytes = 255 * sha256.Size
+)
+
+// ECDSAKeyPair holds a P-256 ECDSA key pair serialized in standard DER formats:
+// PublicKey is SubjectPublicKeyInfo (SPKI) DER and PrivateKey is PKCS#8 DER.
+type ECDSAKeyPair struct {
+	PublicKey  []byte
+	PrivateKey []byte
+}
+
+func checkContext(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+func validateAESKeyLen(key []byte) error {
+	switch len(key) {
+	case 16, 24, 32:
+		return nil
+	default:
+		return ErrInvalidKey
+	}
+}
+
+// GenerateAESKey returns a freshly generated 256-bit (32-byte) AES key.
+func GenerateAESKey(ctx context.Context) ([]byte, error) {
+	if err := checkContext(ctx); err != nil {
+		return nil, err
+	}
+	return RandomBytes(32)
+}
 
 // SHA256 returns the SHA-256 digest of data.
 func SHA256(ctx context.Context, data []byte) ([32]byte, error) {

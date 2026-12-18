@@ -17,7 +17,10 @@ type MenuItem struct {
 	Label      string
 	Disabled   bool
 	DisabledFn func(*rx.Track) bool
-	OnSelect   func()
+	// CheckedFn, when non-nil, renders the item with role="menuitemcheckbox"
+	// and a reactive aria-checked attribute.
+	CheckedFn func(*rx.Track) bool
+	OnSelect  func()
 }
 
 // MenuOptions configures a headless WAI-ARIA APG Menu controller.
@@ -31,6 +34,7 @@ type MenuOptions struct {
 // Menu manages headless WAI-ARIA APG menu button and menu state, roving
 // tabindex, keyboard navigation, and single-character typeahead.
 type Menu struct {
+	ctx          context.Context
 	triggerID    string
 	menuID       string
 	items        []MenuItem
@@ -54,6 +58,7 @@ func NewMenu(ctx context.Context, opts MenuOptions) *Menu {
 		itemRefs[i] = &h.ElRef{}
 	}
 	return &Menu{
+		ctx:          ctx,
 		triggerID:    base + "-trigger",
 		menuID:       base,
 		items:        items,
@@ -124,7 +129,11 @@ func (m *Menu) openAt(idx int) {
 			m.onOpenChange(true)
 		}
 	}
-	m.focusItem(idx)
+	rx.AfterCommit(m.ctx, func() {
+		if m.open.Peek() && m.activeIndex.Peek() == idx {
+			m.focusItem(idx)
+		}
+	})
 }
 
 // Close closes the menu and clears the active index.
@@ -263,6 +272,11 @@ func (m *Menu) HandleTriggerKey(key string) bool {
 			return true
 		}
 		return false
+	case "Tab":
+		if m.open.Peek() {
+			m.Close()
+		}
+		return false
 	default:
 		return false
 	}
@@ -302,6 +316,9 @@ func (m *Menu) HandleMenuKey(key string) bool {
 		m.Close()
 		m.focusTrigger()
 		return true
+	case "Tab":
+		m.Close()
+		return false
 	case "Enter", " ", "Space":
 		idx := m.activeIndex.Peek()
 		if idx >= 0 && idx < len(m.items) && !m.isDisabled(idx, rx.Untracked()) {
@@ -314,6 +331,9 @@ func (m *Menu) HandleMenuKey(key string) bool {
 }
 
 // TriggerAttrs returns WAI-ARIA attributes and event handlers for the menu trigger.
+//
+// Deprecated: Use Trigger, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (m *Menu) TriggerAttrs() []h.Item {
 	return []h.Item{
 		h.ID(m.triggerID),
@@ -327,6 +347,9 @@ func (m *Menu) TriggerAttrs() []h.Item {
 			m.Toggle()
 		}),
 		h.OnKeyDown(func(e h.Event) {
+			if hasKeyModifier(e) {
+				return
+			}
 			if m.HandleTriggerKey(e.Key()) {
 				e.PreventDefault()
 			}
@@ -340,12 +363,18 @@ func (m *Menu) Trigger() h.Item {
 }
 
 // MenuAttrs returns WAI-ARIA attributes and keydown handler for the menu container.
+//
+// Deprecated: Use Menu, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (m *Menu) MenuAttrs() []h.Item {
 	return []h.Item{
 		h.ID(m.menuID),
 		h.Role("menu"),
 		h.Aria("labelledby", m.triggerID),
 		h.OnKeyDown(func(e h.Event) {
+			if hasKeyModifier(e) {
+				return
+			}
 			if m.HandleMenuKey(e.Key()) {
 				e.PreventDefault()
 			}
@@ -360,13 +389,21 @@ func (m *Menu) Menu() h.Item {
 
 // ItemAttrs returns WAI-ARIA attributes, roving tabindex, and pointer handlers
 // for menuitem idx.
+//
+// Deprecated: Use Item, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (m *Menu) ItemAttrs(idx int) []h.Item {
 	if idx < 0 || idx >= len(m.items) {
 		return nil
 	}
-	return []h.Item{
+	item := m.items[idx]
+	role := "menuitem"
+	if item.CheckedFn != nil {
+		role = "menuitemcheckbox"
+	}
+	attrs := []h.Item{
 		h.ID(m.ItemID(idx)),
-		h.Role("menuitem"),
+		h.Role(role),
 		h.Ref(m.itemRefs[idx]),
 		h.OnMount(func(_ context.Context, el *h.ElRef) {
 			if m.open.Peek() && m.activeIndex.Peek() == idx {
@@ -393,9 +430,17 @@ func (m *Menu) ItemAttrs(idx int) []h.Item {
 		h.On("mouseenter", func(_ h.Event) {
 			if !m.isDisabled(idx, rx.Untracked()) {
 				m.activeIndex.Set(idx)
+				m.focusItem(idx)
 			}
 		}),
 	}
+	if item.CheckedFn != nil {
+		checkedFn := item.CheckedFn
+		attrs = append(attrs, h.BindAttr("aria-checked", func(t *rx.Track) string {
+			return boolStr(checkedFn(t))
+		}))
+	}
+	return attrs
 }
 
 // Item returns ItemAttrs(idx) grouped into a single composable h.Item.

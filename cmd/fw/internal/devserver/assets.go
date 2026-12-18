@@ -16,6 +16,192 @@ const ClientJS = `(() => {
   const OVERLAY_ID = "fw-dev-error-overlay";
   const OVERLAY_CSS_ID = "fw-dev-overlay-css";
   const LAST_ERROR_ID = "fw-last-error";
+  const HMR_STATE_KEY = "__fw_hmr_state__";
+  const stateSnapshotEnabled = meta("fw-dev-state-snapshot") !== "0";
+
+  function getSignalSnapshot() {
+    try {
+      if (window.__FW_HOTSWAP__ && typeof window.__FW_HOTSWAP__.snapshotSignals === "function") {
+        const snap = window.__FW_HOTSWAP__.snapshotSignals();
+        if (snap) return typeof snap === "string" ? snap : JSON.stringify(snap);
+      }
+      if (window.__FW_DEVTOOLS__ && typeof window.__FW_DEVTOOLS__.snapshotSignals === "function") {
+        const snap = window.__FW_DEVTOOLS__.snapshotSignals();
+        if (snap) return typeof snap === "string" ? snap : JSON.stringify(snap);
+      }
+    } catch (_) {}
+    return "";
+  }
+
+  function applySignalSnapshot(snap) {
+    if (!snap) return true;
+    try {
+      if (window.__FW_HOTSWAP__ && typeof window.__FW_HOTSWAP__.restoreSignals === "function") {
+        window.__FW_HOTSWAP__.restoreSignals(snap);
+        return true;
+      }
+      if (window.__FW_DEVTOOLS__ && typeof window.__FW_DEVTOOLS__.restoreSignals === "function") {
+        window.__FW_DEVTOOLS__.restoreSignals(snap);
+        return true;
+      }
+    } catch (_) {
+      return true;
+    }
+    return false;
+  }
+
+  function captureFocusedElement() {
+    try {
+      const active = document.activeElement;
+      if (!active || active === document.body || active === document.documentElement) return null;
+      const tag = (active.tagName || "").toUpperCase();
+      const isFormEl = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (!isFormEl && !active.isContentEditable) return null;
+      const id = typeof active.id === "string" ? active.id : "";
+      const name = typeof active.getAttribute === "function" ? (active.getAttribute("name") || "") : "";
+      if (!id && !name) return null;
+      const info = {
+        id: id,
+        name: name,
+        tag: tag,
+        type: typeof active.type === "string" ? active.type : ""
+      };
+      if (tag === "INPUT" && (info.type === "checkbox" || info.type === "radio")) {
+        info.checked = Boolean(active.checked);
+      } else if (isFormEl && typeof active.value === "string") {
+        info.value = active.value;
+      } else if (active.isContentEditable) {
+        info.textContent = active.textContent || "";
+      }
+      try {
+        if (typeof active.selectionStart === "number") info.selectionStart = active.selectionStart;
+        if (typeof active.selectionEnd === "number") info.selectionEnd = active.selectionEnd;
+      } catch (_) {}
+      return info;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function findFocusedTarget(focus) {
+    if (!focus) return null;
+    if (focus.id && typeof document.getElementById === "function") {
+      const byId = document.getElementById(focus.id);
+      if (byId) return byId;
+    }
+    if (focus.name && typeof document.getElementsByName === "function") {
+      const nodes = document.getElementsByName(focus.name);
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (!el) continue;
+        const tag = (el.tagName || "").toUpperCase();
+        if (focus.tag && tag !== focus.tag) continue;
+        if (focus.type && typeof el.type === "string" && el.type !== focus.type) continue;
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function restoreFocusedElement(focus) {
+    if (!focus) return true;
+    try {
+      const el = findFocusedTarget(focus);
+      if (!el) return false;
+      if (focus.tag === "INPUT" && (focus.type === "checkbox" || focus.type === "radio")) {
+        if (typeof focus.checked === "boolean") el.checked = focus.checked;
+      } else if (typeof focus.value === "string" && "value" in el) {
+        el.value = focus.value;
+      } else if (typeof focus.textContent === "string" && el.isContentEditable) {
+        el.textContent = focus.textContent;
+      }
+      if (typeof el.focus === "function") {
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+      }
+      if (typeof focus.selectionStart === "number" && typeof el.setSelectionRange === "function") {
+        const end = typeof focus.selectionEnd === "number" ? focus.selectionEnd : focus.selectionStart;
+        try { el.setSelectionRange(focus.selectionStart, end); } catch (_) {}
+      }
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function captureHMRState() {
+    if (!stateSnapshotEnabled) return null;
+    const state = {
+      url: (location.pathname || "") + (location.search || ""),
+      scrollX: typeof window.scrollX === "number" ? window.scrollX : 0,
+      scrollY: typeof window.scrollY === "number" ? window.scrollY : 0,
+      signals: getSignalSnapshot(),
+      focus: captureFocusedElement()
+    };
+    try {
+      sessionStorage.setItem(HMR_STATE_KEY, JSON.stringify(state));
+    } catch (_) {}
+    return state;
+  }
+
+  function clearStoredHMRState() {
+    try {
+      sessionStorage.removeItem(HMR_STATE_KEY);
+    } catch (_) {}
+  }
+
+  function consumeStoredHMRState() {
+    try {
+      const raw = sessionStorage.getItem(HMR_STATE_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(HMR_STATE_KEY);
+      return JSON.parse(raw);
+    } catch (_) {
+      clearStoredHMRState();
+      return null;
+    }
+  }
+
+  function restoreHMRState(state) {
+    if (!state || typeof state !== "object") return;
+    const curURL = (location.pathname || "") + (location.search || "");
+    if (state.url && curURL && state.url !== curURL) return;
+    let signalsDone = !state.signals;
+    let focusDone = !state.focus;
+    let scrollDone = typeof state.scrollY !== "number";
+    let attempts = 0;
+    const maxAttempts = 25;
+
+    function step() {
+      attempts++;
+      if (!signalsDone) {
+        signalsDone = applySignalSnapshot(state.signals);
+      }
+      if (!focusDone) {
+        focusDone = restoreFocusedElement(state.focus);
+      }
+      if (!scrollDone && typeof window.scrollTo === "function") {
+        try {
+          window.scrollTo(typeof state.scrollX === "number" ? state.scrollX : 0, state.scrollY);
+        } catch (_) {}
+        if (signalsDone && focusDone) {
+          scrollDone = true;
+        }
+      }
+      if ((!signalsDone || !focusDone || !scrollDone) && attempts < maxAttempts) {
+        setTimeout(step, 40);
+      }
+    }
+    step();
+  }
+
+  function reloadWithState(preserve) {
+    if (preserve !== false && stateSnapshotEnabled) {
+      captureHMRState();
+    } else {
+      clearStoredHMRState();
+    }
+    location.reload();
+  }
 
   function ensureOverlayCSS() {
     if (document.getElementById(OVERLAY_CSS_ID)) return;
@@ -143,9 +329,9 @@ const ClientJS = `(() => {
         location.assign(msg.url);
       } else if (msg.type === "reload") {
         if (msg.hard || !msg.wasmURL) {
-          location.reload();
+          reloadWithState(!msg.hard && msg.preserveState !== false);
         } else {
-          hotSwapWasm(msg.wasmURL);
+          hotSwapWasm(msg.wasmURL, msg.preserveState);
         }
       } else if (msg.type === "signal:set" && window.__FW_HOTSWAP__ && window.__FW_HOTSWAP__.setSignal) {
         window.__FW_HOTSWAP__.setSignal(msg.key, msg.value);
@@ -154,8 +340,12 @@ const ClientJS = `(() => {
     agentWS = ws;
   }
 
-  async function hotSwapWasm(wasmURL) {
+  async function hotSwapWasm(wasmURL, preserveState) {
     clearErrorOverlay();
+    const shouldPreserve = preserveState !== false && stateSnapshotEnabled;
+    const hmrState = shouldPreserve ? captureHMRState() : null;
+    if (!shouldPreserve) clearStoredHMRState();
+
     const hs = window.__FW_HOTSWAP__;
     if (!hs || typeof hs.teardown !== "function" || typeof Go !== "function") {
       location.reload();
@@ -178,6 +368,10 @@ const ClientJS = `(() => {
           return;
         }
       }
+      // Clear stale hotswap reference so state restoration waits for the fresh Wasm instance.
+      if (window.__FW_HOTSWAP__ === hs) {
+        window.__FW_HOTSWAP__ = null;
+      }
       // Step 3: Stream-compile new .wasm + fresh new Go() + reconnect AgentHub.
       const go = new Go();
       const resp = fetch(wasmURL, { credentials: "same-origin", cache: "no-store" });
@@ -193,7 +387,13 @@ const ClientJS = `(() => {
         inst = await WebAssembly.instantiate(mod, go.importObject);
       }
       const nextRunPromise = go.run(inst);
-      if (hs.setRunPromise) hs.setRunPromise(nextRunPromise);
+      if (window.__FW_HOTSWAP__ && window.__FW_HOTSWAP__.setRunPromise) {
+        window.__FW_HOTSWAP__.setRunPromise(nextRunPromise);
+      }
+      clearStoredHMRState();
+      if (hmrState) {
+        restoreHMRState(hmrState);
+      }
       connectAgentWS(tabSessionID);
     } catch (_) {
       location.reload();
@@ -212,14 +412,24 @@ const ClientJS = `(() => {
     try {
       const data = JSON.parse(ev.data);
       if (data.wasmURL) {
-        hotSwapWasm(data.wasmURL);
+        hotSwapWasm(data.wasmURL, data.preserveState);
       } else {
-        location.reload();
+        reloadWithState(data.preserveState);
       }
     } catch (_) {
-      location.reload();
+      reloadWithState(true);
     }
   });
+
+  // One-shot restore of state captured before a devserver reload.
+  const bootHMRState = consumeStoredHMRState();
+  if (bootHMRState) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => restoreHMRState(bootHMRState), { once: true });
+    } else {
+      restoreHMRState(bootHMRState);
+    }
+  }
 
   connectAgentWS("");
 })();

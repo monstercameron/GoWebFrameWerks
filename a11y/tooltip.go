@@ -65,6 +65,9 @@ func (tp *Tooltip) HandleKeyDown(key string) bool {
 
 // TriggerAttrs returns reactive aria-describedby and pointer/focus/keyboard
 // handlers for the tooltip trigger element.
+//
+// Deprecated: Use Trigger, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (tp *Tooltip) TriggerAttrs() []h.Item {
 	return []h.Item{
 		h.BindAttr("aria-describedby", func(t *rx.Track) string {
@@ -86,6 +89,9 @@ func (tp *Tooltip) TriggerAttrs() []h.Item {
 			tp.Hide()
 		}),
 		h.OnKeyDown(func(e h.Event) {
+			if e.DefaultPrevented() || hasKeyModifier(e) {
+				return
+			}
 			if tp.HandleKeyDown(e.Key()) {
 				e.PreventDefault()
 			}
@@ -99,6 +105,9 @@ func (tp *Tooltip) Trigger() h.Item {
 }
 
 // TooltipAttrs returns WAI-ARIA attributes for the tooltip popup element.
+//
+// Deprecated: Use Tooltip, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (tp *Tooltip) TooltipAttrs() []h.Item {
 	return []h.Item{
 		h.ID(tp.id),

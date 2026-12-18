@@ -36,6 +36,19 @@ func Active(rules ...css.Rule) css.Rule       { return css.Active(rules...) }
 func Disabled(rules ...css.Rule) css.Rule     { return css.Disabled(rules...) }
 func Dark(rules ...css.Rule) css.Rule         { return css.Dark(rules...) }
 
+// ARIA attribute state variant wrappers built on css.AttrSel.
+func AriaExpanded(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-expanded="true"`, rules...) }
+func AriaSelected(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-selected="true"`, rules...) }
+func AriaDisabled(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-disabled="true"`, rules...) }
+func AriaChecked(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-checked="true"`, rules...) }
+func AriaCurrent(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-current="page"`, rules...) }
+func AriaPressed(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-pressed="true"`, rules...) }
+func AriaBusy(rules ...css.Rule) css.Rule     { return css.AttrSel(`aria-busy="true"`, rules...) }
+func AriaHidden(rules ...css.Rule) css.Rule   { return css.AttrSel(`aria-hidden="true"`, rules...) }
+func AriaReadOnly(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-readonly="true"`, rules...) }
+func AriaRequired(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-required="true"`, rules...) }
+func AriaInvalid(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-invalid="true"`, rules...) }
+
 // Space converts Tailwind spacing units to a css.Length on the 0.25rem scale
 // (e.g. Space(0) == "0", Space(4) == "1rem", Space(0.5) == "0.125rem").
 func Space(units float64) css.Length {
@@ -92,6 +105,41 @@ func resolveColorArg(color string) string {
 func Bg(color string) css.Rule          { return css.Bg(resolveColorArg(color)) }
 func TextColor(color string) css.Rule   { return css.Color(resolveColorArg(color)) }
 func BorderColor(color string) css.Rule { return css.BorderColor(resolveColorArg(color)) }
+
+const (
+	gradientStopsExpr    = "var(--tw-gradient-via-stops, var(--tw-gradient-from, transparent), var(--tw-gradient-to, transparent))"
+	gradientViaStopsExpr = "var(--tw-gradient-from, transparent), var(--tw-gradient-via), var(--tw-gradient-to, transparent)"
+)
+
+func gradientFromRule(col string) css.Rule {
+	return css.Style(
+		css.RawDecl("--tw-gradient-from", col),
+		css.RawDecl("--tw-gradient-stops", gradientStopsExpr),
+	)
+}
+
+func gradientViaRule(col string) css.Rule {
+	return css.Style(
+		css.RawDecl("--tw-gradient-via", col),
+		css.RawDecl("--tw-gradient-via-stops", gradientViaStopsExpr),
+		css.RawDecl("--tw-gradient-stops", gradientStopsExpr),
+	)
+}
+
+func gradientToRule(col string) css.Rule {
+	return css.Style(
+		css.RawDecl("--tw-gradient-to", col),
+		css.RawDecl("--tw-gradient-stops", gradientStopsExpr),
+	)
+}
+
+// Gradient color stop constructors. Each accepts either a Tailwind palette name
+// (with optional "/N" opacity suffix, e.g. "blue-500/80") or any validated CSS
+// color string. Stops compose in any order via standard --tw-gradient-* custom
+// properties.
+func From(color string) css.Rule { return gradientFromRule(resolveColorArg(color)) }
+func Via(color string) css.Rule  { return gradientViaRule(resolveColorArg(color)) }
+func To(color string) css.Rule   { return gradientToRule(resolveColorArg(color)) }
 
 // Opacity sets CSS opacity from an integer percentage in [0, 100].
 func Opacity(pct int) css.Rule {
@@ -275,6 +323,17 @@ var (
 	BgEmerald600  css.Rule = css.Bg(Emerald600)
 	BgRose600     css.Rule = css.Bg(Rose600)
 	BgAmber500    css.Rule = css.Bg(Amber500)
+
+	// Background image and linear gradient direction rules.
+	BgNone         css.Rule = css.RawDecl("background-image", "none")
+	BgGradientToT  css.Rule = css.RawDecl("background-image", "linear-gradient(to top, var(--tw-gradient-stops))")
+	BgGradientToTR css.Rule = css.RawDecl("background-image", "linear-gradient(to top right, var(--tw-gradient-stops))")
+	BgGradientToR  css.Rule = css.RawDecl("background-image", "linear-gradient(to right, var(--tw-gradient-stops))")
+	BgGradientToBR css.Rule = css.RawDecl("background-image", "linear-gradient(to bottom right, var(--tw-gradient-stops))")
+	BgGradientToB  css.Rule = css.RawDecl("background-image", "linear-gradient(to bottom, var(--tw-gradient-stops))")
+	BgGradientToBL css.Rule = css.RawDecl("background-image", "linear-gradient(to bottom left, var(--tw-gradient-stops))")
+	BgGradientToL  css.Rule = css.RawDecl("background-image", "linear-gradient(to left, var(--tw-gradient-stops))")
+	BgGradientToTL css.Rule = css.RawDecl("background-image", "linear-gradient(to top left, var(--tw-gradient-stops))")
 
 	TextWhite      css.Rule = css.Color(White)
 	TextBlack      css.Rule = css.Color(Black)

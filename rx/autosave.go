@@ -77,6 +77,7 @@ type AutoSaveController[T any] struct {
 	pending  bool
 
 	saving      bool
+	notifying   int
 	queuedSave  bool
 	queuedVal   T
 	baselineGen uint64
@@ -91,6 +92,10 @@ type AutoSaveController[T any] struct {
 // existing record starts AutoSaveIdle without saving), debounces subsequent
 // changes by delay, and serializes calls to save. All timers and in-flight
 // work are cancelled when ctx's Owner disposes or ctx is done.
+//
+// If ctx does not carry an rx.Owner, AutoSave snapshots the initial baseline
+// without registering a reactive watcher, so automatic debounced saves are
+// inactive and only explicit SaveNow() or Flush() calls trigger saves.
 func AutoSave[T any](
 	ctx context.Context,
 	source Getter[T],
@@ -379,6 +384,17 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 		closed = true
 	}
 
+	notifyLocked := func(fn func()) {
+		c.notifying++
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			c.notifying--
+			c.mu.Unlock()
+		}()
+		fn()
+	}
+
 	for {
 		if c.disposed || c.isContextDead() || c.save == nil {
 			finishLocked()
@@ -390,11 +406,11 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 		saveCtx, cancel := context.WithCancel(c.ctx)
 		c.saveCancel = cancel
 		saveFn := c.save
-		c.mu.Unlock()
-
-		c.publish(func() {
-			c.statusSig.Set(AutoSaveSaving)
-			c.errSig.Set(nil)
+		notifyLocked(func() {
+			c.publish(func() {
+				c.statusSig.Set(AutoSaveSaving)
+				c.errSig.Set(nil)
+			})
 		})
 
 		err := saveFn(saveCtx, val)
@@ -422,10 +438,11 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 					if c.hasSaved {
 						nextStatus = AutoSaveSaved
 					}
-					c.mu.Unlock()
-					c.publish(func() {
-						c.dirtySig.Set(false)
-						c.statusSig.Set(nextStatus)
+					notifyLocked(func() {
+						c.publish(func() {
+							c.dirtySig.Set(false)
+							c.statusSig.Set(nextStatus)
+						})
 					})
 					c.mu.Lock()
 					if c.queuedSave && !c.disposed && !c.isContextDead() {
@@ -452,41 +469,43 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 			if c.queuedSave {
 				nextVal := c.queuedVal
 				c.queuedSave = false
-				val = nextVal
-				c.mu.Unlock()
+				notifyLocked(func() {
+					c.publish(func() {
+						c.errSig.Set(err)
+						c.dirtySig.Set(true)
+					})
+					if onErr != nil && !c.isDisposed() {
+						onErr(err)
+					}
+				})
+				c.mu.Lock()
+				if c.queuedSave {
+					val = c.queuedVal
+					c.queuedSave = false
+				} else {
+					val = nextVal
+				}
+				continue
+			}
+			notifyLocked(func() {
 				c.publish(func() {
 					c.errSig.Set(err)
 					c.dirtySig.Set(true)
+					c.statusSig.Set(AutoSaveError)
 				})
-				if onErr != nil {
+				if onErr != nil && !c.isDisposed() {
 					onErr(err)
 				}
-				c.mu.Lock()
-				continue
-			}
-			c.mu.Unlock()
-			c.publish(func() {
-				c.errSig.Set(err)
-				c.dirtySig.Set(true)
-				c.statusSig.Set(AutoSaveError)
 			})
 			c.mu.Lock()
 			if c.queuedSave && !c.disposed && !c.isContextDead() {
 				val = c.queuedVal
 				c.queuedSave = false
-				c.mu.Unlock()
-				if onErr != nil {
-					onErr(err)
-				}
-				c.mu.Lock()
 				continue
 			}
 			finishLocked()
 			c.mu.Unlock()
 			close(doneCh)
-			if onErr != nil {
-				onErr(err)
-			}
 			return
 		}
 
@@ -501,68 +520,66 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 			nextVal := c.queuedVal
 			c.queuedSave = false
 			if c.opt.Equal != nil && c.opt.Equal(c.baseline, nextVal) {
-				c.mu.Unlock()
-				c.publish(func() {
-					c.errSig.Set(nil)
-					c.savedAtSig.Set(now)
-					c.dirtySig.Set(false)
-					c.statusSig.Set(AutoSaveSaved)
+				notifyLocked(func() {
+					c.publish(func() {
+						c.errSig.Set(nil)
+						c.savedAtSig.Set(now)
+						c.dirtySig.Set(false)
+						c.statusSig.Set(AutoSaveSaved)
+					})
+					if onSaved != nil && !c.isDisposed() {
+						onSaved(savedVal, now)
+					}
 				})
 				c.mu.Lock()
 				if c.queuedSave && !c.disposed && !c.isContextDead() {
 					val = c.queuedVal
 					c.queuedSave = false
-					c.mu.Unlock()
-					if onSaved != nil {
-						onSaved(savedVal, now)
-					}
-					c.mu.Lock()
 					continue
 				}
 				finishLocked()
 				c.mu.Unlock()
 				close(doneCh)
-				if onSaved != nil {
-					onSaved(savedVal, now)
-				}
 				return
 			}
-			val = nextVal
-			c.mu.Unlock()
-			c.publish(func() {
-				c.savedAtSig.Set(now)
+			notifyLocked(func() {
+				c.publish(func() {
+					c.savedAtSig.Set(now)
+				})
+				if onSaved != nil && !c.isDisposed() {
+					onSaved(savedVal, now)
+				}
 			})
-			if onSaved != nil {
-				onSaved(savedVal, now)
-			}
 			c.mu.Lock()
+			if c.queuedSave {
+				val = c.queuedVal
+				c.queuedSave = false
+			} else {
+				val = nextVal
+			}
 			continue
 		}
 
-		c.mu.Unlock()
-		c.publish(func() {
-			c.errSig.Set(nil)
-			c.savedAtSig.Set(now)
-			c.dirtySig.Set(false)
-			c.statusSig.Set(AutoSaveSaved)
+		notifyLocked(func() {
+			c.publish(func() {
+				c.errSig.Set(nil)
+				c.savedAtSig.Set(now)
+				c.dirtySig.Set(false)
+				c.statusSig.Set(AutoSaveSaved)
+			})
+			if onSaved != nil && !c.isDisposed() {
+				onSaved(savedVal, now)
+			}
 		})
 		c.mu.Lock()
 		if c.queuedSave && !c.disposed && !c.isContextDead() {
 			val = c.queuedVal
 			c.queuedSave = false
-			c.mu.Unlock()
-			if onSaved != nil {
-				onSaved(savedVal, now)
-			}
-			c.mu.Lock()
 			continue
 		}
 		finishLocked()
 		c.mu.Unlock()
 		close(doneCh)
-		if onSaved != nil {
-			onSaved(savedVal, now)
-		}
 		return
 	}
 }
@@ -638,12 +655,15 @@ func (c *AutoSaveController[T]) Flush() {
 		if c.saving {
 			c.queuedSave = true
 			c.queuedVal = val
+			reentrant := c.notifying > 0
 			doneCh := c.saveDoneCh
 			c.mu.Unlock()
 			if old != nil {
 				old.Stop()
 			}
-			c.waitDone(doneCh)
+			if !reentrant {
+				c.waitDone(doneCh)
+			}
 			return
 		}
 		if old != nil {
@@ -653,9 +673,16 @@ func (c *AutoSaveController[T]) Flush() {
 		return
 	}
 	if c.saving {
+		reentrant := c.notifying > 0
+		if reentrant && !c.queuedSave && c.dirtySig.Peek() && c.statusSig.Peek() == AutoSaveError && c.hasLatest {
+			c.queuedSave = true
+			c.queuedVal = c.latest
+		}
 		doneCh := c.saveDoneCh
 		c.mu.Unlock()
-		c.waitDone(doneCh)
+		if !reentrant {
+			c.waitDone(doneCh)
+		}
 		return
 	}
 	if c.dirtySig.Peek() {
@@ -699,12 +726,15 @@ func (c *AutoSaveController[T]) SaveNow() {
 	if c.saving {
 		c.queuedSave = true
 		c.queuedVal = val
+		reentrant := c.notifying > 0
 		doneCh := c.saveDoneCh
 		c.mu.Unlock()
 		if old != nil {
 			old.Stop()
 		}
-		c.waitDone(doneCh)
+		if !reentrant {
+			c.waitDone(doneCh)
+		}
 		return
 	}
 	if old != nil {

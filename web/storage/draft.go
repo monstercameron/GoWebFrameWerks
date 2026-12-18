@@ -120,8 +120,8 @@ func (d *Draft[T]) Err(t *rx.Track) error {
 //   - If no draft is present, returns a copy of persisted with didRecover=false.
 //   - If a stored draft is corrupt, clears it and returns a copy of persisted.
 //   - If the draft's ID is not in persisted, prepends the draft to merged.
-//   - If the draft's ID is in persisted and updatedAt(draft) > updatedAt(existing),
-//     replaces that entry with the draft.
+//   - If the draft's ID is in persisted and either updatedAt is nil or
+//     updatedAt(draft) > updatedAt(existing), replaces that entry with the draft.
 //   - Otherwise the draft is stale (already persisted or older): clears the draft
 //     and returns a copy of persisted with didRecover=false.
 func (d *Draft[T]) Reconcile(
@@ -171,12 +171,7 @@ func (d *Draft[T]) Reconcile(
 		return out, draft, true
 	}
 
-	var draftTS, existingTS int64
-	if updatedAt != nil {
-		draftTS = updatedAt(draft)
-		existingTS = updatedAt(persisted[matchIdx])
-	}
-	if draftTS > existingTS {
+	if updatedAt == nil || updatedAt(draft) > updatedAt(persisted[matchIdx]) {
 		out := make([]T, len(persisted))
 		copy(out, persisted)
 		out[matchIdx] = draft

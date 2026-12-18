@@ -18,6 +18,8 @@ const (
 	defaultHeadlessTimeoutSec = 60
 	minHeadlessTimeoutSec     = 5
 	maxHeadlessTimeoutSec     = 120
+	headlessCmdGracePeriod    = 10 * time.Second
+	headlessCmdWaitDelay      = 3 * time.Second
 	maxHeadlessRunFilterLen   = 256
 	maxFailureOutputBytes     = 4096
 )
@@ -88,7 +90,9 @@ func (s *Server) handleVerifyHeadless(ctx context.Context, args map[string]any) 
 
 	timeoutSec := clampHeadlessTimeout(args)
 
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+	// Give go test -timeout=<N>s a grace period to dump goroutine stacks and
+	// flush JSON output before exec.CommandContext cancels the subprocess.
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second+headlessCmdGracePeriod)
 	defer cancel()
 
 	cmdArgs := []string{"test", "-json", "-count=1", fmt.Sprintf("-timeout=%ds", timeoutSec)}
@@ -99,6 +103,7 @@ func (s *Server) handleVerifyHeadless(ctx context.Context, args map[string]any) 
 
 	cmd := exec.CommandContext(runCtx, "go", cmdArgs...)
 	cmd.Dir = s.effectiveProjectDir()
+	cmd.WaitDelay = headlessCmdWaitDelay
 
 	start := time.Now()
 	out, cmdErr := cmd.CombinedOutput()
@@ -214,6 +219,11 @@ func containsControlChar(s string) bool {
 	return false
 }
 
+type runningTestKey struct {
+	pkg  string
+	test string
+}
+
 func parseHeadlessTestOutput(raw []byte, pkgPattern string, durationMs int64, cmdErr, ctxErr error) headlessVerifyResult {
 	res := headlessVerifyResult{
 		DurationMs: durationMs,
@@ -224,8 +234,58 @@ func parseHeadlessTestOutput(raw []byte, pkgPattern string, durationMs int64, cm
 	buildOutputs := make(map[string][]string)
 	pkgHadTestFail := make(map[string]bool)
 	pkgHadBuildFail := make(map[string]bool)
+	runningTests := make(map[runningTestKey]bool)
+	var runningOrder []runningTestKey
 	var nonJSONLines []string
 	hasBuildFailure := false
+	hasTimeoutOutput := false
+
+	buildUnfinishedOutput := func(k runningTestKey) string {
+		var parts []string
+		testBody := strings.TrimSpace(strings.Join(testOutputs[k.pkg+"::"+k.test], ""))
+		if testBody != "" {
+			parts = append(parts, testBody)
+		}
+		pkgBody := strings.TrimSpace(strings.Join(testOutputs[k.pkg+"::"], ""))
+		if pkgBody != "" && !strings.Contains(testBody, pkgBody) {
+			parts = append(parts, pkgBody)
+		}
+		if len(parts) == 0 && len(nonJSONLines) > 0 {
+			if nonJSON := strings.TrimSpace(strings.Join(nonJSONLines, "\n")); nonJSON != "" {
+				parts = append(parts, nonJSON)
+			}
+		}
+		if len(parts) == 0 {
+			return "test started but did not finish (package crashed or exited prematurely)"
+		}
+		return strings.Join(parts, "\n")
+	}
+
+	emitUnfinishedForPkg := func(pkg string) int {
+		emitted := 0
+		for _, k := range runningOrder {
+			if !runningTests[k] {
+				continue
+			}
+			if pkg != "" && k.pkg != pkg {
+				continue
+			}
+			delete(runningTests, k)
+			res.Failed++
+			pkgHadTestFail[k.pkg] = true
+			body := buildUnfinishedOutput(k)
+			if strings.Contains(body, "test timed out after") {
+				hasTimeoutOutput = true
+			}
+			res.Failures = append(res.Failures, headlessFailure{
+				Pkg:    k.pkg,
+				Test:   k.test,
+				Output: truncateHeadlessOutput(body, maxFailureOutputBytes),
+			})
+			emitted++
+		}
+		return emitted
+	}
 
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -241,10 +301,21 @@ func parseHeadlessTestOutput(raw []byte, pkgPattern string, durationMs int64, cm
 		}
 
 		switch ev.Action {
+		case "run":
+			if ev.Test != "" {
+				k := runningTestKey{pkg: ev.Package, test: ev.Test}
+				if !runningTests[k] {
+					runningTests[k] = true
+					runningOrder = append(runningOrder, k)
+				}
+			}
 		case "output":
 			if ev.Output != "" {
 				key := ev.Package + "::" + ev.Test
 				testOutputs[key] = append(testOutputs[key], ev.Output)
+				if strings.Contains(ev.Output, "test timed out after") {
+					hasTimeoutOutput = true
+				}
 			}
 		case "build-output":
 			if ev.Output != "" {
@@ -265,14 +336,17 @@ func parseHeadlessTestOutput(raw []byte, pkgPattern string, durationMs int64, cm
 			})
 		case "pass":
 			if ev.Test != "" {
+				delete(runningTests, runningTestKey{pkg: ev.Package, test: ev.Test})
 				res.Passed++
 			}
 		case "skip":
 			if ev.Test != "" {
+				delete(runningTests, runningTestKey{pkg: ev.Package, test: ev.Test})
 				res.Skipped++
 			}
 		case "fail":
 			if ev.Test != "" {
+				delete(runningTests, runningTestKey{pkg: ev.Package, test: ev.Test})
 				res.Failed++
 				pkgHadTestFail[ev.Package] = true
 				body := strings.TrimSpace(strings.Join(testOutputs[ev.Package+"::"+ev.Test], ""))
@@ -281,34 +355,81 @@ func parseHeadlessTestOutput(raw []byte, pkgPattern string, durationMs int64, cm
 					Test:   ev.Test,
 					Output: truncateHeadlessOutput(body, maxFailureOutputBytes),
 				})
-			} else if !pkgHadTestFail[ev.Package] && !pkgHadBuildFail[ev.Package] && !pkgHadBuildFail[ev.FailedBuild] {
-				res.Failed++
-				body := strings.TrimSpace(strings.Join(testOutputs[ev.Package+"::"], ""))
-				if body == "" && ev.FailedBuild != "" {
-					body = strings.TrimSpace(strings.Join(buildOutputs[ev.FailedBuild], ""))
-					hasBuildFailure = true
+			} else {
+				// Emit diagnostics for every unfinished running test in this failing
+				// or crashed package even if another test in the package already failed.
+				emitted := emitUnfinishedForPkg(ev.Package)
+				if emitted == 0 && !pkgHadTestFail[ev.Package] && !pkgHadBuildFail[ev.Package] && !pkgHadBuildFail[ev.FailedBuild] {
+					res.Failed++
+					body := strings.TrimSpace(strings.Join(testOutputs[ev.Package+"::"], ""))
+					if body == "" && ev.FailedBuild != "" {
+						body = strings.TrimSpace(strings.Join(buildOutputs[ev.FailedBuild], ""))
+						hasBuildFailure = true
+					}
+					if body == "" {
+						body = "package failed"
+					}
+					res.Failures = append(res.Failures, headlessFailure{
+						Pkg:    ev.Package,
+						Test:   "",
+						Output: truncateHeadlessOutput(body, maxFailureOutputBytes),
+					})
 				}
-				if body == "" {
-					body = "package failed"
-				}
-				res.Failures = append(res.Failures, headlessFailure{
-					Pkg:    ev.Package,
-					Test:   "",
-					Output: truncateHeadlessOutput(body, maxFailureOutputBytes),
-				})
 			}
 		}
 	}
 
 	if errors.Is(ctxErr, context.DeadlineExceeded) {
 		res.OK = false
-		if res.Failed == 0 {
+		var runningNames []string
+		var tailSections []string
+		seenPkgOutput := make(map[string]bool)
+		for _, k := range runningOrder {
+			if !runningTests[k] {
+				continue
+			}
+			label := k.test
+			if k.pkg != "" {
+				label = k.pkg + "." + k.test
+			}
+			runningNames = append(runningNames, label)
+			if tb := strings.TrimSpace(strings.Join(testOutputs[k.pkg+"::"+k.test], "")); tb != "" {
+				tailSections = append(tailSections, fmt.Sprintf("[%s]\n%s", label, tb))
+			}
+			if !seenPkgOutput[k.pkg] {
+				seenPkgOutput[k.pkg] = true
+				if pb := strings.TrimSpace(strings.Join(testOutputs[k.pkg+"::"], "")); pb != "" {
+					tailSections = append(tailSections, pb)
+				}
+			}
+		}
+		if len(tailSections) == 0 {
+			if nonJSON := strings.TrimSpace(strings.Join(nonJSONLines, "\n")); nonJSON != "" {
+				tailSections = append(tailSections, nonJSON)
+			} else if rawTail := strings.TrimSpace(string(raw)); rawTail != "" {
+				tailSections = append(tailSections, rawTail)
+			}
+		}
+
+		header := "headless test verification timed out"
+		if len(runningNames) > 0 {
+			header += "\nrunning tests: " + strings.Join(runningNames, ", ")
+			res.Failed += len(runningNames)
+		} else if res.Failed == 0 {
 			res.Failed = 1
+		}
+
+		outMsg := header
+		if tail := strings.TrimSpace(strings.Join(tailSections, "\n")); tail != "" {
+			budget := maxFailureOutputBytes - len(header) - 1
+			if budget > 32 {
+				outMsg = header + "\n" + truncateHeadlessOutput(tail, budget)
+			}
 		}
 		res.Failures = append(res.Failures, headlessFailure{
 			Pkg:    pkgPattern,
-			Test:   "",
-			Output: "headless test verification timed out",
+			Test:   strings.Join(runningNames, ", "),
+			Output: outMsg,
 		})
 		res.Hint = "Test execution timed out. Increase timeoutSec (up to 120) or narrow pkg/run to isolate slow or deadlocked tests."
 		return res
@@ -316,6 +437,11 @@ func parseHeadlessTestOutput(raw []byte, pkgPattern string, durationMs int64, cm
 
 	if cmdErr != nil || res.Failed > 0 {
 		res.OK = false
+		if cmdErr != nil {
+			// Flush any unfinished tests that never received a terminal event even
+			// if the test binary exited before emitting a package-level fail event.
+			emitUnfinishedForPkg("")
+		}
 		if len(res.Failures) == 0 {
 			res.Failed++
 			fallback := strings.TrimSpace(strings.Join(nonJSONLines, "\n"))
@@ -333,6 +459,8 @@ func parseHeadlessTestOutput(raw []byte, pkgPattern string, durationMs int64, cm
 		}
 		if hasBuildFailure {
 			res.Hint = "Fix the Go compilation error(s) in failures and re-run fw_verify_headless to verify."
+		} else if hasTimeoutOutput {
+			res.Hint = "Test execution timed out. Increase timeoutSec (up to 120) or narrow pkg/run to isolate slow or deadlocked tests."
 		} else {
 			res.Hint = "Inspect the failing test output above, fix the issue, and re-run fw_verify_headless with pkg and run to confirm."
 		}

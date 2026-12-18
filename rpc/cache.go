@@ -67,6 +67,7 @@ type QueryCache struct {
 	entries    map[cacheKey]cacheEntry
 	inflight   map[cacheKey]*inflightCall
 	listeners  map[string][]invalidationListener
+	tagProcs   map[string]map[string]struct{}
 	nextID     uint64
 	generation uint64
 }
@@ -77,6 +78,7 @@ func NewQueryCache() *QueryCache {
 		entries:   make(map[cacheKey]cacheEntry),
 		inflight:  make(map[cacheKey]*inflightCall),
 		listeners: make(map[string][]invalidationListener),
+		tagProcs:  make(map[string]map[string]struct{}),
 	}
 }
 
@@ -111,6 +113,7 @@ func (c *QueryCache) Clear() {
 	c.generation++
 	clear(c.entries)
 	clear(c.listeners)
+	clear(c.tagProcs)
 	for k, fl := range c.inflight {
 		fl.mu.Lock()
 		cancel := fl.cancel
@@ -166,6 +169,7 @@ func (c *QueryCache) store(m *procMeta, input string, val any, now time.Time, ge
 			staleAt:   staleAt,
 			expiresAt: expiresAt,
 		}
+		c.registerProcTagsLocked(m.name, m.tags)
 	}
 	c.mu.Unlock()
 }

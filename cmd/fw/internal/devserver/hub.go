@@ -301,7 +301,7 @@ func (h *AgentHub) Reload(_ context.Context, sessionID string, hard bool) error 
 	if err != nil {
 		return err
 	}
-	msg, err := json.Marshal(map[string]any{"type": "reload", "hard": hard})
+	msg, err := json.Marshal(map[string]any{"type": "reload", "hard": hard, "preserveState": !hard})
 	if err != nil {
 		return err
 	}

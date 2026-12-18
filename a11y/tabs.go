@@ -218,6 +218,9 @@ func (t *Tabs) HandleKeyDown(key string) bool {
 }
 
 // ListAttrs returns WAI-ARIA attributes for the tablist container.
+//
+// Deprecated: Use List, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (t *Tabs) ListAttrs() []h.Item {
 	return []h.Item{
 		h.Role("tablist"),
@@ -231,6 +234,9 @@ func (t *Tabs) List() h.Item {
 }
 
 // TabAttrs returns WAI-ARIA attributes, roving tabindex, and event handlers for tab idx.
+//
+// Deprecated: Use Tab, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (t *Tabs) TabAttrs(idx int) []h.Item {
 	if idx < 0 || idx >= len(t.items) {
 		return nil
@@ -262,6 +268,9 @@ func (t *Tabs) TabAttrs(idx int) []h.Item {
 			}
 		}),
 		h.OnKeyDown(func(e h.Event) {
+			if hasKeyModifier(e) {
+				return
+			}
 			if t.HandleKeyDown(e.Key()) {
 				e.PreventDefault()
 			}
@@ -275,6 +284,9 @@ func (t *Tabs) Tab(idx int) h.Item {
 }
 
 // PanelAttrs returns WAI-ARIA attributes and reactive hidden state for tabpanel idx.
+//
+// Deprecated: Use Panel, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (t *Tabs) PanelAttrs(idx int) []h.Item {
 	if idx < 0 || idx >= len(t.items) {
 		return nil

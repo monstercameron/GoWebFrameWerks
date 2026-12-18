@@ -993,6 +993,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		attrs = append(attrs, renderedAttr{name: name, value: val, isBool: isBool, present: present})
 	}
 
+	elWhenIdx := 0
 	for _, item := range el.Items {
 		if item == nil {
 			continue
@@ -1072,8 +1073,8 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 
 		case view.DynamicStyleItem:
 			isDynamic = true
-			r.whenPriority++
-			entries := css.WithWhenSublayer(it.Entries, r.whenPriority)
+			entries := css.WithWhenSublayer(it.Entries, elWhenIdx)
+			elWhenIdx++
 			r.recordCSS(entries)
 			if it.When != nil && it.When(rx.Untracked()) && it.ClassName != "" {
 				classes = append(classes, it.ClassName)

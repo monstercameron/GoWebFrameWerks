@@ -130,6 +130,38 @@ func TestValidate(t *testing.T) {
 			mutate:  func(c *Config) { c.Budgets.MaxStartupMs = -10 },
 			wantErr: "budgets.maxStartupMs must be >= 0",
 		},
+		{
+			name: "valid routeBudgets allowed",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{
+					"admin":            262144,
+					"/checkout":        131072,
+					"settings/profile": 65536,
+					"*":                524288,
+				}
+			},
+		},
+		{
+			name: "negative routeBudget rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{"admin": -1}
+			},
+			wantErr: "must be >= 0",
+		},
+		{
+			name: "routeBudget traversal rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{"../outside": 1024}
+			},
+			wantErr: "forbidden '..'",
+		},
+		{
+			name: "routeBudget flag injection rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{"-flag": 1024}
+			},
+			wantErr: "cannot start with '-'",
+		},
 	}
 
 	for _, tc := range tests {

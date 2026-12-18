@@ -61,3 +61,19 @@ func ExampleIf() {
 	// Output:
 	// <div><!--$0--><span>Welcome back</span><!--/0--></div>
 }
+
+func ExampleGroup() {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	badge := h.Group(
+		h.ID("badge"),
+		h.Attr("data-tone", "info"),
+		h.Strong(h.T("v1.1")),
+	)
+	node := h.Div(badge, h.Span(h.T("Ready")))
+
+	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
+	// Output:
+	// <div id="badge" data-tone="info"><strong>v1.1</strong><span>Ready</span></div>
+}

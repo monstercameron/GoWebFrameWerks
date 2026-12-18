@@ -1,32 +1,49 @@
-# GoWebFrameWerks (`llms.txt` — `v1.0`)
+# GoWebFrameWerks (`llms.txt` — `v1.1`)
 
 > Pure-Go, CSR-first full-stack WebAssembly web framework (`Go 1.25+`, zero external core deps, zero `reflect` in Wasm core, Strict CSP) with Solid-style fine-grained reactivity (`rx`), sealed HTML/SVG builders (`h`), 7-layer typed CSS (`css`) & Tailwind-esque utilities (`css/tw`), Go 1.22+ `ServeMux`-aligned routing (`router`), zero-codegen typed RPC & native gRPC-WS (`rpc`, `rpc/grpcws`), same-binary multi-core Web Workers (`parallel`), Strict-CSP JS widget interop (`web/interop`), headless WAI-ARIA widgets (`a11y`), Chrome DevTools (`devtools`), deterministic bug replay (`replay`), and LLM-first CLI/MCP (`cmd/fw`).
 
 ## Core Entry Points
 - Technical Spec: [spec.md](./spec.md) | Style Guide: [AGENTS.md](./AGENTS.md) | Error Codes: [docs/error-codes.md](./docs/error-codes.md)
-- Documentation Hub: [docs/README.md](./docs/README.md) | Core Concepts: [docs/00-concepts.md](./docs/00-concepts.md)
+- API Design Policy: [docs/API_DESIGN_POLICY.md](./docs/API_DESIGN_POLICY.md) | Compatibility & Go 1.25 Policy: [COMPATIBILITY.md](./COMPATIBILITY.md)
+- Documentation Hub: [docs/README.md](./docs/README.md) | Core Concepts: [docs/00-concepts.md](./docs/00-concepts.md) | Component Patterns: [docs/15-component-patterns.md](./docs/15-component-patterns.md)
 - End-to-End Tutorial: [docs/10-end-to-end-tutorial.md](./docs/10-end-to-end-tutorial.md) | React/Solid Map: [docs/11-coming-from-react-solid.md](./docs/11-coming-from-react-solid.md)
 - Security Threat Model: [docs/12-security-threat-model.md](./docs/12-security-threat-model.md) | Scaling Playbook: [docs/13-performance-and-scaling-playbook.md](./docs/13-performance-and-scaling-playbook.md)
 - DevTools & Replay Guide: [docs/14-devtools-and-debugging.md](./docs/14-devtools-and-debugging.md) | Scaling & JS Interop: [docs/09-scaling-and-js-interop.md](./docs/09-scaling-and-js-interop.md)
 - Live Showcase: https://monstercameron.github.io/GoWebFrameWerks/ | Scaling Workbench: https://monstercameron.github.io/GoWebFrameWerks/scale/
 
+## Core API Quick-Start (90% of Apps) vs. Advanced APIs
+
+> **SSR Effect Rule (`STATE-11`):** `rx.Effect` does NOT run during SSR — use `rx.WatchSync` or `rx.NewMemo` for SSR-visible derived output.
+
+Start with the **Core Surface (~20% of exports)** below; reach into **Advanced / Power-User** only when needed (full matrix in [docs/API_DESIGN_POLICY.md](./docs/API_DESIGN_POLICY.md)):
+
+| Area | Core Surface *(start here for 90% of apps)* | Advanced / Power-User APIs |
+| --- | --- | --- |
+| **Reactivity (`rx`)** | `rx.New`, `rx.NewMemo`, `rx.NewStore`, `rx.NewLens`, `rx.Field`, `rx.NewKeyedList`, `rx.NewSelector`, `rx.Effect`, `rx.AfterCommit`, `rx.Batch`, `rx.Provide`/`rx.Use` | `rx.NewEqual`, `rx.NewMemoEqual`, `rx.NewStoreEqual`, `rx.NewKeyedListEqual`, `rx.KeyedField`, `rx.WatchSync`, `rx.Flush`, `rx.Untracked()`, `rx.NewResource`, `rx.NewAction`, `rx.NewHistory`, `rx.AutoSave` |
+| **HTML & Events (`h`)** | `h.Div`, `h.Button`, `h.Input`, `h.Form`, `h.T`, `h.BindText`, `h.BindInt`, `h.BindValue`, `h.BindValueTo`, `h.Click`, `h.Submit`, `h.If`, `h.For`, `h.Group`, `h.Shortcut`, `h.Ref`, `h.OnMount` | `h.ForSlice`, `h.Switch`, `h.Maybe`, `h.Await`, `h.Suspense`, `h.ErrorBoundary`, `h.Portal`, `h.On`, `h.OnDocument`, `h.RawHTML`, `ElRef.JS()`, `Event.Raw()` |
+| **Styling (`css`, `css/tw`)** | `tw.Class`, `tw.ClassWhen`, `css.Style`, `css.When`, `css.FontFamily`, `css.Background`/`css.Bg` | `css.BindPx`/`BindPercent`/`BindProp`, `css.Reset`/`RootVars`/`Theme`/`Keyframes`/`ImportLayered`, `css.RawDecl`, `css.UnsafeExternalClass`, `tw.Use`, `tw.Parse` |
+| **A11y (`a11y`)** | Single-item `h.Item` methods (`dlg.Trigger()`, `dlg.Dialog()`, `dlg.Title()`, `dlg.Backdrop()`, `tabs.List()`, `tabs.Tab(i)`, `tabs.Panel(i)`, `menu.Trigger()`, `menu.Menu()`, `menu.Item(i)`), `a11y.UseID`, `a11y.Announce` | `a11y.FocusTrap`, `a11y.NewCombobox`, `a11y.NewAccordion`, `a11y.NewContextMenu`, `a11y.NewToastManager`, `a11y.NewSortableList`, legacy `*Attrs()` slice methods |
+| **Routing (`router`)** | `router.New`, `router.NewTypedRoute` (`.Handle`/`.Link`/`.Go`), `router.Link`, `router.From`, `mux.Handle`, `mux.Layout` | `router.Loaded`/`LoadedPage`, `router.WithGuard`, `router.KeepAlive`, `router.RevalidateOnQuery`, `router.OnBeforeLeave`, `router.LazyBinary`, `router.WriteHandoff`/`ConsumeHandoff` |
+| **RPC (`rpc`)** | `rpc.NewRegistry`, `rpc.Query`, `rpc.Action`, `rpc.Handle`, `QueryDef.Resource`, `ActionDef.Bind`, `rpc.Error` | `rpc.Stream`, `rpc.WithMiddleware`, `rpc.WithCodec`, `rpc.WithSWR`, `rpc.Upload`, `rpc.SetCookie`, `rpc/grpcws` |
+| **Storage & Testing** | `storage.LocalSignal`, `idb.OpenWithFallback`, `idb.NewCollection`, `testkit.Mount`, `testkit.New`, `testkit.RoundTripHydrate` | `idb.ReadTx`/`WriteTx`/`Then`, `storage.NewDraft`, `web/pwa`, `web/realtime`, `web/interop`, `parallel`, `replay`, `env.AssertNoLeaks()` |
+
 ## One Canonical Name Per Concept
 
-Use ONLY the canonical symbols below. All legacy `v0.1.0` aliases were removed.
+Use ONLY the canonical `v1.1+` symbols below. Deprecated `v1.0` aliases remain working through `v1.x` for SemVer compatibility but MUST NOT be generated in new code.
 
-| Concept | Canonical API | Do NOT Use | Notes |
+| Concept | Canonical API (`v1.1+`) | Do NOT Use | Notes |
 | --- | --- | --- | --- |
 | Signal (comparable / custom eq) | `rx.New(v)` / `rx.NewEqual(v, eq)` | `rx.NewSignal` | Pass `t` to `sig.Get(t)` inside tracked closures |
 | Untracked signal read | `sig.Peek()` or `sig.Get(rx.Untracked())` | `rx.Untracked` (bare var) | `rx.Untracked()` is a zero-alloc function |
 | Immediate sync watcher | `rx.WatchSync(ctx, func(t *rx.Track) { ... })` | `rx.Watch` | Runs immediately & synchronously on **both SSR and client** |
-| Post-mount client side effect | `rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) { ... })` | — | Deferred post-mount, **client-only** (skipped on SSR; guarded by `FW-VET-EFFECT-SSR`) |
+| Post-mount client side effect | `rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) { ... })` | — | **Does NOT run during SSR** — use `rx.WatchSync` or `rx.NewMemo` for SSR-visible derived output (`FW-VET-EFFECT-SSR`) |
 | Scoped DI context key | `rx.NewKey[T]()` + `rx.Provide` / `rx.Use` / `rx.MustUse` | `rx.NewContextKey` | Request-isolated on SSR; zero global signals |
-| Resource SSR boot key & reads | `rx.WithKey[T]("key")`, `res.Get(t)` (single `T`), `res.Loading(t)`, `res.Err(t)` | `rx.WithSSRKey` | Hydrates via `__fw_boot`; `res.Get(t)` returns `T` (NOT `(T, bool)`) |
-| KeyedList, `h.For` & O(1) Selector | `rx.NewKeyedList(items, keyFn)`, `h.For(list, fn)`, `sel := rx.NewSelector(ctx, src); sel.Is(t, k)` | `Items`, `Replace` | `All`, `GetKey`, `SetAll`, `UpdateKey`, `RemoveKey`, `MoveKey`, `Swap`, `Append`, `Prepend`, `Clear`, `PeekAll` |
-| Static text & i18n text | `h.T("hello")`, `h.BindText(i18n.BindT(ctx, "key"))` | `h.Text` | Zero `fmt`/`reflect`; wrap `i18n.BindT` in `h.BindText(...)` |
+| Resource SSR boot key & reads | `rx.WithKey[T]("key")`, `res.Get(t)` (single `T`), `res.Ready(t)` (`(T, bool)`), `res.Loading(t)`, `res.Err(t)` | `rx.WithSSRKey`, `res.Value(t)` | Hydrates via `__fw_boot`; use `res.Get(t)` (single `T`), while `rx.Action.Value(t)` returns `(Out, bool)` in `v1.x` |
+| KeyedList, `h.For` & O(1) Selector | `rx.NewKeyedList(items, keyFn)`, `InsertAt`, `UpdateKey`, `RemoveKey`, `h.For(list, fn)`, `sel := rx.NewSelector(ctx, src); sel.Is(t, k)` | `Insert`, `UpdateByKey`, `RemoveByKey`, `Items`, `Replace` | `All`, `GetKey`, `SetAll`, `InsertAt`, `UpdateKey`, `RemoveKey`, `MoveKey`, `Swap`, `Append`, `Prepend`, `Clear`, `PeekAll` |
+| Static text, item grouping & bindings | `h.T("hello")`, `h.Group(items...)`, `h.Shortcut("Mod+S", fn)`, `h.BindValueTo(w)`, `h.BindText(i18n.BindT(ctx, "key"))` | `h.Text`, `append([]h.Item{...}, ...)` | Zero `fmt`/`reflect`; use `h.Group` for reusable `h.Item` bundles and `h.BindValueTo` for any `rx.Writable[string]` |
 | DOM events | `h.Click(fn)`, `h.Submit(fn)`, `h.On(ev, fn, opts...)`, typed `h.On*` helpers | `h.OnClick`, `h.OnSubmit` | `h.Submit` auto-prevents default; includes mouse, pointer, touch, drag, clipboard, scroll, transition/animation, toggle/cancel |
-| Styling (`css` & `css/tw`) | `css.Style(...)`, `css.When(...)`, `css.BindPx`/`BindProp`; `tw.Use(...)`, `tw.When(...)`, `tw.Class("...")`, `tw.ClassWhen(cond, "...")`, `tw.Parse("...")` | raw `h.Class(str)` | Deterministic `@layer` stylesheets; zero inline `style="..."` |
-| Headless WAI-ARIA widgets (`a11y`) | `a11y.NewDialog`, `a11y.NewTabs`, `a11y.NewMenu`, `a11y.NewCombobox`, `a11y.NewTooltip` | custom ARIA hacks | Return `TriggerAttrs`/`DialogAttrs`/`ListAttrs`/`TabAttrs`/`PanelAttrs`/`InputAttrs`/`OptionAttrs` (`[]h.Item`) |
+| Styling (`css` & `css/tw`) | `css.Style(...)`, `css.When(...)`, `css.FontFamily(...)`, `css.Background(...)`/`css.Bg(...)`, `css.BindPx`/`BindProp`; `tw.Use(...)`, `tw.When(...)`, `tw.Class("...")`, `tw.ClassWhen(cond, "...")`, `tw.Parse("...")` | raw `h.Class(str)`, `css.RawDecl("font-family", ...)` | Deterministic `@layer` stylesheets; zero inline `style="..."` |
+| Headless WAI-ARIA widgets (`a11y`) | Single-item `h.Item` methods: `dlg.Trigger()`, `dlg.Dialog()`, `dlg.Title()`, `dlg.Desc()`, `dlg.Backdrop()`; `tabs.List()`, `tabs.Tab(i)`, `tabs.Panel(i)`; `menu.Trigger()`, `menu.Menu()`, `menu.Item(i)`; `cb.Input()`, `cb.Listbox()`, `cb.Option(i)`; `tp.Trigger()`, `tp.Tooltip()`; plus `TriggerItem()`/`PanelItem()`/`MenuItem()` on newer widgets | `[]h.Item` `*Attrs()` methods (`TriggerAttrs()`, `DialogAttrs()`, `TabAttrs()`, `ItemAttrs()`, etc.), custom ARIA hacks | Pass single-item methods directly inside element builders (`h.Button(dlg.Trigger(), h.T("Open"))`) |
 | Active router & split binaries | `router.From(ctx)`; `router.LazyBinary(cfg)`, `router.PrefetchBinary(url)`, `router.WriteHandoff`/`ReadHandoff`/`ConsumeHandoff`, `router.ValidateLazyBinaryURL` | `router.Use` | `LazyBinary` transitions cleanly to split `.wasm` binaries with open-redirect validation & zero-JSON `sessionStorage` handoff |
 | Strict-CSP JS widget interop | `interop.Widget[P](ctx, interop.WidgetConfig[P]{...})`, `interop.ScriptPolicy`, `interop.ValidateScriptPolicy`, `interop.LoadScript` | inline `<script>` / `eval` | Same-origin default or explicit `AllowedOrigins` (`https://`), SRI `Integrity`, `rx.WatchSync` updates, one-shot `rx.OnCleanup` teardown |
 | RPC middleware & action binding | `rpc.WithMiddleware(a, mw...)` (**`!js \|\| !wasm` only**); `actionDef.Bind(ctx, opts...)`; `rpc.SetCookie(ctx, c)` | `rpc.Use`, `actionDef.Use` | Middleware runs identically on HTTP and in-process SSR dispatches |
@@ -188,20 +205,23 @@ func ChartWidget(ctx context.Context, series rx.Read[[]float64], mountFn func(co
 func ModalDemo(ctx context.Context) h.Node {
 	dlg := a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true})
 	return h.Div(
-		h.Button(append(append([]h.Item{h.Type("button")}, dlg.TriggerAttrs()...), h.T("Open"))...),
+		h.Button(h.Type("button"), dlg.Trigger(), h.T("Open")),
 		h.If(dlg.Open().Get, func(_ context.Context) h.Node {
-			return h.Div(append(dlg.BackdropAttrs(), h.Div(append(dlg.DialogAttrs(), h.H2(append(dlg.TitleAttrs(), h.T("Confirm"))...))...))...)
+			return h.Div(
+				dlg.Backdrop(),
+				h.Div(dlg.Dialog(), h.H2(dlg.Title(), h.T("Confirm"))),
+			)
 		}),
 	)
 }
 ```
 
 ## Package Map
-- `rx`: `New`, `NewEqual`, `NewMemo`, `NewMemoEqual`, `WatchSync`, `Effect`, `OnCleanup`, `Track.OnCleanup`, `Batch`, `Flush`, `Untracked()`, `Const`, `KeyedList` (`All`, `GetKey`, `SetAll`, `UpdateKey`, `RemoveKey`, `MoveKey`, `Swap`, `Append`, `Prepend`, `Clear`, `PeekAll`), `Selector`, `Resource` (`WithKey`, `WithInitial`, `WithKeepPrevious`), `Action`, `NewKey`, `Provide`, `Use`, `MustUse`
-- `h`: `Div`, `Main`, `Section`, `Button`, `Form`, `Input`, `Select`, `Option`, `Table`, `Tbody`, `T`, `Int`, `Float`, `BindText`, `BindInt`, `BindValue`, `BindChecked`, `BindSelect`, `BindAttr`, `BindBoolAttr`, `Click`, `Submit`, `On`, `OnInput`, `OnChange`, `OnKeyDown`, `OnKeyUp`, `OnFocus`, `OnBlur`, `OnDblClick`, `OnContextMenu`, `OnMouseDown`/`Up`/`Move`/`Enter`/`Leave`, `OnPointerDown`/`Move`/`Up`/`Cancel`/`Enter`/`Leave`, `OnWheel`, `OnTouchStart`/`Move`/`End`/`Cancel`, `OnDragStart`/`Over`/`Enter`/`Leave`/`End`, `OnDrop`, `OnCopy`/`Cut`/`Paste`, `OnBeforeInput`, `OnInvalid`, `OnReset`, `OnSelect`, `OnScroll`/`ScrollEnd`, `OnTransitionEnd`, `OnAnimationEnd`, `OnToggle`, `OnCancel`, `OnClose`, `OnLoad`, `OnError`, `ElRef`, `Ref`, `OnMount`, `If`, `IfElse`, `Switch`, `For`, `Await`, `Suspense`, `ErrorBoundary`, `Portal`, `RawHTML`
-- `css` & `css/tw`: `css.Style`, `When`, `BindPx`, `BindPercent`, `BindProp`, `Reset`, `RootVars`, `Theme`, `Keyframes`, `FontFace`, `RawDecl`, `UnsafeExternalClass`; `tw.Use`, `tw.When`, `tw.Parse`, `tw.Class`, `tw.ClassWhen`
-- `a11y`: `UseID`, `Announce`, `FocusTrap`, `SkipLink`, `MoveFocusOnRoute`, `NewDialog`, `NewTabs`, `NewMenu`, `NewCombobox`, `NewTooltip`
-- `router`: `New`, `From`, `Handle`, `HandleIndex`, `Prefix`, `Layout`, `Page`, `Loaded`, `LoadedPage`, `WithGuard`, `SafeLocalRedirect`, `KeepAlive`, `RevalidateOnQuery`, `OnBeforeLeave`, `Link`, `IsActive`, `LazyBinary`, `PrefetchBinary`, `ValidateLazyBinaryURL`, `WriteHandoff`, `ReadHandoff`, `ConsumeHandoff`, `WithHandoffStore`
+- `rx`: `New`, `NewEqual`, `NewMemo`, `NewMemoEqual`, `NewStore`, `NewStoreEqual`, `NewLens`, `ComposeLens`, `Field`, `FieldEqual`, `KeyedField`, `NewHistory`, `NewHistoryEqual`, `AutoSave`, `AfterCommit`, `WatchSync`, `Effect`, `OnCleanup`, `Track.OnCleanup`, `Batch`, `Flush`, `Untracked()`, `Const`, `KeyedList` (`All`, `GetKey`, `SetAll`, `InsertAt`, `UpdateKey`, `RemoveKey`, `MoveKey`, `Swap`, `Append`, `Prepend`, `Clear`, `PeekAll`), `Selector`, `Resource` (`Get`, `Ready`, `WithKey`, `WithInitial`, `WithKeepPrevious`), `Action`, `NewKey`, `Provide`, `Use`, `MustUse`
+- `h`: `Div`, `Main`, `Section`, `Button`, `Form`, `Input`, `Select`, `Option`, `Table`, `Tbody`, `T`, `Int`, `Float`, `Group`, `Shortcut`, `BindText`, `BindInt`, `BindValue`, `BindValueTo`, `BindChecked`, `BindSelect`, `BindAttr`, `BindBoolAttr`, `Click`, `Submit`, `On`, `OnDocument`, `OnInput`, `OnChange`, `OnKeyDown`, `OnKeyUp`, `OnFocus`, `OnBlur`, `OnDblClick`, `OnContextMenu`, `OnMouseDown`/`Up`/`Move`/`Enter`/`Leave`, `OnPointerDown`/`Move`/`Up`/`Cancel`/`Enter`/`Leave`, `OnWheel`, `OnTouchStart`/`Move`/`End`/`Cancel`, `OnDragStart`/`Over`/`Enter`/`Leave`/`End`, `OnDrop`, `OnCopy`/`Cut`/`Paste`, `OnBeforeInput`, `OnInvalid`, `OnReset`, `OnSelect`, `OnScroll`/`ScrollEnd`, `OnTransitionEnd`, `OnAnimationEnd`, `OnToggle`, `OnCancel`, `OnClose`, `OnLoad`, `OnError`, `ElRef`, `Ref`, `OnMount`, `If`, `IfElse`, `Switch`, `For`, `Await`, `Suspense`, `ErrorBoundary`, `Portal`, `RawHTML`
+- `css` & `css/tw`: `css.Style`, `When`, `FontFamily`, `Background`, `Bg`, `BindPx`, `BindPercent`, `BindProp`, `Reset`, `RootVars`, `Theme`, `Keyframes`, `FontFace`, `RawDecl`, `UnsafeExternalClass`; `tw.Use`, `tw.When`, `tw.Parse`, `tw.Class`, `tw.ClassWhen`
+- `a11y`: `UseID`, `Announce`, `FocusTrap`, `SkipLink`, `MoveFocusOnRoute`, `NewDialog`, `NewTabs`, `NewMenu`, `NewCombobox`, `NewTooltip`, `NewAccordion`, `NewContextMenu`, `NewToastManager`, `NewSortableList` (prefer single-item `h.Item` methods: `Trigger()`, `Dialog()`, `Title()`, `Backdrop()`, `List()`, `Tab(i)`, `Panel(i)`, `Menu()`, `Item(i)`, `TriggerItem()`, `PanelItem()`)
+- `router`: `New`, `From`, `NewTypedRoute`, `Handle`, `HandleIndex`, `Prefix`, `Layout`, `Page`, `Loaded`, `LoadedPage`, `WithGuard`, `SafeLocalRedirect`, `KeepAlive`, `RevalidateOnQuery`, `OnBeforeLeave`, `Link`, `IsActive`, `LazyBinary`, `PrefetchBinary`, `ValidateLazyBinaryURL`, `WriteHandoff`, `ReadHandoff`, `ConsumeHandoff`, `WithHandoffStore`
 - `rpc` / `rpc/grpcws`: `NewRegistry`, `Query`, `Action`, `Stream`, `Handle`, `HandleStream`, `WithMiddleware` (`!js || !wasm`), `ActionDef.Bind`, `Error`, `SetCookie`, `Upload`; `grpcws` (`NewServer`, `Dial`, `Unary`, `OpenBidiStream`, `NewUpstreamProxy`)
 - `parallel`: `NewRegistry`, `NewPool`, `Define`, `DefineStream`, `Map`, `SyncList`, `Bytes`, `SharedRing`, `WorkerCount`, `UsingWebWorkers`, `FallbackReason`
 - `app`: `New`, `Mount`, `WithRouter`, `WithOnMount`, `WithRPC`, `WithParallel`, `WithDocument`, `WithGlobalCSS`, `WithI18n`, `WithFlags`, `WithHealthChecks`, `WithPreWasmStreamSwap`, `Handler`, `RenderToString`, `RenderToStream`, `NewServer`, `ListenAndServe`, `Go`

@@ -19,9 +19,21 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 	}
 
 	var once sync.Once
-	var teardownFn js.Func
+	var runPromiseMu sync.Mutex
+	runPromise := js.Undefined()
+	var funcs []js.Func
 
-	teardown := func() {
+	trackFunc := func(fn func(js.Value, []js.Value) any) js.Func {
+		f := js.FuncOf(fn)
+		funcs = append(funcs, f)
+		return f
+	}
+
+	teardown := func() js.Value {
+		runPromiseMu.Lock()
+		prevPromise := runPromise
+		runPromiseMu.Unlock()
+
 		once.Do(func() {
 			if devhook.Enabled {
 				if snap := devhook.SnapshotSignalsJSON(); len(snap) > 0 {
@@ -39,21 +51,113 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 			}
 			rt.closeShutdown()
 		})
+		return prevPromise
 	}
 
-	teardownFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
-		teardown()
+	teardownFn := trackFunc(func(_ js.Value, _ []js.Value) any {
+		prev := teardown()
+		if prev.IsUndefined() || prev.IsNull() {
+			return nil
+		}
+		return prev
+	})
+
+	setRunPromiseFn := trackFunc(func(_ js.Value, args []js.Value) any {
+		runPromiseMu.Lock()
+		if len(args) > 0 {
+			runPromise = args[0]
+		} else {
+			runPromise = js.Undefined()
+		}
+		runPromiseMu.Unlock()
 		return nil
+	})
+
+	snapshotSignalsFn := trackFunc(func(_ js.Value, _ []js.Value) any {
+		if !devhook.Enabled {
+			return ""
+		}
+		snap := devhook.SnapshotSignalsJSON()
+		if len(snap) == 0 {
+			return ""
+		}
+		return string(snap)
+	})
+
+	restoreSignalsFn := trackFunc(func(_ js.Value, args []js.Value) any {
+		if !devhook.Enabled || len(args) == 0 {
+			return 0
+		}
+		raw := jsSnapshotToString(args[0])
+		if raw == "" {
+			return 0
+		}
+		return devhook.RestoreSignalsJSON([]byte(raw))
+	})
+
+	setSignalFn := trackFunc(func(_ js.Value, args []js.Value) any {
+		if !devhook.Enabled || len(args) < 2 || args[0].Type() != js.TypeString {
+			return false
+		}
+		key := args[0].String()
+		if key == "" {
+			return false
+		}
+		val := jsSignalValToGo(args[1])
+		for _, e := range devhook.Signals() {
+			if e.Key == key && e.Set != nil {
+				return e.Set(val)
+			}
+		}
+		return false
 	})
 
 	hsObj := rt.js.objectObj.New()
 	hsObj.Set("teardown", teardownFn)
+	hsObj.Set("setRunPromise", setRunPromiseFn)
+	hsObj.Set("snapshotSignals", snapshotSignalsFn)
+	hsObj.Set("restoreSignals", restoreSignalsFn)
+	hsObj.Set("setSignal", setSignalFn)
 	rt.js.win.Set("__FW_HOTSWAP__", hsObj)
 
 	if rootOwner != nil {
 		rootOwner.OnCleanup(func() {
-			teardownFn.Release()
+			for _, f := range funcs {
+				f.Release()
+			}
 		})
+	}
+}
+
+func jsSnapshotToString(v js.Value) (out string) {
+	defer func() { _ = recover() }()
+	if v.IsUndefined() || v.IsNull() {
+		return ""
+	}
+	if v.Type() == js.TypeString {
+		return v.String()
+	}
+	jsonObj := js.Global().Get("JSON")
+	if jsonObj.IsUndefined() || jsonObj.IsNull() {
+		return ""
+	}
+	res := jsonObj.Call("stringify", v)
+	if res.Type() == js.TypeString {
+		return res.String()
+	}
+	return ""
+}
+
+func jsSignalValToGo(v js.Value) any {
+	switch v.Type() {
+	case js.TypeString:
+		return v.String()
+	case js.TypeNumber:
+		return v.Float()
+	case js.TypeBoolean:
+		return v.Bool()
+	default:
+		return nil
 	}
 }
 

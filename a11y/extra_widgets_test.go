@@ -64,7 +64,10 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 			itemNodes := make([]h.Item, 0, 3)
 			itemNodes = append(itemNodes, h.Items(menu.MenuAttrs()...))
 			for j := 0; j < 2; j++ {
-				itemNodes = append(itemNodes, h.Button(h.Items(menu.ItemAttrs(j)...)))
+				itemNodes = append(itemNodes, h.Button(
+					h.Items(menu.ItemAttrs(j)...),
+					h.TestID("menu-"+string(rune('0'+idx))+"-item-"+string(rune('0'+j))),
+				))
 			}
 			children = append(children, h.Div(
 				h.Button(
@@ -86,9 +89,9 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 		t.Fatalf("menubar id = %q, want %q", v, mb.ID())
 	}
 
-	trig0 := dom.ByRole("button", "File")
-	trig1 := dom.ByRole("button", "Edit")
-	trig2 := dom.ByRole("button", "View")
+	trig0 := dom.ByRole("menuitem", "File")
+	trig1 := dom.ByRole("menuitem", "Edit")
+	trig2 := dom.ByRole("menuitem", "View")
 
 	// Initial roving tabindex: trigger 0 is "0", others "-1".
 	if v, _ := trig0.Attr("tabindex"); v != "0" {
@@ -143,11 +146,11 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 
 	// Pressing ArrowRight on an open menu's menuitem bubbles to Menubar,
 	// closing menu 0 and opening menu 1.
-	menu0Items := dom.QueryAll("menuitem")
-	if len(menu0Items) == 0 {
-		t.Fatal("expected mounted menuitems")
+	menu0Item0 := dom.ByTestID("menu-0-item-0")
+	if !menu0Item0.Exists() {
+		t.Fatal("expected mounted menuitem")
 	}
-	menu0Items[0].KeyDown("ArrowRight")
+	menu0Item0.KeyDown("ArrowRight")
 	if menus[0].Open().Peek() || !menus[1].Open().Peek() || menus[2].Open().Peek() {
 		t.Fatalf("ArrowRight while open: [%v %v %v], want [false true false]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
 	}
@@ -210,6 +213,10 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 	dom.Flush()
 	if mb.AnyOpen(rx.Untracked()) {
 		t.Fatal("expected AnyOpen=false after CloseAll()")
+	}
+	// Escape when no menu is open must return false so enclosing widgets (e.g. Dialog) still see it.
+	if mb.HandleKeyDown("Escape") {
+		t.Fatal("expected Menubar.HandleKeyDown(Escape) to return false when no menu is open")
 	}
 }
 
@@ -608,4 +615,175 @@ func TestToolbarHorizontalVerticalRovingFocusAndComposition(t *testing.T) {
 			t.Fatal("out-of-range ItemAttrs should return nil")
 		}
 	})
+}
+
+func TestMenubarNestedInDialogEscapePropagation(t *testing.T) {
+	var (
+		dlg  *a11y.Dialog
+		menu *a11y.Menu
+		mb   *a11y.Menubar
+	)
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		dlg = a11y.NewDialog(ctx, a11y.DialogOptions{InitialOpen: true})
+		menu = a11y.NewMenu(ctx, a11y.MenuOptions{
+			Items: []a11y.MenuItem{{ID: "nested-mi-0", Label: "Action"}},
+		})
+		mb = a11y.NewMenubar(ctx, a11y.MenubarOptions{
+			Menus: []*a11y.Menu{menu},
+			Label: "Dialog menubar",
+		})
+		return h.Div(
+			dlg.Dialog(),
+			h.Div(
+				mb.Bar(),
+				h.Button(menu.Trigger(), mb.TriggerWrap(0), h.TestID("mb-trig"), h.T("File")),
+				h.If(menu.Open().Get, func(_ context.Context) h.Node {
+					return h.Div(
+						menu.Menu(),
+						h.Button(menu.Item(0), h.TestID("mb-item"), h.T("Action")),
+					)
+				}),
+			),
+		)
+	})
+
+	// Open menu inside dialog.
+	dom.ByTestID("mb-trig").KeyDown("ArrowDown")
+	if !menu.Open().Peek() || !dlg.Open().Peek() {
+		t.Fatalf("expected menu and dialog both open: menu=%v dlg=%v", menu.Open().Peek(), dlg.Open().Peek())
+	}
+
+	// First Escape from inside the open menu closes ONLY the menu; dialog remains open!
+	dom.ByTestID("mb-item").KeyDown("Escape")
+	if menu.Open().Peek() {
+		t.Fatal("expected menu closed on first Escape")
+	}
+	if !dlg.Open().Peek() {
+		t.Fatal("enclosing dialog must stay open when inner menu handled Escape")
+	}
+
+	// Second Escape from the closed menubar trigger is NOT swallowed by Menubar, so dialog closes!
+	dom.ByTestID("mb-trig").KeyDown("Escape")
+	if dlg.Open().Peek() {
+		t.Fatal("expected enclosing dialog to close on second Escape when no menu is open")
+	}
+}
+
+func TestListboxRetainsTabStopWhenFocusedOptionBecomesDisabled(t *testing.T) {
+	dynDisabled := rx.New(false)
+	var lb *a11y.Listbox
+
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		lb = a11y.NewListbox(ctx, a11y.ListboxOptions{
+			Label: "Choices",
+			Options: []a11y.ListboxOption{
+				{ID: "c-0", Value: "a", Label: "Alpha"},
+				{ID: "c-1", Value: "b", Label: "Beta", DisabledFn: func(tr *rx.Track) bool { return dynDisabled.Get(tr) }},
+				{ID: "c-2", Value: "c", Label: "Gamma"},
+			},
+		})
+		return h.Div(
+			lb.Listbox(),
+			h.Div(lb.Option(0), h.T("Alpha")),
+			h.Div(lb.Option(1), h.T("Beta")),
+			h.Div(lb.Option(2), h.T("Gamma")),
+		)
+	})
+
+	opts := dom.QueryAll("option")
+	opts[0].KeyDown("ArrowDown")
+	if lb.FocusedIndex().Peek() != 1 {
+		t.Fatalf("focused = %d, want 1", lb.FocusedIndex().Peek())
+	}
+	if v, _ := opts[1].Attr("tabindex"); v != "0" {
+		t.Fatalf("opt 1 tabindex = %q, want 0", v)
+	}
+	if v, _ := opts[0].Attr("tabindex"); v != "-1" {
+		t.Fatalf("opt 0 tabindex = %q, want -1", v)
+	}
+
+	// Disable the currently focused option reactively: tabindex="0" must fall back to option 0!
+	dynDisabled.Set(true)
+	dom.Flush()
+	if v, _ := opts[1].Attr("tabindex"); v != "-1" {
+		t.Fatalf("disabled opt 1 tabindex = %q, want -1", v)
+	}
+	if v, _ := opts[0].Attr("tabindex"); v != "0" {
+		t.Fatalf("fallback opt 0 tabindex = %q, want 0", v)
+	}
+	if v, _ := opts[2].Attr("tabindex"); v != "-1" {
+		t.Fatalf("opt 2 tabindex = %q, want -1", v)
+	}
+}
+
+func TestToolbarDisabledSkippingAndReactiveTabStop(t *testing.T) {
+	dynDisabled := rx.New(false)
+	var tb *a11y.Toolbar
+
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		tb = a11y.NewToolbar(ctx, a11y.ToolbarOptions{
+			Count:    4,
+			Label:    "Tools",
+			Disabled: []bool{true, false, false, false},
+			DisabledFn: func(idx int, tr *rx.Track) bool {
+				return idx == 2 && dynDisabled.Get(tr)
+			},
+		})
+		return h.Div(
+			tb.Toolbar(),
+			h.Button(h.ID("tb-0"), tb.Item(0), h.T("Cut")),
+			h.Button(h.ID("tb-1"), tb.Item(1), h.T("Copy")),
+			h.Button(h.ID("tb-2"), tb.Item(2), h.T("Paste")),
+			h.Button(h.ID("tb-3"), tb.Item(3), h.T("Undo")),
+		)
+	})
+
+	// Initial focus skips statically disabled index 0 -> starts at 1.
+	if tb.FocusedIndex().Peek() != 1 {
+		t.Fatalf("initial focused = %d, want 1", tb.FocusedIndex().Peek())
+	}
+	b0 := dom.ByRole("button", "Cut")
+	b1 := dom.ByRole("button", "Copy")
+	b2 := dom.ByRole("button", "Paste")
+	b3 := dom.ByRole("button", "Undo")
+
+	if v, _ := b0.Attr("aria-disabled"); v != "true" {
+		t.Fatalf("b0 aria-disabled = %q, want true", v)
+	}
+	if v, _ := b0.Attr("tabindex"); v != "-1" {
+		t.Fatalf("b0 tabindex = %q, want -1", v)
+	}
+	if v, _ := b1.Attr("tabindex"); v != "0" {
+		t.Fatalf("b1 tabindex = %q, want 0", v)
+	}
+
+	// ArrowRight moves to 2 (Paste).
+	b1.KeyDown("ArrowRight")
+	if dom.FocusedID() != "tb-2" || tb.FocusedIndex().Peek() != 2 {
+		t.Fatalf("ArrowRight to 2: focused=%q idx=%d", dom.FocusedID(), tb.FocusedIndex().Peek())
+	}
+
+	// Reactively disable item 2 -> tabindex="0" falls back to first enabled item (1)!
+	dynDisabled.Set(true)
+	dom.Flush()
+	if v, _ := b2.Attr("aria-disabled"); v != "true" {
+		t.Fatalf("b2 aria-disabled = %q, want true", v)
+	}
+	if v, _ := b2.Attr("tabindex"); v != "-1" {
+		t.Fatalf("b2 tabindex = %q, want -1", v)
+	}
+	if v, _ := b1.Attr("tabindex"); v != "0" {
+		t.Fatalf("fallback b1 tabindex = %q, want 0", v)
+	}
+
+	// ArrowRight from 1 skips reactively disabled 2 -> lands on 3 (Undo).
+	b1.KeyDown("ArrowRight")
+	if dom.FocusedID() != "tb-3" || tb.FocusedIndex().Peek() != 3 {
+		t.Fatalf("ArrowRight skip disabled 2: focused=%q idx=%d, want tb-3/3", dom.FocusedID(), tb.FocusedIndex().Peek())
+	}
+	// ArrowRight wraps past disabled 0 -> lands on 1 (Copy).
+	b3.KeyDown("ArrowRight")
+	if dom.FocusedID() != "tb-1" || tb.FocusedIndex().Peek() != 1 {
+		t.Fatalf("ArrowRight wrap skip disabled 0: focused=%q idx=%d, want tb-1/1", dom.FocusedID(), tb.FocusedIndex().Peek())
+	}
 }

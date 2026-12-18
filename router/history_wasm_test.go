@@ -296,3 +296,42 @@ func TestWasmPopStateBlockedByLeaveGuardPreservesIdx(t *testing.T) {
 		t.Fatalf("hc.idx after blocked popstate = %d, want 1", gotIdx)
 	}
 }
+
+func TestWasmHistorySecurityErrorDegradesToInMemory(t *testing.T) {
+	_ = installMockWindow(t, "")
+
+	// Replace pushState and replaceState with functions that throw SecurityError
+	// (simulating a srcdoc iframe or Safari history rate limit).
+	win := js.Global().Get("window")
+	hist := win.Get("history")
+	throwFn := js.Global().Get("Function").New(`throw new Error("SecurityError: blocked in srcdoc")`)
+	hist.Set("pushState", throwFn)
+	hist.Set("replaceState", throwFn)
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	m := New()
+	m.Handle("/a", func(context.Context, *Context) h.Node { return h.T("a") })
+	m.Handle("/b", func(context.Context, *Context) h.Node { return h.T("b") })
+	m.Handle("/c", func(context.Context, *Context) h.Node { return h.T("c") })
+
+	// Must not panic during Bind (initial replaceState) or Navigate (pushState).
+	rc := m.Bind(ctx, "/a", nil)
+	rc.Navigate("/b")
+	if got := rc.Path(rx.Untracked()); got != "/b" {
+		t.Fatalf("path after Navigate(/b) = %q, want /b", got)
+	}
+	rc.Navigate("/c")
+	if got := rc.Path(rx.Untracked()); got != "/c" {
+		t.Fatalf("path after Navigate(/c) = %q, want /c", got)
+	}
+	rc.Back()
+	if got := rc.Path(rx.Untracked()); got != "/b" {
+		t.Fatalf("path after in-memory Back() = %q, want /b", got)
+	}
+	rc.Forward()
+	if got := rc.Path(rx.Untracked()); got != "/c" {
+		t.Fatalf("path after in-memory Forward() = %q, want /c", got)
+	}
+}

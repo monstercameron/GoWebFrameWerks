@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1174,4 +1175,122 @@ func TestEncodeDecodeValueInterfaceWithCodec(t *testing.T) {
 	}
 	_ = pool.Close()
 	assertNoGoroutineLeaks(t)
+}
+
+func TestWithMinWorkersClampingAndSizing(t *testing.T) {
+	// 1. 2-core device heuristic yields defaultMax=1; WithMinWorkers(2) lifts to 2.
+	var cfg poolConfig
+	WithMinWorkers(2).poolOption(&cfg)
+	maxW, warmW := resolvePoolSizing(cfg, 1, true)
+	if maxW != 2 || warmW != 2 {
+		t.Fatalf("resolvePoolSizing(min=2, defaultMax=1, wasm) = (%d, %d), want (2, 2)", maxW, warmW)
+	}
+
+	// 2. Clamping at maxMinWorkers (16).
+	var cfgBig poolConfig
+	WithMinWorkers(128).poolOption(&cfgBig)
+	maxW, warmW = resolvePoolSizing(cfgBig, 1, true)
+	if maxW != 16 || warmW != 16 {
+		t.Fatalf("resolvePoolSizing(min=128, defaultMax=1, wasm) = (%d, %d), want (16, 16)", maxW, warmW)
+	}
+
+	// 3. Explicit WithMaxWorkers caps WithMinWorkers.
+	var cfgCapped poolConfig
+	WithMinWorkers(4).poolOption(&cfgCapped)
+	WithMaxWorkers(2).poolOption(&cfgCapped)
+	maxW, warmW = resolvePoolSizing(cfgCapped, 1, false)
+	if maxW != 2 || warmW != 2 {
+		t.Fatalf("resolvePoolSizing(min=4, max=2, native) = (%d, %d), want (2, 2)", maxW, warmW)
+	}
+
+	// 4. Non-positive WithMinWorkers is ignored.
+	var cfgZero poolConfig
+	WithMinWorkers(0).poolOption(&cfgZero)
+	WithMinWorkers(-3).poolOption(&cfgZero)
+	maxW, warmW = resolvePoolSizing(cfgZero, 1, false)
+	if maxW != 1 || warmW != 0 {
+		t.Fatalf("resolvePoolSizing(min<=0, defaultMax=1, native) = (%d, %d), want (1, 0)", maxW, warmW)
+	}
+
+	// 5. End-to-end Pool with WithMinWorkers(2):
+	// On native Go, pre-spawns 2 workers; on js/wasm without browser Web Workers
+	// (e.g. Node gowasmexec), falls back cleanly with Size()==0 while still
+	// resolving maxWorkers and warmWorkers to at least 2.
+	reg := NewRegistry()
+	pool := NewPool(reg, WithMinWorkers(2))
+	defer func() { _ = pool.Close() }()
+	wantWorkers := 2
+	if runtime.GOOS == "js" && !pool.UsingWebWorkers() {
+		wantWorkers = 0
+	}
+	if pool.maxWorkers < 2 || pool.warmWorkers < 2 {
+		t.Fatalf("pool sizing = (max=%d, warm=%d), want both >= 2", pool.maxWorkers, pool.warmWorkers)
+	}
+	if got := pool.Size(); got != wantWorkers {
+		t.Fatalf("pool.Size() = %d, want %d", got, wantWorkers)
+	}
+	if got := pool.WorkerCount(); got != wantWorkers {
+		t.Fatalf("pool.WorkerCount() = %d, want %d", got, wantWorkers)
+	}
+	_ = pool.Close()
+	assertNoGoroutineLeaks(t)
+}
+
+func TestPoolFallbackActiveSignalAndWarning(t *testing.T) {
+	// Nil pool reports fallback active both imperatively and reactively.
+	var nilPool *Pool
+	if !nilPool.FallbackActive() {
+		t.Fatal("nil Pool.FallbackActive() = false, want true")
+	}
+	if !nilPool.FallbackSignal()(rx.Untracked()) {
+		t.Fatal("nil Pool.FallbackSignal() = false, want true")
+	}
+	if nilPool.Size() != 0 {
+		t.Fatalf("nil Pool.Size() = %d, want 0", nilPool.Size())
+	}
+
+	// Native OS-thread pool reports FallbackActive() == false with Size() == 1;
+	// js/wasm without browser Web Workers reports FallbackActive() == true with Size() == 0.
+	reg := NewRegistry()
+	pool := NewPool(reg, WithMaxWorkers(2), WithWarmWorkers(1))
+	defer func() { _ = pool.Close() }()
+	wantFallback := runtime.GOOS == "js" && !pool.UsingWebWorkers()
+	wantSize := 1
+	if wantFallback {
+		wantSize = 0
+	}
+	if got := pool.FallbackActive(); got != wantFallback {
+		t.Fatalf("Pool.FallbackActive() = %v, want %v", got, wantFallback)
+	}
+	if got := pool.FallbackSignal()(rx.Untracked()); got != wantFallback {
+		t.Fatalf("Pool.FallbackSignal() = %v, want %v", got, wantFallback)
+	}
+	if got := pool.Size(); got != wantSize {
+		t.Fatalf("pool.Size() = %d, want %d", got, wantSize)
+	}
+
+	// Verify reactive tracking works via FallbackSignal().
+	rootCtx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+	var observed []bool
+	rx.WatchSync(rootCtx, func(tr *rx.Track) {
+		observed = append(observed, pool.FallbackSignal()(tr))
+	})
+	if len(observed) != 1 || observed[0] != wantFallback {
+		t.Fatalf("observed fallback signal = %v, want [%v]", observed, wantFallback)
+	}
+	pool.fallbackSig.Set(!wantFallback)
+	if len(observed) != 2 || observed[1] != !wantFallback {
+		t.Fatalf("observed fallback signal after update = %v, want [%v %v]", observed, wantFallback, !wantFallback)
+	}
+
+	// Verify coded dev warning contains FW-PAR-FALLBACK and reason.
+	warn := formatFallbackWarning("worker_unavailable")
+	const wantPrefix = "FW-PAR-FALLBACK: Web Workers unavailable; falling back to single-threaded execution"
+	if !strings.Contains(warn, wantPrefix) {
+		t.Fatalf("formatFallbackWarning = %q, want substring %q", warn, wantPrefix)
+	}
+	if !strings.Contains(warn, "worker_unavailable") {
+		t.Fatalf("formatFallbackWarning = %q, want reason", warn)
+	}
 }

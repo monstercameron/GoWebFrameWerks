@@ -33,3 +33,11 @@ func ExampleIsBlockedAttr() {
 	// true
 	// false
 }
+
+func ExampleHTML() {
+	dirty := `<p onclick="evil()">Hello <a href="javascript:alert(1)">bad</a> and <a href="https://example.com">good</a></p><script>alert(1)</script>`
+	safe := sanitize.HTML(dirty, sanitize.DefaultPolicy())
+	fmt.Println(safe.String())
+	// Output:
+	// <p>Hello <a href="about:blank">bad</a> and <a href="https://example.com">good</a></p>
+}

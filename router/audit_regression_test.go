@@ -525,3 +525,54 @@ func TestBackForwardConcurrentWithDispose(t *testing.T) {
 		wg.Wait()
 	}
 }
+
+func TestLinkFlattensItemGroupForTargetBlankAndDownload(t *testing.T) {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+	m := New()
+	rc := m.Bind(ctx, "/", nil)
+	rCtx := WithContext(ctx, rc)
+
+	cases := []struct {
+		name      string
+		items     []h.Item
+		wantClick bool
+	}{
+		{
+			name:      "plain_local_link_intercepts_click",
+			items:     []h.Item{h.Group(h.ID("l1"), h.T("local"))},
+			wantClick: true,
+		},
+		{
+			name:      "grouped_target_blank_skips_interceptor",
+			items:     []h.Item{h.Group(h.Target("_blank"), h.Rel("noopener")), h.T("ext")},
+			wantClick: false,
+		},
+		{
+			name:      "nested_group_download_skips_interceptor",
+			items:     []h.Item{h.Group(h.WhenItem(true, h.Attr("download", "report.csv"), h.ID("dl"))), h.T("dl")},
+			wantClick: false,
+		},
+		{
+			name:      "grouped_target_self_still_intercepts_click",
+			items:     []h.Item{h.Group(h.Target("_self"), h.ID("self")), h.T("self")},
+			wantClick: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cond := Link("/docs", tc.items...).(*view.CondNode)
+			el := cond.Then(rCtx).(*view.ElementNode)
+			hasClick := false
+			for _, it := range el.Items {
+				if ev, ok := it.(view.EventHandler); ok && ev.Event == "click" {
+					hasClick = true
+				}
+			}
+			if hasClick != tc.wantClick {
+				t.Fatalf("hasClick = %v, want %v", hasClick, tc.wantClick)
+			}
+		})
+	}
+}

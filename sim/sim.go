@@ -254,6 +254,34 @@ func Run(model Model, cfg Config) Report {
 	return report
 }
 
+func safeApply(model Model, step Step) (err error, panicViolation *InvariantViolation) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicViolation = &InvariantViolation{
+				Name:   "panic",
+				Detail: fmt.Sprintf("Apply panicked: %v", r),
+			}
+		}
+	}()
+	return model.Apply(step), nil
+}
+
+func safeCheckInvariants(model Model) (violations []InvariantViolation, panicViolation *InvariantViolation) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicViolation = &InvariantViolation{
+				Name:   "panic",
+				Detail: fmt.Sprintf("CheckInvariants panicked: %v", r),
+			}
+		}
+	}()
+	return model.CheckInvariants(), nil
+}
+
+func matchesViolation(v, target InvariantViolation) bool {
+	return v.Name == target.Name && v.Detail == target.Detail
+}
+
 func runSingleSeed(model Model, seed uint64, stepsPerSeed int) ([]Step, InvariantViolation, bool) {
 	model.Reset(seed)
 	rng := NewRNG(seed)
@@ -264,13 +292,21 @@ func runSingleSeed(model Model, seed uint64, stepsPerSeed int) ([]Step, Invarian
 		step.Index = idx
 		trace = append(trace, step)
 
-		if err := model.Apply(step); err != nil {
+		err, panicV := safeApply(model, step)
+		if panicV != nil {
+			return trace, *panicV, true
+		}
+		if err != nil {
 			return trace, InvariantViolation{
 				Name:   "apply_error",
 				Detail: err.Error(),
 			}, true
 		}
-		if violations := model.CheckInvariants(); len(violations) > 0 {
+		violations, panicV := safeCheckInvariants(model)
+		if panicV != nil {
+			return trace, *panicV, true
+		}
+		if len(violations) > 0 {
 			return trace, violations[0], true
 		}
 	}
@@ -286,13 +322,21 @@ func ReplaySteps(model Model, seed uint64, steps []Step) (InvariantViolation, in
 	}
 	model.Reset(seed)
 	for i, step := range steps {
-		if err := model.Apply(step); err != nil {
+		err, panicV := safeApply(model, step)
+		if panicV != nil {
+			return *panicV, i, true
+		}
+		if err != nil {
 			return InvariantViolation{
 				Name:   "apply_error",
 				Detail: err.Error(),
 			}, i, true
 		}
-		if violations := model.CheckInvariants(); len(violations) > 0 {
+		violations, panicV := safeCheckInvariants(model)
+		if panicV != nil {
+			return *panicV, i, true
+		}
+		if len(violations) > 0 {
 			return violations[0], i, true
 		}
 	}
@@ -300,23 +344,39 @@ func ReplaySteps(model Model, seed uint64, steps []Step) (InvariantViolation, in
 }
 
 // replayForViolation replays steps and succeeds (returns true) if and only if
-// the exact target violation name is reproduced. If reproduced early at index k,
-// k is returned so trailing steps can be truncated immediately.
-func replayForViolation(model Model, seed uint64, steps []Step, targetName string) (InvariantViolation, int, bool) {
+// the exact target violation (both Name and Detail) is reproduced. If reproduced
+// early at index k, k is returned so trailing steps can be truncated immediately.
+func replayForViolation(model Model, seed uint64, steps []Step, target InvariantViolation) (InvariantViolation, int, bool) {
 	model.Reset(seed)
 	for i, step := range steps {
-		if err := model.Apply(step); err != nil {
-			if targetName == "apply_error" {
-				return InvariantViolation{
-					Name:   "apply_error",
-					Detail: err.Error(),
-				}, i, true
+		err, panicV := safeApply(model, step)
+		if panicV != nil {
+			if matchesViolation(*panicV, target) {
+				return *panicV, i, true
+			}
+			// Different panic before reaching target violation.
+			return InvariantViolation{}, -1, false
+		}
+		if err != nil {
+			v := InvariantViolation{
+				Name:   "apply_error",
+				Detail: err.Error(),
+			}
+			if matchesViolation(v, target) {
+				return v, i, true
 			}
 			// Different failure mode before reaching target invariant.
 			return InvariantViolation{}, -1, false
 		}
-		for _, v := range model.CheckInvariants() {
-			if v.Name == targetName {
+		violations, panicV := safeCheckInvariants(model)
+		if panicV != nil {
+			if matchesViolation(*panicV, target) {
+				return *panicV, i, true
+			}
+			return InvariantViolation{}, -1, false
+		}
+		for _, v := range violations {
+			if matchesViolation(v, target) {
 				return v, i, true
 			}
 		}
@@ -326,7 +386,8 @@ func replayForViolation(model Model, seed uint64, steps []Step, targetName strin
 
 // Shrink applies Zeller's delta-debugging algorithm (ddmin binary/n-way split
 // and complement removal) followed by single-step removal passes to find a
-// minimal subsequence of steps that still reproduces target.Name under seed.
+// minimal subsequence of steps that still reproduces target (Name and Detail)
+// under seed.
 func Shrink(model Model, seed uint64, steps []Step, target InvariantViolation, maxRounds int) ([]Step, InvariantViolation, int) {
 	if model == nil || len(steps) == 0 {
 		return slices.Clone(steps), target, 0
@@ -337,11 +398,10 @@ func Shrink(model Model, seed uint64, steps []Step, target InvariantViolation, m
 
 	current := slices.Clone(steps)
 	bestViolation := target
-	targetName := target.Name
 	rounds := 0
 
 	// Truncate any unnecessary suffix if target already triggers earlier.
-	if v, hitIdx, ok := replayForViolation(model, seed, current, targetName); ok && hitIdx < len(current)-1 {
+	if v, hitIdx, ok := replayForViolation(model, seed, current, target); ok && hitIdx < len(current)-1 {
 		current = slices.Clone(current[:hitIdx+1])
 		bestViolation = v
 	}
@@ -381,7 +441,7 @@ func Shrink(model Model, seed uint64, steps []Step, target InvariantViolation, m
 			if len(sub) == 0 || len(sub) >= len(current) {
 				continue
 			}
-			if v, hitIdx, ok := replayForViolation(model, seed, sub, targetName); ok {
+			if v, hitIdx, ok := replayForViolation(model, seed, sub, target); ok {
 				current = slices.Clone(sub[:hitIdx+1])
 				bestViolation = v
 				n = 2
@@ -403,7 +463,7 @@ func Shrink(model Model, seed uint64, steps []Step, target InvariantViolation, m
 				if len(buf) == 0 {
 					continue
 				}
-				if v, hitIdx, ok := replayForViolation(model, seed, buf, targetName); ok {
+				if v, hitIdx, ok := replayForViolation(model, seed, buf, target); ok {
 					current = slices.Clone(buf[:hitIdx+1])
 					bestViolation = v
 					if n-1 > 2 {
@@ -438,7 +498,7 @@ func Shrink(model Model, seed uint64, steps []Step, target InvariantViolation, m
 				buf = buf[:0]
 				buf = append(buf, current[:i]...)
 				buf = append(buf, current[i+1:]...)
-				if v, hitIdx, ok := replayForViolation(model, seed, buf, targetName); ok {
+				if v, hitIdx, ok := replayForViolation(model, seed, buf, target); ok {
 					current = slices.Clone(buf[:hitIdx+1])
 					bestViolation = v
 					rounds++

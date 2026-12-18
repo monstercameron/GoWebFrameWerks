@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,9 +15,84 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
+
+type hydrateMismatchDetail struct {
+	err      error
+	nodePath string
+	expected string
+	actual   string
+	reason   string
+}
+
+func (e *hydrateMismatchDetail) Error() string {
+	return e.err.Error()
+}
+
+func (e *hydrateMismatchDetail) Unwrap() error {
+	return e.err
+}
+
+func newHydrateMismatch(nodePath, expected, actual, reason string) error {
+	return &hydrateMismatchDetail{
+		err:      errcode.New(errcode.HydrateMismatch, reason, nil),
+		nodePath: nodePath,
+		expected: expected,
+		actual:   actual,
+		reason:   reason,
+	}
+}
+
+func hydrationRoutePath(ctx context.Context, rt *wasmRuntime) string {
+	if rc := router.From(ctx); rc != nil {
+		if p := rc.Path(rx.Untracked()); p != "" {
+			return p
+		}
+	}
+	if rt != nil && !rt.js.win.IsUndefined() && !rt.js.win.IsNull() {
+		if loc := rt.js.win.Get("location"); !loc.IsUndefined() && !loc.IsNull() {
+			if p := jsString(loc.Get("pathname")); p != "" {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+func reportWasmHydrationFallback(ctx context.Context, rt *wasmRuntime, nodePath, expected, actual string, err error) {
+	if !hasHydrationFallbackObserver() {
+		return
+	}
+	reason := ""
+	if err != nil {
+		reason = err.Error()
+		var detail *hydrateMismatchDetail
+		if errors.As(err, &detail) && detail != nil {
+			if detail.nodePath != "" {
+				nodePath = detail.nodePath
+			}
+			if detail.expected != "" {
+				expected = detail.expected
+			}
+			if detail.actual != "" {
+				actual = detail.actual
+			}
+			if detail.reason != "" {
+				reason = detail.reason
+			}
+		}
+	}
+	ReportHydrationFallback(HydrationFallbackEvent{
+		Path:     hydrationRoutePath(ctx, rt),
+		NodePath: nodePath,
+		Expected: expected,
+		Actual:   actual,
+		Reason:   reason,
+	})
+}
 
 type bootData struct {
 	v            int
@@ -213,7 +289,6 @@ type scopeCursor struct {
 	idx          *domIndex
 	scopePrefix  string
 	nextChildIdx int
-	whenPriority int
 	nextPortalID int
 	nextAwaitIdx int
 	inRawText    bool
@@ -222,12 +297,11 @@ type scopeCursor struct {
 
 func (sc *scopeCursor) fork(scope string) *scopeCursor {
 	return &scopeCursor{
-		rt:           sc.rt,
-		idx:          sc.idx,
-		scopePrefix:  scope,
-		whenPriority: sc.whenPriority,
-		inRawText:    sc.inRawText,
-		parentEl:     sc.parentEl,
+		rt:          sc.rt,
+		idx:         sc.idx,
+		scopePrefix: scope,
+		inRawText:   sc.inRawText,
+		parentEl:    sc.parentEl,
 	}
 }
 
@@ -247,7 +321,11 @@ func hydrateRoot(ctx context.Context, rt *wasmRuntime, rootEl js.Value, node vie
 		idx:      idx,
 		parentEl: rootEl,
 	}
-	return sc.hydrateNode(ctx, node)
+	if err := sc.hydrateNode(ctx, node); err != nil {
+		reportWasmHydrationFallback(ctx, rt, "", "", "", err)
+		return err
+	}
+	return nil
 }
 
 func isRCDATAOrRAWTEXTTag(tag string) bool {
@@ -376,6 +454,7 @@ func (sc *scopeCursor) hydrateNode(ctx context.Context, node view.Node) error {
 				}
 				if err := sub.hydrateNode(childCtx, n.Child(childCtx)); err != nil {
 					sc.rt.reportError(childCtx, err)
+					reportWasmHydrationFallback(childCtx, sc.rt, scope, "", "", err)
 					childOwner.Dispose()
 					removeBetweenMarkers(openC, closeC)
 					childOwner = parentOwner.NewChild()
@@ -444,7 +523,7 @@ func (sc *scopeCursor) hydrateBindText(ctx context.Context, n *view.BindTextNode
 	openC, ok1 := sc.idx.openMarkers[scope]
 	closeC, ok2 := sc.idx.closeMarkers[scope]
 	if !ok1 || !ok2 {
-		return errcode.New(errcode.HydrateMismatch, "missing text hydration markers at scope "+scope, nil)
+		return newHydrateMismatch(scope, "text-markers", "missing", "missing text hydration markers at scope "+scope)
 	}
 
 	var tn js.Value
@@ -525,7 +604,7 @@ func (sc *scopeCursor) hydrateBindInt(ctx context.Context, n *view.BindIntNode) 
 	openC, ok1 := sc.idx.openMarkers[scope]
 	closeC, ok2 := sc.idx.closeMarkers[scope]
 	if !ok1 || !ok2 {
-		return errcode.New(errcode.HydrateMismatch, "missing int hydration markers at scope "+scope, nil)
+		return newHydrateMismatch(scope, "int-markers", "missing", "missing int hydration markers at scope "+scope)
 	}
 
 	var tn js.Value
@@ -696,14 +775,15 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 		var ok bool
 		domEl, ok = sc.idx.elements[elScope]
 		if !ok || domEl.IsUndefined() || domEl.IsNull() {
-			return errcode.New(errcode.HydrateMismatch, "missing element at scope "+elScope, nil)
+			return newHydrateMismatch(elScope, el.Tag, "missing", "missing element at scope "+elScope)
 		}
 		actualTag := jsString(domEl.Get("tagName"))
 		if !strings.EqualFold(actualTag, el.Tag) {
-			return errcode.New(
-				errcode.HydrateMismatch,
+			return newHydrateMismatch(
+				elScope,
+				el.Tag,
+				actualTag,
 				"tag mismatch at scope "+elScope+": got "+actualTag+", want "+el.Tag,
-				nil,
 			)
 		}
 
@@ -726,8 +806,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 		whenClasses := make([]string, len(dynStyles))
 		for idx, ds := range dynStyles {
 			i := idx
-			sc.whenPriority++
-			entries := css.WithWhenSublayer(ds.Entries, sc.whenPriority)
+			entries := css.WithWhenSublayer(ds.Entries, idx)
 			sc.rt.css.ensureEntries(entries)
 			cls := ds.ClassName
 			whenClasses[i] = cls
@@ -1240,7 +1319,7 @@ func (sc *scopeCursor) hydrateCond(ctx context.Context, n *view.CondNode) error 
 	openC, ok1 := sc.idx.openMarkers[scope]
 	closeC, ok2 := sc.idx.closeMarkers[scope]
 	if !ok1 || !ok2 {
-		return errcode.New(errcode.HydrateMismatch, "missing CondNode markers at scope "+scope, nil)
+		return newHydrateMismatch(scope, "cond-markers", "missing", "missing CondNode markers at scope "+scope)
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
@@ -1286,6 +1365,7 @@ func (sc *scopeCursor) hydrateCond(ctx context.Context, n *view.CondNode) error 
 			if err := sub.hydrateNode(branchCtx, node); err != nil {
 				// Scoped subtree recovery without disturbing sibling subtrees.
 				sc.rt.reportError(branchCtx, err)
+				reportWasmHydrationFallback(branchCtx, sc.rt, scope, "", "", err)
 				branchOwner.Dispose()
 				removeBetweenMarkers(openC, closeC)
 				branchOwner = parentOwner.NewChild()
@@ -1333,7 +1413,7 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode) er
 	openC, ok1 := sc.idx.openMarkers[scope]
 	closeC, ok2 := sc.idx.closeMarkers[scope]
 	if !ok1 || !ok2 {
-		return errcode.New(errcode.HydrateMismatch, "missing SwitchNode markers at scope "+scope, nil)
+		return newHydrateMismatch(scope, "switch-markers", "missing", "missing SwitchNode markers at scope "+scope)
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
@@ -1368,6 +1448,7 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode) er
 			sub := sc.fork(scope)
 			if err := sub.hydrateNode(branchCtx, node); err != nil {
 				sc.rt.reportError(branchCtx, err)
+				reportWasmHydrationFallback(branchCtx, sc.rt, scope, "", "", err)
 				branchOwner.Dispose()
 				removeBetweenMarkers(openC, closeC)
 				branchOwner = parentOwner.NewChild()
@@ -1408,7 +1489,7 @@ func (sc *scopeCursor) hydrateFor(ctx context.Context, n *view.ForNode) error {
 	openC, ok1 := sc.idx.openMarkers[scope]
 	closeC, ok2 := sc.idx.closeMarkers[scope]
 	if !ok1 || !ok2 {
-		return errcode.New(errcode.HydrateMismatch, "missing ForNode markers at scope "+scope, nil)
+		return newHydrateMismatch(scope, "for-markers", "missing", "missing ForNode markers at scope "+scope)
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
@@ -1480,7 +1561,9 @@ func hydrateForInitialRows(
 					out[j].owner.Dispose()
 				}
 			}
-			sc.rt.reportError(ctx, errcode.New(errcode.HydrateMismatch, "missing ForRow marker "+rowScope, nil))
+			err := newHydrateMismatch(rowScope, "for-row-marker", "missing", "missing ForRow marker "+rowScope)
+			sc.rt.reportError(ctx, err)
+			reportWasmHydrationFallback(ctx, sc.rt, rowScope, "for-row-marker", "missing", err)
 			removeBetweenMarkers(openC, closeC)
 			return batchCreateForRows(ctx, sc.rt, parentOwner, parent, closeC, false, fn, forRowSlice(specs), true)
 		}
@@ -1499,7 +1582,9 @@ func hydrateForInitialRows(
 					out[j].owner.Dispose()
 				}
 			}
-			sc.rt.reportError(ctx, errcode.New(errcode.HydrateMismatch, "out-of-order ForRow marker "+rowScope, nil))
+			err := newHydrateMismatch(rowScope, "for-row-marker", "out-of-order", "out-of-order ForRow marker "+rowScope)
+			sc.rt.reportError(ctx, err)
+			reportWasmHydrationFallback(ctx, sc.rt, rowScope, "for-row-marker", "out-of-order", err)
 			removeBetweenMarkers(openC, closeC)
 			return batchCreateForRows(ctx, sc.rt, parentOwner, parent, closeC, false, fn, forRowSlice(specs), true)
 		}
@@ -1511,7 +1596,9 @@ func hydrateForInitialRows(
 					out[j].owner.Dispose()
 				}
 			}
-			sc.rt.reportError(ctx, errcode.New(errcode.HydrateMismatch, "missing closing ForRow marker "+rowScope, nil))
+			err := newHydrateMismatch(rowScope, "for-row-close-marker", "missing", "missing closing ForRow marker "+rowScope)
+			sc.rt.reportError(ctx, err)
+			reportWasmHydrationFallback(ctx, sc.rt, rowScope, "for-row-close-marker", "missing", err)
 			removeBetweenMarkers(openC, closeC)
 			return batchCreateForRows(ctx, sc.rt, parentOwner, parent, closeC, false, fn, forRowSlice(specs), true)
 		}
@@ -1533,6 +1620,7 @@ func hydrateForInitialRows(
 		sub := sc.fork(rowScope)
 		if err := sub.hydrateNode(rCtx, rNode); err != nil {
 			sc.rt.reportError(rCtx, err)
+			reportWasmHydrationFallback(rCtx, sc.rt, rowScope, "", "", err)
 			ro.Dispose()
 			removeBetweenMarkers(rowOpen, rowClose)
 			ro = parentOwner.NewChild()
@@ -1582,7 +1670,7 @@ func (sc *scopeCursor) hydrateErrorBoundary(ctx context.Context, n *view.ErrorBo
 	openC, ok1 := sc.idx.openMarkers["eb:"+scope]
 	closeC, ok2 := sc.idx.closeMarkers["$eb:"+scope]
 	if !ok1 || !ok2 {
-		return errcode.New(errcode.HydrateMismatch, "missing ErrorBoundary markers at scope "+scope, nil)
+		return newHydrateMismatch(scope, "error-boundary-markers", "missing", "missing ErrorBoundary markers at scope "+scope)
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
@@ -1808,6 +1896,7 @@ func (sc *scopeCursor) hydrateAwait(ctx context.Context, n *view.AwaitNode) erro
 			subCtx := rx.WithOwner(ctx, subOwner)
 			if hErr := sc.hydrateNode(subCtx, resolved); hErr != nil {
 				sc.rt.reportError(subCtx, hErr)
+				reportWasmHydrationFallback(subCtx, sc.rt, awKey, "", "", hErr)
 				if subOwner != nil {
 					subOwner.Dispose()
 				}
@@ -1966,14 +2055,14 @@ func (sc *scopeCursor) hydrateSuspense(ctx context.Context, n *view.SuspenseNode
 			}
 			childCtx := rx.WithOwner(ctx, childOwner)
 			sub := &scopeCursor{
-				rt:           sc.rt,
-				idx:          chunkIdx,
-				scopePrefix:  scope,
-				whenPriority: sc.whenPriority,
-				parentEl:     p,
+				rt:          sc.rt,
+				idx:         chunkIdx,
+				scopePrefix: scope,
+				parentEl:    p,
 			}
 			if err := sub.hydrateNode(childCtx, n.Child(childCtx)); err != nil {
 				sc.rt.reportError(childCtx, err)
+				reportWasmHydrationFallback(childCtx, sc.rt, scope, "", "", err)
 				if childOwner != nil {
 					childOwner.Dispose()
 				}

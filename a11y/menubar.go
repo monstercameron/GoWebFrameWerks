@@ -248,6 +248,9 @@ func (mb *Menubar) HandleKeyDown(key string) bool {
 		return true
 
 	case "Escape":
+		if openIdx < 0 {
+			return false
+		}
 		mb.CloseAll()
 		mb.focusTrigger(cur)
 		return true
@@ -258,6 +261,9 @@ func (mb *Menubar) HandleKeyDown(key string) bool {
 }
 
 // BarAttrs returns WAI-ARIA attributes and keydown handler for the menubar container.
+//
+// Deprecated: Use Bar, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (mb *Menubar) BarAttrs() []h.Item {
 	items := make([]h.Item, 0, 4)
 	items = append(items,
@@ -268,6 +274,9 @@ func (mb *Menubar) BarAttrs() []h.Item {
 		items = append(items, h.Aria("label", mb.label))
 	}
 	items = append(items, h.OnKeyDown(func(e h.Event) {
+		if e.DefaultPrevented() || hasKeyModifier(e) {
+			return
+		}
 		if mb.HandleKeyDown(e.Key()) {
 			e.PreventDefault()
 		}
@@ -288,6 +297,7 @@ func (mb *Menubar) TriggerWrap(idx int) h.Item {
 		return nil
 	}
 	return h.Items(
+		h.Role("menuitem"),
 		h.Ref(mb.triggerRefs[idx]),
 		h.BindAttr("tabindex", func(t *rx.Track) string {
 			if mb.activeMenu.Get(t) == idx {
@@ -303,6 +313,9 @@ func (mb *Menubar) TriggerWrap(idx int) h.Item {
 			mb.closeOthers(idx)
 		}),
 		h.OnKeyDown(func(e h.Event) {
+			if hasKeyModifier(e) {
+				return
+			}
 			switch e.Key() {
 			case "ArrowDown", "ArrowUp", "Enter", " ", "Space":
 				mb.activeMenu.Set(idx)

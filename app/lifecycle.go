@@ -112,14 +112,29 @@ func OnBeforeUnload(ctx context.Context, fn func()) (cancel func()) {
 	}
 
 	rt, _ := rx.RuntimeFromContext(ctx)
-	reg := getBeforeUnloadRegistry(rt, true)
 
+	var reg *beforeUnloadRegistry
+	var id uint64
 	var wireCtx context.Context
 	var shouldWire bool
 
+	// Hold beforeUnloadMu across registry lookup/creation and reg.mu append
+	// (matching cleanupEmptyBeforeUnloadRegistry's lock order) so a concurrent
+	// cleanup cannot delete reg from beforeUnloadRegistries before this entry
+	// is appended.
+	beforeUnloadMu.Lock()
+	if rt == nil {
+		reg = defaultBeforeUnloadReg
+	} else {
+		reg = beforeUnloadRegistries[rt]
+		if reg == nil {
+			reg = &beforeUnloadRegistry{}
+			beforeUnloadRegistries[rt] = reg
+		}
+	}
 	reg.mu.Lock()
 	reg.nextID++
-	id := reg.nextID
+	id = reg.nextID
 	reg.entries = append(reg.entries, beforeUnloadEntry{
 		id:  id,
 		ctx: ctx,
@@ -133,6 +148,7 @@ func OnBeforeUnload(ctx context.Context, fn func()) (cancel func()) {
 		shouldWire = true
 	}
 	reg.mu.Unlock()
+	beforeUnloadMu.Unlock()
 
 	if shouldWire {
 		observers.OnPageHide(wireCtx, func() {

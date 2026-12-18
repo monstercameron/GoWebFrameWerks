@@ -152,13 +152,16 @@ func TestEveryContextCancelSelfCancelAndGuards(t *testing.T) {
 
 	var count atomic.Int32
 	done := make(chan struct{})
+	ready := make(chan struct{})
 	var stop func()
 	stop = rx.Every(ctx, 10*time.Millisecond, func() {
+		<-ready
 		if count.Add(1) == 2 {
 			stop()
 			close(done)
 		}
 	})
+	close(ready)
 
 	select {
 	case <-done:

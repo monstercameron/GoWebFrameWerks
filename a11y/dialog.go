@@ -23,6 +23,10 @@ type DialogOptions struct {
 	OnOpenChange func(open bool)
 	// AnnounceTitle, when non-empty, is announced via Announce(..., Polite) when opened.
 	AnnounceTitle string
+	// InitialFocus, when non-nil and mounted inside the dialog, receives focus
+	// first when the dialog opens (e.g., the Cancel / least-destructive button).
+	// Falls back to the first tabbable element or dialog container when nil or unmounted.
+	InitialFocus *h.ElRef
 }
 
 // Dialog manages headless WAI-ARIA APG state, IDs, attributes, keyboard
@@ -38,6 +42,7 @@ type Dialog struct {
 	modal           bool
 	onOpenChange    func(open bool)
 	announceTitle   string
+	initialFocus    *h.ElRef
 
 	mu          sync.Mutex
 	trapRelease func()
@@ -60,6 +65,7 @@ func NewDialog(ctx context.Context, opts DialogOptions) *Dialog {
 		modal:           boolOrDefault(opts.Modal, true),
 		onOpenChange:    opts.OnOpenChange,
 		announceTitle:   opts.AnnounceTitle,
+		initialFocus:    opts.InitialFocus,
 	}
 }
 
@@ -106,6 +112,7 @@ func (d *Dialog) trapOpts() FocusTrapOpts {
 	opts := FocusTrapOpts{
 		RestoreFocus:    true,
 		InertBackground: d.modal,
+		InitialFocus:    d.initialFocus,
 	}
 	if d.closeOnEscape {
 		opts.OnEscape = d.Close
@@ -183,6 +190,9 @@ func (d *Dialog) HandleKeyDown(key string) bool {
 }
 
 // TriggerAttrs returns WAI-ARIA attributes and click handler for the trigger element.
+//
+// Deprecated: Use Trigger, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (d *Dialog) TriggerAttrs() []h.Item {
 	return []h.Item{
 		h.Aria("haspopup", "dialog"),
@@ -203,6 +213,9 @@ func (d *Dialog) Trigger() h.Item {
 
 // DialogAttrs returns WAI-ARIA attributes, keyboard handler, and focus
 // trap/restore mount hook for the dialog surface element.
+//
+// Deprecated: Use Dialog, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (d *Dialog) DialogAttrs() []h.Item {
 	return []h.Item{
 		h.ID(d.id),
@@ -215,6 +228,9 @@ func (d *Dialog) DialogAttrs() []h.Item {
 			e.StopPropagation()
 		}),
 		h.OnKeyDown(func(e h.Event) {
+			if e.DefaultPrevented() {
+				return
+			}
 			if d.HandleKeyDown(e.Key()) {
 				e.PreventDefault()
 			}
@@ -260,6 +276,9 @@ func (d *Dialog) Dialog() h.Item {
 }
 
 // TitleAttrs returns attributes linking the dialog title element via aria-labelledby.
+//
+// Deprecated: Use Title, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (d *Dialog) TitleAttrs() []h.Item {
 	return []h.Item{
 		h.ID(d.titleID),
@@ -272,6 +291,9 @@ func (d *Dialog) Title() h.Item {
 }
 
 // DescAttrs returns attributes linking the dialog description element via aria-describedby.
+//
+// Deprecated: Use Desc, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (d *Dialog) DescAttrs() []h.Item {
 	return []h.Item{
 		h.ID(d.descID),
@@ -285,6 +307,9 @@ func (d *Dialog) Desc() h.Item {
 
 // BackdropAttrs returns attributes and click-to-close handler (when enabled)
 // for the dialog backdrop element.
+//
+// Deprecated: Use Backdrop, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (d *Dialog) BackdropAttrs() []h.Item {
 	if !d.closeOnBackdrop {
 		return nil
@@ -313,4 +338,8 @@ func boolStr(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+func hasKeyModifier(e h.Event) bool {
+	return e.CtrlKey() || e.MetaKey() || e.AltKey()
 }

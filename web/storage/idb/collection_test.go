@@ -411,3 +411,156 @@ func TestCollectionNoGoroutineLeakOnDispose(t *testing.T) {
 	}
 	t.Fatalf("goroutine count grew from %d to %d after disposing 10 collections", before, runtime.NumGoroutine())
 }
+
+func TestCollectionFailedPutAndDeleteRollbackList(t *testing.T) {
+	ctx := testCtx(t)
+	db := openNoteTestDB(t, ctx, "rollback_db")
+
+	if err := Put(ctx, db, "notes", "n1", colNote{ID: "n1", Title: "Original", UpdatedAt: 10}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+
+	col := NewCollection(ctx, db, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+	})
+	if err := col.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Close the underlying DB so subsequent Put and Delete writes fail.
+	_ = db.Close()
+
+	// 1. Failed Put of a new item must roll back optimistically added entry.
+	putNewDone := make(chan error, 1)
+	col.Put(colNote{ID: "n2", Title: "Ghost", UpdatedAt: 20}, func(err error) {
+		putNewDone <- err
+	})
+	if err := <-putNewDone; !errors.Is(err, ErrClosed) {
+		t.Fatalf("failed new Put err = %v, want ErrClosed", err)
+	}
+	if _, exists := col.List().PeekKey("n2"); exists {
+		t.Fatal("failed Put left ghost item n2 in List()")
+	}
+
+	// 2. Failed Put updating an existing item must roll back to persisted value.
+	putUpdDone := make(chan error, 1)
+	col.Put(colNote{ID: "n1", Title: "Mutated", UpdatedAt: 30}, func(err error) {
+		putUpdDone <- err
+	})
+	if err := <-putUpdDone; !errors.Is(err, ErrClosed) {
+		t.Fatalf("failed update Put err = %v, want ErrClosed", err)
+	}
+	if got, ok := col.List().PeekKey("n1"); !ok || got.Title != "Original" {
+		t.Fatalf("failed update Put left List() = (%+v, %v), want Original", got, ok)
+	}
+
+	// 3. Failed Delete of an existing item must restore the item in List().
+	delDone := make(chan error, 1)
+	col.Delete("n1", func(err error) {
+		delDone <- err
+	})
+	if err := <-delDone; !errors.Is(err, ErrClosed) {
+		t.Fatalf("failed Delete err = %v, want ErrClosed", err)
+	}
+	if got, ok := col.List().PeekKey("n1"); !ok || got.Title != "Original" {
+		t.Fatalf("failed Delete did not restore n1 in List(): got (%+v, %v)", got, ok)
+	}
+}
+
+func TestCollectionQueueClosedBeforeQueuedJobRuns(t *testing.T) {
+	ctx := testCtx(t)
+	db := openNoteTestDB(t, ctx, "queued_close_db")
+
+	if err := Put(ctx, db, "notes", "n1", colNote{ID: "n1", Title: "Keep", UpdatedAt: 1}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+
+	sharedQ := NewWriteQueue(ctx)
+	col := NewCollection(ctx, db, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+		Queue: sharedQ,
+	})
+	if err := col.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Block the shared queue worker on a sentinel job so subsequent Collection
+	// operations remain queued (unstarted) when the queue closes.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	sharedQ.Enqueue(func(_ context.Context) error {
+		close(started)
+		<-release
+		return nil
+	})
+	<-started
+
+	putDone := make(chan error, 1)
+	col.Put(colNote{ID: "n2", Title: "Unstarted", UpdatedAt: 2}, func(err error) {
+		putDone <- err
+	})
+	delDone := make(chan error, 1)
+	col.Delete("n1", func(err error) {
+		delDone <- err
+	})
+
+	// Close the queue before the queued Put/Delete jobs can run.
+	sharedQ.Close()
+	close(release)
+
+	select {
+	case err := <-putDone:
+		if !errors.Is(err, ErrClosed) {
+			t.Fatalf("unstarted Put onDone = %v, want ErrClosed", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for unstarted Put onDone after queue Close")
+	}
+
+	select {
+	case err := <-delDone:
+		if !errors.Is(err, ErrClosed) {
+			t.Fatalf("unstarted Delete onDone = %v, want ErrClosed", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for unstarted Delete onDone after queue Close")
+	}
+
+	if !errors.Is(col.Err().Peek(), ErrClosed) {
+		t.Fatalf("col.Err() = %v, want ErrClosed", col.Err().Peek())
+	}
+	if _, exists := col.List().PeekKey("n2"); exists {
+		t.Fatal("unstarted Put n2 was not rolled back from List()")
+	}
+	if got, ok := col.List().PeekKey("n1"); !ok || got.Title != "Keep" {
+		t.Fatalf("unstarted Delete n1 was not rolled back in List(): got (%+v, %v)", got, ok)
+	}
+}
+
+func TestOpenWithFallbackExcludesVersionError(t *testing.T) {
+	mgr := NewMemoryManager()
+	ctx, owner := rx.NewRootContext(WithManager(context.Background(), mgr))
+	defer owner.Dispose()
+
+	mgr.SetOpenError(ErrVersion)
+	if _, degraded, err := OpenWithFallback(ctx, "ver_err_db", OpenOpts{}); !errors.Is(err, ErrVersion) || degraded {
+		t.Fatalf("OpenWithFallback(ErrVersion) = (degraded=%v, err=%v), want (false, ErrVersion)", degraded, err)
+	}
+
+	verErr := errors.New("idb: VersionError: requested version lower than existing")
+	mgr.SetOpenError(verErr)
+	if _, degraded, err := OpenWithFallback(ctx, "ver_str_db", OpenOpts{}); !errors.Is(err, verErr) || degraded {
+		t.Fatalf("OpenWithFallback(VersionError) = (degraded=%v, err=%v), want (false, VersionError)", degraded, err)
+	}
+
+	if isFallbackOpenError(browserOpenError{err: ErrVersion}) {
+		t.Fatal("isFallbackOpenError must return false for wrapped ErrVersion")
+	}
+	if isFallbackOpenError(browserOpenError{err: verErr}) {
+		t.Fatal("isFallbackOpenError must return false for wrapped VersionError")
+	}
+}

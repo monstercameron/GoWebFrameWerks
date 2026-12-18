@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -946,6 +947,102 @@ func TestBareRuleAsViewStyleItemAndMerge(t *testing.T) {
 	}
 	if len(mixedEntries) != len(expectedMixed.StyleEntries()) {
 		t.Fatalf("mixed MergeSheets entries len=%d != %d", len(mixedEntries), len(expectedMixed.StyleEntries()))
+	}
+}
+
+func TestValidateCSSValueBreakoutRejections(t *testing.T) {
+	// Comment open, unbalanced parens/brackets, and newlines inside quotes must all be rejected.
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.Color("red/*") })
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.Bg("linear-gradient(red,blue") })
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.FontFamily("x[") })
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.FontFamily("\"a\nb\"") })
+
+	for _, bad := range []string{
+		"red/*",
+		`"red/*"`,
+		"linear-gradient(red,blue",
+		"x[",
+		"(",
+		")",
+		"]",
+		"([)]",
+		"\"a\nb\"",
+		"'a\rb'",
+		"\"a\fb\"",
+	} {
+		if err := css.ValidateCSSValue(bad); err == nil {
+			t.Errorf("ValidateCSSValue(%q) = nil, want error", bad)
+		}
+	}
+
+	// Valid CSS values with '/', balanced '()'/'[]', and newlines outside quotes must still pass.
+	for _, good := range []string{
+		"rgb(255 0 0 / 0.5)",
+		"linear-gradient(90deg, #000080, #1084d0)",
+		"[main-start] 1fr [main-end]",
+		"\"a b\"\n\"c d\"",
+	} {
+		if err := css.ValidateCSSValue(good); err != nil {
+			t.Errorf("ValidateCSSValue(%q) = %v, want nil", good, err)
+		}
+	}
+
+	// tw.Class("bg-[red/*]") must be rejected.
+	if _, err := tw.Parse("bg-[red/*]"); err == nil {
+		t.Fatalf("tw.Parse(\"bg-[red/*]\") = nil, want error")
+	}
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Fatalf("expected tw.Class(\"bg-[red/*]\") to panic")
+			}
+		}()
+		_ = tw.Class("bg-[red/*]")
+	}()
+}
+
+func TestResponsiveBreakpointCascadeOrder(t *testing.T) {
+	rev := tw.Class("md:p-4 sm:p-2")
+	fwd := tw.Class("sm:p-2 md:p-4")
+
+	if rev.ClassName() != fwd.ClassName() {
+		t.Fatalf("responsive class hash mismatch: md-first=%q vs sm-first=%q", rev.ClassName(), fwd.ClassName())
+	}
+	entries := rev.StyleEntries()
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries for md:p-4 sm:p-2, got %d: %+v", len(entries), entries)
+	}
+	if !strings.Contains(entries[0].CSS, "@media (min-width: 640px)") {
+		t.Fatalf("entries[0] = %q, want 640px first", entries[0].CSS)
+	}
+	if !strings.Contains(entries[1].CSS, "@media (min-width: 768px)") {
+		t.Fatalf("entries[1] = %q, want 768px second", entries[1].CSS)
+	}
+
+	// Non-breakpoint variants keep order before ascending min-width breakpoints,
+	// and stacked dark + responsive variants also sort ascending.
+	mixed := css.Style(
+		css.Media("(min-width: 1024px)", css.Padding(css.Px(24))),
+		css.Hover(css.Bg("#eee")),
+		css.Dark(css.Media("(min-width: 768px)", css.Bg("#222"))),
+		css.Media("(min-width: 640px)", css.Padding(css.Px(12))),
+		css.Dark(css.Media("(min-width: 640px)", css.Bg("#111"))),
+	)
+	mEntries := mixed.StyleEntries()
+	if len(mEntries) != 5 {
+		t.Fatalf("expected 5 mixed entries, got %d: %+v", len(mEntries), mEntries)
+	}
+	if !strings.Contains(mEntries[0].CSS, ":hover") {
+		t.Fatalf("expected :hover first, got %q", mEntries[0].CSS)
+	}
+	if !strings.Contains(mEntries[1].CSS, "640px") || !strings.Contains(mEntries[2].CSS, "640px") {
+		t.Fatalf("expected both 640px variants before 768px, got [1]=%q [2]=%q", mEntries[1].CSS, mEntries[2].CSS)
+	}
+	if !strings.Contains(mEntries[3].CSS, "768px") {
+		t.Fatalf("expected 768px at index 3, got %q", mEntries[3].CSS)
+	}
+	if !strings.Contains(mEntries[4].CSS, "1024px") {
+		t.Fatalf("expected 1024px at index 4, got %q", mEntries[4].CSS)
 	}
 }
 

@@ -58,8 +58,12 @@ func newHistoryController(mux *Mux, rc *Context, ctx context.Context, onCommit f
 	}
 
 	if !hist.IsUndefined() && !hist.IsNull() {
-		hist.Set("scrollRestoration", "manual")
-		state := hist.Get("state")
+		var state js.Value
+		func() {
+			defer func() { _ = recover() }()
+			hist.Set("scrollRestoration", "manual")
+			state = hist.Get("state")
+		}()
 		if !state.IsUndefined() && !state.IsNull() && state.Type() == js.TypeObject {
 			v := state.Get("__fw_idx")
 			if v.Type() == js.TypeNumber {
@@ -229,7 +233,10 @@ func (hc *historyController) back() {
 	if disposed || hist.IsUndefined() || hist.IsNull() {
 		return
 	}
-	hist.Call("back")
+	func() {
+		defer func() { _ = recover() }()
+		hist.Call("back")
+	}()
 }
 
 func (hc *historyController) forward() {
@@ -251,7 +258,10 @@ func (hc *historyController) forward() {
 	if disposed || hist.IsUndefined() || hist.IsNull() {
 		return
 	}
-	hist.Call("forward")
+	func() {
+		defer func() { _ = recover() }()
+		hist.Call("forward")
+	}()
 }
 
 func (hc *historyController) formatBrowserURL(loc Location) string {
@@ -261,39 +271,86 @@ func (hc *historyController) formatBrowserURL(loc Location) string {
 	return formatURL(loc.Path, loc.RawQuery, loc.Hash)
 }
 
-func (hc *historyController) pushBrowserState(loc Location, idx int) {
-	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
-		hc.mu.Lock()
-		url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
-		if hc.idx+1 < len(hc.entries) {
-			hc.entries = hc.entries[:hc.idx+1]
-		}
+func (hc *historyController) pushMemoryEntryLocked(loc Location) {
+	url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	if hc.idx >= 0 && hc.idx+1 < len(hc.entries) {
+		hc.entries = hc.entries[:hc.idx+1]
+	}
+	hc.entries = append(hc.entries, url)
+	hc.idx = len(hc.entries) - 1
+}
+
+func (hc *historyController) replaceMemoryEntryLocked(loc Location) {
+	url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	if hc.idx >= 0 && hc.idx < len(hc.entries) {
+		hc.entries[hc.idx] = url
+	} else {
 		hc.entries = append(hc.entries, url)
 		hc.idx = len(hc.entries) - 1
+	}
+}
+
+func (hc *historyController) tryCallHistoryState(method string, hist js.Value, loc Location, idx int) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	state := js.Global().Get("Object").New()
+	state.Set("__fw_idx", idx)
+	hist.Call(method, state, "", hc.formatBrowserURL(loc))
+	return true
+}
+
+func (hc *historyController) pushBrowserState(loc Location, idx int) {
+	hc.mu.Lock()
+	hist := hc.historyObj
+	if hist.IsUndefined() || hist.IsNull() {
+		hc.pushMemoryEntryLocked(loc)
 		hc.mu.Unlock()
 		return
 	}
-	state := js.Global().Get("Object").New()
-	state.Set("__fw_idx", idx)
-	hc.historyObj.Call("pushState", state, "", hc.formatBrowserURL(loc))
+	hc.mu.Unlock()
+
+	if !hc.tryCallHistoryState("pushState", hist, loc, idx) {
+		var prevURL string
+		if hc.rc != nil {
+			prev := hc.rc.locSig.Peek()
+			prevURL = formatURL(prev.Path, prev.RawQuery, prev.Hash)
+		}
+		nextURL := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+
+		hc.mu.Lock()
+		// Degrade gracefully to in-memory history on SecurityError (e.g. srcdoc
+		// iframes) or Safari's pushState/replaceState rate limits.
+		hc.historyObj = js.Undefined()
+		if len(hc.entries) == 0 && prevURL != "" && prevURL != nextURL {
+			hc.entries = append(hc.entries, prevURL)
+			hc.idx = 0
+		}
+		hc.pushMemoryEntryLocked(loc)
+		hc.mu.Unlock()
+	}
 }
 
 func (hc *historyController) replaceBrowserState(loc Location, idx int) {
-	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
-		hc.mu.Lock()
-		url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
-		if hc.idx >= 0 && hc.idx < len(hc.entries) {
-			hc.entries[hc.idx] = url
-		} else {
-			hc.entries = append(hc.entries, url)
-			hc.idx = len(hc.entries) - 1
-		}
+	hc.mu.Lock()
+	hist := hc.historyObj
+	if hist.IsUndefined() || hist.IsNull() {
+		hc.replaceMemoryEntryLocked(loc)
 		hc.mu.Unlock()
 		return
 	}
-	state := js.Global().Get("Object").New()
-	state.Set("__fw_idx", idx)
-	hc.historyObj.Call("replaceState", state, "", hc.formatBrowserURL(loc))
+	hc.mu.Unlock()
+
+	if !hc.tryCallHistoryState("replaceState", hist, loc, idx) {
+		hc.mu.Lock()
+		// Degrade gracefully to in-memory history on SecurityError (e.g. srcdoc
+		// iframes) or Safari's pushState/replaceState rate limits.
+		hc.historyObj = js.Undefined()
+		hc.replaceMemoryEntryLocked(loc)
+		hc.mu.Unlock()
+	}
 }
 
 func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {

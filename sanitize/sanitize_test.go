@@ -271,7 +271,7 @@ func TestHTML(t *testing.T) {
 			name:   "self_closing_allowed_tag",
 			raw:    `<span title="x"/>after`,
 			policy: DefaultPolicy(),
-			want:   `<span title="x">after`,
+			want:   `<span title="x">after</span>`,
 		},
 		{
 			name:   "disallowed_tag_unwrapped",

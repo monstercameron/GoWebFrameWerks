@@ -1,6 +1,7 @@
 package h_test
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +48,49 @@ func TestGroupFlattensAndBundlesItems(t *testing.T) {
 	}
 	if txt := el.Items[3].(view.TextNode); txt.Content != "hello" {
 		t.Fatalf("item[3] = %#v, want TextNode(hello)", txt)
+	}
+}
+
+func TestWhenItemMultiPreservesAttributesStylesAndEvents(t *testing.T) {
+	if got := h.WhenItem(false, h.ID("x"), h.Role("button")); got != nil {
+		t.Fatalf("WhenItem(false, ...) = %#v, want nil", got)
+	}
+
+	clicked := false
+	multi := h.WhenItem(true,
+		h.ID("save-btn"),
+		h.Aria("label", "Save"),
+		view.StaticStyle{ClassName: "btn-primary"},
+		h.On("click", func(h.Event) { clicked = true }),
+		h.T("Save"),
+	)
+	if _, isFrag := multi.(*view.FragmentNode); isFrag {
+		t.Fatalf("WhenItem(true, ...) returned *view.FragmentNode, want flattened ItemGroup")
+	}
+
+	btn := h.Button(multi).(*view.ElementNode)
+	if len(btn.Items) != 5 {
+		t.Fatalf("Button items len = %d, want 5 (got %#v)", len(btn.Items), btn.Items)
+	}
+	if a, ok := btn.Items[0].(view.Attr); !ok || a.Name != "id" || a.Value != "save-btn" {
+		t.Fatalf("item[0] = %#v, want id=save-btn", btn.Items[0])
+	}
+	if a, ok := btn.Items[1].(view.Attr); !ok || a.Name != "aria-label" || a.Value != "Save" {
+		t.Fatalf("item[1] = %#v, want aria-label=Save", btn.Items[1])
+	}
+	if s, ok := btn.Items[2].(view.StaticStyle); !ok || s.ClassName != "btn-primary" {
+		t.Fatalf("item[2] = %#v, want StaticStyle(btn-primary)", btn.Items[2])
+	}
+	ev, ok := btn.Items[3].(view.EventHandler)
+	if !ok || ev.Event != "click" {
+		t.Fatalf("item[3] = %#v, want click EventHandler", btn.Items[3])
+	}
+	ev.Fn(view.EventData{Type: "click"})
+	if !clicked {
+		t.Fatal("click handler inside WhenItem was not invoked")
+	}
+	if txt, ok := btn.Items[4].(view.TextNode); !ok || txt.Content != "Save" {
+		t.Fatalf("item[4] = %#v, want TextNode(Save)", btn.Items[4])
 	}
 }
 
@@ -200,6 +244,48 @@ func TestShortcutMatchingAndModifiers(t *testing.T) {
 			wantPrevent: true,
 		},
 		{
+			name:        "mod_plus_literal_with_shift_held",
+			combo:       "Mod++",
+			event:       view.EventData{Type: "keydown", Key: "+", CtrlKey: true, ShiftKey: true},
+			wantMatch:   true,
+			wantPrevent: true,
+		},
+		{
+			name:        "question_mark_with_shift_held",
+			combo:       "?",
+			event:       view.EventData{Type: "keydown", Key: "?", ShiftKey: true},
+			wantMatch:   true,
+			wantPrevent: true,
+		},
+		{
+			name:        "bang_with_shift_held",
+			combo:       "!",
+			event:       view.EventData{Type: "keydown", Key: "!", ShiftKey: true},
+			wantMatch:   true,
+			wantPrevent: true,
+		},
+		{
+			name:        "slash_with_shift_held_intl_layout",
+			combo:       "Meta+/",
+			event:       view.EventData{Type: "keydown", Key: "/", MetaKey: true, ShiftKey: true},
+			wantMatch:   true,
+			wantPrevent: true,
+		},
+		{
+			name:        "explicit_shift_question_requires_shift",
+			combo:       "Shift+?",
+			event:       view.EventData{Type: "keydown", Key: "?", ShiftKey: false},
+			wantMatch:   false,
+			wantPrevent: false,
+		},
+		{
+			name:        "explicit_shift_question_matches_shift",
+			combo:       "Shift+?",
+			event:       view.EventData{Type: "keydown", Key: "?", ShiftKey: true},
+			wantMatch:   true,
+			wantPrevent: true,
+		},
+		{
 			name:        "space_alias",
 			combo:       "Ctrl+Space",
 			event:       view.EventData{Type: "keydown", Key: " ", CtrlKey: true},
@@ -271,8 +357,8 @@ func TestShortcutEventOptions(t *testing.T) {
 	})
 
 	t.Run("stop_applies_only_on_match", func(t *testing.T) {
-		called := 0
-		item := h.Shortcut("Escape", func(h.Event) { called++ }, h.Stop(), h.Capture(), h.Throttle(25*time.Millisecond))
+		var called atomic.Int32
+		item := h.Shortcut("Escape", func(h.Event) { called.Add(1) }, h.Stop(), h.Capture(), h.Throttle(25*time.Millisecond))
 		gh := item.(view.GlobalEventHandler)
 
 		if gh.Handler.Stop {
@@ -281,8 +367,8 @@ func TestShortcutEventOptions(t *testing.T) {
 		if !gh.Handler.Capture {
 			t.Fatalf("expected Capture=true forwarded to OnDocument")
 		}
-		if gh.Handler.Throttle != 25*time.Millisecond {
-			t.Fatalf("expected Throttle=25ms forwarded, got %v", gh.Handler.Throttle)
+		if gh.Handler.Throttle != 0 || gh.Handler.Debounce != 0 {
+			t.Fatalf("Throttle/Debounce must be applied inside Shortcut (not listener-level) so PreventDefault stays synchronous; got throttle=%v debounce=%v", gh.Handler.Throttle, gh.Handler.Debounce)
 		}
 
 		stopped := false
@@ -291,8 +377,8 @@ func TestShortcutEventOptions(t *testing.T) {
 			Key:    "a",
 			StopFn: func() { stopped = true },
 		})
-		if stopped || called != 0 {
-			t.Fatalf("unrelated key triggered stop=%v called=%d", stopped, called)
+		if stopped || called.Load() != 0 {
+			t.Fatalf("unrelated key triggered stop=%v called=%d", stopped, called.Load())
 		}
 
 		gh.Handler.Fn(view.EventData{
@@ -300,8 +386,72 @@ func TestShortcutEventOptions(t *testing.T) {
 			Key:    "Escape",
 			StopFn: func() { stopped = true },
 		})
-		if !stopped || called != 1 {
-			t.Fatalf("matching key got stop=%v called=%d, want true, 1", stopped, called)
+		if !stopped || called.Load() != 1 {
+			t.Fatalf("matching key got stop=%v called=%d, want true, 1", stopped, called.Load())
+		}
+	})
+
+	t.Run("debounce_prevents_default_synchronously_and_debounces_fn", func(t *testing.T) {
+		var called atomic.Int32
+		item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Debounce(30*time.Millisecond))
+		gh := item.(view.GlobalEventHandler)
+
+		if gh.Handler.Debounce != 0 {
+			t.Fatalf("listener-level Debounce must be 0, got %v", gh.Handler.Debounce)
+		}
+
+		preventCount := 0
+		for i := 0; i < 3; i++ {
+			gh.Handler.Fn(view.EventData{
+				Type:      "keydown",
+				Key:       "s",
+				CtrlKey:   true,
+				PreventFn: func() { preventCount++ },
+			})
+		}
+		if preventCount != 3 {
+			t.Fatalf("synchronous preventCount = %d, want 3 (Ctrl+S must never leak to browser Save dialog)", preventCount)
+		}
+		if called.Load() != 0 {
+			t.Fatalf("debounced fn ran immediately: called = %d, want 0", called.Load())
+		}
+
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) && called.Load() == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if called.Load() != 1 {
+			t.Fatalf("after debounce window: called = %d, want 1", called.Load())
+		}
+	})
+
+	t.Run("throttle_prevents_default_synchronously_on_throttled_presses", func(t *testing.T) {
+		var called atomic.Int32
+		item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Throttle(40*time.Millisecond))
+		gh := item.(view.GlobalEventHandler)
+
+		preventCount := 0
+		for i := 0; i < 3; i++ {
+			gh.Handler.Fn(view.EventData{
+				Type:      "keydown",
+				Key:       "s",
+				CtrlKey:   true,
+				PreventFn: func() { preventCount++ },
+			})
+		}
+		if preventCount != 3 {
+			t.Fatalf("synchronous preventCount = %d, want 3", preventCount)
+		}
+		if called.Load() != 1 {
+			t.Fatalf("leading-edge throttle called = %d, want 1", called.Load())
+		}
+
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) && called.Load() < 2 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if called.Load() != 2 {
+			t.Fatalf("after trailing-edge throttle: called = %d, want 2", called.Load())
 		}
 	})
 }

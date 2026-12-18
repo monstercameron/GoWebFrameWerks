@@ -1,0 +1,264 @@
+{
+  "timestamp": "2026-12-18T14:46:55.426Z",
+  "platform": "win32",
+  "arch": "arm64",
+  "goVersion": "go version go1.27.3 windows/arm64",
+  "nodeVersion": "v26.13.0",
+  "browserEngine": "cdp",
+  "browser": "chrome-headless-shell.exe",
+  "wasm": {
+    "name": "app.5fc7304daf76.wasm",
+    "rawBytes": 5793711,
+    "gzipBytes": 1555395
+  },
+  "runsPerRoute": 2,
+  "workerCounts": [
+    1,
+    2,
+    4
+  ],
+  "routes": {
+    "parallel": {
+      "route": "/parallel",
+      "crossOriginIsolated": false,
+      "extraWasmFetches": 0,
+      "coldStartSingleWorkerMs": {
+        "count": 2,
+        "min": 43.5,
+        "p50": 45.5,
+        "mean": 45.5,
+        "p95": 47.5,
+        "max": 47.5,
+        "samples": [
+          47.5,
+          43.5
+        ]
+      },
+      "firstTaskRoundTripMs": {
+        "count": 2,
+        "min": 3.5,
+        "p50": 4.3,
+        "mean": 4.3,
+        "p95": 5.1,
+        "max": 5.1,
+        "samples": [
+          5.1,
+          3.5
+        ]
+      },
+      "baselineHeap": {
+        "mainHeapUsedBytes": 827672,
+        "mainHeapTotalBytes": 1310720,
+        "perfJSHeapUsedBytes": 827672,
+        "attachedWorkerCount": 2,
+        "workerHeapUsedBytes": 1132624,
+        "workerHeapTotalBytes": 2621440,
+        "combinedHeapUsedBytes": 1960296,
+        "perWorkerHeaps": [
+          {
+            "usedBytes": 566312,
+            "totalBytes": 1310720
+          },
+          {
+            "usedBytes": 566312,
+            "totalBytes": 1310720
+          }
+        ],
+        "uaMemoryBytes": null
+      },
+      "workerScaling": {
+        "1": {
+          "workerCount": 1,
+          "batchWallMs": 37.8,
+          "perWorkerSpawnMs": [
+            37.5
+          ],
+          "maxWorkerSpawnMs": 37.5,
+          "attachedWorkerTargets": 3,
+          "heap": {
+            "mainHeapUsedBytes": 832760,
+            "workerHeapUsedBytes": 1696000,
+            "workerHeapTotalBytes": 3932160,
+            "combinedHeapUsedBytes": 2528760,
+            "combinedHeapDeltaBytes": 568464,
+            "workerHeapDeltaBytes": 563376,
+            "perWorkerHeapDeltaBytes": 568464,
+            "avgWorkerHeapUsedBytes": 565333,
+            "uaMemoryBytes": null,
+            "uaMemoryDeltaBytes": null,
+            "uaMemoryPerWorkerBytes": null
+          }
+        },
+        "2": {
+          "workerCount": 2,
+          "batchWallMs": 71.5,
+          "perWorkerSpawnMs": [
+            70.4,
+            70.5
+          ],
+          "maxWorkerSpawnMs": 70.5,
+          "attachedWorkerTargets": 4,
+          "heap": {
+            "mainHeapUsedBytes": 832996,
+            "workerHeapUsedBytes": 2257124,
+            "workerHeapTotalBytes": 5242880,
+            "combinedHeapUsedBytes": 3090120,
+            "combinedHeapDeltaBytes": 1129824,
+            "workerHeapDeltaBytes": 1124500,
+            "perWorkerHeapDeltaBytes": 564912,
+            "avgWorkerHeapUsedBytes": 564281,
+            "uaMemoryBytes": null,
+            "uaMemoryDeltaBytes": null,
+            "uaMemoryPerWorkerBytes": null
+          }
+        },
+        "4": {
+          "workerCount": 4,
+          "batchWallMs": 94.1,
+          "perWorkerSpawnMs": [
+            93,
+            92.8,
+            91.6,
+            91.7
+          ],
+          "maxWorkerSpawnMs": 93,
+          "attachedWorkerTargets": 6,
+          "heap": {
+            "mainHeapUsedBytes": 833468,
+            "workerHeapUsedBytes": 3371528,
+            "workerHeapTotalBytes": 7864320,
+            "combinedHeapUsedBytes": 4204996,
+            "combinedHeapDeltaBytes": 2244700,
+            "workerHeapDeltaBytes": 2238904,
+            "perWorkerHeapDeltaBytes": 561175,
+            "avgWorkerHeapUsedBytes": 561921,
+            "uaMemoryBytes": null,
+            "uaMemoryDeltaBytes": null,
+            "uaMemoryPerWorkerBytes": null
+          }
+        }
+      }
+    },
+    "coi": {
+      "route": "/coi",
+      "crossOriginIsolated": true,
+      "extraWasmFetches": 0,
+      "coldStartSingleWorkerMs": {
+        "count": 2,
+        "min": 32.085,
+        "p50": 39.765,
+        "mean": 39.765,
+        "p95": 47.445,
+        "max": 47.445,
+        "samples": [
+          47.445,
+          32.085
+        ]
+      },
+      "firstTaskRoundTripMs": {
+        "count": 2,
+        "min": 3.39,
+        "p50": 3.87,
+        "mean": 3.87,
+        "p95": 4.35,
+        "max": 4.35,
+        "samples": [
+          4.35,
+          3.39
+        ]
+      },
+      "baselineHeap": {
+        "mainHeapUsedBytes": 845052,
+        "mainHeapTotalBytes": 1310720,
+        "perfJSHeapUsedBytes": 845052,
+        "attachedWorkerCount": 2,
+        "workerHeapUsedBytes": 1131872,
+        "workerHeapTotalBytes": 2621440,
+        "combinedHeapUsedBytes": 1976924,
+        "perWorkerHeaps": [
+          {
+            "usedBytes": 565936,
+            "totalBytes": 1310720
+          },
+          {
+            "usedBytes": 565936,
+            "totalBytes": 1310720
+          }
+        ],
+        "uaMemoryBytes": null
+      },
+      "workerScaling": {
+        "1": {
+          "workerCount": 1,
+          "batchWallMs": 36.26,
+          "perWorkerSpawnMs": [
+            36.055
+          ],
+          "maxWorkerSpawnMs": 36.055,
+          "attachedWorkerTargets": 3,
+          "heap": {
+            "mainHeapUsedBytes": 856204,
+            "workerHeapUsedBytes": 1695184,
+            "workerHeapTotalBytes": 3932160,
+            "combinedHeapUsedBytes": 2551388,
+            "combinedHeapDeltaBytes": 574464,
+            "workerHeapDeltaBytes": 563312,
+            "perWorkerHeapDeltaBytes": 574464,
+            "avgWorkerHeapUsedBytes": 565061,
+            "uaMemoryBytes": null,
+            "uaMemoryDeltaBytes": null,
+            "uaMemoryPerWorkerBytes": null
+          }
+        },
+        "2": {
+          "workerCount": 2,
+          "batchWallMs": 64.535,
+          "perWorkerSpawnMs": [
+            63.14,
+            63.18
+          ],
+          "maxWorkerSpawnMs": 63.18,
+          "attachedWorkerTargets": 4,
+          "heap": {
+            "mainHeapUsedBytes": 857696,
+            "workerHeapUsedBytes": 2255336,
+            "workerHeapTotalBytes": 5242880,
+            "combinedHeapUsedBytes": 3113032,
+            "combinedHeapDeltaBytes": 1136108,
+            "workerHeapDeltaBytes": 1123464,
+            "perWorkerHeapDeltaBytes": 568054,
+            "avgWorkerHeapUsedBytes": 563834,
+            "uaMemoryBytes": null,
+            "uaMemoryDeltaBytes": null,
+            "uaMemoryPerWorkerBytes": null
+          }
+        },
+        "4": {
+          "workerCount": 4,
+          "batchWallMs": 92.05,
+          "perWorkerSpawnMs": [
+            87.99,
+            87.33,
+            90.59,
+            86.63
+          ],
+          "maxWorkerSpawnMs": 90.59,
+          "attachedWorkerTargets": 6,
+          "heap": {
+            "mainHeapUsedBytes": 859424,
+            "workerHeapUsedBytes": 3370856,
+            "workerHeapTotalBytes": 7864320,
+            "combinedHeapUsedBytes": 4230280,
+            "combinedHeapDeltaBytes": 2253356,
+            "workerHeapDeltaBytes": 2238984,
+            "perWorkerHeapDeltaBytes": 563339,
+            "avgWorkerHeapUsedBytes": 561809,
+            "uaMemoryBytes": null,
+            "uaMemoryDeltaBytes": null,
+            "uaMemoryPerWorkerBytes": null
+          }
+        }
+      }
+    }
+  }
+}

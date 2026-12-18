@@ -5,6 +5,7 @@ package a11y
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -34,9 +35,33 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		s.mu.Unlock()
 	}
 
+	var released atomic.Bool
+	applyInitialFocus := func() bool {
+		if opts.InitialFocus != nil && opts.InitialFocus.IsConnected() {
+			opts.InitialFocus.Focus()
+			return true
+		}
+		return false
+	}
+
+	if !applyInitialFocus() {
+		if ref != nil && ref.IsConnected() {
+			ref.Focus()
+		}
+		if opts.InitialFocus != nil {
+			rx.AfterCommit(ctx, func() {
+				if released.Load() {
+					return
+				}
+				applyInitialFocus()
+			})
+		}
+	}
+
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
+			released.Store(true)
 			if s == nil || rec == nil {
 				return
 			}

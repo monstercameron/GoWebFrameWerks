@@ -186,3 +186,85 @@ func TestJSONLDDoubleEscapedScriptCommentBreakout(t *testing.T) {
 		t.Fatalf("RenderHTML() = %s, missing expected escaped JSON-LD", rendered)
 	}
 }
+
+func TestPreloadAlternateAndRobots(t *testing.T) {
+	c := head.NewCollector()
+
+	c.Add(head.Robots("index, follow").(view.HeadDirective))
+	c.Add(head.Preload("/fonts/inter.woff2", "font",
+		head.WithCrossOrigin("anonymous"),
+		head.WithPreloadType("font/woff2"),
+		head.WithFetchPriority("high"),
+	).(view.HeadDirective))
+	// Deepest-wins update for same (href, as) preload.
+	c.Add(head.Preload("/fonts/inter.woff2", "font",
+		head.WithCrossOrigin("use-credentials"),
+		head.WithPreloadType("font/woff2"),
+		head.WithFetchPriority("low"),
+	).(view.HeadDirective))
+	// Unsafe preload URL sanitized via sanitize.URL.
+	c.Add(head.Preload("javascript:alert(1)", "script").(view.HeadDirective))
+	// Empty href ignored.
+	c.Add(head.Preload("", "image").(view.HeadDirective))
+
+	c.Add(head.Alternate("en", "https://example.com/en").(view.HeadDirective))
+	c.Add(head.Alternate("es", "https://example.com/es").(view.HeadDirective))
+	// Deepest-wins update for same hreflang.
+	c.Add(head.Alternate("es", "https://example.com/es-mx").(view.HeadDirective))
+	// Unsafe alternate URL sanitized.
+	c.Add(head.Alternate("fr", "javascript:alert(2)").(view.HeadDirective))
+	// Empty hreflang or href ignored.
+	c.Add(head.Alternate("", "https://example.com/none").(view.HeadDirective))
+	c.Add(head.Alternate("de", "").(view.HeadDirective))
+
+	// Deepest-wins override for Robots.
+	c.Add(head.Robots("noindex, nofollow").(view.HeadDirective))
+
+	snap := c.Snapshot()
+	if got := snap.Meta["robots"]; got != "noindex, nofollow" {
+		t.Errorf("Meta[robots] = %q, want %q", got, "noindex, nofollow")
+	}
+	if len(snap.Preloads) != 2 {
+		t.Fatalf("len(Preloads) = %d, want 2: %+v", len(snap.Preloads), snap.Preloads)
+	}
+	if snap.Preloads[0].Href != "/fonts/inter.woff2" || snap.Preloads[0].CrossOrigin != "use-credentials" || snap.Preloads[0].FetchPriority != "low" {
+		t.Errorf("Preloads[0] = %+v", snap.Preloads[0])
+	}
+	if snap.Preloads[1].Href != "about:blank" || snap.Preloads[1].As != "script" {
+		t.Errorf("Preloads[1] = %+v, want about:blank script", snap.Preloads[1])
+	}
+	if len(snap.Alternates) != 3 {
+		t.Fatalf("len(Alternates) = %d, want 3: %+v", len(snap.Alternates), snap.Alternates)
+	}
+	if snap.Alternates[0] != (head.AlternateLink{Hreflang: "en", Href: "https://example.com/en"}) {
+		t.Errorf("Alternates[0] = %+v", snap.Alternates[0])
+	}
+	if snap.Alternates[1] != (head.AlternateLink{Hreflang: "es", Href: "https://example.com/es-mx"}) {
+		t.Errorf("Alternates[1] = %+v", snap.Alternates[1])
+	}
+	if snap.Alternates[2] != (head.AlternateLink{Hreflang: "fr", Href: "about:blank"}) {
+		t.Errorf("Alternates[2] = %+v", snap.Alternates[2])
+	}
+
+	// Mutating Snapshot must not mutate Collector.
+	snap.Preloads[0].Href = "mutated"
+	snap.Alternates[0].Href = "mutated"
+	if c.Snapshot().Preloads[0].Href != "/fonts/inter.woff2" || c.Snapshot().Alternates[0].Href != "https://example.com/en" {
+		t.Error("Collector mutated via Snapshot")
+	}
+
+	rendered := c.RenderHTML()
+	wants := []string{
+		`<meta name="robots" content="noindex, nofollow" data-fw-head>`,
+		`<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin="use-credentials" fetchpriority="low" data-fw-head>`,
+		`<link rel="preload" href="about:blank" as="script" data-fw-head>`,
+		`<link rel="alternate" hreflang="en" href="https://example.com/en" data-fw-head>`,
+		`<link rel="alternate" hreflang="es" href="https://example.com/es-mx" data-fw-head>`,
+		`<link rel="alternate" hreflang="fr" href="about:blank" data-fw-head>`,
+	}
+	for _, w := range wants {
+		if !strings.Contains(rendered, w) {
+			t.Errorf("RenderHTML() missing %q\ngot: %s", w, rendered)
+		}
+	}
+}

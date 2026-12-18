@@ -20,7 +20,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
-func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP bool) http.Handler {
+func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamURL := ""
 		if upstreamURLFn != nil {
@@ -30,7 +30,7 @@ func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, dist
 			if target, err := url.Parse(upstreamURL); err == nil {
 				proxy := httputil.NewSingleHostReverseProxy(target)
 				proxy.ModifyResponse = func(resp *http.Response) error {
-					return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP)
+					return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot)
 				}
 				proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 					// Brief retry window during managed server restarts.
@@ -58,7 +58,7 @@ func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, dist
 						resp, reqErr := http.DefaultTransport.RoundTrip(retryReq)
 						if reqErr == nil {
 							defer resp.Body.Close()
-							_ = rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP)
+							_ = rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot)
 							copyHeaders(w.Header(), resp.Header)
 							w.WriteHeader(resp.StatusCode)
 							_, _ = io.Copy(w, resp.Body)
@@ -72,7 +72,7 @@ func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, dist
 			}
 		}
 		// Fallback static / dev shell handler when no upstream server is running.
-		serveLocalDevFallback(w, r, projectDir, publicDir, distDir, browserToken, devHost, strictCSP)
+		serveLocalDevFallback(w, r, projectDir, publicDir, distDir, browserToken, devHost, strictCSP, stateSnapshot)
 	})
 }
 
@@ -110,7 +110,7 @@ func readDevManifest(projectDir, distDir string) (config.Manifest, bool) {
 	return config.Manifest{}, false
 }
 
-func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP bool) {
+func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool) {
 	cleanPath := filepath.Clean(r.URL.Path)
 	if cleanPath == "/" || cleanPath == "." || cleanPath == string(filepath.Separator) {
 		cleanPath = "index.html"
@@ -134,7 +134,7 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 			_ = root.Close()
 			if readErr == nil {
 				if strings.HasSuffix(strings.ToLower(relSlash), ".html") {
-					body := injectDevMeta(data, browserToken)
+					body := injectDevMeta(data, browserToken, stateSnapshot)
 					applyDevCSPHeaders(w.Header(), devHost, strictCSP)
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					w.WriteHeader(http.StatusOK)
@@ -158,7 +158,7 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 
 	// Default dev HTML shell referencing wasm_exec.js, built loader from manifest, and /_fw/dev/client.js.
 	shell := buildDevFallbackHTML(projectDir, distDir)
-	body := injectDevMeta(shell, browserToken)
+	body := injectDevMeta(shell, browserToken, stateSnapshot)
 	applyDevCSPHeaders(w.Header(), devHost, strictCSP)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -338,7 +338,7 @@ func devAssetContentType(name string, data []byte) string {
 	return "application/octet-stream"
 }
 
-func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP bool) error {
+func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP, stateSnapshot bool) error {
 	ct := resp.Header.Get("Content-Type")
 	if !strings.Contains(strings.ToLower(ct), "text/html") {
 		return nil
@@ -348,7 +348,7 @@ func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, s
 	if err != nil {
 		return err
 	}
-	modified := injectDevMeta(raw, browserToken)
+	modified := injectDevMeta(raw, browserToken, stateSnapshot)
 	resp.Body = io.NopCloser(bytes.NewReader(modified))
 	resp.ContentLength = int64(len(modified))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(modified)))
@@ -356,12 +356,18 @@ func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, s
 	return nil
 }
 
-// injectDevMeta injects ONLY <meta name="fw-dev" content="1"> and
-// <meta name="fw-dev-session" content="<token>"> — zero inline <script> or <style>.
-func injectDevMeta(htmlBytes []byte, browserToken string) []byte {
+// injectDevMeta injects ONLY <meta name="fw-dev" content="1">,
+// <meta name="fw-dev-session" content="<token>">, and
+// <meta name="fw-dev-state-snapshot" content="1|0"> — zero inline <script> or <style>.
+func injectDevMeta(htmlBytes []byte, browserToken string, stateSnapshot bool) []byte {
+	snapVal := "0"
+	if stateSnapshot {
+		snapVal = "1"
+	}
 	metaTags := fmt.Sprintf(
-		`<meta name="fw-dev" content="1"><meta name="fw-dev-session" content="%s">`,
+		`<meta name="fw-dev" content="1"><meta name="fw-dev-session" content="%s"><meta name="fw-dev-state-snapshot" content="%s">`,
 		browserToken,
+		snapVal,
 	)
 	lower := bytes.ToLower(htmlBytes)
 	if idx := bytes.Index(lower, []byte("</head>")); idx >= 0 {

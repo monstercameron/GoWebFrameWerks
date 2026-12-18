@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall/js"
 	"time"
 
@@ -58,6 +59,7 @@ type Upgrader struct {
 	jsDB      js.Value
 	tx        js.Value
 	setErr    func(error)
+	abandoned *atomic.Bool
 	memStores map[string]*memStore
 	pending   []backfillJob
 }
@@ -189,6 +191,11 @@ func (u *Upgrader) runBackfills(jobs []backfillJob, onDone func()) {
 		})
 	}
 	onSuccess = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		if u.abandoned != nil && u.abandoned.Load() {
+			cleanup()
+			safeAbortJS(u.tx)
+			return nil
+		}
 		cursor := req.Get("result")
 		if cursor.IsNull() || cursor.IsUndefined() {
 			cleanup()
@@ -251,6 +258,9 @@ func classifyJSOpenPanic(r any) error {
 		msg = v.Error()
 	default:
 		return ErrSecurity
+	}
+	if strings.Contains(msg, "VersionError") {
+		return wrappedSentinel{sentinel: ErrVersion, detail: msg}
 	}
 	if strings.Contains(msg, "SecurityError") {
 		return ErrSecurity
@@ -323,6 +333,7 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 
 	var mu sync.Mutex
 	var done bool
+	var abandoned atomic.Bool
 	var blockedTimer *time.Timer
 	var cleanupOnce sync.Once
 	finish := func(db js.Value, err error) bool {
@@ -352,17 +363,29 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 	}
 
 	onUpgrade = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		tx := req.Get("transaction")
+		if abandoned.Load() {
+			safeAbortJS(tx)
+			return nil
+		}
 		ev := args[0]
 		oldVer := ev.Get("oldVersion").Int()
 		jsDB := req.Get("result")
-		tx := req.Get("transaction")
-		up := &Upgrader{jsDB: jsDB, tx: tx, setErr: setUpgradeErr}
+		up := &Upgrader{jsDB: jsDB, tx: tx, setErr: setUpgradeErr, abandoned: &abandoned}
 		var runStep func(v int)
 		runStep = func(v int) {
 			for v < len(opts.Migrations) {
+				if abandoned.Load() {
+					safeAbortJS(tx)
+					return
+				}
 				up.pending = nil
 				if err := opts.Migrations[v].Up(up); err != nil {
 					setUpgradeErr(err)
+					safeAbortJS(tx)
+					return
+				}
+				if abandoned.Load() {
 					safeAbortJS(tx)
 					return
 				}
@@ -383,10 +406,19 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 	})
 
 	onBlocked = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		if abandoned.Load() {
+			return nil
+		}
 		mu.Lock()
 		if !done && blockedTimer == nil {
 			blockedTimer = time.AfterFunc(opts.blockedTimeout(), func() {
-				finish(js.Undefined(), ErrBlocked)
+				mu.Lock()
+				if !done {
+					abandoned.Store(true)
+					done = true
+					ch <- openRes{err: ErrBlocked}
+				}
+				mu.Unlock()
 			})
 		}
 		mu.Unlock()
@@ -395,22 +427,30 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 
 	onSuccess = js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		dbVal := req.Get("result")
-		if !finish(dbVal, nil) {
-			if !dbVal.IsUndefined() && !dbVal.IsNull() {
-				dbVal.Call("close")
-			}
+		cleanup()
+		if abandoned.Load() || !finish(dbVal, nil) {
+			safeCloseJS(dbVal)
 		}
 		return nil
 	})
 
 	onError = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		cleanup()
+		if abandoned.Load() {
+			return nil
+		}
 		upgradeErrMu.Lock()
 		uErr := upgradeErr
 		upgradeErrMu.Unlock()
 		if uErr != nil {
 			finish(js.Undefined(), migrationError{err: uErr})
 		} else {
-			finish(js.Undefined(), browserOpenError{err: jsErr(req.Get("error"))})
+			err := jsErr(req.Get("error"))
+			if errors.Is(err, ErrVersion) {
+				finish(js.Undefined(), err)
+			} else {
+				finish(js.Undefined(), browserOpenError{err: err})
+			}
 		}
 		return nil
 	})
@@ -422,7 +462,6 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 
 	select {
 	case res := <-ch:
-		cleanup()
 		if res.err != nil {
 			return nil, res.err
 		}
@@ -442,6 +481,7 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 		mu.Lock()
 		wasDone := done
 		if !done {
+			abandoned.Store(true)
 			done = true
 			if blockedTimer != nil {
 				blockedTimer.Stop()
@@ -451,13 +491,12 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 		if wasDone {
 			select {
 			case res := <-ch:
-				if res.err == nil && !res.db.IsUndefined() && !res.db.IsNull() {
-					res.db.Call("close")
+				if res.err == nil {
+					safeCloseJS(res.db)
 				}
 			default:
 			}
 		}
-		cleanup()
 		return nil, ctx.Err()
 	}
 }
@@ -615,6 +654,16 @@ func safeAbortJS(tx js.Value) {
 		_ = recover()
 	}()
 	tx.Call("abort")
+}
+
+func safeCloseJS(db js.Value) {
+	if db.IsUndefined() || db.IsNull() {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	db.Call("close")
 }
 
 // Fut wraps a pending IDBRequest inside an active Tx.
@@ -1104,13 +1153,49 @@ func jsToBytes(v js.Value) []byte {
 	return out
 }
 
+type wrappedSentinel struct {
+	sentinel error
+	detail   string
+}
+
+func (e wrappedSentinel) Error() string {
+	if e.detail == "" {
+		return e.sentinel.Error()
+	}
+	return e.sentinel.Error() + ": " + e.detail
+}
+
+func (e wrappedSentinel) Unwrap() error { return e.sentinel }
+
 func jsErr(v js.Value) error {
 	if v.IsUndefined() || v.IsNull() {
 		return errors.New("idb: transaction aborted")
 	}
-	msg := v.Get("message")
-	if msg.Type() == js.TypeString && msg.String() != "" {
-		return errors.New("idb: " + msg.String())
+	var name, detail string
+	if v.Type() == js.TypeObject || v.Type() == js.TypeFunction {
+		if n := v.Get("name"); n.Type() == js.TypeString {
+			name = n.String()
+		}
+		if m := v.Get("message"); m.Type() == js.TypeString {
+			detail = m.String()
+		}
+	}
+	switch name {
+	case "VersionError":
+		return wrappedSentinel{sentinel: ErrVersion, detail: detail}
+	case "SecurityError":
+		return wrappedSentinel{sentinel: ErrSecurity, detail: detail}
+	case "ConstraintError":
+		return wrappedSentinel{sentinel: ErrConstraint, detail: detail}
+	}
+	if name != "" && detail != "" {
+		return errors.New("idb: " + name + ": " + detail)
+	}
+	if detail != "" {
+		return errors.New("idb: " + detail)
+	}
+	if name != "" {
+		return errors.New("idb: " + name)
 	}
 	return errors.New("idb: " + v.String())
 }

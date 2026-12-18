@@ -710,9 +710,8 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	st.serializeElement(ctx, owner, el, false)
 
 	htmlStr := b.String()
-	putBuilder(b)
-
 	if htmlStr == "" {
+		putBuilder(b)
 		return js.Undefined(), true
 	}
 
@@ -727,16 +726,16 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 			}()
 			batchID = rt.domBridge.mountHTML.Invoke(parent, beforeNode, htmlStr, st.needEls, false).Int()
 		}()
+		putBuilder(b)
 		if !ok {
 			batch.aborted = true
 			rt.js.canUseTemplateHTML = false
 			return js.Undefined(), false
 		}
 		batch.id = int32(batchID)
-		st.resolveEager()
+		rootEl := st.resolveEager()
 		st.runPostMount()
-		var rootEl js.Value
-		if st.needEls && batchID != 0 {
+		if (rootEl.IsUndefined() || rootEl.IsNull()) && st.needEls && batchID != 0 {
 			rootEl = rt.domBridge.getEl.Invoke(batchID, 0)
 		}
 		if batch.refs == 0 {
@@ -768,6 +767,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 		}()
 		tpl.Set("innerHTML", htmlStr)
 	}()
+	putBuilder(b)
 	if !ok {
 		batch.aborted = true
 		rt.js.canUseTemplateHTML = false
@@ -793,12 +793,13 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	return rootEl, true
 }
 
-func (st *serializeState) resolveEager() {
+func (st *serializeState) resolveEager() js.Value {
 	if len(st.eager) == 0 && len(st.textAnchors) == 0 {
-		return
+		return js.Undefined()
 	}
 	lastIdx := -1
 	var lastEl js.Value
+	var elem0 js.Value
 
 	getEl := func(idx int) js.Value {
 		if idx == lastIdx {
@@ -806,6 +807,9 @@ func (st *serializeState) resolveEager() {
 		}
 		lastIdx = idx
 		lastEl = st.batch.getEl(idx)
+		if idx == 0 {
+			elem0 = lastEl
+		}
 		return lastEl
 	}
 
@@ -902,6 +906,7 @@ func (st *serializeState) resolveEager() {
 			st.rt.inSVG = prevInSVG
 		}
 	}
+	return elem0
 }
 
 func (st *serializeState) runPostMount() {
@@ -1158,14 +1163,14 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		}
 	}
 
-	// Pass 2: multiple children -> iterate el.Items in place without allocating a children slice.
+	// Pass 2: multiple children -> iterate from firstChildIdx in place without allocating a children slice.
 	prevHasChildMut := st.hasChildMut
 	textStart := len(st.textAnchors)
 	st.hasChildMut = false
 	childNodeIdx := 0
 	prevWasText := false
-	for _, item := range el.Items {
-		if cn, ok := item.(view.Node); ok {
+	for i := firstChildIdx; i < len(el.Items); i++ {
+		if cn, ok := el.Items[i].(view.Node); ok {
 			childNodeIdx, prevWasText = st.serializeChildNode(ctx, cn, elemIdx, childSVG, owner, childNodeIdx, prevWasText)
 		}
 	}
@@ -1519,7 +1524,7 @@ func (st *serializeState) serializeElementClasses(
 		whenClasses := make([]string, len(dynStyles))
 		for idx := range dynStyles {
 			ds := dynStyles[idx]
-			entries := css.WithWhenSublayer(ds.Entries, int(rt.whenPriority.Add(1)))
+			entries := css.WithWhenSublayer(ds.Entries, idx)
 			rt.css.ensureEntries(entries)
 			whenClasses[idx] = ds.ClassName
 		}
@@ -1629,12 +1634,14 @@ func (st *serializeState) serializeElementClasses(
 	}
 
 	var whenInitial []string
+	elWhenIdx := 0
 	for _, item := range items {
 		ds, ok := item.(view.DynamicStyleItem)
 		if !ok {
 			continue
 		}
-		entries := css.WithWhenSublayer(ds.Entries, int(rt.whenPriority.Add(1)))
+		entries := css.WithWhenSublayer(ds.Entries, elWhenIdx)
+		elWhenIdx++
 		rt.css.ensureEntries(entries)
 		st.needEls = true
 		st.retainOwner(owner)
@@ -2526,7 +2533,7 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		}
 		for idx, ds := range dynStyles {
 			i := idx
-			entries := css.WithWhenSublayer(ds.Entries, int(rt.whenPriority.Add(1)))
+			entries := css.WithWhenSublayer(ds.Entries, idx)
 			rt.css.ensureEntries(entries)
 			cls := ds.ClassName
 			whenClasses[i] = cls
@@ -3292,13 +3299,13 @@ func mountPortal(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 // Keyed h.For Reconciler with 4 Fast Paths + O(N log N) LIS
 
 type mountedForRow struct {
-	key         string
 	owner       *rx.Owner
 	batch       *domBatch
+	nodes       []js.Value // populated for non-single-element rows
+	key         string
+	rootEl      js.Value
 	rootElemIdx int
 	elemEnd     int
-	rootEl      js.Value
-	nodes       []js.Value // populated for non-single-element rows
 	exiting     bool
 }
 
@@ -3439,6 +3446,17 @@ func (s forCursorIndexed) Key(i int) string {
 }
 func (s forCursorIndexed) Render(i int, rowCtx context.Context) view.Node {
 	return s.base.Render(s.indices[i], rowCtx)
+}
+
+type forCursorWithKeys struct {
+	base view.ForCursor
+	keys []string
+}
+
+func (s forCursorWithKeys) Len() int         { return len(s.keys) }
+func (s forCursorWithKeys) Key(i int) string { return s.keys[i] }
+func (s forCursorWithKeys) Render(i int, rowCtx context.Context) view.Node {
+	return s.base.Render(i, rowCtx)
 }
 
 func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.ForNode, soleChild bool) mountedRange {
@@ -3613,9 +3631,18 @@ func reconcileFor(
 			if fn.BeforeReorder != nil {
 				fn.BeforeReorder()
 			}
+			useQueued := fn.OnRowExit == nil && rt.domBridge.enabled
+			queuedAny := false
 			for i := nextLen; i < len(prev); i++ {
-				removeForRow(fn, prev[i])
+				if useQueued && queueRemoveForRow(rt, prev[i]) {
+					queuedAny = true
+				} else {
+					removeForRow(fn, prev[i])
+				}
 				prev[i] = nil
+			}
+			if queuedAny && fn.AfterReorder != nil {
+				rt.flushDOMOps()
 			}
 			if fn.AfterReorder != nil {
 				fn.AfterReorder()
@@ -3743,7 +3770,7 @@ func reconcileFor(
 				r.releaseBatch(false)
 			}
 		}
-		created := batchCreateForRows(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, next, true)
+		created := batchCreateForRows(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, forCursorWithKeys{base: next, keys: nextKeys}, true)
 		if fn.AfterReorder != nil {
 			fn.AfterReorder()
 		}
@@ -3755,17 +3782,23 @@ func reconcileFor(
 		fn.BeforeReorder()
 	}
 
-	// Identify which old indices survive.
+	// Identify which old indices survive and whether they are already in order.
 	surviving := make([]bool, len(prev))
 	newIndices := make([]int, 0, nextLen-overlap)
 	nextRows := make([]*mountedForRow, nextLen)
 	oldIdxPerNext := make([]int, nextLen)
+	allInOrder := true
+	lastOldIdx := -1
 
 	for i := 0; i < nextLen; i++ {
 		if oldIdx, ok := oldByKey[nextKeys[i]]; ok && !surviving[oldIdx] {
 			surviving[oldIdx] = true
 			nextRows[i] = prev[oldIdx]
 			oldIdxPerNext[i] = oldIdx
+			if oldIdx < lastOldIdx {
+				allInOrder = false
+			}
+			lastOldIdx = oldIdx
 		} else {
 			oldIdxPerNext[i] = -1
 			newIndices = append(newIndices, i)
@@ -3773,10 +3806,31 @@ func reconcileFor(
 	}
 
 	// Remove deleted rows before reordering.
+	useQueued := fn.OnRowExit == nil && rt.domBridge.enabled
+	queuedAny := false
 	for i, r := range prev {
 		if !surviving[i] {
-			removeForRow(fn, r)
+			if useQueued && queueRemoveForRow(rt, r) {
+				queuedAny = true
+			} else {
+				removeForRow(fn, r)
+			}
 		}
+	}
+
+	// Pure filter fast path: zero new rows and all surviving rows already in DOM order.
+	if len(newIndices) == 0 && allInOrder {
+		if queuedAny && fn.AfterReorder != nil {
+			rt.flushDOMOps()
+		}
+		if fn.AfterReorder != nil {
+			fn.AfterReorder()
+		}
+		return nextRows
+	}
+
+	if queuedAny {
+		rt.flushDOMOps()
 	}
 
 	// Batch-create any newly inserted rows without committing yet.
@@ -3826,6 +3880,29 @@ func reconcileFor(
 		fn.AfterReorder()
 	}
 	return nextRows
+}
+
+func queueRemoveForRow(rt *wasmRuntime, r *mountedForRow) bool {
+	if r == nil || r.exiting {
+		return false
+	}
+	if len(r.nodes) == 0 && r.batch != nil && r.batch.id != 0 && rt.domBridge.enabled {
+		bid := r.batch.id
+		rt.domBridge.queueOpRaw(opRemoveEl, bid, int32(r.rootElemIdx))
+		r.rootEl = js.Undefined()
+		if r.owner != nil {
+			r.owner.Dispose()
+		}
+		r.batch.refs--
+		if r.batch.refs <= 0 {
+			rt.domBridge.queueOpRaw(opFreeBatch, bid, 0)
+			r.batch.els = js.Undefined()
+			r.batch.id = 0
+		}
+		r.batch = nil
+		return true
+	}
+	return false
 }
 
 func removeForRow(fn *view.ForNode, r *mountedForRow) {
@@ -3940,7 +4017,6 @@ func batchCreateForRowsWithHooks(
 
 		if allSingleElem {
 			htmlStr := b.String()
-			putBuilder(b)
 
 			if rt.domBridge.enabled {
 				var targetParent, targetBefore js.Value
@@ -3960,6 +4036,7 @@ func batchCreateForRowsWithHooks(
 					}()
 					batchID = rt.domBridge.mountHTML.Invoke(targetParent, targetBefore, htmlStr, st.needEls, !st.needEls).Int()
 				}()
+				putBuilder(b)
 				if ok {
 					batch.id = int32(batchID)
 					if !st.needEls {
@@ -4001,6 +4078,7 @@ func batchCreateForRowsWithHooks(
 					}()
 					tpl.Set("innerHTML", htmlStr)
 				}()
+				putBuilder(b)
 				if ok {
 					frag := tpl.Get("content")
 					if st.needEls {

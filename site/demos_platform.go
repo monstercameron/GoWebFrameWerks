@@ -820,24 +820,40 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 	workerCount := 0
 	fallbackReason := "no_pool"
 	if pool != nil {
-		workerCount = pool.WorkerCount()
+		workerCount = pool.Size()
 		fallbackReason = pool.FallbackReason()
 	}
 
-	var workerStatusLabel string
+	var fallbackSig rx.Getter[bool]
+	if pool != nil {
+		fallbackSig = pool.FallbackSignal()
+	} else {
+		fallbackSig = func(_ *rx.Track) bool { return true }
+	}
+
+	formatWorkerStatus := func(t *rx.Track) string {
+		if pool != nil && !fallbackSig(t) && pool.UsingWebWorkers() {
+			n := pool.Size()
+			if n == 1 {
+				return "Real Web Workers Active (1 worker)"
+			}
+			return "Real Web Workers Active (" + strconv.Itoa(n) + " workers)"
+		}
+		reason := fallbackReason
+		if pool != nil {
+			if r := pool.FallbackReason(); r != "" {
+				reason = r
+			}
+		}
+		if reason == "" {
+			reason = "unavailable"
+		}
+		return "Main-Thread Fallback (" + reason + ")"
+	}
+
 	workerStatusBadge := badgeAmberStyle
 	if usingWebWorkers {
 		workerStatusBadge = badgeEmeraldStyle
-		if workerCount == 1 {
-			workerStatusLabel = "Real Web Workers Active (1 worker)"
-		} else {
-			workerStatusLabel = "Real Web Workers Active (" + strconv.Itoa(workerCount) + " workers)"
-		}
-	} else {
-		if fallbackReason == "" {
-			fallbackReason = "unavailable"
-		}
-		workerStatusLabel = "Main-Thread Fallback (" + fallbackReason + ")"
 	}
 
 	coiActive := false
@@ -849,13 +865,17 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		coiLabel = "COI Off (Transferable ArrayBuffer Active; SharedRing unavailable)"
 	}
 
-	benchWorkers := workerCount
-	if benchWorkers < 2 {
-		benchWorkers = 4
-	}
 	slotCount := workerCount
 	if slotCount < 1 {
 		slotCount = 1
+	}
+	benchWorkers := slotCount
+
+	workerLabel := func(n int) string {
+		if n == 1 {
+			return "1-Worker"
+		}
+		return strconv.Itoa(n) + "-Workers"
 	}
 
 	reducedMotion := anim.MotionPreference(ctx)
@@ -863,23 +883,45 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 	workerBanner := rx.New("")
 	speedupState := rx.New(demoSpeedupResult{})
 
-	initTelemetry := make([]demoWorkerMetric, slotCount)
-	for i := range initTelemetry {
-		initTelemetry[i] = demoWorkerMetric{
-			WorkerID: "worker-" + strconv.Itoa(i),
-			Task:     "idle",
-			Output:   "ready",
-			Elapsed:  "0ms",
+	buildSlots := func(n int) []demoWorkerMetric {
+		if n < 1 {
+			n = 1
 		}
+		rows := make([]demoWorkerMetric, n)
+		for i := range rows {
+			rows[i] = demoWorkerMetric{
+				WorkerID: "worker-" + strconv.Itoa(i),
+				Task:     "idle",
+				Output:   "ready",
+				Elapsed:  "0ms",
+			}
+		}
+		return rows
 	}
-	telemetry := rx.NewKeyedList(initTelemetry, func(m demoWorkerMetric) string { return m.WorkerID })
+
+	telemetry := rx.NewKeyedList(buildSlots(slotCount), func(m demoWorkerMetric) string { return m.WorkerID })
+
+	syncWorkerSlots := func() int {
+		n := slotCount
+		if pool != nil {
+			if live := pool.Size(); live > 0 {
+				n = live
+			} else if pool.FallbackActive() {
+				n = 1
+			}
+		}
+		if n < 1 {
+			n = 1
+		}
+		if telemetry.Len(rx.Untracked()) != n {
+			telemetry.SetAll(buildSlots(n))
+		}
+		return n
+	}
 
 	speedupBenchAction := rx.NewAction(ctx, func(actCtx context.Context, _ struct{}) (demoSpeedupResult, error) {
 		chunks := []int{220000, 230000, 240000, 250000, 260000, 270000, 280000, 290000}
-		nConc := benchWorkers
-		if pool != nil && pool.UsingWebWorkers() && pool.WorkerCount() > 0 {
-			nConc = pool.WorkerCount()
-		}
+		nConc := syncWorkerSlots()
 		workerBanner.Set("Running 8-chunk PrimeCount benchmark: Phase 1/2 (1 worker sequential)...")
 
 		t1 := time.Now()
@@ -889,7 +931,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		}
 		d1 := time.Since(t1)
 
-		workerBanner.Set("Running 8-chunk PrimeCount benchmark: Phase 2/2 (" + strconv.Itoa(nConc) + " workers parallel.Map)...")
+		workerBanner.Set("Running 8-chunk PrimeCount benchmark: Phase 2/2 (" + strconv.Itoa(nConc) + " worker(s) parallel.Map)...")
 		tN := time.Now()
 		resN, err := parallel.Map(actCtx, chunks, sitePrimeBatchDef, parallel.WithConcurrency(nConc))
 		if err != nil {
@@ -919,8 +961,9 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		}
 		speedup := singleMs / denom
 
+		activeSlots := syncWorkerSlots()
 		for i, c := range resN {
-			wid := "worker-" + strconv.Itoa(i%slotCount)
+			wid := "worker-" + strconv.Itoa(i%activeSlots)
 			taskLabel := "BenchPrime(" + strconv.Itoa(chunks[i]) + ")"
 			outLabel := strconv.Itoa(c) + " primes"
 			msLabel := strconv.FormatFloat(multiMs, 'f', 1, 64) + "ms (" + strconv.Itoa(nConc) + "w)"
@@ -951,18 +994,15 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		}
 		workerBanner.Set(
 			"Speedup Benchmark complete: 1-worker=" + strconv.FormatFloat(singleMs, 'f', 1, 64) +
-				"ms vs " + strconv.Itoa(nConc) + "-workers=" + strconv.FormatFloat(multiMs, 'f', 1, 64) +
+				"ms vs " + strconv.Itoa(nConc) + "-worker=" + strconv.FormatFloat(multiMs, 'f', 1, 64) +
 				"ms (" + strconv.FormatFloat(speedup, 'f', 2, 64) + "×) · Checksum " + parityTxt + " (" + csN + ")",
 		)
 		return res, nil
 	}, rx.WithConcurrency(rx.ActionDrop))
 
 	primeAction := rx.NewAction(ctx, func(actCtx context.Context, limits []int) (string, error) {
-		nConc := benchWorkers
-		if pool != nil && pool.UsingWebWorkers() && pool.WorkerCount() > 0 {
-			nConc = pool.WorkerCount()
-		}
-		workerBanner.Set("Dispatching 4 PrimeBatch tasks across parallel.Map (" + strconv.Itoa(nConc) + " workers)...")
+		nConc := syncWorkerSlots()
+		workerBanner.Set("Dispatching 4 PrimeBatch tasks across parallel.Map (" + strconv.Itoa(nConc) + " worker(s))...")
 		t0 := time.Now()
 		counts, err := parallel.Map(actCtx, limits, sitePrimeBatchDef, parallel.WithConcurrency(nConc))
 		if err != nil {
@@ -971,13 +1011,14 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		elapsed := time.Since(t0)
 		total := 0
 		var b strings.Builder
+		activeSlots := syncWorkerSlots()
 		for i, c := range counts {
 			if i > 0 {
 				b.WriteString(", ")
 			}
 			b.WriteString(strconv.Itoa(c))
 			total += c
-			wid := "worker-" + strconv.Itoa(i%slotCount)
+			wid := "worker-" + strconv.Itoa(i%activeSlots)
 			taskLabel := "PrimeBatch(" + strconv.Itoa(limits[i]) + ")"
 			outLabel := strconv.Itoa(c) + " primes"
 			msLabel := strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms"
@@ -988,7 +1029,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 			})
 		}
 		completedRuns.Update(func(n int) int { return n + 1 })
-		summary := "Completed 4-slot parallel.Map PrimeBatch (" + strconv.Itoa(total) + " primes in " + strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms)."
+		summary := "Completed " + strconv.Itoa(len(limits)) + "-chunk parallel.Map PrimeBatch across " + strconv.Itoa(nConc) + " worker(s) (" + strconv.Itoa(total) + " primes in " + strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms)."
 		workerBanner.Set(summary)
 		return "counts=[" + b.String() + "] · total=" + strconv.Itoa(total) + " · " + strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms", nil
 	}, rx.WithConcurrency(rx.ActionDrop))
@@ -1075,7 +1116,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 			h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.T("Real parallel.Define + parallel.Map executing zero-dep pure-Go SHA-256 & prime sieves via shared WebAssembly.Module.")),
 			h.Div(
 				rowWrapStyle,
-				h.Span(workerStatusBadge, h.TestID("demo10-worker-status"), h.T(workerStatusLabel)),
+				h.Span(workerStatusBadge, h.TestID("demo10-worker-status"), h.BindText(formatWorkerStatus)),
 				h.Span(coiBadge, h.TestID("demo10-coi-status"), h.T(coiLabel)),
 				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
 					if reducedMotion.Get(t) {
@@ -1150,7 +1191,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 						if speedupBenchAction.Pending(t) {
 							return "Benchmarking Workers..."
 						}
-						return "Run 1-Worker vs " + strconv.Itoa(benchWorkers) + "-Workers Speedup Benchmark"
+						return "Run 1-Worker vs " + workerLabel(benchWorkers) + " Speedup Benchmark"
 					}),
 				),
 			),
@@ -1175,7 +1216,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 						if r.HasResult && r.Workers > 0 {
 							w = r.Workers
 						}
-						return strconv.Itoa(w) + "-Workers Parallel"
+						return workerLabel(w) + " Parallel"
 					})),
 					h.Span(css.Style(css.FontMono(), css.FontSizeLG(), css.FontBold(), css.Color(tokCyanHi)), h.TestID("demo10-multi-ms"), h.BindText(func(t *rx.Track) string {
 						r := speedupState.Get(t)

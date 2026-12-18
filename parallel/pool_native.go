@@ -10,6 +10,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 func defaultMapConcurrency() int {
@@ -39,6 +40,7 @@ type Pool struct {
 	warmWorkers       int
 	codecRoundTrip    bool
 	codecRoundTripSet bool
+	fallbackSig       *rx.Signal[bool]
 
 	mu        sync.Mutex
 	spawned   int
@@ -51,28 +53,22 @@ type Pool struct {
 
 // NewPool creates a new native worker Pool backed by reg.
 func NewPool(reg *Registry, opts ...PoolOption) *Pool {
-	cfg := poolConfig{
-		maxWorkers: defaultMapConcurrency(),
-	}
+	var cfg poolConfig
 	for _, opt := range opts {
 		if opt != nil {
 			opt.poolOption(&cfg)
 		}
 	}
-	if cfg.maxWorkers < 1 {
-		cfg.maxWorkers = 1
-	}
-	if cfg.warmWorkers > cfg.maxWorkers {
-		cfg.warmWorkers = cfg.maxWorkers
-	}
+	maxW, warmW := resolvePoolSizing(cfg, defaultMapConcurrency(), false)
 
 	p := &Pool{
 		reg:               reg,
-		maxWorkers:        cfg.maxWorkers,
-		warmWorkers:       cfg.warmWorkers,
+		maxWorkers:        maxW,
+		warmWorkers:       warmW,
 		codecRoundTrip:    cfg.codecRoundTrip,
 		codecRoundTripSet: cfg.codecRoundTripSet,
-		jobs:              make(chan nativeJob, cfg.maxWorkers*4),
+		fallbackSig:       rx.New(false),
+		jobs:              make(chan nativeJob, maxW*4),
 		quit:              make(chan struct{}),
 	}
 	for i := 0; i < p.warmWorkers; i++ {
@@ -146,6 +142,31 @@ func (p *Pool) WorkerCount() int {
 // On native Go builds this always returns false.
 func (p *Pool) UsingWebWorkers() bool {
 	return false
+}
+
+// Size returns the current number of active workers in this pool.
+func (p *Pool) Size() int {
+	return p.WorkerCount()
+}
+
+// FallbackActive reports whether the pool fell back to single-threaded execution.
+// Native Go pools run on multi-core OS goroutines, so this returns false unless p is nil.
+func (p *Pool) FallbackActive() bool {
+	if p == nil {
+		return true
+	}
+	if p.fallbackSig != nil {
+		return p.fallbackSig.Peek()
+	}
+	return false
+}
+
+// FallbackSignal returns a reactive getter reflecting FallbackActive().
+func (p *Pool) FallbackSignal() rx.Getter[bool] {
+	if p == nil || p.fallbackSig == nil {
+		return func(_ *rx.Track) bool { return true }
+	}
+	return p.fallbackSig.Get
 }
 
 // FallbackReason returns the reason the pool is not using browser Web Workers.

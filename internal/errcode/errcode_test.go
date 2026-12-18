@@ -21,6 +21,7 @@ func allDeclaredCodes() []Code {
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
 		BuildType, BuildTinyGoScheduler, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
 		ConcPanic, ConcLeak,
+		ValidatePattern,
 	}
 }
 

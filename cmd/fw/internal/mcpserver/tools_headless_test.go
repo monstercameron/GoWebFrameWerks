@@ -1,7 +1,9 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -282,4 +284,162 @@ func TestBrokenBuild(t *testing.T) {
 	if out, _ := b0["output"].(string); !strings.Contains(out, "undefinedSymbolForHeadlessTest") {
 		t.Errorf("build failure output missing compiler diagnostic: %q", out)
 	}
+}
+
+func TestHeadlessVerifyReportsUnfinishedCrashAfterPriorFailure(t *testing.T) {
+	dir := t.TempDir()
+	goMod := "module example.com/crashdemo\n\ngo 1.24\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkgDir := filepath.Join(dir, "app")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. First test fails normally; second test crashes via background goroutine panic.
+	panicTest := `package app_test
+
+import "testing"
+
+func TestAFirstFail(t *testing.T) {
+	t.Fatal("first failure diagnostic")
+}
+
+func TestBGoroutinePanic(t *testing.T) {
+	t.Log("before background panic")
+	done := make(chan struct{})
+	go func() {
+		panic("background worker exploded")
+	}()
+	<-done
+}
+`
+	if err := os.WriteFile(filepath.Join(pkgDir, "crash_test.go"), []byte(panicTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, h := newHeadlessTestServer(t, dir)
+	resp, env := callHeadlessTool(t, h, 300, map[string]any{"pkg": "./app"})
+	if resp.Error != nil {
+		t.Fatalf("unexpected rpc error: %+v", resp.Error)
+	}
+	data := env["data"].(map[string]any)
+	if data["ok"] != false {
+		t.Fatalf("expected ok=false, got %+v", data)
+	}
+	failures := data["failures"].([]any)
+	if len(failures) < 2 {
+		t.Fatalf("expected failures for BOTH TestAFirstFail and TestBGoroutinePanic, got %+v", failures)
+	}
+	foundFirst := false
+	foundPanic := false
+	for _, rawF := range failures {
+		f := rawF.(map[string]any)
+		testName, _ := f["test"].(string)
+		out, _ := f["output"].(string)
+		if testName == "TestAFirstFail" && strings.Contains(out, "first failure diagnostic") {
+			foundFirst = true
+		}
+		if testName == "TestBGoroutinePanic" && strings.Contains(out, "background worker exploded") {
+			foundPanic = true
+		}
+	}
+	if !foundFirst || !foundPanic {
+		t.Fatalf("missing expected failure diagnostics (foundFirst=%v foundPanic=%v): %+v", foundFirst, foundPanic, failures)
+	}
+
+	// 2. First test fails normally; second test crashes via os.Exit(2).
+	osExitTest := `package app_test
+
+import (
+	"fmt"
+	"os"
+	"testing"
+)
+
+func TestAFirstFail(t *testing.T) {
+	t.Fatal("first failure before exit")
+}
+
+func TestBAbruptExit(t *testing.T) {
+	fmt.Println("buffered log before os.Exit")
+	os.Exit(2)
+}
+`
+	if err := os.WriteFile(filepath.Join(pkgDir, "crash_test.go"), []byte(osExitTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, env = callHeadlessTool(t, h, 301, map[string]any{"pkg": "./app"})
+	if resp.Error != nil {
+		t.Fatalf("unexpected rpc error: %+v", resp.Error)
+	}
+	data = env["data"].(map[string]any)
+	if data["ok"] != false {
+		t.Fatalf("expected ok=false, got %+v", data)
+	}
+	failures = data["failures"].([]any)
+	if len(failures) < 2 {
+		t.Fatalf("expected failures for BOTH TestAFirstFail and TestBAbruptExit, got %+v", failures)
+	}
+	foundFirst = false
+	foundExit := false
+	for _, rawF := range failures {
+		f := rawF.(map[string]any)
+		testName, _ := f["test"].(string)
+		out, _ := f["output"].(string)
+		if testName == "TestAFirstFail" && strings.Contains(out, "first failure before exit") {
+			foundFirst = true
+		}
+		if testName == "TestBAbruptExit" && strings.Contains(out, "buffered log before os.Exit") {
+			foundExit = true
+		}
+	}
+	if !foundFirst || !foundExit {
+		t.Fatalf("missing expected os.Exit failure diagnostics (foundFirst=%v foundExit=%v): %+v", foundFirst, foundExit, failures)
+	}
+}
+
+func TestParseHeadlessTestOutputTimeoutIncludesRunningTestsAndTail(t *testing.T) {
+	longLog := strings.Repeat("tick-noise ", 600) + "LAST_VISIBLE_PROGRESS_MARKER"
+	raw := strings.Join([]string{
+		`{"Action":"run","Package":"example.com/app","Test":"TestDone"}`,
+		`{"Action":"pass","Package":"example.com/app","Test":"TestDone"}`,
+		`{"Action":"run","Package":"example.com/app","Test":"TestHungWorker"}`,
+		`{"Action":"output","Package":"example.com/app","Test":"TestHungWorker","Output":` + mustJSONStr(t, longLog+"\n") + `}`,
+	}, "\n")
+
+	res := parseHeadlessTestOutput([]byte(raw), "./app", 60000, errors.New("signal: killed"), context.DeadlineExceeded)
+	if res.OK {
+		t.Fatalf("expected OK=false on timeout, got %+v", res)
+	}
+	if res.Passed != 1 || res.Failed < 1 {
+		t.Fatalf("unexpected counts on timeout: passed=%d failed=%d", res.Passed, res.Failed)
+	}
+	if len(res.Failures) != 1 {
+		t.Fatalf("expected 1 timeout failure, got %+v", res.Failures)
+	}
+	f := res.Failures[0]
+	if !strings.Contains(f.Test, "TestHungWorker") {
+		t.Errorf("timeout failure Test missing TestHungWorker: %q", f.Test)
+	}
+	if !strings.Contains(f.Output, "headless test verification timed out") {
+		t.Errorf("timeout Output missing header: %q", f.Output)
+	}
+	if !strings.Contains(f.Output, "example.com/app.TestHungWorker") {
+		t.Errorf("timeout Output missing running test name: %q", f.Output)
+	}
+	if !strings.Contains(f.Output, "LAST_VISIBLE_PROGRESS_MARKER") {
+		t.Errorf("timeout Output missing output tail marker: %q", f.Output)
+	}
+}
+
+func mustJSONStr(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

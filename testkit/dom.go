@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -779,9 +780,10 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 	node.handle = &headlessHandle{dom: d, el: node}
 
 	var (
-		children   []view.Node
-		refs       []view.RefBinding
-		mountHooks []view.MountHook
+		staticStyles []view.StyleItem
+		children     []view.Node
+		refs         []view.RefBinding
+		mountHooks   []view.MountHook
 	)
 
 	addClass := func(cls string) {
@@ -921,9 +923,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			node.bindFile = &cp
 
 		case view.StyleItem:
-			if cls := it.StyleClassName(); cls != "" {
-				addClass(cls)
-			}
+			staticStyles = append(staticStyles, it)
 
 		case view.DynamicStyleItem:
 			if it.When != nil && it.ClassName != "" {
@@ -976,6 +976,16 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 
 		case view.Node:
 			children = append(children, it)
+		}
+	}
+
+	if len(staticStyles) > 0 {
+		if cls, _ := css.MergeSheets(staticStyles...); cls != "" {
+			d.mu.Lock()
+			if !slices.Contains(node.classes, cls) {
+				node.classes = append([]string{cls}, node.classes...)
+			}
+			d.mu.Unlock()
 		}
 	}
 

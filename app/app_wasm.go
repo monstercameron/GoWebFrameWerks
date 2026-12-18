@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"syscall/js"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
 	"github.com/monstercameron/GoWebFrameWerks/css"
@@ -475,10 +476,11 @@ type domBridge struct {
 	jsOpBuf      js.Value
 	jsOpCap      int
 
-	opBuf     []byte
-	opCount   int
-	strBuf    strings.Builder
-	strU16Len int
+	opBuf       []byte
+	opCount     int
+	strBuf      []byte
+	strBufSpare []byte
+	strU16Len   int
 }
 
 func (rt *wasmRuntime) initDOMBridge() {
@@ -512,6 +514,8 @@ func (rt *wasmRuntime) initDOMBridge() {
 		jsOpBuf:      u8.New(initCap),
 		jsOpCap:      initCap,
 		opBuf:        make([]byte, 0, initCap),
+		strBuf:       make([]byte, 0, initCap),
+		strBufSpare:  make([]byte, 0, initCap),
 	}
 }
 
@@ -519,7 +523,7 @@ func (db *domBridge) queueOp(op, batchID, elemIdx int32, s string) {
 	off := int32(db.strU16Len)
 	var uLen int32
 	if s != "" {
-		db.strBuf.WriteString(s)
+		db.strBuf = append(db.strBuf, s...)
 		n := utf16Len(s)
 		uLen = int32(n)
 		db.strU16Len += n
@@ -527,21 +531,24 @@ func (db *domBridge) queueOp(op, batchID, elemIdx int32, s string) {
 	db.appendOpRecord(op, batchID, elemIdx, off, uLen)
 }
 
+func (db *domBridge) queueOpRaw(op, batchID, elemIdx int32) {
+	db.appendOpRecord(op, batchID, elemIdx, 0, 0)
+}
+
 func (db *domBridge) queueOpInt(batchID, elemIdx int32, v int) {
 	off := int32(db.strU16Len)
-	var buf [24]byte
-	out := strconv.AppendInt(buf[:0], int64(v), 10)
-	db.strBuf.Write(out)
-	n := len(out)
+	before := len(db.strBuf)
+	db.strBuf = strconv.AppendInt(db.strBuf, int64(v), 10)
+	n := len(db.strBuf) - before
 	db.strU16Len += n
 	db.appendOpRecord(opSetText, batchID, elemIdx, off, int32(n))
 }
 
 func (db *domBridge) queueOpKV(op, batchID, elemIdx int32, k, v string) {
 	off := int32(db.strU16Len)
-	db.strBuf.WriteString(k)
-	db.strBuf.WriteByte(0)
-	db.strBuf.WriteString(v)
+	db.strBuf = append(db.strBuf, k...)
+	db.strBuf = append(db.strBuf, 0)
+	db.strBuf = append(db.strBuf, v...)
 	n := len(k) + 1 + utf16Len(v)
 	db.strU16Len += n
 	db.appendOpRecord(op, batchID, elemIdx, off, int32(n))
@@ -591,15 +598,23 @@ func (rt *wasmRuntime) flushDOMOps() {
 		db.jsOpCap = newCap
 	}
 	js.CopyBytesToJS(db.jsOpBuf, db.opBuf[:need])
-	strData := db.strBuf.String()
+	curStr := db.strBuf
+	var strData string
+	if len(curStr) > 0 {
+		strData = unsafe.String(unsafe.SliceData(curStr), len(curStr))
+	}
 	opCount := db.opCount
 
 	db.opBuf = db.opBuf[:0]
 	db.opCount = 0
-	db.strBuf.Reset()
+	db.strBuf = db.strBufSpare[:0]
+	db.strBufSpare = nil
 	db.strU16Len = 0
 
 	db.flushOps.Invoke(db.jsOpBuf, opCount, strData)
+	if cap(curStr) <= 1<<20 {
+		db.strBufSpare = curStr[:0]
+	}
 }
 
 func putI32LE(b []byte, v int32) {
@@ -611,8 +626,25 @@ func putI32LE(b []byte, v int32) {
 }
 
 func utf16Len(s string) int {
-	n := 0
-	for i := 0; i < len(s); {
+	n := len(s)
+	i := 0
+	for i+8 <= n {
+		if (s[i] | s[i+1] | s[i+2] | s[i+3] | s[i+4] | s[i+5] | s[i+6] | s[i+7]) >= 0x80 {
+			return utf16LenSlow(s, i)
+		}
+		i += 8
+	}
+	for ; i < n; i++ {
+		if s[i] >= 0x80 {
+			return utf16LenSlow(s, i)
+		}
+	}
+	return n
+}
+
+func utf16LenSlow(s string, start int) int {
+	n := start
+	for i := start; i < len(s); {
 		b := s[i]
 		if b < 0x80 {
 			n++

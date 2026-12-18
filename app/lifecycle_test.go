@@ -169,3 +169,37 @@ func TestFlushBeforeUnloadPanicRecoveryAndIsolation(t *testing.T) {
 		t.Fatal("expected recovered panic to be reported to owner error handler")
 	}
 }
+
+func TestOnBeforeUnloadConcurrentRegisterAndCleanupNoOrphan(t *testing.T) {
+	hooks := observers.NewLifecycleHooks()
+	ctx, owner := rx.NewRootContext(observers.WithLifecycleHooks(context.Background(), hooks))
+	defer owner.Dispose()
+
+	const workers = 8
+	const iters = 200
+	var wg sync.WaitGroup
+	var lost atomic.Int32
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				var fired atomic.Bool
+				cancel := app.OnBeforeUnload(ctx, func() {
+					fired.Store(true)
+				})
+				app.FlushBeforeUnload(ctx)
+				if !fired.Load() {
+					lost.Add(1)
+				}
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if n := lost.Load(); n != 0 {
+		t.Fatalf("lost %d OnBeforeUnload registrations due to concurrent registry cleanup race", n)
+	}
+}

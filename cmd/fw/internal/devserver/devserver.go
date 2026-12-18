@@ -164,6 +164,7 @@ func (s *Server) registerRoutes() {
 		s.browserToken,
 		s.addr,
 		s.opts.Config.Security.StrictCSP,
+		s.opts.Config.Dev.StateSnapshot,
 	)
 	s.mux.Handle("/", proxyHandler)
 }
@@ -305,9 +306,10 @@ func (s *Server) runBuild(ctx context.Context) {
 		wasmURL = ""
 	}
 	s.hub.BroadcastSSE("build-ok", map[string]any{
-		"ok":        true,
-		"buildHash": res.BuildHash,
-		"wasmURL":   wasmURL,
+		"ok":            true,
+		"buildHash":     res.BuildHash,
+		"wasmURL":       wasmURL,
+		"preserveState": s.opts.Config.Dev.StateSnapshot,
 	})
 	s.emitEvent(Event{Type: "build-ok", BuildHash: res.BuildHash, DurationMs: dur})
 }

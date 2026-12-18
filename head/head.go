@@ -1,6 +1,6 @@
 // Package head provides reactive and SSR document <head> directives
-// (Title, TitleTemplate, BindTitle, Meta, Property, Canonical, JSONLD)
-// and a deepest-wins Collector for SSR pass-1 head synthesis.
+// (Title, TitleTemplate, BindTitle, Meta, Property, Robots, Canonical, Preload,
+// Alternate, JSONLD) and a deepest-wins Collector for SSR pass-1 head synthesis.
 package head
 
 import (
@@ -74,6 +74,103 @@ func Canonical(href string) view.Item {
 	}
 }
 
+// Robots sets a <meta name="robots" content="..."> directive.
+func Robots(directives string) view.Item {
+	return Meta("robots", directives)
+}
+
+type preloadConfig struct {
+	crossOrigin   string
+	mimeType      string
+	fetchPriority string
+}
+
+// PreloadOption configures optional attributes on a Preload link directive.
+type PreloadOption func(*preloadConfig)
+
+// WithCrossOrigin sets the crossorigin attribute on a Preload link
+// (for example, "anonymous" or "use-credentials").
+func WithCrossOrigin(v string) PreloadOption {
+	return func(cfg *preloadConfig) {
+		cfg.crossOrigin = v
+	}
+}
+
+// WithPreloadType sets the MIME type attribute on a Preload link
+// (for example, "font/woff2" or "image/webp").
+func WithPreloadType(mimeType string) PreloadOption {
+	return func(cfg *preloadConfig) {
+		cfg.mimeType = mimeType
+	}
+}
+
+// WithFetchPriority sets the fetchpriority attribute on a Preload link
+// (for example, "high", "low", or "auto").
+func WithFetchPriority(priority string) PreloadOption {
+	return func(cfg *preloadConfig) {
+		cfg.fetchPriority = priority
+	}
+}
+
+func cleanPreloadField(s string) string {
+	if !strings.ContainsRune(s, '\x00') {
+		return s
+	}
+	return strings.ReplaceAll(s, "\x00", "")
+}
+
+func encodePreloadValue(as, crossOrigin, mimeType, fetchPriority string) string {
+	return cleanPreloadField(as) + "\x00" +
+		cleanPreloadField(crossOrigin) + "\x00" +
+		cleanPreloadField(mimeType) + "\x00" +
+		cleanPreloadField(fetchPriority)
+}
+
+func decodePreloadValue(v string) (as, crossOrigin, mimeType, fetchPriority string) {
+	parts := strings.SplitN(v, "\x00", 4)
+	if len(parts) > 0 {
+		as = parts[0]
+	}
+	if len(parts) > 1 {
+		crossOrigin = parts[1]
+	}
+	if len(parts) > 2 {
+		mimeType = parts[2]
+	}
+	if len(parts) > 3 {
+		fetchPriority = parts[3]
+	}
+	return as, crossOrigin, mimeType, fetchPriority
+}
+
+// Preload sets a <link rel="preload" href="..." as="..."> directive.
+// The href is sanitized via sanitize.URL.
+func Preload(href, as string, opts ...PreloadOption) view.Item {
+	safe, _ := sanitize.URL(href)
+	var cfg preloadConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return view.HeadDirective{
+		Kind:  "preload",
+		Key:   safe,
+		Value: encodePreloadValue(as, cfg.crossOrigin, cfg.mimeType, cfg.fetchPriority),
+	}
+}
+
+// Alternate sets a <link rel="alternate" hreflang="..." href="..."> directive.
+// The href is sanitized via sanitize.URL.
+func Alternate(hreflang, href string) view.Item {
+	safe, _ := sanitize.URL(href)
+	return view.HeadDirective{
+		Kind:  "alternate",
+		Key:   hreflang,
+		Value: safe,
+	}
+}
+
 // JSONLD embeds a <script type="application/ld+json"> block.
 // It escapes '<', '>', '&', U+2028, and U+2029 to JSON Unicode escapes
 // (\u003c, \u003e, \u0026, \u2028, \u2029) to prevent HTML5 script breakout.
@@ -132,6 +229,21 @@ func escapeJSONLD(raw string) string {
 	return b.String()
 }
 
+// PreloadLink describes a collected <link rel="preload"> directive.
+type PreloadLink struct {
+	Href          string
+	As            string
+	CrossOrigin   string
+	Type          string
+	FetchPriority string
+}
+
+// AlternateLink describes a collected <link rel="alternate" hreflang="..." href="..."> directive.
+type AlternateLink struct {
+	Hreflang string
+	Href     string
+}
+
 // Snapshot is an immutable point-in-time copy of collected <head> directives.
 type Snapshot struct {
 	Title         string
@@ -139,6 +251,8 @@ type Snapshot struct {
 	Meta          map[string]string
 	Property      map[string]string
 	Canonical     string
+	Preloads      []PreloadLink
+	Alternates    []AlternateLink
 	JSONLD        []string
 }
 
@@ -152,14 +266,20 @@ type Collector struct {
 	prop          map[string]string
 	propOrder     []string
 	canonical     string
+	preloads      map[string]PreloadLink
+	preloadOrder  []string
+	alternates    map[string]string
+	altOrder      []string
 	jsonld        []string
 }
 
 // NewCollector creates a new empty Collector.
 func NewCollector() *Collector {
 	return &Collector{
-		meta: make(map[string]string),
-		prop: make(map[string]string),
+		meta:       make(map[string]string),
+		prop:       make(map[string]string),
+		preloads:   make(map[string]PreloadLink),
+		alternates: make(map[string]string),
 	}
 }
 
@@ -203,6 +323,41 @@ func (c *Collector) Add(d view.HeadDirective) {
 	case "canonical":
 		safe, _ := sanitize.URL(d.Value)
 		c.canonical = safe
+	case "preload":
+		safe, _ := sanitize.URL(d.Key)
+		if safe == "" {
+			return
+		}
+		as, crossOrigin, mimeType, fetchPriority := decodePreloadValue(d.Value)
+		if c.preloads == nil {
+			c.preloads = make(map[string]PreloadLink)
+		}
+		dedupKey := safe + "\x00" + as
+		if _, exists := c.preloads[dedupKey]; !exists {
+			c.preloadOrder = append(c.preloadOrder, dedupKey)
+		}
+		c.preloads[dedupKey] = PreloadLink{
+			Href:          safe,
+			As:            as,
+			CrossOrigin:   crossOrigin,
+			Type:          mimeType,
+			FetchPriority: fetchPriority,
+		}
+	case "alternate":
+		if d.Key == "" {
+			return
+		}
+		safe, _ := sanitize.URL(d.Value)
+		if safe == "" {
+			return
+		}
+		if c.alternates == nil {
+			c.alternates = make(map[string]string)
+		}
+		if _, exists := c.alternates[d.Key]; !exists {
+			c.altOrder = append(c.altOrder, d.Key)
+		}
+		c.alternates[d.Key] = safe
 	case "jsonld":
 		if d.Value != "" {
 			c.jsonld = append(c.jsonld, escapeJSONLD(d.Value))
@@ -251,6 +406,40 @@ func (c *Collector) RenderHTML() string {
 		b.WriteString(html.EscapeString(c.canonical))
 		b.WriteString(`" data-fw-head>`)
 	}
+	for _, k := range c.preloadOrder {
+		p := c.preloads[k]
+		b.WriteString(`<link rel="preload" href="`)
+		b.WriteString(html.EscapeString(p.Href))
+		b.WriteByte('"')
+		if p.As != "" {
+			b.WriteString(` as="`)
+			b.WriteString(html.EscapeString(p.As))
+			b.WriteByte('"')
+		}
+		if p.Type != "" {
+			b.WriteString(` type="`)
+			b.WriteString(html.EscapeString(p.Type))
+			b.WriteByte('"')
+		}
+		if p.CrossOrigin != "" {
+			b.WriteString(` crossorigin="`)
+			b.WriteString(html.EscapeString(p.CrossOrigin))
+			b.WriteByte('"')
+		}
+		if p.FetchPriority != "" {
+			b.WriteString(` fetchpriority="`)
+			b.WriteString(html.EscapeString(p.FetchPriority))
+			b.WriteByte('"')
+		}
+		b.WriteString(` data-fw-head>`)
+	}
+	for _, lang := range c.altOrder {
+		b.WriteString(`<link rel="alternate" hreflang="`)
+		b.WriteString(html.EscapeString(lang))
+		b.WriteString(`" href="`)
+		b.WriteString(html.EscapeString(c.alternates[lang]))
+		b.WriteString(`" data-fw-head>`)
+	}
 	for _, raw := range c.jsonld {
 		b.WriteString(`<script type="application/ld+json" data-fw-head>`)
 		b.WriteString(raw)
@@ -272,6 +461,23 @@ func (c *Collector) Snapshot() Snapshot {
 	for k, v := range c.prop {
 		prop[k] = v
 	}
+	var preloads []PreloadLink
+	if len(c.preloadOrder) > 0 {
+		preloads = make([]PreloadLink, 0, len(c.preloadOrder))
+		for _, k := range c.preloadOrder {
+			preloads = append(preloads, c.preloads[k])
+		}
+	}
+	var alternates []AlternateLink
+	if len(c.altOrder) > 0 {
+		alternates = make([]AlternateLink, 0, len(c.altOrder))
+		for _, lang := range c.altOrder {
+			alternates = append(alternates, AlternateLink{
+				Hreflang: lang,
+				Href:     c.alternates[lang],
+			})
+		}
+	}
 	var jsonld []string
 	if len(c.jsonld) > 0 {
 		jsonld = make([]string, len(c.jsonld))
@@ -283,6 +489,8 @@ func (c *Collector) Snapshot() Snapshot {
 		Meta:          meta,
 		Property:      prop,
 		Canonical:     c.canonical,
+		Preloads:      preloads,
+		Alternates:    alternates,
 		JSONLD:        jsonld,
 	}
 }

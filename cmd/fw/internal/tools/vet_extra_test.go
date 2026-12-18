@@ -53,6 +53,8 @@ func BadComponent(ctx context.Context, db *idb.DB, ch chan int, s *holder) h.Nod
 			_, _, _ = idb.Get[string](ctx, db, "notes", "k1")
 			_ = idb.Put(ctx, db, "notes", "k1", "v1")
 			_ = idb.Delete(ctx, db, "notes", "k1")
+			_ = db.ReadTx(ctx, []string{"notes"}, nil)
+			_ = db.WriteTx(ctx, []string{"notes"}, nil)
 		})),
 		h.Input(h.OnChange(func(_ h.Event) {
 			_, _ = http.Get("/api/ping")
@@ -63,7 +65,7 @@ func BadComponent(ctx context.Context, db *idb.DB, ch chan int, s *holder) h.Nod
 `
 		fset, f := parseVetSnippet(t, "ui/bad_handlers.go", src)
 		diags := checkBlockingInHandlers(fset, f, "ui/bad_handlers.go")
-		// Expected 10 findings:
+		// Expected 12 findings:
 		// 1: time.Sleep
 		// 2: <-ch
 		// 3: localWG.Wait()
@@ -72,10 +74,12 @@ func BadComponent(ctx context.Context, db *idb.DB, ch chan int, s *holder) h.Nod
 		// 6: idb.Get
 		// 7: idb.Put
 		// 8: idb.Delete
-		// 9: http.Get
-		// 10: http.Post
-		if len(diags) != 10 {
-			t.Fatalf("got %d FW-VET-BLOCKING-HANDLER diagnostics, want 10: %+v", len(diags), diags)
+		// 9: db.ReadTx
+		// 10: db.WriteTx
+		// 11: http.Get
+		// 12: http.Post
+		if len(diags) != 12 {
+			t.Fatalf("got %d FW-VET-BLOCKING-HANDLER diagnostics, want 12: %+v", len(diags), diags)
 		}
 		for _, d := range diags {
 			if d.Code != "FW-VET-BLOCKING-HANDLER" {
@@ -164,6 +168,15 @@ func GoodComponent(ctx context.Context, db *idb.DB, ch chan int) h.Node {
 			case <-ch:
 			default:
 			}
+			// wg.Go and time.AfterFunc run callbacks off the event tick: allowed.
+			wg.Go(func() {
+				time.Sleep(time.Millisecond)
+				_ = db.ReadTx(ctx, []string{"notes"}, nil)
+			})
+			time.AfterFunc(time.Second, func() {
+				time.Sleep(time.Millisecond)
+				_ = db.WriteTx(ctx, []string{"notes"}, nil)
+			})
 		})),
 	)
 }
@@ -236,6 +249,52 @@ func GoodReads(ctx context.Context, db *idb.DB, t *rx.Track, hdr http.Header, po
 		diags := checkGetNilMisuse(fset, f, "ui/good_get.go")
 		if len(diags) != 0 {
 			t.Fatalf("expected 0 FW-VET-GET-NIL diagnostics, got %d: %+v", len(diags), diags)
+		}
+	})
+
+	t.Run("non_rx_file_ignored", func(t *testing.T) {
+		src := `package cache
+
+type Store struct{}
+
+func (s *Store) Get(key any) any { return nil }
+
+func Read(c *Store) any {
+	return c.Get(nil)
+}
+`
+		fset, f := parseVetSnippet(t, "cache/store.go", src)
+		diags := checkGetNilMisuse(fset, f, "cache/store.go")
+		if len(diags) != 0 {
+			t.Fatalf("expected 0 FW-VET-GET-NIL diagnostics in non-rx file, got %d: %+v", len(diags), diags)
+		}
+	})
+
+	t.Run("unproven_receiver_is_warning", func(t *testing.T) {
+		src := `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/rx"
+
+type customCache struct{}
+
+func (c *customCache) Get(key any) any { return nil }
+
+func MixedReads(c *customCache) {
+	sig := rx.New(1)
+	_ = sig.Get(nil)
+	_ = c.Get(nil)
+}
+`
+		fset, f := parseVetSnippet(t, "ui/mixed_get_nil.go", src)
+		diags := checkGetNilMisuse(fset, f, "ui/mixed_get_nil.go")
+		if len(diags) != 2 {
+			t.Fatalf("got %d FW-VET-GET-NIL diagnostics, want 2: %+v", len(diags), diags)
+		}
+		if diags[0].Severity != "error" {
+			t.Errorf("proven rx receiver severity = %q, want error", diags[0].Severity)
+		}
+		if diags[1].Severity != "warning" {
+			t.Errorf("unproven receiver severity = %q, want warning", diags[1].Severity)
 		}
 	})
 }

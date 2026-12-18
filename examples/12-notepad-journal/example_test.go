@@ -11,6 +11,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/testkit"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
@@ -419,4 +420,270 @@ func TestMenuKeyboardFocusReactiveDisabledAndModSShortcut(t *testing.T) {
 	if dom.ByTestID("about-dialog").Exists() {
 		t.Fatal("expected About dialog to close on OK")
 	}
+}
+
+func TestDeleteConfirmationTargetsCapturedNoteAfterRemoteDelete(t *testing.T) {
+	mt := testkit.NewMultiTab(t, 2)
+
+	domA := mt.Mount(0, Notepad)
+	domB := mt.Mount(1, Notepad)
+	flushBoth := func() { domA.Flush(); domB.Flush() }
+
+	waitUntil(t, 2*time.Second, "both tabs ready", flushBoth, func() bool {
+		return domA.ByTestID("status-text").Text() == "Ready" &&
+			domB.ByTestID("status-text").Text() == "Ready"
+	})
+
+	// Create and save Note One in Tab A.
+	domA.ByTestID("sidebar-new-btn").Click()
+	waitUntil(t, 2*time.Second, "note one created", flushBoth, func() bool {
+		return domA.ByTestID("note-title").Exists() && domA.ByTestID("status-text").Text() == "Saved"
+	})
+	domA.ByTestID("note-title").Input("Note One")
+	domA.ByTestID("note-body").Input("Keep this note safe!")
+	domA.DispatchDocumentEvent("keydown", view.EventData{Key: "s", CtrlKey: true})
+	waitUntil(t, 2*time.Second, "note one saved", flushBoth, func() bool {
+		return domA.ByTestID("status-text").Text() == "Saved"
+	})
+
+	// Create and save Note Two in Tab A.
+	domA.ByTestID("sidebar-new-btn").Click()
+	waitUntil(t, 2*time.Second, "note two created", flushBoth, func() bool {
+		return domA.ByTestID("entry-count").Text() == "2 entries" && domA.ByTestID("status-text").Text() == "Saved"
+	})
+	domA.ByTestID("note-title").Input("Note Two")
+	domA.ByTestID("note-body").Input("To be deleted remotely.")
+	domA.DispatchDocumentEvent("keydown", view.EventData{Key: "s", CtrlKey: true})
+	waitUntil(t, 3*time.Second, "both tabs see 2 entries", flushBoth, func() bool {
+		return domA.ByTestID("status-text").Text() == "Saved" &&
+			domB.ByTestID("entry-count").Text() == "2 entries"
+	})
+
+	// Tab A opens File -> Delete... for Note Two.
+	domA.ByTestID("menu-trigger-file").Click()
+	domA.ByText("Delete...").Click()
+	if !domA.ByTestID("delete-dialog").Exists() {
+		t.Fatal("expected delete confirmation dialog open in Tab A")
+	}
+	if got := domA.ByTestID("delete-target-title").Text(); got != "Note Two" {
+		t.Fatalf("delete dialog title = %q, want Note Two", got)
+	}
+
+	// While Tab A's dialog is open, Tab B opens Note Two (newest first, or click it) and deletes it!
+	domB.ByText("Note Two").Click()
+	waitUntil(t, 2*time.Second, "tab B selects Note Two", domB.Flush, func() bool {
+		return domB.ByTestID("note-title").Exists() && domB.ByTestID("note-title").Value() == "Note Two"
+	})
+	domB.ByTestID("menu-trigger-file").Click()
+	domB.ByText("Delete...").Click()
+	domB.ByTestID("confirm-delete-btn").Click()
+
+	// Wait for Tab A to receive the remote delete so Note One becomes active in Tab A.
+	waitUntil(t, 3*time.Second, "tab A syncs remote delete", flushBoth, func() bool {
+		return domA.ByTestID("entry-count").Text() == "1 entry" &&
+			domA.ByTestID("note-title").Value() == "Note One"
+	})
+
+	// Tab A's still-open confirm dialog must STILL reference "Note Two", NOT "Note One"!
+	if got := domA.ByTestID("delete-target-title").Text(); got != "Note Two" {
+		t.Fatalf("delete dialog title mutated after remote delete: got %q, want Note Two", got)
+	}
+
+	// Confirming Tab A's stale delete dialog must close cleanly WITHOUT deleting Note One!
+	domA.ByTestID("confirm-delete-btn").Click()
+	flushBoth()
+	if domA.ByTestID("delete-dialog").Exists() {
+		t.Fatal("expected delete dialog to close after confirm")
+	}
+	if got := domA.ByTestID("entry-count").Text(); got != "1 entry" {
+		t.Fatalf("entry-count after stale confirm = %q, want 1 entry", got)
+	}
+	if got := domA.ByTestID("note-title").Value(); got != "Note One" {
+		t.Fatalf("active note after stale confirm = %q, want Note One", got)
+	}
+
+	// Confirm Note One is still intact in IndexedDB.
+	db, err := idb.Open(mt.Context(0), dbName, noteDBOpts())
+	if err != nil {
+		t.Fatalf("idb.Open err = %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	var all []Note
+	if err := db.ReadTx(mt.Context(0), []string{notesStore}, func(tx *idb.Tx) error {
+		idb.Then(tx, idb.GetAll[Note](tx, notesStore, noteCodec), func(items []Note) error {
+			all = items
+			return nil
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("ReadTx err = %v", err)
+	}
+	if len(all) != 1 || all[0].Title != "Note One" {
+		t.Fatalf("shared IDB notes = %+v, want only Note One", all)
+	}
+}
+
+func TestMemoryOnlyModePreservesLocalStorageDraftAcrossReload(t *testing.T) {
+	mt := testkit.NewMultiTab(t, 2)
+
+	// Block ONLY IndexedDB while keeping shared localStorage working.
+	mgr := idb.NewMemoryManager()
+	mgr.SetOpenError(idb.ErrSecurity)
+
+	dom1 := mt.Mount(0, func(ctx context.Context) h.Node {
+		return Notepad(idb.WithManager(ctx, mgr))
+	})
+	waitUntil(t, 2*time.Second, "memory-only tab ready", dom1.Flush, func() bool {
+		return dom1.ByTestID("status-storage").Text() == "Memory only" &&
+			dom1.ByTestID("status-text").Text() == "Ready"
+	})
+
+	dom1.ByTestID("empty-new-btn").Click()
+	waitUntil(t, 2*time.Second, "memory-only note created", dom1.Flush, func() bool {
+		return dom1.ByTestID("note-title").Exists() && dom1.ByTestID("status-text").Text() == "Saved"
+	})
+	dom1.ByTestID("note-title").Input("Survives Reload")
+	dom1.ByTestID("note-body").Input("Draft must stay in localStorage when IDB is memory-only.")
+	dom1.DispatchDocumentEvent("keydown", view.EventData{Key: "s", CtrlKey: true})
+	waitUntil(t, 2*time.Second, "memory-only save completes", dom1.Flush, func() bool {
+		return dom1.ByTestID("status-text").Text() == "Saved"
+	})
+
+	// Simulate page reload in Tab 1 (fresh memory-only IDB, same localStorage): draft must recover!
+	dom2 := mt.Mount(1, func(ctx context.Context) h.Node {
+		return Notepad(idb.WithManager(ctx, mgr))
+	})
+	waitUntil(t, 2*time.Second, "reloaded memory-only tab recovers draft", dom2.Flush, func() bool {
+		return dom2.ByTestID("note-title").Exists() &&
+			dom2.ByTestID("note-title").Value() == "Survives Reload" &&
+			dom2.ByTestID("note-body").Value() == "Draft must stay in localStorage when IDB is memory-only."
+	})
+}
+
+func TestNotepadARIAStructureAndMenuCheckboxes(t *testing.T) {
+	mt := testkit.NewMultiTab(t, 1)
+	dom := mt.Mount(0, Notepad)
+
+	waitUntil(t, 2*time.Second, "ready", dom.Flush, func() bool {
+		return dom.ByTestID("status-text").Text() == "Ready"
+	})
+
+	// Menubar exists and its triggers have role="menuitem"; entry-count is outside role="menubar".
+	bar := dom.ByRole("menubar", "Journal menu bar")
+	if !bar.Exists() {
+		t.Fatal("expected role=menubar with aria-label='Journal menu bar'")
+	}
+	if strings.Contains(bar.Text(), "entries") || strings.Contains(bar.Text(), "entry") {
+		t.Fatalf("entry-count badge must be outside role=menubar, got menubar text %q", bar.Text())
+	}
+	if v, _ := dom.ByTestID("menu-trigger-file").Attr("role"); v != "menuitem" {
+		t.Fatalf("File trigger role = %q, want menuitem", v)
+	}
+
+	// Entry list uses semantic <nav> (not mismatched role="listbox"/"option") with aria-current="true".
+	entryList := dom.ByTestID("entry-list")
+	if v, ok := entryList.Attr("role"); ok && v == "listbox" {
+		t.Fatal("entry-list must not have mismatched role=listbox")
+	}
+	dom.ByTestID("empty-new-btn").Click()
+	waitUntil(t, 2*time.Second, "note created", dom.Flush, func() bool {
+		return dom.ByTestID("note-title").Exists() && dom.ByTestID("status-text").Text() == "Saved"
+	})
+	if len(dom.QueryAll("option")) != 0 {
+		t.Fatal("entry list items must not have mismatched role=option")
+	}
+	foundCurrent := false
+	for _, btn := range dom.QueryAll("button") {
+		if tid, ok := btn.Attr("data-testid"); ok && strings.HasPrefix(tid, "entry-item-") {
+			if v, _ := btn.Attr("aria-current"); v == "true" {
+				foundCurrent = true
+			}
+		}
+	}
+	if !foundCurrent {
+		t.Fatal("expected active entry button inside entry-list to have aria-current='true'")
+	}
+
+	// Word Wrap and Status Bar menu items have role="menuitemcheckbox" and reactive aria-checked.
+	dom.ByTestID("menu-trigger-format").Click()
+	wrapItem := dom.ByRole("menuitemcheckbox", "Word Wrap")
+	if !wrapItem.Exists() {
+		t.Fatal("expected Word Wrap to have role=menuitemcheckbox")
+	}
+	if v, _ := wrapItem.Attr("aria-checked"); v != "true" {
+		t.Fatalf("Word Wrap initial aria-checked = %q, want true", v)
+	}
+	wrapItem.Click()
+	dom.ByTestID("menu-trigger-format").Click()
+	if v, _ := dom.ByRole("menuitemcheckbox", "Word Wrap").Attr("aria-checked"); v != "false" {
+		t.Fatalf("Word Wrap toggled aria-checked = %q, want false", v)
+	}
+
+	dom.ByTestID("menu-trigger-view").Click()
+	statusItem := dom.ByRole("menuitemcheckbox", "Status Bar")
+	if !statusItem.Exists() {
+		t.Fatal("expected Status Bar to have role=menuitemcheckbox")
+	}
+	if v, _ := statusItem.Attr("aria-checked"); v != "true" {
+		t.Fatalf("Status Bar initial aria-checked = %q, want true", v)
+	}
+	statusItem.Click()
+	dom.ByTestID("menu-trigger-view").Click()
+	if v, _ := dom.ByRole("menuitemcheckbox", "Status Bar").Attr("aria-checked"); v != "false" {
+		t.Fatalf("Status Bar toggled aria-checked = %q, want false", v)
+	}
+}
+
+func TestOwnerCleanupFlushesPendingAutosaveAndSaveUpsertsAfterRemoteUpdate(t *testing.T) {
+	mt := testkit.NewMultiTab(t, 2)
+
+	// 1. Mount Tab 0 inside h.If, create a note, type an edit, and unmount immediately before 500ms debouncer fires.
+	mounted := rx.New(true)
+	dom0 := mt.Mount(0, func(_ context.Context) h.Node {
+		return h.If(mounted.Get, Notepad)
+	})
+	waitUntil(t, 2*time.Second, "tab 0 ready", dom0.Flush, func() bool {
+		return dom0.ByTestID("status-text").Text() == "Ready"
+	})
+	dom0.ByTestID("empty-new-btn").Click()
+	waitUntil(t, 2*time.Second, "note created", dom0.Flush, func() bool {
+		return dom0.ByTestID("note-title").Exists() && dom0.ByTestID("status-text").Text() == "Saved"
+	})
+	dom0.ByTestID("note-title").Input("Flushed On Unmount")
+	dom0.ByTestID("note-body").Input("Saved during owner cleanup.")
+	mounted.Set(false)
+	dom0.Flush()
+
+	// Mount Tab 1: cleanup flush (draft + IDB) must preserve the edit!
+	dom1 := mt.Mount(1, Notepad)
+	waitUntil(t, 2*time.Second, "unmount-flushed note loaded in tab 1", dom1.Flush, func() bool {
+		return dom1.ByTestID("note-title").Exists() &&
+			dom1.ByTestID("note-title").Value() == "Flushed On Unmount" &&
+			dom1.ByTestID("note-body").Value() == "Saved during owner cleanup."
+	})
+
+	// 2. Mount Tab 0 again; edit locally in Tab 0 without saving, save a remote edit from Tab 1,
+	// then save Tab 0 -> sidebar list and IDB must upsert Tab 0's saved snapshot!
+	domA := mt.Mount(0, Notepad)
+	flushBoth := func() { domA.Flush(); dom1.Flush() }
+	waitUntil(t, 2*time.Second, "tab A loaded", flushBoth, func() bool {
+		return domA.ByTestID("note-title").Exists() && domA.ByTestID("note-title").Value() == "Flushed On Unmount"
+	})
+
+	domA.ByTestID("note-title").Input("Local Winner")
+	domA.ByTestID("note-body").Input("Local body wins on explicit save.")
+
+	dom1.ByTestID("note-title").Input("Remote Intermediate")
+	dom1.DispatchDocumentEvent("keydown", view.EventData{Key: "s", CtrlKey: true})
+	waitUntil(t, 2*time.Second, "tab 1 remote save", flushBoth, func() bool {
+		return dom1.ByTestID("status-text").Text() == "Saved"
+	})
+
+	// Now Tab A saves its local edits: sidebar list must reflect "Local Winner" and sync to Tab 1!
+	domA.DispatchDocumentEvent("keydown", view.EventData{Key: "s", CtrlKey: true})
+	waitUntil(t, 3*time.Second, "tab A save upserts over remote update", flushBoth, func() bool {
+		return domA.ByTestID("status-text").Text() == "Saved" &&
+			strings.Contains(domA.ByTestID("entry-list").Text(), "Local Winner") &&
+			dom1.ByTestID("note-title").Value() == "Local Winner"
+	})
 }

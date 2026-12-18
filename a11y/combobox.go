@@ -224,12 +224,21 @@ func (c *Combobox) HandleKeyDown(key string) bool {
 		c.open.Set(false)
 		c.activeIndex.Set(-1)
 		return true
+	case "Tab":
+		if c.open.Peek() {
+			c.open.Set(false)
+			c.activeIndex.Set(-1)
+		}
+		return false
 	default:
 		return false
 	}
 }
 
 // InputAttrs returns WAI-ARIA attributes and handlers for the combobox input.
+//
+// Deprecated: Use Input, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (c *Combobox) InputAttrs() []h.Item {
 	return []h.Item{
 		h.Role("combobox"),
@@ -249,12 +258,16 @@ func (c *Combobox) InputAttrs() []h.Item {
 			}
 			return c.OptionID(idx)
 		}),
+		h.BindValue(c.query),
 		h.OnInput(func(e h.Event) {
 			c.query.Set(e.Value())
 			c.open.Set(true)
 			c.activeIndex.Set(c.firstEnabledIn(c.filtered.Peek()))
 		}),
 		h.OnKeyDown(func(e h.Event) {
+			if e.IsComposing() || hasKeyModifier(e) {
+				return
+			}
 			if c.HandleKeyDown(e.Key()) {
 				e.PreventDefault()
 			}
@@ -268,6 +281,9 @@ func (c *Combobox) Input() h.Item {
 }
 
 // ListboxAttrs returns WAI-ARIA attributes for the combobox popup listbox.
+//
+// Deprecated: Use Listbox, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (c *Combobox) ListboxAttrs() []h.Item {
 	return []h.Item{
 		h.ID(c.listboxID),
@@ -281,6 +297,9 @@ func (c *Combobox) Listbox() h.Item {
 }
 
 // OptionAttrs returns WAI-ARIA attributes and click handler for option optionIdx.
+//
+// Deprecated: Use Option, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (c *Combobox) OptionAttrs(optionIdx int) []h.Item {
 	if optionIdx < 0 || optionIdx >= len(c.options) {
 		return nil

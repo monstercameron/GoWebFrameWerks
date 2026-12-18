@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -66,6 +67,7 @@ type Rule[T any] struct {
 	name           string
 	validateTyped  func(v T) string
 	validateString func(s string) string
+	validateCross  func(val string, lookup func(field string) string) string
 	initialString  func(v T) string
 }
 
@@ -255,6 +257,168 @@ func isValidEmail(s string) bool {
 	return strings.IndexByte(domain, '.') > 0
 }
 
+// URL validates non-empty http:// or https:// URLs with a non-empty host
+// without importing net/url or regexp. Pair with Required to disallow empty
+// strings.
+func URL(msg string) FieldRule[string] {
+	return func(v string) string {
+		if v == "" {
+			return ""
+		}
+		if !isValidHTTPURL(v) {
+			return msg
+		}
+		return ""
+	}
+}
+
+func isValidHTTPURL(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] == 0x7f {
+			return false
+		}
+	}
+	var rest string
+	if len(s) >= 7 && strings.EqualFold(s[:7], "http://") {
+		rest = s[7:]
+	} else if len(s) >= 8 && strings.EqualFold(s[:8], "https://") {
+		rest = s[8:]
+	} else {
+		return false
+	}
+	authEnd := strings.IndexAny(rest, "/?#")
+	authority := rest
+	if authEnd >= 0 {
+		authority = rest[:authEnd]
+	}
+	if authority == "" {
+		return false
+	}
+	hostport := authority
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		if at == 0 {
+			return false
+		}
+		hostport = authority[at+1:]
+	}
+	if hostport == "" {
+		return false
+	}
+	if hostport[0] == '[' {
+		closeIdx := strings.IndexByte(hostport, ']')
+		if closeIdx <= 1 {
+			return false
+		}
+		ipv6 := hostport[1:closeIdx]
+		for i := 0; i < len(ipv6); i++ {
+			c := ipv6[i]
+			ok := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == ':' || c == '.'
+			if !ok {
+				return false
+			}
+		}
+		tail := hostport[closeIdx+1:]
+		if tail == "" {
+			return true
+		}
+		if tail[0] != ':' {
+			return false
+		}
+		return isValidPort(tail[1:])
+	}
+
+	host := hostport
+	if colon := strings.IndexByte(hostport, ':'); colon >= 0 {
+		if strings.IndexByte(hostport[colon+1:], ':') >= 0 {
+			return false
+		}
+		host = hostport[:colon]
+		if !isValidPort(hostport[colon+1:]) {
+			return false
+		}
+	}
+	return isValidHost(host)
+}
+
+func isValidPort(p string) bool {
+	if len(p) == 0 || len(p) > 5 {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(p); i++ {
+		if p[i] < '0' || p[i] > '9' {
+			return false
+		}
+		n = n*10 + int(p[i]-'0')
+	}
+	return n >= 1 && n <= 65535
+}
+
+func isValidHost(host string) bool {
+	if len(host) == 0 || len(host) > 253 {
+		return false
+	}
+	if host[0] == '.' || host[len(host)-1] == '.' || strings.Contains(host, "..") {
+		return false
+	}
+	start := 0
+	for start < len(host) {
+		end := strings.IndexByte(host[start:], '.')
+		var label string
+		if end < 0 {
+			label = host[start:]
+			start = len(host)
+		} else {
+			label = host[start : start+end]
+			start += end + 1
+		}
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+			if !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// OneOf validates that a string value is equal to one of the allowed values.
+func OneOf(allowed []string, msg string) FieldRule[string] {
+	cp := make([]string, len(allowed))
+	copy(cp, allowed)
+	return func(v string) string {
+		if slices.Contains(cp, v) {
+			return ""
+		}
+		return msg
+	}
+}
+
+// EqualsField returns a cross-field Rule[T] verifying that field has the same
+// value as otherField (for example, password confirmation). It works in both
+// Schema.Validate(v) and reactive Form.Validate().
+func EqualsField[T any](field, otherField, msg string) Rule[T] {
+	return Rule[T]{
+		name: field,
+		validateCross: func(val string, lookup func(string) string) string {
+			if lookup == nil {
+				return ""
+			}
+			if val != lookup(otherField) {
+				return msg
+			}
+			return ""
+		},
+	}
+}
+
 // Range validates that a numeric value is within [min, max] inclusive.
 func Range[N Ordered](min, max N, msg string) FieldRule[N] {
 	return func(v N) string {
@@ -287,15 +451,42 @@ func (s *Schema[T]) Validate(v T) Errors {
 	if s == nil || len(s.rules) == 0 {
 		return nil
 	}
+	var initByName map[string]func(T) string
+	for _, r := range s.rules {
+		if r.validateCross != nil {
+			initByName = make(map[string]func(T) string, len(s.rules))
+			for _, rr := range s.rules {
+				if rr.name != "" && rr.initialString != nil {
+					if _, exists := initByName[rr.name]; !exists {
+						initByName[rr.name] = rr.initialString
+					}
+				}
+			}
+			break
+		}
+	}
+	lookup := func(field string) string {
+		if fn := initByName[field]; fn != nil {
+			return fn(v)
+		}
+		return ""
+	}
+
 	var errs Errors
 	for _, r := range s.rules {
-		if r.name == "" || r.validateTyped == nil {
+		if r.name == "" {
 			continue
 		}
 		if _, exists := errs[r.name]; exists {
 			continue
 		}
-		if msg := r.validateTyped(v); msg != "" {
+		var msg string
+		if r.validateTyped != nil {
+			msg = r.validateTyped(v)
+		} else if r.validateCross != nil {
+			msg = r.validateCross(lookup(r.name), lookup)
+		}
+		if msg != "" {
 			if errs == nil {
 				errs = make(Errors)
 			}
@@ -313,20 +504,32 @@ type fieldState struct {
 	dirty   bool
 }
 
+type crossRule struct {
+	field string
+	fn    func(value string, lookup func(other string) string) string
+}
+
 // Form manages reactive per-field value, touched, and error signals for T.
 type Form[T any] struct {
-	opMu    sync.Mutex // serializes SetField, TouchField, Validate, Reset, ApplyRPCError
-	mu      sync.Mutex // protects fields, order, and fieldState.dirty (never held across signal writes)
-	initial T
-	schema  *Schema[T]
-	fields  map[string]*fieldState
-	order   []string
-	valid   *rx.Signal[bool]
+	opMu       sync.Mutex // serializes SetField, TouchField, Validate, Reset, ApplyRPCError
+	mu         sync.Mutex // protects fields, order, crossRules, async, and fieldState.dirty (never held across signal writes)
+	ctx        context.Context
+	initial    T
+	schema     *Schema[T]
+	fields     map[string]*fieldState
+	order      []string
+	crossRules []crossRule
+	async      *AsyncValidator
+	valid      *rx.Signal[bool]
 }
 
 // NewForm creates a reactive Form[T] seeded from initial and validated by schema.
-func NewForm[T any](_ context.Context, initial T, schema *Schema[T]) *Form[T] {
+func NewForm[T any](ctx context.Context, initial T, schema *Schema[T]) *Form[T] {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	f := &Form[T]{
+		ctx:     ctx,
 		initial: initial,
 		schema:  schema,
 		fields:  make(map[string]*fieldState),
@@ -354,6 +557,120 @@ func NewForm[T any](_ context.Context, initial T, schema *Schema[T]) *Form[T] {
 		}
 	}
 	return f
+}
+
+func (f *Form[T]) ensureAsyncLocked() *AsyncValidator {
+	if f.async == nil {
+		av := NewAsyncValidator(f.ctx, 0)
+		av.onResult = f.applyAsyncResult
+		f.async = av
+	}
+	return f.async
+}
+
+func (f *Form[T]) applyAsyncResult(field, msg string) {
+	f.opMu.Lock()
+	defer f.opMu.Unlock()
+
+	f.mu.Lock()
+	fs := f.ensureFieldLocked(field)
+	allFields := make([]*fieldState, 0, len(f.fields))
+	for _, s := range f.fields {
+		allFields = append(allFields, s)
+	}
+	f.mu.Unlock()
+
+	fs.err.Set(msg)
+	allValid := true
+	for _, s := range allFields {
+		if s.err.Peek() != "" {
+			allValid = false
+			break
+		}
+	}
+	f.valid.Set(allValid)
+}
+
+// AddCrossRule attaches a cross-field validator function to field. During
+// Form.Validate, fn receives field's current string value and a lookup function
+// returning any other field's current string value.
+func (f *Form[T]) AddCrossRule(field string, fn func(value string, get func(other string) string) string) {
+	if f == nil || field == "" || fn == nil {
+		return
+	}
+	f.mu.Lock()
+	f.ensureFieldLocked(field)
+	f.crossRules = append(f.crossRules, crossRule{field: field, fn: fn})
+	f.mu.Unlock()
+}
+
+// EqualsField attaches a cross-field validation rule ensuring field equals
+// otherField (for example, password confirmation).
+func (f *Form[T]) EqualsField(field, otherField, msg string) {
+	f.AddCrossRule(field, func(value string, get func(other string) string) string {
+		if value != get(otherField) {
+			return msg
+		}
+		return ""
+	})
+}
+
+// AddAsyncRule registers a debounced asynchronous validator for field.
+// Subsequent calls to SetField for field automatically schedule debounced
+// checks, cancelling any stale in-flight check.
+func (f *Form[T]) AddAsyncRule(field string, debounce time.Duration, rule AsyncRule) {
+	if f == nil || field == "" || rule == nil {
+		return
+	}
+	f.mu.Lock()
+	f.ensureFieldLocked(field)
+	av := f.ensureAsyncLocked()
+	f.mu.Unlock()
+	av.RegisterWithDebounce(field, debounce, rule)
+}
+
+// Validating returns a reactive Getter[bool] reporting whether field currently
+// has a pending or in-flight async validation check.
+func (f *Form[T]) Validating(field string) rx.Getter[bool] {
+	if f == nil {
+		return func(*rx.Track) bool { return false }
+	}
+	f.mu.Lock()
+	av := f.ensureAsyncLocked()
+	f.mu.Unlock()
+	return av.Validating(field)
+}
+
+// AnyValidating returns a reactive Getter[bool] reporting whether any field in
+// the form currently has a pending or in-flight async validation check.
+func (f *Form[T]) AnyValidating() rx.Getter[bool] {
+	if f == nil {
+		return func(*rx.Track) bool { return false }
+	}
+	f.mu.Lock()
+	av := f.ensureAsyncLocked()
+	f.mu.Unlock()
+	return av.AnyValidating()
+}
+
+// ValidateFieldAsync manually triggers async validation for field using its
+// current value.
+func (f *Form[T]) ValidateFieldAsync(field string) {
+	if f == nil || field == "" {
+		return
+	}
+	f.mu.Lock()
+	fs := f.fields[field]
+	av := f.async
+	f.mu.Unlock()
+	if av == nil || !av.HasRule(field) {
+		return
+	}
+	var val string
+	if fs != nil {
+		val = fs.value.Peek()
+	}
+	av.Check(field, val)
 }
 
 func (f *Form[T]) ensureFieldLocked(name string) *fieldState {
@@ -394,16 +711,22 @@ func (f *Form[T]) FieldTouched(name string) rx.Read[bool] {
 	return fs.touched
 }
 
-// SetField updates the field's value signal and marks it as modified.
+// SetField updates the field's value signal and marks it as modified. If an
+// AsyncRule is registered for name, a debounced async validation check is
+// scheduled automatically.
 func (f *Form[T]) SetField(name, value string) {
 	f.opMu.Lock()
-	defer f.opMu.Unlock()
-
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(name)
 	fs.dirty = true
+	av := f.async
 	f.mu.Unlock()
 	fs.value.Set(value)
+	f.opMu.Unlock()
+
+	if av != nil && av.HasRule(name) {
+		av.Check(name, value)
+	}
 }
 
 // TouchField marks the named field as touched.
@@ -427,8 +750,8 @@ type fieldSnapshot struct {
 	dirty bool
 }
 
-// Validate runs all schema rules against current field values, updates all
-// field error signals, and returns true if the form is valid.
+// Validate runs all schema and cross-field rules against current field values,
+// updates all field error signals, and returns true if the form is valid.
 func (f *Form[T]) Validate() bool {
 	f.opMu.Lock()
 	defer f.opMu.Unlock()
@@ -440,7 +763,16 @@ func (f *Form[T]) Validate() bool {
 	for k, v := range f.fields {
 		snapshot[k] = fieldSnapshot{fs: v, dirty: v.dirty}
 	}
+	crossRules := make([]crossRule, len(f.crossRules))
+	copy(crossRules, f.crossRules)
 	f.mu.Unlock()
+
+	lookup := func(field string) string {
+		if snap, ok := snapshot[field]; ok {
+			return snap.fs.value.Peek()
+		}
+		return ""
+	}
 
 	errs := make(map[string]string, len(snapshot))
 	if schema != nil {
@@ -453,7 +785,9 @@ func (f *Form[T]) Validate() bool {
 			}
 			snap, exists := snapshot[r.name]
 			var msg string
-			if exists && snap.dirty && r.validateString != nil {
+			if r.validateCross != nil {
+				msg = r.validateCross(lookup(r.name), lookup)
+			} else if exists && snap.dirty && r.validateString != nil {
 				msg = r.validateString(snap.fs.value.Peek())
 			} else if r.validateTyped != nil {
 				msg = r.validateTyped(initial)
@@ -461,6 +795,15 @@ func (f *Form[T]) Validate() bool {
 			if msg != "" {
 				errs[r.name] = msg
 			}
+		}
+	}
+
+	for _, cr := range crossRules {
+		if _, already := errs[cr.field]; already {
+			continue
+		}
+		if msg := cr.fn(lookup(cr.field), lookup); msg != "" {
+			errs[cr.field] = msg
 		}
 	}
 
@@ -472,7 +815,8 @@ func (f *Form[T]) Validate() bool {
 	return allValid
 }
 
-// Reset restores all fields to their initial values and clears touched and error states.
+// Reset restores all fields to their initial values, cancels any in-flight
+// async checks, and clears touched and error states.
 func (f *Form[T]) Reset() {
 	f.opMu.Lock()
 	defer f.opMu.Unlock()
@@ -483,7 +827,12 @@ func (f *Form[T]) Reset() {
 		fs.dirty = false
 		snapshot = append(snapshot, fs)
 	}
+	av := f.async
 	f.mu.Unlock()
+
+	if av != nil {
+		av.CancelAll()
+	}
 
 	for _, fs := range snapshot {
 		fs.value.Set(fs.initial)

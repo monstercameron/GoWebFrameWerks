@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	defaultMaxBodyBytes int64         = 1 << 20 // 1 MiB
-	defaultTimeout      time.Duration = 30 * time.Second
-	defaultMaxGETBytes  int           = 1536
-	defaultCacheTTL     time.Duration = 5 * time.Minute
-	maxJSONDepth        int           = 64
+	defaultMaxBodyBytes   int64         = 1 << 20  // 1 MiB
+	defaultMaxUploadBytes int64         = 10 << 20 // 10 MiB
+	defaultTimeout        time.Duration = 30 * time.Second
+	defaultMaxGETBytes    int           = 1536
+	defaultCacheTTL       time.Duration = 5 * time.Minute
+	maxJSONDepth          int           = 64
 )
 
 // Registrar provides access to an underlying *Registry. It is implemented by
@@ -45,47 +46,56 @@ func (jsonCodec) Unmarshal(data []byte, dst any) error { return json.Unmarshal(d
 
 var defaultCodec Codec = jsonCodec{}
 
-// ProcedureKind identifies whether a registered procedure is a Query, Action, or Stream.
+// ProcedureKind identifies whether a registered procedure is a Query, Action, Stream, or Upload.
 type ProcedureKind uint8
 
 const (
 	KindQuery ProcedureKind = iota
 	KindAction
 	KindStream
+	KindUpload
 )
 
 type procConfig struct {
-	allowGET         bool
-	maxGETBytes      int
-	publicCacheable  bool
-	staleTime        time.Duration
-	cacheTTL         time.Duration
-	hasCacheTTL      bool
-	swr              bool
-	retryMaxAttempts int
-	retryBaseDelay   time.Duration
-	noDedup          bool
-	codec            Codec
-	timeout          time.Duration
-	maxBodyBytes     int64
+	allowGET            bool
+	maxGETBytes         int
+	publicCacheable     bool
+	staleTime           time.Duration
+	cacheTTL            time.Duration
+	hasCacheTTL         bool
+	swr                 bool
+	retryMaxAttempts    int
+	retryBaseDelay      time.Duration
+	noDedup             bool
+	codec               Codec
+	timeout             time.Duration
+	maxBodyBytes        int64
+	tags                []string
+	uploadField         string
+	allowedContentTypes []string
+	maxUploadMemory     int64
 }
 
 type procMeta struct {
-	name             string
-	kind             ProcedureKind
-	reg              *Registry
-	allowGET         bool
-	maxGETBytes      int
-	publicCacheable  bool
-	staleTime        time.Duration
-	cacheTTL         time.Duration
-	swr              bool
-	retryMaxAttempts int
-	retryBaseDelay   time.Duration
-	noDedup          bool
-	codec            Codec
-	timeout          time.Duration
-	maxBodyBytes     int64
+	name                string
+	kind                ProcedureKind
+	reg                 *Registry
+	allowGET            bool
+	maxGETBytes         int
+	publicCacheable     bool
+	staleTime           time.Duration
+	cacheTTL            time.Duration
+	swr                 bool
+	retryMaxAttempts    int
+	retryBaseDelay      time.Duration
+	noDedup             bool
+	codec               Codec
+	timeout             time.Duration
+	maxBodyBytes        int64
+	tags                []string
+	uploadField         string
+	allowedContentTypes []string
+	maxUploadMemory     int64
 
 	// Server-side handler state (populated by server_native.go).
 	handler       any
@@ -119,6 +129,7 @@ type commonOptFn func(*procConfig)
 func (f commonOptFn) queryOption(c *procConfig)  { f(c) }
 func (f commonOptFn) actionOption(c *procConfig) { f(c) }
 func (f commonOptFn) streamOption(c *procConfig) { f(c) }
+func (f commonOptFn) uploadOption(c *procConfig) { f(c) }
 
 // AllowGET enables GET /_fw/rpc/<name> requests for an idempotent Query.
 func AllowGET() QueryOption {
@@ -289,7 +300,11 @@ func (r *Registry) register(name string, kind ProcedureKind, cfg procConfig) *pr
 	}
 	maxBody := cfg.maxBodyBytes
 	if maxBody <= 0 {
-		maxBody = defaultMaxBodyBytes
+		if kind == KindUpload {
+			maxBody = defaultMaxUploadBytes
+		} else {
+			maxBody = defaultMaxBodyBytes
+		}
 	}
 	cacheTTL := defaultCacheTTL
 	if cfg.hasCacheTTL {
@@ -300,22 +315,29 @@ func (r *Registry) register(name string, kind ProcedureKind, cfg procConfig) *pr
 		maxGET = defaultMaxGETBytes
 	}
 
+	tags := dedupNonEmptyStrings(cfg.tags)
+	allowedCTs := dedupNonEmptyStrings(cfg.allowedContentTypes)
+
 	m := &procMeta{
-		name:             name,
-		kind:             kind,
-		reg:              r,
-		allowGET:         cfg.allowGET,
-		maxGETBytes:      maxGET,
-		publicCacheable:  cfg.publicCacheable,
-		staleTime:        cfg.staleTime,
-		cacheTTL:         cacheTTL,
-		swr:              cfg.swr,
-		retryMaxAttempts: cfg.retryMaxAttempts,
-		retryBaseDelay:   cfg.retryBaseDelay,
-		noDedup:          cfg.noDedup,
-		codec:            codec,
-		timeout:          timeout,
-		maxBodyBytes:     maxBody,
+		name:                name,
+		kind:                kind,
+		reg:                 r,
+		allowGET:            cfg.allowGET,
+		maxGETBytes:         maxGET,
+		publicCacheable:     cfg.publicCacheable,
+		staleTime:           cfg.staleTime,
+		cacheTTL:            cacheTTL,
+		swr:                 cfg.swr,
+		retryMaxAttempts:    cfg.retryMaxAttempts,
+		retryBaseDelay:      cfg.retryBaseDelay,
+		noDedup:             cfg.noDedup,
+		codec:               codec,
+		timeout:             timeout,
+		maxBodyBytes:        maxBody,
+		tags:                tags,
+		uploadField:         cfg.uploadField,
+		allowedContentTypes: allowedCTs,
+		maxUploadMemory:     cfg.maxUploadMemory,
 	}
 
 	r.mu.Lock()
@@ -453,6 +475,9 @@ func (q *QueryDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 	}
 
 	cache, hasCache := QueryCacheFromContext(ctx)
+	if hasCache && len(q.m.tags) > 0 {
+		cache.registerProcTags(q.m.name, q.m.tags)
+	}
 	if !hasCache || q.m.noDedup && q.m.staleTime == 0 && !q.m.swr {
 		v, err := fetcher(ctx)
 		if err != nil {
@@ -654,6 +679,9 @@ func (q *QueryDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts
 	}, finalOpts...)
 
 	if hasCache {
+		if len(q.m.tags) > 0 {
+			cache.registerProcTags(q.m.name, q.m.tags)
+		}
 		unsub := cache.subscribeInvalidation(q.m.name, func(targetKey string) {
 			mu.Lock()
 			cur := lastKey

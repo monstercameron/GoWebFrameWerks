@@ -13,6 +13,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 var errFallbackToMain = errors.New("parallel: fallback to main thread")
@@ -179,6 +180,7 @@ type Pool struct {
 	mu             sync.Mutex
 	workerMode     bool
 	fallbackReason string
+	fallbackSig    *rx.Signal[bool]
 	workers        []*wasmWorker
 	warnOnce       sync.Once
 	nextWorker     atomic.Uint64
@@ -191,31 +193,22 @@ type Pool struct {
 
 // NewPool creates a new Web Worker Pool backed by reg.
 func NewPool(reg *Registry, opts ...PoolOption) *Pool {
-	cfg := poolConfig{
-		maxWorkers: defaultMapConcurrency(),
-	}
+	var cfg poolConfig
 	for _, opt := range opts {
 		if opt != nil {
 			opt.poolOption(&cfg)
 		}
 	}
-	if cfg.maxWorkers < 1 {
-		cfg.maxWorkers = 1
-	}
-	if !cfg.warmWorkersSet {
-		cfg.warmWorkers = cfg.maxWorkers
-	}
-	if cfg.warmWorkers > cfg.maxWorkers {
-		cfg.warmWorkers = cfg.maxWorkers
-	}
+	maxW, warmW := resolvePoolSizing(cfg, defaultMapConcurrency(), true)
 
 	spec, reason := detectLoaderConfig()
 	p := &Pool{
 		reg:               reg,
-		maxWorkers:        cfg.maxWorkers,
-		warmWorkers:       cfg.warmWorkers,
+		maxWorkers:        maxW,
+		warmWorkers:       warmW,
 		workerMode:        reason == "",
 		fallbackReason:    reason,
+		fallbackSig:       rx.New(reason != ""),
 		codecRoundTrip:    cfg.codecRoundTrip,
 		codecRoundTripSet: cfg.codecRoundTripSet,
 		spec:              spec,
@@ -241,6 +234,7 @@ func NewPool(reg *Registry, opts ...PoolOption) *Pool {
 		fallbackReason := p.fallbackReason
 		p.mu.Unlock()
 		if fallback {
+			p.fallbackSig.Set(true)
 			p.warnFallback(fallbackReason)
 		}
 	}
@@ -248,6 +242,9 @@ func NewPool(reg *Registry, opts ...PoolOption) *Pool {
 }
 
 func (p *Pool) warnFallback(reason string) {
+	if devhook.Enabled {
+		devhook.TraceMarker("Workers", "FW-PAR-FALLBACK", "error", reason)
+	}
 	if isProduction {
 		return
 	}
@@ -260,9 +257,37 @@ func (p *Pool) warnFallback(reason string) {
 		if warn.Type() != js.TypeFunction {
 			return
 		}
-		msg := "[" + string(errcode.ParallelFallback) + "] parallel.Pool fell back from Web Workers to main-thread goroutines (reason=" + reason + "): load via window.__FW_LOADER__ in a Web Worker-capable browser for multi-core execution."
-		con.Call("warn", msg)
+		con.Call("warn", formatFallbackWarning(reason))
 	})
+}
+
+// Size returns the current number of active workers in this pool.
+func (p *Pool) Size() int {
+	return p.WorkerCount()
+}
+
+// FallbackActive reports whether the pool is running in single-threaded main-thread
+// fallback mode because Web Workers are unavailable or failed to spawn.
+func (p *Pool) FallbackActive() bool {
+	if p == nil {
+		return true
+	}
+	if p.fallbackSig != nil {
+		return p.fallbackSig.Peek()
+	}
+	p.mu.Lock()
+	fallback := !p.workerMode
+	p.mu.Unlock()
+	return fallback
+}
+
+// FallbackSignal returns a reactive getter that is true when the pool is running
+// in single-threaded fallback mode and updates automatically if workers fail at runtime.
+func (p *Pool) FallbackSignal() rx.Getter[bool] {
+	if p == nil || p.fallbackSig == nil {
+		return func(_ *rx.Track) bool { return true }
+	}
+	return p.fallbackSig.Get
 }
 
 // WorkerCount returns the number of live real Web Workers currently active in
@@ -389,6 +414,7 @@ func (p *Pool) pickWorker() (*wasmWorker, error) {
 			p.workerMode = false
 			p.fallbackReason = "spawn_failed"
 			p.mu.Unlock()
+			p.fallbackSig.Set(true)
 			p.warnFallback("spawn_failed")
 			return nil, errFallbackToMain
 		}
@@ -435,6 +461,7 @@ func (p *Pool) removeWorker(target *wasmWorker) {
 	}
 	p.mu.Unlock()
 	if fallback {
+		p.fallbackSig.Set(true)
 		p.warnFallback("spawn_failed")
 	}
 }

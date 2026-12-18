@@ -79,3 +79,29 @@ func ExampleLazyBinary() {
 	// Output:
 	// ./scale/ true /scale dark
 }
+
+func ExampleMux_Layout() {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	mux := router.New()
+	mux.Layout(func(_ context.Context, _ *router.Context, outlet h.Node) h.Node {
+		return h.Main(h.Attr("data-layout", "shell"), outlet)
+	}, func(r *router.Mux) {
+		r.Handle("/settings", func(_ context.Context, _ *router.Context) h.Node {
+			return h.H1(h.T("Settings"))
+		})
+	})
+
+	res, err := mux.Resolve(ctx, "/settings")
+	if err != nil {
+		panic(err)
+	}
+	node, err := res.Render(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(node != nil, res.Status, res.Location.Pattern)
+	// Output:
+	// true 200 /settings
+}

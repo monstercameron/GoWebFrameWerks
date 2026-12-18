@@ -1,0 +1,752 @@
+# 16 — GoWebFrameWerks Cookbook
+
+Task-shaped recipes built directly from GoWebFrameWerks `v1.1.0` APIs across `auth`, `rx`, `h`, `router`, `rpc`, `virtual`, `sim`, `testkit`, and `web/*`.
+
+---
+
+## Recipe 1: Full-Stack Authentication Flow (`auth.SessionState`, `auth.CookieCodec`, `auth.RequireAuth`, `auth.AccountLockout`)
+
+Use package `auth` for reactive client/SSR session state (`auth.SessionState[U]`), route guards (`auth.RequireAuth`), HMAC-SHA256 signed cookies (`auth.CookieCodec[U]`), and brute-force login throttling (`auth.AccountLockout`):
+
+```go
+package cookbook
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/auth"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+)
+
+type Account struct {
+	ID   string `json:"id"`
+	Role string `json:"role"`
+}
+
+func ProtectedRouter(sessState *auth.SessionState[Account]) *router.Mux {
+	mux := router.New()
+	mux.Handle("/login", func(_ context.Context, _ *router.Context) h.Node {
+		return h.Main(h.H1(h.T("Sign In")))
+	})
+	mux.Handle(
+		"/dashboard",
+		func(_ context.Context, _ *router.Context) h.Node {
+			return h.Main(h.H1(h.T("Dashboard")))
+		},
+		router.WithGuard(auth.RequireAuth(sessState, "/login")),
+	)
+	return mux
+}
+
+func HandleLogin(
+	secret []byte,
+	lockout *auth.AccountLockout,
+	verify func(user, pass string) (Account, bool),
+) http.HandlerFunc {
+	codec, _ := auth.NewCookieCodec[Account](auth.CookieConfig{
+		Secret: secret,
+		TTL:    24 * time.Hour,
+	})
+	if lockout == nil {
+		lockout = auth.NewAccountLockout(auth.LockoutConfig{MaxAttempts: 5})
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		user := r.FormValue("username")
+		if locked, retryAfter := lockout.Check(user); locked {
+			w.Header().Set("Retry-After", retryAfter.String())
+			http.Error(w, "account temporarily locked", http.StatusTooManyRequests)
+			return
+		}
+		acct, ok := verify(user, r.FormValue("password"))
+		if !ok {
+			lockout.RecordFailure(user)
+			http.Error(w, "invalid credentials", http.StatusUnauthorized)
+			return
+		}
+		lockout.RecordSuccess(user)
+		_ = codec.SetCookie(w, auth.Session[Account]{ID: "sess-1", User: acct})
+		http.Redirect(w, r, auth.SafeReturnURL(r.URL.Query().Get("next"), "/dashboard"), http.StatusSeeOther)
+	}
+}
+
+func ReadRequestSession(r *http.Request, codec *auth.CookieCodec[Account]) (*auth.SessionState[Account], rpc.Middleware) {
+	sess, ok := codec.FromRequest(r)
+	var initial *auth.Session[Account]
+	if ok {
+		initial = &sess
+	}
+	state := auth.NewSessionState(initial)
+	mw := func(next rpc.HandlerFunc) rpc.HandlerFunc {
+		return func(ctx context.Context, call *rpc.Call, in any) (any, error) {
+			return next(state.Provide(ctx), call, in)
+		}
+	}
+	return state, mw
+}
+```
+
+---
+
+## Recipe 2: Optimistic List Mutation with Automatic Rollback (`rpc.UseOptimistic` + `rx.KeyedList`)
+
+Wrap any `*rpc.ActionDef[In, Out]` with `.Optimistic(rpc.OptimisticConfig[In, Out]{...})` (or `rpc.UseOptimistic`). `Apply` mutates `*rx.KeyedList` synchronously before the RPC fires and returns a `rollback` closure invoked idempotently via `sync.Once` on failure, panic, or context cancellation:
+
+```go
+package cookbook
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type Todo struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Done  bool   `json:"done"`
+}
+
+func OptimisticTodoList(
+	ctx context.Context,
+	todos *rx.KeyedList[string, Todo],
+	toggleRPC *rpc.ActionDef[Todo, Todo],
+) h.Node {
+	errMsg := rx.New("")
+
+	opt := toggleRPC.Optimistic(rpc.OptimisticConfig[Todo, Todo]{
+		Apply: func(next Todo) func() {
+			prev, ok := todos.PeekKey(next.ID)
+			todos.UpdateKey(next.ID, func(row *Todo) { row.Done = next.Done })
+			return func() {
+				if ok {
+					todos.UpdateKey(prev.ID, func(row *Todo) { *row = prev })
+				}
+			}
+		},
+		OnSuccess: func(_ Todo, saved Todo) {
+			todos.UpdateKey(saved.ID, func(row *Todo) { *row = saved })
+			errMsg.Set("")
+		},
+		OnError: func(_ Todo, err error) {
+			errMsg.Set("Failed to update: " + err.Error())
+		},
+	})
+	act := opt.Bind(ctx)
+
+	return h.Div(
+		h.P(h.Role("status"), h.BindText(errMsg.Get)),
+		h.Ul(
+			h.For(todos, func(_ context.Context, item rx.Read[Todo], _ rx.Read[int]) h.Node {
+				return h.Li(
+					h.Button(
+						h.Type("button"),
+						h.Click(func() {
+							cur := item.Peek()
+							cur.Done = !cur.Done
+							act.Submit(cur)
+						}),
+						h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+					),
+				)
+			}),
+		),
+	)
+}
+```
+
+---
+
+## Recipe 3: Infinite Scroll & Cursor Pagination (`rpc.UsePagedQuery` + `observers.ObserveIntersection`)
+
+`rpc.UsePagedQuery` tracks accumulated pages, `LoadingMore()`, `HasMore()`, deduplicates concurrent `FetchNext` calls, and cancels in-flight fetches on unmount. Trigger `pq.FetchNext` from `observers.ObserveIntersection`:
+
+```go
+package cookbook
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/observers"
+)
+
+type FeedItem struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+type FeedPage struct {
+	Items      []FeedItem `json:"items"`
+	NextCursor string     `json:"nextCursor"`
+	HasMore    bool       `json:"hasMore"`
+}
+
+func InfiniteFeed(ctx context.Context, query *rpc.QueryDef[string, FeedPage]) h.Node {
+	pq := rpc.UsePagedQuery(ctx, query, "", func(last FeedPage) (string, bool) {
+		return last.NextCursor, last.HasMore && last.NextCursor != ""
+	})
+	rows := rx.NewKeyedList(nil, func(it FeedItem) string { return it.ID })
+
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		pages := pq.Pages()(t)
+		flat := make([]FeedItem, 0, len(pages)*20)
+		for _, p := range pages {
+			flat = append(flat, p.Items...)
+		}
+		rows.SetAll(flat)
+	})
+
+	return h.Section(
+		h.Ul(
+			h.For(rows, func(_ context.Context, item rx.Read[FeedItem], _ rx.Read[int]) h.Node {
+				return h.Li(h.BindText(func(t *rx.Track) string { return item.Get(t).Text }))
+			}),
+		),
+		h.If(pq.HasMore(), func(_ context.Context) h.Node {
+			return h.Div(
+				h.OnMount(func(mCtx context.Context, el *h.ElRef) {
+					entry := observers.ObserveIntersection(mCtx, el, observers.IntersectionOpts{RootMargin: "200px"})
+					rx.Effect(mCtx, func(effCtx context.Context, t *rx.Track) {
+						if entry.Get(t).IsIntersecting {
+							app.Go(effCtx, func(bg context.Context) { _ = pq.FetchNext(bg) })
+						}
+					})
+				}),
+				h.BindText(func(t *rx.Track) string {
+					if pq.LoadingMore()(t) {
+						return "Loading more..."
+					}
+					return "Scroll for more"
+				}),
+			)
+		}),
+	)
+}
+```
+
+---
+
+## Recipe 4: File Upload with Validation & Progress (`rpc.RegisterUpload` + `device.BindFiles`)
+
+`rpc.RegisterUpload` registers a typed multipart upload contract on `*rpc.Registry` with declarative size/MIME enforcement (`rpc.WithMaxUploadBytes`, `rpc.WithAllowedContentTypes`, `rpc.WithUploadField`) while inheriting registry CSRF protection and middleware:
+
+```go
+package cookbook
+
+import (
+	"context"
+	"io"
+	"strconv"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
+)
+
+type UploadReceipt struct {
+	Filename string `json:"filename"`
+	Bytes    int64  `json:"bytes"`
+}
+
+func RegisterAvatarUpload(reg *rpc.Registry) *rpc.UploadDef[UploadReceipt] {
+	return rpc.RegisterUpload(
+		reg,
+		"files.uploadAvatar",
+		func(_ context.Context, uf rpc.UploadedFile) (UploadReceipt, error) {
+			defer uf.Body.Close()
+			n, err := io.Copy(io.Discard, uf.Body)
+			if err != nil {
+				return UploadReceipt{}, err
+			}
+			return UploadReceipt{Filename: uf.Filename, Bytes: n}, nil
+		},
+		rpc.WithUploadField("avatar"),
+		rpc.WithMaxUploadBytes(5<<20),
+		rpc.WithAllowedContentTypes("image/png", "image/jpeg"),
+	)
+}
+
+func AvatarUploader(ctx context.Context, upload *rpc.UploadDef[UploadReceipt]) h.Node {
+	status := rx.New("Select a PNG or JPEG (max 5 MiB)")
+	progress := rx.New(0)
+
+	return h.Div(
+		h.Input(
+			h.Type("file"),
+			h.Attr("accept", "image/png,image/jpeg"),
+			device.BindFiles(func(files []device.File) {
+				if len(files) == 0 {
+					return
+				}
+				f := files[0]
+				app.Go(ctx, func(bg context.Context) {
+					part := rpc.MultipartFile{
+						Field:       "avatar",
+						Filename:    f.Name,
+						ContentType: f.Type,
+						Size:        f.Size,
+						Body:        f.Reader(),
+					}
+					res, err := upload.Call(bg, part, nil, func(sent, total int64) {
+						if total > 0 {
+							progress.Set(int((sent * 100) / total))
+						}
+					})
+					if err != nil {
+						status.Set("Upload rejected: " + err.Error())
+						return
+					}
+					status.Set("Uploaded " + res.Filename + " (" + strconv.FormatInt(res.Bytes, 10) + " bytes)")
+				})
+			}),
+		),
+		h.P(h.BindText(status.Get)),
+		h.P(h.T("Progress: "), h.BindInt(progress.Get), h.T("%")),
+	)
+}
+```
+
+---
+
+## Recipe 5: Offline-First Form with Crash-Safe Draft & Sync (`storage.Draft`, `rx.AutoSave`, `pwa.MutationQueue`)
+
+Layer `storage.NewDraft` (synchronous `localStorage` crash safety), `rx.AutoSave` (debounced trailing-snapshot persistence), `app.OnBeforeUnload` (flush on tab close), and `pwa.NewMutationQueue` (durable outbox with UUID `IdempotencyKey` and automatic flush when `pwa.Online` transitions to `true`):
+
+```go
+package cookbook
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage"
+)
+
+func OfflineForm(ctx context.Context, send func(context.Context, pwa.QueuedMutation[string]) pwa.MutationSendResult) h.Node {
+	body := rx.New("")
+	draft := storage.NewDraft[string](ctx, "cookbook:form:draft", nil, nil)
+	if recovered, ok := draft.Load(); ok {
+		body.Set(recovered)
+	}
+
+	autosave := rx.AutoSave(ctx, body.Get, func(_ context.Context, v string) error {
+		draft.Save(v)
+		return nil
+	}, 400*time.Millisecond)
+
+	app.OnBeforeUnload(ctx, func() {
+		autosave.Flush()
+	})
+
+	mq, _ := pwa.NewMutationQueue(ctx, pwa.MutationQueueOpts[string]{
+		Name: "cookbook-forms",
+		Send: send,
+	})
+	online := pwa.Online(ctx)
+
+	rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) {
+		if online.Get(t) && mq != nil && mq.PendingCount(rx.Untracked()) > 0 {
+			app.Go(effCtx, func(bg context.Context) { _ = mq.Flush(bg) })
+		}
+	})
+
+	return h.Form(
+		h.Submit(func() {
+			text := strings.TrimSpace(body.Peek())
+			if text == "" || mq == nil {
+				return
+			}
+			_ = mq.Enqueue(ctx, text)
+			draft.Clear()
+			body.Set("")
+			if online.Peek() {
+				app.Go(ctx, func(bg context.Context) { _ = mq.Flush(bg) })
+			}
+		}),
+		h.Textarea(h.BindValue(body)),
+		h.P(h.BindText(func(t *rx.Track) string { return "Draft: " + autosave.Status().Get(t).String() })),
+		h.Button(h.Type("submit"), h.T("Queue Submit")),
+	)
+}
+```
+
+---
+
+## Recipe 6: Wrapping Third-Party JS Libraries Under Strict CSP (`interop.Widget[P]`)
+
+Never inject inline `<script>` tags or `eval`. `web/interop.Widget[P]` validates external script origins (`ScriptPolicy`), loads the script once, mounts your third-party widget (Chart, Code Editor, Map, Data Grid) in `h.OnMount`, pushes reactive prop diffs via `rx.WatchSync` (with optional `Equal`), and guarantees single-run `Unmount` on owner disposal:
+
+```go
+package cookbook
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/interop"
+)
+
+type ChartProps struct {
+	Title string
+	Point int
+}
+
+func StrictCSPChart(ctx context.Context, title rx.Getter[string], point rx.Getter[int]) h.Node {
+	return h.ErrorBoundary(
+		func(err error, reset func()) h.Node {
+			return h.Button(h.Type("button"), h.Click(reset), h.T("Chart failed: "+err.Error()))
+		},
+		func(innerCtx context.Context) h.Node {
+			return interop.Widget[ChartProps](innerCtx, interop.WidgetConfig[ChartProps]{
+				Name: "metrics-chart",
+				Tag:  "div",
+				Script: &interop.ScriptPolicy{
+					Src:            "/static/vendor/chart-wrapper.js",
+					AllowedOrigins: []string{"https://cdn.example.com"},
+				},
+				Props: func(t *rx.Track) ChartProps {
+					return ChartProps{Title: title(t), Point: point(t)}
+				},
+				Equal: func(a, b ChartProps) bool { return a == b },
+				Mount: func(_ context.Context, el *h.ElRef, initial ChartProps) (any, error) {
+					lib, ok := interop.JSGlobal("MyChartLib")
+					if !ok {
+						return nil, interop.ErrUnavailable
+					}
+					inst, _ := interop.Call(lib, "create", el, initial.Title, initial.Point)
+					return inst, nil
+				},
+				Update: func(inst any, next ChartProps) {
+					_, _ = interop.Call(inst, "update", next.Title, next.Point)
+				},
+				Unmount: func(inst any) {
+					_, _ = interop.Call(inst, "destroy")
+				},
+				Attrs: []h.Item{css.Style(css.Height(css.Px(260)), css.WidthFull())},
+			})
+		},
+	)
+}
+```
+
+---
+
+## Recipe 7: Multi-Tab Live Sync (`idb.Collection`, `sync.Collection`, `realtime.LeaderElection`, `realtime.Presence`)
+
+`web/storage/idb/sync.NewCollection` coordinates IndexedDB persistence, an offline outbox, single-leader connection sharing across browser tabs (`ShareConnection: true`), and live peer presence (`Presence()`) over `BroadcastChannel`:
+
+```go
+package cookbook
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
+)
+
+type Doc struct {
+	ID        string
+	Title     string
+	UpdatedAt int64
+}
+
+func MultiTabDocs(
+	ctx context.Context,
+	db *idb.DB,
+	codec idb.Codec[Doc],
+	push func(context.Context, []sync.Mutation[Doc]) error,
+	pull func(context.Context, int64) ([]Doc, []string, int64, error),
+) h.Node {
+	col := sync.NewCollection(ctx, sync.CollectionOptions[Doc]{
+		DB:              db,
+		Store:           "docs",
+		Codec:           codec,
+		Key:             func(d Doc) string { return d.ID },
+		UpdatedAt:       func(d Doc) int64 { return d.UpdatedAt },
+		Channel:         "cookbook-docs",
+		ShareConnection: true,
+		Push:            push,
+		Pull:            pull,
+		OnConflict:      sync.LastWriteWins(func(d Doc) int64 { return d.UpdatedAt }),
+	})
+	col.SetPresence("", "doc-1", "editing")
+
+	return h.Section(
+		h.P(h.BindText(func(t *rx.Track) string {
+			if col.IsLeader().Get(t) {
+				return "Tab role: Leader (owns server sync)"
+			}
+			return "Tab role: Follower (delegates to leader)"
+		})),
+		h.P(h.T("Active peers: "), h.BindInt(func(t *rx.Track) int { return len(col.Presence().Get(t)) })),
+		h.Ul(
+			h.For(col.List(), func(_ context.Context, item rx.Read[Doc], _ rx.Read[int]) h.Node {
+				return h.Li(h.BindText(func(t *rx.Track) string { return item.Get(t).Title }))
+			}),
+		),
+	)
+}
+```
+
+For local-only multi-tab IndexedDB sync without a remote backend, use `idb.NewCollection`. For standalone coordination, use `realtime.NewLeaderElection(ctx, "channel")` and `realtime.NewPresence[T](ctx, "channel", opts)`.
+
+---
+
+## Recipe 8: Undo / Redo Editor (`rx.History[T]` + `h.Shortcut("Mod+Z", ...)`)
+
+`rx.NewHistory` (and `rx.NewHistoryEqual` with `rx.WithMaxHistory`) provides an Owner-scoped undo/redo stack with reactive `Current()`, `CanUndo()`, and `CanRedo()` getters. Wire it directly to `h.Shortcut("Mod+Z", ...)` and `h.Shortcut("Mod+Shift+Z", ...)`:
+
+```go
+package cookbook
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func UndoableEditor(ctx context.Context) h.Node {
+	hist := rx.NewHistoryEqual(ctx, "", func(a, b string) bool { return a == b }, rx.WithMaxHistory(50))
+
+	return h.Div(
+		h.Shortcut("Mod+Z", func(_ h.Event) { _ = hist.Undo() }),
+		h.Shortcut("Mod+Shift+Z", func(_ h.Event) { _ = hist.Redo() }),
+		h.Textarea(
+			h.BindAttr("value", hist.Current()),
+			h.OnInput(func(e h.Event) { hist.Push(e.Value()) }),
+		),
+		h.Button(h.Type("button"), h.DisabledIf(rx.Not(hist.CanUndo())), h.Click(func() { _ = hist.Undo() }), h.T("Undo")),
+		h.Button(h.Type("button"), h.DisabledIf(rx.Not(hist.CanRedo())), h.Click(func() { _ = hist.Redo() }), h.T("Redo")),
+	)
+}
+```
+
+---
+
+## Recipe 9: Keyboard Shortcuts & Post-Commit Focus (`h.Shortcut`, `h.OnDocument`, `rx.AfterCommit`)
+
+`h.Shortcut` ignores IME composition (`e.IsComposing()`) and calls `PreventDefault()` synchronously before your handler runs. When toggling a conditionally mounted input via `h.If`, schedule `ref.Focus()` inside `rx.AfterCommit(ctx, ...)` so focus moves only after the reactive flush and DOM commit finish:
+
+```go
+package cookbook
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func CommandPalette(ctx context.Context) h.Node {
+	open := rx.New(false)
+	query := rx.New("")
+	var inputRef h.ElRef
+
+	openPalette := func() {
+		open.Set(true)
+		rx.AfterCommit(ctx, func() {
+			if open.Peek() {
+				inputRef.Focus()
+			}
+		})
+	}
+
+	return h.Div(
+		h.Shortcut("Mod+K", func(_ h.Event) { openPalette() }),
+		h.OnDocument("keydown", func(e h.Event) {
+			if e.Key() == "Escape" && open.Peek() {
+				open.Set(false)
+			}
+		}),
+		h.If(open.Get, func(_ context.Context) h.Node {
+			return h.Div(
+				h.Role("dialog"),
+				h.Aria("label", "Command palette"),
+				h.Input(h.Type("search"), h.Ref(&inputRef), h.BindValue(query)),
+			)
+		}),
+	)
+}
+```
+
+---
+
+## Recipe 10: Headless Virtualized Sortable Grid (`virtual.List` + `rx.KeyedList` + `rx.NewSelector`)
+
+Pair `virtual.List` (only viewport rows + `Overscan` mount into the DOM) with `rx.KeyedList`, `rx.NewSelector` (O(1) row selection highlights), `slices.SortFunc`, and WAI-ARIA `grid` / `columnheader` / `row` / `gridcell` roles:
+
+```go
+package cookbook
+
+import (
+	"cmp"
+	"context"
+	"slices"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/virtual"
+)
+
+type MetricRow struct {
+	ID    int
+	Name  string
+	Score int
+}
+
+func VirtualSortableGrid(ctx context.Context, initial []MetricRow) h.Node {
+	rows := rx.NewKeyedList(initial, func(r MetricRow) int { return r.ID })
+	selectedID := rx.New(-1)
+	isSelected := rx.NewSelector(ctx, selectedID.Get)
+	sortAsc := rx.New(false)
+
+	toggleSortScore := func() {
+		asc := !sortAsc.Peek()
+		sortAsc.Set(asc)
+		snap := rows.PeekAll()
+		slices.SortFunc(snap, func(a, b MetricRow) int {
+			if asc {
+				return cmp.Compare(a.Score, b.Score)
+			}
+			return cmp.Compare(b.Score, a.Score)
+		})
+		rows.SetAll(snap)
+	}
+
+	return h.Div(
+		h.Role("grid"),
+		h.Div(
+			h.Role("row"),
+			h.Button(
+				h.Type("button"),
+				h.Role("columnheader"),
+				h.BindAttr("aria-sort", func(t *rx.Track) string {
+					if sortAsc.Get(t) {
+						return "ascending"
+					}
+					return "descending"
+				}),
+				h.Click(toggleSortScore),
+				h.T("Score"),
+			),
+		),
+		virtual.List(ctx, rows, virtual.Options{ItemHeight: 36, Overscan: 6, ViewportHeight: 360}, func(_ context.Context, item rx.Read[MetricRow], _ rx.Read[int]) h.Node {
+			id := item.Peek().ID
+			return h.Div(
+				h.Role("row"),
+				h.BindAttr("aria-selected", func(t *rx.Track) string {
+					if isSelected.Is(t, id) {
+						return "true"
+					}
+					return "false"
+				}),
+				css.When(func(t *rx.Track) bool { return isSelected.Is(t, id) }, css.Bg("#dbeafe")),
+				h.Click(func() { selectedID.Set(id) }),
+				h.Span(h.Role("gridcell"), h.BindText(func(t *rx.Track) string { return item.Get(t).Name })),
+				h.Span(h.Role("gridcell"), h.BindInt(func(t *rx.Track) int { return item.Get(t).Score })),
+			)
+		}),
+	)
+}
+```
+
+---
+
+## Recipe 11: Deterministic UI Simulation & Multi-Tab Fault Testing (`sim.NewHarness` + `testkit.MultiTab` + `testkit.BlockStorage`)
+
+Combine `sim.NewHarness` (deterministic multi-seed stepping with automatic delta-debug trace shrinking) with `testkit.NewMultiTab` and `testkit.BlockStorage` to test multi-tab convergence and private-browsing fallback before shipping:
+
+```go
+package cookbook
+
+import (
+	"context"
+	"math/rand/v2"
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/sim"
+	"github.com/monstercameron/GoWebFrameWerks/testkit"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage"
+)
+
+type draftSimModel struct {
+	t   testing.TB
+	mt  *testkit.MultiTab
+	val string
+}
+
+func (m *draftSimModel) Reset(_ uint64) {
+	if m.mt != nil {
+		m.mt.Close()
+	}
+	m.mt = testkit.NewMultiTab(m.t, 2)
+	m.val = ""
+}
+
+func (m *draftSimModel) GenerateStep(_ *rand.Rand, idx int) sim.Step {
+	if idx%5 == 4 {
+		return sim.Step{Index: idx, Tab: 0, Kind: sim.StepFault, Name: "block-storage"}
+	}
+	return sim.Step{Index: idx, Tab: idx % 2, Kind: sim.StepAction, Name: "save", Arg: "note"}
+}
+
+func (m *draftSimModel) Apply(step sim.Step) error {
+	switch step.Kind {
+	case sim.StepFault:
+		m.mt.SetStorageBlocked(true)
+	case sim.StepAction:
+		sig := storage.LocalSignal(m.mt.Context(step.Tab), "sim:draft", "")
+		sig.Set(step.Arg)
+		m.val = step.Arg
+	}
+	return nil
+}
+
+func (m *draftSimModel) CheckInvariants() []sim.InvariantViolation {
+	blockedCtx := testkit.BlockStorage(context.Background())
+	fallback := storage.LocalSignal(blockedCtx, "sim:draft", "ok")
+	if fallback.Peek() != "ok" {
+		return []sim.InvariantViolation{{Name: "fallback_broken", Detail: "expected default when blocked"}}
+	}
+	return nil
+}
+
+func TestDraftSimulationAndBlockedStorage(t *testing.T) {
+	m := &draftSimModel{t: t}
+	h := sim.NewHarness(m, sim.Config{Seeds: 5, BaseSeed: 1, StepsPerSeed: 20})
+	if rep := h.Run(); !rep.Passed() {
+		t.Fatalf("simulation failed: %+v", rep.Failures[0].Violation)
+	}
+	if m.mt != nil {
+		m.mt.TabA().AssertNoLeaks()
+		m.mt.TabB().AssertNoLeaks()
+	}
+}
+```
+
+---
+
+**Previous:** [&larr; 15 — Component Patterns &amp; Architecture](15-component-patterns.md) &middot; **Next:** [17 — Production Deployment Guide &rarr;](17-deployment-guide.md) &middot; **Up:** [Documentation Index](README.md)

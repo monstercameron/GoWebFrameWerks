@@ -49,6 +49,11 @@ type benchGateComparison struct {
 	Error            string   `json:"error,omitempty"`
 }
 
+const (
+	defaultBenchMaxScenarioRegression = 0.15
+	defaultBenchMaxOverallRegression  = 0.10
+)
+
 func runBenchGate(args []string) error {
 	return runBenchGateTo(args, os.Stdout)
 }
@@ -56,29 +61,43 @@ func runBenchGate(args []string) error {
 func runBenchGateTo(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("bench-gate", flag.ContinueOnError)
 	fsFlags.SetOutput(io.Discard)
+	currentPath := fsFlags.String("current", "", "path to current results-compare.json (alias for --results)")
 	resultsPath := fsFlags.String("results", "bench/vs-react/results-compare.json", "path to current results-compare.json")
 	baselinePath := fsFlags.String("baseline", "bench/vs-react/baseline.json", "path to baseline.json")
-	maxRegression := fsFlags.Float64("max-regression", 0.10, "maximum allowed FW/Vanilla ratio regression fraction (e.g. 0.10 for 10%)")
+	maxRegression := fsFlags.Float64("max-regression", defaultBenchMaxScenarioRegression, "maximum allowed per-scenario regression fraction (e.g. 0.15 for 15%)")
+	maxOverallRegression := fsFlags.Float64("max-overall-regression", defaultBenchMaxOverallRegression, "maximum allowed overall geomean regression fraction (e.g. 0.10 for 10%)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
 	if *maxRegression < 0 {
 		return fmt.Errorf("invalid --max-regression=%.4f: must be >= 0", *maxRegression)
 	}
+	if *maxOverallRegression < 0 {
+		return fmt.Errorf("invalid --max-overall-regression=%.4f: must be >= 0", *maxOverallRegression)
+	}
 
-	resRaw, err := os.ReadFile(*resultsPath)
+	targetPath := strings.TrimSpace(*currentPath)
+	if targetPath == "" {
+		targetPath = strings.TrimSpace(*resultsPath)
+	}
+
+	resRaw, err := os.ReadFile(targetPath)
 	if err != nil {
-		return fmt.Errorf("read results file %q: %w", *resultsPath, err)
+		return fmt.Errorf("read results file %q: %w", targetPath, err)
 	}
 	baseRaw, err := os.ReadFile(*baselinePath)
 	if err != nil {
 		return fmt.Errorf("read baseline file %q: %w", *baselinePath, err)
 	}
 
-	return evaluateBenchGate(resRaw, baseRaw, *maxRegression, stdout)
+	return evaluateBenchGateWithLimits(resRaw, baseRaw, *maxRegression, *maxOverallRegression, stdout)
 }
 
 func evaluateBenchGate(resRaw, baseRaw []byte, maxRegression float64, stdout io.Writer) error {
+	return evaluateBenchGateWithLimits(resRaw, baseRaw, maxRegression, defaultBenchMaxOverallRegression, stdout)
+}
+
+func evaluateBenchGateWithLimits(resRaw, baseRaw []byte, maxRegression, maxOverallRegression float64, stdout io.Writer) error {
 	var res benchGateFile
 	if err := json.Unmarshal(resRaw, &res); err != nil {
 		return fmt.Errorf("parse results json: %w", err)
@@ -87,10 +106,43 @@ func evaluateBenchGate(resRaw, baseRaw []byte, maxRegression float64, stdout io.
 	if err := json.Unmarshal(baseRaw, &base); err != nil {
 		return fmt.Errorf("parse baseline json: %w", err)
 	}
-	return evaluateBenchGateParsed(res, base, maxRegression, stdout)
+	return evaluateBenchGateParsedWithLimits(res, base, maxRegression, maxOverallRegression, stdout)
 }
 
 func evaluateBenchGateParsed(res, base benchGateFile, maxRegression float64, stdout io.Writer) error {
+	return evaluateBenchGateParsedWithLimits(res, base, maxRegression, defaultBenchMaxOverallRegression, stdout)
+}
+
+func isValidPositiveFloat(v float64) bool {
+	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func resolveBenchMetric(name string, rc, bc benchGateComparison, isMount bool) (baseVal, currVal float64, unit string, err error) {
+	if rc.FwVsVanillaRatio != nil && !isValidPositiveFloat(*rc.FwVsVanillaRatio) {
+		return 0, 0, "", fmt.Errorf("%s has invalid current fwVsVanillaRatio", name)
+	}
+	if bc.FwVsVanillaRatio != nil && !isValidPositiveFloat(*bc.FwVsVanillaRatio) {
+		return 0, 0, "", fmt.Errorf("%s has invalid baseline fwVsVanillaRatio", name)
+	}
+	if rc.FwVsVanillaRatio != nil && bc.FwVsVanillaRatio != nil {
+		return *bc.FwVsVanillaRatio, *rc.FwVsVanillaRatio, "FW/V", nil
+	}
+	if isMount {
+		return 0, 0, "", fmt.Errorf("%s missing valid fwVsVanillaRatio", name)
+	}
+	// Non-mount scenarios with 0ms vanilla median (e.g. core-refresh, deep-refresh)
+	// have fwVsVanillaRatio == null; fall back to hardware-normalized FW/React (1/speedupRatio),
+	// or raw FW median ms if speedupRatio is unavailable.
+	if isValidPositiveFloat(bc.SpeedupRatio) && isValidPositiveFloat(rc.SpeedupRatio) {
+		return 1.0 / bc.SpeedupRatio, 1.0 / rc.SpeedupRatio, "FW/R", nil
+	}
+	if isValidPositiveFloat(bc.FWMedianMs) && isValidPositiveFloat(rc.FWMedianMs) {
+		return bc.FWMedianMs, rc.FWMedianMs, "FWms", nil
+	}
+	return 0, 0, "", fmt.Errorf("%s missing valid comparison metric", name)
+}
+
+func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, maxOverallRegression float64, stdout io.Writer) error {
 	const expectedParityTotal = 23
 
 	if len(res.Comparison) != expectedParityTotal {
@@ -122,60 +174,82 @@ func evaluateBenchGateParsed(res, base benchGateFile, maxRegression float64, std
 	if len(mountScenarios) == 0 {
 		mountScenarios = base.MountSubset.Scenarios
 	}
-	if len(mountScenarios) == 0 {
-		return errors.New("bench-gate: mountSubset.scenarios is empty in both results and baseline")
+	mountSet := make(map[string]bool, len(mountScenarios))
+	for _, name := range mountScenarios {
+		mountSet[name] = true
 	}
 
 	var md strings.Builder
-	md.WriteString(fmt.Sprintf("### v1.0 Benchmark Regression Gate (DOM Parity %d/%d, Max Regression +%.1f%%)\n\n",
-		parityOK, expectedParityTotal, maxRegression*100))
-	md.WriteString("| Mount Scenario | Baseline (FW/V) | Current (FW/V) | Delta | Max Allowed | Status |\n")
-	md.WriteString("|---|---:|---:|---:|---:|---|\n")
+	md.WriteString(fmt.Sprintf("### Benchmark Regression Gate (DOM Parity %d/%d, Per-Scenario <= +%.1f%%, Overall Geomean <= +%.1f%%)\n\n",
+		parityOK, expectedParityTotal, maxRegression*100, maxOverallRegression*100))
+	md.WriteString("| Scenario | Metric | Baseline | Current | Delta | Max Allowed | Status |\n")
+	md.WriteString("|---|---|---:|---:|---:|---:|---|\n")
 
 	fmt.Fprintf(stdout, "DOM Parity: %d/%d\n", parityOK, expectedParityTotal)
-	fmt.Fprintf(stdout, "%-24s %14s %14s %10s %14s  %s\n",
-		"MOUNT SCENARIO", "BASE(FW/V)", "CURR(FW/V)", "DELTA", "LIMIT(FW/V)", "STATUS")
-	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 92))
+	fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  %s\n",
+		"SCENARIO", "METRIC", "BASELINE", "CURRENT", "DELTA", "LIMIT", "STATUS")
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 98))
 
 	var regFails []string
-	for _, name := range mountScenarios {
-		rc, ok := res.Comparison[name]
-		if !ok {
-			regFails = append(regFails, fmt.Sprintf("%s missing from results", name))
-			fmt.Fprintf(stdout, "%-24s %14s %14s %10s %14s  FAIL (missing in results)\n", name, "-", "-", "-", "-")
-			continue
-		}
+	var logRatioSum float64
+	comparedCount := 0
+
+	for _, name := range allNames {
+		rc := res.Comparison[name]
 		bc, ok := base.Comparison[name]
 		if !ok {
 			regFails = append(regFails, fmt.Sprintf("%s missing from baseline", name))
-			fmt.Fprintf(stdout, "%-24s %14s %14s %10s %14s  FAIL (missing in baseline)\n", name, "-", "-", "-", "-")
-			continue
-		}
-		if rc.FwVsVanillaRatio == nil || bc.FwVsVanillaRatio == nil ||
-			*bc.FwVsVanillaRatio <= 0 || math.IsNaN(*bc.FwVsVanillaRatio) || math.IsInf(*bc.FwVsVanillaRatio, 0) ||
-			*rc.FwVsVanillaRatio <= 0 || math.IsNaN(*rc.FwVsVanillaRatio) || math.IsInf(*rc.FwVsVanillaRatio, 0) {
-			regFails = append(regFails, fmt.Sprintf("%s missing valid fwVsVanillaRatio", name))
-			fmt.Fprintf(stdout, "%-24s %14s %14s %10s %14s  FAIL (invalid ratio)\n", name, "-", "-", "-", "-")
+			fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  FAIL (missing in baseline)\n", name, "-", "-", "-", "-", "-")
+			fmt.Fprintf(&md, "| `%s` | - | - | - | - | - | FAIL (missing in baseline) |\n", name)
 			continue
 		}
 
-		baseRatio := *bc.FwVsVanillaRatio
-		currRatio := *rc.FwVsVanillaRatio
-		limit := baseRatio * (1.0 + maxRegression)
-		deltaPct := ((currRatio - baseRatio) / baseRatio) * 100.0
+		baseMetric, currMetric, unit, metricErr := resolveBenchMetric(name, rc, bc, mountSet[name])
+		if metricErr != nil {
+			regFails = append(regFails, metricErr.Error())
+			fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  FAIL (invalid metric)\n", name, "-", "-", "-", "-", "-")
+			fmt.Fprintf(&md, "| `%s` | - | - | - | - | - | FAIL (%s) |\n", name, metricErr.Error())
+			continue
+		}
+
+		ratio := currMetric / baseMetric
+		limit := baseMetric * (1.0 + maxRegression)
+		deltaPct := (ratio - 1.0) * 100.0
+		logRatioSum += math.Log(ratio)
+		comparedCount++
 
 		status := "PASS"
-		if currRatio > limit+1e-9 {
+		if ratio > (1.0+maxRegression)+1e-9 {
 			status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
-			regFails = append(regFails, fmt.Sprintf("%s fwVsVanillaRatio %.3fx > limit %.3fx (base %.3fx, +%.1f%%)",
-				name, currRatio, limit, baseRatio, deltaPct))
+			regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
+				name, unit, currMetric, limit, baseMetric, deltaPct))
 		}
 
-		fmt.Fprintf(stdout, "%-24s %13.3fx %13.3fx %+9.1f%% %13.3fx  %s\n",
-			name, baseRatio, currRatio, deltaPct, limit, status)
-		fmt.Fprintf(&md, "| `%s` | %.3fx | %.3fx | %+.1f%% | %.3fx | %s |\n",
-			name, baseRatio, currRatio, deltaPct, limit, status)
+		fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %12.3f  %s\n",
+			name, unit, baseMetric, currMetric, deltaPct, limit, status)
+		fmt.Fprintf(&md, "| `%s` | %s | %.3f | %.3f | %+.1f%% | %.3f | %s |\n",
+			name, unit, baseMetric, currMetric, deltaPct, limit, status)
 	}
+
+	var overallErr string
+	if comparedCount == 0 {
+		overallErr = "no comparable scenarios found"
+	} else {
+		geoMeanRatio := math.Exp(logRatioSum / float64(comparedCount))
+		geoMeanDeltaPct := (geoMeanRatio - 1.0) * 100.0
+		overallStatus := "PASS"
+		if geoMeanRatio > (1.0+maxOverallRegression)+1e-9 {
+			overallStatus = fmt.Sprintf("FAIL (+%.1f%%)", geoMeanDeltaPct)
+			overallErr = fmt.Sprintf("overall geomean ratio %.3fx (+%.1f%%) exceeds limit %.3fx (+%.1f%%)",
+				geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, maxOverallRegression*100)
+		}
+		fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 98))
+		fmt.Fprintf(stdout, "%-28s %6s %12s %12.3f %+9.1f%% %12.3f  %s\n",
+			"OVERALL GEOMEAN", "RATIO", "1.000", geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, overallStatus)
+		fmt.Fprintf(&md, "| **OVERALL GEOMEAN** | RATIO | 1.000 | %.3f | %+.1f%% | %.3f | **%s** |\n",
+			geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, overallStatus)
+	}
+
 	md.WriteString("\n")
 	appendStepSummary(md.String())
 
@@ -184,12 +258,15 @@ func evaluateBenchGateParsed(res, base benchGateFile, maxRegression float64, std
 			parityOK, expectedParityTotal, strings.Join(parityFails, ", "))
 	}
 	if len(regFails) > 0 {
-		return fmt.Errorf("bench-gate: mount performance regression (> %.1f%%): %s",
+		return fmt.Errorf("bench-gate: per-scenario performance regression (> %.1f%%): %s",
 			maxRegression*100, strings.Join(regFails, "; "))
 	}
+	if overallErr != "" {
+		return fmt.Errorf("bench-gate: %s", overallErr)
+	}
 
-	fmt.Fprintf(stdout, "bench-gate: PASS (%d/%d DOM parity, %d mount scenarios within +%.1f%%)\n",
-		parityOK, expectedParityTotal, len(mountScenarios), maxRegression*100)
+	fmt.Fprintf(stdout, "bench-gate: PASS (%d/%d DOM parity, %d scenarios within +%.1f%% per-scenario and +%.1f%% overall geomean)\n",
+		parityOK, expectedParityTotal, comparedCount, maxRegression*100, maxOverallRegression*100)
 	return nil
 }
 
@@ -215,18 +292,40 @@ func runMutate(args []string) error {
 	return runMutateTo(args, os.Stdout)
 }
 
+var defaultMutatePackages = []string{
+	"./sanitize",
+	"./rx",
+	"./h",
+	"./router",
+}
+
 func runMutateTo(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("mutate", flag.ContinueOnError)
 	fsFlags.SetOutput(io.Discard)
 	rootFlag := fsFlags.String("root", ".", "repository root directory")
-	pkgFlag := fsFlags.String("pkg", "./sanitize,./rx,./router", "comma-separated target packages")
-	maxMutants := fsFlags.Int("max-mutants", 30, "maximum number of mutants to evaluate")
+	defaultPkgs := strings.Join(defaultMutatePackages, ",")
+	pkgFlag := fsFlags.String("pkg", defaultPkgs, "comma-separated target packages")
+	pkgsFlag := fsFlags.String("pkgs", "", "alias for --pkg (comma-separated target packages)")
+	maxMutants := fsFlags.Int("max-mutants", 60, "maximum total number of mutants to evaluate")
+	maxPerPkg := fsFlags.Int("max-per-pkg", 0, "maximum mutants to evaluate per package (overrides --max-mutants when > 0)")
 	minScore := fsFlags.Float64("min-score", 70.0, "minimum required mutation kill score percentage")
+	verbose := fsFlags.Bool("verbose", false, "print details for uncompilable mutants")
 	if err := fsFlags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fsFlags.SetOutput(stdout)
+			fsFlags.Usage()
+			return nil
+		}
 		return err
+	}
+	if strings.TrimSpace(*pkgsFlag) != "" {
+		*pkgFlag = *pkgsFlag
 	}
 	if *maxMutants <= 0 {
 		return fmt.Errorf("invalid --max-mutants=%d: must be > 0", *maxMutants)
+	}
+	if *maxPerPkg < 0 {
+		return fmt.Errorf("invalid --max-per-pkg=%d: must be >= 0", *maxPerPkg)
 	}
 	if *minScore < 0 || *minScore > 100 {
 		return fmt.Errorf("invalid --min-score=%.2f: must be within [0, 100]", *minScore)
@@ -293,7 +392,12 @@ func runMutateTo(args []string, stdout io.Writer) error {
 		return errors.New("mutate: no candidate AST mutants found in target packages")
 	}
 
-	selected := selectMutantsDeterministically(allMutants, *maxMutants)
+	var selected []astMutant
+	if *maxPerPkg > 0 {
+		selected = selectMutantsPerPackage(allMutants, pkgs, *maxPerPkg)
+	} else {
+		selected = selectMutantsDeterministically(allMutants, *maxMutants)
+	}
 	tmpDir, err := os.MkdirTemp("", "fw-mutate-*")
 	if err != nil {
 		return fmt.Errorf("mutate: create temp dir: %w", err)
@@ -347,6 +451,9 @@ func runMutateTo(args []string, stdout io.Writer) error {
 		}
 		if isBuildFailureOutput(string(out)) {
 			uncompilable++
+			if *verbose {
+				fmt.Fprintf(stdout, "  UNCOMPILABLE %s:%d %s -> %s: %s\n", m.RelFile, m.Line, m.OldOp, m.NewOp, strings.TrimSpace(string(out)))
+			}
 			continue
 		}
 		killed++
@@ -647,6 +754,25 @@ func selectMutantsDeterministically(all []astMutant, maxMutants int) []astMutant
 		if !progressed {
 			break
 		}
+	}
+	return selected
+}
+
+func selectMutantsPerPackage(all []astMutant, pkgs []string, maxPerPkg int) []astMutant {
+	if maxPerPkg <= 0 {
+		return nil
+	}
+	byPkg := make(map[string][]astMutant, len(pkgs))
+	for _, m := range all {
+		byPkg[m.Pkg] = append(byPkg[m.Pkg], m)
+	}
+	var selected []astMutant
+	for _, pkg := range pkgs {
+		list := byPkg[pkg]
+		if len(list) == 0 {
+			continue
+		}
+		selected = append(selected, selectMutantsDeterministically(list, maxPerPkg)...)
 	}
 	return selected
 }
@@ -1370,6 +1496,22 @@ type apiSnapshot struct {
 	Packages map[string]map[string]string `json:"packages"`
 }
 
+// defaultTier1APIPackages lists all 11 Tier-1 Frozen Core packages defined in
+// COMPATIBILITY.md whose exported API surfaces are enforced by `apidiff`.
+var defaultTier1APIPackages = []string{
+	"./app",
+	"./css",
+	"./h",
+	"./router",
+	"./rx",
+	"./rpc",
+	"./sanitize",
+	"./validate",
+	"./head",
+	"./a11y",
+	"./testkit",
+}
+
 func runAPIDiff(args []string) error {
 	return runAPIDiffTo(args, os.Stdout)
 }
@@ -1378,10 +1520,15 @@ func runAPIDiffTo(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("api-diff", flag.ContinueOnError)
 	fsFlags.SetOutput(io.Discard)
 	rootFlag := fsFlags.String("root", ".", "repository root directory")
-	pkgFlag := fsFlags.String("packages", "./rx,./h,./css,./router,./app", "comma-separated Tier-1 packages")
+	pkgFlag := fsFlags.String("packages", strings.Join(defaultTier1APIPackages, ","), "comma-separated Tier-1 packages")
 	snapshotPath := fsFlags.String("snapshot", "docs/api-v1-snapshot.json", "path to API snapshot JSON")
 	writeFlag := fsFlags.Bool("write", false, "write/update the API snapshot file instead of diffing")
 	if err := fsFlags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fsFlags.SetOutput(stdout)
+			fsFlags.Usage()
+			return nil
+		}
 		return err
 	}
 

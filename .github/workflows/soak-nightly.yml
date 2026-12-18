@@ -1,0 +1,97 @@
+name: Nightly Browser Soak
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      duration_sec:
+        description: "Soak duration in seconds (default 1800 = 30m, 3600 = 1h)"
+        required: false
+        type: string
+        default: "1800"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  chromium-soak:
+    name: Headless Chromium Memory & Stability Soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}
+
+      - name: Ensure Chromium executable for bench/e2e/soak.mjs
+        run: |
+          CHROME_BIN=""
+          for p in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$p" ]; then
+              CHROME_BIN="$p"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            npx --yes playwright@1.52.0 install chromium
+            CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium binary found"
+            exit 1
+          fi
+          SHIM_DIR="$HOME/AppData/Local/ms-playwright/chromium-1234/chrome-win64"
+          mkdir -p "$SHIM_DIR"
+          printf '#!/usr/bin/env bash\nexec "%s" --no-sandbox --disable-dev-shm-usage "$@"\n' "$CHROME_BIN" > "$SHIM_DIR/chrome.exe"
+          chmod +x "$SHIM_DIR/chrome.exe"
+          echo "FW_CHROME_BIN=$SHIM_DIR/chrome.exe" >> "$GITHUB_ENV"
+
+      - name: Build E2E Wasm bundle and manifest
+        run: go run ./bench/e2e/build
+
+      - name: Run headless Chromium soak test
+        env:
+          DURATION_SEC: ${{ inputs.duration_sec || '1800' }}
+        run: |
+          case "$DURATION_SEC" in
+            ""|*[!0-9]*)
+              echo "Invalid duration_sec: $DURATION_SEC (must be a positive integer)"
+              exit 1
+              ;;
+          esac
+          if [ "$DURATION_SEC" -le 0 ]; then
+            echo "Invalid duration_sec: $DURATION_SEC (must be > 0)"
+            exit 1
+          fi
+          node bench/e2e/soak.mjs \
+            --duration-sec="$DURATION_SEC" \
+            --report="${{ runner.temp }}/soak-report.json"
+
+      - name: Upload soak report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chromium-soak-report
+          path: ${{ runner.temp }}/soak-report.json
+          if-no-files-found: warn

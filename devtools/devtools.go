@@ -45,6 +45,32 @@ type MemoryStats struct {
 	Goroutines      int    `json:"goroutines"`
 }
 
+// HotSignal describes a frequently updated dev-keyed signal recorded by the profiler.
+type HotSignal struct {
+	Key   string `json:"key"`
+	Count int    `json:"count"`
+}
+
+// HotFlush describes a slow reactive flush span recorded by the profiler.
+type HotFlush struct {
+	Label      string  `json:"label"`
+	Detail     string  `json:"detail,omitempty"`
+	DurationMs float64 `json:"durationMs"`
+}
+
+// ProfilerStats aggregates reactive flush, effect, signal, and owner metrics.
+type ProfilerStats struct {
+	FlushCount     uint64      `json:"flushCount"`
+	LastFlushMs    float64     `json:"lastFlushMs"`
+	MaxFlushMs     float64     `json:"maxFlushMs"`
+	TotalFlushMs   float64     `json:"totalFlushMs"`
+	EffectRunCount uint64      `json:"effectRunCount"`
+	SignalCount    int         `json:"signalCount"`
+	ActiveOwners   int         `json:"activeOwners"`
+	TopHotSignals  []HotSignal `json:"topHotSignals,omitempty"`
+	TopHotFlushes  []HotFlush  `json:"topHotFlushes,omitempty"`
+}
+
 // Install is a zero-cost no-op outside -tags fwdev builds.
 func Install(_ context.Context) {}
 
@@ -92,3 +118,21 @@ func SetTraceUpdatesEnabled(_ bool) {}
 
 // TraceUpdatesEnabled returns false outside -tags fwdev builds.
 func TraceUpdatesEnabled() bool { return false }
+
+// ActiveOwnerCount returns 0 outside -tags fwdev builds.
+func ActiveOwnerCount() int { return 0 }
+
+// ProfilerSnapshot returns zero ProfilerStats outside -tags fwdev builds.
+func ProfilerSnapshot() ProfilerStats { return ProfilerStats{} }
+
+// ResetProfiler is a no-op outside -tags fwdev builds.
+func ResetProfiler() {}
+
+// EnableOverlay is a no-op outside -tags fwdev builds.
+func EnableOverlay() {}
+
+// DisableOverlay is a no-op outside -tags fwdev builds.
+func DisableOverlay() {}
+
+// OverlayEnabled returns false outside -tags fwdev builds.
+func OverlayEnabled() bool { return false }

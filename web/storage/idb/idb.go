@@ -41,6 +41,8 @@ var (
 	ErrUnavailable = errors.New("idb: indexedDB unavailable")
 	// ErrSecurity indicates IndexedDB access was blocked by security policy or private browsing.
 	ErrSecurity = errors.New("idb: security error")
+	// ErrVersion indicates the requested database version is lower than the existing persisted version.
+	ErrVersion = errors.New("idb: version error")
 )
 
 // Codec encodes and decodes record values of type T without reflection.
@@ -116,7 +118,11 @@ func isFallbackOpenError(err error) bool {
 	if errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, ErrInvalidName) ||
-		errors.Is(err, ErrInvalidMigration) {
+		errors.Is(err, ErrInvalidMigration) ||
+		errors.Is(err, ErrVersion) {
+		return false
+	}
+	if strings.Contains(err.Error(), "VersionError") {
 		return false
 	}
 	var migErr migrationError

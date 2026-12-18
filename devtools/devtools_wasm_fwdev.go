@@ -34,16 +34,20 @@ type flashEntry struct {
 }
 
 type wasmSession struct {
-	mu          sync.Mutex
-	closed      bool
-	cancel      context.CancelFunc
-	funcs       []js.Func
-	flashes     []*flashEntry
-	global      js.Value
-	win         js.Value
-	ownerMap    js.Value
-	highlightEl js.Value
-	devtoolsObj js.Value
+	mu           sync.Mutex
+	closed       bool
+	cancel       context.CancelFunc
+	funcs        []js.Func
+	flashes      []*flashEntry
+	global       js.Value
+	win          js.Value
+	ownerMap     js.Value
+	highlightEl  js.Value
+	devtoolsObj  js.Value
+	hotkeyFn     js.Func
+	hasHotkey    bool
+	sessionCtx   context.Context
+	overlayOwned bool
 }
 
 func init() {
@@ -78,9 +82,10 @@ func installWasm(ctx context.Context) {
 
 	sessionCtx, cancel := context.WithCancel(ctx)
 	sess := &wasmSession{
-		cancel: cancel,
-		global: global,
-		win:    win,
+		cancel:     cancel,
+		global:     global,
+		win:        win,
+		sessionCtx: sessionCtx,
 	}
 
 	// Create native JS WeakMap for zero-leak DOM -> OwnerMeta lookup.
@@ -98,8 +103,13 @@ func installWasm(ctx context.Context) {
 		devhook.SetNowMsHook(nil)
 	}
 
+	setProfilerHookActive(true)
 	devhook.SetPerfHook(func(span devhook.PerfSpan) {
-		if !PerfTracksEnabled() || sess.isClosed() {
+		if sess.isClosed() {
+			return
+		}
+		recordProfilerSpan(span)
+		if !PerfTracksEnabled() {
 			return
 		}
 		emitPerfToChrome(global, span)
@@ -128,6 +138,9 @@ func installWasm(ctx context.Context) {
 
 	// 5. Install rich window.__FW_DEVTOOLS__ Console API.
 	sess.installConsoleAPI()
+
+	// 6. Wire Ctrl+Shift+D overlay hotkey & automatic EnableOverlay() bridge.
+	sess.installOverlayBridge(sessionCtx)
 
 	wasmMu.Lock()
 	prev = activeSession
@@ -198,12 +211,17 @@ func (s *wasmSession) cleanup() {
 	wasmMu.Unlock()
 
 	if isCurrent {
+		setProfilerHookActive(false)
+		setOverlayToggleHook(nil)
+		resetActiveOwners()
 		devhook.SetNowMsHook(nil)
 		devhook.SetPerfHook(nil)
 		devhook.SetDOMFlashHook(nil)
 		devhook.SetOwnerDOMHooks(nil, nil, nil)
 		setWasmLinearBytesFn(nil)
 	}
+
+	s.cleanupOverlayBridge()
 
 	// Cancel pending flash timers, remove flash overlays, and release their closures.
 	for _, fe := range flashes {
@@ -663,7 +681,11 @@ func (s *wasmSession) installOwnerHooks() {
 			return
 		}
 		defer func() { _ = recover() }()
+		existed := ownerMap.Call("has", v).Bool()
 		ownerMap.Call("set", v, ownerMetaToJS(global, meta, js.Undefined()))
+		if !existed {
+			incActiveOwners()
+		}
 	}
 
 	unreg := func(el any) {
@@ -675,7 +697,9 @@ func (s *wasmSession) installOwnerHooks() {
 			return
 		}
 		defer func() { _ = recover() }()
-		ownerMap.Call("delete", v)
+		if ownerMap.Call("delete", v).Bool() {
+			decActiveOwners()
+		}
 	}
 
 	lookup := func(el any) (meta devhook.OwnerMeta, found bool) {
@@ -953,6 +977,36 @@ func (s *wasmSession) installConsoleAPI() {
 		return SetSignal(key, val)
 	}))
 
+	obj.Set("snapshotSignals", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		snap := devhook.SnapshotSignalsJSON()
+		if len(snap) == 0 {
+			return ""
+		}
+		return string(snap)
+	}))
+
+	obj.Set("restoreSignals", s.trackFunc(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 || args[0].IsUndefined() || args[0].IsNull() {
+			return 0
+		}
+		var raw string
+		if args[0].Type() == js.TypeString {
+			raw = args[0].String()
+		} else if isJSObject(jsonObj) {
+			func() {
+				defer func() { _ = recover() }()
+				str := jsonObj.Call("stringify", args[0])
+				if str.Type() == js.TypeString {
+					raw = str.String()
+				}
+			}()
+		}
+		if raw == "" {
+			return 0
+		}
+		return devhook.RestoreSignalsJSON([]byte(raw))
+	}))
+
 	obj.Set("causalTrace", s.trackFunc(func(_ js.Value, _ []js.Value) any {
 		trace := CausalTrace()
 		arr := arrCtor.New()
@@ -1094,10 +1148,65 @@ func (s *wasmSession) installConsoleAPI() {
 		return nil
 	}))
 
+	obj.Set("owners", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		return ActiveOwnerCount()
+	}))
+
+	obj.Set("profiler", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		p := ProfilerSnapshot()
+		item := objCtor.New()
+		item.Set("flushCount", float64(p.FlushCount))
+		item.Set("lastFlushMs", p.LastFlushMs)
+		item.Set("maxFlushMs", p.MaxFlushMs)
+		item.Set("totalFlushMs", p.TotalFlushMs)
+		item.Set("effectRunCount", float64(p.EffectRunCount))
+		item.Set("signalCount", p.SignalCount)
+		item.Set("activeOwners", p.ActiveOwners)
+
+		hotSigs := arrCtor.New()
+		for _, hs := range p.TopHotSignals {
+			e := objCtor.New()
+			e.Set("key", hs.Key)
+			e.Set("count", hs.Count)
+			hotSigs.Call("push", e)
+		}
+		item.Set("topHotSignals", hotSigs)
+
+		hotFlushes := arrCtor.New()
+		for _, hf := range p.TopHotFlushes {
+			e := objCtor.New()
+			e.Set("label", hf.Label)
+			e.Set("detail", hf.Detail)
+			e.Set("durationMs", hf.DurationMs)
+			hotFlushes.Call("push", e)
+		}
+		item.Set("topHotFlushes", hotFlushes)
+		return item
+	}))
+
+	obj.Set("resetProfiler", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		ResetProfiler()
+		return nil
+	}))
+
+	obj.Set("mountOverlay", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		MountOverlay(s.sessionCtx)
+		return true
+	}))
+
+	obj.Set("toggleOverlay", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		return toggleOverlayForSession(s.sessionCtx)
+	}))
+
 	obj.Set("help", s.trackFunc(func(_ js.Value, _ []js.Value) any {
 		const helpText = "GoWebFrameWerks DevTools v" + devtoolsVersion + "\n" +
 			"  __FW_DEVTOOLS__.signals()                         - list reactive signals\n" +
 			"  __FW_DEVTOOLS__.setSignal(key, val)               - update a dev-keyed signal\n" +
+			"  __FW_DEVTOOLS__.owners()                          - count active mounted rx.Owners\n" +
+			"  __FW_DEVTOOLS__.profiler() / resetProfiler()      - reactive flush/effect profiler\n" +
+			"  __FW_DEVTOOLS__.mountOverlay() / toggleOverlay()  - toggle in-page overlay (Ctrl+Shift+D)\n" +
+			"  __FW_DEVTOOLS__.snapshotSignals()                 - serialize dev-keyed signals JSON\n" +
+			"  __FW_DEVTOOLS__.restoreSignals(snap)              - restore dev-keyed signals from JSON\n" +
 			"  __FW_DEVTOOLS__.causalTrace()                     - recent reactive causal events\n" +
 			"  __FW_DEVTOOLS__.perfTrace() / resetPerfTrace()    - read or clear perf ring\n" +
 			"  __FW_DEVTOOLS__.perfTracks(enabled?)              - toggle Chrome Performance tracks\n" +

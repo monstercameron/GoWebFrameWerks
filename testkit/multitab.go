@@ -14,38 +14,31 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
 )
 
-type broadcastHubCtxKey struct{}
-
 // WithBroadcastHub attaches an isolated *realtime.BroadcastHub to ctx so tests
-// and multi-tab harnesses can retrieve a shared BroadcastChannel hub from context.
+// and multi-tab harnesses can retrieve a shared BroadcastChannel hub from context
+// and route realtime.OpenChannel calls through it.
 func WithBroadcastHub(ctx context.Context, hub *realtime.BroadcastHub) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithValue(ctx, broadcastHubCtxKey{}, hub)
+	return realtime.WithBroadcastHub(ctx, hub)
 }
 
 // BroadcastHubFromContext returns the *realtime.BroadcastHub attached to ctx,
 // or nil if none was attached.
 func BroadcastHubFromContext(ctx context.Context) *realtime.BroadcastHub {
-	if ctx == nil {
-		return nil
-	}
-	hub, _ := ctx.Value(broadcastHubCtxKey{}).(*realtime.BroadcastHub)
-	return hub
+	return realtime.BroadcastHubFromContext(ctx)
 }
 
 // MultiTab coordinates multiple isolated *Env browser tabs that share a single
-// in-memory Web Storage backend, a single IndexedDB Manager, and a single
-// BroadcastChannel hub, while keeping each tab's reactive runtime, DOM tree,
-// clock, and owner lifecycle completely isolated.
+// in-memory Web Storage backend, a single IndexedDB Manager, and isolated
+// BroadcastChannel hubs (both realtime and storage), while keeping each tab's
+// reactive runtime, DOM tree, clock, and owner lifecycle completely isolated.
 type MultiTab struct {
-	t       testing.TB
-	tabs    []*Env
-	cancels []context.CancelFunc
-	storage *storage.Storage
-	idb     *idb.Manager
-	hub     *realtime.BroadcastHub
+	t          testing.TB
+	tabs       []*Env
+	cancels    []context.CancelFunc
+	storage    *storage.Storage
+	storageHub *storage.BroadcastHub
+	idb        *idb.Manager
+	hub        *realtime.BroadcastHub
 
 	mu       sync.Mutex
 	channels []*realtime.BroadcastBus
@@ -53,8 +46,8 @@ type MultiTab struct {
 }
 
 // NewMultiTab creates count (default 2) isolated *Env tabs sharing a single
-// in-memory storage.Storage, idb.Manager, and realtime.BroadcastHub. Cleanup
-// is registered automatically on t.Cleanup.
+// in-memory storage.Storage, storage.BroadcastHub, idb.Manager, and
+// realtime.BroadcastHub. Cleanup is registered automatically on t.Cleanup.
 func NewMultiTab(t testing.TB, count ...int) *MultiTab {
 	t.Helper()
 
@@ -64,24 +57,27 @@ func NewMultiTab(t testing.TB, count ...int) *MultiTab {
 	}
 
 	st := storage.NewMemoryStorage()
+	stHub := storage.NewBroadcastHub()
 	mgr := idb.NewMemoryManager()
 	hub := realtime.NewBroadcastHub()
 
 	mt := &MultiTab{
-		t:       t,
-		tabs:    make([]*Env, n),
-		cancels: make([]context.CancelFunc, n),
-		storage: st,
-		idb:     mgr,
-		hub:     hub,
+		t:          t,
+		tabs:       make([]*Env, n),
+		cancels:    make([]context.CancelFunc, n),
+		storage:    st,
+		storageHub: stHub,
+		idb:        mgr,
+		hub:        hub,
 	}
 
 	for i := 0; i < n; i++ {
 		env := New(t)
 		tabCtx, cancel := context.WithCancel(env.ctx)
 		tabCtx = storage.WithStorage(tabCtx, st)
+		tabCtx = storage.WithBroadcastHub(tabCtx, stHub)
 		tabCtx = idb.WithManager(tabCtx, mgr)
-		tabCtx = WithBroadcastHub(tabCtx, hub)
+		tabCtx = realtime.WithBroadcastHub(tabCtx, hub)
 		env.storage = st
 		env.ctx = tabCtx
 		mt.tabs[i] = env

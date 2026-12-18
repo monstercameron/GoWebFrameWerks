@@ -6,10 +6,11 @@ If you already know React 19 or SolidJS, you can transfer almost all of your fro
 
 ## Complete Concept Mapping Table
 
-| Concept | React 19 | SolidJS | GoWebFrameWerks (`v1.0.0`) |
+| Concept | React 19 | SolidJS | GoWebFrameWerks (`v1.1.0`) |
 | --- | --- | --- | --- |
 | **Component execution** | Re-runs on every state change (VDOM diff) | Runs once on mount | Runs once on mount (`func(context.Context) h.Node`) |
 | **State** | `useState(init)` | `createSignal(init)` | `rx.New(init)` / `rx.NewEqual(init, eq)` |
+| **Nested / structured store** | `useReducer` / Zustand / Immer | `createStore(init)` | `rx.NewStore(init)` + `rx.NewLens` + `rx.Field` / `rx.KeyedField` |
 | **Reading state** | `count` (plain value) | `count()` (hidden global observer) | `count.Get(t)` (explicit `*rx.Track`) / `count.Peek()` (untracked) |
 | **Updating state** | `setCount(v)` / `setCount(n => n + 1)` | `setCount(v)` / `setCount(n => n + 1)` | `count.Set(v)` / `count.Update(func(n int) int { ... })` |
 | **Derived state** | `useMemo(() => ..., [deps])` | `createMemo(() => ...)` | `rx.NewMemo(ctx, func(t *rx.Track) T { ... })` |

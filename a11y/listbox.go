@@ -155,6 +155,19 @@ func (lb *Listbox) firstEnabled() int {
 	return -1
 }
 
+func (lb *Listbox) tabbableIndex(t *rx.Track) int {
+	cur := lb.focusedIndex.Get(t)
+	if cur >= 0 && cur < len(lb.options) && !lb.isDisabled(cur, t) {
+		return cur
+	}
+	for i := range lb.options {
+		if !lb.isDisabled(i, t) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (lb *Listbox) lastEnabled() int {
 	for i := len(lb.options) - 1; i >= 0; i-- {
 		if !lb.isDisabled(i, rx.Untracked()) {
@@ -275,6 +288,9 @@ func (lb *Listbox) HandleKeyDown(key string) bool {
 }
 
 // ListboxAttrs returns WAI-ARIA attributes and keydown handler for the listbox container.
+//
+// Deprecated: Use Listbox, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (lb *Listbox) ListboxAttrs() []h.Item {
 	items := make([]h.Item, 0, 5)
 	items = append(items,
@@ -286,6 +302,9 @@ func (lb *Listbox) ListboxAttrs() []h.Item {
 		items = append(items, h.Aria("label", lb.label))
 	}
 	items = append(items, h.OnKeyDown(func(e h.Event) {
+		if hasKeyModifier(e) {
+			return
+		}
 		if lb.HandleKeyDown(e.Key()) {
 			e.PreventDefault()
 		}
@@ -300,6 +319,9 @@ func (lb *Listbox) Listbox() h.Item {
 
 // OptionAttrs returns WAI-ARIA attributes, roving tabindex, ElRef binding,
 // and click/focus handlers for option idx.
+//
+// Deprecated: Use Option, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
 func (lb *Listbox) OptionAttrs(idx int) []h.Item {
 	if idx < 0 || idx >= len(lb.options) {
 		return nil
@@ -319,7 +341,7 @@ func (lb *Listbox) OptionAttrs(idx int) []h.Item {
 			return boolStr(lb.isDisabled(idx, t))
 		}),
 		h.BindAttr("tabindex", func(t *rx.Track) string {
-			if !lb.isDisabled(idx, t) && lb.focusedIndex.Get(t) == idx {
+			if !lb.isDisabled(idx, t) && lb.tabbableIndex(t) == idx {
 				return "0"
 			}
 			return "-1"

@@ -472,4 +472,46 @@ func BadCard(active *rx.Signal[bool]) h.Node {
 			}
 		}
 	})
+
+	t.Run("css_value_breakout_rejections", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/breakout_tw.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+func Breakout() h.Node {
+	return h.Div(
+		tw.Class("bg-[red/*]"),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TW-CLASS"); got != 1 {
+			t.Fatalf("expected 1 FW-VET-TW-CLASS diagnostic for bg-[red/*], got %d: %+v", got, res.Diagnostics)
+		}
+
+		for _, bad := range []string{
+			"red/*",
+			`"red/*"`,
+			"linear-gradient(red,blue",
+			"x[",
+			"(",
+			")",
+			"]",
+			"([)]",
+			"\"a\nb\"",
+			"'a\rb'",
+			"\"a\fb\"",
+		} {
+			if msg := vetValidateCSSValue(bad); msg == "" {
+				t.Errorf("vetValidateCSSValue(%q) = empty, want rejection", bad)
+			}
+		}
+	})
 }

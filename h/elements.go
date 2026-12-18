@@ -122,10 +122,7 @@ func WhenItem(cond bool, items ...Item) Item {
 	if !cond || len(items) == 0 {
 		return nil
 	}
-	if len(items) == 1 {
-		return items[0]
-	}
-	return Fragment(items...)
+	return Items(items...)
 }
 
 // RawHTML renders pre-sanitized HTML produced exclusively by sanitize.HTML or

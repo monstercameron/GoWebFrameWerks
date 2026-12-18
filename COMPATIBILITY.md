@@ -19,7 +19,12 @@ Tier-1 core API stability (`rx`, `h`, `css`, `router`, `app`) is mechanically en
 
 ---
 
-## 2. SemVer & Deprecation Policy
+## 2. `v1.0.x` / `v1.1.x` Stabilization Phase & SemVer Policy
+
+GoWebFrameWerks is in its **`v1.0.x` / `v1.1.x` stabilization phase**:
+
+- **Additive-only evolution in `v1.x`:** Minor releases (`v1.1.0`, `v1.2.0`, ...) only add backwards-compatible APIs, options, diagnostics, and Tier-2 graduations.
+- **Zero breaking removals in `v1.x`:** No Tier-1 exported symbol, signature, or documented contract is removed during `v1.x`. Any symbol scheduled for future removal is marked `// Deprecated:` with a `v2.0.0` removal timeline and continues working throughout `v1.x`.
 
 1. **Patch releases (`v1.y.(z+1)`):** Bug fixes, security hardening, performance improvements, and documentation updates only. Zero breaking changes; zero new exported APIs.
 2. **Minor releases (`v1.(y+1).0`):** Backwards-compatible new APIs, options, packages, Tier-2 promotions, and optional performance optimizations.
@@ -32,14 +37,16 @@ Tier-1 core API stability (`rx`, `h`, `css`, `router`, `app`) is mechanically en
 
 ---
 
-## 3. Go Toolchain Support Floor
+## 3. Go Toolchain Support Floor & Go 1.25 Target Decision (`API-9`)
 
-- **Minimum Version for `v1.0.0`:** **Go `1.25.0`** (declared in [go.mod](./go.mod)).
+- **Minimum Version for `v1.x`:** **Go `1.25.0`** (declared in [go.mod](./go.mod)).
+- **Explicit Go 1.25 Minimum Target Decision (`API-9`):** All `v1.x` releases explicitly target **Go `1.25` minimum** so applications remain compatible with current production Go toolchains without requiring future Go `1.27+` language proposals (such as generic methods on types). Consequently, generic derivations, lenses, and projections remain package-level free functions throughout `v1.x` (e.g., `rx.NewMemo`, `rx.Field`, `rx.KeyedField`, `rx.ComposeLens`, `parallel.Map`, `router.Loaded`), and any API ergonomics depending on generic methods are explicitly deferred to **`v2.0.0`** (`/v2`).
 - **Rolling Support Policy:** GoWebFrameWerks supports the **two most recent major Go releases** (matching the upstream Go release policy) while keeping the root `go.mod` floor at `go 1.25.0` until a feature or upstream security policy requires bumping it in a minor release.
 - **Optional Toolchain Features:**
   - Go `1.26+` / `1.27+` `pprof.Lookup("goroutineleak")` is activated automatically in `testkit` when present.
-  - Go `1.27+` `GOEXPERIMENT=simd` (`simd/archsimd`) is opt-in (`fw build --simd`) with zero-dependency pure-Go scalar fallbacks on Go `1.25+`.
-- **WebAssembly Target:** Standard Go `GOOS=js GOARCH=wasm` is the sole Tier-1 CI-verified Wasm compiler in `v1.0.0`. TinyGo remains a planned post-1.0 target ([spec.md §14](./spec.md)).
+  - Go `1.27+` `GOEXPERIMENT=simd` (`simd/archsimd` / Wasm SIMD128) is an **experimental opt-in** (`fw build --simd`); default release builds use verified pure-Go scalar paths on Go `1.25+`.
+- **WebAssembly Target:** Standard Go `GOOS=js GOARCH=wasm` is the sole Tier-1 CI-verified Wasm compiler in `v1.x`. TinyGo remains a planned post-1.0 target ([spec.md §14](./spec.md)).
+- **API Design & Evolution Policy:** See [docs/API_DESIGN_POLICY.md](./docs/API_DESIGN_POLICY.md) for the normative `v1.x`/`v2` rules on functional options vs. config structs (`API-5`), panic-vs-error semantics and `-tags fwdev` control-flow parity (`API-6`), `Resource.Value` vs. `Action.Value` alignment (`API-4`), `New`/`NewEqual` constructor pairing (`API-7`), canonical vs. deprecated aliases (`API-3`), and the Core vs. Advanced surface matrix (`API-8`).
 
 ---
 

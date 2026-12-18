@@ -163,14 +163,17 @@ func TestElementsAndSpecialNodes(t *testing.T) {
 		h.None(),
 		h.RawHTML(sanitize.TrustedHTML("<b>hi</b>")),
 	).(*view.ElementNode)
-	if len(div.Items) != 4 {
-		t.Fatalf("got %d items, want 4", len(div.Items))
+	if len(div.Items) != 5 {
+		t.Fatalf("got %d items, want 5", len(div.Items))
 	}
-	if frag, ok := div.Items[1].(*view.FragmentNode); !ok || len(frag.Items) != 2 {
-		t.Fatalf("got %T, want *view.FragmentNode with 2 items", div.Items[1])
+	if t1, ok := div.Items[1].(view.TextNode); !ok || t1.Content != "a" {
+		t.Fatalf("got %#v, want TextNode(a)", div.Items[1])
 	}
-	if raw, ok := div.Items[3].(view.RawHTMLNode); !ok || raw.HTML != "<b>hi</b>" {
-		t.Fatalf("got %#v, want RawHTMLNode(<b>hi</b>)", div.Items[3])
+	if t2, ok := div.Items[2].(view.TextNode); !ok || t2.Content != "b" {
+		t.Fatalf("got %#v, want TextNode(b)", div.Items[2])
+	}
+	if raw, ok := div.Items[4].(view.RawHTMLNode); !ok || raw.HTML != "<b>hi</b>" {
+		t.Fatalf("got %#v, want RawHTMLNode(<b>hi</b>)", div.Items[4])
 	}
 }
 

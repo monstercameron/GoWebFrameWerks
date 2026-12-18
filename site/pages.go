@@ -152,7 +152,7 @@ func findDemo(id string) (demoMeta, int) {
 
 // newSiteApp wires the entire GoWebFrameWerks showcase site using GoWebFrameWerks itself.
 func newSiteApp() *app.App {
-	pool := parallel.NewPool(siteParallelReg)
+	pool := parallel.NewPool(siteParallelReg, parallel.WithMinWorkers(2))
 	return newSiteAppWithPool(pool)
 }
 

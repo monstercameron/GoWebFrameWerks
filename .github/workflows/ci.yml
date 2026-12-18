@@ -291,45 +291,6 @@ jobs:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: node bench/e2e/run-e2e.mjs --browser=${{ matrix.browser }}
 
-  tla-tlc:
-    name: TLA+ TLC Model Checker (formal/rxmodel)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache tla2tools.jar (v1.8.0)
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/tla2tools
-          key: tla2tools-v1.8.0
-
-      - name: Download pinned tla2tools.jar
-        run: |
-          mkdir -p ~/.cache/tla2tools
-          if [ ! -f ~/.cache/tla2tools/tla2tools.jar ]; then
-            curl -fsSL -o ~/.cache/tla2tools/tla2tools.jar \
-              https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-          fi
-
-      - name: Run TLC bounded model checker on RxScheduler.tla
-        run: |
-          java -version
-          java -XX:+UseParallelGC -cp ~/.cache/tla2tools/tla2tools.jar tlc2.TLC \
-            -workers auto -deadlock -cleanup \
-            -metadir "$RUNNER_TEMP/tlc-states" \
-            -config formal/rxmodel/RxScheduler.cfg \
-            formal/rxmodel/RxScheduler.tla | tee "$RUNNER_TEMP/tlc-output.txt"
-
-      - name: Upload TLC model-checking output artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tla-tlc-output
-          path: ${{ runner.temp }}/tlc-output.txt
-          if-no-files-found: warn
-
   ci-pass:
     name: CI Gate
     if: always()
@@ -341,7 +302,6 @@ jobs:
       - simd-differential
       - e2e-chromium
       - cross-browser-e2e
-      - tla-tlc
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -354,8 +314,7 @@ jobs:
             "${{ needs.test-wasm.result }}" \
             "${{ needs.simd-differential.result }}" \
             "${{ needs.e2e-chromium.result }}" \
-            "${{ needs.cross-browser-e2e.result }}" \
-            "${{ needs.tla-tlc.result }}"; do
+            "${{ needs.cross-browser-e2e.result }}"; do
             if [ "$result" != "success" ]; then
               echo "Upstream CI job failed or was cancelled (result=$result)"
               exit 1

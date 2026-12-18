@@ -622,3 +622,393 @@ func TestChannelOptionStatusStringsAndEdgeCases(t *testing.T) {
 		t.Fatalf("SyncNow after Close = %v, want ErrClosed", err)
 	}
 }
+
+func newTestDBWithMeta(t *testing.T, ctx context.Context, name string) *idb.DB {
+	t.Helper()
+	db, err := idb.Open(ctx, name, idb.OpenOpts{
+		Migrations: []idb.Migration{
+			{
+				Version: 1,
+				Up: func(u *idb.Upgrader) error {
+					if err := u.CreateStore(idb.StoreSchema{Name: "notes"}); err != nil {
+						return err
+					}
+					return u.CreateStore(idb.StoreSchema{Name: "sync_meta"})
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("idb.Open(%q) failed: %v", name, err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestMetaStorePersistsOutboxAndCursorAcrossReload(t *testing.T) {
+	mgr := idb.NewMemoryManager()
+	ctx1 := newTestContext(t, mgr)
+	db1 := newTestDBWithMeta(t, ctx1, "durable_meta_db")
+
+	var pullSinces []int64
+	var pushed []idbsync.Mutation[syncNote]
+	offline := false
+
+	makeOpts := func(db *idb.DB) idbsync.Options[syncNote] {
+		return idbsync.Options[syncNote]{
+			DB:        db,
+			Store:     "notes",
+			MetaStore: "sync_meta",
+			Codec:     syncNoteCodec{},
+			Key:       func(n syncNote) string { return n.ID },
+			UpdatedAt: func(n syncNote) int64 { return n.UpdatedAt },
+			Push: func(_ context.Context, muts []idbsync.Mutation[syncNote]) error {
+				if offline {
+					return idbsync.ErrOffline
+				}
+				pushed = append(pushed, muts...)
+				return nil
+			},
+			Pull: func(_ context.Context, since int64) ([]syncNote, []string, int64, error) {
+				pullSinces = append(pullSinces, since)
+				if since == 0 {
+					return []syncNote{{ID: "s1", Title: "Seed", UpdatedAt: 10}}, nil, 500, nil
+				}
+				return nil, nil, 600, nil
+			},
+		}
+	}
+
+	// Session 1: initial sync establishes server cursor 500.
+	eng1 := idbsync.New(ctx1, makeOpts(db1))
+	if err := eng1.Load(ctx1); err != nil {
+		t.Fatalf("eng1.Load: %v", err)
+	}
+	if err := eng1.SyncNow(ctx1); err != nil {
+		t.Fatalf("eng1 initial SyncNow: %v", err)
+	}
+	if eng1.Cursor() != 500 {
+		t.Fatalf("eng1.Cursor = %d, want 500", eng1.Cursor())
+	}
+
+	// Go offline, perform local Put + Delete, fail SyncNow, then tear down Session 1 (page reload).
+	offline = true
+	if err := eng1.Put(ctx1, syncNote{ID: "n1", Title: "Offline Draft", UpdatedAt: 20}); err != nil {
+		t.Fatalf("eng1.Put n1: %v", err)
+	}
+	if err := eng1.Delete(ctx1, "s1"); err != nil {
+		t.Fatalf("eng1.Delete s1: %v", err)
+	}
+	if err := eng1.SyncNow(ctx1); !errors.Is(err, idbsync.ErrOffline) {
+		t.Fatalf("offline SyncNow = %v, want ErrOffline", err)
+	}
+	eng1.Close()
+
+	// Session 2: fresh Engine after simulated reload must restore cursor=500 and both outbox entries.
+	ctx2 := newTestContext(t, mgr)
+	db2 := newTestDBWithMeta(t, ctx2, "durable_meta_db")
+	eng2 := idbsync.New(ctx2, makeOpts(db2))
+	if err := eng2.Load(ctx2); err != nil {
+		t.Fatalf("eng2.Load: %v", err)
+	}
+	if eng2.Cursor() != 500 {
+		t.Fatalf("restored Cursor = %d, want 500", eng2.Cursor())
+	}
+	if eng2.PendingCount().Peek() != 2 {
+		t.Fatalf("restored PendingCount = %d, want 2", eng2.PendingCount().Peek())
+	}
+
+	// Come back online and sync: restored outbox pushes in FIFO order and Pull starts at cursor 500.
+	offline = false
+	if err := eng2.SyncNow(ctx2); err != nil {
+		t.Fatalf("eng2.SyncNow: %v", err)
+	}
+	if len(pushed) != 2 || pushed[0].Kind != idbsync.OpPut || pushed[0].ID != "n1" || pushed[1].Kind != idbsync.OpDelete || pushed[1].ID != "s1" {
+		t.Fatalf("pushed = %+v, want [OpPut(n1), OpDelete(s1)]", pushed)
+	}
+	if len(pullSinces) != 2 || pullSinces[1] != 500 {
+		t.Fatalf("pullSinces = %v, want [0 500]", pullSinces)
+	}
+	if eng2.PendingCount().Peek() != 0 || eng2.Cursor() != 600 {
+		t.Fatalf("after sync: pending=%d cursor=%d, want 0 and 600", eng2.PendingCount().Peek(), eng2.Cursor())
+	}
+	eng2.Close()
+
+	// Session 3: reload again confirms outbox was cleared in MetaStore and cursor 600 persisted.
+	ctx3 := newTestContext(t, mgr)
+	db3 := newTestDBWithMeta(t, ctx3, "durable_meta_db")
+	eng3 := idbsync.New(ctx3, makeOpts(db3))
+	if err := eng3.Load(ctx3); err != nil {
+		t.Fatalf("eng3.Load: %v", err)
+	}
+	if eng3.PendingCount().Peek() != 0 {
+		t.Fatalf("session 3 PendingCount = %d, want 0", eng3.PendingCount().Peek())
+	}
+	if eng3.Cursor() != 600 {
+		t.Fatalf("session 3 Cursor = %d, want 600", eng3.Cursor())
+	}
+}
+
+func TestPullDoesNotResurrectPendingDelete(t *testing.T) {
+	mgr := idb.NewMemoryManager()
+	ctx := newTestContext(t, mgr)
+	db := newTestDBWithMeta(t, ctx, "pending_del_db")
+
+	seed := syncNote{ID: "n1", Title: "Will Delete", UpdatedAt: 10}
+	if err := idb.Put[syncNote](ctx, db, "notes", seed.ID, seed, syncNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+
+	var eng *idbsync.Engine[syncNote]
+	var pushed []idbsync.Mutation[syncNote]
+	pullCount := 0
+
+	eng = idbsync.New(ctx, idbsync.Options[syncNote]{
+		DB:        db,
+		Store:     "notes",
+		MetaStore: "sync_meta",
+		Codec:     syncNoteCodec{},
+		Key:       func(n syncNote) string { return n.ID },
+		UpdatedAt: func(n syncNote) int64 { return n.UpdatedAt },
+		Push: func(_ context.Context, muts []idbsync.Mutation[syncNote]) error {
+			pushed = append(pushed, muts...)
+			return nil
+		},
+		Pull: func(pctx context.Context, _ int64) ([]syncNote, []string, int64, error) {
+			pullCount++
+			if pullCount == 1 {
+				// Simulate a local Delete happening concurrently while Pull is in flight.
+				if err := eng.Delete(pctx, "n1"); err != nil {
+					return nil, nil, 0, err
+				}
+				// Server hasn't seen our delete yet and returns an upsert for n1.
+				return []syncNote{
+					{ID: "n1", Title: "Server Stale Copy", UpdatedAt: 99},
+					{ID: "n2", Title: "Other Server Note", UpdatedAt: 50},
+				}, nil, 10, nil
+			}
+			return nil, nil, 11, nil
+		},
+	})
+
+	if err := eng.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SyncNow(ctx); err != nil {
+		t.Fatalf("first SyncNow: %v", err)
+	}
+
+	// n1 must NOT be resurrected in List or IndexedDB; n2 must be present.
+	if _, exists := eng.List().PeekKey("n1"); exists {
+		t.Fatal("Pull resurrected pending OpDelete n1 in List()")
+	}
+	if _, found, err := idb.Get[syncNote](ctx, db, "notes", "n1", syncNoteCodec{}); err != nil || found {
+		t.Fatalf("Pull resurrected n1 in IDB: found=%v err=%v", found, err)
+	}
+	if _, exists := eng.List().PeekKey("n2"); !exists {
+		t.Fatal("expected non-deleted remote item n2 to be merged")
+	}
+	if eng.PendingCount().Peek() != 1 {
+		t.Fatalf("PendingCount = %d, want 1 (pending OpDelete n1)", eng.PendingCount().Peek())
+	}
+
+	// Next SyncNow must push the pending OpDelete for n1.
+	if err := eng.SyncNow(ctx); err != nil {
+		t.Fatalf("second SyncNow: %v", err)
+	}
+	if len(pushed) != 1 || pushed[0].Kind != idbsync.OpDelete || pushed[0].ID != "n1" {
+		t.Fatalf("pushed = %+v, want [OpDelete(n1)]", pushed)
+	}
+}
+
+func TestConflictResolutionReconcilesOutbox(t *testing.T) {
+	t.Run("remote wins drops losing local outbox entry", func(t *testing.T) {
+		mgr := idb.NewMemoryManager()
+		ctx := newTestContext(t, mgr)
+		db := newTestDBWithMeta(t, ctx, "conflict_drop_db")
+
+		var eng *idbsync.Engine[syncNote]
+		var pushed []idbsync.Mutation[syncNote]
+		pullCount := 0
+
+		eng = idbsync.New(ctx, idbsync.Options[syncNote]{
+			DB:        db,
+			Store:     "notes",
+			MetaStore: "sync_meta",
+			Codec:     syncNoteCodec{},
+			Key:       func(n syncNote) string { return n.ID },
+			UpdatedAt: func(n syncNote) int64 { return n.UpdatedAt },
+			Push: func(_ context.Context, muts []idbsync.Mutation[syncNote]) error {
+				pushed = append(pushed, muts...)
+				return nil
+			},
+			Pull: func(pctx context.Context, _ int64) ([]syncNote, []string, int64, error) {
+				pullCount++
+				if pullCount == 1 {
+					// Concurrent local write with older timestamp arrives during Pull.
+					if err := eng.Put(pctx, syncNote{ID: "d1", Title: "Local Loser", UpdatedAt: 10}); err != nil {
+						return nil, nil, 0, err
+					}
+					return []syncNote{{ID: "d1", Title: "Remote Winner", UpdatedAt: 100}}, nil, 100, nil
+				}
+				return nil, nil, 101, nil
+			},
+		})
+
+		if err := eng.SyncNow(ctx); err != nil {
+			t.Fatalf("first SyncNow: %v", err)
+		}
+		if got, ok := eng.List().PeekKey("d1"); !ok || got.Title != "Remote Winner" {
+			t.Fatalf("List d1 = (%+v, %v), want Remote Winner", got, ok)
+		}
+		if eng.PendingCount().Peek() != 0 {
+			t.Fatalf("PendingCount = %d, want 0 after remote won cleanly", eng.PendingCount().Peek())
+		}
+
+		// Second SyncNow must NOT push the losing local write.
+		if err := eng.SyncNow(ctx); err != nil {
+			t.Fatalf("second SyncNow: %v", err)
+		}
+		if len(pushed) != 0 {
+			t.Fatalf("unexpected pushed mutations after remote won: %+v", pushed)
+		}
+
+		// Reload from MetaStore must also show 0 pending entries.
+		if err := eng.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if eng.PendingCount().Peek() != 0 {
+			t.Fatalf("reloaded PendingCount = %d, want 0", eng.PendingCount().Peek())
+		}
+	})
+
+	t.Run("3-way merge updates pending outbox entry to resolved value", func(t *testing.T) {
+		mgr := idb.NewMemoryManager()
+		ctx := newTestContext(t, mgr)
+		db := newTestDBWithMeta(t, ctx, "conflict_merge_db")
+
+		var eng *idbsync.Engine[syncNote]
+		var pushed []idbsync.Mutation[syncNote]
+		pullCount := 0
+
+		eng = idbsync.New(ctx, idbsync.Options[syncNote]{
+			DB:        db,
+			Store:     "notes",
+			MetaStore: "sync_meta",
+			Codec:     syncNoteCodec{},
+			Key:       func(n syncNote) string { return n.ID },
+			UpdatedAt: func(n syncNote) int64 { return n.UpdatedAt },
+			OnConflict: func(local, remote syncNote) syncNote {
+				return syncNote{
+					ID:        local.ID,
+					Title:     remote.Title,
+					Body:      local.Body,
+					Tags:      local.Tags + "+" + remote.Tags,
+					UpdatedAt: 200,
+				}
+			},
+			Push: func(_ context.Context, muts []idbsync.Mutation[syncNote]) error {
+				pushed = append(pushed, muts...)
+				return nil
+			},
+			Pull: func(pctx context.Context, _ int64) ([]syncNote, []string, int64, error) {
+				pullCount++
+				if pullCount == 1 {
+					if err := eng.Put(pctx, syncNote{ID: "m1", Title: "Old Title", Body: "Local Body", Tags: "l", UpdatedAt: 50}); err != nil {
+						return nil, nil, 0, err
+					}
+					return []syncNote{{ID: "m1", Title: "Remote Title", Body: "Old Body", Tags: "r", UpdatedAt: 60}}, nil, 60, nil
+				}
+				return nil, nil, 61, nil
+			},
+		})
+
+		if err := eng.SyncNow(ctx); err != nil {
+			t.Fatalf("first SyncNow: %v", err)
+		}
+		if eng.PendingCount().Peek() != 1 {
+			t.Fatalf("PendingCount = %d, want 1 (merged value to push)", eng.PendingCount().Peek())
+		}
+
+		// Reload from MetaStore before pushing to confirm persisted outbox was also updated.
+		if err := eng.Load(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.SyncNow(ctx); err != nil {
+			t.Fatalf("second SyncNow: %v", err)
+		}
+		if len(pushed) != 1 {
+			t.Fatalf("pushed len = %d, want 1", len(pushed))
+		}
+		got := pushed[0].Value
+		if got.Title != "Remote Title" || got.Body != "Local Body" || got.Tags != "l+r" || got.UpdatedAt != 200 {
+			t.Fatalf("pushed merged value = %+v, want Remote Title / Local Body / l+r / 200", got)
+		}
+	})
+}
+
+func TestPeerReloadLoopDrainsConcurrentPeerUpdate(t *testing.T) {
+	mgr := idb.NewMemoryManager()
+	hub := realtime.NewBroadcastHub()
+
+	ctxA := newTestContext(t, mgr)
+	ctxB := newTestContext(t, mgr)
+
+	dbA := newTestDB(t, ctxA, "reload_dirty_db")
+	dbB := newTestDB(t, ctxB, "reload_dirty_db")
+
+	busA, err := realtime.OpenChannelWithHub(ctxA, hub, "reload-dirty-ch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = busA.Close() })
+
+	busB, err := realtime.OpenChannelWithHub(ctxB, hub, "reload-dirty-ch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = busB.Close() })
+
+	tabA := idbsync.New(ctxA, idbsync.Options[syncNote]{
+		DB:    dbA,
+		Store: "notes",
+		Codec: syncNoteCodec{},
+		Key:   func(n syncNote) string { return n.ID },
+		Bus:   busA,
+	})
+	tabB := idbsync.New(ctxB, idbsync.Options[syncNote]{
+		DB:    dbB,
+		Store: "notes",
+		Codec: syncNoteCodec{},
+		Key:   func(n syncNote) string { return n.ID },
+		Bus:   busB,
+	})
+
+	// While tabA's first peer-triggered Load is still in flight (publishing item-1),
+	// emit a second peer write + broadcast from tabB. The reloadDirty loop must run
+	// one follow-up Load so item-2 is never dropped.
+	triggeredSecond := false
+	rx.WatchSync(ctxA, func(tr *rx.Track) {
+		items := tabA.List().All(tr)
+		if !triggeredSecond && len(items) == 1 && items[0].ID == "item-1" {
+			triggeredSecond = true
+			if err := tabB.Put(ctxB, syncNote{ID: "item-2", Title: "Concurrent Second", UpdatedAt: 2}); err != nil {
+				t.Errorf("tabB second Put failed: %v", err)
+			}
+		}
+	})
+
+	if err := tabB.Put(ctxB, syncNote{ID: "item-1", Title: "First", UpdatedAt: 1}); err != nil {
+		t.Fatalf("tabB first Put failed: %v", err)
+	}
+
+	if !triggeredSecond {
+		t.Fatal("expected watcher to trigger second peer write during first Load")
+	}
+	if _, ok := tabA.List().PeekKey("item-1"); !ok {
+		t.Fatal("tabA missing item-1")
+	}
+	if got, ok := tabA.List().PeekKey("item-2"); !ok || got.Title != "Concurrent Second" {
+		t.Fatalf("tabA dropped concurrent peer update item-2: got (%+v, %v)", got, ok)
+	}
+}

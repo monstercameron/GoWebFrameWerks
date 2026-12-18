@@ -1,6 +1,7 @@
 package css
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -487,6 +488,8 @@ func compileSheet(baseLayer, stateLayer, disabledLayer Layer, rules []Rule) *she
 }
 
 func finalizeSheet(baseLayer, stateLayer, disabledLayer Layer, acc *ruleAccumulator) *sheet {
+	sortResponsiveVariants(acc.variants)
+
 	var sig strings.Builder
 	sig.WriteString(baseLayer.String())
 	sig.WriteByte('|')
@@ -568,6 +571,81 @@ func finalizeSheet(baseLayer, stateLayer, disabledLayer Layer, acc *ruleAccumula
 		baseDecls: acc.baseDecls,
 		variants:  acc.variants,
 	}
+}
+
+func sortResponsiveVariants(variants []compiledVariant) {
+	if len(variants) < 2 {
+		return
+	}
+	// Stable insertion sort placing non-min-width variants first (preserving
+	// source order), followed by @media (min-width: ...px) variants in ascending
+	// pixel-width order (preserving source order on equal widths).
+	for i := 1; i < len(variants); i++ {
+		cur := variants[i]
+		curPx, curHas := variantMinWidthPx(cur.atRules)
+		j := i - 1
+		for j >= 0 {
+			prevPx, prevHas := variantMinWidthPx(variants[j].atRules)
+			shouldSwap := false
+			if prevHas && !curHas {
+				shouldSwap = true
+			} else if prevHas && curHas && prevPx > curPx {
+				shouldSwap = true
+			}
+			if !shouldSwap {
+				break
+			}
+			variants[j+1] = variants[j]
+			j--
+		}
+		variants[j+1] = cur
+	}
+}
+
+func variantMinWidthPx(atRules []string) (float64, bool) {
+	var maxPx float64
+	found := false
+	for _, at := range atRules {
+		if px, ok := parseMediaMinWidthPx(at); ok {
+			if !found || px > maxPx {
+				maxPx = px
+				found = true
+			}
+		}
+	}
+	return maxPx, found
+}
+
+func parseMediaMinWidthPx(atRule string) (float64, bool) {
+	s := trimASCIIWS(atRule)
+	if !hasPrefixFoldASCII(s, "@media") {
+		return 0, false
+	}
+	s = trimASCIIWS(s[len("@media"):])
+	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
+		return 0, false
+	}
+	inner := trimASCIIWS(s[1 : len(s)-1])
+	if !hasPrefixFoldASCII(inner, "min-width") {
+		return 0, false
+	}
+	rest := trimASCIIWS(inner[len("min-width"):])
+	if len(rest) == 0 || rest[0] != ':' {
+		return 0, false
+	}
+	rest = trimASCIIWS(rest[1:])
+	if len(rest) < 3 || !hasPrefixFoldASCII(rest[len(rest)-2:], "px") {
+		return 0, false
+	}
+	numStr := trimASCIIWS(rest[:len(rest)-2])
+	if numStr == "" {
+		return 0, false
+	}
+	px, err := strconv.ParseFloat(numStr, 64)
+	if err != nil || math.IsNaN(px) || math.IsInf(px, 0) || px < 0 {
+		return 0, false
+	}
+	return px, true
 }
 
 func writeDecls(b *strings.Builder, decls []declRule) {
