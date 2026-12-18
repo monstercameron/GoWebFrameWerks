@@ -164,7 +164,7 @@ func newSiteAppWithPool(pool *parallel.Pool) *app.App {
 	})
 
 	opts := []app.Option{
-		app.WithBuildHash("v0.2.0-site"),
+		app.WithBuildHash("v0.2.1-site"),
 		app.WithI18n(i18n.Config{
 			DefaultLocale: "en",
 			Supported:     []string{"en", "es", "de", "ar", "ru"},
@@ -238,7 +238,7 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					brandLinkStyle,
 					h.Img(brandLogoStyle, h.Src("./assets/logo.png"), h.Alt("GoWebFrameWerks logo")),
 					h.Span(h.T("GoWebFrameWerks")),
-					h.Span(versionBadgeStyle, h.T("v0.2.0")),
+					h.Span(versionBadgeStyle, h.T("v0.2.1")),
 				),
 				h.Nav(
 					navLinksStyle,
@@ -300,7 +300,7 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 				h.Div(
 					rowWrapStyle,
 					h.Img(css.Style(css.Width(css.Px(22)), css.Height(css.Px(22)), css.Radius(css.Px(6))), h.Src("./assets/logo.png"), h.Alt("")),
-					h.Span(h.T("Built 100% in GoWebFrameWerks v0.2.0 · Compiled Go/Wasm · Zero VDOM · Zero External Deps")),
+					h.Span(h.T("Built 100% in GoWebFrameWerks v0.2.1 · Compiled Go/Wasm · Zero VDOM · Zero External Deps")),
 				),
 				h.Div(
 					rowWrapStyle,
@@ -406,7 +406,7 @@ counts, err := parallel.Map(
 		Label: "CLI & MCP",
 		File:  "cmd/fw",
 		Code: `# Install the LLM-first CLI & MCP server
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.0
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.1
 
 # Start HMR dev server + MCP inspector
 fw dev --mcp
@@ -565,8 +565,8 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 				),
 				h.Div(
 					colTightStyle,
-					copyPill("goget", "go get github.com/monstercameron/GoWebFrameWerks@v0.2.0"),
-					copyPill("goinstall", "go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.0"),
+					copyPill("goget", "go get github.com/monstercameron/GoWebFrameWerks@v0.2.1"),
+					copyPill("goinstall", "go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.1"),
 					anim.Presence(
 						func(t *rx.Track) bool { return copiedCmd.Get(t) != "" },
 						sitePillTrans,
@@ -940,7 +940,7 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 				colTightStyle,
 				barLine("Vanilla", tokMuted, r.VanillaMs),
 				barLine("React 19", tokAmber, r.ReactMs),
-				barLine("FW 0.1.0", tokCyan, r.FWMs),
+				barLine(benchFWVersion, tokCyan, r.FWMs),
 			),
 		)
 	}
@@ -961,15 +961,15 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 				cardStyle,
 				colTightStyle,
 				h.Div(h.Span(badgeAmberStyle, h.T("MOUNT / FIRST-PAINT SUBSET (7)"))),
-				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokAmberHi)), h.T("0.57× vs React · 3.26× vs Vanilla")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Honest v0.1.0 (0.x) tradeoff: bulk 1k-row Wasm initial mount currently lags native JS (94.6 ms vs 54.3 ms React / 41.7 ms Vanilla). Closing this mount gap is our primary pre-1.0 priority.")),
+				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokAmberHi)), h.T(benchMountGeoVsReact)),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T(benchMountSummary)),
 			),
 			h.Div(
 				cardStyle,
 				colTightStyle,
-				h.Div(h.Span(badgeEmeraldStyle, h.T("FINE-GRAINED & KEYED UPDATES"))),
-				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokEmeraldHi)), h.T("Up to 8.58× Faster Than React")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Zero VDOM diffing matches Vanilla JS on 1k-row select (12.7 ms) & update-10th (12.3 ms), and beats fair React.memo React: 8.58× swap, 4.0× refresh, 3.5× deep leaf, 2.58× enterprise subtree.")),
+				h.Div(h.Span(badgeEmeraldStyle, h.T("FINE-GRAINED & KEYED UPDATES (16)"))),
+				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokEmeraldHi)), h.T(benchUpdateHeadline)),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T(benchUpdateSummary)),
 			),
 			h.Div(
 				cardStyle,
@@ -1040,7 +1040,7 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 							h.Th(thStyle, h.T("Subset")),
 							h.Th(thStyle, h.T("Vanilla ms")),
 							h.Th(thStyle, h.T("React 19 ms")),
-							h.Th(thStyle, h.T("FW 0.1.0 ms")),
+							h.Th(thStyle, h.T(benchFWVersion+" ms")),
 							h.Th(thStyle, h.T("vs React")),
 							h.Th(thStyle, h.T("DOM Nodes")),
 							h.Th(thStyle, h.T("Parity")),
@@ -1068,6 +1068,47 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 								h.Td(tdStyle, css.Style(css.Color(ratioColor), css.FontBold()), h.T(strconv.FormatFloat(r.SpeedupVsR, 'f', 2, 64)+"×")),
 								h.Td(tdStyle, h.Int(r.DomNodes)),
 								h.Td(tdStyle, h.Span(badgeEmeraldStyle, h.T("OK"))),
+							))
+						}
+						return h.Fragment(trs...)
+					}()),
+				),
+			),
+		),
+		// Native Hardware SIMD (strictly separated from Chromium Wasm timings)
+		h.Div(
+			cardStyle,
+			colStackStyle,
+			h.Div(
+				rowBetweenStyle,
+				h.H3(css.Style(css.Margin(css.Zero), css.FontSizeLG()), h.T("Optional Hardware SIMD (internal/simdfast · GOEXPERIMENT=simd)")),
+				h.Span(chipStyle, h.T("Native ARM64 NEON · 0 allocs/op")),
+			),
+			h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Strictly separated from Chromium Wasm ms above per BENCHMARK_GOVERNANCE.md §5. Measured natively on go1.27.3 windows/arm64 (0 B/op, 0 allocs/op); ships ARM64 NEON, Wasm simd128, AMD64 AVX2, and pure-Go scalar fallback with zero fmt/reflect imports.")),
+			h.Div(
+				tableWrapStyle,
+				h.Table(
+					tableStyle,
+					h.Thead(
+						h.Tr(
+							h.Th(thStyle, h.T("Kernel")),
+							h.Th(thStyle, h.T("Input")),
+							h.Th(thStyle, h.T("Scalar")),
+							h.Th(thStyle, h.T("ARM64 NEON")),
+							h.Th(thStyle, h.T("Throughput")),
+							h.Th(thStyle, h.T("Speedup")),
+						),
+					),
+					h.Tbody(func() h.Node {
+						trs := make([]h.Item, 0, len(simdBenchResults))
+						for _, s := range simdBenchResults {
+							trs = append(trs, h.Tr(
+								h.Td(tdStyle, h.T(s.Kernel)),
+								h.Td(tdStyle, h.T(s.InputSize)),
+								h.Td(tdStyle, h.T(s.ScalarNs)),
+								h.Td(tdStyle, css.Style(css.Color(tokCyanHi), css.FontBold()), h.T(s.NeonNs)),
+								h.Td(tdStyle, h.T(s.Throughput)),
+								h.Td(tdStyle, css.Style(css.Color(tokEmeraldHi), css.FontBold()), h.T(s.Speedup)),
 							))
 						}
 						return h.Fragment(trs...)

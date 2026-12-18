@@ -184,44 +184,44 @@ Try all 10 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFr
 
 ---
 
-## Real Chromium Benchmarks (Honest `v0.2.0` Snapshot)
+## Real Chromium Benchmarks (Honest `v0.2.1` Snapshot)
 
-Measured in real Playwright Chromium against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**, **0 `SANITY_WARN`** flags; Wasm built with `GOEXPERIMENT=nojsonv2,simd -tags production -trimpath -ldflags='-s -w'`). Full 23-scenario data and governance live in [08 — Examples & Benchmarks](documentation/08-examples-and-benchmarks.md) and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
+Measured in a single real Playwright Chromium session (`node bench/vs-react/run.mjs --target=all`, `2026-12-18T05:31Z`, commit `4168d0a`, `fwWasmSha256: 42e151d024b9`, `4,212,714` bytes) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**; Wasm built with `GOEXPERIMENT=nojsonv2,simd -tags production -trimpath -ldflags='-s -w'`). Full 23-scenario data and governance live in [08 — Examples & Benchmarks](documentation/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
 
-- **Overall (23 scenarios):** **`1.48x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`14/23`** faster-or-tied, **`7/23`** `>= 2x`) &middot; **`2.60x`** GeoMean vs. Vanilla JS ceiling
-- **Updates & Keyed Mutations (16 scenarios):** **`2.15x`** GeoMean vs. React 19.2.4
-- **Mount / First-Paint (7 scenarios):** **`0.63x`** GeoMean vs. React 19.2.4 &middot; **`2.95x`** GeoMean vs. Vanilla JS ceiling
+- **Overall (23 scenarios):** **`1.18x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`15/23`** faster-or-tied, **`8/23`** `>= 2x`) &middot; **`3.18x`** GeoMean vs. Vanilla JS ceiling (`1 SANITY_WARN` on `krause-update-10th` due to Vanilla layout jitter `16.2 ms` vs. FW `12.5 ms`)
+- **Updates & Keyed Mutations (16 scenarios):** **`2.02x`** GeoMean vs. React 19.2.4
+- **Mount / First-Paint (7 scenarios):** **`0.34x`** GeoMean vs. React 19.2.4 &middot; **`4.77x`** GeoMean vs. Vanilla JS ceiling
 
 ### Mount / First-Paint Subset (7 Scenarios — Leading Honestly)
 
-Per [Benchmark Governance](bench/vs-react/BENCHMARK_GOVERNANCE.md), bulk first-paint and initial creation are always reported first so incremental update wins never mask mount costs. Users feel mount latency on first paint and route transitions; `v0.2.0` improves `deep-render` (`6.8 ms`), `content-render` (`9.0 ms`), `core-append` (`5.6 ms`), and `core-list-render` (`10.5 ms`), while large 1,000-row unvirtualized mounts remain an explicit pre-`1.0` target (use `virtual.List` for large datasets today):
+Per [Benchmark Governance](bench/vs-react/BENCHMARK_GOVERNANCE.md), bulk first-paint and initial creation are always reported first so incremental update wins never mask mount costs. Unvirtualized bulk initial mount in standard-Go Wasm remains slower than native JS and is an explicit pre-`1.0` optimization target (use `virtual.List` and `router.KeepAlive()` for large datasets today):
 
 | Mount / First-Paint Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | vs. React | vs. Vanilla |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `krause-create-1k` (8,002 nodes) | 44.7 | 61.0 | 106.3 | 0.57x | 2.38x |
-| `krause-replace-1k` (8,002 nodes) | 40.6 | 56.5 | 137.8 | 0.41x | 3.39x |
-| `core-list-render` (601 nodes) | 4.0 | 6.4 | 10.5 | 0.61x | 2.63x |
-| `deep-render` (511 nodes) | 4.0 | 6.1 | 6.8 | 0.90x | 1.70x |
-| `content-render` (601 nodes) | 5.0 | 7.7 | 9.0 | 0.86x | 1.80x |
-| `core-append` (901 nodes) | 1.7 | 4.9 | 5.6 | 0.88x | 3.29x |
-| `primitive-append` (751 nodes) | 1.1 | 4.3 | 10.1 | 0.43x | 9.18x |
+| `krause-create-1k` (8,002 nodes) | 42.5 | 55.5 | 159.5 | 0.35x | 3.75x |
+| `krause-replace-1k` (8,002 nodes) | 39.9 | 55.3 | 174.1 | 0.32x | 4.36x |
+| `core-list-render` (601 nodes) | 5.5 | 7.0 | 22.7 | 0.31x | 4.13x |
+| `deep-render` (511 nodes) | 5.7 | 6.8 | 12.1 | 0.56x | 2.12x |
+| `content-render` (601 nodes) | 5.7 | 7.4 | 18.2 | 0.41x | 3.19x |
+| `core-append` (901 nodes) | 1.7 | 4.7 | 14.2 | 0.33x | 8.35x |
+| `primitive-append` (751 nodes) | 1.2 | 3.9 | 17.7 | 0.22x | 14.75x |
 
 ### Incremental Reactive Updates & Keyed Mutations (Selected Highlights)
 
-On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and matches the Vanilla JS ceiling on 1,000-row swaps (`0.94x`), selection (`0.99x`), 10th-row updates (`1.05x`), and row removal (`1.10x`) while decisively beating fair `React.memo` React 19.2.4:
+On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and averages **`2.02x` faster than fair `React.memo` React 19.2.4** (`15/23` scenarios faster-or-tied, `8/23` `>= 2x`):
 
 | Incremental Update Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | Speedup vs. React |
 | --- | ---: | ---: | ---: | ---: |
-| `krause-swap-rows` (1,000 rows) | 3.4 | 45.1 | **3.2** | **14.09x** |
-| `deep-update` (deep tree) | 0.1 | 2.5 | **0.6** | **4.17x** |
-| `deep-refresh` (no-op refresh) | 0.0 | 1.6 | **0.4** | **4.00x** |
-| `krause-clear-1k` (1,000 rows) | 3.4 | 13.8 | **4.3** | **3.21x** |
-| `enterprise-subtree-update` | 0.4 | 3.1 | **1.1** | **2.82x** |
-| `krause-remove-row` (1,000 rows) | 3.1 | 8.7 | **3.4** | **2.56x** |
-| `content-update` (60 cards) | 1.2 | 5.4 | **2.3** | **2.35x** |
-| `krause-select-row` (1,000 rows) | 13.4 | 24.4 | **13.2** | **1.85x** |
-| `krause-update-10th` (100 rows) | 13.2 | 25.4 | **13.8** | **1.84x** |
-| `core-stress-update` (100 rows) | 1.6 | 4.5 | **2.6** | **1.73x** |
+| `krause-swap-rows` (1,000 rows) | 3.3 | 41.7 | **6.3** | **6.62x** |
+| `deep-refresh` (no-op refresh) | 0.0 | 2.0 | **0.4** | **5.00x** |
+| `deep-update` (deep tree) | 0.1 | 3.3 | **0.7** | **4.71x** |
+| `krause-clear-1k` (1,000 rows) | 2.8 | 12.2 | **3.8** | **3.21x** |
+| `core-filter` (200 -> 66) | 0.4 | 3.7 | **1.5** | **2.47x** |
+| `enterprise-subtree-update` | 0.5 | 3.0 | **1.3** | **2.31x** |
+| `krause-update-10th` (100 rows) | 16.2 | 25.3 | **12.5** | **2.02x** |
+| `core-refresh` (no-op refresh) | 0.0 | 1.0 | **0.5** | **2.00x** |
+| `krause-select-row` (1,000 rows) | 14.4 | 21.6 | **12.3** | **1.76x** |
+| `content-update` (60 cards) | 1.3 | 4.6 | **3.1** | **1.48x** |
 
 ### Optional Hardware SIMD Acceleration (`GOEXPERIMENT=simd`, `simd/archsimd`)
 
@@ -229,12 +229,12 @@ On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids V
 
 | Kernel (`internal/simdfast`) | Scalar (`ns/op`) | ARM64 NEON (`ns/op`) | Throughput | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| `FindCSSUnsafeByte` (576 B) | 419.7 | **16.67** | 34.6 GB/s | **25.18x** |
-| `CountMatchingUint8` (100 KB) | 39,035 | **2,647** | 37.8 GB/s | **14.75x** |
-| `FindHTMLEscapeText` (550 B) | 222.6 | **17.39** | 31.6 GB/s | **12.80x** |
-| `FindURLSpecialByte` (525 B) | 233.5 | **19.13** | 27.4 GB/s | **12.21x** |
-| `FindHTMLEscapeAttr` (590 B) | 219.2 | **22.52** | 26.2 GB/s | **9.73x** |
-| `SumUint32` (100k u32 / 400 KB) | 30,116 | **11,032** | 36.3 GB/s | **2.73x** |
+| `FindCSSUnsafeByte` (576 B) | 435.9 | **17.96** | 32.1 GB/s | **24.27x** |
+| `CountMatchingUint8` (100 KB) | 40,219 | **2,837** | 35.3 GB/s | **14.18x** |
+| `FindURLSpecialByte` (525 B) | 242.2 | **19.94** | 26.3 GB/s | **12.15x** |
+| `FindHTMLEscapeText` (550 B) | 223.9 | **19.00** | 29.0 GB/s | **11.78x** |
+| `FindHTMLEscapeAttr` (590 B) | 226.8 | **23.12** | 25.5 GB/s | **9.81x** |
+| `SumUint32` (100k u32 / 400 KB) | 30,875 | **11,791** | 33.9 GB/s | **2.62x** |
 
 ---
 
@@ -243,7 +243,7 @@ On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids V
 GoWebFrameWerks ships as **`v0.2.0` (`0.x` pre-1.0)** under the [MIT License](LICENSE):
 
 - **Pre-1.0 API Stability & Tiers:** `v0.2.0` converges on one canonical name per concept (`rx.New`, `rx.Untracked()`, `rx.WatchSync` vs. `rx.Effect`, `h.T`, `h.Click`, `h.Submit`, `router.From`, `rpc.WithMiddleware`, `ActionDef.Bind`, `app.Mount`). See [09 — Scaling Go/Wasm & JS Interop](documentation/09-scaling-and-js-interop.md) §3 for Tier 1 vs. Tier 2 package stability expectations and `apidiff` upgrade auditing before `v1.0.0`.
-- **Bulk Mount Cost vs. Native JS:** Initial bulk mounts (`krause-create-1k`, `core-list-render`, `primitive-append`) are currently **`1.7x` to `3.4x` slower than Vanilla JS** on typical lists (`0.63x` GeoMean vs. React 19.2.4, `2.95x` GeoMean vs. Vanilla JS). Fine-grained updates match Vanilla JS and average `2.15x` faster than React, while bulk mount allocation remains an active `0.x` optimization target.
+- **Bulk Mount Cost vs. Native JS:** Initial bulk mounts (`krause-create-1k`, `core-list-render`, `primitive-append`) are currently **`2.1x` to `4.4x` slower than Vanilla JS** on typical lists (`0.34x` GeoMean vs. React 19.2.4, `4.77x` GeoMean vs. Vanilla JS in single-session `--target=all`). Fine-grained updates average **`2.02x` faster than React** (`15/23` faster-or-tied), while bulk mount allocation remains an active `0.x` optimization target.
 - **Standard-Go Wasm Binary Size:** Standard Go `GOOS=js GOARCH=wasm` binaries are ~`3.4–3.6 MB` raw (~`850–950 KiB` gzipped) for minimal apps and ~`5.25 MB` raw with default JSON `rpc`. Always serve precompressed `.br`/`.gz` with immutable caching in production.
 - **TinyGo Is Not Wired in CI:** Tier-2 TinyGo compilation is a future goal and is **not** currently verified by any GitHub Actions workflow.
 - **Unmeasured Target Budgets:** `oninput` keystroke latency, 1,000-node SSR hydration timing, worker cold-start RSS, and Firefox/WebKit E2E lanes are documented as goals in [spec.md](spec.md) and are not yet automated in CI.

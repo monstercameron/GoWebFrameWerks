@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v0.2.1 — Full Benchmark Suite Refresh & GitHub Pages Sync (`2026-12-18`)
+
+- Re-ran the full single-session 23-scenario Playwright Chromium suite (`node bench/vs-react/run.mjs --target=all`, `2026-12-18T05:31:10Z`, commit `4168d0a`, `fwWasmSha256: 42e151d024b9`, `4,212,714` bytes, `GOEXPERIMENT=nojsonv2,simd`): **23/23 DOM parity**, **`1.18×`** overall GeoMean vs. React 19.2.4 (**`15/23`** faster-or-tied, **`8/23`** `>= 2×`), **`2.02×`** updates GeoMean (`krause-swap-rows` `6.62×`, `deep-refresh` `5.00×`, `deep-update` `4.71×`, `krause-clear-1k` `3.21×`, `core-filter` `2.47×`, `enterprise-subtree-update` `2.31×`), and **`0.34×`** vs. React / **`4.77×`** vs. Vanilla on the 7 mount scenarios.
+- Re-ran native `internal/simdfast` ARM64 NEON (`GOEXPERIMENT=simd`, `0 allocs/op`) vs. scalar benchmarks (`FindCSSUnsafeByte` **24.27×**, `CountMatchingUint8` **14.18×**, `FindURLSpecialByte` **12.15×**, `FindHTMLEscapeText` **11.78×**, `FindHTMLEscapeAttr` **9.81×**, `SumUint32` **2.62×**) plus core `rx` and example microbenchmarks.
+- Synchronized `README.md`, `documentation/08-examples-and-benchmarks.md`, `site/bench_data.go`, and `site/pages.go` (replacing stale hardcoded `v0.1.0` strings on the Benchmarks page and adding the ARM64 NEON SIMD matrix), and rebuilt `docs/app.wasm` + `docs/scale/scale.wasm`.
+
+---
+
 ## v0.2.0 — Canonical API Refinement, Real Static-Host Web Workers, Scaling Workbench, Chrome DevTools Hooks & SIMD (`2026-12-18`)
 
 ### API Refinement (One Canonical Name Per Concept)
