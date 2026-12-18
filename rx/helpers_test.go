@@ -547,21 +547,23 @@ func TestThrottlerAndThrottle(t *testing.T) {
 func TestDebounceHelper(t *testing.T) {
 	ctx, owner := rx.NewRootContext(context.Background())
 	var count atomic.Int32
-	done := make(chan struct{}, 2)
-	trigger := rx.Debounce(ctx, 30*time.Millisecond, func() {
+	done := make(chan struct{}, 4)
+	// Use generous spacing relative to Windows 15.625ms timer tick granularity
+	// so rapid trigger bursts deterministically coalesce into a single execution.
+	trigger := rx.Debounce(ctx, 120*time.Millisecond, func() {
 		count.Add(1)
 		done <- struct{}{}
 	})
 
 	trigger()
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 	trigger()
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 	trigger()
 
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatalf("Debounce did not fire")
 	}
 	if got := count.Load(); got != 1 {
@@ -571,7 +573,7 @@ func TestDebounceHelper(t *testing.T) {
 	// Disposal cancels pending debounce.
 	trigger()
 	owner.Dispose()
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(180 * time.Millisecond)
 	if got := count.Load(); got != 1 {
 		t.Fatalf("Debounce fired after Owner.Dispose: count = %d, want 1", got)
 	}

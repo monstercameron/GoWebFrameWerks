@@ -1,0 +1,14 @@
+{
+  "name": "gowebframewerks-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated E2E browser test harness for GoWebFrameWerks (zero root go.mod dependencies).",
+  "scripts": {
+    "e2e": "node ./run-e2e.mjs --browser=chromium",
+    "e2e:all": "node ./run-e2e.mjs --browser=all"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1"
+  }
+}

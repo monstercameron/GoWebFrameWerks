@@ -358,6 +358,178 @@ func TestRunBenchGate(t *testing.T) {
 			t.Fatalf("expected failure for 0.0ms FW median with DOMParity=false, got nil\n%s", out.String())
 		}
 	})
+
+	t.Run("treats 0.0ms baseline to sub-ms current tick (<=0.3ms) as PASS with DOM parity", func(t *testing.T) {
+		dir := t.TempDir()
+		basePath := filepath.Join(dir, "baseline.json")
+		currPath := filepath.Join(dir, "results-compare.json")
+
+		var baseDoc, currDoc benchGateFile
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &baseDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &currDoc); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate baseline.json core-refresh / deep-refresh at 0.0ms with null ratios.
+		for _, name := range []string{"core-refresh", "deep-refresh"} {
+			bc := baseDoc.Comparison[name]
+			bc.FwVsVanillaRatio = nil
+			bc.VanillaMedianMs = 0
+			bc.FWMedianMs = 0
+			bc.SpeedupRatio = 0
+			bc.DOMParity = true
+			baseDoc.Comparison[name] = bc
+
+			cc := currDoc.Comparison[name]
+			cc.FwVsVanillaRatio = nil
+			cc.VanillaMedianMs = 0
+			cc.FWMedianMs = 0.1
+			cc.SpeedupRatio = 2.0
+			cc.DOMParity = true
+			currDoc.Comparison[name] = cc
+		}
+
+		baseRaw, _ := json.Marshal(baseDoc)
+		currRaw, _ := json.Marshal(currDoc)
+		writeTestFile(t, basePath, string(baseRaw))
+		writeTestFile(t, currPath, string(currRaw))
+
+		var out bytes.Buffer
+		if err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out); err != nil {
+			t.Fatalf("expected PASS for 0.0ms baseline -> 0.1ms current tick, got: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "PASS (<=0.3ms noise)") {
+			t.Fatalf("expected PASS (<=0.3ms noise) in output, got:\n%s", out.String())
+		}
+
+		// Genuine regression (> 0.3ms) from a 0.0ms baseline must FAIL.
+		cc := currDoc.Comparison["core-refresh"]
+		cc.FWMedianMs = 1.2
+		currDoc.Comparison["core-refresh"] = cc
+		currRawReg, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRawReg))
+
+		out.Reset()
+		err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out)
+		if err == nil {
+			t.Fatalf("expected failure for 0.0ms baseline -> 1.2ms regression, got nil\n%s", out.String())
+		}
+		if !strings.Contains(err.Error(), "core-refresh") {
+			t.Fatalf("expected core-refresh in regression error, got: %v", err)
+		}
+
+		// Sub-ms tick with broken DOM parity must FAIL.
+		cc.FWMedianMs = 0.1
+		cc.DOMParity = false
+		currDoc.Comparison["core-refresh"] = cc
+		currRawParity, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRawParity))
+
+		out.Reset()
+		if err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out); err == nil {
+			t.Fatalf("expected failure for 0.0ms baseline -> 0.1ms tick with DOMParity=false, got nil\n%s", out.String())
+		}
+	})
+
+	t.Run("applies spread-adjusted tolerance capped at 35 percent and prints multi-run spread", func(t *testing.T) {
+		dir := t.TempDir()
+		basePath := filepath.Join(dir, "baseline.json")
+		currPath := filepath.Join(dir, "results-compare.json")
+
+		var baseDoc, currDoc benchGateFile
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &baseDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &currDoc); err != nil {
+			t.Fatal(err)
+		}
+
+		currDoc.Runs = 3
+		currDoc.MountSubset.Spread = &benchSpread{
+			Runs:         3,
+			Min:          1.95,
+			Median:       2.00,
+			Max:          2.08,
+			IQR:          0.065,
+			RelSpreadPct: 6.5,
+		}
+
+		// Regress krause-create-1k by +20% (2.0 -> 2.4), above 15% default,
+		// but within its 24.0% multi-run relSpreadPct (below 35% cap).
+		c := currDoc.Comparison["krause-create-1k"]
+		v := 2.4
+		c.FwVsVanillaRatio = &v
+		c.Spread = &benchSpread{
+			Runs:         3,
+			Min:          2.10,
+			Median:       2.40,
+			Max:          2.68,
+			IQR:          0.29,
+			RelSpreadPct: 24.0,
+		}
+		currDoc.Comparison["krause-create-1k"] = c
+
+		baseRaw, _ := json.Marshal(baseDoc)
+		currRaw, _ := json.Marshal(currDoc)
+		writeTestFile(t, basePath, string(baseRaw))
+		writeTestFile(t, currPath, string(currRaw))
+
+		var out bytes.Buffer
+		if err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+			"--max-regression=0.15",
+		}, &out); err != nil {
+			t.Fatalf("expected spread-adjusted PASS (+20%% within 24%% spread), got: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "SPREAD") || !strings.Contains(out.String(), "Mount Subset Spread (3 runs)") {
+			t.Fatalf("expected SPREAD column and Mount Subset Spread line in output, got:\n%s", out.String())
+		}
+		if !strings.Contains(out.String(), "spread<=24.0%") {
+			t.Fatalf("expected spread-adjusted PASS status in output, got:\n%s", out.String())
+		}
+
+		// Even with huge 60% spread, tolerance is capped at 35%: +30% passes, +38% fails.
+		v30 := 2.60 // +30%
+		c.FwVsVanillaRatio = &v30
+		c.Spread.RelSpreadPct = 60.0
+		currDoc.Comparison["krause-create-1k"] = c
+		currRaw30, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRaw30))
+
+		out.Reset()
+		if err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+			"--max-regression=0.15",
+		}, &out); err != nil {
+			t.Fatalf("expected PASS for +30%% within 35%% spread cap, got: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "spread<=35.0%") {
+			t.Fatalf("expected capped spread<=35.0%% in output, got:\n%s", out.String())
+		}
+
+		v38 := 2.76 // +38% > 35% cap
+		c.FwVsVanillaRatio = &v38
+		currDoc.Comparison["krause-create-1k"] = c
+		currRaw38, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRaw38))
+
+		out.Reset()
+		err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+			"--max-regression=0.15",
+		}, &out)
+		if err == nil {
+			t.Fatalf("expected FAIL for +38%% exceeding 35%% spread cap, got nil\n%s", out.String())
+		}
+		if !strings.Contains(err.Error(), "krause-create-1k") {
+			t.Fatalf("expected krause-create-1k in error, got: %v", err)
+		}
+	})
 }
 
 func TestRunClaimsCheck(t *testing.T) {

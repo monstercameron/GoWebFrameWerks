@@ -9,6 +9,68 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const DIST_DIR = path.join(__dirname, "dist");
+const AXE_WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+let cachedAxeSource = null;
+
+function readPinnedAxeVersion() {
+  try {
+    const pkgPath = path.join(__dirname, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    const raw = pkg?.devDependencies?.["axe-core"] || pkg?.dependencies?.["axe-core"] || "4.14.1";
+    return String(raw).replace(/^[^0-9]*/, "") || "4.14.1";
+  } catch {
+    return "4.14.1";
+  }
+}
+
+function resolveAxeMinPath() {
+  const candidates = [
+    path.join(__dirname, "node_modules", "axe-core", "axe.min.js")
+  ];
+  const extraDirs = (process.env.NODE_PATH || "")
+    .split(path.delimiter)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const dir of extraDirs) {
+    candidates.push(path.join(dir, "axe-core", "axe.min.js"));
+  }
+  const tmpPrefix = path.join(os.tmpdir(), "fw-e2e-axe");
+  const tmpAxePath = path.join(tmpPrefix, "node_modules", "axe-core", "axe.min.js");
+  candidates.push(tmpAxePath);
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  // Bootstrap pinned axe-core into an isolated temp prefix when running in CI
+  // environments that execute `node bench/e2e/run-e2e.mjs` without a prior `npm ci`.
+  const ver = readPinnedAxeVersion();
+  fs.mkdirSync(tmpPrefix, { recursive: true });
+  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+  execFileSync(
+    npmCmd,
+    ["install", "--no-save", "--no-audit", "--no-fund", "--prefix", tmpPrefix, `axe-core@${ver}`],
+    { cwd: REPO_ROOT, stdio: "inherit", shell: process.platform === "win32" }
+  );
+  if (fs.existsSync(tmpAxePath)) {
+    return tmpAxePath;
+  }
+  throw new Error(
+    `axe-core is required for WCAG 2.1 A/AA E2E auditing, but axe.min.js could not be resolved.\n` +
+      `Run: cd bench/e2e && npm install`
+  );
+}
+
+function getAxeSource() {
+  if (cachedAxeSource === null) {
+    const axePath = resolveAxeMinPath();
+    cachedAxeSource = fs.readFileSync(axePath, "utf8");
+  }
+  return cachedAxeSource;
+}
 
 const CSP_LISTENER_SCRIPT = `
   window.__fwCSPViolations = [];
@@ -1055,6 +1117,61 @@ const A11Y_AUDIT_EXPR = `(() => {
   };
 })()`;
 
+async function runAxeAudit(page, label) {
+  const evalExpr = (expr) =>
+    typeof page.evalAsync === "function" ? page.evalAsync(expr) : page.evaluate(expr);
+
+  const hasAxe = await evalExpr(`Boolean(window.axe && typeof window.axe.run === "function")`);
+  if (!hasAxe) {
+    // Evaluate axe-core in the automation protocol context (CDP Runtime.evaluate /
+    // Playwright evaluate) so Strict CSP on the page is never weakened and no
+    // extra <script> elements are injected into the DOM.
+    const axeSource = getAxeSource();
+    const loaded = await evalExpr(`${axeSource}\n;Boolean(window.axe && typeof window.axe.run === "function");`);
+    assert(loaded === true, `${label}: axe-core failed to initialize on window.axe`);
+  }
+
+  const tagsJSON = JSON.stringify(AXE_WCAG_TAGS);
+  const axeReport = await evalExpr(`(async () => {
+    const res = await window.axe.run(document, {
+      runOnly: {
+        type: "tag",
+        values: ${tagsJSON}
+      }
+    });
+    return {
+      axeVersion: window.axe.version || "unknown",
+      passes: res.passes.length,
+      incomplete: res.incomplete.length,
+      inapplicable: res.inapplicable.length,
+      violations: res.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact || "unknown",
+        help: v.help,
+        nodes: v.nodes.map((n) => (Array.isArray(n.target) ? n.target.join(" ") : String(n.target)))
+      }))
+    };
+  })()`);
+
+  assert(axeReport && typeof axeReport === "object", `${label}: axe-core returned empty report`);
+  assert(
+    Array.isArray(axeReport.violations) && axeReport.violations.length === 0,
+    `${label}: axe-core WCAG 2.1 A/AA violations (${axeReport.violations?.length || 0}): ` +
+      (axeReport.violations || [])
+        .map((v) => `[${v.impact}] ${v.id} (${v.help}) -> ${v.nodes.join(", ")}`)
+        .join("; ")
+  );
+
+  // Verify axe-core execution caused zero Strict-CSP violations.
+  const cspAfterAxe = await evalExpr(`Array.isArray(window.__fwCSPViolations) ? window.__fwCSPViolations : []`);
+  assert(
+    cspAfterAxe.length === 0,
+    `${label}: CSP violations after axe-core audit: ${JSON.stringify(cspAfterAxe)}`
+  );
+
+  return axeReport;
+}
+
 async function runA11yAudit(page, label) {
   const report =
     typeof page.evalAsync === "function"
@@ -1065,7 +1182,8 @@ async function runA11yAudit(page, label) {
     Array.isArray(report.violations) && report.violations.length === 0,
     `${label}: a11y audit violations (${report.violations?.length || 0}): ${(report.violations || []).join("; ")}`
   );
-  return report;
+  const axe = await runAxeAudit(page, label);
+  return { ...report, axe };
 }
 
 function expectedHashBytes(len) {
@@ -1238,10 +1356,10 @@ async function runBrowserSuite(browserName, baseUrl) {
       return "hydrated, pre-boot input adopted, counter=3, dir=rtl, 0 CSP violations";
     });
 
-    // 2b. Automated Accessibility Audit on hydrated home page (/)
+    // 2b. Automated Accessibility Audit (custom DOM checks + axe-core WCAG 2.1 A/AA) on hydrated home page (/)
     await runCheck("Automated A11y Audit (/)", async () => {
       const r = await runA11yAudit(driver, "/");
-      return `lang=${r.lang}, controls=${r.checkedControls}, imgs=${r.checkedImages}, ids=${r.checkedIds}, ariaRefs=${r.checkedAriaRefs}, 0 violations`;
+      return `lang=${r.lang}, controls=${r.checkedControls}, imgs=${r.checkedImages}, ids=${r.checkedIds}, ariaRefs=${r.checkedAriaRefs}, axe-core@${r.axe.axeVersion} (${r.axe.passes} rules passed, 0 violations)`;
     });
 
     // 3. Precompressed Wasm Asset Headers
@@ -1390,7 +1508,8 @@ async function runBrowserSuite(browserName, baseUrl) {
         if (!isolated && browserName === "webkit") {
           const cspViolations = await coiPage.evalAsync(`window.__fwCSPViolations`);
           assert(cspViolations.length === 0, `CSP violations on /coi: ${JSON.stringify(cspViolations)}`);
-          return "COOP/COEP headers verified, 0 CSP violations (WebKit lacks COEP:credentialless crossOriginIsolated)";
+          await runA11yAudit(coiPage, "/coi");
+          return "COOP/COEP headers verified, 0 CSP violations, a11y+axe OK (WebKit lacks COEP:credentialless crossOriginIsolated)";
         }
         assert(isolated === true, "window.crossOriginIsolated is not true on /coi");
 
