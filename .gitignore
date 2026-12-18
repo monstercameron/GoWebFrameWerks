@@ -4,7 +4,6 @@
 *.out
 *.prof
 *.wasm
-!bench/vs-react/fw/app.wasm
 !docs/*.wasm
 !docs/**/*.wasm
 dist/

@@ -1,0 +1,246 @@
+# 03 — HTML, Typed CSS & Accessibility
+
+GoWebFrameWerks replaces string templates, untyped class names, and virtual-DOM diffing with compile-checked Go packages: `h` (sealed HTML/SVG builders and fine-grained control flow), `css` (deterministic 7-layer `@layer` styling), `sanitize` (default XSS defense), `a11y`, `head`, and `validate`. None of these packages import `reflect`, `fmt`, or `regexp`.
+
+---
+
+## Sealed Typed HTML & SVG Builders (`h`)
+
+Every element constructor (`h.Div`, `h.Main`, `h.Section`, `h.Button`, `h.Input`, `h.Form`, `h.Table`, `h.Tbody`, `h.Svg`, etc.) accepts variadic `...h.Item` arguments — attributes, styles (`css.Sheet`), event handlers, refs, bindings, and child `h.Node`s all satisfy the sealed `h.Item` interface with zero `any`.
+
+### Text, Attributes, Events & Controlled Inputs
+
+- **Static text & numbers:** `h.T("...")` (concise alias for `h.Text`), `h.Int(n)`, `h.Float(v, prec)` — zero `fmt.Sprintf`.
+- **Reactive text & attributes:** `h.BindText(fn)`, `h.BindInt(fn)`, `h.BindAttr(k, fn)`, `h.BindBoolAttr(k, fn)` mutate a single cached DOM node/attribute directly without re-rendering parent elements.
+- **Events:** Use concise zero-arg helpers `h.Click(func())` and `h.Submit(func())`, or full `h.OnClick(func(h.Event), opts...)`, `h.OnSubmit(func(h.Event), opts...)` (auto-prevents default unless `h.AllowDefault()` is passed), `h.OnInput`, `h.OnChange`, `h.OnKeyDown`, etc. Event options: `h.Prevent()`, `h.Stop()`, `h.Capture()`, `h.Passive()`, `h.AllowDefault()`, `h.Debounce(d)`, `h.Throttle(d)`.
+- **IME-safe controlled bindings:** `h.BindValue(sig)` and `h.BindChecked(sig)` bind `<input>`/`<textarea>` directly to `*rx.Signal` without disrupting active CJK/mobile IME composition.
+- **Refs:** `var ref h.ElRef` passed via `h.Ref(&ref)` attaches to the live DOM element on mount.
+
+```go
+package example
+
+import (
+	"context"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func searchBox(_ context.Context) h.Node {
+	query := rx.New("")
+	submitted := rx.New("")
+
+	return h.Form(
+		h.Submit(func() { submitted.Set(query.Peek()) }),
+		h.Input(
+			h.Type("search"),
+			h.Placeholder("Search docs..."),
+			h.BindValue(query),
+			h.OnInput(func(e h.Event) {
+				// Debounced side-effect hook if needed.
+				_ = e
+			}, h.Debounce(150*time.Millisecond)),
+		),
+		h.Button(h.Type("submit"), h.T("Search")),
+		h.P(h.T("Last query: "), h.Span(h.BindText(submitted.Get))),
+	)
+}
+```
+
+> **Root Event Delegation:** The Wasm runtime registers at most **one** `js.FuncOf` per bubbling event type on `document` — never one closure per list row or button. Always wrap table rows in `h.Tbody` inside `h.Table` (`FW-VET-TABLE-TBODY`) so SSR HTML matches the browser HTML5 parser's implicit `<tbody>`.
+
+---
+
+## Fine-Grained Control Flow
+
+Every control-flow primitive creates a child `*rx.Owner` scope that mounts lazily and disposes cleanly when branches switch or rows are removed:
+
+| Primitive | Purpose |
+| --- | --- |
+| `h.If(when, then)` / `h.IfElse(when, then, otherwise)` | Lazily mounts and disposes conditional subtrees. |
+| `h.Switch(target, h.Case(...), h.CaseAny(...), h.Default(...))` | Mounts the first matching comparable branch. |
+| `h.For(list, render)` | Keyed list bound to `*rx.KeyedList[K, T]` using O(N log N) Longest Increasing Subsequence (LIS) minimal `insertBefore` DOM moves. Key type `K` must be primitive comparable or implement `KeyString() string` / `String() string` (`FW-FOR-UNSTRINGABLE-KEY`). |
+| `h.Suspense(fallback, child)` & `h.Await(res, render)` | Renders `fallback` while descendant `Await` resources are pending; streams chunks automatically during `app.SSRStream`. |
+| `h.ErrorBoundary(fallback, child)` | Catches panics (`FW-CONC-PANIC`) and escalated `Owner` errors and renders `fallback(err, reset)`. |
+| `h.Portal(targetSelector, child)` | Renders modals/drawers into `targetSelector` on CSR or matching `app.PortalSlot(id)` on SSR. |
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type Row struct {
+	ID    int
+	Label string
+}
+
+func keyedTable(rows *rx.KeyedList[int, Row], showEmpty *rx.Signal[bool]) h.Node {
+	return h.ErrorBoundary(
+		func(err error, reset func()) h.Node {
+			return h.Div(
+				h.P(h.T("Render error: "+err.Error())),
+				h.Button(h.Type("button"), h.Click(reset), h.T("Retry")),
+			)
+		},
+		func(_ context.Context) h.Node {
+			return h.IfElse(
+				showEmpty.Get,
+				func(_ context.Context) h.Node { return h.P(h.T("No items.")) },
+				func(_ context.Context) h.Node {
+					return h.Ul(
+						h.For(rows, func(_ context.Context, item rx.Read[Row], idx rx.Read[int]) h.Node {
+							return h.Li(
+								h.BindInt(idx.Get),
+								h.T(": "),
+								h.BindText(func(t *rx.Track) string { return item.Get(t).Label }),
+							)
+						}),
+					)
+				},
+			)
+		},
+	)
+}
+```
+
+---
+
+## Default XSS Sanitization (`sanitize`)
+
+Security is enforced at the builder boundary with zero reflection and zero `regexp`:
+
+- **URL attributes (`href`, `src`, `action`, `formaction`, `xlink:href`):** Automatically pass through `sanitize.URL`, blocking `javascript:`, `vbscript:`, and unsafe `data:` URIs (`FW-SEC-UNSAFE-URL`). Only audited `h.UnsafeURL(attr, raw)` bypasses URL filtering (flagged by `fw vet` via `FW-VET-UNSAFE-URL`).
+- **Blocked attributes:** Inline event handlers (`on*`) and `srcdoc` are rejected by `sanitize.IsBlockedAttr` (`FW-SEC-UNSAFE-ATTR`). Use typed `h.On*` / `h.Click` / `h.Submit` instead.
+- **HTML injection guard:** `h.RawHTML` accepts **only** `sanitize.SafeHTML`, produced via `sanitize.HTML(raw, sanitize.DefaultPolicy())` (or audited `sanitize.TrustedHTML`). Passing a raw `string` fails at compile time.
+
+---
+
+## 7-Layer Typed CSS (`css`)
+
+Package `css` eliminates CSS specificity wars and inline-style CSP violations. `css.Style(...)` compiles rules into an immutable `css.Sheet` with a deterministic 64-bit FNV-1a class name and routes declarations into a fixed 7-layer `@layer` cascade:
+
+1. `@layer fw-reset` — `css.Reset(...)`
+2. `@layer fw-tokens` — `css.RootVars(...)`, `css.Theme(selector, ...)`
+3. `@layer fw-base` — static `css.Style(...)` declarations (last-write-wins merge when composing sheets)
+4. `@layer fw-base-state` — pseudo-states (`css.Hover`, `css.FocusVisible`, `css.Active`) and `css.Media` / `css.Container` / `css.Dark` / `css.ReducedMotion`
+5. `@layer fw-when` — reactive `css.When(cond, rules...)`
+6. `@layer fw-when-state` — pseudo-states inside `css.When`
+7. `@layer fw-disabled` — `css.Disabled(...)` always wins regardless of base or `When` order
+
+### Composing Styles, Reactive Toggles & Strict-CSP Dynamic Values
+
+```go
+package example
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+var (
+	basePill = css.Style(
+		css.PaddingX(css.Rem(0.75)),
+		css.PaddingY(css.Rem(0.25)),
+		css.RadiusFull(),
+		css.Bg("#e2e8f0"),
+		css.Color("#0f172a"),
+		css.Hover(css.Bg("#cbd5e1")),
+		css.Dark(css.Bg("#1e293b"), css.Color("#f8fafc")),
+	)
+	progressBar = css.Style(
+		css.Height(css.Px(8)),
+		css.Width(css.Var("--progress")),
+		css.Bg("#2563eb"),
+		css.RadiusFull(),
+	)
+)
+
+func statusChip(active *rx.Signal[bool], pct *rx.Signal[float64]) h.Node {
+	return h.Div(
+		h.Span(
+			basePill,
+			css.When(active.Get, css.Bg("#2563eb"), css.Color("#ffffff")),
+			h.T("Status"),
+		),
+		// Strict-CSP dynamic custom property (no inline style="..." attribute):
+		h.Div(progressBar, css.BindPercent("--progress", pct.Get)),
+	)
+}
+```
+
+- **Global rules:** Pass `css.Reset`, `css.RootVars`, `css.Theme`, `css.Keyframes`, and `css.FontFace` to `app.WithGlobalCSS(...)`.
+- **Dynamic strict-CSP bindings:** Use `css.BindPx`, `css.BindPercent`, and `css.BindProp` to drive layout/animation CSS custom properties without `style-src 'unsafe-inline'`. Every value is validated via manual ASCII checks rejecting `;`, `{`, `}`, `</style`, and unsafe `url(...)` (`FW-SEC-RAW-CSS-ESCAPE`).
+- **Auditable escape hatches:** `css.RawDecl(prop, val)` (still injection-validated) and `css.UnsafeExternalClass(name)` are explicitly flagged by `fw vet` (`FW-VET-RAW-CSS`).
+
+---
+
+## Accessibility (`a11y`), Document Head (`head`) & Forms (`validate`)
+
+### Accessibility (`a11y`)
+
+- `a11y.UseID(ctx, prefix)` generates deterministic IDs identical across SSR and client hydration (for `for` / `aria-describedby` wiring).
+- `a11y.Announce(ctx, msg, a11y.Polite)` pushes messages to an accessible ARIA live region.
+- `a11y.FocusTrap(ctx, &modalRef, a11y.FocusTrapOpts{...})` traps Tab/Shift+Tab focus inside modals and restores focus on release.
+- `a11y.SkipLink("main-content", "Skip to main content")` renders a keyboard-accessible skip link.
+- `a11y.MoveFocusOnRoute(ctx, "h1")` manages focus after route transitions (or enable globally via `router.WithA11yFocus()`).
+
+### Document Head (`head`)
+
+Place `head.Title`, `head.TitleTemplate`, `head.BindTitle`, `head.Meta`, `head.Property`, `head.Canonical`, and `head.JSONLD` directly inside layout or page views. SSR merges directives **deepest-wins** during Pass 1. Always place SEO `head.*` tags outside deferred `h.Suspense` boundaries (`FW-SSR-HEAD-FLUSHED`).
+
+### Shared Client/Server Validation (`validate`)
+
+Define a zero-reflection `validate.Schema[T]` once and reuse it in both RPC server handlers and reactive `validate.NewForm(ctx, initial, schema)` UI forms. Server-returned field errors map straight back into per-field signals with `form.ApplyRPCError(err)`:
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/validate"
+)
+
+type Signup struct {
+	Email string
+}
+
+var signupSchema = validate.NewSchema[Signup](
+	validate.Field("email", func(s Signup) string { return s.Email },
+		validate.Required("email is required"),
+		validate.Email("enter a valid email"),
+	),
+)
+
+func signupField(ctx context.Context) h.Node {
+	form := validate.NewForm(ctx, Signup{}, signupSchema)
+	emailID := a11y.UseID(ctx, "email")
+	errID := emailID + "-err"
+
+	return h.Div(
+		h.Label(h.ForAttr(emailID), h.T("Email")),
+		h.Input(
+			h.ID(emailID),
+			h.Type("email"),
+			h.Aria("describedby", errID),
+			h.OnInput(func(e h.Event) { form.SetField("email", e.Value()) }),
+		),
+		h.Span(h.ID(errID), h.BindText(form.FieldError("email").Get)),
+	)
+}
+```
+
+See [examples/02-todo-typed-css/ui.go](../examples/02-todo-typed-css/ui.go) and [examples/03-forms-validation/ui.go](../examples/03-forms-validation/ui.go) for complete runnable implementations.
+
+---
+
+**Previous:** [&larr; 02 — Reactivity (`rx`)](02-reactivity-rx.md) &middot; **Next:** [04 — Routing, SSR &amp; HTTP &rarr;](04-routing-ssr-http.md)

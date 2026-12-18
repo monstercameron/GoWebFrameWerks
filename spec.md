@@ -1,8 +1,8 @@
-# GoWebFrameWerks — Technical Specification (v1.0 Architecture)
+# GoWebFrameWerks — Technical Specification (v0.1.0 / 0.x Architecture)
 
-> **Status:** v1.0 Architecture Specification (backed by Go unit/fuzz/Wasm tests and Chromium measurement gates in `bench/vs-react` and `bench/e2e`)  
+> **Status:** v0.1.0 (`0.x` pre-1.0) Architecture Specification — APIs may evolve before v1.0; backed by Go unit/fuzz/Wasm tests and real-Chromium measurement gates in `bench/vs-react` and `bench/e2e`  
 > **Date:** December 17, 2026  
-> **Module Path:** `github.com/monstercameron/GoWebFrameWerks` *(working import root: `gowebframewerks`)*  
+> **Module Path:** `github.com/monstercameron/GoWebFrameWerks`  
 > **Companion Docs:** [idea.md](./idea.md) · [research/GOLANG.md](./research/GOLANG.md) · [docs/review-fixes.md](./docs/review-fixes.md)
 
 ---
@@ -21,11 +21,11 @@
 8. **Native Goroutines & True Multi-Core Browser Parallelism (`parallel`)** — native Go goroutines work everywhere for concurrency, and `parallel` delivers **true multi-core OS-thread parallelism** in both native Go (direct goroutines) and browsers (self-spawning same-binary Web Worker pool receiving the pre-compiled `WebAssembly.Module`—**0 extra `.wasm` downloads**, zero-copy `Transferable` buffers, optional `SharedArrayBuffer` under `COOP`/`COEP`, and closed reactive deltas straight into `rx.Signal`/`rx.KeyedList`).
 9. **LLM-first DevX & Full MCP CRUD (`cmd/fw`)** — minimal-impact in-place `.wasm` hot swap with `SignalRegistry`, hardened loopback MCP control plane with typed CRUD over configs/features/flags/Go AST/live signals, structured `go build -json` errors, 3-bucket auto-symbolicated stack traces, reactive causal traces, multi-lane testing, and a 6-layer `.wasm` size-crushing pipeline.
 
-### Explicit Non-Goals for v1.0
+### Explicit Non-Goals for 0.x / v1.0
 - No `.templ` / JSX / custom template DSL or custom LSP.
 - No file-system route codegen or `//magic:comment` RPC generators.
 - No shared-heap pointer sharing across arbitrary raw `go func()` closures in `js/wasm` (upstream Go's Wasm compiler runs raw goroutines on 1 thread; true multi-core parallelism in browsers is provided through `parallel`'s Web Worker pool + typed message/Transferable/`SharedArrayBuffer` channels).
-- No partial-island 0 KB Wasm hydration mode in v1.0 (deferred to v1.2+ after monolithic CSR+SSR+hydration is battle-tested).
+- No partial-island 0 KB Wasm hydration mode in `0.x` (deferred until monolithic CSR+SSR+hydration is battle-tested).
 - No heavy external dependencies in the root `go.mod` (`cmd/fw`, `ext/sqlite`, `ext/desktop`, `ext/otel` live in isolated `go.mod` modules).
 
 ---
@@ -33,11 +33,11 @@
 ## 2. Toolchain, Build-Tag Matrix & Acyclic Package Architecture
 
 ### 2.1 Dual-Target Go & TinyGo Policy + 3-State Build-Tag Matrix
-- **Server & CLI (`//go:build !js || !wasm`):** Targets **Go 1.27+** (`go 1.27.0`); leverages `os.Root`, `testing/synctest`, Go 1.27's default `goroutineleak` pprof profile (enabled out-of-the-box without `GOEXPERIMENT`), `http.Protocols`/`http.HTTP2Config`, and Go 1.27 inferred type-argument/generic features already shipped in the toolchain.
+- **Server & CLI (`//go:build !js || !wasm`):** Targets **Go 1.25+** (`go 1.25.0` minimum in `go.mod`); leverages `os.Root`, `http.CrossOriginProtection`, `testing/synctest`, and `http.Protocols`/`http.HTTP2Config`. On Go 1.26+/1.27+ toolchains, `testkit` automatically activates `pprof.Lookup("goroutineleak")` when available.
 - **Client & Shared Core (`rx`, `h`, `css`, `router`, `parallel`, `app`, `anim`, `web/*`, `rpc/grpcws`):**
-  - **Tier-1 Primary Target (`GOOS=js GOARCH=wasm`):** Compiles cleanly under standard Go 1.27+ `GOOS=js GOARCH=wasm go build` (builder optionally passes `GOEXPERIMENT=nojsonv2` when targeting Go 1.27 builds to trim `encoding/json/v2` runtime code). Core client packages (`rx`, `h`, `css`, `router`, `app`, `a11y`, `anim`, `virtual`, `i18n`, `parallel`, `rpc/grpcws`, `sanitize`, `flags`, `head`, `validate`, `web/*`) carry **zero** `reflect`, `fmt`, `regexp`, `net/http`, `encoding/json`, or `runtime/debug` imports.
+  - **Tier-1 Primary Target (`GOOS=js GOARCH=wasm`):** Compiles cleanly under standard Go 1.25+ `GOOS=js GOARCH=wasm go build` (builder optionally passes `GOEXPERIMENT=nojsonv2` when supported by the installed toolchain). Core client packages (`rx`, `h`, `css`, `router`, `app`, `a11y`, `anim`, `virtual`, `i18n`, `parallel`, `rpc/grpcws`, `sanitize`, `flags`, `head`, `validate`, `web/*`) carry **zero** `reflect`, `fmt`, `regexp`, `net/http`, `encoding/json`, or `runtime/debug` imports.
   - **RPC Codec Transparency:** Importing `rpc` with its default JSON codec uses Go's stdlib `encoding/json` (which pulls `reflect`, `fmt`, and `encoding/json` into the client binary). Apps requiring strictly zero-`reflect` client RPC transport opt into `rpc.WithCodec(...)` with a manual `rx.Codec` or use `rpc/grpcws`.
-  - **Tier-2 Optional Target (TinyGo):** `tinygo build -target=wasm -opt=z` (TinyGo 0.45+) is a **Tier-2 optional target** for small subset apps that avoid unsupported stdlib/scheduler features; standard Go 1.27+ `js/wasm` is the authoritative Tier-1 release target.
+  - **Tier-2 Future Target (TinyGo — Not Wired in CI):** `tinygo build -target=wasm -opt=z` is an **unverified future goal** for small subset apps; **no GitHub Actions workflow currently compiles or tests under TinyGo**. Standard Go 1.25+ `js/wasm` is the sole verified Tier-1 target in `v0.1.0`.
   - **Strict Build-Tag Isolation:** `app.Handler`, `RenderToString`, `RenderToStream`, `app.WithLogger`, rolling-deploy server options, and all `net/http` server types live strictly in `//go:build !js || !wasm` files. Wasm-only escape hatches (`ElRef.JS()`, `Event.Raw()`) live strictly in `//go:build js && wasm` files. Client `rpc` uses browser `window.fetch` directly via `syscall/js`, and `__fw_boot` uses browser `JSON.parse` (`0 KB` Go JSON in minimal apps).
   - **One Exported API, Two Implementations:** Platform-bound packages (`app`, `web/*`) split uniformly into `_wasm.go` (`//go:build js && wasm`) and `_native.go` (`//go:build !js || !wasm`) so every app compiles and runs deterministically under native `go test ./...` (and `-race` on supported hosts).
 - **3-State Build-Tag Matrix (Zero Ambiguity):**
@@ -676,9 +676,9 @@ func MotionPreference(ctx context.Context) rx.Read[bool] // true under prefers-r
 
 ### 11.1 Unified Multi-Lane Orchestrator (`fw test --lane ... --json --watch`)
 1. **`unit`** — Native Go tests (`<1s` feedback loop via headless `testkit`).
-2. **`race`** — `go test -race` + `testing/synctest` deterministic fake-clock bubbles + Go 1.27 default `pprof.Lookup("goroutineleak")` zero-leak assertion (honestly gated on `GOOS`/`GOARCH` race support—e.g. unsupported on `windows/arm64`; never false-pass skips required lanes).
+2. **`race`** — `go test -race` + `testing/synctest` deterministic fake-clock bubbles + `pprof.Lookup("goroutineleak")` when supported by the Go toolchain (honestly gated on `GOOS`/`GOARCH` race support—e.g. unsupported on `windows/arm64`; never false-pass skips required lanes).
 3. **`wasm`** — Real `GOOS=js GOARCH=wasm` tests auto-discovering `*_wasm_test.go` via shell-free **`gowasmexec`**.
-4. **`tinygo`** — Optional Tier-2 check verifying subset packages compile under `tinygo build -target=wasm -opt=z`.
+4. **`tinygo`** — *Planned future lane (not yet wired in CI)* for verifying subset packages under `tinygo build -target=wasm -opt=z`.
 5. **`hydration`** — `RoundTripHydrate` (0 mismatches) + `RoundTripHydrateMismatch` (verifies scoped subtree recovery without breaking siblings).
 6. **`browser`** — Playwright-Go headed Chromium + Firefox (WebKit nightly) in an isolated nested `go.mod` with OS process-group cleanup (`taskkill /T /F` on Windows, process groups on Unix), testing Strict CSP (`0` violations in dev & prod), CJK IME, extension DOM injection, streaming Suspense, security attacks, PWA offline replay, and same-binary `parallel` worker pools (0 extra `.wasm` downloads, `Transferable`, cancellation, crash restart, hot-swap teardown, `SharedRing` under `COOP`/`COEP`).
 7. **`perf`** — Headed Chromium LoAF (`long-animation-frame` `PerformanceObserver`) parity vs. React baseline, checked-in `perf_budgets.json`, and verified-throughput load-equivalence harness.
@@ -741,31 +741,30 @@ env.AssertNoLeaks()                                         // 0 leaked Owners, 
    - Fails with clear diagnostic if un-prerenderable routes or server RPCs exist unless `--allow-csr-fallback` / `--api-origin` is specified.
 4. **Multi-Replica Rolling Deploys & Reproducible Builds:** Content-hashed assets + `app.WithPreviousAssets(fsys)` (retaining previous-build `.wasm`/`.js`/`.mjs`/`.css`/`.br`/`.gz`/`.zst` across rolling replicas) + `<meta name="fw-build">` + `app.WithBuildVersion` / `app.WithToleratedBuildVersions` (`X-FW-Build` header + `426 Upgrade Required` with `X-FW-Reload-Max: 1` and `Retry-After` only when a client matches neither the active nor any tolerated build) + `fw reprobuild` SHA-256 verification.
 
-### 12.4 v1.0 Performance Budgets, Empirical Baselines & 7 Mandatory CI Release Gates
+### 12.4 v0.1.0 Empirical Baselines, Target Goals & CI Verification Gates
 - **Bundle Size Matrix (Honest Standard-Go vs JSON-RPC Separation):**
-  - **Minimal Counter (`01-counter`, `0` `reflect` / `0` `encoding/json`):** Standard Go (`GOEXPERIMENT=nojsonv2` + `wasm-opt -Oz`) ≤ **3.5 MB raw / ≤ 850 KiB br** (unoptimized `bench/vs-react/fw/app.wasm` measures ~3.42 MB raw); Tier-2 TinyGo (`-opt=z`) ≤ **300 KB raw / ≤ 100 KB br**.
-  - **Full-Stack Starter (Router + Layouts + CSS + default JSON `rpc` + `parallel` + PWA):** Standard Go ≤ **5.5 MB raw / ≤ 1.35 MB br** (`bench/e2e/dist/app.*.wasm` measures ~5.25 MB raw with default JSON `rpc`; switching to `rpc.WithCodec` or `rpc/grpcws` removes `encoding/json` + `reflect` overhead).
-  - **Tree-Shaking Gate:** Unimported `web/*`, `parallel`, and `anim` packages add 0 symbols/bytes.
-- **Runtime, Startup & Missing Benchmark Dimensions (Chromium Measurement Gates in `bench/vs-react` & `bench/e2e`):**
-  - **Honest Benchmark Reporting:** Bulk mount (`krause-create-1k`, `krause-replace-1k`, `core-list-render`, `deep-render`, `content-render`) is the primary user-visible metric alongside a **Vanilla JS reference ceiling**. Native Go `ns/op` microbenchmarks measure pure Go engine overhead (`rx`, `css`, `router`, SSR) and are **never** mixed with or presented beside browser Wasm `ms` timings.
+  - **Minimal Counter (`01-counter`, `0` `reflect` / `0` `encoding/json`):** Standard Go (`-tags production -trimpath -ldflags="-s -w"`) measures ~**3.4–3.6 MB raw / ~850–950 KiB gzip** before optional `wasm-opt -Oz`; Tier-2 TinyGo (`-opt=z`) ≤ 300 KB raw is a **future goal (unverified in CI)**.
+  - **Full-Stack Starter (Router + Layouts + CSS + default JSON `rpc` + `parallel` + PWA):** Standard Go measures ~**5.25 MB raw** (`bench/e2e/dist/app.*.wasm` with default JSON `rpc`; switching to `rpc.WithCodec` or `rpc/grpcws` removes `encoding/json` + `reflect` overhead).
+  - **Tree-Shaking Gate:** Unimported `web/*`, `parallel`, and `anim` packages add 0 symbols/bytes (enforced by `scripts/ci wasm-deps` across 31 packages).
+- **Runtime, Startup & Honest Benchmark Reporting (`bench/vs-react` & `bench/e2e`):**
+  - **Honest Benchmark Reporting:** Bulk mount (`krause-create-1k`, `krause-replace-1k`, `core-list-render`, `deep-render`, `content-render`) is the primary user-visible metric alongside a **Vanilla JS reference ceiling** (`node bench/vs-react/run.mjs --target=all`, built from source in CI with SHA-256 hash recorded next to results). Native Go `ns/op` microbenchmarks measure pure Go engine overhead (`rx`, `css`, `router`, SSR) and are **never** mixed with or presented beside browser Wasm `ms` timings.
   - **Startup Device-Class Caveat:** Startup budgets (such as `maxStartupMs: 500` in `fw.json`) apply to **warm desktop-class Chromium/Edge over localhost or edge CDN with precompressed `.br`/`.gz` streaming instantiation**; cold uncached downloads and mobile/low-end ARM CPUs will exhibit higher instantiation latency.
-  - **Observed `bench/vs-react` Profile vs React 19.2.4 (Measured Headed Chromium):** Fine-grained reactive updates decisively outperform VDOM diffing (`krause-select-row` 0.4 ms vs 36.6 ms, `krause-clear-1k` 1.4 ms vs 52.5 ms, `krause-swap-rows` 5.3 ms vs 70.4 ms, `krause-update-10th` 4.3 ms vs 37.5 ms, `enterprise-subtree-update` 0.8 ms vs 4.4 ms), whereas cold bulk 1,000-row DOM creation (`krause-create-1k` 168.1 ms vs 61.0 ms) is slower than JS due to Go `syscall/js` boundary crossings.
-  - **Reactive & Hydration Budgets (Desktop Chromium, 3 warm-up + 10+ runs):**
-    - 1,000-row `rx.KeyedList` single-row toggle: ≤ **1 ms** main-thread, **0 LoAF** (>50 ms), O(1) DOM mutations.
-    - `oninput` keystroke latency: **0 LoAF**, ≤ **2 ms** Go work per keystroke.
-    - 1,000-node hydration: ≤ **15 ms** post-instantiate, `CLS == 0`, 0 replaced nodes.
-    - `SpringSignal`: 0 dropped frames & 0% idle CPU post-settle; `ForFLIP` 100-row reorder = 0 per-frame Wasm calls.
-  - **Additional Tracked Benchmark Dimensions:**
-    - **Worker Cold-Start & Per-Worker Memory:** Measure `parallel` Web Worker `WebAssembly.instantiate` latency and per-worker Go heap/linear-memory RSS alongside `bench/e2e` `/parallel`.
-    - **Streaming SSR TTFB-to-Swap:** Measure TTFB-to-visual-swap latency comparing default zero-JS Wasm `MutationObserver` mode vs opt-in `app.WithPreWasmStreamSwap()` inline nonced swapper.
-- **7 Mandatory CI Gates:**
+  - **Observed `bench/vs-react` 3-Way Profile (Headless Chromium, 3 warmups + 15 runs, `23/23` DOM parity, `0/23` `SANITY_WARN`):**
+    - **Mount / First-Paint Subset (honest current gap vs JS):** Bulk mounts currently lag Vanilla JS (`~1.8–4.5×` slower) and fair `React.memo` React 19.2.4 (`0.57×` GeoMean): `krause-create-1k` **94.6 ms** vs React 54.3 ms / Vanilla 41.7 ms (`2.27×` Vanilla), `krause-replace-1k` **95.8 ms** vs React 53.1 ms / Vanilla 36.4 ms, `deep-render` **9.3 ms** vs React 7.5 ms / Vanilla 3.3 ms, `content-render` **10.2 ms** vs React 6.5 ms / Vanilla 5.6 ms, `core-list-render` **15.3 ms** vs React 7.2 ms / Vanilla 5.6 ms. Closing the remaining bulk-mount allocation gap is a tracked `0.x` optimization priority before `1.0`.
+    - **Fine-Grained Updates & Structural List Ops (matches Vanilla ceiling, beats React 19.2.4):** `krause-swap-rows` **4.8 ms** vs React 41.2 ms (**8.58×** faster), `krause-update-10th` **12.3 ms** vs Vanilla 13.0 ms / React 21.2 ms (**1.72×** faster), `krause-select-row` **12.7 ms** vs Vanilla 13.6 ms / React 19.5 ms (**1.53×** faster), `deep-update` **0.8 ms** vs React 2.8 ms (**3.50×** faster), `deep-refresh` **0.3 ms** vs React 1.2 ms (**4.00×** faster), `enterprise-subtree-update` **1.2 ms** vs React 3.1 ms (**2.58×** faster).
+  - **Unmeasured Target Goals (Not Yet Benchmarked in CI — Planned for `0.2+`):**
+    - *Goal:* `oninput` keystroke latency: 0 LoAF, ≤ 2 ms Go work per keystroke (not yet automated in CI).
+    - *Goal:* 1,000-node SSR hydration time: ≤ 15 ms post-instantiate, `CLS == 0`, 0 replaced nodes (functional hydration parity is verified in `bench/e2e`, but latency is not yet gated in CI).
+    - *Goal:* `SpringSignal` 0 dropped frames & 0% idle CPU post-settle; `ForFLIP` 100-row reorder = 0 per-frame Wasm calls (not yet measured in CI).
+    - *Goal:* `parallel` Web Worker `WebAssembly.instantiate` cold-start latency, per-worker RSS, and Streaming SSR TTFB-to-swap benchmarks (not yet measured in CI).
+- **CI Verification Gates (Implemented Today in `.github/workflows/`):**
   1. `go test -race -count=1 ./...` + `testing/synctest` suites on race-supported hosts (0 races, 0 failures).
-  2. `goroutineleak` zero-leak check in `testkit` + Playwright 1,000× mount/unmount asserting `activeJSFuncs == 0`.
-  3. Coverage ≥ **85%** on core (`rx`, `h`, `css`, `router`, `rpc`, `parallel`, `app`); ≥ **95% + Go fuzz targets** on `sanitize`, URL/attr guards, `css.RawDecl`, hydration parser, router matcher, and RPC decoders.
-  4. Tier-1 Go `js/wasm` CI + `go list -deps` gate failing if `reflect`/`encoding/json` enters zero-reflect core packages (`rx`, `h`, `css`, `router`, `parallel`, `anim`, `app`, `rpc/grpcws`, `web/*`) + `wasm-opt -Oz` panic symbolication smoke test + optional Tier-2 TinyGo build gate.
-  5. `fw vet` AST suites + `internal/errcode` AST ratchets + 5-pillar `doclint`.
-  6. Cross-browser Playwright E2E (Chromium + Firefox on PR; WebKit nightly): SSR→hydration (extension injection, pre-boot `<input>` adoption, CJK IME), streaming Suspense + error fallback, **Strict CSP (0 `securitypolicyviolation` in both dev & prod)**, Security E2E (`javascript:` blocked, CSRF 403, body 413, `</script>` boot escape, `/_fw/mcp` DNS-rebinding 403), PWA offline reload + `MutationQueue` replay, and same-binary `parallel` worker pool (0 extra `.wasm` fetches, `Transferable`, cancellation, crash restart, hot-swap teardown, `SharedRing` under `COOP`/`COEP`).
-  7. Reproducible release SHA-256 check (`fw reprobuild`) + automated compilation of all code blocks in `spec.md`, `README.md`, and `AGENTS.md`/`llms.txt` (<400 lines).
+  2. `testkit` leak assertions + Chromium `bench/e2e/run-e2e.mjs` 1,000-cycle mount/unmount asserting `mounts == 1000`, `cleanups == 1000`, bounded `Nodes`/`JSEventListeners` delta, and `0` CSP violations.
+  3. Coverage tracking + Go fuzz targets (`FuzzSanitizeHTML`, `FuzzSanitizeURL`, `FuzzSrcset`, `FuzzSSRRender`, `FuzzFastMountSerializeHTML`, `FuzzRouterVsServeMux`, `FuzzRPCDecode`).
+  4. Tier-1 Go `js/wasm` CI (`scripts/ci wasm-deps` 31 packages, `wasm-test` 20 packages, `wasm-examples` 10 examples) failing if `reflect`/`encoding/json` enters zero-reflect core packages. *(TinyGo CI is not yet implemented.)*
+  5. `fw vet` AST suites + `internal/errcode` AST ratchets + 5-pillar `fw doclint`.
+  6. Real Chromium E2E (`bench/e2e/run-e2e.mjs`, 11/11 checks including Strict-CSP negative enforcement proof) + Jest-compatible SolidJS/React browser conformance (`tests/browser/run-jest.mjs`, 10/10 checks). *(Firefox and WebKit CI lanes are planned for `0.2+`.)*
+  7. Reproducible release SHA-256 check (`fw reprobuild`) + SemVer tag verification (`scripts/ci verify-tag`).
 
 ---
 

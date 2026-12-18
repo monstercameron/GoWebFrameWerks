@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import http from "node:http";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { spawn } from "node:child_process";
+import { spawn, execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -572,7 +573,22 @@ async function main() {
     }
 
     if (opts.target === "fw" || opts.target === "both" || opts.target === "all") {
+      const wasmPath = path.join(ROOT_DIR, "fw", "app.wasm");
+      let fwWasmSha256 = null;
+      let fwWasmBytes = null;
+      if (fs.existsSync(wasmPath)) {
+        const raw = fs.readFileSync(wasmPath);
+        fwWasmBytes = raw.length;
+        fwWasmSha256 = crypto.createHash("sha256").update(raw).digest("hex");
+      }
+      let gitCommit = null;
+      try {
+        gitCommit = execSync("git rev-parse HEAD", { cwd: ROOT_DIR, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      } catch {}
       fwReport = await runTarget(cdp, baseUrl, "fw", opts.fwPath, opts);
+      fwReport.fwWasmSha256 = fwWasmSha256;
+      fwReport.fwWasmBytes = fwWasmBytes;
+      fwReport.gitCommit = gitCommit;
       printSingleTable(fwReport);
       const outPath = path.join(ROOT_DIR, "results-fw.json");
       fs.writeFileSync(outPath, JSON.stringify(fwReport, null, 2) + "\n");
@@ -584,6 +600,9 @@ async function main() {
       const compareOut = {
         timestamp: new Date().toISOString(),
         target: opts.target,
+        fwWasmSha256: fwReport?.fwWasmSha256 ?? null,
+        fwWasmBytes: fwReport?.fwWasmBytes ?? null,
+        gitCommit: fwReport?.gitCommit ?? null,
         allPassed,
         ...(vanillaReport ? { sanityWarnings } : {}),
         mountSubset,

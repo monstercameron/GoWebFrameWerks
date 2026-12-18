@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -623,6 +624,11 @@ func TestLinkAndIsActive(t *testing.T) {
 	})
 	if !prevented {
 		t.Fatal("expected PreventDefault on Link click")
+	}
+	// On js/wasm Link dispatches Navigate asynchronously off the DOM event tick.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for rc.Path(rx.Untracked) != "/about" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
 	if rc.Path(rx.Untracked) != "/about" {
 		t.Fatalf("got path %q after Link click, want /about", rc.Path(rx.Untracked))

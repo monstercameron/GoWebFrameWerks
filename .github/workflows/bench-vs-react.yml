@@ -80,11 +80,11 @@ jobs:
             cp "$WASM_EXEC" bench/vs-react/fw/wasm_exec.js
           fi
 
-      - name: Run React vs GoWebFrameWerks benchmark
+      - name: Run Vanilla vs React vs GoWebFrameWerks benchmark
         run: |
           rm -f bench/vs-react/results-compare.json
           set +e
-          node bench/vs-react/run.mjs --target=both
+          node bench/vs-react/run.mjs --target=all
           RUN_EXIT=$?
           set -e
           if [ ! -f bench/vs-react/results-compare.json ]; then

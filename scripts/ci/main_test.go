@@ -58,24 +58,24 @@ func TestFindGoModRequires(t *testing.T) {
 	}{
 		{
 			name:    "stdlib only",
-			content: "module gowebframewerks\n\ngo 1.27.0\n",
+			content: "module gowebframewerks\n\ngo 1.25.0\n",
 			want:    nil,
 		},
 		{
 			name:    "commented require ignored",
-			content: "module gowebframewerks\n\ngo 1.27.0\n// require github.com/pkg/errors v0.9.1\n",
+			content: "module gowebframewerks\n\ngo 1.25.0\n// require github.com/pkg/errors v0.9.1\n",
 			want:    nil,
 		},
 		{
 			name:    "single line require",
-			content: "module gowebframewerks\n\ngo 1.27.0\nrequire github.com/fsnotify/fsnotify v1.10.1\n",
+			content: "module gowebframewerks\n\ngo 1.25.0\nrequire github.com/fsnotify/fsnotify v1.10.1\n",
 			want:    []string{"github.com/fsnotify/fsnotify"},
 		},
 		{
 			name: "block require",
 			content: `module gowebframewerks
 
-go 1.27.0
+go 1.25.0
 
 require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
@@ -86,7 +86,7 @@ require (
 		},
 		{
 			name:    "missing module directive",
-			content: "go 1.27.0\n",
+			content: "go 1.25.0\n",
 			wantErr: true,
 		},
 	}
@@ -117,7 +117,7 @@ require (
 
 func TestFindStrayRootFiles(t *testing.T) {
 	dir := t.TempDir()
-	writeTestFile(t, filepath.Join(dir, "go.mod"), "module gowebframewerks\n\ngo 1.27.0\n")
+	writeTestFile(t, filepath.Join(dir, "go.mod"), "module gowebframewerks\n\ngo 1.25.0\n")
 	writeTestFile(t, filepath.Join(dir, "VERSION"), "0.1.0\n")
 	writeTestFile(t, filepath.Join(dir, "README.md"), "# ok\n")
 
@@ -146,7 +146,7 @@ func TestFindStrayRootFiles(t *testing.T) {
 func TestCmdHygiene(t *testing.T) {
 	t.Run("passes on clean repo", func(t *testing.T) {
 		dir := t.TempDir()
-		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.27.0\n")
+		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.25.0\n")
 		writeTestFile(t, filepath.Join(dir, "VERSION"), "0.1.0\n")
 		writeTestFile(t, filepath.Join(dir, "pkg", "ok.go"), "package pkg\n\nfunc Hello() string { return \"hi\" }\n")
 
@@ -161,7 +161,7 @@ func TestCmdHygiene(t *testing.T) {
 
 	t.Run("fails on unformatted go and stray file", func(t *testing.T) {
 		dir := t.TempDir()
-		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.27.0\n")
+		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.25.0\n")
 		writeTestFile(t, filepath.Join(dir, "VERSION"), "0.1.0\n")
 		writeTestFile(t, filepath.Join(dir, "pkg", "bad.go"), "package pkg\nfunc   Bad( ){}\n")
 		writeTestFile(t, filepath.Join(dir, "debug.tmp"), "junk")

@@ -37,7 +37,7 @@ func ScaffoldProject(baseDir, name string) (ScaffoldResult, error) {
 	cfg := config.Default()
 
 	files := map[string]string{
-		"go.mod": fmt.Sprintf("module %s\n\ngo 1.27.0\n\nrequire github.com/monstercameron/GoWebFrameWerks v0.1.0\n", modName),
+		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks v0.1.0\n", modName),
 		"assets.go": `package assets
 
 import (
