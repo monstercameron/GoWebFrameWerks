@@ -16,9 +16,9 @@ Read the full architectural breakdown in [09 — Scaling Go/Wasm & JS Interop](0
 
 ---
 
-## 10 Graduated Examples
+## 12 Graduated Examples
 
-Each example lives under `examples/` with portable shared UI, a `js/wasm` client entrypoint, a native SSR server entrypoint, and a `testkit` test suite (`example_test.go`). All 10 compile cleanly for both native Go and `GOOS=js GOARCH=wasm`.
+Each example lives under `examples/` with portable shared UI, a `js/wasm` client entrypoint, a native SSR server entrypoint, and a `testkit` test suite (`example_test.go`). All 12 compile cleanly for both native Go and `GOOS=js GOARCH=wasm`.
 
 | # | Example | Source | Packages & Patterns Demonstrated |
 | --- | --- | --- | --- |
@@ -33,8 +33,9 @@ Each example lives under `examples/` with portable shared UI, a `js/wasm` client
 | 09 | **Enterprise 1,000-Row Live Grid** | [examples/09-enterprise-1k-grid/ui.go](../examples/09-enterprise-1k-grid/ui.go) | O(1) per-cell `KeyedList` updates, O(1) `Selector` row highlights, LIS keyed moves, `h.ErrorBoundary` reset, `h.Portal` / `app.PortalSlot` |
 | 10 | **Multi-Core Parallel Web Workers** | [examples/10-parallel-workers/ui/app.go](../examples/10-parallel-workers/ui/app.go) | Same-binary `parallel.Pool`, zero-copy Transferable `parallel.Bytes`, `parallel.Map`, `parallel.SyncList` into `rx.KeyedList`, `SharedRing` under `COOP`/`COEP` |
 | 11 | **Full-Stack Auth & CRUD (TaskForge)** | [examples/11-fullstack-crud-app/ui/app.go](../examples/11-fullstack-crud-app/ui/app.go) | Shared `validate.Schema`, HMAC-SHA256 `HttpOnly` sessions + `rpc.SetCookie`, `router.WithGuard`, `a11y.NewTabs` & `a11y.NewDialog`, `testkit` hydration/leak suite, distroless Docker (see [10 — End-to-End Full-Stack Tutorial](10-end-to-end-tutorial.md)) |
+| 12 | **Classic Offline Notepad Journal** | [examples/12-notepad-journal/ui.go](../examples/12-notepad-journal/ui.go) | Local-first `idb.OpenWithFallback`, blocked-storage resilience, cross-tab `BroadcastChannel`, crash-safe draft recovery, `a11y.Menubar`/`Menu`/`Dialog`, `h.Shortcut`, `testkit.MultiTab` |
 
-Run all 10 example test suites locally:
+Run all 12 example test suites locally:
 
 ```powershell
 go test -count=1 ./examples/...
@@ -45,15 +46,15 @@ $env:GOOS='js'; $env:GOARCH='wasm'; go build ./examples/...
 
 ## Real Chromium Benchmarks (`bench/vs-react`)
 
-All browser timings below come directly from [../bench/vs-react/results-compare.json](../bench/vs-react/results-compare.json) (`2026-12-18T06:07:38Z`, `fwWasmSha256: cf16fa4f84ab`, `4,250,897` bytes, built with standard default production flags `GOEXPERIMENT=nojsonv2 -tags production -trimpath -ldflags='-s -w'`), executed under the frozen-harness rules in [../bench/vs-react/BENCHMARK_GOVERNANCE.md](../bench/vs-react/BENCHMARK_GOVERNANCE.md):
+All browser timings below come directly from [../bench/vs-react/results-compare.json](../bench/vs-react/results-compare.json) (`2026-12-18T15:28:02Z`, commit `ec38bc7eb3a8`, `fwWasmSha256: 43bb73ea6628`, `4,571,378` bytes, built on Linux x86_64 CI with standard default production flags `-tags production -trimpath -ldflags='-s -w'`), executed under the frozen-harness rules in [../bench/vs-react/BENCHMARK_GOVERNANCE.md](../bench/vs-react/BENCHMARK_GOVERNANCE.md):
 
 - **Targets tested in the same Chromium session (`node bench/vs-react/run.mjs --target=all`):**
   - **Vanilla JS (ES2022):** Direct DOM + `cloneNode(true)` + `DocumentFragment` ceiling (0 framework or Wasm cost).
   - **React 19.2.4 (Fair `React.memo`):** Production React 19.2.4 with fair `React.memo` row memoization.
-  - **GoWebFrameWerks (`v0.2.2` default production build):** Pure-Go `app.wasm` + strict-CSP loader.
+  - **GoWebFrameWerks (`v1.1.0` default production build):** Pure-Go `app.wasm` + strict-CSP loader.
 - **Measurement boundary:** `3` warm-up runs + `15` measured iterations; timer starts at `t0 = performance.now()`, runs the state update + DOM mutation synchronously, forces synchronous layout via `void benchRoot.offsetHeight`, and stops immediately after.
-- **Integrity verification:** **23 / 23 scenarios** achieve 100% bit-for-bit identical `domNodes` and FNV-1a DOM `checksum` across Vanilla JS, React 19.2.4, and GoWebFrameWerks (`1 SANITY_WARN` flagged on `krause-update-10th`: Vanilla `13.9 ms` vs. FW `11.8 ms`, ratio `0.85x`).
-- **Headline Summary:** Overall **`1.28x`** GeoMean vs. React 19.2.4 (**`14/23`** faster-or-tied, **`5/23`** `>= 2x`) &middot; **`2.78x`** GeoMean vs. Vanilla JS &middot; Updates subset (16) **`1.88x`** GeoMean vs. React 19.2.4.
+- **Integrity verification:** **23 / 23 scenarios** achieve 100% bit-for-bit identical `domNodes` and FNV-1a DOM `checksum` across Vanilla JS, React 19.2.4, and GoWebFrameWerks (**`0`** sanity warnings).
+- **Headline Summary:** Overall **`2.31x`** GeoMean vs. React 19.2.4 (**`20/23`** faster-or-tied including `core-refresh` `0.0 ms` vs. React `0.2 ms`, **`13/23`** `>= 2x`) &middot; **`1.41x`** GeoMean vs. Vanilla JS &middot; Updates subset (16) **`3.43x`** GeoMean vs. React 19.2.4.
 
 ---
 
@@ -61,45 +62,43 @@ All browser timings below come directly from [../bench/vs-react/results-compare.
 
 Per [Benchmark Governance](../bench/vs-react/BENCHMARK_GOVERNANCE.md) §4 and [AGENTS.md](../AGENTS.md) §3.4, initial mount and bulk-DOM creation are always reported first so incremental reactive wins never obscure first-paint costs.
 
-- **Mount Subset Geometric Mean vs. React 19.2.4:** **`0.54x`** (`0 / 7` meet the `>= 2.0x` bar)
-- **Mount Subset Geometric Mean vs. Vanilla JS Ceiling:** **`3.00x`**
+- **Mount Subset Geometric Mean vs. React 19.2.4:** **`0.99x`** (`4 / 7` faster-or-tied with React 19.2.4)
+- **Mount Subset Geometric Mean vs. Vanilla JS Ceiling:** **`1.66x`** (down from `3.999x` in `v1.0.0`)
 
 | Scenario | Nodes | Vanilla Med (p95) ms | React 19.2.4 Med (p95) ms | FW Med (p95) ms | Speedup vs. React | Ratio vs. Vanilla |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `krause-create-1k` | 8,002 | 42.1 (53.5) | 50.9 (73.1) | 129.8 (224.6) | 0.39x | 3.08x |
-| `krause-replace-1k` | 8,002 | 33.5 (49.4) | 50.9 (65.4) | 117.2 (128.4) | 0.43x | 3.50x |
-| `core-list-render` | 601 | 4.7 (7.4) | 6.3 (9.6) | 11.0 (72.5) | 0.57x | 2.34x |
-| `deep-render` | 511 | 4.0 (6.5) | 5.9 (6.7) | 6.9 (51.0) | 0.85x | 1.73x |
-| `content-render` | 601 | 5.5 (7.7) | 6.3 (9.9) | 9.0 (34.8) | 0.70x | 1.64x |
-| `core-append` | 901 | 1.9 (3.8) | 3.9 (4.8) | 6.6 (55.6) | 0.59x | 3.47x |
-| `primitive-append` | 751 | 1.0 (1.5) | 3.3 (5.1) | 8.9 (74.5) | 0.37x | 8.90x |
-
-> **Why initial bulk mount is slower in `0.x`:** Constructing 1,000+ keyed rows simultaneously allocates per-row reactive owners, bindings, and element descriptors inside Go's Wasm linear-memory GC heap. Closing this unvirtualized bulk-mount gap to Vanilla JS remains our primary `0.x` optimization target before `v1.0.0`. For large datasets today, always virtualize with `virtual.List` and preserve hot views with `router.KeepAlive()` (see [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md)).
+| `krause-create-1k` | 8,002 | 39.7 (60.1) | 47.0 (68.5) | 53.4 (75.2) | 0.88x | 1.35x |
+| `krause-replace-1k` | 8,002 | 29.3 (46.5) | 47.5 (76.5) | **45.9** (65.3) | **1.04x** | 1.57x |
+| `core-list-render` | 601 | 2.8 (3.1) | 4.0 (5.7) | 4.5 (9.6) | 0.89x | 1.61x |
+| `deep-render` | 511 | 2.7 (3.3) | 3.7 (4.6) | **3.7** (6.8) | **1.00x** | 1.37x |
+| `content-render` | 601 | 3.8 (4.9) | 5.2 (7.3) | 5.3 (8.1) | 0.98x | 1.40x |
+| `core-append` | 901 | 1.3 (2.7) | 2.6 (3.5) | **2.4** (5.0) | **1.08x** | 1.85x |
+| `primitive-append` | 751 | 0.7 (0.9) | 2.1 (2.5) | **2.0** (20.5) | **1.05x** | 2.86x |
 
 ---
 
 ### 2. Incremental Reactive Updates & Keyed Mutations (16 Scenarios)
 
-Once mounted, GoWebFrameWerks's fine-grained signal graph, O(1) `Selector`, O(1) `KeyedList` row updates, and LIS DOM reconciler bypass virtual-DOM tree diffing completely — averaging **`1.88x` faster than fair `React.memo` React 19.2.4** (`14 / 16` update scenarios faster, `5 / 16` `>= 2x`):
+Once mounted, GoWebFrameWerks's fine-grained signal graph, O(1) `Selector`, O(1) `KeyedList` row updates, and LIS DOM reconciler bypass virtual-DOM tree diffing completely — averaging **`3.43x` faster than fair `React.memo` React 19.2.4** (`16 / 16` update scenarios faster, `13 / 23` overall `>= 2x`):
 
 | Scenario | Nodes | Vanilla Med (p95) ms | React 19.2.4 Med (p95) ms | FW Med (p95) ms | Speedup vs. React | Ratio vs. Vanilla |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `krause-swap-rows` | 8,002 | 2.6 (13.5) | 39.4 (50.7) | **3.2** (5.3) | **12.31x** | 1.23x |
-| `deep-refresh` | 511 | 0.0 (0.1) | 1.2 (4.3) | **0.3** (0.7) | **4.00x** | — |
-| `krause-clear-1k` | 2 | 2.7 (7.8) | 12.4 (15.9) | **3.6** (3.9) | **3.44x** | 1.33x |
-| `deep-update` | 511 | 0.1 (0.2) | 2.1 (4.2) | **0.7** (1.0) | **3.00x** | 7.00x |
-| `enterprise-subtree-update` | 497 | 0.4 (0.7) | 2.6 (3.6) | **0.9** (2.1) | **2.89x** | 2.25x |
-| `krause-remove-row` | 7,994 | 2.5 (13.3) | 6.9 (7.8) | **3.5** (63.6) | **1.97x** | 1.40x |
-| `krause-update-10th` | 8,002 | 13.9 (19.4) | 20.4 (27.2) | **11.8** (16.4) | **1.73x** | 0.85x (`SANITY_WARN`) |
-| `krause-select-row` | 8,002 | 12.3 (19.4) | 18.6 (23.2) | **11.2** (14.3) | **1.66x** | 0.91x |
-| `core-filter` | 199 | 0.3 (0.8) | 3.0 (5.5) | **2.2** (2.8) | **1.36x** | 7.33x |
-| `core-update` | 601 | 0.9 (1.7) | 3.0 (4.4) | **2.4** (35.2) | **1.25x** | 2.67x |
-| `core-stress-update` | 601 | 1.2 (4.2) | 3.5 (5.2) | **2.8** (3.9) | **1.25x** | 2.33x |
-| `core-refresh` | 601 | 0.0 (0.1) | 0.6 (1.0) | **0.5** (0.8) | **1.20x** | — |
-| `primitive-attribute-update` | 601 | 0.6 (1.6) | 3.4 (5.3) | **2.9** (4.4) | **1.17x** | 4.83x |
-| `content-update` | 601 | 1.5 (2.6) | 3.9 (6.2) | **3.7** (5.4) | **1.05x** | 2.47x |
-| `primitive-remove` | 451 | 0.2 (0.5) | 2.5 (5.9) | 2.6 (5.8) | 0.96x | 13.00x |
-| `primitive-text-update` | 601 | 1.2 (5.7) | 5.4 (8.1) | 5.7 (10.5) | 0.95x | 4.75x |
+| `krause-swap-rows` | 8,002 | 2.7 (4.8) | 41.4 (72.4) | **2.9** (3.4) | **14.28x** | 1.07x |
+| `deep-update` | 511 | 0.0 (0.2) | 0.9 (1.1) | **0.1** (0.2) | **9.00x** | — |
+| `enterprise-subtree-update` | 497 | 0.1 (0.1) | 0.8 (0.9) | **0.1** (0.2) | **8.00x** | 1.00x |
+| `deep-refresh` | 511 | 0.0 (0.1) | 0.5 (0.7) | **0.1** (0.1) | **5.00x** | — |
+| `core-filter` | 199 | 0.3 (0.4) | 2.1 (2.4) | **0.5** (0.6) | **4.20x** | 1.67x |
+| `krause-clear-1k` | 2 | 2.7 (3.6) | 11.4 (13.1) | **3.4** (6.9) | **3.35x** | 1.26x |
+| `content-update` | 601 | 1.1 (1.2) | 3.9 (7.0) | **1.3** (2.7) | **3.00x** | 1.18x |
+| `primitive-remove` | 451 | 0.2 (0.3) | 1.2 (1.6) | **0.4** (0.5) | **3.00x** | 2.00x |
+| `core-update` | 601 | 0.6 (0.8) | 2.0 (2.4) | **0.8** (0.9) | **2.50x** | 1.33x |
+| `primitive-attribute-update` | 601 | 0.4 (0.5) | 1.9 (2.0) | **0.8** (0.9) | **2.38x** | 2.00x |
+| `primitive-text-update` | 601 | 1.3 (1.5) | 3.1 (3.7) | **1.4** (1.6) | **2.21x** | 1.08x |
+| `krause-remove-row` | 7,994 | 2.3 (4.7) | 6.0 (7.3) | **2.9** (3.1) | **2.07x** | 1.26x |
+| `core-stress-update` | 601 | 1.0 (1.1) | 2.7 (3.2) | **1.4** (1.5) | **1.93x** | 1.40x |
+| `krause-update-10th` | 8,002 | 11.6 (14.5) | 20.3 (34.9) | **11.2** (11.8) | **1.81x** | 0.97x |
+| `krause-select-row` | 8,002 | 10.9 (23.1) | 19.6 (23.6) | **11.3** (15.0) | **1.74x** | 1.04x |
+| `core-refresh` | 601 | 0.0 (0.0) | 0.2 (0.3) | **0.0** (0.2) | **∞ (0.0 ms)** | — |
 
 ### Reproducing Chromium Benchmarks & E2E Security Suite
 

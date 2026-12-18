@@ -9,19 +9,20 @@
 </p>
 
 <p align="center">
-  <a href="https://monstercameron.github.io/GoWebFrameWerks/"><strong>Live Showcase &amp; 10 Interactive Demos</strong></a> &middot;
+  <a href="https://monstercameron.github.io/GoWebFrameWerks/"><strong>Live Showcase &amp; 11 Interactive Demos</strong></a> &middot;
   <a href="https://monstercameron.github.io/GoWebFrameWerks/scale/"><strong>Live Scaling Workbench</strong></a> &middot;
   <a href="docs/README.md"><strong>Documentation Hub</strong></a> &middot;
   <a href="docs/00-concepts.md"><strong>Core Concepts</strong></a> &middot;
-  <a href="docs/v1-scope.md"><strong>v1.0 Scope</strong></a> &middot;
+  <a href="docs/16-cookbook.md"><strong>Cookbook</strong></a> &middot;
   <a href="docs/CLAIMS_LEDGER.md"><strong>Claims Ledger</strong></a> &middot;
   <a href="COMPATIBILITY.md"><strong>Compatibility</strong></a> &middot;
+  <a href="SUPPORT.md"><strong>Support</strong></a> &middot;
   <a href="SECURITY.md"><strong>Security</strong></a> &middot;
   <a href="LICENSE"><strong>MIT License</strong></a>
 </p>
 
 <p align="center">
-  <code>v1.0.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.1.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -52,11 +53,11 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.0.0 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.0.0
+# Add GoWebFrameWerks v1.1.0 to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@v1.1.0
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.0.0
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.1.0
 ```
 
 ### 2. Scaffold and Run a New Project
@@ -161,7 +162,11 @@ Browse the structured documentation in [docs/README.md](docs/README.md) or jump 
 | 11 | [Coming from React or Solid](docs/11-coming-from-react-solid.md) | Side-by-side API & mental-model mapping tables and code comparisons against React 19 and SolidJS |
 | 12 | [Security Threat Model](docs/12-security-threat-model.md) | Defense-in-depth matrix of what GoWebFrameWerks protects against and explicit out-of-scope operator responsibilities |
 | 13 | [Performance & Scaling Playbook](docs/13-performance-and-scaling-playbook.md) | Operational rules: worker vs. UI data, Go heap budgets & `GOGC`, `router.LazyBinary`, `virtual.List`, binary size & SIMD |
-| 14 | [Chrome DevTools, Replay & Debugging](docs/14-devtools-and-debugging.md) | `-tags fwdev` Performance tracks, `window.devtoolsFormatters`, `__FW_DEVTOOLS__`, `fw symbolicate`, deterministic `replay/` |
+| 14 | [Chrome DevTools, Replay & Debugging](docs/14-devtools-and-debugging.md) | `-tags fwdev` Performance tracks, in-page DevTools overlay & profiler, `window.devtoolsFormatters`, `__FW_DEVTOOLS__`, `fw symbolicate`, deterministic `replay/` & flight recorder |
+| 15 | [Component Patterns](docs/15-component-patterns.md) | Signals vs. values, `rx.Store` & lenses, `h.Group`, controlled inputs, slots, owner cleanup |
+| 16 | [Cookbook](docs/16-cookbook.md) | 11 task-shaped recipes: auth, optimistic lists, infinite scroll, uploads, offline drafts, JS widgets, multi-tab sync, undo/redo, shortcuts, DataGrid, `sim/` |
+| 17 | [Deployment Guide](docs/17-deployment-guide.md) | Production builds, Nginx/Caddy/Cloudflare/Netlify/Vercel/GitHub Pages headers, COOP/COEP, lazy-binary splitting, Wasm memory |
+| 18 | [Troubleshooting](docs/18-troubleshooting.md) | Symptom-indexed fixes for blank pages, MIME errors, blocked storage, common Go compiler errors, hydration, and `fw vet` codes |
 
 ### Verification, Formal Guarantees & Governance
 
@@ -174,9 +179,9 @@ Browse the structured documentation in [docs/README.md](docs/README.md) or jump 
 
 ---
 
-## Live Showcase, Scaling Workbench & 11 Interactive Examples
+## Live Showcase, Scaling Workbench & 12 Interactive Examples
 
-Try all 10 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFrameWerks/](https://monstercameron.github.io/GoWebFrameWerks/)**, or launch the standalone **[Scaling Workbench (`scale.wasm`)](https://monstercameron.github.io/GoWebFrameWerks/scale/)** demonstrating multi-binary area splitting, off-thread 100,000-row same-binary Web Worker queries (zero `COOP`/`COEP` required), virtualized list rendering, live Go Heap & Wasm Linear Memory telemetry, and Strict-CSP JS canvas widget interop. Inspect the source directly in this repository:
+Try all 11 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFrameWerks/](https://monstercameron.github.io/GoWebFrameWerks/)**, or launch the standalone **[Scaling Workbench (`scale.wasm`)](https://monstercameron.github.io/GoWebFrameWerks/scale/)** demonstrating multi-binary area splitting, off-thread 100,000-row same-binary Web Worker queries (zero `COOP`/`COEP` required), virtualized list rendering, live Go Heap & Wasm Linear Memory telemetry, and Strict-CSP JS canvas widget interop. Inspect the source directly in this repository:
 
 1. [01 — Minimal Counter](examples/01-counter/ui.go) — zero-bloat signals, memos, typed CSS
 2. [02 — Todo List with Typed CSS](examples/02-todo-typed-css/ui.go) — `KeyedList`, O(1) `Selector`, controlled inputs, `a11y`
@@ -189,47 +194,52 @@ Try all 10 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFr
 9. [09 — Enterprise 1,000-Row Live Grid](examples/09-enterprise-1k-grid/ui.go) — O(1) cell ticks, `ErrorBoundary`, `Portal`
 10. [10 — Multi-Core Parallel Web Workers](examples/10-parallel-workers/ui/app.go) — same-binary worker pool, Transferable `Bytes`, `SyncList`, `SharedRing`
 11. [11 — TaskForge Full-Stack Auth & CRUD](examples/11-fullstack-crud-app/ui/app.go) — persistent store, HMAC session cookies, guarded routes, `a11y.NewDialog`/`NewTabs`, Docker deployment
+12. [12 — Classic Offline Notepad Journal](examples/12-notepad-journal/ui.go) — local-first IndexedDB + blocked-storage fallback, cross-tab `BroadcastChannel`, crash-safe draft recovery, `a11y.Menubar`/`Menu`/`Dialog`, `h.Shortcut`
 
 ---
 
-## Real Chromium Benchmarks (Honest `v1.0.0` Release Snapshot)
+## Real Chromium Benchmarks (`v1.1.0` Linux x86_64 CI Release Snapshot)
 
-Measured on the current build in a single real Playwright Chromium session (`node bench/vs-react/run.mjs --target=all`, `2026-12-18T06:07Z`, `fwWasmSha256: cf16fa4f84ab`, `4,250,897` bytes) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**; standard default production Wasm build `GOEXPERIMENT=nojsonv2 -tags production -trimpath -ldflags='-s -w'`). Full 23-scenario data and governance live in [08 — Examples & Benchmarks](docs/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
+Measured directly on the released `v1.1.0` code commit (`ec38bc7eb3a8`, `2026-12-18T15:28Z`, `fwWasmSha256: 43bb73ea6628`, `4,571,378` bytes) in GitHub Actions Linux x86_64 Playwright Chromium (`node bench/vs-react/run.mjs --target=all`) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**, **0 sanity warnings**, standard `-tags production -trimpath -ldflags='-s -w'` Wasm build). Verified automatically by `scripts/ci verify-bench-commit`. Full 23-scenario data and governance live in [08 — Examples & Benchmarks](docs/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
 
-- **Overall (23 scenarios):** **`1.28x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`14/23`** faster-or-tied, **`5/23`** `>= 2x`) &middot; **`2.78x`** GeoMean vs. Vanilla JS ceiling (`1 SANITY_WARN` on `krause-update-10th`: Vanilla `13.9 ms` vs. FW `11.8 ms`, ratio `0.85x`)
-- **Updates & Keyed Mutations (16 scenarios):** **`1.88x`** GeoMean vs. React 19.2.4 (**`14/16`** faster than React 19.2.4)
-- **Mount / First-Paint (7 scenarios):** **`0.54x`** GeoMean vs. React 19.2.4 &middot; **`3.00x`** GeoMean vs. Vanilla JS ceiling (down `-32.7%` on `krause-replace-1k` and `-18.6%` on `krause-create-1k` vs. `v0.2.1` after V8 flamegraph mount optimizations)
+- **Overall (23 scenarios):** **`2.31x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`20/23`** faster-or-tied including `core-refresh` at `0.0 ms` vs. React `0.2 ms`, **`13/23`** `>= 2x`) &middot; **`1.41x`** GeoMean vs. Vanilla JS ceiling (**`0`** sanity warnings)
+- **Updates & Keyed Mutations (16 scenarios):** **`3.43x`** GeoMean vs. React 19.2.4 (**`16/16`** faster than React 19.2.4)
+- **Mount / First-Paint (7 scenarios):** **`0.99x`** GeoMean vs. React 19.2.4 (`4/7` faster-or-tied with React) &middot; **`1.66x`** GeoMean vs. Vanilla JS ceiling (down from `3.999x` Vanilla / `0.464x` React in `v1.0.0` — slashing **59%** of mount overhead)
 
 ### Mount / First-Paint Subset (7 Scenarios — Leading Honestly)
 
-Per [Benchmark Governance](bench/vs-react/BENCHMARK_GOVERNANCE.md), bulk first-paint and initial creation are always reported first so incremental update wins never mask mount costs. Unvirtualized bulk initial mount in standard-Go Wasm remains slower than native JS and is an explicit pre-`1.0` optimization target (use `virtual.List` and `router.KeepAlive()` for large datasets today):
+Per [Benchmark Governance](bench/vs-react/BENCHMARK_GOVERNANCE.md), bulk first-paint and initial creation are always reported first so incremental update wins never mask mount costs:
 
 | Mount / First-Paint Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | vs. React | vs. Vanilla |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `krause-create-1k` (8,002 nodes) | 42.1 | 50.9 | 129.8 | 0.39x | 3.08x |
-| `krause-replace-1k` (8,002 nodes) | 33.5 | 50.9 | 117.2 | 0.43x | 3.50x |
-| `core-list-render` (601 nodes) | 4.7 | 6.3 | 11.0 | 0.57x | 2.34x |
-| `deep-render` (511 nodes) | 4.0 | 5.9 | 6.9 | 0.85x | 1.73x |
-| `content-render` (601 nodes) | 5.5 | 6.3 | 9.0 | 0.70x | 1.64x |
-| `core-append` (901 nodes) | 1.9 | 3.9 | 6.6 | 0.59x | 3.47x |
-| `primitive-append` (751 nodes) | 1.0 | 3.3 | 8.9 | 0.37x | 8.90x |
+| `krause-create-1k` (8,002 nodes) | 39.7 | 47.0 | 53.4 | 0.88x | 1.35x |
+| `krause-replace-1k` (8,002 nodes) | 29.3 | 47.5 | **45.9** | **1.04x** | 1.57x |
+| `core-list-render` (601 nodes) | 2.8 | 4.0 | 4.5 | 0.89x | 1.61x |
+| `deep-render` (511 nodes) | 2.7 | 3.7 | **3.7** | **1.00x** | 1.37x |
+| `content-render` (601 nodes) | 3.8 | 5.2 | 5.3 | 0.98x | 1.40x |
+| `core-append` (901 nodes) | 1.3 | 2.6 | **2.4** | **1.08x** | 1.85x |
+| `primitive-append` (751 nodes) | 0.7 | 2.1 | **2.0** | **1.05x** | 2.86x |
 
 ### Incremental Reactive Updates & Keyed Mutations (Selected Highlights)
 
-On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and averages **`1.88x` faster than fair `React.memo` React 19.2.4** (`14/16` update scenarios faster, `5/23` `>= 2x`):
+On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and averages **`3.43x` faster than fair `React.memo` React 19.2.4** (`16/16` update scenarios faster, `13/23` `>= 2x`):
 
 | Incremental Update Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | Speedup vs. React |
 | --- | ---: | ---: | ---: | ---: |
-| `krause-swap-rows` (1,000 rows) | 2.6 | 39.4 | **3.2** | **12.31x** |
-| `deep-refresh` (no-op refresh) | 0.0 | 1.2 | **0.3** | **4.00x** |
-| `krause-clear-1k` (1,000 rows) | 2.7 | 12.4 | **3.6** | **3.44x** |
-| `deep-update` (deep tree) | 0.1 | 2.1 | **0.7** | **3.00x** |
-| `enterprise-subtree-update` | 0.4 | 2.6 | **0.9** | **2.89x** |
-| `krause-remove-row` (1,000 rows) | 2.5 | 6.9 | **3.5** | **1.97x** |
-| `krause-update-10th` (100 rows) | 13.9 | 20.4 | **11.8** | **1.73x** |
-| `krause-select-row` (1,000 rows) | 12.3 | 18.6 | **11.2** | **1.66x** |
-| `core-filter` (200 -> 66) | 0.3 | 3.0 | **2.2** | **1.36x** |
-| `core-update` (50/200 rows) | 0.9 | 3.0 | **2.4** | **1.25x** |
+| `krause-swap-rows` (1,000 rows) | 2.7 | 41.4 | **2.9** | **14.28x** |
+| `deep-update` (deep tree) | 0.0 | 0.9 | **0.1** | **9.00x** |
+| `enterprise-subtree-update` | 0.1 | 0.8 | **0.1** | **8.00x** |
+| `deep-refresh` (no-op refresh) | 0.0 | 0.5 | **0.1** | **5.00x** |
+| `core-filter` (200 -> 66) | 0.3 | 2.1 | **0.5** | **4.20x** |
+| `krause-clear-1k` (1,000 rows) | 2.7 | 11.4 | **3.4** | **3.35x** |
+| `content-update` | 1.1 | 3.9 | **1.3** | **3.00x** |
+| `primitive-remove` | 0.2 | 1.2 | **0.4** | **3.00x** |
+| `core-update` (50/200 rows) | 0.6 | 2.0 | **0.8** | **2.50x** |
+| `primitive-attribute-update` | 0.4 | 1.9 | **0.8** | **2.38x** |
+| `primitive-text-update` | 1.3 | 3.1 | **1.4** | **2.21x** |
+| `krause-remove-row` (1,000 rows) | 2.3 | 6.0 | **2.9** | **2.07x** |
+| `krause-update-10th` (100 rows) | 11.6 | 20.3 | **11.2** | **1.81x** |
+| `krause-select-row` (1,000 rows) | 10.9 | 19.6 | **11.3** | **1.74x** |
 
 ### Optional Hardware SIMD Acceleration (`GOEXPERIMENT=simd`, `fw build --simd`)
 
@@ -246,16 +256,14 @@ On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids V
 
 ---
 
-## Honest Limitations & `v1.0.0` Scope
+## Honest Limitations & `v1.1.0` Scope
 
-GoWebFrameWerks ships as **`v1.0.0`** under the [MIT License](LICENSE) with an explicit stability contract ([COMPATIBILITY.md](COMPATIBILITY.md), [docs/v1-scope.md](docs/v1-scope.md)) and machine-checked [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md):
+GoWebFrameWerks ships as **`v1.1.0`** under the [MIT License](LICENSE) with an explicit stability contract ([COMPATIBILITY.md](COMPATIBILITY.md), [SUPPORT.md](SUPPORT.md), [docs/API_DESIGN_POLICY.md](docs/API_DESIGN_POLICY.md)) and machine-checked [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md):
 
-- **v1.0 API Stability Tiers:** Tier-1 Frozen Core (`rx`, `h`, `css`, `router`, `app`, plus `sanitize`, `validate`, `head`, `a11y`, `testkit`) carries strict SemVer 2.0.0 backward-compatibility enforced by `scripts/ci apidiff`. Tier-2 packages (`css/tw`, `parallel`, `rpc/grpcws`, `web/*`, `anim`, `virtual`, `i18n`, `flags`, `devtools`, `replay`, `cmd/fw`) are marked provisional with documented deprecation windows. See [docs/09-scaling-and-js-interop.md](docs/09-scaling-and-js-interop.md) and [COMPATIBILITY.md](COMPATIBILITY.md).
-- **Bulk Mount Cost vs. Native JS:** Initial unvirtualized bulk mounts (`krause-create-1k`, `core-list-render`, `primitive-append`) remain slower than native JS due to Go's Wasm GC heap allocation; use `virtual.List` and `router.KeepAlive()` for large tables today, and monitor mount ratios in CI via `scripts/ci bench-gate`.
-- **Standard-Go Wasm Binary Size:** Minimal production Go Wasm apps are ~`3.4–3.6 MB` raw (~`850–950 KiB` gzipped), tracked on every release via `scripts/ci size-report`. Split large apps by area with `router.LazyBinary` and always serve precompressed `.br`/`.gz`.
-- **Post-1.0 Roadmap Items:** TinyGo Tier-2 compilation, `ext/sqlite`, `ext/desktop`, `ext/otel`, IDE/browser extensions, and HTML partial islands are explicitly post-1.0 planned items (see [spec.md](spec.md) §14) and are not promised in v1.0.
-- **Unmeasured Mobile Budgets:** Desktop SSR (`94.0 MB/s`), `oninput` keystroke latency (`0.30 ms` p50 / `1.20 ms` p95), and 100/1,000-row hydration (`108.2 ms` / `684.4 ms` p50) are measured directly; mid-range mobile cold start remains labeled as a **Target** in [spec.md](spec.md).
-- **Security Policy & Threat Model:** See [SECURITY.md](SECURITY.md), [docs/12-security-threat-model.md](docs/12-security-threat-model.md), and [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md).
+- **v1.x API Stability Tiers:** All 11 Tier-1 Frozen Core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit` — 1,586 exported symbols) carry strict SemVer 2.0.0 backward-compatibility enforced by `scripts/ci apidiff`. Legacy `[]h.Item` `a11y` `*Attrs` methods and duplicate `rx` aliases carry `Deprecated:` comments pointing to their v1.1 single-item/canonical replacements while remaining intact through v1.x.
+- **Standard-Go Wasm Binary Size:** Minimal production Go Wasm apps are ~`3.4–4.1 MiB` raw (~`0.8–1.1 MiB` compressed), tracked on every release via `scripts/ci size-report` and per-route `fw size --route-budget`. Split large apps by area with `router.LazyBinary` and always serve precompressed `.br`/`.gz`.
+- **Optional Experimental SIMD:** Default release builds use portable scalar paths; `GOEXPERIMENT=simd` / `fw build --simd` is an experimental opt-in verified in CI.
+- **Security Policy & Threat Model:** See [SECURITY.md](SECURITY.md), [docs/12-security-threat-model.md](docs/12-security-threat-model.md), [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md), and the 101-payload differential Chromium mXSS verifier (`bench/e2e/mxss-diff.mjs`).
 
 ---
 
