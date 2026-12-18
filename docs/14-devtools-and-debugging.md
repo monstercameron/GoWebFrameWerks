@@ -121,7 +121,25 @@ cat crash.txt | fw symbolicate --sym dist/app.wasm.sym
 
 ---
 
-## 6. Deterministic Bug-Report Replay (`replay/` & MCP Tools)
+## 6. Chrome DevTools Wasm DWARF Source Stepping (`DX-2`)
+
+If you want to set source-level breakpoints inside `.go` files directly in Chrome DevTools **Sources**, you must keep DWARF custom sections in your development `.wasm` binary:
+
+1. **Build unstripped dev Wasm** — omit `-ldflags="-s -w"` and do **not** run `wasm-opt --strip-debug` (or `--fast-no-dwarf`):
+   ```bash
+   GOOS=js GOARCH=wasm go build -tags fwdev -o dist/app.wasm ./client
+   ```
+2. **Install the Chrome extension:** Install **C/C++ DevTools Support (DWARF)** from the Chrome Web Store, and ensure DevTools **Settings -> Experiments -> WebAssembly Debugging: Enable DWARF support** is enabled if required by your Chrome build.
+3. **Know the current Go `js/wasm` DWARF caveats:**
+   - Go's Wasm compiler optimizes locals and register/stack slots aggressively, so local variables often appear as `<optimized out>`, and Go interfaces/slices do not always render cleanly in the Scope pane.
+   - Go's cooperative goroutine scheduler and relocatable/segmented stacks can confuse DWARF stack unwinding and step-over across goroutine switches or `syscall/js` trampolines.
+   - Unstripped DWARF Wasm binaries are tens of megabytes larger; never ship DWARF sections to production.
+
+Because of these upstream Go DWARF-in-Wasm limitations, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay`, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, and headless `testkit` + `go test -race` remain the primary debugging workflow.**
+
+---
+
+## 7. Deterministic Bug-Report Replay (`replay/` & MCP Tools)
 
 Package `replay` (`github.com/monstercameron/GoWebFrameWerks/replay`) records user interactions and runtime transitions into a compact, zero-`reflect`, deterministic `.fwreplay.json` session that replays bit-for-bit inside headless `testkit` — turning production bug reports directly into Go regression tests.
 
@@ -175,7 +193,7 @@ When working with an AI coding agent connected to `fw mcp`, two read-only MCP to
 
 ---
 
-## 7. Daily `fw vet` + `testkit` Debugging Workflow
+## 8. Daily `fw vet` + `testkit` Debugging Workflow
 
 When diagnosing any bug, follow this fast, deterministic loop before reaching for a browser:
 

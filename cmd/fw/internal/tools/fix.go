@@ -25,7 +25,93 @@ const (
 	FixRuleWhenItemSingle = "FW-FIX-WHENITEM-SINGLE"
 	// FixRuleStyleTWWrapper unwraps redundant css.Style(tw.Class(...)) to tw.Class(...).
 	FixRuleStyleTWWrapper = "FW-FIX-STYLE-TW-WRAPPER"
+	// FixRuleBareString wraps bare string literals passed directly to h.* element constructors in h.T(...).
+	FixRuleBareString = "FW-FIX-BARE-STRING"
 )
+
+var hBareStringElementConstructors = map[string]bool{
+	// Item container / grouping constructors in h taking only ...Item.
+	"Fragment": true,
+	"Items":    true,
+	"Group":    true,
+
+	// HTML element constructors in h/elements.go (all take only items ...Item).
+	"Div":        true,
+	"Span":       true,
+	"Main":       true,
+	"Section":    true,
+	"Article":    true,
+	"Header":     true,
+	"Footer":     true,
+	"Nav":        true,
+	"Aside":      true,
+	"H1":         true,
+	"H2":         true,
+	"H3":         true,
+	"H4":         true,
+	"H5":         true,
+	"H6":         true,
+	"P":          true,
+	"Strong":     true,
+	"Em":         true,
+	"Small":      true,
+	"Code":       true,
+	"Pre":        true,
+	"Blockquote": true,
+	"A":          true,
+	"Img":        true,
+	"Button":     true,
+	"Form":       true,
+	"Input":      true,
+	"Textarea":   true,
+	"Select":     true,
+	"Option":     true,
+	"OptGroup":   true,
+	"Label":      true,
+	"Fieldset":   true,
+	"Legend":     true,
+	"Ul":         true,
+	"Ol":         true,
+	"Li":         true,
+	"Table":      true,
+	"Thead":      true,
+	"Tbody":      true,
+	"Tfoot":      true,
+	"Tr":         true,
+	"Th":         true,
+	"Td":         true,
+	"Dialog":     true,
+	"Details":    true,
+	"Summary":    true,
+	"Canvas":     true,
+	"Br":         true,
+	"Hr":         true,
+	"Time":       true,
+	"Mark":       true,
+	"Html":       true,
+	"Head":       true,
+	"Body":       true,
+	"Meta":       true,
+	"LinkEl":     true,
+	"Title":      true,
+	"Script":     true,
+	"Style":      true,
+	"Template":   true,
+
+	// SVG element constructors in h/elements.go (all take only items ...Item).
+	"Svg":            true,
+	"G":              true,
+	"Path":           true,
+	"Circle":         true,
+	"SVGRect":        true,
+	"Line":           true,
+	"Polygon":        true,
+	"Defs":           true,
+	"LinearGradient": true,
+	"SVGStop":        true,
+	"ClipPath":       true,
+	"ForeignObject":  true,
+}
 
 var keyedListMethodAliases = map[string]struct {
 	replacement string
@@ -281,6 +367,15 @@ func applyFixRulesToFile(fset *token.FileSet, f *ast.File) ([]FixChange, []byte,
 			}
 		}
 
+		// Rule 4: FW-FIX-BARE-STRING — wrap bare string literals passed to h.* element constructors in h.T(...)
+		if len(hAliases) > 0 || hDot {
+			if hAlias, ok := matchHElementCall(call, hAliases, hDot); ok {
+				changes = append(changes, wrapBareStringArgs(fset, call, hAlias, 0)...)
+			} else if hAlias, ok := matchPkgCallAlias(call, hAliases, hDot, "WhenItem"); ok && len(call.Args) >= 2 {
+				changes = append(changes, wrapBareStringArgs(fset, call, hAlias, 1)...)
+			}
+		}
+
 		return true
 	})
 
@@ -382,22 +477,102 @@ func isImportedPkgSelector(recv ast.Expr, pkgAliases map[string]bool) bool {
 }
 
 func matchPkgCall(call *ast.CallExpr, aliases map[string]bool, dot bool, fnName string) bool {
+	_, ok := matchPkgCallAlias(call, aliases, dot, fnName)
+	return ok
+}
+
+func matchPkgCallAlias(call *ast.CallExpr, aliases map[string]bool, dot bool, fnName string) (string, bool) {
 	if call == nil {
-		return false
+		return "", false
 	}
 	fun := unwrapGenericFun(call.Fun)
 	switch fn := fun.(type) {
 	case *ast.SelectorExpr:
 		if len(aliases) == 0 {
-			return false
+			return "", false
 		}
 		id, ok := fn.X.(*ast.Ident)
-		return ok && aliases[id.Name] && fn.Sel.Name == fnName
+		if ok && aliases[id.Name] && fn.Sel.Name == fnName {
+			return id.Name, true
+		}
+		return "", false
 	case *ast.Ident:
-		return dot && fn.Name == fnName
+		if dot && fn.Name == fnName {
+			return "", true
+		}
+		return "", false
 	default:
-		return false
+		return "", false
 	}
+}
+
+func matchHElementCall(call *ast.CallExpr, hAliases map[string]bool, hDot bool) (string, bool) {
+	if call == nil {
+		return "", false
+	}
+	fun := unwrapGenericFun(call.Fun)
+	switch fn := fun.(type) {
+	case *ast.SelectorExpr:
+		if len(hAliases) == 0 {
+			return "", false
+		}
+		id, ok := fn.X.(*ast.Ident)
+		if ok && hAliases[id.Name] && hBareStringElementConstructors[fn.Sel.Name] {
+			return id.Name, true
+		}
+		return "", false
+	case *ast.Ident:
+		if hDot && hBareStringElementConstructors[fn.Name] {
+			return "", true
+		}
+		return "", false
+	default:
+		return "", false
+	}
+}
+
+func wrapBareStringArgs(fset *token.FileSet, call *ast.CallExpr, hAlias string, startIdx int) []FixChange {
+	if call == nil || startIdx >= len(call.Args) {
+		return nil
+	}
+	var changes []FixChange
+	for i := startIdx; i < len(call.Args); i++ {
+		if call.Ellipsis.IsValid() && i == len(call.Args)-1 {
+			continue
+		}
+		lit, ok := call.Args[i].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			continue
+		}
+		pos := fset.Position(lit.Pos())
+		before := lit.Value
+
+		var fun ast.Expr
+		if hAlias != "" {
+			fun = &ast.SelectorExpr{
+				X:   &ast.Ident{NamePos: lit.ValuePos, Name: hAlias},
+				Sel: ast.NewIdent("T"),
+			}
+		} else {
+			fun = &ast.Ident{NamePos: lit.ValuePos, Name: "T"}
+		}
+		wrapped := &ast.CallExpr{
+			Fun: fun,
+			Args: []ast.Expr{
+				&ast.BasicLit{Kind: token.STRING, Value: lit.Value},
+			},
+		}
+		call.Args[i] = wrapped
+		after := formatASTExpr(fset, wrapped)
+		changes = append(changes, FixChange{
+			Rule:   FixRuleBareString,
+			Line:   pos.Line,
+			Col:    pos.Column,
+			Before: before,
+			After:  after,
+		})
+	}
+	return changes
 }
 
 func renameCallFun(call *ast.CallExpr, newName string) {

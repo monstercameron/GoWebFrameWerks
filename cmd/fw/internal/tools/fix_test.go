@@ -264,3 +264,166 @@ func TestRunFixJSONAndErrorHandling(t *testing.T) {
 		t.Fatalf("unexpected JSON output: %s", string(raw))
 	}
 }
+
+func TestRunFixBareStringTruePositivesAndNegativeGuards(t *testing.T) {
+	dir := t.TempDir()
+
+	mainSrc := `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/h"
+
+func View() h.Node {
+	return h.Div(
+		h.ID("x"),
+		h.Role("region"),
+		h.TestID("card"),
+		h.TitleAttr("Card tooltip"),
+		h.Attr("data-kind", "demo"),
+		h.Aria("label", "Demo card"),
+		h.Data("id", "42"),
+		"Hello", // inline comment
+		h.Title("Page Title"),
+		h.Button(h.Type("button"), h.Name("save"), h.Value("1"), "Save"),
+		h.A(h.Href("/a"), h.T("ok")),
+		h.Img(h.Src("/logo.png"), h.Alt("logo")),
+		h.P(` + "`raw text`" + `),
+		h.Elem("custom-card", h.T("inside")),
+	)
+}
+`
+	aliasSrc := `package aliased
+
+import ui "github.com/monstercameron/GoWebFrameWerks/h"
+
+func Badge() ui.Node {
+	return ui.Span(ui.ID("b"), "New")
+}
+`
+	dotSrc := `package dotted
+
+import . "github.com/monstercameron/GoWebFrameWerks/h"
+
+func Action() Node {
+	return Button(ID("go"), "Go")
+}
+`
+	nonHSrc := `package other
+
+type fakeH struct{}
+
+func (fakeH) Div(s string) string    { return s }
+func (fakeH) Button(s string) string { return s }
+
+func Run(h fakeH) string {
+	return h.Div(h.Button("untouched"))
+}
+`
+
+	writeTempGoFile(t, dir, "ui/view.go", mainSrc)
+	writeTempGoFile(t, dir, "aliased/badge.go", aliasSrc)
+	writeTempGoFile(t, dir, "dotted/action.go", dotSrc)
+	writeTempGoFile(t, dir, "other/other.go", nonHSrc)
+
+	// 1. Dry-run reports all bare string replacements without modifying disk.
+	dryRep, err := RunFix(dir, false)
+	if err != nil {
+		t.Fatalf("RunFix(dry-run) err = %v", err)
+	}
+	if dryRep.FilesScanned != 4 || dryRep.FilesModified != 3 || dryRep.TotalReplacements != 6 {
+		t.Fatalf("unexpected dry-run report: %+v", dryRep)
+	}
+	for _, fr := range dryRep.Files {
+		for _, ch := range fr.Changes {
+			if ch.Rule != FixRuleBareString {
+				t.Fatalf("unexpected rule %q in %s, want %q", ch.Rule, fr.File, FixRuleBareString)
+			}
+		}
+	}
+
+	// 2. Write mode applies rewrites.
+	writeRep, err := RunFix(dir, true)
+	if err != nil {
+		t.Fatalf("RunFix(write) err = %v", err)
+	}
+	if writeRep.FilesModified != 3 || writeRep.TotalReplacements != 6 {
+		t.Fatalf("unexpected write report: %+v", writeRep)
+	}
+
+	// Verify ui/view.go
+	viewBytes, err := os.ReadFile(filepath.Join(dir, "ui", "view.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewGot := string(viewBytes)
+	for _, want := range []string{
+		`h.ID("x")`,
+		`h.Role("region")`,
+		`h.TestID("card")`,
+		`h.TitleAttr("Card tooltip")`,
+		`h.Attr("data-kind", "demo")`,
+		`h.Aria("label", "Demo card")`,
+		`h.Data("id", "42")`,
+		`h.T("Hello"), // inline comment`,
+		`h.Title(h.T("Page Title"))`,
+		`h.Button(h.Type("button"), h.Name("save"), h.Value("1"), h.T("Save"))`,
+		`h.A(h.Href("/a"), h.T("ok"))`,
+		`h.Img(h.Src("/logo.png"), h.Alt("logo"))`,
+		"h.P(h.T(`raw text`))",
+		`h.Elem("custom-card", h.T("inside"))`,
+	} {
+		if !strings.Contains(viewGot, want) {
+			t.Fatalf("ui/view.go missing %q:\n%s", want, viewGot)
+		}
+	}
+	for _, forbidden := range []string{
+		`h.ID(h.T(`,
+		`h.Href(h.T(`,
+		`h.T(h.T(`,
+		`h.Attr(h.T(`,
+		`h.TitleAttr(h.T(`,
+		`h.Elem(h.T(`,
+	} {
+		if strings.Contains(viewGot, forbidden) {
+			t.Fatalf("ui/view.go must not contain %q:\n%s", forbidden, viewGot)
+		}
+	}
+	if _, parseErr := parser.ParseFile(token.NewFileSet(), "ui/view.go", viewBytes, parser.AllErrors); parseErr != nil {
+		t.Fatalf("rewritten ui/view.go failed go/parser: %v\n%s", parseErr, viewGot)
+	}
+
+	// Verify aliased/badge.go
+	aliasBytes, err := os.ReadFile(filepath.Join(dir, "aliased", "badge.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(aliasBytes), `ui.Span(ui.ID("b"), ui.T("New"))`) {
+		t.Fatalf("aliased/badge.go unexpected output:\n%s", string(aliasBytes))
+	}
+
+	// Verify dotted/action.go
+	dotBytes, err := os.ReadFile(filepath.Join(dir, "dotted", "action.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dotBytes), `Button(ID("go"), T("Go"))`) {
+		t.Fatalf("dotted/action.go unexpected output:\n%s", string(dotBytes))
+	}
+
+	// Verify other/other.go is untouched
+	otherBytes, err := os.ReadFile(filepath.Join(dir, "other", "other.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(otherBytes) != nonHSrc {
+		t.Fatalf("non-h file should not be modified:\n%s", string(otherBytes))
+	}
+
+	// 3. Idempotent on second run.
+	secondRep, err := RunFix(dir, true)
+	if err != nil {
+		t.Fatalf("second RunFix err = %v", err)
+	}
+	if secondRep.FilesModified != 0 || secondRep.TotalReplacements != 0 {
+		t.Fatalf("expected idempotent second run, got %+v", secondRep)
+	}
+}

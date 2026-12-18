@@ -305,6 +305,59 @@ func TestRunBenchGate(t *testing.T) {
 			t.Fatalf("expected FW/R fallback metric in output, got:\n%s", out.String())
 		}
 	})
+
+	t.Run("treats 0.0ms FW median with DOM parity as instant PASS", func(t *testing.T) {
+		dir := t.TempDir()
+		basePath := filepath.Join(dir, "baseline.json")
+		currPath := filepath.Join(dir, "results-compare.json")
+
+		var baseDoc, currDoc benchGateFile
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &baseDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &currDoc); err != nil {
+			t.Fatal(err)
+		}
+
+		bc := baseDoc.Comparison["core-refresh"]
+		bc.FwVsVanillaRatio = nil
+		bc.VanillaMedianMs = 0
+		bc.FWMedianMs = 0.1
+		bc.SpeedupRatio = 3.0
+		baseDoc.Comparison["core-refresh"] = bc
+
+		cc := currDoc.Comparison["core-refresh"]
+		cc.FwVsVanillaRatio = nil
+		cc.VanillaMedianMs = 0
+		cc.FWMedianMs = 0
+		cc.SpeedupRatio = 0 // JSON null -> 0 when fwMedianMs == 0
+		cc.DOMParity = true
+		currDoc.Comparison["core-refresh"] = cc
+
+		baseRaw, _ := json.Marshal(baseDoc)
+		currRaw, _ := json.Marshal(currDoc)
+		writeTestFile(t, basePath, string(baseRaw))
+		writeTestFile(t, currPath, string(currRaw))
+
+		var out bytes.Buffer
+		if err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out); err != nil {
+			t.Fatalf("expected PASS for 0.0ms FW median with DOMParity=true, got: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "PASS (0.0ms)") {
+			t.Fatalf("expected PASS (0.0ms) in output, got:\n%s", out.String())
+		}
+
+		// When DOMParity is false, 0.0ms must NOT pass.
+		cc.DOMParity = false
+		currDoc.Comparison["core-refresh"] = cc
+		currRawFail, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRawFail))
+
+		out.Reset()
+		if err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out); err == nil {
+			t.Fatalf("expected failure for 0.0ms FW median with DOMParity=false, got nil\n%s", out.String())
+		}
+	})
 }
 
 func TestRunClaimsCheck(t *testing.T) {
@@ -551,6 +604,123 @@ func (b *Box[T]) Get() (T, bool) {
 			t.Fatalf("expected CHANGED method (*Box[T]).Get in error, got: %s", msg)
 		}
 	})
+
+	t.Run("fails on additive symbols under --forbid-additive and --strict-patch", func(t *testing.T) {
+		dir, snapPath := setupRepo(t, baseSrc)
+
+		additiveSrc := baseSrc + "\nfunc ExtraPatchAPI() string { return \"no\" }\n"
+		writeTestFile(t, filepath.Join(dir, "pkg", "api.go"), additiveSrc)
+
+		for _, flagArg := range []string{"--forbid-additive", "--strict-patch"} {
+			var out bytes.Buffer
+			err := runAPIDiffTo([]string{
+				"--root=" + dir,
+				"--packages=./pkg",
+				"--snapshot=" + snapPath,
+				flagArg,
+			}, &out)
+			if err == nil {
+				t.Fatalf("runAPIDiff %s with additive symbol: got nil, want error", flagArg)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "COMPATIBILITY.md") || !strings.Contains(msg, "ADDED func ExtraPatchAPI") {
+				t.Fatalf("unexpected %s error: %s", flagArg, msg)
+			}
+			if !strings.Contains(out.String(), "ADDITIVE (FORBIDDEN): ./pkg: ADDED func ExtraPatchAPI") {
+				t.Fatalf("expected ADDITIVE (FORBIDDEN) line in stdout for %s, got:\n%s", flagArg, out.String())
+			}
+		}
+
+		// Identical exported surface (only unexported helper added) must still PASS under --forbid-additive.
+		unexportedOnlySrc := baseSrc + "\nfunc internalPatchHelper() int { return 42 }\n"
+		writeTestFile(t, filepath.Join(dir, "pkg", "api.go"), unexportedOnlySrc)
+		var out bytes.Buffer
+		if err := runAPIDiffTo([]string{
+			"--root=" + dir,
+			"--packages=./pkg",
+			"--snapshot=" + snapPath,
+			"--forbid-additive",
+		}, &out); err != nil {
+			t.Fatalf("runAPIDiff --forbid-additive with unexported-only change failed: %v\n%s", err, out.String())
+		}
+	})
+
+	t.Run("enforces semver patch rule automatically when VERSION has patch > 0", func(t *testing.T) {
+		dir, snapPath := setupRepo(t, baseSrc)
+
+		additiveSrc := baseSrc + "\nfunc AddedInPatch() {}\n"
+		writeTestFile(t, filepath.Join(dir, "pkg", "api.go"), additiveSrc)
+
+		// Patch release VERSION=1.1.1 MUST reject additive Tier-1 symbols under --enforce-semver-patch.
+		verPath := filepath.Join(dir, "VERSION")
+		writeTestFile(t, verPath, "1.1.1\n")
+
+		var out bytes.Buffer
+		err := runAPIDiffTo([]string{
+			"--root=" + dir,
+			"--packages=./pkg",
+			"--snapshot=" + snapPath,
+			"--enforce-semver-patch",
+		}, &out)
+		if err == nil {
+			t.Fatalf("expected error for additive symbol with VERSION=1.1.1 and --enforce-semver-patch, got nil\n%s", out.String())
+		}
+		if !strings.Contains(err.Error(), "patch version 1.1.1") || !strings.Contains(err.Error(), "ADDED func AddedInPatch") {
+			t.Fatalf("unexpected patch-version error: %v", err)
+		}
+
+		// Explicit --version-file with VERSION=1.1.1 also enforces patch strictness.
+		out.Reset()
+		err = runAPIDiffTo([]string{
+			"--root=" + dir,
+			"--packages=./pkg",
+			"--snapshot=" + snapPath,
+			"--version-file=" + verPath,
+		}, &out)
+		if err == nil {
+			t.Fatalf("expected error for additive symbol with --version-file=1.1.1, got nil\n%s", out.String())
+		}
+
+		// Minor release VERSION=1.1.0 MUST allow additive Tier-1 symbols under --enforce-semver-patch.
+		writeTestFile(t, verPath, "1.1.0\n")
+		out.Reset()
+		if err := runAPIDiffTo([]string{
+			"--root=" + dir,
+			"--packages=./pkg",
+			"--snapshot=" + snapPath,
+			"--enforce-semver-patch",
+		}, &out); err != nil {
+			t.Fatalf("expected PASS for additive symbol with VERSION=1.1.0 and --enforce-semver-patch, got: %v\n%s", err, out.String())
+		}
+	})
+}
+
+func TestIsPatchVersion(t *testing.T) {
+	cases := []struct {
+		ver  string
+		want bool
+	}{
+		{"1.1.0", false},
+		{"v1.1.0", false},
+		{"1.1.1", true},
+		{"v1.1.1", true},
+		{"V1.2.3", true},
+		{"1.1.2-rc.1", true},
+		{"1.1.0-rc.1", false},
+		{"1.0.10+build.42", true},
+		{"0.1.2", true},
+		{"0.1.0", false},
+		{"", false},
+		{"1.1", false},
+		{"1.1.x", false},
+		{"1.1.-1", false},
+		{"invalid", false},
+	}
+	for _, tc := range cases {
+		if got := isPatchVersion(tc.ver); got != tc.want {
+			t.Errorf("isPatchVersion(%q) = %v, want %v", tc.ver, got, tc.want)
+		}
+	}
 }
 
 func TestCollectAndApplyMutants(t *testing.T) {

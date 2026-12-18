@@ -118,6 +118,14 @@ func isValidPositiveFloat(v float64) bool {
 }
 
 func resolveBenchMetric(name string, rc, bc benchGateComparison, isMount bool) (baseVal, currVal float64, unit string, err error) {
+	// Sub-timer-resolution (0.0ms) FW median with verified DOM parity is an
+	// instant PASS (at or faster than browser performance.now() quantization),
+	// e.g. core-refresh completing in 0.0ms with fwVsVanillaRatio == null/0.
+	// Return neutral 1.0/1.0 so overall geomean is not skewed to -Inf.
+	if !isMount && rc.FWMedianMs == 0 && rc.DOMParity &&
+		(rc.FwVsVanillaRatio == nil || *rc.FwVsVanillaRatio == 0) {
+		return 1.0, 1.0, "0ms", nil
+	}
 	if rc.FwVsVanillaRatio != nil && !isValidPositiveFloat(*rc.FwVsVanillaRatio) {
 		return 0, 0, "", fmt.Errorf("%s has invalid current fwVsVanillaRatio", name)
 	}
@@ -219,7 +227,9 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 		comparedCount++
 
 		status := "PASS"
-		if ratio > (1.0+maxRegression)+1e-9 {
+		if unit == "0ms" {
+			status = "PASS (0.0ms)"
+		} else if ratio > (1.0+maxRegression)+1e-9 {
 			// Sub-millisecond scenarios (<= 1.0ms) suffer from 0.1ms browser
 			// performance.now() quantization where a single tick flip looks like
 			// a +25%..+100% regression despite <= 0.3ms absolute change.
@@ -1533,6 +1543,10 @@ func runAPIDiffTo(args []string, stdout io.Writer) error {
 	pkgFlag := fsFlags.String("packages", strings.Join(defaultTier1APIPackages, ","), "comma-separated Tier-1 packages")
 	snapshotPath := fsFlags.String("snapshot", "docs/api-v1-snapshot.json", "path to API snapshot JSON")
 	writeFlag := fsFlags.Bool("write", false, "write/update the API snapshot file instead of diffing")
+	forbidAdditiveFlag := fsFlags.Bool("forbid-additive", false, "fail if any new exported Tier-1 symbols are added (COMPATIBILITY.md patch release rule)")
+	strictPatchFlag := fsFlags.Bool("strict-patch", false, "alias for --forbid-additive: fail on additive exported Tier-1 symbols")
+	enforceSemverPatch := fsFlags.Bool("enforce-semver-patch", false, "automatically forbid additive exported Tier-1 symbols when --version-file specifies a patch release (Z > 0)")
+	versionFileFlag := fsFlags.String("version-file", "", "path to VERSION file for patch-version detection (defaults to <root>/VERSION when --enforce-semver-patch is set)")
 	if err := fsFlags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fsFlags.SetOutput(stdout)
@@ -1583,6 +1597,29 @@ func runAPIDiffTo(args []string, stdout io.Writer) error {
 		return nil
 	}
 
+	forbidAdditive := *forbidAdditiveFlag || *strictPatchFlag
+	detectedPatchVersion := ""
+	verFile := strings.TrimSpace(*versionFileFlag)
+	if *enforceSemverPatch || verFile != "" {
+		resolvedVerFile := verFile
+		if resolvedVerFile == "" {
+			resolvedVerFile = filepath.Join(rootDir, "VERSION")
+		} else if !filepath.IsAbs(resolvedVerFile) {
+			if _, statErr := os.Stat(resolvedVerFile); statErr != nil {
+				resolvedVerFile = filepath.Join(rootDir, resolvedVerFile)
+			}
+		}
+		verRaw, verErr := os.ReadFile(resolvedVerFile)
+		if verErr != nil {
+			return fmt.Errorf("api-diff: read version file %q: %w", resolvedVerFile, verErr)
+		}
+		verStr := strings.TrimSpace(string(verRaw))
+		if isPatchVersion(verStr) {
+			forbidAdditive = true
+			detectedPatchVersion = verStr
+		}
+	}
+
 	snapRaw, err := os.ReadFile(*snapshotPath)
 	if err != nil {
 		return fmt.Errorf("api-diff: read snapshot %q: %w", *snapshotPath, err)
@@ -1597,14 +1634,61 @@ func runAPIDiffTo(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  BREAKING: %s\n", b)
 	}
 	if len(added) > 0 {
-		fmt.Fprintf(stdout, "api-diff: %d additive exported symbol(s) allowed\n", len(added))
+		if forbidAdditive {
+			for _, a := range added {
+				fmt.Fprintf(stdout, "  ADDITIVE (FORBIDDEN): %s\n", a)
+			}
+		} else {
+			fmt.Fprintf(stdout, "api-diff: %d additive exported symbol(s) allowed\n", len(added))
+		}
 	}
 	if len(breaking) > 0 {
 		return fmt.Errorf("api-diff: detected %d breaking API change(s): %s", len(breaking), strings.Join(breaking, "; "))
 	}
+	if forbidAdditive && len(added) > 0 {
+		reason := "--forbid-additive"
+		if detectedPatchVersion != "" {
+			reason = fmt.Sprintf("patch version %s", detectedPatchVersion)
+		}
+		return fmt.Errorf("api-diff: detected %d forbidden additive exported Tier-1 symbol(s) under %s (COMPATIBILITY.md: patch releases vX.Y.Z with Z > 0 must not add exported Tier-1 APIs): %s",
+			len(added), reason, strings.Join(added, "; "))
+	}
 
 	fmt.Fprintf(stdout, "api-diff: PASS (%d packages, %d symbols verified, %d additive)\n", len(snap.Packages), totalSymbols, len(added))
 	return nil
+}
+
+// isPatchVersion reports whether ver is a SemVer X.Y.Z string (with optional
+// leading "v" and optional -prerelease/+build suffixes) whose patch component
+// Z is strictly greater than 0.
+func isPatchVersion(ver string) bool {
+	s := strings.TrimSpace(ver)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "V") {
+		s = s[1:]
+	}
+	if idx := strings.IndexByte(s, '+'); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.IndexByte(s, '-'); idx >= 0 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	patch, err3 := strconv.Atoi(parts[2])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return false
+	}
+	if major < 0 || minor < 0 || patch < 0 {
+		return false
+	}
+	return patch > 0
 }
 
 func diffAPISnapshots(snap, current apiSnapshot) (breaking []string, added []string) {

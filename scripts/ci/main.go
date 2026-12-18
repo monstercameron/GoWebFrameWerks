@@ -27,8 +27,8 @@ import (
 
 const (
 	miB               = 1024 * 1024
-	maxCounterRawSize = 45 * miB / 10   // 4.50 MiB
-	maxCounterGzSize  = 135 * miB / 100 // 1.35 MiB
+	maxCounterRawSize = 435 * miB / 100 // 4.35 MiB hard production raw budget for 01-counter
+	maxCounterGzSize  = 120 * miB / 100 // 1.20 MiB hard production gzip budget for 01-counter
 )
 
 // strictSemVerRE validates SemVer 2.0.0 (major.minor.patch[-prerelease][+build])
@@ -67,9 +67,15 @@ var wasmDepsPackages = []string{
 	"./web/device",
 	"./web/storage",
 	"./web/storage/idb",
+	"./web/storage/idb/sync",
+	"./web/locks",
+	"./web/media",
+	"./web/push",
 	"./web/pwa",
 	"./web/observers",
 	"./web/interop",
+	"./web/scheduler",
+	"./web/vitals",
 	"./replay",
 }
 
@@ -101,6 +107,8 @@ var wasmTestPackages = []string{
 	"./web/storage",
 	"./web/storage/idb",
 	"./web/interop",
+	"./web/scheduler",
+	"./web/vitals",
 }
 
 var bannedWasmDeps = []string{
@@ -889,16 +897,16 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 68))
 
 	var ceilingErrs []string
-	for _, r := range results {
+	var counterResult *exampleBuildSize
+	for i := range results {
+		r := results[i]
 		status := "PASS"
 		if r.Name == "01-counter" {
-			if r.RawBytes > maxCounterRawSize {
-				status = fmt.Sprintf("FAIL (raw > %.2f MiB)", float64(maxCounterRawSize)/miB)
-				ceilingErrs = append(ceilingErrs, fmt.Sprintf("%s raw=%d > max=%d", r.Pkg, r.RawBytes, maxCounterRawSize))
-			} else if r.GzipBytes > maxCounterGzSize {
-				status = fmt.Sprintf("FAIL (gzip > %.2f MiB)", float64(maxCounterGzSize)/miB)
-				ceilingErrs = append(ceilingErrs, fmt.Sprintf("%s gzip=%d > max=%d", r.Pkg, r.GzipBytes, maxCounterGzSize))
-			}
+			cp := r
+			counterResult = &cp
+			var errs []string
+			status, errs = evaluateCounterSizeBudget(r.Pkg, r.RawBytes, r.GzipBytes, maxCounterRawSize, maxCounterGzSize)
+			ceilingErrs = append(ceilingErrs, errs...)
 		}
 		rawStr := fmt.Sprintf("%.2f MiB", float64(r.RawBytes)/miB)
 		gzStr := fmt.Sprintf("%.2f MiB", float64(r.GzipBytes)/miB)
@@ -906,12 +914,108 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 		fmt.Fprintf(&md, "| `%s` | %s (%d B) | %s (%d B) | %s |\n", r.Name, rawStr, r.RawBytes, gzStr, r.GzipBytes, status)
 	}
 	md.WriteString("\n")
+
+	if counterResult != nil {
+		if err := reportCounterSizeAttribution(rootDir, tmpDir, *counterResult, stdout, &md); err != nil {
+			fmt.Fprintf(stdout, "warning: 01-counter symbol attribution unavailable: %v\n", err)
+		}
+	}
+
 	appendStepSummary(md.String())
 
 	if len(ceilingErrs) > 0 {
 		return fmt.Errorf("wasm example size ceiling exceeded: %s", strings.Join(ceilingErrs, "; "))
 	}
 	fmt.Fprintf(stdout, "wasm-examples: PASS (%d examples built)\n", len(results))
+	return nil
+}
+
+func evaluateCounterSizeBudget(pkg string, rawBytes, gzBytes, maxRaw, maxGz int64) (string, []string) {
+	var parts []string
+	var errs []string
+	if rawBytes > maxRaw {
+		parts = append(parts, fmt.Sprintf("raw %.3f > %.2f MiB", float64(rawBytes)/miB, float64(maxRaw)/miB))
+		errs = append(errs, fmt.Sprintf("%s raw=%d B (%.3f MiB) > max=%d B (%.2f MiB)",
+			pkg, rawBytes, float64(rawBytes)/miB, maxRaw, float64(maxRaw)/miB))
+	}
+	if gzBytes > maxGz {
+		parts = append(parts, fmt.Sprintf("gzip %.3f > %.2f MiB", float64(gzBytes)/miB, float64(maxGz)/miB))
+		errs = append(errs, fmt.Sprintf("%s gzip=%d B (%.3f MiB) > max=%d B (%.2f MiB)",
+			pkg, gzBytes, float64(gzBytes)/miB, maxGz, float64(maxGz)/miB))
+	}
+	if len(parts) > 0 {
+		return "FAIL (" + strings.Join(parts, "; ") + ")", errs
+	}
+	return "PASS", nil
+}
+
+func reportCounterSizeAttribution(rootDir, tmpDir string, r exampleBuildSize, stdout io.Writer, md *strings.Builder) error {
+	rawDelta := maxCounterRawSize - r.RawBytes
+	gzDelta := maxCounterGzSize - r.GzipBytes
+	fmt.Fprintf(stdout, "\n01-counter Production Budget (hard ceilings):\n")
+	fmt.Fprintf(stdout, "  Raw : %9d B (%.3f MiB) / budget %9d B (%.2f MiB) [headroom %+d B]\n",
+		r.RawBytes, float64(r.RawBytes)/miB, maxCounterRawSize, float64(maxCounterRawSize)/miB, rawDelta)
+	fmt.Fprintf(stdout, "  Gzip: %9d B (%.3f MiB) / budget %9d B (%.2f MiB) [headroom %+d B]\n",
+		r.GzipBytes, float64(r.GzipBytes)/miB, maxCounterGzSize, float64(maxCounterGzSize)/miB, gzDelta)
+
+	wasmEnv := append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	depsCmd := exec.Command("go", "list", "-deps", "-tags", "production", r.Pkg)
+	depsCmd.Dir = rootDir
+	depsCmd.Env = wasmEnv
+	depsOut, err := depsCmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("go list -deps %s: %w", r.Pkg, err)
+	}
+	var knownPkgs []string
+	for _, line := range strings.Split(string(depsOut), "\n") {
+		if p := strings.TrimSpace(line); p != "" {
+			knownPkgs = append(knownPkgs, p)
+		}
+	}
+
+	unstrippedWasm := filepath.Join(tmpDir, "01-counter-unstripped.wasm")
+	buildCmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-o", unstrippedWasm, r.Pkg)
+	buildCmd.Dir = rootDir
+	buildCmd.Env = wasmEnv
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build unstripped %s: %w: %s", r.Pkg, err, strings.TrimSpace(string(out)))
+	}
+	defer func() { _ = os.Remove(unstrippedWasm) }()
+
+	rows, totalSymBytes, err := attributeWasmSymbols(unstrippedWasm, knownPkgs)
+	if err != nil {
+		return err
+	}
+	limit := 10
+	if len(rows) < limit {
+		limit = len(rows)
+	}
+	fmt.Fprintf(stdout, "\nTop-%d Package Code Attribution for 01-counter (%d deps, %.1f KiB attributed):\n",
+		limit, len(knownPkgs), float64(totalSymBytes)/1024.0)
+	fmt.Fprintf(stdout, "%-52s %10s %8s %7s\n", "PACKAGE", "BYTES", "SYMS", "SHARE")
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 82))
+	if md != nil {
+		fmt.Fprintf(md, "#### `01-counter` Production Budget & Top-%d Package Attribution\n\n", limit)
+		fmt.Fprintf(md, "- **Raw**: `%d B` (`%.3f MiB`) / budget `%d B` (`%.2f MiB`), headroom `%+d B`\n",
+			r.RawBytes, float64(r.RawBytes)/miB, maxCounterRawSize, float64(maxCounterRawSize)/miB, rawDelta)
+		fmt.Fprintf(md, "- **Gzip**: `%d B` (`%.3f MiB`) / budget `%d B` (`%.2f MiB`), headroom `%+d B`\n\n",
+			r.GzipBytes, float64(r.GzipBytes)/miB, maxCounterGzSize, float64(maxCounterGzSize)/miB, gzDelta)
+		md.WriteString("| Package | Code Bytes | Symbols | Share |\n|---|---:|---:|---:|\n")
+	}
+	for i := 0; i < limit; i++ {
+		row := rows[i]
+		share := 0.0
+		if totalSymBytes > 0 {
+			share = 100.0 * float64(row.Bytes) / float64(totalSymBytes)
+		}
+		fmt.Fprintf(stdout, "%-52s %10d %8d %6.1f%%\n", row.Pkg, row.Bytes, row.Count, share)
+		if md != nil {
+			fmt.Fprintf(md, "| `%s` | %d | %d | %.1f%% |\n", row.Pkg, row.Bytes, row.Count, share)
+		}
+	}
+	if md != nil {
+		md.WriteString("\n")
+	}
 	return nil
 }
 
