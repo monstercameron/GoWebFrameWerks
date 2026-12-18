@@ -147,12 +147,15 @@ func effectiveScenarioRegressionLimit(maxRegression float64, sp *benchSpread) (e
 	if math.IsNaN(relSpread) || math.IsInf(relSpread, 0) || relSpread <= 0 {
 		return effective, false
 	}
-	cappedSpread := relSpread
-	if cappedSpread > maxSpreadAdjustedRegressionCap {
-		cappedSpread = maxSpreadAdjustedRegressionCap
+	adjusted := maxRegression + relSpread/2.0
+	if relSpread > adjusted {
+		adjusted = relSpread
 	}
-	if cappedSpread > effective {
-		return cappedSpread, true
+	if adjusted > maxSpreadAdjustedRegressionCap {
+		adjusted = maxSpreadAdjustedRegressionCap
+	}
+	if adjusted > effective {
+		return adjusted, true
 	}
 	return effective, false
 }

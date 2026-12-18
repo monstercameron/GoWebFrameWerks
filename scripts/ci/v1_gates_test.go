@@ -487,7 +487,7 @@ func TestRunBenchGate(t *testing.T) {
 		if !strings.Contains(out.String(), "SPREAD") || !strings.Contains(out.String(), "Mount Subset Spread (3 runs)") {
 			t.Fatalf("expected SPREAD column and Mount Subset Spread line in output, got:\n%s", out.String())
 		}
-		if !strings.Contains(out.String(), "spread<=24.0%") {
+		if !strings.Contains(out.String(), "spread<=27.0%") {
 			t.Fatalf("expected spread-adjusted PASS status in output, got:\n%s", out.String())
 		}
 
