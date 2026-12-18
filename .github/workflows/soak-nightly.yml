@@ -88,6 +88,49 @@ jobs:
             --duration-sec="$DURATION_SEC" \
             --report="${{ runner.temp }}/soak-report.json"
 
+      - name: Publish soak & Wasm GC pause telemetry summary
+        if: always()
+        env:
+          REPORT_PATH: ${{ runner.temp }}/soak-report.json
+        run: |
+          if [ ! -f "$REPORT_PATH" ]; then
+            echo "No soak report found at $REPORT_PATH"
+            exit 0
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.env.REPORT_PATH, "utf8"));
+            const s = r.summary || {};
+            const gc = r.gcPauses || {};
+            const lines = [
+              "## Nightly Chromium Soak & Wasm GC Telemetry",
+              "",
+              `- **Status:** ${r.passed ? "PASSED" : "FAILED"} (${r.actualElapsedSec}s, ${s.sampleCount ?? 0} samples)`,
+              `- **DOM growth:** ${s.domGrowth ?? "n/a"} (baseline=${s.baselineDomNodes ?? "n/a"}, final=${s.finalDomNodes ?? "n/a"})`,
+              `- **JS heap slope:** ${s.heapSlopeKBPerSec ?? "n/a"} KB/s (net delta=${s.heapNetDeltaKB ?? "n/a"} KB)`,
+              `- **CSP violations / page errors:** ${s.cspViolationsCount ?? 0} / ${s.pageErrorsCount ?? 0}`
+            ];
+            if (gc.available) {
+              lines.push(
+                "",
+                "### Wasm GC Pause Telemetry (`runtime.ReadMemStats`)",
+                "",
+                "| Metric | Value |",
+                "| --- | --- |",
+                `| \`numGC\` (steady \`deltaGC\`) | ${gc.numGC} (+${gc.deltaGC}) |`,
+                `| \`maxPauseMs\` | ${gc.maxPauseMs} ms |`,
+                `| \`p95PauseMs\` | ${gc.p95PauseMs} ms |`,
+                `| \`totalPauseMs\` (steady \`deltaPauseMs\`) | ${gc.totalPauseMs} ms (+${gc.deltaPauseMs} ms) |`,
+                `| \`heapAllocBytes\` / \`heapSysBytes\` | ${gc.heapAllocBytes} / ${gc.heapSysBytes} bytes |`
+              );
+            } else {
+              lines.push("", "_Wasm GC pause helper (`window.__FW_SOAK_MEM__`) was not present in this soak target._");
+            }
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            }
+          '
+
       - name: Upload soak report artifact
         if: always()
         uses: actions/upload-artifact@v7

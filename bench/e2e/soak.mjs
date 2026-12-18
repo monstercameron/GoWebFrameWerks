@@ -452,12 +452,32 @@ async function createCDPDriver() {
       const [heapUsage, perfResult, pageData] = await Promise.all([
         cdp.send("Runtime.getHeapUsage").catch(() => null),
         cdp.send("Performance.getMetrics").catch(() => ({ metrics: [] })),
-        cdp.evalAsync(`({
-          domNodes: document.querySelectorAll("*").length,
-          perfMemoryUsed: performance.memory ? performance.memory.usedJSHeapSize : null,
-          perfMemoryTotal: performance.memory ? performance.memory.totalJSHeapSize : null,
-          cspViolations: (window.__fwCSPViolations || []).slice()
-        })`)
+        cdp.evalAsync(`(() => {
+          let wasmMem = null;
+          if (typeof window.__FW_SOAK_MEM__ === "function") {
+            try {
+              const raw = window.__FW_SOAK_MEM__();
+              if (raw && typeof raw === "object") {
+                wasmMem = {
+                  heapAllocBytes: Number(raw.heapAllocBytes) || 0,
+                  heapSysBytes: Number(raw.heapSysBytes) || 0,
+                  numGC: Number(raw.numGC) || 0,
+                  lastPauseMs: Number(raw.lastPauseMs) || 0,
+                  maxPauseMs: Number(raw.maxPauseMs) || 0,
+                  p95PauseMs: Number(raw.p95PauseMs) || 0,
+                  totalPauseMs: Number(raw.totalPauseMs) || 0
+                };
+              }
+            } catch {}
+          }
+          return {
+            domNodes: document.querySelectorAll("*").length,
+            perfMemoryUsed: performance.memory ? performance.memory.usedJSHeapSize : null,
+            perfMemoryTotal: performance.memory ? performance.memory.totalJSHeapSize : null,
+            cspViolations: (window.__fwCSPViolations || []).slice(),
+            wasmMem
+          };
+        })()`)
       ]);
 
       const perfMap = Object.create(null);
@@ -475,7 +495,8 @@ async function createCDPDriver() {
         heapUsedBytes,
         heapTotalBytes,
         perfMemoryUsedBytes: pageData.perfMemoryUsed,
-        cspViolations: pageData.cspViolations
+        cspViolations: pageData.cspViolations,
+        wasmMem: pageData.wasmMem ?? null
       };
     },
     async close() {
@@ -546,12 +567,32 @@ async function createPlaywrightDriver() {
       const [heapUsage, perfResult, pageData] = await Promise.all([
         cdpSession ? cdpSession.send("Runtime.getHeapUsage").catch(() => null) : Promise.resolve(null),
         cdpSession ? cdpSession.send("Performance.getMetrics").catch(() => ({ metrics: [] })) : Promise.resolve({ metrics: [] }),
-        page.evaluate(`({
-          domNodes: document.querySelectorAll("*").length,
-          perfMemoryUsed: performance.memory ? performance.memory.usedJSHeapSize : null,
-          perfMemoryTotal: performance.memory ? performance.memory.totalJSHeapSize : null,
-          cspViolations: (window.__fwCSPViolations || []).slice()
-        })`)
+        page.evaluate(`(() => {
+          let wasmMem = null;
+          if (typeof window.__FW_SOAK_MEM__ === "function") {
+            try {
+              const raw = window.__FW_SOAK_MEM__();
+              if (raw && typeof raw === "object") {
+                wasmMem = {
+                  heapAllocBytes: Number(raw.heapAllocBytes) || 0,
+                  heapSysBytes: Number(raw.heapSysBytes) || 0,
+                  numGC: Number(raw.numGC) || 0,
+                  lastPauseMs: Number(raw.lastPauseMs) || 0,
+                  maxPauseMs: Number(raw.maxPauseMs) || 0,
+                  p95PauseMs: Number(raw.p95PauseMs) || 0,
+                  totalPauseMs: Number(raw.totalPauseMs) || 0
+                };
+              }
+            } catch {}
+          }
+          return {
+            domNodes: document.querySelectorAll("*").length,
+            perfMemoryUsed: performance.memory ? performance.memory.usedJSHeapSize : null,
+            perfMemoryTotal: performance.memory ? performance.memory.totalJSHeapSize : null,
+            cspViolations: (window.__fwCSPViolations || []).slice(),
+            wasmMem
+          };
+        })()`)
       ]);
 
       const perfMap = Object.create(null);
@@ -566,7 +607,8 @@ async function createPlaywrightDriver() {
         heapUsedBytes,
         heapTotalBytes,
         perfMemoryUsedBytes: pageData.perfMemoryUsed,
-        cspViolations: pageData.cspViolations
+        cspViolations: pageData.cspViolations,
+        wasmMem: pageData.wasmMem ?? null
       };
     },
     async close() {
@@ -833,6 +875,17 @@ async function run() {
         heapUsedBytes: m.heapUsedBytes,
         heapTotalBytes: m.heapTotalBytes,
         perfMemoryUsedBytes: m.perfMemoryUsedBytes,
+        wasmMem: m.wasmMem
+          ? {
+              heapAllocBytes: m.wasmMem.heapAllocBytes,
+              heapSysBytes: m.wasmMem.heapSysBytes,
+              numGC: m.wasmMem.numGC,
+              lastPauseMs: Number(m.wasmMem.lastPauseMs.toFixed(3)),
+              maxPauseMs: Number(m.wasmMem.maxPauseMs.toFixed(3)),
+              p95PauseMs: Number(m.wasmMem.p95PauseMs.toFixed(3)),
+              totalPauseMs: Number(m.wasmMem.totalPauseMs.toFixed(3))
+            }
+          : null,
         pageErrorsCount: driver.pageErrors.length,
         consoleErrorsCount: driver.consoleErrors.length,
         cspViolationsCount: allCspViolations.length
@@ -883,6 +936,41 @@ async function run() {
     const heapSlopeBytesPerSec = linearRegressionSlope(heapPoints);
     const heapNetDeltaBytes =
       heapPoints.length >= 2 ? heapPoints[heapPoints.length - 1][1] - heapPoints[0][1] : 0;
+
+    const gcSamples = samples.filter((s) => s.wasmMem && typeof s.wasmMem.numGC === "number");
+    const gcPauses =
+      gcSamples.length > 0
+        ? (() => {
+            const firstGC = gcSamples[0].wasmMem;
+            const lastGC = gcSamples[gcSamples.length - 1].wasmMem;
+            const maxPauseMs = Math.max(...gcSamples.map((s) => s.wasmMem.maxPauseMs || 0));
+            return {
+              available: true,
+              samplesCaptured: gcSamples.length,
+              numGC: lastGC.numGC,
+              deltaGC: Math.max(0, lastGC.numGC - firstGC.numGC),
+              lastPauseMs: Number((lastGC.lastPauseMs || 0).toFixed(3)),
+              maxPauseMs: Number(maxPauseMs.toFixed(3)),
+              p95PauseMs: Number((lastGC.p95PauseMs || 0).toFixed(3)),
+              totalPauseMs: Number((lastGC.totalPauseMs || 0).toFixed(3)),
+              deltaPauseMs: Number(Math.max(0, (lastGC.totalPauseMs || 0) - (firstGC.totalPauseMs || 0)).toFixed(3)),
+              heapAllocBytes: lastGC.heapAllocBytes,
+              heapSysBytes: lastGC.heapSysBytes
+            };
+          })()
+        : {
+            available: false,
+            samplesCaptured: 0,
+            numGC: null,
+            deltaGC: null,
+            lastPauseMs: null,
+            maxPauseMs: null,
+            p95PauseMs: null,
+            totalPauseMs: null,
+            deltaPauseMs: null,
+            heapAllocBytes: null,
+            heapSysBytes: null
+          };
 
     if (driver.pageErrors.length > 0) {
       failures.push(`Uncaught page errors (${driver.pageErrors.length}): ${driver.pageErrors.slice(0, 5).join(" | ")}`);
@@ -937,6 +1025,7 @@ async function run() {
         consoleErrorsCount: driver.consoleErrors.length,
         cspViolationsCount: allCspViolations.length
       },
+      gcPauses,
       failures,
       samples
     };
