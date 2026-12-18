@@ -107,17 +107,17 @@ type handlerFrame struct {
 }
 
 type sharedState struct {
-	levelVar   *slog.LevelVar
-	levelSig   *rx.Signal[slog.Level]
-	endpoint   string
-	batchLevel slog.Level
-	maxBatch   int
-	flushEvery time.Duration
-	buildHash  string
-	requestID  string
-	sessionID  string
-	routeFn    func() string
-	transport  func(endpoint string, payload []byte) error
+	levelVar         *slog.LevelVar
+	levelSig         *rx.Signal[slog.Level]
+	endpoint         string
+	batchLevel       slog.Level
+	maxBatch         int
+	flushEvery       time.Duration
+	buildHash        string
+	requestID        string
+	sessionID        string
+	routeFn          func() string
+	transport        func(endpoint string, payload []byte) error
 	console          bool
 	writer           io.Writer
 	disableRedaction bool
@@ -180,17 +180,17 @@ func NewBrowserHandler(ctx context.Context, opts Options) *BrowserHandler {
 	}
 
 	st := &sharedState{
-		levelVar:   levelVar,
-		levelSig:   rx.New(levelVar.Level()),
-		endpoint:   endpoint,
-		batchLevel: batchLevel,
-		maxBatch:   maxBatch,
-		flushEvery: flushEvery,
-		buildHash:  buildHash,
-		requestID:  requestID,
-		sessionID:  opts.SessionID,
-		routeFn:    routeFn,
-		transport:  transport,
+		levelVar:         levelVar,
+		levelSig:         rx.New(levelVar.Level()),
+		endpoint:         endpoint,
+		batchLevel:       batchLevel,
+		maxBatch:         maxBatch,
+		flushEvery:       flushEvery,
+		buildHash:        buildHash,
+		requestID:        requestID,
+		sessionID:        opts.SessionID,
+		routeFn:          routeFn,
+		transport:        transport,
 		console:          opts.Console,
 		writer:           opts.Writer,
 		disableRedaction: opts.DisableRedaction,

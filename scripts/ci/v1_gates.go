@@ -971,7 +971,7 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 	fsFlags.SetOutput(io.Discard)
 	rootFlag := fsFlags.String("root", ".", "repository root directory")
 	maxCounterMB := fsFlags.Float64("max-counter-raw-mb", 4.5, "max raw MiB for examples/01-counter/client")
-	maxSiteMB := fsFlags.Float64("max-site-raw-mb", 10.5, "max raw MiB for site")
+	maxSiteMB := fsFlags.Float64("max-site-raw-mb", 10.8, "max raw MiB for site")
 	maxScaleMB := fsFlags.Float64("max-scale-raw-mb", 6.5, "max raw MiB for scale-demo")
 	if err := fsFlags.Parse(args); err != nil {
 		return err

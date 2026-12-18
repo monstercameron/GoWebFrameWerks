@@ -10,13 +10,13 @@ import (
 )
 
 var (
-	mockSensorMu          sync.RWMutex
-	mockOrientation       OrientationReading
-	mockMotion            MotionReading
-	mockOrientationSigs   []*rx.Signal[OrientationReading]
-	mockMotionSigs        []*rx.Signal[MotionReading]
-	mockMotionPermState   = "granted"
-	mockMotionPermErr     error
+	mockSensorMu        sync.RWMutex
+	mockOrientation     OrientationReading
+	mockMotion          MotionReading
+	mockOrientationSigs []*rx.Signal[OrientationReading]
+	mockMotionSigs      []*rx.Signal[MotionReading]
+	mockMotionPermState = "granted"
+	mockMotionPermErr   error
 )
 
 // SetMockOrientation updates the simulated orientation reading on native builds

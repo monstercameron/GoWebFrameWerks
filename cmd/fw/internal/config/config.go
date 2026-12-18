@@ -58,10 +58,10 @@ type DevConfig struct {
 
 // BuildConfig configures Wasm compilation, optimization, and precompression.
 type BuildConfig struct {
-	Compiler string       `json:"compiler"`
-	TinyGo   TinyGoConfig `json:"tinygo"`
-	WasmOpt  string       `json:"wasmOpt"`
-	Compress []string     `json:"compress"`
+	Compiler     string       `json:"compiler"`
+	TinyGo       TinyGoConfig `json:"tinygo"`
+	WasmOpt      string       `json:"wasmOpt"`
+	Compress     []string     `json:"compress"`
 	SIMD         bool         `json:"simd,omitempty"`
 	Experimental bool         `json:"experimental,omitempty"`
 	Flags        []string     `json:"flags,omitempty"`

@@ -51,13 +51,13 @@ type Collection[T any] struct {
 func NewCollection[T any](ctx context.Context, db *DB, opts CollectionOptions[T]) *Collection[T] {
 	return &Collection[T]{
 		inner: NewKeyedCollection[string, T](ctx, db, KeyedCollectionOptions[string, T]{
-			Store:     opts.Store,
-			Codec:     opts.Codec,
-			Key:       opts.Key,
-			FormatKey: identityString,
-			Equal:     opts.Equal,
-			Less:      opts.Less,
-			Channel:   opts.Channel,
+			Store:        opts.Store,
+			Codec:        opts.Codec,
+			Key:          opts.Key,
+			FormatKey:    identityString,
+			Equal:        opts.Equal,
+			Less:         opts.Less,
+			Channel:      opts.Channel,
 			Bus:          opts.Bus,
 			Queue:        opts.Queue,
 			ExistingList: opts.ExistingList,

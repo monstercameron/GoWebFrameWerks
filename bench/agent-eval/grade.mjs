@@ -1250,7 +1250,8 @@ function main() {
       } else {
         process.stdout.write(formatSuiteScorecard(scorecard));
       }
-      process.exit(0);
+      process.exitCode = 0;
+      return;
     }
 
     // Single-submission mode
@@ -1288,10 +1289,11 @@ function main() {
     } else {
       process.stdout.write(formatSingleReport(report));
     }
-    process.exit(report.firstTryPass ? 0 : 1);
+    process.exitCode = report.firstTryPass ? 0 : 1;
+    return;
   } catch (err) {
     process.stderr.write(`Error: ${err.message}\n`);
-    process.exit(2);
+    process.exitCode = 2;
   } finally {
     fwResolver.cleanup();
   }

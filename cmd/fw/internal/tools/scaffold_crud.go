@@ -210,12 +210,12 @@ func crudTemplateFiles(modName string, spec CRUDTableSpec) map[string]string {
 	}
 
 	return map[string]string{
-		"go.mod":        fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, FrameworkModuleVersion),
-		"assets.go":     crudAssetsTemplate,
-		"dist/.gitkeep": "",
-		"README.md":     render(crudReadmeTemplate),
-		"shared/model.go": render(crudModelTemplate),
-		"shared/ui.go":    render(crudUITemplate),
+		"go.mod":             fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, FrameworkModuleVersion),
+		"assets.go":          crudAssetsTemplate,
+		"dist/.gitkeep":      "",
+		"README.md":          render(crudReadmeTemplate),
+		"shared/model.go":    render(crudModelTemplate),
+		"shared/ui.go":       render(crudUITemplate),
 		"cmd/client/main.go": render(crudClientTemplate),
 		"cmd/server/main.go": render(crudServerTemplate),
 	}

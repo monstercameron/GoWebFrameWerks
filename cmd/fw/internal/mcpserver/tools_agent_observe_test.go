@@ -13,9 +13,9 @@ import (
 
 type baseOnlyRuntimeHub struct{}
 
-func (b *baseOnlyRuntimeHub) Status() RuntimeStatus                      { return RuntimeStatus{Running: true} }
-func (b *baseOnlyRuntimeHub) Sessions() []SessionInfo                    { return nil }
-func (b *baseOnlyRuntimeHub) Signals(string) ([]SignalSnapshot, error)   { return nil, nil }
+func (b *baseOnlyRuntimeHub) Status() RuntimeStatus                    { return RuntimeStatus{Running: true} }
+func (b *baseOnlyRuntimeHub) Sessions() []SessionInfo                  { return nil }
+func (b *baseOnlyRuntimeHub) Signals(string) ([]SignalSnapshot, error) { return nil, nil }
 func (b *baseOnlyRuntimeHub) GetSignal(string, string) (SignalSnapshot, error) {
 	return SignalSnapshot{}, nil
 }
@@ -90,13 +90,13 @@ func (m *mockObserveHub) Why(ctx context.Context, sessionID, selector string) (W
 		return m.whyFn(ctx, sessionID, selector)
 	}
 	return WhyExplanation{
-		SessionID: sessionID,
-		Target:    selector,
-		Found:     true,
-		Tag:       "button",
-		Role:      "button",
-		Owner:     &OwnerMeta{ID: 7, Name: "OrderPanel", BindCount: 2, Signals: []string{"orders.total"}},
-		Causal:    []CausalEvent{{Kind: "signal.set", Target: "orders.total", Detail: "42 -> 99"}},
+		SessionID:   sessionID,
+		Target:      selector,
+		Found:       true,
+		Tag:         "button",
+		Role:        "button",
+		Owner:       &OwnerMeta{ID: 7, Name: "OrderPanel", BindCount: 2, Signals: []string{"orders.total"}},
+		Causal:      []CausalEvent{{Kind: "signal.set", Target: "orders.total", Detail: "42 -> 99"}},
 		Explanation: "Owned by OrderPanel (#7); updated by signal.set(orders.total: 42 -> 99).",
 	}, nil
 }

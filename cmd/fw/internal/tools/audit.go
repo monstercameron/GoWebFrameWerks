@@ -39,13 +39,13 @@ type AuditResult struct {
 }
 
 var (
-	reJSBlockComment    = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	reJSLineComment     = regexp.MustCompile(`(?m)//.*$`)
-	reJSInnerHTML       = regexp.MustCompile(`\.innerHTML\b`)
-	reCSPConfigInline   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])unsafe-inline(?:[^a-z0-9_-]|$)`)
-	reCSPConfigEval     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])unsafe-eval(?:[^a-z0-9_-]|$)`)
-	reCSPQuotedInline   = regexp.MustCompile(`(?i)'unsafe-inline'`)
-	reCSPQuotedEval     = regexp.MustCompile(`(?i)'unsafe-eval'`)
+	reJSBlockComment  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	reJSLineComment   = regexp.MustCompile(`(?m)//.*$`)
+	reJSInnerHTML     = regexp.MustCompile(`\.innerHTML\b`)
+	reCSPConfigInline = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])unsafe-inline(?:[^a-z0-9_-]|$)`)
+	reCSPConfigEval   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])unsafe-eval(?:[^a-z0-9_-]|$)`)
+	reCSPQuotedInline = regexp.MustCompile(`(?i)'unsafe-inline'`)
+	reCSPQuotedEval   = regexp.MustCompile(`(?i)'unsafe-eval'`)
 )
 
 // RunAudit scans Go source files, JS helpers, public/static web roots, and
