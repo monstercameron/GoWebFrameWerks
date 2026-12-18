@@ -184,6 +184,7 @@ func (rt *Runtime) allocCompLocked() *compNode {
 		c.watchDone = false
 		c.inlineDepUsed = false
 		c.disposed.Store(false)
+		c.setDevKey("")
 		return c
 	}
 	if rt.compSlabIdx >= len(rt.compSlab) {
@@ -484,6 +485,22 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 		}
 	}
 	defer rt.finishRunComp(c, hadDeps)
+	if devhook.Enabled {
+		startMs := devhook.NowMs()
+		c.runFn(t)
+		durMs := devhook.NowMs() - startMs
+		if durMs < 0 {
+			durMs = 0
+		}
+		name := c.getDevKey()
+		if name != "" || durMs >= 0.5 {
+			if name == "" {
+				name = "comp#" + strconv.FormatUint(c.creationID, 10)
+			}
+			devhook.RecordRecompute(name, durMs)
+		}
+		return
+	}
 	c.runFn(t)
 }
 

@@ -21,6 +21,14 @@ import (
 // e.Stop() take effect in the native event tick. Blocking operations or
 // Promise awaits inside an event handler are forbidden; use app.Go(ctx, ...)
 // or rpc.Action.Submit(...) for async or blocking work instead.
+//
+// Important on js/wasm: WebAssembly runs Go goroutines cooperatively on the
+// single browser main thread. app.Go provides concurrency (yielding across
+// timers, channels, HTTP/RPC calls, and Promise awaits), not CPU parallelism.
+// A long synchronous CPU loop inside app.Go will still freeze the UI; offload
+// CPU-bound work (such as sorting, filtering, or parsing large datasets) to a
+// Web Worker pool with package parallel, or yield cooperatively between chunks
+// with web/scheduler (scheduler.Yield).
 func Go(ctx context.Context, fn func(context.Context)) {
 	if fn == nil {
 		return

@@ -111,6 +111,95 @@ func decodeHTTPError(status int, body []byte) error {
 	}
 }
 
+func readFetchHeader(resp js.Value, name string) string {
+	hdrs := resp.Get("headers")
+	if hdrs.IsUndefined() || hdrs.IsNull() {
+		return ""
+	}
+	getFn := hdrs.Get("get")
+	if getFn.Type() != js.TypeFunction {
+		return ""
+	}
+	v := hdrs.Call("get", name)
+	if v.IsUndefined() || v.IsNull() || v.Type() != js.TypeString {
+		return ""
+	}
+	return v.String()
+}
+
+func readXHRHeader(xhr js.Value, name string) string {
+	getFn := xhr.Get("getResponseHeader")
+	if getFn.Type() != js.TypeFunction {
+		return ""
+	}
+	v := xhr.Call("getResponseHeader", name)
+	if v.IsUndefined() || v.IsNull() || v.Type() != js.TypeString {
+		return ""
+	}
+	return v.String()
+}
+
+var (
+	corrIDMu      sync.Mutex
+	corrIDCached  string
+	corrIDChecked bool
+)
+
+func readCorrelationID() string {
+	corrIDMu.Lock()
+	if corrIDChecked {
+		id := corrIDCached
+		corrIDMu.Unlock()
+		return id
+	}
+	corrIDMu.Unlock()
+
+	var id string
+	docComplete := false
+	func() {
+		defer func() { _ = recover() }()
+		doc := js.Global().Get("document")
+		if doc.IsUndefined() || doc.IsNull() {
+			return
+		}
+		if rs := doc.Get("readyState"); rs.Type() == js.TypeString && rs.String() == "complete" {
+			docComplete = true
+		}
+		el := doc.Call("querySelector", `meta[name="fw-request-id"]`)
+		if el.IsUndefined() || el.IsNull() {
+			return
+		}
+		c := el.Get("content")
+		if c.Type() == js.TypeString {
+			id = strings.TrimSpace(c.String())
+		}
+	}()
+
+	if id != "" || docComplete {
+		corrIDMu.Lock()
+		corrIDCached = id
+		corrIDChecked = true
+		corrIDMu.Unlock()
+	}
+	return id
+}
+
+func applyOutgoingFWHeaders(hdrs map[string]any, ctx context.Context) map[string]any {
+	if cb := clientBuildFromContext(ctx); cb != "" {
+		if hdrs == nil {
+			hdrs = make(map[string]any, 2)
+		}
+		hdrs[HeaderFWBuild] = cb
+	}
+	if cid := readCorrelationID(); cid != "" {
+		if hdrs == nil {
+			hdrs = make(map[string]any, 1)
+		}
+		hdrs[HeaderFWCorrelationID] = cid
+	}
+	return hdrs
+}
+
 func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) error {
 	endpoint := "/_fw/rpc/" + m.name
 	method := "POST"
@@ -136,10 +225,13 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 
 	opts["method"] = method
 	if method == "POST" {
-		opts["headers"] = map[string]any{
+		hdrs := applyOutgoingFWHeaders(map[string]any{
 			"Content-Type": "application/json",
-		}
+		}, ctx)
+		opts["headers"] = hdrs
 		opts["body"] = string(rawIn)
+	} else if hdrs := applyOutgoingFWHeaders(nil, ctx); hdrs != nil {
+		opts["headers"] = hdrs
 	}
 
 	if devhook.Enabled {
@@ -160,14 +252,22 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 		return err
 	}
 
-	if status < 200 || status >= 300 {
-		return decodeHTTPError(status, body)
+	tr := transportResponse{
+		StatusCode: status,
+		Build:      readFetchHeader(resp, HeaderFWBuild),
+		ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+		Body:       body,
+	}
+	inspectTransportResponse(ctx, tr)
+
+	if tr.StatusCode < 200 || tr.StatusCode >= 300 {
+		return decodeHTTPError(tr.StatusCode, tr.Body)
 	}
 
-	if outPtr == nil || len(body) == 0 {
+	if outPtr == nil || len(tr.Body) == 0 {
 		return nil
 	}
-	if err := m.codec.Unmarshal(body, outPtr); err != nil {
+	if err := m.codec.Unmarshal(tr.Body, outPtr); err != nil {
 		return errcode.New(errcode.RPCBadRequest, "failed to decode rpc response", err)
 	}
 	return nil
@@ -181,15 +281,16 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 		})
 		defer stop()
 
+		hdrs := applyOutgoingFWHeaders(map[string]any{
+			"Content-Type": "application/json",
+			"Accept":       "text/event-stream",
+		}, ctx)
 		opts := map[string]any{
 			"method":      "POST",
 			"credentials": "same-origin",
 			"signal":      ac.Get("signal"),
-			"headers": map[string]any{
-				"Content-Type": "application/json",
-				"Accept":       "text/event-stream",
-			},
-			"body": string(rawIn),
+			"headers":     hdrs,
+			"body":        string(rawIn),
 		}
 
 		resp, err := awaitPromise(ctx, js.Global().Call("fetch", "/_fw/rpc/"+m.name, opts))
@@ -200,11 +301,16 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 			return
 		}
 
-		status := resp.Get("status").Int()
-		if status < 200 || status >= 300 {
+		tr := transportResponse{
+			StatusCode: resp.Get("status").Int(),
+			Build:      readFetchHeader(resp, HeaderFWBuild),
+			ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+		}
+		inspectTransportResponse(ctx, tr)
+		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
 			body, _ := readResponseBytes(ctx, resp)
 			if ctx.Err() == nil && onErr != nil {
-				onErr(decodeHTTPError(status, body))
+				onErr(decodeHTTPError(tr.StatusCode, body))
 			}
 			return
 		}
@@ -360,6 +466,9 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 			"signal":      ac.Get("signal"),
 			"credentials": "same-origin",
 		}
+		if hdrs := applyOutgoingFWHeaders(nil, ctx); hdrs != nil {
+			opts["headers"] = hdrs
+		}
 		resp, err := awaitPromise(ctx, js.Global().Call("fetch", path, opts))
 		if err != nil {
 			return err
@@ -369,11 +478,18 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		if err != nil {
 			return err
 		}
-		if status < 200 || status >= 300 {
-			return decodeHTTPError(status, body)
+		tr := transportResponse{
+			StatusCode: status,
+			Build:      readFetchHeader(resp, HeaderFWBuild),
+			ReloadMax:  readFetchHeader(resp, HeaderFWReloadMax),
+			Body:       body,
 		}
-		if outPtr != nil && len(body) > 0 {
-			return json.Unmarshal(body, outPtr)
+		inspectTransportResponse(ctx, tr)
+		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
+			return decodeHTTPError(tr.StatusCode, tr.Body)
+		}
+		if outPtr != nil && len(tr.Body) > 0 {
+			return json.Unmarshal(tr.Body, outPtr)
 		}
 		return nil
 	}
@@ -382,11 +498,19 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 	xhr.Call("open", "POST", path, true)
 	xhr.Set("withCredentials", true)
 	xhr.Set("responseType", "arraybuffer")
+	if cb := clientBuildFromContext(ctx); cb != "" {
+		xhr.Call("setRequestHeader", HeaderFWBuild, cb)
+	}
+	if cid := readCorrelationID(); cid != "" {
+		xhr.Call("setRequestHeader", HeaderFWCorrelationID, cid)
+	}
 
 	type xhrResult struct {
-		status int
-		body   []byte
-		err    error
+		status    int
+		build     string
+		reloadMax string
+		body      []byte
+		err       error
 	}
 	ch := make(chan xhrResult, 1)
 
@@ -410,7 +534,12 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 			}
 		}
 		select {
-		case ch <- xhrResult{status: status, body: body}:
+		case ch <- xhrResult{
+			status:    status,
+			build:     readXHRHeader(xhr, HeaderFWBuild),
+			reloadMax: readXHRHeader(xhr, HeaderFWReloadMax),
+			body:      body,
+		}:
 		default:
 		}
 		return nil
@@ -468,11 +597,18 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		if res.err != nil {
 			return res.err
 		}
-		if res.status < 200 || res.status >= 300 {
-			return decodeHTTPError(res.status, res.body)
+		tr := transportResponse{
+			StatusCode: res.status,
+			Build:      res.build,
+			ReloadMax:  res.reloadMax,
+			Body:       res.body,
 		}
-		if outPtr != nil && len(res.body) > 0 {
-			return json.Unmarshal(res.body, outPtr)
+		inspectTransportResponse(ctx, tr)
+		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
+			return decodeHTTPError(tr.StatusCode, tr.Body)
+		}
+		if outPtr != nil && len(tr.Body) > 0 {
+			return json.Unmarshal(tr.Body, outPtr)
 		}
 		return nil
 	}

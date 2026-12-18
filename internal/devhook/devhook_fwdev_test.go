@@ -145,6 +145,7 @@ func TestConcurrentDevHook(t *testing.T) {
 	t.Cleanup(func() {
 		ResetCausal()
 		ResetPerfTrace()
+		ResetScaleProfile()
 		UnregisterSignal("concurrent")
 	})
 
@@ -162,6 +163,9 @@ func TestConcurrentDevHook(t *testing.T) {
 				TraceSpan("Render", "node", "primary", start, strconv.Itoa(i))
 				TraceMarker("GC", "mark", "error", strconv.Itoa(id))
 				_ = PerfTraceSnapshot()
+				RecordListCopy("list-"+strconv.Itoa(id), i+1)
+				RecordRecompute("comp#"+strconv.Itoa(id), float64(i)+0.5)
+				_ = ScaleProfileSnapshot()
 			}
 		}(g)
 	}
@@ -586,5 +590,72 @@ func TestOwnerDOMFallbackAndHooks(t *testing.T) {
 	}
 	if regCalls != 1 || unregCalls != 1 || lookupCalls != 2 {
 		t.Fatalf("hook call counts = (%d, %d, %d), want (1, 1, 2)", regCalls, unregCalls, lookupCalls)
+	}
+}
+
+func TestScaleProfileRecordingAndBounds(t *testing.T) {
+	t.Cleanup(ResetScaleProfile)
+	ResetScaleProfile()
+
+	if snap := ScaleProfileSnapshot(); len(snap.ListCopies) != 0 || len(snap.Recomputes) != 0 {
+		t.Fatalf("ScaleProfileSnapshot() after reset = %+v, want empty", snap)
+	}
+
+	RecordListCopy("", 10)
+	RecordListCopy("orders", 50)
+	RecordListCopy("orders", 120)
+	RecordListCopy("small", -5)
+
+	RecordRecompute("fast", 0.75)
+	RecordRecompute("slow", 4.5)
+	RecordRecompute("slow", 2.0)
+	RecordRecompute("", -1.0)
+
+	snap := ScaleProfileSnapshot()
+	if len(snap.ListCopies) != 3 {
+		t.Fatalf("len(ListCopies) = %d, want 3 (%+v)", len(snap.ListCopies), snap.ListCopies)
+	}
+	if snap.ListCopies[0] != (ListCopyStat{Key: "orders", Copies: 2, TotalRows: 170, MaxRows: 120}) {
+		t.Fatalf("ListCopies[0] = %+v, want orders(2, 170, 120)", snap.ListCopies[0])
+	}
+	if snap.ListCopies[1] != (ListCopyStat{Key: "(unnamed KeyedList)", Copies: 1, TotalRows: 10, MaxRows: 10}) {
+		t.Fatalf("ListCopies[1] = %+v, want (unnamed KeyedList)(1, 10, 10)", snap.ListCopies[1])
+	}
+	if snap.ListCopies[2] != (ListCopyStat{Key: "small", Copies: 1, TotalRows: 0, MaxRows: 0}) {
+		t.Fatalf("ListCopies[2] = %+v, want small(1, 0, 0)", snap.ListCopies[2])
+	}
+
+	if len(snap.Recomputes) != 3 {
+		t.Fatalf("len(Recomputes) = %d, want 3 (%+v)", len(snap.Recomputes), snap.Recomputes)
+	}
+	if snap.Recomputes[0] != (RecomputeStat{Name: "slow", Runs: 2, TotalMs: 6.5, MaxMs: 4.5}) {
+		t.Fatalf("Recomputes[0] = %+v, want slow(2, 6.5, 4.5)", snap.Recomputes[0])
+	}
+	if snap.Recomputes[1].Name != "fast" || snap.Recomputes[1].MaxMs != 0.75 {
+		t.Fatalf("Recomputes[1] = %+v, want fast(0.75)", snap.Recomputes[1])
+	}
+	if snap.Recomputes[2].Name != "(unnamed comp)" || snap.Recomputes[2].MaxMs != 0 {
+		t.Fatalf("Recomputes[2] = %+v, want (unnamed comp)(0)", snap.Recomputes[2])
+	}
+
+	// Verify bounded map caps (128 list keys, 256 recompute entries).
+	ResetScaleProfile()
+	for i := 0; i < maxScaleListCopyKeys+32; i++ {
+		RecordListCopy("list-"+strconv.Itoa(i), i+1)
+	}
+	for i := 0; i < maxScaleRecomputeKeys+32; i++ {
+		RecordRecompute("comp#"+strconv.Itoa(i), float64(i)+0.5)
+	}
+	bounded := ScaleProfileSnapshot()
+	if len(bounded.ListCopies) != maxScaleListCopyKeys {
+		t.Fatalf("len(ListCopies) = %d, want cap %d", len(bounded.ListCopies), maxScaleListCopyKeys)
+	}
+	if len(bounded.Recomputes) != maxScaleRecomputeKeys {
+		t.Fatalf("len(Recomputes) = %d, want cap %d", len(bounded.Recomputes), maxScaleRecomputeKeys)
+	}
+
+	ResetScaleProfile()
+	if after := ScaleProfileSnapshot(); len(after.ListCopies) != 0 || len(after.Recomputes) != 0 {
+		t.Fatalf("ScaleProfileSnapshot() after second reset = %+v, want empty", after)
 	}
 }

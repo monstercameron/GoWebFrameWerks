@@ -107,6 +107,9 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if cb := clientBuildFromContext(ctx); cb != "" {
+		req.Header.Set(HeaderFWBuild, cb)
+	}
 
 	resp, err := clientFromContext(ctx).Do(req)
 	if err != nil {
@@ -118,13 +121,20 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return decodeNativeHTTPError(resp.StatusCode, body)
+	tr := transportResponse{
+		StatusCode: resp.StatusCode,
+		Build:      resp.Header.Get(HeaderFWBuild),
+		ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+		Body:       body,
 	}
-	if outPtr == nil || len(body) == 0 {
+	inspectTransportResponse(ctx, tr)
+	if tr.StatusCode < 200 || tr.StatusCode >= 300 {
+		return decodeNativeHTTPError(tr.StatusCode, tr.Body)
+	}
+	if outPtr == nil || len(tr.Body) == 0 {
 		return nil
 	}
-	if err := m.codec.Unmarshal(body, outPtr); err != nil {
+	if err := m.codec.Unmarshal(tr.Body, outPtr); err != nil {
 		return errcode.New(errcode.RPCBadRequest, "failed to decode rpc response", err)
 	}
 	return nil
@@ -149,6 +159,9 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
+		if cb := clientBuildFromContext(ctx); cb != "" {
+			req.Header.Set(HeaderFWBuild, cb)
+		}
 
 		resp, err := clientFromContext(ctx).Do(req)
 		if err != nil {
@@ -159,10 +172,16 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 		}
 		defer resp.Body.Close()
 
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		tr := transportResponse{
+			StatusCode: resp.StatusCode,
+			Build:      resp.Header.Get(HeaderFWBuild),
+			ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+		}
+		inspectTransportResponse(ctx, tr)
+		if tr.StatusCode < 200 || tr.StatusCode >= 300 {
 			body, _ := io.ReadAll(resp.Body)
 			if ctx.Err() == nil && onErr != nil {
-				onErr(decodeNativeHTTPError(resp.StatusCode, body))
+				onErr(decodeNativeHTTPError(tr.StatusCode, body))
 			}
 			return
 		}
@@ -270,6 +289,9 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 		return err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if cb := clientBuildFromContext(ctx); cb != "" {
+		req.Header.Set(HeaderFWBuild, cb)
+	}
 
 	resp, err := clientFromContext(ctx).Do(req)
 	if err != nil {
@@ -285,11 +307,18 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return decodeNativeHTTPError(resp.StatusCode, body)
+	tr := transportResponse{
+		StatusCode: resp.StatusCode,
+		Build:      resp.Header.Get(HeaderFWBuild),
+		ReloadMax:  resp.Header.Get(HeaderFWReloadMax),
+		Body:       body,
 	}
-	if outPtr != nil && len(body) > 0 {
-		return json.Unmarshal(body, outPtr)
+	inspectTransportResponse(ctx, tr)
+	if tr.StatusCode < 200 || tr.StatusCode >= 300 {
+		return decodeNativeHTTPError(tr.StatusCode, tr.Body)
+	}
+	if outPtr != nil && len(tr.Body) > 0 {
+		return json.Unmarshal(tr.Body, outPtr)
 	}
 	return nil
 }

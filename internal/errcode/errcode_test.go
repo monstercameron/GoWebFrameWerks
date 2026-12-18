@@ -10,17 +10,17 @@ import (
 func allDeclaredCodes() []Code {
 	return []Code{
 		RXCycle, RXStaleTrack, RXMemoWrite, RXDupKey, RXNoOwner,
-		ParallelNoPool, ParallelDupTask, ParallelWorkerDied, ParallelCOIRequired, ParallelFallback,
+		ParallelNoPool, ParallelDupTask, ParallelWorkerDied, ParallelCOIRequired, ParallelFallback, ParallelNoCodec,
 		HydrateMismatch, HydrateVersionSkew, HydrateBootCorrupt, HydrateMissingRoot,
-		AppBlockingHandler,
+		AppBlockingHandler, AppInvalidConfig,
 		SSRHeadersFlushed, SSRHeadFlushed, SSRStreamErr,
 		ForUnstringableKey,
-		RouterConflict, RouterRedirectLoop, RouterHashWithSSR,
+		RouterConflict, RouterRedirectLoop, RouterHashWithSSR, RouterNotFound,
 		RPCUnregistered, RPCDupName, RPCInvalidName, RPCActionInSSR, RPCCSRF,
 		RPCTooLarge, RPCTimeout, RPCBadRequest, RPCInternal,
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
 		BuildType, BuildTinyGoScheduler, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
-		ConcPanic, ConcLeak,
+		ConcPanic, ConcLeak, RuntimeExit,
 		ValidatePattern,
 	}
 }
@@ -68,6 +68,11 @@ func TestCatalogCompletenessAndFormat(t *testing.T) {
 		}
 		if spec.Remediation == "" {
 			t.Errorf("code %q has empty Remediation", spec.Code)
+		}
+		switch spec.ModeBehavior {
+		case "always-error", "always-panic", "dev-panic-prod-skip", "fatal-exit":
+		default:
+			t.Errorf("code %q has invalid ModeBehavior %q", spec.Code, spec.ModeBehavior)
 		}
 		got, ok := Lookup(spec.Code)
 		if !ok || got.Code != spec.Code {

@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.0] - 2026-12-18
+
+### Security
+- **Legacy Lockout Saturation Hardening (`SEC-13`):** Routed legacy 1-arg `auth.AccountLockout.Check` / `RecordFailure` through a dedicated `"__no_ip__"` saturation throttle bucket under `LockoutFallbackIP` (failing closed if `ipLimiter == nil`), eliminating the full-table fail-open bypass, and added `FW-VET-AUTH-LEGACY-LOCKOUT` in `fw vet`.
+- **Private Symbol Isolation, Redaction & Supply Chain (`SEC-15`, `SEC-16`, `SEC-18`, `SEC-19`, `SEC-20`):** `fw export` and `DockerfileTemplate` strip/refuse `*.sym.json` and `*.wasm.map` from public web roots (`fw release` stores private symbols in `.fw/symbols/`); added zero-regex secret/URL redaction in `fwlog` and Wasm telemetry beacons; added `fw audit` 7-check security scorecard CLI; added `docs/SECURITY_SCORECARD.md` (10/10 executable test), `docs/THREAT_MODEL.md` (`'wasm-unsafe-eval'` CSP explanation), CI `govulncheck`, and `sbom.cdx.json` + `SHA256SUMS.txt` + SLSA provenance attestation in `release.yml`.
+- **Structured Server Security Logging (`SEC-14`):** Added `rpc.WithLogger` and `auth.CookieConfig.Logger` / `LockoutConfig.Logger` emitting structured `slog` events for CSRF, payload-too-large, rate/load limits, 426 build skew, 500 panics, account lockouts, table saturation, and tampered/revoked cookies (with SHA-256 subject hashing).
+
+### Added
+- **Scaling & Local-First Data (`DATA-1`..`DATA-8`, `PERF-21`):** Added `rx.KeyedList.ContentVersion(t)` (0 allocs/op), `rx.NewDerivedList`, `rx.NewCommandHistory`, `rx.MapRead` / `rx.MapGetter`, single-copy `idb.NewKeyedCollection[K, T]` with `ExistingList`, `PutMany` / `PutManyWithProgress`, `DeleteMany`, `Replace`, one-call `idbsync.NewSyncedList[K, T]` with cross-tab sync & `OnConflict`, worker-offloaded `parallel.DeriveList[K, T]`, and `FW-VET-IDB-DESTRUCTIVE-MIGRATION`.
+- **UI, Virtualization, Ergonomics & Platform (`API-12`..`24`, `UI-1`..`6`, `PLT-14`/`16`/`18`):** Added `app.WithSetup` / `app.WithProvide[T]`, panic-contained `app.Expose` + `web/interop.SafeFunc` / `ExposeFunc` / `Arg*`, `virtual.List` variable row heights (`ItemHeightFn`), `Height`/`ContainerItems`, `ScrollController`, `DataGrid` `rx.Selector` row selection, `a11y.MenuButton`, `a11y.Select`, `h.TextOf`/`IntOf`/`TextMap`/`Show`/`ShowSignal`, `h.BindIntValue*`/`BindFloatValue*`/`BindCheckedFn`/`BindValueFn`, 13 CSS Grid helpers, composable `css/tw` transform/negative utilities, and `web/device.ObserveOrientation` / `ObserveMotion` / `RequestMotionPermission`.
+- **Production Operations, Telemetry & Rolling Deploys (`OPS-1`..`8`, `REL-11`/`15`, `OBS-1`..`11`):**
+  - Open-tab version-skew handling (`X-FW-Build` / `X-FW-Reload-Max` / HTTP 426 → `rpc.OnBuildUpdate` + strict-CSP `app.EnableUpdatePrompt` save/reload/restore + live rolling-deploy test).
+  - Zero-dep `app.WithTelemetry` (Prometheus `/_fw/metrics`, async OTLP/HTTP JSON traces, `/_fw/telemetry` Web Vitals/crash/log ingest, dead-code-eliminated in apps that don't opt in), server-side auto-symbolication (`app.WithSymbolMap` / `WithSymbolMapFile`), end-to-end `X-FW-Request-ID` / `X-FW-Correlation-ID` correlation, and `app.WithMaintenanceMode` (full or read-only `503` + `Retry-After`).
+  - Public zero-`fmt`/zero-`reflect` `fwerr` package (`CodeOf`, `Is`, `Register`, `Lookup`, `AllEntries`), `app.CodeOf` / `IsCode`, enriched `app.PanicError`, 48 cataloged `FW-*` codes with `ModeBehavior`, opt-in client `slog.Handler` (`fwlog`), `app.WatchMemoryPressure`, `ErrorBoundary` clean partial-subtree teardown, and `LoaderJS()` coded `FW-RUNTIME-EXIT` crash screen + 10-action non-PII ring buffer.
+  - Hardened non-root Dockerfile (`USER 65534:65534`, `HEALTHCHECK`) and `fw deploy --target fly|cloudflare|github-pages|k8s|systemd`.
+- **Agent-First MCP, CLI, Generators & Soak/Leak Testing (`AG-1`..`7`, `DX-3`..`9`, `TST-10`..`13`, `PERF-18`/`19`, `REL-13`/`16`):**
+  - Live MCP tools `fw_inspect`, `fw_snapshot`, `fw_why`, `fw_drive`, `fw_profile`, `fw_api`, `fw_claims`, `fw_changelog`, `fw_budget_check`, plus `docs/api-changelog.json` and `devtools.ScaleProfile`.
+  - `app.Invariant`, `fw test --browser`, `fw test --soak` / `fw soak` (auto-generating Go `testkit` regression tests on failure), `fw vet --perf` with machine-readable `SuggestedPatch`, unified dev-Wasm build in `fw check`, `fw new crud --table <name>`, `fw add <recipe>`, `bench/agent-eval/` cross-framework harness, 5-run/5-warmup trimmed-median/MAD benchmarks with strict 10% `bench-gate`, `testkit` 10k-cycle leak & 100k-row soak suite + `.github/workflows/nightly-soak.yml`, chunked O(N) large-list hydration, and `scripts/ci release-check`.
+- **Positioning, Governance & Migration Docs (`ECO-8`/`9`/`11`, `DOC-10`..`13`, `PERF-11`):** Added `docs/WHEN_TO_USE.md`, `GOVERNANCE.md`, `docs/MIGRATING_FROM_GOWEBCOMPONENTS.md`, anchored trigger/fix examples in `docs/error-codes.md`, Wasm non-shrinking memory docs in `docs/13-performance-and-scaling-playbook.md`, and expanded server sizing/rollback/operations runbooks in `docs/17-deployment-guide.md`.
+
+---
+
 ## [1.2.1] - 2026-12-18
 
 ### Fixed

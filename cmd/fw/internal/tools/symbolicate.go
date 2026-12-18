@@ -112,20 +112,45 @@ func resolveSymMapPath(projectDir string, cfg config.Config, wasmOrSymPath strin
 		var m config.Manifest
 		if json.Unmarshal(raw, &m) == nil {
 			if m.Assets.SymMap != "" {
-				return filepath.Join(outDir, m.Assets.SymMap), nil
-			}
-			if m.Assets.Wasm != "" {
-				cand := filepath.Join(outDir, strings.TrimSuffix(m.Assets.Wasm, ".wasm")+".sym.json")
+				cand := filepath.Join(outDir, m.Assets.SymMap)
 				if _, statErr := os.Stat(cand); statErr == nil {
 					return cand, nil
+				}
+				if projectDir != "" {
+					privCand := filepath.Join(projectDir, m.Assets.SymMap)
+					if _, statErr := os.Stat(privCand); statErr == nil {
+						return privCand, nil
+					}
+					privSym := filepath.Join(projectDir, ".fw", "symbols", filepath.Base(m.Assets.SymMap))
+					if _, statErr := os.Stat(privSym); statErr == nil {
+						return privSym, nil
+					}
+				}
+				return cand, nil
+			}
+			if m.Assets.Wasm != "" {
+				symBase := strings.TrimSuffix(m.Assets.Wasm, ".wasm") + ".sym.json"
+				cand := filepath.Join(outDir, symBase)
+				if _, statErr := os.Stat(cand); statErr == nil {
+					return cand, nil
+				}
+				if projectDir != "" {
+					privSym := filepath.Join(projectDir, ".fw", "symbols", filepath.Base(symBase))
+					if _, statErr := os.Stat(privSym); statErr == nil {
+						return privSym, nil
+					}
 				}
 			}
 		}
 	}
 
-	matches, _ := filepath.Glob(filepath.Join(outDir, "*.sym.json"))
-	if len(matches) > 0 {
+	if matches, _ := filepath.Glob(filepath.Join(outDir, "*.sym.json")); len(matches) > 0 {
 		return matches[0], nil
+	}
+	if projectDir != "" {
+		if matches, _ := filepath.Glob(filepath.Join(projectDir, ".fw", "symbols", "*.sym.json")); len(matches) > 0 {
+			return matches[0], nil
+		}
 	}
 	return "", fmt.Errorf("no .sym.json symbol map found in %q (pass --wasm or --sym)", outDir)
 }

@@ -5,6 +5,35 @@ import (
 	"time"
 )
 
+// MapRead derives a lazy reactive Getter[B] by applying fn to the value read
+// from src (any *Signal[A], *Memo[A], *FieldSignal[A], or Read[A]). Zero
+// allocation per read when used inside h.BindText / h.BindAttr / rx.WatchSync.
+func MapRead[A, B any](src Read[A], fn func(A) B) Getter[B] {
+	if src == nil || fn == nil {
+		return func(_ *Track) B {
+			var zero B
+			return zero
+		}
+	}
+	return func(t *Track) B {
+		return fn(src.Get(t))
+	}
+}
+
+// MapGetter derives a lazy reactive Getter[B] by applying fn to the value read
+// from another Getter[A].
+func MapGetter[A, B any](get Getter[A], fn func(A) B) Getter[B] {
+	if get == nil || fn == nil {
+		return func(_ *Track) B {
+			var zero B
+			return zero
+		}
+	}
+	return func(t *Track) B {
+		return fn(get(t))
+	}
+}
+
 // Not returns a reactive Getter[bool] that negates g.
 // If g is nil, the returned getter always yields true.
 func Not(g Getter[bool]) Getter[bool] {
@@ -143,6 +172,7 @@ func (q *afterCommitQueue) run() {
 	items := q.items
 	q.items = nil
 	q.prevHook = nil
+	q.cleanedSet = nil
 	afterCommitMu.Unlock()
 	rt.mu.Unlock()
 
@@ -185,6 +215,7 @@ func cancelAfterCommitOwner(rt *Runtime, q *afterCommitQueue, o *Owner) {
 		rt.afterFlush = q.prevHook
 		q.items = nil
 		q.prevHook = nil
+		q.cleanedSet = nil
 	}
 	afterCommitMu.Unlock()
 	rt.mu.Unlock()

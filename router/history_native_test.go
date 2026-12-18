@@ -51,3 +51,27 @@ func TestHistoryControllerDisposeBlocksFurtherOps(t *testing.T) {
 		t.Fatalf("disposed historyController.forward() mutated idx to %d", hc.idx)
 	}
 }
+
+func TestHistoryControllerEntriesBoundedOver600Navigations(t *testing.T) {
+	mux := New()
+	mux.Handle("/", func(context.Context, *Context) h.Node { return h.T("home") })
+	mux.Handle("/p/{id}", func(context.Context, *Context) h.Node { return h.T("page") })
+
+	rc := NewContext(mux, Location{Path: "/"})
+	hc := newHistoryController(mux, rc, context.Background(), nil)
+	defer hc.dispose()
+
+	for i := 0; i < 600; i++ {
+		path := "/p/a"
+		if i%2 == 1 {
+			path = "/p/b"
+		}
+		hc.commit(Location{Path: path}, &MatchResult{}, h.T("p"), navConfig{})
+	}
+	if len(hc.entries) > maxHistoryEntries {
+		t.Fatalf("history entries grew unboundedly: got %d, want <= %d", len(hc.entries), maxHistoryEntries)
+	}
+	if hc.idx != len(hc.entries)-1 {
+		t.Fatalf("idx = %d, want %d", hc.idx, len(hc.entries)-1)
+	}
+}

@@ -261,6 +261,64 @@ func TestKeyedListAppendAtomicValidation(t *testing.T) {
 	}
 }
 
+func TestKeyedListContentVersionZeroCopyTracking(t *testing.T) {
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	list := rx.NewKeyedList([]listItem{
+		{ID: 1, Label: "one"},
+		{ID: 2, Label: "two"},
+	}, func(it listItem) int { return it.ID })
+
+	var orderRuns, contentRuns int
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		_ = list.OrderVersion(tr)
+		orderRuns++
+	})
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		_ = list.ContentVersion(tr)
+		contentRuns++
+	})
+	if orderRuns != 1 || contentRuns != 1 {
+		t.Fatalf("initial runs = (order=%d, content=%d), want (1, 1)", orderRuns, contentRuns)
+	}
+
+	// In-place row value mutation bumps ContentVersion without bumping OrderVersion.
+	cv0 := list.ContentVersion(rx.Untracked())
+	ov0 := list.OrderVersion(rx.Untracked())
+	list.UpdateKey(1, func(it *listItem) { it.Label = "one-updated" })
+	if got := list.OrderVersion(rx.Untracked()); got != ov0 {
+		t.Fatalf("in-place UpdateKey bumped OrderVersion: got %d, want %d", got, ov0)
+	}
+	if got := list.ContentVersion(rx.Untracked()); got != cv0+1 {
+		t.Fatalf("in-place UpdateKey ContentVersion = %d, want %d", got, cv0+1)
+	}
+	if orderRuns != 1 || contentRuns != 2 {
+		t.Fatalf("after in-place UpdateKey runs = (order=%d, content=%d), want (1, 2)", orderRuns, contentRuns)
+	}
+
+	// No-op update (equal value) must not bump ContentVersion.
+	list.UpdateKey(1, func(it *listItem) { it.Label = "one-updated" })
+	if contentRuns != 2 {
+		t.Fatalf("no-op UpdateKey bumped ContentVersion: contentRuns=%d, want 2", contentRuns)
+	}
+
+	// Structural Append bumps both OrderVersion and ContentVersion.
+	list.Append(listItem{ID: 3, Label: "three"})
+	if orderRuns != 2 || contentRuns != 3 {
+		t.Fatalf("after Append runs = (order=%d, content=%d), want (2, 3)", orderRuns, contentRuns)
+	}
+
+	// Zero-allocation read via ContentVersion + At(Untracked).
+	allocs := testing.AllocsPerRun(200, func() {
+		_ = list.ContentVersion(rx.Untracked())
+		_, _ = list.At(rx.Untracked(), 1)
+	})
+	if allocs != 0 {
+		t.Fatalf("ContentVersion + At(Untracked) allocated %.1f allocs/op, want 0", allocs)
+	}
+}
+
 func BenchmarkKeyedList1000SingleUpdate(b *testing.B) {
 	ctx, root := rx.NewRootContext(context.Background())
 	defer root.Dispose()

@@ -1,0 +1,39 @@
+name: Nightly Leak & Scale Soak
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  leak-and-scale-soak:
+    name: 10k-Cycle Leak, 100k-Row Soak & Race Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Run 10,000-cycle leak check and 100,000-row scale soak
+        env:
+          FW_SOAK_CYCLES: "10000"
+          FW_SOAK_ROWS: "100000"
+        run: |
+          go test -v -count=1 -timeout=10m ./testkit -run 'TestLongCycleLeakCheck|TestLargeListScaleSoak'
+
+      - name: Run race detector across core reactive/app/router/a11y/idb packages
+        run: |
+          go test -race -count=1 ./rx/... ./app/... ./router/... ./a11y/... ./web/storage/idb/...

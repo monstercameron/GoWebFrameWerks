@@ -298,6 +298,11 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 					prevActive.Call("focus")
 				}
 			}
+			// Drop JS DOM references immediately so closures cannot pin detached nodes.
+			inerted = nil
+			prevActive = js.Undefined()
+			el = js.Undefined()
+			trapEntry = nil
 		})
 	}
 

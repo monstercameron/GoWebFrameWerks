@@ -26,9 +26,10 @@ type ExportOptions struct {
 
 // ExportResult summarizes files written by `fw export`.
 type ExportResult struct {
-	Target string   `json:"target"`
-	OutDir string   `json:"outDir"`
-	Files  []string `json:"files"`
+	Target   string   `json:"target"`
+	OutDir   string   `json:"outDir"`
+	Files    []string `json:"files"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Export packages manifest-listed client assets under <outDir>/_fw/assets/,
@@ -67,13 +68,18 @@ func Export(opts ExportOptions) (ExportResult, error) {
 		}
 		defer distRoot.Close()
 
-		// Reject any symlink/junction inside DistDir before reading assets.
+		// Reject any symlink/junction inside DistDir before reading assets, and
+		// collect private debug/symbol artifacts so we can warn operators they are excluded.
+		var skippedSymbols []string
 		if err := fs.WalkDir(distRoot.FS(), ".", func(relSlash string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 			if d.Type()&os.ModeSymlink != 0 {
 				return fmt.Errorf("symlink %q not allowed in export source directory", relSlash)
+			}
+			if !d.IsDir() && isPrivateSymbolFile(d.Name()) {
+				skippedSymbols = append(skippedSymbols, relSlash)
 			}
 			return nil
 		}); err != nil {
@@ -83,6 +89,24 @@ func Export(opts ExportOptions) (ExportResult, error) {
 		manifest, err = readExportManifest(distRoot)
 		if err != nil {
 			return res, err
+		}
+		if manifest.Assets.SymMap != "" {
+			found := false
+			for _, s := range skippedSymbols {
+				if s == manifest.Assets.SymMap || path.Base(s) == path.Base(manifest.Assets.SymMap) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				skippedSymbols = append(skippedSymbols, manifest.Assets.SymMap)
+			}
+		}
+		for _, sym := range skippedSymbols {
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"excluded private symbol/debug file %q from public export; keep symbols outside public web roots (e.g. .fw/symbols/)",
+				sym,
+			))
 		}
 
 		seen := make(map[string]bool)
@@ -114,6 +138,9 @@ func Export(opts ExportOptions) (ExportResult, error) {
 			if !ok {
 				return res, fmt.Errorf("invalid manifest asset name %q", name)
 			}
+			if isPrivateSymbolFile(cleanName) {
+				return res, fmt.Errorf("refusing to export private symbol/debug file %q into public web root", cleanName)
+			}
 			data, readErr := distRoot.ReadFile(cleanName)
 			if readErr != nil {
 				return res, fmt.Errorf("read manifest asset %q: %w", cleanName, readErr)
@@ -127,6 +154,9 @@ func Export(opts ExportOptions) (ExportResult, error) {
 			if includeSidecars {
 				for _, ext := range []string{".br", ".gz", ".zst"} {
 					sidecar := cleanName + ext
+					if isPrivateSymbolFile(sidecar) {
+						continue
+					}
 					info, statErr := distRoot.Stat(sidecar)
 					if statErr != nil || info.IsDir() {
 						continue
@@ -188,6 +218,18 @@ func cleanExportAssetName(name string) (string, bool) {
 		return "", false
 	}
 	return cleaned, true
+}
+
+// isPrivateSymbolFile reports whether name is a debug/symbolication artifact
+// that must never be copied into a public web root.
+func isPrivateSymbolFile(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return strings.HasSuffix(lower, ".sym.json") ||
+		strings.HasSuffix(lower, ".wasm.map") ||
+		strings.HasSuffix(lower, ".sym") ||
+		strings.HasSuffix(lower, ".debug.wasm") ||
+		strings.HasSuffix(lower, ".js.map") ||
+		strings.HasSuffix(lower, ".css.map")
 }
 
 func buildExportIndexHTML(m config.Manifest) []byte {
@@ -352,6 +394,7 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 		}
 		files["upload-plan.json"] = append(raw, '\n')
 	case "github-pages":
+		files[".nojekyll"] = []byte{}
 		files["404.html"] = []byte(`<!doctype html><html><head><meta charset="utf-8"><title>Redirecting</title></head><body><script>location.replace("/");</script></body></html>
 `)
 	}

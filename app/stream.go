@@ -104,6 +104,7 @@ func (a *App) renderToStreamWithOpts(
 	if a.hasRPCProvider() {
 		reqCtx = rpc.WithSSRDispatch(reqCtx, a.RPCRegistry(), r)
 	}
+	reqCtx = a.applySetup(reqCtx)
 
 	rawURL := "/"
 	if r != nil && r.URL != nil {
@@ -169,7 +170,7 @@ func (a *App) renderToStreamWithOpts(
 	if preWasmSwap && nonce != "" && len(pending) > 0 {
 		extraScript = preWasmStreamSwapScript
 	}
-	slots := a.buildDocumentSlots(locale, dir, nonce, hc, cssText, shellBuf.String(), bootBytes, assets, extraScript)
+	slots := a.buildDocumentSlots(locale, dir, nonce, hc, cssText, shellBuf.String(), bootBytes, assets, extraScript, RequestIDFromContext(reqCtx))
 	docNode := a.resolveDocumentFunc()(reqCtx, slots)
 
 	// Pass 2: outer document render.

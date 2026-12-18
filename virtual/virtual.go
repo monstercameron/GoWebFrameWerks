@@ -5,6 +5,7 @@ package virtual
 import (
 	"context"
 	"math"
+	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -36,9 +37,84 @@ var (
 	)
 )
 
+// ScrollController provides programmatic scrolling (ScrollToIndex, ScrollToTop,
+// ScrollToOffset) for a virtual.List instance.
+type ScrollController struct {
+	mu       sync.Mutex
+	scrollFn func(offset float64)
+	indexFn  func(index int) float64
+}
+
+// NewScrollController creates an unbound ScrollController to pass in Options.Controller.
+func NewScrollController() *ScrollController {
+	return &ScrollController{}
+}
+
+func (c *ScrollController) bind(scrollFn func(float64), indexFn func(int) float64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.scrollFn = scrollFn
+	c.indexFn = indexFn
+	c.mu.Unlock()
+}
+
+func (c *ScrollController) unbind() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.scrollFn = nil
+	c.indexFn = nil
+	c.mu.Unlock()
+}
+
+// ScrollToOffset scrolls the bound virtual.List to the given pixel offset.
+func (c *ScrollController) ScrollToOffset(px float64) {
+	if c == nil {
+		return
+	}
+	if px < 0 || math.IsNaN(px) || math.IsInf(px, 0) {
+		px = 0
+	}
+	c.mu.Lock()
+	fn := c.scrollFn
+	c.mu.Unlock()
+	if fn != nil {
+		fn(px)
+	}
+}
+
+// ScrollToTop scrolls the bound virtual.List back to the top (offset 0).
+func (c *ScrollController) ScrollToTop() {
+	c.ScrollToOffset(0)
+}
+
+// ScrollToIndex scrolls the bound virtual.List so row index appears at the top
+// of the viewport. Works for both fixed-height and variable-height lists.
+func (c *ScrollController) ScrollToIndex(index int) {
+	if c == nil {
+		return
+	}
+	if index < 0 {
+		index = 0
+	}
+	c.mu.Lock()
+	idxFn := c.indexFn
+	scrollFn := c.scrollFn
+	c.mu.Unlock()
+	if idxFn == nil || scrollFn == nil {
+		return
+	}
+	scrollFn(idxFn(index))
+}
+
 // Options configures windowed list virtualization in List.
 type Options struct {
 	// ItemHeight is the fixed height in pixels of each rendered row.
+	// When ItemHeightFn is set, ItemHeight also serves as the fallback height
+	// if ItemHeightFn returns <= 0, NaN, or Inf.
 	ItemHeight float64
 	// Overscan is the number of extra rows to render above and below the
 	// visible viewport. Values <= 0 default to 5.
@@ -46,6 +122,19 @@ type Options struct {
 	// ViewportHeight is the initial fallback viewport height in pixels used
 	// before web/observers.ObserveResize reports the container height.
 	ViewportHeight float64
+	// Height, when non-empty, applies css.Height(Height) directly to the scroll
+	// container so callers do not need wrapper grid/flex sizing tricks.
+	Height css.Length
+	// ContainerItems are additional items (h.ID, h.Data, tw.Class, css.Style,
+	// h.Aria, h.Role, etc.) appended directly to the scroll container element.
+	ContainerItems []h.Item
+	// ItemHeightFn optionally computes a variable height in pixels for row
+	// index. When nil, List uses the O(1) fixed-height ItemHeight fast path.
+	// Values <= 0, NaN, or Inf fall back to ItemHeight.
+	ItemHeightFn func(index int) float64
+	// Controller optionally binds a ScrollController for imperative
+	// ScrollToIndex / ScrollToTop / ScrollToOffset calls.
+	Controller *ScrollController
 }
 
 // Range describes the half-open visible slice [Start:End] and pixel offsets
@@ -114,12 +203,112 @@ func ComputeRange(scrollTop, viewportHeight, itemHeight float64, totalCount, ove
 	}
 }
 
+// ComputeVariableRange computes the visible row window [Start:End], top
+// translation offset, and total scrollable height for a variable-height
+// virtualized list using O(log N) binary search over prefix-sum offsets.
+//
+// offsets must have length totalCount+1 with offsets[0] == 0 and
+// offsets[i+1] == offsets[i] + height(i) for each row i in [0, totalCount).
+func ComputeVariableRange(scrollTop, viewportHeight float64, offsets []float64, overscan int) Range {
+	totalCount := len(offsets) - 1
+	if totalCount <= 0 {
+		return Range{}
+	}
+	totalHeight := offsets[totalCount]
+	if totalHeight <= 0 || math.IsNaN(totalHeight) || math.IsInf(totalHeight, 0) {
+		return Range{}
+	}
+	if scrollTop < 0 || math.IsNaN(scrollTop) || math.IsInf(scrollTop, 0) {
+		scrollTop = 0
+	}
+	if viewportHeight < 0 || math.IsNaN(viewportHeight) || math.IsInf(viewportHeight, 0) {
+		viewportHeight = 0
+	}
+	if overscan < 0 {
+		overscan = 0
+	}
+
+	maxScroll := math.Max(0, totalHeight-viewportHeight)
+	if scrollTop > maxScroll {
+		scrollTop = maxScroll
+	}
+
+	// firstVisible is the smallest row index i in [0, totalCount] such that
+	// offsets[i+1] > scrollTop (i.e. row i extends past the top of the viewport).
+	lo, hi := 0, totalCount
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if offsets[mid+1] <= scrollTop {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	firstVisible := lo
+
+	// endVisible is the smallest index i in [0, totalCount] such that
+	// offsets[i] >= scrollTop + viewportHeight.
+	viewBottom := scrollTop + viewportHeight
+	lo, hi = 0, totalCount
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if offsets[mid] < viewBottom {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	endVisible := lo
+
+	start := firstVisible - overscan
+	if start < 0 {
+		start = 0
+	}
+	end := endVisible + overscan
+	if end > totalCount {
+		end = totalCount
+	}
+	if start > end {
+		start = end
+	}
+
+	return Range{
+		Start:       start,
+		End:         end,
+		OffsetTop:   offsets[start],
+		TotalHeight: totalHeight,
+	}
+}
+
+func buildVariableOffsets(n int, fallback float64, fn func(index int) float64) []float64 {
+	if n <= 0 {
+		return nil
+	}
+	fallbackValid := fallback > 0 && !math.IsNaN(fallback) && !math.IsInf(fallback, 0)
+	offsets := make([]float64, n+1)
+	var sum float64
+	for i := 0; i < n; i++ {
+		rowH := fn(i)
+		if rowH <= 0 || math.IsNaN(rowH) || math.IsInf(rowH, 0) {
+			if fallbackValid {
+				rowH = fallback
+			} else {
+				rowH = 0
+			}
+		}
+		sum += rowH
+		offsets[i+1] = sum
+	}
+	return offsets
+}
+
 type listState struct {
 	scrollTop      *rx.Signal[float64]
 	viewportHeight *rx.Signal[float64]
 	itemHeight     float64
 	overscan       int
 	rangeAt        func(t *rx.Track) Range
+	offsetForIndex func(index int) float64
 }
 
 func newListState[K comparable, T any](ctx context.Context, list *rx.KeyedList[K, T], opts Options) *listState {
@@ -139,14 +328,90 @@ func newListState[K comparable, T any](ctx context.Context, list *rx.KeyedList[K
 		overscan:       overscan,
 	}
 
-	evalRange := func(t *rx.Track) Range {
-		return ComputeRange(
-			st.scrollTop.Get(t),
-			st.viewportHeight.Get(t),
-			st.itemHeight,
-			list.Len(t),
-			st.overscan,
+	var evalRange func(t *rx.Track) Range
+	if opts.ItemHeightFn == nil {
+		st.offsetForIndex = func(index int) float64 {
+			if index <= 0 || st.itemHeight <= 0 || math.IsNaN(st.itemHeight) || math.IsInf(st.itemHeight, 0) {
+				return 0
+			}
+			n := list.PeekLen()
+			if index >= n && n > 0 {
+				index = n - 1
+			}
+			return float64(index) * st.itemHeight
+		}
+		evalRange = func(t *rx.Track) Range {
+			return ComputeRange(
+				st.scrollTop.Get(t),
+				st.viewportHeight.Get(t),
+				st.itemHeight,
+				list.Len(t),
+				st.overscan,
+			)
+		}
+	} else {
+		itemHeightFn := opts.ItemHeightFn
+		fallbackHeight := st.itemHeight
+		var (
+			cacheMu      sync.Mutex
+			cacheValid   bool
+			cacheVer     uint64
+			cacheLen     int
+			cacheOffsets []float64
 		)
+		evalOffsets := func(t *rx.Track) []float64 {
+			ver := list.OrderVersion(t)
+			n := list.Len(t)
+			cacheMu.Lock()
+			if cacheValid && cacheVer == ver && cacheLen == n {
+				out := cacheOffsets
+				cacheMu.Unlock()
+				return out
+			}
+			cacheMu.Unlock()
+
+			offsets := buildVariableOffsets(n, fallbackHeight, itemHeightFn)
+
+			cacheMu.Lock()
+			cacheVer = ver
+			cacheLen = n
+			cacheOffsets = offsets
+			cacheValid = true
+			cacheMu.Unlock()
+			return offsets
+		}
+
+		offsetsAt := evalOffsets
+		if ctx != nil {
+			if _, ok := rx.OwnerFromContext(ctx); ok {
+				offsetsMemo := rx.NewMemoEqual(ctx, nil, evalOffsets)
+				offsetsAt = offsetsMemo.Get
+			}
+		}
+
+		st.offsetForIndex = func(index int) float64 {
+			if index <= 0 {
+				return 0
+			}
+			offsets := offsetsAt(rx.Untracked())
+			if len(offsets) <= 1 {
+				return 0
+			}
+			maxIdx := len(offsets) - 2
+			if index > maxIdx {
+				index = maxIdx
+			}
+			return offsets[index]
+		}
+
+		evalRange = func(t *rx.Track) Range {
+			return ComputeVariableRange(
+				st.scrollTop.Get(t),
+				st.viewportHeight.Get(t),
+				offsetsAt(t),
+				st.overscan,
+			)
+		}
 	}
 
 	if ctx != nil {
@@ -176,6 +441,23 @@ func List[K comparable, T any](
 
 	st := newListState(ctx, list, opts)
 	var containerRef h.ElRef
+	if opts.Controller != nil {
+		opts.Controller.bind(func(px float64) {
+			if px < 0 || math.IsNaN(px) || math.IsInf(px, 0) {
+				px = 0
+			}
+			st.scrollTop.Set(px)
+			writeScrollTop(&containerRef, px)
+		}, st.offsetForIndex)
+		if ctx != nil {
+			if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+				ctrl := opts.Controller
+				o.OnCleanup(func() {
+					ctrl.unbind()
+				})
+			}
+		}
+	}
 
 	totalHeight := func(t *rx.Track) float64 {
 		return st.rangeAt(t).TotalHeight
@@ -211,8 +493,12 @@ func List[K comparable, T any](
 		},
 	}
 
-	return h.Div(
-		containerStyle,
+	containerItems := make([]h.Item, 0, 6+len(opts.ContainerItems))
+	containerItems = append(containerItems, containerStyle)
+	if opts.Height != "" {
+		containerItems = append(containerItems, css.Height(opts.Height))
+	}
+	containerItems = append(containerItems,
 		h.Ref(&containerRef),
 		h.On("scroll", func(ev h.Event) {
 			st.scrollTop.Set(readScrollTop(ev, &containerRef))
@@ -233,6 +519,11 @@ func List[K comparable, T any](
 				}
 			}
 		}),
+	)
+	if len(opts.ContainerItems) > 0 {
+		containerItems = append(containerItems, opts.ContainerItems...)
+	}
+	containerItems = append(containerItems,
 		h.Div(
 			spacerStyle,
 			css.BindPx("--fw-virt-total", totalHeight),
@@ -243,4 +534,5 @@ func List[K comparable, T any](
 			),
 		),
 	)
+	return h.Div(containerItems...)
 }

@@ -13,13 +13,20 @@ import (
 )
 
 const (
-	maxClassCacheEntries = 4096
-	maxCachedClassLen    = 512
+	maxClassCacheEntries    = 4096
+	maxCachedClassLen       = 512
+	maxDroppedTokenWarnings = 256
+
+	twTransformValue    = "translate(var(--tw-translate-x,0),var(--tw-translate-y,0)) rotate(var(--tw-rotate,0)) skewX(var(--tw-skew-x,0)) skewY(var(--tw-skew-y,0)) scaleX(var(--tw-scale-x,1)) scaleY(var(--tw-scale-y,1))"
+	twTransformGPUValue = "translate3d(var(--tw-translate-x,0),var(--tw-translate-y,0),0) rotate(var(--tw-rotate,0)) skewX(var(--tw-skew-x,0)) skewY(var(--tw-skew-y,0)) scaleX(var(--tw-scale-x,1)) scaleY(var(--tw-scale-y,1))"
 )
 
 var (
-	classCache      sync.Map // map[string]css.Sheet
-	classCacheCount atomic.Int64
+	classCache                sync.Map // map[string]css.Sheet
+	classCacheCount           atomic.Int64
+	droppedTokenWarnings      sync.Map // map[string]struct{}
+	droppedTokenWarningsCount atomic.Int64
+	warnSink                  = defaultWarnDroppedToken
 )
 
 // Parse converts a whitespace-separated Tailwind utility class string into
@@ -68,7 +75,7 @@ func ValidateClassList(classList string) []string {
 //
 // In development builds (!production), invalid or unknown tokens panic with a
 // descriptive error. In production builds (-tags production), invalid or
-// unknown tokens are safely skipped.
+// unknown tokens are safely skipped and logged once per unique token (bounded).
 func Class(classList string) css.Sheet {
 	return compileClassSheet(classList)
 }
@@ -77,7 +84,8 @@ func Class(classList string) css.Sheet {
 // class list wired directly into css.When.
 //
 // In development builds (!production), invalid or unknown tokens panic; in
-// production builds (-tags production), invalid tokens are safely skipped.
+// production builds (-tags production), invalid tokens are safely skipped and
+// logged once per unique token (bounded).
 func ClassWhen(cond rx.Getter[bool], classList string) h.Item {
 	sheet := compileClassSheet(classList)
 	return css.When(cond, sheet)
@@ -129,11 +137,34 @@ func parseLenient(classList string) []css.Rule {
 	for _, tok := range tokens {
 		r, err := parseToken(tok)
 		if err != nil {
+			warnDroppedTokenOnce(tok)
 			continue
 		}
 		rules = append(rules, r)
 	}
 	return rules
+}
+
+func warnDroppedTokenOnce(tok string) {
+	if _, seen := droppedTokenWarnings.Load(tok); seen {
+		return
+	}
+	for {
+		cur := droppedTokenWarningsCount.Load()
+		if cur >= maxDroppedTokenWarnings {
+			return
+		}
+		if droppedTokenWarningsCount.CompareAndSwap(cur, cur+1) {
+			break
+		}
+	}
+	if _, loaded := droppedTokenWarnings.LoadOrStore(tok, struct{}{}); loaded {
+		droppedTokenWarningsCount.Add(-1)
+		return
+	}
+	if sink := warnSink; sink != nil {
+		sink("fw/tw: dropped unknown utility token: " + tok)
+	}
 }
 
 type variantWrapper func(...css.Rule) css.Rule
@@ -532,7 +563,7 @@ func parseUtility(u string) (css.Rule, bool) {
 		return r, true
 	}
 
-	// Negative utilities (margins, inset/positioning, z-index).
+	// Negative utilities (margins, inset/positioning, z-index, transforms, order).
 	if len(u) > 1 && u[0] == '-' {
 		return parseNegativeUtility(u[1:])
 	}
@@ -668,6 +699,18 @@ func parseUtility(u string) (css.Rule, bool) {
 		return parseOutline(val)
 	case "box":
 		return parseBox(val)
+	case "translate":
+		return parseTranslate(val, false)
+	case "rotate":
+		return parseRotate(val, false)
+	case "scale":
+		return parseScale(val, false)
+	case "skew":
+		return parseSkew(val, false)
+	case "origin":
+		return parseOrigin(val)
+	case "order":
+		return parseOrder(val, false)
 	default:
 		return nil, false
 	}
@@ -707,6 +750,16 @@ func parseNegativeUtility(u string) (css.Rule, bool) {
 		return parsePositionEdge("bottom", val, true)
 	case "left":
 		return parsePositionEdge("left", val, true)
+	case "translate":
+		return parseTranslate(val, true)
+	case "rotate":
+		return parseRotate(val, true)
+	case "scale":
+		return parseScale(val, true)
+	case "skew":
+		return parseSkew(val, true)
+	case "order":
+		return parseOrder(val, true)
 	default:
 		return nil, false
 	}
@@ -747,13 +800,16 @@ var staticUtilities = map[string]css.Rule{
 	"truncate":     Truncate,
 	"antialiased":  css.RawDecl("-webkit-font-smoothing", "antialiased"),
 
-	"border":     Border,
-	"rounded":    Rounded,
-	"shadow":     Shadow,
-	"ring":       ringRule(3),
-	"outline":    css.RawDecl("outline-style", "solid"),
-	"transition": TransitionColors,
-	"sr-only":    SrOnly,
+	"border":         Border,
+	"rounded":        Rounded,
+	"shadow":         Shadow,
+	"ring":           ringRule(3),
+	"outline":        css.RawDecl("outline-style", "solid"),
+	"transition":     TransitionColors,
+	"transform":      css.RawDecl("transform", twTransformValue),
+	"transform-none": css.RawDecl("transform", "none"),
+	"transform-gpu":  css.RawDecl("transform", twTransformGPUValue),
+	"sr-only":        SrOnly,
 
 	"bg-none":           BgNone,
 	"bg-gradient-to-t":  BgGradientToT,
@@ -1777,6 +1833,194 @@ func parseBox(val string) (css.Rule, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func transformRule(decls ...css.Rule) css.Rule {
+	all := make([]css.Rule, 0, len(decls)+1)
+	all = append(all, decls...)
+	all = append(all, css.RawDecl("transform", twTransformValue))
+	return css.Style(all...)
+}
+
+func parseTranslate(val string, neg bool) (css.Rule, bool) {
+	var prop, v string
+	if strings.HasPrefix(val, "x-") {
+		prop = "--tw-translate-x"
+		v = val[2:]
+	} else if strings.HasPrefix(val, "y-") {
+		prop = "--tw-translate-y"
+		v = val[2:]
+	} else {
+		return nil, false
+	}
+	if v == "auto" {
+		return nil, false
+	}
+	l, ok := parseEdgeLength(v, neg)
+	if !ok {
+		return nil, false
+	}
+	return transformRule(css.RawDecl(prop, string(l))), true
+}
+
+func isNonNegDecimal(s string) bool {
+	if s == "" || len(s) > 8 || s[0] == '.' || s[len(s)-1] == '.' {
+		return false
+	}
+	seenDot := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		if c == '.' && !seenDot {
+			seenDot = true
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isZeroDecimal(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '0' && s[i] != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseRotate(val string, neg bool) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		if neg {
+			arb = negateArbitraryLength(arb)
+		}
+		return transformRule(css.RawDecl("--tw-rotate", arb)), true
+	}
+	if !isNonNegDecimal(val) {
+		return nil, false
+	}
+	deg := val + "deg"
+	if neg && !isZeroDecimal(val) {
+		deg = "-" + deg
+	}
+	return transformRule(css.RawDecl("--tw-rotate", deg)), true
+}
+
+func parseScale(val string, neg bool) (css.Rule, bool) {
+	axis := byte(0)
+	v := val
+	if strings.HasPrefix(val, "x-") {
+		axis = 'x'
+		v = val[2:]
+	} else if strings.HasPrefix(val, "y-") {
+		axis = 'y'
+		v = val[2:]
+	}
+	var scaleStr string
+	if arb, ok := parseArbitraryValue(v); ok {
+		if neg {
+			arb = negateArbitraryLength(arb)
+		}
+		scaleStr = arb
+	} else {
+		n, ok := parsePositiveInt(v)
+		if !ok {
+			return nil, false
+		}
+		f := float64(n) / 100.0
+		if neg && n != 0 {
+			f = -f
+		}
+		scaleStr = strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	switch axis {
+	case 'x':
+		return transformRule(css.RawDecl("--tw-scale-x", scaleStr)), true
+	case 'y':
+		return transformRule(css.RawDecl("--tw-scale-y", scaleStr)), true
+	default:
+		return transformRule(
+			css.RawDecl("--tw-scale-x", scaleStr),
+			css.RawDecl("--tw-scale-y", scaleStr),
+		), true
+	}
+}
+
+func parseSkew(val string, neg bool) (css.Rule, bool) {
+	var prop, v string
+	if strings.HasPrefix(val, "x-") {
+		prop = "--tw-skew-x"
+		v = val[2:]
+	} else if strings.HasPrefix(val, "y-") {
+		prop = "--tw-skew-y"
+		v = val[2:]
+	} else {
+		return nil, false
+	}
+	if arb, ok := parseArbitraryValue(v); ok {
+		if neg {
+			arb = negateArbitraryLength(arb)
+		}
+		return transformRule(css.RawDecl(prop, arb)), true
+	}
+	n, ok := parsePositiveInt(v)
+	if !ok {
+		return nil, false
+	}
+	deg := strconv.Itoa(n) + "deg"
+	if neg && n != 0 {
+		deg = "-" + deg
+	}
+	return transformRule(css.RawDecl(prop, deg)), true
+}
+
+func parseOrigin(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		return css.RawDecl("transform-origin", arb), true
+	}
+	switch val {
+	case "center", "top", "right", "bottom", "left":
+		return css.RawDecl("transform-origin", val), true
+	case "top-right":
+		return css.RawDecl("transform-origin", "top right"), true
+	case "bottom-right":
+		return css.RawDecl("transform-origin", "bottom right"), true
+	case "bottom-left":
+		return css.RawDecl("transform-origin", "bottom left"), true
+	case "top-left":
+		return css.RawDecl("transform-origin", "top left"), true
+	default:
+		return nil, false
+	}
+}
+
+func parseOrder(val string, neg bool) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		if neg {
+			arb = negateArbitraryLength(arb)
+		}
+		return css.RawDecl("order", arb), true
+	}
+	if !neg {
+		switch val {
+		case "first":
+			return css.RawDecl("order", "-9999"), true
+		case "last":
+			return css.RawDecl("order", "9999"), true
+		case "none":
+			return css.RawDecl("order", "0"), true
+		}
+	}
+	n, ok := parsePositiveInt(val)
+	if !ok || n < 1 {
+		return nil, false
+	}
+	if neg {
+		n = -n
+	}
+	return css.RawDecl("order", strconv.Itoa(n)), true
 }
 
 func parseGradientStop(val string, build func(string) css.Rule) (css.Rule, bool) {

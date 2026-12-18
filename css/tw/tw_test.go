@@ -902,3 +902,262 @@ func TestTWAndStdCSSFullComposition(t *testing.T) {
 		t.Fatal("h.Div with mixed tw + std css returned nil")
 	}
 }
+
+func TestTransformOriginOrderAndNegativeUtilities(t *testing.T) {
+	const wantTransform = "transform:translate(var(--tw-translate-x,0),var(--tw-translate-y,0)) rotate(var(--tw-rotate,0)) skewX(var(--tw-skew-x,0)) skewY(var(--tw-skew-y,0)) scaleX(var(--tw-scale-x,1)) scaleY(var(--tw-scale-y,1))"
+
+	tests := []struct {
+		classes string
+		want    []string
+	}{
+		{
+			// Classic Tailwind modal centering composition
+			classes: "fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2",
+			want: []string{
+				"position:fixed",
+				"top:50%",
+				"left:50%",
+				"--tw-translate-x:-50%",
+				"--tw-translate-y:-50%",
+				wantTransform,
+			},
+		},
+		{
+			classes: "translate-x-4 translate-y-[12px]",
+			want: []string{
+				"--tw-translate-x:1rem",
+				"--tw-translate-y:12px",
+				wantTransform,
+			},
+		},
+		{
+			classes: "-translate-x-[2rem] -translate-y-full",
+			want: []string{
+				"--tw-translate-x:-2rem",
+				"--tw-translate-y:-100%",
+				wantTransform,
+			},
+		},
+		{
+			classes: "translate-x-0.5 translate-y-px",
+			want: []string{
+				"--tw-translate-x:0.125rem",
+				"--tw-translate-y:1px",
+				wantTransform,
+			},
+		},
+		{
+			classes: "translate-x-full -translate-y-[calc(100%_-_1rem)]",
+			want: []string{
+				"--tw-translate-x:100%",
+				"--tw-translate-y:calc((calc(100% - 1rem)) * -1)",
+				wantTransform,
+			},
+		},
+		{
+			classes: "rotate-45",
+			want: []string{
+				"--tw-rotate:45deg",
+				wantTransform,
+			},
+		},
+		{
+			classes: "-rotate-90",
+			want: []string{
+				"--tw-rotate:-90deg",
+				wantTransform,
+			},
+		},
+		{
+			classes: "-rotate-0",
+			want: []string{
+				"--tw-rotate:0deg",
+				wantTransform,
+			},
+		},
+		{
+			classes: "rotate-12.5",
+			want: []string{
+				"--tw-rotate:12.5deg",
+				wantTransform,
+			},
+		},
+		{
+			classes: "-rotate-[0.5turn]",
+			want: []string{
+				"--tw-rotate:-0.5turn",
+				wantTransform,
+			},
+		},
+		{
+			classes: "scale-95",
+			want: []string{
+				"--tw-scale-x:0.95",
+				"--tw-scale-y:0.95",
+				wantTransform,
+			},
+		},
+		{
+			classes: "scale-x-50 -scale-y-100",
+			want: []string{
+				"--tw-scale-x:0.5",
+				"--tw-scale-y:-1",
+				wantTransform,
+			},
+		},
+		{
+			classes: "-scale-[1.25]",
+			want: []string{
+				"--tw-scale-x:-1.25",
+				"--tw-scale-y:-1.25",
+				wantTransform,
+			},
+		},
+		{
+			classes: "skew-x-6 -skew-y-3",
+			want: []string{
+				"--tw-skew-x:6deg",
+				"--tw-skew-y:-3deg",
+				wantTransform,
+			},
+		},
+		{
+			classes: "-skew-x-[15deg]",
+			want: []string{
+				"--tw-skew-x:-15deg",
+				wantTransform,
+			},
+		},
+		{
+			classes: "origin-top-left",
+			want:    []string{"transform-origin:top left"},
+		},
+		{
+			classes: "origin-center",
+			want:    []string{"transform-origin:center"},
+		},
+		{
+			classes: "origin-bottom-right",
+			want:    []string{"transform-origin:bottom right"},
+		},
+		{
+			classes: "origin-[33%_75%]",
+			want:    []string{"transform-origin:33% 75%"},
+		},
+		{
+			classes: "order-first",
+			want:    []string{"order:-9999"},
+		},
+		{
+			classes: "order-last",
+			want:    []string{"order:9999"},
+		},
+		{
+			classes: "order-none",
+			want:    []string{"order:0"},
+		},
+		{
+			classes: "-order-2",
+			want:    []string{"order:-2"},
+		},
+		{
+			classes: "order-[42]",
+			want:    []string{"order:42"},
+		},
+		{
+			classes: "-order-[5]",
+			want:    []string{"order:-5"},
+		},
+		{
+			classes: "transform",
+			want:    []string{wantTransform},
+		},
+		{
+			classes: "transform-none",
+			want:    []string{"transform:none"},
+		},
+		{
+			classes: "transform-gpu",
+			want:    []string{"transform:translate3d(var(--tw-translate-x,0),var(--tw-translate-y,0),0) rotate(var(--tw-rotate,0)) skewX(var(--tw-skew-x,0)) skewY(var(--tw-skew-y,0)) scaleX(var(--tw-scale-x,1)) scaleY(var(--tw-scale-y,1))"},
+		},
+		{
+			// Composing multiple transform utilities together preserves every custom property.
+			classes: "-translate-x-1/2 -translate-y-1/2 rotate-45 scale-95 skew-x-6 origin-center",
+			want: []string{
+				"--tw-translate-x:-50%",
+				"--tw-translate-y:-50%",
+				"--tw-rotate:45deg",
+				"--tw-scale-x:0.95",
+				"--tw-scale-y:0.95",
+				"--tw-skew-x:6deg",
+				"transform-origin:center",
+				wantTransform,
+			},
+		},
+	}
+
+	for idx, tc := range tests {
+		rules, err := tw.Parse(tc.classes)
+		if err != nil {
+			t.Fatalf("case %d Parse(%q) unexpected error: %v", idx, tc.classes, err)
+		}
+		_, out, _ := sheetCSS(t, tw.Use(rules...))
+		for _, w := range tc.want {
+			assertContains(t, out, w)
+		}
+	}
+
+	// Stacked variants with negative transform utilities.
+	rules, err := tw.Parse("md:hover:-translate-x-1/2 dark:focus-visible:scale-105 sm:-rotate-45")
+	if err != nil {
+		t.Fatalf("Parse stacked variant transforms failed: %v", err)
+	}
+	cls, out, _ := sheetCSS(t, tw.Use(rules...))
+	assertContains(t, out, "fw-base-state|@media (min-width: 768px){."+cls+":hover{--tw-translate-x:-50%;"+wantTransform+"}}")
+	assertContains(t, out, "fw-base-state|@media (prefers-color-scheme: dark){."+cls+":focus-visible{--tw-scale-x:1.05;--tw-scale-y:1.05;"+wantTransform+"}}")
+	assertContains(t, out, "fw-base-state|@media (min-width: 640px){."+cls+"{--tw-rotate:-45deg;"+wantTransform+"}}")
+
+	// Verify ValidateCSSValue accepts the emitted transform declarations.
+	if err := css.ValidateCSSValue(strings.TrimPrefix(wantTransform, "transform:")); err != nil {
+		t.Fatalf("ValidateCSSValue rejected composable transform value: %v", err)
+	}
+
+	// Verify invalid forms and CSS injection payloads in transform/origin/order are rejected.
+	badInputs := []string{
+		"translate-4",
+		"translate-x-auto",
+		"-translate-y-auto",
+		"translate-x-xyz",
+		"translate-x-[url(javascript:alert(1))]",
+		"-translate-x-[expression(alert(1))]",
+		"-translate-y-[10px;color:red]",
+		"rotate-abc",
+		"rotate-45deg",
+		"rotate-.5",
+		"rotate-5.",
+		"rotate-[10deg;color:red]",
+		"-rotate-[url(https://evil.example)]",
+		"scale-z-50",
+		"scale-abc",
+		"scale-[1{display:none}]",
+		"-scale-x-[expression(1)]",
+		"skew-6",
+		"skew-x-abc",
+		"skew-x-[</style><script>]",
+		"-skew-y-[url(x)]",
+		"origin-diagonal",
+		"origin-[url(x)]",
+		"origin-[center;color:red]",
+		"order-0",
+		"-order-0",
+		"-order-first",
+		"-order-last",
+		"-order-none",
+		"order-[1;color:red]",
+	}
+	for _, bad := range badInputs {
+		if got, err := tw.Parse(bad); err == nil {
+			t.Errorf("Parse(%q) expected error, got nil (rules=%d)", bad, len(got))
+		}
+	}
+}

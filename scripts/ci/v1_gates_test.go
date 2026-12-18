@@ -433,7 +433,7 @@ func TestRunBenchGate(t *testing.T) {
 		}
 	})
 
-	t.Run("applies spread-adjusted tolerance capped at 35 percent and prints multi-run spread", func(t *testing.T) {
+	t.Run("enforces strict 10 percent median gate and warns on high spread", func(t *testing.T) {
 		dir := t.TempDir()
 		basePath := filepath.Join(dir, "baseline.json")
 		currPath := filepath.Join(dir, "results-compare.json")
@@ -446,27 +446,28 @@ func TestRunBenchGate(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		currDoc.Runs = 3
+		currDoc.Runs = 5
 		currDoc.MountSubset.Spread = &benchSpread{
-			Runs:         3,
+			Runs:         5,
 			Min:          1.95,
 			Median:       2.00,
 			Max:          2.08,
 			IQR:          0.065,
+			MAD:          0.03,
+			MADPct:       1.5,
 			RelSpreadPct: 6.5,
 		}
 
-		// Regress krause-create-1k by +20% (2.0 -> 2.4), above 15% default,
-		// but within its 24.0% multi-run relSpreadPct (below 35% cap).
+		// Within 10% median (+5%: 2.0 -> 2.10) with high 24.0% spread: PASS with SPREAD WARN.
 		c := currDoc.Comparison["krause-create-1k"]
-		v := 2.4
-		c.FwVsVanillaRatio = &v
+		v5 := 2.10
+		c.FwVsVanillaRatio = &v5
 		c.Spread = &benchSpread{
-			Runs:         3,
-			Min:          2.10,
-			Median:       2.40,
-			Max:          2.68,
-			IQR:          0.29,
+			Runs:         5,
+			Min:          1.85,
+			Median:       2.10,
+			Max:          2.35,
+			IQR:          0.25,
 			RelSpreadPct: 24.0,
 		}
 		currDoc.Comparison["krause-create-1k"] = c
@@ -480,54 +481,40 @@ func TestRunBenchGate(t *testing.T) {
 		if err := runBenchGateTo([]string{
 			"--baseline=" + basePath,
 			"--current=" + currPath,
-			"--max-regression=0.15",
+			"--max-regression=0.10",
 		}, &out); err != nil {
-			t.Fatalf("expected spread-adjusted PASS (+20%% within 24%% spread), got: %v\n%s", err, out.String())
+			t.Fatalf("expected PASS for +5%% median with SPREAD WARN, got: %v\n%s", err, out.String())
 		}
-		if !strings.Contains(out.String(), "SPREAD") || !strings.Contains(out.String(), "Mount Subset Spread (3 runs)") {
+		if !strings.Contains(out.String(), "SPREAD") || !strings.Contains(out.String(), "Mount Subset Spread (5 runs)") {
 			t.Fatalf("expected SPREAD column and Mount Subset Spread line in output, got:\n%s", out.String())
 		}
-		if !strings.Contains(out.String(), "spread<=27.0%") {
-			t.Fatalf("expected spread-adjusted PASS status in output, got:\n%s", out.String())
+		if !strings.Contains(out.String(), "SPREAD WARN 24.0%") {
+			t.Fatalf("expected SPREAD WARN 24.0%% status in output, got:\n%s", out.String())
 		}
 
-		// Even with huge 60% spread, tolerance is capped at 35%: +30% passes, +38% fails.
-		v30 := 2.60 // +30%
-		c.FwVsVanillaRatio = &v30
+		// Regression of +20% (2.0 -> 2.40) must FAIL even when spread is 60% —
+		// regressions cannot hide behind wide noise margins.
+		v20 := 2.40
+		c.FwVsVanillaRatio = &v20
 		c.Spread.RelSpreadPct = 60.0
 		currDoc.Comparison["krause-create-1k"] = c
-		currRaw30, _ := json.Marshal(currDoc)
-		writeTestFile(t, currPath, string(currRaw30))
-
-		out.Reset()
-		if err := runBenchGateTo([]string{
-			"--baseline=" + basePath,
-			"--current=" + currPath,
-			"--max-regression=0.15",
-		}, &out); err != nil {
-			t.Fatalf("expected PASS for +30%% within 35%% spread cap, got: %v\n%s", err, out.String())
-		}
-		if !strings.Contains(out.String(), "spread<=35.0%") {
-			t.Fatalf("expected capped spread<=35.0%% in output, got:\n%s", out.String())
-		}
-
-		v38 := 2.76 // +38% > 35% cap
-		c.FwVsVanillaRatio = &v38
-		currDoc.Comparison["krause-create-1k"] = c
-		currRaw38, _ := json.Marshal(currDoc)
-		writeTestFile(t, currPath, string(currRaw38))
+		currRaw20, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRaw20))
 
 		out.Reset()
 		err := runBenchGateTo([]string{
 			"--baseline=" + basePath,
 			"--current=" + currPath,
-			"--max-regression=0.15",
+			"--max-regression=0.10",
 		}, &out)
 		if err == nil {
-			t.Fatalf("expected FAIL for +38%% exceeding 35%% spread cap, got nil\n%s", out.String())
+			t.Fatalf("expected FAIL for +20%% regression despite 60%% spread, got nil\n%s", out.String())
 		}
 		if !strings.Contains(err.Error(), "krause-create-1k") {
 			t.Fatalf("expected krause-create-1k in error, got: %v", err)
+		}
+		if !strings.Contains(out.String(), "SPREAD WARN 60.0%") {
+			t.Fatalf("expected SPREAD WARN 60.0%% in failure output, got:\n%s", out.String())
 		}
 	})
 }

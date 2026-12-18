@@ -101,7 +101,9 @@ func (ts *trapStack) remove(e *trapStackEntry) {
 	ts.mu.Lock()
 	for i := len(ts.entries) - 1; i >= 0; i-- {
 		if ts.entries[i] == e {
-			ts.entries = append(ts.entries[:i], ts.entries[i+1:]...)
+			copy(ts.entries[i:], ts.entries[i+1:])
+			ts.entries[len(ts.entries)-1] = nil
+			ts.entries = ts.entries[:len(ts.entries)-1]
 			break
 		}
 	}

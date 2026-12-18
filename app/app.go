@@ -57,11 +57,24 @@ type DocumentSlots struct {
 // DocumentFunc renders the outer HTML document shell around resolved SSR slots.
 type DocumentFunc func(ctx context.Context, slots DocumentSlots) h.Node
 
-// PanicError wraps a recovered panic value and captured stack trace for
-// unified crash containment across render, flush, events, and app.Go.
+// PanicError wraps a recovered panic value, captured stack trace, and optional
+// runtime diagnostics for unified crash containment across render, flush,
+// events, and app.Go.
 type PanicError struct {
-	Value any
-	Stack []byte
+	Value        any
+	Stack        []byte
+	Route        string
+	Component    string
+	RequestID    string
+	RecentCauses []string
+}
+
+// FWCode returns the canonical FW-CONC-PANIC code for cross-package error code inspection.
+func (e *PanicError) FWCode() string {
+	if e == nil {
+		return ""
+	}
+	return string(errcode.ConcPanic)
 }
 
 func (e *PanicError) Error() string {
@@ -102,7 +115,9 @@ type App struct {
 	flagsProv flags.Provider
 	bindI18n  func(ctx context.Context, bootLocale string) context.Context
 	bindFlags func(ctx context.Context, bootFlags map[string]bool) context.Context
+	setups    []func(context.Context) context.Context
 	buildHash string
+	telemetry *telemetryConfig
 }
 
 // New constructs a new GoWebFrameWerks App backed by mux.
@@ -235,6 +250,56 @@ func WithBuildHash(hash string) Option {
 			a.buildHash = hash
 		}
 	})
+}
+
+// WithSetup registers a root-scope setup hook invoked in registration order
+// immediately after rx.NewRootContext (and after parallel, i18n, flags, and
+// SSR RPC bindings) and before route resolution, guards, loaders, layouts,
+// page rendering, and WithOnMount on both client (js/wasm) and SSR.
+//
+// If fn returns a non-nil context, it replaces the root context for all
+// subsequent setup hooks, routes, layouts, guards, loaders, and WithOnMount.
+// Multiple WithSetup options compose in registration order.
+func WithSetup(fn func(context.Context) context.Context) Option {
+	return optionFunc(func(a *App) {
+		if fn != nil {
+			a.setups = append(a.setups, fn)
+		}
+	})
+}
+
+// WithProvide registers an app-scoped dependency via rx.Provide using WithSetup,
+// making val accessible to all route guards, loaders, layouts, pages, and
+// WithOnMount callbacks via rx.Use / rx.MustUse without package-level globals.
+func WithProvide[T any](key rx.Key[T], val T) Option {
+	return WithSetup(func(ctx context.Context) context.Context {
+		return rx.Provide(ctx, key, val)
+	})
+}
+
+// ApplySetup executes all registered WithSetup and WithProvide hooks in
+// registration order against ctx and returns the resulting context.
+// If a hook returns nil, the previous context is preserved.
+func (a *App) ApplySetup(ctx context.Context) context.Context {
+	return a.applySetup(ctx)
+}
+
+func (a *App) applySetup(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if a == nil || len(a.setups) == 0 {
+		return ctx
+	}
+	for _, fn := range a.setups {
+		if fn == nil {
+			continue
+		}
+		if next := fn(ctx); next != nil {
+			ctx = next
+		}
+	}
+	return ctx
 }
 
 // resolveDocumentFunc returns the configured DocumentFunc or DefaultDocument.

@@ -5,6 +5,8 @@ package devhook
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,8 +17,10 @@ import (
 const Enabled = true
 
 const (
-	causalRingSize = 16
-	perfRingSize   = 128
+	causalRingSize        = 16
+	perfRingSize          = 128
+	maxScaleListCopyKeys  = 128
+	maxScaleRecomputeKeys = 256
 )
 
 // CausalEvent records one step in a reactive transaction chain.
@@ -54,6 +58,28 @@ type OwnerMeta struct {
 	BindCount int      `json:"bindCount,omitempty"`
 }
 
+// ListCopyStat tracks KeyedList.All(t) full-list copy hotspots for a single key.
+type ListCopyStat struct {
+	Key       string `json:"key"`
+	Copies    uint64 `json:"copies"`
+	TotalRows uint64 `json:"totalRows"`
+	MaxRows   int    `json:"maxRows"`
+}
+
+// RecomputeStat tracks reactive computation recompute frequency and timing.
+type RecomputeStat struct {
+	Name    string  `json:"name"`
+	Runs    uint64  `json:"runs"`
+	TotalMs float64 `json:"totalMs"`
+	MaxMs   float64 `json:"maxMs"`
+}
+
+// ScaleProfile aggregates sorted KeyedList.All(t) copy hotspots and slowest recomputes.
+type ScaleProfile struct {
+	ListCopies []ListCopyStat  `json:"listCopies,omitempty"`
+	Recomputes []RecomputeStat `json:"recomputes,omitempty"`
+}
+
 var (
 	bootTime = time.Now()
 
@@ -74,6 +100,10 @@ var (
 	ownerUnregHook  func(el any)
 	ownerLookupHook func(el any) (OwnerMeta, bool)
 	ownerDOM        = make(map[any]OwnerMeta)
+
+	scaleMu         sync.Mutex
+	scaleListCopies = make(map[string]*ListCopyStat)
+	scaleRecomputes = make(map[string]*RecomputeStat)
 )
 
 func RegisterSignal(key string, get func() any, set func(any) bool, typeTag string) {
@@ -470,4 +500,136 @@ func safeOwnerLookup(el any) (meta OwnerMeta, ok bool) {
 	defer mu.RUnlock()
 	meta, ok = ownerDOM[el]
 	return meta, ok
+}
+
+// RecordListCopy records a KeyedList.All(t) full-list copy hotspot into a bounded map.
+func RecordListCopy(key string, rows int) {
+	if key == "" {
+		key = "(unnamed KeyedList)"
+	}
+	if rows < 0 {
+		rows = 0
+	}
+	scaleMu.Lock()
+	st, ok := scaleListCopies[key]
+	if !ok {
+		if len(scaleListCopies) >= maxScaleListCopyKeys {
+			scaleMu.Unlock()
+			return
+		}
+		st = &ListCopyStat{Key: key}
+		scaleListCopies[key] = st
+	}
+	st.Copies++
+	st.TotalRows += uint64(rows)
+	if rows > st.MaxRows {
+		st.MaxRows = rows
+	}
+	scaleMu.Unlock()
+}
+
+// RecordRecompute records a reactive computation execution duration into a bounded map.
+func RecordRecompute(name string, durMs float64) {
+	if name == "" {
+		name = "(unnamed comp)"
+	}
+	if durMs < 0 {
+		durMs = 0
+	}
+	scaleMu.Lock()
+	st, ok := scaleRecomputes[name]
+	if !ok {
+		if len(scaleRecomputes) >= maxScaleRecomputeKeys {
+			scaleMu.Unlock()
+			return
+		}
+		st = &RecomputeStat{Name: name}
+		scaleRecomputes[name] = st
+	}
+	st.Runs++
+	st.TotalMs += durMs
+	if durMs > st.MaxMs {
+		st.MaxMs = durMs
+	}
+	scaleMu.Unlock()
+}
+
+// ScaleProfileSnapshot returns sorted top KeyedList.All(t) copy hotspots and slowest recomputes.
+func ScaleProfileSnapshot() ScaleProfile {
+	scaleMu.Lock()
+	var listCopies []ListCopyStat
+	if len(scaleListCopies) > 0 {
+		listCopies = make([]ListCopyStat, 0, len(scaleListCopies))
+		for _, st := range scaleListCopies {
+			listCopies = append(listCopies, *st)
+		}
+	}
+	var recomputes []RecomputeStat
+	if len(scaleRecomputes) > 0 {
+		recomputes = make([]RecomputeStat, 0, len(scaleRecomputes))
+		for _, st := range scaleRecomputes {
+			recomputes = append(recomputes, *st)
+		}
+	}
+	scaleMu.Unlock()
+
+	if len(listCopies) > 1 {
+		slices.SortFunc(listCopies, func(a, b ListCopyStat) int {
+			if a.TotalRows > b.TotalRows {
+				return -1
+			}
+			if a.TotalRows < b.TotalRows {
+				return 1
+			}
+			if a.Copies > b.Copies {
+				return -1
+			}
+			if a.Copies < b.Copies {
+				return 1
+			}
+			if a.MaxRows > b.MaxRows {
+				return -1
+			}
+			if a.MaxRows < b.MaxRows {
+				return 1
+			}
+			return strings.Compare(a.Key, b.Key)
+		})
+	}
+	if len(recomputes) > 1 {
+		slices.SortFunc(recomputes, func(a, b RecomputeStat) int {
+			if a.MaxMs > b.MaxMs {
+				return -1
+			}
+			if a.MaxMs < b.MaxMs {
+				return 1
+			}
+			if a.TotalMs > b.TotalMs {
+				return -1
+			}
+			if a.TotalMs < b.TotalMs {
+				return 1
+			}
+			if a.Runs > b.Runs {
+				return -1
+			}
+			if a.Runs < b.Runs {
+				return 1
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
+	}
+
+	return ScaleProfile{
+		ListCopies: listCopies,
+		Recomputes: recomputes,
+	}
+}
+
+// ResetScaleProfile clears all accumulated scale profile metrics.
+func ResetScaleProfile() {
+	scaleMu.Lock()
+	clear(scaleListCopies)
+	clear(scaleRecomputes)
+	scaleMu.Unlock()
 }

@@ -67,6 +67,7 @@ type handlerConfig struct {
 	observer       Observer
 	middlewares    []func(http.Handler) http.Handler
 	rolling        rollingDeployConfig
+	maintenance    maintenanceConfig
 }
 
 type manifestFile struct {
@@ -335,6 +336,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			}
 		}
 
+		if handleMaintenanceMode(w, r, cfg.maintenance, cfg.livePath, cfg.readyPath, cfg.nonceFn, cfg.coiEnabled, cfg.coepMode) {
+			return
+		}
+
 		if strings.HasPrefix(p, "/_fw/rpc/") {
 			if rpcHandler == nil {
 				http.NotFound(w, r)
@@ -351,12 +356,16 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
+		reqID := resolveRequestID(r)
+		ctx := WithRequestID(r.Context(), reqID)
+		r = r.WithContext(ctx)
+		w.Header().Set(HeaderFWRequestID, reqID)
+
 		nonce := cfg.nonceFn(r)
 		applySecurityHeaders(w.Header(), nonce, cfg.coiEnabled, cfg.coepMode)
 		w.Header().Set("Cache-Control", "no-cache")
 
 		start := time.Now()
-		ctx := r.Context()
 		streaming := cfg.ssrMode == SSRStream
 		if cfg.observer != nil {
 			ctx = cfg.observer.OnRenderStart(ctx, p, streaming)
@@ -390,6 +399,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			if err != nil {
 				if cfg.observer != nil {
 					cfg.observer.OnRenderEnd(ctx, http.StatusInternalServerError, time.Since(start), err)
+				}
+				if cfg.logger != nil {
+					cfg.logger.Error("ssr render error", "request_id", reqID, "path", p, "err", err)
 				}
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
@@ -425,9 +437,12 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			cfg.observer.OnRenderEnd(ctx, status, time.Since(start), err)
 		}
 		if err != nil && cfg.logger != nil {
-			cfg.logger.Error("ssr stream error", "path", p, "err", err)
+			cfg.logger.Error("ssr stream error", "request_id", reqID, "path", p, "err", err)
 		}
 	})
+	if tr := a.ensureTelemetryRuntime(effectiveBuild, cfg.logger); tr != nil {
+		handler = tr.wrap(handler)
+	}
 	for i := len(cfg.middlewares) - 1; i >= 0; i-- {
 		if cfg.middlewares[i] != nil {
 			handler = cfg.middlewares[i](handler)
@@ -440,7 +455,7 @@ func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string,
 	locale, dir := a.negotiateLocale(r)
 	reqCtx := i18n.WithLocale(ctx, locale)
 	bootBytes := a.buildBootJSON(reqCtx, nil, http.StatusOK, nil, locale, assets.buildHash)
-	slots := a.buildDocumentSlots(locale, dir, nonce, nil, "", "", bootBytes, assets, "")
+	slots := a.buildDocumentSlots(locale, dir, nonce, nil, "", "", bootBytes, assets, "", RequestIDFromContext(reqCtx))
 	docNode := a.resolveDocumentFunc()(reqCtx, slots)
 	r2 := newSSRRenderer(a, nil, nil, nil, false)
 	return "<!DOCTYPE html>" + func() string {

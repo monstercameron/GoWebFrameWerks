@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
@@ -24,6 +25,12 @@ import (
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+type rpcReply struct {
+	OK     bool
+	Result json.RawMessage
+	Error  string
+}
+
 type sessionState struct {
 	info    mcpserver.SessionInfo
 	signals map[string]mcpserver.SignalSnapshot
@@ -31,8 +38,11 @@ type sessionState struct {
 	causal  []mcpserver.CausalEvent
 	crash   *mcpserver.CrashReport
 	sendCh  chan []byte
+	pending map[string]chan rpcReply
 	conn    net.Conn
 }
+
+var _ mcpserver.AgentObserveHub = (*AgentHub)(nil)
 
 // AgentHub tracks connected browser dev sessions, stores signal snapshots,
 // owner trees, causal traces, and crash reports, and implements mcpserver.RuntimeHub.
@@ -49,6 +59,7 @@ type AgentHub struct {
 	diagnostics  []diag.Diagnostic
 	sessions     map[string]*sessionState
 	sseClients   map[chan sseEvent]struct{}
+	rpcSeq       atomic.Uint64
 }
 
 type sseEvent struct {
@@ -120,6 +131,7 @@ func (h *AgentHub) RegisterSession(info mcpserver.SessionInfo) {
 		info:    info,
 		signals: make(map[string]mcpserver.SignalSnapshot),
 		sendCh:  make(chan []byte, 16),
+		pending: make(map[string]chan rpcReply),
 	}
 }
 
@@ -136,6 +148,7 @@ func (h *AgentHub) UpdateSessionSnapshot(sessionID string, signals []mcpserver.S
 			},
 			signals: make(map[string]mcpserver.SignalSnapshot),
 			sendCh:  make(chan []byte, 16),
+			pending: make(map[string]chan rpcReply),
 		}
 		h.sessions[sessionID] = st
 	}
@@ -334,6 +347,176 @@ func (h *AgentHub) CrashReport(sessionID string) (*mcpserver.CrashReport, error)
 	return st.crash, nil
 }
 
+func (h *AgentHub) callSessionRPC(ctx context.Context, sessionID, method string, params any, defaultTimeout time.Duration, out any) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultTimeout)
+		defer cancel()
+	}
+
+	reqID := fmt.Sprintf("rpc-%d", h.rpcSeq.Add(1))
+	frame, err := json.Marshal(map[string]any{
+		"type":   "rpc:request",
+		"id":     reqID,
+		"method": method,
+		"params": params,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	replyCh := make(chan rpcReply, 1)
+
+	h.mu.Lock()
+	st, err := h.resolveSessionLocked(sessionID)
+	if err != nil {
+		h.mu.Unlock()
+		return "", err
+	}
+	if st.conn == nil {
+		sid := st.info.ID
+		h.mu.Unlock()
+		return sid, fmt.Errorf("session %q has no active WebSocket connection", sid)
+	}
+	if st.pending == nil {
+		st.pending = make(map[string]chan rpcReply)
+	}
+	sid := st.info.ID
+	st.pending[reqID] = replyCh
+	select {
+	case st.sendCh <- frame:
+	default:
+		delete(st.pending, reqID)
+		h.mu.Unlock()
+		return sid, fmt.Errorf("session %q send queue is full", sid)
+	}
+	h.mu.Unlock()
+
+	defer func() {
+		h.mu.Lock()
+		if st.pending != nil {
+			delete(st.pending, reqID)
+		}
+		h.mu.Unlock()
+	}()
+
+	select {
+	case <-ctx.Done():
+		return sid, fmt.Errorf("%s RPC timed out for session %q: %w", method, sid, ctx.Err())
+	case reply := <-replyCh:
+		if !reply.OK {
+			if reply.Error == "" {
+				return sid, fmt.Errorf("%s RPC failed in session %q", method, sid)
+			}
+			return sid, errors.New(reply.Error)
+		}
+		if out != nil && len(reply.Result) > 0 {
+			if err := json.Unmarshal(reply.Result, out); err != nil {
+				return sid, fmt.Errorf("decode %s RPC response: %w", method, err)
+			}
+		}
+		return sid, nil
+	}
+}
+
+// Inspect implements mcpserver.AgentInspectHub.
+func (h *AgentHub) Inspect(ctx context.Context, sessionID string) (mcpserver.InspectSnapshot, error) {
+	var snap mcpserver.InspectSnapshot
+	sid, err := h.callSessionRPC(ctx, sessionID, "inspect", map[string]any{}, 10*time.Second, &snap)
+	if err != nil {
+		return mcpserver.InspectSnapshot{}, err
+	}
+	snap.SessionID = sid
+	if snap.ScaleProfile.ListCopies == nil {
+		snap.ScaleProfile.ListCopies = []mcpserver.ListCopyStat{}
+	}
+	if snap.ScaleProfile.Recomputes == nil {
+		snap.ScaleProfile.Recomputes = []mcpserver.RecomputeStat{}
+	}
+	if snap.Route != "" {
+		h.mu.Lock()
+		if st, ok := h.sessions[sid]; ok {
+			st.info.URL = snap.Route
+			st.info.LastSeenAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		h.mu.Unlock()
+	}
+	return snap, nil
+}
+
+// Snapshot implements mcpserver.AgentSnapshotHub.
+func (h *AgentHub) Snapshot(ctx context.Context, sessionID string, includeScreenshot bool) (mcpserver.DOMSnapshot, error) {
+	var snap mcpserver.DOMSnapshot
+	sid, err := h.callSessionRPC(ctx, sessionID, "snapshot", map[string]any{
+		"includeScreenshot": includeScreenshot,
+	}, 10*time.Second, &snap)
+	if err != nil {
+		return mcpserver.DOMSnapshot{}, err
+	}
+	snap.SessionID = sid
+	if snap.Nodes == nil {
+		snap.Nodes = []mcpserver.DOMSnapshotNode{}
+	}
+	return snap, nil
+}
+
+// Why implements mcpserver.AgentWhyHub.
+func (h *AgentHub) Why(ctx context.Context, sessionID, selector string) (mcpserver.WhyExplanation, error) {
+	var exp mcpserver.WhyExplanation
+	params := map[string]any{"selector": selector}
+	if strings.HasPrefix(selector, "ref:") {
+		params["ref"] = strings.TrimPrefix(selector, "ref:")
+	}
+	sid, err := h.callSessionRPC(ctx, sessionID, "why", params, 10*time.Second, &exp)
+	if err != nil {
+		return mcpserver.WhyExplanation{}, err
+	}
+	exp.SessionID = sid
+	if exp.Target == "" {
+		exp.Target = selector
+	}
+	if exp.Causal == nil {
+		exp.Causal = []mcpserver.CausalEvent{}
+	}
+	return exp, nil
+}
+
+// Drive implements mcpserver.AgentDriveHub.
+func (h *AgentHub) Drive(ctx context.Context, sessionID string, actions []mcpserver.DriveAction) (mcpserver.DriveResult, error) {
+	var res mcpserver.DriveResult
+	sid, err := h.callSessionRPC(ctx, sessionID, "drive", map[string]any{
+		"actions": actions,
+	}, 15*time.Second, &res)
+	if err != nil {
+		return mcpserver.DriveResult{}, err
+	}
+	res.SessionID = sid
+	if res.Steps == nil {
+		res.Steps = []mcpserver.DriveStepResult{}
+	}
+	return res, nil
+}
+
+// Profile implements mcpserver.AgentProfileHub.
+func (h *AgentHub) Profile(ctx context.Context, sessionID string, opts mcpserver.ProfileRequest) (mcpserver.ProfileReport, error) {
+	var rep mcpserver.ProfileReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "profile", opts, 15*time.Second, &rep)
+	if err != nil {
+		return mcpserver.ProfileReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.TopWatchers == nil {
+		rep.TopWatchers = []mcpserver.RecomputeStat{}
+	}
+	if rep.TopListCopies == nil {
+		rep.TopListCopies = []mcpserver.ListCopyStat{}
+	}
+	return rep, nil
+}
+
 func (h *AgentHub) verifyBrowserToken(tok string) bool {
 	if tok == "" || h.browserToken == "" {
 		return false
@@ -486,10 +669,14 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 			},
 			signals: make(map[string]mcpserver.SignalSnapshot),
 			sendCh:  make(chan []byte, 16),
+			pending: make(map[string]chan rpcReply),
 		}
 		h.sessions[sid] = st
 	}
 	st.conn = conn
+	if st.pending == nil {
+		st.pending = make(map[string]chan rpcReply)
+	}
 	h.mu.Unlock()
 
 	var writeMu sync.Mutex
@@ -504,6 +691,13 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		<-done
 		h.mu.Lock()
+		for id, ch := range st.pending {
+			select {
+			case ch <- rpcReply{OK: false, Error: "browser session disconnected"}:
+			default:
+			}
+			delete(st.pending, id)
+		}
 		if cur, exists := h.sessions[sid]; exists && cur == st && cur.conn == conn {
 			delete(h.sessions, sid)
 		}
@@ -526,12 +720,31 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 			}
 			var msg struct {
 				Type    string                     `json:"type"`
+				ID      string                     `json:"id"`
+				OK      bool                       `json:"ok"`
+				Result  json.RawMessage            `json:"result"`
+				Error   string                     `json:"error"`
 				Signals []mcpserver.SignalSnapshot `json:"signals"`
 				Owners  *mcpserver.OwnerNode       `json:"owners"`
 				Causal  []mcpserver.CausalEvent    `json:"causal"`
 				Crash   *mcpserver.CrashReport     `json:"crash"`
 			}
 			if json.Unmarshal(data, &msg) == nil {
+				if msg.Type == "rpc:response" && msg.ID != "" {
+					h.mu.Lock()
+					ch := st.pending[msg.ID]
+					if ch != nil {
+						delete(st.pending, msg.ID)
+					}
+					h.mu.Unlock()
+					if ch != nil {
+						select {
+						case ch <- rpcReply{OK: msg.OK, Result: msg.Result, Error: msg.Error}:
+						default:
+						}
+					}
+					continue
+				}
 				h.UpdateSessionSnapshot(sid, msg.Signals, msg.Owners, msg.Causal, msg.Crash)
 			}
 		}

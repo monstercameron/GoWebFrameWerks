@@ -20,7 +20,7 @@ var (
 	ErrUnknownTask = errors.New("parallel: unknown task")
 	ErrRejected    = errors.New("parallel: task rejected")
 	ErrCOIRequired = errcode.New(errcode.ParallelCOIRequired, "SharedArrayBuffer requires cross-origin isolation", nil)
-	ErrNoCodec     = errcode.New(errcode.Code("FW-PARALLEL-NO-CODEC"), "parallel: task payload requires WithCodec for wire round-trip", ErrRejected)
+	ErrNoCodec     = errcode.New(errcode.ParallelNoCodec, "parallel: task payload requires WithCodec for wire round-trip", ErrRejected)
 )
 
 // Bytes is a byte slice whose ownership transfers on send across worker boundaries.

@@ -15,6 +15,7 @@ type ComboboxOption struct {
 	Value    string
 	Label    string
 	Disabled bool
+	OnSelect func()
 }
 
 // ComboboxOptions configures a headless WAI-ARIA APG Combobox controller.
@@ -110,6 +111,13 @@ func (c *Combobox) Filtered() *rx.Memo[[]int] { return c.filtered }
 // ListboxID returns the deterministic listbox element ID.
 func (c *Combobox) ListboxID() string { return c.listboxID }
 
+// Options returns a copy of the configured combobox options.
+func (c *Combobox) Options() []ComboboxOption {
+	out := make([]ComboboxOption, len(c.options))
+	copy(out, c.options)
+	return out
+}
+
 // OptionID returns the deterministic element ID for optionIdx.
 func (c *Combobox) OptionID(optionIdx int) string {
 	return c.baseID + "-option-" + strconv.Itoa(optionIdx)
@@ -126,6 +134,9 @@ func (c *Combobox) SelectOption(optionIdx int) {
 	c.query.Set(opt.Label)
 	c.open.Set(false)
 	c.activeIndex.Set(-1)
+	if opt.OnSelect != nil {
+		opt.OnSelect()
+	}
 	if c.onSelect != nil {
 		c.onSelect(opt)
 	}
@@ -333,4 +344,54 @@ func (c *Combobox) OptionAttrs(optionIdx int) []h.Item {
 // Option returns OptionAttrs(optionIdx) grouped into a single composable h.Item.
 func (c *Combobox) Option(optionIdx int) h.Item {
 	return h.Items(c.OptionAttrs(optionIdx)...)
+}
+
+// Panel renders a conditionally mounted WAI-ARIA listbox popup (<ul>) whenever
+// the combobox is open, reactively rendering the currently filtered options.
+// Each matching option is rendered via renderOption(optIdx, opt) when non-nil,
+// or a default <li> carrying c.Option(optIdx) and opt.Label when nil. Any
+// panelAttrs are applied directly to the outer <ul> container.
+func (c *Combobox) Panel(renderOption func(idx int, opt ComboboxOption) h.Node, panelAttrs ...h.Item) h.Node {
+	attrsCopy := make([]h.Item, len(panelAttrs))
+	copy(attrsCopy, panelAttrs)
+	return h.If(c.open.Get, func(_ context.Context) h.Node {
+		ulItems := make([]h.Item, 0, 2+len(attrsCopy))
+		ulItems = append(ulItems, c.Listbox())
+		ulItems = append(ulItems, attrsCopy...)
+		ulItems = append(ulItems, h.ForSlice(
+			c.filtered.Get,
+			func(optIdx int) int { return optIdx },
+			func(a, b int) bool { return a == b },
+			func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
+				optIdx := item.Peek()
+				if optIdx < 0 || optIdx >= len(c.options) {
+					return h.None()
+				}
+				opt := c.options[optIdx]
+				if renderOption != nil {
+					if node := renderOption(optIdx, opt); node != nil {
+						return node
+					}
+					return h.None()
+				}
+				return h.Li(c.Option(optIdx), h.T(opt.Label))
+			},
+		))
+		return h.Ul(ulItems...)
+	})
+}
+
+// Select renders a complete headless accessible combobox/select widget (text
+// <input> + conditionally mounted filtered WAI-ARIA listbox <ul>) in a single
+// call. Per-option handlers live on ComboboxOption.OnSelect or opts.OnSelect.
+// Extra inputAttrs are applied directly to the <input> element.
+func Select(ctx context.Context, opts ComboboxOptions, inputAttrs ...h.Item) h.Node {
+	c := NewCombobox(ctx, opts)
+	inItems := make([]h.Item, 0, 1+len(inputAttrs))
+	inItems = append(inItems, c.Input())
+	inItems = append(inItems, inputAttrs...)
+	return h.Div(
+		h.Input(inItems...),
+		c.Panel(nil),
+	)
 }

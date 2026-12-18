@@ -733,8 +733,10 @@ func TestLockoutSurvivesTableFlooding(t *testing.T) {
 	}
 
 	// Default policy (LockoutFallbackIP): when 100% of table is actively locked,
-	// locked victims are NEVER evicted (SEC-6) and unknown keys without an IP are
-	// NOT globally locked out (SEC-12).
+	// locked victims are NEVER evicted (SEC-6), an initial untried key is not
+	// globally locked out (SEC-12), and repeated legacy calls without an IP are
+	// throttled through the shared "__no_ip__" fallback bucket instead of failing
+	// open (SEC-13).
 	satNow := now
 	sat := NewAccountLockout(LockoutConfig{
 		MaxAttempts: 2,
@@ -753,14 +755,35 @@ func TestLockoutSurvivesTableFlooding(t *testing.T) {
 		}
 	}
 
+	allowed := 0
+	throttled := 0
 	for i := 0; i < 25; i++ {
 		junk := "flood-" + strconv.Itoa(i)
-		if l, r := sat.Check(junk); l || r != 0 {
-			t.Fatalf("SEC-12 regression: default Check(%s) globally locked untried user under saturation: locked=%v retry=%v", junk, l, r)
+		if l, r := sat.Check(junk); l {
+			if r <= 0 {
+				t.Fatalf("expected positive retryAfter when throttled on Check(%s), got %v", junk, r)
+			}
+			throttled++
+		} else {
+			if i == 0 && r != 0 {
+				t.Fatalf("SEC-12 regression: unexpected retryAfter on allowed Check(%s): %v", junk, r)
+			}
+			allowed++
 		}
-		if l, r := sat.RecordFailure(junk); l || r != 0 {
-			t.Fatalf("SEC-12 regression: default RecordFailure(%s) globally locked untried user under saturation: locked=%v retry=%v", junk, l, r)
+		if l, r := sat.RecordFailure(junk); l {
+			if r <= 0 {
+				t.Fatalf("expected positive retryAfter when throttled on RecordFailure(%s), got %v", junk, r)
+			}
+			throttled++
+		} else {
+			allowed++
 		}
+	}
+	if allowed == 0 || allowed > defaultLockoutIPBurst {
+		t.Fatalf("SEC-13 regression: expected allowed calls in (0, %d], got allowed=%d throttled=%d", defaultLockoutIPBurst, allowed, throttled)
+	}
+	if throttled == 0 {
+		t.Fatalf("SEC-13 regression: legacy Check/RecordFailure failed open under saturation (allowed=%d, throttled=0)", allowed)
 	}
 	if sat.Len() != 4 {
 		t.Fatalf("expected saturated Len == 4, got %d", sat.Len())
@@ -961,6 +984,134 @@ func TestLockoutFullTablePoliciesFailClosedAndFailOpen(t *testing.T) {
 		}
 		if l, r := sat.Check("alice"); !l || r != time.Minute {
 			t.Fatalf("SEC-6 regression under LockoutFailOpen: alice = (%v, %v)", l, r)
+		}
+	})
+}
+
+func TestLegacyLockoutSaturationThrottles(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	t.Run("default LockoutFallbackIP throttles legacy Check and RecordFailure", func(t *testing.T) {
+		const maxEntries = 50
+		const ipBurst = 10
+		lo := NewAccountLockout(LockoutConfig{
+			MaxAttempts: 2,
+			Window:      15 * time.Minute,
+			BaseLockout: 5 * time.Minute,
+			MaxLockout:  time.Hour,
+			MaxEntries:  maxEntries,
+			IPRate:      1.0,
+			IPBurst:     ipBurst,
+			Now:         func() time.Time { return now },
+		})
+
+		// Fill all 50 slots with actively locked entries via legacy RecordFailure.
+		for i := 0; i < maxEntries; i++ {
+			acct := "victim-" + strconv.Itoa(i)
+			lo.RecordFailure(acct)
+			if l, r := lo.RecordFailure(acct); !l || r != 5*time.Minute {
+				t.Fatalf("expected %s locked for 5m, got (%v, %v)", acct, l, r)
+			}
+		}
+		if lo.Len() != maxEntries {
+			t.Fatalf("expected saturated Len=%d, got %d", maxEntries, lo.Len())
+		}
+
+		// Simulate 100 brute-force guesses against unknown accounts via legacy
+		// Check + RecordFailure without client IP. Previously all 100/100 passed.
+		allowedChecks, blockedChecks := 0, 0
+		allowedFailures, blockedFailures := 0, 0
+		for i := 0; i < 100; i++ {
+			target := "guess-" + strconv.Itoa(i)
+			if l, r := lo.Check(target); l {
+				if r <= 0 {
+					t.Fatalf("expected positive retryAfter on blocked Check(%s), got %v", target, r)
+				}
+				blockedChecks++
+			} else {
+				allowedChecks++
+			}
+			if l, r := lo.RecordFailure(target); l {
+				if r <= 0 {
+					t.Fatalf("expected positive retryAfter on blocked RecordFailure(%s), got %v", target, r)
+				}
+				blockedFailures++
+			} else {
+				allowedFailures++
+			}
+		}
+
+		totalAllowed := allowedChecks + allowedFailures
+		if totalAllowed != ipBurst {
+			t.Fatalf("SEC-13 regression: expected total allowed=%d (burst), got allowedChecks=%d allowedFailures=%d (total=%d) blockedChecks=%d blockedFailures=%d",
+				ipBurst, allowedChecks, allowedFailures, totalAllowed, blockedChecks, blockedFailures)
+		}
+		if blockedChecks == 0 || blockedFailures == 0 {
+			t.Fatalf("SEC-13 regression: expected both Check and RecordFailure to throttle, got blockedChecks=%d blockedFailures=%d",
+				blockedChecks, blockedFailures)
+		}
+
+		// SEC-6: all actively locked entries remain intact.
+		if l, r := lo.Check("victim-0"); !l || r != 5*time.Minute {
+			t.Fatalf("SEC-6 regression: victim-0 unlocked or altered: (%v, %v)", l, r)
+		}
+
+		// Verify isolation from IP-scoped callers: a legitimate IP is NOT
+		// affected by legacy callers exhausting "__no_ip__".
+		if l, r := lo.CheckIP("legit-new", "203.0.113.42"); l || r != 0 {
+			t.Fatalf("expected legitimate IP unaffected by __no_ip__ bucket exhaustion, got (%v, %v)", l, r)
+		}
+	})
+
+	t.Run("explicit LockoutFailClosed blocks all legacy guesses", func(t *testing.T) {
+		const maxEntries = 10
+		lo := NewAccountLockout(LockoutConfig{
+			MaxAttempts:     2,
+			Window:          15 * time.Minute,
+			BaseLockout:     5 * time.Minute,
+			MaxEntries:      maxEntries,
+			FullTablePolicy: LockoutFailClosed,
+			Now:             func() time.Time { return now },
+		})
+		for i := 0; i < maxEntries; i++ {
+			acct := "vc-" + strconv.Itoa(i)
+			lo.RecordFailure(acct)
+			lo.RecordFailure(acct)
+		}
+		for i := 0; i < 100; i++ {
+			target := "fc-guess-" + strconv.Itoa(i)
+			if l, r := lo.Check(target); !l || r <= 0 {
+				t.Fatalf("LockoutFailClosed Check(%s) = (%v, %v), want blocked", target, l, r)
+			}
+			if l, r := lo.RecordFailure(target); !l || r <= 0 {
+				t.Fatalf("LockoutFailClosed RecordFailure(%s) = (%v, %v), want blocked", target, l, r)
+			}
+		}
+	})
+
+	t.Run("explicit LockoutFailOpen still allows legacy guesses", func(t *testing.T) {
+		const maxEntries = 10
+		lo := NewAccountLockout(LockoutConfig{
+			MaxAttempts:     2,
+			Window:          15 * time.Minute,
+			BaseLockout:     5 * time.Minute,
+			MaxEntries:      maxEntries,
+			FullTablePolicy: LockoutFailOpen,
+			Now:             func() time.Time { return now },
+		})
+		for i := 0; i < maxEntries; i++ {
+			acct := "vo-" + strconv.Itoa(i)
+			lo.RecordFailure(acct)
+			lo.RecordFailure(acct)
+		}
+		for i := 0; i < 100; i++ {
+			target := "fo-guess-" + strconv.Itoa(i)
+			if l, r := lo.Check(target); l || r != 0 {
+				t.Fatalf("LockoutFailOpen Check(%s) = (%v, %v), want allowed", target, l, r)
+			}
+			if l, r := lo.RecordFailure(target); l || r != 0 {
+				t.Fatalf("LockoutFailOpen RecordFailure(%s) = (%v, %v), want allowed", target, l, r)
+			}
 		}
 	})
 }

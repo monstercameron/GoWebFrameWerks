@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 // ElRef holds a safe, portable reference to a mounted DOM element.
@@ -103,7 +104,8 @@ func Ref(ref *ElRef) Item {
 }
 
 // OnMount registers fn to run post-mount or post-hydration with the owning scope
-// context and a bound *ElRef.
+// context and a bound *ElRef. The *ElRef is automatically cleared when the owning
+// rx.Owner disposes so closures cannot retain detached DOM handles past unmount.
 func OnMount(fn func(ctx context.Context, el *ElRef)) Item {
 	if fn == nil {
 		return nil
@@ -112,6 +114,11 @@ func OnMount(fn func(ctx context.Context, el *ElRef)) Item {
 		Fn: func(ctx context.Context, handle view.ElementHandle) {
 			ref := &ElRef{}
 			ref.Bind(handle)
+			if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+				o.OnCleanup(func() {
+					ref.Bind(nil)
+				})
+			}
 			fn(ctx, ref)
 		},
 	}

@@ -640,3 +640,303 @@ func GoodWebHandlers(ctx context.Context, rec *media.Recorder) h.Node {
 		}
 	})
 }
+
+func TestVetTWTransformUtilitiesAndRunTWVet(t *testing.T) {
+	t.Run("accepts_all_transform_origin_order_and_negative_utilities", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/modal.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func Modal(open *rx.Signal[bool]) h.Node {
+	return h.Div(
+		tw.Class("fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"),
+		tw.Class("translate-x-4 translate-y-[12px] -translate-x-[2rem] translate-x-full -translate-y-full translate-x-0.5 translate-y-px"),
+		tw.Class("rotate-0 rotate-45 -rotate-90 rotate-12.5 -rotate-[0.5turn]"),
+		tw.Class("scale-0 scale-95 scale-100 scale-x-50 -scale-y-100 -scale-[1.25]"),
+		tw.Class("skew-x-6 -skew-y-3 skew-x-[15deg] -skew-y-[0.2rad]"),
+		tw.Class("origin-center origin-top origin-top-right origin-right origin-bottom-right origin-bottom origin-bottom-left origin-left origin-top-left origin-[33%_75%]"),
+		tw.Class("order-first order-last order-none order-1 order-12 -order-2 order-[99] -order-[5]"),
+		tw.Class("transform transform-none transform-gpu"),
+		tw.ClassWhen(open.Get, "md:hover:-translate-x-1/2 dark:focus-visible:scale-105 sm:-rotate-45"),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TW-CLASS"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-TW-CLASS diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+
+		twRes, err := RunTWVet(dir)
+		if err != nil {
+			t.Fatalf("RunTWVet() err = %v", err)
+		}
+		if twRes.FilesScanned != 1 {
+			t.Fatalf("RunTWVet FilesScanned = %d, want 1", twRes.FilesScanned)
+		}
+		if len(twRes.Diagnostics) != 0 {
+			t.Fatalf("RunTWVet expected 0 diagnostics, got %+v", twRes.Diagnostics)
+		}
+	})
+
+	t.Run("rejects_invalid_and_unsafe_transform_tokens", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_transform.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+func BadTransform() h.Node {
+	return h.Div(
+		tw.Class("translate-x-auto translate-4 translate-x-[url(javascript:alert(1))] -translate-x-[expression(alert(1))]"),
+		tw.Class("rotate-abc rotate-[10deg;color:red] scale-z-50 scale-[url(x)]"),
+		tw.Class("skew-6 skew-x-[</style><script>] origin-diagonal order-0 -order-first -order-last -order-none"),
+		tw.Class("tranlsate-x-4 -rotat-45"),
+	)
+}
+`)
+		res, err := RunTWVet(dir)
+		if err != nil {
+			t.Fatalf("RunTWVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TW-CLASS"); got != 17 {
+			t.Fatalf("expected 17 FW-VET-TW-CLASS diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+		var sawTranslateHint, sawRotateHint bool
+		for _, d := range res.Diagnostics {
+			if strings.Contains(d.Message, `"tranlsate-x-4"`) && strings.Contains(d.Hint, `Did you mean "translate-x-4"?`) {
+				sawTranslateHint = true
+			}
+			if strings.Contains(d.Message, `"-rotat-45"`) && strings.Contains(d.Hint, `Did you mean "-rotate-45"?`) {
+				sawRotateHint = true
+			}
+		}
+		if !sawTranslateHint || !sawRotateHint {
+			t.Fatalf("expected typo suggestions for translate/rotate (translate=%v, rotate=%v): %+v", sawTranslateHint, sawRotateHint, res.Diagnostics)
+		}
+	})
+
+	t.Run("RunTWVet_skips_test_and_ignored_dirs_and_only_runs_tw_check", func(t *testing.T) {
+		dir := t.TempDir()
+		// Package-level rx.New should NOT trigger FW-VET-GLOBAL-SIGNAL in RunTWVet, only FW-VET-TW-CLASS.
+		writeTempGoFile(t, dir, "ui/app.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+var globalSig = rx.New(1)
+
+func App() h.Node {
+	_ = globalSig
+	return h.Div(tw.Class("flex bogus-tw-class"))
+}
+`)
+		// Should be skipped because it is a _test.go file.
+		writeTempGoFile(t, dir, "ui/app_test.go", `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/css/tw"
+
+func testHelper() { _ = tw.Class("totally-ignored-in-tests") }
+`)
+		// Should be skipped because it lives under .fw/.
+		writeTempGoFile(t, dir, ".fw/generated.go", `package fwgen
+
+import "github.com/monstercameron/GoWebFrameWerks/css/tw"
+
+func gen() { _ = tw.Class("totally-ignored-in-fw-dir") }
+`)
+
+		res, err := RunTWVet(dir)
+		if err != nil {
+			t.Fatalf("RunTWVet() err = %v", err)
+		}
+		if res.FilesScanned != 1 {
+			t.Fatalf("RunTWVet FilesScanned = %d, want 1", res.FilesScanned)
+		}
+		if len(res.Diagnostics) != 1 || res.Diagnostics[0].Code != "FW-VET-TW-CLASS" {
+			t.Fatalf("RunTWVet diagnostics = %+v, want exactly 1 FW-VET-TW-CLASS", res.Diagnostics)
+		}
+	})
+}
+
+func TestVetExpandedWebBlockingPLT18(t *testing.T) {
+	t.Run("flags_new_device_pwa_media_idb_calls", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/plt18_bad.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
+	"github.com/monstercameron/GoWebFrameWerks/web/media"
+	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
+)
+
+func BadPLT18(ctx context.Context, db *idb.DB) h.Node {
+	return h.Div(
+		h.Button(h.OnClick(func(_ h.Event) {
+			_, _ = device.ReadText(ctx)
+			_ = device.WriteText(ctx, "hi")
+			_ = device.RequestPointerLock(ctx)
+			_ = device.ExitPointerLock(ctx)
+			_ = pwa.Update(ctx)
+			_ = pwa.Unregister(ctx)
+			_, _ = media.GetDisplayMedia(ctx)
+		})),
+		h.Button(h.OnKeyDown(func(_ h.Event) {
+			_ = idb.PutMany(ctx, db, "items", nil)
+			_ = idb.DeleteMany(ctx, db, "items", nil)
+			_ = idb.Replace(ctx, db, "items", nil)
+		})),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-BLOCKING-HANDLER"); got != 10 {
+			t.Fatalf("got %d FW-VET-BLOCKING-HANDLER diagnostics, want 10: %+v", got, res.Diagnostics)
+		}
+	})
+
+	t.Run("clean_when_wrapped_in_app_go", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/plt18_clean.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
+	"github.com/monstercameron/GoWebFrameWerks/web/media"
+	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
+)
+
+func CleanPLT18(ctx context.Context, db *idb.DB) h.Node {
+	return h.Button(h.Click(func() {
+		app.Go(ctx, func(c context.Context) {
+			_, _ = device.ReadText(c)
+			_ = device.WriteText(c, "ok")
+			_ = device.RequestPointerLock(c)
+			_ = device.ExitPointerLock(c)
+			_ = pwa.Update(c)
+			_ = pwa.Unregister(c)
+			_, _ = media.GetDisplayMedia(c)
+			_ = idb.PutMany(c, db, "items", nil)
+			_ = idb.DeleteMany(c, db, "items", nil)
+			_ = idb.Replace(c, db, "items", nil)
+		})
+	}))
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-BLOCKING-HANDLER"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-BLOCKING-HANDLER diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}
+
+func TestVetAuthLegacyLockoutSEC13(t *testing.T) {
+	dir := t.TempDir()
+	writeTempGoFile(t, dir, "server/auth_check.go", `package server
+
+import (
+	"net/http"
+
+	"github.com/monstercameron/GoWebFrameWerks/auth"
+)
+
+func HandleLogin(w http.ResponseWriter, r *http.Request, lock *auth.AccountLockout, user string) {
+	_, _ = lock.Check(user)
+	_, _ = lock.RecordFailure(user)
+	// IP-aware calls must not warn.
+	_, _ = lock.CheckIP(user, r.RemoteAddr)
+	_, _ = lock.RecordFailureIP(user, r.RemoteAddr)
+	_, _ = lock.CheckRequest(r, user)
+	_, _ = lock.RecordFailureRequest(r, user)
+}
+`)
+	res, err := RunVet(dir)
+	if err != nil {
+		t.Fatalf("RunVet() err = %v", err)
+	}
+	var got []string
+	for _, d := range res.Diagnostics {
+		if d.Code == "FW-VET-AUTH-LEGACY-LOCKOUT" {
+			if d.Severity != "warning" {
+				t.Errorf("expected warning severity, got %q", d.Severity)
+			}
+			got = append(got, d.Message+" | "+d.Hint)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d FW-VET-AUTH-LEGACY-LOCKOUT diagnostics, want 2: %+v", len(got), res.Diagnostics)
+	}
+	joined := strings.Join(got, "\n")
+	if !strings.Contains(joined, "CheckWithIP") || !strings.Contains(joined, "RecordFailureWithIP") {
+		t.Fatalf("expected hints referencing CheckWithIP and RecordFailureWithIP, got:\n%s", joined)
+	}
+}
+
+func TestVetIDBDestructiveMigrationDATA8(t *testing.T) {
+	dir := t.TempDir()
+	writeTempGoFile(t, dir, "client/migrate.go", `package client
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
+)
+
+func OpenDB(ctx context.Context) (*idb.DB, error) {
+	return idb.Open(ctx, "appdb", 2, func(u *idb.Upgrader) error {
+		if err := u.CreateStore("v2_items", "id"); err != nil {
+			return err
+		}
+		if err := u.DeleteStore("legacy_items"); err != nil {
+			return err
+		}
+		return u.DeleteIndex("v2_items", "old_idx")
+	})
+}
+`)
+	res, err := RunVet(dir)
+	if err != nil {
+		t.Fatalf("RunVet() err = %v", err)
+	}
+	var got int
+	for _, d := range res.Diagnostics {
+		if d.Code == "FW-VET-IDB-DESTRUCTIVE-MIGRATION" {
+			got++
+			if d.Severity != "warning" {
+				t.Errorf("expected warning severity, got %q", d.Severity)
+			}
+			if !strings.Contains(strings.ToLower(d.Hint), "additive") || !strings.Contains(strings.ToLower(d.Hint), "rollback") {
+				t.Errorf("expected rollback/additive guidance in hint, got %q", d.Hint)
+			}
+		}
+	}
+	if got != 2 {
+		t.Fatalf("got %d FW-VET-IDB-DESTRUCTIVE-MIGRATION diagnostics, want 2: %+v", got, res.Diagnostics)
+	}
+}

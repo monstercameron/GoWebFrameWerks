@@ -54,7 +54,7 @@ func (r *MatchResult) SetPageOwner(o *rx.Owner) {
 	}
 }
 
-const notFoundWarnCode = "FW-ROUTER-NOT-FOUND"
+const notFoundWarnCode = string(errcode.RouterNotFound)
 
 func defaultNotFoundNode(path string) h.Node {
 	if path == "" {

@@ -564,3 +564,923 @@ func TestOpenWithFallbackExcludesVersionError(t *testing.T) {
 		t.Fatal("isFallbackOpenError must return false for wrapped VersionError")
 	}
 }
+
+type failingColNoteCodec struct {
+	failTitle string
+	err       error
+}
+
+func (f failingColNoteCodec) Encode(n colNote) ([]byte, error) {
+	if n.Title == f.failTitle {
+		return nil, f.err
+	}
+	return (colNoteCodec{}).Encode(n)
+}
+
+func (f failingColNoteCodec) Decode(data []byte) (colNote, error) {
+	return (colNoteCodec{}).Decode(data)
+}
+
+func TestCollectionPutManyAndDeleteMany(t *testing.T) {
+	// 1. Nil receiver and empty slice edge cases.
+	var nilCol *Collection[colNote]
+	var nilPutErr, nilDelErr error
+	nilCol.PutMany([]colNote{{ID: "x"}}, func(err error) { nilPutErr = err })
+	if !errors.Is(nilPutErr, ErrClosed) {
+		t.Fatalf("nil PutMany err = %v, want ErrClosed", nilPutErr)
+	}
+	nilCol.DeleteMany([]string{"x"}, func(err error) { nilDelErr = err })
+	if !errors.Is(nilDelErr, ErrClosed) {
+		t.Fatalf("nil DeleteMany err = %v, want ErrClosed", nilDelErr)
+	}
+
+	mgr := NewMemoryManager()
+	hub := realtime.NewBroadcastHub()
+
+	ctxA, ownerA := rx.NewRootContext(WithManager(context.Background(), mgr))
+	defer ownerA.Dispose()
+	ctxB, ownerB := rx.NewRootContext(WithManager(context.Background(), mgr))
+	defer ownerB.Dispose()
+	ctxSpy, ownerSpy := rx.NewRootContext(context.Background())
+	defer ownerSpy.Dispose()
+
+	dbA := openNoteTestDB(t, ctxA, "bulk_notes_db")
+	dbB := openNoteTestDB(t, ctxB, "bulk_notes_db")
+
+	busA, err := realtime.OpenChannelWithHub(ctxA, hub, "bulk-sync")
+	if err != nil {
+		t.Fatalf("OpenChannelWithHub A: %v", err)
+	}
+	defer busA.Close()
+	busB, err := realtime.OpenChannelWithHub(ctxB, hub, "bulk-sync")
+	if err != nil {
+		t.Fatalf("OpenChannelWithHub B: %v", err)
+	}
+	defer busB.Close()
+	busSpy, err := realtime.OpenChannelWithHub(ctxSpy, hub, "bulk-sync")
+	if err != nil {
+		t.Fatalf("OpenChannelWithHub Spy: %v", err)
+	}
+	defer busSpy.Close()
+
+	var spyMu sync.Mutex
+	var spyMsgs []string
+	busSpy.OnMessage(func(data []byte) {
+		spyMu.Lock()
+		spyMsgs = append(spyMsgs, string(data))
+		spyMu.Unlock()
+	})
+	resetSpy := func() []string {
+		spyMu.Lock()
+		defer spyMu.Unlock()
+		cp := append([]string(nil), spyMsgs...)
+		spyMsgs = nil
+		return cp
+	}
+
+	lessDesc := func(a, b colNote) bool { return a.UpdatedAt > b.UpdatedAt }
+	colA := NewCollection(ctxA, dbA, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+		Equal: func(a, b colNote) bool { return a == b },
+		Less:  lessDesc,
+		Bus:   busA,
+	})
+	colB := NewCollection(ctxB, dbB, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+		Equal: func(a, b colNote) bool { return a == b },
+		Less:  lessDesc,
+		Bus:   busB,
+	})
+
+	// Empty PutMany / DeleteMany call onDone(nil) immediately with zero notifications.
+	emptyPutCalled := false
+	colA.PutMany(nil, func(err error) {
+		if err != nil {
+			t.Fatalf("empty PutMany err = %v", err)
+		}
+		emptyPutCalled = true
+	})
+	if !emptyPutCalled {
+		t.Fatal("empty PutMany did not invoke onDone synchronously")
+	}
+	emptyDelCalled := false
+	colA.DeleteMany(nil, func(err error) {
+		if err != nil {
+			t.Fatalf("empty DeleteMany err = %v", err)
+		}
+		emptyDelCalled = true
+	})
+	if !emptyDelCalled {
+		t.Fatal("empty DeleteMany did not invoke onDone synchronously")
+	}
+	if msgs := resetSpy(); len(msgs) != 0 {
+		t.Fatalf("empty PutMany/DeleteMany emitted broadcasts: %v", msgs)
+	}
+
+	// 2. Bulk PutMany with duplicate key (last wins), sorted order, single broadcast,
+	//    persistence in IDB, and cross-tab sync.
+	putManyDone := make(chan error, 1)
+	colA.PutMany([]colNote{
+		{ID: "n1", Title: "One", UpdatedAt: 10},
+		{ID: "n2", Title: "Two-Old", UpdatedAt: 20},
+		{ID: "n3", Title: "Three", UpdatedAt: 30},
+		{ID: "n2", Title: "Two-Win", UpdatedAt: 50}, // duplicate key: last wins
+		{ID: "n4", Title: "Four", UpdatedAt: 40},
+	}, func(err error) { putManyDone <- err })
+
+	// Optimistic list is immediately sorted & deduplicated.
+	opt := colA.List().PeekAll()
+	if len(opt) != 4 || opt[0].ID != "n2" || opt[0].Title != "Two-Win" || opt[1].ID != "n4" || opt[2].ID != "n3" || opt[3].ID != "n1" {
+		t.Fatalf("optimistic PutMany list = %+v, want [n2(Two-Win) n4 n3 n1]", opt)
+	}
+	if err := <-putManyDone; err != nil {
+		t.Fatalf("PutMany onDone err = %v", err)
+	}
+	if err := colB.Flush(ctxB); err != nil {
+		t.Fatalf("colB.Flush after PutMany: %v", err)
+	}
+
+	// Verify single broadcast notification.
+	if msgs := resetSpy(); len(msgs) != 1 || msgs[0] != "put-many" {
+		t.Fatalf("PutMany broadcasts = %v, want [put-many]", msgs)
+	}
+
+	// Verify persistence in IDB directly.
+	for _, want := range []colNote{
+		{ID: "n1", Title: "One", UpdatedAt: 10},
+		{ID: "n2", Title: "Two-Win", UpdatedAt: 50},
+		{ID: "n3", Title: "Three", UpdatedAt: 30},
+		{ID: "n4", Title: "Four", UpdatedAt: 40},
+	} {
+		got, found, err := Get[colNote](ctxA, dbA, "notes", want.ID, colNoteCodec{})
+		if err != nil || !found || got != want {
+			t.Fatalf("IDB Get(%q) = (%+v, %v, %v), want %+v", want.ID, got, found, err, want)
+		}
+	}
+
+	// Verify cross-tab sync in Tab B.
+	gotB := colB.List().PeekAll()
+	if len(gotB) != 4 || gotB[0].ID != "n2" || gotB[0].Title != "Two-Win" || gotB[1].ID != "n4" || gotB[2].ID != "n3" || gotB[3].ID != "n1" {
+		t.Fatalf("Tab B after PutMany = %+v, want [n2(Two-Win) n4 n3 n1]", gotB)
+	}
+
+	// 3. Bulk DeleteMany (with duplicate IDs), single broadcast, persistence, cross-tab sync.
+	delManyDone := make(chan error, 1)
+	colA.DeleteMany([]string{"n2", "n4", "n2"}, func(err error) { delManyDone <- err })
+	optAfterDel := colA.List().PeekAll()
+	if len(optAfterDel) != 2 || optAfterDel[0].ID != "n3" || optAfterDel[1].ID != "n1" {
+		t.Fatalf("optimistic DeleteMany list = %+v, want [n3 n1]", optAfterDel)
+	}
+	if err := <-delManyDone; err != nil {
+		t.Fatalf("DeleteMany onDone err = %v", err)
+	}
+	if err := colB.Flush(ctxB); err != nil {
+		t.Fatalf("colB.Flush after DeleteMany: %v", err)
+	}
+	if msgs := resetSpy(); len(msgs) != 1 || msgs[0] != "del-many" {
+		t.Fatalf("DeleteMany broadcasts = %v, want [del-many]", msgs)
+	}
+	for _, deletedID := range []string{"n2", "n4"} {
+		if _, found, err := Get[colNote](ctxA, dbA, "notes", deletedID, colNoteCodec{}); err != nil || found {
+			t.Fatalf("IDB Get(%q) after DeleteMany = (found=%v, err=%v), want not found", deletedID, found, err)
+		}
+	}
+	gotBAfterDel := colB.List().PeekAll()
+	if len(gotBAfterDel) != 2 || gotBAfterDel[0].ID != "n3" || gotBAfterDel[1].ID != "n1" {
+		t.Fatalf("Tab B after DeleteMany = %+v, want [n3 n1]", gotBAfterDel)
+	}
+
+	// 4. Unsorted PutMany preserves earliest insertSeq when deduplicating duplicate keys.
+	unsortedDB := openNoteTestDB(t, ctxA, "bulk_unsorted_db")
+	unsortedCol := NewCollection(ctxA, unsortedDB, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+	})
+	unsortedCol.PutMany([]colNote{
+		{ID: "first", Title: "v1", UpdatedAt: 1},
+		{ID: "second", Title: "v1", UpdatedAt: 2},
+		{ID: "first", Title: "v2", UpdatedAt: 3},
+	})
+	uOpt := unsortedCol.List().PeekAll()
+	if len(uOpt) != 2 || uOpt[0].ID != "first" || uOpt[0].Title != "v2" || uOpt[1].ID != "second" {
+		t.Fatalf("unsorted PutMany dedupe order = %+v, want [first(v2) second(v1)]", uOpt)
+	}
+	if err := unsortedCol.Flush(ctxA); err != nil {
+		t.Fatalf("unsorted Flush: %v", err)
+	}
+
+	// 5. Rollback on WriteTx error preserves newer concurrent Put.
+	errCodecBoom := errors.New("codec boom")
+	rbDB := openNoteTestDB(t, ctxA, "bulk_rollback_db")
+	if err := Put(ctxA, rbDB, "notes", "existing", colNote{ID: "existing", Title: "Keep", UpdatedAt: 5}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+	rbQ := NewWriteQueue(ctxA)
+	defer rbQ.Close()
+	rbCol := NewCollection(ctxA, rbDB, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: failingColNoteCodec{failTitle: "FAIL_ENCODE", err: errCodecBoom},
+		Key:   func(n colNote) string { return n.ID },
+		Less:  lessDesc,
+		Queue: rbQ,
+	})
+	if err := rbCol.Load(ctxA); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	rbQ.Enqueue(func(_ context.Context) error {
+		close(started)
+		<-release
+		return nil
+	})
+	<-started
+
+	batchErrCh := make(chan error, 1)
+	rbCol.PutMany([]colNote{
+		{ID: "k1", Title: "batch-k1", UpdatedAt: 100},
+		{ID: "k2", Title: "FAIL_ENCODE", UpdatedAt: 90},
+		{ID: "k3", Title: "batch-k3", UpdatedAt: 80},
+	}, func(err error) { batchErrCh <- err })
+
+	// Queue a newer concurrent Put for k1 before PutMany finishes.
+	newerErrCh := make(chan error, 1)
+	rbCol.Put(colNote{ID: "k1", Title: "newer-k1", UpdatedAt: 110}, func(err error) {
+		newerErrCh <- err
+	})
+
+	close(release)
+
+	if err := <-batchErrCh; !errors.Is(err, errCodecBoom) {
+		t.Fatalf("failed PutMany err = %v, want errCodecBoom", err)
+	}
+	if err := <-newerErrCh; err != nil {
+		t.Fatalf("concurrent newer Put err = %v, want nil", err)
+	}
+
+	// k2 and k3 must be rolled back (and absent from IDB), while k1(newer-k1) and existing remain.
+	rbList := rbCol.List().PeekAll()
+	if len(rbList) != 2 || rbList[0].ID != "k1" || rbList[0].Title != "newer-k1" || rbList[1].ID != "existing" {
+		t.Fatalf("after PutMany rollback + concurrent Put, List = %+v, want [k1(newer-k1) existing]", rbList)
+	}
+	for _, absent := range []string{"k2", "k3"} {
+		if _, found, err := Get[colNote](ctxA, rbDB, "notes", absent, colNoteCodec{}); err != nil || found {
+			t.Fatalf("rolled-back PutMany item %q persisted in IDB: found=%v err=%v", absent, found, err)
+		}
+	}
+	if gotK1, found, err := Get[colNote](ctxA, rbDB, "notes", "k1", colNoteCodec{}); err != nil || !found || gotK1.Title != "newer-k1" {
+		t.Fatalf("IDB Get(k1) = (%+v, %v, %v), want newer-k1", gotK1, found, err)
+	}
+
+	// 6. DeleteMany rollback on error preserves newer concurrent Put until that Put resolves.
+	started2 := make(chan struct{})
+	release2 := make(chan struct{})
+	rbQ.Enqueue(func(_ context.Context) error {
+		close(started2)
+		<-release2
+		return nil
+	})
+	<-started2
+
+	delRbErrCh := make(chan error, 1)
+	var listAtDelRollback []colNote
+	rbCol.DeleteMany([]string{"k1", "existing"}, func(err error) {
+		listAtDelRollback = rbCol.List().PeekAll()
+		delRbErrCh <- err
+	})
+	putDuringDelErrCh := make(chan error, 1)
+	rbCol.Put(colNote{ID: "k1", Title: "after-del-put", UpdatedAt: 120}, func(err error) {
+		putDuringDelErrCh <- err
+	})
+
+	// Close DB so both queued ops fail.
+	_ = rbDB.Close()
+	close(release2)
+
+	if err := <-delRbErrCh; !errors.Is(err, ErrClosed) {
+		t.Fatalf("failed DeleteMany err = %v, want ErrClosed", err)
+	}
+	// At the moment DeleteMany rolled back, existing was restored while k1 kept the newer pending Put.
+	if len(listAtDelRollback) != 2 || listAtDelRollback[0].ID != "k1" || listAtDelRollback[0].Title != "after-del-put" || listAtDelRollback[1].ID != "existing" {
+		t.Fatalf("List at DeleteMany rollback = %+v, want [k1(after-del-put) existing]", listAtDelRollback)
+	}
+	if err := <-putDuringDelErrCh; !errors.Is(err, ErrClosed) {
+		t.Fatalf("failed subsequent Put err = %v, want ErrClosed", err)
+	}
+	// After subsequent Put also fails, k1 rolls back to persisted newer-k1.
+	finalRb := rbCol.List().PeekAll()
+	if len(finalRb) != 2 || finalRb[0].ID != "k1" || finalRb[0].Title != "newer-k1" || finalRb[1].ID != "existing" {
+		t.Fatalf("final List after both rollbacks = %+v, want [k1(newer-k1) existing]", finalRb)
+	}
+}
+
+func TestCollectionPutManyPerformanceAndLinearity(t *testing.T) {
+	ctx := testCtx(t)
+
+	// 1. Insert 4,000 items via PutMany (sorted) and verify correctness + <1s runtime.
+	dbBulk := openNoteTestDB(t, ctx, "perf_put_many_db")
+	lessDesc := func(a, b colNote) bool {
+		if a.UpdatedAt != b.UpdatedAt {
+			return a.UpdatedAt > b.UpdatedAt
+		}
+		return a.ID < b.ID
+	}
+	bulkCol := NewCollection(ctx, dbBulk, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+		Equal: func(a, b colNote) bool { return a == b },
+		Less:  lessDesc,
+	})
+
+	const bulkN = 4000
+	items := make([]colNote, bulkN)
+	for i := 0; i < bulkN; i++ {
+		// Scrambled timestamp order so sorting does real work.
+		ts := int64((i*7919 + 17) % bulkN)
+		items[i] = colNote{
+			ID:        "item-" + strconv.Itoa(i),
+			Title:     "Note " + strconv.Itoa(i),
+			UpdatedAt: ts,
+		}
+	}
+
+	startBulk := time.Now()
+	bulkCol.PutMany(items)
+	if err := bulkCol.Flush(ctx); err != nil {
+		t.Fatalf("PutMany Flush error: %v", err)
+	}
+	bulkElapsed := time.Since(startBulk)
+	if bulkElapsed >= time.Second {
+		t.Fatalf("PutMany(%d) + Flush took %v, want < 1s", bulkN, bulkElapsed)
+	}
+
+	gotBulk := bulkCol.List().PeekAll()
+	if len(gotBulk) != bulkN {
+		t.Fatalf("PutMany len = %d, want %d", len(gotBulk), bulkN)
+	}
+	for i := 1; i < len(gotBulk); i++ {
+		if lessDesc(gotBulk[i], gotBulk[i-1]) {
+			t.Fatalf("PutMany list not sorted at %d: prev=%+v cur=%+v", i, gotBulk[i-1], gotBulk[i])
+		}
+	}
+	var dbCount int
+	if err := dbBulk.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
+		Then(tx, Count(tx, "notes"), func(n int) error {
+			dbCount = n
+			return nil
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("Count after PutMany: %v", err)
+	}
+	if dbCount != bulkN {
+		t.Fatalf("IDB record count = %d, want %d", dbCount, bulkN)
+	}
+
+	// Bulk delete 2,000 items via DeleteMany and verify compaction + sorted order.
+	delIDs := make([]string, 0, bulkN/2)
+	for i := 0; i < bulkN; i += 2 {
+		delIDs = append(delIDs, "item-"+strconv.Itoa(i))
+	}
+	startDelMany := time.Now()
+	bulkCol.DeleteMany(delIDs)
+	if err := bulkCol.Flush(ctx); err != nil {
+		t.Fatalf("DeleteMany Flush error: %v", err)
+	}
+	if d := time.Since(startDelMany); d >= time.Second {
+		t.Fatalf("DeleteMany(%d) + Flush took %v, want < 1s", len(delIDs), d)
+	}
+	gotAfterDelMany := bulkCol.List().PeekAll()
+	if len(gotAfterDelMany) != bulkN/2 {
+		t.Fatalf("after DeleteMany len = %d, want %d", len(gotAfterDelMany), bulkN/2)
+	}
+	for i := 1; i < len(gotAfterDelMany); i++ {
+		if lessDesc(gotAfterDelMany[i], gotAfterDelMany[i-1]) {
+			t.Fatalf("after DeleteMany list not sorted at %d", i)
+		}
+	}
+
+	// 2. Verify 2,000 sequential Put calls with Less != nil stay fast and exact.
+	const seqN = 2000
+	dbSorted := openNoteTestDB(t, ctx, "perf_seq_sorted_db")
+	sortedCol := NewCollection(ctx, dbSorted, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+		Equal: func(a, b colNote) bool { return a == b },
+		Less:  func(a, b colNote) bool { return a.UpdatedAt < b.UpdatedAt },
+	})
+	startSorted := time.Now()
+	for i := 0; i < seqN; i++ {
+		ts := int64((i*1009 + 3) % seqN)
+		sortedCol.Put(colNote{
+			ID:        "s-" + strconv.Itoa(i),
+			Title:     "S " + strconv.Itoa(i),
+			UpdatedAt: ts,
+		})
+	}
+	// Also exercise in-place O(1) update (unchanged sort position) and move-left / move-right updates.
+	sortedCol.Put(colNote{ID: "s-0", Title: "S 0 updated same pos", UpdatedAt: 3})
+	sortedCol.Put(colNote{ID: "s-1", Title: "S 1 moved to front", UpdatedAt: -10})
+	sortedCol.Put(colNote{ID: "s-2", Title: "S 2 moved to back", UpdatedAt: seqN + 10})
+	sortedPutElapsed := time.Since(startSorted)
+	if sortedPutElapsed >= time.Second {
+		t.Fatalf("2,000 sequential sorted Puts took %v, want < 1s", sortedPutElapsed)
+	}
+
+	gotSorted := sortedCol.List().PeekAll()
+	if len(gotSorted) != seqN {
+		t.Fatalf("sorted seq Put len = %d, want %d", len(gotSorted), seqN)
+	}
+	if gotSorted[0].ID != "s-1" || gotSorted[seqN-1].ID != "s-2" {
+		t.Fatalf("sorted seq Put extremes = (first=%+v, last=%+v), want s-1 and s-2", gotSorted[0], gotSorted[seqN-1])
+	}
+	for i := 1; i < len(gotSorted); i++ {
+		if gotSorted[i].UpdatedAt < gotSorted[i-1].UpdatedAt {
+			t.Fatalf("sorted seq Put out of order at %d: %d < %d", i, gotSorted[i].UpdatedAt, gotSorted[i-1].UpdatedAt)
+		}
+	}
+	if err := sortedCol.Flush(ctx); err != nil {
+		t.Fatalf("sortedCol.Flush: %v", err)
+	}
+	// Reload from IDB and confirm exact match with incremental list.
+	if err := sortedCol.Reload(ctx); err != nil {
+		t.Fatalf("sortedCol.Reload: %v", err)
+	}
+	reloadedSorted := sortedCol.List().PeekAll()
+	if len(reloadedSorted) != seqN || reloadedSorted[0].ID != "s-1" || reloadedSorted[seqN-1].ID != "s-2" {
+		t.Fatalf("reloaded sorted mismatch: len=%d first=%+v last=%+v", len(reloadedSorted), reloadedSorted[0], reloadedSorted[seqN-1])
+	}
+
+	// 3. Verify 2,000 sequential Put calls with Less == nil stay fast and exact.
+	dbUnsorted := openNoteTestDB(t, ctx, "perf_seq_unsorted_db")
+	unsortedCol := NewCollection(ctx, dbUnsorted, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: colNoteCodec{},
+		Key:   func(n colNote) string { return n.ID },
+		Equal: func(a, b colNote) bool { return a == b },
+	})
+	startUnsorted := time.Now()
+	for i := 0; i < seqN; i++ {
+		unsortedCol.Put(colNote{
+			ID:        "u-" + strconv.Itoa(i),
+			Title:     "U " + strconv.Itoa(i),
+			UpdatedAt: int64(i),
+		})
+	}
+	// In-place update preserves insertion position.
+	unsortedCol.Put(colNote{ID: "u-500", Title: "U 500 edited", UpdatedAt: 9999})
+	unsortedPutElapsed := time.Since(startUnsorted)
+	if unsortedPutElapsed >= time.Second {
+		t.Fatalf("2,000 sequential unsorted Puts took %v, want < 1s", unsortedPutElapsed)
+	}
+	gotUnsorted := unsortedCol.List().PeekAll()
+	if len(gotUnsorted) != seqN {
+		t.Fatalf("unsorted seq Put len = %d, want %d", len(gotUnsorted), seqN)
+	}
+	if gotUnsorted[0].ID != "u-0" || gotUnsorted[500].ID != "u-500" || gotUnsorted[500].Title != "U 500 edited" || gotUnsorted[seqN-1].ID != "u-"+strconv.Itoa(seqN-1) {
+		t.Fatalf("unsorted seq Put order/edit mismatch: [0]=%+v [500]=%+v [last]=%+v", gotUnsorted[0], gotUnsorted[500], gotUnsorted[seqN-1])
+	}
+	if err := unsortedCol.Flush(ctx); err != nil {
+		t.Fatalf("unsortedCol.Flush: %v", err)
+	}
+}
+
+func TestCollectionSingleCopyRollbackAccuracy(t *testing.T) {
+	ctx := testCtx(t)
+	errBoom := errors.New("encode boom")
+	lessDesc := func(a, b colNote) bool {
+		if a.UpdatedAt != b.UpdatedAt {
+			return a.UpdatedAt > b.UpdatedAt
+		}
+		return a.ID < b.ID
+	}
+
+	// 1. Chained Put -> Put where 1st succeeds and 2nd fails restores 1st persisted
+	//    value (NOT the older pre-chain value) in sorted order.
+	db1 := openNoteTestDB(t, ctx, "single_copy_chain_db")
+	if err := Put(ctx, db1, "notes", "n1", colNote{ID: "n1", Title: "V0", UpdatedAt: 10}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctx, db1, "notes", "n2", colNote{ID: "n2", Title: "Other", UpdatedAt: 25}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+
+	q1 := NewWriteQueue(ctx)
+	defer q1.Close()
+	col1 := NewCollection(ctx, db1, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: failingColNoteCodec{failTitle: "FAIL", err: errBoom},
+		Key:   func(n colNote) string { return n.ID },
+		Equal: func(a, b colNote) bool { return a == b },
+		Less:  lessDesc,
+		Queue: q1,
+	})
+	if err := col1.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	q1.Enqueue(func(_ context.Context) error {
+		close(started)
+		<-release
+		return nil
+	})
+	<-started
+
+	put1Done := make(chan error, 1)
+	col1.Put(colNote{ID: "n1", Title: "V1", UpdatedAt: 30}, func(err error) { put1Done <- err })
+	put2Done := make(chan error, 1)
+	col1.Put(colNote{ID: "n1", Title: "FAIL", UpdatedAt: 5}, func(err error) { put2Done <- err })
+
+	// Optimistic list reflects the 2nd Put before queue drains.
+	opt := col1.List().PeekAll()
+	if len(opt) != 2 || opt[0].ID != "n2" || opt[1].ID != "n1" || opt[1].Title != "FAIL" {
+		t.Fatalf("optimistic chained Put list = %+v, want [n2 n1(FAIL)]", opt)
+	}
+
+	close(release)
+	if err := <-put1Done; err != nil {
+		t.Fatalf("1st Put err = %v, want nil", err)
+	}
+	if err := <-put2Done; !errors.Is(err, errBoom) {
+		t.Fatalf("2nd Put err = %v, want errBoom", err)
+	}
+
+	gotChain := col1.List().PeekAll()
+	if len(gotChain) != 2 || gotChain[0].ID != "n1" || gotChain[0].Title != "V1" || gotChain[0].UpdatedAt != 30 || gotChain[1].ID != "n2" {
+		t.Fatalf("after 2nd Put failure list = %+v, want [n1(V1,30) n2(Other,25)]", gotChain)
+	}
+
+	// 2. Put of a new key that fails removes it cleanly.
+	newFailDone := make(chan error, 1)
+	col1.Put(colNote{ID: "ghost", Title: "FAIL", UpdatedAt: 100}, func(err error) { newFailDone <- err })
+	if _, ok := col1.List().PeekKey("ghost"); !ok {
+		t.Fatal("expected ghost optimistically present before write fails")
+	}
+	if err := <-newFailDone; !errors.Is(err, errBoom) {
+		t.Fatalf("new key failed Put err = %v, want errBoom", err)
+	}
+	if _, ok := col1.List().PeekKey("ghost"); ok {
+		t.Fatal("failed new key Put left ghost in List()")
+	}
+
+	// 3. Chained Delete (succeeds) -> Put (fails) keeps key deleted.
+	startedDelPut := make(chan struct{})
+	releaseDelPut := make(chan struct{})
+	q1.Enqueue(func(_ context.Context) error {
+		close(startedDelPut)
+		<-releaseDelPut
+		return nil
+	})
+	<-startedDelPut
+
+	delOK := make(chan error, 1)
+	col1.Delete("n2", func(err error) { delOK <- err })
+	putFailAfterDel := make(chan error, 1)
+	col1.Put(colNote{ID: "n2", Title: "FAIL", UpdatedAt: 99}, func(err error) { putFailAfterDel <- err })
+	close(releaseDelPut)
+
+	if err := <-delOK; err != nil {
+		t.Fatalf("Delete(n2) err = %v, want nil", err)
+	}
+	if err := <-putFailAfterDel; !errors.Is(err, errBoom) {
+		t.Fatalf("Put(n2, FAIL) err = %v, want errBoom", err)
+	}
+	if _, ok := col1.List().PeekKey("n2"); ok {
+		t.Fatal("n2 should remain deleted after Delete succeeded and subsequent Put failed")
+	}
+
+	// 4. Chained Put (succeeds) -> Delete (fails) restores newly persisted item in sorted order.
+	startedPutDel := make(chan struct{})
+	releasePutDel := make(chan struct{})
+	q1.Enqueue(func(_ context.Context) error {
+		close(startedPutDel)
+		<-releasePutDel
+		return nil
+	})
+	<-startedPutDel
+
+	putN3Done := make(chan error, 1)
+	col1.Put(colNote{ID: "n3", Title: "PersistedN3", UpdatedAt: 40}, func(err error) { putN3Done <- err })
+	// Close DB between Put(n3) and Delete(n3) via an intermediate queue job so Put succeeds and Delete fails.
+	q1.Enqueue(func(_ context.Context) error {
+		return db1.Close()
+	})
+	delN3Done := make(chan error, 1)
+	col1.Delete("n3", func(err error) { delN3Done <- err })
+	close(releasePutDel)
+
+	if err := <-putN3Done; err != nil {
+		t.Fatalf("Put(n3) err = %v, want nil", err)
+	}
+	if err := <-delN3Done; !errors.Is(err, ErrClosed) {
+		t.Fatalf("Delete(n3) after close err = %v, want ErrClosed", err)
+	}
+	gotAfterDelFail := col1.List().PeekAll()
+	if len(gotAfterDelFail) != 2 || gotAfterDelFail[0].ID != "n3" || gotAfterDelFail[0].Title != "PersistedN3" || gotAfterDelFail[1].ID != "n1" {
+		t.Fatalf("after failed Delete(n3) list = %+v, want [n3(PersistedN3,40) n1(V1,30)]", gotAfterDelFail)
+	}
+	if len(col1.inner.pending) != 0 {
+		t.Fatalf("expected 0 pending entries after settlement, got %d", len(col1.inner.pending))
+	}
+
+	// 5. Load during in-flight Put preserves optimistic edit and refreshes rollback base
+	//    from the freshly loaded DB snapshot (both updated record and remotely deleted record).
+	db2 := openNoteTestDB(t, ctx, "single_copy_load_overlay_db")
+	if err := Put(ctx, db2, "notes", "k1", colNote{ID: "k1", Title: "Init", UpdatedAt: 10}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctx, db2, "notes", "k2", colNote{ID: "k2", Title: "Keep", UpdatedAt: 20}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctx, db2, "notes", "k4", colNote{ID: "k4", Title: "WillBeDeletedRemotely", UpdatedAt: 5}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+
+	q2 := NewWriteQueue(ctx)
+	defer q2.Close()
+	col2 := NewCollection(ctx, db2, CollectionOptions[colNote]{
+		Store: "notes",
+		Codec: failingColNoteCodec{failTitle: "FAIL", err: errBoom},
+		Key:   func(n colNote) string { return n.ID },
+		Equal: func(a, b colNote) bool { return a == b },
+		Less:  lessDesc,
+		Queue: q2,
+	})
+	if err := col2.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	startedLoad := make(chan struct{})
+	releaseLoad := make(chan struct{})
+	q2.Enqueue(func(_ context.Context) error {
+		close(startedLoad)
+		<-releaseLoad
+		return nil
+	})
+	<-startedLoad
+
+	// Mutate DB directly to simulate another tab writing before Load runs.
+	if err := Put(ctx, db2, "notes", "k1", colNote{ID: "k1", Title: "RemoteV2", UpdatedAt: 15}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctx, db2, "notes", "k3", colNote{ID: "k3", Title: "RemoteAdded", UpdatedAt: 25}, colNoteCodec{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(ctx, db2, "notes", "k4"); err != nil {
+		t.Fatal(err)
+	}
+
+	k1Done := make(chan error, 1)
+	col2.Put(colNote{ID: "k1", Title: "FAIL", UpdatedAt: 50}, func(err error) { k1Done <- err })
+	k4Done := make(chan error, 1)
+	col2.Put(colNote{ID: "k4", Title: "FAIL", UpdatedAt: 45}, func(err error) { k4Done <- err })
+
+	// Load while both Puts are still in flight.
+	if err := col2.Load(ctx); err != nil {
+		t.Fatalf("Load during in-flight Put error: %v", err)
+	}
+	duringLoad := col2.List().PeekAll()
+	if len(duringLoad) != 4 ||
+		duringLoad[0].ID != "k1" || duringLoad[0].Title != "FAIL" ||
+		duringLoad[1].ID != "k4" || duringLoad[1].Title != "FAIL" ||
+		duringLoad[2].ID != "k3" || duringLoad[2].Title != "RemoteAdded" ||
+		duringLoad[3].ID != "k2" {
+		t.Fatalf("during in-flight Load list = %+v, want [k1(FAIL,50) k4(FAIL,45) k3(RemoteAdded,25) k2(Keep,20)]", duringLoad)
+	}
+
+	// Release queue: both Puts fail and must roll back to the freshly loaded DB snapshot!
+	close(releaseLoad)
+	if err := <-k1Done; !errors.Is(err, errBoom) {
+		t.Fatalf("k1 Put err = %v, want errBoom", err)
+	}
+	if err := <-k4Done; !errors.Is(err, errBoom) {
+		t.Fatalf("k4 Put err = %v, want errBoom", err)
+	}
+
+	afterRb := col2.List().PeekAll()
+	if len(afterRb) != 3 ||
+		afterRb[0].ID != "k3" || afterRb[0].Title != "RemoteAdded" ||
+		afterRb[1].ID != "k2" || afterRb[1].Title != "Keep" ||
+		afterRb[2].ID != "k1" || afterRb[2].Title != "RemoteV2" || afterRb[2].UpdatedAt != 15 {
+		t.Fatalf("after refreshed-base rollback list = %+v, want [k3(25) k2(20) k1(RemoteV2,15)]", afterRb)
+	}
+	if _, ok := col2.List().PeekKey("k4"); ok {
+		t.Fatal("k4 should be absent after rollback because Load observed it deleted in DB")
+	}
+	if len(col2.inner.pending) != 0 {
+		t.Fatalf("expected 0 pending entries after settlement, got %d", len(col2.inner.pending))
+	}
+}
+
+type intTask struct {
+	ID       int64
+	Title    string
+	Priority int
+}
+
+func intTaskCodec() Codec[intTask] {
+	return RecordCodec[intTask](
+		1,
+		func(w *RecordWriter, t intTask) {
+			w.Int64(t.ID).String(t.Title).Int64(int64(t.Priority))
+		},
+		func(r *RecordReader) (intTask, error) {
+			return intTask{
+				ID:       r.Int64(),
+				Title:    r.String(),
+				Priority: int(r.Int64()),
+			}, r.Err()
+		},
+	)
+}
+
+func TestKeyedCollectionInt64CRUDAndCrossTabSync(t *testing.T) {
+	// 1. Nil receiver edge cases.
+	var nilCol *KeyedCollection[int64, intTask]
+	if nilCol.List() != nil || nilCol.Loading() != nil || nilCol.Err() != nil {
+		t.Fatal("expected nil signals/list on nil KeyedCollection")
+	}
+	if !errors.Is(nilCol.Load(context.Background()), ErrClosed) {
+		t.Fatal("expected ErrClosed from nil Load")
+	}
+	var nilErr error
+	nilCol.Put(intTask{ID: 1}, func(err error) { nilErr = err })
+	if !errors.Is(nilErr, ErrClosed) {
+		t.Fatalf("nil Put err = %v, want ErrClosed", nilErr)
+	}
+	nilCol.PutMany([]intTask{{ID: 1}}, func(err error) { nilErr = err })
+	if !errors.Is(nilErr, ErrClosed) {
+		t.Fatalf("nil PutMany err = %v, want ErrClosed", nilErr)
+	}
+	nilCol.Delete(1, func(err error) { nilErr = err })
+	if !errors.Is(nilErr, ErrClosed) {
+		t.Fatalf("nil Delete err = %v, want ErrClosed", nilErr)
+	}
+	nilCol.DeleteMany([]int64{1}, func(err error) { nilErr = err })
+	if !errors.Is(nilErr, ErrClosed) {
+		t.Fatalf("nil DeleteMany err = %v, want ErrClosed", nilErr)
+	}
+
+	mgr := NewMemoryManager()
+	hub := realtime.NewBroadcastHub()
+	codec := intTaskCodec()
+
+	ctxA, ownerA := rx.NewRootContext(WithManager(context.Background(), mgr))
+	defer ownerA.Dispose()
+	ctxB, ownerB := rx.NewRootContext(WithManager(context.Background(), mgr))
+	defer ownerB.Dispose()
+
+	dbA := openNoteTestDB(t, ctxA, "int64_tasks_db")
+	dbB := openNoteTestDB(t, ctxB, "int64_tasks_db")
+
+	// Seed two records directly in IDB using stringified int64 keys.
+	if err := Put(ctxA, dbA, "notes", "10", intTask{ID: 10, Title: "Seed Low", Priority: 1}, codec); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctxA, dbA, "notes", "20", intTask{ID: 20, Title: "Seed High", Priority: 5}, codec); err != nil {
+		t.Fatal(err)
+	}
+
+	busA, err := realtime.OpenChannelWithHub(ctxA, hub, "int64-tasks-sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busA.Close()
+	busB, err := realtime.OpenChannelWithHub(ctxB, hub, "int64-tasks-sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busB.Close()
+
+	less := func(a, b intTask) bool {
+		if a.Priority != b.Priority {
+			return a.Priority > b.Priority
+		}
+		return a.ID < b.ID
+	}
+
+	colA := NewKeyedCollection(ctxA, dbA, KeyedCollectionOptions[int64, intTask]{
+		Store:     "notes",
+		Codec:     codec,
+		Key:       func(t intTask) int64 { return t.ID },
+		FormatKey: func(id int64) string { return strconv.FormatInt(id, 10) },
+		Equal:     func(a, b intTask) bool { return a == b },
+		Less:      less,
+		Bus:       busA,
+	})
+	// Omit FormatKey on colB to verify automatic int64 key formatting fallback.
+	colB := NewKeyedCollection(ctxB, dbB, KeyedCollectionOptions[int64, intTask]{
+		Store: "notes",
+		Codec: codec,
+		Key:   func(t intTask) int64 { return t.ID },
+		Equal: func(a, b intTask) bool { return a == b },
+		Less:  less,
+		Bus:   busB,
+	})
+
+	// 2. Load verifies sorted order with native int64 keys.
+	if err := colA.Load(ctxA); err != nil {
+		t.Fatalf("colA.Load error: %v", err)
+	}
+	gotLoad := colA.List().PeekAll()
+	if len(gotLoad) != 2 || gotLoad[0].ID != 20 || gotLoad[1].ID != 10 {
+		t.Fatalf("colA after Load = %+v, want [20 10]", gotLoad)
+	}
+
+	// 3. Put inserts and propagates to Tab B via BroadcastChannel.
+	putDone := make(chan error, 1)
+	colA.Put(intTask{ID: 30, Title: "Urgent", Priority: 10}, func(err error) { putDone <- err })
+	if got, ok := colA.List().PeekKey(30); !ok || got.Title != "Urgent" {
+		t.Fatalf("optimistic Put(30) = (%+v, %v), want Urgent", got, ok)
+	}
+	if err := <-putDone; err != nil {
+		t.Fatalf("Put(30) err = %v", err)
+	}
+	if err := colB.Flush(ctxB); err != nil {
+		t.Fatalf("colB.Flush after Put: %v", err)
+	}
+	if gotB, ok := colB.List().PeekKey(30); !ok || gotB.Title != "Urgent" {
+		t.Fatalf("Tab B after Put(30) = (%+v, %v), want Urgent", gotB, ok)
+	}
+	if dbRec, found, err := Get[intTask](ctxA, dbA, "notes", "30", codec); err != nil || !found || dbRec.Title != "Urgent" {
+		t.Fatalf("IDB Get(\"30\") = (%+v, %v, %v), want Urgent", dbRec, found, err)
+	}
+
+	// 4. PutMany with duplicate int64 key (last wins), sorted order, and cross-tab sync.
+	putManyDone := make(chan error, 1)
+	colA.PutMany([]intTask{
+		{ID: 40, Title: "Forty-Old", Priority: 2},
+		{ID: 50, Title: "Fifty", Priority: 8},
+		{ID: 40, Title: "Forty-Win", Priority: 9},
+		{ID: 10, Title: "Seed Low Promoted", Priority: 7},
+	}, func(err error) { putManyDone <- err })
+	if err := <-putManyDone; err != nil {
+		t.Fatalf("PutMany err = %v", err)
+	}
+	if err := colB.Flush(ctxB); err != nil {
+		t.Fatalf("colB.Flush after PutMany: %v", err)
+	}
+
+	wantOrder := []int64{30, 40, 50, 10, 20}
+	for name, col := range map[string]*KeyedCollection[int64, intTask]{"A": colA, "B": colB} {
+		all := col.List().PeekAll()
+		if len(all) != len(wantOrder) {
+			t.Fatalf("Tab %s len = %d (%+v), want %d", name, len(all), all, len(wantOrder))
+		}
+		for i, wantID := range wantOrder {
+			if all[i].ID != wantID {
+				t.Fatalf("Tab %s[%d].ID = %d, want %d (all=%+v)", name, i, all[i].ID, wantID, all)
+			}
+		}
+		if item40, ok := col.List().PeekKey(40); !ok || item40.Title != "Forty-Win" {
+			t.Fatalf("Tab %s key 40 = (%+v, %v), want Forty-Win", name, item40, ok)
+		}
+	}
+
+	// 5. Delete from Tab B (using defaultFormatKey) propagates to Tab A.
+	delDone := make(chan error, 1)
+	colB.Delete(50, func(err error) { delDone <- err })
+	if err := <-delDone; err != nil {
+		t.Fatalf("colB.Delete(50) err = %v", err)
+	}
+	if err := colA.Flush(ctxA); err != nil {
+		t.Fatalf("colA.Flush after Delete: %v", err)
+	}
+	if _, ok := colA.List().PeekKey(50); ok {
+		t.Fatal("Tab A still contains key 50 after Tab B Delete")
+	}
+
+	// 6. DeleteMany (with duplicate keys) propagates to Tab B and removes from IDB.
+	delManyDone := make(chan error, 1)
+	colA.DeleteMany([]int64{10, 40, 10}, func(err error) { delManyDone <- err })
+	if err := <-delManyDone; err != nil {
+		t.Fatalf("colA.DeleteMany err = %v", err)
+	}
+	if err := colB.Flush(ctxB); err != nil {
+		t.Fatalf("colB.Flush after DeleteMany: %v", err)
+	}
+	for name, col := range map[string]*KeyedCollection[int64, intTask]{"A": colA, "B": colB} {
+		all := col.List().PeekAll()
+		if len(all) != 2 || all[0].ID != 30 || all[1].ID != 20 {
+			t.Fatalf("Tab %s after DeleteMany = %+v, want [30 20]", name, all)
+		}
+		if len(col.pending) != 0 {
+			t.Fatalf("Tab %s pending = %d, want 0", name, len(col.pending))
+		}
+	}
+	for _, deletedKey := range []string{"10", "40", "50"} {
+		if _, found, err := Get[intTask](ctxA, dbA, "notes", deletedKey, codec); err != nil || found {
+			t.Fatalf("IDB still contains deleted key %q: found=%v err=%v", deletedKey, found, err)
+		}
+	}
+}

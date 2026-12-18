@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"slices"
@@ -121,6 +122,7 @@ func serveUpload(
 	mws []Middleware,
 	reqID string,
 	errorLogger func(string, error),
+	logger *slog.Logger,
 ) {
 	if req.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, &StatusError{
@@ -154,6 +156,14 @@ func serveUpload(
 	if err := req.ParseMultipartForm(maxMem); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
+			if logger != nil {
+				logger.WarnContext(req.Context(), "rpc payload too large",
+					"event", "payload_too_large",
+					"code", string(errcode.RPCTooLarge),
+					"procedure", m.name,
+					"request_id", reqID,
+				)
+			}
 			writeJSONError(w, http.StatusRequestEntityTooLarge, &StatusError{
 				Status:  http.StatusRequestEntityTooLarge,
 				Code:    string(errcode.RPCTooLarge),
@@ -311,6 +321,7 @@ func serveUpload(
 			if status < 100 || status > 599 {
 				status = http.StatusBadRequest
 			}
+			logStatusError(req.Context(), logger, se, status, m.name, reqID)
 			writeJSONError(w, status, se)
 			return
 		}
@@ -318,6 +329,7 @@ func serveUpload(
 			writeSanitizedError(w, http.StatusGatewayTimeout, string(errcode.RPCTimeout), reqID)
 			return
 		}
+		logInternalRPCError(req.Context(), logger, m.name, reqID, err)
 		if errorLogger != nil {
 			errorLogger(reqID, err)
 		}
@@ -327,6 +339,7 @@ func serveUpload(
 
 	encodedOut, err := m.encode(out)
 	if err != nil {
+		logInternalRPCError(req.Context(), logger, m.name, reqID, err)
 		if errorLogger != nil {
 			errorLogger(reqID, err)
 		}

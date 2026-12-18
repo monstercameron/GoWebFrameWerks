@@ -1046,6 +1046,83 @@ func TestResponsiveBreakpointCascadeOrder(t *testing.T) {
 	}
 }
 
+func TestGridHelpersAndValidation(t *testing.T) {
+	// GridRows clamping (matches GridCols)
+	if got := css.Style(css.GridRows(3)).StyleEntries()[0].CSS; !strings.Contains(got, "grid-template-rows:repeat(3,minmax(0,1fr))") {
+		t.Errorf("GridRows(3) got %q", got)
+	}
+	for _, n := range []int{0, -1, -10} {
+		if got := css.Style(css.GridRows(n)).StyleEntries()[0].CSS; !strings.Contains(got, "grid-template-rows:repeat(1,minmax(0,1fr))") {
+			t.Errorf("GridRows(%d) not clamped to 1: got %q", n, got)
+		}
+	}
+
+	cases := []struct {
+		name string
+		rule css.Rule
+		want string
+	}{
+		{"GridTemplateCols", css.GridTemplateCols("240px minmax(0, 1fr)"), "grid-template-columns:240px minmax(0, 1fr)"},
+		{"GridTemplateRows", css.GridTemplateRows("auto minmax(0, 1fr)"), "grid-template-rows:auto minmax(0, 1fr)"},
+		{"GridTemplateAreas", css.GridTemplateAreas("\"header header\"\n\"nav main\""), "grid-template-areas:\"header header\"\n\"nav main\""},
+		{"GridColSpan", css.GridCol("1 / -1"), "grid-column:1 / -1"},
+		{"GridColKeyword", css.GridCol("span 2"), "grid-column:span 2"},
+		{"GridRow", css.GridRow("2 / span 3"), "grid-row:2 / span 3"},
+		{"GridArea", css.GridArea("main"), "grid-area:main"},
+		{"GridAutoFlow", css.GridAutoFlow("row dense"), "grid-auto-flow:row dense"},
+		{"GridAutoCols", css.GridAutoCols("minmax(120px, auto)"), "grid-auto-columns:minmax(120px, auto)"},
+		{"GridAutoRows", css.GridAutoRows("minmax(48px, auto)"), "grid-auto-rows:minmax(48px, auto)"},
+		{"PlaceItems", css.PlaceItems("center stretch"), "place-items:center stretch"},
+		{"PlaceContent", css.PlaceContent("space-between center"), "place-content:space-between center"},
+		{"PlaceSelf", css.PlaceSelf("end start"), "place-self:end start"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := css.Style(css.DisplayGrid(), tc.rule)
+			got := s.StyleEntries()[0].CSS
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("%s: got %q, want substring %q", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	// Every string-accepting grid helper must validate via propDecl and reject injection payloads.
+	gridFns := []struct {
+		name string
+		fn   func(string) css.Rule
+	}{
+		{"GridTemplateCols", css.GridTemplateCols},
+		{"GridTemplateRows", css.GridTemplateRows},
+		{"GridTemplateAreas", css.GridTemplateAreas},
+		{"GridCol", css.GridCol},
+		{"GridRow", css.GridRow},
+		{"GridArea", css.GridArea},
+		{"GridAutoFlow", css.GridAutoFlow},
+		{"GridAutoCols", css.GridAutoCols},
+		{"GridAutoRows", css.GridAutoRows},
+		{"PlaceItems", css.PlaceItems},
+		{"PlaceContent", css.PlaceContent},
+		{"PlaceSelf", css.PlaceSelf},
+	}
+	badPayloads := []string{
+		"",
+		"1fr; color: red",
+		"1fr { background: red }",
+		"1fr } body { display: none",
+		"url(https://evil.example/x)",
+		"URL(javascript:alert(1))",
+		"</style><script>alert(1)</script>",
+	}
+	for _, gf := range gridFns {
+		for _, payload := range badPayloads {
+			assertPanicsCode(t, errcode.SecRawCSSEscape, func() {
+				_ = gf.fn(payload)
+			})
+		}
+	}
+}
+
 func BenchmarkStyle(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {

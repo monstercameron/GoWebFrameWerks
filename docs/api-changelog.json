@@ -1,0 +1,924 @@
+{
+  "schemaVersion": 1,
+  "module": "github.com/monstercameron/GoWebFrameWerks",
+  "currentVersion": "1.3.0",
+  "versions": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-18",
+      "summary": "Frozen Tier-1 API surface across 11 core packages (1,586 symbols), formal TLA+ reactivity verification, XSS-by-construction proofs, headless ARIA widgets, css/tw utilities, web/interop, router.LazyBinary, and deterministic session replay.",
+      "added": [
+        {
+          "package": "rx",
+          "symbol": "New",
+          "kind": "func",
+          "summary": "Creates a reactive Signal[T] with optional equality comparator."
+        },
+        {
+          "package": "rx",
+          "symbol": "NewMemoEqual",
+          "kind": "func",
+          "summary": "Creates a derived Memo[T] with custom equality: NewMemoEqual(ctx, eq, fn)."
+        },
+        {
+          "package": "rx",
+          "symbol": "KeyedList",
+          "kind": "type",
+          "summary": "O(1)-keyed reactive list paired with LIS DOM reconciliation."
+        },
+        {
+          "package": "h",
+          "symbol": "Click",
+          "kind": "func",
+          "summary": "No-arg click handler helper: h.Click(func())."
+        },
+        {
+          "package": "h",
+          "symbol": "OnClick",
+          "kind": "func",
+          "summary": "Event-aware click handler helper: h.OnClick(func(Event), opts...)."
+        },
+        {
+          "package": "h",
+          "symbol": "Submit",
+          "kind": "func",
+          "summary": "No-arg submit handler that prevents default form navigation: h.Submit(func())."
+        },
+        {
+          "package": "h",
+          "symbol": "OnSubmit",
+          "kind": "func",
+          "summary": "Event-aware submit handler helper: h.OnSubmit(func(Event), opts...)."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Dialog",
+          "kind": "type",
+          "summary": "Headless WAI-ARIA dialog widget with focus trap and Escape dismissal."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Menu",
+          "kind": "type",
+          "summary": "Headless WAI-ARIA menu widget with roving tabindex and typeahead."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Combobox",
+          "kind": "type",
+          "summary": "Headless WAI-ARIA combobox widget with filtering and keyboard navigation."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Tabs",
+          "kind": "type",
+          "summary": "Headless WAI-ARIA tabs widget supporting horizontal/vertical activation."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Tooltip",
+          "kind": "type",
+          "summary": "Headless WAI-ARIA tooltip primitive with hover/focus/Escape lifecycle."
+        },
+        {
+          "package": "css/tw",
+          "symbol": "Class",
+          "kind": "func",
+          "summary": "Compiles Tailwind-compatible utility tokens onto the 7-layer @layer CSS engine."
+        },
+        {
+          "package": "web/interop",
+          "symbol": "LoadScript",
+          "kind": "func",
+          "summary": "Strict-CSP policy-validated third-party script loader."
+        },
+        {
+          "package": "router",
+          "symbol": "LazyBinary",
+          "kind": "type",
+          "summary": "Multi-binary route code splitting with URL validation and state handoff."
+        },
+        {
+          "package": "replay",
+          "symbol": "Recorder",
+          "kind": "type",
+          "summary": "Deterministic .fwreplay.json session recorder and Go regression test generator."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "h",
+          "topic": "event-handler-signatures",
+          "hint": "Use h.Click(func()) / h.Submit(func()) for zero-argument callbacks, and h.OnClick(func(h.Event), opts...) / h.OnSubmit(func(h.Event), opts...) when you need the event snapshot or EventOptions."
+        },
+        {
+          "package": "rx",
+          "topic": "memo-equal-arg-order",
+          "hint": "rx.NewMemoEqual takes (ctx context.Context, eq func(a, b T) bool, fn func(t *Track) T) — the equality function comes BEFORE the compute function."
+        }
+      ]
+    },
+    {
+      "version": "1.1.0",
+      "date": "2026-12-18",
+      "summary": "Structured reactivity (Store, Field lenses, History, AfterCommit, AutoSave), single-item a11y composition methods, Islands/RouteCache/MicroCache, auth & WebAuthn, RPC resilience, idb.Collection & sync, virtual.DataGrid, db, and sim.",
+      "added": [
+        {
+          "package": "rx",
+          "symbol": "Store",
+          "kind": "type",
+          "summary": "Structured reactive store with per-field lenses (rx.Field, rx.KeyedField, FieldScoped)."
+        },
+        {
+          "package": "rx",
+          "symbol": "History",
+          "kind": "type",
+          "summary": "Undo/redo snapshot history stack."
+        },
+        {
+          "package": "rx",
+          "symbol": "AfterCommit",
+          "kind": "func",
+          "summary": "Registers a callback to run after the current reactive flush commits."
+        },
+        {
+          "package": "rx",
+          "symbol": "AutoSave",
+          "kind": "func",
+          "summary": "Debounced owner-scoped persistence hook."
+        },
+        {
+          "package": "rx",
+          "symbol": "Map",
+          "kind": "func",
+          "summary": "Derived memoized mapping over a reactive read source."
+        },
+        {
+          "package": "h",
+          "symbol": "BindValueTo",
+          "kind": "func",
+          "summary": "Two-way value binding for any rx.Writable[string]."
+        },
+        {
+          "package": "h",
+          "symbol": "BindCheckedTo",
+          "kind": "func",
+          "summary": "Two-way checked binding for any rx.Writable[bool]."
+        },
+        {
+          "package": "h",
+          "symbol": "BindSelectTo",
+          "kind": "func",
+          "summary": "Two-way select value binding for any rx.Writable[string]."
+        },
+        {
+          "package": "h",
+          "symbol": "Shortcut",
+          "kind": "func",
+          "summary": "Platform-aware keyboard shortcut helper supporting Mod+ chords."
+        },
+        {
+          "package": "app",
+          "symbol": "Island",
+          "kind": "func",
+          "summary": "Partial hydration island with load/visible/idle/interaction triggers."
+        },
+        {
+          "package": "app",
+          "symbol": "RouteCache",
+          "kind": "type",
+          "summary": "Tag-invalidated SWR SSR route cache."
+        },
+        {
+          "package": "app",
+          "symbol": "MicroCache",
+          "kind": "type",
+          "summary": "Short-TTL coalescing SSR response micro-cache."
+        },
+        {
+          "package": "app",
+          "symbol": "OnBeforeUnload",
+          "kind": "func",
+          "summary": "Synchronous beforeunload flush registry (later deprecated in v1.2.1)."
+        },
+        {
+          "package": "web/storage/idb",
+          "symbol": "Collection",
+          "kind": "type",
+          "summary": "Reactive IndexedDB-backed collection synced with a KeyedList."
+        },
+        {
+          "package": "virtual",
+          "symbol": "DataGrid",
+          "kind": "type",
+          "summary": "Headless reactive data grid with memoized sorting, filtering, and column resizing."
+        },
+        {
+          "package": "auth",
+          "symbol": "CookieCodec",
+          "kind": "type",
+          "summary": "Signed/encrypted HttpOnly Secure session cookie codec."
+        }
+      ],
+      "deprecated": [
+        {
+          "package": "a11y",
+          "symbol": "*Attrs",
+          "kind": "method",
+          "replacement": "single-item methods (Trigger, Dialog, Title, Desc, Backdrop, Menu, Item, Input, Listbox, Option, Bar, List, Tab, Panel, Toolbar, Tooltip)",
+          "removeIn": "2.0.0",
+          "reason": "Legacy []h.Item *Attrs methods require slice spreading; single-item h.Item methods compose inline."
+        },
+        {
+          "package": "rx",
+          "symbol": "KeyedList.Insert",
+          "kind": "method",
+          "replacement": "rx.KeyedList.InsertAt",
+          "removeIn": "2.0.0",
+          "reason": "Canonicalized method naming."
+        },
+        {
+          "package": "rx",
+          "symbol": "KeyedList.UpdateByKey",
+          "kind": "method",
+          "replacement": "rx.KeyedList.UpdateKey",
+          "removeIn": "2.0.0",
+          "reason": "Canonicalized method naming."
+        },
+        {
+          "package": "rx",
+          "symbol": "KeyedList.RemoveByKey",
+          "kind": "method",
+          "replacement": "rx.KeyedList.RemoveKey",
+          "removeIn": "2.0.0",
+          "reason": "Canonicalized method naming."
+        },
+        {
+          "package": "rx",
+          "symbol": "Resource.Value",
+          "kind": "method",
+          "replacement": "rx.Resource.Get",
+          "removeIn": "2.0.0",
+          "reason": "Use Get as the canonical read method across all reactive types."
+        }
+      ],
+      "renamed": [
+        {
+          "package": "a11y",
+          "from": "a11y.*Attrs()",
+          "to": "a11y.*()",
+          "reason": "Replaced []h.Item slice-returning *Attrs builders with single-item h.Item methods across Dialog, Menu, Menubar, Combobox, Listbox, Tabs, Toolbar, and Tooltip.",
+          "migrationHint": "Replace append(..., d.TriggerAttrs()...) with d.Trigger(), d.DialogAttrs() with d.Dialog(), m.MenuAttrs() with m.Menu(), m.ItemAttrs(i) with m.Item(i), c.InputAttrs() with c.Input(), t.TabAttrs(i) with t.Tab(i), and tt.TooltipAttrs() with tt.Tooltip()."
+        },
+        {
+          "package": "rx",
+          "from": "KeyedList.Insert",
+          "to": "KeyedList.InsertAt",
+          "reason": "Canonical v1.x KeyedList API convergence.",
+          "migrationHint": "Replace list.Insert(idx, item) with list.InsertAt(idx, item)."
+        },
+        {
+          "package": "rx",
+          "from": "KeyedList.UpdateByKey",
+          "to": "KeyedList.UpdateKey",
+          "reason": "Canonical v1.x KeyedList API convergence.",
+          "migrationHint": "Replace list.UpdateByKey(k, fn) with list.UpdateKey(k, fn)."
+        },
+        {
+          "package": "rx",
+          "from": "KeyedList.RemoveByKey",
+          "to": "KeyedList.RemoveKey",
+          "reason": "Canonical v1.x KeyedList API convergence.",
+          "migrationHint": "Replace list.RemoveByKey(k) with list.RemoveKey(k)."
+        },
+        {
+          "package": "rx",
+          "from": "Resource.Value",
+          "to": "Resource.Get",
+          "reason": "Consistent Get(t) convention across Signal, Memo, and Resource.",
+          "migrationHint": "Replace res.Value(t) with res.Get(t)."
+        }
+      ],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "a11y",
+          "topic": "single-item-composition",
+          "hint": "Prefer single-item a11y.*() methods instead of deprecated a11y.*Attrs() methods so widgets pass directly into h.Button(...) / h.Div(...) without slice spreading."
+        },
+        {
+          "package": "h",
+          "topic": "event-handler-signatures",
+          "hint": "h.Click(func()) and h.Submit(func()) accept zero-arg callbacks; use h.OnClick(func(h.Event), opts...) and h.OnSubmit(func(h.Event), opts...) for event inspection."
+        }
+      ]
+    },
+    {
+      "version": "1.2.0",
+      "date": "2026-12-18",
+      "summary": "Mount/first-paint <= 1.50x Vanilla JS gate achieved, 4.64x faster SSR hydration, 99 typed DOM event helpers, new browser platform packages (media, push, vitals, scheduler, locks, intl, device), and major security hardening (SEC-5..SEC-11).",
+      "added": [
+        {
+          "package": "h",
+          "symbol": "RightClick",
+          "kind": "func",
+          "summary": "Context-menu right-click handler that auto-prevents default unless AllowDefault() is called."
+        },
+        {
+          "package": "h",
+          "symbol": "OnRightClick",
+          "kind": "func",
+          "summary": "Event-aware right-click handler."
+        },
+        {
+          "package": "h",
+          "symbol": "DblClick",
+          "kind": "func",
+          "summary": "Double-click handler helper."
+        },
+        {
+          "package": "h",
+          "symbol": "OnMiddleClick",
+          "kind": "func",
+          "summary": "Auxiliary middle-button click handler."
+        },
+        {
+          "package": "h",
+          "symbol": "OnAuxClick",
+          "kind": "func",
+          "summary": "Auxiliary mouse button click handler."
+        },
+        {
+          "package": "web/media",
+          "symbol": "GetUserMedia",
+          "kind": "func",
+          "summary": "Owner-scoped MediaStream capture paired with MediaRecorder and SetMediaSession."
+        },
+        {
+          "package": "web/push",
+          "symbol": "Send",
+          "kind": "func",
+          "summary": "Pure-Go RFC 8291 (aes128gcm) and RFC 8292 (VAPID) server push sender plus PushManager client."
+        },
+        {
+          "package": "web/vitals",
+          "symbol": "Observe",
+          "kind": "func",
+          "summary": "Core Web Vitals observer (LCP, session-window CLS, INP, FCP, TTFB)."
+        },
+        {
+          "package": "web/scheduler",
+          "symbol": "Yield",
+          "kind": "func",
+          "summary": "Cooperative main-thread scheduling (Yield, PostTask, RequestIdle, ForEachChunked)."
+        },
+        {
+          "package": "web/locks",
+          "symbol": "Request",
+          "kind": "func",
+          "summary": "FIFO shared/exclusive navigator.locks adapter."
+        },
+        {
+          "package": "web/intl",
+          "symbol": "Compare",
+          "kind": "func",
+          "summary": "Intl.Collator, Intl.ListFormat, and Intl.Segmenter bindings."
+        },
+        {
+          "package": "web/device",
+          "symbol": "ShowNotification",
+          "kind": "func",
+          "summary": "Android-safe service-worker-backed notification API with strict permission checks."
+        },
+        {
+          "package": "rpc",
+          "symbol": "SanitizeFilename",
+          "kind": "func",
+          "summary": "Upload filename sanitization paired with Content-Type sniffing."
+        },
+        {
+          "package": "auth",
+          "symbol": "VerifyRegistration",
+          "kind": "func",
+          "summary": "Pure-Go WebAuthn Level 2 CBOR/COSE registration verification (ES256/RS256)."
+        },
+        {
+          "package": "auth",
+          "symbol": "VerifyAssertion",
+          "kind": "func",
+          "summary": "Pure-Go WebAuthn Level 2 assertion verification with signCount rollback detection."
+        }
+      ],
+      "deprecated": [
+        {
+          "package": "rx",
+          "symbol": "NewRuntime",
+          "kind": "func",
+          "replacement": "rx.NewRootContext",
+          "removeIn": "2.0.0",
+          "reason": "Internal scheduler constructor; use rx.NewRootContext for isolated reactive roots."
+        },
+        {
+          "package": "rx",
+          "symbol": "Flush",
+          "kind": "func",
+          "replacement": "rx.Batch / rx.AfterCommit",
+          "removeIn": "2.0.0",
+          "reason": "Internal scheduler flush hook."
+        }
+      ],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "rpc",
+          "topic": "server-cache-isolation",
+          "hint": "rpc.ServerCache now bypasses caching whenever Cookie or Authorization headers are present unless an explicit user-scoped KeyFunc and AllowAuthenticated: true are set."
+        },
+        {
+          "package": "auth",
+          "topic": "cookie-codec-v2",
+          "hint": "auth.CookieCodec upgraded to authenticated AES-256-GCM v2. wire format; rotate or re-issue pre-v1.2.0 session cookies."
+        }
+      ]
+    },
+    {
+      "version": "1.2.1",
+      "date": "2026-12-18",
+      "summary": "Production event-loop deadlock guard across all web/* adapters, AccountLockout full-table DoS prevention, 3-run benchmark spread & axe-core E2E, package idbsync rename, and app.OnBeforeUnload deprecation.",
+      "added": [
+        {
+          "package": "auth",
+          "symbol": "LockoutFullTablePolicy",
+          "kind": "type",
+          "summary": "Configurable full-table policy (LockoutFallbackIP default, LockoutFailOpen, LockoutFailClosed)."
+        },
+        {
+          "package": "auth",
+          "symbol": "AccountLockout.CheckIP",
+          "kind": "method",
+          "summary": "IP-aware lockout check with IPv6 /64 grouping."
+        },
+        {
+          "package": "auth",
+          "symbol": "AccountLockout.RecordFailureIP",
+          "kind": "method",
+          "summary": "IP-aware lockout failure recording."
+        },
+        {
+          "package": "auth",
+          "symbol": "AccountLockout.CheckRequest",
+          "kind": "method",
+          "summary": "HTTP request-aware lockout check."
+        },
+        {
+          "package": "auth",
+          "symbol": "AccountLockout.RecordFailureRequest",
+          "kind": "method",
+          "summary": "HTTP request-aware lockout failure recording."
+        }
+      ],
+      "deprecated": [
+        {
+          "package": "app",
+          "symbol": "OnBeforeUnload",
+          "kind": "func",
+          "replacement": "web/observers.OnBeforeUnload / web/observers.OnPageHide",
+          "removeIn": "2.0.0",
+          "reason": "Shares its name with web/observers.OnBeforeUnload and has different semantics; use web/observers.OnPageHide for last-chance state flushing or web/observers.OnBeforeUnload for leave confirmation."
+        }
+      ],
+      "renamed": [
+        {
+          "package": "web/storage/idb/sync",
+          "from": "package sync (import github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync)",
+          "to": "package idbsync (import github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync)",
+          "reason": "Avoid shadowing the Go standard library sync package.",
+          "migrationHint": "Import path is unchanged; update package qualifier references from sync.* to idbsync.* (or keep an explicit import alias if needed)."
+        },
+        {
+          "package": "app",
+          "from": "app.OnBeforeUnload",
+          "to": "observers.OnBeforeUnload / observers.OnPageHide",
+          "reason": "Disambiguate app-level flush registry from browser beforeunload confirmation prompt.",
+          "migrationHint": "Import github.com/monstercameron/GoWebFrameWerks/web/observers and migrate to observers.OnPageHide for state flushing or observers.OnBeforeUnload(ctx, func() bool) for leave confirmation."
+        }
+      ],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "web/storage/idb/sync",
+          "topic": "package-name-idbsync",
+          "hint": "The package declaration in web/storage/idb/sync is now idbsync while the import path stays github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync."
+        },
+        {
+          "package": "web",
+          "topic": "event-handler-async-deadlock",
+          "hint": "Synchronous Promise-backed web/* calls inside DOM event handlers now return an actionable error instead of deadlocking Go Wasm; launch them in a goroutine/app.Go."
+        }
+      ]
+    },
+    {
+      "version": "1.3.0",
+      "date": "2026-12-18",
+      "summary": "Agent DX & high-level reactive ergonomics: zero-copy KeyedList.ContentVersion, DerivedList, CommandHistory, MapRead, app lifecycle/DI/exposure/invariant helpers, bulk IDB operations, variable-height & controlled virtual lists, DataGrid selection, declarative a11y panels, typed h bindings, CSS Grid helpers, and devtools.ScaleProfile.",
+      "added": [
+        {
+          "package": "rx",
+          "symbol": "KeyedList.ContentVersion",
+          "kind": "method",
+          "summary": "Subscribes zero-copy to both structural and in-place content changes without cloning the slice."
+        },
+        {
+          "package": "rx",
+          "symbol": "NewDerivedList",
+          "kind": "func",
+          "summary": "Reactive filtered/sorted KeyedList view subscribing zero-copy to source.ContentVersion."
+        },
+        {
+          "package": "rx",
+          "symbol": "CommandHistory",
+          "kind": "type",
+          "summary": "Owner-scoped thread-safe command/patch undo/redo history with Batch, CanUndo, and CanRedo."
+        },
+        {
+          "package": "rx",
+          "symbol": "MapRead",
+          "kind": "func",
+          "summary": "Derives a lazy reactive Getter[B] by applying fn to any rx.Read[A]."
+        },
+        {
+          "package": "app",
+          "symbol": "WithSetup",
+          "kind": "func",
+          "summary": "App Option hook to configure root context (DI, services, cleanup) before mounting."
+        },
+        {
+          "package": "app",
+          "symbol": "WithProvide",
+          "kind": "func",
+          "summary": "Typed dependency-injection Option binding rx.Key[T] into the app root context."
+        },
+        {
+          "package": "app",
+          "symbol": "Expose",
+          "kind": "func",
+          "summary": "Registers a panic-contained, owner-scoped Go callback on the browser global object."
+        },
+        {
+          "package": "app",
+          "symbol": "Invariant",
+          "kind": "func",
+          "summary": "Runtime invariant assertion hook for framework/app contracts."
+        },
+        {
+          "package": "web/storage/idb",
+          "symbol": "Collection.PutMany",
+          "kind": "method",
+          "summary": "Optimistically upserts multiple items in a single reactive publish and IndexedDB transaction."
+        },
+        {
+          "package": "web/storage/idb",
+          "symbol": "Collection.DeleteMany",
+          "kind": "method",
+          "summary": "Optimistically deletes multiple IDs in a single reactive publish and IndexedDB transaction."
+        },
+        {
+          "package": "web/storage/idb",
+          "symbol": "NewKeyedCollection",
+          "kind": "func",
+          "summary": "Generic comparable-key IndexedDB collection constructor backing Collection[T]."
+        },
+        {
+          "package": "virtual",
+          "symbol": "Options.Height",
+          "kind": "field",
+          "summary": "Applies css.Height directly to the virtual scroll container."
+        },
+        {
+          "package": "virtual",
+          "symbol": "Options.ContainerItems",
+          "kind": "field",
+          "summary": "Additional h.Item attributes/styles applied directly to the scroll container element."
+        },
+        {
+          "package": "virtual",
+          "symbol": "Options.ItemHeightFn",
+          "kind": "field",
+          "summary": "Optional variable row height callback with fallback to ItemHeight."
+        },
+        {
+          "package": "virtual",
+          "symbol": "Options.Controller",
+          "kind": "field",
+          "summary": "Binds a *ScrollController for programmatic scrolling."
+        },
+        {
+          "package": "virtual",
+          "symbol": "ScrollController",
+          "kind": "type",
+          "summary": "Programmatic scroll controller (ScrollToIndex, ScrollToTop, ScrollToOffset)."
+        },
+        {
+          "package": "virtual",
+          "symbol": "DataGrid.Select",
+          "kind": "method",
+          "summary": "Selects a row by key in a headless DataGrid."
+        },
+        {
+          "package": "virtual",
+          "symbol": "DataGrid.IsSelected",
+          "kind": "method",
+          "summary": "Reactively reports whether the specified row key is currently selected."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Menu.Panel",
+          "kind": "method",
+          "summary": "Declarative menu panel renderer for Menu items."
+        },
+        {
+          "package": "a11y",
+          "symbol": "MenuButton",
+          "kind": "func",
+          "summary": "Complete headless accessible menu button combining trigger and panel."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Combobox.Panel",
+          "kind": "method",
+          "summary": "Declarative combobox dropdown panel renderer."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Combobox.Select",
+          "kind": "method",
+          "summary": "Programmatic option selection helper (see Combobox.SelectOption for index-based selection)."
+        },
+        {
+          "package": "h",
+          "symbol": "TextOf",
+          "kind": "func",
+          "summary": "Binds an rx.Read[string] directly as a reactive text node."
+        },
+        {
+          "package": "h",
+          "symbol": "IntOf",
+          "kind": "func",
+          "summary": "Binds an rx.Read[int] directly as a reactive text node."
+        },
+        {
+          "package": "h",
+          "symbol": "TextMap",
+          "kind": "func",
+          "summary": "Binds an rx.Read[T] mapped via func(T) string as a reactive text node."
+        },
+        {
+          "package": "h",
+          "symbol": "Show",
+          "kind": "func",
+          "summary": "Conditional rendering from rx.Getter[bool]."
+        },
+        {
+          "package": "h",
+          "symbol": "ShowSignal",
+          "kind": "func",
+          "summary": "Conditional rendering from any rx.Read[bool]."
+        },
+        {
+          "package": "h",
+          "symbol": "BindIntValue",
+          "kind": "func",
+          "summary": "Two-way numeric input binding for *rx.Signal[int]."
+        },
+        {
+          "package": "h",
+          "symbol": "BindIntValueTo",
+          "kind": "func",
+          "summary": "Two-way numeric input binding for rx.Writable[int]."
+        },
+        {
+          "package": "h",
+          "symbol": "BindIntValueFn",
+          "kind": "func",
+          "summary": "Two-way numeric input binding from getter/setter pair."
+        },
+        {
+          "package": "h",
+          "symbol": "BindFloatValue",
+          "kind": "func",
+          "summary": "Two-way floating-point input binding for *rx.Signal[float64]."
+        },
+        {
+          "package": "h",
+          "symbol": "BindFloatValueTo",
+          "kind": "func",
+          "summary": "Two-way floating-point input binding for rx.Writable[float64]."
+        },
+        {
+          "package": "h",
+          "symbol": "BindFloatValueFn",
+          "kind": "func",
+          "summary": "Two-way floating-point input binding from getter/setter pair."
+        },
+        {
+          "package": "h",
+          "symbol": "BindCheckedFn",
+          "kind": "func",
+          "summary": "Two-way checkbox binding from getter/setter pair."
+        },
+        {
+          "package": "css",
+          "symbol": "GridTemplateCols",
+          "kind": "func",
+          "summary": "Typed grid-template-columns CSS rule."
+        },
+        {
+          "package": "css",
+          "symbol": "GridTemplateRows",
+          "kind": "func",
+          "summary": "Typed grid-template-rows CSS rule."
+        },
+        {
+          "package": "css",
+          "symbol": "GridTemplateAreas",
+          "kind": "func",
+          "summary": "Typed grid-template-areas CSS rule."
+        },
+        {
+          "package": "css",
+          "symbol": "GridRows",
+          "kind": "func",
+          "summary": "Typed repeat(n, ...) grid rows helper."
+        },
+        {
+          "package": "css",
+          "symbol": "PlaceItems",
+          "kind": "func",
+          "summary": "Typed place-items CSS rule."
+        },
+        {
+          "package": "css",
+          "symbol": "PlaceContent",
+          "kind": "func",
+          "summary": "Typed place-content CSS rule."
+        },
+        {
+          "package": "css",
+          "symbol": "PlaceSelf",
+          "kind": "func",
+          "summary": "Typed place-self CSS rule."
+        },
+        {
+          "package": "devtools",
+          "symbol": "ScaleProfile",
+          "kind": "func",
+          "summary": "Returns top KeyedList.All(t) copy hotspots and slowest reactive recomputes under -tags fwdev."
+        },
+        {
+          "package": "app",
+          "symbol": "Invariant",
+          "kind": "func",
+          "summary": "Registers an owner-scoped runtime invariant verified on flushes (fwdev) and during fw soak."
+        },
+        {
+          "package": "app",
+          "symbol": "WithTelemetry",
+          "kind": "func",
+          "summary": "Enables zero-dependency Prometheus /_fw/metrics, OTLP/HTTP JSON traces, and /_fw/telemetry beacon ingest."
+        },
+        {
+          "package": "app",
+          "symbol": "WithSymbolMap",
+          "kind": "func",
+          "summary": "Configures server-side auto-symbolication of Wasm crash stack traces from raw .sym.json bytes."
+        },
+        {
+          "package": "app",
+          "symbol": "WithSymbolMapFile",
+          "kind": "func",
+          "summary": "Loads an app.<hash>.sym.json file for server-side auto-symbolication of client crash beacons."
+        },
+        {
+          "package": "app",
+          "symbol": "WithRequestID",
+          "kind": "func",
+          "summary": "Attaches an X-FW-Request-ID correlation identifier to a request context."
+        },
+        {
+          "package": "app",
+          "symbol": "RequestIDFromContext",
+          "kind": "func",
+          "summary": "Retrieves the correlated X-FW-Request-ID from a request context."
+        },
+        {
+          "package": "app",
+          "symbol": "CodeOf",
+          "kind": "func",
+          "summary": "Extracts the canonical FW-* or custom fwerr code string from an error chain."
+        },
+        {
+          "package": "app",
+          "symbol": "IsCode",
+          "kind": "func",
+          "summary": "Reports whether an error chain carries the given canonical FW-* or custom code."
+        },
+        {
+          "package": "app",
+          "symbol": "EnableUpdatePrompt",
+          "kind": "func",
+          "summary": "Displays a strict-CSP rolling-deploy update banner with optional draft save/reload/restore."
+        },
+        {
+          "package": "app",
+          "symbol": "RestoreUpdateState",
+          "kind": "func",
+          "summary": "Restores draft state saved before an update-prompt reload."
+        },
+        {
+          "package": "fwerr",
+          "symbol": "CodeOf",
+          "kind": "func",
+          "summary": "Public zero-fmt/zero-reflect error-code extraction, matching (Is), catalog Lookup, and custom Register."
+        },
+        {
+          "package": "fwlog",
+          "symbol": "NewBrowserHandler",
+          "kind": "func",
+          "summary": "Opt-in client slog.Handler with leveled console output, runtime SetLevel, and batched /_fw/telemetry shipping."
+        },
+        {
+          "package": "rpc",
+          "symbol": "WithLogger",
+          "kind": "func",
+          "summary": "Attaches a structured *slog.Logger to rpc.HTTPHandler for CSRF, rate-limit, build-skew, and panic events."
+        },
+        {
+          "package": "rpc",
+          "symbol": "OnBuildUpdate",
+          "kind": "func",
+          "summary": "Subscribes to server build-skew notifications from X-FW-Build and HTTP 426 responses."
+        },
+        {
+          "package": "app",
+          "symbol": "WithMaintenanceMode",
+          "kind": "func",
+          "summary": "Handler option serving strict-CSP maintenance or read-only mode (503 + Retry-After) while keeping healthchecks/assets live."
+        },
+        {
+          "package": "app",
+          "symbol": "WatchMemoryPressure",
+          "kind": "func",
+          "summary": "Owner-scoped reactive Wasm memory-pressure signal warning before the 4 GiB linear memory ceiling."
+        },
+        {
+          "package": "parallel",
+          "symbol": "DeriveList",
+          "kind": "func",
+          "summary": "Worker-offloaded reactive filter/sort view over a KeyedList with stale-run cancellation."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "symbol": "NewSyncedList",
+          "kind": "func",
+          "summary": "One-call local-first KeyedList wired to IndexedDB persistence, BroadcastChannel cross-tab sync, and conflict resolution."
+        },
+        {
+          "package": "web/device",
+          "symbol": "ObserveOrientation",
+          "kind": "func",
+          "summary": "Owner-scoped reactive DeviceOrientationEvent sensor signal."
+        },
+        {
+          "package": "web/device",
+          "symbol": "ObserveMotion",
+          "kind": "func",
+          "summary": "Owner-scoped reactive DeviceMotionEvent accelerometer/gyroscope sensor signal."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "rx",
+          "topic": "zero-copy-list-tracking",
+          "hint": "Replace list.All(t) in derived computations and effects with list.ContentVersion(t) + At/PeekLen/PeekKey, or use rx.NewDerivedList for filtered/sorted reactive views."
+        },
+        {
+          "package": "web/storage/idb",
+          "topic": "bulk-writes",
+          "hint": "Use Collection.PutMany and Collection.DeleteMany for batch updates so List() publishes once instead of once per row."
+        },
+        {
+          "package": "a11y",
+          "topic": "combobox-select-method",
+          "hint": "Use Combobox.SelectOption(optionIdx int) when selecting an option by filtered index; verify exact signatures via fw_api."
+        }
+      ]
+    }
+  ]
+}

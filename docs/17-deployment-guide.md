@@ -242,4 +242,79 @@ Hover-prefetch the secondary binary with `router.PrefetchBinary("/workbench/work
 
 ---
 
+## 5. Rolling Deploys, Canary Rollouts, Safe Rollbacks & Additive-Only IndexedDB
+
+Long-lived admin consoles and internal tools stay open for hours across deploys. GoWebFrameWerks coordinates server and client versions explicitly:
+
+### Rolling & Canary Rollout Sequence
+
+1. **Keep previous hashed assets mounted:** Pass `app.WithPreviousAssets(prevDistFS)` on the new server release so open tabs running build `N-1` can still fetch lazy assets or reload cleanly while replicas roll.
+2. **Declare build tolerance:** Configure `app.WithBuildVersion(buildB)` and `app.WithToleratedBuildVersions(buildA)` so RPC calls from build `A` keep succeeding during the grace window while the server attaches `X-FW-Build: buildB` and `X-FW-Reload-Max` headers.
+3. **Handle version mismatch on the client (`app.EnableUpdatePrompt`):** Subscribe via `app.EnableUpdatePrompt` (backed by `rpc.OnBuildUpdate`). When the client detects a newer `X-FW-Build` (or receives HTTP `426 Upgrade Required` once an old build ages out), it saves unsaved local draft state via `sessionStorage` (`SaveState` / `RestoreUpdateState`), shows an accessible Strict-CSP **"Update available — Reload"** banner (or fires a cancelable `fw:update-available` event), and restores state after reload.
+4. **Tie canary feature flags to build versions:** Gate risky UI flows behind `flags` keys scoped per build/cohort so you can disable a canary feature without rolling binaries immediately.
+
+### Safe Rollback & The Additive-Only IndexedDB Rule
+
+Rolling a server binary back from `vN` to `vN-1` introduces two constraints every team must plan for:
+
+- **Client build tolerance during rollback:** Include `vN` in `vN-1`'s tolerated build list (or trigger a graceful client reload via `X-FW-Build` + `426`) so tabs already on `vN` reload cleanly onto `vN-1` rather than failing silently on RPCs.
+- **Additive-only IndexedDB migrations:** Browsers strictly forbid opening an IndexedDB database at a lower schema version than already stored on disk (opening `v1` against a `v2` database fails with `VersionError`). Follow the **Additive-Only Rule**:
+  1. Never drop or rename an existing object store or index in the same release that introduces its replacement — wait at least `N+2` releases.
+  2. Encode records with `idb.RecordCodec` / `idb.VersionedCodec` so older decoders ignore unknown trailing fields and newer decoders supply safe defaults for missing fields.
+  3. Keep schema version bumps additive so rolled-back code can continue reading existing stores safely.
+
+---
+
+## 6. Production Telemetry (`app.WithTelemetry`) & Fatal Crash Beacons
+
+Enable zero-external-dependency observability on your Go server with `app.WithTelemetry`:
+
+- **Prometheus metrics (`/_fw/metrics`):** Exposes `fw_http_requests_total`, `fw_http_request_duration_seconds` histograms, `fw_rpc_calls_total`, `fw_rpc_duration_seconds`, `fw_client_crashes_total`, and `fw_web_vitals_total` in standard Prometheus text exposition format (`Cache-Control: no-store`).
+- **OTLP/HTTP JSON traces:** When an endpoint is supplied (`app.WithTelemetry("http://otel-collector:4318")`), batched W3C `resourceSpans` are exported asynchronously over a bounded non-blocking queue without pulling external SDK dependencies into `go.mod`.
+- **Client Web Vitals & fatal Wasm crash beacons (`POST /_fw/telemetry`):** SSR emits `<meta name="fw-telemetry" content="/_fw/telemetry">`. Both `web/vitals` measurements and `LoaderJS`'s fatal `go.exit` / Wasm OOM handler send lightweight `navigator.sendBeacon` payloads so silent production crashes and OOMs show up immediately in logs, Prometheus counters, and `WithOnClientCrash` hooks.
+
+---
+
+## 7. Server-Side Sizing, Concurrency & CDN Egress Economics
+
+### Server-Side SSR & Cache Sizing
+
+| Resource | Rule of Thumb | Configuration Lever |
+| --- | --- | --- |
+| **Per-request SSR memory** | ~1–3 MiB transient peak per concurrent SSR render | Cap inflight renders with `app.WithConcurrencyLimit(maxInflight)` (e.g. `64–128` per vCPU) |
+| **SSR / Micro-cache RAM** | `maxEntries * avgHTMLBytes` (e.g. `2,000 * 32 KiB ≈ 64 MiB`) | `app.WithSSRCache` / `app.WithMicroCache` explicit entry & byte caps |
+| **Container `GOMEMLIMIT`** | Set to `80%` of container cgroup memory (e.g. `400MiB` on a `512 MiB` container) | Env var `GOMEMLIMIT=400MiB` in `Dockerfile` / `fly.toml` |
+
+### CDN Egress Math for 4–6 MiB Wasm Binaries
+
+On the wire, `fw release` ships Brotli-compressed `.wasm.br` (~1.1–1.5 MiB for typical apps) with `Cache-Control: public, max-age=31536000, immutable`. Returning users pay **0 bytes** for `.wasm` until a new build hash deploys:
+
+| Scale (MAU) | Deploys / Month | Transfer per Cold Fetch (`.wasm.br`) | Monthly Wasm Egress (100% cold per deploy) | Typical CDN Egress Cost (Cloudflare Pages/R2 vs. AWS CloudFront ~$0.085/GB) |
+| --- | ---: | ---: | ---: | --- |
+| 1,000 MAU | 4 (weekly) | 1.3 MiB | ~5.1 GiB | `$0` (Cloudflare) / `~$0.43` (CloudFront) |
+| 10,000 MAU | 4 (weekly) | 1.3 MiB | ~50.8 GiB | `$0` (Cloudflare) / `~$4.32` (CloudFront) |
+| 100,000 MAU | 4 (weekly) | 1.3 MiB | ~508 GiB | `$0` (Cloudflare) / `~$43.18` (CloudFront) |
+
+For multi-product suites where only a subset of users visit heavy admin or analytics modules, split those routes with `router.LazyBinary` so casual users never download the heavier binary.
+
+---
+
+## 8. One-Command Deploy (`fw deploy`) & Hardened `FROM scratch` Dockerfiles
+
+- **Hardened `FROM scratch` container (`fw release --docker`):** Emits a two-stage `Dockerfile` running as unprivileged `USER 65534:65534`, copying built `dist/` assets (or embedding via `//go:embed dist/*`), and declaring `HEALTHCHECK CMD ["/server", "--healthcheck"]` (zero shell/`curl` required inside `FROM scratch`).
+- **One-command deploy (`fw deploy`):**
+  ```bash
+  # Inspect generated config and deploy commands without credentials:
+  fw deploy --target fly --dry-run
+  fw deploy --target cloudflare --dry-run
+  fw deploy --target github-pages --dry-run
+
+  # Deploy live (requires flyctl / wrangler / git remote):
+  fw deploy --target fly
+  fw deploy --target cloudflare --app my-app
+  fw deploy --target github-pages --branch gh-pages
+  ```
+
+---
+
 **Previous:** [&larr; 16 — Cookbook](16-cookbook.md) &middot; **Next:** [18 — Troubleshooting &amp; FAQ &rarr;](18-troubleshooting.md) &middot; **Up:** [Documentation Index](README.md)

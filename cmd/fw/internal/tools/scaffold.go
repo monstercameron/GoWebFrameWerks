@@ -18,11 +18,15 @@ const (
 	// rx.KeyedList, idb.OpenWithFallback, storage.LocalSignal, a11y.NewDialog,
 	// css/tw, and testkit tests.
 	TemplateLocalFirst = "local-first"
+	// TemplateCRUD scaffolds a full-stack + local-first typed CRUD app driven by
+	// a single Go struct in shared/model.go.
+	TemplateCRUD = "crud"
 )
 
 // ScaffoldOptions configures project scaffolding via ScaffoldProjectWithOptions.
 type ScaffoldOptions struct {
 	Template string `json:"template,omitempty"`
+	Table    string `json:"table,omitempty"`
 }
 
 // ScaffoldResult lists files created by `fw new <name>`.
@@ -30,6 +34,7 @@ type ScaffoldResult struct {
 	ProjectDir string   `json:"projectDir"`
 	ModuleName string   `json:"moduleName"`
 	Template   string   `json:"template,omitempty"`
+	Table      string   `json:"table,omitempty"`
 	Files      []string `json:"files"`
 }
 
@@ -45,7 +50,7 @@ func ScaffoldProject(baseDir, name string) (ScaffoldResult, error) {
 }
 
 // ScaffoldProjectWithOptions creates a GoWebFrameWerks starter project using
-// the template configured in opts (default or local-first / local-first-crud).
+// the template configured in opts (default, local-first, or crud).
 func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (ScaffoldResult, error) {
 	if name == "" || strings.ContainsAny(name, `/\:*?"<>|`) || strings.Contains(name, "..") {
 		return ScaffoldResult{}, fmt.Errorf("invalid project name %q", name)
@@ -60,6 +65,7 @@ func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (Sca
 
 	var (
 		templateName string
+		tableName    string
 		files        map[string]string
 	)
 	switch strings.ToLower(strings.TrimSpace(opts.Template)) {
@@ -69,14 +75,29 @@ func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (Sca
 	case TemplateLocalFirst, "local-first-crud":
 		templateName = TemplateLocalFirst
 		files = localFirstTemplateFiles(modName)
+	case TemplateCRUD:
+		rawTable := strings.TrimSpace(opts.Table)
+		if rawTable == "" {
+			rawTable = "items"
+		}
+		spec, err := ParseCRUDTableSpec(rawTable)
+		if err != nil {
+			return ScaffoldResult{}, err
+		}
+		templateName = TemplateCRUD
+		tableName = spec.Table
+		cfg.Targets.Routes = "shared/ui.go"
+		cfg.Targets.RPC = "shared/model.go"
+		files = crudTemplateFiles(modName, spec)
 	default:
-		return ScaffoldResult{}, fmt.Errorf("unknown scaffold template %q (supported: %s, %s)", opts.Template, TemplateDefault, TemplateLocalFirst)
+		return ScaffoldResult{}, fmt.Errorf("unknown scaffold template %q (supported: %s, %s, %s)", opts.Template, TemplateDefault, TemplateLocalFirst, TemplateCRUD)
 	}
 
 	res := ScaffoldResult{
 		ProjectDir: projectDir,
 		ModuleName: modName,
 		Template:   templateName,
+		Table:      tableName,
 	}
 	if err := config.Save(filepath.Join(projectDir, "fw.json"), cfg); err != nil {
 		return res, err

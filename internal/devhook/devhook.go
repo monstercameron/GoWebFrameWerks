@@ -42,6 +42,28 @@ type OwnerMeta struct {
 	BindCount int      `json:"bindCount,omitempty"`
 }
 
+// ListCopyStat tracks KeyedList.All(t) full-list copy hotspots (no-op when !fwdev).
+type ListCopyStat struct {
+	Key       string `json:"key"`
+	Copies    uint64 `json:"copies"`
+	TotalRows uint64 `json:"totalRows"`
+	MaxRows   int    `json:"maxRows"`
+}
+
+// RecomputeStat tracks reactive computation recompute timing (no-op when !fwdev).
+type RecomputeStat struct {
+	Name    string  `json:"name"`
+	Runs    uint64  `json:"runs"`
+	TotalMs float64 `json:"totalMs"`
+	MaxMs   float64 `json:"maxMs"`
+}
+
+// ScaleProfile aggregates sorted KeyedList.All(t) copy hotspots and slow recomputes (no-op when !fwdev).
+type ScaleProfile struct {
+	ListCopies []ListCopyStat  `json:"listCopies,omitempty"`
+	Recomputes []RecomputeStat `json:"recomputes,omitempty"`
+}
+
 func RegisterSignal(key string, get func() any, set func(any) bool, typeTag string) {}
 func UnregisterSignal(key string)                                                   {}
 func Signals() []SignalEntry                                                        { return nil }
@@ -102,3 +124,15 @@ func LookupOwnerDOM(el any) (OwnerMeta, bool) { return OwnerMeta{}, false }
 // SetOwnerDOMHooks overrides the DOM owner storage hooks (no-op when !fwdev).
 func SetOwnerDOMHooks(reg func(el any, meta OwnerMeta), unreg func(el any), lookup func(el any) (OwnerMeta, bool)) {
 }
+
+// RecordListCopy records a KeyedList.All(t) full-list copy (no-op when !fwdev).
+func RecordListCopy(key string, rows int) {}
+
+// RecordRecompute records a reactive computation execution duration (no-op when !fwdev).
+func RecordRecompute(name string, durMs float64) {}
+
+// ScaleProfileSnapshot returns an empty ScaleProfile when !fwdev.
+func ScaleProfileSnapshot() ScaleProfile { return ScaleProfile{} }
+
+// ResetScaleProfile clears accumulated scale profile metrics (no-op when !fwdev).
+func ResetScaleProfile() {}

@@ -35,7 +35,7 @@ type devOverlay struct {
 	closed    bool
 	visible   bool
 	collapsed bool
-	activeTab string // "inspector" or "profiler"
+	activeTab string // "inspector", "profiler", or "scale"
 
 	cancel    context.CancelFunc
 	cleanOnce sync.Once
@@ -49,6 +49,7 @@ type devOverlay struct {
 	collapseB js.Value
 	tabInspB  js.Value
 	tabProfB  js.Value
+	tabScaleB js.Value
 	listeners []domListener
 }
 
@@ -384,8 +385,10 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	})
 	tabInsp := createOverlayTabButton(doc, "Inspector")
 	tabProf := createOverlayTabButton(doc, "Profiler")
+	tabScale := createOverlayTabButton(doc, "Scale")
 	tabs.Call("appendChild", tabInsp)
 	tabs.Call("appendChild", tabProf)
+	tabs.Call("appendChild", tabScale)
 	body.Call("appendChild", tabs)
 
 	// Scrollable content area
@@ -443,6 +446,7 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 	ov.collapseB = collapseBtn
 	ov.tabInspB = tabInsp
 	ov.tabProfB = tabProf
+	ov.tabScaleB = tabScale
 
 	ov.addListener(collapseBtn, "click", func(_ js.Value, _ []js.Value) any {
 		ov.toggleCollapsed()
@@ -464,12 +468,17 @@ func (ov *devOverlay) buildDOM(host js.Value, attachHotkey bool) (ok bool) {
 		ov.setTab("profiler")
 		return nil
 	})
+	ov.addListener(tabScale, "click", func(_ js.Value, _ []js.Value) any {
+		ov.setTab("scale")
+		return nil
+	})
 	ov.addListener(refreshBtn, "click", func(_ js.Value, _ []js.Value) any {
 		ov.render()
 		return nil
 	})
 	ov.addListener(resetBtn, "click", func(_ js.Value, _ []js.Value) any {
 		ResetProfiler()
+		ResetScaleProfile()
 		ov.render()
 		return nil
 	})
@@ -599,6 +608,7 @@ func (ov *devOverlay) render() {
 	content := ov.contentEl
 	tabInsp := ov.tabInspB
 	tabProf := ov.tabProfB
+	tabScale := ov.tabScaleB
 	ov.mu.Unlock()
 
 	sigs := Signals()
@@ -609,10 +619,15 @@ func (ov *devOverlay) render() {
 
 	applyTabStyle(tabInsp, tab == "inspector")
 	applyTabStyle(tabProf, tab == "profiler")
+	applyTabStyle(tabScale, tab == "scale")
 
 	clearChildren(content)
 	if tab == "profiler" {
 		ov.renderProfilerTab(doc, content, stats)
+		return
+	}
+	if tab == "scale" {
+		ov.renderScaleTab(doc, content, ScaleProfile())
 		return
 	}
 	ov.renderInspectorTab(doc, content, sigs, stats, mem)
@@ -728,6 +743,83 @@ func (ov *devOverlay) renderProfilerTab(doc, content js.Value, stats ProfilerSta
 	}
 }
 
+func (ov *devOverlay) renderScaleTab(doc, content js.Value, sp ScaleProfileReport) {
+	const maxOverlayScaleRows = 10
+
+	var totalCopies, totalRows uint64
+	for _, lc := range sp.ListCopies {
+		totalCopies += lc.Copies
+		totalRows += lc.TotalRows
+	}
+	var maxRecompMs float64
+	if len(sp.Recomputes) > 0 {
+		maxRecompMs = sp.Recomputes[0].MaxMs
+	}
+
+	grid := createMetricGrid(doc)
+	grid.Call("appendChild", createMetricCard(doc, "List Copies", strconv.FormatUint(totalCopies, 10), "#f59e0b"))
+	grid.Call("appendChild", createMetricCard(doc, "Copied Rows", strconv.FormatUint(totalRows, 10), "#fb7185"))
+	grid.Call("appendChild", createMetricCard(doc, "Slow Comps", strconv.Itoa(len(sp.Recomputes)), "#38bdf8"))
+	grid.Call("appendChild", createMetricCard(doc, "Max Recomp", strconv.FormatFloat(maxRecompMs, 'f', 2, 64)+" ms", "#a78bfa"))
+	content.Call("appendChild", grid)
+
+	content.Call("appendChild", createSectionTitle(doc, "Top Slow Recomputes"))
+	if len(sp.Recomputes) == 0 {
+		content.Call("appendChild", createEmptyNote(doc, "No slow recomputes (>= 0.5 ms) recorded yet."))
+	} else {
+		list := doc.Call("createElement", "div")
+		setStyles(list, [][2]string{
+			{"display", "flex"},
+			{"flex-direction", "column"},
+			{"gap", "4px"},
+		})
+		limit := len(sp.Recomputes)
+		if limit > maxOverlayScaleRows {
+			limit = maxOverlayScaleRows
+		}
+		for _, rc := range sp.Recomputes[:limit] {
+			val := strconv.FormatFloat(rc.MaxMs, 'f', 2, 64) + " ms · " + strconv.FormatUint(rc.Runs, 10) + " runs"
+			row := createKeyValueRow(doc, rc.Name, val, "#e2e8f0", "#f59e0b")
+			list.Call("appendChild", row)
+		}
+		content.Call("appendChild", list)
+	}
+
+	content.Call("appendChild", createSectionTitle(doc, "KeyedList.All(t) Copies"))
+	hint := doc.Call("createElement", "div")
+	hint.Set("textContent", "Tip: use ContentVersion(t) + At(rx.Untracked(), i)")
+	setStyles(hint, [][2]string{
+		{"color", "#38bdf8"},
+		{"background", "#0c1e35"},
+		{"border", "1px solid #1e3a5f"},
+		{"border-radius", "6px"},
+		{"padding", "4px 6px"},
+		{"font-size", "10px"},
+	})
+	content.Call("appendChild", hint)
+
+	if len(sp.ListCopies) == 0 {
+		content.Call("appendChild", createEmptyNote(doc, "No KeyedList.All(t) full-list copies recorded yet."))
+	} else {
+		list := doc.Call("createElement", "div")
+		setStyles(list, [][2]string{
+			{"display", "flex"},
+			{"flex-direction", "column"},
+			{"gap", "4px"},
+		})
+		limit := len(sp.ListCopies)
+		if limit > maxOverlayScaleRows {
+			limit = maxOverlayScaleRows
+		}
+		for _, lc := range sp.ListCopies[:limit] {
+			val := strconv.FormatUint(lc.Copies, 10) + " copies · " + strconv.FormatUint(lc.TotalRows, 10) + " rows"
+			row := createKeyValueRow(doc, lc.Key, val, "#c084fc", "#fb7185")
+			list.Call("appendChild", row)
+		}
+		content.Call("appendChild", list)
+	}
+}
+
 func (ov *devOverlay) cleanup() {
 	ov.cleanOnce.Do(func() {
 		ov.mu.Lock()
@@ -743,6 +835,7 @@ func (ov *devOverlay) cleanup() {
 		ov.collapseB = js.Undefined()
 		ov.tabInspB = js.Undefined()
 		ov.tabProfB = js.Undefined()
+		ov.tabScaleB = js.Undefined()
 		ov.mu.Unlock()
 
 		overlayMu.Lock()

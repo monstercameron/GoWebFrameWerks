@@ -695,8 +695,16 @@ func (rt *wasmRuntime) reportError(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
-	if rt.app != nil && rt.app.onError != nil {
-		rt.app.onError(ctx, err)
+	if pe, ok := err.(*PanicError); ok && pe != nil {
+		populatePanicContext(pe)
+	}
+	if rt.app != nil {
+		if rt.app.telemetry != nil && rt.app.telemetry.sendCrash != nil {
+			rt.app.telemetry.sendCrash(rt.app, err)
+		}
+		if rt.app.onError != nil {
+			rt.app.onError(ctx, err)
+		}
 	}
 }
 
@@ -705,11 +713,54 @@ func recoverToPanicError(r any) *PanicError {
 		return nil
 	}
 	if pe, ok := r.(*PanicError); ok && pe != nil {
+		populatePanicContext(pe)
 		return pe
 	}
-	return &PanicError{
+	pe := &PanicError{
 		Value: r,
 		Stack: captureStack(),
+	}
+	populatePanicContext(pe)
+	return pe
+}
+
+// populatePanicContext enriches pe with best-effort browser Route, RequestID,
+// and (under -tags fwdev) RecentCauses from the reactive causal ring buffer.
+func populatePanicContext(pe *PanicError) {
+	if pe == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	if pe.Route == "" || pe.RequestID == "" {
+		g := js.Global()
+		if !jsNil(g) {
+			if pe.Route == "" {
+				if loc := g.Get("location"); !jsNil(loc) {
+					pe.Route = jsString(loc.Get("pathname"))
+				}
+			}
+			if pe.RequestID == "" {
+				if doc := g.Get("document"); !jsNil(doc) {
+					if el := doc.Call("querySelector", `meta[name="fw-request-id"]`); !jsNil(el) {
+						pe.RequestID = jsString(el.Call("getAttribute", "content"))
+					}
+				}
+			}
+		}
+	}
+	if devhook.Enabled && len(pe.RecentCauses) == 0 {
+		events := devhook.CausalSnapshot()
+		if len(events) > 0 {
+			causes := make([]string, len(events))
+			for i, ev := range events {
+				s := ev.Kind + ":" + ev.Target
+				if ev.Detail != "" {
+					s += " (" + ev.Detail + ")"
+				}
+				causes[i] = s
+			}
+			pe.RecentCauses = causes
+		}
 	}
 }
 
@@ -775,6 +826,9 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	rootOwner.SetErrorHandler(func(err error) bool {
+		if a.telemetry != nil && a.telemetry.sendCrash != nil {
+			a.telemetry.sendCrash(a, err)
+		}
 		if a.onError != nil {
 			a.onError(rootCtx, err)
 			return true
@@ -821,6 +875,10 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			bootFlags = boot.flags
 		}
 		rootCtx = a.bindFlags(rootCtx, bootFlags)
+	}
+	rootCtx = a.applySetup(rootCtx)
+	if a.telemetry != nil && a.telemetry.startClient != nil {
+		a.telemetry.startClient(a, rootCtx, clientBuild)
 	}
 
 	rt.css.init(a.globalCSS)

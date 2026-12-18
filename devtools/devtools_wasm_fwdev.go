@@ -1189,6 +1189,39 @@ func (s *wasmSession) installConsoleAPI() {
 		return nil
 	}))
 
+	obj.Set("scaleProfile", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		sp := ScaleProfile()
+		item := objCtor.New()
+
+		listCopies := arrCtor.New()
+		for _, lc := range sp.ListCopies {
+			e := objCtor.New()
+			e.Set("key", lc.Key)
+			e.Set("copies", float64(lc.Copies))
+			e.Set("totalRows", float64(lc.TotalRows))
+			e.Set("maxRows", lc.MaxRows)
+			listCopies.Call("push", e)
+		}
+		item.Set("listCopies", listCopies)
+
+		recomputes := arrCtor.New()
+		for _, rc := range sp.Recomputes {
+			e := objCtor.New()
+			e.Set("name", rc.Name)
+			e.Set("runs", float64(rc.Runs))
+			e.Set("totalMs", rc.TotalMs)
+			e.Set("maxMs", rc.MaxMs)
+			recomputes.Call("push", e)
+		}
+		item.Set("recomputes", recomputes)
+		return item
+	}))
+
+	obj.Set("resetScaleProfile", s.trackFunc(func(_ js.Value, _ []js.Value) any {
+		ResetScaleProfile()
+		return nil
+	}))
+
 	obj.Set("mountOverlay", s.trackFunc(func(_ js.Value, _ []js.Value) any {
 		MountOverlay(s.sessionCtx)
 		return true
@@ -1204,6 +1237,7 @@ func (s *wasmSession) installConsoleAPI() {
 			"  __FW_DEVTOOLS__.setSignal(key, val)               - update a dev-keyed signal\n" +
 			"  __FW_DEVTOOLS__.owners()                          - count active mounted rx.Owners\n" +
 			"  __FW_DEVTOOLS__.profiler() / resetProfiler()      - reactive flush/effect profiler\n" +
+			"  __FW_DEVTOOLS__.scaleProfile() / resetScaleProfile() - scale hotspots (All copies & slow recomputes)\n" +
 			"  __FW_DEVTOOLS__.mountOverlay() / toggleOverlay()  - toggle in-page overlay (Ctrl+Shift+D)\n" +
 			"  __FW_DEVTOOLS__.snapshotSignals()                 - serialize dev-keyed signals JSON\n" +
 			"  __FW_DEVTOOLS__.restoreSignals(snap)              - restore dev-keyed signals from JSON\n" +

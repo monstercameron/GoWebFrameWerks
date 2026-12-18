@@ -18,3 +18,5 @@ func readScrollTop(_ h.Event, _ *h.ElRef) float64 {
 func readClientHeight(_ *h.ElRef) float64 {
 	return 0
 }
+
+func writeScrollTop(_ *h.ElRef, _ float64) {}

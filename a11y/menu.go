@@ -89,6 +89,13 @@ func (m *Menu) TriggerID() string { return m.triggerID }
 // ID returns the deterministic menu element ID.
 func (m *Menu) ID() string { return m.menuID }
 
+// Items returns a copy of the configured menu items.
+func (m *Menu) Items() []MenuItem {
+	out := make([]MenuItem, len(m.items))
+	copy(out, m.items)
+	return out
+}
+
 // ItemID returns the deterministic element ID for menuitem idx.
 func (m *Menu) ItemID(idx int) string {
 	if idx >= 0 && idx < len(m.items) && m.items[idx].ID != "" {
@@ -531,4 +538,46 @@ func (m *Menu) ItemAttrs(idx int) []h.Item {
 // Item returns ItemAttrs(idx) grouped into a single composable h.Item.
 func (m *Menu) Item(idx int) h.Item {
 	return h.Items(m.ItemAttrs(idx)...)
+}
+
+// Panel renders a conditionally mounted WAI-ARIA menu popup (<ul>) whenever
+// the menu is open. Each item is rendered via renderItem(idx, item) when
+// non-nil, or a default <li> carrying m.Item(idx) and item.Label when nil.
+// Any panelAttrs are applied directly to the outer <ul> container.
+func (m *Menu) Panel(renderItem func(idx int, item MenuItem) h.Node, panelAttrs ...h.Item) h.Node {
+	attrsCopy := make([]h.Item, len(panelAttrs))
+	copy(attrsCopy, panelAttrs)
+	return h.If(m.open.Get, func(_ context.Context) h.Node {
+		ulItems := make([]h.Item, 0, 1+len(attrsCopy)+len(m.items))
+		ulItems = append(ulItems, m.Menu())
+		ulItems = append(ulItems, attrsCopy...)
+		for i, item := range m.items {
+			var node h.Node
+			if renderItem != nil {
+				node = renderItem(i, item)
+			} else {
+				node = h.Li(m.Item(i), h.T(item.Label))
+			}
+			if node != nil {
+				ulItems = append(ulItems, node)
+			}
+		}
+		return h.Ul(ulItems...)
+	})
+}
+
+// MenuButton renders a complete headless accessible menu button (trigger
+// <button> + conditionally mounted WAI-ARIA popup menu <ul>) in a single call.
+// Per-item handlers live directly on MenuItem.OnSelect. Extra triggerAttrs are
+// applied to the trigger button.
+func MenuButton(ctx context.Context, label string, opts MenuOptions, triggerAttrs ...h.Item) h.Node {
+	m := NewMenu(ctx, opts)
+	btnItems := make([]h.Item, 0, 2+len(triggerAttrs))
+	btnItems = append(btnItems, m.Trigger())
+	btnItems = append(btnItems, triggerAttrs...)
+	btnItems = append(btnItems, h.T(label))
+	return h.Div(
+		h.Button(btnItems...),
+		m.Panel(nil),
+	)
 }

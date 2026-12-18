@@ -384,6 +384,7 @@ type serializeState struct {
 	rt           *wasmRuntime
 	b            *htmlBuf
 	batch        *domBatch
+	owner        *rx.Owner
 	batchManaged bool
 	batchOwner   *rx.Owner
 	elemCount    int
@@ -642,10 +643,15 @@ func mountNode(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value
 		if n == nil || len(n.Items) == 0 {
 			return mountedRange{}, nil
 		}
+		owner, _ := rx.OwnerFromContext(ctx)
 		var out mountedRange
 		for _, item := range n.Items {
 			if item == nil {
 				continue
+			}
+			if owner != nil && owner.Disposed() {
+				out.removeAll()
+				return mountedRange{}, nil
 			}
 			if hd, ok := item.(view.HeadDirective); ok {
 				rt.head.apply(ctx, hd)
@@ -653,6 +659,11 @@ func mountNode(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value
 			}
 			if child, ok := item.(view.Node); ok {
 				r, err := mountNode(ctx, rt, parent, beforeNode, child)
+				if owner != nil && owner.Disposed() {
+					r.removeAll()
+					out.removeAll()
+					return mountedRange{}, nil
+				}
 				if err != nil {
 					return out, err
 				}
@@ -741,17 +752,28 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	b := getHTMLBuf()
 
 	batch := &domBatch{rt: rt}
+	owner, _ := rx.OwnerFromContext(ctx)
 	st := &serializeState{
 		rt:    rt,
 		b:     b,
 		batch: batch,
+		owner: owner,
 	}
 
-	owner, _ := rx.OwnerFromContext(ctx)
+	bufReturned := false
+	defer func() {
+		if !bufReturned {
+			putHTMLBuf(b)
+			batch.aborted = true
+			batch.free()
+		}
+	}()
+
 	st.serializeElement(ctx, owner, el, false)
 
 	htmlStr := b.unsafeString()
 	if htmlStr == "" {
+		bufReturned = true
 		putHTMLBuf(b)
 		return js.Undefined(), true
 	}
@@ -767,6 +789,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 			}()
 			batchID = rt.domBridge.mountHTML.Invoke(parent, beforeNode, htmlStr, st.needEls, false).Int()
 		}()
+		bufReturned = true
 		putHTMLBuf(b)
 		if !ok {
 			batch.aborted = true
@@ -774,7 +797,25 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 			return js.Undefined(), false
 		}
 		batch.id = int32(batchID)
-		rootEl := st.resolveEager()
+		var rootEl js.Value
+		eagerDone := false
+		defer func() {
+			if !eagerDone {
+				removeBatchRootEl(rt, batchID, rootEl, st.needEls)
+				if batch.refs == 0 {
+					batch.free()
+				}
+			}
+		}()
+		rootEl = st.resolveEager()
+		eagerDone = true
+		if owner != nil && owner.Disposed() {
+			removeBatchRootEl(rt, batchID, rootEl, st.needEls)
+			if batch.refs == 0 {
+				batch.free()
+			}
+			return js.Undefined(), true
+		}
 		st.runPostMount()
 		if (jsNil(rootEl)) && st.needEls && batchID != 0 {
 			rootEl = rt.domBridge.getEl.Invoke(batchID, 0)
@@ -808,6 +849,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 		}()
 		tpl.Set("innerHTML", htmlStr)
 	}()
+	bufReturned = true
 	putHTMLBuf(b)
 	if !ok {
 		batch.aborted = true
@@ -822,6 +864,12 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	}
 
 	st.resolveEager()
+	if owner != nil && owner.Disposed() {
+		if batch.refs == 0 {
+			batch.free()
+		}
+		return js.Undefined(), true
+	}
 	insertBeforeOrAppend(parent, frag, beforeNode)
 	st.runPostMount()
 
@@ -877,6 +925,9 @@ func (st *serializeState) resolveEager() js.Value {
 	// Pass 2: attach eager bindings, mount child controls/RawHTML, and remove <!--$--> anchors.
 	for i := range st.eager {
 		eb := &st.eager[i]
+		if (st.owner != nil && st.owner.Disposed()) || (eb.owner != nil && eb.owner.Disposed()) {
+			return elem0
+		}
 		el := getEl(eb.elemIdx)
 
 		switch eb.kind {
@@ -952,10 +1003,28 @@ func (st *serializeState) resolveEager() js.Value {
 }
 
 func (st *serializeState) runPostMount() {
+	if st.owner != nil && st.owner.Disposed() {
+		st.postMount = nil
+		return
+	}
 	for _, fn := range st.postMount {
+		if st.owner != nil && st.owner.Disposed() {
+			break
+		}
 		fn()
 	}
 	st.postMount = nil
+}
+
+func removeBatchRootEl(rt *wasmRuntime, batchID int, rootEl js.Value, needEls bool) {
+	if jsNil(rootEl) && needEls && batchID != 0 && rt != nil && rt.domBridge.enabled {
+		rootEl = rt.domBridge.getEl.Invoke(batchID, 0)
+	}
+	if !jsNil(rootEl) {
+		if p := rootEl.Get("parentNode"); !jsNil(p) {
+			p.Call("removeChild", rootEl)
+		}
+	}
 }
 
 // serializeElement writes el into st.buf in exact DFS preorder matching querySelectorAll("*").
@@ -2335,10 +2404,17 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		}
 	}
 	for _, ch := range children {
+		if owner != nil && owner.Disposed() {
+			rt.inSVG = prevSVG
+			return js.Undefined()
+		}
 		_, _ = mountNode(ctx, rt, domEl, js.Undefined(), ch)
 	}
 	rt.inSVG = prevSVG
 
+	if owner != nil && owner.Disposed() {
+		return js.Undefined()
+	}
 	for _, bs := range items.bindSels {
 		bindSelectDirect(ctx, rt, domEl, bs, false)
 	}
@@ -2694,8 +2770,12 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			return
 		}
 		subOwner = parentOwner.NewChild()
+		fbOwner := subOwner
 		fbCtx := rx.WithOwner(ctx, subOwner)
-		var fbPanic error
+		var (
+			fbPanic error
+			fbRange mountedRange
+		)
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -2707,10 +2787,11 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			if jsNil(p) {
 				p = parent
 			}
-			subRange, _ = mountNode(fbCtx, rt, p, endMarker, fbNode)
+			fbRange, _ = mountNode(fbCtx, rt, p, endMarker, fbNode)
 		}()
 		if fbPanic != nil {
-			if subOwner != nil {
+			fbRange.removeAll()
+			if subOwner == fbOwner && subOwner != nil {
 				subOwner.Dispose()
 				subOwner = nil
 			}
@@ -2719,6 +2800,10 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			if parentOwner == nil || !parentOwner.ReportError(fbPanic) {
 				rt.reportError(ctx, fbPanic)
 			}
+		} else if subOwner == fbOwner {
+			subRange = fbRange
+		} else {
+			fbRange.removeAll()
 		}
 	}
 
@@ -2736,13 +2821,17 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			return
 		}
 		subOwner = parentOwner.NewChild()
+		attemptOwner := subOwner
 		subOwner.SetErrorHandler(func(err error) bool {
 			showFallback(err)
 			return true
 		})
 		childCtx := rx.WithOwner(ctx, subOwner)
 
-		var caught error
+		var (
+			caught       error
+			attemptRange mountedRange
+		)
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -2754,10 +2843,15 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			if jsNil(p) {
 				p = parent
 			}
-			subRange, _ = mountNode(childCtx, rt, p, endMarker, childNode)
+			attemptRange, _ = mountNode(childCtx, rt, p, endMarker, childNode)
 		}()
 		if caught != nil {
+			attemptRange.removeAll()
 			showFallback(caught)
+		} else if inError || subOwner != attemptOwner {
+			attemptRange.removeAll()
+		} else {
+			subRange = attemptRange
 		}
 	})
 

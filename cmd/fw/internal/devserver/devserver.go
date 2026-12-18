@@ -18,6 +18,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/tools"
 )
 
 // ErrPortOrLockConflict indicates a port, file lock, or singleton conflict (exit code 5).
@@ -259,12 +260,20 @@ func (s *Server) runBuild(ctx context.Context) {
 	if s.opts.BuildFunc != nil {
 		res, err = s.opts.BuildFunc(ctx)
 	} else if hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) {
-		res, err = builder.BuildWasm(ctx, builder.BuildOptions{
-			ProjectDir:  s.opts.ProjectDir,
-			Config:      s.opts.Config,
-			Profile:     builder.ProfileDev,
-			FastNoDwarf: s.opts.FastNoDwarf,
-		})
+		if twVet, vetErr := tools.RunTWVet(s.opts.ProjectDir); vetErr != nil {
+			res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{Code: "FW-VET-TW-CLASS", Severity: "error", Message: vetErr.Error()})
+			err = vetErr
+		} else if len(twVet.Diagnostics) > 0 {
+			res.Diagnostics = append(res.Diagnostics, twVet.Diagnostics...)
+			err = errors.New("invalid css/tw class token(s) detected")
+		} else {
+			res, err = builder.BuildWasm(ctx, builder.BuildOptions{
+				ProjectDir:  s.opts.ProjectDir,
+				Config:      s.opts.Config,
+				Profile:     builder.ProfileDev,
+				FastNoDwarf: s.opts.FastNoDwarf,
+			})
+		}
 	}
 	if ctx.Err() != nil {
 		s.hub.SetBuildState("canceled", "", time.Since(start).Milliseconds(), nil)

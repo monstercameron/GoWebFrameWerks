@@ -1239,6 +1239,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	if a.hasRPCProvider() {
 		reqCtx = rpc.WithSSRDispatch(reqCtx, a.RPCRegistry(), r)
 	}
+	reqCtx = a.applySetup(reqCtx)
 
 	rawURL := "/"
 	if r != nil && r.URL != nil {
@@ -1300,7 +1301,14 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	cssText := sink.Render()
 	bootBytes := a.buildBootJSON(reqCtx, matchRes, status, sink.Hashes(), locale, assets.buildHash)
 
-	slots := a.buildDocumentSlots(locale, dir, nonce, hc, cssText, shellBuf.String(), bootBytes, assets, "")
+	reqID := RequestIDFromContext(reqCtx)
+	if reqID == "" && r != nil {
+		reqID = sanitizeRequestIDIfValid(r.Header.Get(HeaderFWRequestID))
+		if reqID != "" {
+			reqCtx = WithRequestID(reqCtx, reqID)
+		}
+	}
+	slots := a.buildDocumentSlots(locale, dir, nonce, hc, cssText, shellBuf.String(), bootBytes, assets, "", reqID)
 	docNode := a.resolveDocumentFunc()(reqCtx, slots)
 
 	r2 := newSSRRenderer(a, nil, nil, portalSlots, false)
@@ -1401,6 +1409,7 @@ func (a *App) buildDocumentSlots(
 	bootBytes []byte,
 	assets assetRefs,
 	extraScript string,
+	requestID string,
 ) DocumentSlots {
 	buildHash := assets.buildHash
 	if buildHash == "" {
@@ -1414,6 +1423,12 @@ func (a *App) buildDocumentSlots(
 		}
 	}
 	headItems = append(headItems, h.Meta(h.Name("fw-build"), h.Content(buildHash)))
+	if requestID != "" {
+		headItems = append(headItems, h.Meta(h.Name("fw-request-id"), h.Content(requestID)))
+	}
+	if a != nil && a.telemetry != nil && a.telemetry.ingestPath != "" {
+		headItems = append(headItems, h.Meta(h.Name("fw-telemetry"), h.Content(a.telemetry.ingestPath)))
+	}
 
 	var preloadNode h.Node = h.None()
 	if assets.wasm != "" {

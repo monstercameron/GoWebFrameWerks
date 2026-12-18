@@ -1997,11 +1997,19 @@ func (sc *scopeCursor) hydrateFor(ctx context.Context, n *view.ForNode, isLast b
 		rows                []*mountedForRow
 		hydrated            bool
 		needTrimRowComments bool
+		pendingChunks       *forChunkState
 	)
 
 	if parentOwner != nil {
 		parentOwner.OnCleanup(func() {
+			if pendingChunks != nil {
+				pendingChunks.cancel()
+				pendingChunks = nil
+			}
 			for _, r := range rows {
+				if r == nil {
+					continue
+				}
 				if r.owner != nil {
 					r.owner.Dispose()
 				}
@@ -2029,8 +2037,20 @@ func (sc *scopeCursor) hydrateFor(ctx context.Context, n *view.ForNode, isLast b
 				needTrimRowComments = len(rows) > 0
 				return
 			}
-			rows = hydrateForInitialRows(ctx, sc, parentOwner, p, openC, closeC, scope, n, next)
+			var chunkState *forChunkState
+			rows, chunkState = hydrateForInitialRowsChunked(ctx, sc, parentOwner, p, openC, closeC, scope, n, next)
+			pendingChunks = chunkState
 			return
+		}
+		if pendingChunks != nil {
+			// A reactive update arrived before chunked tail hydration finished.
+			// Cancel timer and bind any remaining rows synchronously so reconcileFor
+			// sees a complete, consistent rows slice.
+			cs := pendingChunks
+			pendingChunks = nil
+			if rebuilt, replaced := cs.flush(); replaced {
+				rows = rebuilt
+			}
 		}
 		if needTrimRowComments {
 			needTrimRowComments = false
@@ -3183,6 +3203,133 @@ func fallbackRebuildForRows(
 	return batchCreateForRows(ctx, rt, parentOwner, parent, closeC, false, fn, specs, true)
 }
 
+const hydrateForChunkSize = 64
+
+type forRowMarkerPair struct {
+	open  js.Value
+	close js.Value
+	order int
+}
+
+// scanForRowMarkerPairs claims all direct-sibling <!--$<scope>:K:<key>--> ...
+// <!--/<scope>:K--> pairs between openC and closeC in a single linear O(N) pass.
+func scanForRowMarkerPairs(openC, closeC js.Value, scope string) map[string]forRowMarkerPair {
+	openPrefix := "$" + scope + ":K:"
+	closeText := "/" + scope + ":K"
+	var pairs map[string]forRowMarkerPair
+	var curScope string
+	var curOpen js.Value
+	order := 0
+
+	for cur := openC.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
+		if jsInt(cur.Get("nodeType")) != 8 {
+			continue
+		}
+		text := jsString(cur.Get("data"))
+		if strings.HasPrefix(text, openPrefix) {
+			curScope = text[1:]
+			curOpen = cur
+			continue
+		}
+		if text == closeText && !jsNil(curOpen) {
+			if pairs == nil {
+				pairs = make(map[string]forRowMarkerPair, 16)
+			}
+			if _, exists := pairs[curScope]; !exists {
+				pairs[curScope] = forRowMarkerPair{
+					open:  curOpen,
+					close: cur,
+					order: order,
+				}
+				order++
+			}
+			curScope = ""
+			curOpen = js.Undefined()
+		}
+	}
+	return pairs
+}
+
+type forChunkState struct {
+	mu          sync.Mutex
+	disposed    bool
+	done        bool
+	hasTimer    bool
+	timerHandle js.Value
+	cb          js.Func
+	hasCB       bool
+	stScope     js.Value
+	flushFn     func() ([]*mountedForRow, bool)
+}
+
+func (cs *forChunkState) cancel() {
+	if cs == nil {
+		return
+	}
+	cs.mu.Lock()
+	if cs.disposed {
+		cs.mu.Unlock()
+		return
+	}
+	cs.disposed = true
+	cs.done = true
+	hasTimer := cs.hasTimer
+	timerHandle := cs.timerHandle
+	cs.hasTimer = false
+	stScope := cs.stScope
+	hasCB := cs.hasCB
+	cb := cs.cb
+	cs.hasCB = false
+	cs.flushFn = nil
+	cs.mu.Unlock()
+
+	if hasTimer && !jsNil(stScope) {
+		g := js.Global()
+		if clearScope, ok := resolveJSMethodScope(stScope, g, "clearTimeout"); ok && !jsNil(timerHandle) {
+			clearScope.Call("clearTimeout", timerHandle)
+		}
+	}
+	if hasCB {
+		cb.Release()
+	}
+}
+
+func (cs *forChunkState) flush() ([]*mountedForRow, bool) {
+	if cs == nil {
+		return nil, false
+	}
+	cs.mu.Lock()
+	if cs.disposed || cs.done {
+		cs.mu.Unlock()
+		return nil, false
+	}
+	cs.done = true
+	hasTimer := cs.hasTimer
+	timerHandle := cs.timerHandle
+	cs.hasTimer = false
+	stScope := cs.stScope
+	hasCB := cs.hasCB
+	cb := cs.cb
+	cs.hasCB = false
+	fn := cs.flushFn
+	cs.flushFn = nil
+	cs.mu.Unlock()
+
+	if hasTimer && !jsNil(stScope) {
+		g := js.Global()
+		if clearScope, ok := resolveJSMethodScope(stScope, g, "clearTimeout"); ok && !jsNil(timerHandle) {
+			clearScope.Call("clearTimeout", timerHandle)
+		}
+	}
+	if hasCB {
+		cb.Release()
+	}
+	if fn != nil {
+		return fn()
+	}
+	return nil, false
+}
+
 //go:noinline
 func hydrateForInitialRows(
 	ctx context.Context,
@@ -3195,6 +3342,27 @@ func hydrateForInitialRows(
 	fn *view.ForNode,
 	specs view.ForCursor,
 ) []*mountedForRow {
+	rows, cs := hydrateForInitialRowsChunked(ctx, sc, parentOwner, parent, openC, closeC, scope, fn, specs)
+	if cs != nil {
+		if rebuilt, replaced := cs.flush(); replaced {
+			return rebuilt
+		}
+	}
+	return rows
+}
+
+//go:noinline
+func hydrateForInitialRowsChunked(
+	ctx context.Context,
+	sc *scopeCursor,
+	parentOwner *rx.Owner,
+	parent js.Value,
+	openC js.Value,
+	closeC js.Value,
+	scope string,
+	fn *view.ForNode,
+	specs view.ForCursor,
+) ([]*mountedForRow, *forChunkState) {
 	rowCount := 0
 	if specs != nil {
 		rowCount = specs.Len()
@@ -3203,115 +3371,196 @@ func hydrateForInitialRows(
 		if !openC.Get("nextSibling").Equal(closeC) {
 			removeBetweenMarkers(openC, closeC)
 		}
-		return nil
+		return nil, nil
 	}
 
-	idx := sc.sess.ensureIndex()
-	closeMarkerText := "/" + scope + ":K"
+	// Single linear O(N) sibling scan to claim all row marker pairs and verify DOM order in O(1) per row.
+	pairs := scanForRowMarkerPairs(openC, closeC, scope)
 	rowSlab := make([]mountedForRow, rowCount)
 	out := make([]*mountedForRow, rowCount)
 	prevBoundary := openC
 	var prevRowClose js.Value
+	lastOrder := -1
+	nextIdx := 0
 
-	for i := 0; i < rowCount; i++ {
-		key := specs.Key(i)
-		escKey := escapeQueryKey(key)
-		rowScope := scope + ":K:" + escKey
-		rowOpen, ok := idx.openMarkers[rowScope]
-		if !ok {
-			return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
-				rowScope, "for-row-marker", "missing", "missing ForRow marker "+rowScope)
-		}
-
-		// Verify rowOpen appears in DOM order between prevBoundary and closeC.
-		foundInOrder := false
-		for cur := prevBoundary.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
-			if cur.Equal(rowOpen) {
-				foundInOrder = true
-				break
+	bindRange := func(limit int) ([]*mountedForRow, bool) {
+		for nextIdx < limit {
+			i := nextIdx
+			key := specs.Key(i)
+			escKey := escapeQueryKey(key)
+			rowScope := scope + ":K:" + escKey
+			pair, ok := pairs[rowScope]
+			if !ok {
+				return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
+					rowScope, "for-row-marker", "missing", "missing ForRow marker "+rowScope), true
 			}
-		}
-		if !foundInOrder {
-			return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
-				rowScope, "for-row-marker", "out-of-order", "out-of-order ForRow marker "+rowScope)
-		}
-
-		rowClose := findClosingCommentAfter(rowOpen, closeMarkerText, closeC)
-		if jsNil(rowClose) {
-			return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
-				rowScope, "for-row-close-marker", "missing", "missing closing ForRow marker "+rowScope)
-		}
-
-		// Remove any stale leading or interstitial DOM nodes between prevBoundary and rowOpen.
-		if !prevBoundary.Get("nextSibling").Equal(rowOpen) {
-			removeBetweenMarkers(prevBoundary, rowOpen)
-		}
-		if !jsNil(prevRowClose) {
-			parent.Call("removeChild", prevRowClose)
-			prevRowClose = js.Undefined()
-		}
-
-		ro := parentOwner.NewChild()
-		rCtx := rx.WithOwner(ctx, ro)
-		rNode := specs.Render(i, rCtx)
-
-		firstRowNode := rowOpen.Get("nextSibling")
-		sub := sc.forkWithCursor(rowScope, parent, firstRowNode)
-		if err := sub.hydrateNode(rCtx, rNode, true); err != nil {
-			sc.rt.reportError(rCtx, err)
-			reportWasmHydrationFallback(rCtx, sc.rt, rowScope, "", "", err)
-			ro.Dispose()
-			removeBetweenMarkers(rowOpen, rowClose)
-			ro = parentOwner.NewChild()
-			rCtx = rx.WithOwner(ctx, ro)
-			rNode = specs.Render(i, rCtx)
-			mr, _ := mountNode(rCtx, sc.rt, parent, rowClose, rNode)
-			rowSlab[i] = mountedForRow{
-				key:         key,
-				owner:       ro,
-				nodes:       mr.nodes,
-				rootElemIdx: -1,
+			if pair.order <= lastOrder {
+				return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
+					rowScope, "for-row-marker", "out-of-order", "out-of-order ForRow marker "+rowScope), true
 			}
-			out[i] = &rowSlab[i]
-		} else {
-			if !jsNil(firstRowNode) && !firstRowNode.Equal(rowClose) && firstRowNode.Get("nextSibling").Equal(rowClose) {
-				rowSlab[i] = mountedForRow{
-					key:         key,
-					owner:       ro,
-					rootEl:      firstRowNode,
-					rootElemIdx: -1,
-				}
-			} else {
-				mr := collectNodesBetween(rowOpen, rowClose)
+			lastOrder = pair.order
+			rowOpen := pair.open
+			rowClose := pair.close
+
+			// Remove any stale leading or interstitial DOM nodes between prevBoundary and rowOpen.
+			if !prevBoundary.Get("nextSibling").Equal(rowOpen) {
+				removeBetweenMarkers(prevBoundary, rowOpen)
+			}
+			if !jsNil(prevRowClose) {
+				parent.Call("removeChild", prevRowClose)
+				prevRowClose = js.Undefined()
+			}
+
+			ro := parentOwner.NewChild()
+			rCtx := rx.WithOwner(ctx, ro)
+			rNode := specs.Render(i, rCtx)
+
+			firstRowNode := rowOpen.Get("nextSibling")
+			sub := sc.forkWithCursor(rowScope, parent, firstRowNode)
+			if err := sub.hydrateNode(rCtx, rNode, true); err != nil {
+				sc.rt.reportError(rCtx, err)
+				reportWasmHydrationFallback(rCtx, sc.rt, rowScope, "", "", err)
+				ro.Dispose()
+				removeBetweenMarkers(rowOpen, rowClose)
+				ro = parentOwner.NewChild()
+				rCtx = rx.WithOwner(ctx, ro)
+				rNode = specs.Render(i, rCtx)
+				mr, _ := mountNode(rCtx, sc.rt, parent, rowClose, rNode)
 				rowSlab[i] = mountedForRow{
 					key:         key,
 					owner:       ro,
 					nodes:       mr.nodes,
 					rootElemIdx: -1,
 				}
+				out[i] = &rowSlab[i]
+			} else {
+				if !jsNil(firstRowNode) && !firstRowNode.Equal(rowClose) && firstRowNode.Get("nextSibling").Equal(rowClose) {
+					rowSlab[i] = mountedForRow{
+						key:         key,
+						owner:       ro,
+						rootEl:      firstRowNode,
+						rootElemIdx: -1,
+					}
+				} else {
+					mr := collectNodesBetween(rowOpen, rowClose)
+					rowSlab[i] = mountedForRow{
+						key:         key,
+						owner:       ro,
+						nodes:       mr.nodes,
+						rootElemIdx: -1,
+					}
+				}
+				out[i] = &rowSlab[i]
 			}
-			out[i] = &rowSlab[i]
+
+			// Remove rowOpen now and keep rowClose as prevBoundary until the next
+			// matched row (or end of loop) so stale interstitial/trailing nodes can be trimmed.
+			parent.Call("removeChild", rowOpen)
+			prevBoundary = rowClose
+			prevRowClose = rowClose
+
+			if fn.OnRowMount != nil {
+				fn.OnRowMount(key, out[i].handle())
+			}
+			nextIdx++
 		}
 
-		// Remove rowOpen now and keep rowClose as prevBoundary until the next
-		// matched row (or end of loop) so stale interstitial/trailing nodes can be trimmed.
-		parent.Call("removeChild", rowOpen)
-		prevBoundary = rowClose
-		prevRowClose = rowClose
-
-		if fn.OnRowMount != nil {
-			fn.OnRowMount(key, out[i].handle())
+		if nextIdx >= rowCount {
+			if !prevBoundary.Get("nextSibling").Equal(closeC) {
+				removeBetweenMarkers(prevBoundary, closeC)
+			}
+			if !jsNil(prevRowClose) {
+				parent.Call("removeChild", prevRowClose)
+				prevRowClose = js.Undefined()
+			}
 		}
+		return out, false
 	}
 
-	if !prevBoundary.Get("nextSibling").Equal(closeC) {
-		removeBetweenMarkers(prevBoundary, closeC)
+	firstLimit := rowCount
+	if firstLimit > hydrateForChunkSize {
+		firstLimit = hydrateForChunkSize
 	}
-	if !jsNil(prevRowClose) {
-		parent.Call("removeChild", prevRowClose)
+	res, fellBack := bindRange(firstLimit)
+	if fellBack || nextIdx >= rowCount {
+		return res, nil
 	}
 
-	return out
+	g := js.Global()
+	win := g.Get("window")
+	stScope, hasTimerAPI := resolveJSMethodScope(win, g, "setTimeout")
+	if !hasTimerAPI {
+		res, _ = bindRange(rowCount)
+		return res, nil
+	}
+
+	cs := &forChunkState{
+		stScope: stScope,
+		flushFn: func() ([]*mountedForRow, bool) {
+			if nextIdx >= rowCount {
+				return out, false
+			}
+			return bindRange(rowCount)
+		},
+	}
+
+	var scheduleNext func()
+	cs.cb = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		cs.mu.Lock()
+		cs.hasTimer = false
+		if cs.disposed || cs.done || (parentOwner != nil && parentOwner.Disposed()) || ctx.Err() != nil {
+			cs.mu.Unlock()
+			cs.cancel()
+			return nil
+		}
+		cs.mu.Unlock()
+
+		chunkEnd := nextIdx + hydrateForChunkSize
+		if chunkEnd > rowCount {
+			chunkEnd = rowCount
+		}
+		rebuilt, didFallback := bindRange(chunkEnd)
+		if didFallback {
+			for j := 0; j < len(out) && j < len(rebuilt); j++ {
+				out[j] = rebuilt[j]
+			}
+			cs.cancel()
+			return nil
+		}
+		if nextIdx >= rowCount {
+			cs.cancel()
+			return nil
+		}
+		scheduleNext()
+		return nil
+	})
+	cs.hasCB = true
+
+	scheduleNext = func() {
+		cs.mu.Lock()
+		if cs.disposed || cs.done {
+			cs.mu.Unlock()
+			return
+		}
+		cs.hasTimer = true
+		cs.mu.Unlock()
+
+		handle := stScope.Call("setTimeout", cs.cb, 0)
+		cs.mu.Lock()
+		if cs.disposed || cs.done {
+			cs.hasTimer = false
+			cs.mu.Unlock()
+			if clearScope, ok := resolveJSMethodScope(stScope, g, "clearTimeout"); ok && !jsNil(handle) {
+				clearScope.Call("clearTimeout", handle)
+			}
+			return
+		}
+		cs.timerHandle = handle
+		cs.mu.Unlock()
+	}
+
+	scheduleNext()
+	return out, cs
 }
 
 //go:noinline

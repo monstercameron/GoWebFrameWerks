@@ -12,6 +12,11 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 )
 
+const (
+	maxSavedScrolls   = 256
+	maxHistoryEntries = 256
+)
+
 type scrollPos struct {
 	x float64
 	y float64
@@ -28,6 +33,7 @@ type historyController struct {
 	nextIdx       int
 	entries       []string // headless fallback when window.history is unavailable (e.g. Node tests)
 	scrolls       map[int]scrollPos
+	scrollOrder   []int
 	lastPopURL    string
 	hasLastPopURL bool
 	disposed      bool
@@ -140,6 +146,15 @@ func (hc *historyController) saveCurrentScrollLocked() {
 	}
 	x := hc.window.Get("scrollX").Float()
 	y := hc.window.Get("scrollY").Float()
+	if _, exists := hc.scrolls[hc.idx]; !exists {
+		hc.scrollOrder = append(hc.scrollOrder, hc.idx)
+		if len(hc.scrollOrder) > maxSavedScrolls {
+			evict := hc.scrollOrder[0]
+			copy(hc.scrollOrder, hc.scrollOrder[1:])
+			hc.scrollOrder = hc.scrollOrder[:len(hc.scrollOrder)-1]
+			delete(hc.scrolls, evict)
+		}
+	}
 	hc.scrolls[hc.idx] = scrollPos{x: x, y: y}
 }
 
@@ -277,6 +292,14 @@ func (hc *historyController) pushMemoryEntryLocked(loc Location) {
 		hc.entries = hc.entries[:hc.idx+1]
 	}
 	hc.entries = append(hc.entries, url)
+	if len(hc.entries) > maxHistoryEntries {
+		drop := len(hc.entries) - maxHistoryEntries
+		copy(hc.entries, hc.entries[drop:])
+		for i := len(hc.entries) - drop; i < len(hc.entries); i++ {
+			hc.entries[i] = ""
+		}
+		hc.entries = hc.entries[:maxHistoryEntries]
+	}
 	hc.idx = len(hc.entries) - 1
 }
 

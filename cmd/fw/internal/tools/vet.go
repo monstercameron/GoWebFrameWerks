@@ -41,7 +41,7 @@ func RunVet(rootDir string) (VetResult, error) {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" {
+			if name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -71,11 +71,79 @@ func RunVet(rootDir string) (VetResult, error) {
 		res.Diagnostics = append(res.Diagnostics, checkBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkWebBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuse(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkAuthLegacyLockout(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkIDBDestructiveMigration(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkEffectSSRServerOnly(fset, f, relSlash, res.Diagnostics)...)
+		checkPerfTraps(fset, f, relSlash, &res)
 		return nil
 	})
 	return res, err
+}
+
+// RunTWVet runs only the FW-VET-TW-CLASS static Tailwind utility check across
+// non-test Go source files under rootDir. It skips .git, dist, node_modules,
+// vendor, and .fw directories, matching RunVet's file discovery rules.
+func RunTWVet(rootDir string) (VetResult, error) {
+	var res VetResult
+	fset := token.NewFileSet()
+
+	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		res.FilesScanned++
+		rel, err := filepath.Rel(rootDir, path)
+		if err != nil {
+			rel = path
+		}
+		checkTWClassLiterals(fset, f, filepath.ToSlash(rel), &res)
+		return nil
+	})
+	return res, err
+}
+
+func isImportedCall(call *ast.CallExpr, aliases map[string]bool, dot bool, names ...string) bool {
+	if call == nil {
+		return false
+	}
+	switch fn := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		id, ok := fn.X.(*ast.Ident)
+		if !ok || !aliases[id.Name] {
+			return false
+		}
+		for _, nm := range names {
+			if fn.Sel.Name == nm {
+				return true
+			}
+		}
+	case *ast.Ident:
+		if !dot {
+			return false
+		}
+		for _, nm := range names {
+			if fn.Name == nm {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func checkGlobalSignals(fset *token.FileSet, f *ast.File, file string, res *VetResult) {
@@ -167,6 +235,11 @@ func checkWasmBannedImports(fset *token.FileSet, f *ast.File, file string, res *
 	}
 	for _, imp := range f.Imports {
 		pkg := strings.Trim(imp.Path.Value, `"`)
+		if pkg == "log/slog" && (file == "fwlog/fwlog_wasm.go" || strings.HasSuffix(file, "/fwlog/fwlog_wasm.go")) {
+			// fwlog is the dedicated opt-in client slog.Handler package; minimal apps
+			// do not import it and incur zero bytes.
+			continue
+		}
 		if bannedWasmPkgs[pkg] {
 			pos := fset.Position(imp.Pos())
 			res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
@@ -957,7 +1030,7 @@ func checkTWClassLiterals(fset *token.FileSet, f *ast.File, file string, res *Ve
 		for _, tok := range strings.Fields(classList) {
 			reason, hint, valid := validateTWClassToken(tok)
 			if !valid {
-				res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
+				d := diag.Diagnostic{
 					Code:     "FW-VET-TW-CLASS",
 					Severity: "error",
 					File:     file,
@@ -965,7 +1038,17 @@ func checkTWClassLiterals(fset *token.FileSet, f *ast.File, file string, res *Ve
 					Col:      pos.Column,
 					Message:  fmt.Sprintf("invalid tw.%s token %q: %s", fnName, tok, reason),
 					Hint:     hint,
-				})
+				}
+				if sugg := extractTWHintSuggestion(hint); sugg != "" {
+					d.Patch = &diag.SuggestedPatch{
+						File:        file,
+						Line:        pos.Line,
+						Old:         tok,
+						New:         sugg,
+						Explanation: "Replace unknown Tailwind utility token with the closest supported token.",
+					}
+				}
+				res.Diagnostics = append(res.Diagnostics, d)
 			}
 		}
 		return true
@@ -1093,7 +1176,8 @@ var twStaticUtilitySet = map[string]bool{
 	"line-through": true, "no-underline": true, "uppercase": true, "lowercase": true,
 	"capitalize": true, "normal-case": true, "truncate": true, "antialiased": true,
 	"border": true, "rounded": true, "shadow": true, "ring": true, "outline": true,
-	"transition": true, "sr-only": true, "not-sr-only": true,
+	"transition": true, "transform": true, "transform-none": true, "transform-gpu": true,
+	"sr-only": true, "not-sr-only": true,
 }
 
 var twColorSpecials = map[string]bool{
@@ -1165,17 +1249,29 @@ var twSuggestionCatalog = []string{
 	"box-border", "box-content",
 	"ease-linear", "ease-in", "ease-out", "ease-in-out",
 	"col-span-full", "col-auto", "grid-cols-none", "grid-rows-none",
+	"transform", "transform-none", "transform-gpu",
+	"translate-x-0", "translate-y-0", "translate-x-1/2", "translate-y-1/2",
+	"-translate-x-1/2", "-translate-y-1/2", "translate-x-full", "translate-y-full",
+	"-translate-x-full", "-translate-y-full",
+	"rotate-0", "rotate-45", "rotate-90", "rotate-180", "-rotate-45", "-rotate-90",
+	"scale-0", "scale-50", "scale-75", "scale-90", "scale-95", "scale-100", "scale-105", "scale-110", "scale-125", "scale-150",
+	"skew-x-0", "skew-y-0", "skew-x-6", "skew-y-6",
+	"origin-center", "origin-top", "origin-top-right", "origin-right", "origin-bottom-right",
+	"origin-bottom", "origin-bottom-left", "origin-left", "origin-top-left",
+	"order-first", "order-last", "order-none",
 }
 
 var twKnownPrefixes = []string{
 	"grid-cols", "grid-rows", "col-span", "min-w", "max-w", "min-h", "max-h",
 	"gap-x", "gap-y", "inset-x", "inset-y", "overflow-x", "overflow-y", "pointer-events",
+	"translate-x", "translate-y", "scale-x", "scale-y", "skew-x", "skew-y",
 	"p", "px", "py", "pt", "pr", "pb", "pl",
 	"m", "mx", "my", "mt", "mr", "mb", "ml",
 	"gap", "w", "h", "size", "bg", "from", "via", "to", "text", "border", "rounded", "ring", "shadow",
 	"font", "leading", "tracking", "opacity", "z", "inset", "top", "right", "bottom", "left",
 	"overflow", "cursor", "select", "transition", "duration", "ease",
 	"whitespace", "break", "list", "self", "items", "justify", "flex", "outline", "box",
+	"rotate", "scale", "origin", "order",
 }
 
 func validateTWClassToken(tok string) (reason, hint string, ok bool) {
@@ -1786,6 +1882,18 @@ func validateTWUtility(u string) (bool, string) {
 		return val == "none", ""
 	case "box":
 		return val == "border" || val == "content", ""
+	case "translate":
+		return vetValidateTranslate(val)
+	case "rotate":
+		return vetValidateRotate(val)
+	case "scale":
+		return vetValidateScale(val)
+	case "skew":
+		return vetValidateSkew(val)
+	case "origin":
+		return vetValidateOrigin(val)
+	case "order":
+		return vetValidateOrder(val, false)
 	default:
 		return false, ""
 	}
@@ -1810,9 +1918,103 @@ func validateTWNegativeUtility(u string) (bool, string) {
 		return vetValidateEdge(val, true)
 	case "top", "right", "bottom", "left":
 		return vetValidateEdge(val, true)
+	case "translate":
+		return vetValidateTranslate(val)
+	case "rotate":
+		return vetValidateRotate(val)
+	case "scale":
+		return vetValidateScale(val)
+	case "skew":
+		return vetValidateSkew(val)
+	case "order":
+		return vetValidateOrder(val, true)
 	default:
 		return false, ""
 	}
+}
+
+func vetValidateTranslate(val string) (bool, string) {
+	if !strings.HasPrefix(val, "x-") && !strings.HasPrefix(val, "y-") {
+		return false, ""
+	}
+	v := val[2:]
+	if v == "auto" {
+		return false, ""
+	}
+	return vetValidateEdge(v, true)
+}
+
+func vetIsNonNegDecimal(s string) bool {
+	if s == "" || len(s) > 8 || s[0] == '.' || s[len(s)-1] == '.' {
+		return false
+	}
+	seenDot := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		if c == '.' && !seenDot {
+			seenDot = true
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func vetValidateRotate(val string) (bool, string) {
+	if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+		return unsafe == "", unsafe
+	}
+	return vetIsNonNegDecimal(val), ""
+}
+
+func vetValidateScale(val string) (bool, string) {
+	v := val
+	if strings.HasPrefix(val, "x-") || strings.HasPrefix(val, "y-") {
+		v = val[2:]
+	}
+	if _, isBrk, unsafe := vetParseArbitraryValue(v); isBrk {
+		return unsafe == "", unsafe
+	}
+	_, ok := vetParsePositiveInt(v)
+	return ok, ""
+}
+
+func vetValidateSkew(val string) (bool, string) {
+	if !strings.HasPrefix(val, "x-") && !strings.HasPrefix(val, "y-") {
+		return false, ""
+	}
+	v := val[2:]
+	if _, isBrk, unsafe := vetParseArbitraryValue(v); isBrk {
+		return unsafe == "", unsafe
+	}
+	_, ok := vetParsePositiveInt(v)
+	return ok, ""
+}
+
+func vetValidateOrigin(val string) (bool, string) {
+	if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+		return unsafe == "", unsafe
+	}
+	switch val {
+	case "center", "top", "top-right", "right", "bottom-right", "bottom", "bottom-left", "left", "top-left":
+		return true, ""
+	default:
+		return false, ""
+	}
+}
+
+func vetValidateOrder(val string, neg bool) (bool, string) {
+	if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+		return unsafe == "", unsafe
+	}
+	if !neg && (val == "first" || val == "last" || val == "none") {
+		return true, ""
+	}
+	n, ok := vetParsePositiveInt(val)
+	return ok && n >= 1, ""
 }
 
 func vetValidateSpacing(val string, allowAuto bool) (bool, string) {
@@ -2188,12 +2390,16 @@ var webBlockingPkgCatalog = []blockingPkgSpec{
 			"RequestNotificationPermission": true,
 			"GetPosition":                   true,
 			"GetCurrentPosition":            true,
+			"ReadText":                      true,
+			"WriteText":                     true,
 			"ReadClipboard":                 true,
 			"WriteClipboard":                true,
 			"ClipboardReadText":             true,
 			"ClipboardWriteText":            true,
 			"ReadClipboardImage":            true,
 			"WriteClipboardImage":           true,
+			"RequestPointerLock":            true,
+			"ExitPointerLock":               true,
 			"SetAppBadge":                   true,
 			"ClearAppBadge":                 true,
 			"OpenFilePicker":                true,
@@ -2221,8 +2427,9 @@ var webBlockingPkgCatalog = []blockingPkgSpec{
 		pkgPath: "web/media",
 		label:   "media",
 		funcs: map[string]bool{
-			"GetUserMedia":   true,
-			"StopAndCollect": true,
+			"GetUserMedia":    true,
+			"GetDisplayMedia": true,
+			"StopAndCollect":  true,
 		},
 	},
 	{
@@ -2277,6 +2484,8 @@ var webBlockingPkgCatalog = []blockingPkgSpec{
 		label:   "pwa",
 		funcs: map[string]bool{
 			"Register":               true,
+			"Update":                 true,
+			"Unregister":             true,
 			"RegisterBackgroundSync": true,
 			"RegisterPeriodicSync":   true,
 			"PromptInstall":          true,
@@ -2313,6 +2522,9 @@ var webBlockingPkgCatalog = []blockingPkgSpec{
 			"GetAll":     true,
 			"GetAllKeys": true,
 			"Clear":      true,
+			"PutMany":    true,
+			"DeleteMany": true,
+			"Replace":    true,
 		},
 	},
 	{
@@ -2598,8 +2810,8 @@ func checkWebBlockingInHandlers(fset *token.FileSet, f *ast.File, relPath string
 								emitBlocking(node.Pos(), "pwa.InstallPrompt.Prompt")
 								return true
 							}
-							if fn.Sel.Name == "Unregister" && matchesTrackedReceiver(fn, pwaRegRecvNames) {
-								emitBlocking(node.Pos(), "pwa.Registration.Unregister")
+							if (fn.Sel.Name == "Unregister" || fn.Sel.Name == "Update") && matchesTrackedReceiver(fn, pwaRegRecvNames) {
+								emitBlocking(node.Pos(), "pwa.Registration."+fn.Sel.Name)
 								return true
 							}
 						}
@@ -2622,5 +2834,121 @@ func checkWebBlockingInHandlers(fset *token.FileSet, f *ast.File, relPath string
 		return true
 	})
 
+	return diags
+}
+
+// checkAuthLegacyLockout implements SEC-13 (FW-VET-AUTH-LEGACY-LOCKOUT):
+// warns on 1-arg AccountLockout.Check(key) / AccountLockout.RecordFailure(key)
+// calls that omit client IP context needed for saturation fallback throttling.
+func checkAuthLegacyLockout(fset *token.FileSet, f *ast.File, relPath string) []diag.Diagnostic {
+	if f == nil {
+		return nil
+	}
+	authAlias, authDot, authFound := importIdent(f, "auth", true)
+	if !authFound {
+		return nil
+	}
+	lockoutNames := collectTypedReceiverNames(f, authAlias, authDot, authFound, "AccountLockout", "NewAccountLockout")
+
+	var diags []diag.Diagnostic
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		sel, ok := unwrapGenericFun(call.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		method := sel.Sel.Name
+		if method != "Check" && method != "RecordFailure" {
+			return true
+		}
+		isLockout := matchesTrackedReceiver(sel, lockoutNames)
+		if !isLockout {
+			if recvCall, ok := sel.X.(*ast.CallExpr); ok {
+				_, isLockout = isNamedPkgCall(recvCall, authAlias, authDot, authFound, "NewAccountLockout")
+			}
+		}
+		if !isLockout {
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "AccountLockout" {
+				isLockout = true
+			}
+		}
+		if !isLockout {
+			return true
+		}
+		pos := fset.Position(call.Pos())
+		replacement := "CheckWithIP"
+		realAPI := "CheckIP / CheckRequest"
+		if method == "RecordFailure" {
+			replacement = "RecordFailureWithIP"
+			realAPI = "RecordFailureIP / RecordFailureRequest"
+		}
+		diags = append(diags, diag.Diagnostic{
+			Code:     "FW-VET-AUTH-LEGACY-LOCKOUT",
+			Severity: "warning",
+			File:     relPath,
+			Line:     pos.Line,
+			Col:      pos.Column,
+			Message:  fmt.Sprintf("legacy 1-arg AccountLockout.%s call omits client IP context (prefer %s / %s)", method, replacement, realAPI),
+			Hint:     fmt.Sprintf("Use %s (or exported %s) so full-table lockout saturation falls back to per-IP throttling.", replacement, realAPI),
+			Docs:     "docs/error-codes.md#fw-vet-auth-legacy-lockout",
+		})
+		return true
+	})
+	return diags
+}
+
+// checkIDBDestructiveMigration implements DATA-8 (FW-VET-IDB-DESTRUCTIVE-MIGRATION):
+// warns on DeleteStore / DeleteIndex calls on an IndexedDB *idb.Upgrader inside
+// schema migrations because upgrades only run forward and destructive drops break
+// older builds during rollback.
+func checkIDBDestructiveMigration(fset *token.FileSet, f *ast.File, relPath string) []diag.Diagnostic {
+	if f == nil {
+		return nil
+	}
+	idbAlias, idbDot, idbFound := importIdent(f, "web/storage/idb", true)
+	if !idbFound {
+		idbAlias, idbDot, idbFound = importIdent(f, "idb", true)
+	}
+	if !idbFound {
+		return nil
+	}
+	upgraderNames := collectTypedReceiverNames(f, idbAlias, idbDot, idbFound, "Upgrader")
+	if len(upgraderNames) == 0 {
+		return nil
+	}
+
+	var diags []diag.Diagnostic
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := unwrapGenericFun(call.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		method := sel.Sel.Name
+		if method != "DeleteStore" && method != "DeleteIndex" {
+			return true
+		}
+		if !matchesTrackedReceiver(sel, upgraderNames) {
+			return true
+		}
+		pos := fset.Position(call.Pos())
+		diags = append(diags, diag.Diagnostic{
+			Code:     "FW-VET-IDB-DESTRUCTIVE-MIGRATION",
+			Severity: "warning",
+			File:     relPath,
+			Line:     pos.Line,
+			Col:      pos.Column,
+			Message:  fmt.Sprintf("destructive IndexedDB migration call %s drops schema objects that older builds may still require", method),
+			Hint:     "IndexedDB upgrades only run forward and destructive drops break older builds during rollback; prefer additive-only migrations (add new stores/indexes and deprecate old ones in a later release).",
+			Docs:     "docs/error-codes.md#fw-vet-idb-destructive-migration",
+		})
+		return true
+	})
 	return diags
 }

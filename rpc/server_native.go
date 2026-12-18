@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -216,6 +217,7 @@ type httpHandlerConfig struct {
 	trustedOrigins     []string
 	buildID            string
 	errorLogger        func(requestID string, err error)
+	logger             *slog.Logger
 	pingInterval       time.Duration
 	streamWriteTimeout time.Duration
 	streamMaxBuffer    int
@@ -242,6 +244,15 @@ func WithBuildID(buildID string) HTTPHandlerOption {
 func WithErrorLogger(fn func(requestID string, err error)) HTTPHandlerOption {
 	return func(c *httpHandlerConfig) {
 		c.errorLogger = fn
+	}
+}
+
+// WithLogger attaches a structured *slog.Logger for RPC security and
+// operational events (CSRF rejections, payload size rejections, rate/load
+// limits, build skew rejections, handler errors, and recovered panics).
+func WithLogger(l *slog.Logger) HTTPHandlerOption {
+	return func(c *httpHandlerConfig) {
+		c.logger = l
 	}
 }
 
@@ -277,9 +288,86 @@ func WithStreamMaxBuffer(n int) HTTPHandlerOption {
 
 var reqCounter atomic.Uint64
 
+const maxRequestIDLen = 128
+
 func nextRequestID() string {
 	n := reqCounter.Add(1)
 	return "req-" + strconv.FormatUint(n, 36)
+}
+
+func sanitizeRequestID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > maxRequestIDLen {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < 0x20 || b == 0x7f {
+			return ""
+		}
+	}
+	return s
+}
+
+func requestIDFromRequest(req *http.Request) string {
+	if req != nil {
+		if v := sanitizeRequestID(req.Header.Get("X-FW-Request-ID")); v != "" {
+			return v
+		}
+		if v := sanitizeRequestID(req.Header.Get("X-FW-Correlation-ID")); v != "" {
+			return v
+		}
+	}
+	return nextRequestID()
+}
+
+func rpcProcedureFromPath(path string) string {
+	name := strings.TrimPrefix(path, "/_fw/rpc/")
+	return strings.TrimPrefix(name, "/")
+}
+
+func logStatusError(ctx context.Context, logger *slog.Logger, se *StatusError, status int, procedure, reqID string) {
+	if logger == nil || se == nil {
+		return
+	}
+	switch status {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		logger.WarnContext(ctx, "rpc rate limited",
+			"event", "rate_limited",
+			"code", se.Code,
+			"status", status,
+			"procedure", procedure,
+			"request_id", reqID,
+		)
+	case http.StatusUpgradeRequired:
+		logger.InfoContext(ctx, "rpc build skew rejected",
+			"event", "build_skew_rejected",
+			"code", se.Code,
+			"status", status,
+			"procedure", procedure,
+			"request_id", reqID,
+		)
+	}
+}
+
+func logInternalRPCError(ctx context.Context, logger *slog.Logger, procedure, reqID string, err error) {
+	if logger == nil || err == nil {
+		return
+	}
+	event := "rpc_error"
+	msg := "rpc handler error"
+	var pe *rpcPanicError
+	if errors.As(err, &pe) {
+		event = "rpc_panic"
+		msg = "rpc handler panic recovered"
+	}
+	logger.ErrorContext(ctx, msg,
+		"event", event,
+		"code", string(errcode.RPCInternal),
+		"procedure", procedure,
+		"request_id", reqID,
+		"error", err.Error(),
+	)
 }
 
 // HTTPHandler returns an http.Handler serving /_fw/rpc/<name> for all
@@ -315,6 +403,17 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		if cfg.buildID != "" {
 			w.Header().Set("X-FW-Build", cfg.buildID)
 		}
+		if cfg.logger != nil {
+			reqID := requestIDFromRequest(req)
+			cfg.logger.WarnContext(req.Context(), "rpc security rejection",
+				"event", "csrf_rejected",
+				"code", string(errcode.RPCCSRF),
+				"procedure", rpcProcedureFromPath(req.URL.Path),
+				"origin", req.Header.Get("Origin"),
+				"sec_fetch_site", req.Header.Get("Sec-Fetch-Site"),
+				"request_id", reqID,
+			)
+		}
 		writeJSONError(w, http.StatusForbidden, &StatusError{
 			Status:  http.StatusForbidden,
 			Code:    string(errcode.RPCCSRF),
@@ -327,8 +426,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			w.Header().Set("X-FW-Build", cfg.buildID)
 		}
 
-		name := strings.TrimPrefix(req.URL.Path, "/_fw/rpc/")
-		name = strings.TrimPrefix(name, "/")
+		name := rpcProcedureFromPath(req.URL.Path)
 		if name == "" {
 			writeJSONError(w, http.StatusNotFound, &StatusError{
 				Status:  http.StatusNotFound,
@@ -357,9 +455,9 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			return
 		}
 
-		reqID := nextRequestID()
+		reqID := requestIDFromRequest(req)
 		if m.kind == KindUpload {
-			serveUpload(w, req, m, mws, reqID, cfg.errorLogger)
+			serveUpload(w, req, m, mws, reqID, cfg.errorLogger, cfg.logger)
 			return
 		}
 		var rawBody []byte
@@ -382,6 +480,14 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			if err != nil {
 				var maxErr *http.MaxBytesError
 				if errors.As(err, &maxErr) {
+					if cfg.logger != nil {
+						cfg.logger.WarnContext(req.Context(), "rpc payload too large",
+							"event", "payload_too_large",
+							"code", string(errcode.RPCTooLarge),
+							"procedure", m.name,
+							"request_id", reqID,
+						)
+					}
 					writeJSONError(w, http.StatusRequestEntityTooLarge, &StatusError{
 						Status:  http.StatusRequestEntityTooLarge,
 						Code:    string(errcode.RPCTooLarge),
@@ -409,6 +515,16 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			if sfs := req.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "same-site" && sfs != "none" {
 				origin := req.Header.Get("Origin")
 				if _, ok := trustedSet[origin]; !ok {
+					if cfg.logger != nil {
+						cfg.logger.WarnContext(req.Context(), "rpc security rejection",
+							"event", "csrf_rejected",
+							"code", string(errcode.RPCCSRF),
+							"procedure", m.name,
+							"origin", origin,
+							"sec_fetch_site", sfs,
+							"request_id", reqID,
+						)
+					}
 					writeJSONError(w, http.StatusForbidden, &StatusError{
 						Status:  http.StatusForbidden,
 						Code:    string(errcode.RPCCSRF),
@@ -418,6 +534,14 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 				}
 			}
 			if m.maxGETBytes > 0 && len(req.URL.RawQuery) > m.maxGETBytes {
+				if cfg.logger != nil {
+					cfg.logger.WarnContext(req.Context(), "rpc payload too large",
+						"event", "payload_too_large",
+						"code", string(errcode.RPCTooLarge),
+						"procedure", m.name,
+						"request_id", reqID,
+					)
+				}
 				writeJSONError(w, http.StatusRequestEntityTooLarge, &StatusError{
 					Status:  http.StatusRequestEntityTooLarge,
 					Code:    string(errcode.RPCTooLarge),
@@ -474,7 +598,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		}
 
 		if m.kind == KindStream {
-			serveStream(w, req, m, mws, call, decodedIn, cfg.pingInterval, cfg.streamWriteTimeout, cfg.streamMaxBuffer, cfg.errorLogger)
+			serveStream(w, req, m, mws, call, decodedIn, cfg.pingInterval, cfg.streamWriteTimeout, cfg.streamMaxBuffer, cfg.errorLogger, cfg.logger)
 			return
 		}
 
@@ -490,6 +614,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 				if status < 100 || status > 599 {
 					status = http.StatusBadRequest
 				}
+				logStatusError(req.Context(), cfg.logger, se, status, m.name, reqID)
 				writeJSONError(w, status, se)
 				return
 			}
@@ -497,6 +622,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 				writeSanitizedError(w, http.StatusGatewayTimeout, string(errcode.RPCTimeout), reqID)
 				return
 			}
+			logInternalRPCError(req.Context(), cfg.logger, m.name, reqID, err)
 			if cfg.errorLogger != nil {
 				cfg.errorLogger(reqID, err)
 			}
@@ -506,6 +632,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 
 		encodedOut, err := m.encode(out)
 		if err != nil {
+			logInternalRPCError(req.Context(), cfg.logger, m.name, reqID, err)
 			if cfg.errorLogger != nil {
 				cfg.errorLogger(reqID, err)
 			}
@@ -522,14 +649,28 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 	return cop.Handler(core)
 }
 
+type rpcPanicError struct {
+	cause error
+}
+
+func (e *rpcPanicError) Error() string {
+	return e.cause.Error()
+}
+
+func (e *rpcPanicError) Unwrap() error {
+	return e.cause
+}
+
 func invokeWithMiddleware(ctx context.Context, call *Call, in any, base HandlerFunc, mws []Middleware) (out any, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
+			var cause error
 			if e, ok := rec.(error); ok {
-				err = e
+				cause = e
 			} else {
-				err = errcode.New(errcode.RPCInternal, "panic in rpc handler", nil)
+				cause = errcode.New(errcode.RPCInternal, "panic in rpc handler", nil)
 			}
+			err = &rpcPanicError{cause: cause}
 		}
 	}()
 	h := base
@@ -727,6 +868,7 @@ func serveStream(
 	writeTimeout time.Duration,
 	maxBuffer int,
 	errorLogger func(string, error),
+	logger *slog.Logger,
 ) {
 	ctx := req.Context()
 	if lastID := req.Header.Get("Last-Event-ID"); lastID != "" {
@@ -795,8 +937,10 @@ func serveStream(
 			var payload []byte
 			var se *StatusError
 			if errors.As(err, &se) && se != nil {
+				logStatusError(req.Context(), logger, se, se.Status, m.name, call.RequestID)
 				payload, _ = json.Marshal(se)
 			} else {
+				logInternalRPCError(req.Context(), logger, m.name, call.RequestID, err)
 				if errorLogger != nil {
 					errorLogger(call.RequestID, err)
 				}
@@ -1018,7 +1162,7 @@ func WithSSRDispatch(ctx context.Context, reg Registrar, req *http.Request) cont
 	} else {
 		headers = make(http.Header)
 	}
-	reqID := nextRequestID()
+	reqID := requestIDFromRequest(req)
 
 	dispatch := ssrDispatchFunc(func(dctx context.Context, m *procMeta, in any) (any, error) {
 		registry := reg.RPCRegistry()

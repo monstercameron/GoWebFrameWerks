@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
@@ -31,21 +32,38 @@ type TestRunResult struct {
 
 // CheckResult aggregates `fw check` CI gates.
 type CheckResult struct {
-	OK      bool          `json:"ok"`
-	Vet     VetResult     `json:"vet"`
-	DocLint DocLintResult `json:"doclint"`
-	Tests   TestRunResult `json:"tests"`
-	Size    *SizeReport   `json:"size,omitempty"`
+	OK          bool              `json:"ok"`
+	Vet         VetResult         `json:"vet"`
+	DevBuildOK  *bool             `json:"devBuildOk,omitempty"`
+	DevBuildErr []diag.Diagnostic `json:"devBuildDiagnostics,omitempty"`
+	DocLint     DocLintResult     `json:"doclint"`
+	Tests       TestRunResult     `json:"tests"`
+	Size        *SizeReport       `json:"size,omitempty"`
+}
+
+// TestOptions configures `fw test` lane execution and optional browser/soak runner flags.
+type TestOptions struct {
+	Lanes        []string
+	Browser      BrowserTestOptions
+	SoakDuration time.Duration
+	SoakSeed     int64
 }
 
 // RunTests executes the requested test lanes: unit, race, wasm, tinygo, hydration, browser, perf.
 func RunTests(ctx context.Context, projectDir string, cfg config.Config, lanes []string) TestRunResult {
+	return RunTestsWithOptions(ctx, projectDir, cfg, TestOptions{Lanes: lanes})
+}
+
+// RunTestsWithOptions executes the requested test lanes with extended lane options
+// (such as `--browser --url --script --timeout`).
+func RunTestsWithOptions(ctx context.Context, projectDir string, cfg config.Config, opts TestOptions) TestRunResult {
+	lanes := opts.Lanes
 	if len(lanes) == 0 {
 		lanes = []string{"unit"}
 	}
 	res := TestRunResult{OK: true}
 	for _, lane := range lanes {
-		lr := runLane(ctx, projectDir, cfg, lane)
+		lr := runLane(ctx, projectDir, cfg, lane, opts)
 		res.Lanes = append(res.Lanes, lr)
 		if !lr.OK && !lr.Skipped {
 			res.OK = false
@@ -54,7 +72,7 @@ func RunTests(ctx context.Context, projectDir string, cfg config.Config, lanes [
 	return res
 }
 
-func runLane(ctx context.Context, projectDir string, cfg config.Config, lane string) LaneResult {
+func runLane(ctx context.Context, projectDir string, cfg config.Config, lane string, opts TestOptions) LaneResult {
 	switch lane {
 	case "unit":
 		return execGoTest(ctx, projectDir, lane, nil, []string{"test", "-json", "-count=1", "./..."})
@@ -112,7 +130,11 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 		return LaneResult{Lane: lane, OK: true}
 	case "hydration":
 		return execGoTest(ctx, projectDir, lane, nil, []string{"test", "-json", "-count=1", "-run", "Hydrat", "./..."})
-	case "browser", "perf":
+	case "browser":
+		return RunBrowserTests(ctx, projectDir, cfg, opts.Browser)
+	case "soak":
+		return runSoakLane(ctx, opts)
+	case "perf":
 		return LaneResult{
 			Lane:    lane,
 			OK:      true,
@@ -130,6 +152,34 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 			}},
 		}
 	}
+}
+
+func runSoakLane(ctx context.Context, opts TestOptions) LaneResult {
+	soakOpts := SoakOptions{
+		URL:        opts.Browser.URL,
+		Duration:   opts.SoakDuration,
+		Seed:       opts.SoakSeed,
+		IntervalMs: 25,
+	}
+	res, err := RunSoak(ctx, soakOpts)
+	ok := err == nil && res.OK
+	lr := LaneResult{
+		Lane:        "soak",
+		OK:          ok,
+		Diagnostics: res.Diagnostics,
+	}
+	if ok {
+		lr.Summary.Passed = 1
+		lr.Note = fmt.Sprintf("soak passed: actions=%d duration=%dms", res.Actions, res.DurationMs)
+	} else {
+		lr.Summary.Failed = 1
+		if res.GeneratedTestCode != "" {
+			lr.Note = fmt.Sprintf("soak failed (%d invariant failure(s)); replay session and regression test captured", len(res.InvariantFailures))
+		} else if err != nil {
+			lr.Note = err.Error()
+		}
+	}
+	return lr
 }
 
 func execGoTest(ctx context.Context, projectDir, lane string, extraEnv, args []string) LaneResult {
@@ -198,6 +248,32 @@ func RunCheck(ctx context.Context, projectDir string, cfg config.Config, wasmPat
 
 	if !out.OK {
 		return out, 3
+	}
+
+	// Verify client Wasm compiles cleanly in dev mode (-tags fwdev) whenever a
+	// client package exists so dev-only checks and prod builds stay aligned.
+	clientPkg := cfg.App.ClientPkg
+	if clientPkg == "" {
+		clientPkg = "./cmd/client"
+	}
+	clientDir := filepath.Join(projectDir, filepath.FromSlash(strings.TrimPrefix(clientPkg, "./")))
+	if fi, statErr := os.Stat(clientDir); statErr == nil && fi.IsDir() {
+		cmd := exec.CommandContext(ctx, "go", "build", "-tags=fwdev", "-o", os.DevNull, clientPkg)
+		cmd.Dir = projectDir
+		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+		rawOut, buildErr := cmd.CombinedOutput()
+		ok := buildErr == nil
+		out.DevBuildOK = &ok
+		if buildErr != nil {
+			out.OK = false
+			out.DevBuildErr = append(out.DevBuildErr, diag.Diagnostic{
+				Code:     "FW-BUILD-TYPE",
+				Severity: "error",
+				Message:  "dev-mode Wasm build check failed: " + strings.TrimSpace(string(rawOut)),
+				Hint:     "Fix dev-mode compilation or tw/vet issues before shipping.",
+			})
+			return out, 1
+		}
 	}
 
 	testRes := RunTests(ctx, projectDir, cfg, []string{"unit"})

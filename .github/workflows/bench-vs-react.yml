@@ -89,11 +89,11 @@ jobs:
             cp "$WASM_EXEC" bench/vs-react/fw/wasm_exec.js
           fi
 
-      - name: Run Vanilla vs React vs GoWebFrameWerks benchmark (3-run median + spread)
+      - name: Run Vanilla vs React vs GoWebFrameWerks benchmark (5-run median + IQR/MAD spread)
         run: |
           rm -f bench/vs-react/results-compare.json
           set +e
-          node bench/vs-react/multi-run.mjs --runs=3 --target=all --out=bench/vs-react/results-compare.json
+          node bench/vs-react/multi-run.mjs --runs=5 --warmups=5 --target=all --out=bench/vs-react/results-compare.json
           RUN_EXIT=$?
           set -e
           if [ ! -f bench/vs-react/results-compare.json ]; then
@@ -113,7 +113,7 @@ jobs:
           go run ./scripts/ci bench-gate \
             --baseline=bench/vs-react/baseline.json \
             --current=bench/vs-react/results-compare.json \
-            --max-regression=0.25 \
+            --max-regression=0.10 \
             --max-overall-regression=0.10
 
       - name: Upload results-compare.json artifact

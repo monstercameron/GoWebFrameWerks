@@ -9,6 +9,8 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 )
 
+const maxHistoryEntries = 256
+
 type scrollPos struct {
 	x float64
 	y float64
@@ -91,6 +93,19 @@ func (hc *historyController) forward() {
 	})
 }
 
+func (hc *historyController) appendEntryLocked(urlStr string) {
+	hc.entries = append(hc.entries[:hc.idx+1], urlStr)
+	if len(hc.entries) > maxHistoryEntries {
+		drop := len(hc.entries) - maxHistoryEntries
+		copy(hc.entries, hc.entries[drop:])
+		for i := len(hc.entries) - drop; i < len(hc.entries); i++ {
+			hc.entries[i] = ""
+		}
+		hc.entries = hc.entries[:maxHistoryEntries]
+	}
+	hc.idx = len(hc.entries) - 1
+}
+
 func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 	urlStr := formatURL(loc.Path, loc.RawQuery, loc.Hash)
 	hc.mu.Lock()
@@ -106,8 +121,7 @@ func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 		hc.entries[hc.idx] = urlStr
 		return
 	}
-	hc.entries = append(hc.entries[:hc.idx+1], urlStr)
-	hc.idx = len(hc.entries) - 1
+	hc.appendEntryLocked(urlStr)
 }
 
 func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node, cfg navConfig) {
@@ -122,8 +136,7 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		if cfg.replace {
 			hc.entries[hc.idx] = urlStr
 		} else {
-			hc.entries = append(hc.entries[:hc.idx+1], urlStr)
-			hc.idx = len(hc.entries) - 1
+			hc.appendEntryLocked(urlStr)
 		}
 	}
 	cb := hc.onCommit

@@ -2,10 +2,12 @@
 /**
  * PERF-18: Multi-Run Benchmark Stability Wrapper
  *
- * Runs `node bench/vs-react/run.mjs --target=all` N times (default: 3),
- * aggregates per-scenario cross-run median, min, max, IQR, and relative spread
- * (`spreadPct`), writes `bench/vs-react/results-multi.json`, and prints a
- * human-readable stability table with spread-adjusted confidence ratings.
+ * Runs `node bench/vs-react/run.mjs --target=all` N times (default: 5) with
+ * explicit warmup iterations before timing, drops min/max outlier runs when
+ * runs >= 4, aggregates per-scenario cross-run median, min, max, IQR, MAD, and
+ * relative spread (`spreadPct`), writes `bench/vs-react/results-multi.json`,
+ * and prints a human-readable stability table with confidence badges and
+ * high-variance warnings.
  *
  * Zero external dependencies; leaves `bench/vs-react/run.mjs` untouched.
  */
@@ -22,11 +24,12 @@ const DEFAULT_OUT = path.join(__dirname, "results-multi.json");
 
 function parseArgs(argv) {
   const opts = {
-    runs: 3,
+    runs: 5,
     target: "all",
-    warmups: null,
+    warmups: 5,
     iterations: null,
     scenario: null,
+    dropOutliers: true,
     outPath: DEFAULT_OUT
   };
 
@@ -34,8 +37,8 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "-h" || arg === "--help") {
       console.log(
-        "Usage: node bench/vs-react/multi-run.mjs [--runs=3] [--target=all|both] " +
-          "[--warmups=N] [--iterations=N] [--scenario=NAME] [--out=PATH]"
+        "Usage: node bench/vs-react/multi-run.mjs [--runs=5] [--target=all|both] " +
+          "[--warmups=5] [--iterations=N] [--scenario=NAME] [--no-drop-outliers] [--out=PATH]"
       );
       process.exit(0);
     } else if (arg.startsWith("--runs=")) {
@@ -52,6 +55,10 @@ function parseArgs(argv) {
       opts.iterations = Number.parseInt(arg.slice("--iterations=".length), 10);
     } else if (arg.startsWith("--scenario=")) {
       opts.scenario = arg.slice("--scenario=".length);
+    } else if (arg === "--no-drop-outliers") {
+      opts.dropOutliers = false;
+    } else if (arg === "--drop-outliers") {
+      opts.dropOutliers = true;
     } else if (arg.startsWith("--out=")) {
       opts.outPath = path.resolve(arg.slice("--out=".length));
     } else if (arg === "--out" && i + 1 < argv.length) {
@@ -94,7 +101,7 @@ function quantile(sorted, q) {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
-function summarizeSeries(rawValues) {
+function summarizeSeries(rawValues, dropOutliers = true) {
   const vals = rawValues.filter((v) => typeof v === "number" && Number.isFinite(v));
   if (vals.length === 0) return null;
   const sorted = vals.slice().sort((a, b) => a - b);
@@ -104,8 +111,24 @@ function summarizeSeries(rawValues) {
   const median = quantile(sorted, 0.5);
   const q3 = quantile(sorted, 0.75);
   const iqr = q3 - q1;
+
+  // Median Absolute Deviation (MAD) is robust to single-run GC/OS spikes.
+  const absDevs = sorted.map((v) => Math.abs(v - median)).sort((a, b) => a - b);
+  const mad = quantile(absDevs, 0.5);
+  const madPct = median > 0 ? round2((mad / median) * 100) : 0;
+
+  // Drop single min and max outlier run when >= 4 runs are available.
+  const shouldTrim = dropOutliers && sorted.length >= 4;
+  const trimmed = shouldTrim ? sorted.slice(1, sorted.length - 1) : sorted;
+  const outlierCount = shouldTrim ? 2 : 0;
+  const trimmedMin = trimmed[0];
+  const trimmedMax = trimmed[trimmed.length - 1];
+  const trimmedMean = trimmed.reduce((acc, v) => acc + v, 0) / trimmed.length;
+  const trimmedSpread = trimmedMax - trimmedMin;
+
   const spread = max - min;
   const spreadPct = median > 0 ? round2((spread / median) * 100) : 0;
+  const trimmedSpreadPct = median > 0 ? round2((trimmedSpread / median) * 100) : 0;
   const iqrPct = median > 0 ? round2((iqr / median) * 100) : 0;
   return {
     runs: vals.map(round3),
@@ -115,6 +138,14 @@ function summarizeSeries(rawValues) {
     q1: round3(q1),
     q3: round3(q3),
     iqr: round3(iqr),
+    mad: round3(mad),
+    madPct,
+    trimmedMean: round3(trimmedMean),
+    trimmedMin: round3(trimmedMin),
+    trimmedMax: round3(trimmedMax),
+    trimmedSpread: round3(trimmedSpread),
+    trimmedSpreadPct,
+    outlierCount,
     spread: round3(spread),
     spreadPct,
     relSpreadPct: spreadPct,
@@ -131,6 +162,11 @@ function buildSpreadMeta(stats, runCount, metric) {
     median: stats.median,
     max: stats.max,
     iqr: stats.iqr,
+    mad: stats.mad,
+    madPct: stats.madPct,
+    trimmedMean: stats.trimmedMean,
+    trimmedSpreadPct: stats.trimmedSpreadPct,
+    outlierCount: stats.outlierCount,
     relSpreadPct: stats.spreadPct,
     iqrPct: stats.iqrPct,
     values: stats.runs
@@ -184,8 +220,8 @@ function classifyConfidence(primaryStats, fwMsStats, runCount) {
     if (fwMsStats.spread <= 0.400001) return "MEDIUM (sub-ms)";
     return "LOW (noisy)";
   }
-  if (primaryStats.spreadPct <= 5.0 && primaryStats.iqrPct <= 4.0) return "HIGH";
-  if (primaryStats.spreadPct <= 15.0 && primaryStats.iqrPct <= 10.0) return "MEDIUM";
+  if (primaryStats.spreadPct <= 5.0 && primaryStats.iqrPct <= 4.0 && primaryStats.madPct <= 2.5) return "HIGH";
+  if (primaryStats.spreadPct <= 10.0 && primaryStats.iqrPct <= 7.0 && primaryStats.madPct <= 4.0) return "MEDIUM";
   return "LOW (noisy)";
 }
 
@@ -244,15 +280,16 @@ function aggregateRuns(runReports, opts) {
       return e;
     });
 
-    const fwMs = summarizeSeries(entries.map((e) => e.fwMedianMs));
-    const fwP95Ms = summarizeSeries(entries.map((e) => e.fwP95Ms));
-    const reactMs = summarizeSeries(entries.map((e) => e.reactMedianMs));
-    const reactP95Ms = summarizeSeries(entries.map((e) => e.reactP95Ms));
-    const vanillaMs = hasVanilla ? summarizeSeries(entries.map((e) => e.vanillaMedianMs)) : null;
-    const vanillaP95Ms = hasVanilla ? summarizeSeries(entries.map((e) => e.vanillaP95Ms)) : null;
-    const speedupRatio = summarizeSeries(entries.map((e) => e.speedupRatio).filter((v) => v != null && v > 0));
+    const dropOutliers = opts.dropOutliers !== false;
+    const fwMs = summarizeSeries(entries.map((e) => e.fwMedianMs), dropOutliers);
+    const fwP95Ms = summarizeSeries(entries.map((e) => e.fwP95Ms), dropOutliers);
+    const reactMs = summarizeSeries(entries.map((e) => e.reactMedianMs), dropOutliers);
+    const reactP95Ms = summarizeSeries(entries.map((e) => e.reactP95Ms), dropOutliers);
+    const vanillaMs = hasVanilla ? summarizeSeries(entries.map((e) => e.vanillaMedianMs), dropOutliers) : null;
+    const vanillaP95Ms = hasVanilla ? summarizeSeries(entries.map((e) => e.vanillaP95Ms), dropOutliers) : null;
+    const speedupRatio = summarizeSeries(entries.map((e) => e.speedupRatio).filter((v) => v != null && v > 0), dropOutliers);
     const fwVsVanillaRatio = hasVanilla
-      ? summarizeSeries(entries.map((e) => e.fwVsVanillaRatio).filter((v) => v != null && v > 0))
+      ? summarizeSeries(entries.map((e) => e.fwVsVanillaRatio).filter((v) => v != null && v > 0), dropOutliers)
       : null;
 
     const domParityAllRuns = entries.every((e) => e.domParity === true);
@@ -278,6 +315,7 @@ function aggregateRuns(runReports, opts) {
       spreadPct: primaryStats ? primaryStats.spreadPct : 0,
       relSpreadPct: primaryStats ? primaryStats.spreadPct : 0,
       iqrPct: primaryStats ? primaryStats.iqrPct : 0,
+      madPct: primaryStats ? primaryStats.madPct : 0,
       spread: spreadMeta,
       confidence
     };
@@ -324,7 +362,7 @@ function aggregateRuns(runReports, opts) {
     ? runReports.map((r) => r.mountSubset?.geoMeanFwVsVanilla).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0)
     : runReports.map((r) => r.mountSubset?.geoMeanSpeedupVsReact).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
   const mountSpreadMetric = hasVanilla ? "geoMeanFwVsVanilla" : "geoMeanSpeedupVsReact";
-  const mountSpreadStats = summarizeSeries(perRunMountPrimary);
+  const mountSpreadStats = summarizeSeries(perRunMountPrimary, opts.dropOutliers !== false);
   const mountSpreadMeta = buildSpreadMeta(mountSpreadStats, runReports.length, mountSpreadMetric);
 
   const aggVanilla = hasVanilla ? aggregateTargetReports(runReports, "vanilla", scenarioNames) : null;
@@ -381,11 +419,12 @@ function printSummaryTable(report) {
     "vsReact".padStart(10) +
     "Spread%".padStart(10) +
     "IQR%".padStart(9) +
+    "MAD%".padStart(9) +
     "Parity".padStart(8) +
     "  Confidence";
   const sep = "-".repeat(header.length + 12);
 
-  console.log(`\n=== Multi-Run Stability Report (${report.runs} runs, target=${report.target}) ===`);
+  console.log(`\n=== Multi-Run Stability Report (${report.runs} runs, warmups=${report.warmups ?? "default"}, target=${report.target}) ===`);
   console.log(
     `Overall (${report.overall.totalCount} scenarios): ` +
       `${report.overall.parityPassedCount}/${report.overall.totalCount} DOM Parity OK | ` +
@@ -406,6 +445,13 @@ function printSummaryTable(report) {
       `MEDIUM=${report.stability.mediumConfidenceCount}, LOW=${report.stability.lowConfidenceCount}\n`
   );
 
+  const highSpread = Object.entries(report.scenarios)
+    .filter(([, s]) => s.spreadPct > 10.0 || s.confidence.startsWith("LOW"))
+    .map(([name, s]) => `${name} (${s.spreadPct.toFixed(1)}%)`);
+  if (highSpread.length > 0) {
+    console.warn(`[WARN] High variance (>10% spread or LOW confidence): ${highSpread.join(", ")}\n`);
+  }
+
   console.log(header);
   console.log(sep);
   for (const [name, s] of Object.entries(report.scenarios)) {
@@ -417,6 +463,8 @@ function printSummaryTable(report) {
     const vsReact = (s.speedupRatio ? `${s.speedupRatio.median.toFixed(2)}x` : "N/A").padStart(10);
     const spreadStr = `${s.spreadPct.toFixed(1)}%`.padStart(10);
     const iqrStr = `${s.iqrPct.toFixed(1)}%`.padStart(9);
+    const madVal = typeof s.madPct === "number" ? s.madPct : s.spread?.madPct ?? 0;
+    const madStr = `${madVal.toFixed(1)}%`.padStart(9);
     const parityStr = (s.domParityAllRuns ? "OK" : "DIFF").padStart(8);
     console.log(
       name.padEnd(28) +
@@ -426,6 +474,7 @@ function printSummaryTable(report) {
         vsReact +
         spreadStr +
         iqrStr +
+        madStr +
         parityStr +
         `  ${s.confidence}`
     );

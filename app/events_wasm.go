@@ -223,6 +223,12 @@ func (em *eventManager) allocSlot(ctx context.Context, el js.Value) (uint32, *el
 				for _, e := range s.entries {
 					e.stopTimer()
 				}
+				s.el = js.Undefined()
+				s.entries = nil
+				s.onInput = nil
+				s.onChange = nil
+				s.onCompStart = nil
+				s.onCompEnd = nil
 			}
 		})
 	}

@@ -10,11 +10,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/ratelimit"
@@ -36,6 +39,7 @@ const (
 	defaultLockoutMaxEntries  = 10000
 	defaultLockoutIPRate      = 1.0
 	defaultLockoutIPBurst     = 10
+	noIPLockoutBucket         = "__no_ip__"
 )
 
 var (
@@ -79,6 +83,9 @@ type CookieConfig struct {
 	InsecureHTTP bool
 	// Now optionally overrides the clock for deterministic testing.
 	Now func() time.Time
+	// Logger optionally receives structured security events (invalid/tampered
+	// cookie signatures, expired tokens, revoked sessions).
+	Logger *slog.Logger
 }
 
 // CookieCodec encrypts, authenticates, verifies, and manages HTTP cookies for
@@ -97,6 +104,7 @@ type CookieCodec[U any] struct {
 	sameSite      http.SameSite
 	insecureHTTP  bool
 	now           func() time.Time
+	logger        atomic.Pointer[slog.Logger]
 
 	storeMu   sync.RWMutex
 	store     SessionStore[U]
@@ -158,7 +166,7 @@ func NewCookieCodec[U any](cfg CookieConfig) (*CookieCodec[U], error) {
 		nowFn = time.Now
 	}
 
-	return &CookieCodec[U]{
+	codec := &CookieCodec[U]{
 		name:          name,
 		aead:          primaryAEAD,
 		previousAEADs: prevAEADs,
@@ -168,7 +176,78 @@ func NewCookieCodec[U any](cfg CookieConfig) (*CookieCodec[U], error) {
 		sameSite:      sameSite,
 		insecureHTTP:  cfg.InsecureHTTP,
 		now:           nowFn,
-	}, nil
+	}
+	codec.SetLogger(cfg.Logger)
+	return codec, nil
+}
+
+// SetLogger attaches or clears a structured *slog.Logger for cookie session
+// security rejection events. It is safe for concurrent use.
+func (c *CookieCodec[U]) SetLogger(l *slog.Logger) {
+	if c == nil {
+		return
+	}
+	c.logger.Store(l)
+}
+
+func hashSubject(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:8])
+}
+
+func retryAfterSec(d time.Duration) int {
+	if d <= 0 {
+		return 0
+	}
+	secs := int(d / time.Second)
+	if d%time.Second != 0 {
+		secs++
+	}
+	return secs
+}
+
+func sessionRejectReason(err error) string {
+	switch {
+	case errors.Is(err, ErrInvalidSignature):
+		return "invalid_signature"
+	case errors.Is(err, ErrSessionRevoked):
+		return "revoked"
+	case errors.Is(err, ErrSessionExpired):
+		return "expired"
+	case errors.Is(err, ErrCookieTooLarge):
+		return "cookie_too_large"
+	case errors.Is(err, ErrInvalidToken):
+		return "invalid_token"
+	default:
+		return "error"
+	}
+}
+
+func (c *CookieCodec[U]) logRejected(ctx context.Context, reason, sessionID string) {
+	if c == nil {
+		return
+	}
+	l := c.logger.Load()
+	if l == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sessionID != "" {
+		l.WarnContext(ctx, "auth session rejected",
+			"event", "auth_session_rejected",
+			"reason", reason,
+			"cookie", c.name,
+			"session_hash", hashSubject(sessionID),
+		)
+		return
+	}
+	l.WarnContext(ctx, "auth session rejected",
+		"event", "auth_session_rejected",
+		"reason", reason,
+		"cookie", c.name,
+	)
 }
 
 // WithSessionStore binds a server-side SessionStore[U] to c and returns c.
@@ -238,6 +317,14 @@ func (c *CookieCodec[U]) Encode(s Session[U]) (string, error) {
 // plaintext/unencrypted, tampered, or expired tokens, and returns the decoded
 // Session[U].
 func (c *CookieCodec[U]) Decode(val string) (Session[U], error) {
+	sess, err := c.decode(val)
+	if err != nil {
+		c.logRejected(context.Background(), sessionRejectReason(err), "")
+	}
+	return sess, err
+}
+
+func (c *CookieCodec[U]) decode(val string) (Session[U], error) {
 	var zero Session[U]
 	if c == nil || c.aead == nil {
 		return zero, ErrInvalidSecret
@@ -407,7 +494,7 @@ func (c *CookieCodec[U]) Logout(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || cookie == nil {
 		return nil
 	}
-	sess, err := c.Decode(cookie.Value)
+	sess, err := c.decode(cookie.Value)
 	if err != nil || sess.ID == "" {
 		return nil
 	}
@@ -483,16 +570,19 @@ func (c *CookieCodec[U]) VerifyRequest(r *http.Request) (Session[U], error) {
 	if err != nil || cookie == nil {
 		return zero, ErrInvalidToken
 	}
-	sess, err := c.Decode(cookie.Value)
+	sess, err := c.decode(cookie.Value)
 	if err != nil {
+		c.logRejected(r.Context(), sessionRejectReason(err), "")
 		return zero, err
 	}
 	now := c.currentTime()
 	if c.isRevoked(sess.ID, now) {
+		c.logRejected(r.Context(), "revoked", sess.ID)
 		return zero, ErrSessionRevoked
 	}
 	if store := c.sessionStore(); store != nil {
 		if sess.ID == "" {
+			c.logRejected(r.Context(), "revoked", "")
 			return zero, ErrSessionRevoked
 		}
 		stored, ok, err := store.Get(r.Context(), sess.ID)
@@ -500,9 +590,11 @@ func (c *CookieCodec[U]) VerifyRequest(r *http.Request) (Session[U], error) {
 			return zero, err
 		}
 		if !ok {
+			c.logRejected(r.Context(), "revoked", sess.ID)
 			return zero, ErrSessionRevoked
 		}
 		if !stored.ExpiresAt.IsZero() && !now.Before(stored.ExpiresAt) {
+			c.logRejected(r.Context(), "expired", sess.ID)
 			return zero, ErrSessionExpired
 		}
 		return stored, nil
@@ -711,6 +803,9 @@ type LockoutConfig struct {
 	TrustedProxyCIDRs []string
 	// Now optionally overrides the clock for deterministic testing.
 	Now func() time.Time
+	// Logger optionally receives structured security events (account lockouts
+	// and full-table fallback throttling).
+	Logger *slog.Logger
 }
 
 type lockoutEntry struct {
@@ -746,6 +841,7 @@ type AccountLockout struct {
 	ipLimiter       *ratelimit.Limiter
 	ipKeyFn         func(*http.Request) string
 	now             func() time.Time
+	logger          atomic.Pointer[slog.Logger]
 
 	mu             sync.Mutex
 	entries        map[string]*lockoutEntry
@@ -809,7 +905,7 @@ func NewAccountLockout(cfg LockoutConfig) *AccountLockout {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	return &AccountLockout{
+	al := &AccountLockout{
 		maxAttempts:     cfg.MaxAttempts,
 		window:          cfg.Window,
 		baseLockout:     cfg.BaseLockout,
@@ -822,6 +918,43 @@ func NewAccountLockout(cfg LockoutConfig) *AccountLockout {
 		entries:         make(map[string]*lockoutEntry),
 		unlockedOrder:   list.New(),
 		lockedOrder:     list.New(),
+	}
+	al.SetLogger(cfg.Logger)
+	return al
+}
+
+// SetLogger attaches or clears a structured *slog.Logger for account lockout
+// security events. It is safe for concurrent use.
+func (a *AccountLockout) SetLogger(l *slog.Logger) {
+	if a == nil {
+		return
+	}
+	a.logger.Store(l)
+}
+
+func (p LockoutFullTablePolicy) String() string {
+	switch p {
+	case LockoutFailClosed:
+		return "fail_closed"
+	case LockoutFailOpen:
+		return "fail_open"
+	default:
+		return "fallback_ip"
+	}
+}
+
+func (a *AccountLockout) logTableFull(ipKey string, throttled bool, retry time.Duration) {
+	if a == nil {
+		return
+	}
+	if l := a.logger.Load(); l != nil {
+		l.Warn("auth lockout table full",
+			"event", "auth_lockout_table_full",
+			"policy", a.fullTablePolicy.String(),
+			"ip", ipKey,
+			"throttled", throttled,
+			"retry_after_sec", retryAfterSec(retry),
+		)
 	}
 }
 
@@ -933,22 +1066,40 @@ func (a *AccountLockout) requestIPKey(r *http.Request) string {
 func (a *AccountLockout) handleSaturatedUnknown(ipKey string, now time.Time, satRetry time.Duration) (bool, time.Duration) {
 	switch a.fullTablePolicy {
 	case LockoutFailClosed:
+		a.logTableFull(ipKey, true, satRetry)
 		return true, satRetry
 	case LockoutFailOpen:
+		a.logTableFull(ipKey, false, 0)
 		return false, 0
 	default: // LockoutFallbackIP
-		if ipKey == "" || a.ipLimiter == nil {
-			return false, 0
+		if a.ipLimiter == nil {
+			// Never silently fail open if the fallback limiter is unavailable.
+			a.logTableFull(ipKey, true, satRetry)
+			return true, satRetry
 		}
-		if allowed, retry := a.ipLimiter.AllowAt(ipKey, now); !allowed {
+		limitKey := ipKey
+		if limitKey == "" {
+			// Route legacy callers without client IP through a dedicated
+			// fallback bucket so full-table saturation never fails open (SEC-13).
+			limitKey = noIPLockoutBucket
+		}
+		if allowed, retry := a.ipLimiter.AllowAt(limitKey, now); !allowed {
+			a.logTableFull(limitKey, true, retry)
 			return true, retry
 		}
+		a.logTableFull(limitKey, false, 0)
 		return false, 0
 	}
 }
 
 // Check reports whether key is currently locked out and the remaining duration
 // until it may retry.
+//
+// When all MaxEntries slots are occupied by actively locked entries under the
+// default LockoutFallbackIP policy, unknown keys are throttled through a shared
+// fallback bucket ("__no_ip__") instead of failing open. Prefer CheckIP or
+// CheckRequest in production for per-IP isolation so one flooding client cannot
+// exhaust the shared fallback bucket for others.
 func (a *AccountLockout) Check(key string) (locked bool, retryAfter time.Duration) {
 	return a.checkWithIP(key, "")
 }
@@ -1005,6 +1156,12 @@ func (a *AccountLockout) checkWithIP(key, clientIP string) (locked bool, retryAf
 // RecordFailure records a failed authentication attempt for key. Once
 // MaxAttempts failures occur within Window, key is locked with exponential
 // backoff starting at BaseLockout and capped at MaxLockout.
+//
+// When all MaxEntries slots are occupied by actively locked entries under the
+// default LockoutFallbackIP policy, unknown keys are throttled through a shared
+// fallback bucket ("__no_ip__") instead of failing open. Prefer RecordFailureIP
+// or RecordFailureRequest in production for per-IP isolation so one flooding
+// client cannot exhaust the shared fallback bucket for others.
 func (a *AccountLockout) RecordFailure(key string) (locked bool, retryAfter time.Duration) {
 	return a.recordFailureWithIP(key, "")
 }
@@ -1072,8 +1229,10 @@ func (a *AccountLockout) recordFailureWithIP(key, clientIP string) (locked bool,
 			a.mu.Unlock()
 			if a.fullTablePolicy == LockoutFallbackIP && ipChecked {
 				if !ipAllowed {
+					a.logTableFull(ipKey, true, ipRetry)
 					return true, ipRetry
 				}
+				a.logTableFull(ipKey, false, 0)
 				return false, 0
 			}
 			return a.handleSaturatedUnknown(ipKey, now, satRetry)
@@ -1090,10 +1249,19 @@ func (a *AccountLockout) recordFailureWithIP(key, clientIP string) (locked bool,
 	entry.attempts++
 	if entry.attempts >= a.maxAttempts {
 		entry.lockoutCount++
-		dur := a.lockoutDuration(entry.lockoutCount)
+		lockoutCount := entry.lockoutCount
+		dur := a.lockoutDuration(lockoutCount)
 		entry.lockedUntil = now.Add(dur)
 		a.moveToLockedLocked(entry)
 		a.mu.Unlock()
+		if l := a.logger.Load(); l != nil {
+			l.Warn("auth account locked",
+				"event", "auth_account_locked",
+				"subject_hash", hashSubject(key),
+				"lockout_count", lockoutCount,
+				"retry_after_sec", retryAfterSec(dur),
+			)
+		}
 		return true, dur
 	}
 	a.mu.Unlock()

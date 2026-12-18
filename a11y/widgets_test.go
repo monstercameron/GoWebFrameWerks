@@ -2125,3 +2125,355 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 		}
 	})
 }
+
+func queryByID(dom *testkit.TestDOM, id string) *testkit.TestEl {
+	els := dom.QueryAll("#" + id)
+	if len(els) == 0 {
+		return nil
+	}
+	return els[0]
+}
+
+func TestMenuPanelDefaultCustomAndSelectionPaths(t *testing.T) {
+	t.Run("default renderer, Items copy, all selection paths, and outside dismiss", func(t *testing.T) {
+		checked := rx.New(false)
+		var (
+			m          *Menu
+			itemEvents []string
+			menuEvents []int
+		)
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			m = NewMenu(ctx, MenuOptions{
+				Items: []MenuItem{
+					{ID: "mp-new", Label: "New", OnSelect: func() { itemEvents = append(itemEvents, "New") }},
+					{ID: "mp-disabled", Label: "Disabled", Disabled: true, OnSelect: func() { itemEvents = append(itemEvents, "Disabled") }},
+					{ID: "mp-save", Label: "Save", OnSelect: func() { itemEvents = append(itemEvents, "Save") }},
+					{
+						ID:        "mp-wrap",
+						Label:     "Word Wrap",
+						CheckedFn: checked.Get,
+						OnSelect: func() {
+							checked.Set(!checked.Peek())
+							itemEvents = append(itemEvents, "Word Wrap")
+						},
+					},
+				},
+				OnSelect: func(idx int, _ MenuItem) {
+					menuEvents = append(menuEvents, idx)
+				},
+			})
+			return h.Div(
+				h.Button(m.Trigger(), h.TestID("trigger"), h.T("File")),
+				m.Panel(nil, h.TestID("menu-panel"), h.Data("surface", "menu")),
+			)
+		})
+
+		// Items() returns a defensive copy.
+		itemsCopy := m.Items()
+		if len(itemsCopy) != 4 || itemsCopy[0].Label != "New" || itemsCopy[3].Label != "Word Wrap" {
+			t.Fatalf("unexpected Items(): %+v", itemsCopy)
+		}
+		itemsCopy[0].Label = "Mutated"
+		if m.Items()[0].Label != "New" {
+			t.Fatal("mutating Items() copy affected Menu internal state")
+		}
+
+		// Closed initially: panel is not mounted in DOM.
+		if dom.ByTestID("menu-panel").Exists() {
+			t.Fatal("expected Menu.Panel unmounted while closed")
+		}
+
+		// Open via trigger click -> panel mounts with <ul>, WAI-ARIA attrs, custom panelAttrs, and default <li> items.
+		dom.ByTestID("trigger").Click()
+		panel := dom.ByTestID("menu-panel")
+		if !panel.Exists() {
+			t.Fatal("expected Menu.Panel mounted when open")
+		}
+		if v, _ := panel.Attr("role"); v != "menu" {
+			t.Fatalf("panel role = %q, want menu", v)
+		}
+		if v, _ := panel.Attr("id"); v != m.ID() {
+			t.Fatalf("panel id = %q, want %q", v, m.ID())
+		}
+		if v, _ := panel.Attr("aria-labelledby"); v != m.TriggerID() {
+			t.Fatalf("panel aria-labelledby = %q, want %q", v, m.TriggerID())
+		}
+		if v, _ := panel.Attr("data-surface"); v != "menu" {
+			t.Fatalf("panel data-surface = %q, want menu", v)
+		}
+
+		// Verify default <li> items and checkbox role.
+		newEl := queryByID(dom, "mp-new")
+		if newEl == nil || newEl.Text() != "New" {
+			t.Fatalf("mp-new = %v, want text New", newEl)
+		}
+		if v, _ := newEl.Attr("role"); v != "menuitem" {
+			t.Fatalf("mp-new role = %q, want menuitem", v)
+		}
+		wrapEl := queryByID(dom, "mp-wrap")
+		if wrapEl == nil {
+			t.Fatal("expected mp-wrap in DOM")
+		}
+		if v, _ := wrapEl.Attr("role"); v != "menuitemcheckbox" {
+			t.Fatalf("mp-wrap role = %q, want menuitemcheckbox", v)
+		}
+		if v, _ := wrapEl.Attr("aria-checked"); v != "false" {
+			t.Fatalf("mp-wrap aria-checked = %q, want false", v)
+		}
+
+		// Disabled item click does nothing.
+		queryByID(dom, "mp-disabled").Click()
+		if !m.Open().Peek() || len(itemEvents) != 0 || len(menuEvents) != 0 {
+			t.Fatalf("disabled click should be ignored: open=%v items=%v menu=%v", m.Open().Peek(), itemEvents, menuEvents)
+		}
+
+		// Path 1: Click selection fires both MenuItem.OnSelect and MenuOptions.OnSelect and unmounts panel.
+		wrapEl.Click()
+		if m.Open().Peek() || dom.ByTestID("menu-panel").Exists() {
+			t.Fatal("expected panel closed and unmounted after item click")
+		}
+		if !checked.Peek() {
+			t.Fatal("expected Word Wrap OnSelect to toggle checked")
+		}
+
+		// Path 2: Enter key selection fires both callbacks.
+		dom.ByTestID("trigger").Click()
+		dom.ByTestID("menu-panel").KeyDown("Enter")
+		if m.Open().Peek() {
+			t.Fatal("expected menu closed after Enter")
+		}
+
+		// Path 3: Space key selection fires both callbacks.
+		dom.ByTestID("trigger").Click()
+		dom.ByTestID("menu-panel").KeyDown("ArrowDown") // skips disabled idx 1 -> idx 2 (Save)
+		dom.ByTestID("menu-panel").KeyDown(" ")
+		if m.Open().Peek() {
+			t.Fatal("expected menu closed after Space")
+		}
+
+		// Path 4: Direct Select(idx) fires both callbacks.
+		m.Show()
+		m.Select(0)
+		if m.Open().Peek() {
+			t.Fatal("expected menu closed after Select(0)")
+		}
+
+		wantItemEvents := []string{"Word Wrap", "New", "Save", "New"}
+		wantMenuEvents := []int{3, 0, 2, 0}
+		if !slices.Equal(itemEvents, wantItemEvents) {
+			t.Fatalf("item OnSelect sequence = %v, want %v", itemEvents, wantItemEvents)
+		}
+		if !slices.Equal(menuEvents, wantMenuEvents) {
+			t.Fatalf("menu OnSelect sequence = %v, want %v", menuEvents, wantMenuEvents)
+		}
+
+		// Outside pointerdown closes and unmounts Panel.
+		dom.ByTestID("trigger").Click()
+		if !dom.ByTestID("menu-panel").Exists() {
+			t.Fatal("expected panel mounted after reopen")
+		}
+		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
+		if m.Open().Peek() || dom.ByTestID("menu-panel").Exists() {
+			t.Fatal("expected panel dismissed and unmounted on outside pointerdown")
+		}
+	})
+
+	t.Run("custom renderItem callback", func(t *testing.T) {
+		var (
+			m      *Menu
+			picked []string
+		)
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			m = NewMenu(ctx, MenuOptions{
+				Items: []MenuItem{
+					{Label: "Edit", OnSelect: func() { picked = append(picked, "Edit") }},
+					{Label: "Delete", OnSelect: func() { picked = append(picked, "Delete") }},
+				},
+			})
+			return h.Div(
+				h.Button(m.Trigger(), h.TestID("trigger"), h.T("More")),
+				m.Panel(func(idx int, item MenuItem) h.Node {
+					return h.Li(
+						m.Item(idx),
+						h.TestID("custom-item-"+item.Label),
+						h.Data("row", "custom"),
+						h.Span(h.T("* "+item.Label)),
+					)
+				}, h.TestID("custom-panel")),
+			)
+		})
+
+		m.Show()
+		el := dom.ByTestID("custom-item-Delete")
+		if !el.Exists() {
+			t.Fatal("expected custom rendered item in DOM")
+		}
+		if v, _ := el.Attr("data-row"); v != "custom" {
+			t.Fatalf("custom item data-row = %q, want custom", v)
+		}
+		if got := el.Text(); got != "* Delete" {
+			t.Fatalf("custom item text = %q, want '* Delete'", got)
+		}
+		el.Click()
+		if m.Open().Peek() || dom.ByTestID("custom-panel").Exists() {
+			t.Fatal("expected custom panel closed after click")
+		}
+		if !slices.Equal(picked, []string{"Delete"}) {
+			t.Fatalf("picked = %v, want [Delete]", picked)
+		}
+	})
+}
+
+func TestComboboxPanelFilteringSelectionAndCallbacks(t *testing.T) {
+	t.Run("default renderer, Options copy, reactive filtering, and per-option OnSelect", func(t *testing.T) {
+		var (
+			cb           *Combobox
+			optCallbacks []string
+			cbCallbacks  []string
+		)
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			cb = NewCombobox(ctx, ComboboxOptions{
+				Options: []ComboboxOption{
+					{Value: "apple", Label: "Apple", OnSelect: func() { optCallbacks = append(optCallbacks, "opt:apple") }},
+					{Value: "apricot", Label: "Apricot", Disabled: true, OnSelect: func() { optCallbacks = append(optCallbacks, "opt:apricot") }},
+					{Value: "avocado", Label: "Avocado", OnSelect: func() { optCallbacks = append(optCallbacks, "opt:avocado") }},
+					{Value: "banana", Label: "Banana", OnSelect: func() { optCallbacks = append(optCallbacks, "opt:banana") }},
+				},
+				OnSelect: func(opt ComboboxOption) {
+					cbCallbacks = append(cbCallbacks, "cb:"+opt.Value)
+				},
+			})
+			return h.Div(
+				h.Input(cb.Input(), h.TestID("cb-input")),
+				cb.Panel(nil, h.TestID("cb-panel"), h.Data("surface", "listbox")),
+			)
+		})
+
+		// Options() returns a defensive copy.
+		optsCopy := cb.Options()
+		if len(optsCopy) != 4 || optsCopy[0].Value != "apple" || optsCopy[3].Value != "banana" {
+			t.Fatalf("unexpected Options(): %+v", optsCopy)
+		}
+		optsCopy[0].Label = "Mutated"
+		if cb.Options()[0].Label != "Apple" {
+			t.Fatal("mutating Options() copy affected Combobox internal state")
+		}
+
+		// Closed initially: listbox panel is not mounted.
+		if dom.ByTestID("cb-panel").Exists() {
+			t.Fatal("expected Combobox.Panel unmounted while closed")
+		}
+
+		// ArrowDown opens panel and renders all 4 options.
+		dom.ByTestID("cb-input").KeyDown("ArrowDown")
+		panel := dom.ByTestID("cb-panel")
+		if !panel.Exists() {
+			t.Fatal("expected Combobox.Panel mounted when open")
+		}
+		if v, _ := panel.Attr("role"); v != "listbox" {
+			t.Fatalf("panel role = %q, want listbox", v)
+		}
+		if v, _ := panel.Attr("id"); v != cb.ListboxID() {
+			t.Fatalf("panel id = %q, want %q", v, cb.ListboxID())
+		}
+		if v, _ := panel.Attr("data-surface"); v != "listbox" {
+			t.Fatalf("panel data-surface = %q, want listbox", v)
+		}
+		for i, wantLabel := range []string{"Apple", "Apricot", "Avocado", "Banana"} {
+			optEl := queryByID(dom, cb.OptionID(i))
+			if optEl == nil || optEl.Text() != wantLabel {
+				t.Fatalf("option %d: el=%v, want %q", i, optEl, wantLabel)
+			}
+		}
+
+		// Filtering reactively updates rendered <li> nodes inside open Panel.
+		cb.Query().Set("av")
+		if queryByID(dom, cb.OptionID(0)) != nil || queryByID(dom, cb.OptionID(1)) != nil || queryByID(dom, cb.OptionID(3)) != nil {
+			t.Fatal("expected non-matching options removed from Panel when filtered to 'av'")
+		}
+		avocadoEl := queryByID(dom, cb.OptionID(2))
+		if avocadoEl == nil || avocadoEl.Text() != "Avocado" {
+			t.Fatal("expected matching option Avocado rendered in Panel")
+		}
+
+		// Clicking filtered option invokes both per-option OnSelect and ComboboxOptions.OnSelect, closes & unmounts panel.
+		avocadoEl.Click()
+		if cb.Open().Peek() || dom.ByTestID("cb-panel").Exists() {
+			t.Fatal("expected Combobox.Panel closed and unmounted after option click")
+		}
+		if cb.Selected().Peek() != "avocado" || cb.Query().Peek() != "Avocado" {
+			t.Fatalf("after click: selected=%q query=%q, want avocado/Avocado", cb.Selected().Peek(), cb.Query().Peek())
+		}
+
+		// Reopen with empty query, verify disabled option click does nothing, then select via Enter and SelectOption.
+		cb.Query().Set("")
+		dom.ByTestID("cb-input").KeyDown("ArrowDown") // opens at idx 0 (Apple)
+		queryByID(dom, cb.OptionID(1)).Click()        // disabled Apricot -> ignored
+		if !cb.Open().Peek() || cb.Selected().Peek() != "avocado" {
+			t.Fatal("disabled option click must not close or change selection")
+		}
+		dom.ByTestID("cb-input").KeyDown("Enter") // selects Apple (idx 0)
+		if cb.Open().Peek() || cb.Selected().Peek() != "apple" {
+			t.Fatalf("after Enter: open=%v selected=%q, want false/apple", cb.Open().Peek(), cb.Selected().Peek())
+		}
+		cb.SelectOption(3) // direct SelectOption for Banana
+
+		wantOpt := []string{"opt:avocado", "opt:apple", "opt:banana"}
+		wantCb := []string{"cb:avocado", "cb:apple", "cb:banana"}
+		if !slices.Equal(optCallbacks, wantOpt) {
+			t.Fatalf("option OnSelect sequence = %v, want %v", optCallbacks, wantOpt)
+		}
+		if !slices.Equal(cbCallbacks, wantCb) {
+			t.Fatalf("combobox OnSelect sequence = %v, want %v", cbCallbacks, wantCb)
+		}
+	})
+
+	t.Run("custom renderOption preserves original option index while filtered", func(t *testing.T) {
+		var (
+			cb     *Combobox
+			picked string
+		)
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			cb = NewCombobox(ctx, ComboboxOptions{
+				Options: []ComboboxOption{
+					{Value: "go", Label: "Go"},
+					{Value: "rust", Label: "Rust", OnSelect: func() { picked = "rust" }},
+					{Value: "zig", Label: "Zig"},
+				},
+			})
+			return h.Div(
+				h.Input(cb.Input(), h.TestID("cb-in")),
+				cb.Panel(func(idx int, opt ComboboxOption) h.Node {
+					return h.Li(
+						cb.Option(idx),
+						h.TestID("custom-opt-"+opt.Value),
+						h.Data("opt", "custom"),
+						h.T("["+opt.Value+"] "+opt.Label),
+					)
+				}, h.TestID("custom-cb-panel")),
+			)
+		})
+
+		cb.Query().Set("ru")
+		dom.ByTestID("cb-in").KeyDown("ArrowDown")
+
+		if dom.ByTestID("custom-opt-go").Exists() || dom.ByTestID("custom-opt-zig").Exists() {
+			t.Fatal("expected only matching custom option rendered")
+		}
+		rustEl := dom.ByTestID("custom-opt-rust")
+		if !rustEl.Exists() || rustEl.Text() != "[rust] Rust" {
+			t.Fatalf("custom rust option: exists=%v text=%q", rustEl.Exists(), rustEl.Text())
+		}
+		if v, _ := rustEl.Attr("id"); v != cb.OptionID(1) {
+			t.Fatalf("custom rust option id = %q, want %q (original index 1)", v, cb.OptionID(1))
+		}
+		rustEl.Click()
+		if cb.Selected().Peek() != "rust" || picked != "rust" || dom.ByTestID("custom-cb-panel").Exists() {
+			t.Fatalf("after custom option click: selected=%q picked=%q panelExists=%v", cb.Selected().Peek(), picked, dom.ByTestID("custom-cb-panel").Exists())
+		}
+	})
+}

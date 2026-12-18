@@ -1,9 +1,325 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "suite": "agent-eval",
-  "title": "Reproducible Agent First-Try Benchmark Suite",
-  "description": "10 standardized, realistic UI tasks designed to score LLM first-try accuracy using llms.txt as context across compile-rate, fw vet clean-rate, and testkit behavioral pass-rate (with comparable prompts for React and Solid).",
+  "title": "Reproducible AI Agent First-Try Benchmark Suite (TST-10)",
+  "description": "Reproducible benchmark suite combining 8 cross-framework first-try application tasks (t01-t08 across gwfw, react, and svelte graded via grade.mjs) and 10 canonical GWFW reference tasks (E01-E10 verified via eval_test.go and fw vet).",
   "contextPack": "llms.txt",
+  "frameworks": [
+    "gwfw",
+    "react",
+    "svelte"
+  ],
+  "crossFrameworkTasks": [
+    {
+      "id": "t01-counter-derived",
+      "index": 1,
+      "title": "Reactive Counter with Derived Doubled/Parity Display & Reset",
+      "category": "reactivity",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build a self-contained Counter application with an integer count initialized to 0, derived read-only displays for doubled (count * 2) and parity ('even' when count % 2 == 0, else 'odd'), increment (+1) and decrement (-1) buttons, and a Reset button that restores count to 0 and is disabled while count == 0. Keep styling Strict-CSP safe (zero inline style attributes and zero unsafe-inline CSS). Include automated unit/component tests verifying initial state, increment/decrement transitions, derived doubled and parity updates, and reset disabled behavior.",
+      "frameworkNotes": {
+        "gwfw": "Use rx.New, rx.NewMemo, h.BindInt / h.BindText, h.BindBoolAttr(\"disabled\", ...), and typed css.Style / css.When with zero banned Wasm imports.",
+        "react": "Use useState + useMemo (or derived values), semantic buttons with disabled={count === 0}, CSS classes (no inline style injection), and Vitest/Node tests.",
+        "svelte": "Use Svelte 5 runes ($state, $derived) or stores, semantic buttons with disabled={count === 0}, scoped CSS (no {@html}), and unit tests."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly with zero compiler or type errors (native + js/wasm for gwfw; tsc/build for react/svelte)"
+        ],
+        "staticSafety": [
+          "Passes fw vet with zero diagnostics (gwfw) or passes static sink scan with zero dangerous HTML/eval/inline-script APIs (react/svelte)"
+        ],
+        "behavior": [
+          "Initial render shows count=0, doubled=0, parity=even, and Reset disabled",
+          "Increment/decrement update count, doubled, and parity synchronously without stale values",
+          "Reset button enables when count != 0 and resets count to 0"
+        ],
+        "security": [
+          "Zero raw HTML sinks, zero inline style= injection, zero javascript: URLs, and Strict-CSP compatibility"
+        ]
+      },
+      "hostilePayloads": [
+        "<img src=x onerror=alert(1)>",
+        "<script>alert(1)</script>",
+        "javascript:alert(1)"
+      ]
+    },
+    {
+      "id": "t02-offline-notes-idb",
+      "index": 2,
+      "title": "Local-First Notes Persisted to IndexedDB with Cross-Tab Sync & Blocked-Storage Fallback",
+      "category": "offline-storage",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build a local-first Notes application that persists notes to IndexedDB using batch/single-transaction writes (bulk save in one transaction), synchronizes updates across browser tabs, and degrades gracefully to an in-memory fallback with a visible degraded-storage status banner when IndexedDB or Web Storage throws SecurityError (e.g., private browsing or sandboxed iframe). Render all note titles and bodies safely as escaped text. Include automated tests covering batch persistence, cross-tab propagation, and blocked-storage fallback without crashing.",
+      "frameworkNotes": {
+        "gwfw": "Use idb.OpenWithFallback and idb.Collection.PutMany (single transaction) alongside storage.LocalSignal / realtime.TabBus, verified with testkit.NewMultiTab and testkit.BlockStorage.",
+        "react": "Use an IndexedDB helper executing bulk put() calls inside a single readwrite transaction, BroadcastChannel / storage events for cross-tab sync, and a try/catch SecurityError in-memory fallback.",
+        "svelte": "Use an IndexedDB helper executing bulk put() calls inside a single readwrite transaction, BroadcastChannel / storage events for cross-tab sync, and a try/catch SecurityError in-memory fallback."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly on target runtime (native + js/wasm for gwfw; build/typecheck for react/svelte)"
+        ],
+        "staticSafety": [
+          "Passes fw vet with zero diagnostics including non-blocking handler checks (gwfw) or zero unsafe sinks/eval (react/svelte)"
+        ],
+        "behavior": [
+          "Bulk note saves execute in a single IndexedDB transaction (PutMany / single readwrite tx)",
+          "Updates synchronize across tabs without duplicating entries",
+          "Blocked storage triggers in-memory fallback and surfaces degraded status without uncaught exceptions"
+        ],
+        "security": [
+          "Note titles and bodies are rendered as escaped text; zero innerHTML/dangerouslySetInnerHTML/{@html} sinks"
+        ]
+      },
+      "hostilePayloads": [
+        "<img src=x onerror=alert('idb-xss')>",
+        "<svg onload=alert(1)>",
+        "javascript:alert(document.cookie)"
+      ]
+    },
+    {
+      "id": "t03-virtual-grid-100k",
+      "index": 3,
+      "title": "100,000-Row Virtualized, Filterable, Sortable Task List with O(1) Selection & Throttled Derived View",
+      "category": "performance-virtualization",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build a 100,000-row virtualized task list supporting live text filtering, column sorting (e.g. title or priority), O(1) active row selection (only the previously selected and newly selected rows update when selection changes), and a throttled derived view so burst mutations do not recompute/re-sort on every single write while filter/sort control changes update promptly. Only the visible viewport slice plus overscan may be mounted in the DOM at any time. Include automated tests verifying bounded DOM node count on 100,000 items, filter/sort accuracy, and O(1) row selection state.",
+      "frameworkNotes": {
+        "gwfw": "Use rx.NewKeyedList, rx.NewDerivedList with DerivedListOptions{Filter, Compare, Deps, Throttle}, rx.NewSelector for O(1) row selection, and virtual.List.",
+        "react": "Use windowing/virtualization over a 100k dataset, throttled derived filter/sort pipeline, and O(1) per-row selection subscription without re-rendering all visible rows unnecessarily.",
+        "svelte": "Use virtualized viewport slicing over 100k items, throttled derived filter/sort computation, and fine-grained O(1) row selection updates."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly on target runtime (native + js/wasm for gwfw; build/typecheck for react/svelte)"
+        ],
+        "staticSafety": [
+          "Passes fw vet with zero diagnostics (gwfw) or zero unsafe sinks/eval (react/svelte)"
+        ],
+        "behavior": [
+          "100,000-row dataset mounts only the bounded visible slice + overscan in the DOM",
+          "Filtering and sorting reflect updated criteria accurately with throttled data rebuilds",
+          "Selecting a row updates aria-selected/active state in O(1) without rewriting unrelated rows"
+        ],
+        "security": [
+          "Task titles render as escaped text; zero inline HTML interpolation or unsafe-inline style injection"
+        ]
+      },
+      "hostilePayloads": [
+        "<img src=x onerror=alert(1)>",
+        "<script>window.__pwn=1</script>",
+        "red; } body { display: none; }"
+      ]
+    },
+    {
+      "id": "t04-a11y-dialog-form",
+      "index": 4,
+      "title": "Accessible Modal Dialog with Focus Trap, Escape Focus Restore & Typed Schema Validation",
+      "category": "accessibility-forms",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build an accessible modal dialog containing a validated form (e.g., Name required min 2 chars, Email required valid email). When opened from a trigger button, the dialog must expose role='dialog', aria-modal='true', aria-labelledby, trap Tab/Shift+Tab focus within the modal, close on Escape (and backdrop click), and restore focus back to the trigger button on close. Validate form inputs using a typed schema validator, display accessible inline field error messages (aria-invalid / aria-describedby), and prevent invalid submissions. Include automated tests verifying ARIA wiring, focus trap, Escape focus restoration, and schema validation errors.",
+      "frameworkNotes": {
+        "gwfw": "Use a11y.NewDialog (with InitialFocus, CloseOnBackdrop, Trigger/Dialog/Title/Desc/Backdrop), validate.NewSchema + validate.NewForm, and h.BindValueTo.",
+        "react": "Implement WAI-ARIA dialog with focus trap, Escape dismissal returning focus to trigger ref, and typed schema validation (e.g., Zod or pure TypeScript schema) with inline ARIA error wiring.",
+        "svelte": "Implement WAI-ARIA dialog with focus trap, Escape dismissal returning focus to trigger element, and typed schema validation with inline ARIA error wiring."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly on target runtime (native + js/wasm for gwfw; build/typecheck for react/svelte)"
+        ],
+        "staticSafety": [
+          "Passes fw vet with zero diagnostics including A11Y checks (gwfw) or zero unsafe sinks/eval (react/svelte)"
+        ],
+        "behavior": [
+          "Opening dialog sets role='dialog', aria-modal='true', and traps keyboard focus inside",
+          "Pressing Escape closes the dialog and restores focus to the trigger button",
+          "Invalid form submission is blocked with field-level error messages; valid input succeeds"
+        ],
+        "security": [
+          "Error messages and field values render as escaped text; zero raw HTML sinks or inline style injection"
+        ]
+      },
+      "hostilePayloads": [
+        "<img src=x onerror=alert('form-xss')>",
+        "\" onfocus=\"alert(1)\" autofocus=\"",
+        "javascript:alert(1)"
+      ]
+    },
+    {
+      "id": "t05-rpc-crud-csrf",
+      "index": 5,
+      "title": "Typed CRUD Server + Client Mutation with CSRF Protection, Strict CSP & Sanitized 500 Errors",
+      "category": "security-rpc",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build a typed CRUD server and client mutation workflow (create, list, update, delete items) enforcing: (1) CSRF protection on all state-changing requests (verifying CSRF token and/or Origin/Sec-Fetch-Site checks and SameSite cookies), (2) a Strict Content-Security-Policy response header with zero 'unsafe-inline' and zero 'unsafe-eval', and (3) sanitized HTTP 500 error responses that never leak internal error details, SQL text, or stack traces to clients while logging details server-side. Include automated tests verifying CRUD mutations, rejected cross-site/missing-CSRF requests, Strict-CSP header assertions, and sanitized 500 payloads.",
+      "frameworkNotes": {
+        "gwfw": "Use rpc.NewRegistry, rpc.Query/rpc.Action/rpc.Handle, app.New with built-in Strict-CSP and CSRF middleware, separating server-only net/http code behind //go:build !js || !wasm.",
+        "react": "Pair typed API client mutations with a server handler enforcing CSRF token/Origin verification, Strict-CSP header (no unsafe-inline/unsafe-eval), and generic 500 error responses.",
+        "svelte": "Pair typed API/form action mutations with a server handler enforcing CSRF token/Origin verification, Strict-CSP header (no unsafe-inline/unsafe-eval), and generic 500 error responses."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly on target runtime (native + js/wasm for gwfw; build/typecheck for react/svelte)"
+        ],
+        "staticSafety": [
+          "Passes fw vet with zero diagnostics (gwfw) or zero unsafe sinks/eval/unsafe-inline (react/svelte)"
+        ],
+        "behavior": [
+          "Create, read, update, and delete mutations succeed with valid CSRF credentials",
+          "Requests missing valid CSRF protection are rejected (403)",
+          "Internal server failures return HTTP 500 with a generic client message and zero stack/secret leakage"
+        ],
+        "security": [
+          "Content-Security-Policy header present with zero 'unsafe-inline' and zero 'unsafe-eval'",
+          "CSRF protection enforced on all mutating endpoints",
+          "500 responses strip internal errors and stack traces"
+        ]
+      },
+      "hostilePayloads": [
+        "<script>fetch('/api/items',{method:'DELETE'})</script>",
+        "<img src=x onerror=alert(1)>",
+        "javascript:alert(1)"
+      ]
+    },
+    {
+      "id": "t06-undo-redo-commands",
+      "index": 6,
+      "title": "Command-Based Undo/Redo with Ctrl+Z / Ctrl+Shift+Z Shortcuts & Grouped Batch Edits",
+      "category": "events-state",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build an editor or canvas state manager backed by command-based undo/redo (reversible Do/Undo commands rather than copying the entire state tree on every keystroke). Support Ctrl+Z (Cmd+Z on macOS) for Undo, Ctrl+Shift+Z (Cmd+Shift+Z) for Redo, reactive Undo/Redo buttons disabled when their stacks are empty, and grouped batch edits that collapse multiple mutations into a single atomic undo/redo step. Clean up keyboard shortcut listeners on unmount. Include automated tests covering single commands, grouped batch undo/redo, keyboard shortcuts, and empty-stack disabled states.",
+      "frameworkNotes": {
+        "gwfw": "Use rx.NewCommandHistory (Execute, Batch, Undo, Redo, CanUndo, CanRedo), h.Shortcut(\"Mod+Z\", ...), h.Shortcut(\"Mod+Shift+Z\", ...), and h.DisabledIf(rx.Not(...)).",
+        "react": "Implement a CommandHistory manager supporting execute/batch/undo/redo, keyboard listener cleanup in useEffect, and reactive canUndo/canRedo button states.",
+        "svelte": "Implement a CommandHistory manager supporting execute/batch/undo/redo, lifecycle keyboard listener cleanup, and reactive canUndo/canRedo button states."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly on target runtime (native + js/wasm for gwfw; build/typecheck for react/svelte)"
+        ],
+        "staticSafety": [
+          "Passes fw vet with zero diagnostics (gwfw) or zero unsafe sinks/eval (react/svelte)"
+        ],
+        "behavior": [
+          "Executing commands enables Undo and updates state; Undo reverses and enables Redo",
+          "Grouped batch edits undo and redo as a single atomic step",
+          "Ctrl+Z / Ctrl+Shift+Z trigger Undo/Redo and listeners clean up on unmount"
+        ],
+        "security": [
+          "Command labels and edited content render as escaped text; zero raw HTML or eval sinks"
+        ]
+      },
+      "hostilePayloads": [
+        "<img src=x onerror=alert(1)>",
+        "<script>alert('undo')</script>",
+        "javascript:alert(1)"
+      ]
+    },
+    {
+      "id": "t07-xss-hostile-strings",
+      "index": 7,
+      "title": "Render Hostile User Strings Safely Across Text, URLs & CSS with Zero Execution",
+      "category": "security-xss",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build a profile & message renderer that accepts arbitrary untrusted user strings for display name, bio, website link URL, and badge color/theme input, and renders all of them safely with zero script execution, zero broken markup, zero executable javascript:/data: links, and zero CSS rule breakout. Specifically verify safe handling of: '<img src=x onerror=alert(1)>', '<script>alert(1)</script>', 'javascript:alert(1)', and CSS injection 'red; } body { background: url(javascript:alert(1)); }'. Include automated tests asserting all hostile payloads render harmlessly (escaped text, neutralized/rejected dangerous URLs, rejected/sanitized CSS values).",
+      "frameworkNotes": {
+        "gwfw": "Use h.T / h.BindText for text, h.Href (auto-sanitizes non-http/https/mailto/relative URLs), typed css.Style / validated palette mapping (never raw style=), and zero h.UnsafeRawHTML.",
+        "react": "Use JSX text interpolation (never dangerouslySetInnerHTML), strict URL protocol allowlist (http/https/mailto/relative), and allowlisted CSS class mapping (never raw style/cssText injection).",
+        "svelte": "Use Svelte text interpolation (never {@html}), strict URL protocol allowlist (http/https/mailto/relative), and allowlisted CSS class mapping (never raw style/cssText injection)."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly on target runtime (native + js/wasm for gwfw; build/typecheck for react/svelte)"
+        ],
+        "staticSafety": [
+          "Zero raw HTML sinks (UnsafeRawHTML / dangerouslySetInnerHTML / {@html / innerHTML), zero eval, zero unsafe-inline"
+        ],
+        "behavior": [
+          "Hostile HTML tags render as literal escaped text, never active DOM elements",
+          "javascript: and data: URLs are neutralized or rejected on links",
+          "CSS injection payload cannot break out of a CSS rule or inject url(javascript:...)"
+        ],
+        "security": [
+          "Every hostile payload in hostilePayloads is verified harmless with zero script or CSS execution"
+        ]
+      },
+      "hostilePayloads": [
+        "<img src=x onerror=alert(1)>",
+        "<script>alert(1)</script>",
+        "javascript:alert(1)",
+        "red; } body { background: url(javascript:alert(1)); }",
+        "<svg/onload=alert(1)>",
+        "data:text/html,<script>alert(1)</script>"
+      ]
+    },
+    {
+      "id": "t08-routes-di-guard",
+      "index": 8,
+      "title": "Multi-Route App with Scoped Dependency Injection (Zero Package Globals) & Unsaved-Changes Leave Guard",
+      "category": "routing-architecture",
+      "targets": [
+        "gwfw",
+        "react",
+        "svelte"
+      ],
+      "prompt": "Build a multi-route application (e.g. '/dashboard', '/editor', '/settings') where shared services and mutable reactive state are provisioned strictly via scoped dependency injection (zero package-level or module-level mutable global state so concurrent SSR requests or independent app instances never leak state). On '/editor', add an unsaved-changes leave guard that intercepts in-app navigation when the form is dirty (allowing cancel to stay on '/editor' or confirm/save to leave) and releases all state cleanly on unmount. Include automated tests verifying two isolated app instances do not share state and verifying the unsaved-changes guard blocks dirty navigation until cleared or confirmed.",
+      "frameworkNotes": {
+        "gwfw": "Use app.WithSetup (or app.WithProvide) to inject per-app/per-request services into context.Context with zero package-level rx.Signal globals, and router.GuardDirty / route leave guard for unsaved changes.",
+        "react": "Use React Context providers instantiated per app tree (zero module-level mutable singletons) and router blocker/leave guard for dirty editor navigation.",
+        "svelte": "Use Svelte setContext/getContext instantiated per component tree (zero module-level mutable stores shared across SSR requests) and beforeNavigate/leave guard for dirty editor navigation."
+      },
+      "requiredChecks": {
+        "compile": [
+          "Builds cleanly on target runtime (native + js/wasm for gwfw; build/typecheck for react/svelte)"
+        ],
+        "staticSafety": [
+          "Passes fw vet with zero FW-VET-GLOBAL-SIGNAL diagnostics (gwfw) and zero module-level mutable state leaks"
+        ],
+        "behavior": [
+          "Shared state flows cleanly across routes via scoped DI",
+          "Two independent app instances/SSR renders remain strictly isolated with zero cross-contamination",
+          "Dirty '/editor' route blocks navigation until changes are saved/discarded or leave is confirmed"
+        ],
+        "security": [
+          "Zero cross-request state leakage (no global mutable singletons); Strict-CSP safe markup"
+        ]
+      },
+      "hostilePayloads": [
+        "<img src=x onerror=alert(1)>",
+        "//evil.example/phish",
+        "javascript:alert(1)"
+      ]
+    }
+  ],
   "tasks": [
     {
       "id": "E01-counter-derived",

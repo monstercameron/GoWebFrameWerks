@@ -79,6 +79,9 @@ type DataGrid[K comparable, T any] struct {
 	sortCol     *rx.Signal[string]
 	sortDesc    *rx.Signal[bool]
 	filterPred  *rx.Signal[func(T) bool]
+	selectedKey *rx.Signal[K]
+	hasSelected *rx.Signal[bool]
+	selector    *rx.Selector[K]
 	visibleAt   func(t *rx.Track) []T
 }
 
@@ -129,6 +132,16 @@ func NewDataGrid[K comparable, T any](
 		initSortDesc = cfg.initialSortDesc
 	}
 
+	var zeroK K
+	selectedSig := rx.New(zeroK)
+	hasSelectedSig := rx.New(false)
+	var sel *rx.Selector[K]
+	if ctx != nil {
+		if _, ok := rx.OwnerFromContext(ctx); ok {
+			sel = rx.NewSelector(ctx, selectedSig.Get)
+		}
+	}
+
 	dg := &DataGrid[K, T]{
 		ctx:         ctx,
 		rows:        rows,
@@ -141,6 +154,9 @@ func NewDataGrid[K comparable, T any](
 		sortCol:     rx.New(initSortCol),
 		sortDesc:    rx.New(initSortDesc),
 		filterPred:  rx.NewEqual[func(T) bool](nil, nil),
+		selectedKey: selectedSig,
+		hasSelected: hasSelectedSig,
+		selector:    sel,
 	}
 
 	evalVisible := func(t *rx.Track) []T {
@@ -391,6 +407,72 @@ func (dg *DataGrid[K, T]) StickyHeaderAttrs() h.Item {
 		h.Role("row"),
 		stickyHeaderStyle,
 	)
+}
+
+// Select selects the row with key in O(1) reactive fan-out (powered by rx.Selector).
+func (dg *DataGrid[K, T]) Select(key K) {
+	if dg == nil {
+		return
+	}
+	if dg.ctx != nil {
+		rx.Batch(dg.ctx, func() {
+			dg.selectedKey.Set(key)
+			dg.hasSelected.Set(true)
+		})
+		return
+	}
+	dg.selectedKey.Set(key)
+	dg.hasSelected.Set(true)
+}
+
+// ClearSelection clears the active row selection.
+func (dg *DataGrid[K, T]) ClearSelection() {
+	if dg == nil {
+		return
+	}
+	var zeroK K
+	if dg.ctx != nil {
+		rx.Batch(dg.ctx, func() {
+			dg.hasSelected.Set(false)
+			dg.selectedKey.Set(zeroK)
+		})
+		return
+	}
+	dg.hasSelected.Set(false)
+	dg.selectedKey.Set(zeroK)
+}
+
+// Selected returns a reactive Getter[K] yielding the currently selected row key
+// (zero value when HasSelection is false).
+func (dg *DataGrid[K, T]) Selected() rx.Getter[K] {
+	if dg == nil {
+		return func(*rx.Track) K {
+			var zero K
+			return zero
+		}
+	}
+	return dg.selectedKey.Get
+}
+
+// HasSelection reports whether any row is currently selected.
+func (dg *DataGrid[K, T]) HasSelection(t *rx.Track) bool {
+	if dg == nil {
+		return false
+	}
+	return dg.hasSelected.Get(t)
+}
+
+// IsSelected reports whether key is the currently selected row with O(1)
+// rx.Selector reactivity (only the previously selected and newly selected rows
+// re-evaluate when selection changes).
+func (dg *DataGrid[K, T]) IsSelected(t *rx.Track, key K) bool {
+	if dg == nil || !dg.hasSelected.Get(t) {
+		return false
+	}
+	if dg.selector != nil {
+		return dg.selector.Is(t, key)
+	}
+	return dg.selectedKey.Get(t) == key
 }
 
 // HeaderCellAttrs returns accessible role="columnheader" and reactive aria-sort

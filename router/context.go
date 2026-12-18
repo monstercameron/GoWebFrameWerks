@@ -542,7 +542,9 @@ func (c *Context) removeLeaveGuard(id uint64) {
 	c.mu.Lock()
 	for i := range c.leaveGuards {
 		if c.leaveGuards[i].id == id {
-			c.leaveGuards = append(c.leaveGuards[:i], c.leaveGuards[i+1:]...)
+			copy(c.leaveGuards[i:], c.leaveGuards[i+1:])
+			c.leaveGuards[len(c.leaveGuards)-1] = leaveGuardEntry{}
+			c.leaveGuards = c.leaveGuards[:len(c.leaveGuards)-1]
 			break
 		}
 	}

@@ -94,3 +94,99 @@ func TestClassCacheBoundedAndLongStringsSkipped(t *testing.T) {
 		t.Fatalf("actual classCache entries = %d, want cap %d", actualEntries, maxClassCacheEntries)
 	}
 }
+
+func TestParseLenientWarnOnceAndBounded(t *testing.T) {
+	origSink := warnSink
+	droppedTokenWarnings = sync.Map{}
+	droppedTokenWarningsCount.Store(0)
+	t.Cleanup(func() {
+		warnSink = origSink
+		droppedTokenWarnings = sync.Map{}
+		droppedTokenWarningsCount.Store(0)
+	})
+
+	var mu sync.Mutex
+	var logged []string
+	warnSink = func(msg string) {
+		mu.Lock()
+		logged = append(logged, msg)
+		mu.Unlock()
+	}
+
+	// Repeated bad tokens in one call and across calls must log exactly once each,
+	// while valid tokens continue compiling.
+	rules := parseLenient("flex bogus-alpha bogus-alpha p-4 bogus-beta")
+	if len(rules) != 2 {
+		t.Fatalf("parseLenient returned %d valid rules, want 2", len(rules))
+	}
+	rules2 := parseLenient("bogus-alpha bogus-beta -translate-x-1/2")
+	if len(rules2) != 1 {
+		t.Fatalf("parseLenient second call returned %d valid rules, want 1", len(rules2))
+	}
+
+	mu.Lock()
+	gotCount := len(logged)
+	gotCopy := append([]string(nil), logged...)
+	mu.Unlock()
+	if gotCount != 2 {
+		t.Fatalf("expected exactly 2 warnings for 2 unique bad tokens, got %d: %v", gotCount, gotCopy)
+	}
+	if gotCopy[0] != "fw/tw: dropped unknown utility token: bogus-alpha" ||
+		gotCopy[1] != "fw/tw: dropped unknown utility token: bogus-beta" {
+		t.Fatalf("unexpected warning messages: %v", gotCopy)
+	}
+
+	// In -tags production builds, verify Class() also routes through parseLenient and logs once.
+	if isProduction {
+		classCache = sync.Map{}
+		classCacheCount.Store(0)
+		_ = Class("flex prod-only-unknown-tok")
+		_ = Class("p-2 prod-only-unknown-tok")
+		mu.Lock()
+		prodCount := len(logged)
+		mu.Unlock()
+		if prodCount != 3 {
+			t.Fatalf("expected 1 additional warning from production Class(), got total %d", prodCount)
+		}
+	}
+
+	// Reset and verify concurrent saturation never exceeds maxDroppedTokenWarnings (256).
+	droppedTokenWarnings = sync.Map{}
+	droppedTokenWarningsCount.Store(0)
+	mu.Lock()
+	logged = nil
+	mu.Unlock()
+
+	const totalUnique = maxDroppedTokenWarnings + 150
+	const workers = 8
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for worker := range workers {
+		go func(id int) {
+			defer wg.Done()
+			for i := id; i < totalUnique; i += workers {
+				tok := "unknown-flood-" + strconv.Itoa(i)
+				_ = parseLenient(tok + " " + tok)
+			}
+		}(worker)
+	}
+	wg.Wait()
+
+	actualEntries := 0
+	droppedTokenWarnings.Range(func(_, _ any) bool {
+		actualEntries++
+		return true
+	})
+	if c := droppedTokenWarningsCount.Load(); c != maxDroppedTokenWarnings {
+		t.Fatalf("droppedTokenWarningsCount = %d, want cap %d", c, maxDroppedTokenWarnings)
+	}
+	if actualEntries != maxDroppedTokenWarnings {
+		t.Fatalf("actual droppedTokenWarnings entries = %d, want cap %d", actualEntries, maxDroppedTokenWarnings)
+	}
+	mu.Lock()
+	totalLogged := len(logged)
+	mu.Unlock()
+	if totalLogged != maxDroppedTokenWarnings {
+		t.Fatalf("total emitted warnings = %d, want cap %d", totalLogged, maxDroppedTokenWarnings)
+	}
+}

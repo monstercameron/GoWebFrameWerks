@@ -15,6 +15,8 @@
   <a href="docs/00-concepts.md"><strong>Core Concepts</strong></a> &middot;
   <a href="docs/16-cookbook.md"><strong>Cookbook</strong></a> &middot;
   <a href="docs/CLAIMS_LEDGER.md"><strong>Claims Ledger</strong></a> &middot;
+  <a href="docs/SECURITY_SCORECARD.md"><strong>Security Scorecard</strong></a> &middot;
+  <a href="bench/agent-eval/README.md"><strong>Agent Eval (TST-10)</strong></a> &middot;
   <a href="COMPATIBILITY.md"><strong>Compatibility</strong></a> &middot;
   <a href="SUPPORT.md"><strong>Support</strong></a> &middot;
   <a href="SECURITY.md"><strong>Security</strong></a> &middot;
@@ -22,7 +24,7 @@
 </p>
 
 <p align="center">
-  <code>v1.2.1</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.3.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -32,6 +34,12 @@
 </p>
 
 ## Why GoWebFrameWerks?
+
+**Built for long-session, data-heavy, offline-first, and AI-authored web applications** — admin consoles, dashboards, internal tools, editors, and local-first workbenches where one typed Go language from database to DOM, strict CSP security by default, and flat 100k-row latency matter far more than a marketing-page cold start. *(See [When to Use GoWebFrameWerks](docs/WHEN_TO_USE.md) for an honest comparison against Astro, Next.js, SvelteKit, and plain HTML.)*
+
+- **One typed language from database to DOM:** One Go struct defines your SQL table, binary IndexedDB codec, typed RPC contract, form validator, and virtualized grid columns — a field rename is a compile error across server and client in one pass. Try it in 60 seconds with `fw new crud --table tasks`.
+- **Built so AI agents write it right on the first try:** Canonical `llms.txt`, sealed compile-checked builders, zero hook footguns, `fw vet` (catching Tailwind typos, blocking handlers, and Wasm scaling traps before runtime), and the reproducible [GWFW vs. React vs. Svelte agent benchmark](bench/agent-eval/README.md).
+- **Local-first & secure by default:** IndexedDB `Collection.PutMany`, cross-tab `BroadcastChannel` sync, blocked-storage fallback, Strict CSP with per-request nonces, CSRF cross-origin protection, zip-bomb limits, and encrypted/revocable sessions verified live in [docs/SECURITY_SCORECARD.md](docs/SECURITY_SCORECARD.md).
 
 GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — without virtual-DOM diffing, without JavaScript build pipelines, without code generation, and without third-party dependencies in the root Go module (`github.com/monstercameron/GoWebFrameWerks`).
 
@@ -53,19 +61,19 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.2.1 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.2.1
+# Add GoWebFrameWerks v1.3.0 to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@v1.3.0
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.2.1
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.3.0
 ```
 
 ### 2. Scaffold and Run a New Project
 
 ```bash
 fw doctor
-fw new myapp
-cd myapp
+fw new crud --table tasks   # Full typed local-first CRUD app in one command (or `fw new myapp`)
+cd tasks
 fw dev
 ```
 
@@ -159,7 +167,7 @@ Browse the structured documentation in [docs/README.md](docs/README.md) or jump 
 | 08 | [Examples & Benchmarks](docs/08-examples-and-benchmarks.md) | All 11 graduated examples, live showcase + Scaling Workbench, Chromium vs. Vanilla/React + SSR/hydration benchmarks |
 | 09 | [Scaling Go/Wasm & JS Interop](docs/09-scaling-and-js-interop.md) | Honest Go/Wasm scale limits, multi-binary splitting, worker-owned datasets, Strict-CSP `web/interop` widgets |
 | 10 | [End-to-End Full-Stack Tutorial](docs/10-end-to-end-tutorial.md) | Building TaskForge (`examples/11-fullstack-crud-app`): server, RPC, persistent store, HMAC cookie auth, tests, Docker deployment |
-| 11 | [Coming from React or Solid](docs/11-coming-from-react-solid.md) | Side-by-side API & mental-model mapping tables and code comparisons against React 19 and SolidJS |
+| 11 | [Coming from React or Solid](docs/11-coming-from-react-solid.md) | Side-by-side API & mental-model mapping tables and code comparisons against React 19 and SolidJS (also see [Migrating from GoWebComponents](docs/MIGRATING_FROM_GOWEBCOMPONENTS.md)) |
 | 12 | [Security Threat Model](docs/12-security-threat-model.md) | Defense-in-depth matrix of what GoWebFrameWerks protects against and explicit out-of-scope operator responsibilities |
 | 13 | [Performance & Scaling Playbook](docs/13-performance-and-scaling-playbook.md) | Operational rules: worker vs. UI data, Go heap budgets & `GOGC`, `router.LazyBinary`, `virtual.List`, binary size & SIMD |
 | 14 | [Chrome DevTools, Replay & Debugging](docs/14-devtools-and-debugging.md) | `-tags fwdev` Performance tracks, in-page DevTools overlay & profiler, `window.devtoolsFormatters`, `__FW_DEVTOOLS__`, `fw symbolicate`, deterministic `replay/` & flight recorder |
@@ -170,7 +178,7 @@ Browse the structured documentation in [docs/README.md](docs/README.md) or jump 
 
 ### Verification, Formal Guarantees & Governance
 
-- **v1.0 Scope & Compatibility:** [docs/v1-scope.md](docs/v1-scope.md) &middot; [COMPATIBILITY.md](COMPATIBILITY.md) &middot; [CHANGELOG.md](CHANGELOG.md) &middot; [CONTRIBUTING.md](CONTRIBUTING.md)
+- **v1.0 Scope & Compatibility:** [docs/v1-scope.md](docs/v1-scope.md) &middot; [COMPATIBILITY.md](COMPATIBILITY.md) &middot; [GOVERNANCE.md](GOVERNANCE.md) &middot; [CHANGELOG.md](CHANGELOG.md) &middot; [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Claims Ledger & XSS Safety Proof:** [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md) &middot; [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md)
 - **Formal Reactivity Model & Agent Benchmark:** [formal/rxmodel/README.md](formal/rxmodel/README.md) &middot; [bench/agent-bench/README.md](bench/agent-bench/README.md)
 - **Canonical Specification & Error Codes:** [spec.md](spec.md) &middot; [docs/error-codes.md](docs/error-codes.md) &middot; [llms.txt](llms.txt)

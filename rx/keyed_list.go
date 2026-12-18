@@ -132,9 +132,20 @@ func (l *KeyedList[K, T]) OrderVersion(t *Track) uint64 {
 	return l.orderSig.Get(t)
 }
 
+// ContentVersion reads the list's content version and subscribes t to both
+// structural changes (insert/remove/move/replace) and in-place row value updates
+// without copying the list. Prefer ContentVersion(t) + At/PeekLen/PeekKey over
+// All(t) when watching large lists.
+func (l *KeyedList[K, T]) ContentVersion(t *Track) uint64 {
+	return l.contentSig.Get(t)
+}
+
 // All returns a snapshot of all items and subscribes t to both order and item-value changes.
 func (l *KeyedList[K, T]) All(t *Track) []T {
 	l.contentSig.Get(t)
+	if devhook.Enabled {
+		devhook.RecordListCopy(l.devKey, l.PeekLen())
+	}
 	return l.PeekAll()
 }
 

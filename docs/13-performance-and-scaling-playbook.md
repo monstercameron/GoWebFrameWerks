@@ -1,6 +1,17 @@
 # 13 — Performance & Scaling Playbook
 
-This playbook distills hard-won rules from the standalone [Scaling Workbench](https://monstercameron.github.io/GoWebFrameWerks/scale/), V8/Chromium flamegraph profiling, and the frozen-harness benchmark suite in [08 — Examples & Benchmarks](08-examples-and-benchmarks.md). For deep background on WebAssembly runtime limits and JS interop, pair this playbook with [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md).
+This playbook distills hard-won rules from the standalone [Scaling Workbench](https://monstercameron.github.io/GoWebFrameWerks/scale/), V8/Chromium flamegraph profiling, 100k–4M row Stress Tracker testing, and the frozen-harness benchmark suite in [08 — Examples & Benchmarks](08-examples-and-benchmarks.md). For deep background on WebAssembly runtime limits and JS interop, pair this playbook with [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md).
+
+---
+
+## First Load vs. 30-Minute Session: Pick the Right Battlefield
+
+Be honest about Go-on-Wasm's trade-off up front:
+
+| Workload | First Cold Load (Uncached) | 30-Minute Interactive Session | Recommendation |
+| --- | --- | --- | --- |
+| **Marketing landing pages, blogs, content storefronts** | ~1.1 MiB gzipped Wasm download + compile (slower than small JS islands on cold mobile networks) | Minimal interaction | **Use static HTML / lightweight JS instead.** Do not ship a Go Wasm runtime for a brochure page. |
+| **Admin consoles, internal tools, dashboards, editors, offline field apps** | Paid once (then `immutable` cached + instant streaming SSR shell) | **Flat 31–72 ms row interactions from 1,000 to 100,000 rows**, 22 rendered DOM rows via `virtual.List`, up to 4M records in memory, zero third-party state/sync libraries, strict CSP & single-language Go types from DB to DOM | **GoWebFrameWerks' core sweet spot.** |
 
 ---
 
@@ -197,6 +208,128 @@ GOEXPERIMENT=simd go test -bench=. -benchmem ./internal/simdfast ./sanitize ./cs
 ```
 
 Keep standard scalar builds as your default compatibility baseline and opt into `--simd` after verifying target browser/CPU requirements and measuring real end-to-end wins on your workload.
+
+---
+
+## Rule 7: High-Frequency Live Lists, Bulk IndexedDB Writes & Fatal-Exit Resilience (10k–1M+ Rows)
+
+Stress-testing real applications from 1,000 to 4,000,000 rows under live 100–1,000 updates/sec surfaced six high-leverage rules that separate smooth 60 fps apps from main-thread stalls:
+
+1. **Subscribe with `ContentVersion(t)` instead of `All(t)`:** Calling `list.All(t)` copies the entire slice on every mutation. At 50,000 rows and 100 updates/sec, copying the list adds ~111 ms of lag per cycle. Subscribe with `list.ContentVersion(t)` (both structural and in-place row edits) or `list.OrderVersion(t)` (structural order only) and read individual rows with `list.At(rx.Untracked(), i)` or `list.PeekKey(id)`.
+2. **Never index with `PeekAll()[i]`:** `list.PeekAll()` allocates and copies every row in the collection. Use `list.At(rx.Untracked(), i)` (O(1), zero allocations) for random access or sampling.
+3. **Throttle data-driven derived list rebuilds, keep user controls immediate:** When a 50,000-row filtered/sorted view reacts to live row mutations at 100 updates/sec, rebuilding the derived list synchronously inside one `WatchSync` will saturate the main thread. Trigger user-initiated filter/sort/search changes immediately, and coalesce background data-change rebuilds with `rx.Throttle` (e.g. 150 ms).
+4. **Use `slices.SortStableFunc` instead of `sort.SliceStable` in Wasm:** `sort.SliceStable` uses a reflection-based `reflect.Swapper` that is ~20x slower in WebAssembly on large structs (and pulls `reflect` into your binary). Prefer generic `slices.SortStableFunc` (and for wide structs, sort a slice of indices or pointers).
+5. **Batch IndexedDB writes with `idb.Collection.PutMany` / `DeleteMany`:** Calling `col.Put(item)` inside a 4,000-item loop enqueues 4,000 separate IndexedDB transactions. Use `col.PutMany(items)` or `col.DeleteMany(ids)` to persist the entire batch in **one** IndexedDB `WriteTx`, **one** reactive list update, and **one** cross-tab BroadcastChannel notification.
+6. **Remember `app.Go` is concurrency, not parallelism — and handle fatal Wasm exits:** On `js/wasm`, `app.Go` runs goroutines cooperatively on the single browser main thread; a tight CPU loop inside `app.Go` still freezes input. Offload heavy compute to `parallel.Pool` Web Workers or yield between chunks with `web/scheduler` (`scheduler.Yield`). If the Wasm runtime ever exits unexpectedly (e.g., hitting the 4 GiB Wasm32 address ceiling or an unrecovered panic in a raw `js.FuncOf`), the `fw` loader automatically renders an accessible strict-CSP reload banner and dispatches a cancelable `fw:exit` window event (also configurable via `window.__FW_LOADER__.onExit(fn)`, `window.__FW_ON_EXIT__`, or `<meta name="fw-exit-message" content="...">`).
+
+```go
+package perfguide
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type Task struct {
+	ID      string
+	Title   string
+	Updated int64
+}
+
+// WatchDerivedView keeps user filter/sort controls instant while throttling
+// high-frequency row mutation rebuilds on a 50k+ row source list.
+func WatchDerivedView(
+	ctx context.Context,
+	source *rx.KeyedList[string, Task],
+	view *rx.KeyedList[string, Task],
+	query *rx.Signal[string],
+) {
+	rebuild := func() {
+		n := source.PeekLen()
+		rows := make([]Task, 0, n)
+		for i := 0; i < n; i++ {
+			if item, ok := source.At(rx.Untracked(), i); ok {
+				rows = append(rows, item)
+			}
+		}
+		// Generic slices.SortStableFunc avoids reflect.Swapper overhead in Wasm.
+		slices.SortStableFunc(rows, func(a, b Task) int {
+			return cmp.Compare(b.Updated, a.Updated)
+		})
+		view.SetAll(rows)
+	}
+
+	throttledRebuild := rx.Throttle(ctx, 150*time.Millisecond, rebuild)
+
+	// Immediate rebuild when the user changes the search query.
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		_ = query.Get(t)
+		rebuild()
+	})
+
+	// Zero-copy content subscription: throttled rebuild on background row edits.
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		_ = source.ContentVersion(t)
+		throttledRebuild()
+	})
+}
+```
+
+---
+
+## Rule 8: WebAssembly Non-Shrinking Linear Memory & `app.WatchMemoryPressure`
+
+WebAssembly linear memory (`wasm32`) is **strictly monotonic**: the runtime can grow memory via `memory.grow` up to the **4 GiB 32-bit address ceiling**, but **never returns pages to the OS** after a temporary allocation spike. Go's garbage collector reuses freed spans internally, yet the browser tab holds the peak high-water mark until full-document navigation or Web Worker termination (`w.Terminate()`).
+
+### Avoid Transient Memory Spikes
+
+1. **Process large imports in chunks:** Stream or slice large payloads instead of decoding or allocating an entire multi-hundred-megabyte buffer at once on the main thread.
+2. **Batch IndexedDB persistence with `idb.Collection.PutMany`:** Use `PutMany` / `PutManyWithProgress` to flush chunks into IndexedDB in bounded batches so raw import arrays become eligible for GC reuse quickly instead of pinning everything in the UI heap.
+3. **Use `rx.NewDerivedList` for filtered/sorted views:** `rx.NewDerivedList` scans via `PeekLen()` + `At(rx.Untracked(), i)` without duplicating the unfiltered slice on every mutation, sorts with zero-reflection `slices.SortStableFunc`, and supports `Throttle` to coalesce rapid updates.
+4. **Keep heavy compute off the main UI heap:** Dispatch bulk transforms to `parallel.Pool` (`parallel.Map` / `parallel.SyncList` with Transferable `parallel.Bytes`) or run one-shot heavy engines inside a dedicated `web/workers.Spawn` worker that can be terminated afterward to reclaim 100% of its linear memory.
+
+### Monitor Pressure Proactively with `app.WatchMemoryPressure`
+
+Poll memory usage against a configurable threshold before reaching the 4 GiB `wasm32` ceiling (`FW-RUNTIME-EXIT`). Because `app.WatchMemoryPressure` is a standalone function, apps that do not call it pay **0 bytes** in Wasm output.
+
+```go
+package perfguide
+
+import (
+	"context"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func MemoryBanner(ctx context.Context) h.Node {
+	pressure := app.WatchMemoryPressure(ctx, app.MemoryPressureOptions{
+		ThresholdBytes: 512 << 20, // Warn early at 512 MiB (default: 2 GiB)
+		LimitBytes:     4 << 30,   // 4 GiB wasm32 linear memory ceiling
+		Interval:       5 * time.Second,
+		OnPressure: func(_ app.MemoryPressureStatus) {
+			// Optional hook: flush drafts, clear caches, or notify telemetry.
+		},
+	})
+
+	return h.If(func(t *rx.Track) bool {
+		return pressure.Get(t).High
+	}, func(_ context.Context) h.Node {
+		return h.Div(
+			h.Attr("role", "status"),
+			h.T("High memory usage detected. Save your work and reload to reclaim memory."),
+		)
+	})
+}
+```
+
+For one-shot telemetry snapshots (for example before launching a large client-side export), call `app.SampleMemoryPressure(app.MemoryPressureOptions{})`. During development (`-tags fwdev`), pair this with `devtools.MonitorHeapBudget` to log heap high-water doublings in the console.
 
 ---
 

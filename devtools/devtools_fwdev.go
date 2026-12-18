@@ -80,6 +80,28 @@ type ProfilerStats struct {
 	TopHotFlushes  []HotFlush  `json:"topHotFlushes,omitempty"`
 }
 
+// ListCopyHotspot describes a KeyedList.All(t) full-list copy hotspot recorded by the scale profiler.
+type ListCopyHotspot struct {
+	Key       string `json:"key"`
+	Copies    uint64 `json:"copies"`
+	TotalRows uint64 `json:"totalRows"`
+	MaxRows   int    `json:"maxRows"`
+}
+
+// SlowRecompute describes a slow or dev-keyed reactive computation recorded by the scale profiler.
+type SlowRecompute struct {
+	Name    string  `json:"name"`
+	Runs    uint64  `json:"runs"`
+	TotalMs float64 `json:"totalMs"`
+	MaxMs   float64 `json:"maxMs"`
+}
+
+// ScaleProfileReport summarizes top KeyedList.All(t) copy hotspots and slowest reactive recomputes.
+type ScaleProfileReport struct {
+	ListCopies []ListCopyHotspot `json:"listCopies,omitempty"`
+	Recomputes []SlowRecompute   `json:"recomputes,omitempty"`
+}
+
 const maxHotEntries = 5
 
 var (
@@ -556,4 +578,39 @@ func ResetProfiler() {
 	profMu.Unlock()
 	ResetPerfTrace()
 	devhook.ResetCausal()
+}
+
+// ScaleProfile returns a sorted snapshot of top KeyedList.All(t) copy hotspots
+// and slow reactive recomputes recorded in -tags fwdev builds.
+func ScaleProfile() ScaleProfileReport {
+	raw := devhook.ScaleProfileSnapshot()
+	var report ScaleProfileReport
+	if len(raw.ListCopies) > 0 {
+		report.ListCopies = make([]ListCopyHotspot, len(raw.ListCopies))
+		for i, lc := range raw.ListCopies {
+			report.ListCopies[i] = ListCopyHotspot{
+				Key:       lc.Key,
+				Copies:    lc.Copies,
+				TotalRows: lc.TotalRows,
+				MaxRows:   lc.MaxRows,
+			}
+		}
+	}
+	if len(raw.Recomputes) > 0 {
+		report.Recomputes = make([]SlowRecompute, len(raw.Recomputes))
+		for i, rc := range raw.Recomputes {
+			report.Recomputes[i] = SlowRecompute{
+				Name:    rc.Name,
+				Runs:    rc.Runs,
+				TotalMs: rc.TotalMs,
+				MaxMs:   rc.MaxMs,
+			}
+		}
+	}
+	return report
+}
+
+// ResetScaleProfile clears all accumulated scale profile metrics.
+func ResetScaleProfile() {
+	devhook.ResetScaleProfile()
 }

@@ -77,4 +77,11 @@ func TestNoOpStubs(t *testing.T) {
 	if InEventDispatch() {
 		t.Fatalf("InEventDispatch() = true after Leave under !fwdev build, want false")
 	}
+
+	RecordListCopy("items", 250)
+	RecordRecompute("comp#1", 3.5)
+	if sp := ScaleProfileSnapshot(); len(sp.ListCopies) != 0 || len(sp.Recomputes) != 0 {
+		t.Fatalf("ScaleProfileSnapshot() = %+v under !fwdev build, want empty", sp)
+	}
+	ResetScaleProfile()
 }

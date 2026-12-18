@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCLIUsageAndJSONEnvelope(t *testing.T) {
@@ -262,5 +264,330 @@ func TestCLISizeRouteBudgetsJSONDiagnostics(t *testing.T) {
 	code = run(context.Background(), []string{"--json", "size", "--route-budget", "admin=notanumber"}, &outBad, &errBad)
 	if code != exitUsageOrConfig {
 		t.Fatalf("fw size (bad flag) code = %d, want %d", code, exitUsageOrConfig)
+	}
+}
+
+func TestBuildFailsOnInvalidTWClassToken(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/twbuildtest\n\ngo 1.25.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "cmd", "client"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clientSrc := `package main
+
+import "github.com/monstercameron/GoWebFrameWerks/css/tw"
+
+var _ = tw.Class("fixed top-1/2 -translate-x-1/2 -not-a-real-tw-token")
+
+func main() {}
+`
+	if err := os.WriteFile(filepath.Join(dir, "cmd", "client", "main.go"), []byte(clientSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	var outBuf, errBuf bytes.Buffer
+	code := run(context.Background(), []string{"--json", "build", "--profile", "release"}, &outBuf, &errBuf)
+	if code != exitFailure {
+		t.Fatalf("fw build with invalid tw token code = %d, want %d; stdout=%s stderr=%s", code, exitFailure, outBuf.String(), errBuf.String())
+	}
+	var env Envelope
+	if err := json.Unmarshal(outBuf.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal envelope: %v\nstdout=%s", err, outBuf.String())
+	}
+	if env.OK || len(env.Diagnostics) != 1 || env.Diagnostics[0].Code != "FW-VET-TW-CLASS" {
+		t.Fatalf("expected 1 FW-VET-TW-CLASS diagnostic, got %+v", env.Diagnostics)
+	}
+	if !strings.Contains(env.Diagnostics[0].Message, "-not-a-real-tw-token") {
+		t.Fatalf("expected diagnostic to name -not-a-real-tw-token, got %+v", env.Diagnostics[0])
+	}
+}
+
+func TestParseTestBrowserAndSoakFlags(t *testing.T) {
+	// 1. fw test --browser with all flags.
+	testOpts, errMsg := parseTestFlags([]string{
+		"--browser",
+		"--url", "http://127.0.0.1:8080",
+		"--script=tests/browser/smoke.test.mjs",
+		"--timeout", "45s",
+	})
+	if errMsg != "" {
+		t.Fatalf("parseTestFlags() errMsg = %q", errMsg)
+	}
+	if len(testOpts.Lanes) != 1 || testOpts.Lanes[0] != "browser" {
+		t.Fatalf("expected browser lane, got %+v", testOpts.Lanes)
+	}
+	if testOpts.Browser.URL != "http://127.0.0.1:8080" || testOpts.Browser.Script != "tests/browser/smoke.test.mjs" || testOpts.Browser.Timeout != 45*time.Second {
+		t.Fatalf("unexpected browser options: %+v", testOpts.Browser)
+	}
+
+	// 2. fw test --lane unit,browser --browser deduplicates browser lane.
+	dedupOpts, errMsg := parseTestFlags([]string{"--lane", "unit,browser", "--browser"})
+	if errMsg != "" || len(dedupOpts.Lanes) != 2 || dedupOpts.Lanes[0] != "unit" || dedupOpts.Lanes[1] != "browser" {
+		t.Fatalf("unexpected dedup lanes: %+v err=%q", dedupOpts.Lanes, errMsg)
+	}
+
+	// 3. Invalid --timeout or --url for fw test returns error.
+	if _, msg := parseTestFlags([]string{"--browser", "--timeout", "notaduration"}); msg == "" {
+		t.Fatal("expected error for invalid --timeout")
+	}
+	if _, msg := parseTestFlags([]string{"--browser", "--url", "ftp://bad"}); msg == "" {
+		t.Fatal("expected error for invalid --url")
+	}
+
+	// 3b. fw test --soak flag parsing.
+	soakTestOpts, errMsg := parseTestFlags([]string{
+		"--soak", "30s",
+		"--seed", "42",
+		"--url", "http://127.0.0.1:8080",
+	})
+	if errMsg != "" {
+		t.Fatalf("parseTestFlags(--soak) errMsg = %q", errMsg)
+	}
+	if len(soakTestOpts.Lanes) != 1 || soakTestOpts.Lanes[0] != "soak" {
+		t.Fatalf("expected soak lane only, got %+v", soakTestOpts.Lanes)
+	}
+	if soakTestOpts.SoakDuration != 30*time.Second || soakTestOpts.SoakSeed != 42 || soakTestOpts.Browser.URL != "http://127.0.0.1:8080" {
+		t.Fatalf("unexpected soak test opts: %+v", soakTestOpts)
+	}
+	if _, msg := parseTestFlags([]string{"--soak", "30s"}); msg == "" {
+		t.Fatal("expected error when --soak is passed without --url")
+	}
+	if _, msg := parseTestFlags([]string{"--soak=bad", "--url", "http://127.0.0.1:8080"}); msg == "" {
+		t.Fatal("expected error for invalid --soak duration")
+	}
+	if _, msg := parseTestFlags([]string{"--soak", "10s", "--seed=nope", "--url", "http://127.0.0.1:8080"}); msg == "" {
+		t.Fatal("expected error for invalid --seed")
+	}
+	comboOpts, errMsg := parseTestFlags([]string{"--browser", "--soak=10s", "--url", "http://127.0.0.1:8080"})
+	if errMsg != "" || len(comboOpts.Lanes) != 2 || comboOpts.Lanes[0] != "browser" || comboOpts.Lanes[1] != "soak" {
+		t.Fatalf("expected browser+soak lanes, got %+v err=%q", comboOpts.Lanes, errMsg)
+	}
+
+	// 4. fw soak flag parsing.
+	soakOpts, errMsg := parseSoakFlags([]string{
+		"--url", "http://127.0.0.1:8080",
+		"--duration=15s",
+		"--actions", "50",
+		"--seed=99",
+		"--interval-ms", "10",
+	})
+	if errMsg != "" {
+		t.Fatalf("parseSoakFlags() errMsg = %q", errMsg)
+	}
+	if soakOpts.URL != "http://127.0.0.1:8080" || soakOpts.Duration != 15*time.Second || soakOpts.Actions != 50 || soakOpts.Seed != 99 || soakOpts.IntervalMs != 10 {
+		t.Fatalf("unexpected soak opts: %+v", soakOpts)
+	}
+
+	// 5. fw soak defaults when only --url is provided.
+	defSoak, errMsg := parseSoakFlags([]string{"--url=https://localhost:3000"})
+	if errMsg != "" {
+		t.Fatalf("parseSoakFlags(defaults) errMsg = %q", errMsg)
+	}
+	if defSoak.Duration != 30*time.Second || defSoak.Actions != 0 || defSoak.Seed != 1 || defSoak.IntervalMs != 25 {
+		t.Fatalf("unexpected soak defaults: %+v", defSoak)
+	}
+
+	// 6. fw soak invalid flag combinations.
+	for _, badArgs := range [][]string{
+		{},
+		{"--url", "http://127.0.0.1:8080", "--unknown"},
+		{"--url", "http://127.0.0.1:8080", "--duration", "bad"},
+		{"--url", "http://127.0.0.1:8080", "--actions", "-1"},
+		{"--url", "http://127.0.0.1:8080", "--seed", "abc"},
+		{"--url", "http://127.0.0.1:8080", "--interval-ms", "-5"},
+	} {
+		if _, msg := parseSoakFlags(badArgs); msg == "" {
+			t.Fatalf("expected error for parseSoakFlags(%v)", badArgs)
+		}
+	}
+}
+
+func TestCLISoakUsageAndTestBrowserJSON(t *testing.T) {
+	// 1. `fw soak --json` without --url returns exitUsageOrConfig (2) with FW-CLI-USAGE.
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"--json", "soak"}, &stdout, &stderr)
+	if code != exitUsageOrConfig {
+		t.Fatalf("fw soak (no --url) code = %d, want %d; stdout=%s", code, exitUsageOrConfig, stdout.String())
+	}
+	var env Envelope
+	if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
+	}
+	if env.OK || env.Command != "soak" || len(env.Diagnostics) == 0 || env.Diagnostics[0].Code != "FW-CLI-USAGE" {
+		t.Fatalf("unexpected soak usage envelope: %+v", env)
+	}
+
+	// 2. `fw test --browser --script ... --json` runs script with preloaded harness.
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	t.Setenv("FW_BROWSER_ALLOW_NO_CHROMIUM", "1")
+
+	dir := t.TempDir()
+	scriptPath := filepath.Join(dir, "check.mjs")
+	if err := os.WriteFile(scriptPath, []byte(`if (!process.env.FW_HARNESS_PATH || typeof globalThis.fwHarness?.seed !== "function") process.exit(1);`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	var outTest, errTest bytes.Buffer
+	code = run(context.Background(), []string{
+		"--json", "test", "--browser",
+		"--url", "http://127.0.0.1:8080",
+		"--script", "check.mjs",
+		"--timeout", "15s",
+	}, &outTest, &errTest)
+	if code != exitOK {
+		t.Fatalf("fw test --browser code = %d, want 0; stdout=%s stderr=%s", code, outTest.String(), errTest.String())
+	}
+	var testEnv Envelope
+	if err := json.Unmarshal(outTest.Bytes(), &testEnv); err != nil {
+		t.Fatalf("unmarshal test envelope: %v", err)
+	}
+	if !testEnv.OK || testEnv.Command != "test" {
+		t.Fatalf("unexpected test --browser envelope: %+v", testEnv)
+	}
+}
+
+func TestCLINewCRUDFlagsAndRun(t *testing.T) {
+	// 1. Shorthand: `fw new crud --table tasks`
+	proj, opts, errMsg := parseNewFlags([]string{"crud", "--table", "tasks"})
+	if errMsg != "" {
+		t.Fatalf("parseNewFlags(crud --table tasks) errMsg = %q", errMsg)
+	}
+	if proj != "tasks" || opts.Template != "crud" || opts.Table != "tasks" {
+		t.Fatalf("unexpected parseNewFlags result: proj=%q opts=%+v", proj, opts)
+	}
+
+	// 2. Shorthand with snake_case table and `--dir` / `--name` override.
+	proj, opts, errMsg = parseNewFlags([]string{"crud", "--table=work_items"})
+	if errMsg != "" || proj != "work-items" || opts.Template != "crud" || opts.Table != "work_items" {
+		t.Fatalf("unexpected work_items parse: proj=%q opts=%+v err=%q", proj, opts, errMsg)
+	}
+	proj, opts, errMsg = parseNewFlags([]string{"crud", "--table", "tasks", "--dir", "my-tasks"})
+	if errMsg != "" || proj != "my-tasks" || opts.Template != "crud" || opts.Table != "tasks" {
+		t.Fatalf("unexpected --dir parse: proj=%q opts=%+v err=%q", proj, opts, errMsg)
+	}
+	proj, opts, errMsg = parseNewFlags([]string{"crud", "--table", "tasks", "--name=named-tasks"})
+	if errMsg != "" || proj != "named-tasks" || opts.Template != "crud" || opts.Table != "tasks" {
+		t.Fatalf("unexpected --name parse: proj=%q opts=%+v err=%q", proj, opts, errMsg)
+	}
+
+	// 3. Explicit project name + `--template crud` with and without `--table`.
+	proj, opts, errMsg = parseNewFlags([]string{"my-app", "--template", "crud", "--table", "invoices"})
+	if errMsg != "" || proj != "my-app" || opts.Template != "crud" || opts.Table != "invoices" {
+		t.Fatalf("unexpected explicit crud parse: proj=%q opts=%+v err=%q", proj, opts, errMsg)
+	}
+	proj, opts, errMsg = parseNewFlags([]string{"my-app", "--template=crud"})
+	if errMsg != "" || proj != "my-app" || opts.Template != "crud" || opts.Table != "items" {
+		t.Fatalf("unexpected default-table crud parse: proj=%q opts=%+v err=%q", proj, opts, errMsg)
+	}
+
+	// 4. Invalid invocations fail cleanly.
+	for _, bad := range [][]string{
+		{"crud", "--table", "bad table!"},
+		{"my-app", "--template", "default", "--table", "tasks"},
+		{"crud", "--table"},
+	} {
+		if _, _, msg := parseNewFlags(bad); msg == "" {
+			t.Fatalf("expected parseNewFlags(%v) error, got none", bad)
+		}
+	}
+
+	// 5. End-to-end CLI invocation: `fw --json new crud --table tasks`.
+	dir := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"--json", "new", "crud", "--table", "tasks"}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("fw new crud --table tasks code = %d, want 0; stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	var env Envelope
+	if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal envelope: %v\nstdout=%s", err, stdout.String())
+	}
+	if !env.OK || env.Command != "new" {
+		t.Fatalf("unexpected envelope: %+v", env)
+	}
+	modelBytes, err := os.ReadFile(filepath.Join(dir, "tasks", "shared", "model.go"))
+	if err != nil {
+		t.Fatalf("expected tasks/shared/model.go: %v", err)
+	}
+	if !strings.Contains(string(modelBytes), "type Task struct") {
+		t.Fatalf("expected `type Task struct` in scaffolded tasks/shared/model.go")
+	}
+}
+
+func TestCLIAuditJSONAndPolicyGate(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	// Clean project passes with exitOK (0).
+	var outPass, errPass bytes.Buffer
+	code := run(context.Background(), []string{"--json", "audit"}, &outPass, &errPass)
+	if code != exitOK {
+		t.Fatalf("fw audit (clean) code = %d, want 0; stdout=%s stderr=%s", code, outPass.String(), errPass.String())
+	}
+	var envPass Envelope
+	if err := json.Unmarshal(outPass.Bytes(), &envPass); err != nil {
+		t.Fatalf("unmarshal audit pass envelope: %v", err)
+	}
+	if !envPass.OK || envPass.Command != "audit" {
+		t.Fatalf("unexpected audit pass envelope: %+v", envPass)
+	}
+
+	// Leaked *.sym.json in public/ fails policy gate (exitPolicyGate = 3).
+	if err := os.WriteFile(filepath.Join(dir, "public", "app.abc.sym.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var outFail, errFail bytes.Buffer
+	code = run(context.Background(), []string{"audit", "--json"}, &outFail, &errFail)
+	if code != exitPolicyGate {
+		t.Fatalf("fw audit (fail) code = %d, want %d; stdout=%s stderr=%s", code, exitPolicyGate, outFail.String(), errFail.String())
+	}
+	var envFail Envelope
+	if err := json.Unmarshal(outFail.Bytes(), &envFail); err != nil {
+		t.Fatalf("unmarshal audit fail envelope: %v", err)
+	}
+	if envFail.OK || envFail.ExitCode != exitPolicyGate {
+		t.Fatalf("unexpected audit fail envelope: %+v", envFail)
 	}
 }

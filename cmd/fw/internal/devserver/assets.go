@@ -310,6 +310,725 @@ const ClientJS = `(() => {
   let tabSessionID = sessionStorage.getItem("fw_tab_session_id") || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()));
   sessionStorage.setItem("fw_tab_session_id", tabSessionID);
 
+  // --- Live Browser Observability & Driving RPC Client ---
+  const refMap = (window.__FW_REFS__ instanceof Map) ? window.__FW_REFS__ : new Map();
+  window.__FW_REFS__ = refMap;
+  const elToRef = (typeof WeakMap === "function") ? new WeakMap() : null;
+  let refSeq = 0;
+
+  function getDT() {
+    return window.__FW_DEVTOOLS__ && typeof window.__FW_DEVTOOLS__ === "object"
+      ? window.__FW_DEVTOOLS__
+      : null;
+  }
+
+  function getRoute() {
+    return (location.pathname || "") + (location.search || "") + (location.hash || "");
+  }
+
+  function nowMs() {
+    if (typeof performance !== "undefined" && performance && typeof performance.now === "function") {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  function waitFrames(count) {
+    let remaining = count > 0 ? count : 1;
+    return new Promise((resolve) => {
+      function tick() {
+        remaining--;
+        if (remaining <= 0) {
+          resolve();
+          return;
+        }
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(tick);
+        } else {
+          setTimeout(tick, 16);
+        }
+      }
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(tick);
+      } else {
+        setTimeout(tick, 16);
+      }
+    });
+  }
+
+  function pruneRefs() {
+    for (const [id, el] of refMap.entries()) {
+      if (!el || el.isConnected === false) {
+        refMap.delete(id);
+      }
+    }
+  }
+
+  function assignRef(el) {
+    if (!el || typeof el !== "object") return "";
+    if (elToRef && elToRef.has(el)) {
+      const existing = elToRef.get(el);
+      if (existing) {
+        refMap.set(existing, el);
+        return existing;
+      }
+    }
+    for (const [id, cur] of refMap.entries()) {
+      if (cur === el) return id;
+    }
+    refSeq++;
+    const nextId = "e" + refSeq;
+    refMap.set(nextId, el);
+    if (elToRef) {
+      try { elToRef.set(el, nextId); } catch (_) {}
+    }
+    return nextId;
+  }
+
+  function resolveTarget(ref, selector) {
+    if (ref) {
+      return refMap.get(ref) || null;
+    }
+    if (!selector) return null;
+    if (selector.indexOf("ref:") === 0) {
+      return refMap.get(selector.slice(4)) || null;
+    }
+    if (typeof document.querySelector === "function") {
+      return document.querySelector(selector);
+    }
+    return null;
+  }
+
+  function safeAttr(el, name) {
+    if (!el || typeof el.getAttribute !== "function") return "";
+    const v = el.getAttribute(name);
+    return typeof v === "string" ? v : "";
+  }
+
+  function inferRole(el) {
+    const explicit = safeAttr(el, "role");
+    if (explicit) return explicit;
+    const tag = (el.tagName || "").toUpperCase();
+    switch (tag) {
+      case "BUTTON": return "button";
+      case "A": return safeAttr(el, "href") ? "link" : "";
+      case "INPUT": {
+        const typ = (typeof el.type === "string" ? el.type : safeAttr(el, "type") || "text").toLowerCase();
+        if (typ === "checkbox") return "checkbox";
+        if (typ === "radio") return "radio";
+        if (typ === "button" || typ === "submit" || typ === "reset") return "button";
+        if (typ === "range") return "slider";
+        if (typ === "search") return "searchbox";
+        return "textbox";
+      }
+      case "TEXTAREA": return "textbox";
+      case "SELECT": return "combobox";
+      case "IMG": return "img";
+      case "NAV": return "navigation";
+      case "MAIN": return "main";
+      case "HEADER": return "banner";
+      case "FOOTER": return "contentinfo";
+      case "FORM": return "form";
+      case "UL":
+      case "OL": return "list";
+      case "LI": return "listitem";
+      case "TABLE": return "table";
+      case "TR": return "row";
+      case "TD": return "cell";
+      case "TH": return "columnheader";
+      case "DIALOG": return "dialog";
+      case "H1":
+      case "H2":
+      case "H3":
+      case "H4":
+      case "H5":
+      case "H6": return "heading";
+      default: return "";
+    }
+  }
+
+  function directText(el) {
+    if (!el) return "";
+    const children = el.childNodes;
+    if (!children || typeof children.length !== "number") {
+      return typeof el.textContent === "string" ? el.textContent.trim() : "";
+    }
+    let out = "";
+    for (let i = 0; i < children.length; i++) {
+      const c = children[i];
+      if (c && c.nodeType === 3 && typeof c.textContent === "string") {
+        out += c.textContent;
+      }
+    }
+    return out.replace(/\s+/g, " ").trim();
+  }
+
+  function accessibleName(el, role) {
+    const ariaLabel = safeAttr(el, "aria-label").trim();
+    if (ariaLabel) return ariaLabel;
+    const labelledBy = safeAttr(el, "aria-labelledby").trim();
+    if (labelledBy && typeof document.getElementById === "function") {
+      const parts = labelledBy.split(/\s+/);
+      const texts = [];
+      for (let i = 0; i < parts.length; i++) {
+        const refEl = document.getElementById(parts[i]);
+        if (refEl && typeof refEl.textContent === "string") {
+          const t = refEl.textContent.trim();
+          if (t) texts.push(t);
+        }
+      }
+      if (texts.length > 0) return texts.join(" ");
+    }
+    if (el.id && typeof document.querySelector === "function") {
+      const lbl = document.querySelector('label[for="' + el.id.replace(/"/g, '\\"') + '"]');
+      if (lbl && typeof lbl.textContent === "string" && lbl.textContent.trim()) {
+        return lbl.textContent.trim();
+      }
+    }
+    const placeholder = safeAttr(el, "placeholder").trim();
+    if (placeholder) return placeholder;
+    const alt = safeAttr(el, "alt").trim();
+    if (alt) return alt;
+    const title = safeAttr(el, "title").trim();
+    if (title) return title;
+    if (role === "button" || role === "link" || role === "heading" || role === "tab" || role === "menuitem") {
+      const txt = (typeof el.textContent === "string" ? el.textContent : "").replace(/\s+/g, " ").trim();
+      if (txt) return txt.slice(0, 120);
+    }
+    return "";
+  }
+
+  function isElementVisible(el) {
+    if (!el || typeof el !== "object") return false;
+    if (el.hidden === true) return false;
+    if (safeAttr(el, "aria-hidden") === "true") return false;
+    if (typeof window.getComputedStyle === "function") {
+      try {
+        const st = window.getComputedStyle(el);
+        if (st && (st.display === "none" || st.visibility === "hidden" || st.opacity === "0")) {
+          return false;
+        }
+      } catch (_) {}
+    }
+    return true;
+  }
+
+  function parseBoolAttr(el, attr) {
+    const raw = safeAttr(el, attr);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+    return null;
+  }
+
+  function sanitizeSignals(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const s = raw[i];
+      if (!s || typeof s !== "object") continue;
+      out.push({
+        key: typeof s.key === "string" ? s.key : "",
+        typeTag: typeof s.typeTag === "string" ? s.typeTag : "",
+        value: s.value
+      });
+    }
+    return out;
+  }
+
+  function sanitizeScaleProfile(raw) {
+    const src = (raw && typeof raw === "object") ? raw : {};
+    const listCopies = Array.isArray(src.listCopies) ? src.listCopies.map((e) => ({
+      key: typeof e.key === "string" ? e.key : "",
+      copies: Number(e.copies) || 0,
+      totalRows: Number(e.totalRows) || 0,
+      maxRows: Number(e.maxRows) || 0
+    })) : [];
+    const recomputes = Array.isArray(src.recomputes) ? src.recomputes.map((e) => ({
+      name: typeof e.name === "string" ? e.name : "",
+      runs: Number(e.runs) || 0,
+      totalMs: Number(e.totalMs) || 0,
+      maxMs: Number(e.maxMs) || 0
+    })) : [];
+    return { listCopies: listCopies, recomputes: recomputes };
+  }
+
+  function handleInspectRPC() {
+    const dt = getDT();
+    const ownerCount = dt && typeof dt.owners === "function" ? Number(dt.owners()) || 0 : 0;
+    const signals = dt && typeof dt.signals === "function" ? sanitizeSignals(dt.signals()) : [];
+    const scaleProfile = dt && typeof dt.scaleProfile === "function"
+      ? sanitizeScaleProfile(dt.scaleProfile())
+      : { listCopies: [], recomputes: [] };
+    let memory = null;
+    if (dt && typeof dt.memory === "function") {
+      try {
+        const m = dt.memory();
+        if (m && typeof m === "object") {
+          memory = {
+            heapAllocBytes: Number(m.heapAllocBytes) || 0,
+            heapSysBytes: Number(m.heapSysBytes) || 0,
+            heapObjects: Number(m.heapObjects) || 0,
+            wasmLinearBytes: Number(m.wasmLinearBytes) || 0,
+            numGC: Number(m.numGC) || 0,
+            lastGCPauseUs: Number(m.lastGCPauseUs) || 0,
+            goroutines: Number(m.goroutines) || 0
+          };
+        }
+      } catch (_) {}
+    }
+    let invariants = null;
+    if (typeof window.__FW_CHECK_INVARIANTS__ === "function") {
+      try { invariants = window.__FW_CHECK_INVARIANTS__(); } catch (err) {
+        invariants = { ok: false, error: String(err && err.message ? err.message : err) };
+      }
+    }
+    return {
+      route: getRoute(),
+      ownerCount: ownerCount,
+      signals: signals,
+      scaleProfile: scaleProfile,
+      memory: memory,
+      invariants: invariants,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function isSkippedTag(tag) {
+    return tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "META" || tag === "LINK" || tag === "TEMPLATE";
+  }
+
+  function isInteractiveRole(role, tag) {
+    if (role === "button" || role === "link" || role === "textbox" || role === "searchbox" ||
+        role === "checkbox" || role === "radio" || role === "combobox" || role === "slider" ||
+        role === "tab" || role === "menuitem" || role === "switch" || role === "option") {
+      return true;
+    }
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || tag === "A";
+  }
+
+  function handleSnapshotRPC() {
+    pruneRefs();
+    const maxNodes = 500;
+    let visited = 0;
+
+    function walk(el, depth) {
+      if (!el || depth > 40 || visited >= maxNodes) return [];
+      const tag = (el.tagName || "").toUpperCase();
+      if (!tag || isSkippedTag(tag)) return [];
+      if (el.id === OVERLAY_ID) return [];
+      if (!isElementVisible(el)) return [];
+
+      const role = inferRole(el);
+      const name = accessibleName(el, role);
+      const text = directText(el).slice(0, 120);
+      const isInteractive = isInteractiveRole(role, tag);
+      const hasValue = (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") && typeof el.value === "string";
+      const keep = isInteractive || Boolean(role) || Boolean(name) || Boolean(text) || hasValue || Boolean(el.id);
+
+      const childNodes = [];
+      const rawChildren = el.children || [];
+      for (let i = 0; i < rawChildren.length && visited < maxNodes; i++) {
+        const sub = walk(rawChildren[i], depth + 1);
+        for (let j = 0; j < sub.length; j++) {
+          childNodes.push(sub[j]);
+        }
+      }
+
+      if (!keep) {
+        return childNodes;
+      }
+
+      visited++;
+      const node = { tag: tag.toLowerCase() };
+      if (isInteractive || role === "heading" || role === "dialog" || Boolean(name) || Boolean(el.id)) {
+        node.ref = assignRef(el);
+      }
+      if (role) node.role = role;
+      if (name) node.name = name;
+      if (text && text !== name) node.text = text;
+      if (hasValue) node.value = el.value;
+      if (typeof el.checked === "boolean") node.checked = el.checked;
+      if (typeof el.disabled === "boolean") node.disabled = el.disabled;
+      const expanded = parseBoolAttr(el, "aria-expanded");
+      if (expanded !== null) node.expanded = expanded;
+      const selected = parseBoolAttr(el, "aria-selected");
+      if (selected !== null) node.selected = selected;
+      if (childNodes.length > 0) node.children = childNodes;
+      return [node];
+    }
+
+    const nodes = document.body ? walk(document.body, 0) : [];
+    return {
+      route: getRoute(),
+      refCount: refMap.size,
+      nodes: nodes,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function handleWhyRPC(params) {
+    const ref = typeof params.ref === "string" ? params.ref : "";
+    const selector = typeof params.selector === "string" ? params.selector : "";
+    const targetLabel = ref ? ("ref:" + ref) : selector;
+    const el = resolveTarget(ref, selector);
+    if (!el) {
+      return {
+        target: targetLabel,
+        found: false,
+        causal: [],
+        explanation: "No element found for " + targetLabel
+      };
+    }
+
+    const dt = getDT();
+    let owner = null;
+    if (dt && typeof dt.inspect === "function") {
+      try {
+        const raw = dt.inspect(el);
+        if (raw && typeof raw === "object") {
+          owner = {
+            id: Number(raw.id) || 0,
+            name: typeof raw.name === "string" ? raw.name : "",
+            parentId: Number(raw.parentId) || 0,
+            bindCount: Number(raw.bindCount) || 0,
+            signals: Array.isArray(raw.signals) ? raw.signals.filter((s) => typeof s === "string") : []
+          };
+        }
+      } catch (_) {}
+    }
+
+    const allEvents = (dt && typeof dt.causalTrace === "function")
+      ? (dt.causalTrace() || [])
+      : [];
+    const ownerSigSet = new Set(owner && owner.signals ? owner.signals : []);
+    const matched = [];
+    for (let i = 0; i < allEvents.length; i++) {
+      const ev = allEvents[i];
+      if (!ev || typeof ev !== "object") continue;
+      const kind = typeof ev.kind === "string" ? ev.kind : "";
+      const target = typeof ev.target === "string" ? ev.target : "";
+      const detail = typeof ev.detail === "string" ? ev.detail : "";
+      const clean = { kind: kind, target: target, detail: detail };
+      const isOwnerMatch = ownerSigSet.has(target) || (owner && owner.name && (target.indexOf(owner.name) !== -1 || detail.indexOf(owner.name) !== -1));
+      const isRelevantKind = kind === "signal.set" || kind === "dom.update" || kind === "effect.run";
+      if (isOwnerMatch || isRelevantKind) {
+        matched.push(clean);
+      }
+    }
+    const causal = matched.length > 0 ? matched.slice(-16) : allEvents.slice(-8).map((ev) => ({
+      kind: typeof ev.kind === "string" ? ev.kind : "",
+      target: typeof ev.target === "string" ? ev.target : "",
+      detail: typeof ev.detail === "string" ? ev.detail : ""
+    }));
+
+    const parts = [];
+    const tag = (el.tagName || "").toLowerCase();
+    const role = inferRole(el);
+    parts.push("Target " + targetLabel + " (<" + (tag || "node") + ">" + (role ? " role=" + role : "") + ").");
+    if (owner && owner.name) {
+      parts.push("Owned by " + owner.name + " (#" + owner.id + ", binds=" + owner.bindCount + (owner.signals.length ? ", signals=[" + owner.signals.join(", ") + "]" : "") + ").");
+    } else {
+      parts.push("No reactive owner metadata attached.");
+    }
+    if (causal.length > 0) {
+      parts.push("Recent causal events: " + causal.slice(-5).map((e) => e.kind + "(" + e.target + (e.detail ? ": " + e.detail : "") + ")").join(" -> ") + ".");
+    } else {
+      parts.push("No recent causal events recorded.");
+    }
+
+    return {
+      target: targetLabel,
+      found: true,
+      tag: tag,
+      role: role,
+      text: (typeof el.textContent === "string" ? el.textContent : "").replace(/\s+/g, " ").trim().slice(0, 120),
+      owner: owner,
+      causal: causal,
+      explanation: parts.join(" ")
+    };
+  }
+
+  function dispatchSimpleEvent(el, name, EventCtor) {
+    if (!el || typeof el.dispatchEvent !== "function") return;
+    const Ctor = EventCtor || (typeof Event === "function" ? Event : null);
+    if (!Ctor) return;
+    try {
+      el.dispatchEvent(new Ctor(name, { bubbles: true, cancelable: true }));
+    } catch (_) {}
+  }
+
+  function dispatchKeyEvent(el, name, key) {
+    if (!el || typeof el.dispatchEvent !== "function") return;
+    const Ctor = typeof KeyboardEvent === "function" ? KeyboardEvent : (typeof Event === "function" ? Event : null);
+    if (!Ctor) return;
+    try {
+      el.dispatchEvent(new Ctor(name, { key: key, bubbles: true, cancelable: true }));
+    } catch (_) {}
+  }
+
+  async function handleDriveRPC(params) {
+    const actions = Array.isArray(params.actions) ? params.actions : [];
+    const steps = [];
+    const startedAll = nowMs();
+    let allPassed = true;
+
+    for (let i = 0; i < actions.length; i++) {
+      const act = actions[i] || {};
+      const type = typeof act.type === "string" ? act.type : "";
+      const ref = typeof act.ref === "string" ? act.ref : "";
+      const selector = typeof act.selector === "string" ? act.selector : "";
+      const targetLabel = ref ? ("ref:" + ref) : selector;
+      const t0 = nowMs();
+      let passed = true;
+      let errMsg = "";
+      let detail = "";
+      let mutated = false;
+
+      try {
+        switch (type) {
+          case "click": {
+            const el = resolveTarget(ref, selector);
+            if (!el) throw new Error("target not found: " + targetLabel);
+            if (typeof el.click === "function") {
+              el.click();
+            } else {
+              dispatchSimpleEvent(el, "click");
+            }
+            mutated = true;
+            break;
+          }
+          case "type": {
+            const el = resolveTarget(ref, selector);
+            if (!el) throw new Error("target not found: " + targetLabel);
+            const val = typeof act.text === "string" ? act.text : (typeof act.value === "string" ? act.value : "");
+            if (typeof el.focus === "function") {
+              try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+            }
+            el.value = val;
+            dispatchSimpleEvent(el, "input");
+            dispatchSimpleEvent(el, "change");
+            mutated = true;
+            detail = "typed " + val.length + " chars";
+            break;
+          }
+          case "clear": {
+            const el = resolveTarget(ref, selector);
+            if (!el) throw new Error("target not found: " + targetLabel);
+            el.value = "";
+            dispatchSimpleEvent(el, "input");
+            dispatchSimpleEvent(el, "change");
+            mutated = true;
+            break;
+          }
+          case "key": {
+            const el = (ref || selector) ? resolveTarget(ref, selector) : (document.activeElement || document.body);
+            if (!el) throw new Error("target not found: " + targetLabel);
+            const key = typeof act.key === "string" ? act.key : (typeof act.value === "string" ? act.value : "");
+            if (!key) throw new Error("key action requires key");
+            dispatchKeyEvent(el, "keydown", key);
+            dispatchKeyEvent(el, "keyup", key);
+            mutated = true;
+            detail = "key=" + key;
+            break;
+          }
+          case "navigate": {
+            const url = typeof act.url === "string" ? act.url : (typeof act.value === "string" ? act.value : "");
+            if (!url) throw new Error("navigate action requires url");
+            if (url.charAt(0) === "/" && typeof history !== "undefined" && history && typeof history.pushState === "function") {
+              history.pushState({}, "", url);
+              if (typeof PopStateEvent === "function" && typeof window.dispatchEvent === "function") {
+                window.dispatchEvent(new PopStateEvent("popstate"));
+              }
+            } else {
+              location.assign(url);
+            }
+            mutated = true;
+            detail = "url=" + url;
+            break;
+          }
+          case "scroll": {
+            if (ref || selector) {
+              const el = resolveTarget(ref, selector);
+              if (!el) throw new Error("target not found: " + targetLabel);
+              if (typeof el.scrollIntoView === "function") el.scrollIntoView();
+            } else if (typeof window.scrollTo === "function") {
+              window.scrollTo(typeof act.x === "number" ? act.x : 0, typeof act.y === "number" ? act.y : 0);
+            }
+            mutated = true;
+            break;
+          }
+          case "assertText": {
+            const el = (ref || selector) ? resolveTarget(ref, selector) : document.body;
+            if (!el) throw new Error("target not found: " + targetLabel);
+            const want = typeof act.text === "string" ? act.text : (typeof act.value === "string" ? act.value : "");
+            const actual = (typeof el.textContent === "string" ? el.textContent : "") + (typeof el.value === "string" ? " " + el.value : "");
+            if (actual.indexOf(want) === -1) {
+              throw new Error("expected text " + JSON.stringify(want) + " not found");
+            }
+            detail = "matched " + JSON.stringify(want);
+            break;
+          }
+          case "assertVisible": {
+            const el = resolveTarget(ref, selector);
+            if (!el) throw new Error("target not found: " + targetLabel);
+            if (!isElementVisible(el)) throw new Error("element is not visible: " + targetLabel);
+            break;
+          }
+          case "assertNoErrors": {
+            const overlay = typeof document.getElementById === "function" ? document.getElementById(OVERLAY_ID) : null;
+            if (overlay && isElementVisible(overlay)) {
+              throw new Error("build error overlay is visible");
+            }
+            const dt = getDT();
+            if (dt && typeof dt.lastError === "function") {
+              const le = dt.lastError();
+              if (le) throw new Error("framework runtime error present");
+            }
+            if (window.__FW_LAST_RUNTIME_ERROR__) {
+              throw new Error("uncaught runtime error present");
+            }
+            break;
+          }
+          default:
+            throw new Error("unsupported drive action: " + type);
+        }
+        if (mutated) {
+          await waitFrames(2);
+        }
+      } catch (err) {
+        passed = false;
+        allPassed = false;
+        errMsg = String(err && err.message ? err.message : err);
+      }
+
+      const stepRes = {
+        index: i,
+        type: type,
+        passed: passed,
+        durationMs: Math.max(0, Math.round(nowMs() - t0))
+      };
+      if (targetLabel) stepRes.target = targetLabel;
+      if (errMsg) stepRes.error = errMsg;
+      if (detail) stepRes.detail = detail;
+      steps.push(stepRes);
+
+      if (!passed) break;
+    }
+
+    return {
+      passed: allPassed,
+      durationMs: Math.max(0, Math.round(nowMs() - startedAll)),
+      route: getRoute(),
+      steps: steps
+    };
+  }
+
+  function listCopyHint(entry) {
+    if (entry.maxRows >= 100) {
+      return "Replace KeyedList.All() with keyed/windowed iteration or memoize the slice outside hot watchers.";
+    }
+    if (entry.copies >= 5) {
+      return "Avoid calling KeyedList.All() repeatedly inside reactive recomputes; cache derived views in a Memo.";
+    }
+    return "Monitor KeyedList.All() copy frequency if list size grows.";
+  }
+
+  async function handleProfileRPC(params) {
+    const dt = getDT();
+    const topN = (typeof params.topN === "number" && params.topN > 0) ? Math.floor(params.topN) : 10;
+    const reset = params.reset === true;
+    if (reset && dt && typeof dt.resetScaleProfile === "function") {
+      try { dt.resetScaleProfile(); } catch (_) {}
+    }
+
+    let driveRes = null;
+    if (Array.isArray(params.actions) && params.actions.length > 0) {
+      driveRes = await handleDriveRPC({ actions: params.actions });
+      await waitFrames(2);
+    }
+
+    const raw = (dt && typeof dt.scaleProfile === "function")
+      ? sanitizeScaleProfile(dt.scaleProfile())
+      : { listCopies: [], recomputes: [] };
+
+    const topWatchers = raw.recomputes.slice().sort((a, b) => {
+      if (b.maxMs !== a.maxMs) return b.maxMs - a.maxMs;
+      return b.totalMs - a.totalMs;
+    }).slice(0, topN);
+
+    const topListCopies = raw.listCopies.slice().sort((a, b) => {
+      if (b.copies !== a.copies) return b.copies - a.copies;
+      return b.totalRows - a.totalRows;
+    }).slice(0, topN).map((entry) => ({
+      key: entry.key,
+      copies: entry.copies,
+      totalRows: entry.totalRows,
+      maxRows: entry.maxRows,
+      hint: listCopyHint(entry)
+    }));
+
+    const lines = [];
+    lines.push("Scale Profile @ " + getRoute() + (reset ? " (reset)" : ""));
+    if (topWatchers.length === 0) {
+      lines.push("Top watchers: none recorded.");
+    } else {
+      lines.push("Top watchers (by maxMs):");
+      for (let i = 0; i < topWatchers.length; i++) {
+        const w = topWatchers[i];
+        lines.push("  " + (i + 1) + ". " + w.name + " — max " + w.maxMs.toFixed(2) + "ms, total " + w.totalMs.toFixed(2) + "ms, runs=" + w.runs);
+      }
+    }
+    if (topListCopies.length === 0) {
+      lines.push("KeyedList.All copies: none recorded.");
+    } else {
+      lines.push("Top KeyedList.All copies:");
+      for (let i = 0; i < topListCopies.length; i++) {
+        const lc = topListCopies[i];
+        lines.push("  " + (i + 1) + ". " + lc.key + " — copies=" + lc.copies + ", maxRows=" + lc.maxRows + ", totalRows=" + lc.totalRows + " (Hint: " + lc.hint + ")");
+      }
+    }
+
+    const report = {
+      route: getRoute(),
+      reset: reset,
+      topWatchers: topWatchers,
+      topListCopies: topListCopies,
+      summary: lines.join("\n"),
+      timestamp: new Date().toISOString()
+    };
+    if (driveRes) report.drive = driveRes;
+    return report;
+  }
+
+  async function dispatchRPC(method, params) {
+    switch (method) {
+      case "inspect": return handleInspectRPC();
+      case "snapshot": return handleSnapshotRPC();
+      case "why": return handleWhyRPC(params || {});
+      case "drive": return handleDriveRPC(params || {});
+      case "profile": return handleProfileRPC(params || {});
+      default: throw new Error("unknown RPC method: " + method);
+    }
+  }
+
+  async function handleRPCRequest(ws, msg) {
+    try {
+      const result = await dispatchRPC(msg.method, msg.params || {});
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "rpc:response", id: msg.id, ok: true, result: result }));
+      }
+    } catch (err) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: "rpc:response",
+          id: msg.id,
+          ok: false,
+          error: String(err && err.message ? err.message : err)
+        }));
+      }
+    }
+  }
+
   function connectAgentWS(predecessor) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(proto + "//" + location.host + "/_fw/agent-ws");
@@ -335,6 +1054,8 @@ const ClientJS = `(() => {
         }
       } else if (msg.type === "signal:set" && window.__FW_HOTSWAP__ && window.__FW_HOTSWAP__.setSignal) {
         window.__FW_HOTSWAP__.setSignal(msg.key, msg.value);
+      } else if (msg.type === "rpc:request" && msg.id && msg.method) {
+        handleRPCRequest(ws, msg);
       }
     });
     agentWS = ws;
@@ -351,6 +1072,7 @@ const ClientJS = `(() => {
       location.reload();
       return;
     }
+    window.__FW_HOTSWAPPING__ = true;
     try {
       // Step 1: Deterministic teardown (snapshot signals, dispose owners/workers, close WS 4000).
       const oldRunPromise = hs.teardown();
@@ -386,7 +1108,10 @@ const ClientJS = `(() => {
         self.__FW_WASM_MODULE__ = mod;
         inst = await WebAssembly.instantiate(mod, go.importObject);
       }
-      const nextRunPromise = go.run(inst);
+      window.__FW_HOTSWAPPING__ = false;
+      const nextRunPromise = (window.__FW_LOADER__ && typeof window.__FW_LOADER__.runGo === "function")
+        ? window.__FW_LOADER__.runGo(go, inst)
+        : go.run(inst);
       if (window.__FW_HOTSWAP__ && window.__FW_HOTSWAP__.setRunPromise) {
         window.__FW_HOTSWAP__.setRunPromise(nextRunPromise);
       }
@@ -396,6 +1121,7 @@ const ClientJS = `(() => {
       }
       connectAgentWS(tabSessionID);
     } catch (_) {
+      window.__FW_HOTSWAPPING__ = false;
       location.reload();
     }
   }

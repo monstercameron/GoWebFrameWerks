@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -120,31 +121,11 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	// Commands that don't require an existing fw.json.
 	switch cmdName {
 	case "new":
-		var tmpl, projName string
-		for i := 0; i < len(cmdArgs); i++ {
-			a := cmdArgs[i]
-			switch {
-			case strings.HasPrefix(a, "--template="):
-				tmpl = strings.TrimPrefix(a, "--template=")
-			case a == "--template" || a == "-t":
-				if i+1 >= len(cmdArgs) {
-					return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
-				}
-				i++
-				tmpl = cmdArgs[i]
-			case strings.HasPrefix(a, "-"):
-				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
-			default:
-				if projName != "" {
-					return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
-				}
-				projName = a
-			}
+		projName, opts, errMsg := parseNewFlags(cmdArgs)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		if projName == "" {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
-		}
-		res, err := tools.ScaffoldProjectWithOptions(wd, projName, tools.ScaffoldOptions{Template: tmpl})
+		res, err := tools.ScaffoldProjectWithOptions(wd, projName, opts)
 		if err != nil {
 			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-CLI-NEW", Severity: "error", Message: err.Error()}}, nil)
 		}
@@ -189,6 +170,59 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			_, _ = io.WriteString(stdout, res.GoCode)
 		}
 		return emit(exitOK, res, nil, nil)
+
+	case "audit":
+		if len(cmdArgs) > 0 {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "fw audit accepts no positional args or unknown flags (use global --json for JSON output)"}}, nil)
+		}
+		rep, err := tools.RunAudit(wd)
+		if err != nil {
+			return emit(exitFailure, rep, []diag.Diagnostic{{Code: "FW-AUDIT", Severity: "error", Message: err.Error()}}, nil)
+		}
+		code := exitOK
+		if !rep.OK {
+			code = exitPolicyGate
+		}
+		if !jsonOut {
+			for _, c := range rep.Checks {
+				fmt.Fprintf(stderr, "[%-4s] %s — %s\n", strings.ToUpper(c.Status), c.Name, c.Message)
+				for _, f := range c.Findings {
+					fmt.Fprintf(stderr, "       - %s\n", f)
+				}
+				if c.Hint != "" && c.Status != "pass" {
+					fmt.Fprintf(stderr, "       hint: %s\n", c.Hint)
+				}
+			}
+			fmt.Fprintf(stderr, "score: %s (warn=%d fail=%d)\n", rep.Score, rep.Warned, rep.Failed)
+			return code
+		}
+		return emit(code, rep, rep.Diagnostics, nil)
+
+	case "soak":
+		opts, errMsg := parseSoakFlags(cmdArgs)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		res, err := tools.RunSoak(ctx, opts)
+		if !jsonOut {
+			fmt.Fprintf(stderr, "fw soak %s: actions=%d duration=%dms errors=%d jsHeap=%d->%d goHeap=%d->%d goroutines=%d->%d domNodes=%d ok=%v\n",
+				res.URL, res.Actions, res.DurationMs, len(res.Errors),
+				res.JSHeapStartBytes, res.JSHeapEndBytes,
+				res.GoHeapStartBytes, res.GoHeapEndBytes,
+				res.GoroutinesStart, res.GoroutinesEnd,
+				res.DOMNodesEnd, res.OK)
+		}
+		if errors.Is(err, tools.ErrMissingDependency) {
+			return emit(exitMissingDep, res, res.Diagnostics, nil)
+		}
+		if err != nil || !res.OK {
+			diags := res.Diagnostics
+			if len(diags) == 0 && err != nil {
+				diags = []diag.Diagnostic{{Code: "FW-SOAK-FAILED", Severity: "error", Message: err.Error()}}
+			}
+			return emit(exitFailure, res, diags, nil)
+		}
+		return emit(exitOK, res, res.Diagnostics, nil)
 	}
 
 	cfg, err := config.LoadProject(wd, configPath)
@@ -201,6 +235,11 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		profileStr, fastNoDwarf, simd, outDir, ok := parseBuildFlags(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw build"}}, nil)
+		}
+		if twVet, vetErr := tools.RunTWVet(wd); vetErr != nil {
+			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-VET-TW-CLASS", Severity: "error", Message: vetErr.Error()}}, nil)
+		} else if len(twVet.Diagnostics) > 0 {
+			return emit(exitFailure, nil, twVet.Diagnostics, nil)
 		}
 		res, err := builder.BuildWasm(ctx, builder.BuildOptions{
 			ProjectDir:  wd,
@@ -222,6 +261,11 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		docker, force, outBin, ok := parseReleaseFlags(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw release"}}, nil)
+		}
+		if twVet, vetErr := tools.RunTWVet(wd); vetErr != nil {
+			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-VET-TW-CLASS", Severity: "error", Message: vetErr.Error()}}, nil)
+		} else if len(twVet.Diagnostics) > 0 {
+			return emit(exitFailure, nil, twVet.Diagnostics, nil)
 		}
 		res, err := builder.Release(ctx, builder.ReleaseOptions{
 			ProjectDir: wd,
@@ -249,6 +293,38 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		if !jsonOut {
 			fmt.Fprintf(stderr, "exported %d files for %s into %s\n", len(res.Files), res.Target, res.OutDir)
+		}
+		return emit(exitOK, res, nil, res.Warnings)
+
+	case "deploy":
+		opts, errMsg := parseDeployFlags(cmdArgs, wd, cfg)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		res, err := builder.Deploy(ctx, opts)
+		if err != nil {
+			return emit(exitFailure, res, []diag.Diagnostic{{Code: "FW-DEPLOY", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			mode := "deployed"
+			if res.DryRun {
+				mode = "dry-run deploy plan"
+			}
+			fmt.Fprintf(stderr, "%s for %s (%d command(s))\n", mode, res.Target, len(res.Commands))
+		}
+		return emit(exitOK, res, nil, nil)
+
+	case "add":
+		opts, errMsg := tools.ParseAddFlags(cmdArgs)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		res, err := tools.RunAddRecipe(wd, opts)
+		if err != nil {
+			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-CLI-ADD", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			fmt.Fprintf(stderr, "added recipe %s (%s) into %s (%d file(s))\n", res.Recipe, res.Name, res.Dir, len(res.Files))
 		}
 		return emit(exitOK, res, nil, nil)
 
@@ -328,10 +404,23 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(exitOK, rep, rep.Diagnostics, nil)
 
 	case "vet":
-		if len(cmdArgs) > 0 {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "fw vet accepts no positional args or unknown flags"}}, nil)
+		perfOnly := false
+		for _, a := range cmdArgs {
+			if a == "--perf" {
+				perfOnly = true
+			} else {
+				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "fw vet only accepts --perf"}}, nil)
+			}
 		}
-		rep, err := tools.RunVet(wd)
+		var (
+			rep tools.VetResult
+			err error
+		)
+		if perfOnly {
+			rep, err = tools.RunPerfVet(wd)
+		} else {
+			rep, err = tools.RunVet(wd)
+		}
 		if err != nil {
 			return emit(exitFailure, rep, []diag.Diagnostic{{Code: "FW-VET", Severity: "error", Message: err.Error()}}, nil)
 		}
@@ -392,12 +481,11 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitOK
 
 	case "test":
-		lanesRaw, errMsg := parseTestFlags(cmdArgs)
+		testOpts, errMsg := parseTestFlags(cmdArgs)
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		lanes := parseLanes(lanesRaw)
-		rep := tools.RunTests(ctx, wd, cfg, lanes)
+		rep := tools.RunTestsWithOptions(ctx, wd, cfg, testOpts)
 		var allDiags []diag.Diagnostic
 		for _, l := range rep.Lanes {
 			allDiags = append(allDiags, l.Diagnostics...)
@@ -471,6 +559,111 @@ func extractGlobalFlags(args []string) (jsonOut bool, configPath string, rest []
 		}
 	}
 	return jsonOut, configPath, rest
+}
+
+func parseNewFlags(args []string) (projName string, opts tools.ScaffoldOptions, errMsg string) {
+	const usage = "usage: fw new [--template=default|local-first|crud] [--table=<name>] [--dir=<name>] <name> | fw new crud --table <name>"
+	var (
+		tmpl     string
+		table    string
+		dirFlag  string
+		nameFlag string
+		posName  string
+	)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case strings.HasPrefix(a, "--template="):
+			tmpl = strings.TrimPrefix(a, "--template=")
+		case a == "--template" || a == "-t":
+			if i+1 >= len(args) {
+				return "", opts, usage
+			}
+			i++
+			tmpl = args[i]
+		case strings.HasPrefix(a, "--table="):
+			table = strings.TrimPrefix(a, "--table=")
+		case a == "--table":
+			if i+1 >= len(args) {
+				return "", opts, usage
+			}
+			i++
+			table = args[i]
+		case strings.HasPrefix(a, "--dir="):
+			dirFlag = strings.TrimPrefix(a, "--dir=")
+		case a == "--dir":
+			if i+1 >= len(args) {
+				return "", opts, usage
+			}
+			i++
+			dirFlag = args[i]
+		case strings.HasPrefix(a, "--name="):
+			nameFlag = strings.TrimPrefix(a, "--name=")
+		case a == "--name":
+			if i+1 >= len(args) {
+				return "", opts, usage
+			}
+			i++
+			nameFlag = args[i]
+		case strings.HasPrefix(a, "-"):
+			return "", opts, usage
+		default:
+			if posName != "" {
+				return "", opts, usage
+			}
+			posName = a
+		}
+	}
+
+	explicitName := dirFlag
+	if explicitName == "" {
+		explicitName = nameFlag
+	}
+
+	// Shorthand: `fw new crud --table <name> [--dir <dir>|--name <name>]`
+	if posName == tools.TemplateCRUD && (tmpl == "" || strings.EqualFold(strings.TrimSpace(tmpl), tools.TemplateCRUD)) && (table != "" || explicitName != "") {
+		tmpl = tools.TemplateCRUD
+		posName = ""
+	}
+
+	normTmpl := strings.ToLower(strings.TrimSpace(tmpl))
+	if table != "" && normTmpl != tools.TemplateCRUD {
+		return "", opts, "--table is only supported with --template=crud or `fw new crud --table <name>`"
+	}
+
+	if normTmpl == tools.TemplateCRUD {
+		if strings.TrimSpace(table) == "" {
+			table = "items"
+		}
+		sanitized, err := tools.SanitizeCRUDProjectName(table)
+		if err != nil {
+			return "", opts, err.Error()
+		}
+		projName = posName
+		if explicitName != "" {
+			projName = explicitName
+		}
+		if projName == "" {
+			projName = sanitized
+		}
+		opts = tools.ScaffoldOptions{
+			Template: tools.TemplateCRUD,
+			Table:    table,
+		}
+		return projName, opts, ""
+	}
+
+	projName = posName
+	if explicitName != "" {
+		projName = explicitName
+	}
+	if projName == "" {
+		return "", opts, usage
+	}
+	opts = tools.ScaffoldOptions{
+		Template: tmpl,
+	}
+	return projName, opts, ""
 }
 
 func parseDoctorFlags(args []string) (fix bool, errMsg string) {
@@ -548,22 +741,238 @@ func parseWorkbenchFlags(args []string, wd string) (addr string, listOnly bool, 
 	return addr, listOnly, targetDir, ""
 }
 
-func parseTestFlags(args []string) (lane string, errMsg string) {
+func parseTestFlags(args []string) (tools.TestOptions, string) {
+	var (
+		opts       tools.TestOptions
+		lanesRaw   string
+		useBrowser bool
+		useSoak    bool
+	)
+	opts.Browser.Timeout = 60 * time.Second
+
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "--lane" && i+1 < len(args):
+		case a == "--lane":
+			if i+1 >= len(args) {
+				return opts, "missing value for --lane in fw test"
+			}
 			i++
-			lane = args[i]
+			lanesRaw = args[i]
 		case strings.HasPrefix(a, "--lane="):
-			lane = strings.TrimPrefix(a, "--lane=")
+			lanesRaw = strings.TrimPrefix(a, "--lane=")
+		case a == "--browser":
+			useBrowser = true
+		case a == "--soak":
+			if i+1 >= len(args) {
+				return opts, "missing value for --soak in fw test"
+			}
+			i++
+			d, err := time.ParseDuration(args[i])
+			if err != nil || d <= 0 {
+				return opts, fmt.Sprintf("invalid --soak %q for fw test (expected positive Go duration, e.g. 30s)", args[i])
+			}
+			opts.SoakDuration = d
+			useSoak = true
+		case strings.HasPrefix(a, "--soak="):
+			rawDur := strings.TrimPrefix(a, "--soak=")
+			d, err := time.ParseDuration(rawDur)
+			if err != nil || d <= 0 {
+				return opts, fmt.Sprintf("invalid --soak %q for fw test (expected positive Go duration, e.g. 30s)", rawDur)
+			}
+			opts.SoakDuration = d
+			useSoak = true
+		case a == "--seed":
+			if i+1 >= len(args) {
+				return opts, "missing value for --seed in fw test"
+			}
+			i++
+			n, err := strconv.ParseInt(args[i], 10, 64)
+			if err != nil {
+				return opts, fmt.Sprintf("invalid --seed %q for fw test (expected integer)", args[i])
+			}
+			opts.SoakSeed = n
+		case strings.HasPrefix(a, "--seed="):
+			rawN := strings.TrimPrefix(a, "--seed=")
+			n, err := strconv.ParseInt(rawN, 10, 64)
+			if err != nil {
+				return opts, fmt.Sprintf("invalid --seed %q for fw test (expected integer)", rawN)
+			}
+			opts.SoakSeed = n
+		case a == "--url":
+			if i+1 >= len(args) {
+				return opts, "missing value for --url in fw test"
+			}
+			i++
+			opts.Browser.URL = args[i]
+		case strings.HasPrefix(a, "--url="):
+			opts.Browser.URL = strings.TrimPrefix(a, "--url=")
+		case a == "--script":
+			if i+1 >= len(args) {
+				return opts, "missing value for --script in fw test"
+			}
+			i++
+			opts.Browser.Script = args[i]
+		case strings.HasPrefix(a, "--script="):
+			opts.Browser.Script = strings.TrimPrefix(a, "--script=")
+		case a == "--timeout":
+			if i+1 >= len(args) {
+				return opts, "missing value for --timeout in fw test"
+			}
+			i++
+			d, err := time.ParseDuration(args[i])
+			if err != nil || d <= 0 {
+				return opts, fmt.Sprintf("invalid --timeout %q for fw test (expected positive Go duration, e.g. 60s)", args[i])
+			}
+			opts.Browser.Timeout = d
+		case strings.HasPrefix(a, "--timeout="):
+			rawDur := strings.TrimPrefix(a, "--timeout=")
+			d, err := time.ParseDuration(rawDur)
+			if err != nil || d <= 0 {
+				return opts, fmt.Sprintf("invalid --timeout %q for fw test (expected positive Go duration, e.g. 60s)", rawDur)
+			}
+			opts.Browser.Timeout = d
 		case a == "--watch":
-			return "", "--watch is not supported by fw test; run `fw test --lane ...` or use `fw dev`"
+			return opts, "--watch is not supported by fw test; run `fw test --lane ...` or use `fw dev`"
 		default:
-			return "", fmt.Sprintf("unsupported flag or argument %q for fw test", a)
+			return opts, fmt.Sprintf("unsupported flag or argument %q for fw test", a)
 		}
 	}
-	return lane, ""
+
+	if opts.Browser.URL != "" {
+		parsed, err := url.Parse(strings.TrimSpace(opts.Browser.URL))
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return opts, fmt.Sprintf("invalid --url %q for fw test (expected http:// or https:// URL)", opts.Browser.URL)
+		}
+	}
+
+	lanes := parseLanes(lanesRaw)
+	hasLane := func(name string) bool {
+		for _, l := range lanes {
+			if l == name {
+				return true
+			}
+		}
+		return false
+	}
+	if useBrowser || (len(lanes) == 0 && !useSoak && (opts.Browser.URL != "" || opts.Browser.Script != "")) {
+		if !hasLane("browser") {
+			lanes = append(lanes, "browser")
+		}
+	}
+	if useSoak {
+		if !hasLane("soak") {
+			lanes = append(lanes, "soak")
+		}
+	}
+	if hasLane("soak") && strings.TrimSpace(opts.Browser.URL) == "" {
+		return opts, "--url is required for fw test --soak (e.g. --soak 30s --url http://127.0.0.1:8080)"
+	}
+	opts.Lanes = lanes
+	return opts, ""
+}
+
+func parseSoakFlags(args []string) (tools.SoakOptions, string) {
+	opts := tools.SoakOptions{
+		Seed:       1,
+		IntervalMs: 25,
+	}
+	seenDuration := false
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--url":
+			if i+1 >= len(args) {
+				return opts, "missing value for --url in fw soak"
+			}
+			i++
+			opts.URL = args[i]
+		case strings.HasPrefix(a, "--url="):
+			opts.URL = strings.TrimPrefix(a, "--url=")
+		case a == "--duration":
+			if i+1 >= len(args) {
+				return opts, "missing value for --duration in fw soak"
+			}
+			i++
+			d, err := time.ParseDuration(args[i])
+			if err != nil || d < 0 {
+				return opts, fmt.Sprintf("invalid --duration %q for fw soak (expected Go duration, e.g. 30s)", args[i])
+			}
+			opts.Duration = d
+			seenDuration = true
+		case strings.HasPrefix(a, "--duration="):
+			rawDur := strings.TrimPrefix(a, "--duration=")
+			d, err := time.ParseDuration(rawDur)
+			if err != nil || d < 0 {
+				return opts, fmt.Sprintf("invalid --duration %q for fw soak (expected Go duration, e.g. 30s)", rawDur)
+			}
+			opts.Duration = d
+			seenDuration = true
+		case a == "--actions":
+			if i+1 >= len(args) {
+				return opts, "missing value for --actions in fw soak"
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 0 {
+				return opts, fmt.Sprintf("invalid --actions %q for fw soak (expected non-negative integer)", args[i])
+			}
+			opts.Actions = n
+		case strings.HasPrefix(a, "--actions="):
+			rawN := strings.TrimPrefix(a, "--actions=")
+			n, err := strconv.Atoi(rawN)
+			if err != nil || n < 0 {
+				return opts, fmt.Sprintf("invalid --actions %q for fw soak (expected non-negative integer)", rawN)
+			}
+			opts.Actions = n
+		case a == "--seed":
+			if i+1 >= len(args) {
+				return opts, "missing value for --seed in fw soak"
+			}
+			i++
+			n, err := strconv.ParseInt(args[i], 10, 64)
+			if err != nil {
+				return opts, fmt.Sprintf("invalid --seed %q for fw soak (expected integer)", args[i])
+			}
+			opts.Seed = n
+		case strings.HasPrefix(a, "--seed="):
+			rawN := strings.TrimPrefix(a, "--seed=")
+			n, err := strconv.ParseInt(rawN, 10, 64)
+			if err != nil {
+				return opts, fmt.Sprintf("invalid --seed %q for fw soak (expected integer)", rawN)
+			}
+			opts.Seed = n
+		case a == "--interval-ms":
+			if i+1 >= len(args) {
+				return opts, "missing value for --interval-ms in fw soak"
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 0 {
+				return opts, fmt.Sprintf("invalid --interval-ms %q for fw soak (expected non-negative integer)", args[i])
+			}
+			opts.IntervalMs = n
+		case strings.HasPrefix(a, "--interval-ms="):
+			rawN := strings.TrimPrefix(a, "--interval-ms=")
+			n, err := strconv.Atoi(rawN)
+			if err != nil || n < 0 {
+				return opts, fmt.Sprintf("invalid --interval-ms %q for fw soak (expected non-negative integer)", rawN)
+			}
+			opts.IntervalMs = n
+		default:
+			return opts, fmt.Sprintf("unsupported flag or argument %q for fw soak", a)
+		}
+	}
+
+	if !seenDuration && opts.Actions == 0 {
+		opts.Duration = 30 * time.Second
+	}
+	validated, err := tools.ValidateSoakOptions(opts)
+	if err != nil {
+		return opts, err.Error()
+	}
+	return validated, ""
 }
 
 func parseSizeFlags(args []string) (tools.SizeOptions, string) {
@@ -796,6 +1205,49 @@ func parseExportFlags(args []string, wd string, cfg config.Config) (builder.Expo
 	return opts, true
 }
 
+func parseDeployFlags(args []string, wd string, cfg config.Config) (builder.DeployOptions, string) {
+	opts := builder.DeployOptions{
+		ProjectDir: wd,
+		DistDir:    filepath.Join(wd, cfg.App.OutDir),
+		Config:     cfg,
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--target" && i+1 < len(args):
+			i++
+			opts.Target = args[i]
+		case strings.HasPrefix(a, "--target="):
+			opts.Target = strings.TrimPrefix(a, "--target=")
+		case a == "--app" && i+1 < len(args):
+			i++
+			opts.AppName = args[i]
+		case strings.HasPrefix(a, "--app="):
+			opts.AppName = strings.TrimPrefix(a, "--app=")
+		case a == "--branch" && i+1 < len(args):
+			i++
+			opts.Branch = args[i]
+		case strings.HasPrefix(a, "--branch="):
+			opts.Branch = strings.TrimPrefix(a, "--branch=")
+		case a == "--out" && i+1 < len(args):
+			i++
+			opts.OutDir = args[i]
+		case strings.HasPrefix(a, "--out="):
+			opts.OutDir = strings.TrimPrefix(a, "--out=")
+		case a == "--dry-run":
+			opts.DryRun = true
+		case a == "--allow-csr-fallback":
+			opts.AllowCSRFallback = true
+		default:
+			return opts, "usage: fw deploy --target fly|cloudflare|github-pages|k8s|systemd [--app <name>] [--branch <name>] [--out <dir>] [--dry-run]"
+		}
+	}
+	if strings.TrimSpace(opts.Target) == "" {
+		return opts, "fw deploy requires --target fly|cloudflare|github-pages|k8s|systemd"
+	}
+	return opts, ""
+}
+
 func parseLanes(raw string) []string {
 	if raw == "" {
 		return nil
@@ -818,12 +1270,16 @@ Usage:
   fw <command> [--json] [--config <path>] [options]
 
 Commands:
-  new <name>          Scaffold a new GoWebFrameWerks project
+  new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] | new crud --table <name>)
+  add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
   build               Build client Wasm bundle (--profile release|dev|tinygo [--simd])
   release             Build production Wasm + static server binary (--docker [--force])
   export              Export static/CDN bundle (--out <dir> --target <host>)
-  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,perf)
-  vet                 Run GoWebFrameWerks static AST checks
+  deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
+  audit               Run security scorecard audit (--json)
+  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
+  soak                Run headless Chromium randomized UI soak test (--url <url> [--duration 30s] [--actions 0] [--seed 1] [--interval-ms 25])
+  vet                 Run GoWebFrameWerks static AST checks (--perf for scaling trap audit)
   fix                 Run automated AST codemods (--dry-run | --write)
   workbench           Start isolated component story workbench (--addr :3030 | --list)
   doclint             Run 5-pillar documentation linter
@@ -833,7 +1289,7 @@ Commands:
   reprobuild          Verify reproducible SHA-256 Wasm builds
   doctor              Verify toolchain dependencies (--fix)
   import <file>       Convert static HTML5/JSX to Go h.* + css.Style
-  check               Run aggregate CI gate (vet + doclint + unit + size)
+  check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size)
   dev                 Start in-process dev server (hook)
   mcp                 Start stdio MCP server (hook)`)
 }

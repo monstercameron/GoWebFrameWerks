@@ -2,11 +2,13 @@ package devtools_test
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/devtools"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 func TestDevtoolsDefaultAndFWDev(t *testing.T) {
@@ -210,4 +212,94 @@ func TestDevtoolsConcurrentInstall(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestScaleProfileDefaultAndFWDev(t *testing.T) {
+	type item struct {
+		ID   int
+		Name string
+	}
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	orders := rx.NewKeyedList([]item{
+		{ID: 1, Name: "alpha"},
+		{ID: 2, Name: "beta"},
+		{ID: 3, Name: "gamma"},
+	}, func(it item) int { return it.ID }).DevKey("orders")
+	unnamed := rx.NewKeyedList([]item{
+		{ID: 10, Name: "ten"},
+		{ID: 20, Name: "twenty"},
+	}, func(it item) int { return it.ID })
+
+	if !devhook.Enabled {
+		_ = orders.All(rx.Untracked())
+		_ = unnamed.All(rx.Untracked())
+		if got := devtools.ScaleProfile(); len(got.ListCopies) != 0 || len(got.Recomputes) != 0 {
+			t.Fatalf("ScaleProfile() in !fwdev = %+v, want empty", got)
+		}
+		devtools.ResetScaleProfile()
+		return
+	}
+
+	t.Cleanup(func() {
+		devtools.ResetScaleProfile()
+		devhook.SetNowMsHook(nil)
+	})
+	devtools.ResetScaleProfile()
+
+	// KeyedList.All(t) increments ListCopies for both dev-keyed and unnamed lists.
+	_ = orders.All(rx.Untracked())
+	_ = orders.All(rx.Untracked())
+	_ = unnamed.All(rx.Untracked())
+
+	// Exercise runCompLocked timing: sub-0.5ms recompute is skipped, >= 0.5ms is recorded.
+	now := 100.0
+	devhook.SetNowMsHook(func() float64 { return now })
+
+	fastSig := rx.New(0)
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		if fastSig.Get(tr) > 0 {
+			now += 0.1
+		}
+	})
+	fastSig.Set(1)
+
+	slowSig := rx.New(0)
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		switch slowSig.Get(tr) {
+		case 1:
+			now += 2.5
+		case 2:
+			now += 1.0
+		}
+	})
+	slowSig.Set(1)
+	slowSig.Set(2)
+
+	report := devtools.ScaleProfile()
+	if len(report.ListCopies) != 2 {
+		t.Fatalf("len(ListCopies) = %d, want 2 (%+v)", len(report.ListCopies), report.ListCopies)
+	}
+	if report.ListCopies[0] != (devtools.ListCopyHotspot{Key: "orders", Copies: 2, TotalRows: 6, MaxRows: 3}) {
+		t.Fatalf("ListCopies[0] = %+v, want orders(2, 6, 3)", report.ListCopies[0])
+	}
+	if report.ListCopies[1] != (devtools.ListCopyHotspot{Key: "(unnamed KeyedList)", Copies: 1, TotalRows: 2, MaxRows: 2}) {
+		t.Fatalf("ListCopies[1] = %+v, want (unnamed KeyedList)(1, 2, 2)", report.ListCopies[1])
+	}
+
+	if len(report.Recomputes) != 1 {
+		t.Fatalf("len(Recomputes) = %d, want 1 (fast <0.5ms skipped), got %+v", len(report.Recomputes), report.Recomputes)
+	}
+	rc := report.Recomputes[0]
+	if !strings.HasPrefix(rc.Name, "comp#") || rc.Runs != 2 || rc.MaxMs != 2.5 || rc.TotalMs != 3.5 {
+		t.Fatalf("Recomputes[0] = %+v, want comp#* with Runs=2 MaxMs=2.5 TotalMs=3.5", rc)
+	}
+
+	devtools.ResetScaleProfile()
+	after := devtools.ScaleProfile()
+	if len(after.ListCopies) != 0 || len(after.Recomputes) != 0 {
+		t.Fatalf("ScaleProfile() after ResetScaleProfile = %+v, want empty", after)
+	}
 }

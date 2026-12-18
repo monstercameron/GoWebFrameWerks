@@ -121,11 +121,32 @@ cat crash.txt | fw symbolicate --sym dist/app.wasm.sym
 
 ---
 
-## 6. Chrome DevTools Wasm DWARF Source Stepping (`DX-2`)
+## 6. Scale Profile Overlay, `fw soak` & Chrome DevTools DWARF Stepping (`DX-2`)
 
-If you want to set source-level breakpoints inside `.go` files directly in Chrome DevTools **Sources**, you must keep DWARF custom sections in your development `.wasm` binary:
+### Scale Profile (`devtools.ScaleProfile()` & Overlay **Scale** Tab)
 
-1. **Build unstripped dev Wasm** — omit `-ldflags="-s -w"` and do **not** run `wasm-opt --strip-debug` (or `--fast-no-dwarf`):
+Under `-tags fwdev` (zero bytes and zero allocations in `-tags production`), GoWebFrameWerks tracks the two most common large-app performance traps automatically:
+
+- **Full-list `KeyedList.All(t)` copies:** counts how many times each `KeyedList` copied its full backing slice and how many total rows were copied, pointing straight at hot watchers that should switch to `list.ContentVersion(t) + list.At(rx.Untracked(), i)` or `rx.NewDerivedList`.
+- **Slow watcher/memo recomputes (`>= 0.5 ms` or `DevKey`-named):** records run count, total time, and worst-case `maxMs` per reactive computation.
+
+Inspect the live Scale Profile either in the in-page DevTools overlay (**Scale** tab) or from the browser console:
+
+```js
+window.__FW_DEVTOOLS__.scaleProfile();
+window.__FW_DEVTOOLS__.resetScaleProfile();
+```
+
+### Browser Test Harness & Randomized Soak Testing (`fw test --browser` & `fw soak`)
+
+- **`fw test --browser --url http://127.0.0.1:8080 --script tests/browser/app.test.mjs`**: preloads the bundled browser harness (`seed`, `waitForStable`, `createErrorCollector`, `collectMetrics`) so browser tests invoke `app.Expose(...)` hooks safely without writing raw `syscall/js` boilerplate.
+- **`fw soak --url http://127.0.0.1:8080 --duration 30s --seed 1 --json`**: drives deterministic randomized clicks, text input, keyboard navigation, and scrolling in headless Chromium while reporting JS heap, Go heap/goroutines, DOM node count, and zero-error assertions (catching `pageerror`, `console.error`, and fatal `fw:exit` Wasm crashes).
+
+### Chrome DevTools Wasm DWARF Source Stepping
+
+`fw dev` preserves DWARF custom sections by default (pass `fw dev --fast-no-dwarf` only when you want faster stripped rebuilds). To set source-level breakpoints inside `.go` files directly in Chrome DevTools **Sources**:
+
+1. **Run `fw dev` (or build unstripped dev Wasm)** — omit `-ldflags="-s -w"` and do **not** run `wasm-opt --strip-debug` (or `--fast-no-dwarf`):
    ```bash
    GOOS=js GOARCH=wasm go build -tags fwdev -o dist/app.wasm ./client
    ```
@@ -135,7 +156,7 @@ If you want to set source-level breakpoints inside `.go` files directly in Chrom
    - Go's cooperative goroutine scheduler and relocatable/segmented stacks can confuse DWARF stack unwinding and step-over across goroutine switches or `syscall/js` trampolines.
    - Unstripped DWARF Wasm binaries are tens of megabytes larger; never ship DWARF sections to production.
 
-Because of these upstream Go DWARF-in-Wasm limitations, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay`, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, and headless `testkit` + `go test -race` remain the primary debugging workflow.**
+Because of these upstream Go DWARF-in-Wasm limitations, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay` + Scale tab, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, `fw soak`, and headless `testkit` + `go test -race` remain the primary debugging workflow.**
 
 ---
 

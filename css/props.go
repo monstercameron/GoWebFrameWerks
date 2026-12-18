@@ -32,6 +32,24 @@ func GridCols(n int) Rule {
 	}
 	return declRule{prop: "grid-template-columns", val: "repeat(" + strconv.Itoa(n) + ",minmax(0,1fr))"}
 }
+func GridRows(n int) Rule {
+	if n < 1 {
+		n = 1
+	}
+	return declRule{prop: "grid-template-rows", val: "repeat(" + strconv.Itoa(n) + ",minmax(0,1fr))"}
+}
+func GridTemplateCols(v string) Rule  { return propDecl("grid-template-columns", v) }
+func GridTemplateRows(v string) Rule  { return propDecl("grid-template-rows", v) }
+func GridTemplateAreas(v string) Rule { return propDecl("grid-template-areas", v) }
+func GridCol(v string) Rule           { return propDecl("grid-column", v) }
+func GridRow(v string) Rule           { return propDecl("grid-row", v) }
+func GridArea(v string) Rule          { return propDecl("grid-area", v) }
+func GridAutoFlow(v string) Rule      { return propDecl("grid-auto-flow", v) }
+func GridAutoCols(v string) Rule      { return propDecl("grid-auto-columns", v) }
+func GridAutoRows(v string) Rule      { return propDecl("grid-auto-rows", v) }
+func PlaceItems(v string) Rule        { return propDecl("place-items", v) }
+func PlaceContent(v string) Rule      { return propDecl("place-content", v) }
+func PlaceSelf(v string) Rule         { return propDecl("place-self", v) }
 
 // Sizing helpers.
 func Width(v Length) Rule    { return propDecl("width", string(v)) }

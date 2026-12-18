@@ -79,3 +79,183 @@ type RuntimeHub interface {
 	CausalTrace(sessionID string) ([]CausalEvent, error)
 	CrashReport(sessionID string) (*CrashReport, error)
 }
+
+// MemoryStats mirrors window.__FW_DEVTOOLS__.memory().
+type MemoryStats struct {
+	HeapAllocBytes  float64 `json:"heapAllocBytes"`
+	HeapSysBytes    float64 `json:"heapSysBytes"`
+	HeapObjects     float64 `json:"heapObjects"`
+	WasmLinearBytes float64 `json:"wasmLinearBytes"`
+	NumGC           float64 `json:"numGC"`
+	LastGCPauseUs   float64 `json:"lastGCPauseUs"`
+	Goroutines      int     `json:"goroutines"`
+}
+
+// ListCopyStat records KeyedList.All copy counts for a keyed list.
+type ListCopyStat struct {
+	Key       string `json:"key"`
+	Copies    int64  `json:"copies"`
+	TotalRows int64  `json:"totalRows"`
+	MaxRows   int    `json:"maxRows"`
+	Hint      string `json:"hint,omitempty"`
+}
+
+// RecomputeStat records watcher/memo execution timings.
+type RecomputeStat struct {
+	Name    string  `json:"name"`
+	Runs    int64   `json:"runs"`
+	TotalMs float64 `json:"totalMs"`
+	MaxMs   float64 `json:"maxMs"`
+}
+
+// ScaleProfileSnapshot mirrors window.__FW_DEVTOOLS__.scaleProfile().
+type ScaleProfileSnapshot struct {
+	ListCopies []ListCopyStat  `json:"listCopies"`
+	Recomputes []RecomputeStat `json:"recomputes"`
+}
+
+// InspectSnapshot is the live runtime inspection payload returned by fw_inspect.
+type InspectSnapshot struct {
+	SessionID    string               `json:"sessionId,omitempty"`
+	Route        string               `json:"route"`
+	OwnerCount   int                  `json:"ownerCount"`
+	Owners       any                  `json:"owners,omitempty"`
+	Signals      []SignalSnapshot     `json:"signals,omitempty"`
+	ScaleProfile ScaleProfileSnapshot `json:"scaleProfile"`
+	Memory       *MemoryStats         `json:"memory,omitempty"`
+	Invariants   any                  `json:"invariants,omitempty"`
+	Timestamp    string               `json:"timestamp,omitempty"`
+}
+
+// DOMSnapshotNode is a compact accessibility-tree node returned by fw_snapshot.
+type DOMSnapshotNode struct {
+	Ref      string            `json:"ref,omitempty"`
+	Role     string            `json:"role,omitempty"`
+	Tag      string            `json:"tag,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Text     string            `json:"text,omitempty"`
+	Value    string            `json:"value,omitempty"`
+	Checked  *bool             `json:"checked,omitempty"`
+	Disabled *bool             `json:"disabled,omitempty"`
+	Expanded *bool             `json:"expanded,omitempty"`
+	Selected *bool             `json:"selected,omitempty"`
+	Children []DOMSnapshotNode `json:"children,omitempty"`
+}
+
+// DOMSnapshot is the compact accessibility tree returned by fw_snapshot.
+type DOMSnapshot struct {
+	SessionID  string            `json:"sessionId,omitempty"`
+	Route      string            `json:"route"`
+	RefCount   int               `json:"refCount"`
+	Nodes      []DOMSnapshotNode `json:"nodes"`
+	Screenshot string            `json:"screenshot,omitempty"`
+	Timestamp  string            `json:"timestamp,omitempty"`
+}
+
+// OwnerMeta summarizes the reactive owner metadata attached to a DOM node.
+type OwnerMeta struct {
+	ID        uint64   `json:"id,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	ParentID  uint64   `json:"parentId,omitempty"`
+	BindCount int      `json:"bindCount,omitempty"`
+	Signals   []string `json:"signals,omitempty"`
+}
+
+// WhyExplanation is the causal explanation payload returned by fw_why.
+type WhyExplanation struct {
+	SessionID   string        `json:"sessionId,omitempty"`
+	Target      string        `json:"target"`
+	Found       bool          `json:"found"`
+	Tag         string        `json:"tag,omitempty"`
+	Role        string        `json:"role,omitempty"`
+	Text        string        `json:"text,omitempty"`
+	Owner       *OwnerMeta    `json:"owner,omitempty"`
+	Causal      []CausalEvent `json:"causal,omitempty"`
+	Explanation string        `json:"explanation"`
+}
+
+// DriveAction describes one automated browser action for fw_drive.
+type DriveAction struct {
+	Type     string `json:"type"`
+	Ref      string `json:"ref,omitempty"`
+	Selector string `json:"selector,omitempty"`
+	Value    string `json:"value,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Key      string `json:"key,omitempty"`
+	URL      string `json:"url,omitempty"`
+	X        *int   `json:"x,omitempty"`
+	Y        *int   `json:"y,omitempty"`
+}
+
+// DriveStepResult records the outcome of a single fw_drive action.
+type DriveStepResult struct {
+	Index      int    `json:"index"`
+	Type       string `json:"type"`
+	Target     string `json:"target,omitempty"`
+	Passed     bool   `json:"passed"`
+	DurationMs int64  `json:"durationMs"`
+	Error      string `json:"error,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+}
+
+// DriveResult summarizes an executed fw_drive action sequence.
+type DriveResult struct {
+	SessionID  string            `json:"sessionId,omitempty"`
+	Passed     bool              `json:"passed"`
+	DurationMs int64             `json:"durationMs"`
+	Route      string            `json:"route,omitempty"`
+	Steps      []DriveStepResult `json:"steps"`
+}
+
+// ProfileRequest configures fw_profile execution.
+type ProfileRequest struct {
+	Reset   bool          `json:"reset,omitempty"`
+	Actions []DriveAction `json:"actions,omitempty"`
+	TopN    int           `json:"topN,omitempty"`
+}
+
+// ProfileReport summarizes reactive scale hotspots returned by fw_profile.
+type ProfileReport struct {
+	SessionID     string          `json:"sessionId,omitempty"`
+	Route         string          `json:"route,omitempty"`
+	Reset         bool            `json:"reset,omitempty"`
+	TopWatchers   []RecomputeStat `json:"topWatchers"`
+	TopListCopies []ListCopyStat  `json:"topListCopies"`
+	Drive         *DriveResult    `json:"drive,omitempty"`
+	Summary       string          `json:"summary"`
+	Timestamp     string          `json:"timestamp,omitempty"`
+}
+
+// AgentInspectHub is an optional capability interface on RuntimeHub for fw_inspect.
+type AgentInspectHub interface {
+	Inspect(ctx context.Context, sessionID string) (InspectSnapshot, error)
+}
+
+// AgentSnapshotHub is an optional capability interface on RuntimeHub for fw_snapshot.
+type AgentSnapshotHub interface {
+	Snapshot(ctx context.Context, sessionID string, includeScreenshot bool) (DOMSnapshot, error)
+}
+
+// AgentWhyHub is an optional capability interface on RuntimeHub for fw_why.
+type AgentWhyHub interface {
+	Why(ctx context.Context, sessionID, selector string) (WhyExplanation, error)
+}
+
+// AgentDriveHub is an optional capability interface on RuntimeHub for fw_drive.
+type AgentDriveHub interface {
+	Drive(ctx context.Context, sessionID string, actions []DriveAction) (DriveResult, error)
+}
+
+// AgentProfileHub is an optional capability interface on RuntimeHub for fw_profile.
+type AgentProfileHub interface {
+	Profile(ctx context.Context, sessionID string, opts ProfileRequest) (ProfileReport, error)
+}
+
+// AgentObserveHub combines all optional live browser observability and driving capabilities.
+type AgentObserveHub interface {
+	AgentInspectHub
+	AgentSnapshotHub
+	AgentWhyHub
+	AgentDriveHub
+	AgentProfileHub
+}

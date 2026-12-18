@@ -34,6 +34,8 @@ type benchSpread struct {
 	Median       float64   `json:"median"`
 	Max          float64   `json:"max"`
 	IQR          float64   `json:"iqr"`
+	MAD          float64   `json:"mad,omitempty"`
+	MADPct       float64   `json:"madPct,omitempty"`
 	RelSpreadPct float64   `json:"relSpreadPct"`
 	IQRPct       float64   `json:"iqrPct,omitempty"`
 	Values       []float64 `json:"values,omitempty"`
@@ -65,9 +67,10 @@ type benchGateComparison struct {
 }
 
 const (
-	defaultBenchMaxScenarioRegression = 0.15
+	defaultBenchMaxScenarioRegression = 0.10
 	defaultBenchMaxOverallRegression  = 0.10
-	maxSpreadAdjustedRegressionCap    = 0.35
+	maxSpreadAdjustedRegressionCap    = 0.10
+	benchSpreadWarningPct             = 10.0
 	subMsBaselineNoiseCeilingMs       = 0.300001
 )
 
@@ -81,7 +84,7 @@ func runBenchGateTo(args []string, stdout io.Writer) error {
 	currentPath := fsFlags.String("current", "", "path to current results-compare.json (alias for --results)")
 	resultsPath := fsFlags.String("results", "bench/vs-react/results-compare.json", "path to current results-compare.json")
 	baselinePath := fsFlags.String("baseline", "bench/vs-react/baseline.json", "path to baseline.json")
-	maxRegression := fsFlags.Float64("max-regression", defaultBenchMaxScenarioRegression, "maximum allowed per-scenario regression fraction (e.g. 0.15 for 15%)")
+	maxRegression := fsFlags.Float64("max-regression", defaultBenchMaxScenarioRegression, "maximum allowed per-scenario regression fraction (e.g. 0.10 for 10%)")
 	maxOverallRegression := fsFlags.Float64("max-overall-regression", defaultBenchMaxOverallRegression, "maximum allowed overall geomean regression fraction (e.g. 0.10 for 10%)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
@@ -134,28 +137,24 @@ func isValidPositiveFloat(v float64) bool {
 	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
-func effectiveScenarioRegressionLimit(maxRegression float64, sp *benchSpread) (effective float64, spreadAdjusted bool) {
+func effectiveScenarioRegressionLimit(maxRegression float64, sp *benchSpread) (effective float64, spreadWarn bool) {
+	// Strict median gate: never widen the regression ceiling beyond maxRegression
+	// (or maxSpreadAdjustedRegressionCap = 10% for spread adjustment). High variance
+	// is surfaced explicitly as a warning so regressions cannot hide behind noise.
 	effective = maxRegression
 	if sp == nil {
 		return effective, false
 	}
-	relSpread := sp.RelSpreadPct / 100.0
-	if (math.IsNaN(relSpread) || math.IsInf(relSpread, 0) || relSpread <= 0) &&
+	relSpreadPct := sp.RelSpreadPct
+	if (math.IsNaN(relSpreadPct) || math.IsInf(relSpreadPct, 0) || relSpreadPct <= 0) &&
 		isValidPositiveFloat(sp.IQR) && isValidPositiveFloat(sp.Median) {
-		relSpread = sp.IQR / sp.Median
+		relSpreadPct = (sp.IQR / sp.Median) * 100.0
 	}
-	if math.IsNaN(relSpread) || math.IsInf(relSpread, 0) || relSpread <= 0 {
+	if math.IsNaN(relSpreadPct) || math.IsInf(relSpreadPct, 0) || relSpreadPct <= 0 {
 		return effective, false
 	}
-	adjusted := maxRegression + relSpread/2.0
-	if relSpread > adjusted {
-		adjusted = relSpread
-	}
-	if adjusted > maxSpreadAdjustedRegressionCap {
-		adjusted = maxSpreadAdjustedRegressionCap
-	}
-	if adjusted > effective {
-		return adjusted, true
+	if relSpreadPct > benchSpreadWarningPct {
+		return effective, true
 	}
 	return effective, false
 }
@@ -322,7 +321,7 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 			continue
 		}
 
-		effectiveMax, spreadAdjusted := effectiveScenarioRegressionLimit(maxRegression, rc.Spread)
+		effectiveMax, spreadWarn := effectiveScenarioRegressionLimit(maxRegression, rc.Spread)
 		ratio := currMetric / baseMetric
 		limit := baseMetric * (1.0 + effectiveMax)
 		deltaPct := (ratio - 1.0) * 100.0
@@ -346,11 +345,14 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 				effectiveRatio = 1.0
 			} else {
 				status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
+				if spreadWarn && rc.Spread != nil {
+					status = fmt.Sprintf("FAIL (+%.1f%%, SPREAD WARN %.1f%%)", deltaPct, rc.Spread.RelSpreadPct)
+				}
 				regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
 					name, unit, currMetric, limit, baseMetric, deltaPct))
 			}
-		} else if spreadAdjusted && ratio > (1.0+maxRegression)+1e-9 {
-			status = fmt.Sprintf("PASS (+%.1f%%, spread<=%.1f%%)", deltaPct, effectiveMax*100)
+		} else if spreadWarn && rc.Spread != nil {
+			status = fmt.Sprintf("PASS (SPREAD WARN %.1f%%)", rc.Spread.RelSpreadPct)
 		}
 		logRatioSum += math.Log(effectiveRatio)
 		comparedCount++

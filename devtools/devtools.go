@@ -71,6 +71,28 @@ type ProfilerStats struct {
 	TopHotFlushes  []HotFlush  `json:"topHotFlushes,omitempty"`
 }
 
+// ListCopyHotspot describes a KeyedList.All(t) full-list copy hotspot recorded by the scale profiler.
+type ListCopyHotspot struct {
+	Key       string `json:"key"`
+	Copies    uint64 `json:"copies"`
+	TotalRows uint64 `json:"totalRows"`
+	MaxRows   int    `json:"maxRows"`
+}
+
+// SlowRecompute describes a slow or dev-keyed reactive computation recorded by the scale profiler.
+type SlowRecompute struct {
+	Name    string  `json:"name"`
+	Runs    uint64  `json:"runs"`
+	TotalMs float64 `json:"totalMs"`
+	MaxMs   float64 `json:"maxMs"`
+}
+
+// ScaleProfileReport summarizes top KeyedList.All(t) copy hotspots and slowest reactive recomputes.
+type ScaleProfileReport struct {
+	ListCopies []ListCopyHotspot `json:"listCopies,omitempty"`
+	Recomputes []SlowRecompute   `json:"recomputes,omitempty"`
+}
+
 // Install is a zero-cost no-op outside -tags fwdev builds.
 func Install(_ context.Context) {}
 
@@ -136,3 +158,9 @@ func DisableOverlay() {}
 
 // OverlayEnabled returns false outside -tags fwdev builds.
 func OverlayEnabled() bool { return false }
+
+// ScaleProfile returns an empty ScaleProfileReport outside -tags fwdev builds.
+func ScaleProfile() ScaleProfileReport { return ScaleProfileReport{} }
+
+// ResetScaleProfile is a no-op outside -tags fwdev builds.
+func ResetScaleProfile() {}

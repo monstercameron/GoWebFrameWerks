@@ -624,6 +624,178 @@ func LoaderJS() string {
     s.defer = true;
     document.head.appendChild(s);
   }
+  let __fwExitShown = false;
+  let __fwExitHook = null;
+  const __fwRecentActions = [];
+  function __fwDescribeTarget(el) {
+    if (!el || !el.tagName) return "";
+    let desc = String(el.tagName).toLowerCase();
+    if (el.id) {
+      desc += "#" + String(el.id).slice(0, 64);
+    } else {
+      const ga = typeof el.getAttribute === "function" ? (n) => el.getAttribute(n) : () => "";
+      const testId = ga("data-testid");
+      const ariaLabel = ga("aria-label");
+      if (testId) desc += '[data-testid="' + String(testId).slice(0, 64) + '"]';
+      else if (ariaLabel) desc += '[aria-label="' + String(ariaLabel).slice(0, 64) + '"]';
+    }
+    return desc;
+  }
+  function __fwRecordAction(ev) {
+    try {
+      if (!ev || !ev.type) return;
+      __fwRecentActions.push({
+        kind: String(ev.type),
+        target: __fwDescribeTarget(ev.target),
+        ts: Date.now()
+      });
+      if (__fwRecentActions.length > 10) __fwRecentActions.shift();
+    } catch (_) {}
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    const __fwListenerOpts = { capture: true, passive: true };
+    document.addEventListener("click", __fwRecordAction, __fwListenerOpts);
+    document.addEventListener("keydown", __fwRecordAction, __fwListenerOpts);
+    document.addEventListener("submit", __fwRecordAction, __fwListenerOpts);
+  }
+  function showExitBanner(info) {
+    if (!document || !document.body) return;
+    if (document.getElementById("__fw_exit_banner")) return;
+    const banner = document.createElement("div");
+    banner.id = "__fw_exit_banner";
+    banner.setAttribute("role", "alert");
+    banner.setAttribute("aria-live", "assertive");
+    banner.style.position = "fixed";
+    banner.style.inset = "auto 16px 16px 16px";
+    banner.style.maxWidth = "460px";
+    banner.style.margin = "0 auto";
+    banner.style.padding = "14px 16px";
+    banner.style.borderRadius = "10px";
+    banner.style.backgroundColor = "#111827";
+    banner.style.color = "#f9fafb";
+    banner.style.boxShadow = "0 10px 30px rgba(0,0,0,0.35)";
+    banner.style.fontFamily = "system-ui,-apple-system,sans-serif";
+    banner.style.fontSize = "14px";
+    banner.style.lineHeight = "1.45";
+    banner.style.zIndex = "2147483647";
+    banner.style.display = "flex";
+    banner.style.alignItems = "center";
+    banner.style.justifyContent = "space-between";
+    banner.style.gap = "12px";
+
+    const textWrap = document.createElement("div");
+    const title = document.createElement("strong");
+    title.style.display = "block";
+    title.textContent = meta("fw-exit-message") || "The application stopped unexpectedly.";
+    const detail = document.createElement("div");
+    detail.style.fontSize = "12px";
+    detail.style.opacity = "0.85";
+    const errText = info && info.error ? String(info.error) : "";
+    const isOOM = /out of memory|memory access|RangeError|allocation/i.test(errText);
+    const fwCode = (info && info.fwCode) ? info.fwCode : "FW-RUNTIME-EXIT";
+    if (isOOM) {
+      detail.textContent = "[" + fwCode + "] The WebAssembly runtime ran out of memory. Reload the page to restart.";
+    } else if (info && typeof info.code === "number" && info.code !== 0) {
+      detail.textContent = "[" + fwCode + "] Runtime exited with code " + info.code + ". Reload the page to continue.";
+    } else {
+      detail.textContent = "[" + fwCode + "] Reload the page to restart the application.";
+    }
+    textWrap.appendChild(title);
+    textWrap.appendChild(detail);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Reload";
+    btn.style.flexShrink = "0";
+    btn.style.padding = "6px 12px";
+    btn.style.borderRadius = "6px";
+    btn.style.border = "0";
+    btn.style.backgroundColor = "#3b82f6";
+    btn.style.color = "#ffffff";
+    btn.style.fontWeight = "600";
+    btn.style.cursor = "pointer";
+    btn.addEventListener("click", () => { window.location.reload(); });
+
+    banner.appendChild(textWrap);
+    banner.appendChild(btn);
+    document.body.appendChild(banner);
+  }
+  function handleWasmExit(code, err) {
+    if (__fwExitShown || window.__FW_HOTSWAPPING__) return;
+    __fwExitShown = true;
+    const info = {
+      fwCode: "FW-RUNTIME-EXIT",
+      code: typeof code === "number" ? code : (err ? 1 : 0),
+      error: err ? String(err) : "",
+      stack: err && err.stack ? String(err.stack) : "",
+      buildHash: (window.__FW_LOADER__ && window.__FW_LOADER__.buildHash) || "",
+      requestId: meta("fw-request-id") || "",
+      route: window.location ? (window.location.pathname + (window.location.search || "")) : "",
+      recentActions: __fwRecentActions.slice()
+    };
+    try {
+      const endpoint = meta("fw-telemetry") || window.__FW_TELEMETRY_ENDPOINT__ || "";
+      if (endpoint && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        const payload = JSON.stringify({
+          type: "crash",
+          fwCode: info.fwCode,
+          code: info.code,
+          error: info.error,
+          stack: info.stack,
+          buildHash: info.buildHash,
+          requestId: info.requestId,
+          route: info.route,
+          url: window.location ? window.location.pathname : "",
+          recentActions: info.recentActions
+        });
+        navigator.sendBeacon(endpoint, new Blob([payload], { type: "application/json" }));
+      }
+    } catch (_) {}
+    try {
+      if (typeof CustomEvent === "function") {
+        const ev = new CustomEvent("fw:exit", { cancelable: true, detail: info });
+        if (!window.dispatchEvent(ev)) return;
+      }
+    } catch (_) {}
+    try {
+      if (typeof __fwExitHook === "function" && __fwExitHook(info) === false) return;
+      if (typeof window.__FW_ON_EXIT__ === "function" && window.__FW_ON_EXIT__(info) === false) return;
+    } catch (_) {}
+    if (typeof console !== "undefined" && typeof console.error === "function") {
+      console.error("[fw] " + info.fwCode + " Go WebAssembly runtime exited:", info.code, info.error || "");
+    }
+    showExitBanner(info);
+  }
+  function runAndWatchGo(go, inst) {
+    __fwExitShown = false;
+    let capturedCode = null;
+    if (go && typeof go.exit === "function") {
+      const origExit = go.exit.bind(go);
+      go.exit = (code) => {
+        capturedCode = code;
+        try {
+          origExit(code);
+        } finally {
+          handleWasmExit(code, null);
+        }
+      };
+    }
+    let runPromise;
+    try {
+      runPromise = go.run(inst);
+    } catch (err) {
+      handleWasmExit(capturedCode === null ? 1 : capturedCode, err);
+      return Promise.reject(err);
+    }
+    return Promise.resolve(runPromise).then(
+      () => {
+        handleWasmExit(capturedCode === null ? 0 : capturedCode, null);
+      },
+      (err) => {
+        handleWasmExit(capturedCode === null ? 1 : capturedCode, err);
+      }
+    );
+  }
   async function bootWasm(url, sri) {
     const go = new Go();
     let mod, inst;
@@ -656,6 +828,10 @@ func LoaderJS() string {
       buildHash,
       module: mod,
       wasmModule: mod,
+      onExit(fn) {
+        __fwExitHook = typeof fn === "function" ? fn : null;
+      },
+      runGo: runAndWatchGo,
       spawnWorker() {
         if (!resolvedWorkerURL) throw new Error("Web Worker loader URL unavailable");
         const worker = new Worker(resolvedWorkerURL);
@@ -664,7 +840,7 @@ func LoaderJS() string {
       }
     };
     window.__FW_WASM_MODULE__ = mod;
-    return go.run(inst);
+    return runAndWatchGo(go, inst);
   }
   const __fwBatches = new Map();
   let __fwNextBatchId = 1;
@@ -776,7 +952,7 @@ func LoaderJS() string {
       }
     }
   };
-  if (wasmURL) bootWasm(wasmURL, wasmSRI);
+  if (wasmURL) bootWasm(wasmURL, wasmSRI).catch((err) => handleWasmExit(1, err));
 })();
 `
 }
@@ -794,6 +970,28 @@ func Release(ctx context.Context, opts ReleaseOptions) (ReleaseResult, error) {
 	res.Wasm = wasmRes
 	if err != nil {
 		return res, err
+	}
+
+	// SEC-16: Keep private symbol maps outside the public dist/ web root on release.
+	if res.Wasm.SymMap != "" && opts.ProjectDir != "" {
+		srcSym := filepath.Join(res.Wasm.OutDir, res.Wasm.SymMap)
+		if data, readErr := os.ReadFile(srcSym); readErr == nil {
+			privDir, dirErr := resolveInsideProject(opts.ProjectDir, filepath.Join(".fw", "symbols"))
+			if dirErr == nil {
+				if mkErr := os.MkdirAll(privDir, 0o700); mkErr == nil {
+					dstSym := filepath.Join(privDir, filepath.Base(res.Wasm.SymMap))
+					if wrErr := os.WriteFile(dstSym, data, 0o600); wrErr == nil {
+						_ = os.Remove(srcSym)
+						relSym := filepath.ToSlash(filepath.Join(".fw", "symbols", filepath.Base(res.Wasm.SymMap)))
+						res.Wasm.SymMap = relSym
+						res.Wasm.Warnings = append(res.Wasm.Warnings, fmt.Sprintf(
+							"private symbol map moved outside public dist/ to %s (use fw symbolicate --sym %s)",
+							relSym, relSym,
+						))
+					}
+				}
+			}
+		}
 	}
 
 	serverPkg := opts.Config.App.ServerPkg
@@ -838,6 +1036,14 @@ func Release(ctx context.Context, opts ReleaseOptions) (ReleaseResult, error) {
 	res.ServerBin = binOut
 
 	if opts.Docker {
+		// OPS-6: Verify the compiled Wasm asset exists before emitting the Dockerfile.
+		if res.Wasm.WasmFile == "" {
+			return res, fmt.Errorf("cannot emit Dockerfile: missing compiled Wasm asset (run fw release or fw build first)")
+		}
+		wasmFullPath := filepath.Join(res.Wasm.OutDir, res.Wasm.WasmFile)
+		if fi, statErr := os.Stat(wasmFullPath); statErr != nil || fi.IsDir() || fi.Size() == 0 {
+			return res, fmt.Errorf("cannot emit Dockerfile: compiled Wasm asset %q is missing or empty", wasmFullPath)
+		}
 		dockerfilePath := filepath.Join(opts.ProjectDir, "Dockerfile")
 		if !opts.Force {
 			if _, err := os.Stat(dockerfilePath); err == nil {
@@ -930,20 +1136,36 @@ func evalExistingPath(absPath string) (string, error) {
 	}
 }
 
-// DockerfileTemplate returns the 2-stage FROM scratch Dockerfile for fw release --docker.
+// DockerfileTemplate returns a hardened 2-stage FROM scratch Dockerfile for fw release --docker.
 func DockerfileTemplate(serverPkg string) string {
 	return fmt.Sprintf(`# syntax=docker/dockerfile:1
+# How Wasm assets enter this image (OPS-6):
+#   1. Run "fw release" before "docker build -t app ." so dist/ contains the prebuilt
+#      client bundle (app.<hash>.wasm, loader.<hash>.js, wasm_exec.<hash>.js, fw-manifest.json).
+#   2. Choose an asset delivery option:
+#      - Embedded: add "//go:embed dist/*" in your server package to bake assets into /server
+#        (you may then omit the COPY /dist line below).
+#      - On-disk:  COPY --from=builder /src/dist /dist (default below; or /app/dist if configured)
+#        when serving static assets from disk.
+#   3. Private symbol maps (*.sym.json, *.wasm.map) are stripped before entering the final image;
+#      store them outside public web roots (e.g. .fw/symbols/).
 FROM golang:1.27-alpine AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -tags=production -ldflags="-s -w" -o /out/server %s
+RUN rm -f /src/dist/*.sym.json /src/dist/*.wasm.map /src/dist/*.sym /src/dist/*.debug.wasm
 
 FROM scratch
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /out/server /server
+COPY --from=builder /src/dist /dist
+USER 65534:65534
 EXPOSE 8080
+# Zero-dep healthcheck: FROM scratch has no curl/wget, so /server handles --healthcheck
+# by probing http://127.0.0.1:8080/healthz and exiting 0 when healthy.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD ["/server", "--healthcheck"]
 ENTRYPOINT ["/server"]
 `, serverPkg)
 }

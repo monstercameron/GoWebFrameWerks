@@ -367,6 +367,11 @@ func (s *Server) registerConfigAndBuildTools() {
 			profile, _ := args["profile"].(string)
 			fastNoDwarf, _ := args["fastNoDwarf"].(bool)
 			run := func(runCtx context.Context) mcpToolCallResult {
+				if twVet, vetErr := tools.RunTWVet(s.opts.ProjectDir); vetErr != nil {
+					return toolErr("FW-VET-TW-CLASS", vetErr.Error(), "Fix invalid css/tw class tokens before building.", false, nil)
+				} else if len(twVet.Diagnostics) > 0 {
+					return toolErr("FW-VET-TW-CLASS", "invalid css/tw class token(s) detected", "Fix FW-VET-TW-CLASS diagnostics before building.", false, map[string]any{"diagnostics": twVet.Diagnostics})
+				}
 				res, err := builder.BuildWasm(runCtx, builder.BuildOptions{
 					ProjectDir:  s.opts.ProjectDir,
 					Config:      cfg,

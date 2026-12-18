@@ -34,7 +34,7 @@ const MOUNT_FIRST_PAINT_SCENARIOS = [
 function parseArgs(argv) {
   const opts = {
     target: "react",
-    warmups: 3,
+    warmups: 5,
     iterations: 15,
     scenario: null,
     vanillaPath: "/vanilla/index.html",

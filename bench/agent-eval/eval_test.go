@@ -103,30 +103,28 @@ func refE02FilterableKeyedTodos(ctx context.Context) h.Node {
 	nextID := rx.New(3)
 
 	remaining := rx.NewMemo(ctx, func(t *rx.Track) int {
+		_ = list.ContentVersion(t)
 		n := 0
-		for _, it := range list.All(t) {
-			if !it.Done {
+		for i := 0; i < list.PeekLen(); i++ {
+			if it, ok := list.At(rx.Untracked(), i); ok && !it.Done {
 				n++
 			}
 		}
 		return n
 	})
 
-	visible := rx.NewKeyedList([]e02Todo(nil), func(it e02Todo) int { return it.ID })
-	rx.WatchSync(ctx, func(t *rx.Track) {
-		mode := filter.Get(t)
-		all := list.All(t)
-		out := make([]e02Todo, 0, len(all))
-		for _, it := range all {
-			if mode == "active" && it.Done {
-				continue
+	visible := rx.NewDerivedList(ctx, list, rx.DerivedListOptions[e02Todo]{
+		Deps: func(t *rx.Track) { _ = filter.Get(t) },
+		Filter: func(it e02Todo) bool {
+			switch filter.Peek() {
+			case "active":
+				return !it.Done
+			case "done":
+				return it.Done
+			default:
+				return true
 			}
-			if mode == "done" && !it.Done {
-				continue
-			}
-			out = append(out, it)
-		}
-		visible.SetAll(out)
+		},
 	})
 
 	filterBtn := func(key, label string) h.Node {
@@ -1605,4 +1603,314 @@ func TestEval_ScorecardAndVet(t *testing.T) {
 	}
 
 	t.Logf("agent-eval scorecard: tasks=10/10 compile=10/10 wasm=10/10 fw_vet=10/10 (0 diagnostics)")
+}
+
+// ============================================================================
+// TST-10 Cross-Framework Harness Validation (tasks.json + grade.mjs)
+// ============================================================================
+
+type crossFrameworkTasksDoc struct {
+	SchemaVersion       string   `json:"schemaVersion"`
+	Frameworks          []string `json:"frameworks"`
+	CrossFrameworkTasks []struct {
+		ID             string   `json:"id"`
+		Index          int      `json:"index"`
+		Title          string   `json:"title"`
+		Category       string   `json:"category"`
+		Targets        []string `json:"targets"`
+		Prompt         string   `json:"prompt"`
+		RequiredChecks struct {
+			Compile      []string `json:"compile"`
+			StaticSafety []string `json:"staticSafety"`
+			Behavior     []string `json:"behavior"`
+			Security     []string `json:"security"`
+		} `json:"requiredChecks"`
+		HostilePayloads []string `json:"hostilePayloads"`
+	} `json:"crossFrameworkTasks"`
+}
+
+func TestEval_CrossFrameworkTasksSpec(t *testing.T) {
+	raw, err := os.ReadFile("tasks.json")
+	if err != nil {
+		t.Fatalf("read tasks.json: %v", err)
+	}
+	var doc crossFrameworkTasksDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal tasks.json: %v", err)
+	}
+
+	expectedIDs := []string{
+		"t01-counter-derived",
+		"t02-offline-notes-idb",
+		"t03-virtual-grid-100k",
+		"t04-a11y-dialog-form",
+		"t05-rpc-crud-csrf",
+		"t06-undo-redo-commands",
+		"t07-xss-hostile-strings",
+		"t08-routes-di-guard",
+	}
+
+	if len(doc.CrossFrameworkTasks) != len(expectedIDs) {
+		t.Fatalf("crossFrameworkTasks count = %d, want %d", len(doc.CrossFrameworkTasks), len(expectedIDs))
+	}
+
+	seen := make(map[string]bool, len(expectedIDs))
+	for i, tk := range doc.CrossFrameworkTasks {
+		if tk.ID != expectedIDs[i] {
+			t.Fatalf("crossFrameworkTasks[%d].id = %q, want %q", i, tk.ID, expectedIDs[i])
+		}
+		if seen[tk.ID] {
+			t.Fatalf("duplicate task id %q", tk.ID)
+		}
+		seen[tk.ID] = true
+
+		if strings.TrimSpace(tk.Title) == "" || strings.TrimSpace(tk.Category) == "" || strings.TrimSpace(tk.Prompt) == "" {
+			t.Fatalf("task %s missing title, category, or prompt", tk.ID)
+		}
+		if len(tk.RequiredChecks.Compile) == 0 ||
+			len(tk.RequiredChecks.StaticSafety) == 0 ||
+			len(tk.RequiredChecks.Behavior) == 0 ||
+			len(tk.RequiredChecks.Security) == 0 {
+			t.Fatalf("task %s missing requiredChecks dimension(s)", tk.ID)
+		}
+		if len(tk.HostilePayloads) == 0 {
+			t.Fatalf("task %s must define non-empty hostilePayloads", tk.ID)
+		}
+		targetSet := make(map[string]bool, len(tk.Targets))
+		for _, tgt := range tk.Targets {
+			targetSet[tgt] = true
+		}
+		for _, wantTarget := range []string{"gwfw", "react", "svelte"} {
+			if !targetSet[wantTarget] {
+				t.Fatalf("task %s missing target %q", tk.ID, wantTarget)
+			}
+		}
+	}
+}
+
+func TestEval_GradeMJSSyntaxAndHelp(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping grade.mjs syntax and CLI checks")
+	}
+
+	// 1. Verify syntax via `node --check grade.mjs`.
+	chk := exec.Command(nodeBin, "--check", "grade.mjs")
+	if out, err := chk.CombinedOutput(); err != nil {
+		t.Fatalf("node --check grade.mjs failed: %v\n%s", err, out)
+	}
+
+	// 2. Verify `--help` smoke check.
+	helpCmd := exec.Command(nodeBin, "grade.mjs", "--help")
+	helpOut, err := helpCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node grade.mjs --help failed: %v\n%s", err, helpOut)
+	}
+	helpText := string(helpOut)
+	for _, flag := range []string{"--framework", "--dir", "--task", "--json", "--suite"} {
+		if !strings.Contains(helpText, flag) {
+			t.Fatalf("grade.mjs --help output missing %q:\n%s", flag, helpText)
+		}
+	}
+
+	// 3. Verify `--list-tasks --json` returns all 8 cross-framework tasks.
+	listCmd := exec.Command(nodeBin, "grade.mjs", "--list-tasks", "--json")
+	listOut, err := listCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node grade.mjs --list-tasks --json failed: %v\n%s", err, listOut)
+	}
+	var listed struct {
+		CrossFrameworkTasks []struct {
+			ID string `json:"id"`
+		} `json:"crossFrameworkTasks"`
+	}
+	if err := json.Unmarshal(listOut, &listed); err != nil {
+		t.Fatalf("parse --list-tasks JSON: %v\nraw=%s", err, listOut)
+	}
+	if len(listed.CrossFrameworkTasks) != 8 {
+		t.Fatalf("--list-tasks crossFrameworkTasks = %d, want 8", len(listed.CrossFrameworkTasks))
+	}
+}
+
+func TestEval_GradeMJSSmokeAndScorecard(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH; skipping grade.mjs smoke and scorecard test")
+	}
+
+	// Build cmd/fw once so grade.mjs can execute real `fw --json vet` quickly.
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	fwBin := filepath.Join(t.TempDir(), "fw")
+	if runtime.GOOS == "windows" {
+		fwBin += ".exe"
+	}
+	buildFW := exec.Command("go", "build", "-o", fwBin, ".")
+	buildFW.Dir = filepath.Join(repoRoot, "cmd", "fw")
+	if out, err := buildFW.CombinedOutput(); err != nil {
+		t.Fatalf("build cmd/fw failed: %v\n%s", err, out)
+	}
+
+	suiteRoot := t.TempDir()
+
+	// 1. Passing GWFW submission for t01-counter-derived.
+	gwfwDir := filepath.Join(suiteRoot, "gwfw", "t01-counter-derived")
+	if err := os.MkdirAll(gwfwDir, 0o755); err != nil {
+		t.Fatalf("mkdir gwfwDir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(gwfwDir, "go.mod"), []byte("module evalsmoke\n\ngo 1.25.0\n"), 0o644); err != nil {
+		t.Fatalf("write go.mod: %v", err)
+	}
+	counterGo := `package evalsmoke
+
+func Doubled(n int) int { return n * 2 }
+
+func Parity(n int) string {
+	if n%2 == 0 {
+		return "even"
+	}
+	return "odd"
+}
+`
+	counterTestGo := `package evalsmoke
+
+import "testing"
+
+func TestCounter(t *testing.T) {
+	if Doubled(3) != 6 {
+		t.Fatalf("Doubled(3) = %d, want 6", Doubled(3))
+	}
+	if Parity(0) != "even" || Parity(3) != "odd" {
+		t.Fatalf("unexpected parity")
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(gwfwDir, "counter.go"), []byte(counterGo), 0o644); err != nil {
+		t.Fatalf("write counter.go: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(gwfwDir, "counter_test.go"), []byte(counterTestGo), 0o644); err != nil {
+		t.Fatalf("write counter_test.go: %v", err)
+	}
+
+	type dimResult struct {
+		Passed bool `json:"passed"`
+	}
+	type singleReport struct {
+		Framework    string `json:"framework"`
+		TaskID       string `json:"taskId"`
+		FirstTryPass bool   `json:"firstTryPass"`
+		Dimensions   struct {
+			Compile      dimResult `json:"compile"`
+			StaticSafety dimResult `json:"staticSafety"`
+			Security     dimResult `json:"security"`
+			Behavior     dimResult `json:"behavior"`
+		} `json:"dimensions"`
+	}
+
+	passCmd := exec.Command(
+		nodeBin, "grade.mjs",
+		"--framework", "gwfw",
+		"--dir", gwfwDir,
+		"--task", "t01-counter-derived",
+		"--fw-bin", fwBin,
+		"--json",
+	)
+	passOut, err := passCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("expected passing gwfw grade, got err=%v\n%s", err, passOut)
+	}
+	var passRep singleReport
+	if err := json.Unmarshal(passOut, &passRep); err != nil {
+		t.Fatalf("unmarshal pass report: %v\nraw=%s", err, passOut)
+	}
+	if !passRep.FirstTryPass ||
+		!passRep.Dimensions.Compile.Passed ||
+		!passRep.Dimensions.StaticSafety.Passed ||
+		!passRep.Dimensions.Security.Passed ||
+		!passRep.Dimensions.Behavior.Passed {
+		t.Fatalf("expected all 4 gates to pass, got %+v", passRep)
+	}
+
+	// 2. Unsafe React submission for t07-xss-hostile-strings (must fail staticSafety + security).
+	reactDir := filepath.Join(suiteRoot, "react", "t07-xss-hostile-strings")
+	if err := os.MkdirAll(reactDir, 0o755); err != nil {
+		t.Fatalf("mkdir reactDir: %v", err)
+	}
+	badReact := `export function Profile({ bio }) {
+  const csp = "default-src 'self' 'unsafe-inline'";
+  return { dangerouslySetInnerHTML: { __html: bio }, csp };
+}
+`
+	if err := os.WriteFile(filepath.Join(reactDir, "profile.mjs"), []byte(badReact), 0o644); err != nil {
+		t.Fatalf("write react profile.mjs: %v", err)
+	}
+
+	reactCmd := exec.Command(
+		nodeBin, "grade.mjs",
+		"--framework", "react",
+		"--dir", reactDir,
+		"--task", "t07-xss-hostile-strings",
+		"--json",
+	)
+	reactOut, reactErr := reactCmd.CombinedOutput()
+	if reactErr == nil {
+		t.Fatalf("expected unsafe react submission to fail with non-zero exit code\n%s", reactOut)
+	}
+	var reactRep singleReport
+	if err := json.Unmarshal(reactOut, &reactRep); err != nil {
+		t.Fatalf("unmarshal react report: %v\nraw=%s", err, reactOut)
+	}
+	if reactRep.FirstTryPass || reactRep.Dimensions.StaticSafety.Passed || reactRep.Dimensions.Security.Passed {
+		t.Fatalf("expected unsafe react submission to fail staticSafety and security, got %+v", reactRep)
+	}
+
+	// 3. Unsafe Svelte submission for t07-xss-hostile-strings (must catch {@html).
+	svelteDir := filepath.Join(suiteRoot, "svelte", "t07-xss-hostile-strings")
+	if err := os.MkdirAll(svelteDir, 0o755); err != nil {
+		t.Fatalf("mkdir svelteDir: %v", err)
+	}
+	badSvelte := `<script>export let bio = "";</script><div>{@html bio}</div>`
+	if err := os.WriteFile(filepath.Join(svelteDir, "Profile.svelte"), []byte(badSvelte), 0o644); err != nil {
+		t.Fatalf("write Profile.svelte: %v", err)
+	}
+
+	// 4. Run aggregate scorecard mode (--suite).
+	suiteCmd := exec.Command(
+		nodeBin, "grade.mjs",
+		"--suite", suiteRoot,
+		"--frameworks", "gwfw,react,svelte",
+		"--fw-bin", fwBin,
+		"--json",
+	)
+	suiteOut, err := suiteCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("grade.mjs --suite failed: %v\n%s", err, suiteOut)
+	}
+	var scorecard struct {
+		Mode       string `json:"mode"`
+		TaskCount  int    `json:"taskCount"`
+		Frameworks map[string]struct {
+			TotalTasks       int     `json:"totalTasks"`
+			SubmittedTasks   int     `json:"submittedTasks"`
+			FirstTryPasses   int     `json:"firstTryPasses"`
+			FirstTryPassRate float64 `json:"firstTryPassRate"`
+		} `json:"frameworks"`
+	}
+	if err := json.Unmarshal(suiteOut, &scorecard); err != nil {
+		t.Fatalf("unmarshal scorecard JSON: %v\nraw=%s", err, suiteOut)
+	}
+	if scorecard.Mode != "suite-scorecard" || scorecard.TaskCount != 8 {
+		t.Fatalf("unexpected scorecard header: %+v", scorecard)
+	}
+	if gw := scorecard.Frameworks["gwfw"]; gw.TotalTasks != 8 || gw.SubmittedTasks != 1 || gw.FirstTryPasses != 1 || gw.FirstTryPassRate != 0.125 {
+		t.Fatalf("unexpected gwfw scorecard summary: %+v", gw)
+	}
+	if rc := scorecard.Frameworks["react"]; rc.TotalTasks != 8 || rc.SubmittedTasks != 1 || rc.FirstTryPasses != 0 {
+		t.Fatalf("unexpected react scorecard summary: %+v", rc)
+	}
+	if sv := scorecard.Frameworks["svelte"]; sv.TotalTasks != 8 || sv.SubmittedTasks != 1 || sv.FirstTryPasses != 0 {
+		t.Fatalf("unexpected svelte scorecard summary: %+v", sv)
+	}
 }

@@ -44,3 +44,17 @@ func readClientHeight(el *h.ElRef) float64 {
 	}
 	return v.Get("clientHeight").Float()
 }
+
+func writeScrollTop(el *h.ElRef, px float64) {
+	if el == nil {
+		return
+	}
+	v, ok := el.JS()
+	if !ok || v.IsUndefined() || v.IsNull() {
+		return
+	}
+	if px < 0 {
+		px = 0
+	}
+	v.Set("scrollTop", px)
+}

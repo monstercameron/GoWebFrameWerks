@@ -13,17 +13,28 @@ import (
 	"strings"
 )
 
+// SuggestedPatch describes a machine-readable source edit an AI agent or
+// `fw fix` can apply to resolve a diagnostic.
+type SuggestedPatch struct {
+	File        string `json:"file"`
+	Line        int    `json:"line"`
+	Old         string `json:"old"`
+	New         string `json:"new"`
+	Explanation string `json:"explanation"`
+}
+
 // Diagnostic is the canonical LLM-first structured diagnostic entry.
 type Diagnostic struct {
-	Code     string `json:"code"`
-	Severity string `json:"severity"`
-	File     string `json:"file,omitempty"`
-	Line     int    `json:"line,omitempty"`
-	Col      int    `json:"col,omitempty"`
-	Message  string `json:"message"`
-	Snippet  string `json:"snippet,omitempty"`
-	Hint     string `json:"hint,omitempty"`
-	Docs     string `json:"docs,omitempty"`
+	Code     string          `json:"code"`
+	Severity string          `json:"severity"`
+	File     string          `json:"file,omitempty"`
+	Line     int             `json:"line,omitempty"`
+	Col      int             `json:"col,omitempty"`
+	Message  string          `json:"message"`
+	Snippet  string          `json:"snippet,omitempty"`
+	Hint     string          `json:"hint,omitempty"`
+	Docs     string          `json:"docs,omitempty"`
+	Patch    *SuggestedPatch `json:"patch,omitempty"`
 }
 
 // BuildEvent represents a single JSON line emitted by `go build -json`.

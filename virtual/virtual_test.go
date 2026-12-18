@@ -5,8 +5,11 @@ import (
 	"math"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -446,5 +449,331 @@ func TestNativeHelpers(t *testing.T) {
 	}
 	if got := readClientHeight(&ref); got != 0 {
 		t.Fatalf("got %v, want 0", got)
+	}
+}
+
+func TestComputeVariableRange(t *testing.T) {
+	uniform := func(n int, h float64) []float64 {
+		out := make([]float64, n+1)
+		for i := 0; i < n; i++ {
+			out[i+1] = float64(i+1) * h
+		}
+		return out
+	}
+
+	// Verify uniform offsets match ComputeRange identically across edge cases.
+	uniformCases := []struct {
+		name           string
+		scrollTop      float64
+		viewportHeight float64
+		itemHeight     float64
+		totalCount     int
+		overscan       int
+	}{
+		{"top no overscan", 0, 200, 50, 100, 0},
+		{"partial top item", 25, 200, 50, 100, 0},
+		{"exact second item", 50, 200, 50, 100, 0},
+		{"middle with overscan", 1000, 200, 50, 100, 5},
+		{"near bottom clamped", 4900, 200, 50, 100, 5},
+		{"past bottom clamped", 10000, 200, 50, 100, 2},
+		{"past bottom no overscan", 10000, 200, 50, 100, 0},
+		{"small list past bottom", 500, 500, 40, 3, 0},
+		{"negative clamped", -100, -50, 50, 10, -2},
+		{"nan scroll and viewport", math.NaN(), math.NaN(), 40, 10, 3},
+		{"list smaller than viewport", 0, 500, 40, 3, 5},
+	}
+	for _, tc := range uniformCases {
+		t.Run("uniform/"+tc.name, func(t *testing.T) {
+			want := ComputeRange(tc.scrollTop, tc.viewportHeight, tc.itemHeight, tc.totalCount, tc.overscan)
+			got := ComputeVariableRange(tc.scrollTop, tc.viewportHeight, uniform(tc.totalCount, tc.itemHeight), tc.overscan)
+			if got != want {
+				t.Fatalf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+
+	// Variable heights: [30, 100, 50, 200, 40] -> offsets [0, 30, 130, 180, 380, 420].
+	varOffsets := []float64{0, 30, 130, 180, 380, 420}
+	varTests := []struct {
+		name           string
+		scrollTop      float64
+		viewportHeight float64
+		offsets        []float64
+		overscan       int
+		want           Range
+	}{
+		{
+			name:           "nil offsets",
+			scrollTop:      0,
+			viewportHeight: 200,
+			offsets:        nil,
+			overscan:       5,
+			want:           Range{},
+		},
+		{
+			name:           "single element offsets (0 items)",
+			scrollTop:      0,
+			viewportHeight: 200,
+			offsets:        []float64{0},
+			overscan:       5,
+			want:           Range{},
+		},
+		{
+			name:           "zero total height",
+			scrollTop:      0,
+			viewportHeight: 200,
+			offsets:        []float64{0, 0, 0},
+			overscan:       2,
+			want:           Range{},
+		},
+		{
+			name:           "nan total height",
+			scrollTop:      0,
+			viewportHeight: 200,
+			offsets:        []float64{0, math.NaN()},
+			overscan:       2,
+			want:           Range{},
+		},
+		{
+			name:           "top spans row 0 and partial row 1",
+			scrollTop:      0,
+			viewportHeight: 100,
+			offsets:        varOffsets,
+			overscan:       0,
+			want:           Range{Start: 0, End: 2, OffsetTop: 0, TotalHeight: 420},
+		},
+		{
+			name:           "exact row 1 span",
+			scrollTop:      30,
+			viewportHeight: 100,
+			offsets:        varOffsets,
+			overscan:       0,
+			want:           Range{Start: 1, End: 2, OffsetTop: 30, TotalHeight: 420},
+		},
+		{
+			name:           "partial row 2 through partial row 3 with overscan",
+			scrollTop:      135,
+			viewportHeight: 100,
+			offsets:        varOffsets,
+			overscan:       1,
+			want:           Range{Start: 1, End: 5, OffsetTop: 30, TotalHeight: 420},
+		},
+		{
+			name:           "clamped past bottom renders bottom viewport",
+			scrollTop:      9999,
+			viewportHeight: 150,
+			offsets:        varOffsets,
+			overscan:       0,
+			want:           Range{Start: 3, End: 5, OffsetTop: 180, TotalHeight: 420},
+		},
+	}
+
+	for _, tc := range varTests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ComputeVariableRange(tc.scrollTop, tc.viewportHeight, tc.offsets, tc.overscan)
+			if got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestListHeightAndContainerItems(t *testing.T) {
+	ctx, owner := rx.NewRootContext(context.Background())
+	t.Cleanup(owner.Dispose)
+
+	list := rx.NewKeyedList(makeItems(20), func(v int) int { return v })
+
+	node := List(ctx, list, Options{
+		ItemHeight:     40,
+		ViewportHeight: 200,
+		Height:         css.Px(360),
+		ContainerItems: []h.Item{
+			h.ID("virt-scroll"),
+			h.Data("panel", "results"),
+			h.Aria("label", "Items list"),
+			h.Role("list"),
+			tw.Class("overflow-x-hidden"),
+		},
+	}, func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
+		return h.Div(h.Int(item.Peek()))
+	})
+
+	tree := inspectListTree(t, node)
+
+	attrs := make(map[string]string)
+	var styles []view.StyleItem
+	for _, it := range tree.container.Items {
+		switch v := it.(type) {
+		case view.Attr:
+			if v.Set {
+				attrs[v.Name] = v.Value
+			}
+		case view.StyleItem:
+			styles = append(styles, v)
+		}
+	}
+
+	if attrs["id"] != "virt-scroll" {
+		t.Fatalf("container id = %q, want %q", attrs["id"], "virt-scroll")
+	}
+	if attrs["data-panel"] != "results" {
+		t.Fatalf("container data-panel = %q, want %q", attrs["data-panel"], "results")
+	}
+	if attrs["aria-label"] != "Items list" {
+		t.Fatalf("container aria-label = %q, want %q", attrs["aria-label"], "Items list")
+	}
+	if attrs["role"] != "list" {
+		t.Fatalf("container role = %q, want %q", attrs["role"], "list")
+	}
+
+	if len(styles) < 3 {
+		t.Fatalf("expected containerStyle + Height + ContainerItems StyleItem, got %d style items", len(styles))
+	}
+	_, entries := css.MergeSheets(styles...)
+	foundHeight := false
+	foundOverflowX := false
+	for _, e := range entries {
+		if strings.Contains(e.CSS, "height:360px") {
+			foundHeight = true
+		}
+		if strings.Contains(e.CSS, "overflow-x:hidden") {
+			foundOverflowX = true
+		}
+	}
+	if !foundHeight || !foundOverflowX {
+		t.Fatalf("expected merged container styles to contain height:360px and overflow-x:hidden, got %+v", entries)
+	}
+}
+
+func TestListVariableHeightRenderingScrollingAndMemoization(t *testing.T) {
+	ctx, owner := rx.NewRootContext(context.Background())
+	t.Cleanup(owner.Dispose)
+
+	// 100 rows: even rows are 30px, odd rows are 70px -> pair sum = 100px, total = 5000px.
+	// Row 3 returns invalid value (-5) to verify fallback to ItemHeight (50px -> delta -20px, total = 4980px).
+	list := rx.NewKeyedList(makeItems(100), func(v int) int { return v })
+
+	heightCalls := 0
+	heightFn := func(index int) float64 {
+		heightCalls++
+		if index == 3 {
+			return -5 // falls back to ItemHeight = 50
+		}
+		if index == 5 {
+			return math.NaN() // falls back to ItemHeight = 50
+		}
+		if index == 7 {
+			return math.Inf(1) // falls back to ItemHeight = 50
+		}
+		if index%2 == 0 {
+			return 30
+		}
+		return 70
+	}
+
+	st := newListState(ctx, list, Options{
+		ItemHeight:     50,
+		Overscan:       2,
+		ViewportHeight: 150,
+		ItemHeightFn:   heightFn,
+	})
+
+	// Row heights:
+	// 0:30 (0..30), 1:70 (30..100), 2:30 (100..130), 3:50 (130..180), 4:30 (180..210),
+	// 5:50 (210..260), 6:30 (260..290), 7:50 (290..340), remaining 92 rows: 46*30 + 46*70 = 4600.
+	// Total = 340 + 4600 = 4940.
+	r0 := st.rangeAt(rx.Untracked())
+	if r0.Start != 0 || r0.End != 6 || r0.OffsetTop != 0 || r0.TotalHeight != 4940 {
+		t.Fatalf("unexpected initial variable range: %+v", r0)
+	}
+	if heightCalls != 100 {
+		t.Fatalf("initial heightCalls = %d, want 100", heightCalls)
+	}
+
+	// Scrolling repeatedly and resizing viewport must NOT re-scan ItemHeightFn!
+	for _, y := range []float64{30, 100, 135, 300, 1000, 2500, 4800, 210} {
+		st.scrollTop.Set(y)
+		_ = st.rangeAt(rx.Untracked())
+	}
+	st.viewportHeight.Set(250)
+	_ = st.rangeAt(rx.Untracked())
+	if heightCalls != 100 {
+		t.Fatalf("scrolling/resizing re-scanned ItemHeightFn: calls = %d, want 100", heightCalls)
+	}
+
+	// Check exact range at scrollTop=210, viewportHeight=250 (viewBottom=460), overscan=2:
+	// Row 5 is [210, 260) -> firstVisible = 5.
+	// Row 6: [260, 290), Row 7: [290, 340), Row 8: [340, 370), Row 9: [370, 440), Row 10: [440, 470) -> endVisible = 11.
+	// With overscan 2 -> [3:13], OffsetTop = offsets[3] = 130.
+	rScrolled := st.rangeAt(rx.Untracked())
+	if rScrolled.Start != 3 || rScrolled.End != 13 || rScrolled.OffsetTop != 130 || rScrolled.TotalHeight != 4940 {
+		t.Fatalf("unexpected scrolled variable range: %+v", rScrolled)
+	}
+
+	// In-place row value update does not change OrderVersion or Len -> no re-scan.
+	list.UpdateKey(0, func(v *int) { *v = 999 })
+	_ = st.rangeAt(rx.Untracked())
+	if heightCalls != 100 {
+		t.Fatalf("UpdateKey re-scanned ItemHeightFn: calls = %d, want 100", heightCalls)
+	}
+
+	// Structural append changes OrderVersion + Len -> recomputes offsets once (+102 calls).
+	list.Append(100, 101) // +30 +70 = +100 -> total 5040
+	rAppended := st.rangeAt(rx.Untracked())
+	if rAppended.TotalHeight != 5040 {
+		t.Fatalf("after append TotalHeight = %v, want 5040", rAppended.TotalHeight)
+	}
+	if heightCalls != 202 {
+		t.Fatalf("after append heightCalls = %d, want 202", heightCalls)
+	}
+
+	// Render through List(...) and verify CSS vars & visible rows.
+	node := List(ctx, list, Options{
+		ItemHeight:     50,
+		Overscan:       1,
+		ViewportHeight: 150,
+		ItemHeightFn: func(index int) float64 {
+			if index%2 == 0 {
+				return 40
+			}
+			return 60
+		},
+	}, func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
+		return h.Div(h.Int(item.Peek()))
+	})
+	tree := inspectListTree(t, node)
+	// 102 items: 51*40 + 51*60 = 5100px.
+	if got := tree.totalVar.Eval(rx.Untracked()); got != "5100px" {
+		t.Fatalf("List variable totalVar = %q, want %q", got, "5100px")
+	}
+	if got := tree.offsetVar.Eval(rx.Untracked()); got != "0px" {
+		t.Fatalf("List variable offsetVar = %q, want %q", got, "0px")
+	}
+	// Rows: 0:[0,40), 1:[40,100), 2:[100,140), 3:[140,200) -> visible [0:4], overscan 1 -> [0:5].
+	rows := tree.forNode.Rows(rx.Untracked())
+	if len(rows) != 5 {
+		t.Fatalf("List variable rows len = %d, want 5", len(rows))
+	}
+
+	// Ownerless fallback context also caches offsets across scroll ticks.
+	ownerlessCalls := 0
+	ownerlessList := rx.NewKeyedList(makeItems(10), func(v int) int { return v })
+	stOwnerless := newListState(context.Background(), ownerlessList, Options{
+		ItemHeight:     40,
+		Overscan:       1,
+		ViewportHeight: 100,
+		ItemHeightFn: func(index int) float64 {
+			ownerlessCalls++
+			return 40 + float64(index)*10
+		},
+	})
+	_ = stOwnerless.rangeAt(rx.Untracked())
+	stOwnerless.scrollTop.Set(120)
+	_ = stOwnerless.rangeAt(rx.Untracked())
+	stOwnerless.scrollTop.Set(240)
+	_ = stOwnerless.rangeAt(rx.Untracked())
+	if ownerlessCalls != 10 {
+		t.Fatalf("ownerless scroll re-scanned ItemHeightFn: calls = %d, want 10", ownerlessCalls)
 	}
 }

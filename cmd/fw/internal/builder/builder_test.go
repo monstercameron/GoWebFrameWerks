@@ -171,14 +171,291 @@ func TestLoaderJSAndDockerfile(t *testing.T) {
 	if !strings.Contains(loader, "buildHash") || !strings.Contains(loader, "data-fw-build") || !strings.Contains(loader, `meta("fw-build") ||`) {
 		t.Fatalf("LoaderJS must expose buildHash from meta(\"fw-build\"), data-fw-build, or wasm filename")
 	}
-	for _, want := range []string{"spawnWorker()", "wasmModule", "wasmExecURL", "buildHash"} {
+	for _, want := range []string{"spawnWorker()", "wasmModule", "wasmExecURL", "buildHash", "onExit(", "fw:exit", "__fw_exit_banner", "__FW_HOTSWAPPING__", "sendBeacon", "fw-telemetry", "__FW_TELEMETRY_ENDPOINT__", "FW-RUNTIME-EXIT", "__fwRecentActions", "fw-request-id"} {
 		if !strings.Contains(loader, want) {
-			t.Fatalf("LoaderJS missing %q in window.__FW_LOADER__", want)
+			t.Fatalf("LoaderJS missing %q in loader runtime", want)
 		}
 	}
 	df := DockerfileTemplate("./cmd/server")
-	if !strings.Contains(df, "FROM scratch") || !strings.Contains(df, "CGO_ENABLED=0") {
-		t.Fatalf("DockerfileTemplate missing FROM scratch or CGO_ENABLED=0")
+	for _, want := range []string{
+		"FROM scratch",
+		"CGO_ENABLED=0",
+		"USER 65534:65534",
+		"HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 CMD [\"/server\", \"--healthcheck\"]",
+		"fw release",
+		"//go:embed dist/*",
+		"COPY --from=builder /src/dist /dist",
+		"no curl/wget",
+	} {
+		if !strings.Contains(df, want) {
+			t.Fatalf("DockerfileTemplate missing %q:\n%s", want, df)
+		}
+	}
+}
+
+func TestLoaderJSExitRecoveryBehavior(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available for LoaderJS execution test")
+	}
+	dir := t.TempDir()
+	loaderPath := filepath.Join(dir, "loader.js")
+	if err := os.WriteFile(loaderPath, []byte(LoaderJS()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	harness := `
+const fs = require("fs");
+const vm = require("vm");
+const code = fs.readFileSync(process.argv[2], "utf8");
+
+function runScenario(mode) {
+  let banner = null;
+  let reloaded = false;
+  let exitEventDetail = null;
+  let hookDetail = null;
+  const beaconCalls = [];
+  const listeners = new Map();
+  const docListeners = new Map();
+  const docListenerOpts = {};
+
+  function makeEl(tag) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: "",
+      textContent: "",
+      style: {},
+      attrs: {},
+      children: [],
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k] || ""; },
+      appendChild(c) {
+        this.children.push(c);
+        if (c.id === "__fw_exit_banner") banner = c;
+        return c;
+      },
+      addEventListener(ev, fn) {
+        if (ev === "click") this.onClick = fn;
+      },
+      querySelectorAll() { return []; }
+    };
+    return el;
+  }
+
+  const body = makeEl("body");
+  const doc = {
+    body,
+    currentScript: { src: "https://example.test/_fw/assets/loader.123.js", getAttribute() { return ""; } },
+    addEventListener(ev, fn, opts) {
+      docListenerOpts[ev] = opts;
+      const arr = docListeners.get(ev) || [];
+      arr.push(fn);
+      docListeners.set(ev, arr);
+    },
+    dispatchDocEvent(ev) {
+      for (const fn of (docListeners.get(ev.type) || [])) fn(ev);
+    },
+    querySelector(sel) {
+      if (sel === 'meta[name="fw-wasm"]') return { content: "/_fw/assets/app.deadbeef0123.wasm" };
+      if (sel === 'meta[name="fw-exit-message"]') return mode === "custom-msg" ? { content: "Custom crash title" } : null;
+      if (sel === 'meta[name="fw-telemetry"]') return (mode === "crash-beacon" || mode === "hotswap") ? { content: "/_fw/telemetry" } : null;
+      if (sel === 'meta[name="fw-request-id"]') return mode === "crash-beacon" ? { content: "req-abc-123" } : null;
+      return null;
+    },
+    getElementById(id) { return id === "__fw_exit_banner" ? banner : null; },
+    createElement: makeEl
+  };
+
+  const sandbox = {
+    console: { error() {}, warn() {}, log() {} },
+    document: doc,
+    CustomEvent: class CustomEvent {
+      constructor(type, init) {
+        this.type = type;
+        this.cancelable = !!(init && init.cancelable);
+        this.detail = init ? init.detail : null;
+        this.defaultPrevented = false;
+      }
+      preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    },
+    WebAssembly: {
+      instantiateStreaming: async () => ({ module: {}, instance: {} })
+    },
+    fetch: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }),
+    Go: class Go {
+      constructor() { this.importObject = {}; }
+      exit() {}
+      run() {
+        if (mode === "exit-code") {
+          this.exit(2);
+          return Promise.resolve();
+        }
+        if (mode === "oom") {
+          return Promise.reject(new RangeError("WebAssembly.Memory.grow(): out of memory"));
+        }
+        if (mode === "crash-beacon") {
+          return Promise.reject(new Error("boom"));
+        }
+        if (mode === "hotswap") {
+          sandbox.window.__FW_HOTSWAPPING__ = true;
+          return Promise.resolve();
+        }
+        return Promise.resolve();
+      }
+    },
+    navigator: {
+      sendBeacon(url, blob) {
+        beaconCalls.push({ url, blob });
+        return true;
+      }
+    },
+    URL,
+    Blob,
+    Promise,
+    setTimeout
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.location = { pathname: "/dashboard", search: "?tab=overview", reload() { reloaded = true; } };
+  sandbox.addEventListener = (t, fn) => {
+    const arr = listeners.get(t) || [];
+    arr.push(fn);
+    listeners.set(t, arr);
+  };
+  sandbox.dispatchEvent = (ev) => {
+    exitEventDetail = ev.detail;
+    for (const fn of (listeners.get(ev.type) || [])) fn(ev);
+    return !ev.defaultPrevented;
+  };
+  if (mode === "event-prevent") {
+    sandbox.addEventListener("fw:exit", (ev) => ev.preventDefault());
+  }
+  if (mode === "hook-suppress" || mode === "crash-beacon") {
+    sandbox.__FW_ON_EXIT__ = (info) => { hookDetail = info; return false; };
+  }
+
+  vm.runInNewContext(code, sandbox);
+  if (mode === "crash-beacon") {
+    const makeTarget = (tag, id, attrs, value) => ({
+      tagName: tag,
+      id: id || "",
+      value: value || "",
+      getAttribute(k) { return (attrs && attrs[k]) || ""; }
+    });
+    for (let i = 0; i < 6; i++) {
+      doc.dispatchDocEvent({ type: "click", target: makeTarget("BUTTON", "btn-" + i) });
+    }
+    doc.dispatchDocEvent({ type: "keydown", key: "S", target: makeTarget("INPUT", "pw-field", { type: "password" }, "super-secret-password") });
+    doc.dispatchDocEvent({ type: "keydown", key: "x", target: makeTarget("INPUT", "", { "data-testid": "search-box" }, "private-query") });
+    doc.dispatchDocEvent({ type: "click", target: makeTarget("BUTTON", "", { "aria-label": "Save changes" }) });
+    doc.dispatchDocEvent({ type: "click", target: makeTarget("A", "nav-home") });
+    doc.dispatchDocEvent({ type: "click", target: makeTarget("DIV", "", { "data-testid": "card-1" }) });
+    doc.dispatchDocEvent({ type: "submit", target: makeTarget("FORM", "checkout-form") });
+  }
+  return new Promise((resolve) => setTimeout(async () => {
+    const decodedBeacons = [];
+    for (const c of beaconCalls) {
+      decodedBeacons.push({
+        url: c.url,
+        type: c.blob ? c.blob.type : "",
+        body: c.blob && typeof c.blob.text === "function" ? JSON.parse(await c.blob.text()) : null
+      });
+    }
+    resolve({
+      hasBanner: !!banner,
+      role: banner ? banner.attrs.role : "",
+      title: banner ? banner.children[0].children[0].textContent : "",
+      detail: banner ? banner.children[0].children[1].textContent : "",
+      reloadWorks: banner ? (banner.children[1].onClick(), reloaded) : false,
+      exitEventDetail,
+      hookDetail,
+      docListenerOpts,
+      beacons: decodedBeacons
+    });
+  }, 25));
+}
+
+(async () => {
+  const r1 = await runScenario("exit-code");
+  if (!r1.hasBanner || r1.role !== "alert" || !r1.detail.includes("[FW-RUNTIME-EXIT]") || !r1.detail.includes("code 2") || !r1.reloadWorks) {
+    throw new Error("exit-code scenario failed: " + JSON.stringify(r1));
+  }
+  const r2 = await runScenario("oom");
+  if (!r2.hasBanner || !r2.detail.includes("[FW-RUNTIME-EXIT]") || !r2.detail.includes("out of memory")) {
+    throw new Error("oom scenario failed: " + JSON.stringify(r2));
+  }
+  const r3 = await runScenario("event-prevent");
+  if (r3.hasBanner || !r3.exitEventDetail || r3.exitEventDetail.fwCode !== "FW-RUNTIME-EXIT") {
+    throw new Error("event-prevent scenario failed: " + JSON.stringify(r3));
+  }
+  const r4 = await runScenario("hook-suppress");
+  if (r4.hasBanner || !r4.hookDetail || r4.hookDetail.fwCode !== "FW-RUNTIME-EXIT") {
+    throw new Error("hook-suppress scenario failed: " + JSON.stringify(r4));
+  }
+  const r5 = await runScenario("hotswap");
+  if (r5.hasBanner || r5.exitEventDetail || r5.beacons.length !== 0) {
+    throw new Error("hotswap scenario failed: " + JSON.stringify(r5));
+  }
+  const r6 = await runScenario("custom-msg");
+  if (!r6.hasBanner || r6.title !== "Custom crash title" || !r6.detail.includes("[FW-RUNTIME-EXIT]")) {
+    throw new Error("custom-msg scenario failed: " + JSON.stringify(r6));
+  }
+  const r7 = await runScenario("crash-beacon");
+  for (const evName of ["click", "keydown", "submit"]) {
+    const opts = r7.docListenerOpts[evName];
+    if (!opts || opts.capture !== true || opts.passive !== true) {
+      throw new Error("missing passive capture listener for " + evName + ": " + JSON.stringify(r7.docListenerOpts));
+    }
+  }
+  if (r7.hasBanner || r7.beacons.length !== 1 || r7.beacons[0].url !== "/_fw/telemetry" || r7.beacons[0].type !== "application/json") {
+    throw new Error("crash-beacon delivery failed: " + JSON.stringify(r7));
+  }
+  const body = r7.beacons[0].body;
+  const evDetail = r7.exitEventDetail;
+  const hook = r7.hookDetail;
+  const expectedFields = (obj, label) => {
+    if (!obj || obj.fwCode !== "FW-RUNTIME-EXIT" || obj.code !== 1 || obj.error !== "Error: boom" || obj.buildHash !== "deadbeef0123" || obj.requestId !== "req-abc-123" || obj.route !== "/dashboard?tab=overview") {
+      throw new Error("crash-beacon " + label + " fields mismatch: " + JSON.stringify(obj));
+    }
+    if (typeof obj.stack !== "string" || !obj.stack.includes("Error: boom")) {
+      throw new Error("crash-beacon " + label + " missing stack: " + JSON.stringify(obj));
+    }
+    if (!Array.isArray(obj.recentActions) || obj.recentActions.length !== 10) {
+      throw new Error("crash-beacon " + label + " recentActions not capped at 10: " + JSON.stringify(obj));
+    }
+    const raw = JSON.stringify(obj);
+    if (raw.includes("super-secret-password") || raw.includes("private-query") || raw.includes('"key"')) {
+      throw new Error("crash-beacon " + label + " leaked sensitive input data: " + raw);
+    }
+    const targets = obj.recentActions.map((a) => a.target);
+    if (
+      targets[0] !== "button#btn-2" ||
+      targets[4] !== "input#pw-field" ||
+      targets[5] !== 'input[data-testid="search-box"]' ||
+      targets[6] !== 'button[aria-label="Save changes"]' ||
+      targets[9] !== "form#checkout-form" ||
+      obj.recentActions[9].kind !== "submit" ||
+      typeof obj.recentActions[9].ts !== "number"
+    ) {
+      throw new Error("crash-beacon " + label + " unexpected recentActions: " + JSON.stringify(obj.recentActions));
+    }
+  };
+  if (body.type !== "crash" || body.url !== "/dashboard") {
+    throw new Error("crash-beacon envelope mismatch: " + JSON.stringify(body));
+  }
+  expectedFields(body, "beacon");
+  expectedFields(evDetail, "event");
+  expectedFields(hook, "hook");
+  console.log("ALL_LOADER_EXIT_SCENARIOS_OK");
+})().catch((err) => { console.error(err); process.exit(1); });
+`
+	harnessPath := filepath.Join(dir, "test_loader.cjs")
+	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(nodeBin, harnessPath, loaderPath)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "ALL_LOADER_EXIT_SCENARIOS_OK") {
+		t.Fatalf("LoaderJS exit recovery test failed: err=%v\n%s", err, string(out))
 	}
 }
 
@@ -372,6 +649,111 @@ func TestWasmOptArgsSharedFeatureFlags(t *testing.T) {
 		}
 		if !hasFlag(p2SIMD, flag) {
 			t.Errorf("pass2 (SIMD) missing flag %q: %v", flag, p2SIMD)
+		}
+	}
+}
+
+func TestExportNeverCopiesSymJSONOrWasmMap(t *testing.T) {
+	distDir := filepath.Join(t.TempDir(), "dist")
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"app.abc123.wasm":     "wasm",
+		"app.abc123.sym.json": `{"functions":{"1":"main.secret"}}`,
+		"app.abc123.wasm.map": `{"version":3}`,
+		"wasm_exec.def456.js": "wasm_exec",
+		"loader.789012.js":    "loader",
+	} {
+		if err := os.WriteFile(filepath.Join(distDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := config.EmitManifest(distDir, config.Manifest{
+		SchemaVersion: config.SchemaVersionV1,
+		BuildHash:     "abc123",
+		Assets: config.ManifestAssets{
+			Wasm:     "app.abc123.wasm",
+			WasmExec: "wasm_exec.def456.js",
+			Loader:   "loader.789012.js",
+			SymMap:   "app.abc123.sym.json",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Default()
+	cfg.Features.SSRMode = "csr"
+
+	outDir := filepath.Join(t.TempDir(), "public-out")
+	res, err := Export(ExportOptions{
+		DistDir: distDir,
+		OutDir:  outDir,
+		Target:  "nginx",
+		Config:  cfg,
+	})
+	if err != nil {
+		t.Fatalf("Export() err = %v", err)
+	}
+
+	// Ensure neither app.abc123.sym.json nor app.abc123.wasm.map appears anywhere under outDir.
+	if walkErr := filepath.WalkDir(outDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if isPrivateSymbolFile(d.Name()) {
+			t.Fatalf("private symbol/debug file leaked into export output: %s", p)
+		}
+		return nil
+	}); walkErr != nil {
+		t.Fatal(walkErr)
+	}
+	if len(res.Warnings) < 2 {
+		t.Fatalf("expected warnings explaining excluded symbol files, got %v", res.Warnings)
+	}
+	joinedWarnings := strings.Join(res.Warnings, "\n")
+	if !strings.Contains(joinedWarnings, "app.abc123.sym.json") || !strings.Contains(joinedWarnings, ".fw/symbols") {
+		t.Fatalf("expected warning mentioning app.abc123.sym.json and .fw/symbols, got:\n%s", joinedWarnings)
+	}
+
+	// A manifest that maliciously lists *.sym.json as a public asset MUST be refused.
+	badDist := filepath.Join(t.TempDir(), "bad-dist")
+	if err := os.MkdirAll(badDist, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDist, "app.abc123.sym.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.EmitManifest(badDist, config.Manifest{
+		SchemaVersion: config.SchemaVersionV1,
+		BuildHash:     "abc123",
+		Assets: config.ManifestAssets{
+			Wasm: "app.abc123.sym.json",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Export(ExportOptions{
+		DistDir: badDist,
+		OutDir:  filepath.Join(t.TempDir(), "bad-out"),
+		Target:  "nginx",
+		Config:  cfg,
+	}); err == nil {
+		t.Fatalf("expected Export() to refuse manifest listing *.sym.json as public asset")
+	}
+}
+
+func TestDockerfileStripsSymbolsAndDocumentsWasmSource(t *testing.T) {
+	df := DockerfileTemplate("./cmd/server")
+	for _, want := range []string{
+		"OPS-6",
+		"rm -f /src/dist/*.sym.json /src/dist/*.wasm.map",
+		".fw/symbols/",
+		"//go:embed dist/*",
+		"/app/dist",
+	} {
+		if !strings.Contains(df, want) {
+			t.Fatalf("DockerfileTemplate missing %q:\n%s", want, df)
 		}
 	}
 }

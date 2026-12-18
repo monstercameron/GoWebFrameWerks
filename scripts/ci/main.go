@@ -38,6 +38,7 @@ var strictSemVerRE = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d
 var wasmDepsPackages = []string{
 	"./sanitize",
 	"./internal/errcode",
+	"./fwerr",
 	"./internal/devhook",
 	"./internal/simdfast",
 	"./internal/view",
@@ -82,6 +83,7 @@ var wasmDepsPackages = []string{
 var wasmTestPackages = []string{
 	"./sanitize",
 	"./internal/errcode",
+	"./fwerr",
 	"./internal/devhook",
 	"./internal/simdfast",
 	"./internal/view",
@@ -186,6 +188,8 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return runAPIDiffTo(rest, stdout)
 	case "soak":
 		return runSoakTo(rest, stdout, stderr)
+	case "release-check":
+		return runReleaseCheckTo(rest, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -209,12 +213,13 @@ Subcommands:
   verify-bench-commit Verify bench/vs-react/results-compare.json gitCommit is an ancestor of HEAD with no code drift
   sbom                Generate a CycloneDX 1.5 JSON SBOM via go list -m -json all (zero external tools)
   bench-report        Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates
-  bench-gate          Enforce DOM parity, per-scenario (<=15%) and geomean (<=10%) regression gates vs baseline.json
+  bench-gate          Enforce DOM parity, per-scenario (<=10%) and geomean (<=10%) regression gates vs baseline.json
   mutate         Run AST-level -overlay mutation testing across critical-path packages
   size-report    Build production Wasm bundles, enforce size ceilings, and print per-package byte attribution
   claims-check   Verify every Verified claim in docs/CLAIMS_LEDGER.md links to an existing file/test symbol
   apidiff        Extract or diff Tier-1 frozen exported Go API surfaces against docs/api-v1-snapshot.json
-  soak           Run randomized multi-thousand-iteration leak & stability soak tests`)
+  soak           Run randomized multi-thousand-iteration leak & stability soak tests
+  release-check  Validate VERSION, api-changelog.json, llms.txt, README.md, and error-codes sync`)
 }
 
 // --- hygiene ---

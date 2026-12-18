@@ -66,9 +66,15 @@ const (
 	VetGlobalSignal      Code = "FW-VET-GLOBAL-SIGNAL"
 	VetEffectSSR         Code = "FW-VET-EFFECT-SSR"
 
-	// Concurrency (app)
-	ConcPanic Code = "FW-CONC-PANIC"
-	ConcLeak  Code = "FW-CONC-LEAK"
+	// Concurrency & Runtime (app, runtime)
+	ConcPanic   Code = "FW-CONC-PANIC"
+	ConcLeak    Code = "FW-CONC-LEAK"
+	RuntimeExit Code = "FW-RUNTIME-EXIT"
+
+	// App Config & Router/Parallel extensions
+	AppInvalidConfig Code = "FW-APP-INVALID-CONFIG"
+	RouterNotFound   Code = "FW-ROUTER-NOT-FOUND"
+	ParallelNoCodec  Code = "FW-PARALLEL-NO-CODEC"
 
 	// Validation (validate)
 	ValidatePattern Code = "FW-VALIDATE-PATTERN"
@@ -76,66 +82,71 @@ const (
 
 // Spec describes static metadata for one canonical error code.
 type Spec struct {
-	Code        Code
-	Family      string
-	Headline    string
-	Remediation string
-	Recoverable bool
+	Code         Code
+	Family       string
+	Headline     string
+	Remediation  string
+	Recoverable  bool
+	ModeBehavior string
 }
 
 var catalog = []Spec{
-	{RXCycle, "rx", "Reactive flush cycle limit exceeded", "Break the circular Signal.Set inside Effect or guard with equality checks.", false},
-	{RXStaleTrack, "rx", "Signal.Get called with nil or escaped *rx.Track", "Use sig.Get(t) only synchronously inside the reactive closure that received t, or call sig.Peek() / sig.Get(rx.Untracked).", false},
-	{RXMemoWrite, "rx", "Signal.Set called inside rx.Memo computation", "Memos must be pure derived computations; move side-effect writes into rx.Effect or event handlers.", false},
-	{RXDupKey, "rx", "Duplicate key in rx.KeyedList", "Ensure keyFn returns a unique key per row.", true},
-	{RXNoOwner, "rx", "Reactive scope requires an rx.Owner", "Pass the component or branch ctx carrying an active rx.Owner.", false},
+	{RXCycle, "rx", "Reactive flush cycle limit exceeded", "Break the circular Signal.Set inside Effect or guard with equality checks.", false, "always-panic"},
+	{RXStaleTrack, "rx", "Signal.Get called with nil or escaped *rx.Track", "Use sig.Get(t) only synchronously inside the reactive closure that received t, or call sig.Peek() / sig.Get(rx.Untracked).", false, "always-panic"},
+	{RXMemoWrite, "rx", "Signal.Set called inside rx.Memo computation", "Memos must be pure derived computations; move side-effect writes into rx.Effect or event handlers.", false, "always-panic"},
+	{RXDupKey, "rx", "Duplicate key in rx.KeyedList", "Ensure keyFn returns a unique key per row.", true, "always-panic"},
+	{RXNoOwner, "rx", "Reactive scope requires an rx.Owner", "Pass the component or branch ctx carrying an active rx.Owner.", false, "always-panic"},
 
-	{ParallelNoPool, "parallel", "Worker booted without an app.ParallelRunner", "Register app.WithParallel(parallel.NewPool(reg)) in app.New.", false},
-	{ParallelDupTask, "parallel", "Duplicate or invalid parallel task name", "Use a unique valid task identifier in parallel.Define / DefineStream.", false},
-	{ParallelWorkerDied, "parallel", "Parallel worker crashed or terminated unexpectedly", "Check worker panic logs; the pool restarts crashed workers automatically.", true},
-	{ParallelCOIRequired, "parallel", "SharedArrayBuffer requires cross-origin isolation", "Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable).", true},
-	{ParallelFallback, "parallel", "Parallel pool fell back from Web Workers to main-thread goroutines", "Load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution.", true},
+	{ParallelNoPool, "parallel", "Worker booted without an app.ParallelRunner", "Register app.WithParallel(parallel.NewPool(reg)) in app.New.", false, "always-error"},
+	{ParallelDupTask, "parallel", "Duplicate or invalid parallel task name", "Use a unique valid task identifier in parallel.Define / DefineStream.", false, "always-panic"},
+	{ParallelWorkerDied, "parallel", "Parallel worker crashed or terminated unexpectedly", "Check worker panic logs; the pool restarts crashed workers automatically.", true, "always-error"},
+	{ParallelCOIRequired, "parallel", "SharedArrayBuffer requires cross-origin isolation", "Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable).", true, "always-error"},
+	{ParallelFallback, "parallel", "Parallel pool fell back from Web Workers to main-thread goroutines", "Load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution.", true, "always-error"},
+	{ParallelNoCodec, "parallel", "Parallel task payload requires WithCodec for wire round-trip", "Pass parallel.WithCodec(...) on Define / DefineStream for non-primitive payloads.", true, "always-error"},
 
-	{HydrateMismatch, "hydrate", "SSR DOM did not match client hydration tree", "Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount.", true},
-	{HydrateVersionSkew, "hydrate", "SSR build hash differs from loaded Wasm binary", "Falling back to clean CSR mount; reload page to sync client and server versions.", true},
-	{HydrateBootCorrupt, "hydrate", "Invalid __fw_boot JSON payload", "Inspect server boot serialization for malformed JSON.", true},
-	{HydrateMissingRoot, "hydrate", "Mount target selector not found in DOM", "Ensure the document contains the target mount element (e.g. #app).", false},
-	{AppBlockingHandler, "app", "Blocking async or Promise call inside synchronous DOM event handler", "Move async work or Promise awaits into app.Go(ctx, fn) or rx.Action instead of blocking inside a synchronous DOM event callback.", false},
-	{SSRHeadersFlushed, "ssr", "Attempted to write cookies or headers after streaming flush", "Move rpc.SetCookie / rpc.ResponseHeader into a blocking router.Loaded loader or guard.", true},
-	{SSRHeadFlushed, "ssr", "head.* invoked inside a deferred Suspense branch after flush", "Place SEO head.* tags outside deferred h.Suspense boundaries.", true},
-	{SSRStreamErr, "ssr", "Streaming SSR Suspense chunk failed on the server", "Inspect server error handler logs (app.WithErrorHandler) for full cause.", false},
-	{ForUnstringableKey, "for", "h.For key type cannot be stringified without fmt or reflect", "Use a primitive comparable key (string, int, uint, float, bool) or implement KeyString() string or String() string.", false},
+	{HydrateMismatch, "hydrate", "SSR DOM did not match client hydration tree", "Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount.", true, "always-error"},
+	{HydrateVersionSkew, "hydrate", "SSR build hash differs from loaded Wasm binary", "Falling back to clean CSR mount; reload page to sync client and server versions.", true, "always-error"},
+	{HydrateBootCorrupt, "hydrate", "Invalid __fw_boot JSON payload", "Inspect server boot serialization for malformed JSON.", true, "always-error"},
+	{HydrateMissingRoot, "hydrate", "Mount target selector not found in DOM", "Ensure the document contains the target mount element (e.g. #app).", false, "always-error"},
+	{AppBlockingHandler, "app", "Blocking async or Promise call inside synchronous DOM event handler", "Move async work or Promise awaits into app.Go(ctx, fn) or rx.Action instead of blocking inside a synchronous DOM event callback.", false, "dev-panic-prod-skip"},
+	{AppInvalidConfig, "app", "Invalid application configuration", "Fix the invalid option or argument passed to app.New or runtime setup.", false, "always-panic"},
+	{SSRHeadersFlushed, "ssr", "Attempted to write cookies or headers after streaming flush", "Move rpc.SetCookie / rpc.ResponseHeader into a blocking router.Loaded loader or guard.", true, "always-error"},
+	{SSRHeadFlushed, "ssr", "head.* invoked inside a deferred Suspense branch after flush", "Place SEO head.* tags outside deferred h.Suspense boundaries.", true, "always-error"},
+	{SSRStreamErr, "ssr", "Streaming SSR Suspense chunk failed on the server", "Inspect server error handler logs (app.WithErrorHandler) for full cause.", false, "always-error"},
+	{ForUnstringableKey, "for", "h.For key type cannot be stringified without fmt or reflect", "Use a primitive comparable key (string, int, uint, float, bool) or implement KeyString() string or String() string.", false, "always-panic"},
 
-	{RouterConflict, "router", "Conflicting route patterns in router.Mux", "Disambiguate overlapping route patterns following Go net/http.ServeMux precedence.", false},
-	{RouterRedirectLoop, "router", "Router exceeded maximum redirect depth (8)", "Check guard redirect conditions to prevent cyclic redirects.", true},
-	{RouterHashWithSSR, "router", "router.WithHashMode cannot be combined with SSR", "Use History mode for SSR or set ssrMode to csr for Hash mode.", false},
+	{RouterConflict, "router", "Conflicting route patterns in router.Mux", "Disambiguate overlapping route patterns following Go net/http.ServeMux precedence.", false, "always-panic"},
+	{RouterRedirectLoop, "router", "Router exceeded maximum redirect depth (8)", "Check guard redirect conditions to prevent cyclic redirects.", true, "always-error"},
+	{RouterHashWithSSR, "router", "router.WithHashMode cannot be combined with SSR", "Use History mode for SSR or set ssrMode to csr for Hash mode.", false, "always-error"},
+	{RouterNotFound, "router", "No route matched request path", "Register mux.NotFound(...) to customize the 404 response.", true, "always-error"},
 
-	{RPCUnregistered, "rpc", "Registered RPC contract has no server handler", "Attach a server handler with rpc.Handle(app, proc, fn) before calling a.Handler().", false},
-	{RPCDupName, "rpc", "Duplicate RPC procedure name in registry", "Assign a unique name to each rpc.Query, rpc.Action, or rpc.Stream.", false},
-	{RPCInvalidName, "rpc", "Invalid RPC procedure name", "Names must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$.", false},
-	{RPCActionInSSR, "rpc", "rpc.Action called during SSR GET render", "Only rpc.Query may run during SSR; invoke rpc.Action from client events.", true},
-	{RPCCSRF, "rpc", "Cross-origin RPC request blocked by CSRF protection", "Ensure requests originate from a trusted origin with matching Content-Type.", true},
-	{RPCTooLarge, "rpc", "RPC request body exceeded MaxBodyBytes limit", "Reduce payload size or configure rpc.WithMaxBodyBytes.", true},
-	{RPCTimeout, "rpc", "RPC handler exceeded execution timeout", "Optimize the handler or configure rpc.WithTimeout.", true},
-	{RPCBadRequest, "rpc", "Malformed RPC request payload", "Verify client and server request DTO schemas match.", true},
-	{RPCInternal, "rpc", "Internal server error during RPC execution", "Inspect server logs using the returned request_id.", true},
+	{RPCUnregistered, "rpc", "Registered RPC contract has no server handler", "Attach a server handler with rpc.Handle(app, proc, fn) before calling a.Handler().", false, "always-panic"},
+	{RPCDupName, "rpc", "Duplicate RPC procedure name in registry", "Assign a unique name to each rpc.Query, rpc.Action, or rpc.Stream.", false, "always-panic"},
+	{RPCInvalidName, "rpc", "Invalid RPC procedure name", "Names must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$.", false, "always-panic"},
+	{RPCActionInSSR, "rpc", "rpc.Action called during SSR GET render", "Only rpc.Query may run during SSR; invoke rpc.Action from client events.", true, "always-error"},
+	{RPCCSRF, "rpc", "Cross-origin RPC request blocked by CSRF protection", "Ensure requests originate from a trusted origin with matching Content-Type.", true, "always-error"},
+	{RPCTooLarge, "rpc", "RPC request body exceeded MaxBodyBytes limit", "Reduce payload size or configure rpc.WithMaxBodyBytes.", true, "always-error"},
+	{RPCTimeout, "rpc", "RPC handler exceeded execution timeout", "Optimize the handler or configure rpc.WithTimeout.", true, "always-error"},
+	{RPCBadRequest, "rpc", "Malformed RPC request payload", "Verify client and server request DTO schemas match.", true, "always-error"},
+	{RPCInternal, "rpc", "Internal server error during RPC execution", "Inspect server logs using the returned request_id.", true, "always-error"},
 
-	{SecUnsafeURL, "sec", "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited).", true},
-	{SecUnsafeAttr, "sec", "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.On* event builders instead of raw on* attributes.", true},
-	{SecCSPViolation, "sec", "Content Security Policy violation detected", "Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags.", true},
-	{SecRawCSSEscape, "sec", "Rejected unsafe characters in CSS custom property or raw declaration", "Remove ';', '{', '}', '</style', or disallowed url() values.", true},
+	{SecUnsafeURL, "sec", "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited).", true, "always-error"},
+	{SecUnsafeAttr, "sec", "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.On* event builders instead of raw on* attributes.", true, "always-error"},
+	{SecCSPViolation, "sec", "Content Security Policy violation detected", "Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags.", true, "always-error"},
+	{SecRawCSSEscape, "sec", "Rejected unsafe characters in CSS custom property or raw declaration", "Remove ';', '{', '}', '</style', or disallowed url() values.", true, "always-error"},
 
-	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true},
-	{BuildTinyGoScheduler, "build", "TinyGo -scheduler=none incompatible with async packages", "Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports.", false},
-	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true},
-	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true},
-	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true},
-	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true},
+	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true, "always-error"},
+	{BuildTinyGoScheduler, "build", "TinyGo -scheduler=none incompatible with async packages", "Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports.", false, "always-error"},
+	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
+	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
+	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
+	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
 
-	{ConcPanic, "conc", "Recovered panic inside app.Go or event boundary", "Fix the panic root cause; ErrorBoundary contained the crash.", true},
-	{ConcLeak, "conc", "Leaked reactive Owner, JS listener, worker, or goroutine detected", "Ensure async resources attach to component ctx and release on disposal.", true},
+	{ConcPanic, "conc", "Recovered panic inside app.Go or event boundary", "Fix the panic root cause; ErrorBoundary contained the crash.", true, "always-error"},
+	{ConcLeak, "conc", "Leaked reactive Owner, JS listener, worker, or goroutine detected", "Ensure async resources attach to component ctx and release on disposal.", true, "always-error"},
+	{RuntimeExit, "runtime", "Fatal Go WebAssembly runtime exit, OOM, or unrecovered raw JS callback panic", "Inspect crash beacon/console, wrap custom JS callbacks with app.Expose/interop.SafeFunc, and bound Wasm memory below 4 GiB.", false, "fatal-exit"},
 
-	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true},
+	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true, "always-error"},
 }
 
 var byCode = func() map[Code]Spec {
@@ -196,6 +207,14 @@ func (e *Error) Unwrap() error {
 		return nil
 	}
 	return e.Cause
+}
+
+// FWCode returns the canonical error code string for cross-package error code inspection.
+func (e *Error) FWCode() string {
+	if e == nil {
+		return ""
+	}
+	return string(e.Code)
 }
 
 // CodeOf extracts the canonical errcode.Code from err if present.

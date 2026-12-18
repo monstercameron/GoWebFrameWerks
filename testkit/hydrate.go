@@ -228,6 +228,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	if e.locale != "" {
 		reqCtx = i18n.WithLocale(reqCtx, e.locale)
 	}
+	reqCtx = e.app.ApplySetup(reqCtx)
 	matchRes, err := e.app.Mux().Resolve(reqCtx, path)
 	if err != nil {
 		e.t.Fatalf("testkit.HydrateSSR(%q) route resolve: %v", path, err)
