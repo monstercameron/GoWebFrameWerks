@@ -6,6 +6,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.2.0] - 2026-12-18
+
+### Security
+- **RPC Server Cache Isolation (`SEC-5` — Critical):** `rpc.ServerCache` now bypasses caching by default whenever an incoming request carries `Cookie` or `Authorization` headers, preventing cross-user data leakage unless an explicit user-scoped `KeyFunc` and `AllowAuthenticated: true` are configured.
+- **Account Lockout Anti-Flooding (`SEC-6` — High):** Partitioned `auth.AccountLockout` tracking so actively locked entries are never evicted when the table fills; when saturated with active locks, the table fails closed instead of unlocking targeted accounts.
+- **Per-Hit CSP Nonce Rotation in SSR Caches (`SEC-7`):** `app.RouteCache` and `app.MicroCache` now store random internal sentinel placeholders and substitute cryptographically fresh per-request CSP nonces into both `Content-Security-Policy` headers and cached HTML bodies on every cache hit.
+- **AES-256-GCM Encrypted & Revocable Cookie Sessions (`SEC-8`):** Upgraded `auth.CookieCodec` to authenticated AES-256-GCM encryption (`v2.` wire format, `.Strict()` base64 decoding rejecting trailing-bit malleability) and added `WithSessionStore`, `Revoke`, and `Logout` so stolen cookies are invalidated immediately.
+- **Pure-Go Server-Side WebAuthn Level 2 Verification (`SEC-9`):** Added bounds-checked CBOR/COSE parsing, `ParseAuthenticatorData`, `VerifyRegistration` (ES256 P-256 & RS256 RSA), and `VerifyAssertion` (signature, `rpIdHash`, UP/UV flags, and `signCount` rollback clone detection) in `auth/`.
+- **Unified Rate Limiter with IPv6 `/64` Grouping & Trusted Proxies (`SEC-10`):** Shared `internal/ratelimit` across `app.HTTPRateLimiter` and `rpc.RateLimiter`, normalizing IPv6 keys to `/64` prefixes by default and adding `TrustedProxyKeyFunc(trustedCIDRs...)` with right-to-left `X-Forwarded-For` parsing.
+- **Upload Content Sniffing & Filename Sanitization (`SEC-11`):** `rpc` uploads now sniff payload bytes via `http.DetectContentType` against `AllowedContentTypes` and sanitize filenames via `rpc.SanitizeFilename`.
+- **Automated Differential mXSS CI (`SEC-2`):** Wired `node bench/e2e/mxss-diff.mjs` (101-payload Chromium DOM parser differential check) into `.github/workflows/security-and-fuzz.yml`.
+
+### Performance
+- **Mount / First-Paint Gate Met (`PERF-1` / `REL-1`):** Added reusable `htmlBuf` pooling, contiguous slab-allocated reactive watchers (`bridgeTextWatcher`/`Int`/`Class`/`Attr`), concrete `view.Node` fast paths, and zero-boxing `reconcileFor` batch appends in `app/dom_fast_wasm.go` & `rx/keyed_list.go`.
+  - **Official Linux x86_64 `-tags production` Benchmark (`d28d50d`, `23/23` DOM parity, `0` sanity warnings):**
+    - **Mount / First-Paint Subset (7 scenarios):** **`1.383x` GeoMean vs. Vanilla JS** (`6/7` scenarios within `1.50x`, meeting the `<= 1.50x` gate — down from `3.999x` in `v1.0.0` and `1.656x` in `v1.1.0`) and **`1.02x` faster than React 19.2.4** (`5/7` faster-or-tied).
+    - **Overall (23 scenarios):** **`2.20x` GeoMean vs. fair `React.memo` React 19.2.4** (`21/23` faster-or-tied, `12/23 >= 2x`) · **`1.38x` GeoMean vs. Vanilla JS**.
+    - **Updates & Keyed Mutations (16 scenarios):** **`3.24x` GeoMean vs. React 19.2.4** (`16/16` faster; `krause-swap-rows` `12.97x`, `deep-update` `11.00x`, `enterprise-subtree-update` `6.00x` tying Vanilla at `0.1 ms`).
+- **4.64x Faster SSR Hydration (`PERF-19`):** Added O(1) static subtree skipping (`isStaticSubtree`) and zero-crossing HTML-scanned batch `For` hydration (`tryHydrateForBatch`) in `app/hydrate_wasm.go` + `app/hydrate_scan.go`, cutting 1,000-row JS crossings from ~91,000 to ~38:
+  - 100 SSR rows: `107.0 ms` -> **`40.3 ms`** (`2.66x` faster); 1,000 SSR rows: `684.0 ms` -> **`147.3 ms`** (`4.64x` faster); 4x-CPU/Slow-4G mobile hydration: `847.3 ms` -> **`272.3 ms`** (`3.11x` faster), preserving 100% DOM identity and `0.0000` CLS.
+- **Wasm Binary Trimming & Hard `01-counter` Budget (`PERF-8`):** Removed `errors.As`/`reflectlite` from `app/hydrate_wasm.go`, replaced `strconv.ParseFloat` with ASCII parsers in `css`, gated hot-swap on `!production`, eliminated `sort`/`encoding/binary`/`reflect` from `web/storage/idb/sync`, `app`, `css`, and `router`, expanded `wasm-deps` to 41 packages, and added hard `01-counter` production size ceilings + top-10 package attribution in `scripts/ci wasm-examples`.
+- **Multi-Run Stability & Cross-Browser Benchmarks (`PERF-13`, `PERF-18`):** Added `bench/vs-react/multi-run.mjs` (median/IQR/spread wrapper) and `.github/workflows/bench-cross-browser.yml` (weekly Chromium/Firefox/WebKit benchmarks).
+
+### Added
+- **Right-Click, Full Mouse & 99 Typed DOM Event Helpers (`h`, `testkit`, `app`):** Added `h.RightClick`/`OnRightClick` (auto-preventing native menu unless `AllowDefault()`), `OnMiddleClick`/`OnAuxClick`, `DblClick`/`OnDblClick`, `OnContextMenu`, all mouse/pointer/wheel/focus/composition/form/drag/clipboard/touch/transition/animation/popover/resource events, all 18 HTML Media events, full `MouseEvent` coordinates & W3C button predicates, non-bubbling `focus`/`blur` vs `focusin`/`focusout` separation, and headless `testkit` mouse/right-click helpers.
+- **Browser Platform Packages (`PLT-7`, `PLT-9`..`PLT-16`):**
+  - `web/media`: `GetUserMedia`, `MediaRecorder` (`StopAndCollect`), and `SetMediaSession` with `rx.Owner` auto-stop cleanup.
+  - `web/push`: Browser `PushManager` client + pure-Go RFC 8291 (`aes128gcm`) & RFC 8292 (VAPID) server push sender; `web/pwa` `ServiceWorkerJS` `push`/`notificationclick`/`sync`/`periodicsync` handlers, `Manifest` `ShareTarget`/`FileHandlers`/`ProtocolHandlers`, `OnLaunchQueue`, and `MutationQueue` Background Sync.
+  - `web/vitals`: Core Web Vitals (`LCP`, session-window `CLS`, 98th-pct `INP`, `FCP`, `TTFB`) via `PerformanceObserver`.
+  - `web/scheduler`: Cooperative main-thread scheduling (`Yield`, `PostTask`, `RequestIdle`, `ForEachChunked`).
+  - `web/locks`: FIFO shared/exclusive `navigator.locks` with native parity.
+  - `web/intl`: `Compare`, `SortStrings`, `FormatList`, and `Segment` (`Intl.Collator`, `Intl.ListFormat`, `Intl.Segmenter`).
+  - `web/device`: Android-safe SW-backed `ShowNotification` with strict `"granted"` check, rich `NotificationOptions` + `NotificationHandle`, `SetAppBadge`/`ClearAppBadge`, `WatchPosition`, `ReadClipboardImage`/`WriteClipboardImage`, and `PointerLock`.
+  - `examples/13-js-widget-wrappers`: Maintained Strict-CSP SRI reference wrappers for Chart, CodeEditor, Map, and DataGrid (`PLT-2`).
+- **Accessibility, Tooling & Governance (`A11Y-8`, `A11Y-10`, `CMP-13/14`, `DOC-3/8`, `DX-2`, `REL-14`, `SSR-3`, `TST-3`):**
+  - `a11y.Menu` outside-click / outside-focus / window-blur dismissal (`A11Y-10`) and automated WCAG 2.1 A/AA E2E audit across Chromium/Firefox/WebKit (`12/12` checks, `A11Y-8`).
+  - Pre-Wasm streaming swapper enabled by default when CSP nonces are configured (`SSR-3`, opt-out via `app.WithoutPreWasmStreamSwap()`).
+  - Bare-string-child codemod in `fw fix` (`CMP-13`), runnable godoc `Example*` tests for `idb`, `idb/sync`, `realtime`, and `auth` (`DOC-3`), `RxInbox.tla` uniform sentinel record fix (`TST-3`), strict patch-release `--enforce-semver-patch` in `scripts/ci apidiff` (`REL-14`), `Deprecated:` markers on `rx.NewRuntime`/`Flush` (`STATE-10`), and full `v1.2.0` spec/docs reconciliation (`DOC-8`, `DX-2`, `STATE-12`, `CMP-14`, `API-10/11`).
+
+---
+
 ## [1.1.0] - 2026-12-18
 
 ### Performance

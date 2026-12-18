@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <code>v1.1.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.2.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -38,12 +38,12 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 | Pillar | Architecture |
 | --- | --- |
 | **Fine-Grained Reactivity (`rx`, `formal/rxmodel`)** | Explicit `*rx.Track` dependency reads (`rx.New`, `rx.Untracked()`), zero global mutable scheduler state, synchronous intrusive `Owner` tree, glitch-free 2-phase push–pull `Memo`, `WatchSync` vs. post-mount `Effect`, O(1) `KeyedList` and `Selector`, `Resource`, `Action`, scoped DI — specified in TLA+ (`RxScheduler.tla`) and differentially fuzzed against an executable reference model (`298k+` execs, `0` discrepancies). |
-| **Sealed Typed UI & Headless A11y (`h`, `a11y`, `head`, `validate`, `sanitize`)** | Compile-checked `...h.Item` HTML/SVG builders, 46 typed DOM event helpers + full event snapshots, XSS-free-by-construction URL/`srcset`/`on*`/`srcdoc` defense (`235k+` fuzz execs), IME-safe bindings, and WAI-ARIA APG headless `Dialog`, `Menu`, `Combobox`, `Tabs`, and `Tooltip`. |
+| **Sealed Typed UI & Headless A11y (`h`, `a11y`, `head`, `validate`, `sanitize`)** | Compile-checked `...h.Item` HTML/SVG builders, 99 typed DOM event helpers (including right-click, full mouse/pointer/wheel/media events & full event snapshots), XSS-free-by-construction URL/`srcset`/`on*`/`srcdoc` defense (`235k+` fuzz execs + 101-payload Chromium mXSS diff), IME-safe bindings, and 12 WAI-ARIA APG headless widgets (`Dialog`, `Menu`, `Menubar`, `ContextMenu`, `Combobox`, `Listbox`, `Toolbar`, `Accordion`, `Tabs`, `Tooltip`, `ToastManager`, `SortableList`, `DatePicker`). |
 | **7-Layer Typed CSS & Tailwind Utilities (`css`, `css/tw`)** | Deterministic `@layer` cascade (`fw-reset` through `fw-disabled`), 64-bit FNV-1a rule hashing, `css.Style`, reactive `css.When`, strict-CSP `css.BindPx`/`BindPercent`/`BindProp`, plus pure-Go `css/tw` Tailwind-style utility classes (`tw.Class("flex items-center gap-4 bg-blue-600 text-white rounded-lg md:px-6 dark:bg-slate-900")`) and typed Go rules with zero Node/PostCSS. |
 | **Stdlib-Aligned Routing, Lazy Binaries & Streaming SSR (`router`, `app`)** | Go 1.22+ `net/http.ServeMux` precedence, `router.From(ctx)`, orthogonal `Layout`/`Prefix`, guards, `Loaded`/`LoadedPage`, `KeepAlive`, `router.LazyBinary` + `PrefetchBinary` + `WriteHandoff`/`ConsumeHandoff` multi-binary splitting, `app.Mount`/`app.New`, `SSRStream`/`SSRBuffered`/`SSRCSR`, O(N) hydration, HTTP/2 (`h2`/`h2c`), and HTTP/3 (`Alt-Svc` + listener hook). |
 | **Zero-Codegen RPC & Native gRPC-WS (`rpc`, `rpc/grpcws`)** | Typed `Query`, `Action` (`ActionDef.Bind`, `rpc.SetCookie`), `Stream`, and `Upload` shared across SSR and Wasm with unified `rpc.WithMiddleware`, CSRF, `MaxBytesReader`, and SWR cache; plus native `grpc-ws.v1` multiplexed unary/server/client/bidi gRPC over WebSockets and an HTTP/2 upstream proxy bridge. |
 | **Same-Binary Multi-Core Workers (`parallel`)** | Native OS-thread goroutines on `!wasm` and real self-spawning same-binary `WebAssembly.Module` Web Worker pools on `js/wasm` that work on **plain static hosting without `COOP`/`COEP`** via `window.__FW_LOADER__`, explicit `UsingWebWorkers()`/`WorkerCount()`/`FallbackReason()` diagnostics, Transferable `parallel.Bytes`, `parallel.Map`, `parallel.SyncList`, and optional `SharedRing`. |
-| **Zero-Cost-When-Unused Browser Platform (`web/*`, `anim`, `i18n`, `virtual`, `flags`)** | 12 portable browser packages (`cache`, `crypto`, `device`, `graphics`, `interop` Strict-CSP JS widget adapter, `intl`, `observers` + `OnPageHide`/`OnBeforeUnload`, `pwa`, `realtime`, `storage` + `BroadcastChannel`, `storage/idb` + `GetAll`/`GetAllKeys`/`WriteQueue`/`OpenWithFallback`, `workers`), GPU `anim`, CLDR `i18n` + RTL, and 100k-row `virtual.List`. |
+| **Zero-Cost-When-Unused Browser Platform (`web/*`, `anim`, `i18n`, `virtual`, `flags`)** | 17 portable browser packages (`cache`, `crypto`, `device`, `graphics`, `interop` Strict-CSP JS widget adapter, `intl` + Collator/ListFormat/Segmenter, `locks`, `media`, `observers` + `OnPageHide`/`OnBeforeUnload`, `push` RFC 8291/VAPID, `pwa` + Background Sync/LaunchQueue, `realtime`, `scheduler`, `storage` + `BroadcastChannel`, `storage/idb` + `sync`, `vitals`, `workers`), GPU `anim`, CLDR `i18n` + RTL, and 100k-row `virtual.List`. |
 | **DevTools, Deterministic Replay, CLI, MCP & Testing (`devtools`, `replay`, `cmd/fw`, `testkit`)** | Zero-prod-byte `-tags fwdev` Chrome DevTools tracks & formatters, deterministic `replay/` bug-report recording & test generation (`fw_replay_inspect`/`fw_replay_to_test`), isolated `cmd/fw` CLI with HMR + `fw build --simd`, 8-check `fw vet`, 5-pillar `fw doclint`, loopback-hardened MCP server, `testkit` + 5,000-iter leak soak tests, AST mutation testing, and the open `bench/agent-bench` suite. |
 
 ---
@@ -53,11 +53,11 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.1.0 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.1.0
+# Add GoWebFrameWerks v1.2.0 to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@v1.2.0
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.1.0
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.2.0
 ```
 
 ### 2. Scaffold and Run a New Project
@@ -198,13 +198,13 @@ Try all 11 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFr
 
 ---
 
-## Real Chromium Benchmarks (`v1.1.0` Linux x86_64 CI Release Snapshot)
+## Real Chromium Benchmarks (`v1.2.0` Linux x86_64 CI Release Snapshot)
 
-Measured directly on the released `v1.1.0` code commit (`ec38bc7eb3a8`, `2026-12-18T15:28Z`, `fwWasmSha256: 43bb73ea6628`, `4,571,378` bytes) in GitHub Actions Linux x86_64 Playwright Chromium (`node bench/vs-react/run.mjs --target=all`) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**, **0 sanity warnings**, standard `-tags production -trimpath -ldflags='-s -w'` Wasm build). Verified automatically by `scripts/ci verify-bench-commit`. Full 23-scenario data and governance live in [08 — Examples & Benchmarks](docs/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
+Measured directly on the released `v1.2.0` code commit (`d28d50d39f51`, `2026-12-18T16:41Z`, `fwWasmSha256: 2ceb0059e337`, `4,620,833` bytes) in GitHub Actions Linux x86_64 Playwright Chromium (`node bench/vs-react/run.mjs --target=all`) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**, **0 sanity warnings**, standard `-tags production -trimpath -ldflags='-s -w'` Wasm build). Verified automatically by `scripts/ci verify-bench-commit`. Full 23-scenario data and governance live in [08 — Examples & Benchmarks](docs/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
 
-- **Overall (23 scenarios):** **`2.31x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`20/23`** faster-or-tied including `core-refresh` at `0.0 ms` vs. React `0.2 ms`, **`13/23`** `>= 2x`) &middot; **`1.41x`** GeoMean vs. Vanilla JS ceiling (**`0`** sanity warnings)
-- **Updates & Keyed Mutations (16 scenarios):** **`3.43x`** GeoMean vs. React 19.2.4 (**`16/16`** faster than React 19.2.4)
-- **Mount / First-Paint (7 scenarios):** **`0.99x`** GeoMean vs. React 19.2.4 (`4/7` faster-or-tied with React) &middot; **`1.66x`** GeoMean vs. Vanilla JS ceiling (down from `3.999x` Vanilla / `0.464x` React in `v1.0.0` — slashing **59%** of mount overhead)
+- **Overall (23 scenarios):** **`2.20x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`21/23`** faster-or-tied including `core-refresh` and `deep-refresh` at `0.0 ms`, **`12/23`** `>= 2x`) &middot; **`1.38x`** GeoMean vs. Vanilla JS ceiling (**`0`** sanity warnings)
+- **Updates & Keyed Mutations (16 scenarios):** **`3.24x`** GeoMean vs. React 19.2.4 (**`16/16`** faster than React 19.2.4)
+- **Mount / First-Paint (7 scenarios):** **`1.02x`** GeoMean vs. React 19.2.4 (`5/7` faster-or-tied with React) &middot; **`1.38x`** GeoMean vs. Vanilla JS ceiling (**`6/7`** within `1.50x` Vanilla — beating the `<= 1.50x` gate, down from `3.999x` in `v1.0.0` and `1.66x` in `v1.1.0`)
 
 ### Mount / First-Paint Subset (7 Scenarios — Leading Honestly)
 
@@ -212,32 +212,32 @@ Per [Benchmark Governance](bench/vs-react/BENCHMARK_GOVERNANCE.md), bulk first-p
 
 | Mount / First-Paint Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | vs. React | vs. Vanilla |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `krause-create-1k` (8,002 nodes) | 39.7 | 47.0 | 53.4 | 0.88x | 1.35x |
-| `krause-replace-1k` (8,002 nodes) | 29.3 | 47.5 | **45.9** | **1.04x** | 1.57x |
-| `core-list-render` (601 nodes) | 2.8 | 4.0 | 4.5 | 0.89x | 1.61x |
-| `deep-render` (511 nodes) | 2.7 | 3.7 | **3.7** | **1.00x** | 1.37x |
-| `content-render` (601 nodes) | 3.8 | 5.2 | 5.3 | 0.98x | 1.40x |
-| `core-append` (901 nodes) | 1.3 | 2.6 | **2.4** | **1.08x** | 1.85x |
-| `primitive-append` (751 nodes) | 0.7 | 2.1 | **2.0** | **1.05x** | 2.86x |
+| `krause-create-1k` (8,002 nodes) | 40.2 | 40.9 | 49.3 | 0.83x | 1.23x |
+| `krause-replace-1k` (8,002 nodes) | 28.8 | 42.3 | **40.6** | **1.04x** | 1.41x |
+| `core-list-render` (601 nodes) | 2.9 | 4.0 | 4.3 | 0.93x | 1.48x |
+| `deep-render` (511 nodes) | 2.8 | 3.6 | **3.6** | **1.00x** | 1.29x |
+| `content-render` (601 nodes) | 4.1 | 5.0 | **4.7** | **1.06x** | 1.15x |
+| `core-append` (901 nodes) | 1.5 | 2.3 | **2.2** | **1.05x** | 1.47x |
+| `primitive-append` (751 nodes) | 0.8 | 1.8 | **1.4** | **1.29x** | 1.75x |
 
 ### Incremental Reactive Updates & Keyed Mutations (Selected Highlights)
 
-On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and averages **`3.43x` faster than fair `React.memo` React 19.2.4** (`16/16` update scenarios faster, `13/23` `>= 2x`):
+On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and averages **`3.24x` faster than fair `React.memo` React 19.2.4** (`16/16` update scenarios faster, `12/23` `>= 2x`):
 
 | Incremental Update Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | Speedup vs. React |
 | --- | ---: | ---: | ---: | ---: |
-| `krause-swap-rows` (1,000 rows) | 2.7 | 41.4 | **2.9** | **14.28x** |
-| `deep-update` (deep tree) | 0.0 | 0.9 | **0.1** | **9.00x** |
-| `enterprise-subtree-update` | 0.1 | 0.8 | **0.1** | **8.00x** |
-| `deep-refresh` (no-op refresh) | 0.0 | 0.5 | **0.1** | **5.00x** |
-| `core-filter` (200 -> 66) | 0.3 | 2.1 | **0.5** | **4.20x** |
-| `krause-clear-1k` (1,000 rows) | 2.7 | 11.4 | **3.4** | **3.35x** |
-| `content-update` | 1.1 | 3.9 | **1.3** | **3.00x** |
-| `primitive-remove` | 0.2 | 1.2 | **0.4** | **3.00x** |
-| `core-update` (50/200 rows) | 0.6 | 2.0 | **0.8** | **2.50x** |
-| `primitive-attribute-update` | 0.4 | 1.9 | **0.8** | **2.38x** |
-| `primitive-text-update` | 1.3 | 3.1 | **1.4** | **2.21x** |
-| `krause-remove-row` (1,000 rows) | 2.3 | 6.0 | **2.9** | **2.07x** |
+| `krause-swap-rows` (1,000 rows) | 2.1 | 41.5 | **3.2** | **12.97x** |
+| `deep-update` (deep tree) | 0.0 | 1.1 | **0.1** | **11.00x** |
+| `enterprise-subtree-update` | 0.1 | 0.6 | **0.1** | **6.00x** |
+| `primitive-remove` | 0.2 | 1.2 | **0.3** | **4.00x** |
+| `krause-clear-1k` (1,000 rows) | 2.4 | 11.5 | **3.1** | **3.71x** |
+| `content-update` | 1.1 | 4.1 | **1.3** | **3.15x** |
+| `core-filter` (200 -> 66) | 0.3 | 1.8 | **0.6** | **3.00x** |
+| `krause-remove-row` (1,000 rows) | 1.9 | 7.0 | **2.8** | **2.50x** |
+| `primitive-attribute-update` | 0.4 | 1.7 | **0.7** | **2.43x** |
+| `core-update` (50/200 rows) | 0.6 | 1.9 | **0.8** | **2.37x** |
+| `primitive-text-update` | 1.4 | 2.7 | **1.5** | **1.80x** |
+| `core-stress-update` | 1.0 | 2.3 | **1.3** | **1.77x** |
 | `krause-update-10th` (100 rows) | 11.6 | 20.3 | **11.2** | **1.81x** |
 | `krause-select-row` (1,000 rows) | 10.9 | 19.6 | **11.3** | **1.74x** |
 
