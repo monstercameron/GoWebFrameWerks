@@ -1293,115 +1293,6 @@ func applyFallbackBatchAttr(b *domBatch, elemIdx int32, name, val string) {
 	}
 }
 
-func (w *bridgeTextWatcher) run(t *rx.Track) {
-	next := w.evalFn(t)
-	if w.initB != nil {
-		w.last = next
-		writeEscapedText(w.initB, next)
-		w.initB = nil
-		return
-	}
-	if w.batch.aborted || next == w.last {
-		return
-	}
-	w.last = next
-	if w.batch.rt.domBridge.enabled {
-		w.batch.rt.domBridge.queueOp(opSetText, w.batch.id, w.elemIdx, next)
-		if devhook.Enabled {
-			notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "text")
-		}
-		return
-	}
-	applyFallbackBatchText(w.batch, w.elemIdx, next, "text")
-}
-
-func (w *bridgeIntWatcher) run(t *rx.Track) {
-	next := w.evalFn(t)
-	if w.initB != nil {
-		w.last = next
-		writeIntBuf(w.initB, next)
-		w.initB = nil
-		return
-	}
-	if w.batch.aborted || next == w.last {
-		return
-	}
-	w.last = next
-	if w.batch.rt.domBridge.enabled {
-		w.batch.rt.domBridge.queueOpInt(w.batch.id, w.elemIdx, next)
-		if devhook.Enabled {
-			notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "int")
-		}
-		return
-	}
-	applyFallbackBatchText(w.batch, w.elemIdx, intToString(next), "int")
-}
-
-func (w *bridgeClassWatcher) run(t *rx.Track) {
-	next := w.evalFn(t)
-	if w.initB != nil {
-		w.last = next
-		if next != "" {
-			w.initB.writeString(` class="`)
-			writeEscapedAttr(w.initB, next)
-			w.initB.writeByte('"')
-		}
-		w.initB = nil
-		return
-	}
-	if w.batch.aborted || next == w.last {
-		return
-	}
-	w.last = next
-	if w.batch.rt.domBridge.enabled {
-		if next == "" {
-			w.batch.rt.domBridge.queueOp(opRemAttr, w.batch.id, w.elemIdx, "class")
-		} else {
-			w.batch.rt.domBridge.queueOp(opSetClass, w.batch.id, w.elemIdx, next)
-		}
-		if devhook.Enabled {
-			notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "class")
-		}
-		return
-	}
-	applyFallbackBatchClass(w.batch, w.elemIdx, next)
-}
-
-func (w *bridgeAttrWatcher) run(t *rx.Track) {
-	next := w.evalFn(t)
-	if w.isURL && next != "" {
-		next, _ = sanitize.URL(next)
-	}
-	if w.initB != nil {
-		w.last = next
-		if next != "" {
-			w.initB.writeByte(' ')
-			w.initB.writeString(w.attrName)
-			w.initB.writeString(`="`)
-			writeEscapedAttr(w.initB, next)
-			w.initB.writeByte('"')
-		}
-		w.initB = nil
-		return
-	}
-	if w.batch.aborted || next == w.last {
-		return
-	}
-	w.last = next
-	if w.batch.rt.domBridge.enabled {
-		if next == "" {
-			w.batch.rt.domBridge.queueOp(opRemAttr, w.batch.id, w.elemIdx, w.attrName)
-		} else {
-			w.batch.rt.domBridge.queueOpKV(opSetAttr, w.batch.id, w.elemIdx, w.attrName, next)
-		}
-		if devhook.Enabled {
-			notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "attr:"+w.attrName)
-		}
-		return
-	}
-	applyFallbackBatchAttr(w.batch, w.elemIdx, w.attrName, next)
-}
-
 func (st *serializeState) serializeSoleBindText(ctx context.Context, owner *rx.Owner, elemIdx int, sole *view.BindTextNode) {
 	evalFn := sole.Eval
 	if evalFn == nil {
@@ -1416,7 +1307,27 @@ func (st *serializeState) serializeSoleBindText(ctx context.Context, owner *rx.O
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.elemIdx = int32(elemIdx)
-	watchWithOwnerOrCtx(ctx, owner, w.run)
+	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+		next := w.evalFn(t)
+		if w.initB != nil {
+			w.last = next
+			writeEscapedText(w.initB, next)
+			w.initB = nil
+			return
+		}
+		if w.batch.aborted || next == w.last {
+			return
+		}
+		w.last = next
+		if w.batch.rt.domBridge.enabled {
+			w.batch.rt.domBridge.queueOp(opSetText, w.batch.id, w.elemIdx, next)
+			if devhook.Enabled {
+				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "text")
+			}
+			return
+		}
+		applyFallbackBatchText(w.batch, w.elemIdx, next, "text")
+	})
 }
 
 func (st *serializeState) serializeSoleBindInt(ctx context.Context, owner *rx.Owner, elemIdx int, sole *view.BindIntNode) {
@@ -1434,7 +1345,27 @@ func (st *serializeState) serializeSoleBindInt(ctx context.Context, owner *rx.Ow
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.elemIdx = int32(elemIdx)
-	watchWithOwnerOrCtx(ctx, owner, w.run)
+	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+		next := w.evalFn(t)
+		if w.initB != nil {
+			w.last = next
+			writeIntBuf(w.initB, next)
+			w.initB = nil
+			return
+		}
+		if w.batch.aborted || next == w.last {
+			return
+		}
+		w.last = next
+		if w.batch.rt.domBridge.enabled {
+			w.batch.rt.domBridge.queueOpInt(w.batch.id, w.elemIdx, next)
+			if devhook.Enabled {
+				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "int")
+			}
+			return
+		}
+		applyFallbackBatchText(w.batch, w.elemIdx, intToString(next), "int")
+	})
 }
 
 func (st *serializeState) serializeDynClassOnly(ctx context.Context, owner *rx.Owner, elemIdx int, evalFn func(view.TrackToken) string) {
@@ -1450,7 +1381,35 @@ func (st *serializeState) serializeDynClassOnly(ctx context.Context, owner *rx.O
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.elemIdx = int32(elemIdx)
-	watchWithOwnerOrCtx(ctx, owner, w.run)
+	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+		next := w.evalFn(t)
+		if w.initB != nil {
+			w.last = next
+			if next != "" {
+				w.initB.writeString(` class="`)
+				writeEscapedAttr(w.initB, next)
+				w.initB.writeByte('"')
+			}
+			w.initB = nil
+			return
+		}
+		if w.batch.aborted || next == w.last {
+			return
+		}
+		w.last = next
+		if w.batch.rt.domBridge.enabled {
+			if next == "" {
+				w.batch.rt.domBridge.queueOp(opRemAttr, w.batch.id, w.elemIdx, "class")
+			} else {
+				w.batch.rt.domBridge.queueOp(opSetClass, w.batch.id, w.elemIdx, next)
+			}
+			if devhook.Enabled {
+				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "class")
+			}
+			return
+		}
+		applyFallbackBatchClass(w.batch, w.elemIdx, next)
+	})
 }
 
 func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.Owner, elemIdx int, da view.DynamicAttr) {
@@ -1469,7 +1428,40 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 	w.attrName = da.Name
 	w.elemIdx = int32(elemIdx)
 	w.isURL = isURLAttrFast(da.Name)
-	watchWithOwnerOrCtx(ctx, owner, w.run)
+	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+		next := w.evalFn(t)
+		if w.isURL && next != "" {
+			next, _ = sanitize.URL(next)
+		}
+		if w.initB != nil {
+			w.last = next
+			if next != "" {
+				w.initB.writeByte(' ')
+				w.initB.writeString(w.attrName)
+				w.initB.writeString(`="`)
+				writeEscapedAttr(w.initB, next)
+				w.initB.writeByte('"')
+			}
+			w.initB = nil
+			return
+		}
+		if w.batch.aborted || next == w.last {
+			return
+		}
+		w.last = next
+		if w.batch.rt.domBridge.enabled {
+			if next == "" {
+				w.batch.rt.domBridge.queueOp(opRemAttr, w.batch.id, w.elemIdx, w.attrName)
+			} else {
+				w.batch.rt.domBridge.queueOpKV(opSetAttr, w.batch.id, w.elemIdx, w.attrName, next)
+			}
+			if devhook.Enabled {
+				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "attr:"+w.attrName)
+			}
+			return
+		}
+		applyFallbackBatchAttr(w.batch, w.elemIdx, w.attrName, next)
+	})
 }
 
 //go:noinline

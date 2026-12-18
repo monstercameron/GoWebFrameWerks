@@ -323,8 +323,7 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 		ratio := currMetric / baseMetric
 		limit := baseMetric * (1.0 + effectiveMax)
 		deltaPct := (ratio - 1.0) * 100.0
-		logRatioSum += math.Log(ratio)
-		comparedCount++
+		effectiveRatio := ratio
 
 		status := "PASS"
 		if unit == "0ms" {
@@ -340,6 +339,7 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 				(rc.FWMedianMs-bc.FWMedianMs) <= subMsBaselineNoiseCeilingMs
 			if subMsNoise {
 				status = fmt.Sprintf("PASS (+%.1f%%, <=0.3ms noise)", deltaPct)
+				effectiveRatio = 1.0
 			} else {
 				status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
 				regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
@@ -348,6 +348,8 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 		} else if spreadAdjusted && ratio > (1.0+maxRegression)+1e-9 {
 			status = fmt.Sprintf("PASS (+%.1f%%, spread<=%.1f%%)", deltaPct, effectiveMax*100)
 		}
+		logRatioSum += math.Log(effectiveRatio)
+		comparedCount++
 
 		if hasSpread {
 			fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %-18s %12.3f  %s\n",

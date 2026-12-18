@@ -26,7 +26,6 @@ import (
 
 const svgNamespace = "http://www.w3.org/2000/svg"
 
-//go:noinline
 func jsNil(v js.Value) bool {
 	return v.IsUndefined() || v.IsNull()
 }
