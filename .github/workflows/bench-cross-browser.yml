@@ -67,7 +67,7 @@ jobs:
           fi
 
       - name: Cache Playwright browser (${{ matrix.browser }})
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-bench-${{ matrix.browser }}-${{ runner.os }}-v1
