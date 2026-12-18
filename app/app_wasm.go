@@ -64,10 +64,6 @@ func newJSGlobals() *jsGlobals {
 	}
 
 	if !doc.IsUndefined() && !doc.IsNull() {
-		jg.createElement = bindDocMethod(doc, "createElement")
-		jg.createElementNS = bindDocMethod(doc, "createElementNS")
-		jg.createTextNode = bindDocMethod(doc, "createTextNode")
-		jg.createComment = bindDocMethod(doc, "createComment")
 		jg.createDocFrag = bindDocMethod(doc, "createDocumentFragment")
 		jg.querySelector = bindDocMethod(doc, "querySelector")
 		jg.canUseTemplateHTML = probeTemplateHTML(doc)
@@ -106,6 +102,9 @@ func probeTemplateHTML(doc js.Value) bool {
 }
 
 func (jg *jsGlobals) newElement(tag string) js.Value {
+	if jg.createElement.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createElement = bindDocMethod(jg.doc, "createElement")
+	}
 	if !jg.createElement.IsUndefined() {
 		return jg.createElement.Invoke(tag)
 	}
@@ -113,6 +112,9 @@ func (jg *jsGlobals) newElement(tag string) js.Value {
 }
 
 func (jg *jsGlobals) newElementNS(ns, tag string) js.Value {
+	if jg.createElementNS.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createElementNS = bindDocMethod(jg.doc, "createElementNS")
+	}
 	if !jg.createElementNS.IsUndefined() {
 		return jg.createElementNS.Invoke(ns, tag)
 	}
@@ -120,6 +122,9 @@ func (jg *jsGlobals) newElementNS(ns, tag string) js.Value {
 }
 
 func (jg *jsGlobals) newText(s string) js.Value {
+	if jg.createTextNode.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createTextNode = bindDocMethod(jg.doc, "createTextNode")
+	}
 	if !jg.createTextNode.IsUndefined() {
 		return jg.createTextNode.Invoke(s)
 	}
@@ -127,6 +132,9 @@ func (jg *jsGlobals) newText(s string) js.Value {
 }
 
 func (jg *jsGlobals) newComment(s string) js.Value {
+	if jg.createComment.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createComment = bindDocMethod(jg.doc, "createComment")
+	}
 	if !jg.createComment.IsUndefined() {
 		return jg.createComment.Invoke(s)
 	}
@@ -936,9 +944,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
-	if hasSSRRoot {
-		applyExistingStreamScripts(rt)
-	}
 	var mountStartMs float64
 	if devhook.Enabled {
 		mountStartMs = devhook.NowMs()

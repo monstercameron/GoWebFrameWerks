@@ -863,6 +863,65 @@ const A11Y_AUDIT_EXPR = `(() => {
     }
     return "";
   };
+  const getLabelText = (lbl) => {
+    let text = "";
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        text += " " + (node.nodeValue || "");
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const t = (node.tagName || "").toLowerCase();
+      if (t === "input" || t === "select" || t === "textarea") return;
+      for (const child of node.childNodes) walk(child);
+    };
+    walk(lbl);
+    return text.trim();
+  };
+  const getFormControlAccessibleName = (el) => {
+    const ariaLabel = (el.getAttribute("aria-label") || "").trim();
+    if (ariaLabel) return ariaLabel;
+
+    const labelledBy = (el.getAttribute("aria-labelledby") || "").trim();
+    if (labelledBy) {
+      const parts = labelledBy
+        .split(/\\s+/)
+        .map((id) => {
+          const target = id ? document.getElementById(id) : null;
+          return target ? (target.textContent || "").trim() : "";
+        })
+        .filter(Boolean);
+      if (parts.length > 0) return parts.join(" ");
+    }
+
+    if (el.labels && el.labels.length > 0) {
+      for (const lbl of el.labels) {
+        const txt = getLabelText(lbl);
+        if (txt) return txt;
+      }
+    }
+
+    if (el.id) {
+      for (const lbl of document.querySelectorAll("label[for]")) {
+        if (lbl.getAttribute("for") === el.id) {
+          const txt = getLabelText(lbl);
+          if (txt) return txt;
+        }
+      }
+    }
+
+    const ancestorLabel = typeof el.closest === "function" ? el.closest("label") : null;
+    if (ancestorLabel) {
+      const txt = getLabelText(ancestorLabel);
+      if (txt) return txt;
+    }
+
+    const titleAttr = (el.getAttribute("title") || "").trim();
+    if (titleAttr) return titleAttr;
+
+    return "";
+  };
 
   // 1. <html lang> is non-empty.
   const lang = (document.documentElement?.getAttribute("lang") || "").trim();
@@ -870,7 +929,13 @@ const A11Y_AUDIT_EXPR = `(() => {
     violations.push("missing non-empty <html lang> attribute");
   }
 
-  // 2. Every visible <img> has an alt attribute.
+  // 2. Document has a non-empty <title> (WCAG 2.4.2).
+  const title = (document.title || "").trim();
+  if (!title) {
+    violations.push("missing non-empty document <title>");
+  }
+
+  // 3. Every visible <img> has an alt attribute.
   let checkedImages = 0;
   for (const img of document.querySelectorAll("img")) {
     if (!isVisible(img)) continue;
@@ -880,7 +945,7 @@ const A11Y_AUDIT_EXPR = `(() => {
     }
   }
 
-  // 3. Every visible <button> and <a href> has a non-empty accessible name.
+  // 4. Every visible <button> and <a href> has a non-empty accessible name.
   let checkedControls = 0;
   for (const el of document.querySelectorAll("button, a[href]")) {
     if (!isVisible(el)) continue;
@@ -890,7 +955,47 @@ const A11Y_AUDIT_EXPR = `(() => {
     }
   }
 
-  // 4. No duplicate non-empty id attributes in the document.
+  // 5. Form controls (input except type=hidden/submit/button/reset/image, select, textarea)
+  //    must have an accessible name (<label for=id>, ancestor <label>, aria-label, aria-labelledby, or title).
+  let checkedFormControls = 0;
+  const ignoredInputTypes = new Set(["hidden", "submit", "button", "reset", "image"]);
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    const tag = (el.tagName || "").toLowerCase();
+    if (tag === "input") {
+      const inputType = (el.getAttribute("type") || "text").trim().toLowerCase();
+      if (ignoredInputTypes.has(inputType)) continue;
+    }
+    if (!isVisible(el)) continue;
+    checkedFormControls++;
+    if (!getFormControlAccessibleName(el)) {
+      violations.push("visible form control missing accessible name: " + describeEl(el));
+    }
+  }
+
+  // 6. Interactive ARIA roles (button, tab, menuitem) have a non-empty accessible name.
+  let checkedInteractiveRoles = 0;
+  const interactiveRoles = new Set(["button", "tab", "menuitem"]);
+  for (const el of document.querySelectorAll("[role]")) {
+    const role = (el.getAttribute("role") || "").trim().toLowerCase();
+    if (!interactiveRoles.has(role)) continue;
+    if (!isVisible(el)) continue;
+    checkedInteractiveRoles++;
+    if (!getAccessibleName(el)) {
+      violations.push('visible role="' + role + '" missing accessible name: ' + describeEl(el));
+    }
+  }
+
+  // 7. No nested interactive elements (<button> inside <a> or <a> inside <button>).
+  let checkedNestedInteractive = 0;
+  for (const el of document.querySelectorAll("a button, button a")) {
+    if (!isVisible(el)) continue;
+    checkedNestedInteractive++;
+    const tag = (el.tagName || "").toLowerCase();
+    const ancestor = tag === "button" ? el.closest("a") : el.closest("button");
+    violations.push("nested interactive element " + describeEl(el) + " inside " + describeEl(ancestor || el.parentElement));
+  }
+
+  // 8. No duplicate non-empty id attributes in the document.
   const idCounts = new Map();
   for (const el of document.querySelectorAll("[id]")) {
     const id = el.getAttribute("id");
@@ -903,7 +1008,7 @@ const A11Y_AUDIT_EXPR = `(() => {
     }
   }
 
-  // 5. No element uses positive tabindex > 0.
+  // 9. No element uses positive tabindex > 0.
   for (const el of document.querySelectorAll("[tabindex]")) {
     const raw = (el.getAttribute("tabindex") || "").trim();
     const val = Number.parseInt(raw, 10);
@@ -912,7 +1017,7 @@ const A11Y_AUDIT_EXPR = `(() => {
     }
   }
 
-  // 6. Visible aria-labelledby, aria-describedby, and aria-activedescendant IDREFs resolve cleanly.
+  // 10. Visible aria-labelledby, aria-describedby, and aria-activedescendant IDREFs resolve cleanly.
   let checkedAriaRefs = 0;
   for (const el of document.querySelectorAll("[aria-labelledby], [aria-describedby], [aria-activedescendant]")) {
     if (!isVisible(el)) continue;
@@ -938,8 +1043,12 @@ const A11Y_AUDIT_EXPR = `(() => {
 
   return {
     lang,
+    title,
     checkedImages,
     checkedControls,
+    checkedFormControls,
+    checkedInteractiveRoles,
+    checkedNestedInteractive,
     checkedIds: idCounts.size,
     checkedAriaRefs,
     violations

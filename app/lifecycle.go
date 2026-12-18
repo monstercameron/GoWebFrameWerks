@@ -92,6 +92,16 @@ func runBeforeUnloadCallback(ctx context.Context, fn func()) {
 // hidden or unloaded (wired automatically to observers.OnPageHide and
 // observers.OnBeforeUnload on first registration for ctx's runtime).
 //
+// Use app.OnBeforeUnload for synchronous last-chance state flushing (such as
+// persisting a storage.Draft to localStorage or queuing a beacon); it never
+// triggers a browser leave-confirmation prompt and recovers panics per callback
+// so remaining flush hooks still execute.
+//
+// For unsaved-changes leave-confirmation prompts (covering both in-app route
+// transitions and browser unload), use router.GuardDirty or router.GuardAutoSave
+// instead of calling the low-level web/observers.OnBeforeUnload(ctx, func() bool)
+// primitive directly.
+//
 // The returned cancel function unregisters fn immediately and is safe to call
 // multiple times. Registration is also automatically cleaned up when ctx's
 // rx.Owner disposes or ctx is cancelled.

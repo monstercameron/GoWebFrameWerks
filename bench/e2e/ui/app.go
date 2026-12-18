@@ -104,6 +104,7 @@ func homePage(ctx context.Context, _ *router.Context, bootPayload rx.Read[string
 			h.Input(
 				h.ID("dirty-input"),
 				h.Type("text"),
+				h.Attr("aria-label", "Dirty input"),
 				h.Attr("value", "initial"),
 				h.BindValue(inputSig),
 				h.OnInput(func(ev h.Event) {
@@ -207,6 +208,7 @@ func stressPage(ctx context.Context, _ *router.Context) h.Node {
 	cleanupCount := 0
 
 	return h.Section(
+		head.Title("GoWebFrameWerks E2E Stress"),
 		h.ID("stress-page"),
 		h.Button(
 			h.ID("run-stress-btn"),
@@ -260,6 +262,7 @@ func coiPage(ctx context.Context, _ *router.Context) h.Node {
 	status := rx.New("untested")
 
 	return h.Section(
+		head.Title("GoWebFrameWerks E2E COI"),
 		h.ID("coi-page"),
 		h.Button(
 			h.ID("test-sab-btn"),

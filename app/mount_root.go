@@ -21,7 +21,6 @@ import (
 // On non-Wasm targets, Mount returns the native stub result matching (*App).Mount.
 func Mount(selector string, root func(context.Context) h.Node, opts ...Option) error {
 	a := &App{
-		docFn:     DefaultDocument,
 		buildHash: "dev",
 	}
 	for _, opt := range opts {

@@ -307,6 +307,16 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 				l.rows = l.rows[:len(items)]
 			}
 			newLen := len(l.rows)
+			var orderV, contentV uint64
+			if orderChanged {
+				l.orderVer++
+				orderV = l.orderVer
+			}
+			contentChanged := orderChanged || len(updates) > 0
+			if contentChanged {
+				l.contentVer++
+				contentV = l.contentVer
+			}
 			l.mu.Unlock()
 
 			for _, u := range updates {
@@ -314,10 +324,10 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			}
 			if orderChanged {
 				l.lenSig.Set(newLen)
-				l.bumpOrder()
+				l.orderSig.setChecked(orderV)
 			}
-			if orderChanged || len(updates) > 0 {
-				l.bumpContent()
+			if contentChanged {
+				l.contentSig.setChecked(contentV)
 			}
 			return
 		}
@@ -353,11 +363,15 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 		newLen := len(newRows)
 		l.rows = newRows
 		l.byKey = newByKey
+		l.orderVer++
+		orderV := l.orderVer
+		l.contentVer++
+		contentV := l.contentVer
 		l.mu.Unlock()
 
 		l.lenSig.Set(newLen)
-		l.bumpOrder()
-		l.bumpContent()
+		l.orderSig.setChecked(orderV)
+		l.contentSig.setChecked(contentV)
 		return
 	}
 
@@ -441,6 +455,15 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 	newLen := len(newRows)
 	l.rows = newRows
 	l.byKey = newByKey
+	var orderV, contentV uint64
+	if orderChanged {
+		l.orderVer++
+		orderV = l.orderVer
+	}
+	if contentChanged {
+		l.contentVer++
+		contentV = l.contentVer
+	}
 	l.mu.Unlock()
 
 	for _, u := range updates {
@@ -453,10 +476,10 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 	}
 	l.lenSig.Set(newLen)
 	if orderChanged {
-		l.bumpOrder()
+		l.orderSig.setChecked(orderV)
 	}
 	if contentChanged {
-		l.bumpContent()
+		l.contentSig.setChecked(contentV)
 	}
 }
 
@@ -467,6 +490,11 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 	}
 	l.mu.Lock()
 	if isProduction {
+		if need := len(l.rows) + len(items); cap(l.rows) < need {
+			grown := make([]*keyedRow[K, T], len(l.rows), need)
+			copy(grown, l.rows)
+			l.rows = grown
+		}
 		backing := make([]keyedRow[K, T], len(items))
 		backIdx := 0
 		added := 0
@@ -492,11 +520,15 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 			return
 		}
 		newLen := len(l.rows)
+		l.orderVer++
+		orderV := l.orderVer
+		l.contentVer++
+		contentV := l.contentVer
 		l.mu.Unlock()
 
 		l.lenSig.Set(newLen)
-		l.bumpOrder()
-		l.bumpContent()
+		l.orderSig.setChecked(orderV)
+		l.contentSig.setChecked(contentV)
 		return
 	}
 	toAdd := make([]*keyedRow[K, T], 0, len(items))
@@ -541,17 +573,26 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 		l.mu.Unlock()
 		return
 	}
+	if need := len(l.rows) + len(toAdd); cap(l.rows) < need {
+		grown := make([]*keyedRow[K, T], len(l.rows), need)
+		copy(grown, l.rows)
+		l.rows = grown
+	}
 	for _, r := range toAdd {
 		idx := len(l.rows)
 		l.rows = append(l.rows, r)
 		l.byKey[r.key] = idx
 	}
 	newLen := len(l.rows)
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
 	l.lenSig.Set(newLen)
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 }
 
 // Prepend adds items to the beginning of the list.
@@ -945,9 +986,13 @@ func (l *KeyedList[K, T]) Clear() {
 	}
 	l.rows = nil
 	l.byKey = make(map[K]int)
+	l.orderVer++
+	orderV := l.orderVer
+	l.contentVer++
+	contentV := l.contentVer
 	l.mu.Unlock()
 
 	l.lenSig.Set(0)
-	l.bumpOrder()
-	l.bumpContent()
+	l.orderSig.setChecked(orderV)
+	l.contentSig.setChecked(contentV)
 }
