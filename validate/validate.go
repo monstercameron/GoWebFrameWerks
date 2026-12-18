@@ -329,7 +329,7 @@ func NewForm[T any](_ context.Context, initial T, schema *Schema[T]) *Form[T] {
 		initial: initial,
 		schema:  schema,
 		fields:  make(map[string]*fieldState),
-		valid:   rx.NewSignal(true),
+		valid:   rx.New(true),
 	}
 	if schema != nil {
 		for _, r := range schema.rules {
@@ -344,9 +344,9 @@ func NewForm[T any](_ context.Context, initial T, schema *Schema[T]) *Form[T] {
 				initVal = r.initialString(initial)
 			}
 			f.fields[r.name] = &fieldState{
-				value:   rx.NewSignal(initVal),
-				err:     rx.NewSignal(""),
-				touched: rx.NewSignal(false),
+				value:   rx.New(initVal),
+				err:     rx.New(""),
+				touched: rx.New(false),
 				initial: initVal,
 			}
 			f.order = append(f.order, r.name)
@@ -360,9 +360,9 @@ func (f *Form[T]) ensureFieldLocked(name string) *fieldState {
 		return fs
 	}
 	fs := &fieldState{
-		value:   rx.NewSignal(""),
-		err:     rx.NewSignal(""),
-		touched: rx.NewSignal(false),
+		value:   rx.New(""),
+		err:     rx.New(""),
+		touched: rx.New(false),
 	}
 	f.fields[name] = fs
 	f.order = append(f.order, name)

@@ -1,12 +1,12 @@
 # 01 — Getting Started
 
-GoWebFrameWerks `v0.1.0` targets **Go 1.25+** and compiles your shared UI code to both native Go (for SSR, streaming HTTP delivery, and headless unit tests) and `GOOS=js GOARCH=wasm` (for pure-Go browser execution). The root module `github.com/monstercameron/GoWebFrameWerks` has **zero external dependencies**.
+GoWebFrameWerks `v0.2.0` targets **Go 1.25+** and compiles your shared UI code to both native Go (for SSR, streaming HTTP delivery, and headless unit tests) and `GOOS=js GOARCH=wasm` (for pure-Go browser execution). The root module `github.com/monstercameron/GoWebFrameWerks` has **zero external dependencies**.
 
 ---
 
 ## Prerequisites
 
-- **Required:** Go `1.27.0` or newer (`go version`)
+- **Required:** Go `1.25.0` or newer (`go version`)
 - **Optional (for production size optimization):** `wasm-opt` (Binaryen) and/or TinyGo
 - **Optional (for running real `js/wasm` tests and Chromium E2E/benchmarks):** Node.js 20+
 
@@ -23,7 +23,7 @@ fw doctor
 ### Add the Framework Module
 
 ```powershell
-go get github.com/monstercameron/GoWebFrameWerks@v0.1.0
+go get github.com/monstercameron/GoWebFrameWerks@v0.2.0
 ```
 
 ### Install the `fw` CLI
@@ -31,7 +31,7 @@ go get github.com/monstercameron/GoWebFrameWerks@v0.1.0
 The CLI lives in its own isolated module (`cmd/fw/go.mod`) so CLI dependencies like `fsnotify` and pure-Go Brotli never pollute your application's `go.mod`:
 
 ```powershell
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.1.0
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.0
 ```
 
 ---
@@ -64,7 +64,7 @@ myapp/
 
 ## Minimal Single-Component CSR App
 
-For a small widget or single-page CSR app that does not need multi-route navigation, use `app.Mount` (or `app.NewRoot`) with concise helpers `h.T`, `h.Click`, and `h.Submit` (place `//go:build js && wasm` at the top of `client/main.go`):
+For a small widget or single-page CSR app that does not need multi-route navigation, use `app.Mount(selector, rootFn, opts...)` with canonical helpers `h.T`, `h.Click`, and `h.Submit` (place `//go:build js && wasm` at the top of `client/main.go`). For router-backed client mounts, pass `app.Mount("#app", nil, app.WithRouter(mux))`, and use `app.WithOnMount(devtools.Install)` to enable Chrome DevTools hooks under `-tags fwdev`:
 
 ```go
 package main

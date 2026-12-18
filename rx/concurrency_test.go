@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -74,7 +75,7 @@ func TestCrossRuntimeSharedSignalConcurrency(t *testing.T) {
 				}
 				// Peek/Get(Untracked) must always observe a valid written value.
 				_ = sig.Peek()
-				_ = target.memo.Get(rx.Untracked)
+				_ = target.memo.Get(rx.Untracked())
 			}
 		}(g)
 	}
@@ -86,7 +87,7 @@ func TestCrossRuntimeSharedSignalConcurrency(t *testing.T) {
 	if got := sig.Peek(); got != finalVal {
 		t.Fatalf("sig.Peek() = %d, want %d", got, finalVal)
 	}
-	if got := sig.Get(rx.Untracked); got != finalVal {
+	if got := sig.Get(rx.Untracked()); got != finalVal {
 		t.Fatalf("sig.Get(Untracked) = %d, want %d", got, finalVal)
 	}
 	for i, h := range harnesses {
@@ -125,7 +126,7 @@ func TestAfterFuncDisposalMountRace(t *testing.T) {
 			close(cancelDone)
 		}()
 
-		rt.BeginMount()
+		rxinternal.BeginMount(rt)
 		close(startCancel)
 
 		root.OnCleanup(func() {
@@ -150,7 +151,7 @@ func TestAfterFuncDisposalMountRace(t *testing.T) {
 			})
 		}
 
-		rt.EndMount()
+		rxinternal.EndMount(rt)
 		<-cancelDone
 
 		// Ensure disposal completes even if AfterFunc is still unwinding.
@@ -225,8 +226,8 @@ func TestCrossRuntimeMemoConcurrency(t *testing.T) {
 					rootA.Runtime().Flush()
 					rootC.Runtime().Flush()
 				}
-				_ = memoA.Get(rx.Untracked)
-				_ = memoB.Get(rx.Untracked)
+				_ = memoA.Get(rx.Untracked())
+				_ = memoB.Get(rx.Untracked())
 			}
 		}(g)
 	}
@@ -275,7 +276,7 @@ func TestSelectorConcurrentIsAndDispose(t *testing.T) {
 				child := rx.NewChildOwner(root)
 				childCtx := rx.WithOwner(ctx, child)
 				var matched atomic.Bool
-				rx.Watch(childCtx, func(tr *rx.Track) {
+				rx.WatchSync(childCtx, func(tr *rx.Track) {
 					matched.Store(sel.Is(tr, key))
 				})
 				if i%3 == 0 {
@@ -291,7 +292,7 @@ func TestSelectorConcurrentIsAndDispose(t *testing.T) {
 	// After concurrent churn, a fresh watcher on a clean key must still track accurately.
 	selected.Set(100)
 	var active atomic.Bool
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		active.Store(sel.Is(tr, 42))
 	})
 	if active.Load() {
@@ -314,7 +315,7 @@ func TestKeyedListConcurrentIndexSync(t *testing.T) {
 	}
 
 	var watchedIdx atomic.Int64
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		watchedIdx.Store(int64(idxRead3.Get(tr)))
 	})
 
@@ -345,7 +346,7 @@ func TestKeyedListConcurrentIndexSync(t *testing.T) {
 
 	// Final deterministic ordering must sync both IndexOf and watched lazy Index signal.
 	list.SetAll([]int{5, 4, 3, 2, 1})
-	if got := list.IndexOf(rx.Untracked, 3); got != 2 {
+	if got := list.IndexOf(rx.Untracked(), 3); got != 2 {
 		t.Fatalf("IndexOf(3) = %d, want 2", got)
 	}
 	if got := idxRead3.Peek(); got != 2 {

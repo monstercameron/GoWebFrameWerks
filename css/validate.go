@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/simdfast"
 )
 
 const hexDigits = "0123456789abcdef"
@@ -72,6 +73,12 @@ func ValidateCSSValue(val string) error {
 	if val == "" {
 		return errcode.New(errcode.SecRawCSSEscape, "css value must not be empty", nil)
 	}
+	// Fast SIMD rejection check: when val contains no disallowed delimiter/quote/
+	// escape/nul/'<' byte AND no '(' (required by url(, image-set(, expression(),
+	// it is guaranteed valid without a per-byte scan.
+	if simdfast.FindCSSUnsafeByte(val) < 0 && strings.IndexByte(val, '(') < 0 {
+		return nil
+	}
 	var inSingle, inDouble bool
 	n := len(val)
 	for i := 0; i < n; i++ {
@@ -135,6 +142,9 @@ func validatePropName(prop string) error {
 func validateSelectorOrQuery(s string) error {
 	if s == "" {
 		return errcode.New(errcode.SecRawCSSEscape, "css selector or query must not be empty", nil)
+	}
+	if simdfast.FindCSSUnsafeByte(s) < 0 {
+		return nil
 	}
 	var inSingle, inDouble bool
 	for i := 0; i < len(s); i++ {

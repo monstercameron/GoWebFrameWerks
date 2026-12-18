@@ -43,7 +43,7 @@ func (o *testObserver) OnRenderEnd(_ context.Context, status int, _ time.Duratio
 func TestHandlerSecurityHeadersAndCOI(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/", func(context.Context, *router.Context) h.Node {
-		return h.H1(h.Text("Home"))
+		return h.H1(h.T("Home"))
 	})
 	a := New(mux)
 
@@ -123,7 +123,7 @@ func TestHandlerAssetsAndAcceptEncoding(t *testing.T) {
 	}
 
 	mux := router.New()
-	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.Text("ok") })
+	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.T("ok") })
 	a := New(mux)
 	hnd := a.Handler(WithAssets(fsys))
 
@@ -229,7 +229,7 @@ func TestHandlerPWAHealthCSRAndRPC(t *testing.T) {
 	})
 
 	mux := router.New()
-	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.H1(h.Text("SSR Body")) })
+	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.H1(h.T("SSR Body")) })
 	a := New(mux, WithRPC(reg), WithBuildHash("v1"))
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -283,7 +283,7 @@ func TestHandlerPWAHealthCSRAndRPC(t *testing.T) {
 
 	// Buffered mode redirect
 	muxRedir := router.New()
-	muxRedir.Handle("/go", func(context.Context, *router.Context) h.Node { return h.Text("no") },
+	muxRedir.Handle("/go", func(context.Context, *router.Context) h.Node { return h.T("no") },
 		router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
 			return router.ExternalRedirect("https://example.org", http.StatusFound)
 		}))
@@ -403,9 +403,9 @@ func TestRenderToStreamSetsPerFlushWriteDeadline(t *testing.T) {
 			return "chunk-ok", nil
 		})
 		return h.Div(
-			h.Suspense(h.Span(h.Text("loading")), func(context.Context) h.Node {
+			h.Suspense(h.Span(h.T("loading")), func(context.Context) h.Node {
 				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Span(h.Text(v.Peek()))
+					return h.Span(h.T(v.Peek()))
 				})
 			}),
 		)

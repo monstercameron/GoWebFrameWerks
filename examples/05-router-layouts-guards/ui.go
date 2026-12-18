@@ -366,7 +366,7 @@ func navLink(rc *router.Context, href, matchPrefix, label string) h.Node {
 			css.Color("var(--accent-fg)"),
 			css.BorderColor("var(--accent)"),
 		),
-		h.Text(label),
+		h.T(label),
 	)
 }
 
@@ -416,7 +416,7 @@ func rootLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 						return h.Span(
 							navActiveBannerStyle,
 							h.Role("status"),
-							h.Text("Transitioning route..."),
+							h.T("Transitioning route..."),
 						)
 					},
 				),
@@ -452,7 +452,7 @@ func adminLayout(_ context.Context, rc *router.Context, outlet h.Node) h.Node {
 		h.Attr("data-layout", "admin"),
 		head.Title("Admin"),
 		head.Meta("robots", "noindex"),
-		h.H2(subheadingStyle, h.Text("Admin Console")),
+		h.H2(subheadingStyle, h.T("Admin Console")),
 		h.Nav(
 			navStyle,
 			h.Attr("aria-label", "Admin"),
@@ -470,8 +470,8 @@ func homePage(_ context.Context, _ *router.Context) h.Node {
 	return h.Div(
 		cardStyle,
 		head.Title("Home"),
-		h.H1(headingStyle, h.Text("Router, Nested Layouts, Guards & Loaders")),
-		h.P(bodyTextStyle, h.Text("Welcome to the graduated routing benchmark.")),
+		h.H1(headingStyle, h.T("Router, Nested Layouts, Guards & Loaders")),
+		h.P(bodyTextStyle, h.T("Welcome to the graduated routing benchmark.")),
 	)
 }
 
@@ -479,11 +479,11 @@ func loginPage(_ context.Context, _ *router.Context) h.Node {
 	return h.Div(
 		cardStyle,
 		head.Title("Sign In"),
-		h.H1(headingStyle, h.Text("Sign In")),
-		h.P(bodyTextStyle, h.Text("Please authenticate with role=admin to access /admin.")),
+		h.H1(headingStyle, h.T("Sign In")),
+		h.P(bodyTextStyle, h.T("Please authenticate with role=admin to access /admin.")),
 		h.Div(
 			actionsStyle,
-			router.Link("/admin?role=admin", primaryLinkStyle, h.Text("Continue as Admin")),
+			router.Link("/admin?role=admin", primaryLinkStyle, h.T("Continue as Admin")),
 		),
 	)
 }
@@ -492,8 +492,8 @@ func adminIndexPage(_ context.Context, _ *router.Context) h.Node {
 	return h.Div(
 		cardStyle,
 		head.Title("Admin Dashboard"),
-		h.H1(headingStyle, h.Text("Admin Dashboard")),
-		h.P(bodyTextStyle, h.Text("Protected by adminGuard and wrapped in root + admin layouts.")),
+		h.H1(headingStyle, h.T("Admin Dashboard")),
+		h.P(bodyTextStyle, h.T("Protected by adminGuard and wrapped in root + admin layouts.")),
 	)
 }
 
@@ -501,8 +501,8 @@ func adminUsersPage(_ context.Context, _ *router.Context) h.Node {
 	return h.Div(
 		cardStyle,
 		head.Title("Admin Users"),
-		h.H1(headingStyle, h.Text("Admin Users")),
-		h.P(bodyTextStyle, h.Text("Nested /admin/users route.")),
+		h.H1(headingStyle, h.T("Admin Users")),
+		h.P(bodyTextStyle, h.T("Nested /admin/users route.")),
 	)
 }
 
@@ -539,19 +539,19 @@ func (p *itemPage) View(_ context.Context) h.Node {
 			h.Button(
 				btnStyle,
 				h.Type("button"),
-				h.OnClick(func(_ h.Event) {
+				h.Click(func() {
 					next := "desc"
 					if p.rc.Query("sort") == "desc" {
 						next = "asc"
 					}
 					p.rc.SetQuery("sort", next, router.WithReplace(), router.WithScroll(false))
 				}),
-				h.Text("Toggle Sort"),
+				h.T("Toggle Sort"),
 			),
 			router.Link(
 				"/items/"+nextItemID(initial.ID)+"?sort=asc",
 				navLinkStyle,
-				h.Text("Next Item"),
+				h.T("Next Item"),
 			),
 		),
 	)
@@ -566,7 +566,7 @@ func nextItemID(cur string) string {
 }
 
 func editorPage(ctx context.Context, _ *router.Context) h.Node {
-	dirty := rx.NewSignal(false)
+	dirty := rx.New(false)
 	router.OnBeforeLeave(ctx, func(_ router.Location) bool {
 		return !dirty.Peek()
 	})
@@ -574,7 +574,7 @@ func editorPage(ctx context.Context, _ *router.Context) h.Node {
 	return h.Div(
 		cardStyle,
 		head.Title("Editor"),
-		h.H1(headingStyle, h.Text("Guarded Editor")),
+		h.H1(headingStyle, h.T("Guarded Editor")),
 		h.P(
 			bodyTextStyle,
 			h.BindText(func(t *rx.Track) string {
@@ -592,7 +592,7 @@ func editorPage(ctx context.Context, _ *router.Context) h.Node {
 					noticeStyle,
 					h.Role("status"),
 					h.Attr("data-guard-notice", "active"),
-					h.Text("Leave guard active: save or toggle clean before navigating away."),
+					h.T("Leave guard active: save or toggle clean before navigating away."),
 				)
 			},
 		),
@@ -606,10 +606,10 @@ func editorPage(ctx context.Context, _ *router.Context) h.Node {
 					css.Bg("var(--danger)"),
 					css.BorderColor("var(--danger)"),
 				),
-				h.OnClick(func(_ h.Event) {
+				h.Click(func() {
 					dirty.Set(!dirty.Peek())
 				}),
-				h.Text("Toggle Dirty"),
+				h.T("Toggle Dirty"),
 			),
 		),
 	)
@@ -623,11 +623,11 @@ func notFoundPage(_ context.Context, rc *router.Context) h.Node {
 			h.Div(
 				cardStyle,
 				head.Title("Not Found"),
-				h.H1(headingStyle, h.Text("404 Not Found")),
-				h.P(bodyTextStyle, h.Text("No route matched "+rc.Path(rx.Untracked))),
+				h.H1(headingStyle, h.T("404 Not Found")),
+				h.P(bodyTextStyle, h.T("No route matched "+rc.Path(rx.Untracked()))),
 				h.Div(
 					actionsStyle,
-					router.Link("/", navLinkStyle, h.Text("Back Home")),
+					router.Link("/", navLinkStyle, h.T("Back Home")),
 				),
 			),
 		),
@@ -646,11 +646,11 @@ func errorPage(_ context.Context, _ *router.Context, err error) h.Node {
 			h.Div(
 				cardStyle,
 				head.Title("Access Denied"),
-				h.H1(headingStyle, h.Text("403 Forbidden")),
-				h.P(noticeStyle, h.Text(msg)),
+				h.H1(headingStyle, h.T("403 Forbidden")),
+				h.P(noticeStyle, h.T(msg)),
 				h.Div(
 					actionsStyle,
-					router.Link("/login", primaryLinkStyle, h.Text("Sign In")),
+					router.Link("/login", primaryLinkStyle, h.T("Sign In")),
 				),
 			),
 		),

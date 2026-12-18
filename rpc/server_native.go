@@ -104,9 +104,9 @@ func LastEventID(ctx context.Context) string {
 	return v
 }
 
-// Use registers one or more Middleware functions on r. They run in registration
+// WithMiddleware registers one or more Middleware functions on r. They run in registration
 // order on both HTTP requests and in-process SSR dispatches.
-func Use(r Registrar, mw ...Middleware) {
+func WithMiddleware(r Registrar, mw ...Middleware) {
 	if r == nil {
 		panic(errcode.New(errcode.RPCUnregistered, "rpc registrar is nil", nil))
 	}

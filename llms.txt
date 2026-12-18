@@ -1,31 +1,184 @@
-# GoWebFrameWerks (`llms.txt`)
+# GoWebFrameWerks (`llms.txt` — `v0.2.0`)
 
-> Pure-Go, CSR-first full-stack web framework with Solid-style fine-grained reactivity (`rx`), pure-Go `syscall/js` DOM (`app`), sealed HTML builders (`h`), 7-layer typed CSS (`css`), stdlib-aligned routing (`router`), zero-codegen typed RPC (`rpc`), same-binary multi-core browser workers (`parallel`), and LLM-first CLI/MCP (`cmd/fw`).
+> Pure-Go, CSR-first full-stack WebAssembly web framework (`Go 1.25+`, zero external core deps, zero `reflect` in Wasm core, Strict CSP) with Solid-style fine-grained reactivity (`rx`), sealed HTML/SVG builders (`h`), 7-layer typed CSS (`css`), Go 1.22+ `ServeMux`-aligned routing (`router`), zero-codegen typed RPC & native gRPC-WS (`rpc`, `rpc/grpcws`), same-binary multi-core Web Workers (`parallel`), Chrome DevTools Wasm hooks (`devtools`), and LLM-first CLI/MCP (`cmd/fw`).
 
 ## Core Entry Points
-- Spec: [spec.md](./spec.md)
-- Agent & Go Style Guide: [AGENTS.md](./AGENTS.md)
-- Error Codes: [docs/error-codes.md](./docs/error-codes.md)
+- Technical Spec: [spec.md](./spec.md)
+- Engineering & Go Style Guide: [AGENTS.md](./AGENTS.md)
+- Canonical `FW-*` Error Codes: [docs/error-codes.md](./docs/error-codes.md)
+- Documentation Hub: [documentation/README.md](./documentation/README.md)
+- Scaling Go/Wasm & Strict-CSP JS Interop: [documentation/09-scaling-and-js-interop.md](./documentation/09-scaling-and-js-interop.md)
+- Live Showcase: https://monstercameron.github.io/GoWebFrameWerks/
+- Live Scaling Workbench (standalone `scale.wasm` + 100k-row Web Workers): https://monstercameron.github.io/GoWebFrameWerks/scale/
 
-## Quick Rules for LLMs Writing GoWebFrameWerks Code
-1. **Explicit `*rx.Track`:** Always pass `t` into `sig.Get(t)` inside reactive closures; use `sig.Peek()` or `sig.Get(rx.Untracked)` outside tracked reads. Never store/escape `*rx.Track`.
-2. **Components run once:** Create signals and memos in component constructors or setup bodies; attach reactive UI with `h.BindText`, `h.BindInt`, `h.BindAttr`, `h.If`, `h.Switch`, `h.For`, `css.When`, `css.BindPx`.
-3. **No raw `h.Class(string)` or dot-imports:** Always import `github.com/monstercameron/GoWebFrameWerks/h` as `h` and style elements with `css.Style(...)` / `css.When(...)` (or auditable `css.UnsafeExternalClass(...)`).
-4. **No global mutable signals in shared/SSR packages:** Scope shared state with `rx.Provide` / `rx.Use` on `ctx` or component structs.
-5. **Security by default:** URL attributes (`h.Href`, `h.Src`, `h.Action`) are automatically sanitized (`javascript:` blocked); `on*` and `srcdoc` attributes are rejected (use `h.OnClick`, `h.OnInput`, `h.OnSubmit`); `h.RawHTML` requires `sanitize.HTML(raw, policy)`.
-6. **Zero external dependencies in core & zero `reflect` in Wasm:** Keep `net/http`, `reflect`, `fmt`, `regexp`, and `encoding/json/v2` out of client `_wasm.go` code.
-7. **Post-mount effects only:** `rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) { ... })` runs post-mount on client and never during SSR.
-8. **Zero-codegen RPC:** Declare shared contracts on `rpc.NewRegistry()` with `rpc.Query`, `rpc.Action`, `rpc.Stream`; attach server handlers with `rpc.Handle(app, proc, fn)` and middleware with `rpc.Use(app, mw)`.
-9. **Multi-core browser compute:** Register CPU-heavy tasks in `parallel.NewRegistry()` with `parallel.Define` / `parallel.DefineStream` and attach `app.WithParallel(parallel.NewPool(reg))`.
+## One Canonical Name Per Concept (`v0.2.0`)
 
-## Packages
-- `rx`: `New`, `NewEqual`, `NewMemo`, `Effect`, `Batch`, `KeyedList`, `Resource`, `Action`, `Provide`, `Use`
-- `h`: `Div`, `Button`, `Input`, `Text`, `Int`, `Float`, `BindText`, `BindInt`, `BindValue`, `OnClick`, `If`, `IfElse`, `Switch`, `For`, `Await`, `Suspense`, `ErrorBoundary`, `Portal`
-- `css`: `Style`, `When`, `BindPx`, `BindPercent`, `BindProp`, `Reset`, `RootVars`, `Theme`, `Keyframes`, `RawDecl`, `UnsafeExternalClass`
-- `router`: `New`, `Handle`, `HandleIndex`, `Prefix`, `Layout`, `Page`, `Loaded`, `LoadedPage`, `WithGuard`, `KeepAlive`, `Link`
-- `rpc`: `NewRegistry`, `Query`, `Action`, `Stream`, `Handle`, `HandleStream`, `Use`, `Error`, `SetCookie`, `Upload`
-- `parallel`: `NewRegistry`, `NewPool`, `Define`, `DefineStream`, `Map`, `SyncList`, `Bytes`, `SharedRing`
-- `app`: `New`, `Mount`, `MountContext`, `Handler`, `RenderToString`, `RenderToStream`, `NewServer`, `ListenAndServe`, `Go`
-- `head`, `a11y`, `validate`, `sanitize`, `i18n`, `flags`, `anim`, `virtual`, `devtools`, `testkit`
+Use ONLY the canonical `v0.2.0` symbols below. All `v0.1.0` aliases were removed.
+
+| Concept | Canonical `v0.2.0` API | Do NOT Use (Removed) | Notes |
+| --- | --- | --- | --- |
+| Signal (comparable / custom eq) | `rx.New(v)` / `rx.NewEqual(v, eq)` | `rx.NewSignal`, `rx.NewSignalEqual` | Pass `t` to `sig.Get(t)` inside tracked closures |
+| Untracked signal read | `sig.Peek()` or `sig.Get(rx.Untracked())` | `rx.Untracked` (bare var) | `rx.Untracked()` is a zero-alloc function |
+| Immediate sync watcher | `rx.WatchSync(ctx, func(t *rx.Track) { ... })` | `rx.Watch` | Runs immediately & synchronously on **both SSR and client** |
+| Post-mount client side effect | `rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) { ... })` | — | Deferred post-mount, **client-only** (skipped on SSR; guarded by `FW-VET-EFFECT-SSR`) |
+| Scoped DI context key | `rx.NewKey[T]()` + `rx.Provide` / `rx.Use` / `rx.MustUse` | `rx.NewContextKey` | Request-isolated on SSR; zero global signals |
+| Resource SSR boot key | `rx.WithKey[T]("key")` | `rx.WithSSRKey` | Hydrates server-fetched resource via `__fw_boot` |
+| KeyedList reads & bulk replace | `list.All(t)`, `list.GetKey(t, k)`, `list.SetAll(items)` | `Items`, `GetByKey`, `Replace` | Also `UpdateKey`, `RemoveKey`, `MoveKey`, `Swap`, `Append`, `Clear`, `PeekAll` |
+| Static text node | `h.T("hello")` | `h.Text` | Zero `fmt`/`reflect`; use `h.Int(n)`, `h.Float(v, prec)` for numbers |
+| Click / Submit events | `h.Click(fn)` / `h.Submit(fn)` (zero-arg) or `h.On("click", func(e h.Event), opts...)` / `h.On("submit", func(e h.Event), h.Prevent())` | `h.OnClick`, `h.OnSubmit` | `h.Submit` auto-calls `preventDefault()`; `h.OnInput`, `h.OnChange`, `h.OnKeyDown` take `func(h.Event)` |
+| Active router context | `router.From(ctx)` | `router.Use` | Returns `*router.Context` (or `nil` outside router) |
+| RPC server middleware | `rpc.WithMiddleware(a, mw...)` | `rpc.Use` | Runs identically on HTTP and in-process SSR dispatches |
+| RPC client action binding | `actionDef.Bind(ctx, opts...)` | `actionDef.Use` | Returns `*rx.Action[In, Out]` scoped to `ctx`'s `Owner` |
+| Client mount / full-stack app | `app.Mount("#app", RootFn, opts...)` or `app.Mount("#app", nil, app.WithRouter(mux), app.WithOnMount(fn))`; `app.New(mux, opts...)` for SSR+CSR | `app.NewRoot`, `app.MountNode` | `RootFn` has signature `func(context.Context) h.Node` |
+| Worker pool observability | `pool.WorkerCount()`, `pool.UsingWebWorkers()`, `pool.FallbackReason()` | — | Real Web Workers work on static hosts with **no** `COOP`/`COEP` (only `SharedRing` needs COI); fallback warns `FW-PARALLEL-FALLBACK` |
+| Chrome DevTools (`-tags fwdev`) | `devtools.Install(ctx)`, `devtools.Memory()`, `devtools.TraceSpan`, `devtools.TraceMarker` | — | 0 bytes outside `-tags fwdev`; adds Performance `GoWebFrameWerks` tracks, Go GC markers, `window.devtoolsFormatters`, `__FW_DEVTOOLS__.inspect($0)` / `.memory()` / `.traceUpdates(true)` |
+
+## Rules for LLMs Generating GoWebFrameWerks Code
+
+1. **Explicit `*rx.Track`:** Always pass `t` into `sig.Get(t)` inside reactive closures (`rx.NewMemo`, `rx.WatchSync`, `rx.Effect`, `h.BindText`, `h.If`, `css.When`). Outside reactive closures, call `sig.Peek()` or `sig.Get(rx.Untracked())`. Never pass `nil` or escape `*rx.Track` (`FW-RX-STALE-TRACK`).
+2. **`rx.WatchSync` vs `rx.Effect`:** Use `rx.NewMemo` for derived values, `rx.WatchSync` for immediate synchronous reactive bindings/DOM bridges (runs on SSR and client), and `rx.Effect` **only** for post-mount client-only side effects (never for computing initial SSR state — `FW-VET-EFFECT-SSR`).
+3. **Components run once:** Allocate signals and memos in component constructors/bodies; attach reactive DOM with `h.BindText`, `h.BindInt`, `h.BindValue`, `h.BindAttr`, `h.If`, `h.Switch`, `h.For`, `css.When`, `css.BindPx`, `css.BindPercent`, `css.BindProp`.
+4. **No raw `h.Class(string)` or dot-imports:** Import `github.com/monstercameron/GoWebFrameWerks/h` as `h` and style with `css.Style(...)` / `css.When(...)` (or auditable `css.UnsafeExternalClass(...)`). Always wrap `h.Tr` in `h.Tbody` inside `h.Table`.
+5. **Zero global mutable signals in shared/SSR packages:** Scope shared state inside component structs or request-scoped `rx.Provide`/`rx.Use` (`FW-VET-GLOBAL-SIGNAL`).
+6. **Strict CSP & XSS defense by default:** URL attributes (`h.Href`, `h.Src`, `h.Action`) auto-sanitize (`FW-SEC-UNSAFE-URL`); `on*`, `srcdoc`, and raw `style` attributes are blocked (`FW-SEC-UNSAFE-ATTR`); `h.RawHTML` requires `sanitize.SafeHTML`. Never block inside DOM event handlers (`FW-APP-BLOCKING-HANDLER`) — offload async work via `app.Go(ctx, fn)` or `rx.Action`.
+7. **Zero `reflect`/`fmt`/`regexp`/`net/http` in Wasm core:** Put `syscall/js` in `*_wasm.go` (`//go:build js && wasm`) and `net/http`/DB code in `*_native.go` (`//go:build !js || !wasm`).
+8. **Scale cleanly:** Virtualize lists > 100 rows with `virtual.List`, preserve hot views with `router.KeepAlive()`, keep 100k-row datasets in `parallel` workers or `web/storage/idb` as flat pointer-free buffers transferred via zero-copy `parallel.Bytes`, and split large products into separate `.wasm` entrypoints.
+
+## Canonical Go Snippets
+
+### 1. Minimal Single-Component CSR App + Chrome DevTools (`client/main.go`, `//go:build js && wasm`)
+
+```go
+package main
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/devtools"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+var btnStyle = css.Style(css.PaddingX(css.Rem(1)), css.PaddingY(css.Rem(0.5)), css.Radius(css.Px(8)), css.CursorPointer())
+
+func Counter(ctx context.Context) h.Node {
+	count := rx.New(0).DevKey("counter.value")
+	doubled := rx.NewMemo(ctx, func(t *rx.Track) int { return count.Get(t) * 2 })
+	return h.Main(
+		h.H1(h.T("Counter")),
+		h.P(h.T("Count: "), h.Span(h.BindInt(count.Get)), h.T(" (2x = "), h.Span(h.BindInt(doubled.Get)), h.T(")")),
+		h.Button(btnStyle, h.Type("button"), h.Click(func() { count.Update(func(n int) int { return n + 1 }) }), h.T("+1")),
+	)
+}
+
+func main() {
+	// devtools.Install compiles to 0 bytes outside -tags fwdev.
+	_ = app.Mount("#app", Counter, app.WithOnMount(devtools.Install))
+}
+```
+
+### 2. Router (`router.From`), RPC (`rpc.WithMiddleware`, `ActionDef.Bind`) & Full-Stack `app.New`
+
+```go
+package myapp
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+var RPC = rpc.NewRegistry()
+var SaveNote = rpc.Action[string, string](RPC, "notes.save")
+
+func NewApp(mw rpc.Middleware) *app.App {
+	mux := router.New()
+	mux.Handle("/notes/{id}", func(ctx context.Context, _ *router.Context) h.Node {
+		rc := router.From(ctx)
+		idSig := rc.PathValueSignal("id")
+		text := rx.New("")
+		save := SaveNote.Bind(ctx)
+		return h.Form(
+			h.Submit(func() { save.Submit(text.Peek()) }),
+			h.P(h.BindText(func(t *rx.Track) string { return "Note #" + idSig.Get(t) })),
+			h.Input(h.Type("text"), h.BindValue(text)),
+			h.Button(h.Type("submit"), h.T("Save")),
+		)
+	})
+	a := app.New(mux, app.WithRPC(RPC))
+	if mw != nil {
+		rpc.WithMiddleware(a, mw)
+	}
+	return a
+}
+```
+
+### 3. Strict-CSP Third-Party JS Widget Interop (`h.ElRef` + `h.Ref` + `h.OnMount` + `rx.WatchSync` + `rx.OnCleanup`)
+
+```go
+package widget
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// Mount a same-origin ('self') JS widget into a dedicated empty container.
+// Put syscall/js calls in *_wasm.go (calling el.JS(), app.Go for async callbacks,
+// widget.Call("destroy") + js.Func.Release() inside rx.OnCleanup) and a no-op stub in *_native.go.
+func ChartHost(series rx.Read[[]float64], pushToJS func(el *h.ElRef, pts []float64), teardown func()) h.Node {
+	var hostRef h.ElRef
+	return h.Div(
+		h.Ref(&hostRef),
+		h.OnMount(func(mCtx context.Context, el *h.ElRef) {
+			rx.WatchSync(mCtx, func(t *rx.Track) {
+				pushToJS(el, series.Get(t))
+			})
+			rx.OnCleanup(mCtx, teardown)
+		}),
+	)
+}
+```
+
+### 4. Multi-Core Same-Binary Web Workers (`parallel`) + Static-Hosting Observability
+
+```go
+package workers
+
+import (
+	"strconv"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/parallel"
+)
+
+// Works on plain static hosting (GitHub Pages, S3, Netlify) without COOP/COEP
+// when booted via window.__FW_LOADER__. Only parallel.SharedRing needs COOP/COEP.
+func PoolStatus(pool *parallel.Pool) h.Node {
+	if pool.UsingWebWorkers() {
+		return h.Span(h.T("Web Workers: " + strconv.Itoa(pool.WorkerCount())))
+	}
+	return h.Span(h.T("Fallback (" + pool.FallbackReason() + ")"))
+}
+```
+
+## Package Map
+- `rx`: `New`, `NewEqual`, `NewMemo`, `NewMemoEqual`, `WatchSync`, `Effect`, `OnCleanup`, `Batch`, `Flush`, `Untracked()`, `Const`, `KeyedList` (`All`, `GetKey`, `SetAll`, `UpdateKey`, `RemoveKey`, `MoveKey`, `Swap`, `Append`, `Clear`, `PeekAll`), `Selector`, `Resource` (`WithKey`, `WithInitial`, `WithKeepPrevious`), `Action`, `NewKey`, `Provide`, `Use`, `MustUse`
+- `h`: `Div`, `Main`, `Section`, `Button`, `Form`, `Input`, `Table`, `Tbody`, `T`, `Int`, `Float`, `BindText`, `BindInt`, `BindValue`, `BindChecked`, `BindAttr`, `BindBoolAttr`, `Click`, `Submit`, `On`, `OnInput`, `OnChange`, `OnKeyDown`, `ElRef`, `Ref`, `OnMount`, `If`, `IfElse`, `Switch`, `For`, `Await`, `Suspense`, `ErrorBoundary`, `Portal`, `RawHTML`
+- `css`: `Style`, `When`, `BindPx`, `BindPercent`, `BindProp`, `Reset`, `RootVars`, `Theme`, `Keyframes`, `FontFace`, `ImportLayered`, `RawDecl`, `UnsafeExternalClass`
+- `router`: `New`, `From`, `Handle`, `HandleIndex`, `Prefix`, `Layout`, `Page`, `Loaded`, `LoadedPage`, `WithGuard`, `KeepAlive`, `RevalidateOnQuery`, `OnBeforeLeave`, `Link`, `IsActive`
+- `rpc` / `rpc/grpcws`: `NewRegistry`, `Query`, `Action`, `Stream`, `Handle`, `HandleStream`, `WithMiddleware`, `ActionDef.Bind`, `Error`, `SetCookie`, `Upload`; `grpcws` (`NewServer`, `Dial`, `Unary`, `OpenBidiStream`, `NewUpstreamProxy`)
+- `parallel`: `NewRegistry`, `NewPool`, `Define`, `DefineStream`, `Map`, `SyncList`, `Bytes`, `SharedRing`, `WorkerCount`, `UsingWebWorkers`, `FallbackReason`
+- `app`: `New`, `Mount`, `WithRouter`, `WithOnMount`, `WithRPC`, `WithParallel`, `WithDocument`, `WithGlobalCSS`, `WithI18n`, `WithFlags`, `Handler`, `RenderToString`, `RenderToStream`, `NewServer`, `ListenAndServe`, `Go`
+- `devtools` (`-tags fwdev`): `Install`, `Signals`, `SetSignal`, `CausalTrace`, `LastError`, `Memory`, `PerfTrace`, `TraceSpan`, `TraceMarker`, `SetPerfTracksEnabled`, `SetTraceUpdatesEnabled`
+- `head`, `a11y`, `validate`, `sanitize`, `i18n`, `flags`, `anim`, `virtual`, `testkit`
 - `web/*`: `cache`, `storage`, `storage/idb`, `pwa`, `realtime`, `observers`, `device`, `graphics`, `crypto`, `intl`, `workers`
 - `cmd/fw`: `new`, `dev`, `mcp`, `build`, `release`, `export`, `test`, `vet`, `size`, `buildreport`, `import`, `symbolicate`, `reprobuild`, `doctor`, `check`, `doclint`

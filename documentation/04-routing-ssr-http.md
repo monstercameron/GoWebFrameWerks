@@ -103,7 +103,7 @@ func rootLayout(ctx context.Context, _ *router.Context, outlet h.Node) h.Node {
 
 - **Guard results:** `router.Allow()`, `router.Deny(err)` (if `err` implements `HTTPStatus() int`, SSR responds with that exact HTTP status), `router.SafeLocalRedirect(target, fallback, status)` (prevents open redirects), and `router.ExternalRedirect(rawURL, status)`. Cyclic redirects stop at depth 8 with `FW-ROUTER-REDIRECT-LOOP`.
 - **Unsaved changes guard:** Register `router.OnBeforeLeave(ctx, func(to router.Location) bool { ... })` inside a component to prompt before leaving.
-- **Reactive links & params:** Use `router.Link(href, items...)`, `router.IsActive(ctx, "/items", false)`, `rc.PathValueSignal("id")`, `rc.QuerySignal("sort")`, `rc.Navigate("/next", router.WithReplace())`, `rc.SetQuery("sort", "desc")`, `rc.Back()`, and `rc.Forward()`.
+- **Reactive links, lookup & params:** Retrieve the active `*router.Context` anywhere in a component subtree with `router.From(ctx)`. Use `router.Link(href, items...)`, `router.IsActive(ctx, "/items", false)`, `rc.PathValueSignal("id")`, `rc.QuerySignal("sort")`, `rc.Navigate("/next", router.WithReplace())`, `rc.SetQuery("sort", "desc")`, `rc.Back()`, and `rc.Forward()`.
 - **Component lifecycle:** `router.Page` and `router.LoadedPage` wrap structs implementing `router.Component` (`Render(ctx) h.Node`), preserving component instances cleanly with `router.KeepAlive()`.
 
 See [examples/05-router-layouts-guards/ui.go](../examples/05-router-layouts-guards/ui.go) for a complete multi-layout example.
@@ -112,12 +112,14 @@ See [examples/05-router-layouts-guards/ui.go](../examples/05-router-layouts-guar
 
 ## Application Wiring & SSR (`app`)
 
-Construct a shared application with `app.New(mux, opts...)` (or `app.NewRoot(rootFn, opts...)` for single-view apps).
+Construct a shared full-stack application with `app.New(mux, opts...)`, or boot directly on the client with `app.Mount(selector, rootFn, opts...)` (single-component `app.Mount("#app", MyApp)` or router-backed `app.Mount("#app", nil, app.WithRouter(mux), app.WithOnMount(fn))`).
 
 ### Shared `app.Option`s
 
 | Option | Purpose |
 | --- | --- |
+| `app.WithRouter(mux)` | Attach a `*router.Mux` when using `app.Mount("#app", nil, app.WithRouter(mux))` or `app.New(nil, app.WithRouter(mux))`. |
+| `app.WithOnMount(fn)` | Run a callback synchronously right after initial DOM mount or hydration completes (for example, `app.WithOnMount(devtools.Install)`). |
 | `app.WithDocument(fn)` | Customize the outer `<html>` shell (`app.DefaultDocument` is used by default). |
 | `app.WithGlobalCSS(rules...)` | Attach `css.Reset`, `css.RootVars`, `css.Theme`, `css.Keyframes`, `css.FontFace`. |
 | `app.WithRPC(reg)` | Bind a shared `*rpc.Registry` for SSR in-process dispatch and `/_fw/rpc/*` HTTP routing. |

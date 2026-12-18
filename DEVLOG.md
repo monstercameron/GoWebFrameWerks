@@ -4,6 +4,37 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v0.2.0 — Canonical API Refinement, Real Static-Host Web Workers, Scaling Workbench, Chrome DevTools Hooks & SIMD (`2026-12-18`)
+
+### API Refinement (One Canonical Name Per Concept)
+- Eliminated duplicate aliases across `rx` (`New`, `NewEqual`, `NewKey`, `WithKey`, `Untracked()`, `WatchSync` vs `Effect`, `KeyedList.All`/`GetKey`/`SetAll`), `h` (`T`, `Click`, `Submit`, `On`), `router` (`router.From(ctx)`, trailing `/index.html` normalization), `rpc` (`rpc.WithMiddleware`, `ActionDef.Bind`), and `app` (unified `app.Mount(selector, root, opts...)` with zero `internal/view` leak, `app.WithRouter`, `app.WithOnMount`).
+- Moved internal framework plumbing (`NewChildOwners`, `WatchWithOwner`, `SetAfterFlush`, `BeginMount`, `EndMount`, `DeferEffects`, `SetBootData`, `BootData`) into `internal/rxinternal`.
+- Added `FW-VET-EFFECT-SSR` to `fw vet` and `FW-PARALLEL-FALLBACK` to `internal/errcode` + `parallel.Pool` (`WorkerCount()`, `UsingWebWorkers()`, `FallbackReason()`).
+- Made SemVer-per-commit mandatory in `AGENTS.md` §6.
+
+### Chrome DevTools Wasm Integration (`-tags fwdev`, 0 bytes in default/prod)
+- Implemented Performance Panel Extensibility API (`console.timeStamp` + `performance.measure`/`performance.mark` under `trackGroup: "GoWebFrameWerks"` across `Reactivity`, `DOM`, `Router`, `RPC`, `Workers`, `Go GC`), 250ms Go GC & Wasm linear memory observer, Strict-CSP-safe JsonML `window.devtoolsFormatters`, JS `WeakMap`-backed `__FW_DEVTOOLS__.inspect($0)`, CSSOM `.highlight(el)`, and `.traceUpdates(true)` DOM flash overlays.
+
+### Real Web Workers on Static Hosting & Standalone Scaling Workbench (`/docs/scale/`)
+- Upgraded `docs/index.html`, `docs/scale/index.html`, and `cmd/fw` `LoaderJS()` to compile `.wasm` once via `WebAssembly.compileStreaming` and spawn real same-binary Web Workers via `window.__FW_LOADER__.spawnWorker()` without requiring `COOP`/`COEP` (which remains required only for `SharedRing`).
+- Built standalone `scale-demo/` -> `docs/scale/scale.wasm` (`5.38 MiB` raw / `1.40 MiB` gzip) demonstrating multi-binary area splitting, 100k off-thread worker SoA queries, `virtual.List`, 1-vs-N worker speedup, live `runtime.ReadMemStats` + `WebAssembly.Memory` high-water-mark HUD, and Strict-CSP JS Canvas widget interop (`docs/scale/chart_widget.js`).
+- Replaced `crypto/sha256` with pure-Go FIPS 180-4 SHA-256 in `site/` and built `docs/app.wasm` with `GOEXPERIMENT=nojsonv2,simd`, dropping `docs/app.wasm` from `10.13 MB` down to `~8.7 MiB` raw (`~2.19 MiB` gzip).
+- Added [documentation/09-scaling-and-js-interop.md](./documentation/09-scaling-and-js-interop.md).
+
+### Real Bugs Caught & Fixed During `v0.2.0` Profiling
+1. **Permanent `MutationObserver({ subtree: true })` on CSR/Completed Pages (`app/hydrate_wasm.go`):** Removing `app.MountNode` revealed `startStreamObserver` kept a `MutationObserver` on `document.body` with `subtree: true` forever even on CSR apps. Fixed to skip attaching when `readyState != "loading"` and no `[data-fw-suspense]` placeholders exist, observe `body` with `subtree: false`, and auto-disconnect on completion.
+2. **`compSlab` Pointer Retention in `rx/signal.go`:** `compNode.finishDispose()` cleared `runFn`/`runner` but left `owner`/`rt`/`memo`/`inlineTrack` non-nil, allowing a single long-lived node in a 64-item `compSlab` to pin an entire 1,000-element `Owner` slab in GC. Clearing all 4 pointers in `finishDispose()` cut cold `krause-create-1k` by `-51 ms` and P95 by `-150 ms`.
+
+### Go 1.27+ `simd/archsimd` Optimization (`internal/simdfast`) & Fresh Chromium Benchmarks
+- Built zero-`fmt`/zero-`reflect` hardware SIMD kernels (`internal/simdfast`: `[math/bits simd/archsimd unsafe]`) for **ARM64 NEON**, **Wasm `simd128`**, and **AMD64 AVX2** with pure-Go Go 1.25+ scalar fallback, wired into `app`, `css`, `sanitize`, and `scale-demo`.
+- **ARM64 NEON vs. Scalar (`go1.27.3 windows/arm64`, `0 B/op`, `0 allocs/op`):** `FindCSSUnsafeByte` **25.18×** (`34.6 GB/s`), `CountMatchingUint8` **14.75×** (`37.8 GB/s`), `FindHTMLEscapeText` **12.80×** (`31.6 GB/s`), `FindURLSpecialByte` **12.21×** (`27.4 GB/s`), `FindHTMLEscapeAttr` **9.73×** (`26.2 GB/s`), `SumUint32` **2.73×** (`36.3 GB/s`).
+- **Real Chromium `v0.2.0` (`GOEXPERIMENT=nojsonv2,simd`, 3 warmups + 15 iters, 23/23 DOM parity, 0 `SANITY_WARN`):**
+  - Overall: **`1.48×`** GeoMean vs. React 19.2.4 (`14/23` faster-or-tied, `7/23` `>= 2×`), **`2.60×`** GeoMean vs. Vanilla JS.
+  - Updates subset (16): **`2.15×`** GeoMean vs. React 19.2.4 (`krause-swap-rows` **`3.2 ms` = `14.09×` React / `0.94×` Vanilla**, `krause-clear-1k` **`4.3 ms` = `3.21×`**, `krause-remove-row` **`3.4 ms` = `2.56×`**, `krause-select-row` **`13.2 ms` = `1.85×` / `0.99×` Vanilla**, `deep-update` **`0.6 ms` = `4.17×`**).
+  - Mount subset (7): **`0.63×`** GeoMean vs. React 19.2.4 / **`2.95×`** GeoMean vs. Vanilla JS (`deep-render` `6.8 ms` / `0.90×` React, `core-append` `5.6 ms` / `0.88×` React, `content-render` `9.0 ms` / `0.86×` React, `core-list-render` `10.5 ms`, `krause-create-1k` `106.3 ms`).
+
+---
+
 ## v0.1.0 — Initial Implementation & Architecture Bring-Up (2026-12-17)
 
 ### Foundation & Tooling Milestones

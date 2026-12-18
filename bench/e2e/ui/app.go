@@ -36,15 +36,15 @@ func NewApp(opts ...app.Option) *app.App {
 			cardStyle,
 			h.Attr("data-e2e-shell", "1"),
 			h.Nav(
-				h.A(h.Href("/"), h.Text("Home")),
-				h.Text(" | "),
-				h.A(h.Href("/stream"), h.Text("Stream")),
-				h.Text(" | "),
-				h.A(h.Href("/parallel"), h.Text("Parallel")),
-				h.Text(" | "),
-				h.A(h.Href("/stress"), h.Text("Stress")),
-				h.Text(" | "),
-				h.A(h.Href("/coi"), h.Text("COI")),
+				h.A(h.Href("/"), h.T("Home")),
+				h.T(" | "),
+				h.A(h.Href("/stream"), h.T("Stream")),
+				h.T(" | "),
+				h.A(h.Href("/parallel"), h.T("Parallel")),
+				h.T(" | "),
+				h.A(h.Href("/stress"), h.T("Stress")),
+				h.T(" | "),
+				h.A(h.Href("/coi"), h.T("COI")),
 			),
 			outlet,
 		)
@@ -78,13 +78,13 @@ func loadHomePayload(_ context.Context, _ *router.Context) (string, error) {
 }
 
 func homePage(ctx context.Context, _ *router.Context, bootPayload rx.Read[string]) h.Node {
-	count := rx.NewSignal(0)
-	inputSig := rx.NewSignal("initial")
+	count := rx.New(0)
+	inputSig := rx.New("initial")
 
 	return h.Section(
 		head.Title("GoWebFrameWerks E2E Home"),
 		h.ID("home-page"),
-		h.H1(h.ID("home-title"), h.Text("E2E Integration Suite")),
+		h.H1(h.ID("home-title"), h.T("E2E Integration Suite")),
 		h.Div(
 			h.ID("counter-section"),
 			h.Span(h.ID("count-val"), h.BindText(func(t *rx.Track) string {
@@ -93,8 +93,8 @@ func homePage(ctx context.Context, _ *router.Context, bootPayload rx.Read[string
 			h.Button(
 				h.ID("inc-btn"),
 				h.Type("button"),
-				h.Text("Increment"),
-				h.OnClick(func(h.Event) {
+				h.T("Increment"),
+				h.Click(func() {
 					count.Set(count.Peek() + 1)
 				}),
 			),
@@ -114,7 +114,7 @@ func homePage(ctx context.Context, _ *router.Context, bootPayload rx.Read[string
 		),
 		h.Div(
 			h.ID("security-section"),
-			h.A(h.ID("xss-link"), h.Href("javascript:alert(1)"), h.Text("Blocked JS Link")),
+			h.A(h.ID("xss-link"), h.Href("javascript:alert(1)"), h.T("Blocked JS Link")),
 			h.Span(h.ID("boot-xss-echo"), h.BindText(func(t *rx.Track) string {
 				return bootPayload.Get(t)
 			})),
@@ -127,7 +127,7 @@ func homePage(ctx context.Context, _ *router.Context, bootPayload rx.Read[string
 				h.ID("lang-btn"),
 				h.Type("button"),
 				h.BindText(i18n.BindT(ctx, "switch_lang")),
-				h.OnClick(func(h.Event) {
+				h.Click(func() {
 					if i18n.Locale(ctx).Peek() == "en" {
 						i18n.SetLocale(ctx, "ar")
 					} else {
@@ -153,7 +153,7 @@ func streamPage(ctx context.Context, _ *router.Context) h.Node {
 		head.Title("GoWebFrameWerks E2E Stream"),
 		h.ID("stream-page"),
 		h.Suspense(
-			h.Div(h.ID("stream-fallback"), h.Text("Loading stream...")),
+			h.Div(h.ID("stream-fallback"), h.T("Loading stream...")),
 			func(ctx context.Context) h.Node {
 				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
 					return h.Div(h.ID("stream-resolved"), h.BindText(v.Get))
@@ -164,8 +164,8 @@ func streamPage(ctx context.Context, _ *router.Context) h.Node {
 }
 
 func parallelPage(ctx context.Context, _ *router.Context) h.Node {
-	status := rx.NewSignal("idle")
-	result := rx.NewSignal("")
+	status := rx.New("idle")
+	result := rx.New("")
 
 	return h.Section(
 		head.Title("GoWebFrameWerks E2E Parallel"),
@@ -173,8 +173,8 @@ func parallelPage(ctx context.Context, _ *router.Context) h.Node {
 		h.Button(
 			h.ID("run-worker-btn"),
 			h.Type("button"),
-			h.Text("Run Worker Task"),
-			h.OnClick(func(h.Event) {
+			h.T("Run Worker Task"),
+			h.Click(func() {
 				status.Set("running")
 				app.Go(ctx, func(gctx context.Context) {
 					payload := make(parallel.Bytes, 4096)
@@ -198,11 +198,11 @@ func parallelPage(ctx context.Context, _ *router.Context) h.Node {
 }
 
 func stressPage(ctx context.Context, _ *router.Context) h.Node {
-	show := rx.NewSignal(false)
-	cycles := rx.NewSignal(0)
-	mounts := rx.NewSignal(0)
-	cleanups := rx.NewSignal(0)
-	status := rx.NewSignal("idle")
+	show := rx.New(false)
+	cycles := rx.New(0)
+	mounts := rx.New(0)
+	cleanups := rx.New(0)
+	status := rx.New("idle")
 	mountCount := 0
 	cleanupCount := 0
 
@@ -211,8 +211,8 @@ func stressPage(ctx context.Context, _ *router.Context) h.Node {
 		h.Button(
 			h.ID("run-stress-btn"),
 			h.Type("button"),
-			h.Text("Run 1000x Mount/Unmount"),
-			h.OnClick(func(h.Event) {
+			h.T("Run 1000x Mount/Unmount"),
+			h.Click(func() {
 				status.Set("running")
 				// Run outside OnClick's implicit rx.Batch so every true->false cycle
 				// performs a real DOM mount, OnMount callback, owner disposal, and unmount.
@@ -250,22 +250,22 @@ func stressPage(ctx context.Context, _ *router.Context) h.Node {
 				h.OnMount(func(_ context.Context, _ *h.ElRef) {
 					mountCount++
 				}),
-				h.Button(h.Type("button"), h.Text("Child"), h.OnClick(func(h.Event) {})),
+				h.Button(h.Type("button"), h.T("Child"), h.Click(func() {})),
 			)
 		}),
 	)
 }
 
 func coiPage(ctx context.Context, _ *router.Context) h.Node {
-	status := rx.NewSignal("untested")
+	status := rx.New("untested")
 
 	return h.Section(
 		h.ID("coi-page"),
 		h.Button(
 			h.ID("test-sab-btn"),
 			h.Type("button"),
-			h.Text("Test SharedRing"),
-			h.OnClick(func(h.Event) {
+			h.T("Test SharedRing"),
+			h.Click(func() {
 				ring, err := parallel.NewSharedRing(256)
 				if err != nil {
 					status.Set("err:" + err.Error())

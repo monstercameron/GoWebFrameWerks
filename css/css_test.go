@@ -256,7 +256,7 @@ func TestMergeSheets(t *testing.T) {
 }
 
 func TestWhenAndWithWhenSublayer(t *testing.T) {
-	active := rx.NewSignal(true)
+	active := rx.New(true)
 
 	item := css.When(
 		active.Get,
@@ -268,11 +268,11 @@ func TestWhenAndWithWhenSublayer(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected view.DynamicStyleItem, got %T", item)
 	}
-	if !dyn.When(rx.Untracked) {
+	if !dyn.When(rx.Untracked()) {
 		t.Fatalf("expected dyn.When to be true")
 	}
 	active.Set(false)
-	if dyn.When(rx.Untracked) {
+	if dyn.When(rx.Untracked()) {
 		t.Fatalf("expected dyn.When to be false")
 	}
 
@@ -313,28 +313,28 @@ func TestWhenAndWithWhenSublayer(t *testing.T) {
 	}
 
 	nilWhen := css.When(nil, css.DisplayNone()).(view.DynamicStyleItem)
-	if nilWhen.When(rx.Untracked) {
+	if nilWhen.When(rx.Untracked()) {
 		t.Fatalf("expected nil cond to evaluate false")
 	}
 }
 
 func TestBindVarsAndSecurityValidation(t *testing.T) {
-	w := rx.NewSignal(42.5)
-	p := rx.NewSignal(75.0)
-	c := rx.NewSignal("#336699")
+	w := rx.New(42.5)
+	p := rx.New(75.0)
+	c := rx.New("#336699")
 
 	bPx := css.BindPx("--width", w.Get).(view.DynamicCSSVarItem)
 	bPct := css.BindPercent("--progress", p.Get).(view.DynamicCSSVarItem)
 	bProp := css.BindProp("--accent", c.Get).(view.DynamicCSSVarItem)
 
-	if bPx.Eval(rx.Untracked) != "42.5px" {
-		t.Errorf("BindPx: got %q, want 42.5px", bPx.Eval(rx.Untracked))
+	if bPx.Eval(rx.Untracked()) != "42.5px" {
+		t.Errorf("BindPx: got %q, want 42.5px", bPx.Eval(rx.Untracked()))
 	}
-	if bPct.Eval(rx.Untracked) != "75%" {
-		t.Errorf("BindPercent: got %q, want 75%%", bPct.Eval(rx.Untracked))
+	if bPct.Eval(rx.Untracked()) != "75%" {
+		t.Errorf("BindPercent: got %q, want 75%%", bPct.Eval(rx.Untracked()))
 	}
-	if bProp.Eval(rx.Untracked) != "#336699" {
-		t.Errorf("BindProp: got %q, want #336699", bProp.Eval(rx.Untracked))
+	if bProp.Eval(rx.Untracked()) != "#336699" {
+		t.Errorf("BindProp: got %q, want #336699", bProp.Eval(rx.Untracked()))
 	}
 
 	// Nil getters
@@ -351,7 +351,7 @@ func TestBindVarsAndSecurityValidation(t *testing.T) {
 	// Malicious runtime value in BindProp
 	c.Set("red; } body { display: none")
 	assertPanicsCode(t, errcode.SecRawCSSEscape, func() {
-		_ = bProp.Eval(rx.Untracked)
+		_ = bProp.Eval(rx.Untracked())
 	})
 
 	// Invalid var names

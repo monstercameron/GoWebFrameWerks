@@ -290,8 +290,8 @@ func TestReactiveBindingsLiveLocaleSwitch(t *testing.T) {
 	t.Cleanup(owner.Dispose)
 
 	ctx := i18n.WithBundle(i18n.WithLocale(rootCtx, "en"), b)
-	countSig := rx.NewSignal(1.0)
-	tmSig := rx.NewSignal(time.Date(2026, 3, 15, 14, 5, 0, 0, time.UTC))
+	countSig := rx.New(1.0)
+	tmSig := rx.New(time.Date(2026, 3, 15, 14, 5, 0, 0, time.UTC))
 
 	tMemo := rx.NewMemo(ctx, i18n.BindT(ctx, "greeting", i18n.Str("name", "Sam")))
 	pMemo := rx.NewMemo(ctx, i18n.BindPlural(ctx, "items", func(t *rx.Track) float64 {
@@ -311,25 +311,25 @@ func TestReactiveBindingsLiveLocaleSwitch(t *testing.T) {
 		return -2
 	}, intl.UnitDay))
 
-	if got := tMemo.Get(rx.Untracked); got != "Hello, Sam!" {
+	if got := tMemo.Get(rx.Untracked()); got != "Hello, Sam!" {
 		t.Fatalf("initial BindT = %q, want %q", got, "Hello, Sam!")
 	}
-	if got := pMemo.Get(rx.Untracked); got != "1 item" {
+	if got := pMemo.Get(rx.Untracked()); got != "1 item" {
 		t.Fatalf("initial BindPlural = %q, want %q", got, "1 item")
 	}
-	if got := dirMemo.Get(rx.Untracked); got != "ltr" {
+	if got := dirMemo.Get(rx.Untracked()); got != "ltr" {
 		t.Fatalf("initial BindDir = %q, want %q", got, "ltr")
 	}
-	if got := numMemo.Get(rx.Untracked); got != "1,234.5" {
+	if got := numMemo.Get(rx.Untracked()); got != "1,234.5" {
 		t.Fatalf("initial BindNumber = %q, want %q", got, "1,234.5")
 	}
-	if got := curMemo.Get(rx.Untracked); got != "$1,234.50" {
+	if got := curMemo.Get(rx.Untracked()); got != "$1,234.50" {
 		t.Fatalf("initial BindCurrency = %q, want %q", got, "$1,234.50")
 	}
-	if got := dtMemo.Get(rx.Untracked); got == "" {
+	if got := dtMemo.Get(rx.Untracked()); got == "" {
 		t.Fatalf("initial BindDateTime was empty")
 	}
-	if got := relMemo.Get(rx.Untracked); got != "2 days ago" {
+	if got := relMemo.Get(rx.Untracked()); got != "2 days ago" {
 		t.Fatalf("initial BindRelativeTime = %q, want %q", got, "2 days ago")
 	}
 
@@ -338,13 +338,13 @@ func TestReactiveBindingsLiveLocaleSwitch(t *testing.T) {
 	countSig.Set(2)
 	rx.Flush(ctx)
 
-	if got := tMemo.Get(rx.Untracked); got != "مرحبا Sam" {
+	if got := tMemo.Get(rx.Untracked()); got != "مرحبا Sam" {
 		t.Errorf("after SetLocale(ar) BindT = %q, want %q", got, "مرحبا Sam")
 	}
-	if got := pMemo.Get(rx.Untracked); got != "عنصران (2)" {
+	if got := pMemo.Get(rx.Untracked()); got != "عنصران (2)" {
 		t.Errorf("after SetLocale(ar) BindPlural = %q, want %q", got, "عنصران (2)")
 	}
-	if got := dirMemo.Get(rx.Untracked); got != "rtl" {
+	if got := dirMemo.Get(rx.Untracked()); got != "rtl" {
 		t.Errorf("after SetLocale(ar) BindDir = %q, want %q", got, "rtl")
 	}
 
@@ -352,15 +352,15 @@ func TestReactiveBindingsLiveLocaleSwitch(t *testing.T) {
 	i18n.SetLocale(ctx, "de")
 	rx.Flush(ctx)
 
-	if got := numMemo.Get(rx.Untracked); got != "1.234,5" {
+	if got := numMemo.Get(rx.Untracked()); got != "1.234,5" {
 		t.Errorf("after SetLocale(de) BindNumber = %q, want %q", got, "1.234,5")
 	}
-	if got := curMemo.Get(rx.Untracked); got != "$1.234,50" {
+	if got := curMemo.Get(rx.Untracked()); got != "$1.234,50" {
 		if runtime.GOOS != "js" || !strings.Contains(got, "1.234,50") || !strings.Contains(got, "$") {
 			t.Errorf("after SetLocale(de) BindCurrency = %q, want %q", got, "$1.234,50")
 		}
 	}
-	if got := dirMemo.Get(rx.Untracked); got != "ltr" {
+	if got := dirMemo.Get(rx.Untracked()); got != "ltr" {
 		t.Errorf("after SetLocale(de) BindDir = %q, want %q", got, "ltr")
 	}
 }

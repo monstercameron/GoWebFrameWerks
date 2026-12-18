@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	// maxEnvBytes caps the child environment size to stay within wasm_exec's 8 KiB limit.
-	maxEnvBytes = 8 * 1024
+	// maxEnvBytes caps the child environment size to stay well within wasm_exec's
+	// 8 KiB combined argv + env + pointer-table budget.
+	maxEnvBytes = 6 * 1024
 
 	// maxSingleEnvBytes caps any single inherited variable when pruning.
-	maxSingleEnvBytes = 4 * 1024
+	maxSingleEnvBytes = 3 * 1024
 )
 
 var essentialEnvKeys = map[string]bool{

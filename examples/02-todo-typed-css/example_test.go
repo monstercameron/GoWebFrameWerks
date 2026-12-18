@@ -161,7 +161,7 @@ func BenchmarkTodoToggle(b *testing.B) {
 	}
 	// Subscribe a reactive reader to RemainingCount and ProgressPct so toggle
 	// exercises the full reactive propagation path.
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		_ = store.RemainingCount.Get(t)
 		_ = store.ProgressPct.Get(t)
 	})

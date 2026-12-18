@@ -12,7 +12,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/web/intl"
 )
 
-var bundleKey = rx.NewContextKey[*Bundle]("i18n.bundle")
+var bundleKey = rx.NewKey[*Bundle]()
 
 // Arg represents a named interpolation parameter for message templates.
 type Arg struct {

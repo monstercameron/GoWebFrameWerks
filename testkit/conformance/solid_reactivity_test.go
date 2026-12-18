@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -59,17 +60,17 @@ func TestSolidSignalsConformance(t *testing.T) {
 
 	// 1. Get / Set / Update / Peek + Const
 	c := rx.Const("static")
-	if c.Get(rx.Untracked) != "static" || c.Peek() != "static" {
-		t.Fatalf("Const got (%q, %q), want static", c.Get(rx.Untracked), c.Peek())
+	if c.Get(rx.Untracked()) != "static" || c.Peek() != "static" {
+		t.Fatalf("Const got (%q, %q), want static", c.Get(rx.Untracked()), c.Peek())
 	}
 
 	count := rx.New(1)
-	if count.Peek() != 1 || count.Get(rx.Untracked) != 1 {
+	if count.Peek() != 1 || count.Get(rx.Untracked()) != 1 {
 		t.Fatalf("initial signal got %d, want 1", count.Peek())
 	}
 
 	var observed []int
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		observed = append(observed, count.Get(tr))
 	})
 	if len(observed) != 1 || observed[0] != 1 {
@@ -96,7 +97,7 @@ func TestSolidSignalsConformance(t *testing.T) {
 		return a.ID == b.ID && strings.EqualFold(a.Name, b.Name)
 	})
 	eqRuns := 0
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		_ = eqSig.Get(tr)
 		eqRuns++
 	})
@@ -114,9 +115,9 @@ func TestSolidSignalsConformance(t *testing.T) {
 	untrackedSig := rx.New(100)
 	untrackRuns := 0
 	var untrackSum int
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		untrackRuns++
-		untrackSum = trackedSig.Get(tr) + untrackedSig.Get(rx.Untracked)
+		untrackSum = trackedSig.Get(tr) + untrackedSig.Get(rx.Untracked())
 	})
 	untrackedSig.Set(200) // must NOT re-run
 	if untrackRuns != 1 || untrackSum != 101 {
@@ -130,10 +131,10 @@ func TestSolidSignalsConformance(t *testing.T) {
 	// 4. Multiple subscribers & batch self-update
 	bSig := rx.New(0)
 	var subLog []string
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		subLog = append(subLog, "s1:"+string(rune('0'+bSig.Get(tr))))
 	})
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		subLog = append(subLog, "s2:"+string(rune('0'+bSig.Get(tr))))
 	})
 	subLog = nil
@@ -181,7 +182,7 @@ func TestSolidMemosConformance(t *testing.T) {
 		})
 
 		var watchLog []int
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			watchLog = append(watchLog, g.Get(tr))
 		})
 
@@ -215,7 +216,7 @@ func TestSolidMemosConformance(t *testing.T) {
 		if lazyRuns != 0 {
 			t.Fatalf("memo evaluated eagerly before first Get: lazyRuns=%d", lazyRuns)
 		}
-		if got := lazyMemo.Get(rx.Untracked); got != 20 || lazyRuns != 1 {
+		if got := lazyMemo.Get(rx.Untracked()); got != 20 || lazyRuns != 1 {
 			t.Fatalf("first pull got (%d, runs=%d), want (20, 1)", got, lazyRuns)
 		}
 		// Multiple signal writes without pulling must not evaluate lazyMemo.
@@ -225,7 +226,7 @@ func TestSolidMemosConformance(t *testing.T) {
 		if lazyRuns != 1 {
 			t.Fatalf("unobserved memo evaluated on writes: lazyRuns=%d", lazyRuns)
 		}
-		if got := lazyMemo.Get(rx.Untracked); got != 50 || lazyRuns != 2 {
+		if got := lazyMemo.Get(rx.Untracked()); got != 50 || lazyRuns != 2 {
 			t.Fatalf("second pull got (%d, runs=%d), want (50, 2)", got, lazyRuns)
 		}
 
@@ -236,7 +237,7 @@ func TestSolidMemosConformance(t *testing.T) {
 		})
 		downstreamRuns := 0
 		var lastEven bool
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			downstreamRuns++
 			lastEven = isEven.Get(tr)
 		})
@@ -272,7 +273,7 @@ func TestSolidMemosConformance(t *testing.T) {
 		})
 
 		var out string
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			out = selected.Get(tr)
 		})
 		if out != "A1" || evals != 1 {
@@ -310,13 +311,13 @@ func TestSolidMemosConformance(t *testing.T) {
 			return 1
 		})
 		assertPanicsErrCode(t, errcode.RXMemoWrite, func() {
-			_ = illegal.Get(rx.Untracked)
+			_ = illegal.Get(rx.Untracked())
 		})
 
 		// Cycle detection: FW-RX-CYCLE
 		cyc := rx.New(0)
 		assertPanicsErrCode(t, errcode.RXCycle, func() {
-			rx.Watch(ctx, func(tr *rx.Track) {
+			rx.WatchSync(ctx, func(tr *rx.Track) {
 				v := cyc.Get(tr)
 				cyc.Set(v + 1)
 			})
@@ -337,8 +338,8 @@ func TestSolidEffectsOwnersAndDIConformance(t *testing.T) {
 		sig := rx.New(1)
 		var timeline []string
 
-		rt.BeginMount()
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rxinternal.BeginMount(rt)
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			timeline = append(timeline, "watch:"+string(rune('0'+sig.Get(tr))))
 		})
 		rx.Effect(ctx, func(effCtx context.Context, tr *rx.Track) {
@@ -357,7 +358,7 @@ func TestSolidEffectsOwnersAndDIConformance(t *testing.T) {
 			t.Fatalf("during mount timeline = %v, want [watch:1]", timeline)
 		}
 
-		rt.EndMount()
+		rxinternal.EndMount(rt)
 		if len(timeline) != 2 || timeline[1] != "effect:1" {
 			t.Fatalf("after EndMount timeline = %v, want [watch:1 effect:1]", timeline)
 		}
@@ -396,7 +397,7 @@ func TestSolidEffectsOwnersAndDIConformance(t *testing.T) {
 		a := rx.New(0)
 		b := rx.New(0)
 		flushes := 0
-		rx.Watch(leafCtx, func(tr *rx.Track) {
+		rx.WatchSync(leafCtx, func(tr *rx.Track) {
 			_ = a.Get(tr) + b.Get(tr)
 			flushes++
 		})
@@ -433,7 +434,7 @@ func TestSolidEffectsOwnersAndDIConformance(t *testing.T) {
 	})
 
 	t.Run("ScopedContextDIShadowingAndFallback", func(t *testing.T) {
-		themeKey := rx.NewContextKey[string]("theme")
+		themeKey := rx.NewKey[string]()
 		missingKey := rx.NewKey[int]()
 
 		rootCtx, root := rx.NewRootContext(context.Background())
@@ -480,7 +481,7 @@ func TestSolidSelectorConformance(t *testing.T) {
 		key := i + 1
 		idx := i
 		owners[i] = root.NewChild()
-		rx.WatchWithOwner(owners[i], func(tr *rx.Track) {
+		rxinternal.WatchWithOwner(owners[i], func(tr *rx.Track) {
 			runs[idx]++
 			_ = sel.Is(tr, key)
 		})
@@ -534,7 +535,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		defer root.Dispose()
 
 		// 1. SSR Boot hydration skips initial fetch
-		root.Runtime().SetBootData("profile", []byte("hydrated-user"))
+		rxinternal.SetBootData(root.Runtime(), "profile", []byte("hydrated-user"))
 		bootFetched := false
 		bootRes := rx.NewResource(ctx, func(_ context.Context) (string, error) {
 			bootFetched = true
@@ -543,7 +544,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		if bootFetched {
 			t.Fatal("boot-hydrated Resource fired initial fetch")
 		}
-		if v, ok := bootRes.Ready(rx.Untracked); !ok || v != "hydrated-user" {
+		if v, ok := bootRes.Ready(rx.Untracked()); !ok || v != "hydrated-user" {
 			t.Fatalf("bootRes.Ready = (%q, %v), want (hydrated-user, true)", v, ok)
 		}
 
@@ -569,8 +570,8 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		}, rx.WithKeepPrevious[string]())
 
 		synctest.Wait()
-		if res.State(rx.Untracked) != rx.ResourcePending {
-			t.Fatalf("state = %v, want ResourcePending", res.State(rx.Untracked))
+		if res.State(rx.Untracked()) != rx.ResourcePending {
+			t.Fatalf("state = %v, want ResourcePending", res.State(rx.Untracked()))
 		}
 
 		// Switch source 1 -> 2 while request 1 is still in flight; stale request 1 is cancelled!
@@ -582,7 +583,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 
 		close(releaseReq2)
 		synctest.Wait()
-		if v, ok := res.Ready(rx.Untracked); !ok || v != "data-2" {
+		if v, ok := res.Ready(rx.Untracked()); !ok || v != "data-2" {
 			t.Fatalf("ready after req2 = (%q, %v), want (data-2, true)", v, ok)
 		}
 
@@ -590,19 +591,19 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		shouldErr.Store(true)
 		res.Refetch()
 		synctest.Wait()
-		if res.State(rx.Untracked) != rx.ResourceErrored || res.Err(rx.Untracked) == nil {
-			t.Fatalf("expected ResourceErrored, got state=%v err=%v", res.State(rx.Untracked), res.Err(rx.Untracked))
+		if res.State(rx.Untracked()) != rx.ResourceErrored || res.Err(rx.Untracked()) == nil {
+			t.Fatalf("expected ResourceErrored, got state=%v err=%v", res.State(rx.Untracked()), res.Err(rx.Untracked()))
 		}
 
 		// Refetch recovery + optimistic Mutate
 		shouldErr.Store(false)
 		res.Refetch()
 		synctest.Wait()
-		if v := res.Get(rx.Untracked); v != "data-2" {
+		if v := res.Get(rx.Untracked()); v != "data-2" {
 			t.Fatalf("refetch recovered got %q, want data-2", v)
 		}
 		res.Mutate("optimistic")
-		if v, ok := res.Ready(rx.Untracked); !ok || v != "optimistic" {
+		if v, ok := res.Ready(rx.Untracked()); !ok || v != "optimistic" {
 			t.Fatalf("Mutate got (%q, %v), want (optimistic, true)", v, ok)
 		}
 
@@ -622,7 +623,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		if len(dropCalls) != 1 || dropCalls[0] != 1 {
 			t.Fatalf("ActionDrop calls = %v, want [1]", dropCalls)
 		}
-		if v, ok := dropAct.Value(rx.Untracked); !ok || v != 10 {
+		if v, ok := dropAct.Value(rx.Untracked()); !ok || v != 10 {
 			t.Fatalf("ActionDrop value = (%d, %v), want (10, true)", v, ok)
 		}
 
@@ -646,7 +647,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		}
 		close(latestGate2)
 		synctest.Wait()
-		if v, ok := latestAct.Value(rx.Untracked); !ok || v != 200 {
+		if v, ok := latestAct.Value(rx.Untracked()); !ok || v != 200 {
 			t.Fatalf("ActionLatest value = (%d, %v), want (200, true)", v, ok)
 		}
 

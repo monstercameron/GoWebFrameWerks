@@ -144,6 +144,7 @@ func TestCausalRingBuffer(t *testing.T) {
 func TestConcurrentDevHook(t *testing.T) {
 	t.Cleanup(func() {
 		ResetCausal()
+		ResetPerfTrace()
 		UnregisterSignal("concurrent")
 	})
 
@@ -157,6 +158,10 @@ func TestConcurrentDevHook(t *testing.T) {
 				_ = Signals()
 				RecordCausal(CausalEvent{Kind: "tick", Target: "concurrent", Detail: strconv.Itoa(i)})
 				_ = CausalSnapshot()
+				start := NowMs()
+				TraceSpan("Render", "node", "primary", start, strconv.Itoa(i))
+				TraceMarker("GC", "mark", "error", strconv.Itoa(id))
+				_ = PerfTraceSnapshot()
 			}
 		}(g)
 	}
@@ -290,4 +295,195 @@ func TestEventDispatchGuard(t *testing.T) {
 	}
 
 	AssertNotInEventDispatch("fetch")
+}
+
+func TestPerfTraceAndHooks(t *testing.T) {
+	t.Cleanup(func() {
+		SetNowMsHook(nil)
+		SetPerfHook(nil)
+		ResetPerfTrace()
+	})
+	ResetPerfTrace()
+
+	if snap := PerfTraceSnapshot(); snap != nil {
+		t.Fatalf("PerfTraceSnapshot() after reset = %v, want nil", snap)
+	}
+
+	// Default monotonic clock returns >= 0.
+	if got := NowMs(); got < 0 {
+		t.Fatalf("default NowMs() = %v, want >= 0", got)
+	}
+
+	// Custom clock hook.
+	now := 10.5
+	SetNowMsHook(func() float64 { return now })
+	if got := NowMs(); got != 10.5 {
+		t.Fatalf("NowMs() with hook = %v, want 10.5", got)
+	}
+
+	var hooked []PerfSpan
+	SetPerfHook(func(s PerfSpan) {
+		// Re-entrantly reading snapshot verifies hook is called outside the mutex.
+		_ = PerfTraceSnapshot()
+		hooked = append(hooked, s)
+	})
+
+	// Normal span.
+	now = 25.0
+	TraceSpan("Render", "mount", "primary", 10.5, "App")
+
+	// Clamped span (startMs > NowMs).
+	now = 20.0
+	TraceSpan("Render", "clamped", "secondary", 30.0, "clock-skew")
+
+	// Instantaneous marker.
+	now = 42.25
+	TraceMarker("Go GC", "GC #1", "error", "pause=120us")
+
+	snap := PerfTraceSnapshot()
+	if len(snap) != 3 {
+		t.Fatalf("len(PerfTraceSnapshot()) = %d, want 3", len(snap))
+	}
+	if len(hooked) != 3 {
+		t.Fatalf("len(hooked) = %d, want 3", len(hooked))
+	}
+
+	if snap[0].Track != "Render" || snap[0].Label != "mount" || snap[0].StartMs != 10.5 || snap[0].EndMs != 25.0 || snap[0].Marker {
+		t.Errorf("snap[0] = %+v, unexpected", snap[0])
+	}
+	if snap[1].StartMs != 30.0 || snap[1].EndMs != 30.0 || snap[1].Marker {
+		t.Errorf("snap[1] (clamped) = %+v, want StartMs=30 EndMs=30 Marker=false", snap[1])
+	}
+	if snap[2].Track != "Go GC" || snap[2].Label != "GC #1" || snap[2].StartMs != 42.25 || snap[2].EndMs != 42.25 || !snap[2].Marker {
+		t.Errorf("snap[2] (marker) = %+v, unexpected", snap[2])
+	}
+
+	// Ring wraparound past 128 spans (record 160 -> oldest 32 evicted, 32..159 remain).
+	SetPerfHook(nil)
+	ResetPerfTrace()
+	const total = 160
+	for i := 0; i < total; i++ {
+		now = float64(i + 1)
+		TraceSpan("Batch", strconv.Itoa(i), "primary", float64(i), "")
+	}
+	snap = PerfTraceSnapshot()
+	if len(snap) != perfRingSize {
+		t.Fatalf("len(PerfTraceSnapshot()) after wrap = %d, want %d", len(snap), perfRingSize)
+	}
+	for i, sp := range snap {
+		want := strconv.Itoa(i + (total - perfRingSize))
+		if sp.Label != want {
+			t.Fatalf("wrapped snap[%d].Label = %q, want %q", i, sp.Label, want)
+		}
+	}
+
+	ResetPerfTrace()
+	if snap := PerfTraceSnapshot(); snap != nil {
+		t.Fatalf("PerfTraceSnapshot() after ResetPerfTrace = %v, want nil", snap)
+	}
+}
+
+func TestDOMFlashHook(t *testing.T) {
+	t.Cleanup(func() { SetDOMFlashHook(nil) })
+
+	// No hook set must be safe.
+	NotifyDOMUpdate("node-0", "noop")
+
+	var gotEl any
+	var gotLabel string
+	SetDOMFlashHook(func(el any, label string) {
+		gotEl = el
+		gotLabel = label
+	})
+	NotifyDOMUpdate("div#app", "text")
+	if gotEl != "div#app" || gotLabel != "text" {
+		t.Fatalf("flash hook got (%v, %q), want (div#app, text)", gotEl, gotLabel)
+	}
+}
+
+func TestOwnerDOMFallbackAndHooks(t *testing.T) {
+	type fakeNode struct{ id int }
+	nodeA := &fakeNode{id: 1}
+	nodeB := &fakeNode{id: 2}
+
+	t.Cleanup(func() {
+		SetOwnerDOMHooks(nil, nil, nil)
+		UnregisterOwnerDOM(nodeA)
+		UnregisterOwnerDOM(nodeB)
+	})
+
+	// Fallback map with comparable pointer keys.
+	sigs := []string{"count", "name"}
+	RegisterOwnerDOM(nodeA, OwnerMeta{ID: 7, Name: "Counter", ParentID: 1, Signals: sigs, BindCount: 3})
+	sigs[0] = "mutated" // verify defensive copy
+
+	meta, ok := LookupOwnerDOM(nodeA)
+	if !ok || meta.ID != 7 || meta.Name != "Counter" || meta.ParentID != 1 || meta.BindCount != 3 {
+		t.Fatalf("LookupOwnerDOM(nodeA) = (%+v, %v), want Counter #7", meta, ok)
+	}
+	if len(meta.Signals) != 2 || meta.Signals[0] != "count" {
+		t.Fatalf("meta.Signals = %v, want [count name]", meta.Signals)
+	}
+
+	if _, ok := LookupOwnerDOM(nodeB); ok {
+		t.Fatalf("LookupOwnerDOM(unregistered) = true, want false")
+	}
+
+	// Nil and non-comparable keys (slice, map) must never panic.
+	RegisterOwnerDOM(nil, OwnerMeta{ID: 1, Name: "nil"})
+	if _, ok := LookupOwnerDOM(nil); ok {
+		t.Fatalf("LookupOwnerDOM(nil) = true, want false")
+	}
+	UnregisterOwnerDOM(nil)
+
+	nonComparableSlice := []int{1, 2, 3}
+	RegisterOwnerDOM(nonComparableSlice, OwnerMeta{ID: 2, Name: "slice"})
+	if _, ok := LookupOwnerDOM(nonComparableSlice); ok {
+		t.Fatalf("LookupOwnerDOM(slice) = true, want false")
+	}
+	UnregisterOwnerDOM(nonComparableSlice)
+
+	nonComparableMap := map[string]int{"a": 1}
+	RegisterOwnerDOM(nonComparableMap, OwnerMeta{ID: 3, Name: "map"})
+	if _, ok := LookupOwnerDOM(nonComparableMap); ok {
+		t.Fatalf("LookupOwnerDOM(map) = true, want false")
+	}
+	UnregisterOwnerDOM(nonComparableMap)
+
+	UnregisterOwnerDOM(nodeA)
+	if _, ok := LookupOwnerDOM(nodeA); ok {
+		t.Fatalf("LookupOwnerDOM(nodeA) after Unregister = true, want false")
+	}
+
+	// Custom hooks (simulating JS WeakMap on wasm).
+	backing := make(map[any]OwnerMeta)
+	regCalls, unregCalls, lookupCalls := 0, 0, 0
+	SetOwnerDOMHooks(
+		func(el any, m OwnerMeta) {
+			regCalls++
+			backing[el] = m
+		},
+		func(el any) {
+			unregCalls++
+			delete(backing, el)
+		},
+		func(el any) (OwnerMeta, bool) {
+			lookupCalls++
+			m, found := backing[el]
+			return m, found
+		},
+	)
+
+	RegisterOwnerDOM(nodeB, OwnerMeta{ID: 99, Name: "Sidebar", BindCount: 5})
+	got, ok := LookupOwnerDOM(nodeB)
+	if !ok || got.ID != 99 || got.Name != "Sidebar" {
+		t.Fatalf("hooked LookupOwnerDOM(nodeB) = (%+v, %v), want Sidebar #99", got, ok)
+	}
+	UnregisterOwnerDOM(nodeB)
+	if _, ok := LookupOwnerDOM(nodeB); ok {
+		t.Fatalf("hooked LookupOwnerDOM(nodeB) after Unregister = true, want false")
+	}
+	if regCalls != 1 || unregCalls != 1 || lookupCalls != 2 {
+		t.Fatalf("hook call counts = (%d, %d, %d), want (1, 1, 2)", regCalls, unregCalls, lookupCalls)
+	}
 }

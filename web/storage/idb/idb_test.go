@@ -359,7 +359,7 @@ func TestVersionChangeReactive(t *testing.T) {
 	}
 
 	var outdated bool
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		outdated = db.VersionOutdated().Get(tr)
 	})
 	if outdated {

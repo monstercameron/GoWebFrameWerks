@@ -94,6 +94,7 @@ type App struct {
 	docFn     DocumentFunc
 	globalCSS []css.GlobalRule
 	onError   func(ctx context.Context, err error)
+	onMount   func(ctx context.Context)
 	i18nCfg   i18n.Config
 	hasI18n   bool
 	flagsProv flags.Provider
@@ -101,10 +102,9 @@ type App struct {
 }
 
 // New constructs a new GoWebFrameWerks App backed by mux.
+// If mux is nil, a router provided via WithRouter(mux) is used, or an empty
+// default router.Mux is created.
 func New(mux *router.Mux, opts ...Option) *App {
-	if mux == nil {
-		mux = router.New()
-	}
 	a := &App{
 		mux:       mux,
 		docFn:     DefaultDocument,
@@ -114,6 +114,9 @@ func New(mux *router.Mux, opts ...Option) *App {
 		if fn, ok := opt.(optionFunc); ok && fn != nil {
 			fn(a)
 		}
+	}
+	if a.mux == nil {
+		a.mux = router.New()
 	}
 	return a
 }
@@ -126,6 +129,24 @@ func (a *App) Mux() *router.Mux {
 // BuildHash returns the application's build hash (used for skew detection).
 func (a *App) BuildHash() string {
 	return a.buildHash
+}
+
+// WithRouter attaches a *router.Mux to the application. Useful with app.Mount
+// (e.g. app.Mount("#app", nil, app.WithRouter(mux))) or app.New(nil, app.WithRouter(mux)).
+func WithRouter(mux *router.Mux) Option {
+	return optionFunc(func(a *App) {
+		if mux != nil {
+			a.mux = mux
+		}
+	})
+}
+
+// WithOnMount registers a callback invoked synchronously right after initial
+// DOM mount or hydration completes, before Mount blocks waiting for shutdown.
+func WithOnMount(fn func(ctx context.Context)) Option {
+	return optionFunc(func(a *App) {
+		a.onMount = fn
+	})
 }
 
 // WithRPC attaches a shared *rpc.Registry (or RPCProvider) to the application.

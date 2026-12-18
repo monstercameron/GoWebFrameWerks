@@ -74,7 +74,7 @@
   <div id="app">
     <div class="fw-boot">
       <img class="fw-boot-logo" src="./assets/logo.png" alt="GoWebFrameWerks">
-      <h1 class="fw-boot-title">GoWebFrameWerks v0.1.0</h1>
+      <h1 class="fw-boot-title">GoWebFrameWerks v0.2.0</h1>
       <p class="fw-boot-sub" id="fw-boot-status">Booting pure-Go WebAssembly runtime...</p>
     </div>
   </div>
@@ -193,24 +193,70 @@
         }
       };
 
-      const go = new Go();
+      const wasmURL = new URL("./app.wasm", window.location.href).href;
+      const wasmExecURL = new URL("./wasm_exec.js", window.location.href).href;
+      const buildHash = "0.2.0";
+
+      const workerSource = [
+        '"use strict";',
+        'self.onmessage = async function (ev) {',
+        '  const msg = ev.data;',
+        '  if (!msg || msg.type !== "fw-init") return;',
+        '  try {',
+        '    if (msg.wasmExecURL) importScripts(msg.wasmExecURL);',
+        '    const go = new Go();',
+        '    const inst = await WebAssembly.instantiate(msg.module, go.importObject);',
+        '    go.run(inst);',
+        '  } catch (err) {',
+        '    self.postMessage({ ready: false, code: "FW-PARALLEL-WORKER-DIED", error: String(err) });',
+        '  }',
+        '};'
+      ].join("\n");
+      const workerURL = typeof Blob === "function" && typeof URL === "function" && typeof URL.createObjectURL === "function"
+        ? URL.createObjectURL(new Blob([workerSource], { type: "application/javascript" }))
+        : "";
+
+      async function compileWasmModule(url) {
+        if (typeof WebAssembly.compileStreaming === "function") {
+          try {
+            return await WebAssembly.compileStreaming(fetch(url));
+          } catch (_) {
+            // Fall back when the static host omits application/wasm MIME type or streaming fails.
+          }
+        }
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error("HTTP " + resp.status + " fetching " + url);
+        const bytes = await resp.arrayBuffer();
+        return await WebAssembly.compile(bytes);
+      }
+
       (async function boot() {
         try {
-          let result;
-          if (WebAssembly.instantiateStreaming) {
-            try {
-              result = await WebAssembly.instantiateStreaming(fetch("./app.wasm"), go.importObject);
-            } catch (_) {
-              const resp = await fetch("./app.wasm");
-              const bytes = await resp.arrayBuffer();
-              result = await WebAssembly.instantiate(bytes, go.importObject);
+          const wasmModule = await compileWasmModule(wasmURL);
+          window.__FW_LOADER__ = {
+            loaderURL: workerURL || undefined,
+            workerURL: workerURL || undefined,
+            module: wasmModule,
+            wasmModule: wasmModule,
+            wasmURL: wasmURL,
+            wasmExecURL: wasmExecURL,
+            buildHash: buildHash,
+            spawnWorker() {
+              if (!workerURL) throw new Error("Blob Web Workers unavailable");
+              const worker = new Worker(workerURL);
+              worker.postMessage({
+                type: "fw-init",
+                module: wasmModule,
+                wasmExecURL: wasmExecURL
+              });
+              return worker;
             }
-          } else {
-            const resp = await fetch("./app.wasm");
-            const bytes = await resp.arrayBuffer();
-            result = await WebAssembly.instantiate(bytes, go.importObject);
-          }
-          go.run(result.instance);
+          };
+          window.__FW_WASM_MODULE__ = wasmModule;
+
+          const go = new Go();
+          const instance = await WebAssembly.instantiate(wasmModule, go.importObject);
+          go.run(instance);
         } catch (err) {
           const el = document.getElementById("fw-boot-status");
           if (el) el.textContent = "Failed to load app.wasm: " + (err && err.message ? err.message : String(err));

@@ -63,14 +63,12 @@ func TestDXTextAndElementComposition(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			gotNode := h.T(tc.in)
-			wantNode := h.Text(tc.in)
 			got, ok := gotNode.(view.TextNode)
 			if !ok {
 				t.Fatalf("T returned %T, want view.TextNode", gotNode)
 			}
-			want := wantNode.(view.TextNode)
-			if got != want {
-				t.Fatalf("got %+v, want %+v", got, want)
+			if got.Content != tc.in {
+				t.Fatalf("got %q, want %q", got.Content, tc.in)
 			}
 		})
 	}

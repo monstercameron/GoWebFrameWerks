@@ -2,10 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"hash/fnv"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +53,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 	// Persists across page reloads via web/storage.LocalSignal.
 	savedDraft := storage.LocalSignal(ctx, "fw:site:demo08:draft", "Offline-first notes survive reloads via storage.LocalSignal")
 	draftMirror := rx.New(savedDraft.Peek())
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		v := savedDraft.Get(t)
 		if draftMirror.Peek() != v {
 			draftMirror.Set(v)
@@ -195,8 +194,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 		),
 		h.Form(
 			css.Style(css.DisplayFlex(), css.Gap(css.Var("--fw-space-sm"))),
-			h.OnSubmit(func(ev h.Event) {
-				ev.PreventDefault()
+			h.Submit(func() {
 				t := strings.TrimSpace(titleIn.Peek())
 				if t == "" {
 					return
@@ -517,7 +515,7 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 						if faultyWidget.Peek() {
 							panic("telemetry feed corrupted")
 						}
-						rx.Watch(wCtx, func(t *rx.Track) {
+						rx.WatchSync(wCtx, func(t *rx.Track) {
 							if faultyWidget.Get(t) {
 								if owner, ok := rx.OwnerFromContext(wCtx); ok && owner != nil {
 									owner.ReportError(&app.PanicError{Value: "telemetry feed corrupted"})
@@ -615,15 +613,112 @@ var (
 	)
 )
 
+var sha256K = [64]uint32{
+	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+	0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+	0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+	0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+	0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+}
+
+// pureSHA256 computes a standard FIPS 180-4 SHA-256 digest in pure Go without
+// importing crypto/sha256 (avoiding crypto/internal/fips140 in Wasm bundles).
+func pureSHA256(data []byte) [32]byte {
+	h0 := uint32(0x6a09e667)
+	h1 := uint32(0xbb67ae85)
+	h2 := uint32(0x3c6ef372)
+	h3 := uint32(0xa54ff53a)
+	h4 := uint32(0x510e527f)
+	h5 := uint32(0x9b05688c)
+	h6 := uint32(0x1f83d9ab)
+	h7 := uint32(0x5be0cd19)
+
+	compress := func(blk []byte) {
+		var w [64]uint32
+		for i := 0; i < 16; i++ {
+			j := i * 4
+			w[i] = uint32(blk[j])<<24 | uint32(blk[j+1])<<16 | uint32(blk[j+2])<<8 | uint32(blk[j+3])
+		}
+		for i := 16; i < 64; i++ {
+			s0 := bits.RotateLeft32(w[i-15], -7) ^ bits.RotateLeft32(w[i-15], -18) ^ (w[i-15] >> 3)
+			s1 := bits.RotateLeft32(w[i-2], -17) ^ bits.RotateLeft32(w[i-2], -19) ^ (w[i-2] >> 10)
+			w[i] = w[i-16] + s0 + w[i-7] + s1
+		}
+		a, b, c, d, e, f, g, hh := h0, h1, h2, h3, h4, h5, h6, h7
+		for i := 0; i < 64; i++ {
+			s1 := bits.RotateLeft32(e, -6) ^ bits.RotateLeft32(e, -11) ^ bits.RotateLeft32(e, -25)
+			ch := (e & f) ^ (^e & g)
+			t1 := hh + s1 + ch + sha256K[i] + w[i]
+			s0 := bits.RotateLeft32(a, -2) ^ bits.RotateLeft32(a, -13) ^ bits.RotateLeft32(a, -22)
+			maj := (a & b) ^ (a & c) ^ (b & c)
+			t2 := s0 + maj
+			hh, g, f, e, d, c, b, a = g, f, e, d+t1, c, b, a, t1+t2
+		}
+		h0 += a
+		h1 += b
+		h2 += c
+		h3 += d
+		h4 += e
+		h5 += f
+		h6 += g
+		h7 += hh
+	}
+
+	off := 0
+	for len(data)-off >= 64 {
+		compress(data[off : off+64])
+		off += 64
+	}
+	var tail [128]byte
+	rem := copy(tail[:], data[off:])
+	tail[rem] = 0x80
+	padLen := 64
+	if rem >= 56 {
+		padLen = 128
+	}
+	bitLen := uint64(len(data)) * 8
+	for i := 0; i < 8; i++ {
+		tail[padLen-1-i] = byte(bitLen >> (uint(i) * 8))
+	}
+	compress(tail[:64])
+	if padLen == 128 {
+		compress(tail[64:128])
+	}
+
+	var out [32]byte
+	words := [8]uint32{h0, h1, h2, h3, h4, h5, h6, h7}
+	for i, v := range words {
+		out[i*4] = byte(v >> 24)
+		out[i*4+1] = byte(v >> 16)
+		out[i*4+2] = byte(v >> 8)
+		out[i*4+3] = byte(v)
+	}
+	return out
+}
+
+func pureFNV1a64(data []byte) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	hv := uint64(offset64)
+	for _, b := range data {
+		hv ^= uint64(b)
+		hv *= prime64
+	}
+	return hv
+}
+
 func siteHashChunkTask(ctx context.Context, chunk parallel.Bytes) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	h64 := fnv.New64a()
-	_, _ = h64.Write(chunk)
-	fnvSum := h64.Sum64()
+	fnvSum := pureFNV1a64(chunk)
 
-	sum := sha256.Sum256(chunk)
+	sum := pureSHA256(chunk)
 	var scratch [40]byte
 	for round := 0; round < 64; round++ {
 		if round&15 == 0 {
@@ -641,7 +736,7 @@ func siteHashChunkTask(ctx context.Context, chunk parallel.Bytes) (string, error
 		scratch[37] = byte(v >> 40)
 		scratch[38] = byte(v >> 48)
 		scratch[39] = byte(v >> 56)
-		sum = sha256.Sum256(scratch[:])
+		sum = pureSHA256(scratch[:])
 	}
 	var out [64]byte
 	for i, b := range sum {
@@ -683,31 +778,193 @@ type demoWorkerMetric struct {
 	Elapsed  string
 }
 
+type demoSpeedupResult struct {
+	HasResult  bool
+	UsingWW    bool
+	Workers    int
+	Chunks     int
+	SingleMs   float64
+	MultiMs    float64
+	Speedup    float64
+	TotalPrime int
+	Checksum   string
+	Verified   bool
+}
+
+func formatSpeedupChecksum(counts []int) string {
+	var buf [8]byte
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	hv := uint64(offset64)
+	for _, c := range counts {
+		v := uint64(c)
+		for i := 0; i < 8; i++ {
+			buf[i] = byte(v >> (uint(i) * 8))
+			hv ^= uint64(buf[i])
+			hv *= prime64
+		}
+	}
+	s := strconv.FormatUint(hv, 16)
+	for len(s) < 16 {
+		s = "0" + s
+	}
+	return "0x" + s
+}
+
 func renderDemo10Parallel(ctx context.Context) h.Node {
-	coiLabel := "Static Hosting Mode · COI Off (Goroutine Worker Pool Active)"
+	pool, _ := rx.Use(ctx, sitePoolKey)
+
+	usingWebWorkers := pool != nil && pool.UsingWebWorkers()
+	workerCount := 0
+	fallbackReason := "no_pool"
+	if pool != nil {
+		workerCount = pool.WorkerCount()
+		fallbackReason = pool.FallbackReason()
+	}
+
+	var workerStatusLabel string
+	workerStatusBadge := badgeAmberStyle
+	if usingWebWorkers {
+		workerStatusBadge = badgeEmeraldStyle
+		if workerCount == 1 {
+			workerStatusLabel = "Real Web Workers Active (1 worker)"
+		} else {
+			workerStatusLabel = "Real Web Workers Active (" + strconv.Itoa(workerCount) + " workers)"
+		}
+	} else {
+		if fallbackReason == "" {
+			fallbackReason = "unavailable"
+		}
+		workerStatusLabel = "Main-Thread Fallback (" + fallbackReason + ")"
+	}
+
 	coiActive := false
+	coiLabel := "COI Off (Transferable ArrayBuffer Active; SharedRing requires COOP/COEP)"
 	if ring, err := parallel.NewSharedRing(256); err == nil {
 		coiActive = true
-		coiLabel = "COI Active · SharedRing " + strconv.Itoa(ring.Capacity()) + "B"
+		coiLabel = "COI Active (SharedRing Enabled · " + strconv.Itoa(ring.Capacity()) + "B)"
 	} else if !errors.Is(err, parallel.ErrCOIRequired) {
-		coiLabel = "Pool Active · SharedRing unavailable"
+		coiLabel = "COI Off (Transferable ArrayBuffer Active; SharedRing unavailable)"
+	}
+
+	benchWorkers := workerCount
+	if benchWorkers < 2 {
+		benchWorkers = 4
+	}
+	slotCount := workerCount
+	if slotCount < 4 {
+		slotCount = 4
 	}
 
 	reducedMotion := anim.MotionPreference(ctx)
 	completedRuns := rx.New(0)
 	workerBanner := rx.New("")
+	speedupState := rx.New(demoSpeedupResult{})
 
-	telemetry := rx.NewKeyedList([]demoWorkerMetric{
-		{WorkerID: "worker-0", Task: "idle", Output: "ready", Elapsed: "0ms"},
-		{WorkerID: "worker-1", Task: "idle", Output: "ready", Elapsed: "0ms"},
-		{WorkerID: "worker-2", Task: "idle", Output: "ready", Elapsed: "0ms"},
-		{WorkerID: "worker-3", Task: "idle", Output: "ready", Elapsed: "0ms"},
-	}, func(m demoWorkerMetric) string { return m.WorkerID })
+	initTelemetry := make([]demoWorkerMetric, slotCount)
+	for i := range initTelemetry {
+		initTelemetry[i] = demoWorkerMetric{
+			WorkerID: "worker-" + strconv.Itoa(i),
+			Task:     "idle",
+			Output:   "ready",
+			Elapsed:  "0ms",
+		}
+	}
+	telemetry := rx.NewKeyedList(initTelemetry, func(m demoWorkerMetric) string { return m.WorkerID })
+
+	speedupBenchAction := rx.NewAction(ctx, func(actCtx context.Context, _ struct{}) (demoSpeedupResult, error) {
+		chunks := []int{220000, 230000, 240000, 250000, 260000, 270000, 280000, 290000}
+		nConc := benchWorkers
+		if pool != nil && pool.UsingWebWorkers() && pool.WorkerCount() > 0 {
+			nConc = pool.WorkerCount()
+		}
+		workerBanner.Set("Running 8-chunk PrimeCount benchmark: Phase 1/2 (1 worker sequential)...")
+
+		t1 := time.Now()
+		res1, err := parallel.Map(actCtx, chunks, sitePrimeBatchDef, parallel.WithConcurrency(1))
+		if err != nil {
+			return demoSpeedupResult{}, err
+		}
+		d1 := time.Since(t1)
+
+		workerBanner.Set("Running 8-chunk PrimeCount benchmark: Phase 2/2 (" + strconv.Itoa(nConc) + " workers parallel.Map)...")
+		tN := time.Now()
+		resN, err := parallel.Map(actCtx, chunks, sitePrimeBatchDef, parallel.WithConcurrency(nConc))
+		if err != nil {
+			return demoSpeedupResult{}, err
+		}
+		dN := time.Since(tN)
+
+		verified := len(res1) == len(resN)
+		totalPrimes := 0
+		for i := range resN {
+			totalPrimes += resN[i]
+			if verified && res1[i] != resN[i] {
+				verified = false
+			}
+		}
+		cs1 := formatSpeedupChecksum(res1)
+		csN := formatSpeedupChecksum(resN)
+		if cs1 != csN {
+			verified = false
+		}
+
+		singleMs := float64(d1.Microseconds()) / 1000.0
+		multiMs := float64(dN.Microseconds()) / 1000.0
+		denom := multiMs
+		if denom < 0.01 {
+			denom = 0.01
+		}
+		speedup := singleMs / denom
+
+		for i, c := range resN {
+			wid := "worker-" + strconv.Itoa(i%slotCount)
+			taskLabel := "BenchPrime(" + strconv.Itoa(chunks[i]) + ")"
+			outLabel := strconv.Itoa(c) + " primes"
+			msLabel := strconv.FormatFloat(multiMs, 'f', 1, 64) + "ms (" + strconv.Itoa(nConc) + "w)"
+			telemetry.UpdateKey(wid, func(m *demoWorkerMetric) {
+				m.Task = taskLabel
+				m.Output = outLabel
+				m.Elapsed = msLabel
+			})
+		}
+
+		res := demoSpeedupResult{
+			HasResult:  true,
+			UsingWW:    pool != nil && pool.UsingWebWorkers(),
+			Workers:    nConc,
+			Chunks:     len(chunks),
+			SingleMs:   singleMs,
+			MultiMs:    multiMs,
+			Speedup:    speedup,
+			TotalPrime: totalPrimes,
+			Checksum:   csN,
+			Verified:   verified,
+		}
+		speedupState.Set(res)
+		completedRuns.Update(func(n int) int { return n + 1 })
+		parityTxt := "PASS"
+		if !verified {
+			parityTxt = "MISMATCH"
+		}
+		workerBanner.Set(
+			"Speedup Benchmark complete: 1-worker=" + strconv.FormatFloat(singleMs, 'f', 1, 64) +
+				"ms vs " + strconv.Itoa(nConc) + "-workers=" + strconv.FormatFloat(multiMs, 'f', 1, 64) +
+				"ms (" + strconv.FormatFloat(speedup, 'f', 2, 64) + "×) · Checksum " + parityTxt + " (" + csN + ")",
+		)
+		return res, nil
+	}, rx.WithConcurrency(rx.ActionDrop))
 
 	primeAction := rx.NewAction(ctx, func(actCtx context.Context, limits []int) (string, error) {
-		workerBanner.Set("Dispatching 4 PrimeBatch tasks across parallel.Map...")
+		nConc := benchWorkers
+		if pool != nil && pool.UsingWebWorkers() && pool.WorkerCount() > 0 {
+			nConc = pool.WorkerCount()
+		}
+		workerBanner.Set("Dispatching 4 PrimeBatch tasks across parallel.Map (" + strconv.Itoa(nConc) + " workers)...")
 		t0 := time.Now()
-		counts, err := parallel.Map(actCtx, limits, sitePrimeBatchDef, parallel.WithConcurrency(4))
+		counts, err := parallel.Map(actCtx, limits, sitePrimeBatchDef, parallel.WithConcurrency(nConc))
 		if err != nil {
 			return "", err
 		}
@@ -720,10 +977,10 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 			}
 			b.WriteString(strconv.Itoa(c))
 			total += c
-			wid := "worker-" + strconv.Itoa(i%4)
+			wid := "worker-" + strconv.Itoa(i%slotCount)
 			taskLabel := "PrimeBatch(" + strconv.Itoa(limits[i]) + ")"
 			outLabel := strconv.Itoa(c) + " primes"
-			msLabel := strconv.FormatInt(elapsed.Milliseconds(), 10) + "ms"
+			msLabel := strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms"
 			telemetry.UpdateKey(wid, func(m *demoWorkerMetric) {
 				m.Task = taskLabel
 				m.Output = outLabel
@@ -731,13 +988,13 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 			})
 		}
 		completedRuns.Update(func(n int) int { return n + 1 })
-		summary := "Completed 4-slot parallel.Map PrimeBatch (" + strconv.Itoa(total) + " primes in " + strconv.FormatInt(elapsed.Milliseconds(), 10) + "ms)."
+		summary := "Completed 4-slot parallel.Map PrimeBatch (" + strconv.Itoa(total) + " primes in " + strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms)."
 		workerBanner.Set(summary)
-		return "counts=[" + b.String() + "] · total=" + strconv.Itoa(total) + " · " + strconv.FormatInt(elapsed.Milliseconds(), 10) + "ms", nil
+		return "counts=[" + b.String() + "] · total=" + strconv.Itoa(total) + " · " + strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms", nil
 	}, rx.WithConcurrency(rx.ActionDrop))
 
 	hashAction := rx.NewAction(ctx, func(actCtx context.Context, size int) (string, error) {
-		workerBanner.Set("Executing 64-round SHA-256 + FNV-1a over 16 KiB parallel.Bytes...")
+		workerBanner.Set("Executing 64-round pure-Go SHA-256 + FNV-1a over 16 KiB Transferable parallel.Bytes...")
 		t0 := time.Now()
 		chunk := make(parallel.Bytes, size)
 		for i := range chunk {
@@ -750,19 +1007,23 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		elapsed := time.Since(t0)
 		taskLabel := "HashChunk(" + strconv.Itoa(size/1024) + " KiB · 64 rounds)"
 		outLabel := digest[:16] + "..."
-		msLabel := strconv.FormatInt(elapsed.Milliseconds(), 10) + "ms"
+		msLabel := strconv.FormatFloat(float64(elapsed.Microseconds())/1000.0, 'f', 1, 64) + "ms"
 		telemetry.UpdateKey("worker-0", func(m *demoWorkerMetric) {
 			m.Task = taskLabel
 			m.Output = outLabel
 			m.Elapsed = msLabel
 		})
 		completedRuns.Update(func(n int) int { return n + 1 })
-		workerBanner.Set("Completed 64-round SHA-256 digest (" + digest[:12] + "...) in " + msLabel + ".")
+		workerBanner.Set("Completed 64-round pure-Go SHA-256 digest (" + digest[:12] + "...) in " + msLabel + ".")
 		return digest + " (" + msLabel + ")", nil
 	}, rx.WithConcurrency(rx.ActionDrop))
 
+	anyPending := func(t *rx.Track) bool {
+		return speedupBenchAction.Pending(t) || primeAction.Pending(t) || hashAction.Pending(t)
+	}
+
 	workerSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
-		if primeAction.Pending(t) || hashAction.Pending(t) {
+		if anyPending(t) {
 			return 100
 		}
 		runs := completedRuns.Get(t)
@@ -776,19 +1037,46 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		return score
 	})
 
-	coiBadge := badgeAmberStyle
+	coiBadge := chipStyle
 	if coiActive {
 		coiBadge = badgeEmeraldStyle
 	}
 
+	metricBoxStyle := css.Style(
+		css.Bg(tokBg),
+		css.Border("1px solid "+tokBorder),
+		css.Radius(css.Var("--fw-radius-sm")),
+		css.Padding(css.Rem(0.7)),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Rem(0.2)),
+	)
+
 	return h.Div(
 		colStackStyle,
+		// Standalone Scaling Workbench Callout
+		h.Div(
+			bannerInfoStyle,
+			rowBetweenStyle,
+			h.Div(
+				colTightStyle,
+				h.Strong(css.Style(css.FontSans(), css.FontSizeSM(), css.Color(tokFg)), h.T("Looking for the full-scale 100k-row + GC HUD + Canvas Workbench?")),
+				h.Span(css.Style(css.FontSans(), css.FontSizeXS(), css.Color(tokFgSoft)), h.T("./scale/ runs as a separate Wasm binary demonstrating multi-binary area splitting, 100k off-thread rows, live GC/Memory HUD, and Strict-CSP JS Canvas widget interop.")),
+			),
+			h.A(
+				btnPrimaryStyle,
+				h.Href("./scale/"),
+				h.T("Scaling Workbench ↗"),
+			),
+		),
+		// Accurate Worker Pool + COI Status Strip
 		h.Div(
 			rowBetweenStyle,
-			h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.T("Real parallel.Define + parallel.Map executing compiled Go crypto/sha256 & prime sieves.")),
+			h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.T("Real parallel.Define + parallel.Map executing zero-dep pure-Go SHA-256 & prime sieves via shared WebAssembly.Module.")),
 			h.Div(
 				rowWrapStyle,
-				h.Span(coiBadge, h.T(coiLabel)),
+				h.Span(workerStatusBadge, h.TestID("demo10-worker-status"), h.T(workerStatusLabel)),
+				h.Span(coiBadge, h.TestID("demo10-coi-status"), h.T(coiLabel)),
 				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
 					if reducedMotion.Get(t) {
 						return "MotionPref: Reduced"
@@ -804,7 +1092,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				rowBetweenStyle,
 				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Compute Throughput Gauge (css.BindPercent)")),
 				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
-					if primeAction.Pending(t) || hashAction.Pending(t) {
+					if anyPending(t) {
 						return "WORKERS ACTIVE · 100%"
 					}
 					return strconv.Itoa(int(math.Round(workerSpring.Get(t)))) + "% · " + strconv.Itoa(completedRuns.Get(t)) + " runs"
@@ -822,14 +1110,14 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		),
 		anim.Presence(
 			func(t *rx.Track) bool {
-				return primeAction.Pending(t) || hashAction.Pending(t) || workerBanner.Get(t) != ""
+				return anyPending(t) || workerBanner.Get(t) != ""
 			},
 			siteBannerTrans,
 			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
 				return h.Div(
 					bannerEmeraldStyle,
 					rowBetweenStyle,
-					css.When(func(t *rx.Track) bool { return primeAction.Pending(t) || hashAction.Pending(t) },
+					css.When(anyPending,
 						css.Bg(tokAccentTint), css.Color(tokCyanHi), css.BorderColor(tokBorderStrong),
 					),
 					h.Span(h.BindText(workerBanner.Get)),
@@ -841,19 +1129,106 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				)
 			},
 		),
+		// Heavy 1-Worker vs N-Workers Speedup Benchmark Panel
+		h.Div(
+			surfacePanelStyle,
+			colStackStyle,
+			h.Div(
+				rowBetweenStyle,
+				h.Div(
+					colTightStyle,
+					h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("1-Worker vs N-Workers Multi-Core Speedup Benchmark")),
+					h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Runs 8 heavy PrimeCount chunks [220k..290k] sequentially via parallel.WithConcurrency(1) and then in parallel via parallel.WithConcurrency("+strconv.Itoa(benchWorkers)+"), verifying identical output checksums.")),
+				),
+				h.Button(
+					btnPrimaryStyle,
+					h.Type("button"),
+					h.TestID("demo10-run-speedup"),
+					h.DisabledIf(speedupBenchAction.Pending),
+					h.Click(func() { speedupBenchAction.Submit(struct{}{}) }),
+					h.BindText(func(t *rx.Track) string {
+						if speedupBenchAction.Pending(t) {
+							return "Benchmarking Workers..."
+						}
+						return "Run 1-Worker vs " + strconv.Itoa(benchWorkers) + "-Workers Speedup Benchmark"
+					}),
+				),
+			),
+			h.Div(
+				css.Style(css.DisplayGrid(), css.GridCols(4), css.Gap(css.Var("--fw-space-sm")), css.Media("(max-width: 760px)", css.GridCols(2))),
+				h.Div(
+					metricBoxStyle,
+					h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("1-Worker Sequential")),
+					h.Span(css.Style(css.FontMono(), css.FontSizeLG(), css.FontBold(), css.Color(tokAmberHi)), h.TestID("demo10-single-ms"), h.BindText(func(t *rx.Track) string {
+						r := speedupState.Get(t)
+						if !r.HasResult {
+							return "— ms"
+						}
+						return strconv.FormatFloat(r.SingleMs, 'f', 1, 64) + " ms"
+					})),
+				),
+				h.Div(
+					metricBoxStyle,
+					h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+						r := speedupState.Get(t)
+						w := benchWorkers
+						if r.HasResult && r.Workers > 0 {
+							w = r.Workers
+						}
+						return strconv.Itoa(w) + "-Workers Parallel"
+					})),
+					h.Span(css.Style(css.FontMono(), css.FontSizeLG(), css.FontBold(), css.Color(tokCyanHi)), h.TestID("demo10-multi-ms"), h.BindText(func(t *rx.Track) string {
+						r := speedupState.Get(t)
+						if !r.HasResult {
+							return "— ms"
+						}
+						return strconv.FormatFloat(r.MultiMs, 'f', 1, 64) + " ms"
+					})),
+				),
+				h.Div(
+					metricBoxStyle,
+					h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Measured Speedup")),
+					h.Span(css.Style(css.FontMono(), css.FontSizeLG(), css.FontBold(), css.Color(tokEmeraldHi)), h.TestID("demo10-speedup"), h.BindText(func(t *rx.Track) string {
+						r := speedupState.Get(t)
+						if !r.HasResult {
+							return "— ×"
+						}
+						return strconv.FormatFloat(r.Speedup, 'f', 2, 64) + "×"
+					})),
+				),
+				h.Div(
+					metricBoxStyle,
+					h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Checksum Parity")),
+					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.FontBold(), css.Color(tokFg)), h.TestID("demo10-checksum"), h.BindText(func(t *rx.Track) string {
+						if err := speedupBenchAction.Err(t); err != nil {
+							return "ERR: " + err.Error()
+						}
+						r := speedupState.Get(t)
+						if !r.HasResult {
+							return "Ready (8 chunks)"
+						}
+						tag := "PASS"
+						if !r.Verified {
+							tag = "FAIL"
+						}
+						return tag + " · " + r.Checksum + " (" + strconv.Itoa(r.TotalPrime) + " primes)"
+					})),
+				),
+			),
+		),
 		h.Div(
 			grid2Style,
 			h.Div(
 				surfacePanelStyle,
 				colTightStyle,
 				h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("PrimeBatch Fan-Out (parallel.Map)")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Fans out [5000, 10000, 15000, 20000] across 4 concurrent slots while preserving output order.")),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Fans out [50000, 100000, 150000, 200000] across concurrent workers while preserving deterministic output order.")),
 				h.Div(
 					h.Button(
 						btnPrimaryStyle,
 						h.Type("button"),
 						h.DisabledIf(primeAction.Pending),
-						h.Click(func() { primeAction.Submit([]int{5000, 10000, 15000, 20000}) }),
+						h.Click(func() { primeAction.Submit([]int{50000, 100000, 150000, 200000}) }),
 						h.BindText(func(t *rx.Track) string {
 							if primeAction.Pending(t) {
 								return "Computing Primes..."
@@ -871,15 +1246,15 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 						if val, ok := primeAction.Value(t); ok {
 							return val
 						}
-						return "Click to compute prime counts in compiled Go/Wasm"
+						return "Click to compute prime counts in off-thread Go/Wasm workers"
 					}),
 				),
 			),
 			h.Div(
 				surfacePanelStyle,
 				colTightStyle,
-				h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("64-Round SHA-256 + FNV-1a (parallel.Bytes)")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Runs 64 chained SHA-256 rounds over a 16 KiB parallel.Bytes payload and returns the real 256-bit hex digest.")),
+				h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("64-Round Pure-Go SHA-256 + FNV-1a (parallel.Bytes)")),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Transfers a 16 KiB parallel.Bytes ArrayBuffer off-thread and runs 64 chained pure-Go SHA-256 rounds (zero crypto/fips140).")),
 				h.Div(
 					h.Button(
 						btnPrimaryStyle,
@@ -903,7 +1278,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 						if val, ok := hashAction.Value(t); ok {
 							return val
 						}
-						return "Click to compute 64-round SHA-256 digest"
+						return "Click to compute 64-round pure-Go SHA-256 digest"
 					}),
 				),
 			),

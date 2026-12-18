@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/graphics"
@@ -122,7 +123,7 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 		}, nil
 	}
 
-	parentRC := Use(ctx)
+	parentRC := From(ctx)
 	var rc *Context
 	if parentRC == nil {
 		rc = NewContext(m, Location{Path: "/"})
@@ -304,6 +305,13 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			c.history.revertTo(cur)
 		}
 		return
+	}
+
+	if devhook.Enabled {
+		startMs := devhook.NowMs()
+		defer func() {
+			devhook.TraceSpan("Router", "router.Navigate", "tertiary", startMs, targetPath)
+		}()
 	}
 
 	// Query-only change on the same path: preserve mounted DOM/inputs and

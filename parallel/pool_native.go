@@ -130,6 +130,30 @@ func (p *Pool) BindRuntime(ctx context.Context) context.Context {
 	return context.WithValue(ctx, poolContextKey{}, p)
 }
 
+// WorkerCount returns the number of live OS goroutine workers currently spawned
+// in this pool, or 0 if the pool is nil or closed.
+func (p *Pool) WorkerCount() int {
+	if p == nil || p.closed.Load() {
+		return 0
+	}
+	p.mu.Lock()
+	n := p.spawned
+	p.mu.Unlock()
+	return n
+}
+
+// UsingWebWorkers reports whether the pool is backed by real browser Web Workers.
+// On native Go builds this always returns false.
+func (p *Pool) UsingWebWorkers() bool {
+	return false
+}
+
+// FallbackReason returns the reason the pool is not using browser Web Workers.
+// On native Go builds this always returns "native".
+func (p *Pool) FallbackReason() string {
+	return "native"
+}
+
 // ServeWorker is a no-op on native Go (worker event loop is only used in js/wasm Web Workers).
 func (p *Pool) ServeWorker(ctx context.Context) error {
 	if ctx != nil && ctx.Err() != nil {
@@ -175,6 +199,13 @@ func (p *Pool) execTask(ctx context.Context, name string, r taskRunner, in any) 
 		if _, ok := p.reg.lookupTask(name); !ok {
 			return nil, ErrUnknownTask
 		}
+	}
+
+	if devhook.Enabled {
+		startMs := devhook.NowMs()
+		defer func() {
+			devhook.TraceSpan("Workers", "parallel."+name, "tertiary-light", startMs, "native")
+		}()
 	}
 
 	rtIn, rtOut, err := p.resolveRoundTrip(r.supportsWire())

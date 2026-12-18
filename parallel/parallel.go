@@ -125,6 +125,7 @@ type PoolOption interface {
 type poolConfig struct {
 	maxWorkers        int
 	warmWorkers       int
+	warmWorkersSet    bool
 	codecRoundTrip    bool
 	codecRoundTripSet bool
 }
@@ -147,6 +148,7 @@ func WithWarmWorkers(n int) PoolOption {
 	return poolOptionFn(func(c *poolConfig) {
 		if n >= 0 {
 			c.warmWorkers = n
+			c.warmWorkersSet = true
 		}
 	})
 }
@@ -450,7 +452,7 @@ func (t *TaskDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts 
 	)
 
 	if in != nil {
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			next := in(tr)
 			mu.Lock()
 			curIn = next

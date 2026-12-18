@@ -398,7 +398,7 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 	visibleItems := rx.NewKeyedList(filterTodoItems(store.Items.PeekAll(), store.Filter.Peek()), func(it TodoItem) int {
 		return it.ID
 	})
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		all := store.Items.All(t)
 		filtered := make([]TodoItem, 0, len(all))
 		for _, it := range all {
@@ -442,7 +442,7 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 			cardStyle,
 			h.Header(
 				headerStyle,
-				h.H1(titleStyle, h.Text("Todo List")),
+				h.H1(titleStyle, h.T("Todo List")),
 				h.Span(
 					statsTextStyle,
 					h.TestID("remaining-count"),
@@ -477,13 +477,13 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 			h.Form(
 				formStyle,
 				h.TestID("todo-form"),
-				h.OnSubmit(func(_ h.Event) {
+				h.Submit(func() {
 					store.AddFromDraft()
 				}),
 				h.Label(
 					srOnlyLabelStyle,
 					h.HtmlFor(inputID),
-					h.Text("New todo"),
+					h.T("New todo"),
 				),
 				h.Input(
 					inputStyle,
@@ -495,7 +495,7 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 				h.Button(
 					addBtnStyle,
 					h.Type("submit"),
-					h.Text("Add"),
+					h.T("Add"),
 				),
 			),
 			h.Div(
@@ -552,10 +552,10 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 						return h.Button(
 							clearBtnStyle,
 							h.Type("button"),
-							h.OnClick(func(_ h.Event) {
+							h.Click(func() {
 								store.ClearCompleted()
 							}),
-							h.Text("Clear completed"),
+							h.T("Clear completed"),
 						)
 					},
 				),
@@ -602,10 +602,10 @@ func filterTabButton(store *TodoStore, f Filter) h.Node {
 			css.Color("var(--accent-fg)"),
 			css.BorderColor("var(--accent)"),
 		),
-		h.OnClick(func(_ h.Event) {
+		h.Click(func() {
 			store.SetFilter(f)
 		}),
-		h.Text(label),
+		h.T(label),
 	)
 }
 
@@ -615,7 +615,7 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 	checkID := a11y.UseID(rowCtx, "todo-check")
 
 	checked := rx.New(initial.Completed)
-	rx.Watch(rowCtx, func(t *rx.Track) {
+	rx.WatchSync(rowCtx, func(t *rx.Track) {
 		checked.Set(item.Get(t).Completed)
 	})
 
@@ -654,10 +654,10 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 			h.Type("button"),
 			h.Aria("label", "Delete "+initial.Title),
 			h.TestID("delete-"+strconv.Itoa(id)),
-			h.OnClick(func(_ h.Event) {
+			h.Click(func() {
 				store.Remove(id)
 			}),
-			h.Text("Delete"),
+			h.T("Delete"),
 		),
 	)
 }

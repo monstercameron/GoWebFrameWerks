@@ -2,23 +2,26 @@ package rx
 
 import (
 	"context"
-	"sync/atomic"
 )
+
+const selectorKeySlabSize = 64
 
 // Selector turns a single reactive key signal into O(1) per-key boolean
 // subscriptions. When the source key changes from A to B, only subscribers
 // watching key A and key B are notified — all other keys perform zero work.
 type Selector[K comparable] struct {
-	mu      rwMutex
-	current K
-	hasVal  bool
-	subs    map[K]*selectorKey[K]
+	mu         rwMutex
+	current    K
+	hasVal     bool
+	subs       map[K]*selectorKey[K]
+	keySlab    []selectorKey[K]
+	keySlabIdx int
 }
 
 type selectorKey[K comparable] struct {
 	mu       rwMutex
-	ver      atomic.Uint64
-	pins     atomic.Int32
+	ver      atomicUint64
+	pins     atomicInt32
 	subsHead *depEdge
 	subsTail *depEdge
 	parent   *Selector[K]
@@ -94,7 +97,7 @@ func NewSelector[K comparable](ctx context.Context, source Getter[K]) *Selector[
 	s := &Selector[K]{
 		subs: make(map[K]*selectorKey[K]),
 	}
-	Watch(ctx, func(t *Track) {
+	WatchSync(ctx, func(t *Track) {
 		next := source(t)
 		s.mu.Lock()
 		if s.hasVal && s.current == next {
@@ -133,7 +136,14 @@ func (s *Selector[K]) Is(t *Track, key K) bool {
 	if tracked {
 		entry = s.subs[key]
 		if entry == nil {
-			entry = &selectorKey[K]{parent: s, key: key}
+			if s.keySlabIdx >= len(s.keySlab) {
+				s.keySlab = make([]selectorKey[K], selectorKeySlabSize)
+				s.keySlabIdx = 0
+			}
+			entry = &s.keySlab[s.keySlabIdx]
+			s.keySlabIdx++
+			entry.parent = s
+			entry.key = key
 			s.subs[key] = entry
 		}
 		ver = entry.ver.Load()

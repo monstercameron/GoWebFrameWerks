@@ -1,8 +1,6 @@
 package rx
 
 import (
-	"sync/atomic"
-
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
@@ -10,7 +8,7 @@ import (
 type keyedRow[K comparable, T any] struct {
 	key      K
 	val      Signal[T] // embedded inline: 0 extra heap alloc per row!
-	indexVal atomic.Int64
+	indexVal atomicInt64
 	index    *Signal[int] // allocated lazily only if Index.Get(tracked) is called
 }
 
@@ -54,7 +52,7 @@ type lazyIndexRead[K comparable, T any] struct {
 }
 
 func (ir lazyIndexRead[K, T]) Get(t *Track) int {
-	if t == nil || t.untracked {
+	if t == nil || t == &untrackedSentinel || t.untracked {
 		validateTrack(t)
 		return ir.Peek()
 	}
@@ -254,21 +252,6 @@ func (l *KeyedList[K, T]) RowsSnapshot(t *Track) []KeyedRow[K, T] {
 	}
 	l.mu.RUnlock()
 	return out
-}
-
-// Items is an alias for All(t).
-func (l *KeyedList[K, T]) Items(t *Track) []T {
-	return l.All(t)
-}
-
-// GetByKey is an alias for GetKey(t, k).
-func (l *KeyedList[K, T]) GetByKey(t *Track, k K) (T, bool) {
-	return l.GetKey(t, k)
-}
-
-// Replace is an alias for SetAll(items).
-func (l *KeyedList[K, T]) Replace(items []T) {
-	l.SetAll(items)
 }
 
 func (l *KeyedList[K, T]) bumpOrder() {

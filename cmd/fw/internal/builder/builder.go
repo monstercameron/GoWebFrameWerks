@@ -536,7 +536,7 @@ func LoaderJS() string {
         const inst = await WebAssembly.instantiate(msg.module, go.importObject);
         go.run(inst);
       } catch (err) {
-        self.postMessage({ ready: false, error: String(err) });
+        self.postMessage({ ready: false, code: "FW-PARALLEL-WORKER-DIED", error: String(err) });
       }
     };
     return;
@@ -549,7 +549,7 @@ func LoaderJS() string {
   const wasmExecScript = document.querySelector('script[src*="wasm_exec"]');
   const loaderURL = loaderScript ? loaderScript.src : "";
   const wasmExecURL = wasmExecScript ? wasmExecScript.src : "";
-  if meta("fw-dev") === "1" && !document.querySelector('script[src="/_fw/dev/client.js"]') {
+  if (meta("fw-dev") === "1" && !document.querySelector('script[src="/_fw/dev/client.js"]')) {
     const s = document.createElement("script");
     s.src = "/_fw/dev/client.js";
     s.defer = true;
@@ -574,7 +574,26 @@ func LoaderJS() string {
     const buildHashAttr = (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
     const hashMatch = /(?:^|\/)app\.([a-zA-Z0-9_-]+)\.wasm(?:[?#]|$)/.exec(url || "");
     const buildHash = buildHashAttr || (hashMatch ? hashMatch[1] : "");
-    window.__FW_LOADER__ = { loaderURL, wasmExecURL, buildHash, module: mod };
+    const resolvedWorkerURL = loaderURL || (typeof Blob === "function" && typeof URL === "function" && typeof URL.createObjectURL === "function"
+      ? URL.createObjectURL(new Blob([
+          '"use strict";self.onmessage=async function(ev){const m=ev.data;if(!m||m.type!=="fw-init")return;try{if(m.wasmExecURL)importScripts(m.wasmExecURL);const g=new Go();const i=await WebAssembly.instantiate(m.module,g.importObject);g.run(i);}catch(e){self.postMessage({ready:false,code:"FW-PARALLEL-WORKER-DIED",error:String(e)});}};'
+        ], { type: "application/javascript" }))
+      : "");
+    window.__FW_LOADER__ = {
+      loaderURL: resolvedWorkerURL || loaderURL,
+      workerURL: resolvedWorkerURL || loaderURL,
+      wasmURL: url,
+      wasmExecURL,
+      buildHash,
+      module: mod,
+      wasmModule: mod,
+      spawnWorker() {
+        if (!resolvedWorkerURL) throw new Error("Web Worker loader URL unavailable");
+        const worker = new Worker(resolvedWorkerURL);
+        worker.postMessage({ type: "fw-init", module: mod, wasmExecURL });
+        return worker;
+      }
+    };
     window.__FW_WASM_MODULE__ = mod;
     return go.run(inst);
   }

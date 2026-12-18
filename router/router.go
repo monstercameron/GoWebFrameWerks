@@ -449,7 +449,7 @@ func Loaded[T any](
 				return nil
 			}
 		}
-		sig := rx.NewSignalEqual(val, func(_, _ T) bool { return false })
+		sig := rx.NewEqual(val, func(_, _ T) bool { return false })
 		if rc != nil && loader != nil {
 			rc.registerRevalidator(ctx, func(rCtx context.Context) error {
 				next, err := loader(rCtx, rc)

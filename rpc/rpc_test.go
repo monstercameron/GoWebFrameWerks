@@ -344,7 +344,7 @@ func TestHTTPHandlerSecurityLimitsAndErrors(t *testing.T) {
 func TestSSRDispatchAndHeaderBuffer(t *testing.T) {
 	reg := NewRegistry()
 	var seenCalls []Call
-	Use(reg, func(next HandlerFunc) HandlerFunc {
+	WithMiddleware(reg, func(next HandlerFunc) HandlerFunc {
 		return func(ctx context.Context, call *Call, in any) (any, error) {
 			seenCalls = append(seenCalls, *call)
 			return next(ctx, call, in)
@@ -606,16 +606,16 @@ func TestQueryResourceAndActionUse(t *testing.T) {
 	q.Invalidate(ctx)
 	waitReady("b:3")
 
-	act := a.Use(ctx)
+	act := a.Bind(ctx)
 	act.Submit("hello")
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if v, ok := act.Value(rx.Untracked); ok && v == "saved:hello" {
+		if v, ok := act.Value(rx.Untracked()); ok && v == "saved:hello" {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatal("Action.Use did not resolve")
+	t.Fatal("Action.Bind did not resolve")
 }
 
 func TestWithRetry(t *testing.T) {
@@ -688,7 +688,7 @@ func TestStreamSSE(t *testing.T) {
 func TestIdempotencyMiddleware(t *testing.T) {
 	reg := NewRegistry()
 	store := NewMemoryIdempotencyStore()
-	Use(reg, IdempotencyMiddleware(store, time.Minute))
+	WithMiddleware(reg, IdempotencyMiddleware(store, time.Minute))
 
 	var execCount atomic.Int32
 	create := Action[string, int](reg, "orders.create")
@@ -930,7 +930,7 @@ func TestAdditionalCoverageEdgeCases(t *testing.T) {
 		time.Sleep(10 * time.Millisecond) // now stale-while-revalidate
 
 		res := q.Resource(ctx, func(_ *rx.Track) string { return "k" })
-		if st := res.State(rx.Untracked); st != rx.ResourceRefreshing && st != rx.ResourceReady {
+		if st := res.State(rx.Untracked()); st != rx.ResourceRefreshing && st != rx.ResourceReady {
 			t.Fatalf("expected ResourceRefreshing or ResourceReady, got %v", st)
 		}
 	})
@@ -952,7 +952,7 @@ func TestAdditionalCoverageEdgeCases(t *testing.T) {
 	t.Run("Idempotency 4xx StatusError, decodeNativeHTTPError, and LastEventID", func(t *testing.T) {
 		reg := NewRegistry()
 		store := NewMemoryIdempotencyStore()
-		Use(reg, IdempotencyMiddleware(store, time.Minute))
+		WithMiddleware(reg, IdempotencyMiddleware(store, time.Minute))
 
 		var calls atomic.Int32
 		act := Action[string, string](reg, "idem.err")

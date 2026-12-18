@@ -10,7 +10,9 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
@@ -393,7 +395,7 @@ func (sc *scopeCursor) hydrateBindText(ctx context.Context, n *view.BindTextNode
 		}
 		first := true
 		last := jsString(parentEl.Get("textContent"))
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			next := ""
 			if n.Eval != nil {
 				next = n.Eval(t)
@@ -408,6 +410,9 @@ func (sc *scopeCursor) hydrateBindText(ctx context.Context, n *view.BindTextNode
 			}
 			last = next
 			parentEl.Set("textContent", next)
+			if devhook.Enabled {
+				notifyDevDOMUpdate(parentEl, "text")
+			}
 		})
 		return nil
 	}
@@ -440,7 +445,7 @@ func (sc *scopeCursor) hydrateBindText(ctx context.Context, n *view.BindTextNode
 
 	first := true
 	last := jsString(tn.Get("nodeValue"))
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		next := ""
 		if n.Eval != nil {
 			next = n.Eval(t)
@@ -455,6 +460,9 @@ func (sc *scopeCursor) hydrateBindText(ctx context.Context, n *view.BindTextNode
 		}
 		last = next
 		tn.Set("nodeValue", next)
+		if devhook.Enabled {
+			notifyDevDOMUpdate(tn, "text")
+		}
 	})
 	return nil
 }
@@ -467,7 +475,7 @@ func (sc *scopeCursor) hydrateBindInt(ctx context.Context, n *view.BindIntNode) 
 		}
 		first := true
 		lastStr := jsString(parentEl.Get("textContent"))
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			next := 0
 			if n.Eval != nil {
 				next = n.Eval(t)
@@ -483,6 +491,9 @@ func (sc *scopeCursor) hydrateBindInt(ctx context.Context, n *view.BindIntNode) 
 			}
 			lastStr = s
 			parentEl.Set("textContent", s)
+			if devhook.Enabled {
+				notifyDevDOMUpdate(parentEl, "int")
+			}
 		})
 		return nil
 	}
@@ -514,7 +525,7 @@ func (sc *scopeCursor) hydrateBindInt(ctx context.Context, n *view.BindIntNode) 
 
 	first := true
 	lastStr := jsString(tn.Get("nodeValue"))
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		next := 0
 		if n.Eval != nil {
 			next = n.Eval(t)
@@ -530,6 +541,9 @@ func (sc *scopeCursor) hydrateBindInt(ctx context.Context, n *view.BindIntNode) 
 		}
 		lastStr = s
 		tn.Set("nodeValue", s)
+		if devhook.Enabled {
+			notifyDevDOMUpdate(tn, "int")
+		}
 	})
 	return nil
 }
@@ -695,7 +709,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 			first := true
 			last := false
 			cl := domEl.Get("classList")
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				on := false
 				if whenFn != nil {
 					on = whenFn(t)
@@ -713,6 +727,9 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 				whenFlags[i] = on
 				if cls != "" {
 					cl.Call("toggle", cls, on)
+					if devhook.Enabled {
+						notifyDevDOMUpdate(domEl, "class")
+					}
 				}
 			})
 		}
@@ -721,7 +738,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 			evalFn := dynClassItem.Eval
 			first := true
 			last := ""
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				next := ""
 				if evalFn != nil {
 					next = evalFn(t)
@@ -746,6 +763,9 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 				} else {
 					setElementClass(domEl, combined)
 				}
+				if devhook.Enabled {
+					notifyDevDOMUpdate(domEl, "class")
+				}
 			})
 		}
 
@@ -755,7 +775,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 			isURL := sanitize.IsURLAttr(attrName)
 			first := true
 			last := ""
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				next := ""
 				if evalFn != nil {
 					next = evalFn(t)
@@ -777,6 +797,9 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 				} else {
 					domEl.Call("setAttribute", attrName, next)
 				}
+				if devhook.Enabled {
+					notifyDevDOMUpdate(domEl, "attr:"+attrName)
+				}
 			})
 		}
 
@@ -785,7 +808,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 			evalFn := db.Eval
 			first := true
 			last := false
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				on := false
 				if evalFn != nil {
 					on = evalFn(t)
@@ -800,6 +823,9 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 				}
 				last = on
 				setBoolDOMAttr(domEl, attrName, on)
+				if devhook.Enabled {
+					notifyDevDOMUpdate(domEl, "attr:"+attrName)
+				}
 			})
 		}
 
@@ -810,7 +836,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 				evalFn := dv.Eval
 				first := true
 				last := ""
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					next := ""
 					if evalFn != nil {
 						next = evalFn(t)
@@ -825,6 +851,9 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 					}
 					last = next
 					styleObj.Call("setProperty", varName, next)
+					if devhook.Enabled {
+						notifyDevDOMUpdate(domEl, "cssvar:"+varName)
+					}
 				})
 			}
 		}
@@ -903,6 +932,9 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 		}
 		for _, mh := range mounts {
 			mh.Fn(ctx, wasmElHandle{el: domEl})
+		}
+		if devhook.Enabled {
+			registerDevOwnerDOM(owner, domEl, el.Tag)
 		}
 	}
 	return nil
@@ -1280,7 +1312,7 @@ func (sc *scopeCursor) hydrateErrorBoundary(ctx context.Context, n *view.ErrorBo
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
-	resetSig := rx.NewSignal(0)
+	resetSig := rx.New(0)
 
 	var (
 		subOwner          *rx.Owner
@@ -1332,7 +1364,7 @@ func (sc *scopeCursor) hydrateErrorBoundary(ctx context.Context, n *view.ErrorBo
 		subRange, _ = mountNode(fbCtx, sc.rt, p, closeC, fbNode)
 	}
 
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		_ = resetSig.Get(t)
 		inError = false
 
@@ -1718,7 +1750,7 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 		if key := jsString(node.Call("getAttribute", "data-fw-res")); key != "" {
 			raw := jsString(node.Get("textContent"))
 			if raw != "" {
-				rt.rxRT.SetBootData(key, []byte(raw))
+				rxinternal.SetBootData(rt.rxRT, key, []byte(raw))
 			}
 			removeDOMNode(node)
 			return true
@@ -1767,6 +1799,23 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 		applyTemplate(existing.Index(i))
 	}
 
+	// Only keep a live MutationObserver when the HTML document is still streaming
+	// or unresolved [data-fw-suspense] placeholders exist. Observing body with
+	// subtree:false avoids firing Wasm callbacks on normal app DOM updates inside #app.
+	hasPendingSuspense := func() bool {
+		q := doc.Call("querySelector", "[data-fw-suspense]")
+		return !q.IsUndefined() && !q.IsNull()
+	}
+	isStillLoading := func() bool {
+		return jsString(doc.Get("readyState")) == "loading"
+	}
+	if !isStillLoading() && !hasPendingSuspense() {
+		rt.rootOwner.OnCleanup(func() {
+			cleanupStreamHydrators(rt)
+		})
+		return
+	}
+
 	moCtor := rt.js.global.Get("MutationObserver")
 	if moCtor.IsUndefined() || moCtor.IsNull() {
 		rt.rootOwner.OnCleanup(func() {
@@ -1775,7 +1824,20 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 		return
 	}
 
-	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
+	var observer js.Value
+	disconnected := false
+	var cb js.Func
+	disconnect := func() {
+		if disconnected {
+			return
+		}
+		disconnected = true
+		if !observer.IsUndefined() && !observer.IsNull() {
+			observer.Call("disconnect")
+		}
+	}
+
+	cb = js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) == 0 {
 			return nil
 		}
@@ -1795,17 +1857,20 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 				applyTemplate(added.Index(j))
 			}
 		}
+		if !isStillLoading() && !hasPendingSuspense() {
+			disconnect()
+		}
 		return nil
 	})
 
-	observer := moCtor.New(cb)
+	observer = moCtor.New(cb)
 	opts := rt.js.objectObj.New()
 	opts.Set("childList", true)
-	opts.Set("subtree", true)
+	opts.Set("subtree", false)
 	observer.Call("observe", body, opts)
 
 	rt.rootOwner.OnCleanup(func() {
-		observer.Call("disconnect")
+		disconnect()
 		cb.Release()
 		cleanupStreamHydrators(rt)
 	})

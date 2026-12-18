@@ -30,7 +30,7 @@ func main() {
 		subs = make(map[chan shared.LiveEvent]struct{})
 	)
 
-	rpc.Use(a, func(next rpc.HandlerFunc) rpc.HandlerFunc {
+	rpc.WithMiddleware(a, func(next rpc.HandlerFunc) rpc.HandlerFunc {
 		return func(ctx context.Context, call *rpc.Call, in any) (any, error) {
 			ctx = context.WithValue(ctx, traceKey{}, call.RequestID)
 			return next(ctx, call, in)

@@ -8,7 +8,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var providerKey = rx.NewContextKey[Provider]("flags.provider")
+var providerKey = rx.NewKey[Provider]()
 
 // Provider evaluates feature flags and variants for a request or app context.
 type Provider interface {

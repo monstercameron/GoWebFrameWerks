@@ -2,33 +2,23 @@ package rx
 
 import (
 	"context"
-	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
-var nextContextKeyID atomic.Uint64
+var nextContextKeyID atomicUint64
 
 type diKeyToken uint64
 
 // Key is a type-safe scoped dependency injection key for Provide, Use, and MustUse.
 type Key[T any] struct {
-	id   diKeyToken
-	name string
+	id diKeyToken
 }
 
 // NewKey allocates a unique type-safe dependency injection Key[T].
 func NewKey[T any]() Key[T] {
 	return Key[T]{
 		id: diKeyToken(nextContextKeyID.Add(1)),
-	}
-}
-
-// NewContextKey allocates a named unique type-safe dependency injection Key[T].
-func NewContextKey[T any](name string) Key[T] {
-	return Key[T]{
-		id:   diKeyToken(nextContextKeyID.Add(1)),
-		name: name,
 	}
 }
 
@@ -54,11 +44,7 @@ func Use[T any](ctx context.Context, k Key[T]) (T, bool) {
 func MustUse[T any](ctx context.Context, k Key[T]) T {
 	v, ok := Use(ctx, k)
 	if !ok {
-		msg := "missing rx.Key in context"
-		if k.name != "" {
-			msg = "missing rx.Key(" + k.name + ") in context"
-		}
-		panic(errcode.New(errcode.RXNoOwner, msg, nil))
+		panic(errcode.New(errcode.RXNoOwner, "missing rx.Key in context", nil))
 	}
 	return v
 }

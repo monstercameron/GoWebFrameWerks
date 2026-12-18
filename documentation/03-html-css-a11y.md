@@ -10,11 +10,11 @@ Every element constructor (`h.Div`, `h.Main`, `h.Section`, `h.Button`, `h.Input`
 
 ### Text, Attributes, Events & Controlled Inputs
 
-- **Static text & numbers:** `h.T("...")` (concise alias for `h.Text`), `h.Int(n)`, `h.Float(v, prec)` — zero `fmt.Sprintf`.
+- **Static text & numbers:** `h.T("...")`, `h.Int(n)`, `h.Float(v, prec)` — zero `fmt.Sprintf`.
 - **Reactive text & attributes:** `h.BindText(fn)`, `h.BindInt(fn)`, `h.BindAttr(k, fn)`, `h.BindBoolAttr(k, fn)` mutate a single cached DOM node/attribute directly without re-rendering parent elements.
-- **Events:** Use concise zero-arg helpers `h.Click(func())` and `h.Submit(func())`, or full `h.OnClick(func(h.Event), opts...)`, `h.OnSubmit(func(h.Event), opts...)` (auto-prevents default unless `h.AllowDefault()` is passed), `h.OnInput`, `h.OnChange`, `h.OnKeyDown`, etc. Event options: `h.Prevent()`, `h.Stop()`, `h.Capture()`, `h.Passive()`, `h.AllowDefault()`, `h.Debounce(d)`, `h.Throttle(d)`.
+- **Events:** Use canonical zero-arg helpers `h.Click(func())` and `h.Submit(func())` (auto-prevents default), or `h.On("click", func(e h.Event), opts...)` / `h.On("submit", func(e h.Event), h.Prevent())` whenever you need the `h.Event` payload; typed helpers `h.OnInput`, `h.OnChange`, `h.OnKeyDown`, `h.OnFocus`, `h.OnBlur`, etc. also accept `func(h.Event)`. Event options: `h.Prevent()`, `h.Stop()`, `h.Capture()`, `h.Passive()`, `h.AllowDefault()`, `h.Debounce(d)`, `h.Throttle(d)`.
 - **IME-safe controlled bindings:** `h.BindValue(sig)` and `h.BindChecked(sig)` bind `<input>`/`<textarea>` directly to `*rx.Signal` without disrupting active CJK/mobile IME composition.
-- **Refs:** `var ref h.ElRef` passed via `h.Ref(&ref)` attaches to the live DOM element on mount.
+- **Refs & Post-Mount JS Interop:** `var ref h.ElRef` passed via `h.Ref(&ref)` attaches to the live DOM element on mount; combine with `h.OnMount(func(mCtx context.Context, el *h.ElRef) { ... })`, `rx.WatchSync`, and `rx.OnCleanup` to wrap third-party JS widgets under Strict CSP (see [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md)).
 
 ```go
 package example

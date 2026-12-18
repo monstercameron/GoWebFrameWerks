@@ -395,8 +395,8 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 			h.Header(
 				headerStyle,
 				h.Div(
-					h.H1(titleStyle, h.Text("Multi-Core Web Workers Compute Workbench")),
-					h.P(subtitleStyle, h.Text("Same-binary Go/Wasm Web Workers, Transferable Bytes, parallel.Map, SyncList, and SharedRing.")),
+					h.H1(titleStyle, h.T("Multi-Core Web Workers Compute Workbench")),
+					h.P(subtitleStyle, h.T("Same-binary Go/Wasm Web Workers, Transferable Bytes, parallel.Map, SyncList, and SharedRing.")),
 				),
 				h.Div(
 					headerBadgesStyle,
@@ -413,12 +413,12 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Span(
 						badgeStyle,
 						h.TestID("coi-badge"),
-						h.Text(coiLabel),
+						h.T(coiLabel),
 					),
 					h.Button(
 						secondaryBtnStyle,
 						h.Type("button"),
-						h.OnClick(func(h.Event) {
+						h.Click(func() {
 							theme.Update(func(cur string) string {
 								if cur == "dark" {
 									return "light"
@@ -468,7 +468,7 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 				gaugeCardStyle,
 				h.Div(
 					gaugeHeaderStyle,
-					h.Span(h.Text("Compute Pool Progress")),
+					h.Span(h.T("Compute Pool Progress")),
 					h.Span(
 						h.TestID("compute-progress-pct"),
 						h.BindText(func(t *rx.Track) string {
@@ -492,13 +492,13 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 				gridStyle,
 				h.Section(
 					cardStyle,
-					h.H2(h.Text("PrimeBatch Fan-Out (parallel.Map)")),
-					h.P(subtitleStyle, h.Text("Distributes PrimeBatch across up to 4 cores while preserving slice order.")),
+					h.H2(h.T("PrimeBatch Fan-Out (parallel.Map)")),
+					h.P(subtitleStyle, h.T("Distributes PrimeBatch across up to 4 cores while preserving slice order.")),
 					h.Button(
 						btnStyle,
 						h.TestID("btn-prime-map"),
 						h.DisabledIf(primeAction.Pending),
-						h.OnClick(func(h.Event) {
+						h.Click(func() {
 							primeAction.Submit(primeBatches)
 						}),
 						h.BindText(func(t *rx.Track) string {
@@ -524,13 +524,13 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 				),
 				h.Section(
 					cardStyle,
-					h.H2(h.Text("HashChunk Transferable (parallel.Bytes)")),
-					h.P(subtitleStyle, h.Text("Transfers a 4 KiB ArrayBuffer zero-copy to a worker and zeroes caller ownership.")),
+					h.H2(h.T("HashChunk Transferable (parallel.Bytes)")),
+					h.P(subtitleStyle, h.T("Transfers a 4 KiB ArrayBuffer zero-copy to a worker and zeroes caller ownership.")),
 					h.Button(
 						btnStyle,
 						h.TestID("btn-hash-chunk"),
 						h.DisabledIf(hashAction.Pending),
-						h.OnClick(func(h.Event) {
+						h.Click(func() {
 							hashAction.Submit(4096)
 						}),
 						h.BindText(func(t *rx.Track) string {
@@ -557,8 +557,8 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 			),
 			h.Section(
 				cardStyle,
-				h.H2(h.Text("Live Worker Telemetry (parallel.SyncList -> rx.KeyedList)")),
-				h.P(subtitleStyle, h.Text("Streaming ListDelta updates directly from workers into keyed DOM rows via h.For.")),
+				h.H2(h.T("Live Worker Telemetry (parallel.SyncList -> rx.KeyedList)")),
+				h.P(subtitleStyle, h.T("Streaming ListDelta updates directly from workers into keyed DOM rows via h.For.")),
 				h.If(
 					func(t *rx.Track) bool { return streamErr.Get(t) != "" },
 					func(_ context.Context) h.Node {
@@ -570,11 +570,11 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.TestID("metrics-table"),
 					h.Thead(
 						h.Tr(
-							h.Th(thStyle, h.Text("Worker")),
-							h.Th(thStyle, h.Text("Jobs")),
-							h.Th(thStyle, h.Text("Primes")),
-							h.Th(thStyle, h.Text("Ring Bytes")),
-							h.Th(thStyle, h.Text("Status")),
+							h.Th(thStyle, h.T("Worker")),
+							h.Th(thStyle, h.T("Jobs")),
+							h.Th(thStyle, h.T("Primes")),
+							h.Th(thStyle, h.T("Ring Bytes")),
+							h.Th(thStyle, h.T("Status")),
 						),
 					),
 					h.Tbody(

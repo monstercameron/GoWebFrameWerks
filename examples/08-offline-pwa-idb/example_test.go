@@ -203,7 +203,7 @@ func TestOfflineMutationQueueReplayAndConflict(t *testing.T) {
 	if err := mq.Enqueue(ctx, n2); err != nil {
 		t.Fatalf("Enqueue n2: %v", err)
 	}
-	if got := mq.PendingCount(rx.Untracked); got != 2 {
+	if got := mq.PendingCount(rx.Untracked()); got != 2 {
 		t.Fatalf("PendingCount got %d, want 2", got)
 	}
 
@@ -216,10 +216,10 @@ func TestOfflineMutationQueueReplayAndConflict(t *testing.T) {
 		t.Fatalf("Flush got %v, want nil", err)
 	}
 
-	if got := mq.PendingCount(rx.Untracked); got != 0 {
+	if got := mq.PendingCount(rx.Untracked()); got != 0 {
 		t.Errorf("PendingCount after flush got %d, want 0", got)
 	}
-	if got := mq.DeadLetterCount(rx.Untracked); got != 0 {
+	if got := mq.DeadLetterCount(rx.Untracked()); got != 0 {
 		t.Errorf("DeadLetterCount after flush got %d, want 0", got)
 	}
 

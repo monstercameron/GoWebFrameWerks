@@ -48,7 +48,7 @@ type FocusTrapOpts struct {
 	InertBackground bool
 }
 
-var scopeKey = rx.NewContextKey[*runtimeState]("a11y.scope")
+var scopeKey = rx.NewKey[*runtimeState]()
 
 // runtimeState holds per-*rx.Runtime or per-context accessibility state.
 type runtimeState struct {
@@ -228,7 +228,7 @@ func SkipLink(targetID, label string) h.Node {
 		h.Href("#"+id),
 		skipLinkStyle,
 		h.Data("fw-skip-link", "1"),
-		h.Text(label),
+		h.T(label),
 	)
 }
 

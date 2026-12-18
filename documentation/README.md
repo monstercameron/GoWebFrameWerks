@@ -5,7 +5,7 @@
 <h1 align="center">GoWebFrameWerks Documentation</h1>
 
 <p align="center">
-  <strong>Complete developer guide for GoWebFrameWerks <code>v0.1.0</code> (Go 1.25+, zero external core dependencies).</strong>
+  <strong>Complete developer guide for GoWebFrameWerks <code>v0.2.0</code> (Go 1.25+, zero external core dependencies).</strong>
 </p>
 
 <p align="center">
@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="https://monstercameron.github.io/GoWebFrameWerks/">Live Showcase &amp; 10 Interactive Demos</a> &middot;
+  <a href="https://monstercameron.github.io/GoWebFrameWerks/scale/">Live Scaling Workbench</a> &middot;
   <a href="../README.md">Repository README</a> &middot;
   <a href="../spec.md">Technical Specification</a> &middot;
   <a href="../docs/error-codes.md">Error Code Catalog</a>
@@ -23,18 +24,19 @@
 
 ## Guide Index
 
-Read these eight guides sequentially to master the entire stack, or jump directly to the subsystem you need:
+Read these nine guides sequentially to master the entire stack, or jump directly to the subsystem you need:
 
 | # | Guide | What You Will Learn |
 | --- | --- | --- |
-| 01 | [Getting Started](01-getting-started.md) | Installing `github.com/monstercameron/GoWebFrameWerks@v0.1.0` and `cmd/fw`, scaffolding a project, build-tag parity, single-component CSR, and full-stack SSR+CSR wiring. |
-| 02 | [Reactivity (`rx`)](02-reactivity-rx.md) | Explicit `*rx.Track` reads, `Signal`, `Memo`, `Effect`, `Batch`, synchronous `Owner` disposal, O(1) `KeyedList` and `Selector`, `Resource`, `Action`, and scoped DI (`Provide`/`Use`). |
-| 03 | [HTML, Typed CSS & Accessibility](03-html-css-a11y.md) | Sealed `h` HTML/SVG builders, IME-safe bindings, fine-grained control flow (`If`, `Switch`, `For`, `Await`, `Suspense`, `ErrorBoundary`, `Portal`), 7-layer `css`, `a11y`, `head`, `validate`, and `sanitize`. |
-| 04 | [Routing, SSR & HTTP](04-routing-ssr-http.md) | Go 1.22+ `net/http.ServeMux` precedence in `router.Mux`, orthogonal `Layout`/`Prefix`, guards, blocking `Loaded`/`LoadedPage`, `KeepAlive`, streaming SSR, O(N) hydration, and HTTP/2 + HTTP/3 delivery. |
-| 05 | [RPC, gRPC-WS & Multi-Core Parallelism](05-rpc-grpcws-parallel.md) | Zero-codegen `rpc` (`Query`, `Action`, `Stream`, `Upload`), native `rpc/grpcws` multiplexed gRPC over WebSockets + HTTP/2 proxy, and same-binary multi-core `parallel` Web Workers + `SharedRing`. |
-| 06 | [Browser Platform, Motion & i18n](06-browser-platform-motion-i18n.md) | All 11 zero-cost-when-unused `web/*` packages, GPU-composited `anim` (`SpringSignal`, `Presence`, `ForFLIP`), 10k-row `virtual.List`, reactive CLDR `i18n` with RTL, and `flags`. |
-| 07 | [CLI, MCP, Testing & Security](07-cli-mcp-testing-security.md) | Full `fw` CLI reference, `fw vet`, 5-pillar `fw doclint`, hardened loopback MCP server, `devtools`, headless `testkit`, shell-free `gowasmexec`, and Strict CSP security invariants. |
-| 08 | [Examples & Benchmarks](08-examples-and-benchmarks.md) | Walkthrough of all 10 graduated examples, live GitHub Pages showcase, and full 23-scenario real-Chromium benchmark results vs. Vanilla JS and fair `React.memo` React 19.2.4. |
+| 01 | [Getting Started](01-getting-started.md) | Installing `github.com/monstercameron/GoWebFrameWerks@v0.2.0` and `cmd/fw`, scaffolding a project, build-tag parity, single-component `app.Mount`, and full-stack SSR+CSR wiring. |
+| 02 | [Reactivity (`rx`)](02-reactivity-rx.md) | Explicit `*rx.Track` reads (`rx.New`, `rx.Untracked()`), `Memo`, `WatchSync` (SSR+client) vs. post-mount `Effect`, `Batch`, synchronous `Owner` disposal, O(1) `KeyedList` and `Selector`, `Resource`, `Action`, and scoped DI (`rx.NewKey`, `Provide`/`Use`). |
+| 03 | [HTML, Typed CSS & Accessibility](03-html-css-a11y.md) | Sealed `h` HTML/SVG builders (`h.T`, `h.Click`, `h.Submit`, `h.On`), IME-safe bindings, `h.Ref`/`h.OnMount`, fine-grained control flow (`If`, `Switch`, `For`, `Await`, `Suspense`, `ErrorBoundary`, `Portal`), 7-layer `css`, `a11y`, `head`, `validate`, and `sanitize`. |
+| 04 | [Routing, SSR & HTTP](04-routing-ssr-http.md) | Go 1.22+ `net/http.ServeMux` precedence in `router.Mux`, `router.From(ctx)`, orthogonal `Layout`/`Prefix`, guards, blocking `Loaded`/`LoadedPage`, `KeepAlive`, `app.Mount`/`app.New`, streaming SSR, O(N) hydration, and HTTP/2 + HTTP/3 delivery. |
+| 05 | [RPC, gRPC-WS & Multi-Core Parallelism](05-rpc-grpcws-parallel.md) | Zero-codegen `rpc` (`Query`, `Action` + `Bind`, `Stream`, `Upload`, `rpc.WithMiddleware`), native `rpc/grpcws` multiplexed gRPC over WebSockets + HTTP/2 proxy, and same-binary multi-core `parallel` Web Workers (working on static hosting with no `COOP`/`COEP`) + `SharedRing`. |
+| 06 | [Browser Platform, Motion & i18n](06-browser-platform-motion-i18n.md) | All 11 zero-cost-when-unused `web/*` packages (including `web/workers` vs. `parallel` Web Workers), GPU-composited `anim` (`SpringSignal`, `Presence`, `ForFLIP`), 100k-row `virtual.List`, reactive CLDR `i18n` with RTL, and `flags`. |
+| 07 | [CLI, MCP, Testing & Security](07-cli-mcp-testing-security.md) | Full `fw` CLI reference, 8-check `fw vet` (including `FW-VET-EFFECT-SSR`), 5-pillar `fw doclint`, hardened loopback MCP server, Chrome DevTools Wasm integration (`devtools` under `-tags fwdev`), headless `testkit`, shell-free `gowasmexec`, and Strict CSP security invariants. |
+| 08 | [Examples & Benchmarks](08-examples-and-benchmarks.md) | Walkthrough of all 10 graduated examples, live GitHub Pages showcase + standalone Scaling Workbench, and full 23-scenario real-Chromium benchmark results vs. Vanilla JS and fair `React.memo` React 19.2.4. |
+| 09 | [Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md) | Honest Go/Wasm runtime limits at scale (single binary, monotonic linear memory, main-thread GC, bulk mount), multi-binary splitting, worker-owned datasets, canonical Strict-CSP third-party JS widget wrapper pattern, and `v0.2.0` stability tiers. |
 
 ---
 

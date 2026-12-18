@@ -52,7 +52,7 @@ func setupHarness() *app.App {
 	initOnce.Do(func() {
 		testApp = ui.NewApp()
 
-		rpc.Use(testApp, func(next rpc.HandlerFunc) rpc.HandlerFunc {
+		rpc.WithMiddleware(testApp, func(next rpc.HandlerFunc) rpc.HandlerFunc {
 			return func(ctx context.Context, call *rpc.Call, in any) (any, error) {
 				ctx = context.WithValue(ctx, mwCtxKey{}, "mw-ok")
 				out, err := next(ctx, call, in)

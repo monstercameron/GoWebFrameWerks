@@ -17,9 +17,12 @@ import (
 )
 
 const (
-	repoURL = "https://github.com/monstercameron/GoWebFrameWerks"
-	docsURL = "https://github.com/monstercameron/GoWebFrameWerks/tree/main/documentation"
+	repoURL  = "https://github.com/monstercameron/GoWebFrameWerks"
+	docsURL  = "https://github.com/monstercameron/GoWebFrameWerks/tree/main/documentation"
+	scaleURL = "./scale/"
 )
+
+var sitePoolKey = rx.NewKey[*parallel.Pool]()
 
 type demoMeta struct {
 	Num      string
@@ -118,7 +121,7 @@ var demoCatalog = []demoMeta{
 		ID:       "10-parallel-workers",
 		Title:    "Multi-Core Parallel Compute Workbench",
 		Short:    "Parallel Workers",
-		Summary:  "Real parallel.Define + parallel.Map executing SHA-256 & prime sieves with anim.NewSpringSignal throughput gauge, anim.Presence banner, and MotionPreference.",
+		Summary:  "Real Web Worker pool via parallel.Define + parallel.Map executing zero-dep pure-Go SHA-256, prime sieves, and a 1-vs-N worker speedup benchmark.",
 		APIs:     []string{"parallel.Map", "parallel.Bytes", "anim.SpringSignal", "anim.MotionPreference"},
 		RenderFn: renderDemo10Parallel,
 	},
@@ -135,28 +138,44 @@ func findDemo(id string) (demoMeta, int) {
 
 // newSiteApp wires the entire GoWebFrameWerks showcase site using GoWebFrameWerks itself.
 func newSiteApp() *app.App {
+	pool := parallel.NewPool(siteParallelReg)
+	return newSiteAppWithPool(pool)
+}
+
+func newSiteAppWithPool(pool *parallel.Pool) *app.App {
 	mux := router.New(router.WithHashMode())
-	mux.NotFound(homePage)
+	withPool := func(fn router.PageFunc) router.PageFunc {
+		return func(ctx context.Context, rc *router.Context) h.Node {
+			if pool != nil {
+				ctx = rx.Provide(ctx, sitePoolKey, pool)
+			}
+			return fn(ctx, rc)
+		}
+	}
+
+	mux.NotFound(withPool(homePage))
 
 	mux.Layout(siteLayout, func(r *router.Mux) {
-		r.HandleIndex(homePage)
-		r.Handle("/demos", demosIndexPage)
-		r.Handle("/demos/{id}", demoDetailPage)
-		r.Handle("/benchmarks", benchmarksPage)
-		r.Handle("/architecture", architecturePage)
+		r.HandleIndex(withPool(homePage))
+		r.Handle("/demos", withPool(demosIndexPage))
+		r.Handle("/demos/{id}", withPool(demoDetailPage))
+		r.Handle("/benchmarks", withPool(benchmarksPage))
+		r.Handle("/architecture", withPool(architecturePage))
 	})
 
-	return app.New(
-		mux,
-		app.WithBuildHash("v0.1.0-site"),
+	opts := []app.Option{
+		app.WithBuildHash("v0.2.0-site"),
 		app.WithI18n(i18n.Config{
 			DefaultLocale: "en",
 			Supported:     []string{"en", "es", "de", "ar", "ru"},
 			Bundle:        siteI18nBundle,
 		}),
-		app.WithParallel(parallel.NewPool(siteParallelReg)),
 		app.WithGlobalCSS(siteThemeGlobals()...),
-	)
+	}
+	if pool != nil {
+		opts = append(opts, app.WithParallel(pool))
+	}
+	return app.New(mux, opts...)
 }
 
 // siteLink renders a hash-mode-friendly <a> link that updates router state cleanly
@@ -166,7 +185,7 @@ func siteLink(rc *router.Context, path string, items ...h.Item) h.Node {
 	all := make([]h.Item, 0, len(items)+2)
 	all = append(all,
 		h.Href(hashHref),
-		h.OnClick(func(ev h.Event) {
+		h.On("click", func(ev h.Event) {
 			if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
 				return
 			}
@@ -219,7 +238,7 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					brandLinkStyle,
 					h.Img(brandLogoStyle, h.Src("./assets/logo.png"), h.Alt("GoWebFrameWerks logo")),
 					h.Span(h.T("GoWebFrameWerks")),
-					h.Span(versionBadgeStyle, h.T("v0.1.0")),
+					h.Span(versionBadgeStyle, h.T("v0.2.0")),
 				),
 				h.Nav(
 					navLinksStyle,
@@ -228,6 +247,12 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					navBtn("/demos", "Live Demos", false),
 					navBtn("/benchmarks", "Benchmarks", true),
 					navBtn("/architecture", "Architecture", true),
+					h.A(
+						navExternalStyle,
+						css.Style(css.BorderColor(tokBorderStrong), css.Color(tokCyanHi), css.Bg(tokAccentTint)),
+						h.Href(scaleURL),
+						h.T("Scaling Workbench ↗"),
+					),
 					h.Button(
 						themeToggleBtnStyle,
 						h.Type("button"),
@@ -275,11 +300,13 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 				h.Div(
 					rowWrapStyle,
 					h.Img(css.Style(css.Width(css.Px(22)), css.Height(css.Px(22)), css.Radius(css.Px(6))), h.Src("./assets/logo.png"), h.Alt("")),
-					h.Span(h.T("Built 100% in GoWebFrameWerks v0.1.0 · Compiled Go/Wasm · Zero VDOM · Zero External Deps")),
+					h.Span(h.T("Built 100% in GoWebFrameWerks v0.2.0 · Compiled Go/Wasm · Zero VDOM · Zero External Deps")),
 				),
 				h.Div(
 					rowWrapStyle,
 					siteLink(rc, "/demos/01-counter", footerLinkStyle, h.T("Playground")),
+					h.Span(h.T("·")),
+					h.A(footerLinkStyle, h.Href(scaleURL), h.T("Scaling Workbench ↗")),
 					h.Span(h.T("·")),
 					siteLink(rc, "/benchmarks", footerLinkStyle, h.T("Benchmarks")),
 					h.Span(h.T("·")),
@@ -379,7 +406,7 @@ counts, err := parallel.Map(
 		Label: "CLI & MCP",
 		File:  "cmd/fw",
 		Code: `# Install the LLM-first CLI & MCP server
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.1.0
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.0
 
 # Start HMR dev server + MCP inspector
 fw dev --mcp
@@ -538,8 +565,8 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 				),
 				h.Div(
 					colTightStyle,
-					copyPill("goget", "go get github.com/monstercameron/GoWebFrameWerks@v0.1.0"),
-					copyPill("goinstall", "go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.1.0"),
+					copyPill("goget", "go get github.com/monstercameron/GoWebFrameWerks@v0.2.0"),
+					copyPill("goinstall", "go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.0"),
 					anim.Presence(
 						func(t *rx.Track) bool { return copiedCmd.Get(t) != "" },
 						sitePillTrans,
@@ -563,6 +590,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 				h.Div(
 					rowWrapStyle,
 					siteLink(rc, "/demos/01-counter", btnPrimaryStyle, h.T("Launch 10 Live Demos →")),
+					h.A(btnSecondaryStyle, css.Style(css.BorderColor(tokBorderStrong), css.Color(tokCyanHi)), h.Href(scaleURL), h.T("Scaling Workbench ↗")),
 					h.A(btnSecondaryStyle, h.Href(docsURL), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T("Read Docs ↗")),
 					siteLink(rc, "/benchmarks", btnSecondaryStyle, h.T("View Chromium Benchmarks")),
 				),
@@ -666,7 +694,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 						btnSmallStyle,
 						h.Type("button"),
 						h.Click(func() {
-							copyToClipboard(activeCode(rx.Untracked).Code)
+							copyToClipboard(activeCode(rx.Untracked()).Code)
 							copiedCmd.Set("code-tab")
 						}),
 						h.BindText(func(t *rx.Track) string {
@@ -1121,6 +1149,20 @@ func architecturePage(_ context.Context, _ *router.Context) h.Node {
 			colStackStyle,
 			h.H2(css.Style(css.FontSizeXL(), css.FontBold(), css.Margin(css.Zero)), h.T("Security-by-Default Invariants")),
 			h.Div(grid2Style, h.Fragment(secNodes...)),
+		),
+		h.Div(
+			cardStyle,
+			colStackStyle,
+			h.Div(
+				rowBetweenStyle,
+				h.Div(
+					colTightStyle,
+					h.Div(h.Span(badgeEmeraldStyle, h.T("MULTI-BINARY AREA SPLITTING"))),
+					h.H2(css.Style(css.FontSizeXL(), css.FontBold(), css.Margin(css.Zero)), h.T("Standalone Scaling Workbench (./scale/)")),
+					h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Large Go/Wasm apps split cleanly into independent feature binaries. ./scale/ ships as its own standalone Wasm bundle demonstrating 100k off-thread worker rows, live Go GC & Wasm linear memory HUD, and Strict-CSP JS Canvas widget interop without bloating the main site.")),
+				),
+				h.A(btnPrimaryStyle, h.Href(scaleURL), h.T("Scaling Workbench ↗")),
+			),
 		),
 		h.Div(
 			cardStyle,

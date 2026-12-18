@@ -26,7 +26,7 @@ func TestKeyedListSetAllProductionDuplicateKeys(t *testing.T) {
 	}
 	var watchedLabel string
 	var watchedLen int
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		watchedLabel = row1.Get(tr).Label
 		// Calling PeekLen() acquires l.mu.RLock() indirectly if PeekAll/etc. is used;
 		// call PeekAll() to assert l.mu is unlocked when row1.val.Set() fires!

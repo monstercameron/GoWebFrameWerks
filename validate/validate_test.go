@@ -158,7 +158,7 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	if got, want := form.FieldValue("age").Peek(), "25"; got != want {
 		t.Fatalf("initial age = %q, want %q", got, want)
 	}
-	if !form.Valid(rx.Untracked) {
+	if !form.Valid(rx.Untracked()) {
 		t.Fatal("initial Valid = false, want true")
 	}
 
@@ -172,7 +172,7 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	if form.Validate() {
 		t.Fatal("Validate() = true, want false")
 	}
-	if form.Valid(rx.Untracked) {
+	if form.Valid(rx.Untracked()) {
 		t.Fatal("Valid() = true, want false")
 	}
 	if got, want := form.FieldError("email").Peek(), "invalid email"; got != want {
@@ -202,7 +202,7 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	if got := form.FieldError("email").Peek(); got != "" {
 		t.Errorf("after Reset email error = %q, want empty", got)
 	}
-	if !form.Valid(rx.Untracked) {
+	if !form.Valid(rx.Untracked()) {
 		t.Error("after Reset Valid = false, want true")
 	}
 
@@ -213,11 +213,11 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	}})
 	form.ApplyRPCError(nil)
 	form.ApplyRPCError(errors.New("unrelated"))
-	if !form.Valid(rx.Untracked) {
+	if !form.Valid(rx.Untracked()) {
 		t.Error("unrelated error changed Valid to false")
 	}
 	form.ApplyRPCError(wrapped)
-	if form.Valid(rx.Untracked) {
+	if form.Valid(rx.Untracked()) {
 		t.Error("ApplyRPCError did not mark form invalid")
 	}
 	if got, want := form.FieldError("email").Peek(), "already registered"; got != want {

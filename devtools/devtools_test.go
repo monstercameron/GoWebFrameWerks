@@ -11,6 +11,10 @@ import (
 func TestDevtoolsDefaultAndFWDev(t *testing.T) {
 	devtools.Install(context.Background())
 
+	if devtools.TrackGroup != "GoWebFrameWerks" {
+		t.Fatalf("TrackGroup = %q, want %q", devtools.TrackGroup, "GoWebFrameWerks")
+	}
+
 	if !devhook.Enabled {
 		if got := devtools.Signals(); got != nil {
 			t.Errorf("Signals() in !fwdev = %v, want nil", got)
@@ -25,17 +29,41 @@ func TestDevtoolsDefaultAndFWDev(t *testing.T) {
 		if devtools.SetSignal("k", "v") {
 			t.Error("SetSignal() in !fwdev = true, want false")
 		}
+		if got := devtools.Memory(); got != (devtools.MemoryStats{}) {
+			t.Errorf("Memory() in !fwdev = %+v, want zero", got)
+		}
+		if got := devtools.NowMs(); got != 0 {
+			t.Errorf("NowMs() in !fwdev = %v, want 0", got)
+		}
+		devtools.TraceSpan("Render", "mount", "primary", 1.0, "root")
+		devtools.TraceMarker("Go GC", "GC #1", "error", "pause=10us")
+		if got := devtools.PerfTrace(); got != nil {
+			t.Errorf("PerfTrace() in !fwdev = %v, want nil", got)
+		}
+		devtools.ResetPerfTrace()
+		devtools.SetPerfTracksEnabled(true)
+		if devtools.PerfTracksEnabled() {
+			t.Error("PerfTracksEnabled() in !fwdev = true, want false")
+		}
+		devtools.SetTraceUpdatesEnabled(true)
+		if devtools.TraceUpdatesEnabled() {
+			t.Error("TraceUpdatesEnabled() in !fwdev = true, want false")
+		}
 		return
 	}
 
 	// fwdev enabled:
 	devhook.ResetCausal()
+	devtools.ResetPerfTrace()
 	devtools.RecordLastError(nil)
 	if got := devtools.LastError(); got != nil {
 		t.Fatalf("LastError() before record = %v, want nil", got)
 	}
 	if got := devtools.CausalTrace(); got != nil {
 		t.Fatalf("CausalTrace() before record = %v, want nil", got)
+	}
+	if got := devtools.PerfTrace(); got != nil {
+		t.Fatalf("PerfTrace() before record = %v, want nil", got)
 	}
 
 	valA := "hello"
@@ -60,7 +88,11 @@ func TestDevtoolsDefaultAndFWDev(t *testing.T) {
 		devhook.UnregisterSignal("a.name")
 		devhook.UnregisterSignal("b.count")
 		devhook.ResetCausal()
+		devhook.SetNowMsHook(nil)
+		devtools.ResetPerfTrace()
 		devtools.RecordLastError(nil)
+		devtools.SetPerfTracksEnabled(true)
+		devtools.SetTraceUpdatesEnabled(false)
 	})
 
 	sigs := devtools.Signals()
@@ -92,6 +124,60 @@ func TestDevtoolsDefaultAndFWDev(t *testing.T) {
 	trace := devtools.CausalTrace()
 	if len(trace) != 1 || trace[0].Kind != "signal" || trace[0].Target != "a.name" {
 		t.Fatalf("CausalTrace() = %+v, want 1 signal event", trace)
+	}
+
+	// Memory stats populated in fwdev.
+	mem := devtools.Memory()
+	if mem.HeapAllocBytes == 0 || mem.HeapSysBytes == 0 || mem.Goroutines < 1 {
+		t.Fatalf("Memory() in fwdev = %+v, want non-zero heap & goroutines", mem)
+	}
+
+	// Toggle defaults and setters.
+	if !devtools.PerfTracksEnabled() {
+		t.Error("PerfTracksEnabled() default in fwdev = false, want true")
+	}
+	devtools.SetPerfTracksEnabled(false)
+	if devtools.PerfTracksEnabled() {
+		t.Error("PerfTracksEnabled() after Set(false) = true, want false")
+	}
+	devtools.SetPerfTracksEnabled(true)
+	if !devtools.PerfTracksEnabled() {
+		t.Error("PerfTracksEnabled() after Set(true) = false, want true")
+	}
+
+	if devtools.TraceUpdatesEnabled() {
+		t.Error("TraceUpdatesEnabled() default in fwdev = true, want false")
+	}
+	devtools.SetTraceUpdatesEnabled(true)
+	if !devtools.TraceUpdatesEnabled() {
+		t.Error("TraceUpdatesEnabled() after Set(true) = false, want true")
+	}
+	devtools.SetTraceUpdatesEnabled(false)
+
+	// PerfTrace / TraceSpan / TraceMarker / NowMs.
+	now := 100.0
+	devhook.SetNowMsHook(func() float64 { return now })
+	if got := devtools.NowMs(); got != 100.0 {
+		t.Fatalf("NowMs() = %v, want 100.0", got)
+	}
+	now = 112.5
+	devtools.TraceSpan("Render", "mount", "primary", 100.0, "root")
+	now = 120.0
+	devtools.TraceMarker("Go GC", "GC #1", "error", "pause=50us")
+
+	spans := devtools.PerfTrace()
+	if len(spans) != 2 {
+		t.Fatalf("len(PerfTrace()) = %d, want 2", len(spans))
+	}
+	if spans[0].Track != "Render" || spans[0].StartMs != 100.0 || spans[0].EndMs != 112.5 || spans[0].Marker {
+		t.Errorf("spans[0] = %+v, unexpected", spans[0])
+	}
+	if spans[1].Track != "Go GC" || spans[1].Label != "GC #1" || spans[1].StartMs != 120.0 || spans[1].EndMs != 120.0 || !spans[1].Marker {
+		t.Errorf("spans[1] = %+v, unexpected", spans[1])
+	}
+	devtools.ResetPerfTrace()
+	if got := devtools.PerfTrace(); got != nil {
+		t.Fatalf("PerfTrace() after Reset = %v, want nil", got)
 	}
 
 	payload := []byte(`{"code":"FW-CONC-PANIC"}`)

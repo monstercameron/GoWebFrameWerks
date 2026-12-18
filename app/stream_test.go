@@ -28,7 +28,7 @@ func TestRenderToStreamPanicInChunkGoroutineRecovered(t *testing.T) {
 			return "ok", nil
 		})
 		return h.Div(
-			h.Suspense(h.Span(h.Text("Loading...")), func(childCtx context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading...")), func(childCtx context.Context) h.Node {
 				// First pass returns pending AwaitNode; once resource resolves in chunk
 				// goroutine / reactive re-run, panic inside the chunk rendering path.
 				return h.Await(slowRes, func(_ context.Context, _ rx.Read[string]) h.Node {
@@ -76,14 +76,14 @@ func TestRenderToStreamPanicSyncInChunkChildRecovered(t *testing.T) {
 			return "ready", nil
 		})
 		var calls atomic.Int32
-		return h.Suspense(h.Span(h.Text("Loading...")), func(context.Context) h.Node {
+		return h.Suspense(h.Span(h.T("Loading...")), func(context.Context) h.Node {
 			// Pass 1 (shell): calls == 1 -> returns pending Await so chunk is deferred.
 			// Pass 2 (chunk goroutine): calls > 1 -> panics synchronously in awaitSuspenseChunk.
 			if calls.Add(1) > 1 {
 				panic("chunk-goroutine-sync-panic")
 			}
 			return h.Await(slowRes, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Text(v.Peek())
+				return h.T(v.Peek())
 			})
 		})
 	})
@@ -111,12 +111,12 @@ func TestRenderToStreamNestedAwaitThreeLevelsDeep(t *testing.T) {
 			return "Deep Resolved Value", nil
 		})
 		return h.Div(
-			h.Suspense(h.Span(h.Text("Loading nested...")), func(context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading nested...")), func(context.Context) h.Node {
 				return h.Div(
 					h.Section(
 						h.Article(
 							h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-								return h.P(h.Text(v.Peek()))
+								return h.P(h.T(v.Peek()))
 							}),
 						),
 					),
@@ -155,9 +155,9 @@ func TestRenderToStreamPerRuleCSSChunkEmission(t *testing.T) {
 			time.Sleep(15 * time.Millisecond)
 			return "Styled Chunk", nil
 		})
-		return h.Suspense(h.Span(h.Text("Waiting...")), func(context.Context) h.Node {
+		return h.Suspense(h.Span(h.T("Waiting...")), func(context.Context) h.Node {
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Div(baseAndHover, h.Span(secondStyle, h.Text(v.Peek())))
+				return h.Div(baseAndHover, h.Span(secondStyle, h.T(v.Peek())))
 			})
 		})
 	})
@@ -247,7 +247,7 @@ func TestSSRMarkersForErrorBoundarySuspenseAndAwait(t *testing.T) {
 	// Wait briefly so resource is ready synchronously in Pass 1.
 	deadline := time.Now().Add(time.Second)
 	for {
-		if _, ok := readyRes.Ready(rx.Untracked); ok || !time.Now().Before(deadline) {
+		if _, ok := readyRes.Ready(rx.Untracked()); ok || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -255,14 +255,14 @@ func TestSSRMarkersForErrorBoundarySuspenseAndAwait(t *testing.T) {
 
 	tree := h.Div(
 		h.ErrorBoundary(
-			func(err error, _ func()) h.Node { return h.Text(err.Error()) },
-			func(context.Context) h.Node { return h.Span(h.Text("ok")) },
+			func(err error, _ func()) h.Node { return h.T(err.Error()) },
+			func(context.Context) h.Node { return h.Span(h.T("ok")) },
 		),
 		h.Suspense(
-			h.Text("wait"),
+			h.T("wait"),
 			func(context.Context) h.Node {
 				return h.Await(readyRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Span(h.Text(v.Peek()))
+					return h.Span(h.T(v.Peek()))
 				})
 			},
 		),
@@ -293,14 +293,14 @@ func TestRenderToStreamResourceInsideSuspenseResolvesOnce(t *testing.T) {
 	var fetches atomic.Int32
 	mux := router.New()
 	mux.Handle("/inner-resource", func(_ context.Context, _ *router.Context) h.Node {
-		return h.Suspense(h.Span(h.Text("Loading inner...")), func(childCtx context.Context) h.Node {
+		return h.Suspense(h.Span(h.T("Loading inner...")), func(childCtx context.Context) h.Node {
 			res := rx.NewResource(childCtx, func(context.Context) (string, error) {
 				fetches.Add(1)
 				time.Sleep(15 * time.Millisecond)
 				return "inner-resolved", nil
 			})
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.P(h.Text(v.Peek()))
+				return h.P(h.T(v.Peek()))
 			})
 		})
 	})
@@ -338,14 +338,14 @@ func TestRenderToStreamSanitizesAwaitErrorAndReportsFullError(t *testing.T) {
 			return "", publicTestErr{internal: "secret sql trace", public: "item unavailable"}
 		})
 		return h.Div(
-			h.Suspense(h.Text("wait1"), func(context.Context) h.Node {
+			h.Suspense(h.T("wait1"), func(context.Context) h.Node {
 				return h.Await(errRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Text(v.Peek())
+					return h.T(v.Peek())
 				})
 			}),
-			h.Suspense(h.Text("wait2"), func(context.Context) h.Node {
+			h.Suspense(h.T("wait2"), func(context.Context) h.Node {
 				return h.Await(pubRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Text(v.Peek())
+					return h.T(v.Peek())
 				})
 			}),
 		)
@@ -386,16 +386,16 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 		mux.Handle("/buf-eb", func(ctx context.Context, _ *router.Context) h.Node {
 			return h.ErrorBoundary(
 				func(err error, _ func()) h.Node {
-					return h.Div(h.Text("Boundary Caught: " + err.Error()))
+					return h.Div(h.T("Boundary Caught: " + err.Error()))
 				},
 				func(ebCtx context.Context) h.Node {
-					return h.Suspense(h.Text("Loading..."), func(suspCtx context.Context) h.Node {
+					return h.Suspense(h.T("Loading..."), func(suspCtx context.Context) h.Node {
 						res := rx.NewResource(suspCtx, func(context.Context) (string, error) {
 							time.Sleep(10 * time.Millisecond)
 							return "", errors.New("await boom")
 						})
 						return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-							return h.Text(v.Peek())
+							return h.T(v.Peek())
 						})
 					})
 				},
@@ -431,11 +431,11 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 			})
 			// Wait for resource failure to settle before Pass 1.
 			deadline := time.Now().Add(time.Second)
-			for res.Err(rx.Untracked) == nil && time.Now().Before(deadline) {
+			for res.Err(rx.Untracked()) == nil && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
 			}
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Text(v.Peek())
+				return h.T(v.Peek())
 			})
 		})
 

@@ -10,7 +10,7 @@ import (
 func allDeclaredCodes() []Code {
 	return []Code{
 		RXCycle, RXStaleTrack, RXMemoWrite, RXDupKey, RXNoOwner,
-		ParallelNoPool, ParallelDupTask, ParallelWorkerDied, ParallelCOIRequired,
+		ParallelNoPool, ParallelDupTask, ParallelWorkerDied, ParallelCOIRequired, ParallelFallback,
 		HydrateMismatch, HydrateVersionSkew, HydrateBootCorrupt, HydrateMissingRoot,
 		AppBlockingHandler,
 		SSRHeadersFlushed, SSRHeadFlushed, SSRStreamErr,
@@ -19,7 +19,7 @@ func allDeclaredCodes() []Code {
 		RPCUnregistered, RPCDupName, RPCInvalidName, RPCActionInSSR, RPCCSRF,
 		RPCTooLarge, RPCTimeout, RPCBadRequest, RPCInternal,
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
-		BuildType, BuildTinyGoScheduler, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal,
+		BuildType, BuildTinyGoScheduler, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
 		ConcPanic, ConcLeak,
 	}
 }

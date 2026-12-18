@@ -63,7 +63,7 @@ Procedure names must match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$` (`FW-RPC-INVALID
 
 ### 2. Attach Server Handlers & Unified Middleware (`server/main.go`, `//go:build !js || !wasm`)
 
-Middleware registered with `rpc.Use(a, ...)` runs identically for both HTTP RPC calls **and** in-process SSR `rpc.Query` dispatches:
+Middleware registered with `rpc.WithMiddleware(a, ...)` runs identically for both HTTP RPC calls **and** in-process SSR `rpc.Query` dispatches:
 
 ```go
 package main
@@ -78,7 +78,7 @@ import (
 )
 
 func attachHandlers(a *app.App) {
-	rpc.Use(a, func(next rpc.HandlerFunc) rpc.HandlerFunc {
+	rpc.WithMiddleware(a, func(next rpc.HandlerFunc) rpc.HandlerFunc {
 		return func(ctx context.Context, call *rpc.Call, in any) (any, error) {
 			return next(ctx, call, in)
 		}
@@ -114,7 +114,7 @@ func attachHandlers(a *app.App) {
 ### 3. Call from Portable UI Components
 
 - **Queries:** `feedRes := shared.LoadFeed.Resource(ctx, func(*rx.Track) shared.FeedReq { return shared.FeedReq{Limit: 10} })` (integrates automatically with `h.Suspense` / `h.Await` and client SWR caching/dedup; invalidate with `shared.LoadFeed.Invalidate(ctx, key)`).
-- **Actions:** `createAct := shared.CreatePost.Use(ctx)` returns an `*rx.Action[CreateReq, Post]` wired to the component's `Owner` (`createAct.Submit(req)`). Actions are blocked during SSR GET renders (`FW-RPC-ACTION-IN-SSR`).
+- **Actions:** `createAct := shared.CreatePost.Bind(ctx)` returns an `*rx.Action[CreateReq, Post]` wired to the component's `Owner` (`createAct.Submit(req)`). Actions are blocked during SSR GET renders (`FW-RPC-ACTION-IN-SSR`).
 - **Streams:** `cancel := shared.LivePosts.Subscribe(ctx, req, onMsg, onErr)` subscribes to typed SSE streams with automatic cleanup on owner disposal.
 - **Multipart uploads:** `rpc.Upload[Out](ctx, path, fields, files...)`.
 
@@ -288,14 +288,21 @@ func fanOutPrimes(ctx context.Context, task *parallel.TaskDef[int, int]) ([]int,
 }
 ```
 
+### Real Web Workers on Static Hosting (No `COOP`/`COEP` Required) & Observability
+
+A common WebAssembly misconception is that real multi-core Web Workers require `Cross-Origin-Opener-Policy` (`COOP`) and `Cross-Origin-Embedder-Policy` (`COEP`) headers. **They do not:**
+
+- **Static Hosting Out of the Box:** `parallel.Pool`, `parallel.Define`, `parallel.Map`, `parallel.Bytes` (zero-copy Transferables), and `parallel.SyncList` run on **real browser Web Workers** on plain static hosting — including GitHub Pages, S3/CloudFront, and Netlify — with **zero** `COOP`/`COEP` headers. When booted via the GoWebFrameWerks loader (`window.__FW_LOADER__`) under `worker-src 'self'`, `parallel.Pool` transfers the already-compiled `WebAssembly.Module` into same-origin Web Workers with zero extra `.wasm` downloads.
+- **No Silent Fallback:** Inspect the live pool execution mode directly via `pool.UsingWebWorkers()`, `pool.WorkerCount()`, and `pool.FallbackReason()`. Whenever a `js/wasm` pool cannot spawn real Web Workers (for example, missing `window.__FW_LOADER__` or a blocked `Worker` constructor) and falls back to main-thread goroutines, dev builds emit the canonical warning `FW-PARALLEL-FALLBACK`.
+- **`parallel.SharedRing` Only Needs Cross-Origin Isolation:** `app.WithCrossOriginIsolation(app.COEPCredentialless)` is **only** needed when opting into `SharedArrayBuffer`-backed `parallel.SharedRing`; without COI headers, `NewSharedRing` returns `FW-PARALLEL-COI-REQUIRED` while all other `parallel` APIs remain multi-core.
+
 ### Streaming Deltas & SharedArrayBuffer Ring Buffers
 
 - **`parallel.DefineStream` + `parallel.SyncList`:** Stream incremental `parallel.ListDelta[K, T]` patches (`DeltaSetAll`, `DeltaUpsert`, `DeltaRemove`, `DeltaMove`) from a Web Worker straight into a main-thread `*rx.KeyedList[K, T]` while keeping 60 fps UI animations smooth.
 - **`parallel.Bytes`:** Automatically transfers the underlying `ArrayBuffer` across Web Workers with zero copy.
-- **`parallel.SharedRing`:** Bounded lock-free ring buffer backed by `SharedArrayBuffer` + `Atomics` on `js/wasm` (and mutex-synchronized on native). Enable `app.WithCrossOriginIsolation(app.COEPCredentialless)` on the server; without cross-origin isolation, `NewSharedRing` returns `FW-PARALLEL-COI-REQUIRED`.
 - **Resilience & Error Codes:** Booting a worker without `app.WithParallel` fails fast with `FW-PARALLEL-NO-POOL`; duplicate names trigger `FW-PARALLEL-DUP-TASK`; crashed workers surface `FW-PARALLEL-WORKER-DIED` and restart automatically. Closures capturing mutable external state inside `parallel.Define` are flagged by `fw vet` (`FW-VET-PARALLEL-CLOSURE`).
 
-See [examples/10-parallel-workers/shared/tasks.go](../examples/10-parallel-workers/shared/tasks.go) and [examples/10-parallel-workers/ui/app.go](../examples/10-parallel-workers/ui/app.go) for a complete multi-core workbench.
+See [examples/10-parallel-workers/shared/tasks.go](../examples/10-parallel-workers/shared/tasks.go), [examples/10-parallel-workers/ui/app.go](../examples/10-parallel-workers/ui/app.go), [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md), and the live [Scaling Workbench](https://monstercameron.github.io/GoWebFrameWerks/scale/) for complete multi-core worker patterns.
 
 ---
 

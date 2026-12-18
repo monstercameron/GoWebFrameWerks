@@ -359,7 +359,7 @@ func TestStreamSubscribeAndSyncList(t *testing.T) {
 
 	doneCh := make(chan struct{})
 	var doneOnce sync.Once
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		items := dst.All(tr)
 		if len(items) == 2 && items[0].ID == 3 && items[1].ID == 2 && items[1].Name == "b2" {
 			doneOnce.Do(func() { close(doneCh) })
@@ -379,7 +379,7 @@ func TestStreamSubscribeAndSyncList(t *testing.T) {
 	})
 	clearedCh := make(chan struct{})
 	var clearOnce sync.Once
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		if dst.Len(tr) == 0 && len(dst.PeekAll()) == 0 {
 			clearOnce.Do(func() { close(clearedCh) })
 		}
@@ -406,7 +406,7 @@ func TestTaskResourceAndInterceptor(t *testing.T) {
 	res := double.Resource(rootCtx, sig.Get)
 
 	readyCh := make(chan int, 4)
-	rx.Watch(rootCtx, func(tr *rx.Track) {
+	rx.WatchSync(rootCtx, func(tr *rx.Track) {
 		if v, ok := res.Ready(tr); ok {
 			readyCh <- v
 		}
@@ -1013,5 +1013,63 @@ func TestPoolCloseConcurrentRunAndSubscribeStress(t *testing.T) {
 		_ = pool.Close()
 	}
 
+	assertNoGoroutineLeaks(t)
+}
+
+func TestPoolDiagnosticsWorkerCountAndFallbackReason(t *testing.T) {
+	var nilPool *Pool
+	if nilPool.WorkerCount() != 0 {
+		t.Fatalf("nil Pool.WorkerCount() = %d, want 0", nilPool.WorkerCount())
+	}
+	if nilPool.UsingWebWorkers() {
+		t.Fatal("nil Pool.UsingWebWorkers() = true, want false")
+	}
+
+	reg := NewRegistry()
+	inc := Define(reg, "diag.inc", func(_ context.Context, x int) (int, error) {
+		return x + 1, nil
+	})
+
+	warm := NewPool(reg, WithMaxWorkers(4), WithWarmWorkers(2))
+	if warm.UsingWebWorkers() {
+		t.Fatal("UsingWebWorkers() = true, want false outside browser worker loader")
+	}
+	wantReason := "native"
+	wantWarm := 2
+	if runtime.GOOS == "js" {
+		wantReason = "worker_unavailable"
+		wantWarm = 0
+	}
+	if got := warm.FallbackReason(); got != wantReason {
+		t.Fatalf("FallbackReason() = %q, want %q", got, wantReason)
+	}
+	if got := warm.WorkerCount(); got != wantWarm {
+		t.Fatalf("warm pool WorkerCount() = %d, want %d", got, wantWarm)
+	}
+	_ = warm.Close()
+	if got := warm.WorkerCount(); got != 0 {
+		t.Fatalf("closed pool WorkerCount() = %d, want 0", got)
+	}
+
+	lazy := NewPool(reg, WithMaxWorkers(3))
+	defer lazy.Close()
+	if got := lazy.WorkerCount(); got != 0 {
+		t.Fatalf("lazy pool initial WorkerCount() = %d, want 0", got)
+	}
+	ctx := lazy.BindRuntime(context.Background())
+	if out, err := inc.Run(ctx, 41); err != nil || out != 42 {
+		t.Fatalf("inc.Run got (%d, %v), want (42, nil)", out, err)
+	}
+	if runtime.GOOS != "js" {
+		if got := lazy.WorkerCount(); got < 1 || got > 3 {
+			t.Fatalf("lazy pool after Run WorkerCount() = %d, want in [1, 3]", got)
+		}
+	}
+	if err := lazy.Close(); err != nil {
+		t.Fatalf("Close err: %v", err)
+	}
+	if got := lazy.WorkerCount(); got != 0 {
+		t.Fatalf("closed lazy pool WorkerCount() = %d, want 0", got)
+	}
 	assertNoGoroutineLeaks(t)
 }

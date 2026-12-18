@@ -69,7 +69,7 @@ func newH2CClient(t *testing.T) *http.Client {
 func TestLiveH2CLoopback_EarlyHintsAltSvcPriorityAndTrailers(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/", func(context.Context, *router.Context) h.Node {
-		return h.Div(h.Text("hello h2c"))
+		return h.Div(h.T("hello h2c"))
 	})
 
 	a := app.New(mux)
@@ -238,7 +238,7 @@ func TestLiveH2CLoopback_EarlyHintsAltSvcPriorityAndTrailers(t *testing.T) {
 func TestAltSvcAndPriorityHeaders(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/", func(context.Context, *router.Context) h.Node {
-		return h.Div(h.Text("ok"))
+		return h.Div(h.T("ok"))
 	})
 	a := app.New(mux)
 	handler := a.Handler(

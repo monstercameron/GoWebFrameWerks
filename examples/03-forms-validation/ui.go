@@ -252,14 +252,14 @@ func NewSignupForm(ctx context.Context) *SignupForm {
 	initial := SignupData{Age: 18}
 	return &SignupForm{
 		form:        validate.NewForm(ctx, initial, SignupSchema),
-		nameSig:     rx.NewSignal(initial.Name),
-		emailSig:    rx.NewSignal(initial.Email),
-		passwordSig: rx.NewSignal(initial.Password),
-		ageSig:      rx.NewSignal(strconv.Itoa(initial.Age)),
-		roleSig:     rx.NewSignal(initial.Role),
-		termsSig:    rx.NewSignal(initial.Terms),
-		submitted:   rx.NewSignal(false),
-		statusMsg:   rx.NewSignal(""),
+		nameSig:     rx.New(initial.Name),
+		emailSig:    rx.New(initial.Email),
+		passwordSig: rx.New(initial.Password),
+		ageSig:      rx.New(strconv.Itoa(initial.Age)),
+		roleSig:     rx.New(initial.Role),
+		termsSig:    rx.New(initial.Terms),
+		submitted:   rx.New(false),
+		statusMsg:   rx.New(""),
 	}
 }
 
@@ -408,7 +408,7 @@ func (f *SignupForm) renderTextField(
 		h.Label(
 			labelStyle,
 			h.HtmlFor(inputID),
-			h.Text(label),
+			h.T(label),
 		),
 		h.Input(
 			inputStyle,
@@ -468,14 +468,14 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 			cardStyle,
 			h.Div(
 				headerGroupStyle,
-				h.H1(headingStyle, h.Text("Create Your Profile")),
-				h.P(subtitleStyle, h.Text("Shared client/server validation with accessible announcements.")),
+				h.H1(headingStyle, h.T("Create Your Profile")),
+				h.P(subtitleStyle, h.T("Shared client/server validation with accessible announcements.")),
 			),
 			h.Div(
 				fieldStyle,
 				h.Div(
 					progressHeaderStyle,
-					h.Span(h.Text("Profile completion")),
+					h.Span(h.T("Profile completion")),
 					h.Span(
 						h.TestID("form-progress-label"),
 						h.BindText(func(t *rx.Track) string {
@@ -507,8 +507,7 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 				formBodyStyle,
 				h.Attr("novalidate", "novalidate"),
 				h.TestID("signup-form"),
-				h.OnSubmit(func(ev h.Event) {
-					ev.PreventDefault()
+				h.Submit(func() {
 					f.Submit(ctx)
 				}),
 				nameField,
@@ -520,7 +519,7 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 					h.Label(
 						labelStyle,
 						h.HtmlFor(roleID),
-						h.Text("Role"),
+						h.T("Role"),
 					),
 					h.Select(
 						inputStyle,
@@ -535,10 +534,10 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 							f.form.TouchField("role")
 							f.form.Validate()
 						}),
-						h.Option(h.Value(""), h.Text("Select a role...")),
-						h.Option(h.Value("developer"), h.Text("Developer")),
-						h.Option(h.Value("designer"), h.Text("Designer")),
-						h.Option(h.Value("manager"), h.Text("Manager")),
+						h.Option(h.Value(""), h.T("Select a role...")),
+						h.Option(h.Value("developer"), h.T("Developer")),
+						h.Option(h.Value("designer"), h.T("Designer")),
+						h.Option(h.Value("manager"), h.T("Manager")),
 					),
 					f.renderError("role", roleErrID),
 				),
@@ -566,7 +565,7 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 						h.Label(
 							labelStyle,
 							h.HtmlFor(termsID),
-							h.Text("I accept the terms of service"),
+							h.T("I accept the terms of service"),
 						),
 					),
 					f.renderError("terms", termsErrID),
@@ -577,14 +576,14 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 						submitBtnStyle,
 						h.Type("submit"),
 						h.TestID("submit-btn"),
-						h.Text("Create Account"),
+						h.T("Create Account"),
 					),
 					h.Button(
 						resetBtnStyle,
 						h.Type("button"),
 						h.TestID("reset-btn"),
-						h.Text("Reset"),
-						h.OnClick(func(_ h.Event) {
+						h.T("Reset"),
+						h.Click(func() {
 							f.Reset(ctx)
 						}),
 					),

@@ -99,22 +99,22 @@ func TestO1CellUpdateAndRowSelect(t *testing.T) {
 		var lastPrice float64
 		var lastSize int
 
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			row1Runs++
 			_, _ = m.Rows.GetKey(tr, 1)
 		})
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			row42Runs++
 			if r, ok := m.Rows.GetKey(tr, 42); ok {
 				lastPrice = r.Price
 				lastSize = r.Size
 			}
 		})
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			row999Runs++
 			_, _ = m.Rows.GetKey(tr, 999)
 		})
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			orderRuns++
 			_ = m.Rows.OrderVersion(tr)
 		})
@@ -144,15 +144,15 @@ func TestO1CellUpdateAndRowSelect(t *testing.T) {
 		var sel1Runs, sel42Runs, sel999Runs int
 		var sel42, sel999 bool
 
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			sel1Runs++
 			_ = m.IsSelected.Is(tr, 1)
 		})
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			sel42Runs++
 			sel42 = m.IsSelected.Is(tr, 42)
 		})
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			sel999Runs++
 			sel999 = m.IsSelected.Is(tr, 999)
 		})
@@ -217,7 +217,7 @@ func BenchmarkGrid1kTick(b *testing.B) {
 	m := NewGridModel(ctx)
 	for i := 1; i <= DefaultRowCount; i++ {
 		id := i
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			if r, ok := m.Rows.GetKey(tr, id); ok {
 				_ = r.Price
 				_ = r.Size

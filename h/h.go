@@ -26,5 +26,5 @@ func toTrack(tok view.TrackToken) *rx.Track {
 	if t, ok := tok.(*rx.Track); ok && t != nil {
 		return t
 	}
-	return rx.Untracked
+	return rx.Untracked()
 }

@@ -5,7 +5,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"html"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
@@ -226,7 +226,7 @@ func (r *ssrRenderer) trackOrUntracked() *rx.Track {
 	if r.track != nil {
 		return r.track
 	}
-	return rx.Untracked
+	return rx.Untracked()
 }
 
 func (r *ssrRenderer) recordCSS(entries []view.StyleRuleEntry) {
@@ -327,10 +327,10 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 		return
 
 	case view.TextNode:
-		b.WriteString(html.EscapeString(n.Content))
+		writeFastEscapedAttr(b, n.Content)
 	case *view.TextNode:
 		if n != nil {
-			b.WriteString(html.EscapeString(n.Content))
+			writeFastEscapedAttr(b, n.Content)
 		}
 
 	case view.RawHTMLNode:
@@ -346,18 +346,17 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 		}
 		var val string
 		if n.Eval != nil {
-			val = n.Eval(rx.Untracked)
+			val = n.Eval(rx.Untracked())
 		}
-		escaped := html.EscapeString(val)
 		if r.inRawText {
-			b.WriteString(escaped)
+			writeFastEscapedAttr(b, val)
 			return
 		}
 		scope := r.nextScope()
 		b.WriteString("<!--$")
 		b.WriteString(scope)
 		b.WriteString("-->")
-		b.WriteString(escaped)
+		writeFastEscapedAttr(b, val)
 		b.WriteString("<!--/")
 		b.WriteString(scope)
 		b.WriteString("-->")
@@ -368,7 +367,7 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 		}
 		var val int
 		if n.Eval != nil {
-			val = n.Eval(rx.Untracked)
+			val = n.Eval(rx.Untracked())
 		}
 		s := strconv.Itoa(val)
 		if r.inRawText {
@@ -614,11 +613,10 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 		if n == nil || n.ID == "" {
 			return
 		}
-		escID := html.EscapeString(n.ID)
 		b.WriteString(`<div id="`)
-		b.WriteString(escID)
+		writeFastEscapedAttr(b, n.ID)
 		b.WriteString(`" data-fw-portal-slot="`)
-		b.WriteString(escID)
+		writeFastEscapedAttr(b, n.ID)
 		b.WriteString(`">`)
 		if r.portalSlots != nil {
 			if slot, ok := r.portalSlots[n.ID]; ok && slot != nil {
@@ -755,7 +753,7 @@ func (r *ssrRenderer) awaitSuspenseSync(ctx context.Context, scope string, child
 	done := make(chan syncSuspenseOutcome, 1)
 	var once sync.Once
 
-	rx.Watch(waitCtx, func(t *rx.Track) {
+	rx.WatchSync(waitCtx, func(t *rx.Track) {
 		defer func() {
 			if rec := recover(); rec != nil {
 				pe := &PanicError{Value: rec, Stack: captureStack()}
@@ -927,7 +925,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			}
 			var val string
 			if it.Eval != nil {
-				val = it.Eval(rx.Untracked)
+				val = it.Eval(rx.Untracked())
 			}
 			if sanitize.IsURLAttr(it.Name) {
 				val, _ = sanitize.URL(val)
@@ -941,7 +939,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			}
 			var on bool
 			if it.Eval != nil {
-				on = it.Eval(rx.Untracked)
+				on = it.Eval(rx.Untracked())
 			}
 			appendAttr(it.Name, "", true, on)
 
@@ -975,7 +973,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			r.whenPriority++
 			entries := css.WithWhenSublayer(it.Entries, r.whenPriority)
 			r.recordCSS(entries)
-			if it.When != nil && it.When(rx.Untracked) && it.ClassName != "" {
+			if it.When != nil && it.When(rx.Untracked()) && it.ClassName != "" {
 				classes = append(classes, it.ClassName)
 			}
 
@@ -983,7 +981,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			isDynamic = true
 			var val string
 			if it.Eval != nil {
-				val = it.Eval(rx.Untracked)
+				val = it.Eval(rx.Untracked())
 			}
 			dynVars = append(dynVars, struct{ name, val string }{name: it.VarName, val: val})
 
@@ -1047,7 +1045,12 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 	b.WriteString(el.Tag)
 	if len(classes) > 0 {
 		b.WriteString(` class="`)
-		b.WriteString(html.EscapeString(strings.Join(classes, " ")))
+		for i, cls := range classes {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			writeFastEscapedAttr(b, cls)
+		}
 		b.WriteByte('"')
 	}
 	for _, a := range attrs {
@@ -1058,7 +1061,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		b.WriteString(a.name)
 		if !a.isBool {
 			b.WriteString(`="`)
-			b.WriteString(html.EscapeString(a.value))
+			writeFastEscapedAttr(b, a.value)
 			b.WriteByte('"')
 		}
 	}
@@ -1081,7 +1084,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		r.renderNode(ctx, b, child)
 	}
 	if hasBindVal && strings.EqualFold(el.Tag, "textarea") && len(children) == 0 {
-		b.WriteString(html.EscapeString(bindVal))
+		writeFastEscapedAttr(b, bindVal)
 	}
 	r.inRawText = prevRaw
 
@@ -1108,7 +1111,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
 	defer rootOwner.Dispose()
-	rootOwner.Runtime().DeferEffects(true)
+	rxinternal.DeferEffects(rootOwner.Runtime(), true)
 
 	locale, dir := a.negotiateLocale(r)
 	reqCtx = i18n.WithLocale(reqCtx, locale)

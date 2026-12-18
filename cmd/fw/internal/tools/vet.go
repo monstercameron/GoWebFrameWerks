@@ -65,6 +65,7 @@ func RunVet(rootDir string) (VetResult, error) {
 		checkWasmBannedImports(fset, f, relSlash, &res)
 		checkParallelClosures(fset, f, relSlash, &res)
 		checkInitDOMGlobals(fset, f, relSlash, &res)
+		checkEffectSSR(fset, f, relSlash, &res)
 		return nil
 	})
 	return res, err
@@ -82,7 +83,7 @@ func checkGlobalSignals(fset *token.FileSet, f *ast.File, file string, res *VetR
 				continue
 			}
 			for _, val := range vs.Values {
-				if isSelectorCall(val, "rx", "NewSignal") || isSelectorCall(val, "rx", "NewMemo") {
+				if isSelectorCall(val, "rx", "New") || isSelectorCall(val, "rx", "NewEqual") || isSelectorCall(val, "rx", "NewSignal") || isSelectorCall(val, "rx", "NewMemo") {
 					pos := fset.Position(vs.Pos())
 					res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
 						Code:     "FW-VET-GLOBAL-SIGNAL",
@@ -179,7 +180,13 @@ func isSelectorCall(n ast.Node, pkg, fn string) bool {
 	if !ok {
 		return false
 	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+	fun := call.Fun
+	if idx, ok := fun.(*ast.IndexExpr); ok {
+		fun = idx.X
+	} else if idx, ok := fun.(*ast.IndexListExpr); ok {
+		fun = idx.X
+	}
+	sel, ok := fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
@@ -660,4 +667,247 @@ func checkInitDOMGlobals(fset *token.FileSet, f *ast.File, file string, res *Vet
 		}
 		scanBody(fn.Body)
 	}
+}
+
+var effectSideEffectPkgs = map[string]bool{
+	"app":       true,
+	"parallel":  true,
+	"rpc":       true,
+	"time":      true,
+	"http":      true,
+	"js":        true,
+	"web":       true,
+	"observers": true,
+	"storage":   true,
+	"cache":     true,
+	"realtime":  true,
+	"device":    true,
+	"graphics":  true,
+	"workers":   true,
+	"anim":      true,
+	"log":       true,
+	"slog":      true,
+}
+
+var effectSideEffectMethods = map[string]bool{
+	"AddEventListener":      true,
+	"RemoveEventListener":   true,
+	"Focus":                 true,
+	"Blur":                  true,
+	"ScrollIntoView":        true,
+	"ScrollTo":              true,
+	"PostMessage":           true,
+	"Fetch":                 true,
+	"Flush":                 true,
+	"Subscribe":             true,
+	"Observe":               true,
+	"Disconnect":            true,
+	"SetTimeout":            true,
+	"SetInterval":           true,
+	"RequestAnimationFrame": true,
+}
+
+func checkEffectSSR(fset *token.FileSet, f *ast.File, file string, res *VetResult) {
+	rxAlias, rxDot, rxFound := importIdent(f, "rx", true)
+	if !rxFound {
+		return
+	}
+	hAlias, hDot, hFound := importIdent(f, "h", true)
+	viewAlias, viewDot, viewFound := importIdent(f, "view", true)
+	if !hFound && !viewFound {
+		return
+	}
+
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch fn := n.(type) {
+		case *ast.FuncDecl:
+			if fn.Body != nil && returnsUINode(fn.Type, hAlias, hDot, hFound, viewAlias, viewDot, viewFound) {
+				inspectComponentEffectSSR(fset, fn.Body, file, rxAlias, rxDot, res)
+			}
+		case *ast.FuncLit:
+			if fn.Body != nil && returnsUINode(fn.Type, hAlias, hDot, hFound, viewAlias, viewDot, viewFound) {
+				inspectComponentEffectSSR(fset, fn.Body, file, rxAlias, rxDot, res)
+			}
+		}
+		return true
+	})
+}
+
+func returnsUINode(ft *ast.FuncType, hAlias string, hDot, hFound bool, viewAlias string, viewDot, viewFound bool) bool {
+	if ft == nil || ft.Results == nil {
+		return false
+	}
+	for _, field := range ft.Results.List {
+		switch t := field.Type.(type) {
+		case *ast.SelectorExpr:
+			id, ok := t.X.(*ast.Ident)
+			if !ok || t.Sel.Name != "Node" {
+				continue
+			}
+			if (hFound && !hDot && id.Name == hAlias) || (viewFound && !viewDot && id.Name == viewAlias) {
+				return true
+			}
+		case *ast.Ident:
+			if t.Name == "Node" && (hDot || viewDot) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isRxNamedCall(expr ast.Expr, rxAlias string, rxDot bool, names ...string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fun := call.Fun
+	switch ix := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ix.X
+	case *ast.IndexListExpr:
+		fun = ix.X
+	}
+	matchName := func(got string) bool {
+		for _, want := range names {
+			if got == want {
+				return true
+			}
+		}
+		return false
+	}
+	switch fn := fun.(type) {
+	case *ast.SelectorExpr:
+		if rxAlias == "" {
+			return false
+		}
+		id, ok := fn.X.(*ast.Ident)
+		return ok && id.Name == rxAlias && matchName(fn.Sel.Name)
+	case *ast.Ident:
+		return rxDot && matchName(fn.Name)
+	default:
+		return false
+	}
+}
+
+func inspectComponentEffectSSR(fset *token.FileSet, body *ast.BlockStmt, file, rxAlias string, rxDot bool, res *VetResult) {
+	localSignals := make(map[string]bool)
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.AssignStmt:
+			for i, rhs := range node.Rhs {
+				if isRxNamedCall(rhs, rxAlias, rxDot, "New", "NewSignal", "NewEqual", "NewSignalEqual") && i < len(node.Lhs) {
+					if id, ok := node.Lhs[i].(*ast.Ident); ok && id.Name != "_" {
+						localSignals[id.Name] = true
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for i, val := range node.Values {
+				if isRxNamedCall(val, rxAlias, rxDot, "New", "NewSignal", "NewEqual", "NewSignalEqual") && i < len(node.Names) && node.Names[i].Name != "_" {
+					localSignals[node.Names[i].Name] = true
+				}
+			}
+		}
+		return true
+	})
+	if len(localSignals) == 0 {
+		return
+	}
+
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok || !isRxNamedCall(call, rxAlias, rxDot, "Effect") || len(call.Args) < 2 {
+			return true
+		}
+		effLit, ok := call.Args[1].(*ast.FuncLit)
+		if !ok || effLit.Body == nil {
+			return true
+		}
+
+		writtenSig, hasSideEffect := analyzeEffectBody(effLit, localSignals, rxAlias, rxDot)
+		if writtenSig != "" && !hasSideEffect {
+			pos := fset.Position(call.Pos())
+			res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
+				Code:     "FW-VET-EFFECT-SSR",
+				Severity: "warning",
+				File:     file,
+				Line:     pos.Line,
+				Col:      pos.Column,
+				Message:  fmt.Sprintf("rx.Effect synchronously updates local signal %q inside a component render function; rx.Effect is skipped during SSR and runs post-mount", writtenSig),
+				Hint:     "Use rx.WatchSync for immediate synchronous reactive updates or rx.NewMemo for derived state; keep rx.Effect for post-mount client side effects.",
+				Docs:     "docs/error-codes.md#fw-vet-effect-ssr",
+			})
+		}
+		return true
+	})
+}
+
+func analyzeEffectBody(effLit *ast.FuncLit, localSignals map[string]bool, rxAlias string, rxDot bool) (writtenSig string, hasSideEffect bool) {
+	shadowed := make(map[string]bool)
+	if effLit.Type != nil && effLit.Type.Params != nil {
+		for _, field := range effLit.Type.Params.List {
+			for _, id := range field.Names {
+				if id.Name != "_" {
+					shadowed[id.Name] = true
+				}
+			}
+		}
+	}
+
+	ast.Inspect(effLit.Body, func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
+		switch node := n.(type) {
+		case *ast.GoStmt:
+			hasSideEffect = true
+		case *ast.AssignStmt:
+			if node.Tok == token.DEFINE {
+				for _, lhs := range node.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+						shadowed[id.Name] = true
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for _, id := range node.Names {
+				if id.Name != "_" {
+					shadowed[id.Name] = true
+				}
+			}
+		case *ast.CallExpr:
+			if isRxNamedCall(node, rxAlias, rxDot, "OnCleanup") {
+				hasSideEffect = true
+				return true
+			}
+			sel, ok := node.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if effectSideEffectMethods[sel.Sel.Name] {
+				hasSideEffect = true
+				return true
+			}
+			if id, ok := sel.X.(*ast.Ident); ok {
+				if effectSideEffectPkgs[id.Name] {
+					hasSideEffect = true
+					return true
+				}
+				if (sel.Sel.Name == "Set" || sel.Sel.Name == "Update") && localSignals[id.Name] && !shadowed[id.Name] {
+					if writtenSig == "" {
+						writtenSig = id.Name
+					}
+				}
+			}
+		}
+		return true
+	})
+	return writtenSig, hasSideEffect
 }

@@ -184,7 +184,7 @@ func List[K comparable, T any](
 		Rows: func(tok view.TrackToken) []view.ForRow {
 			tr, ok := tok.(*rx.Track)
 			if !ok || tr == nil {
-				tr = rx.Untracked
+				tr = rx.Untracked()
 			}
 			snap := list.RowsSnapshot(tr)
 			r := st.rangeAt(tr)

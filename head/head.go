@@ -39,7 +39,7 @@ func BindTitle(fn rx.Getter[string]) view.Item {
 			}
 			tr, _ := tok.(*rx.Track)
 			if tr == nil {
-				tr = rx.Untracked
+				tr = rx.Untracked()
 			}
 			return fn(tr)
 		},
@@ -174,7 +174,7 @@ func (c *Collector) Add(d view.HeadDirective) {
 		c.title = d.Value
 	case "bindTitle":
 		if d.Eval != nil {
-			c.title = d.Eval(rx.Untracked)
+			c.title = d.Eval(rx.Untracked())
 		}
 	case "titleTemplate":
 		c.titleTemplate = d.Value

@@ -525,7 +525,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 	}
 
 	rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) {
-		if online.Get(t) && mq != nil && mq.PendingCount(rx.Untracked) > 0 {
+		if online.Get(t) && mq != nil && mq.PendingCount(rx.Untracked()) > 0 {
 			app.Go(effCtx, func(bg context.Context) {
 				_ = mq.Flush(bg)
 			})
@@ -571,13 +571,13 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 				return h.Div(
 					h.TestID("update-banner"),
 					bannerStyle,
-					h.Span(h.Text("A new version of Offline Notes is ready.")),
+					h.Span(h.T("A new version of Offline Notes is ready.")),
 					h.Button(
 						h.TestID("apply-update"),
 						h.Type("button"),
 						buttonStyle,
-						h.Text("Update Now"),
-						h.OnClick(func(_ h.Event) {
+						h.T("Update Now"),
+						h.Click(func() {
 							if reg != nil {
 								_ = reg.ApplyUpdate(ctx)
 							}
@@ -592,7 +592,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 					return h.Div(
 						h.TestID("offline-banner"),
 						bannerStyle,
-						h.Span(h.Text("You are offline — notes are persisted locally in IndexedDB and queued for replay.")),
+						h.Span(h.T("You are offline — notes are persisted locally in IndexedDB and queued for replay.")),
 					)
 				},
 			),
@@ -603,13 +603,13 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 					return h.Div(
 						h.TestID("conflict-banner"),
 						dangerBannerStyle,
-						h.Span(h.Text("Sync conflicts require attention in the mutation queue.")),
+						h.Span(h.T("Sync conflicts require attention in the mutation queue.")),
 					)
 				},
 			),
 			h.Header(
 				headerRowStyle,
-				h.H1(titleStyle, h.Text("Offline-First Notes")),
+				h.H1(titleStyle, h.T("Offline-First Notes")),
 				h.Div(
 					headerActionsStyle,
 					h.Span(
@@ -624,10 +624,10 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 					h.IfElse(
 						func(t *rx.Track) bool { return online.Get(t) },
 						func(_ context.Context) h.Node {
-							return h.Span(h.TestID("net-status"), badgeOnlineStyle, h.Text("Online"))
+							return h.Span(h.TestID("net-status"), badgeOnlineStyle, h.T("Online"))
 						},
 						func(_ context.Context) h.Node {
-							return h.Span(h.TestID("net-status"), badgeOfflineStyle, h.Text("Offline"))
+							return h.Span(h.TestID("net-status"), badgeOfflineStyle, h.T("Offline"))
 						},
 					),
 					h.Button(
@@ -640,7 +640,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 							}
 							return "Theme: Light"
 						}),
-						h.OnClick(func(_ h.Event) {
+						h.Click(func() {
 							theme.Update(func(cur string) string {
 								if cur == "dark" {
 									return "light"
@@ -656,14 +656,14 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 				h.P(
 					mutedTextStyle,
 					h.TestID("queue-stats"),
-					h.Text("Pending sync: "),
+					h.T("Pending sync: "),
 					h.BindInt(func(t *rx.Track) int {
 						if mq == nil {
 							return 0
 						}
 						return mq.PendingCount(t)
 					}),
-					h.Text(" | Dead letters: "),
+					h.T(" | Dead letters: "),
 					h.BindInt(func(t *rx.Track) int {
 						if mq == nil {
 							return 0
@@ -685,7 +685,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 			),
 			h.Form(
 				formStyle,
-				h.OnSubmit(func(_ h.Event) { saveNote() }, h.Prevent()),
+				h.Submit(func() { saveNote() }),
 				h.Input(
 					h.TestID("note-title"),
 					h.Type("text"),
@@ -703,7 +703,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 					h.TestID("save-note"),
 					h.Type("submit"),
 					buttonStyle,
-					h.Text("Save Note"),
+					h.T("Save Note"),
 				),
 			),
 			h.Section(

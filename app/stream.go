@@ -17,6 +17,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -66,7 +67,7 @@ func (a *App) renderToStreamWithOpts(
 
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
 	defer rootOwner.Dispose()
-	rootOwner.Runtime().DeferEffects(true)
+	rxinternal.DeferEffects(rootOwner.Runtime(), true)
 
 	locale, dir := a.negotiateLocale(r)
 	reqCtx = i18n.WithLocale(reqCtx, locale)
@@ -350,7 +351,7 @@ func (a *App) awaitSuspenseChunk(
 	done := make(chan chunkOutcome, 1)
 	var once sync.Once
 
-	rx.Watch(chunkCtx, func(t *rx.Track) {
+	rx.WatchSync(chunkCtx, func(t *rx.Track) {
 		defer func() {
 			if rec := recover(); rec != nil {
 				pe := &PanicError{Value: rec, Stack: captureStack()}

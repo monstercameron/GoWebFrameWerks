@@ -219,7 +219,7 @@ func (d *TestDOM) applyHeadDirective(hd view.HeadDirective, ctx context.Context)
 		d.mu.Unlock()
 	case "bindTitle":
 		if hd.Eval != nil {
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				v := hd.Eval(t)
 				d.mu.Lock()
 				d.title = v
@@ -309,7 +309,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		tn := &domNode{kind: kindText}
 		d.appendChild(parent, tn)
 		if n.Eval != nil {
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := n.Eval(t)
 				d.mu.Lock()
 				tn.text = val
@@ -324,7 +324,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		tn := &domNode{kind: kindText}
 		d.appendChild(parent, tn)
 		if n.Eval != nil {
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := strconv.Itoa(n.Eval(t))
 				d.mu.Lock()
 				tn.text = val
@@ -368,7 +368,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 			hasBranch   bool
 			lastCond    bool
 		)
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			cond := false
 			if n.When != nil {
 				cond = n.When(t)
@@ -411,7 +411,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 			hasBranch   bool
 			lastIdx     int
 		)
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			if n.Eval == nil {
 				return
 			}
@@ -461,7 +461,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		}
 
 		var lastReady bool
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			ready, err, resolved := n.Poll(ctx, t)
 			if err != nil {
 				if tracker != nil {
@@ -473,13 +473,13 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 				return
 			}
 			if ready {
-				if tracker != nil {
-					tracker.setPending(awaitID, false)
-				}
 				if !lastReady {
 					lastReady = true
 					d.clearChildren(anchor)
 					d.mountNode(ctx, anchor, resolved)
+				}
+				if tracker != nil {
+					tracker.setPending(awaitID, false)
 				}
 				return
 			}
@@ -636,7 +636,7 @@ func (d *TestDOM) mountFor(ctx context.Context, parent *domNode, n *view.ForNode
 
 	var active []*forRowState
 
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		var rows []view.ForRow
 		if n.Rows != nil {
 			rows = n.Rows(t)
@@ -809,7 +809,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			}
 			name := it.Name
 			eval := it.Eval
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := eval(t)
 				if sanitize.IsURLAttr(name) {
 					val, _ = sanitize.URL(val)
@@ -836,7 +836,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			}
 			name := it.Name
 			eval := it.Eval
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				on := eval(t)
 				d.mu.Lock()
 				if on {
@@ -851,7 +851,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			cp := it
 			node.bindVal = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := cp.Read(t)
 					d.mu.Lock()
 					node.value = v
@@ -865,7 +865,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			cp := it
 			node.bindChk = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					chk := cp.Read(t)
 					d.mu.Lock()
 					node.checked = chk
@@ -882,7 +882,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			cp := it
 			node.bindSel = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := cp.Read(t)
 					d.mu.Lock()
 					node.value = v
@@ -904,7 +904,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			if it.When != nil && it.ClassName != "" {
 				cls := it.ClassName
 				when := it.When
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					on := when(t)
 					d.mu.Lock()
 					if on {
@@ -920,7 +920,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			if it.Eval != nil && it.VarName != "" {
 				name := it.VarName
 				eval := it.Eval
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := eval(t)
 					d.mu.Lock()
 					node.cssVars[name] = v

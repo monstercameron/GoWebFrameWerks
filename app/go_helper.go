@@ -16,7 +16,7 @@ import (
 // *PanicError, and routed to rx.OwnerFromContext(ctx).ReportError(err) if a
 // non-disposed owner exists.
 //
-// DOM event handlers (h.OnClick, h.OnInput, h.OnSubmit, etc.) execute
+// DOM event handlers (h.Click, h.Submit, h.On, etc.) execute
 // synchronously inside js.FuncOf on the browser main thread so e.Prevent() and
 // e.Stop() take effect in the native event tick. Blocking operations or
 // Promise awaits inside an event handler are forbidden; use app.Go(ctx, ...)

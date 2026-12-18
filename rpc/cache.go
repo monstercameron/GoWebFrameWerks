@@ -8,7 +8,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var queryCacheKey = rx.NewContextKey[*QueryCache]("rpc.QueryCache")
+var queryCacheKey = rx.NewKey[*QueryCache]()
 
 type forceRefreshKey struct{}
 

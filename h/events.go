@@ -90,7 +90,7 @@ func Prevent() EventOption {
 	return eventOptionFn(func(c *eventConfig) { c.prevent = true })
 }
 
-// AllowDefault opts out of OnSubmit's default preventDefault() behavior.
+// AllowDefault opts out of default preventDefault() behavior on event handlers.
 func AllowDefault() EventOption {
 	return eventOptionFn(func(c *eventConfig) { c.allowDefault = true })
 }
@@ -149,11 +149,6 @@ func On(name string, fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler(name, fn, false, opts)
 }
 
-// OnClick attaches a click event listener.
-func OnClick(fn func(Event), opts ...EventOption) Item {
-	return buildEventHandler("click", fn, false, opts)
-}
-
 // OnChange attaches a change event listener.
 func OnChange(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("change", fn, false, opts)
@@ -162,12 +157,6 @@ func OnChange(fn func(Event), opts ...EventOption) Item {
 // OnInput attaches an input event listener.
 func OnInput(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("input", fn, false, opts)
-}
-
-// OnSubmit attaches a submit event listener that calls preventDefault() by
-// default unless AllowDefault() is provided.
-func OnSubmit(fn func(Event), opts ...EventOption) Item {
-	return buildEventHandler("submit", fn, true, opts)
 }
 
 // OnKeyDown attaches a keydown event listener.

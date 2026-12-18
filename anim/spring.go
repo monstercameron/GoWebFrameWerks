@@ -30,7 +30,7 @@ var (
 	SpringBouncy = SpringConfig{Stiffness: 220, Damping: 12, Mass: 1, Precision: 0.01}
 )
 
-var frameSchedulerKey = rx.NewContextKey[*graphics.FrameScheduler]("anim.frameScheduler")
+var frameSchedulerKey = rx.NewKey[*graphics.FrameScheduler]()
 
 // WithFrameScheduler binds a shared *graphics.FrameScheduler into ctx so
 // multiple SpringSignals multiplex onto a single requestAnimationFrame loop.
@@ -86,7 +86,7 @@ func NewSpringSignal(ctx context.Context, cfg SpringConfig, target rx.Getter[flo
 	cfg = normalizeSpringConfig(cfg)
 	initial := 0.0
 	if target != nil {
-		initial = target(rx.Untracked)
+		initial = target(rx.Untracked())
 	}
 
 	sched, ok := rx.Use(ctx, frameSchedulerKey)
@@ -110,7 +110,7 @@ func NewSpringSignal(ctx context.Context, cfg SpringConfig, target rx.Getter[flo
 
 	if o, hasOwner := rx.OwnerFromContext(ctx); hasOwner && !o.Disposed() {
 		o.OnCleanup(s.dispose)
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			reduced := s.reducedPref.Get(t)
 			nextTarget := initial
 			if target != nil {

@@ -83,8 +83,9 @@ func trimTrailingSlashes(s string) string {
 	return s
 }
 
-// normalizePath applies canonical trailing-slash normalization:
-// "/dashboard/" -> "/dashboard", "/" stays "/", "" -> "/".
+// normalizePath applies canonical trailing-slash and index.html normalization:
+// "/dashboard/" -> "/dashboard", "/" stays "/", "" -> "/",
+// "/index.html" -> "/", "/sub/index.html" -> "/sub" (case-insensitive).
 func normalizePath(p string) string {
 	if p == "" {
 		return "/"
@@ -92,7 +93,16 @@ func normalizePath(p string) string {
 	if p[0] != '/' {
 		p = "/" + p
 	}
-	return trimTrailingSlashes(p)
+	p = trimTrailingSlashes(p)
+	const indexSeg = "/index.html"
+	if len(p) >= len(indexSeg) && strings.EqualFold(p[len(p)-len(indexSeg):], indexSeg) {
+		p = p[:len(p)-len(indexSeg)]
+		if p == "" {
+			return "/"
+		}
+		p = trimTrailingSlashes(p)
+	}
+	return p
 }
 
 func parsePattern(raw string) parsedPattern {

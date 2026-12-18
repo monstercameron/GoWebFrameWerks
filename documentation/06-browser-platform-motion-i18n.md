@@ -20,7 +20,12 @@ All 11 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 | `web/graphics` | Shared `FrameScheduler` (`NewRAF`, `MaxFrameDeltaMs = 50.0`), typed WAAPI `Animate`, `StartViewTransition`, and `Canvas2D`. | Deterministic `FrameScheduler` stepping for unit tests |
 | `web/crypto` | Web Crypto API (`SHA256`, `SHA384`, `SHA512`, `HMACSHA256`, `RandomBytes`, `RandomUUID`, `ConstantTimeEqual`). | Go stdlib `crypto/*` with identical outputs |
 | `web/intl` | Browser `Intl` (`FormatNumber`, `FormatCurrency`, `FormatDateTime`, `FormatRelativeTime`, CLDR `PluralRule`). | Deterministic Go stdlib formatting + CLDR plural rules |
-| `web/workers` | Low-level Dedicated Workers (`Spawn`), `SharedWorker` (`SpawnShared`), `MessagePort`, `SelfPort`, and Transferable `Uint8Array` messaging. | `workers.NewMockWorkerPair()` loopback pair |
+| `web/workers` | Low-level Dedicated Workers (`Spawn`), `SharedWorker` (`SpawnShared`), `MessagePort`, `SelfPort`, and Transferable `Uint8Array` messaging (ideal for separate-binary worker artifacts). | `workers.NewMockWorkerPair()` loopback pair |
+
+### Choosing Between `parallel` and `web/workers` on Static Hosting
+
+- **Same-binary multi-core compute (`parallel`):** Reuses your already-compiled `WebAssembly.Module` via `window.__FW_LOADER__` with **zero extra `.wasm` downloads** and **no `COOP`/`COEP` headers required** on static hosting (GitHub Pages, S3, Netlify). Check active worker state at runtime via `pool.UsingWebWorkers()`, `pool.WorkerCount()`, and `pool.FallbackReason()` (dev builds emit `FW-PARALLEL-FALLBACK` if Web Workers are unavailable). Only `parallel.SharedRing` (`SharedArrayBuffer`) requires cross-origin isolation. See [05 — RPC, gRPC-WS & Multi-Core Parallelism](05-rpc-grpcws-parallel.md).
+- **Separate-binary engines (`web/workers`):** Use `web/workers.Spawn` to lazy-load heavy, infrequently used engines (PDF generators, SQLite/DuckDB, media transcoders) in a separate worker binary and call `w.Terminate()` afterward to reclaim 100% of that worker's Wasm linear memory. See [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md).
 
 ### Persistent Signals & Offline IndexedDB Example
 

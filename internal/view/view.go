@@ -219,8 +219,9 @@ func (HeadDirective) isViewItem() {}
 
 // ElementNode describes an HTML or SVG element and its sealed items.
 type ElementNode struct {
-	Tag   string
-	Items []Item
+	Tag     string
+	Items   []Item
+	SafeTag bool
 }
 
 func (*ElementNode) isViewItem() {}

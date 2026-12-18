@@ -2,7 +2,6 @@ package rx
 
 import (
 	"context"
-	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
@@ -40,11 +39,6 @@ func (f resourceOptionFn[T]) resourceOption(c *resourceConfig[T]) { f(c) }
 // WithKey sets the SSR hydration boot key for a Resource.
 func WithKey[T any](key string) ResourceOption[T] {
 	return resourceOptionFn[T](func(c *resourceConfig[T]) { c.key = key })
-}
-
-// WithSSRKey is an alias for WithKey.
-func WithSSRKey[T any](key string) ResourceOption[T] {
-	return WithKey[T](key)
 }
 
 // WithInitial seeds a Resource with an initial value before its first fetch completes.
@@ -90,7 +84,7 @@ type Resource[T any] struct {
 	mu      mutex
 	pubMu   mutex
 	cancel  context.CancelFunc
-	reqID   atomic.Uint64
+	reqID   atomicUint64
 	refetch func()
 }
 
@@ -141,7 +135,7 @@ func newBaseResource[T any](ctx context.Context, opts ...ResourceOption[T]) (*Re
 
 	// Check SSR boot hydration payload.
 	if cfg.key != "" && o.rt != nil {
-		if raw, ok := o.rt.BootData(cfg.key); ok {
+		if raw, ok := o.rt.takeBootData(cfg.key); ok {
 			var decoded T
 			var err error
 			if cfg.typedCodec != nil {
@@ -208,7 +202,7 @@ func NewResourceSource[S comparable, T any](ctx context.Context, src Getter[S], 
 		})
 	}
 
-	Watch(ctx, func(t *Track) {
+	WatchSync(ctx, func(t *Track) {
 		next := src(t)
 		r.mu.Lock()
 		if hasSrc && next == lastSrc {
@@ -441,7 +435,7 @@ type Action[In, Out any] struct {
 	mu      mutex
 	pubMu   mutex
 	cancel  context.CancelFunc
-	reqID   atomic.Uint64
+	reqID   atomicUint64
 	queue   []In
 	running bool
 }

@@ -171,6 +171,11 @@ func TestLoaderJSAndDockerfile(t *testing.T) {
 	if !strings.Contains(loader, "buildHash") || !strings.Contains(loader, "data-fw-build") {
 		t.Fatalf("LoaderJS must expose buildHash from wasm filename or data-fw-build")
 	}
+	for _, want := range []string{"spawnWorker()", "wasmModule", "wasmExecURL", "buildHash"} {
+		if !strings.Contains(loader, want) {
+			t.Fatalf("LoaderJS missing %q in window.__FW_LOADER__", want)
+		}
+	}
 	df := DockerfileTemplate("./cmd/server")
 	if !strings.Contains(df, "FROM scratch") || !strings.Contains(df, "CGO_ENABLED=0") {
 		t.Fatalf("DockerfileTemplate missing FROM scratch or CGO_ENABLED=0")

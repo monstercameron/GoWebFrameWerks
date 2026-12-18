@@ -42,7 +42,7 @@ func TestRegistrationLifecycle(t *testing.T) {
 	}
 
 	var updateAvail bool
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		updateAvail = reg.UpdateAvailable().Get(tr)
 	})
 	if updateAvail {
@@ -73,7 +73,7 @@ func TestInstallPromptAndOnline(t *testing.T) {
 	ctx, ctrl, _, _ := testPWACtx(t)
 
 	var online bool
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		online = Online(ctx).Get(tr)
 	})
 	if !online {
@@ -176,8 +176,8 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q1.Enqueue(ctx, "edit-1"); err != nil {
 			t.Fatal(err)
 		}
-		if q1.PendingCount(rx.Untracked) != 1 {
-			t.Fatalf("PendingCount got %d, want 1", q1.PendingCount(rx.Untracked))
+		if q1.PendingCount(rx.Untracked()) != 1 {
+			t.Fatalf("PendingCount got %d, want 1", q1.PendingCount(rx.Untracked()))
 		}
 
 		// Restore in a fresh runtime backed by the same Storage.
@@ -194,14 +194,14 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if q2.PendingCount(rx.Untracked) != 1 {
-			t.Fatalf("restored PendingCount got %d, want 1", q2.PendingCount(rx.Untracked))
+		if q2.PendingCount(rx.Untracked()) != 1 {
+			t.Fatalf("restored PendingCount got %d, want 1", q2.PendingCount(rx.Untracked()))
 		}
 		if err := q2.Flush(ctx2); err != nil {
 			t.Fatal(err)
 		}
-		if q2.PendingCount(rx.Untracked) != 0 || len(sentKeys) != 1 || len(sentKeys[0]) != 36 {
-			t.Fatalf("unexpected flush result: pending=%d sentKeys=%v", q2.PendingCount(rx.Untracked), sentKeys)
+		if q2.PendingCount(rx.Untracked()) != 0 || len(sentKeys) != 1 || len(sentKeys[0]) != 36 {
+			t.Fatalf("unexpected flush result: pending=%d sentKeys=%v", q2.PendingCount(rx.Untracked()), sentKeys)
 		}
 	})
 
@@ -221,7 +221,7 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q.Flush(ctxLocal); !errors.Is(err, ErrQueuePaused) {
 			t.Fatalf("got %v, want ErrQueuePaused", err)
 		}
-		if !q.Paused(rx.Untracked) || q.PendingCount(rx.Untracked) != 1 {
+		if !q.Paused(rx.Untracked()) || q.PendingCount(rx.Untracked()) != 1 {
 			t.Fatal("expected queue paused with 1 preserved edit")
 		}
 
@@ -229,7 +229,7 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q.Resume(ctxLocal); err != nil {
 			t.Fatalf("Resume error: %v", err)
 		}
-		if q.Paused(rx.Untracked) || q.PendingCount(rx.Untracked) != 0 {
+		if q.Paused(rx.Untracked()) || q.PendingCount(rx.Untracked()) != 0 {
 			t.Fatal("expected queue unpaused and drained after Resume")
 		}
 	})
@@ -285,8 +285,8 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q.Flush(ctxLocal); err != nil {
 			t.Fatal(err)
 		}
-		if q.PendingCount(rx.Untracked) != 0 || q.DeadLetterCount(rx.Untracked) != 1 {
-			t.Fatalf("got pending=%d dead=%d", q.PendingCount(rx.Untracked), q.DeadLetterCount(rx.Untracked))
+		if q.PendingCount(rx.Untracked()) != 0 || q.DeadLetterCount(rx.Untracked()) != 1 {
+			t.Fatalf("got pending=%d dead=%d", q.PendingCount(rx.Untracked()), q.DeadLetterCount(rx.Untracked()))
 		}
 		if rolledBack != "bad-edit" || rolledStatus != 422 {
 			t.Fatalf("rollback got (%q, %d)", rolledBack, rolledStatus)
@@ -325,8 +325,8 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if len(delays) != 3 || delays[0] != 100*time.Millisecond || delays[1] != 200*time.Millisecond || delays[2] != 300*time.Millisecond {
 			t.Fatalf("delays got %v, want [100ms 200ms 300ms]", delays)
 		}
-		if q.PendingCount(rx.Untracked) != 0 {
-			t.Fatalf("PendingCount got %d, want 0", q.PendingCount(rx.Untracked))
+		if q.PendingCount(rx.Untracked()) != 0 {
+			t.Fatalf("PendingCount got %d, want 0", q.PendingCount(rx.Untracked()))
 		}
 	})
 
@@ -352,8 +352,8 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q.Flush(ctxLocal); err != nil {
 			t.Fatal(err)
 		}
-		if q.PendingCount(rx.Untracked) != 0 || q.DeadLetterCount(rx.Untracked) != 2 {
-			t.Fatalf("got pending=%d dead=%d, want 0/2", q.PendingCount(rx.Untracked), q.DeadLetterCount(rx.Untracked))
+		if q.PendingCount(rx.Untracked()) != 0 || q.DeadLetterCount(rx.Untracked()) != 2 {
+			t.Fatalf("got pending=%d dead=%d, want 0/2", q.PendingCount(rx.Untracked()), q.DeadLetterCount(rx.Untracked()))
 		}
 	})
 
@@ -397,8 +397,8 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q.Flush(ctxLocal); err != nil {
 			t.Fatalf("Flush error: %v", err)
 		}
-		if q.PendingCount(rx.Untracked) != 0 {
-			t.Fatalf("got pending=%d, want 0", q.PendingCount(rx.Untracked))
+		if q.PendingCount(rx.Untracked()) != 0 {
+			t.Fatalf("got pending=%d, want 0", q.PendingCount(rx.Untracked()))
 		}
 	})
 }
@@ -488,8 +488,8 @@ func TestMutationQueuePersistent409Termination(t *testing.T) {
 	if len(sleepDelays) != 2 || sleepDelays[0] != 10*time.Millisecond || sleepDelays[1] != 20*time.Millisecond {
 		t.Fatalf("sleepDelays got %v, want [10ms 20ms]", sleepDelays)
 	}
-	if q.PendingCount(rx.Untracked) != 0 || q.DeadLetterCount(rx.Untracked) != 1 {
-		t.Fatalf("got pending=%d dead=%d, want 0/1", q.PendingCount(rx.Untracked), q.DeadLetterCount(rx.Untracked))
+	if q.PendingCount(rx.Untracked()) != 0 || q.DeadLetterCount(rx.Untracked()) != 1 {
+		t.Fatalf("got pending=%d dead=%d, want 0/1", q.PendingCount(rx.Untracked()), q.DeadLetterCount(rx.Untracked()))
 	}
 	if rolledStatus != 409 || rolledBack != "edit+r+r+r" {
 		t.Fatalf("rollback got (%q, %d), want (%q, 409)", rolledBack, rolledStatus, "edit+r+r+r")
@@ -547,8 +547,8 @@ func TestMutationQueueCrossTabReloadBeforeFlush(t *testing.T) {
 	if len(sentB) != 0 {
 		t.Fatalf("Tab B replayed stale mutations: %v", sentB)
 	}
-	if qB.PendingCount(rx.Untracked) != 0 {
-		t.Fatalf("Tab B pending got %d, want 0", qB.PendingCount(rx.Untracked))
+	if qB.PendingCount(rx.Untracked()) != 0 {
+		t.Fatalf("Tab B pending got %d, want 0", qB.PendingCount(rx.Untracked()))
 	}
 
 	// Tab A enqueues "second"; Tab B must reload and flush "second".
@@ -583,7 +583,7 @@ func TestMutationQueueReentrantPendingCountWatcher(t *testing.T) {
 	}
 
 	var observed []int
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		n := q.PendingCount(tr)
 		observed = append(observed, n)
 		// Re-entrantly call back into q when the first item is enqueued.
@@ -604,8 +604,8 @@ func TestMutationQueueReentrantPendingCountWatcher(t *testing.T) {
 	if len(sent) != 2 || sent[0] != "initial" || sent[1] != "follow-up" {
 		t.Fatalf("sent got %v, want [initial follow-up]", sent)
 	}
-	if q.PendingCount(rx.Untracked) != 0 {
-		t.Fatalf("PendingCount got %d, want 0", q.PendingCount(rx.Untracked))
+	if q.PendingCount(rx.Untracked()) != 0 {
+		t.Fatalf("PendingCount got %d, want 0", q.PendingCount(rx.Untracked()))
 	}
 	if len(observed) < 3 {
 		t.Fatalf("expected reactive PendingCount updates, got %v", observed)

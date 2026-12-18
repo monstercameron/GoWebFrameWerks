@@ -11,7 +11,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var routerContextKey = rx.NewContextKey[*Context]("router.Context")
+var routerContextKey = rx.NewKey[*Context]()
 
 // NavOption configures imperative navigation via Context.Navigate or Context.SetQuery.
 type NavOption interface {
@@ -92,7 +92,7 @@ func (c *Context) newRequestScope(loc Location) *Context {
 	root := c.target()
 	return &Context{
 		mux:           root.mux,
-		locSig:        rx.NewSignalEqual(cloneLocation(loc), locationEqual),
+		locSig:        rx.NewEqual(cloneLocation(loc), locationEqual),
 		navigatingSig: root.navigatingSig,
 		live:          root,
 	}
@@ -136,12 +136,12 @@ func NewContext(mux *Mux, initial Location) *Context {
 	}
 	return &Context{
 		mux:           mux,
-		locSig:        rx.NewSignalEqual(cloneLocation(initial), locationEqual),
-		navigatingSig: rx.NewSignal(false),
+		locSig:        rx.NewEqual(cloneLocation(initial), locationEqual),
+		navigatingSig: rx.New(false),
 	}
 }
 
-// WithContext returns a derived context carrying rc for Use(ctx).
+// WithContext returns a derived context carrying rc for From(ctx).
 func WithContext(ctx context.Context, rc *Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -149,8 +149,8 @@ func WithContext(ctx context.Context, rc *Context) context.Context {
 	return rx.Provide(ctx, routerContextKey, rc)
 }
 
-// Use retrieves the active *router.Context from ctx, or nil if none is bound.
-func Use(ctx context.Context) *Context {
+// From retrieves the active *router.Context from ctx, or nil if none is bound.
+func From(ctx context.Context) *Context {
 	rc, _ := rx.Use(ctx, routerContextKey)
 	return rc
 }
@@ -222,7 +222,7 @@ func (c *Context) PathValueSignal(k string) rx.Read[string] {
 		return sig
 	}
 	cur := c.locSig.Peek().Params[k]
-	sig := rx.NewSignal(cur)
+	sig := rx.New(cur)
 	c.pathSignals[k] = sig
 	return sig
 }
@@ -261,7 +261,7 @@ func (c *Context) QuerySignal(k string) rx.Read[string] {
 	if len(vals[k]) > 0 {
 		cur = vals[k][0]
 	}
-	sig := rx.NewSignal(cur)
+	sig := rx.New(cur)
 	c.querySignals[k] = sig
 	return sig
 }
@@ -282,7 +282,7 @@ func (c *Context) QueryAllSignal(k string) rx.Read[[]string] {
 	}
 	vals := parseQuery(c.locSig.Peek().RawQuery)
 	cur := copyStrings(vals[k])
-	sig := rx.NewSignalEqual(cur, stringsEqual)
+	sig := rx.NewEqual(cur, stringsEqual)
 	c.queryAllSignals[k] = sig
 	return sig
 }
@@ -539,7 +539,7 @@ func OnBeforeLeave(ctx context.Context, guard func(to Location) bool) {
 	if guard == nil {
 		return
 	}
-	rc := Use(ctx)
+	rc := From(ctx)
 	if rc == nil {
 		return
 	}
@@ -554,7 +554,7 @@ func OnBeforeLeave(ctx context.Context, guard func(to Location) bool) {
 // IsActive returns a reactive getter reporting whether path matches the current
 // router path (exact or prefix match).
 func IsActive(ctx context.Context, path string, exact bool) rx.Getter[bool] {
-	rc := Use(ctx)
+	rc := From(ctx)
 	if rc == nil {
 		return func(*rx.Track) bool { return false }
 	}
@@ -599,7 +599,7 @@ func Link(href string, items ...h.Item) h.Node {
 	return &view.CondNode{
 		When: func(view.TrackToken) bool { return true },
 		Then: func(ctx context.Context) view.Node {
-			rc := Use(ctx)
+			rc := From(ctx)
 			aItems := make([]h.Item, 0, len(items)+3)
 			aItems = append(aItems, h.Href(href))
 			if rc != nil && !external {
@@ -610,7 +610,7 @@ func Link(href string, items ...h.Item) h.Node {
 					return ""
 				}))
 				if !hasBlankTarget && !hasDownload {
-					aItems = append(aItems, h.OnClick(func(ev h.Event) {
+					aItems = append(aItems, h.On("click", func(ev h.Event) {
 						if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
 							return
 						}

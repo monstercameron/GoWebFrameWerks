@@ -127,7 +127,7 @@ func TestContextLocaleSignals(t *testing.T) {
 	}
 
 	ctx := i18n.WithLocale(context.Background(), "fr")
-	if got := i18n.Locale(ctx).Get(rx.Untracked); got != "fr" {
+	if got := i18n.Locale(ctx).Get(rx.Untracked()); got != "fr" {
 		t.Fatalf("Locale(ctx) = %q, want fr", got)
 	}
 

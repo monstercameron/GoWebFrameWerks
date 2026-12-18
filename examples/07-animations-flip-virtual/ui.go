@@ -381,7 +381,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			headerStyle,
 			h.Div(
 				headerTopRowStyle,
-				h.H1(titleStyle, h.Text("07 — Stateful GPU Animations, ForFLIP & 10k Virtual List")),
+				h.H1(titleStyle, h.T("07 — Stateful GPU Animations, ForFLIP & 10k Virtual List")),
 				h.Div(
 					controlsRowStyle,
 					h.Span(
@@ -397,7 +397,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					h.Button(
 						btnStyle,
 						h.Type("button"),
-						h.OnClick(func(_ h.Event) {
+						h.Click(func() {
 							theme.Update(func(cur string) string {
 								if cur == "dark" {
 									return "light"
@@ -414,7 +414,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					),
 				),
 			),
-			h.P(subtitleStyle, h.Text("Zero-reflect Go/Wasm showcase combining SpringSignal + css.BindPx, reversible WAAPI Presence, 4-phase batched ForFLIP, and windowed 10,000-row virtual.List.")),
+			h.P(subtitleStyle, h.T("Zero-reflect Go/Wasm showcase combining SpringSignal + css.BindPx, reversible WAAPI Presence, 4-phase batched ForFLIP, and windowed 10,000-row virtual.List.")),
 		),
 
 		// Section 1: SpringSignal + css.BindPx
@@ -423,7 +423,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("spring-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("1. SpringSignal + Strict-CSP css.BindPx")),
+				h.H2(sectionTitleStyle, h.T("1. SpringSignal + Strict-CSP css.BindPx")),
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("spring-status"),
@@ -444,31 +444,31 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					btnStyle,
 					h.Type("button"),
 					h.TestID("spring-origin-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						targetX.Set(24)
 						targetY.Set(24)
 					}),
-					h.Text("Origin (24, 24)"),
+					h.T("Origin (24, 24)"),
 				),
 				h.Button(
 					primaryBtnStyle,
 					h.Type("button"),
 					h.TestID("spring-target-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						targetX.Set(280)
 						targetY.Set(84)
 					}),
-					h.Text("Target (280, 84)"),
+					h.T("Target (280, 84)"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("spring-impulse-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						springX.SetVelocity(950)
 						springY.SetVelocity(-450)
 					}),
-					h.Text("Impulse"),
+					h.T("Impulse"),
 				),
 			),
 			h.Div(
@@ -488,12 +488,12 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("presence-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("2. Reversible anim.Presence Drawer")),
+				h.H2(sectionTitleStyle, h.T("2. Reversible anim.Presence Drawer")),
 				h.Button(
 					primaryBtnStyle,
 					h.Type("button"),
 					h.TestID("toggle-drawer-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						drawerOpen.Update(func(open bool) bool { return !open })
 					}),
 					h.BindText(func(t *rx.Track) string {
@@ -515,7 +515,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 						drawerPanelStyle,
 						h.Div(
 							sectionHeaderStyle,
-							h.H3(sectionTitleStyle, h.Text("Presence Drawer")),
+							h.H3(sectionTitleStyle, h.T("Presence Drawer")),
 							h.Span(
 								monoBadgeStyle,
 								h.TestID("presence-phase"),
@@ -524,15 +524,15 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 								}),
 							),
 						),
-						h.P(subtitleStyle, h.Text("Supports smooth mid-exit reversal, inert/aria-hidden during PhaseExiting, and automatic prefers-reduced-motion snap.")),
+						h.P(subtitleStyle, h.T("Supports smooth mid-exit reversal, inert/aria-hidden during PhaseExiting, and automatic prefers-reduced-motion snap.")),
 						h.Button(
 							btnStyle,
 							h.Type("button"),
 							h.TestID("close-drawer-btn"),
-							h.OnClick(func(_ h.Event) {
+							h.Click(func() {
 								drawerOpen.Set(false)
 							}),
-							h.Text("Dismiss"),
+							h.T("Dismiss"),
 						),
 					),
 				)
@@ -545,7 +545,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("flip-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("3. 4-Phase Batched anim.ForFLIP (PopLayout: true)")),
+				h.H2(sectionTitleStyle, h.T("3. 4-Phase Batched anim.ForFLIP (PopLayout: true)")),
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("flip-count"),
@@ -560,33 +560,33 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					primaryBtnStyle,
 					h.Type("button"),
 					h.TestID("flip-reverse-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						cur := cards.PeekAll()
 						for i, j := 0, len(cur)-1; i < j; i, j = i+1, j-1 {
 							cur[i], cur[j] = cur[j], cur[i]
 						}
 						cards.SetAll(cur)
 					}),
-					h.Text("Reverse Order"),
+					h.T("Reverse Order"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("flip-rotate-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						cur := cards.PeekAll()
 						if len(cur) > 1 {
 							rotated := append(cur[1:], cur[0])
 							cards.SetAll(rotated)
 						}
 					}),
-					h.Text("Rotate"),
+					h.T("Rotate"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("flip-add-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						id := nextCardID.Peek()
 						nextCardID.Set(id + 1)
 						cards.Append(Card{
@@ -595,19 +595,19 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 							Tag:   "dynamic",
 						})
 					}),
-					h.Text("Add Card"),
+					h.T("Add Card"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("flip-remove-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						cur := cards.PeekAll()
 						if len(cur) > 0 {
 							cards.RemoveKey(cur[0].ID)
 						}
 					}),
-					h.Text("Remove First"),
+					h.T("Remove First"),
 				),
 			),
 			h.Div(
@@ -640,7 +640,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("virtual-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("4. 10,000-Row virtual.List")),
+				h.H2(sectionTitleStyle, h.T("4. 10,000-Row virtual.List")),
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("virtual-count"),

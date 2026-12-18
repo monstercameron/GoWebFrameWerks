@@ -295,7 +295,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 	})
 	progressSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, progressPct.Get)
 
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		all := items.All(t)
 		fAll := filterSel.Is(t, demoFilterAll)
 		fActive := filterSel.Is(t, demoFilterActive)
@@ -381,10 +381,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 		),
 		h.Form(
 			css.Style(css.DisplayFlex(), css.Gap(css.Var("--fw-space-sm"))),
-			h.OnSubmit(func(ev h.Event) {
-				ev.PreventDefault()
-				addDraft()
-			}),
+			h.Submit(addDraft),
 			h.Label(css.Style(css.SROnly()), h.HtmlFor(inputID), h.T("Add task")),
 			h.Input(
 				inputDarkStyle,
@@ -444,7 +441,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 				id := initVal.ID
 				chkID := a11y.UseID(rowCtx, "todo-chk")
 				checked := rx.New(initVal.Completed)
-				rx.Watch(rowCtx, func(t *rx.Track) {
+				rx.WatchSync(rowCtx, func(t *rx.Track) {
 					checked.Set(item.Get(t).Completed)
 				})
 				return h.Li(
@@ -722,10 +719,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 		h.Form(
 			colStackStyle,
 			h.Attr("novalidate", "novalidate"),
-			h.OnSubmit(func(ev h.Event) {
-				ev.PreventDefault()
-				submitForm()
-			}),
+			h.Submit(submitForm),
 			h.Div(
 				grid2Style,
 				textField("name", "Full Name", "text", "Ada Lovelace", nameSig),

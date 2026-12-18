@@ -83,7 +83,7 @@ func TestDirectivesAndCollectorDeepestWins(t *testing.T) {
 }
 
 func TestBindTitleAndTemplate(t *testing.T) {
-	sig := rx.NewSignal("Initial")
+	sig := rx.New("Initial")
 	c := head.NewCollector()
 	c.Add(head.BindTitle(sig.Get).(view.HeadDirective))
 	if got, want := c.ResolvedTitle(), "Initial"; got != want {

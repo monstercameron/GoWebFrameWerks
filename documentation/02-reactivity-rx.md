@@ -15,7 +15,7 @@ Package `rx` (`github.com/monstercameron/GoWebFrameWerks/rx`) implements GoWebFr
 
 ## Signals (`rx.Signal[T]`)
 
-Create a signal with `rx.New` (alias `rx.NewSignal`) for `comparable` types, or `rx.NewEqual` (alias `rx.NewSignalEqual`) with a custom equality predicate for slices, maps, or structs containing non-comparable fields.
+Create a signal with `rx.New` for `comparable` types, or `rx.NewEqual` with a custom equality predicate for slices, maps, or structs containing non-comparable fields.
 
 ```go
 package example
@@ -42,7 +42,7 @@ func signalBasics(ctx context.Context) {
 
 	// Untracked reads outside reactive closures:
 	current := count.Peek()
-	_ = tags.Get(rx.Untracked)
+	_ = tags.Get(rx.Untracked())
 
 	// Writes notify subscribers only when the value actually changes:
 	count.Set(current + 1)
@@ -56,8 +56,8 @@ func signalBasics(ctx context.Context) {
 
 ### Tracked vs. Untracked Reads (`FW-RX-STALE-TRACK`)
 
-- Inside a reactive closure (`rx.NewMemo`, `rx.Effect`, `rx.Watch`, `h.BindText`, `h.If`, `css.When`), call `sig.Get(t)` with the `t *rx.Track` passed to that closure.
-- Outside a reactive closure (event handlers, goroutines, initial setup), call `sig.Peek()` or `sig.Get(rx.Untracked)`.
+- Inside a reactive closure (`rx.NewMemo`, `rx.WatchSync`, `rx.Effect`, `h.BindText`, `h.If`, `css.When`), call `sig.Get(t)` with the `t *rx.Track` passed to that closure.
+- Outside a reactive closure (event handlers, goroutines, initial setup), call `sig.Peek()` or `sig.Get(rx.Untracked())`.
 - **Never** save or pass `*rx.Track` to another goroutine or call `sig.Get(nil)`. Doing so triggers `FW-RX-STALE-TRACK`.
 
 ---
@@ -93,10 +93,15 @@ func diamondMemo(ctx context.Context) *rx.Memo[int] {
 
 ---
 
-## Effects, Watchers, Batching & Cleanups
+## Effects, Sync Watchers, Batching & Cleanups
 
-- **`rx.Effect(ctx, fn)`** registers a post-mount side effect. On the server (SSR), `rx.Effect` is a no-op so browser-only side effects never execute during SSR. Its `effCtx` is cancelled automatically before each re-run and when the owning scope is disposed.
-- **`rx.Watch(ctx, fn)`** registers a synchronous reactive watcher used by DOM bindings and headless tests.
+GoWebFrameWerks deliberately separates **synchronous watchers** from **post-mount client side effects**:
+
+| Primitive | When It Runs | Runs During SSR? | Context / Cleanup |
+| --- | --- | --- | --- |
+| **`rx.WatchSync(ctx, func(t *rx.Track))`** | Immediately & synchronously on creation and on every tracked dependency flush | **Yes** (SSR + client) | Uses owning `ctx`; ideal for DOM bindings, JS widget bridges inside `h.OnMount`, and headless tests |
+| **`rx.Effect(ctx, func(effCtx context.Context, t *rx.Track))`** | Deferred **post-mount**, client-only | **No** (skipped during SSR) | Receives a fresh child `effCtx` cancelled before every re-run and on parent disposal; writing SSR-visible state inside `rx.Effect` is flagged by `fw vet` (`FW-VET-EFFECT-SSR`) |
+
 - **`rx.OnCleanup(ctx, fn)`** attaches a synchronous teardown callback to the current `Owner` (LIFO order).
 - **`rx.Batch(ctx, fn)`** coalesces multiple `Signal.Set` calls into a single topological flush when `fn` returns.
 - **`rx.Flush(ctx)`** forces any pending scheduled work to flush immediately.
@@ -133,7 +138,8 @@ func effectAndBatch(ctx context.Context) {
 ### Guardrails
 
 - **`FW-RX-CYCLE`:** If an `Effect` unconditionally mutates a signal it reads in an infinite loop, the scheduler aborts with `FW-RX-CYCLE`.
-- **`FW-RX-NO-OWNER`:** Creating a `Memo`, `Effect`, `Watch`, `Resource`, or `Action` requires a `ctx` carrying an active `*rx.Owner` (provided automatically inside components, control-flow branches, `app.App`, and `testkit.New`; for standalone unit tests, call `ctx, root := rx.NewRootContext(context.Background())`).
+- **`FW-RX-NO-OWNER`:** Creating a `Memo`, `WatchSync`, `Effect`, `Resource`, or `Action` requires a `ctx` carrying an active `*rx.Owner` (provided automatically inside components, control-flow branches, `app.App`, and `testkit.New`; for standalone unit tests, call `ctx, root := rx.NewRootContext(context.Background())`).
+- **`FW-VET-EFFECT-SSR`:** Writing component state that SSR needs on first paint inside `rx.Effect` is flagged by `fw vet`; use `rx.NewMemo` for derived values or `rx.WatchSync` for immediate synchronous updates.
 
 ---
 
@@ -159,22 +165,22 @@ func manageTodos() *rx.KeyedList[int, Todo] {
 	}, func(item Todo) int { return item.ID })
 
 	// O(1) per-row update (does not trigger list reordering):
-	todos.UpdateByKey(1, func(item *Todo) {
+	todos.UpdateKey(1, func(item *Todo) {
 		item.Done = true
 	})
 
 	// Structural operations (minimal LIS DOM moves when bound to h.For):
-	todos.Append(Todo{ID: 3, Title: "Ship v0.1.0"})
+	todos.Append(Todo{ID: 3, Title: "Ship v0.2.0"})
 	todos.Swap(0, 2)
 	todos.MoveKey(2, 0)
-	todos.RemoveByKey(3)
+	todos.RemoveKey(3)
 	return todos
 }
 ```
 
 > **Unique keys (`FW-RX-DUP-KEY`):** Every element in a `KeyedList` must return a unique key from `keyFn`. Duplicate keys raise `FW-RX-DUP-KEY`.
 
-Key `KeyedList` methods: `All`, `Items`, `Keys`, `Len`, `At`, `GetByKey`, `IndexOf`, `Append`, `Prepend`, `InsertAt`, `Set`, `SetAll`, `Replace`, `UpdateByKey`, `MoveKey`, `Swap`, `RemoveByKey`, `Clear`, `PeekAll`, `PeekKey`, `PeekLen`, `RowRead`, `RowsSnapshot`.
+Key `KeyedList` methods: `All`, `Keys`, `Len`, `At`, `GetKey`, `IndexOf`, `Append`, `Prepend`, `InsertAt`, `Set`, `SetAll`, `UpdateKey`, `MoveKey`, `Swap`, `RemoveKey`, `Clear`, `PeekAll`, `PeekKey`, `PeekLen`, `RowRead`, `RowsSnapshot`.
 
 ---
 
@@ -230,12 +236,12 @@ func loadUser(ctx context.Context, userID *rx.Signal[string], fetch func(context
 		userID.Get,
 		fetch,
 		rx.WithKeepPrevious[User](),
-		rx.WithSSRKey[User]("active-user"),
+		rx.WithKey[User]("active-user"),
 	)
 }
 ```
 
-Key options: `rx.WithInitial`, `rx.WithKeepPrevious`, `rx.WithSSRKey`, `rx.WithKey`, `rx.WithCodec`, `rx.WithTypedCodec`, `rx.WithThrowError`.
+Key options: `rx.WithInitial`, `rx.WithKeepPrevious`, `rx.WithKey`, `rx.WithCodec`, `rx.WithTypedCodec`, `rx.WithThrowError`.
 Key methods: `Get(t)`, `Value(t)`, `Ready(t)`, `Loading(t)`, `Err(t)`, `State(t)`, `Peek()`, `Refetch()`, `Mutate(v)`, `Cancel()`.
 
 ### `rx.Action[In, Out]` (Imperative Async Mutations)
@@ -277,7 +283,7 @@ type ThemeStore struct {
 	Dark *rx.Signal[bool]
 }
 
-var themeKey = rx.NewContextKey[*ThemeStore]("theme")
+var themeKey = rx.NewKey[*ThemeStore]()
 
 func provideTheme(ctx context.Context) context.Context {
 	return rx.Provide(ctx, themeKey, &ThemeStore{Dark: rx.New(false)})

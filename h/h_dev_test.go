@@ -57,7 +57,7 @@ func TestDevBlockedStyleAndElemTags(t *testing.T) {
 		"div onclick=alert(1)", "div><script>", "div/onload=alert(1)", `div"x"`, " div", "div ", "1div", "-div", "",
 	} {
 		t.Run("elem_"+badTag, func(t *testing.T) {
-			assertPanicsCode(t, errcode.SecUnsafeAttr, func() { h.Elem(badTag, h.Text("x")) })
+			assertPanicsCode(t, errcode.SecUnsafeAttr, func() { h.Elem(badTag, h.T("x")) })
 		})
 	}
 
@@ -73,7 +73,7 @@ func TestDevForSliceDuplicateKeyPanics(t *testing.T) {
 	sliceSig := rx.NewEqual([]row{{1}, {1}}, nil)
 	fsNode := h.ForSlice(sliceSig.Get, func(r row) int { return r.ID }, func(a, b row) bool { return a == b },
 		func(_ context.Context, _ rx.Read[row], _ rx.Read[int]) h.Node {
-			return h.Text("x")
+			return h.T("x")
 		}).(*view.ForNode)
 	assertPanicsCode(t, errcode.RXDupKey, func() { fsNode.Rows(nil) })
 }

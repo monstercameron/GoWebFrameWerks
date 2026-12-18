@@ -1,10 +1,13 @@
 //go:build !fwdev
 
 // Package devtools provides zero-cost no-op stubs in default/production builds
-// and structured reactive/error inspection hooks when built with -tags fwdev.
+// and structured reactive/error/performance inspection hooks when built with -tags fwdev.
 package devtools
 
 import "context"
+
+// TrackGroup is the Chrome DevTools Performance panel track group name.
+const TrackGroup = "GoWebFrameWerks"
 
 // SignalSnapshot describes a registered dev-keyed signal's current state.
 type SignalSnapshot struct {
@@ -18,6 +21,28 @@ type CausalEvent struct {
 	Kind   string
 	Target string
 	Detail string
+}
+
+// PerfSpan records a performance span or instantaneous marker.
+type PerfSpan struct {
+	Track   string  `json:"track"`
+	Label   string  `json:"label"`
+	Color   string  `json:"color,omitempty"`
+	Detail  string  `json:"detail,omitempty"`
+	StartMs float64 `json:"startMs"`
+	EndMs   float64 `json:"endMs"`
+	Marker  bool    `json:"marker,omitempty"`
+}
+
+// MemoryStats describes Go runtime memory, GC, and Wasm linear memory statistics.
+type MemoryStats struct {
+	HeapAllocBytes  uint64 `json:"heapAllocBytes"`
+	HeapSysBytes    uint64 `json:"heapSysBytes"`
+	HeapObjects     uint64 `json:"heapObjects"`
+	WasmLinearBytes uint64 `json:"wasmLinearBytes"`
+	NumGC           uint32 `json:"numGC"`
+	LastGCPauseUs   uint64 `json:"lastGCPauseUs"`
+	Goroutines      int    `json:"goroutines"`
 }
 
 // Install is a zero-cost no-op outside -tags fwdev builds.
@@ -37,3 +62,33 @@ func RecordLastError(_ []byte) {}
 
 // SetSignal is a no-op outside -tags fwdev builds.
 func SetSignal(_ string, _ any) bool { return false }
+
+// Memory returns zero MemoryStats outside -tags fwdev builds.
+func Memory() MemoryStats { return MemoryStats{} }
+
+// PerfTrace returns nil outside -tags fwdev builds.
+func PerfTrace() []PerfSpan { return nil }
+
+// ResetPerfTrace is a no-op outside -tags fwdev builds.
+func ResetPerfTrace() {}
+
+// TraceSpan is a no-op outside -tags fwdev builds.
+func TraceSpan(_, _, _ string, _ float64, _ string) {}
+
+// TraceMarker is a no-op outside -tags fwdev builds.
+func TraceMarker(_, _, _, _ string) {}
+
+// NowMs returns 0 outside -tags fwdev builds.
+func NowMs() float64 { return 0 }
+
+// SetPerfTracksEnabled is a no-op outside -tags fwdev builds.
+func SetPerfTracksEnabled(_ bool) {}
+
+// PerfTracksEnabled returns false outside -tags fwdev builds.
+func PerfTracksEnabled() bool { return false }
+
+// SetTraceUpdatesEnabled is a no-op outside -tags fwdev builds.
+func SetTraceUpdatesEnabled(_ bool) {}
+
+// TraceUpdatesEnabled returns false outside -tags fwdev builds.
+func TraceUpdatesEnabled() bool { return false }

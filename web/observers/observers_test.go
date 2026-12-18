@@ -24,7 +24,7 @@ func TestObserveIntersectionAndResize(t *testing.T) {
 
 	var gotInter IntersectionEntry
 	var gotSize SizeEntry
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		gotInter = inter.Get(tr)
 		gotSize = size.Get(tr)
 	})
@@ -100,7 +100,7 @@ func TestMediaQueryReducedMotionAndPageVisibility(t *testing.T) {
 	pv := PageVisibility(ctx)
 
 	var isWide, isReduced, isVisible bool
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		isWide = mq.Get(tr)
 		isReduced = rm.Get(tr)
 		isVisible = pv.Get(tr)

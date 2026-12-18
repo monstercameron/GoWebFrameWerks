@@ -31,8 +31,9 @@ func compactItems(items []Item) []Item {
 
 func elem(tag string, items ...Item) Node {
 	return &view.ElementNode{
-		Tag:   tag,
-		Items: compactItems(items),
+		Tag:     tag,
+		Items:   compactItems(items),
+		SafeTag: true,
 	}
 }
 

@@ -460,8 +460,8 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 			h.Type("button"),
 			h.Data("testid", "locale-"+code),
 			h.BindBoolAttr("aria-pressed", isActive),
-			h.Text(opt.Label),
-			h.OnClick(func(_ h.Event) {
+			h.T(opt.Label),
+			h.Click(func() {
 				i18n.SetLocale(ctx, code)
 			}),
 		))
@@ -489,7 +489,7 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 					h.Div(
 						badgeStyle,
 						h.Span(h.BindText(i18n.BindT(ctx, "locale.name"))),
-						h.Span(h.Text("·")),
+						h.Span(h.T("·")),
 						h.Span(h.BindText(i18n.BindT(ctx, "dir.label"))),
 						h.Span(h.Data("testid", "dir-value"), h.BindText(dirGetter)),
 					),
@@ -589,7 +589,7 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 							h.Type("button"),
 							h.Data("testid", "alerts-inc"),
 							h.BindText(i18n.BindT(ctx, "alerts.add")),
-							h.OnClick(func(_ h.Event) {
+							h.Click(func() {
 								alertCount.Update(func(n float64) float64 { return n + 1 })
 							}),
 						),
@@ -598,7 +598,7 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 							h.Type("button"),
 							h.Data("testid", "alerts-dec"),
 							h.BindText(i18n.BindT(ctx, "alerts.clear")),
-							h.OnClick(func(_ h.Event) {
+							h.Click(func() {
 								alertCount.Update(func(n float64) float64 {
 									if n <= 0 {
 										return 0

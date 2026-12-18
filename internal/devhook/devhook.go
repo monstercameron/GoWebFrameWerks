@@ -1,7 +1,7 @@
 //go:build !fwdev
 
 // Package devhook provides zero-cost compile-time hooks for -tags fwdev
-// (devtools, SignalRegistry hot-swap, and the reactive causal ring buffer).
+// (devtools, SignalRegistry hot-swap, performance tracing, and the reactive causal ring buffer).
 // Outside -tags fwdev every function inlines to a no-op with 0 bytes overhead.
 package devhook
 
@@ -9,13 +9,42 @@ const Enabled = false
 
 // CausalEvent records one step in a reactive transaction chain (no-op when !fwdev).
 type CausalEvent struct {
-	Kind   string
-	Target string
-	Detail string
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	Detail string `json:"detail"`
+}
+
+// SignalEntry tracks a registered dev-keyed signal (no-op when !fwdev).
+type SignalEntry struct {
+	Key     string
+	TypeTag string
+	Get     func() any
+	Set     func(any) bool
+}
+
+// PerfSpan records a performance span or instantaneous marker (no-op when !fwdev).
+type PerfSpan struct {
+	Track   string  `json:"track"`
+	Label   string  `json:"label"`
+	Color   string  `json:"color,omitempty"`
+	Detail  string  `json:"detail,omitempty"`
+	StartMs float64 `json:"startMs"`
+	EndMs   float64 `json:"endMs"`
+	Marker  bool    `json:"marker,omitempty"`
+}
+
+// OwnerMeta describes a reactive owner associated with a DOM node (no-op when !fwdev).
+type OwnerMeta struct {
+	ID        uint64   `json:"id"`
+	Name      string   `json:"name"`
+	ParentID  uint64   `json:"parentId,omitempty"`
+	Signals   []string `json:"signals,omitempty"`
+	BindCount int      `json:"bindCount,omitempty"`
 }
 
 func RegisterSignal(key string, get func() any, set func(any) bool, typeTag string) {}
 func UnregisterSignal(key string)                                                   {}
+func Signals() []SignalEntry                                                        { return nil }
 func SnapshotSignalsJSON() []byte                                                   { return nil }
 func RestoreSignalsJSON(raw []byte) int                                             { return 0 }
 func RecordCausal(ev CausalEvent)                                                   {}
@@ -33,3 +62,43 @@ func InEventDispatch() bool { return false }
 
 // AssertNotInEventDispatch panics in -tags fwdev if called inside a synchronous DOM event handler (no-op when !fwdev).
 func AssertNotInEventDispatch(op string) {}
+
+// NowMs returns a monotonic millisecond timestamp (always 0 when !fwdev).
+func NowMs() float64 { return 0 }
+
+// SetNowMsHook registers a platform clock hook (no-op when !fwdev).
+func SetNowMsHook(fn func() float64) {}
+
+// TraceSpan records a performance span from startMs to NowMs() (no-op when !fwdev).
+func TraceSpan(track, label, color string, startMs float64, detail string) {}
+
+// TraceMarker records an instantaneous performance marker (no-op when !fwdev).
+func TraceMarker(track, label, color, detail string) {}
+
+// PerfTraceSnapshot returns recent recorded performance spans (nil when !fwdev).
+func PerfTraceSnapshot() []PerfSpan { return nil }
+
+// ResetPerfTrace clears the performance span ring buffer (no-op when !fwdev).
+func ResetPerfTrace() {}
+
+// SetPerfHook registers a listener invoked for each recorded PerfSpan (no-op when !fwdev).
+func SetPerfHook(fn func(PerfSpan)) {}
+
+// NotifyDOMUpdate notifies the devtools DOM flash hook of a DOM update (no-op when !fwdev).
+func NotifyDOMUpdate(el any, label string) {}
+
+// SetDOMFlashHook registers a listener invoked on DOM updates (no-op when !fwdev).
+func SetDOMFlashHook(fn func(el any, label string)) {}
+
+// RegisterOwnerDOM associates reactive owner metadata with a DOM element (no-op when !fwdev).
+func RegisterOwnerDOM(el any, meta OwnerMeta) {}
+
+// UnregisterOwnerDOM removes reactive owner metadata for a DOM element (no-op when !fwdev).
+func UnregisterOwnerDOM(el any) {}
+
+// LookupOwnerDOM retrieves reactive owner metadata for a DOM element (always false when !fwdev).
+func LookupOwnerDOM(el any) (OwnerMeta, bool) { return OwnerMeta{}, false }
+
+// SetOwnerDOMHooks overrides the DOM owner storage hooks (no-op when !fwdev).
+func SetOwnerDOMHooks(reg func(el any, meta OwnerMeta), unreg func(el any), lookup func(el any) (OwnerMeta, bool)) {
+}

@@ -67,7 +67,7 @@ func (m *maybeRead[T]) Get(t *rx.Track) T {
 }
 
 func (m *maybeRead[T]) Peek() T {
-	return m.Get(rx.Untracked)
+	return m.Get(rx.Untracked())
 }
 
 // Maybe mounts render(ctx, v) only on nil <-> non-nil transitions of val(t),
@@ -229,6 +229,18 @@ func (c *forKeyedCursor[K, T]) Len() int {
 }
 
 func (c *forKeyedCursor[K, T]) Key(i int) string {
+	switch s := any(&c.snap[i].Key).(type) {
+	case *int:
+		return strconv.Itoa(*s)
+	case *string:
+		return *s
+	case *int64:
+		return strconv.FormatInt(*s, 10)
+	case *uint:
+		return strconv.FormatUint(uint64(*s), 10)
+	case *uint64:
+		return strconv.FormatUint(*s, 10)
+	}
 	return forKeyString(c.snap[i].Key, i)
 }
 

@@ -417,7 +417,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 	feedRes := demoFeedQuery.Resource(rpcCtx, func(t *rx.Track) demoFeedReq {
 		return demoFeedReq{Topic: topicSig.Get(t)}
 	})
-	createAct := demoCreateAct.Use(rpcCtx)
+	createAct := demoCreateAct.Bind(rpcCtx)
 
 	rpcSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
 		if inFlight.Get(t) || createAct.Pending(t) {
@@ -433,7 +433,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 		return score
 	})
 
-	rx.Watch(rpcCtx, func(t *rx.Track) {
+	rx.WatchSync(rpcCtx, func(t *rx.Track) {
 		if _, ok := createAct.Value(t); ok {
 			demoFeedQuery.Invalidate(rpcCtx)
 		}
@@ -526,8 +526,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 		),
 		h.Form(
 			css.Style(css.DisplayGrid(), css.RawDecl("grid-template-columns", "150px minmax(0,1fr) auto"), css.Gap(css.Var("--fw-space-sm")), css.Media("(max-width: 640px)", css.GridCols(1))),
-			h.OnSubmit(func(ev h.Event) {
-				ev.PreventDefault()
+			h.Submit(func() {
 				b := strings.TrimSpace(bodySig.Peek())
 				if b == "" {
 					return

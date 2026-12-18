@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -532,8 +533,20 @@ func isRetryableError(err error) bool {
 func (q *QueryDef[In, Out]) executeOnce(ctx context.Context, in In, rawIn []byte) (Out, error) {
 	var zero Out
 	if fn, ok := transportFromContext(ctx); ok {
+		var startMs float64
+		if devhook.Enabled {
+			startMs = devhook.NowMs()
+		}
 		var out Out
-		if err := fn(ctx, q.m.name, KindQuery, q.m.codec, in, &out); err != nil {
+		err := fn(ctx, q.m.name, KindQuery, q.m.codec, in, &out)
+		if devhook.Enabled {
+			method := "POST"
+			if q.m.allowGET && len(rawIn) <= q.m.maxGETBytes {
+				method = "GET"
+			}
+			devhook.TraceSpan("RPC", "rpc."+q.m.name, "secondary-light", startMs, method)
+		}
+		if err != nil {
 			return zero, err
 		}
 		return out, nil
@@ -592,7 +605,7 @@ func (q *QueryDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts
 	if q.m.swr && hasCache {
 		var initIn In
 		if in != nil {
-			initIn = in(rx.Untracked)
+			initIn = in(rx.Untracked())
 		}
 		if raw, err := q.m.codec.Marshal(initIn); err == nil {
 			if val, state := cache.peek(q.m.name, string(raw), time.Now()); state == cacheEntryStale {
@@ -674,8 +687,16 @@ func (a *ActionDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 		return zero, errcode.New(errcode.RPCActionInSSR, "rpc.Action called during SSR GET: "+a.m.name, nil)
 	}
 	if fn, ok := transportFromContext(ctx); ok {
+		var startMs float64
+		if devhook.Enabled {
+			startMs = devhook.NowMs()
+		}
 		var out Out
-		if err := fn(ctx, a.m.name, KindAction, a.m.codec, in, &out); err != nil {
+		err := fn(ctx, a.m.name, KindAction, a.m.codec, in, &out)
+		if devhook.Enabled {
+			devhook.TraceSpan("RPC", "rpc."+a.m.name, "secondary-light", startMs, "POST")
+		}
+		if err != nil {
 			return zero, err
 		}
 		return out, nil
@@ -701,8 +722,8 @@ func (a *ActionDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 	return out, nil
 }
 
-// Use binds this ActionDef to an *rx.Action[In, Out] scoped to ctx's *rx.Owner.
-func (a *ActionDef[In, Out]) Use(ctx context.Context, opts ...rx.ActionOption) *rx.Action[In, Out] {
+// Bind binds this ActionDef to an *rx.Action[In, Out] scoped to ctx's *rx.Owner.
+func (a *ActionDef[In, Out]) Bind(ctx context.Context, opts ...rx.ActionOption) *rx.Action[In, Out] {
 	return rx.NewAction(ctx, a.Call, opts...)
 }
 

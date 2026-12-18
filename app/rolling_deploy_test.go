@@ -41,7 +41,7 @@ func TestRollingDeployPreviousAssetsFallback(t *testing.T) {
 	}
 
 	mux := router.New()
-	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.Text("replica-b") })
+	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.T("replica-b") })
 	a := New(mux)
 
 	hnd := a.Handler(
@@ -108,8 +108,8 @@ func TestRollingDeployBuildVersionToleranceAnd426(t *testing.T) {
 	})
 
 	mux := router.New()
-	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.Text("home") })
-	mux.Handle("/api/status", func(context.Context, *router.Context) h.Node { return h.Text("api-ok") })
+	mux.Handle("/", func(context.Context, *router.Context) h.Node { return h.T("home") })
+	mux.Handle("/api/status", func(context.Context, *router.Context) h.Node { return h.T("api-ok") })
 	a := New(mux, WithRPC(reg))
 
 	hnd := a.Handler(

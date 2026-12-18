@@ -17,7 +17,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -339,7 +341,7 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 		if d.Eval == nil {
 			return
 		}
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			hm.title = d.Eval(t)
 			hm.applyTitle()
 		})
@@ -617,7 +619,7 @@ func newWasmRuntime(a *App, rootOwner *rx.Owner) *wasmRuntime {
 	}
 	rt.initDOMBridge()
 	if rt.domBridge.enabled {
-		rt.rxRT.SetAfterFlush(rt.flushDOMOps)
+		rxinternal.SetAfterFlush(rt.rxRT, rt.flushDOMOps)
 	}
 	rt.events = newEventManager(rt)
 	rootOwner.OnCleanup(func() {
@@ -704,6 +706,17 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		return errcode.New(errcode.HydrateMissingRoot, "mount target not found: "+selector, nil)
 	}
 
+	if devhook.Enabled {
+		devtools.Install(rootCtx)
+		devhook.RegisterOwnerDOM(mountEl, devhook.OwnerMeta{
+			ID:   1,
+			Name: "AppRoot(" + selector + ")",
+		})
+		rx.OnCleanup(rootCtx, func() {
+			devhook.UnregisterOwnerDOM(mountEl)
+		})
+	}
+
 	rootOwner.SetErrorHandler(func(err error) bool {
 		if a.onError != nil {
 			a.onError(rootCtx, err)
@@ -734,7 +747,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	if hasBoot && !versionSkew {
 		rt.css.seedHashes(boot.css)
 		for k, raw := range boot.resources {
-			rt.rxRT.SetBootData(k, raw)
+			rxinternal.SetBootData(rt.rxRT, k, raw)
 		}
 	}
 
@@ -788,8 +801,8 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			pageCtx = router.WithContext(pageCtx, res.Context)
 		}
 
-		rt.rxRT.BeginMount()
-		defer rt.rxRT.EndMount()
+		rxinternal.BeginMount(rt.rxRT)
+		defer rxinternal.EndMount(rt.rxRT)
 
 		if hydrate {
 			if err := hydrateRoot(pageCtx, rt, mountEl, node); err != nil {
@@ -861,11 +874,25 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
+	var mountStartMs float64
+	if devhook.Enabled {
+		mountStartMs = devhook.NowMs()
+	}
 	swapPage(initialNode, matchRes, hasSSRRoot)
+	if devhook.Enabled {
+		label := "app.Mount"
+		if hasSSRRoot {
+			label = "app.Hydrate"
+		}
+		devhook.TraceSpan("DOM", label, "secondary", mountStartMs, selector)
+	}
 
 	startStreamObserver(rootCtx, rt)
-	devtools.Install(rootCtx)
 	restoreHotSwapSignals(rt)
+
+	if a.onMount != nil {
+		a.onMount(rootCtx)
+	}
 
 	select {
 	case <-rt.shutdownCh:
@@ -873,45 +900,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	case <-ctx.Done():
 		return nil
 	}
-}
-
-// MountNode mounts a standalone root view into selector using the fast pure-Go
-// DOM engine and root event delegation, returning a synchronous dispose function.
-func MountNode(ctx context.Context, selector string, rootFn func(context.Context) h.Node) (dispose func(), err error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	rootCtx, rootOwner := rx.NewRootContext(ctx)
-	rt := newWasmRuntime(nil, rootOwner)
-
-	if rt.js.doc.IsUndefined() || rt.js.doc.IsNull() {
-		rootOwner.Dispose()
-		return nil, errcode.New(errcode.HydrateMissingRoot, "document is unavailable", nil)
-	}
-
-	mountEl := rt.js.query(selector)
-	if mountEl.IsUndefined() || mountEl.IsNull() {
-		rootOwner.Dispose()
-		return nil, errcode.New(errcode.HydrateMissingRoot, "mount target not found: "+selector, nil)
-	}
-
-	rt.css.init(nil)
-	rt.events.install()
-
-	mountEl.Set("textContent", "")
-	rt.rxRT.BeginMount()
-	var node h.Node = h.None()
-	if rootFn != nil {
-		node = rootFn(rootCtx)
-	}
-	_, mountErr := mountRootNode(rootCtx, rt, mountEl, node)
-	rt.rxRT.EndMount()
-
-	if mountErr != nil {
-		rootOwner.Dispose()
-		return nil, mountErr
-	}
-	return rootOwner.Dispose, nil
 }
 
 func currentWindowURL(win js.Value, hashMode bool) string {
@@ -929,7 +917,8 @@ func currentWindowURL(win js.Value, hashMode bool) string {
 		}
 		return hash
 	}
-	u := loc.Get("pathname").String() + loc.Get("search").String() + loc.Get("hash").String()
+	path := normalizeIndexPath(loc.Get("pathname").String())
+	u := path + loc.Get("search").String() + loc.Get("hash").String()
 	if u == "" {
 		return "/"
 	}

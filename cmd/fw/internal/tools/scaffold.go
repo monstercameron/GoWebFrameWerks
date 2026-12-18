@@ -37,7 +37,7 @@ func ScaffoldProject(baseDir, name string) (ScaffoldResult, error) {
 	cfg := config.Default()
 
 	files := map[string]string{
-		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks v0.1.0\n", modName),
+		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks v0.2.0\n", modName),
 		"assets.go": `package assets
 
 import (
@@ -83,16 +83,16 @@ import (
 )
 
 func HomePage(_ context.Context, _ *router.Context) h.Node {
-	count := rx.NewSignal(0)
+	count := rx.New(0)
 	return h.Main(
-		h.H1(h.Text("GoWebFrameWerks")),
+		h.H1(h.T("GoWebFrameWerks")),
 		h.P(h.BindText(func(t *rx.Track) string {
 			return "Count: " + strconv.Itoa(count.Get(t))
 		})),
 		h.Button(
 			h.Type("button"),
-			h.OnClick(func(h.Event) { count.Update(func(v int) int { return v + 1 }) }),
-			h.Text("Increment"),
+			h.Click(func() { count.Update(func(v int) int { return v + 1 }) }),
+			h.T("Increment"),
 		),
 	)
 }

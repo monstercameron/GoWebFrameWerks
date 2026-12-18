@@ -37,7 +37,7 @@ func TestSpringConvergenceAndReducedMotion(t *testing.T) {
 		if got := spring.Peek(); math.Abs(got-240.0) > 0.05 {
 			t.Fatalf("converged spring pos: got %v, want ~240.0", got)
 		}
-		if !spring.Settled(rx.Untracked) {
+		if !spring.Settled(rx.Untracked()) {
 			t.Fatalf("spring settled: got false, want true")
 		}
 		env.AssertNoLeaks()
@@ -56,7 +56,7 @@ func TestSpringConvergenceAndReducedMotion(t *testing.T) {
 		if got := spring.Peek(); got != 320.0 {
 			t.Fatalf("reduced-motion spring pos: got %v, want 320.0", got)
 		}
-		if !spring.Settled(rx.Untracked) {
+		if !spring.Settled(rx.Untracked()) {
 			t.Fatalf("reduced-motion spring settled: got false, want true")
 		}
 		env.AssertNoLeaks()

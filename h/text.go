@@ -7,8 +7,8 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-// Text creates a static text node.
-func Text(s string) Node {
+// T creates a static text node.
+func T(s string) Node {
 	return view.TextNode{Content: s}
 }
 

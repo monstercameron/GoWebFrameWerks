@@ -30,7 +30,7 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw release` | Build production `.wasm` (with 2-pass `wasm-opt` + Brotli q11 / Gzip L9 / Zstd precompression) + static native server binary (`--docker`, `--force`, `--out`). |
 | `fw export` | Export static/CDN bundle (`--out`, `--target`, `--precompressed-edge`, `--allow-csr-fallback`, `--api-origin`). |
 | `fw test` | Execute test lanes (`--lane` `unit,race,wasm,tinygo,hydration,browser,perf`, `--watch`). |
-| `fw vet` | Run GoWebFrameWerks static AST checks (7 rules below). |
+| `fw vet` | Run GoWebFrameWerks static AST checks (8 rules below). |
 | `fw doclint` | Run the 5-pillar documentation linter across repository Markdown files. |
 | `fw size` | Analyze `.wasm` raw/compressed size, heavy imports, and configured budgets. |
 | `fw buildreport` | Inspect Go compiler actiongraph timings for slow build bottlenecks. |
@@ -50,6 +50,7 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 `fw vet` inspects your Go AST for framework-specific footguns:
 
 - `FW-VET-GLOBAL-SIGNAL` — package-level mutable `*rx.Signal` in shared/SSR packages (use component structs or `rx.Provide`).
+- `FW-VET-EFFECT-SSR` — `rx.Effect` writing component state that is skipped during SSR initial render (use `rx.WatchSync` for immediate synchronous updates or `rx.NewMemo` for derived values; reserve `rx.Effect` for post-mount client side effects).
 - `FW-VET-UNSAFE-URL` — audited call to `h.UnsafeURL`.
 - `FW-VET-RAW-CSS` — audited call to `css.RawDecl` or `css.UnsafeExternalClass`.
 - `FW-VET-TABLE-TBODY` — `h.Tr` directly inside `h.Table` without `h.Tbody` (prevents hydration mismatch with HTML5 implicit `<tbody>`).
@@ -85,9 +86,47 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 - **Config, Flags & Build Gates:** `fw_config_get`, `fw_config_set`, `fw_config_patch`, `fw_config_reset`, `fw_feature_list`, `fw_feature_enable`, `fw_feature_disable`, `fw_flag_create`, `fw_flag_update`, `fw_flag_delete`, `fw_build`, `fw_build_report`, `fw_vet`, `fw_test_run`, `fw_size_analyze`, `fw_doclint`, `fw_export`, `fw_reprobuild`, `fw_symbolicate`, `fw_doctor`, `fw_error_code_lookup`, `fw_job_status`, `fw_job_cancel`.
 - **Live Dev Runtime Inspection & Recording (via `.fw/dev.json` bridge):** `fw_session_list`, `fw_signal_list`, `fw_signal_get`, `fw_signal_set`, `fw_owner_tree`, `fw_navigate`, `fw_reload`, `fw_trace_causal`, `fw_crash_report`, `fw_recording_start`, `fw_recording_stop`, `fw_export_test`.
 
-### Zero-Cost Production `devtools`
+### Chrome DevTools Wasm Integration (`devtools`, `-tags fwdev`)
 
-Package `devtools` (`devtools.Install`, `devtools.Signals`, `devtools.CausalTrace`, `devtools.SetSignal`, `devtools.LastError`) compiles to empty no-op stubs (0 bytes overhead) in default/production builds and activates rich signal snapshots + causal rings only when built with `-tags fwdev`.
+Package `devtools` compiles to **empty zero-byte no-op stubs** in default and `-tags production` builds. When built with `-tags fwdev` (enabled automatically by `fw dev`), installing `devtools.Install` on mount wires native Chrome DevTools integrations directly into your Wasm runtime:
+
+```go
+package main
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/devtools"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func MyApp(_ context.Context) h.Node {
+	count := rx.New(0).DevKey("counter.value")
+	return h.Button(
+		h.Type("button"),
+		h.Click(func() { count.Update(func(n int) int { return n + 1 }) }),
+		h.T("Clicks: "),
+		h.BindInt(count.Get),
+	)
+}
+
+func main() {
+	// Zero bytes in default/production builds; active under -tags fwdev.
+	_ = app.Mount("#app", MyApp, app.WithOnMount(devtools.Install))
+}
+```
+
+#### What `-tags fwdev` + `devtools.Install(ctx)` Unlocks in Chrome DevTools
+
+- **Performance Panel Custom Tracks (`GoWebFrameWerks` track group):** Reactive flushes, mount/hydration spans, worker dispatches, and Go GC markers emit directly to Chrome's Performance panel (`devtools.TrackGroup = "GoWebFrameWerks"`, `devtools.TraceSpan`, `devtools.TraceMarker`, `devtools.PerfTrace`, `devtools.SetPerfTracksEnabled`).
+- **Custom Console Object Formatters (`window.devtoolsFormatters`):** Pretty-prints GoWebFrameWerks signals, reactive owners, and memory snapshots directly in the Chrome Console (enable *Custom formatters* in Chrome DevTools Settings → Console).
+- **Elements & Console Inspector (`window.__FW_DEVTOOLS__`):**
+  - `__FW_DEVTOOLS__.inspect($0)` — inspects the DOM node currently selected in Chrome's Elements panel (`$0`), showing its Go reactive bindings, owner scope, and event handlers.
+  - `__FW_DEVTOOLS__.memory()` — returns live Go runtime & Wasm linear memory metrics (`HeapAllocBytes`, `HeapSysBytes`, `HeapObjects`, `WasmLinearBytes`, `NumGC`, `LastGCPauseUs`, `Goroutines`; matches `devtools.Memory()`).
+  - `__FW_DEVTOOLS__.traceUpdates(true)` — toggles live visual DOM update flash highlights whenever reactive bindings mutate the DOM (`devtools.SetTraceUpdatesEnabled`).
+  - `__FW_DEVTOOLS__.signals()`, `__FW_DEVTOOLS__.setSignal(key, val)`, `__FW_DEVTOOLS__.causalTrace()`, `__FW_DEVTOOLS__.perfTrace()`, and `__FW_DEVTOOLS__.lastError()`.
 
 ---
 

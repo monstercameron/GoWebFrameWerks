@@ -18,6 +18,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -42,11 +43,11 @@ func Mount(t testing.TB, render func(ctx context.Context) h.Node) *TestDOM {
 	dom := newTestDOM(t, env, env.ctx, env.rootOwner)
 	env.registerDOM(dom)
 
-	env.rt.BeginMount()
+	rxinternal.BeginMount(env.rt)
 	if render != nil {
 		dom.mountNode(env.ctx, dom.root, render(env.ctx))
 	}
-	env.rt.EndMount()
+	rxinternal.EndMount(env.rt)
 	env.Flush()
 	return dom
 }
@@ -181,10 +182,10 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 			var bp bootJSONPayload
 			if err := json.Unmarshal([]byte(rawBoot), &bp); err == nil {
 				for k, v := range bp.Resources {
-					e.rt.SetBootData(k, v)
+					rxinternal.SetBootData(e.rt, k, v)
 				}
 				for k, v := range bp.Route.Loaders {
-					e.rt.SetBootData(k, v)
+					rxinternal.SetBootData(e.rt, k, v)
 				}
 			}
 		}
@@ -222,7 +223,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 
-	e.rt.BeginMount()
+	rxinternal.BeginMount(e.rt)
 	clientNode, renderErr := matchRes.Render(reqCtx)
 	if renderErr != nil && clientNode == nil {
 		clientNode = h.None()
@@ -235,7 +236,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 		recoverMismatch: recoverMismatch,
 	}
 	hyd.hydrateNode(reqCtx, dom.root, newCursor(dom.root), clientNode)
-	e.rt.EndMount()
+	rxinternal.EndMount(e.rt)
 	e.Flush()
 
 	return dom, hyd.warns
@@ -381,14 +382,14 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 		}
 		tn := hy.ensureTextBetween(openM, closeM)
 		if n.Eval != nil {
-			expected := n.Eval(rx.Untracked)
+			expected := n.Eval(rx.Untracked())
 			if tn.text != expected {
 				hy.mismatch(fmt.Sprintf("text mismatch at scope %s: ssr=%q client=%q", scope, tn.text, expected))
 				if hy.recoverMismatch {
 					tn.text = expected
 				}
 			}
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := n.Eval(t)
 				hy.dom.mu.Lock()
 				tn.text = val
@@ -412,14 +413,14 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 		}
 		tn := hy.ensureTextBetween(openM, closeM)
 		if n.Eval != nil {
-			expected := strconv.Itoa(n.Eval(rx.Untracked))
+			expected := strconv.Itoa(n.Eval(rx.Untracked()))
 			if tn.text != expected {
 				hy.mismatch(fmt.Sprintf("int mismatch at scope %s: ssr=%q client=%q", scope, tn.text, expected))
 				if hy.recoverMismatch {
 					tn.text = expected
 				}
 			}
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := strconv.Itoa(n.Eval(t))
 				hy.dom.mu.Lock()
 				tn.text = val
@@ -527,7 +528,7 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 		if n == nil || n.Poll == nil {
 			return
 		}
-		ready, _, resolved := n.Poll(ctx, rx.Untracked)
+		ready, _, resolved := n.Poll(ctx, rx.Untracked())
 		if ready {
 			hy.hydrateNode(ctx, parent, cur, resolved)
 		}
@@ -597,7 +598,7 @@ func (h *hydrator) hydrateCond(ctx context.Context, scope string, openM, closeM 
 	// Initial hydration pass.
 	initCond := false
 	if n.When != nil {
-		initCond = n.When(rx.Untracked)
+		initCond = n.When(rx.Untracked())
 	}
 	if parentOwner != nil {
 		branchOwner = parentOwner.NewChild()
@@ -618,7 +619,7 @@ func (h *hydrator) hydrateCond(ctx context.Context, scope string, openM, closeM 
 	sub.hydrateNode(branchCtx, openM.parent, newCursorBetween(openM, closeM), initNode)
 	h.mergeWarns(sub)
 
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		cond := false
 		if n.When != nil {
 			cond = n.When(t)
@@ -658,7 +659,7 @@ func (h *hydrator) hydrateSwitch(ctx context.Context, scope string, openM, close
 	if n.Eval == nil {
 		return
 	}
-	initIdx, initFn := n.Eval(rx.Untracked)
+	initIdx, initFn := n.Eval(rx.Untracked())
 	if parentOwner != nil {
 		branchOwner = parentOwner.NewChild()
 	} else {
@@ -673,7 +674,7 @@ func (h *hydrator) hydrateSwitch(ctx context.Context, scope string, openM, close
 		h.mergeWarns(sub)
 	}
 
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		idx, fn := n.Eval(t)
 		if hasBranch && idx == lastIdx {
 			return
@@ -702,7 +703,7 @@ func (h *hydrator) hydrateFor(ctx context.Context, scope string, openM, closeM *
 		return
 	}
 	parentOwner, _ := rx.OwnerFromContext(ctx)
-	rows := n.Rows(rx.Untracked)
+	rows := n.Rows(rx.Untracked())
 	var active []*forRowState
 
 	for _, row := range rows {
@@ -737,7 +738,7 @@ func (h *hydrator) hydrateFor(ctx context.Context, scope string, openM, closeM *
 
 	// Watch for subsequent reactive list updates.
 	var initialized bool
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		curRows := n.Rows(t)
 		if !initialized {
 			initialized = true
@@ -852,7 +853,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			}
 			name := it.Name
 			eval := it.Eval
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := eval(t)
 				if sanitize.IsURLAttr(name) {
 					val, _ = sanitize.URL(val)
@@ -872,7 +873,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			}
 			name := it.Name
 			eval := it.Eval
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				on := eval(t)
 				h.dom.mu.Lock()
 				if on {
@@ -887,7 +888,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			cp := it
 			node.bindVal = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := cp.Read(t)
 					h.dom.mu.Lock()
 					node.value = v
@@ -901,7 +902,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			cp := it
 			node.bindChk = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					chk := cp.Read(t)
 					h.dom.mu.Lock()
 					node.checked = chk
@@ -918,7 +919,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			cp := it
 			node.bindSel = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := cp.Read(t)
 					h.dom.mu.Lock()
 					node.value = v
@@ -935,7 +936,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			if it.When != nil && it.ClassName != "" {
 				cls := it.ClassName
 				when := it.When
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					on := when(t)
 					h.dom.mu.Lock()
 					if on {
@@ -953,7 +954,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			if it.Eval != nil && it.VarName != "" {
 				name := it.VarName
 				eval := it.Eval
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := eval(t)
 					h.dom.mu.Lock()
 					node.cssVars[name] = v

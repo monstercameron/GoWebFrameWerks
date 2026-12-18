@@ -241,11 +241,11 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 	feedRes := shared.LoadFeed.Resource(ctx, func(*rx.Track) shared.FeedRequest {
 		return shared.FeedRequest{Limit: 10}
 	})
-	createAct := shared.CreatePost.Use(ctx)
-	author := rx.NewSignal("gopher")
-	body := rx.NewSignal("")
-	theme := rx.NewSignal("light")
-	submittedCount := rx.NewSignal(0)
+	createAct := shared.CreatePost.Bind(ctx)
+	author := rx.New("gopher")
+	body := rx.New("")
+	theme := rx.New("light")
+	submittedCount := rx.New(0)
 	reducedMotion := anim.MotionPreference(ctx)
 
 	activitySpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
@@ -288,8 +288,8 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 			h.Header(
 				headerStyle,
 				h.Div(
-					h.H1(titleStyle, h.Text("Full-Stack RPC & Streaming SSR")),
-					h.P(subtitleStyle, h.Text("Zero-codegen typed RPC, streaming Suspense chunks, design tokens, and spring activity telemetry.")),
+					h.H1(titleStyle, h.T("Full-Stack RPC & Streaming SSR")),
+					h.P(subtitleStyle, h.T("Zero-codegen typed RPC, streaming Suspense chunks, design tokens, and spring activity telemetry.")),
 				),
 				h.Div(
 					badgeRowStyle,
@@ -305,7 +305,7 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Button(
 						secondaryBtnStyle,
 						h.Type("button"),
-						h.OnClick(func(h.Event) {
+						h.Click(func() {
 							theme.Update(func(cur string) string {
 								if cur == "dark" {
 									return "light"
@@ -326,7 +326,7 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 				cardStyle,
 				h.Form(
 					formStyle,
-					h.OnSubmit(func(h.Event) {
+					h.Submit(func() {
 						b := body.Peek()
 						if b == "" {
 							return
@@ -356,12 +356,12 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 						h.BindBoolAttr("disabled", func(t *rx.Track) bool {
 							return createAct.Pending(t)
 						}),
-						h.Text("Post"),
+						h.T("Post"),
 					),
 				),
 				h.Div(
 					meterHeaderStyle,
-					h.Span(h.Text("Feed Activity")),
+					h.Span(h.T("Feed Activity")),
 					h.Span(
 						h.BindText(func(t *rx.Track) string {
 							return strconv.Itoa(int(activitySpring.Get(t))) + "%"
@@ -414,14 +414,14 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 			h.Section(
 				cardStyle,
 				h.Suspense(
-					h.P(subtitleStyle, h.Text("Loading feed...")),
+					h.P(subtitleStyle, h.T("Loading feed...")),
 					func(_ context.Context) h.Node {
 						return h.Await(feedRes, func(_ context.Context, v rx.Read[shared.FeedResponse]) h.Node {
 							feed := v.Peek()
 							items := make([]h.Item, 0, len(feed.Posts)+1)
 							items = append(items, feedListStyle)
 							for _, p := range feed.Posts {
-								items = append(items, h.Li(feedItemStyle, h.Text(p.Author+": "+p.Body)))
+								items = append(items, h.Li(feedItemStyle, h.T(p.Author+": "+p.Body)))
 							}
 							return h.Ul(items...)
 						})

@@ -117,29 +117,29 @@ func TestRenderNodeSSR(t *testing.T) {
 		h.RawHTML(sanitize.TrustedHTML("<b>raw</b>")),
 		h.Input(h.Type("checkbox"), h.BindChecked(checkedSig)),
 		h.Textarea(h.BindValue(valSig), h.BindText(textSig.Get)),
-		h.Title(h.Text("Title <escaped>"), h.BindText(textSig.Get)),
+		h.Title(h.T("Title <escaped>"), h.BindText(textSig.Get)),
 		h.IfElse(condSig.Get, func(context.Context) h.Node {
-			return h.P(h.Text("then"))
+			return h.P(h.T("then"))
 		}, func(context.Context) h.Node {
-			return h.P(h.Text("else"))
+			return h.P(h.T("else"))
 		}),
 		h.Switch(countSig.Get,
-			h.Case(42, func(context.Context) h.Node { return h.P(h.Text("forty-two")) }),
-			h.Default[int](func(context.Context) h.Node { return h.P(h.Text("other")) }),
+			h.Case(42, func(context.Context) h.Node { return h.P(h.T("forty-two")) }),
+			h.Default[int](func(context.Context) h.Node { return h.P(h.T("other")) }),
 		),
 		h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-			return h.Li(h.Text(item.Peek()))
+			return h.Li(h.T(item.Peek()))
 		}),
 		h.ErrorBoundary(func(err error, _ func()) h.Node {
-			return h.Div(css.UnsafeExternalClass("err"), h.Text(err.Error()))
+			return h.Div(css.UnsafeExternalClass("err"), h.T(err.Error()))
 		}, func(context.Context) h.Node {
 			panic("boom")
 		}),
 		h.Portal("#modal-root", func(context.Context) h.Node {
-			return h.Div(h.ID("modal"), h.Text("Modal Content"))
+			return h.Div(h.ID("modal"), h.T("Modal Content"))
 		}),
 		h.Br(),
-		h.Fragment(h.Text("frag"), h.None()),
+		h.Fragment(h.T("frag"), h.None()),
 	)
 
 	r := newSSRRenderer(a, sink, hc, portalSlots, false)
@@ -206,12 +206,12 @@ func TestRenderToStringFullLifecycle(t *testing.T) {
 
 	t.Run("redirect_and_404", func(t *testing.T) {
 		mux := router.New()
-		mux.Handle("/old", func(context.Context, *router.Context) h.Node { return h.Text("old") },
+		mux.Handle("/old", func(context.Context, *router.Context) h.Node { return h.T("old") },
 			router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
 				return router.ExternalRedirect("https://example.com/new", http.StatusMovedPermanently)
 			}))
 		mux.NotFound(func(context.Context, *router.Context) h.Node {
-			return h.H1(h.Text("Custom 404"))
+			return h.H1(h.T("Custom 404"))
 		})
 		a := New(mux)
 
@@ -262,7 +262,7 @@ func TestRenderToStringFullLifecycle(t *testing.T) {
 				})
 				return h.Div(
 					head.Title("User </script>"),
-					h.Text(data.Peek()),
+					h.T(data.Peek()),
 				)
 			},
 		))
@@ -332,14 +332,14 @@ func TestRenderToStreamSuspenseAndErrors(t *testing.T) {
 		})
 		asyncStyle := css.Style(css.Color("green"))
 		return h.Div(
-			h.Suspense(h.Span(h.Text("Loading 1...")), func(context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading 1...")), func(context.Context) h.Node {
 				return h.Fragment(h.Await(slowRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Div(asyncStyle, h.Text(v.Peek()))
+					return h.Div(asyncStyle, h.T(v.Peek()))
 				}))
 			}),
-			h.Suspense(h.Span(h.Text("Loading 2...")), func(context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading 2...")), func(context.Context) h.Node {
 				return h.Await(errRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Text(v.Peek())
+					return h.T(v.Peek())
 				})
 			}),
 		)
@@ -374,7 +374,7 @@ func TestRenderToStreamSuspenseAndErrors(t *testing.T) {
 
 	// Verify RenderToStream wrapper compiles & works on non-suspense route.
 	mux2 := router.New()
-	mux2.Handle("/", func(context.Context, *router.Context) h.Node { return h.P(h.Text("ok")) })
+	mux2.Handle("/", func(context.Context, *router.Context) h.Node { return h.P(h.T("ok")) })
 	a2 := New(mux2)
 	rec2 := httptest.NewRecorder()
 	if err := a2.RenderToStream(context.Background(), rec2, httptest.NewRequest(http.MethodGet, "/", nil)); err != nil {
@@ -397,9 +397,9 @@ func TestBufferedSuspenseAndAppHelpers(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 			return "Buffered Ready", nil
 		})
-		return h.Suspense(h.Text("fallback"), func(context.Context) h.Node {
+		return h.Suspense(h.T("fallback"), func(context.Context) h.Node {
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Span(h.Text(v.Peek()))
+				return h.Span(h.T(v.Peek()))
 			})
 		})
 	})

@@ -193,6 +193,129 @@ func mountDOM() {
 	})
 }
 
+func TestVetEffectSSR(t *testing.T) {
+	t.Run("true_positives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_effect.go", `package ui
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func CounterPage(ctx context.Context) h.Node {
+	count := rx.New(1)
+	doubled := rx.New(0)
+	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
+		doubled.Set(count.Get(t) * 2)
+	})
+	return h.Div(h.T(strconv.Itoa(doubled.Peek())))
+}
+
+var inlineRoute = func(ctx context.Context) view.Node {
+	label := rx.New[string]("init")
+	rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
+		label.Update(func(prev string) string { return prev + "!" })
+	})
+	return h.Div(h.T(label.Peek()))
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-EFFECT-SSR"); got != 2 {
+			t.Fatalf("got %d FW-VET-EFFECT-SSR diagnostics, want 2: %+v", got, res.Diagnostics)
+		}
+		for _, d := range res.Diagnostics {
+			if d.Code == "FW-VET-EFFECT-SSR" && d.Severity != "warning" {
+				t.Fatalf("expected warning severity for FW-VET-EFFECT-SSR, got %q", d.Severity)
+			}
+		}
+	})
+
+	t.Run("clean_negatives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_effect.go", `package ui
+
+import (
+	"context"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/parallel"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func AsyncAndWatchPage(ctx context.Context) h.Node {
+	query := rx.New("go")
+	results := rx.New("")
+	streamErr := rx.New("")
+
+	// Synchronous derived state should use rx.WatchSync or rx.NewMemo (clean).
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		results.Set("q=" + query.Get(t))
+	})
+
+	// Async work via app.Go inside rx.Effect is valid post-mount side effect.
+	rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) {
+		q := query.Get(t)
+		app.Go(effCtx, func(bg context.Context) {
+			results.Set(q)
+		})
+	})
+
+	// Worker subscription + cleanup inside rx.Effect is valid.
+	rx.Effect(ctx, func(effCtx context.Context, _ *rx.Track) {
+		stop := parallel.SyncList(effCtx, nil, 0, nil, func(err error) {
+			if err != nil {
+				streamErr.Set(err.Error())
+			}
+		})
+		rx.OnCleanup(effCtx, stop)
+	})
+
+	// Timer inside rx.Effect is a valid client side effect.
+	rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
+		tm := time.AfterFunc(time.Second, func() {
+			results.Set("tick")
+		})
+		_ = tm
+	})
+
+	// Effect inside OnMount runs exclusively post-mount.
+	return h.Div(
+		h.OnMount(func(mountCtx context.Context, _ *h.ElRef) {
+			rx.Effect(mountCtx, func(_ context.Context, t *rx.Track) {
+				results.Set(query.Get(t))
+			})
+		}),
+	)
+}
+
+// Non-component helper function does not return h.Node / view.Node.
+func setupNonComponent(ctx context.Context) {
+	sig := rx.New(0)
+	rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
+		sig.Set(1)
+	})
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-EFFECT-SSR"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-EFFECT-SSR diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}
+
 func TestVetExistingRepoClean(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -211,7 +334,7 @@ func TestVetExistingRepoClean(t *testing.T) {
 		t.Fatal("expected FilesScanned > 0")
 	}
 	for _, d := range res.Diagnostics {
-		if d.Code == "FW-VET-PARALLEL-CLOSURE" || d.Code == "FW-VET-INIT-DOM" || d.Severity == "error" {
+		if d.Code == "FW-VET-PARALLEL-CLOSURE" || d.Code == "FW-VET-INIT-DOM" || d.Code == "FW-VET-EFFECT-SSR" || d.Severity == "error" {
 			t.Errorf("unexpected vet diagnostic on repo: %+v", d)
 		}
 	}

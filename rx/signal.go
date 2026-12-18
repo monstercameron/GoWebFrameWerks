@@ -4,10 +4,10 @@ import (
 	"context"
 	"runtime"
 	"strings"
-	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 )
 
 type compState uint8
@@ -42,26 +42,28 @@ type depEdge struct {
 type compNode struct {
 	rt            *Runtime
 	owner         *Owner
-	ownerDepth    uint16
 	creationID    uint64
+	lastFlushGen  uint64
+	flushRuns     int
+	ownerDepth    uint16
 	state         compState
 	isMemo        bool
 	inQueue       bool
 	executing     bool
-	disposed      atomic.Bool
+	watchDone     bool
+	inlineDepUsed bool
+	disposed      atomicBool
 	gen           uint32
-	lastFlushGen  uint64
-	flushRuns     int
 	inlineTrack   Track
 	inlineDep     depEdge
-	inlineDepUsed bool
 
 	depsHead      *depEdge
 	nextOwnerComp *compNode
 	cleanups      []func()
 
 	// For Effect / Watch:
-	runFn func(t *Track)
+	runFn  func(t *Track)
+	runner rxinternal.Runner
 
 	// For Memo:
 	memo *memoCore
@@ -69,7 +71,7 @@ type compNode struct {
 
 type memoCore struct {
 	mu       rwMutex
-	ver      atomic.Uint64
+	ver      atomicUint64
 	subsHead *depEdge
 	subsTail *depEdge
 	evalFn   func(rt *Runtime) uint64
@@ -241,7 +243,11 @@ func (c *compNode) execute() {
 			rt:    c.rt,
 		}
 		t = &c.inlineTrack
-		c.runFn(t)
+		if c.runner != nil {
+			c.runner.Run(t)
+		} else {
+			c.runFn(t)
+		}
 		c.gen++
 		c.unlinkUnusedDeps()
 		return
@@ -256,7 +262,11 @@ func (c *compNode) execute() {
 		c.gen++
 		c.unlinkUnusedDeps()
 	}()
-	c.runFn(t)
+	if c.runner != nil {
+		c.runner.Run(t)
+	} else {
+		c.runFn(t)
+	}
 }
 
 func (c *compNode) disposeLocked() bool {
@@ -275,6 +285,12 @@ func (c *compNode) disposeLocked() bool {
 func (c *compNode) finishDispose() {
 	c.runCleanups()
 	c.unlinkAllDeps()
+	c.runFn = nil
+	c.runner = nil
+	c.owner = nil
+	c.rt = nil
+	c.memo = nil
+	c.inlineTrack = Track{}
 }
 
 func markDirtyLocked(rt *Runtime, c *compNode, target compState) {
@@ -307,7 +323,7 @@ func validateTrack(t *Track) bool {
 		}
 		return false
 	}
-	if t.untracked {
+	if t == &untrackedSentinel || t.untracked {
 		return false
 	}
 	if t.node == nil || t.node.gen != t.gen || t.node.disposed.Load() {
@@ -325,7 +341,7 @@ func validateTrack(t *Track) bool {
 // anywhere in the process does checkMemoWrite inspect the current call stack
 // for memoEvalFrame to distinguish an illegal write inside a memo from an
 // unrelated concurrent goroutine.
-var activeMemoCount atomic.Int32
+var activeMemoCount atomicInt32
 
 //go:noinline
 func memoEvalFrame(fn func()) {
@@ -369,7 +385,7 @@ type Signal[T any] struct {
 	mu       rwMutex
 	val      T
 	eq       func(a, b T) bool
-	ver      atomic.Uint64
+	ver      atomicUint64
 	subsHead *depEdge
 	subsTail *depEdge
 	devKey   string
@@ -383,11 +399,6 @@ func New[T comparable](initial T) *Signal[T] {
 	}
 }
 
-// NewSignal is an alias for New.
-func NewSignal[T comparable](initial T) *Signal[T] {
-	return New(initial)
-}
-
 // NewEqual creates a new Signal with a custom equality predicate.
 func NewEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
 	if eq == nil {
@@ -397,11 +408,6 @@ func NewEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
 		val: initial,
 		eq:  eq,
 	}
-}
-
-// NewSignalEqual is an alias for NewEqual.
-func NewSignalEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
-	return NewEqual(initial, eq)
 }
 
 // DevKey registers this Signal under key in internal/devhook when -tags fwdev is enabled.
@@ -678,15 +684,21 @@ func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *T
 		eq:   eq,
 		fn:   fn,
 	}
-	c := &compNode{
-		rt:         rt,
-		owner:      o,
-		ownerDepth: o.depth,
-		creationID: rt.nextCreationID(),
-		state:      stateDirty,
-		isMemo:     true,
-		memo:       core,
+	var c *compNode
+	if rt != nil {
+		rt.mu.Lock()
+		c = rt.allocCompLocked()
+		rt.mu.Unlock()
+	} else {
+		c = &compNode{}
 	}
+	c.rt = rt
+	c.owner = o
+	c.ownerDepth = o.depth
+	c.creationID = rt.nextCreationID()
+	c.state = stateDirty
+	c.isMemo = true
+	c.memo = core
 	m.comp = c
 
 	evalMemoLocked := func(rt *Runtime) uint64 {
@@ -834,5 +846,5 @@ func (m *Memo[T]) Get(t *Track) T {
 
 // Peek returns the Memo's up-to-date value without tracking dependencies.
 func (m *Memo[T]) Peek() T {
-	return m.Get(Untracked)
+	return m.Get(Untracked())
 }

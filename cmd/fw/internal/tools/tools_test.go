@@ -63,8 +63,11 @@ func TestConvertMarkup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConvertMarkup() err = %v", err)
 	}
-	if !strings.Contains(res.GoCode, `css.Display("flex")`) || !strings.Contains(res.GoCode, `css.UnsafeExternalClass("unknown-btn")`) {
+	if !strings.Contains(res.GoCode, `css.Display("flex")`) || !strings.Contains(res.GoCode, `css.UnsafeExternalClass("unknown-btn")`) || !strings.Contains(res.GoCode, `h.T("Title")`) {
 		t.Fatalf("unexpected converted Go code:\n%s", res.GoCode)
+	}
+	if strings.Contains(res.GoCode, "h.Text(") {
+		t.Fatalf("ConvertMarkup emitted legacy h.Text:\n%s", res.GoCode)
 	}
 	if res.TodoCount < 2 {
 		t.Fatalf("expected >= 2 TODOs for CustomWidget and {count}, got %d", res.TodoCount)
@@ -85,7 +88,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var globalSig = rx.NewSignal(0)
+var globalSig = rx.New(0)
 
 func View() h.Node {
 	_ = reflect.TypeOf(0)

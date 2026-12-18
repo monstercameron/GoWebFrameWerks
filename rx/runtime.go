@@ -5,13 +5,60 @@ package rx
 
 import (
 	"context"
-	"sync/atomic"
+	"strconv"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 )
 
-const maxFlushIterations = 100
+const (
+	maxFlushIterations = 100
+	compSlabSize       = 64
+)
+
+func init() {
+	rxinternal.Register(rxinternal.Hooks{
+		NewChildOwners: func(parent any, n int) any {
+			o, _ := parent.(*Owner)
+			return newChildOwners(o, n)
+		},
+		WatchWithOwner: func(owner any, fn any) {
+			o, _ := owner.(*Owner)
+			f, _ := fn.(func(*Track))
+			watchWithOwner(o, f)
+		},
+		WatchRunnerWithOwner: func(owner any, r rxinternal.Runner) {
+			o, _ := owner.(*Owner)
+			watchRunnerWithOwner(o, r)
+		},
+		SetAfterFlush: func(rt any, fn func()) {
+			r, _ := rt.(*Runtime)
+			r.setAfterFlush(fn)
+		},
+		BeginMount: func(rt any) {
+			r, _ := rt.(*Runtime)
+			r.beginMount()
+		},
+		EndMount: func(rt any) {
+			r, _ := rt.(*Runtime)
+			r.endMount()
+		},
+		DeferEffects: func(rt any, deferMode bool) {
+			r, _ := rt.(*Runtime)
+			r.setDeferEffects(deferMode)
+		},
+		SetBootData: func(rt any, key string, raw []byte) {
+			r, _ := rt.(*Runtime)
+			r.setBootData(key, raw)
+		},
+		BootData: func(rt any, key string) ([]byte, bool) {
+			r, _ := rt.(*Runtime)
+			return r.takeBootData(key)
+		},
+	})
+}
 
 var closedChan = func() chan struct{} {
 	ch := make(chan struct{})
@@ -54,8 +101,12 @@ func Const[T any](v T) Read[T] {
 	return constRead[T]{v: v}
 }
 
-// Untracked is a zero-allocation sentinel *Track for untracked or SSR reads.
-var Untracked = &Track{untracked: true}
+var untrackedSentinel = Track{untracked: true}
+
+// Untracked returns a zero-allocation sentinel *Track for untracked or SSR reads.
+func Untracked() *Track {
+	return &untrackedSentinel
+}
 
 // Track is a generation-stamped dependency tracking token passed into reactive closures.
 type Track struct {
@@ -69,7 +120,7 @@ type Track struct {
 // OnCleanup registers fn to run before the next re-execution of this computation
 // and when its owning scope is disposed.
 func (t *Track) OnCleanup(fn func()) {
-	if fn == nil || t == nil || t.untracked || t.node == nil {
+	if fn == nil || t == nil || t == &untrackedSentinel || t.untracked || t.node == nil {
 		return
 	}
 	if !isProduction && t.node.gen != t.gen {
@@ -97,7 +148,7 @@ func (t *Track) Runtime() *Runtime {
 // Runtime isolates all reactive queues, batching, and boot data per app mount or SSR request.
 type Runtime struct {
 	mu             mutex
-	nextID         atomic.Uint64
+	nextID         atomicUint64
 	batchDepth     int
 	flushing       bool
 	evaluating     int
@@ -112,6 +163,18 @@ type Runtime struct {
 	queue          compHeap
 	foreignDirty   []*compNode
 	bootData       map[string][]byte
+	compSlab       []compNode
+	compSlabIdx    int
+}
+
+func (rt *Runtime) allocCompLocked() *compNode {
+	if rt.compSlabIdx >= len(rt.compSlab) {
+		rt.compSlab = make([]compNode, compSlabSize)
+		rt.compSlabIdx = 0
+	}
+	c := &rt.compSlab[rt.compSlabIdx]
+	rt.compSlabIdx++
+	return c
 }
 
 // NewRuntime creates a new isolated reactive Runtime.
@@ -119,9 +182,9 @@ func NewRuntime() *Runtime {
 	return &Runtime{}
 }
 
-// SetAfterFlush registers an optional callback invoked outside the Runtime lock
+// setAfterFlush registers an optional callback invoked outside the Runtime lock
 // right after a reactive flush finishes draining pending computations.
-func (rt *Runtime) SetAfterFlush(fn func()) {
+func (rt *Runtime) setAfterFlush(fn func()) {
 	if rt == nil {
 		return
 	}
@@ -130,8 +193,8 @@ func (rt *Runtime) SetAfterFlush(fn func()) {
 	rt.mu.Unlock()
 }
 
-// BeginMount defers rx.Effect executions and asynchronous Owner disposals until EndMount is called.
-func (rt *Runtime) BeginMount() {
+// beginMount defers rx.Effect executions and asynchronous Owner disposals until endMount is called.
+func (rt *Runtime) beginMount() {
 	if rt == nil {
 		return
 	}
@@ -141,9 +204,9 @@ func (rt *Runtime) BeginMount() {
 	rt.mu.Unlock()
 }
 
-// EndMount enables immediate/batched rx.Effect execution, applies any deferred Owner
+// endMount enables immediate/batched rx.Effect execution, applies any deferred Owner
 // disposals, and flushes any deferred effects.
-func (rt *Runtime) EndMount() {
+func (rt *Runtime) endMount() {
 	if rt == nil {
 		return
 	}
@@ -191,8 +254,8 @@ func (rt *Runtime) EndMount() {
 	}()
 }
 
-// DeferEffects toggles post-mount effect deferral mode without blocking Owner.Dispose.
-func (rt *Runtime) DeferEffects(deferMode bool) {
+// setDeferEffects toggles post-mount effect deferral mode without blocking Owner.Dispose.
+func (rt *Runtime) setDeferEffects(deferMode bool) {
 	if rt == nil {
 		return
 	}
@@ -214,8 +277,8 @@ func (rt *Runtime) DeferEffects(deferMode bool) {
 	rt.unlockAndNotify()
 }
 
-// SetBootData stores serialized hydration payload for a Resource SSR key.
-func (rt *Runtime) SetBootData(key string, raw []byte) {
+// setBootData stores serialized hydration payload for a Resource SSR key.
+func (rt *Runtime) setBootData(key string, raw []byte) {
 	if rt == nil || key == "" {
 		return
 	}
@@ -229,8 +292,8 @@ func (rt *Runtime) SetBootData(key string, raw []byte) {
 	rt.mu.Unlock()
 }
 
-// BootData retrieves and consumes serialized hydration payload for a Resource SSR key.
-func (rt *Runtime) BootData(key string) ([]byte, bool) {
+// takeBootData retrieves and consumes serialized hydration payload for a Resource SSR key.
+func (rt *Runtime) takeBootData(key string) ([]byte, bool) {
 	if rt == nil || key == "" {
 		return nil, false
 	}
@@ -366,8 +429,18 @@ func (rt *Runtime) flushLocked() {
 		return
 	}
 	rt.flushing = true
+	var startMs float64
+	var flushed int
+	if devhook.Enabled {
+		startMs = devhook.NowMs()
+	}
 	defer func() {
 		rt.flushing = false
+		if devhook.Enabled && flushed > 0 {
+			rt.mu.Unlock()
+			defer rt.mu.Lock()
+			devhook.TraceSpan("Reactivity", "rx.Flush", "primary", startMs, strconv.Itoa(flushed)+" computations")
+		}
 	}()
 
 	rt.flushGen++
@@ -415,6 +488,9 @@ func (rt *Runtime) flushLocked() {
 		}
 		if c.state == stateDirty {
 			c.state = stateClean
+			if devhook.Enabled {
+				flushed++
+			}
 			rt.runCompLocked(c)
 		}
 	}
@@ -437,12 +513,12 @@ type Owner struct {
 	onError        func(error) bool
 	stopAfterFunc  func() bool
 	pendingDispose bool
-	disposed       atomic.Bool
-	teardownDone   atomic.Bool
+	disposed       atomicBool
+	teardownDone   atomicBool
 	done           chan struct{}
 	err            error
 	inlineCtx      ownerContext
-	inlineCtxUsed  atomic.Bool
+	inlineCtxUsed  atomicBool
 }
 
 func (o *Owner) lock() {
@@ -518,9 +594,9 @@ func (o *Owner) NewChild() *Owner {
 	return NewChildOwner(o)
 }
 
-// NewChildOwners allocates a contiguous slab of n synchronous child Owners under parent
+// newChildOwners allocates a contiguous slab of n synchronous child Owners under parent
 // in a single heap allocation and a single parent lock acquisition.
-func NewChildOwners(parent *Owner, n int) []Owner {
+func newChildOwners(parent *Owner, n int) []Owner {
 	if n <= 0 {
 		return nil
 	}
@@ -564,11 +640,6 @@ func NewChildOwners(parent *Owner, n int) []Owner {
 	parent.firstChild = &slab[n-1]
 	parent.unlock()
 	return slab
-}
-
-// NewChildren allocates a contiguous slab of n synchronous child Owners under o.
-func (o *Owner) NewChildren(n int) []Owner {
-	return NewChildOwners(o, n)
 }
 
 // Depth returns the tree depth of this Owner (0 for root).
@@ -953,17 +1024,19 @@ func Flush(ctx context.Context) {
 	rt.Flush()
 }
 
-// Watch creates a synchronous reactive computation bound to ctx's Owner.
-// It executes immediately and re-runs in deterministic (ownerDepth, creationID) order
-// whenever its tracked dependencies change.
-func Watch(ctx context.Context, fn func(t *Track)) {
+// WatchSync creates an immediate, synchronous reactive computation bound to ctx's Owner.
+// Unlike Effect (which runs post-mount with a fresh child effCtx and is skipped during SSR),
+// WatchSync executes immediately during render/mount and re-runs synchronously in
+// deterministic (ownerDepth, creationID) order whenever its tracked dependencies change.
+func WatchSync(ctx context.Context, fn func(t *Track)) {
 	if fn == nil {
 		return
 	}
-	WatchWithOwner(mustOwner(ctx), fn)
+	watchWithOwner(mustOwner(ctx), fn)
 }
 
-func (rt *Runtime) finishWatch(c *compNode, panicked *bool) {
+func (rt *Runtime) finishWatch(c *compNode) {
+	panicked := !c.watchDone
 	rt.mu.Lock()
 	defer rt.unlockAndNotify()
 	rt.evaluating--
@@ -975,12 +1048,12 @@ func (rt *Runtime) finishWatch(c *compNode, panicked *bool) {
 			defer rt.mu.Lock()
 			c.finishDispose()
 		}()
-		if *panicked && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
+		if panicked && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
 			rt.flushLocked()
 		}
 		return
 	}
-	if !*panicked && c.state != stateClean && !c.inQueue {
+	if !panicked && c.state != stateClean && !c.inQueue {
 		c.inQueue = true
 		rt.queue.push(c)
 	}
@@ -989,9 +1062,9 @@ func (rt *Runtime) finishWatch(c *compNode, panicked *bool) {
 	}
 }
 
-// WatchWithOwner creates a synchronous reactive computation bound directly to owner,
+// watchWithOwner creates a synchronous reactive computation bound directly to owner,
 // skipping context-chain lookup when the caller already holds *Owner.
-func WatchWithOwner(owner *Owner, fn func(t *Track)) {
+func watchWithOwner(owner *Owner, fn func(t *Track)) {
 	if fn == nil {
 		return
 	}
@@ -1002,34 +1075,70 @@ func WatchWithOwner(owner *Owner, fn func(t *Track)) {
 		return
 	}
 	rt := owner.rt
-	c := &compNode{
-		rt:         rt,
-		owner:      owner,
-		ownerDepth: owner.depth,
-		creationID: rt.nextCreationID(),
-		state:      stateClean,
-		runFn:      fn,
-	}
 	rt.mu.Lock()
 	if owner.disposed.Load() {
 		rt.mu.Unlock()
 		return
 	}
+	c := rt.allocCompLocked()
+	c.rt = rt
+	c.owner = owner
+	c.ownerDepth = owner.depth
+	c.creationID = rt.nextCreationID()
+	c.state = stateClean
+	c.runFn = fn
 	c.nextOwnerComp = owner.compsHead
 	owner.compsHead = c
 	c.executing = true
 	rt.evaluating++
 	rt.mu.Unlock()
 
-	panicked := true
-	defer rt.finishWatch(c, &panicked)
+	c.watchDone = false
+	defer rt.finishWatch(c)
 	c.execute()
-	panicked = false
+	c.watchDone = true
+}
+
+// watchRunnerWithOwner creates a zero-closure synchronous reactive computation bound directly to owner.
+func watchRunnerWithOwner(owner *Owner, r rxinternal.Runner) {
+	if r == nil {
+		return
+	}
+	if owner == nil {
+		panic(errcode.New(errcode.RXNoOwner, "", nil))
+	}
+	if owner.Disposed() {
+		return
+	}
+	rt := owner.rt
+	rt.mu.Lock()
+	if owner.disposed.Load() {
+		rt.mu.Unlock()
+		return
+	}
+	c := rt.allocCompLocked()
+	c.rt = rt
+	c.owner = owner
+	c.ownerDepth = owner.depth
+	c.creationID = rt.nextCreationID()
+	c.state = stateClean
+	c.runner = r
+	c.nextOwnerComp = owner.compsHead
+	owner.compsHead = c
+	c.executing = true
+	rt.evaluating++
+	rt.mu.Unlock()
+
+	c.watchDone = false
+	defer rt.finishWatch(c)
+	c.execute()
+	c.watchDone = true
 }
 
 // Effect schedules a post-mount reactive side effect bound to ctx's Owner.
-// Each execution receives a fresh child Owner context (effCtx) whose previous
-// run is disposed before the next run and upon parent disposal.
+// Unlike WatchSync (which runs immediately and synchronously), Effect is deferred
+// until mount completes, skipped during SSR, and receives a fresh child Owner context
+// (effCtx) whose previous run is disposed before the next run and upon parent disposal.
 func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 	if fn == nil {
 		return
@@ -1040,13 +1149,18 @@ func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 	}
 	rt := o.rt
 	var effOwner *Owner
-	c := &compNode{
-		rt:         rt,
-		owner:      o,
-		ownerDepth: o.depth,
-		creationID: rt.nextCreationID(),
-		state:      stateDirty,
+
+	rt.mu.Lock()
+	defer rt.unlockAndNotify()
+	if o.disposed.Load() {
+		return
 	}
+	c := rt.allocCompLocked()
+	c.rt = rt
+	c.owner = o
+	c.ownerDepth = o.depth
+	c.creationID = rt.nextCreationID()
+	c.state = stateDirty
 	c.runFn = func(t *Track) {
 		if effOwner != nil {
 			effOwner.Dispose()
@@ -1055,12 +1169,6 @@ func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 		effOwner = NewChildOwner(o)
 		effCtx := WithOwner(ctx, effOwner)
 		fn(effCtx, t)
-	}
-
-	rt.mu.Lock()
-	defer rt.unlockAndNotify()
-	if o.disposed.Load() {
-		return
 	}
 	o.cleanups = append(o.cleanups, func() {
 		if effOwner != nil {

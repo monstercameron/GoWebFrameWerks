@@ -181,7 +181,7 @@ func View(ctx context.Context, st *State) h.Node {
 		pageStyle,
 		h.Section(
 			cardStyle,
-			h.H1(titleStyle, h.Text("Minimal Counter")),
+			h.H1(titleStyle, h.T("Minimal Counter")),
 			h.P(
 				countStyle,
 				h.ID("count"),
@@ -191,7 +191,7 @@ func View(ctx context.Context, st *State) h.Node {
 			),
 			h.P(
 				metaStyle,
-				h.Text("Doubled: "),
+				h.T("Doubled: "),
 				h.Span(h.ID("doubled"), h.BindInt(st.Doubled.Get)),
 			),
 			h.Div(
@@ -234,22 +234,22 @@ func View(ctx context.Context, st *State) h.Node {
 					btnStyle,
 					h.Type("button"),
 					h.ID("dec"),
-					h.OnClick(func(h.Event) { st.Dec() }),
-					h.Text("-1"),
+					h.Click(func() { st.Dec() }),
+					h.T("-1"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.ID("reset"),
-					h.OnClick(func(h.Event) { st.Reset() }),
-					h.Text("Reset"),
+					h.Click(func() { st.Reset() }),
+					h.T("Reset"),
 				),
 				h.Button(
 					primaryBtnStyle,
 					h.Type("button"),
 					h.ID("inc"),
-					h.OnClick(func(h.Event) { st.Inc() }),
-					h.Text("+1"),
+					h.Click(func() { st.Inc() }),
+					h.T("+1"),
 				),
 			),
 		),

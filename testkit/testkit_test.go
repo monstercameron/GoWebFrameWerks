@@ -49,7 +49,7 @@ func buildTestApp(t *testing.T) (*app.App, *rpc.QueryDef[string, itemDTO], *rpc.
 	mux.Layout(func(_ context.Context, _ *router.Context, outlet h.Node) h.Node {
 		return h.Div(
 			head.TitleTemplate("%s | TestApp"),
-			h.Nav(h.A(h.Href("/"), h.Text("Home"))),
+			h.Nav(h.A(h.Href("/"), h.T("Home"))),
 			h.Main(outlet),
 		)
 	}, func(r *router.Mux) {
@@ -64,31 +64,31 @@ func buildTestApp(t *testing.T) (*app.App, *rpc.QueryDef[string, itemDTO], *rpc.
 				cardStyle,
 				head.Title("Item "+id),
 				head.Meta("description", "Item detail page"),
-				h.H1(h.Text("Item "+id)),
+				h.H1(h.T("Item "+id)),
 				h.P(h.Attr("data-testid", "count"), h.BindInt(count.Get)),
 				h.Button(
-					h.Text("Increment"),
-					h.OnClick(func(_ h.Event) {
+					h.T("Increment"),
+					h.Click(func() {
 						count.Update(func(v int) int { return v + 1 })
 					}),
 				),
 				h.IfElse(showNote.Get, func(_ context.Context) h.Node {
-					return h.Span(h.Attr("data-testid", "note"), h.Text("Active"))
+					return h.Span(h.Attr("data-testid", "note"), h.T("Active"))
 				}, func(_ context.Context) h.Node {
-					return h.Span(h.Attr("data-testid", "note"), h.Text("Hidden"))
+					return h.Span(h.Attr("data-testid", "note"), h.T("Hidden"))
 				}),
 				h.Button(
-					h.Text("Toggle Note"),
-					h.OnClick(func(_ h.Event) {
+					h.T("Toggle Note"),
+					h.Click(func() {
 						showNote.Update(func(b bool) bool { return !b })
 					}),
 				),
-				h.Label(h.Attr("for", "email-input"), h.Text("Email")),
+				h.Label(h.Attr("for", "email-input"), h.T("Email")),
 				h.Input(h.ID("email-input"), h.Type("text"), h.BindValue(email)),
 				h.P(h.Attr("data-testid", "email-echo"), h.BindText(email.Get)),
 				h.Ul(
 					h.For(items, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-						return h.Li(h.Text(item.Peek()))
+						return h.Li(h.T(item.Peek()))
 					}),
 				),
 			)
@@ -219,19 +219,18 @@ func TestAccessibleQueriesAndInteractions(t *testing.T) {
 				}),
 				h.Attr("aria-label", "Settings"),
 				h.Form(
-					h.OnSubmit(func(ev h.Event) {
-						ev.PreventDefault()
+					h.Submit(func() {
 						formSubmitted = true
 					}),
 					h.Label(
-						h.Text("Agree"),
+						h.T("Agree"),
 						h.Input(h.Type("checkbox"), h.BindChecked(checked)),
 					),
 					h.Select(
 						h.Attr("aria-label", "Choice"),
 						h.BindSelect(selected),
-						h.Option(h.Value("a"), h.Text("A")),
-						h.Option(h.Value("b"), h.Text("B")),
+						h.Option(h.Value("a"), h.T("A")),
+						h.Option(h.Value("b"), h.T("B")),
 					),
 					h.Input(
 						h.Attr("aria-label", "Search"),
@@ -247,7 +246,7 @@ func TestAccessibleQueriesAndInteractions(t *testing.T) {
 						h.BindBoolAttr("disabled", dynDisabled.Get),
 						css.When(dynCls.Get, css.Color("green")),
 						css.BindProp("--x", func(_ *rx.Track) string { return "10px" }),
-						h.Text("Save"),
+						h.T("Save"),
 					),
 				),
 			),
@@ -354,16 +353,16 @@ func TestControlFlowSwitchForSuspenseErrorBoundaryPortal(t *testing.T) {
 		return h.Div(
 			app.PortalSlot("modal-root"),
 			h.Switch(mode.Get,
-				h.Case("a", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.Text("Mode A")) }),
-				h.Case("b", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.Text("Mode B")) }),
+				h.Case("a", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.T("Mode A")) }),
+				h.Case("b", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.T("Mode B")) }),
 			),
 			h.Ul(
 				h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-					return h.Li(h.Text(item.Peek()))
+					return h.Li(h.T(item.Peek()))
 				}),
 			),
 			h.Suspense(
-				h.Span(h.Attr("data-testid", "sus"), h.Text("Loading...")),
+				h.Span(h.Attr("data-testid", "sus"), h.T("Loading...")),
 				func(sctx context.Context) h.Node {
 					return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
 						return h.Span(h.Attr("data-testid", "sus"), h.BindText(v.Get))
@@ -374,8 +373,8 @@ func TestControlFlowSwitchForSuspenseErrorBoundaryPortal(t *testing.T) {
 				func(err error, reset func()) h.Node {
 					return h.Button(
 						h.Attr("data-testid", "reset-eb"),
-						h.Text("Recovered: "+err.Error()),
-						h.OnClick(func(_ h.Event) {
+						h.T("Recovered: "+err.Error()),
+						h.Click(func() {
 							shouldPanic.Set(false)
 							reset()
 						}),
@@ -385,11 +384,11 @@ func TestControlFlowSwitchForSuspenseErrorBoundaryPortal(t *testing.T) {
 					if shouldPanic.Peek() {
 						panic("boom")
 					}
-					return h.Span(h.Attr("data-testid", "eb-ok"), h.Text("Healthy"))
+					return h.Span(h.Attr("data-testid", "eb-ok"), h.T("Healthy"))
 				},
 			),
 			h.Portal("#modal-root", func(_ context.Context) h.Node {
-				return h.Span(h.Attr("data-testid", "portaled"), h.Text("In Portal"))
+				return h.Span(h.Attr("data-testid", "portaled"), h.T("In Portal"))
 			}),
 		)
 	})
@@ -523,7 +522,7 @@ func TestMocksClockAndEnvFakes(t *testing.T) {
 		t.Fatalf("SpringSignal did not advance after StepFrames: %v", spring.Peek())
 	}
 	env.Clock().Advance(2 * time.Second)
-	if !spring.Settled(rx.Untracked) {
+	if !spring.Settled(rx.Untracked()) {
 		t.Fatalf("SpringSignal did not settle after Advance(2s), pos=%v", spring.Peek())
 	}
 
@@ -588,26 +587,26 @@ func TestHydrationFullFeaturesAndMismatches(t *testing.T) {
 				h.Select(
 					h.Attr("aria-label", "Picker"),
 					h.BindSelect(sel),
-					h.Option(h.Value("opt1"), h.Text("Opt 1")),
-					h.Option(h.Value("opt2"), h.Text("Opt 2")),
+					h.Option(h.Value("opt1"), h.T("Opt 1")),
+					h.Option(h.Value("opt2"), h.T("Opt 2")),
 				),
 			),
 			h.Switch(sw.Get,
-				h.Case("one", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.Text("One")) }),
-				h.Case("two", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.Text("Two")) }),
+				h.Case("one", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.T("One")) }),
+				h.Case("two", func(_ context.Context) h.Node { return h.P(h.Attr("data-testid", "sw"), h.T("Two")) }),
 			),
 			h.Ul(
 				h.For(items, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-					return h.Li(h.Text(item.Peek()))
+					return h.Li(h.T(item.Peek()))
 				}),
 			),
 			h.ErrorBoundary(
-				func(err error, _ func()) h.Node { return h.Text(err.Error()) },
-				func(_ context.Context) h.Node { return h.Span(h.Text("Safe")) },
+				func(err error, _ func()) h.Node { return h.T(err.Error()) },
+				func(_ context.Context) h.Node { return h.Span(h.T("Safe")) },
 			),
 			h.Suspense(
-				h.Text("Wait"),
-				func(_ context.Context) h.Node { return h.Span(h.Text("Done")) },
+				h.T("Wait"),
+				func(_ context.Context) h.Node { return h.Span(h.T("Done")) },
 			),
 		)
 	})
@@ -677,7 +676,7 @@ func TestDOMEdgeCasesAndSelectors(t *testing.T) {
 				h.Ref(&ref),
 				h.BindText(txt.Get),
 				h.Form(
-					h.OnSubmit(func(_ h.Event) { submitted = true }),
+					h.Submit(func() { submitted = true }),
 					h.Textarea(h.Attr("aria-label", "Notes"), h.Value("abc")),
 					h.Input(h.Type("number"), h.Attr("aria-label", "Qty")),
 					h.Input(h.Type("range"), h.Attr("aria-label", "Vol")),
@@ -685,11 +684,11 @@ func TestDOMEdgeCasesAndSelectors(t *testing.T) {
 					h.Img(h.Attr("alt", "Logo")),
 				),
 				h.If(show.Get, func(_ context.Context) h.Node {
-					return h.Span(h.Attr("data-testid", "cond"), h.Text("Shown"))
+					return h.Span(h.Attr("data-testid", "cond"), h.T("Shown"))
 				}),
 				h.Ul(
 					h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-						return h.Li(h.Text(item.Peek()))
+						return h.Li(h.T(item.Peek()))
 					}),
 				),
 			),
@@ -791,7 +790,7 @@ func TestHydrationBindAndCondMismatches(t *testing.T) {
 
 	// ByText partial match + HTML() on nil/empty
 	domPartial := testkit.Mount(t, func(_ context.Context) h.Node {
-		return h.Div(h.P(h.Text("Hello World")))
+		return h.Div(h.P(h.T("Hello World")))
 	})
 	if !domPartial.ByText("World").Exists() {
 		t.Fatal("expected partial ByText match")

@@ -559,7 +559,7 @@ func parseErrorCodesTable(md string) []errorCodeEntry {
 
 var builtinErrorCodes = []errorCodeEntry{
 	{"FW-RX-CYCLE", "rx", false, "Reactive flush cycle limit exceeded", "Break the circular Signal.Set inside Effect or guard with equality checks."},
-	{"FW-RX-STALE-TRACK", "rx", false, "Signal.Get called with nil or escaped *rx.Track", "Use sig.Get(t) only synchronously inside the reactive closure that received t, or call sig.Peek() / sig.Get(rx.Untracked)."},
+	{"FW-RX-STALE-TRACK", "rx", false, "Signal.Get called with nil or escaped *rx.Track", "Use sig.Get(t) only synchronously inside the reactive closure that received t, or call sig.Peek() / sig.Get(rx.Untracked())."},
 	{"FW-RX-MEMO-WRITE", "rx", false, "Signal.Set called inside rx.Memo computation", "Memos must be pure derived computations; move side-effect writes into rx.Effect or event handlers."},
 	{"FW-RX-DUP-KEY", "rx", true, "Duplicate key in rx.KeyedList", "Ensure keyFn returns a unique key per row."},
 	{"FW-RX-NO-OWNER", "rx", false, "Reactive scope requires an rx.Owner", "Pass the component or branch ctx carrying an active rx.Owner."},
@@ -591,7 +591,7 @@ var builtinErrorCodes = []errorCodeEntry{
 	{"FW-RPC-INTERNAL", "rpc", true, "Internal server error during RPC execution", "Inspect server logs using the returned request_id."},
 
 	{"FW-SEC-UNSAFE-URL", "sec", true, "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited)."},
-	{"FW-SEC-UNSAFE-ATTR", "sec", true, "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.On* event builders instead of raw on* attributes."},
+	{"FW-SEC-UNSAFE-ATTR", "sec", true, "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.Click/h.Submit/h.On event builders instead of raw on* attributes."},
 	{"FW-SEC-CSP-VIOLATION", "sec", true, "Content Security Policy violation detected", "Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags."},
 	{"FW-SEC-RAW-CSS-ESCAPE", "sec", true, "Rejected unsafe characters in CSS custom property or raw declaration", "Remove ';', '{', '}', '</style', or disallowed url() values."},
 

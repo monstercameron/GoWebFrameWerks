@@ -506,14 +506,14 @@ func View(ctx context.Context, m *GridModel) h.Node {
 		h.Header(
 			headerStyle,
 			h.Div(
-				h.H1(titleStyle, h.Text("Enterprise 1,000-Row Order Book")),
+				h.H1(titleStyle, h.T("Enterprise 1,000-Row Order Book")),
 				h.P(
 					subtitleStyle,
-					h.Text("Rows: "),
+					h.T("Rows: "),
 					h.Span(h.TestID("visible-count"), h.BindInt(m.Rows.Len)),
-					h.Text(" | Ticks: "),
+					h.T(" | Ticks: "),
 					h.Span(h.TestID("tick-count"), h.BindInt(m.TickCount.Get)),
-					h.Text(" | Filter: "),
+					h.T(" | Filter: "),
 					h.Span(h.TestID("active-filter"), h.BindText(m.FilterSide.Get)),
 				),
 			),
@@ -531,7 +531,7 @@ func View(ctx context.Context, m *GridModel) h.Node {
 				h.Button(
 					btnStyle,
 					h.Type("button"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						theme.Update(func(cur string) string {
 							if cur == "dark" {
 								return "light"
@@ -553,48 +553,48 @@ func View(ctx context.Context, m *GridModel) h.Node {
 			h.Button(
 				btnStyle,
 				h.TestID("btn-tick"),
-				h.Text("Batch Tick (50)"),
-				h.OnClick(func(_ h.Event) { m.TickBatch(50) }),
+				h.T("Batch Tick (50)"),
+				h.Click(func() { m.TickBatch(50) }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-swap"),
-				h.Text("Swap Top/Bottom"),
-				h.OnClick(func(_ h.Event) { m.SwapTopBottom() }),
+				h.T("Swap Top/Bottom"),
+				h.Click(func() { m.SwapTopBottom() }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-all"),
 				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "ALL" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
-				h.Text("All"),
-				h.OnClick(func(_ h.Event) { m.SetFilter("ALL") }),
+				h.T("All"),
+				h.Click(func() { m.SetFilter("ALL") }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-bid"),
 				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "BID" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
-				h.Text("BID"),
-				h.OnClick(func(_ h.Event) { m.SetFilter("BID") }),
+				h.T("BID"),
+				h.Click(func() { m.SetFilter("BID") }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-ask"),
 				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "ASK" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
-				h.Text("ASK"),
-				h.OnClick(func(_ h.Event) { m.SetFilter("ASK") }),
+				h.T("ASK"),
+				h.Click(func() { m.SetFilter("ASK") }),
 			),
 			h.Button(
 				btnDangerStyle,
 				h.TestID("btn-panic"),
-				h.Text("Inject Widget Panic"),
-				h.OnClick(func(_ h.Event) { m.TriggerWidgetPanic() }),
+				h.T("Inject Widget Panic"),
+				h.Click(func() { m.TriggerWidgetPanic() }),
 			),
 		),
 		h.Div(
 			meterCardStyle,
 			h.Div(
 				meterHeaderStyle,
-				h.Span(h.Text("Live Throughput & Selection Load")),
+				h.Span(h.T("Live Throughput & Selection Load")),
 				h.Span(
 					h.TestID("throughput-pct"),
 					h.BindText(func(t *rx.Track) string {
@@ -636,14 +636,14 @@ func renderGridTable(m *GridModel) h.Node {
 			tableStyle,
 			h.Thead(
 				h.Tr(
-					h.Th(thStyle, h.Text("ID")),
-					h.Th(thStyle, h.Text("Symbol")),
-					h.Th(thStyle, h.Text("Side")),
-					h.Th(thStyle, h.Text("Price")),
-					h.Th(thStyle, h.Text("Size")),
-					h.Th(thStyle, h.Text("Spread (bps)")),
-					h.Th(thStyle, h.Text("Latency (us)")),
-					h.Th(thStyle, h.Text("Status")),
+					h.Th(thStyle, h.T("ID")),
+					h.Th(thStyle, h.T("Symbol")),
+					h.Th(thStyle, h.T("Side")),
+					h.Th(thStyle, h.T("Price")),
+					h.Th(thStyle, h.T("Size")),
+					h.Th(thStyle, h.T("Spread (bps)")),
+					h.Th(thStyle, h.T("Latency (us)")),
+					h.Th(thStyle, h.T("Status")),
 				),
 			),
 			h.Tbody(
@@ -662,12 +662,12 @@ func renderGridTable(m *GridModel) h.Node {
 							}
 							return "false"
 						}),
-						h.OnClick(func(_ h.Event) {
+						h.Click(func() {
 							m.SelectRow(rowID)
 						}),
 						h.Td(cellStyle, h.Int(rowID)),
-						h.Td(cellStyle, h.Text(initial.Symbol)),
-						h.Td(cellStyle, h.Text(initial.Side)),
+						h.Td(cellStyle, h.T(initial.Symbol)),
+						h.Td(cellStyle, h.T(initial.Side)),
 						h.Td(cellStyle, h.Data("cell", "price"), h.BindText(func(t *rx.Track) string {
 							return strconv.FormatFloat(item.Get(t).Price, 'f', 2, 64)
 						})),
@@ -678,7 +678,7 @@ func renderGridTable(m *GridModel) h.Node {
 						h.Td(cellStyle, h.Data("cell", "latency"), h.BindInt(func(t *rx.Track) int {
 							return item.Get(t).LatencyUs
 						})),
-						h.Td(cellStyle, h.Text(initial.Status)),
+						h.Td(cellStyle, h.T(initial.Status)),
 					)
 				}),
 			),
@@ -710,13 +710,13 @@ func renderIsolatedWidget(m *GridModel) h.Node {
 					return h.Div(
 						errorCardStyle,
 						h.TestID("widget-error"),
-						h.H2(h.Text("Telemetry Widget Fault")),
-						h.P(h.Text(err.Error())),
+						h.H2(h.T("Telemetry Widget Fault")),
+						h.P(h.T(err.Error())),
 						h.Button(
 							btnStyle,
 							h.TestID("btn-reset-widget"),
-							h.Text("Reset Widget"),
-							h.OnClick(func(_ h.Event) {
+							h.T("Reset Widget"),
+							h.Click(func() {
 								m.ResetWidget()
 								reset()
 							}),
@@ -728,7 +728,7 @@ func renderIsolatedWidget(m *GridModel) h.Node {
 			if m.FaultyWidget.Peek() {
 				panic("telemetry feed corrupted")
 			}
-			rx.Watch(widgetCtx, func(t *rx.Track) {
+			rx.WatchSync(widgetCtx, func(t *rx.Track) {
 				if m.FaultyWidget.Get(t) {
 					if owner, ok := rx.OwnerFromContext(widgetCtx); ok && owner != nil {
 						owner.ReportError(&app.PanicError{Value: "telemetry feed corrupted"})
@@ -738,13 +738,13 @@ func renderIsolatedWidget(m *GridModel) h.Node {
 			return h.Div(
 				widgetCardStyle,
 				h.TestID("widget-healthy"),
-				h.H2(h.Text("Feed Health")),
+				h.H2(h.T("Feed Health")),
 				h.P(
-					h.Text("Status: "),
-					h.Text("NOMINAL"),
+					h.T("Status: "),
+					h.T("NOMINAL"),
 				),
 				h.P(
-					h.Text("Batches processed: "),
+					h.T("Batches processed: "),
 					h.BindInt(m.TickCount.Get),
 				),
 			)
@@ -758,7 +758,7 @@ func renderInspectorDrawer(m *GridModel, phase rx.Read[anim.Phase]) h.Node {
 		h.TestID("inspector-drawer"),
 		h.Role("dialog"),
 		h.Aria("label", "Row Inspector"),
-		h.H2(h.Text("Row Inspector")),
+		h.H2(h.T("Row Inspector")),
 		h.Span(
 			badgeStyle,
 			h.BindText(func(t *rx.Track) string {
@@ -766,11 +766,11 @@ func renderInspectorDrawer(m *GridModel, phase rx.Read[anim.Phase]) h.Node {
 			}),
 		),
 		h.P(
-			h.Text("Row ID: "),
+			h.T("Row ID: "),
 			h.BindInt(m.SelectedID.Get),
 		),
 		h.P(
-			h.Text("Details: "),
+			h.T("Details: "),
 			h.BindText(func(t *rx.Track) string {
 				id := m.SelectedID.Get(t)
 				row, ok := m.Rows.GetKey(t, id)
@@ -785,8 +785,8 @@ func renderInspectorDrawer(m *GridModel, phase rx.Read[anim.Phase]) h.Node {
 		h.Button(
 			btnStyle,
 			h.TestID("btn-close-drawer"),
-			h.Text("Close Inspector"),
-			h.OnClick(func(_ h.Event) { m.ClearSelection() }),
+			h.T("Close Inspector"),
+			h.Click(func() { m.ClearSelection() }),
 		),
 	)
 }

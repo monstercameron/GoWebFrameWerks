@@ -68,17 +68,17 @@ func TestReactTestingLibraryQueriesAndEventsConformance(t *testing.T) {
 
 	dom := testkit.Mount(t, func(_ context.Context) h.Node {
 		return h.Div(
-			h.Nav(h.A(h.Href("/docs"), h.Text("Docs"))),
+			h.Nav(h.A(h.Href("/docs"), h.T("Docs"))),
 			h.Main(
-				h.H1(h.Text("Dashboard")),
-				h.Label(h.HtmlFor("user-input"), h.Text("Username")),
+				h.H1(h.T("Dashboard")),
+				h.Label(h.HtmlFor("user-input"), h.T("Username")),
 				h.Input(
 					h.ID("user-input"),
 					h.Type("text"),
 					h.Placeholder("enter-name"),
 				),
 				h.Div(
-					h.OnClick(func(_ h.Event) { parentClicks++ }),
+					h.Click(func() { parentClicks++ }),
 					h.Button(
 						h.Attr("data-testid", "bubble-btn"),
 						h.Click(func() { childClicks++ }),
@@ -86,7 +86,7 @@ func TestReactTestingLibraryQueriesAndEventsConformance(t *testing.T) {
 					),
 					h.Button(
 						h.Attr("data-testid", "stop-btn"),
-						h.OnClick(func(ev h.Event) {
+						h.On("click", func(ev h.Event) {
 							ev.StopPropagation()
 							stopChildClicks++
 						}),
@@ -97,7 +97,7 @@ func TestReactTestingLibraryQueriesAndEventsConformance(t *testing.T) {
 					h.Submit(func() {
 						submitCount++
 					}),
-					h.OnSubmit(func(ev h.Event) {
+					h.On("submit", func(ev h.Event) {
 						defaultPreventedInSubmit = ev.DefaultPrevented()
 					}),
 					h.Button(
@@ -188,11 +188,11 @@ func TestReactTestingLibraryQueriesAndEventsConformance(t *testing.T) {
 	dom2 := testkit.Mount(t, func(ctx context.Context) h.Node {
 		show := rx.New(true)
 		return h.Div(
-			h.Button(h.Text("Hide"), h.Click(func() { show.Set(false) })),
+			h.Button(h.T("Hide"), h.Click(func() { show.Set(false) })),
 			h.If(show.Get, func(_ context.Context) h.Node {
 				return h.Span(h.OnMount(func(mCtx context.Context, _ *h.ElRef) {
 					rx.OnCleanup(mCtx, func() { unmountHookRan = true })
-				}), h.Text("Child"))
+				}), h.T("Child"))
 			}),
 		)
 	})
@@ -226,27 +226,26 @@ func TestReactControlledFormsAndValidationConformance(t *testing.T) {
 		emailSig := rx.New("")
 
 		return h.Form(
-			h.OnSubmit(func(ev h.Event) {
-				ev.PreventDefault()
+			h.Submit(func() {
 				form.SetField("email", emailSig.Peek())
 				if form.Validate() {
 					submitted = append(submitted, emailSig.Peek()+":"+role.Peek())
 				}
 			}),
-			h.Label(h.HtmlFor("email"), h.Text("Email")),
+			h.Label(h.HtmlFor("email"), h.T("Email")),
 			h.Input(h.ID("email"), h.Type("email"), h.BindValue(emailSig)),
 			h.Span(h.Attr("data-testid", "email-err"), h.BindText(form.FieldError("email").Get)),
 			h.Label(
-				h.Text("Accept Terms"),
+				h.T("Accept Terms"),
 				h.Input(h.Type("checkbox"), h.BindChecked(accepted)),
 			),
 			h.Select(
 				h.Aria("label", "Role"),
 				h.BindSelect(role),
-				h.Option(h.Value("viewer"), h.Text("Viewer")),
-				h.Option(h.Value("admin"), h.Text("Admin")),
+				h.Option(h.Value("viewer"), h.T("Viewer")),
+				h.Option(h.Value("admin"), h.T("Admin")),
 			),
-			h.Button(h.Type("submit"), h.Text("Submit")),
+			h.Button(h.Type("submit"), h.T("Submit")),
 		)
 	})
 
@@ -285,25 +284,27 @@ func TestReactControlledFormsAndValidationConformance(t *testing.T) {
 func TestReactSSRHydrationMismatchAndNewRootConformance(t *testing.T) {
 	t.Parallel()
 
-	// 1. Bare component via app.NewRoot + i18n RTL + head.TitleTemplate + BindTitle
+	// 1. Bare component via router.HandleIndex + i18n RTL + head.TitleTemplate + BindTitle
 	clicks := rx.New(0)
-	rootApp := app.NewRoot(
-		func(ctx context.Context) h.Node {
-			loc := i18n.Locale(ctx)
-			return h.Div(
-				head.TitleTemplate("%s | Portal"),
-				head.BindTitle(func(tr *rx.Track) string {
-					return "Count " + string(rune('0'+clicks.Get(tr)))
-				}),
-				h.Attr("data-testid", "dir-box"),
-				h.BindAttr("dir", func(tr *rx.Track) string {
-					return i18n.Dir(loc.Get(tr))
-				}),
-				h.Span(h.Attr("data-testid", "cnt"), h.BindInt(clicks.Get)),
-				h.Button(h.Text("Inc"), h.Click(func() { clicks.Update(func(v int) int { return v + 1 }) })),
-				h.Button(h.Text("Arabic"), h.Click(func() { i18n.SetLocale(ctx, "ar") })),
-			)
-		},
+	rootMux := router.New()
+	rootMux.HandleIndex(func(ctx context.Context, _ *router.Context) h.Node {
+		loc := i18n.Locale(ctx)
+		return h.Div(
+			head.TitleTemplate("%s | Portal"),
+			head.BindTitle(func(tr *rx.Track) string {
+				return "Count " + string(rune('0'+clicks.Get(tr)))
+			}),
+			h.Attr("data-testid", "dir-box"),
+			h.BindAttr("dir", func(tr *rx.Track) string {
+				return i18n.Dir(loc.Get(tr))
+			}),
+			h.Span(h.Attr("data-testid", "cnt"), h.BindInt(clicks.Get)),
+			h.Button(h.T("Inc"), h.Click(func() { clicks.Update(func(v int) int { return v + 1 }) })),
+			h.Button(h.T("Arabic"), h.Click(func() { i18n.SetLocale(ctx, "ar") })),
+		)
+	})
+	rootApp := app.New(
+		rootMux,
 		app.WithI18n(i18n.Config{DefaultLocale: "en", Supported: []string{"en", "ar"}}),
 		app.WithBuildHash("conf-1"),
 	)
@@ -334,7 +335,7 @@ func TestReactSSRHydrationMismatchAndNewRootConformance(t *testing.T) {
 	rMux.Handle("/m", func(_ context.Context, _ *router.Context) h.Node {
 		c := rx.New(0)
 		return h.Div(
-			h.Button(h.Text("Tap"), h.Click(func() { c.Update(func(v int) int { return v + 1 }) })),
+			h.Button(h.T("Tap"), h.Click(func() { c.Update(func(v int) int { return v + 1 }) })),
 			h.Span(h.Attr("data-testid", "val"), h.BindInt(c.Get)),
 		)
 	})

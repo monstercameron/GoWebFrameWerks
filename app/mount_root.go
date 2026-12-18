@@ -2,34 +2,60 @@ package app
 
 import (
 	"context"
+	"strings"
 
-	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 )
 
-// NewRoot constructs a single-component App backed by an internal router.Mux
-// that routes "/" and any fallback path to root. This enables full SSR,
-// hydration, CSS injection, Head directives, i18n, and Handler() without
-// requiring callers to import router or construct a Mux manually.
-func NewRoot(root func(context.Context) view.Node, opts ...Option) *App {
-	mux := router.New()
-	page := func(ctx context.Context, _ *router.Context) view.Node {
-		if root == nil {
-			return view.NoneNode{}
-		}
-		if node := root(ctx); node != nil {
-			return node
-		}
-		return view.NoneNode{}
+// Mount mounts or hydrates an application into selector (e.g. "#app").
+//
+// Pass a root component for single-component apps:
+//
+//	app.Mount("#app", MyApp)
+//
+// Or pass nil with WithRouter(mux) for router-backed apps:
+//
+//	app.Mount("#app", nil, app.WithRouter(mux))
+//
+// On non-Wasm targets, Mount returns the native stub result matching (*App).Mount.
+func Mount(selector string, root func(context.Context) h.Node, opts ...Option) error {
+	a := &App{
+		docFn:     DefaultDocument,
+		buildHash: "dev",
 	}
-	mux.Handle("/", page)
-	mux.NotFound(page)
-	return New(mux, opts...)
+	for _, opt := range opts {
+		if fn, ok := opt.(optionFunc); ok && fn != nil {
+			fn(a)
+		}
+	}
+	if a.mux == nil {
+		mux := router.New()
+		page := func(ctx context.Context, _ *router.Context) h.Node {
+			if root == nil {
+				return h.None()
+			}
+			if node := root(ctx); node != nil {
+				return node
+			}
+			return h.None()
+		}
+		mux.Handle("/", page)
+		mux.NotFound(page)
+		a.mux = mux
+	}
+	return a.Mount(selector)
 }
 
-// Mount constructs a single-component App with NewRoot(root, opts...) and
-// mounts or hydrates it into selector (e.g. "#app"). On non-Wasm targets it
-// returns the native stub result matching (*App).Mount.
-func Mount(selector string, root func(context.Context) view.Node, opts ...Option) error {
-	return NewRoot(root, opts...).Mount(selector)
+func normalizeIndexPath(p string) string {
+	if p == "" || p == "/index.html" {
+		return "/"
+	}
+	if strings.HasSuffix(p, "/index.html") {
+		p = strings.TrimSuffix(p, "/index.html")
+		if p == "" {
+			return "/"
+		}
+	}
+	return p
 }
