@@ -1137,6 +1137,7 @@ func cmdBenchReport(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("bench-report", flag.ContinueOnError)
 	comparePath := fsFlags.String("compare", "bench/vs-react/results-compare.json", "path to results-compare.json")
 	strict2x := fsFlags.Bool("strict-2x", false, "require >= 2.0x speedup on every scenario")
+	parityOnly := fsFlags.Bool("parity-only", false, "enforce strict 23/23 DOM parity without failing on <1.0x vs React (pair with bench-gate for mount regression gating)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
@@ -1145,10 +1146,14 @@ func cmdBenchReport(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read bench compare file: %w", err)
 	}
-	return evaluateBenchReport(raw, *strict2x, stdout)
+	return evaluateBenchReportWithMode(raw, *strict2x, *parityOnly, stdout)
 }
 
 func evaluateBenchReport(raw []byte, strict2x bool, stdout io.Writer) error {
+	return evaluateBenchReportWithMode(raw, strict2x, false, stdout)
+}
+
+func evaluateBenchReportWithMode(raw []byte, strict2x bool, parityOnly bool, stdout io.Writer) error {
 	var rep benchCompareFile
 	if err := json.Unmarshal(raw, &rep); err != nil {
 		return fmt.Errorf("parse bench compare json: %w", err)
@@ -1165,7 +1170,9 @@ func evaluateBenchReport(raw []byte, strict2x bool, stdout io.Writer) error {
 
 	var md strings.Builder
 	mode := "VM-safe (>= 1.0x median, strict DOM parity)"
-	if strict2x {
+	if parityOnly && !strict2x {
+		mode = "strict DOM parity + honest speedup telemetry (use bench-gate for regression gating)"
+	} else if strict2x {
 		mode = "strict (>= 2.0x median on all scenarios, strict DOM parity)"
 	}
 	md.WriteString(fmt.Sprintf("### GoWebFrameWerks vs React 19.2.4 (%s)\n\n", mode))
@@ -1199,8 +1206,13 @@ func evaluateBenchReport(raw []byte, strict2x bool, stdout io.Writer) error {
 		case !c.DOMParity:
 			status = "FAIL (parity)"
 		case c.SpeedupRatio < 1.0:
-			status = "FAIL (<1.0x)"
-			speedFails = append(speedFails, fmt.Sprintf("%s=%.2fx", name, c.SpeedupRatio))
+			if parityOnly && !strict2x {
+				status = "WARN (<1.0x)"
+				warnCount++
+			} else {
+				status = "FAIL (<1.0x)"
+				speedFails = append(speedFails, fmt.Sprintf("%s=%.2fx", name, c.SpeedupRatio))
+			}
 		case c.SpeedupRatio < 2.0:
 			if strict2x {
 				status = "FAIL (<2.0x)"

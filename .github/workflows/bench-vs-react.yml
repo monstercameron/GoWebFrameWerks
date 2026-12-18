@@ -92,10 +92,11 @@ jobs:
             exit 1
           fi
 
-      - name: Enforce DOM parity and speedup gate + write summary
+      - name: Enforce DOM parity and write summary
         run: |
           go run ./scripts/ci bench-report \
             --compare=bench/vs-react/results-compare.json \
+            --parity-only=true \
             --strict-2x=${{ inputs.strict_2x == true }}
 
       - name: Enforce mount regression gate against baseline

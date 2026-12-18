@@ -804,6 +804,58 @@ func TestAllPropertyHelpers(t *testing.T) {
 	}
 }
 
+func TestBgGradientsBackgroundAndFontFamily(t *testing.T) {
+	// Plain color continues to emit background-color for full v1.0 compatibility.
+	plain := css.Style(css.Bg("#2563eb"))
+	if got := plain.StyleEntries()[0].CSS; !strings.Contains(got, "background-color:#2563eb") {
+		t.Fatalf("css.Bg plain color got %q, want background-color", got)
+	}
+
+	// All CSS gradient functions emit background so browsers render them.
+	gradients := []string{
+		"linear-gradient(135deg, #2563eb 0%, #38bdf8 100%)",
+		"RADIAL-GRADIENT(circle at top, rgba(37,99,235,0.2), transparent)",
+		"conic-gradient(from 90deg, #2563eb, #22c55e, #2563eb)",
+		"repeating-linear-gradient(45deg, #111 0 8px, #222 8px 16px)",
+		"repeating-radial-gradient(circle, #000 0 4px, #333 4px 8px)",
+		"repeating-conic-gradient(#000 0 15deg, #222 15deg 30deg)",
+	}
+	for _, g := range gradients {
+		sh := css.Style(css.Bg(g))
+		got := sh.StyleEntries()[0].CSS
+		if !strings.Contains(got, "background:"+g) || strings.Contains(got, "background-color:") {
+			t.Fatalf("css.Bg(%q) got %q, want background: shorthand", g, got)
+		}
+	}
+
+	// Background shorthand helper.
+	bgSh := css.Style(css.Background("linear-gradient(to right, #0f172a, #1e293b)"))
+	if got := bgSh.StyleEntries()[0].CSS; !strings.Contains(got, "background:linear-gradient(to right, #0f172a, #1e293b)") {
+		t.Fatalf("css.Background got %q", got)
+	}
+
+	// FontFamily helper accepts quoted & unquoted font stacks and rejects injection.
+	ff := css.Style(css.FontFamily(`"Inter", 'Noto Sans', system-ui, sans-serif`))
+	if got := ff.StyleEntries()[0].CSS; !strings.Contains(got, `font-family:"Inter", 'Noto Sans', system-ui, sans-serif`) {
+		t.Fatalf("css.FontFamily got %q", got)
+	}
+
+	for _, bad := range []string{
+		"linear-gradient(red, blue); position: fixed",
+		"url(https://evil.example/x.png)",
+		`"Inter"; } body { display: none }`,
+	} {
+		func(val string) {
+			defer func() {
+				if r := recover(); r == nil {
+					t.Fatalf("expected panic for unsafe css value %q", val)
+				}
+			}()
+			_ = css.Style(css.Bg(val))
+		}(bad)
+	}
+}
+
 func BenchmarkStyle(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {

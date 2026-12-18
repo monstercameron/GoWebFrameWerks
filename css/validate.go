@@ -40,6 +40,35 @@ func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
+// isCSSGradientValue reports whether val contains a CSS gradient function
+// (linear-gradient, radial-gradient, conic-gradient, or their repeating-*
+// variants) using an ASCII case-insensitive scan (zero regexp).
+func isCSSGradientValue(val string) bool {
+	if len(val) < len("conic-gradient(") {
+		return false
+	}
+	for i := 0; i < len(val); i++ {
+		switch val[i] {
+		case 'l', 'L':
+			if hasPrefixFoldASCII(val[i:], "linear-gradient(") {
+				return true
+			}
+		case 'r', 'R':
+			if hasPrefixFoldASCII(val[i:], "radial-gradient(") ||
+				hasPrefixFoldASCII(val[i:], "repeating-linear-gradient(") ||
+				hasPrefixFoldASCII(val[i:], "repeating-radial-gradient(") ||
+				hasPrefixFoldASCII(val[i:], "repeating-conic-gradient(") {
+				return true
+			}
+		case 'c', 'C':
+			if hasPrefixFoldASCII(val[i:], "conic-gradient(") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // EscapeCSS escapes "</" sequences as "<\/" so rendered CSS rules cannot
 // prematurely close an enclosing <style> element during SSR.
 func EscapeCSS(s string) string {

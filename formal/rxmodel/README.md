@@ -33,11 +33,13 @@ This package provides a formal specification, an executable zero-dependency refe
 | `InvEarlyCutoff` | Recomputing a memo to an unchanged value does not increment its version; downstream `StateCheck` computations whose dependencies kept the same versions return to `StateClean` without executing. |
 | `InvCleanupLIFO` *(Go model)* | Both `Track.OnCleanup` and `Owner.OnCleanup` execute in strict LIFO order. |
 
-> **Note on disposed `Memo.Get`/`Peek`:** In `rx/signal.go`, `finishDispose()` clears `c.rt = nil`, while `Memo.Get` unconditionally acquires `m.comp.rt.mu.Lock()`. Consequently, reading a `Memo` after its owning `Owner` has been disposed panics with a nil-pointer dereference; the differential test harness therefore enforces proper ownership lifetime (consumers only read memos on equal or ancestor owners, and `PeekMemo` is only invoked on alive memos).
+> **Resolved finding (disposed `Memo.Get`/`Peek`):** During v1.0 development, `formal/rxmodel` uncovered a nil-pointer dereference in `rx/signal.go` where `finishDispose()` cleared `c.rt = nil` while `Memo.Get` unconditionally acquired `m.comp.rt.mu.Lock()`. That bug was fixed before `v1.0.0` (keeping `c.rt` immutable after creation and guarding `c.disposed.Load()` / `c.rt == nil`), verified by `TestCrossRuntimeMemoDisposeConcurrency` and `TestMemoCycleDetection` in `rx/`.
 
 ## Running TLC Model Checking
 
-Install TLA+ Tools (`tla2tools.jar` or `tlc` CLI) and run:
+TLC runs automatically in CI on every push and pull request via the `tla-tlc` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+
+To run TLC locally, install TLA+ Tools (`tla2tools.jar` or `tlc` CLI) and run:
 
 ```bash
 tlc RxScheduler.tla -config RxScheduler.cfg

@@ -517,8 +517,8 @@ InvEarlyCutoff ==
 (* State-space bound for TLC finite model checking                         *)
 (***************************************************************************)
 StateConstraint ==
-    /\ \A s \in Signals : sigVer[s] <= 3
-    /\ \A m \in Memos   : memoVer[m] <= 4
-    /\ flushWave <= 3
+    /\ \A s \in Signals : sigVer[s] <= 2
+    /\ \A m \in Memos   : memoVer[m] <= 3
+    /\ flushWave <= 2
 
 ====

@@ -3,7 +3,9 @@ package rx_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
@@ -48,16 +50,40 @@ func TestOwnerContextAndCleanup(t *testing.T) {
 		t.Fatalf("child.Depth() got %d, want 1", child.Depth())
 	}
 
+	var mu sync.Mutex
 	var order []string
-	root.OnCleanup(func() { order = append(order, "root1") })
-	rx.OnCleanup(ctx, func() { order = append(order, "root2") })
-	child.OnCleanup(func() { order = append(order, "child1") })
-	rx.OnCleanup(childCtx, func() { order = append(order, "child2") })
+	rootDone := make(chan struct{})
+	root.OnCleanup(func() {
+		mu.Lock()
+		order = append(order, "root1")
+		mu.Unlock()
+		close(rootDone)
+	})
+	rx.OnCleanup(ctx, func() {
+		mu.Lock()
+		order = append(order, "root2")
+		mu.Unlock()
+	})
+	child.OnCleanup(func() {
+		mu.Lock()
+		order = append(order, "child1")
+		mu.Unlock()
+	})
+	rx.OnCleanup(childCtx, func() {
+		mu.Lock()
+		order = append(order, "child2")
+		mu.Unlock()
+	})
 
 	// Cancelling parentCtx should trigger root.Dispose() -> child.Dispose() -> cleanups LIFO.
 	cancelParent()
 
 	<-childCtx.Done()
+	select {
+	case <-rootDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for parentCtx AfterFunc root.Dispose() cleanups")
+	}
 	if !root.Disposed() || !child.Disposed() {
 		t.Fatalf("expected root and child to be disposed")
 	}
@@ -66,12 +92,15 @@ func TestOwnerContextAndCleanup(t *testing.T) {
 	}
 
 	wantOrder := []string{"child2", "child1", "root2", "root1"}
-	if len(order) != len(wantOrder) {
-		t.Fatalf("cleanup order got %v, want %v", order, wantOrder)
+	mu.Lock()
+	gotOrder := append([]string(nil), order...)
+	mu.Unlock()
+	if len(gotOrder) != len(wantOrder) {
+		t.Fatalf("cleanup order got %v, want %v", gotOrder, wantOrder)
 	}
 	for i := range wantOrder {
-		if order[i] != wantOrder[i] {
-			t.Fatalf("cleanup order[%d] got %q, want %q", i, order[i], wantOrder[i])
+		if gotOrder[i] != wantOrder[i] {
+			t.Fatalf("cleanup order[%d] got %q, want %q", i, gotOrder[i], wantOrder[i])
 		}
 	}
 

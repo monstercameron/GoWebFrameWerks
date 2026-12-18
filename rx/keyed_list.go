@@ -594,6 +594,8 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 }
 
 // Insert is an alias for InsertAt.
+//
+// Deprecated: Use InsertAt instead. Retained through v1.x for compatibility.
 func (l *KeyedList[K, T]) Insert(idx int, item T) {
 	l.InsertAt(idx, item)
 }
@@ -684,6 +686,8 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 }
 
 // UpdateByKey is an alias for UpdateKey.
+//
+// Deprecated: Use UpdateKey instead. Retained through v1.x for compatibility.
 func (l *KeyedList[K, T]) UpdateByKey(k K, fn func(*T)) bool {
 	return l.UpdateKey(k, fn)
 }
@@ -724,6 +728,8 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 }
 
 // RemoveByKey is an alias for RemoveKey.
+//
+// Deprecated: Use RemoveKey instead. Retained through v1.x for compatibility.
 func (l *KeyedList[K, T]) RemoveByKey(k K) (T, bool) {
 	return l.RemoveKey(k)
 }
