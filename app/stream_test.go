@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -28,7 +29,7 @@ func TestRenderToStreamPanicInChunkGoroutineRecovered(t *testing.T) {
 			return "ok", nil
 		})
 		return h.Div(
-			h.Suspense(h.Span(h.Text("Loading...")), func(childCtx context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading...")), func(childCtx context.Context) h.Node {
 				// First pass returns pending AwaitNode; once resource resolves in chunk
 				// goroutine / reactive re-run, panic inside the chunk rendering path.
 				return h.Await(slowRes, func(_ context.Context, _ rx.Read[string]) h.Node {
@@ -76,14 +77,14 @@ func TestRenderToStreamPanicSyncInChunkChildRecovered(t *testing.T) {
 			return "ready", nil
 		})
 		var calls atomic.Int32
-		return h.Suspense(h.Span(h.Text("Loading...")), func(context.Context) h.Node {
+		return h.Suspense(h.Span(h.T("Loading...")), func(context.Context) h.Node {
 			// Pass 1 (shell): calls == 1 -> returns pending Await so chunk is deferred.
 			// Pass 2 (chunk goroutine): calls > 1 -> panics synchronously in awaitSuspenseChunk.
 			if calls.Add(1) > 1 {
 				panic("chunk-goroutine-sync-panic")
 			}
 			return h.Await(slowRes, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Text(v.Peek())
+				return h.T(v.Peek())
 			})
 		})
 	})
@@ -111,12 +112,12 @@ func TestRenderToStreamNestedAwaitThreeLevelsDeep(t *testing.T) {
 			return "Deep Resolved Value", nil
 		})
 		return h.Div(
-			h.Suspense(h.Span(h.Text("Loading nested...")), func(context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading nested...")), func(context.Context) h.Node {
 				return h.Div(
 					h.Section(
 						h.Article(
 							h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-								return h.P(h.Text(v.Peek()))
+								return h.P(h.T(v.Peek()))
 							}),
 						),
 					),
@@ -155,9 +156,9 @@ func TestRenderToStreamPerRuleCSSChunkEmission(t *testing.T) {
 			time.Sleep(15 * time.Millisecond)
 			return "Styled Chunk", nil
 		})
-		return h.Suspense(h.Span(h.Text("Waiting...")), func(context.Context) h.Node {
+		return h.Suspense(h.Span(h.T("Waiting...")), func(context.Context) h.Node {
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Div(baseAndHover, h.Span(secondStyle, h.Text(v.Peek())))
+				return h.Div(baseAndHover, h.Span(secondStyle, h.T(v.Peek())))
 			})
 		})
 	})
@@ -247,7 +248,7 @@ func TestSSRMarkersForErrorBoundarySuspenseAndAwait(t *testing.T) {
 	// Wait briefly so resource is ready synchronously in Pass 1.
 	deadline := time.Now().Add(time.Second)
 	for {
-		if _, ok := readyRes.Ready(rx.Untracked); ok || !time.Now().Before(deadline) {
+		if _, ok := readyRes.Ready(rx.Untracked()); ok || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(time.Millisecond)
@@ -255,14 +256,14 @@ func TestSSRMarkersForErrorBoundarySuspenseAndAwait(t *testing.T) {
 
 	tree := h.Div(
 		h.ErrorBoundary(
-			func(err error, _ func()) h.Node { return h.Text(err.Error()) },
-			func(context.Context) h.Node { return h.Span(h.Text("ok")) },
+			func(err error, _ func()) h.Node { return h.T(err.Error()) },
+			func(context.Context) h.Node { return h.Span(h.T("ok")) },
 		),
 		h.Suspense(
-			h.Text("wait"),
+			h.T("wait"),
 			func(context.Context) h.Node {
 				return h.Await(readyRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Span(h.Text(v.Peek()))
+					return h.Span(h.T(v.Peek()))
 				})
 			},
 		),
@@ -293,14 +294,14 @@ func TestRenderToStreamResourceInsideSuspenseResolvesOnce(t *testing.T) {
 	var fetches atomic.Int32
 	mux := router.New()
 	mux.Handle("/inner-resource", func(_ context.Context, _ *router.Context) h.Node {
-		return h.Suspense(h.Span(h.Text("Loading inner...")), func(childCtx context.Context) h.Node {
+		return h.Suspense(h.Span(h.T("Loading inner...")), func(childCtx context.Context) h.Node {
 			res := rx.NewResource(childCtx, func(context.Context) (string, error) {
 				fetches.Add(1)
 				time.Sleep(15 * time.Millisecond)
 				return "inner-resolved", nil
 			})
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.P(h.Text(v.Peek()))
+				return h.P(h.T(v.Peek()))
 			})
 		})
 	})
@@ -338,14 +339,14 @@ func TestRenderToStreamSanitizesAwaitErrorAndReportsFullError(t *testing.T) {
 			return "", publicTestErr{internal: "secret sql trace", public: "item unavailable"}
 		})
 		return h.Div(
-			h.Suspense(h.Text("wait1"), func(context.Context) h.Node {
+			h.Suspense(h.T("wait1"), func(context.Context) h.Node {
 				return h.Await(errRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Text(v.Peek())
+					return h.T(v.Peek())
 				})
 			}),
-			h.Suspense(h.Text("wait2"), func(context.Context) h.Node {
+			h.Suspense(h.T("wait2"), func(context.Context) h.Node {
 				return h.Await(pubRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Text(v.Peek())
+					return h.T(v.Peek())
 				})
 			}),
 		)
@@ -386,16 +387,16 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 		mux.Handle("/buf-eb", func(ctx context.Context, _ *router.Context) h.Node {
 			return h.ErrorBoundary(
 				func(err error, _ func()) h.Node {
-					return h.Div(h.Text("Boundary Caught: " + err.Error()))
+					return h.Div(h.T("Boundary Caught: " + err.Error()))
 				},
 				func(ebCtx context.Context) h.Node {
-					return h.Suspense(h.Text("Loading..."), func(suspCtx context.Context) h.Node {
+					return h.Suspense(h.T("Loading..."), func(suspCtx context.Context) h.Node {
 						res := rx.NewResource(suspCtx, func(context.Context) (string, error) {
 							time.Sleep(10 * time.Millisecond)
 							return "", errors.New("await boom")
 						})
 						return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-							return h.Text(v.Peek())
+							return h.T(v.Peek())
 						})
 					})
 				},
@@ -431,11 +432,11 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 			})
 			// Wait for resource failure to settle before Pass 1.
 			deadline := time.Now().Add(time.Second)
-			for res.Err(rx.Untracked) == nil && time.Now().Before(deadline) {
+			for res.Err(rx.Untracked()) == nil && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
 			}
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Text(v.Peek())
+				return h.T(v.Peek())
 			})
 		})
 
@@ -453,6 +454,154 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 		}
 		if got, _ := reported.Load().(string); got != "unhandled await fail" {
 			t.Fatalf("expected WithOnError to receive 'unhandled await fail', got %q", got)
+		}
+	})
+}
+
+func TestRenderToStreamUnicodeCaseFoldBodySplit(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/unicode", func(ctx context.Context, _ *router.Context) h.Node {
+		res := rx.NewResource(ctx, func(context.Context) (string, error) {
+			time.Sleep(10 * time.Millisecond)
+			return "streamed-ok", nil
+		})
+		// Turkish dotted capital I (İ, expands on strings.ToLower) and Kelvin sign (K, shrinks on strings.ToLower)
+		return h.Div(
+			h.P(h.T("İstanbul 300K İİİİ KK")),
+			h.Suspense(h.Span(h.T("loading")), func(context.Context) h.Node {
+				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
+					return h.Span(h.T(v.Peek()))
+				})
+			}),
+		)
+	})
+
+	// Use uppercase </BODY> in custom document to verify ASCII case-insensitive backward scan.
+	upperDoc := func(_ context.Context, s DocumentSlots) h.Node {
+		return h.Elem("HTML",
+			h.Elem("HEAD", s.Head, s.Styles),
+			h.Elem("BODY", s.Body, s.BootScripts),
+		)
+	}
+	a := New(mux, WithDocument(upperDoc))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/unicode", nil)
+	if err := a.RenderToStream(context.Background(), rec, req); err != nil {
+		t.Fatalf("RenderToStream error: %v", err)
+	}
+	body := rec.Body.String()
+	if !utf8.ValidString(body) {
+		t.Fatalf("streamed HTML is not valid UTF-8")
+	}
+	chunkIdx := strings.Index(body, `<template data-fw-chunk="1">`)
+	closeBodyIdx := strings.LastIndex(body, "</BODY>")
+	if chunkIdx < 0 || closeBodyIdx < 0 || chunkIdx >= closeBodyIdx {
+		t.Fatalf("expected chunk template immediately before </BODY>, chunkIdx=%d closeBodyIdx=%d body=%s", chunkIdx, closeBodyIdx, body)
+	}
+	if !strings.HasSuffix(body, "</BODY></HTML>") {
+		t.Fatalf("expected intact </BODY></HTML> suffix, got tail: %q", body[max(0, len(body)-40):])
+	}
+}
+
+func TestPreWasmStreamSwapScriptExposesDisconnectHook(t *testing.T) {
+	if !strings.Contains(preWasmStreamSwapScript, "window.__FW_DISCONNECT_STREAM_SWAP__") {
+		t.Fatalf("preWasmStreamSwapScript missing window.__FW_DISCONNECT_STREAM_SWAP__ hook: %s", preWasmStreamSwapScript)
+	}
+	if !strings.Contains(preWasmStreamSwapScript, ".disconnect()") {
+		t.Fatalf("preWasmStreamSwapScript missing observer disconnect(): %s", preWasmStreamSwapScript)
+	}
+}
+
+func TestStreamingPreWasmSwapperDefaultsWithCSPNonce(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/stream", func(ctx context.Context, _ *router.Context) h.Node {
+		res := rx.NewResource(ctx, func(context.Context) (string, error) {
+			time.Sleep(10 * time.Millisecond)
+			return "loaded-chunk", nil
+		})
+		return h.Suspense(h.Span(h.T("loading")), func(context.Context) h.Node {
+			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
+				return h.Span(h.T(v.Peek()))
+			})
+		})
+	})
+	mux.Handle("/static", func(context.Context, *router.Context) h.Node {
+		return h.P(h.T("no-suspense"))
+	})
+	a := New(mux)
+
+	t.Run("default_handler_with_csp_nonce_emits_nonced_swapper", func(t *testing.T) {
+		hnd := a.Handler()
+		rec := httptest.NewRecorder()
+		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		nonces := extractCSPNonces(rec.Header())
+		if len(nonces) != 1 || nonces[0] == "" {
+			t.Fatalf("expected 1 CSP nonce, got %v (header=%q)", nonces, rec.Header().Get("Content-Security-Policy"))
+		}
+		body := rec.Body.String()
+		wantTag := `<script nonce="` + nonces[0] + `">` + preWasmStreamSwapScript + `</script>`
+		if !strings.Contains(body, wantTag) {
+			t.Fatalf("expected nonced pre-Wasm swapper script by default, got: %s", body)
+		}
+	})
+
+	t.Run("nonceless_strict_csp_omits_inline_swapper_script", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			opts []HandlerOption
+		}{
+			{"default_nonceless", []HandlerOption{WithCSPNonce(func(*http.Request) string { return "" })}},
+			{"explicit_opt_in_still_blocked_without_nonce", []HandlerOption{WithCSPNonce(func(*http.Request) string { return "" }), WithPreWasmStreamSwap()}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				hnd := a.Handler(tc.opts...)
+				rec := httptest.NewRecorder()
+				hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200", rec.Code)
+				}
+				csp := rec.Header().Get("Content-Security-Policy")
+				if strings.Contains(csp, "'nonce-") {
+					t.Fatalf("nonceless Strict-CSP must not emit empty nonce directive: %q", csp)
+				}
+				body := rec.Body.String()
+				if strings.Contains(body, "__FW_DISCONNECT_STREAM_SWAP__") || strings.Contains(body, "MutationObserver") {
+					t.Fatalf("nonceless Strict-CSP must omit inline pre-Wasm swapper script: %s", body)
+				}
+				if strings.Contains(body, "<script>") || strings.Contains(body, "<script nonce=") {
+					t.Fatalf("nonceless Strict-CSP emitted executable inline <script>: %s", body)
+				}
+			})
+		}
+	})
+
+	t.Run("explicit_opt_out_omits_swapper_even_with_csp_nonce", func(t *testing.T) {
+		hnd := a.Handler(WithoutPreWasmStreamSwap())
+		rec := httptest.NewRecorder()
+		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(extractCSPNonces(rec.Header())) != 1 {
+			t.Fatalf("expected CSP nonce header to remain active")
+		}
+		if strings.Contains(rec.Body.String(), "__FW_DISCONNECT_STREAM_SWAP__") {
+			t.Fatalf("WithoutPreWasmStreamSwap must omit swapper script")
+		}
+	})
+
+	t.Run("no_pending_suspense_omits_swapper", func(t *testing.T) {
+		hnd := a.Handler()
+		rec := httptest.NewRecorder()
+		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "__FW_DISCONNECT_STREAM_SWAP__") {
+			t.Fatalf("static route without pending Suspense should not emit swapper script")
 		}
 	})
 }

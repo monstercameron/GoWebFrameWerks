@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "open-agent-writability-bench",
+  "tasksFile": "tasks.json",
+  "generatedUTC": "2026-12-18T06:25:00Z",
+  "referenceVerification": {
+    "framework": "gowebframewerks",
+    "frameworkVersion": "v1.0.0",
+    "harness": "bench/agent-bench/grader_test.go",
+    "command": "go test -v -count=1 ./bench/agent-bench",
+    "summary": {
+      "passed": 10,
+      "total": 10,
+      "strictCSPViolations": 0,
+      "leakedOwnersOrGoroutines": 0,
+      "wasmCleanImportsVerified": true
+    },
+    "tasks": [
+      { "id": "T01-counter-derived", "graderTest": "TestBench_T01_CounterDerived", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T02-todo-keyed-crud", "graderTest": "TestBench_T02_TodoKeyedCRUD", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T03-validated-form", "graderTest": "TestBench_T03_ValidatedForm", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T04-i18n-rtl-switcher", "graderTest": "TestBench_T04_I18nRTLSwitcher", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T05-guarded-nested-router", "graderTest": "TestBench_T05_GuardedNestedRouter", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T06-rpc-action-suspense", "graderTest": "TestBench_T06_RPCActionSuspense", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T07-a11y-dialog-tabs", "graderTest": "TestBench_T07_A11yDialogTabs", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T08-virtual-10k-list", "graderTest": "TestBench_T08_Virtual10kList", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T09-strict-csp-xss-safety", "graderTest": "TestBench_T09_StrictCSPXSSSafety", "status": "pass", "strictCSP": true, "leakFree": true },
+      { "id": "T10-parallel-worker-map", "graderTest": "TestBench_T10_ParallelWorkerMap", "status": "pass", "strictCSP": true, "leakFree": true }
+    ]
+  },
+  "historicalEvaluations": [
+    {
+      "runId": "gwfw-v0.2.0-blind-llms-txt-eval",
+      "framework": "gowebframewerks",
+      "frameworkVersion": "v0.2.0",
+      "contextPack": "llms.txt (v0.2.0 pre-patch)",
+      "protocol": "blind-10-task-llms-txt-only",
+      "status": "completed",
+      "summary": {
+        "zeroShotCompile": 7,
+        "oneShotRepairCompile": 10,
+        "totalTasks": 10,
+        "aliasErrors": 0
+      },
+      "rootCausesFixedInV022ToV100": [
+        {
+          "gapId": "LLMS-GAP-01",
+          "area": "h.For keyed list callback signature",
+          "symptom": "Agent guessed raw T or (item, idx) callback types instead of func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) h.Node.",
+          "fixVersion": "v0.2.2 -> v1.0.0",
+          "fixSummary": "Documented exact h.For callback signature and added Snippet 2b (KeyedList + h.For + rx.NewSelector) to llms.txt."
+        },
+        {
+          "gapId": "LLMS-GAP-02",
+          "area": "Server-only rpc.Middleware/rpc.WithMiddleware & single-return rx.Resource.Get(t)",
+          "symptom": "Agent placed rpc.WithMiddleware in shared Wasm code and unpacked rx.Resource.Get(t) as (val, ok) instead of single T.",
+          "fixVersion": "v0.2.2 -> v1.0.0",
+          "fixSummary": "Marked rpc.Middleware/rpc.WithMiddleware explicitly server-only (//go:build !js || !wasm) and documented single-return res.Get(t) alongside res.Loading(t)/res.Err(t) in llms.txt."
+        },
+        {
+          "gapId": "LLMS-GAP-03",
+          "area": "i18n.BindT(ctx, key) return type",
+          "symptom": "Agent passed i18n.BindT(ctx, key) directly as an h.Node instead of wrapping its rx.Getter[string] in h.BindText(...).",
+          "fixVersion": "v0.2.2 -> v1.0.0",
+          "fixSummary": "Documented h.BindText(i18n.BindT(ctx, \"key\")) in the canonical table and Snippet 2 of llms.txt."
+        }
+      ],
+      "notes": "Honest historical baseline recorded during v0.2.0 bring-up before the three llms.txt gaps above were closed in v0.2.2 -> v1.0.0. Zero v0.1.0 alias errors occurred across all 10 tasks."
+    }
+  ],
+  "crossFrameworkSubmissions": [
+    {
+      "framework": "gowebframewerks",
+      "frameworkVersion": "v1.0.0",
+      "contextPack": "llms.txt (v1.0.0)",
+      "status": "open_submission",
+      "notes": "Fresh blind multi-model v1.0.0 LLM runs open for community and CI submission under context_packs.md protocol."
+    },
+    {
+      "framework": "react-19",
+      "frameworkVersion": "19.x",
+      "contextPack": "Official React 19 concise cheat sheet (token-matched)",
+      "status": "open_submission",
+      "notes": "Competitor scores are intentionally never fabricated; PRs with reproducible harnesses and logs welcome."
+    },
+    {
+      "framework": "solidjs",
+      "frameworkVersion": "1.x",
+      "contextPack": "Official SolidJS concise cheat sheet (token-matched)",
+      "status": "open_submission",
+      "notes": "Competitor scores are intentionally never fabricated; PRs with reproducible harnesses and logs welcome."
+    },
+    {
+      "framework": "svelte-5",
+      "frameworkVersion": "5.x",
+      "contextPack": "Official Svelte 5 concise cheat sheet (token-matched)",
+      "status": "open_submission",
+      "notes": "Competitor scores are intentionally never fabricated; PRs with reproducible harnesses and logs welcome."
+    }
+  ]
+}

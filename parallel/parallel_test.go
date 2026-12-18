@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -359,7 +360,7 @@ func TestStreamSubscribeAndSyncList(t *testing.T) {
 
 	doneCh := make(chan struct{})
 	var doneOnce sync.Once
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		items := dst.All(tr)
 		if len(items) == 2 && items[0].ID == 3 && items[1].ID == 2 && items[1].Name == "b2" {
 			doneOnce.Do(func() { close(doneCh) })
@@ -379,7 +380,7 @@ func TestStreamSubscribeAndSyncList(t *testing.T) {
 	})
 	clearedCh := make(chan struct{})
 	var clearOnce sync.Once
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		if dst.Len(tr) == 0 && len(dst.PeekAll()) == 0 {
 			clearOnce.Do(func() { close(clearedCh) })
 		}
@@ -406,7 +407,7 @@ func TestTaskResourceAndInterceptor(t *testing.T) {
 	res := double.Resource(rootCtx, sig.Get)
 
 	readyCh := make(chan int, 4)
-	rx.Watch(rootCtx, func(tr *rx.Track) {
+	rx.WatchSync(rootCtx, func(tr *rx.Track) {
 		if v, ok := res.Ready(tr); ok {
 			readyCh <- v
 		}
@@ -777,13 +778,19 @@ func TestNativeCodecRoundTripNoAliasingAndErrors(t *testing.T) {
 	reg := NewRegistry()
 
 	// 1. Built-in []byte fast-path round-trips into fresh copies (no input/output aliasing).
-	var sharedOut []byte
+	var (
+		sharedOutMu sync.Mutex
+		sharedOut   []byte
+	)
 	mutateBytes := Define(reg, "rt.byteslice", func(_ context.Context, b []byte) ([]byte, error) {
 		if len(b) > 0 {
 			b[0] = 0xAA
 		}
-		sharedOut = []byte{10, 20, 30}
-		return sharedOut, nil
+		out := []byte{10, 20, 30}
+		sharedOutMu.Lock()
+		sharedOut = out
+		sharedOutMu.Unlock()
+		return out, nil
 	})
 
 	// 2. parallel.Bytes transfers ownership and round-trips cleanly.
@@ -832,7 +839,9 @@ func TestNativeCodecRoundTripNoAliasingAndErrors(t *testing.T) {
 	if callerSlice[0] != 1 || callerSlice[1] != 2 || callerSlice[2] != 3 {
 		t.Fatalf("caller []byte mutated via worker aliasing: got %v, want [1 2 3]", callerSlice)
 	}
+	sharedOutMu.Lock()
 	sharedOut[0] = 99
+	sharedOutMu.Unlock()
 	if gotOut[0] != 10 {
 		t.Fatalf("returned []byte aliased worker slice: got %v, want [10 20 30]", gotOut)
 	}
@@ -1014,4 +1023,274 @@ func TestPoolCloseConcurrentRunAndSubscribeStress(t *testing.T) {
 	}
 
 	assertNoGoroutineLeaks(t)
+}
+
+func TestPoolDiagnosticsWorkerCountAndFallbackReason(t *testing.T) {
+	var nilPool *Pool
+	if nilPool.WorkerCount() != 0 {
+		t.Fatalf("nil Pool.WorkerCount() = %d, want 0", nilPool.WorkerCount())
+	}
+	if nilPool.UsingWebWorkers() {
+		t.Fatal("nil Pool.UsingWebWorkers() = true, want false")
+	}
+
+	reg := NewRegistry()
+	inc := Define(reg, "diag.inc", func(_ context.Context, x int) (int, error) {
+		return x + 1, nil
+	})
+
+	warm := NewPool(reg, WithMaxWorkers(4), WithWarmWorkers(2))
+	if warm.UsingWebWorkers() {
+		t.Fatal("UsingWebWorkers() = true, want false outside browser worker loader")
+	}
+	wantReason := "native"
+	wantWarm := 2
+	if runtime.GOOS == "js" {
+		wantReason = "worker_unavailable"
+		wantWarm = 0
+	}
+	if got := warm.FallbackReason(); got != wantReason {
+		t.Fatalf("FallbackReason() = %q, want %q", got, wantReason)
+	}
+	if got := warm.WorkerCount(); got != wantWarm {
+		t.Fatalf("warm pool WorkerCount() = %d, want %d", got, wantWarm)
+	}
+	_ = warm.Close()
+	if got := warm.WorkerCount(); got != 0 {
+		t.Fatalf("closed pool WorkerCount() = %d, want 0", got)
+	}
+
+	lazy := NewPool(reg, WithMaxWorkers(3))
+	defer lazy.Close()
+	if got := lazy.WorkerCount(); got != 0 {
+		t.Fatalf("lazy pool initial WorkerCount() = %d, want 0", got)
+	}
+	ctx := lazy.BindRuntime(context.Background())
+	if out, err := inc.Run(ctx, 41); err != nil || out != 42 {
+		t.Fatalf("inc.Run got (%d, %v), want (42, nil)", out, err)
+	}
+	if runtime.GOOS != "js" {
+		if got := lazy.WorkerCount(); got < 1 || got > 3 {
+			t.Fatalf("lazy pool after Run WorkerCount() = %d, want in [1, 3]", got)
+		}
+	}
+	if err := lazy.Close(); err != nil {
+		t.Fatalf("Close err: %v", err)
+	}
+	if got := lazy.WorkerCount(); got != 0 {
+		t.Fatalf("closed lazy pool WorkerCount() = %d, want 0", got)
+	}
+	assertNoGoroutineLeaks(t)
+}
+
+func TestMapCollectAllReturnsContextErrorOnCancel(t *testing.T) {
+	reg := NewRegistry()
+	baseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var executed atomic.Int32
+	task := Define(reg, "map.collectall.cancel", func(_ context.Context, x int) (int, error) {
+		return x * 10, nil
+	})
+
+	// Intercept synchronously so item 0 returns (10, nil) while canceling ctx before
+	// the worker loop checks runCtx.Err() for item 1, leaving errs all nil.
+	ctx := WithTaskInterceptor(baseCtx, func(_ context.Context, _ string, in any) (any, error, bool) {
+		x := in.(int)
+		executed.Add(1)
+		if x == 1 {
+			cancel()
+		}
+		return x * 10, nil, true
+	})
+
+	results, err := Map(ctx, []int{1, 2, 3, 4}, task, WithConcurrency(1), WithCollectAll())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Map(WithCollectAll) err = %v, want context.Canceled", err)
+	}
+	if len(results) != 4 || results[0] != 10 {
+		t.Fatalf("expected partial results preserved with results[0]=10, got %v", results)
+	}
+	if executed.Load() != 1 {
+		t.Fatalf("expected cancellation to stop after first item, executed=%d", executed.Load())
+	}
+	assertNoGoroutineLeaks(t)
+}
+
+type anyStringCodec struct{}
+
+func (anyStringCodec) Marshal(v any) ([]byte, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, ErrRejected
+	}
+	return []byte("CODEC:" + s), nil
+}
+
+func (anyStringCodec) Unmarshal(data []byte, dst any) error {
+	ptr, ok := dst.(*any)
+	if !ok || len(data) < 6 || string(data[:6]) != "CODEC:" {
+		return ErrRejected
+	}
+	*ptr = string(data[6:])
+	return nil
+}
+
+func TestEncodeDecodeValueInterfaceWithCodec(t *testing.T) {
+	codec := anyStringCodec{}
+
+	// Even when the dynamic value inside `any` is a string, encodeValue[any] must use wireTagCodec
+	// to match decodeValue[any] and supportsWireType[any].
+	raw, transferable, err := encodeValue[any](any("hello"), codec)
+	if err != nil {
+		t.Fatalf("encodeValue[any] err = %v", err)
+	}
+	if transferable {
+		t.Fatalf("encodeValue[any] transferable = true, want false")
+	}
+	if len(raw) == 0 || raw[0] != wireTagCodec {
+		t.Fatalf("encodeValue[any] tag = %v, want wireTagCodec (%d)", raw, wireTagCodec)
+	}
+	got, err := decodeValue[any](raw, codec)
+	if err != nil {
+		t.Fatalf("decodeValue[any] err = %v", err)
+	}
+	if got != "hello" {
+		t.Fatalf("decodeValue[any] = %v, want hello", got)
+	}
+
+	// End-to-end through a Pool with strict codec round-tripping.
+	reg := NewRegistry()
+	echo := Define(reg, "iface.echo", func(_ context.Context, v any) (any, error) {
+		return v.(string) + "!", nil
+	}, WithCodec(codec))
+
+	pool := NewPool(reg, WithMaxWorkers(1), WithCodecRoundTrip(true))
+	defer func() { _ = pool.Close() }()
+	ctx := pool.BindRuntime(context.Background())
+
+	out, err := echo.Run(ctx, "world")
+	if err != nil || out != "world!" {
+		t.Fatalf("echo.Run got (%v, %v), want (world!, nil)", out, err)
+	}
+	_ = pool.Close()
+	assertNoGoroutineLeaks(t)
+}
+
+func TestWithMinWorkersClampingAndSizing(t *testing.T) {
+	// 1. 2-core device heuristic yields defaultMax=1; WithMinWorkers(2) lifts to 2.
+	var cfg poolConfig
+	WithMinWorkers(2).poolOption(&cfg)
+	maxW, warmW := resolvePoolSizing(cfg, 1, true)
+	if maxW != 2 || warmW != 2 {
+		t.Fatalf("resolvePoolSizing(min=2, defaultMax=1, wasm) = (%d, %d), want (2, 2)", maxW, warmW)
+	}
+
+	// 2. Clamping at maxMinWorkers (16).
+	var cfgBig poolConfig
+	WithMinWorkers(128).poolOption(&cfgBig)
+	maxW, warmW = resolvePoolSizing(cfgBig, 1, true)
+	if maxW != 16 || warmW != 16 {
+		t.Fatalf("resolvePoolSizing(min=128, defaultMax=1, wasm) = (%d, %d), want (16, 16)", maxW, warmW)
+	}
+
+	// 3. Explicit WithMaxWorkers caps WithMinWorkers.
+	var cfgCapped poolConfig
+	WithMinWorkers(4).poolOption(&cfgCapped)
+	WithMaxWorkers(2).poolOption(&cfgCapped)
+	maxW, warmW = resolvePoolSizing(cfgCapped, 1, false)
+	if maxW != 2 || warmW != 2 {
+		t.Fatalf("resolvePoolSizing(min=4, max=2, native) = (%d, %d), want (2, 2)", maxW, warmW)
+	}
+
+	// 4. Non-positive WithMinWorkers is ignored.
+	var cfgZero poolConfig
+	WithMinWorkers(0).poolOption(&cfgZero)
+	WithMinWorkers(-3).poolOption(&cfgZero)
+	maxW, warmW = resolvePoolSizing(cfgZero, 1, false)
+	if maxW != 1 || warmW != 0 {
+		t.Fatalf("resolvePoolSizing(min<=0, defaultMax=1, native) = (%d, %d), want (1, 0)", maxW, warmW)
+	}
+
+	// 5. End-to-end Pool with WithMinWorkers(2):
+	// On native Go, pre-spawns 2 workers; on js/wasm without browser Web Workers
+	// (e.g. Node gowasmexec), falls back cleanly with Size()==0 while still
+	// resolving maxWorkers and warmWorkers to at least 2.
+	reg := NewRegistry()
+	pool := NewPool(reg, WithMinWorkers(2))
+	defer func() { _ = pool.Close() }()
+	wantWorkers := 2
+	if runtime.GOOS == "js" && !pool.UsingWebWorkers() {
+		wantWorkers = 0
+	}
+	if pool.maxWorkers < 2 || pool.warmWorkers < 2 {
+		t.Fatalf("pool sizing = (max=%d, warm=%d), want both >= 2", pool.maxWorkers, pool.warmWorkers)
+	}
+	if got := pool.Size(); got != wantWorkers {
+		t.Fatalf("pool.Size() = %d, want %d", got, wantWorkers)
+	}
+	if got := pool.WorkerCount(); got != wantWorkers {
+		t.Fatalf("pool.WorkerCount() = %d, want %d", got, wantWorkers)
+	}
+	_ = pool.Close()
+	assertNoGoroutineLeaks(t)
+}
+
+func TestPoolFallbackActiveSignalAndWarning(t *testing.T) {
+	// Nil pool reports fallback active both imperatively and reactively.
+	var nilPool *Pool
+	if !nilPool.FallbackActive() {
+		t.Fatal("nil Pool.FallbackActive() = false, want true")
+	}
+	if !nilPool.FallbackSignal()(rx.Untracked()) {
+		t.Fatal("nil Pool.FallbackSignal() = false, want true")
+	}
+	if nilPool.Size() != 0 {
+		t.Fatalf("nil Pool.Size() = %d, want 0", nilPool.Size())
+	}
+
+	// Native OS-thread pool reports FallbackActive() == false with Size() == 1;
+	// js/wasm without browser Web Workers reports FallbackActive() == true with Size() == 0.
+	reg := NewRegistry()
+	pool := NewPool(reg, WithMaxWorkers(2), WithWarmWorkers(1))
+	defer func() { _ = pool.Close() }()
+	wantFallback := runtime.GOOS == "js" && !pool.UsingWebWorkers()
+	wantSize := 1
+	if wantFallback {
+		wantSize = 0
+	}
+	if got := pool.FallbackActive(); got != wantFallback {
+		t.Fatalf("Pool.FallbackActive() = %v, want %v", got, wantFallback)
+	}
+	if got := pool.FallbackSignal()(rx.Untracked()); got != wantFallback {
+		t.Fatalf("Pool.FallbackSignal() = %v, want %v", got, wantFallback)
+	}
+	if got := pool.Size(); got != wantSize {
+		t.Fatalf("pool.Size() = %d, want %d", got, wantSize)
+	}
+
+	// Verify reactive tracking works via FallbackSignal().
+	rootCtx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+	var observed []bool
+	rx.WatchSync(rootCtx, func(tr *rx.Track) {
+		observed = append(observed, pool.FallbackSignal()(tr))
+	})
+	if len(observed) != 1 || observed[0] != wantFallback {
+		t.Fatalf("observed fallback signal = %v, want [%v]", observed, wantFallback)
+	}
+	pool.fallbackSig.Set(!wantFallback)
+	if len(observed) != 2 || observed[1] != !wantFallback {
+		t.Fatalf("observed fallback signal after update = %v, want [%v %v]", observed, wantFallback, !wantFallback)
+	}
+
+	// Verify coded dev warning contains FW-PAR-FALLBACK and reason.
+	warn := formatFallbackWarning("worker_unavailable")
+	const wantPrefix = "FW-PAR-FALLBACK: Web Workers unavailable; falling back to single-threaded execution"
+	if !strings.Contains(warn, wantPrefix) {
+		t.Fatalf("formatFallbackWarning = %q, want substring %q", warn, wantPrefix)
+	}
+	if !strings.Contains(warn, "worker_unavailable") {
+		t.Fatalf("formatFallbackWarning = %q, want reason", warn)
+	}
 }

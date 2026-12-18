@@ -1,16 +1,22 @@
 // Package observers provides reactive wrappers around browser observer APIs
 // (IntersectionObserver, ResizeObserver, MutationObserver, matchMedia,
-// prefers-reduced-motion, and Page Visibility) with context-injectable mocks
+// prefers-reduced-motion, prefers-color-scheme, prefers-contrast, viewport
+// size, window focus, and Page Visibility) with context-injectable mocks
 // on native/SSR targets.
 package observers
 
 import (
 	"context"
+	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-const reducedMotionQuery = "(prefers-reduced-motion: reduce)"
+const (
+	reducedMotionQuery = "(prefers-reduced-motion: reduce)"
+	prefersDarkQuery   = "(prefers-color-scheme: dark)"
+	highContrastQuery  = "(prefers-contrast: more)"
+)
 
 // IntersectionEntry holds the latest intersection state for an observed element.
 type IntersectionEntry struct {
@@ -46,15 +52,36 @@ func ReducedMotion(ctx context.Context) rx.Read[bool] {
 	return MediaQuery(ctx, reducedMotionQuery)
 }
 
+// PrefersDark returns a reactive rx.Read[bool] that is true when
+// "(prefers-color-scheme: dark)" matches.
+func PrefersDark(ctx context.Context) rx.Read[bool] {
+	return MediaQuery(ctx, prefersDarkQuery)
+}
+
+// PrefersHighContrast returns a reactive rx.Read[bool] that is true when
+// "(prefers-contrast: more)" matches.
+func PrefersHighContrast(ctx context.Context) rx.Read[bool] {
+	return MediaQuery(ctx, highContrastQuery)
+}
+
 func registerCleanup(ctx context.Context, fn func()) {
 	if fn == nil || ctx == nil {
 		return
 	}
-	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
-		o.OnCleanup(fn)
-		return
+	var once sync.Once
+	run := func() {
+		once.Do(fn)
 	}
+	var stopAfter func() bool
 	if ctx.Done() != nil {
-		context.AfterFunc(ctx, fn)
+		stopAfter = context.AfterFunc(ctx, run)
+	}
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(func() {
+			if stopAfter != nil {
+				stopAfter()
+			}
+			run()
+		})
 	}
 }

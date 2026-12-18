@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"syscall/js"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
 	"github.com/monstercameron/GoWebFrameWerks/css"
@@ -17,7 +18,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -61,10 +64,6 @@ func newJSGlobals() *jsGlobals {
 	}
 
 	if !doc.IsUndefined() && !doc.IsNull() {
-		jg.createElement = bindDocMethod(doc, "createElement")
-		jg.createElementNS = bindDocMethod(doc, "createElementNS")
-		jg.createTextNode = bindDocMethod(doc, "createTextNode")
-		jg.createComment = bindDocMethod(doc, "createComment")
 		jg.createDocFrag = bindDocMethod(doc, "createDocumentFragment")
 		jg.querySelector = bindDocMethod(doc, "querySelector")
 		jg.canUseTemplateHTML = probeTemplateHTML(doc)
@@ -103,6 +102,9 @@ func probeTemplateHTML(doc js.Value) bool {
 }
 
 func (jg *jsGlobals) newElement(tag string) js.Value {
+	if jg.createElement.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createElement = bindDocMethod(jg.doc, "createElement")
+	}
 	if !jg.createElement.IsUndefined() {
 		return jg.createElement.Invoke(tag)
 	}
@@ -110,6 +112,9 @@ func (jg *jsGlobals) newElement(tag string) js.Value {
 }
 
 func (jg *jsGlobals) newElementNS(ns, tag string) js.Value {
+	if jg.createElementNS.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createElementNS = bindDocMethod(jg.doc, "createElementNS")
+	}
 	if !jg.createElementNS.IsUndefined() {
 		return jg.createElementNS.Invoke(ns, tag)
 	}
@@ -117,6 +122,9 @@ func (jg *jsGlobals) newElementNS(ns, tag string) js.Value {
 }
 
 func (jg *jsGlobals) newText(s string) js.Value {
+	if jg.createTextNode.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createTextNode = bindDocMethod(jg.doc, "createTextNode")
+	}
 	if !jg.createTextNode.IsUndefined() {
 		return jg.createTextNode.Invoke(s)
 	}
@@ -124,6 +132,9 @@ func (jg *jsGlobals) newText(s string) js.Value {
 }
 
 func (jg *jsGlobals) newComment(s string) js.Value {
+	if jg.createComment.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+		jg.createComment = bindDocMethod(jg.doc, "createComment")
+	}
 	if !jg.createComment.IsUndefined() {
 		return jg.createComment.Invoke(s)
 	}
@@ -313,6 +324,31 @@ func newHeadManager(jg *jsGlobals) *headManager {
 	return &headManager{js: jg}
 }
 
+func (hm *headManager) reset() {
+	if hm == nil {
+		return
+	}
+	hm.title = ""
+	hm.template = ""
+	if hm.js == nil || hm.js.doc.IsUndefined() || hm.js.doc.IsNull() {
+		return
+	}
+	nodes := hm.js.doc.Call("querySelectorAll", "head [data-fw-head]")
+	if nodes.IsUndefined() || nodes.IsNull() {
+		return
+	}
+	n := jsInt(nodes.Get("length"))
+	for i := 0; i < n; i++ {
+		el := nodes.Index(i)
+		if !el.IsUndefined() && !el.IsNull() {
+			p := el.Get("parentNode")
+			if !p.IsUndefined() && !p.IsNull() {
+				p.Call("removeChild", el)
+			}
+		}
+	}
+}
+
 func (hm *headManager) applyTitle() {
 	if hm.js.doc.IsUndefined() || hm.js.doc.IsNull() || hm.title == "" {
 		return
@@ -339,7 +375,7 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 		if d.Eval == nil {
 			return
 		}
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			hm.title = d.Eval(t)
 			hm.applyTitle()
 		})
@@ -448,10 +484,11 @@ type domBridge struct {
 	jsOpBuf      js.Value
 	jsOpCap      int
 
-	opBuf     []byte
-	opCount   int
-	strBuf    strings.Builder
-	strU16Len int
+	opBuf       []byte
+	opCount     int
+	strBuf      []byte
+	strBufSpare []byte
+	strU16Len   int
 }
 
 func (rt *wasmRuntime) initDOMBridge() {
@@ -485,6 +522,8 @@ func (rt *wasmRuntime) initDOMBridge() {
 		jsOpBuf:      u8.New(initCap),
 		jsOpCap:      initCap,
 		opBuf:        make([]byte, 0, initCap),
+		strBuf:       make([]byte, 0, initCap),
+		strBufSpare:  make([]byte, 0, initCap),
 	}
 }
 
@@ -492,7 +531,7 @@ func (db *domBridge) queueOp(op, batchID, elemIdx int32, s string) {
 	off := int32(db.strU16Len)
 	var uLen int32
 	if s != "" {
-		db.strBuf.WriteString(s)
+		db.strBuf = append(db.strBuf, s...)
 		n := utf16Len(s)
 		uLen = int32(n)
 		db.strU16Len += n
@@ -500,21 +539,24 @@ func (db *domBridge) queueOp(op, batchID, elemIdx int32, s string) {
 	db.appendOpRecord(op, batchID, elemIdx, off, uLen)
 }
 
+func (db *domBridge) queueOpRaw(op, batchID, elemIdx int32) {
+	db.appendOpRecord(op, batchID, elemIdx, 0, 0)
+}
+
 func (db *domBridge) queueOpInt(batchID, elemIdx int32, v int) {
 	off := int32(db.strU16Len)
-	var buf [24]byte
-	out := strconv.AppendInt(buf[:0], int64(v), 10)
-	db.strBuf.Write(out)
-	n := len(out)
+	before := len(db.strBuf)
+	db.strBuf = strconv.AppendInt(db.strBuf, int64(v), 10)
+	n := len(db.strBuf) - before
 	db.strU16Len += n
 	db.appendOpRecord(opSetText, batchID, elemIdx, off, int32(n))
 }
 
 func (db *domBridge) queueOpKV(op, batchID, elemIdx int32, k, v string) {
 	off := int32(db.strU16Len)
-	db.strBuf.WriteString(k)
-	db.strBuf.WriteByte(0)
-	db.strBuf.WriteString(v)
+	db.strBuf = append(db.strBuf, k...)
+	db.strBuf = append(db.strBuf, 0)
+	db.strBuf = append(db.strBuf, v...)
 	n := len(k) + 1 + utf16Len(v)
 	db.strU16Len += n
 	db.appendOpRecord(op, batchID, elemIdx, off, int32(n))
@@ -564,15 +606,23 @@ func (rt *wasmRuntime) flushDOMOps() {
 		db.jsOpCap = newCap
 	}
 	js.CopyBytesToJS(db.jsOpBuf, db.opBuf[:need])
-	strData := db.strBuf.String()
+	curStr := db.strBuf
+	var strData string
+	if len(curStr) > 0 {
+		strData = unsafe.String(unsafe.SliceData(curStr), len(curStr))
+	}
 	opCount := db.opCount
 
 	db.opBuf = db.opBuf[:0]
 	db.opCount = 0
-	db.strBuf.Reset()
+	db.strBuf = db.strBufSpare[:0]
+	db.strBufSpare = nil
 	db.strU16Len = 0
 
 	db.flushOps.Invoke(db.jsOpBuf, opCount, strData)
+	if cap(curStr) <= 1<<20 {
+		db.strBufSpare = curStr[:0]
+	}
 }
 
 func putI32LE(b []byte, v int32) {
@@ -584,8 +634,25 @@ func putI32LE(b []byte, v int32) {
 }
 
 func utf16Len(s string) int {
-	n := 0
-	for i := 0; i < len(s); {
+	n := len(s)
+	i := 0
+	for i+8 <= n {
+		if (s[i] | s[i+1] | s[i+2] | s[i+3] | s[i+4] | s[i+5] | s[i+6] | s[i+7]) >= 0x80 {
+			return utf16LenSlow(s, i)
+		}
+		i += 8
+	}
+	for ; i < n; i++ {
+		if s[i] >= 0x80 {
+			return utf16LenSlow(s, i)
+		}
+	}
+	return n
+}
+
+func utf16LenSlow(s string, start int) int {
+	n := start
+	for i := start; i < len(s); {
 		b := s[i]
 		if b < 0x80 {
 			n++
@@ -617,7 +684,7 @@ func newWasmRuntime(a *App, rootOwner *rx.Owner) *wasmRuntime {
 	}
 	rt.initDOMBridge()
 	if rt.domBridge.enabled {
-		rt.rxRT.SetAfterFlush(rt.flushDOMOps)
+		rxinternal.SetAfterFlush(rt.rxRT, rt.flushDOMOps)
 	}
 	rt.events = newEventManager(rt)
 	rootOwner.OnCleanup(func() {
@@ -704,6 +771,17 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		return errcode.New(errcode.HydrateMissingRoot, "mount target not found: "+selector, nil)
 	}
 
+	if devhook.Enabled {
+		devtools.Install(rootCtx)
+		devhook.RegisterOwnerDOM(mountEl, devhook.OwnerMeta{
+			ID:   1,
+			Name: "AppRoot(" + selector + ")",
+		})
+		rx.OnCleanup(rootCtx, func() {
+			devhook.UnregisterOwnerDOM(mountEl)
+		})
+	}
+
 	rootOwner.SetErrorHandler(func(err error) bool {
 		if a.onError != nil {
 			a.onError(rootCtx, err)
@@ -734,7 +812,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	if hasBoot && !versionSkew {
 		rt.css.seedHashes(boot.css)
 		for k, raw := range boot.resources {
-			rt.rxRT.SetBootData(k, raw)
+			rxinternal.SetBootData(rt.rxRT, k, raw)
 		}
 	}
 
@@ -756,6 +834,9 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	rt.css.init(a.globalCSS)
+	if !versionSkew {
+		applyExistingStreamScripts(rt)
+	}
 	rt.events.install()
 	installHotSwap(rt, rootOwner, mountEl)
 
@@ -788,8 +869,8 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			pageCtx = router.WithContext(pageCtx, res.Context)
 		}
 
-		rt.rxRT.BeginMount()
-		defer rt.rxRT.EndMount()
+		rxinternal.BeginMount(rt.rxRT)
+		defer rxinternal.EndMount(rt.rxRT)
 
 		if hydrate {
 			if err := hydrateRoot(pageCtx, rt, mountEl, node); err != nil {
@@ -804,6 +885,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 				if res != nil && res.Context != nil {
 					pageCtx = router.WithContext(pageCtx, res.Context)
 				}
+				rt.head.reset()
 				mountEl.Set("textContent", "")
 				mountEl.Call("removeAttribute", "data-fw-root")
 				_, _ = mountRootNode(pageCtx, rt, mountEl, node)
@@ -811,6 +893,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			return
 		}
 
+		rt.head.reset()
 		mountEl.Set("textContent", "")
 		_, _ = mountRootNode(pageCtx, rt, mountEl, node)
 	}
@@ -861,11 +944,25 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
+	var mountStartMs float64
+	if devhook.Enabled {
+		mountStartMs = devhook.NowMs()
+	}
 	swapPage(initialNode, matchRes, hasSSRRoot)
+	if devhook.Enabled {
+		label := "app.Mount"
+		if hasSSRRoot {
+			label = "app.Hydrate"
+		}
+		devhook.TraceSpan("DOM", label, "secondary", mountStartMs, selector)
+	}
 
 	startStreamObserver(rootCtx, rt)
-	devtools.Install(rootCtx)
 	restoreHotSwapSignals(rt)
+
+	if a.onMount != nil {
+		a.onMount(rootCtx)
+	}
 
 	select {
 	case <-rt.shutdownCh:
@@ -873,45 +970,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	case <-ctx.Done():
 		return nil
 	}
-}
-
-// MountNode mounts a standalone root view into selector using the fast pure-Go
-// DOM engine and root event delegation, returning a synchronous dispose function.
-func MountNode(ctx context.Context, selector string, rootFn func(context.Context) h.Node) (dispose func(), err error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	rootCtx, rootOwner := rx.NewRootContext(ctx)
-	rt := newWasmRuntime(nil, rootOwner)
-
-	if rt.js.doc.IsUndefined() || rt.js.doc.IsNull() {
-		rootOwner.Dispose()
-		return nil, errcode.New(errcode.HydrateMissingRoot, "document is unavailable", nil)
-	}
-
-	mountEl := rt.js.query(selector)
-	if mountEl.IsUndefined() || mountEl.IsNull() {
-		rootOwner.Dispose()
-		return nil, errcode.New(errcode.HydrateMissingRoot, "mount target not found: "+selector, nil)
-	}
-
-	rt.css.init(nil)
-	rt.events.install()
-
-	mountEl.Set("textContent", "")
-	rt.rxRT.BeginMount()
-	var node h.Node = h.None()
-	if rootFn != nil {
-		node = rootFn(rootCtx)
-	}
-	_, mountErr := mountRootNode(rootCtx, rt, mountEl, node)
-	rt.rxRT.EndMount()
-
-	if mountErr != nil {
-		rootOwner.Dispose()
-		return nil, mountErr
-	}
-	return rootOwner.Dispose, nil
 }
 
 func currentWindowURL(win js.Value, hashMode bool) string {
@@ -929,7 +987,8 @@ func currentWindowURL(win js.Value, hashMode bool) string {
 		}
 		return hash
 	}
-	u := loc.Get("pathname").String() + loc.Get("search").String() + loc.Get("hash").String()
+	path := normalizeIndexPath(loc.Get("pathname").String())
+	u := path + loc.Get("search").String() + loc.Get("hash").String()
 	if u == "" {
 		return "/"
 	}

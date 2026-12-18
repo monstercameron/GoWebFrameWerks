@@ -12,7 +12,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var localeKey = rx.NewContextKey[*rx.Signal[string]]("i18n.locale")
+var localeKey = rx.NewKey[*rx.Signal[string]]()
 
 // Config configures locale negotiation and optional message bundle wiring.
 type Config struct {
@@ -84,7 +84,7 @@ func WithLocale(ctx context.Context, locale string) context.Context {
 	if locale == "" {
 		locale = "en"
 	}
-	return rx.Provide(ctx, localeKey, rx.NewSignal(locale))
+	return rx.Provide(ctx, localeKey, rx.New(locale))
 }
 
 // Locale returns the reactive Read[string] for the current locale on ctx,
@@ -173,7 +173,7 @@ func parseAcceptLanguage(header string) []langWeight {
 				param = strings.TrimSpace(param)
 				if len(param) > 2 && (param[0] == 'q' || param[0] == 'Q') && param[1] == '=' {
 					parsed, err := strconv.ParseFloat(strings.TrimSpace(param[2:]), 64)
-					if err != nil || parsed < 0 || parsed > 1 {
+					if err != nil || !(parsed >= 0 && parsed <= 1) {
 						q = 0
 					} else {
 						q = parsed

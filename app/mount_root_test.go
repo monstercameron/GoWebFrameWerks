@@ -13,7 +13,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
-	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -31,19 +31,33 @@ func counterComponent(ctx context.Context) h.Node {
 	)
 }
 
-func TestNewRootSSRAndHandler(t *testing.T) {
-	a := NewRoot(
-		counterComponent,
+func TestNewWithRouterSSRAndHandler(t *testing.T) {
+	mux := router.New()
+	page := func(ctx context.Context, _ *router.Context) h.Node {
+		return counterComponent(ctx)
+	}
+	mux.Handle("/", page)
+	mux.NotFound(page)
+
+	var onMountRegistered bool
+	a := New(
+		nil,
+		WithRouter(mux),
+		WithOnMount(func(context.Context) { onMountRegistered = true }),
 		WithGlobalCSS(css.RootVars(css.VarDecl{Name: "--accent", Value: "#111"})),
 		WithI18n(i18n.Config{DefaultLocale: "es", Supported: []string{"es", "en"}}),
 		WithBuildHash("root-123"),
 	)
 	if a == nil {
-		t.Fatal("NewRoot returned nil")
+		t.Fatal("New returned nil")
 	}
-	if a.Mux() == nil {
-		t.Fatal("NewRoot App.Mux() returned nil")
+	if a.Mux() != mux {
+		t.Fatal("WithRouter did not attach mux to App")
 	}
+	if a.onMount == nil {
+		t.Fatal("WithOnMount did not attach callback to App")
+	}
+	_ = onMountRegistered
 	if a.BuildHash() != "root-123" {
 		t.Fatalf("got BuildHash %q, want %q", a.BuildHash(), "root-123")
 	}
@@ -98,24 +112,34 @@ func TestNewRootSSRAndHandler(t *testing.T) {
 	}
 }
 
-func TestMountAndNewRootEdgeCases(t *testing.T) {
+func TestMountAndOptionsEdgeCases(t *testing.T) {
 	if err := Mount("#app", counterComponent); err != nil {
 		t.Fatalf("Mount(counterComponent) got %v, want nil on native", err)
 	}
 	if err := Mount("#app", nil); err != nil {
 		t.Fatalf("Mount(nil) got %v, want nil on native", err)
 	}
+	mux := router.New()
+	mux.Handle("/", func(ctx context.Context, _ *router.Context) h.Node {
+		return counterComponent(ctx)
+	})
+	if err := Mount("#app", nil, WithRouter(mux), WithOnMount(func(context.Context) {})); err != nil {
+		t.Fatalf("Mount(nil, WithRouter) got %v, want nil on native", err)
+	}
 
 	reg := rpc.NewRegistry()
-	aWithOpts := NewRoot(
-		func(context.Context) view.Node { return nil },
+	nilMux := router.New()
+	nilMux.Handle("/", func(context.Context, *router.Context) h.Node { return nil })
+	aWithOpts := New(
+		nil,
+		WithRouter(nilMux),
 		WithRPC(reg),
 		WithDocument(func(_ context.Context, s DocumentSlots) h.Node {
 			return h.Html(h.Body(h.Attr("data-custom-doc", "1"), s.Body))
 		}),
 	)
 	if aWithOpts.RPCRegistry() != reg {
-		t.Fatal("NewRoot did not apply WithRPC option")
+		t.Fatal("New did not apply WithRPC option")
 	}
 
 	res, err := aWithOpts.RenderToString(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil))
@@ -129,12 +153,28 @@ func TestMountAndNewRootEdgeCases(t *testing.T) {
 		t.Fatalf("expected custom document output, got:\n%s", res.HTML)
 	}
 
-	aNilRoot := NewRoot(nil)
-	resNil, err := aNilRoot.RenderToString(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil))
-	if err != nil {
-		t.Fatalf("RenderToString(nil root) error: %v", err)
+	aEmpty := New(nil)
+	if aEmpty.Mux() == nil {
+		t.Fatal("New(nil) should initialize default router.Mux")
 	}
-	if resNil.Status != http.StatusOK {
-		t.Fatalf("got status %d, want %d", resNil.Status, http.StatusOK)
+}
+
+func TestNormalizeIndexPath(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "/"},
+		{"/", "/"},
+		{"/index.html", "/"},
+		{"/sub/index.html", "/sub"},
+		{"/a/b/index.html", "/a/b"},
+		{"/other.html", "/other.html"},
+		{"/sub", "/sub"},
+	}
+	for _, tc := range cases {
+		if got := normalizeIndexPath(tc.in); got != tc.want {
+			t.Errorf("normalizeIndexPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

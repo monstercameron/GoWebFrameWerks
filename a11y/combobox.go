@@ -1,0 +1,336 @@
+package a11y
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// ComboboxOption describes a selectable option in a headless WAI-ARIA APG Combobox.
+type ComboboxOption struct {
+	Value    string
+	Label    string
+	Disabled bool
+}
+
+// ComboboxOptions configures a headless WAI-ARIA APG Combobox controller.
+type ComboboxOptions struct {
+	Options      []ComboboxOption
+	InitialQuery string
+	InitialValue string
+	// Filter controls which options match the current query.
+	// Defaults to a case-insensitive substring match on Label without regexp.
+	Filter   func(opt ComboboxOption, query string) bool
+	OnSelect func(opt ComboboxOption)
+}
+
+// Combobox manages headless WAI-ARIA APG combobox state, reactive option
+// filtering, aria-activedescendant tracking, and keyboard navigation.
+type Combobox struct {
+	baseID      string
+	listboxID   string
+	options     []ComboboxOption
+	filter      func(opt ComboboxOption, query string) bool
+	open        *rx.Signal[bool]
+	query       *rx.Signal[string]
+	selected    *rx.Signal[string]
+	activeIndex *rx.Signal[int]
+	filtered    *rx.Memo[[]int]
+	onSelect    func(opt ComboboxOption)
+}
+
+func defaultComboboxFilter(opt ComboboxOption, query string) bool {
+	if query == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(opt.Label), strings.ToLower(query))
+}
+
+// NewCombobox creates a new headless Combobox controller with deterministic IDs
+// derived from ctx via UseID.
+func NewCombobox(ctx context.Context, opts ComboboxOptions) *Combobox {
+	base := UseID(ctx, "combobox")
+	options := make([]ComboboxOption, len(opts.Options))
+	copy(options, opts.Options)
+
+	filterFn := opts.Filter
+	if filterFn == nil {
+		filterFn = defaultComboboxFilter
+	}
+
+	memoCtx := ctx
+	if _, ok := rx.OwnerFromContext(memoCtx); !ok {
+		memoCtx, _ = rx.NewRootContext(memoCtx)
+	}
+
+	c := &Combobox{
+		baseID:      base,
+		listboxID:   base + "-listbox",
+		options:     options,
+		filter:      filterFn,
+		open:        rx.New(false),
+		query:       rx.New(opts.InitialQuery),
+		selected:    rx.New(opts.InitialValue),
+		activeIndex: rx.New(-1),
+		onSelect:    opts.OnSelect,
+	}
+	c.filtered = rx.NewMemoEqual(memoCtx, slices.Equal[[]int], func(t *rx.Track) []int {
+		q := c.query.Get(t)
+		out := make([]int, 0, len(c.options))
+		for i, opt := range c.options {
+			if c.filter(opt, q) {
+				out = append(out, i)
+			}
+		}
+		return out
+	})
+	return c
+}
+
+// Open returns the reactive listbox open-state signal.
+func (c *Combobox) Open() *rx.Signal[bool] { return c.open }
+
+// Query returns the reactive text input query signal.
+func (c *Combobox) Query() *rx.Signal[string] { return c.query }
+
+// Selected returns the reactive selected option value signal.
+func (c *Combobox) Selected() *rx.Signal[string] { return c.selected }
+
+// ActiveIndex returns the reactive active option index signal (index into
+// Options, or -1 when no option is active).
+func (c *Combobox) ActiveIndex() *rx.Signal[int] { return c.activeIndex }
+
+// Filtered returns the reactive memo of option indices matching Query.
+func (c *Combobox) Filtered() *rx.Memo[[]int] { return c.filtered }
+
+// ListboxID returns the deterministic listbox element ID.
+func (c *Combobox) ListboxID() string { return c.listboxID }
+
+// OptionID returns the deterministic element ID for optionIdx.
+func (c *Combobox) OptionID(optionIdx int) string {
+	return c.baseID + "-option-" + strconv.Itoa(optionIdx)
+}
+
+// SelectOption selects enabled option optionIdx, updates Query and Selected,
+// closes the listbox, and invokes OnSelect.
+func (c *Combobox) SelectOption(optionIdx int) {
+	if optionIdx < 0 || optionIdx >= len(c.options) || c.options[optionIdx].Disabled {
+		return
+	}
+	opt := c.options[optionIdx]
+	c.selected.Set(opt.Value)
+	c.query.Set(opt.Label)
+	c.open.Set(false)
+	c.activeIndex.Set(-1)
+	if c.onSelect != nil {
+		c.onSelect(opt)
+	}
+}
+
+func (c *Combobox) firstEnabledIn(filtered []int) int {
+	for _, idx := range filtered {
+		if idx >= 0 && idx < len(c.options) && !c.options[idx].Disabled {
+			return idx
+		}
+	}
+	return -1
+}
+
+func (c *Combobox) lastEnabledIn(filtered []int) int {
+	for i := len(filtered) - 1; i >= 0; i-- {
+		idx := filtered[i]
+		if idx >= 0 && idx < len(c.options) && !c.options[idx].Disabled {
+			return idx
+		}
+	}
+	return -1
+}
+
+func (c *Combobox) stepEnabledIn(filtered []int, currentOptIdx, step int) int {
+	n := len(filtered)
+	if n == 0 {
+		return -1
+	}
+	pos := slices.Index(filtered, currentOptIdx)
+	if pos < 0 {
+		if step > 0 {
+			return c.firstEnabledIn(filtered)
+		}
+		return c.lastEnabledIn(filtered)
+	}
+	for i := 1; i <= n; i++ {
+		candPos := ((pos+step*i)%n + n) % n
+		idx := filtered[candPos]
+		if idx >= 0 && idx < len(c.options) && !c.options[idx].Disabled {
+			return idx
+		}
+	}
+	return -1
+}
+
+// HandleKeyDown processes a keyboard key name for the combobox input and
+// reports whether the key was handled.
+func (c *Combobox) HandleKeyDown(key string) bool {
+	switch key {
+	case "ArrowDown":
+		filtered := c.filtered.Peek()
+		if !c.open.Peek() {
+			c.open.Set(true)
+			c.activeIndex.Set(c.firstEnabledIn(filtered))
+			return true
+		}
+		c.activeIndex.Set(c.stepEnabledIn(filtered, c.activeIndex.Peek(), 1))
+		return true
+	case "ArrowUp":
+		filtered := c.filtered.Peek()
+		if !c.open.Peek() {
+			c.open.Set(true)
+			c.activeIndex.Set(c.lastEnabledIn(filtered))
+			return true
+		}
+		c.activeIndex.Set(c.stepEnabledIn(filtered, c.activeIndex.Peek(), -1))
+		return true
+	case "Home":
+		if !c.open.Peek() {
+			return false
+		}
+		c.activeIndex.Set(c.firstEnabledIn(c.filtered.Peek()))
+		return true
+	case "End":
+		if !c.open.Peek() {
+			return false
+		}
+		c.activeIndex.Set(c.lastEnabledIn(c.filtered.Peek()))
+		return true
+	case "Enter":
+		if !c.open.Peek() {
+			return false
+		}
+		idx := c.activeIndex.Peek()
+		filtered := c.filtered.Peek()
+		if idx >= 0 && idx < len(c.options) && !c.options[idx].Disabled && slices.Contains(filtered, idx) {
+			c.SelectOption(idx)
+			return true
+		}
+		return false
+	case "Escape":
+		if !c.open.Peek() {
+			return false
+		}
+		c.open.Set(false)
+		c.activeIndex.Set(-1)
+		return true
+	case "Tab":
+		if c.open.Peek() {
+			c.open.Set(false)
+			c.activeIndex.Set(-1)
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+// InputAttrs returns WAI-ARIA attributes and handlers for the combobox input.
+//
+// Deprecated: Use Input, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
+func (c *Combobox) InputAttrs() []h.Item {
+	return []h.Item{
+		h.Role("combobox"),
+		h.Aria("autocomplete", "list"),
+		h.BindAttr("aria-expanded", func(t *rx.Track) string {
+			return boolStr(c.open.Get(t))
+		}),
+		h.Aria("controls", c.listboxID),
+		h.BindAttr("aria-activedescendant", func(t *rx.Track) string {
+			if !c.open.Get(t) {
+				return ""
+			}
+			idx := c.activeIndex.Get(t)
+			filtered := c.filtered.Get(t)
+			if idx < 0 || idx >= len(c.options) || c.options[idx].Disabled || !slices.Contains(filtered, idx) {
+				return ""
+			}
+			return c.OptionID(idx)
+		}),
+		h.BindValue(c.query),
+		h.OnInput(func(e h.Event) {
+			c.query.Set(e.Value())
+			c.open.Set(true)
+			c.activeIndex.Set(c.firstEnabledIn(c.filtered.Peek()))
+		}),
+		h.OnKeyDown(func(e h.Event) {
+			if e.IsComposing() || hasKeyModifier(e) {
+				return
+			}
+			if c.HandleKeyDown(e.Key()) {
+				e.PreventDefault()
+			}
+		}),
+	}
+}
+
+// Input returns InputAttrs grouped into a single composable h.Item.
+func (c *Combobox) Input() h.Item {
+	return h.Items(c.InputAttrs()...)
+}
+
+// ListboxAttrs returns WAI-ARIA attributes for the combobox popup listbox.
+//
+// Deprecated: Use Listbox, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
+func (c *Combobox) ListboxAttrs() []h.Item {
+	return []h.Item{
+		h.ID(c.listboxID),
+		h.Role("listbox"),
+	}
+}
+
+// Listbox returns ListboxAttrs grouped into a single composable h.Item.
+func (c *Combobox) Listbox() h.Item {
+	return h.Items(c.ListboxAttrs()...)
+}
+
+// OptionAttrs returns WAI-ARIA attributes and click handler for option optionIdx.
+//
+// Deprecated: Use Option, which returns a single h.Item for inline composition.
+// Retained for v1.x compatibility; scheduled for removal in v2.
+func (c *Combobox) OptionAttrs(optionIdx int) []h.Item {
+	if optionIdx < 0 || optionIdx >= len(c.options) {
+		return nil
+	}
+	opt := c.options[optionIdx]
+	disabled := opt.Disabled
+	return []h.Item{
+		h.ID(c.OptionID(optionIdx)),
+		h.Role("option"),
+		h.BindAttr("aria-selected", func(t *rx.Track) string {
+			if opt.Value == "" {
+				return "false"
+			}
+			return boolStr(c.selected.Get(t) == opt.Value)
+		}),
+		h.Aria("disabled", boolStr(disabled)),
+		h.BindAttr("data-active", func(t *rx.Track) string {
+			if disabled || !c.open.Get(t) {
+				return "false"
+			}
+			return boolStr(c.activeIndex.Get(t) == optionIdx && slices.Contains(c.filtered.Get(t), optionIdx))
+		}),
+		h.On("click", func(_ h.Event) {
+			if !disabled {
+				c.SelectOption(optionIdx)
+			}
+		}),
+	}
+}
+
+// Option returns OptionAttrs(optionIdx) grouped into a single composable h.Item.
+func (c *Combobox) Option(optionIdx int) h.Item {
+	return h.Items(c.OptionAttrs(optionIdx)...)
+}

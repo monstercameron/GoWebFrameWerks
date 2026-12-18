@@ -1,6 +1,7 @@
 package css
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -9,20 +10,46 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
+// ruleItemMarker embeds a concrete view.Item so uncompiled Rule values
+// (declRule, multiDeclRule, variantRule) satisfy view.Item / view.StyleItem
+// directly without satisfying view.Node or matching view.ExternalClassItem.
+type ruleItemMarker struct {
+	view.ExternalClassItem
+}
+
 type declRule struct {
+	ruleItemMarker
 	prop string
 	val  string
 }
 
 func (declRule) cssRule() {}
 
+func (r declRule) StyleClassName() string {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.ClassName
+}
+
+func (r declRule) StyleEntries() []view.StyleRuleEntry {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.Entries
+}
+
 type multiDeclRule struct {
+	ruleItemMarker
 	decls []declRule
 }
 
 func (multiDeclRule) cssRule() {}
 
+func (r multiDeclRule) StyleClassName() string {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.ClassName
+}
+
+func (r multiDeclRule) StyleEntries() []view.StyleRuleEntry {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.Entries
+}
+
 type variantRule struct {
+	ruleItemMarker
 	suffix   string
 	atRule   string
 	disabled bool
@@ -30,6 +57,14 @@ type variantRule struct {
 }
 
 func (variantRule) cssRule() {}
+
+func (r variantRule) StyleClassName() string {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.ClassName
+}
+
+func (r variantRule) StyleEntries() []view.StyleRuleEntry {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.Entries
+}
 
 type compiledVariant struct {
 	atRules  []string
@@ -71,6 +106,17 @@ func MergeSheets(sheets ...view.StyleItem) (string, []view.StyleRuleEntry) {
 		return "", nil
 	}
 	if len(nonNil) == 1 {
+		switch s := nonNil[0].(type) {
+		case declRule:
+			compiled := compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{s})
+			return compiled.StaticStyle.ClassName, compiled.StaticStyle.Entries
+		case multiDeclRule:
+			compiled := compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{s})
+			return compiled.StaticStyle.ClassName, compiled.StaticStyle.Entries
+		case variantRule:
+			compiled := compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{s})
+			return compiled.StaticStyle.ClassName, compiled.StaticStyle.Entries
+		}
 		return nonNil[0].StyleClassName(), nonNil[0].StyleEntries()
 	}
 
@@ -82,14 +128,22 @@ func MergeSheets(sheets ...view.StyleItem) (string, []view.StyleRuleEntry) {
 			for _, v := range s.variants {
 				acc.addVariant(v.atRules, v.suffix, v.disabled, v.decls)
 			}
+		case declRule:
+			acc.addDecl(s)
+		case multiDeclRule:
+			acc.addDecls(s.decls)
+		case variantRule:
+			acc.collect(nil, "", false, []Rule{s})
 		default:
+			cls := item.StyleClassName()
 			for _, e := range item.StyleEntries() {
-				decls := parseCSSDecls(e.CSS)
-				if len(decls) == 0 {
+				atRules, suffix, disabled, decls, ok := parseStyleRuleEntry(cls, e)
+				if !ok {
 					continue
 				}
-				if e.Layer == LayerDisabled.String() {
-					acc.addVariant(nil, ":disabled", true, decls)
+				isStateLayer := e.Layer == LayerBaseState.String() || e.Layer == LayerWhenState.String()
+				if disabled || isStateLayer || len(atRules) > 0 || suffix != "" {
+					acc.addVariant(atRules, suffix, disabled, decls)
 				} else {
 					acc.addDecls(decls)
 				}
@@ -434,6 +488,8 @@ func compileSheet(baseLayer, stateLayer, disabledLayer Layer, rules []Rule) *she
 }
 
 func finalizeSheet(baseLayer, stateLayer, disabledLayer Layer, acc *ruleAccumulator) *sheet {
+	sortResponsiveVariants(acc.variants)
+
 	var sig strings.Builder
 	sig.WriteString(baseLayer.String())
 	sig.WriteByte('|')
@@ -517,6 +573,161 @@ func finalizeSheet(baseLayer, stateLayer, disabledLayer Layer, acc *ruleAccumula
 	}
 }
 
+func sortResponsiveVariants(variants []compiledVariant) {
+	if len(variants) < 2 {
+		return
+	}
+	// Stable insertion sort placing non-min-width variants first (preserving
+	// source order), followed by @media (min-width: ...px) variants in ascending
+	// pixel-width order (preserving source order on equal widths).
+	for i := 1; i < len(variants); i++ {
+		cur := variants[i]
+		curPx, curHas := variantMinWidthPx(cur.atRules)
+		j := i - 1
+		for j >= 0 {
+			prevPx, prevHas := variantMinWidthPx(variants[j].atRules)
+			shouldSwap := false
+			if prevHas && !curHas {
+				shouldSwap = true
+			} else if prevHas && curHas && prevPx > curPx {
+				shouldSwap = true
+			}
+			if !shouldSwap {
+				break
+			}
+			variants[j+1] = variants[j]
+			j--
+		}
+		variants[j+1] = cur
+	}
+}
+
+func variantMinWidthPx(atRules []string) (float64, bool) {
+	var maxPx float64
+	found := false
+	for _, at := range atRules {
+		if px, ok := parseMediaMinWidthPx(at); ok {
+			if !found || px > maxPx {
+				maxPx = px
+				found = true
+			}
+		}
+	}
+	return maxPx, found
+}
+
+func parseMediaMinWidthPx(atRule string) (float64, bool) {
+	s := trimASCIIWS(atRule)
+	if !hasPrefixFoldASCII(s, "@media") {
+		return 0, false
+	}
+	s = trimASCIIWS(s[len("@media"):])
+	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
+		return 0, false
+	}
+	inner := trimASCIIWS(s[1 : len(s)-1])
+	if !hasPrefixFoldASCII(inner, "min-width") {
+		return 0, false
+	}
+	rest := trimASCIIWS(inner[len("min-width"):])
+	if len(rest) == 0 || rest[0] != ':' {
+		return 0, false
+	}
+	rest = trimASCIIWS(rest[1:])
+	if len(rest) < 3 || !hasPrefixFoldASCII(rest[len(rest)-2:], "px") {
+		return 0, false
+	}
+	numStr := trimASCIIWS(rest[:len(rest)-2])
+	if numStr == "" {
+		return 0, false
+	}
+	px, ok := parseNonNegFloatASCII(numStr)
+	if !ok || math.IsNaN(px) || math.IsInf(px, 0) || px < 0 {
+		return 0, false
+	}
+	return px, true
+}
+
+// parseNonNegFloatASCII parses a non-negative ASCII decimal number (with
+// optional fractional part and optional scientific exponent) without calling
+// strconv.ParseFloat, avoiding float-parser and strconv.NumError/IsPrint
+// Unicode tables in js/wasm binaries.
+func parseNonNegFloatASCII(s string) (float64, bool) {
+	n := len(s)
+	if n == 0 {
+		return 0, false
+	}
+	i := 0
+	if s[i] == '+' {
+		i++
+		if i == n {
+			return 0, false
+		}
+	}
+	var val float64
+	hasDigits := false
+	for i < n && s[i] >= '0' && s[i] <= '9' {
+		hasDigits = true
+		val = val*10 + float64(s[i]-'0')
+		i++
+	}
+	if i < n && s[i] == '.' {
+		i++
+		scale := 0.1
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			hasDigits = true
+			val += float64(s[i]-'0') * scale
+			scale *= 0.1
+			i++
+		}
+	}
+	if !hasDigits {
+		return 0, false
+	}
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		expNeg := false
+		if i < n && (s[i] == '+' || s[i] == '-') {
+			expNeg = s[i] == '-'
+			i++
+		}
+		exp := 0
+		hasExpDigits := false
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			hasExpDigits = true
+			if exp < 1000 {
+				exp = exp*10 + int(s[i]-'0')
+			}
+			i++
+		}
+		if !hasExpDigits {
+			return 0, false
+		}
+		if val != 0 {
+			if expNeg {
+				if exp > 325 {
+					val = 0
+				} else {
+					for k := 0; k < exp; k++ {
+						val /= 10
+					}
+				}
+			} else {
+				if exp > 308 {
+					return 0, false
+				}
+				for k := 0; k < exp; k++ {
+					val *= 10
+				}
+			}
+		}
+	}
+	if i != n || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
+		return 0, false
+	}
+	return val, true
+}
+
 func writeDecls(b *strings.Builder, decls []declRule) {
 	for i, d := range decls {
 		if i > 0 {
@@ -528,17 +739,105 @@ func writeDecls(b *strings.Builder, decls []declRule) {
 	}
 }
 
-func parseCSSDecls(cssText string) []declRule {
-	openIdx := strings.IndexByte(cssText, '{')
-	closeIdx := strings.LastIndexByte(cssText, '}')
-	if openIdx < 0 || closeIdx <= openIdx+1 {
-		return nil
+func parseStyleRuleEntry(className string, e view.StyleRuleEntry) (atRules []string, suffix string, disabled bool, decls []declRule, ok bool) {
+	s := strings.TrimSpace(e.CSS)
+	for strings.HasPrefix(s, "@") {
+		openIdx := indexByteOutsideQuotes(s, '{')
+		if openIdx <= 0 {
+			return nil, "", false, nil, false
+		}
+		closeIdx := findMatchingBrace(s, openIdx)
+		if closeIdx < 0 || strings.TrimSpace(s[closeIdx+1:]) != "" {
+			return nil, "", false, nil, false
+		}
+		atRule := strings.TrimSpace(s[:openIdx])
+		if atRule == "" {
+			return nil, "", false, nil, false
+		}
+		atRules = append(atRules, atRule)
+		s = strings.TrimSpace(s[openIdx+1 : closeIdx])
 	}
-	body := cssText[openIdx+1 : closeIdx]
-	parts := strings.Split(body, ";")
-	out := make([]declRule, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
+
+	openIdx := indexByteOutsideQuotes(s, '{')
+	if openIdx < 0 {
+		return nil, "", false, nil, false
+	}
+	closeIdx := findMatchingBrace(s, openIdx)
+	if closeIdx <= openIdx+1 || strings.TrimSpace(s[closeIdx+1:]) != "" {
+		return nil, "", false, nil, false
+	}
+
+	sel := strings.TrimSpace(s[:openIdx])
+	body := s[openIdx+1 : closeIdx]
+	if indexByteOutsideQuotes(body, '{') >= 0 || indexByteOutsideQuotes(body, '}') >= 0 {
+		return nil, "", false, nil, false
+	}
+
+	decls = parseCSSDeclBody(body)
+	if len(decls) == 0 {
+		return nil, "", false, nil, false
+	}
+
+	suffix = extractSelectorSuffix(sel, className)
+	disabled = e.Layer == LayerDisabled.String()
+	if disabled && suffix == "" {
+		suffix = ":disabled"
+	}
+	return atRules, suffix, disabled, decls, true
+}
+
+func extractSelectorSuffix(sel, className string) string {
+	if sel == "" {
+		return ""
+	}
+	if className != "" {
+		prefix := "." + className
+		if strings.HasPrefix(sel, prefix) {
+			return sel[len(prefix):]
+		}
+	}
+	if sel[0] == '.' {
+		i := 1
+		for i < len(sel) {
+			b := sel[i]
+			isIdent := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+			if !isIdent {
+				break
+			}
+			i++
+		}
+		return sel[i:]
+	}
+	return ""
+}
+
+func parseCSSDeclBody(body string) []declRule {
+	var out []declRule
+	var inSingle, inDouble bool
+	start := 0
+	for i := 0; i <= len(body); i++ {
+		if i < len(body) {
+			switch body[i] {
+			case '\'':
+				if !inDouble {
+					inSingle = !inSingle
+				}
+				continue
+			case '"':
+				if !inSingle {
+					inDouble = !inDouble
+				}
+				continue
+			case ';':
+				if inSingle || inDouble {
+					continue
+				}
+			default:
+				continue
+			}
+		}
+		p := strings.TrimSpace(body[start:i])
+		start = i + 1
 		if p == "" {
 			continue
 		}
@@ -553,4 +852,56 @@ func parseCSSDecls(cssText string) []declRule {
 		}
 	}
 	return out
+}
+
+func indexByteOutsideQuotes(s string, target byte) int {
+	var inSingle, inDouble bool
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		switch b {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		default:
+			if b == target && !inSingle && !inDouble {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func findMatchingBrace(s string, openIdx int) int {
+	var inSingle, inDouble bool
+	depth := 0
+	for i := openIdx; i < len(s); i++ {
+		b := s[i]
+		switch b {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '{':
+			if !inSingle && !inDouble {
+				depth++
+			}
+		case '}':
+			if !inSingle && !inDouble {
+				depth--
+				if depth == 0 {
+					return i
+				}
+			}
+		}
+	}
+	return -1
 }

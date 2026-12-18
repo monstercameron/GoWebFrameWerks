@@ -81,6 +81,16 @@ func VerifyDualTargetGoFile(ctx context.Context, projectDir, relPath string, new
 			Details: err.Error(),
 		}
 	}
+	realProject, err := filepath.EvalSymlinks(absProject)
+	if err != nil {
+		return &ASTVerifyError{
+			Code:    ASTVerifyCode,
+			Target:  "path",
+			File:    relPath,
+			Message: "resolve project directory symlinks",
+			Details: err.Error(),
+		}
+	}
 
 	var absTarget string
 	if filepath.IsAbs(relPath) {
@@ -89,7 +99,7 @@ func VerifyDualTargetGoFile(ctx context.Context, projectDir, relPath string, new
 		absTarget = filepath.Join(absProject, filepath.FromSlash(relPath))
 	}
 	rel, err := filepath.Rel(absProject, absTarget)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return &ASTVerifyError{
 			Code:    ASTVerifyCode,
 			Target:  "path",
@@ -97,6 +107,41 @@ func VerifyDualTargetGoFile(ctx context.Context, projectDir, relPath string, new
 			Message: "target path escapes project directory",
 		}
 	}
+
+	realTarget, err := evalSymlinksWithMissingTail(absTarget)
+	if err != nil {
+		return &ASTVerifyError{
+			Code:    ASTVerifyCode,
+			Target:  "path",
+			File:    relPath,
+			Message: "resolve target path symlinks",
+			Details: err.Error(),
+		}
+	}
+	realRel, err := filepath.Rel(realProject, realTarget)
+	if err != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) || filepath.IsAbs(realRel) {
+		return &ASTVerifyError{
+			Code:    ASTVerifyCode,
+			Target:  "path",
+			File:    relPath,
+			Message: "target path escapes project directory via symlink",
+		}
+	}
+	// Also inspect each relative component under realProject for symlinks or
+	// Windows NTFS junctions/reparse points (which report ModeIrregular and are
+	// not always expanded by filepath.EvalSymlinks).
+	if err := verifyComponentsConfined(realProject, realRel); err != nil {
+		return &ASTVerifyError{
+			Code:    ASTVerifyCode,
+			Target:  "path",
+			File:    relPath,
+			Message: "target path escapes project directory via symlink",
+			Details: err.Error(),
+		}
+	}
+	absProject = realProject
+	absTarget = realTarget
+	rel = realRel
 	relSlash := filepath.ToSlash(rel)
 
 	// 1. Fast syntax and formatting check before invoking the Go toolchain.
@@ -245,4 +290,83 @@ func withTargetEnv(base []string, goos, goarch string) []string {
 	}
 	out = append(out, "GOOS="+goos, "GOARCH="+goarch)
 	return out
+}
+
+func evalSymlinksWithMissingTail(p string) (string, error) {
+	cur := filepath.Clean(p)
+	var tail []string
+	symlinkHops := 0
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		if fi, lerr := os.Lstat(cur); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			symlinkHops++
+			if symlinkHops > 40 {
+				return "", fmt.Errorf("too many symlink levels resolving %q", p)
+			}
+			linkTarget, rerr := os.Readlink(cur)
+			if rerr != nil {
+				return "", rerr
+			}
+			if !filepath.IsAbs(linkTarget) {
+				linkTarget = filepath.Join(filepath.Dir(cur), linkTarget)
+			}
+			cur = filepath.Clean(linkTarget)
+			continue
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func verifyComponentsConfined(realProject, rel string) error {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	cur := realProject
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+			continue
+		}
+		linkTarget, err := os.Readlink(cur)
+		if err != nil {
+			return fmt.Errorf("unresolvable link/reparse point %q: %w", cur, err)
+		}
+		if !filepath.IsAbs(linkTarget) {
+			linkTarget = filepath.Join(filepath.Dir(cur), linkTarget)
+		}
+		resolved, err := evalSymlinksWithMissingTail(linkTarget)
+		if err != nil {
+			return err
+		}
+		if i+1 < len(parts) {
+			resolved = filepath.Join(append([]string{resolved}, parts[i+1:]...)...)
+		}
+		r, err := filepath.Rel(realProject, resolved)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(r) {
+			return fmt.Errorf("link %q resolves outside project directory to %q", cur, resolved)
+		}
+	}
+	return nil
 }

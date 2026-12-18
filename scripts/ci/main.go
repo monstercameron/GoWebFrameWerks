@@ -27,8 +27,8 @@ import (
 
 const (
 	miB               = 1024 * 1024
-	maxCounterRawSize = 45 * miB / 10   // 4.50 MiB
-	maxCounterGzSize  = 135 * miB / 100 // 1.35 MiB
+	maxCounterRawSize = 435 * miB / 100 // 4.35 MiB hard production raw budget for 01-counter
+	maxCounterGzSize  = 120 * miB / 100 // 1.20 MiB hard production gzip budget for 01-counter
 )
 
 // strictSemVerRE validates SemVer 2.0.0 (major.minor.patch[-prerelease][+build])
@@ -39,10 +39,12 @@ var wasmDepsPackages = []string{
 	"./sanitize",
 	"./internal/errcode",
 	"./internal/devhook",
+	"./internal/simdfast",
 	"./internal/view",
 	"./rx",
 	"./h",
 	"./css",
+	"./css/tw",
 	"./head",
 	"./validate",
 	"./i18n",
@@ -65,18 +67,28 @@ var wasmDepsPackages = []string{
 	"./web/device",
 	"./web/storage",
 	"./web/storage/idb",
+	"./web/storage/idb/sync",
+	"./web/locks",
+	"./web/media",
+	"./web/push",
 	"./web/pwa",
 	"./web/observers",
+	"./web/interop",
+	"./web/scheduler",
+	"./web/vitals",
+	"./replay",
 }
 
 var wasmTestPackages = []string{
 	"./sanitize",
 	"./internal/errcode",
 	"./internal/devhook",
+	"./internal/simdfast",
 	"./internal/view",
 	"./rx",
 	"./h",
 	"./css",
+	"./css/tw",
 	"./head",
 	"./validate",
 	"./i18n",
@@ -90,6 +102,13 @@ var wasmTestPackages = []string{
 	"./parallel",
 	"./web/crypto",
 	"./web/intl",
+	"./web/observers",
+	"./web/device",
+	"./web/storage",
+	"./web/storage/idb",
+	"./web/interop",
+	"./web/scheduler",
+	"./web/vitals",
 }
 
 var bannedWasmDeps = []string{
@@ -141,14 +160,32 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return cmdWasmDeps(rest, stdout)
 	case "wasm-test":
 		return cmdWasmTest(rest, stdout, stderr)
+	case "simd-test":
+		return cmdSIMDTest(rest, stdout, stderr)
 	case "wasm-examples":
 		return cmdWasmExamples(rest, stdout)
 	case "coverage":
 		return cmdCoverage(rest, stdout)
 	case "verify-tag":
 		return cmdVerifyTag(rest, stdout)
+	case "verify-bench-commit":
+		return runVerifyBenchCommitTo(rest, stdout)
+	case "sbom":
+		return runSBOMTo(rest, stdout)
 	case "bench-report":
 		return cmdBenchReport(rest, stdout)
+	case "bench-gate":
+		return runBenchGateTo(rest, stdout)
+	case "mutate":
+		return runMutateTo(rest, stdout)
+	case "size-report":
+		return runSizeReportTo(rest, stdout)
+	case "claims-check":
+		return runClaimsCheckTo(rest, stdout)
+	case "apidiff":
+		return runAPIDiffTo(rest, stdout)
+	case "soak":
+		return runSoakTo(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -165,10 +202,19 @@ Subcommands:
   hygiene        Check gofmt, VERSION SemVer, zero-dep root go.mod, and stray root files
   wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
+  simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
   wasm-examples  Build all 10 examples/*/client for js/wasm and enforce size ceilings
   coverage       Parse a Go coverprofile and enforce minimum statement coverage
-  verify-tag     Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
-  bench-report   Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates`)
+  verify-tag          Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
+  verify-bench-commit Verify bench/vs-react/results-compare.json gitCommit is an ancestor of HEAD with no code drift
+  sbom                Generate a CycloneDX 1.5 JSON SBOM via go list -m -json all (zero external tools)
+  bench-report        Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates
+  bench-gate          Enforce DOM parity, per-scenario (<=15%) and geomean (<=10%) regression gates vs baseline.json
+  mutate         Run AST-level -overlay mutation testing across critical-path packages
+  size-report    Build production Wasm bundles, enforce size ceilings, and print per-package byte attribution
+  claims-check   Verify every Verified claim in docs/CLAIMS_LEDGER.md links to an existing file/test symbol
+  apidiff        Extract or diff Tier-1 frozen exported Go API surfaces against docs/api-v1-snapshot.json
+  soak           Run randomized multi-thousand-iteration leak & stability soak tests`)
 }
 
 // --- hygiene ---
@@ -617,6 +663,170 @@ func cleanWasmTestEnv(environ []string) []string {
 	return out
 }
 
+// --- simd-test ---
+
+var simdTestPackages = []string{
+	"./internal/simdfast",
+	"./app",
+	"./css",
+	"./scale-demo",
+}
+
+var simdWasmTestPackages = []string{
+	"./internal/simdfast",
+	"./css",
+}
+
+var simdWasmDepsPackages = []string{
+	"./internal/simdfast",
+	"./app",
+	"./css",
+}
+
+func withEnvOverrides(environ []string, overrides ...string) []string {
+	overrideKeys := make(map[string]bool, len(overrides))
+	for _, ov := range overrides {
+		if k, _, ok := strings.Cut(ov, "="); ok && k != "" {
+			overrideKeys[strings.ToUpper(k)] = true
+		}
+	}
+	out := make([]string, 0, len(environ)+len(overrides))
+	for _, entry := range environ {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || k == "" {
+			continue
+		}
+		if overrideKeys[strings.ToUpper(k)] {
+			continue
+		}
+		out = append(out, entry)
+	}
+	out = append(out, overrides...)
+	return out
+}
+
+func cmdSIMDTest(args []string, stdout, stderr io.Writer) error {
+	fsFlags := flag.NewFlagSet("simd-test", flag.ContinueOnError)
+	rootFlag := fsFlags.String("root", ".", "repository root directory")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	rootDir, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		return err
+	}
+
+	// 1. Host differential tests with GOEXPERIMENT=simd.
+	fmt.Fprintf(stdout, "==> [1/4] Host GOEXPERIMENT=simd differential tests (%s/%s)\n", runtime.GOOS, runtime.GOARCH)
+	var hostBuf bytes.Buffer
+	hostArgs := append([]string{"test", "-v", "-count=1"}, simdTestPackages...)
+	hostCmd := exec.Command("go", hostArgs...)
+	hostCmd.Dir = rootDir
+	hostCmd.Env = withEnvOverrides(os.Environ(), "GOEXPERIMENT=simd")
+	hostCmd.Stdout = io.MultiWriter(stdout, &hostBuf)
+	hostCmd.Stderr = stderr
+	if err := hostCmd.Run(); err != nil {
+		return fmt.Errorf("simd-test host failed: %w", err)
+	}
+	if runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" {
+		if !strings.Contains(hostBuf.String(), "simdfast.Enabled = true") {
+			return errors.New("simd-test host: expected simdfast.Enabled = true in test output")
+		}
+	}
+
+	// 2. Cross-compile GOEXPERIMENT=simd across linux/amd64, linux/arm64, and js/wasm.
+	fmt.Fprintln(stdout, "==> [2/4] Cross-compiling GOEXPERIMENT=simd (linux/amd64, linux/arm64, js/wasm)")
+	targets := []struct {
+		goos   string
+		goarch string
+	}{
+		{goos: "linux", goarch: "amd64"},
+		{goos: "linux", goarch: "arm64"},
+		{goos: "js", goarch: "wasm"},
+	}
+	for _, tgt := range targets {
+		buildArgs := append([]string{"build"}, simdTestPackages...)
+		buildCmd := exec.Command("go", buildArgs...)
+		buildCmd.Dir = rootDir
+		buildCmd.Env = withEnvOverrides(
+			os.Environ(),
+			"GOOS="+tgt.goos,
+			"GOARCH="+tgt.goarch,
+			"GOEXPERIMENT=simd",
+		)
+		if out, err := buildCmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("simd-test cross-build %s/%s failed: %w\n%s", tgt.goos, tgt.goarch, err, strings.TrimSpace(string(out)))
+		}
+		fmt.Fprintf(stdout, "    cross-build %s/%s (GOEXPERIMENT=simd): PASS\n", tgt.goos, tgt.goarch)
+	}
+
+	// 3. Run real Node Wasm simd128 tests via tools/gowasmexec.
+	fmt.Fprintln(stdout, "==> [3/4] Running GOOS=js GOARCH=wasm GOEXPERIMENT=simd tests in Node via gowasmexec")
+	tmpDir, err := os.MkdirTemp("", "fw-simd-gowasmexec-*")
+	if err != nil {
+		return fmt.Errorf("create temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	binName := "gowasmexec"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	execBin := filepath.Join(tmpDir, binName)
+
+	buildExecCmd := exec.Command("go", "build", "-o", execBin, "./tools/gowasmexec")
+	buildExecCmd.Dir = rootDir
+	if out, err := buildExecCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build tools/gowasmexec: %w\n%s", err, strings.TrimSpace(string(out)))
+	}
+
+	var wasmBuf bytes.Buffer
+	wasmArgs := append([]string{"test", "-v", "-exec", execBin, "-count=1"}, simdWasmTestPackages...)
+	wasmCmd := exec.Command("go", wasmArgs...)
+	wasmCmd.Dir = rootDir
+	wasmCmd.Env = withEnvOverrides(cleanWasmTestEnv(os.Environ()), "GOEXPERIMENT=simd")
+	wasmCmd.Stdout = io.MultiWriter(stdout, &wasmBuf)
+	wasmCmd.Stderr = stderr
+	if err := wasmCmd.Run(); err != nil {
+		return fmt.Errorf("simd-test js/wasm failed: %w", err)
+	}
+	if !strings.Contains(wasmBuf.String(), "simdfast.Enabled = true") {
+		return errors.New("simd-test js/wasm: expected simdfast.Enabled = true in Node Wasm simd128 test output")
+	}
+
+	// 4. Verify GOEXPERIMENT=simd js/wasm dependency purity (zero banned imports).
+	fmt.Fprintln(stdout, "==> [4/4] Verifying GOOS=js GOARCH=wasm GOEXPERIMENT=simd dependency purity")
+	listArgs := append([]string{"list", "-json"}, simdWasmDepsPackages...)
+	listCmd := exec.Command("go", listArgs...)
+	listCmd.Dir = rootDir
+	listCmd.Env = withEnvOverrides(os.Environ(), "GOOS=js", "GOARCH=wasm", "GOEXPERIMENT=simd")
+	var listOut bytes.Buffer
+	var listErr bytes.Buffer
+	listCmd.Stdout = &listOut
+	listCmd.Stderr = &listErr
+	if err := listCmd.Run(); err != nil {
+		return fmt.Errorf("simd-test go list -json (js/wasm): %w: %s", err, strings.TrimSpace(listErr.String()))
+	}
+	pkgs, err := decodeGoListPackages(&listOut)
+	if err != nil {
+		return err
+	}
+	rows, failed := auditWasmDeps(pkgs)
+	for _, r := range rows {
+		status := "OK"
+		if len(r.Violations) > 0 {
+			status = "BANNED: " + strings.Join(r.Violations, ", ")
+		}
+		fmt.Fprintf(stdout, "    %-48s %4d deps  %s\n", r.ImportPath, r.TotalDeps, status)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("simd-test wasm dependency purity violated: %s", strings.Join(failed, "; "))
+	}
+
+	fmt.Fprintln(stdout, "simd-test: PASS")
+	return nil
+}
+
 // --- wasm-examples ---
 
 type exampleBuildSize struct {
@@ -687,16 +897,16 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 68))
 
 	var ceilingErrs []string
-	for _, r := range results {
+	var counterResult *exampleBuildSize
+	for i := range results {
+		r := results[i]
 		status := "PASS"
 		if r.Name == "01-counter" {
-			if r.RawBytes > maxCounterRawSize {
-				status = fmt.Sprintf("FAIL (raw > %.2f MiB)", float64(maxCounterRawSize)/miB)
-				ceilingErrs = append(ceilingErrs, fmt.Sprintf("%s raw=%d > max=%d", r.Pkg, r.RawBytes, maxCounterRawSize))
-			} else if r.GzipBytes > maxCounterGzSize {
-				status = fmt.Sprintf("FAIL (gzip > %.2f MiB)", float64(maxCounterGzSize)/miB)
-				ceilingErrs = append(ceilingErrs, fmt.Sprintf("%s gzip=%d > max=%d", r.Pkg, r.GzipBytes, maxCounterGzSize))
-			}
+			cp := r
+			counterResult = &cp
+			var errs []string
+			status, errs = evaluateCounterSizeBudget(r.Pkg, r.RawBytes, r.GzipBytes, maxCounterRawSize, maxCounterGzSize)
+			ceilingErrs = append(ceilingErrs, errs...)
 		}
 		rawStr := fmt.Sprintf("%.2f MiB", float64(r.RawBytes)/miB)
 		gzStr := fmt.Sprintf("%.2f MiB", float64(r.GzipBytes)/miB)
@@ -704,12 +914,108 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 		fmt.Fprintf(&md, "| `%s` | %s (%d B) | %s (%d B) | %s |\n", r.Name, rawStr, r.RawBytes, gzStr, r.GzipBytes, status)
 	}
 	md.WriteString("\n")
+
+	if counterResult != nil {
+		if err := reportCounterSizeAttribution(rootDir, tmpDir, *counterResult, stdout, &md); err != nil {
+			fmt.Fprintf(stdout, "warning: 01-counter symbol attribution unavailable: %v\n", err)
+		}
+	}
+
 	appendStepSummary(md.String())
 
 	if len(ceilingErrs) > 0 {
 		return fmt.Errorf("wasm example size ceiling exceeded: %s", strings.Join(ceilingErrs, "; "))
 	}
 	fmt.Fprintf(stdout, "wasm-examples: PASS (%d examples built)\n", len(results))
+	return nil
+}
+
+func evaluateCounterSizeBudget(pkg string, rawBytes, gzBytes, maxRaw, maxGz int64) (string, []string) {
+	var parts []string
+	var errs []string
+	if rawBytes > maxRaw {
+		parts = append(parts, fmt.Sprintf("raw %.3f > %.2f MiB", float64(rawBytes)/miB, float64(maxRaw)/miB))
+		errs = append(errs, fmt.Sprintf("%s raw=%d B (%.3f MiB) > max=%d B (%.2f MiB)",
+			pkg, rawBytes, float64(rawBytes)/miB, maxRaw, float64(maxRaw)/miB))
+	}
+	if gzBytes > maxGz {
+		parts = append(parts, fmt.Sprintf("gzip %.3f > %.2f MiB", float64(gzBytes)/miB, float64(maxGz)/miB))
+		errs = append(errs, fmt.Sprintf("%s gzip=%d B (%.3f MiB) > max=%d B (%.2f MiB)",
+			pkg, gzBytes, float64(gzBytes)/miB, maxGz, float64(maxGz)/miB))
+	}
+	if len(parts) > 0 {
+		return "FAIL (" + strings.Join(parts, "; ") + ")", errs
+	}
+	return "PASS", nil
+}
+
+func reportCounterSizeAttribution(rootDir, tmpDir string, r exampleBuildSize, stdout io.Writer, md *strings.Builder) error {
+	rawDelta := maxCounterRawSize - r.RawBytes
+	gzDelta := maxCounterGzSize - r.GzipBytes
+	fmt.Fprintf(stdout, "\n01-counter Production Budget (hard ceilings):\n")
+	fmt.Fprintf(stdout, "  Raw : %9d B (%.3f MiB) / budget %9d B (%.2f MiB) [headroom %+d B]\n",
+		r.RawBytes, float64(r.RawBytes)/miB, maxCounterRawSize, float64(maxCounterRawSize)/miB, rawDelta)
+	fmt.Fprintf(stdout, "  Gzip: %9d B (%.3f MiB) / budget %9d B (%.2f MiB) [headroom %+d B]\n",
+		r.GzipBytes, float64(r.GzipBytes)/miB, maxCounterGzSize, float64(maxCounterGzSize)/miB, gzDelta)
+
+	wasmEnv := append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	depsCmd := exec.Command("go", "list", "-deps", "-tags", "production", r.Pkg)
+	depsCmd.Dir = rootDir
+	depsCmd.Env = wasmEnv
+	depsOut, err := depsCmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("go list -deps %s: %w", r.Pkg, err)
+	}
+	var knownPkgs []string
+	for _, line := range strings.Split(string(depsOut), "\n") {
+		if p := strings.TrimSpace(line); p != "" {
+			knownPkgs = append(knownPkgs, p)
+		}
+	}
+
+	unstrippedWasm := filepath.Join(tmpDir, "01-counter-unstripped.wasm")
+	buildCmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-o", unstrippedWasm, r.Pkg)
+	buildCmd.Dir = rootDir
+	buildCmd.Env = wasmEnv
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build unstripped %s: %w: %s", r.Pkg, err, strings.TrimSpace(string(out)))
+	}
+	defer func() { _ = os.Remove(unstrippedWasm) }()
+
+	rows, totalSymBytes, err := attributeWasmSymbols(unstrippedWasm, knownPkgs)
+	if err != nil {
+		return err
+	}
+	limit := 10
+	if len(rows) < limit {
+		limit = len(rows)
+	}
+	fmt.Fprintf(stdout, "\nTop-%d Package Code Attribution for 01-counter (%d deps, %.1f KiB attributed):\n",
+		limit, len(knownPkgs), float64(totalSymBytes)/1024.0)
+	fmt.Fprintf(stdout, "%-52s %10s %8s %7s\n", "PACKAGE", "BYTES", "SYMS", "SHARE")
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 82))
+	if md != nil {
+		fmt.Fprintf(md, "#### `01-counter` Production Budget & Top-%d Package Attribution\n\n", limit)
+		fmt.Fprintf(md, "- **Raw**: `%d B` (`%.3f MiB`) / budget `%d B` (`%.2f MiB`), headroom `%+d B`\n",
+			r.RawBytes, float64(r.RawBytes)/miB, maxCounterRawSize, float64(maxCounterRawSize)/miB, rawDelta)
+		fmt.Fprintf(md, "- **Gzip**: `%d B` (`%.3f MiB`) / budget `%d B` (`%.2f MiB`), headroom `%+d B`\n\n",
+			r.GzipBytes, float64(r.GzipBytes)/miB, maxCounterGzSize, float64(maxCounterGzSize)/miB, gzDelta)
+		md.WriteString("| Package | Code Bytes | Symbols | Share |\n|---|---:|---:|---:|\n")
+	}
+	for i := 0; i < limit; i++ {
+		row := rows[i]
+		share := 0.0
+		if totalSymBytes > 0 {
+			share = 100.0 * float64(row.Bytes) / float64(totalSymBytes)
+		}
+		fmt.Fprintf(stdout, "%-52s %10d %8d %6.1f%%\n", row.Pkg, row.Bytes, row.Count, share)
+		if md != nil {
+			fmt.Fprintf(md, "| `%s` | %d | %d | %.1f%% |\n", row.Pkg, row.Bytes, row.Count, share)
+		}
+	}
+	if md != nil {
+		md.WriteString("\n")
+	}
 	return nil
 }
 
@@ -751,6 +1057,7 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("coverage", flag.ContinueOnError)
 	profilePath := fsFlags.String("profile", "", "path to go test -coverprofile output")
 	minPct := fsFlags.Float64("min", 80.0, "minimum required total statement coverage percentage")
+	excludeFlag := fsFlags.String("exclude", "", "comma-separated relative package path prefixes to exclude from the coverage gate (e.g. examples/,site,scale-demo)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
@@ -762,9 +1069,30 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read coverage profile: %w", err)
 	}
-	rows, total, err := parseCoverProfile(string(raw))
+	allRows, _, err := parseCoverProfile(string(raw))
 	if err != nil {
 		return err
+	}
+
+	var excludes []string
+	for _, part := range strings.Split(*excludeFlag, ",") {
+		p := strings.TrimSpace(part)
+		if p != "" {
+			excludes = append(excludes, p)
+		}
+	}
+
+	rows := make([]pkgCoverage, 0, len(allRows))
+	total := pkgCoverage{Pkg: "TOTAL"}
+	excludedCount := 0
+	for _, r := range allRows {
+		if matchesCoverageExclude(r.Pkg, excludes) {
+			excludedCount++
+			continue
+		}
+		rows = append(rows, r)
+		total.Stmts += r.Stmts
+		total.Covered += r.Covered
 	}
 	if total.Stmts == 0 {
 		return errors.New("coverage profile contains 0 statements")
@@ -772,6 +1100,9 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 
 	var md strings.Builder
 	md.WriteString(fmt.Sprintf("### Native Go Statement Coverage (Floor: %.1f%%)\n\n", *minPct))
+	if excludedCount > 0 {
+		md.WriteString(fmt.Sprintf("_Excluded %d non-library package(s) matching `--exclude=%s`._\n\n", excludedCount, *excludeFlag))
+	}
 	md.WriteString("| Package | Statements | Covered | Coverage |\n")
 	md.WriteString("|---|---:|---:|---:|\n")
 
@@ -791,6 +1122,26 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "coverage: PASS (%.1f%% >= %.1f%%)\n", total.Pct(), *minPct)
 	return nil
+}
+
+func matchesCoverageExclude(pkg string, excludes []string) bool {
+	if len(excludes) == 0 {
+		return false
+	}
+	const modPrefix = "github.com/monstercameron/GoWebFrameWerks/"
+	rel := strings.TrimPrefix(pkg, modPrefix)
+	for _, ex := range excludes {
+		if strings.HasSuffix(ex, "/") {
+			if strings.HasPrefix(rel, ex) || strings.HasPrefix(pkg, ex) {
+				return true
+			}
+			continue
+		}
+		if rel == ex || strings.HasPrefix(rel, ex+"/") || pkg == ex || strings.HasPrefix(pkg, ex+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCoverProfile(content string) ([]pkgCoverage, pkgCoverage, error) {
@@ -941,6 +1292,7 @@ func cmdBenchReport(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("bench-report", flag.ContinueOnError)
 	comparePath := fsFlags.String("compare", "bench/vs-react/results-compare.json", "path to results-compare.json")
 	strict2x := fsFlags.Bool("strict-2x", false, "require >= 2.0x speedup on every scenario")
+	parityOnly := fsFlags.Bool("parity-only", false, "enforce strict 23/23 DOM parity without failing on <1.0x vs React (pair with bench-gate for mount regression gating)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
@@ -949,10 +1301,14 @@ func cmdBenchReport(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read bench compare file: %w", err)
 	}
-	return evaluateBenchReport(raw, *strict2x, stdout)
+	return evaluateBenchReportWithMode(raw, *strict2x, *parityOnly, stdout)
 }
 
 func evaluateBenchReport(raw []byte, strict2x bool, stdout io.Writer) error {
+	return evaluateBenchReportWithMode(raw, strict2x, false, stdout)
+}
+
+func evaluateBenchReportWithMode(raw []byte, strict2x bool, parityOnly bool, stdout io.Writer) error {
 	var rep benchCompareFile
 	if err := json.Unmarshal(raw, &rep); err != nil {
 		return fmt.Errorf("parse bench compare json: %w", err)
@@ -969,7 +1325,9 @@ func evaluateBenchReport(raw []byte, strict2x bool, stdout io.Writer) error {
 
 	var md strings.Builder
 	mode := "VM-safe (>= 1.0x median, strict DOM parity)"
-	if strict2x {
+	if parityOnly && !strict2x {
+		mode = "strict DOM parity + honest speedup telemetry (use bench-gate for regression gating)"
+	} else if strict2x {
 		mode = "strict (>= 2.0x median on all scenarios, strict DOM parity)"
 	}
 	md.WriteString(fmt.Sprintf("### GoWebFrameWerks vs React 19.2.4 (%s)\n\n", mode))
@@ -1003,8 +1361,13 @@ func evaluateBenchReport(raw []byte, strict2x bool, stdout io.Writer) error {
 		case !c.DOMParity:
 			status = "FAIL (parity)"
 		case c.SpeedupRatio < 1.0:
-			status = "FAIL (<1.0x)"
-			speedFails = append(speedFails, fmt.Sprintf("%s=%.2fx", name, c.SpeedupRatio))
+			if parityOnly && !strict2x {
+				status = "WARN (<1.0x)"
+				warnCount++
+			} else {
+				status = "FAIL (<1.0x)"
+				speedFails = append(speedFails, fmt.Sprintf("%s=%.2fx", name, c.SpeedupRatio))
+			}
 		case c.SpeedupRatio < 2.0:
 			if strict2x {
 				status = "FAIL (<2.0x)"

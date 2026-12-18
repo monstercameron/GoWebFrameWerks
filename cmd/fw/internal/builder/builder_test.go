@@ -168,8 +168,13 @@ func TestLoaderJSAndDockerfile(t *testing.T) {
 	if !strings.Contains(loader, "WorkerGlobalScope") || !strings.Contains(loader, "instantiateStreaming") {
 		t.Fatalf("LoaderJS missing worker or instantiateStreaming support")
 	}
-	if !strings.Contains(loader, "buildHash") || !strings.Contains(loader, "data-fw-build") {
-		t.Fatalf("LoaderJS must expose buildHash from wasm filename or data-fw-build")
+	if !strings.Contains(loader, "buildHash") || !strings.Contains(loader, "data-fw-build") || !strings.Contains(loader, `meta("fw-build") ||`) {
+		t.Fatalf("LoaderJS must expose buildHash from meta(\"fw-build\"), data-fw-build, or wasm filename")
+	}
+	for _, want := range []string{"spawnWorker()", "wasmModule", "wasmExecURL", "buildHash"} {
+		if !strings.Contains(loader, want) {
+			t.Fatalf("LoaderJS missing %q in window.__FW_LOADER__", want)
+		}
 	}
 	df := DockerfileTemplate("./cmd/server")
 	if !strings.Contains(df, "FROM scratch") || !strings.Contains(df, "CGO_ENABLED=0") {
@@ -274,5 +279,99 @@ func TestExportRejectsDistSymlinkEscape(t *testing.T) {
 		Config:  cfg,
 	}); err == nil {
 		t.Fatalf("expected Export() to reject symlink/junction inside distDir")
+	}
+}
+
+func TestWasmBuildEnvSIMD(t *testing.T) {
+	lookup := func(env []string, key string) (string, bool) {
+		prefix := key + "="
+		for _, entry := range env {
+			if strings.HasPrefix(entry, prefix) {
+				return strings.TrimPrefix(entry, prefix), true
+			}
+		}
+		return "", false
+	}
+
+	base := []string{"PATH=/usr/bin", "GOOS=linux", "GOARCH=amd64"}
+
+	// 1. Dev profile without SIMD: no GOEXPERIMENT.
+	envDev := wasmBuildEnv(base, BuildOptions{Profile: ProfileDev})
+	if v, ok := lookup(envDev, "GOEXPERIMENT"); ok {
+		t.Fatalf("dev without SIMD should not set GOEXPERIMENT, got %q", v)
+	}
+	if v, _ := lookup(envDev, "GOOS"); v != "js" {
+		t.Fatalf("GOOS = %q, want js", v)
+	}
+	if v, _ := lookup(envDev, "GOARCH"); v != "wasm" {
+		t.Fatalf("GOARCH = %q, want wasm", v)
+	}
+
+	// 2. Dev profile with opts.SIMD: GOEXPERIMENT=simd.
+	envDevSIMD := wasmBuildEnv(base, BuildOptions{Profile: ProfileDev, SIMD: true})
+	if v, ok := lookup(envDevSIMD, "GOEXPERIMENT"); !ok || v != "simd" {
+		t.Fatalf("dev + opts.SIMD GOEXPERIMENT = %q (%v), want simd", v, ok)
+	}
+
+	// 3. Dev profile with Config.Build.SIMD: GOEXPERIMENT=simd.
+	cfgSIMD := config.Default()
+	cfgSIMD.Build.SIMD = true
+	envCfgSIMD := wasmBuildEnv(base, BuildOptions{Profile: ProfileDev, Config: cfgSIMD})
+	if v, ok := lookup(envCfgSIMD, "GOEXPERIMENT"); !ok || v != "simd" {
+		t.Fatalf("dev + config.Build.SIMD GOEXPERIMENT = %q (%v), want simd", v, ok)
+	}
+
+	// 4. Release profile with SIMD: merges nojsonv2 and simd cleanly.
+	envRelSIMD := wasmBuildEnv(base, BuildOptions{Profile: ProfileRelease, SIMD: true})
+	if v, ok := lookup(envRelSIMD, "GOEXPERIMENT"); !ok || v != "nojsonv2,simd" {
+		t.Fatalf("release + SIMD GOEXPERIMENT = %q (%v), want nojsonv2,simd", v, ok)
+	}
+
+	// 5. Existing GOEXPERIMENT in base env merges cleanly without duplicates.
+	baseWithExp := append(append([]string(nil), base...), "GOEXPERIMENT=arenas,simd")
+	envMerged := wasmBuildEnv(baseWithExp, BuildOptions{Profile: ProfileRelease, SIMD: true})
+	if v, ok := lookup(envMerged, "GOEXPERIMENT"); !ok || v != "arenas,simd,nojsonv2" {
+		t.Fatalf("merged GOEXPERIMENT = %q (%v), want arenas,simd,nojsonv2", v, ok)
+	}
+}
+
+func TestWasmOptArgsSharedFeatureFlags(t *testing.T) {
+	hasFlag := func(args []string, want string) bool {
+		for _, a := range args {
+			if a == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	shared := []string{
+		"--enable-bulk-memory",
+		"--enable-sign-ext",
+		"--enable-mutable-globals",
+		"--enable-nontrapping-float-to-int",
+	}
+
+	p1, p2 := wasmOptArgs(false, "app.sym", "raw.wasm", "dbg.wasm", "final.wasm")
+	for _, flag := range shared {
+		if !hasFlag(p1, flag) {
+			t.Errorf("pass1 missing shared flag %q: %v", flag, p1)
+		}
+		if !hasFlag(p2, flag) {
+			t.Errorf("pass2 missing shared flag %q: %v", flag, p2)
+		}
+	}
+	if hasFlag(p1, "--enable-simd") || hasFlag(p2, "--enable-simd") {
+		t.Errorf("unexpected --enable-simd when simdEnabled=false: p1=%v p2=%v", p1, p2)
+	}
+
+	p1SIMD, p2SIMD := wasmOptArgs(true, "app.sym", "raw.wasm", "dbg.wasm", "final.wasm")
+	for _, flag := range append(append([]string(nil), shared...), "--enable-simd") {
+		if !hasFlag(p1SIMD, flag) {
+			t.Errorf("pass1 (SIMD) missing flag %q: %v", flag, p1SIMD)
+		}
+		if !hasFlag(p2SIMD, flag) {
+			t.Errorf("pass2 (SIMD) missing flag %q: %v", flag, p2SIMD)
+		}
 	}
 }

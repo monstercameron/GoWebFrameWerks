@@ -31,7 +31,18 @@ var (
 	ErrNoCodec = errors.New("pwa: no codec configured for type")
 	// ErrQueuePaused indicates the mutation queue is paused awaiting re-authentication.
 	ErrQueuePaused = errors.New("pwa: mutation queue paused (401/403)")
+	// ErrInvalidSyncTag indicates an empty background sync tag.
+	ErrInvalidSyncTag = errors.New("pwa: sync tag must not be empty")
+	// ErrInvalidSyncInterval indicates a non-positive periodic background sync interval.
+	ErrInvalidSyncInterval = errors.New("pwa: periodic sync minInterval must be positive")
 )
+
+// LaunchParams describes parameters delivered by the Web Launch Handler API
+// (window.launchQueue) when an installed PWA handles a launch or file open.
+type LaunchParams struct {
+	TargetURL string
+	FileNames []string
+}
 
 // ClearUserCaches deletes user/API caches on logout while preserving static
 // build precaches (prefixed with "fw-precache-").
@@ -153,12 +164,19 @@ func NewMutationQueue[T any](ctx context.Context, opts MutationQueueOpts[T]) (*M
 	q.leader = newLeaderCoord(ctx, q.lockName, func() {
 		q.reloadFromStorage()
 	})
-	rx.OnCleanup(ctx, func() {
+	onBackgroundSync(ctx, q.syncTag(), func() {
+		_ = q.Flush(ctx)
+	})
+	registerCleanup(ctx, func() {
 		if q.leader != nil {
 			q.leader.close()
 		}
 	})
 	return q, nil
+}
+
+func (q *MutationQueue[T]) syncTag() string {
+	return "fw-mq-" + q.opts.Name
 }
 
 // PendingCount returns the reactive count of pending mutations in the queue.
@@ -201,6 +219,7 @@ func (q *MutationQueue[T]) Enqueue(ctx context.Context, item T) error {
 	q.mu.Unlock()
 	q.commitPersist(raw, count)
 	q.leader.notify()
+	registerBackgroundSyncBestEffort(ctx, q.syncTag())
 	return nil
 }
 
@@ -429,6 +448,28 @@ func (q *MutationQueue[T]) reloadFromStorage() {
 	n := len(restored)
 	q.mu.Unlock()
 	q.pendingSig.Set(n)
+}
+
+func registerCleanup(ctx context.Context, fn func()) {
+	if fn == nil || ctx == nil {
+		return
+	}
+	var once sync.Once
+	run := func() {
+		once.Do(fn)
+	}
+	var stopAfter func() bool
+	if ctx.Done() != nil {
+		stopAfter = context.AfterFunc(ctx, run)
+	}
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(func() {
+			if stopAfter != nil {
+				stopAfter()
+			}
+			run()
+		})
+	}
 }
 
 func defaultSleep(ctx context.Context, d time.Duration) error {

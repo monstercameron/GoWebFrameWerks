@@ -5,11 +5,14 @@ package idb
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall/js"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -26,25 +29,59 @@ func WithManager(ctx context.Context, _ *Manager) context.Context {
 	return ctx
 }
 
-// DB represents an opened browser IndexedDB database.
+// SetOpenError is a no-op on js/wasm (real IndexedDB errors come from the browser).
+func (m *Manager) SetOpenError(_ error) {}
+
+var (
+	wasmFallbackMu  sync.Mutex
+	wasmFallbackDBs = make(map[string]*memDBData)
+)
+
+// DB represents an opened browser IndexedDB database (or degraded in-memory fallback).
 type DB struct {
 	name     string
 	jsDB     js.Value
+	mem      *memDBData // non-nil when opened in degraded in-memory mode
 	outdated *rx.Signal[bool]
 	mu       sync.Mutex
 	closed   bool
 	verCb    js.Func
 }
 
-// Upgrader provides schema mutation operations during IDBOpenDBRequest.onupgradeneeded.
+type backfillJob struct {
+	store string
+	fn    func(key string, val []byte) ([]byte, bool, error)
+}
+
+// Upgrader provides schema mutation operations during IDBOpenDBRequest.onupgradeneeded
+// or degraded in-memory fallback migrations.
 type Upgrader struct {
-	jsDB   js.Value
-	tx     js.Value
-	setErr func(error)
+	jsDB      js.Value
+	tx        js.Value
+	setErr    func(error)
+	abandoned *atomic.Bool
+	memStores map[string]*memStore
+	pending   []backfillJob
+}
+
+func jsCallRecover(fn func() js.Value) (val js.Value, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if je, ok := r.(js.Error); ok {
+				err = errors.New("idb: " + je.Error())
+				return
+			}
+			panic(r)
+		}
+	}()
+	return fn(), nil
 }
 
 // CreateStore creates an object store on the upgrading database.
 func (u *Upgrader) CreateStore(s StoreSchema) error {
+	if u.memStores != nil {
+		return memCreateStore(u.memStores, s)
+	}
 	if s.Name == "" {
 		return ErrInvalidName
 	}
@@ -55,46 +92,94 @@ func (u *Upgrader) CreateStore(s StoreSchema) error {
 	if s.AutoIncrement {
 		opts.Set("autoIncrement", true)
 	}
-	u.jsDB.Call("createObjectStore", s.Name, opts)
-	return nil
+	_, err := jsCallRecover(func() js.Value {
+		return u.jsDB.Call("createObjectStore", s.Name, opts)
+	})
+	return err
 }
 
 // DeleteStore deletes an object store from the upgrading database.
 func (u *Upgrader) DeleteStore(name string) error {
-	u.jsDB.Call("deleteObjectStore", name)
-	return nil
+	if u.memStores != nil {
+		return memDeleteStore(u.memStores, name)
+	}
+	_, err := jsCallRecover(func() js.Value {
+		return u.jsDB.Call("deleteObjectStore", name)
+	})
+	return err
 }
 
 // AddIndex creates a secondary index on store during upgrade.
 func (u *Upgrader) AddIndex(store string, idx IndexSchema) error {
+	if u.memStores != nil {
+		return memAddIndex(u.memStores, store, idx)
+	}
 	if idx.Name == "" {
 		return ErrInvalidName
 	}
-	os := u.tx.Call("objectStore", store)
 	opts := js.Global().Get("Object").New()
 	opts.Set("unique", idx.Unique)
 	kp := idx.KeyPath
 	if kp == "" {
 		kp = idx.Name
 	}
-	os.Call("createIndex", idx.Name, kp, opts)
-	return nil
+	_, err := jsCallRecover(func() js.Value {
+		os := u.tx.Call("objectStore", store)
+		return os.Call("createIndex", idx.Name, kp, opts)
+	})
+	return err
 }
 
 // DeleteIndex deletes a secondary index from store during upgrade.
 func (u *Upgrader) DeleteIndex(store, name string) error {
-	os := u.tx.Call("objectStore", store)
-	os.Call("deleteIndex", name)
-	return nil
+	if u.memStores != nil {
+		return memDeleteIndex(u.memStores, store, name)
+	}
+	_, err := jsCallRecover(func() js.Value {
+		os := u.tx.Call("objectStore", store)
+		return os.Call("deleteIndex", name)
+	})
+	return err
 }
 
 // Backfill iterates records in store using an IDB cursor inside the upgrade transaction.
+// Pending backfills run sequentially before any subsequent migration version executes.
 func (u *Upgrader) Backfill(store string, fn func(key string, val []byte) ([]byte, bool, error)) error {
+	if u.memStores != nil {
+		return memBackfill(u.memStores, store, fn)
+	}
 	if fn == nil {
 		return nil
 	}
-	os := u.tx.Call("objectStore", store)
-	req := os.Call("openCursor")
+	if _, err := jsCallRecover(func() js.Value {
+		return u.tx.Call("objectStore", store)
+	}); err != nil {
+		return err
+	}
+	u.pending = append(u.pending, backfillJob{store: store, fn: fn})
+	return nil
+}
+
+func (u *Upgrader) runBackfills(jobs []backfillJob, onDone func()) {
+	if len(jobs) == 0 {
+		if onDone != nil {
+			onDone()
+		}
+		return
+	}
+	job := jobs[0]
+	rest := jobs[1:]
+	req, err := jsCallRecover(func() js.Value {
+		os := u.tx.Call("objectStore", job.store)
+		return os.Call("openCursor")
+	})
+	if err != nil {
+		if u.setErr != nil {
+			u.setErr(err)
+		}
+		safeAbortJS(u.tx)
+		return
+	}
 	var onSuccess, onError js.Func
 	var once sync.Once
 	cleanup := func() {
@@ -105,15 +190,21 @@ func (u *Upgrader) Backfill(store string, fn func(key string, val []byte) ([]byt
 			onError.Release()
 		})
 	}
-	onSuccess = js.FuncOf(func(_ js.Value, args []js.Value) any {
+	onSuccess = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		if u.abandoned != nil && u.abandoned.Load() {
+			cleanup()
+			safeAbortJS(u.tx)
+			return nil
+		}
 		cursor := req.Get("result")
 		if cursor.IsNull() || cursor.IsUndefined() {
 			cleanup()
+			u.runBackfills(rest, onDone)
 			return nil
 		}
 		key := cursor.Get("key").String()
 		valBytes := jsToBytes(cursor.Get("value"))
-		updated, changed, err := fn(key, valBytes)
+		updated, changed, err := job.fn(key, valBytes)
 		if err != nil {
 			if u.setErr != nil {
 				u.setErr(err)
@@ -123,9 +214,27 @@ func (u *Upgrader) Backfill(store string, fn func(key string, val []byte) ([]byt
 			return nil
 		}
 		if changed {
-			cursor.Call("update", bytesToJS(updated))
+			if _, err := jsCallRecover(func() js.Value {
+				return cursor.Call("update", bytesToJS(updated))
+			}); err != nil {
+				if u.setErr != nil {
+					u.setErr(err)
+				}
+				cleanup()
+				safeAbortJS(u.tx)
+				return nil
+			}
 		}
-		cursor.Call("continue")
+		if _, err := jsCallRecover(func() js.Value {
+			return cursor.Call("continue")
+		}); err != nil {
+			if u.setErr != nil {
+				u.setErr(err)
+			}
+			cleanup()
+			safeAbortJS(u.tx)
+			return nil
+		}
 		return nil
 	})
 	onError = js.FuncOf(func(_ js.Value, _ []js.Value) any {
@@ -133,16 +242,38 @@ func (u *Upgrader) Backfill(store string, fn func(key string, val []byte) ([]byt
 			u.setErr(jsErr(req.Get("error")))
 		}
 		cleanup()
+		safeAbortJS(u.tx)
 		return nil
 	})
 	req.Set("onsuccess", onSuccess)
 	req.Set("onerror", onError)
-	return nil
+}
+
+func classifyJSOpenPanic(r any) error {
+	var msg string
+	switch v := r.(type) {
+	case js.Error:
+		msg = v.Error()
+	case error:
+		msg = v.Error()
+	default:
+		return ErrSecurity
+	}
+	if strings.Contains(msg, "VersionError") {
+		return wrappedSentinel{sentinel: ErrVersion, detail: msg}
+	}
+	if strings.Contains(msg, "SecurityError") {
+		return ErrSecurity
+	}
+	return browserOpenError{err: errors.New("idb: " + msg)}
 }
 
 // Open opens or upgrades the named IndexedDB database.
 func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 	devhook.AssertNotInEventDispatch("idb.Open")
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -152,17 +283,32 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 	if err := validateMigrations(opts.Migrations); err != nil {
 		return nil, err
 	}
-	idbGlobal := js.Global().Get("indexedDB")
+
+	idbGlobal, panicVal := jsutil.SafeGet(js.Global(), "indexedDB")
+	if panicVal != nil {
+		return nil, classifyJSOpenPanic(panicVal)
+	}
 	if idbGlobal.IsUndefined() || idbGlobal.IsNull() {
 		return nil, ErrUnavailable
 	}
 
 	ver := len(opts.Migrations)
 	var req js.Value
-	if ver > 0 {
-		req = idbGlobal.Call("open", name, ver)
-	} else {
-		req = idbGlobal.Call("open", name)
+	var openCallErr error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				openCallErr = classifyJSOpenPanic(r)
+			}
+		}()
+		if ver > 0 {
+			req = idbGlobal.Call("open", name, ver)
+		} else {
+			req = idbGlobal.Call("open", name)
+		}
+	}()
+	if openCallErr != nil {
+		return nil, openCallErr
 	}
 
 	type openRes struct {
@@ -170,7 +316,6 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 		err error
 	}
 	ch := make(chan openRes, 1)
-	settledCh := make(chan struct{})
 
 	var onSuccess, onError, onUpgrade, onBlocked js.Func
 	var upgradeErrMu sync.Mutex
@@ -188,13 +333,9 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 
 	var mu sync.Mutex
 	var done bool
+	var abandoned atomic.Bool
 	var blockedTimer *time.Timer
-	var settleOnce sync.Once
-	settle := func() {
-		settleOnce.Do(func() {
-			close(settledCh)
-		})
-	}
+	var cleanupOnce sync.Once
 	finish := func(db js.Value, err error) bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -209,37 +350,75 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 		return true
 	}
 	cleanup := func() {
-		req.Set("onupgradeneeded", js.Null())
-		req.Set("onblocked", js.Null())
-		req.Set("onsuccess", js.Null())
-		req.Set("onerror", js.Null())
-		onUpgrade.Release()
-		onBlocked.Release()
-		onSuccess.Release()
-		onError.Release()
+		cleanupOnce.Do(func() {
+			req.Set("onupgradeneeded", js.Null())
+			req.Set("onblocked", js.Null())
+			req.Set("onsuccess", js.Null())
+			req.Set("onerror", js.Null())
+			onUpgrade.Release()
+			onBlocked.Release()
+			onSuccess.Release()
+			onError.Release()
+		})
 	}
 
 	onUpgrade = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		tx := req.Get("transaction")
+		if abandoned.Load() {
+			safeAbortJS(tx)
+			return nil
+		}
 		ev := args[0]
 		oldVer := ev.Get("oldVersion").Int()
 		jsDB := req.Get("result")
-		tx := req.Get("transaction")
-		up := &Upgrader{jsDB: jsDB, tx: tx, setErr: setUpgradeErr}
-		for v := oldVer; v < len(opts.Migrations); v++ {
-			if err := opts.Migrations[v].Up(up); err != nil {
-				setUpgradeErr(err)
-				safeAbortJS(tx)
-				return nil
+		up := &Upgrader{jsDB: jsDB, tx: tx, setErr: setUpgradeErr, abandoned: &abandoned}
+		var runStep func(v int)
+		runStep = func(v int) {
+			for v < len(opts.Migrations) {
+				if abandoned.Load() {
+					safeAbortJS(tx)
+					return
+				}
+				up.pending = nil
+				if err := opts.Migrations[v].Up(up); err != nil {
+					setUpgradeErr(err)
+					safeAbortJS(tx)
+					return
+				}
+				if abandoned.Load() {
+					safeAbortJS(tx)
+					return
+				}
+				if len(up.pending) > 0 {
+					jobs := up.pending
+					up.pending = nil
+					nextV := v + 1
+					up.runBackfills(jobs, func() {
+						runStep(nextV)
+					})
+					return
+				}
+				v++
 			}
 		}
+		runStep(oldVer)
 		return nil
 	})
 
 	onBlocked = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		if abandoned.Load() {
+			return nil
+		}
 		mu.Lock()
 		if !done && blockedTimer == nil {
 			blockedTimer = time.AfterFunc(opts.blockedTimeout(), func() {
-				finish(js.Undefined(), ErrBlocked)
+				mu.Lock()
+				if !done {
+					abandoned.Store(true)
+					done = true
+					ch <- openRes{err: ErrBlocked}
+				}
+				mu.Unlock()
 			})
 		}
 		mu.Unlock()
@@ -248,25 +427,31 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 
 	onSuccess = js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		dbVal := req.Get("result")
-		if !finish(dbVal, nil) {
-			if !dbVal.IsUndefined() && !dbVal.IsNull() {
-				dbVal.Call("close")
-			}
+		cleanup()
+		if abandoned.Load() || !finish(dbVal, nil) {
+			safeCloseJS(dbVal)
 		}
-		settle()
 		return nil
 	})
 
 	onError = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		cleanup()
+		if abandoned.Load() {
+			return nil
+		}
 		upgradeErrMu.Lock()
 		uErr := upgradeErr
 		upgradeErrMu.Unlock()
 		if uErr != nil {
-			finish(js.Undefined(), uErr)
+			finish(js.Undefined(), migrationError{err: uErr})
 		} else {
-			finish(js.Undefined(), jsErr(req.Get("error")))
+			err := jsErr(req.Get("error"))
+			if errors.Is(err, ErrVersion) {
+				finish(js.Undefined(), err)
+			} else {
+				finish(js.Undefined(), browserOpenError{err: err})
+			}
 		}
-		settle()
 		return nil
 	})
 
@@ -278,14 +463,8 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 	select {
 	case res := <-ch:
 		if res.err != nil {
-			go func() {
-				<-settledCh
-				cleanup()
-			}()
 			return nil, res.err
 		}
-		<-settledCh
-		cleanup()
 		db := &DB{
 			name:     name,
 			jsDB:     res.db,
@@ -302,6 +481,7 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 		mu.Lock()
 		wasDone := done
 		if !done {
+			abandoned.Store(true)
 			done = true
 			if blockedTimer != nil {
 				blockedTimer.Stop()
@@ -311,21 +491,65 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 		if wasDone {
 			select {
 			case res := <-ch:
-				if res.err == nil && !res.db.IsUndefined() && !res.db.IsNull() {
-					res.db.Call("close")
+				if res.err == nil {
+					safeCloseJS(res.db)
 				}
 			default:
 			}
 		}
-		go func() {
-			<-settledCh
-			cleanup()
-		}()
 		return nil, ctx.Err()
 	}
 }
 
-// Close closes the IndexedDB connection.
+// OpenWithFallback calls Open and, if IndexedDB is unavailable or blocked by
+// private-browsing/security errors, opens a pure-Go in-memory fallback *DB
+// running the exact same migrations and returns (db, true, nil).
+func OpenWithFallback(ctx context.Context, name string, opts OpenOpts) (db *DB, degraded bool, err error) {
+	db, err = Open(ctx, name, opts)
+	if err == nil {
+		return db, false, nil
+	}
+	if !isFallbackOpenError(err) {
+		return nil, false, err
+	}
+
+	wasmFallbackMu.Lock()
+	data, ok := wasmFallbackDBs[name]
+	if !ok {
+		data = &memDBData{
+			stores: make(map[string]*memStore),
+		}
+		wasmFallbackDBs[name] = data
+	}
+	wasmFallbackMu.Unlock()
+
+	data.mu.Lock()
+	defer data.mu.Unlock()
+
+	targetVer := len(opts.Migrations)
+	if targetVer > data.version {
+		staged := make(map[string]*memStore, len(data.stores))
+		for k, s := range data.stores {
+			staged[k] = cloneStore(s)
+		}
+		up := &Upgrader{memStores: staged}
+		for v := data.version; v < targetVer; v++ {
+			if err := opts.Migrations[v].Up(up); err != nil {
+				return nil, false, migrationError{err: err}
+			}
+		}
+		data.stores = staged
+		data.version = targetVer
+	}
+
+	return &DB{
+		name:     name,
+		mem:      data,
+		outdated: rx.New(false),
+	}, true, nil
+}
+
+// Close closes the IndexedDB connection (or degraded in-memory handle).
 func (db *DB) Close() error {
 	if db == nil {
 		return nil
@@ -336,10 +560,14 @@ func (db *DB) Close() error {
 		return nil
 	}
 	db.closed = true
+	isMem := db.mem != nil
 	jsDB := db.jsDB
 	verCb := db.verCb
 	db.mu.Unlock()
 
+	if isMem {
+		return nil
+	}
 	if !jsDB.IsUndefined() && !jsDB.IsNull() {
 		jsDB.Set("onversionchange", js.Null())
 		jsDB.Call("close")
@@ -350,17 +578,45 @@ func (db *DB) Close() error {
 	return nil
 }
 
-// TriggerVersionChange is a no-op on js/wasm (real versionchange events come from the browser).
-func (db *DB) TriggerVersionChange() {}
+// TriggerVersionChange closes a degraded in-memory DB and flips VersionOutdated;
+// on real browser IDB connections, versionchange events come from the browser.
+func (db *DB) TriggerVersionChange() {
+	if db == nil {
+		return
+	}
+	if db.mem != nil {
+		_ = db.Close()
+		db.outdated.Set(true)
+	}
+}
 
-// Tx wraps an active browser IDBTransaction for non-yielding Fut/Then chaining.
+// Tx wraps an active browser IDBTransaction (or degraded in-memory transaction)
+// for non-yielding Fut/Then chaining.
 type Tx struct {
-	jsTx     js.Value
-	writable bool
-	mu       sync.Mutex
-	aborted  bool
-	done     bool
-	abortErr error
+	jsTx      js.Value
+	writable  bool
+	isMem     bool
+	memStores map[string]*memStore
+	memErr    error
+	memTasks  []func()
+	mu        sync.Mutex
+	aborted   bool
+	done      bool
+	abortErr  error
+}
+
+func (tx *Tx) memEnqueue(fn func()) {
+	tx.memTasks = append(tx.memTasks, fn)
+}
+
+func (tx *Tx) memDrain() error {
+	for i := 0; i < len(tx.memTasks); i++ {
+		if tx.memErr != nil {
+			return tx.memErr
+		}
+		tx.memTasks[i]()
+	}
+	return tx.memErr
 }
 
 func (tx *Tx) setAbortErrIfUnset(err error) {
@@ -375,7 +631,7 @@ func (tx *Tx) setAbortErrIfUnset(err error) {
 }
 
 func (tx *Tx) safeAbort() {
-	if tx == nil {
+	if tx == nil || tx.isMem {
 		return
 	}
 	tx.mu.Lock()
@@ -400,6 +656,16 @@ func safeAbortJS(tx js.Value) {
 	tx.Call("abort")
 }
 
+func safeCloseJS(db js.Value) {
+	if db.IsUndefined() || db.IsNull() {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	db.Call("close")
+}
+
 // Fut wraps a pending IDBRequest inside an active Tx.
 type Fut[T any] struct {
 	req      js.Value
@@ -409,7 +675,23 @@ type Fut[T any] struct {
 	syncVal  T
 }
 
+func (f *Fut[T]) immediateErr() error {
+	return f.preErr
+}
+
 func (f *Fut[T]) then(tx *Tx, fn func(T) error) {
+	if tx.isMem {
+		tx.memEnqueue(func() {
+			if f.preErr != nil {
+				tx.memErr = f.preErr
+				return
+			}
+			if err := fn(f.syncVal); err != nil {
+				tx.memErr = err
+			}
+		})
+		return
+	}
 	if f.preErr != nil {
 		tx.setAbortErrIfUnset(f.preErr)
 		tx.safeAbort()
@@ -456,8 +738,54 @@ func (f *Fut[T]) then(tx *Tx, fn func(T) error) {
 	f.req.Set("onerror", onError)
 }
 
+func (db *DB) runMemTx(writable bool, stores []string, fn func(tx *Tx) error) error {
+	if writable {
+		db.mem.mu.Lock()
+		defer db.mem.mu.Unlock()
+
+		staged := make(map[string]*memStore, len(stores))
+		for _, name := range stores {
+			st, ok := db.mem.stores[name]
+			if !ok {
+				return ErrNotFound
+			}
+			staged[name] = cloneStore(st)
+		}
+		tx := &Tx{writable: true, isMem: true, memStores: staged}
+		if err := fn(tx); err != nil {
+			return err
+		}
+		if err := tx.memDrain(); err != nil {
+			return err
+		}
+		for name, st := range staged {
+			db.mem.stores[name] = st
+		}
+		return nil
+	}
+
+	db.mem.mu.RLock()
+	defer db.mem.mu.RUnlock()
+
+	view := make(map[string]*memStore, len(stores))
+	for _, name := range stores {
+		st, ok := db.mem.stores[name]
+		if !ok {
+			return ErrNotFound
+		}
+		view[name] = st
+	}
+	tx := &Tx{writable: false, isMem: true, memStores: view}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.memDrain()
+}
+
 func (db *DB) runTx(ctx context.Context, mode string, writable bool, stores []string, fn func(tx *Tx) error) error {
-	devhook.AssertNotInEventDispatch("idb.runTx")
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -466,6 +794,7 @@ func (db *DB) runTx(ctx context.Context, mode string, writable bool, stores []st
 	}
 	db.mu.Lock()
 	closed := db.closed
+	mem := db.mem
 	jsDB := db.jsDB
 	db.mu.Unlock()
 	if closed {
@@ -474,12 +803,22 @@ func (db *DB) runTx(ctx context.Context, mode string, writable bool, stores []st
 	if fn == nil {
 		return nil
 	}
+	if mem != nil {
+		return db.runMemTx(writable, stores, fn)
+	}
+
+	devhook.AssertNotInEventDispatch("idb.runTx")
 
 	arr := js.Global().Get("Array").New(len(stores))
 	for i, s := range stores {
 		arr.SetIndex(i, s)
 	}
-	jsTx := jsDB.Call("transaction", arr, mode)
+	jsTx, err := jsCallRecover(func() js.Value {
+		return jsDB.Call("transaction", arr, mode)
+	})
+	if err != nil {
+		return err
+	}
 	tx := &Tx{jsTx: jsTx, writable: writable}
 
 	ch := make(chan error, 1)
@@ -560,8 +899,28 @@ func TxGet[T any](tx *Tx, store, key string, codec ...Codec[T]) *Fut[T] {
 	if tx == nil {
 		return &Fut[T]{preErr: ErrClosed}
 	}
-	os := tx.jsTx.Call("objectStore", store)
-	req := os.Call("get", key)
+	if tx.isMem {
+		st, ok := tx.memStores[store]
+		if !ok {
+			return &Fut[T]{preErr: ErrNotFound}
+		}
+		raw, exists := st.records[key]
+		if !exists {
+			return &Fut[T]{preErr: ErrNotFound}
+		}
+		val, err := decodeValue(raw, codec)
+		if err != nil {
+			return &Fut[T]{preErr: err}
+		}
+		return &Fut[T]{syncDone: true, syncVal: val}
+	}
+	req, err := jsCallRecover(func() js.Value {
+		os := tx.jsTx.Call("objectStore", store)
+		return os.Call("get", key)
+	})
+	if err != nil {
+		return &Fut[T]{preErr: err}
+	}
 	return &Fut[T]{
 		req: req,
 		decode: func(res js.Value) (T, error) {
@@ -583,8 +942,21 @@ func TxPut[T any](tx *Tx, store, key string, val T, codec ...Codec[T]) *Fut[stru
 	if err != nil {
 		return &Fut[struct{}]{preErr: err}
 	}
-	os := tx.jsTx.Call("objectStore", store)
-	req := os.Call("put", bytesToJS(enc), key)
+	if tx.isMem {
+		st, ok := tx.memStores[store]
+		if !ok {
+			return &Fut[struct{}]{preErr: ErrNotFound}
+		}
+		st.records[key] = enc
+		return &Fut[struct{}]{syncDone: true}
+	}
+	req, err := jsCallRecover(func() js.Value {
+		os := tx.jsTx.Call("objectStore", store)
+		return os.Call("put", bytesToJS(enc), key)
+	})
+	if err != nil {
+		return &Fut[struct{}]{preErr: err}
+	}
 	return &Fut[struct{}]{
 		req:    req,
 		decode: func(_ js.Value) (struct{}, error) { return struct{}{}, nil },
@@ -596,18 +968,36 @@ func TxDelete(tx *Tx, store, key string) *Fut[struct{}] {
 	if tx == nil || !tx.writable {
 		return &Fut[struct{}]{preErr: ErrClosed}
 	}
-	os := tx.jsTx.Call("objectStore", store)
-	req := os.Call("delete", key)
+	if tx.isMem {
+		if err := memDelete(tx.memStores, store, key); err != nil {
+			return &Fut[struct{}]{preErr: err}
+		}
+		return &Fut[struct{}]{syncDone: true}
+	}
+	req, err := jsCallRecover(func() js.Value {
+		os := tx.jsTx.Call("objectStore", store)
+		return os.Call("delete", key)
+	})
+	if err != nil {
+		return &Fut[struct{}]{preErr: err}
+	}
 	return &Fut[struct{}]{
 		req:    req,
 		decode: func(_ js.Value) (struct{}, error) { return struct{}{}, nil },
 	}
 }
 
-// TxPutIndex is a no-op on js/wasm where IndexedDB maintains indexes automatically.
-func TxPutIndex(tx *Tx, _, _, _, _ string) *Fut[struct{}] {
+// TxPutIndex is a no-op on real browser IDB (where indexes are automatic)
+// and updates the in-memory index when running in degraded fallback mode.
+func TxPutIndex(tx *Tx, store, indexName, indexKey, primaryKey string) *Fut[struct{}] {
 	if tx == nil || !tx.writable {
 		return &Fut[struct{}]{preErr: ErrClosed}
+	}
+	if tx.isMem {
+		if err := memPutIndex(tx.memStores, store, indexName, indexKey, primaryKey); err != nil {
+			return &Fut[struct{}]{preErr: err}
+		}
+		return &Fut[struct{}]{syncDone: true}
 	}
 	return &Fut[struct{}]{syncDone: true}
 }
@@ -617,9 +1007,21 @@ func TxGetByIndex[T any](tx *Tx, store, indexName, indexKey string, codec ...Cod
 	if tx == nil {
 		return &Fut[T]{preErr: ErrClosed}
 	}
-	os := tx.jsTx.Call("objectStore", store)
-	idx := os.Call("index", indexName)
-	req := idx.Call("get", indexKey)
+	if tx.isMem {
+		pk, err := memLookupIndex(tx.memStores, store, indexName, indexKey)
+		if err != nil {
+			return &Fut[T]{preErr: err}
+		}
+		return TxGet[T](tx, store, pk, codec...)
+	}
+	req, err := jsCallRecover(func() js.Value {
+		os := tx.jsTx.Call("objectStore", store)
+		idx := os.Call("index", indexName)
+		return idx.Call("get", indexKey)
+	})
+	if err != nil {
+		return &Fut[T]{preErr: err}
+	}
 	return &Fut[T]{
 		req: req,
 		decode: func(res js.Value) (T, error) {
@@ -637,11 +1039,97 @@ func TxCount(tx *Tx, store string) *Fut[int] {
 	if tx == nil {
 		return &Fut[int]{preErr: ErrClosed}
 	}
-	os := tx.jsTx.Call("objectStore", store)
-	req := os.Call("count")
+	if tx.isMem {
+		st, ok := tx.memStores[store]
+		if !ok {
+			return &Fut[int]{preErr: ErrNotFound}
+		}
+		return &Fut[int]{syncDone: true, syncVal: len(st.records)}
+	}
+	req, err := jsCallRecover(func() js.Value {
+		os := tx.jsTx.Call("objectStore", store)
+		return os.Call("count")
+	})
+	if err != nil {
+		return &Fut[int]{preErr: err}
+	}
 	return &Fut[int]{
 		req:    req,
 		decode: func(res js.Value) (int, error) { return res.Int(), nil },
+	}
+}
+
+// GetAllKeys reads all keys from store inside tx without yielding to the event loop.
+func GetAllKeys(tx *Tx, store string) *Fut[[]string] {
+	if tx == nil {
+		return &Fut[[]string]{preErr: ErrClosed}
+	}
+	if tx.isMem {
+		keys, err := memGetAllKeys(tx.memStores, store)
+		if err != nil {
+			return &Fut[[]string]{preErr: err}
+		}
+		return &Fut[[]string]{syncDone: true, syncVal: keys}
+	}
+	req, err := jsCallRecover(func() js.Value {
+		os := tx.jsTx.Call("objectStore", store)
+		return os.Call("getAllKeys")
+	})
+	if err != nil {
+		return &Fut[[]string]{preErr: err}
+	}
+	return &Fut[[]string]{
+		req: req,
+		decode: func(res js.Value) ([]string, error) {
+			if res.IsUndefined() || res.IsNull() {
+				return make([]string, 0), nil
+			}
+			n := res.Length()
+			out := make([]string, n)
+			for i := 0; i < n; i++ {
+				out[i] = res.Index(i).String()
+			}
+			return out, nil
+		},
+	}
+}
+
+// GetAll reads and decodes all records from store inside tx without yielding to the event loop.
+func GetAll[T any](tx *Tx, store string, codecs ...Codec[T]) *Fut[[]T] {
+	if tx == nil {
+		return &Fut[[]T]{preErr: ErrClosed}
+	}
+	if tx.isMem {
+		vals, err := memGetAll(tx.memStores, store, codecs)
+		if err != nil {
+			return &Fut[[]T]{preErr: err}
+		}
+		return &Fut[[]T]{syncDone: true, syncVal: vals}
+	}
+	req, err := jsCallRecover(func() js.Value {
+		os := tx.jsTx.Call("objectStore", store)
+		return os.Call("getAll")
+	})
+	if err != nil {
+		return &Fut[[]T]{preErr: err}
+	}
+	return &Fut[[]T]{
+		req: req,
+		decode: func(res js.Value) ([]T, error) {
+			if res.IsUndefined() || res.IsNull() {
+				return make([]T, 0), nil
+			}
+			n := res.Length()
+			out := make([]T, 0, n)
+			for i := 0; i < n; i++ {
+				v, err := decodeValue(jsToBytes(res.Index(i)), codecs)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, v)
+			}
+			return out, nil
+		},
 	}
 }
 
@@ -665,13 +1153,49 @@ func jsToBytes(v js.Value) []byte {
 	return out
 }
 
+type wrappedSentinel struct {
+	sentinel error
+	detail   string
+}
+
+func (e wrappedSentinel) Error() string {
+	if e.detail == "" {
+		return e.sentinel.Error()
+	}
+	return e.sentinel.Error() + ": " + e.detail
+}
+
+func (e wrappedSentinel) Unwrap() error { return e.sentinel }
+
 func jsErr(v js.Value) error {
 	if v.IsUndefined() || v.IsNull() {
 		return errors.New("idb: transaction aborted")
 	}
-	msg := v.Get("message")
-	if msg.Type() == js.TypeString && msg.String() != "" {
-		return errors.New("idb: " + msg.String())
+	var name, detail string
+	if v.Type() == js.TypeObject || v.Type() == js.TypeFunction {
+		if n := v.Get("name"); n.Type() == js.TypeString {
+			name = n.String()
+		}
+		if m := v.Get("message"); m.Type() == js.TypeString {
+			detail = m.String()
+		}
+	}
+	switch name {
+	case "VersionError":
+		return wrappedSentinel{sentinel: ErrVersion, detail: detail}
+	case "SecurityError":
+		return wrappedSentinel{sentinel: ErrSecurity, detail: detail}
+	case "ConstraintError":
+		return wrappedSentinel{sentinel: ErrConstraint, detail: detail}
+	}
+	if name != "" && detail != "" {
+		return errors.New("idb: " + name + ": " + detail)
+	}
+	if detail != "" {
+		return errors.New("idb: " + detail)
+	}
+	if name != "" {
+		return errors.New("idb: " + name)
 	}
 	return errors.New("idb: " + v.String())
 }

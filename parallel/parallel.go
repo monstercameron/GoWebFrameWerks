@@ -122,9 +122,14 @@ type PoolOption interface {
 	poolOption(*poolConfig)
 }
 
+const maxMinWorkers = 16
+
 type poolConfig struct {
 	maxWorkers        int
+	maxWorkersSet     bool
+	minWorkers        int
 	warmWorkers       int
+	warmWorkersSet    bool
 	codecRoundTrip    bool
 	codecRoundTripSet bool
 }
@@ -138,8 +143,72 @@ func WithMaxWorkers(n int) PoolOption {
 	return poolOptionFn(func(c *poolConfig) {
 		if n > 0 {
 			c.maxWorkers = n
+			c.maxWorkersSet = true
 		}
 	})
+}
+
+// WithMinWorkers sets the minimum worker floor for the pool (clamped to [1, 16]).
+// On 2-core devices where the default cores-1 heuristic yields 1 worker, apps can
+// opt into WithMinWorkers(2) when memory permits.
+func WithMinWorkers(n int) PoolOption {
+	return poolOptionFn(func(c *poolConfig) {
+		if n <= 0 {
+			return
+		}
+		if n > maxMinWorkers {
+			n = maxMinWorkers
+		}
+		c.minWorkers = n
+	})
+}
+
+func resolvePoolSizing(cfg poolConfig, defaultMax int, defaultWarmAll bool) (maxW, warmW int) {
+	maxW = defaultMax
+	if maxW < 1 {
+		maxW = 1
+	}
+	if cfg.maxWorkersSet && cfg.maxWorkers > 0 {
+		maxW = cfg.maxWorkers
+	}
+	minW := cfg.minWorkers
+	if minW > maxMinWorkers {
+		minW = maxMinWorkers
+	}
+	if minW > 0 {
+		if !cfg.maxWorkersSet && maxW < minW {
+			maxW = minW
+		}
+		if minW > maxW {
+			minW = maxW
+		}
+	}
+	switch {
+	case cfg.warmWorkersSet:
+		warmW = cfg.warmWorkers
+	case defaultWarmAll:
+		warmW = maxW
+	case minW > 0:
+		warmW = minW
+	default:
+		warmW = 0
+	}
+	if warmW < 0 {
+		warmW = 0
+	}
+	if warmW > maxW {
+		warmW = maxW
+	}
+	return maxW, warmW
+}
+
+func formatFallbackWarning(reason string) string {
+	msg := "FW-PAR-FALLBACK: Web Workers unavailable; falling back to single-threaded execution"
+	if reason != "" {
+		msg += " (reason=" + reason + ")"
+	}
+	msg += " [" + string(errcode.ParallelFallback) + "]"
+	return msg
 }
 
 // WithWarmWorkers sets the number of workers to pre-spawn when the pool binds or starts.
@@ -147,6 +216,7 @@ func WithWarmWorkers(n int) PoolOption {
 	return poolOptionFn(func(c *poolConfig) {
 		if n >= 0 {
 			c.warmWorkers = n
+			c.warmWorkersSet = true
 		}
 	})
 }
@@ -450,7 +520,7 @@ func (t *TaskDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts 
 	)
 
 	if in != nil {
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			next := in(tr)
 			mu.Lock()
 			curIn = next
@@ -585,6 +655,9 @@ func Map[In, Out any](ctx context.Context, items []In, task *TaskDef[In, Out], o
 
 	if cfg.collectAll {
 		if err := errors.Join(errs...); err != nil {
+			return results, err
+		}
+		if err := ctx.Err(); err != nil {
 			return results, err
 		}
 		return results, nil
@@ -1064,43 +1137,52 @@ func supportsWireType[T any](codec rx.Codec) bool {
 }
 
 func encodeValue[T any](v T, codec rx.Codec) ([]byte, bool, error) {
-	switch x := any(v).(type) {
+	var zero T
+	switch any(zero).(type) {
 	case Bytes:
+		x := any(v).(Bytes)
 		buf := make([]byte, 1+len(x))
 		buf[0] = wireTagBytes
 		copy(buf[1:], x)
 		return buf, true, nil
 	case []byte:
+		x := any(v).([]byte)
 		buf := make([]byte, 1+len(x))
 		buf[0] = wireTagSlice
 		copy(buf[1:], x)
 		return buf, false, nil
 	case string:
+		x := any(v).(string)
 		buf := make([]byte, 1+len(x))
 		buf[0] = wireTagStr
 		copy(buf[1:], x)
 		return buf, false, nil
 	case int:
+		x := any(v).(int)
 		var buf [9]byte
 		buf[0] = wireTagInt
 		putUint64LE(buf[1:], uint64(x))
 		return buf[:], false, nil
 	case int64:
+		x := any(v).(int64)
 		var buf [9]byte
 		buf[0] = wireTagInt64
 		putUint64LE(buf[1:], uint64(x))
 		return buf[:], false, nil
 	case uint64:
+		x := any(v).(uint64)
 		var buf [9]byte
 		buf[0] = wireTagUint
 		putUint64LE(buf[1:], x)
 		return buf[:], false, nil
 	case float64:
+		x := any(v).(float64)
 		var buf [9]byte
 		buf[0] = wireTagFloat
 		putUint64LE(buf[1:], math.Float64bits(x))
 		return buf[:], false, nil
 	case bool:
+		x := any(v).(bool)
 		var buf [2]byte
 		buf[0] = wireTagBool
 		if x {

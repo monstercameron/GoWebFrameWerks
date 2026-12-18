@@ -87,7 +87,7 @@ func tryBuildDualMux(patterns []string) (harness *dualMuxHarness, routerErr erro
 				}
 			}()
 			d.rMux.Handle(p, func(_ context.Context, _ *router.Context) h.Node {
-				return h.Text(p)
+				return h.T(p)
 			})
 		}()
 	}

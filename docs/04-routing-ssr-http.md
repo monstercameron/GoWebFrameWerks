@@ -1,0 +1,208 @@
+# 04 — Routing, SSR & HTTP
+
+GoWebFrameWerks pairs a Go 1.22+ `net/http.ServeMux`-aligned client/server router (`router`) with an all-in-one SSR, streaming Suspense, hydration, and HTTP/2+3 runtime (`app`). One route tree drives both server HTML rendering and client-side navigation.
+
+---
+
+## Routing (`router`)
+
+Create a router with `router.New(opts...)`. Supported `MuxOption`s:
+
+- `router.WithViewTransition()` — wraps client navigations in the browser View Transitions API when available.
+- `router.WithA11yFocus()` — moves focus cleanly on route transitions.
+- `router.WithHashMode()` — uses `#/path` hash routing for static hosts without SPA rewrites (cannot be combined with SSR; doing so raises `FW-ROUTER-HASH-WITH-SSR`).
+
+### Go 1.22+ ServeMux Precedence, Orthogonal Layouts & Prefixes
+
+Route patterns follow `net/http.ServeMux` precedence (`/items/{id}`, `/files/{path...}`, exact `/{$}`). Ambiguous overlapping patterns fail fast at registration with `FW-ROUTER-CONFLICT`.
+
+`Layout` and `Prefix` are **orthogonal** — a layout can wrap routes without changing URLs, and a prefix can group URLs without forcing a layout:
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/head"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type Item struct {
+	ID   string
+	Sort string
+}
+
+func buildApp() *app.App {
+	mux := router.New(router.WithViewTransition(), router.WithA11yFocus())
+
+	mux.NotFound(func(_ context.Context, _ *router.Context) h.Node {
+		return h.Main(h.H1(h.T("404 — Not Found")))
+	})
+	mux.ErrorPage(func(_ context.Context, _ *router.Context, err error) h.Node {
+		return h.Main(h.H1(h.T("Error")), h.P(h.T(err.Error())))
+	})
+
+	mux.Layout(rootLayout, func(r *router.Mux) {
+		r.HandleIndex(func(_ context.Context, _ *router.Context) h.Node {
+			return h.Section(head.Title("Home"), h.H1(h.T("Welcome")))
+		})
+
+		// Blocking loader + KeepAlive + query-param revalidation:
+		r.Handle(
+			"/items/{id}",
+			router.Loaded(
+				func(_ context.Context, rc *router.Context) (Item, error) {
+					return Item{ID: rc.PathValue("id"), Sort: rc.Query("sort")}, nil
+				},
+				func(_ context.Context, _ *router.Context, data rx.Read[Item]) h.Node {
+					return h.Article(
+						h.H1(h.BindText(func(t *rx.Track) string { return "Item " + data.Get(t).ID })),
+					)
+				},
+			),
+			router.KeepAlive(),
+			router.RevalidateOnQuery("sort"),
+		)
+
+		// Route prefix + guard:
+		r.Prefix("/admin", func(admin *router.Mux) {
+			admin.HandleIndex(
+				func(_ context.Context, _ *router.Context) h.Node {
+					return h.H1(h.T("Admin Panel"))
+				},
+				router.WithGuard(func(_ context.Context, rc *router.Context) router.GuardResult {
+					if rc.Query("role") != "admin" {
+						return router.SafeLocalRedirect("/login", "/", 302)
+					}
+					return router.Allow()
+				}),
+			)
+		})
+	})
+
+	return app.New(mux)
+}
+
+func rootLayout(ctx context.Context, _ *router.Context, outlet h.Node) h.Node {
+	return h.Div(
+		head.TitleTemplate("%s | Demo"),
+		h.Nav(
+			router.Link("/", h.T("Home")),
+			router.Link("/items/42?sort=asc", h.T("Item 42")),
+		),
+		outlet,
+	)
+}
+```
+
+### Guards, Redirects & Reactive Navigation
+
+- **Guard results:** `router.Allow()`, `router.Deny(err)` (if `err` implements `HTTPStatus() int`, SSR responds with that exact HTTP status), `router.SafeLocalRedirect(target, fallback, status)` (prevents open redirects), and `router.ExternalRedirect(rawURL, status)`. Cyclic redirects stop at depth 8 with `FW-ROUTER-REDIRECT-LOOP`.
+- **Unsaved changes guard:** Register `router.OnBeforeLeave(ctx, func(to router.Location) bool { ... })` inside a component to prompt before leaving.
+- **Reactive links, lookup & params:** Retrieve the active `*router.Context` anywhere in a component subtree with `router.From(ctx)`. Use `router.Link(href, items...)`, `router.IsActive(ctx, "/items", false)`, `rc.PathValueSignal("id")`, `rc.QuerySignal("sort")`, `rc.Navigate("/next", router.WithReplace())`, `rc.SetQuery("sort", "desc")`, `rc.Back()`, and `rc.Forward()`.
+- **Component lifecycle:** `router.Page` and `router.LoadedPage` wrap structs implementing `router.Component` (`Render(ctx) h.Node`), preserving component instances cleanly with `router.KeepAlive()`.
+- **Multi-binary route splitting:** Use `router.LazyBinary(cfg)`, `router.PrefetchBinary(wasmURL)`, and `router.WriteHandoff` / `router.ConsumeHandoff` (guarded by `router.ValidateLazyBinaryURL`) to transition cleanly into standalone split `.wasm` binaries while preserving session handoff state (see [13 — Performance & Scaling Playbook](13-performance-and-scaling-playbook.md)).
+
+See [examples/05-router-layouts-guards/ui.go](../examples/05-router-layouts-guards/ui.go) for a complete multi-layout example.
+
+---
+
+## Application Wiring & SSR (`app`)
+
+Construct a shared full-stack application with `app.New(mux, opts...)`, or boot directly on the client with `app.Mount(selector, rootFn, opts...)` (single-component `app.Mount("#app", MyApp)` or router-backed `app.Mount("#app", nil, app.WithRouter(mux), app.WithOnMount(fn))`).
+
+### Shared `app.Option`s
+
+| Option | Purpose |
+| --- | --- |
+| `app.WithRouter(mux)` | Attach a `*router.Mux` when using `app.Mount("#app", nil, app.WithRouter(mux))` or `app.New(nil, app.WithRouter(mux))`. |
+| `app.WithOnMount(fn)` | Run a callback synchronously right after initial DOM mount or hydration completes (for example, `app.WithOnMount(devtools.Install)`). |
+| `app.WithDocument(fn)` | Customize the outer `<html>` shell (`app.DefaultDocument` is used by default). |
+| `app.WithGlobalCSS(rules...)` | Attach `css.Reset`, `css.RootVars`, `css.Theme`, `css.Keyframes`, `css.FontFace`. |
+| `app.WithRPC(reg)` | Bind a shared `*rpc.Registry` for SSR in-process dispatch and `/_fw/rpc/*` HTTP routing. |
+| `app.WithParallel(pool)` | Attach a `*parallel.Pool` for same-binary Web Workers / native worker pool. |
+| `app.WithI18n(cfg)` | Enable request-scoped locale negotiation and RTL direction (`i18n.Config`). |
+| `app.WithFlags(provider)` | Inject a `flags.Provider` for feature-flag evaluation. |
+| `app.WithBuildHash(hash)` | Pin the build fingerprint checked during hydration (`FW-HYDRATE-VERSION-SKEW`). |
+| `app.WithOnError(fn)` | Central server/client error observation hook. |
+
+### Three SSR Modes (`app.WithSSRMode`)
+
+1. **`app.SSRStream` (Default):** Flushes the HTML shell, `<head>`, and synchronous content immediately, then streams deferred `h.Suspense` / `h.Await` chunks concurrently before `</body>` (bounded by `app.WithStreamTimeout`). Add `app.WithPreWasmStreamSwap()` to allow streamed chunks to swap into place even before `app.wasm` finishes booting.
+2. **`app.SSRBuffered`:** Buffers the entire rendered HTML document (useful for static generation or responses that must inspect status/headers after full render).
+3. **`app.SSRCSR`:** Serves a minimal shell HTML document without executing route components on the server (required when using `router.WithHashMode()`).
+
+> **Streaming Header & Head Rules:** Once the shell flushes in `app.SSRStream`, cookies/headers and `<head>` tags can no longer be mutated. Calling `rpc.SetCookie` / `rpc.ResponseHeader` after flush fails with `FW-SSR-HEADERS-FLUSHED`, calling `head.*` inside a deferred `Suspense` branch fails with `FW-SSR-HEAD-FLUSHED`, and chunk failures surface cleanly as `FW-SSR-STREAM-ERR`.
+
+---
+
+## Hydration & Browser Execution
+
+On the client (`//go:build js && wasm`), `a.Mount("#app")` (or `a.MountContext(ctx, "#app")`) inspects the mount root:
+
+- **Hydration path:** If SSR markup is present and the build hash matches, GoWebFrameWerks performs an O(N) `TreeWalker` pass that adopts existing DOM nodes in place, preserves pre-boot user input values on dirty `<input>` fields, hydrates `__fw_boot` JSON (escaped via `app.EscapeBootJSON`), and attaches fine-grained reactive watchers.
+- **Safe fallbacks:** Build hash skew (`FW-HYDRATE-VERSION-SKEW`), corrupt boot JSON (`FW-HYDRATE-BOOT-CORRUPT`), or structural mismatches (`FW-HYDRATE-MISMATCH`) fall back cleanly to a fresh CSR mount rather than bricking the page. Missing mount targets return `FW-HYDRATE-MISSING-ROOT`.
+- **Non-blocking DOM event discipline:** Never block on network or Promise awaits inside a synchronous DOM event callback (`FW-APP-BLOCKING-HANDLER`). Offload async work via `app.Go(ctx, fn)` (which owns cancellation and recovers panics as `FW-CONC-PANIC`) or `rx.Action`.
+
+---
+
+## Production HTTP Server, HTTP/2 & HTTP/3
+
+`a.Handler(opts...)` produces a hardened `http.Handler` with Strict CSP, automatic `zstd`/`br`/`gzip` precompressed asset negotiation (`Vary: Accept-Encoding`, representation `ETag`), and optional operational endpoints (add `//go:build !js || !wasm` to `server/main.go`):
+
+```go
+package main
+
+import (
+	"context"
+	"embed"
+	"log"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+)
+
+//go:embed dist/*
+var distFS embed.FS
+
+func main() {
+	a := app.New(router.New())
+	handler := a.Handler(
+		app.WithAssets(distFS),
+		app.WithSSRMode(app.SSRStream),
+		app.WithStreamTimeout(5*time.Second),
+		app.WithPreWasmStreamSwap(),
+		app.WithHealthChecks("/healthz", "/readyz"),
+		app.WithCrossOriginIsolation(app.COEPCredentialless),
+		app.WithTrustedOrigins("https://app.example.com"),
+		app.WithPayloadHandling(),
+		app.WithHTTP3AltSvc(443, 24*time.Hour),
+	)
+
+	if err := app.ListenAndServeContext(
+		context.Background(),
+		":8080",
+		handler,
+		app.WithHTTP2(),
+		app.WithShutdownTimeout(10*time.Second),
+	); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+### Modern HTTP Features Built In
+
+- **Slowloris-safe defaults:** `app.NewServer` / `app.ListenAndServe` configure bounded `ReadHeaderTimeout`, `IdleTimeout`, and graceful shutdown via `app.WithShutdownTimeout`.
+- **HTTP/2 (`h2` & `h2c`) and HTTP/3:** Configure HTTP/2 with `app.WithHTTP2(...)`, advertise HTTP/3 with `app.WithHTTP3AltSvc(port, maxAge)`, or plug in any `app.HTTP3Listener` via `app.ListenAndServeHTTP3`.
+- **Zip-bomb-safe payload decompression:** `app.WithPayloadHandling(...)` (or standalone `app.PayloadMiddleware`) enforces bounded `gzip`/`deflate` request decompression (`DefaultMaxCompressedBytes` 2 MiB, `DefaultMaxDecompressedBytes` 4 MiB, returning `413` on overflow).
+- **Streaming & hints helpers:** `app.WriteEarlyHints`, `app.EnableFullDuplexPayload`, `app.DeclareTrailers`, `app.SetTrailer`, `app.DetectHTTPProtocol`, and `app.IsExtendedConnect` (RFC 8441/9220).
+
+---
+
+**Previous:** [&larr; 03 — HTML, Typed CSS &amp; Accessibility](03-html-css-a11y.md) &middot; **Next:** [05 — RPC, gRPC-WS &amp; Multi-Core Parallelism &rarr;](05-rpc-grpcws-parallel.md)

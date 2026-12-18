@@ -3,6 +3,7 @@ package tools
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -193,6 +194,129 @@ func mountDOM() {
 	})
 }
 
+func TestVetEffectSSR(t *testing.T) {
+	t.Run("true_positives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_effect.go", `package ui
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func CounterPage(ctx context.Context) h.Node {
+	count := rx.New(1)
+	doubled := rx.New(0)
+	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
+		doubled.Set(count.Get(t) * 2)
+	})
+	return h.Div(h.T(strconv.Itoa(doubled.Peek())))
+}
+
+var inlineRoute = func(ctx context.Context) view.Node {
+	label := rx.New[string]("init")
+	rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
+		label.Update(func(prev string) string { return prev + "!" })
+	})
+	return h.Div(h.T(label.Peek()))
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-EFFECT-SSR"); got != 2 {
+			t.Fatalf("got %d FW-VET-EFFECT-SSR diagnostics, want 2: %+v", got, res.Diagnostics)
+		}
+		for _, d := range res.Diagnostics {
+			if d.Code == "FW-VET-EFFECT-SSR" && d.Severity != "warning" {
+				t.Fatalf("expected warning severity for FW-VET-EFFECT-SSR, got %q", d.Severity)
+			}
+		}
+	})
+
+	t.Run("clean_negatives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_effect.go", `package ui
+
+import (
+	"context"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/parallel"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func AsyncAndWatchPage(ctx context.Context) h.Node {
+	query := rx.New("go")
+	results := rx.New("")
+	streamErr := rx.New("")
+
+	// Synchronous derived state should use rx.WatchSync or rx.NewMemo (clean).
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		results.Set("q=" + query.Get(t))
+	})
+
+	// Async work via app.Go inside rx.Effect is valid post-mount side effect.
+	rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) {
+		q := query.Get(t)
+		app.Go(effCtx, func(bg context.Context) {
+			results.Set(q)
+		})
+	})
+
+	// Worker subscription + cleanup inside rx.Effect is valid.
+	rx.Effect(ctx, func(effCtx context.Context, _ *rx.Track) {
+		stop := parallel.SyncList(effCtx, nil, 0, nil, func(err error) {
+			if err != nil {
+				streamErr.Set(err.Error())
+			}
+		})
+		rx.OnCleanup(effCtx, stop)
+	})
+
+	// Timer inside rx.Effect is a valid client side effect.
+	rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
+		tm := time.AfterFunc(time.Second, func() {
+			results.Set("tick")
+		})
+		_ = tm
+	})
+
+	// Effect inside OnMount runs exclusively post-mount.
+	return h.Div(
+		h.OnMount(func(mountCtx context.Context, _ *h.ElRef) {
+			rx.Effect(mountCtx, func(_ context.Context, t *rx.Track) {
+				results.Set(query.Get(t))
+			})
+		}),
+	)
+}
+
+// Non-component helper function does not return h.Node / view.Node.
+func setupNonComponent(ctx context.Context) {
+	sig := rx.New(0)
+	rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
+		sig.Set(1)
+	})
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-EFFECT-SSR"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-EFFECT-SSR diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}
+
 func TestVetExistingRepoClean(t *testing.T) {
 	wd, err := os.Getwd()
 	if err != nil {
@@ -211,8 +335,183 @@ func TestVetExistingRepoClean(t *testing.T) {
 		t.Fatal("expected FilesScanned > 0")
 	}
 	for _, d := range res.Diagnostics {
-		if d.Code == "FW-VET-PARALLEL-CLOSURE" || d.Code == "FW-VET-INIT-DOM" || d.Severity == "error" {
+		if d.Code == "FW-VET-PARALLEL-CLOSURE" || d.Code == "FW-VET-INIT-DOM" || d.Code == "FW-VET-EFFECT-SSR" || d.Code == "FW-VET-TW-CLASS" || d.Severity == "error" {
 			t.Errorf("unexpected vet diagnostic on repo: %+v", d)
 		}
 	}
+}
+
+func TestVetTWClassLiterals(t *testing.T) {
+	t.Run("valid_classes_and_arbitrary_values", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_tw.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	twalias "github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func GoodCard(active *rx.Signal[bool], dyn string) h.Node {
+	return h.Div(
+		tw.Class("flex items-center justify-between gap-4 p-4 bg-blue-600/80 text-white rounded-lg dark:md:hover:bg-blue-700"),
+		tw.Class("bg-[#008080] bg-[linear-gradient(90deg,_#000080,_#1084d0)] text-[14px] text-[#ffffff] border-[2px] border-[#000080]"),
+		tw.Class("p-[10px] px-[12px] py-[6px] m-[4px] -mt-[2px] w-[230px] max-w-[960px] min-h-[200px] inset-[4px] top-[8px]"),
+		tw.Class("rounded-[3px] leading-[1.4] z-[999] opacity-[0.42] shadow-[inset_-1px_-1px_#0a0a0a] font-[550] font-['MS_Sans_Serif',sans-serif]"),
+		tw.Class("md:grid-cols-[230px_minmax(0,1fr)] grid-rows-[auto_1fr_auto] hover:bg-[var(--win_bg,_#000080)] font-['My\\_Font']"),
+		tw.Class("flex " + "items-center " + "p-2"),
+		twalias.ClassWhen(active.Get, "bg-emerald-600 hover:bg-[#047857] disabled:opacity-[0.5]"),
+		// Non-literal dynamic string is ignored by static vet.
+		tw.Class(dyn),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TW-CLASS"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-TW-CLASS diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+
+	t.Run("unknown_tokens_bad_variants_injections_and_suggestions", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_tw.go", `package ui
+
+import (
+	twx "github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func BadCard(active *rx.Signal[bool]) h.Node {
+	return h.Div(
+		twx.Class("flxe grid-col-3 bg-blu-600 hover:itms-center"),
+		twx.Class("hovr:bg-blue-600 bogus:flex"),
+		twx.Class("bg-red-500;color:green p-4{display:none} bg-[url(javascript:alert(1))]"),
+		twx.ClassWhen(active.Get, "hover:bg-[expression(alert(1))] bg-[</style><script>] font-['unclosed]"),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		var twDiags []string
+		byToken := make(map[string]struct {
+			severity string
+			line     int
+			col      int
+			msg      string
+			hint     string
+		})
+		for _, d := range res.Diagnostics {
+			if d.Code != "FW-VET-TW-CLASS" {
+				continue
+			}
+			twDiags = append(twDiags, d.Message+" | "+d.Hint)
+			if d.Severity != "error" {
+				t.Errorf("expected error severity for FW-VET-TW-CLASS, got %q (%+v)", d.Severity, d)
+			}
+			if d.Line <= 0 || d.Col <= 0 {
+				t.Errorf("expected valid line:col, got %d:%d (%+v)", d.Line, d.Col, d)
+			}
+			for _, tok := range []string{
+				"flxe", "grid-col-3", "bg-blu-600", "hover:itms-center",
+				"hovr:bg-blue-600", "bogus:flex",
+				"bg-red-500;color:green", "p-4{display:none}", "bg-[url(javascript:alert(1))]",
+				"hover:bg-[expression(alert(1))]", "bg-[</style><script>]", "font-['unclosed]",
+			} {
+				if strings.Contains(d.Message, `"`+tok+`"`) {
+					byToken[tok] = struct {
+						severity string
+						line     int
+						col      int
+						msg      string
+						hint     string
+					}{d.Severity, d.Line, d.Col, d.Message, d.Hint}
+				}
+			}
+		}
+		if len(twDiags) != 12 {
+			t.Fatalf("expected 12 FW-VET-TW-CLASS diagnostics, got %d:\n%s", len(twDiags), strings.Join(twDiags, "\n"))
+		}
+
+		// Verify "Did you mean" edit-distance suggestions on typos.
+		wantHints := map[string]string{
+			"flxe":              `Did you mean "flex"?`,
+			"grid-col-3":        `Did you mean "grid-cols-3"?`,
+			"bg-blu-600":        `Did you mean "bg-blue-600"?`,
+			"hover:itms-center": `Did you mean "hover:items-center"?`,
+			"hovr:bg-blue-600":  `Did you mean "hover"?`,
+		}
+		for tok, wantSub := range wantHints {
+			got, ok := byToken[tok]
+			if !ok {
+				t.Errorf("missing diagnostic for token %q", tok)
+				continue
+			}
+			if !strings.Contains(got.hint, wantSub) {
+				t.Errorf("token %q hint = %q, want substring %q", tok, got.hint, wantSub)
+			}
+		}
+
+		// Verify injection tokens were reported.
+		for _, injTok := range []string{
+			"bg-red-500;color:green",
+			"p-4{display:none}",
+			"bg-[url(javascript:alert(1))]",
+			"hover:bg-[expression(alert(1))]",
+			"bg-[</style><script>]",
+			"font-['unclosed]",
+		} {
+			if _, ok := byToken[injTok]; !ok {
+				t.Errorf("expected FW-VET-TW-CLASS diagnostic for injection token %q", injTok)
+			}
+		}
+	})
+
+	t.Run("css_value_breakout_rejections", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/breakout_tw.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+func Breakout() h.Node {
+	return h.Div(
+		tw.Class("bg-[red/*]"),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TW-CLASS"); got != 1 {
+			t.Fatalf("expected 1 FW-VET-TW-CLASS diagnostic for bg-[red/*], got %d: %+v", got, res.Diagnostics)
+		}
+
+		for _, bad := range []string{
+			"red/*",
+			`"red/*"`,
+			"linear-gradient(red,blue",
+			"x[",
+			"(",
+			")",
+			"]",
+			"([)]",
+			"\"a\nb\"",
+			"'a\rb'",
+			"\"a\fb\"",
+		} {
+			if msg := vetValidateCSSValue(bad); msg == "" {
+				t.Errorf("vetValidateCSSValue(%q) = empty, want rejection", bad)
+			}
+		}
+	})
 }

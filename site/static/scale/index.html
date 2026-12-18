@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GoWebFrameWerks · Scaling Workbench (Standalone Wasm Bundle)</title>
+  <meta name="description" content="Standalone GoWebFrameWerks large-scale WebAssembly workbench demonstrating off-thread 100,000-row Web Worker queries, virtualized list rendering, live Go Heap & Wasm Linear Memory telemetry, multi-core speedup benchmarks, and Strict-CSP canvas integration.">
+  <meta name="theme-color" content="#0B1120">
+  <link rel="icon" type="image/png" href="../assets/logo.png">
+  <link rel="stylesheet" href="./boot.css">
+  <script src="./wasm_exec.js"></script>
+  <script src="./chart_widget.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div class="fw-boot">
+      <img class="fw-boot-logo" src="../assets/logo.png" alt="GoWebFrameWerks">
+      <h1 class="fw-boot-title">GoWebFrameWerks · Scaling Workbench</h1>
+      <p class="fw-boot-sub" id="fw-boot-status">Booting standalone scale.wasm + same-binary Web Worker pool...</p>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <script src="./boot.js"></script>
+</body>
+</html>

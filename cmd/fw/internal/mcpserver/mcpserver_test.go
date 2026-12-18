@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"go/parser"
+	"go/token"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
@@ -648,4 +653,180 @@ func TestForwardRuntimeToolUsesDiscoverDevFile(t *testing.T) {
 	if rpcErr == nil || rpcErr.Code != CodeDevServerOffline {
 		t.Fatalf("expected CodeDevServerOffline for non-loopback dev.json, got %+v", rpcErr)
 	}
+}
+
+func TestStdioLeasePeriodicRenewalAndDispatchRefresh(t *testing.T) {
+	dir := t.TempDir()
+	if err := config.Save(filepath.Join(dir, "fw.json"), config.Default()); err != nil {
+		t.Fatal(err)
+	}
+
+	pr, pw := io.Pipe()
+	var outBuf bytes.Buffer
+	srv := New(Options{
+		ProjectDir: dir,
+		In:         pr,
+		Out:        &outBuf,
+	})
+	srv.stdioRenewInterval = 15 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.ServeStdio(ctx)
+	}()
+
+	// Wait for ServeStdio to acquire its initial lease.
+	deadline := time.Now().Add(2 * time.Second)
+	var firstExp time.Time
+	for {
+		srv.leases.mu.Lock()
+		if srv.leases.active != nil {
+			firstExp = srv.leases.expiresAt
+		}
+		srv.leases.mu.Unlock()
+		if !firstExp.IsZero() {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("timed out waiting for stdio lease acquisition")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Verify periodic background renewal advances expiresAt.
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		srv.leases.mu.Lock()
+		curExp := srv.leases.expiresAt
+		srv.leases.mu.Unlock()
+		if curExp.After(firstExp) {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("stdio lease was not periodically renewed (firstExp=%v curExp=%v)", firstExp, curExp)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Simulate an expired stdio lease (e.g. >300s idle/sleep) and verify dispatch refreshes it.
+	srv.leases.mu.Lock()
+	srv.leases.expiresAt = time.Now().Add(-5 * time.Second)
+	srv.leases.mu.Unlock()
+
+	params, _ := json.Marshal(map[string]any{
+		"name":      "fw_feature_enable",
+		"arguments": map[string]any{"feature": "pwa"},
+	})
+	res, rpcErr := srv.dispatch(ctx, "tools/call", params)
+	if rpcErr != nil {
+		cancel()
+		t.Fatalf("mutating stdio call failed after simulated expiry: %+v", rpcErr)
+	}
+	if callRes, ok := res.(mcpToolCallResult); !ok || callRes.IsError {
+		cancel()
+		t.Fatalf("unexpected mutating stdio call result: %+v", res)
+	}
+
+	_ = pw.Close()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("ServeStdio exit err: %v", err)
+	}
+}
+
+func TestConfigConcurrentReadWriteRace(t *testing.T) {
+	srv := New(Options{Config: config.Default()})
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(2)
+		go func(idx int) {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				cfg := config.Default()
+				cfg.Dev.DebounceMs = 50 + idx + j
+				if _, err := srv.saveConfig(cfg); err != nil {
+					t.Errorf("saveConfig failed: %v", err)
+				}
+			}
+		}(i)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				if _, _, err := srv.currentConfig(); err != nil {
+					t.Errorf("currentConfig failed: %v", err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestASTSingleLineCommaInsertion(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	if err := config.Save(filepath.Join(dir, "fw.json"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "ui"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single-line router.New without trailing comma (and a block comment containing a comma).
+	appGo := `package ui
+
+var AppRouter = router.New(router.Route("/", HomePage) /* keep, safe */)
+`
+	// Single-line theme map without trailing comma.
+	themeGo := `package ui
+
+var ThemeTokens = map[string]string{"--fw-primary": "#1d4ed8"}
+`
+	if err := os.WriteFile(filepath.Join(dir, "ui", "app.go"), []byte(appGo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ui", "theme.go"), []byte(themeGo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := New(Options{ProjectDir: dir, Config: cfg, MCPToken: "tok"})
+	lease, err, _ := srv.leases.Acquire("test", "ast comma test", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. mutateRouteCreate must insert missing comma and produce valid Go.
+	res, rpcErr := srv.mutateRouteCreate("/about", "AboutPage", "", false)
+	if rpcErr != nil || res.IsError {
+		t.Fatalf("mutateRouteCreate failed: res=%+v err=%+v", res, rpcErr)
+	}
+	gotApp, err := os.ReadFile(filepath.Join(dir, "ui", "app.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "app.go", gotApp, parser.AllErrors); err != nil {
+		t.Fatalf("edited app.go invalid Go: %v\n%s", err, string(gotApp))
+	}
+	if !strings.Contains(string(gotApp), `router.Route("/about", AboutPage)`) {
+		t.Fatalf("edited app.go missing new route:\n%s", string(gotApp))
+	}
+
+	// 2. mutateThemeSet must insert missing comma and produce valid Go.
+	res, rpcErr = srv.mutateThemeSet("--fw-accent", "#0f766e", "", false)
+	if rpcErr != nil || res.IsError {
+		t.Fatalf("mutateThemeSet failed: res=%+v err=%+v", res, rpcErr)
+	}
+	gotTheme, err := os.ReadFile(filepath.Join(dir, "ui", "theme.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "theme.go", gotTheme, parser.AllErrors); err != nil {
+		t.Fatalf("edited theme.go invalid Go: %v\n%s", err, string(gotTheme))
+	}
+	if !strings.Contains(string(gotTheme), `"--fw-accent":`) {
+		t.Fatalf("edited theme.go missing new token:\n%s", string(gotTheme))
+	}
+	_ = srv.leases.Release(lease.LeaseID)
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,29 +118,29 @@ func TestRenderNodeSSR(t *testing.T) {
 		h.RawHTML(sanitize.TrustedHTML("<b>raw</b>")),
 		h.Input(h.Type("checkbox"), h.BindChecked(checkedSig)),
 		h.Textarea(h.BindValue(valSig), h.BindText(textSig.Get)),
-		h.Title(h.Text("Title <escaped>"), h.BindText(textSig.Get)),
+		h.Title(h.T("Title <escaped>"), h.BindText(textSig.Get)),
 		h.IfElse(condSig.Get, func(context.Context) h.Node {
-			return h.P(h.Text("then"))
+			return h.P(h.T("then"))
 		}, func(context.Context) h.Node {
-			return h.P(h.Text("else"))
+			return h.P(h.T("else"))
 		}),
 		h.Switch(countSig.Get,
-			h.Case(42, func(context.Context) h.Node { return h.P(h.Text("forty-two")) }),
-			h.Default[int](func(context.Context) h.Node { return h.P(h.Text("other")) }),
+			h.Case(42, func(context.Context) h.Node { return h.P(h.T("forty-two")) }),
+			h.Default[int](func(context.Context) h.Node { return h.P(h.T("other")) }),
 		),
 		h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-			return h.Li(h.Text(item.Peek()))
+			return h.Li(h.T(item.Peek()))
 		}),
 		h.ErrorBoundary(func(err error, _ func()) h.Node {
-			return h.Div(css.UnsafeExternalClass("err"), h.Text(err.Error()))
+			return h.Div(css.UnsafeExternalClass("err"), h.T(err.Error()))
 		}, func(context.Context) h.Node {
 			panic("boom")
 		}),
 		h.Portal("#modal-root", func(context.Context) h.Node {
-			return h.Div(h.ID("modal"), h.Text("Modal Content"))
+			return h.Div(h.ID("modal"), h.T("Modal Content"))
 		}),
 		h.Br(),
-		h.Fragment(h.Text("frag"), h.None()),
+		h.Fragment(h.T("frag"), h.None()),
 	)
 
 	r := newSSRRenderer(a, sink, hc, portalSlots, false)
@@ -206,12 +207,12 @@ func TestRenderToStringFullLifecycle(t *testing.T) {
 
 	t.Run("redirect_and_404", func(t *testing.T) {
 		mux := router.New()
-		mux.Handle("/old", func(context.Context, *router.Context) h.Node { return h.Text("old") },
+		mux.Handle("/old", func(context.Context, *router.Context) h.Node { return h.T("old") },
 			router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
 				return router.ExternalRedirect("https://example.com/new", http.StatusMovedPermanently)
 			}))
 		mux.NotFound(func(context.Context, *router.Context) h.Node {
-			return h.H1(h.Text("Custom 404"))
+			return h.H1(h.T("Custom 404"))
 		})
 		a := New(mux)
 
@@ -262,7 +263,7 @@ func TestRenderToStringFullLifecycle(t *testing.T) {
 				})
 				return h.Div(
 					head.Title("User </script>"),
-					h.Text(data.Peek()),
+					h.T(data.Peek()),
 				)
 			},
 		))
@@ -332,14 +333,14 @@ func TestRenderToStreamSuspenseAndErrors(t *testing.T) {
 		})
 		asyncStyle := css.Style(css.Color("green"))
 		return h.Div(
-			h.Suspense(h.Span(h.Text("Loading 1...")), func(context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading 1...")), func(context.Context) h.Node {
 				return h.Fragment(h.Await(slowRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Div(asyncStyle, h.Text(v.Peek()))
+					return h.Div(asyncStyle, h.T(v.Peek()))
 				}))
 			}),
-			h.Suspense(h.Span(h.Text("Loading 2...")), func(context.Context) h.Node {
+			h.Suspense(h.Span(h.T("Loading 2...")), func(context.Context) h.Node {
 				return h.Await(errRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Text(v.Peek())
+					return h.T(v.Peek())
 				})
 			}),
 		)
@@ -374,7 +375,7 @@ func TestRenderToStreamSuspenseAndErrors(t *testing.T) {
 
 	// Verify RenderToStream wrapper compiles & works on non-suspense route.
 	mux2 := router.New()
-	mux2.Handle("/", func(context.Context, *router.Context) h.Node { return h.P(h.Text("ok")) })
+	mux2.Handle("/", func(context.Context, *router.Context) h.Node { return h.P(h.T("ok")) })
 	a2 := New(mux2)
 	rec2 := httptest.NewRecorder()
 	if err := a2.RenderToStream(context.Background(), rec2, httptest.NewRequest(http.MethodGet, "/", nil)); err != nil {
@@ -397,9 +398,9 @@ func TestBufferedSuspenseAndAppHelpers(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 			return "Buffered Ready", nil
 		})
-		return h.Suspense(h.Text("fallback"), func(context.Context) h.Node {
+		return h.Suspense(h.T("fallback"), func(context.Context) h.Node {
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Span(h.Text(v.Peek()))
+				return h.Span(h.T(v.Peek()))
 			})
 		})
 	})
@@ -446,4 +447,196 @@ func TestBufferedSuspenseAndAppHelpers(t *testing.T) {
 	if (&PanicError{Value: 123}).Error() == "" {
 		t.Fatalf("expected non-empty Error for int PanicError")
 	}
+}
+
+func TestAppNilReceiverAndConcurrentRPCRegistry(t *testing.T) {
+	var nilApp *App
+	if nilApp.Mux() != nil {
+		t.Fatalf("expected nil Mux for nil *App")
+	}
+	if nilApp.BuildHash() != "" {
+		t.Fatalf("expected empty BuildHash for nil *App")
+	}
+	nilApp.reportError(context.Background(), errors.New("boom"))
+
+	// Nil mux inside non-nil App returns error instead of panicking.
+	noMuxApp := &App{docFn: DefaultDocument}
+	if _, err := noMuxApp.RenderToString(context.Background(), httptest.NewRequest(http.MethodGet, "/", nil)); err == nil {
+		t.Fatalf("expected error from RenderToString with nil mux")
+	}
+	if err := noMuxApp.RenderToStream(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil)); err == nil {
+		t.Fatalf("expected error from RenderToStream with nil mux")
+	}
+
+	// Concurrent lazy RPCRegistry initialization returns one shared instance.
+	a := New(nil)
+	const workers = 16
+	regs := make([]*rpc.Registry, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			regs[i] = a.RPCRegistry()
+		}()
+	}
+	wg.Wait()
+	if regs[0] == nil {
+		t.Fatalf("expected non-nil *rpc.Registry")
+	}
+	for i := 1; i < workers; i++ {
+		if regs[i] != regs[0] {
+			t.Fatalf("concurrent RPCRegistry returned distinct pointers: regs[%d] != regs[0]", i)
+		}
+	}
+}
+
+func TestSSRSrcsetSanitization(t *testing.T) {
+	ctx := context.Background()
+	dynMixed := rx.New("javascript:alert(1) 1x, https://cdn.example.com/a.png 2x")
+	dynUnsafe := rx.New("javascript:alert(1) 1x, data:text/html,boom 2x")
+
+	node := h.Div(
+		h.Img(h.Attr("srcset", "javascript:alert(1) 1x, /safe.png 2x")),
+		h.Img(h.Attr("srcset", "javascript:alert(1) 1x")),
+		h.Img(view.Attr{Name: "srcset", Value: "data:image/png;base64,AA 1x", Set: true, BypassURLSanitize: true}),
+		h.Img(h.BindAttr("srcset", func(tr *rx.Track) string { return dynMixed.Get(tr) })),
+		h.Img(h.BindAttr("srcset", func(tr *rx.Track) string { return dynUnsafe.Get(tr) })),
+	)
+
+	out := RenderNodeSSR(ctx, node, nil, nil, nil)
+	if strings.Contains(out, "javascript:") {
+		t.Fatalf("javascript: leaked into srcset HTML: %s", out)
+	}
+	if !strings.Contains(out, `srcset="/safe.png 2x"`) {
+		t.Fatalf("expected safe static srcset candidate preserved, got: %s", out)
+	}
+	if !strings.Contains(out, `srcset="https://cdn.example.com/a.png 2x"`) {
+		t.Fatalf("expected safe dynamic srcset candidate preserved, got: %s", out)
+	}
+	if !strings.Contains(out, `srcset="data:image/png;base64,AA 1x"`) {
+		t.Fatalf("expected BypassURLSanitize srcset preserved, got: %s", out)
+	}
+	if strings.Contains(out, `srcset=""`) {
+		t.Fatalf("expected empty sanitized srcset attribute to be omitted, got: %s", out)
+	}
+}
+
+func TestSSRRAWTEXTVsRCDATAEscaping(t *testing.T) {
+	ctx := context.Background()
+	dynJS := rx.New(`if (a < b && c > d) { const s = "</ScRiPt>"; }`)
+	dynCSS := rx.New(`div > span[data-x="a"]::after { content: "</STYLE>"; }`)
+	dynTA := rx.New(`a < b & "</textarea>"`)
+
+	node := h.Div(
+		h.Script(h.T(`if (x < 1 && y > 2) { console.log("</script>"); }`)),
+		h.Script(h.BindText(func(tr *rx.Track) string { return dynJS.Get(tr) })),
+		h.Style(h.T(`body > div[data-k="v"] { content: "</style>"; }`)),
+		h.Style(h.BindText(func(tr *rx.Track) string { return dynCSS.Get(tr) })),
+		h.Textarea(h.T(`1 < 2 & "quoted"`)),
+		h.Textarea(h.BindText(func(tr *rx.Track) string { return dynTA.Get(tr) })),
+		h.Elem("title", h.T(`A & B < C`)),
+	)
+
+	out := RenderNodeSSR(ctx, node, nil, nil, nil)
+
+	// Script and Style must NOT HTML-entity escape <, >, &, ", '
+	if !strings.Contains(out, `if (x < 1 && y > 2) { console.log("<\/script>"); }`) {
+		t.Fatalf("expected unescaped JS with neutralized </script>, got: %s", out)
+	}
+	if !strings.Contains(out, `if (a < b && c > d) { const s = "<\/ScRiPt>"; }`) {
+		t.Fatalf("expected unescaped dynamic JS with neutralized </ScRiPt>, got: %s", out)
+	}
+	if !strings.Contains(out, `body > div[data-k="v"] { content: "<\/style>"; }`) {
+		t.Fatalf("expected unescaped CSS with neutralized </style>, got: %s", out)
+	}
+	if !strings.Contains(out, `div > span[data-x="a"]::after { content: "<\/STYLE>"; }`) {
+		t.Fatalf("expected unescaped dynamic CSS with neutralized </STYLE>, got: %s", out)
+	}
+	// RCDATA (<textarea>, <title>) MUST still HTML-escape.
+	if !strings.Contains(out, `<textarea>1 &lt; 2 &amp; &#34;quoted&#34;</textarea>`) {
+		t.Fatalf("expected escaped static textarea RCDATA, got: %s", out)
+	}
+	if !strings.Contains(out, `a &lt; b &amp; &#34;&lt;/textarea&gt;&#34;</textarea>`) {
+		t.Fatalf("expected escaped dynamic textarea RCDATA, got: %s", out)
+	}
+	if !strings.Contains(out, `<title>A &amp; B &lt; C</title>`) {
+		t.Fatalf("expected escaped title RCDATA, got: %s", out)
+	}
+}
+
+func TestSSRSuspenseAndErrorBoundaryOwnerDisposal(t *testing.T) {
+	t.Run("suspense_sync_resolved_disposes_owner", func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+		var disposed atomic.Bool
+
+		node := h.Suspense(h.T("loading"), func(childCtx context.Context) h.Node {
+			rx.OnCleanup(childCtx, func() {
+				disposed.Store(true)
+			})
+			return h.Span(h.T("ready"))
+		})
+		out := RenderNodeSSR(ctx, node, nil, nil, nil)
+		if !strings.Contains(out, "ready") {
+			t.Fatalf("unexpected output: %s", out)
+		}
+		if !disposed.Load() {
+			t.Fatalf("expected renderSuspense to dispose childOwner on sync resolved path")
+		}
+	})
+
+	t.Run("suspense_buffered_sync_wait_disposes_owner", func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+		var disposed atomic.Bool
+
+		node := h.Suspense(h.T("loading"), func(childCtx context.Context) h.Node {
+			rx.OnCleanup(childCtx, func() {
+				disposed.Store(true)
+			})
+			res := rx.NewResource(childCtx, func(context.Context) (string, error) {
+				time.Sleep(10 * time.Millisecond)
+				return "done", nil
+			})
+			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
+				return h.Span(h.T(v.Peek()))
+			})
+		})
+		out := RenderNodeSSR(ctx, node, nil, nil, nil)
+		if !strings.Contains(out, "done") {
+			t.Fatalf("unexpected output: %s", out)
+		}
+		if !disposed.Load() {
+			t.Fatalf("expected renderSuspense to dispose childOwner after buffered sync await")
+		}
+	})
+
+	t.Run("error_boundary_inside_suspense_disposes_owner_on_error", func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+		var disposed atomic.Bool
+
+		node := h.Suspense(h.T("loading"), func(susCtx context.Context) h.Node {
+			return h.ErrorBoundary(
+				func(err error, _ func()) h.Node {
+					return h.Span(h.T("caught"))
+				},
+				func(ebCtx context.Context) h.Node {
+					rx.OnCleanup(ebCtx, func() {
+						disposed.Store(true)
+					})
+					panic("eb-boom")
+				},
+			)
+		})
+		out := RenderNodeSSR(ctx, node, nil, nil, nil)
+		if !strings.Contains(out, "caught") {
+			t.Fatalf("expected error boundary fallback, got: %s", out)
+		}
+		if !disposed.Load() {
+			t.Fatalf("expected ErrorBoundary inside Suspense to dispose childOwner when caughtErr != nil")
+		}
+	})
 }

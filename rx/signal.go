@@ -4,7 +4,6 @@ import (
 	"context"
 	"runtime"
 	"strings"
-	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -21,7 +20,7 @@ const (
 
 type source interface {
 	sourceVersion() uint64
-	ensureFreshLocked(rt *Runtime) uint64
+	ensureFreshLocked(rt *Runtime, caller *compNode) uint64
 	addSub(e *depEdge)
 	removeSub(e *depEdge)
 }
@@ -29,58 +28,55 @@ type source interface {
 type depEdge struct {
 	comp        *compNode
 	src         source
+	nextDep     *depEdge
+	prevDep     *depEdge
+	nextSub     *depEdge
+	prevSub     *depEdge
 	seenVersion uint64
 	used        bool
-
-	nextDep *depEdge
-	prevDep *depEdge
-
-	nextSub *depEdge
-	prevSub *depEdge
 }
 
 type compNode struct {
 	rt            *Runtime
 	owner         *Owner
-	ownerDepth    uint16
+	depsHead      *depEdge
+	nextOwnerComp *compNode
+	cleanups      []func()
+	runFn         func(t *Track)
+	memo          *memoCore
+	evalDone      chan struct{}
+	waitingOn     atomicPointer[compNode]
+	inlineTrack   Track
+	inlineDep     depEdge
+
 	creationID    uint64
+	lastFlushGen  uint64
+	flushRuns     int
+	gen           uint32
+	ownerDepth    uint16
 	state         compState
 	isMemo        bool
 	inQueue       bool
 	executing     bool
-	disposed      atomic.Bool
-	gen           uint32
-	lastFlushGen  uint64
-	flushRuns     int
-	inlineTrack   Track
-	inlineDep     depEdge
+	watchDone     bool
 	inlineDepUsed bool
-
-	depsHead      *depEdge
-	nextOwnerComp *compNode
-	cleanups      []func()
-
-	// For Effect / Watch:
-	runFn func(t *Track)
-
-	// For Memo:
-	memo *memoCore
+	disposed      atomicBool
 }
 
 type memoCore struct {
 	mu       rwMutex
-	ver      atomic.Uint64
+	ver      atomicUint64
 	subsHead *depEdge
 	subsTail *depEdge
-	evalFn   func(rt *Runtime) uint64
+	evalFn   func(rt *Runtime, caller *compNode) uint64
 }
 
 func (m *memoCore) sourceVersion() uint64 {
 	return m.ver.Load()
 }
 
-func (m *memoCore) ensureFreshLocked(rt *Runtime) uint64 {
-	return m.evalFn(rt)
+func (m *memoCore) ensureFreshLocked(rt *Runtime, caller *compNode) uint64 {
+	return m.evalFn(rt, caller)
 }
 
 func (m *memoCore) addSub(e *depEdge) {
@@ -125,6 +121,21 @@ func (c *compNode) runCleanups() {
 }
 
 func (c *compNode) unlinkAllDeps() {
+	if d := c.depsHead; d != nil && d.nextDep == nil {
+		c.depsHead = nil
+		d.prevDep = nil
+		if d.src != nil {
+			d.src.removeSub(d)
+			d.src = nil
+		}
+		if d == &c.inlineDep {
+			d.comp = nil
+			d.seenVersion = 0
+			d.used = false
+			c.inlineDepUsed = false
+		}
+		return
+	}
 	for e := c.depsHead; e != nil; {
 		next := e.nextDep
 		e.nextDep = nil
@@ -180,15 +191,20 @@ func (c *compNode) markDepsUnused() {
 }
 
 func (c *compNode) trackSource(src source, ver uint64) {
-	for e := c.depsHead; e != nil; e = e.nextDep {
-		if e.src == src {
-			e.used = true
-			e.seenVersion = ver
+	if d := c.depsHead; d != nil {
+		if d.src == src {
+			d.used = true
+			d.seenVersion = ver
 			return
 		}
-	}
-	var e *depEdge
-	if c.depsHead == nil && !c.inlineDepUsed {
+		for e := d.nextDep; e != nil; e = e.nextDep {
+			if e.src == src {
+				e.used = true
+				e.seenVersion = ver
+				return
+			}
+		}
+	} else if !c.inlineDepUsed {
 		c.inlineDepUsed = true
 		c.inlineDep = depEdge{
 			comp:        c,
@@ -196,18 +212,19 @@ func (c *compNode) trackSource(src source, ver uint64) {
 			seenVersion: ver,
 			used:        true,
 		}
-		e = &c.inlineDep
-	} else {
-		e = &depEdge{
-			comp:        c,
-			src:         src,
-			seenVersion: ver,
-			used:        true,
-			nextDep:     c.depsHead,
-		}
-		if c.depsHead != nil {
-			c.depsHead.prevDep = e
-		}
+		c.depsHead = &c.inlineDep
+		src.addSub(&c.inlineDep)
+		return
+	}
+	e := &depEdge{
+		comp:        c,
+		src:         src,
+		seenVersion: ver,
+		used:        true,
+		nextDep:     c.depsHead,
+	}
+	if c.depsHead != nil {
+		c.depsHead.prevDep = e
 	}
 	c.depsHead = e
 	src.addSub(e)
@@ -215,48 +232,12 @@ func (c *compNode) trackSource(src source, ver uint64) {
 
 func (c *compNode) depsChangedLocked(rt *Runtime) bool {
 	for e := c.depsHead; e != nil; e = e.nextDep {
-		v := e.src.ensureFreshLocked(rt)
+		v := e.src.ensureFreshLocked(rt, c)
 		if v != e.seenVersion {
 			return true
 		}
 	}
 	return false
-}
-
-func (c *compNode) execute() {
-	if c.disposed.Load() {
-		return
-	}
-	if len(c.cleanups) > 0 {
-		c.runCleanups()
-	}
-	c.markDepsUnused()
-	c.gen++
-	var t *Track
-	if isProduction {
-		c.inlineTrack = Track{
-			node:  c,
-			gen:   c.gen,
-			owner: c.owner,
-			rt:    c.rt,
-		}
-		t = &c.inlineTrack
-		c.runFn(t)
-		c.gen++
-		c.unlinkUnusedDeps()
-		return
-	}
-	t = &Track{
-		node:  c,
-		gen:   c.gen,
-		owner: c.owner,
-		rt:    c.rt,
-	}
-	defer func() {
-		c.gen++
-		c.unlinkUnusedDeps()
-	}()
-	c.runFn(t)
 }
 
 func (c *compNode) disposeLocked() bool {
@@ -273,8 +254,16 @@ func (c *compNode) disposeLocked() bool {
 }
 
 func (c *compNode) finishDispose() {
-	c.runCleanups()
-	c.unlinkAllDeps()
+	if len(c.cleanups) > 0 {
+		c.runCleanups()
+	}
+	if c.depsHead != nil {
+		c.unlinkAllDeps()
+	}
+	c.runFn = nil
+	c.owner = nil
+	c.memo = nil
+	c.inlineTrack = Track{}
 }
 
 func markDirtyLocked(rt *Runtime, c *compNode, target compState) {
@@ -307,13 +296,16 @@ func validateTrack(t *Track) bool {
 		}
 		return false
 	}
-	if t.untracked {
+	if t == &untrackedSentinel || t.untracked {
 		return false
 	}
-	if t.node == nil || t.node.gen != t.gen || t.node.disposed.Load() {
+	if t.node == nil || t.node.gen != t.gen {
 		if !isProduction {
 			panic(errcode.New(errcode.RXStaleTrack, "", nil))
 		}
+		return false
+	}
+	if t.node.disposed.Load() {
 		return false
 	}
 	return true
@@ -325,7 +317,7 @@ func validateTrack(t *Track) bool {
 // anywhere in the process does checkMemoWrite inspect the current call stack
 // for memoEvalFrame to distinguish an illegal write inside a memo from an
 // unrelated concurrent goroutine.
-var activeMemoCount atomic.Int32
+var activeMemoCount atomicInt32
 
 //go:noinline
 func memoEvalFrame(fn func()) {
@@ -369,7 +361,7 @@ type Signal[T any] struct {
 	mu       rwMutex
 	val      T
 	eq       func(a, b T) bool
-	ver      atomic.Uint64
+	ver      atomicUint64
 	subsHead *depEdge
 	subsTail *depEdge
 	devKey   string
@@ -383,11 +375,6 @@ func New[T comparable](initial T) *Signal[T] {
 	}
 }
 
-// NewSignal is an alias for New.
-func NewSignal[T comparable](initial T) *Signal[T] {
-	return New(initial)
-}
-
 // NewEqual creates a new Signal with a custom equality predicate.
 func NewEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
 	if eq == nil {
@@ -397,11 +384,6 @@ func NewEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
 		val: initial,
 		eq:  eq,
 	}
-}
-
-// NewSignalEqual is an alias for NewEqual.
-func NewSignalEqual[T any](initial T, eq func(a, b T) bool) *Signal[T] {
-	return NewEqual(initial, eq)
 }
 
 // DevKey registers this Signal under key in internal/devhook when -tags fwdev is enabled.
@@ -429,7 +411,7 @@ func (s *Signal[T]) sourceVersion() uint64 {
 	return s.ver.Load()
 }
 
-func (s *Signal[T]) ensureFreshLocked(_ *Runtime) uint64 {
+func (s *Signal[T]) ensureFreshLocked(_ *Runtime, _ *compNode) uint64 {
 	return s.ver.Load()
 }
 
@@ -495,54 +477,93 @@ func (s *Signal[T]) Set(next T) {
 	}
 	s.val = next
 	s.ver.Add(1)
-
+	head := s.subsHead
+	if head == nil {
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		}
+		return
+	}
+	if head.nextSub == nil {
+		c := head.comp
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		}
+		notifySingleSub(c)
+		return
+	}
 	var stackSubs [8]*compNode
 	subs := stackSubs[:0]
-	for e := s.subsHead; e != nil; e = e.nextSub {
+	for e := head; e != nil; e = e.nextSub {
 		subs = append(subs, e.comp)
 	}
 	s.mu.Unlock()
-
 	if devhook.Enabled && s.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{
-			Kind:   "signal.set",
-			Target: s.devKey,
-		})
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
 	}
+	notifySubscribers(subs)
+}
 
-	if len(subs) == 0 {
+// setChecked updates the Signal's value assuming the caller already verified inequality.
+func (s *Signal[T]) setChecked(next T) {
+	checkMemoWrite()
+
+	s.mu.Lock()
+	s.val = next
+	s.ver.Add(1)
+	head := s.subsHead
+	if head == nil {
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		}
 		return
 	}
-	firstRT := subs[0].rt
-	sameRT := firstRT != nil
-	if sameRT {
-		for i := 1; i < len(subs); i++ {
-			if subs[i].rt != firstRT {
-				sameRT = false
-				break
-			}
+	if head.nextSub == nil {
+		c := head.comp
+		s.mu.Unlock()
+		if devhook.Enabled && s.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
 		}
+		notifySingleSub(c)
+		return
 	}
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	for e := head; e != nil; e = e.nextSub {
+		subs = append(subs, e.comp)
+	}
+	s.mu.Unlock()
+	if devhook.Enabled && s.devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+	}
+	notifySubscribers(subs)
+}
 
-	if sameRT {
-		firstRT.mu.Lock()
-		defer firstRT.unlockAndNotify()
-		if firstRT.flushing || firstRT.evaluating > 0 {
-			for _, c := range subs {
-				firstRT.inbox = append(firstRT.inbox, c)
-			}
+func notifySingleSub(c *compNode) {
+	rt := c.rt
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	if rt.flushing || rt.evaluating > 0 {
+		rt.inbox = append(rt.inbox, c)
+		rt.mu.Unlock()
+		return
+	}
+	markDirtyLocked(rt, c, stateDirty)
+	if rt.batchDepth > 0 {
+		if len(rt.foreignDirty) == 0 {
+			rt.mu.Unlock()
 			return
 		}
-		for _, c := range subs {
-			markDirtyLocked(firstRT, c, stateDirty)
-		}
-		if firstRT.batchDepth == 0 {
-			firstRT.flushLocked()
-		}
+		rt.unlockAndNotify()
 		return
 	}
-
-	notifySubscribersMultiRT(subs)
+	defer rt.unlockAndNotify()
+	rt.flushLocked()
 }
 
 func notifySubscribers(subs []*compNode) {
@@ -561,19 +582,26 @@ func notifySubscribers(subs []*compNode) {
 	}
 	if sameRT {
 		firstRT.mu.Lock()
-		defer firstRT.unlockAndNotify()
 		if firstRT.flushing || firstRT.evaluating > 0 {
 			for _, c := range subs {
 				firstRT.inbox = append(firstRT.inbox, c)
 			}
+			firstRT.mu.Unlock()
 			return
 		}
 		for _, c := range subs {
 			markDirtyLocked(firstRT, c, stateDirty)
 		}
-		if firstRT.batchDepth == 0 {
-			firstRT.flushLocked()
+		if firstRT.batchDepth > 0 {
+			if len(firstRT.foreignDirty) == 0 {
+				firstRT.mu.Unlock()
+				return
+			}
+			firstRT.unlockAndNotify()
+			return
 		}
+		defer firstRT.unlockAndNotify()
+		firstRT.flushLocked()
 		return
 	}
 	notifySubscribersMultiRT(subs)
@@ -678,79 +706,199 @@ func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *T
 		eq:   eq,
 		fn:   fn,
 	}
-	c := &compNode{
-		rt:         rt,
-		owner:      o,
-		ownerDepth: o.depth,
-		creationID: rt.nextCreationID(),
-		state:      stateDirty,
-		isMemo:     true,
-		memo:       core,
+	var c *compNode
+	if rt != nil {
+		rt.mu.Lock()
+		c = rt.allocCompLocked()
+		rt.mu.Unlock()
+		c.creationID = rt.nextCreationID()
+	} else {
+		c = &compNode{}
 	}
+	c.rt = rt
+	c.owner = o
+	c.ownerDepth = o.depth
+	c.state = stateDirty
+	c.isMemo = true
+	c.memo = core
 	m.comp = c
 
-	evalMemoLocked := func(rt *Runtime) uint64 {
-		if c.state == stateClean || c.state == stateDisposed || c.executing {
-			return core.ver.Load()
-		}
-		if c.state == stateCheck {
-			if !rt.checkDepsLocked(c) {
-				if c.state == stateCheck {
-					c.state = stateClean
-				}
-				return core.ver.Load()
-			}
+	evalMemoLocked := func(rt *Runtime, caller *compNode) uint64 {
+		for {
 			if c.state == stateDisposed {
 				return core.ver.Load()
 			}
-			c.state = stateDirty
-		}
-		if c.state == stateDirty {
-			c.state = stateClean
-			c.executing = true
-			rt.evaluating++
-			rt.mu.Unlock()
-			panicked := true
-			defer func() {
+			if c.executing {
+				var prevWait *compNode
+				if caller != nil {
+					prevWait = caller.waitingOn.Swap(c)
+				}
+				if isEvalCycle(caller, c) {
+					if caller != nil {
+						caller.waitingOn.Store(prevWait)
+					}
+					panic(errcode.New(errcode.RXCycle, "", nil))
+				}
+				done := c.evalDone
+				if done == nil {
+					done = make(chan struct{})
+					c.evalDone = done
+				}
+				rt.mu.Unlock()
+				<-done
+				if caller != nil {
+					caller.waitingOn.Store(prevWait)
+				}
 				rt.mu.Lock()
-				rt.evaluating--
-				c.executing = false
+				if len(rt.inbox) > 0 {
+					rt.drainInboxLocked()
+				}
+				continue
+			}
+			if c.state == stateClean {
+				return core.ver.Load()
+			}
+			if c.state == stateCheck {
+				var prevWait *compNode
+				if caller != nil {
+					prevWait = caller.waitingOn.Swap(c)
+				}
+				changed := func() bool {
+					if caller != nil {
+						defer caller.waitingOn.Store(prevWait)
+					}
+					return rt.checkDepsLocked(c)
+				}()
+				if !changed {
+					if c.state == stateCheck {
+						c.state = stateClean
+					}
+					return core.ver.Load()
+				}
 				if c.state == stateDisposed {
-					c.gen++
-					rt.mu.Unlock()
-					func() {
-						defer rt.mu.Lock()
-						c.finishDispose()
-					}()
+					return core.ver.Load()
 				}
-				if panicked && rt.evaluating == 0 && !rt.flushing && rt.batchDepth == 0 && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
-					rt.flushLocked()
+				c.state = stateDirty
+			}
+			if c.state == stateDirty {
+				c.state = stateClean
+				c.executing = true
+				var prevWait *compNode
+				if caller != nil {
+					prevWait = caller.waitingOn.Swap(c)
 				}
-			}()
-			m.evaluate()
-			panicked = false
+				rt.evaluating++
+				rt.mu.Unlock()
+				panicked := true
+				defer func() {
+					if caller != nil {
+						caller.waitingOn.Store(prevWait)
+					}
+					rt.mu.Lock()
+					rt.evaluating--
+					c.executing = false
+					done := c.evalDone
+					c.evalDone = nil
+					if done != nil {
+						close(done)
+					}
+					if c.state == stateDisposed {
+						c.gen++
+						rt.mu.Unlock()
+						func() {
+							defer rt.mu.Lock()
+							c.finishDispose()
+						}()
+					}
+					if panicked && rt.evaluating == 0 && !rt.flushing && rt.batchDepth == 0 && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
+						rt.flushLocked()
+					}
+				}()
+				m.evaluate()
+				panicked = false
+				return core.ver.Load()
+			}
 		}
-		return core.ver.Load()
 	}
 
-	core.evalFn = func(evalRT *Runtime) uint64 {
+	core.evalFn = func(evalRT *Runtime, caller *compNode) uint64 {
+		if c.disposed.Load() || c.rt == nil {
+			return core.ver.Load()
+		}
 		if evalRT != c.rt {
 			evalRT.mu.Unlock()
-			defer evalRT.mu.Lock()
+			var foreign []*compNode
+			var afterFlush func()
+			defer func() {
+				if afterFlush != nil {
+					afterFlush()
+				}
+				evalRT.mu.Lock()
+				if len(foreign) > 0 {
+					evalRT.foreignDirty = append(evalRT.foreignDirty, foreign...)
+				}
+			}()
 			c.rt.mu.Lock()
-			defer c.rt.unlockAndNotify()
+			defer func() {
+				if len(c.rt.inbox) > 0 {
+					c.rt.drainInboxLocked()
+				}
+				foreign = c.rt.takeForeignLocked()
+				if c.rt.evaluating == 0 && c.rt.batchDepth == 0 && !c.rt.flushing && c.rt.queue.len() > 0 {
+					foreign = append(foreign, c.rt.queue.peek())
+				}
+				if c.rt.didFlush {
+					c.rt.didFlush = false
+					afterFlush = c.rt.afterFlush
+				}
+				c.rt.mu.Unlock()
+			}()
 			if len(c.rt.inbox) > 0 {
 				c.rt.drainInboxLocked()
 			}
-			return evalMemoLocked(c.rt)
+			return evalMemoLocked(c.rt, caller)
 		}
-		return evalMemoLocked(evalRT)
+		return evalMemoLocked(evalRT, caller)
 	}
 
 	o.addComp(c)
 	return m
 }
 
+func isEvalReachable(from, target *compNode) bool {
+	for cur, steps := from, 0; cur != nil && steps < 1024; steps++ {
+		if cur == target {
+			return true
+		}
+		cur = cur.waitingOn.Load()
+	}
+	return false
+}
+
+func inMemoEvalStack() bool {
+	var pcs [64]uintptr
+	n := runtime.Callers(3, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		fr, more := frames.Next()
+		if strings.Contains(fr.Function, "(*Memo[") && strings.HasSuffix(fr.Function, ").evaluate") {
+			return true
+		}
+		if !more {
+			break
+		}
+	}
+	return false
+}
+
+func isEvalCycle(caller, target *compNode) bool {
+	if caller != nil {
+		return isEvalReachable(target, caller)
+	}
+	return inMemoEvalStack()
+}
+
+//go:noinline
 func (m *Memo[T]) evaluate() {
 	if m.comp.disposed.Load() {
 		return
@@ -806,27 +954,69 @@ func (m *Memo[T]) evaluate() {
 func (m *Memo[T]) Get(t *Track) T {
 	tracked := validateTrack(t)
 
+	if m.comp == nil || m.comp.disposed.Load() {
+		m.mu.RLock()
+		val := m.val
+		m.mu.RUnlock()
+		return val
+	}
+
+	var caller *compNode
+	if tracked {
+		caller = t.node
+	}
+
 	rt := m.comp.rt
-	rt.mu.Lock()
-	func() {
-		defer rt.unlockAndNotify()
-		if len(rt.inbox) > 0 {
-			rt.drainInboxLocked()
+	if rt != nil {
+		crossRTCaller := caller != nil && caller.rt != nil && caller.rt != rt
+		var deferredForeign []*compNode
+		var afterFlush func()
+		rt.mu.Lock()
+		func() {
+			defer func() {
+				if crossRTCaller {
+					if len(rt.inbox) > 0 {
+						rt.drainInboxLocked()
+					}
+					deferredForeign = rt.takeForeignLocked()
+					if rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && rt.queue.len() > 0 {
+						deferredForeign = append(deferredForeign, rt.queue.peek())
+					}
+					if rt.didFlush {
+						rt.didFlush = false
+						afterFlush = rt.afterFlush
+					}
+					rt.mu.Unlock()
+					return
+				}
+				rt.unlockAndNotify()
+			}()
+			if len(rt.inbox) > 0 {
+				rt.drainInboxLocked()
+			}
+			if m.comp.state != stateDisposed && (m.comp.state != stateClean || m.comp.executing) {
+				m.core.ensureFreshLocked(rt, caller)
+			}
+			if !crossRTCaller && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
+				rt.flushLocked()
+			}
+		}()
+		if len(deferredForeign) > 0 {
+			caller.rt.mu.Lock()
+			caller.rt.foreignDirty = append(caller.rt.foreignDirty, deferredForeign...)
+			caller.rt.mu.Unlock()
 		}
-		if m.comp.state != stateClean && m.comp.state != stateDisposed && !m.comp.executing {
-			m.core.ensureFreshLocked(rt)
+		if afterFlush != nil {
+			afterFlush()
 		}
-		if rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
-			rt.flushLocked()
-		}
-	}()
+	}
 
 	m.mu.RLock()
 	val := m.val
 	ver := m.core.ver.Load()
 	m.mu.RUnlock()
 
-	if tracked {
+	if tracked && !m.comp.disposed.Load() {
 		t.node.trackSource(m.core, ver)
 	}
 	return val
@@ -834,5 +1024,5 @@ func (m *Memo[T]) Get(t *Track) T {
 
 // Peek returns the Memo's up-to-date value without tracking dependencies.
 func (m *Memo[T]) Peek() T {
-	return m.Get(Untracked)
+	return m.Get(Untracked())
 }

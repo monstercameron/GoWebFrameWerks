@@ -205,6 +205,54 @@ func TestLoaderRevalidateOnQueryAndKeepAlive(t *testing.T) {
 	}
 }
 
+func TestKeepAliveItemPageUpdatesTitleAttrAndNextLink(t *testing.T) {
+	a := routingsample.NewApp()
+	var rc *router.Context
+	var commits int
+
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		var rendered h.Node
+		rc = a.Mux().Bind(ctx, "/items/1?sort=asc", func(_ *router.MatchResult, node h.Node) {
+			commits++
+			rendered = node
+		})
+		rc.Navigate("/items/1?sort=asc")
+		return rendered
+	})
+
+	if commits != 1 {
+		t.Fatalf("initial commits got %d, want 1", commits)
+	}
+	if got := dom.Title(); got != "Item 1 | GoWebFrameWerks Router" {
+		t.Fatalf("initial title got %q, want %q", got, "Item 1 | GoWebFrameWerks Router")
+	}
+	if els := dom.QueryAll("[data-item-id]"); len(els) == 0 {
+		t.Fatal("initial [data-item-id] element missing")
+	} else if got, _ := els[0].Attr("data-item-id"); got != "1" {
+		t.Fatalf("initial data-item-id got %q, want %q", got, "1")
+	}
+	if got, _ := dom.ByRole("link", "Next Item").Attr("href"); got != "/items/2?sort=asc" {
+		t.Fatalf("initial Next Item href got %q, want %q", got, "/items/2?sort=asc")
+	}
+
+	// Click Next Item under KeepAlive: must update without remounting.
+	dom.ByRole("link", "Next Item").Click()
+	if commits != 1 {
+		t.Fatalf("KeepAlive should not remount on Next Item click: commits=%d", commits)
+	}
+	if got := dom.Title(); got != "Item 2 | GoWebFrameWerks Router" {
+		t.Fatalf("updated title got %q, want %q", got, "Item 2 | GoWebFrameWerks Router")
+	}
+	if els := dom.QueryAll("[data-item-id]"); len(els) == 0 {
+		t.Fatal("updated [data-item-id] element missing")
+	} else if got, _ := els[0].Attr("data-item-id"); got != "2" {
+		t.Fatalf("updated data-item-id got %q, want %q", got, "2")
+	}
+	if got, _ := dom.ByRole("link", "Next Item").Attr("href"); got != "/items/3?sort=asc" {
+		t.Fatalf("updated Next Item href got %q, want %q", got, "/items/3?sort=asc")
+	}
+}
+
 func BenchmarkRouteResolve(b *testing.B) {
 	mux := routingsample.NewApp().Mux()
 	ctx := context.Background()

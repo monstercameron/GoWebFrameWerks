@@ -1,6 +1,6 @@
 // Package todo implements Example 02: Todo List with Typed CSS, demonstrating
 // GoWebFrameWerks keyed lists, O(1) selectors, memos, controlled form bindings,
-// accessible IDs, and layered typed CSS without raw classes or inline styles.
+// accessible IDs, layered typed CSS design tokens, and WAAPI FLIP/Presence animations.
 package todo
 
 import (
@@ -8,8 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -197,19 +199,19 @@ func (s *TodoStore) MatchesFilter(t *rx.Track, item TodoItem) bool {
 var (
 	pageStyle = css.Style(
 		css.MinHeightScreen(),
-		css.Padding(css.Px(24)),
-		css.Bg("#f8fafc"),
-		css.Color("#0f172a"),
+		css.Padding(css.Var("--space-lg")),
+		css.Bg("var(--bg)"),
+		css.Color("var(--fg)"),
 		css.FontSans(),
 	)
 
 	cardStyle = css.Style(
 		css.MaxWidth(css.Px(560)),
 		css.MarginAuto(),
-		css.Padding(css.Px(24)),
-		css.Bg("#ffffff"),
-		css.Border("1px solid #e2e8f0"),
-		css.Radius(css.Px(12)),
+		css.Padding(css.Var("--space-lg")),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-lg")),
 		css.Shadow("0 4px 16px rgba(15, 23, 42, 0.06)"),
 	)
 
@@ -217,152 +219,173 @@ var (
 		css.DisplayFlex(),
 		css.ItemsCenter(),
 		css.JustifyBetween(),
-		css.MarginY(css.Px(4)),
+		css.MarginY(css.Var("--space-xs")),
 	)
 
 	titleStyle = css.Style(
 		css.FontSize2XL(),
 		css.FontBold(),
-		css.Color("#0f172a"),
+		css.Color("var(--fg)"),
 	)
 
 	statsTextStyle = css.Style(
 		css.FontSizeSM(),
-		css.Color("#475569"),
+		css.Color("var(--muted)"),
 	)
 
 	progressTrackStyle = css.Style(
 		css.WidthFull(),
 		css.Height(css.Px(8)),
-		css.Bg("#e2e8f0"),
+		css.Bg("var(--border)"),
 		css.RadiusFull(),
 		css.Overflow("hidden"),
-		css.MarginY(css.Px(14)),
+		css.MarginY(css.Var("--space-md")),
 	)
 
 	progressFillStyle = css.Style(
 		css.HeightFull(),
-		css.Width(css.Length("var(--todo-progress, 0%)")),
-		css.Bg("#2563eb"),
+		css.Width(css.Var("--todo-progress")),
+		css.Bg("var(--accent)"),
 		css.RadiusFull(),
 		css.Transition("width 200ms ease"),
 	)
 
 	formStyle = css.Style(
 		css.DisplayFlex(),
-		css.Gap(css.Px(8)),
-		css.MarginY(css.Px(12)),
+		css.Gap(css.Var("--space-sm")),
+		css.MarginY(css.Var("--space-md")),
 	)
 
 	inputStyle = css.Style(
 		css.Flex1(),
-		css.PaddingX(css.Px(12)),
-		css.PaddingY(css.Px(8)),
-		css.Border("1px solid #cbd5e1"),
-		css.Radius(css.Px(8)),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Bg("var(--surface)"),
+		css.Color("var(--fg)"),
+		css.Border("1px solid var(--border-strong)"),
+		css.Radius(css.Var("--radius-md")),
 		css.FontSizeSM(),
 		css.Focus(
 			css.Outline("none"),
-			css.BorderColor("#2563eb"),
+			css.BorderColor("var(--accent)"),
 		),
 	)
 
 	addBtnStyle = css.Style(
-		css.PaddingX(css.Px(16)),
-		css.PaddingY(css.Px(8)),
-		css.Bg("#2563eb"),
-		css.Color("#ffffff"),
-		css.Border("1px solid #2563eb"),
-		css.Radius(css.Px(8)),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Bg("var(--accent)"),
+		css.Color("var(--accent-fg)"),
+		css.Border("1px solid var(--accent)"),
+		css.Radius(css.Var("--radius-md")),
 		css.FontSizeSM(),
 		css.FontMedium(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#1d4ed8")),
+		css.TransitionAll(),
+		css.Hover(css.Bg("var(--accent-hover)")),
+		css.Focus(css.Outline("none"), css.BorderColor("var(--accent-hover)")),
 	)
 
 	filterBarStyle = css.Style(
 		css.DisplayFlex(),
-		css.Gap(css.Px(8)),
-		css.MarginY(css.Px(12)),
+		css.Gap(css.Var("--space-sm")),
+		css.MarginY(css.Var("--space-md")),
 	)
 
 	filterTabStyle = css.Style(
-		css.PaddingX(css.Px(12)),
-		css.PaddingY(css.Px(6)),
-		css.Bg("#f1f5f9"),
-		css.Color("#334155"),
-		css.Border("1px solid #cbd5e1"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.Bg("var(--surface-subtle)"),
+		css.Color("var(--muted)"),
+		css.Border("1px solid var(--border-strong)"),
 		css.RadiusFull(),
 		css.FontSizeSM(),
 		css.FontMedium(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#e2e8f0")),
+		css.TransitionAll(),
+		css.Hover(css.Bg("var(--border)")),
+		css.Focus(css.Outline("none"), css.BorderColor("var(--accent)")),
+	)
+
+	bannerStyle = css.Style(
+		css.Padding(css.Var("--space-md")),
+		css.MarginY(css.Var("--space-sm")),
+		css.Radius(css.Var("--radius-md")),
+		css.Bg("var(--success-bg)"),
+		css.Color("var(--success)"),
+		css.Border("1px solid var(--success-border)"),
+		css.FontSizeSM(),
+		css.FontMedium(),
 	)
 
 	listStyle = css.Style(
 		css.ListStyle("none"),
-		css.Padding(css.Px(0)),
-		css.Margin(css.Px(0)),
+		css.Padding(css.Zero),
+		css.Margin(css.Zero),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Px(8)),
+		css.Gap(css.Var("--space-sm")),
 	)
 
 	rowStyle = css.Style(
 		css.DisplayFlex(),
 		css.ItemsCenter(),
 		css.JustifyBetween(),
-		css.Gap(css.Px(12)),
-		css.Padding(css.Px(10)),
-		css.Border("1px solid #e2e8f0"),
-		css.Radius(css.Px(8)),
-		css.Bg("#ffffff"),
+		css.Gap(css.Var("--space-md")),
+		css.Padding(css.Var("--space-sm")),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-md")),
+		css.Bg("var(--surface)"),
 	)
 
 	rowLabelStyle = css.Style(
 		css.DisplayFlex(),
 		css.ItemsCenter(),
-		css.Gap(css.Px(10)),
+		css.Gap(css.Var("--space-sm")),
 		css.Flex1(),
 		css.CursorPointer(),
 	)
 
 	rowTextStyle = css.Style(
 		css.FontSizeSM(),
-		css.Color("#0f172a"),
+		css.Color("var(--fg)"),
 	)
 
 	deleteBtnStyle = css.Style(
-		css.PaddingX(css.Px(10)),
-		css.PaddingY(css.Px(4)),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
 		css.Bg("transparent"),
-		css.Color("#dc2626"),
-		css.Border("1px solid #fecaca"),
-		css.Radius(css.Px(6)),
+		css.Color("var(--danger)"),
+		css.Border("1px solid var(--danger-border)"),
+		css.Radius(css.Var("--radius-sm")),
 		css.FontSizeXS(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#fef2f2")),
+		css.TransitionAll(),
+		css.Hover(css.Bg("var(--danger-bg)")),
+		css.Focus(css.Outline("none"), css.BorderColor("var(--danger)")),
 	)
 
 	footerStyle = css.Style(
 		css.DisplayFlex(),
 		css.ItemsCenter(),
 		css.JustifyBetween(),
-		css.MarginY(css.Px(14)),
+		css.MarginY(css.Var("--space-md")),
 		css.FontSizeXS(),
-		css.Color("#64748b"),
+		css.Color("var(--muted)"),
 	)
 
 	clearBtnStyle = css.Style(
-		css.PaddingX(css.Px(10)),
-		css.PaddingY(css.Px(4)),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
 		css.Bg("transparent"),
-		css.Color("#475569"),
-		css.Border("1px solid #cbd5e1"),
-		css.Radius(css.Px(6)),
+		css.Color("var(--muted)"),
+		css.Border("1px solid var(--border-strong)"),
+		css.Radius(css.Var("--radius-sm")),
 		css.FontSizeXS(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#f1f5f9")),
+		css.TransitionAll(),
+		css.Hover(css.Bg("var(--surface-subtle)")),
+		css.Focus(css.Outline("none"), css.BorderColor("var(--accent)")),
 	)
 
 	srOnlyLabelStyle = css.Style(css.SROnly())
@@ -372,6 +395,46 @@ var (
 func TodoView(ctx context.Context, store *TodoStore) h.Node {
 	inputID := a11y.UseID(ctx, "todo-input")
 
+	visibleItems := rx.NewKeyedList(filterTodoItems(store.Items.PeekAll(), store.Filter.Peek()), func(it TodoItem) int {
+		return it.ID
+	})
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		all := store.Items.All(t)
+		filtered := make([]TodoItem, 0, len(all))
+		for _, it := range all {
+			if store.MatchesFilter(t, it) {
+				filtered = append(filtered, it)
+			}
+		}
+		visibleItems.SetAll(filtered)
+	})
+
+	flipOpts := anim.FLIPOpts{
+		Duration: 220 * time.Millisecond,
+		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
+		Enter: &anim.Transition{
+			Enter: []anim.Keyframe{
+				{"opacity": "0", "transform": "translateY(-6px)"},
+				{"opacity": "1", "transform": "translateY(0px)"},
+			},
+			Duration: 180 * time.Millisecond,
+			Easing:   "cubic-bezier(0.2, 0, 0, 1)",
+		},
+	}
+
+	bannerTransition := anim.Transition{
+		Enter: []anim.Keyframe{
+			{"opacity": "0", "transform": "translateY(-6px)"},
+			{"opacity": "1", "transform": "translateY(0px)"},
+		},
+		Exit: []anim.Keyframe{
+			{"opacity": "1", "transform": "translateY(0px)"},
+			{"opacity": "0", "transform": "translateY(-6px)"},
+		},
+		Duration: 200 * time.Millisecond,
+		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
+	}
+
 	return h.Main(
 		pageStyle,
 		head.Title("Todo List | Typed CSS"),
@@ -379,7 +442,7 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 			cardStyle,
 			h.Header(
 				headerStyle,
-				h.H1(titleStyle, h.Text("Todo List")),
+				h.H1(titleStyle, h.T("Todo List")),
 				h.Span(
 					statsTextStyle,
 					h.TestID("remaining-count"),
@@ -404,19 +467,23 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 					h.BindAttr("aria-valuenow", func(t *rx.Track) string {
 						return strconv.Itoa(int(store.ProgressPct.Get(t)))
 					}),
+					css.When(
+						func(t *rx.Track) bool { return store.TotalCount.Get(t) > 0 && store.RemainingCount.Get(t) == 0 },
+						css.Bg("var(--success)"),
+					),
 					css.BindPercent("--todo-progress", store.ProgressPct.Get),
 				),
 			),
 			h.Form(
 				formStyle,
 				h.TestID("todo-form"),
-				h.OnSubmit(func(_ h.Event) {
+				h.Submit(func() {
 					store.AddFromDraft()
 				}),
 				h.Label(
 					srOnlyLabelStyle,
 					h.HtmlFor(inputID),
-					h.Text("New todo"),
+					h.T("New todo"),
 				),
 				h.Input(
 					inputStyle,
@@ -428,7 +495,7 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 				h.Button(
 					addBtnStyle,
 					h.Type("submit"),
-					h.Text("Add"),
+					h.T("Add"),
 				),
 			),
 			h.Div(
@@ -439,18 +506,36 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 				filterTabButton(store, FilterActive),
 				filterTabButton(store, FilterCompleted),
 			),
+			anim.Presence(
+				func(t *rx.Track) bool {
+					return store.TotalCount.Get(t) == 0 || store.RemainingCount.Get(t) == 0
+				},
+				bannerTransition,
+				func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
+					return h.Div(
+						bannerStyle,
+						h.Role("status"),
+						h.TestID("todo-banner"),
+						css.When(
+							func(t *rx.Track) bool { return store.TotalCount.Get(t) == 0 },
+							css.Bg("var(--surface-subtle)"),
+							css.Color("var(--muted)"),
+							css.BorderColor("var(--border-strong)"),
+						),
+						h.BindText(func(t *rx.Track) string {
+							if store.TotalCount.Get(t) == 0 {
+								return "No tasks yet. Add your first todo above."
+							}
+							return "All tasks completed! Great work."
+						}),
+					)
+				},
+			),
 			h.Ul(
 				listStyle,
 				h.TestID("todo-list"),
-				h.For(store.Items, func(_ context.Context, item rx.Read[TodoItem], _ rx.Read[int]) h.Node {
-					return h.If(
-						func(t *rx.Track) bool {
-							return store.MatchesFilter(t, item.Get(t))
-						},
-						func(rowCtx context.Context) h.Node {
-							return renderTodoRow(rowCtx, store, item)
-						},
-					)
+				anim.ForFLIP(visibleItems, flipOpts, func(rowCtx context.Context, item rx.Read[TodoItem], _ rx.Read[int]) h.Node {
+					return renderTodoRow(rowCtx, store, item)
 				}),
 			),
 			h.Footer(
@@ -467,16 +552,35 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 						return h.Button(
 							clearBtnStyle,
 							h.Type("button"),
-							h.OnClick(func(_ h.Event) {
+							h.Click(func() {
 								store.ClearCompleted()
 							}),
-							h.Text("Clear completed"),
+							h.T("Clear completed"),
 						)
 					},
 				),
 			),
 		),
 	)
+}
+
+func filterTodoItems(all []TodoItem, f Filter) []TodoItem {
+	out := make([]TodoItem, 0, len(all))
+	for _, it := range all {
+		switch f {
+		case FilterActive:
+			if !it.Completed {
+				out = append(out, it)
+			}
+		case FilterCompleted:
+			if it.Completed {
+				out = append(out, it)
+			}
+		default:
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func filterTabButton(store *TodoStore, f Filter) h.Node {
@@ -494,14 +598,14 @@ func filterTabButton(store *TodoStore, f Filter) h.Node {
 		}),
 		css.When(
 			func(t *rx.Track) bool { return store.FilterSelector.Is(t, f) },
-			css.Bg("#2563eb"),
-			css.Color("#ffffff"),
-			css.BorderColor("#2563eb"),
+			css.Bg("var(--accent)"),
+			css.Color("var(--accent-fg)"),
+			css.BorderColor("var(--accent)"),
 		),
-		h.OnClick(func(_ h.Event) {
+		h.Click(func() {
 			store.SetFilter(f)
 		}),
-		h.Text(label),
+		h.T(label),
 	)
 }
 
@@ -511,7 +615,7 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 	checkID := a11y.UseID(rowCtx, "todo-check")
 
 	checked := rx.New(initial.Completed)
-	rx.Watch(rowCtx, func(t *rx.Track) {
+	rx.WatchSync(rowCtx, func(t *rx.Track) {
 		checked.Set(item.Get(t).Completed)
 	})
 
@@ -520,7 +624,7 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 		h.TestID("todo-item-"+strconv.Itoa(id)),
 		css.When(
 			func(t *rx.Track) bool { return item.Get(t).Completed },
-			css.Bg("#f8fafc"),
+			css.Bg("var(--surface-subtle)"),
 		),
 		h.Label(
 			rowLabelStyle,
@@ -538,7 +642,7 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 				css.When(
 					func(t *rx.Track) bool { return item.Get(t).Completed },
 					css.TextDecoration("line-through"),
-					css.Color("#94a3b8"),
+					css.Color("var(--muted)"),
 				),
 				h.BindText(func(t *rx.Track) string {
 					return item.Get(t).Title
@@ -550,10 +654,10 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 			h.Type("button"),
 			h.Aria("label", "Delete "+initial.Title),
 			h.TestID("delete-"+strconv.Itoa(id)),
-			h.OnClick(func(_ h.Event) {
+			h.Click(func() {
 				store.Remove(id)
 			}),
-			h.Text("Delete"),
+			h.T("Delete"),
 		),
 	)
 }
@@ -566,6 +670,49 @@ func NewApp() *app.App {
 		return TodoView(ctx, store)
 	})
 	return app.New(mux, app.WithGlobalCSS(
-		css.Reset(css.BoxSizing("border-box"), css.Margin(css.Px(0))),
+		css.Reset(css.BoxSizing("border-box"), css.Margin(css.Zero)),
+		css.RootVars(
+			css.VarDecl{Name: "--bg", Value: "#f8fafc"},
+			css.VarDecl{Name: "--surface", Value: "#ffffff"},
+			css.VarDecl{Name: "--surface-subtle", Value: "#f1f5f9"},
+			css.VarDecl{Name: "--border", Value: "#e2e8f0"},
+			css.VarDecl{Name: "--border-strong", Value: "#cbd5e1"},
+			css.VarDecl{Name: "--fg", Value: "#0f172a"},
+			css.VarDecl{Name: "--muted", Value: "#475569"},
+			css.VarDecl{Name: "--accent", Value: "#2563eb"},
+			css.VarDecl{Name: "--accent-hover", Value: "#1d4ed8"},
+			css.VarDecl{Name: "--accent-fg", Value: "#ffffff"},
+			css.VarDecl{Name: "--danger", Value: "#dc2626"},
+			css.VarDecl{Name: "--danger-bg", Value: "#fef2f2"},
+			css.VarDecl{Name: "--danger-border", Value: "#fecaca"},
+			css.VarDecl{Name: "--success", Value: "#059669"},
+			css.VarDecl{Name: "--success-bg", Value: "#ecfdf5"},
+			css.VarDecl{Name: "--success-border", Value: "#a7f3d0"},
+			css.VarDecl{Name: "--space-xs", Value: "0.25rem"},
+			css.VarDecl{Name: "--space-sm", Value: "0.5rem"},
+			css.VarDecl{Name: "--space-md", Value: "0.875rem"},
+			css.VarDecl{Name: "--space-lg", Value: "1.5rem"},
+			css.VarDecl{Name: "--radius-sm", Value: "6px"},
+			css.VarDecl{Name: "--radius-md", Value: "8px"},
+			css.VarDecl{Name: "--radius-lg", Value: "12px"},
+		),
+		css.Theme(`[data-theme="dark"]`,
+			css.VarDecl{Name: "--bg", Value: "#0f172a"},
+			css.VarDecl{Name: "--surface", Value: "#1e293b"},
+			css.VarDecl{Name: "--surface-subtle", Value: "#334155"},
+			css.VarDecl{Name: "--border", Value: "#334155"},
+			css.VarDecl{Name: "--border-strong", Value: "#475569"},
+			css.VarDecl{Name: "--fg", Value: "#f8fafc"},
+			css.VarDecl{Name: "--muted", Value: "#94a3b8"},
+			css.VarDecl{Name: "--accent", Value: "#3b82f6"},
+			css.VarDecl{Name: "--accent-hover", Value: "#60a5fa"},
+			css.VarDecl{Name: "--accent-fg", Value: "#ffffff"},
+			css.VarDecl{Name: "--danger", Value: "#f87171"},
+			css.VarDecl{Name: "--danger-bg", Value: "#450a0a"},
+			css.VarDecl{Name: "--danger-border", Value: "#7f1d1d"},
+			css.VarDecl{Name: "--success", Value: "#34d399"},
+			css.VarDecl{Name: "--success-bg", Value: "#064e3b"},
+			css.VarDecl{Name: "--success-border", Value: "#065f46"},
+		),
 	))
 }

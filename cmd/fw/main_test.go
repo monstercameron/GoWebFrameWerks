@@ -163,3 +163,104 @@ func TestCLIReleaseForceFlag(t *testing.T) {
 		t.Fatal("expected unknown release flag to fail parsing")
 	}
 }
+
+func TestCLINewAndImportRejectSingleDashFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "new single-dash flag", args: []string{"--json", "new", "-h"}},
+		{name: "new single-dash unknown flag", args: []string{"--json", "new", "-foo"}},
+		{name: "import single-dash flag", args: []string{"--json", "import", "-h"}},
+		{name: "import single-dash unknown flag", args: []string{"--json", "import", "-foo"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), tc.args, &stdout, &stderr)
+			if code != exitUsageOrConfig {
+				t.Fatalf("code = %d, want %d (stdout=%s stderr=%s)", code, exitUsageOrConfig, stdout.String(), stderr.String())
+			}
+			var env Envelope
+			if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+				t.Fatalf("invalid JSON envelope: %v", err)
+			}
+			if env.OK || len(env.Diagnostics) == 0 || env.Diagnostics[0].Code != "FW-CLI-USAGE" {
+				t.Fatalf("expected FW-CLI-USAGE diagnostic, got %+v", env)
+			}
+		})
+	}
+}
+
+func TestCLISizeRouteBudgetsJSONDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	routesDir := filepath.Join(dir, "dist", "routes")
+	if err := os.MkdirAll(routesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(routesDir, "admin.wasm"), make([]byte, 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(routesDir, "admin.wasm.br"), make([]byte, 1200), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(routesDir, "billing.wasm"), make([]byte, 900), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	// 1. Passing per-route budgets via CLI --route-budget flags.
+	var outPass, errPass bytes.Buffer
+	code := run(context.Background(), []string{
+		"--json", "size",
+		"--route-budget", "admin=1500",
+		"--route-budget=billing=1000",
+	}, &outPass, &errPass)
+	if code != exitOK {
+		t.Fatalf("fw size (pass) code = %d, want 0; stdout=%s stderr=%s", code, outPass.String(), errPass.String())
+	}
+	var envPass Envelope
+	if err := json.Unmarshal(outPass.Bytes(), &envPass); err != nil {
+		t.Fatalf("unmarshal pass envelope: %v", err)
+	}
+	if !envPass.OK || len(envPass.Diagnostics) != 0 {
+		t.Fatalf("unexpected pass envelope: %+v", envPass)
+	}
+
+	// 2. Overrun per-route budget exits non-zero (exitPolicyGate=3) with structured FW-SIZE-BUDGET JSON diagnostic.
+	var outFail, errFail bytes.Buffer
+	code = run(context.Background(), []string{
+		"--json", "size",
+		"--route-budget", "admin=1000,billing=1000",
+	}, &outFail, &errFail)
+	if code != exitPolicyGate {
+		t.Fatalf("fw size (overrun) code = %d, want %d; stdout=%s stderr=%s", code, exitPolicyGate, outFail.String(), errFail.String())
+	}
+	var envFail Envelope
+	if err := json.Unmarshal(outFail.Bytes(), &envFail); err != nil {
+		t.Fatalf("unmarshal fail envelope: %v", err)
+	}
+	if envFail.OK || envFail.ExitCode != exitPolicyGate {
+		t.Fatalf("unexpected fail envelope status: %+v", envFail)
+	}
+	if len(envFail.Diagnostics) != 1 || envFail.Diagnostics[0].Code != "FW-SIZE-BUDGET" || envFail.Diagnostics[0].Severity != "error" {
+		t.Fatalf("expected FW-SIZE-BUDGET error diagnostic, got %+v", envFail.Diagnostics)
+	}
+	if !strings.Contains(envFail.Diagnostics[0].Message, "admin") || !strings.Contains(envFail.Diagnostics[0].File, "admin.wasm.br") {
+		t.Fatalf("unexpected FW-SIZE-BUDGET details: %+v", envFail.Diagnostics[0])
+	}
+
+	// 3. Malformed --route-budget flag exits exitUsageOrConfig (2).
+	var outBad, errBad bytes.Buffer
+	code = run(context.Background(), []string{"--json", "size", "--route-budget", "admin=notanumber"}, &outBad, &errBad)
+	if code != exitUsageOrConfig {
+		t.Fatalf("fw size (bad flag) code = %d, want %d", code, exitUsageOrConfig)
+	}
+}

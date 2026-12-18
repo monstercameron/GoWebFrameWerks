@@ -1,14 +1,17 @@
 // Package forms implements Example 03: Typed Forms & Validation using
 // GoWebFrameWerks's zero-reflection validate.Schema, validate.Form, two-way
-// input bindings, accessible IDs and announcements, head.Title, and css.When
-// reactive error styling.
+// input bindings, accessible IDs and announcements, head.Title, typed CSS
+// design tokens, and anim SpringSignal + Presence feedback.
 package forms
 
 import (
 	"context"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -80,96 +83,154 @@ func (e ServerFieldError) FieldErrors() map[string]string {
 
 var (
 	pageStyle = css.Style(
-		css.MaxWidth(css.Px(520)),
-		css.MarginAuto(),
-		css.Padding(css.Px(24)),
+		css.MinHeightScreen(),
+		css.Padding(css.Var("--space-lg")),
+		css.Bg("var(--bg)"),
+		css.Color("var(--fg)"),
 		css.FontSans(),
 	)
+
 	cardStyle = css.Style(
-		css.Bg("#ffffff"),
-		css.Border("1px solid #e5e7eb"),
-		css.Radius(css.Px(12)),
-		css.Padding(css.Px(24)),
-		css.Shadow("0 1px 3px rgba(0,0,0,0.08)"),
+		css.MaxWidth(css.Px(520)),
+		css.MarginAuto(),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-md")),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-lg")),
+		css.Padding(css.Var("--space-lg")),
+		css.Shadow("0 1px 3px rgba(15, 23, 42, 0.08)"),
 	)
+
+	headerGroupStyle = css.Style(
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-xs")),
+	)
+
 	headingStyle = css.Style(
-		css.FontSize(css.Px(24)),
+		css.FontSize2XL(),
 		css.FontBold(),
-		css.Color("#111827"),
-		css.RawDecl("margin", "0 0 8px 0"),
+		css.Color("var(--fg)"),
+		css.Margin(css.Zero),
 	)
+
 	subtitleStyle = css.Style(
-		css.FontSize(css.Px(14)),
-		css.Color("#4b5563"),
-		css.RawDecl("margin", "0 0 20px 0"),
+		css.FontSizeSM(),
+		css.Color("var(--muted)"),
+		css.Margin(css.Zero),
 	)
+
+	progressHeaderStyle = css.Style(
+		css.DisplayFlex(),
+		css.ItemsCenter(),
+		css.JustifyBetween(),
+		css.FontSizeXS(),
+		css.Color("var(--muted)"),
+	)
+
+	progressTrackStyle = css.Style(
+		css.WidthFull(),
+		css.Height(css.Px(8)),
+		css.Bg("var(--surface-subtle)"),
+		css.RadiusFull(),
+		css.Overflow("hidden"),
+	)
+
+	progressFillStyle = css.Style(
+		css.HeightFull(),
+		css.Width(css.Var("--form-progress")),
+		css.Bg("var(--accent)"),
+		css.RadiusFull(),
+	)
+
+	formBodyStyle = css.Style(
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-md")),
+	)
+
 	fieldStyle = css.Style(
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Px(6)),
-		css.RawDecl("margin-bottom", "16px"),
+		css.Gap(css.Var("--space-xs")),
 	)
+
 	checkboxRowStyle = css.Style(
 		css.DisplayFlex(),
 		css.ItemsCenter(),
-		css.Gap(css.Px(8)),
-		css.RawDecl("margin-bottom", "16px"),
+		css.Gap(css.Var("--space-sm")),
 	)
+
 	labelStyle = css.Style(
 		css.FontMedium(),
-		css.FontSize(css.Px(14)),
-		css.Color("#111827"),
+		css.FontSizeSM(),
+		css.Color("var(--fg)"),
 	)
+
 	inputStyle = css.Style(
-		css.PaddingX(css.Px(12)),
-		css.PaddingY(css.Px(8)),
-		css.Border("1px solid #d1d5db"),
-		css.Radius(css.Px(6)),
-		css.FontSize(css.Px(14)),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Bg("var(--surface)"),
+		css.Color("var(--fg)"),
+		css.Border("1px solid var(--border-strong)"),
+		css.Radius(css.Var("--radius-sm")),
+		css.FontSizeSM(),
 		css.Outline("none"),
-		css.Focus(css.BorderColor("#2563eb")),
+		css.TransitionAll(),
+		css.Focus(css.BorderColor("var(--accent)")),
 	)
+
 	errorTextStyle = css.Style(
-		css.Color("#dc2626"),
-		css.FontSize(css.Px(13)),
+		css.Color("var(--danger)"),
+		css.FontSizeXS(),
 		css.FontMedium(),
-		css.RawDecl("margin", "0"),
+		css.Margin(css.Zero),
 	)
+
 	actionsStyle = css.Style(
 		css.DisplayFlex(),
-		css.Gap(css.Px(12)),
-		css.RawDecl("margin-top", "8px"),
+		css.Gap(css.Var("--space-md")),
+		css.PaddingTop(css.Var("--space-xs")),
 	)
+
 	submitBtnStyle = css.Style(
-		css.Bg("#2563eb"),
-		css.Color("#ffffff"),
-		css.PaddingX(css.Px(16)),
-		css.PaddingY(css.Px(10)),
-		css.Radius(css.Px(6)),
-		css.Border("none"),
+		css.Bg("var(--accent)"),
+		css.Color("var(--accent-fg)"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Radius(css.Var("--radius-sm")),
+		css.Border("1px solid var(--accent)"),
 		css.FontSemibold(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#1d4ed8")),
+		css.TransitionAll(),
+		css.Hover(css.Bg("var(--accent-hover)")),
+		css.Focus(css.Outline("none"), css.BorderColor("var(--accent-hover)")),
 	)
+
 	resetBtnStyle = css.Style(
-		css.Bg("#f3f4f6"),
-		css.Color("#111827"),
-		css.PaddingX(css.Px(16)),
-		css.PaddingY(css.Px(10)),
-		css.Radius(css.Px(6)),
-		css.Border("1px solid #d1d5db"),
+		css.Bg("var(--surface-subtle)"),
+		css.Color("var(--fg)"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Radius(css.Var("--radius-sm")),
+		css.Border("1px solid var(--border-strong)"),
 		css.FontMedium(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#e5e7eb")),
+		css.TransitionAll(),
+		css.Hover(css.Bg("var(--border)")),
+		css.Focus(css.Outline("none"), css.BorderColor("var(--accent)")),
 	)
+
 	statusErrorStyle = css.Style(
-		css.RawDecl("margin-top", "16px"),
-		css.Padding(css.Px(12)),
-		css.Radius(css.Px(6)),
-		css.Bg("#fef2f2"),
-		css.Color("#991b1b"),
-		css.Border("1px solid #fecaca"),
+		css.Padding(css.Var("--space-md")),
+		css.Radius(css.Var("--radius-sm")),
+		css.Bg("var(--danger-bg)"),
+		css.Color("var(--danger)"),
+		css.Border("1px solid var(--danger-border)"),
 		css.FontMedium(),
+		css.FontSizeSM(),
 	)
 )
 
@@ -191,14 +252,14 @@ func NewSignupForm(ctx context.Context) *SignupForm {
 	initial := SignupData{Age: 18}
 	return &SignupForm{
 		form:        validate.NewForm(ctx, initial, SignupSchema),
-		nameSig:     rx.NewSignal(initial.Name),
-		emailSig:    rx.NewSignal(initial.Email),
-		passwordSig: rx.NewSignal(initial.Password),
-		ageSig:      rx.NewSignal(strconv.Itoa(initial.Age)),
-		roleSig:     rx.NewSignal(initial.Role),
-		termsSig:    rx.NewSignal(initial.Terms),
-		submitted:   rx.NewSignal(false),
-		statusMsg:   rx.NewSignal(""),
+		nameSig:     rx.New(initial.Name),
+		emailSig:    rx.New(initial.Email),
+		passwordSig: rx.New(initial.Password),
+		ageSig:      rx.New(strconv.Itoa(initial.Age)),
+		roleSig:     rx.New(initial.Role),
+		termsSig:    rx.New(initial.Terms),
+		submitted:   rx.New(false),
+		statusMsg:   rx.New(""),
 	}
 }
 
@@ -231,6 +292,29 @@ func (f *SignupForm) syncAllFields() {
 	} else {
 		f.form.SetField("terms", "false")
 	}
+}
+
+func (f *SignupForm) completionPct(t *rx.Track) float64 {
+	ready := 0
+	if len(strings.TrimSpace(f.nameSig.Get(t))) >= 2 {
+		ready++
+	}
+	if email := strings.TrimSpace(f.emailSig.Get(t)); strings.Contains(email, "@") && strings.Contains(email, ".") {
+		ready++
+	}
+	if len(f.passwordSig.Get(t)) >= 8 {
+		ready++
+	}
+	if age, err := strconv.Atoi(strings.TrimSpace(f.ageSig.Get(t))); err == nil && age >= 18 && age <= 120 {
+		ready++
+	}
+	if strings.TrimSpace(f.roleSig.Get(t)) != "" {
+		ready++
+	}
+	if f.termsSig.Get(t) {
+		ready++
+	}
+	return float64(ready) * 100.0 / 6.0
 }
 
 // Submit validates the form, simulates a server RPC field-error response for
@@ -324,11 +408,11 @@ func (f *SignupForm) renderTextField(
 		h.Label(
 			labelStyle,
 			h.HtmlFor(inputID),
-			h.Text(label),
+			h.T(label),
 		),
 		h.Input(
 			inputStyle,
-			css.When(f.hasFieldError(field), css.BorderColor("#dc2626"), css.Bg("#fef2f2")),
+			css.When(f.hasFieldError(field), css.BorderColor("var(--danger)"), css.Bg("var(--danger-bg)")),
 			h.ID(inputID),
 			h.Name(field),
 			h.Type(inputType),
@@ -363,18 +447,67 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 	termsID := a11y.UseID(ctx, "signup-terms")
 	termsErrID := a11y.UseID(ctx, "signup-terms-err")
 
+	completionSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, f.completionPct)
+	statusTransition := anim.Transition{
+		Enter: []anim.Keyframe{
+			{"opacity": "0", "transform": "translateY(6px)"},
+			{"opacity": "1", "transform": "translateY(0px)"},
+		},
+		Exit: []anim.Keyframe{
+			{"opacity": "1", "transform": "translateY(0px)"},
+			{"opacity": "0", "transform": "translateY(6px)"},
+		},
+		Duration: 200 * time.Millisecond,
+		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
+	}
+
 	return h.Main(
 		pageStyle,
 		head.Title("Typed Forms & Validation | GoWebFrameWerks"),
 		h.Section(
 			cardStyle,
-			h.H1(headingStyle, h.Text("Create Your Profile")),
-			h.P(subtitleStyle, h.Text("Shared client/server validation with accessible announcements.")),
+			h.Div(
+				headerGroupStyle,
+				h.H1(headingStyle, h.T("Create Your Profile")),
+				h.P(subtitleStyle, h.T("Shared client/server validation with accessible announcements.")),
+			),
+			h.Div(
+				fieldStyle,
+				h.Div(
+					progressHeaderStyle,
+					h.Span(h.T("Profile completion")),
+					h.Span(
+						h.TestID("form-progress-label"),
+						h.BindText(func(t *rx.Track) string {
+							return strconv.Itoa(int(f.completionPct(t))) + "%"
+						}),
+					),
+				),
+				h.Div(
+					progressTrackStyle,
+					h.Div(
+						progressFillStyle,
+						h.TestID("form-progress-fill"),
+						h.Role("progressbar"),
+						h.Aria("label", "Form completion"),
+						h.Aria("valuemin", "0"),
+						h.Aria("valuemax", "100"),
+						h.BindAttr("aria-valuenow", func(t *rx.Track) string {
+							return strconv.Itoa(int(f.completionPct(t)))
+						}),
+						css.When(
+							func(t *rx.Track) bool { return f.completionPct(t) >= 100 },
+							css.Bg("var(--success)"),
+						),
+						css.BindPercent("--form-progress", completionSpring.Get),
+					),
+				),
+			),
 			h.Form(
+				formBodyStyle,
 				h.Attr("novalidate", "novalidate"),
 				h.TestID("signup-form"),
-				h.OnSubmit(func(ev h.Event) {
-					ev.PreventDefault()
+				h.Submit(func() {
 					f.Submit(ctx)
 				}),
 				nameField,
@@ -386,11 +519,11 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 					h.Label(
 						labelStyle,
 						h.HtmlFor(roleID),
-						h.Text("Role"),
+						h.T("Role"),
 					),
 					h.Select(
 						inputStyle,
-						css.When(f.hasFieldError("role"), css.BorderColor("#dc2626"), css.Bg("#fef2f2")),
+						css.When(f.hasFieldError("role"), css.BorderColor("var(--danger)"), css.Bg("var(--danger-bg)")),
 						h.ID(roleID),
 						h.Name("role"),
 						h.BindSelect(f.roleSig),
@@ -401,10 +534,10 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 							f.form.TouchField("role")
 							f.form.Validate()
 						}),
-						h.Option(h.Value(""), h.Text("Select a role...")),
-						h.Option(h.Value("developer"), h.Text("Developer")),
-						h.Option(h.Value("designer"), h.Text("Designer")),
-						h.Option(h.Value("manager"), h.Text("Manager")),
+						h.Option(h.Value(""), h.T("Select a role...")),
+						h.Option(h.Value("developer"), h.T("Developer")),
+						h.Option(h.Value("designer"), h.T("Designer")),
+						h.Option(h.Value("manager"), h.T("Manager")),
 					),
 					f.renderError("role", roleErrID),
 				),
@@ -432,7 +565,7 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 						h.Label(
 							labelStyle,
 							h.HtmlFor(termsID),
-							h.Text("I accept the terms of service"),
+							h.T("I accept the terms of service"),
 						),
 					),
 					f.renderError("terms", termsErrID),
@@ -443,35 +576,40 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 						submitBtnStyle,
 						h.Type("submit"),
 						h.TestID("submit-btn"),
-						h.Text("Create Account"),
+						h.T("Create Account"),
 					),
 					h.Button(
 						resetBtnStyle,
 						h.Type("button"),
 						h.TestID("reset-btn"),
-						h.Text("Reset"),
-						h.OnClick(func(_ h.Event) {
+						h.T("Reset"),
+						h.Click(func() {
 							f.Reset(ctx)
 						}),
 					),
 				),
-				h.If(func(t *rx.Track) bool {
-					return f.statusMsg.Get(t) != ""
-				}, func(_ context.Context) h.Node {
-					return h.Div(
-						h.Role("status"),
-						h.TestID("form-status"),
-						statusErrorStyle,
-						css.When(func(t *rx.Track) bool { return f.submitted.Get(t) },
-							css.Bg("#ecfdf5"),
-							css.Color("#065f46"),
-							css.BorderColor("#a7f3d0"),
-						),
-						h.BindText(func(t *rx.Track) string {
-							return f.statusMsg.Get(t)
-						}),
-					)
-				}),
+				anim.Presence(
+					func(t *rx.Track) bool {
+						return f.statusMsg.Get(t) != ""
+					},
+					statusTransition,
+					func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
+						return h.Div(
+							h.Role("status"),
+							h.TestID("form-status"),
+							statusErrorStyle,
+							css.When(
+								func(t *rx.Track) bool { return f.submitted.Get(t) },
+								css.Bg("var(--success-bg)"),
+								css.Color("var(--success)"),
+								css.BorderColor("var(--success-border)"),
+							),
+							h.BindText(func(t *rx.Track) string {
+								return f.statusMsg.Get(t)
+							}),
+						)
+					},
+				),
 			),
 		),
 	)
@@ -483,5 +621,53 @@ func NewApp() *app.App {
 	mux.Handle("/", router.Page(func(ctx context.Context, _ *router.Context) router.Component {
 		return NewSignupForm(ctx)
 	}))
-	return app.New(mux)
+	return app.New(
+		mux,
+		app.WithGlobalCSS(
+			css.Reset(css.BoxSizing("border-box"), css.Margin(css.Zero)),
+			css.RootVars(
+				css.VarDecl{Name: "--bg", Value: "#f8fafc"},
+				css.VarDecl{Name: "--surface", Value: "#ffffff"},
+				css.VarDecl{Name: "--surface-subtle", Value: "#f3f4f6"},
+				css.VarDecl{Name: "--border", Value: "#e5e7eb"},
+				css.VarDecl{Name: "--border-strong", Value: "#d1d5db"},
+				css.VarDecl{Name: "--fg", Value: "#111827"},
+				css.VarDecl{Name: "--muted", Value: "#4b5563"},
+				css.VarDecl{Name: "--accent", Value: "#2563eb"},
+				css.VarDecl{Name: "--accent-hover", Value: "#1d4ed8"},
+				css.VarDecl{Name: "--accent-fg", Value: "#ffffff"},
+				css.VarDecl{Name: "--danger", Value: "#dc2626"},
+				css.VarDecl{Name: "--danger-bg", Value: "#fef2f2"},
+				css.VarDecl{Name: "--danger-border", Value: "#fecaca"},
+				css.VarDecl{Name: "--success", Value: "#065f46"},
+				css.VarDecl{Name: "--success-bg", Value: "#ecfdf5"},
+				css.VarDecl{Name: "--success-border", Value: "#a7f3d0"},
+				css.VarDecl{Name: "--space-xs", Value: "0.375rem"},
+				css.VarDecl{Name: "--space-sm", Value: "0.5rem"},
+				css.VarDecl{Name: "--space-md", Value: "1rem"},
+				css.VarDecl{Name: "--space-lg", Value: "1.5rem"},
+				css.VarDecl{Name: "--radius-sm", Value: "6px"},
+				css.VarDecl{Name: "--radius-md", Value: "8px"},
+				css.VarDecl{Name: "--radius-lg", Value: "12px"},
+			),
+			css.Theme(`[data-theme="dark"]`,
+				css.VarDecl{Name: "--bg", Value: "#0f172a"},
+				css.VarDecl{Name: "--surface", Value: "#1e293b"},
+				css.VarDecl{Name: "--surface-subtle", Value: "#334155"},
+				css.VarDecl{Name: "--border", Value: "#334155"},
+				css.VarDecl{Name: "--border-strong", Value: "#475569"},
+				css.VarDecl{Name: "--fg", Value: "#f8fafc"},
+				css.VarDecl{Name: "--muted", Value: "#94a3b8"},
+				css.VarDecl{Name: "--accent", Value: "#3b82f6"},
+				css.VarDecl{Name: "--accent-hover", Value: "#60a5fa"},
+				css.VarDecl{Name: "--accent-fg", Value: "#ffffff"},
+				css.VarDecl{Name: "--danger", Value: "#f87171"},
+				css.VarDecl{Name: "--danger-bg", Value: "#450a0a"},
+				css.VarDecl{Name: "--danger-border", Value: "#7f1d1d"},
+				css.VarDecl{Name: "--success", Value: "#34d399"},
+				css.VarDecl{Name: "--success-bg", Value: "#064e3b"},
+				css.VarDecl{Name: "--success-border", Value: "#065f46"},
+			),
+		),
+	)
 }

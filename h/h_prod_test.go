@@ -58,7 +58,7 @@ func TestProdBlockedAttrsAndElemTagsDropNoOp(t *testing.T) {
 		"div onclick=alert(1)", "div><script>", "div/onload=alert(1)", `div"x"`, " div", "div ", "1div", "-div", "",
 	} {
 		t.Run("elem_"+badTag, func(t *testing.T) {
-			got := h.Elem(badTag, h.Text("x"))
+			got := h.Elem(badTag, h.T("x"))
 			if _, ok := got.(view.NoneNode); !ok {
 				t.Fatalf("Elem(%q) = %#v, want view.NoneNode in production", badTag, got)
 			}
@@ -79,7 +79,7 @@ func TestProdForSliceDuplicateKeySkipsWithoutPanic(t *testing.T) {
 	sliceSig := rx.NewEqual([]row{{1}, {1}}, nil)
 	fsNode := h.ForSlice(sliceSig.Get, func(r row) int { return r.ID }, func(a, b row) bool { return a == b },
 		func(_ context.Context, _ rx.Read[row], _ rx.Read[int]) h.Node {
-			return h.Text("x")
+			return h.T("x")
 		}).(*view.ForNode)
 	rows := fsNode.Rows(nil)
 	if len(rows) != 1 || rows[0].Key != "1" {

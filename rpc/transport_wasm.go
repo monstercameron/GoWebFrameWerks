@@ -142,6 +142,13 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 		opts["body"] = string(rawIn)
 	}
 
+	if devhook.Enabled {
+		startMs := devhook.NowMs()
+		defer func() {
+			devhook.TraceSpan("RPC", "rpc."+m.name, "secondary-light", startMs, method)
+		}()
+	}
+
 	resp, err := awaitPromise(ctx, js.Global().Call("fetch", endpoint, opts))
 	if err != nil {
 		return err
@@ -331,6 +338,13 @@ func uploadTransport(ctx context.Context, path string, fields map[string]string,
 	fd, err := buildFormData(fields, files)
 	if err != nil {
 		return err
+	}
+
+	if devhook.Enabled {
+		startMs := devhook.NowMs()
+		defer func() {
+			devhook.TraceSpan("RPC", "rpc."+path, "secondary-light", startMs, "POST")
+		}()
 	}
 
 	if onProgress == nil {

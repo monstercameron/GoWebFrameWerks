@@ -11,7 +11,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var routerContextKey = rx.NewContextKey[*Context]("router.Context")
+var routerContextKey = rx.NewKey[*Context]()
 
 // NavOption configures imperative navigation via Context.Navigate or Context.SetQuery.
 type NavOption interface {
@@ -65,13 +65,15 @@ type Context struct {
 	leaveGuards []leaveGuardEntry
 	nextLeaveID uint64
 
-	history         *historyController
-	navID           uint64
-	navCancel       context.CancelFunc
-	disposed        bool
-	activePageOwner *rx.Owner
-	revalidator     func(context.Context) error
-	loadErr         error
+	history          *historyController
+	navID            uint64
+	navCancel        context.CancelFunc
+	disposed         bool
+	activePageOwner  *rx.Owner
+	keepAlivePattern string
+	revalidator      func(context.Context) error
+	revalidatorID    uint64
+	loadErr          error
 
 	bootCodec    rx.Codec
 	bootData     map[string][]byte
@@ -92,7 +94,7 @@ func (c *Context) newRequestScope(loc Location) *Context {
 	root := c.target()
 	return &Context{
 		mux:           root.mux,
-		locSig:        rx.NewSignalEqual(cloneLocation(loc), locationEqual),
+		locSig:        rx.NewEqual(cloneLocation(loc), locationEqual),
 		navigatingSig: root.navigatingSig,
 		live:          root,
 	}
@@ -119,10 +121,23 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		c.mu.Lock()
 		prev := c.activePageOwner
 		c.activePageOwner = po
+		if res.KeepAlive && !res.Denied && !res.NotFound {
+			c.keepAlivePattern = res.Location.Pattern
+		} else {
+			c.keepAlivePattern = ""
+		}
 		c.mu.Unlock()
 		if prev != nil && prev != po {
 			prev.Dispose()
 		}
+	} else {
+		c.mu.Lock()
+		if res.KeepAlive && !res.Denied && !res.NotFound {
+			c.keepAlivePattern = res.Location.Pattern
+		} else {
+			c.keepAlivePattern = ""
+		}
+		c.mu.Unlock()
 	}
 	c.setLocation(res.Location)
 }
@@ -136,12 +151,12 @@ func NewContext(mux *Mux, initial Location) *Context {
 	}
 	return &Context{
 		mux:           mux,
-		locSig:        rx.NewSignalEqual(cloneLocation(initial), locationEqual),
-		navigatingSig: rx.NewSignal(false),
+		locSig:        rx.NewEqual(cloneLocation(initial), locationEqual),
+		navigatingSig: rx.New(false),
 	}
 }
 
-// WithContext returns a derived context carrying rc for Use(ctx).
+// WithContext returns a derived context carrying rc for From(ctx).
 func WithContext(ctx context.Context, rc *Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -149,8 +164,8 @@ func WithContext(ctx context.Context, rc *Context) context.Context {
 	return rx.Provide(ctx, routerContextKey, rc)
 }
 
-// Use retrieves the active *router.Context from ctx, or nil if none is bound.
-func Use(ctx context.Context) *Context {
+// From retrieves the active *router.Context from ctx, or nil if none is bound.
+func From(ctx context.Context) *Context {
 	rc, _ := rx.Use(ctx, routerContextKey)
 	return rc
 }
@@ -222,7 +237,7 @@ func (c *Context) PathValueSignal(k string) rx.Read[string] {
 		return sig
 	}
 	cur := c.locSig.Peek().Params[k]
-	sig := rx.NewSignal(cur)
+	sig := rx.New(cur)
 	c.pathSignals[k] = sig
 	return sig
 }
@@ -261,7 +276,7 @@ func (c *Context) QuerySignal(k string) rx.Read[string] {
 	if len(vals[k]) > 0 {
 		cur = vals[k][0]
 	}
-	sig := rx.NewSignal(cur)
+	sig := rx.New(cur)
 	c.querySignals[k] = sig
 	return sig
 }
@@ -282,7 +297,7 @@ func (c *Context) QueryAllSignal(k string) rx.Read[[]string] {
 	}
 	vals := parseQuery(c.locSig.Peek().RawQuery)
 	cur := copyStrings(vals[k])
-	sig := rx.NewSignalEqual(cur, stringsEqual)
+	sig := rx.NewEqual(cur, stringsEqual)
 	c.queryAllSignals[k] = sig
 	return sig
 }
@@ -319,19 +334,31 @@ func (c *Context) SetQuery(k, v string, opts ...NavOption) {
 // Back navigates one step backward in session history.
 func (c *Context) Back() {
 	c = c.target()
-	if c == nil || c.history == nil {
+	if c == nil {
 		return
 	}
-	c.history.back()
+	c.mu.Lock()
+	hc := c.history
+	c.mu.Unlock()
+	if hc == nil {
+		return
+	}
+	hc.back()
 }
 
 // Forward navigates one step forward in session history.
 func (c *Context) Forward() {
 	c = c.target()
-	if c == nil || c.history == nil {
+	if c == nil {
 		return
 	}
-	c.history.forward()
+	c.mu.Lock()
+	hc := c.history
+	c.mu.Unlock()
+	if hc == nil {
+		return
+	}
+	hc.forward()
 }
 
 // SetCodec configures the rx.Codec used for SSR loader boot serialization.
@@ -425,14 +452,18 @@ func (c *Context) recordLoaderResult(key string, val any) {
 }
 
 func (c *Context) setLoadError(err error) {
-	c = c.target()
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	c.loadErr = err
 	c.mu.Unlock()
 }
 
 func (c *Context) takeLoadError() error {
-	c = c.target()
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	err := c.loadErr
 	c.loadErr = nil
@@ -443,12 +474,16 @@ func (c *Context) takeLoadError() error {
 func (c *Context) registerRevalidator(ctx context.Context, fn func(context.Context) error) {
 	c = c.target()
 	c.mu.Lock()
+	c.revalidatorID++
+	myID := c.revalidatorID
 	c.revalidator = fn
 	c.mu.Unlock()
 	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
 		o.OnCleanup(func() {
 			c.mu.Lock()
-			c.revalidator = nil
+			if c.revalidatorID == myID {
+				c.revalidator = nil
+			}
 			c.mu.Unlock()
 		})
 	}
@@ -539,7 +574,7 @@ func OnBeforeLeave(ctx context.Context, guard func(to Location) bool) {
 	if guard == nil {
 		return
 	}
-	rc := Use(ctx)
+	rc := From(ctx)
 	if rc == nil {
 		return
 	}
@@ -554,7 +589,7 @@ func OnBeforeLeave(ctx context.Context, guard func(to Location) bool) {
 // IsActive returns a reactive getter reporting whether path matches the current
 // router path (exact or prefix match).
 func IsActive(ctx context.Context, path string, exact bool) rx.Getter[bool] {
-	rc := Use(ctx)
+	rc := From(ctx)
 	if rc == nil {
 		return func(*rx.Track) bool { return false }
 	}
@@ -576,30 +611,38 @@ func isPathActive(cur, target string, exact bool) bool {
 	return cur == target || strings.HasPrefix(cur, target+"/")
 }
 
+func scanLinkAttrs(items []h.Item, hasBlankTarget, hasDownload *bool) {
+	for _, it := range items {
+		if it == nil {
+			continue
+		}
+		switch v := it.(type) {
+		case view.ItemGroup:
+			scanLinkAttrs(v.Items, hasBlankTarget, hasDownload)
+		case view.Attr:
+			if strings.EqualFold(v.Name, "target") && v.Value != "" && !strings.EqualFold(v.Value, "_self") {
+				*hasBlankTarget = true
+			}
+			if strings.EqualFold(v.Name, "download") && v.Set {
+				*hasDownload = true
+			}
+		}
+	}
+}
+
 // Link renders an <a> element that automatically sets aria-current="page"
 // when active and intercepts local left-clicks (without Ctrl/Cmd/Shift/Alt,
 // target="_blank", or download) to call rc.Navigate(href).
 func Link(href string, items ...h.Item) h.Node {
 	var hasBlankTarget, hasDownload bool
-	for _, it := range items {
-		a, ok := it.(view.Attr)
-		if !ok {
-			continue
-		}
-		if strings.EqualFold(a.Name, "target") && a.Value != "" && !strings.EqualFold(a.Value, "_self") {
-			hasBlankTarget = true
-		}
-		if strings.EqualFold(a.Name, "download") && a.Set {
-			hasDownload = true
-		}
-	}
+	scanLinkAttrs(items, &hasBlankTarget, &hasDownload)
 	targetPath, _, _ := parseRawURL(href)
 	external := isExternalHref(href)
 
 	return &view.CondNode{
 		When: func(view.TrackToken) bool { return true },
 		Then: func(ctx context.Context) view.Node {
-			rc := Use(ctx)
+			rc := From(ctx)
 			aItems := make([]h.Item, 0, len(items)+3)
 			aItems = append(aItems, h.Href(href))
 			if rc != nil && !external {
@@ -610,7 +653,7 @@ func Link(href string, items ...h.Item) h.Node {
 					return ""
 				}))
 				if !hasBlankTarget && !hasDownload {
-					aItems = append(aItems, h.OnClick(func(ev h.Event) {
+					aItems = append(aItems, h.On("click", func(ev h.Event) {
 						if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
 							return
 						}

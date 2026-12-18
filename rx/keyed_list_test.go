@@ -28,7 +28,7 @@ func TestKeyedListO1RowUpdate(t *testing.T) {
 	list := rx.NewKeyedList(initial, func(it listItem) int { return it.ID })
 
 	orderRuns := 0
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		_ = list.OrderVersion(tr)
 		_ = list.Len(tr)
 		orderRuns++
@@ -37,7 +37,7 @@ func TestKeyedListO1RowUpdate(t *testing.T) {
 	rowRuns := make([]int, n)
 	for i := range n {
 		id := i
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			_, _ = list.GetKey(tr, id)
 			rowRuns[id]++
 		})
@@ -87,7 +87,7 @@ func TestKeyedListOperationsAndDupKey(t *testing.T) {
 	list.Prepend(listItem{ID: 0, Label: "z"})
 	list.InsertAt(2, listItem{ID: 99, Label: "mid"})
 
-	keys := list.Keys(rx.Untracked)
+	keys := list.Keys(rx.Untracked())
 	wantKeys := []int{0, 1, 99, 2, 3}
 	if len(keys) != len(wantKeys) {
 		t.Fatalf("Keys got %v, want %v", keys, wantKeys)
@@ -98,22 +98,29 @@ func TestKeyedListOperationsAndDupKey(t *testing.T) {
 		}
 	}
 
-	if idx := list.IndexOf(rx.Untracked, 99); idx != 2 {
+	if idx := list.IndexOf(rx.Untracked(), 99); idx != 2 {
 		t.Fatalf("IndexOf(99) got %d, want 2", idx)
 	}
 
-	// Duplicate key panics with FW-RX-DUP-KEY.
-	assertErrCode(t, func() {
+	// Duplicate key panics with FW-RX-DUP-KEY in dev mode and is ignored in production.
+	if !isProductionBuild {
+		assertErrCode(t, func() {
+			list.Append(listItem{ID: 1, Label: "dup"})
+		}, errcode.RXDupKey)
+	} else {
 		list.Append(listItem{ID: 1, Label: "dup"})
-	}, errcode.RXDupKey)
+		if list.PeekLen() != 5 {
+			t.Fatalf("production duplicate Append changed len to %d, want 5", list.PeekLen())
+		}
+	}
 
 	// MoveKey & Swap
 	list.MoveKey(99, 0)
-	if got := list.Keys(rx.Untracked)[0]; got != 99 {
+	if got := list.Keys(rx.Untracked())[0]; got != 99 {
 		t.Fatalf("after MoveKey(99, 0), first key got %d, want 99", got)
 	}
 	list.Swap(0, 1)
-	if got := list.Keys(rx.Untracked)[1]; got != 99 {
+	if got := list.Keys(rx.Untracked())[1]; got != 99 {
 		t.Fatalf("after Swap(0, 1), second key got %d, want 99", got)
 	}
 
@@ -129,10 +136,10 @@ func TestKeyedListOperationsAndDupKey(t *testing.T) {
 		t.Fatalf("RowRead(1) returned false")
 	}
 	watched := ""
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		watched = rowRead1.Get(tr).Label
 	})
-	list.Replace([]listItem{
+	list.SetAll([]listItem{
 		{ID: 1, Label: "a-updated"},
 		{ID: 4, Label: "d"},
 	})
@@ -140,21 +147,21 @@ func TestKeyedListOperationsAndDupKey(t *testing.T) {
 		t.Fatalf("preserved row signal got %q, want \"a-updated\"", watched)
 	}
 
-	// Cover All, Items, At, Set, GetByKey, RowsSnapshot, Insert, UpdateByKey, RemoveByKey
-	all := list.All(rx.Untracked)
-	if len(all) != 2 || len(list.Items(rx.Untracked)) != 2 {
-		t.Fatalf("All/Items len got %d, want 2", len(all))
+	// Cover All, At, Set, GetKey, RowsSnapshot, Insert, UpdateByKey, RemoveByKey
+	all := list.All(rx.Untracked())
+	if len(all) != 2 {
+		t.Fatalf("All len got %d, want 2", len(all))
 	}
-	if it, ok := list.At(rx.Untracked, 0); !ok || it.ID != 1 {
+	if it, ok := list.At(rx.Untracked(), 0); !ok || it.ID != 1 {
 		t.Fatalf("At(0) got (%v, %v), want ID=1", it, ok)
 	}
 	if !list.Set(0, listItem{ID: 1, Label: "a-set"}) {
 		t.Fatalf("Set(0) returned false")
 	}
-	if it, ok := list.GetByKey(rx.Untracked, 1); !ok || it.Label != "a-set" {
-		t.Fatalf("GetByKey(1) got (%v, %v), want a-set", it, ok)
+	if it, ok := list.GetKey(rx.Untracked(), 1); !ok || it.Label != "a-set" {
+		t.Fatalf("GetKey(1) got (%v, %v), want a-set", it, ok)
 	}
-	if snap := list.RowsSnapshot(rx.Untracked); len(snap) != 2 || snap[0].Key != 1 {
+	if snap := list.RowsSnapshot(rx.Untracked()); len(snap) != 2 || snap[0].Key != 1 {
 		t.Fatalf("RowsSnapshot got len=%d", len(snap))
 	}
 	list.Insert(1, listItem{ID: 5, Label: "e"})
@@ -166,6 +173,91 @@ func TestKeyedListOperationsAndDupKey(t *testing.T) {
 	list.Clear()
 	if list.PeekLen() != 0 {
 		t.Fatalf("after Clear, PeekLen got %d, want 0", list.PeekLen())
+	}
+}
+
+func TestKeyedListSetKeyChangeAndDup(t *testing.T) {
+	t.Parallel()
+
+	list := rx.NewKeyedList([]listItem{
+		{ID: 1, Label: "one"},
+		{ID: 2, Label: "two"},
+	}, func(it listItem) int { return it.ID })
+
+	// Same-key Set updates value without bumping OrderVersion.
+	orderBefore := list.OrderVersion(rx.Untracked())
+	if !list.Set(0, listItem{ID: 1, Label: "one-v2"}) {
+		t.Fatalf("Set(0, same key) returned false")
+	}
+	if got := list.OrderVersion(rx.Untracked()); got != orderBefore {
+		t.Fatalf("same-key Set bumped OrderVersion: got %d, want %d", got, orderBefore)
+	}
+
+	// Changing key at idx=0 to unique key 10 updates byKey, row value, and bumps OrderVersion.
+	if !list.Set(0, listItem{ID: 10, Label: "ten"}) {
+		t.Fatalf("Set(0, new key) returned false")
+	}
+	if got := list.OrderVersion(rx.Untracked()); got != orderBefore+1 {
+		t.Fatalf("key-change Set OrderVersion = %d, want %d", got, orderBefore+1)
+	}
+	if _, ok := list.PeekKey(1); ok {
+		t.Fatalf("old key 1 still exists in byKey after key-change Set")
+	}
+	if it, ok := list.PeekKey(10); !ok || it.Label != "ten" {
+		t.Fatalf("PeekKey(10) = (%+v, %v), want ({10 ten}, true)", it, ok)
+	}
+	if idx := list.IndexOf(rx.Untracked(), 10); idx != 0 {
+		t.Fatalf("IndexOf(10) = %d, want 0", idx)
+	}
+
+	// Colliding key in dev mode panics RXDupKey without corrupting state.
+	if !isProductionBuild {
+		orderBeforeDup := list.OrderVersion(rx.Untracked())
+		assertErrCode(t, func() {
+			list.Set(0, listItem{ID: 2, Label: "collide"})
+		}, errcode.RXDupKey)
+		if got := list.OrderVersion(rx.Untracked()); got != orderBeforeDup {
+			t.Fatalf("failed dup Set bumped OrderVersion: got %d, want %d", got, orderBeforeDup)
+		}
+		if it, ok := list.PeekKey(10); !ok || it.Label != "ten" {
+			t.Fatalf("key 10 corrupted after failed dup Set: (%+v, %v)", it, ok)
+		}
+		if it, ok := list.PeekKey(2); !ok || it.Label != "two" {
+			t.Fatalf("key 2 corrupted after failed dup Set: (%+v, %v)", it, ok)
+		}
+	}
+}
+
+func TestKeyedListAppendAtomicValidation(t *testing.T) {
+	t.Parallel()
+	if isProductionBuild {
+		return
+	}
+
+	list := rx.NewKeyedList([]listItem{
+		{ID: 1, Label: "one"},
+	}, func(it listItem) int { return it.ID })
+
+	// Append(valid, existingDup) must panic RXDupKey WITHOUT partially committing key 2.
+	assertErrCode(t, func() {
+		list.Append(listItem{ID: 2, Label: "two"}, listItem{ID: 1, Label: "dup-one"})
+	}, errcode.RXDupKey)
+	if list.PeekLen() != 1 {
+		t.Fatalf("PeekLen after failed Append = %d, want 1", list.PeekLen())
+	}
+	if _, ok := list.PeekKey(2); ok {
+		t.Fatalf("key 2 partially committed despite Append duplicate panic")
+	}
+
+	// Append(valid, intraBatchDup) must panic RXDupKey WITHOUT partially committing key 3.
+	assertErrCode(t, func() {
+		list.Append(listItem{ID: 3, Label: "three"}, listItem{ID: 3, Label: "three-dup"})
+	}, errcode.RXDupKey)
+	if list.PeekLen() != 1 {
+		t.Fatalf("PeekLen after intra-batch dup Append = %d, want 1", list.PeekLen())
+	}
+	if _, ok := list.PeekKey(3); ok {
+		t.Fatalf("key 3 partially committed despite intra-batch dup panic")
 	}
 }
 
@@ -183,7 +275,7 @@ func BenchmarkKeyedList1000SingleUpdate(b *testing.B) {
 	var sink string
 	for i := range n {
 		id := i
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			it, _ := list.GetKey(tr, id)
 			sink = it.Label
 		})

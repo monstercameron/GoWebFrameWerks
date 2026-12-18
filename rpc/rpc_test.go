@@ -344,7 +344,7 @@ func TestHTTPHandlerSecurityLimitsAndErrors(t *testing.T) {
 func TestSSRDispatchAndHeaderBuffer(t *testing.T) {
 	reg := NewRegistry()
 	var seenCalls []Call
-	Use(reg, func(next HandlerFunc) HandlerFunc {
+	WithMiddleware(reg, func(next HandlerFunc) HandlerFunc {
 		return func(ctx context.Context, call *Call, in any) (any, error) {
 			seenCalls = append(seenCalls, *call)
 			return next(ctx, call, in)
@@ -606,16 +606,16 @@ func TestQueryResourceAndActionUse(t *testing.T) {
 	q.Invalidate(ctx)
 	waitReady("b:3")
 
-	act := a.Use(ctx)
+	act := a.Bind(ctx)
 	act.Submit("hello")
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if v, ok := act.Value(rx.Untracked); ok && v == "saved:hello" {
+		if v, ok := act.Value(rx.Untracked()); ok && v == "saved:hello" {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatal("Action.Use did not resolve")
+	t.Fatal("Action.Bind did not resolve")
 }
 
 func TestWithRetry(t *testing.T) {
@@ -688,7 +688,7 @@ func TestStreamSSE(t *testing.T) {
 func TestIdempotencyMiddleware(t *testing.T) {
 	reg := NewRegistry()
 	store := NewMemoryIdempotencyStore()
-	Use(reg, IdempotencyMiddleware(store, time.Minute))
+	WithMiddleware(reg, IdempotencyMiddleware(store, time.Minute))
 
 	var execCount atomic.Int32
 	create := Action[string, int](reg, "orders.create")
@@ -930,7 +930,7 @@ func TestAdditionalCoverageEdgeCases(t *testing.T) {
 		time.Sleep(10 * time.Millisecond) // now stale-while-revalidate
 
 		res := q.Resource(ctx, func(_ *rx.Track) string { return "k" })
-		if st := res.State(rx.Untracked); st != rx.ResourceRefreshing && st != rx.ResourceReady {
+		if st := res.State(rx.Untracked()); st != rx.ResourceRefreshing && st != rx.ResourceReady {
 			t.Fatalf("expected ResourceRefreshing or ResourceReady, got %v", st)
 		}
 	})
@@ -952,7 +952,7 @@ func TestAdditionalCoverageEdgeCases(t *testing.T) {
 	t.Run("Idempotency 4xx StatusError, decodeNativeHTTPError, and LastEventID", func(t *testing.T) {
 		reg := NewRegistry()
 		store := NewMemoryIdempotencyStore()
-		Use(reg, IdempotencyMiddleware(store, time.Minute))
+		WithMiddleware(reg, IdempotencyMiddleware(store, time.Minute))
 
 		var calls atomic.Int32
 		act := Action[string, string](reg, "idem.err")
@@ -1055,4 +1055,129 @@ func TestAdditionalCoverageEdgeCases(t *testing.T) {
 			t.Fatal("timed out waiting for cleared flight")
 		}
 	})
+}
+
+func TestRetryBackoffDelayNoOverflow(t *testing.T) {
+	cases := []struct {
+		base    time.Duration
+		attempt int
+	}{
+		{0, 1},
+		{time.Nanosecond, 100},
+		{50 * time.Millisecond, 1},
+		{50 * time.Millisecond, 10},
+		{50 * time.Millisecond, 30},
+		{50 * time.Millisecond, 31},
+		{50 * time.Millisecond, 40},
+		{50 * time.Millisecond, 64},
+		{50 * time.Millisecond, 1000},
+		{10 * time.Second, 2},
+		{10 * time.Second, 30},
+		{15 * time.Second, 30},
+		{20 * time.Second, 30},
+		{60 * time.Second, 1},
+		{time.Duration(1 << 62), 5},
+	}
+	for _, tc := range cases {
+		d := retryBackoffDelay(tc.base, tc.attempt)
+		if d <= 0 || d > maxRetryDelay {
+			t.Fatalf("retryBackoffDelay(%v, %d) = %v, want in (0, %v]", tc.base, tc.attempt, d, maxRetryDelay)
+		}
+		// Ensure jitter bound is always strictly positive so rand.Int64N cannot panic.
+		if bound := int64(d/4) + 1; bound <= 0 {
+			t.Fatalf("jitter bound <= 0 for delay=%v", d)
+		}
+	}
+
+	// End-to-end fetchWithRetry with high attempt count and tiny base delay must not panic.
+	reg := NewRegistry()
+	q := Query[string, string](reg, "test.retry.overflow", WithRetry(40, time.Nanosecond))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	reqCtx := WithTransport(ctx, func(_ context.Context, _ string, _ ProcedureKind, _ Codec, _ any, _ any) error {
+		return Error(http.StatusServiceUnavailable, "unavailable", "transient")
+	})
+	_, err := q.Call(reqCtx, "x")
+	if err == nil {
+		t.Fatal("expected error from always-failing retry query")
+	}
+}
+
+func TestQueryCacheClearPreventsInflightRepopulation(t *testing.T) {
+	cache := NewQueryCache()
+	meta := &procMeta{
+		name:      "test.clear.gen",
+		staleTime: time.Minute,
+		cacheTTL:  time.Minute,
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		// Fetcher ignores flightCtx cancellation to simulate an in-flight response
+		// completing right after Clear() ran.
+		_, _ = cache.getOrFetch(context.Background(), meta, "k1", func(_ context.Context) (any, error) {
+			close(started)
+			<-release
+			return "stale-pre-clear", nil
+		})
+	}()
+
+	<-started
+	cache.Clear()
+	close(release)
+	<-done
+
+	if val, state := cache.peek(meta.name, "k1", time.Now()); state != cacheEntryMiss {
+		t.Fatalf("expected cacheEntryMiss after Clear(), got state=%v val=%v", state, val)
+	}
+
+	// Also verify noDedup path does not repopulate across Clear().
+	noDedupMeta := &procMeta{
+		name:      "test.clear.nodedup",
+		staleTime: time.Minute,
+		cacheTTL:  time.Minute,
+		noDedup:   true,
+	}
+	started2 := make(chan struct{})
+	release2 := make(chan struct{})
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		_, _ = cache.getOrFetch(context.Background(), noDedupMeta, "k2", func(_ context.Context) (any, error) {
+			close(started2)
+			<-release2
+			return "stale-nodedup", nil
+		})
+	}()
+	<-started2
+	cache.Clear()
+	close(release2)
+	<-done2
+
+	if val, state := cache.peek(noDedupMeta.name, "k2", time.Now()); state != cacheEntryMiss {
+		t.Fatalf("expected cacheEntryMiss for noDedup after Clear(), got state=%v val=%v", state, val)
+	}
+
+	// Concurrent Clear + getOrFetch stress.
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				if (id+j)%5 == 0 {
+					cache.Clear()
+					continue
+				}
+				_, _ = cache.getOrFetch(context.Background(), meta, "stress", func(_ context.Context) (any, error) {
+					return id, nil
+				})
+			}
+		}(i)
+	}
+	wg.Wait()
 }

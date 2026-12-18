@@ -56,20 +56,20 @@ func TestSolidControlFlowShowAndMaybeConformance(t *testing.T) {
 					rx.OnCleanup(bCtx, func() { cleanups = append(cleanups, "outer-then") })
 					return h.Div(
 						h.Attr("data-testid", "outer"),
-						h.Text("OuterTrue"),
+						h.T("OuterTrue"),
 						h.If(showInner.Get, func(iCtx context.Context) h.Node {
 							rx.OnCleanup(iCtx, func() { cleanups = append(cleanups, "inner-then") })
-							return h.Span(h.Attr("data-testid", "inner"), h.Text("InnerTrue"))
+							return h.Span(h.Attr("data-testid", "inner"), h.T("InnerTrue"))
 						}),
 					)
 				},
 				func(bCtx context.Context) h.Node {
 					rx.OnCleanup(bCtx, func() { cleanups = append(cleanups, "outer-else") })
-					return h.Div(h.Attr("data-testid", "outer"), h.Text("OuterFalse"))
+					return h.Div(h.Attr("data-testid", "outer"), h.T("OuterFalse"))
 				},
 			),
 			h.Unless(showOuter.Get, func(_ context.Context) h.Node {
-				return h.Span(h.Attr("data-testid", "unless"), h.Text("UnlessVisible"))
+				return h.Span(h.Attr("data-testid", "unless"), h.T("UnlessVisible"))
 			}),
 			h.Maybe(maybePtr.Get, func(_ context.Context, row rx.Read[todoRow]) h.Node {
 				maybeMounts++
@@ -141,10 +141,10 @@ func TestSolidControlFlowSwitchConformance(t *testing.T) {
 				)
 			}),
 			h.Case("c", func(_ context.Context) h.Node {
-				return h.Span(h.Attr("data-testid", "sw"), h.Text("CaseC"))
+				return h.Span(h.Attr("data-testid", "sw"), h.T("CaseC"))
 			}),
 			h.Default[string](func(_ context.Context) h.Node {
-				return h.Span(h.Attr("data-testid", "sw"), h.Text("Default"))
+				return h.Span(h.Attr("data-testid", "sw"), h.T("Default"))
 			}),
 		)
 	})
@@ -292,7 +292,7 @@ func TestSolidControlFlowForAndKeyedListConformance(t *testing.T) {
 		}
 
 		// Bulk replace & Clear
-		list.Replace([]todoRow{{ID: 10, Title: "ten"}, {ID: 20, Title: "twenty"}})
+		list.SetAll([]todoRow{{ID: 10, Title: "ten"}, {ID: 20, Title: "twenty"}})
 		dom.Flush()
 		assertOrder("10:ten@0", "20:twenty@1")
 		list.Clear()
@@ -319,7 +319,7 @@ func TestSolidControlFlowForAndKeyedListConformance(t *testing.T) {
 		dom := testkit.Mount(t, func(_ context.Context) h.Node {
 			return h.Ul(
 				h.For(kList, func(_ context.Context, item rx.Read[structKey], _ rx.Read[int]) h.Node {
-					return h.Li(h.Text(h.KeyString(item.Peek())))
+					return h.Li(h.T(h.KeyString(item.Peek())))
 				}),
 			)
 		})
@@ -345,8 +345,8 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 					func(err error, reset func()) h.Node {
 						return h.Div(
 							h.Attr("data-testid", "eb-fallback"),
-							h.Span(h.Text(err.Error())),
-							h.Button(h.Text("Reset Boundary"), h.Click(func() {
+							h.Span(h.T(err.Error())),
+							h.Button(h.T("Reset Boundary"), h.Click(func() {
 								shouldPanic.Set(false)
 								escalateErr.Set(false)
 								reset()
@@ -357,7 +357,7 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 						if shouldPanic.Peek() {
 							panic("render explosion")
 						}
-						rx.Watch(ebCtx, func(tr *rx.Track) {
+						rx.WatchSync(ebCtx, func(tr *rx.Track) {
 							if escalateErr.Get(tr) {
 								if o, ok := rx.OwnerFromContext(ebCtx); ok {
 									o.ReportError(errors.New("async boundary failure"))
@@ -366,8 +366,8 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 						})
 						return h.Div(
 							h.Attr("data-testid", "eb-healthy"),
-							h.Text("Healthy Child"),
-							h.Button(h.Text("Trigger Async Error"), h.Click(func() {
+							h.T("Healthy Child"),
+							h.Button(h.T("Trigger Async Error"), h.Click(func() {
 								escalateErr.Set(true)
 							})),
 						)
@@ -375,7 +375,7 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 				),
 				h.ErrorBoundary(
 					func(err error, _ func()) h.Node {
-						return h.Text("sibling err: " + err.Error())
+						return h.T("sibling err: " + err.Error())
 					},
 					func(_ context.Context) h.Node {
 						return h.Button(
@@ -433,7 +433,7 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 			})
 
 			return h.Suspense(
-				h.Span(h.Attr("data-testid", "sus-fb"), h.Text("Loading Both...")),
+				h.Span(h.Attr("data-testid", "sus-fb"), h.T("Loading Both...")),
 				func(_ context.Context) h.Node {
 					return h.Div(
 						h.Attr("data-testid", "sus-ok"),
@@ -473,14 +473,14 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 	})
 
 	t.Run("PortalContextPreservationAndCleanup", func(t *testing.T) {
-		portalKey := rx.NewContextKey[string]("portal-ctx")
+		portalKey := rx.NewKey[string]()
 		showPortal := rx.New(true)
 		portalCleaned := false
 
 		renderModal := func(ctx context.Context) h.Node {
 			return h.Div(
 				h.Attr("data-testid", "portal-content"),
-				h.Text(rx.MustUse(ctx, portalKey)),
+				h.T(rx.MustUse(ctx, portalKey)),
 			)
 		}
 

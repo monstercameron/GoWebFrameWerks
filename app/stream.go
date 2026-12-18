@@ -17,7 +17,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -33,7 +35,23 @@ type cssChunkRule struct {
 	Rule  string `json:"rule"`
 }
 
-const preWasmStreamSwapScript = `(()=>{const s=n=>{if(n.nodeType!==1)return;if(n.tagName==="TEMPLATE"&&n.hasAttribute("data-fw-chunk")){const id=n.getAttribute("data-fw-chunk");const t=document.querySelector('[data-fw-suspense="'+id+'"]');if(t){t.replaceWith(n.content);n.remove();}}};new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)s(n);}).observe(document.documentElement,{childList:true,subtree:true});document.querySelectorAll("template[data-fw-chunk]").forEach(s);})();`
+const preWasmStreamSwapScript = `(()=>{const s=n=>{if(n.nodeType!==1)return;if(n.tagName==="TEMPLATE"&&n.hasAttribute("data-fw-chunk")){const id=n.getAttribute("data-fw-chunk");const t=document.querySelector('[data-fw-suspense="'+id+'"]');if(t){t.replaceWith(n.content);n.remove();}}};const o=new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)s(n);});o.observe(document.documentElement,{childList:true,subtree:true});window.__FW_DISCONNECT_STREAM_SWAP__=()=>{o.disconnect();delete window.__FW_DISCONNECT_STREAM_SWAP__;};document.querySelectorAll("template[data-fw-chunk]").forEach(s);})();`
+
+func lastIndexFoldASCII(s, lowerNeedle string) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return len(s)
+	}
+	if len(s) < n {
+		return -1
+	}
+	for i := len(s) - n; i >= 0; i-- {
+		if equalFoldASCII(s[i:i+n], lowerNeedle) {
+			return i
+		}
+	}
+	return -1
+}
 
 // RenderToStream executes 2-pass SSR and streams deferred Suspense chunks
 // before </body> using http.ResponseController.Flush.
@@ -66,7 +84,7 @@ func (a *App) renderToStreamWithOpts(
 
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
 	defer rootOwner.Dispose()
-	rootOwner.Runtime().DeferEffects(true)
+	rxinternal.DeferEffects(rootOwner.Runtime(), true)
 
 	locale, dir := a.negotiateLocale(r)
 	reqCtx = i18n.WithLocale(reqCtx, locale)
@@ -83,7 +101,7 @@ func (a *App) renderToStreamWithOpts(
 		host = r.Host
 	}
 	reqCtx = rpc.WithSSRHeaders(reqCtx, hdrBuf, host)
-	if a.rpcProv != nil {
+	if a.hasRPCProvider() {
 		reqCtx = rpc.WithSSRDispatch(reqCtx, a.RPCRegistry(), r)
 	}
 
@@ -95,6 +113,9 @@ func (a *App) renderToStreamWithOpts(
 		}
 	}
 
+	if a.mux == nil {
+		return http.StatusInternalServerError, errcode.New(errcode.ConcPanic, "router mux is nil", nil)
+	}
 	matchRes, err := a.mux.Resolve(reqCtx, rawURL)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -108,6 +129,7 @@ func (a *App) renderToStreamWithOpts(
 
 	if matchRes.Context != nil {
 		matchRes.Context.SetCodec(jsonCodec{})
+		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 	shellNode, renderErr := matchRes.Render(reqCtx)
 
@@ -144,11 +166,11 @@ func (a *App) renderToStreamWithOpts(
 	bootBytes := a.buildBootJSON(reqCtx, matchRes, status, sink.Hashes(), locale, assets.buildHash)
 
 	extraScript := ""
-	if preWasmSwap && len(pending) > 0 {
+	if preWasmSwap && nonce != "" && len(pending) > 0 {
 		extraScript = preWasmStreamSwapScript
 	}
 	slots := a.buildDocumentSlots(locale, dir, nonce, hc, cssText, shellBuf.String(), bootBytes, assets, extraScript)
-	docNode := a.docFn(reqCtx, slots)
+	docNode := a.resolveDocumentFunc()(reqCtx, slots)
 
 	// Pass 2: outer document render.
 	r2 := newSSRRenderer(a, nil, nil, portalSlots, false)
@@ -170,7 +192,7 @@ func (a *App) renderToStreamWithOpts(
 		return status, writeErr
 	}
 
-	bodyCloseIdx := strings.LastIndex(strings.ToLower(docHTML), "</body>")
+	bodyCloseIdx := lastIndexFoldASCII(docHTML, "</body>")
 	prefix := docHTML
 	suffix := ""
 	if bodyCloseIdx >= 0 {
@@ -350,7 +372,7 @@ func (a *App) awaitSuspenseChunk(
 	done := make(chan chunkOutcome, 1)
 	var once sync.Once
 
-	rx.Watch(chunkCtx, func(t *rx.Track) {
+	rx.WatchSync(chunkCtx, func(t *rx.Track) {
 		defer func() {
 			if rec := recover(); rec != nil {
 				pe := &PanicError{Value: rec, Stack: captureStack()}

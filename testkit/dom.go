@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -151,20 +152,26 @@ func (s *suspenseTracker) setPending(id uint64, isPending bool) {
 	}
 }
 
+type globalEventEntry struct {
+	id      uint64
+	handler view.EventHandler
+}
+
 // TestDOM is a reactive headless DOM tree for testing GoWebFrameWerks UIs
 // without a browser.
 type TestDOM struct {
-	t         testing.TB
-	env       *Env
-	ctx       context.Context
-	owner     *rx.Owner
-	mu        sync.RWMutex
-	root      *domNode
-	focused   *domNode
-	title     string
-	titleTmpl string
-	meta      map[string]string
-	nextID    atomic.Uint64
+	t            testing.TB
+	env          *Env
+	ctx          context.Context
+	owner        *rx.Owner
+	mu           sync.RWMutex
+	root         *domNode
+	focused      *domNode
+	title        string
+	titleTmpl    string
+	meta         map[string]string
+	globalEvents map[string][]globalEventEntry
+	nextID       atomic.Uint64
 }
 
 func newTestDOM(t testing.TB, env *Env, ctx context.Context, owner *rx.Owner) *TestDOM {
@@ -219,7 +226,7 @@ func (d *TestDOM) applyHeadDirective(hd view.HeadDirective, ctx context.Context)
 		d.mu.Unlock()
 	case "bindTitle":
 		if hd.Eval != nil {
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				v := hd.Eval(t)
 				d.mu.Lock()
 				d.title = v
@@ -276,6 +283,25 @@ func (d *TestDOM) clearChildren(parent *domNode) {
 	d.mu.Unlock()
 }
 
+func (d *TestDOM) removeNode(child *domNode) {
+	if child == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := child.parent
+	if p == nil {
+		return
+	}
+	for i, c := range p.children {
+		if c == child {
+			p.children = append(p.children[:i], p.children[i+1:]...)
+			child.parent = nil
+			return
+		}
+	}
+}
+
 func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 	if node == nil {
 		return
@@ -309,7 +335,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		tn := &domNode{kind: kindText}
 		d.appendChild(parent, tn)
 		if n.Eval != nil {
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := n.Eval(t)
 				d.mu.Lock()
 				tn.text = val
@@ -324,7 +350,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		tn := &domNode{kind: kindText}
 		d.appendChild(parent, tn)
 		if n.Eval != nil {
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := strconv.Itoa(n.Eval(t))
 				d.mu.Lock()
 				tn.text = val
@@ -368,7 +394,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 			hasBranch   bool
 			lastCond    bool
 		)
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			cond := false
 			if n.When != nil {
 				cond = n.When(t)
@@ -411,7 +437,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 			hasBranch   bool
 			lastIdx     int
 		)
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			if n.Eval == nil {
 				return
 			}
@@ -461,7 +487,7 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		}
 
 		var lastReady bool
-		rx.Watch(ctx, func(t *rx.Track) {
+		rx.WatchSync(ctx, func(t *rx.Track) {
 			ready, err, resolved := n.Poll(ctx, t)
 			if err != nil {
 				if tracker != nil {
@@ -473,13 +499,13 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 				return
 			}
 			if ready {
-				if tracker != nil {
-					tracker.setPending(awaitID, false)
-				}
 				if !lastReady {
 					lastReady = true
 					d.clearChildren(anchor)
 					d.mountNode(ctx, anchor, resolved)
+				}
+				if tracker != nil {
+					tracker.setPending(awaitID, false)
 				}
 				return
 			}
@@ -636,7 +662,7 @@ func (d *TestDOM) mountFor(ctx context.Context, parent *domNode, n *view.ForNode
 
 	var active []*forRowState
 
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		var rows []view.ForRow
 		if n.Rows != nil {
 			rows = n.Rows(t)
@@ -754,9 +780,10 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 	node.handle = &headlessHandle{dom: d, el: node}
 
 	var (
-		children   []view.Node
-		refs       []view.RefBinding
-		mountHooks []view.MountHook
+		staticStyles []view.StyleItem
+		children     []view.Node
+		refs         []view.RefBinding
+		mountHooks   []view.MountHook
 	)
 
 	addClass := func(cls string) {
@@ -809,7 +836,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			}
 			name := it.Name
 			eval := it.Eval
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := eval(t)
 				if sanitize.IsURLAttr(name) {
 					val, _ = sanitize.URL(val)
@@ -836,7 +863,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			}
 			name := it.Name
 			eval := it.Eval
-			rx.Watch(ctx, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				on := eval(t)
 				d.mu.Lock()
 				if on {
@@ -851,7 +878,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			cp := it
 			node.bindVal = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := cp.Read(t)
 					d.mu.Lock()
 					node.value = v
@@ -865,7 +892,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			cp := it
 			node.bindChk = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					chk := cp.Read(t)
 					d.mu.Lock()
 					node.checked = chk
@@ -882,7 +909,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			cp := it
 			node.bindSel = &cp
 			if cp.Read != nil {
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := cp.Read(t)
 					d.mu.Lock()
 					node.value = v
@@ -896,15 +923,13 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			node.bindFile = &cp
 
 		case view.StyleItem:
-			if cls := it.StyleClassName(); cls != "" {
-				addClass(cls)
-			}
+			staticStyles = append(staticStyles, it)
 
 		case view.DynamicStyleItem:
 			if it.When != nil && it.ClassName != "" {
 				cls := it.ClassName
 				when := it.When
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					on := when(t)
 					d.mu.Lock()
 					if on {
@@ -920,7 +945,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			if it.Eval != nil && it.VarName != "" {
 				name := it.VarName
 				eval := it.Eval
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					v := eval(t)
 					d.mu.Lock()
 					node.cssVars[name] = v
@@ -946,8 +971,21 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 		case view.HeadDirective:
 			d.applyHeadDirective(it, ctx)
 
+		case view.GlobalEventHandler:
+			d.attachGlobalEvent(ctx, it)
+
 		case view.Node:
 			children = append(children, it)
+		}
+	}
+
+	if len(staticStyles) > 0 {
+		if cls, _ := css.MergeSheets(staticStyles...); cls != "" {
+			d.mu.Lock()
+			if !slices.Contains(node.classes, cls) {
+				node.classes = append([]string{cls}, node.classes...)
+			}
+			d.mu.Unlock()
 		}
 	}
 
@@ -1463,7 +1501,58 @@ func (e *TestEl) Checked() bool {
 	return e.node.checked || e.node.bools["checked"]
 }
 
+// CSSVar returns the value of a bound CSS custom property (e.g. "--bar-w")
+// on the element and whether it is present.
+func (e *TestEl) CSSVar(name string) (string, bool) {
+	if !e.Exists() {
+		return "", false
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	v, ok := e.node.cssVars[name]
+	return v, ok
+}
+
+func isNonBubblingEvent(name string) bool {
+	switch name {
+	case "mouseenter", "mouseleave", "pointerenter", "pointerleave",
+		"focus", "blur",
+		"close", "cancel", "invalid", "scroll", "scrollend", "resize", "selectionchange",
+		"load", "error", "abort", "loadstart", "loadend", "progress",
+		"toggle", "beforetoggle",
+		"play", "pause", "ended", "playing", "waiting", "seeking", "seeked",
+		"timeupdate", "durationchange", "loadedmetadata", "loadeddata",
+		"canplay", "canplaythrough", "ratechange", "volumechange",
+		"stalled", "suspend", "emptied":
+		return true
+	default:
+		return false
+	}
+}
+
+func mouseButtonsMask(button int) int {
+	switch button {
+	case h.MouseButtonPrimary:
+		return h.MouseButtonsPrimary
+	case h.MouseButtonAuxiliary:
+		return h.MouseButtonsAuxiliary
+	case h.MouseButtonSecondary:
+		return h.MouseButtonsSecondary
+	case h.MouseButtonBack:
+		return h.MouseButtonsBack
+	case h.MouseButtonForward:
+		return h.MouseButtonsForward
+	default:
+		return 0
+	}
+}
+
 func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool) {
+	name = strings.ToLower(name)
+	if data.Type == "" {
+		data.Type = name
+	}
+
 	var stopped bool
 	data.PreventFn = func() {
 		prevented = true
@@ -1482,12 +1571,22 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 	}
 	e.dom.mu.RUnlock()
 
-	for _, target := range chain {
+	if len(chain) == 0 {
+		return false
+	}
+
+	invokeNode := func(target *domNode, captureOnly, bubbleOnly bool) {
 		e.dom.mu.RLock()
 		handlers := append([]view.EventHandler(nil), target.events[name]...)
 		e.dom.mu.RUnlock()
 
 		for _, hnd := range handlers {
+			if captureOnly && !hnd.Capture {
+				continue
+			}
+			if bubbleOnly && hnd.Capture {
+				continue
+			}
 			if hnd.Prevent {
 				prevented = true
 				data.DefaultPrevented = true
@@ -1499,10 +1598,37 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 				hnd.Fn(data)
 			}
 		}
-		if stopped {
-			break
+	}
+
+	// Capture phase: ancestors from root down to target's parent.
+	for i := len(chain) - 1; i >= 1 && !stopped; i-- {
+		invokeNode(chain[i], true, false)
+	}
+
+	// Target phase: all handlers attached directly to the target element.
+	if !stopped {
+		invokeNode(chain[0], false, false)
+	}
+
+	// Bubble phase: ancestors from target's parent up to root (only for bubbling events).
+	if !stopped && !isNonBubblingEvent(name) {
+		for i := 1; i < len(chain) && !stopped; i++ {
+			invokeNode(chain[i], false, true)
 		}
 	}
+
+	return prevented
+}
+
+// DispatchEvent dispatches an arbitrary DOM event on the element with the
+// provided snapshot data, flushes reactive updates, and reports whether
+// PreventDefault was invoked.
+func (e *TestEl) DispatchEvent(name string, data view.EventData) bool {
+	e.t.Helper()
+	e.mustExist("DispatchEvent")
+
+	prevented := e.dispatchEvent(name, data)
+	e.dom.Flush()
 	return prevented
 }
 
@@ -1533,7 +1659,11 @@ func (e *TestEl) Click() {
 		return
 	}
 
-	prevented := e.dispatchEvent("click", view.EventData{})
+	prevented := e.dispatchEvent("click", view.EventData{
+		Type:   "click",
+		Button: h.MouseButtonPrimary,
+		Detail: 1,
+	})
 
 	if tag == "input" && typ == "checkbox" && !prevented {
 		next := !checked
@@ -1557,6 +1687,172 @@ func (e *TestEl) Click() {
 	}
 
 	e.dom.Flush()
+}
+
+// RightClick dispatches a bubbling contextmenu event with Button=2 and Buttons=2,
+// flushes reactive updates, and reports whether the default context menu was prevented.
+func (e *TestEl) RightClick() bool {
+	e.t.Helper()
+	e.mustExist("RightClick")
+
+	prevented := e.dispatchEvent("contextmenu", view.EventData{
+		Type:    "contextmenu",
+		Button:  h.MouseButtonSecondary,
+		Buttons: h.MouseButtonsSecondary,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// RightClickAt dispatches a bubbling contextmenu event at the specified viewport
+// coordinates with Button=2 and Buttons=2, flushes reactive updates, and reports
+// whether the default context menu was prevented.
+func (e *TestEl) RightClickAt(clientX, clientY float64) bool {
+	e.t.Helper()
+	e.mustExist("RightClickAt")
+
+	prevented := e.dispatchEvent("contextmenu", view.EventData{
+		Type:    "contextmenu",
+		Button:  h.MouseButtonSecondary,
+		Buttons: h.MouseButtonsSecondary,
+		ClientX: clientX,
+		ClientY: clientY,
+		PageX:   clientX,
+		PageY:   clientY,
+		OffsetX: clientX,
+		OffsetY: clientY,
+		ScreenX: clientX,
+		ScreenY: clientY,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// DblClick dispatches a bubbling dblclick event with Detail=2, flushes reactive
+// updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) DblClick() bool {
+	e.t.Helper()
+	e.mustExist("DblClick")
+
+	prevented := e.dispatchEvent("dblclick", view.EventData{
+		Type:   "dblclick",
+		Button: h.MouseButtonPrimary,
+		Detail: 2,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MiddleClick dispatches a bubbling auxclick event with Button=1 (auxiliary/middle
+// button), flushes reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MiddleClick() bool {
+	e.t.Helper()
+	e.mustExist("MiddleClick")
+
+	prevented := e.dispatchEvent("auxclick", view.EventData{
+		Type:    "auxclick",
+		Button:  h.MouseButtonAuxiliary,
+		Buttons: h.MouseButtonsAuxiliary,
+		Detail:  1,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseDown dispatches a bubbling mousedown event for the given W3C button index,
+// flushes reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseDown(button int) bool {
+	e.t.Helper()
+	e.mustExist("MouseDown")
+
+	prevented := e.dispatchEvent("mousedown", view.EventData{
+		Type:    "mousedown",
+		Button:  button,
+		Buttons: mouseButtonsMask(button),
+		Detail:  1,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseUp dispatches a bubbling mouseup event for the given W3C button index,
+// flushes reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseUp(button int) bool {
+	e.t.Helper()
+	e.mustExist("MouseUp")
+
+	prevented := e.dispatchEvent("mouseup", view.EventData{
+		Type:   "mouseup",
+		Button: button,
+		Detail: 1,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseMove dispatches a bubbling mousemove event at (x, y), flushes reactive
+// updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseMove(x, y float64) bool {
+	e.t.Helper()
+	e.mustExist("MouseMove")
+
+	prevented := e.dispatchEvent("mousemove", view.EventData{
+		Type:    "mousemove",
+		ClientX: x,
+		ClientY: y,
+		PageX:   x,
+		PageY:   y,
+		OffsetX: x,
+		OffsetY: y,
+		ScreenX: x,
+		ScreenY: y,
+	})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseEnter dispatches a non-bubbling mouseenter event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseEnter() bool {
+	e.t.Helper()
+	e.mustExist("MouseEnter")
+
+	prevented := e.dispatchEvent("mouseenter", view.EventData{Type: "mouseenter"})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseLeave dispatches a non-bubbling mouseleave event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseLeave() bool {
+	e.t.Helper()
+	e.mustExist("MouseLeave")
+
+	prevented := e.dispatchEvent("mouseleave", view.EventData{Type: "mouseleave"})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseOver dispatches a bubbling mouseover event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseOver() bool {
+	e.t.Helper()
+	e.mustExist("MouseOver")
+
+	prevented := e.dispatchEvent("mouseover", view.EventData{Type: "mouseover"})
+	e.dom.Flush()
+	return prevented
+}
+
+// MouseOut dispatches a bubbling mouseout event on the element, flushes
+// reactive updates, and reports whether PreventDefault was invoked.
+func (e *TestEl) MouseOut() bool {
+	e.t.Helper()
+	e.mustExist("MouseOut")
+
+	prevented := e.dispatchEvent("mouseout", view.EventData{Type: "mouseout"})
+	e.dom.Flush()
+	return prevented
 }
 
 // Input updates the element's value, invokes BindValueItem.Write if present,
@@ -1655,6 +1951,90 @@ func (e *TestEl) KeyDown(key string) {
 
 	e.dispatchEvent("keydown", view.EventData{Key: key})
 	e.dom.Flush()
+}
+
+func (d *TestDOM) attachGlobalEvent(ctx context.Context, gh view.GlobalEventHandler) {
+	if gh.Handler.Event == "" || gh.Handler.Fn == nil {
+		return
+	}
+	key := gh.Target + ":" + strings.ToLower(gh.Handler.Event)
+	id := d.nextID.Add(1)
+	d.mu.Lock()
+	if d.globalEvents == nil {
+		d.globalEvents = make(map[string][]globalEventEntry)
+	}
+	d.globalEvents[key] = append(d.globalEvents[key], globalEventEntry{id: id, handler: gh.Handler})
+	d.mu.Unlock()
+
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(func() {
+			d.mu.Lock()
+			list := d.globalEvents[key]
+			for i := range list {
+				if list[i].id == id {
+					d.globalEvents[key] = append(list[:i], list[i+1:]...)
+					break
+				}
+			}
+			d.mu.Unlock()
+		})
+	}
+}
+
+// DispatchDocumentEvent dispatches a document-level event registered via
+// h.OnDocument and flushes reactive updates.
+func (d *TestDOM) DispatchDocumentEvent(name string, data view.EventData) bool {
+	return d.dispatchGlobalEvent("document", name, data)
+}
+
+// DispatchWindowEvent dispatches a window-level event registered via
+// h.OnWindow and flushes reactive updates.
+func (d *TestDOM) DispatchWindowEvent(name string, data view.EventData) bool {
+	return d.dispatchGlobalEvent("window", name, data)
+}
+
+func (d *TestDOM) dispatchGlobalEvent(target, name string, data view.EventData) bool {
+	var prevented, stopped bool
+	data.Type = strings.ToLower(name)
+	data.PreventFn = func() {
+		prevented = true
+		data.DefaultPrevented = true
+	}
+	data.StopFn = func() {
+		stopped = true
+	}
+	key := target + ":" + strings.ToLower(name)
+	d.mu.RLock()
+	entries := append([]globalEventEntry(nil), d.globalEvents[key]...)
+	d.mu.RUnlock()
+	for _, ent := range entries {
+		if ent.handler.Prevent {
+			prevented = true
+			data.DefaultPrevented = true
+		}
+		if ent.handler.Stop {
+			stopped = true
+		}
+		if ent.handler.Fn != nil {
+			ent.handler.Fn(data)
+		}
+		if stopped {
+			break
+		}
+	}
+	d.Flush()
+	return prevented
+}
+
+// FocusedID returns the id attribute of the currently focused element in
+// TestDOM, or "" if no element is focused.
+func (d *TestDOM) FocusedID() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.focused == nil {
+		return ""
+	}
+	return d.focused.attrs["id"]
 }
 
 // parseHTMLFragment parses an HTML5 fragment into headless domNodes (handling

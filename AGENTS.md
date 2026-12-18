@@ -15,7 +15,7 @@ All Go code in this repository adheres to the **Google Go Style Guide** ([Style 
    - **MixedCaps** (`camelCase` / `PascalCase`); never `snake_case` in Go identifiers (only in file build-tag suffixes like `foo_wasm.go`, `foo_native.go`, `foo_test.go`).
    - **Initialisms** keep consistent casing (`URL`, `HTML`, `CSS`, `DOM`, `RPC`, `SSR`, `CSR`, `ID`, `JS`, `JSON`, `HTTP`, `CSP`, `Wasm` or `WASM` consistently — prefer `Wasm` in identifiers, `URL`/`ID`/`HTML`/`CSS`/`RPC`/`SSR`/`DOM`/`JS` all-caps).
    - **No stuttering:** Never repeat the package name in exported symbols (`router.Mux`, not `router.RouterMux`; `css.Style`, not `css.CSSStyle`; `rx.Signal`, not `rx.RxSignal`).
-   - **No `Get` prefix** on simple getters (`sig.Peek()`, `s.ClassName()`; `sig.Get(t)` is the explicit tracked reactive read).
+   - **No `Get` prefix** on simple getters (`sig.Peek()`, `s.ClassName()`; `sig.Get(t)` is the explicit tracked reactive read, `sig.Get(rx.Untracked())` for untracked reads).
    - **Short, consistent receiver names** (1–2 letters, never `this` or `self`, consistent across every method on a type).
    - **Short local variable names** proportional to scope (`i`, `n`, `el`, `t`, `ctx` in tight scopes; descriptive names for larger scopes or struct fields).
    - **Package names:** lowercase, single-word, singular nouns (`rx`, `h`, `css`, `app`, `router`, `rpc`, `parallel`, `sanitize`, `head`, `a11y`, `validate`, `anim`, `testkit`). Never create `util`, `common`, `helpers`, or `misc`.
@@ -34,7 +34,7 @@ All Go code in this repository adheres to the **Google Go Style Guide** ([Style 
    - **Define interfaces at the consumer** (e.g. `app.ParallelRunner` decouples `app` from `parallel`; structural `HTTPStatus() int`, `FieldErrors() map[string]string`, `JSBlob() (any, bool)` prevent import cycles).
    - **Functional options** (`Option` funcs) for extensible constructors (`app.New`, `router.New`, `testkit.New`, `rpc.Query`).
    - **Zero `any` in public UI/state APIs** — use Go generics (`[T any]`, `[K comparable, T any]`).
-   - **Concise DX helpers:** Use `h.T` (alias for `h.Text`), `h.Click`, `h.Submit` for zero-arg handlers/text, and `app.NewRoot` / `app.Mount` for single-component apps without manual `router.Mux` setup (`h.OnClick`/`h.OnSubmit`/`app.New` remain canonical when `h.Event` or multi-route muxes are needed).
+   - **`v0.2.0` Single-Name API Conventions:** Use canonical `rx.New`, `rx.Untracked()`, `rx.WatchSync` (immediate/synchronous, runs on SSR) vs `rx.Effect` (post-mount client side effects, skipped on SSR), `h.T`, `h.Click`, `h.Submit`, `h.On("click", ...)` / `h.On("submit", ...)` (when `h.Event` is needed), `router.From(ctx)`, `rpc.WithMiddleware`, `ActionDef.Bind`, and `app.Mount` / `app.New` (minimum toolchain floor `go 1.25.0`).
 6. **Concurrency Discipline (Google Go Best Practices):**
    - Every goroutine MUST have a clear owner, bounded lifetime, and deterministic cancellation path via `ctx.Done()` or `rx.Owner` disposal. Never fire-and-forget `go fn()`; inside UI/app code, use `app.Go(ctx, fn)` or `rx.Resource`/`rx.Action`.
    - Never mutate shared state without synchronization; every test suite MUST be `-race`-clean and leak-free (`pprof.Lookup("goroutineleak")` / `env.AssertNoLeaks()`).
@@ -73,9 +73,9 @@ All Go code in this repository adheres to the **Google Go Style Guide** ([Style 
 
 ---
 
-## 3. Performance Mandate: ≥ 2× Faster Than React 19.2.4 Across ALL Dimensions
+## 3. Performance Mandate: Vanilla-JS-Relative Ceiling & Decisive React 19.2.4 Wins
 
-Performance is a first-class architectural invariant, not an afterthought:
+Performance is a first-class architectural invariant, measured honestly against a **Vanilla JS reference ceiling** and fair `React.memo` React 19.2.4 in real Chromium:
 
 1. **Zero-Allocation Hot Paths:**
    - Avoid per-update heap allocations, closures in inner loops, `fmt.Sprintf`, and unnecessary interface boxing in `rx`, `h`, `css`, and `app`.
@@ -89,12 +89,12 @@ Performance is a first-class architectural invariant, not an afterthought:
    - **Bulk Clear & LIS Reorder:** Clear empty `h.For` containers via single `parent.Set("textContent", "")` + `Owner.Dispose()`; reorder keyed lists via Longest Increasing Subsequence (LIS) minimal `insertBefore` moves.
 3. **Never Optimize Blind:**
    - Write Go `testing.B` microbenchmarks (`b.Loop()` / `b.ReportAllocs()`) for `rx`, `css`, `router`, `h`, and SSR.
-   - Validate end-to-end client performance in **real Playwright Chromium** against vendored React 19.2.4 across every scenario (warm-up + repeated median/p95).
-4. **Benchmark Governance & Anti-Reward-Hacking:**
-   - Runtime optimization subagents MUST NOT edit `bench/vs-react/*` (edit only framework packages).
-   - Benchmark harness changes require an independent owner and review.
-   - Always run a **Vanilla JS reference ceiling** alongside React 19.2.4 and `GoWebFrameWerks` (`FW`).
-   - Never present native Go `ns/op` microbenchmarks beside Chromium Wasm `ms` timings.
+   - Validate end-to-end client performance in **real Playwright Chromium** against Vanilla JS and fair `React.memo` React 19.2.4 across every scenario (warm-up + repeated median/p95).
+4. **Benchmark Governance, Vanilla-Relative Targets & Anti-Reward-Hacking:**
+   - **Bulk Mount / First-Paint Subset:** Target **`<= 1.5×` Vanilla JS ceiling** (closing the gap to native JS on first paint & route transitions; Blink layout bounds Vanilla itself to ~`1.26×` over React on `krause-create-1k`, so Vanilla-relative ratios are the physically sound metric).
+   - **Fine-Grained Updates & Keyed Mutations:** Target **`<= 1.2×` Vanilla JS ceiling** and decisively beat fair `React.memo` React 19.2.4.
+   - **Anti-Reward-Hacking:** Runtime optimization subagents MUST NOT edit `bench/vs-react/*` (edit only framework packages); benchmark harness changes require an independent owner and review.
+   - **Integrity Checks:** Always run the **Vanilla JS reference ceiling** alongside React 19.2.4 and `GoWebFrameWerks` (`FW`), enforce **DOM FNV-1a checksum parity** across all three implementations, treat `< 0.85×` Vanilla (`SANITY_WARN`) as an immediate benchmark-fairness audit trigger, and never mix native Go `ns/op` microbenchmarks with Chromium Wasm `ms` timings.
 
 ---
 
@@ -104,25 +104,25 @@ Performance is a first-class architectural invariant, not an afterthought:
 github.com/monstercameron/GoWebFrameWerks/
 ├── AGENTS.md              # This engineering & agent guide
 ├── spec.md                # Canonical v1.0 technical specification
-├── go.mod                 # Zero external dependencies (Go 1.27 stdlib only)
+├── go.mod                 # Zero external dependencies (go 1.25.0 stdlib floor)
 ├── internal/
 │   ├── errcode/           # Canonical FW-* error/panic registry
 │   ├── devhook/           # Zero-cost !fwdev stubs; SignalRegistry + causal ring under fwdev
 │   └── view/              # Sealed internal UI descriptor types (shared by h, css, head, anim, app)
 ├── sanitize/              # Zero-reflect URL, attr, and allowlist HTML sanitizer
-├── rx/                    # Solid-style fine-grained reactivity, Owner tree, KeyedList, Resource, Action
-├── h/                     # Unified typed HTML/SVG builders, events (Click/Submit/On*), text (T/Text), bindings, control flow
+├── rx/                    # Fine-grained reactivity (New, Untracked(), WatchSync, Effect, KeyedList, Resource, Action)
+├── h/                     # Unified typed HTML/SVG builders, events (Click/Submit/On*), text (T), bindings, control flow
 ├── css/                   # 7-layer @layer typed CSS, 64-bit hashes, CSSOM runtime
-├── router/                # Flattened Go 1.22+ ServeMux matcher, layouts, guards, loaders, History/Hash
-├── rpc/                   # Zero-codegen typed Query/Action/Stream, unified middleware, CSRF, SWR cache
+├── router/                # Flattened Go 1.22+ ServeMux matcher, router.From(ctx), layouts, guards, loaders, History/Hash
+├── rpc/                   # Zero-codegen typed Query/Action/Stream, rpc.WithMiddleware, CSRF, SWR cache
 ├── parallel/              # Native goroutines (!wasm) + same-binary Web Worker pool (js/wasm)
-├── app/                   # App wiring (New/NewRoot/Mount), SSR, Streaming SSR, HTTP handler, pure-Go Wasm DOM & hydration
+├── app/                   # App wiring (New/Mount), SSR, Streaming SSR, HTTP handler, pure-Go Wasm DOM & hydration
 ├── head/                  # Reactive & SSR <head> directives (Title, Meta, Canonical, JSON-LD)
 ├── a11y/                  # UseID, FocusTrap, Announce, SkipLink
 ├── validate/              # Typed Schema[T] + Form[T] + ApplyRPCError
 ├── anim/                  # SpringSignal, Presence, 4-phase WAAPI ForFLIP, MotionPreference
 ├── i18n/  flags/  virtual/  devtools/
-├── web/                   # Browser suite (cache, storage, storage/idb, pwa, realtime, observers, device, graphics, crypto, intl, workers)
+├── web/                   # Browser suite (cache, storage, storage/idb, pwa, realtime, observers, device, graphics, crypto, intl, workers, interop)
 ├── testkit/               # Headless full-stack test harness, SSR/hydration round-trip, mocks, leak checks
 ├── tools/gowasmexec/      # Shell-free go test -exec runner for GOOS=js GOARCH=wasm
 ├── cmd/fw/                # Separate go.mod CLI: dev, mcp, build, release, export, test, vet, size, doctor, check
@@ -153,17 +153,18 @@ github.com/monstercameron/GoWebFrameWerks/
 
 ## 6. Strict Semantic Versioning (SemVer 2.0.0) & Devlog Discipline
 
-`GoWebFrameWerks` starts at **`0.1.0`** (tracked in [VERSION](./VERSION)) and strictly follows **Semantic Versioning 2.0.0** (`https://semver.org/`) and Go module version conventions:
+`GoWebFrameWerks` strictly follows **Semantic Versioning 2.0.0** (`https://semver.org/`) and Go module version conventions, tracked in [VERSION](./VERSION):
 
-1. **Version Format (`MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`):**
-   - **Current Baseline:** `0.1.0` (initial v1.0 spec implementation series).
-   - **`PATCH` (`0.1.x` / `1.0.x`):** Backwards-compatible bug fixes, performance optimizations, security hardening, test/doc improvements, and internal refactors with **zero** exported API changes.
-   - **`MINOR` (`0.x.0` / `1.x.0`):** Strictly backwards-compatible new exported APIs, options, packages, CLI subcommands, or MCP tools. Never change or remove an existing exported signature in a MINOR bump once `>= 1.0.0`.
-   - **`MAJOR` (`x.0.0`):** Any breaking change to exported Go APIs, `fw.json` schema, `__fw_boot` wire format, CLI exit codes/JSON envelopes, or canonical `FW-*` error codes (requires Go module path major suffix `/vN` for `N >= 2`).
-   - **Pre-`1.0.0` (`0.y.z`) Discipline:** Even while `< 1.0.0`, treat breaking exported API changes strictly — bump `MINOR` (`0.(y+1).0`) for any breaking or new-feature change and `PATCH` (`0.y.(z+1)`) for fixes/optimizations; never silently break documented `spec.md` signatures without updating `spec.md`, `DEVLOG.md`, and `VERSION`.
-   - **Never mutate a published version:** Once tagged/released, a version string is immutable; fixes always increment forward.
+1. **Every Commit MUST Be SemVer (Mandatory Rule):**
+   - **Every commit on `main` MUST bump [VERSION](./VERSION)** monotonically according to SemVer 2.0.0 — never land an unversioned commit or reuse an existing `VERSION` across commits.
+   - **Commit message format:** Prefix every commit subject with its exact SemVer version (e.g., `v0.2.0: ...` or `v0.2.1: ...`) and keep matching Git tags (`v<VERSION>` and `cmd/fw/v<VERSION>`) in sync on push.
+   - **Version Format (`MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`):**
+     - **`PATCH` (`0.y.(z+1)` / `1.y.(z+1)`):** Backwards-compatible bug fixes, performance optimizations, security hardening, test/doc improvements, and internal refactors with **zero** exported API changes.
+     - **`MINOR` (`0.(y+1).0` / `1.(y+1).0`):** Backwards-compatible new exported APIs, options, packages, CLI subcommands, or MCP tools (and while `< 1.0.0`, any intentional breaking exported API change). Never break an existing exported signature in a MINOR bump once `>= 1.0.0`.
+     - **`MAJOR` (`(x+1).0.0`):** Any breaking change to exported Go APIs, `fw.json` schema, `__fw_boot` wire format, CLI exit codes/JSON envelopes, or canonical `FW-*` error codes (requires Go module path major suffix `/vN` for `N >= 2`).
+   - **Never mutate a published version:** Once committed/tagged, a version string is immutable; fixes always increment forward.
    - **Single Source of Truth:** [VERSION](./VERSION) holds the exact current SemVer string (no leading `v` in file; Git tags use `v<VERSION>`). `cmd/fw` embeds/reads this version cleanly.
-2. **Engineering Devlog ([DEVLOG.md](./DEVLOG.md)):**
+2. **Engineering Devlog ([DEVLOG.md](./notes/DEVLOG.md)):**
    - Record interesting engineering work chronologically under the active SemVer heading: architectural trade-offs, subtle bugs caught by fuzzing/Wasm tests, benchmark findings, and optimization wins with hard numbers.
 
 ---

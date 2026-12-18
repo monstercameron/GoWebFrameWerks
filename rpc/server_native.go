@@ -22,7 +22,20 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
-const defaultPingInterval = 15 * time.Second
+const (
+	defaultPingInterval       = 15 * time.Second
+	defaultStreamWriteTimeout = 15 * time.Second
+	defaultStreamMaxBuffer    = 64
+)
+
+var (
+	// ErrStreamBufferOverflow is returned when a slow SSE client exceeds the
+	// bounded stream buffer capacity and write deadline.
+	ErrStreamBufferOverflow = errors.New("rpc: stream buffer overflow")
+	// ErrStreamWriteTimeout is returned when writing an SSE frame exceeds the
+	// configured per-event write deadline.
+	ErrStreamWriteTimeout = errors.New("rpc: stream write timeout")
+)
 
 // Call describes an RPC invocation passed through server Middleware and Handlers,
 // both over HTTP and during in-process SSR dispatch.
@@ -43,11 +56,8 @@ type Middleware func(next HandlerFunc) HandlerFunc
 
 // StreamWriter writes typed Server-Sent Events frames to an open stream.
 type StreamWriter[Out any] struct {
-	mu      *sync.Mutex
-	w       io.Writer
-	flusher http.Flusher
+	session *sseStreamSession
 	codec   Codec
-	closed  *atomic.Bool
 }
 
 // Send writes a typed message frame without an explicit event ID.
@@ -57,17 +67,12 @@ func (w *StreamWriter[Out]) Send(v Out) error {
 
 // SendWithID writes a typed message frame with an explicit SSE event id.
 func (w *StreamWriter[Out]) SendWithID(id string, v Out) error {
-	if w == nil || w.closed.Load() {
-		return errcode.New(errcode.RPCInternal, "stream closed", nil)
+	if w == nil || w.session == nil || w.session.closed.Load() {
+		return w.session.closeErr()
 	}
 	payload, err := w.codec.Marshal(v)
 	if err != nil {
 		return err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.closed.Load() {
-		return errcode.New(errcode.RPCInternal, "stream closed", nil)
 	}
 	var buf bytes.Buffer
 	if id != "" {
@@ -79,13 +84,7 @@ func (w *StreamWriter[Out]) SendWithID(id string, v Out) error {
 	buf.WriteString("data: ")
 	buf.Write(bytes.ReplaceAll(payload, []byte("\n"), []byte("\ndata: ")))
 	buf.WriteString("\n\n")
-	if _, err := w.w.Write(buf.Bytes()); err != nil {
-		return err
-	}
-	if w.flusher != nil {
-		w.flusher.Flush()
-	}
-	return nil
+	return w.session.enqueue(buf.Bytes())
 }
 
 func sanitizeSSELine(s string) string {
@@ -104,9 +103,9 @@ func LastEventID(ctx context.Context) string {
 	return v
 }
 
-// Use registers one or more Middleware functions on r. They run in registration
+// WithMiddleware registers one or more Middleware functions on r. They run in registration
 // order on both HTTP requests and in-process SSR dispatches.
-func Use(r Registrar, mw ...Middleware) {
+func WithMiddleware(r Registrar, mw ...Middleware) {
 	if r == nil {
 		panic(errcode.New(errcode.RPCUnregistered, "rpc registrar is nil", nil))
 	}
@@ -189,13 +188,10 @@ func HandleStream[In, Out any](r Registrar, proc *StreamDef[In, Out], fn func(co
 	})
 	// Factory helper stored on stream writer creation.
 	m.encode = func(any) ([]byte, error) { return nil, nil }
-	m.streamFactory = func(mu *sync.Mutex, w io.Writer, flusher http.Flusher, codec Codec, closed *atomic.Bool) any {
+	m.streamFactory = func(session *sseStreamSession, codec Codec) any {
 		return &StreamWriter[Out]{
-			mu:      mu,
-			w:       w,
-			flusher: flusher,
+			session: session,
 			codec:   codec,
-			closed:  closed,
 		}
 	}
 }
@@ -217,10 +213,12 @@ func (r *Registry) ValidateCompleteness() {
 }
 
 type httpHandlerConfig struct {
-	trustedOrigins []string
-	buildID        string
-	errorLogger    func(requestID string, err error)
-	pingInterval   time.Duration
+	trustedOrigins     []string
+	buildID            string
+	errorLogger        func(requestID string, err error)
+	pingInterval       time.Duration
+	streamWriteTimeout time.Duration
+	streamMaxBuffer    int
 }
 
 // HTTPHandlerOption configures Registry.HTTPHandler.
@@ -256,6 +254,27 @@ func WithPingInterval(d time.Duration) HTTPHandlerOption {
 	}
 }
 
+// WithStreamWriteTimeout sets the per-event write deadline and buffer backpressure
+// timeout for SSE streams (default 15s). Stalled or slow SSE clients exceeding
+// this deadline are terminated cleanly.
+func WithStreamWriteTimeout(d time.Duration) HTTPHandlerOption {
+	return func(c *httpHandlerConfig) {
+		if d > 0 {
+			c.streamWriteTimeout = d
+		}
+	}
+}
+
+// WithStreamMaxBuffer sets the maximum number of SSE frames buffered per open
+// stream before applying backpressure and closing stalled consumers (default 64).
+func WithStreamMaxBuffer(n int) HTTPHandlerOption {
+	return func(c *httpHandlerConfig) {
+		if n > 0 {
+			c.streamMaxBuffer = n
+		}
+	}
+}
+
 var reqCounter atomic.Uint64
 
 func nextRequestID() string {
@@ -269,8 +288,10 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 	r.ValidateCompleteness()
 
 	cfg := httpHandlerConfig{
-		buildID:      "dev",
-		pingInterval: defaultPingInterval,
+		buildID:            "dev",
+		pingInterval:       defaultPingInterval,
+		streamWriteTimeout: defaultStreamWriteTimeout,
+		streamMaxBuffer:    defaultStreamMaxBuffer,
 		errorLogger: func(requestID string, err error) {
 			log.Printf("rpc internal error request_id=%s err=%v", requestID, err)
 		},
@@ -337,6 +358,10 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		}
 
 		reqID := nextRequestID()
+		if m.kind == KindUpload {
+			serveUpload(w, req, m, mws, reqID, cfg.errorLogger)
+			return
+		}
 		var rawBody []byte
 
 		switch req.Method {
@@ -449,11 +474,12 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		}
 
 		if m.kind == KindStream {
-			serveStream(w, req, m, mws, call, decodedIn, cfg.pingInterval, cfg.errorLogger)
+			serveStream(w, req, m, mws, call, decodedIn, cfg.pingInterval, cfg.streamWriteTimeout, cfg.streamMaxBuffer, cfg.errorLogger)
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(req.Context(), m.timeout)
+		hdrBuf := NewSSRHeaderBuffer()
+		ctx, cancel := context.WithTimeout(WithSSRHeaders(req.Context(), hdrBuf, req.Host), m.timeout)
 		defer cancel()
 
 		out, err := invokeWithMiddleware(ctx, call, decodedIn, m.handler.(HandlerFunc), mws)
@@ -487,6 +513,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			return
 		}
 
+		hdrBuf.FlushTo(w.Header())
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(encodedOut)
@@ -512,6 +539,183 @@ func invokeWithMiddleware(ctx context.Context, call *Call, in any, base HandlerF
 	return h(ctx, call, in)
 }
 
+type sseStreamSession struct {
+	ctx          context.Context
+	cancel       context.CancelFunc
+	writeTimeout time.Duration
+
+	queue    chan []byte
+	abortCh  chan struct{}
+	finishCh chan struct{}
+	doneCh   chan struct{}
+
+	closed atomic.Bool
+	mu     sync.Mutex
+	err    error
+	aClose sync.Once
+	fClose sync.Once
+}
+
+func newSSEStreamSession(ctx context.Context, cancel context.CancelFunc, maxBuffer int, writeTimeout time.Duration) *sseStreamSession {
+	if maxBuffer <= 0 {
+		maxBuffer = defaultStreamMaxBuffer
+	}
+	if writeTimeout <= 0 {
+		writeTimeout = defaultStreamWriteTimeout
+	}
+	return &sseStreamSession{
+		ctx:          ctx,
+		cancel:       cancel,
+		writeTimeout: writeTimeout,
+		queue:        make(chan []byte, maxBuffer),
+		abortCh:      make(chan struct{}),
+		finishCh:     make(chan struct{}),
+		doneCh:       make(chan struct{}),
+	}
+}
+
+func (s *sseStreamSession) fail(err error) {
+	if s == nil {
+		return
+	}
+	if err == nil {
+		err = errcode.New(errcode.RPCInternal, "stream closed", nil)
+	}
+	s.mu.Lock()
+	if s.err == nil {
+		s.err = err
+	}
+	s.mu.Unlock()
+	s.closed.Store(true)
+	s.aClose.Do(func() { close(s.abortCh) })
+	if s.cancel != nil {
+		s.cancel()
+	}
+}
+
+func (s *sseStreamSession) finish() {
+	if s == nil {
+		return
+	}
+	s.closed.Store(true)
+	s.fClose.Do(func() { close(s.finishCh) })
+}
+
+func (s *sseStreamSession) closeErr() error {
+	if s == nil {
+		return errcode.New(errcode.RPCInternal, "stream closed", nil)
+	}
+	s.mu.Lock()
+	err := s.err
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return errcode.New(errcode.RPCInternal, "stream closed", nil)
+}
+
+func (s *sseStreamSession) enqueue(frame []byte) error {
+	if s == nil || s.closed.Load() {
+		return s.closeErr()
+	}
+	select {
+	case <-s.abortCh:
+		return s.closeErr()
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	default:
+	}
+
+	select {
+	case s.queue <- frame:
+		return nil
+	case <-s.abortCh:
+		return s.closeErr()
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	default:
+	}
+
+	timer := time.NewTimer(s.writeTimeout)
+	defer timer.Stop()
+
+	select {
+	case s.queue <- frame:
+		return nil
+	case <-s.abortCh:
+		return s.closeErr()
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	case <-timer.C:
+		s.fail(ErrStreamBufferOverflow)
+		return ErrStreamBufferOverflow
+	}
+}
+
+func (s *sseStreamSession) enqueuePing() {
+	if s == nil || s.closed.Load() {
+		return
+	}
+	select {
+	case <-s.abortCh:
+	case <-s.ctx.Done():
+	case s.queue <- []byte(": ping\n\n"):
+	default:
+	}
+}
+
+func (s *sseStreamSession) writerLoop(w http.ResponseWriter, flusher http.Flusher) {
+	defer close(s.doneCh)
+	rc := http.NewResponseController(w)
+
+	writeFrame := func(frame []byte) bool {
+		if s.writeTimeout > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+		}
+		_, err := w.Write(frame)
+		if err == nil && flusher != nil {
+			flusher.Flush()
+		}
+		if err != nil {
+			var ne net.Error
+			if (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.DeadlineExceeded) {
+				s.fail(ErrStreamWriteTimeout)
+			} else {
+				s.fail(err)
+			}
+			return false
+		}
+		return true
+	}
+
+	for {
+		select {
+		case <-s.abortCh:
+			return
+		case <-s.ctx.Done():
+			s.fail(s.ctx.Err())
+			return
+		case frame := <-s.queue:
+			if !writeFrame(frame) {
+				return
+			}
+		case <-s.finishCh:
+			for {
+				select {
+				case <-s.abortCh:
+					return
+				case frame := <-s.queue:
+					if !writeFrame(frame) {
+						return
+					}
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
 func serveStream(
 	w http.ResponseWriter,
 	req *http.Request,
@@ -520,15 +724,28 @@ func serveStream(
 	call *Call,
 	decodedIn any,
 	pingInterval time.Duration,
+	writeTimeout time.Duration,
+	maxBuffer int,
 	errorLogger func(string, error),
 ) {
 	ctx := req.Context()
 	if lastID := req.Header.Get("Last-Event-ID"); lastID != "" {
 		ctx = context.WithValue(ctx, lastEventIDKey{}, lastID)
 	}
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+
+	if writeTimeout <= 0 {
+		writeTimeout = defaultStreamWriteTimeout
+	}
+	if maxBuffer <= 0 {
+		maxBuffer = defaultStreamMaxBuffer
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	w.WriteHeader(http.StatusOK)
 
 	flusher, _ := w.(http.Flusher)
@@ -536,11 +753,11 @@ func serveStream(
 		flusher.Flush()
 	}
 
-	var writeMu sync.Mutex
-	var closed atomic.Bool
+	session := newSSEStreamSession(streamCtx, cancelStream, maxBuffer, writeTimeout)
+	go session.writerLoop(w, flusher)
 
-	factory := m.streamFactory.(func(*sync.Mutex, io.Writer, http.Flusher, Codec, *atomic.Bool) any)
-	swAny := factory(&writeMu, w, flusher, m.codec, &closed)
+	factory := m.streamFactory.(func(*sseStreamSession, Codec) any)
+	swAny := factory(session, m.codec)
 
 	stopPing := make(chan struct{})
 	pingDone := make(chan struct{})
@@ -552,20 +769,15 @@ func serveStream(
 			select {
 			case <-stopPing:
 				return
-			case <-ctx.Done():
+			case <-streamCtx.Done():
+				return
+			case <-session.abortCh:
 				return
 			case <-ticker.C:
-				if closed.Load() {
+				if session.closed.Load() {
 					return
 				}
-				writeMu.Lock()
-				if !closed.Load() {
-					_, _ = w.Write([]byte(": ping\n\n"))
-					if flusher != nil {
-						flusher.Flush()
-					}
-				}
-				writeMu.Unlock()
+				session.enqueuePing()
 			}
 		}
 	}()
@@ -573,36 +785,37 @@ func serveStream(
 	base := HandlerFunc(func(hctx context.Context, _ *Call, in any) (any, error) {
 		return nil, m.stream(hctx, in, swAny)
 	})
-	_, err := invokeWithMiddleware(ctx, call, decodedIn, base, mws)
+	_, err := invokeWithMiddleware(streamCtx, call, decodedIn, base, mws)
 
 	close(stopPing)
 	<-pingDone
 
-	writeMu.Lock()
-	if err != nil {
-		var payload []byte
-		var se *StatusError
-		if errors.As(err, &se) && se != nil {
-			payload, _ = json.Marshal(se)
-		} else {
-			if errorLogger != nil {
-				errorLogger(call.RequestID, err)
+	if !session.closed.Load() {
+		if err != nil {
+			var payload []byte
+			var se *StatusError
+			if errors.As(err, &se) && se != nil {
+				payload, _ = json.Marshal(se)
+			} else {
+				if errorLogger != nil {
+					errorLogger(call.RequestID, err)
+				}
+				payload, _ = json.Marshal(map[string]string{
+					"code":       "internal_error",
+					"request_id": call.RequestID,
+				})
 			}
-			payload, _ = json.Marshal(map[string]string{
-				"code":       "internal_error",
-				"request_id": call.RequestID,
-			})
+			var errBuf bytes.Buffer
+			errBuf.WriteString("event: error\ndata: ")
+			errBuf.Write(payload)
+			errBuf.WriteString("\n\n")
+			_ = session.enqueue(errBuf.Bytes())
 		}
-		_, _ = w.Write([]byte("event: error\ndata: "))
-		_, _ = w.Write(payload)
-		_, _ = w.Write([]byte("\n\n"))
+		_ = session.enqueue([]byte("event: end\ndata: {}\n\n"))
 	}
-	_, _ = w.Write([]byte("event: end\ndata: {}\n\n"))
-	if flusher != nil {
-		flusher.Flush()
-	}
-	closed.Store(true)
-	writeMu.Unlock()
+
+	session.finish()
+	<-session.doneCh
 }
 
 func writeJSONError(w http.ResponseWriter, status int, se *StatusError) {

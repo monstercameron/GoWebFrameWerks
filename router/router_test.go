@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -45,7 +46,7 @@ type testComp struct {
 }
 
 func (c *testComp) View(_ context.Context) h.Node {
-	return h.Div(h.Text(c.label))
+	return h.Div(h.T(c.label))
 }
 
 func assertRouterPanicCode(t *testing.T, fn func(), want errcode.Code) {
@@ -106,7 +107,7 @@ func TestMuxOptionsAndPrecedence(t *testing.T) {
 
 	page := func(name string) router.PageFunc {
 		return func(_ context.Context, _ *router.Context) h.Node {
-			return h.Text(name)
+			return h.T(name)
 		}
 	}
 
@@ -220,7 +221,7 @@ func TestOrthogonalLayoutAndPrefix(t *testing.T) {
 	m.Layout(rootLayout, func(r *router.Mux) {
 		r.Prefix("/admin", func(r *router.Mux) {
 			r.HandleIndex(func(_ context.Context, _ *router.Context) h.Node {
-				return h.Text("admin-index")
+				return h.T("admin-index")
 			})
 			r.Layout(adminLayout, func(r *router.Mux) {
 				r.Handle("/users", router.Page(func(_ context.Context, _ *router.Context) router.Component {
@@ -303,7 +304,7 @@ func TestGuardsRedirectsAndDeny(t *testing.T) {
 	t.Run("redirect-depth-8-and-loop", func(t *testing.T) {
 		m := router.New()
 		m.Handle("/step/{n}", func(_ context.Context, rc *router.Context) h.Node {
-			return h.Text("arrived-" + rc.PathValue("n"))
+			return h.T("arrived-" + rc.PathValue("n"))
 		}, router.WithGuard(func(_ context.Context, rc *router.Context) router.GuardResult {
 			switch rc.PathValue("n") {
 			case "0":
@@ -349,11 +350,11 @@ func TestGuardsRedirectsAndDeny(t *testing.T) {
 
 	t.Run("not-found-and-error-page", func(t *testing.T) {
 		m := router.New()
-		m.NotFound(func(_ context.Context, _ *router.Context) h.Node { return h.Text("404-custom") })
+		m.NotFound(func(_ context.Context, _ *router.Context) h.Node { return h.T("404-custom") })
 		m.ErrorPage(func(_ context.Context, _ *router.Context, err error) h.Node {
-			return h.Text("err:" + err.Error())
+			return h.T("err:" + err.Error())
 		})
-		m.Handle("/secret", func(context.Context, *router.Context) h.Node { return h.Text("ok") },
+		m.Handle("/secret", func(context.Context, *router.Context) h.Node { return h.T("ok") },
 			router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
 				return router.Deny(statusErr{code: 401, msg: "no-auth"})
 			}))
@@ -394,7 +395,7 @@ func TestLoadedAndBootHydration(t *testing.T) {
 		},
 	))
 	m.ErrorPage(func(_ context.Context, _ *router.Context, err error) h.Node {
-		return h.Text("load-err:" + err.Error())
+		return h.T("load-err:" + err.Error())
 	})
 
 	// SSR render with codec records boot data.
@@ -463,7 +464,7 @@ func TestNavigationKeepAliveRevalidateAndBeforeLeave(t *testing.T) {
 	), router.RevalidateOnQuery("tab"))
 
 	m.Handle("/users/{id}", func(_ context.Context, rc *router.Context) h.Node {
-		return h.Text("user-" + rc.PathValue("id"))
+		return h.T("user-" + rc.PathValue("id"))
 	}, router.KeepAlive())
 
 	m.Handle("/ext", func(context.Context, *router.Context) h.Node { return h.None() },
@@ -530,13 +531,13 @@ func TestNavigationKeepAliveRevalidateAndBeforeLeave(t *testing.T) {
 		return !block
 	})
 	rc.Navigate("/docs?tab=c")
-	if rc.Path(rx.Untracked) != "/users/2" {
-		t.Fatalf("OnBeforeLeave should have blocked navigation, got %q", rc.Path(rx.Untracked))
+	if rc.Path(rx.Untracked()) != "/users/2" {
+		t.Fatalf("OnBeforeLeave should have blocked navigation, got %q", rc.Path(rx.Untracked()))
 	}
 	childOwner.Dispose()
 	rc.Navigate("/docs?tab=c")
-	if rc.Path(rx.Untracked) != "/docs" {
-		t.Fatalf("disposed OnBeforeLeave should allow navigation, got %q", rc.Path(rx.Untracked))
+	if rc.Path(rx.Untracked()) != "/docs" {
+		t.Fatalf("disposed OnBeforeLeave should allow navigation, got %q", rc.Path(rx.Untracked()))
 	}
 
 	// QuerySignal / QueryAllSignal / Navigating
@@ -549,7 +550,7 @@ func TestNavigationKeepAliveRevalidateAndBeforeLeave(t *testing.T) {
 	if got := qAll.Peek(); len(got) != 2 || got[0] != "go" || got[1] != "wasm" {
 		t.Fatalf("got QueryAllSignal=%v, want [go wasm]", got)
 	}
-	if rc.Navigating(rx.Untracked) {
+	if rc.Navigating(rx.Untracked()) {
 		t.Fatal("expected Navigating=false after completion")
 	}
 
@@ -570,14 +571,14 @@ func TestLinkAndIsActive(t *testing.T) {
 
 	activeDocs := router.IsActive(rCtx, "/docs", false)
 	activeExact := router.IsActive(rCtx, "/docs", true)
-	if !activeDocs(rx.Untracked) {
+	if !activeDocs(rx.Untracked()) {
 		t.Fatal("expected /docs to be active on /docs/intro with exact=false")
 	}
-	if activeExact(rx.Untracked) {
+	if activeExact(rx.Untracked()) {
 		t.Fatal("expected /docs NOT to be active on /docs/intro with exact=true")
 	}
 
-	linkNode := router.Link("/about", h.Text("About"))
+	linkNode := router.Link("/about", h.T("About"))
 	cond, ok := linkNode.(*view.CondNode)
 	if !ok {
 		t.Fatalf("expected *view.CondNode, got %T", linkNode)
@@ -605,14 +606,14 @@ func TestLinkAndIsActive(t *testing.T) {
 	if ariaEval == nil || clickFn == nil {
 		t.Fatalf("missing aria-current or click handler on Link")
 	}
-	if got := ariaEval(rx.Untracked); got != "" {
+	if got := ariaEval(rx.Untracked()); got != "" {
 		t.Fatalf("expected inactive aria-current='', got %q", got)
 	}
 
 	// Ctrl+click should NOT navigate.
 	clickFn(view.EventData{CtrlKey: true, Button: 0})
-	if rc.Path(rx.Untracked) != "/docs/intro" {
-		t.Fatalf("Ctrl+click should not navigate, got %q", rc.Path(rx.Untracked))
+	if rc.Path(rx.Untracked()) != "/docs/intro" {
+		t.Fatalf("Ctrl+click should not navigate, got %q", rc.Path(rx.Untracked()))
 	}
 
 	// Normal left-click should preventDefault and navigate.
@@ -624,10 +625,15 @@ func TestLinkAndIsActive(t *testing.T) {
 	if !prevented {
 		t.Fatal("expected PreventDefault on Link click")
 	}
-	if rc.Path(rx.Untracked) != "/about" {
-		t.Fatalf("got path %q after Link click, want /about", rc.Path(rx.Untracked))
+	// On js/wasm Link dispatches Navigate asynchronously off the DOM event tick.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for rc.Path(rx.Untracked()) != "/about" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
-	if got := ariaEval(rx.Untracked); got != "page" {
+	if rc.Path(rx.Untracked()) != "/about" {
+		t.Fatalf("got path %q after Link click, want /about", rc.Path(rx.Untracked()))
+	}
+	if got := ariaEval(rx.Untracked()); got != "page" {
 		t.Fatalf("expected active aria-current='page', got %q", got)
 	}
 }
@@ -636,15 +642,15 @@ func TestEdgeCasesAndURLHelpers(t *testing.T) {
 	// Location, percent-encoded queries, and hash mode.
 	m := router.New(router.WithHashMode())
 	m.Handle("/search", func(_ context.Context, rc *router.Context) h.Node {
-		return h.Text(rc.Query("q"))
+		return h.T(rc.Query("q"))
 	})
-	m.Handle("/other", func(context.Context, *router.Context) h.Node { return h.Text("other") })
+	m.Handle("/other", func(context.Context, *router.Context) h.Node { return h.T("other") })
 
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()
 
 	rc := m.Bind(ctx, "/search?q=hello+world%21%20%GG#sec", nil)
-	loc := rc.Location(rx.Untracked)
+	loc := rc.Location(rx.Untracked())
 	if loc.Path != "/search" || loc.Hash != "sec" {
 		t.Fatalf("got location %+v", loc)
 	}
@@ -661,8 +667,8 @@ func TestEdgeCasesAndURLHelpers(t *testing.T) {
 	bCtx, bOwner := rx.NewRootContext(ctx)
 	router.OnBeforeLeave(router.WithContext(bCtx, rc), func(router.Location) bool { return false })
 	rc.Back()
-	if rc.Path(rx.Untracked) != "/other" {
-		t.Fatalf("blocked Back should stay on /other, got %q", rc.Path(rx.Untracked))
+	if rc.Path(rx.Untracked()) != "/other" {
+		t.Fatalf("blocked Back should stay on /other, got %q", rc.Path(rx.Untracked()))
 	}
 	bOwner.Dispose()
 	rc.Back()
@@ -673,10 +679,10 @@ func TestEdgeCasesAndURLHelpers(t *testing.T) {
 	// Link with target="_blank", download, and external URLs should not attach click interceptor.
 	rCtx := router.WithContext(ctx, rc)
 	for _, node := range []h.Node{
-		router.Link("https://example.com", h.Text("Ext")),
-		router.Link("//cdn.example.com/file", h.Text("ProtoRel")),
-		router.Link("/file.pdf", h.Attr("download", "file.pdf"), h.Text("DL")),
-		router.Link("/newtab", h.Attr("target", "_blank"), h.Text("Tab")),
+		router.Link("https://example.com", h.T("Ext")),
+		router.Link("//cdn.example.com/file", h.T("ProtoRel")),
+		router.Link("/file.pdf", h.Attr("download", "file.pdf"), h.T("DL")),
+		router.Link("/newtab", h.Attr("target", "_blank"), h.T("Tab")),
 	} {
 		cond := node.(*view.CondNode)
 		el := cond.Then(rCtx).(*view.ElementNode)
@@ -689,10 +695,10 @@ func TestEdgeCasesAndURLHelpers(t *testing.T) {
 
 	// Nil Context / nil Mux / ownerless Context safety.
 	var nilRC *router.Context
-	if nilRC.Path(rx.Untracked) != "/" || nilRC.PathValue("id") != "" || nilRC.Query("q") != "" || nilRC.Navigating(rx.Untracked) {
+	if nilRC.Path(rx.Untracked()) != "/" || nilRC.PathValue("id") != "" || nilRC.Query("q") != "" || nilRC.Navigating(rx.Untracked()) {
 		t.Fatal("nil Context getters should return zero values")
 	}
-	if nilRC.Location(rx.Untracked).Path != "/" {
+	if nilRC.Location(rx.Untracked()).Path != "/" {
 		t.Fatal("nil Context.Location should return /")
 	}
 	nilRC.Navigate("/x")
@@ -700,10 +706,10 @@ func TestEdgeCasesAndURLHelpers(t *testing.T) {
 	nilRC.Back()
 	nilRC.Forward()
 
-	if router.IsActive(context.Background(), "/", false)(rx.Untracked) {
+	if router.IsActive(context.Background(), "/", false)(rx.Untracked()) {
 		t.Fatal("IsActive without Context should return false")
 	}
-	if !router.IsActive(rCtx, "/", false)(rx.Untracked) {
+	if !router.IsActive(rCtx, "/", false)(rx.Untracked()) {
 		t.Fatal("IsActive('/', exact=false) should match any path")
 	}
 
@@ -743,12 +749,12 @@ func TestNavigatePageContextNotCancelledAfterCommit(t *testing.T) {
 			},
 			func(ctx context.Context, _ *router.Context, data rx.Read[string]) h.Node {
 				pageCtx = ctx
-				return h.Text(data.Peek())
+				return h.T(data.Peek())
 			},
 		))
 	})
 	m.Handle("/b", func(_ context.Context, _ *router.Context) h.Node {
-		return h.Text("b")
+		return h.T("b")
 	})
 
 	rc := m.Bind(rootCtx, "/start", nil)
@@ -802,7 +808,7 @@ func TestNavigateDisposesPageAndLayoutOwnersOnRouteChange(t *testing.T) {
 		return h.Main(outlet)
 	}, func(r *router.Mux) {
 		r.Handle("/a", func(ctx context.Context, _ *router.Context) h.Node {
-			rx.Watch(ctx, func(tr *rx.Track) {
+			rx.WatchSync(ctx, func(tr *rx.Track) {
 				_ = sig.Get(tr)
 				watchRuns++
 			})
@@ -813,11 +819,11 @@ func TestNavigateDisposesPageAndLayoutOwnersOnRouteChange(t *testing.T) {
 				leaveCalls++
 				return true
 			})
-			return h.Text("a")
+			return h.T("a")
 		})
 	})
-	m.Handle("/b", func(_ context.Context, _ *router.Context) h.Node { return h.Text("b") })
-	m.Handle("/c", func(_ context.Context, _ *router.Context) h.Node { return h.Text("c") })
+	m.Handle("/b", func(_ context.Context, _ *router.Context) h.Node { return h.T("b") })
+	m.Handle("/c", func(_ context.Context, _ *router.Context) h.Node { return h.T("c") })
 
 	rc := m.Bind(rootCtx, "/start", nil)
 	rc.Navigate("/a")
@@ -855,20 +861,20 @@ func TestDeniedGuardAndExternalRedirectDoNotCorruptLocation(t *testing.T) {
 
 	m := router.New()
 	m.Handle("/home", func(_ context.Context, rc *router.Context) h.Node {
-		return h.Text("home:" + rc.Query("q"))
+		return h.T("home:" + rc.Query("q"))
 	})
 	m.Handle("/denied", func(context.Context, *router.Context) h.Node {
-		return h.Text("should-not-mount")
+		return h.T("should-not-mount")
 	}, router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
 		return router.Deny(errors.New("forbidden"))
 	}))
 	m.Handle("/ext", func(context.Context, *router.Context) h.Node {
-		return h.Text("should-not-mount")
+		return h.T("should-not-mount")
 	}, router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
 		return router.ExternalRedirect("https://auth.example.com/login", 302)
 	}))
 	m.Handle("/loop", func(context.Context, *router.Context) h.Node {
-		return h.Text("loop")
+		return h.T("loop")
 	}, router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
 		return router.SafeLocalRedirect("/loop", "/", 302)
 	}))
@@ -877,7 +883,7 @@ func TestDeniedGuardAndExternalRedirectDoNotCorruptLocation(t *testing.T) {
 	rc.Navigate("/home?q=1")
 
 	var seenPaths []string
-	rx.Watch(rootCtx, func(tr *rx.Track) {
+	rx.WatchSync(rootCtx, func(tr *rx.Track) {
 		seenPaths = append(seenPaths, rc.Path(tr))
 	})
 	if len(seenPaths) != 1 || seenPaths[0] != "/home" {
@@ -888,24 +894,90 @@ func TestDeniedGuardAndExternalRedirectDoNotCorruptLocation(t *testing.T) {
 	if _, err := m.Resolve(router.WithContext(context.Background(), rc), "/denied"); err != nil {
 		t.Fatalf("Resolve(/denied) err: %v", err)
 	}
-	if got := rc.Location(rx.Untracked); got.Path != "/home" || got.RawQuery != "q=1" {
+	if got := rc.Location(rx.Untracked()); got.Path != "/home" || got.RawQuery != "q=1" {
 		t.Fatalf("Resolve(/denied) mutated live Location to %+v", got)
 	}
 
 	// Navigate to external redirect must not corrupt live rc.Location.
 	rc.Navigate("/ext")
-	if got := rc.Location(rx.Untracked); got.Path != "/home" || got.RawQuery != "q=1" {
+	if got := rc.Location(rx.Untracked()); got.Path != "/home" || got.RawQuery != "q=1" {
 		t.Fatalf("Navigate(/ext) mutated live Location to %+v", got)
 	}
 
 	// Navigate to redirect loop error must not corrupt live rc.Location.
 	rc.Navigate("/loop")
-	if got := rc.Location(rx.Untracked); got.Path != "/home" || got.RawQuery != "q=1" {
+	if got := rc.Location(rx.Untracked()); got.Path != "/home" || got.RawQuery != "q=1" {
 		t.Fatalf("Navigate(/loop) mutated live Location to %+v", got)
 	}
 
 	// Watch must never have observed /denied, /ext, or /loop.
 	if len(seenPaths) != 1 {
 		t.Fatalf("live Path signal emitted spurious locations: %v", seenPaths)
+	}
+}
+
+func TestIndexHTMLNormalizationAndFromContext(t *testing.T) {
+	m := router.New()
+	m.HandleIndex(func(ctx context.Context, rc *router.Context) h.Node {
+		if router.From(ctx) != rc {
+			t.Fatalf("router.From(ctx) did not return active *router.Context")
+		}
+		return h.T("home:" + rc.Query("tab") + ":" + rc.Location(rx.Untracked()).Hash)
+	})
+	m.Prefix("/admin", func(r *router.Mux) {
+		r.HandleIndex(func(_ context.Context, _ *router.Context) h.Node {
+			return h.T("admin-home")
+		})
+	})
+	m.Handle("/my-index.html", func(_ context.Context, _ *router.Context) h.Node {
+		return h.T("custom-file")
+	})
+
+	cases := []struct {
+		rawURL   string
+		wantPath string
+		wantText string
+	}{
+		{"/index.html", "/", "home::"},
+		{"/INDEX.HTML?tab=1", "/", "home:1:"},
+		{"/INDEX.HTML?tab=1#top", "/", "home:1:top"},
+		{"/index.html/", "/", "home::"},
+		{"/admin/index.html", "/admin", "admin-home"},
+		{"/admin/INDEX.HTML?tab=2", "/admin", "admin-home"},
+		{"/my-index.html", "/my-index.html", "custom-file"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.rawURL, func(t *testing.T) {
+			res, err := m.Resolve(context.Background(), tc.rawURL)
+			if err != nil {
+				t.Fatalf("Resolve(%q) err: %v", tc.rawURL, err)
+			}
+			if res.NotFound {
+				t.Fatalf("Resolve(%q) returned NotFound", tc.rawURL)
+			}
+			if res.Location.Path != tc.wantPath {
+				t.Fatalf("Resolve(%q) path=%q, want %q", tc.rawURL, res.Location.Path, tc.wantPath)
+			}
+			node, err := res.Render(context.Background())
+			if err != nil {
+				t.Fatalf("Render(%q) err: %v", tc.rawURL, err)
+			}
+			if got := textOf(node); got != tc.wantText {
+				t.Fatalf("Render(%q) got %q, want %q", tc.rawURL, got, tc.wantText)
+			}
+		})
+	}
+
+	// NewContext also normalizes initial /index.html path.
+	rc := router.NewContext(m, router.Location{Path: "/admin/index.html"})
+	if got := rc.Path(rx.Untracked()); got != "/admin" {
+		t.Fatalf("NewContext(/admin/index.html) path=%q, want /admin", got)
+	}
+	if router.From(context.Background()) != nil {
+		t.Fatal("router.From on bare context should return nil")
+	}
+	if router.From(router.WithContext(context.Background(), rc)) != rc {
+		t.Fatal("router.From(WithContext) should return rc")
 	}
 }

@@ -23,6 +23,8 @@ type historyController struct {
 
 	entries           []string
 	idx               int
+	prevIdx           int
+	hasPrevIdx        bool
 	scrolls           map[int]scrollPos
 	externalRedirects []string
 	disposed          bool
@@ -55,6 +57,8 @@ func (hc *historyController) back() {
 		hc.mu.Unlock()
 		return
 	}
+	hc.prevIdx = hc.idx
+	hc.hasPrevIdx = true
 	hc.idx--
 	target := hc.entries[hc.idx]
 	targetIdx := hc.idx
@@ -73,6 +77,8 @@ func (hc *historyController) forward() {
 		hc.mu.Unlock()
 		return
 	}
+	hc.prevIdx = hc.idx
+	hc.hasPrevIdx = true
 	hc.idx++
 	target := hc.entries[hc.idx]
 	targetIdx := hc.idx
@@ -89,7 +95,11 @@ func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 	urlStr := formatURL(loc.Path, loc.RawQuery, loc.Hash)
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
-	if hc.disposed || cfg.fromHistory {
+	if hc.disposed {
+		return
+	}
+	hc.hasPrevIdx = false
+	if cfg.fromHistory {
 		return
 	}
 	if cfg.replace {
@@ -107,6 +117,7 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		hc.mu.Unlock()
 		return
 	}
+	hc.hasPrevIdx = false
 	if !cfg.fromHistory {
 		if cfg.replace {
 			hc.entries[hc.idx] = urlStr
@@ -123,14 +134,13 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 	}
 }
 
-func (hc *historyController) revertTo(loc Location) {
-	urlStr := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+func (hc *historyController) revertTo(_ Location) {
 	hc.mu.Lock()
-	for i, e := range hc.entries {
-		if e == urlStr {
-			hc.idx = i
-			break
+	if hc.hasPrevIdx {
+		if hc.prevIdx >= 0 && hc.prevIdx < len(hc.entries) {
+			hc.idx = hc.prevIdx
 		}
+		hc.hasPrevIdx = false
 	}
 	hc.mu.Unlock()
 }

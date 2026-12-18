@@ -64,6 +64,14 @@ func TestNegotiatePrecedence(t *testing.T) {
 			wantDir:    "ltr",
 		},
 		{
+			name:       "accept-language rejects q=NaN and Inf",
+			urlPath:    "/",
+			cookie:     "",
+			acceptLang: "fr;q=NaN, ar;q=nan, en-US;q=+Inf, he-IL;q=0.4",
+			wantLoc:    "he-IL",
+			wantDir:    "rtl",
+		},
+		{
 			name:       "wildcard ignored falls back to default",
 			urlPath:    "/",
 			cookie:     "zz",
@@ -127,7 +135,7 @@ func TestContextLocaleSignals(t *testing.T) {
 	}
 
 	ctx := i18n.WithLocale(context.Background(), "fr")
-	if got := i18n.Locale(ctx).Get(rx.Untracked); got != "fr" {
+	if got := i18n.Locale(ctx).Get(rx.Untracked()); got != "fr" {
 		t.Fatalf("Locale(ctx) = %q, want fr", got)
 	}
 

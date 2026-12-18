@@ -30,6 +30,21 @@ func TrustedHTML(raw string) SafeHTML { return SafeHTML{html: raw} }
 // Disallowed schemes (javascript:, vbscript:, data:, etc.) are replaced with
 // "about:blank" and ok=false is returned.
 func URL(raw string) (safe string, ok bool) {
+	if raw == "" {
+		return "", true
+	}
+	// Pure-Go zero-alloc fast-path: findURLSpecialByte locates the first byte <= 0x20, ':', or 0x7f.
+	// - If none exist, raw has no leading/trailing space/control, no tabs/newlines,
+	//   and no scheme delimiter, so it is a safe relative URL.
+	// - If the first special byte is ':' preceded by an allowlisted ASCII scheme
+	//   (http, https, mailto, tel) and the remainder has no special bytes, raw is
+	//   already clean and safe.
+	if idx := findURLSpecialByte(raw); idx < 0 {
+		return raw, true
+	} else if idx > 0 && raw[idx] == ':' && isSafeURLSchemeASCII(raw[:idx]) && findURLSpecialByte(raw[idx+1:]) < 0 {
+		return raw, true
+	}
+
 	trimmed := trimASCIIControlAndSpace(raw)
 	if trimmed == "" {
 		return "", true
@@ -442,7 +457,7 @@ func HTML(raw string, policy Policy) SafeHTML {
 		writeSanitizedAttrs(&out, attrPart, policy)
 		out.WriteByte('>')
 
-		if !voidTags[tagName] && !selfClosing {
+		if !voidTags[tagName] {
 			openStack = append(openStack, tagName)
 		}
 	}
@@ -569,6 +584,31 @@ func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {
 			out.WriteByte(' ')
 			out.WriteString(name)
 		}
+	}
+}
+
+func findURLSpecialByte(s string) int {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c == ':' || c == 0x7f {
+			return i
+		}
+	}
+	return -1
+}
+
+func isSafeURLSchemeASCII(s string) bool {
+	switch len(s) {
+	case 3:
+		return (s[0]|0x20) == 't' && (s[1]|0x20) == 'e' && (s[2]|0x20) == 'l'
+	case 4:
+		return (s[0]|0x20) == 'h' && (s[1]|0x20) == 't' && (s[2]|0x20) == 't' && (s[3]|0x20) == 'p'
+	case 5:
+		return (s[0]|0x20) == 'h' && (s[1]|0x20) == 't' && (s[2]|0x20) == 't' && (s[3]|0x20) == 'p' && (s[4]|0x20) == 's'
+	case 6:
+		return (s[0]|0x20) == 'm' && (s[1]|0x20) == 'a' && (s[2]|0x20) == 'i' && (s[3]|0x20) == 'l' && (s[4]|0x20) == 't' && (s[5]|0x20) == 'o'
+	default:
+		return false
 	}
 }
 

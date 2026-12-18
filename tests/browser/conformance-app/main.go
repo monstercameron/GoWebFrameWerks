@@ -20,7 +20,7 @@ type listItem struct {
 	Label string
 }
 
-var portalThemeKey = rx.NewContextKey[string]("portal.theme")
+var portalThemeKey = rx.NewKey[string]()
 
 func main() {
 	_ = app.Mount("#app", conformanceRoot)
@@ -92,7 +92,7 @@ func conformanceRoot(ctx context.Context) h.Node {
 
 	return h.Div(
 		h.ID("conformance-root"),
-		h.H1(h.Text("GoWebFrameWerks Conformance App")),
+		h.H1(h.T("GoWebFrameWerks Conformance App")),
 
 		// 1. Signal / Memo diamond
 		h.Section(
@@ -103,7 +103,7 @@ func conformanceRoot(ctx context.Context) h.Node {
 				_ = d.Get(t)
 				return strconv.FormatInt(dEvals.Load(), 10)
 			})),
-			h.Button(h.TestID("diamond-inc"), h.Text("Inc Diamond"), h.Click(func() {
+			h.Button(h.TestID("diamond-inc"), h.T("Inc Diamond"), h.Click(func() {
 				a.Update(func(v int) int { return v + 1 })
 			})),
 		),
@@ -111,43 +111,43 @@ func conformanceRoot(ctx context.Context) h.Node {
 		// 2. h.If / h.Switch
 		h.Section(
 			h.TestID("sec-control"),
-			h.Button(h.TestID("toggle-if"), h.Text("Toggle If"), h.Click(func() {
+			h.Button(h.TestID("toggle-if"), h.T("Toggle If"), h.Click(func() {
 				showIf.Update(func(v bool) bool { return !v })
 			})),
 			h.IfElse(showIf.Get,
-				func(_ context.Context) h.Node { return h.Span(h.TestID("if-branch"), h.Text("Visible")) },
-				func(_ context.Context) h.Node { return h.Span(h.TestID("else-branch"), h.Text("Hidden")) },
+				func(_ context.Context) h.Node { return h.Span(h.TestID("if-branch"), h.T("Visible")) },
+				func(_ context.Context) h.Node { return h.Span(h.TestID("else-branch"), h.T("Hidden")) },
 			),
-			h.Button(h.TestID("switch-alpha"), h.Text("Alpha"), h.Click(func() { switchTab.Set("alpha") })),
-			h.Button(h.TestID("switch-beta"), h.Text("Beta"), h.Click(func() { switchTab.Set("beta") })),
-			h.Button(h.TestID("switch-gamma"), h.Text("Gamma"), h.Click(func() { switchTab.Set("gamma") })),
+			h.Button(h.TestID("switch-alpha"), h.T("Alpha"), h.Click(func() { switchTab.Set("alpha") })),
+			h.Button(h.TestID("switch-beta"), h.T("Beta"), h.Click(func() { switchTab.Set("beta") })),
+			h.Button(h.TestID("switch-gamma"), h.T("Gamma"), h.Click(func() { switchTab.Set("gamma") })),
 			h.Switch(switchTab.Get,
-				h.Case("alpha", func(_ context.Context) h.Node { return h.Span(h.TestID("switch-panel"), h.Text("Panel Alpha")) }),
-				h.Case("beta", func(_ context.Context) h.Node { return h.Span(h.TestID("switch-panel"), h.Text("Panel Beta")) }),
-				h.Default[string](func(_ context.Context) h.Node { return h.Span(h.TestID("switch-panel"), h.Text("Panel Default")) }),
+				h.Case("alpha", func(_ context.Context) h.Node { return h.Span(h.TestID("switch-panel"), h.T("Panel Alpha")) }),
+				h.Case("beta", func(_ context.Context) h.Node { return h.Span(h.TestID("switch-panel"), h.T("Panel Beta")) }),
+				h.Default[string](func(_ context.Context) h.Node { return h.Span(h.TestID("switch-panel"), h.T("Panel Default")) }),
 			),
 		),
 
 		// 3. h.For keyed list
 		h.Section(
 			h.TestID("sec-for"),
-			h.Button(h.TestID("list-append"), h.Text("Append"), h.Click(func() {
+			h.Button(h.TestID("list-append"), h.T("Append"), h.Click(func() {
 				id := strconv.Itoa(nextListID)
 				nextListID++
 				items.Append(listItem{ID: id, Label: "Item " + id})
 			})),
-			h.Button(h.TestID("list-swap"), h.Text("Swap"), h.Click(func() {
+			h.Button(h.TestID("list-swap"), h.T("Swap"), h.Click(func() {
 				if n := items.PeekLen(); n >= 2 {
 					items.Swap(0, n-1)
 				}
 			})),
-			h.Button(h.TestID("list-remove-first"), h.Text("Remove First"), h.Click(func() {
+			h.Button(h.TestID("list-remove-first"), h.T("Remove First"), h.Click(func() {
 				all := items.PeekAll()
 				if len(all) > 0 {
 					items.RemoveKey(all[0].ID)
 				}
 			})),
-			h.Button(h.TestID("list-clear"), h.Text("Clear"), h.Click(func() {
+			h.Button(h.TestID("list-clear"), h.T("Clear"), h.Click(func() {
 				items.Clear()
 			})),
 			h.Ul(
@@ -164,10 +164,10 @@ func conformanceRoot(ctx context.Context) h.Node {
 							}
 							return "false"
 						}),
-						h.Span(h.Text(it.Label)),
+						h.Span(h.T(it.Label)),
 						h.Button(
 							h.TestID("select-"+id),
-							h.Text("Select "+id),
+							h.T("Select "+id),
 							h.Click(func() { selectedID.Set(id) }),
 						),
 					)
@@ -187,21 +187,21 @@ func conformanceRoot(ctx context.Context) h.Node {
 					}
 					formOutput.Set(nameSig.Peek() + "|" + chk + "|" + planSig.Peek())
 				}),
-				h.Label(h.HtmlFor("ctrl-name"), h.Text("Name")),
+				h.Label(h.HtmlFor("ctrl-name"), h.T("Name")),
 				h.Input(h.ID("ctrl-name"), h.TestID("ctrl-name"), h.Type("text"), h.Placeholder("Your name"), h.BindValue(nameSig)),
 				h.Label(
-					h.Text("Agree Terms"),
+					h.T("Agree Terms"),
 					h.Input(h.TestID("ctrl-agree"), h.Type("checkbox"), h.BindChecked(agreeSig)),
 				),
 				h.Select(
 					h.TestID("ctrl-plan"),
 					h.Aria("label", "Plan"),
 					h.BindSelect(planSig),
-					h.Option(h.Value("free"), h.Text("Free")),
-					h.Option(h.Value("pro"), h.Text("Pro")),
-					h.Option(h.Value("enterprise"), h.Text("Enterprise")),
+					h.Option(h.Value("free"), h.T("Free")),
+					h.Option(h.Value("pro"), h.T("Pro")),
+					h.Option(h.Value("enterprise"), h.T("Enterprise")),
 				),
-				h.Button(h.TestID("form-submit"), h.Type("submit"), h.Text("Submit Form")),
+				h.Button(h.TestID("form-submit"), h.Type("submit"), h.T("Submit Form")),
 			),
 			h.Span(h.TestID("form-output"), h.BindText(formOutput.Get)),
 			h.Span(h.TestID("form-submit-count"), h.BindInt(submitCount.Get)),
@@ -214,8 +214,8 @@ func conformanceRoot(ctx context.Context) h.Node {
 				func(err error, reset func()) h.Node {
 					return h.Div(
 						h.TestID("eb-fallback"),
-						h.Span(h.Text("Caught: "+err.Error())),
-						h.Button(h.TestID("eb-reset"), h.Text("Reset Error"), h.Click(func() {
+						h.Span(h.T("Caught: "+err.Error())),
+						h.Button(h.TestID("eb-reset"), h.T("Reset Error"), h.Click(func() {
 							reset()
 						})),
 					)
@@ -223,8 +223,8 @@ func conformanceRoot(ctx context.Context) h.Node {
 				func(_ context.Context) h.Node {
 					return h.Div(
 						h.TestID("eb-healthy"),
-						h.Span(h.Text("Boundary Healthy")),
-						h.Button(h.TestID("eb-trigger"), h.Text("Trigger Error"), h.Click(func() {
+						h.Span(h.T("Boundary Healthy")),
+						h.Button(h.TestID("eb-trigger"), h.T("Trigger Error"), h.Click(func() {
 							panic("ui-boom")
 						})),
 					)
@@ -235,11 +235,11 @@ func conformanceRoot(ctx context.Context) h.Node {
 		// 6. h.Suspense + async h.Await
 		h.Section(
 			h.TestID("sec-suspense"),
-			h.Button(h.TestID("sus-reload"), h.Text("Reload Async"), h.Click(func() {
+			h.Button(h.TestID("sus-reload"), h.T("Reload Async"), h.Click(func() {
 				susSeq.Update(func(v int) int { return v + 1 })
 			})),
 			h.Suspense(
-				h.Span(h.TestID("sus-fallback"), h.Text("Loading async...")),
+				h.Span(h.TestID("sus-fallback"), h.T("Loading async...")),
 				func(_ context.Context) h.Node {
 					return h.Await(asyncRes, func(_ context.Context, v rx.Read[string]) h.Node {
 						return h.Span(h.TestID("sus-resolved"), h.BindText(v.Get))
@@ -251,7 +251,7 @@ func conformanceRoot(ctx context.Context) h.Node {
 		// 7. h.Portal modal
 		h.Section(
 			h.TestID("sec-portal"),
-			h.Button(h.TestID("portal-open"), h.Text("Open Portal"), h.Click(func() {
+			h.Button(h.TestID("portal-open"), h.T("Open Portal"), h.Click(func() {
 				showPortal.Set(true)
 			})),
 			h.If(showPortal.Get, func(_ context.Context) h.Node {
@@ -259,8 +259,8 @@ func conformanceRoot(ctx context.Context) h.Node {
 					return h.Div(
 						h.TestID("portal-modal"),
 						h.Role("dialog"),
-						h.Span(h.Text(rx.MustUse(portalCtx, portalThemeKey))),
-						h.Button(h.TestID("portal-close"), h.Text("Close Portal"), h.Click(func() {
+						h.Span(h.T(rx.MustUse(portalCtx, portalThemeKey))),
+						h.Button(h.TestID("portal-close"), h.T("Close Portal"), h.Click(func() {
 							showPortal.Set(false)
 						})),
 					)
@@ -271,11 +271,11 @@ func conformanceRoot(ctx context.Context) h.Node {
 		// 8. a11y.Announce + css.When sublayer cascade
 		h.Section(
 			h.TestID("sec-a11y-css"),
-			h.Button(h.TestID("a11y-announce-btn"), h.Text("Announce"), h.Click(func() {
+			h.Button(h.TestID("a11y-announce-btn"), h.T("Announce"), h.Click(func() {
 				announceSeq++
 				a11y.Announce(ctx, "Announcement #"+strconv.Itoa(announceSeq), a11y.Polite)
 			})),
-			h.Button(h.TestID("css-cascade-btn"), h.Text("Activate High Layer"), h.Click(func() {
+			h.Button(h.TestID("css-cascade-btn"), h.T("Activate High Layer"), h.Click(func() {
 				whenHigh.Set(true)
 			})),
 			h.Div(
@@ -283,14 +283,14 @@ func conformanceRoot(ctx context.Context) h.Node {
 				cascadeBase,
 				css.When(whenLow.Get, css.Bg("rgb(220, 38, 38)")),
 				css.When(whenHigh.Get, css.Bg("rgb(22, 163, 74)")),
-				h.Text("Cascade Target"),
+				h.T("Cascade Target"),
 			),
 		),
 
 		// 9. Non-bubbling <dialog> OnClose event
 		h.Section(
 			h.TestID("sec-dialog"),
-			h.Button(h.TestID("dialog-open"), h.Text("Open Dialog"), h.Click(func() {
+			h.Button(h.TestID("dialog-open"), h.T("Open Dialog"), h.Click(func() {
 				dlgRef.ShowModal()
 			})),
 			h.Span(h.TestID("dialog-close-count"), h.BindInt(dlgCloseCount.Get)),
@@ -300,8 +300,8 @@ func conformanceRoot(ctx context.Context) h.Node {
 				h.OnClose(func(_ h.Event) {
 					dlgCloseCount.Update(func(v int) int { return v + 1 })
 				}),
-				h.Span(h.Text("Native Dialog")),
-				h.Button(h.TestID("dialog-close"), h.Text("Close Dialog"), h.Click(func() {
+				h.Span(h.T("Native Dialog")),
+				h.Button(h.TestID("dialog-close"), h.T("Close Dialog"), h.Click(func() {
 					dlgRef.Close()
 				})),
 			),

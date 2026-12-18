@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -158,7 +160,7 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	if got, want := form.FieldValue("age").Peek(), "25"; got != want {
 		t.Fatalf("initial age = %q, want %q", got, want)
 	}
-	if !form.Valid(rx.Untracked) {
+	if !form.Valid(rx.Untracked()) {
 		t.Fatal("initial Valid = false, want true")
 	}
 
@@ -172,7 +174,7 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	if form.Validate() {
 		t.Fatal("Validate() = true, want false")
 	}
-	if form.Valid(rx.Untracked) {
+	if form.Valid(rx.Untracked()) {
 		t.Fatal("Valid() = true, want false")
 	}
 	if got, want := form.FieldError("email").Peek(), "invalid email"; got != want {
@@ -202,7 +204,7 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	if got := form.FieldError("email").Peek(); got != "" {
 		t.Errorf("after Reset email error = %q, want empty", got)
 	}
-	if !form.Valid(rx.Untracked) {
+	if !form.Valid(rx.Untracked()) {
 		t.Error("after Reset Valid = false, want true")
 	}
 
@@ -213,11 +215,11 @@ func TestFormLifecycleAndApplyRPCError(t *testing.T) {
 	}})
 	form.ApplyRPCError(nil)
 	form.ApplyRPCError(errors.New("unrelated"))
-	if !form.Valid(rx.Untracked) {
+	if !form.Valid(rx.Untracked()) {
 		t.Error("unrelated error changed Valid to false")
 	}
 	form.ApplyRPCError(wrapped)
-	if form.Valid(rx.Untracked) {
+	if form.Valid(rx.Untracked()) {
 		t.Error("ApplyRPCError did not mark form invalid")
 	}
 	if got, want := form.FieldError("email").Peek(), "already registered"; got != want {
@@ -274,5 +276,134 @@ func TestNumericFieldTypesInForm(t *testing.T) {
 	}
 	if got := form.FieldError("b").Peek(); got != "must be true" {
 		t.Errorf("b err = %q", got)
+	}
+}
+
+func TestRangeRejectsNaN(t *testing.T) {
+	f64Rule := validate.Range[float64](0, 100, "out of range")
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -0.01, 100.01} {
+		if got := f64Rule(v); got != "out of range" {
+			t.Errorf("Range(0,100)(%v) = %q, want %q", v, got, "out of range")
+		}
+	}
+	for _, v := range []float64{0, 50.5, 100} {
+		if got := f64Rule(v); got != "" {
+			t.Errorf("Range(0,100)(%v) = %q, want empty", v, got)
+		}
+	}
+
+	f32Rule := validate.Range[float32](0, 1, "bad f32")
+	if got := f32Rule(float32(math.NaN())); got != "bad f32" {
+		t.Errorf("Range[float32](NaN) = %q, want %q", got, "bad f32")
+	}
+
+	// String-parsed "NaN" through Form.SetField + Form.Validate must also fail.
+	type metric struct{ Score float64 }
+	schema := validate.NewSchema(
+		validate.Field("score", func(m metric) float64 { return m.Score },
+			validate.Range[float64](0, 10, "score out of range"),
+		),
+	)
+	form := validate.NewForm(context.Background(), metric{Score: 5}, schema)
+	form.SetField("score", "NaN")
+	if form.Validate() {
+		t.Fatal("Validate() accepted NaN string, want false")
+	}
+	if got := form.FieldError("score").Peek(); got != "score out of range" {
+		t.Errorf("FieldError(score) = %q, want %q", got, "score out of range")
+	}
+}
+
+func TestApplyRPCErrorSkipsEmptyMessages(t *testing.T) {
+	schema := newSignupSchema()
+	initial := signupInput{Name: "Alice", Email: "alice@example.com", Age: 25, Score: 1}
+	form := validate.NewForm(context.Background(), initial, schema)
+
+	// Only empty messages: must not flip Valid to false.
+	form.ApplyRPCError(rpcFieldErr{fields: map[string]string{
+		"email": "",
+		"ghost": "",
+	}})
+	if !form.Valid(rx.Untracked()) {
+		t.Fatal("ApplyRPCError with only empty messages marked form invalid")
+	}
+	if got := form.FieldError("email").Peek(); got != "" {
+		t.Fatalf("FieldError(email) = %q, want empty", got)
+	}
+
+	// Mixed empty and non-empty messages: applies non-empty and marks invalid.
+	form.ApplyRPCError(rpcFieldErr{fields: map[string]string{
+		"email": "",
+		"name":  "already taken",
+	}})
+	if form.Valid(rx.Untracked()) {
+		t.Fatal("ApplyRPCError with non-empty message did not mark form invalid")
+	}
+	if got := form.FieldError("email").Peek(); got != "" {
+		t.Fatalf("FieldError(email) = %q, want empty", got)
+	}
+	if got := form.FieldError("name").Peek(); got != "already taken" {
+		t.Fatalf("FieldError(name) = %q, want %q", got, "already taken")
+	}
+}
+
+func TestFormConcurrentRaceAndReactiveReaders(t *testing.T) {
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	schema := newSignupSchema()
+	initial := signupInput{Name: "Alice", Email: "alice@example.com", Age: 25, Score: 1}
+	form := validate.NewForm(ctx, initial, schema)
+
+	// Reactive reader reading Form accessors during concurrent writes must not deadlock.
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		_ = form.Valid(tr)
+		_ = form.FieldValue("email").Get(tr)
+		_ = form.FieldError("email").Get(tr)
+		_ = form.FieldTouched("email").Get(tr)
+	})
+
+	const workers = 6
+	const iters = 80
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := range workers {
+		go func(id int) {
+			defer wg.Done()
+			for i := range iters {
+				switch (id + i) % 5 {
+				case 0:
+					if i%2 == 0 {
+						form.SetField("email", "bad-email")
+					} else {
+						form.SetField("email", "ok@example.com")
+					}
+				case 1:
+					_ = form.Validate()
+				case 2:
+					form.Reset()
+				case 3:
+					form.TouchField("email")
+					form.ApplyRPCError(rpcFieldErr{fields: map[string]string{"email": "rpc err"}})
+				case 4:
+					_ = form.FieldValue("email").Peek()
+					_ = form.FieldError("email").Peek()
+					_ = form.Valid(rx.Untracked())
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	// Final deterministic checks after concurrent operations finish.
+	form.Reset()
+	if !form.Valid(rx.Untracked()) || form.FieldError("email").Peek() != "" || form.FieldValue("email").Peek() != "alice@example.com" {
+		t.Fatalf("inconsistent state after Reset: valid=%v err=%q val=%q",
+			form.Valid(rx.Untracked()), form.FieldError("email").Peek(), form.FieldValue("email").Peek())
+	}
+	form.SetField("email", "invalid")
+	if form.Validate() || form.Valid(rx.Untracked()) || form.FieldError("email").Peek() != "invalid email" {
+		t.Fatalf("inconsistent state after Validate: valid=%v err=%q",
+			form.Valid(rx.Untracked()), form.FieldError("email").Peek())
 	}
 }

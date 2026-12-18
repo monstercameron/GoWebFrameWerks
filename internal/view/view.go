@@ -137,17 +137,44 @@ func (ExternalClassItem) isViewItem() {}
 
 // EventData holds a synchronous snapshot of a browser DOM event.
 type EventData struct {
+	Type             string
 	Value            string
 	Checked          bool
 	Key              string
 	Code             string
+	Repeat           bool
+	IsComposing      bool
 	CtrlKey          bool
 	MetaKey          bool
 	ShiftKey         bool
 	AltKey           bool
 	Button           int
+	Buttons          int
+	Detail           int
 	ClientX          float64
 	ClientY          float64
+	PageX            float64
+	PageY            float64
+	ScreenX          float64
+	ScreenY          float64
+	OffsetX          float64
+	OffsetY          float64
+	MovementX        float64
+	MovementY        float64
+	PointerID        int
+	PointerType      string
+	Pressure         float64
+	DeltaX           float64
+	DeltaY           float64
+	DeltaZ           float64
+	DeltaMode        int
+	TouchCount       int
+	DataText         string
+	FilesCount       int
+	ScrollTop        float64
+	ScrollLeft       float64
+	PropertyName     string
+	AnimationName    string
 	DefaultPrevented bool
 	PreventFn        func()
 	StopFn           func()
@@ -167,6 +194,23 @@ type EventHandler struct {
 }
 
 func (EventHandler) isViewItem() {}
+
+// GlobalEventHandler attaches a document- or window-level DOM event listener
+// scoped to the enclosing element's reactive Owner lifetime.
+type GlobalEventHandler struct {
+	Target  string // "document" or "window"
+	Handler EventHandler
+}
+
+func (GlobalEventHandler) isViewItem() {}
+
+// ItemGroup composes multiple Item descriptors into a single Item that element
+// builders flatten automatically.
+type ItemGroup struct {
+	Items []Item
+}
+
+func (ItemGroup) isViewItem() {}
 
 // Rect describes an element's bounding client rectangle.
 type Rect struct {
@@ -219,8 +263,9 @@ func (HeadDirective) isViewItem() {}
 
 // ElementNode describes an HTML or SVG element and its sealed items.
 type ElementNode struct {
-	Tag   string
-	Items []Item
+	Tag     string
+	Items   []Item
+	SafeTag bool
 }
 
 func (*ElementNode) isViewItem() {}

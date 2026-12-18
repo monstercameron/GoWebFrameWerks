@@ -58,24 +58,24 @@ func TestFindGoModRequires(t *testing.T) {
 	}{
 		{
 			name:    "stdlib only",
-			content: "module gowebframewerks\n\ngo 1.27.0\n",
+			content: "module gowebframewerks\n\ngo 1.25.0\n",
 			want:    nil,
 		},
 		{
 			name:    "commented require ignored",
-			content: "module gowebframewerks\n\ngo 1.27.0\n// require github.com/pkg/errors v0.9.1\n",
+			content: "module gowebframewerks\n\ngo 1.25.0\n// require github.com/pkg/errors v0.9.1\n",
 			want:    nil,
 		},
 		{
 			name:    "single line require",
-			content: "module gowebframewerks\n\ngo 1.27.0\nrequire github.com/fsnotify/fsnotify v1.10.1\n",
+			content: "module gowebframewerks\n\ngo 1.25.0\nrequire github.com/fsnotify/fsnotify v1.10.1\n",
 			want:    []string{"github.com/fsnotify/fsnotify"},
 		},
 		{
 			name: "block require",
 			content: `module gowebframewerks
 
-go 1.27.0
+go 1.25.0
 
 require (
 	github.com/andybalholm/brotli v1.3.0 // indirect
@@ -86,7 +86,7 @@ require (
 		},
 		{
 			name:    "missing module directive",
-			content: "go 1.27.0\n",
+			content: "go 1.25.0\n",
 			wantErr: true,
 		},
 	}
@@ -117,7 +117,7 @@ require (
 
 func TestFindStrayRootFiles(t *testing.T) {
 	dir := t.TempDir()
-	writeTestFile(t, filepath.Join(dir, "go.mod"), "module gowebframewerks\n\ngo 1.27.0\n")
+	writeTestFile(t, filepath.Join(dir, "go.mod"), "module gowebframewerks\n\ngo 1.25.0\n")
 	writeTestFile(t, filepath.Join(dir, "VERSION"), "0.1.0\n")
 	writeTestFile(t, filepath.Join(dir, "README.md"), "# ok\n")
 
@@ -146,7 +146,7 @@ func TestFindStrayRootFiles(t *testing.T) {
 func TestCmdHygiene(t *testing.T) {
 	t.Run("passes on clean repo", func(t *testing.T) {
 		dir := t.TempDir()
-		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.27.0\n")
+		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.25.0\n")
 		writeTestFile(t, filepath.Join(dir, "VERSION"), "0.1.0\n")
 		writeTestFile(t, filepath.Join(dir, "pkg", "ok.go"), "package pkg\n\nfunc Hello() string { return \"hi\" }\n")
 
@@ -161,7 +161,7 @@ func TestCmdHygiene(t *testing.T) {
 
 	t.Run("fails on unformatted go and stray file", func(t *testing.T) {
 		dir := t.TempDir()
-		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.27.0\n")
+		writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.25.0\n")
 		writeTestFile(t, filepath.Join(dir, "VERSION"), "0.1.0\n")
 		writeTestFile(t, filepath.Join(dir, "pkg", "bad.go"), "package pkg\nfunc   Bad( ){}\n")
 		writeTestFile(t, filepath.Join(dir, "debug.tmp"), "junk")
@@ -285,6 +285,14 @@ github.com/monstercameron/GoWebFrameWerks/h/elem.go:5.1,12.2 5 3
 	out.Reset()
 	if err := cmdCoverage([]string{"--profile=" + profPath, "--min=95"}, &out); err == nil {
 		t.Fatal("cmdCoverage min=95: got nil, want error")
+	}
+
+	profileWithNonLib := profile + "github.com/monstercameron/GoWebFrameWerks/site/pages.go:1.1,50.2 100 0\ngithub.com/monstercameron/GoWebFrameWerks/examples/01-counter/server/main.go:1.1,10.2 10 0\n"
+	profExPath := filepath.Join(dir, "cov_ex.out")
+	writeTestFile(t, profExPath, profileWithNonLib)
+	out.Reset()
+	if err := cmdCoverage([]string{"--profile=" + profExPath, "--min=85", "--exclude=site,examples/"}, &out); err != nil {
+		t.Fatalf("cmdCoverage with --exclude: got err %v, want nil\n%s", err, out.String())
 	}
 }
 
@@ -440,5 +448,27 @@ func TestEvaluateBenchReportErrors(t *testing.T) {
 	}
 	if err := evaluateBenchReport([]byte(`{"comparison":{"x":{"error":"missing in fw"}}}`), false, &out); err == nil {
 		t.Fatal("scenario error: got nil, want error")
+	}
+}
+
+func TestEvaluateCounterSizeBudget(t *testing.T) {
+	status, errs := evaluateCounterSizeBudget("./examples/01-counter/client", maxCounterRawSize-1024, maxCounterGzSize-1024, maxCounterRawSize, maxCounterGzSize)
+	if status != "PASS" || len(errs) != 0 {
+		t.Fatalf("within budget: got status=%q errs=%v, want PASS/nil", status, errs)
+	}
+
+	status, errs = evaluateCounterSizeBudget("./examples/01-counter/client", maxCounterRawSize+1, maxCounterGzSize-1, maxCounterRawSize, maxCounterGzSize)
+	if !strings.HasPrefix(status, "FAIL") || len(errs) != 1 || !strings.Contains(errs[0], "raw=") {
+		t.Fatalf("raw exceeded: got status=%q errs=%v", status, errs)
+	}
+
+	status, errs = evaluateCounterSizeBudget("./examples/01-counter/client", maxCounterRawSize-1, maxCounterGzSize+1, maxCounterRawSize, maxCounterGzSize)
+	if !strings.HasPrefix(status, "FAIL") || len(errs) != 1 || !strings.Contains(errs[0], "gzip=") {
+		t.Fatalf("gzip exceeded: got status=%q errs=%v", status, errs)
+	}
+
+	status, errs = evaluateCounterSizeBudget("./examples/01-counter/client", maxCounterRawSize+10, maxCounterGzSize+10, maxCounterRawSize, maxCounterGzSize)
+	if !strings.HasPrefix(status, "FAIL") || len(errs) != 2 {
+		t.Fatalf("both exceeded: got status=%q errs=%v, want 2 errors", status, errs)
 	}
 }

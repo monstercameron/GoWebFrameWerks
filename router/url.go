@@ -189,10 +189,13 @@ func unhex(c byte) int {
 }
 
 func isExternalHref(href string) bool {
+	for len(href) > 0 && href[0] <= 0x20 {
+		href = href[1:]
+	}
 	if href == "" {
 		return false
 	}
-	if strings.HasPrefix(href, "//") {
+	if strings.HasPrefix(href, "//") || strings.HasPrefix(href, "/\\") || strings.HasPrefix(href, "\\") {
 		return true
 	}
 	if href[0] == '/' || href[0] == '#' || href[0] == '?' {

@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/simdfast"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
@@ -97,62 +98,138 @@ func isValidFastAttr(name string) bool {
 // writeFastEscapedText appends s to b with &, <, and > escaped for safe HTML
 // text content inside fast-mount template serialization.
 func writeFastEscapedText(b *strings.Builder, s string) {
-	start := 0
-	for i := 0; i < len(s); i++ {
-		var esc string
-		switch s[i] {
-		case '&':
-			esc = "&amp;"
-		case '<':
-			esc = "&lt;"
-		case '>':
-			esc = "&gt;"
-		}
-		if esc != "" {
+	if len(s) < 16 {
+		start := 0
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c > '>' {
+				continue
+			}
+			var esc string
+			switch c {
+			case '&':
+				esc = "&amp;"
+			case '<':
+				esc = "&lt;"
+			case '>':
+				esc = "&gt;"
+			default:
+				continue
+			}
 			if i > start {
 				b.WriteString(s[start:i])
 			}
 			b.WriteString(esc)
 			start = i + 1
 		}
+		if start == 0 {
+			b.WriteString(s)
+		} else if start < len(s) {
+			b.WriteString(s[start:])
+		}
+		return
 	}
-	if start == 0 {
+	idx := simdfast.FindHTMLEscapeText(s)
+	if idx < 0 {
 		b.WriteString(s)
-	} else if start < len(s) {
-		b.WriteString(s[start:])
+		return
+	}
+	start := 0
+	for {
+		i := start + idx
+		if i > start {
+			b.WriteString(s[start:i])
+		}
+		switch s[i] {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		}
+		start = i + 1
+		if start >= len(s) {
+			return
+		}
+		idx = simdfast.FindHTMLEscapeText(s[start:])
+		if idx < 0 {
+			b.WriteString(s[start:])
+			return
+		}
 	}
 }
 
 // writeFastEscapedAttr appends s to b with &, <, >, ", and ' escaped for safe
 // double-quoted HTML attribute values inside fast-mount template serialization.
 func writeFastEscapedAttr(b *strings.Builder, s string) {
-	start := 0
-	for i := 0; i < len(s); i++ {
-		var esc string
-		switch s[i] {
-		case '&':
-			esc = "&amp;"
-		case '<':
-			esc = "&lt;"
-		case '>':
-			esc = "&gt;"
-		case '"':
-			esc = "&#34;"
-		case '\'':
-			esc = "&#39;"
-		}
-		if esc != "" {
+	if len(s) < 16 {
+		start := 0
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c > '>' {
+				continue
+			}
+			var esc string
+			switch c {
+			case '&':
+				esc = "&amp;"
+			case '<':
+				esc = "&lt;"
+			case '>':
+				esc = "&gt;"
+			case '"':
+				esc = "&#34;"
+			case '\'':
+				esc = "&#39;"
+			default:
+				continue
+			}
 			if i > start {
 				b.WriteString(s[start:i])
 			}
 			b.WriteString(esc)
 			start = i + 1
 		}
+		if start == 0 {
+			b.WriteString(s)
+		} else if start < len(s) {
+			b.WriteString(s[start:])
+		}
+		return
 	}
-	if start == 0 {
+	idx := simdfast.FindHTMLEscapeAttr(s)
+	if idx < 0 {
 		b.WriteString(s)
-	} else if start < len(s) {
-		b.WriteString(s[start:])
+		return
+	}
+	start := 0
+	for {
+		i := start + idx
+		if i > start {
+			b.WriteString(s[start:i])
+		}
+		switch s[i] {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '"':
+			b.WriteString("&#34;")
+		case '\'':
+			b.WriteString("&#39;")
+		}
+		start = i + 1
+		if start >= len(s) {
+			return
+		}
+		idx = simdfast.FindHTMLEscapeAttr(s[start:])
+		if idx < 0 {
+			b.WriteString(s[start:])
+			return
+		}
 	}
 }
 
@@ -267,7 +344,7 @@ func writeFastElement(b *strings.Builder, el *view.ElementNode) {
 			}
 		case view.DynamicAttr:
 			if strings.EqualFold(it.Name, "class") && it.Eval != nil {
-				if v := it.Eval(rx.Untracked); v != "" {
+				if v := it.Eval(rx.Untracked()); v != "" {
 					classStr = appendFastSpaceToken(classStr, v)
 				}
 			}
@@ -317,7 +394,7 @@ func writeFastElement(b *strings.Builder, el *view.ElementNode) {
 			}
 			var val string
 			if it.Eval != nil {
-				val = it.Eval(rx.Untracked)
+				val = it.Eval(rx.Untracked())
 			}
 			val, ok := sanitizeFastAttrValue(it.Name, val, false)
 			if !ok || val == "" {
@@ -333,7 +410,7 @@ func writeFastElement(b *strings.Builder, el *view.ElementNode) {
 			if !isValidFastAttr(it.Name) {
 				continue
 			}
-			if it.Eval != nil && it.Eval(rx.Untracked) {
+			if it.Eval != nil && it.Eval(rx.Untracked()) {
 				b.WriteByte(' ')
 				b.WriteString(it.Name)
 			}
@@ -371,12 +448,12 @@ func writeFastChildNode(b *strings.Builder, n view.Node) {
 		}
 	case *view.BindTextNode:
 		if cn != nil && cn.Eval != nil {
-			writeFastEscapedText(b, cn.Eval(rx.Untracked))
+			writeFastEscapedText(b, cn.Eval(rx.Untracked()))
 		}
 	case *view.BindIntNode:
 		if cn != nil && cn.Eval != nil {
 			var buf [24]byte
-			b.Write(strconv.AppendInt(buf[:0], int64(cn.Eval(rx.Untracked)), 10))
+			b.Write(strconv.AppendInt(buf[:0], int64(cn.Eval(rx.Untracked())), 10))
 		}
 	case *view.FragmentNode:
 		if cn == nil {

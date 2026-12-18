@@ -73,7 +73,7 @@ type manifestFile struct {
 	BuildHash string `json:"buildHash"`
 	Features  struct {
 		SSRMode           string `json:"ssrMode"`
-		PreWasmStreamSwap bool   `json:"preWasmStreamSwap"`
+		PreWasmStreamSwap *bool  `json:"preWasmStreamSwap"`
 	} `json:"features"`
 	Assets struct {
 		Wasm     string `json:"wasm"`
@@ -135,11 +135,22 @@ func WithStreamTimeout(d time.Duration) HandlerOption {
 	})
 }
 
-// WithPreWasmStreamSwap emits a tiny CSP-nonced inline swapper script for
-// instant pre-Wasm visual replacement of streaming Suspense boundaries.
+// WithPreWasmStreamSwap explicitly enables the tiny CSP-nonced inline swapper
+// script for instant pre-Wasm visual replacement of streaming Suspense
+// boundaries. This is enabled by default whenever a non-empty CSP nonce is
+// configured on the request, and is always omitted when no CSP nonce is set.
 func WithPreWasmStreamSwap() HandlerOption {
 	return handlerOptFn(func(c *handlerConfig) {
 		c.preWasmSwap = true
+		c.hasPreWasmSwap = true
+	})
+}
+
+// WithoutPreWasmStreamSwap disables the pre-Wasm inline streaming swapper
+// script even when CSP nonces are configured.
+func WithoutPreWasmStreamSwap() HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) {
+		c.preWasmSwap = false
 		c.hasPreWasmSwap = true
 	})
 }
@@ -211,6 +222,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		ssrMode:       SSRStream,
 		nonceFn:       defaultCSPNonce,
 		streamTimeout: defaultStreamTimeout,
+		preWasmSwap:   true,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -241,8 +253,8 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 				cfg.ssrMode = SSRStream
 			}
 		}
-		if !cfg.hasPreWasmSwap && mf.Features.PreWasmStreamSwap {
-			cfg.preWasmSwap = true
+		if !cfg.hasPreWasmSwap && mf.Features.PreWasmStreamSwap != nil {
+			cfg.preWasmSwap = *mf.Features.PreWasmStreamSwap
 		}
 	}
 
@@ -252,7 +264,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 	}
 
 	var rpcHandler http.Handler
-	if a.rpcProv != nil {
+	if a.hasRPCProvider() {
 		reg := a.RPCRegistry()
 		reg.ValidateCompleteness()
 		rpcOpts := []rpc.HTTPHandlerOption{
@@ -353,6 +365,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if cfg.ssrMode == SSRCSR {
 			rc := http.NewResponseController(w)
 			_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			defer func() {
+				_ = rc.Flush()
+				_ = rc.SetWriteDeadline(time.Time{})
+			}()
 			htmlOut := a.renderCSRShell(ctx, r, nonce, assets)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
@@ -366,6 +382,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if cfg.ssrMode == SSRBuffered {
 			rc := http.NewResponseController(w)
 			_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			defer func() {
+				_ = rc.Flush()
+				_ = rc.SetWriteDeadline(time.Time{})
+			}()
 			res, err := a.renderToStringWithOpts(ctx, r, nonce, assets)
 			if err != nil {
 				if cfg.observer != nil {
@@ -395,7 +415,12 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
-		status, err := a.renderToStreamWithOpts(ctx, w, r, nonce, assets, cfg.streamTimeout, cfg.preWasmSwap)
+		rc := http.NewResponseController(w)
+		defer func() {
+			_ = rc.Flush()
+			_ = rc.SetWriteDeadline(time.Time{})
+		}()
+		status, err := a.renderToStreamWithOpts(ctx, w, r, nonce, assets, cfg.streamTimeout, cfg.preWasmSwap && nonce != "")
 		if cfg.observer != nil {
 			cfg.observer.OnRenderEnd(ctx, status, time.Since(start), err)
 		}
@@ -416,7 +441,7 @@ func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string,
 	reqCtx := i18n.WithLocale(ctx, locale)
 	bootBytes := a.buildBootJSON(reqCtx, nil, http.StatusOK, nil, locale, assets.buildHash)
 	slots := a.buildDocumentSlots(locale, dir, nonce, nil, "", "", bootBytes, assets, "")
-	docNode := a.docFn(reqCtx, slots)
+	docNode := a.resolveDocumentFunc()(reqCtx, slots)
 	r2 := newSSRRenderer(a, nil, nil, nil, false)
 	return "<!DOCTYPE html>" + func() string {
 		var b strings.Builder
@@ -426,9 +451,17 @@ func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string,
 }
 
 func applySecurityHeaders(h http.Header, nonce string, coi bool, coep COEPMode) {
+	var scriptSrc, styleSrc string
+	if nonce != "" {
+		scriptSrc = "script-src 'self' 'nonce-" + nonce + "' 'wasm-unsafe-eval'; "
+		styleSrc = "style-src 'self' 'nonce-" + nonce + "'; "
+	} else {
+		scriptSrc = "script-src 'self' 'wasm-unsafe-eval'; "
+		styleSrc = "style-src 'self'; "
+	}
 	csp := "default-src 'self'; " +
-		"script-src 'self' 'nonce-" + nonce + "' 'wasm-unsafe-eval'; " +
-		"style-src 'self' 'nonce-" + nonce + "'; " +
+		scriptSrc +
+		styleSrc +
 		"worker-src 'self'; " +
 		"object-src 'none'; " +
 		"base-uri 'none'; " +

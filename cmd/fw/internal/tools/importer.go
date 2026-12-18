@@ -301,13 +301,13 @@ func (p *markupParser) skipWS() {
 
 func (p *markupParser) renderNode(b *strings.Builder, n markupNode, indent int, res *ImportResult) {
 	if n.isText {
-		fmt.Fprintf(b, "h.Text(%q)", n.text)
+		fmt.Fprintf(b, "h.T(%q)", n.text)
 		return
 	}
 	if n.isExpr {
 		msg := fmt.Sprintf("dynamic JSX expression {%s}", n.text)
 		res.Todos = append(res.Todos, msg)
-		fmt.Fprintf(b, "/* TODO(fw-import): %s */ h.Text(\"\")", msg)
+		fmt.Fprintf(b, "/* TODO(fw-import): %s */ h.T(\"\")", msg)
 		return
 	}
 
@@ -345,7 +345,6 @@ func (p *markupParser) renderNode(b *strings.Builder, n markupNode, indent int, 
 		case "alt":
 			args = append(args, fmt.Sprintf("h.Alt(%q)", a.value))
 		case "style":
-			args = append(args, fmt.Sprintf("/* TODO(fw-import): inline style %q */", a.value))
 			res.Todos = append(res.Todos, fmt.Sprintf("inline style %q on <%s>", a.value, n.tag))
 		default:
 			args = append(args, fmt.Sprintf("h.Attr(%q, %q)", a.name, a.value))

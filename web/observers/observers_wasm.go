@@ -38,6 +38,18 @@ func (m *Mocks) SetMediaQuery(_ string, _ bool) {}
 // SetReducedMotion is a no-op on js/wasm.
 func (m *Mocks) SetReducedMotion(_ bool) {}
 
+// SetPrefersDark is a no-op on js/wasm.
+func (m *Mocks) SetPrefersDark(_ bool) {}
+
+// SetPrefersHighContrast is a no-op on js/wasm.
+func (m *Mocks) SetPrefersHighContrast(_ bool) {}
+
+// SetViewportSize is a no-op on js/wasm.
+func (m *Mocks) SetViewportSize(_ SizeEntry) {}
+
+// SetWindowFocused is a no-op on js/wasm.
+func (m *Mocks) SetWindowFocused(_ bool) {}
+
 // SetPageVisible is a no-op on js/wasm.
 func (m *Mocks) SetPageVisible(_ bool) {}
 
@@ -234,6 +246,78 @@ func PageVisibility(ctx context.Context) rx.Read[bool] {
 	registerCleanup(ctx, func() {
 		doc.Call("removeEventListener", "visibilitychange", cb)
 		cb.Release()
+	})
+	return sig
+}
+
+// ViewportSize returns a reactive rx.Read[SizeEntry] tracking window.innerWidth
+// and window.innerHeight via the window resize event.
+func ViewportSize(ctx context.Context) rx.Read[SizeEntry] {
+	win := js.Global()
+	if win.IsUndefined() || win.IsNull() {
+		return rx.New(SizeEntry{})
+	}
+	readSize := func() SizeEntry {
+		var s SizeEntry
+		if w := win.Get("innerWidth"); w.Type() == js.TypeNumber {
+			s.Width = w.Float()
+		}
+		if h := win.Get("innerHeight"); h.Type() == js.TypeNumber {
+			s.Height = h.Float()
+		}
+		return s
+	}
+	sig := rx.New(readSize())
+	if win.Get("addEventListener").Type() != js.TypeFunction {
+		return sig
+	}
+	cb := js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		sig.Set(readSize())
+		return nil
+	})
+	win.Call("addEventListener", "resize", cb)
+	registerCleanup(ctx, func() {
+		if win.Get("removeEventListener").Type() == js.TypeFunction {
+			win.Call("removeEventListener", "resize", cb)
+		}
+		cb.Release()
+	})
+	return sig
+}
+
+// WindowFocused returns a reactive rx.Read[bool] tracking document.hasFocus()
+// and window focus/blur events.
+func WindowFocused(ctx context.Context) rx.Read[bool] {
+	win := js.Global()
+	if win.IsUndefined() || win.IsNull() {
+		return rx.New(true)
+	}
+	initial := true
+	doc := win.Get("document")
+	if !doc.IsUndefined() && !doc.IsNull() && doc.Get("hasFocus").Type() == js.TypeFunction {
+		initial = doc.Call("hasFocus").Bool()
+	}
+	sig := rx.New(initial)
+	if win.Get("addEventListener").Type() != js.TypeFunction {
+		return sig
+	}
+	onFocus := js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		sig.Set(true)
+		return nil
+	})
+	onBlur := js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		sig.Set(false)
+		return nil
+	})
+	win.Call("addEventListener", "focus", onFocus)
+	win.Call("addEventListener", "blur", onBlur)
+	registerCleanup(ctx, func() {
+		if win.Get("removeEventListener").Type() == js.TypeFunction {
+			win.Call("removeEventListener", "focus", onFocus)
+			win.Call("removeEventListener", "blur", onBlur)
+		}
+		onFocus.Release()
+		onBlur.Release()
 	})
 	return sig
 }

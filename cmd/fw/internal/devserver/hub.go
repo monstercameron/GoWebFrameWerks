@@ -31,6 +31,7 @@ type sessionState struct {
 	causal  []mcpserver.CausalEvent
 	crash   *mcpserver.CrashReport
 	sendCh  chan []byte
+	conn    net.Conn
 }
 
 // AgentHub tracks connected browser dev sessions, stores signal snapshots,
@@ -300,7 +301,7 @@ func (h *AgentHub) Reload(_ context.Context, sessionID string, hard bool) error 
 	if err != nil {
 		return err
 	}
-	msg, err := json.Marshal(map[string]any{"type": "reload", "hard": hard})
+	msg, err := json.Marshal(map[string]any{"type": "reload", "hard": hard, "preserveState": !hard})
 	if err != nil {
 		return err
 	}
@@ -470,11 +471,45 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		UserAgent:   r.UserAgent(),
 	})
 
-	h.mu.RLock()
-	st := h.sessions[sid]
-	h.mu.RUnlock()
+	h.mu.Lock()
+	st, ok := h.sessions[sid]
+	if !ok {
+		now := time.Now().UTC().Format(time.RFC3339)
+		st = &sessionState{
+			info: mcpserver.SessionInfo{
+				ID:          sid,
+				Predecessor: authMsg.Predecessor,
+				URL:         authMsg.URL,
+				UserAgent:   r.UserAgent(),
+				ConnectedAt: now,
+				LastSeenAt:  now,
+			},
+			signals: make(map[string]mcpserver.SignalSnapshot),
+			sendCh:  make(chan []byte, 16),
+		}
+		h.sessions[sid] = st
+	}
+	st.conn = conn
+	h.mu.Unlock()
+
+	var writeMu sync.Mutex
+	writeFrame := func(opcode byte, payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return writeWSFrame(conn, opcode, payload)
+	}
 
 	done := make(chan struct{})
+	defer func() {
+		_ = conn.Close()
+		<-done
+		h.mu.Lock()
+		if cur, exists := h.sessions[sid]; exists && cur == st && cur.conn == conn {
+			delete(h.sessions, sid)
+		}
+		h.mu.Unlock()
+	}()
+
 	go func() {
 		defer close(done)
 		for {
@@ -483,7 +518,7 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if op == 0x9 {
-				_ = writeWSFrame(conn, 0xA, data)
+				_ = writeFrame(0xA, data)
 				continue
 			}
 			if op != 0x1 {
@@ -507,7 +542,7 @@ func (h *AgentHub) HandleAgentWS(w http.ResponseWriter, r *http.Request) {
 		case <-done:
 			return
 		case out := <-st.sendCh:
-			if err := writeWSFrame(conn, 0x1, out); err != nil {
+			if err := writeFrame(0x1, out); err != nil {
 				return
 			}
 		}

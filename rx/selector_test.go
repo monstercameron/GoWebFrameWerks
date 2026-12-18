@@ -21,7 +21,7 @@ func TestSelectorO1Fanout(t *testing.T) {
 	for i := 0; i < rows; i++ {
 		id := i + 1
 		idx := i
-		rx.Watch(ctx, func(tr *rx.Track) {
+		rx.WatchSync(ctx, func(tr *rx.Track) {
 			runs[idx]++
 			active[idx] = sel.Is(tr, id)
 		})
@@ -51,5 +51,23 @@ func TestSelectorO1Fanout(t *testing.T) {
 	}
 	if totalExtra != 3 {
 		t.Fatalf("total extra watcher runs = %d, want 3 (1 + 2)", totalExtra)
+	}
+}
+
+func BenchmarkSelector1000Mount(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		ctx, root := rx.NewRootContext(context.Background())
+		selected := rx.New(0)
+		sel := rx.NewSelector(ctx, selected.Get)
+		var sink bool
+		for i := 0; i < 1000; i++ {
+			id := i + 1
+			rx.WatchSync(ctx, func(tr *rx.Track) {
+				sink = sel.Is(tr, id)
+			})
+		}
+		_ = sink
+		root.Dispose()
 	}
 }

@@ -51,18 +51,13 @@ func (s *FrameScheduler) Subscribe(fn func(dtMs float64) (keepAlive bool)) (canc
 	id := s.nextID
 	sub := &subscriber{id: id, fn: fn}
 	s.subs = append(s.subs, sub)
-	needSchedule := !s.scheduled
-	if needSchedule {
+	if !s.scheduled {
 		s.ensureFuncLocked()
 		s.scheduled = true
 		s.prevTs = 0
+		s.scheduleRAFLocked()
 	}
-	rafFunc := s.rafFunc
 	s.mu.Unlock()
-
-	if needSchedule {
-		s.scheduleRAF(rafFunc)
-	}
 
 	return func() {
 		s.mu.Lock()
@@ -141,23 +136,15 @@ func (s *FrameScheduler) ensureFuncLocked() {
 	})
 }
 
-func (s *FrameScheduler) scheduleRAF(cb js.Func) {
+func (s *FrameScheduler) scheduleRAFLocked() {
+	if s.closed || !s.scheduled {
+		return
+	}
 	rafFn := js.Global().Get("requestAnimationFrame")
 	if rafFn.Type() != js.TypeFunction {
 		return
 	}
-	id := rafFn.Invoke(cb)
-	s.mu.Lock()
-	if s.scheduled && !s.closed {
-		s.rafID = id
-	} else if !id.IsUndefined() && !id.IsNull() {
-		s.mu.Unlock()
-		if cancelFn := js.Global().Get("cancelAnimationFrame"); cancelFn.Type() == js.TypeFunction {
-			cancelFn.Invoke(id)
-		}
-		return
-	}
-	s.mu.Unlock()
+	s.rafID = rafFn.Invoke(s.rafFunc)
 }
 
 func (s *FrameScheduler) tick(ts float64) {
@@ -204,10 +191,8 @@ func (s *FrameScheduler) tick(ts float64) {
 		s.mu.Unlock()
 		return
 	}
-	rafFunc := s.rafFunc
+	s.scheduleRAFLocked()
 	s.mu.Unlock()
-
-	s.scheduleRAF(rafFunc)
 }
 
 // AnimationHandle controls a running Web Animations API (WAAPI) animation.
@@ -288,13 +273,9 @@ func (h *AnimationHandle) OnFinish(fn func()) {
 		h.releaseCallbacks(false)
 		return nil
 	})
-	anim := h.anim
-	finishFunc := h.finishFunc
-	cancelFunc := h.cancelFunc
+	h.anim.Set("onfinish", h.finishFunc)
+	h.anim.Set("oncancel", h.cancelFunc)
 	h.mu.Unlock()
-
-	anim.Set("onfinish", finishFunc)
-	anim.Set("oncancel", cancelFunc)
 }
 
 // Cancel immediately cancels the animation and releases any registered callbacks.

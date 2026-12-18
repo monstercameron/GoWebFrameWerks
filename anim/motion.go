@@ -9,7 +9,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var reducedMotionKey = rx.NewContextKey[*rx.Signal[bool]]("anim.reducedMotion")
+var reducedMotionKey = rx.NewKey[*rx.Signal[bool]]()
 
 // WithReducedMotion binds a reactive reduced-motion override signal into ctx
 // for deterministic testing and testkit simulation.

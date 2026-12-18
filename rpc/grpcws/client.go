@@ -515,7 +515,15 @@ func (c *Client) openStream(ctx context.Context, fullMethod string) (*clientStre
 	c.mu.Unlock()
 
 	if ctx.Done() != nil {
-		cs.stopWatch = context.AfterFunc(ctx, cs.cancelByContext)
+		stop := context.AfterFunc(ctx, cs.cancelByContext)
+		cs.mu.Lock()
+		if cs.remoteDone || cs.localClosed {
+			cs.mu.Unlock()
+			stop()
+		} else {
+			cs.stopWatch = stop
+			cs.mu.Unlock()
+		}
 	}
 
 	if err := c.sendFrame(Frame{StreamID: id, Type: FrameOpen, Payload: openBytes}); err != nil {
@@ -562,11 +570,10 @@ func (s *clientStream) enqueueData(payload []byte) {
 
 func (s *clientStream) finishRemote(tp TrailersPayload) {
 	s.finished.Store(true)
-	if s.stopWatch != nil {
-		s.stopWatch()
-	}
 
 	s.mu.Lock()
+	stop := s.stopWatch
+	s.stopWatch = nil
 	if !s.remoteDone {
 		s.remoteDone = true
 		s.trailers = tp.Trailers
@@ -579,16 +586,18 @@ func (s *clientStream) finishRemote(tp TrailersPayload) {
 		}
 	}
 	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 	s.notify()
 }
 
 func (s *clientStream) finishReset(code Code) {
 	s.finished.Store(true)
-	if s.stopWatch != nil {
-		s.stopWatch()
-	}
 
 	s.mu.Lock()
+	stop := s.stopWatch
+	s.stopWatch = nil
 	if !s.remoteDone {
 		s.remoteDone = true
 		if s.termErr == nil {
@@ -596,16 +605,18 @@ func (s *clientStream) finishReset(code Code) {
 		}
 	}
 	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 	s.notify()
 }
 
 func (s *clientStream) failTransport(st *Status) {
 	s.finished.Store(true)
-	if s.stopWatch != nil {
-		s.stopWatch()
-	}
 
 	s.mu.Lock()
+	stop := s.stopWatch
+	s.stopWatch = nil
 	if !s.remoteDone {
 		s.remoteDone = true
 		if s.termErr == nil {
@@ -613,6 +624,9 @@ func (s *clientStream) failTransport(st *Status) {
 		}
 	}
 	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 	s.notify()
 }
 
@@ -624,6 +638,7 @@ func (s *clientStream) cancelByContext() {
 	st, _ := FromError(s.ctx.Err())
 
 	s.mu.Lock()
+	s.stopWatch = nil
 	if !s.remoteDone {
 		s.ctxErr = st
 		s.remoteDone = true
@@ -643,12 +658,14 @@ func (s *clientStream) cancelByContext() {
 }
 
 func (s *clientStream) closeLocal() error {
-	if s.stopWatch != nil {
-		s.stopWatch()
-	}
 	s.mu.Lock()
+	stop := s.stopWatch
+	s.stopWatch = nil
 	if s.localClosed {
 		s.mu.Unlock()
+		if stop != nil {
+			stop()
+		}
 		return nil
 	}
 	s.localClosed = true
@@ -659,6 +676,9 @@ func (s *clientStream) closeLocal() error {
 		}
 	}
 	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 	s.notify()
 
 	s.client.removeStream(s.id)
@@ -932,9 +952,12 @@ func (s *ClientStream[Req, Resp]) CloseAndRecv() (Resp, error) {
 		}
 		return zero, err
 	}
-	if _, tailErr := s.cs.recvRaw(); tailErr != nil && !errors.Is(tailErr, io.EOF) {
+	if extra, tailErr := s.cs.recvRaw(); tailErr != nil && !errors.Is(tailErr, io.EOF) {
 		_ = s.cs.closeLocal()
 		return zero, tailErr
+	} else if tailErr == nil && extra != nil {
+		_ = s.cs.closeLocal()
+		return zero, NewStatus(Internal, "client stream received multiple response messages")
 	}
 	return s.respCodec.Unmarshal(rawResp)
 }

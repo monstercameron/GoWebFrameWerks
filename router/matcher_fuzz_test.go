@@ -34,7 +34,7 @@ func FuzzParsePatternAndMatch(f *testing.F) {
 					}
 				}
 			}()
-			m.Handle(pattern, func(context.Context, *router.Context) h.Node { return h.Text("ok") })
+			m.Handle(pattern, func(context.Context, *router.Context) h.Node { return h.T("ok") })
 		}()
 		_, _ = m.Resolve(context.Background(), reqPath)
 	})

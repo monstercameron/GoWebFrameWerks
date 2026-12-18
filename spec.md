@@ -1,9 +1,31 @@
-# GoWebFrameWerks — Technical Specification (v1.0 Architecture)
+# GoWebFrameWerks — Technical Specification (v1.2.0)
 
-> **Status:** v1.0 Architecture Specification (backed by Go unit/fuzz/Wasm tests and Chromium measurement gates in `bench/vs-react` and `bench/e2e`)  
-> **Date:** December 17, 2026  
-> **Module Path:** `github.com/monstercameron/GoWebFrameWerks` *(working import root: `gowebframewerks`)*  
-> **Companion Docs:** [idea.md](./idea.md) · [research/GOLANG.md](./research/GOLANG.md) · [docs/review-fixes.md](./docs/review-fixes.md)
+> **Status:** `v1.2.0` Normative Technical Specification — Tier-1 Core APIs frozen under SemVer 2.0.0 (`scripts/ci apidiff`, 11 packages, with `--forbid-additive`/`--enforce-semver-patch` patch-release guard); backed by formal TLA+ reactivity semantics (`formal/rxmodel/RxScheduler.tla` & `RxInbox.tla`), SolidJS/React conformance suites (`testkit/conformance/`), Go unit/fuzz/Wasm tests, 101-payload differential Chromium mXSS verification (`bench/e2e/mxss-diff.mjs`), and real-browser measurement gates (`bench/vs-react`, `bench/hydration`, `bench/e2e`)
+> **Date:** December 18, 2026
+> **Module Path:** `github.com/monstercameron/GoWebFrameWerks`
+> **Companion Docs:** [docs/v1-scope.md](./docs/v1-scope.md) · [docs/API_DESIGN_POLICY.md](./docs/API_DESIGN_POLICY.md) · [docs/CLAIMS_LEDGER.md](./docs/CLAIMS_LEDGER.md) · [docs/XSS_SAFETY_PROOF.md](./docs/XSS_SAFETY_PROOF.md) · [COMPATIBILITY.md](./COMPATIBILITY.md) · [SUPPORT.md](./SUPPORT.md) · [docs/error-codes.md](./docs/error-codes.md) · [notes/DEVLOG.md](./notes/DEVLOG.md) · [notes/review-fixes.md](./notes/review-fixes.md) · [notes/idea.md](./notes/idea.md) · [notes/research/GOLANG.md](./notes/research/GOLANG.md)
+
+### Feature Status & Normative Conformance Matrix (`v1.2.0`)
+
+Every normative `MUST` requirement in this specification maps to an explicit `v1.2.0` stability status and an automated verification artifact:
+
+| Section | Feature & Normative Guarantee | v1.2 Status | Enforcing Test / Artifact |
+| --- | --- | --- | --- |
+| §2.1–2.2 | Zero external deps in root `go.mod`; zero `reflect`/`fmt`/`regexp`/`net/http` in `js/wasm` core DAG | **Stable** | [scripts/ci/main.go](./scripts/ci/main.go) (`hygiene`, `wasm-deps`, `wasm-test`), [scripts/ci/main_test.go](./scripts/ci/main_test.go) |
+| §3.1–3.5 | Glitch-free 2-phase push–pull reactivity (`rx`), `Owner` LIFO disposal, `rx.Store[T]` + lenses (`NewStore`, `NewLens`, `ComposeLens`, `Field`, `KeyedField`), `rx.History[T]`, `rx.AutoSave`, `rx.AfterCommit`, owner-scoped timers, `KeyedList`, `Selector`, `Resource`, `Action`, scoped DI | **Stable** | [formal/rxmodel/RxScheduler.tla](./formal/rxmodel/RxScheduler.tla), [formal/rxmodel/RxInbox.tla](./formal/rxmodel/RxInbox.tla), [formal/rxmodel/diff_fuzz_test.go](./formal/rxmodel/diff_fuzz_test.go), [testkit/conformance/solid_reactivity_test.go](./testkit/conformance/solid_reactivity_test.go), [rx/rx_test.go](./rx/rx_test.go), [rx/store_test.go](./rx/store_test.go), [rx/history_test.go](./rx/history_test.go) |
+| §3.6 | Same-binary multi-core Web Worker pool (`parallel`), `Transferable` `Bytes`, `SyncList`, `WithMinWorkers`, `FallbackSignal`, optional `SharedRing` | **Experimental** | [parallel/](./parallel/), [bench/e2e/run-e2e.mjs](./bench/e2e/run-e2e.mjs) (worker 0-extra-fetch & `/coi` checks), [bench/worker-bench/](./bench/worker-bench/) |
+| §4.1–4.5 | Sealed `...h.Item` HTML/SVG builders, **99 typed DOM event helpers** (complete W3C Mouse/Right-Click/Pointer/Focus/Composition/Form/Drag/Touch/Scroll/Animation/Transition/Popover/Media events + `h.On`/`OnDocument`/`OnWindow`/`Shortcut`), `h.Group`, `BindValueTo`/`BindCheckedTo`/`BindSelectTo`, control flow (`If`/`Switch`/`For`/`Await`/`Suspense`/`ErrorBoundary`/`Portal`), XSS-closed sinks | **Stable** | [h/h_test.go](./h/h_test.go), [h/events_coverage_test.go](./h/events_coverage_test.go), [h/mouse_events_test.go](./h/mouse_events_test.go), [testkit/mouse_events_test.go](./testkit/mouse_events_test.go), [testkit/conformance/solid_control_flow_test.go](./testkit/conformance/solid_control_flow_test.go), [sanitize/mxss_corpus_test.go](./sanitize/mxss_corpus_test.go), [bench/e2e/mxss-diff.mjs](./bench/e2e/mxss-diff.mjs), [docs/XSS_SAFETY_PROOF.md](./docs/XSS_SAFETY_PROOF.md) |
+| §5.1–5.3 | 7-layer `@layer` typed CSS (`css`), 64-bit hashes, bare `css.Rule` as `h.Item`, `css.Tokens`, `css.Background`, `css.FontFamily`, `[hidden]` reset, per-element `css.When`, Strict-CSP `BindPx`/`BindPercent`/`BindProp`, `ValidateCSSValue` | **Stable** | [css/css_fuzz_test.go](./css/css_fuzz_test.go), [css/reset_hidden_test.go](./css/reset_hidden_test.go), [app/xss_sink_fuzz_test.go](./app/xss_sink_fuzz_test.go) |
+| §5 (Companion) | Tailwind-compatible utility parser & typed rules (`css/tw`) with arbitrary `[...]` values, gradients (`bg-gradient-to-*`/`from-*`/`via-*`/`to-*`), and `aria-*` variants | **Experimental** | [css/tw/tw_test.go](./css/tw/tw_test.go), [css/tw/tw_variants_gradients_test.go](./css/tw/tw_variants_gradients_test.go) |
+| §6.0–6.4 | `app` SSR (`RenderToString`/`RenderToStream`), O(N) hydration with live input adoption, Pre-Boot Input Event Replay, **Partial Islands (`app.Island`, `app.MountIslands`)**, `RouteCache` (tags + SWR), `ConcurrencyGate`, `MicroCache`, `CSPReportHandler`, `SetHydrationFallbackObserver`, Strict CSP, `EscapeBootJSON`, fast-mount escaping, rolling deploys | **Stable** | [app/ssr_test.go](./app/ssr_test.go), [app/stream_test.go](./app/stream_test.go), [app/island_test.go](./app/island_test.go), [app/ssr_cache_native_test.go](./app/ssr_cache_native_test.go), [app/boot_replay_test.go](./app/boot_replay_test.go), [app/csp_report_native_test.go](./app/csp_report_native_test.go), [app/hydration_observer_test.go](./app/hydration_observer_test.go), [bench/e2e/run-e2e.mjs](./bench/e2e/run-e2e.mjs) |
+| §7 | `net/http.ServeMux`-aligned `router`, `TypedRoute[P]`, `QueryInt`/`Float`/`Bool`/`Enum`, `PrefetchOnIntent`, `GuardAutoSave`/`GuardDirty`, `LayoutWithError`, default 404, guards, `SafeLocalRedirect`, `LoadedPage`, `KeepAlive`, `LazyBinary` handoff | **Stable** (`LazyBinary`: **Experimental**) | [router/router_test.go](./router/router_test.go), [router/typed_test.go](./router/typed_test.go), [router/autosave_guard_test.go](./router/autosave_guard_test.go), [router/diff_fuzz_test.go](./router/diff_fuzz_test.go), [router/lazy_binary_test.go](./router/lazy_binary_test.go) |
+| §8.1–8.2 | Zero-codegen typed `rpc` (`Query`/`Action`/`Stream`/`RegisterUpload`, rate limiting, load shedding, circuit breaker, retry budget, W3C `traceparent`, Prometheus metrics, batching, server cache, optimistic rollback, tagged invalidation, `PagedQuery`, bounded SSE, `SyncStreamList`, CSRF, `MaxBytesReader`) & `rpc/grpcws` | **Stable** (`rpc/grpcws`: **Experimental**) | [rpc/rpc_fuzz_test.go](./rpc/rpc_fuzz_test.go), [rpc/traffic_test.go](./rpc/traffic_test.go), [rpc/enhancements_test.go](./rpc/enhancements_test.go), [rpc/sync_stream_test.go](./rpc/sync_stream_test.go), [rpc/grpcws/](./rpc/grpcws/) |
+| §9.1–9.3 | `a11y` 12 headless widgets (`Dialog` + `InitialFocus`, `Menu` + outside-click/focusout, `Menubar`, `Listbox`, `Toolbar`, `Combobox`, `Tabs`, `Tooltip`, `Accordion`, `ToastManager`, `ContextMenu`, `SortableList`, `DatePicker`), `head` (`Preload`/`Alternate`/`Robots`), `validate` (`Pattern`/`URL`/`OneOf`/`EqualsField`/`AsyncValidator`/`FieldArray`), `sanitize` | **Stable** | [a11y/a11y_test.go](./a11y/a11y_test.go), [a11y/widgets_test.go](./a11y/widgets_test.go), [a11y/new_widgets_test.go](./a11y/new_widgets_test.go), [a11y/datepicker_test.go](./a11y/datepicker_test.go), [head/](./head/), [validate/](./validate/), [sanitize/mxss_corpus_test.go](./sanitize/mxss_corpus_test.go) |
+| §9.1–9.3 | `web/*` browser suite (`interop.SafeGet` & Strict-CSP `Widget` + 4 reference wrappers in `examples/13-js-widget-wrappers`, `web/crypto` AES-GCM/ECDSA/PBKDF2/HKDF, `web/device` File System Access pickers, `storage.Draft`/`Estimate`/`Persist`, `idb.Collection`/`KeyRange`/`VersionedCodec`/`sync.Collection`, `realtime.TabBus`/`LeaderElection`/`Presence`), `anim` (`DragSpring`/`ScrollTimeline`), `virtual` (`List`/`Grid`/`DataGrid`), `i18n` (ICU `select`/`LazyCatalog`), `flags` (remote `Source`/`ExposureEvent`) | **Experimental** | [web/interop/](./web/interop/), [examples/13-js-widget-wrappers/](./examples/13-js-widget-wrappers/), [web/crypto/](./web/crypto/), [web/device/](./web/device/), [web/storage/](./web/storage/), [web/realtime/](./web/realtime/), [anim/](./anim/), [virtual/](./virtual/), [i18n/](./i18n/), [flags/](./flags/) |
+| §10.1–10.5 | In-Page DevTools Overlay & Heap Monitor (`devtools`), VS Code Extension (`editors/vscode/`), `cmd/fw` CLI (state-preserving HMR, `fw fix`, `fw workbench`, per-route `fw size`, A11Y/TW/blocking-handler `fw vet`, 5-pillar `fw doclint`, loopback-hardened MCP CRUD + `fw_verify_headless`), canonical `FW-*` error ratchets | **Shipped (`v1.1+`)** / **Experimental** | [devtools/](./devtools/), [editors/vscode/](./editors/vscode/), [internal/errcode/ratchet_test.go](./internal/errcode/ratchet_test.go), [cmd/fw/](./cmd/fw/), [.github/workflows/ci.yml](./.github/workflows/ci.yml) |
+| §11.1–11.2 | `testkit` headless harness (`MultiTab`, `BlockStorage`, full Mouse/Right-Click helpers), 5,000-iter leak soak, `replay/` + `FlightRecorder`, Deterministic UI Simulation (`sim/`), `scripts/mutate` (4-pkg CI mutation gate), `bench/e2e` (`run-e2e.mjs` 12/12 + WCAG A11y audit, `mxss-diff.mjs`, `visual-diff.mjs`, `soak.mjs`), Chromium + Firefox + WebKit E2E | **Stable** (`replay`, `sim`: **Shipped**) | [testkit/soak_test.go](./testkit/soak_test.go), [testkit/mouse_events_test.go](./testkit/mouse_events_test.go), [replay/flight_test.go](./replay/flight_test.go), [sim/sim_test.go](./sim/sim_test.go), [scripts/mutate/](./scripts/mutate/), [bench/e2e/](./bench/e2e/) |
+| §12 | `auth/` (HMAC sessions, `AccountLockout`, WebAuthn Passkeys), Typed Server SQL Bridge (`db/`), CycloneDX SBOM + SLSA build provenance (`release.yml`), `verify-bench-commit`, strict patch-version `apidiff`, `claims-check`, `simd-test`, `bench/ssr-load`, `bench/hydration`, `bench/worker-bench`, `bench/agent-eval` | **Shipped (`v1.1+`)** / **Stable** | [auth/auth_test.go](./auth/auth_test.go), [auth/passkey_test.go](./auth/passkey_test.go), [db/db_test.go](./db/db_test.go), [scripts/ci/release_gates_test.go](./scripts/ci/release_gates_test.go), [bench/agent-eval/](./bench/agent-eval/), [docs/CLAIMS_LEDGER.md](./docs/CLAIMS_LEDGER.md) |
+| §14 | `ext/sqlite`, `ext/desktop`, `ext/otel`, standalone browser DevTools extension (`devtools-extension`), TinyGo Tier-2 CI, **WebGL / WebGPU / WebRTC (Tier 3)** | **Planned** | Non-blocking for `v1.x` (see §14 Roadmap; use `web/interop.Widget` for WebGL/WebGPU/WebRTC in `v1.x`) |
 
 ---
 
@@ -16,28 +38,28 @@
 3. **Compile-checked Typed CSS (`css`)** — deterministic 7-layer `@layer` cascade with pre-declared `fw-when.p0..p7` / `fw-when-state.p0..p7` sublayers, 64-bit hashed classes, reactive `css.When` & `css.Bind*`, zero raw `h.Class(string)` sprawl, and explicit auditable escape hatches for the unavoidable 5%.
 4. **Go 1.22+ `net/http.ServeMux`-aligned routing (`router`)** — flattened global stdlib path-pattern matcher (`/{$}`, `/{id}`, `/{path...}`) with conflict panics, intentional canonical trailing-slash folding (`/dashboard/` → `/dashboard`), orthogonal persistent nested layouts, blocking loaders vs. deferred streaming `Suspense`, manual scroll restoration, and History/Hash modes.
 5. **Zero-codegen typed RPC (`rpc`)** — explicit `*rpc.Registry`, `POST`-by-default `rpc.Query` / `rpc.Action` / `rpc.Stream`, unified HTTP + SSR in-process middleware, CSRF protection, `MaxBytesReader`, sanitized 5xx errors, client query cache/SWR/dedup, default `encoding/json` codec plus pluggable zero-reflection `rpc.WithCodec(...)` and `rpc/grpcws`.
-6. **Complete native browser platform suite (`web/*`)** — reactive pure-Go `syscall/js` wrappers for `CacheStorage`, `localStorage`/`IndexedDB`/`OPFS`, PWA/Service Workers, `WebSocket`/SSE/`BroadcastChannel`/`WebRTC`, observers, device/media/graphics/WebGPU, `Intl`, and Web Workers—0 bytes linked when unused.
+6. **Complete native browser platform suite (`web/*`)** — reactive pure-Go `syscall/js` wrappers for `CacheStorage`, `localStorage`/`IndexedDB`/`OPFS`, PWA/Service Workers, `WebSocket`/SSE/`BroadcastChannel`, observers, device/media, Canvas 2D/`rAF`/WAAPI/View Transitions, `Intl`, Strict-CSP `web/interop`, and Web Workers—0 bytes linked when unused *(WebGL, WebGPU, and WebRTC are **Planned (Tier 3 / post-v1)**; use `web/interop.Widget` in `v1.x`)*.
 7. **Stateful, GPU-composited animations (`anim`)** — zero-re-render spring signals, reversible `Presence`, 4-phase batched WAAPI `ForFLIP` (with `PopLayout` & mid-exit re-adoption), and native View Transitions.
 8. **Native Goroutines & True Multi-Core Browser Parallelism (`parallel`)** — native Go goroutines work everywhere for concurrency, and `parallel` delivers **true multi-core OS-thread parallelism** in both native Go (direct goroutines) and browsers (self-spawning same-binary Web Worker pool receiving the pre-compiled `WebAssembly.Module`—**0 extra `.wasm` downloads**, zero-copy `Transferable` buffers, optional `SharedArrayBuffer` under `COOP`/`COEP`, and closed reactive deltas straight into `rx.Signal`/`rx.KeyedList`).
 9. **LLM-first DevX & Full MCP CRUD (`cmd/fw`)** — minimal-impact in-place `.wasm` hot swap with `SignalRegistry`, hardened loopback MCP control plane with typed CRUD over configs/features/flags/Go AST/live signals, structured `go build -json` errors, 3-bucket auto-symbolicated stack traces, reactive causal traces, multi-lane testing, and a 6-layer `.wasm` size-crushing pipeline.
 
-### Explicit Non-Goals for v1.0
+### Explicit Non-Goals for v1.1.0
 - No `.templ` / JSX / custom template DSL or custom LSP.
 - No file-system route codegen or `//magic:comment` RPC generators.
 - No shared-heap pointer sharing across arbitrary raw `go func()` closures in `js/wasm` (upstream Go's Wasm compiler runs raw goroutines on 1 thread; true multi-core parallelism in browsers is provided through `parallel`'s Web Worker pool + typed message/Transferable/`SharedArrayBuffer` channels).
-- No partial-island 0 KB Wasm hydration mode in v1.0 (deferred to v1.2+ after monolithic CSR+SSR+hydration is battle-tested).
-- No heavy external dependencies in the root `go.mod` (`cmd/fw`, `ext/sqlite`, `ext/desktop`, `ext/otel` live in isolated `go.mod` modules).
+- No automatic JS bundler-style dynamic Go module splitting at runtime (standard Go `js/wasm` links one `.wasm` binary per entrypoint; use `app.Island` / `app.MountIslands` for selective island hydration, multi-binary area splitting + `router.LazyBinary`, and streaming SSR).
+- No heavy external dependencies in the root `go.mod` (`cmd/fw` lives in an isolated `go.mod`; future `ext/*` adapters in §14 will likewise live in isolated modules).
 
 ---
 
 ## 2. Toolchain, Build-Tag Matrix & Acyclic Package Architecture
 
 ### 2.1 Dual-Target Go & TinyGo Policy + 3-State Build-Tag Matrix
-- **Server & CLI (`//go:build !js || !wasm`):** Targets **Go 1.27+** (`go 1.27.0`); leverages `os.Root`, `testing/synctest`, Go 1.27's default `goroutineleak` pprof profile (enabled out-of-the-box without `GOEXPERIMENT`), `http.Protocols`/`http.HTTP2Config`, and Go 1.27 inferred type-argument/generic features already shipped in the toolchain.
+- **Server & CLI (`//go:build !js || !wasm`):** Targets **Go 1.25+** (`go 1.25.0` minimum in `go.mod`); leverages `os.Root`, `http.CrossOriginProtection`, `testing/synctest`, and `http.Protocols`/`http.HTTP2Config`. On Go 1.26+/1.27+ toolchains, `testkit` automatically activates `pprof.Lookup("goroutineleak")` when available.
 - **Client & Shared Core (`rx`, `h`, `css`, `router`, `parallel`, `app`, `anim`, `web/*`, `rpc/grpcws`):**
-  - **Tier-1 Primary Target (`GOOS=js GOARCH=wasm`):** Compiles cleanly under standard Go 1.27+ `GOOS=js GOARCH=wasm go build` (builder optionally passes `GOEXPERIMENT=nojsonv2` when targeting Go 1.27 builds to trim `encoding/json/v2` runtime code). Core client packages (`rx`, `h`, `css`, `router`, `app`, `a11y`, `anim`, `virtual`, `i18n`, `parallel`, `rpc/grpcws`, `sanitize`, `flags`, `head`, `validate`, `web/*`) carry **zero** `reflect`, `fmt`, `regexp`, `net/http`, `encoding/json`, or `runtime/debug` imports.
+  - **Tier-1 Primary Target (`GOOS=js GOARCH=wasm`):** Compiles cleanly under standard Go 1.25+ `GOOS=js GOARCH=wasm go build` (builder optionally passes `GOEXPERIMENT=nojsonv2` when supported by the installed toolchain). Core client packages (`rx`, `h`, `css`, `router`, `app`, `a11y`, `anim`, `virtual`, `i18n`, `parallel`, `rpc/grpcws`, `sanitize`, `flags`, `head`, `validate`, `web/*`) carry **zero** `reflect`, `fmt`, `regexp`, `net/http`, `encoding/json`, or `runtime/debug` imports.
   - **RPC Codec Transparency:** Importing `rpc` with its default JSON codec uses Go's stdlib `encoding/json` (which pulls `reflect`, `fmt`, and `encoding/json` into the client binary). Apps requiring strictly zero-`reflect` client RPC transport opt into `rpc.WithCodec(...)` with a manual `rx.Codec` or use `rpc/grpcws`.
-  - **Tier-2 Optional Target (TinyGo):** `tinygo build -target=wasm -opt=z` (TinyGo 0.45+) is a **Tier-2 optional target** for small subset apps that avoid unsupported stdlib/scheduler features; standard Go 1.27+ `js/wasm` is the authoritative Tier-1 release target.
+  - **Tier-2 Future Target (TinyGo — Planned, Not Wired in CI):** `tinygo build -target=wasm -opt=z` is a **planned post-1.x goal** (see §14); **no GitHub Actions workflow currently compiles or tests under TinyGo**. Standard Go 1.25+ `js/wasm` is the sole verified Tier-1 target in `v1.1.0`.
   - **Strict Build-Tag Isolation:** `app.Handler`, `RenderToString`, `RenderToStream`, `app.WithLogger`, rolling-deploy server options, and all `net/http` server types live strictly in `//go:build !js || !wasm` files. Wasm-only escape hatches (`ElRef.JS()`, `Event.Raw()`) live strictly in `//go:build js && wasm` files. Client `rpc` uses browser `window.fetch` directly via `syscall/js`, and `__fw_boot` uses browser `JSON.parse` (`0 KB` Go JSON in minimal apps).
   - **One Exported API, Two Implementations:** Platform-bound packages (`app`, `web/*`) split uniformly into `_wasm.go` (`//go:build js && wasm`) and `_native.go` (`//go:build !js || !wasm`) so every app compiles and runs deterministically under native `go test ./...` (and `-race` on supported hosts).
 - **3-State Build-Tag Matrix (Zero Ambiguity):**
@@ -55,42 +77,52 @@ github.com/monstercameron/GoWebFrameWerks/
   internal/view/      # Sealed UI descriptor types shared by h, css, router, anim, app
   internal/devhook/   # Zero-cost no-op stubs outside -tags fwdev; hooks SignalRegistry, causal trace, devtools
   internal/errcode/   # Single-source FW-* error code registry (tag-free stdlib)
-  rx/                 # Runtime, Owner, Track, Codec, Signal, Memo, Effect, Batch, KeyedList, Resource, Action, Provide/Use
+  rx/                 # Runtime, Owner, Track, Codec, Signal, Memo, Store/Lens/Field, Effect, Batch, KeyedList, Resource, Action, Provide/Use
   parallel/           # Native multi-core goroutines (!wasm) & same-binary Web Worker pool (js/wasm): Registry, Pool, Define, DefineStream, Map, SyncList, Bytes, SharedRing
   h/                  # Sealed ...h.Item builders, Event, ElRef, Bind*, If/IfElse/Unless/Maybe/Switch/For/Await/Suspense/ErrorBoundary/Portal
-  css/                # 7-layer @layer typed CSS, Style, When, Bind*, Reset, Theme, Keyframes, SSR Sink + CSSOM runtime
+  css/                # 7-layer @layer typed CSS, Style, bare Rule as h.Item, When, Bind*, Reset, Theme, Keyframes, SSR Sink + CSSOM runtime
   router/             # Flattened ServeMux-aligned Mux, Layout, Prefix, Guard, Page, Loaded, LoadedPage, KeepAlive, Link, History/Hash
-  rpc/                # Registry, Registrar, Procedure, Query, Action, Stream, Handle, Use, StatusError, SetCookie, Upload, QueryCache, CSRF
-  app/                # App, Mount/MountContext, Anchor/Marker Hydration, RenderToString, RenderToStream, Handler, NewServer, Go, Crash Containment
+  rpc/                # Registry, Registrar, Procedure, Query, Action, Stream, Handle, WithMiddleware, ActionDef.Bind, StatusError, SetCookie, Upload, QueryCache, CSRF
+  app/                # App, Mount/MountContext, Island/MountIslands, Anchor/Marker Hydration, RenderToString, RenderToStream, Handler, NewServer, Go, Crash Containment
   anim/               # SpringSignal, Presence, ForFLIP (PopLayout + WAAPI), MotionPreference, ViewTransition helpers
-  testkit/            # Headless TestDOM, SSR+Hydration verifier, fake clock, RPC/web/* fakes, leak assertions
+  auth/               # Zero-dep CookieCodec sessions, SessionState, RequireAuth, AccountLockout, WebAuthn Passkeys
+  db/                 # Zero-codegen typed database/sql server query bridge (empty stub on js/wasm)
+  sim/                # Deterministic multi-seed UI simulation harness with delta-debugging trace shrinking
+  testkit/            # Headless TestDOM, SSR+Hydration verifier, fake clock, RPC/web/* fakes, MultiTab, BlockStorage, leak assertions
 
   web/
     cache/            # Native CacheStorage (window.caches) + CacheStrategy (CacheFirst / SWR / NetworkFirst)
     storage/          # LocalSignal/SessionSignal (cross-tab, codec, versioned), OPFS, Cookie
     storage/idb/      # Typed IndexedDB (Migration/Upgrader, sync Tx + Fut/Then, auto onversionchange, VersionOutdated signal)
     pwa/              # Service Worker (UpdateAvailable, ApplyUpdate), Manifest, CachePlan, InstallPrompt, Online, MutationQueue, ClearUserCaches
-    realtime/         # WebSocket, EventSource (SSE), BroadcastChannel, MessageChannel, WebRTC
+    realtime/         # WebSocket, EventSource (SSE), BroadcastChannel, TypedChannel, LeaderElection, Presence (WebRTC: Planned Tier 3 / post-v1)
     observers/        # Reactive IntersectionObserver, ResizeObserver, MutationObserver, MediaQuery, ReducedMotion, PageVisibility
     device/           # Clipboard, Notifications, Geolocation, FilePicker/FS Access/BindFiles/Blob, Share, Fullscreen, WakeLock, Permissions, Gamepad
-    graphics/         # Canvas 2D, WebGL, WebGPU, shared rAF ticker, View Transitions, WAAPI
+    graphics/         # Canvas 2D, shared rAF ticker, View Transitions, WAAPI (WebGL/WebGPU: Planned Tier 3 / post-v1)
     crypto/           # Web Crypto (crypto.subtle) + native stdlib parity
-    intl/             # Browser Intl formatting & pluralization
+    intl/             # Browser Intl formatting, pluralization, Collator, ListFormat & Segmenter
+    locks/            # Web Locks API (navigator.locks) shared/exclusive locks with native RW manager parity
+    media/            # MediaDevices, MediaRecorder, Web Audio & speech synthesis helpers
+    push/             # Web Push subscriptions & VAPID helpers
+    scheduler/        # Prioritized Task Scheduling (scheduler.postTask / yield) & idle callbacks
+    vitals/           # Core Web Vitals (LCP, INP, CLS, FCP, TTFB) & PerformanceObserver telemetry
     workers/          # Dedicated/Shared Web Workers, MessagePort, Transferable (low-level browser primitives & separate-artifact worker.<hash>.wasm)
+    interop/          # Strict-CSP JS script loader & third-party widget lifecycle bridge
 
-  a11y/               # Deterministic UseID, FocusTrap (+ RestoreFocus/inert), Announce, SkipLink
+  css/tw/             # Tailwind-compatible utility parser & typed rules over css.Style/css.When
+  rpc/grpcws/         # Multiplexed gRPC over RFC 6455 WebSockets (zero reflect on js/wasm)
+  a11y/               # Deterministic UseID, FocusTrap, Announce, SkipLink, headless Dialog/Menu/Combobox/Tabs/Tooltip
   head/               # Title, TitleTemplate, BindTitle, Meta, Property, Canonical, JSONLD (deepest-wins merge)
   i18n/               # SSR locale negotiation, <html lang dir>, __fw_boot seed, Locale/SetLocale
   validate/           # Shared client+server Schema[T] / Form[T] + rpc.StatusError.Fields binding
   sanitize/           # Allowlist DOM-parser HTML sanitizer (SafeHTML) & URL protocol sanitizer
   flags/              # Feature flags & deterministic experiments
   virtual/            # Windowed list virtualization over web/observers
-  devtools/           # Zero-prod-byte (//go:build fwdev) window.__FW_DEVTOOLS__ inspection protocol
+  devtools/           # Zero-prod-byte (//go:build fwdev) window.__FW_DEVTOOLS__ inspection protocol & in-page MountOverlay
+  replay/             # Deterministic .fwreplay.json session recording, FlightRecorder, replay, and Go regression test generator
 
-  cmd/fw/             # Separate go.mod: dev, build, release, export, test, vet, size, buildreport, import, symbolicate, reprobuild, mcp, doctor, check, new
-  ext/sqlite/         # Separate go.mod: optional OPFS/Wasm SQLite
-  ext/desktop/        # Separate go.mod: optional WebView2/Wails native host
-  ext/otel/           # Separate go.mod: optional OpenTelemetry exporter
+  editors/vscode/     # Shipped v1.1 VS Code extension (tw.Class autocomplete, v1.1 snippets, fw vet task/$fw-vet matcher)
+  cmd/fw/             # Separate go.mod: dev, build, release, export, test, vet, size, buildreport, import, symbolicate, reprobuild, mcp, doctor, check, new, fix, workbench
 ```
 
 ---
@@ -112,7 +144,7 @@ type Codec interface {
     Unmarshal(data []byte, dst any) error
 }
 
-var Untracked *Track // Zero-alloc read-only sentinel (unifies SSR reads & untracked helper calls)
+func Untracked() *Track // Zero-alloc read-only sentinel function (unifies SSR reads & untracked helper calls)
 
 type Track struct { /* internal */ }
 func (t *Track) OnCleanup(fn func()) // Per-run cleanup (executes before next re-run & on Owner disposal)
@@ -134,7 +166,10 @@ func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *T
 func (m *Memo[T]) Get(t *Track) T
 func (m *Memo[T]) Peek() T
 
-// Effect runs POST-MOUNT in CSR/hydration (never during SSR).
+// WatchSync runs IMMEDIATELY and SYNCHRONOUSLY on both SSR and client, re-running in deterministic
+// (ownerDepth, creationID) order when tracked dependencies change.
+func WatchSync(ctx context.Context, fn func(t *Track))
+// Effect runs POST-MOUNT in CSR/hydration (never during SSR; guarded by FW-VET-EFFECT-SSR).
 // effCtx is a child Owner disposed before every re-run and on parent disposal.
 func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track))
 func OnCleanup(ctx context.Context, fn func())
@@ -183,7 +218,7 @@ type Action[In, Out any] struct { /* internal */ }
 func NewAction[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), opts ...ActionOption) *Action[In, Out]
 // Methods: Submit(In), Pending(t) bool, Err(t) error, Value(t) (Out, bool), Reset()
 
-// Context DI (distinct from rpc.Use server middleware and ActionDef.Use client hook):
+// Context DI (distinct from rpc.WithMiddleware and ActionDef.Bind):
 type Key[T any] struct { /* internal */ }
 func NewKey[T any]() Key[T]
 func Provide[T any](ctx context.Context, k Key[T], v T) context.Context
@@ -223,6 +258,8 @@ func SyncList[In any, K comparable, T any](ctx context.Context, stream *StreamDe
 
 type Bytes []byte // Transferable ArrayBuffer on js/wasm (ownership transfers on send; sender slice cleared to prevent post-transfer reuse/races across !wasm & wasm)
 type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; returns FW-PARALLEL-COI-REQUIRED if !crossOriginIsolated */ }
+// Pool observability (never silently degrade to main-thread fallback without visibility):
+// pool.WorkerCount() int, pool.UsingWebWorkers() bool, pool.FallbackReason() string (emits FW-PARALLEL-FALLBACK in dev when falling back)
 ```
 
 - **Same-Binary Self-Spawning Workers (0 Extra `.wasm` Downloads):**
@@ -234,9 +271,9 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
   1. Correlated request IDs for concurrent in-flight calls + explicit `{ready: true}` handshake before dispatch.
   2. Distinct typed errors (`parallel.ErrWorkerDied`, `parallel.ErrUnknownTask`, `parallel.ErrRejected`, `context.Canceled`) + automatic worker restart with bounded backoff on crash.
   3. Each task runs on its own goroutine inside the worker so `ctx` cancellation interrupts immediately.
-  4. Works out-of-the-box **without** `COOP`/`COEP` via zero-copy `parallel.Bytes` (`Transferable` `ArrayBuffer`); opt-in `app.WithCrossOriginIsolation()` unlocks `SharedRing` (`SharedArrayBuffer` + `Atomics`).
+  4. Works out-of-the-box on **plain static hosting (GitHub Pages, S3, Netlify) without `COOP`/`COEP`** via `window.__FW_LOADER__` + zero-copy `parallel.Bytes` (`Transferable` `ArrayBuffer`); opt-in `app.WithCrossOriginIsolation()` is **only** required for `SharedRing` (`SharedArrayBuffer` + `Atomics`).
   5. **Closed Reactive Loop:** `parallel.SyncList` and `StreamDef.Subscribe` apply worker deltas directly into main-thread `rx.KeyedList` / `rx.Signal`.
-  6. **Graceful Fallback:** Automatically falls back to in-process goroutines when Web Workers are unavailable (restricted iframes, SSR, or native `go test`). Under TinyGo `-scheduler=none`, `fw build` rejects `parallel` with `FW-BUILD-TINYGO-SCHEDULER`.
+  6. **Observable Fallback:** Automatically falls back to in-process goroutines when Web Workers or `window.__FW_LOADER__` are unavailable (restricted iframes, SSR, or native `go test`), surfaced explicitly via `pool.UsingWebWorkers()`, `pool.WorkerCount()`, `pool.FallbackReason()`, and the canonical dev warning `FW-PARALLEL-FALLBACK`. Under TinyGo `-scheduler=none`, `fw build` rejects `parallel` with `FW-BUILD-TINYGO-SCHEDULER`.
 
 ---
 
@@ -248,7 +285,7 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
 - **SVG Correctness:** Active XML namespace propagates top-down (`<svg>` → `http://www.w3.org/2000/svg`, `<foreignObject>` → HTML). Exact tag/attribute casing (`linearGradient`, `viewBox`, `preserveAspectRatio`) is preserved; `xlink:href` uses `setAttributeNS`; class mutations always use `setAttribute("class", ...)` / `classList.toggle`.
 
 ### 4.2 Text, Attributes, Controlled Inputs, Refs & Events
-- **Zero-Reflect Text:** `h.Text(string)` (concise alias: `h.T(string)`), `h.Int(int)`, `h.Float(v float64, prec int)`, `h.BindText(rx.Getter[string])`, `h.BindInt(rx.Getter[int])`, `h.TextIf(rx.Getter[bool], rx.Getter[string])`. *(Callers needing arbitrary formatting use `h.Text(fmt.Sprintf(...))` explicitly so `fw size` tracks `fmt` opt-in.)*
+- **Zero-Reflect Text:** `h.T(string)`, `h.Int(int)`, `h.Float(v float64, prec int)`, `h.BindText(rx.Getter[string])`, `h.BindInt(rx.Getter[int])`, `h.TextIf(rx.Getter[bool], rx.Getter[string])`. *(Callers needing arbitrary formatting use `h.T(fmt.Sprintf(...))` explicitly so `fw size` tracks `fmt` opt-in.)*
 - **Attributes:** `h.ID`, `h.Type`, `h.Href`, `h.Src`, `h.Srcset`, `h.Action`, `h.FormAction`, `h.Poster`, `h.Cite`, `h.UnsafeURL(attr, raw)`, `h.Alt`, `h.Name`, `h.HtmlFor` *(avoids collision with `h.For`)*, `h.Value`, `h.Placeholder`, `h.Role`, `h.TabIndex`, `h.TestID` (`data-testid`), `h.Aria(k, v)`, `h.Data(k, v)`, `h.Attr(k, v)`, `h.BindAttr(k, rx.Getter[string])`, `h.BindBoolAttr(k, rx.Getter[bool])`.
 - **Standardized Boolean Attributes:** `Disabled(bool)` / `DisabledIf(rx.Getter[bool])`, `Checked` / `CheckedIf`, `Selected` / `SelectedIf`, `ReadOnly` / `ReadOnlyIf`, `Required` / `RequiredIf`, `Hidden` / `HiddenIf`, `Open` / `OpenIf`, `Multiple` / `MultipleIf`.
 - **Controlled Form Bindings:**
@@ -266,16 +303,49 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
   // Focus(), Blur(), ScrollIntoView(ScrollOpts), ShowModal(), Close(), Select(), BoundingRect() Rect, IsConnected() bool
   // Wasm-only escape hatch (//go:build js && wasm): JS() (js.Value, bool)
   ```
-- **Events:**
+- **Events (99 Typed DOM Event Helpers + `On`/`OnDocument`/`OnWindow`/`Shortcut`):**
   ```go
-  type Event struct { /* internal */ } // Portable: Value(), Checked(), Key(), Code(), CtrlKey(), MetaKey(), ShiftKey(), AltKey(), ClientX(), ClientY(), PreventDefault(), StopPropagation()
+  type Event struct { /* internal */ }
+  // Portable snapshot accessors:
+  //   Core: Type(), Value(), Checked(), DefaultPrevented(), PreventDefault(), StopPropagation()
+  //   Keyboard: Key(), Code(), Repeat(), IsComposing(), CtrlKey(), MetaKey(), ShiftKey(), AltKey()
+  //   Mouse/Pointer: Button(), Buttons(), Detail(), ClientX/Y(), PageX/Y(), ScreenX/Y(), OffsetX/Y(), MovementX/Y(),
+  //                  IsPrimaryButton(), IsMiddleButton(), IsRightButton(), HasButton(mask), PointerID(), PointerType(), Pressure()
+  //   Wheel/Touch/Transfer/Scroll/Motion: DeltaX/Y/Z(), DeltaMode(), TouchCount(), DataText(), FilesCount(), ScrollTop/Left(), PropertyName(), AnimationName()
+  // W3C Mouse Button Constants:
+  //   MouseButtonPrimary (0), MouseButtonAuxiliary (1), MouseButtonSecondary (2), MouseButtonBack (3), MouseButtonForward (4)
+  //   MouseButtonsPrimary (1), MouseButtonsSecondary (2), MouseButtonsAuxiliary (4), MouseButtonsBack (8), MouseButtonsForward (16)
   // Wasm-only escape hatch (//go:build js && wasm): Raw() (js.Value, bool)
-  func OnClick(fn func(Event), opts ...EventOption) Item // Also OnChange, OnInput, OnSubmit (default Prevent), OnKeyDown, OnKeyUp, OnFocus, OnBlur, OnPointerDown/Move/Up, OnClose, OnDrop, OnPaste, OnLoad, OnError, On(name, fn, opts...)
-  func Click(fn func()) Item  // Concise zero-arg OnClick wrapper (nil returns nil)
-  func Submit(fn func()) Item // Concise zero-arg OnSubmit wrapper (inherits default Prevent; nil returns nil)
-  // Options: h.Prevent(), h.AllowDefault() (opts out of OnSubmit default Prevent), h.Stop(), h.Debounce(d), h.Throttle(d), h.Passive(), h.Capture()
+
+  // Zero-arg ergonomic helpers:
+  func Click(fn func()) Item                           // Left click
+  func DblClick(fn func(), opts ...EventOption) Item   // Double click
+  func RightClick(fn func(), opts ...EventOption) Item // Context menu (auto-prevents default unless h.AllowDefault())
+  func Submit(fn func()) Item                          // Form submit (auto-prevents default)
+
+  // Typed Event helpers (95 On* functions covering 100% of standard browser DOM events):
+  //   Mouse & Right-Click: OnClick, OnDblClick, OnRightClick (auto-prevents default unless AllowDefault()),
+  //     OnContextMenu, OnAuxClick, OnMiddleClick (button==1), OnMouseDown, OnMouseUp, OnMouseMove,
+  //     OnMouseEnter, OnMouseLeave, OnMouseOver, OnMouseOut, OnWheel
+  //   Pointer: OnPointerDown, OnPointerMove, OnPointerUp, OnPointerCancel, OnPointerEnter, OnPointerLeave,
+  //     OnPointerOver, OnPointerOut, OnGotPointerCapture, OnLostPointerCapture
+  //   Keyboard, Focus & Composition: OnKeyDown, OnKeyUp, OnFocus, OnBlur, OnFocusIn, OnFocusOut,
+  //     OnCompositionStart, OnCompositionUpdate, OnCompositionEnd
+  //   Form, Clipboard & Drag: OnSubmit (auto-prevents default), OnInput, OnChange, OnBeforeInput, OnFormData,
+  //     OnInvalid, OnReset, OnSelect, OnSelectionChange, OnCopy, OnCut, OnPaste,
+  //     OnDrag, OnDragStart, OnDragOver, OnDragEnter, OnDragLeave, OnDragEnd, OnDrop
+  //   Touch: OnTouchStart, OnTouchMove, OnTouchEnd, OnTouchCancel
+  //   Scroll, Motion, Popover & Resource: OnScroll, OnScrollEnd, OnResize,
+  //     OnTransitionStart, OnTransitionRun, OnTransitionEnd, OnTransitionCancel,
+  //     OnAnimationStart, OnAnimationIteration, OnAnimationEnd, OnAnimationCancel,
+  //     OnToggle, OnBeforeToggle, OnClose, OnCancel, OnLoad, OnLoadStart, OnLoadEnd, OnProgress, OnAbort, OnError
+  //   HTML Media (<audio>/<video>): OnPlay, OnPause, OnEnded, OnPlaying, OnWaiting, OnSeeking, OnSeeked,
+  //     OnTimeUpdate, OnDurationChange, OnLoadedMetadata, OnLoadedData, OnCanPlay, OnCanPlayThrough,
+  //     OnRateChange, OnVolumeChange, OnStalled, OnSuspend, OnEmptied
+  // Generic & global listeners: On(name, fn, opts...), OnDocument(name, fn, opts...), OnWindow(name, fn, opts...), Shortcut(chord, fn, opts...)
+  // Options: h.Prevent(), h.AllowDefault(), h.Stop(), h.Debounce(d), h.Throttle(d), h.Passive(), h.Capture()
   ```
-  - **Synchronous Handler Execution:** All DOM event handlers (`h.OnClick`, `h.OnInput`, `h.OnSubmit`, etc.) run **synchronously** inside `js.FuncOf` on the browser main thread so `e.Prevent()`/`e.Stop()` execute in the native browser event tick and `Event` fields snapshot before any `Debounce`/`Throttle` delay (timers cancel on `Owner` disposal). Blocking operations or Promise awaits inside DOM event handlers are **forbidden** (guarded by dev-mode blocking-handler / `FW-VET-BLOCKING-HANDLER` rules); offload async or blocking work with `app.Go(ctx, ...)` or `rpc.Action.Submit(...)`.
+  - **Synchronous Handler Execution & Non-Bubbling Fidelity:** All DOM event handlers execute **synchronously** inside `js.FuncOf` on the browser main thread so `e.PreventDefault()`/`e.StopPropagation()` run in the native browser event tick, the bubble path is computed before dispatch so unmounting an element inside a handler never swallows bubbling events (`CMP-2`), `e.StopPropagation()` finishes remaining handlers on the current element before halting parent propagation, and every non-bubbling DOM event (`mouseenter`, `mouseleave`, `pointerenter`, `pointerleave`, `focus`, `blur`, `scroll`, `scrollend`, `resize`, `invalid`, `reset`, `toggle`, `beforetoggle`, `close`, `cancel`, `load`, `loadstart`, `loadend`, `progress`, `abort`, `error`, and all 18 HTML media events) is dispatched cleanly without silent bubble-delegation drops. Blocking operations or Promise awaits inside DOM event handlers are **forbidden** (`FW-APP-BLOCKING-HANDLER` / `FW-VET-BLOCKING-HANDLER`); offload async work with `app.Go(ctx, ...)` or `rpc.Action.Submit(...)`.
 
 ### 4.3 Fine-Grained Control Flow
 - `h.If(when rx.Getter[bool], then func(ctx context.Context) h.Node) h.Node` · `h.IfElse` · `h.Unless`
@@ -374,7 +444,8 @@ type ParallelRunner interface {
 }
 
 func New(mux *router.Mux, opts ...Option) *App
-func NewRoot(root func(context.Context) h.Node, opts ...Option) *App // Single-component App backed by internal "/" + NotFound router.Mux (h.Node == view.Node)
+func WithRouter(mux *router.Mux) Option             // Attach router.Mux to app.Mount("#app", nil, app.WithRouter(mux)) or app.New
+func WithOnMount(fn func(ctx context.Context)) Option // Post-mount/hydrate callback (e.g. app.WithOnMount(devtools.Install))
 func WithRPC(reg *rpc.Registry) Option
 func WithParallel(p ParallelRunner) Option          // e.g. app.WithParallel(parallel.NewPool(shared.Pool, ...))
 func WithDocument(fn DocumentFunc) Option           // Defaults to app.DefaultDocument
@@ -393,7 +464,7 @@ func Go(ctx context.Context, fn func(context.Context)) // Non-blocking panic-con
 // Under TinyGo -scheduler=none: returns cleanly after wiring callbacks (no channel block).
 func (a *App) Mount(selector string) error
 func (a *App) MountContext(ctx context.Context, selector string) error
-func Mount(selector string, root func(context.Context) h.Node, opts ...Option) error // One-line NewRoot(root, opts...).Mount(selector)
+func Mount(selector string, root func(context.Context) h.Node, opts ...Option) error // Mount single component (app.Mount("#app", MyApp)) or router (app.Mount("#app", nil, app.WithRouter(mux)))
 
 // Server-only API (//go:build !js || !wasm — strictly excluded from client .wasm):
 type HandlerOption interface{ handlerOption() }
@@ -497,7 +568,7 @@ func Loaded[T any](loader func(context.Context, *Context) (T, error), page func(
 func LoadedPage[T any](loader func(context.Context, *Context) (T, error), ctor func(context.Context, *Context, rx.Read[T]) Component) PageFunc
 func WithGuard(fn GuardFunc) RouteOption; func KeepAlive() RouteOption; func RevalidateOnQuery(keys ...string) RouteOption
 
-func Use(ctx context.Context) *Context
+func From(ctx context.Context) *Context
 func Link(href string, items ...h.Item) h.Node // Auto aria-current="page", respects Ctrl/Cmd/middle-click/_blank/download
 func IsActive(ctx context.Context, path string, exact bool) rx.Getter[bool]
 func OnBeforeLeave(ctx context.Context, guard func(to Location) bool)
@@ -533,7 +604,7 @@ func (q *QueryDef[In, Out]) Call(ctx context.Context, in In) (Out, error)
 func (q *QueryDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts ...rx.ResourceOption[Out]) *rx.Resource[Out]
 func (q *QueryDef[In, Out]) Invalidate(ctx context.Context, keys ...In) // 0 keys = invalidate all entries for q
 func (a *ActionDef[In, Out]) Call(ctx context.Context, in In) (Out, error)
-func (a *ActionDef[In, Out]) Use(ctx context.Context, opts ...rx.ActionOption) *rx.Action[In, Out] // Wraps action in client *rx.Action state handle (distinct from rx.Use DI & rpc.Use middleware)
+func (a *ActionDef[In, Out]) Bind(ctx context.Context, opts ...rx.ActionOption) *rx.Action[In, Out] // Wraps action in client *rx.Action state handle bound to ctx's Owner
 func (s *StreamDef[In, Out]) Subscribe(ctx context.Context, in In, onMsg func(Out), onErr func(error)) (cancel func())
 
 // Server registration (//go:build !js || !wasm):
@@ -543,7 +614,7 @@ type Middleware func(next HandlerFunc) HandlerFunc
 type StreamWriter[Out any] struct { /* internal */ }
 func (w *StreamWriter[Out]) Send(v Out) error; func (w *StreamWriter[Out]) SendWithID(id string, v Out) error
 
-func Use(r Registrar, mw ...Middleware) // Runs on BOTH HTTP and SSR in-process dispatch!
+func WithMiddleware(r Registrar, mw ...Middleware) // Runs on BOTH HTTP and SSR in-process dispatch!
 func Handle[In, Out any](r Registrar, proc Procedure[In, Out], fn func(context.Context, In) (Out, error))
 func HandleStream[In, Out any](r Registrar, proc *StreamDef[In, Out], fn func(context.Context, In, *StreamWriter[Out]) error)
 
@@ -585,7 +656,8 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
 - **`web/pwa`:** Reactive `pwa.Register(ctx, "/sw.js")` (`UpdateAvailable`, `ApplyUpdate()`—never auto-`skipWaiting`), `pwa.Install(ctx)`, `pwa.Online(ctx)`, `pwa.ClearUserCaches(ctx)` for logout, and **durable `pwa.MutationQueue`** (persisted UUID `Idempotency-Key`, single-tab `navigator.locks` leader election + `BroadcastChannel`, pauses & preserves edits on `401`/`403`, typed `OnConflict` on `409`, dead-letter + rollback on `400`/`422`, exponential backoff + jitter on `5xx`). `a.Handler(app.WithPWA(...))` serves `/manifest.webmanifest` (`no-cache`) and a deterministic zero-`eval` `/sw.js` parameterized solely via JSON (`fw-precache-<buildHash>`, `NetworkFirst` for SSR HTML, `CacheFirst` for `/_fw/assets/*`) **only when PWA is enabled**.
 
 ### 9.2 Browser Platform APIs (`web/*`) & Companions (`a11y`, `head`, `i18n`, `validate`)
-- `web/realtime`, `web/observers`, `web/device` (including `device.BindFiles(fn) h.Item` and zero-copy `File.JSBlob()` for `rpc.Upload`), `web/graphics`, `web/crypto`, `web/intl`, `web/workers` *(low-level `Worker`/`SharedWorker`/`MessagePort` bindings for separate-artifact `worker.<hash>.wasm` engines, cross-tab `SharedWorker`, and external scripts—whereas `parallel` in §3.6 is the high-level same-binary multi-core Go compute pool)*.
+- `web/realtime`, `web/observers`, `web/device` (including `device.BindFiles(fn) h.Item` and zero-copy `File.JSBlob()` for `rpc.Upload`), `web/graphics`, `web/crypto`, `web/intl` (including `Collator`, `ListFormat`, `Segmenter`), `web/locks`, `web/media`, `web/push`, `web/scheduler`, `web/vitals`, `web/workers` *(low-level `Worker`/`SharedWorker`/`MessagePort` bindings for separate-artifact `worker.<hash>.wasm` engines, cross-tab `SharedWorker`, and external scripts—whereas `parallel` in §3.6 is the high-level same-binary multi-core Go compute pool)*.
+- **Tier-3 / Post-v1 Browser API Status (`PLT-8` & `PLT-16`):** Pure-Go wrappers for **WebGL**, **WebGPU**, and **WebRTC** are **Planned (Tier 3 / post-v1)** and are **not** shipped in `v1.x` (`web/graphics` ships Canvas 2D, shared `rAF`, WAAPI, and View Transitions; `web/realtime` ships `WebSocket`, `EventSource`/SSE, `BroadcastChannel`, `TypedChannel`, `LeaderElection`, and `Presence`). Chromium-only hardware APIs (**Web Bluetooth**, **WebUSB**, **Web Serial**, **WebHID**, **Web NFC**) are intentionally outside core `web/*` and integrate cleanly via Strict-CSP `web/interop.Widget` (just like Tier-3 WebGL, WebGPU, and WebRTC).
 - **`a11y`:** Deterministic SSR/hydration `a11y.UseID(ctx, prefix)`, `a11y.FocusTrap(ctx, ref, FocusTrapOpts{RestoreFocus: true, OnEscape: fn, InertBackground: true})`, `a11y.Announce(ctx, msg, Polite|Assertive)`, `a11y.SkipLink`, and `router.WithA11yFocus()`.
 - **`head`:** Sole owner of document `<head>` (`head.Title`, `head.TitleTemplate`, `head.BindTitle`, `head.Meta`, `head.Property`, `head.Canonical`, `head.JSONLD` — all returning `h.Item`). Merge order: `RootLayout -> NestedLayout -> Page`, deepest wins per key; collected in SSR Pass 1 before `DocumentFunc`; post-flush streaming `head.*` logs `FW-SSR-HEAD-FLUSHED` on SSR and diffs `<meta data-fw-head>` on client.
 - **`i18n`:** SSR negotiation (`URL prefix -> fw_locale cookie -> Accept-Language -> default`), sets `<html lang dir>`, seeds `__fw_boot.locale`, exposes `i18n.Locale(ctx)` / `i18n.SetLocale(ctx, tag)`.
@@ -644,8 +716,8 @@ func MotionPreference(ctx context.Context) rx.Read[bool] // true under prefers-r
 
 ### 10.3 LLM-Friendly Build Errors, Stack Traces, Error Codes & 5-Pillar `doclint`
 - **Structured Compiler & Test Errors:** Parses native `go build -json` and `go test -json` into structured diagnostics `{code, severity, file, line, col, message, snippet, hint, docs}`—never raw stderr blobs.
-- **Unified Runtime Panic Envelope & Auto-Symbolication:** 3-bucket stack partition (`app` max 3 / `framework` max 4 / `platform` max 1), `code/where/path/error/runtime/next/docs`, clickable `vscode://file/<absPath>:<line>` links, automated dev DWARF symbolication, 16-entry Reactive Causal Ring Buffer (`fwdev` only), and a unified accessible `role="alertdialog"` overlay with **"Copy LLM Debug JSON"** + `<script type="application/json" id="fw-last-error">` + `window.__FW_DEVTOOLS__`.
-- **Single-Source Error Codes & 5-Pillar `doclint`:** `internal/errcode` registry (`FW-RX-*`, `FW-PARALLEL-*`, `FW-HYDRATE-*`, `FW-SSR-*`, `FW-ROUTER-*`, `FW-RPC-*`, `FW-SEC-*`, `FW-BUILD-*`, `FW-MCP-*`, `FW-VET-*`, `FW-CONC-*`) enforced by AST CI ratchets (`TestNoNewUncodedPanics`, `TestNoNewUncodedErrors`), byte-exact generated `docs/error-codes.md`, and 5-pillar `doclint` (file paths, CLI flags, compile-gated Go code blocks, finite CLI commands, and `FW-*` codes + `go/doc` exported symbols).
+- **Unified Runtime Panic Envelope, Chrome DevTools & Auto-Symbolication:** 3-bucket stack partition (`app` max 3 / `framework` max 4 / `platform` max 1), `code/where/path/error/runtime/next/docs`, clickable `vscode://file/<absPath>:<line>` links, automated dev DWARF symbolication, 16-entry Reactive Causal Ring Buffer (`fwdev` only), a unified accessible `role="alertdialog"` overlay with **"Copy LLM Debug JSON"** + `<script type="application/json" id="fw-last-error">`, and zero-prod-byte Chrome DevTools + in-page overlay integration (`devtools.Install(ctx)` and `devtools.MountOverlay(ctx)` under `-tags fwdev`: Performance panel custom `GoWebFrameWerks` tracks + Go GC markers, `window.devtoolsFormatters`, and `window.__FW_DEVTOOLS__` console API including `.inspect($0)`, `.memory()`, `.traceUpdates(true)`, `.signals()`, `.setSignal(key, val)`, `.causalTrace()`, `.perfTrace()`, and `.lastError()`).
+- **Single-Source Error Codes & 5-Pillar `doclint`:** `internal/errcode` registry (`FW-RX-*`, `FW-PARALLEL-*`, `FW-HYDRATE-*`, `FW-SSR-*`, `FW-ROUTER-*`, `FW-RPC-*`, `FW-SEC-*`, `FW-BUILD-*`, `FW-MCP-*`, `FW-VET-*`, `FW-CONC-*`) enforced by AST CI ratchets (`TestNoNewUncodedPanics`, `TestNoNewUncodedErrors`), byte-exact generated [docs/error-codes.md](./docs/error-codes.md), and 5-pillar `doclint` (file paths, CLI flags, compile-gated Go code blocks, finite CLI commands, and `FW-*` codes + `go/doc` exported symbols).
 
 ### 10.4 `fw.json` Schema, Runtime Bridge & Yoinked GWC Utilities
 ```json
@@ -661,7 +733,7 @@ func MotionPreference(ctx context.Context) rx.Read[bool] // true under prefers-r
 }
 ```
 - **Eliminating Config Split-Brain:** `ssrMode` enum is `"stream" | "buffered" | "csr"` (atomic mutual exclusion: `hashMode: true` requires `ssrMode: "csr"`), and `crossOriginIsolation` enum is `"off" | "credentialless" | "require-corp"`. `cmd/fw` compiles `features.*` & `security.*` into `dist/fw-manifest.json` (auto-loaded by `a.Handler(app.WithAssets(distFS))`, honored by `fw dev` and `fw export`, and live-read via `FW_CONFIG_PATH` in `fw dev` with clean server restart) and forwards client flags (`viewTransitions`, `hashMode`, `parallel`) in `__fw_boot.config`. Precedence: `Explicit Go Option > CLI Flag > FW_* Env Var > ./fw.json / fw-manifest.json > ~/.fw/config.json > Default` (`fw_config_set` returns `overriddenBy: "file:line"` if overridden in Go code).
-- **Yoinked GWC Tools:** `gowasmexec` (shell-free `go test -exec` fixing Windows `^` escaping + 8 KiB env pruning), `fw buildreport` (`-debug-actiongraph`), `fw size` (`go tool nm` attribution + heavy import warnings + baseline diff), `fw import`, `fw doctor --fix`, `fw reprobuild`, `fw vet` (11 rules including `FW-VET-GLOBAL-SIGNAL`), `fw check`, `devtools-extension`, `vscode-fw`.
+- **Shipped CLI & Tooling Utilities:** `tools/gowasmexec` (shell-free `go test -exec` fixing Windows `^` escaping + 8 KiB env pruning), `fw buildreport` (`-debug-actiongraph`), `fw size` (`go tool nm` attribution + heavy import warnings + baseline diff), `fw import`, `fw doctor --fix`, `fw reprobuild`, `fw vet` (including `FW-VET-GLOBAL-SIGNAL`, `FW-VET-EFFECT-SSR`, `FW-VET-PARALLEL-CLOSURE`, `FW-VET-INIT-DOM`, and escape-hatch audits), `fw doclint`, and `fw check`, plus the shipped `v1.1` **VS Code Extension (`editors/vscode/`)** and **In-Page DevTools Overlay (`devtools.MountOverlay`)**. *(A dedicated standalone browser DevTools extension remains planned post-1.1 in §14; built-in Chrome DevTools integration + in-page overlay ship today under `-tags fwdev`.)*
 
 ### 10.5 CLI Operational Contract (`cmd/fw`)
 - **Flag Standard:** POSIX `--long` flags everywhere (`--lane`, `--json`, `--watch`, `--profile`, `--out`, `--fix`, `--docker`, `--dry-run`).
@@ -676,11 +748,11 @@ func MotionPreference(ctx context.Context) rx.Read[bool] // true under prefers-r
 
 ### 11.1 Unified Multi-Lane Orchestrator (`fw test --lane ... --json --watch`)
 1. **`unit`** — Native Go tests (`<1s` feedback loop via headless `testkit`).
-2. **`race`** — `go test -race` + `testing/synctest` deterministic fake-clock bubbles + Go 1.27 default `pprof.Lookup("goroutineleak")` zero-leak assertion (honestly gated on `GOOS`/`GOARCH` race support—e.g. unsupported on `windows/arm64`; never false-pass skips required lanes).
+2. **`race`** — `go test -race` + `testing/synctest` deterministic fake-clock bubbles + `pprof.Lookup("goroutineleak")` when supported by the Go toolchain (honestly gated on `GOOS`/`GOARCH` race support—e.g. unsupported on `windows/arm64`; never false-pass skips required lanes).
 3. **`wasm`** — Real `GOOS=js GOARCH=wasm` tests auto-discovering `*_wasm_test.go` via shell-free **`gowasmexec`**.
-4. **`tinygo`** — Optional Tier-2 check verifying subset packages compile under `tinygo build -target=wasm -opt=z`.
-5. **`hydration`** — `RoundTripHydrate` (0 mismatches) + `RoundTripHydrateMismatch` (verifies scoped subtree recovery without breaking siblings).
-6. **`browser`** — Playwright-Go headed Chromium + Firefox (WebKit nightly) in an isolated nested `go.mod` with OS process-group cleanup (`taskkill /T /F` on Windows, process groups on Unix), testing Strict CSP (`0` violations in dev & prod), CJK IME, extension DOM injection, streaming Suspense, security attacks, PWA offline replay, and same-binary `parallel` worker pools (0 extra `.wasm` downloads, `Transferable`, cancellation, crash restart, hot-swap teardown, `SharedRing` under `COOP`/`COEP`).
+4. **`tinygo`** — *Planned post-1.x lane (see §14; not wired in CI for `v1.1.0`)* for verifying subset packages under `tinygo build -target=wasm -opt=z`.
+5. **`hydration`** — `RoundTripHydrate` (0 mismatches) + `RoundTripHydrateMismatch` (verifies scoped subtree recovery without breaking siblings), plus real-Chromium latency & identity verification in `bench/hydration/run.mjs`.
+6. **`browser`** — Real Playwright Chromium, Firefox, and WebKit E2E (`bench/e2e/run-e2e.mjs`, wired in `.github/workflows/ci.yml` `cross-browser-e2e` matrix) testing Strict CSP (`0` violations + negative enforcement proof), SSR→hydration with pre-boot `<input>` adoption, i18n RTL switching, RPC CSRF `403` & `413`, streaming Suspense swap, PWA manifest/SW, same-binary `parallel` worker pools (`0` extra `.wasm` fetches), `COOP`/`COEP` `SharedRing`, and 1,000-cycle mount/unmount leak checks.
 7. **`perf`** — Headed Chromium LoAF (`long-animation-frame` `PerformanceObserver`) parity vs. React baseline, checked-in `perf_budgets.json`, and verified-throughput load-equivalence harness.
 
 ### 11.2 Canonical `testkit` API
@@ -718,11 +790,11 @@ env.AssertNoLeaks()                                         // 0 leaked Owners, 
 1. **Zero-Bloat Client Dependency Bans:** `net/http` + `crypto/tls`, `encoding/json/v2`, `reflect`, `fmt`, `regexp`, `html/template`, `log/slog`, and `database/sql` stay out of core client packages (`rx`, `h`, `css`, `router`, `app`, `a11y`, `anim`, `virtual`, `i18n`, `parallel`, `rpc/grpcws`, `sanitize`, `flags`, `head`, `validate`, `web/*`), enforced by CI `go list -deps` gates + `fw size` warnings; `-tags production` strips dev/hotreload/devtools to **0 bytes**. Note that importing `rpc` with its default stdlib `encoding/json` codec explicitly opts into `encoding/json` + `reflect` (avoidable with `rpc.WithCodec` or `rpc/grpcws`).
 2. **Dual Compiler Profiles (`fw build --profile ...`):**
    - `release` (Tier-1 Standard Go): `GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false -tags=production -ldflags="-s -w"` (optionally setting `GOEXPERIMENT=nojsonv2` when supported by the installed Go 1.27 toolchain to avoid `encoding/json/v2` codegen).
-   - `tinygo` (Tier-2 Optional Smallest Target): `tinygo build -target=wasm -opt=z -no-debug -tags=production` (default `-scheduler=asyncify -panic=print`). `-scheduler=none` (30–60% smaller) is legal **only** for pure synchronous/callback micro-apps with zero goroutines/channels/RPC/Resources/`parallel`—`fw build` enforces this via pre-flight `FW-BUILD-TINYGO-SCHEDULER` and warns when `-panic=trap` is combined with `h.ErrorBoundary`.
+   - `tinygo` (Planned Post-1.x — see §14): `fw build --profile tinygo` accepts TinyGo profile flags and enforces `FW-BUILD-TINYGO-SCHEDULER` pre-flight validation, while TinyGo compilation itself is not wired in `v1.1.0` CI.
 3. **2-Pass Binaryen `wasm-opt -Oz` Pipeline (Preserving Exact Post-Opt Symbolication!):**
    - **Pass 1 (Optimize + Post-Opt Symbolmap):** `wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int --vacuum --dce -g --symbolmap=app.<hash>.sym -o app.opt.debug.wasm app.raw.wasm` → build `app.<hash>.sym.json` from the **exact post-optimization function indices**.
    - **Pass 2 (Strip Custom Sections Only — Preserves Function Indices):** `wasm-opt --strip-debug --strip-producers -o app.<hash>.wasm app.opt.debug.wasm` + smoke test (including a CI symbolication check against a real `wasm-opt -Oz` panic!).
-4. **Two-Artifact Worker Split:** Heavy optional engines (`ext/sqlite`, PDF/image/crypto) compile into lazy `worker.<hash>.wasm` in `web/workers`, verified off `app.wasm`'s dependency graph.
+4. **Two-Artifact Worker Split:** Heavy optional engines (PDF/image/crypto or post-1.0 database adapters) compile into lazy `worker.<hash>.wasm` in `web/workers`, verified off `app.wasm`'s dependency graph.
 5. **Attribution & CI Ratchets:** `fw size` diffs per-package `go tool nm` attribution against `fw-size-baseline.json`.
 6. **Zero-Byte Repeat Visits & Preload:** Content-hashed `/_fw/assets/app.<hash>.wasm` (`immutable`) + `<link rel="preload" as="fetch" crossorigin>` + `WebAssembly.instantiateStreaming`.
 
@@ -741,35 +813,42 @@ env.AssertNoLeaks()                                         // 0 leaked Owners, 
    - Fails with clear diagnostic if un-prerenderable routes or server RPCs exist unless `--allow-csr-fallback` / `--api-origin` is specified.
 4. **Multi-Replica Rolling Deploys & Reproducible Builds:** Content-hashed assets + `app.WithPreviousAssets(fsys)` (retaining previous-build `.wasm`/`.js`/`.mjs`/`.css`/`.br`/`.gz`/`.zst` across rolling replicas) + `<meta name="fw-build">` + `app.WithBuildVersion` / `app.WithToleratedBuildVersions` (`X-FW-Build` header + `426 Upgrade Required` with `X-FW-Reload-Max: 1` and `Retry-After` only when a client matches neither the active nor any tolerated build) + `fw reprobuild` SHA-256 verification.
 
-### 12.4 v1.0 Performance Budgets, Empirical Baselines & 7 Mandatory CI Release Gates
-- **Bundle Size Matrix (Honest Standard-Go vs JSON-RPC Separation):**
-  - **Minimal Counter (`01-counter`, `0` `reflect` / `0` `encoding/json`):** Standard Go (`GOEXPERIMENT=nojsonv2` + `wasm-opt -Oz`) ≤ **3.5 MB raw / ≤ 850 KiB br** (unoptimized `bench/vs-react/fw/app.wasm` measures ~3.42 MB raw); Tier-2 TinyGo (`-opt=z`) ≤ **300 KB raw / ≤ 100 KB br**.
-  - **Full-Stack Starter (Router + Layouts + CSS + default JSON `rpc` + `parallel` + PWA):** Standard Go ≤ **5.5 MB raw / ≤ 1.35 MB br** (`bench/e2e/dist/app.*.wasm` measures ~5.25 MB raw with default JSON `rpc`; switching to `rpc.WithCodec` or `rpc/grpcws` removes `encoding/json` + `reflect` overhead).
-  - **Tree-Shaking Gate:** Unimported `web/*`, `parallel`, and `anim` packages add 0 symbols/bytes.
-- **Runtime, Startup & Missing Benchmark Dimensions (Chromium Measurement Gates in `bench/vs-react` & `bench/e2e`):**
-  - **Honest Benchmark Reporting:** Bulk mount (`krause-create-1k`, `krause-replace-1k`, `core-list-render`, `deep-render`, `content-render`) is the primary user-visible metric alongside a **Vanilla JS reference ceiling**. Native Go `ns/op` microbenchmarks measure pure Go engine overhead (`rx`, `css`, `router`, SSR) and are **never** mixed with or presented beside browser Wasm `ms` timings.
-  - **Startup Device-Class Caveat:** Startup budgets (such as `maxStartupMs: 500` in `fw.json`) apply to **warm desktop-class Chromium/Edge over localhost or edge CDN with precompressed `.br`/`.gz` streaming instantiation**; cold uncached downloads and mobile/low-end ARM CPUs will exhibit higher instantiation latency.
-  - **Observed `bench/vs-react` Profile vs React 19.2.4 (Measured Headed Chromium):** Fine-grained reactive updates decisively outperform VDOM diffing (`krause-select-row` 0.4 ms vs 36.6 ms, `krause-clear-1k` 1.4 ms vs 52.5 ms, `krause-swap-rows` 5.3 ms vs 70.4 ms, `krause-update-10th` 4.3 ms vs 37.5 ms, `enterprise-subtree-update` 0.8 ms vs 4.4 ms), whereas cold bulk 1,000-row DOM creation (`krause-create-1k` 168.1 ms vs 61.0 ms) is slower than JS due to Go `syscall/js` boundary crossings.
-  - **Reactive & Hydration Budgets (Desktop Chromium, 3 warm-up + 10+ runs):**
-    - 1,000-row `rx.KeyedList` single-row toggle: ≤ **1 ms** main-thread, **0 LoAF** (>50 ms), O(1) DOM mutations.
-    - `oninput` keystroke latency: **0 LoAF**, ≤ **2 ms** Go work per keystroke.
-    - 1,000-node hydration: ≤ **15 ms** post-instantiate, `CLS == 0`, 0 replaced nodes.
-    - `SpringSignal`: 0 dropped frames & 0% idle CPU post-settle; `ForFLIP` 100-row reorder = 0 per-frame Wasm calls.
-  - **Additional Tracked Benchmark Dimensions:**
-    - **Worker Cold-Start & Per-Worker Memory:** Measure `parallel` Web Worker `WebAssembly.instantiate` latency and per-worker Go heap/linear-memory RSS alongside `bench/e2e` `/parallel`.
-    - **Streaming SSR TTFB-to-Swap:** Measure TTFB-to-visual-swap latency comparing default zero-JS Wasm `MutationObserver` mode vs opt-in `app.WithPreWasmStreamSwap()` inline nonced swapper.
-- **7 Mandatory CI Gates:**
-  1. `go test -race -count=1 ./...` + `testing/synctest` suites on race-supported hosts (0 races, 0 failures).
-  2. `goroutineleak` zero-leak check in `testkit` + Playwright 1,000× mount/unmount asserting `activeJSFuncs == 0`.
-  3. Coverage ≥ **85%** on core (`rx`, `h`, `css`, `router`, `rpc`, `parallel`, `app`); ≥ **95% + Go fuzz targets** on `sanitize`, URL/attr guards, `css.RawDecl`, hydration parser, router matcher, and RPC decoders.
-  4. Tier-1 Go `js/wasm` CI + `go list -deps` gate failing if `reflect`/`encoding/json` enters zero-reflect core packages (`rx`, `h`, `css`, `router`, `parallel`, `anim`, `app`, `rpc/grpcws`, `web/*`) + `wasm-opt -Oz` panic symbolication smoke test + optional Tier-2 TinyGo build gate.
-  5. `fw vet` AST suites + `internal/errcode` AST ratchets + 5-pillar `doclint`.
-  6. Cross-browser Playwright E2E (Chromium + Firefox on PR; WebKit nightly): SSR→hydration (extension injection, pre-boot `<input>` adoption, CJK IME), streaming Suspense + error fallback, **Strict CSP (0 `securitypolicyviolation` in both dev & prod)**, Security E2E (`javascript:` blocked, CSRF 403, body 413, `</script>` boot escape, `/_fw/mcp` DNS-rebinding 403), PWA offline reload + `MutationQueue` replay, and same-binary `parallel` worker pool (0 extra `.wasm` fetches, `Transferable`, cancellation, crash restart, hot-swap teardown, `SharedRing` under `COOP`/`COEP`).
-  7. Reproducible release SHA-256 check (`fw reprobuild`) + automated compilation of all code blocks in `spec.md`, `README.md`, and `AGENTS.md`/`llms.txt` (<400 lines).
+### 12.4 v1.2.0 Empirical Baselines, Design Targets & CI Verification Gates (`REL-8`)
+
+All measured numbers below come from checked-in benchmarks ([bench/vs-react/](./bench/vs-react/), [bench/hydration/](./bench/hydration/), [bench/e2e/](./bench/e2e/), and [app/ssr_bench_test.go](./app/ssr_bench_test.go)) tracked in [docs/CLAIMS_LEDGER.md](./docs/CLAIMS_LEDGER.md). Every unbenchmarked latency, load, or optimization budget is explicitly labeled **Design Target** so measured facts and aspirational budgets are never conflated.
+
+- **Measured — Bundle Size Matrix (Honest Standard-Go vs JSON-RPC Separation):**
+  - **Minimal Counter (`examples/01-counter`, `0` `reflect` / `0` `encoding/json`):** Standard Go (`-tags production -trimpath -ldflags="-s -w"`) measures **`4.19 MiB` raw (`4,390,672 B`) / `1.15 MiB` gzip (`1,210,545 B`)** before optional `wasm-opt -Oz` (enforced by hard `scripts/ci wasm-examples` budgets: `<= 4.35 MiB` raw / `<= 1.20 MiB` gzip).
+  - **Full-Stack Starter (Router + Layouts + CSS + default JSON `rpc` + `parallel` + PWA):** Standard Go measures ~**5.25–6.8 MiB raw** (`bench/e2e` / `06-fullstack-rpc-ssr` with default JSON `rpc`; switching to `rpc.WithCodec` or `rpc/grpcws` removes `encoding/json` + `reflect` overhead).
+  - **Tree-Shaking Gate:** Unimported `web/*`, `parallel`, and `anim` packages add 0 symbols/bytes (enforced by `scripts/ci wasm-deps` across 41 packages).
+- **Measured — Native SSR & Concurrent Load Benchmarks ([app/ssr_bench_test.go](./app/ssr_bench_test.go), [app/ssr_load_bench_test.go](./app/ssr_load_bench_test.go), [bench/ssr-load/](./bench/ssr-load/)):**
+  - **100-Row Reactive SSR Table (`BenchmarkSSRRender100Rows`):** **`94.0 MB/s`** sustained HTML rendering throughput; `EscapeBootJSON` **`644.3 MB/s`**.
+  - **Concurrent Realistic SSR Load (`BenchmarkSSRThroughputRealistic`, `bench/ssr-load`):** **`4,237 req/s`** parallel buffered (`p50 1.99 ms`, `p99 5.33 ms` at 8 concurrency) and **`4,051 req/s`** parallel streaming (`0` errors).
+- **Measured — Real-Chromium Hydration, Keystroke, Startup, Memory & Worker Benchmarks ([bench/hydration/](./bench/hydration/), [bench/worker-bench/](./bench/worker-bench/)):**
+  - **Keystroke `oninput` Latency (`bench/hydration/results-hydration.json`):** **`0.300 ms` p50** / **`1.200 ms` p95** (`0.473 ms` mean, `0` CSP violations, `0` page errors).
+  - **SSR Hydration & CLS (`bench/hydration/run-hydration-bench.mjs`, `bench/hydration/run.mjs`):** Zero-crossing HTML-scanned batch `For` hydration + O(1) static subtree skipping cut 1,000-row JS crossings from ~91,000 to ~38 — hydrating `100` SSR rows (`1,942` DOM nodes) in **`40.3 ms` p50** (`2.66x` faster than v1.1), `1,000` SSR rows in **`147.3 ms` p50** (`4.64x` faster than v1.1), and 4x-CPU/Slow-4G mobile hydration in **`272.3 ms`** (`3.11x` faster than v1.1), with `domIdentityPreserved: true`, **`CLS = 0.0000`**, and **`0` leaked DOM nodes / JS listeners** across 100 mount/unmount cycles.
+  - **Same-Binary Web Workers (`bench/worker-bench/run-worker-bench.mjs`):** **`39.77 ms`** cold-start spawn on `/coi`, **`3.87 ms`** first 4 KiB transferable task RTT, **0 extra `.wasm` fetches**, **`0.54 MiB/worker`** linear heap scaling.
+  - *Future Optimization Design Target:* Bringing 1,000-row post-instantiate hydration below `<= 15 ms` remains a post-1.x **Design Target** (not yet achieved).
+- **Measured — Real-Chromium 3-Way Benchmark ([bench/vs-react/results-compare.json](./bench/vs-react/results-compare.json), Linux x86_64 CI commit `d28d50d`, `node bench/vs-react/run.mjs --target=all`, `23/23` bit-for-bit FNV-1a DOM parity, `0` sanity warnings):**
+  - **Overall (23 scenarios):** **`2.20x`** GeoMean vs. fair `React.memo` React 19.2.4 (`21/23` faster-or-tied including `core-refresh` and `deep-refresh` at `0.0 ms`, `12/23` `>= 2x`) · **`1.38x`** GeoMean vs. Vanilla JS reference ceiling.
+  - **Mount / First-Paint Subset (7 scenarios):** **`1.02x`** GeoMean vs. React 19.2.4 (`5/7` faster-or-tied) · **`1.38x`** GeoMean vs. Vanilla JS (`6/7` within `1.50x` Vanilla — meeting the `<= 1.50x` mount gate, down from `3.999x` in `v1.0.0` and `1.66x` in `v1.1.0`: `krause-create-1k` **49.3 ms** vs React 40.9 ms / Vanilla 40.2 ms; `krause-replace-1k` **40.6 ms** vs React 42.3 ms / Vanilla 28.8 ms; `core-list-render` **4.3 ms** vs React 4.0 ms / Vanilla 2.9 ms; `deep-render` **3.6 ms** vs React 3.6 ms / Vanilla 2.8 ms; `content-render` **4.7 ms** vs React 5.0 ms / Vanilla 4.1 ms; `core-append` **2.2 ms** vs React 2.3 ms / Vanilla 1.5 ms; `primitive-append` **1.4 ms** vs React 1.8 ms / Vanilla 0.8 ms). Use `virtual.List` and `router.KeepAlive()` for large datasets.
+  - **Fine-Grained Updates & Structural List Ops (16 scenarios):** **`3.24x`** GeoMean vs. React 19.2.4 (`16/16` faster): `krause-swap-rows` **3.2 ms** vs React 41.5 ms (**12.97x**), `deep-update` **0.1 ms** vs React 1.1 ms (**11.00x**), `enterprise-subtree-update` **0.1 ms** vs React 0.6 ms (**6.00x**, tying Vanilla), `primitive-remove` **0.3 ms** vs React 1.2 ms (**4.00x**), `krause-clear-1k` **3.1 ms** vs React 11.5 ms (**3.71x**), `content-update` **1.3 ms** vs React 4.1 ms (**3.15x**), `core-filter` **0.6 ms** vs React 1.8 ms (**3.00x**).
+- **Unbenchmarked Design Targets (Explicitly Labeled `Design Target` — Not Yet Gated in CI):**
+  - **Design Target — Mid-Range Mobile Cold Start & Interactive Budget:** Warm desktop localhost/CDN startup budget (`maxStartupMs: 500` in `fw.json`), throttled 4G mobile cold start (`bench/hydration/run-hydration-bench.mjs`), and sub-`16 ms` end-to-end keystroke-to-paint budgets on low-end mobile devices remain **Design Targets** (not yet gated in CI).
+  - **Design Target — 1,000-Row Hydration Latency:** `<= 15 ms` post-instantiate hydration with `CLS == 0` (currently `40.3–147.3 ms` measured in `bench/hydration/`; tracked as a post-1.x optimization **Design Target**).
+  - **Design Target — Animation Micro-Budgets:** `SpringSignal` 0 dropped frames / 0% idle CPU post-settle, `ForFLIP` 100-row reorder 0 per-frame Wasm calls, and Streaming SSR TTFB-to-swap latency budgets remain **Design Targets** (not yet gated in CI).
+- **CI Verification Gates (Implemented Today in `.github/workflows/`):**
+  1. `go test -race -count=1 ./...` + `testing/synctest` suites on race-supported hosts (`>= 80%` statement coverage floor via `scripts/ci coverage`).
+  2. `testkit` leak assertions (`TestSoakRandomizedLifecycle` 5,000-iter randomized soak with 0 goroutine leaks via `scripts/ci soak`), nightly headless Chromium browser soak (`.github/workflows/soak-nightly.yml`, `bench/e2e/soak.mjs`), and Chromium `bench/e2e/run-e2e.mjs` 1,000-cycle mount/unmount asserting `mounts == 1000`, `cleanups == 1000`, bounded `Nodes`/`JSEventListeners` delta, and `0` CSP violations.
+  3. Bounded Go fuzzing in `.github/workflows/security-and-fuzz.yml` across 15+ `Fuzz*` targets, 4-package AST mutation testing (`sanitize`, `rx`, `h`, `router`), and the 101-payload differential Chromium mXSS verifier (`bench/e2e/mxss-diff.mjs`).
+  4. Tier-1 Go `js/wasm` CI (`scripts/ci wasm-deps` 41 packages, `wasm-test` 29 packages, `wasm-examples` 12 examples + hard `01-counter` size budget, `simd-test` across host / `linux/amd64` / `linux/arm64` / Node Wasm `simd128`) failing if `reflect`/`encoding/json` enters zero-reflect core packages.
+  5. `fw vet` AST suites (including A11Y, Tailwind, blocking-handler, and nil-track analyzers) + `internal/errcode` AST ratchets (`TestNoNewUncodedPanics`, `TestNoNewUncodedErrors`) + 5-pillar `fw doclint` + `scripts/ci claims-check` + 11-package Tier-1 `scripts/ci apidiff` (with strict patch-release `--forbid-additive` enforcement).
+  6. Cross-browser Playwright E2E (`bench/e2e/run-e2e.mjs`, 12/12 checks including automated WCAG A11y audit and Strict-CSP negative enforcement proof) across **Chromium, Firefox, and WebKit** in `.github/workflows/ci.yml`, weekly cross-browser benchmarks (`.github/workflows/bench-cross-browser.yml`), SolidJS/React conformance (`testkit/conformance/`), and Jest-compatible browser conformance (`tests/browser/run-jest.mjs`).
+  7. Release integrity & supply chain (`.github/workflows/release.yml`): `verify-bench-commit`, `fw reprobuild`, `scripts/ci verify-tag`, `SHA256SUMS.txt`, CycloneDX 1.5 SBOM (`fw-sbom.cdx.json`), GitHub SLSA Build Provenance (`actions/attest-build-provenance@v2`), and GitHub Pages showcase + Scaling Workbench deployment (`.github/workflows/pages.yml`).
 
 ---
 
-## 13. Canonical Full-Stack App Skeleton & Phased Roadmap
+## 13. Canonical Full-Stack App Skeleton
 
 ### 13.1 Canonical 4-File Wiring Pattern
 ```go
@@ -801,7 +880,7 @@ var distFS embed.FS
 
 func main() {
     a := ui.NewApp()
-    rpc.Use(a, authMiddleware)
+    rpc.WithMiddleware(a, authMiddleware)
     rpc.Handle(a, shared.LoadItem, dbLoadItem)
     rpc.Handle(a, shared.SaveItem, dbSaveItem)
 
@@ -810,8 +889,26 @@ func main() {
 }
 ```
 
-### 13.2 Phased Delivery Roadmap
-1. **Phase 1 — Core Engine & Proof Benchmark:** `sanitize`, `internal/errcode` (base codes), `rx` (Runtime, Owner, versioned push–pull, `KeyedList`, `Resource`, `Action`), `h` (sealed items, `Await`, `Suspense`, `ErrorBoundary`, `Portal`, XSS guards), `css` (7-layer `@layer`, 64-bit hashes, CSSOM runtime), minimal single-route `router` core + `app` (pure-Go `syscall/js` + root event delegation + SSR + hierarchical anchor/marker hydration), `testkit` + `gowasmexec`. Benchmark head-to-head against GWC v8 & React 19 on the Bill/Tip Splitter and 1,000-row Krause-style suite.
-2. **Phase 2 — Full-Stack App Framework, DevX & MCP Control Plane:** full `router` (flattened `ServeMux` table, orthogonal layouts, guards, `Page`/`Loaded`/`LoadedPage`, `KeepAlive`, scroll restoration), `rpc` (`Registry`, `Registrar`, `POST`-default `Query`/`Action`, `Stream`, query cache/SWR/dedup, unified middleware, CSRF, limits, SSR in-process dispatch), `head`, `a11y`, `validate`, `internal/errcode` AST CI ratchets + 5-pillar `doclint`, `cmd/fw` (`new`, `dev` in-process live reload + 3-step hot swap + `SignalRegistry`, `mcp` hardened loopback CRUD + write leases + prompts + `AgentHub`, `build`, `release` with 2-pass `wasm-opt`/Brotli/Gzip/Docker, `export`, `test` 7-lane, `vet`, `size`, `buildreport`, `import`, `symbolicate`, `reprobuild`, `doctor`, `check`), and `AGENTS.md`/`llms.txt`.
-3. **Phase 3 — Native Multi-Core Parallelism, Browser Suite, Persistence, PWA & Stateful Animations:** `parallel` (plugs cleanly into `app.ParallelRunner` with zero Phase 1/2 changes: same-binary pre-compiled `WebAssembly.Module` worker pool, `Map`, `Bytes` Transferable, `SyncList`, optional `SharedRing` under `COOP`/`COEP`), `web/cache`, `web/storage`, `web/storage/idb`, `web/pwa` (`MutationQueue`, `/sw.js` synthesis), `web/realtime`, `web/observers`, `web/device`, `web/graphics`, `web/crypto`, `web/intl`, `web/workers`, `anim` (`SpringSignal`, `Presence`, 4-phase WAAPI `ForFLIP`, View Transitions), `i18n`, `flags`, `virtual`, `devtools`.
-4. **Phase 4 — Isolated Extensions:** `ext/sqlite`, `ext/desktop`, `ext/otel`, plus v1.2+ partial islands.
+---
+
+## 14. Post-1.1 Roadmap & Shipped `v1.1` Milestones
+
+The table below tracks milestones shipped in `v1.1.0` alongside remaining post-1.1 planned items that remain non-blocking for `v1.x` without breaking frozen Tier-1 core APIs:
+
+| Item | Category | Status | Scope & Rationale |
+| --- | --- | --- | --- |
+| **VS Code Extension ([editors/vscode/](./editors/vscode/))** | Editor tooling | **Shipped (`v1.1`)** | Zero-dependency VS Code extension with `tw.Class` autocomplete, `v1.1` snippets, and `fw vet` / `$fw-vet` Problems matcher. |
+| **In-Page DevTools Overlay ([devtools/](./devtools/))** | Runtime inspection | **Shipped (`v1.1`)** | Zero-prod-byte `-tags fwdev` `devtools.MountOverlay` live signal/owner/perf/heap inspector complementing `devtools.Install`. |
+| **HTML Partial Islands ([app/island.go](./app/island.go))** | Selective hydration | **Shipped (`v1.1`)** | `app.Island`, `app.NewIslandRegistry`, `app.MountIslands`, `app.RenderIslandSSR`, `app.DiscoverIslands` (`IslandLoad`, `IslandVisible`, `IslandIdle`, `IslandInteraction`). |
+| **`rx.Store[T]` + Lenses ([rx/store.go](./rx/store.go))** | Fine-grained store | **Shipped (`v1.1`)** | `rx.NewStore`, `rx.NewLens`, `rx.ComposeLens`, `rx.Field`, `rx.KeyedField`, and `rx.Writable[T]` field bindings. |
+| **Auth & Passkeys ([auth/](./auth/))** | Authentication | **Shipped (`v1.1`)** | Zero-dep HMAC-SHA256 `CookieCodec`, `SessionState`, `RequireAuth`, `AccountLockout`, and WebAuthn Passkey ceremony/challenge helpers. |
+| **Deterministic UI Simulation ([sim/](./sim/))** | Simulation testing | **Shipped (`v1.1`)** | Multi-seed UI/multi-tab simulation harness with fault injection, invariant checks, delta-debug trace shrinking, and `.fwreplay.json` export. |
+| **Typed SQL Server Bridge ([db/](./db/))** | Server data layer | **Shipped (`v1.1`)** | Zero-codegen `database/sql` typed query/action bridge on `!js \|\| !wasm` (empty stub on `js/wasm`). |
+| **`ext/sqlite`** | Separate extension module | **Planned** | Optional OPFS/Wasm SQLite worker adapter (`web/workers` separate-artifact split). |
+| **`ext/desktop`** | Separate extension module | **Planned** | Optional native desktop host bindings (WebView2 / Wails integration). |
+| **`ext/otel`** | Separate extension module | **Planned** | Optional OpenTelemetry exporter bridging `app.Observer` and `rpc.Middleware`. |
+| **Browser DevTools Extension (`devtools-extension`)** | Browser extension | **Planned** | Dedicated Chrome/Firefox extension panel complementing built-in `-tags fwdev` `devtools.Install` and `devtools.MountOverlay` shipped today. |
+| **TinyGo Tier-2 Compilation (`tinygo` CI lane)** | Alternative compiler | **Planned** | `tinygo build -target=wasm -opt=z` verification and `<= 300 KB` raw minimal bundle target; Tier-1 support is standard Go 1.25+ `GOOS=js GOARCH=wasm`. |
+| **WebGL, WebGPU & WebRTC (`web/graphics`, `web/realtime`)** | Tier 3 browser APIs | **Planned** | Not shipped as pure-Go wrappers in `v1.x` (`PLT-8`); integrate WebGL/WebGPU/WebRTC via Strict-CSP `web/interop.Widget` in `v1.x`. |
+| **Chromium-Only Hardware APIs (Web Bluetooth, WebUSB, Web Serial, WebHID, Web NFC)** | Browser hardware APIs | **Out of Core (`PLT-16`)** | Intentionally outside core `web/*` due to Chromium-only availability; integrate cleanly via Strict-CSP `web/interop.Widget` (matching Tier-3 WebGL/WebGPU/WebRTC guidance). |
+| **Bulk Mount & 1,000-Row Hydration Optimization** | Performance Design Target | **Planned** | Closing bulk initial mount toward `<= 1.5x` Vanilla JS (already down from `3.999x` to `1.66x` in `v1.1.0`) and 1,000-row hydration toward `<= 15 ms` post-instantiate without changing frozen Tier-1 APIs. |

@@ -149,6 +149,9 @@ func TestElementsAndSpecialNodes(t *testing.T) {
 			if el.Tag != tc.want {
 				t.Fatalf("got tag %q, want %q", el.Tag, tc.want)
 			}
+			if !el.SafeTag {
+				t.Fatalf("built-in element %q should have SafeTag=true", el.Tag)
+			}
 		})
 	}
 
@@ -156,23 +159,26 @@ func TestElementsAndSpecialNodes(t *testing.T) {
 	div := h.Div(
 		h.WhenItem(false, h.ID("nope")),
 		h.WhenItem(true, h.ID("ok")),
-		h.WhenItem(true, h.Text("a"), h.Text("b")),
+		h.WhenItem(true, h.T("a"), h.T("b")),
 		h.None(),
 		h.RawHTML(sanitize.TrustedHTML("<b>hi</b>")),
 	).(*view.ElementNode)
-	if len(div.Items) != 4 {
-		t.Fatalf("got %d items, want 4", len(div.Items))
+	if len(div.Items) != 5 {
+		t.Fatalf("got %d items, want 5", len(div.Items))
 	}
-	if frag, ok := div.Items[1].(*view.FragmentNode); !ok || len(frag.Items) != 2 {
-		t.Fatalf("got %T, want *view.FragmentNode with 2 items", div.Items[1])
+	if t1, ok := div.Items[1].(view.TextNode); !ok || t1.Content != "a" {
+		t.Fatalf("got %#v, want TextNode(a)", div.Items[1])
 	}
-	if raw, ok := div.Items[3].(view.RawHTMLNode); !ok || raw.HTML != "<b>hi</b>" {
-		t.Fatalf("got %#v, want RawHTMLNode(<b>hi</b>)", div.Items[3])
+	if t2, ok := div.Items[2].(view.TextNode); !ok || t2.Content != "b" {
+		t.Fatalf("got %#v, want TextNode(b)", div.Items[2])
+	}
+	if raw, ok := div.Items[4].(view.RawHTMLNode); !ok || raw.HTML != "<b>hi</b>" {
+		t.Fatalf("got %#v, want RawHTMLNode(<b>hi</b>)", div.Items[4])
 	}
 }
 
 func TestTextBuilders(t *testing.T) {
-	if got := h.Text("hello").(view.TextNode).Content; got != "hello" {
+	if got := h.T("hello").(view.TextNode).Content; got != "hello" {
 		t.Fatalf("got %q, want %q", got, "hello")
 	}
 	if got := h.Int(-42).(view.TextNode).Content; got != "-42" {
@@ -206,7 +212,7 @@ func TestTextBuilders(t *testing.T) {
 	var gotText string
 	var gotInt int
 	var gotIf string
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		gotText = bt.Eval(tr)
 		gotInt = bi.Eval(tr)
 		gotIf = ti.Eval(tr)
@@ -472,7 +478,7 @@ func TestBindingsAndRefs(t *testing.T) {
 }
 
 func TestEvents(t *testing.T) {
-	if h.On("", func(h.Event) {}) != nil || h.OnClick(nil) != nil {
+	if h.On("", func(h.Event) {}) != nil || h.On("click", nil) != nil {
 		t.Fatalf("empty name or nil fn should return nil")
 	}
 
@@ -505,18 +511,18 @@ func TestEvents(t *testing.T) {
 		t.Fatalf("PreventDefault/StopPropagation not forwarded")
 	}
 
-	// OnSubmit defaults to Prevent=true unless AllowDefault()
-	subDefault := h.OnSubmit(func(h.Event) {}).(view.EventHandler)
+	// Submit defaults to Prevent=true; On("submit", ..., Prevent()) / AllowDefault()
+	subDefault := h.Submit(func() {}).(view.EventHandler)
 	if !subDefault.Prevent || subDefault.Event != "submit" {
-		t.Fatalf("OnSubmit should default Prevent=true")
+		t.Fatalf("Submit should default Prevent=true")
 	}
-	subAllowed := h.OnSubmit(func(h.Event) {}, h.AllowDefault()).(view.EventHandler)
+	subAllowed := h.On("submit", func(h.Event) {}, h.Prevent(), h.AllowDefault()).(view.EventHandler)
 	if subAllowed.Prevent {
-		t.Fatalf("OnSubmit with AllowDefault should have Prevent=false")
+		t.Fatalf("On submit with AllowDefault should have Prevent=false")
 	}
 
 	var gotVal string
-	click := h.OnClick(func(e h.Event) { gotVal = e.Value() },
+	click := h.On("click", func(e h.Event) { gotVal = e.Value() },
 		h.Prevent(), h.Stop(), h.Passive(), h.Capture(),
 		h.Debounce(50*time.Millisecond), h.Throttle(20*time.Millisecond),
 	).(view.EventHandler)
@@ -563,8 +569,8 @@ func TestControlFlow(t *testing.T) {
 
 	// If / IfElse / Unless
 	flag := rx.New(true)
-	ifNode := h.If(flag.Get, func(context.Context) h.Node { return h.Text("yes") }).(*view.CondNode)
-	unlessNode := h.Unless(flag.Get, func(context.Context) h.Node { return h.Text("no") }).(*view.CondNode)
+	ifNode := h.If(flag.Get, func(context.Context) h.Node { return h.T("yes") }).(*view.CondNode)
+	unlessNode := h.Unless(flag.Get, func(context.Context) h.Node { return h.T("no") }).(*view.CondNode)
 	if !ifNode.When(nil) || unlessNode.When(nil) {
 		t.Fatalf("If/Unless mismatch for true")
 	}
@@ -609,9 +615,9 @@ func TestControlFlow(t *testing.T) {
 	// Switch
 	tab := rx.New("a")
 	sw := h.Switch(tab.Get,
-		h.Case("a", func(context.Context) h.Node { return h.Text("A") }),
-		h.CaseAny([]string{"b", "c"}, func(context.Context) h.Node { return h.Text("BC") }),
-		h.Default[string](func(context.Context) h.Node { return h.Text("DEF") }),
+		h.Case("a", func(context.Context) h.Node { return h.T("A") }),
+		h.CaseAny([]string{"b", "c"}, func(context.Context) h.Node { return h.T("BC") }),
+		h.Default[string](func(context.Context) h.Node { return h.T("DEF") }),
 	).(*view.SwitchNode)
 	if idx, _ := sw.Eval(nil); idx != 0 {
 		t.Fatalf("got branch %d, want 0", idx)
@@ -632,12 +638,12 @@ func TestControlFlow(t *testing.T) {
 	}
 	kl := rx.NewKeyedList([]rowItem{{1, "one"}, {2, "two"}}, func(r rowItem) int { return r.ID })
 	forNode := h.For(kl, func(_ context.Context, item rx.Read[rowItem], idx rx.Read[int]) h.Node {
-		return h.Text(item.Peek().Name)
+		return h.T(item.Peek().Name)
 	}).(*view.ForNode)
 
 	listRuns := 0
 	var rows []view.ForRow
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		listRuns++
 		rows = forNode.Rows(tr)
 	})
@@ -657,7 +663,7 @@ func TestControlFlow(t *testing.T) {
 	sliceSig := rx.NewEqual([]rowItem{{10, "ten"}, {20, "twenty"}}, nil)
 	fsNode := h.ForSlice(sliceSig.Get, func(r rowItem) int { return r.ID }, func(a, b rowItem) bool { return a == b },
 		func(_ context.Context, item rx.Read[rowItem], idx rx.Read[int]) h.Node {
-			return h.Text(item.Peek().Name)
+			return h.T(item.Peek().Name)
 		}).(*view.ForNode)
 	fsRows := fsNode.Rows(nil)
 	if len(fsRows) != 2 || fsRows[0].Key != "10" || fsRows[1].Key != "20" {
@@ -673,7 +679,7 @@ func TestControlFlow(t *testing.T) {
 	// Await / Suspense / ErrorBoundary / Portal
 	res := rx.NewResource(ctx, nil, rx.WithInitial("loaded"))
 	aw := h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-		return h.Text(v.Peek())
+		return h.T(v.Peek())
 	}).(*view.AwaitNode)
 	ready, err, node := aw.Poll(ctx, nil)
 	if !ready || err != nil || node.(view.TextNode).Content != "loaded" {
@@ -685,7 +691,7 @@ func TestControlFlow(t *testing.T) {
 	})
 	// Wait deterministically for async resource error via Watch + channel
 	errDone := make(chan struct{})
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		if resErr.Err(tr) != nil {
 			select {
 			case <-errDone:
@@ -696,22 +702,22 @@ func TestControlFlow(t *testing.T) {
 	})
 	<-errDone
 	awErr := h.Await(resErr, func(_ context.Context, v rx.Read[string]) h.Node {
-		return h.Text(v.Peek())
+		return h.T(v.Peek())
 	}).(*view.AwaitNode)
 	ready, err, _ = awErr.Poll(ctx, nil)
 	if ready || err == nil {
 		t.Fatalf("Await error mismatch: ready=%v err=%v", ready, err)
 	}
 
-	susp := h.Suspense(nil, func(context.Context) h.Node { return h.Text("ok") }).(*view.SuspenseNode)
+	susp := h.Suspense(nil, func(context.Context) h.Node { return h.T("ok") }).(*view.SuspenseNode)
 	if _, ok := susp.Fallback.(view.NoneNode); !ok {
 		t.Fatalf("Suspense(nil) should default fallback to NoneNode")
 	}
-	eb := h.ErrorBoundary(func(error, func()) h.Node { return h.Text("err") }, func(context.Context) h.Node { return h.Text("ok") }).(*view.ErrorBoundaryNode)
+	eb := h.ErrorBoundary(func(error, func()) h.Node { return h.T("err") }, func(context.Context) h.Node { return h.T("ok") }).(*view.ErrorBoundaryNode)
 	if eb.Fallback == nil || eb.Child == nil {
 		t.Fatalf("ErrorBoundary fields should be set")
 	}
-	portal := h.Portal("#modal-root", func(context.Context) h.Node { return h.Text("hi") }).(*view.PortalNode)
+	portal := h.Portal("#modal-root", func(context.Context) h.Node { return h.T("hi") }).(*view.PortalNode)
 	if portal.TargetSelector != "#modal-root" {
 		t.Fatalf("got %q, want %q", portal.TargetSelector, "#modal-root")
 	}

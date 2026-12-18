@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -255,8 +256,72 @@ func TestMergeSheets(t *testing.T) {
 	}
 }
 
+func TestMergeSheetsNonSheetVariantsAndAtRules(t *testing.T) {
+	base := css.Style(
+		css.Bg("green"),
+		css.Hover(css.Bg("red")),
+	)
+	ext := view.StaticStyle{
+		ClassName: "fw-ext",
+		Entries: []view.StyleRuleEntry{
+			{Hash: "h1", Layer: "fw-base", CSS: ".fw-ext{color:white}"},
+			{Hash: "h2", Layer: "fw-base-state", CSS: ".fw-ext:hover{background-color:blue}"},
+			{Hash: "h3", Layer: "fw-base-state", CSS: `.fw-ext[data-open="true"]{display:block}`},
+			{Hash: "h4", Layer: "fw-base-state", CSS: "@media (min-width: 768px){.fw-ext{padding:2rem}}"},
+			{Hash: "h5", Layer: "fw-base-state", CSS: "@container (min-width: 400px){.fw-ext:hover{color:gold}}"},
+			{Hash: "h6", Layer: "fw-base-state", CSS: "@media (prefers-color-scheme: dark){@media (min-width: 768px){.fw-ext:hover{background-color:#111}}}"},
+			{Hash: "h7", Layer: "fw-disabled", CSS: "@media (prefers-color-scheme: dark){.fw-ext:disabled{opacity:0.3}}"},
+		},
+	}
+
+	mergedCls, mergedEntries := css.MergeSheets(base, ext)
+	if !strings.HasPrefix(mergedCls, "fw-") {
+		t.Fatalf("expected merged fw- class, got %q", mergedCls)
+	}
+
+	byLayer := make(map[string][]string)
+	for _, e := range mergedEntries {
+		byLayer[e.Layer] = append(byLayer[e.Layer], e.CSS)
+	}
+
+	if len(byLayer["fw-base"]) != 1 {
+		t.Fatalf("expected 1 fw-base entry, got %v", byLayer["fw-base"])
+	}
+	baseCSS := byLayer["fw-base"][0]
+	if !strings.Contains(baseCSS, "background-color:green") || !strings.Contains(baseCSS, "color:white") {
+		t.Fatalf("unexpected fw-base CSS: %s", baseCSS)
+	}
+	for _, leaked := range []string{"background-color:blue", "display:block", "padding:2rem", "color:gold", "#111", "opacity:0.3"} {
+		if strings.Contains(baseCSS, leaked) {
+			t.Errorf("variant declaration %q leaked into fw-base: %s", leaked, baseCSS)
+		}
+	}
+
+	stateJoined := strings.Join(byLayer["fw-base-state"], "\n")
+	for _, want := range []string{
+		"." + mergedCls + ":hover{background-color:blue}",
+		"." + mergedCls + `[data-open="true"]{display:block}`,
+		"@media (min-width: 768px){." + mergedCls + "{padding:2rem}}",
+		"@container (min-width: 400px){." + mergedCls + ":hover{color:gold}}",
+		"@media (prefers-color-scheme: dark){@media (min-width: 768px){." + mergedCls + ":hover{background-color:#111}}}",
+	} {
+		if !strings.Contains(stateJoined, want) {
+			t.Errorf("fw-base-state missing %q\ngot:\n%s", want, stateJoined)
+		}
+	}
+	if strings.Contains(stateJoined, "background-color:red") {
+		t.Errorf("expected :hover background-color:red to be overridden last-write-wins by blue, got:\n%s", stateJoined)
+	}
+
+	disabledJoined := strings.Join(byLayer["fw-disabled"], "\n")
+	wantDisabled := "@media (prefers-color-scheme: dark){." + mergedCls + ":disabled{opacity:0.3}}"
+	if !strings.Contains(disabledJoined, wantDisabled) {
+		t.Errorf("fw-disabled missing %q\ngot:\n%s", wantDisabled, disabledJoined)
+	}
+}
+
 func TestWhenAndWithWhenSublayer(t *testing.T) {
-	active := rx.NewSignal(true)
+	active := rx.New(true)
 
 	item := css.When(
 		active.Get,
@@ -268,11 +333,11 @@ func TestWhenAndWithWhenSublayer(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected view.DynamicStyleItem, got %T", item)
 	}
-	if !dyn.When(rx.Untracked) {
+	if !dyn.When(rx.Untracked()) {
 		t.Fatalf("expected dyn.When to be true")
 	}
 	active.Set(false)
-	if dyn.When(rx.Untracked) {
+	if dyn.When(rx.Untracked()) {
 		t.Fatalf("expected dyn.When to be false")
 	}
 
@@ -313,28 +378,28 @@ func TestWhenAndWithWhenSublayer(t *testing.T) {
 	}
 
 	nilWhen := css.When(nil, css.DisplayNone()).(view.DynamicStyleItem)
-	if nilWhen.When(rx.Untracked) {
+	if nilWhen.When(rx.Untracked()) {
 		t.Fatalf("expected nil cond to evaluate false")
 	}
 }
 
 func TestBindVarsAndSecurityValidation(t *testing.T) {
-	w := rx.NewSignal(42.5)
-	p := rx.NewSignal(75.0)
-	c := rx.NewSignal("#336699")
+	w := rx.New(42.5)
+	p := rx.New(75.0)
+	c := rx.New("#336699")
 
 	bPx := css.BindPx("--width", w.Get).(view.DynamicCSSVarItem)
 	bPct := css.BindPercent("--progress", p.Get).(view.DynamicCSSVarItem)
 	bProp := css.BindProp("--accent", c.Get).(view.DynamicCSSVarItem)
 
-	if bPx.Eval(rx.Untracked) != "42.5px" {
-		t.Errorf("BindPx: got %q, want 42.5px", bPx.Eval(rx.Untracked))
+	if bPx.Eval(rx.Untracked()) != "42.5px" {
+		t.Errorf("BindPx: got %q, want 42.5px", bPx.Eval(rx.Untracked()))
 	}
-	if bPct.Eval(rx.Untracked) != "75%" {
-		t.Errorf("BindPercent: got %q, want 75%%", bPct.Eval(rx.Untracked))
+	if bPct.Eval(rx.Untracked()) != "75%" {
+		t.Errorf("BindPercent: got %q, want 75%%", bPct.Eval(rx.Untracked()))
 	}
-	if bProp.Eval(rx.Untracked) != "#336699" {
-		t.Errorf("BindProp: got %q, want #336699", bProp.Eval(rx.Untracked))
+	if bProp.Eval(rx.Untracked()) != "#336699" {
+		t.Errorf("BindProp: got %q, want #336699", bProp.Eval(rx.Untracked()))
 	}
 
 	// Nil getters
@@ -351,7 +416,7 @@ func TestBindVarsAndSecurityValidation(t *testing.T) {
 	// Malicious runtime value in BindProp
 	c.Set("red; } body { display: none")
 	assertPanicsCode(t, errcode.SecRawCSSEscape, func() {
-		_ = bProp.Eval(rx.Untracked)
+		_ = bProp.Eval(rx.Untracked())
 	})
 
 	// Invalid var names
@@ -595,6 +660,51 @@ func TestGlobalRulesAndSink(t *testing.T) {
 	}
 }
 
+func TestImportLayeredStrictURLValidation(t *testing.T) {
+	validURLs := []string{
+		"https://fonts.example.com/inter.css",
+		"HTTPS://cdn.example.com/theme.css?v=1",
+		"http://localhost:8080/app.css",
+		"/static/styles.css",
+		"./local.css",
+		"../shared/reset.css",
+	}
+	for _, u := range validURLs {
+		got := css.RenderGlobalCSS([]css.GlobalRule{css.ImportLayered(u, css.LayerReset)})
+		want := `@import url("` + u + `") layer(fw-reset);`
+		if got != want {
+			t.Errorf("ImportLayered(%q) = %q, want %q", u, got, want)
+		}
+	}
+
+	badURLs := []string{
+		"",
+		"javascript:alert(1)",
+		"JAVASCRIPT:alert(1)",
+		"data:text/css,body{color:red}",
+		"data:font/woff2;base64,d09GMgABAAAA",
+		"ftp://cdn.example.com/a.css",
+		"relative/no-prefix.css",
+		`https://a.test/a.css") layer(fw-disabled) /*"`,
+		`https://a.test/a.css'`,
+		`https://a.test/a.css with space`,
+		"https://a.test/a.css\t",
+		"https://a.test/a.css\n@import",
+		"https://a.test/a.css\x00",
+		"https://a.test/a.css\x7f",
+		"https://a.test/a.css;evil",
+		"https://a.test/a.css{}",
+		`https://a.test/a.css\escape`,
+		"https://a.test/a.css</style><script>alert(1)</script>",
+		"https://a.test/a.css>",
+	}
+	for _, u := range badURLs {
+		assertPanicsCode(t, errcode.SecRawCSSEscape, func() {
+			_ = css.ImportLayered(u, css.LayerReset)
+		})
+	}
+}
+
 func TestAllPropertyHelpers(t *testing.T) {
 	s := css.Style(
 		css.DisplayGrid(),
@@ -692,6 +802,247 @@ func TestAllPropertyHelpers(t *testing.T) {
 	var fwErr *errcode.Error
 	if err := css.ValidateCSSValue("10px; evil"); !errors.As(err, &fwErr) || fwErr.Code != errcode.SecRawCSSEscape {
 		t.Fatalf("expected SecRawCSSEscape, got %v", err)
+	}
+}
+
+func TestBgGradientsBackgroundAndFontFamily(t *testing.T) {
+	// Plain color continues to emit background-color for full v1.0 compatibility.
+	plain := css.Style(css.Bg("#2563eb"))
+	if got := plain.StyleEntries()[0].CSS; !strings.Contains(got, "background-color:#2563eb") {
+		t.Fatalf("css.Bg plain color got %q, want background-color", got)
+	}
+
+	// All CSS gradient functions emit background so browsers render them.
+	gradients := []string{
+		"linear-gradient(90deg, #000080, #1084d0)",
+		"linear-gradient(135deg, #2563eb 0%, #38bdf8 100%)",
+		"RADIAL-GRADIENT(circle at top, rgba(37,99,235,0.2), transparent)",
+		"conic-gradient(from 90deg, #2563eb, #22c55e, #2563eb)",
+		"repeating-linear-gradient(45deg, #111 0 8px, #222 8px 16px)",
+		"repeating-radial-gradient(circle, #000 0 4px, #333 4px 8px)",
+		"repeating-conic-gradient(#000 0 15deg, #222 15deg 30deg)",
+	}
+	for _, g := range gradients {
+		sh := css.Style(css.Bg(g))
+		got := sh.StyleEntries()[0].CSS
+		if !strings.Contains(got, "background:"+g) || strings.Contains(got, "background-color:") {
+			t.Fatalf("css.Bg(%q) got %q, want background: shorthand", g, got)
+		}
+	}
+
+	// rgba(...) and var(...) remain background-color.
+	for _, colorVal := range []string{"rgba(0, 128, 128, 0.75)", "var(--surface-bg)"} {
+		sh := css.Style(css.Bg(colorVal))
+		got := sh.StyleEntries()[0].CSS
+		if !strings.Contains(got, "background-color:"+colorVal) {
+			t.Fatalf("css.Bg(%q) got %q, want background-color", colorVal, got)
+		}
+	}
+
+	// Background shorthand helper.
+	bgSh := css.Style(css.Background("linear-gradient(to right, #0f172a, #1e293b)"))
+	if got := bgSh.StyleEntries()[0].CSS; !strings.Contains(got, "background:linear-gradient(to right, #0f172a, #1e293b)") {
+		t.Fatalf("css.Background got %q", got)
+	}
+
+	// FontFamily helper accepts quoted & unquoted font stacks and rejects injection.
+	ff := css.Style(css.FontFamily(`"Inter", 'Noto Sans', system-ui, sans-serif`))
+	if got := ff.StyleEntries()[0].CSS; !strings.Contains(got, `font-family:"Inter", 'Noto Sans', system-ui, sans-serif`) {
+		t.Fatalf("css.FontFamily got %q", got)
+	}
+
+	for _, bad := range []string{
+		"linear-gradient(red, blue); position: fixed",
+		"url(https://evil.example/x.png)",
+		`"Inter"; } body { display: none }`,
+	} {
+		func(val string) {
+			defer func() {
+				if r := recover(); r == nil {
+					t.Fatalf("expected panic for unsafe css value %q", val)
+				}
+			}()
+			_ = css.Style(css.Bg(val))
+		}(bad)
+	}
+}
+
+func TestBareRuleAsViewStyleItemAndMerge(t *testing.T) {
+	decl := css.Padding(css.Px(16))
+	multi := css.SROnly()
+	padX := css.PaddingX(css.Px(8))
+	hover := css.Hover(css.Bg("#006060"))
+	media := css.Media("(min-width: 768px)", css.FlexRow())
+	dis := css.Disabled(css.Opacity(0.5))
+
+	// Every bare css.Rule satisfies view.Item and view.StyleItem, and never view.Node
+	// or view.ExternalClassItem.
+	for i, r := range []css.Rule{decl, multi, padX, hover, media, dis} {
+		var item view.Item = r
+		si, ok := item.(view.StyleItem)
+		if !ok {
+			t.Fatalf("rule[%d] does not satisfy view.StyleItem", i)
+		}
+		if _, isNode := item.(view.Node); isNode {
+			t.Fatalf("rule[%d] must not satisfy view.Node", i)
+		}
+		if _, isExt := item.(view.ExternalClassItem); isExt {
+			t.Fatalf("rule[%d] must not match concrete view.ExternalClassItem", i)
+		}
+
+		expected := css.Style(r)
+		if si.StyleClassName() != expected.ClassName() {
+			t.Fatalf("rule[%d] StyleClassName=%q, want %q", i, si.StyleClassName(), expected.ClassName())
+		}
+		gotEntries := si.StyleEntries()
+		wantEntries := expected.StyleEntries()
+		if len(gotEntries) != len(wantEntries) || gotEntries[0] != wantEntries[0] {
+			t.Fatalf("rule[%d] StyleEntries=%+v, want %+v", i, gotEntries, wantEntries)
+		}
+
+		// Single-item MergeSheets fast-path must also match css.Style(r).
+		mCls, mEntries := css.MergeSheets(si)
+		if mCls != expected.ClassName() || len(mEntries) != len(wantEntries) || mEntries[0] != wantEntries[0] {
+			t.Fatalf("rule[%d] single MergeSheets=(%q, %+v), want (%q, %+v)", i, mCls, mEntries, expected.ClassName(), wantEntries)
+		}
+	}
+
+	// Merging bare rules directly produces the EXACT same class name and entries
+	// as wrapping them in css.Style(...).
+	bareCls, bareEntries := css.MergeSheets(
+		css.Padding(css.Px(16)),
+		css.Bg("#008080"),
+		css.PaddingX(css.Px(12)),
+		css.Hover(css.Bg("#006060")),
+		css.Media("(min-width: 768px)", css.FlexRow()),
+		css.Disabled(css.Opacity(0.5)),
+	)
+	styled := css.Style(
+		css.Padding(css.Px(16)),
+		css.Bg("#008080"),
+		css.PaddingX(css.Px(12)),
+		css.Hover(css.Bg("#006060")),
+		css.Media("(min-width: 768px)", css.FlexRow()),
+		css.Disabled(css.Opacity(0.5)),
+	)
+	if bareCls != styled.ClassName() {
+		t.Fatalf("bare MergeSheets class=%q != css.Style class=%q", bareCls, styled.ClassName())
+	}
+	wantEntries := styled.StyleEntries()
+	if len(bareEntries) != len(wantEntries) {
+		t.Fatalf("bare MergeSheets entries=%d != css.Style entries=%d", len(bareEntries), len(wantEntries))
+	}
+	for i := range wantEntries {
+		if bareEntries[i] != wantEntries[i] {
+			t.Fatalf("entry[%d] mismatch:\ngot:  %+v\nwant: %+v", i, bareEntries[i], wantEntries[i])
+		}
+	}
+
+	// Mixing a compiled Sheet with bare css.Rule overrides resolves last-write-wins identically.
+	base := css.Style(css.Padding(css.Px(8)), css.Bg("#008080"), css.Hover(css.Bg("#004040")))
+	mixedCls, mixedEntries := css.MergeSheets(base, css.Bg("#1084d0"), css.Hover(css.Bg("#000080")), css.SROnly())
+	expectedMixed := css.Style(base, css.Bg("#1084d0"), css.Hover(css.Bg("#000080")), css.SROnly())
+	if mixedCls != expectedMixed.ClassName() {
+		t.Fatalf("mixed MergeSheets class=%q != css.Style class=%q", mixedCls, expectedMixed.ClassName())
+	}
+	if len(mixedEntries) != len(expectedMixed.StyleEntries()) {
+		t.Fatalf("mixed MergeSheets entries len=%d != %d", len(mixedEntries), len(expectedMixed.StyleEntries()))
+	}
+}
+
+func TestValidateCSSValueBreakoutRejections(t *testing.T) {
+	// Comment open, unbalanced parens/brackets, and newlines inside quotes must all be rejected.
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.Color("red/*") })
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.Bg("linear-gradient(red,blue") })
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.FontFamily("x[") })
+	assertPanicsCode(t, errcode.SecRawCSSEscape, func() { _ = css.FontFamily("\"a\nb\"") })
+
+	for _, bad := range []string{
+		"red/*",
+		`"red/*"`,
+		"linear-gradient(red,blue",
+		"x[",
+		"(",
+		")",
+		"]",
+		"([)]",
+		"\"a\nb\"",
+		"'a\rb'",
+		"\"a\fb\"",
+	} {
+		if err := css.ValidateCSSValue(bad); err == nil {
+			t.Errorf("ValidateCSSValue(%q) = nil, want error", bad)
+		}
+	}
+
+	// Valid CSS values with '/', balanced '()'/'[]', and newlines outside quotes must still pass.
+	for _, good := range []string{
+		"rgb(255 0 0 / 0.5)",
+		"linear-gradient(90deg, #000080, #1084d0)",
+		"[main-start] 1fr [main-end]",
+		"\"a b\"\n\"c d\"",
+	} {
+		if err := css.ValidateCSSValue(good); err != nil {
+			t.Errorf("ValidateCSSValue(%q) = %v, want nil", good, err)
+		}
+	}
+
+	// tw.Class("bg-[red/*]") must be rejected.
+	if _, err := tw.Parse("bg-[red/*]"); err == nil {
+		t.Fatalf("tw.Parse(\"bg-[red/*]\") = nil, want error")
+	}
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Fatalf("expected tw.Class(\"bg-[red/*]\") to panic")
+			}
+		}()
+		_ = tw.Class("bg-[red/*]")
+	}()
+}
+
+func TestResponsiveBreakpointCascadeOrder(t *testing.T) {
+	rev := tw.Class("md:p-4 sm:p-2")
+	fwd := tw.Class("sm:p-2 md:p-4")
+
+	if rev.ClassName() != fwd.ClassName() {
+		t.Fatalf("responsive class hash mismatch: md-first=%q vs sm-first=%q", rev.ClassName(), fwd.ClassName())
+	}
+	entries := rev.StyleEntries()
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries for md:p-4 sm:p-2, got %d: %+v", len(entries), entries)
+	}
+	if !strings.Contains(entries[0].CSS, "@media (min-width: 640px)") {
+		t.Fatalf("entries[0] = %q, want 640px first", entries[0].CSS)
+	}
+	if !strings.Contains(entries[1].CSS, "@media (min-width: 768px)") {
+		t.Fatalf("entries[1] = %q, want 768px second", entries[1].CSS)
+	}
+
+	// Non-breakpoint variants keep order before ascending min-width breakpoints,
+	// and stacked dark + responsive variants also sort ascending.
+	mixed := css.Style(
+		css.Media("(min-width: 1024px)", css.Padding(css.Px(24))),
+		css.Hover(css.Bg("#eee")),
+		css.Dark(css.Media("(min-width: 768px)", css.Bg("#222"))),
+		css.Media("(min-width: 640px)", css.Padding(css.Px(12))),
+		css.Dark(css.Media("(min-width: 640px)", css.Bg("#111"))),
+	)
+	mEntries := mixed.StyleEntries()
+	if len(mEntries) != 5 {
+		t.Fatalf("expected 5 mixed entries, got %d: %+v", len(mEntries), mEntries)
+	}
+	if !strings.Contains(mEntries[0].CSS, ":hover") {
+		t.Fatalf("expected :hover first, got %q", mEntries[0].CSS)
+	}
+	if !strings.Contains(mEntries[1].CSS, "640px") || !strings.Contains(mEntries[2].CSS, "640px") {
+		t.Fatalf("expected both 640px variants before 768px, got [1]=%q [2]=%q", mEntries[1].CSS, mEntries[2].CSS)
+	}
+	if !strings.Contains(mEntries[3].CSS, "768px") {
+		t.Fatalf("expected 768px at index 3, got %q", mEntries[3].CSS)
+	}
+	if !strings.Contains(mEntries[4].CSS, "1024px") {
+		t.Fatalf("expected 1024px at index 4, got %q", mEntries[4].CSS)
 	}
 }
 

@@ -2,6 +2,9 @@ package tools
 
 import (
 	"context"
+	"go/format"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,8 +66,11 @@ func TestConvertMarkup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConvertMarkup() err = %v", err)
 	}
-	if !strings.Contains(res.GoCode, `css.Display("flex")`) || !strings.Contains(res.GoCode, `css.UnsafeExternalClass("unknown-btn")`) {
+	if !strings.Contains(res.GoCode, `css.Display("flex")`) || !strings.Contains(res.GoCode, `css.UnsafeExternalClass("unknown-btn")`) || !strings.Contains(res.GoCode, `h.T("Title")`) {
 		t.Fatalf("unexpected converted Go code:\n%s", res.GoCode)
+	}
+	if strings.Contains(res.GoCode, "h.Text(") {
+		t.Fatalf("ConvertMarkup emitted legacy h.Text:\n%s", res.GoCode)
 	}
 	if res.TodoCount < 2 {
 		t.Fatalf("expected >= 2 TODOs for CustomWidget and {count}, got %d", res.TodoCount)
@@ -85,7 +91,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var globalSig = rx.NewSignal(0)
+var globalSig = rx.New(0)
 
 func View() h.Node {
 	_ = reflect.TypeOf(0)
@@ -152,5 +158,62 @@ func TestAnalyzeSizeFlagAndPathValidation(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := AnalyzeSize(context.Background(), dir, cfg, "../outside.wasm"); err == nil {
 		t.Fatalf("expected error for escaping wasmPath")
+	}
+}
+
+func TestRunVetRootCmdClientBannedImport(t *testing.T) {
+	dir := t.TempDir()
+	mainFile := filepath.Join(dir, "cmd", "client", "main.go")
+	if err := os.MkdirAll(filepath.Dir(mainFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package main
+
+import (
+	"net/http"
+	"reflect"
+)
+
+func main() {
+	_ = http.StatusOK
+	_ = reflect.TypeOf(0)
+}
+`
+	if err := os.WriteFile(mainFile, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := RunVet(dir)
+	if err != nil {
+		t.Fatalf("RunVet() err = %v", err)
+	}
+	bannedCount := 0
+	for _, d := range res.Diagnostics {
+		if d.Code == "FW-VET-BANNED-WASM-IMPORT" && d.File == "cmd/client/main.go" {
+			bannedCount++
+		}
+	}
+	if bannedCount != 2 {
+		t.Fatalf("got %d FW-VET-BANNED-WASM-IMPORT diagnostics for root cmd/client/main.go, want 2: %+v", bannedCount, res.Diagnostics)
+	}
+}
+
+func TestConvertMarkupInlineStyleValidGo(t *testing.T) {
+	html := `<div style="color: red; padding: 8px" class="flex"><span style="font-weight: 700">Hello</span></div>`
+	res, err := ConvertMarkup("Card.html", html)
+	if err != nil {
+		t.Fatalf("ConvertMarkup() err = %v", err)
+	}
+	if res.TodoCount < 2 {
+		t.Fatalf("expected >= 2 inline style TODOs, got %d (%+v)", res.TodoCount, res.Todos)
+	}
+	if strings.Contains(res.GoCode, "/* TODO(fw-import): inline style") {
+		t.Fatalf("inline style comment must not be emitted inside h.*(...) arg list:\n%s", res.GoCode)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "card.go", res.GoCode, parser.AllErrors); err != nil {
+		t.Fatalf("ConvertMarkup produced invalid Go syntax: %v\n%s", err, res.GoCode)
+	}
+	if _, err := format.Source([]byte(res.GoCode)); err != nil {
+		t.Fatalf("ConvertMarkup output failed format.Source: %v\n%s", err, res.GoCode)
 	}
 }

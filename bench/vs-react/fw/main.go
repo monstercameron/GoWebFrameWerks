@@ -253,7 +253,7 @@ func renderEnterpriseView(sections []entSection) h.Node {
 		recNodes = append(recNodes,
 			css.UnsafeExternalClass("ent-section"),
 			h.Data("section-id", sec.id),
-			h.H4(css.UnsafeExternalClass("ent-title"), h.Text(sec.title)),
+			h.H4(css.UnsafeExternalClass("ent-title"), h.T(sec.title)),
 		)
 		for j := range sec.records {
 			rec := &sec.records[j]
@@ -271,7 +271,7 @@ func renderEnterpriseView(sections []entSection) h.Node {
 			recNodes = append(recNodes, h.Div(
 				css.UnsafeExternalClass("ent-record"),
 				h.Data("record-id", rec.id),
-				h.Span(css.UnsafeExternalClass("ent-rec-name"), h.Text(rec.name)),
+				h.Span(css.UnsafeExternalClass("ent-rec-name"), h.T(rec.name)),
 				h.Div(metNodes...),
 			))
 		}
@@ -319,9 +319,7 @@ func main() {
 	krauseList := rx.NewKeyedList(nil, func(r krauseRow) int { return r.ID })
 	krauseSelected := rx.New(0)
 
-	var mountCtx context.Context
-	_, err := app.MountNode(context.Background(), "#app", func(ctx context.Context) h.Node {
-		mountCtx = ctx
+	err := app.Mount("#app", func(ctx context.Context) h.Node {
 		return h.Div(
 			h.ID("bench-root"),
 			h.Switch(
@@ -404,7 +402,7 @@ func main() {
 							tagNodes := make([]h.Item, 0, len(initCard.Tags)+1)
 							tagNodes = append(tagNodes, css.UnsafeExternalClass("card-tags"))
 							for _, tag := range initCard.Tags {
-								tagNodes = append(tagNodes, h.Span(css.UnsafeExternalClass("card-tag"), h.Text(tag)))
+								tagNodes = append(tagNodes, h.Span(css.UnsafeExternalClass("card-tag"), h.T(tag)))
 							}
 							return h.Article(
 								css.UnsafeExternalClass("content-card"),
@@ -454,7 +452,7 @@ func main() {
 										return ""
 									}),
 									h.Data("row-id", idStr),
-									h.Td(css.UnsafeExternalClass("col-md-1"), h.Text(idStr)),
+									h.Td(css.UnsafeExternalClass("col-md-1"), h.T(idStr)),
 									h.Td(
 										css.UnsafeExternalClass("col-md-4"),
 										h.A(h.BindText(func(t *rx.Track) string { return item.Get(t).Label })),
@@ -464,7 +462,7 @@ func main() {
 										h.A(h.Span(
 											css.UnsafeExternalClass("remove-icon"),
 											h.Aria("hidden", "true"),
-											h.Text("x"),
+											h.T("x"),
 										)),
 									),
 									h.Td(css.UnsafeExternalClass("col-md-6")),
@@ -478,187 +476,185 @@ func main() {
 				}),
 			),
 		)
-	})
+	}, app.WithOnMount(func(mountCtx context.Context) {
+		setupFn := js.FuncOf(func(_ js.Value, args []js.Value) any {
+			name := args[0].String()
+			switch name {
+			case "primitive-text-update", "primitive-attribute-update", "primitive-append", "primitive-remove":
+				modeSig.Set("primitive")
+				primList.SetAll(primInitial)
+			case "core-list-render":
+				modeSig.Set("empty")
+				coreRefresh.Set(0)
+				coreList.SetAll(coreInitial)
+			case "core-update", "core-append", "core-filter", "core-refresh", "core-stress-update":
+				modeSig.Set("core")
+				coreRefresh.Set(1)
+				coreList.SetAll(coreInitial)
+			case "deep-render":
+				rx.Batch(mountCtx, func() {
+					modeSig.Set("empty")
+					deepMidNode.label.Set("Node 0.1.0 r1")
+					deepLeafNode.label.Set("Node 0.1.0.1.1.0.1 r1")
+				})
+			case "deep-update", "deep-refresh":
+				rx.Batch(mountCtx, func() {
+					modeSig.Set("deep")
+					deepMidNode.label.Set("Node 0.1.0 r1")
+					deepLeafNode.label.Set("Node 0.1.0.1.1.0.1 r1")
+				})
+			case "content-render":
+				modeSig.Set("empty")
+				contentList.SetAll(contentInitial)
+			case "content-update":
+				modeSig.Set("content")
+				contentList.SetAll(contentInitial)
+			case "enterprise-subtree-update":
+				rx.Batch(mountCtx, func() {
+					modeSig.Set("enterprise")
+					entTargetMetric.Set(entTargetInit)
+				})
+			case "krause-create-1k":
+				rx.Batch(mountCtx, func() {
+					modeSig.Set("krause")
+					krauseSelected.Set(0)
+					krauseList.Clear()
+				})
+			case "krause-replace-1k", "krause-update-10th", "krause-select-row", "krause-swap-rows", "krause-remove-row", "krause-clear-1k":
+				modeSig.Set("krause")
+				krauseSelected.Set(0)
+				krauseList.SetAll(krause1k)
+			}
+			return nil
+		})
+
+		runFn := js.FuncOf(func(_ js.Value, args []js.Value) any {
+			name := args[0].String()
+			switch name {
+			case "primitive-text-update":
+				rx.Batch(mountCtx, func() {
+					for i := 1; i <= 200; i++ {
+						v := primUpdatedVals[i]
+						primList.UpdateKey(i, func(it *primItem) {
+							it.Val = v
+						})
+					}
+				})
+			case "primitive-attribute-update":
+				rx.Batch(mountCtx, func() {
+					for i := 1; i <= 200; i++ {
+						primList.UpdateKey(i, func(it *primItem) {
+							it.Active = !it.Active
+						})
+					}
+				})
+			case "primitive-append":
+				primList.Append(primExtra50...)
+			case "primitive-remove":
+				primList.SetAll(primInitial150)
+
+			case "core-list-render":
+				rx.Batch(mountCtx, func() {
+					coreRefresh.Set(1)
+					modeSig.Set("core")
+				})
+			case "core-update":
+				rx.Batch(mountCtx, func() {
+					coreRefresh.Set(2)
+					for i := 1; i <= 50; i++ {
+						coreList.UpdateKey(i, func(it *coreItem) {
+							it.Text += " (updated)"
+							it.Updated = true
+						})
+					}
+				})
+			case "core-append":
+				rx.Batch(mountCtx, func() {
+					coreRefresh.Set(2)
+					coreList.Append(coreExtra100...)
+				})
+			case "core-filter":
+				rx.Batch(mountCtx, func() {
+					coreRefresh.Set(2)
+					coreList.SetAll(coreFiltered)
+				})
+			case "core-refresh":
+				coreRefresh.Set(2)
+			case "core-stress-update":
+				rx.Batch(mountCtx, func() {
+					coreRefresh.Set(2)
+					for i := 0; i < 200; i += 2 {
+						id := i + 1
+						coreList.UpdateKey(id, func(it *coreItem) {
+							it.Text += " [stress]"
+							it.Updated = true
+						})
+					}
+				})
+
+			case "deep-render":
+				modeSig.Set("deep")
+			case "deep-update":
+				rx.Batch(mountCtx, func() {
+					deepMidNode.label.Set("Node 0.1.0 r2 updated")
+					deepLeafNode.label.Set("Node 0.1.0.1.1.0.1 r2 updated")
+				})
+			case "deep-refresh":
+				rx.Batch(mountCtx, func() {
+					deepRoot.label.Set("Node 0 r1")
+				})
+
+			case "content-render":
+				modeSig.Set("content")
+			case "content-update":
+				rx.Batch(mountCtx, func() {
+					for i := 0; i < 60; i++ {
+						u := contentUpdated[i]
+						contentList.UpdateKey(u.ID, func(c *contentCard) {
+							c.Summary = u.Summary
+							c.Status = u.Status
+						})
+					}
+				})
+
+			case "enterprise-subtree-update":
+				entTargetMetric.Set("M1:999")
+
+			case "krause-create-1k":
+				krauseList.SetAll(krause1k)
+			case "krause-replace-1k":
+				krauseList.SetAll(krauseNext1k)
+			case "krause-update-10th":
+				rx.Batch(mountCtx, func() {
+					for i := 0; i < 1000; i += 10 {
+						id := krause1k[i].ID
+						krauseList.UpdateKey(id, func(r *krauseRow) {
+							r.Label += " !!!"
+						})
+					}
+				})
+			case "krause-select-row":
+				krauseSelected.Set(krause1k[500].ID)
+			case "krause-swap-rows":
+				krauseList.Swap(1, 998)
+			case "krause-remove-row":
+				krauseList.RemoveKey(krause1k[500].ID)
+			case "krause-clear-1k":
+				krauseList.Clear()
+			}
+			return nil
+		})
+
+		g := js.Global()
+		bridge := g.Get("Object").New()
+		bridge.Set("setup", setupFn)
+		bridge.Set("run", runFn)
+		g.Set("__FW_BENCH__", bridge)
+		if readyFn := g.Get("__FW_BENCH_READY__"); readyFn.Type() == js.TypeFunction {
+			readyFn.Invoke()
+		}
+	}))
 	if err != nil {
 		panic(err)
 	}
-
-	setupFn := js.FuncOf(func(_ js.Value, args []js.Value) any {
-		name := args[0].String()
-		switch name {
-		case "primitive-text-update", "primitive-attribute-update", "primitive-append", "primitive-remove":
-			modeSig.Set("primitive")
-			primList.SetAll(primInitial)
-		case "core-list-render":
-			modeSig.Set("empty")
-			coreRefresh.Set(0)
-			coreList.SetAll(coreInitial)
-		case "core-update", "core-append", "core-filter", "core-refresh", "core-stress-update":
-			modeSig.Set("core")
-			coreRefresh.Set(1)
-			coreList.SetAll(coreInitial)
-		case "deep-render":
-			rx.Batch(mountCtx, func() {
-				modeSig.Set("empty")
-				deepMidNode.label.Set("Node 0.1.0 r1")
-				deepLeafNode.label.Set("Node 0.1.0.1.1.0.1 r1")
-			})
-		case "deep-update", "deep-refresh":
-			rx.Batch(mountCtx, func() {
-				modeSig.Set("deep")
-				deepMidNode.label.Set("Node 0.1.0 r1")
-				deepLeafNode.label.Set("Node 0.1.0.1.1.0.1 r1")
-			})
-		case "content-render":
-			modeSig.Set("empty")
-			contentList.SetAll(contentInitial)
-		case "content-update":
-			modeSig.Set("content")
-			contentList.SetAll(contentInitial)
-		case "enterprise-subtree-update":
-			rx.Batch(mountCtx, func() {
-				modeSig.Set("enterprise")
-				entTargetMetric.Set(entTargetInit)
-			})
-		case "krause-create-1k":
-			rx.Batch(mountCtx, func() {
-				modeSig.Set("krause")
-				krauseSelected.Set(0)
-				krauseList.Clear()
-			})
-		case "krause-replace-1k", "krause-update-10th", "krause-select-row", "krause-swap-rows", "krause-remove-row", "krause-clear-1k":
-			modeSig.Set("krause")
-			krauseSelected.Set(0)
-			krauseList.SetAll(krause1k)
-		}
-		return nil
-	})
-
-	runFn := js.FuncOf(func(_ js.Value, args []js.Value) any {
-		name := args[0].String()
-		switch name {
-		case "primitive-text-update":
-			rx.Batch(mountCtx, func() {
-				for i := 1; i <= 200; i++ {
-					v := primUpdatedVals[i]
-					primList.UpdateKey(i, func(it *primItem) {
-						it.Val = v
-					})
-				}
-			})
-		case "primitive-attribute-update":
-			rx.Batch(mountCtx, func() {
-				for i := 1; i <= 200; i++ {
-					primList.UpdateKey(i, func(it *primItem) {
-						it.Active = !it.Active
-					})
-				}
-			})
-		case "primitive-append":
-			primList.Append(primExtra50...)
-		case "primitive-remove":
-			primList.SetAll(primInitial150)
-
-		case "core-list-render":
-			rx.Batch(mountCtx, func() {
-				coreRefresh.Set(1)
-				modeSig.Set("core")
-			})
-		case "core-update":
-			rx.Batch(mountCtx, func() {
-				coreRefresh.Set(2)
-				for i := 1; i <= 50; i++ {
-					coreList.UpdateKey(i, func(it *coreItem) {
-						it.Text += " (updated)"
-						it.Updated = true
-					})
-				}
-			})
-		case "core-append":
-			rx.Batch(mountCtx, func() {
-				coreRefresh.Set(2)
-				coreList.Append(coreExtra100...)
-			})
-		case "core-filter":
-			rx.Batch(mountCtx, func() {
-				coreRefresh.Set(2)
-				coreList.SetAll(coreFiltered)
-			})
-		case "core-refresh":
-			coreRefresh.Set(2)
-		case "core-stress-update":
-			rx.Batch(mountCtx, func() {
-				coreRefresh.Set(2)
-				for i := 0; i < 200; i += 2 {
-					id := i + 1
-					coreList.UpdateKey(id, func(it *coreItem) {
-						it.Text += " [stress]"
-						it.Updated = true
-					})
-				}
-			})
-
-		case "deep-render":
-			modeSig.Set("deep")
-		case "deep-update":
-			rx.Batch(mountCtx, func() {
-				deepMidNode.label.Set("Node 0.1.0 r2 updated")
-				deepLeafNode.label.Set("Node 0.1.0.1.1.0.1 r2 updated")
-			})
-		case "deep-refresh":
-			rx.Batch(mountCtx, func() {
-				deepRoot.label.Set("Node 0 r1")
-			})
-
-		case "content-render":
-			modeSig.Set("content")
-		case "content-update":
-			rx.Batch(mountCtx, func() {
-				for i := 0; i < 60; i++ {
-					u := contentUpdated[i]
-					contentList.UpdateKey(u.ID, func(c *contentCard) {
-						c.Summary = u.Summary
-						c.Status = u.Status
-					})
-				}
-			})
-
-		case "enterprise-subtree-update":
-			entTargetMetric.Set("M1:999")
-
-		case "krause-create-1k":
-			krauseList.SetAll(krause1k)
-		case "krause-replace-1k":
-			krauseList.SetAll(krauseNext1k)
-		case "krause-update-10th":
-			rx.Batch(mountCtx, func() {
-				for i := 0; i < 1000; i += 10 {
-					id := krause1k[i].ID
-					krauseList.UpdateKey(id, func(r *krauseRow) {
-						r.Label += " !!!"
-					})
-				}
-			})
-		case "krause-select-row":
-			krauseSelected.Set(krause1k[500].ID)
-		case "krause-swap-rows":
-			krauseList.Swap(1, 998)
-		case "krause-remove-row":
-			krauseList.RemoveKey(krause1k[500].ID)
-		case "krause-clear-1k":
-			krauseList.Clear()
-		}
-		return nil
-	})
-
-	g := js.Global()
-	bridge := g.Get("Object").New()
-	bridge.Set("setup", setupFn)
-	bridge.Set("run", runFn)
-	g.Set("__FW_BENCH__", bridge)
-	if readyFn := g.Get("__FW_BENCH_READY__"); readyFn.Type() == js.TypeFunction {
-		readyFn.Invoke()
-	}
-
-	select {}
 }

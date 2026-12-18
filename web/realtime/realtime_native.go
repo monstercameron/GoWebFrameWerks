@@ -323,6 +323,27 @@ func NewBroadcastHub() *BroadcastHub {
 
 var defaultHub = NewBroadcastHub()
 
+type broadcastHubCtxKey struct{}
+
+// WithBroadcastHub attaches an isolated *BroadcastHub to ctx so OpenChannel
+// routes broadcasts through hub instead of the process-global default hub.
+func WithBroadcastHub(ctx context.Context, hub *BroadcastHub) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, broadcastHubCtxKey{}, hub)
+}
+
+// BroadcastHubFromContext returns the *BroadcastHub attached to ctx via
+// WithBroadcastHub, or nil if none was attached.
+func BroadcastHubFromContext(ctx context.Context) *BroadcastHub {
+	if ctx == nil {
+		return nil
+	}
+	hub, _ := ctx.Value(broadcastHubCtxKey{}).(*BroadcastHub)
+	return hub
+}
+
 // BroadcastBus provides isolated in-memory pub/sub on non-Wasm targets.
 type BroadcastBus struct {
 	mu        sync.Mutex
@@ -333,9 +354,14 @@ type BroadcastBus struct {
 	closed    bool
 }
 
-// OpenChannel opens a named BroadcastBus on the default in-memory hub.
+// OpenChannel opens a named BroadcastBus on the BroadcastHub attached to ctx
+// via WithBroadcastHub, falling back to the default in-memory hub if absent.
 func OpenChannel(ctx context.Context, name string) (*BroadcastBus, error) {
-	return OpenChannelWithHub(ctx, defaultHub, name)
+	hub := BroadcastHubFromContext(ctx)
+	if hub == nil {
+		hub = defaultHub
+	}
+	return OpenChannelWithHub(ctx, hub, name)
 }
 
 // OpenChannelWithHub opens a named BroadcastBus on an explicit BroadcastHub.

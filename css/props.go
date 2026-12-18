@@ -111,13 +111,30 @@ func FontMono() Rule {
 func FontSans() Rule {
 	return declRule{prop: "font-family", val: "ui-sans-serif,system-ui,-apple-system,sans-serif"}
 }
+
+// FontFamily sets the font-family CSS property (e.g. `"Inter", system-ui, sans-serif`).
+func FontFamily(v string) Rule     { return propDecl("font-family", v) }
 func LineHeight(v string) Rule     { return propDecl("line-height", v) }
 func TextAlign(v string) Rule      { return propDecl("text-align", v) }
 func TextDecoration(v string) Rule { return propDecl("text-decoration", v) }
 
 // Color, Background, Border, Radius, Shadow & Opacity helpers.
-func Color(v string) Rule       { return propDecl("color", v) }
-func Bg(v string) Rule          { return propDecl("background-color", v) }
+func Color(v string) Rule { return propDecl("color", v) }
+
+// Bg sets the element's background. Plain colors and tokens emit
+// "background-color"; CSS gradient values (linear-gradient, radial-gradient,
+// conic-gradient, and repeating-* variants) emit "background" so browsers
+// render them instead of dropping them.
+func Bg(v string) Rule {
+	if isCSSGradientValue(v) {
+		return propDecl("background", v)
+	}
+	return propDecl("background-color", v)
+}
+
+// Background sets the shorthand background CSS property directly (useful for
+// gradients, multi-layer backgrounds, or shorthand color + position values).
+func Background(v string) Rule  { return propDecl("background", v) }
 func Border(v string) Rule      { return propDecl("border", v) }
 func BorderColor(v string) Rule { return propDecl("border-color", v) }
 func BorderWidth(v Length) Rule { return propDecl("border-width", string(v)) }

@@ -5,13 +5,58 @@ package rx
 
 import (
 	"context"
-	"sync/atomic"
+	"runtime"
+	"strconv"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 )
 
-const maxFlushIterations = 100
+const (
+	maxFlushIterations = 100
+	compSlabSize       = 256
+	maxCompFreeList    = 4096
+)
+
+func init() {
+	rxinternal.Register(rxinternal.Hooks{
+		NewChildOwners: func(parent any, n int) any {
+			o, _ := parent.(*Owner)
+			return newChildOwners(o, n)
+		},
+		WatchWithOwner: func(owner any, fn any) {
+			o, _ := owner.(*Owner)
+			f, _ := fn.(func(*Track))
+			watchWithOwner(o, f)
+		},
+		SetAfterFlush: func(rt any, fn func()) {
+			r, _ := rt.(*Runtime)
+			r.setAfterFlush(fn)
+		},
+		BeginMount: func(rt any) {
+			r, _ := rt.(*Runtime)
+			r.beginMount()
+		},
+		EndMount: func(rt any) {
+			r, _ := rt.(*Runtime)
+			r.endMount()
+		},
+		DeferEffects: func(rt any, deferMode bool) {
+			r, _ := rt.(*Runtime)
+			r.setDeferEffects(deferMode)
+		},
+		SetBootData: func(rt any, key string, raw []byte) {
+			r, _ := rt.(*Runtime)
+			r.setBootData(key, raw)
+		},
+		BootData: func(rt any, key string) ([]byte, bool) {
+			r, _ := rt.(*Runtime)
+			return r.takeBootData(key)
+		},
+	})
+}
 
 var closedChan = func() chan struct{} {
 	ch := make(chan struct{})
@@ -54,22 +99,26 @@ func Const[T any](v T) Read[T] {
 	return constRead[T]{v: v}
 }
 
-// Untracked is a zero-allocation sentinel *Track for untracked or SSR reads.
-var Untracked = &Track{untracked: true}
+var untrackedSentinel = Track{untracked: true}
+
+// Untracked returns a zero-allocation sentinel *Track for untracked or SSR reads.
+func Untracked() *Track {
+	return &untrackedSentinel
+}
 
 // Track is a generation-stamped dependency tracking token passed into reactive closures.
 type Track struct {
 	node      *compNode
-	gen       uint32
-	untracked bool
 	owner     *Owner
 	rt        *Runtime
+	gen       uint32
+	untracked bool
 }
 
 // OnCleanup registers fn to run before the next re-execution of this computation
 // and when its owning scope is disposed.
 func (t *Track) OnCleanup(fn func()) {
-	if fn == nil || t == nil || t.untracked || t.node == nil {
+	if fn == nil || t == nil || t == &untrackedSentinel || t.untracked || t.node == nil {
 		return
 	}
 	if !isProduction && t.node.gen != t.gen {
@@ -97,7 +146,7 @@ func (t *Track) Runtime() *Runtime {
 // Runtime isolates all reactive queues, batching, and boot data per app mount or SSR request.
 type Runtime struct {
 	mu             mutex
-	nextID         atomic.Uint64
+	nextID         atomicUint64
 	batchDepth     int
 	flushing       bool
 	evaluating     int
@@ -112,16 +161,50 @@ type Runtime struct {
 	queue          compHeap
 	foreignDirty   []*compNode
 	bootData       map[string][]byte
+	compSlab       []compNode
+	compFreeHead   *compNode
+	compSlabIdx    int
+	compFreeLen    int
+}
+
+func (rt *Runtime) allocCompLocked() *compNode {
+	if c := rt.compFreeHead; c != nil {
+		rt.compFreeHead = c.nextOwnerComp
+		c.nextOwnerComp = nil
+		rt.compFreeLen--
+		c.gen++
+		c.creationID = 0
+		c.lastFlushGen = 0
+		c.flushRuns = 0
+		c.ownerDepth = 0
+		c.state = stateClean
+		c.isMemo = false
+		c.inQueue = false
+		c.executing = false
+		c.watchDone = false
+		c.inlineDepUsed = false
+		c.disposed.Store(false)
+		return c
+	}
+	if rt.compSlabIdx >= len(rt.compSlab) {
+		rt.compSlab = make([]compNode, compSlabSize)
+		rt.compSlabIdx = 0
+	}
+	c := &rt.compSlab[rt.compSlabIdx]
+	rt.compSlabIdx++
+	return c
 }
 
 // NewRuntime creates a new isolated reactive Runtime.
+//
+// Deprecated: Internal scheduler constructor. Use rx.NewRootContext for isolated reactive roots. Retained for v1.x compatibility; scheduled to become internal in v2.
 func NewRuntime() *Runtime {
 	return &Runtime{}
 }
 
-// SetAfterFlush registers an optional callback invoked outside the Runtime lock
+// setAfterFlush registers an optional callback invoked outside the Runtime lock
 // right after a reactive flush finishes draining pending computations.
-func (rt *Runtime) SetAfterFlush(fn func()) {
+func (rt *Runtime) setAfterFlush(fn func()) {
 	if rt == nil {
 		return
 	}
@@ -130,8 +213,8 @@ func (rt *Runtime) SetAfterFlush(fn func()) {
 	rt.mu.Unlock()
 }
 
-// BeginMount defers rx.Effect executions and asynchronous Owner disposals until EndMount is called.
-func (rt *Runtime) BeginMount() {
+// beginMount defers rx.Effect executions and asynchronous Owner disposals until endMount is called.
+func (rt *Runtime) beginMount() {
 	if rt == nil {
 		return
 	}
@@ -141,9 +224,9 @@ func (rt *Runtime) BeginMount() {
 	rt.mu.Unlock()
 }
 
-// EndMount enables immediate/batched rx.Effect execution, applies any deferred Owner
+// endMount enables immediate/batched rx.Effect execution, applies any deferred Owner
 // disposals, and flushes any deferred effects.
-func (rt *Runtime) EndMount() {
+func (rt *Runtime) endMount() {
 	if rt == nil {
 		return
 	}
@@ -191,8 +274,8 @@ func (rt *Runtime) EndMount() {
 	}()
 }
 
-// DeferEffects toggles post-mount effect deferral mode without blocking Owner.Dispose.
-func (rt *Runtime) DeferEffects(deferMode bool) {
+// setDeferEffects toggles post-mount effect deferral mode without blocking Owner.Dispose.
+func (rt *Runtime) setDeferEffects(deferMode bool) {
 	if rt == nil {
 		return
 	}
@@ -214,8 +297,8 @@ func (rt *Runtime) DeferEffects(deferMode bool) {
 	rt.unlockAndNotify()
 }
 
-// SetBootData stores serialized hydration payload for a Resource SSR key.
-func (rt *Runtime) SetBootData(key string, raw []byte) {
+// setBootData stores serialized hydration payload for a Resource SSR key.
+func (rt *Runtime) setBootData(key string, raw []byte) {
 	if rt == nil || key == "" {
 		return
 	}
@@ -229,8 +312,8 @@ func (rt *Runtime) SetBootData(key string, raw []byte) {
 	rt.mu.Unlock()
 }
 
-// BootData retrieves and consumes serialized hydration payload for a Resource SSR key.
-func (rt *Runtime) BootData(key string) ([]byte, bool) {
+// takeBootData retrieves and consumes serialized hydration payload for a Resource SSR key.
+func (rt *Runtime) takeBootData(key string) ([]byte, bool) {
 	if rt == nil || key == "" {
 		return nil, false
 	}
@@ -244,6 +327,8 @@ func (rt *Runtime) BootData(key string) ([]byte, bool) {
 }
 
 // Flush synchronously drains all pending reactive computations in this Runtime.
+//
+// Deprecated: Internal scheduler flush hook. Use rx.Batch and rx.AfterCommit instead. Retained for v1.x compatibility; scheduled to become internal in v2.
 func (rt *Runtime) Flush() {
 	if rt == nil {
 		return
@@ -329,6 +414,10 @@ func (rt *Runtime) drainInboxLocked() {
 
 func (rt *Runtime) finishCheckDeps(c *compNode) {
 	c.executing = false
+	if done := c.evalDone; done != nil {
+		c.evalDone = nil
+		close(done)
+	}
 	if c.state == stateDisposed {
 		c.gen++
 		rt.mu.Unlock()
@@ -343,7 +432,15 @@ func (rt *Runtime) checkDepsLocked(c *compNode) bool {
 	return c.depsChangedLocked(rt)
 }
 
-func (rt *Runtime) finishRunComp(c *compNode) {
+func (rt *Runtime) finishRunComp(c *compNode, hadDeps bool) {
+	c.gen++
+	if hadDeps {
+		if d := c.depsHead; d != nil {
+			if d.nextDep != nil || !d.used {
+				c.unlinkUnusedDeps()
+			}
+		}
+	}
 	rt.mu.Lock()
 	c.executing = false
 	if c.state == stateDisposed {
@@ -357,8 +454,37 @@ func (rt *Runtime) finishRunComp(c *compNode) {
 func (rt *Runtime) runCompLocked(c *compNode) {
 	c.executing = true
 	rt.mu.Unlock()
-	defer rt.finishRunComp(c)
-	c.execute()
+	if c.disposed.Load() {
+		rt.mu.Lock()
+		c.executing = false
+		return
+	}
+	if len(c.cleanups) > 0 {
+		c.runCleanups()
+	}
+	hadDeps := c.depsHead != nil
+	if hadDeps {
+		if c.depsHead.nextDep == nil {
+			c.depsHead.used = false
+		} else {
+			c.markDepsUnused()
+		}
+	}
+	c.gen++
+	var t *Track
+	if isProduction {
+		c.inlineTrack.gen = c.gen
+		t = &c.inlineTrack
+	} else {
+		t = &Track{
+			node:  c,
+			owner: c.owner,
+			rt:    c.rt,
+			gen:   c.gen,
+		}
+	}
+	defer rt.finishRunComp(c, hadDeps)
+	c.runFn(t)
 }
 
 func (rt *Runtime) flushLocked() {
@@ -366,8 +492,18 @@ func (rt *Runtime) flushLocked() {
 		return
 	}
 	rt.flushing = true
+	var startMs float64
+	var flushed int
+	if devhook.Enabled {
+		startMs = devhook.NowMs()
+	}
 	defer func() {
 		rt.flushing = false
+		if devhook.Enabled && flushed > 0 {
+			rt.mu.Unlock()
+			defer rt.mu.Lock()
+			devhook.TraceSpan("Reactivity", "rx.Flush", "primary", startMs, strconv.Itoa(flushed)+" computations")
+		}
 	}()
 
 	rt.flushGen++
@@ -415,6 +551,9 @@ func (rt *Runtime) flushLocked() {
 		}
 		if c.state == stateDirty {
 			c.state = stateClean
+			if devhook.Enabled {
+				flushed++
+			}
 			rt.runCompLocked(c)
 		}
 	}
@@ -430,19 +569,19 @@ type Owner struct {
 	firstChild     *Owner
 	nextSibling    *Owner
 	prevSibling    *Owner
-	depth          uint16
-	mu             mutex
-	cleanups       []func()
 	compsHead      *compNode
+	cleanups       []func()
 	onError        func(error) bool
 	stopAfterFunc  func() bool
-	pendingDispose bool
-	disposed       atomic.Bool
-	teardownDone   atomic.Bool
 	done           chan struct{}
 	err            error
 	inlineCtx      ownerContext
-	inlineCtxUsed  atomic.Bool
+	mu             mutex
+	depth          uint16
+	pendingDispose bool
+	disposed       atomicBool
+	teardownDone   atomicBool
+	inlineCtxUsed  atomicBool
 }
 
 func (o *Owner) lock() {
@@ -518,9 +657,9 @@ func (o *Owner) NewChild() *Owner {
 	return NewChildOwner(o)
 }
 
-// NewChildOwners allocates a contiguous slab of n synchronous child Owners under parent
+// newChildOwners allocates a contiguous slab of n synchronous child Owners under parent
 // in a single heap allocation and a single parent lock acquisition.
-func NewChildOwners(parent *Owner, n int) []Owner {
+func newChildOwners(parent *Owner, n int) []Owner {
 	if n <= 0 {
 		return nil
 	}
@@ -564,11 +703,6 @@ func NewChildOwners(parent *Owner, n int) []Owner {
 	parent.firstChild = &slab[n-1]
 	parent.unlock()
 	return slab
-}
-
-// NewChildren allocates a contiguous slab of n synchronous child Owners under o.
-func (o *Owner) NewChildren(n int) []Owner {
-	return NewChildOwners(o, n)
 }
 
 // Depth returns the tree depth of this Owner (0 for root).
@@ -693,6 +827,14 @@ func finishDisposeComps(head *compNode) {
 		next := c.nextOwnerComp
 		c.nextOwnerComp = nil
 		c.finishDispose()
+		if runtime.GOOS == "js" && !c.isMemo && !c.inQueue {
+			if rt := c.rt; rt != nil && rt.compFreeLen < maxCompFreeList &&
+				len(rt.inbox) == 0 && len(rt.deferred) == 0 && len(rt.foreignDirty) == 0 {
+				c.nextOwnerComp = rt.compFreeHead
+				rt.compFreeHead = c
+				rt.compFreeLen++
+			}
+		}
 		c = next
 	}
 }
@@ -908,6 +1050,9 @@ func OwnerFromContext(ctx context.Context) (*Owner, bool) {
 	if ctx == nil {
 		return nil, false
 	}
+	if oc, ok := ctx.(*ownerContext); ok {
+		return oc.owner, oc.owner != nil
+	}
 	o, ok := ctx.Value(ownerContextKey{}).(*Owner)
 	return o, ok && o != nil
 }
@@ -953,21 +1098,31 @@ func Flush(ctx context.Context) {
 	rt.Flush()
 }
 
-// Watch creates a synchronous reactive computation bound to ctx's Owner.
-// It executes immediately and re-runs in deterministic (ownerDepth, creationID) order
-// whenever its tracked dependencies change.
-func Watch(ctx context.Context, fn func(t *Track)) {
+// WatchSync creates an immediate, synchronous reactive computation bound to ctx's Owner.
+// Unlike Effect (which runs post-mount with a fresh child effCtx and is skipped during SSR),
+// WatchSync executes immediately during render/mount and re-runs synchronously in
+// deterministic (ownerDepth, creationID) order whenever its tracked dependencies change.
+func WatchSync(ctx context.Context, fn func(t *Track)) {
 	if fn == nil {
 		return
 	}
-	WatchWithOwner(mustOwner(ctx), fn)
+	watchWithOwner(mustOwner(ctx), fn)
 }
 
-func (rt *Runtime) finishWatch(c *compNode, panicked *bool) {
+func (rt *Runtime) finishWatch(c *compNode) {
+	c.gen++
+	panicked := !c.watchDone
 	rt.mu.Lock()
-	defer rt.unlockAndNotify()
 	rt.evaluating--
 	c.executing = false
+	if !panicked && c.state == stateClean {
+		if rt.evaluating > 0 || rt.batchDepth > 0 || rt.flushing ||
+			(rt.queue.len() == 0 && len(rt.inbox) == 0 && len(rt.foreignDirty) == 0 && !rt.didFlush) {
+			rt.mu.Unlock()
+			return
+		}
+	}
+	defer rt.unlockAndNotify()
 	if c.state == stateDisposed {
 		c.gen++
 		rt.mu.Unlock()
@@ -975,12 +1130,12 @@ func (rt *Runtime) finishWatch(c *compNode, panicked *bool) {
 			defer rt.mu.Lock()
 			c.finishDispose()
 		}()
-		if *panicked && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
+		if rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
 			rt.flushLocked()
 		}
 		return
 	}
-	if !*panicked && c.state != stateClean && !c.inQueue {
+	if !panicked && c.state != stateClean && !c.inQueue {
 		c.inQueue = true
 		rt.queue.push(c)
 	}
@@ -989,9 +1144,9 @@ func (rt *Runtime) finishWatch(c *compNode, panicked *bool) {
 	}
 }
 
-// WatchWithOwner creates a synchronous reactive computation bound directly to owner,
+// watchWithOwner creates a synchronous reactive computation bound directly to owner,
 // skipping context-chain lookup when the caller already holds *Owner.
-func WatchWithOwner(owner *Owner, fn func(t *Track)) {
+func watchWithOwner(owner *Owner, fn func(t *Track)) {
 	if fn == nil {
 		return
 	}
@@ -1002,34 +1157,52 @@ func WatchWithOwner(owner *Owner, fn func(t *Track)) {
 		return
 	}
 	rt := owner.rt
-	c := &compNode{
-		rt:         rt,
-		owner:      owner,
-		ownerDepth: owner.depth,
-		creationID: rt.nextCreationID(),
-		state:      stateClean,
-		runFn:      fn,
-	}
 	rt.mu.Lock()
 	if owner.disposed.Load() {
 		rt.mu.Unlock()
 		return
 	}
+	c := rt.allocCompLocked()
+	c.rt = rt
+	c.owner = owner
+	c.ownerDepth = owner.depth
+	c.creationID = rt.nextCreationID()
+	c.state = stateClean
+	c.runFn = fn
 	c.nextOwnerComp = owner.compsHead
 	owner.compsHead = c
 	c.executing = true
 	rt.evaluating++
 	rt.mu.Unlock()
 
-	panicked := true
-	defer rt.finishWatch(c, &panicked)
-	c.execute()
-	panicked = false
+	c.gen++
+	var t *Track
+	if isProduction {
+		c.inlineTrack = Track{
+			node:  c,
+			owner: owner,
+			rt:    rt,
+			gen:   c.gen,
+		}
+		t = &c.inlineTrack
+	} else {
+		t = &Track{
+			node:  c,
+			owner: owner,
+			rt:    rt,
+			gen:   c.gen,
+		}
+	}
+	c.watchDone = false
+	defer rt.finishWatch(c)
+	fn(t)
+	c.watchDone = true
 }
 
 // Effect schedules a post-mount reactive side effect bound to ctx's Owner.
-// Each execution receives a fresh child Owner context (effCtx) whose previous
-// run is disposed before the next run and upon parent disposal.
+// Unlike WatchSync (which runs immediately and synchronously), Effect is deferred
+// until mount completes, skipped during SSR, and receives a fresh child Owner context
+// (effCtx) whose previous run is disposed before the next run and upon parent disposal.
 func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 	if fn == nil {
 		return
@@ -1039,33 +1212,44 @@ func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 		return
 	}
 	rt := o.rt
-	var effOwner *Owner
-	c := &compNode{
-		rt:         rt,
-		owner:      o,
-		ownerDepth: o.depth,
-		creationID: rt.nextCreationID(),
-		state:      stateDirty,
-	}
-	c.runFn = func(t *Track) {
-		if effOwner != nil {
-			effOwner.Dispose()
-			effOwner = nil
-		}
-		effOwner = NewChildOwner(o)
-		effCtx := WithOwner(ctx, effOwner)
-		fn(effCtx, t)
-	}
+	var effOwner atomicPointer[Owner]
 
 	rt.mu.Lock()
 	defer rt.unlockAndNotify()
 	if o.disposed.Load() {
 		return
 	}
+	c := rt.allocCompLocked()
+	c.rt = rt
+	c.owner = o
+	c.ownerDepth = o.depth
+	c.creationID = rt.nextCreationID()
+	c.state = stateDirty
+	if isProduction {
+		c.inlineTrack = Track{
+			node:  c,
+			owner: o,
+			rt:    rt,
+		}
+	}
+	c.runFn = func(t *Track) {
+		if prev := effOwner.Swap(nil); prev != nil {
+			prev.Dispose()
+		}
+		next := NewChildOwner(o)
+		effOwner.Store(next)
+		if o.Disposed() {
+			if cur := effOwner.Swap(nil); cur != nil {
+				cur.Dispose()
+			}
+			return
+		}
+		effCtx := WithOwner(ctx, next)
+		fn(effCtx, t)
+	}
 	o.cleanups = append(o.cleanups, func() {
-		if effOwner != nil {
-			effOwner.Dispose()
-			effOwner = nil
+		if prev := effOwner.Swap(nil); prev != nil {
+			prev.Dispose()
 		}
 	})
 	c.nextOwnerComp = o.compsHead
@@ -1088,48 +1272,91 @@ func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 	rt.flushLocked()
 }
 
-// compHeap is a min-heap of *compNode ordered by (ownerDepth ASC, creationID ASC).
-type compHeap []*compNode
-
-func (h compHeap) len() int { return len(h) }
-
-func (h compHeap) less(i, j int) bool {
-	if h[i].ownerDepth != h[j].ownerDepth {
-		return h[i].ownerDepth < h[j].ownerDepth
-	}
-	return h[i].creationID < h[j].creationID
+// compHeap is a min-heap of *compNode ordered by (ownerDepth ASC, creationID ASC)
+// with an O(1) FIFO fast path when pushed in monotonic order.
+type compHeap struct {
+	items  []*compNode
+	head   int
+	sorted bool
 }
 
+func compLess(a, b *compNode) bool {
+	if a.ownerDepth != b.ownerDepth {
+		return a.ownerDepth < b.ownerDepth
+	}
+	return a.creationID < b.creationID
+}
+
+func (h *compHeap) len() int { return len(h.items) - h.head }
+
+func (h *compHeap) peek() *compNode { return h.items[h.head] }
+
 func (h *compHeap) push(c *compNode) {
-	*h = append(*h, c)
-	h.up(len(*h) - 1)
+	if h.head == len(h.items) {
+		h.items = append(h.items[:0], c)
+		h.head = 0
+		h.sorted = true
+		return
+	}
+	if h.sorted {
+		if !compLess(c, h.items[len(h.items)-1]) {
+			h.items = append(h.items, c)
+			return
+		}
+		if h.head > 0 {
+			n := copy(h.items, h.items[h.head:])
+			for i := n; i < len(h.items); i++ {
+				h.items[i] = nil
+			}
+			h.items = h.items[:n]
+			h.head = 0
+		}
+		// Existing items are already sorted ascending, which is a valid min-heap.
+		h.sorted = false
+	}
+	h.items = append(h.items, c)
+	h.up(len(h.items) - 1)
 }
 
 func (h *compHeap) pop() *compNode {
-	s := *h
+	if h.sorted {
+		top := h.items[h.head]
+		h.items[h.head] = nil
+		h.head++
+		if h.head == len(h.items) {
+			h.items = h.items[:0]
+			h.head = 0
+		}
+		return top
+	}
+	s := h.items
 	n := len(s) - 1
 	top := s[0]
 	s[0] = s[n]
 	s[n] = nil
-	*h = s[:n]
+	h.items = s[:n]
 	if n > 0 {
 		h.down(0, n)
+	} else {
+		h.sorted = true
 	}
 	return top
 }
 
-func (h compHeap) up(j int) {
+func (h *compHeap) up(j int) {
+	s := h.items
 	for {
 		i := (j - 1) / 2
-		if i == j || !h.less(j, i) {
+		if i == j || !compLess(s[j], s[i]) {
 			break
 		}
-		h[i], h[j] = h[j], h[i]
+		s[i], s[j] = s[j], s[i]
 		j = i
 	}
 }
 
-func (h compHeap) down(i0, n int) {
+func (h *compHeap) down(i0, n int) {
+	s := h.items
 	i := i0
 	for {
 		j1 := 2*i + 1
@@ -1137,13 +1364,13 @@ func (h compHeap) down(i0, n int) {
 			break
 		}
 		j := j1
-		if j2 := j1 + 1; j2 < n && h.less(j2, j1) {
+		if j2 := j1 + 1; j2 < n && compLess(s[j2], s[j1]) {
 			j = j2
 		}
-		if !h.less(j, i) {
+		if !compLess(s[j], s[i]) {
 			break
 		}
-		h[i], h[j] = h[j], h[i]
+		s[i], s[j] = s[j], s[i]
 		i = j
 	}
 }

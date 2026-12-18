@@ -389,9 +389,9 @@ func renderTestkitFile(rec recordingSession, testName, packageName string) (stri
 	b.WriteString(")\n\n")
 
 	if rec.Label != "" {
-		fmt.Fprintf(&b, "// %s reproduces recorded session %q (%s).\n", fnName, rec.Label, rec.ID)
+		fmt.Fprintf(&b, "// %s reproduces recorded session %q (%s).\n", fnName, rec.Label, sanitizeReplayComment(rec.ID))
 	} else {
-		fmt.Fprintf(&b, "// %s reproduces recorded session %s.\n", fnName, rec.ID)
+		fmt.Fprintf(&b, "// %s reproduces recorded session %s.\n", fnName, sanitizeReplayComment(rec.ID))
 	}
 	fmt.Fprintf(&b, "func %s(t *testing.T) {\n", fnName)
 	fmt.Fprintf(&b, "\tenv := testkit.New(t, testkit.InitialURL(%q))\n", initialURL)
@@ -421,7 +421,7 @@ func renderTestkitFile(rec recordingSession, testName, packageName string) (stri
 			if key == "" {
 				key = step.Name
 			}
-			fmt.Fprintf(&b, "\t// Signal update: %s = %v\n", key, step.Value)
+			fmt.Fprintf(&b, "\t// Signal update: %s = %s\n", sanitizeReplayComment(key), sanitizeReplayComment(fmt.Sprint(step.Value)))
 			b.WriteString("\tenv.Flush()\n")
 		}
 	}
@@ -429,7 +429,7 @@ func renderTestkitFile(rec recordingSession, testName, packageName string) (stri
 	if len(rec.Signals) > 0 {
 		b.WriteString("\n\t// Captured live signals:\n")
 		for _, sig := range rec.Signals {
-			fmt.Fprintf(&b, "\t// - %s = %v\n", sig.Key, sig.Value)
+			fmt.Fprintf(&b, "\t// - %s = %s\n", sanitizeReplayComment(sig.Key), sanitizeReplayComment(fmt.Sprint(sig.Value)))
 		}
 	}
 

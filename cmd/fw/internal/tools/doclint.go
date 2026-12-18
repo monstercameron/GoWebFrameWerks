@@ -18,7 +18,7 @@ var KnownCLICommands = map[string]bool{
 	"new": true, "dev": true, "mcp": true, "build": true, "release": true,
 	"export": true, "test": true, "vet": true, "size": true, "buildreport": true,
 	"reprobuild": true, "doctor": true, "import": true, "doclint": true, "check": true,
-	"symbolicate": true,
+	"symbolicate": true, "fix": true, "workbench": true,
 }
 
 // KnownCLIFlags lists valid POSIX --long flags accepted by `fw`.
@@ -28,6 +28,9 @@ var KnownCLIFlags = map[string]bool{
 	"--dry-run": true, "--fast-no-dwarf": true, "--config": true,
 	"--precompressed-edge": true, "--allow-csr-fallback": true, "--api-origin": true,
 	"--wasm": true, "--sym": true, "--stack": true, "--force": true, "--help": true, "--version": true,
+	"--simd": true, "--browser": true, "--results": true, "--baseline": true, "--max-regression": true,
+	"--pkg": true, "--max-mutants": true, "--min-score": true, "--ledger": true, "--packages": true,
+	"--snapshot": true, "--write": true, "--iters": true, "--tag": true, "--root": true,
 }
 
 // DocLintResult summarizes the 5-pillar documentation lint pass.
@@ -63,7 +66,7 @@ func RunDocLint(rootDir string, files []string) (DocLintResult, error) {
 			}
 			if d.IsDir() {
 				name := d.Name()
-				if name == ".git" || name == "node_modules" || name == "dist" || name == "research" {
+				if name == ".git" || name == "node_modules" || name == "dist" || name == "site-dist" || name == "research" {
 					return filepath.SkipDir
 				}
 				return nil

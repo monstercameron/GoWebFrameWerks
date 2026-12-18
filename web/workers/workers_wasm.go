@@ -201,10 +201,8 @@ func (w *Worker) OnMessage(fn func([]byte)) {
 	})
 	w.msgFunc = cb
 	w.hasMsgFunc = true
-	target := w.worker
+	w.worker.Set("onmessage", cb)
 	w.mu.Unlock()
-
-	target.Set("onmessage", cb)
 }
 
 // OnError registers fn to receive worker error events.
@@ -232,10 +230,8 @@ func (w *Worker) OnError(fn func(error)) {
 	})
 	w.errFunc = cb
 	w.hasErrFunc = true
-	target := w.worker
+	w.worker.Set("onerror", cb)
 	w.mu.Unlock()
-
-	target.Set("onerror", cb)
 }
 
 // Terminate immediately stops the Dedicated Worker and releases all JS callbacks.
@@ -314,10 +310,8 @@ func (s *SharedWorker) OnError(fn func(error)) {
 	})
 	s.errFunc = cb
 	s.hasErrFunc = true
-	target := s.sw
+	s.sw.Set("onerror", cb)
 	s.mu.Unlock()
-
-	target.Set("onerror", cb)
 }
 
 // Close closes the SharedWorker's MessagePort and releases all JS callbacks.
@@ -406,10 +400,8 @@ func (p *MessagePort) OnMessage(fn func([]byte)) {
 	})
 	p.msgFunc = cb
 	p.hasMsgFunc = true
-	target := p.port
+	p.port.Set("onmessage", cb)
 	p.mu.Unlock()
-
-	target.Set("onmessage", cb)
 }
 
 // OnError registers fn to receive MessagePort error events.
@@ -437,10 +429,8 @@ func (p *MessagePort) OnError(fn func(error)) {
 	})
 	p.errFunc = cb
 	p.hasErrFunc = true
-	target := p.port
+	p.port.Set("onmessageerror", cb)
 	p.mu.Unlock()
-
-	target.Set("onmessageerror", cb)
 }
 
 // Close closes the MessagePort and releases all JS callbacks.

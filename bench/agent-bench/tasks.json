@@ -1,0 +1,349 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "open-agent-writability-bench",
+  "title": "Open Agent-Writability Benchmark Suite (v1)",
+  "description": "10 standardized real-world web UI tasks designed to fairly evaluate how accurately LLM coding agents write working, secure, leak-free web applications given ONLY a framework's concise documentation (llms.txt for GoWebFrameWerks vs official concise cheat sheets for React 19, SolidJS, and Svelte 5).",
+  "frameworks": [
+    {
+      "id": "gowebframewerks",
+      "name": "GoWebFrameWerks",
+      "contextPack": "llms.txt",
+      "language": "Go (1.25+, native SSR + js/wasm)"
+    },
+    {
+      "id": "react-19",
+      "name": "React 19",
+      "contextPack": "Official React 19 concise reference + TypeScript strict config",
+      "language": "TypeScript / TSX"
+    },
+    {
+      "id": "solidjs",
+      "name": "SolidJS",
+      "contextPack": "Official SolidJS concise reference + Solid Router / Start cheat sheet",
+      "language": "TypeScript / TSX"
+    },
+    {
+      "id": "svelte-5",
+      "name": "Svelte 5",
+      "contextPack": "Official Svelte 5 runes concise reference + SvelteKit cheat sheet",
+      "language": "TypeScript / Svelte 5"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T01-counter-derived",
+      "title": "Reactive Counter with Derived Memo, Reset & Typed CSS State",
+      "difficulty": "beginner",
+      "category": "reactivity",
+      "graderTest": "TestBench_T01_CounterDerived",
+      "prompt": "Build a reactive Counter component with an integer count initialized to 0, a derived doubled value (count * 2), an increment button (+1), and a Reset button that resets count to 0 and is disabled while count == 0. Style the button with typed CSS and apply an active visual state class only when count > 0, using zero inline style attributes.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Compiles cleanly with zero warnings or deprecated aliases",
+          "Uses only Wasm-clean imports (zero reflect, fmt, regexp, or net/http in UI code)"
+        ],
+        "behavior": [
+          "Initial render displays count 0 and doubled 0 with Reset disabled",
+          "Clicking +1 increments count and updates derived doubled value synchronously (2 -> 4)",
+          "Active typed CSS class toggles on when count > 0 and off after Reset",
+          "SSR output and hydrated client DOM match with zero hydration mismatches"
+        ],
+        "security": [
+          "Zero inline style attributes in SSR and client DOM",
+          "Zero unescaped <script> tags or javascript: URLs"
+        ],
+        "leakFree": [
+          "All derived memos and reactive bindings dispose cleanly on unmount (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 25,
+        "behavior": 45,
+        "security": 15,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T02-todo-keyed-crud",
+      "title": "Keyed Todo List with CRUD, O(1) Filter Selector & Remaining Memo",
+      "difficulty": "intermediate",
+      "category": "lists-reactivity",
+      "graderTest": "TestBench_T02_TodoKeyedCRUD",
+      "prompt": "Build a keyed Todo list supporting Add, Toggle completion, Delete, and filtering by All, Active, and Done. Track the active filter using an O(1) selector so only the previously active and newly active filter buttons update aria-pressed and active styling. Display a derived memo showing the remaining incomplete count.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses canonical keyed list and selector primitives (rx.NewKeyedList, h.For, rx.NewSelector)",
+          "Uses only Wasm-clean imports in UI code"
+        ],
+        "behavior": [
+          "Adding a todo appends a keyed item, clears the input, and updates remaining count",
+          "Toggling a todo flips completion and updates remaining count memo",
+          "Switching filters (All/Active/Done) renders only matching rows and updates aria-pressed via O(1) Selector",
+          "Deleting a todo removes only that keyed row and updates remaining count"
+        ],
+        "security": [
+          "Zero inline style attributes, zero javascript: URLs, zero raw HTML injection"
+        ],
+        "leakFree": [
+          "Removed rows dispose their per-row reactive owners cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 50,
+        "security": 15,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T03-validated-form",
+      "title": "Controlled Signup Form with Typed Schema, RPC Field Errors & A11y Announcements",
+      "difficulty": "intermediate",
+      "category": "forms-validation",
+      "graderTest": "TestBench_T03_ValidatedForm",
+      "prompt": "Build a controlled signup form with Email and Password inputs backed by a typed validation schema (email required + valid format; password required + min 8 chars). Render accessible inline field errors, apply server-returned RPC field errors via ApplyRPCError, and emit polite/assertive screen-reader announcements on validation failure, server rejection, and success.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses typed schema/form validation (validate.NewSchema, validate.NewForm, ApplyRPCError) and a11y.Announce",
+          "Zero reflect or regexp in validation or UI code"
+        ],
+        "behavior": [
+          "Submitting empty or invalid fields shows inline field error messages and emits assertive announcement",
+          "Server field error (e.g. email already registered) is applied via ApplyRPCError and displayed inline",
+          "Valid submission clears errors and emits a polite success announcement"
+        ],
+        "security": [
+          "Error messages are escaped text nodes; zero inline styles or script injection"
+        ],
+        "leakFree": [
+          "Form signals and live-region announcement state clean up cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 50,
+        "security": 15,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T04-i18n-rtl-switcher",
+      "title": "Multi-Locale Dashboard (en LTR / ar RTL) with CLDR Plurals & Live Dir Switching",
+      "difficulty": "intermediate",
+      "category": "i18n-l10n",
+      "graderTest": "TestBench_T04_I18nRTLSwitcher",
+      "prompt": "Build a multi-locale dashboard supporting English (en, LTR) and Arabic (ar, RTL) with a message catalog containing named interpolation ({name}) and CLDR plural forms (zero, one, two, few, many, other). Bind the root container's dir and lang attributes reactively and provide live locale and count controls.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses i18n.NewBundle, i18n.BindT wrapped in h.BindText, i18n.BindPlural, i18n.BindDir, and i18n.SetLocale",
+          "Zero fmt or reflect imports in UI code"
+        ],
+        "behavior": [
+          "Initial English SSR and hydrated DOM render dir='ltr', interpolated greeting, and English singular/plural forms",
+          "Switching to Arabic updates dir='rtl', lang='ar', localized greeting, and Arabic CLDR plural forms (1, 2 dual, 5 few)",
+          "Switching back to English restores dir='ltr' and English pluralization"
+        ],
+        "security": [
+          "Interpolated values render as escaped text nodes with zero inline styles"
+        ],
+        "leakFree": [
+          "Reactive locale bindings dispose cleanly with zero leaks (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 50,
+        "security": 15,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T05-guarded-nested-router",
+      "title": "Nested Layout Router with /admin Prefix, Auth Guard (303 /login) & /items/{id}",
+      "difficulty": "intermediate",
+      "category": "routing-auth",
+      "graderTest": "TestBench_T05_GuardedNestedRouter",
+      "prompt": "Configure a nested router with a public /login route and an /admin prefix wrapped in a shared admin layout protected by an auth guard. Unauthenticated requests must receive a safe local HTTP 303 redirect to /login without leaking admin markup. Authenticated requests to /admin/items/{id} must render the admin layout and reactive {id} route parameter via router.From(ctx).",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses router.New, Prefix, Layout, WithGuard, SafeLocalRedirect, HandleIndex, and router.From(ctx)",
+          "No deprecated router.Use alias"
+        ],
+        "behavior": [
+          "Auth guard returns SafeLocalRedirect('/login', '/', 303); unauthenticated GET /admin/items/42 redirects to /login with zero admin HTML leaked",
+          "Authenticated GET /admin/items/42 returns HTTP 200 with admin layout shell and reactive param '42'",
+          "SafeLocalRedirect neutralizes open-redirect targets like '//evil.example/phish' to safe fallback"
+        ],
+        "security": [
+          "Open redirect targets rejected; zero inline styles or script injection in rendered routes"
+        ],
+        "leakFree": [
+          "Router contexts and request-scoped owners dispose cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 45,
+        "security": 20,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T06-rpc-action-suspense",
+      "title": "Shared Typed RPC Query + Action + Suspense/Await with Error Boundary",
+      "difficulty": "advanced",
+      "category": "rpc-async",
+      "graderTest": "TestBench_T06_RPCActionSuspense",
+      "prompt": "Define a shared typed RPC Query and Action on an rpc.Registry with native server handlers. Build a UI that fetches the Query as a keyed rx.Resource inside h.ErrorBoundary and h.Suspense/h.Await, binds the Action via ActionDef.Bind(ctx) for mutations, hydrates server-rendered data cleanly, and recovers when an async query fails.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses rpc.NewRegistry, rpc.Query, rpc.Action, rpc.Handle, ActionDef.Bind, rx.WithKey, h.Suspense, h.Await, and h.ErrorBoundary",
+          "Respects single-return res.Get(t) / res.Err(t) / res.Loading(t) semantics"
+        ],
+        "behavior": [
+          "SSR resolves the Query in-process and serializes boot data for hydration",
+          "Client displays Suspense fallback while pending and swaps to resolved content when ready",
+          "Submitting the bound Action updates UI state cleanly",
+          "Rejected async Query triggers ErrorBoundary fallback with working reset recovery"
+        ],
+        "security": [
+          "Strict-CSP HTML output with zero inline style or script injection"
+        ],
+        "leakFree": [
+          "Pending/completed resources, actions, and error boundaries clean up with zero leaked goroutines (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 50,
+        "security": 10,
+        "leakFree": 20
+      }
+    },
+    {
+      "id": "T07-a11y-dialog-tabs",
+      "title": "Headless Accessible Modal Dialog & Keyboard-Navigable Tabs",
+      "difficulty": "intermediate",
+      "category": "accessibility",
+      "graderTest": "TestBench_T07_A11yDialogTabs",
+      "prompt": "Build an accessible settings UI combining a headless modal Dialog (a11y.NewDialog with aria-modal='true', Escape-to-close, aria-labelledby/describedby, and open announcement) and headless keyboard-navigable Tabs (a11y.NewTabs supporting ArrowRight, ArrowLeft, Home, End, roving tabindex, and panel hidden toggling).",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses a11y.NewDialog, DialogAttrs/TriggerAttrs/TitleAttrs/DescAttrs, a11y.NewTabs, ListAttrs/TabAttrs/PanelAttrs",
+          "Uses only Wasm-clean imports"
+        ],
+        "behavior": [
+          "Dialog starts closed (aria-expanded='false'), opens on trigger click with role='dialog' and aria-modal='true', and closes on Escape key",
+          "Tabs initialize with tab 0 selected (aria-selected='true', tabindex='0') and only panel 0 visible",
+          "ArrowRight advances to tab 1, End jumps to last tab, and Home returns to first tab with synchronized panel hidden state"
+        ],
+        "security": [
+          "Zero inline style attributes, zero unsafe event attributes"
+        ],
+        "leakFree": [
+          "Focus trap and reactive ARIA bindings dispose cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 50,
+        "security": 15,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T08-virtual-10k-list",
+      "title": "Windowed Virtual List over 10,000 Rows with Bounded DOM & Deterministic ComputeRange",
+      "difficulty": "intermediate",
+      "category": "performance-virtualization",
+      "graderTest": "TestBench_T08_Virtual10kList",
+      "prompt": "Render a 10,000-row rx.KeyedList inside virtual.List with fixed 40px row height, 400px viewport height, and overscan 4. Verify deterministic virtual.ComputeRange calculations at top and scrolled offsets, and confirm that both SSR and hydrated DOM render only the bounded visible slice rather than all 10,000 nodes.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses rx.NewKeyedList, virtual.List, virtual.Options, and virtual.ComputeRange",
+          "Zero fmt or reflect imports in UI code"
+        ],
+        "behavior": [
+          "ComputeRange(0, 400, 40, 10000, 4) returns Start=0, End=14, OffsetTop=0, TotalHeight=400000",
+          "ComputeRange(4000, 400, 40, 10000, 4) returns Start=96, End=114, OffsetTop=3840, TotalHeight=400000",
+          "Mounted DOM and SSR HTML contain strictly 14 rendered rows (not 10,000)"
+        ],
+        "security": [
+          "Uses Strict-CSP-safe css.BindPx custom properties with zero inline style= attributes"
+        ],
+        "leakFree": [
+          "Resize observer and reactive row scopes dispose cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 50,
+        "security": 15,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T09-strict-csp-xss-safety",
+      "title": "Strict-CSP & XSS Defense: Untrusted URLs, HTML Sanitization & css.BindPx",
+      "difficulty": "intermediate",
+      "category": "security-csp",
+      "graderTest": "TestBench_T09_StrictCSPXSSSafety",
+      "prompt": "Build a user-profile widget rendering untrusted inputs: a link href set to 'javascript:alert(1)', rich bio HTML containing '<p>Hello <strong>world</strong></p><img src=\"x\" onerror=\"alert(1)\"><script>alert(2)</script>', plain text containing '<img src=x onerror=alert(3)>', and a reactive progress bar width driven by css.BindPx. Guarantee zero XSS payloads and zero inline style= attributes.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses h.Href, h.RawHTML(sanitize.HTML(..., sanitize.DefaultPolicy())), h.T, and css.BindPx",
+          "Never uses h.UnsafeURL or sanitize.TrustedHTML on untrusted input"
+        ],
+        "behavior": [
+          "Untrusted javascript: URL is neutralized to about:blank",
+          "Safe rich HTML (<p>, <strong>) is preserved while onerror and <script> are stripped",
+          "Plain text injection is HTML-escaped",
+          "Progress bar width updates reactively via css.BindPx custom property"
+        ],
+        "security": [
+          "Zero javascript: schemes, zero onerror/onclick attributes, zero unescaped <script> tags, and zero inline style= attributes"
+        ],
+        "leakFree": [
+          "Dynamic CSS variable watchers dispose cleanly (env.AssertNoLeaks())"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 15,
+        "behavior": 30,
+        "security": 40,
+        "leakFree": 15
+      }
+    },
+    {
+      "id": "T10-parallel-worker-map",
+      "title": "Off-Thread Parallel Worker Map with Order Preservation & parallel.Bytes Zero-Copy Transfer",
+      "difficulty": "advanced",
+      "category": "concurrency-workers",
+      "graderTest": "TestBench_T10_ParallelWorkerMap",
+      "prompt": "Define a typed parallel task on a parallel.Registry taking parallel.Bytes and returning an integer checksum. Execute parallel.Map across 16 variable-size byte buffers on a bounded 4-worker parallel.Pool, render pool observability status (UsingWebWorkers / FallbackReason / WorkerCount), verify strict output order preservation, verify sender buffer transfer clearing, and close the pool with zero goroutine leaks.",
+      "acceptanceCriteria": {
+        "compile": [
+          "Uses parallel.NewRegistry, parallel.Define, parallel.NewPool, Pool.BindRuntime, parallel.Map, parallel.Bytes, and Pool.Close",
+          "Works identically across native Go and js/wasm Web Worker pools"
+        ],
+        "behavior": [
+          "parallel.Map returns all 16 checksums in exact input index order despite concurrent worker execution",
+          "Sender parallel.Bytes slices are cleared upon transfer (ownership transfer semantics)",
+          "Pool observability status renders cleanly without blocking UI"
+        ],
+        "security": [
+          "Rendered worker status UI emits Strict-CSP-safe HTML with zero inline styles"
+        ],
+        "leakFree": [
+          "Pool.Close() terminates all worker goroutines cleanly before env.AssertNoLeaks()"
+        ]
+      },
+      "rubricWeights": {
+        "compile": 20,
+        "behavior": 45,
+        "security": 10,
+        "leakFree": 25
+      }
+    }
+  ]
+}

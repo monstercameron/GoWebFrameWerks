@@ -84,7 +84,7 @@ func TestLocalAndSessionSignals(t *testing.T) {
 	if got := theme.Peek(); got != "light" {
 		t.Fatalf("got %q, want %q", got, "light")
 	}
-	if err := theme.Err(rx.Untracked); err != nil {
+	if err := theme.Err(rx.Untracked()); err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 
@@ -164,8 +164,8 @@ func TestCustomCodecAndVersioning(t *testing.T) {
 
 	// Missing codec for custom struct reports ErrNoCodec.
 	noCodec := LocalSignal(ctx, "bad_struct", customPair{A: 1, B: "x"})
-	if !errors.Is(noCodec.Err(rx.Untracked), ErrNoCodec) {
-		t.Fatalf("got err %v, want ErrNoCodec", noCodec.Err(rx.Untracked))
+	if !errors.Is(noCodec.Err(rx.Untracked()), ErrNoCodec) {
+		t.Fatalf("got err %v, want ErrNoCodec", noCodec.Err(rx.Untracked()))
 	}
 
 	// Seed unversioned (v0) data, then open with v2 migration.
@@ -183,7 +183,7 @@ func TestCustomCodecAndVersioning(t *testing.T) {
 			return customPair{}, errors.New("unexpected version")
 		}),
 	)
-	if err := sig.Err(rx.Untracked); err != nil {
+	if err := sig.Err(rx.Untracked()); err != nil {
 		t.Fatalf("unexpected migration err: %v", err)
 	}
 	if got := sig.Peek(); got.A != 7 || got.B != "migrated" {
@@ -214,7 +214,7 @@ func TestSecurityAndQuotaFallback(t *testing.T) {
 	sig := LocalSignal(ctx, "prefs", "default")
 
 	var observedErr error
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		observedErr = sig.Err(tr)
 	})
 
@@ -244,7 +244,7 @@ func TestCrossTabStorageEventNoEcho(t *testing.T) {
 	sig := LocalSignal(ctx, "sync_key", "init")
 
 	var updates []string
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		updates = append(updates, sig.Get(tr))
 	})
 
@@ -382,5 +382,33 @@ func TestChildOwnerDisposeDoesNotWipeRuntimeRegistry(t *testing.T) {
 	rtRegistriesMu.Unlock()
 	if existsAfterRoot {
 		t.Fatal("expected Runtime registry to be cleaned up after all owners disposed")
+	}
+}
+
+func TestApplyRemoteRemovalClearsErrorSignal(t *testing.T) {
+	ctx, st := testContext(t)
+	sig := LocalSignal(ctx, "counter", 10)
+
+	var observedErr error
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		observedErr = sig.Err(tr)
+	})
+
+	// Trigger a decode error via a corrupt remote value.
+	st.SimulateStorageEvent(AreaLocal, "counter", "not-an-int", true)
+	if observedErr == nil {
+		t.Fatal("expected decode error after corrupt remote event")
+	}
+
+	// Remote key removal must reset to default AND clear errSig.
+	st.SimulateStorageEvent(AreaLocal, "counter", "", false)
+	if got := sig.Peek(); got != 10 {
+		t.Fatalf("got value %d after remote removal, want default 10", got)
+	}
+	if observedErr != nil {
+		t.Fatalf("expected nil Err after remote removal, got %v", observedErr)
+	}
+	if err := sig.Err(rx.Untracked()); err != nil {
+		t.Fatalf("expected nil Untracked Err after remote removal, got %v", err)
 	}
 }

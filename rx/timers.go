@@ -1,0 +1,419 @@
+package rx
+
+import (
+	"context"
+	"time"
+)
+
+// After schedules fn to run once after duration d using time.AfterFunc.
+// The timer is automatically cancelled when the Owner attached to ctx is
+// disposed or when ctx is done. It is safe to pass a nil fn, a ctx without
+// an Owner, or to call the returned cancel function multiple times.
+// Once cancelled or disposed, fn will not be invoked.
+func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
+	if fn == nil {
+		return func() {}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	owner, hasOwner := OwnerFromContext(ctx)
+	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
+		return func() {}
+	}
+	if d < 0 {
+		d = 0
+	}
+
+	var (
+		mu      mutex
+		done    bool
+		timer   *time.Timer
+		stopCtx func() bool
+	)
+
+	cancel = func() {
+		mu.Lock()
+		if done {
+			mu.Unlock()
+			return
+		}
+		done = true
+		t := timer
+		timer = nil
+		sc := stopCtx
+		stopCtx = nil
+		mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+		if sc != nil {
+			sc()
+		}
+	}
+
+	if hasOwner {
+		owner.OnCleanup(cancel)
+	}
+	if ctx.Done() != nil {
+		sc := context.AfterFunc(ctx, cancel)
+		mu.Lock()
+		if done {
+			mu.Unlock()
+			sc()
+			return cancel
+		}
+		stopCtx = sc
+		mu.Unlock()
+	}
+
+	mu.Lock()
+	if done || ctx.Err() != nil || (hasOwner && owner.Disposed()) {
+		done = true
+		sc := stopCtx
+		stopCtx = nil
+		mu.Unlock()
+		if sc != nil {
+			sc()
+		}
+		return cancel
+	}
+	timer = time.AfterFunc(d, func() {
+		mu.Lock()
+		if done || ctx.Err() != nil || (hasOwner && owner.Disposed()) {
+			done = true
+			timer = nil
+			sc := stopCtx
+			stopCtx = nil
+			mu.Unlock()
+			if sc != nil {
+				sc()
+			}
+			return
+		}
+		done = true
+		timer = nil
+		sc := stopCtx
+		stopCtx = nil
+		mu.Unlock()
+		if sc != nil {
+			sc()
+		}
+		fn()
+	})
+	mu.Unlock()
+
+	return cancel
+}
+
+// Every invokes fn periodically every d (d > 0) until the returned cancel
+// function is called, the Owner attached to ctx is disposed, or ctx is done.
+// Disposing the Owner or cancelling ctx stops the ticker and exits the worker
+// goroutine cleanly with zero leaks.
+func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
+	if fn == nil || d <= 0 {
+		return func() {}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	owner, hasOwner := OwnerFromContext(ctx)
+	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
+		return func() {}
+	}
+
+	var (
+		mu      mutex
+		stopped bool
+		stopCh  = make(chan struct{})
+		stopCtx func() bool
+	)
+
+	cancel = func() {
+		mu.Lock()
+		if stopped {
+			mu.Unlock()
+			return
+		}
+		stopped = true
+		close(stopCh)
+		sc := stopCtx
+		stopCtx = nil
+		mu.Unlock()
+		if sc != nil {
+			sc()
+		}
+	}
+
+	if hasOwner {
+		owner.OnCleanup(cancel)
+	}
+	if ctx.Done() != nil {
+		sc := context.AfterFunc(ctx, cancel)
+		mu.Lock()
+		if stopped {
+			mu.Unlock()
+			sc()
+			return cancel
+		}
+		stopCtx = sc
+		mu.Unlock()
+	}
+
+	mu.Lock()
+	if stopped || ctx.Err() != nil || (hasOwner && owner.Disposed()) {
+		if !stopped {
+			stopped = true
+			close(stopCh)
+		}
+		sc := stopCtx
+		stopCtx = nil
+		mu.Unlock()
+		if sc != nil {
+			sc()
+		}
+		return cancel
+	}
+	mu.Unlock()
+
+	ticker := time.NewTicker(d)
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				mu.Lock()
+				isStopped := stopped || ctx.Err() != nil || (hasOwner && owner.Disposed())
+				mu.Unlock()
+				if isStopped {
+					return
+				}
+				fn()
+			}
+		}
+	}()
+
+	return cancel
+}
+
+// Debouncer coalesces rapid Trigger calls into a single invocation of fn after
+// a quiet period of d, automatically cancelling any pending timer when its
+// Owner disposes or its context is cancelled.
+type Debouncer struct {
+	ctx   context.Context
+	owner *Owner
+	delay time.Duration
+	fn    func()
+
+	mu       mutex
+	timer    *time.Timer
+	stopCtx  func() bool
+	gen      uint64
+	pending  bool
+	disposed bool
+}
+
+// NewDebouncer creates an Owner- and context-scoped Debouncer that invokes fn
+// after d has elapsed since the most recent Trigger call.
+func NewDebouncer(ctx context.Context, d time.Duration, fn func()) *Debouncer {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if d < 0 {
+		d = 0
+	}
+	owner, hasOwner := OwnerFromContext(ctx)
+	deb := &Debouncer{
+		ctx:   ctx,
+		owner: owner,
+		delay: d,
+		fn:    fn,
+	}
+	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
+		deb.disposed = true
+		return deb
+	}
+	if hasOwner {
+		owner.OnCleanup(deb.dispose)
+	}
+	if ctx.Done() != nil {
+		sc := context.AfterFunc(ctx, deb.dispose)
+		deb.mu.Lock()
+		if deb.disposed {
+			deb.mu.Unlock()
+			sc()
+			return deb
+		}
+		deb.stopCtx = sc
+		deb.mu.Unlock()
+	}
+	return deb
+}
+
+func (d *Debouncer) dispose() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.disposed {
+		d.mu.Unlock()
+		return
+	}
+	d.disposed = true
+	d.pending = false
+	d.gen++
+	t := d.timer
+	d.timer = nil
+	sc := d.stopCtx
+	d.stopCtx = nil
+	d.mu.Unlock()
+	if t != nil {
+		t.Stop()
+	}
+	if sc != nil {
+		sc()
+	}
+}
+
+func (d *Debouncer) fire(gen uint64) {
+	d.mu.Lock()
+	if d.disposed || !d.pending || d.gen != gen {
+		d.mu.Unlock()
+		return
+	}
+	if (d.ctx != nil && d.ctx.Err() != nil) || (d.owner != nil && d.owner.Disposed()) {
+		d.disposed = true
+		d.pending = false
+		t := d.timer
+		d.timer = nil
+		sc := d.stopCtx
+		d.stopCtx = nil
+		d.mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+		if sc != nil {
+			sc()
+		}
+		return
+	}
+	d.pending = false
+	d.timer = nil
+	fn := d.fn
+	d.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// Trigger resets the debounce timer to invoke fn after d. It is a no-op if
+// the Debouncer's Owner has disposed, its context is done, or fn is nil.
+func (d *Debouncer) Trigger() {
+	if d == nil || d.fn == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.disposed {
+		d.mu.Unlock()
+		return
+	}
+	if (d.ctx != nil && d.ctx.Err() != nil) || (d.owner != nil && d.owner.Disposed()) {
+		d.disposed = true
+		d.pending = false
+		d.gen++
+		old := d.timer
+		d.timer = nil
+		sc := d.stopCtx
+		d.stopCtx = nil
+		d.mu.Unlock()
+		if old != nil {
+			old.Stop()
+		}
+		if sc != nil {
+			sc()
+		}
+		return
+	}
+	old := d.timer
+	d.gen++
+	myGen := d.gen
+	d.pending = true
+	d.timer = time.AfterFunc(d.delay, func() {
+		d.fire(myGen)
+	})
+	d.mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+}
+
+// Flush cancels any pending debounce timer and invokes fn synchronously if a
+// trigger was pending. It returns true if fn was invoked, or false otherwise.
+func (d *Debouncer) Flush() bool {
+	if d == nil || d.fn == nil {
+		return false
+	}
+	d.mu.Lock()
+	if d.disposed || !d.pending {
+		d.mu.Unlock()
+		return false
+	}
+	if (d.ctx != nil && d.ctx.Err() != nil) || (d.owner != nil && d.owner.Disposed()) {
+		d.disposed = true
+		d.pending = false
+		d.gen++
+		old := d.timer
+		d.timer = nil
+		sc := d.stopCtx
+		d.stopCtx = nil
+		d.mu.Unlock()
+		if old != nil {
+			old.Stop()
+		}
+		if sc != nil {
+			sc()
+		}
+		return false
+	}
+	d.gen++
+	d.pending = false
+	old := d.timer
+	d.timer = nil
+	fn := d.fn
+	d.mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	fn()
+	return true
+}
+
+// Cancel cancels any pending debounce timer without invoking fn.
+// Subsequent Trigger calls remain active until the Owner disposes or ctx is done.
+func (d *Debouncer) Cancel() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.gen++
+	d.pending = false
+	old := d.timer
+	d.timer = nil
+	d.mu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+}
+
+// Pending reports whether a debounced invocation is currently scheduled.
+func (d *Debouncer) Pending() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	p := d.pending && !d.disposed
+	d.mu.Unlock()
+	return p
+}

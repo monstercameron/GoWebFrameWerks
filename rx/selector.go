@@ -2,23 +2,26 @@ package rx
 
 import (
 	"context"
-	"sync/atomic"
 )
+
+const selectorKeySlabSize = 64
 
 // Selector turns a single reactive key signal into O(1) per-key boolean
 // subscriptions. When the source key changes from A to B, only subscribers
 // watching key A and key B are notified — all other keys perform zero work.
 type Selector[K comparable] struct {
-	mu      rwMutex
-	current K
-	hasVal  bool
-	subs    map[K]*selectorKey[K]
+	mu         rwMutex
+	current    K
+	hasVal     bool
+	subs       map[K]*selectorKey[K]
+	keySlab    []selectorKey[K]
+	keySlabIdx int
 }
 
 type selectorKey[K comparable] struct {
 	mu       rwMutex
-	ver      atomic.Uint64
-	pins     atomic.Int32
+	ver      atomicUint64
+	pins     atomicInt32
 	subsHead *depEdge
 	subsTail *depEdge
 	parent   *Selector[K]
@@ -29,7 +32,7 @@ func (k *selectorKey[K]) sourceVersion() uint64 {
 	return k.ver.Load()
 }
 
-func (k *selectorKey[K]) ensureFreshLocked(_ *Runtime) uint64 {
+func (k *selectorKey[K]) ensureFreshLocked(_ *Runtime, _ *compNode) uint64 {
 	return k.ver.Load()
 }
 
@@ -61,18 +64,21 @@ func (k *selectorKey[K]) removeSub(e *depEdge) {
 	e.prevSub = nil
 	e.nextSub = nil
 	empty := k.subsHead == nil && k.pins.Load() == 0
+	parent := k.parent
 	k.mu.Unlock()
-	if empty && k.parent != nil {
-		k.parent.mu.Lock()
-		if cur, ok := k.parent.subs[k.key]; ok && cur == k {
-			k.mu.RLock()
-			stillEmpty := k.subsHead == nil && k.pins.Load() == 0
-			k.mu.RUnlock()
-			if stillEmpty {
-				delete(k.parent.subs, k.key)
+	if empty && parent != nil {
+		parent.mu.Lock()
+		k.mu.Lock()
+		if k.parent == parent {
+			if cur, ok := parent.subs[k.key]; ok && cur == k && k.subsHead == nil && k.pins.Load() == 0 {
+				delete(parent.subs, k.key)
+				var zero K
+				k.key = zero
+				k.parent = nil
 			}
 		}
-		k.parent.mu.Unlock()
+		k.mu.Unlock()
+		parent.mu.Unlock()
 	}
 }
 
@@ -94,7 +100,7 @@ func NewSelector[K comparable](ctx context.Context, source Getter[K]) *Selector[
 	s := &Selector[K]{
 		subs: make(map[K]*selectorKey[K]),
 	}
-	Watch(ctx, func(t *Track) {
+	WatchSync(ctx, func(t *Track) {
 		next := source(t)
 		s.mu.Lock()
 		if s.hasVal && s.current == next {
@@ -133,7 +139,14 @@ func (s *Selector[K]) Is(t *Track, key K) bool {
 	if tracked {
 		entry = s.subs[key]
 		if entry == nil {
-			entry = &selectorKey[K]{parent: s, key: key}
+			if s.keySlabIdx >= len(s.keySlab) {
+				s.keySlab = make([]selectorKey[K], selectorKeySlabSize)
+				s.keySlabIdx = 0
+			}
+			entry = &s.keySlab[s.keySlabIdx]
+			s.keySlabIdx++
+			entry.parent = s
+			entry.key = key
 			s.subs[key] = entry
 		}
 		ver = entry.ver.Load()

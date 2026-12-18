@@ -1,0 +1,99 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.25.x
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.x"
+          cache-dependency-path: go.mod
+
+      - name: Assemble site-dist static assets
+        run: |
+          rm -rf site-dist
+          mkdir -p site-dist/scale
+          cp -R site/static/. site-dist/
+
+      - name: Build production showcase app.wasm and scale.wasm
+        run: |
+          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags="-s -w" -o site-dist/app.wasm ./site
+          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags="-s -w" -o site-dist/scale/scale.wasm ./scale-demo
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" site-dist/wasm_exec.js
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" site-dist/scale/wasm_exec.js
+
+          WASM_OPT_USED="no (not installed)"
+          if command -v wasm-opt >/dev/null 2>&1; then
+            for f in site-dist/app.wasm site-dist/scale/scale.wasm; do
+              if wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-mutable-globals -o "${f}.opt" "$f"; then
+                mv "${f}.opt" "$f"
+                WASM_OPT_USED="yes (-Oz)"
+              else
+                rm -f "${f}.opt"
+                WASM_OPT_USED="skipped (unsupported feature)"
+              fi
+            done
+          fi
+
+          {
+            echo "### GitHub Pages Production Wasm Bundle Sizes"
+            echo ""
+            echo "- Build flags: \`GOOS=js GOARCH=wasm -tags production -trimpath -ldflags=\"-s -w\"\`"
+            echo "- \`wasm-opt\`: ${WASM_OPT_USED}"
+            echo ""
+            echo "| Binary | Raw Bytes | Gzip (-9) Bytes | Brotli (-11) Bytes |"
+            echo "|---|---:|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for f in site-dist/app.wasm site-dist/scale/scale.wasm; do
+            RAW_BYTES=$(wc -c < "$f" | tr -d '[:space:]')
+            GZIP_BYTES=$(gzip -9 -c "$f" | wc -c | tr -d '[:space:]')
+            if command -v brotli >/dev/null 2>&1; then
+              BROTLI_BYTES=$(brotli -q 11 -c "$f" | wc -c | tr -d '[:space:]')
+            elif command -v node >/dev/null 2>&1; then
+              BROTLI_BYTES=$(node -e 'const fs=require("node:fs"),zlib=require("node:zlib");const buf=zlib.brotliCompressSync(fs.readFileSync(process.argv[1]),{params:{[zlib.constants.BROTLI_PARAM_QUALITY]:11}});process.stdout.write(String(buf.length));' "$f")
+            else
+              BROTLI_BYTES="n/a"
+            fi
+            echo "$f: raw=${RAW_BYTES} B, gzip=${GZIP_BYTES} B, brotli=${BROTLI_BYTES} B (wasm-opt: ${WASM_OPT_USED})"
+            echo "| \`${f}\` | ${RAW_BYTES} | ${GZIP_BYTES} | ${BROTLI_BYTES} |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh site-dist/app.wasm site-dist/scale/scale.wasm
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site-dist
+
+  deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

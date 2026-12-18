@@ -46,9 +46,14 @@ type FocusTrapOpts struct {
 	// InertBackground marks sibling background subtrees as inert while the
 	// focus trap is active, restoring them on release.
 	InertBackground bool
+	// InitialFocus, when non-nil and mounted/connected inside the trapped
+	// container, receives focus first when the focus trap activates. When nil
+	// or unmounted, focus falls back to the first tabbable descendant or the
+	// trapped container itself.
+	InitialFocus *h.ElRef
 }
 
-var scopeKey = rx.NewContextKey[*runtimeState]("a11y.scope")
+var scopeKey = rx.NewKey[*runtimeState]()
 
 // runtimeState holds per-*rx.Runtime or per-context accessibility state.
 type runtimeState struct {
@@ -68,6 +73,50 @@ type trapRecord struct {
 	opts     FocusTrapOpts
 	released bool
 	restored bool
+}
+
+type trapStackEntry struct {
+	id uint64
+}
+
+type trapStack struct {
+	mu      sync.Mutex
+	nextID  uint64
+	entries []*trapStackEntry
+}
+
+func (ts *trapStack) push() *trapStackEntry {
+	ts.mu.Lock()
+	ts.nextID++
+	e := &trapStackEntry{id: ts.nextID}
+	ts.entries = append(ts.entries, e)
+	ts.mu.Unlock()
+	return e
+}
+
+func (ts *trapStack) remove(e *trapStackEntry) {
+	if e == nil {
+		return
+	}
+	ts.mu.Lock()
+	for i := len(ts.entries) - 1; i >= 0; i-- {
+		if ts.entries[i] == e {
+			ts.entries = append(ts.entries[:i], ts.entries[i+1:]...)
+			break
+		}
+	}
+	ts.mu.Unlock()
+}
+
+func (ts *trapStack) isTop(e *trapStackEntry) bool {
+	if e == nil {
+		return false
+	}
+	ts.mu.Lock()
+	n := len(ts.entries)
+	top := n > 0 && ts.entries[n-1] == e
+	ts.mu.Unlock()
+	return top
 }
 
 var rtRegistry = struct {
@@ -228,7 +277,7 @@ func SkipLink(targetID, label string) h.Node {
 		h.Href("#"+id),
 		skipLinkStyle,
 		h.Data("fw-skip-link", "1"),
-		h.Text(label),
+		h.T(label),
 	)
 }
 

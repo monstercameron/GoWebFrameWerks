@@ -111,7 +111,7 @@ func TestComputeRange(t *testing.T) {
 			itemHeight:     50,
 			totalCount:     100,
 			overscan:       5,
-			want:           Range{Start: 93, End: 100, OffsetTop: 4650, TotalHeight: 5000},
+			want:           Range{Start: 91, End: 100, OffsetTop: 4550, TotalHeight: 5000},
 		},
 		{
 			name:           "scrolled past bottom clamped",
@@ -120,7 +120,25 @@ func TestComputeRange(t *testing.T) {
 			itemHeight:     50,
 			totalCount:     100,
 			overscan:       2,
-			want:           Range{Start: 98, End: 100, OffsetTop: 4900, TotalHeight: 5000},
+			want:           Range{Start: 94, End: 100, OffsetTop: 4700, TotalHeight: 5000},
+		},
+		{
+			name:           "scrolled past bottom no overscan renders full bottom viewport",
+			scrollTop:      10000,
+			viewportHeight: 200,
+			itemHeight:     50,
+			totalCount:     100,
+			overscan:       0,
+			want:           Range{Start: 96, End: 100, OffsetTop: 4800, TotalHeight: 5000},
+		},
+		{
+			name:           "scrolled past bottom when list smaller than viewport",
+			scrollTop:      500,
+			viewportHeight: 500,
+			itemHeight:     40,
+			totalCount:     3,
+			overscan:       0,
+			want:           Range{Start: 0, End: 3, OffsetTop: 0, TotalHeight: 120},
 		},
 		{
 			name:           "negative scroll and viewport and overscan clamped",
@@ -280,11 +298,11 @@ func TestListNilAndFallbackContext(t *testing.T) {
 	})
 
 	tree := inspectListTree(t, node)
-	rows := tree.forNode.Rows(rx.Untracked)
+	rows := tree.forNode.Rows(rx.Untracked())
 	if len(rows) != 5 {
 		t.Fatalf("got %d rows, want 5", len(rows))
 	}
-	if got := tree.totalVar.Eval(rx.Untracked); got != "200px" {
+	if got := tree.totalVar.Eval(rx.Untracked()); got != "200px" {
 		t.Fatalf("got total %q, want %q", got, "200px")
 	}
 }
@@ -303,7 +321,7 @@ func TestListWindowingAndMutations(t *testing.T) {
 		// Overscan omitted -> defaults to 5
 	}, func(_ context.Context, item rx.Read[int], idx rx.Read[int]) h.Node {
 		renderCalls++
-		return h.Div(h.BindInt(item.Get), h.Text(":"), h.BindInt(idx.Get))
+		return h.Div(h.BindInt(item.Get), h.T(":"), h.BindInt(idx.Get))
 	})
 
 	tree := inspectListTree(t, node)
@@ -312,17 +330,17 @@ func TestListWindowingAndMutations(t *testing.T) {
 	}
 
 	// Initial window: viewport 200 / 40 = 5 visible + 5 overscan = 10 rows [0:10].
-	rows := tree.forNode.Rows(rx.Untracked)
+	rows := tree.forNode.Rows(rx.Untracked())
 	if len(rows) != 10 {
 		t.Fatalf("got %d rows, want 10", len(rows))
 	}
 	if rows[0].Key != "0" || rows[9].Key != "9" {
 		t.Fatalf("got keys [%s..%s], want [0..9]", rows[0].Key, rows[9].Key)
 	}
-	if got := tree.totalVar.Eval(rx.Untracked); got != "40000px" {
+	if got := tree.totalVar.Eval(rx.Untracked()); got != "40000px" {
 		t.Fatalf("got total %q, want %q", got, "40000px")
 	}
-	if got := tree.offsetVar.Eval(rx.Untracked); got != "0px" {
+	if got := tree.offsetVar.Eval(rx.Untracked()); got != "0px" {
 		t.Fatalf("got offset %q, want %q", got, "0px")
 	}
 
@@ -336,7 +354,7 @@ func TestListWindowingAndMutations(t *testing.T) {
 
 	// Append items and verify total height updates.
 	list.Append(1000, 1001)
-	if got := tree.totalVar.Eval(rx.Untracked); got != "40080px" {
+	if got := tree.totalVar.Eval(rx.Untracked()); got != "40080px" {
 		t.Fatalf("got total %q after append, want %q", got, "40080px")
 	}
 
@@ -352,11 +370,11 @@ func TestListWindowingAndMutations(t *testing.T) {
 
 	// Clear list -> 0 rows, 0px total.
 	list.Clear()
-	rows = tree.forNode.Rows(rx.Untracked)
+	rows = tree.forNode.Rows(rx.Untracked())
 	if len(rows) != 0 {
 		t.Fatalf("got %d rows after Clear, want 0", len(rows))
 	}
-	if got := tree.totalVar.Eval(rx.Untracked); got != "0px" {
+	if got := tree.totalVar.Eval(rx.Untracked()); got != "0px" {
 		t.Fatalf("got total %q after Clear, want %q", got, "0px")
 	}
 }
@@ -374,20 +392,27 @@ func TestListScrollAndResizeReactivity(t *testing.T) {
 	})
 
 	// Initial range: [0:6] (4 visible + 2 overscan).
-	if r := st.rangeAt(rx.Untracked); r.Start != 0 || r.End != 6 || r.OffsetTop != 0 || r.TotalHeight != 25000 {
+	if r := st.rangeAt(rx.Untracked()); r.Start != 0 || r.End != 6 || r.OffsetTop != 0 || r.TotalHeight != 25000 {
 		t.Fatalf("unexpected initial range: %+v", r)
 	}
 
 	// Scroll to 1000px (item 20..24 visible, overscan 2 -> [18:26]).
 	st.scrollTop.Set(1000)
-	if r := st.rangeAt(rx.Untracked); r.Start != 18 || r.End != 26 || r.OffsetTop != 900 {
+	if r := st.rangeAt(rx.Untracked()); r.Start != 18 || r.End != 26 || r.OffsetTop != 900 {
 		t.Fatalf("unexpected scrolled range: %+v", r)
 	}
 
 	// Resize viewport to 400px (item 20..28 visible, overscan 2 -> [18:30]).
 	st.viewportHeight.Set(400)
-	if r := st.rangeAt(rx.Untracked); r.Start != 18 || r.End != 30 || r.OffsetTop != 900 {
+	if r := st.rangeAt(rx.Untracked()); r.Start != 18 || r.End != 30 || r.OffsetTop != 900 {
 		t.Fatalf("unexpected resized range: %+v", r)
+	}
+
+	// Shrinking list while scrolled far down clamps scrollTop to maxScroll (no blank window).
+	st.scrollTop.Set(20000)
+	list.SetAll(makeItems(10)) // totalHeight=500, viewportHeight=400 -> maxScroll=100 -> visible [2:10], overscan 2 -> [0:10]
+	if r := st.rangeAt(rx.Untracked()); r.Start != 0 || r.End != 10 || r.OffsetTop != 0 || r.TotalHeight != 500 {
+		t.Fatalf("unexpected shrunk list range: %+v", r)
 	}
 
 	// Also exercise List's scroll EventHandler and MountHook wiring.
@@ -396,7 +421,7 @@ func TestListScrollAndResizeReactivity(t *testing.T) {
 		Overscan:       2,
 		ViewportHeight: 200,
 	}, func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
-		return h.Div(h.Text(strconv.Itoa(item.Peek())))
+		return h.Div(h.T(strconv.Itoa(item.Peek())))
 	})
 	tree := inspectListTree(t, node)
 	tree.refBind.Bind(nil)

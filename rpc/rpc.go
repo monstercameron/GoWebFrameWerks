@@ -9,16 +9,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 const (
-	defaultMaxBodyBytes int64         = 1 << 20 // 1 MiB
-	defaultTimeout      time.Duration = 30 * time.Second
-	defaultMaxGETBytes  int           = 1536
-	defaultCacheTTL     time.Duration = 5 * time.Minute
-	maxJSONDepth        int           = 64
+	defaultMaxBodyBytes   int64         = 1 << 20  // 1 MiB
+	defaultMaxUploadBytes int64         = 10 << 20 // 10 MiB
+	defaultTimeout        time.Duration = 30 * time.Second
+	defaultMaxGETBytes    int           = 1536
+	defaultCacheTTL       time.Duration = 5 * time.Minute
+	maxJSONDepth          int           = 64
 )
 
 // Registrar provides access to an underlying *Registry. It is implemented by
@@ -44,47 +46,56 @@ func (jsonCodec) Unmarshal(data []byte, dst any) error { return json.Unmarshal(d
 
 var defaultCodec Codec = jsonCodec{}
 
-// ProcedureKind identifies whether a registered procedure is a Query, Action, or Stream.
+// ProcedureKind identifies whether a registered procedure is a Query, Action, Stream, or Upload.
 type ProcedureKind uint8
 
 const (
 	KindQuery ProcedureKind = iota
 	KindAction
 	KindStream
+	KindUpload
 )
 
 type procConfig struct {
-	allowGET         bool
-	maxGETBytes      int
-	publicCacheable  bool
-	staleTime        time.Duration
-	cacheTTL         time.Duration
-	hasCacheTTL      bool
-	swr              bool
-	retryMaxAttempts int
-	retryBaseDelay   time.Duration
-	noDedup          bool
-	codec            Codec
-	timeout          time.Duration
-	maxBodyBytes     int64
+	allowGET            bool
+	maxGETBytes         int
+	publicCacheable     bool
+	staleTime           time.Duration
+	cacheTTL            time.Duration
+	hasCacheTTL         bool
+	swr                 bool
+	retryMaxAttempts    int
+	retryBaseDelay      time.Duration
+	noDedup             bool
+	codec               Codec
+	timeout             time.Duration
+	maxBodyBytes        int64
+	tags                []string
+	uploadField         string
+	allowedContentTypes []string
+	maxUploadMemory     int64
 }
 
 type procMeta struct {
-	name             string
-	kind             ProcedureKind
-	reg              *Registry
-	allowGET         bool
-	maxGETBytes      int
-	publicCacheable  bool
-	staleTime        time.Duration
-	cacheTTL         time.Duration
-	swr              bool
-	retryMaxAttempts int
-	retryBaseDelay   time.Duration
-	noDedup          bool
-	codec            Codec
-	timeout          time.Duration
-	maxBodyBytes     int64
+	name                string
+	kind                ProcedureKind
+	reg                 *Registry
+	allowGET            bool
+	maxGETBytes         int
+	publicCacheable     bool
+	staleTime           time.Duration
+	cacheTTL            time.Duration
+	swr                 bool
+	retryMaxAttempts    int
+	retryBaseDelay      time.Duration
+	noDedup             bool
+	codec               Codec
+	timeout             time.Duration
+	maxBodyBytes        int64
+	tags                []string
+	uploadField         string
+	allowedContentTypes []string
+	maxUploadMemory     int64
 
 	// Server-side handler state (populated by server_native.go).
 	handler       any
@@ -118,6 +129,7 @@ type commonOptFn func(*procConfig)
 func (f commonOptFn) queryOption(c *procConfig)  { f(c) }
 func (f commonOptFn) actionOption(c *procConfig) { f(c) }
 func (f commonOptFn) streamOption(c *procConfig) { f(c) }
+func (f commonOptFn) uploadOption(c *procConfig) { f(c) }
 
 // AllowGET enables GET /_fw/rpc/<name> requests for an idempotent Query.
 func AllowGET() QueryOption {
@@ -288,7 +300,11 @@ func (r *Registry) register(name string, kind ProcedureKind, cfg procConfig) *pr
 	}
 	maxBody := cfg.maxBodyBytes
 	if maxBody <= 0 {
-		maxBody = defaultMaxBodyBytes
+		if kind == KindUpload {
+			maxBody = defaultMaxUploadBytes
+		} else {
+			maxBody = defaultMaxBodyBytes
+		}
 	}
 	cacheTTL := defaultCacheTTL
 	if cfg.hasCacheTTL {
@@ -299,22 +315,29 @@ func (r *Registry) register(name string, kind ProcedureKind, cfg procConfig) *pr
 		maxGET = defaultMaxGETBytes
 	}
 
+	tags := dedupNonEmptyStrings(cfg.tags)
+	allowedCTs := dedupNonEmptyStrings(cfg.allowedContentTypes)
+
 	m := &procMeta{
-		name:             name,
-		kind:             kind,
-		reg:              r,
-		allowGET:         cfg.allowGET,
-		maxGETBytes:      maxGET,
-		publicCacheable:  cfg.publicCacheable,
-		staleTime:        cfg.staleTime,
-		cacheTTL:         cacheTTL,
-		swr:              cfg.swr,
-		retryMaxAttempts: cfg.retryMaxAttempts,
-		retryBaseDelay:   cfg.retryBaseDelay,
-		noDedup:          cfg.noDedup,
-		codec:            codec,
-		timeout:          timeout,
-		maxBodyBytes:     maxBody,
+		name:                name,
+		kind:                kind,
+		reg:                 r,
+		allowGET:            cfg.allowGET,
+		maxGETBytes:         maxGET,
+		publicCacheable:     cfg.publicCacheable,
+		staleTime:           cfg.staleTime,
+		cacheTTL:            cacheTTL,
+		swr:                 cfg.swr,
+		retryMaxAttempts:    cfg.retryMaxAttempts,
+		retryBaseDelay:      cfg.retryBaseDelay,
+		noDedup:             cfg.noDedup,
+		codec:               codec,
+		timeout:             timeout,
+		maxBodyBytes:        maxBody,
+		tags:                tags,
+		uploadField:         cfg.uploadField,
+		allowedContentTypes: allowedCTs,
+		maxUploadMemory:     cfg.maxUploadMemory,
 	}
 
 	r.mu.Lock()
@@ -452,6 +475,9 @@ func (q *QueryDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 	}
 
 	cache, hasCache := QueryCacheFromContext(ctx)
+	if hasCache && len(q.m.tags) > 0 {
+		cache.registerProcTags(q.m.name, q.m.tags)
+	}
 	if !hasCache || q.m.noDedup && q.m.staleTime == 0 && !q.m.swr {
 		v, err := fetcher(ctx)
 		if err != nil {
@@ -473,6 +499,26 @@ func (q *QueryDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 	return v.(Out), nil
 }
 
+const maxRetryDelay = 30 * time.Second
+
+func retryBackoffDelay(baseDelay time.Duration, attempt int) time.Duration {
+	if baseDelay <= 0 {
+		baseDelay = 50 * time.Millisecond
+	}
+	shift := min(attempt-1, 30)
+	if shift < 0 {
+		shift = 0
+	}
+	if baseDelay > maxRetryDelay>>uint(shift) {
+		return maxRetryDelay
+	}
+	delay := baseDelay << uint(shift)
+	if delay <= 0 || delay > maxRetryDelay {
+		delay = maxRetryDelay
+	}
+	return delay
+}
+
 func (q *QueryDef[In, Out]) fetchWithRetry(ctx context.Context, in In, rawIn []byte) (Out, error) {
 	var zero Out
 	attempts := q.m.retryMaxAttempts
@@ -487,7 +533,7 @@ func (q *QueryDef[In, Out]) fetchWithRetry(ctx context.Context, in In, rawIn []b
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			delay := baseDelay << uint(attempt-1)
+			delay := retryBackoffDelay(baseDelay, attempt)
 			// Add up to 25% jitter to prevent thundering herds.
 			jitter := time.Duration(rand.Int64N(int64(delay/4) + 1))
 			timer := time.NewTimer(delay + jitter)
@@ -532,8 +578,20 @@ func isRetryableError(err error) bool {
 func (q *QueryDef[In, Out]) executeOnce(ctx context.Context, in In, rawIn []byte) (Out, error) {
 	var zero Out
 	if fn, ok := transportFromContext(ctx); ok {
+		var startMs float64
+		if devhook.Enabled {
+			startMs = devhook.NowMs()
+		}
 		var out Out
-		if err := fn(ctx, q.m.name, KindQuery, q.m.codec, in, &out); err != nil {
+		err := fn(ctx, q.m.name, KindQuery, q.m.codec, in, &out)
+		if devhook.Enabled {
+			method := "POST"
+			if q.m.allowGET && len(rawIn) <= q.m.maxGETBytes {
+				method = "GET"
+			}
+			devhook.TraceSpan("RPC", "rpc."+q.m.name, "secondary-light", startMs, method)
+		}
+		if err != nil {
 			return zero, err
 		}
 		return out, nil
@@ -592,7 +650,7 @@ func (q *QueryDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts
 	if q.m.swr && hasCache {
 		var initIn In
 		if in != nil {
-			initIn = in(rx.Untracked)
+			initIn = in(rx.Untracked())
 		}
 		if raw, err := q.m.codec.Marshal(initIn); err == nil {
 			if val, state := cache.peek(q.m.name, string(raw), time.Now()); state == cacheEntryStale {
@@ -621,6 +679,9 @@ func (q *QueryDef[In, Out]) Resource(ctx context.Context, in rx.Getter[In], opts
 	}, finalOpts...)
 
 	if hasCache {
+		if len(q.m.tags) > 0 {
+			cache.registerProcTags(q.m.name, q.m.tags)
+		}
 		unsub := cache.subscribeInvalidation(q.m.name, func(targetKey string) {
 			mu.Lock()
 			cur := lastKey
@@ -674,8 +735,16 @@ func (a *ActionDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 		return zero, errcode.New(errcode.RPCActionInSSR, "rpc.Action called during SSR GET: "+a.m.name, nil)
 	}
 	if fn, ok := transportFromContext(ctx); ok {
+		var startMs float64
+		if devhook.Enabled {
+			startMs = devhook.NowMs()
+		}
 		var out Out
-		if err := fn(ctx, a.m.name, KindAction, a.m.codec, in, &out); err != nil {
+		err := fn(ctx, a.m.name, KindAction, a.m.codec, in, &out)
+		if devhook.Enabled {
+			devhook.TraceSpan("RPC", "rpc."+a.m.name, "secondary-light", startMs, "POST")
+		}
+		if err != nil {
 			return zero, err
 		}
 		return out, nil
@@ -701,8 +770,8 @@ func (a *ActionDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 	return out, nil
 }
 
-// Use binds this ActionDef to an *rx.Action[In, Out] scoped to ctx's *rx.Owner.
-func (a *ActionDef[In, Out]) Use(ctx context.Context, opts ...rx.ActionOption) *rx.Action[In, Out] {
+// Bind binds this ActionDef to an *rx.Action[In, Out] scoped to ctx's *rx.Owner.
+func (a *ActionDef[In, Out]) Bind(ctx context.Context, opts ...rx.ActionOption) *rx.Action[In, Out] {
 	return rx.NewAction(ctx, a.Call, opts...)
 }
 

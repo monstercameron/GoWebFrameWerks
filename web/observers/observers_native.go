@@ -13,20 +13,24 @@ type mocksCtxKey struct{}
 
 // Mocks provides context-injectable observer triggers for native and testkit tests.
 type Mocks struct {
-	mu            sync.Mutex
-	intersections map[any][]*rx.Signal[IntersectionEntry]
-	resizes       map[any][]*rx.Signal[SizeEntry]
-	mutations     map[any]map[uint64]func()
-	nextMutID     uint64
-	mediaState    map[string]bool
-	mediaSigs     map[string][]*rx.Signal[bool]
-	pageVisible   bool
-	pageVisSigs   []*rx.Signal[bool]
+	mu              sync.Mutex
+	intersections   map[any][]*rx.Signal[IntersectionEntry]
+	resizes         map[any][]*rx.Signal[SizeEntry]
+	mutations       map[any]map[uint64]func()
+	nextMutID       uint64
+	mediaState      map[string]bool
+	mediaSigs       map[string][]*rx.Signal[bool]
+	pageVisible     bool
+	pageVisSigs     []*rx.Signal[bool]
+	viewportSize    SizeEntry
+	viewportSigs    []*rx.Signal[SizeEntry]
+	windowFocused   bool
+	windowFocusSigs []*rx.Signal[bool]
 }
 
 var defaultMocks = NewMocks()
 
-// NewMocks creates a new isolated Mocks controller defaulting to pageVisible=true.
+// NewMocks creates a new isolated Mocks controller defaulting to pageVisible=true and windowFocused=true.
 func NewMocks() *Mocks {
 	return &Mocks{
 		intersections: make(map[any][]*rx.Signal[IntersectionEntry]),
@@ -35,6 +39,7 @@ func NewMocks() *Mocks {
 		mediaState:    make(map[string]bool),
 		mediaSigs:     make(map[string][]*rx.Signal[bool]),
 		pageVisible:   true,
+		windowFocused: true,
 	}
 }
 
@@ -102,6 +107,38 @@ func (m *Mocks) SetMediaQuery(query string, matches bool) {
 // SetReducedMotion updates the "(prefers-reduced-motion: reduce)" media query.
 func (m *Mocks) SetReducedMotion(reduced bool) {
 	m.SetMediaQuery(reducedMotionQuery, reduced)
+}
+
+// SetPrefersDark updates the "(prefers-color-scheme: dark)" media query.
+func (m *Mocks) SetPrefersDark(dark bool) {
+	m.SetMediaQuery(prefersDarkQuery, dark)
+}
+
+// SetPrefersHighContrast updates the "(prefers-contrast: more)" media query.
+func (m *Mocks) SetPrefersHighContrast(highContrast bool) {
+	m.SetMediaQuery(highContrastQuery, highContrast)
+}
+
+// SetViewportSize updates the simulated viewport dimensions and notifies subscribers.
+func (m *Mocks) SetViewportSize(size SizeEntry) {
+	m.mu.Lock()
+	m.viewportSize = size
+	sigs := append([]*rx.Signal[SizeEntry](nil), m.viewportSigs...)
+	m.mu.Unlock()
+	for _, sig := range sigs {
+		sig.Set(size)
+	}
+}
+
+// SetWindowFocused updates the simulated window focus state and notifies subscribers.
+func (m *Mocks) SetWindowFocused(focused bool) {
+	m.mu.Lock()
+	m.windowFocused = focused
+	sigs := append([]*rx.Signal[bool](nil), m.windowFocusSigs...)
+	m.mu.Unlock()
+	for _, sig := range sigs {
+		sig.Set(focused)
+	}
 }
 
 // SetPageVisible updates the simulated document visibility state.
@@ -230,6 +267,48 @@ func PageVisibility(ctx context.Context) rx.Read[bool] {
 		for i, s := range m.pageVisSigs {
 			if s == sig {
 				m.pageVisSigs = append(m.pageVisSigs[:i], m.pageVisSigs[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+	})
+	return sig
+}
+
+// ViewportSize returns a reactive rx.Read[SizeEntry] tracking window viewport dimensions.
+func ViewportSize(ctx context.Context) rx.Read[SizeEntry] {
+	m := mocksFromContext(ctx)
+	m.mu.Lock()
+	initial := m.viewportSize
+	sig := rx.New(initial)
+	m.viewportSigs = append(m.viewportSigs, sig)
+	m.mu.Unlock()
+	registerCleanup(ctx, func() {
+		m.mu.Lock()
+		for i, s := range m.viewportSigs {
+			if s == sig {
+				m.viewportSigs = append(m.viewportSigs[:i], m.viewportSigs[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+	})
+	return sig
+}
+
+// WindowFocused returns a reactive rx.Read[bool] tracking whether the window has focus.
+func WindowFocused(ctx context.Context) rx.Read[bool] {
+	m := mocksFromContext(ctx)
+	m.mu.Lock()
+	initial := m.windowFocused
+	sig := rx.New(initial)
+	m.windowFocusSigs = append(m.windowFocusSigs, sig)
+	m.mu.Unlock()
+	registerCleanup(ctx, func() {
+		m.mu.Lock()
+		for i, s := range m.windowFocusSigs {
+			if s == sig {
+				m.windowFocusSigs = append(m.windowFocusSigs[:i], m.windowFocusSigs[i+1:]...)
 				break
 			}
 		}

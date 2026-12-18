@@ -13,6 +13,7 @@ Generated from `internal/errcode/errcode.go`. Every framework panic and structur
 | `FW-PARALLEL-DUP-TASK` | `parallel` | false | Duplicate or invalid parallel task name | Use a unique valid task identifier in parallel.Define / DefineStream. |
 | `FW-PARALLEL-WORKER-DIED` | `parallel` | true | Parallel worker crashed or terminated unexpectedly | Check worker panic logs; the pool restarts crashed workers automatically. |
 | `FW-PARALLEL-COI-REQUIRED` | `parallel` | true | SharedArrayBuffer requires cross-origin isolation | Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable). |
+| `FW-PARALLEL-FALLBACK` | `parallel` | true | Parallel pool fell back from Web Workers to main-thread goroutines | Load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution. |
 | `FW-HYDRATE-MISMATCH` | `hydrate` | true | SSR DOM did not match client hydration tree | Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount. |
 | `FW-HYDRATE-VERSION-SKEW` | `hydrate` | true | SSR build hash differs from loaded Wasm binary | Falling back to clean CSR mount; reload page to sync client and server versions. |
 | `FW-HYDRATE-BOOT-CORRUPT` | `hydrate` | true | Invalid __fw_boot JSON payload | Inspect server boot serialization for malformed JSON. |
@@ -42,6 +43,7 @@ Generated from `internal/errcode/errcode.go`. Every framework panic and structur
 | `FW-MCP-AMBIGUOUS-TARGET` | `mcp` | true | Ambiguous Go AST edit target | Specify explicit file paths in fw.json targets. |
 | `FW-MCP-AST-VERIFY` | `mcp` | true | Generated Go AST edit failed type verification | Review the dryRun diff and fix target types. |
 | `FW-VET-GLOBAL-SIGNAL` | `vet` | true | Package-level mutable rx.Signal in shared/SSR package | Move signal into a component struct or request-scoped rx.Provide. |
+| `FW-VET-EFFECT-SSR` | `vet` | true | rx.Effect writes component state skipped during SSR initial render | Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects. |
 | `FW-CONC-PANIC` | `conc` | true | Recovered panic inside app.Go or event boundary | Fix the panic root cause; ErrorBoundary contained the crash. |
 | `FW-CONC-LEAK` | `conc` | true | Leaked reactive Owner, JS listener, worker, or goroutine detected | Ensure async resources attach to component ctx and release on disposal. |
 | `FW-SSR-STREAM-ERR` | `ssr` | false | Streaming SSR Suspense chunk failed on the server (sanitized client error) | Inspect server error handler logs (`app.WithErrorHandler`) for full cause. |

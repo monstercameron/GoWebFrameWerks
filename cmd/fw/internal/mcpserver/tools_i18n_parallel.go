@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type parallelEntry struct {
@@ -506,5 +508,6 @@ func parallelHandlerName(varName string) string {
 	if varName == "" {
 		return "handleTask"
 	}
-	return "handle" + strings.ToUpper(varName[:1]) + varName[1:]
+	r, size := utf8.DecodeRuneInString(varName)
+	return "handle" + string(unicode.ToUpper(r)) + varName[size:]
 }

@@ -42,24 +42,33 @@ type VirtualRow struct {
 var (
 	pageStyle = css.Style(
 		css.FontSans(),
+		css.MinHeightScreen(),
 		css.MaxWidth(css.Px(960)),
-		css.MarginX(css.Px(0)),
-		css.RawDecl("margin", "0 auto"),
-		css.Padding(css.Rem(1.5)),
+		css.MarginX(css.Auto),
+		css.Padding(css.Var("--space-lg")),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(1.5)),
-		css.Color("#0f172a"),
-		css.Bg("#f8fafc"),
+		css.Gap(css.Var("--space-lg")),
+		css.Color("var(--fg)"),
+		css.Bg("var(--bg)"),
 	)
 
 	headerStyle = css.Style(
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.35)),
-		css.PaddingBottom(css.Rem(0.75)),
-		css.Border("0 solid #cbd5e1"),
-		css.RawDecl("border-bottom-width", "1px"),
+		css.Gap(css.Var("--space-xs")),
+		css.Padding(css.Var("--space-md")),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-lg")),
+	)
+
+	headerTopRowStyle = css.Style(
+		css.DisplayFlex(),
+		css.ItemsCenter(),
+		css.JustifyBetween(),
+		css.FlexWrap(),
+		css.Gap(css.Var("--space-sm")),
 	)
 
 	titleStyle = css.Style(
@@ -70,18 +79,18 @@ var (
 
 	subtitleStyle = css.Style(
 		css.FontSizeSM(),
-		css.Color("#475569"),
+		css.Color("var(--muted)"),
 		css.Margin(css.Zero),
 	)
 
 	sectionStyle = css.Style(
-		css.Bg("#ffffff"),
-		css.Border("1px solid #e2e8f0"),
-		css.Radius(css.Px(12)),
-		css.Padding(css.Rem(1.25)),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-lg")),
+		css.Padding(css.Var("--space-md")),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.85)),
+		css.Gap(css.Var("--space-md")),
 		css.Shadow("0 1px 2px rgba(15, 23, 42, 0.04)"),
 	)
 
@@ -90,7 +99,7 @@ var (
 		css.ItemsCenter(),
 		css.JustifyBetween(),
 		css.FlexWrap(),
-		css.Gap(css.Rem(0.75)),
+		css.Gap(css.Var("--space-sm")),
 	)
 
 	sectionTitleStyle = css.Style(
@@ -102,42 +111,44 @@ var (
 	controlsRowStyle = css.Style(
 		css.DisplayFlex(),
 		css.FlexWrap(),
-		css.Gap(css.Rem(0.5)),
+		css.Gap(css.Var("--space-sm")),
 		css.ItemsCenter(),
 	)
 
 	btnStyle = css.Style(
-		css.PaddingX(css.Rem(0.85)),
-		css.PaddingY(css.Rem(0.45)),
-		css.Radius(css.Px(8)),
-		css.Border("1px solid #cbd5e1"),
-		css.Bg("#f1f5f9"),
-		css.Color("#0f172a"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--border-strong)"),
+		css.Bg("var(--surface-alt)"),
+		css.Color("var(--fg)"),
 		css.FontSizeSM(),
 		css.FontMedium(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#e2e8f0")),
+		css.Hover(css.BorderColor("var(--accent)")),
+		css.FocusVisible(css.Outline("2px solid var(--accent)")),
 	)
 
 	primaryBtnStyle = css.Style(
-		css.PaddingX(css.Rem(0.85)),
-		css.PaddingY(css.Rem(0.45)),
-		css.Radius(css.Px(8)),
-		css.Border("1px solid #2563eb"),
-		css.Bg("#2563eb"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--accent)"),
+		css.Bg("var(--accent)"),
 		css.Color("#ffffff"),
 		css.FontSizeSM(),
 		css.FontMedium(),
 		css.CursorPointer(),
-		css.Hover(css.Bg("#1d4ed8")),
+		css.Hover(css.Bg("var(--accent-hover)")),
+		css.FocusVisible(css.Outline("2px solid var(--accent)")),
 	)
 
 	springStageStyle = css.Style(
 		css.Position("relative"),
 		css.Height(css.Px(148)),
 		css.WidthFull(),
-		css.Radius(css.Px(10)),
-		css.Bg("#0f172a"),
+		css.Radius(css.Var("--radius-md")),
+		css.Bg("var(--stage-bg)"),
 		css.Overflow("hidden"),
 	)
 
@@ -148,8 +159,8 @@ var (
 		css.Width(css.Px(36)),
 		css.Height(css.Px(36)),
 		css.RadiusFull(),
-		css.Bg("#38bdf8"),
-		css.Shadow("0 0 18px rgba(56, 189, 248, 0.65)"),
+		css.Bg("var(--puck-bg)"),
+		css.Shadow("0 0 18px var(--puck-glow)"),
 		css.Transform("translate3d(var(--spring-x, 24px), var(--spring-y, 24px), 0)"),
 		css.RawDecl("will-change", "transform"),
 	)
@@ -157,12 +168,12 @@ var (
 	monoBadgeStyle = css.Style(
 		css.FontMono(),
 		css.FontSizeXS(),
-		css.PaddingX(css.Rem(0.55)),
-		css.PaddingY(css.Rem(0.25)),
-		css.Radius(css.Px(6)),
-		css.Bg("#f1f5f9"),
-		css.Color("#334155"),
-		css.Border("1px solid #e2e8f0"),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.Radius(css.Var("--radius-sm")),
+		css.Bg("var(--surface-alt)"),
+		css.Color("var(--muted)"),
+		css.Border("1px solid var(--border)"),
 	)
 
 	drawerBackdropStyle = css.Style(
@@ -171,7 +182,7 @@ var (
 		css.Right(css.Zero),
 		css.Bottom(css.Zero),
 		css.Left(css.Zero),
-		css.Bg("rgba(15, 23, 42, 0.45)"),
+		css.Bg("var(--backdrop)"),
 		css.DisplayFlex(),
 		css.JustifyEnd(),
 		css.ZIndex(50),
@@ -180,49 +191,50 @@ var (
 	drawerPanelStyle = css.Style(
 		css.Width(css.Px(340)),
 		css.HeightFull(),
-		css.Bg("#ffffff"),
-		css.Padding(css.Rem(1.5)),
+		css.Bg("var(--surface)"),
+		css.Color("var(--fg)"),
+		css.Padding(css.Var("--space-lg")),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(1)),
-		css.Shadow("-8px 0 24px rgba(15, 23, 42, 0.16)"),
+		css.Gap(css.Var("--space-md")),
+		css.Border("1px solid var(--border)"),
+		css.Shadow("-8px 0 24px rgba(15, 23, 42, 0.24)"),
 	)
 
 	flipGridStyle = css.Style(
 		css.DisplayGrid(),
 		css.GridCols(3),
-		css.Gap(css.Rem(0.75)),
+		css.Gap(css.Var("--space-sm")),
 		css.Position("relative"),
 	)
 
 	flipCardStyle = css.Style(
-		css.Padding(css.Rem(0.85)),
-		css.Radius(css.Px(10)),
-		css.Border("1px solid #cbd5e1"),
-		css.Bg("#f8fafc"),
+		css.Padding(css.Var("--space-sm")),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--border-strong)"),
+		css.Bg("var(--surface-alt)"),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.35)),
+		css.Gap(css.Var("--space-xs")),
 	)
 
 	virtualViewportStyle = css.Style(
 		css.DisplayGrid(),
 		css.RawDecl("grid-template-rows", "minmax(0, 1fr)"),
 		css.Height(css.Px(VirtualViewportHeight)),
-		css.Border("1px solid #cbd5e1"),
-		css.Radius(css.Px(10)),
+		css.Border("1px solid var(--border-strong)"),
+		css.Radius(css.Var("--radius-md")),
 		css.Overflow("hidden"),
-		css.Bg("#ffffff"),
+		css.Bg("var(--surface)"),
 	)
 
 	virtualRowStyle = css.Style(
 		css.Height(css.Px(VirtualItemHeight)),
-		css.PaddingX(css.Rem(0.85)),
+		css.PaddingX(css.Var("--space-md")),
 		css.DisplayFlex(),
 		css.ItemsCenter(),
 		css.JustifyBetween(),
-		css.Border("0 solid #f1f5f9"),
-		css.RawDecl("border-bottom-width", "1px"),
+		css.RawDecl("border-bottom", "1px solid var(--border)"),
 		css.BoxSizing("border-box"),
 		css.FontSizeSM(),
 	)
@@ -259,11 +271,60 @@ func initialCards() []Card {
 func NewApp() *app.App {
 	mux := router.New()
 	mux.HandleIndex(HomePage)
-	return app.New(mux)
+	return app.New(
+		mux,
+		app.WithGlobalCSS(
+			css.Reset(css.BoxSizing("border-box")),
+			css.RootVars(
+				css.VarDecl{Name: "--bg", Value: "#f8fafc"},
+				css.VarDecl{Name: "--surface", Value: "#ffffff"},
+				css.VarDecl{Name: "--surface-alt", Value: "#f1f5f9"},
+				css.VarDecl{Name: "--border", Value: "#e2e8f0"},
+				css.VarDecl{Name: "--border-strong", Value: "#cbd5e1"},
+				css.VarDecl{Name: "--fg", Value: "#0f172a"},
+				css.VarDecl{Name: "--muted", Value: "#475569"},
+				css.VarDecl{Name: "--accent", Value: "#2563eb"},
+				css.VarDecl{Name: "--accent-hover", Value: "#1d4ed8"},
+				css.VarDecl{Name: "--danger", Value: "#dc2626"},
+				css.VarDecl{Name: "--success", Value: "#16a34a"},
+				css.VarDecl{Name: "--stage-bg", Value: "#0f172a"},
+				css.VarDecl{Name: "--puck-bg", Value: "#38bdf8"},
+				css.VarDecl{Name: "--puck-glow", Value: "rgba(56, 189, 248, 0.65)"},
+				css.VarDecl{Name: "--backdrop", Value: "rgba(15, 23, 42, 0.45)"},
+				css.VarDecl{Name: "--space-xs", Value: "0.35rem"},
+				css.VarDecl{Name: "--space-sm", Value: "0.65rem"},
+				css.VarDecl{Name: "--space-md", Value: "1rem"},
+				css.VarDecl{Name: "--space-lg", Value: "1.5rem"},
+				css.VarDecl{Name: "--radius-sm", Value: "6px"},
+				css.VarDecl{Name: "--radius-md", Value: "10px"},
+				css.VarDecl{Name: "--radius-lg", Value: "12px"},
+			),
+			css.Theme(`[data-theme="dark"]`,
+				css.VarDecl{Name: "--bg", Value: "#0b1120"},
+				css.VarDecl{Name: "--surface", Value: "#111827"},
+				css.VarDecl{Name: "--surface-alt", Value: "#1e293b"},
+				css.VarDecl{Name: "--border", Value: "#1e293b"},
+				css.VarDecl{Name: "--border-strong", Value: "#334155"},
+				css.VarDecl{Name: "--fg", Value: "#f8fafc"},
+				css.VarDecl{Name: "--muted", Value: "#94a3b8"},
+				css.VarDecl{Name: "--accent", Value: "#3b82f6"},
+				css.VarDecl{Name: "--accent-hover", Value: "#60a5fa"},
+				css.VarDecl{Name: "--danger", Value: "#f87171"},
+				css.VarDecl{Name: "--success", Value: "#4ade80"},
+				css.VarDecl{Name: "--stage-bg", Value: "#020617"},
+				css.VarDecl{Name: "--puck-bg", Value: "#38bdf8"},
+				css.VarDecl{Name: "--puck-glow", Value: "rgba(56, 189, 248, 0.8)"},
+				css.VarDecl{Name: "--backdrop", Value: "rgba(2, 6, 23, 0.65)"},
+			),
+		),
+	)
 }
 
 // HomePage renders the interactive animation, ForFLIP, and 10k virtual list showcase.
 func HomePage(ctx context.Context, _ *router.Context) h.Node {
+	theme := rx.New("light")
+	reducedMotion := anim.MotionPreference(ctx)
+
 	// 1. Spring physics state
 	targetX := rx.New(24.0)
 	targetY := rx.New(24.0)
@@ -315,10 +376,45 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		head.Title("07 — Stateful GPU Animations, ForFLIP & 10k Virtual List"),
 		head.Meta("description", "Graduated benchmark and sanity-check showcase for anim and virtual"),
 		pageStyle,
+		h.BindAttr("data-theme", theme.Get),
 		h.Header(
 			headerStyle,
-			h.H1(titleStyle, h.Text("07 — Stateful GPU Animations, ForFLIP & 10k Virtual List")),
-			h.P(subtitleStyle, h.Text("Zero-reflect Go/Wasm showcase combining SpringSignal + css.BindPx, reversible WAAPI Presence, 4-phase batched ForFLIP, and windowed 10,000-row virtual.List.")),
+			h.Div(
+				headerTopRowStyle,
+				h.H1(titleStyle, h.T("07 — Stateful GPU Animations, ForFLIP & 10k Virtual List")),
+				h.Div(
+					controlsRowStyle,
+					h.Span(
+						monoBadgeStyle,
+						h.TestID("motion-pref"),
+						h.BindText(func(t *rx.Track) string {
+							if reducedMotion.Get(t) {
+								return "motion: reduced"
+							}
+							return "motion: full"
+						}),
+					),
+					h.Button(
+						btnStyle,
+						h.Type("button"),
+						h.Click(func() {
+							theme.Update(func(cur string) string {
+								if cur == "dark" {
+									return "light"
+								}
+								return "dark"
+							})
+						}),
+						h.BindText(func(t *rx.Track) string {
+							if theme.Get(t) == "dark" {
+								return "Theme: Dark"
+							}
+							return "Theme: Light"
+						}),
+					),
+				),
+			),
+			h.P(subtitleStyle, h.T("Zero-reflect Go/Wasm showcase combining SpringSignal + css.BindPx, reversible WAAPI Presence, 4-phase batched ForFLIP, and windowed 10,000-row virtual.List.")),
 		),
 
 		// Section 1: SpringSignal + css.BindPx
@@ -327,7 +423,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("spring-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("1. SpringSignal + Strict-CSP css.BindPx")),
+				h.H2(sectionTitleStyle, h.T("1. SpringSignal + Strict-CSP css.BindPx")),
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("spring-status"),
@@ -348,31 +444,31 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					btnStyle,
 					h.Type("button"),
 					h.TestID("spring-origin-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						targetX.Set(24)
 						targetY.Set(24)
 					}),
-					h.Text("Origin (24, 24)"),
+					h.T("Origin (24, 24)"),
 				),
 				h.Button(
 					primaryBtnStyle,
 					h.Type("button"),
 					h.TestID("spring-target-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						targetX.Set(280)
 						targetY.Set(84)
 					}),
-					h.Text("Target (280, 84)"),
+					h.T("Target (280, 84)"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("spring-impulse-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						springX.SetVelocity(950)
 						springY.SetVelocity(-450)
 					}),
-					h.Text("Impulse"),
+					h.T("Impulse"),
 				),
 			),
 			h.Div(
@@ -392,12 +488,12 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("presence-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("2. Reversible anim.Presence Drawer")),
+				h.H2(sectionTitleStyle, h.T("2. Reversible anim.Presence Drawer")),
 				h.Button(
 					primaryBtnStyle,
 					h.Type("button"),
 					h.TestID("toggle-drawer-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						drawerOpen.Update(func(open bool) bool { return !open })
 					}),
 					h.BindText(func(t *rx.Track) string {
@@ -419,7 +515,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 						drawerPanelStyle,
 						h.Div(
 							sectionHeaderStyle,
-							h.H3(sectionTitleStyle, h.Text("Presence Drawer")),
+							h.H3(sectionTitleStyle, h.T("Presence Drawer")),
 							h.Span(
 								monoBadgeStyle,
 								h.TestID("presence-phase"),
@@ -428,15 +524,15 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 								}),
 							),
 						),
-						h.P(subtitleStyle, h.Text("Supports smooth mid-exit reversal, inert/aria-hidden during PhaseExiting, and automatic prefers-reduced-motion snap.")),
+						h.P(subtitleStyle, h.T("Supports smooth mid-exit reversal, inert/aria-hidden during PhaseExiting, and automatic prefers-reduced-motion snap.")),
 						h.Button(
 							btnStyle,
 							h.Type("button"),
 							h.TestID("close-drawer-btn"),
-							h.OnClick(func(_ h.Event) {
+							h.Click(func() {
 								drawerOpen.Set(false)
 							}),
-							h.Text("Dismiss"),
+							h.T("Dismiss"),
 						),
 					),
 				)
@@ -449,7 +545,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("flip-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("3. 4-Phase Batched anim.ForFLIP (PopLayout: true)")),
+				h.H2(sectionTitleStyle, h.T("3. 4-Phase Batched anim.ForFLIP (PopLayout: true)")),
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("flip-count"),
@@ -464,33 +560,33 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					primaryBtnStyle,
 					h.Type("button"),
 					h.TestID("flip-reverse-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						cur := cards.PeekAll()
 						for i, j := 0, len(cur)-1; i < j; i, j = i+1, j-1 {
 							cur[i], cur[j] = cur[j], cur[i]
 						}
 						cards.SetAll(cur)
 					}),
-					h.Text("Reverse Order"),
+					h.T("Reverse Order"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("flip-rotate-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						cur := cards.PeekAll()
 						if len(cur) > 1 {
 							rotated := append(cur[1:], cur[0])
 							cards.SetAll(rotated)
 						}
 					}),
-					h.Text("Rotate"),
+					h.T("Rotate"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("flip-add-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						id := nextCardID.Peek()
 						nextCardID.Set(id + 1)
 						cards.Append(Card{
@@ -499,19 +595,19 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 							Tag:   "dynamic",
 						})
 					}),
-					h.Text("Add Card"),
+					h.T("Add Card"),
 				),
 				h.Button(
 					btnStyle,
 					h.Type("button"),
 					h.TestID("flip-remove-btn"),
-					h.OnClick(func(_ h.Event) {
+					h.Click(func() {
 						cur := cards.PeekAll()
 						if len(cur) > 0 {
 							cards.RemoveKey(cur[0].ID)
 						}
 					}),
-					h.Text("Remove First"),
+					h.T("Remove First"),
 				),
 			),
 			h.Div(
@@ -544,7 +640,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			h.TestID("virtual-section"),
 			h.Div(
 				sectionHeaderStyle,
-				h.H2(sectionTitleStyle, h.Text("4. 10,000-Row virtual.List")),
+				h.H2(sectionTitleStyle, h.T("4. 10,000-Row virtual.List")),
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("virtual-count"),

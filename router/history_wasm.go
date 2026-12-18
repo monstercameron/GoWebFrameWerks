@@ -24,11 +24,13 @@ type historyController struct {
 	ctx      context.Context
 	onCommit func(res *MatchResult, node h.Node)
 
-	idx      int
-	nextIdx  int
-	entries  []string // headless fallback when window.history is unavailable (e.g. Node tests)
-	scrolls  map[int]scrollPos
-	disposed bool
+	idx           int
+	nextIdx       int
+	entries       []string // headless fallback when window.history is unavailable (e.g. Node tests)
+	scrolls       map[int]scrollPos
+	lastPopURL    string
+	hasLastPopURL bool
+	disposed      bool
 
 	popFn      js.Func
 	hasPopFn   bool
@@ -56,8 +58,12 @@ func newHistoryController(mux *Mux, rc *Context, ctx context.Context, onCommit f
 	}
 
 	if !hist.IsUndefined() && !hist.IsNull() {
-		hist.Set("scrollRestoration", "manual")
-		state := hist.Get("state")
+		var state js.Value
+		func() {
+			defer func() { _ = recover() }()
+			hist.Set("scrollRestoration", "manual")
+			state = hist.Get("state")
+		}()
 		if !state.IsUndefined() && !state.IsNull() && state.Type() == js.TypeObject {
 			v := state.Get("__fw_idx")
 			if v.Type() == js.TypeNumber {
@@ -154,6 +160,7 @@ func (hc *historyController) currentBrowserURL() string {
 }
 
 func (hc *historyController) handlePopState(args []js.Value) {
+	targetURL := hc.currentBrowserURL()
 	hc.mu.Lock()
 	if hc.disposed {
 		hc.mu.Unlock()
@@ -170,10 +177,10 @@ func (hc *historyController) handlePopState(args []js.Value) {
 			}
 		}
 	}
-	hc.idx = targetIdx
+	hc.lastPopURL = targetURL
+	hc.hasLastPopURL = true
 	hc.mu.Unlock()
 
-	targetURL := hc.currentBrowserURL()
 	go hc.rc.navigateWithConfig(targetURL, navConfig{
 		fromHistory: true,
 		historyIdx:  targetIdx,
@@ -182,16 +189,24 @@ func (hc *historyController) handlePopState(args []js.Value) {
 }
 
 func (hc *historyController) handleHashChange() {
+	targetURL := hc.currentBrowserURL()
 	hc.mu.Lock()
 	if hc.disposed {
 		hc.mu.Unlock()
 		return
 	}
+	if hc.hasLastPopURL && hc.lastPopURL == targetURL {
+		hc.hasLastPopURL = false
+		hc.lastPopURL = ""
+		hc.mu.Unlock()
+		return
+	}
+	hc.hasLastPopURL = false
+	hc.lastPopURL = ""
 	hc.saveCurrentScrollLocked()
 	targetIdx := hc.idx
 	hc.mu.Unlock()
 
-	targetURL := hc.currentBrowserURL()
 	go hc.rc.navigateWithConfig(targetURL, navConfig{
 		fromHistory: true,
 		historyIdx:  targetIdx,
@@ -208,18 +223,20 @@ func (hc *historyController) back() {
 			hc.mu.Unlock()
 			return
 		}
-		hc.idx--
-		target := hc.entries[hc.idx]
-		idx := hc.idx
+		targetIdx := hc.idx - 1
+		target := hc.entries[targetIdx]
 		hc.mu.Unlock()
-		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: idx, scroll: true})
+		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: targetIdx, scroll: true})
 		return
 	}
 	hc.mu.Unlock()
 	if disposed || hist.IsUndefined() || hist.IsNull() {
 		return
 	}
-	hist.Call("back")
+	func() {
+		defer func() { _ = recover() }()
+		hist.Call("back")
+	}()
 }
 
 func (hc *historyController) forward() {
@@ -231,18 +248,20 @@ func (hc *historyController) forward() {
 			hc.mu.Unlock()
 			return
 		}
-		hc.idx++
-		target := hc.entries[hc.idx]
-		idx := hc.idx
+		targetIdx := hc.idx + 1
+		target := hc.entries[targetIdx]
 		hc.mu.Unlock()
-		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: idx, scroll: true})
+		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: targetIdx, scroll: true})
 		return
 	}
 	hc.mu.Unlock()
 	if disposed || hist.IsUndefined() || hist.IsNull() {
 		return
 	}
-	hist.Call("forward")
+	func() {
+		defer func() { _ = recover() }()
+		hist.Call("forward")
+	}()
 }
 
 func (hc *historyController) formatBrowserURL(loc Location) string {
@@ -252,44 +271,98 @@ func (hc *historyController) formatBrowserURL(loc Location) string {
 	return formatURL(loc.Path, loc.RawQuery, loc.Hash)
 }
 
-func (hc *historyController) pushBrowserState(loc Location, idx int) {
-	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
-		hc.mu.Lock()
-		url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
-		if hc.idx+1 < len(hc.entries) {
-			hc.entries = hc.entries[:hc.idx+1]
-		}
+func (hc *historyController) pushMemoryEntryLocked(loc Location) {
+	url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	if hc.idx >= 0 && hc.idx+1 < len(hc.entries) {
+		hc.entries = hc.entries[:hc.idx+1]
+	}
+	hc.entries = append(hc.entries, url)
+	hc.idx = len(hc.entries) - 1
+}
+
+func (hc *historyController) replaceMemoryEntryLocked(loc Location) {
+	url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	if hc.idx >= 0 && hc.idx < len(hc.entries) {
+		hc.entries[hc.idx] = url
+	} else {
 		hc.entries = append(hc.entries, url)
 		hc.idx = len(hc.entries) - 1
+	}
+}
+
+func (hc *historyController) tryCallHistoryState(method string, hist js.Value, loc Location, idx int) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	state := js.Global().Get("Object").New()
+	state.Set("__fw_idx", idx)
+	hist.Call(method, state, "", hc.formatBrowserURL(loc))
+	return true
+}
+
+func (hc *historyController) pushBrowserState(loc Location, idx int) {
+	hc.mu.Lock()
+	hist := hc.historyObj
+	if hist.IsUndefined() || hist.IsNull() {
+		hc.pushMemoryEntryLocked(loc)
 		hc.mu.Unlock()
 		return
 	}
-	state := js.Global().Get("Object").New()
-	state.Set("__fw_idx", idx)
-	hc.historyObj.Call("pushState", state, "", hc.formatBrowserURL(loc))
+	hc.mu.Unlock()
+
+	if !hc.tryCallHistoryState("pushState", hist, loc, idx) {
+		var prevURL string
+		if hc.rc != nil {
+			prev := hc.rc.locSig.Peek()
+			prevURL = formatURL(prev.Path, prev.RawQuery, prev.Hash)
+		}
+		nextURL := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+
+		hc.mu.Lock()
+		// Degrade gracefully to in-memory history on SecurityError (e.g. srcdoc
+		// iframes) or Safari's pushState/replaceState rate limits.
+		hc.historyObj = js.Undefined()
+		if len(hc.entries) == 0 && prevURL != "" && prevURL != nextURL {
+			hc.entries = append(hc.entries, prevURL)
+			hc.idx = 0
+		}
+		hc.pushMemoryEntryLocked(loc)
+		hc.mu.Unlock()
+	}
 }
 
 func (hc *historyController) replaceBrowserState(loc Location, idx int) {
-	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
-		hc.mu.Lock()
-		url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
-		if hc.idx >= 0 && hc.idx < len(hc.entries) {
-			hc.entries[hc.idx] = url
-		} else {
-			hc.entries = append(hc.entries, url)
-			hc.idx = len(hc.entries) - 1
-		}
+	hc.mu.Lock()
+	hist := hc.historyObj
+	if hist.IsUndefined() || hist.IsNull() {
+		hc.replaceMemoryEntryLocked(loc)
 		hc.mu.Unlock()
 		return
 	}
-	state := js.Global().Get("Object").New()
-	state.Set("__fw_idx", idx)
-	hc.historyObj.Call("replaceState", state, "", hc.formatBrowserURL(loc))
+	hc.mu.Unlock()
+
+	if !hc.tryCallHistoryState("replaceState", hist, loc, idx) {
+		hc.mu.Lock()
+		// Degrade gracefully to in-memory history on SecurityError (e.g. srcdoc
+		// iframes) or Safari's pushState/replaceState rate limits.
+		hc.historyObj = js.Undefined()
+		hc.replaceMemoryEntryLocked(loc)
+		hc.mu.Unlock()
+	}
 }
 
 func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 	hc.mu.Lock()
-	if hc.disposed || cfg.fromHistory {
+	if hc.disposed {
+		hc.mu.Unlock()
+		return
+	}
+	hc.hasLastPopURL = false
+	hc.lastPopURL = ""
+	if cfg.fromHistory {
+		hc.idx = cfg.historyIdx
 		hc.mu.Unlock()
 		return
 	}
@@ -313,7 +386,11 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		hc.mu.Unlock()
 		return
 	}
-	if !cfg.fromHistory {
+	hc.hasLastPopURL = false
+	hc.lastPopURL = ""
+	if cfg.fromHistory {
+		hc.idx = cfg.historyIdx
+	} else {
 		hc.saveCurrentScrollLocked()
 		if cfg.replace {
 			idx := hc.idx
@@ -330,7 +407,11 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		}
 	}
 	cb := hc.onCommit
-	scrollTarget, hasSaved := hc.scrolls[hc.idx]
+	var scrollTarget scrollPos
+	var hasSaved bool
+	if cfg.fromHistory {
+		scrollTarget, hasSaved = hc.scrolls[cfg.historyIdx]
+	}
 	win := hc.window
 	hc.mu.Unlock()
 

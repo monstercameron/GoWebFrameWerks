@@ -62,6 +62,7 @@ type BuildConfig struct {
 	TinyGo   TinyGoConfig `json:"tinygo"`
 	WasmOpt  string       `json:"wasmOpt"`
 	Compress []string     `json:"compress"`
+	SIMD     bool         `json:"simd,omitempty"`
 	Flags    []string     `json:"flags,omitempty"`
 }
 
@@ -98,9 +99,10 @@ type SecurityConfig struct {
 
 // BudgetsConfig defines bundle size and startup performance gates.
 type BudgetsConfig struct {
-	MaxWasmRawBytes    int64 `json:"maxWasmRawBytes"`
-	MaxWasmBrotliBytes int64 `json:"maxWasmBrotliBytes"`
-	MaxStartupMs       int64 `json:"maxStartupMs"`
+	MaxWasmRawBytes    int64            `json:"maxWasmRawBytes"`
+	MaxWasmBrotliBytes int64            `json:"maxWasmBrotliBytes"`
+	MaxStartupMs       int64            `json:"maxStartupMs"`
+	RouteBudgets       map[string]int64 `json:"routeBudgets,omitempty"`
 }
 
 // Manifest is the compiled dist/fw-manifest.json consumed by app.Handler and fw export.
@@ -311,6 +313,13 @@ func applyEnvOverrides(cfg *Config, lookupEnv func(string) (string, bool)) error
 	if v, ok := lookupEnv("FW_BUILD_WASM_OPT"); ok && v != "" {
 		cfg.Build.WasmOpt = v
 	}
+	if v, ok := lookupEnv("FW_BUILD_SIMD"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_BUILD_SIMD %q: %w", v, err)
+		}
+		cfg.Build.SIMD = b
+	}
 	if v, ok := lookupEnv("FW_BUILD_COMPRESS"); ok && v != "" {
 		parts := strings.Split(v, ",")
 		out := make([]string, 0, len(parts))
@@ -445,6 +454,23 @@ func Validate(cfg Config) error {
 	if cfg.Features.Parallel.MaxWorkers < 0 || cfg.Features.Parallel.WarmWorkers < 0 {
 		return errors.New("features.parallel worker counts must be >= 0")
 	}
+	if cfg.Budgets.MaxWasmRawBytes < 0 {
+		return fmt.Errorf("budgets.maxWasmRawBytes must be >= 0 (got %d)", cfg.Budgets.MaxWasmRawBytes)
+	}
+	if cfg.Budgets.MaxWasmBrotliBytes < 0 {
+		return fmt.Errorf("budgets.maxWasmBrotliBytes must be >= 0 (got %d)", cfg.Budgets.MaxWasmBrotliBytes)
+	}
+	if cfg.Budgets.MaxStartupMs < 0 {
+		return fmt.Errorf("budgets.maxStartupMs must be >= 0 (got %d)", cfg.Budgets.MaxStartupMs)
+	}
+	for route, limit := range cfg.Budgets.RouteBudgets {
+		if err := ValidateRouteBudgetKey(route); err != nil {
+			return fmt.Errorf("invalid budgets.routeBudgets key %q: %w", route, err)
+		}
+		if limit < 0 {
+			return fmt.Errorf("budgets.routeBudgets[%q] must be >= 0 (got %d)", route, limit)
+		}
+	}
 	if err := ValidatePackagePath(cfg.App.ServerPkg); err != nil {
 		return fmt.Errorf("invalid app.serverPkg: %w", err)
 	}
@@ -456,6 +482,27 @@ func Validate(cfg Config) error {
 	}
 	if err := ValidateRelativeDir("app.outDir", cfg.App.OutDir); err != nil {
 		return err
+	}
+	for _, target := range []struct {
+		field string
+		val   string
+	}{
+		{"targets.routes", cfg.Targets.Routes},
+		{"targets.rpc", cfg.Targets.RPC},
+		{"targets.rpcHandlers", cfg.Targets.RPCHandlers},
+		{"targets.theme", cfg.Targets.Theme},
+	} {
+		if target.val == "" {
+			continue
+		}
+		if err := ValidateRelativeDir(target.field, target.val); err != nil {
+			return err
+		}
+		for _, seg := range strings.Split(strings.ReplaceAll(target.val, "\\", "/"), "/") {
+			if seg == ".." {
+				return fmt.Errorf("%s %q contains forbidden '..' segment", target.field, target.val)
+			}
+		}
 	}
 	if err := ValidateBuildFlags(cfg.Build.Flags); err != nil {
 		return err
@@ -486,6 +533,42 @@ func ValidatePackagePath(pkg string) error {
 	for _, seg := range strings.Split(pkg, "/") {
 		if seg == ".." {
 			return fmt.Errorf("package path %q contains forbidden '..' segment", pkg)
+		}
+	}
+	return nil
+}
+
+// ValidateRouteBudgetKey ensures a per-route size budget key is a safe route name
+// (e.g. "admin", "/checkout", "settings/profile", or wildcard "*") or relative .wasm path
+// without control bytes, flag prefixes, shell metacharacters, or path traversal.
+func ValidateRouteBudgetKey(route string) error {
+	trimmed := strings.TrimSpace(route)
+	if trimmed == "" {
+		return errors.New("route budget key cannot be empty")
+	}
+	if trimmed == "*" {
+		return nil
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return fmt.Errorf("route budget key %q cannot start with '-'", route)
+	}
+	for _, r := range route {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("route budget key %q contains forbidden control bytes", route)
+		}
+		if unicode.IsSpace(r) {
+			return fmt.Errorf("route budget key %q contains forbidden whitespace", route)
+		}
+	}
+	if filepath.VolumeName(route) != "" || strings.ContainsRune(route, '\\') {
+		return fmt.Errorf("route budget key %q must not contain drive letters or backslashes", route)
+	}
+	if strings.ContainsAny(route, ";&|`$()<>'\"?!{}[]~#") {
+		return fmt.Errorf("route budget key %q contains forbidden characters", route)
+	}
+	for _, seg := range strings.Split(route, "/") {
+		if seg == ".." {
+			return fmt.Errorf("route budget key %q contains forbidden '..' segment", route)
 		}
 	}
 	return nil

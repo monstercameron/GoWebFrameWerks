@@ -4,6 +4,7 @@ package parallel
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -12,7 +13,18 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
+
+var errFallbackToMain = errors.New("parallel: fallback to main thread")
+
+type wasmLoaderSpec struct {
+	loader      js.Value
+	hasSpawnFn  bool
+	workerURL   string
+	wasmModule  js.Value
+	wasmExecURL string
+}
 
 func defaultMapConcurrency() int {
 	nav := js.Global().Get("navigator")
@@ -31,10 +43,14 @@ func defaultMapConcurrency() int {
 	return 1
 }
 
-func getLoaderConfig() (loader js.Value, ok bool) {
+// detectLoaderConfig detects real Web Worker support via window.__FW_LOADER__
+// without requiring crossOriginIsolated (COI is only required for SharedRing).
+// It supports both window.__FW_LOADER__.spawnWorker() and the explicit
+// workerURL/loaderURL + wasmModule/module + wasmExecURL fields.
+func detectLoaderConfig() (spec wasmLoaderSpec, fallbackReason string) {
 	workerCtor := js.Global().Get("Worker")
 	if workerCtor.IsUndefined() || workerCtor.IsNull() {
-		return js.Undefined(), false
+		return wasmLoaderSpec{}, "worker_unavailable"
 	}
 	l := js.Global().Get("__FW_LOADER__")
 	if l.IsUndefined() || l.IsNull() {
@@ -44,12 +60,78 @@ func getLoaderConfig() (loader js.Value, ok bool) {
 		}
 	}
 	if l.IsUndefined() || l.IsNull() {
-		return js.Undefined(), false
+		return wasmLoaderSpec{}, "no_loader"
 	}
-	if l.Get("loaderURL").Type() != js.TypeString || l.Get("module").IsUndefined() || l.Get("wasmExecURL").Type() != js.TypeString {
-		return js.Undefined(), false
+
+	if fn := l.Get("spawnWorker"); fn.Type() == js.TypeFunction {
+		spec.loader = l
+		spec.hasSpawnFn = true
 	}
-	return l, true
+
+	var urlVal js.Value
+	if v := l.Get("workerURL"); v.Type() == js.TypeString && v.String() != "" {
+		urlVal = v
+	} else if v := l.Get("loaderURL"); v.Type() == js.TypeString && v.String() != "" {
+		urlVal = v
+	}
+	var modVal js.Value
+	if v := l.Get("wasmModule"); !v.IsUndefined() && !v.IsNull() {
+		modVal = v
+	} else if v := l.Get("module"); !v.IsUndefined() && !v.IsNull() {
+		modVal = v
+	} else if v := js.Global().Get("__FW_WASM_MODULE__"); !v.IsUndefined() && !v.IsNull() {
+		modVal = v
+	}
+	execVal := l.Get("wasmExecURL")
+	if !urlVal.IsUndefined() && !modVal.IsUndefined() && execVal.Type() == js.TypeString && execVal.String() != "" {
+		spec.loader = l
+		spec.workerURL = urlVal.String()
+		spec.wasmModule = modVal
+		spec.wasmExecURL = execVal.String()
+	}
+
+	if !spec.hasSpawnFn && spec.workerURL == "" {
+		return wasmLoaderSpec{}, "no_loader"
+	}
+	return spec, ""
+}
+
+func spawnJSWorker(spec wasmLoaderSpec) (worker js.Value, needsInit bool, ok bool) {
+	if spec.hasSpawnFn {
+		func() {
+			defer func() {
+				_ = recover()
+			}()
+			w := spec.loader.Call("spawnWorker")
+			if !w.IsUndefined() && !w.IsNull() && w.Type() == js.TypeObject {
+				worker = w
+				needsInit = false
+				ok = true
+			}
+		}()
+		if ok {
+			return worker, needsInit, true
+		}
+	}
+
+	if spec.workerURL != "" && !spec.wasmModule.IsUndefined() && !spec.wasmModule.IsNull() && spec.wasmExecURL != "" {
+		func() {
+			defer func() {
+				_ = recover()
+			}()
+			w := js.Global().Get("Worker").New(spec.workerURL)
+			if !w.IsUndefined() && !w.IsNull() && w.Type() == js.TypeObject {
+				worker = w
+				needsInit = true
+				ok = true
+			}
+		}()
+		if ok {
+			return worker, needsInit, true
+		}
+	}
+
+	return js.Undefined(), false, false
 }
 
 type wasmPending struct {
@@ -64,13 +146,16 @@ type wasmTaskRes struct {
 	err     error
 }
 
+const maxWorkerRestartRetries = 6
+
 type wasmWorker struct {
 	id         int
 	pool       *Pool
-	loader     js.Value
+	spec       wasmLoaderSpec
 	mu         sync.Mutex
 	jsWorker   js.Value
 	ready      bool
+	restarting bool
 	readyCh    chan struct{}
 	readyErr   error
 	pending    map[uint64]*wasmPending
@@ -81,66 +166,184 @@ type wasmWorker struct {
 	terminated bool
 }
 
-// Pool executes TaskDef and StreamDef workloads on a lazy self-spawning Web Worker
+// Pool executes TaskDef and StreamDef workloads on a self-spawning Web Worker
 // pool on js/wasm (falling back to in-process goroutines when Web Workers or
 // __FW_LOADER__ are unavailable), and satisfies app.ParallelRunner structurally.
 type Pool struct {
 	reg               *Registry
 	maxWorkers        int
 	warmWorkers       int
-	workerMode        bool
 	codecRoundTrip    bool
 	codecRoundTripSet bool
-	loader            js.Value
+	spec              wasmLoaderSpec
 
-	mu         sync.Mutex
-	workers    []*wasmWorker
-	nextWorker atomic.Uint64
-	nextReqID  atomic.Uint64
-	quit       chan struct{}
-	closed     atomic.Bool
-	closeOnce  sync.Once
-	wg         sync.WaitGroup
+	mu             sync.Mutex
+	workerMode     bool
+	fallbackReason string
+	fallbackSig    *rx.Signal[bool]
+	workers        []*wasmWorker
+	warnOnce       sync.Once
+	nextWorker     atomic.Uint64
+	nextReqID      atomic.Uint64
+	quit           chan struct{}
+	closed         atomic.Bool
+	closeOnce      sync.Once
+	wg             sync.WaitGroup
 }
 
 // NewPool creates a new Web Worker Pool backed by reg.
 func NewPool(reg *Registry, opts ...PoolOption) *Pool {
-	cfg := poolConfig{
-		maxWorkers: defaultMapConcurrency(),
-	}
+	var cfg poolConfig
 	for _, opt := range opts {
 		if opt != nil {
 			opt.poolOption(&cfg)
 		}
 	}
-	if cfg.maxWorkers < 1 {
-		cfg.maxWorkers = 1
-	}
-	if cfg.warmWorkers > cfg.maxWorkers {
-		cfg.warmWorkers = cfg.maxWorkers
-	}
+	maxW, warmW := resolvePoolSizing(cfg, defaultMapConcurrency(), true)
 
-	loader, ok := getLoaderConfig()
+	spec, reason := detectLoaderConfig()
 	p := &Pool{
 		reg:               reg,
-		maxWorkers:        cfg.maxWorkers,
-		warmWorkers:       cfg.warmWorkers,
-		workerMode:        ok,
+		maxWorkers:        maxW,
+		warmWorkers:       warmW,
+		workerMode:        reason == "",
+		fallbackReason:    reason,
+		fallbackSig:       rx.New(reason != ""),
 		codecRoundTrip:    cfg.codecRoundTrip,
 		codecRoundTripSet: cfg.codecRoundTripSet,
-		loader:            loader,
+		spec:              spec,
 		quit:              make(chan struct{}),
 	}
-	if p.workerMode && p.warmWorkers > 0 {
+	if !p.workerMode {
+		p.warnFallback(p.fallbackReason)
+		return p
+	}
+	if p.warmWorkers > 0 {
 		p.mu.Lock()
 		for i := 0; i < p.warmWorkers; i++ {
 			w := p.newWorkerLocked(i)
-			p.workers = append(p.workers, w)
-			w.start()
+			if w.start() {
+				p.workers = append(p.workers, w)
+			}
 		}
+		if len(p.workers) == 0 {
+			p.workerMode = false
+			p.fallbackReason = "spawn_failed"
+		}
+		fallback := !p.workerMode
+		fallbackReason := p.fallbackReason
 		p.mu.Unlock()
+		if fallback {
+			p.fallbackSig.Set(true)
+			p.warnFallback(fallbackReason)
+		}
 	}
 	return p
+}
+
+func (p *Pool) warnFallback(reason string) {
+	if devhook.Enabled {
+		devhook.TraceMarker("Workers", "FW-PAR-FALLBACK", "error", reason)
+	}
+	if isProduction {
+		return
+	}
+	p.warnOnce.Do(func() {
+		con := js.Global().Get("console")
+		if con.IsUndefined() || con.IsNull() {
+			return
+		}
+		warn := con.Get("warn")
+		if warn.Type() != js.TypeFunction {
+			return
+		}
+		con.Call("warn", formatFallbackWarning(reason))
+	})
+}
+
+// Size returns the current number of active workers in this pool.
+func (p *Pool) Size() int {
+	return p.WorkerCount()
+}
+
+// FallbackActive reports whether the pool is running in single-threaded main-thread
+// fallback mode because Web Workers are unavailable or failed to spawn.
+func (p *Pool) FallbackActive() bool {
+	if p == nil {
+		return true
+	}
+	if p.fallbackSig != nil {
+		return p.fallbackSig.Peek()
+	}
+	p.mu.Lock()
+	fallback := !p.workerMode
+	p.mu.Unlock()
+	return fallback
+}
+
+// FallbackSignal returns a reactive getter that is true when the pool is running
+// in single-threaded fallback mode and updates automatically if workers fail at runtime.
+func (p *Pool) FallbackSignal() rx.Getter[bool] {
+	if p == nil || p.fallbackSig == nil {
+		return func(_ *rx.Track) bool { return true }
+	}
+	return p.fallbackSig.Get
+}
+
+// WorkerCount returns the number of live real Web Workers currently active in
+// this pool, or 0 if the pool is nil, closed, or fell back to the main thread.
+func (p *Pool) WorkerCount() int {
+	if p == nil || p.closed.Load() {
+		return 0
+	}
+	p.mu.Lock()
+	if !p.workerMode {
+		p.mu.Unlock()
+		return 0
+	}
+	workers := make([]*wasmWorker, len(p.workers))
+	copy(workers, p.workers)
+	p.mu.Unlock()
+
+	live := 0
+	for _, w := range workers {
+		w.mu.Lock()
+		if !w.terminated && !w.jsWorker.IsUndefined() && !w.jsWorker.IsNull() {
+			live++
+		}
+		w.mu.Unlock()
+	}
+	return live
+}
+
+// UsingWebWorkers reports whether this pool is executing on real browser Web Workers.
+// Returns false on main-thread fallback or after Close.
+func (p *Pool) UsingWebWorkers() bool {
+	if p == nil || p.closed.Load() {
+		return false
+	}
+	p.mu.Lock()
+	mode := p.workerMode
+	p.mu.Unlock()
+	if !mode {
+		return false
+	}
+	return p.WorkerCount() > 0
+}
+
+// FallbackReason returns "" when real Web Workers are active, or one of
+// "no_loader", "worker_unavailable", or "spawn_failed" when running on
+// main-thread fallback goroutines.
+func (p *Pool) FallbackReason() string {
+	if p == nil {
+		return "no_loader"
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.workerMode {
+		return ""
+	}
+	return p.fallbackReason
 }
 
 // BindRuntime attaches this Pool to ctx so TaskDef.Run, Map, StreamDef.Subscribe,
@@ -178,39 +381,110 @@ func (p *Pool) newWorkerLocked(id int) *wasmWorker {
 	return &wasmWorker{
 		id:      id,
 		pool:    p,
-		loader:  p.loader,
+		spec:    p.spec,
 		pending: make(map[uint64]*wasmPending),
 	}
 }
 
+func (p *Pool) isWorkerMode() bool {
+	p.mu.Lock()
+	mode := p.workerMode
+	p.mu.Unlock()
+	return mode
+}
+
 func (p *Pool) pickWorker() (*wasmWorker, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed.Load() {
+		p.mu.Unlock()
 		return nil, ErrRejected
+	}
+	if !p.workerMode {
+		p.mu.Unlock()
+		return nil, errFallbackToMain
 	}
 	if len(p.workers) < p.maxWorkers {
 		w := p.newWorkerLocked(len(p.workers))
-		p.workers = append(p.workers, w)
-		w.start()
-		return w, nil
+		if w.start() {
+			p.workers = append(p.workers, w)
+			p.mu.Unlock()
+			return w, nil
+		}
+		if len(p.workers) == 0 {
+			p.workerMode = false
+			p.fallbackReason = "spawn_failed"
+			p.mu.Unlock()
+			p.fallbackSig.Set(true)
+			p.warnFallback("spawn_failed")
+			return nil, errFallbackToMain
+		}
 	}
-	idx := p.nextWorker.Add(1) % uint64(len(p.workers))
-	return p.workers[idx], nil
+	n := len(p.workers)
+	start := p.nextWorker.Add(1) % uint64(n)
+	var fallback *wasmWorker
+	for i := 0; i < n; i++ {
+		cand := p.workers[(int(start)+i)%n]
+		cand.mu.Lock()
+		ready := cand.ready && !cand.restarting && !cand.terminated && !cand.jsWorker.IsUndefined() && !cand.jsWorker.IsNull()
+		restarting := cand.restarting
+		cand.mu.Unlock()
+		if ready {
+			p.mu.Unlock()
+			return cand, nil
+		}
+		if fallback == nil && !restarting {
+			fallback = cand
+		}
+	}
+	if fallback == nil {
+		fallback = p.workers[start]
+	}
+	p.mu.Unlock()
+	return fallback, nil
 }
 
-func (w *wasmWorker) start() {
+func (p *Pool) removeWorker(target *wasmWorker) {
+	p.mu.Lock()
+	removed := false
+	for i, w := range p.workers {
+		if w == target {
+			p.workers = append(p.workers[:i], p.workers[i+1:]...)
+			removed = true
+			break
+		}
+	}
+	fallback := false
+	if removed && len(p.workers) == 0 && !p.closed.Load() && p.workerMode {
+		p.workerMode = false
+		p.fallbackReason = "spawn_failed"
+		fallback = true
+	}
+	p.mu.Unlock()
+	if fallback {
+		p.fallbackSig.Set(true)
+		p.warnFallback("spawn_failed")
+	}
+}
+
+func (w *wasmWorker) start() bool {
 	w.mu.Lock()
 	if w.terminated || w.pool.closed.Load() {
 		w.mu.Unlock()
-		return
+		return false
 	}
-	readyCh := make(chan struct{})
-	w.ready = false
-	w.readyCh = readyCh
-	w.readyErr = nil
 
-	worker := js.Global().Get("Worker").New(w.loader.Get("loaderURL"))
+	worker, needsInit, ok := spawnJSWorker(w.spec)
+	if !ok {
+		w.mu.Unlock()
+		return false
+	}
+
+	if w.readyCh == nil {
+		w.readyCh = make(chan struct{})
+	}
+	w.ready = false
+	w.restarting = false
+	w.readyErr = nil
 	w.jsWorker = worker
 
 	w.onMsg = js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -228,13 +502,16 @@ func (w *wasmWorker) start() {
 	worker.Set("onmessage", w.onMsg)
 	worker.Set("onerror", w.onErr)
 
-	initMsg := map[string]any{
-		"type":        "fw-init",
-		"module":      w.loader.Get("module"),
-		"wasmExecURL": w.loader.Get("wasmExecURL"),
+	if needsInit {
+		initMsg := map[string]any{
+			"type":        "fw-init",
+			"module":      w.spec.wasmModule,
+			"wasmExecURL": w.spec.wasmExecURL,
+		}
+		worker.Call("postMessage", initMsg)
 	}
-	worker.Call("postMessage", initMsg)
 	w.mu.Unlock()
+	return true
 }
 
 func (w *wasmWorker) handleMessage(data js.Value) {
@@ -245,8 +522,10 @@ func (w *wasmWorker) handleMessage(data js.Value) {
 		w.mu.Lock()
 		if readyVal.Bool() {
 			w.ready = true
+			w.restarting = false
 			w.restarts = 0
 		} else {
+			w.restarting = false
 			codeStr := data.Get("code").String()
 			w.readyErr = errcode.New(errcode.ParallelNoPool, codeStr, ErrWorkerDied)
 		}
@@ -297,63 +576,136 @@ func (w *wasmWorker) handleMessage(data js.Value) {
 	}
 }
 
-func (w *wasmWorker) handleCrash() {
-	w.terminatePendingAndRelease(ErrWorkerDied)
-	if w.pool.closed.Load() {
-		return
+func workerRestartBackoff(restarts int) time.Duration {
+	shift := restarts - 1
+	if shift < 0 {
+		shift = 0
 	}
-
-	w.mu.Lock()
-	w.restarts++
-	shift := w.restarts - 1
 	if shift > 6 {
 		shift = 6
 	}
-	backoff := (10 * time.Millisecond) << shift
+	backoff := (10 * time.Millisecond) << uint(shift)
 	if backoff > time.Second {
 		backoff = time.Second
 	}
-	w.mu.Unlock()
+	return backoff
+}
 
+func (w *wasmWorker) handleCrash() {
+	scheduled, exhausted, backoff := w.terminatePendingAndRelease(ErrWorkerDied, true)
+	if exhausted {
+		w.pool.removeWorker(w)
+		return
+	}
+	if !scheduled {
+		return
+	}
+	w.scheduleRestart(backoff)
+}
+
+func (w *wasmWorker) scheduleRestart(backoff time.Duration) {
 	time.AfterFunc(backoff, func() {
-		if !w.pool.closed.Load() {
-			w.start()
+		w.mu.Lock()
+		if w.terminated || w.pool.closed.Load() {
+			w.mu.Unlock()
+			return
 		}
+		w.mu.Unlock()
+
+		if w.start() {
+			return
+		}
+
+		w.mu.Lock()
+		if w.terminated || w.pool.closed.Load() {
+			w.mu.Unlock()
+			return
+		}
+		if w.restarts >= maxWorkerRestartRetries {
+			w.restarting = false
+			w.terminated = true
+			w.readyErr = ErrWorkerDied
+			ch := w.readyCh
+			w.readyCh = nil
+			w.mu.Unlock()
+			if ch != nil {
+				select {
+				case <-ch:
+				default:
+					close(ch)
+				}
+			}
+			w.pool.removeWorker(w)
+			return
+		}
+		w.restarts++
+		w.restarting = true
+		if w.readyCh == nil {
+			w.readyCh = make(chan struct{})
+		}
+		w.readyErr = nil
+		nextBackoff := workerRestartBackoff(w.restarts)
+		w.mu.Unlock()
+
+		w.scheduleRestart(nextBackoff)
 	})
 }
 
 func (w *wasmWorker) terminate(err error) {
 	w.mu.Lock()
 	w.terminated = true
+	w.restarting = false
 	w.mu.Unlock()
-	w.terminatePendingAndRelease(err)
+	w.terminatePendingAndRelease(err, false)
 }
 
-func (w *wasmWorker) terminatePendingAndRelease(err error) {
+func (w *wasmWorker) terminatePendingAndRelease(err error, prepareRestart bool) (scheduled bool, exhausted bool, backoff time.Duration) {
 	w.mu.Lock()
+	if prepareRestart && w.restarting && (w.jsWorker.IsUndefined() || w.jsWorker.IsNull()) {
+		w.mu.Unlock()
+		return false, false, 0
+	}
 	jw := w.jsWorker
 	w.jsWorker = js.Undefined()
 	w.ready = false
-	ch := w.readyCh
-	w.readyCh = nil
+	oldCh := w.readyCh
 	onMsg := w.onMsg
 	onErr := w.onErr
 	hasFuncs := w.hasFuncs
 	w.onMsg = js.Func{}
 	w.onErr = js.Func{}
 	w.hasFuncs = false
-	if w.readyErr == nil {
-		w.readyErr = err
+	if prepareRestart && !w.terminated && !w.pool.closed.Load() {
+		if w.restarts >= maxWorkerRestartRetries {
+			w.restarting = false
+			w.terminated = true
+			w.readyCh = nil
+			w.readyErr = ErrWorkerDied
+			exhausted = true
+		} else {
+			w.restarts++
+			w.restarting = true
+			w.readyCh = make(chan struct{})
+			w.readyErr = nil
+			backoff = workerRestartBackoff(w.restarts)
+			scheduled = true
+		}
+	} else {
+		w.restarting = false
+		w.readyCh = nil
+		if w.readyErr == nil {
+			w.readyErr = err
+		}
 	}
 	pending := w.pending
 	w.pending = make(map[uint64]*wasmPending)
 	w.mu.Unlock()
 
-	if ch != nil {
+	if oldCh != nil {
 		select {
-		case <-ch:
+		case <-oldCh:
 		default:
-			close(ch)
+			close(oldCh)
 		}
 	}
 	if !jw.IsUndefined() && !jw.IsNull() {
@@ -374,48 +726,72 @@ func (w *wasmWorker) terminatePendingAndRelease(err error) {
 			p.done <- wasmTaskRes{err: err}
 		}
 	}
+	return scheduled, exhausted, backoff
 }
 
 func (w *wasmWorker) waitReady(ctx context.Context) (js.Value, error) {
-	w.mu.Lock()
-	if w.terminated || w.pool.closed.Load() {
-		w.mu.Unlock()
-		return js.Undefined(), ErrRejected
-	}
-	if w.ready && !w.jsWorker.IsUndefined() && !w.jsWorker.IsNull() {
-		jw := w.jsWorker
-		w.mu.Unlock()
-		return jw, nil
-	}
-	ch := w.readyCh
-	readyErr := w.readyErr
-	w.mu.Unlock()
-
-	if ch == nil {
-		if readyErr != nil {
-			return js.Undefined(), readyErr
-		}
-		return js.Undefined(), ErrWorkerDied
-	}
-
-	select {
-	case <-ch:
+	for {
 		w.mu.Lock()
-		defer w.mu.Unlock()
-		if w.terminated || w.pool.closed.Load() {
+		if w.pool.closed.Load() {
+			w.mu.Unlock()
 			return js.Undefined(), ErrRejected
 		}
-		if w.readyErr != nil {
-			return js.Undefined(), w.readyErr
+		if w.terminated {
+			readyErr := w.readyErr
+			w.mu.Unlock()
+			if readyErr != nil {
+				return js.Undefined(), readyErr
+			}
+			return js.Undefined(), ErrRejected
 		}
-		if !w.ready || w.jsWorker.IsUndefined() || w.jsWorker.IsNull() {
+		if w.ready && !w.restarting && !w.jsWorker.IsUndefined() && !w.jsWorker.IsNull() {
+			jw := w.jsWorker
+			w.mu.Unlock()
+			return jw, nil
+		}
+		ch := w.readyCh
+		readyErr := w.readyErr
+		w.mu.Unlock()
+
+		if ch == nil {
+			if readyErr != nil {
+				return js.Undefined(), readyErr
+			}
 			return js.Undefined(), ErrWorkerDied
 		}
-		return w.jsWorker, nil
-	case <-ctx.Done():
-		return js.Undefined(), ctx.Err()
-	case <-w.pool.quit:
-		return js.Undefined(), ErrRejected
+
+		select {
+		case <-ch:
+			w.mu.Lock()
+			if w.pool.closed.Load() {
+				w.mu.Unlock()
+				return js.Undefined(), ErrRejected
+			}
+			if w.restarting && w.readyCh != nil && w.readyCh != ch {
+				w.mu.Unlock()
+				continue
+			}
+			if w.readyErr != nil {
+				err := w.readyErr
+				w.mu.Unlock()
+				return js.Undefined(), err
+			}
+			if w.terminated {
+				w.mu.Unlock()
+				return js.Undefined(), ErrRejected
+			}
+			if !w.ready || w.jsWorker.IsUndefined() || w.jsWorker.IsNull() {
+				w.mu.Unlock()
+				return js.Undefined(), ErrWorkerDied
+			}
+			jw := w.jsWorker
+			w.mu.Unlock()
+			return jw, nil
+		case <-ctx.Done():
+			return js.Undefined(), ctx.Err()
+		case <-w.pool.quit:
+			return js.Undefined(), ErrRejected
+		}
 	}
 }
 
@@ -493,7 +869,19 @@ func (p *Pool) execTask(ctx context.Context, name string, r taskRunner, in any) 
 			return nil, ErrUnknownTask
 		}
 	}
-	if !p.workerMode {
+	var devStartMs float64
+	var devMode string
+	if devhook.Enabled {
+		devStartMs = devhook.NowMs()
+		devMode = "worker"
+		defer func() {
+			devhook.TraceSpan("Workers", "parallel."+name, "tertiary-light", devStartMs, devMode)
+		}()
+	}
+	if !p.isWorkerMode() {
+		if devhook.Enabled {
+			devMode = "fallback"
+		}
 		rtIn, rtOut, err := p.resolveRoundTrip(r.supportsWire())
 		if err != nil {
 			return nil, err
@@ -517,6 +905,16 @@ func (p *Pool) execTask(ctx context.Context, name string, r taskRunner, in any) 
 	}
 	w, jw, err := p.acquireReadyWorkerAndRegister(ctx, id, pend)
 	if err != nil {
+		if errors.Is(err, errFallbackToMain) {
+			if devhook.Enabled {
+				devMode = "fallback"
+			}
+			rtIn, rtOut, rerr := p.resolveRoundTrip(r.supportsWire())
+			if rerr != nil {
+				return nil, rerr
+			}
+			return runFallbackTaskRT(ctx, p.quit, r, in, rtIn, rtOut)
+		}
 		return nil, err
 	}
 
@@ -542,6 +940,45 @@ func (p *Pool) execTask(ctx context.Context, name string, r taskRunner, in any) 
 	}
 }
 
+func (p *Pool) execStreamFallback(ctx context.Context, r streamRunner, in any, onMsg func(any), onErr func(error)) {
+	rtIn, rtOut, err := p.resolveRoundTrip(r.supportsWire())
+	if err != nil {
+		onErr(err)
+		return
+	}
+	var inPayload []byte
+	if rtIn {
+		inPayload, _, err = r.encodeInput(in)
+		if err != nil {
+			onErr(err)
+			return
+		}
+	}
+	p.mu.Lock()
+	if p.closed.Load() {
+		p.mu.Unlock()
+		onErr(ErrRejected)
+		return
+	}
+	p.wg.Add(1)
+	p.mu.Unlock()
+	go func() {
+		defer p.wg.Done()
+		streamCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		doneCh := make(chan struct{})
+		defer close(doneCh)
+		go func() {
+			select {
+			case <-p.quit:
+				cancel()
+			case <-doneCh:
+			}
+		}()
+		runFallbackStreamSync(streamCtx, r, in, inPayload, rtIn, rtOut, onMsg, onErr)
+	}()
+}
+
 func (p *Pool) execStream(ctx context.Context, name string, r streamRunner, in any, onMsg func(any), onErr func(error)) {
 	if p.closed.Load() {
 		onErr(ErrRejected)
@@ -553,43 +990,8 @@ func (p *Pool) execStream(ctx context.Context, name string, r streamRunner, in a
 			return
 		}
 	}
-	if !p.workerMode {
-		rtIn, rtOut, err := p.resolveRoundTrip(r.supportsWire())
-		if err != nil {
-			onErr(err)
-			return
-		}
-		var inPayload []byte
-		if rtIn {
-			inPayload, _, err = r.encodeInput(in)
-			if err != nil {
-				onErr(err)
-				return
-			}
-		}
-		p.mu.Lock()
-		if p.closed.Load() {
-			p.mu.Unlock()
-			onErr(ErrRejected)
-			return
-		}
-		p.wg.Add(1)
-		p.mu.Unlock()
-		go func() {
-			defer p.wg.Done()
-			streamCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			doneCh := make(chan struct{})
-			defer close(doneCh)
-			go func() {
-				select {
-				case <-p.quit:
-					cancel()
-				case <-doneCh:
-				}
-			}()
-			runFallbackStreamSync(streamCtx, r, in, inPayload, rtIn, rtOut, onMsg, onErr)
-		}()
+	if !p.isWorkerMode() {
+		p.execStreamFallback(ctx, r, in, onMsg, onErr)
 		return
 	}
 	if p.codecRoundTripSet && p.codecRoundTrip {
@@ -650,6 +1052,10 @@ func (p *Pool) execStream(ctx context.Context, name string, r streamRunner, in a
 		var err error
 		w, jw, err = p.acquireReadyWorkerAndRegister(ctx, id, pend)
 		if err != nil {
+			if errors.Is(err, errFallbackToMain) {
+				p.execStreamFallback(ctx, r, in, onMsg, onErr)
+				return
+			}
 			onErr(err)
 			return
 		}

@@ -44,6 +44,13 @@ func TestURL(t *testing.T) {
 		{name: "http_control_in_scheme", raw: "ht\x00tp://example.com", wantSafe: "about:blank", wantOK: false},
 		{name: "https_del_in_scheme", raw: "http\x7fs://example.com", wantSafe: "about:blank", wantOK: false},
 		{name: "https_internal_tab_in_scheme", raw: "ht\ttp://example.com", wantSafe: "http://example.com", wantOK: true},
+		{name: "https_internal_tab_in_path", raw: "https://example.com/a\tb", wantSafe: "https://example.com/ab", wantOK: true},
+		{name: "https_internal_lf_in_path", raw: "https://example.com/a\nb", wantSafe: "https://example.com/ab", wantOK: true},
+		{name: "https_space_after_colon", raw: "https: foo", wantSafe: "https: foo", wantOK: true},
+		{name: "http_leading_colon_relative", raw: ":foo", wantSafe: "about:blank", wantOK: false},
+		{name: "https_trailing_space", raw: "https://example.com/a ", wantSafe: "https://example.com/a", wantOK: true},
+		{name: "http_tab_without_colon", raw: "http\tfoo", wantSafe: "httpfoo", wantOK: true},
+		{name: "https_colon_then_tab", raw: "https:\tfoo", wantSafe: "https:foo", wantOK: true},
 		{name: "vbscript", raw: "vbscript:msgbox(1)", wantSafe: "about:blank", wantOK: false},
 		{name: "data_html", raw: "data:text/html,<script>alert(1)</script>", wantSafe: "about:blank", wantOK: false},
 		{name: "data_svg", raw: "data:image/svg+xml,<svg onload=alert(1)>", wantSafe: "about:blank", wantOK: false},
@@ -264,7 +271,7 @@ func TestHTML(t *testing.T) {
 			name:   "self_closing_allowed_tag",
 			raw:    `<span title="x"/>after`,
 			policy: DefaultPolicy(),
-			want:   `<span title="x">after`,
+			want:   `<span title="x">after</span>`,
 		},
 		{
 			name:   "disallowed_tag_unwrapped",
@@ -353,5 +360,34 @@ func TestHTML(t *testing.T) {
 				t.Errorf("HTML(%q) = %q, want %q", tc.raw, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSanitizeMutationHardening(t *testing.T) {
+	// 1. Srcset invalid non-digit width descriptor (kills isValidSrcsetDescToken false->true).
+	if got := Srcset("/img/a.png 12aw, /img/b.png 200w"); got != "/img/b.png 200w" {
+		t.Fatalf("Srcset invalid width descriptor: got %q, want %q", got, "/img/b.png 200w")
+	}
+	// 2. Data scheme with space inside should NOT match startsWithDataScheme if space isn't skipped,
+	// while control chars like \t ARE skipped.
+	if got := Srcset("data:text/html;base64,abc 1x, /ok.png 2x"); got != "/ok.png 2x" {
+		t.Fatalf("Srcset data scheme: got %q", got)
+	}
+	// 3. 6-letter non-mailto schemes must be rejected (kills isSafeURLSchemeASCII &&->||).
+	for _, bad := range []string{"mailtx:a", "maixto:a", "xailto:a", "script:a"} {
+		if safe, ok := URL(bad); ok || safe != "about:blank" {
+			t.Fatalf("URL(%q) = (%q, %v), want (about:blank, false)", bad, safe, ok)
+		}
+	}
+	// 4. Raw-text closing tag with trailing spaces before '>' (kills findClosingTagEnd + -> -).
+	if got := HTML("<script>bad</script   ><p>ok</p>", DefaultPolicy()).String(); got != "<p>ok</p>" {
+		t.Fatalf("HTML closing script with spaces: got %q, want <p>ok</p>", got)
+	}
+	// 5. DefaultPolicy allowlist tags (including em, u, s, table/thead/tbody/tfoot/tr/th/td).
+	pol := DefaultPolicy()
+	for _, tag := range []string{"p", "br", "hr", "b", "i", "strong", "em", "u", "s", "code", "pre", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "img"} {
+		if !pol.AllowedTags[tag] {
+			t.Fatalf("DefaultPolicy missing expected allowed tag %q", tag)
+		}
 	}
 }

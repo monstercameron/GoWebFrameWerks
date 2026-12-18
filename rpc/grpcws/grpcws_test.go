@@ -1940,10 +1940,9 @@ func TestMaxStreamQueueBytesOverflow(t *testing.T) {
 	op, _ := EncodeOpenPayload(OpenPayload{Method: "/test.Queue/Ingest"})
 	of, _ := EncodeFrame(Frame{StreamID: 1, Type: FrameOpen, Payload: op})
 	_ = rawConn.Send(of)
-	chunk, _ := EncodeLPM(bytes.Repeat([]byte("A"), 40), false)
+	chunk, _ := EncodeLPM(bytes.Repeat([]byte("A"), 70), false)
 	df, _ := EncodeFrame(Frame{StreamID: 1, Type: FrameData, Payload: chunk})
-	_ = rawConn.Send(df)
-	_ = rawConn.Send(df) // 2 * 45 bytes > 64 bytes cap
+	_ = rawConn.Send(df) // 75 bytes > 64 bytes cap (deterministic regardless of reader scheduling)
 
 	respBytes, err := rawConn.Recv()
 	if err != nil {
@@ -2358,5 +2357,200 @@ func TestWSFrameConnWriteDeadlineOnStalledPeer(t *testing.T) {
 	}
 	if time.Since(start) > time.Second {
 		t.Fatalf("write deadline took too long: %v", time.Since(start))
+	}
+}
+
+func TestAcceptWebSocketSubprotocolRFC6455(t *testing.T) {
+	defer assertNoGoroutineLeaks(t)
+
+	srv := NewServer()
+	ts, _ := startTestServer(t, srv)
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatalf("url.Parse err = %v", err)
+	}
+
+	doUpgrade := func(subproto string) (*http.Response, net.Conn) {
+		t.Helper()
+		conn, err := net.DialTimeout("tcp", u.Host, 2*time.Second)
+		if err != nil {
+			t.Fatalf("net.Dial err = %v", err)
+		}
+		req := "GET /_fw/grpc-ws HTTP/1.1\r\n" +
+			"Host: " + u.Host + "\r\n" +
+			"Upgrade: websocket\r\n" +
+			"Connection: Upgrade\r\n" +
+			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+			"Sec-WebSocket-Version: 13\r\n"
+		if subproto != "" {
+			req += "Sec-WebSocket-Protocol: " + subproto + "\r\n"
+		}
+		req += "\r\n"
+		if _, err := conn.Write([]byte(req)); err != nil {
+			_ = conn.Close()
+			t.Fatalf("write upgrade req err = %v", err)
+		}
+		br := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
+		if err != nil {
+			_ = conn.Close()
+			t.Fatalf("ReadResponse err = %v", err)
+		}
+		return resp, conn
+	}
+
+	// 1. No Sec-WebSocket-Protocol in request => MUST NOT echo one in 101 response (RFC 6455 §4.1).
+	resp, conn := doUpgrade("")
+	_ = conn.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("no-subproto status = %d, want 101", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Sec-WebSocket-Protocol"); got != "" {
+		t.Fatalf("no-subproto response included Sec-WebSocket-Protocol=%q, want empty", got)
+	}
+
+	// 2. Valid Subprotocol in request => echoed in 101 response.
+	resp2, conn2 := doUpgrade(Subprotocol)
+	_ = conn2.Close()
+	if resp2.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("with-subproto status = %d, want 101", resp2.StatusCode)
+	}
+	if got := resp2.Header.Get("Sec-WebSocket-Protocol"); got != Subprotocol {
+		t.Fatalf("with-subproto response Sec-WebSocket-Protocol=%q, want %q", got, Subprotocol)
+	}
+
+	// 3. Unsupported subprotocol => 400 Bad Request.
+	resp3, conn3 := doUpgrade("unsupported.v1")
+	_ = conn3.Close()
+	if resp3.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad-subproto status = %d, want 400", resp3.StatusCode)
+	}
+}
+
+func TestClientStreamStopWatchConcurrency(t *testing.T) {
+	defer assertNoGoroutineLeaks(t)
+
+	srv := NewServer()
+	RegisterUnary(srv, "/test.Race/Quick", StringCodec{}, StringCodec{}, func(_ context.Context, s string) (string, error) {
+		return "ok:" + s, nil
+	})
+	_, wsURL := startTestServer(t, srv)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := Dial(ctx, wsURL)
+	if err != nil {
+		t.Fatalf("Dial err = %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			callCtx, callCancel := context.WithCancel(ctx)
+			if i%2 == 0 {
+				go callCancel()
+			} else {
+				defer callCancel()
+			}
+			cs, err := client.openStream(callCtx, "/test.Race/Quick")
+			if err != nil {
+				return
+			}
+			// Race terminal paths concurrently with context cancellation.
+			var inner sync.WaitGroup
+			inner.Add(3)
+			go func() {
+				defer inner.Done()
+				cs.finishRemote(TrailersPayload{Code: OK})
+			}()
+			go func() {
+				defer inner.Done()
+				cs.finishReset(Canceled)
+			}()
+			go func() {
+				defer inner.Done()
+				_ = cs.closeLocal()
+			}()
+			inner.Wait()
+		}(i)
+	}
+	wg.Wait()
+}
+
+func TestClientStreamCloseAndRecvRejectsMultipleMessages(t *testing.T) {
+	defer assertNoGoroutineLeaks(t)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/_fw/grpc-ws", func(w http.ResponseWriter, r *http.Request) {
+		ws, err := acceptWebSocket(w, r, nil, false, DefaultMaxMessageBytes)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.Close() }()
+
+		var streamID uint32
+		for {
+			raw, err := ws.Recv()
+			if err != nil {
+				return
+			}
+			fr, err := DecodeFrame(raw, DefaultMaxMessageBytes)
+			if err != nil {
+				return
+			}
+			if fr.Type == FrameOpen {
+				streamID = fr.StreamID
+			}
+			if fr.Type == FrameHalfClose {
+				break
+			}
+		}
+
+		// Violate client-streaming protocol by sending TWO response messages before OK trailers.
+		for _, msg := range []string{"first", "second"} {
+			lpm, _ := EncodeLPM([]byte(msg), false)
+			out, _ := EncodeFrame(Frame{StreamID: streamID, Type: FrameData, Payload: lpm})
+			_ = ws.Send(out)
+		}
+		trPayload, _ := EncodeTrailersPayload(TrailersPayload{Code: OK})
+		trFrame, _ := EncodeFrame(Frame{StreamID: streamID, Type: FrameTrailers, Payload: trPayload})
+		_ = ws.Send(trFrame)
+
+		// Drain until client closes.
+		for {
+			if _, err := ws.Recv(); err != nil {
+				return
+			}
+		}
+	})
+
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/_fw/grpc-ws"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := Dial(ctx, wsURL)
+	if err != nil {
+		t.Fatalf("Dial err = %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	cs, err := OpenClientStream(ctx, client, "/test.CS/MultiResp", StringCodec{}, StringCodec{})
+	if err != nil {
+		t.Fatalf("OpenClientStream err = %v", err)
+	}
+	if err := cs.Send("req1"); err != nil {
+		t.Fatalf("Send err = %v", err)
+	}
+	_, err = cs.CloseAndRecv()
+	var st *Status
+	if !errors.As(err, &st) || st.Code != Internal || !strings.Contains(st.Message, "multiple response messages") {
+		t.Fatalf("CloseAndRecv err = (%v, %+v), want Internal multiple response messages", err, st)
 	}
 }

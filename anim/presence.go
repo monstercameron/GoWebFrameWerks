@@ -131,7 +131,7 @@ func Presence(when rx.Getter[bool], tr Transition, render func(ctx context.Conte
 		Then: func(ctx context.Context) view.Node {
 			if o, ok := rx.OwnerFromContext(ctx); ok && !o.Disposed() {
 				pref := MotionPreference(ctx)
-				rx.Watch(ctx, func(t *rx.Track) {
+				rx.WatchSync(ctx, func(t *rx.Track) {
 					r := pref.Get(t)
 					st.mu.Lock()
 					st.reduced = r
@@ -321,5 +321,5 @@ func toTrack(tok view.TrackToken) *rx.Track {
 	if t, ok := tok.(*rx.Track); ok && t != nil {
 		return t
 	}
-	return rx.Untracked
+	return rx.Untracked()
 }

@@ -345,3 +345,44 @@ func TestRecordingConcurrency(t *testing.T) {
 		t.Fatalf("stepCount got %d, want %d", got, want)
 	}
 }
+
+func TestRenderTestkitFileSanitizesNewlineCommentInjection(t *testing.T) {
+	rec := recordingSession{
+		ID:         "rec-1\npanic(\"id-injected\")",
+		InitialURL: "/",
+		Steps: []recordingStep{
+			{
+				Kind:   "signal_set",
+				Target: "count\npanic(\"key-injected\")",
+				Value:  "ok\r\npanic(\"val-injected\")",
+			},
+		},
+		Signals: []SignalSnapshot{
+			{
+				Key:   "user\npanic(\"sigkey-injected\")",
+				Value: "alice\r\npanic(\"sigval-injected\")",
+			},
+		},
+	}
+
+	code, err := renderTestkitFile(rec, "TestSanitizedComments", "app_test")
+	if err != nil {
+		t.Fatalf("renderTestkitFile() err = %v", err)
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "sanitized_test.go", code, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("generated code failed go/parser: %v\n%s", err, code)
+	}
+	// Ensure no non-comment line executes any injected panic(...).
+	for _, line := range strings.Split(code, "\n") {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "//") {
+			continue
+		}
+		if strings.Contains(trim, "panic(") {
+			t.Fatalf("comment newline injection escaped into Go code line %q:\n%s", line, code)
+		}
+	}
+	_ = f
+}

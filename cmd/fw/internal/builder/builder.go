@@ -39,6 +39,7 @@ type BuildOptions struct {
 	Config      config.Config
 	Profile     Profile
 	FastNoDwarf bool
+	SIMD        bool
 	OutDir      string
 }
 
@@ -132,7 +133,8 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	}
 
 	// Optional 2-pass wasm-opt -Oz pipeline.
-	finalWasmBytes, symJSONBytes, optWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, rawWasmPath, outDir)
+	simdEnabled := opts.SIMD || opts.Config.Build.SIMD
+	finalWasmBytes, symJSONBytes, optWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, simdEnabled, rawWasmPath, outDir)
 	res.Warnings = append(res.Warnings, optWarns...)
 	if err != nil {
 		return res, err
@@ -243,12 +245,7 @@ func compileClientWasm(ctx context.Context, opts BuildOptions, outWasm string) (
 
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = opts.ProjectDir
-	env := os.Environ()
-	env = append(env, "GOOS=js", "GOARCH=wasm")
-	if opts.Profile == ProfileRelease {
-		env = append(env, "GOEXPERIMENT=nojsonv2")
-	}
-	cmd.Env = env
+	cmd.Env = wasmBuildEnv(os.Environ(), opts)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -267,6 +264,59 @@ func compileClientWasm(ctx context.Context, opts BuildOptions, outWasm string) (
 		return diags, nil, fmt.Errorf("go build wasm failed: %w", err)
 	}
 	return diags, nil, nil
+}
+
+func wasmBuildEnv(baseEnv []string, opts BuildOptions) []string {
+	var existingExp string
+	env := make([]string, 0, len(baseEnv)+3)
+	for _, entry := range baseEnv {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToUpper(k) {
+		case "GOOS", "GOARCH":
+			continue
+		case "GOEXPERIMENT":
+			existingExp = v
+			continue
+		default:
+			env = append(env, entry)
+		}
+	}
+	env = append(env, "GOOS=js", "GOARCH=wasm")
+
+	var addExp []string
+	if opts.Profile == ProfileRelease {
+		addExp = append(addExp, "nojsonv2")
+	}
+	if opts.SIMD || opts.Config.Build.SIMD {
+		addExp = append(addExp, "simd")
+	}
+	if merged := mergeGoExperiment(existingExp, addExp...); merged != "" {
+		env = append(env, "GOEXPERIMENT="+merged)
+	}
+	return env
+}
+
+func mergeGoExperiment(existing string, add ...string) string {
+	var out []string
+	seen := make(map[string]bool)
+	appendTok := func(tok string) {
+		tok = strings.TrimSpace(tok)
+		if tok == "" || seen[tok] {
+			return
+		}
+		seen[tok] = true
+		out = append(out, tok)
+	}
+	for _, tok := range strings.Split(existing, ",") {
+		appendTok(tok)
+	}
+	for _, tok := range add {
+		appendTok(tok)
+	}
+	return strings.Join(out, ",")
 }
 
 func compileTinyGoWasm(ctx context.Context, opts BuildOptions, clientPkg, outWasm string) ([]diag.Diagnostic, []string, error) {
@@ -353,7 +403,7 @@ func ValidateTinyGoSchedulerNone(ctx context.Context, projectDir, clientPkg stri
 	return nil
 }
 
-func runWasmOptPipeline(ctx context.Context, mode, rawWasmPath, outDir string) ([]byte, []byte, []string, error) {
+func runWasmOptPipeline(ctx context.Context, mode string, simdEnabled bool, rawWasmPath, outDir string) ([]byte, []byte, []string, error) {
 	if mode == "off" {
 		b, err := os.ReadFile(rawWasmPath)
 		return b, nil, nil, err
@@ -378,20 +428,10 @@ func runWasmOptPipeline(ctx context.Context, mode, rawWasmPath, outDir string) (
 		_ = os.Remove(optFinalPath)
 	}()
 
+	pass1Args, pass2Args := wasmOptArgs(simdEnabled, symPath, rawWasmPath, optDebugPath, optFinalPath)
+
 	// Pass 1: Optimize + emit exact post-opt symbolmap.
-	pass1 := exec.CommandContext(ctx, wasmOptBin,
-		"-Oz",
-		"--enable-bulk-memory",
-		"--enable-sign-ext",
-		"--enable-mutable-globals",
-		"--enable-nontrapping-float-to-int",
-		"--vacuum",
-		"--dce",
-		"-g",
-		"--symbolmap="+symPath,
-		"-o", optDebugPath,
-		rawWasmPath,
-	)
+	pass1 := exec.CommandContext(ctx, wasmOptBin, pass1Args...)
 	if out, err := pass1.CombinedOutput(); err != nil {
 		return nil, nil, nil, fmt.Errorf("wasm-opt pass 1 failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -404,12 +444,7 @@ func runWasmOptPipeline(ctx context.Context, mode, rawWasmPath, outDir string) (
 	}
 
 	// Pass 2: Strip debug/producers only (preserves function indices).
-	pass2 := exec.CommandContext(ctx, wasmOptBin,
-		"--strip-debug",
-		"--strip-producers",
-		"-o", optFinalPath,
-		optDebugPath,
-	)
+	pass2 := exec.CommandContext(ctx, wasmOptBin, pass2Args...)
 	if out, err := pass2.CombinedOutput(); err != nil {
 		return nil, nil, nil, fmt.Errorf("wasm-opt pass 2 failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -418,6 +453,40 @@ func runWasmOptPipeline(ctx context.Context, mode, rawWasmPath, outDir string) (
 		return nil, nil, nil, err
 	}
 	return finalBytes, symJSONBytes, nil, nil
+}
+
+func wasmOptArgs(simdEnabled bool, symPath, rawWasmPath, optDebugPath, optFinalPath string) (pass1Args, pass2Args []string) {
+	featureFlags := []string{
+		"--enable-bulk-memory",
+		"--enable-sign-ext",
+		"--enable-mutable-globals",
+		"--enable-nontrapping-float-to-int",
+	}
+	if simdEnabled {
+		featureFlags = append(featureFlags, "--enable-simd")
+	}
+
+	pass1Args = make([]string, 0, 1+len(featureFlags)+6)
+	pass1Args = append(pass1Args, "-Oz")
+	pass1Args = append(pass1Args, featureFlags...)
+	pass1Args = append(pass1Args,
+		"--vacuum",
+		"--dce",
+		"-g",
+		"--symbolmap="+symPath,
+		"-o", optDebugPath,
+		rawWasmPath,
+	)
+
+	pass2Args = make([]string, 0, len(featureFlags)+5)
+	pass2Args = append(pass2Args, featureFlags...)
+	pass2Args = append(pass2Args,
+		"--strip-debug",
+		"--strip-producers",
+		"-o", optFinalPath,
+		optDebugPath,
+	)
+	return pass1Args, pass2Args
 }
 
 // CompressionStats records compressed artifact sizes.
@@ -536,7 +605,7 @@ func LoaderJS() string {
         const inst = await WebAssembly.instantiate(msg.module, go.importObject);
         go.run(inst);
       } catch (err) {
-        self.postMessage({ ready: false, error: String(err) });
+        self.postMessage({ ready: false, code: "FW-PARALLEL-WORKER-DIED", error: String(err) });
       }
     };
     return;
@@ -549,7 +618,7 @@ func LoaderJS() string {
   const wasmExecScript = document.querySelector('script[src*="wasm_exec"]');
   const loaderURL = loaderScript ? loaderScript.src : "";
   const wasmExecURL = wasmExecScript ? wasmExecScript.src : "";
-  if meta("fw-dev") === "1" && !document.querySelector('script[src="/_fw/dev/client.js"]') {
+  if (meta("fw-dev") === "1" && !document.querySelector('script[src="/_fw/dev/client.js"]')) {
     const s = document.createElement("script");
     s.src = "/_fw/dev/client.js";
     s.defer = true;
@@ -571,10 +640,29 @@ func LoaderJS() string {
       mod = await WebAssembly.compile(await resp.arrayBuffer());
       inst = await WebAssembly.instantiate(mod, go.importObject);
     }
-    const buildHashAttr = (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
+    const buildHashAttr = meta("fw-build") || (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
     const hashMatch = /(?:^|\/)app\.([a-zA-Z0-9_-]+)\.wasm(?:[?#]|$)/.exec(url || "");
     const buildHash = buildHashAttr || (hashMatch ? hashMatch[1] : "");
-    window.__FW_LOADER__ = { loaderURL, wasmExecURL, buildHash, module: mod };
+    const resolvedWorkerURL = loaderURL || (typeof Blob === "function" && typeof URL === "function" && typeof URL.createObjectURL === "function"
+      ? URL.createObjectURL(new Blob([
+          '"use strict";self.onmessage=async function(ev){const m=ev.data;if(!m||m.type!=="fw-init")return;try{if(m.wasmExecURL)importScripts(m.wasmExecURL);const g=new Go();const i=await WebAssembly.instantiate(m.module,g.importObject);g.run(i);}catch(e){self.postMessage({ready:false,code:"FW-PARALLEL-WORKER-DIED",error:String(e)});}};'
+        ], { type: "application/javascript" }))
+      : "");
+    window.__FW_LOADER__ = {
+      loaderURL: resolvedWorkerURL || loaderURL,
+      workerURL: resolvedWorkerURL || loaderURL,
+      wasmURL: url,
+      wasmExecURL,
+      buildHash,
+      module: mod,
+      wasmModule: mod,
+      spawnWorker() {
+        if (!resolvedWorkerURL) throw new Error("Web Worker loader URL unavailable");
+        const worker = new Worker(resolvedWorkerURL);
+        worker.postMessage({ type: "fw-init", module: mod, wasmExecURL });
+        return worker;
+      }
+    };
     window.__FW_WASM_MODULE__ = mod;
     return go.run(inst);
   }
@@ -701,6 +789,7 @@ func Release(ctx context.Context, opts ReleaseOptions) (ReleaseResult, error) {
 		ProjectDir: opts.ProjectDir,
 		Config:     opts.Config,
 		Profile:    ProfileRelease,
+		SIMD:       opts.Config.Build.SIMD,
 	})
 	res.Wasm = wasmRes
 	if err != nil {

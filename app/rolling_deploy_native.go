@@ -224,6 +224,7 @@ func (w *assetFallbackWriter) flush() {
 
 func copyHeaders(dst, src http.Header) {
 	for k, vals := range src {
+		dst.Del(k)
 		for _, v := range vals {
 			dst.Add(k, v)
 		}

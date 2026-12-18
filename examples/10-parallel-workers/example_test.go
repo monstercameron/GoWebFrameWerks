@@ -120,7 +120,7 @@ func TestSyncListFeedsKeyedList(t *testing.T) {
 
 	doneCh := make(chan struct{})
 	var doneOnce sync.Once
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		rows := dst.All(tr)
 		if len(rows) != 4 {
 			return

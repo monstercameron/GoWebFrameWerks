@@ -55,18 +55,31 @@ func TestControlKeyStringAndStringer(t *testing.T) {
 		func(s string) string { return s },
 	)
 	forNode := h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-		return h.Text(item.Peek())
+		return h.T(item.Peek())
 	}).(*view.ForNode)
 	rows := forNode.Rows(nil)
 	if len(rows) != 2 || rows[0].Key != "a" || rows[1].Key != "b" {
 		t.Fatalf("unexpected For string keys: %+v", rows)
+	}
+	cur := forNode.RowsFast(nil)
+	if cur.Len() != 2 || cur.Key(0) != "a" || cur.Key(1) != "b" {
+		t.Fatalf("unexpected ForCursor string keys: len=%d k0=%q k1=%q", cur.Len(), cur.Key(0), cur.Key(1))
+	}
+
+	// Int keys through ForCursor fast path.
+	intList := rx.NewKeyedList([]int{10, 20}, func(v int) int { return v })
+	intCur := h.For(intList, func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
+		return h.Int(item.Peek())
+	}).(*view.ForNode).RowsFast(nil)
+	if intCur.Len() != 2 || intCur.Key(0) != "10" || intCur.Key(1) != "20" {
+		t.Fatalf("unexpected ForCursor int keys: len=%d k0=%q k1=%q", intCur.Len(), intCur.Key(0), intCur.Key(1))
 	}
 
 	// Named primitive with KeyString() through h.ForSlice.
 	items := rx.NewEqual([]namedID{"n1", "n2"}, nil)
 	sliceNode := h.ForSlice(items.Get, func(v namedID) namedID { return v }, func(a, b namedID) bool { return a == b },
 		func(_ context.Context, _ rx.Read[namedID], _ rx.Read[int]) h.Node {
-			return h.Text("ok")
+			return h.T("ok")
 		}).(*view.ForNode)
 	sRows := sliceNode.Rows(nil)
 	if len(sRows) != 2 || sRows[0].Key != "n1" || sRows[1].Key != "n2" {
@@ -79,7 +92,7 @@ func TestControlKeyStringAndStringer(t *testing.T) {
 		func(k keyStringCustom) keyStringCustom { return k },
 	)
 	ksRows := h.For(ksList, func(_ context.Context, _ rx.Read[keyStringCustom], _ rx.Read[int]) h.Node {
-		return h.Text("ok")
+		return h.T("ok")
 	}).(*view.ForNode).Rows(nil)
 	if len(ksRows) != 1 || ksRows[0].Key != "ks:1" {
 		t.Fatalf("unexpected KeyString() row keys: %+v", ksRows)
@@ -90,7 +103,7 @@ func TestControlKeyStringAndStringer(t *testing.T) {
 		func(k stringerOnlyCustom) stringerOnlyCustom { return k },
 	)
 	strRows := h.For(strList, func(_ context.Context, _ rx.Read[stringerOnlyCustom], _ rx.Read[int]) h.Node {
-		return h.Text("ok")
+		return h.T("ok")
 	}).(*view.ForNode).Rows(nil)
 	if len(strRows) != 1 || strRows[0].Key != "s:2" {
 		t.Fatalf("unexpected String() row keys: %+v", strRows)
@@ -103,13 +116,13 @@ func TestForUnstringableKeyDevPanicAndProdFallback(t *testing.T) {
 		func(k unstringableStructKey) unstringableStructKey { return k },
 	)
 	forNode := h.For(structList, func(_ context.Context, _ rx.Read[unstringableStructKey], _ rx.Read[int]) h.Node {
-		return h.Text("row")
+		return h.T("row")
 	}).(*view.ForNode)
 
 	namedSig := rx.NewEqual([]unstringableNamedID{"a", "b"}, nil)
 	sliceNode := h.ForSlice(namedSig.Get, func(v unstringableNamedID) unstringableNamedID { return v }, func(a, b unstringableNamedID) bool { return a == b },
 		func(_ context.Context, _ rx.Read[unstringableNamedID], _ rx.Read[int]) h.Node {
-			return h.Text("row")
+			return h.T("row")
 		}).(*view.ForNode)
 
 	if !isProdBuild() {

@@ -1,0 +1,458 @@
+{
+  "timestamp": "2026-12-18T16:29:14.024Z",
+  "platform": "win32",
+  "arch": "arm64",
+  "goVersion": "go version go1.27.3 windows/arm64",
+  "nodeVersion": "v26.13.0",
+  "browserEngine": "cdp",
+  "browser": "chrome-headless-shell.exe",
+  "wasm": {
+    "name": "app.f2eef514bbb6.wasm",
+    "rawBytes": 4421172,
+    "gzipBytes": 1209616
+  },
+  "config": {
+    "rows": 100,
+    "desktopRuns": 3,
+    "mobileRuns": 1,
+    "memoryCycles": 100,
+    "mobileProfile": {
+      "name": "mid-range-mobile-slow-4g",
+      "cpuSlowdownRate": 4,
+      "network": {
+        "offline": false,
+        "latency": 150,
+        "downloadThroughput": 209715,
+        "uploadThroughput": 96000,
+        "connectionType": "cellular4g"
+      }
+    }
+  },
+  "perf4Hydration": {
+    "ssrDomNodes": 2142,
+    "ssrElements": 621,
+    "domIdentityPreserved": true,
+    "hydrateMs": {
+      "count": 3,
+      "min": 43.5,
+      "p50": 62.4,
+      "mean": 65.633,
+      "p95": 91,
+      "max": 91,
+      "samples": [
+        91,
+        62.4,
+        43.5
+      ]
+    },
+    "bootToInteractiveMs": {
+      "count": 3,
+      "min": 68.6,
+      "p50": 91.5,
+      "mean": 98.233,
+      "p95": 134.6,
+      "max": 134.6,
+      "samples": [
+        134.6,
+        91.5,
+        68.6
+      ]
+    },
+    "cls": {
+      "count": 3,
+      "min": 0,
+      "p50": 0,
+      "mean": 0,
+      "p95": 0,
+      "max": 0,
+      "samples": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "perf5Startup": {
+    "desktop": {
+      "runs": 3,
+      "totalDomNodes": 2142,
+      "elementCount": 621,
+      "usedCompileStreaming": true,
+      "wasmTransferBytes": 1209916,
+      "cls": {
+        "count": 3,
+        "min": 0,
+        "p50": 0,
+        "mean": 0,
+        "p95": 0,
+        "max": 0,
+        "samples": [
+          0,
+          0,
+          0
+        ]
+      },
+      "phasesMs": {
+        "wasmFetchMs": {
+          "count": 3,
+          "min": 20.7,
+          "p50": 21.1,
+          "mean": 21.167,
+          "p95": 21.7,
+          "max": 21.7,
+          "samples": [
+            20.7,
+            21.7,
+            21.1
+          ]
+        },
+        "wasmTTFBMs": {
+          "count": 3,
+          "min": 2.3,
+          "p50": 2.9,
+          "mean": 2.867,
+          "p95": 3.4,
+          "max": 3.4,
+          "samples": [
+            3.4,
+            2.9,
+            2.3
+          ]
+        },
+        "compileStreamingWallMs": {
+          "count": 3,
+          "min": 12.3,
+          "p50": 13.4,
+          "mean": 13.3,
+          "p95": 14.2,
+          "max": 14.2,
+          "samples": [
+            12.3,
+            13.4,
+            14.2
+          ]
+        },
+        "compileTailAfterFetchMs": {
+          "count": 3,
+          "min": 6.6,
+          "p50": 6.7,
+          "mean": 6.733,
+          "p95": 6.9,
+          "max": 6.9,
+          "samples": [
+            6.6,
+            6.7,
+            6.9
+          ]
+        },
+        "instantiateMs": {
+          "count": 3,
+          "min": 0.9,
+          "p50": 0.9,
+          "mean": 0.9,
+          "p95": 0.9,
+          "max": 0.9,
+          "samples": [
+            0.9,
+            0.9,
+            0.9
+          ]
+        },
+        "goInitMs": {
+          "count": 3,
+          "min": 9.9,
+          "p50": 14.4,
+          "mean": 18.167,
+          "p95": 30.2,
+          "max": 30.2,
+          "samples": [
+            30.2,
+            14.4,
+            9.9
+          ]
+        },
+        "hydrateMs": {
+          "count": 3,
+          "min": 43.5,
+          "p50": 62.4,
+          "mean": 65.633,
+          "p95": 91,
+          "max": 91,
+          "samples": [
+            91,
+            62.4,
+            43.5
+          ]
+        },
+        "bootToInteractiveMs": {
+          "count": 3,
+          "min": 68.6,
+          "p50": 91.5,
+          "mean": 98.233,
+          "p95": 134.6,
+          "max": 134.6,
+          "samples": [
+            134.6,
+            91.5,
+            68.6
+          ]
+        },
+        "timeToInteractiveMs": {
+          "count": 3,
+          "min": 90.9,
+          "p50": 129.5,
+          "mean": 126.3,
+          "p95": 158.5,
+          "max": 158.5,
+          "samples": [
+            158.5,
+            129.5,
+            90.9
+          ]
+        }
+      }
+    },
+    "throttledMobile": {
+      "runs": 1,
+      "totalDomNodes": 2142,
+      "elementCount": 621,
+      "usedCompileStreaming": true,
+      "wasmTransferBytes": 1209916,
+      "cls": {
+        "count": 1,
+        "min": 0.011,
+        "p50": 0.011,
+        "mean": 0.011,
+        "p95": 0.011,
+        "max": 0.011,
+        "samples": [
+          0.011
+        ]
+      },
+      "phasesMs": {
+        "wasmFetchMs": {
+          "count": 1,
+          "min": 6162.6,
+          "p50": 6162.6,
+          "mean": 6162.6,
+          "p95": 6162.6,
+          "max": 6162.6,
+          "samples": [
+            6162.6
+          ]
+        },
+        "wasmTTFBMs": {
+          "count": 1,
+          "min": 3.2,
+          "p50": 3.2,
+          "mean": 3.2,
+          "p95": 3.2,
+          "max": 3.2,
+          "samples": [
+            3.2
+          ]
+        },
+        "compileStreamingWallMs": {
+          "count": 1,
+          "min": 5743.7,
+          "p50": 5743.7,
+          "mean": 5743.7,
+          "p95": 5743.7,
+          "max": 5743.7,
+          "samples": [
+            5743.7
+          ]
+        },
+        "compileTailAfterFetchMs": {
+          "count": 1,
+          "min": 35.5,
+          "p50": 35.5,
+          "mean": 35.5,
+          "p95": 35.5,
+          "max": 35.5,
+          "samples": [
+            35.5
+          ]
+        },
+        "instantiateMs": {
+          "count": 1,
+          "min": 6.9,
+          "p50": 6.9,
+          "mean": 6.9,
+          "p95": 6.9,
+          "max": 6.9,
+          "samples": [
+            6.9
+          ]
+        },
+        "goInitMs": {
+          "count": 1,
+          "min": 63.9,
+          "p50": 63.9,
+          "mean": 63.9,
+          "p95": 63.9,
+          "max": 63.9,
+          "samples": [
+            63.9
+          ]
+        },
+        "hydrateMs": {
+          "count": 1,
+          "min": 272.3,
+          "p50": 272.3,
+          "mean": 272.3,
+          "p95": 272.3,
+          "max": 272.3,
+          "samples": [
+            272.3
+          ]
+        },
+        "bootToInteractiveMs": {
+          "count": 1,
+          "min": 6088.3,
+          "p50": 6088.3,
+          "mean": 6088.3,
+          "p95": 6088.3,
+          "max": 6088.3,
+          "samples": [
+            6088.3
+          ]
+        },
+        "timeToInteractiveMs": {
+          "count": 1,
+          "min": 6738.5,
+          "p50": 6738.5,
+          "mean": 6738.5,
+          "p95": 6738.5,
+          "max": 6738.5,
+          "samples": [
+            6738.5
+          ]
+        }
+      }
+    }
+  },
+  "perf15Memory": {
+    "cycles": 100,
+    "counters": {
+      "cycles": 100,
+      "mounts": 101,
+      "cleanups": 101,
+      "subtreeLeaked": false
+    },
+    "snapshots": {
+      "baseline": {
+        "cdpHeapUsedBytes": 790588,
+        "cdpHeapTotalBytes": 2097152,
+        "perfJSHeapUsedBytes": 790588,
+        "perfNodes": 54,
+        "perfJSEventListeners": 3,
+        "bodyDomNodes": 37,
+        "performanceMemory": {
+          "usedJSHeapSize": 814335,
+          "totalJSHeapSize": 2117519,
+          "jsHeapSizeLimit": 4395630592
+        },
+        "goWasmMem": {
+          "sys": 2359296,
+          "numGC": 1,
+          "heapAlloc": 123296,
+          "heapInuse": 458752,
+          "heapObjects": 358
+        }
+      },
+      "afterMount": {
+        "cdpHeapUsedBytes": 851316,
+        "cdpHeapTotalBytes": 1835008,
+        "perfJSHeapUsedBytes": 851316,
+        "perfNodes": 304,
+        "perfJSEventListeners": 3,
+        "bodyDomNodes": 243,
+        "performanceMemory": {
+          "usedJSHeapSize": 876207,
+          "totalJSHeapSize": 1857895,
+          "jsHeapSizeLimit": 4395630592
+        },
+        "goWasmMem": {
+          "heapAlloc": 175896,
+          "heapInuse": 548864,
+          "heapObjects": 872,
+          "sys": 2686976,
+          "numGC": 2
+        }
+      },
+      "afterUnmount": {
+        "cdpHeapUsedBytes": 854400,
+        "cdpHeapTotalBytes": 1835008,
+        "perfJSHeapUsedBytes": 854400,
+        "perfNodes": 260,
+        "perfJSEventListeners": 3,
+        "bodyDomNodes": 37,
+        "performanceMemory": {
+          "usedJSHeapSize": 876253,
+          "totalJSHeapSize": 1854857,
+          "jsHeapSizeLimit": 4395630592
+        },
+        "goWasmMem": {
+          "heapAlloc": 141352,
+          "heapInuse": 532480,
+          "heapObjects": 334,
+          "sys": 2752512,
+          "numGC": 4
+        }
+      },
+      "afterCycles": {
+        "cdpHeapUsedBytes": 907388,
+        "cdpHeapTotalBytes": 1572864,
+        "perfJSHeapUsedBytes": 907388,
+        "perfNodes": 54,
+        "perfJSEventListeners": 3,
+        "bodyDomNodes": 37,
+        "performanceMemory": {
+          "usedJSHeapSize": 929222,
+          "totalJSHeapSize": 1592702,
+          "jsHeapSizeLimit": 4395630592
+        },
+        "goWasmMem": {
+          "heapAlloc": 141752,
+          "heapInuse": 540672,
+          "heapObjects": 328,
+          "sys": 6946816,
+          "numGC": 8
+        }
+      }
+    },
+    "deltas": {
+      "afterMountVsBaseline": {
+        "cdpHeapUsedDeltaBytes": 60728,
+        "cdpHeapTotalDeltaBytes": -262144,
+        "perfJSHeapUsedDeltaBytes": 60728,
+        "perfNodesDelta": 250,
+        "perfJSEventListenersDelta": 0,
+        "bodyDomNodesDelta": 206,
+        "goWasmHeapAllocDeltaBytes": 52600,
+        "goWasmHeapInuseDeltaBytes": 90112
+      },
+      "afterUnmountVsBaseline": {
+        "cdpHeapUsedDeltaBytes": 63812,
+        "cdpHeapTotalDeltaBytes": -262144,
+        "perfJSHeapUsedDeltaBytes": 63812,
+        "perfNodesDelta": 206,
+        "perfJSEventListenersDelta": 0,
+        "bodyDomNodesDelta": 0,
+        "goWasmHeapAllocDeltaBytes": 18056,
+        "goWasmHeapInuseDeltaBytes": 73728
+      },
+      "afterCyclesVsBaseline": {
+        "cdpHeapUsedDeltaBytes": 116800,
+        "cdpHeapTotalDeltaBytes": -524288,
+        "perfJSHeapUsedDeltaBytes": 116800,
+        "perfNodesDelta": 0,
+        "perfJSEventListenersDelta": 0,
+        "bodyDomNodesDelta": 0,
+        "goWasmHeapAllocDeltaBytes": 18456,
+        "goWasmHeapInuseDeltaBytes": 81920
+      }
+    }
+  }
+}

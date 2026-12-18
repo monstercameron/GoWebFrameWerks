@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 // Storage is a no-op handle on js/wasm where browser storage APIs are used directly.
@@ -42,18 +43,13 @@ func ensureStorageListener() {
 	if win.IsUndefined() || win.IsNull() {
 		return
 	}
-	localStore := win.Get("localStorage")
-	sessionStore := win.Get("sessionStorage")
+	localStore, _ := jsutil.SafeGet(win, "localStorage")
+	sessionStore, _ := jsutil.SafeGet(win, "sessionStorage")
 	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) == 0 {
 			return nil
 		}
 		ev := args[0]
-		keyVal := ev.Get("key")
-		if keyVal.Type() != js.TypeString {
-			return nil
-		}
-		key := keyVal.String()
 		area := AreaLocal
 		evArea := ev.Get("storageArea")
 		if !sessionStore.IsUndefined() && !sessionStore.IsNull() && evArea.Equal(sessionStore) {
@@ -61,6 +57,25 @@ func ensureStorageListener() {
 		} else if !localStore.IsUndefined() && !localStore.IsNull() && !evArea.Equal(localStore) {
 			return nil
 		}
+
+		keyVal := ev.Get("key")
+		if keyVal.IsNull() {
+			wasmFallbackReg.notifyRemoteClear(area)
+			rtRegistriesMu.Lock()
+			regs := make([]*keyRegistry, 0, len(rtRegistries))
+			for _, reg := range rtRegistries {
+				regs = append(regs, reg)
+			}
+			rtRegistriesMu.Unlock()
+			for _, reg := range regs {
+				reg.notifyRemoteClear(area)
+			}
+			return nil
+		}
+		if keyVal.Type() != js.TypeString {
+			return nil
+		}
+		key := keyVal.String()
 		newVal := ev.Get("newValue")
 		removed := newVal.IsNull() || newVal.IsUndefined()
 		var raw string
@@ -80,8 +95,19 @@ func ensureStorageListener() {
 		}
 		return nil
 	})
-	win.Call("addEventListener", "storage", cb)
-	storageListenerOn = true
+	var attached bool
+	func() {
+		defer func() {
+			if recover() != nil {
+				cb.Release()
+			}
+		}()
+		win.Call("addEventListener", "storage", cb)
+		attached = true
+	}()
+	if attached {
+		storageListenerOn = true
+	}
 }
 
 func jsStorageArea(area Area) (js.Value, error) {
@@ -89,18 +115,9 @@ func jsStorageArea(area Area) (js.Value, error) {
 	if area == AreaSession {
 		prop = "sessionStorage"
 	}
-	var res js.Value
-	var err error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = classifyJSError(r)
-			}
-		}()
-		res = js.Global().Get(prop)
-	}()
-	if err != nil {
-		return js.Undefined(), err
+	res, panicVal := jsutil.SafeGet(js.Global(), prop)
+	if panicVal != nil {
+		return js.Undefined(), classifyJSError(panicVal)
 	}
 	if res.IsUndefined() || res.IsNull() {
 		return js.Undefined(), ErrUnavailable
@@ -125,20 +142,32 @@ func classifyJSError(r any) error {
 	switch v := r.(type) {
 	case js.Error:
 		msg := v.Error()
+		if strings.Contains(msg, "NotFoundError") {
+			return ErrNotFound
+		}
 		if strings.Contains(msg, "SecurityError") {
 			return ErrSecurity
 		}
 		if strings.Contains(msg, "QuotaExceededError") {
 			return ErrQuotaExceeded
+		}
+		if strings.Contains(msg, "NotSupportedError") {
+			return ErrUnavailable
 		}
 		return errors.New("storage: " + msg)
 	case error:
 		msg := v.Error()
+		if strings.Contains(msg, "NotFoundError") {
+			return ErrNotFound
+		}
 		if strings.Contains(msg, "SecurityError") {
 			return ErrSecurity
 		}
 		if strings.Contains(msg, "QuotaExceededError") {
 			return ErrQuotaExceeded
+		}
+		if strings.Contains(msg, "NotSupportedError") {
+			return ErrUnavailable
 		}
 		return v
 	default:
@@ -210,20 +239,42 @@ func splitOPFSPath(path string) ([]string, error) {
 	return parts, nil
 }
 
+func callOPFSMethod(obj js.Value, method string, args ...any) (res js.Value, err error) {
+	if obj.IsUndefined() || obj.IsNull() {
+		return js.Undefined(), ErrUnavailable
+	}
+	fn, panicVal := jsutil.SafeGet(obj, method)
+	if panicVal != nil {
+		return js.Undefined(), classifyJSError(panicVal)
+	}
+	if fn.Type() != js.TypeFunction {
+		return js.Undefined(), ErrUnavailable
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = classifyJSError(r)
+		}
+	}()
+	return obj.Call(method, args...), nil
+}
+
 func opfsRoot(ctx context.Context) (js.Value, error) {
 	nav := js.Global().Get("navigator")
 	if nav.IsUndefined() || nav.IsNull() {
 		return js.Undefined(), ErrUnavailable
 	}
-	sm := nav.Get("storage")
+	sm, panicVal := jsutil.SafeGet(nav, "storage")
+	if panicVal != nil {
+		return js.Undefined(), classifyJSError(panicVal)
+	}
 	if sm.IsUndefined() || sm.IsNull() {
 		return js.Undefined(), ErrUnavailable
 	}
-	getDir := sm.Get("getDirectory")
-	if getDir.Type() != js.TypeFunction {
-		return js.Undefined(), ErrUnavailable
+	p, err := callOPFSMethod(sm, "getDirectory")
+	if err != nil {
+		return js.Undefined(), err
 	}
-	return awaitPromise(ctx, sm.Call("getDirectory"))
+	return awaitPromise(ctx, p)
 }
 
 func opfsDirFor(ctx context.Context, root js.Value, dirs []string, create bool) (js.Value, error) {
@@ -231,7 +282,11 @@ func opfsDirFor(ctx context.Context, root js.Value, dirs []string, create bool) 
 	opts := js.Global().Get("Object").New()
 	opts.Set("create", create)
 	for _, d := range dirs {
-		next, err := awaitPromise(ctx, cur.Call("getDirectoryHandle", d, opts))
+		p, err := callOPFSMethod(cur, "getDirectoryHandle", d, opts)
+		if err != nil {
+			return js.Undefined(), err
+		}
+		next, err := awaitPromise(ctx, p)
 		if err != nil {
 			return js.Undefined(), err
 		}
@@ -259,15 +314,27 @@ func ReadFile(ctx context.Context, path string) ([]byte, error) {
 	}
 	opts := js.Global().Get("Object").New()
 	opts.Set("create", false)
-	fh, err := awaitPromise(ctx, dir.Call("getFileHandle", parts[len(parts)-1], opts))
+	fhPromise, err := callOPFSMethod(dir, "getFileHandle", parts[len(parts)-1], opts)
 	if err != nil {
 		return nil, err
 	}
-	file, err := awaitPromise(ctx, fh.Call("getFile"))
+	fh, err := awaitPromise(ctx, fhPromise)
 	if err != nil {
 		return nil, err
 	}
-	buf, err := awaitPromise(ctx, file.Call("arrayBuffer"))
+	filePromise, err := callOPFSMethod(fh, "getFile")
+	if err != nil {
+		return nil, err
+	}
+	file, err := awaitPromise(ctx, filePromise)
+	if err != nil {
+		return nil, err
+	}
+	bufPromise, err := callOPFSMethod(file, "arrayBuffer")
+	if err != nil {
+		return nil, err
+	}
+	buf, err := awaitPromise(ctx, bufPromise)
 	if err != nil {
 		return nil, err
 	}
@@ -298,11 +365,19 @@ func WriteFile(ctx context.Context, path string, data []byte) error {
 	}
 	opts := js.Global().Get("Object").New()
 	opts.Set("create", true)
-	fh, err := awaitPromise(ctx, dir.Call("getFileHandle", parts[len(parts)-1], opts))
+	fhPromise, err := callOPFSMethod(dir, "getFileHandle", parts[len(parts)-1], opts)
 	if err != nil {
 		return err
 	}
-	writable, err := awaitPromise(ctx, fh.Call("createWritable"))
+	fh, err := awaitPromise(ctx, fhPromise)
+	if err != nil {
+		return err
+	}
+	writablePromise, err := callOPFSMethod(fh, "createWritable")
+	if err != nil {
+		return err
+	}
+	writable, err := awaitPromise(ctx, writablePromise)
 	if err != nil {
 		return err
 	}
@@ -310,10 +385,18 @@ func WriteFile(ctx context.Context, path string, data []byte) error {
 	if len(data) > 0 {
 		js.CopyBytesToJS(u8, data)
 	}
-	if _, err := awaitPromise(ctx, writable.Call("write", u8)); err != nil {
+	writePromise, err := callOPFSMethod(writable, "write", u8)
+	if err != nil {
 		return err
 	}
-	_, err = awaitPromise(ctx, writable.Call("close"))
+	if _, err := awaitPromise(ctx, writePromise); err != nil {
+		return err
+	}
+	closePromise, err := callOPFSMethod(writable, "close")
+	if err != nil {
+		return err
+	}
+	_, err = awaitPromise(ctx, closePromise)
 	return err
 }
 
@@ -334,7 +417,11 @@ func RemoveFile(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	_, err = awaitPromise(ctx, dir.Call("removeEntry", parts[len(parts)-1]))
+	rmPromise, err := callOPFSMethod(dir, "removeEntry", parts[len(parts)-1])
+	if err != nil {
+		return err
+	}
+	_, err = awaitPromise(ctx, rmPromise)
 	return err
 }
 
@@ -355,9 +442,16 @@ func ListFiles(ctx context.Context) ([]string, error) {
 }
 
 func walkOPFS(ctx context.Context, dir js.Value, prefix string, out *[]string) error {
-	it := dir.Call("entries")
+	it, err := callOPFSMethod(dir, "entries")
+	if err != nil {
+		return err
+	}
 	for {
-		step, err := awaitPromise(ctx, it.Call("next"))
+		nextPromise, err := callOPFSMethod(it, "next")
+		if err != nil {
+			return err
+		}
+		step, err := awaitPromise(ctx, nextPromise)
 		if err != nil {
 			return err
 		}
@@ -386,14 +480,21 @@ func GetCookie(ctx context.Context, name string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if name == "" {
-		return "", ErrInvalidKey
+	if err := validateCookieName(name); err != nil {
+		return "", err
 	}
 	doc := js.Global().Get("document")
 	if doc.IsUndefined() || doc.IsNull() {
 		return "", ErrUnavailable
 	}
-	val, ok := parseCookieHeader(doc.Get("cookie").String(), name)
+	cookieVal, panicVal := jsutil.SafeGet(doc, "cookie")
+	if panicVal != nil {
+		return "", classifyJSError(panicVal)
+	}
+	if cookieVal.Type() != js.TypeString {
+		return "", ErrNotFound
+	}
+	val, ok := parseCookieHeader(cookieVal.String(), name)
 	if !ok {
 		return "", ErrNotFound
 	}
@@ -405,14 +506,17 @@ func SetCookie(ctx context.Context, name, val string, opts CookieOptions) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if name == "" {
-		return ErrInvalidKey
+	cookieStr, err := buildCookieString(name, val, opts)
+	if err != nil {
+		return err
 	}
 	doc := js.Global().Get("document")
 	if doc.IsUndefined() || doc.IsNull() {
 		return ErrUnavailable
 	}
-	doc.Set("cookie", formatCookieString(name, val, opts))
+	if panicVal := jsutil.SafeSet(doc, "cookie", cookieStr); panicVal != nil {
+		return classifyJSError(panicVal)
+	}
 	return nil
 }
 
@@ -472,9 +576,22 @@ func jsPromiseError(v js.Value) error {
 	if v.IsUndefined() || v.IsNull() {
 		return errors.New("storage: promise rejected")
 	}
-	msg := v.Get("message")
-	if msg.Type() == js.TypeString && msg.String() != "" {
-		return errors.New("storage: " + msg.String())
+	if v.Type() == js.TypeObject || v.Type() == js.TypeFunction {
+		if nameVal := v.Get("name"); nameVal.Type() == js.TypeString {
+			switch nameVal.String() {
+			case "NotFoundError":
+				return ErrNotFound
+			case "QuotaExceededError":
+				return ErrQuotaExceeded
+			case "SecurityError":
+				return ErrSecurity
+			case "NotSupportedError":
+				return ErrUnavailable
+			}
+		}
+		if msg := v.Get("message"); msg.Type() == js.TypeString && msg.String() != "" {
+			return errors.New("storage: " + msg.String())
+		}
 	}
 	return errors.New("storage: " + v.String())
 }

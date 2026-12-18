@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -391,6 +392,11 @@ func (s *Server) mutateRouteCreate(routePath, handler, expRev string, dryRun boo
 	snippet := fmt.Sprintf("\trouter.Route(%q, %s),\n", routePath, handler)
 	if len(target.Args) == 0 {
 		snippet = fmt.Sprintf("\n\trouter.Route(%q, %s),\n", routePath, handler)
+	} else {
+		lastEnd := fset.Position(target.Args[len(target.Args)-1].End()).Offset
+		if !hasTrailingComma(src[lastEnd:insertPos]) {
+			snippet = ",\n" + snippet
+		}
 	}
 	edited := applyByteEdit(src, insertPos, insertPos, []byte(snippet))
 	return s.finishASTEdit(routesFile, src, edited, dryRun, map[string]any{"path": routePath, "handler": handler})
@@ -713,8 +719,17 @@ func (s *Server) mutateThemeSet(name, value, expRev string, dryRun bool) (mcpToo
 		if len(maps) == 0 {
 			return toolErr("FW-MCP-TARGET-NOT-FOUND", "no theme map literal found in "+themeFile, "", false, nil), nil
 		}
-		pos := fset.Position(maps[0].Rbrace).Offset
+		cl := maps[0]
+		pos := fset.Position(cl.Rbrace).Offset
 		entry := fmt.Sprintf("\t%q: %q,\n", name, value)
+		if len(cl.Elts) == 0 {
+			entry = "\n" + entry
+		} else {
+			lastEnd := fset.Position(cl.Elts[len(cl.Elts)-1].End()).Offset
+			if !hasTrailingComma(src[lastEnd:pos]) {
+				entry = ",\n" + entry
+			}
+		}
 		edited = applyByteEdit(src, pos, pos, []byte(entry))
 	}
 	return s.finishASTEdit(themeFile, src, edited, dryRun, map[string]any{"name": name, "value": value})
@@ -946,5 +961,21 @@ func isValidGoTypeAST(e ast.Expr) bool {
 		return !n.Incomplete && (n.Fields == nil || len(n.Fields.List) == 0)
 	default:
 		return false
+	}
+}
+
+func hasTrailingComma(between []byte) bool {
+	var s scanner.Scanner
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(between))
+	s.Init(file, between, nil, 0)
+	for {
+		_, tok, _ := s.Scan()
+		if tok == token.EOF {
+			return false
+		}
+		if tok == token.COMMA {
+			return true
+		}
 	}
 }

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GoWebFrameWerks · Pure-Go WebAssembly Framework</title>
+  <meta name="description" content="Pure-Go WebAssembly web framework with zero VDOM, 7-layer typed CSS, streaming SSR, zero-codegen RPC, multi-core Web Workers, and zero external dependencies.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="GoWebFrameWerks — Pure-Go WebAssembly. Zero VDOM. Full-Stack Speed.">
+  <meta property="og:description" content="Interactive 10-example live playground, real headless Chromium benchmarks, and architecture overview built 100% in GoWebFrameWerks.">
+  <meta property="og:image" content="./assets/mascot.jpg">
+  <meta name="theme-color" content="#0B1120">
+  <link rel="icon" type="image/png" href="./assets/logo.png">
+  <link rel="stylesheet" href="./boot.css">
+  <script src="./wasm_exec.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div class="fw-boot">
+      <img class="fw-boot-logo" src="./assets/logo.png" alt="GoWebFrameWerks">
+      <h1 class="fw-boot-title">GoWebFrameWerks v1.0.0</h1>
+      <p class="fw-boot-sub" id="fw-boot-status">Booting pure-Go WebAssembly runtime...</p>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <script src="./boot.js"></script>
+</body>
+</html>

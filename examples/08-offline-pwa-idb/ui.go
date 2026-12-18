@@ -9,7 +9,9 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -33,78 +35,174 @@ var (
 	errCorruptNote = errors.New("offlinepwa: corrupt encoded note")
 
 	pageStyle = css.Style(
-		css.MaxWidth(css.Px(760)),
-		css.MarginAuto(),
-		css.Padding(css.Rem(1.5)),
+		css.MinHeightScreen(),
+		css.Bg("var(--bg)"),
+		css.Color("var(--fg)"),
 		css.FontSans(),
+		css.Padding(css.Var("--space-lg")),
 	)
-	darkThemeStyle = css.Style(
-		css.Bg("#0f172a"),
-		css.Color("#f8fafc"),
-	)
-	lightThemeStyle = css.Style(
-		css.Bg("#ffffff"),
-		css.Color("#0f172a"),
+	shellStyle = css.Style(
+		css.MaxWidth(css.Px(760)),
+		css.MarginX(css.Auto),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-md")),
 	)
 	bannerStyle = css.Style(
 		css.DisplayFlex(),
 		css.JustifyBetween(),
 		css.ItemsCenter(),
-		css.PaddingX(css.Rem(1)),
-		css.PaddingY(css.Rem(0.75)),
-		css.MarginY(css.Rem(0.75)),
-		css.Radius(css.Px(8)),
-		css.Bg("#fef3c7"),
-		css.Color("#92400e"),
+		css.Gap(css.Var("--space-sm")),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--warning-border)"),
+		css.Bg("var(--warning-bg)"),
+		css.Color("var(--warning-fg)"),
+		css.FontSizeSM(),
+	)
+	dangerBannerStyle = css.Style(
+		css.DisplayFlex(),
+		css.JustifyBetween(),
+		css.ItemsCenter(),
+		css.Gap(css.Var("--space-sm")),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--danger)"),
+		css.Bg("var(--danger-bg)"),
+		css.Color("var(--danger-fg)"),
+		css.FontSizeSM(),
 	)
 	headerRowStyle = css.Style(
 		css.DisplayFlex(),
 		css.JustifyBetween(),
 		css.ItemsCenter(),
-		css.Gap(css.Rem(0.75)),
-		css.MarginY(css.Rem(0.75)),
+		css.FlexWrap(),
+		css.Gap(css.Var("--space-sm")),
+		css.Padding(css.Var("--space-md")),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-md")),
+	)
+	headerActionsStyle = css.Style(
+		css.DisplayFlex(),
+		css.ItemsCenter(),
+		css.FlexWrap(),
+		css.Gap(css.Var("--space-sm")),
+	)
+	titleStyle = css.Style(
+		css.FontSize2XL(),
+		css.FontBold(),
+		css.Margin(css.Zero),
+	)
+	mutedTextStyle = css.Style(
+		css.FontSizeSM(),
+		css.Color("var(--muted)"),
+		css.Margin(css.Zero),
 	)
 	badgeOnlineStyle = css.Style(
-		css.PaddingX(css.Rem(0.6)),
-		css.PaddingY(css.Rem(0.25)),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
 		css.RadiusFull(),
-		css.Bg("#dcfce7"),
-		css.Color("#166534"),
+		css.Bg("var(--success-bg)"),
+		css.Color("var(--success-fg)"),
+		css.Border("1px solid var(--success)"),
 		css.FontSizeSM(),
+		css.FontMedium(),
 	)
 	badgeOfflineStyle = css.Style(
-		css.PaddingX(css.Rem(0.6)),
-		css.PaddingY(css.Rem(0.25)),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
 		css.RadiusFull(),
-		css.Bg("#fee2e2"),
-		css.Color("#991b1b"),
+		css.Bg("var(--danger-bg)"),
+		css.Color("var(--danger-fg)"),
+		css.Border("1px solid var(--danger)"),
 		css.FontSizeSM(),
+		css.FontMedium(),
+	)
+	monoBadgeStyle = css.Style(
+		css.FontMono(),
+		css.FontSizeXS(),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.RadiusFull(),
+		css.Bg("var(--surface-alt)"),
+		css.Color("var(--muted)"),
+		css.Border("1px solid var(--border)"),
+	)
+	syncPanelStyle = css.Style(
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-md")),
+		css.Padding(css.Var("--space-md")),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-sm")),
+	)
+	meterTrackStyle = css.Style(
+		css.WidthFull(),
+		css.Height(css.Px(8)),
+		css.RadiusFull(),
+		css.Bg("var(--surface-alt)"),
+		css.Border("1px solid var(--border)"),
+		css.Overflow("hidden"),
+	)
+	meterFillStyle = css.Style(
+		css.HeightFull(),
+		css.Width(css.Var("--sync-progress")),
+		css.Bg("var(--success)"),
+		css.RadiusFull(),
 	)
 	cardStyle = css.Style(
-		css.Padding(css.Rem(0.9)),
-		css.MarginY(css.Rem(0.5)),
-		css.Border("1px solid #cbd5e1"),
-		css.Radius(css.Px(8)),
+		css.Padding(css.Var("--space-md")),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-md")),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-xs")),
+	)
+	notesListStyle = css.Style(
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-sm")),
+		css.Position("relative"),
 	)
 	formStyle = css.Style(
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.6)),
-		css.MarginY(css.Rem(1)),
+		css.Gap(css.Var("--space-sm")),
+		css.Padding(css.Var("--space-md")),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-md")),
 	)
 	inputStyle = css.Style(
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.5)),
-		css.Border("1px solid #94a3b8"),
-		css.Radius(css.Px(6)),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-sm")),
+		css.Bg("var(--surface-alt)"),
+		css.Color("var(--fg)"),
+		css.FontSizeSM(),
+		css.Focus(
+			css.Outline("2px solid var(--accent)"),
+			css.BorderColor("var(--accent)"),
+		),
 	)
 	buttonStyle = css.Style(
-		css.PaddingX(css.Rem(0.9)),
-		css.PaddingY(css.Rem(0.5)),
-		css.Radius(css.Px(6)),
-		css.Bg("#2563eb"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-sm")),
+		css.Radius(css.Var("--radius-sm")),
+		css.Border("1px solid var(--accent)"),
+		css.Bg("var(--accent)"),
 		css.Color("#ffffff"),
+		css.FontSizeSM(),
+		css.FontMedium(),
 		css.CursorPointer(),
+		css.Hover(css.Bg("var(--accent-hover)")),
+		css.FocusVisible(css.Outline("2px solid var(--accent)")),
 	)
 )
 
@@ -212,10 +310,10 @@ func DBMigrations() []idb.Migration {
 		{
 			Version: 1,
 			Up: func(u *idb.Upgrader) error {
-				if err := u.CreateStore(idb.StoreSchema{Name: notesStore, KeyPath: "id"}); err != nil {
+				if err := u.CreateStore(idb.StoreSchema{Name: notesStore}); err != nil {
 					return err
 				}
-				return u.CreateStore(idb.StoreSchema{Name: metaStore, KeyPath: "key"})
+				return u.CreateStore(idb.StoreSchema{Name: metaStore})
 			},
 		},
 		{
@@ -290,7 +388,57 @@ func NewNotesQueue(
 func NewApp() *app.App {
 	mux := router.New()
 	mux.Handle("/", notesPage)
-	return app.New(mux, app.WithBuildHash(appBuildHash))
+	return app.New(
+		mux,
+		app.WithBuildHash(appBuildHash),
+		app.WithGlobalCSS(
+			css.Reset(css.BoxSizing("border-box")),
+			css.RootVars(
+				css.VarDecl{Name: "--bg", Value: "#f8fafc"},
+				css.VarDecl{Name: "--surface", Value: "#ffffff"},
+				css.VarDecl{Name: "--surface-alt", Value: "#f1f5f9"},
+				css.VarDecl{Name: "--border", Value: "#cbd5e1"},
+				css.VarDecl{Name: "--fg", Value: "#0f172a"},
+				css.VarDecl{Name: "--muted", Value: "#475569"},
+				css.VarDecl{Name: "--accent", Value: "#2563eb"},
+				css.VarDecl{Name: "--accent-hover", Value: "#1d4ed8"},
+				css.VarDecl{Name: "--success", Value: "#16a34a"},
+				css.VarDecl{Name: "--success-bg", Value: "#dcfce7"},
+				css.VarDecl{Name: "--success-fg", Value: "#166534"},
+				css.VarDecl{Name: "--danger", Value: "#dc2626"},
+				css.VarDecl{Name: "--danger-bg", Value: "#fee2e2"},
+				css.VarDecl{Name: "--danger-fg", Value: "#991b1b"},
+				css.VarDecl{Name: "--warning-bg", Value: "#fef3c7"},
+				css.VarDecl{Name: "--warning-fg", Value: "#92400e"},
+				css.VarDecl{Name: "--warning-border", Value: "#f59e0b"},
+				css.VarDecl{Name: "--space-xs", Value: "0.25rem"},
+				css.VarDecl{Name: "--space-sm", Value: "0.65rem"},
+				css.VarDecl{Name: "--space-md", Value: "1rem"},
+				css.VarDecl{Name: "--space-lg", Value: "1.5rem"},
+				css.VarDecl{Name: "--radius-sm", Value: "6px"},
+				css.VarDecl{Name: "--radius-md", Value: "10px"},
+			),
+			css.Theme(`[data-theme="dark"]`,
+				css.VarDecl{Name: "--bg", Value: "#0b1120"},
+				css.VarDecl{Name: "--surface", Value: "#111827"},
+				css.VarDecl{Name: "--surface-alt", Value: "#1e293b"},
+				css.VarDecl{Name: "--border", Value: "#334155"},
+				css.VarDecl{Name: "--fg", Value: "#f8fafc"},
+				css.VarDecl{Name: "--muted", Value: "#94a3b8"},
+				css.VarDecl{Name: "--accent", Value: "#3b82f6"},
+				css.VarDecl{Name: "--accent-hover", Value: "#60a5fa"},
+				css.VarDecl{Name: "--success", Value: "#4ade80"},
+				css.VarDecl{Name: "--success-bg", Value: "#052e16"},
+				css.VarDecl{Name: "--success-fg", Value: "#86efac"},
+				css.VarDecl{Name: "--danger", Value: "#f87171"},
+				css.VarDecl{Name: "--danger-bg", Value: "#450a0a"},
+				css.VarDecl{Name: "--danger-fg", Value: "#fecaca"},
+				css.VarDecl{Name: "--warning-bg", Value: "#451a03"},
+				css.VarDecl{Name: "--warning-fg", Value: "#fde68a"},
+				css.VarDecl{Name: "--warning-border", Value: "#d97706"},
+			),
+		),
+	)
 }
 
 func defaultNoteSend(_ context.Context, _ pwa.QueuedMutation[Note]) pwa.MutationSendResult {
@@ -300,6 +448,7 @@ func defaultNoteSend(_ context.Context, _ pwa.QueuedMutation[Note]) pwa.Mutation
 func notesPage(ctx context.Context, _ *router.Context) h.Node {
 	theme := storage.LocalSignal(ctx, "ex08:theme", "light")
 	online := pwa.Online(ctx)
+	reducedMotion := anim.MotionPreference(ctx)
 
 	reg, _ := pwa.Register(ctx, "/sw.js")
 	var updateAvail rx.Read[bool] = rx.Const(false)
@@ -320,8 +469,63 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 	bodyInput := rx.New("")
 	nextID := rx.New(1)
 
+	syncSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
+		pending := 0
+		if mq != nil {
+			pending = mq.PendingCount(t)
+		}
+		if !online.Get(t) {
+			pct := 40.0 - float64(pending)*8.0
+			if pct < 12.0 {
+				pct = 12.0
+			}
+			return pct
+		}
+		if pending == 0 {
+			return 100.0
+		}
+		pct := 100.0 - float64(pending)*20.0
+		if pct < 20.0 {
+			pct = 20.0
+		}
+		return pct
+	})
+
+	bannerTransition := anim.Transition{
+		Enter: []anim.Keyframe{
+			{"opacity": "0", "transform": "translateY(-8px)"},
+			{"opacity": "1", "transform": "translateY(0px)"},
+		},
+		Exit: []anim.Keyframe{
+			{"opacity": "1", "transform": "translateY(0px)"},
+			{"opacity": "0", "transform": "translateY(-8px)"},
+		},
+		Duration: 200 * time.Millisecond,
+		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
+	}
+
+	noteFlipOpts := anim.FLIPOpts{
+		Duration:  220 * time.Millisecond,
+		Easing:    "cubic-bezier(0.2, 0, 0, 1)",
+		PopLayout: true,
+		Enter: &anim.Transition{
+			Enter: []anim.Keyframe{
+				{"opacity": "0", "transform": "translateY(6px)"},
+				{"opacity": "1", "transform": "translateY(0px)"},
+			},
+			Duration: 180 * time.Millisecond,
+		},
+		Exit: &anim.Transition{
+			Exit: []anim.Keyframe{
+				{"opacity": "1", "transform": "scale(1)"},
+				{"opacity": "0", "transform": "scale(0.96)"},
+			},
+			Duration: 160 * time.Millisecond,
+		},
+	}
+
 	rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) {
-		if online.Get(t) && mq != nil && mq.PendingCount(rx.Untracked) > 0 {
+		if online.Get(t) && mq != nil && mq.PendingCount(rx.Untracked()) > 0 {
 			app.Go(effCtx, func(bg context.Context) {
 				_ = mq.Flush(bg)
 			})
@@ -342,7 +546,10 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 			Version: 1,
 		}
 		if db != nil {
-			_ = SaveNoteTx(ctx, db, n)
+			noteCopy := n
+			app.Go(ctx, func(bg context.Context) {
+				_ = SaveNoteTx(bg, db, noteCopy)
+			})
 		}
 		notesList.Append(n)
 		if mq != nil {
@@ -360,116 +567,159 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 	return h.Main(
 		head.Title("Offline-First Notes — GoWebFrameWerks"),
 		pageStyle,
-		css.When(func(t *rx.Track) bool { return theme.Get(t) == "dark" }, css.Bg("#0f172a"), css.Color("#f8fafc")),
-		h.IfElse(
-			func(t *rx.Track) bool { return theme.Get(t) == "dark" },
-			func(_ context.Context) h.Node { return h.Div(darkThemeStyle, h.Data("theme", "dark")) },
-			func(_ context.Context) h.Node { return h.Div(lightThemeStyle, h.Data("theme", "light")) },
-		),
-		h.If(
-			func(t *rx.Track) bool { return updateAvail.Get(t) },
-			func(_ context.Context) h.Node {
+		h.BindAttr("data-theme", theme.Get),
+		h.Div(
+			shellStyle,
+			anim.Presence(updateAvail.Get, bannerTransition, func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
 				return h.Div(
 					h.TestID("update-banner"),
 					bannerStyle,
-					h.Span(h.Text("A new version of Offline Notes is ready.")),
+					h.Span(h.T("A new version of Offline Notes is ready.")),
 					h.Button(
 						h.TestID("apply-update"),
 						h.Type("button"),
 						buttonStyle,
-						h.Text("Update Now"),
-						h.OnClick(func(_ h.Event) {
+						h.T("Update Now"),
+						h.Click(func() {
 							if reg != nil {
 								_ = reg.ApplyUpdate(ctx)
 							}
 						}),
 					),
 				)
-			},
-		),
-		h.Header(
-			headerRowStyle,
-			h.H1(h.Text("Offline-First Notes")),
+			}),
+			anim.Presence(
+				func(t *rx.Track) bool { return !online.Get(t) },
+				bannerTransition,
+				func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
+					return h.Div(
+						h.TestID("offline-banner"),
+						bannerStyle,
+						h.Span(h.T("You are offline — notes are persisted locally in IndexedDB and queued for replay.")),
+					)
+				},
+			),
+			anim.Presence(
+				func(t *rx.Track) bool { return mq != nil && mq.DeadLetterCount(t) > 0 },
+				bannerTransition,
+				func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
+					return h.Div(
+						h.TestID("conflict-banner"),
+						dangerBannerStyle,
+						h.Span(h.T("Sync conflicts require attention in the mutation queue.")),
+					)
+				},
+			),
+			h.Header(
+				headerRowStyle,
+				h.H1(titleStyle, h.T("Offline-First Notes")),
+				h.Div(
+					headerActionsStyle,
+					h.Span(
+						monoBadgeStyle,
+						h.BindText(func(t *rx.Track) string {
+							if reducedMotion.Get(t) {
+								return "motion: reduced"
+							}
+							return "motion: full"
+						}),
+					),
+					h.IfElse(
+						func(t *rx.Track) bool { return online.Get(t) },
+						func(_ context.Context) h.Node {
+							return h.Span(h.TestID("net-status"), badgeOnlineStyle, h.T("Online"))
+						},
+						func(_ context.Context) h.Node {
+							return h.Span(h.TestID("net-status"), badgeOfflineStyle, h.T("Offline"))
+						},
+					),
+					h.Button(
+						h.TestID("theme-toggle"),
+						h.Type("button"),
+						buttonStyle,
+						h.BindText(func(t *rx.Track) string {
+							if theme.Get(t) == "dark" {
+								return "Theme: Dark"
+							}
+							return "Theme: Light"
+						}),
+						h.Click(func() {
+							theme.Update(func(cur string) string {
+								if cur == "dark" {
+									return "light"
+								}
+								return "dark"
+							})
+						}),
+					),
+				),
+			),
 			h.Div(
-				h.IfElse(
-					func(t *rx.Track) bool { return online.Get(t) },
-					func(_ context.Context) h.Node {
-						return h.Span(h.TestID("net-status"), badgeOnlineStyle, h.Text("Online"))
-					},
-					func(_ context.Context) h.Node {
-						return h.Span(h.TestID("net-status"), badgeOfflineStyle, h.Text("Offline"))
-					},
+				syncPanelStyle,
+				h.P(
+					mutedTextStyle,
+					h.TestID("queue-stats"),
+					h.T("Pending sync: "),
+					h.BindInt(func(t *rx.Track) int {
+						if mq == nil {
+							return 0
+						}
+						return mq.PendingCount(t)
+					}),
+					h.T(" | Dead letters: "),
+					h.BindInt(func(t *rx.Track) int {
+						if mq == nil {
+							return 0
+						}
+						return mq.DeadLetterCount(t)
+					}),
+				),
+				h.Div(
+					meterTrackStyle,
+					h.Div(
+						meterFillStyle,
+						css.When(
+							func(t *rx.Track) bool { return !online.Get(t) },
+							css.Bg("var(--warning-border)"),
+						),
+						css.BindPercent("--sync-progress", syncSpring.Get),
+					),
+				),
+			),
+			h.Form(
+				formStyle,
+				h.Submit(func() { saveNote() }),
+				h.Input(
+					h.TestID("note-title"),
+					h.Type("text"),
+					h.Placeholder("Note title"),
+					inputStyle,
+					h.BindValue(titleInput),
+				),
+				h.Textarea(
+					h.TestID("note-body"),
+					h.Placeholder("Write offline note..."),
+					inputStyle,
+					h.BindValue(bodyInput),
 				),
 				h.Button(
-					h.TestID("theme-toggle"),
-					h.Type("button"),
+					h.TestID("save-note"),
+					h.Type("submit"),
 					buttonStyle,
-					h.BindText(func(t *rx.Track) string {
-						if theme.Get(t) == "dark" {
-							return "Theme: Dark"
-						}
-						return "Theme: Light"
-					}),
-					h.OnClick(func(_ h.Event) {
-						theme.Update(func(cur string) string {
-							if cur == "dark" {
-								return "light"
-							}
-							return "dark"
-						})
-					}),
+					h.T("Save Note"),
 				),
 			),
-		),
-		h.P(
-			h.TestID("queue-stats"),
-			h.Text("Pending sync: "),
-			h.BindInt(func(t *rx.Track) int {
-				if mq == nil {
-					return 0
-				}
-				return mq.PendingCount(t)
-			}),
-			h.Text(" | Dead letters: "),
-			h.BindInt(func(t *rx.Track) int {
-				if mq == nil {
-					return 0
-				}
-				return mq.DeadLetterCount(t)
-			}),
-		),
-		h.Form(
-			formStyle,
-			h.OnSubmit(func(_ h.Event) { saveNote() }, h.Prevent()),
-			h.Input(
-				h.TestID("note-title"),
-				h.Type("text"),
-				h.Placeholder("Note title"),
-				inputStyle,
-				h.BindValue(titleInput),
+			h.Section(
+				notesListStyle,
+				h.TestID("notes-list"),
+				anim.ForFLIP(notesList, noteFlipOpts, func(_ context.Context, item rx.Read[Note], _ rx.Read[int]) h.Node {
+					return h.Article(
+						cardStyle,
+						h.H2(h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
+						h.P(mutedTextStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).Body })),
+					)
+				}),
 			),
-			h.Textarea(
-				h.TestID("note-body"),
-				h.Placeholder("Write offline note..."),
-				inputStyle,
-				h.BindValue(bodyInput),
-			),
-			h.Button(
-				h.TestID("save-note"),
-				h.Type("submit"),
-				buttonStyle,
-				h.Text("Save Note"),
-			),
-		),
-		h.Section(
-			h.TestID("notes-list"),
-			h.For(notesList, func(_ context.Context, item rx.Read[Note], _ rx.Read[int]) h.Node {
-				return h.Article(
-					cardStyle,
-					h.H2(h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
-					h.P(h.BindText(func(t *rx.Track) string { return item.Get(t).Body })),
-				)
-			}),
 		),
 	)
 }

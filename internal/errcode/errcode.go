@@ -21,6 +21,7 @@ const (
 	ParallelDupTask     Code = "FW-PARALLEL-DUP-TASK"
 	ParallelWorkerDied  Code = "FW-PARALLEL-WORKER-DIED"
 	ParallelCOIRequired Code = "FW-PARALLEL-COI-REQUIRED"
+	ParallelFallback    Code = "FW-PARALLEL-FALLBACK"
 
 	// Hydration & SSR (app)
 	HydrateMismatch    Code = "FW-HYDRATE-MISMATCH"
@@ -63,10 +64,14 @@ const (
 	MCPAmbiguousTarget   Code = "FW-MCP-AMBIGUOUS-TARGET"
 	MCPASTVerify         Code = "FW-MCP-AST-VERIFY"
 	VetGlobalSignal      Code = "FW-VET-GLOBAL-SIGNAL"
+	VetEffectSSR         Code = "FW-VET-EFFECT-SSR"
 
 	// Concurrency (app)
 	ConcPanic Code = "FW-CONC-PANIC"
 	ConcLeak  Code = "FW-CONC-LEAK"
+
+	// Validation (validate)
+	ValidatePattern Code = "FW-VALIDATE-PATTERN"
 )
 
 // Spec describes static metadata for one canonical error code.
@@ -89,6 +94,7 @@ var catalog = []Spec{
 	{ParallelDupTask, "parallel", "Duplicate or invalid parallel task name", "Use a unique valid task identifier in parallel.Define / DefineStream.", false},
 	{ParallelWorkerDied, "parallel", "Parallel worker crashed or terminated unexpectedly", "Check worker panic logs; the pool restarts crashed workers automatically.", true},
 	{ParallelCOIRequired, "parallel", "SharedArrayBuffer requires cross-origin isolation", "Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable).", true},
+	{ParallelFallback, "parallel", "Parallel pool fell back from Web Workers to main-thread goroutines", "Load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution.", true},
 
 	{HydrateMismatch, "hydrate", "SSR DOM did not match client hydration tree", "Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount.", true},
 	{HydrateVersionSkew, "hydrate", "SSR build hash differs from loaded Wasm binary", "Falling back to clean CSR mount; reload page to sync client and server versions.", true},
@@ -124,9 +130,12 @@ var catalog = []Spec{
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true},
+	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true},
 
 	{ConcPanic, "conc", "Recovered panic inside app.Go or event boundary", "Fix the panic root cause; ErrorBoundary contained the crash.", true},
 	{ConcLeak, "conc", "Leaked reactive Owner, JS listener, worker, or goroutine detected", "Ensure async resources attach to component ctx and release on disposal.", true},
+
+	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true},
 }
 
 var byCode = func() map[Code]Spec {

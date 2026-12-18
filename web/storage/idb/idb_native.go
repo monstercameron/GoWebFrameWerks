@@ -4,7 +4,6 @@ package idb
 
 import (
 	"context"
-	"sort"
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -14,25 +13,10 @@ type managerCtxKey struct{}
 
 // Manager is an isolated in-memory IndexedDB simulator for native tests.
 type Manager struct {
-	mu  sync.Mutex
-	dbs map[string]*memDBData
-}
-
-type memDBData struct {
-	mu      sync.RWMutex
-	version int
-	stores  map[string]*memStore
-}
-
-type memStore struct {
-	schema  StoreSchema
-	records map[string][]byte
-	indexes map[string]*memIndex
-}
-
-type memIndex struct {
-	schema  IndexSchema
-	entries map[string][]string // indexKey -> []primaryKey
+	mu       sync.Mutex
+	dbs      map[string]*memDBData
+	fallback map[string]*memDBData
+	openErr  error
 }
 
 var defaultManager = NewMemoryManager()
@@ -40,7 +24,8 @@ var defaultManager = NewMemoryManager()
 // NewMemoryManager creates a new isolated in-memory IndexedDB Manager.
 func NewMemoryManager() *Manager {
 	return &Manager{
-		dbs: make(map[string]*memDBData),
+		dbs:      make(map[string]*memDBData),
+		fallback: make(map[string]*memDBData),
 	}
 }
 
@@ -52,6 +37,18 @@ func WithManager(ctx context.Context, m *Manager) context.Context {
 	return context.WithValue(ctx, managerCtxKey{}, m)
 }
 
+// SetOpenError injects a simulated Open error (e.g. ErrUnavailable or ErrSecurity)
+// on m so native tests can deterministically exercise OpenWithFallback degradation.
+// Pass nil to clear.
+func (m *Manager) SetOpenError(err error) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.openErr = err
+	m.mu.Unlock()
+}
+
 func managerFromContext(ctx context.Context) *Manager {
 	if ctx != nil {
 		if m, ok := ctx.Value(managerCtxKey{}).(*Manager); ok && m != nil {
@@ -59,32 +56,6 @@ func managerFromContext(ctx context.Context) *Manager {
 		}
 	}
 	return defaultManager
-}
-
-func cloneStore(s *memStore) *memStore {
-	cp := &memStore{
-		schema:  s.schema,
-		records: make(map[string][]byte, len(s.records)),
-		indexes: make(map[string]*memIndex, len(s.indexes)),
-	}
-	for k, v := range s.records {
-		b := make([]byte, len(v))
-		copy(b, v)
-		cp.records[k] = b
-	}
-	for name, idx := range s.indexes {
-		idxCp := &memIndex{
-			schema:  idx.schema,
-			entries: make(map[string][]string, len(idx.entries)),
-		}
-		for ik, pks := range idx.entries {
-			pksCp := make([]string, len(pks))
-			copy(pksCp, pks)
-			idxCp.entries[ik] = pksCp
-		}
-		cp.indexes[name] = idxCp
-	}
-	return cp
 }
 
 // DB represents an opened IndexedDB database.
@@ -103,92 +74,62 @@ type Upgrader struct {
 
 // CreateStore creates a new object store.
 func (u *Upgrader) CreateStore(s StoreSchema) error {
-	if s.Name == "" {
-		return ErrInvalidName
-	}
-	if _, exists := u.stores[s.Name]; exists {
-		return ErrStoreExists
-	}
-	u.stores[s.Name] = &memStore{
-		schema:  s,
-		records: make(map[string][]byte),
-		indexes: make(map[string]*memIndex),
-	}
-	return nil
+	return memCreateStore(u.stores, s)
 }
 
 // DeleteStore deletes an existing object store.
 func (u *Upgrader) DeleteStore(name string) error {
-	if _, exists := u.stores[name]; !exists {
-		return ErrNotFound
-	}
-	delete(u.stores, name)
-	return nil
+	return memDeleteStore(u.stores, name)
 }
 
 // AddIndex creates a secondary index on store.
 func (u *Upgrader) AddIndex(store string, idx IndexSchema) error {
-	st, ok := u.stores[store]
-	if !ok {
-		return ErrNotFound
-	}
-	if idx.Name == "" {
-		return ErrInvalidName
-	}
-	if _, exists := st.indexes[idx.Name]; exists {
-		return ErrIndexExists
-	}
-	st.indexes[idx.Name] = &memIndex{
-		schema:  idx,
-		entries: make(map[string][]string),
-	}
-	return nil
+	return memAddIndex(u.stores, store, idx)
 }
 
 // DeleteIndex removes a secondary index from store.
 func (u *Upgrader) DeleteIndex(store, name string) error {
-	st, ok := u.stores[store]
-	if !ok {
-		return ErrNotFound
-	}
-	if _, exists := st.indexes[name]; !exists {
-		return ErrNotFound
-	}
-	delete(st.indexes, name)
-	return nil
+	return memDeleteIndex(u.stores, store, name)
 }
 
 // Backfill iterates all records in store and updates or deletes them via fn.
 // If fn returns (newVal, true, nil), the record is updated; if (_, false, nil), it is kept unchanged.
 func (u *Upgrader) Backfill(store string, fn func(key string, val []byte) ([]byte, bool, error)) error {
-	st, ok := u.stores[store]
-	if !ok {
-		return ErrNotFound
-	}
-	if fn == nil {
-		return nil
-	}
-	keys := make([]string, 0, len(st.records))
-	for k := range st.records {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		updated, changed, err := fn(k, st.records[k])
-		if err != nil {
-			return err
+	return memBackfill(u.stores, store, fn)
+}
+
+func openMemDB(data *memDBData, name string, opts OpenOpts) (*DB, error) {
+	data.mu.Lock()
+	defer data.mu.Unlock()
+
+	targetVer := len(opts.Migrations)
+	if targetVer > data.version {
+		staged := make(map[string]*memStore, len(data.stores))
+		for k, s := range data.stores {
+			staged[k] = cloneStore(s)
 		}
-		if changed {
-			cp := make([]byte, len(updated))
-			copy(cp, updated)
-			st.records[k] = cp
+		up := &Upgrader{stores: staged}
+		for v := data.version; v < targetVer; v++ {
+			if err := opts.Migrations[v].Up(up); err != nil {
+				return nil, migrationError{err: err}
+			}
 		}
+		data.stores = staged
+		data.version = targetVer
 	}
-	return nil
+
+	return &DB{
+		name:     name,
+		data:     data,
+		outdated: rx.New(false),
+	}, nil
 }
 
 // Open opens or upgrades the named database in the context's Manager.
 func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -202,6 +143,11 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 
 	mgr := managerFromContext(ctx)
 	mgr.mu.Lock()
+	if mgr.openErr != nil {
+		err := mgr.openErr
+		mgr.mu.Unlock()
+		return nil, err
+	}
 	data, ok := mgr.dbs[name]
 	if !ok {
 		data = &memDBData{
@@ -211,30 +157,40 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 	}
 	mgr.mu.Unlock()
 
-	data.mu.Lock()
-	defer data.mu.Unlock()
+	return openMemDB(data, name, opts)
+}
 
-	targetVer := len(opts.Migrations)
-	if targetVer > data.version {
-		staged := make(map[string]*memStore, len(data.stores))
-		for k, s := range data.stores {
-			staged[k] = cloneStore(s)
-		}
-		up := &Upgrader{stores: staged}
-		for v := data.version; v < targetVer; v++ {
-			if err := opts.Migrations[v].Up(up); err != nil {
-				return nil, err
-			}
-		}
-		data.stores = staged
-		data.version = targetVer
+// OpenWithFallback calls Open and, if IndexedDB is unavailable or blocked by
+// private-browsing/security errors, degrades gracefully to an in-memory DB
+// running the exact same migrations and returns (db, true, nil).
+func OpenWithFallback(ctx context.Context, name string, opts OpenOpts) (db *DB, degraded bool, err error) {
+	db, err = Open(ctx, name, opts)
+	if err == nil {
+		return db, false, nil
+	}
+	if !isFallbackOpenError(err) {
+		return nil, false, err
 	}
 
-	return &DB{
-		name:     name,
-		data:     data,
-		outdated: rx.New(false),
-	}, nil
+	mgr := managerFromContext(ctx)
+	mgr.mu.Lock()
+	if mgr.fallback == nil {
+		mgr.fallback = make(map[string]*memDBData)
+	}
+	data, ok := mgr.fallback[name]
+	if !ok {
+		data = &memDBData{
+			stores: make(map[string]*memStore),
+		}
+		mgr.fallback[name] = data
+	}
+	mgr.mu.Unlock()
+
+	db, err = openMemDB(data, name, opts)
+	if err != nil {
+		return nil, false, err
+	}
+	return db, true, nil
 }
 
 // Close closes the database handle.
@@ -288,6 +244,10 @@ type Fut[T any] struct {
 	done bool
 }
 
+func (f *Fut[T]) immediateErr() error {
+	return f.err
+}
+
 func (f *Fut[T]) then(tx *Tx, fn func(T) error) {
 	tx.enqueue(func() {
 		if f.err != nil {
@@ -301,6 +261,9 @@ func (f *Fut[T]) then(tx *Tx, fn func(T) error) {
 }
 
 func (db *DB) runTx(ctx context.Context, writable bool, stores []string, fn func(tx *Tx) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -326,7 +289,7 @@ func (db *DB) runTx(ctx context.Context, writable bool, stores []string, fn func
 		db.data.mu.Lock()
 		defer db.data.mu.Unlock()
 
-		staged := make(map[string]*memStore, len(db.data.stores))
+		staged := make(map[string]*memStore, len(stores))
 		for _, name := range stores {
 			st, ok := db.data.stores[name]
 			if !ok {
@@ -432,12 +395,10 @@ func TxDelete(tx *Tx, store, key string) *Fut[struct{}] {
 		f.err = ErrClosed
 		return f
 	}
-	st, ok := tx.stores[store]
-	if !ok {
-		f.err = ErrNotFound
+	if err := memDelete(tx.stores, store, key); err != nil {
+		f.err = err
 		return f
 	}
-	delete(st.records, key)
 	f.done = true
 	return f
 }
@@ -449,28 +410,10 @@ func TxPutIndex(tx *Tx, store, indexName, indexKey, primaryKey string) *Fut[stru
 		f.err = ErrClosed
 		return f
 	}
-	st, ok := tx.stores[store]
-	if !ok {
-		f.err = ErrNotFound
+	if err := memPutIndex(tx.stores, store, indexName, indexKey, primaryKey); err != nil {
+		f.err = err
 		return f
 	}
-	idx, ok := st.indexes[indexName]
-	if !ok {
-		f.err = ErrNotFound
-		return f
-	}
-	existing := idx.entries[indexKey]
-	if idx.schema.Unique && len(existing) > 0 && existing[0] != primaryKey {
-		f.err = ErrConstraint
-		return f
-	}
-	for _, pk := range existing {
-		if pk == primaryKey {
-			f.done = true
-			return f
-		}
-	}
-	idx.entries[indexKey] = append(existing, primaryKey)
 	f.done = true
 	return f
 }
@@ -482,22 +425,12 @@ func TxGetByIndex[T any](tx *Tx, store, indexName, indexKey string, codec ...Cod
 		f.err = ErrClosed
 		return f
 	}
-	st, ok := tx.stores[store]
-	if !ok {
-		f.err = ErrNotFound
+	pk, err := memLookupIndex(tx.stores, store, indexName, indexKey)
+	if err != nil {
+		f.err = err
 		return f
 	}
-	idx, ok := st.indexes[indexName]
-	if !ok {
-		f.err = ErrNotFound
-		return f
-	}
-	pks := idx.entries[indexKey]
-	if len(pks) == 0 {
-		f.err = ErrNotFound
-		return f
-	}
-	return TxGet[T](tx, store, pks[0], codec...)
+	return TxGet[T](tx, store, pk, codec...)
 }
 
 // TxCount counts records in store inside tx.
@@ -513,6 +446,42 @@ func TxCount(tx *Tx, store string) *Fut[int] {
 		return f
 	}
 	f.val = len(st.records)
+	f.done = true
+	return f
+}
+
+// GetAllKeys reads all keys from store inside tx in ascending lexicographical order
+// without yielding to the event loop.
+func GetAllKeys(tx *Tx, store string) *Fut[[]string] {
+	f := &Fut[[]string]{}
+	if tx == nil {
+		f.err = ErrClosed
+		return f
+	}
+	keys, err := memGetAllKeys(tx.stores, store)
+	if err != nil {
+		f.err = err
+		return f
+	}
+	f.val = keys
+	f.done = true
+	return f
+}
+
+// GetAll reads and decodes all records from store inside tx ordered by ascending key
+// without yielding to the event loop.
+func GetAll[T any](tx *Tx, store string, codecs ...Codec[T]) *Fut[[]T] {
+	f := &Fut[[]T]{}
+	if tx == nil {
+		f.err = ErrClosed
+		return f
+	}
+	vals, err := memGetAll(tx.stores, store, codecs)
+	if err != nil {
+		f.err = err
+		return f
+	}
+	f.val = vals
 	f.done = true
 	return f
 }

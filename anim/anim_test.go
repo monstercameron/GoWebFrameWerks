@@ -88,7 +88,7 @@ func TestMotionPreference(t *testing.T) {
 	prefReduced := MotionPreference(ctxReduced)
 
 	var observed bool
-	rx.Watch(ctxReduced, func(tr *rx.Track) {
+	rx.WatchSync(ctxReduced, func(tr *rx.Track) {
 		observed = prefReduced.Get(tr)
 	})
 	if !observed {
@@ -118,27 +118,27 @@ func TestSpringSignalConvergenceAndStep(t *testing.T) {
 	spring := NewSpringSignal(ctx, SpringDefault, target.Get)
 
 	var trackedVal float64
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		trackedVal = spring.Get(tr)
 	})
 	if trackedVal != 0 {
 		t.Fatalf("initial Get: got %v, want 0", trackedVal)
 	}
-	if !spring.Settled(rx.Untracked) {
+	if !spring.Settled(rx.Untracked()) {
 		t.Fatalf("initial Settled: got false, want true")
 	}
 
 	// Move target to 100 and step deterministically via SpringSignal.Step.
 	target.Set(100.0)
-	if spring.Settled(rx.Untracked) {
+	if spring.Settled(rx.Untracked()) {
 		t.Fatalf("after target change Settled: got true, want false")
 	}
 
-	for i := 0; i < 300 && !spring.Settled(rx.Untracked); i++ {
+	for i := 0; i < 300 && !spring.Settled(rx.Untracked()); i++ {
 		spring.Step(16.67)
 	}
 
-	if !spring.Settled(rx.Untracked) {
+	if !spring.Settled(rx.Untracked()) {
 		t.Fatalf("spring did not settle within 300 frames (pos=%v)", spring.Peek())
 	}
 	if trackedVal != 100.0 {
@@ -147,7 +147,7 @@ func TestSpringSignalConvergenceAndStep(t *testing.T) {
 
 	// Small target change within precision settles immediately.
 	target.Set(100.001)
-	if !spring.Settled(rx.Untracked) {
+	if !spring.Settled(rx.Untracked()) {
 		t.Fatalf("tiny target change within precision should stay settled")
 	}
 }
@@ -196,7 +196,7 @@ func TestSpringSignalSetVelocitySnapAndDispose(t *testing.T) {
 
 	// Inject velocity.
 	spring.SetVelocity(200.0)
-	if spring.Settled(rx.Untracked) {
+	if spring.Settled(rx.Untracked()) {
 		t.Fatalf("after SetVelocity Settled: got true, want false")
 	}
 	if got := sched.ActiveCount(); got != 1 {
@@ -212,7 +212,7 @@ func TestSpringSignalSetVelocitySnapAndDispose(t *testing.T) {
 	if got := spring.Peek(); got != 75.0 {
 		t.Fatalf("after Snap(75) Peek: got %v, want 75", got)
 	}
-	if !spring.Settled(rx.Untracked) {
+	if !spring.Settled(rx.Untracked()) {
 		t.Fatalf("after Snap Settled: got false, want true")
 	}
 	if got := sched.ActiveCount(); got != 0 {
@@ -246,12 +246,12 @@ func TestSpringSignalReducedMotion(t *testing.T) {
 	// Start moving, then enable reduced motion mid-flight.
 	target.Set(100.0)
 	spring.Step(16.67)
-	if spring.Settled(rx.Untracked) {
+	if spring.Settled(rx.Untracked()) {
 		t.Fatalf("expected unsettled mid-flight")
 	}
 
 	reduced.Set(true)
-	if !spring.Settled(rx.Untracked) {
+	if !spring.Settled(rx.Untracked()) {
 		t.Fatalf("expected immediate settle when reduced motion enabled")
 	}
 	if got := spring.Peek(); got != 100.0 {
@@ -267,7 +267,7 @@ func TestSpringSignalReducedMotion(t *testing.T) {
 		t.Fatalf("expected instant snap to 250, got %v", got)
 	}
 	spring.SetVelocity(500.0)
-	if !spring.Settled(rx.Untracked) {
+	if !spring.Settled(rx.Untracked()) {
 		t.Fatalf("SetVelocity under reduced motion should remain settled")
 	}
 }
@@ -311,7 +311,7 @@ func TestPresenceLifecycleAndMidExitReversal(t *testing.T) {
 	node := Presence(show.Get, tr, func(_ context.Context, phase rx.Read[Phase]) h.Node {
 		mountCount++
 		capturedPhase = phase
-		return h.Div(h.Text("modal"))
+		return h.Div(h.T("modal"))
 	})
 
 	cond, ok := node.(*view.CondNode)
@@ -320,13 +320,13 @@ func TestPresenceLifecycleAndMidExitReversal(t *testing.T) {
 	}
 
 	// Initially hidden.
-	if cond.When(rx.Untracked) {
+	if cond.When(rx.Untracked()) {
 		t.Fatalf("initial When: got true, want false")
 	}
 
 	// Show -> Entering.
 	show.Set(true)
-	if !cond.When(rx.Untracked) {
+	if !cond.When(rx.Untracked()) {
 		t.Fatalf("after show=true When: got false, want true")
 	}
 
@@ -370,10 +370,10 @@ func TestPresenceLifecycleAndMidExitReversal(t *testing.T) {
 
 	mockEl := newMockElHandle(view.Rect{Width: 100, Height: 40})
 	mountHook.Fn(branchCtx, mockEl)
-	if inertAttr.Eval(rx.Untracked) {
+	if inertAttr.Eval(rx.Untracked()) {
 		t.Fatalf("inert during entering: got true, want false")
 	}
-	if got := ariaAttr.Eval(rx.Untracked); got != "" {
+	if got := ariaAttr.Eval(rx.Untracked()); got != "" {
 		t.Fatalf("aria-hidden during entering: got %q, want empty", got)
 	}
 
@@ -382,22 +382,22 @@ func TestPresenceLifecycleAndMidExitReversal(t *testing.T) {
 	_ = st
 	// Trigger exit -> Exiting (remains mounted, inert + aria-hidden="true").
 	show.Set(false)
-	if !cond.When(rx.Untracked) {
+	if !cond.When(rx.Untracked()) {
 		t.Fatalf("during exit When: got false, want true (must stay mounted)")
 	}
 	if got := capturedPhase.Peek(); got != PhaseExiting {
 		t.Fatalf("phase during exit: got %v, want exiting", got)
 	}
-	if !inertAttr.Eval(rx.Untracked) {
+	if !inertAttr.Eval(rx.Untracked()) {
 		t.Fatalf("inert during exiting: got false, want true")
 	}
-	if got := ariaAttr.Eval(rx.Untracked); got != "true" {
+	if got := ariaAttr.Eval(rx.Untracked()); got != "true" {
 		t.Fatalf("aria-hidden during exiting: got %q, want %q", got, "true")
 	}
 
 	// Mid-exit reversal: show=true while exiting -> PhaseEntering without unmounting!
 	show.Set(true)
-	if !cond.When(rx.Untracked) {
+	if !cond.When(rx.Untracked()) {
 		t.Fatalf("mid-exit reversal When: got false, want true")
 	}
 	if mountCount != 1 {
@@ -406,16 +406,16 @@ func TestPresenceLifecycleAndMidExitReversal(t *testing.T) {
 	if got := capturedPhase.Peek(); got != PhaseEntering {
 		t.Fatalf("phase after mid-exit reversal: got %v, want entering", got)
 	}
-	if inertAttr.Eval(rx.Untracked) {
+	if inertAttr.Eval(rx.Untracked()) {
 		t.Fatalf("inert after mid-exit reversal: got true, want false")
 	}
-	if got := ariaAttr.Eval(rx.Untracked); got != "" {
+	if got := ariaAttr.Eval(rx.Untracked()); got != "" {
 		t.Fatalf("aria-hidden after mid-exit reversal: got %q, want empty", got)
 	}
 
 	// Complete exit cleanly via AnimationHandle.Finish.
 	show.Set(false)
-	if !cond.When(rx.Untracked) {
+	if !cond.When(rx.Untracked()) {
 		t.Fatalf("second exit When: got false, want true")
 	}
 	// Find the active animation handle via the Presence state and finish it.
@@ -440,11 +440,11 @@ func TestPresenceReducedMotionAndNonElementWrap(t *testing.T) {
 	var phaseRead rx.Read[Phase]
 	node := Presence(show.Get, tr, func(_ context.Context, phase rx.Read[Phase]) h.Node {
 		phaseRead = phase
-		return h.Text("plain-text")
+		return h.T("plain-text")
 	})
 
 	cond := node.(*view.CondNode)
-	if !cond.When(rx.Untracked) {
+	if !cond.When(rx.Untracked()) {
 		t.Fatalf("When(true): got false, want true")
 	}
 	wrapped := cond.Then(ctx).(*view.ElementNode)
@@ -461,7 +461,7 @@ func TestPresenceReducedMotionAndNonElementWrap(t *testing.T) {
 	}
 
 	show.Set(false)
-	if cond.When(rx.Untracked) {
+	if cond.When(rx.Untracked()) {
 		t.Fatalf("under reduced motion, exit should immediately unmount (When=false)")
 	}
 	if got := phaseRead.Peek(); got != PhaseExited {
@@ -495,7 +495,7 @@ func TestForFLIP4PhaseAndPopLayoutReadoption(t *testing.T) {
 		t.Fatalf("ForFLIP returned %T, want *view.ForNode", node)
 	}
 
-	rows := fn.Rows(rx.Untracked)
+	rows := fn.Rows(rx.Untracked())
 	if len(rows) != 2 || rows[0].Key != "a" || rows[1].Key != "b" {
 		t.Fatalf("unexpected rows: %+v", rows)
 	}
@@ -577,7 +577,7 @@ func TestForFLIPReducedMotionSkipsAnimations(t *testing.T) {
 	})
 
 	fn := node.(*view.ForNode)
-	rows := fn.Rows(rx.Untracked)
+	rows := fn.Rows(rx.Untracked())
 	_ = rows[0].Render(ctx)
 
 	elX := newMockElHandle(view.Rect{Top: 0, Left: 0, Width: 50, Height: 20})
@@ -700,7 +700,7 @@ func TestForFLIPMidExitReadoptionPreservesNewRow(t *testing.T) {
 
 	fn := node.(*view.ForNode)
 	var rows1 []view.ForRow
-	rx.Watch(ctx, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		rows1 = fn.Rows(t)
 	})
 	child1 := rootOwner.NewChild()
@@ -718,7 +718,7 @@ func TestForFLIPMidExitReadoptionPreservesNewRow(t *testing.T) {
 	}
 
 	// Mid-exit re-adoption of key "k" creates row 2 with a new owner.
-	rows2 := fn.Rows(rx.Untracked)
+	rows2 := fn.Rows(rx.Untracked())
 	child2 := rootOwner.NewChild()
 	defer child2.Dispose()
 	ctx2 := rx.WithOwner(ctx, child2)
@@ -743,5 +743,120 @@ func TestForFLIPMidExitReadoptionPreservesNewRow(t *testing.T) {
 	fn.BeforeReorder()
 	if el2.rectReads != prevReads {
 		t.Fatal("expected single MotionPreference watcher to disable FLIP reads when reduced=true")
+	}
+}
+
+func TestSpringSignalNonFiniteGuards(t *testing.T) {
+	// normalizeSpringConfig rejects NaN and +/-Inf across all fields.
+	nonFinite := []float64{math.NaN(), math.Inf(1), math.Inf(-1)}
+	for _, nf := range nonFinite {
+		got := normalizeSpringConfig(SpringConfig{
+			Stiffness: nf,
+			Damping:   nf,
+			Mass:      nf,
+			Precision: nf,
+		})
+		if got != SpringDefault {
+			t.Fatalf("normalizeSpringConfig(%v) = %+v, want %+v", nf, got, SpringDefault)
+		}
+	}
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	sched := graphics.NewFrameScheduler()
+	ctx = WithFrameScheduler(ctx, sched)
+
+	// NewSpringSignal defaults non-finite initial target to 0.
+	for _, nf := range nonFinite {
+		tSig := rx.New(nf)
+		s := NewSpringSignal(ctx, SpringDefault, tSig.Get)
+		if got := s.Peek(); got != 0 || math.IsNaN(got) || math.IsInf(got, 0) {
+			t.Fatalf("NewSpringSignal(%v) initial = %v, want 0", nf, got)
+		}
+		if !s.Settled(rx.Untracked()) {
+			t.Fatalf("NewSpringSignal(%v) should start settled", nf)
+		}
+	}
+
+	// onTargetChange, SetVelocity, Snap, and Step ignore non-finite inputs.
+	target := rx.New(10.0)
+	spring := NewSpringSignal(ctx, SpringDefault, target.Get)
+
+	for _, nf := range nonFinite {
+		target.Set(nf)
+		if got := spring.Peek(); got != 10.0 {
+			t.Fatalf("target.Set(%v) corrupted pos to %v", nf, got)
+		}
+		if !spring.Settled(rx.Untracked()) {
+			t.Fatalf("target.Set(%v) unsettled spring", nf)
+		}
+
+		spring.SetVelocity(nf)
+		if !spring.Settled(rx.Untracked()) || sched.ActiveCount() != 0 {
+			t.Fatalf("SetVelocity(%v) unsettled spring or subscribed", nf)
+		}
+
+		spring.Snap(nf)
+		if got := spring.Peek(); got != 10.0 {
+			t.Fatalf("Snap(%v) corrupted pos to %v", nf, got)
+		}
+
+		spring.Step(nf)
+		if got := spring.Peek(); got != 10.0 {
+			t.Fatalf("Step(%v) corrupted pos to %v", nf, got)
+		}
+	}
+
+	// Also guard Step(NaN/Inf) while unsettled mid-flight.
+	target.Set(100.0)
+	spring.Step(16.0)
+	midPos := spring.Peek()
+	for _, nf := range nonFinite {
+		spring.Step(nf)
+		if got := spring.Peek(); got != midPos || math.IsNaN(got) || math.IsInf(got, 0) {
+			t.Fatalf("mid-flight Step(%v) corrupted pos: got %v, want %v", nf, got, midPos)
+		}
+	}
+
+	// Reduced-motion path also ignores non-finite targets.
+	reduced := rx.New(true)
+	rCtx := WithReducedMotion(ctx, reduced)
+	rTarget := rx.New(25.0)
+	rSpring := NewSpringSignal(rCtx, SpringDefault, rTarget.Get)
+	for _, nf := range nonFinite {
+		rTarget.Set(nf)
+		if got := rSpring.Peek(); got != 25.0 {
+			t.Fatalf("reduced-motion target.Set(%v) corrupted pos to %v", nf, got)
+		}
+	}
+
+	// Concurrent non-finite and finite operations stay race-free and finite.
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			spring.SetVelocity(math.NaN())
+			spring.SetVelocity(50)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			spring.Step(math.NaN())
+			spring.Step(16)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			spring.Snap(math.Inf(1))
+			spring.Snap(float64(i))
+		}
+	}()
+	wg.Wait()
+	if got := spring.Peek(); math.IsNaN(got) || math.IsInf(got, 0) {
+		t.Fatalf("spring position became non-finite: %v", got)
 	}
 }

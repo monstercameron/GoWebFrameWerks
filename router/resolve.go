@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/graphics"
@@ -35,6 +36,7 @@ type MatchResult struct {
 	Context           *Context
 	pageOwner         *rx.Owner
 	errPage           func(ctx context.Context, rc *Context, err error) h.Node
+	layoutErrors      []LayoutErrorFunc
 }
 
 // PageOwner returns the *rx.Owner created for this MatchResult's page render, if any.
@@ -52,10 +54,86 @@ func (r *MatchResult) SetPageOwner(o *rx.Owner) {
 	}
 }
 
+const notFoundWarnCode = "FW-ROUTER-NOT-FOUND"
+
+func defaultNotFoundNode(path string) h.Node {
+	if path == "" {
+		path = "/"
+	}
+	if devhook.Enabled {
+		msg := "[" + notFoundWarnCode + "] no route matched " + path + "; register mux.NotFound(...) to customize"
+		devhook.TraceMarker("Router", notFoundWarnCode, "warning", msg)
+		devhook.RecordCausal(devhook.CausalEvent{
+			Kind:   "warning",
+			Target: notFoundWarnCode,
+			Detail: msg,
+		})
+		println(msg)
+	}
+	return h.Main(
+		h.Data("fw-default-404", "true"),
+		h.H1(h.T("404 Not Found")),
+		h.P(h.T("No route matched "+path)),
+	)
+}
+
+func (r *MatchResult) hasLayoutErrorBoundary() bool {
+	if r == nil {
+		return false
+	}
+	for _, fn := range r.layoutErrors {
+		if fn != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *MatchResult) renderError(ctx context.Context, rc *Context, err error) h.Node {
+	for i := len(r.layoutErrors) - 1; i >= 0; i-- {
+		if r.layoutErrors[i] != nil {
+			node := r.layoutErrors[i](ctx, err)
+			if node == nil {
+				node = h.None()
+			}
+			for j := i; j >= 0; j-- {
+				if j < len(r.Layouts) && r.Layouts[j] != nil {
+					node = r.Layouts[j](ctx, rc, node)
+					if node == nil {
+						node = h.None()
+					}
+				}
+			}
+			return node
+		}
+	}
+	if r.errPage != nil {
+		return r.errPage(ctx, rc, err)
+	}
+	return h.None()
+}
+
+func renderPageSafe(ctx context.Context, rc *Context, page PageFunc) (node h.Node, err error) {
+	defer func() {
+		if rv := recover(); rv != nil {
+			if e, ok := rv.(error); ok {
+				err = e
+			} else if s, ok := rv.(string); ok {
+				err = errcode.New(errcode.ConcPanic, s, nil)
+			} else {
+				err = errcode.New(errcode.ConcPanic, "route render panic", nil)
+			}
+			node = nil
+		}
+	}()
+	return page(ctx, rc), nil
+}
+
 // Render executes the matched page (including any blocking Loaded/LoadedPage
 // loaders) and wraps the result in its compiled Layouts chain from innermost
-// to outermost. If NotFound, Denied, or a loader error occurs, it renders
-// NotFound or ErrorPage when configured.
+// to outermost. If NotFound, Denied, or a loader/render error occurs, it renders
+// NotFound (or a default 404 view), the nearest enclosing layout error boundary,
+// or the global ErrorPage when configured.
 func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 	if r == nil {
 		return h.None(), nil
@@ -69,30 +147,33 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 	}
 
 	if r.Denied {
-		if r.errPage != nil {
-			return r.errPage(ctx, rc, r.DenyErr), r.DenyErr
-		}
-		return h.None(), r.DenyErr
+		return r.renderError(ctx, rc, r.DenyErr), r.DenyErr
 	}
 
 	if r.NotFound {
 		if r.Page != nil {
 			return r.Page(ctx, rc), nil
 		}
-		return h.None(), nil
+		return defaultNotFoundNode(r.Location.Path), nil
 	}
 
 	if r.Page == nil {
 		return h.None(), nil
 	}
 
-	node := r.Page(ctx, rc)
+	var node h.Node
+	var panicErr error
+	if r.hasLayoutErrorBoundary() {
+		node, panicErr = renderPageSafe(ctx, rc, r.Page)
+	} else {
+		node = r.Page(ctx, rc)
+	}
+	if panicErr != nil {
+		return r.renderError(ctx, rc, panicErr), panicErr
+	}
 	if rc != nil {
 		if loadErr := rc.takeLoadError(); loadErr != nil {
-			if r.errPage != nil {
-				return r.errPage(ctx, rc, loadErr), loadErr
-			}
-			return h.None(), loadErr
+			return r.renderError(ctx, rc, loadErr), loadErr
 		}
 	}
 	if node == nil {
@@ -122,7 +203,7 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 		}, nil
 	}
 
-	parentRC := Use(ctx)
+	parentRC := From(ctx)
 	var rc *Context
 	if parentRC == nil {
 		rc = NewContext(m, Location{Path: "/"})
@@ -162,10 +243,11 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			}, nil
 		}
 
+		extra := m.root.extraFor(route)
 		var nextTarget string
 		var stopResult *MatchResult
 		guardCtx := WithContext(ctx, rc)
-		for _, g := range route.guards {
+		for gi, g := range route.guards {
 			if g == nil {
 				continue
 			}
@@ -193,15 +275,29 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 				if status == 0 {
 					status = 403
 				}
+				depth := len(route.layouts)
+				if extra != nil && gi < len(extra.guardDepths) && extra.guardDepths[gi] < depth {
+					depth = extra.guardDepths[gi]
+				}
+				var deniedLayouts []LayoutFunc
+				var deniedLayoutErrs []LayoutErrorFunc
+				if depth > 0 {
+					deniedLayouts = route.layouts[:depth]
+					if extra != nil && len(extra.layoutErrors) >= depth {
+						deniedLayoutErrs = extra.layoutErrors[:depth]
+					}
+				}
 				stopResult = &MatchResult{
-					Location:   loc,
-					Denied:     true,
-					DenyStatus: status,
-					DenyErr:    res.Err,
-					Redirected: redirected,
-					Status:     status,
-					Context:    rc,
-					errPage:    m.root.errPage,
+					Location:     loc,
+					Layouts:      deniedLayouts,
+					layoutErrors: deniedLayoutErrs,
+					Denied:       true,
+					DenyStatus:   status,
+					DenyErr:      res.Err,
+					Redirected:   redirected,
+					Status:       status,
+					Context:      rc,
+					errPage:      m.root.errPage,
 				}
 			}
 			if nextTarget != "" || stopResult != nil {
@@ -221,10 +317,15 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			continue
 		}
 
+		var layoutErrs []LayoutErrorFunc
+		if extra != nil {
+			layoutErrs = extra.layoutErrors
+		}
 		return &MatchResult{
 			Location:          loc,
 			Page:              route.page,
 			Layouts:           route.layouts,
+			layoutErrors:      layoutErrs,
 			KeepAlive:         route.keepAlive,
 			RevalidateOnQuery: route.revalidateOnQuery,
 			Redirected:        redirected,
@@ -265,6 +366,7 @@ func (c *Context) dispose() {
 	c.navID++
 	activeOwner := c.activePageOwner
 	c.activePageOwner = nil
+	c.keepAlivePattern = ""
 	hc := c.history
 	c.history = nil
 	c.mu.Unlock()
@@ -300,10 +402,22 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		Hash:     targetHash,
 	}
 	if !c.allowLeave(targetLoc) {
-		if cfg.fromHistory && c.history != nil {
-			c.history.revertTo(cur)
+		if cfg.fromHistory {
+			c.mu.Lock()
+			hc := c.history
+			c.mu.Unlock()
+			if hc != nil {
+				hc.revertTo(cur)
+			}
 		}
 		return
+	}
+
+	if devhook.Enabled {
+		startMs := devhook.NowMs()
+		defer func() {
+			devhook.TraceSpan("Router", "router.Navigate", "tertiary", startMs, targetPath)
+		}()
 	}
 
 	// Query-only change on the same path: preserve mounted DOM/inputs and
@@ -311,6 +425,25 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	if targetPath == cur.Path && c.mux != nil {
 		route, _ := c.mux.root.match(targetPath)
 		if route != nil && route.pattern.raw == cur.Pattern {
+			c.mu.Lock()
+			if c.disposed {
+				c.mu.Unlock()
+				return
+			}
+			prevCancel := c.navCancel
+			c.navCancel = nil
+			c.navID++
+			hc := c.history
+			baseCtx := context.Background()
+			if hc != nil && hc.ctx != nil {
+				baseCtx = hc.ctx
+			}
+			c.mu.Unlock()
+			if prevCancel != nil {
+				prevCancel()
+			}
+			c.navigatingSig.Set(false)
+
 			changedKeys := diffQueryKeys(cur.RawQuery, targetQuery)
 			shouldReval := hasAnyKey(changedKeys, route.revalidateOnQuery)
 
@@ -319,16 +452,12 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			nextLoc.Hash = targetHash
 
 			c.setLocation(nextLoc)
-			if c.history != nil {
-				c.history.recordQueryOnly(nextLoc, cfg)
+			if hc != nil {
+				hc.recordQueryOnly(nextLoc, cfg)
 			}
 			if shouldReval {
 				c.mu.Lock()
 				reval := c.revalidator
-				baseCtx := context.Background()
-				if c.history != nil && c.history.ctx != nil {
-					baseCtx = c.history.ctx
-				}
 				c.mu.Unlock()
 				if reval != nil {
 					_ = reval(WithContext(baseCtx, c))
@@ -340,8 +469,11 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	if c.mux == nil {
 		c.setLocation(targetLoc)
-		if c.history != nil {
-			c.history.commit(targetLoc, nil, h.None(), cfg)
+		c.mu.Lock()
+		hc := c.history
+		c.mu.Unlock()
+		if hc != nil {
+			hc.commit(targetLoc, nil, h.None(), cfg)
 		}
 		return
 	}
@@ -351,24 +483,27 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Unlock()
 		return
 	}
-	if c.navCancel != nil {
-		c.navCancel()
-	}
+	prevCancel := c.navCancel
 	c.navID++
 	myID := c.navID
+	hc := c.history
+	activeKeepAlivePattern := c.keepAlivePattern
 	baseCtx := context.Background()
-	if c.history != nil && c.history.ctx != nil {
-		baseCtx = c.history.ctx
+	if hc != nil && hc.ctx != nil {
+		baseCtx = hc.ctx
 	}
 	navCtx, cancel := context.WithCancel(baseCtx)
 	c.navCancel = cancel
 	c.mu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
 
 	defer cancel()
 
 	// Check KeepAlive on same pattern with changed params before full remount.
 	route, params := c.mux.root.match(targetPath)
-	if route != nil && route.keepAlive && cur.Pattern == route.pattern.raw && cur.Pattern != "" {
+	if route != nil && route.keepAlive && cur.Pattern == route.pattern.raw && cur.Pattern != "" && activeKeepAlivePattern == route.pattern.raw {
 		nextLoc := Location{
 			Path:     targetPath,
 			RawQuery: targetQuery,
@@ -376,18 +511,51 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			Pattern:  route.pattern.raw,
 			Params:   params,
 		}
-		c.setLocation(nextLoc)
-		if c.history != nil {
-			c.history.commit(nextLoc, &MatchResult{
-				Location:  nextLoc,
-				Page:      route.page,
-				Layouts:   route.layouts,
-				KeepAlive: true,
-				Status:    200,
-				Context:   c,
-			}, nil, cfg)
+		keepAliveAllowed := true
+		if len(route.guards) > 0 {
+			guardRC := c.newRequestScope(nextLoc)
+			guardCtx := WithContext(navCtx, guardRC)
+			for _, g := range route.guards {
+				if g == nil {
+					continue
+				}
+				if g(guardCtx, guardRC).Action != GuardAllow {
+					keepAliveAllowed = false
+					break
+				}
+			}
 		}
-		return
+		if keepAliveAllowed {
+			c.mu.Lock()
+			stale := c.disposed || c.navID != myID || navCtx.Err() != nil
+			reval := c.revalidator
+			hc = c.history
+			c.mu.Unlock()
+			if stale {
+				return
+			}
+			c.navigatingSig.Set(false)
+			c.setLocation(nextLoc)
+			if hc != nil {
+				hc.commit(nextLoc, &MatchResult{
+					Location:  nextLoc,
+					Page:      route.page,
+					Layouts:   route.layouts,
+					KeepAlive: true,
+					Status:    200,
+					Context:   c,
+				}, nil, cfg)
+			}
+			if reval != nil {
+				_ = reval(WithContext(navCtx, c))
+			}
+			c.mu.Lock()
+			if c.navID == myID {
+				c.navCancel = nil
+			}
+			c.mu.Unlock()
+			return
+		}
 	}
 
 	c.navigatingSig.Set(true)
@@ -395,6 +563,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	c.mu.Lock()
 	stale := c.disposed || c.navID != myID || navCtx.Err() != nil
+	hc = c.history
 	c.mu.Unlock()
 	if stale {
 		return
@@ -406,8 +575,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	if res.Redirect != nil && res.Redirect.External {
 		c.navigatingSig.Set(false)
-		if c.history != nil {
-			c.history.replaceExternal(res.Redirect.Target)
+		if hc != nil {
+			hc.replaceExternal(res.Redirect.Target)
 		}
 		return
 	}
@@ -420,7 +589,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	pageCtx := rx.WithOwner(baseCtx, pageOwner)
 
 	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
-	node, _ := res.Render(pageCtx)
+	node, renderErr := res.Render(pageCtx)
 	stopAbort()
 
 	c.mu.Lock()
@@ -440,9 +609,16 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Lock()
 		stillValid := !c.disposed && c.navID == myID && !pageOwner.Disposed()
 		var prevOwner *rx.Owner
+		var commitHC *historyController
 		if stillValid {
 			prevOwner = c.activePageOwner
 			c.activePageOwner = pageOwner
+			if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil {
+				c.keepAlivePattern = res.Location.Pattern
+			} else {
+				c.keepAlivePattern = ""
+			}
+			commitHC = c.history
 		}
 		c.mu.Unlock()
 		if !stillValid {
@@ -457,8 +633,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			prevOwner.Dispose()
 		}
 		c.setLocation(res.Location)
-		if c.history != nil {
-			c.history.commit(res.Location, res, node, cfg)
+		if commitHC != nil {
+			commitHC.commit(res.Location, res, node, cfg)
 		}
 	}
 

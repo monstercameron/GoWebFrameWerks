@@ -4,12 +4,15 @@ on:
   pull_request:
     paths:
       - "sanitize/**"
+      - "rx/**"
+      - "h/**"
       - "css/**"
       - "router/**"
       - "rpc/**"
       - "app/**"
       - "go.mod"
       - "cmd/fw/go.mod"
+      - "bench/e2e/mxss-diff.mjs"
       - ".github/workflows/security-and-fuzz.yml"
   schedule:
     - cron: "0 6 * * 1"
@@ -85,3 +88,74 @@ jobs:
           run_fuzz ./rpc FuzzHTTPHandlerDecode
           run_fuzz ./app FuzzEscapeBootJSON
           run_fuzz ./app FuzzFastMountSerializeHTML
+
+  mutation-and-soak:
+    name: Mutation & Leak Soak Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Run AST mutation gates (sanitize, rx, h, router)
+        run: |
+          for pkg in ./sanitize ./rx ./h ./router; do
+            echo "=== AST mutation gate: $pkg ==="
+            go run ./scripts/ci mutate --pkg="$pkg" --max-mutants=15 --min-score=70
+          done
+
+      - name: Run randomized lifecycle leak soak
+        run: go run ./scripts/ci soak --iters=2000
+
+  mxss-differential:
+    name: Differential Browser mXSS Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}
+
+      - name: Ensure headless Chromium binary
+        run: |
+          CHROME_BIN=""
+          for p in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$p" ]; then
+              CHROME_BIN="$p"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            npx --yes playwright@1.52.0 install chromium
+            CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium binary found"
+            exit 1
+          fi
+          echo "FW_CHROME_BIN=$CHROME_BIN" >> "$GITHUB_ENV"
+
+      - name: Run differential mXSS browser harness
+        run: node bench/e2e/mxss-diff.mjs

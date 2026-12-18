@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/monstercameron/GoWebFrameWerks/security/advisories/new
+    about: Please report security vulnerabilities privately via GitHub Security Advisories (see SECURITY.md).
+  - name: Documentation Hub
+    url: https://github.com/monstercameron/GoWebFrameWerks/blob/main/docs/README.md
+    about: Browse architecture guides, API references, and troubleshooting docs before opening an issue.

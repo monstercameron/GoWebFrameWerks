@@ -1,5 +1,6 @@
-// Package flags provides context-scoped feature flag evaluation, static
-// providers, and deterministic FNV-1a rollout bucketing.
+// Package flags provides context-scoped feature flag evaluation, static and
+// live reactive remote providers, exposure event hooks, and deterministic
+// FNV-1a rollout bucketing.
 package flags
 
 import (
@@ -8,7 +9,10 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var providerKey = rx.NewContextKey[Provider]("flags.provider")
+var (
+	providerKey = rx.NewKey[Provider]()
+	exposureKey = rx.NewKey[func(ExposureEvent)]()
+)
 
 // Provider evaluates feature flags and variants for a request or app context.
 type Provider interface {
@@ -72,20 +76,136 @@ func WithProvider(ctx context.Context, p Provider) context.Context {
 	return rx.Provide(ctx, providerKey, p)
 }
 
+// WithExposureHook binds an exposure callback to ctx so context-scoped
+// evaluations (Enabled, Variant, BindEnabled, BindVariant) emit ExposureEvents.
+func WithExposureHook(ctx context.Context, fn func(ExposureEvent)) context.Context {
+	return rx.Provide(ctx, exposureKey, fn)
+}
+
+func contextExposureHook(ctx context.Context) func(ExposureEvent) {
+	if ctx == nil {
+		return nil
+	}
+	if fn, ok := rx.Use(ctx, exposureKey); ok {
+		return fn
+	}
+	return nil
+}
+
 // Enabled evaluates flag using the Provider bound to ctx, returning false if none.
 func Enabled(ctx context.Context, flag string) bool {
+	hook := contextExposureHook(ctx)
 	if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
-		return p.Enabled(ctx, flag)
+		val := p.Enabled(ctx, flag)
+		if hook != nil {
+			defaulted := false
+			if sp, isStatic := p.(*StaticProvider); isStatic {
+				if sp == nil {
+					defaulted = true
+				} else {
+					_, exists := sp.bools[flag]
+					defaulted = !exists
+				}
+			} else if rf, isRemote := p.(*RemoteFlags); isRemote {
+				v, exists, _ := rf.readSource(flag)
+				_, isBool := v.(bool)
+				defaulted = !exists || !isBool
+			}
+			emitExposure(hook, flag, val, defaulted)
+		}
+		return val
 	}
+	emitExposure(hook, flag, false, true)
 	return false
 }
 
 // Variant evaluates flag's variant using the Provider bound to ctx, returning "" if none.
 func Variant(ctx context.Context, flag string) string {
+	hook := contextExposureHook(ctx)
 	if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
-		return p.Variant(ctx, flag)
+		val := p.Variant(ctx, flag)
+		if hook != nil {
+			defaulted := false
+			if sp, isStatic := p.(*StaticProvider); isStatic {
+				if sp == nil {
+					defaulted = true
+				} else {
+					_, exists := sp.variants[flag]
+					defaulted = !exists
+				}
+			} else if rf, isRemote := p.(*RemoteFlags); isRemote {
+				v, exists, _ := rf.readSource(flag)
+				_, isStr := v.(string)
+				defaulted = !exists || !isStr
+			}
+			emitExposure(hook, flag, val, defaulted)
+		}
+		return val
 	}
+	emitExposure(hook, flag, "", true)
 	return ""
+}
+
+// BindEnabled returns a reactive Getter[bool] for flag using the Provider bound
+// to ctx. If the Provider is reactive (such as *RemoteFlags), the getter
+// automatically re-evaluates when live flag updates arrive.
+func BindEnabled(ctx context.Context, flag string) rx.Getter[bool] {
+	if ctx != nil {
+		if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
+			if rp, isReactive := p.(reactiveProvider); isReactive {
+				inner := rp.bindEnabled(ctx, flag)
+				hook := contextExposureHook(ctx)
+				if hook == nil {
+					return inner
+				}
+				return func(t *rx.Track) bool {
+					val := inner(t)
+					defaulted := false
+					if rf, isRemote := p.(*RemoteFlags); isRemote {
+						v, exists, _ := rf.readSource(flag)
+						_, isBool := v.(bool)
+						defaulted = !exists || !isBool
+					}
+					emitExposure(hook, flag, val, defaulted)
+					return val
+				}
+			}
+		}
+	}
+	return func(*rx.Track) bool {
+		return Enabled(ctx, flag)
+	}
+}
+
+// BindVariant returns a reactive Getter[string] for flag's variant using the
+// Provider bound to ctx. If the Provider is reactive (such as *RemoteFlags),
+// the getter automatically re-evaluates when live flag updates arrive.
+func BindVariant(ctx context.Context, flag string) rx.Getter[string] {
+	if ctx != nil {
+		if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
+			if rp, isReactive := p.(reactiveProvider); isReactive {
+				inner := rp.bindVariant(ctx, flag)
+				hook := contextExposureHook(ctx)
+				if hook == nil {
+					return inner
+				}
+				return func(t *rx.Track) string {
+					val := inner(t)
+					defaulted := false
+					if rf, isRemote := p.(*RemoteFlags); isRemote {
+						v, exists, _ := rf.readSource(flag)
+						_, isStr := v.(string)
+						defaulted = !exists || !isStr
+					}
+					emitExposure(hook, flag, val, defaulted)
+					return val
+				}
+			}
+		}
+	}
+	return func(*rx.Track) string {
+		return Variant(ctx, flag)
+	}
 }
 
 // Snapshot returns the flag snapshot from the Provider bound to ctx, or nil if none.

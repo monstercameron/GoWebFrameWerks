@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -74,7 +75,7 @@ func TestCrossRuntimeSharedSignalConcurrency(t *testing.T) {
 				}
 				// Peek/Get(Untracked) must always observe a valid written value.
 				_ = sig.Peek()
-				_ = target.memo.Get(rx.Untracked)
+				_ = target.memo.Get(rx.Untracked())
 			}
 		}(g)
 	}
@@ -86,7 +87,7 @@ func TestCrossRuntimeSharedSignalConcurrency(t *testing.T) {
 	if got := sig.Peek(); got != finalVal {
 		t.Fatalf("sig.Peek() = %d, want %d", got, finalVal)
 	}
-	if got := sig.Get(rx.Untracked); got != finalVal {
+	if got := sig.Get(rx.Untracked()); got != finalVal {
 		t.Fatalf("sig.Get(Untracked) = %d, want %d", got, finalVal)
 	}
 	for i, h := range harnesses {
@@ -125,7 +126,7 @@ func TestAfterFuncDisposalMountRace(t *testing.T) {
 			close(cancelDone)
 		}()
 
-		rt.BeginMount()
+		rxinternal.BeginMount(rt)
 		close(startCancel)
 
 		root.OnCleanup(func() {
@@ -150,7 +151,7 @@ func TestAfterFuncDisposalMountRace(t *testing.T) {
 			})
 		}
 
-		rt.EndMount()
+		rxinternal.EndMount(rt)
 		<-cancelDone
 
 		// Ensure disposal completes even if AfterFunc is still unwinding.
@@ -225,8 +226,8 @@ func TestCrossRuntimeMemoConcurrency(t *testing.T) {
 					rootA.Runtime().Flush()
 					rootC.Runtime().Flush()
 				}
-				_ = memoA.Get(rx.Untracked)
-				_ = memoB.Get(rx.Untracked)
+				_ = memoA.Get(rx.Untracked())
+				_ = memoB.Get(rx.Untracked())
 			}
 		}(g)
 	}
@@ -275,7 +276,7 @@ func TestSelectorConcurrentIsAndDispose(t *testing.T) {
 				child := rx.NewChildOwner(root)
 				childCtx := rx.WithOwner(ctx, child)
 				var matched atomic.Bool
-				rx.Watch(childCtx, func(tr *rx.Track) {
+				rx.WatchSync(childCtx, func(tr *rx.Track) {
 					matched.Store(sel.Is(tr, key))
 				})
 				if i%3 == 0 {
@@ -291,7 +292,7 @@ func TestSelectorConcurrentIsAndDispose(t *testing.T) {
 	// After concurrent churn, a fresh watcher on a clean key must still track accurately.
 	selected.Set(100)
 	var active atomic.Bool
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		active.Store(sel.Is(tr, 42))
 	})
 	if active.Load() {
@@ -314,7 +315,7 @@ func TestKeyedListConcurrentIndexSync(t *testing.T) {
 	}
 
 	var watchedIdx atomic.Int64
-	rx.Watch(ctx, func(tr *rx.Track) {
+	rx.WatchSync(ctx, func(tr *rx.Track) {
 		watchedIdx.Store(int64(idxRead3.Get(tr)))
 	})
 
@@ -345,7 +346,7 @@ func TestKeyedListConcurrentIndexSync(t *testing.T) {
 
 	// Final deterministic ordering must sync both IndexOf and watched lazy Index signal.
 	list.SetAll([]int{5, 4, 3, 2, 1})
-	if got := list.IndexOf(rx.Untracked, 3); got != 2 {
+	if got := list.IndexOf(rx.Untracked(), 3); got != 2 {
 		t.Fatalf("IndexOf(3) = %d, want 2", got)
 	}
 	if got := idxRead3.Peek(); got != 2 {
@@ -353,5 +354,182 @@ func TestKeyedListConcurrentIndexSync(t *testing.T) {
 	}
 	if got := watchedIdx.Load(); got != 2 {
 		t.Fatalf("watchedIdx = %d, want 2", got)
+	}
+}
+
+func TestEffectOwnerDisposeConcurrency(t *testing.T) {
+	const iterations = 250
+
+	for iter := 0; iter < iterations; iter++ {
+		ctx, root := rx.NewRootContext(context.Background())
+		sig := rx.New(0)
+		var cleanupRuns atomic.Int32
+		var effectRuns atomic.Int32
+
+		rx.Effect(ctx, func(effCtx context.Context, tr *rx.Track) {
+			_ = sig.Get(tr)
+			effectRuns.Add(1)
+			rx.OnCleanup(effCtx, func() {
+				cleanupRuns.Add(1)
+			})
+		})
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			for i := 1; i <= 10; i++ {
+				sig.Set(i)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			root.Dispose()
+		}()
+		close(start)
+		wg.Wait()
+		root.Dispose()
+
+		if gotRuns, gotCleanups := effectRuns.Load(), cleanupRuns.Load(); gotCleanups != gotRuns {
+			t.Fatalf("iter %d: cleanupRuns=%d != effectRuns=%d (effOwner leaked or double-disposed)", iter, gotCleanups, gotRuns)
+		}
+	}
+}
+
+func TestCrossRuntimeMemoDisposeConcurrency(t *testing.T) {
+	const iterations = 150
+
+	for iter := 0; iter < iterations; iter++ {
+		sig := rx.New(1)
+		ctxA, rootA := rx.NewRootContext(context.Background())
+		ctxB, rootB := rx.NewRootContext(context.Background())
+
+		memoA := rx.NewMemo(ctxA, func(tr *rx.Track) int {
+			return sig.Get(tr) * 5
+		})
+		memoB := rx.NewMemo(ctxB, func(tr *rx.Track) int {
+			return memoA.Get(tr) + 1
+		})
+
+		var effVal atomic.Int64
+		rx.WatchSync(ctxB, func(tr *rx.Track) {
+			effVal.Store(int64(memoB.Get(tr)))
+		})
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-start
+			for i := 2; i <= 15; i++ {
+				sig.Set(i)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			for i := 0; i < 15; i++ {
+				_ = memoB.Peek()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			rootA.Dispose()
+		}()
+		close(start)
+		wg.Wait()
+
+		rootB.Dispose()
+		rootA.Dispose()
+		_ = effVal.Load()
+	}
+}
+
+func TestConcurrentMemoGetWaitsForInFlightEval(t *testing.T) {
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	sig := rx.New(5)
+	enteredEval := make(chan struct{})
+	releaseEval := make(chan struct{})
+	var evalCount atomic.Int32
+
+	m := rx.NewMemo(ctx, func(tr *rx.Track) int {
+		v := sig.Get(tr)
+		if evalCount.Add(1) == 1 {
+			close(enteredEval)
+			<-releaseEval
+		}
+		return v * 10
+	})
+
+	// Goroutine 1 starts initial evaluation of m and pauses inside m.evaluate().
+	var g1Val atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		g1Val.Store(int64(m.Peek()))
+	}()
+
+	<-enteredEval
+
+	// Goroutine 2 (Peek) and Goroutine 3 (tracked WatchSync) call m.Get concurrently while
+	// m.evaluate() is in flight. Both must wait for evalDone and observe fresh value 50 (not 0).
+	var g2Val, g3Val atomic.Int64
+	var g3Runs atomic.Int32
+	g2Started := make(chan struct{})
+	g3Started := make(chan struct{})
+	g2Done := make(chan struct{})
+	g3Done := make(chan struct{})
+
+	go func() {
+		close(g2Started)
+		g2Val.Store(int64(m.Peek()))
+		close(g2Done)
+	}()
+	go func() {
+		close(g3Started)
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			g3Val.Store(int64(m.Get(tr)))
+			g3Runs.Add(1)
+		})
+		close(g3Done)
+	}()
+
+	<-g2Started
+	<-g3Started
+
+	// Release the in-flight evaluation.
+	close(releaseEval)
+	wg.Wait()
+	<-g2Done
+	<-g3Done
+
+	if got := g1Val.Load(); got != 50 {
+		t.Fatalf("g1Val = %d, want 50", got)
+	}
+	if got := g2Val.Load(); got != 50 {
+		t.Fatalf("g2Val (concurrent Peek) = %d, want 50 (stale/zero read)", got)
+	}
+	if got := g3Val.Load(); got != 50 {
+		t.Fatalf("g3Val (concurrent WatchSync) = %d, want 50 (stale/zero read)", got)
+	}
+	if got := evalCount.Load(); got != 1 {
+		t.Fatalf("evalCount = %d, want 1 (memo evaluated once)", got)
+	}
+
+	// Verify Goroutine 3's WatchSync subscribed to the fresh version and re-runs on signal update.
+	sig.Set(8)
+	if got := g3Val.Load(); got != 80 {
+		t.Fatalf("g3Val after sig.Set(8) = %d, want 80", got)
+	}
+	if got := g3Runs.Load(); got != 2 {
+		t.Fatalf("g3Runs = %d, want 2", got)
 	}
 }

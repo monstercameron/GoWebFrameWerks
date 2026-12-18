@@ -46,8 +46,11 @@ func Calc(expr string) Length {
 }
 
 // Rule is the sealed interface implemented by CSS declarations, variant blocks,
-// and compiled Sheets.
+// and compiled Sheets. It embeds view.StyleItem (h.Item) so bare css.Rule
+// values can be passed directly as element items and merged identically to
+// css.Style(...).
 type Rule interface {
+	view.StyleItem
 	cssRule()
 }
 

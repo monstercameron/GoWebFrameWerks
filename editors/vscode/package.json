@@ -1,0 +1,76 @@
+{
+  "name": "gowebframewerks",
+  "displayName": "GoWebFrameWerks (GWFW)",
+  "description": "Context-aware tw.Class(...) autocomplete, idiomatic v1.1.0 Go snippets, and fw vet diagnostics/problemMatcher for GoWebFrameWerks.",
+  "version": "1.1.0",
+  "publisher": "gowebframewerks",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Snippets",
+    "Linters",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "go",
+    "golang",
+    "wasm",
+    "gowebframewerks",
+    "gwfw",
+    "tailwind"
+  ],
+  "activationEvents": [
+    "onLanguage:go",
+    "onCommand:gwfw.vet"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "gwfw.vet",
+        "title": "GoWebFrameWerks: Run fw vet"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "go",
+        "path": "./snippets/gwfw.json"
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "gwfw",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "GoWebFrameWerks CLI subcommand to execute (vet, check, build, test)"
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "fw-vet",
+        "label": "GoWebFrameWerks fw vet",
+        "owner": "fw-vet",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^\\[([A-Z0-9-]+)\\]\\s+(.+?):(\\d+):\\s+(.+)$",
+          "code": 1,
+          "file": 2,
+          "line": 3,
+          "message": 4
+        }
+      }
+    ]
+  }
+}

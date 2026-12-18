@@ -14,6 +14,8 @@ func (a *App) RPCRegistry() *rpc.Registry {
 	if a == nil {
 		return nil
 	}
+	a.rpcMu.Lock()
+	defer a.rpcMu.Unlock()
 	if reg, ok := a.rpcProv.(*rpc.Registry); ok && reg != nil {
 		return reg
 	}
@@ -25,6 +27,16 @@ func (a *App) RPCRegistry() *rpc.Registry {
 	reg := rpc.NewRegistry()
 	a.rpcProv = reg
 	return reg
+}
+
+func (a *App) hasRPCProvider() bool {
+	if a == nil {
+		return false
+	}
+	a.rpcMu.Lock()
+	has := a.rpcProv != nil
+	a.rpcMu.Unlock()
+	return has
 }
 
 // Mount is a no-op stub on non-Wasm targets so shared app code compiles cleanly.

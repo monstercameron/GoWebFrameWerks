@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -38,17 +39,17 @@ func TestResourceLifecycleAndBootHydration(t *testing.T) {
 		defer root.Dispose()
 
 		// 1. SSR Boot hydration skips initial fetch.
-		root.Runtime().SetBootData("user:1", []byte("alice"))
+		rxinternal.SetBootData(root.Runtime(), "user:1", []byte("alice"))
 		bootFetched := false
 		hydratedRes := rx.NewResource(ctx, func(_ context.Context) (string, error) {
 			bootFetched = true
 			return "network", nil
-		}, rx.WithSSRKey[string]("user:1"), rx.WithCodec[string](stringCodec{}))
+		}, rx.WithKey[string]("user:1"), rx.WithCodec[string](stringCodec{}))
 
 		if bootFetched {
 			t.Fatalf("hydrated Resource should not fire initial fetch")
 		}
-		if v, ok := hydratedRes.Ready(rx.Untracked); !ok || v != "alice" {
+		if v, ok := hydratedRes.Ready(rx.Untracked()); !ok || v != "alice" {
 			t.Fatalf("hydrated Resource got (%q, %v), want (\"alice\", true)", v, ok)
 		}
 
@@ -76,23 +77,23 @@ func TestResourceLifecycleAndBootHydration(t *testing.T) {
 		if got := <-started; got != 2 {
 			t.Fatalf("second fetch id got %d, want 2", got)
 		}
-		if !res.Loading(rx.Untracked) {
+		if !res.Loading(rx.Untracked()) {
 			t.Fatalf("expected Resource to be loading")
 		}
 
 		close(release)
 		synctest.Wait()
-		if v, ok := res.Ready(rx.Untracked); !ok || v != "ok-2" {
+		if v, ok := res.Ready(rx.Untracked()); !ok || v != "ok-2" {
 			t.Fatalf("Ready got (%q, %v), want (\"ok-2\", true)", v, ok)
 		}
-		if res.Value(rx.Untracked) != "ok-2" {
-			t.Fatalf("Value got %q, want ok-2", res.Value(rx.Untracked))
+		if res.Value(rx.Untracked()) != "ok-2" {
+			t.Fatalf("Value got %q, want ok-2", res.Value(rx.Untracked()))
 		}
 		if v, ok := res.Peek(); !ok || v != "ok-2" {
 			t.Fatalf("Peek got (%q, %v), want (\"ok-2\", true)", v, ok)
 		}
-		if res.Err(rx.Untracked) != nil {
-			t.Fatalf("Err got %v, want nil", res.Err(rx.Untracked))
+		if res.Err(rx.Untracked()) != nil {
+			t.Fatalf("Err got %v, want nil", res.Err(rx.Untracked()))
 		}
 
 		res.Mutate("mutated")
@@ -106,13 +107,13 @@ func TestResourceLifecycleAndBootHydration(t *testing.T) {
 			calls++
 			return "refetched", nil
 		}, rx.WithInitial("init"), rx.WithKeepPrevious[string]())
-		if v, ok := initRes.Ready(rx.Untracked); !ok || v != "init" {
+		if v, ok := initRes.Ready(rx.Untracked()); !ok || v != "init" {
 			t.Fatalf("WithInitial Ready got (%q, %v), want (\"init\", true)", v, ok)
 		}
 		initRes.Refetch()
 		synctest.Wait()
-		if calls != 1 || initRes.Get(rx.Untracked) != "refetched" {
-			t.Fatalf("after Refetch got calls=%d val=%q", calls, initRes.Get(rx.Untracked))
+		if calls != 1 || initRes.Get(rx.Untracked()) != "refetched" {
+			t.Fatalf("after Refetch got calls=%d val=%q", calls, initRes.Get(rx.Untracked()))
 		}
 	})
 	assertNoGoroutineLeaks(t)
@@ -133,8 +134,8 @@ func TestResourceDisposalAndErrorBoundary(t *testing.T) {
 			panic(errors.New("fetch exploded"))
 		})
 		synctest.Wait()
-		if panicRes.State(rx.Untracked) != rx.ResourceErrored || caught == nil {
-			t.Fatalf("expected ResourceErrored and caught error, got state=%v err=%v", panicRes.State(rx.Untracked), caught)
+		if panicRes.State(rx.Untracked()) != rx.ResourceErrored || caught == nil {
+			t.Fatalf("expected ResourceErrored and caught error, got state=%v err=%v", panicRes.State(rx.Untracked()), caught)
 		}
 
 		// Disposing Owner cancels in-flight fetch.
@@ -174,7 +175,7 @@ func TestActionConcurrencyModes(t *testing.T) {
 			act.Submit(1)
 			act.Submit(2) // dropped while 1 is pending
 			synctest.Wait()
-			if !act.Pending(rx.Untracked) {
+			if !act.Pending(rx.Untracked()) {
 				t.Fatalf("expected Pending=true")
 			}
 
@@ -183,7 +184,7 @@ func TestActionConcurrencyModes(t *testing.T) {
 			if calls != 1 {
 				t.Fatalf("ActionDrop calls got %d, want 1", calls)
 			}
-			if v, ok := act.Value(rx.Untracked); !ok || v != 10 {
+			if v, ok := act.Value(rx.Untracked()); !ok || v != 10 {
 				t.Fatalf("ActionDrop value got (%d, %v), want (10, true)", v, ok)
 			}
 		})
@@ -211,7 +212,7 @@ func TestActionConcurrencyModes(t *testing.T) {
 			close(gate2)
 			synctest.Wait()
 
-			if v, ok := act.Value(rx.Untracked); !ok || v != 20 {
+			if v, ok := act.Value(rx.Untracked()); !ok || v != 20 {
 				t.Fatalf("ActionLatest value got (%d, %v), want (20, true)", v, ok)
 			}
 		})
@@ -236,12 +237,12 @@ func TestActionConcurrencyModes(t *testing.T) {
 			if len(order) != 3 || order[0] != 1 || order[1] != 2 || order[2] != 3 {
 				t.Fatalf("ActionQueue order got %v, want [1 2 3]", order)
 			}
-			if act.Pending(rx.Untracked) {
+			if act.Pending(rx.Untracked()) {
 				t.Fatalf("expected Pending=false after queue drained")
 			}
 
 			act.Reset()
-			if _, ok := act.Value(rx.Untracked); ok {
+			if _, ok := act.Value(rx.Untracked()); ok {
 				t.Fatalf("expected Value ok=false after Reset")
 			}
 		})
@@ -254,7 +255,7 @@ func TestNewResourceSourceHydrationPreserved(t *testing.T) {
 		ctx, root := rx.NewRootContext(context.Background())
 		defer root.Dispose()
 
-		root.Runtime().SetBootData("user:src", []byte("hydrated-alice"))
+		rxinternal.SetBootData(root.Runtime(), "user:src", []byte("hydrated-alice"))
 		src := rx.New(1)
 		fetches := 0
 		res := rx.NewResourceSource(ctx, src.Get, func(_ context.Context, id int) (string, error) {
@@ -263,16 +264,16 @@ func TestNewResourceSourceHydrationPreserved(t *testing.T) {
 				return "refetched-1", nil
 			}
 			return "fetched-2", nil
-		}, rx.WithSSRKey[string]("user:src"), rx.WithCodec[string](stringCodec{}))
+		}, rx.WithKey[string]("user:src"), rx.WithCodec[string](stringCodec{}))
 
 		synctest.Wait()
 		if fetches != 0 {
 			t.Fatalf("hydrated ResourceSource fired initial fetch: fetches=%d, want 0", fetches)
 		}
-		if v, ok := res.Ready(rx.Untracked); !ok || v != "hydrated-alice" {
+		if v, ok := res.Ready(rx.Untracked()); !ok || v != "hydrated-alice" {
 			t.Fatalf("hydrated ResourceSource Ready = (%q, %v), want (\"hydrated-alice\", true)", v, ok)
 		}
-		if st := res.State(rx.Untracked); st != rx.ResourceReady {
+		if st := res.State(rx.Untracked()); st != rx.ResourceReady {
 			t.Fatalf("hydrated ResourceSource State = %v, want ResourceReady", st)
 		}
 
@@ -282,7 +283,7 @@ func TestNewResourceSourceHydrationPreserved(t *testing.T) {
 		if fetches != 1 {
 			t.Fatalf("after Refetch fetches=%d, want 1", fetches)
 		}
-		if v, ok := res.Ready(rx.Untracked); !ok || v != "refetched-1" {
+		if v, ok := res.Ready(rx.Untracked()); !ok || v != "refetched-1" {
 			t.Fatalf("after Refetch Ready = (%q, %v), want (\"refetched-1\", true)", v, ok)
 		}
 
@@ -292,7 +293,7 @@ func TestNewResourceSourceHydrationPreserved(t *testing.T) {
 		if fetches != 2 {
 			t.Fatalf("after src.Set(2) fetches=%d, want 2", fetches)
 		}
-		if v, ok := res.Ready(rx.Untracked); !ok || v != "fetched-2" {
+		if v, ok := res.Ready(rx.Untracked()); !ok || v != "fetched-2" {
 			t.Fatalf("after src.Set(2) Ready = (%q, %v), want (\"fetched-2\", true)", v, ok)
 		}
 	})
@@ -322,7 +323,7 @@ func TestResourceAndActionConcurrentNonClobbering(t *testing.T) {
 			close(slowGate)
 			synctest.Wait()
 
-			if v, ok := res.Ready(rx.Untracked); !ok || v != "mutated" {
+			if v, ok := res.Ready(rx.Untracked()); !ok || v != "mutated" {
 				t.Fatalf("stale fetch clobbered Mutate: got (%q, %v), want (\"mutated\", true)", v, ok)
 			}
 
@@ -344,7 +345,7 @@ func TestResourceAndActionConcurrentNonClobbering(t *testing.T) {
 			wg.Wait()
 			res.Mutate("final-mutated")
 			synctest.Wait()
-			if v, ok := res.Ready(rx.Untracked); !ok || v != "final-mutated" {
+			if v, ok := res.Ready(rx.Untracked()); !ok || v != "final-mutated" {
 				t.Fatalf("final Ready = (%q, %v), want (\"final-mutated\", true)", v, ok)
 			}
 		})
@@ -384,25 +385,25 @@ func TestResourceAndActionConcurrentNonClobbering(t *testing.T) {
 
 			act.Submit(1001)
 			synctest.Wait()
-			if !act.Pending(rx.Untracked) {
+			if !act.Pending(rx.Untracked()) {
 				t.Fatalf("expected Pending=true while 1001 is in flight")
 			}
 
 			close(gate1)
 			synctest.Wait()
-			if !act.Pending(rx.Untracked) {
+			if !act.Pending(rx.Untracked()) {
 				t.Fatalf("stale goroutine cleared Pending while 1001 is still in flight")
 			}
 
 			close(gateLast)
 			synctest.Wait()
-			if act.Pending(rx.Untracked) {
+			if act.Pending(rx.Untracked()) {
 				t.Fatalf("expected Pending=false after 1001 finished")
 			}
-			if v, ok := act.Value(rx.Untracked); !ok || v != 10010 {
+			if v, ok := act.Value(rx.Untracked()); !ok || v != 10010 {
 				t.Fatalf("ActionLatest Value = (%d, %v), want (10010, true)", v, ok)
 			}
-			if err := act.Err(rx.Untracked); err != nil {
+			if err := act.Err(rx.Untracked()); err != nil {
 				t.Fatalf("ActionLatest Err = %v, want nil", err)
 			}
 		})

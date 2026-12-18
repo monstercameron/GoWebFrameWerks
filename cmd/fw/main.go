@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -118,10 +120,31 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	// Commands that don't require an existing fw.json.
 	switch cmdName {
 	case "new":
-		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "--") {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new <name>"}}, nil)
+		var tmpl, projName string
+		for i := 0; i < len(cmdArgs); i++ {
+			a := cmdArgs[i]
+			switch {
+			case strings.HasPrefix(a, "--template="):
+				tmpl = strings.TrimPrefix(a, "--template=")
+			case a == "--template" || a == "-t":
+				if i+1 >= len(cmdArgs) {
+					return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+				}
+				i++
+				tmpl = cmdArgs[i]
+			case strings.HasPrefix(a, "-"):
+				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+			default:
+				if projName != "" {
+					return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+				}
+				projName = a
+			}
 		}
-		res, err := tools.ScaffoldProject(wd, cmdArgs[0])
+		if projName == "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+		}
+		res, err := tools.ScaffoldProjectWithOptions(wd, projName, tools.ScaffoldOptions{Template: tmpl})
 		if err != nil {
 			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-CLI-NEW", Severity: "error", Message: err.Error()}}, nil)
 		}
@@ -155,7 +178,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(code, rep, nil, nil)
 
 	case "import":
-		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "--") {
+		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "-") {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw import <file.html|jsx>"}}, nil)
 		}
 		res, err := tools.ImportHTMLOrJSX(cmdArgs[0])
@@ -175,7 +198,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 
 	switch cmdName {
 	case "build":
-		profileStr, fastNoDwarf, outDir, ok := parseBuildFlags(cmdArgs)
+		profileStr, fastNoDwarf, simd, outDir, ok := parseBuildFlags(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw build"}}, nil)
 		}
@@ -184,6 +207,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			Config:      cfg,
 			Profile:     builder.Profile(profileStr),
 			FastNoDwarf: fastNoDwarf,
+			SIMD:        simd || cfg.Build.SIMD,
 			OutDir:      outDir,
 		})
 		if err != nil {
@@ -229,18 +253,18 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(exitOK, res, nil, nil)
 
 	case "size":
-		wasmPath, errMsg := parseOptionalWasmFlag(cmdArgs, "fw size")
+		opts, errMsg := parseSizeFlags(cmdArgs)
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		rep, err := tools.AnalyzeSize(ctx, wd, cfg, wasmPath)
+		rep, err := tools.AnalyzeSizeWithOptions(ctx, wd, cfg, opts)
 		if err != nil {
 			return emit(exitFailure, rep, []diag.Diagnostic{{Code: "FW-SIZE", Severity: "error", Message: err.Error()}}, rep.Warnings)
 		}
 		if !rep.BudgetPassed {
-			return emit(exitPolicyGate, rep, nil, rep.Warnings)
+			return emit(exitPolicyGate, rep, rep.Diagnostics, rep.Warnings)
 		}
-		return emit(exitOK, rep, nil, rep.Warnings)
+		return emit(exitOK, rep, rep.Diagnostics, rep.Warnings)
 
 	case "symbolicate":
 		wasmOrSym, stackArg, errMsg := parseSymbolicateFlags(cmdArgs)
@@ -318,6 +342,55 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		return emit(exitOK, rep, rep.Diagnostics, nil)
 
+	case "fix":
+		writeMode, targetDir, errMsg := parseFixFlags(cmdArgs, wd)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		rep, err := tools.RunFix(targetDir, writeMode)
+		if err != nil {
+			return emit(exitFailure, rep, []diag.Diagnostic{{Code: "FW-FIX", Severity: "error", Message: err.Error()}}, nil)
+		}
+		if !jsonOut {
+			modeLabel := "dry-run"
+			if rep.Write {
+				modeLabel = "write"
+			}
+			fmt.Fprintf(stderr, "fw fix (%s): scanned %d files, %d replacements in %d files\n", modeLabel, rep.FilesScanned, rep.TotalReplacements, rep.FilesModified)
+		}
+		return emit(exitOK, rep, rep.Diagnostics, nil)
+
+	case "workbench":
+		addr, listOnly, targetDir, errMsg := parseWorkbenchFlags(cmdArgs, wd)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
+		}
+		if listOnly {
+			cat, err := tools.DiscoverStories(targetDir)
+			if err != nil {
+				return emit(exitFailure, cat, []diag.Diagnostic{{Code: "FW-WORKBENCH", Severity: "error", Message: err.Error()}}, nil)
+			}
+			if !jsonOut {
+				for _, s := range cat.Stories {
+					fmt.Fprintf(stdout, "%s\t%s\t%s:%d\n", s.ID, s.Name, s.File, s.Line)
+				}
+			}
+			return emit(exitOK, cat, nil, nil)
+		}
+		err := tools.RunWorkbenchServer(ctx, tools.WorkbenchOptions{
+			RootDir: targetDir,
+			Addr:    addr,
+			OnReady: func(bound string) {
+				if !jsonOut {
+					fmt.Fprintf(stderr, "fw workbench listening on http://%s\n", bound)
+				}
+			},
+		})
+		if err != nil {
+			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-WORKBENCH", Severity: "error", Message: err.Error()}}, nil)
+		}
+		return exitOK
+
 	case "test":
 		lanesRaw, errMsg := parseTestFlags(cmdArgs)
 		if errMsg != "" {
@@ -345,6 +418,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		allDiags = append(allDiags, rep.DocLint.Diagnostics...)
 		for _, l := range rep.Tests.Lanes {
 			allDiags = append(allDiags, l.Diagnostics...)
+		}
+		if rep.Size != nil {
+			allDiags = append(allDiags, rep.Size.Diagnostics...)
 		}
 		return emit(code, rep, allDiags, nil)
 
@@ -409,6 +485,69 @@ func parseDoctorFlags(args []string) (fix bool, errMsg string) {
 	return fix, ""
 }
 
+func parseFixFlags(args []string, wd string) (write bool, targetDir string, errMsg string) {
+	seenWrite := false
+	seenDryRun := false
+	targetDir = wd
+	hasTarget := false
+	for _, a := range args {
+		switch {
+		case a == "--write":
+			seenWrite = true
+			write = true
+		case a == "--dry-run":
+			seenDryRun = true
+		case strings.HasPrefix(a, "-"):
+			return false, "", fmt.Sprintf("unsupported flag %q for fw fix", a)
+		default:
+			if hasTarget {
+				return false, "", "fw fix accepts at most one target directory"
+			}
+			hasTarget = true
+			if filepath.IsAbs(a) {
+				targetDir = a
+			} else {
+				targetDir = filepath.Join(wd, a)
+			}
+		}
+	}
+	if seenWrite && seenDryRun {
+		return false, "", "cannot combine --write and --dry-run for fw fix"
+	}
+	return write, targetDir, ""
+}
+
+func parseWorkbenchFlags(args []string, wd string) (addr string, listOnly bool, targetDir string, errMsg string) {
+	addr = "127.0.0.1:3030"
+	targetDir = wd
+	hasTarget := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--list":
+			listOnly = true
+		case a == "--addr" && i+1 < len(args):
+			i++
+			addr = args[i]
+		case strings.HasPrefix(a, "--addr="):
+			addr = strings.TrimPrefix(a, "--addr=")
+		case strings.HasPrefix(a, "-"):
+			return "", false, "", fmt.Sprintf("unsupported flag %q for fw workbench", a)
+		default:
+			if hasTarget {
+				return "", false, "", "fw workbench accepts at most one target directory"
+			}
+			hasTarget = true
+			if filepath.IsAbs(a) {
+				targetDir = a
+			} else {
+				targetDir = filepath.Join(wd, a)
+			}
+		}
+	}
+	return addr, listOnly, targetDir, ""
+}
+
 func parseTestFlags(args []string) (lane string, errMsg string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -425,6 +564,67 @@ func parseTestFlags(args []string) (lane string, errMsg string) {
 		}
 	}
 	return lane, ""
+}
+
+func parseSizeFlags(args []string) (tools.SizeOptions, string) {
+	var opts tools.SizeOptions
+	addRouteBudgetSpec := func(raw string) string {
+		if strings.TrimSpace(raw) == "" {
+			return "empty value for --route-budget (expected <route>=<bytes>)"
+		}
+		for _, item := range strings.Split(raw, ",") {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			eq := strings.LastIndexByte(item, '=')
+			if eq <= 0 || eq == len(item)-1 {
+				return fmt.Sprintf("invalid --route-budget %q (expected <route>=<bytes>)", item)
+			}
+			route := strings.TrimSpace(item[:eq])
+			valStr := strings.TrimSpace(item[eq+1:])
+			if err := config.ValidateRouteBudgetKey(route); err != nil {
+				return fmt.Sprintf("invalid --route-budget route %q: %v", route, err)
+			}
+			limit, err := strconv.ParseInt(valStr, 10, 64)
+			if err != nil || limit < 0 {
+				return fmt.Sprintf("invalid --route-budget byte limit %q for route %q (expected non-negative integer)", valStr, route)
+			}
+			if opts.RouteBudgets == nil {
+				opts.RouteBudgets = make(map[string]int64)
+			}
+			opts.RouteBudgets[route] = limit
+		}
+		return ""
+	}
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--wasm" && i+1 < len(args):
+			i++
+			opts.WasmPath = args[i]
+		case strings.HasPrefix(a, "--wasm="):
+			opts.WasmPath = strings.TrimPrefix(a, "--wasm=")
+		case a == "--routes-dir" && i+1 < len(args):
+			i++
+			opts.RoutesDir = args[i]
+		case strings.HasPrefix(a, "--routes-dir="):
+			opts.RoutesDir = strings.TrimPrefix(a, "--routes-dir=")
+		case a == "--route-budget" && i+1 < len(args):
+			i++
+			if errMsg := addRouteBudgetSpec(args[i]); errMsg != "" {
+				return opts, errMsg
+			}
+		case strings.HasPrefix(a, "--route-budget="):
+			if errMsg := addRouteBudgetSpec(strings.TrimPrefix(a, "--route-budget=")); errMsg != "" {
+				return opts, errMsg
+			}
+		default:
+			return opts, fmt.Sprintf("unsupported flag or argument %q for fw size", a)
+		}
+	}
+	return opts, ""
 }
 
 func parseOptionalWasmFlag(args []string, cmdLabel string) (wasmPath string, errMsg string) {
@@ -511,12 +711,14 @@ func parseDocLintArgs(args []string) ([]string, string) {
 	return pos, ""
 }
 
-func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, outDir string, ok bool) {
+func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool, outDir string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "--fast-no-dwarf":
 			fastNoDwarf = true
+		case a == "--simd":
+			simd = true
 		case a == "--profile" && i+1 < len(args):
 			i++
 			profile = args[i]
@@ -528,10 +730,10 @@ func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, outDir st
 		case strings.HasPrefix(a, "--out="):
 			outDir = strings.TrimPrefix(a, "--out=")
 		default:
-			return "", false, "", false
+			return "", false, false, "", false
 		}
 	}
-	return profile, fastNoDwarf, outDir, true
+	return profile, fastNoDwarf, simd, outDir, true
 }
 
 func parseReleaseFlags(args []string) (docker bool, force bool, outBin string, ok bool) {
@@ -617,13 +819,15 @@ Usage:
 
 Commands:
   new <name>          Scaffold a new GoWebFrameWerks project
-  build               Build client Wasm bundle (--profile release|dev|tinygo)
+  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd])
   release             Build production Wasm + static server binary (--docker [--force])
   export              Export static/CDN bundle (--out <dir> --target <host>)
   test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,perf)
   vet                 Run GoWebFrameWerks static AST checks
+  fix                 Run automated AST codemods (--dry-run | --write)
+  workbench           Start isolated component story workbench (--addr :3030 | --list)
   doclint             Run 5-pillar documentation linter
-  size                Analyze Wasm size, heavy imports, and budgets
+  size                Analyze Wasm size, heavy imports, and per-route budgets (--wasm <path> --route-budget <route>=<bytes>)
   symbolicate         Symbolicate a Wasm stack trace (--wasm <path> --stack <trace|file>)
   buildreport         Analyze compiler actiongraph timings
   reprobuild          Verify reproducible SHA-256 Wasm builds

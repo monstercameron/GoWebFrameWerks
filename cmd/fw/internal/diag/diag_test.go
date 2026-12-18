@@ -3,6 +3,7 @@ package diag
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,65 @@ func TestParseGoTestJSON(t *testing.T) {
 	}
 	if len(diags) != 1 || diags[0].Code != "FW-TEST-FAIL" {
 		t.Fatalf("unexpected test diagnostics: %+v", diags)
+	}
+}
+
+func TestParseGoTestJSONPackageFailure(t *testing.T) {
+	// 1. Package-level failure (e.g. TestMain panic or build failure) with no individual test fail.
+	rawPkgOnly := []byte(`{"Action":"output","Package":"example/broken","Output":"panic: init boom\n"}
+{"Action":"output","Package":"example/broken","Output":"FAIL\texample/broken\t0.012s\n"}
+{"Action":"fail","Package":"example/broken","Elapsed":0.012}
+`)
+	sum, diags := ParseGoTestJSON(rawPkgOnly)
+	if sum.Failed != 1 {
+		t.Fatalf("sum.Failed = %d, want 1", sum.Failed)
+	}
+	if sum.Elapsed != 0.012 {
+		t.Fatalf("sum.Elapsed = %v, want 0.012", sum.Elapsed)
+	}
+	if len(diags) != 1 || diags[0].Code != "FW-TEST-FAIL" {
+		t.Fatalf("expected 1 FW-TEST-FAIL diagnostic, got %+v", diags)
+	}
+	if !strings.Contains(diags[0].Message, "example/broken") || !strings.Contains(diags[0].Message, "panic: init boom") {
+		t.Fatalf("unexpected package failure message: %q", diags[0].Message)
+	}
+
+	// 2. Package-level fail after an individual test already failed must NOT double-count.
+	rawTestAndPkg := []byte(`{"Action":"output","Package":"example/rx","Test":"TestOne","Output":"rx_test.go:5: fail\n"}
+{"Action":"fail","Package":"example/rx","Test":"TestOne","Elapsed":0.01}
+{"Action":"output","Package":"example/rx","Output":"FAIL\texample/rx\t0.02s\n"}
+{"Action":"fail","Package":"example/rx","Elapsed":0.02}
+`)
+	sum2, diags2 := ParseGoTestJSON(rawTestAndPkg)
+	if sum2.Failed != 1 {
+		t.Fatalf("sum2.Failed = %d, want 1 (must not double-count package fail)", sum2.Failed)
+	}
+	if len(diags2) != 1 {
+		t.Fatalf("len(diags2) = %d, want 1", len(diags2))
+	}
+}
+
+func TestClassifyStackPathsWithSpaces(t *testing.T) {
+	trace := `panic: boom
+main.handler()
+	/Users/my user/my project/ui/app.go:42 +0x1a
+main.winHelper()
+	C:\Users\my user\My App\main.go:99 +0x2b
+main.noOffset()
+	/path with spaces/plain.go:7
+`
+	b := ClassifyStack(trace)
+	if len(b.App) != 3 {
+		t.Fatalf("len(App) = %d, want 3 (%+v)", len(b.App), b.App)
+	}
+	if b.App[0].File != "/Users/my user/my project/ui/app.go" || b.App[0].Line != 42 {
+		t.Fatalf("frame[0] = %+v, want /Users/my user/my project/ui/app.go:42", b.App[0])
+	}
+	if b.App[1].File != "C:/Users/my user/My App/main.go" || b.App[1].Line != 99 {
+		t.Fatalf("frame[1] = %+v, want C:/Users/my user/My App/main.go:99", b.App[1])
+	}
+	if b.App[2].File != "/path with spaces/plain.go" || b.App[2].Line != 7 {
+		t.Fatalf("frame[2] = %+v, want /path with spaces/plain.go:7", b.App[2])
 	}
 }
 

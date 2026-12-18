@@ -5,6 +5,7 @@ package pwa
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -12,17 +13,27 @@ import (
 type controllerCtxKey struct{}
 
 // Controller provides injectable PWA state (online status, service worker
-// lifecycle, install prompt) for isolated native and testkit unit tests.
+// lifecycle, install prompt, launch queue, and background sync) for isolated
+// native and testkit unit tests.
 type Controller struct {
-	mu          sync.Mutex
-	onlineSig   *rx.Signal[bool]
-	updateSig   *rx.Signal[bool]
-	canInstSig  *rx.Signal[bool]
-	acceptInst  bool
-	applied     bool
-	unreg       bool
-	locks       map[string]*sync.Mutex
-	bcListeners map[string][]func()
+	mu              sync.Mutex
+	onlineSig       *rx.Signal[bool]
+	updateSig       *rx.Signal[bool]
+	canInstSig      *rx.Signal[bool]
+	acceptInst      bool
+	applied         bool
+	unreg           bool
+	locks           map[string]*sync.Mutex
+	nextBCID        uint64
+	bcListeners     map[string]map[uint64]func()
+	bgSyncSupported bool
+	bgSyncTags      []string
+	periodicSyncs   map[string]time.Duration
+	nextSyncID      uint64
+	bgSyncListeners map[string]map[uint64]func()
+	nextLaunchID    uint64
+	launchListeners map[uint64]func(LaunchParams)
+	pendingLaunches []LaunchParams
 }
 
 var defaultController = NewController()
@@ -30,11 +41,15 @@ var defaultController = NewController()
 // NewController creates a new isolated PWA Controller defaulting to online=true.
 func NewController() *Controller {
 	return &Controller{
-		onlineSig:   rx.New(true),
-		updateSig:   rx.New(false),
-		canInstSig:  rx.New(false),
-		locks:       make(map[string]*sync.Mutex),
-		bcListeners: make(map[string][]func()),
+		onlineSig:       rx.New(true),
+		updateSig:       rx.New(false),
+		canInstSig:      rx.New(false),
+		locks:           make(map[string]*sync.Mutex),
+		bcListeners:     make(map[string]map[uint64]func()),
+		bgSyncSupported: true,
+		periodicSyncs:   make(map[string]time.Duration),
+		bgSyncListeners: make(map[string]map[uint64]func()),
+		launchListeners: make(map[uint64]func(LaunchParams)),
 	}
 }
 
@@ -85,6 +100,176 @@ func (c *Controller) Unregistered() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.unreg
+}
+
+// SetBackgroundSyncSupported controls whether RegisterBackgroundSync and
+// RegisterPeriodicSync succeed or return ErrUnavailable on this Controller.
+func (c *Controller) SetBackgroundSyncSupported(supported bool) {
+	c.mu.Lock()
+	c.bgSyncSupported = supported
+	c.mu.Unlock()
+}
+
+// BackgroundSyncTags returns a copy of all registered background sync tags.
+func (c *Controller) BackgroundSyncTags() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]string, len(c.bgSyncTags))
+	copy(out, c.bgSyncTags)
+	return out
+}
+
+// PeriodicSyncs returns a copy of registered periodic background sync tags and intervals.
+func (c *Controller) PeriodicSyncs() map[string]time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]time.Duration, len(c.periodicSyncs))
+	for k, v := range c.periodicSyncs {
+		out[k] = v
+	}
+	return out
+}
+
+// TriggerBackgroundSync simulates a service worker "sync" event for tag,
+// notifying any listeners (such as MutationQueue) registered for tag.
+func (c *Controller) TriggerBackgroundSync(tag string) {
+	c.mu.Lock()
+	byID := c.bgSyncListeners[tag]
+	listeners := make([]func(), 0, len(byID))
+	for _, fn := range byID {
+		listeners = append(listeners, fn)
+	}
+	c.mu.Unlock()
+	for _, fn := range listeners {
+		if fn != nil {
+			fn()
+		}
+	}
+}
+
+// TriggerLaunch simulates a browser window.launchQueue event. If no consumer
+// is currently registered, params is buffered until OnLaunchQueue is called.
+func (c *Controller) TriggerLaunch(params LaunchParams) {
+	cp := LaunchParams{
+		TargetURL: params.TargetURL,
+		FileNames: append([]string(nil), params.FileNames...),
+	}
+	c.mu.Lock()
+	if len(c.launchListeners) == 0 {
+		c.pendingLaunches = append(c.pendingLaunches, cp)
+		c.mu.Unlock()
+		return
+	}
+	listeners := make([]func(LaunchParams), 0, len(c.launchListeners))
+	for _, fn := range c.launchListeners {
+		listeners = append(listeners, fn)
+	}
+	c.mu.Unlock()
+	for _, fn := range listeners {
+		if fn != nil {
+			fn(cp)
+		}
+	}
+}
+
+// OnLaunchQueue registers a consumer for Web Launch Handler API events
+// (window.launchQueue). Buffered launches on ctx's Controller are delivered
+// immediately, and the consumer is detached when ctx or its rx.Owner ends.
+func OnLaunchQueue(ctx context.Context, fn func(LaunchParams)) {
+	if fn == nil || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
+	ctrl := controllerFromContext(ctx)
+	ctrl.mu.Lock()
+	ctrl.nextLaunchID++
+	id := ctrl.nextLaunchID
+	ctrl.launchListeners[id] = fn
+	pending := ctrl.pendingLaunches
+	ctrl.pendingLaunches = nil
+	ctrl.mu.Unlock()
+
+	for _, lp := range pending {
+		fn(lp)
+	}
+
+	registerCleanup(ctx, func() {
+		ctrl.mu.Lock()
+		delete(ctrl.launchListeners, id)
+		ctrl.mu.Unlock()
+	})
+}
+
+// RegisterBackgroundSync registers a one-shot Background Sync tag on ctx's Controller.
+func RegisterBackgroundSync(ctx context.Context, tag string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if tag == "" {
+		return ErrInvalidSyncTag
+	}
+	ctrl := controllerFromContext(ctx)
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	if !ctrl.bgSyncSupported {
+		return ErrUnavailable
+	}
+	ctrl.bgSyncTags = append(ctrl.bgSyncTags, tag)
+	return nil
+}
+
+// RegisterPeriodicSync registers a Periodic Background Sync tag and minimum
+// interval on ctx's Controller.
+func RegisterPeriodicSync(ctx context.Context, tag string, minInterval time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if tag == "" {
+		return ErrInvalidSyncTag
+	}
+	if minInterval <= 0 {
+		return ErrInvalidSyncInterval
+	}
+	ctrl := controllerFromContext(ctx)
+	ctrl.mu.Lock()
+	defer ctrl.mu.Unlock()
+	if !ctrl.bgSyncSupported {
+		return ErrUnavailable
+	}
+	ctrl.periodicSyncs[tag] = minInterval
+	return nil
+}
+
+func registerBackgroundSyncBestEffort(ctx context.Context, tag string) {
+	if ctx == nil || ctx.Err() != nil || tag == "" {
+		return
+	}
+	_ = RegisterBackgroundSync(ctx, tag)
+}
+
+func onBackgroundSync(ctx context.Context, tag string, fn func()) {
+	if fn == nil || tag == "" || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
+	ctrl := controllerFromContext(ctx)
+	ctrl.mu.Lock()
+	ctrl.nextSyncID++
+	id := ctrl.nextSyncID
+	if ctrl.bgSyncListeners[tag] == nil {
+		ctrl.bgSyncListeners[tag] = make(map[uint64]func())
+	}
+	ctrl.bgSyncListeners[tag][id] = fn
+	ctrl.mu.Unlock()
+
+	registerCleanup(ctx, func() {
+		ctrl.mu.Lock()
+		if byID := ctrl.bgSyncListeners[tag]; byID != nil {
+			delete(byID, id)
+			if len(byID) == 0 {
+				delete(ctrl.bgSyncListeners, tag)
+			}
+		}
+		ctrl.mu.Unlock()
+	})
 }
 
 // Registration represents a registered service worker.
@@ -179,10 +364,12 @@ type leaderCoord interface {
 }
 
 type nativeLeaderCoord struct {
-	ctrl *Controller
-	name string
-	mu   *sync.Mutex
-	onBC func()
+	ctrl   *Controller
+	name   string
+	mu     *sync.Mutex
+	bcID   uint64
+	hasBC  bool
+	closed bool
 }
 
 func newLeaderCoord(ctx context.Context, name string, onBroadcast func()) leaderCoord {
@@ -193,15 +380,24 @@ func newLeaderCoord(ctx context.Context, name string, onBroadcast func()) leader
 		m = &sync.Mutex{}
 		c.locks[name] = m
 	}
+	var bcID uint64
+	hasBC := false
 	if onBroadcast != nil {
-		c.bcListeners[name] = append(c.bcListeners[name], onBroadcast)
+		c.nextBCID++
+		bcID = c.nextBCID
+		if c.bcListeners[name] == nil {
+			c.bcListeners[name] = make(map[uint64]func())
+		}
+		c.bcListeners[name][bcID] = onBroadcast
+		hasBC = true
 	}
 	c.mu.Unlock()
 	return &nativeLeaderCoord{
-		ctrl: c,
-		name: name,
-		mu:   m,
-		onBC: onBroadcast,
+		ctrl:  c,
+		name:  name,
+		mu:    m,
+		bcID:  bcID,
+		hasBC: hasBC,
 	}
 }
 
@@ -216,8 +412,11 @@ func (l *nativeLeaderCoord) withLock(ctx context.Context, fn func() error) error
 
 func (l *nativeLeaderCoord) notify() {
 	l.ctrl.mu.Lock()
-	listeners := make([]func(), len(l.ctrl.bcListeners[l.name]))
-	copy(listeners, l.ctrl.bcListeners[l.name])
+	byID := l.ctrl.bcListeners[l.name]
+	listeners := make([]func(), 0, len(byID))
+	for _, fn := range byID {
+		listeners = append(listeners, fn)
+	}
 	l.ctrl.mu.Unlock()
 	for _, fn := range listeners {
 		if fn != nil {
@@ -226,4 +425,19 @@ func (l *nativeLeaderCoord) notify() {
 	}
 }
 
-func (l *nativeLeaderCoord) close() {}
+func (l *nativeLeaderCoord) close() {
+	if l == nil || l.ctrl == nil {
+		return
+	}
+	l.ctrl.mu.Lock()
+	if !l.closed && l.hasBC {
+		l.closed = true
+		if byID := l.ctrl.bcListeners[l.name]; byID != nil {
+			delete(byID, l.bcID)
+			if len(byID) == 0 {
+				delete(l.ctrl.bcListeners, l.name)
+			}
+		}
+	}
+	l.ctrl.mu.Unlock()
+}

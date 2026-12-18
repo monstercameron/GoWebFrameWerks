@@ -1,6 +1,15 @@
 name: Bench vs React
 
 on:
+  pull_request:
+    paths:
+      - "rx/**"
+      - "h/**"
+      - "app/**"
+      - "css/**"
+      - "router/**"
+      - "bench/vs-react/**"
+      - ".github/workflows/bench-vs-react.yml"
   push:
     branches:
       - main
@@ -37,12 +46,12 @@ jobs:
           check-latest: true
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
       - name: Cache Playwright Chromium
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}
@@ -80,11 +89,11 @@ jobs:
             cp "$WASM_EXEC" bench/vs-react/fw/wasm_exec.js
           fi
 
-      - name: Run React vs GoWebFrameWerks benchmark
+      - name: Run Vanilla vs React vs GoWebFrameWerks benchmark
         run: |
           rm -f bench/vs-react/results-compare.json
           set +e
-          node bench/vs-react/run.mjs --target=both
+          node bench/vs-react/run.mjs --target=all
           RUN_EXIT=$?
           set -e
           if [ ! -f bench/vs-react/results-compare.json ]; then
@@ -92,15 +101,24 @@ jobs:
             exit 1
           fi
 
-      - name: Enforce DOM parity and speedup gate + write summary
+      - name: Enforce DOM parity and write summary
         run: |
           go run ./scripts/ci bench-report \
             --compare=bench/vs-react/results-compare.json \
+            --parity-only=true \
             --strict-2x=${{ inputs.strict_2x == true }}
+
+      - name: Enforce per-scenario and geomean benchmark regression gate
+        run: |
+          go run ./scripts/ci bench-gate \
+            --baseline=bench/vs-react/baseline.json \
+            --current=bench/vs-react/results-compare.json \
+            --max-regression=0.25 \
+            --max-overall-regression=0.10
 
       - name: Upload results-compare.json artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-vs-react-compare
           path: bench/vs-react/results-compare.json

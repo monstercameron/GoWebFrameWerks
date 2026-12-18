@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/simdfast"
 )
 
 const hexDigits = "0123456789abcdef"
@@ -39,6 +40,35 @@ func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
+// isCSSGradientValue reports whether val contains a CSS gradient function
+// (linear-gradient, radial-gradient, conic-gradient, or their repeating-*
+// variants) using an ASCII case-insensitive scan (zero regexp).
+func isCSSGradientValue(val string) bool {
+	if len(val) < len("conic-gradient(") {
+		return false
+	}
+	for i := 0; i < len(val); i++ {
+		switch val[i] {
+		case 'l', 'L':
+			if hasPrefixFoldASCII(val[i:], "linear-gradient(") {
+				return true
+			}
+		case 'r', 'R':
+			if hasPrefixFoldASCII(val[i:], "radial-gradient(") ||
+				hasPrefixFoldASCII(val[i:], "repeating-linear-gradient(") ||
+				hasPrefixFoldASCII(val[i:], "repeating-radial-gradient(") ||
+				hasPrefixFoldASCII(val[i:], "repeating-conic-gradient(") {
+				return true
+			}
+		case 'c', 'C':
+			if hasPrefixFoldASCII(val[i:], "conic-gradient(") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // EscapeCSS escapes "</" sequences as "<\/" so rendered CSS rules cannot
 // prematurely close an enclosing <style> element during SSR.
 func EscapeCSS(s string) string {
@@ -66,13 +96,22 @@ func ValidateVarName(name string) error {
 }
 
 // ValidateCSSValue validates a CSS property value using manual ASCII byte checks,
-// rejecting ';', '{', '}', '\', '</style' (case-insensitive), unbalanced quotes,
-// nul bytes, and 'url(', 'image-set(', and 'expression(' (case-insensitive).
+// rejecting ';', '{', '}', '\', '/*', '</style' (case-insensitive), unbalanced
+// quotes/parentheses/brackets, newlines inside quotes, nul bytes, and 'url(',
+// 'image-set(', and 'expression(' (case-insensitive).
 func ValidateCSSValue(val string) error {
 	if val == "" {
 		return errcode.New(errcode.SecRawCSSEscape, "css value must not be empty", nil)
 	}
+	// Fast SIMD rejection check: when val contains no disallowed delimiter/quote/
+	// escape/nul/'<' byte AND no '(', ')', '[', ']', '/', '\n', '\r', or '\f',
+	// it is guaranteed valid without a per-byte scan.
+	if simdfast.FindCSSUnsafeByte(val) < 0 && strings.IndexAny(val, "()[]/\n\r\f") < 0 {
+		return nil
+	}
 	var inSingle, inDouble bool
+	var stackBuf [16]byte
+	stack := stackBuf[:0]
 	n := len(val)
 	for i := 0; i < n; i++ {
 		b := val[i]
@@ -85,6 +124,14 @@ func ValidateCSSValue(val string) error {
 		switch b {
 		case ';', '{', '}':
 			return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed delimiter", nil)
+		case '\n', '\r', '\f':
+			if inSingle || inDouble {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains newline inside quotes", nil)
+			}
+		case '/':
+			if i+1 < n && val[i+1] == '*' {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed comment sequence /*", nil)
+			}
 		case '\'':
 			if !inDouble {
 				inSingle = !inSingle
@@ -92,6 +139,21 @@ func ValidateCSSValue(val string) error {
 		case '"':
 			if !inSingle {
 				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				stack = append(stack, ')')
+			}
+		case '[':
+			if !inSingle && !inDouble {
+				stack = append(stack, ']')
+			}
+		case ')', ']':
+			if !inSingle && !inDouble {
+				if len(stack) == 0 || stack[len(stack)-1] != b {
+					return errcode.New(errcode.SecRawCSSEscape, "css value contains unbalanced parentheses or brackets", nil)
+				}
+				stack = stack[:len(stack)-1]
 			}
 		case '<':
 			if hasPrefixFoldASCII(val[i:], "</style") {
@@ -114,6 +176,9 @@ func ValidateCSSValue(val string) error {
 	if inSingle || inDouble {
 		return errcode.New(errcode.SecRawCSSEscape, "css value contains unbalanced quotes", nil)
 	}
+	if len(stack) != 0 {
+		return errcode.New(errcode.SecRawCSSEscape, "css value contains unbalanced parentheses or brackets", nil)
+	}
 	return nil
 }
 
@@ -135,6 +200,9 @@ func validatePropName(prop string) error {
 func validateSelectorOrQuery(s string) error {
 	if s == "" {
 		return errcode.New(errcode.SecRawCSSEscape, "css selector or query must not be empty", nil)
+	}
+	if simdfast.FindCSSUnsafeByte(s) < 0 {
+		return nil
 	}
 	var inSingle, inDouble bool
 	for i := 0; i < len(s); i++ {
@@ -311,6 +379,30 @@ func validateFontSrcItem(item string) error {
 		rest = trimASCIIWS(rest[modEnd+1:])
 	}
 	return nil
+}
+
+func validateImportURL(u string) error {
+	if !isSafeImportURL(u) {
+		return errcode.New(errcode.SecRawCSSEscape, "css import url scheme or characters are disallowed", nil)
+	}
+	return nil
+}
+
+func isSafeImportURL(u string) bool {
+	if u == "" {
+		return false
+	}
+	for i := 0; i < len(u); i++ {
+		c := u[i]
+		if c <= 0x20 || c == 0x7f || c == ';' || c == '{' || c == '}' || c == '\\' || c == '<' || c == '>' || c == '"' || c == '\'' {
+			return false
+		}
+	}
+	return hasPrefixFoldASCII(u, "https://") ||
+		hasPrefixFoldASCII(u, "http://") ||
+		strings.HasPrefix(u, "/") ||
+		strings.HasPrefix(u, "./") ||
+		strings.HasPrefix(u, "../")
 }
 
 func isSafeFontURL(u string) bool {
