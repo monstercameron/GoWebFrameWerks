@@ -95,3 +95,92 @@ var _ = tw.Class("flx items-center")
 		t.Fatalf("expected SuggestedPatch replacing flx -> flex, got %+v", d.Patch)
 	}
 }
+
+func TestRunPerfVetCatchesShortVarIDBPutInLoop(t *testing.T) {
+	dir := t.TempDir()
+	src := `package appui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
+	idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
+)
+
+type cacheHelper struct{}
+func (cacheHelper) Put(ctx context.Context, v int) {}
+
+func badShortNames(ctx context.Context, db *idb.DB, items []int, x *idb.Collection[int], cache cacheHelper) {
+	c := idb.NewCollection(ctx, db, idb.CollectionOptions[int]{})
+	for _, item := range items {
+		c.Put(ctx, item)
+	}
+	for _, item := range items {
+		c.Put(item)
+	}
+	k := idb.NewKeyedCollection[string, int](ctx, db, idb.KeyedCollectionOptions[string, int]{})
+	for _, item := range items {
+		k.Put(item)
+	}
+	s := idbsync.NewSyncedList[int](ctx, db)
+	for _, item := range items {
+		s.Put(item)
+	}
+	for _, item := range items {
+		x.Put(item)
+	}
+	var z interface{ Put(context.Context, int) }
+	for _, item := range items {
+		z.Put(ctx, item)
+	}
+	// Must NOT flag cache helper.
+	for _, item := range items {
+		cache.Put(ctx, item)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "idb_loop.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := RunPerfVet(dir)
+	if err != nil {
+		t.Fatalf("RunPerfVet() err = %v", err)
+	}
+	count := 0
+	for _, d := range res.Diagnostics {
+		if d.Code == "FW-VET-IDB-PUT-LOOP" {
+			count++
+		}
+	}
+	if count != 6 {
+		t.Fatalf("expected 6 FW-VET-IDB-PUT-LOOP diagnostics (c.Put x2, k.Put, s.Put, x.Put, z.Put; not cache.Put), got %d:\n%+v", count, res.Diagnostics)
+	}
+}
+
+func TestShouldSkipBuildTagSourceForGo(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		skipGo127 bool
+		wantSkip  bool
+	}{
+		{"fwexp positive", "//go:build fwexp\n\npackage p\n", false, true},
+		{"fwexp and go1.27 on 1.27", "//go:build fwexp && go1.27\n\npackage p\n", false, true},
+		{"fwexp and go1.27 on 1.25", "//go:build fwexp && go1.27\n\npackage p\n", true, true},
+		{"negated fwexp", "//go:build !fwexp\n\npackage p\n", true, false},
+		{"go1.27 on 1.25", "//go:build go1.27\n\npackage p\n", true, true},
+		{"go1.27 on 1.27", "//go:build go1.27\n\npackage p\n", false, false},
+		{"negated go1.27 on 1.25", "//go:build !go1.27\n\npackage p\n", true, false},
+		{"fwexp or go1.27 on 1.27", "//go:build fwexp || go1.27\n\npackage p\n", false, false},
+		{"fwexp or go1.27 on 1.25", "//go:build fwexp || go1.27\n\npackage p\n", true, true},
+		{"js and wasm", "//go:build js && wasm\n\npackage p\n", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldSkipBuildTagSourceForGo([]byte(tc.src), tc.skipGo127); got != tc.wantSkip {
+				t.Fatalf("got %v, want %v for %q", got, tc.wantSkip, tc.src)
+			}
+		})
+	}
+}

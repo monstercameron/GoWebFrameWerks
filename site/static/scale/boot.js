@@ -2,11 +2,72 @@
 (function () {
   const __fwBatches = new Map();
   let __fwNextBatchId = 1;
-  const __fwTpl = document.createElement("template");
+  const __fwDOMParser = typeof DOMParser === "function" ? new DOMParser() : null;
+  function __fwParseHTML(html, parent) {
+    const frag = document.createDocumentFragment();
+    if (!html) return frag;
+    if (!__fwDOMParser) {
+      frag.appendChild(document.createTextNode(html));
+      return frag;
+    }
+    const isSVG = parent && parent.namespaceURI === "http://www.w3.org/2000/svg";
+    let tag = parent && parent.tagName ? parent.tagName.toLowerCase() : "";
+    if (!tag) {
+      const m = /^\s*<([a-zA-Z]+)/.exec(html);
+      const first = m ? m[1].toLowerCase() : "";
+      if (first === "tr") tag = "tbody";
+      else if (first === "td" || first === "th") tag = "tr";
+      else if (
+        first === "thead" ||
+        first === "tbody" ||
+        first === "tfoot" ||
+        first === "colgroup" ||
+        first === "caption"
+      ) {
+        tag = "table";
+      } else if (first === "col") tag = "colgroup";
+      else if (first === "option" || first === "optgroup") tag = "select";
+    }
+    let doc;
+    let container;
+    if (isSVG) {
+      doc = __fwDOMParser.parseFromString(
+        '<svg xmlns="http://www.w3.org/2000/svg">' + html + "</svg>",
+        "image/svg+xml"
+      );
+      if (doc.getElementsByTagName("parsererror").length > 0) {
+        throw new Error("SVG fragment parse failed");
+      }
+      container = doc.documentElement;
+    } else if (tag === "tbody" || tag === "thead" || tag === "tfoot") {
+      doc = __fwDOMParser.parseFromString("<table><" + tag + ">" + html + "</" + tag + "></table>", "text/html");
+      container = doc.querySelector(tag);
+    } else if (tag === "tr") {
+      doc = __fwDOMParser.parseFromString("<table><tbody><tr>" + html + "</tr></tbody></table>", "text/html");
+      container = doc.querySelector("tr");
+    } else if (tag === "table") {
+      doc = __fwDOMParser.parseFromString("<table>" + html + "</table>", "text/html");
+      container = doc.querySelector("table");
+    } else if (tag === "colgroup") {
+      doc = __fwDOMParser.parseFromString("<table><colgroup>" + html + "</colgroup></table>", "text/html");
+      container = doc.querySelector("colgroup");
+    } else if (tag === "select") {
+      doc = __fwDOMParser.parseFromString("<select>" + html + "</select>", "text/html");
+      container = doc.querySelector("select");
+    } else {
+      doc = __fwDOMParser.parseFromString(html, "text/html");
+      container = doc.body;
+    }
+    if (container) {
+      while (container.firstChild) {
+        frag.appendChild(document.adoptNode(container.firstChild));
+      }
+    }
+    return frag;
+  }
   window.__FW_DOM__ = {
     mountHTML(parent, before, html, needEls, captureChildren) {
-      __fwTpl.innerHTML = html;
-      const frag = __fwTpl.content;
+      const frag = __fwParseHTML(html, parent);
       let id = 0;
       if (needEls || captureChildren) {
         const arr = needEls ? Array.from(frag.querySelectorAll("*")) : Array.from(frag.children);

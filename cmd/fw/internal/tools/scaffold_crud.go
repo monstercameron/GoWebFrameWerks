@@ -210,7 +210,7 @@ func crudTemplateFiles(modName string, spec CRUDTableSpec) map[string]string {
 	}
 
 	return map[string]string{
-		"go.mod":        fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks v0.2.0\n", modName),
+		"go.mod":        fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, FrameworkModuleVersion),
 		"assets.go":     crudAssetsTemplate,
 		"dist/.gitkeep": "",
 		"README.md":     render(crudReadmeTemplate),
@@ -1231,7 +1231,10 @@ func main() {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           a.Handler(app.WithAssets(assets.Dist()), app.WithHealthChecks("/healthz", "/readyz")),
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

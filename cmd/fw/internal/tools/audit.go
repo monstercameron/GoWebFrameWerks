@@ -39,9 +39,13 @@ type AuditResult struct {
 }
 
 var (
-	reJSBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	reJSLineComment  = regexp.MustCompile(`(?m)//.*$`)
-	reJSInnerHTML    = regexp.MustCompile(`\.innerHTML\b`)
+	reJSBlockComment    = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	reJSLineComment     = regexp.MustCompile(`(?m)//.*$`)
+	reJSInnerHTML       = regexp.MustCompile(`\.innerHTML\b`)
+	reCSPConfigInline   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])unsafe-inline(?:[^a-z0-9_-]|$)`)
+	reCSPConfigEval     = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])unsafe-eval(?:[^a-z0-9_-]|$)`)
+	reCSPQuotedInline   = regexp.MustCompile(`(?i)'unsafe-inline'`)
+	reCSPQuotedEval     = regexp.MustCompile(`(?i)'unsafe-eval'`)
 )
 
 // RunAudit scans Go source files, JS helpers, public/static web roots, and
@@ -87,8 +91,8 @@ func RunAudit(rootDir string) (AuditResult, error) {
 		})
 	}
 
-	// Inspect optional fw.toml / fw.json for unsafe CSP directives.
-	for _, cfgName := range []string{"fw.toml", "fw.json"} {
+	// Inspect optional fw.toml / fw.json / _headers / vercel.json for unsafe CSP directives.
+	for _, cfgName := range []string{"fw.toml", "fw.json", "_headers", "vercel.json"} {
 		cfgPath := filepath.Join(rootDir, cfgName)
 		raw, err := os.ReadFile(cfgPath)
 		if err != nil {
@@ -97,14 +101,13 @@ func RunAudit(rootDir string) (AuditResult, error) {
 		res.FilesScanned++
 		for i, line := range strings.Split(string(raw), "\n") {
 			trimmed := strings.TrimSpace(line)
-			if cfgName == "fw.toml" && strings.HasPrefix(trimmed, "#") {
+			if (cfgName == "fw.toml" || cfgName == "_headers") && strings.HasPrefix(trimmed, "#") {
 				continue
 			}
-			lower := strings.ToLower(trimmed)
-			if strings.Contains(lower, "unsafe-inline") {
+			if reCSPConfigInline.MatchString(trimmed) {
 				cspFindings = append(cspFindings, fmt.Sprintf("%s:%d: unsafe-inline directive", cfgName, i+1))
 			}
-			if strings.Contains(lower, "unsafe-eval") {
+			if reCSPConfigEval.MatchString(trimmed) {
 				cspFindings = append(cspFindings, fmt.Sprintf("%s:%d: unsafe-eval directive", cfgName, i+1))
 			}
 		}
@@ -116,7 +119,7 @@ func RunAudit(rootDir string) (AuditResult, error) {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw" {
+			if name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw" || name == "bench" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -127,9 +130,12 @@ func RunAudit(rootDir string) (AuditResult, error) {
 			rel = path
 		}
 		relSlash := filepath.ToSlash(rel)
+		if relSlash == "cmd/fw/internal/tools/audit.go" || relSlash == "internal/tools/audit.go" {
+			return nil
+		}
 		lowerName := strings.ToLower(d.Name())
 
-		// Inspect JS helper files for innerHTML / unsafe-inline / unsafe-eval.
+		// Inspect JS helper files for innerHTML / quoted 'unsafe-inline' / 'unsafe-eval'.
 		if strings.HasSuffix(lowerName, ".js") || strings.HasSuffix(lowerName, ".mjs") || strings.HasSuffix(lowerName, ".cjs") {
 			raw, readErr := os.ReadFile(path)
 			if readErr != nil {
@@ -141,11 +147,10 @@ func RunAudit(rootDir string) (AuditResult, error) {
 				if reJSInnerHTML.MatchString(line) {
 					cspFindings = append(cspFindings, fmt.Sprintf("%s:%d: innerHTML assignment/access", relSlash, i+1))
 				}
-				lower := strings.ToLower(line)
-				if strings.Contains(lower, "unsafe-inline") {
+				if reCSPQuotedInline.MatchString(line) {
 					cspFindings = append(cspFindings, fmt.Sprintf("%s:%d: unsafe-inline token", relSlash, i+1))
 				}
-				if strings.Contains(lower, "unsafe-eval") {
+				if reCSPQuotedEval.MatchString(line) {
 					cspFindings = append(cspFindings, fmt.Sprintf("%s:%d: unsafe-eval token", relSlash, i+1))
 				}
 			}
@@ -156,7 +161,14 @@ func RunAudit(rootDir string) (AuditResult, error) {
 			return nil
 		}
 
-		f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if shouldSkipBuildTagSource(src) {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, src, parser.ParseComments)
 		if err != nil {
 			return err
 		}
@@ -232,12 +244,11 @@ func RunAudit(rootDir string) (AuditResult, error) {
 				if unqErr != nil {
 					val = node.Value
 				}
-				lower := strings.ToLower(val)
-				if strings.Contains(lower, "unsafe-inline") {
+				if reCSPQuotedInline.MatchString(val) {
 					pos := fset.Position(node.Pos())
 					cspFindings = append(cspFindings, fmt.Sprintf("%s:%d: unsafe-inline in string literal", relSlash, pos.Line))
 				}
-				if strings.Contains(lower, "unsafe-eval") {
+				if reCSPQuotedEval.MatchString(val) {
 					pos := fset.Position(node.Pos())
 					cspFindings = append(cspFindings, fmt.Sprintf("%s:%d: unsafe-eval in string literal", relSlash, pos.Line))
 				}

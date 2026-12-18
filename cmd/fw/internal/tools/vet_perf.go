@@ -7,6 +7,7 @@ import (
 	"go/printer"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -35,7 +36,14 @@ func RunPerfVet(rootDir string) (VetResult, error) {
 			return nil
 		}
 
-		f, err := parser.ParseFile(fset, path, nil, 0)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if shouldSkipBuildTagSource(src) {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, src, 0)
 		if err != nil {
 			return err
 		}
@@ -65,6 +73,11 @@ func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResul
 	isNativeOnly := strings.HasSuffix(file, "_native.go") || strings.Contains("/"+file, "/cmd/server/")
 	sortAliases, sortDot := importIdents(f, "sort", false)
 	rxAliases, rxDot := importIdents(f, "rx", true)
+	idbAliases, idbDot := importIdents(f, "web/storage/idb", true)
+	idbsyncAliases, idbsyncDot := importIdents(f, "web/storage/idb/sync", true)
+	httpAliases, _ := importIdents(f, "net/http", false)
+	importsIDB := len(idbAliases) > 0 || idbDot || len(idbsyncAliases) > 0 || idbsyncDot
+	collectionVars, collectionFields := collectIDBCollectionVars(f, idbAliases, idbDot, idbsyncAliases, idbsyncDot)
 
 	inReactiveWatcher := 0
 	inWatchSync := 0
@@ -202,7 +215,7 @@ func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResul
 			// Trap 5: Collection.Put(...) called inside a for/range loop (O(N^2) persistence).
 			if inLoop > 0 {
 				if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Put" && (len(node.Args) == 1 || len(node.Args) == 2) {
-					if looksLikeCollectionRecv(sel.X) {
+					if isIDBPutInLoop(fset, sel.X, len(node.Args), importsIDB, collectionVars, collectionFields, idbAliases, idbsyncAliases, httpAliases) {
 						pos := fset.Position(node.Pos())
 						recvStr := formatExpr(fset, sel.X)
 						oldStr := formatExpr(fset, node)
@@ -258,8 +271,184 @@ func checkPerfTraps(fset *token.FileSet, f *ast.File, file string, res *VetResul
 	walk(f)
 }
 
-func looksLikeCollectionRecv(expr ast.Expr) bool {
-	s := strings.ToLower(formatExpr(token.NewFileSet(), expr))
+func unwrapGenericExpr(expr ast.Expr) ast.Expr {
+	switch e := expr.(type) {
+	case *ast.IndexExpr:
+		return e.X
+	case *ast.IndexListExpr:
+		return e.X
+	default:
+		return expr
+	}
+}
+
+func isIDBConstructorCall(expr ast.Expr, idbAliases map[string]bool, idbDot bool, idbsyncAliases map[string]bool, idbsyncDot bool) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fun := unwrapGenericExpr(call.Fun)
+	switch fn := fun.(type) {
+	case *ast.SelectorExpr:
+		id, ok := fn.X.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		if idbAliases[id.Name] && (fn.Sel.Name == "NewCollection" || fn.Sel.Name == "NewKeyedCollection") {
+			return true
+		}
+		if idbsyncAliases[id.Name] && fn.Sel.Name == "NewSyncedList" {
+			return true
+		}
+	case *ast.Ident:
+		if idbDot && (fn.Name == "NewCollection" || fn.Name == "NewKeyedCollection") {
+			return true
+		}
+		if idbsyncDot && fn.Name == "NewSyncedList" {
+			return true
+		}
+	}
+	return false
+}
+
+func isIDBCollectionType(expr ast.Expr, idbAliases map[string]bool, idbDot bool, idbsyncAliases map[string]bool, idbsyncDot bool) bool {
+	if expr == nil {
+		return false
+	}
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	expr = unwrapGenericExpr(expr)
+	switch t := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := t.X.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		if idbAliases[id.Name] && (t.Sel.Name == "Collection" || t.Sel.Name == "KeyedCollection") {
+			return true
+		}
+		if idbsyncAliases[id.Name] && t.Sel.Name == "SyncedList" {
+			return true
+		}
+	case *ast.Ident:
+		if idbDot && (t.Name == "Collection" || t.Name == "KeyedCollection") {
+			return true
+		}
+		if idbsyncDot && t.Name == "SyncedList" {
+			return true
+		}
+	}
+	return false
+}
+
+func collectIDBCollectionVars(f *ast.File, idbAliases map[string]bool, idbDot bool, idbsyncAliases map[string]bool, idbsyncDot bool) (vars map[string]bool, fields map[string]bool) {
+	vars = make(map[string]bool)
+	fields = make(map[string]bool)
+	if len(idbAliases) == 0 && !idbDot && len(idbsyncAliases) == 0 && !idbsyncDot {
+		return vars, fields
+	}
+	markLHS := func(lhs ast.Expr) {
+		switch l := lhs.(type) {
+		case *ast.Ident:
+			if l.Name != "_" && l.Name != "" {
+				vars[l.Name] = true
+			}
+		case *ast.SelectorExpr:
+			if l.Sel != nil && l.Sel.Name != "" {
+				fields[l.Sel.Name] = true
+			}
+		}
+	}
+	markFieldList := func(fl *ast.FieldList, target map[string]bool) {
+		if fl == nil {
+			return
+		}
+		for _, field := range fl.List {
+			if !isIDBCollectionType(field.Type, idbAliases, idbDot, idbsyncAliases, idbsyncDot) {
+				continue
+			}
+			for _, name := range field.Names {
+				if name.Name != "_" && name.Name != "" {
+					target[name.Name] = true
+				}
+			}
+		}
+	}
+
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.StructType:
+			markFieldList(node.Fields, fields)
+		case *ast.FuncDecl:
+			markFieldList(node.Recv, vars)
+			if node.Type != nil {
+				markFieldList(node.Type.Params, vars)
+			}
+		case *ast.FuncLit:
+			if node.Type != nil {
+				markFieldList(node.Type.Params, vars)
+			}
+		case *ast.ValueSpec:
+			isColType := isIDBCollectionType(node.Type, idbAliases, idbDot, idbsyncAliases, idbsyncDot)
+			for i, name := range node.Names {
+				if name.Name == "_" || name.Name == "" {
+					continue
+				}
+				if isColType || (i < len(node.Values) && isIDBConstructorCall(node.Values[i], idbAliases, idbDot, idbsyncAliases, idbsyncDot)) {
+					vars[name.Name] = true
+				}
+			}
+		case *ast.AssignStmt:
+			for i, rhs := range node.Rhs {
+				if i < len(node.Lhs) && isIDBConstructorCall(rhs, idbAliases, idbDot, idbsyncAliases, idbsyncDot) {
+					markLHS(node.Lhs[i])
+				}
+			}
+		}
+		return true
+	})
+	return vars, fields
+}
+
+func isNonIDBPutRecv(expr ast.Expr, fset *token.FileSet, idbAliases, idbsyncAliases, httpAliases map[string]bool) bool {
+	if id, ok := expr.(*ast.Ident); ok {
+		if idbAliases[id.Name] || idbsyncAliases[id.Name] || httpAliases[id.Name] {
+			return true
+		}
+	}
+	s := strings.ToLower(formatExpr(fset, expr))
+	if s == "" || s == "idb" || s == "idbsync" || s == "cache" || s == "http" || s == "map" || s == "maps" {
+		return true
+	}
+	if strings.HasSuffix(s, "cache") || strings.HasSuffix(s, "map") {
+		return true
+	}
+	return false
+}
+
+func isIDBPutInLoop(fset *token.FileSet, recv ast.Expr, argCount int, importsIDB bool, collectionVars, collectionFields, idbAliases, idbsyncAliases, httpAliases map[string]bool) bool {
+	if isNonIDBPutRecv(recv, fset, idbAliases, idbsyncAliases, httpAliases) {
+		return false
+	}
+	switch r := recv.(type) {
+	case *ast.Ident:
+		if collectionVars[r.Name] {
+			return true
+		}
+	case *ast.SelectorExpr:
+		if collectionFields[r.Sel.Name] {
+			return true
+		}
+	}
+	if importsIDB && argCount == 2 {
+		return true
+	}
+	return looksLikeCollectionRecv(fset, recv)
+}
+
+func looksLikeCollectionRecv(fset *token.FileSet, expr ast.Expr) bool {
+	s := strings.ToLower(formatExpr(fset, expr))
 	// Avoid false positives on idb.Put(ctx, db, ...) (package call has >= 4 args anyway) or map/cache helpers.
 	if s == "" || s == "idb" || s == "cache" || s == "http" {
 		return false

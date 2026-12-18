@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const maxDerivedIncrementalKeys = 1024
+
 // DerivedListOptions configures a reactive derived view created by NewDerivedList.
 type DerivedListOptions[T any] struct {
 	// Filter optionally returns whether an item should be included in the derived view.
@@ -123,17 +125,251 @@ func NewDerivedList[K comparable, T any](ctx context.Context, source *KeyedList[
 		doRebuild(true)
 	}
 
+	type derivedDelta struct {
+		mu         mutex
+		full       bool
+		singleSet  bool
+		singleKey  K
+		singleOp   keyedListOp
+		useMap     bool
+		dirtyMap   map[K]keyedListOp
+		dirtyOrder []K
+	}
+	var delta derivedDelta
+
+	clearDelta := func() {
+		delta.mu.Lock()
+		delta.full = false
+		delta.singleSet = false
+		delta.useMap = false
+		if delta.dirtyMap != nil {
+			clear(delta.dirtyMap)
+		}
+		delta.dirtyOrder = delta.dirtyOrder[:0]
+		delta.mu.Unlock()
+	}
+
+	recordEvent := func(ev keyedListEvent[K]) {
+		if isDisposed() {
+			return
+		}
+		delta.mu.Lock()
+		if delta.full {
+			delta.mu.Unlock()
+			return
+		}
+		if ev.op == keyedListOpReset {
+			delta.full = true
+			delta.singleSet = false
+			delta.useMap = false
+			if delta.dirtyMap != nil {
+				clear(delta.dirtyMap)
+			}
+			delta.dirtyOrder = delta.dirtyOrder[:0]
+			delta.mu.Unlock()
+			return
+		}
+		if !delta.useMap {
+			if !delta.singleSet {
+				delta.singleSet = true
+				delta.singleKey = ev.key
+				delta.singleOp = ev.op
+				delta.mu.Unlock()
+				return
+			}
+			if delta.singleKey == ev.key {
+				if cmp == nil && delta.singleOp == keyedListOpRemove && ev.op == keyedListOpAppend {
+					delta.full = true
+					delta.singleSet = false
+					delta.mu.Unlock()
+					return
+				}
+				if delta.singleOp != keyedListOpAppend || ev.op == keyedListOpRemove {
+					delta.singleOp = ev.op
+				}
+				delta.mu.Unlock()
+				return
+			}
+			if delta.dirtyMap == nil {
+				delta.dirtyMap = make(map[K]keyedListOp, 16)
+			}
+			delta.dirtyMap[delta.singleKey] = delta.singleOp
+			delta.dirtyOrder = append(delta.dirtyOrder[:0], delta.singleKey)
+			delta.singleSet = false
+			delta.useMap = true
+		}
+
+		prev, exists := delta.dirtyMap[ev.key]
+		if !exists {
+			delta.dirtyMap[ev.key] = ev.op
+			delta.dirtyOrder = append(delta.dirtyOrder, ev.key)
+			if len(delta.dirtyOrder) > maxDerivedIncrementalKeys && len(delta.dirtyOrder)*4 > source.PeekLen() {
+				delta.full = true
+				delta.useMap = false
+				clear(delta.dirtyMap)
+				delta.dirtyOrder = delta.dirtyOrder[:0]
+			}
+		} else if cmp == nil && prev == keyedListOpRemove && ev.op == keyedListOpAppend {
+			delta.full = true
+			delta.useMap = false
+			clear(delta.dirtyMap)
+			delta.dirtyOrder = delta.dirtyOrder[:0]
+		} else if prev != keyedListOpAppend || ev.op == keyedListOpRemove {
+			delta.dirtyMap[ev.key] = ev.op
+		}
+		delta.mu.Unlock()
+	}
+
+	rt := owner.Runtime()
+	applyOne := func(k K, op keyedListOp) bool {
+		item, exists := source.PeekKey(k)
+		if !exists {
+			derived.RemoveKey(k)
+			return true
+		}
+		if opts.Filter != nil && !opts.Filter(item) {
+			derived.RemoveKey(k)
+			return true
+		}
+		idx, inDerived, inOrder := derived.sortedNeighborCheck(k, item, cmp)
+		if inDerived {
+			if inOrder {
+				derived.Set(idx, item)
+				return true
+			}
+			target := derived.findSortedInsertPos(cmp, item, idx)
+			updateAndMove := func() {
+				derived.Set(idx, item)
+				if target != idx {
+					derived.MoveKey(k, target)
+				}
+			}
+			if rt != nil {
+				rt.Batch(updateAndMove)
+			} else {
+				updateAndMove()
+			}
+			return true
+		}
+		if cmp != nil {
+			pos := derived.findSortedInsertPos(cmp, item, -1)
+			derived.InsertAt(pos, item)
+			return true
+		}
+		if op == keyedListOpAppend {
+			derived.Append(item)
+			return true
+		}
+		return false
+	}
+
+	flush := func() {
+		if isDisposed() {
+			return
+		}
+		ver := source.ContentVersion(Untracked())
+
+		delta.mu.Lock()
+		full := delta.full
+		singleSet := delta.singleSet
+		singleKey := delta.singleKey
+		singleOp := delta.singleOp
+		useMap := delta.useMap
+		var workOrder []K
+		var workOps map[K]keyedListOp
+		if useMap {
+			workOrder = delta.dirtyOrder
+			delta.dirtyOrder = nil
+			workOps = delta.dirtyMap
+			delta.dirtyMap = nil
+		}
+		delta.full = false
+		delta.singleSet = false
+		delta.useMap = false
+		delta.mu.Unlock()
+
+		if full {
+			rebuild()
+			return
+		}
+		if !singleSet && !useMap {
+			if ver != lastBuiltVer.Load() {
+				rebuild()
+			}
+			return
+		}
+
+		lastBuiltVer.Store(ver)
+
+		if singleSet {
+			if !applyOne(singleKey, singleOp) {
+				rebuild()
+			}
+			return
+		}
+
+		if len(workOrder) > maxDerivedIncrementalKeys && len(workOrder)*4 > source.PeekLen() {
+			rebuild()
+			return
+		}
+
+		needRebuild := false
+		applyBatch := func() {
+			for _, k := range workOrder {
+				if isDisposed() {
+					return
+				}
+				if !applyOne(k, workOps[k]) {
+					needRebuild = true
+					return
+				}
+			}
+		}
+		if rt != nil {
+			rt.Batch(applyBatch)
+		} else {
+			applyBatch()
+		}
+
+		if cap(workOrder) <= maxDerivedIncrementalKeys*2 {
+			clear(workOps)
+			workOrder = workOrder[:0]
+			delta.mu.Lock()
+			if !delta.useMap && delta.dirtyMap == nil {
+				delta.dirtyMap = workOps
+				delta.dirtyOrder = workOrder
+			}
+			delta.mu.Unlock()
+		}
+
+		if needRebuild {
+			rebuild()
+		}
+	}
+
+	var unregOnce atomicBool
+	unregHook := source.addDerivedHook(recordEvent)
+	cleanupHook := func() {
+		if unregOnce.CompareAndSwap(false, true) {
+			unregHook()
+			clearDelta()
+		}
+	}
+
 	if ctx.Done() != nil {
 		stopCtx := context.AfterFunc(ctx, func() {
 			disposed.Store(true)
+			cleanupHook()
 		})
 		owner.OnCleanup(func() {
 			disposed.Store(true)
+			cleanupHook()
 			stopCtx()
 		})
 	} else {
 		owner.OnCleanup(func() {
 			disposed.Store(true)
+			cleanupHook()
 		})
 	}
 
@@ -146,7 +382,7 @@ func NewDerivedList[K comparable, T any](ctx context.Context, source *KeyedList[
 			if source.ContentVersion(Untracked()) == lastBuiltVer.Load() {
 				return
 			}
-			rebuild()
+			flush()
 		})
 	}
 
@@ -167,6 +403,7 @@ func NewDerivedList[K comparable, T any](ctx context.Context, source *KeyedList[
 			if throttler != nil {
 				throttler.Cancel()
 			}
+			clearDelta()
 			rebuild()
 		})
 	}
@@ -187,7 +424,7 @@ func NewDerivedList[K comparable, T any](ctx context.Context, source *KeyedList[
 		if throttler != nil {
 			throttler.Trigger()
 		} else {
-			rebuild()
+			flush()
 		}
 	})
 

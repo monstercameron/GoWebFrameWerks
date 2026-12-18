@@ -359,7 +359,7 @@ func TestRunBenchGate(t *testing.T) {
 		}
 	})
 
-	t.Run("treats 0.0ms baseline to sub-ms current tick (<=0.3ms) as PASS with DOM parity", func(t *testing.T) {
+	t.Run("treats 0.0ms baseline to sub-ms current tick (<=0.5ms) as PASS with DOM parity", func(t *testing.T) {
 		dir := t.TempDir()
 		basePath := filepath.Join(dir, "baseline.json")
 		currPath := filepath.Join(dir, "results-compare.json")
@@ -400,11 +400,11 @@ func TestRunBenchGate(t *testing.T) {
 		if err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out); err != nil {
 			t.Fatalf("expected PASS for 0.0ms baseline -> 0.1ms current tick, got: %v\n%s", err, out.String())
 		}
-		if !strings.Contains(out.String(), "PASS (<=0.3ms noise)") {
-			t.Fatalf("expected PASS (<=0.3ms noise) in output, got:\n%s", out.String())
+		if !strings.Contains(out.String(), "PASS (<=0.5ms noise)") {
+			t.Fatalf("expected PASS (<=0.5ms noise) in output, got:\n%s", out.String())
 		}
 
-		// Genuine regression (> 0.3ms) from a 0.0ms baseline must FAIL.
+		// Genuine regression (> 0.5ms) from a 0.0ms baseline must FAIL.
 		cc := currDoc.Comparison["core-refresh"]
 		cc.FWMedianMs = 1.2
 		currDoc.Comparison["core-refresh"] = cc
@@ -430,6 +430,72 @@ func TestRunBenchGate(t *testing.T) {
 		out.Reset()
 		if err := runBenchGateTo([]string{"--baseline=" + basePath, "--current=" + currPath}, &out); err == nil {
 			t.Fatalf("expected failure for 0.0ms baseline -> 0.1ms tick with DOMParity=false, got nil\n%s", out.String())
+		}
+	})
+
+	t.Run("absorbs sub-ms quantization jitter (<=0.5ms) and rejects >=0.5ms regressions", func(t *testing.T) {
+		dir := t.TempDir()
+		basePath := filepath.Join(dir, "baseline.json")
+		currPath := filepath.Join(dir, "results-compare.json")
+
+		var baseDoc, currDoc benchGateFile
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &baseDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(makeBenchGateFixture(t, nil, nil), &currDoc); err != nil {
+			t.Fatal(err)
+		}
+
+		baseRatio := 1.0
+		bc := baseDoc.Comparison["krause-swap-rows"]
+		bc.FWMedianMs = 0.4
+		bc.VanillaMedianMs = 0.4
+		bc.FwVsVanillaRatio = &baseRatio
+		baseDoc.Comparison["krause-swap-rows"] = bc
+
+		// +50% ratio from 0.4ms -> 0.6ms (+0.2ms jitter <= 0.5ms floor) must PASS as noise.
+		jitterRatio := 1.5
+		cc := currDoc.Comparison["krause-swap-rows"]
+		cc.FWMedianMs = 0.6
+		cc.VanillaMedianMs = 0.4
+		cc.FwVsVanillaRatio = &jitterRatio
+		cc.DOMParity = true
+		currDoc.Comparison["krause-swap-rows"] = cc
+
+		baseRaw, _ := json.Marshal(baseDoc)
+		currRaw, _ := json.Marshal(currDoc)
+		writeTestFile(t, basePath, string(baseRaw))
+		writeTestFile(t, currPath, string(currRaw))
+
+		var out bytes.Buffer
+		if err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+			"--max-regression=0.15",
+			"--max-overall-regression=0.10",
+		}, &out); err != nil {
+			t.Fatalf("expected PASS for 0.4ms -> 0.6ms sub-ms jitter, got: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "<=0.5ms noise") {
+			t.Fatalf("expected <=0.5ms noise status in output, got:\n%s", out.String())
+		}
+
+		// Real regression: 0.4ms -> 1.0ms (+0.6ms > 0.5ms floor) must FAIL.
+		realRatio := 2.5
+		cc.FWMedianMs = 1.0
+		cc.FwVsVanillaRatio = &realRatio
+		currDoc.Comparison["krause-swap-rows"] = cc
+		currRawFail, _ := json.Marshal(currDoc)
+		writeTestFile(t, currPath, string(currRawFail))
+
+		out.Reset()
+		if err := runBenchGateTo([]string{
+			"--baseline=" + basePath,
+			"--current=" + currPath,
+			"--max-regression=0.15",
+			"--max-overall-regression=0.10",
+		}, &out); err == nil {
+			t.Fatalf("expected FAIL for 0.4ms -> 1.0ms (+0.6ms) regression, got nil\n%s", out.String())
 		}
 	})
 
@@ -1205,6 +1271,53 @@ func TestDefaultMutatePackagesAndPerPackageSelection(t *testing.T) {
 	for _, pkg := range want {
 		if counts[pkg] != 3 {
 			t.Errorf("package %s mutant count = %d, want 3", pkg, counts[pkg])
+		}
+	}
+}
+
+func TestRequiresNewerGoVersion(t *testing.T) {
+	if got := parseGoMinorFromRuntime("go1.25.0"); got != 25 {
+		t.Fatalf("parseGoMinorFromRuntime(go1.25.0) = %d, want 25", got)
+	}
+	if got := parseGoMinorFromRuntime("go1.27.3"); got != 27 {
+		t.Fatalf("parseGoMinorFromRuntime(go1.27.3) = %d, want 27", got)
+	}
+	if got := parseGoMinorFromRuntime("devel go1.28-abc123"); got != 28 {
+		t.Fatalf("parseGoMinorFromRuntime(devel go1.28-abc123) = %d, want 28", got)
+	}
+
+	fwexp127 := "//go:build fwexp && go1.27\n\npackage rx\nfunc (s *Signal[T]) Map[U any]() {}\n"
+	if !requiresNewerGoVersion(fwexp127, 25) {
+		t.Fatal("expected //go:build fwexp && go1.27 to be skipped on Go 1.25")
+	}
+	if !requiresNewerGoVersion(fwexp127, 26) {
+		t.Fatal("expected //go:build fwexp && go1.27 to be skipped on Go 1.26")
+	}
+	if requiresNewerGoVersion(fwexp127, 27) {
+		t.Fatal("expected //go:build fwexp && go1.27 to be parsed on Go 1.27")
+	}
+	if requiresNewerGoVersion(fwexp127, 28) {
+		t.Fatal("expected //go:build fwexp && go1.27 to be parsed on Go 1.28")
+	}
+
+	cases := []struct {
+		name    string
+		src     string
+		goMinor int
+		want    bool
+	}{
+		{"negated go1.27 on 1.25", "//go:build !go1.27\n\npackage rx\n", 25, false},
+		{"negated go1.27 on 1.27", "//go:build !go1.27\n\npackage rx\n", 27, false},
+		{"fwexp only on 1.25", "//go:build fwexp\n\npackage rx\n", 25, false},
+		{"or go1.27 go1.28 on 1.25", "//go:build go1.27 || go1.28\n\npackage rx\n", 25, true},
+		{"or go1.27 go1.28 on 1.27", "//go:build go1.27 || go1.28\n\npackage rx\n", 27, false},
+		{"negated fwexp and go1.25 on 1.25", "//go:build !fwexp && go1.25\n\npackage rx\n", 25, false},
+		{"comment after package ignored", "package rx\n//go:build go1.27\n", 25, false},
+		{"no build tag", "package rx\n", 25, false},
+	}
+	for _, tc := range cases {
+		if got := requiresNewerGoVersion(tc.src, tc.goMinor); got != tc.want {
+			t.Errorf("%s: requiresNewerGoVersion(..., %d) = %v, want %v", tc.name, tc.goMinor, got, tc.want)
 		}
 	}
 }

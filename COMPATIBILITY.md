@@ -6,16 +6,30 @@ GoWebFrameWerks follows **Semantic Versioning 2.0.0** (`https://semver.org/`) an
 
 ## 1. Package Stability Tiers
 
-GoWebFrameWerks divides its packages into two explicit stability tiers (see [docs/v1-scope.md](./docs/v1-scope.md) for the full package inventory):
+GoWebFrameWerks divides its packages and build-gated APIs into three explicit stability tiers (see [docs/v1-scope.md](./docs/v1-scope.md) for the full package inventory):
 
 | Tier | Packages | Compatibility Promise in `v1.x` |
 | --- | --- | --- |
 | **Tier 1 — Frozen Core** | `rx`, `h`, `css`, `router` *(excluding `LazyBinary`)*, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`, `__fw_boot` v1 wire schema, canonical `FW-*` error codes | **Strictly backwards-compatible across all `v1.x` releases.** Exported symbols, function/method signatures, interface contracts, and observable normative behavior will not break before `v2.0.0` (`/v2`). |
-| **Tier 2 — Provisional / Experimental** | `auth`, `css/tw`, `parallel`, `rpc/grpcws`, `sim`, `web/*` (`cache`, `crypto`, `device`, `graphics`, `interop`, `intl`, `locks`, `media`, `observers`, `push`, `pwa`, `realtime`, `scheduler`, `storage`, `storage/idb`, `storage/idb/sync`, `vitals`, `workers`), `router.LazyBinary`, `anim`, `virtual`, `i18n`, `flags`, `devtools`, `replay`, `cmd/fw` | Shipped and tested in CI, but APIs may undergo documented adjustments in `v1.x` minor releases while maturing toward Tier 1 promotion. Breaking changes in Tier 2 are always announced in [CHANGELOG.md](./CHANGELOG.md) with migration notes. |
+| **Tier 2 — Standard Ecosystem (Provisional / Maturing)** | `auth`, `db`, `fwerr`, `fwlog`, `css/tw`, `parallel`, `rpc/grpcws`, `sim`, `web/*` (`cache`, `crypto`, `device`, `graphics`, `interop`, `intl`, `locks`, `media`, `observers`, `push`, `pwa`, `realtime`, `scheduler`, `storage`, `storage/idb`, `storage/idb/sync`, `vitals`, `workers`), `router.LazyBinary`, `anim`, `virtual`, `i18n`, `flags`, `devtools`, `replay`, `cmd/fw` | Shipped and tested in CI, but APIs may undergo documented adjustments in `v1.x` minor releases while maturing toward Tier 1 promotion. Breaking changes in Tier 2 are always announced in [CHANGELOG.md](./CHANGELOG.md) with migration notes. |
+| **Tier 3 — Experimental (`-tags fwexp`)** | Opt-in Go 1.27+ / Go 1.28-ready APIs and `GOEXPERIMENT=simd` kernels (see [docs/EXPERIMENTAL_GO_APIS.md](./docs/EXPERIMENTAL_GO_APIS.md)) | Explicitly experimental and excluded from the frozen Tier-1 API snapshot. May change or be removed before promotion to Tier 2/Tier 1 or `v2.0.0`. |
+
+#### Tier 2 Notable Footprint & Stability Notes (`fwerr`, `fwlog`)
+
+- **`fwerr`** *(Tier 2)*: Zero-`fmt`/zero-`reflect` public error codes, structured `Error` type, and cross-package inspection/registration helpers (`CodeOf`, `Is`, `Register`, `Lookup`, `AllEntries`); breaking changes permitted only in minor releases with migration notes in [CHANGELOG.md](./CHANGELOG.md).
+- **`fwlog`** *(Tier 2)*: Opt-in client `slog.Handler` with dynamic reactive levels and batched telemetry shipping, contributing **0 bytes** in Wasm builds that do not import it; breaking changes permitted only in minor releases with migration notes in [CHANGELOG.md](./CHANGELOG.md).
+
+### Tier 3 / Experimental (`-tags fwexp`)
+
+APIs gated behind the `-tags fwexp` build tag (and matching `GOEXPERIMENT` flags where required, such as `GOEXPERIMENT=simd` or `GOEXPERIMENT=runtimesecret`) are documented in [docs/EXPERIMENTAL_GO_APIS.md](./docs/EXPERIMENTAL_GO_APIS.md). These APIs:
+
+- Are **explicitly experimental (Tier 3)** and **excluded from the frozen Tier-1 API snapshot** (`docs/api-v1-snapshot.json`).
+- Carry `go1.27` / `goexperiment.*` constraints so default builds on Go `1.25+` remain unaffected and compile cleanly.
+- May change signature, behavior, or build gating in any release before promotion to Tier 2 / Tier 1 or `v2.0.0`.
 
 ### Automated Enforcement (`scripts/ci apidiff`)
 
-All 11 Tier-1 core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`) are mechanically enforced in CI using `go run ./scripts/ci apidiff` ([scripts/ci/v1_gates.go](./scripts/ci/v1_gates.go)). Any accidental removal or incompatible signature modification to a frozen exported symbol fails the build immediately, and `--enforce-semver-patch` rejects additive exported API changes in patch releases (`v1.y.z`, `z > 0`).
+All 11 Tier-1 core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`) are mechanically enforced in CI using `go run ./scripts/ci apidiff` ([scripts/ci/v1_gates.go](./scripts/ci/v1_gates.go)). Any accidental removal or incompatible signature modification to a frozen exported symbol fails the build immediately, and `--enforce-semver-patch` rejects additive exported API changes in patch releases (`v1.y.z`, `z > 0`). `-tags fwexp` APIs are excluded from `docs/api-v1-snapshot.json` and verified separately by the `experimental-go-apis` CI job.
 
 ---
 
@@ -34,6 +48,10 @@ GoWebFrameWerks is in its **`v1.0.x` / `v1.1.x` stabilization phase**:
    - Remain functional for **at least one full minor release cycle** (`>= 1` minor version) after deprecation is announced in [CHANGELOG.md](./CHANGELOG.md), and
    - Never be silently removed in a patch release.
 5. **Security Exception:** If an exported behavior creates an exploitable security vulnerability (such as an XSS, CSRF, or open-redirect bypass), GoWebFrameWerks reserves the right to tighten validation in a patch release and disclose the change prominently in [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
+
+### `v1.3` Additive Policy Note (`REL-4`)
+
+`v1.3.0` added backwards-compatible convenience helpers directly into existing Tier-1 packages (`rx`, `h`, `app`, `a11y`, `rpc`, `css`) as well as Tier-2 `virtual`. Starting with **`v1.4+`**, GoWebFrameWerks commits to placing **new features in Tier-2 packages or behind `-tags fwexp` (Tier 3) for at least one full minor release cycle** before any promotion into Tier 1 (aligned with PR review policy `ECO-7` in [GOVERNANCE.md](./GOVERNANCE.md)).
 
 ---
 

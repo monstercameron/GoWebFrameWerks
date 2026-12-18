@@ -181,6 +181,15 @@ func TestScaffoldCRUDCompilesNativeWasmAndVetsClean(t *testing.T) {
 		t.Fatalf("expected 0 vet diagnostics (0 errors, 0 warnings) on CRUD project, got %d:\n%+v", len(vetRes.Diagnostics), vetRes.Diagnostics)
 	}
 
+	// Verify fw audit scores 7/7 with zero failures and zero warnings.
+	auditRes, err := RunAudit(res.ProjectDir)
+	if err != nil {
+		t.Fatalf("RunAudit on CRUD project: %v", err)
+	}
+	if !auditRes.OK || auditRes.Passed != 7 || auditRes.Failed != 0 || auditRes.Warned != 0 {
+		t.Fatalf("expected 7/7 clean audit on CRUD project, got %+v", auditRes)
+	}
+
 	// Verify doclint passes on generated README.md with 0 diagnostics.
 	docRes, err := RunDocLint(res.ProjectDir, nil)
 	if err != nil {
@@ -203,6 +212,9 @@ func TestScaffoldCRUDCompilesNativeWasmAndVetsClean(t *testing.T) {
 	goModBytes, err := os.ReadFile(goModPath)
 	if err != nil {
 		t.Fatalf("read scaffolded go.mod: %v", err)
+	}
+	if !strings.Contains(string(goModBytes), FrameworkModuleVersion) {
+		t.Fatalf("CRUD go.mod missing FrameworkModuleVersion %q:\n%s", FrameworkModuleVersion, string(goModBytes))
 	}
 	updatedGoMod := string(goModBytes) + "\nreplace github.com/monstercameron/GoWebFrameWerks => " + filepath.ToSlash(repoRoot) + "\n"
 	if err := os.WriteFile(goModPath, []byte(updatedGoMod), 0o644); err != nil {

@@ -78,20 +78,42 @@ type KeyedRow[K comparable, T any] struct {
 	Index Read[int]
 }
 
+type keyedListOp uint8
+
+const (
+	keyedListOpUpdate keyedListOp = iota + 1 // UpdateKey or same-key Set
+	keyedListOpRemove                        // RemoveKey
+	keyedListOpAppend                        // Append
+	keyedListOpReset                         // SetAll, Clear, Prepend, InsertAt, MoveKey, Swap, key-changing Set
+)
+
+type keyedListEvent[K comparable] struct {
+	op  keyedListOp
+	key K
+}
+
+type keyedListHook[K comparable] struct {
+	id uint64
+	fn func(keyedListEvent[K])
+}
+
 // KeyedList is an ordered, keyed reactive collection with O(1) per-row updates
 // and separate order/content versioning for glitch-free list reconciliation.
 type KeyedList[K comparable, T any] struct {
-	mu         rwMutex
-	keyFn      func(T) K
-	eq         func(a, b T) bool
-	rows       []*keyedRow[K, T]
-	byKey      map[K]int
-	orderSig   *Signal[uint64]
-	contentSig *Signal[uint64]
-	lenSig     *Signal[int]
-	orderVer   uint64
-	contentVer uint64
-	devKey     string
+	mu           rwMutex
+	keyFn        func(T) K
+	eq           func(a, b T) bool
+	rows         []*keyedRow[K, T]
+	byKey        map[K]int
+	orderSig     *Signal[uint64]
+	contentSig   *Signal[uint64]
+	lenSig       *Signal[int]
+	orderVer     uint64
+	contentVer   uint64
+	devKey       string
+	hasHooks     atomicBool
+	nextHookID   uint64
+	derivedHooks []keyedListHook[K]
 }
 
 // NewKeyedList creates a KeyedList for comparable item types using == equality.
@@ -265,6 +287,107 @@ func (l *KeyedList[K, T]) RowsSnapshot(t *Track) []KeyedRow[K, T] {
 	return out
 }
 
+func (l *KeyedList[K, T]) addDerivedHook(fn func(keyedListEvent[K])) func() {
+	l.mu.Lock()
+	l.nextHookID++
+	id := l.nextHookID
+	l.derivedHooks = append(l.derivedHooks, keyedListHook[K]{id: id, fn: fn})
+	l.hasHooks.Store(true)
+	l.mu.Unlock()
+	return func() {
+		l.removeDerivedHook(id)
+	}
+}
+
+func (l *KeyedList[K, T]) removeDerivedHook(id uint64) {
+	l.mu.Lock()
+	for i, h := range l.derivedHooks {
+		if h.id == id {
+			copy(l.derivedHooks[i:], l.derivedHooks[i+1:])
+			l.derivedHooks[len(l.derivedHooks)-1] = keyedListHook[K]{}
+			l.derivedHooks = l.derivedHooks[:len(l.derivedHooks)-1]
+			break
+		}
+	}
+	l.hasHooks.Store(len(l.derivedHooks) > 0)
+	l.mu.Unlock()
+}
+
+func (l *KeyedList[K, T]) emitDerived(ev keyedListEvent[K]) {
+	if !l.hasHooks.Load() {
+		return
+	}
+	l.mu.RLock()
+	n := len(l.derivedHooks)
+	if n == 0 {
+		l.mu.RUnlock()
+		return
+	}
+	if n == 1 {
+		fn := l.derivedHooks[0].fn
+		l.mu.RUnlock()
+		fn(ev)
+		return
+	}
+	var stack [4]func(keyedListEvent[K])
+	fns := stack[:0]
+	for _, h := range l.derivedHooks {
+		fns = append(fns, h.fn)
+	}
+	l.mu.RUnlock()
+	for _, fn := range fns {
+		fn(ev)
+	}
+}
+
+// sortedNeighborCheck checks whether key k exists in l and whether item remains
+// in sorted order relative to its immediate neighbors according to cmp.
+// When cmp is nil, an existing key is always considered in order.
+func (l *KeyedList[K, T]) sortedNeighborCheck(k K, item T, cmp func(a, b T) int) (idx int, inList bool, inOrder bool) {
+	l.mu.RLock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.RUnlock()
+		return -1, false, false
+	}
+	if cmp == nil {
+		l.mu.RUnlock()
+		return idx, true, true
+	}
+	n := len(l.rows)
+	prevOK := idx == 0 || cmp(l.rows[idx-1].val.Peek(), item) <= 0
+	nextOK := idx == n-1 || cmp(item, l.rows[idx+1].val.Peek()) <= 0
+	l.mu.RUnlock()
+	return idx, true, prevOK && nextOK
+}
+
+// findSortedInsertPos returns the upper-bound insertion index for item in a list
+// sorted by cmp. When excludeIdx >= 0, that element is treated as logically removed,
+// returning the target index suitable for MoveKey.
+func (l *KeyedList[K, T]) findSortedInsertPos(cmp func(a, b T) int, item T, excludeIdx int) int {
+	l.mu.RLock()
+	n := len(l.rows)
+	hi := n
+	if excludeIdx >= 0 && excludeIdx < n {
+		hi = n - 1
+	}
+	lo := 0
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		phys := mid
+		if excludeIdx >= 0 && mid >= excludeIdx {
+			phys = mid + 1
+		}
+		if cmp(l.rows[phys].val.Peek(), item) <= 0 {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	l.mu.RUnlock()
+	return lo
+}
+
 func (l *KeyedList[K, T]) bumpOrder() {
 	l.mu.Lock()
 	l.orderVer++
@@ -333,6 +456,9 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			for _, u := range updates {
 				u.row.val.Set(u.val)
 			}
+			if contentChanged {
+				l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+			}
 			if orderChanged {
 				l.lenSig.Set(newLen)
 				l.orderSig.setChecked(orderV)
@@ -380,6 +506,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 		contentV := l.contentVer
 		l.mu.Unlock()
 
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 		l.lenSig.Set(newLen)
 		l.orderSig.setChecked(orderV)
 		l.contentSig.setChecked(contentV)
@@ -485,6 +612,9 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			u.row.val.Set(u.val)
 		}
 	}
+	if contentChanged {
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
+	}
 	l.lenSig.Set(newLen)
 	if orderChanged {
 		l.orderSig.setChecked(orderV)
@@ -509,6 +639,11 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 		backing := make([]keyedRow[K, T], len(items))
 		backIdx := 0
 		added := 0
+		var addedKeys []K
+		trackHooks := l.hasHooks.Load()
+		if trackHooks {
+			addedKeys = make([]K, 0, len(items))
+		}
 		for _, item := range items {
 			k := l.keyFn(item)
 			if _, exists := l.byKey[k]; exists {
@@ -524,6 +659,9 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 			r.indexVal.Store(int64(idx))
 			l.rows = append(l.rows, r)
 			l.byKey[k] = idx
+			if trackHooks {
+				addedKeys = append(addedKeys, k)
+			}
 			added++
 		}
 		if added == 0 {
@@ -537,6 +675,11 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 		contentV := l.contentVer
 		l.mu.Unlock()
 
+		if trackHooks {
+			for _, k := range addedKeys {
+				l.emitDerived(keyedListEvent[K]{op: keyedListOpAppend, key: k})
+			}
+		}
 		l.lenSig.Set(newLen)
 		l.orderSig.setChecked(orderV)
 		l.contentSig.setChecked(contentV)
@@ -601,6 +744,11 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 	contentV := l.contentVer
 	l.mu.Unlock()
 
+	if l.hasHooks.Load() {
+		for _, r := range toAdd {
+			l.emitDerived(keyedListEvent[K]{op: keyedListOpAppend, key: r.key})
+		}
+	}
 	l.lenSig.Set(newLen)
 	l.orderSig.setChecked(orderV)
 	l.contentSig.setChecked(contentV)
@@ -666,6 +814,7 @@ func (l *KeyedList[K, T]) Prepend(items ...T) {
 	for _, s := range indexSyncs {
 		syncIndexSig(s.row, s.sig)
 	}
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.lenSig.Set(newLen)
 	l.bumpOrder()
 	l.bumpContent()
@@ -715,6 +864,7 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 	for _, s := range indexSyncs {
 		syncIndexSig(s.row, s.sig)
 	}
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.lenSig.Set(newLen)
 	l.bumpOrder()
 	l.bumpContent()
@@ -748,6 +898,7 @@ func (l *KeyedList[K, T]) Set(idx int, item T) bool {
 			return true
 		}
 		r.val.Set(item)
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: newKey})
 		l.bumpContent()
 		return true
 	}
@@ -765,6 +916,7 @@ func (l *KeyedList[K, T]) Set(idx int, item T) bool {
 			return true
 		}
 		r.val.Set(item)
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: newKey})
 		l.bumpContent()
 		return true
 	}
@@ -781,6 +933,7 @@ func (l *KeyedList[K, T]) Set(idx int, item T) bool {
 	l.mu.Unlock()
 
 	r.val.Set(item)
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.bumpOrder()
 	l.bumpContent()
 	return true
@@ -830,6 +983,7 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 			if devhook.Enabled && r.val.devKey != "" {
 				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 			}
+			l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: k})
 			l.bumpContent()
 			return true
 		}
@@ -840,6 +994,7 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 				devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 			}
 			notifySingleSub(c)
+			l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: k})
 			l.bumpContent()
 			return true
 		}
@@ -853,6 +1008,7 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 		}
 		notifySubscribers(subs)
+		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: k})
 		l.bumpContent()
 		return true
 	}
@@ -894,6 +1050,7 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 	for _, s := range indexSyncs {
 		syncIndexSig(s.row, s.sig)
 	}
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpRemove, key: k})
 	l.lenSig.Set(newLen)
 	l.bumpOrder()
 	l.bumpContent()
@@ -952,6 +1109,7 @@ func (l *KeyedList[K, T]) MoveKey(k K, toIdx int) bool {
 	for _, s := range indexSyncs {
 		syncIndexSig(s.row, s.sig)
 	}
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.bumpOrder()
 	l.bumpContent()
 	return true
@@ -983,6 +1141,7 @@ func (l *KeyedList[K, T]) Swap(i, j int) bool {
 	if sigj != nil {
 		syncIndexSig(rj, sigj)
 	}
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.bumpOrder()
 	l.bumpContent()
 	return true
@@ -1003,6 +1162,7 @@ func (l *KeyedList[K, T]) Clear() {
 	contentV := l.contentVer
 	l.mu.Unlock()
 
+	l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 	l.lenSig.Set(0)
 	l.orderSig.setChecked(orderV)
 	l.contentSig.setChecked(contentV)

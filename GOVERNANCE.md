@@ -22,7 +22,8 @@ GoWebFrameWerks currently operates under a **core maintainer model** with a tran
 To keep `main` continuously shippable and minimize review latency and merge conflicts:
 
 - **One focused PR at a time:** Each pull request should address a single cohesive change (one bug fix, one feature slice, or one documentation update). Avoid bundling unrelated refactors, formatting sweeps, or harness edits with runtime changes.
-- **CI green between merges:** Every required gate in [.github/workflows/ci.yml](.github/workflows/ci.yml) MUST pass before merge — including native tests, `-tags fwdev` tests, `GOOS=js GOARCH=wasm` vet/build/tests, `scripts/ci wasm-deps`, `scripts/ci apidiff`, `scripts/ci hygiene`, `fw vet --json`, and `fw doclint --json`. Re-run or rebase if `main` advances in a way that could interact with the change.
+- **CI green between merges:** Every required gate in [.github/workflows/ci.yml](.github/workflows/ci.yml) MUST pass before merge — including native tests, `-tags fwdev` tests, `-tags fwexp` checks (`experimental-go-apis` job for Tier 3), `GOOS=js GOARCH=wasm` vet/build/tests, `scripts/ci wasm-deps`, `scripts/ci apidiff`, `scripts/ci hygiene`, `fw vet --json`, and `fw doclint --json`. Re-run or rebase if `main` advances in a way that could interact with the change.
+- **Tier placement & `REL-4` enforcement:** Starting with `v1.4+`, PRs introducing new features MUST land them in **Tier-2 packages** or behind **`-tags fwexp` (Tier 3)** for at least one full minor release before any Tier-1 promotion (via RFC). Direct additions to frozen Tier-1 packages require explicit maintainer approval, zero breaking changes, and a documented `REL-4` rationale.
 - **No benchmark harness edits in optimization PRs:** Performance PRs follow [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
 - **Regression tests required:** Bug fixes ship with a targeted Go test or deterministic `.fwreplay.json` regression test generated via `replay/`.
 
@@ -37,16 +38,19 @@ New contributors can ramp up in four steps:
 
 ---
 
-## 3. Tier-1 vs. Tier-2 API Stability & Go Minimum Version (`REL-4`, `API-9`)
+## 3. Tier-1 vs. Tier-2 vs. Tier-3 API Stability & Go Minimum Version (`REL-4`, `API-9`)
 
-GoWebFrameWerks enforces two explicit stability tiers (full inventory in [COMPATIBILITY.md](COMPATIBILITY.md) and [docs/v1-scope.md](docs/v1-scope.md)):
+GoWebFrameWerks enforces three explicit stability tiers (full inventory and footprint notes in [COMPATIBILITY.md](COMPATIBILITY.md) and [docs/v1-scope.md](docs/v1-scope.md)):
 
-- **Tier 1 — Frozen Core:** `rx`, `h`, `css`, `router` *(excluding `LazyBinary`)*, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`, the `__fw_boot` v1 wire schema, and canonical `FW-*` error codes. Protected mechanically in CI by `go run ./scripts/ci apidiff`.
-- **Tier 2 — Provisional / Maturing:** New packages and APIs (`auth`, `css/tw`, `parallel`, `rpc/grpcws`, `sim`, `web/*`, `router.LazyBinary`, `anim`, `virtual`, `i18n`, `flags`, `devtools`, `replay`, `cmd/fw`). Breaking changes in Tier 2 are permitted only in minor releases (`v1.y.0`) with explicit migration notes in [CHANGELOG.md](CHANGELOG.md).
+| Tier | Packages / Scope | Stability & Enforcement |
+| --- | --- | --- |
+| **Tier 1 — Frozen Core** | `rx`, `h`, `css`, `router` *(excluding `LazyBinary`)*, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`, the `__fw_boot` v1 wire schema, and canonical `FW-*` error codes | Strictly backwards-compatible across all `v1.x` releases. Mechanically enforced in CI by `go run ./scripts/ci apidiff` against `docs/api-v1-snapshot.json`. |
+| **Tier 2 — Standard Ecosystem (Provisional / Maturing)** | `auth`, `db`, `fwerr` *(zero-`fmt`/zero-`reflect` public error codes)*, `fwlog` *(opt-in client `slog.Handler`, 0 bytes when unused)*, `css/tw`, `parallel`, `rpc/grpcws`, `sim`, `web/*`, `router.LazyBinary`, `anim`, `virtual`, `i18n`, `flags`, `devtools`, `replay`, `cmd/fw` | Shipped and CI-tested. Breaking changes permitted only in minor releases (`v1.y.0`) with explicit migration notes in [CHANGELOG.md](CHANGELOG.md). |
+| **Tier 3 — Experimental (`-tags fwexp`)** | Opt-in Go 1.27+ / Go 1.28-ready APIs and `GOEXPERIMENT=simd` kernels documented in [docs/EXPERIMENTAL_GO_APIS.md](docs/EXPERIMENTAL_GO_APIS.md) | Explicitly experimental and excluded from `docs/api-v1-snapshot.json`. May change or be removed before promotion or `v2.0.0`. |
 
 ### Promotion Rule (`REL-4`)
 
-Every new package or major new API surface **MUST spend at least one full minor release cycle in Tier 2** before graduating to Tier-1 freeze. Graduation requires:
+While `v1.3.0` added backwards-compatible convenience helpers directly into existing Tier-1 packages (`rx`, `h`, `app`, `a11y`, `rpc`, `css`) and Tier-2 `virtual`, starting with **`v1.4+`** every new feature or major new API surface **MUST spend at least one full minor release cycle in Tier 2 or behind `-tags fwexp` (Tier 3)** before graduating to Tier-1 freeze. Graduation requires:
 
 - Documented real-world usage and tests (unit, Wasm, and browser E2E where applicable),
 - Zero unresolved API-ergonomics blockers against [docs/API_DESIGN_POLICY.md](docs/API_DESIGN_POLICY.md),

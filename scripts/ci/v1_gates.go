@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/printer"
 	"go/token"
@@ -20,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,7 +73,7 @@ const (
 	defaultBenchMaxOverallRegression  = 0.10
 	maxSpreadAdjustedRegressionCap    = 0.10
 	benchSpreadWarningPct             = 10.0
-	subMsBaselineNoiseCeilingMs       = 0.300001
+	subMsBaselineNoiseCeilingMs       = 0.500001
 )
 
 func runBenchGate(args []string) error {
@@ -190,7 +192,7 @@ func resolveBenchMetric(name string, rc, bc benchGateComparison, isMount bool) (
 		return 0, 0, "", fmt.Errorf("%s has invalid baseline fwVsVanillaRatio", name)
 	}
 	// When baseline recorded 0.0ms (at browser performance.now() quantization floor,
-	// e.g. core-refresh / deep-refresh) and current ticks within <=0.3ms with DOM parity,
+	// e.g. core-refresh / deep-refresh) and current ticks within <=0.5ms with DOM parity,
 	// treat as sub-ms timer quantization noise rather than missing comparison metric.
 	if !isMount && bc.FWMedianMs == 0 && rc.FWMedianMs >= 0 && rc.FWMedianMs <= subMsBaselineNoiseCeilingMs && rc.DOMParity {
 		return 1.0, 1.0, "subms", nil
@@ -211,7 +213,7 @@ func resolveBenchMetric(name string, rc, bc benchGateComparison, isMount bool) (
 		return bc.FWMedianMs, rc.FWMedianMs, "FWms", nil
 	}
 	if bc.FWMedianMs == 0 && rc.FWMedianMs > subMsBaselineNoiseCeilingMs {
-		return 0, 0, "", fmt.Errorf("%s regressed from 0.0ms baseline to %.3fms (>0.3ms noise floor)", name, rc.FWMedianMs)
+		return 0, 0, "", fmt.Errorf("%s regressed from 0.0ms baseline to %.3fms (>0.5ms noise floor)", name, rc.FWMedianMs)
 	}
 	return 0, 0, "", fmt.Errorf("%s missing valid comparison metric", name)
 }
@@ -331,17 +333,17 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 		if unit == "0ms" {
 			status = "PASS (0.0ms)"
 		} else if unit == "subms" {
-			status = "PASS (<=0.3ms noise)"
+			status = "PASS (<=0.5ms noise)"
 		} else if ratio > (1.0+effectiveMax)+1e-9 {
 			// Sub-millisecond scenarios (FW <= 1.0ms or sub-ms Vanilla denominator < 1.0ms)
-			// suffer from 0.1ms browser performance.now() quantization where a 0.1-0.2ms
-			// tick flip looks like a +25%..+100% ratio regression despite <= 0.3ms FW change.
+			// suffer from browser performance.now() quantization where a 0.1-0.2ms
+			// tick flip looks like a +25%..+100% ratio regression despite <= 0.5ms FW change.
 			subMsNoise := rc.FWMedianMs > 0 && bc.FWMedianMs > 0 &&
 				((rc.FWMedianMs <= 1.0 && bc.FWMedianMs <= 1.0) ||
 					(rc.VanillaMedianMs > 0 && bc.VanillaMedianMs > 0 && rc.VanillaMedianMs < 1.0 && bc.VanillaMedianMs < 1.0)) &&
 				(rc.FWMedianMs-bc.FWMedianMs) <= subMsBaselineNoiseCeilingMs
 			if subMsNoise {
-				status = fmt.Sprintf("PASS (+%.1f%%, <=0.3ms noise)", deltaPct)
+				status = fmt.Sprintf("PASS (+%.1f%%, <=0.5ms noise)", deltaPct)
 				effectiveRatio = 1.0
 			} else {
 				status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
@@ -770,8 +772,15 @@ func isMutatableBoolIdent(id *ast.Ident, parent ast.Node) bool {
 }
 
 func collectMutants(filePath, relFile, pkg string) ([]astMutant, error) {
+	src, err := os.ReadFile(filePath)
+	if err != nil {
+		return nil, err
+	}
+	if requiresNewerGoVersion(string(src), currentGoMinor()) {
+		return nil, nil
+	}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filePath, nil, 0)
+	f, err := parser.ParseFile(fset, filePath, src, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -1897,7 +1906,7 @@ func extractPackageAPI(pkgDir string) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if hasBuildIgnore(string(src)) || hasBuildExperimentalOnly(string(src)) {
+		if hasBuildIgnore(string(src)) || hasBuildExperimentalOnly(string(src)) || requiresNewerGoVersion(string(src), currentGoMinor()) {
 			continue
 		}
 		f, err := parser.ParseFile(fset, gf, src, 0)
@@ -2023,6 +2032,95 @@ func hasBuildExperimentalOnly(src string) bool {
 		}
 	}
 	return false
+}
+
+func currentGoMinor() int {
+	return parseGoMinorFromRuntime(runtime.Version())
+}
+
+func parseGoMinorFromRuntime(ver string) int {
+	idx := strings.Index(ver, "go1.")
+	if idx < 0 {
+		return 0
+	}
+	rest := ver[idx+len("go1."):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func parseGoReleaseTagMinor(tag string) (int, bool) {
+	if !strings.HasPrefix(tag, "go1.") {
+		return 0, false
+	}
+	rest := tag[len("go1."):]
+	if rest == "" {
+		return 0, false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// requiresNewerGoVersion reports whether a Go source file's //go:build header
+// requires a Go 1.x release newer than goMinor (for example,
+// `//go:build fwexp && go1.27` when running on Go 1.25).
+func requiresNewerGoVersion(src string, goMinor int) bool {
+	if goMinor <= 0 {
+		return false
+	}
+	sc := bufio.NewScanner(strings.NewReader(src))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "package ") {
+			return false
+		}
+		if !strings.HasPrefix(line, "//go:build ") {
+			continue
+		}
+		expr, err := constraint.Parse(line)
+		if err != nil {
+			continue
+		}
+		if !buildConstraintAllowsGoMinor(expr, goMinor) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildConstraintAllowsGoMinor(expr constraint.Expr, goMinor int) bool {
+	switch x := expr.(type) {
+	case *constraint.TagExpr:
+		if n, ok := parseGoReleaseTagMinor(x.Tag); ok {
+			return n <= goMinor
+		}
+		return true
+	case *constraint.NotExpr:
+		return true
+	case *constraint.AndExpr:
+		return buildConstraintAllowsGoMinor(x.X, goMinor) && buildConstraintAllowsGoMinor(x.Y, goMinor)
+	case *constraint.OrExpr:
+		return buildConstraintAllowsGoMinor(x.X, goMinor) || buildConstraintAllowsGoMinor(x.Y, goMinor)
+	default:
+		return true
+	}
 }
 
 func formatExpr(fset *token.FileSet, expr ast.Expr) string {

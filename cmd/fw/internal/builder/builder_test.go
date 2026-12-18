@@ -292,6 +292,12 @@ function runScenario(mode) {
         if (mode === "oom") {
           return Promise.reject(new RangeError("WebAssembly.Memory.grow(): out of memory"));
         }
+        if (mode === "oom-bounds") {
+          return Promise.reject(new Error("RuntimeError: memory access out of bounds"));
+        }
+        if (mode === "oom-word") {
+          return Promise.reject(new Error("wasm OOM crash"));
+        }
         if (mode === "crash-beacon") {
           return Promise.reject(new Error("boom"));
         }
@@ -380,8 +386,16 @@ function runScenario(mode) {
     throw new Error("exit-code scenario failed: " + JSON.stringify(r1));
   }
   const r2 = await runScenario("oom");
-  if (!r2.hasBanner || !r2.detail.includes("[FW-RUNTIME-EXIT]") || !r2.detail.includes("out of memory")) {
+  if (!r2.hasBanner || !r2.title.toLowerCase().includes("memory") || !r2.detail.includes("[FW-RUNTIME-EXIT]") || !r2.detail.includes("out of memory") || !r2.detail.includes("WebAssembly memory") || !r2.exitEventDetail || r2.exitEventDetail.oom !== true) {
     throw new Error("oom scenario failed: " + JSON.stringify(r2));
+  }
+  const r2b = await runScenario("oom-bounds");
+  if (!r2b.hasBanner || !r2b.title.toLowerCase().includes("memory") || !r2b.detail.includes("WebAssembly memory") || !r2b.exitEventDetail || r2b.exitEventDetail.oom !== true) {
+    throw new Error("oom-bounds scenario failed: " + JSON.stringify(r2b));
+  }
+  const r2c = await runScenario("oom-word");
+  if (!r2c.hasBanner || !r2c.title.toLowerCase().includes("memory") || !r2c.detail.includes("WebAssembly memory") || !r2c.exitEventDetail || r2c.exitEventDetail.oom !== true) {
+    throw new Error("oom-word scenario failed: " + JSON.stringify(r2c));
   }
   const r3 = await runScenario("event-prevent");
   if (r3.hasBanner || !r3.exitEventDetail || r3.exitEventDetail.fwCode !== "FW-RUNTIME-EXIT") {
@@ -413,7 +427,7 @@ function runScenario(mode) {
   const evDetail = r7.exitEventDetail;
   const hook = r7.hookDetail;
   const expectedFields = (obj, label) => {
-    if (!obj || obj.fwCode !== "FW-RUNTIME-EXIT" || obj.code !== 1 || obj.error !== "Error: boom" || obj.buildHash !== "deadbeef0123" || obj.requestId !== "req-abc-123" || obj.route !== "/dashboard?tab=overview") {
+    if (!obj || obj.fwCode !== "FW-RUNTIME-EXIT" || obj.code !== 1 || obj.error !== "Error: boom" || obj.oom !== false || obj.buildHash !== "deadbeef0123" || obj.requestId !== "req-abc-123" || obj.route !== "/dashboard?tab=overview") {
       throw new Error("crash-beacon " + label + " fields mismatch: " + JSON.stringify(obj));
     }
     if (typeof obj.stack !== "string" || !obj.stack.includes("Error: boom")) {

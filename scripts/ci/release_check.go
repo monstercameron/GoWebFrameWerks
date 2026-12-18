@@ -18,10 +18,13 @@ import (
 // --- release-check (REL-16) ---
 
 var (
-	semverTagRE        = regexp.MustCompile(`v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)`)
-	errcodeConstRE     = regexp.MustCompile(`Code\s*=\s*"(FW-[A-Z0-9-]+)"`)
-	errorDocRowRE      = regexp.MustCompile(`(?m)^\| ` + "`" + `(FW-[A-Z0-9-]+)` + "`" + ` \|`)
-	diagErrorDocLinkRE = regexp.MustCompile(`docs/error-codes\.md#(fw-[a-z0-9-]+)`)
+	semverTagRE             = regexp.MustCompile(`v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)`)
+	errcodeConstRE          = regexp.MustCompile(`Code\s*=\s*"(FW-[A-Z0-9-]+)"`)
+	errorDocRowRE           = regexp.MustCompile(`(?m)^\| ` + "`" + `(FW-[A-Z0-9-]+)` + "`" + ` \|`)
+	diagErrorDocLinkRE      = regexp.MustCompile(`docs/error-codes\.md#(fw-[a-z0-9-]+)`)
+	scaffoldModVerConstRE   = regexp.MustCompile(`FrameworkModuleVersion\s*=\s*"v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"`)
+	scaffoldRequireModVerRE = regexp.MustCompile(`github\.com/monstercameron/GoWebFrameWerks(?:\s+|@)v(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)`)
+	scaffoldOutdatedV0RefRE = regexp.MustCompile(`GoWebFrameWerks(?:\s+|@)v(0\.[0-9A-Za-z.-]+)`)
 )
 
 type apiChangelogDoc struct {
@@ -96,6 +99,13 @@ func runReleaseChecks(rootDir string, stdout io.Writer) []string {
 		failures = append(failures, errSyncFailures...)
 	} else {
 		fmt.Fprintf(stdout, "error-codes: %d FW-* codes synced across internal/errcode, docs/error-codes.md, and cmd/fw/internal/diag\n", errCount)
+	}
+
+	// 6. cmd/fw/internal/tools/scaffold*.go must match VERSION without stale v0.* or mismatched refs.
+	if scaffoldFailures := checkScaffoldVersionSync(rootDir, ver); len(scaffoldFailures) > 0 {
+		failures = append(failures, scaffoldFailures...)
+	} else {
+		fmt.Fprintf(stdout, "scaffold: cmd/fw/internal/tools/scaffold*.go synced to v%s\n", ver)
 	}
 
 	return failures
@@ -266,4 +276,67 @@ func checkErrorCodeCatalogSync(rootDir string) (int, []string) {
 	}
 
 	return len(srcCodes), failures
+}
+
+func checkScaffoldVersionSync(rootDir, version string) []string {
+	toolsDir := filepath.Join(rootDir, "cmd", "fw", "internal", "tools")
+	entries, err := os.ReadDir(toolsDir)
+	if err != nil {
+		return []string{fmt.Sprintf("cmd/fw/internal/tools: read dir failed: %v", err)}
+	}
+
+	var scaffoldFiles []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasPrefix(name, "scaffold") || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		scaffoldFiles = append(scaffoldFiles, name)
+	}
+	sort.Strings(scaffoldFiles)
+	if len(scaffoldFiles) == 0 {
+		return []string{"cmd/fw/internal/tools: no scaffold*.go files found"}
+	}
+
+	var failures []string
+	foundMatchingAnchor := false
+
+	for _, name := range scaffoldFiles {
+		fullPath := filepath.Join(toolsDir, name)
+		raw, readErr := os.ReadFile(fullPath)
+		if readErr != nil {
+			failures = append(failures, fmt.Sprintf("cmd/fw/internal/tools/%s: read failed: %v", name, readErr))
+			continue
+		}
+		lines := strings.Split(string(raw), "\n")
+		for idx, line := range lines {
+			lineNum := idx + 1
+			for _, m := range scaffoldModVerConstRE.FindAllStringSubmatch(line, -1) {
+				got := m[1]
+				if got != version {
+					failures = append(failures, fmt.Sprintf("cmd/fw/internal/tools/%s:%d FrameworkModuleVersion drift (found v%s, want v%s)", name, lineNum, got, version))
+				} else {
+					foundMatchingAnchor = true
+				}
+			}
+			for _, m := range scaffoldRequireModVerRE.FindAllStringSubmatch(line, -1) {
+				got := m[1]
+				if got != version {
+					failures = append(failures, fmt.Sprintf("cmd/fw/internal/tools/%s:%d scaffold GoWebFrameWerks version drift (found v%s, want v%s)", name, lineNum, got, version))
+				} else {
+					foundMatchingAnchor = true
+				}
+			}
+			if strings.HasPrefix(version, "1.") || !strings.HasPrefix(version, "0.") {
+				for _, m := range scaffoldOutdatedV0RefRE.FindAllStringSubmatch(line, -1) {
+					failures = append(failures, fmt.Sprintf("cmd/fw/internal/tools/%s:%d outdated GoWebFrameWerks v%s reference (want v%s)", name, lineNum, m[1], version))
+				}
+			}
+		}
+	}
+
+	if !foundMatchingAnchor {
+		failures = append(failures, fmt.Sprintf("cmd/fw/internal/tools/scaffold*.go: missing FrameworkModuleVersion or require github.com/monstercameron/GoWebFrameWerks v%s", version))
+	}
+	return failures
 }

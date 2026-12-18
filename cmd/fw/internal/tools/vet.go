@@ -3,10 +3,13 @@ package tools
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -50,7 +53,14 @@ func RunVet(rootDir string) (VetResult, error) {
 			return nil
 		}
 
-		f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if shouldSkipBuildTagSource(src) {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, src, parser.ParseComments)
 		if err != nil {
 			return err
 		}
@@ -103,7 +113,14 @@ func RunTWVet(rootDir string) (VetResult, error) {
 			return nil
 		}
 
-		f, err := parser.ParseFile(fset, path, nil, 0)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if shouldSkipBuildTagSource(src) {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, src, 0)
 		if err != nil {
 			return err
 		}
@@ -116,6 +133,101 @@ func RunTWVet(rootDir string) (VetResult, error) {
 		return nil
 	})
 	return res, err
+}
+
+func isGoVersionLessThan(wantMajor, wantMinor int) bool {
+	ver := runtime.Version()
+	if !strings.HasPrefix(ver, "go") {
+		return false
+	}
+	rest := strings.TrimPrefix(ver, "go")
+	parts := strings.SplitN(rest, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minorStr := parts[1]
+	// Strip suffixes like "27rc1" or "27beta1".
+	for i := 0; i < len(minorStr); i++ {
+		if minorStr[i] < '0' || minorStr[i] > '9' {
+			minorStr = minorStr[:i]
+			break
+		}
+	}
+	minor, err2 := strconv.Atoi(minorStr)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if major != wantMajor {
+		return major < wantMajor
+	}
+	return minor < wantMinor
+}
+
+func hasPositiveBuildTag(expr constraint.Expr, match func(tag string) bool) bool {
+	switch e := expr.(type) {
+	case *constraint.TagExpr:
+		return match(e.Tag)
+	case *constraint.NotExpr:
+		return false
+	case *constraint.AndExpr:
+		return hasPositiveBuildTag(e.X, match) || hasPositiveBuildTag(e.Y, match)
+	case *constraint.OrExpr:
+		return hasPositiveBuildTag(e.X, match) && hasPositiveBuildTag(e.Y, match)
+	default:
+		return false
+	}
+}
+
+// shouldSkipBuildTagSource returns true when a Go file is positively gated by
+// the experimental fwexp tag or by go1.27 on an older Go toolchain.
+func shouldSkipBuildTagSource(src []byte) bool {
+	return shouldSkipBuildTagSourceForGo(src, isGoVersionLessThan(1, 27))
+}
+
+func shouldSkipBuildTagSourceForGo(src []byte, skipGo127 bool) bool {
+	inBlockComment := false
+	for _, raw := range strings.Split(string(src), "\n") {
+		line := strings.TrimSpace(raw)
+		if inBlockComment {
+			if idx := strings.Index(line, "*/"); idx >= 0 {
+				inBlockComment = false
+				line = strings.TrimSpace(line[idx+2:])
+			} else {
+				continue
+			}
+		}
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "/*") {
+			if idx := strings.Index(line, "*/"); idx >= 0 {
+				line = strings.TrimSpace(line[idx+2:])
+				if line == "" {
+					continue
+				}
+			} else {
+				inBlockComment = true
+				continue
+			}
+		}
+		if strings.HasPrefix(line, "package ") {
+			break
+		}
+		if !strings.HasPrefix(line, "//go:build") {
+			continue
+		}
+		expr, err := constraint.Parse(line)
+		if err != nil {
+			continue
+		}
+		if hasPositiveBuildTag(expr, func(tag string) bool {
+			return tag == "fwexp" || (skipGo127 && tag == "go1.27")
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 func isImportedCall(call *ast.CallExpr, aliases map[string]bool, dot bool, names ...string) bool {

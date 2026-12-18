@@ -298,6 +298,9 @@ func checkGofmt(rootDir string) ([]string, error) {
 			return nil
 		}
 		if strings.HasSuffix(d.Name(), ".go") {
+			if src, readErr := os.ReadFile(p); readErr == nil && requiresNewerGoVersion(string(src), currentGoMinor()) {
+				return nil
+			}
 			rel, err := filepath.Rel(rootDir, p)
 			if err != nil {
 				return err

@@ -22,6 +22,7 @@ type CommandHistory struct {
 	mu         mutex
 	undo       []Command
 	redo       []Command
+	dropped    int
 	seq        uint64
 	lastSetSeq uint64
 	pubActive  int
@@ -32,16 +33,24 @@ type CommandHistory struct {
 }
 
 // NewCommandHistory creates a CommandHistory configured with optional HistoryOptions
-// (such as WithMaxHistory). If ctx carries an rx.Owner, the undo and redo stacks are
-// automatically released when that Owner is disposed.
+// (such as WithMaxHistory). By default, CommandHistory retains up to 1000 undo
+// commands; pass WithMaxHistory(n) to customize the cap or WithMaxHistory(0) for
+// unlimited history. Negative values are ignored. Use MaxHistory and DroppedCount
+// to inspect the active limit and any evicted commands.
+// If ctx carries an rx.Owner, the undo and redo stacks are automatically released
+// when that Owner is disposed.
 func NewCommandHistory(ctx context.Context, opts ...HistoryOption) *CommandHistory {
 	cfg := historyConfig{
-		maxHistory: defaultMaxHistory,
+		maxHistory: defaultCommandMaxHistory,
 	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
+	}
+	maxHistory := cfg.maxHistory
+	if cfg.hasMaxHistory && cfg.unlimited {
+		maxHistory = 0
 	}
 
 	owner, hasOwner := OwnerFromContext(ctx)
@@ -52,7 +61,7 @@ func NewCommandHistory(ctx context.Context, opts ...HistoryOption) *CommandHisto
 
 	h := &CommandHistory{
 		rt:         rt,
-		maxHistory: cfg.maxHistory,
+		maxHistory: maxHistory,
 		canUndoSig: New(false),
 		canRedoSig: New(false),
 	}
@@ -311,24 +320,51 @@ func (h *CommandHistory) LastLabel() string {
 	return label
 }
 
-// Clear empties both undo and redo stacks and updates reactive signals.
+// MaxHistory returns the maximum number of undo commands retained.
+// A return value of 0 means history is unlimited.
+func (h *CommandHistory) MaxHistory() int {
+	if h == nil {
+		return 0
+	}
+	return h.maxHistory
+}
+
+// DroppedCount returns the total number of oldest undo commands evicted
+// because the configured MaxHistory cap was exceeded.
+func (h *CommandHistory) DroppedCount() int {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	n := h.dropped
+	h.mu.Unlock()
+	return n
+}
+
+// Clear empties both undo and redo stacks, resets DroppedCount, and updates reactive signals.
 func (h *CommandHistory) Clear() {
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
-	if len(h.undo) == 0 && len(h.redo) == 0 {
+	if len(h.undo) == 0 && len(h.redo) == 0 && h.dropped == 0 {
 		h.mu.Unlock()
 		return
 	}
+	hadEntries := len(h.undo) > 0 || len(h.redo) > 0
 	clear(h.undo)
 	clear(h.redo)
 	h.undo = nil
 	h.redo = nil
-	h.seq++
+	h.dropped = 0
+	if hadEntries {
+		h.seq++
+	}
 	h.mu.Unlock()
 
-	h.publish()
+	if hadEntries {
+		h.publish()
+	}
 }
 
 func (h *CommandHistory) pushUndoLocked(cmd Command) {
@@ -342,11 +378,15 @@ func (h *CommandHistory) pushUndoLocked(cmd Command) {
 }
 
 func (h *CommandHistory) trimUndoLocked() {
+	if h.maxHistory <= 0 {
+		return
+	}
 	if len(h.undo) > h.maxHistory {
 		excess := len(h.undo) - h.maxHistory
 		copy(h.undo, h.undo[excess:])
 		clear(h.undo[len(h.undo)-excess:])
 		h.undo = h.undo[:h.maxHistory]
+		h.dropped += excess
 	}
 }
 
@@ -359,6 +399,7 @@ func (h *CommandHistory) cleanup() {
 	h.undo = nil
 	h.redo = nil
 	h.batchCmds = nil
+	h.dropped = 0
 	if hadEntries {
 		h.seq++
 	}

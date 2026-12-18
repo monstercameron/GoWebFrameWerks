@@ -145,3 +145,58 @@ func main() { _ = reflect.TypeOf(1) }
 		}
 	}
 }
+
+func TestRunAuditSkipsFalsePositives(t *testing.T) {
+	dir := t.TempDir()
+	// Benchmark harness under bench/ must be skipped.
+	writeTempGoFile(t, dir, "bench/app/main.go", `package main
+import "net/http"
+func main() {
+	s := &http.Server{Addr: ":8080"}
+	_ = s
+}
+`)
+	// cmd/fw/internal/tools/audit.go itself must be skipped.
+	writeTempGoFile(t, dir, "cmd/fw/internal/tools/audit.go", `package tools
+const msg = "remove 'unsafe-inline' and 'unsafe-eval'"
+`)
+	// 'wasm-unsafe-eval' and unquoted prose mentioning unsafe-inline/unsafe-eval must pass.
+	writeTempGoFile(t, dir, "app/headers.go", `package app
+const csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'"
+const hint = "avoid unsafe-inline and unsafe-eval directives"
+`)
+	res, err := RunAudit(dir)
+	if err != nil {
+		t.Fatalf("RunAudit() err = %v", err)
+	}
+	if !res.OK || res.Passed != 7 || res.Failed != 0 || res.Warned != 0 {
+		t.Fatalf("expected 7/7 clean audit when only bench/audit.go/'wasm-unsafe-eval'/prose exist, got %+v", res)
+	}
+}
+
+func TestRunAuditDetectsConfigCSPHeadersAndQuotedGoDirective(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "_headers"), []byte("/*\n  Content-Security-Policy: script-src 'self' unsafe-inline\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vercel.json"), []byte(`{"headers":[{"value":"script-src 'self' 'unsafe-eval'"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTempGoFile(t, dir, "app/csp.go", `package app
+const bad = "script-src 'self' 'unsafe-inline'"
+`)
+	res, err := RunAudit(dir)
+	if err != nil {
+		t.Fatalf("RunAudit() err = %v", err)
+	}
+	if res.OK || res.Failed != 1 {
+		t.Fatalf("expected SEC-AUDIT-STRICT-CSP failure, got %+v", res)
+	}
+	for _, c := range res.Checks {
+		if c.ID == "SEC-AUDIT-STRICT-CSP" {
+			if len(c.Findings) != 3 {
+				t.Fatalf("expected 3 CSP findings (_headers, vercel.json, app/csp.go), got %+v", c.Findings)
+			}
+		}
+	}
+}

@@ -31,6 +31,9 @@ func TestScaffoldCompilesNativeAndWasm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read scaffolded go.mod: %v", err)
 	}
+	if !strings.Contains(string(goModBytes), FrameworkModuleVersion) {
+		t.Fatalf("default go.mod missing FrameworkModuleVersion %q:\n%s", FrameworkModuleVersion, string(goModBytes))
+	}
 	updatedGoMod := string(goModBytes) + "\nreplace github.com/monstercameron/GoWebFrameWerks => " + filepath.ToSlash(repoRoot) + "\n"
 	if err := os.WriteFile(goModPath, []byte(updatedGoMod), 0o644); err != nil {
 		t.Fatalf("update go.mod with replace: %v", err)
@@ -142,6 +145,9 @@ func TestScaffoldLocalFirstTemplate(t *testing.T) {
 	goModBytes, err := os.ReadFile(goModPath)
 	if err != nil {
 		t.Fatalf("read scaffolded go.mod: %v", err)
+	}
+	if !strings.Contains(string(goModBytes), FrameworkModuleVersion) {
+		t.Fatalf("local-first go.mod missing FrameworkModuleVersion %q:\n%s", FrameworkModuleVersion, string(goModBytes))
 	}
 	updatedGoMod := string(goModBytes) + "\nreplace github.com/monstercameron/GoWebFrameWerks => " + filepath.ToSlash(repoRoot) + "\n"
 	if err := os.WriteFile(goModPath, []byte(updatedGoMod), 0o644); err != nil {

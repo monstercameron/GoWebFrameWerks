@@ -2,21 +2,33 @@ package rx
 
 import "context"
 
-const defaultMaxHistory = 100
+const (
+	defaultMaxHistory        = 100
+	defaultCommandMaxHistory = 1000
+)
 
 type historyConfig struct {
-	maxHistory int
+	maxHistory    int
+	hasMaxHistory bool
+	unlimited     bool
 }
 
-// HistoryOption configures a History instance created by NewHistory or NewHistoryEqual.
+// HistoryOption configures a History or CommandHistory instance.
 type HistoryOption func(*historyConfig)
 
-// WithMaxHistory sets the maximum number of undo snapshots retained by History.
-// Values <= 0 are ignored and keep the default limit (100).
+// WithMaxHistory sets the maximum number of undo entries retained.
+// For History, values <= 0 are ignored and keep the default limit (100).
+// For CommandHistory, 0 explicitly means unlimited history (no eviction), while
+// negative values are ignored and keep the default limit (1000).
 func WithMaxHistory(n int) HistoryOption {
 	return func(cfg *historyConfig) {
 		if n > 0 {
 			cfg.maxHistory = n
+			cfg.hasMaxHistory = true
+			cfg.unlimited = false
+		} else if n == 0 {
+			cfg.hasMaxHistory = true
+			cfg.unlimited = true
 		}
 	}
 }

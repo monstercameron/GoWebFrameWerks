@@ -3,12 +3,16 @@
 package errcode_test
 
 import (
+	"bufio"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -71,6 +75,10 @@ func collectFrameworkGoFiles(t *testing.T, root string) []string {
 			}
 			name := d.Name()
 			if strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+				src, readErr := os.ReadFile(path)
+				if readErr == nil && requiresNewerGoVersion(string(src), currentGoMinor()) {
+					return nil
+				}
 				files = append(files, path)
 			}
 			return nil
@@ -83,6 +91,92 @@ func collectFrameworkGoFiles(t *testing.T, root string) []string {
 		t.Fatalf("found 0 non-test Go files under %s", root)
 	}
 	return files
+}
+
+func currentGoMinor() int {
+	return parseGoMinorFromRuntime(runtime.Version())
+}
+
+func parseGoMinorFromRuntime(ver string) int {
+	idx := strings.Index(ver, "go1.")
+	if idx < 0 {
+		return 0
+	}
+	rest := ver[idx+len("go1."):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(rest[:end])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func parseGoReleaseTagMinor(tag string) (int, bool) {
+	if !strings.HasPrefix(tag, "go1.") {
+		return 0, false
+	}
+	rest := tag[len("go1."):]
+	if rest == "" {
+		return 0, false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func requiresNewerGoVersion(src string, goMinor int) bool {
+	if goMinor <= 0 {
+		return false
+	}
+	sc := bufio.NewScanner(strings.NewReader(src))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "package ") {
+			return false
+		}
+		if !strings.HasPrefix(line, "//go:build ") {
+			continue
+		}
+		expr, err := constraint.Parse(line)
+		if err != nil {
+			continue
+		}
+		if !buildConstraintAllowsGoMinor(expr, goMinor) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildConstraintAllowsGoMinor(expr constraint.Expr, goMinor int) bool {
+	switch x := expr.(type) {
+	case *constraint.TagExpr:
+		if n, ok := parseGoReleaseTagMinor(x.Tag); ok {
+			return n <= goMinor
+		}
+		return true
+	case *constraint.NotExpr:
+		return true
+	case *constraint.AndExpr:
+		return buildConstraintAllowsGoMinor(x.X, goMinor) && buildConstraintAllowsGoMinor(x.Y, goMinor)
+	case *constraint.OrExpr:
+		return buildConstraintAllowsGoMinor(x.X, goMinor) || buildConstraintAllowsGoMinor(x.Y, goMinor)
+	default:
+		return true
+	}
 }
 
 func isCodedErrorCall(expr ast.Expr) bool {

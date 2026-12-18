@@ -120,18 +120,31 @@ func TestCommandHistoryBranchTruncationAndMaxHistory(t *testing.T) {
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()
 
-	// Default max history is 100; nil and <=0 options are ignored.
-	hDef := rx.NewCommandHistory(ctx, nil, rx.WithMaxHistory(0), rx.WithMaxHistory(-10))
-	for i := 0; i < 120; i++ {
+	// Default max history is 1000; negative options are ignored.
+	hDef := rx.NewCommandHistory(ctx, nil, rx.WithMaxHistory(-10))
+	if hDef.MaxHistory() != 1000 {
+		t.Fatalf("default MaxHistory = %d, want 1000", hDef.MaxHistory())
+	}
+	for i := 0; i < 1050; i++ {
 		hDef.Record(rx.Command{Label: "op"})
 	}
-	if got := hDef.UndoLen(); got != 100 {
-		t.Fatalf("default max UndoLen = %d, want 100", got)
+	if got := hDef.UndoLen(); got != 1000 {
+		t.Fatalf("default max UndoLen = %d, want 1000", got)
+	}
+	if got := hDef.DroppedCount(); got != 50 {
+		t.Fatalf("default max DroppedCount = %d, want 50", got)
+	}
+	hDef.Clear()
+	if got := hDef.DroppedCount(); got != 0 {
+		t.Fatalf("after Clear DroppedCount = %d, want 0", got)
 	}
 
 	// Max history eviction keeps newest N commands.
 	var undone []int
 	h := rx.NewCommandHistory(ctx, rx.WithMaxHistory(3))
+	if h.MaxHistory() != 3 {
+		t.Fatalf("MaxHistory = %d, want 3", h.MaxHistory())
+	}
 	for i := 1; i <= 5; i++ {
 		n := i
 		h.Execute(rx.Command{
@@ -141,6 +154,9 @@ func TestCommandHistoryBranchTruncationAndMaxHistory(t *testing.T) {
 	}
 	if h.UndoLen() != 3 {
 		t.Fatalf("UndoLen = %d, want 3", h.UndoLen())
+	}
+	if h.DroppedCount() != 2 {
+		t.Fatalf("DroppedCount = %d, want 2", h.DroppedCount())
 	}
 	for h.Undo() {
 	}
@@ -441,6 +457,9 @@ func TestCommandHistoryClearOwnerCleanupNilAndOwnerless(t *testing.T) {
 	if nilH.UndoLen() != 0 || nilH.RedoLen() != 0 || nilH.LastLabel() != "" {
 		t.Fatalf("nil lens/label should be zero")
 	}
+	if nilH.MaxHistory() != 0 || nilH.DroppedCount() != 0 {
+		t.Fatalf("nil MaxHistory/DroppedCount should be zero")
+	}
 	if nilH.CanUndo()(rx.Untracked()) || nilH.CanRedo()(rx.Untracked()) {
 		t.Fatalf("nil CanUndo/CanRedo should return false")
 	}
@@ -513,5 +532,45 @@ func TestCommandHistoryConcurrentSafety(t *testing.T) {
 	}
 	if watchCount.Load() == 0 {
 		t.Fatalf("expected reactive watcher to run at least once")
+	}
+}
+
+func TestCommandHistoryUnlimitedWithZeroOption(t *testing.T) {
+	t.Parallel()
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	// WithMaxHistory(0) explicitly configures unlimited history; subsequent negative values are ignored.
+	h := rx.NewCommandHistory(ctx, rx.WithMaxHistory(50), rx.WithMaxHistory(0), rx.WithMaxHistory(-5))
+	if got := h.MaxHistory(); got != 0 {
+		t.Fatalf("MaxHistory = %d, want 0 (unlimited)", got)
+	}
+
+	const total = 5000
+	var undone []int
+	for i := 1; i <= total; i++ {
+		n := i
+		h.Record(rx.Command{
+			Label: "edit",
+			Undo:  func() { undone = append(undone, n) },
+		})
+	}
+	if got := h.UndoLen(); got != total {
+		t.Fatalf("unlimited UndoLen = %d, want %d", got, total)
+	}
+	if got := h.DroppedCount(); got != 0 {
+		t.Fatalf("unlimited DroppedCount = %d, want 0", got)
+	}
+
+	count := 0
+	for h.Undo() {
+		count++
+	}
+	if count != total || len(undone) != total {
+		t.Fatalf("undone count = %d (len=%d), want %d", count, len(undone), total)
+	}
+	if undone[0] != total || undone[total-1] != 1 {
+		t.Fatalf("undone endpoints = [%d ... %d], want [%d ... 1]", undone[0], undone[total-1], total)
 	}
 }

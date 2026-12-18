@@ -416,3 +416,260 @@ func TestDerivedListLargeScaleFilterAndSort(t *testing.T) {
 		}
 	}
 }
+
+func TestDerivedListIncrementalOperationsAndUnsortedOrder(t *testing.T) {
+	t.Parallel()
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	src := rx.NewKeyedList([]derivedRow{
+		{ID: 1, Name: "a", Score: 10},
+		{ID: 2, Name: "b", Score: 20},
+		{ID: 3, Name: "c", Score: 30},
+		{ID: 4, Name: "d", Score: 40},
+		{ID: 5, Name: "e", Score: 50},
+	}, func(r derivedRow) int { return r.ID })
+
+	// Sorted + filtered view: verify in-place update, sort-order move, filter enter/leave,
+	// Append, RemoveKey, Set (same key & changed key), MoveKey, Swap, Prepend, InsertAt, Clear, SetAll.
+	sorted := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+		Filter:  func(r derivedRow) bool { return r.Score >= 20 },
+		Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
+	})
+
+	var orderVerChanges atomic.Int64
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		_ = sorted.OrderVersion(tr)
+		orderVerChanges.Add(1)
+	})
+
+	// 1. In-place UpdateKey (stays in sorted position): OrderVersion must NOT bump!
+	beforeOrder := orderVerChanges.Load()
+	src.UpdateKey(3, func(r *derivedRow) { r.Name = "c-updated"; r.Score = 35 })
+	if got, ok := sorted.GetKey(rx.Untracked(), 3); !ok || got.Name != "c-updated" || got.Score != 35 {
+		t.Fatalf("in-place UpdateKey failed: (%+v, %v)", got, ok)
+	}
+	if orderVerChanges.Load() != beforeOrder {
+		t.Fatalf("in-place UpdateKey bumped OrderVersion: before=%d after=%d", beforeOrder, orderVerChanges.Load())
+	}
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 3, 4, 5}) {
+		t.Fatalf("after in-place UpdateKey keys = %v, want [2 3 4 5]", got)
+	}
+
+	// 2. Sort-order move (forward and backward) preserves row signal identity.
+	itemRead3, _, ok := sorted.RowRead(3)
+	if !ok {
+		t.Fatalf("missing RowRead for key 3")
+	}
+	src.UpdateKey(3, func(r *derivedRow) { r.Score = 60 }) // move to end
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 4, 5, 3}) {
+		t.Fatalf("after forward move keys = %v, want [2 4 5 3]", got)
+	}
+	if got := itemRead3.Peek().Score; got != 60 {
+		t.Fatalf("RowRead(3) did not preserve live signal: Score=%d, want 60", got)
+	}
+	src.UpdateKey(3, func(r *derivedRow) { r.Score = 25 }) // move back between 2 and 4
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 3, 4, 5}) {
+		t.Fatalf("after backward move keys = %v, want [2 3 4 5]", got)
+	}
+
+	// 3. Filter leave and filter enter.
+	src.UpdateKey(4, func(r *derivedRow) { r.Score = 5 }) // leave
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 3, 5}) {
+		t.Fatalf("after filter leave keys = %v, want [2 3 5]", got)
+	}
+	src.UpdateKey(1, func(r *derivedRow) { r.Score = 30 }) // enter between 3 and 5
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 3, 1, 5}) {
+		t.Fatalf("after filter enter keys = %v, want [2 3 1 5]", got)
+	}
+
+	// 4. Append + equal-key stability + RemoveKey + batch coalescing.
+	src.Append(derivedRow{ID: 6, Score: 30}, derivedRow{ID: 7, Score: 10})
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 3, 1, 6, 5}) {
+		t.Fatalf("after Append keys = %v, want [2 3 1 6 5]", got)
+	}
+	src.RemoveKey(3)
+	src.RemoveKey(7) // absent from derived -> no-op
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{2, 1, 6, 5}) {
+		t.Fatalf("after RemoveKey keys = %v, want [2 1 6 5]", got)
+	}
+
+	// 5. Same-key Set and SetAll.
+	idx2 := src.IndexOf(rx.Untracked(), 2)
+	src.Set(idx2, derivedRow{ID: 2, Name: "b2", Score: 100})
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 6, 5, 2}) {
+		t.Fatalf("after Set keys = %v, want [1 6 5 2]", got)
+	}
+	src.SetAll([]derivedRow{
+		{ID: 10, Score: 50},
+		{ID: 11, Score: 20},
+		{ID: 12, Score: 10},
+	})
+	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{11, 10}) {
+		t.Fatalf("after SetAll keys = %v, want [11 10]", got)
+	}
+
+	// 6. Unsorted filtered view preserves source order on Append, Batch Append,
+	// filter enter (fallback rebuild), RemoveKey+Append in same Batch, and Prepend/Swap/MoveKey.
+	src2 := rx.NewKeyedList([]derivedRow{
+		{ID: 1, Score: 10},
+		{ID: 2, Score: 5},
+		{ID: 3, Score: 20},
+	}, func(r derivedRow) int { return r.ID })
+	unsorted := rx.NewDerivedList(ctx, src2, rx.DerivedListOptions[derivedRow]{
+		Filter: func(r derivedRow) bool { return r.Score >= 10 },
+	})
+	if got := unsorted.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 3}) {
+		t.Fatalf("unsorted initial keys = %v, want [1 3]", got)
+	}
+	rx.Batch(ctx, func() {
+		src2.Append(derivedRow{ID: 4, Score: 15})
+		src2.Append(derivedRow{ID: 5, Score: 25})
+	})
+	if got := unsorted.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 3, 4, 5}) {
+		t.Fatalf("unsorted batched Append keys = %v, want [1 3 4 5]", got)
+	}
+	// Promoting row 2 into filter must preserve its source position (between 1 and 3).
+	src2.UpdateKey(2, func(r *derivedRow) { r.Score = 12 })
+	if got := unsorted.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("unsorted filter enter keys = %v, want [1 2 3 4 5]", got)
+	}
+	// RemoveKey + Append same key in one batch must move it to the end.
+	rx.Batch(ctx, func() {
+		src2.RemoveKey(2)
+		src2.Append(derivedRow{ID: 2, Score: 12})
+	})
+	if got := unsorted.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 3, 4, 5, 2}) {
+		t.Fatalf("unsorted remove+reappend keys = %v, want [1 3 4 5 2]", got)
+	}
+	src2.Clear()
+	if unsorted.PeekLen() != 0 {
+		t.Fatalf("after Clear unsorted PeekLen = %d, want 0", unsorted.PeekLen())
+	}
+}
+
+func TestDerivedList100kIncrementalPerformance(t *testing.T) {
+	// Not parallel to keep timing assertions stable.
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	const total = 100_000
+	items := make([]derivedRow, total)
+	for i := range total {
+		items[i] = derivedRow{
+			ID:       i,
+			Name:     "row",
+			Category: "a",
+			Score:    i, // sorted order matches ID
+		}
+	}
+	src := rx.NewKeyedList(items, func(r derivedRow) int { return r.ID })
+
+	derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+		Filter:  func(r derivedRow) bool { return r.Category == "a" },
+		Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
+	})
+	if got := derived.PeekLen(); got != total {
+		t.Fatalf("initial derived PeekLen = %d, want %d", got, total)
+	}
+
+	var derivedContentBumps atomic.Int64
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		_ = derived.ContentVersion(tr)
+		derivedContentBumps.Add(1)
+	})
+
+	// 1. Single in-place UpdateKey must be well under 5ms.
+	startSingle := time.Now()
+	src.UpdateKey(50_000, func(r *derivedRow) { r.Name = "edited-single" })
+	singleDur := time.Since(startSingle)
+	if got, ok := derived.GetKey(rx.Untracked(), 50_000); !ok || got.Name != "edited-single" {
+		t.Fatalf("single edit missing from derived: (%+v, %v)", got, ok)
+	}
+
+	// 2. Batch of 1,000 in-place UpdateKey edits must be well under 25ms and coalesce notifications.
+	beforeBumps := derivedContentBumps.Load()
+	startBatch := time.Now()
+	rx.Batch(ctx, func() {
+		for i := 0; i < 1000; i++ {
+			id := i * 97
+			src.UpdateKey(id, func(r *derivedRow) { r.Name = "edited-batch" })
+		}
+	})
+	batchDur := time.Since(startBatch)
+	afterBumps := derivedContentBumps.Load()
+
+	for i := 0; i < 1000; i++ {
+		id := i * 97
+		if got, ok := derived.GetKey(rx.Untracked(), id); !ok || got.Name != "edited-batch" {
+			t.Fatalf("batch edit key %d missing from derived: (%+v, %v)", id, got, ok)
+		}
+	}
+	if bumps := afterBumps - beforeBumps; bumps != 1 {
+		t.Fatalf("1,000-row batch caused %d derived ContentVersion notifications, want 1", bumps)
+	}
+
+	t.Logf("100k DerivedList single UpdateKey: %v, 1000-row Batch: %v", singleDur, batchDur)
+	if singleDur >= 5*time.Millisecond {
+		t.Fatalf("single UpdateKey took %v, want < 5ms", singleDur)
+	}
+	if batchDur >= 25*time.Millisecond {
+		t.Fatalf("1,000-row Batch UpdateKey took %v, want < 25ms", batchDur)
+	}
+}
+
+func BenchmarkDerivedList100kSingleUpdate(b *testing.B) {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	const total = 100_000
+	items := make([]derivedRow, total)
+	for i := range total {
+		items[i] = derivedRow{ID: i, Name: "row", Category: "a", Score: i}
+	}
+	src := rx.NewKeyedList(items, func(r derivedRow) int { return r.ID })
+	_ = rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+		Filter:  func(r derivedRow) bool { return r.Category == "a" },
+		Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
+	})
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		id := i % total
+		name := "u1"
+		if i&1 == 1 {
+			name = "u2"
+		}
+		src.UpdateKey(id, func(r *derivedRow) { r.Name = name })
+	}
+}
+
+func BenchmarkDerivedList100kBatch1000Update(b *testing.B) {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	const total = 100_000
+	items := make([]derivedRow, total)
+	for i := range total {
+		items[i] = derivedRow{ID: i, Name: "row", Category: "a", Score: i}
+	}
+	src := rx.NewKeyedList(items, func(r derivedRow) int { return r.ID })
+	_ = rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+		Filter:  func(r derivedRow) bool { return r.Category == "a" },
+		Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
+	})
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		name := "b1"
+		if i&1 == 1 {
+			name = "b2"
+		}
+		rx.Batch(ctx, func() {
+			for j := 0; j < 1000; j++ {
+				src.UpdateKey(j*97, func(r *derivedRow) { r.Name = name })
+			}
+		})
+	}
+}

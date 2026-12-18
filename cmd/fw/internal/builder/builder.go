@@ -734,6 +734,19 @@ func LoaderJS() string {
     document.addEventListener("keydown", __fwRecordAction, __fwListenerOpts);
     document.addEventListener("submit", __fwRecordAction, __fwListenerOpts);
   }
+  function isOOMText(text) {
+    if (!text) return false;
+    const lower = String(text).toLowerCase();
+    return (
+      lower.includes("out of memory") ||
+      lower.includes("memory access out of bounds") ||
+      lower.includes("webassembly.memory") ||
+      lower.includes("memory.grow") ||
+      lower.includes("cannot allocate memory") ||
+      /\boom\b/i.test(lower) ||
+      (lower.includes("rangeerror") && (lower.includes("memory") || lower.includes("grow") || lower.includes("alloc")))
+    );
+  }
   function showExitBanner(info) {
     if (!document || !document.body) return;
     if (document.getElementById("__fw_exit_banner")) return;
@@ -759,18 +772,19 @@ func LoaderJS() string {
     banner.style.justifyContent = "space-between";
     banner.style.gap = "12px";
 
+    const errText = (info && info.error ? String(info.error) : "") + "\n" + (info && info.stack ? String(info.stack) : "");
+    const isOOM = !!(info && info.oom) || isOOMText(errText);
+    const customTitle = meta("fw-exit-message");
     const textWrap = document.createElement("div");
     const title = document.createElement("strong");
     title.style.display = "block";
-    title.textContent = meta("fw-exit-message") || "The application stopped unexpectedly.";
+    title.textContent = customTitle || (isOOM ? "Out of memory: the application stopped unexpectedly." : "The application stopped unexpectedly.");
     const detail = document.createElement("div");
     detail.style.fontSize = "12px";
     detail.style.opacity = "0.85";
-    const errText = info && info.error ? String(info.error) : "";
-    const isOOM = /out of memory|memory access|RangeError|allocation/i.test(errText);
     const fwCode = (info && info.fwCode) ? info.fwCode : "FW-RUNTIME-EXIT";
     if (isOOM) {
-      detail.textContent = "[" + fwCode + "] The WebAssembly runtime ran out of memory. Reload the page to restart.";
+      detail.textContent = "[" + fwCode + "] Out of memory: the application ran out of memory (WebAssembly memory exhausted). Reload to recover.";
     } else if (info && typeof info.code === "number" && info.code !== 0) {
       detail.textContent = "[" + fwCode + "] Runtime exited with code " + info.code + ". Reload the page to continue.";
     } else {
@@ -799,11 +813,14 @@ func LoaderJS() string {
   function handleWasmExit(code, err) {
     if (__fwExitShown || window.__FW_HOTSWAPPING__) return;
     __fwExitShown = true;
+    const errStr = err ? String(err) : "";
+    const stackStr = err && err.stack ? String(err.stack) : "";
     const info = {
       fwCode: "FW-RUNTIME-EXIT",
       code: typeof code === "number" ? code : (err ? 1 : 0),
-      error: err ? String(err) : "",
-      stack: err && err.stack ? String(err.stack) : "",
+      error: errStr,
+      stack: stackStr,
+      oom: isOOMText(errStr + "\n" + stackStr),
       buildHash: (window.__FW_LOADER__ && window.__FW_LOADER__.buildHash) || "",
       requestId: meta("fw-request-id") || "",
       route: window.location ? (window.location.pathname + (window.location.search || "")) : "",
@@ -818,6 +835,7 @@ func LoaderJS() string {
           code: info.code,
           error: info.error,
           stack: info.stack,
+          oom: info.oom,
           buildHash: info.buildHash,
           requestId: info.requestId,
           route: info.route,

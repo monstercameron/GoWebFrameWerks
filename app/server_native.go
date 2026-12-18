@@ -921,6 +921,10 @@ func ListenAndServeContext(ctx context.Context, addr string, handler http.Handle
 			Addr:              cfg.debugAddr,
 			Handler:           mux,
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    64 << 10,
 		}
 		go func() {
 			_ = debugSrv.ListenAndServe()

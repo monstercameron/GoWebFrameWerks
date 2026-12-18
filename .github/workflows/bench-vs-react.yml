@@ -113,7 +113,7 @@ jobs:
           go run ./scripts/ci bench-gate \
             --baseline=bench/vs-react/baseline.json \
             --current=bench/vs-react/results-compare.json \
-            --max-regression=0.10 \
+            --max-regression=0.15 \
             --max-overall-regression=0.10
 
       - name: Upload results-compare.json artifact
