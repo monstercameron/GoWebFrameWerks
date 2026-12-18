@@ -12,12 +12,9 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"github.com/monstercameron/GoWebFrameWerks/a11y"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/devtools"
-	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
@@ -28,6 +25,11 @@ import (
 )
 
 const svgNamespace = "http://www.w3.org/2000/svg"
+
+//go:noinline
+func jsNil(v js.Value) bool {
+	return v.IsUndefined() || v.IsNull()
+}
 
 // jsGlobals caches hot browser objects and bound document factory methods once
 // per mounted runtime so DOM operations minimize syscall/js boundary crossings.
@@ -63,7 +65,7 @@ func newJSGlobals() *jsGlobals {
 		objectObj: g.Get("Object"),
 	}
 
-	if !doc.IsUndefined() && !doc.IsNull() {
+	if !jsNil(doc) {
 		jg.createDocFrag = bindDocMethod(doc, "createDocumentFragment")
 		jg.querySelector = bindDocMethod(doc, "querySelector")
 		jg.canUseTemplateHTML = probeTemplateHTML(doc)
@@ -81,7 +83,7 @@ func bindDocMethod(doc js.Value, name string) js.Value {
 
 func probeTemplateHTML(doc js.Value) bool {
 	tpl := doc.Call("createElement", "template")
-	if tpl.IsUndefined() || tpl.IsNull() {
+	if jsNil(tpl) {
 		return false
 	}
 	ok := false
@@ -93,26 +95,30 @@ func probeTemplateHTML(doc js.Value) bool {
 		}()
 		tpl.Set("innerHTML", "<span></span>")
 		content := tpl.Get("content")
-		if !content.IsUndefined() && !content.IsNull() {
+		if !jsNil(content) {
 			first := content.Get("firstChild")
-			ok = !first.IsUndefined() && !first.IsNull()
+			ok = !jsNil(first)
 		}
 	}()
 	return ok
 }
 
+func (jg *jsGlobals) callDoc1(cached *js.Value, method, arg string) js.Value {
+	if cached.IsUndefined() && !jsNil(jg.doc) {
+		*cached = bindDocMethod(jg.doc, method)
+	}
+	if !cached.IsUndefined() {
+		return cached.Invoke(arg)
+	}
+	return jg.doc.Call(method, arg)
+}
+
 func (jg *jsGlobals) newElement(tag string) js.Value {
-	if jg.createElement.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
-		jg.createElement = bindDocMethod(jg.doc, "createElement")
-	}
-	if !jg.createElement.IsUndefined() {
-		return jg.createElement.Invoke(tag)
-	}
-	return jg.doc.Call("createElement", tag)
+	return jg.callDoc1(&jg.createElement, "createElement", tag)
 }
 
 func (jg *jsGlobals) newElementNS(ns, tag string) js.Value {
-	if jg.createElementNS.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
+	if jg.createElementNS.IsUndefined() && !jsNil(jg.doc) {
 		jg.createElementNS = bindDocMethod(jg.doc, "createElementNS")
 	}
 	if !jg.createElementNS.IsUndefined() {
@@ -122,23 +128,11 @@ func (jg *jsGlobals) newElementNS(ns, tag string) js.Value {
 }
 
 func (jg *jsGlobals) newText(s string) js.Value {
-	if jg.createTextNode.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
-		jg.createTextNode = bindDocMethod(jg.doc, "createTextNode")
-	}
-	if !jg.createTextNode.IsUndefined() {
-		return jg.createTextNode.Invoke(s)
-	}
-	return jg.doc.Call("createTextNode", s)
+	return jg.callDoc1(&jg.createTextNode, "createTextNode", s)
 }
 
 func (jg *jsGlobals) newComment(s string) js.Value {
-	if jg.createComment.IsUndefined() && !jg.doc.IsUndefined() && !jg.doc.IsNull() {
-		jg.createComment = bindDocMethod(jg.doc, "createComment")
-	}
-	if !jg.createComment.IsUndefined() {
-		return jg.createComment.Invoke(s)
-	}
-	return jg.doc.Call("createComment", s)
+	return jg.callDoc1(&jg.createComment, "createComment", s)
 }
 
 func (jg *jsGlobals) query(sel string) js.Value {
@@ -174,18 +168,18 @@ func (cm *cssManager) seedHashes(hashes []string) {
 }
 
 func (cm *cssManager) init(globals []css.GlobalRule) {
-	if cm.js.doc.IsUndefined() || cm.js.doc.IsNull() {
+	if jsNil(cm.js.doc) {
 		return
 	}
 	styleEl := cm.js.query("style[data-fw-css]")
-	if styleEl.IsUndefined() || styleEl.IsNull() {
+	if jsNil(styleEl) {
 		styleEl = cm.js.newElement("style")
 		styleEl.Call("setAttribute", "data-fw-css", "")
 		if nonce := discoverCSPNonce(cm.js.doc); nonce != "" {
 			styleEl.Call("setAttribute", "nonce", nonce)
 		}
 		head := cm.js.doc.Get("head")
-		if !head.IsUndefined() && !head.IsNull() {
+		if !jsNil(head) {
 			head.Call("appendChild", styleEl)
 		}
 	}
@@ -194,9 +188,9 @@ func (cm *cssManager) init(globals []css.GlobalRule) {
 
 	if !cm.seeded {
 		needPrelude := true
-		if !cm.sheet.IsUndefined() && !cm.sheet.IsNull() {
+		if !jsNil(cm.sheet) {
 			rules := cm.sheet.Get("cssRules")
-			if !rules.IsUndefined() && !rules.IsNull() && rules.Get("length").Int() > 0 {
+			if !jsNil(rules) && rules.Get("length").Int() > 0 {
 				needPrelude = false
 			}
 		} else if styleEl.Get("textContent").String() != "" {
@@ -214,7 +208,7 @@ func (cm *cssManager) init(globals []css.GlobalRule) {
 }
 
 func (cm *cssManager) setInitialCSS(text string) {
-	if cm.styleEl.IsUndefined() || cm.styleEl.IsNull() {
+	if jsNil(cm.styleEl) {
 		return
 	}
 	func() {
@@ -269,7 +263,7 @@ func (cm *cssManager) insertRule(layer, cssText string) {
 }
 
 func (cm *cssManager) appendSheetRule(rule string) {
-	if !cm.sheet.IsUndefined() && !cm.sheet.IsNull() {
+	if !jsNil(cm.sheet) {
 		inserted := false
 		func() {
 			defer func() {
@@ -285,7 +279,7 @@ func (cm *cssManager) appendSheetRule(rule string) {
 			return
 		}
 	}
-	if !cm.styleEl.IsUndefined() && !cm.styleEl.IsNull() {
+	if !jsNil(cm.styleEl) {
 		func() {
 			defer func() { _ = recover() }()
 			cm.styleEl.Call("appendChild", cm.js.newText(rule))
@@ -294,7 +288,7 @@ func (cm *cssManager) appendSheetRule(rule string) {
 }
 
 func (cm *cssManager) clear() {
-	if !cm.styleEl.IsUndefined() && !cm.styleEl.IsNull() {
+	if !jsNil(cm.styleEl) {
 		cm.styleEl.Set("textContent", "")
 	}
 	clear(cm.seen)
@@ -303,7 +297,7 @@ func (cm *cssManager) clear() {
 
 func discoverCSPNonce(doc js.Value) string {
 	el := doc.Call("querySelector", "style[nonce], script[nonce]")
-	if el.IsUndefined() || el.IsNull() {
+	if jsNil(el) {
 		return ""
 	}
 	if n := el.Get("nonce").String(); n != "" {
@@ -330,19 +324,19 @@ func (hm *headManager) reset() {
 	}
 	hm.title = ""
 	hm.template = ""
-	if hm.js == nil || hm.js.doc.IsUndefined() || hm.js.doc.IsNull() {
+	if hm.js == nil || jsNil(hm.js.doc) {
 		return
 	}
 	nodes := hm.js.doc.Call("querySelectorAll", "head [data-fw-head]")
-	if nodes.IsUndefined() || nodes.IsNull() {
+	if jsNil(nodes) {
 		return
 	}
 	n := jsInt(nodes.Get("length"))
 	for i := 0; i < n; i++ {
 		el := nodes.Index(i)
-		if !el.IsUndefined() && !el.IsNull() {
+		if !jsNil(el) {
 			p := el.Get("parentNode")
-			if !p.IsUndefined() && !p.IsNull() {
+			if !jsNil(p) {
 				p.Call("removeChild", el)
 			}
 		}
@@ -350,7 +344,7 @@ func (hm *headManager) reset() {
 }
 
 func (hm *headManager) applyTitle() {
-	if hm.js.doc.IsUndefined() || hm.js.doc.IsNull() || hm.title == "" {
+	if jsNil(hm.js.doc) || hm.title == "" {
 		return
 	}
 	resolved := hm.title
@@ -361,7 +355,7 @@ func (hm *headManager) applyTitle() {
 }
 
 func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
-	if hm.js.doc.IsUndefined() || hm.js.doc.IsNull() {
+	if jsNil(hm.js.doc) {
 		return
 	}
 	switch d.Kind {
@@ -395,11 +389,11 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 			return
 		}
 		head := hm.js.doc.Get("head")
-		if head.IsUndefined() || head.IsNull() {
+		if jsNil(head) {
 			return
 		}
 		link := hm.js.doc.Call("querySelector", `link[rel="canonical"][data-fw-head]`)
-		if link.IsUndefined() || link.IsNull() {
+		if jsNil(link) {
 			link = hm.js.newElement("link")
 			link.Call("setAttribute", "rel", "canonical")
 			link.Call("setAttribute", "data-fw-head", "")
@@ -411,12 +405,12 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 
 func (hm *headManager) upsertMeta(attr, key, val string) {
 	head := hm.js.doc.Get("head")
-	if head.IsUndefined() || head.IsNull() {
+	if jsNil(head) {
 		return
 	}
 	sel := `meta[` + attr + `="` + escapeAttrSelector(key) + `"]`
 	el := hm.js.doc.Call("querySelector", sel)
-	if el.IsUndefined() || el.IsNull() {
+	if jsNil(el) {
 		el = hm.js.newElement("meta")
 		el.Call("setAttribute", attr, key)
 		el.Call("setAttribute", "data-fw-head", "")
@@ -429,16 +423,15 @@ func escapeAttrSelector(s string) string {
 	if !strings.ContainsAny(s, `\"`) {
 		return s
 	}
-	var b strings.Builder
-	b.Grow(len(s) + 4)
+	buf := make([]byte, 0, len(s)+4)
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c == '"' || c == '\\' {
-			b.WriteByte('\\')
+			buf = append(buf, '\\')
 		}
-		b.WriteByte(c)
+		buf = append(buf, c)
 	}
-	return b.String()
+	return string(buf)
 }
 
 // wasmRuntime holds all per-mount browser state with zero package-level globals.
@@ -492,11 +485,11 @@ type domBridge struct {
 }
 
 func (rt *wasmRuntime) initDOMBridge() {
-	if rt.js == nil || rt.js.global.IsUndefined() || rt.js.global.IsNull() {
+	if rt.js == nil || jsNil(rt.js.global) {
 		return
 	}
 	b := rt.js.global.Get("__FW_DOM__")
-	if b.IsUndefined() || b.IsNull() || b.Type() != js.TypeObject {
+	if jsNil(b) || b.Type() != js.TypeObject {
 		return
 	}
 	mountHTML := b.Get("mountHTML")
@@ -723,7 +716,7 @@ func recoverToPanicError(r any) *PanicError {
 
 func isWorkerScope() bool {
 	win := js.Global().Get("window")
-	return win.IsUndefined() || win.IsNull()
+	return jsNil(win)
 }
 
 // Mount mounts or hydrates the application into the DOM element matching selector
@@ -762,12 +755,12 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	defer rootOwner.Dispose()
 
 	rt := newWasmRuntime(a, rootOwner)
-	if rt.js.doc.IsUndefined() || rt.js.doc.IsNull() {
+	if jsNil(rt.js.doc) {
 		return errcode.New(errcode.HydrateMissingRoot, "document is unavailable", nil)
 	}
 
 	mountEl := rt.js.query(selector)
-	if mountEl.IsUndefined() || mountEl.IsNull() {
+	if jsNil(mountEl) {
 		return errcode.New(errcode.HydrateMissingRoot, "mount target not found: "+selector, nil)
 	}
 
@@ -816,21 +809,19 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		}
 	}
 
-	locale := "en"
-	if hasBoot && boot.locale != "" {
-		locale = boot.locale
-	} else if a.hasI18n && a.i18nCfg.DefaultLocale != "" {
-		locale = a.i18nCfg.DefaultLocale
+	if a.bindI18n != nil {
+		bootLocale := ""
+		if hasBoot {
+			bootLocale = boot.locale
+		}
+		rootCtx = a.bindI18n(rootCtx, bootLocale)
 	}
-	rootCtx = i18n.WithLocale(rootCtx, locale)
-	if a.i18nCfg.Bundle != nil {
-		rootCtx = i18n.WithBundle(rootCtx, a.i18nCfg.Bundle)
-	}
-
-	if a.flagsProv != nil {
-		rootCtx = flags.WithProvider(rootCtx, a.flagsProv)
-	} else if hasBoot && len(boot.flags) > 0 {
-		rootCtx = flags.WithProvider(rootCtx, flags.NewStatic(boot.flags, nil))
+	if a.bindFlags != nil {
+		var bootFlags map[string]bool
+		if hasBoot {
+			bootFlags = boot.flags
+		}
+		rootCtx = a.bindFlags(rootCtx, bootFlags)
 	}
 
 	rt.css.init(a.globalCSS)
@@ -911,7 +902,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	onCommit := func(res *router.MatchResult, node h.Node) {
 		swapPage(node, res, false)
 		if a.mux != nil && a.mux.A11yFocus() {
-			a11y.MoveFocusOnRoute(rootCtx, "")
+			moveFocusOnRoute(rt)
 		}
 	}
 
@@ -972,12 +963,31 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 }
 
+func moveFocusOnRoute(rt *wasmRuntime) {
+	doc := rt.js.doc
+	if jsNil(doc) {
+		return
+	}
+	el := doc.Call("querySelector", "main, [role='main'], h1")
+	if !jsNil(el) {
+		if !el.Call("hasAttribute", "tabindex").Bool() {
+			el.Call("setAttribute", "tabindex", "-1")
+		}
+		el.Call("focus")
+	}
+	if title := jsString(doc.Get("title")); title != "" {
+		if live := doc.Call("querySelector", `[data-fw-a11y-live="polite"]`); !jsNil(live) {
+			live.Set("textContent", title)
+		}
+	}
+}
+
 func currentWindowURL(win js.Value, hashMode bool) string {
-	if win.IsUndefined() || win.IsNull() {
+	if jsNil(win) {
 		return "/"
 	}
 	loc := win.Get("location")
-	if loc.IsUndefined() || loc.IsNull() {
+	if jsNil(loc) {
 		return "/"
 	}
 	if hashMode {
@@ -1008,13 +1018,13 @@ func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
 	if h := readLoaderBuildHash(rt.js.global); h != "" && h != "dev" {
 		return h
 	}
-	if !rt.js.doc.IsUndefined() && !rt.js.doc.IsNull() {
-		if el := rt.js.query("script[data-fw-build]"); !el.IsUndefined() && !el.IsNull() {
+	if !jsNil(rt.js.doc) {
+		if el := rt.js.query("script[data-fw-build]"); !jsNil(el) {
 			if v := strings.TrimSpace(jsString(el.Call("getAttribute", "data-fw-build"))); v != "" && v != "dev" {
 				return v
 			}
 		}
-		if links := rt.js.doc.Call("querySelectorAll", `link[rel="preload"][as="fetch"][href*="app."]`); !links.IsUndefined() && !links.IsNull() {
+		if links := rt.js.doc.Call("querySelectorAll", `link[rel="preload"][as="fetch"][href*="app."]`); !jsNil(links) {
 			n := jsInt(links.Get("length"))
 			for i := 0; i < n; i++ {
 				href := jsString(links.Index(i).Call("getAttribute", "href"))
@@ -1028,11 +1038,11 @@ func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
 }
 
 func readLoaderBuildHash(scope js.Value) string {
-	if scope.IsUndefined() || scope.IsNull() {
+	if jsNil(scope) {
 		return ""
 	}
 	loader := scope.Get("__FW_LOADER__")
-	if loader.IsUndefined() || loader.IsNull() || loader.Type() != js.TypeObject {
+	if jsNil(loader) || loader.Type() != js.TypeObject {
 		return ""
 	}
 	bh := loader.Get("buildHash")

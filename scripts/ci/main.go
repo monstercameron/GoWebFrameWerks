@@ -27,8 +27,8 @@ import (
 
 const (
 	miB               = 1024 * 1024
-	maxCounterRawSize = 435 * miB / 100 // 4.35 MiB hard production raw budget for 01-counter
-	maxCounterGzSize  = 120 * miB / 100 // 1.20 MiB hard production gzip budget for 01-counter
+	maxCounterRawSize = 420 * miB / 100 // 4.20 MiB hard production raw budget for 01-counter
+	maxCounterGzSize  = 116 * miB / 100 // 1.16 MiB hard production gzip budget for 01-counter
 )
 
 // strictSemVerRE validates SemVer 2.0.0 (major.minor.patch[-prerelease][+build])
@@ -199,7 +199,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage: go run ./scripts/ci <subcommand> [flags]
 
 Subcommands:
-  hygiene        Check gofmt, VERSION SemVer, zero-dep root go.mod, and stray root files
+  hygiene        Check gofmt, VERSION SemVer, llms.txt version sync, zero-dep root go.mod, and stray root files
   wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
   simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
@@ -245,6 +245,12 @@ func cmdHygiene(args []string, stdout io.Writer) error {
 		failures = append(failures, err.Error())
 	} else {
 		fmt.Fprintf(stdout, "VERSION: %s (valid SemVer 2.0.0)\n", ver)
+		if syncErr := checkLLMsTxtVersionSync(rootDir, ver); syncErr != nil {
+			failures = append(failures, syncErr.Error())
+		} else if _, statErr := os.Stat(filepath.Join(rootDir, "llms.txt")); statErr == nil {
+			majorMinor, _ := versionMajorMinor(ver)
+			fmt.Fprintf(stdout, "llms.txt: synced to VERSION v%s\n", majorMinor)
+		}
 	}
 
 	extReqs, err := checkRootGoModZeroDeps(filepath.Join(rootDir, "go.mod"))
@@ -365,6 +371,35 @@ func readAndValidateVersion(rootDir string) (string, error) {
 		return "", fmt.Errorf("invalid VERSION %q: must match strict SemVer 2.0.0 (e.g. 0.1.0)", ver)
 	}
 	return ver, nil
+}
+
+func versionMajorMinor(ver string) (string, error) {
+	m := strictSemVerRE.FindStringSubmatch(ver)
+	if m == nil {
+		return "", fmt.Errorf("invalid SemVer %q", ver)
+	}
+	return m[1] + "." + m[2], nil
+}
+
+func checkLLMsTxtVersionSync(rootDir, version string) error {
+	majorMinor, err := versionMajorMinor(version)
+	if err != nil {
+		return err
+	}
+	llmsPath := filepath.Join(rootDir, "llms.txt")
+	raw, err := os.ReadFile(llmsPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read llms.txt: %w", err)
+	}
+	header, _, _ := strings.Cut(string(raw), "\n")
+	want := "v" + majorMinor
+	if !strings.Contains(header, want) {
+		return fmt.Errorf("llms.txt header %q lags VERSION %s (expected %q)", strings.TrimSpace(header), version, want)
+	}
+	return nil
 }
 
 func checkRootGoModZeroDeps(goModPath string) ([]string, error) {

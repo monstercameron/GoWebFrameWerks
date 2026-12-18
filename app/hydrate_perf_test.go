@@ -331,4 +331,61 @@ func TestHydrateScannerZeroAllocs(t *testing.T) {
 	}); allocs != 0 {
 		t.Fatalf("unescapeInnerHTMLText fast path allocated %.1f times, want 0", allocs)
 	}
+
+	prefix := string(appendScopePrefix(nil, "5", "42"))
+	if allocs := testing.AllocsPerRun(100, func() {
+		if !attrSpanHasDataFWPrefix(attrSpan, prefix, 0) {
+			t.Fatal("expected prefix match")
+		}
+		if _, ok := matchScopeCommentPrefix(comment, 0, len(comment), '$', prefix, 3); !ok {
+			t.Fatal("expected prefix comment match")
+		}
+	}); allocs != 0 {
+		t.Fatalf("prefix scanner helpers allocated %.1f times, want 0", allocs)
+	}
+
+	for _, tag := range []string{"br", "BR", "input", "INPUT", "source", "SoUrCe"} {
+		if !isVoidHTMLTag(tag) {
+			t.Fatalf("isVoidHTMLTag(%q) = false, want true", tag)
+		}
+	}
+	if isVoidHTMLTag("div") || isVoidHTMLTag("DIV") {
+		t.Fatal("isVoidHTMLTag matched non-void tag")
+	}
+	for _, attr := range []string{"href", "HREF", "src", "SRC", "xlink:href", "FormAction"} {
+		if !isURLAttrFast(attr) {
+			t.Fatalf("isURLAttrFast(%q) = false, want true", attr)
+		}
+	}
+	if isURLAttrFast("data-status") || isURLAttrFast("CLASS") {
+		t.Fatal("isURLAttrFast matched non-URL attr")
+	}
+}
+
+func BenchmarkHydrateScannerPrefix1000(b *testing.B) {
+	prefixBuf := make([]byte, 0, 32)
+	attrSpan := ` class="fw-abc" data-row-id="42" data-status="active" data-fw="0:K:42.0"`
+	commentOpen := `<!--$0:K:42.1-->42<!--/0:K:42.1-->`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for r := 0; r < 1000; r++ {
+			prefixBuf = appendScopePrefix(prefixBuf, "0", "42")
+			prefix := string(prefixBuf)
+			if !attrSpanHasDataFWPrefix(attrSpan, prefix, 0) {
+				b.Fatal("attr mismatch")
+			}
+			pos, ok := matchScopeCommentPrefix(commentOpen, 0, len(commentOpen), '$', prefix, 1)
+			if !ok {
+				b.Fatal("open mismatch")
+			}
+			rel := strings.IndexByte(commentOpen[pos:], '<')
+			if rel < 0 || !intMatchesASCII(42, commentOpen[pos:pos+rel]) {
+				b.Fatal("int mismatch")
+			}
+			if _, ok := matchScopeCommentPrefix(commentOpen, pos+rel, len(commentOpen), '/', prefix, 1); !ok {
+				b.Fatal("close mismatch")
+			}
+		}
+	}
 }

@@ -100,6 +100,8 @@ type App struct {
 	i18nCfg   i18n.Config
 	hasI18n   bool
 	flagsProv flags.Provider
+	bindI18n  func(ctx context.Context, bootLocale string) context.Context
+	bindFlags func(ctx context.Context, bootFlags map[string]bool) context.Context
 	buildHash string
 }
 
@@ -194,12 +196,36 @@ func WithI18n(cfg i18n.Config) Option {
 	return optionFunc(func(a *App) {
 		a.i18nCfg = cfg
 		a.hasI18n = true
+		a.bindI18n = func(ctx context.Context, bootLocale string) context.Context {
+			locale := "en"
+			if bootLocale != "" {
+				locale = bootLocale
+			} else if cfg.DefaultLocale != "" {
+				locale = cfg.DefaultLocale
+			}
+			ctx = i18n.WithLocale(ctx, locale)
+			if cfg.Bundle != nil {
+				ctx = i18n.WithBundle(ctx, cfg.Bundle)
+			}
+			return ctx
+		}
 	})
 }
 
 // WithFlags attaches a feature-flag provider injected into request & client ctx.
 func WithFlags(provider flags.Provider) Option {
-	return optionFunc(func(a *App) { a.flagsProv = provider })
+	return optionFunc(func(a *App) {
+		a.flagsProv = provider
+		a.bindFlags = func(ctx context.Context, bootFlags map[string]bool) context.Context {
+			if provider != nil {
+				return flags.WithProvider(ctx, provider)
+			}
+			if len(bootFlags) > 0 {
+				return flags.WithProvider(ctx, flags.NewStatic(bootFlags, nil))
+			}
+			return ctx
+		}
+	})
 }
 
 // WithBuildHash overrides the build identifier embedded in __fw_boot and headers.
