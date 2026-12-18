@@ -264,6 +264,7 @@ func TestUseMutationOptimisticRollbackOnError(t *testing.T) {
 		return q.Ready(rx.Untracked()) && !q.Loading(rx.Untracked())
 	})
 
+	errCh := make(chan error, 1)
 	mut := UseMutation(ctx, addTask,
 		WithInvalidates("tasks"),
 		WithOptimistic[string, string](func(title string) func() {
@@ -272,7 +273,7 @@ func TestUseMutationOptimisticRollbackOnError(t *testing.T) {
 			})
 		}),
 		WithMutationOnError[string, string](func(_ string, err error) {
-			errSeen = err
+			errCh <- err
 		}),
 	)
 
@@ -289,6 +290,11 @@ func TestUseMutationOptimisticRollbackOnError(t *testing.T) {
 	waitForCondition(t, "mutation finished with error", func() bool {
 		return !mut.Pending(rx.Untracked()) && mut.Err(rx.Untracked()) != nil
 	})
+	select {
+	case errSeen = <-errCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for WithMutationOnError callback")
+	}
 	if !errors.Is(mut.Err(rx.Untracked()), boom) || !errors.Is(errSeen, boom) {
 		t.Fatalf("mut.Err=%v errSeen=%v, want %v", mut.Err(rx.Untracked()), errSeen, boom)
 	}

@@ -178,17 +178,22 @@ func TestStrictModeGoroutineLeakDetected(t *testing.T) {
 
 	stop := make(chan struct{})
 	defer close(stop)
-	started := make(chan struct{}, 2)
+	const leakedCount = 4
+	started := make(chan struct{}, leakedCount)
 
 	var pass int
 	_, report := StrictModeProbe(ctx, "LeakyComp", func(context.Context) h.Node {
 		pass++
 		if pass == 1 {
-			go func() {
-				started <- struct{}{}
-				<-stop
-			}()
-			<-started
+			for i := 0; i < leakedCount; i++ {
+				go func() {
+					started <- struct{}{}
+					<-stop
+				}()
+			}
+			for i := 0; i < leakedCount; i++ {
+				<-started
+			}
 		}
 		return h.Div(h.T("leaky"))
 	}, StrictModeOptions{EnabledInProd: true})

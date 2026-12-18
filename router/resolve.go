@@ -8,7 +8,6 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	"github.com/monstercameron/GoWebFrameWerks/web/graphics"
 )
 
 const maxRedirectDepth = 8
@@ -42,11 +41,7 @@ type MatchResult struct {
 	errPage           func(ctx context.Context, rc *Context, err error) h.Node
 	notFoundPage      PageFunc
 	layoutErrors      []LayoutErrorFunc
-	notFoundSlots     []func(ctx context.Context) h.Node
-	notFoundOps       *notFoundSlotOps
-	errorWrap         func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node
-	loadingWrap       func(ctx context.Context, inner h.Node) h.Node
-	appShell          LayoutFunc
+	extra             *routeExtra
 }
 
 // PageOwner returns the *rx.Owner created for this MatchResult's page render, if any.
@@ -88,8 +83,8 @@ func defaultNotFoundNode(path string) h.Node {
 }
 
 func (r *MatchResult) renderFallbackNotFound(ctx context.Context, rc *Context) h.Node {
-	if r.notFoundOps != nil && r.notFoundOps.render != nil {
-		return r.notFoundOps.render(r, ctx, rc)
+	if r.extra != nil && r.extra.notFoundOps != nil && r.extra.notFoundOps.render != nil {
+		return r.extra.notFoundOps.render(r, ctx, rc)
 	}
 	if r.notFoundPage != nil {
 		return r.notFoundPage(ctx, rc)
@@ -101,8 +96,8 @@ func (r *MatchResult) renderFallbackNotFound(ctx context.Context, rc *Context) h
 }
 
 func (r *MatchResult) isScopedNotFoundErr(err error) bool {
-	if r.notFoundOps != nil && r.notFoundOps.isNotFoundErr != nil {
-		return r.notFoundOps.isNotFoundErr(err)
+	if r.extra != nil && r.extra.notFoundOps != nil && r.extra.notFoundOps.isNotFoundErr != nil {
+		return r.extra.notFoundOps.isNotFoundErr(err)
 	}
 	if err == nil {
 		return false
@@ -111,27 +106,32 @@ func (r *MatchResult) isScopedNotFoundErr(err error) bool {
 	return ok && fc.FWCode() == notFoundWarnCode
 }
 
-func (r *MatchResult) hasLayoutErrorBoundary() bool {
-	if r == nil {
-		return false
+func (r *MatchResult) handleRenderErr(ctx context.Context, rc *Context, err error) (h.Node, error) {
+	if r.isScopedNotFoundErr(err) {
+		r.NotFound = true
+		r.Status = 404
+		nfNode := r.renderFallbackNotFound(ctx, rc)
+		r.node = nfNode
+		return nfNode, nil
 	}
-	for _, fn := range r.layoutErrors {
-		if fn != nil {
-			return true
-		}
-	}
-	return false
+	errNode := r.renderError(ctx, rc, err)
+	r.node = errNode
+	return errNode, err
 }
 
 func (r *MatchResult) renderError(ctx context.Context, rc *Context, err error) h.Node {
+	var appShell LayoutFunc
+	if r.extra != nil {
+		appShell = r.extra.appShell
+	}
 	for i := len(r.layoutErrors) - 1; i >= 0; i-- {
 		if r.layoutErrors[i] != nil {
 			node := r.layoutErrors[i](ctx, err)
 			if node == nil {
 				node = h.None()
 			}
-			if r.appShell != nil && i == len(r.Layouts)-1 {
-				node = r.appShell(ctx, rc, node)
+			if appShell != nil && i == len(r.Layouts)-1 {
+				node = appShell(ctx, rc, node)
 				if node == nil {
 					node = h.None()
 				}
@@ -219,22 +219,13 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 
 	var node h.Node
 	var panicErr error
-	if r.hasLayoutErrorBoundary() || r.errorWrap != nil {
-		node, panicErr = renderPageSafe(ctx, rc, r.Page)
+	if r.extra != nil && r.extra.safeRender != nil {
+		node, panicErr = r.extra.safeRender(ctx, rc, r.Page)
 	} else {
 		node = r.Page(ctx, rc)
 	}
 	if panicErr != nil {
-		if r.isScopedNotFoundErr(panicErr) {
-			r.NotFound = true
-			r.Status = 404
-			nfNode := r.renderFallbackNotFound(ctx, rc)
-			r.node = nfNode
-			return nfNode, nil
-		}
-		errNode := r.renderError(ctx, rc, panicErr)
-		r.node = errNode
-		return errNode, panicErr
+		return r.handleRenderErr(ctx, rc, panicErr)
 	}
 	if rc != nil {
 		if rc.takeNotFound() {
@@ -245,46 +236,15 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 			return nfNode, nil
 		}
 		if loadErr := rc.takeLoadError(); loadErr != nil {
-			if r.isScopedNotFoundErr(loadErr) {
-				r.NotFound = true
-				r.Status = 404
-				nfNode := r.renderFallbackNotFound(ctx, rc)
-				r.node = nfNode
-				return nfNode, nil
-			}
-			errNode := r.renderError(ctx, rc, loadErr)
-			r.node = errNode
-			return errNode, loadErr
+			return r.handleRenderErr(ctx, rc, loadErr)
 		}
 	}
 	if node == nil {
 		node = h.None()
 	}
 
-	if r.loadingWrap != nil {
-		node = r.loadingWrap(ctx, node)
-		if node == nil {
-			node = h.None()
-		}
-	}
-	if r.errorWrap != nil {
-		var errFn LayoutErrorFunc
-		for i := len(r.layoutErrors) - 1; i >= 0; i-- {
-			if r.layoutErrors[i] != nil {
-				errFn = r.layoutErrors[i]
-				break
-			}
-		}
-		node = r.errorWrap(ctx, node, errFn)
-		if node == nil {
-			node = h.None()
-		}
-	}
-	if r.appShell != nil {
-		node = r.appShell(ctx, rc, node)
-		if node == nil {
-			node = h.None()
-		}
+	if r.extra != nil && r.extra.wrapRender != nil {
+		node = r.extra.wrapRender(ctx, rc, node)
 	}
 
 	for i := len(r.Layouts) - 1; i >= 0; i-- {
@@ -314,17 +274,6 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 	parentRC := From(ctx)
 	resolveStart := time.Now()
 	timingManaged := parentRC != nil && parentRC.target().inNavigate.Load()
-	recordResolveTiming := func(resRC *Context, p string) {
-		if timingManaged || resRC == nil {
-			return
-		}
-		elapsed := float64(time.Since(resolveStart)) / float64(time.Millisecond)
-		RecordNavTiming(resRC, NavTiming{
-			Path:       p,
-			TotalMs:    elapsed,
-			Bottleneck: "instant",
-		})
-	}
 	var rc *Context
 	if parentRC == nil {
 		rc = NewContext(m, Location{Path: "/"})
@@ -353,7 +302,9 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 		}
 
 		if route == nil {
-			recordResolveTiming(rc, loc.Path)
+			if !timingManaged {
+				rc.recordRawNav(loc.Path, int64(time.Since(resolveStart)), 0, 0, false, true)
+			}
 			return &MatchResult{
 				Location:     loc,
 				Page:         m.root.notFound,
@@ -440,35 +391,25 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			continue
 		}
 
-		var (
-			layoutErrs    []LayoutErrorFunc
-			notFoundSlots []func(ctx context.Context) h.Node
-			notFoundOps   *notFoundSlotOps
-			errorWrap     func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node
-			loadingWrap   func(ctx context.Context, inner h.Node) h.Node
-			appShell      LayoutFunc
-		)
+		var layoutErrs []LayoutErrorFunc
 		if extra != nil {
 			layoutErrs = extra.layoutErrors
-			notFoundSlots = extra.notFoundSlots
-			notFoundOps = extra.notFoundOps
-			errorWrap = extra.errorWrap
-			loadingWrap = extra.loadingWrap
-			appShell = extra.appShell
 		}
-		recordResolveTiming(rc, loc.Path)
+		if !timingManaged {
+			rc.recordRawNav(loc.Path, int64(time.Since(resolveStart)), 0, 0, false, true)
+		}
+		var keepAlive bool
+		if kaOps := m.root.keepAliveOps; kaOps != nil {
+			keepAlive = kaOps.shouldKeepAlive(m, route)
+		}
 		return &MatchResult{
 			Location:          loc,
 			Page:              route.page,
 			Layouts:           route.layouts,
 			layoutErrors:      layoutErrs,
-			notFoundSlots:     notFoundSlots,
-			notFoundOps:       notFoundOps,
-			errorWrap:         errorWrap,
-			loadingWrap:       loadingWrap,
-			appShell:          appShell,
+			extra:             extra,
 			notFoundPage:      m.root.notFound,
-			KeepAlive:         m.shouldKeepAlive(route),
+			KeepAlive:         keepAlive,
 			RevalidateOnQuery: route.revalidateOnQuery,
 			Redirected:        redirected,
 			Status:            200,
@@ -511,55 +452,30 @@ func (c *Context) dispose() {
 	c.activePageOwner = nil
 	c.activeLifecycle = nil
 	c.activeNode = nil
-	var modalBgOwner, modalOwn *rx.Owner
-	var modalBgLC, modalOwnLC *routeLifecycle
-	if c.modal != nil && c.modal.takeAll != nil {
-		modalBgOwner, modalBgLC, modalOwn, modalOwnLC = c.modal.takeAll(c)
+	var modalCleanup func()
+	if c.modal != nil && c.modal.disposeLocked != nil {
+		modalCleanup = c.modal.disposeLocked(c, activeOwner, activeLC)
 	}
-	c.keepAlivePattern = ""
-	cache := c.keepAliveCache
-	c.keepAliveCache = nil
-	kaCache := c.mux.keepAliveCache()
+	var kaCleanup func()
+	if c.mux != nil && c.mux.root != nil && c.mux.root.keepAliveOps != nil {
+		kaCleanup = c.mux.root.keepAliveOps.disposeLocked(c, activeOwner, activeLC)
+	}
 	hc := c.history
 	c.history = nil
 	c.mu.Unlock()
 
-	if kaCache != nil {
-		kaCache.clearCtx(c)
-	}
-
 	if cancel != nil {
 		cancel()
 	}
-	if modalOwnLC != nil && modalOwnLC != activeLC {
-		modalOwnLC.deactivate()
-		modalOwnLC.clear()
-	}
-	if modalOwn != nil && modalOwn != activeOwner {
-		modalOwn.Dispose()
-	}
-	if modalBgLC != nil && modalBgLC != activeLC && modalBgLC != modalOwnLC {
-		modalBgLC.deactivate()
-		modalBgLC.clear()
-	}
-	if modalBgOwner != nil && modalBgOwner != activeOwner && modalBgOwner != modalOwn {
-		modalBgOwner.Dispose()
+	if modalCleanup != nil {
+		modalCleanup()
 	}
 	if activeLC != nil {
 		activeLC.deactivate()
 		activeLC.clear()
 	}
-	for _, entry := range cache {
-		if entry == nil {
-			continue
-		}
-		if entry.lc != nil && entry.lc != activeLC {
-			entry.lc.deactivate()
-			entry.lc.clear()
-		}
-		if entry.owner != nil && entry.owner != activeOwner {
-			entry.owner.Dispose()
-		}
+	if kaCleanup != nil {
+		kaCleanup()
 	}
 	if activeOwner != nil {
 		activeOwner.Dispose()
@@ -578,6 +494,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Unlock()
 		return
 	}
+	checkLeave := c.checkLeave
 	c.mu.Unlock()
 
 	targetPath, targetQuery, targetHash := parseRawURL(to)
@@ -588,7 +505,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		RawQuery: targetQuery,
 		Hash:     targetHash,
 	}
-	if !c.allowLeave(targetLoc) {
+	if checkLeave != nil && !checkLeave(c, targetLoc) {
 		if cfg.fromHistory {
 			c.mu.Lock()
 			hc := c.history
@@ -632,8 +549,10 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			}
 			c.navigatingSig.Set(false)
 
-			changedKeys := diffQueryKeys(cur.RawQuery, targetQuery)
-			shouldReval := hasAnyKey(changedKeys, route.revalidateOnQuery)
+			var shouldReval bool
+			if check := c.mux.root.queryRevalCheck; check != nil && len(route.revalidateOnQuery) > 0 {
+				shouldReval = check(cur.RawQuery, targetQuery, route.revalidateOnQuery)
+			}
 
 			nextLoc := cloneLocation(cur)
 			nextLoc.RawQuery = targetQuery
@@ -651,13 +570,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 					_ = reval(WithContext(baseCtx, c))
 				}
 			}
-			dataMs := c.takeDataLoadMs()
-			totalMs := float64(time.Since(navStart)) / float64(time.Millisecond)
-			RecordNavTiming(c, NavTiming{
-				Path:       targetPath,
-				TotalMs:    totalMs,
-				DataLoadMs: dataMs,
-			})
+			dataNs := c.dataLoadNanos.Swap(0)
+			c.recordRawNav(targetPath, int64(time.Since(navStart)), dataNs, 0, false, false)
 			return
 		}
 	}
@@ -689,6 +603,10 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	navCtx, cancel := context.WithCancel(baseCtx)
 	c.navCancel = cancel
+	var tryRestoreFn func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (string, bool)
+	if c.modal != nil {
+		tryRestoreFn = c.modal.tryRestore
+	}
 	c.mu.Unlock()
 	if prevCancel != nil {
 		prevCancel()
@@ -697,176 +615,20 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	defer cancel()
 
 	// Check if navigating back to the preserved background route of an active modal.
-	c.mu.Lock()
-	var tryRestoreFn func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (string, bool)
-	if c.modal != nil {
-		tryRestoreFn = c.modal.tryRestore
-	}
-	c.mu.Unlock()
 	if tryRestoreFn != nil {
 		if restoredPath, ok := tryRestoreFn(c, targetPath, targetQuery, targetHash, cfg, hc); ok {
-			RecordNavTiming(c, NavTiming{
-				Path:        restoredPath,
-				TotalMs:     float64(time.Since(navStart)) / float64(time.Millisecond),
-				PrefetchHit: true,
-				Bottleneck:  "instant",
-			})
+			c.recordRawNav(restoredPath, int64(time.Since(navStart)), 0, 0, true, true)
 			return
 		}
 	}
 
 	// Check KeepAlive cache (same-pattern param change or returning to a cached route) before full remount.
-	kaCache := c.mux.keepAliveCache()
-	route, params := c.mux.root.match(targetPath)
-	var cachedEntry *keepAliveEntry
-	if route != nil && c.mux.shouldKeepAlive(route) && route.pattern.raw != "" {
-		c.mu.Lock()
-		if e := c.keepAliveCache[route.pattern.raw]; e != nil && e.owner != nil && !e.owner.Disposed() {
-			cachedEntry = e
-		}
-		c.mu.Unlock()
+	var kaOps *keepAliveRuntimeOps
+	if c.mux.root != nil {
+		kaOps = c.mux.root.keepAliveOps
 	}
-	if cachedEntry != nil {
-		nextLoc := Location{
-			Path:     targetPath,
-			RawQuery: targetQuery,
-			Hash:     targetHash,
-			Pattern:  route.pattern.raw,
-			Params:   params,
-		}
-		keepAliveAllowed := true
-		if len(route.guards) > 0 {
-			guardRC := c.newRequestScope(nextLoc)
-			guardCtx := WithContext(navCtx, guardRC)
-			for _, g := range route.guards {
-				if g == nil {
-					continue
-				}
-				if g(guardCtx, guardRC).Action != GuardAllow {
-					keepAliveAllowed = false
-					break
-				}
-			}
-		}
-		if !keepAliveAllowed {
-			var evictNow bool
-			c.mu.Lock()
-			if curCached := c.keepAliveCache[route.pattern.raw]; curCached == cachedEntry {
-				delete(c.keepAliveCache, route.pattern.raw)
-			}
-			evictNow = c.activePageOwner != cachedEntry.owner
-			c.mu.Unlock()
-			if kaCache != nil {
-				kaCache.remove(c, route.pattern.raw)
-			}
-			if evictNow {
-				if cachedEntry.lc != nil {
-					cachedEntry.lc.deactivate()
-					cachedEntry.lc.clear()
-				}
-				cachedEntry.owner.Dispose()
-			}
-		} else {
-			c.mu.Lock()
-			stale := c.disposed || c.navID != myID || navCtx.Err() != nil
-			if stale {
-				c.mu.Unlock()
-				return
-			}
-			prevOwner := c.activePageOwner
-			prevLC := c.activeLifecycle
-			prevPattern := c.keepAlivePattern
-			isSamePattern := (prevLC == cachedEntry.lc) || (activeKeepAlivePattern == route.pattern.raw && prevOwner == cachedEntry.owner)
-			var prevKeepAlive bool
-			if !isSamePattern && prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
-				if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
-					prevKeepAlive = true
-				}
-			}
-			c.activePageOwner = cachedEntry.owner
-			c.activeLifecycle = cachedEntry.lc
-			c.activeNode = cachedEntry.node
-			c.keepAlivePattern = cachedEntry.pattern
-			reval := c.revalidator
-			if cachedEntry.lc != nil && !isSamePattern {
-				reval = cachedEntry.lc.getRevalidator()
-				c.revalidator = reval
-			}
-			var evictedEntries []*keepAliveEntry
-			if kaCache != nil {
-				if !isSamePattern {
-					kaCache.remove(c, cachedEntry.pattern)
-					if prevKeepAlive && prevPattern != cachedEntry.pattern {
-						for _, ep := range kaCache.pushInactive(c, prevPattern) {
-							if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != cachedEntry.owner && ee.owner != prevOwner {
-								evictedEntries = append(evictedEntries, ee)
-								delete(c.keepAliveCache, ep)
-							}
-						}
-					}
-				}
-			}
-			hc = c.history
-			c.mu.Unlock()
-
-			c.navigatingSig.Set(false)
-			if !isSamePattern {
-				if prevLC != nil && prevLC != cachedEntry.lc {
-					prevLC.deactivate()
-					if !prevKeepAlive {
-						prevLC.clear()
-					}
-				}
-				if !prevKeepAlive && prevOwner != nil && prevOwner != cachedEntry.owner {
-					prevOwner.Dispose()
-				}
-			}
-			for _, ee := range evictedEntries {
-				if ee.lc != nil {
-					ee.lc.deactivate()
-					ee.lc.clear()
-				}
-				if ee.owner != nil {
-					ee.owner.Dispose()
-				}
-			}
-			c.setLocation(nextLoc)
-			if hc != nil {
-				var commitNode h.Node
-				if !isSamePattern {
-					commitNode = cachedEntry.node
-				}
-				hc.commit(nextLoc, &MatchResult{
-					Location:  nextLoc,
-					Page:      route.page,
-					Layouts:   route.layouts,
-					KeepAlive: true,
-					Status:    200,
-					Context:   c,
-					pageOwner: cachedEntry.owner,
-					lifecycle: cachedEntry.lc,
-				}, commitNode, cfg)
-			}
-			if !isSamePattern && cachedEntry.lc != nil {
-				cachedEntry.lc.activate()
-			}
-			if reval != nil {
-				_ = reval(WithContext(navCtx, c))
-			}
-			c.mu.Lock()
-			if c.navID == myID {
-				c.navCancel = nil
-			}
-			c.mu.Unlock()
-			totalMs := float64(time.Since(navStart)) / float64(time.Millisecond)
-			RecordNavTiming(c, NavTiming{
-				Path:        targetPath,
-				TotalMs:     totalMs,
-				PrefetchHit: true,
-				Bottleneck:  "instant",
-			})
-			return
-		}
+	if kaOps != nil && kaOps.tryReuse(c, targetPath, targetQuery, targetHash, cfg, myID, activeKeepAlivePattern, navCtx, navStart) {
+		return
 	}
 
 	c.navigatingSig.Set(true)
@@ -899,11 +661,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	// Determine if this in-app navigation opens the target route as a modal overlay.
 	var pendingModal *modalPending
-	if !res.Denied && !res.NotFound && c.mux != nil && c.mux.root != nil {
-		targetRoute, _ := c.mux.root.match(res.Location.Path)
-		if targetExtra := c.mux.root.extraFor(targetRoute); targetExtra != nil && targetExtra.modalOps != nil && targetExtra.modalOps.prepare != nil {
-			pendingModal = targetExtra.modalOps.prepare(c, cur, res)
-		}
+	if !res.Denied && !res.NotFound && res.extra != nil && res.extra.modalOps != nil && res.extra.modalOps.prepare != nil {
+		pendingModal = res.extra.modalOps.prepare(c, cur, res)
 	}
 
 	baseOwner, _ := rx.OwnerFromContext(baseCtx)
@@ -918,15 +677,15 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	stopAbort()
 	renderElapsed := time.Since(renderStart)
 
-	var dataMs float64
+	var dataNs int64
 	var prefetchHit bool
 	if res.Context != nil {
-		dataMs = res.Context.takeDataLoadMs()
-		prefetchHit = res.Context.takePrefetchHit()
+		dataNs = res.Context.dataLoadNanos.Swap(0)
+		prefetchHit = res.Context.prefetchHit.Swap(false)
 	}
-	renderMs := float64(renderElapsed)/float64(time.Millisecond) - dataMs
-	if renderMs < 0 {
-		renderMs = 0
+	renderNs := int64(renderElapsed) - dataNs
+	if renderNs < 0 {
+		renderNs = 0
 	}
 
 	if pendingModal != nil {
@@ -959,63 +718,28 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Lock()
 		stillValid := !c.disposed && c.navID == myID && !pageOwner.Disposed()
 		var (
-			prevOwner      *rx.Owner
-			prevLC         *routeLifecycle
-			prevModalOwn   *rx.Owner
-			prevModalLC    *routeLifecycle
-			prevBgOwn      *rx.Owner
-			prevBgLC       *routeLifecycle
-			prevKeepAlive  bool
-			evictedEntries []*keepAliveEntry
-			commitHC       *historyController
-			modalActiveSig *rx.Signal[bool]
-			modalBgPathSig *rx.Signal[string]
+			prevOwner       *rx.Owner
+			prevLC          *routeLifecycle
+			prevKeepAlive   bool
+			commitHC        *historyController
+			modalPostCommit func()
+			kaEvictCleanup  func()
 		)
 		if stillValid {
 			prevOwner = c.activePageOwner
 			prevLC = c.activeLifecycle
-			prevPattern := c.keepAlivePattern
 			if pendingModal != nil {
-				prevModalOwn, prevModalLC, modalActiveSig, modalBgPathSig = pendingModal.commitOpen(c, pageOwner, lc, node, !cfg.replace && !cfg.fromHistory)
+				modalPostCommit = pendingModal.commitOpenLocked(c, pageOwner, lc, node, !cfg.replace && !cfg.fromHistory)
 			} else {
-				if c.modal != nil && c.modal.takeLeave != nil {
-					prevModalOwn, prevModalLC, prevBgOwn, prevBgLC, modalActiveSig, modalBgPathSig = c.modal.takeLeave(c)
-				}
-				if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
-					if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
-						prevKeepAlive = true
-					}
+				if c.modal != nil && c.modal.leaveLocked != nil {
+					modalPostCommit = c.modal.leaveLocked(c, pageOwner, lc, prevOwner, prevLC)
 				}
 				c.activePageOwner = pageOwner
 				c.activeLifecycle = lc
 				c.activeNode = node
 				c.revalidator = lc.getRevalidator()
-				if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil && res.Location.Pattern != "" {
-					lc.setKeepAlive(true)
-					c.keepAlivePattern = res.Location.Pattern
-					if c.keepAliveCache == nil {
-						c.keepAliveCache = make(map[string]*keepAliveEntry)
-					}
-					c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
-						pattern: res.Location.Pattern,
-						owner:   pageOwner,
-						node:    node,
-						lc:      lc,
-					}
-					if kaCache != nil {
-						kaCache.remove(c, res.Location.Pattern)
-					}
-				} else {
-					lc.setKeepAlive(false)
-					c.keepAlivePattern = ""
-				}
-				if kaCache != nil && prevKeepAlive && prevPattern != c.keepAlivePattern {
-					for _, ep := range kaCache.pushInactive(c, prevPattern) {
-						if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != pageOwner && ee.owner != prevOwner {
-							evictedEntries = append(evictedEntries, ee)
-							delete(c.keepAliveCache, ep)
-						}
-					}
+				if kaOps != nil {
+					prevKeepAlive, kaEvictCleanup = kaOps.commitNavLocked(c, res, pageOwner, lc, node, renderErr, prevOwner, prevLC)
 				}
 			}
 			commitHC = c.history
@@ -1030,42 +754,10 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			res.Context.markCommitted()
 			res.Context = c
 		}
-		if pendingModal != nil {
-			// Dispose only a replaced previous modal, NEVER the preserved background route!
-			if prevModalLC != nil && prevModalLC != lc && prevModalLC != pendingModal.bgLC {
-				prevModalLC.deactivate()
-				prevModalLC.clear()
-			}
-			if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != pendingModal.bgOwner {
-				prevModalOwn.Dispose()
-			}
-			if modalActiveSig != nil {
-				modalActiveSig.Set(true)
-			}
-			if modalBgPathSig != nil {
-				modalBgPathSig.Set(pendingModal.bgLoc.Path)
-			}
-		} else {
-			if modalActiveSig != nil {
-				modalActiveSig.Set(false)
-			}
-			if modalBgPathSig != nil {
-				modalBgPathSig.Set("")
-			}
-			if prevModalLC != nil && prevModalLC != lc && prevModalLC != prevLC {
-				prevModalLC.deactivate()
-				prevModalLC.clear()
-			}
-			if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != prevOwner {
-				prevModalOwn.Dispose()
-			}
-			if prevBgLC != nil && prevBgLC != lc && prevBgLC != prevLC {
-				prevBgLC.deactivate()
-				prevBgLC.clear()
-			}
-			if prevBgOwn != nil && prevBgOwn != pageOwner && prevBgOwn != prevOwner {
-				prevBgOwn.Dispose()
-			}
+		if modalPostCommit != nil {
+			modalPostCommit()
+		}
+		if pendingModal == nil {
 			if prevLC != nil && prevLC != lc {
 				prevLC.deactivate()
 				if !prevKeepAlive {
@@ -1076,35 +768,26 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 				prevOwner.Dispose()
 			}
 		}
-		for _, ee := range evictedEntries {
-			if ee.lc != nil {
-				ee.lc.deactivate()
-				ee.lc.clear()
-			}
-			if ee.owner != nil {
-				ee.owner.Dispose()
-			}
+		if kaEvictCleanup != nil {
+			kaEvictCleanup()
 		}
 		c.setLocation(res.Location)
 		if commitHC != nil {
 			commitHC.commit(res.Location, res, node, cfg)
 		}
 		lc.activate()
-		totalMs := float64(time.Since(navStart)) / float64(time.Millisecond)
-		RecordNavTiming(c, NavTiming{
-			Path:        res.Location.Path,
-			TotalMs:     totalMs,
-			DataLoadMs:  dataMs,
-			RenderMs:    renderMs,
-			PrefetchHit: prefetchHit,
-		})
+		c.recordRawNav(res.Location.Path, int64(time.Since(navStart)), dataNs, renderNs, prefetchHit, false)
 	}
 
-	if c.mux.ViewTransition() {
-		graphics.StartViewTransition(pageCtx, commitFn)
+	if vt := c.mux.root.cfg.startViewTransition; vt != nil {
+		vt(pageCtx, commitFn)
 	} else {
 		commitFn()
 	}
+}
+
+func shouldRevalidateQuery(oldRaw, newRaw string, watch []string) bool {
+	return hasAnyKey(diffQueryKeys(oldRaw, newRaw), watch)
 }
 
 func diffQueryKeys(oldRaw, newRaw string) map[string]struct{} {

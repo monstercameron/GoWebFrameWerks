@@ -31,6 +31,7 @@ func WithLoadingSlot(fallback func(ctx context.Context) h.Node) RouteOption {
 				return inner
 			})
 		}
+		c.buildWrapRender = makeRouteWrapRender
 	})
 }
 
@@ -44,6 +45,7 @@ func WithErrorSlot(errView func(ctx context.Context, err error) h.Node) RouteOpt
 			return
 		}
 		c.errorSlot = errView
+		c.safeRender = renderPageSafe
 		c.errorWrap = func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node {
 			return h.ErrorBoundary(func(err error, _ func()) h.Node {
 				if errFn != nil {
@@ -56,7 +58,49 @@ func WithErrorSlot(errView func(ctx context.Context, err error) h.Node) RouteOpt
 				return inner
 			})
 		}
+		c.buildWrapRender = makeRouteWrapRender
 	})
+}
+
+func makeRouteWrapRender(
+	loadingWrap func(ctx context.Context, inner h.Node) h.Node,
+	errorWrap func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node,
+	appShell LayoutFunc,
+	layoutErrors []LayoutErrorFunc,
+) func(ctx context.Context, rc *Context, node h.Node) h.Node {
+	if loadingWrap == nil && errorWrap == nil && appShell == nil {
+		return nil
+	}
+	var errFn LayoutErrorFunc
+	if errorWrap != nil {
+		for i := len(layoutErrors) - 1; i >= 0; i-- {
+			if layoutErrors[i] != nil {
+				errFn = layoutErrors[i]
+				break
+			}
+		}
+	}
+	return func(ctx context.Context, rc *Context, node h.Node) h.Node {
+		if loadingWrap != nil {
+			node = loadingWrap(ctx, node)
+			if node == nil {
+				node = h.None()
+			}
+		}
+		if errorWrap != nil {
+			node = errorWrap(ctx, node, errFn)
+			if node == nil {
+				node = h.None()
+			}
+		}
+		if appShell != nil {
+			node = appShell(ctx, rc, node)
+			if node == nil {
+				node = h.None()
+			}
+		}
+		return node
+	}
 }
 
 // notFoundSlotOps decouples MatchResult.Render from errors.Is and slot
@@ -124,23 +168,21 @@ func isRouteNotFoundErr(err error) bool {
 	return errors.Is(err, ErrRouteNotFound)
 }
 
-func isRouteNotFoundCode(err error) bool {
-	if err == nil {
-		return false
-	}
-	fc, ok := err.(interface{ FWCode() string })
-	return ok && fc.FWCode() == notFoundWarnCode
-}
-
 func renderNotFoundSlot(r *MatchResult, ctx context.Context, rc *Context) h.Node {
-	for i := len(r.notFoundSlots) - 1; i >= 0; i-- {
-		if r.notFoundSlots[i] != nil {
-			node := r.notFoundSlots[i](ctx)
+	var notFoundSlots []func(ctx context.Context) h.Node
+	var appShell LayoutFunc
+	if r.extra != nil {
+		notFoundSlots = r.extra.notFoundSlots
+		appShell = r.extra.appShell
+	}
+	for i := len(notFoundSlots) - 1; i >= 0; i-- {
+		if notFoundSlots[i] != nil {
+			node := notFoundSlots[i](ctx)
 			if node == nil {
 				node = h.None()
 			}
-			if r.appShell != nil && i == len(r.Layouts)-1 {
-				node = r.appShell(ctx, rc, node)
+			if appShell != nil && i == len(r.Layouts)-1 {
+				node = appShell(ctx, rc, node)
 				if node == nil {
 					node = h.None()
 				}

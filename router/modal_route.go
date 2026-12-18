@@ -16,15 +16,15 @@ type modalRouteOps struct {
 }
 
 type modalPending struct {
-	bgLoc      Location
-	bgURL      string
-	bgOwner    *rx.Owner
-	bgLC       *routeLifecycle
-	bgNode     h.Node
-	bgPattern  string
-	bgRoute    *compiledRoute
-	wrap       func(path string, bgNode, modalNode h.Node) h.Node
-	commitOpen func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, pushedHist bool) (*rx.Owner, *routeLifecycle, *rx.Signal[bool], *rx.Signal[string])
+	bgLoc            Location
+	bgURL            string
+	bgOwner          *rx.Owner
+	bgLC             *routeLifecycle
+	bgNode           h.Node
+	bgPattern        string
+	bgRoute          *compiledRoute
+	wrap             func(path string, bgNode, modalNode h.Node) h.Node
+	commitOpenLocked func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, pushedHist bool) func()
 }
 
 type modalState struct {
@@ -41,44 +41,59 @@ type modalState struct {
 	modalLC    *routeLifecycle
 	pushedHist bool
 
-	tryRestore func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (restoredPath string, ok bool)
-	takeLeave  func(c *Context) (prevModalOwn *rx.Owner, prevModalLC *routeLifecycle, prevBgOwn *rx.Owner, prevBgLC *routeLifecycle, activeSig *rx.Signal[bool], bgPathSig *rx.Signal[string])
-	takeAll    func(c *Context) (bgOwn *rx.Owner, bgLC *routeLifecycle, modalOwn *rx.Owner, modalLC *routeLifecycle)
+	tryRestore    func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (restoredPath string, ok bool)
+	leaveLocked   func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, prevOwner *rx.Owner, prevLC *routeLifecycle) func()
+	disposeLocked func(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func()
 }
 
 func ensureModalStateLocked(c *Context) *modalState {
 	if c.modal == nil {
 		c.modal = &modalState{
-			activeSig:  rx.New(false),
-			bgPathSig:  rx.New(""),
-			tryRestore: modalTryRestore,
-			takeLeave:  modalTakeLeaveLocked,
-			takeAll:    modalTakeAllLocked,
+			activeSig:     rx.New(false),
+			bgPathSig:     rx.New(""),
+			tryRestore:    modalTryRestore,
+			leaveLocked:   modalLeaveLocked,
+			disposeLocked: modalDisposeLocked,
 		}
 	}
 	return c.modal
 }
 
-func modalTakeAllLocked(c *Context) (*rx.Owner, *routeLifecycle, *rx.Owner, *routeLifecycle) {
+func modalDisposeLocked(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func() {
 	ms := c.modal
 	if ms == nil {
-		return nil, nil, nil, nil
+		return nil
 	}
-	bgOwn, bgLC := ms.bgOwner, ms.bgLC
-	modalOwn, modalLC := ms.modalOwner, ms.modalLC
+	modalBgOwner, modalBgLC := ms.bgOwner, ms.bgLC
+	modalOwn, modalOwnLC := ms.modalOwner, ms.modalLC
 	ms.bgOwner = nil
 	ms.bgLC = nil
 	ms.bgNode = nil
 	ms.bgRoute = nil
 	ms.modalOwner = nil
 	ms.modalLC = nil
-	return bgOwn, bgLC, modalOwn, modalLC
+	return func() {
+		if modalOwnLC != nil && modalOwnLC != activeLC {
+			modalOwnLC.deactivate()
+			modalOwnLC.clear()
+		}
+		if modalOwn != nil && modalOwn != activeOwner {
+			modalOwn.Dispose()
+		}
+		if modalBgLC != nil && modalBgLC != activeLC && modalBgLC != modalOwnLC {
+			modalBgLC.deactivate()
+			modalBgLC.clear()
+		}
+		if modalBgOwner != nil && modalBgOwner != activeOwner && modalBgOwner != modalOwn {
+			modalBgOwner.Dispose()
+		}
+	}
 }
 
-func modalTakeLeaveLocked(c *Context) (*rx.Owner, *routeLifecycle, *rx.Owner, *routeLifecycle, *rx.Signal[bool], *rx.Signal[string]) {
+func modalLeaveLocked(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, prevOwner *rx.Owner, prevLC *routeLifecycle) func() {
 	ms := c.modal
 	if ms == nil || !ms.activeSig.Peek() {
-		return nil, nil, nil, nil, nil, nil
+		return nil
 	}
 	prevModalOwn, prevModalLC := ms.modalOwner, ms.modalLC
 	prevBgOwn, prevBgLC := ms.bgOwner, ms.bgLC
@@ -93,7 +108,28 @@ func modalTakeLeaveLocked(c *Context) (*rx.Owner, *routeLifecycle, *rx.Owner, *r
 	ms.bgLoc = Location{}
 	ms.bgPattern = ""
 	ms.pushedHist = false
-	return prevModalOwn, prevModalLC, prevBgOwn, prevBgLC, activeSig, bgPathSig
+	return func() {
+		if activeSig != nil {
+			activeSig.Set(false)
+		}
+		if bgPathSig != nil {
+			bgPathSig.Set("")
+		}
+		if prevModalLC != nil && prevModalLC != lc && prevModalLC != prevLC {
+			prevModalLC.deactivate()
+			prevModalLC.clear()
+		}
+		if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != prevOwner {
+			prevModalOwn.Dispose()
+		}
+		if prevBgLC != nil && prevBgLC != lc && prevBgLC != prevLC {
+			prevBgLC.deactivate()
+			prevBgLC.clear()
+		}
+		if prevBgOwn != nil && prevBgOwn != pageOwner && prevBgOwn != prevOwner {
+			prevBgOwn.Dispose()
+		}
+	}
 }
 
 func modalTryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, _ *historyController) (string, bool) {
@@ -209,7 +245,7 @@ func modalPrepare(patterns []parsedPattern) func(c *Context, cur Location, res *
 			bgRoute:   bgRt,
 			wrap:      wrapModalOverlay,
 		}
-		pending.commitOpen = func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, pushedHist bool) (*rx.Owner, *routeLifecycle, *rx.Signal[bool], *rx.Signal[string]) {
+		pending.commitOpenLocked = func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, pushedHist bool) func() {
 			ms := ensureModalStateLocked(c)
 			var prevModalOwn *rx.Owner
 			var prevModalLC *routeLifecycle
@@ -232,7 +268,23 @@ func modalPrepare(patterns []parsedPattern) func(c *Context, cur Location, res *
 			c.activeNode = node
 			c.revalidator = lc.getRevalidator()
 			c.keepAlivePattern = ""
-			return prevModalOwn, prevModalLC, ms.activeSig, ms.bgPathSig
+			activeSig, bgPathSig := ms.activeSig, ms.bgPathSig
+			return func() {
+				// Dispose only a replaced previous modal, NEVER the preserved background route!
+				if prevModalLC != nil && prevModalLC != lc && prevModalLC != pending.bgLC {
+					prevModalLC.deactivate()
+					prevModalLC.clear()
+				}
+				if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != pending.bgOwner {
+					prevModalOwn.Dispose()
+				}
+				if activeSig != nil {
+					activeSig.Set(true)
+				}
+				if bgPathSig != nil {
+					bgPathSig.Set(pending.bgLoc.Path)
+				}
+			}
 		}
 		return pending
 	}

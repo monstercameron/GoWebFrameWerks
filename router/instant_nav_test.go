@@ -3,6 +3,7 @@ package router_test
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,11 +15,11 @@ import (
 
 func TestPrefetchOnViewportTriggersPrefetchOnMount(t *testing.T) {
 	mux := router.New()
-	prefetched := 0
+	var prefetched atomic.Int32
 	mux.Handle("/reports", func(_ context.Context, _ *router.Context) h.Node {
 		return h.Div(h.T("Reports"))
 	}, router.WithPrefetch(func(_ context.Context, _ *router.Context) error {
-		prefetched++
+		prefetched.Add(1)
 		return nil
 	}))
 
@@ -56,8 +57,12 @@ func TestPrefetchOnViewportTriggersPrefetchOnMount(t *testing.T) {
 	for _, mh := range mountHooks {
 		mh.Fn(ctx, nil)
 	}
-	if prefetched != 1 {
-		t.Fatalf("expected prefetch hook to run once on mount, got %d", prefetched)
+	deadline := time.Now().Add(2 * time.Second)
+	for prefetched.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := prefetched.Load(); got != 1 {
+		t.Fatalf("expected prefetch hook to run once on mount, got %d", got)
 	}
 
 	// Empty and external URLs should be safe no-ops when passed to h.A / router.Link.

@@ -204,7 +204,7 @@ func TestDeferredCoalescesRapidUpdates(t *testing.T) {
 	defer owner.Dispose()
 
 	src := rx.New("init")
-	def := rx.Deferred(ctx, src.Get)
+	def := rx.Deferred(ctx, src.Get, rx.DeferredOptions{MaxDelay: 25 * time.Millisecond})
 
 	if got := def.Peek(); got != "init" {
 		t.Fatalf("initial deferred = %q, want %q", got, "init")
@@ -220,9 +220,11 @@ func TestDeferredCoalescesRapidUpdates(t *testing.T) {
 		mu.Unlock()
 	})
 
-	for _, v := range []string{"a", "ab", "abc", "abcd", "abcde"} {
-		src.Set(v)
-	}
+	rx.Batch(ctx, func() {
+		for _, v := range []string{"a", "ab", "abc", "abcd", "abcde"} {
+			src.Set(v)
+		}
+	})
 
 	// Still trailing behind urgent source immediately after synchronous writes.
 	if got := def.Peek(); got != "init" {

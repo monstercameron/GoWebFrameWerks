@@ -13,6 +13,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
+	"github.com/monstercameron/GoWebFrameWerks/web/graphics"
 )
 
 // Component is implemented by stateful page components constructed via Page
@@ -182,10 +183,12 @@ type muxOptionFn func(*muxConfig)
 func (f muxOptionFn) applyMux(c *muxConfig) { f(c) }
 
 type muxConfig struct {
-	hashMode       bool
-	viewTransition bool
-	a11yFocus      bool
-	keepAliveCache *keepAliveCacheOps
+	hashMode            bool
+	viewTransition      bool
+	startViewTransition func(context.Context, func())
+	a11yFocus           bool
+	keepAliveCache      *keepAliveCacheOps
+	keepAliveOps        *keepAliveRuntimeOps
 }
 
 // keepAliveCacheOps decouples Mux/Context from *KeepAliveCache methods via
@@ -206,7 +209,10 @@ func WithHashMode() MuxOption {
 
 // WithViewTransition wraps client route commits in web/graphics.StartViewTransition.
 func WithViewTransition() MuxOption {
-	return muxOptionFn(func(c *muxConfig) { c.viewTransition = true })
+	return muxOptionFn(func(c *muxConfig) {
+		c.viewTransition = true
+		c.startViewTransition = graphics.StartViewTransition
+	})
 }
 
 // WithA11yFocus enables automatic focus management on client route transitions.
@@ -226,8 +232,11 @@ func (f routeOptionFn) applyRoute(c *routeConfig) { f(c) }
 type routeConfig struct {
 	guards            []GuardFunc
 	keepAlive         bool
+	keepAliveOps      *keepAliveRuntimeOps
 	revalidateOnQuery []string
+	queryRevalCheck   func(oldRaw, newRaw string, watch []string) bool
 	layoutError       LayoutErrorFunc
+	safeRender        func(ctx context.Context, rc *Context, page PageFunc) (h.Node, error)
 	prefetchBinary    string
 	prefetchLoader    func(context.Context, *Context) (any, error)
 	prefetchHooks     []func(context.Context, *Context) error
@@ -236,6 +245,7 @@ type routeConfig struct {
 	loadingWrap       func(ctx context.Context, inner h.Node) h.Node
 	errorSlot         LayoutErrorFunc
 	errorWrap         func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node
+	buildWrapRender   func(func(context.Context, h.Node) h.Node, func(context.Context, h.Node, LayoutErrorFunc) h.Node, LayoutFunc, []LayoutErrorFunc) func(context.Context, *Context, h.Node) h.Node
 	notFoundSlot      func(ctx context.Context) h.Node
 	notFoundOps       *notFoundSlotOps
 }
@@ -248,6 +258,7 @@ func WithLayoutError(fn func(ctx context.Context, err error) h.Node) RouteOption
 	return routeOptionFn(func(c *routeConfig) {
 		if fn != nil {
 			c.layoutError = fn
+			c.safeRender = renderPageSafe
 		}
 	})
 }
@@ -265,6 +276,7 @@ func WithGuard(fn GuardFunc) RouteOption {
 func KeepAlive() RouteOption {
 	return routeOptionFn(func(c *routeConfig) {
 		c.keepAlive = true
+		c.keepAliveOps = defaultKeepAliveRuntimeOps()
 	})
 }
 
@@ -277,6 +289,9 @@ func RevalidateOnQuery(keys ...string) RouteOption {
 				c.revalidateOnQuery = append(c.revalidateOnQuery, k)
 			}
 		}
+		if len(c.revalidateOnQuery) > 0 {
+			c.queryRevalCheck = shouldRevalidateQuery
+		}
 	})
 }
 
@@ -287,10 +302,12 @@ type Mux struct {
 	prefix            string
 	layouts           []LayoutFunc
 	layoutErrors      []LayoutErrorFunc
+	safeRender        func(ctx context.Context, rc *Context, page PageFunc) (h.Node, error)
 	notFoundSlots     []func(ctx context.Context) h.Node
 	notFoundOps       *notFoundSlotOps
 	loadingWrap       func(ctx context.Context, inner h.Node) h.Node
 	appShell          LayoutFunc
+	buildWrapRender   func(func(context.Context, h.Node) h.Node, func(context.Context, h.Node, LayoutErrorFunc) h.Node, LayoutFunc, []LayoutErrorFunc) func(context.Context, *Context, h.Node) h.Node
 	guards            []GuardFunc
 	guardDepths       []int
 	keepAlive         bool
@@ -299,10 +316,10 @@ type Mux struct {
 
 type routeExtra struct {
 	layoutErrors   []LayoutErrorFunc
+	safeRender     func(ctx context.Context, rc *Context, page PageFunc) (h.Node, error)
 	notFoundSlots  []func(ctx context.Context) h.Node
 	notFoundOps    *notFoundSlotOps
-	errorWrap      func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node
-	loadingWrap    func(ctx context.Context, inner h.Node) h.Node
+	wrapRender     func(ctx context.Context, rc *Context, node h.Node) h.Node
 	appShell       LayoutFunc
 	modalOps       *modalRouteOps
 	guardDepths    []int
@@ -312,11 +329,13 @@ type routeExtra struct {
 }
 
 type muxRoot struct {
-	cfg       muxConfig
-	routes    []*compiledRoute
-	routeMeta map[*compiledRoute]*routeExtra
-	notFound  PageFunc
-	errPage   func(ctx context.Context, rc *Context, err error) h.Node
+	cfg             muxConfig
+	routes          []*compiledRoute
+	routeMeta       map[*compiledRoute]*routeExtra
+	keepAliveOps    *keepAliveRuntimeOps
+	queryRevalCheck func(oldRaw, newRaw string, watch []string) bool
+	notFound        PageFunc
+	errPage         func(ctx context.Context, rc *Context, err error) h.Node
 
 	prefetchMu       sync.Mutex
 	prefetchInFlight map[string]struct{}
@@ -340,7 +359,10 @@ func New(opts ...MuxOption) *Mux {
 		}
 	}
 	return &Mux{
-		root: &muxRoot{cfg: cfg},
+		root: &muxRoot{
+			cfg:          cfg,
+			keepAliveOps: cfg.keepAliveOps,
+		},
 	}
 }
 
@@ -395,10 +417,12 @@ func (m *Mux) Prefix(prefix string, fn func(r *Mux)) {
 		prefix:            joinPrefix(m.prefix, prefix),
 		layouts:           m.layouts,
 		layoutErrors:      m.layoutErrors,
+		safeRender:        m.safeRender,
 		notFoundSlots:     m.notFoundSlots,
 		notFoundOps:       m.notFoundOps,
 		loadingWrap:       m.loadingWrap,
 		appShell:          m.appShell,
+		buildWrapRender:   m.buildWrapRender,
 		guards:            m.guards,
 		guardDepths:       m.guardDepths,
 		keepAlive:         m.keepAlive,
@@ -448,6 +472,14 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 	if cfg.appShell != nil {
 		appShell = cfg.appShell
 	}
+	safeRender := m.safeRender
+	if cfg.safeRender != nil {
+		safeRender = cfg.safeRender
+	}
+	buildWrapRender := m.buildWrapRender
+	if cfg.buildWrapRender != nil {
+		buildWrapRender = cfg.buildWrapRender
+	}
 	guards := make([]GuardFunc, len(m.guards)+len(cfg.guards))
 	copy(guards, m.guards)
 	copy(guards[len(m.guards):], cfg.guards)
@@ -462,15 +494,24 @@ func (m *Mux) Layout(layout LayoutFunc, fn func(r *Mux), opts ...RouteOption) {
 	copy(reval, m.revalidateOnQuery)
 	copy(reval[len(m.revalidateOnQuery):], cfg.revalidateOnQuery)
 
+	if cfg.keepAliveOps != nil {
+		m.root.keepAliveOps = cfg.keepAliveOps
+	}
+	if cfg.queryRevalCheck != nil {
+		m.root.queryRevalCheck = cfg.queryRevalCheck
+	}
+
 	child := &Mux{
 		root:              m.root,
 		prefix:            m.prefix,
 		layouts:           layouts,
 		layoutErrors:      layoutErrors,
+		safeRender:        safeRender,
 		notFoundSlots:     notFoundSlots,
 		notFoundOps:       notFoundOps,
 		loadingWrap:       loadingWrap,
 		appShell:          appShell,
+		buildWrapRender:   buildWrapRender,
 		guards:            guards,
 		guardDepths:       guardDepths,
 		keepAlive:         m.keepAlive || cfg.keepAlive,
@@ -559,10 +600,29 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 	if cfg.appShell != nil {
 		appShell = cfg.appShell
 	}
+	safeRender := m.safeRender
+	if cfg.safeRender != nil {
+		safeRender = cfg.safeRender
+	}
+	buildWrapRender := m.buildWrapRender
+	if cfg.buildWrapRender != nil {
+		buildWrapRender = cfg.buildWrapRender
+	}
+	var wrapRender func(ctx context.Context, rc *Context, node h.Node) h.Node
+	if buildWrapRender != nil {
+		wrapRender = buildWrapRender(loadingWrap, cfg.errorWrap, appShell, layoutErrors)
+	}
 
 	reval := make([]string, len(m.revalidateOnQuery)+len(cfg.revalidateOnQuery))
 	copy(reval, m.revalidateOnQuery)
 	copy(reval[len(m.revalidateOnQuery):], cfg.revalidateOnQuery)
+
+	if cfg.keepAliveOps != nil {
+		m.root.keepAliveOps = cfg.keepAliveOps
+	}
+	if cfg.queryRevalCheck != nil {
+		m.root.queryRevalCheck = cfg.queryRevalCheck
+	}
 
 	compiled := &compiledRoute{
 		pattern:           parsed,
@@ -574,7 +634,7 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 	}
 	m.root.routes = append(m.root.routes, compiled)
 
-	hasExtra := len(layoutErrors) > 0 || len(notFoundSlots) > 0 || notFoundOps != nil || cfg.errorWrap != nil || loadingWrap != nil || appShell != nil || cfg.modalOps != nil || len(guardDepths) > 0 || cfg.prefetchBinary != "" || cfg.prefetchLoader != nil || len(cfg.prefetchHooks) > 0
+	hasExtra := len(layoutErrors) > 0 || safeRender != nil || len(notFoundSlots) > 0 || notFoundOps != nil || wrapRender != nil || appShell != nil || cfg.modalOps != nil || len(guardDepths) > 0 || cfg.prefetchBinary != "" || cfg.prefetchLoader != nil || len(cfg.prefetchHooks) > 0
 	if hasExtra {
 		if m.root.routeMeta == nil {
 			m.root.routeMeta = make(map[*compiledRoute]*routeExtra)
@@ -586,10 +646,10 @@ func (m *Mux) register(pattern string, page PageFunc, opts []RouteOption) {
 		}
 		m.root.routeMeta[compiled] = &routeExtra{
 			layoutErrors:   layoutErrors,
+			safeRender:     safeRender,
 			notFoundSlots:  notFoundSlots,
 			notFoundOps:    notFoundOps,
-			errorWrap:      cfg.errorWrap,
-			loadingWrap:    loadingWrap,
+			wrapRender:     wrapRender,
 			appShell:       appShell,
 			modalOps:       cfg.modalOps,
 			guardDepths:    guardDepths,

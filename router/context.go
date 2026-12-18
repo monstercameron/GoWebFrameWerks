@@ -260,9 +260,11 @@ type Context struct {
 	pathSignals     map[string]*rx.Signal[string]
 	querySignals    map[string]*rx.Signal[string]
 	queryAllSignals map[string]*rx.Signal[[]string]
+	syncSignals     func(c *Context, old, next Location)
 
 	leaveGuards []leaveGuardEntry
 	nextLeaveID uint64
+	checkLeave  func(c *Context, to Location) bool
 
 	history           *historyController
 	navID             uint64
@@ -279,6 +281,8 @@ type Context struct {
 	notFoundTriggered bool
 
 	navTiming     *navTimingState
+	rawNavs       []rawNavEntry
+	onNavRecord   func()
 	dataLoadNanos atomic.Int64
 	prefetchHit   atomic.Bool
 	inNavigate    atomic.Bool
@@ -331,66 +335,30 @@ func (c *Context) CommitMatch(res *MatchResult) {
 	}
 	po := res.PageOwner()
 	lc := res.lifecycle
-	var (
-		prevOwner     *rx.Owner
-		prevLC        *routeLifecycle
-		prevKeepAlive bool
-	)
-	if po != nil || lc != nil {
+	var kaOps *keepAliveRuntimeOps
+	if c.mux != nil && c.mux.root != nil {
+		kaOps = c.mux.root.keepAliveOps
+	}
+	if kaOps != nil {
+		kaOps.commitMatch(c, res, po, lc)
+	} else if po != nil || lc != nil {
 		c.mu.Lock()
-		prevOwner = c.activePageOwner
-		prevLC = c.activeLifecycle
-		prevPattern := c.keepAlivePattern
-		if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
-			if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
-				prevKeepAlive = true
-			}
-		}
+		prevOwner := c.activePageOwner
+		prevLC := c.activeLifecycle
 		if po != nil {
 			c.activePageOwner = po
 		}
 		if lc != nil {
 			c.activeLifecycle = lc
 		}
-		if res.KeepAlive && !res.Denied && !res.NotFound && res.Location.Pattern != "" {
-			c.keepAlivePattern = res.Location.Pattern
-			if lc != nil {
-				lc.setKeepAlive(true)
-			}
-			if po != nil {
-				if c.keepAliveCache == nil {
-					c.keepAliveCache = make(map[string]*keepAliveEntry)
-				}
-				c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
-					pattern: res.Location.Pattern,
-					owner:   po,
-					lc:      lc,
-				}
-			}
-		} else {
-			c.keepAlivePattern = ""
-			if lc != nil {
-				lc.setKeepAlive(false)
-			}
-		}
 		c.mu.Unlock()
 		if prevLC != nil && prevLC != lc {
 			prevLC.deactivate()
-			if !prevKeepAlive {
-				prevLC.clear()
-			}
+			prevLC.clear()
 		}
-		if prevOwner != nil && prevOwner != po && !prevKeepAlive {
+		if prevOwner != nil && prevOwner != po {
 			prevOwner.Dispose()
 		}
-	} else {
-		c.mu.Lock()
-		if res.KeepAlive && !res.Denied && !res.NotFound {
-			c.keepAlivePattern = res.Location.Pattern
-		} else {
-			c.keepAlivePattern = ""
-		}
-		c.mu.Unlock()
 	}
 	// Also preserve activeNode if CommitMatch is called for modal backgrounds.
 	if res.node != nil {
@@ -495,6 +463,7 @@ func (c *Context) PathValueSignal(k string) rx.Read[string] {
 	if c.pathSignals == nil {
 		c.pathSignals = make(map[string]*rx.Signal[string])
 	}
+	c.syncSignals = syncLocationSignals
 	if sig, ok := c.pathSignals[k]; ok {
 		return sig
 	}
@@ -530,6 +499,7 @@ func (c *Context) QuerySignal(k string) rx.Read[string] {
 	if c.querySignals == nil {
 		c.querySignals = make(map[string]*rx.Signal[string])
 	}
+	c.syncSignals = syncLocationSignals
 	if sig, ok := c.querySignals[k]; ok {
 		return sig
 	}
@@ -554,6 +524,7 @@ func (c *Context) QueryAllSignal(k string) rx.Read[[]string] {
 	if c.queryAllSignals == nil {
 		c.queryAllSignals = make(map[string]*rx.Signal[[]string])
 	}
+	c.syncSignals = syncLocationSignals
 	if sig, ok := c.queryAllSignals[k]; ok {
 		return sig
 	}
@@ -760,6 +731,15 @@ func (c *Context) setLocation(loc Location) {
 	c.locSig.Set(next)
 
 	c.mu.Lock()
+	syncFn := c.syncSignals
+	c.mu.Unlock()
+	if syncFn != nil {
+		syncFn(c, old, next)
+	}
+}
+
+func syncLocationSignals(c *Context, old, next Location) {
+	c.mu.Lock()
 	pathSigs := make(map[string]*rx.Signal[string], len(c.pathSignals))
 	for k, s := range c.pathSignals {
 		pathSigs[k] = s
@@ -798,6 +778,7 @@ func (c *Context) addLeaveGuard(fn func(to Location) bool) uint64 {
 	c.nextLeaveID++
 	id := c.nextLeaveID
 	c.leaveGuards = append(c.leaveGuards, leaveGuardEntry{id: id, fn: fn})
+	c.checkLeave = checkLeaveGuards
 	c.mu.Unlock()
 	return id
 }
@@ -816,7 +797,7 @@ func (c *Context) removeLeaveGuard(id uint64) {
 	c.mu.Unlock()
 }
 
-func (c *Context) allowLeave(to Location) bool {
+func checkLeaveGuards(c *Context, to Location) bool {
 	c = c.target()
 	c.mu.Lock()
 	if len(c.leaveGuards) == 0 {
@@ -998,6 +979,45 @@ func Link(href string, items ...h.Item) h.Node {
 			aItems = append(aItems, items...)
 			return h.A(aItems...)
 		},
+	}
+}
+
+type rawNavEntry struct {
+	path        string
+	totalNs     int64
+	dataNs      int64
+	renderNs    int64
+	prefetchHit bool
+	instantHint bool
+}
+
+func (c *Context) recordRawNav(path string, totalNs, dataNs, renderNs int64, prefetchHit, instantHint bool) {
+	if c == nil {
+		return
+	}
+	c = c.target()
+	if c == nil {
+		return
+	}
+	entry := rawNavEntry{
+		path:        path,
+		totalNs:     totalNs,
+		dataNs:      dataNs,
+		renderNs:    renderNs,
+		prefetchHit: prefetchHit,
+		instantHint: instantHint,
+	}
+	c.mu.Lock()
+	if len(c.rawNavs) >= maxNavHistory {
+		copy(c.rawNavs, c.rawNavs[1:])
+		c.rawNavs[len(c.rawNavs)-1] = entry
+	} else {
+		c.rawNavs = append(c.rawNavs, entry)
+	}
+	cb := c.onNavRecord
+	c.mu.Unlock()
+	if cb != nil {
+		cb()
 	}
 }
 

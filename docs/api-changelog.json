@@ -897,6 +897,120 @@
           "symbol": "ObserveMotion",
           "kind": "func",
           "summary": "Owner-scoped reactive DeviceMotionEvent accelerometer/gyroscope sensor signal."
+        },
+        {
+          "package": "rx",
+          "symbol": "NewDerivedListWithState",
+          "kind": "func",
+          "summary": "Zero-barrier index-sorted reactive filtered/sorted KeyedList view with typed state parameter and dynamic Compare/SkipSort."
+        },
+        {
+          "package": "rx",
+          "symbol": "Transition",
+          "kind": "func",
+          "summary": "Low-priority, interruptible reactive update with TransitionCancellable, IsPending, Deferred, Optimistic, and UseResource."
+        },
+        {
+          "package": "rx",
+          "symbol": "NewAsyncMemo",
+          "kind": "func",
+          "summary": "Signal-native async computation inside the reactive graph with automatic stale-run cancellation and SuspenseBoundary integration."
+        },
+        {
+          "package": "rx",
+          "symbol": "Reconcile",
+          "kind": "func",
+          "summary": "Equality-preserving KeyedList diff merging refetched server data with zero notifications for unchanged rows."
+        },
+        {
+          "package": "rx",
+          "symbol": "Persist",
+          "kind": "func",
+          "summary": "Declarative prerender-to-hydrate persisted state serialized at end of SSR HTML (public data only)."
+        },
+        {
+          "package": "h",
+          "symbol": "Activity",
+          "kind": "func",
+          "summary": "Keep-alive subtree preserving owner and DOM state across visibility toggles, paired with ActivityLazy and ActivityVisible."
+        },
+        {
+          "package": "h",
+          "symbol": "Attach",
+          "kind": "func",
+          "summary": "Svelte 5-style reactive DOM attachment re-running with cleanup whenever tracked signals change."
+        },
+        {
+          "package": "h",
+          "symbol": "BindField",
+          "kind": "func",
+          "summary": "One-call typed form field binding pairing validate.NewTypedForm with value, touched, error, and aria-invalid wiring."
+        },
+        {
+          "package": "h",
+          "symbol": "Delegate",
+          "kind": "func",
+          "summary": "Single-listener delegated DOM events with selector matching and Event.Data/DataInt dataset helpers."
+        },
+        {
+          "package": "h",
+          "symbol": "Image",
+          "kind": "func",
+          "summary": "Responsive, zero-CLS image builder with srcset, picture formats, lazy decoding, and Strict-CSP blur attributes."
+        },
+        {
+          "package": "router",
+          "symbol": "WithKeepAliveCache",
+          "kind": "func",
+          "summary": "Cross-route LRU view cache with Include/Exclude/Max options wired to OnActivate and OnDeactivate hooks."
+        },
+        {
+          "package": "router",
+          "symbol": "AsModalFrom",
+          "kind": "func",
+          "summary": "Intercepting modal routes opening over background pages on in-app clicks and rendering full pages on direct loads."
+        },
+        {
+          "package": "router",
+          "symbol": "WithLoadingSlot",
+          "kind": "func",
+          "summary": "Declarative per-route loading, error (WithErrorSlot), and scoped 404 (WithNotFoundSlot) slots."
+        },
+        {
+          "package": "rpc",
+          "symbol": "UseQuery",
+          "kind": "func",
+          "summary": "Unified reactive data-fetching hook paired with ProvideQueryCache, UseMutation, UseLiveQuery, WithBatching, DefineForm, and server Revalidate."
+        },
+        {
+          "package": "app",
+          "symbol": "CacheComponent",
+          "kind": "func",
+          "summary": "Explicit, user-scoped-by-default SSR component cache with RevalidateTag, CacheHole PPR markers, WithProxy, ISRRegistry, and After."
+        },
+        {
+          "package": "app",
+          "symbol": "Render",
+          "kind": "func",
+          "summary": "Per-component render modes (ModeStaticServer, ModeInteractiveServer, ModeInteractiveWasm, ModeAuto) with Strict-CSP server bridge."
+        },
+        {
+          "package": "app",
+          "symbol": "WithTrustedTypes",
+          "kind": "func",
+          "summary": "Opt-in Trusted Types CSP enforcement backed by the singleton fw HTML policy across Wasm mounts and LoaderJS."
+        },
+        {
+          "package": "column",
+          "symbol": "NewTable",
+          "kind": "func",
+          "summary": "Tier-2 pointer-free Struct-of-Arrays columnar table for 100k-1M row datasets with zero per-row GC scanning."
+        },
+        {
+          "package": "content",
+          "symbol": "LoadCollection",
+          "kind": "func",
+          "summary": "Zero-dependency typed Markdown frontmatter and JSON content collections over fs.FS with build-time validation and LiveCollection."
         }
       ],
       "deprecated": [],

@@ -89,8 +89,15 @@ sanitize / internal/errcode / internal/devhook / internal/simdfast / internal/vi
 
 | Document | Purpose |
 | --- | --- |
-| [../spec.md](../spec.md) | Authoritative v1.0 technical specification and wire contracts |
+| [AVERAGE_APP.md](AVERAGE_APP.md) | One blessed API per job for everyday apps (state, forms, queries, lists, overlays, styling) |
+| [WHEN_TO_USE.md](WHEN_TO_USE.md) | Honest positioning and when to choose GoWebFrameWerks vs. Astro, Next.js, SvelteKit, or plain HTML |
+| [SECURITY_SCORECARD.md](SECURITY_SCORECARD.md) | Executable 10/10 security scorecard covering CSP, Trusted Types, CSRF, cookies, lockout, and SSR caches |
+| [THREAT_MODEL.md](THREAT_MODEL.md) | Explicit threat boundaries and `'wasm-unsafe-eval'` Strict CSP explanation |
+| [EXPERIMENTAL_GO_APIS.md](EXPERIMENTAL_GO_APIS.md) | Opt-in Go 1.27+ / Go 1.28-ready APIs behind `-tags fwexp` and `--experimental` |
+| [MIGRATING_FROM_GOWEBCOMPONENTS.md](MIGRATING_FROM_GOWEBCOMPONENTS.md) | Step-by-step migration guide from GoWebComponents / VDOM frameworks |
+| [../spec.md](../spec.md) | Authoritative v1.x technical specification and wire contracts |
 | [../AGENTS.md](../AGENTS.md) | Project-wide engineering baseline, Google Go Style Guide rules, SemVer 2.0.0 discipline |
+| [../GOVERNANCE.md](../GOVERNANCE.md) | Stability tiers, RFC process, and release governance |
 | [../SECURITY.md](../SECURITY.md) | Vulnerability reporting policy and high-level security boundaries |
 | [../SUPPORT.md](../SUPPORT.md) | Supported Go versions, browser matrix, `v1.x` stabilization policy, and bug reporting workflow |
 | [../COMPATIBILITY.md](../COMPATIBILITY.md) | SemVer 2.0.0 guarantees, Tier-1 vs. Tier-2 stability tiers, Go 1.25 minimum target decision (`API-9`), deprecation policy, and optional `GOEXPERIMENT=simd` status |

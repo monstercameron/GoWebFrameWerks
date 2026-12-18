@@ -1,9 +1,14 @@
 package router
 
 import (
+	"context"
 	"path"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 const defaultKeepAliveMax = 5
@@ -93,7 +98,316 @@ func WithKeepAliveCache(opts ...KeepAliveCacheOption) MuxOption {
 	}
 	return muxOptionFn(func(c *muxConfig) {
 		c.keepAliveCache = ops
+		c.keepAliveOps = defaultKeepAliveRuntimeOps()
 	})
+}
+
+type keepAliveRuntimeOps struct {
+	shouldKeepAlive func(m *Mux, route *compiledRoute) bool
+	tryReuse        func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, myID uint64, activeKeepAlivePattern string, navCtx context.Context, navStart time.Time) bool
+	commitNavLocked func(c *Context, res *MatchResult, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC *routeLifecycle) (prevKeepAlive bool, postEvict func())
+	commitMatch     func(c *Context, res *MatchResult, po *rx.Owner, lc *routeLifecycle)
+	disposeLocked   func(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func()
+}
+
+func defaultKeepAliveRuntimeOps() *keepAliveRuntimeOps {
+	return &keepAliveRuntimeOps{
+		shouldKeepAlive: (*Mux).shouldKeepAlive,
+		tryReuse:        kaTryReuse,
+		commitNavLocked: kaCommitNavLocked,
+		commitMatch:     kaCommitMatch,
+		disposeLocked:   kaDisposeLocked,
+	}
+}
+
+func kaDisposeLocked(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func() {
+	c.keepAlivePattern = ""
+	cache := c.keepAliveCache
+	c.keepAliveCache = nil
+	kaCache := c.mux.keepAliveCache()
+	if kaCache == nil && len(cache) == 0 {
+		return nil
+	}
+	return func() {
+		if kaCache != nil {
+			kaCache.clearCtx(c)
+		}
+		for _, entry := range cache {
+			if entry == nil {
+				continue
+			}
+			if entry.lc != nil && entry.lc != activeLC {
+				entry.lc.deactivate()
+				entry.lc.clear()
+			}
+			if entry.owner != nil && entry.owner != activeOwner {
+				entry.owner.Dispose()
+			}
+		}
+	}
+}
+
+func kaCommitMatch(c *Context, res *MatchResult, po *rx.Owner, lc *routeLifecycle) {
+	if po != nil || lc != nil {
+		c.mu.Lock()
+		prevOwner := c.activePageOwner
+		prevLC := c.activeLifecycle
+		prevPattern := c.keepAlivePattern
+		var prevKeepAlive bool
+		if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
+			if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+				prevKeepAlive = true
+			}
+		}
+		if po != nil {
+			c.activePageOwner = po
+		}
+		if lc != nil {
+			c.activeLifecycle = lc
+		}
+		if res.KeepAlive && !res.Denied && !res.NotFound && res.Location.Pattern != "" {
+			c.keepAlivePattern = res.Location.Pattern
+			if lc != nil {
+				lc.setKeepAlive(true)
+			}
+			if po != nil {
+				if c.keepAliveCache == nil {
+					c.keepAliveCache = make(map[string]*keepAliveEntry)
+				}
+				c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
+					pattern: res.Location.Pattern,
+					owner:   po,
+					lc:      lc,
+				}
+			}
+		} else {
+			c.keepAlivePattern = ""
+			if lc != nil {
+				lc.setKeepAlive(false)
+			}
+		}
+		c.mu.Unlock()
+		if prevLC != nil && prevLC != lc {
+			prevLC.deactivate()
+			if !prevKeepAlive {
+				prevLC.clear()
+			}
+		}
+		if prevOwner != nil && prevOwner != po && !prevKeepAlive {
+			prevOwner.Dispose()
+		}
+		return
+	}
+	c.mu.Lock()
+	if res.KeepAlive && !res.Denied && !res.NotFound {
+		c.keepAlivePattern = res.Location.Pattern
+	} else {
+		c.keepAlivePattern = ""
+	}
+	c.mu.Unlock()
+}
+
+func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC *routeLifecycle) (bool, func()) {
+	kaCache := c.mux.keepAliveCache()
+	prevPattern := c.keepAlivePattern
+	var prevKeepAlive bool
+	if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
+		if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+			prevKeepAlive = true
+		}
+	}
+	if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil && res.Location.Pattern != "" {
+		lc.setKeepAlive(true)
+		c.keepAlivePattern = res.Location.Pattern
+		if c.keepAliveCache == nil {
+			c.keepAliveCache = make(map[string]*keepAliveEntry)
+		}
+		c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
+			pattern: res.Location.Pattern,
+			owner:   pageOwner,
+			node:    node,
+			lc:      lc,
+		}
+		if kaCache != nil {
+			kaCache.remove(c, res.Location.Pattern)
+		}
+	} else {
+		lc.setKeepAlive(false)
+		c.keepAlivePattern = ""
+	}
+	var evictedEntries []*keepAliveEntry
+	if kaCache != nil && prevKeepAlive && prevPattern != c.keepAlivePattern {
+		for _, ep := range kaCache.pushInactive(c, prevPattern) {
+			if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != pageOwner && ee.owner != prevOwner {
+				evictedEntries = append(evictedEntries, ee)
+				delete(c.keepAliveCache, ep)
+			}
+		}
+	}
+	if len(evictedEntries) == 0 {
+		return prevKeepAlive, nil
+	}
+	return prevKeepAlive, func() {
+		for _, ee := range evictedEntries {
+			if ee.lc != nil {
+				ee.lc.deactivate()
+				ee.lc.clear()
+			}
+			if ee.owner != nil {
+				ee.owner.Dispose()
+			}
+		}
+	}
+}
+
+func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, myID uint64, activeKeepAlivePattern string, navCtx context.Context, navStart time.Time) bool {
+	kaCache := c.mux.keepAliveCache()
+	route, params := c.mux.root.match(targetPath)
+	var cachedEntry *keepAliveEntry
+	if route != nil && c.mux.shouldKeepAlive(route) && route.pattern.raw != "" {
+		c.mu.Lock()
+		if e := c.keepAliveCache[route.pattern.raw]; e != nil && e.owner != nil && !e.owner.Disposed() {
+			cachedEntry = e
+		}
+		c.mu.Unlock()
+	}
+	if cachedEntry == nil {
+		return false
+	}
+	nextLoc := Location{
+		Path:     targetPath,
+		RawQuery: targetQuery,
+		Hash:     targetHash,
+		Pattern:  route.pattern.raw,
+		Params:   params,
+	}
+	keepAliveAllowed := true
+	if len(route.guards) > 0 {
+		guardRC := c.newRequestScope(nextLoc)
+		guardCtx := WithContext(navCtx, guardRC)
+		for _, g := range route.guards {
+			if g == nil {
+				continue
+			}
+			if g(guardCtx, guardRC).Action != GuardAllow {
+				keepAliveAllowed = false
+				break
+			}
+		}
+	}
+	if !keepAliveAllowed {
+		var evictNow bool
+		c.mu.Lock()
+		if curCached := c.keepAliveCache[route.pattern.raw]; curCached == cachedEntry {
+			delete(c.keepAliveCache, route.pattern.raw)
+		}
+		evictNow = c.activePageOwner != cachedEntry.owner
+		c.mu.Unlock()
+		if kaCache != nil {
+			kaCache.remove(c, route.pattern.raw)
+		}
+		if evictNow {
+			if cachedEntry.lc != nil {
+				cachedEntry.lc.deactivate()
+				cachedEntry.lc.clear()
+			}
+			cachedEntry.owner.Dispose()
+		}
+		return false
+	}
+	c.mu.Lock()
+	stale := c.disposed || c.navID != myID || navCtx.Err() != nil
+	if stale {
+		c.mu.Unlock()
+		return true
+	}
+	prevOwner := c.activePageOwner
+	prevLC := c.activeLifecycle
+	prevPattern := c.keepAlivePattern
+	isSamePattern := (prevLC == cachedEntry.lc) || (activeKeepAlivePattern == route.pattern.raw && prevOwner == cachedEntry.owner)
+	var prevKeepAlive bool
+	if !isSamePattern && prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
+		if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+			prevKeepAlive = true
+		}
+	}
+	c.activePageOwner = cachedEntry.owner
+	c.activeLifecycle = cachedEntry.lc
+	c.activeNode = cachedEntry.node
+	c.keepAlivePattern = cachedEntry.pattern
+	reval := c.revalidator
+	if cachedEntry.lc != nil && !isSamePattern {
+		reval = cachedEntry.lc.getRevalidator()
+		c.revalidator = reval
+	}
+	var evictedEntries []*keepAliveEntry
+	if kaCache != nil {
+		if !isSamePattern {
+			kaCache.remove(c, cachedEntry.pattern)
+			if prevKeepAlive && prevPattern != cachedEntry.pattern {
+				for _, ep := range kaCache.pushInactive(c, prevPattern) {
+					if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != cachedEntry.owner && ee.owner != prevOwner {
+						evictedEntries = append(evictedEntries, ee)
+						delete(c.keepAliveCache, ep)
+					}
+				}
+			}
+		}
+	}
+	hc := c.history
+	c.mu.Unlock()
+
+	c.navigatingSig.Set(false)
+	if !isSamePattern {
+		if prevLC != nil && prevLC != cachedEntry.lc {
+			prevLC.deactivate()
+			if !prevKeepAlive {
+				prevLC.clear()
+			}
+		}
+		if !prevKeepAlive && prevOwner != nil && prevOwner != cachedEntry.owner {
+			prevOwner.Dispose()
+		}
+	}
+	for _, ee := range evictedEntries {
+		if ee.lc != nil {
+			ee.lc.deactivate()
+			ee.lc.clear()
+		}
+		if ee.owner != nil {
+			ee.owner.Dispose()
+		}
+	}
+	c.setLocation(nextLoc)
+	if hc != nil {
+		var commitNode h.Node
+		if !isSamePattern {
+			commitNode = cachedEntry.node
+		}
+		hc.commit(nextLoc, &MatchResult{
+			Location:  nextLoc,
+			Page:      route.page,
+			Layouts:   route.layouts,
+			KeepAlive: true,
+			Status:    200,
+			Context:   c,
+			pageOwner: cachedEntry.owner,
+			lifecycle: cachedEntry.lc,
+		}, commitNode, cfg)
+	}
+	if !isSamePattern && cachedEntry.lc != nil {
+		cachedEntry.lc.activate()
+	}
+	if reval != nil {
+		_ = reval(WithContext(navCtx, c))
+	}
+	c.mu.Lock()
+	if c.navID == myID {
+		c.navCancel = nil
+	}
+	c.mu.Unlock()
+	c.recordRawNav(targetPath, int64(time.Since(navStart)), 0, 0, true, true)
+	return true
 }
 
 // Max returns the maximum number of inactive cached routes retained before LRU eviction.

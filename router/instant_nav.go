@@ -37,8 +37,55 @@ func (c *Context) ensureNavTimingLocked() *navTimingState {
 		c.navTiming = &navTimingState{
 			revSig: rx.New(0),
 		}
+		c.onNavRecord = c.flushNavTiming
 	}
 	return c.navTiming
+}
+
+func (c *Context) flushRawNavLocked(st *navTimingState) bool {
+	if len(c.rawNavs) == 0 {
+		return false
+	}
+	const nsPerMs = float64(time.Millisecond)
+	for _, r := range c.rawNavs {
+		t := NavTiming{
+			Path:        r.path,
+			TotalMs:     float64(r.totalNs) / nsPerMs,
+			DataLoadMs:  float64(r.dataNs) / nsPerMs,
+			RenderMs:    float64(r.renderNs) / nsPerMs,
+			PrefetchHit: r.prefetchHit,
+		}
+		if r.instantHint {
+			t.Bottleneck = "instant"
+		}
+		t.Bottleneck = classifyNavBottleneck(t)
+		st.last = t
+		if len(st.history) >= maxNavHistory {
+			copy(st.history, st.history[1:])
+			st.history[len(st.history)-1] = t
+		} else {
+			st.history = append(st.history, t)
+		}
+		st.rev++
+	}
+	c.rawNavs = c.rawNavs[:0]
+	return true
+}
+
+func (c *Context) flushNavTiming() {
+	c.mu.Lock()
+	if c.navTiming == nil || len(c.rawNavs) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	st := c.navTiming
+	changed := c.flushRawNavLocked(st)
+	nextRev := st.rev
+	sig := st.revSig
+	c.mu.Unlock()
+	if changed {
+		sig.Set(nextRev)
+	}
 }
 
 func classifyNavBottleneck(t NavTiming) string {
@@ -77,6 +124,7 @@ func RecordNavTiming(rc *Context, timing NavTiming) {
 
 	rc.mu.Lock()
 	st := rc.ensureNavTimingLocked()
+	rc.flushRawNavLocked(st)
 	st.last = timing
 	if len(st.history) >= maxNavHistory {
 		copy(st.history, st.history[1:])
@@ -104,6 +152,7 @@ func LastNavTiming(rc *Context, t *rx.Track) NavTiming {
 	}
 	rc.mu.Lock()
 	st := rc.ensureNavTimingLocked()
+	rc.flushRawNavLocked(st)
 	sig := st.revSig
 	rc.mu.Unlock()
 
@@ -127,11 +176,16 @@ func NavHistory(rc *Context) []NavTiming {
 	}
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	if rc.navTiming == nil || len(rc.navTiming.history) == 0 {
+	if rc.navTiming == nil && len(rc.rawNavs) == 0 {
 		return nil
 	}
-	out := make([]NavTiming, len(rc.navTiming.history))
-	copy(out, rc.navTiming.history)
+	st := rc.ensureNavTimingLocked()
+	rc.flushRawNavLocked(st)
+	if len(st.history) == 0 {
+		return nil
+	}
+	out := make([]NavTiming, len(st.history))
+	copy(out, st.history)
 	return out
 }
 
@@ -142,29 +196,11 @@ func (c *Context) addDataLoadDuration(d time.Duration) {
 	c.dataLoadNanos.Add(int64(d))
 }
 
-func (c *Context) takeDataLoadMs() float64 {
-	if c == nil {
-		return 0
-	}
-	ns := c.dataLoadNanos.Swap(0)
-	if ns <= 0 {
-		return 0
-	}
-	return float64(ns) / float64(time.Millisecond)
-}
-
 func (c *Context) markPrefetchHit() {
 	if c == nil {
 		return
 	}
 	c.prefetchHit.Store(true)
-}
-
-func (c *Context) takePrefetchHit() bool {
-	if c == nil {
-		return false
-	}
-	return c.prefetchHit.Swap(false)
 }
 
 // PrefetchOnViewport returns an h.Item that triggers Prefetch(ctx, path) when
@@ -196,6 +232,7 @@ func WithAppShell(shell func(ctx context.Context, rc *Context, outlet h.Node) h.
 	return routeOptionFn(func(c *routeConfig) {
 		if shell != nil {
 			c.appShell = shell
+			c.buildWrapRender = makeRouteWrapRender
 		}
 	})
 }
