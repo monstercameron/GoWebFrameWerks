@@ -7,7 +7,9 @@ package enterprisegrid
 import (
 	"context"
 	"strconv"
+	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -245,72 +247,127 @@ func (m *GridModel) ResetWidget() {
 
 var (
 	pageStyle = css.Style(
-		css.Bg("#0b0f17"),
-		css.Color("#e2e8f0"),
+		css.Bg("var(--bg)"),
+		css.Color("var(--fg)"),
 		css.FontSans(),
 		css.MinHeightScreen(),
-		css.Padding(css.Rem(1.5)),
+		css.Padding(css.Var("--space-lg")),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-md")),
 	)
 	headerStyle = css.Style(
 		css.DisplayFlex(),
 		css.JustifyBetween(),
 		css.ItemsCenter(),
-		css.PaddingBottom(css.Rem(1)),
-		css.RawDecl("border-bottom", "1px solid #1e293b"),
-		css.RawDecl("margin-bottom", "1rem"),
+		css.FlexWrap(),
+		css.Gap(css.Var("--space-sm")),
+		css.Padding(css.Var("--space-md")),
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-md")),
+	)
+	headerActionsStyle = css.Style(
+		css.DisplayFlex(),
+		css.ItemsCenter(),
+		css.FlexWrap(),
+		css.Gap(css.Var("--space-sm")),
 	)
 	titleStyle = css.Style(
 		css.FontSize2XL(),
 		css.FontBold(),
-		css.Color("#f8fafc"),
+		css.Color("var(--fg-strong)"),
+		css.Margin(css.Zero),
 	)
 	subtitleStyle = css.Style(
 		css.FontSizeSM(),
-		css.Color("#94a3b8"),
+		css.Color("var(--muted)"),
+		css.Margin(css.Zero),
+	)
+	badgeStyle = css.Style(
+		css.FontMono(),
+		css.FontSizeXS(),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.RadiusFull(),
+		css.Bg("var(--surface-alt)"),
+		css.Color("var(--muted)"),
+		css.Border("1px solid var(--border-strong)"),
 	)
 	toolbarStyle = css.Style(
 		css.DisplayFlex(),
 		css.FlexWrap(),
-		css.Gap(css.Rem(0.5)),
+		css.Gap(css.Var("--space-sm")),
 		css.ItemsCenter(),
-		css.RawDecl("margin-bottom", "1rem"),
 	)
 	btnStyle = css.Style(
-		css.Bg("#1e293b"),
-		css.Color("#e2e8f0"),
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.4)),
-		css.Radius(css.Px(6)),
+		css.Bg("var(--surface-alt)"),
+		css.Color("var(--fg)"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.Radius(css.Var("--radius-sm")),
 		css.FontSizeXS(),
 		css.FontMedium(),
-		css.RawDecl("border", "1px solid #334155"),
-		css.RawDecl("cursor", "pointer"),
-		css.Hover(css.Bg("#334155")),
+		css.Border("1px solid var(--border-strong)"),
+		css.CursorPointer(),
+		css.Hover(css.Bg("var(--surface-hover)")),
+		css.FocusVisible(css.Outline("2px solid var(--accent)")),
 	)
 	btnDangerStyle = css.Style(
-		css.Bg("#7f1d1d"),
-		css.Color("#fecaca"),
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.4)),
-		css.Radius(css.Px(6)),
+		css.Bg("var(--danger-bg)"),
+		css.Color("var(--danger-fg)"),
+		css.PaddingX(css.Var("--space-md")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.Radius(css.Var("--radius-sm")),
 		css.FontSizeXS(),
 		css.FontMedium(),
-		css.RawDecl("border", "1px solid #dc2626"),
-		css.RawDecl("cursor", "pointer"),
-		css.Hover(css.Bg("#991b1b")),
+		css.Border("1px solid var(--danger)"),
+		css.CursorPointer(),
+		css.Hover(css.Bg("var(--danger-hover)")),
+		css.FocusVisible(css.Outline("2px solid var(--danger)")),
+	)
+	meterCardStyle = css.Style(
+		css.Bg("var(--surface)"),
+		css.Border("1px solid var(--border)"),
+		css.Radius(css.Var("--radius-md")),
+		css.Padding(css.Var("--space-sm")),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-xs")),
+	)
+	meterHeaderStyle = css.Style(
+		css.DisplayFlex(),
+		css.JustifyBetween(),
+		css.ItemsCenter(),
+		css.FontSizeXS(),
+		css.Color("var(--muted)"),
+	)
+	meterTrackStyle = css.Style(
+		css.WidthFull(),
+		css.Height(css.Px(8)),
+		css.RadiusFull(),
+		css.Bg("var(--surface-alt)"),
+		css.Border("1px solid var(--border)"),
+		css.Overflow("hidden"),
+	)
+	meterFillStyle = css.Style(
+		css.HeightFull(),
+		css.Width(css.Var("--grid-activity")),
+		css.Bg("var(--accent)"),
+		css.RadiusFull(),
 	)
 	mainLayoutStyle = css.Style(
 		css.DisplayGrid(),
-		css.Gap(css.Rem(1)),
+		css.Gap(css.Var("--space-md")),
 		css.RawDecl("grid-template-columns", "minmax(0,1fr) 300px"),
-		css.RawDecl("align-items", "start"),
+		css.ItemsStart(),
 	)
 	tableWrapStyle = css.Style(
-		css.Bg("#111827"),
-		css.Radius(css.Px(8)),
-		css.RawDecl("border", "1px solid #1e293b"),
-		css.RawDecl("max-height", "72vh"),
-		css.RawDecl("overflow", "auto"),
+		css.Bg("var(--surface)"),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--border)"),
+		css.Height(css.Vh(72)),
+		css.Overflow("auto"),
 	)
 	tableStyle = css.Style(
 		css.WidthFull(),
@@ -319,52 +376,61 @@ var (
 		css.RawDecl("border-collapse", "collapse"),
 	)
 	thStyle = css.Style(
-		css.Bg("#0f172a"),
-		css.Color("#94a3b8"),
+		css.Bg("var(--surface-alt)"),
+		css.Color("var(--muted)"),
 		css.TextAlign("left"),
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.5)),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-sm")),
 		css.FontSemibold(),
-		css.RawDecl("position", "sticky"),
-		css.RawDecl("top", "0"),
-		css.RawDecl("border-bottom", "1px solid #1e293b"),
+		css.Position("sticky"),
+		css.Top(css.Zero),
+		css.Border("1px solid var(--border)"),
 	)
 	rowStyle = css.Style(
-		css.RawDecl("border-bottom", "1px solid #1e293b"),
-		css.RawDecl("cursor", "pointer"),
-		css.Hover(css.Bg("#1e293b")),
+		css.CursorPointer(),
+		css.Hover(css.Bg("var(--surface-hover)")),
 	)
 	cellStyle = css.Style(
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.35)),
+		css.PaddingX(css.Var("--space-sm")),
+		css.PaddingY(css.Var("--space-xs")),
+		css.Border("1px solid var(--border)"),
 		css.RawDecl("font-variant-numeric", "tabular-nums"),
-		css.RawDecl("white-space", "nowrap"),
+		css.WhiteSpace("nowrap"),
 	)
 	widgetCardStyle = css.Style(
-		css.Bg("#111827"),
-		css.Padding(css.Rem(1)),
-		css.Radius(css.Px(8)),
-		css.RawDecl("border", "1px solid #1e293b"),
+		css.Bg("var(--surface)"),
+		css.Padding(css.Var("--space-md")),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--border)"),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-sm")),
 	)
 	errorCardStyle = css.Style(
-		css.Bg("#450a0a"),
-		css.Color("#fecaca"),
-		css.Padding(css.Rem(1)),
-		css.Radius(css.Px(8)),
-		css.RawDecl("border", "1px solid #dc2626"),
+		css.Bg("var(--danger-bg)"),
+		css.Color("var(--danger-fg)"),
+		css.Padding(css.Var("--space-md")),
+		css.Radius(css.Var("--radius-md")),
+		css.Border("1px solid var(--danger)"),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-sm")),
 	)
 	drawerStyle = css.Style(
-		css.Bg("#0f172a"),
-		css.Color("#f8fafc"),
-		css.Padding(css.Rem(1.25)),
+		css.Bg("var(--surface)"),
+		css.Color("var(--fg-strong)"),
+		css.Padding(css.Var("--space-lg")),
 		css.Width(css.Px(340)),
-		css.RawDecl("position", "fixed"),
-		css.RawDecl("top", "0"),
-		css.RawDecl("right", "0"),
-		css.RawDecl("bottom", "0"),
-		css.RawDecl("border-left", "1px solid #334155"),
-		css.RawDecl("z-index", "50"),
-		css.RawDecl("box-shadow", "-8px 0 24px rgba(0,0,0,0.45)"),
+		css.Position("fixed"),
+		css.Top(css.Zero),
+		css.Right(css.Zero),
+		css.Bottom(css.Zero),
+		css.Border("1px solid var(--border-strong)"),
+		css.ZIndex(50),
+		css.Shadow("-8px 0 24px rgba(0, 0, 0, 0.45)"),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--space-sm")),
 	)
 )
 
@@ -399,9 +465,43 @@ func DocumentShell(_ context.Context, s app.DocumentSlots) h.Node {
 
 // View renders the complete 1,000-row enterprise grid, isolated ErrorBoundary widget,
 // and Portal inspector drawer.
-func View(_ context.Context, m *GridModel) h.Node {
+func View(ctx context.Context, m *GridModel) h.Node {
+	theme := rx.New("dark")
+	reducedMotion := anim.MotionPreference(ctx)
+
+	throughputSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
+		visibleRatio := float64(m.Rows.Len(t)) / float64(DefaultRowCount) * 40.0
+		tickBoost := float64(m.TickCount.Get(t)%12) * 5.0
+		selBoost := 0.0
+		if m.SelectedID.Get(t) > 0 {
+			selBoost = 15.0
+		}
+		total := visibleRatio + tickBoost + selBoost
+		if total > 100.0 {
+			return 100.0
+		}
+		if total < 10.0 {
+			return 10.0
+		}
+		return total
+	})
+
+	drawerTransition := anim.Transition{
+		Enter: []anim.Keyframe{
+			{"opacity": "0", "transform": "translateX(28px)"},
+			{"opacity": "1", "transform": "translateX(0px)"},
+		},
+		Exit: []anim.Keyframe{
+			{"opacity": "1", "transform": "translateX(0px)"},
+			{"opacity": "0", "transform": "translateX(28px)"},
+		},
+		Duration: 200 * time.Millisecond,
+		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
+	}
+
 	return h.Div(
 		pageStyle,
+		h.BindAttr("data-theme", theme.Get),
 		head.Title("Enterprise 1,000-Row Live Grid | GoWebFrameWerks"),
 		h.Header(
 			headerStyle,
@@ -415,6 +515,36 @@ func View(_ context.Context, m *GridModel) h.Node {
 					h.Span(h.TestID("tick-count"), h.BindInt(m.TickCount.Get)),
 					h.Text(" | Filter: "),
 					h.Span(h.TestID("active-filter"), h.BindText(m.FilterSide.Get)),
+				),
+			),
+			h.Div(
+				headerActionsStyle,
+				h.Span(
+					badgeStyle,
+					h.BindText(func(t *rx.Track) string {
+						if reducedMotion.Get(t) {
+							return "motion: reduced"
+						}
+						return "motion: full"
+					}),
+				),
+				h.Button(
+					btnStyle,
+					h.Type("button"),
+					h.OnClick(func(_ h.Event) {
+						theme.Update(func(cur string) string {
+							if cur == "dark" {
+								return "light"
+							}
+							return "dark"
+						})
+					}),
+					h.BindText(func(t *rx.Track) string {
+						if theme.Get(t) == "dark" {
+							return "Theme: Dark"
+						}
+						return "Theme: Light"
+					}),
 				),
 			),
 		),
@@ -435,18 +565,21 @@ func View(_ context.Context, m *GridModel) h.Node {
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-all"),
+				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "ALL" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
 				h.Text("All"),
 				h.OnClick(func(_ h.Event) { m.SetFilter("ALL") }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-bid"),
+				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "BID" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
 				h.Text("BID"),
 				h.OnClick(func(_ h.Event) { m.SetFilter("BID") }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-ask"),
+				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "ASK" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
 				h.Text("ASK"),
 				h.OnClick(func(_ h.Event) { m.SetFilter("ASK") }),
 			),
@@ -458,16 +591,39 @@ func View(_ context.Context, m *GridModel) h.Node {
 			),
 		),
 		h.Div(
+			meterCardStyle,
+			h.Div(
+				meterHeaderStyle,
+				h.Span(h.Text("Live Throughput & Selection Load")),
+				h.Span(
+					h.TestID("throughput-pct"),
+					h.BindText(func(t *rx.Track) string {
+						return strconv.Itoa(int(throughputSpring.Get(t))) + "%"
+					}),
+				),
+			),
+			h.Div(
+				meterTrackStyle,
+				h.Div(
+					meterFillStyle,
+					css.When(func(t *rx.Track) bool { return m.SelectedID.Get(t) > 0 }, css.Bg("var(--success)")),
+					css.BindPercent("--grid-activity", throughputSpring.Get),
+				),
+			),
+		),
+		h.Div(
 			mainLayoutStyle,
 			renderGridTable(m),
 			renderIsolatedWidget(m),
 		),
 		h.Portal("#modal-root", func(_ context.Context) h.Node {
-			return h.If(func(t *rx.Track) bool {
-				return m.SelectedID.Get(t) > 0
-			}, func(_ context.Context) h.Node {
-				return renderInspectorDrawer(m)
-			})
+			return anim.Presence(
+				func(t *rx.Track) bool { return m.SelectedID.Get(t) > 0 },
+				drawerTransition,
+				func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+					return renderInspectorDrawer(m, phase)
+				},
+			)
 		}),
 	)
 }
@@ -499,7 +655,7 @@ func renderGridTable(m *GridModel) h.Node {
 						h.Data("row-id", strconv.Itoa(rowID)),
 						css.When(func(t *rx.Track) bool {
 							return m.IsSelected.Is(t, rowID)
-						}, css.Bg("#1e3a5f"), css.Color("#ffffff")),
+						}, css.Bg("var(--accent-bg)"), css.Color("var(--fg-strong)")),
 						h.BindAttr("aria-selected", func(t *rx.Track) string {
 							if m.IsSelected.Is(t, rowID) {
 								return "true"
@@ -531,23 +687,42 @@ func renderGridTable(m *GridModel) h.Node {
 }
 
 func renderIsolatedWidget(m *GridModel) h.Node {
+	faultTransition := anim.Transition{
+		Enter: []anim.Keyframe{
+			{"opacity": "0", "transform": "translateY(-6px)"},
+			{"opacity": "1", "transform": "translateY(0px)"},
+		},
+		Exit: []anim.Keyframe{
+			{"opacity": "1", "transform": "translateY(0px)"},
+			{"opacity": "0", "transform": "translateY(-6px)"},
+		},
+		Duration: 180 * time.Millisecond,
+		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
+	}
+
 	return h.Aside(
 		h.TestID("telemetry-aside"),
 		h.ErrorBoundary(func(err error, reset func()) h.Node {
-			return h.Div(
-				errorCardStyle,
-				h.TestID("widget-error"),
-				h.H2(h.Text("Telemetry Widget Fault")),
-				h.P(h.Text(err.Error())),
-				h.Button(
-					btnStyle,
-					h.TestID("btn-reset-widget"),
-					h.Text("Reset Widget"),
-					h.OnClick(func(_ h.Event) {
-						m.ResetWidget()
-						reset()
-					}),
-				),
+			return anim.Presence(
+				func(*rx.Track) bool { return true },
+				faultTransition,
+				func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
+					return h.Div(
+						errorCardStyle,
+						h.TestID("widget-error"),
+						h.H2(h.Text("Telemetry Widget Fault")),
+						h.P(h.Text(err.Error())),
+						h.Button(
+							btnStyle,
+							h.TestID("btn-reset-widget"),
+							h.Text("Reset Widget"),
+							h.OnClick(func(_ h.Event) {
+								m.ResetWidget()
+								reset()
+							}),
+						),
+					)
+				},
 			)
 		}, func(widgetCtx context.Context) h.Node {
 			if m.FaultyWidget.Peek() {
@@ -577,13 +752,19 @@ func renderIsolatedWidget(m *GridModel) h.Node {
 	)
 }
 
-func renderInspectorDrawer(m *GridModel) h.Node {
+func renderInspectorDrawer(m *GridModel, phase rx.Read[anim.Phase]) h.Node {
 	return h.Div(
 		drawerStyle,
 		h.TestID("inspector-drawer"),
 		h.Role("dialog"),
 		h.Aria("label", "Row Inspector"),
 		h.H2(h.Text("Row Inspector")),
+		h.Span(
+			badgeStyle,
+			h.BindText(func(t *rx.Track) string {
+				return "phase: " + phase.Get(t).String()
+			}),
+		),
 		h.P(
 			h.Text("Row ID: "),
 			h.BindInt(m.SelectedID.Get),
@@ -620,7 +801,51 @@ func NewApp() *app.App {
 	return app.New(
 		mux,
 		app.WithDocument(DocumentShell),
-		app.WithGlobalCSS(css.Reset()),
+		app.WithGlobalCSS(
+			css.Reset(css.BoxSizing("border-box")),
+			css.RootVars(
+				css.VarDecl{Name: "--bg", Value: "#f8fafc"},
+				css.VarDecl{Name: "--surface", Value: "#ffffff"},
+				css.VarDecl{Name: "--surface-alt", Value: "#f1f5f9"},
+				css.VarDecl{Name: "--surface-hover", Value: "#e2e8f0"},
+				css.VarDecl{Name: "--border", Value: "#cbd5e1"},
+				css.VarDecl{Name: "--border-strong", Value: "#94a3b8"},
+				css.VarDecl{Name: "--fg", Value: "#0f172a"},
+				css.VarDecl{Name: "--fg-strong", Value: "#020617"},
+				css.VarDecl{Name: "--muted", Value: "#475569"},
+				css.VarDecl{Name: "--accent", Value: "#2563eb"},
+				css.VarDecl{Name: "--accent-bg", Value: "#dbeafe"},
+				css.VarDecl{Name: "--danger", Value: "#dc2626"},
+				css.VarDecl{Name: "--danger-bg", Value: "#fee2e2"},
+				css.VarDecl{Name: "--danger-fg", Value: "#991b1b"},
+				css.VarDecl{Name: "--danger-hover", Value: "#fecaca"},
+				css.VarDecl{Name: "--success", Value: "#16a34a"},
+				css.VarDecl{Name: "--space-xs", Value: "0.35rem"},
+				css.VarDecl{Name: "--space-sm", Value: "0.65rem"},
+				css.VarDecl{Name: "--space-md", Value: "1rem"},
+				css.VarDecl{Name: "--space-lg", Value: "1.5rem"},
+				css.VarDecl{Name: "--radius-sm", Value: "6px"},
+				css.VarDecl{Name: "--radius-md", Value: "8px"},
+			),
+			css.Theme(`[data-theme="dark"]`,
+				css.VarDecl{Name: "--bg", Value: "#0b0f17"},
+				css.VarDecl{Name: "--surface", Value: "#111827"},
+				css.VarDecl{Name: "--surface-alt", Value: "#0f172a"},
+				css.VarDecl{Name: "--surface-hover", Value: "#1e293b"},
+				css.VarDecl{Name: "--border", Value: "#1e293b"},
+				css.VarDecl{Name: "--border-strong", Value: "#334155"},
+				css.VarDecl{Name: "--fg", Value: "#e2e8f0"},
+				css.VarDecl{Name: "--fg-strong", Value: "#f8fafc"},
+				css.VarDecl{Name: "--muted", Value: "#94a3b8"},
+				css.VarDecl{Name: "--accent", Value: "#38bdf8"},
+				css.VarDecl{Name: "--accent-bg", Value: "#1e3a5f"},
+				css.VarDecl{Name: "--danger", Value: "#dc2626"},
+				css.VarDecl{Name: "--danger-bg", Value: "#450a0a"},
+				css.VarDecl{Name: "--danger-fg", Value: "#fecaca"},
+				css.VarDecl{Name: "--danger-hover", Value: "#7f1d1d"},
+				css.VarDecl{Name: "--success", Value: "#22c55e"},
+			),
+		),
 		app.WithBuildHash("ex09-enterprise-1k-grid"),
 	)
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -36,17 +37,17 @@ var demoCatalog = []demoMeta{
 		ID:       "01-counter",
 		Title:    "Minimal Reactive Counter",
 		Short:    "Counter & Memos",
-		Summary:  "Fine-grained rx.Signal and rx.Memo dependency tracking with atomic h.BindInt updates and zero VDOM diffing.",
-		APIs:     []string{"rx.Signal", "rx.Memo", "h.BindInt", "h.Click"},
+		Summary:  "Fine-grained rx.Signal and rx.Memo tracking paired with an anim.NewSpringSignal meter bar and anim.Presence milestone pill.",
+		APIs:     []string{"rx.Signal", "rx.Memo", "anim.SpringSignal", "anim.Presence"},
 		RenderFn: renderDemo01Counter,
 	},
 	{
 		Num:      "02",
 		ID:       "02-todo-typed-css",
-		Title:    "Todo List & 7-Layer Typed CSS",
-		Short:    "Todo & Typed CSS",
-		Summary:  "Keyed list reconciliation, O(1) rx.Selector filter tabs, css.When conditional styles, and Strict-CSP css.BindPercent progress bar.",
-		APIs:     []string{"rx.KeyedList", "rx.Selector", "css.When", "css.BindPercent"},
+		Title:    "Todo List, Typed CSS & ForFLIP",
+		Short:    "Todo & ForFLIP",
+		Summary:  "Batched anim.ForFLIP list animations, O(1) rx.Selector filter tabs, anim.Presence completion banner, and spring-bound css.BindPercent progress.",
+		APIs:     []string{"anim.ForFLIP", "anim.Presence", "rx.Selector", "css.BindPercent"},
 		RenderFn: renderDemo02Todo,
 	},
 	{
@@ -54,8 +55,8 @@ var demoCatalog = []demoMeta{
 		ID:       "03-forms-validation",
 		Title:    "Typed Forms, Validation & 422 RPC",
 		Short:    "Forms & Validate",
-		Summary:  "Zero-reflect validate.Schema + validate.Form shared rules, simulated server 422 ApplyRPCError mapping, a11y.UseID, and live announcements.",
-		APIs:     []string{"validate.Schema", "validate.Form", "ApplyRPCError", "a11y.Announce"},
+		Summary:  "Zero-reflect validate.Schema + validate.Form shared rules, simulated server 422 ApplyRPCError, anim.NewSpringSignal completion meter, and anim.Presence banners.",
+		APIs:     []string{"validate.Form", "ApplyRPCError", "anim.Presence", "anim.SpringSignal"},
 		RenderFn: renderDemo03Forms,
 	},
 	{
@@ -63,8 +64,8 @@ var demoCatalog = []demoMeta{
 		ID:       "04-i18n-rtl-dashboard",
 		Title:    "Multi-Locale i18n, CLDR Plurals & RTL",
 		Short:    "i18n & RTL",
-		Summary:  "5-locale i18n.Bundle (EN/ES/DE/AR/RU) with live dir=\"rtl\" flip, Slavic & Arabic CLDR plural rules, currency, date, and relative time formatting.",
-		APIs:     []string{"i18n.Bundle", "i18n.BindDir", "i18n.BindPlural", "web/intl"},
+		Summary:  "5-locale i18n.Bundle (EN/ES/DE/AR/RU) with live dir=\"rtl\" flip, spring alert gauge, anim.Presence locale callout, and anim.MotionPreference.",
+		APIs:     []string{"i18n.Bundle", "i18n.BindDir", "anim.SpringSignal", "anim.MotionPreference"},
 		RenderFn: renderDemo04I18n,
 	},
 	{
@@ -72,8 +73,8 @@ var demoCatalog = []demoMeta{
 		ID:       "05-router-layouts-guards",
 		Title:    "Nested Layouts, Route Guards & Leave Block",
 		Short:    "Router & Guards",
-		Summary:  "Interactive nested layout stack evaluating real router.Allow, router.SafeLocalRedirect (302), router.Deny (403), and unsaved-changes leave guards.",
-		APIs:     []string{"router.Mux", "router.GuardResult", "SafeLocalRedirect", "OnBeforeLeave"},
+		Summary:  "Interactive nested layout stack evaluating router.Allow, router.SafeLocalRedirect (302), router.Deny (403), and anim.Presence guard & leave-blocker banners.",
+		APIs:     []string{"router.Mux", "SafeLocalRedirect", "OnBeforeLeave", "anim.Presence"},
 		RenderFn: renderDemo05Router,
 	},
 	{
@@ -81,8 +82,8 @@ var demoCatalog = []demoMeta{
 		ID:       "06-fullstack-rpc-ssr",
 		Title:    "Zero-Codegen RPC, SWR Cache & Suspense",
 		Short:    "RPC & Suspense",
-		Summary:  "Live in-browser rpc.Query + rpc.Action with SWR QueryCache, retry policy, latency & 503 injection, and h.Suspense + h.Await boundaries.",
-		APIs:     []string{"rpc.Query", "rpc.Action", "rpc.WithSWR", "h.Suspense"},
+		Summary:  "Live in-browser rpc.Query + rpc.Action with SWR QueryCache, anim.Presence SWR status banner, anim.NewSpringSignal activity bar, and h.Suspense.",
+		APIs:     []string{"rpc.Query", "rpc.WithSWR", "anim.Presence", "anim.SpringSignal"},
 		RenderFn: renderDemo06RPC,
 	},
 	{
@@ -99,8 +100,8 @@ var demoCatalog = []demoMeta{
 		ID:       "08-offline-pwa-idb",
 		Title:    "Offline-First Storage, Queue & 409 Merge",
 		Short:    "Offline & Storage",
-		Summary:  "Persistent web/storage.LocalSignal state across reloads, simulated offline mutation queueing, queue replay, and 409 version conflict merge.",
-		APIs:     []string{"storage.LocalSignal", "MutationQueue", "409 OnConflict", "web/pwa"},
+		Summary:  "Persistent web/storage.LocalSignal state across reloads, anim.Presence offline/conflict alerts, anim.ForFLIP notes list, and 409 version conflict merge.",
+		APIs:     []string{"storage.LocalSignal", "anim.Presence", "anim.ForFLIP", "409 OnConflict"},
 		RenderFn: renderDemo08Offline,
 	},
 	{
@@ -108,8 +109,8 @@ var demoCatalog = []demoMeta{
 		ID:       "09-enterprise-1k-grid",
 		Title:    "Enterprise 1,000-Row Order Book & Portal",
 		Short:    "1k Grid & Portal",
-		Summary:  "Live 1,000-row financial grid with O(1) cell updates, O(1) rx.Selector row highlight, LIS swap, isolated h.ErrorBoundary recovery, and h.Portal inspector.",
-		APIs:     []string{"rx.KeyedList", "rx.Selector", "h.ErrorBoundary", "h.Portal"},
+		Summary:  "Live 1,000-row financial grid with O(1) cell updates, anim.NewSpringSignal activity meter, isolated h.ErrorBoundary, and anim.Presence h.Portal inspector.",
+		APIs:     []string{"rx.KeyedList", "h.ErrorBoundary", "h.Portal", "anim.Presence"},
 		RenderFn: renderDemo09Grid,
 	},
 	{
@@ -117,8 +118,8 @@ var demoCatalog = []demoMeta{
 		ID:       "10-parallel-workers",
 		Title:    "Multi-Core Parallel Compute Workbench",
 		Short:    "Parallel Workers",
-		Summary:  "Real parallel.Define + parallel.Map executing 64-round SHA-256 + FNV-1a and multi-chunk prime sieves with graceful static-hosting COI fallback.",
-		APIs:     []string{"parallel.Define", "parallel.Map", "parallel.Bytes", "SharedRing"},
+		Summary:  "Real parallel.Define + parallel.Map executing SHA-256 & prime sieves with anim.NewSpringSignal throughput gauge, anim.Presence banner, and MotionPreference.",
+		APIs:     []string{"parallel.Map", "parallel.Bytes", "anim.SpringSignal", "anim.MotionPreference"},
 		RenderFn: renderDemo10Parallel,
 	},
 }
@@ -154,11 +155,7 @@ func newSiteApp() *app.App {
 			Bundle:        siteI18nBundle,
 		}),
 		app.WithParallel(parallel.NewPool(siteParallelReg)),
-		app.WithGlobalCSS(
-			css.Reset(
-				css.BoxSizing("border-box"),
-			),
-		),
+		app.WithGlobalCSS(siteThemeGlobals()...),
 	)
 }
 
@@ -184,13 +181,15 @@ func siteLink(rc *router.Context, path string, items ...h.Item) h.Node {
 }
 
 func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
+	theme := rx.New("dark")
+
 	navBtn := func(path, label string, exact bool) h.Node {
 		active := router.IsActive(ctx, path, exact)
 		return siteLink(rc, path,
 			navLinkStyle,
 			css.When(active,
-				css.Bg("rgba(0, 173, 216, 0.16)"),
-				css.Color("#38BDF8"),
+				css.Bg(tokAccentTint),
+				css.Color(tokCyanHi),
 			),
 			h.BindAttr("aria-current", func(t *rx.Track) string {
 				if active(t) {
@@ -202,8 +201,15 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 		)
 	}
 
+	footerLinkStyle := css.Style(
+		css.Color(tokMuted),
+		css.TextDecoration("none"),
+		css.Hover(css.Color(tokCyanHi)),
+	)
+
 	return h.Div(
 		shellWrapStyle,
+		h.BindAttr("data-theme", theme.Get),
 		head.TitleTemplate("%s · GoWebFrameWerks"),
 		h.Header(
 			navbarStyle,
@@ -222,6 +228,25 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					navBtn("/demos", "Live Demos", false),
 					navBtn("/benchmarks", "Benchmarks", true),
 					navBtn("/architecture", "Architecture", true),
+					h.Button(
+						themeToggleBtnStyle,
+						h.Type("button"),
+						h.TestID("site-theme-toggle"),
+						h.Aria("label", "Toggle dark and light CSS design tokens"),
+						h.Click(func() {
+							if theme.Peek() == "dark" {
+								theme.Set("light")
+							} else {
+								theme.Set("dark")
+							}
+						}),
+						h.BindText(func(t *rx.Track) string {
+							if theme.Get(t) == "light" {
+								return "☾ Dark"
+							}
+							return "☀ Light"
+						}),
+					),
 					h.A(
 						navExternalStyle,
 						h.Href(docsURL),
@@ -254,13 +279,13 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 				),
 				h.Div(
 					rowWrapStyle,
-					siteLink(rc, "/demos/01-counter", css.Style(css.Color(colMuted), css.TextDecoration("none"), css.Hover(css.Color("#38BDF8"))), h.T("Playground")),
+					siteLink(rc, "/demos/01-counter", footerLinkStyle, h.T("Playground")),
 					h.Span(h.T("·")),
-					siteLink(rc, "/benchmarks", css.Style(css.Color(colMuted), css.TextDecoration("none"), css.Hover(css.Color("#38BDF8"))), h.T("Benchmarks")),
+					siteLink(rc, "/benchmarks", footerLinkStyle, h.T("Benchmarks")),
 					h.Span(h.T("·")),
-					h.A(css.Style(css.Color(colMuted), css.TextDecoration("none"), css.Hover(css.Color("#38BDF8"))), h.Href(docsURL), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T("Docs")),
+					h.A(footerLinkStyle, h.Href(docsURL), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T("Docs")),
 					h.Span(h.T("·")),
-					h.A(css.Style(css.Color(colMuted), css.TextDecoration("none"), css.Hover(css.Color("#38BDF8"))), h.Href(repoURL), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T("GitHub")),
+					h.A(footerLinkStyle, h.Href(repoURL), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T("GitHub")),
 				),
 			),
 		),
@@ -301,14 +326,16 @@ return h.Main(
 		Label: "Typed CSS",
 		File:  "examples/02-todo-typed-css/ui.go",
 		Code: `btnStyle := css.Style(
-    css.PaddingX(css.Rem(1)), css.PaddingY(css.Rem(0.5)),
-    css.Radius(css.Px(8)), css.Bg("#00ADD8"), css.Color("#04131C"),
-    css.Hover(css.Bg("#22D3EE")),
+    css.PaddingX(css.Var("--fw-space-md")),
+    css.PaddingY(css.Var("--fw-space-sm")),
+    css.Radius(css.Var("--fw-radius-sm")),
+    css.Bg("var(--fw-cyan)"), css.Color("var(--fw-cyan-ink)"),
+    css.Hover(css.Bg("var(--fw-cyan-hi)")),
 )
 
 h.Div(
     progressFillStyle,
-    css.BindPercent("--todo-progress", store.ProgressPct.Get),
+    css.BindPercent("--todo-progress", progressSpring.Get),
     css.When(isCompleted, css.TextDecoration("line-through")),
 )`,
 	},
@@ -364,18 +391,33 @@ fw check && fw size && fw release`,
 
 func homePage(ctx context.Context, rc *router.Context) h.Node {
 	heroCount := rx.New(42)
+	heroSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
+		v := float64(heroCount.Get(t))
+		if v < 0 {
+			return 0
+		}
+		if v > 100 {
+			return 100
+		}
+		return v
+	})
 	copiedCmd := rx.New("")
 	activeCodeTab := rx.New("counter")
+
+	heroMeterFillStyle := css.Style(
+		meterFillBaseStyle,
+		css.Width(css.Length("var(--fw-hero-meter, 42%)")),
+	)
 
 	copyPill := func(id, cmd string) h.Node {
 		return h.Div(
 			installPillStyle,
-			h.Code(css.Style(css.RawDecl("overflow", "hidden"), css.RawDecl("text-overflow", "ellipsis"), css.RawDecl("white-space", "nowrap")), h.T(cmd)),
+			h.Code(css.Style(css.Overflow("hidden"), css.RawDecl("text-overflow", "ellipsis"), css.WhiteSpace("nowrap")), h.T(cmd)),
 			h.Button(
 				btnSmallStyle,
 				h.Type("button"),
 				css.When(func(t *rx.Track) bool { return copiedCmd.Get(t) == id },
-					css.Bg("rgba(16, 185, 129, 0.2)"), css.Color("#34D399"), css.BorderColor(colEmerald),
+					css.Bg(tokEmeraldTint), css.Color(tokEmeraldHi), css.BorderColor(tokEmerald),
 				),
 				h.Click(func() {
 					copyToClipboard(cmd)
@@ -397,20 +439,21 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 		desc  string
 	}{
 		{"rx", "Fine-Grained Reactivity", "Solid-style Signals, Memos, KeyedLists, O(1) Selectors, and deterministic Owner cleanup with zero VDOM diffing."},
-		{"h + css", "Typed HTML & 7-Layer CSS", "Compile-time HTML/SVG builders paired with 7-layer @layer typed CSS, 64-bit hashes, css.When, and Strict-CSP vars."},
+		{"h + css", "Typed HTML & 7-Layer CSS", "Compile-time HTML/SVG builders paired with 7-layer @layer typed CSS, RootVars/Theme tokens, css.When, and Strict-CSP vars."},
+		{"anim", "Physics & Batched FLIP", "Zero-reflection SpringSignal physics, reversible WAAPI Presence, 4-phase batched ForFLIP, and MotionPreference."},
 		{"router + app", "Routing, SSR & HTTP/2+3", "Go 1.22+ ServeMux precedence, orthogonal nested layouts, safe guards, streaming Suspense SSR, and pure-Go Wasm DOM."},
 		{"rpc + grpcws", "Zero-Codegen RPC", "End-to-end typed Query, Action, SSE Stream, SWR QueryCache, CSRF protection, and gRPC-over-WebSocket transport."},
-		{"parallel", "Multi-Core Web Workers", "Self-spawning same-binary Go/Wasm Web Worker pools, zero-copy Transferable Bytes, parallel.Map, and SharedRing."},
-		{"cmd/fw", "LLM-First CLI & MCP", "Single-binary toolchain with HMR dev server, built-in MCP server, bundle size budgets, doctor diagnostics, and release builds."},
+		{"parallel + fw", "Workers, CLI & MCP", "Self-spawning Go/Wasm Web Worker pools, Transferable Bytes, HMR dev server, MCP inspector, and release budgets."},
 	}
 
 	pillarNodes := make([]h.Item, 0, len(pillars))
 	for _, p := range pillars {
 		pillarNodes = append(pillarNodes, h.Div(
 			cardStyle,
-			h.Span(chipStyle, h.T(p.pkg)),
-			h.H3(css.Style(css.FontSizeLG(), css.FontBold(), css.RawDecl("margin", "0.75rem 0 0.4rem 0")), h.T(p.title)),
-			h.P(css.Style(css.FontSizeSM(), css.Color(colMuted), css.LineHeight("1.55"), css.Margin(css.Zero)), h.T(p.desc)),
+			colTightStyle,
+			h.Div(h.Span(chipStyle, h.T(p.pkg))),
+			h.H3(css.Style(css.FontSizeLG(), css.FontBold(), css.Margin(css.Zero), css.PaddingTop(css.Var("--fw-space-xs"))), h.T(p.title)),
+			h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.LineHeight("1.55"), css.Margin(css.Zero)), h.T(p.desc)),
 		))
 	}
 
@@ -420,16 +463,17 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 	}{
 		{"0", "External Deps (Root go.mod)"},
 		{"31/31", "Zero-Reflect Core Wasm Pkgs"},
-		{"7-Layer", "Typed @layer CSS Engine"},
-		{"10", "Live Graduated Examples"},
+		{"7-Layer", "Typed @layer CSS & Tokens"},
+		{"10", "Live Animated Examples"},
 		{"11/11", "Chromium E2E & Strict-CSP"},
 	}
 	kpiNodes := make([]h.Item, 0, len(kpis))
 	for _, k := range kpis {
 		kpiNodes = append(kpiNodes, h.Div(
 			surfacePanelStyle,
-			h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color("#38BDF8")), h.T(k.val)),
-			h.Div(css.Style(css.FontSizeXS(), css.Color(colMuted), css.RawDecl("margin-top", "0.25rem")), h.T(k.label)),
+			colTightStyle,
+			h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokCyanHi)), h.T(k.val)),
+			h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T(k.label)),
 		))
 	}
 
@@ -440,7 +484,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 			btnSmallStyle,
 			h.Type("button"),
 			css.When(func(t *rx.Track) bool { return activeCodeTab.Get(t) == tid },
-				css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE"),
+				css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi),
 			),
 			h.Click(func() { activeCodeTab.Set(tid) }),
 			h.T(tab.Label),
@@ -466,13 +510,14 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 		}
 		launchpadNodes = append(launchpadNodes, siteLink(rc, "/demos/"+dm.ID,
 			interactiveCardStyle,
+			colTightStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Span(versionBadgeStyle, h.T("Example "+dm.Num)),
-				h.Span(css.Style(css.FontSizeXS(), css.Color("#38BDF8"), css.FontSemibold()), h.T("Launch Live →")),
+				h.Span(css.Style(css.FontSizeXS(), css.Color(tokCyanHi), css.FontSemibold()), h.T("Launch Live →")),
 			),
-			h.H3(css.Style(css.FontSizeLG(), css.FontBold(), css.RawDecl("margin", "0.65rem 0 0.35rem 0")), h.T(dm.Title)),
-			h.P(css.Style(css.FontSizeSM(), css.Color(colMuted), css.LineHeight("1.5"), css.RawDecl("margin", "0 0 0.85rem 0")), h.T(dm.Summary)),
+			h.H3(css.Style(css.FontSizeLG(), css.FontBold(), css.Margin(css.Zero), css.PaddingTop(css.Var("--fw-space-xs"))), h.T(dm.Title)),
+			h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.LineHeight("1.5"), css.Margin(css.Zero), css.PaddingBottom(css.Var("--fw-space-xs"))), h.T(dm.Summary)),
 			h.Div(rowWrapStyle, h.Fragment(chips...)),
 		))
 	}
@@ -485,16 +530,35 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 			heroGridStyle,
 			h.Div(
 				colStackStyle,
-				h.Span(eyebrowStyle, h.T("Go 1.25+ · MIT License · Pure WebAssembly · Zero External Deps")),
+				h.Div(h.Span(eyebrowStyle, h.T("Go 1.25+ · MIT License · Pure WebAssembly · Zero External Deps"))),
 				h.H1(heroTitleStyle, h.T("Pure-Go WebAssembly. Zero VDOM. Full-Stack Speed.")),
 				h.P(
 					subTitleStyle,
-					h.T("Build type-safe, Strict-CSP web applications from database to browser DOM in pure Go. Fine-grained reactivity, 7-layer typed CSS, streaming SSR, zero-codegen RPC, and multi-core Web Workers — running live right now inside this page."),
+					h.T("Build type-safe, Strict-CSP web applications from database to browser DOM in pure Go. Fine-grained reactivity, 7-layer typed CSS design tokens, WAAPI springs & FLIP, streaming SSR, zero-codegen RPC, and multi-core Web Workers — running live right now inside this page."),
 				),
 				h.Div(
-					colStackStyle,
+					colTightStyle,
 					copyPill("goget", "go get github.com/monstercameron/GoWebFrameWerks@v0.1.0"),
 					copyPill("goinstall", "go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.1.0"),
+					anim.Presence(
+						func(t *rx.Track) bool { return copiedCmd.Get(t) != "" },
+						sitePillTrans,
+						func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+							return h.Div(
+								bannerEmeraldStyle,
+								rowBetweenStyle,
+								h.Span(h.BindText(func(t *rx.Track) string {
+									return "Copied! (" + copiedCmd.Get(t) + ") · anim.Presence: " + phase.Get(t).String()
+								})),
+								h.Button(
+									btnSmallStyle,
+									h.Type("button"),
+									h.Click(func() { copiedCmd.Set("") }),
+									h.T("Dismiss"),
+								),
+							)
+						},
+					),
 				),
 				h.Div(
 					rowWrapStyle,
@@ -503,26 +567,61 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 					siteLink(rc, "/benchmarks", btnSecondaryStyle, h.T("View Chromium Benchmarks")),
 				),
 			),
-			// Mascot Showcase + Live Wasm Counter Pill
+			// Mascot Showcase + Live Wasm Counter & Spring Meter
 			h.Div(
 				mascotCardStyle,
 				h.Img(mascotImgStyle, h.Src("./assets/mascot.jpg"), h.Alt("GoWebFrameWerks Gopher Engineer holding a cyan prism")),
 				h.Div(
-					css.Style(css.Bg("rgba(11, 17, 32, 0.88)"), css.Border("1px solid rgba(56, 189, 248, 0.3)"), css.Radius(css.Px(12)), css.Padding(css.Rem(0.85)), css.DisplayFlex(), css.ItemsCenter(), css.JustifyBetween(), css.FlexWrap(), css.Gap(css.Rem(0.65))),
+					css.Style(
+						css.Bg(tokBg),
+						css.Border("1px solid "+tokBorderStrong),
+						css.Radius(css.Var("--fw-radius-md")),
+						css.Padding(css.Rem(0.9)),
+						css.DisplayFlex(),
+						css.FlexCol(),
+						css.Gap(css.Var("--fw-space-sm")),
+					),
 					h.Div(
-						h.Div(css.Style(css.DisplayFlex(), css.ItemsCenter(), css.Gap(css.Rem(0.45))),
-							h.Span(badgeEmeraldStyle, h.T("LIVE WASM")),
-							h.Span(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("Compiled Go Running in Browser")),
+						rowBetweenStyle,
+						h.Div(
+							colTightStyle,
+							h.Div(
+								rowWrapStyle,
+								h.Span(badgeEmeraldStyle, h.T("LIVE WASM")),
+								h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Compiled Go + Spring Physics")),
+							),
+							h.Div(
+								css.Style(css.FontMono(), css.FontSizeLG(), css.FontBold(), css.Color(tokFg)),
+								h.T("Signal = "),
+								h.Span(css.Style(css.Color(tokCyanHi)), h.TestID("hero-counter-val"), h.BindInt(heroCount.Get)),
+							),
 						),
-						h.Div(css.Style(css.FontMono(), css.FontSizeLG(), css.FontBold(), css.Color(colText), css.RawDecl("margin-top", "0.25rem")),
-							h.T("Signal = "),
-							h.Span(css.Style(css.Color("#38BDF8")), h.TestID("hero-counter-val"), h.BindInt(heroCount.Get)),
+						h.Div(
+							rowWrapStyle,
+							h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { heroCount.Update(func(n int) int { return n - 10 }) }), h.T("-10")),
+							h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { heroCount.Update(func(n int) int { return n - 1 }) }), h.T("-1")),
+							h.Button(btnPrimaryStyle, h.Type("button"), h.TestID("hero-counter-inc"), h.Click(func() { heroCount.Update(func(n int) int { return n + 1 }) }), h.T("+1")),
+							h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { heroCount.Update(func(n int) int { return n + 10 }) }), h.T("+10")),
 						),
 					),
 					h.Div(
-						rowWrapStyle,
-						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { heroCount.Update(func(n int) int { return n - 1 }) }), h.T("-1")),
-						h.Button(btnPrimaryStyle, h.Type("button"), h.TestID("hero-counter-inc"), h.Click(func() { heroCount.Update(func(n int) int { return n + 1 }) }), h.T("+1")),
+						colTightStyle,
+						h.Div(
+							rowBetweenStyle,
+							h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal → css.BindPercent")),
+							h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+								return strconv.Itoa(int(math.Round(heroSpring.Get(t)))) + "%"
+							})),
+						),
+						h.Div(
+							meterTrackStyle,
+							h.Div(
+								heroMeterFillStyle,
+								h.Role("progressbar"),
+								h.Aria("label", "Hero signal spring meter"),
+								css.BindPercent("--fw-hero-meter", heroSpring.Get),
+							),
+						),
 					),
 				),
 			),
@@ -538,6 +637,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 		h.Section(
 			colStackStyle,
 			h.Div(
+				colTightStyle,
 				h.H2(sectionTitleStyle, h.T("Six Pillars. One Cohesive Go Toolchain.")),
 				h.P(subTitleStyle, h.T("Every layer is designed for zero-reflection client builds, strict security defaults, and predictable sub-millisecond reactive updates.")),
 			),
@@ -547,16 +647,18 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 		// Interactive Code Showcase
 		h.Section(
 			cardStyle,
+			colStackStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Div(
+					colTightStyle,
 					h.H2(sectionTitleStyle, h.T("Idiomatic Go From UI to Workers")),
-					h.P(css.Style(css.FontSizeSM(), css.Color(colMuted), css.RawDecl("margin", "0.3rem 0 0 0")), h.T("No templates, no JSX compilers, no codegen build steps — just Go.")),
+					h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("No templates, no JSX compilers, no codegen build steps — just Go.")),
 				),
 				h.Div(rowWrapStyle, h.Fragment(codeTabBtns...)),
 			),
 			h.Div(
-				css.Style(css.RawDecl("margin-top", "1rem")),
+				colTightStyle,
 				h.Div(
 					rowBetweenStyle,
 					h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return activeCode(t).File })),
@@ -577,7 +679,6 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 				),
 				h.Pre(
 					codeBlockStyle,
-					css.Style(css.RawDecl("margin-top", "0.6rem")),
 					h.Code(h.BindText(func(t *rx.Track) string { return activeCode(t).Code })),
 				),
 			),
@@ -589,6 +690,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 			h.Div(
 				rowBetweenStyle,
 				h.Div(
+					colTightStyle,
 					h.H2(sectionTitleStyle, h.T("10 Graduated Interactive Examples")),
 					h.P(subTitleStyle, h.T("From a 40-line signal counter to a 1,000-row order book and multi-core SHA-256 compute workbench — click any card to run it live.")),
 				),
@@ -625,11 +727,11 @@ func renderPlayground(ctx context.Context, rc *router.Context, requestedID strin
 		sidebarItems = append(sidebarItems, siteLink(rc, "/demos/"+it.ID,
 			sidebarItemStyle,
 			h.WhenItem(isCur, css.Style(
-				css.Bg("rgba(0, 173, 216, 0.16)"),
-				css.Color("#38BDF8"),
-				css.BorderColor("rgba(0, 173, 216, 0.45)"),
+				css.Bg(tokAccentTint),
+				css.Color(tokCyanHi),
+				css.BorderColor(tokBorderStrong),
 			)),
-			h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color("#38BDF8"), css.FontBold()), h.T(it.Num)),
+			h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi), css.FontBold()), h.T(it.Num)),
 			h.Span(h.T(it.Short)),
 		))
 	}
@@ -649,8 +751,9 @@ func renderPlayground(ctx context.Context, rc *router.Context, requestedID strin
 		h.Div(
 			rowBetweenStyle,
 			h.Div(
+				colTightStyle,
 				h.H1(sectionTitleStyle, h.T("Interactive 10-Example Playground")),
-				h.P(subTitleStyle, h.T("Every demo below is compiled Go running natively inside your browser via WebAssembly + GoWebFrameWerks.")),
+				h.P(subTitleStyle, h.T("Every demo below is compiled Go running natively inside your browser via WebAssembly + typed CSS tokens + anim.")),
 			),
 			h.Div(
 				rowWrapStyle,
@@ -662,7 +765,7 @@ func renderPlayground(ctx context.Context, rc *router.Context, requestedID strin
 			playgroundLayoutStyle,
 			h.Aside(
 				sidebarCardStyle,
-				h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(colMuted), css.PaddingX(css.Rem(0.6)), css.PaddingY(css.Rem(0.35))), h.T("EXAMPLES 01 → 10")),
+				h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted), css.PaddingX(css.Rem(0.6)), css.PaddingY(css.Var("--fw-space-xs"))), h.T("EXAMPLES 01 → 10")),
 				h.Fragment(sidebarItems...),
 			),
 			h.Section(
@@ -672,9 +775,10 @@ func renderPlayground(ctx context.Context, rc *router.Context, requestedID strin
 					h.Div(
 						rowBetweenStyle,
 						h.Div(
+							colTightStyle,
 							h.Div(rowWrapStyle, h.Span(versionBadgeStyle, h.T("Example "+dm.Num)), h.Fragment(apiChips...)),
-							h.H2(css.Style(css.FontSize2XL(), css.FontBold(), css.RawDecl("margin", "0.55rem 0 0.25rem 0")), h.T(dm.Title)),
-							h.P(css.Style(css.FontSizeSM(), css.Color(colMuted), css.Margin(css.Zero)), h.T(dm.Summary)),
+							h.H2(css.Style(css.FontSize2XL(), css.FontBold(), css.Margin(css.Zero)), h.T(dm.Title)),
+							h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T(dm.Summary)),
 						),
 						h.A(
 							btnSecondaryStyle,
@@ -684,7 +788,7 @@ func renderPlayground(ctx context.Context, rc *router.Context, requestedID strin
 							h.T("Inspect Source on GitHub ↗"),
 						),
 					),
-					h.Hr(css.Style(css.WidthFull(), css.Border("none"), css.RawDecl("border-top", "1px solid "+colBorder), css.Margin(css.Zero))),
+					h.Hr(css.Style(css.WidthFull(), css.Border("none"), css.RawDecl("border-top", "1px solid "+tokBorder), css.Margin(css.Zero))),
 					dm.RenderFn(ctx),
 				),
 			),
@@ -743,7 +847,7 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 			btnSmallStyle,
 			h.Type("button"),
 			css.When(func(t *rx.Track) bool { return tab.Get(t) == tid },
-				css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE"),
+				css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi),
 			),
 			h.Click(func() { tab.Set(tid) }),
 			h.T(tb.label),
@@ -753,7 +857,8 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 	barTrackStyle := css.Style(
 		css.Flex1(),
 		css.Height(css.Px(10)),
-		css.Bg("#070C18"),
+		css.Bg(tokBg),
+		css.Border("1px solid "+tokBorder),
 		css.RadiusFull(),
 		css.Overflow("hidden"),
 	)
@@ -779,8 +884,8 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 		barLine := func(label, color string, ms float64) h.Node {
 			p := pct(ms)
 			return h.Div(
-				css.Style(css.DisplayFlex(), css.ItemsCenter(), css.Gap(css.Rem(0.6)), css.FontMono(), css.FontSizeXS()),
-				h.Span(css.Style(css.Width(css.Px(74)), css.Color(colMuted)), h.T(label)),
+				css.Style(css.DisplayFlex(), css.ItemsCenter(), css.Gap(css.Var("--fw-space-sm")), css.FontMono(), css.FontSizeXS()),
+				h.Span(css.Style(css.Width(css.Px(74)), css.Color(tokMuted)), h.T(label)),
 				h.Div(
 					barTrackStyle,
 					h.Div(
@@ -788,24 +893,26 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 						css.BindPercent("--bar-w", func(*rx.Track) float64 { return p }),
 					),
 				),
-				h.Span(css.Style(css.Width(css.Px(58)), css.TextAlign("right"), css.Color(colTextSoft)), h.T(strconv.FormatFloat(ms, 'f', 1, 64)+"ms")),
+				h.Span(css.Style(css.Width(css.Px(58)), css.TextAlign("right"), css.Color(tokFgSoft)), h.T(strconv.FormatFloat(ms, 'f', 1, 64)+"ms")),
 			)
 		}
 		return h.Div(
 			surfacePanelStyle,
+			colTightStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Div(
+					rowWrapStyle,
 					h.Strong(css.Style(css.FontSizeSM()), h.T(r.Label)),
-					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(colMuted), css.RawDecl("margin-left", "0.5rem")), h.T(r.ID)),
+					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T(r.ID)),
 				),
 				h.Span(speedBadge, h.T(strconv.FormatFloat(r.SpeedupVsR, 'f', 2, 64)+"× vs React")),
 			),
 			h.Div(
-				css.Style(css.DisplayFlex(), css.FlexCol(), css.Gap(css.Rem(0.35)), css.RawDecl("margin-top", "0.65rem")),
-				barLine("Vanilla", "#94A3B8", r.VanillaMs),
-				barLine("React 19", "#F59E0B", r.ReactMs),
-				barLine("FW 0.1.0", colCyan, r.FWMs),
+				colTightStyle,
+				barLine("Vanilla", tokMuted, r.VanillaMs),
+				barLine("React 19", tokAmber, r.ReactMs),
+				barLine("FW 0.1.0", tokCyan, r.FWMs),
 			),
 		)
 	}
@@ -814,8 +921,9 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 		colStackStyle,
 		head.Title("Real-Chromium Benchmarks"),
 		h.Div(
-			h.Span(eyebrowStyle, h.T(benchTimestamp)),
-			h.H1(css.Style(sectionTitleStyle, css.RawDecl("margin-top", "0.65rem")), h.T("Honest 3-Way Chromium Benchmarks")),
+			colTightStyle,
+			h.Div(h.Span(eyebrowStyle, h.T(benchTimestamp))),
+			h.H1(sectionTitleStyle, h.T("Honest 3-Way Chromium Benchmarks")),
 			h.P(subTitleStyle, h.T("Measured in headless Chromium with identical DOM checksum verification (23/23 parity) against Vanilla JS (physical ceiling) and fair React.memo React 19.2.4. Per AGENTS.md §3.4, we lead transparently with the Mount / First-Paint Subset.")),
 		),
 		// Executive Summary Callouts
@@ -823,21 +931,24 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 			grid3Style,
 			h.Div(
 				cardStyle,
-				h.Span(badgeAmberStyle, h.T("MOUNT / FIRST-PAINT SUBSET (7)")),
-				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color("#FBBF24"), css.RawDecl("margin", "0.5rem 0 0.25rem 0")), h.T("0.57× vs React · 3.26× vs Vanilla")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(colMuted), css.Margin(css.Zero)), h.T("Honest v0.1.0 (0.x) tradeoff: bulk 1k-row Wasm initial mount currently lags native JS (94.6 ms vs 54.3 ms React / 41.7 ms Vanilla). Closing this mount gap is our primary pre-1.0 priority.")),
+				colTightStyle,
+				h.Div(h.Span(badgeAmberStyle, h.T("MOUNT / FIRST-PAINT SUBSET (7)"))),
+				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokAmberHi)), h.T("0.57× vs React · 3.26× vs Vanilla")),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Honest v0.1.0 (0.x) tradeoff: bulk 1k-row Wasm initial mount currently lags native JS (94.6 ms vs 54.3 ms React / 41.7 ms Vanilla). Closing this mount gap is our primary pre-1.0 priority.")),
 			),
 			h.Div(
 				cardStyle,
-				h.Span(badgeEmeraldStyle, h.T("FINE-GRAINED & KEYED UPDATES")),
-				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color("#34D399"), css.RawDecl("margin", "0.5rem 0 0.25rem 0")), h.T("Up to 8.58× Faster Than React")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(colMuted), css.Margin(css.Zero)), h.T("Zero VDOM diffing matches Vanilla JS on 1k-row select (12.7 ms) & update-10th (12.3 ms), and beats fair React.memo React: 8.58× swap, 4.0× refresh, 3.5× deep leaf, 2.58× enterprise subtree.")),
+				colTightStyle,
+				h.Div(h.Span(badgeEmeraldStyle, h.T("FINE-GRAINED & KEYED UPDATES"))),
+				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokEmeraldHi)), h.T("Up to 8.58× Faster Than React")),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Zero VDOM diffing matches Vanilla JS on 1k-row select (12.7 ms) & update-10th (12.3 ms), and beats fair React.memo React: 8.58× swap, 4.0× refresh, 3.5× deep leaf, 2.58× enterprise subtree.")),
 			),
 			h.Div(
 				cardStyle,
-				h.Span(chipStyle, h.T("VERIFIED DOM PARITY")),
-				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color("#38BDF8"), css.RawDecl("margin", "0.5rem 0 0.25rem 0")), h.T("23 / 23 Identical Checksums")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(colMuted), css.Margin(css.Zero)), h.T("Every single scenario runs a TreeWalker FNV-1a checksum over tags, classes, data-* attributes, and text nodes across Vanilla, React, and FW.")),
+				colTightStyle,
+				h.Div(h.Span(chipStyle, h.T("VERIFIED DOM PARITY"))),
+				h.Div(css.Style(css.FontMono(), css.FontSize2XL(), css.FontBold(), css.Color(tokCyanHi)), h.T("23 / 23 Identical Checksums")),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Every single scenario runs a TreeWalker FNV-1a checksum over tags, classes, data-* attributes, and text nodes across Vanilla, React, and FW.")),
 			),
 		),
 		// Filter Tabs
@@ -889,7 +1000,8 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 		// Full 23-Row Reference Table
 		h.Div(
 			cardStyle,
-			h.H3(css.Style(css.Margin(css.Zero), css.FontSizeLG(), css.RawDecl("margin-bottom", "0.75rem")), h.T("Full 23-Scenario Headless Chromium Matrix (Lower ms is Better)")),
+			colStackStyle,
+			h.H3(css.Style(css.Margin(css.Zero), css.FontSizeLG()), h.T("Full 23-Scenario Headless Chromium Matrix (Lower ms is Better)")),
 			h.Div(
 				tableWrapStyle,
 				h.Table(
@@ -913,18 +1025,18 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 							if r.IsMountSubset {
 								subset = "mount"
 							}
-							ratioColor := colTextSoft
+							ratioColor := tokFgSoft
 							if r.SpeedupVsR >= 1.5 {
-								ratioColor = "#34D399"
+								ratioColor = tokEmeraldHi
 							} else if r.SpeedupVsR < 1.0 {
-								ratioColor = "#FB7185"
+								ratioColor = tokRoseHi
 							}
 							trs = append(trs, h.Tr(
 								h.Td(tdStyle, h.T(r.ID)),
 								h.Td(tdStyle, h.Span(chipStyle, h.T(subset))),
 								h.Td(tdStyle, h.T(strconv.FormatFloat(r.VanillaMs, 'f', 1, 64))),
 								h.Td(tdStyle, h.T(strconv.FormatFloat(r.ReactMs, 'f', 1, 64))),
-								h.Td(tdStyle, css.Style(css.Color("#38BDF8"), css.FontBold()), h.T(strconv.FormatFloat(r.FWMs, 'f', 1, 64))),
+								h.Td(tdStyle, css.Style(css.Color(tokCyanHi), css.FontBold()), h.T(strconv.FormatFloat(r.FWMs, 'f', 1, 64))),
 								h.Td(tdStyle, css.Style(css.Color(ratioColor), css.FontBold()), h.T(strconv.FormatFloat(r.SpeedupVsR, 'f', 2, 64)+"×")),
 								h.Td(tdStyle, h.Int(r.DomNodes)),
 								h.Td(tdStyle, h.Span(badgeEmeraldStyle, h.T("OK"))),
@@ -951,7 +1063,7 @@ func architecturePage(_ context.Context, _ *router.Context) h.Node {
 		{"Layer 5 · Tooling & AI", "cmd/fw · devtools · testkit", "HMR dev server, MCP server, bundle size budgets, headless full-stack test harness, leak assertions."},
 		{"Layer 4 · Platform Suites", "rpc · parallel · anim · virtual · validate · i18n · web/*", "Zero-codegen RPC + gRPC-WS, multi-core Web Workers, WAAPI/FLIP/Springs, 10k virtual lists, IDB/PWA/Storage."},
 		{"Layer 3 · App & Delivery", "app · router · head · a11y · flags", "SSR + Streaming SSR, HTTP/2 & HTTP/3 delivery, Go 1.22+ ServeMux router, hydration & Strict CSP nonces."},
-		{"Layer 2 · UI & Styling", "h · css · sanitize", "Typed HTML/SVG builders, 7-layer @layer CSS engine with 64-bit hashes, URL/attr/HTML sanitization."},
+		{"Layer 2 · UI & Styling", "h · css · sanitize", "Typed HTML/SVG builders, 7-layer @layer CSS engine with RootVars/Theme design tokens, URL/attr/HTML sanitization."},
 		{"Layer 1 · Reactive Core", "rx · internal/view · internal/errcode", "Fine-grained Signals, Memos, KeyedList, O(1) Selector, Owner disposal tree, canonical FW-* error codes."},
 		{"Layer 0 · Browser Bridge", "window.__FW_DOM__ · pure syscall/js fallback", "Compact Strict-CSP command-buffer bridge (<template> bulk mount + typed-array ops) with pure-Go DOM fallback."},
 	}
@@ -960,13 +1072,14 @@ func architecturePage(_ context.Context, _ *router.Context) h.Node {
 	for _, l := range stackLayers {
 		layerNodes = append(layerNodes, h.Div(
 			surfacePanelStyle,
-			css.Style(css.RawDecl("border-inline-start", "4px solid #00ADD8")),
+			colTightStyle,
+			css.Style(css.RawDecl("border-inline-start", "4px solid "+tokCyan)),
 			h.Div(
 				rowBetweenStyle,
-				h.Strong(css.Style(css.FontSizeSM(), css.Color(colText)), h.T(l.tier)),
+				h.Strong(css.Style(css.FontSizeSM(), css.Color(tokFg)), h.T(l.tier)),
 				h.Span(chipStyle, h.T(l.pkgs)),
 			),
-			h.P(css.Style(css.FontSizeXS(), css.Color(colMuted), css.RawDecl("margin", "0.4rem 0 0 0")), h.T(l.notes)),
+			h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T(l.notes)),
 		))
 	}
 
@@ -983,8 +1096,9 @@ func architecturePage(_ context.Context, _ *router.Context) h.Node {
 	for _, s := range secItems {
 		secNodes = append(secNodes, h.Div(
 			cardStyle,
-			h.H3(css.Style(css.FontSizeBase(), css.FontBold(), css.RawDecl("margin", "0 0 0.4rem 0"), css.Color("#38BDF8")), h.T(s.title)),
-			h.P(css.Style(css.FontSizeSM(), css.Color(colMuted), css.LineHeight("1.55"), css.Margin(css.Zero)), h.T(s.body)),
+			colTightStyle,
+			h.H3(css.Style(css.FontSizeBase(), css.FontBold(), css.Margin(css.Zero), css.Color(tokCyanHi)), h.T(s.title)),
+			h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.LineHeight("1.55"), css.Margin(css.Zero)), h.T(s.body)),
 		))
 	}
 
@@ -992,13 +1106,15 @@ func architecturePage(_ context.Context, _ *router.Context) h.Node {
 		colStackStyle,
 		head.Title("Architecture & Security"),
 		h.Div(
-			h.Span(eyebrowStyle, h.T("Acyclic DAG · Zero External Deps · Zero-Reflect Wasm")),
-			h.H1(css.Style(sectionTitleStyle, css.RawDecl("margin-top", "0.65rem")), h.T("Architecture & Dependency Discipline")),
+			colTightStyle,
+			h.Div(h.Span(eyebrowStyle, h.T("Acyclic DAG · Zero External Deps · Zero-Reflect Wasm"))),
+			h.H1(sectionTitleStyle, h.T("Architecture & Dependency Discipline")),
 			h.P(subTitleStyle, h.T("Root go.mod contains zero third-party require entries. Core client Wasm packages import zero reflect, regexp, fmt, net/http, or html/template — keeping binaries lean and TinyGo-compatible.")),
 		),
 		h.Div(
 			cardStyle,
-			h.H2(css.Style(css.FontSizeXL(), css.FontBold(), css.RawDecl("margin", "0 0 0.9rem 0")), h.T("Layered Package Stack")),
+			colStackStyle,
+			h.H2(css.Style(css.FontSizeXL(), css.FontBold(), css.Margin(css.Zero)), h.T("Layered Package Stack")),
 			h.Div(colStackStyle, h.Fragment(layerNodes...)),
 		),
 		h.Div(
@@ -1008,8 +1124,9 @@ func architecturePage(_ context.Context, _ *router.Context) h.Node {
 		),
 		h.Div(
 			cardStyle,
-			h.H2(css.Style(css.FontSizeXL(), css.FontBold(), css.RawDecl("margin", "0 0 0.65rem 0")), h.T("Deep-Dive Technical Documentation")),
-			h.P(css.Style(css.FontSizeSM(), css.Color(colMuted), css.RawDecl("margin", "0 0 1rem 0")), h.T("Explore the full guides, canonical v1.0 specification, error code registry, and LLM context manifest on GitHub.")),
+			colStackStyle,
+			h.H2(css.Style(css.FontSizeXL(), css.FontBold(), css.Margin(css.Zero)), h.T("Deep-Dive Technical Documentation")),
+			h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Explore the full guides, canonical v1.0 specification, error code registry, and LLM context manifest on GitHub.")),
 			h.Div(
 				rowWrapStyle,
 				h.A(btnPrimaryStyle, h.Href(docsURL), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T("Documentation Hub ↗")),

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
@@ -17,7 +19,7 @@ import (
 )
 
 // -----------------------------------------------------------------------------
-// Demo 01: Minimal Reactive Counter
+// Demo 01: Minimal Reactive Counter + Spring Meter + Presence Milestone
 // -----------------------------------------------------------------------------
 
 var (
@@ -25,17 +27,21 @@ var (
 		css.FontMono(),
 		css.FontBold(),
 		css.FontSize(css.Rem(3.5)),
-		css.Color("#38BDF8"),
+		css.Color(tokCyanHi),
 		css.LineHeight("1.1"),
 	)
 	d1StatBoxStyle = css.Style(
-		css.Bg(colCanvas),
-		css.Border("1px solid "+colBorder),
-		css.Radius(css.Px(10)),
+		css.Bg(tokBg),
+		css.Border("1px solid "+tokBorder),
+		css.Radius(css.Var("--fw-radius-md")),
 		css.Padding(css.Rem(0.85)),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.25)),
+		css.Gap(css.Var("--fw-space-xs")),
+	)
+	d1MeterFillStyle = css.Style(
+		meterFillBaseStyle,
+		css.Width(css.Length("var(--site-d1-pct, 0%)")),
 	)
 )
 
@@ -59,6 +65,14 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 		return "odd · " + sign
 	})
 
+	countSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
+		mag := math.Abs(float64(count.Get(t))) * 4.0
+		if mag > 100 {
+			return 100
+		}
+		return mag
+	})
+
 	steps := []int{1, 5, 10, 25}
 	stepBtns := make([]h.Item, 0, len(steps))
 	for _, s := range steps {
@@ -67,7 +81,7 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 			btnSmallStyle,
 			h.Type("button"),
 			css.When(func(t *rx.Track) bool { return step.Get(t) == sv },
-				css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE"),
+				css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi),
 			),
 			h.Click(func() { step.Set(sv) }),
 			h.T("±"+strconv.Itoa(sv)),
@@ -78,11 +92,40 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 		colStackStyle,
 		h.Div(
 			surfacePanelStyle,
+			colStackStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Div(
-					h.P(css.Style(css.FontSizeXS(), css.Color(colMuted), css.Margin(css.Zero)), h.T("rx.Signal[int]")),
-					h.Div(d1HeroNumStyle, h.TestID("demo01-count"), h.BindInt(count.Get)),
+					colTightStyle,
+					h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("rx.Signal[int]")),
+					h.Div(
+						rowWrapStyle,
+						h.Div(d1HeroNumStyle, h.TestID("demo01-count"), h.BindInt(count.Get)),
+						anim.Presence(
+							func(t *rx.Track) bool { return count.Get(t) != 0 },
+							sitePillTrans,
+							func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+								return h.Span(
+									badgeEmeraldStyle,
+									css.When(func(t *rx.Track) bool { return count.Get(t) < 0 },
+										css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
+									),
+									h.BindText(func(t *rx.Track) string {
+										v := count.Get(t)
+										label := "Non-Zero Active"
+										if v >= 25 {
+											label = "Milestone 25+!"
+										} else if v >= 10 {
+											label = "Milestone 10+"
+										} else if v <= -10 {
+											label = "Sub-Zero -10"
+										}
+										return label + " · " + phase.Get(t).String()
+									}),
+								)
+							},
+						),
+					),
 				),
 				h.Div(
 					rowWrapStyle,
@@ -115,22 +158,41 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 					),
 				),
 			),
+			h.Div(
+				colTightStyle,
+				h.Div(
+					rowBetweenStyle,
+					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Magnitude Meter (css.BindPercent)")),
+					h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+						return strconv.Itoa(int(math.Round(countSpring.Get(t)))) + "%"
+					})),
+				),
+				h.Div(
+					meterTrackStyle,
+					h.Div(
+						d1MeterFillStyle,
+						h.Role("progressbar"),
+						h.Aria("label", "Counter magnitude spring meter"),
+						css.BindPercent("--site-d1-pct", countSpring.Get),
+					),
+				),
+			),
 		),
 		h.Div(
 			grid3Style,
 			h.Div(
 				d1StatBoxStyle,
-				h.Span(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("rx.Memo Doubled")),
-				h.Span(css.Style(css.FontMono(), css.FontSizeXL(), css.FontBold(), css.Color(colText)), h.TestID("demo01-doubled"), h.BindInt(doubled.Get)),
+				h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("rx.Memo Doubled")),
+				h.Span(css.Style(css.FontMono(), css.FontSizeXL(), css.FontBold(), css.Color(tokFg)), h.TestID("demo01-doubled"), h.BindInt(doubled.Get)),
 			),
 			h.Div(
 				d1StatBoxStyle,
-				h.Span(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("rx.Memo Parity")),
-				h.Span(css.Style(css.FontMono(), css.FontSizeBase(), css.FontSemibold(), css.Color("#34D399")), h.BindText(parity.Get)),
+				h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("rx.Memo Parity")),
+				h.Span(css.Style(css.FontMono(), css.FontSizeBase(), css.FontSemibold(), css.Color(tokEmeraldHi)), h.BindText(parity.Get)),
 			),
 			h.Div(
 				d1StatBoxStyle,
-				h.Span(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("Step Granularity")),
+				h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Step Granularity")),
 				h.Div(rowWrapStyle, h.Fragment(stepBtns...)),
 			),
 		),
@@ -138,7 +200,7 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 }
 
 // -----------------------------------------------------------------------------
-// Demo 02: Todo List + 7-Layer Typed CSS
+// Demo 02: Todo List + 7-Layer Typed CSS + anim.ForFLIP + anim.Presence
 // -----------------------------------------------------------------------------
 
 type demoTodoFilter uint8
@@ -167,20 +229,9 @@ type demoTodoItem struct {
 }
 
 var (
-	d2TrackStyle = css.Style(
-		css.WidthFull(),
-		css.Height(css.Px(10)),
-		css.Bg("#0B1120"),
-		css.Border("1px solid "+colBorder),
-		css.RadiusFull(),
-		css.Overflow("hidden"),
-	)
 	d2FillStyle = css.Style(
-		css.HeightFull(),
+		meterFillBaseStyle,
 		css.Width(css.Length("var(--site-todo-pct, 0%)")),
-		css.RawDecl("background", "linear-gradient(90deg, #00ADD8, #10B981)"),
-		css.RadiusFull(),
-		css.Transition("width 220ms ease"),
 	)
 	d2ListStyle = css.Style(
 		css.ListStyle("none"),
@@ -188,18 +239,19 @@ var (
 		css.Margin(css.Zero),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.5)),
+		css.Gap(css.Var("--fw-space-sm")),
+		css.Position("relative"),
 	)
 	d2RowStyle = css.Style(
 		css.DisplayFlex(),
 		css.ItemsCenter(),
 		css.JustifyBetween(),
-		css.Gap(css.Rem(0.75)),
+		css.Gap(css.Var("--fw-space-sm")),
 		css.PaddingX(css.Rem(0.85)),
-		css.PaddingY(css.Rem(0.65)),
-		css.Radius(css.Px(10)),
-		css.Bg(colCanvas),
-		css.Border("1px solid "+colBorder),
+		css.PaddingY(css.Var("--fw-space-sm")),
+		css.Radius(css.Var("--fw-radius-md")),
+		css.Bg(tokBg),
+		css.Border("1px solid "+tokBorder),
 	)
 )
 
@@ -207,12 +259,15 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 	var nextID atomic.Int64
 	nextID.Store(4)
 
-	items := rx.NewKeyedList([]demoTodoItem{
+	initialItems := []demoTodoItem{
 		{ID: 1, Title: "Compile GoWebFrameWerks to pure Wasm", Completed: true},
-		{ID: 2, Title: "Style with 7-layer typed css.Style & css.When", Completed: true},
-		{ID: 3, Title: "Filter rows in O(1) with rx.Selector", Completed: false},
-		{ID: 4, Title: "Bind progress bar via Strict-CSP css.BindPercent", Completed: false},
-	}, func(it demoTodoItem) int { return it.ID })
+		{ID: 2, Title: "Style with CSS design tokens & css.When", Completed: true},
+		{ID: 3, Title: "Animate reorders & removals with anim.ForFLIP", Completed: false},
+		{ID: 4, Title: "Drive progress bar via spring css.BindPercent", Completed: false},
+	}
+
+	items := rx.NewKeyedList(initialItems, func(it demoTodoItem) int { return it.ID })
+	visibleItems := rx.NewKeyedList(initialItems, func(it demoTodoItem) int { return it.ID })
 
 	filter := rx.New(demoFilterAll)
 	filterSel := rx.NewSelector(ctx, filter.Get)
@@ -238,16 +293,20 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 		}
 		return float64(completed.Get(t)) * 100.0 / float64(tot)
 	})
+	progressSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, progressPct.Get)
 
-	matches := func(t *rx.Track, it demoTodoItem) bool {
-		if filterSel.Is(t, demoFilterAll) {
-			return true
+	rx.Watch(ctx, func(t *rx.Track) {
+		all := items.All(t)
+		fAll := filterSel.Is(t, demoFilterAll)
+		fActive := filterSel.Is(t, demoFilterActive)
+		out := make([]demoTodoItem, 0, len(all))
+		for _, it := range all {
+			if fAll || (fActive && !it.Completed) || (!fActive && !fAll && it.Completed) {
+				out = append(out, it)
+			}
 		}
-		if filterSel.Is(t, demoFilterActive) {
-			return !it.Completed
-		}
-		return it.Completed
-	}
+		visibleItems.SetAll(out)
+	})
 
 	addDraft := func() {
 		title := strings.TrimSpace(draft.Peek())
@@ -268,7 +327,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 			h.Role("tab"),
 			css.When(
 				func(t *rx.Track) bool { return filterSel.Is(t, f) },
-				css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE"),
+				css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi),
 			),
 			h.Click(func() { filter.Set(f) }),
 			h.T(f.String()),
@@ -279,8 +338,8 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 		colStackStyle,
 		h.Div(
 			rowBetweenStyle,
-			h.Span(css.Style(css.FontSizeSM(), css.Color(colTextSoft)), h.BindText(func(t *rx.Track) string {
-				return strconv.Itoa(completed.Get(t)) + " of " + strconv.Itoa(total.Get(t)) + " completed (" + strconv.Itoa(int(progressPct.Get(t))) + "%)"
+			h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.BindText(func(t *rx.Track) string {
+				return strconv.Itoa(completed.Get(t)) + " of " + strconv.Itoa(total.Get(t)) + " completed (" + strconv.Itoa(int(math.Round(progressPct.Get(t)))) + "%)"
 			})),
 			h.Span(badgeEmeraldStyle, h.BindText(func(t *rx.Track) string {
 				rem := remaining.Get(t)
@@ -291,16 +350,37 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 			})),
 		),
 		h.Div(
-			d2TrackStyle,
+			meterTrackStyle,
 			h.Div(
 				d2FillStyle,
 				h.Role("progressbar"),
 				h.Aria("label", "Todo completion progress"),
-				css.BindPercent("--site-todo-pct", progressPct.Get),
+				css.BindPercent("--site-todo-pct", progressSpring.Get),
 			),
 		),
+		anim.Presence(
+			func(t *rx.Track) bool {
+				return total.Get(t) == 0 || remaining.Get(t) == 0
+			},
+			siteBannerTrans,
+			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerEmeraldStyle,
+					rowBetweenStyle,
+					h.Span(h.BindText(func(t *rx.Track) string {
+						if total.Get(t) == 0 {
+							return "Queue empty — add a task below to animate it in via anim.ForFLIP."
+						}
+						return "All tasks completed! 100% done."
+					})),
+					h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+						return "presence: " + phase.Get(t).String()
+					})),
+				)
+			},
+		),
 		h.Form(
-			css.Style(css.DisplayFlex(), css.Gap(css.Rem(0.5))),
+			css.Style(css.DisplayFlex(), css.Gap(css.Var("--fw-space-sm"))),
 			h.OnSubmit(func(ev h.Event) {
 				ev.PreventDefault()
 				addDraft()
@@ -324,68 +404,78 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 				filterTab(demoFilterActive),
 				filterTab(demoFilterCompleted),
 			),
-			h.If(func(t *rx.Track) bool { return completed.Get(t) > 0 }, func(_ context.Context) h.Node {
-				return h.Button(
+			h.Div(
+				rowWrapStyle,
+				h.Button(
 					btnSmallStyle,
 					h.Type("button"),
 					h.Click(func() {
-						all := items.PeekAll()
-						keep := make([]demoTodoItem, 0, len(all))
-						for _, it := range all {
-							if !it.Completed {
-								keep = append(keep, it)
-							}
+						cur := items.PeekAll()
+						for i, j := 0, len(cur)-1; i < j; i, j = i+1, j-1 {
+							cur[i], cur[j] = cur[j], cur[i]
 						}
-						items.SetAll(keep)
+						items.SetAll(cur)
 					}),
-					h.T("Clear Completed"),
-				)
-			}),
+					h.T("Reverse FLIP"),
+				),
+				h.If(func(t *rx.Track) bool { return completed.Get(t) > 0 }, func(_ context.Context) h.Node {
+					return h.Button(
+						btnSmallStyle,
+						h.Type("button"),
+						h.Click(func() {
+							all := items.PeekAll()
+							keep := make([]demoTodoItem, 0, len(all))
+							for _, it := range all {
+								if !it.Completed {
+									keep = append(keep, it)
+								}
+							}
+							items.SetAll(keep)
+						}),
+						h.T("Clear Completed"),
+					)
+				}),
+			),
 		),
 		h.Ul(
 			d2ListStyle,
-			h.For(items, func(_ context.Context, item rx.Read[demoTodoItem], _ rx.Read[int]) h.Node {
-				return h.If(
-					func(t *rx.Track) bool { return matches(t, item.Get(t)) },
-					func(rowCtx context.Context) h.Node {
-						initVal := item.Peek()
-						id := initVal.ID
-						chkID := a11y.UseID(rowCtx, "todo-chk")
-						checked := rx.New(initVal.Completed)
-						rx.Watch(rowCtx, func(t *rx.Track) {
-							checked.Set(item.Get(t).Completed)
-						})
-						return h.Li(
-							d2RowStyle,
-							css.When(func(t *rx.Track) bool { return item.Get(t).Completed }, css.Bg("rgba(15, 23, 42, 0.55)")),
-							h.Label(
-								css.Style(css.DisplayFlex(), css.ItemsCenter(), css.Gap(css.Rem(0.65)), css.Flex1(), css.CursorPointer()),
-								h.HtmlFor(chkID),
-								h.Input(
-									h.ID(chkID),
-									h.Type("checkbox"),
-									h.BindChecked(checked),
-									h.OnChange(func(ev h.Event) {
-										items.UpdateKey(id, func(it *demoTodoItem) { it.Completed = ev.Checked() })
-									}),
-								),
-								h.Span(
-									css.Style(css.FontSizeSM(), css.Color(colText)),
-									css.When(func(t *rx.Track) bool { return item.Get(t).Completed },
-										css.TextDecoration("line-through"),
-										css.Color(colMuted),
-									),
-									h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
-								),
+			anim.ForFLIP(visibleItems, siteFlipOpts, func(rowCtx context.Context, item rx.Read[demoTodoItem], _ rx.Read[int]) h.Node {
+				initVal := item.Peek()
+				id := initVal.ID
+				chkID := a11y.UseID(rowCtx, "todo-chk")
+				checked := rx.New(initVal.Completed)
+				rx.Watch(rowCtx, func(t *rx.Track) {
+					checked.Set(item.Get(t).Completed)
+				})
+				return h.Li(
+					d2RowStyle,
+					css.When(func(t *rx.Track) bool { return item.Get(t).Completed }, css.Bg(tokSurfaceAlt)),
+					h.Label(
+						css.Style(css.DisplayFlex(), css.ItemsCenter(), css.Gap(css.Var("--fw-space-sm")), css.Flex1(), css.CursorPointer()),
+						h.HtmlFor(chkID),
+						h.Input(
+							h.ID(chkID),
+							h.Type("checkbox"),
+							h.BindChecked(checked),
+							h.OnChange(func(ev h.Event) {
+								items.UpdateKey(id, func(it *demoTodoItem) { it.Completed = ev.Checked() })
+							}),
+						),
+						h.Span(
+							css.Style(css.FontSizeSM(), css.Color(tokFg)),
+							css.When(func(t *rx.Track) bool { return item.Get(t).Completed },
+								css.TextDecoration("line-through"),
+								css.Color(tokMuted),
 							),
-							h.Button(
-								btnDangerStyle,
-								h.Type("button"),
-								h.Click(func() { items.RemoveKey(id) }),
-								h.T("Remove"),
-							),
-						)
-					},
+							h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+						),
+					),
+					h.Button(
+						btnDangerStyle,
+						h.Type("button"),
+						h.Click(func() { items.RemoveKey(id) }),
+						h.T("Remove"),
+					),
 				)
 			}),
 		),
@@ -393,7 +483,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 }
 
 // -----------------------------------------------------------------------------
-// Demo 03: Typed Forms, Validation & Server 422 ApplyRPCError
+// Demo 03: Typed Forms, Validation & Server 422 + Spring Completion + Presence
 // -----------------------------------------------------------------------------
 
 type demoSignupData struct {
@@ -442,6 +532,11 @@ type demoServer422Error struct {
 func (e demoServer422Error) Error() string                  { return e.msg }
 func (e demoServer422Error) FieldErrors() map[string]string { return e.fields }
 
+var d3MeterFillStyle = css.Style(
+	meterFillBaseStyle,
+	css.Width(css.Length("var(--site-form-pct, 0%)")),
+)
+
 func renderDemo03Forms(ctx context.Context) h.Node {
 	initial := demoSignupData{Age: 24}
 	form := validate.NewForm(ctx, initial, demoSignupSchema)
@@ -455,6 +550,30 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 	submitted := rx.New(false)
 	statusMsg := rx.New("")
 	a11yLog := rx.New("Screen-reader live region ready.")
+
+	completionPct := rx.NewMemo(ctx, func(t *rx.Track) float64 {
+		done := 0
+		if len(strings.TrimSpace(nameSig.Get(t))) >= 2 {
+			done++
+		}
+		if strings.Contains(strings.TrimSpace(emailSig.Get(t)), "@") {
+			done++
+		}
+		if len(passSig.Get(t)) >= 8 {
+			done++
+		}
+		if age, err := strconv.Atoi(strings.TrimSpace(ageSig.Get(t))); err == nil && age >= 18 && age <= 120 {
+			done++
+		}
+		if roleSig.Get(t) != "" {
+			done++
+		}
+		if termsSig.Get(t) {
+			done++
+		}
+		return float64(done) * 100.0 / 6.0
+	})
+	completionSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, completionPct.Get)
 
 	syncFields := func() {
 		form.SetField("name", nameSig.Peek())
@@ -506,7 +625,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 			return h.P(
 				h.ID(errID),
 				h.Role("alert"),
-				css.Style(css.Color("#FB7185"), css.FontSizeXS(), css.Margin(css.Zero)),
+				css.Style(css.Color(tokRoseHi), css.FontSizeXS(), css.Margin(css.Zero)),
 				h.BindText(func(t *rx.Track) string { return form.FieldError(field).Get(t) }),
 			)
 		})
@@ -515,11 +634,11 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 		id := a11y.UseID(ctx, "d3-"+field)
 		errID := a11y.UseID(ctx, "d3-"+field+"-err")
 		return h.Div(
-			css.Style(css.DisplayFlex(), css.FlexCol(), css.Gap(css.Rem(0.3))),
-			h.Label(css.Style(css.FontSizeXS(), css.FontSemibold(), css.Color(colTextSoft)), h.HtmlFor(id), h.T(label)),
+			colTightStyle,
+			h.Label(css.Style(css.FontSizeXS(), css.FontSemibold(), css.Color(tokFgSoft)), h.HtmlFor(id), h.T(label)),
 			h.Input(
 				inputDarkStyle,
-				css.When(hasErr(field), css.BorderColor(colRose), css.Bg("rgba(244, 63, 94, 0.08)")),
+				css.When(hasErr(field), css.BorderColor(tokRose), css.Bg(tokRoseTint)),
 				h.ID(id),
 				h.Name(field),
 				h.Type(typ),
@@ -549,6 +668,26 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 
 	return h.Div(
 		colStackStyle,
+		h.Div(
+			surfacePanelStyle,
+			colTightStyle,
+			h.Div(
+				rowBetweenStyle,
+				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Form Completion Meter")),
+				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+					return strconv.Itoa(int(math.Round(completionPct.Get(t)))) + "% ready"
+				})),
+			),
+			h.Div(
+				meterTrackStyle,
+				h.Div(
+					d3MeterFillStyle,
+					h.Role("progressbar"),
+					h.Aria("label", "Form completion progress"),
+					css.BindPercent("--site-form-pct", completionSpring.Get),
+				),
+			),
+		),
 		h.Div(
 			rowWrapStyle,
 			h.Button(
@@ -597,11 +736,11 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 			h.Div(
 				grid2Style,
 				h.Div(
-					css.Style(css.DisplayFlex(), css.FlexCol(), css.Gap(css.Rem(0.3))),
-					h.Label(css.Style(css.FontSizeXS(), css.FontSemibold(), css.Color(colTextSoft)), h.HtmlFor(roleID), h.T("Role")),
+					colTightStyle,
+					h.Label(css.Style(css.FontSizeXS(), css.FontSemibold(), css.Color(tokFgSoft)), h.HtmlFor(roleID), h.T("Role")),
 					h.Select(
 						inputDarkStyle,
-						css.When(hasErr("role"), css.BorderColor(colRose)),
+						css.When(hasErr("role"), css.BorderColor(tokRose)),
 						h.ID(roleID),
 						h.BindSelect(roleSig),
 						h.Aria("describedby", roleErrID),
@@ -618,9 +757,9 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 					renderErr("role", roleErrID),
 				),
 				h.Div(
-					css.Style(css.DisplayFlex(), css.FlexCol(), css.JustifyCenter(), css.Gap(css.Rem(0.35))),
+					css.Style(css.DisplayFlex(), css.FlexCol(), css.JustifyCenter(), css.Gap(css.Var("--fw-space-xs"))),
 					h.Label(
-						css.Style(css.DisplayFlex(), css.ItemsCenter(), css.Gap(css.Rem(0.55)), css.FontSizeSM(), css.Color(colTextSoft), css.CursorPointer()),
+						css.Style(css.DisplayFlex(), css.ItemsCenter(), css.Gap(css.Var("--fw-space-sm")), css.FontSizeSM(), css.Color(tokFgSoft), css.CursorPointer()),
 						h.HtmlFor(termsID),
 						h.Input(
 							h.ID(termsID),
@@ -662,36 +801,35 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 					h.T("Reset"),
 				),
 			),
-			h.If(func(t *rx.Track) bool { return statusMsg.Get(t) != "" }, func(_ context.Context) h.Node {
-				return h.Div(
-					h.Role("status"),
-					css.Style(
-						css.Padding(css.Rem(0.8)),
-						css.Radius(css.Px(10)),
-						css.FontSizeSM(),
-						css.Bg("rgba(244, 63, 94, 0.14)"),
-						css.Color("#FDA4AF"),
-						css.Border("1px solid rgba(244, 63, 94, 0.4)"),
-					),
-					css.When(submitted.Get,
-						css.Bg("rgba(16, 185, 129, 0.14)"),
-						css.Color("#6EE7B7"),
-						css.BorderColor("rgba(16, 185, 129, 0.45)"),
-					),
-					h.BindText(statusMsg.Get),
-				)
-			}),
+			anim.Presence(
+				func(t *rx.Track) bool { return statusMsg.Get(t) != "" },
+				siteBannerTrans,
+				func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+					return h.Div(
+						h.Role("status"),
+						bannerRoseStyle,
+						rowBetweenStyle,
+						css.When(submitted.Get,
+							css.Bg(tokEmeraldTint),
+							css.Color(tokEmeraldHi),
+							css.BorderColor(tokEmerald),
+						),
+						h.Span(h.BindText(statusMsg.Get)),
+						h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
+					)
+				},
+			),
 			h.Div(
-				css.Style(css.FontMono(), css.FontSizeXS(), css.Color(colMuted)),
+				css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)),
 				h.T("a11y.Announce live log: "),
-				h.Span(css.Style(css.Color("#7DD3FC")), h.BindText(a11yLog.Get)),
+				h.Span(css.Style(css.Color(tokCyanHi)), h.BindText(a11yLog.Get)),
 			),
 		),
 	)
 }
 
 // -----------------------------------------------------------------------------
-// Demo 04: i18n, CLDR Plurals & RTL Dashboard
+// Demo 04: i18n, CLDR Plurals & RTL Dashboard + Spring Gauge + Presence + MotionPref
 // -----------------------------------------------------------------------------
 
 func newSiteI18nBundle() *i18n.Bundle {
@@ -801,7 +939,20 @@ func newSiteI18nBundle() *i18n.Bundle {
 	return b
 }
 
-var siteI18nBundle = newSiteI18nBundle()
+var (
+	siteI18nBundle    = newSiteI18nBundle()
+	d4AlertFillStyle  = css.Style(meterFillBaseStyle, css.Width(css.Length("var(--site-i18n-alert-pct, 12%)")))
+	d4MetricCardStyle = css.Style(
+		css.Bg(tokBg),
+		css.Border("1px solid "+tokBorder),
+		css.Radius(css.Var("--fw-radius-md")),
+		css.Padding(css.Rem(0.95)),
+		css.RawDecl("border-inline-start", "4px solid "+tokCyan),
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--fw-space-xs")),
+	)
+)
 
 func renderDemo04I18n(ctx context.Context) h.Node {
 	ctx = i18n.WithBundle(ctx, siteI18nBundle)
@@ -809,6 +960,18 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 	revenue := rx.New(128450.75)
 	updatedAt := rx.New(time.Date(2026, 12, 18, 14, 30, 0, 0, time.UTC))
 	syncLag := rx.New(-4.0)
+
+	reducedMotion := anim.MotionPreference(ctx)
+	alertSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
+		pct := (alerts.Get(t) / 25.0) * 100.0
+		if pct < 0 {
+			return 0
+		}
+		if pct > 100 {
+			return 100
+		}
+		return pct
+	})
 
 	dtOpts := intl.DateTimeOptions{
 		DateStyle: "medium",
@@ -834,19 +997,11 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 		locBtns = append(locBtns, h.Button(
 			btnSmallStyle,
 			h.Type("button"),
-			css.When(isActive, css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE")),
+			css.When(isActive, css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi)),
 			h.Click(func() { i18n.SetLocale(ctx, code) }),
 			h.T(opt.label),
 		))
 	}
-
-	metricCard := css.Style(
-		css.Bg(colCanvas),
-		css.Border("1px solid "+colBorder),
-		css.Radius(css.Px(10)),
-		css.Padding(css.Rem(0.95)),
-		css.RawDecl("border-inline-start", "4px solid #00ADD8"),
-	)
 
 	quickCounts := []float64{0, 1, 2, 3, 5, 11, 21}
 	countBtns := make([]h.Item, 0, len(quickCounts)+2)
@@ -856,7 +1011,7 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 			btnSmallStyle,
 			h.Type("button"),
 			css.When(func(t *rx.Track) bool { return alerts.Get(t) == cv },
-				css.Bg(colCobalt), css.Color(colText), css.BorderColor("#60A5FA"),
+				css.Bg(tokCobalt), css.Color("#FFFFFF"), css.BorderColor(tokCyanHi),
 			),
 			h.Click(func() { alerts.Set(cv) }),
 			h.T(strconv.Itoa(int(cv))),
@@ -878,16 +1033,51 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 
 	return h.Div(
 		colStackStyle,
-		h.Div(rowWrapStyle, h.Fragment(locBtns...)),
+		h.Div(
+			rowBetweenStyle,
+			h.Div(rowWrapStyle, h.Fragment(locBtns...)),
+			h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+				if reducedMotion.Get(t) {
+					return "MotionPref: Reduced (snaps)"
+				}
+				return "MotionPref: Full Springs"
+			})),
+		),
+		anim.Presence(
+			func(t *rx.Track) bool { return i18n.Locale(ctx).Get(t) != "en" },
+			siteBannerTrans,
+			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerInfoStyle,
+					rowBetweenStyle,
+					css.When(func(t *rx.Track) bool { return i18n.BindDir(ctx)(t) == "rtl" },
+						css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
+					),
+					h.Span(h.BindText(func(t *rx.Track) string {
+						loc := i18n.Locale(ctx).Get(t)
+						if i18n.BindDir(ctx)(t) == "rtl" {
+							return "RTL Layout Active (dir=\"rtl\") · Logical border-inline-start flipped automatically for " + loc
+						}
+						if loc == "ru" {
+							return "Slavic CLDR Plural Rules Active (one / few / many / other) for Russian"
+						}
+						return "Locale switched live to " + loc + " without page reload"
+					})),
+					h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
+				)
+			},
+		),
 		h.Div(
 			surfacePanelStyle,
+			colStackStyle,
 			h.BindAttr("dir", i18n.BindDir(ctx)),
 			h.BindAttr("lang", i18n.Locale(ctx).Get),
 			h.Div(
 				rowBetweenStyle,
 				h.Div(
+					colTightStyle,
 					h.H3(css.Style(css.Margin(css.Zero), css.FontSizeXL(), css.FontBold()), h.BindText(i18n.BindT(ctx, "title"))),
-					h.P(css.Style(css.Margin(css.Zero), css.FontSizeSM(), css.Color(colMuted)), h.BindText(i18n.BindT(ctx, "welcome", i18n.Str("name", "Amira")))),
+					h.P(css.Style(css.Margin(css.Zero), css.FontSizeSM(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "welcome", i18n.Str("name", "Amira")))),
 				),
 				h.Span(
 					badgeEmeraldStyle,
@@ -897,32 +1087,41 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 				),
 			),
 			h.Div(
-				css.Style(css.DisplayGrid(), css.RawDecl("grid-template-columns", "repeat(2, minmax(0, 1fr))"), css.Gap(css.Rem(0.85)), css.RawDecl("margin-top", "1rem"), css.Media("(max-width: 640px)", css.RawDecl("grid-template-columns", "1fr"))),
+				grid2Style,
 				h.Div(
-					metricCard,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.BindText(i18n.BindT(ctx, "revenue"))),
-					h.Div(css.Style(css.FontSizeXL(), css.FontBold(), css.FontMono(), css.RawDecl("margin-top", "0.25rem")), h.BindText(i18n.BindCurrency(ctx, "USD", revenue.Get))),
+					d4MetricCardStyle,
+					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "revenue"))),
+					h.Div(css.Style(css.FontSizeXL(), css.FontBold(), css.FontMono()), h.BindText(i18n.BindCurrency(ctx, "USD", revenue.Get))),
 				),
 				h.Div(
-					metricCard,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.BindText(i18n.BindT(ctx, "updated"))),
-					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold(), css.RawDecl("margin-top", "0.25rem")), h.BindText(i18n.BindDateTime(ctx, updatedAt.Get, dtOpts))),
+					d4MetricCardStyle,
+					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "updated"))),
+					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.BindText(i18n.BindDateTime(ctx, updatedAt.Get, dtOpts))),
 				),
 				h.Div(
-					metricCard,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.BindText(i18n.BindT(ctx, "synced"))),
-					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold(), css.RawDecl("margin-top", "0.25rem")), h.BindText(i18n.BindRelativeTime(ctx, syncLag.Get, intl.UnitMinute))),
+					d4MetricCardStyle,
+					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "synced"))),
+					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.BindText(i18n.BindRelativeTime(ctx, syncLag.Get, intl.UnitMinute))),
 				),
 				h.Div(
-					metricCard,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.BindText(i18n.BindT(ctx, "alerts"))),
-					h.Div(css.Style(css.FontSizeLG(), css.FontBold(), css.Color("#38BDF8"), css.RawDecl("margin-top", "0.25rem")), h.BindText(i18n.BindPlural(ctx, "alerts.unread", alerts.Get))),
+					d4MetricCardStyle,
+					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "alerts"))),
+					h.Div(css.Style(css.FontSizeLG(), css.FontBold(), css.Color(tokCyanHi)), h.BindText(i18n.BindPlural(ctx, "alerts.unread", alerts.Get))),
+					h.Div(
+						meterTrackStyle,
+						h.Div(
+							d4AlertFillStyle,
+							h.Role("progressbar"),
+							h.Aria("label", "Alert queue spring gauge"),
+							css.BindPercent("--site-i18n-alert-pct", alertSpring.Get),
+						),
+					),
 				),
 			),
 		),
 		h.Div(
 			rowWrapStyle,
-			h.Span(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("Test CLDR plural rules (try 0, 1, 2, 3, 5, 11, 21 in AR/RU):")),
+			h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Test CLDR plural rules & spring alert gauge (try 0, 1, 2, 3, 5, 11, 21 in AR/RU):")),
 			h.Fragment(countBtns...),
 		),
 	)

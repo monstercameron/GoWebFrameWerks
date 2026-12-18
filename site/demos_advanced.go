@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ import (
 )
 
 // -----------------------------------------------------------------------------
-// Demo 05: Nested Layouts, Route Guards & OnBeforeLeave Simulator
+// Demo 05: Nested Layouts, Route Guards & OnBeforeLeave + anim.Presence Banners
 // -----------------------------------------------------------------------------
 
 type demoForbiddenErr struct{ msg string }
@@ -44,7 +45,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 	activeRoute := rx.New("/")
 	itemSort := rx.New("asc")
 	editorDirty := rx.New(false)
-	guardVerdict := rx.New("Allow · 200 OK")
+	guardVerdict := rx.New("router.Allow() · 200 OK")
 	guardKind := rx.New("allow") // "allow" | "redirect" | "deny" | "blocked"
 
 	navigateSim := func(target string) {
@@ -84,7 +85,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 			btnSmallStyle,
 			h.Type("button"),
 			css.When(func(t *rx.Track) bool { return role.Get(t) == rv },
-				css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE"),
+				css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi),
 			),
 			h.Click(func() { role.Set(rv) }),
 			h.T("Role: "+rv),
@@ -107,7 +108,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 			btnSmallStyle,
 			h.Type("button"),
 			css.When(func(t *rx.Track) bool { return activeRoute.Get(t) == p },
-				css.Bg(colCobalt), css.Color(colText), css.BorderColor("#60A5FA"),
+				css.Bg(tokCobalt), css.Color("#FFFFFF"), css.BorderColor(tokCyanHi),
 			),
 			h.Click(func() { navigateSim(p) }),
 			h.T(rt.label),
@@ -115,22 +116,22 @@ func renderDemo05Router(_ context.Context) h.Node {
 	}
 
 	rootShellStyle := css.Style(
-		css.Bg(colCanvas),
-		css.Border("1px dashed rgba(0, 173, 216, 0.5)"),
-		css.Radius(css.Px(12)),
-		css.Padding(css.Rem(1)),
+		css.Bg(tokBg),
+		css.Border("1px dashed "+tokBorderStrong),
+		css.Radius(css.Var("--fw-radius-md")),
+		css.Padding(css.Var("--fw-space-md")),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.75)),
+		css.Gap(css.Var("--fw-space-sm")),
 	)
 	adminShellStyle := css.Style(
-		css.Bg("rgba(59, 130, 246, 0.08)"),
-		css.Border("1px dashed rgba(59, 130, 246, 0.55)"),
-		css.Radius(css.Px(10)),
+		css.Bg(tokAccentTint),
+		css.Border("1px dashed "+tokCobalt),
+		css.Radius(css.Var("--fw-radius-md")),
 		css.Padding(css.Rem(0.9)),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.55)),
+		css.Gap(css.Var("--fw-space-sm")),
 	)
 
 	return h.Div(
@@ -140,22 +141,46 @@ func renderDemo05Router(_ context.Context) h.Node {
 			h.Div(rowWrapStyle, h.Fragment(roleBtns...)),
 			h.Div(rowWrapStyle, h.Fragment(routeBtns...)),
 		),
-		h.Div(
-			css.Style(css.Padding(css.Rem(0.75)), css.Radius(css.Px(10)), css.FontMono(), css.FontSizeXS(), css.Bg("rgba(16, 185, 129, 0.14)"), css.Color("#6EE7B7"), css.Border("1px solid rgba(16, 185, 129, 0.35)")),
-			css.When(func(t *rx.Track) bool { return guardKind.Get(t) == "redirect" || guardKind.Get(t) == "blocked" },
-				css.Bg("rgba(245, 158, 11, 0.15)"), css.Color("#FCD34D"), css.BorderColor("rgba(245, 158, 11, 0.45)"),
-			),
-			css.When(func(t *rx.Track) bool { return guardKind.Get(t) == "deny" },
-				css.Bg("rgba(244, 63, 94, 0.15)"), css.Color("#FDA4AF"), css.BorderColor("rgba(244, 63, 94, 0.45)"),
-			),
-			h.BindText(guardVerdict.Get),
+		anim.Presence(
+			func(t *rx.Track) bool { return guardVerdict.Get(t) != "" },
+			siteBannerTrans,
+			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerEmeraldStyle,
+					rowBetweenStyle,
+					css.When(func(t *rx.Track) bool { return guardKind.Get(t) == "redirect" || guardKind.Get(t) == "blocked" },
+						css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
+					),
+					css.When(func(t *rx.Track) bool { return guardKind.Get(t) == "deny" },
+						css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose),
+					),
+					h.Span(h.BindText(guardVerdict.Get)),
+					h.Div(
+						rowWrapStyle,
+						h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
+						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { guardVerdict.Set("") }), h.T("Hide")),
+					),
+				)
+			},
+		),
+		anim.Presence(
+			editorDirty.Get,
+			siteBannerTrans,
+			func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerAmberStyle,
+					rowBetweenStyle,
+					h.Span(h.T("OnBeforeLeave Armed · Unsaved editor changes will block navigation until marked clean.")),
+					h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { editorDirty.Set(false) }), h.T("Mark Clean")),
+				)
+			},
 		),
 		h.Div(
 			rootShellStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Span(chipStyle, h.T("Layout Layer 1: rootLayout")),
-				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(colMuted)), h.BindText(func(t *rx.Track) string {
+				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
 					p := activeRoute.Get(t)
 					if p == "/items/42" {
 						return "URL: /items/42?sort=" + itemSort.Get(t)
@@ -168,81 +193,93 @@ func renderDemo05Router(_ context.Context) h.Node {
 				h.Case("/", func(_ context.Context) h.Node {
 					return h.Div(
 						surfacePanelStyle,
+						colTightStyle,
 						h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("Index Route (/)")),
-						h.P(css.Style(css.FontSizeSM(), css.Color(colMuted), css.RawDecl("margin", "0.4rem 0 0 0")), h.T("Switch Role between Guest (302 SafeLocalRedirect to /login), User (403 Deny), and Admin (Allow into nested adminLayout), then click /admin/users.")),
+						h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Switch Role between Guest (302 SafeLocalRedirect to /login), User (403 Deny), and Admin (Allow into nested adminLayout), then click /admin/users.")),
 					)
 				}),
 				h.Case("/items/42", func(_ context.Context) h.Node {
 					return h.Div(
 						surfacePanelStyle,
+						colTightStyle,
 						h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.BindText(func(t *rx.Track) string {
 							return "LoadedPage /items/42 · sort=" + itemSort.Get(t)
 						})),
-						h.P(css.Style(css.FontSizeSM(), css.Color(colMuted)), h.T("RevalidateOnQuery(\"sort\") updates loader data in-place without unmounting the component tree.")),
-						h.Button(
-							btnPrimaryStyle,
-							h.Type("button"),
-							h.Click(func() {
-								if itemSort.Peek() == "asc" {
-									itemSort.Set("desc")
-								} else {
-									itemSort.Set("asc")
-								}
-							}),
-							h.T("Toggle ?sort=asc|desc"),
+						h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("RevalidateOnQuery(\"sort\") updates loader data in-place without unmounting the component tree.")),
+						h.Div(
+							h.Button(
+								btnPrimaryStyle,
+								h.Type("button"),
+								h.Click(func() {
+									if itemSort.Peek() == "asc" {
+										itemSort.Set("desc")
+									} else {
+										itemSort.Set("asc")
+									}
+								}),
+								h.T("Toggle ?sort=asc|desc"),
+							),
 						),
 					)
 				}),
 				h.Case("/admin/users", func(_ context.Context) h.Node {
 					return h.Div(
 						adminShellStyle,
-						h.Span(chipStyle, h.T("Layout Layer 2: adminLayout (Guard: Admin)")),
+						h.Div(h.Span(chipStyle, h.T("Layout Layer 2: adminLayout (Guard: Admin)"))),
 						h.Div(
 							surfacePanelStyle,
+							colTightStyle,
 							h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("Admin Users Directory")),
-							h.P(css.Style(css.FontSizeSM(), css.Color("#6EE7B7"), css.RawDecl("margin", "0.4rem 0 0 0")), h.T("Access granted via router.Allow(). Both rootLayout and adminLayout remain mounted.")),
+							h.P(css.Style(css.FontSizeSM(), css.Color(tokEmeraldHi), css.Margin(css.Zero)), h.T("Access granted via router.Allow(). Both rootLayout and adminLayout remain mounted.")),
 						),
 					)
 				}),
 				h.Case("/login", func(_ context.Context) h.Node {
 					return h.Div(
 						surfacePanelStyle,
-						h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase(), css.Color("#FCD34D")), h.T("Redirected to /login (302 SafeLocalRedirect)")),
-						h.P(css.Style(css.FontSizeSM(), css.Color(colMuted)), h.T("Guests are safely redirected to /login (never open-redirected to untrusted hosts). Elevate role to Admin to enter /admin/users.")),
-						h.Button(btnPrimaryStyle, h.Type("button"), h.Click(func() {
-							role.Set("Admin")
-							navigateSim("/admin/users")
-						}), h.T("Sign in as Admin & Retry /admin/users")),
+						colTightStyle,
+						h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase(), css.Color(tokAmberHi)), h.T("Redirected to /login (302 SafeLocalRedirect)")),
+						h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Guests are safely redirected to /login (never open-redirected to untrusted hosts). Elevate role to Admin to enter /admin/users.")),
+						h.Div(
+							h.Button(btnPrimaryStyle, h.Type("button"), h.Click(func() {
+								role.Set("Admin")
+								navigateSim("/admin/users")
+							}), h.T("Sign in as Admin & Retry /admin/users")),
+						),
 					)
 				}),
 				h.Case("/403", func(_ context.Context) h.Node {
 					return h.Div(
 						surfacePanelStyle,
-						h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase(), css.Color("#FB7185")), h.T("403 Forbidden · mux.ErrorPage")),
-						h.P(css.Style(css.FontSizeSM(), css.Color(colMuted)), h.T("Authenticated User lacked Admin privileges. router.Deny(err) routed cleanly to mux.ErrorPage.")),
+						colTightStyle,
+						h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase(), css.Color(tokRoseHi)), h.T("403 Forbidden · mux.ErrorPage")),
+						h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Authenticated User lacked Admin privileges. router.Deny(err) routed cleanly to mux.ErrorPage.")),
 					)
 				}),
 				h.Case("/editor", func(_ context.Context) h.Node {
 					return h.Div(
 						surfacePanelStyle,
+						colTightStyle,
 						h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("Guarded Document Editor (router.OnBeforeLeave)")),
-						h.P(css.Style(css.FontSizeSM(), css.Color(colMuted)), h.BindText(func(t *rx.Track) string {
+						h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.BindText(func(t *rx.Track) string {
 							if editorDirty.Get(t) {
 								return "State: DIRTY — clicking any other route tab above is blocked by OnBeforeLeave!"
 							}
 							return "State: CLEAN — toggle dirty below, then try leaving this route."
 						})),
-						h.Button(
-							btnSmallStyle,
-							h.Type("button"),
-							css.When(editorDirty.Get, css.Bg("rgba(245, 158, 11, 0.25)"), css.Color("#FCD34D"), css.BorderColor(colAmber)),
-							h.Click(func() { editorDirty.Set(!editorDirty.Peek()) }),
-							h.BindText(func(t *rx.Track) string {
-								if editorDirty.Get(t) {
-									return "Mark Clean (Allow Leave)"
-								}
-								return "Mark Dirty (Block Leave)"
-							}),
+						h.Div(
+							h.Button(
+								btnSmallStyle,
+								h.Type("button"),
+								css.When(editorDirty.Get, css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber)),
+								h.Click(func() { editorDirty.Set(!editorDirty.Peek()) }),
+								h.BindText(func(t *rx.Track) string {
+									if editorDirty.Get(t) {
+										return "Mark Clean (Allow Leave)"
+									}
+									return "Mark Dirty (Block Leave)"
+								}),
+							),
 						),
 					)
 				}),
@@ -255,7 +292,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 }
 
 // -----------------------------------------------------------------------------
-// Demo 06: Full-Stack RPC (In-Browser Simulated Transport) + SWR + Suspense
+// Demo 06: Full-Stack RPC + SWR + Suspense + anim.Presence + Spring Activity Bar
 // -----------------------------------------------------------------------------
 
 type demoFeedReq struct {
@@ -296,6 +333,10 @@ var (
 		demoRPCReg,
 		"site.feed.create",
 	)
+	d6ActivityFillStyle = css.Style(
+		meterFillBaseStyle,
+		css.Width(css.Length("var(--site-rpc-pct, 18%)")),
+	)
 )
 
 func renderDemo06RPC(ctx context.Context) h.Node {
@@ -313,6 +354,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 	latencyMs := rx.New(180)
 	failNext := rx.New(false)
 	netHitSig := rx.New(0)
+	inFlight := rx.New(false)
 	cacheNote := rx.New("Initial mount fetches via rpc.Query + h.Suspense.")
 	authorSig := rx.New("gopher")
 	bodySig := rx.New("")
@@ -320,6 +362,9 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 
 	rpcCtx := rpc.WithQueryCache(ctx)
 	rpcCtx = rpc.WithTransport(rpcCtx, func(tCtx context.Context, procName string, _ rpc.ProcedureKind, _ rpc.Codec, in any, outPtr any) error {
+		inFlight.Set(true)
+		defer inFlight.Set(false)
+
 		delay := time.Duration(latencyMs.Peek()) * time.Millisecond
 		timer := time.NewTimer(delay)
 		select {
@@ -331,6 +376,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 
 		if failNext.Peek() {
 			failNext.Set(false)
+			cacheNote.Set("Injected 503 upstream timeout — rpc.WithRetry automatically retrying...")
 			return errors.New("simulated 503 upstream timeout (retried cleanly)")
 		}
 
@@ -373,6 +419,20 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 	})
 	createAct := demoCreateAct.Use(rpcCtx)
 
+	rpcSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
+		if inFlight.Get(t) || createAct.Pending(t) {
+			return 100
+		}
+		score := float64(netHitSig.Get(t))*14.0 + float64(latencyMs.Get(t))/12.0
+		if score < 12 {
+			return 12
+		}
+		if score > 92 {
+			return 92
+		}
+		return score
+	})
+
 	rx.Watch(rpcCtx, func(t *rx.Track) {
 		if _, ok := createAct.Value(t); ok {
 			demoFeedQuery.Invalidate(rpcCtx)
@@ -388,21 +448,21 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 				h.Button(
 					btnSmallStyle,
 					h.Type("button"),
-					css.When(func(t *rx.Track) bool { return latencyMs.Get(t) == 80 }, css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE")),
+					css.When(func(t *rx.Track) bool { return latencyMs.Get(t) == 80 }, css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi)),
 					h.Click(func() { latencyMs.Set(80) }),
 					h.T("Latency: 80ms"),
 				),
 				h.Button(
 					btnSmallStyle,
 					h.Type("button"),
-					css.When(func(t *rx.Track) bool { return latencyMs.Get(t) == 450 }, css.Bg(colCyan), css.Color("#04131C"), css.BorderColor("#22D3EE")),
+					css.When(func(t *rx.Track) bool { return latencyMs.Get(t) == 450 }, css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi)),
 					h.Click(func() { latencyMs.Set(450) }),
 					h.T("Latency: 450ms"),
 				),
 				h.Button(
 					btnSmallStyle,
 					h.Type("button"),
-					css.When(failNext.Get, css.Bg("rgba(244, 63, 94, 0.25)"), css.Color("#FDA4AF"), css.BorderColor(colRose)),
+					css.When(failNext.Get, css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose)),
 					h.Click(func() { failNext.Set(!failNext.Peek()) }),
 					h.BindText(func(t *rx.Track) string {
 						if failNext.Get(t) {
@@ -426,11 +486,46 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 			})),
 		),
 		h.Div(
-			css.Style(css.FontMono(), css.FontSizeXS(), css.Color("#7DD3FC")),
-			h.BindText(cacheNote.Get),
+			colTightStyle,
+			h.Div(
+				rowBetweenStyle,
+				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Transport Activity Bar")),
+				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+					if inFlight.Get(t) || createAct.Pending(t) {
+						return "IN-FLIGHT · 100%"
+					}
+					return strconv.Itoa(int(math.Round(rpcSpring.Get(t)))) + "% load"
+				})),
+			),
+			h.Div(
+				meterTrackStyle,
+				h.Div(
+					d6ActivityFillStyle,
+					h.Role("progressbar"),
+					h.Aria("label", "RPC transport activity"),
+					css.BindPercent("--site-rpc-pct", rpcSpring.Get),
+				),
+			),
+		),
+		anim.Presence(
+			func(t *rx.Track) bool { return cacheNote.Get(t) != "" },
+			siteBannerTrans,
+			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerInfoStyle,
+					rowBetweenStyle,
+					css.When(failNext.Get, css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose)),
+					h.Span(h.BindText(cacheNote.Get)),
+					h.Div(
+						rowWrapStyle,
+						h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return "swr · " + phase.Get(t).String() })),
+						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { cacheNote.Set("") }), h.T("Hide")),
+					),
+				)
+			},
 		),
 		h.Form(
-			css.Style(css.DisplayGrid(), css.RawDecl("grid-template-columns", "150px minmax(0,1fr) auto"), css.Gap(css.Rem(0.5)), css.Media("(max-width: 640px)", css.RawDecl("grid-template-columns", "1fr"))),
+			css.Style(css.DisplayGrid(), css.RawDecl("grid-template-columns", "150px minmax(0,1fr) auto"), css.Gap(css.Var("--fw-space-sm")), css.Media("(max-width: 640px)", css.GridCols(1))),
 			h.OnSubmit(func(ev h.Event) {
 				ev.PreventDefault()
 				b := strings.TrimSpace(bodySig.Peek())
@@ -461,17 +556,17 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 		h.Div(
 			surfacePanelStyle,
 			h.Suspense(
-				h.Div(css.Style(css.FontMono(), css.FontSizeSM(), css.Color("#38BDF8")), h.T("Suspense fallback · Awaiting rpc.Query...")),
+				h.Div(css.Style(css.FontMono(), css.FontSizeSM(), css.Color(tokCyanHi)), h.T("Suspense fallback · Awaiting rpc.Query...")),
 				func(_ context.Context) h.Node {
 					return h.Await(feedRes, func(_ context.Context, v rx.Read[demoFeedResp]) h.Node {
 						resp := v.Peek()
 						rows := make([]h.Item, 0, len(resp.Posts))
 						for _, p := range resp.Posts {
 							rows = append(rows, h.Div(
-								css.Style(css.Padding(css.Rem(0.7)), css.Radius(css.Px(8)), css.Bg(colCanvas), css.Border("1px solid "+colBorder), css.DisplayFlex(), css.JustifyBetween(), css.ItemsCenter(), css.Gap(css.Rem(0.75))),
+								css.Style(css.Padding(css.Rem(0.7)), css.Radius(css.Var("--fw-radius-sm")), css.Bg(tokBg), css.Border("1px solid "+tokBorder), css.DisplayFlex(), css.JustifyBetween(), css.ItemsCenter(), css.Gap(css.Var("--fw-space-sm"))),
 								h.Div(
-									h.Span(css.Style(css.FontBold(), css.FontSizeSM(), css.Color("#38BDF8")), h.T("@"+p.Author+" ")),
-									h.Span(css.Style(css.FontSizeSM(), css.Color(colTextSoft)), h.T(p.Body)),
+									h.Span(css.Style(css.FontBold(), css.FontSizeSM(), css.Color(tokCyanHi)), h.T("@"+p.Author+" ")),
+									h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.T(p.Body)),
 								),
 								h.Span(chipStyle, h.T(p.ID)),
 							))
@@ -480,7 +575,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 							colStackStyle,
 							h.Div(
 								rowBetweenStyle,
-								h.Span(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("Resolved via h.Await(feedRes) · "+strconv.Itoa(len(resp.Posts))+" posts")),
+								h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Resolved via h.Await(feedRes) · "+strconv.Itoa(len(resp.Posts))+" posts")),
 								h.Span(chipStyle, h.T("served "+resp.ServedAt)),
 							),
 							h.Fragment(rows...),
@@ -513,9 +608,9 @@ var (
 		css.Position("relative"),
 		css.Height(css.Px(140)),
 		css.WidthFull(),
-		css.Radius(css.Px(12)),
-		css.Bg("#070C18"),
-		css.Border("1px solid "+colBorder),
+		css.Radius(css.Var("--fw-radius-md")),
+		css.Bg(tokBg),
+		css.Border("1px solid "+tokBorder),
 		css.Overflow("hidden"),
 	)
 	d7PuckStyle = css.Style(
@@ -525,35 +620,35 @@ var (
 		css.Width(css.Px(38)),
 		css.Height(css.Px(38)),
 		css.RadiusFull(),
-		css.Bg(colCyan),
-		css.Shadow("0 0 24px rgba(0, 173, 216, 0.75)"),
+		css.Bg(tokCyan),
+		css.Shadow("0 0 24px rgba(0, 173, 216, 0.72)"),
 		css.Transform("translate3d(var(--site-spring-x, 24px), var(--site-spring-y, 24px), 0)"),
 		css.RawDecl("will-change", "transform"),
 	)
 	d7FlipGridStyle = css.Style(
 		css.DisplayGrid(),
 		css.GridCols(3),
-		css.Gap(css.Rem(0.65)),
+		css.Gap(css.Var("--fw-space-sm")),
 		css.Position("relative"),
 		css.Media("(max-width: 640px)", css.GridCols(2)),
 	)
 	d7FlipCardStyle = css.Style(
 		css.Padding(css.Rem(0.8)),
-		css.Radius(css.Px(10)),
-		css.Border("1px solid "+colBorder),
-		css.Bg(colCanvas),
+		css.Radius(css.Var("--fw-radius-md")),
+		css.Border("1px solid "+tokBorder),
+		css.Bg(tokBg),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.3)),
+		css.Gap(css.Var("--fw-space-xs")),
 	)
 	d7VirtWrapStyle = css.Style(
 		css.DisplayGrid(),
 		css.RawDecl("grid-template-rows", "minmax(0, 1fr)"),
 		css.Height(css.Px(264)),
-		css.Border("1px solid "+colBorder),
-		css.Radius(css.Px(10)),
+		css.Border("1px solid "+tokBorder),
+		css.Radius(css.Var("--fw-radius-md")),
 		css.Overflow("hidden"),
-		css.Bg(colCanvas),
+		css.Bg(tokBg),
 	)
 	d7VirtRowStyle = css.Style(
 		css.Height(css.Px(44)),
@@ -561,7 +656,7 @@ var (
 		css.DisplayFlex(),
 		css.ItemsCenter(),
 		css.JustifyBetween(),
-		css.RawDecl("border-bottom", "1px solid rgba(148, 163, 184, 0.08)"),
+		css.RawDecl("border-bottom", "1px solid "+tokBorder),
 		css.BoxSizing("border-box"),
 		css.FontSizeSM(),
 	)
@@ -599,11 +694,6 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 		{ID: 6, Title: "Zero Reflect", Tag: "wasm"},
 	}, func(c demoFlipCard) int { return c.ID })
 	nextCardID := rx.New(7)
-	flipOpts := anim.FLIPOpts{
-		Duration:  260 * time.Millisecond,
-		Easing:    "cubic-bezier(0.2, 0, 0, 1)",
-		PopLayout: true,
-	}
 
 	// 4. 10,000-row virtual.List
 	const virtTotal = 10_000
@@ -642,6 +732,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 		// 1. Spring
 		h.Div(
 			surfacePanelStyle,
+			colStackStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Strong(css.Style(css.FontSizeSM()), h.T("1. anim.NewSpringSignal + css.BindPx")),
@@ -650,7 +741,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 				})),
 			),
 			h.Div(
-				css.Style(css.DisplayFlex(), css.FlexWrap(), css.Gap(css.Rem(0.5)), css.RawDecl("margin", "0.65rem 0")),
+				rowWrapStyle,
 				h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { targetX.Set(24); targetY.Set(24) }), h.T("Origin (24,24)")),
 				h.Button(btnPrimaryStyle, h.Type("button"), h.Click(func() { targetX.Set(240); targetY.Set(78) }), h.T("Launch (240,78)")),
 				h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { targetX.Set(420); targetY.Set(28) }), h.T("Far Right (420,28)")),
@@ -671,6 +762,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 		// 2. Presence
 		h.Div(
 			surfacePanelStyle,
+			colStackStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Strong(css.Style(css.FontSizeSM()), h.T("2. Reversible anim.Presence Panel")),
@@ -688,18 +780,17 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 			),
 			anim.Presence(panelOpen.Get, panelTrans, func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
 				return h.Div(
-					css.Style(css.RawDecl("margin-top", "0.75rem"), css.Padding(css.Rem(0.85)), css.Radius(css.Px(10)), css.Bg("rgba(0, 173, 216, 0.10)"), css.Border("1px solid rgba(0, 173, 216, 0.35)")),
-					h.Div(
-						rowBetweenStyle,
-						h.Span(css.Style(css.FontSizeSM(), css.Color(colText)), h.T("WAAPI Presence handles enter, exit, mid-flight reversal, and prefers-reduced-motion.")),
-						h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return "phase: " + phase.Get(t).String() })),
-					),
+					bannerInfoStyle,
+					rowBetweenStyle,
+					h.Span(css.Style(css.FontSans(), css.FontSizeSM(), css.Color(tokFg)), h.T("WAAPI Presence handles enter, exit, mid-flight reversal, and prefers-reduced-motion.")),
+					h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return "phase: " + phase.Get(t).String() })),
 				)
 			}),
 		),
 		// 3. ForFLIP
 		h.Div(
 			surfacePanelStyle,
+			colStackStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Strong(css.Style(css.FontSizeSM()), h.T("3. Batched 4-Phase anim.ForFLIP Deck")),
@@ -733,14 +824,13 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 			),
 			h.Div(
 				d7FlipGridStyle,
-				css.Style(css.RawDecl("margin-top", "0.75rem")),
-				anim.ForFLIP(cards, flipOpts, func(_ context.Context, item rx.Read[demoFlipCard], idx rx.Read[int]) h.Node {
+				anim.ForFLIP(cards, siteFlipOpts, func(_ context.Context, item rx.Read[demoFlipCard], idx rx.Read[int]) h.Node {
 					return h.Div(
 						d7FlipCardStyle,
 						h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
 							return "#" + strconv.Itoa(idx.Get(t)+1) + " · " + item.Get(t).Tag
 						})),
-						h.Strong(css.Style(css.FontSizeSM()), h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
+						h.Strong(css.Style(css.FontSizeSM(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
 					)
 				}),
 			),
@@ -748,6 +838,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 		// 4. 10k Virtual List
 		h.Div(
 			surfacePanelStyle,
+			colStackStyle,
 			h.Div(
 				rowBetweenStyle,
 				h.Strong(css.Style(css.FontSizeSM()), h.T("4. 10,000-Row virtual.List Windowed Viewport")),
@@ -761,7 +852,6 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 			),
 			h.Div(
 				d7VirtWrapStyle,
-				css.Style(css.RawDecl("margin-top", "0.75rem")),
 				virtual.List(
 					ctx,
 					vList,
@@ -774,7 +864,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 						return h.Div(
 							d7VirtRowStyle,
 							h.TestID("site-virtual-row"),
-							h.Span(css.Style(css.FontMedium(), css.Color(colText)), h.BindText(func(t *rx.Track) string { return item.Get(t).Label })),
+							h.Span(css.Style(css.FontMedium(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string { return item.Get(t).Label })),
 							h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
 								return "idx=" + strconv.Itoa(idx.Get(t)) + " · " + item.Get(t).Bucket
 							})),

@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"hash/fnv"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -18,7 +20,7 @@ import (
 )
 
 // -----------------------------------------------------------------------------
-// Demo 08: Offline-First Notebook (storage.LocalSignal + Queue + 409 Conflict)
+// Demo 08: Offline-First Notebook (LocalSignal + Queue + 409 + Presence + ForFLIP)
 // -----------------------------------------------------------------------------
 
 type demoOfflineNote struct {
@@ -28,6 +30,25 @@ type demoOfflineNote struct {
 	Version int
 	Synced  bool
 }
+
+var (
+	d8NotesListStyle = css.Style(
+		css.DisplayFlex(),
+		css.FlexCol(),
+		css.Gap(css.Var("--fw-space-sm")),
+		css.Position("relative"),
+	)
+	d8NoteRowStyle = css.Style(
+		css.Padding(css.Rem(0.8)),
+		css.Radius(css.Var("--fw-radius-md")),
+		css.Bg(tokBg),
+		css.Border("1px solid "+tokBorder),
+		css.DisplayFlex(),
+		css.JustifyBetween(),
+		css.ItemsCenter(),
+		css.Gap(css.Var("--fw-space-sm")),
+	)
+)
 
 func renderDemo08Offline(ctx context.Context) h.Node {
 	// Persists across page reloads via web/storage.LocalSignal.
@@ -101,8 +122,8 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 				h.Button(
 					btnSmallStyle,
 					h.Type("button"),
-					css.When(online.Get, css.Bg("rgba(16, 185, 129, 0.2)"), css.Color("#34D399"), css.BorderColor(colEmerald)),
-					css.When(func(t *rx.Track) bool { return !online.Get(t) }, css.Bg("rgba(244, 63, 94, 0.2)"), css.Color("#FB7185"), css.BorderColor(colRose)),
+					css.When(online.Get, css.Bg(tokEmeraldTint), css.Color(tokEmeraldHi), css.BorderColor(tokEmerald)),
+					css.When(func(t *rx.Track) bool { return !online.Get(t) }, css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose)),
 					h.Click(func() { online.Set(!online.Peek()) }),
 					h.BindText(func(t *rx.Track) string {
 						if online.Get(t) {
@@ -114,7 +135,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 				h.Button(
 					btnSmallStyle,
 					h.Type("button"),
-					css.When(conflictMode.Get, css.Bg("rgba(245, 158, 11, 0.2)"), css.Color("#FCD34D"), css.BorderColor(colAmber)),
+					css.When(conflictMode.Get, css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber)),
 					h.Click(func() { conflictMode.Set(!conflictMode.Peek()) }),
 					h.BindText(func(t *rx.Track) string {
 						if conflictMode.Get(t) {
@@ -124,14 +145,47 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 					}),
 				),
 				h.Button(btnPrimaryStyle, h.Type("button"), h.Click(replayQueue), h.T("Replay Queue")),
+				h.Button(btnSmallStyle, h.Type("button"), h.Click(func() {
+					cur := notes.PeekAll()
+					for i, j := 0, len(cur)-1; i < j; i, j = i+1, j-1 {
+						cur[i], cur[j] = cur[j], cur[i]
+					}
+					notes.SetAll(cur)
+				}), h.T("Reverse FLIP")),
 			),
 			h.Span(badgeAmberStyle, h.BindText(func(t *rx.Track) string {
 				return "Queued: " + strconv.Itoa(pendingCount.Get(t))
 			})),
 		),
+		anim.Presence(
+			func(t *rx.Track) bool {
+				return !online.Get(t) || conflictMode.Get(t) || pendingCount.Get(t) > 0
+			},
+			siteBannerTrans,
+			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerAmberStyle,
+					rowBetweenStyle,
+					css.When(func(t *rx.Track) bool { return !online.Get(t) },
+						css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose),
+					),
+					h.Span(h.BindText(func(t *rx.Track) string {
+						if !online.Get(t) {
+							return "OFFLINE MODE · New writes are buffered in durable MutationQueue (" + strconv.Itoa(pendingCount.Get(t)) + " pending)."
+						}
+						if conflictMode.Get(t) {
+							return "HTTP 409 CONFLICT SIM ARMED · Replay Queue will auto-merge version mismatches via OnConflict."
+						}
+						return strconv.Itoa(pendingCount.Get(t)) + " queued mutation(s) ready to replay now that network is ONLINE."
+					})),
+					h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
+				)
+			},
+		),
 		h.Div(
 			surfacePanelStyle,
-			h.Label(css.Style(css.FontSizeXS(), css.Color(colMuted), css.DisplayBlock(), css.RawDecl("margin-bottom", "0.35rem")), h.T("Persistent Scratchpad (web/storage.LocalSignal — reload page to verify):")),
+			colTightStyle,
+			h.Label(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.DisplayBlock()), h.T("Persistent Scratchpad (web/storage.LocalSignal — reload page to verify):")),
 			h.Input(
 				inputDarkStyle,
 				h.Type("text"),
@@ -140,7 +194,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 			),
 		),
 		h.Form(
-			css.Style(css.DisplayFlex(), css.Gap(css.Rem(0.5))),
+			css.Style(css.DisplayFlex(), css.Gap(css.Var("--fw-space-sm"))),
 			h.OnSubmit(func(ev h.Event) {
 				ev.PreventDefault()
 				t := strings.TrimSpace(titleIn.Peek())
@@ -167,30 +221,36 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 			h.Input(inputDarkStyle, h.Type("text"), h.Placeholder("Create a note (try toggling Offline first)..."), h.BindValue(titleIn)),
 			h.Button(btnPrimaryStyle, h.Type("submit"), h.T("Save Note")),
 		),
-		h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color("#7DD3FC")), h.BindText(syncLog.Get)),
+		h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)), h.BindText(syncLog.Get)),
 		h.Div(
-			colStackStyle,
-			h.For(notes, func(_ context.Context, item rx.Read[demoOfflineNote], _ rx.Read[int]) h.Node {
+			d8NotesListStyle,
+			anim.ForFLIP(notes, siteFlipOpts, func(_ context.Context, item rx.Read[demoOfflineNote], _ rx.Read[int]) h.Node {
+				noteID := item.Peek().ID
 				return h.Div(
-					css.Style(css.Padding(css.Rem(0.8)), css.Radius(css.Px(10)), css.Bg(colCanvas), css.Border("1px solid "+colBorder), css.DisplayFlex(), css.JustifyBetween(), css.ItemsCenter(), css.Gap(css.Rem(0.75))),
+					d8NoteRowStyle,
 					h.Div(
-						h.Div(css.Style(css.FontSemibold(), css.FontSizeSM()), h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
-						h.Div(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.BindText(func(t *rx.Track) string {
+						colTightStyle,
+						h.Div(css.Style(css.FontSemibold(), css.FontSizeSM(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
+						h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
 							n := item.Get(t)
 							return n.Body + " · v" + strconv.Itoa(n.Version)
 						})),
 					),
-					h.Span(
-						badgeEmeraldStyle,
-						css.When(func(t *rx.Track) bool { return !item.Get(t).Synced },
-							css.Bg("rgba(245, 158, 11, 0.16)"), css.Color("#FCD34D"), css.BorderColor(colAmber),
+					h.Div(
+						rowWrapStyle,
+						h.Span(
+							badgeEmeraldStyle,
+							css.When(func(t *rx.Track) bool { return !item.Get(t).Synced },
+								css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
+							),
+							h.BindText(func(t *rx.Track) string {
+								if item.Get(t).Synced {
+									return "SYNCED"
+								}
+								return "QUEUED"
+							}),
 						),
-						h.BindText(func(t *rx.Track) string {
-							if item.Get(t).Synced {
-								return "SYNCED"
-							}
-							return "QUEUED"
-						}),
+						h.Button(btnDangerStyle, h.Type("button"), h.Click(func() { notes.RemoveKey(noteID) }), h.T("Remove")),
 					),
 				)
 			}),
@@ -199,7 +259,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 }
 
 // -----------------------------------------------------------------------------
-// Demo 09: Enterprise 1,000-Row Live Order Book + ErrorBoundary + Portal
+// Demo 09: Enterprise 1,000-Row Live Order Book + ErrorBoundary + Portal + anim
 // -----------------------------------------------------------------------------
 
 type demoGridRow struct {
@@ -214,6 +274,7 @@ type demoGridRow struct {
 var (
 	demoGridSyms  = [...]string{"NVDA", "AAPL", "MSFT", "GOOG", "AMZN", "META", "TSLA", "AVGO", "AMD", "NFLX"}
 	demoGridSides = [...]string{"BID", "ASK"}
+	d9MeterFill   = css.Style(meterFillBaseStyle, css.Width(css.Length("var(--site-grid-pct, 10%)")))
 )
 
 func buildDemo1kRows() []demoGridRow {
@@ -248,11 +309,23 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 	isSelected := rx.NewSelector(ctx, selectedID.Get)
 	filterSide := rx.New("ALL")
 	tickCount := rx.New(0)
+	lastBurst := rx.New(0)
 	faultyWidget := rx.New(false)
 	step := 0
 
+	gridSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
+		tks := tickCount.Get(t)
+		burst := lastBurst.Get(t)
+		v := 10.0 + float64((tks*13+burst)%90)
+		if v > 100 {
+			return 100
+		}
+		return v
+	})
+
 	tickBurst := func(updates int) {
 		step++
+		lastBurst.Set(updates)
 		const chunk = 20
 		for start := 0; start < updates; start += chunk {
 			end := start + chunk
@@ -313,15 +386,15 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 		css.Right(css.Zero),
 		css.Bottom(css.Zero),
 		css.Width(css.Px(340)),
-		css.Bg(colSurface2),
-		css.Color(colText),
+		css.Bg(tokSurfaceAlt),
+		css.Color(tokFg),
 		css.Padding(css.Rem(1.35)),
-		css.RawDecl("border-left", "1px solid "+colBorderHi),
+		css.RawDecl("border-left", "1px solid "+tokBorderStrong),
 		css.ZIndex(60),
-		css.Shadow("-16px 0 40px rgba(2, 6, 23, 0.72)"),
+		css.Shadow(tokShadowHero),
 		css.DisplayFlex(),
 		css.FlexCol(),
-		css.Gap(css.Rem(0.85)),
+		css.Gap(css.Var("--fw-space-md")),
 	)
 
 	return h.Div(
@@ -337,9 +410,9 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 						rows.Swap(0, n-1)
 					}
 				}), h.T("Swap Top/Bottom")),
-				h.Button(btnSmallStyle, h.Type("button"), css.When(func(t *rx.Track) bool { return filterSide.Get(t) == "ALL" }, css.Bg(colCobalt), css.Color(colText)), h.Click(func() { applyFilter("ALL") }), h.T("ALL (1k)")),
-				h.Button(btnSmallStyle, h.Type("button"), css.When(func(t *rx.Track) bool { return filterSide.Get(t) == "BID" }, css.Bg(colCobalt), css.Color(colText)), h.Click(func() { applyFilter("BID") }), h.T("BID")),
-				h.Button(btnSmallStyle, h.Type("button"), css.When(func(t *rx.Track) bool { return filterSide.Get(t) == "ASK" }, css.Bg(colCobalt), css.Color(colText)), h.Click(func() { applyFilter("ASK") }), h.T("ASK")),
+				h.Button(btnSmallStyle, h.Type("button"), css.When(func(t *rx.Track) bool { return filterSide.Get(t) == "ALL" }, css.Bg(tokCobalt), css.Color("#FFFFFF")), h.Click(func() { applyFilter("ALL") }), h.T("ALL (1k)")),
+				h.Button(btnSmallStyle, h.Type("button"), css.When(func(t *rx.Track) bool { return filterSide.Get(t) == "BID" }, css.Bg(tokCobalt), css.Color("#FFFFFF")), h.Click(func() { applyFilter("BID") }), h.T("BID")),
+				h.Button(btnSmallStyle, h.Type("button"), css.When(func(t *rx.Track) bool { return filterSide.Get(t) == "ASK" }, css.Bg(tokCobalt), css.Color("#FFFFFF")), h.Click(func() { applyFilter("ASK") }), h.T("ASK")),
 				h.Button(btnDangerStyle, h.Type("button"), h.Click(func() { faultyWidget.Set(true) }), h.T("Inject Widget Panic")),
 			),
 			h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
@@ -347,10 +420,41 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 			})),
 		),
 		h.Div(
-			css.Style(css.DisplayGrid(), css.RawDecl("grid-template-columns", "minmax(0, 1fr) 240px"), css.Gap(css.Rem(0.9)), css.RawDecl("align-items", "start"), css.Media("(max-width: 820px)", css.RawDecl("grid-template-columns", "1fr"))),
+			colTightStyle,
+			h.Div(
+				rowBetweenStyle,
+				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Order-Book Activity Meter")),
+				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+					return strconv.Itoa(int(math.Round(gridSpring.Get(t)))) + "% burst"
+				})),
+			),
+			h.Div(
+				meterTrackStyle,
+				h.Div(
+					d9MeterFill,
+					h.Role("progressbar"),
+					h.Aria("label", "Order book tick activity"),
+					css.BindPercent("--site-grid-pct", gridSpring.Get),
+				),
+			),
+		),
+		anim.Presence(
+			faultyWidget.Get,
+			siteBannerTrans,
+			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerRoseStyle,
+					rowBetweenStyle,
+					h.Span(h.T("ErrorBoundary Containment Active · Telemetry widget panicked, 1,000-row order book remains 100% live.")),
+					h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
+				)
+			},
+		),
+		h.Div(
+			css.Style(css.DisplayGrid(), css.RawDecl("grid-template-columns", "minmax(0, 1fr) 240px"), css.Gap(css.Rem(0.9)), css.ItemsStart(), css.Media("(max-width: 820px)", css.GridCols(1))),
 			h.Div(
 				tableWrapStyle,
-				css.Style(css.RawDecl("max-height", "360px")),
+				css.Style(css.Height(css.Px(360))),
 				h.Table(
 					tableStyle,
 					h.Thead(
@@ -368,10 +472,10 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 							initRow := item.Peek()
 							rowID := initRow.ID
 							return h.Tr(
-								css.Style(css.CursorPointer(), css.Hover(css.Bg("rgba(56, 189, 248, 0.08)"))),
+								css.Style(css.CursorPointer(), css.Hover(css.Bg(tokSubtleHover))),
 								css.When(func(t *rx.Track) bool { return isSelected.Is(t, rowID) },
-									css.Bg("rgba(0, 173, 216, 0.24)"),
-									css.Color("#FFFFFF"),
+									css.Bg(tokAccentTint),
+									css.Color(tokCyanHi),
 								),
 								h.Click(func() {
 									if selectedID.Peek() == rowID {
@@ -399,10 +503,10 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 				h.ErrorBoundary(
 					func(err error, reset func()) h.Node {
 						return h.Div(
-							css.Style(css.Padding(css.Rem(1)), css.Radius(css.Px(12)), css.Bg("rgba(244, 63, 94, 0.14)"), css.Border("1px solid rgba(244, 63, 94, 0.45)"), css.DisplayFlex(), css.FlexCol(), css.Gap(css.Rem(0.6))),
-							h.Strong(css.Style(css.FontSizeSM(), css.Color("#FDA4AF")), h.T("ErrorBoundary Caught Panic")),
-							h.P(css.Style(css.FontMono(), css.FontSizeXS(), css.Color("#FECDD3"), css.Margin(css.Zero)), h.T(err.Error())),
-							h.P(css.Style(css.FontSizeXS(), css.Color(colMuted), css.Margin(css.Zero)), h.T("Notice the 1,000-row order book stayed 100% live!")),
+							css.Style(css.Padding(css.Var("--fw-space-md")), css.Radius(css.Var("--fw-radius-md")), css.Bg(tokRoseTint), css.Border("1px solid "+tokRose), css.DisplayFlex(), css.FlexCol(), css.Gap(css.Var("--fw-space-sm"))),
+							h.Strong(css.Style(css.FontSizeSM(), css.Color(tokRoseHi)), h.T("ErrorBoundary Caught Panic")),
+							h.P(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokFg), css.Margin(css.Zero)), h.T(err.Error())),
+							h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Notice the 1,000-row order book stayed 100% live!")),
 							h.Button(btnEmeraldStyle, h.Type("button"), h.Click(func() {
 								faultyWidget.Set(false)
 								reset()
@@ -422,10 +526,11 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 						})
 						return h.Div(
 							surfacePanelStyle,
-							h.Span(badgeEmeraldStyle, h.T("FEED NOMINAL")),
-							h.H4(css.Style(css.Margin(css.Zero), css.RawDecl("margin-top", "0.65rem"), css.FontSizeSM()), h.T("Isolated Telemetry")),
-							h.P(css.Style(css.FontSizeXS(), css.Color(colMuted), css.RawDecl("margin", "0.35rem 0")), h.T("Click any row in the 1k table to open the h.Portal inspector drawer, or inject a panic to test containment.")),
-							h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color("#7DD3FC")), h.BindText(func(t *rx.Track) string {
+							colTightStyle,
+							h.Div(h.Span(badgeEmeraldStyle, h.T("FEED NOMINAL"))),
+							h.H4(css.Style(css.Margin(css.Zero), css.FontSizeSM(), css.PaddingTop(css.Var("--fw-space-xs"))), h.T("Isolated Telemetry")),
+							h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Click any row in the 1k table to slide open the anim.Presence h.Portal inspector, or inject a panic to test containment.")),
+							h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)), h.BindText(func(t *rx.Track) string {
 								return "Batches: " + strconv.Itoa(tickCount.Get(t))
 							})),
 						)
@@ -434,53 +539,60 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 			),
 		),
 		h.Portal("#modal-root", func(_ context.Context) h.Node {
-			return h.If(func(t *rx.Track) bool { return selectedID.Get(t) > 0 }, func(_ context.Context) h.Node {
-				return h.Div(
-					drawerStyle,
-					h.Role("dialog"),
-					h.Aria("label", "Order Book Row Inspector"),
-					h.Div(
-						rowBetweenStyle,
-						h.Span(chipStyle, h.T("h.Portal(\"#modal-root\")")),
-						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { selectedID.Set(-1) }), h.T("Close ✕")),
-					),
-					h.H3(css.Style(css.Margin(css.Zero), css.FontSizeXL()), h.BindText(func(t *rx.Track) string {
-						return "Order Row #" + strconv.Itoa(selectedID.Get(t))
-					})),
-					h.Div(
-						surfacePanelStyle,
-						h.P(css.Style(css.FontMono(), css.FontSizeSM(), css.Color("#38BDF8"), css.Margin(css.Zero)), h.BindText(func(t *rx.Track) string {
-							id := selectedID.Get(t)
-							r, ok := rows.GetKey(t, id)
-							if !ok {
-								return "Filtered out of active view"
-							}
-							return r.Symbol + " [" + r.Side + "]"
+			return anim.Presence(
+				func(t *rx.Track) bool { return selectedID.Get(t) > 0 },
+				siteDrawerTrans,
+				func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+					return h.Div(
+						drawerStyle,
+						h.Role("dialog"),
+						h.Aria("label", "Order Book Row Inspector"),
+						h.Div(
+							rowBetweenStyle,
+							h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+								return "h.Portal · " + phase.Get(t).String()
+							})),
+							h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { selectedID.Set(-1) }), h.T("Close ✕")),
+						),
+						h.H3(css.Style(css.Margin(css.Zero), css.FontSizeXL()), h.BindText(func(t *rx.Track) string {
+							return "Order Row #" + strconv.Itoa(selectedID.Get(t))
 						})),
-						h.P(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(colTextSoft), css.RawDecl("margin", "0.5rem 0 0 0")), h.BindText(func(t *rx.Track) string {
-							id := selectedID.Get(t)
-							r, ok := rows.GetKey(t, id)
-							if !ok {
-								return ""
-							}
-							return "Price: $" + strconv.FormatFloat(r.Price, 'f', 2, 64) + " · Size: " + strconv.Itoa(r.Size) + " · Latency: " + strconv.Itoa(r.LatencyUs) + "us"
-						})),
-					),
-					h.Button(btnPrimaryStyle, h.Type("button"), h.Click(func() {
-						id := selectedID.Peek()
-						rows.UpdateKey(id, func(r *demoGridRow) {
-							r.Price += 1.25
-							r.Size += 25
-						})
-					}), h.T("Bump Selected Row Price (+$1.25)")),
-				)
-			})
+						h.Div(
+							surfacePanelStyle,
+							colTightStyle,
+							h.P(css.Style(css.FontMono(), css.FontSizeSM(), css.Color(tokCyanHi), css.Margin(css.Zero)), h.BindText(func(t *rx.Track) string {
+								id := selectedID.Get(t)
+								r, ok := rows.GetKey(t, id)
+								if !ok {
+									return "Filtered out of active view"
+								}
+								return r.Symbol + " [" + r.Side + "]"
+							})),
+							h.P(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokFgSoft), css.Margin(css.Zero)), h.BindText(func(t *rx.Track) string {
+								id := selectedID.Get(t)
+								r, ok := rows.GetKey(t, id)
+								if !ok {
+									return ""
+								}
+								return "Price: $" + strconv.FormatFloat(r.Price, 'f', 2, 64) + " · Size: " + strconv.Itoa(r.Size) + " · Latency: " + strconv.Itoa(r.LatencyUs) + "us"
+							})),
+						),
+						h.Button(btnPrimaryStyle, h.Type("button"), h.Click(func() {
+							id := selectedID.Peek()
+							rows.UpdateKey(id, func(r *demoGridRow) {
+								r.Price += 1.25
+								r.Size += 25
+							})
+						}), h.T("Bump Selected Row Price (+$1.25)")),
+					)
+				},
+			)
 		}),
 	)
 }
 
 // -----------------------------------------------------------------------------
-// Demo 10: Multi-Core Parallel Workers Compute Workbench
+// Demo 10: Multi-Core Parallel Workers + Spring Gauge + Presence + MotionPref
 // -----------------------------------------------------------------------------
 
 const hexDigits = "0123456789abcdef"
@@ -496,6 +608,10 @@ var (
 		siteParallelReg,
 		"site.prime_batch",
 		sitePrimeBatchTask,
+	)
+	d10GaugeFillStyle = css.Style(
+		meterFillBaseStyle,
+		css.Width(css.Length("var(--site-worker-pct, 15%)")),
 	)
 )
 
@@ -577,6 +693,10 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		coiLabel = "Pool Active · SharedRing unavailable"
 	}
 
+	reducedMotion := anim.MotionPreference(ctx)
+	completedRuns := rx.New(0)
+	workerBanner := rx.New("")
+
 	telemetry := rx.NewKeyedList([]demoWorkerMetric{
 		{WorkerID: "worker-0", Task: "idle", Output: "ready", Elapsed: "0ms"},
 		{WorkerID: "worker-1", Task: "idle", Output: "ready", Elapsed: "0ms"},
@@ -585,6 +705,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 	}, func(m demoWorkerMetric) string { return m.WorkerID })
 
 	primeAction := rx.NewAction(ctx, func(actCtx context.Context, limits []int) (string, error) {
+		workerBanner.Set("Dispatching 4 PrimeBatch tasks across parallel.Map...")
 		t0 := time.Now()
 		counts, err := parallel.Map(actCtx, limits, sitePrimeBatchDef, parallel.WithConcurrency(4))
 		if err != nil {
@@ -609,10 +730,14 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				m.Elapsed = msLabel
 			})
 		}
+		completedRuns.Update(func(n int) int { return n + 1 })
+		summary := "Completed 4-slot parallel.Map PrimeBatch (" + strconv.Itoa(total) + " primes in " + strconv.FormatInt(elapsed.Milliseconds(), 10) + "ms)."
+		workerBanner.Set(summary)
 		return "counts=[" + b.String() + "] · total=" + strconv.Itoa(total) + " · " + strconv.FormatInt(elapsed.Milliseconds(), 10) + "ms", nil
 	}, rx.WithConcurrency(rx.ActionDrop))
 
 	hashAction := rx.NewAction(ctx, func(actCtx context.Context, size int) (string, error) {
+		workerBanner.Set("Executing 64-round SHA-256 + FNV-1a over 16 KiB parallel.Bytes...")
 		t0 := time.Now()
 		chunk := make(parallel.Bytes, size)
 		for i := range chunk {
@@ -631,8 +756,25 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 			m.Output = outLabel
 			m.Elapsed = msLabel
 		})
-		return digest + " (" + strconv.FormatInt(elapsed.Milliseconds(), 10) + "ms)", nil
+		completedRuns.Update(func(n int) int { return n + 1 })
+		workerBanner.Set("Completed 64-round SHA-256 digest (" + digest[:12] + "...) in " + msLabel + ".")
+		return digest + " (" + msLabel + ")", nil
 	}, rx.WithConcurrency(rx.ActionDrop))
+
+	workerSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
+		if primeAction.Pending(t) || hashAction.Pending(t) {
+			return 100
+		}
+		runs := completedRuns.Get(t)
+		if runs == 0 {
+			return 15
+		}
+		score := 35.0 + float64((runs*19)%60)
+		if score > 95 {
+			return 95
+		}
+		return score
+	})
 
 	coiBadge := badgeAmberStyle
 	if coiActive {
@@ -643,29 +785,85 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		colStackStyle,
 		h.Div(
 			rowBetweenStyle,
-			h.Span(css.Style(css.FontSizeSM(), css.Color(colTextSoft)), h.T("Real parallel.Define + parallel.Map executing compiled Go crypto/sha256 & prime sieves.")),
-			h.Span(coiBadge, h.T(coiLabel)),
+			h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.T("Real parallel.Define + parallel.Map executing compiled Go crypto/sha256 & prime sieves.")),
+			h.Div(
+				rowWrapStyle,
+				h.Span(coiBadge, h.T(coiLabel)),
+				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+					if reducedMotion.Get(t) {
+						return "MotionPref: Reduced"
+					}
+					return "MotionPref: Full"
+				})),
+			),
+		),
+		h.Div(
+			surfacePanelStyle,
+			colTightStyle,
+			h.Div(
+				rowBetweenStyle,
+				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Compute Throughput Gauge (css.BindPercent)")),
+				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+					if primeAction.Pending(t) || hashAction.Pending(t) {
+						return "WORKERS ACTIVE · 100%"
+					}
+					return strconv.Itoa(int(math.Round(workerSpring.Get(t)))) + "% · " + strconv.Itoa(completedRuns.Get(t)) + " runs"
+				})),
+			),
+			h.Div(
+				meterTrackStyle,
+				h.Div(
+					d10GaugeFillStyle,
+					h.Role("progressbar"),
+					h.Aria("label", "Parallel worker compute throughput gauge"),
+					css.BindPercent("--site-worker-pct", workerSpring.Get),
+				),
+			),
+		),
+		anim.Presence(
+			func(t *rx.Track) bool {
+				return primeAction.Pending(t) || hashAction.Pending(t) || workerBanner.Get(t) != ""
+			},
+			siteBannerTrans,
+			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				return h.Div(
+					bannerEmeraldStyle,
+					rowBetweenStyle,
+					css.When(func(t *rx.Track) bool { return primeAction.Pending(t) || hashAction.Pending(t) },
+						css.Bg(tokAccentTint), css.Color(tokCyanHi), css.BorderColor(tokBorderStrong),
+					),
+					h.Span(h.BindText(workerBanner.Get)),
+					h.Div(
+						rowWrapStyle,
+						h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
+						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { workerBanner.Set("") }), h.T("Dismiss")),
+					),
+				)
+			},
 		),
 		h.Div(
 			grid2Style,
 			h.Div(
 				surfacePanelStyle,
+				colTightStyle,
 				h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("PrimeBatch Fan-Out (parallel.Map)")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("Fans out [5000, 10000, 15000, 20000] across 4 concurrent slots while preserving output order.")),
-				h.Button(
-					btnPrimaryStyle,
-					h.Type("button"),
-					h.DisabledIf(primeAction.Pending),
-					h.Click(func() { primeAction.Submit([]int{5000, 10000, 15000, 20000}) }),
-					h.BindText(func(t *rx.Track) string {
-						if primeAction.Pending(t) {
-							return "Computing Primes..."
-						}
-						return "Run parallel.Map Primes"
-					}),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Fans out [5000, 10000, 15000, 20000] across 4 concurrent slots while preserving output order.")),
+				h.Div(
+					h.Button(
+						btnPrimaryStyle,
+						h.Type("button"),
+						h.DisabledIf(primeAction.Pending),
+						h.Click(func() { primeAction.Submit([]int{5000, 10000, 15000, 20000}) }),
+						h.BindText(func(t *rx.Track) string {
+							if primeAction.Pending(t) {
+								return "Computing Primes..."
+							}
+							return "Run parallel.Map Primes"
+						}),
+					),
 				),
 				h.Div(
-					css.Style(css.RawDecl("margin-top", "0.75rem"), css.FontMono(), css.FontSizeXS(), css.Padding(css.Rem(0.65)), css.Radius(css.Px(8)), css.Bg(colCanvas), css.Border("1px solid "+colBorder), css.Color("#6EE7B7")),
+					css.Style(css.FontMono(), css.FontSizeXS(), css.Padding(css.Rem(0.65)), css.Radius(css.Var("--fw-radius-sm")), css.Bg(tokBg), css.Border("1px solid "+tokBorder), css.Color(tokEmeraldHi)),
 					h.BindText(func(t *rx.Track) string {
 						if err := primeAction.Err(t); err != nil {
 							return "error: " + err.Error()
@@ -679,22 +877,25 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 			),
 			h.Div(
 				surfacePanelStyle,
+				colTightStyle,
 				h.H4(css.Style(css.Margin(css.Zero), css.FontSizeBase()), h.T("64-Round SHA-256 + FNV-1a (parallel.Bytes)")),
-				h.P(css.Style(css.FontSizeXS(), css.Color(colMuted)), h.T("Runs 64 chained SHA-256 rounds over a 16 KiB parallel.Bytes payload and returns the real 256-bit hex digest.")),
-				h.Button(
-					btnPrimaryStyle,
-					h.Type("button"),
-					h.DisabledIf(hashAction.Pending),
-					h.Click(func() { hashAction.Submit(16384) }),
-					h.BindText(func(t *rx.Track) string {
-						if hashAction.Pending(t) {
-							return "Hashing 64 Rounds..."
-						}
-						return "Hash 16 KiB Chunk"
-					}),
+				h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Runs 64 chained SHA-256 rounds over a 16 KiB parallel.Bytes payload and returns the real 256-bit hex digest.")),
+				h.Div(
+					h.Button(
+						btnPrimaryStyle,
+						h.Type("button"),
+						h.DisabledIf(hashAction.Pending),
+						h.Click(func() { hashAction.Submit(16384) }),
+						h.BindText(func(t *rx.Track) string {
+							if hashAction.Pending(t) {
+								return "Hashing 64 Rounds..."
+							}
+							return "Hash 16 KiB Chunk"
+						}),
+					),
 				),
 				h.Div(
-					css.Style(css.RawDecl("margin-top", "0.75rem"), css.FontMono(), css.FontSizeXS(), css.Padding(css.Rem(0.65)), css.Radius(css.Px(8)), css.Bg(colCanvas), css.Border("1px solid "+colBorder), css.Color("#7DD3FC"), css.RawDecl("word-break", "break-all")),
+					css.Style(css.FontMono(), css.FontSizeXS(), css.Padding(css.Rem(0.65)), css.Radius(css.Var("--fw-radius-sm")), css.Bg(tokBg), css.Border("1px solid "+tokBorder), css.Color(tokCyanHi), css.RawDecl("word-break", "break-all")),
 					h.BindText(func(t *rx.Track) string {
 						if err := hashAction.Err(t); err != nil {
 							return "error: " + err.Error()
