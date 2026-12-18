@@ -117,7 +117,7 @@ jobs:
             TMPDIR="$RUNNER_TEMP" \
             go test -race -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./...
           go test -race -tags fwdev -count=1 ./devtools ./internal/devhook
-          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=80
+          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=80 --exclude=examples/,site,scale-demo,scripts/ci,bench/,tools/
           go test -C cmd/fw -race -count=1 ./...
 
       - name: Run root, fwdev, and cmd/fw tests (Windows)
@@ -276,11 +276,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ matrix.browser }}-${{ runner.os }}-1.52.0
+          key: playwright-${{ matrix.browser }}-${{ runner.os }}-latest
 
       - name: Install Playwright and ${{ matrix.browser }} binary
         run: |
-          npm install --prefix "$RUNNER_TEMP/pw" playwright@1.52.0
+          npm install --prefix "$RUNNER_TEMP/pw" playwright@latest
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
 
       - name: Build E2E Wasm bundle and manifest

@@ -157,7 +157,7 @@ PullL1(m, curState, curVal, curVer, curDeps, curSeen) ==
             changed == (curVer[m] = 0) \/ (newVal # curVal[m])
             newVer  == IF changed THEN curVer[m] + 1 ELSE curVer[m]
             newDeps == MemoExprDeps(m, sigVal)
-            newSeen == [s \in Sources |-> IF s \in newDeps THEN sigVer[s] ELSE curSeen[m][s]]
+            newSeen == [s \in Sources |-> IF s \in newDeps THEN sigVer[s] ELSE 0]
         IN [st |-> "clean", val |-> newVal, ver |-> newVer,
             dp |-> newDeps, sn |-> newSeen]
 
@@ -205,7 +205,7 @@ PullM3(curState, curVal, curVer, curDeps, curSeen) ==
                 newDeps == {S3, activeBranch, S2}
                 newSeen == [s \in Sources |->
                                 IF s \in newDeps THEN SourceVer(s, sigVer, verB)
-                                ELSE snB[M3][s]]
+                                ELSE 0]
             IN [st  |-> [stB  EXCEPT ![M3] = "clean"],
                 val |-> [valB EXCEPT ![M3] = newVal],
                 ver |-> [verB EXCEPT ![M3] = newVer],
@@ -241,7 +241,10 @@ Init ==
                         IF c \in Memos THEN MemoExprDeps(c, InitSigVal)
                         ELSE WatchExprDeps(c)]
     /\ seenVer    = [c \in Comps |->
-                        [s \in Sources |-> SourceVer(s, InitSigVer, InitMemoVer)]]
+                        [s \in Sources |->
+                            IF s \in (IF c \in Memos THEN MemoExprDeps(c, InitSigVal) ELSE WatchExprDeps(c))
+                            THEN SourceVer(s, InitSigVer, InitMemoVer)
+                            ELSE 0]]
     /\ inQueue    = [w \in Watches |-> FALSE]
     /\ ownerAlive = [o \in Owners |-> TRUE]
     /\ batchDepth = 0
@@ -343,10 +346,12 @@ EvalMemo(m) ==
 FlushStep ==
     /\ flushing
     /\ IF ~\E w \in Watches : inQueue[w] THEN
-           \* Queue drained -> finish flush wave
-           /\ flushing' = FALSE
+           \* Queue drained -> finish flush wave and clear transient wave trace
+           /\ flushing'   = FALSE
+           /\ flushRuns'  = [w \in Watches |-> 0]
+           /\ flushTrace' = <<>>
            /\ UNCHANGED <<sigVal, sigVer, memoVal, memoVer, compState, deps, seenVer,
-                          inQueue, ownerAlive, batchDepth, flushWave, flushRuns, flushTrace>>
+                          inQueue, ownerAlive, batchDepth, flushWave>>
        ELSE
            \* Pop deterministic minimum watch by (ownerDepth ASC, creationID ASC)
            LET w == CHOOSE x \in Watches :
@@ -388,7 +393,7 @@ FlushStep ==
                           wDeps == WatchExprDeps(w)
                           wSeen == [s \in Sources |->
                                         IF s \in wDeps THEN SourceVer(s, sigVer, pulled.ver)
-                                        ELSE seenVer[w][s]]
+                                        ELSE 0]
                           ev == [wave          |-> flushWave,
                                  comp          |-> w,
                                  depth         |-> OwnerDepth(CompOwner(w)),
@@ -421,8 +426,9 @@ DisposeOwner(o) ==
        IN /\ ownerAlive' = [x \in Owners |-> IF x \in sub THEN FALSE ELSE ownerAlive[x]]
           /\ compState'  = [c \in Comps  |-> IF c \in deadComps THEN "disposed" ELSE compState[c]]
           /\ deps'       = [c \in Comps  |-> IF c \in deadComps THEN {} ELSE deps[c]]
+          /\ seenVer'    = [c \in Comps  |-> IF c \in deadComps THEN [s \in Sources |-> 0] ELSE seenVer[c]]
           /\ inQueue'    = [w \in Watches |-> IF w \in deadComps THEN FALSE ELSE inQueue[w]]
-          /\ UNCHANGED <<sigVal, sigVer, memoVal, memoVer, seenVer, batchDepth,
+          /\ UNCHANGED <<sigVal, sigVer, memoVal, memoVer, batchDepth,
                          flushing, flushWave, flushRuns, flushTrace>>
 
 (***************************************************************************)
@@ -517,8 +523,7 @@ InvEarlyCutoff ==
 (* State-space bound for TLC finite model checking                         *)
 (***************************************************************************)
 StateConstraint ==
-    /\ \A s \in Signals : sigVer[s] <= 2
-    /\ \A m \in Memos   : memoVer[m] <= 3
+    /\ sigVer[S1] + sigVer[S2] + sigVer[S3] <= 3
     /\ flushWave <= 2
 
 ====

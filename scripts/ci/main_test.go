@@ -286,6 +286,14 @@ github.com/monstercameron/GoWebFrameWerks/h/elem.go:5.1,12.2 5 3
 	if err := cmdCoverage([]string{"--profile=" + profPath, "--min=95"}, &out); err == nil {
 		t.Fatal("cmdCoverage min=95: got nil, want error")
 	}
+
+	profileWithNonLib := profile + "github.com/monstercameron/GoWebFrameWerks/site/pages.go:1.1,50.2 100 0\ngithub.com/monstercameron/GoWebFrameWerks/examples/01-counter/server/main.go:1.1,10.2 10 0\n"
+	profExPath := filepath.Join(dir, "cov_ex.out")
+	writeTestFile(t, profExPath, profileWithNonLib)
+	out.Reset()
+	if err := cmdCoverage([]string{"--profile=" + profExPath, "--min=85", "--exclude=site,examples/"}, &out); err != nil {
+		t.Fatalf("cmdCoverage with --exclude: got err %v, want nil\n%s", err, out.String())
+	}
 }
 
 func TestCmdVerifyTag(t *testing.T) {

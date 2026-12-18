@@ -947,6 +947,7 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("coverage", flag.ContinueOnError)
 	profilePath := fsFlags.String("profile", "", "path to go test -coverprofile output")
 	minPct := fsFlags.Float64("min", 80.0, "minimum required total statement coverage percentage")
+	excludeFlag := fsFlags.String("exclude", "", "comma-separated relative package path prefixes to exclude from the coverage gate (e.g. examples/,site,scale-demo)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}
@@ -958,9 +959,30 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read coverage profile: %w", err)
 	}
-	rows, total, err := parseCoverProfile(string(raw))
+	allRows, _, err := parseCoverProfile(string(raw))
 	if err != nil {
 		return err
+	}
+
+	var excludes []string
+	for _, part := range strings.Split(*excludeFlag, ",") {
+		p := strings.TrimSpace(part)
+		if p != "" {
+			excludes = append(excludes, p)
+		}
+	}
+
+	rows := make([]pkgCoverage, 0, len(allRows))
+	total := pkgCoverage{Pkg: "TOTAL"}
+	excludedCount := 0
+	for _, r := range allRows {
+		if matchesCoverageExclude(r.Pkg, excludes) {
+			excludedCount++
+			continue
+		}
+		rows = append(rows, r)
+		total.Stmts += r.Stmts
+		total.Covered += r.Covered
 	}
 	if total.Stmts == 0 {
 		return errors.New("coverage profile contains 0 statements")
@@ -968,6 +990,9 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 
 	var md strings.Builder
 	md.WriteString(fmt.Sprintf("### Native Go Statement Coverage (Floor: %.1f%%)\n\n", *minPct))
+	if excludedCount > 0 {
+		md.WriteString(fmt.Sprintf("_Excluded %d non-library package(s) matching `--exclude=%s`._\n\n", excludedCount, *excludeFlag))
+	}
 	md.WriteString("| Package | Statements | Covered | Coverage |\n")
 	md.WriteString("|---|---:|---:|---:|\n")
 
@@ -987,6 +1012,26 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "coverage: PASS (%.1f%% >= %.1f%%)\n", total.Pct(), *minPct)
 	return nil
+}
+
+func matchesCoverageExclude(pkg string, excludes []string) bool {
+	if len(excludes) == 0 {
+		return false
+	}
+	const modPrefix = "github.com/monstercameron/GoWebFrameWerks/"
+	rel := strings.TrimPrefix(pkg, modPrefix)
+	for _, ex := range excludes {
+		if strings.HasSuffix(ex, "/") {
+			if strings.HasPrefix(rel, ex) || strings.HasPrefix(pkg, ex) {
+				return true
+			}
+			continue
+		}
+		if rel == ex || strings.HasPrefix(rel, ex+"/") || pkg == ex || strings.HasPrefix(pkg, ex+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCoverProfile(content string) ([]pkgCoverage, pkgCoverage, error) {
