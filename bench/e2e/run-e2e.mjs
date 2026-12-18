@@ -588,6 +588,11 @@ async function createPlaywrightDriver(browserName) {
     const type = msg.type();
     const text = msg.text();
     if (type === "error") {
+      // Firefox logs NS_BINDING_ABORTED when navigating away while loader.js
+      // still has an in-flight fetch (e.g. leaving /stream after chunk swap).
+      if (browserName === "firefox" && text.includes("NS_BINDING_ABORTED") && text.includes("loader.")) {
+        return;
+      }
       pageErrors.push(text);
     }
     if (type === "warning" || type === "error" || text.includes("FW_ON_ERROR")) {

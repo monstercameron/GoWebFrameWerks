@@ -220,9 +220,19 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 
 		status := "PASS"
 		if ratio > (1.0+maxRegression)+1e-9 {
-			status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
-			regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
-				name, unit, currMetric, limit, baseMetric, deltaPct))
+			// Sub-millisecond scenarios (<= 1.0ms) suffer from 0.1ms browser
+			// performance.now() quantization where a single tick flip looks like
+			// a +25%..+100% regression despite <= 0.3ms absolute change.
+			subMsNoise := rc.FWMedianMs > 0 && bc.FWMedianMs > 0 &&
+				rc.FWMedianMs <= 1.0 && bc.FWMedianMs <= 1.0 &&
+				(rc.FWMedianMs-bc.FWMedianMs) <= 0.300001
+			if subMsNoise {
+				status = fmt.Sprintf("PASS (+%.1f%%, <=0.3ms noise)", deltaPct)
+			} else {
+				status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
+				regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
+					name, unit, currMetric, limit, baseMetric, deltaPct))
+			}
 		}
 
 		fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %12.3f  %s\n",
