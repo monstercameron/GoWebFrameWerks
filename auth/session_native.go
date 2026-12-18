@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/ratelimit"
 )
 
 const (
@@ -32,6 +34,8 @@ const (
 	defaultLockoutBase        = time.Minute
 	defaultLockoutMax         = time.Hour
 	defaultLockoutMaxEntries  = 10000
+	defaultLockoutIPRate      = 1.0
+	defaultLockoutIPBurst     = 10
 )
 
 var (
@@ -645,11 +649,34 @@ func (m *MemorySessionStore[U]) pruneLocked(now time.Time) int {
 	return removed
 }
 
+// LockoutFullTablePolicy controls how AccountLockout handles unknown account
+// keys when all MaxEntries slots are occupied by actively locked entries.
+// Actively locked accounts are never evicted under any policy (SEC-6).
+type LockoutFullTablePolicy int
+
+const (
+	// LockoutFallbackIP (default) preserves all actively locked accounts while
+	// preventing site-wide login denial of service: unknown keys under full-table
+	// saturation are NOT globally locked out; instead per-IP rate limiting (with
+	// IPv6 /64 grouping) throttles flooding IPs via CheckIP / RecordFailureIP /
+	// CheckRequest / RecordFailureRequest while legitimate users on normal IPs
+	// can still log in (SEC-12).
+	LockoutFallbackIP LockoutFullTablePolicy = iota
+	// LockoutFailOpen preserves all actively locked accounts and allows unknown
+	// keys without global lockout or IP fallback throttling when the table is
+	// 100% full of actively locked entries.
+	LockoutFailOpen
+	// LockoutFailClosed preserves all actively locked accounts and fails closed
+	// for unknown keys until the earliest active lockout expires. Intended as an
+	// explicit opt-in for high-security single-tenant deployments.
+	LockoutFailClosed
+)
+
 // LockoutConfig configures brute-force / failed-login AccountLockout behavior.
 //
-// In production, pair AccountLockout with per-IP rate limiting (for example
-// using TrustedProxyKeyFunc) so attackers cannot flood the lockout table with
-// junk usernames.
+// In production, call CheckRequest / RecordFailureRequest (or CheckIP /
+// RecordFailureIP) so per-IP rate limiting throttles table-flooding IPs without
+// locking out legitimate users under full-table saturation.
 type LockoutConfig struct {
 	// MaxAttempts is the number of failures within Window that triggers a lockout.
 	// Defaults to 5 when <= 0.
@@ -665,10 +692,23 @@ type LockoutConfig struct {
 	MaxLockout time.Duration
 	// MaxEntries bounds the maximum number of keys tracked in memory.
 	// Defaults to 10000 when <= 0.
-	// Actively locked entries are never evicted to make room for new keys; if
-	// the entire table is saturated with actively locked entries, AccountLockout
-	// fails closed for unknown keys until an active lockout expires.
+	// Actively locked entries are never evicted to make room for new keys;
+	// FullTablePolicy controls how unknown keys are handled when all slots are
+	// actively locked.
 	MaxEntries int
+	// FullTablePolicy controls behavior for unknown keys when all MaxEntries
+	// slots are actively locked. Defaults to LockoutFallbackIP (zero value).
+	FullTablePolicy LockoutFullTablePolicy
+	// IPRate is the steady-state per-IP token refill rate (attempts/second)
+	// used by LockoutFallbackIP. Defaults to 1.0 when <= 0.
+	IPRate float64
+	// IPBurst is the per-IP failure/fallback burst allowed before throttling
+	// under LockoutFallbackIP. Defaults to 10 (or 2*MaxAttempts if larger) when <= 0.
+	IPBurst int
+	// TrustedProxyCIDRs optionally specifies trusted reverse-proxy CIDRs or IPs
+	// for extracting client IPs from X-Forwarded-For in CheckRequest /
+	// RecordFailureRequest. When empty, only r.RemoteAddr is used.
+	TrustedProxyCIDRs []string
 	// Now optionally overrides the clock for deterministic testing.
 	Now func() time.Time
 }
@@ -691,18 +731,21 @@ type lockoutEntry struct {
 //   - Expired entries (elapsed lockouts past Window and stale attempt windows)
 //     are swept first.
 //   - If still at MaxEntries, only unlocked entries are evicted (oldest first).
-//   - Actively locked entries (now < lockedUntil) are NEVER evicted.
-//   - If the entire table is filled with actively locked entries, unknown keys
-//     fail closed (reported locked until the earliest active lockout expires)
-//     rather than evicting locked accounts. Pair AccountLockout with per-IP
-//     rate limiting (e.g. TrustedProxyKeyFunc) to prevent table saturation.
+//   - Actively locked entries (now < lockedUntil) are NEVER evicted (SEC-6).
+//   - If the entire table is filled with actively locked entries, FullTablePolicy
+//     determines handling for unknown keys: by default (LockoutFallbackIP),
+//     unknown keys are NOT globally locked out and per-IP rate limiting (with
+//     IPv6 /64 grouping) throttles flooding IPs (SEC-12).
 type AccountLockout struct {
-	maxAttempts int
-	window      time.Duration
-	baseLockout time.Duration
-	maxLockout  time.Duration
-	maxEntries  int
-	now         func() time.Time
+	maxAttempts     int
+	window          time.Duration
+	baseLockout     time.Duration
+	maxLockout      time.Duration
+	maxEntries      int
+	fullTablePolicy LockoutFullTablePolicy
+	ipLimiter       *ratelimit.Limiter
+	ipKeyFn         func(*http.Request) string
+	now             func() time.Time
 
 	mu             sync.Mutex
 	entries        map[string]*lockoutEntry
@@ -731,20 +774,54 @@ func NewAccountLockout(cfg LockoutConfig) *AccountLockout {
 	if cfg.MaxEntries <= 0 {
 		cfg.MaxEntries = defaultLockoutMaxEntries
 	}
+	policy := cfg.FullTablePolicy
+	if policy != LockoutFallbackIP && policy != LockoutFailOpen && policy != LockoutFailClosed {
+		policy = LockoutFallbackIP
+	}
+	var ipLimiter *ratelimit.Limiter
+	if policy == LockoutFallbackIP {
+		ipRate := cfg.IPRate
+		if ipRate <= 0 {
+			ipRate = defaultLockoutIPRate
+		}
+		ipBurst := cfg.IPBurst
+		if ipBurst <= 0 {
+			ipBurst = defaultLockoutIPBurst
+			if cfg.MaxAttempts*2 > ipBurst {
+				ipBurst = cfg.MaxAttempts * 2
+			}
+		}
+		maxIPKeys := cfg.MaxEntries
+		if maxIPKeys < defaultLockoutMaxEntries {
+			maxIPKeys = defaultLockoutMaxEntries
+		}
+		ipLimiter = ratelimit.New(ratelimit.Config{
+			RatePerSec: ipRate,
+			Burst:      ipBurst,
+			MaxKeys:    maxIPKeys,
+		})
+	}
+	ipKeyFn := ratelimit.ClientIPKey
+	if len(cfg.TrustedProxyCIDRs) > 0 {
+		ipKeyFn = ratelimit.TrustedProxyKeyFunc(cfg.TrustedProxyCIDRs...)
+	}
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	return &AccountLockout{
-		maxAttempts:   cfg.MaxAttempts,
-		window:        cfg.Window,
-		baseLockout:   cfg.BaseLockout,
-		maxLockout:    cfg.MaxLockout,
-		maxEntries:    cfg.MaxEntries,
-		now:           nowFn,
-		entries:       make(map[string]*lockoutEntry),
-		unlockedOrder: list.New(),
-		lockedOrder:   list.New(),
+		maxAttempts:     cfg.MaxAttempts,
+		window:          cfg.Window,
+		baseLockout:     cfg.BaseLockout,
+		maxLockout:      cfg.MaxLockout,
+		maxEntries:      cfg.MaxEntries,
+		fullTablePolicy: policy,
+		ipLimiter:       ipLimiter,
+		ipKeyFn:         ipKeyFn,
+		now:             nowFn,
+		entries:         make(map[string]*lockoutEntry),
+		unlockedOrder:   list.New(),
+		lockedOrder:     list.New(),
 	}
 }
 
@@ -843,49 +920,139 @@ func (a *AccountLockout) saturatedRetryAfterLocked(now time.Time) (bool, time.Du
 	return true, retry
 }
 
+func (a *AccountLockout) requestIPKey(r *http.Request) string {
+	if a == nil || r == nil {
+		return ""
+	}
+	if a.ipKeyFn != nil {
+		return a.ipKeyFn(r)
+	}
+	return ratelimit.ClientIPKey(r)
+}
+
+func (a *AccountLockout) handleSaturatedUnknown(ipKey string, now time.Time, satRetry time.Duration) (bool, time.Duration) {
+	switch a.fullTablePolicy {
+	case LockoutFailClosed:
+		return true, satRetry
+	case LockoutFailOpen:
+		return false, 0
+	default: // LockoutFallbackIP
+		if ipKey == "" || a.ipLimiter == nil {
+			return false, 0
+		}
+		if allowed, retry := a.ipLimiter.AllowAt(ipKey, now); !allowed {
+			return true, retry
+		}
+		return false, 0
+	}
+}
+
 // Check reports whether key is currently locked out and the remaining duration
 // until it may retry.
 func (a *AccountLockout) Check(key string) (locked bool, retryAfter time.Duration) {
+	return a.checkWithIP(key, "")
+}
+
+// CheckIP reports whether accountKey is currently locked out or (under
+// LockoutFallbackIP when all MaxEntries slots are actively locked) whether
+// clientIP is currently throttled by the per-IP fallback rate limiter.
+// IPv6 addresses are automatically grouped by /64 prefix.
+func (a *AccountLockout) CheckIP(accountKey, clientIP string) (locked bool, retryAfter time.Duration) {
+	return a.checkWithIP(accountKey, clientIP)
+}
+
+// CheckRequest extracts the client IP from r (respecting TrustedProxyCIDRs if
+// configured, otherwise r.RemoteAddr) and delegates to CheckIP.
+func (a *AccountLockout) CheckRequest(r *http.Request, accountKey string) (locked bool, retryAfter time.Duration) {
+	return a.checkWithIP(accountKey, a.requestIPKey(r))
+}
+
+func (a *AccountLockout) checkWithIP(key, clientIP string) (locked bool, retryAfter time.Duration) {
 	if a == nil || key == "" {
 		return false, 0
 	}
 	now := a.now()
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	ipKey := ""
+	if clientIP != "" {
+		ipKey = ratelimit.NormalizeIPKey(clientIP)
+	}
 
+	a.mu.Lock()
 	entry, ok := a.entries[key]
-	if !ok {
-		return a.saturatedRetryAfterLocked(now)
+	if ok {
+		if isEntryLockedAt(entry, now) {
+			retry := entry.lockedUntil.Sub(now)
+			a.mu.Unlock()
+			return true, retry
+		}
+		if a.isEntryExpiredLocked(entry, now) {
+			a.removeEntryLocked(entry)
+		} else if entry.inLockedList {
+			a.moveToUnlockedLocked(entry)
+		}
+		a.mu.Unlock()
+		return false, 0
 	}
-	if isEntryLockedAt(entry, now) {
-		return true, entry.lockedUntil.Sub(now)
+
+	saturated, satRetry := a.saturatedRetryAfterLocked(now)
+	a.mu.Unlock()
+	if !saturated {
+		return false, 0
 	}
-	if a.isEntryExpiredLocked(entry, now) {
-		a.removeEntryLocked(entry)
-	} else if entry.inLockedList {
-		a.moveToUnlockedLocked(entry)
-	}
-	return false, 0
+	return a.handleSaturatedUnknown(ipKey, now, satRetry)
 }
 
 // RecordFailure records a failed authentication attempt for key. Once
 // MaxAttempts failures occur within Window, key is locked with exponential
 // backoff starting at BaseLockout and capped at MaxLockout.
 func (a *AccountLockout) RecordFailure(key string) (locked bool, retryAfter time.Duration) {
+	return a.recordFailureWithIP(key, "")
+}
+
+// RecordFailureIP records a failed authentication attempt for accountKey from
+// clientIP. Under LockoutFallbackIP, per-IP failure tokens are tracked (with
+// IPv6 /64 grouping) so flooding IPs are throttled during full-table saturation
+// while legitimate users on normal IPs remain able to authenticate.
+func (a *AccountLockout) RecordFailureIP(accountKey, clientIP string) (locked bool, retryAfter time.Duration) {
+	return a.recordFailureWithIP(accountKey, clientIP)
+}
+
+// RecordFailureRequest extracts the client IP from r (respecting
+// TrustedProxyCIDRs if configured, otherwise r.RemoteAddr) and delegates to
+// RecordFailureIP.
+func (a *AccountLockout) RecordFailureRequest(r *http.Request, accountKey string) (locked bool, retryAfter time.Duration) {
+	return a.recordFailureWithIP(accountKey, a.requestIPKey(r))
+}
+
+func (a *AccountLockout) recordFailureWithIP(key, clientIP string) (locked bool, retryAfter time.Duration) {
 	if a == nil || key == "" {
 		return false, 0
 	}
 	now := a.now()
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	ipKey := ""
+	if clientIP != "" {
+		ipKey = ratelimit.NormalizeIPKey(clientIP)
+	}
+	var (
+		ipChecked bool
+		ipAllowed = true
+		ipRetry   time.Duration
+	)
+	if a.fullTablePolicy == LockoutFallbackIP && ipKey != "" && a.ipLimiter != nil {
+		ipChecked = true
+		ipAllowed, ipRetry = a.ipLimiter.AllowAt(ipKey, now)
+	}
 
+	a.mu.Lock()
 	entry, ok := a.entries[key]
 	if ok {
 		// If currently locked, keep active lockout without weakening it.
 		if isEntryLockedAt(entry, now) {
 			entry.lastSeen = now
 			a.moveToLockedLocked(entry)
-			return true, entry.lockedUntil.Sub(now)
+			retry := entry.lockedUntil.Sub(now)
+			a.mu.Unlock()
+			return true, retry
 		}
 		if a.isEntryExpiredLocked(entry, now) {
 			entry.attempts = 0
@@ -897,13 +1064,19 @@ func (a *AccountLockout) RecordFailure(key string) (locked bool, retryAfter time
 		a.moveToUnlockedLocked(entry)
 	} else {
 		if !a.evictForCapacityLocked(now) {
-			// Table is 100% full of actively locked entries; never evict them.
-			// Fail closed until the earliest active lockout expires.
-			retry := a.baseLockout
+			// Table is 100% full of actively locked entries; never evict them (SEC-6).
+			satRetry := a.baseLockout
 			if !a.minLockedUntil.IsZero() && now.Before(a.minLockedUntil) {
-				retry = a.minLockedUntil.Sub(now)
+				satRetry = a.minLockedUntil.Sub(now)
 			}
-			return true, retry
+			a.mu.Unlock()
+			if a.fullTablePolicy == LockoutFallbackIP && ipChecked {
+				if !ipAllowed {
+					return true, ipRetry
+				}
+				return false, 0
+			}
+			return a.handleSaturatedUnknown(ipKey, now, satRetry)
 		}
 		entry = &lockoutEntry{
 			key:         key,
@@ -920,8 +1093,10 @@ func (a *AccountLockout) RecordFailure(key string) (locked bool, retryAfter time
 		dur := a.lockoutDuration(entry.lockoutCount)
 		entry.lockedUntil = now.Add(dur)
 		a.moveToLockedLocked(entry)
+		a.mu.Unlock()
 		return true, dur
 	}
+	a.mu.Unlock()
 	return false, 0
 }
 

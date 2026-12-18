@@ -11,6 +11,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math/big"
@@ -734,4 +735,377 @@ func TestWebAuthnMalformedAndDeeplyNestedCBOR(t *testing.T) {
 	if _, rest, err := decodeCBORItem(mixedCBOR); err != nil || len(rest) != 0 {
 		t.Fatalf("decodeCBORItem mixed types failed: rest=%d err=%v", len(rest), err)
 	}
+}
+
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatalf("hex.DecodeString(%q): %v", s, err)
+	}
+	return b
+}
+
+// TestWebAuthnPublishedSpecVectors verifies deterministic W3C WebAuthn Level 2,
+// FIDO2, and RFC 8152 (COSE_Key) wire-format test vectors without runtime RNG.
+func TestWebAuthnPublishedSpecVectors(t *testing.T) {
+	const (
+		rpID   = "example.com"
+		origin = "https://example.com"
+	)
+
+	// Official SHA-256("example.com") digest (32 bytes).
+	const rpIDHashHex = "a379a6f6eeafb9a55e378c118034e2751e682fab9f2d30ab13d2125586ce1947"
+
+	// RFC 8152 Appendix C.7.1 P-256 public key encoded in deterministic COSE_Key
+	// CBOR map key order: { 1: 2 (EC2), 3: -7 (ES256), -1: 1 (P-256), -2: x, -3: y }.
+	const coseEC2RFC8152Hex = "a5" +
+		"0102" + // 1 (kty): 2 (EC2)
+		"0326" + // 3 (alg): -7 (ES256)
+		"2001" + // -1 (crv): 1 (P-256)
+		"215820bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff" + // -2 (x)
+		"22582020138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e" // -3 (y)
+
+	// Deterministic 2048-bit RSA public key in RFC 8152 COSE_Key CBOR map key
+	// order: { 1: 3 (RSA), 3: -257 (RS256), -1: n (256 bytes), -2: e (65537) }.
+	const coseRSARFC8152Hex = "a4" +
+		"0103" + // 1 (kty): 3 (RSA)
+		"03390100" + // 3 (alg): -257 (RS256)
+		"20590100" + // -1 (n): 256-byte modulus
+		"bc055d6aaa252059315891ab69f5bc7061a0d21383cf7f231a68c98915bec1b2" +
+		"df63f7053490509a45307cf00675d8168877e0afae50f0640e49f97f24d24c48" +
+		"838b5dc68a9b8222a788a5d5bc3a3c48f821ef986dc6592c0469be77b283914e" +
+		"75132043ec9aa24d5cbaa3a575ff298e143af5cfeebcc23c8dbef2dd8398cd06" +
+		"d74ac94fc648697a4c600d2b2be02246fd3ec10f829c0c8b1b4fe916787bc7ad" +
+		"984d8d63b359e9d3539f51f83dd7a5a44c99baa5665d9237e7515886c155e7ec" +
+		"38018d8bd5524994f82cdf5dd9f8c91499664fe465266fd7aa2f07967063f33c" +
+		"573a99feb751a18801d38825628c2aac64c47c6d00b4a5eec685febf5f957291" +
+		"2143010001" // -2 (e): 0x010001 (65537)
+
+	const (
+		aaguidHex    = "f8a011f38c0a4d15800617111f9edc7d"
+		credIDHex    = "30313233343536373839616263646566"
+		extCBORHex   = "a1696372656450726f7073a162726bf5" // {"credProps": {"rk": true}}
+		challengeHex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+		challengeB64 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+	)
+
+	// Exact 37-byte assertion authenticatorData:
+	//   32B rpIdHash("example.com") || 1B flags (0x1d = UP|UV|BE|BS) || 4B big-endian signCount (298)
+	const assertAuthDataHex = rpIDHashHex + "1d" + "0000012a"
+
+	// Full registration authenticatorData (ES256 + extensions):
+	//   32B rpIdHash || 1B flags (0xdd = UP|UV|BE|AT|ED) || 4B signCount (1)
+	//   || 16B AAGUID || 2B big-endian credIDLen (0x0010) || 16B credID
+	//   || COSE_Key (EC2 P-256) || CBOR extensions
+	const ecRegAuthDataHex = rpIDHashHex + "dd" + "00000001" + aaguidHex + "0010" + credIDHex + coseEC2RFC8152Hex + extCBORHex
+
+	// Full registration authenticatorData (RS256, no extensions):
+	//   32B rpIdHash || 1B flags (0x45 = UP|UV|AT) || 4B signCount (10)
+	//   || 16B AAGUID || 2B big-endian credIDLen (0x0010) || 16B credID
+	//   || COSE_Key (RSA-2048)
+	const rsaRegAuthDataHex = rpIDHashHex + "45" + "0000000a" + aaguidHex + "0010" + credIDHex + coseRSARFC8152Hex
+
+	// Real browser-shaped clientDataJSON payloads (with crossOrigin: false,
+	// tokenBinding, Chromium's other_keys_can_be_added_here, and whitespace).
+	regClientData := []byte(`{"type": "webauthn.create", "challenge": "` + challengeB64 + `", "origin": "https://example.com", "crossOrigin": false, "tokenBinding": {"status": "supported"}, "other_keys_can_be_added_here": "do not compare clientDataJSON against a template"}`)
+	authClientData := []byte(`{ "type": "webauthn.get", "challenge": "` + challengeB64 + `", "origin": "https://example.com", "crossOrigin": false, "tokenBinding": { "status": "present", "id": "abc" } }`)
+
+	// Precomputed deterministic signatures over authData || SHA-256(clientDataJSON).
+	const (
+		ecRegSigHex   = "3046022100eade1ca51e359e65e57cd1c26547f1880f6c09b377ea2fd7372ef6c74f3ac3ff022100fa9db37a426e5b58647610dccb8c5e610899d2ddd4f8e6cd3bbee14598a8b2d6"
+		ecAuthSigHex  = "3045022100e0a8f75b86f0ea717b91110fd974a24f828bcb0d14072cfafed9fc5afdf00bd902205de67142c7af6872d4e6a97d5a55d9f9bcd08cce58f1b98c0c0de291283e612b"
+		rsaRegSigHex  = "271f4688e043bcc3d38e75d391e1ad9366443644c669919b713bdba09253e0d65a284586195bbc1fc6c91f34558b14417cd651748ac35e69ac92dce90fd6b8c4f1730aabf4709738ca324bbb114e8b99013eb75f074d2fe8e493cf010c08e72393f2eccbe274ea7559e762321e0735d244bff1c19dd64f8298221277d2bde7916c84fa2aa16635d8082496ddf1bf10faa0671c337fdc93cdc962eec68c9a568e5eff3f8aa8488c863e07482cb17cfca482bb290f62bfef79b670d7bb98ebfe5720aa7d1b45bbd4207c4dbe5a225405728d39f50bb22158f5069422c3e330343a48e0873ac256135eb97ecbaf01d2098500437492a7d2341d6c16a39daba9e458"
+		rsaAuthSigHex = "45a2554791ba84e88608a435abf2e587e060b931368415f0a2b1a5d1f478ced7e4decf258c5498d8c75bfe2a01407889f50fce5a65e6aebc8ee76cf160617e56456141681711c7cebe7632b4e29c7ad553313e186b7c206d2f0f81fece7512e9815b60db101dff30c60f58d3b9944f79e08e04c796749660297512bcdf1120711de1ace10ba6d653ae00c218bc02af6b91444045b00d5fb8dcfb1ff1e31d261bbe7904f486a4674b627c15f02f4a1345a31957f1f71abdb74586cc8004a730b7824f3be519e626bf546060cb3686f937def88d5088374d7c83918bf433c5d8611d250fe1006d55de7865043a1e2f74124e4a9d602096eec4bbe50e77eb35f43b"
+	)
+
+	challenge := mustHex(t, challengeHex)
+	credID := mustHex(t, credIDHex)
+	aaguid := mustHex(t, aaguidHex)
+	rpHash := mustHex(t, rpIDHashHex)
+	coseEC2 := mustHex(t, coseEC2RFC8152Hex)
+	coseRSA := mustHex(t, coseRSARFC8152Hex)
+	extCBOR := mustHex(t, extCBORHex)
+	assertAD := mustHex(t, assertAuthDataHex)
+	ecRegAD := mustHex(t, ecRegAuthDataHex)
+	rsaRegAD := mustHex(t, rsaRegAuthDataHex)
+
+	t.Run("37-byte assertion authenticatorData layout", func(t *testing.T) {
+		if len(assertAD) != 37 {
+			t.Fatalf("expected 37-byte assertion authData, got %d", len(assertAD))
+		}
+		ad, err := ParseAuthenticatorData(assertAD)
+		if err != nil {
+			t.Fatalf("ParseAuthenticatorData(37B): %v", err)
+		}
+		if !bytes.Equal(ad.RPIDHash[:], rpHash) {
+			t.Fatalf("rpIdHash mismatch: got %x want %x", ad.RPIDHash, rpHash)
+		}
+		if ad.Flags != 0x1d || !ad.UserPresent() || !ad.UserVerified() || !ad.BackupEligible() || !ad.BackupState() {
+			t.Fatalf("unexpected flags 0x%02x (UP=%v UV=%v BE=%v BS=%v)", ad.Flags, ad.UserPresent(), ad.UserVerified(), ad.BackupEligible(), ad.BackupState())
+		}
+		if ad.HasAttestedCredentialData() || ad.HasExtensionData() {
+			t.Fatalf("expected AT=false ED=false for 37-byte assertion authData")
+		}
+		if ad.SignCount != 298 {
+			t.Fatalf("SignCount = %d, want 298 (0x0000012a)", ad.SignCount)
+		}
+	})
+
+	t.Run("RFC 8152 COSE_Key EC2 P-256 and RSA parsing", func(t *testing.T) {
+		ecVal, rest, err := decodeCBORItem(coseEC2)
+		if err != nil || len(rest) != 0 {
+			t.Fatalf("decodeCBORItem(coseEC2): rest=%d err=%v", len(rest), err)
+		}
+		ecPub, ecAlg, err := parseCOSEPublicKey(ecVal)
+		if err != nil || ecAlg != COSEAlgES256 {
+			t.Fatalf("parseCOSEPublicKey(EC2): alg=%d err=%v", ecAlg, err)
+		}
+		ecKey, ok := ecPub.(*ecdsa.PublicKey)
+		if !ok || ecKey.Curve != elliptic.P256() {
+			t.Fatalf("expected *ecdsa.PublicKey on P-256, got %T", ecPub)
+		}
+		// Verify exact RFC 8152 Appendix C.7.1 coordinates round-trip byte-for-byte.
+		if !bytes.Equal(encodeCOSEEC2(ecKey), coseEC2) {
+			t.Fatalf("encoded EC2 COSE_Key did not match RFC 8152 deterministic bytes")
+		}
+
+		rsaVal, rest, err := decodeCBORItem(coseRSA)
+		if err != nil || len(rest) != 0 {
+			t.Fatalf("decodeCBORItem(coseRSA): rest=%d err=%v", len(rest), err)
+		}
+		rsaPub, rsaAlg, err := parseCOSEPublicKey(rsaVal)
+		if err != nil || rsaAlg != COSEAlgRS256 {
+			t.Fatalf("parseCOSEPublicKey(RSA): alg=%d err=%v", rsaAlg, err)
+		}
+		rsaKey, ok := rsaPub.(*rsa.PublicKey)
+		if !ok || rsaKey.N.BitLen() != 2048 || rsaKey.E != 65537 {
+			t.Fatalf("unexpected RSA key: %+v", rsaPub)
+		}
+		if !bytes.Equal(encodeCOSERSA(rsaKey), coseRSA) {
+			t.Fatalf("encoded RSA COSE_Key did not match RFC 8152 deterministic bytes")
+		}
+	})
+
+	t.Run("attestedCredentialData with AAGUID COSE keys and CBOR extensions", func(t *testing.T) {
+		ad, err := ParseAuthenticatorData(ecRegAD)
+		if err != nil {
+			t.Fatalf("ParseAuthenticatorData(ecRegAD): %v", err)
+		}
+		if !bytes.Equal(ad.AAGUID[:], aaguid) || !bytes.Equal(ad.CredentialID, credID) {
+			t.Fatalf("AAGUID/CredentialID mismatch")
+		}
+		if !bytes.Equal(ad.PublicKeyCOSE, coseEC2) || ad.Algorithm != COSEAlgES256 {
+			t.Fatalf("COSE key mismatch: alg=%d", ad.Algorithm)
+		}
+		if !ad.HasExtensionData() || !bytes.Equal(ad.ExtensionsCBOR, extCBOR) {
+			t.Fatalf("ExtensionsCBOR mismatch: got %x want %x", ad.ExtensionsCBOR, extCBOR)
+		}
+		if ad.SignCount != 1 {
+			t.Fatalf("SignCount = %d, want 1", ad.SignCount)
+		}
+	})
+
+	t.Run("ES256 none and packed self-attestation registration plus assertion", func(t *testing.T) {
+		for _, attFmt := range []string{"none", "packed"} {
+			var attObj []byte
+			if attFmt == "none" {
+				attObj = buildAttestationObjectNone(ecRegAD)
+			} else {
+				attObj = buildAttestationObjectPackedSelf(ecRegAD, COSEAlgES256, mustHex(t, ecRegSigHex))
+			}
+
+			cred, err := VerifyRegistration(PasskeyVerifyOptions{
+				RPID:                    rpID,
+				Origin:                  origin,
+				Challenge:               challenge,
+				RequireUserVerification: true,
+			}, &PasskeyAttestation{
+				ID:                EncodeBase64URL(credID),
+				RawID:             credID,
+				ClientDataJSON:    regClientData,
+				AttestationObject: attObj,
+			})
+			if err != nil {
+				t.Fatalf("VerifyRegistration(ES256/%s): %v", attFmt, err)
+			}
+			if cred.AttestationFmt != attFmt || cred.Algorithm != COSEAlgES256 || cred.SignCount != 1 || !cred.BackupEligible {
+				t.Fatalf("unexpected ES256 VerifiedCredential: %+v", cred)
+			}
+
+			verified, err := VerifyAssertion(PasskeyVerifyOptions{
+				RPID:                    rpID,
+				Origin:                  origin,
+				Challenge:               challenge,
+				RequireUserVerification: true,
+			}, cred, &PasskeyAssertion{
+				ID:                EncodeBase64URL(credID),
+				RawID:             credID,
+				ClientDataJSON:    authClientData,
+				AuthenticatorData: assertAD,
+				Signature:         mustHex(t, ecAuthSigHex),
+			})
+			if err != nil {
+				t.Fatalf("VerifyAssertion(ES256/%s): %v", attFmt, err)
+			}
+			if verified.SignCount != 298 || !verified.UserPresent || !verified.UserVerified || !verified.BackupEligible || !verified.BackupState {
+				t.Fatalf("unexpected ES256 VerifiedAssertion: %+v", verified)
+			}
+		}
+	})
+
+	t.Run("RS256 none and packed self-attestation registration plus assertion", func(t *testing.T) {
+		for _, attFmt := range []string{"none", "packed"} {
+			var attObj []byte
+			if attFmt == "none" {
+				attObj = buildAttestationObjectNone(rsaRegAD)
+			} else {
+				attObj = buildAttestationObjectPackedSelf(rsaRegAD, COSEAlgRS256, mustHex(t, rsaRegSigHex))
+			}
+
+			cred, err := VerifyRegistration(PasskeyVerifyOptions{
+				RPID:                    rpID,
+				Origin:                  origin,
+				Challenge:               challenge,
+				RequireUserVerification: true,
+			}, &PasskeyAttestation{
+				ID:                EncodeBase64URL(credID),
+				RawID:             credID,
+				ClientDataJSON:    regClientData,
+				AttestationObject: attObj,
+			})
+			if err != nil {
+				t.Fatalf("VerifyRegistration(RS256/%s): %v", attFmt, err)
+			}
+			if cred.Algorithm != COSEAlgRS256 || cred.SignCount != 10 {
+				t.Fatalf("unexpected RS256 VerifiedCredential: alg=%d sc=%d", cred.Algorithm, cred.SignCount)
+			}
+
+			verified, err := VerifyAssertion(PasskeyVerifyOptions{
+				RPID:                    rpID,
+				Origin:                  origin,
+				Challenge:               challenge,
+				RequireUserVerification: true,
+			}, cred, &PasskeyAssertion{
+				ID:                EncodeBase64URL(credID),
+				RawID:             credID,
+				ClientDataJSON:    authClientData,
+				AuthenticatorData: assertAD,
+				Signature:         mustHex(t, rsaAuthSigHex),
+			})
+			if err != nil {
+				t.Fatalf("VerifyAssertion(RS256/%s): %v", attFmt, err)
+			}
+			if verified.SignCount != 298 {
+				t.Fatalf("expected RS256 SignCount=298, got %d", verified.SignCount)
+			}
+		}
+	})
+
+	t.Run("negative security vectors", func(t *testing.T) {
+		// 1. Invalid EC point not on P-256 curve (hardcoded COSE_Key bytes).
+		offCurveHex := "a5010203262001215820" +
+			"0000000000000000000000000000000000000000000000000000000000000001" +
+			"225820" +
+			"0000000000000000000000000000000000000000000000000000000000000002"
+		offCurveAD := mustHex(t, rpIDHashHex+"4100000000"+aaguidHex+"0010"+credIDHex+offCurveHex)
+		if _, err := ParseAuthenticatorData(offCurveAD); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("off-curve EC point: expected ErrPasskeyInvalid, got %v", err)
+		}
+
+		// 2. RSA key < 2048 bits (1024-bit deterministic modulus in COSE_Key).
+		smallModulusHex := "80" + string(bytes.Repeat([]byte("ab"), 127)) // 128 bytes = 1024 bits
+		smallRSAHex := "a4010303390100205880" + smallModulusHex + "2143010001"
+		smallRSAAD := mustHex(t, rpIDHashHex+"4100000000"+aaguidHex+"0010"+credIDHex+smallRSAHex)
+		if _, err := ParseAuthenticatorData(smallRSAAD); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("1024-bit RSA key: expected ErrPasskeyInvalid, got %v", err)
+		}
+
+		// 3. Mismatched origin in browser-shaped clientDataJSON.
+		badOriginCD := []byte(`{"type":"webauthn.create","challenge":"` + challengeB64 + `","origin":"https://evil.example.com","crossOrigin":false}`)
+		if _, err := VerifyRegistration(PasskeyVerifyOptions{RPID: rpID, Origin: origin, Challenge: challenge}, &PasskeyAttestation{
+			ClientDataJSON:    badOriginCD,
+			AttestationObject: buildAttestationObjectNone(ecRegAD),
+		}); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("mismatched origin: expected ErrPasskeyInvalid, got %v", err)
+		}
+
+		// 4. Wrong clientDataJSON type (webauthn.get on registration, webauthn.create on assertion).
+		if _, err := VerifyRegistration(PasskeyVerifyOptions{RPID: rpID, Origin: origin, Challenge: challenge}, &PasskeyAttestation{
+			ClientDataJSON:    authClientData,
+			AttestationObject: buildAttestationObjectNone(ecRegAD),
+		}); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("wrong type on registration: expected ErrPasskeyInvalid, got %v", err)
+		}
+		validCred, err := VerifyRegistration(PasskeyVerifyOptions{RPID: rpID, Origin: origin, Challenge: challenge}, &PasskeyAttestation{
+			ClientDataJSON:    regClientData,
+			AttestationObject: buildAttestationObjectNone(ecRegAD),
+		})
+		if err != nil {
+			t.Fatalf("setup validCred: %v", err)
+		}
+		if _, err := VerifyAssertion(PasskeyVerifyOptions{RPID: rpID, Origin: origin, Challenge: challenge}, validCred, &PasskeyAssertion{
+			ClientDataJSON:    regClientData,
+			AuthenticatorData: assertAD,
+			Signature:         mustHex(t, ecAuthSigHex),
+		}); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("wrong type on assertion: expected ErrPasskeyInvalid, got %v", err)
+		}
+
+		// 5. Missing UP bit (UV=0x04 set without UP=0x01).
+		noUPAD := mustHex(t, rpIDHashHex+"040000012b")
+		if _, err := VerifyAssertion(PasskeyVerifyOptions{RPID: rpID, Origin: origin, Challenge: challenge}, validCred, &PasskeyAssertion{
+			ClientDataJSON:    authClientData,
+			AuthenticatorData: noUPAD,
+			Signature:         mustHex(t, ecAuthSigHex),
+		}); !errors.Is(err, ErrPasskeyUserNotPresent) {
+			t.Fatalf("missing UP bit: expected ErrPasskeyUserNotPresent, got %v", err)
+		}
+
+		// 6. UV required when absent (flags=0x01 UP only).
+		noUVAD := mustHex(t, rpIDHashHex+"010000012b")
+		if _, err := VerifyAssertion(PasskeyVerifyOptions{
+			RPID:                    rpID,
+			Origin:                  origin,
+			Challenge:               challenge,
+			RequireUserVerification: true,
+		}, validCred, &PasskeyAssertion{
+			ClientDataJSON:    authClientData,
+			AuthenticatorData: noUVAD,
+			Signature:         mustHex(t, ecAuthSigHex),
+		}); !errors.Is(err, ErrPasskeyUserNotVerified) {
+			t.Fatalf("missing UV when required: expected ErrPasskeyUserNotVerified, got %v", err)
+		}
+
+		// 7. Trailing garbage bytes in authData (both without ED and after ED map).
+		if _, err := ParseAuthenticatorData(mustHex(t, assertAuthDataHex+"ff")); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Fatalf("trailing garbage without ED: expected ErrPasskeyInvalid, got %v", err)
+		}
+		if _, err := ParseAuthenticatorData(mustHex(t, ecRegAuthDataHex+"00")); !errors.Is(err, ErrPasskeyMalformedCBOR) {
+			t.Fatalf("trailing garbage after ED map: expected ErrPasskeyMalformedCBOR, got %v", err)
+		}
+
+		// 8. Duplicate CBOR map keys (integer keys in COSE_Key and string keys in attestationObject).
+		dupCOSEHex := "a6" +
+			"0102" + "0326" + "2001" +
+			"215820bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff" +
+			"215820bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff" + // duplicate -2
+			"22582020138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e"
+		dupCOSEAD := mustHex(t, rpIDHashHex+"4100000000"+aaguidHex+"0010"+credIDHex+dupCOSEHex)
+		if _, err := ParseAuthenticatorData(dupCOSEAD); !errors.Is(err, ErrPasskeyMalformedCBOR) {
+			t.Fatalf("duplicate integer CBOR map keys in COSE_Key: expected ErrPasskeyMalformedCBOR, got %v", err)
+		}
+		dupStrMap := cborMapBytes(
+			cborKV{cborText("fmt"), cborText("none")},
+			cborKV{cborText("fmt"), cborText("none")},
+			cborKV{cborText("attStmt"), cborMapBytes()},
+			cborKV{cborText("authData"), cborBytes(ecRegAD)},
+		)
+		if _, err := VerifyRegistration(PasskeyVerifyOptions{RPID: rpID, Origin: origin, Challenge: challenge}, &PasskeyAttestation{
+			ClientDataJSON:    regClientData,
+			AttestationObject: dupStrMap,
+		}); !errors.Is(err, ErrPasskeyMalformedCBOR) {
+			t.Fatalf("duplicate string CBOR map keys in attestationObject: expected ErrPasskeyMalformedCBOR, got %v", err)
+		}
+	})
 }

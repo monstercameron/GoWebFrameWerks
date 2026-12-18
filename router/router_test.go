@@ -981,3 +981,36 @@ func TestIndexHTMLNormalizationAndFromContext(t *testing.T) {
 		t.Fatal("router.From(WithContext) should return rc")
 	}
 }
+
+func TestMatchResultPageOwnerAndHashOnlyURL(t *testing.T) {
+	var nilRes *router.MatchResult
+	if nilRes.PageOwner() != nil {
+		t.Fatal("(*MatchResult)(nil).PageOwner() must return nil")
+	}
+
+	_, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	res := &router.MatchResult{}
+	res.SetPageOwner(owner)
+	if res.PageOwner() != owner {
+		t.Fatalf("MatchResult.PageOwner() = %p, want %p", res.PageOwner(), owner)
+	}
+
+	// Hash-only URLs ("#section") have '#' at index 0 and must parse cleanly
+	// to path="/", rawQuery="", hash="section".
+	m := router.New()
+	m.HandleIndex(func(_ context.Context, rc *router.Context) h.Node {
+		return h.T("idx:" + rc.Location(rx.Untracked()).Hash)
+	})
+	matched, err := m.Resolve(context.Background(), "#section")
+	if err != nil {
+		t.Fatalf("Resolve(#section): %v", err)
+	}
+	if matched.NotFound {
+		t.Fatal("Resolve(#section) returned NotFound")
+	}
+	if matched.Location.Path != "/" || matched.Location.RawQuery != "" || matched.Location.Hash != "section" {
+		t.Fatalf("Resolve(#section) location = %+v, want path=/ query='' hash=section", matched.Location)
+	}
+}
