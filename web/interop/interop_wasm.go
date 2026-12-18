@@ -9,7 +9,9 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
@@ -205,6 +207,11 @@ func loadScriptPlatform(ctx context.Context, policy ScriptPolicy) error {
 		scriptMu.Unlock()
 		return nil
 	}
+	if jsutil.InEventDispatch() || devhook.InEventDispatch() {
+		scriptMu.Unlock()
+		devhook.AssertNotInEventDispatch("interop.LoadScript")
+		return jsutil.ErrBlockingInEventHandler
+	}
 	entry := &scriptEntry{done: make(chan struct{})}
 	scriptCache[safeSrc] = entry
 	scriptMu.Unlock()
@@ -281,6 +288,15 @@ func loadScriptPlatform(ctx context.Context, policy ScriptPolicy) error {
 }
 
 func awaitScriptEntry(ctx context.Context, entry *scriptEntry) error {
+	select {
+	case <-entry.done:
+		return entry.err
+	default:
+	}
+	devhook.AssertNotInEventDispatch("interop.LoadScript")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	select {
 	case <-entry.done:
 		return entry.err

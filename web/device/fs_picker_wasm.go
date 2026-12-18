@@ -10,6 +10,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
@@ -61,6 +62,10 @@ func saveFilePlatform(ctx context.Context, data []byte, opts SaveFileOptions) er
 }
 
 func openFileViaShowPicker(ctx context.Context, win js.Value, opts OpenFileOptions) ([]PickedFile, error) {
+	devhook.AssertNotInEventDispatch("device.OpenFile")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
+	}
 	objCtor := js.Global().Get("Object")
 	if objCtor.Type() != js.TypeFunction {
 		return nil, ErrUnavailable
@@ -128,6 +133,9 @@ type inputPickerResult struct {
 
 func openFileViaInputFallback(ctx context.Context, opts OpenFileOptions) ([]PickedFile, error) {
 	devhook.AssertNotInEventDispatch("device.OpenFile")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -287,6 +295,10 @@ func snapshotFileList(filesVal js.Value) []js.Value {
 }
 
 func saveFileViaShowPicker(ctx context.Context, win js.Value, data []byte, opts SaveFileOptions) error {
+	devhook.AssertNotInEventDispatch("device.SaveFile")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	objCtor := js.Global().Get("Object")
 	u8Ctor := js.Global().Get("Uint8Array")
 	if objCtor.Type() != js.TypeFunction || u8Ctor.Type() != js.TypeFunction {
@@ -478,6 +490,10 @@ func safeCallJS(target js.Value, method string, args ...any) (val js.Value, err 
 
 func awaitPickerPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	devhook.AssertNotInEventDispatch("device.awaitPickerPromise")
+	if jsutil.InEventDispatch() {
+		suppressUnhandledPromise(p)
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return js.Undefined(), err
 	}

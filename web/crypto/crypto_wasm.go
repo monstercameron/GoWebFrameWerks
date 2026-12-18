@@ -8,6 +8,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
@@ -99,6 +100,9 @@ func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 		return js.Undefined(), err
 	}
 	devhook.AssertNotInEventDispatch("crypto.awaitPromise")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	ch := make(chan promiseResult, 1)
 	var thenFn, catchFn js.Func
 	thenFn = js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -231,6 +235,10 @@ func EncryptAESGCM(ctx context.Context, key, plaintext, aad []byte) (ciphertext,
 	if err != nil {
 		return nil, nil, err
 	}
+	devhook.AssertNotInEventDispatch("crypto.EncryptAESGCM")
+	if jsutil.InEventDispatch() {
+		return nil, nil, jsutil.ErrBlockingInEventHandler
+	}
 	nonce, err = RandomBytes(aesGCMNonceSize)
 	if err != nil {
 		return nil, nil, err
@@ -246,6 +254,9 @@ func EncryptAESGCM(ctx context.Context, key, plaintext, aad []byte) (ciphertext,
 	}
 	cryptoKey, err := awaitPromise(ctx, importPromise)
 	if err != nil {
+		if errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			return nil, nil, err
+		}
 		return nil, nil, ErrInvalidKey
 	}
 
@@ -288,6 +299,10 @@ func DecryptAESGCM(ctx context.Context, key, nonce, ciphertext, aad []byte) ([]b
 	if err != nil {
 		return nil, err
 	}
+	devhook.AssertNotInEventDispatch("crypto.DecryptAESGCM")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
+	}
 
 	keyAlgo := js.Global().Get("Object").New()
 	keyAlgo.Set("name", "AES-GCM")
@@ -299,6 +314,9 @@ func DecryptAESGCM(ctx context.Context, key, nonce, ciphertext, aad []byte) ([]b
 	}
 	cryptoKey, err := awaitPromise(ctx, importPromise)
 	if err != nil {
+		if errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			return nil, err
+		}
 		return nil, ErrInvalidKey
 	}
 
@@ -317,6 +335,9 @@ func DecryptAESGCM(ctx context.Context, key, nonce, ciphertext, aad []byte) ([]b
 	}
 	ptBuf, err := awaitPromise(ctx, decPromise)
 	if err != nil {
+		if errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			return nil, err
+		}
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -334,6 +355,10 @@ func GenerateECDSAKeyPair(ctx context.Context) (*ECDSAKeyPair, error) {
 	subtle, err := jsSubtleObj()
 	if err != nil {
 		return nil, err
+	}
+	devhook.AssertNotInEventDispatch("crypto.GenerateECDSAKeyPair")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
 	algo := js.Global().Get("Object").New()
@@ -390,6 +415,10 @@ func SignECDSA(ctx context.Context, privateKey, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	devhook.AssertNotInEventDispatch("crypto.SignECDSA")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
+	}
 
 	keyAlgo := js.Global().Get("Object").New()
 	keyAlgo.Set("name", "ECDSA")
@@ -402,6 +431,9 @@ func SignECDSA(ctx context.Context, privateKey, data []byte) ([]byte, error) {
 	}
 	cryptoKey, err := awaitPromise(ctx, importPromise)
 	if err != nil {
+		if errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			return nil, err
+		}
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -436,6 +468,10 @@ func VerifyECDSA(ctx context.Context, publicKey, data, sig []byte) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	devhook.AssertNotInEventDispatch("crypto.VerifyECDSA")
+	if jsutil.InEventDispatch() {
+		return false, jsutil.ErrBlockingInEventHandler
+	}
 
 	keyAlgo := js.Global().Get("Object").New()
 	keyAlgo.Set("name", "ECDSA")
@@ -448,6 +484,9 @@ func VerifyECDSA(ctx context.Context, publicKey, data, sig []byte) (bool, error)
 	}
 	cryptoKey, err := awaitPromise(ctx, importPromise)
 	if err != nil {
+		if errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			return false, err
+		}
 		if ctx != nil && ctx.Err() != nil {
 			return false, ctx.Err()
 		}
@@ -485,6 +524,10 @@ func DeriveKeyPBKDF2(ctx context.Context, password, salt []byte, iterations, key
 	subtle, err := jsSubtleObj()
 	if err != nil {
 		return nil, err
+	}
+	devhook.AssertNotInEventDispatch("crypto.DeriveKeyPBKDF2")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
 	importPromise, err := jsCallRecover(func() js.Value {
@@ -528,6 +571,10 @@ func DeriveKeyHKDF(ctx context.Context, secret, salt, info []byte, keyLen int) (
 	subtle, err := jsSubtleObj()
 	if err != nil {
 		return nil, err
+	}
+	devhook.AssertNotInEventDispatch("crypto.DeriveKeyHKDF")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
 	importPromise, err := jsCallRecover(func() js.Value {

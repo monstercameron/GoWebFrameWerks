@@ -14,6 +14,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
@@ -30,6 +31,10 @@ func (p filePlatform) hasJS() bool {
 func (p filePlatform) readBytes(ctx context.Context) ([]byte, error) {
 	if !p.hasJS() {
 		return nil, ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("device.File.Bytes")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	bufVal, err := awaitPromise(ctx, p.jsVal.Call("arrayBuffer"))
 	if err != nil {
@@ -330,6 +335,10 @@ func ClipboardWriteText(ctx context.Context, text string) error {
 	if cb.IsUndefined() || cb.IsNull() {
 		return ErrUnavailable
 	}
+	devhook.AssertNotInEventDispatch("device.ClipboardWriteText")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	p, err := safeCallDeviceJS(cb, "writeText", text)
 	if err != nil {
 		return err
@@ -356,6 +365,10 @@ func ClipboardReadText(ctx context.Context) (string, error) {
 	}
 	if cb.IsUndefined() || cb.IsNull() {
 		return "", ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("device.ClipboardReadText")
+	if jsutil.InEventDispatch() {
+		return "", jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(cb, "readText")
 	if err != nil {
@@ -386,6 +399,10 @@ func ReadClipboardImage(ctx context.Context) (data []byte, mimeType string, err 
 	}
 	if cb.IsUndefined() || cb.IsNull() {
 		return nil, "", ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("device.ReadClipboardImage")
+	if jsutil.InEventDispatch() {
+		return nil, "", jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(cb, "read")
 	if err != nil {
@@ -503,6 +520,10 @@ func WriteClipboardImage(ctx context.Context, mimeType string, data []byte) erro
 	}
 	if writeFn.Type() != js.TypeFunction {
 		return ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("device.WriteClipboardImage")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
 	}
 
 	clipItemCtor, err := safeGetJS(nil, "ClipboardItem")
@@ -644,6 +665,9 @@ func geoOptionsToJS(opts GeoOptions) (js.Value, bool) {
 // GetCurrentPosition requests the current position via navigator.geolocation.getCurrentPosition.
 func GetCurrentPosition(ctx context.Context) (GeoPosition, error) {
 	devhook.AssertNotInEventDispatch("device.GetCurrentPosition")
+	if jsutil.InEventDispatch() {
+		return GeoPosition{}, jsutil.ErrBlockingInEventHandler
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -809,6 +833,10 @@ func RequestNotificationPermission(ctx context.Context) (NotificationPermission,
 	if notif.IsUndefined() || notif.IsNull() || !hasJSFunction(notif, "requestPermission") {
 		return NotificationDenied, ErrUnavailable
 	}
+	devhook.AssertNotInEventDispatch("device.RequestNotificationPermission")
+	if jsutil.InEventDispatch() {
+		return NotificationDefault, jsutil.ErrBlockingInEventHandler
+	}
 	p, err := safeCallDeviceJS(notif, "requestPermission")
 	if err != nil {
 		return NotificationDefault, err
@@ -957,12 +985,19 @@ func activeServiceWorkerRegistration(ctx context.Context) (js.Value, bool, error
 	if err != nil || sw.IsUndefined() || sw.IsNull() || !hasJSFunction(sw, "getRegistration") {
 		return js.Undefined(), false, nil
 	}
+	devhook.AssertNotInEventDispatch("device.ShowNotification")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), false, jsutil.ErrBlockingInEventHandler
+	}
 	regP, err := safeCallDeviceJS(sw, "getRegistration")
 	if err != nil {
 		return js.Undefined(), false, nil
 	}
 	reg, err := awaitPromise(ctx, regP)
 	if err != nil {
+		if errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			return js.Undefined(), false, err
+		}
 		if ctx != nil && ctx.Err() != nil {
 			return js.Undefined(), false, ctx.Err()
 		}
@@ -1120,6 +1155,10 @@ func SetAppBadge(ctx context.Context, count int) error {
 	if err != nil {
 		return err
 	}
+	devhook.AssertNotInEventDispatch("device.SetAppBadge")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	p, err := safeCallDeviceJS(nav, "setAppBadge", count)
 	if err != nil {
 		return err
@@ -1142,6 +1181,10 @@ func ClearAppBadge(ctx context.Context) error {
 	nav, err := navigatorGlobalSafe()
 	if err != nil {
 		return err
+	}
+	devhook.AssertNotInEventDispatch("device.ClearAppBadge")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(nav, "clearAppBadge")
 	if err != nil {
@@ -1260,6 +1303,10 @@ func Share(ctx context.Context, data ShareData) error {
 	if !ok || nav.Get("share").Type() != js.TypeFunction {
 		return ErrUnavailable
 	}
+	devhook.AssertNotInEventDispatch("device.Share")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	_, err := awaitPromise(ctx, nav.Call("share", shareDataToJS(data)))
 	return err
 }
@@ -1287,6 +1334,10 @@ func RequestFullscreen(ctx context.Context) error {
 	if root.IsUndefined() || root.IsNull() || root.Get("requestFullscreen").Type() != js.TypeFunction {
 		return ErrUnavailable
 	}
+	devhook.AssertNotInEventDispatch("device.RequestFullscreen")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	_, err := awaitPromise(ctx, root.Call("requestFullscreen"))
 	return err
 }
@@ -1299,6 +1350,10 @@ func ExitFullscreen(ctx context.Context) error {
 	doc := js.Global().Get("document")
 	if doc.IsUndefined() || doc.IsNull() || doc.Get("exitFullscreen").Type() != js.TypeFunction {
 		return ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("device.ExitFullscreen")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
 	}
 	_, err := awaitPromise(ctx, doc.Call("exitFullscreen"))
 	return err
@@ -1318,6 +1373,10 @@ func (w *WakeLockSentinel) Release(ctx context.Context) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	devhook.AssertNotInEventDispatch("device.WakeLockSentinel.Release")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
 	}
 	w.mu.Lock()
 	if w.released {
@@ -1348,6 +1407,10 @@ func RequestWakeLock(ctx context.Context) (*WakeLockSentinel, error) {
 	if wl.IsUndefined() || wl.IsNull() || wl.Get("request").Type() != js.TypeFunction {
 		return nil, ErrUnavailable
 	}
+	devhook.AssertNotInEventDispatch("device.RequestWakeLock")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
+	}
 	val, err := awaitPromise(ctx, wl.Call("request", "screen"))
 	if err != nil {
 		return nil, err
@@ -1370,6 +1433,10 @@ func QueryPermission(ctx context.Context, name string) (string, error) {
 	perms := nav.Get("permissions")
 	if perms.IsUndefined() || perms.IsNull() || perms.Get("query").Type() != js.TypeFunction {
 		return "", ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("device.QueryPermission")
+	if jsutil.InEventDispatch() {
+		return "", jsutil.ErrBlockingInEventHandler
 	}
 	desc := js.Global().Get("Object").New()
 	desc.Set("name", name)
@@ -1639,6 +1706,10 @@ type promiseResult struct {
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	devhook.AssertNotInEventDispatch("device.awaitPromise")
+	if jsutil.InEventDispatch() {
+		suppressUnhandledPromise(p)
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

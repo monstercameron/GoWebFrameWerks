@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -440,6 +441,9 @@ func (r *Recorder) StopAndCollect(ctx context.Context) ([]byte, error) {
 	}
 	if r == nil {
 		return nil, ErrUnavailable
+	}
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
 	r.mu.Lock()

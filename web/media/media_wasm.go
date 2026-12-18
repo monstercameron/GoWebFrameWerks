@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
@@ -72,6 +73,10 @@ func getUserMediaPlatform(ctx context.Context, constraints MediaConstraints) (St
 	}
 	if md.IsUndefined() || md.IsNull() || !hasJSFunction(md, "getUserMedia") {
 		return nil, ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("media.GetUserMedia")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
 	jsConstraints, err := buildConstraintsJS(constraints)
@@ -859,6 +864,9 @@ type promiseResult struct {
 
 func awaitMediaPromise(ctx context.Context, p js.Value, onLateResolve func(js.Value)) (js.Value, error) {
 	devhook.AssertNotInEventDispatch("media.awaitMediaPromise")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return js.Undefined(), err
 	}

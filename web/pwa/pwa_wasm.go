@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
@@ -53,6 +54,10 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	sw, ok := safeGetJS(nav, "serviceWorker")
 	if !ok {
 		return nil, ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("pwa.Register")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
 	jsReg, err := awaitPromise(ctx, sw.Call("register", swURL))
@@ -184,6 +189,10 @@ func (r *Registration) Unregister(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	devhook.AssertNotInEventDispatch("pwa.Unregister")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	_, err := awaitPromise(ctx, r.jsReg.Call("unregister"))
 	return err
 }
@@ -237,6 +246,10 @@ func (p *InstallPrompt) Prompt(ctx context.Context) (bool, error) {
 	p.mu.Unlock()
 	if ev.IsUndefined() || ev.IsNull() {
 		return false, ErrNoInstallPrompt
+	}
+	devhook.AssertNotInEventDispatch("pwa.InstallPrompt.Prompt")
+	if jsutil.InEventDispatch() {
+		return false, jsutil.ErrBlockingInEventHandler
 	}
 	if _, err := awaitPromise(ctx, ev.Call("prompt")); err != nil {
 		return false, err
@@ -319,6 +332,9 @@ func newLeaderCoord(ctx context.Context, name string, onBroadcast func()) leader
 
 func (l *wasmLeaderCoord) withLock(ctx context.Context, fn func() error) error {
 	devhook.AssertNotInEventDispatch("pwa.withLock")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -420,6 +436,9 @@ type promiseResult struct {
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	devhook.AssertNotInEventDispatch("pwa.awaitPromise")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	ch := make(chan promiseResult, 1)
 	var thenFn, catchFn js.Func
 	thenFn = js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -591,6 +610,10 @@ func readyServiceWorkerRegistration(ctx context.Context) (js.Value, error) {
 	readyPromise, ok := safeGetJS(sw, "ready")
 	if !ok {
 		return js.Undefined(), ErrUnavailable
+	}
+	devhook.AssertNotInEventDispatch("pwa.readyServiceWorkerRegistration")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	return awaitPromise(ctx, readyPromise)
 }

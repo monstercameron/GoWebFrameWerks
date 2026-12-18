@@ -9,6 +9,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
@@ -84,6 +85,9 @@ func awaitQuotaPromise(ctx context.Context, p js.Value) (js.Value, error) {
 		return js.Undefined(), err
 	}
 	devhook.AssertNotInEventDispatch("storage.awaitQuotaPromise")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	ch := make(chan quotaPromiseResult, 1)
 	var thenFn, catchFn js.Func
 	thenFn = js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -161,6 +165,10 @@ func estimatePlatform(ctx context.Context) (StorageEstimate, error) {
 	if !ok {
 		return StorageEstimate{Supported: false}, nil
 	}
+	devhook.AssertNotInEventDispatch("storage.Estimate")
+	if jsutil.InEventDispatch() {
+		return StorageEstimate{}, jsutil.ErrBlockingInEventHandler
+	}
 	p, supported, err := callQuotaMethod(sm, "estimate")
 	if err != nil {
 		return StorageEstimate{}, err
@@ -200,6 +208,10 @@ func persistPlatform(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+	devhook.AssertNotInEventDispatch("storage.Persist")
+	if jsutil.InEventDispatch() {
+		return false, jsutil.ErrBlockingInEventHandler
+	}
 	p, supported, err := callQuotaMethod(sm, "persist")
 	if err != nil {
 		return false, err
@@ -224,6 +236,10 @@ func persistedPlatform(ctx context.Context) (bool, error) {
 	}
 	if !ok {
 		return false, nil
+	}
+	devhook.AssertNotInEventDispatch("storage.Persisted")
+	if jsutil.InEventDispatch() {
+		return false, jsutil.ErrBlockingInEventHandler
 	}
 	p, supported, err := callQuotaMethod(sm, "persisted")
 	if err != nil {

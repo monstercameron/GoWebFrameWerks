@@ -271,6 +271,9 @@ func classifyJSOpenPanic(r any) error {
 // Open opens or upgrades the named IndexedDB database.
 func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 	devhook.AssertNotInEventDispatch("idb.Open")
+	if jsutil.InEventDispatch() {
+		return nil, jsutil.ErrBlockingInEventHandler
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -808,6 +811,9 @@ func (db *DB) runTx(ctx context.Context, mode string, writable bool, stores []st
 	}
 
 	devhook.AssertNotInEventDispatch("idb.runTx")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 
 	arr := js.Global().Get("Array").New(len(stores))
 	for i, s := range stores {
