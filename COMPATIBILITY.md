@@ -11,11 +11,11 @@ GoWebFrameWerks divides its packages into two explicit stability tiers (see [doc
 | Tier | Packages | Compatibility Promise in `v1.x` |
 | --- | --- | --- |
 | **Tier 1 — Frozen Core** | `rx`, `h`, `css`, `router` *(excluding `LazyBinary`)*, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`, `__fw_boot` v1 wire schema, canonical `FW-*` error codes | **Strictly backwards-compatible across all `v1.x` releases.** Exported symbols, function/method signatures, interface contracts, and observable normative behavior will not break before `v2.0.0` (`/v2`). |
-| **Tier 2 — Provisional / Experimental** | `css/tw`, `parallel`, `rpc/grpcws`, `web/*`, `router.LazyBinary`, `anim`, `virtual`, `i18n`, `flags`, `devtools`, `replay`, `cmd/fw` | Shipped and tested in CI, but APIs may undergo documented adjustments in `v1.x` minor releases while maturing toward Tier 1 promotion. Breaking changes in Tier 2 are always announced in [CHANGELOG.md](./CHANGELOG.md) with migration notes. |
+| **Tier 2 — Provisional / Experimental** | `auth`, `css/tw`, `parallel`, `rpc/grpcws`, `sim`, `web/*` (`cache`, `crypto`, `device`, `graphics`, `interop`, `intl`, `locks`, `media`, `observers`, `push`, `pwa`, `realtime`, `scheduler`, `storage`, `storage/idb`, `storage/idb/sync`, `vitals`, `workers`), `router.LazyBinary`, `anim`, `virtual`, `i18n`, `flags`, `devtools`, `replay`, `cmd/fw` | Shipped and tested in CI, but APIs may undergo documented adjustments in `v1.x` minor releases while maturing toward Tier 1 promotion. Breaking changes in Tier 2 are always announced in [CHANGELOG.md](./CHANGELOG.md) with migration notes. |
 
 ### Automated Enforcement (`scripts/ci apidiff`)
 
-Tier-1 core API stability (`rx`, `h`, `css`, `router`, `app`) is mechanically enforced in CI using `go run ./scripts/ci apidiff` ([scripts/ci/v1_gates.go](./scripts/ci/v1_gates.go)). Any accidental removal or incompatible signature modification to a frozen exported symbol fails the build immediately.
+All 11 Tier-1 core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`) are mechanically enforced in CI using `go run ./scripts/ci apidiff` ([scripts/ci/v1_gates.go](./scripts/ci/v1_gates.go)). Any accidental removal or incompatible signature modification to a frozen exported symbol fails the build immediately, and `--enforce-semver-patch` rejects additive exported API changes in patch releases (`v1.y.z`, `z > 0`).
 
 ---
 
@@ -56,9 +56,9 @@ GoWebFrameWerks targets modern evergreen browsers supporting WebAssembly (`WebAs
 
 | Browser Engine | Supported Versions | CI Verification |
 | --- | --- | --- |
-| **Chromium** (Chrome, Edge, Brave, Opera) | Current stable and previous 2 major releases (`N`, `N-1`, `N-2`) | Automated Playwright Chromium E2E (`11/11` checks) + 23-scenario benchmark in [.github/workflows/ci.yml](./.github/workflows/ci.yml) |
-| **Gecko** (Firefox) | Current stable and previous 2 major releases (`N`, `N-1`, `N-2`) | Automated Playwright Firefox E2E (`11/11` checks) in [.github/workflows/ci.yml](./.github/workflows/ci.yml) |
-| **WebKit** (Safari macOS & iOS) | Current stable and previous 2 major releases (`N`, `N-1`, `N-2`) | Automated Playwright WebKit E2E (`11/11` checks) in [.github/workflows/ci.yml](./.github/workflows/ci.yml) |
+| **Chromium** (Chrome, Edge, Brave, Opera) | Current stable and previous 2 major releases (`N`, `N-1`, `N-2`) | Automated Playwright Chromium E2E (`12/12` checks including WCAG 2.1 A/AA audit) + 23-scenario benchmark in [.github/workflows/ci.yml](./.github/workflows/ci.yml) |
+| **Gecko** (Firefox) | Current stable and previous 2 major releases (`N`, `N-1`, `N-2`) | Automated Playwright Firefox E2E (`12/12` checks including WCAG 2.1 A/AA audit) + weekly cross-browser benchmark |
+| **WebKit** (Safari macOS & iOS) | Current stable and previous 2 major releases (`N`, `N-1`, `N-2`) | Automated Playwright WebKit E2E (`12/12` checks including WCAG 2.1 A/AA audit) + weekly cross-browser benchmark |
 
 ### Optional Feature Degradation
 - **`SharedArrayBuffer` (`parallel.SharedRing`):** Requires cross-origin isolation (`app.WithCrossOriginIsolation()`); when unavailable, returns `FW-PARALLEL-COI-REQUIRED` cleanly while standard `parallel.Pool` + Transferable `parallel.Bytes` continues to work on plain static hosting.

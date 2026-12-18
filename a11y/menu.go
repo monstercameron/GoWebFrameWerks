@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -32,19 +33,23 @@ type MenuOptions struct {
 }
 
 // Menu manages headless WAI-ARIA APG menu button and menu state, roving
-// tabindex, keyboard navigation, and single-character typeahead.
+// tabindex, keyboard navigation, single-character typeahead, and outside-click
+// / focus-leaving dismissal.
 type Menu struct {
-	ctx          context.Context
-	triggerID    string
-	menuID       string
-	items        []MenuItem
-	loop         bool
-	open         *rx.Signal[bool]
-	activeIndex  *rx.Signal[int]
-	triggerRef   *h.ElRef
-	itemRefs     []*h.ElRef
-	onSelect     func(idx int, item MenuItem)
-	onOpenChange func(open bool)
+	ctx               context.Context
+	triggerID         string
+	menuID            string
+	items             []MenuItem
+	loop              bool
+	open              *rx.Signal[bool]
+	activeIndex       *rx.Signal[int]
+	triggerRef        *h.ElRef
+	itemRefs          []*h.ElRef
+	onSelect          func(idx int, item MenuItem)
+	onOpenChange      func(open bool)
+	insidePointerDown atomic.Bool
+	insideMouseDown   atomic.Bool
+	insideFocusIn     atomic.Bool
 }
 
 // NewMenu creates a new headless Menu controller with deterministic IDs
@@ -117,10 +122,17 @@ func (m *Menu) Show() {
 	m.openAt(m.firstEnabled())
 }
 
+func (m *Menu) resetDismissGuards() {
+	m.insidePointerDown.Store(false)
+	m.insideMouseDown.Store(false)
+	m.insideFocusIn.Store(false)
+}
+
 func (m *Menu) openAt(idx int) {
 	if idx < 0 || idx >= len(m.items) || m.isDisabled(idx, rx.Untracked()) {
 		idx = m.firstEnabled()
 	}
+	m.resetDismissGuards()
 	wasOpen := m.open.Peek()
 	m.activeIndex.Set(idx)
 	if !wasOpen {
@@ -138,6 +150,7 @@ func (m *Menu) openAt(idx int) {
 
 // Close closes the menu and clears the active index.
 func (m *Menu) Close() {
+	m.resetDismissGuards()
 	if !m.open.Peek() {
 		return
 	}
@@ -343,6 +356,21 @@ func (m *Menu) TriggerAttrs() []h.Item {
 			return boolStr(m.open.Get(t))
 		}),
 		h.Aria("controls", m.menuID),
+		h.On("pointerdown", func(e h.Event) {
+			if e.Button() == 0 && m.open.Peek() {
+				m.insidePointerDown.Store(true)
+			}
+		}, h.Capture()),
+		h.On("mousedown", func(e h.Event) {
+			if e.Button() == 0 && m.open.Peek() {
+				m.insideMouseDown.Store(true)
+			}
+		}, h.Capture()),
+		h.On("focusin", func(_ h.Event) {
+			if m.open.Peek() {
+				m.insideFocusIn.Store(true)
+			}
+		}, h.Capture()),
 		h.On("click", func(_ h.Event) {
 			m.Toggle()
 		}),
@@ -362,7 +390,8 @@ func (m *Menu) Trigger() h.Item {
 	return h.Items(m.TriggerAttrs()...)
 }
 
-// MenuAttrs returns WAI-ARIA attributes and keydown handler for the menu container.
+// MenuAttrs returns WAI-ARIA attributes, keyboard handlers, and owner-scoped
+// outside-click and focus-leaving dismissal listeners for the menu container.
 //
 // Deprecated: Use Menu, which returns a single h.Item for inline composition.
 // Retained for v1.x compatibility; scheduled for removal in v2.
@@ -371,12 +400,68 @@ func (m *Menu) MenuAttrs() []h.Item {
 		h.ID(m.menuID),
 		h.Role("menu"),
 		h.Aria("labelledby", m.triggerID),
+		h.On("pointerdown", func(e h.Event) {
+			if e.Button() == 0 && m.open.Peek() {
+				m.insidePointerDown.Store(true)
+			}
+		}, h.Capture()),
+		h.On("mousedown", func(e h.Event) {
+			if e.Button() == 0 && m.open.Peek() {
+				m.insideMouseDown.Store(true)
+			}
+		}, h.Capture()),
+		h.On("focusin", func(_ h.Event) {
+			if m.open.Peek() {
+				m.insideFocusIn.Store(true)
+			}
+		}, h.Capture()),
+		h.On("pointerdown", func(e h.Event) {
+			e.StopPropagation()
+		}),
+		h.On("mousedown", func(e h.Event) {
+			e.StopPropagation()
+		}),
 		h.OnKeyDown(func(e h.Event) {
 			if hasKeyModifier(e) {
 				return
 			}
 			if m.HandleMenuKey(e.Key()) {
 				e.PreventDefault()
+			}
+		}),
+		h.OnDocument("pointerdown", func(e h.Event) {
+			if e.Button() != 0 {
+				return
+			}
+			if m.insidePointerDown.Swap(false) {
+				return
+			}
+			if m.open.Peek() {
+				m.Close()
+			}
+		}),
+		h.OnDocument("mousedown", func(e h.Event) {
+			if e.Button() != 0 {
+				return
+			}
+			if m.insideMouseDown.Swap(false) {
+				return
+			}
+			if m.open.Peek() {
+				m.Close()
+			}
+		}),
+		h.OnDocument("focusin", func(_ h.Event) {
+			if m.insideFocusIn.Swap(false) {
+				return
+			}
+			if m.open.Peek() {
+				m.Close()
+			}
+		}),
+		h.OnWindow("blur", func(_ h.Event) {
+			if m.open.Peek() {
+				m.Close()
 			}
 		}),
 	}

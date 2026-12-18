@@ -18,7 +18,7 @@ var KnownCLICommands = map[string]bool{
 	"new": true, "dev": true, "mcp": true, "build": true, "release": true,
 	"export": true, "test": true, "vet": true, "size": true, "buildreport": true,
 	"reprobuild": true, "doctor": true, "import": true, "doclint": true, "check": true,
-	"symbolicate": true,
+	"symbolicate": true, "fix": true, "workbench": true,
 }
 
 // KnownCLIFlags lists valid POSIX --long flags accepted by `fw`.

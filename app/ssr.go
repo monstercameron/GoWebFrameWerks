@@ -1301,7 +1301,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	bootBytes := a.buildBootJSON(reqCtx, matchRes, status, sink.Hashes(), locale, assets.buildHash)
 
 	slots := a.buildDocumentSlots(locale, dir, nonce, hc, cssText, shellBuf.String(), bootBytes, assets, "")
-	docNode := a.docFn(reqCtx, slots)
+	docNode := a.resolveDocumentFunc()(reqCtx, slots)
 
 	r2 := newSSRRenderer(a, nil, nil, portalSlots, false)
 	var docBuf strings.Builder

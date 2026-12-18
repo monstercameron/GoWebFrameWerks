@@ -21,7 +21,7 @@ type HydrationFallbackEvent struct {
 
 var (
 	hydrationFallbackActive atomic.Bool
-	hydrationFallbackMu     sync.RWMutex
+	hydrationFallbackMu     sync.Mutex
 	hydrationFallbackHook   func(HydrationFallbackEvent)
 	hydrationFallbackSeq    uint64
 )
@@ -67,9 +67,9 @@ func ReportHydrationFallback(ev HydrationFallbackEvent) {
 		return
 	}
 
-	hydrationFallbackMu.RLock()
+	hydrationFallbackMu.Lock()
 	fn := hydrationFallbackHook
-	hydrationFallbackMu.RUnlock()
+	hydrationFallbackMu.Unlock()
 	if fn == nil {
 		return
 	}

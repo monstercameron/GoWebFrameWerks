@@ -55,6 +55,13 @@ WriteRecord ==
      sig    : Signals,
      val    : Vals]
 
+\* Uniform sentinel record matching the exact schema of lastRuntimeWrite entries
+\* so TLC never compares a string against a record value.
+NoRuntimeWrite ==
+    [seq      |-> 0,
+     val      |-> 0,
+     applyIdx |-> 0]
+
 \* Owner hierarchy: O1 (root, depth 0) -> O2 (child, depth 1)
 OwnerDepth(o) ==
     CASE o = O1 -> 0
@@ -140,7 +147,7 @@ VARIABLES
     inbox,            \* Seq(WriteRecord)              buffered FIFO cross-goroutine mutation inbox
     senderSeq,        \* [Goroutines -> 0..MaxWritesPerSender] per-sender monotonic write sequence
     appliedLog,       \* Seq(WriteRecord)              linearized sequence of applied writes
-    lastRuntimeWrite, \* [Signals -> Record \cup {"none"}] last direct write issued by RuntimeGoroutine
+    lastRuntimeWrite, \* [Signals -> Record]           last direct write issued by RuntimeGoroutine (NoRuntimeWrite if none)
     effectTrace       \* Seq(Record)                   effect executions during current flush wave
 
 vars == <<sigVal, sigVer, memoVal, memoVer, compState, deps, seenVer,
@@ -278,7 +285,7 @@ Init ==
     /\ inbox            = <<>>
     /\ senderSeq        = [g \in Goroutines |-> 0]
     /\ appliedLog       = <<>>
-    /\ lastRuntimeWrite = [s \in Signals |-> "none"]
+    /\ lastRuntimeWrite = [s \in Signals |-> NoRuntimeWrite]
     /\ effectTrace      = <<>>
 
 (***************************************************************************)
@@ -542,7 +549,7 @@ TypeOK ==
     /\ senderSeq  \in [Goroutines -> 0..MaxWritesPerSender]
     /\ \A i \in 1..Len(appliedLog) : appliedLog[i] \in WriteRecord
     /\ \A s \in Signals :
-           \/ lastRuntimeWrite[s] = "none"
+           \/ lastRuntimeWrite[s] = NoRuntimeWrite
            \/ /\ DOMAIN lastRuntimeWrite[s] = {"seq", "val", "applyIdx"}
               /\ lastRuntimeWrite[s].seq \in 1..MaxWritesPerSender
               /\ lastRuntimeWrite[s].val \in Vals
@@ -593,7 +600,7 @@ FIFOOrderingPerSender ==
 (***************************************************************************)
 ReadAfterWriteOnRuntime ==
     /\ \A s \in Signals :
-           lastRuntimeWrite[s] # "none" =>
+           lastRuntimeWrite[s] # NoRuntimeWrite =>
                \/ Get(s) = lastRuntimeWrite[s].val
                \/ \E k \in (lastRuntimeWrite[s].applyIdx + 1)..Len(appliedLog) :
                       appliedLog[k].sig = s

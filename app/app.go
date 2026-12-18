@@ -109,7 +109,6 @@ type App struct {
 func New(mux *router.Mux, opts ...Option) *App {
 	a := &App{
 		mux:       mux,
-		docFn:     DefaultDocument,
 		buildHash: "dev",
 	}
 	for _, opt := range opts {
@@ -210,6 +209,16 @@ func WithBuildHash(hash string) Option {
 			a.buildHash = hash
 		}
 	})
+}
+
+// resolveDocumentFunc returns the configured DocumentFunc or DefaultDocument.
+// Deferring the fallback until SSR keeps DefaultDocument dead-code eliminated
+// in js/wasm client binaries that do not explicitly reference it.
+func (a *App) resolveDocumentFunc() DocumentFunc {
+	if a != nil && a.docFn != nil {
+		return a.docFn
+	}
+	return DefaultDocument
 }
 
 // DefaultDocument is the canonical Strict-CSP-safe outer HTML document shell.

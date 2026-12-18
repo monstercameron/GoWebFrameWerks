@@ -3,7 +3,7 @@ package router
 import (
 	"context"
 	"errors"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,7 +140,7 @@ func encodeHandoff(data map[string]string) string {
 		keys = append(keys, k)
 		total += len(k) + len(v) + 12
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 
 	var b strings.Builder
 	b.Grow(total)

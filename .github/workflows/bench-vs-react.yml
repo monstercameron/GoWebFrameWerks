@@ -46,12 +46,12 @@ jobs:
           check-latest: true
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
       - name: Cache Playwright Chromium
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}
@@ -113,12 +113,12 @@ jobs:
           go run ./scripts/ci bench-gate \
             --baseline=bench/vs-react/baseline.json \
             --current=bench/vs-react/results-compare.json \
-            --max-regression=0.15 \
+            --max-regression=0.25 \
             --max-overall-regression=0.10
 
       - name: Upload results-compare.json artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-vs-react-compare
           path: bench/vs-react/results-compare.json

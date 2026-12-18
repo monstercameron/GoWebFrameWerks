@@ -31,6 +31,12 @@ func TestEventSnapshotAccessorsComplete(t *testing.T) {
 		ClientY:          240.25,
 		PageX:            512.75,
 		PageY:            1024.5,
+		ScreenX:          1920.25,
+		ScreenY:          1080.75,
+		OffsetX:          14.5,
+		OffsetY:          28.25,
+		MovementX:        -3.5,
+		MovementY:        6.75,
 		PointerID:        7,
 		PointerType:      "pen",
 		Pressure:         0.65,
@@ -98,6 +104,31 @@ func TestEventSnapshotAccessorsComplete(t *testing.T) {
 	if got := ev.PageY(); got != 1024.5 {
 		t.Fatalf("PageY() = %v, want 1024.5", got)
 	}
+	if got := ev.ScreenX(); got != 1920.25 {
+		t.Fatalf("ScreenX() = %v, want 1920.25", got)
+	}
+	if got := ev.ScreenY(); got != 1080.75 {
+		t.Fatalf("ScreenY() = %v, want 1080.75", got)
+	}
+	if got := ev.OffsetX(); got != 14.5 {
+		t.Fatalf("OffsetX() = %v, want 14.5", got)
+	}
+	if got := ev.OffsetY(); got != 28.25 {
+		t.Fatalf("OffsetY() = %v, want 28.25", got)
+	}
+	if got := ev.MovementX(); got != -3.5 {
+		t.Fatalf("MovementX() = %v, want -3.5", got)
+	}
+	if got := ev.MovementY(); got != 6.75 {
+		t.Fatalf("MovementY() = %v, want 6.75", got)
+	}
+	if !ev.IsRightButton() || ev.IsPrimaryButton() || ev.IsMiddleButton() {
+		t.Fatalf("button predicates for Button=2 unexpected: primary=%v middle=%v right=%v",
+			ev.IsPrimaryButton(), ev.IsMiddleButton(), ev.IsRightButton())
+	}
+	if !ev.HasButton(h.MouseButtonsPrimary) || !ev.HasButton(h.MouseButtonsSecondary) || ev.HasButton(h.MouseButtonsAuxiliary) {
+		t.Fatalf("HasButton for Buttons=3 unexpected")
+	}
 	if got := ev.PointerID(); got != 7 {
 		t.Fatalf("PointerID() = %d, want 7", got)
 	}
@@ -160,6 +191,9 @@ func TestEventSnapshotAccessorsComplete(t *testing.T) {
 	if zero.Type() != "" || zero.Repeat() || zero.IsComposing() ||
 		zero.Buttons() != 0 || zero.Detail() != 0 ||
 		zero.PageX() != 0 || zero.PageY() != 0 ||
+		zero.ScreenX() != 0 || zero.ScreenY() != 0 ||
+		zero.OffsetX() != 0 || zero.OffsetY() != 0 ||
+		zero.MovementX() != 0 || zero.MovementY() != 0 ||
 		zero.PointerID() != 0 || zero.PointerType() != "" || zero.Pressure() != 0 ||
 		zero.DeltaX() != 0 || zero.DeltaY() != 0 || zero.DeltaZ() != 0 || zero.DeltaMode() != 0 ||
 		zero.TouchCount() != 0 || zero.DataText() != "" || zero.FilesCount() != 0 ||
@@ -171,73 +205,124 @@ func TestEventSnapshotAccessorsComplete(t *testing.T) {
 
 func TestAllEventHelpersCoverage(t *testing.T) {
 	type helperSpec struct {
-		name      string
-		wantEvent string
-		build     func(fn func(h.Event), opts ...h.EventOption) h.Item
+		name           string
+		wantEvent      string
+		defaultPrevent bool
+		build          func(fn func(h.Event), opts ...h.EventOption) h.Item
 	}
 
 	helpers := []helperSpec{
 		// Core / existing helpers
-		{"OnChange", "change", h.OnChange},
-		{"OnInput", "input", h.OnInput},
-		{"OnKeyDown", "keydown", h.OnKeyDown},
-		{"OnKeyUp", "keyup", h.OnKeyUp},
-		{"OnFocus", "focus", h.OnFocus},
-		{"OnBlur", "blur", h.OnBlur},
-		{"OnPointerDown", "pointerdown", h.OnPointerDown},
-		{"OnPointerMove", "pointermove", h.OnPointerMove},
-		{"OnPointerUp", "pointerup", h.OnPointerUp},
-		{"OnClose", "close", h.OnClose},
-		{"OnDrop", "drop", h.OnDrop},
-		{"OnPaste", "paste", h.OnPaste},
-		{"OnLoad", "load", h.OnLoad},
-		{"OnError", "error", h.OnError},
+		{"OnChange", "change", false, h.OnChange},
+		{"OnInput", "input", false, h.OnInput},
+		{"OnKeyDown", "keydown", false, h.OnKeyDown},
+		{"OnKeyUp", "keyup", false, h.OnKeyUp},
+		{"OnFocus", "focus", false, h.OnFocus},
+		{"OnBlur", "blur", false, h.OnBlur},
+		{"OnFocusIn", "focusin", false, h.OnFocusIn},
+		{"OnFocusOut", "focusout", false, h.OnFocusOut},
+		{"OnCompositionStart", "compositionstart", false, h.OnCompositionStart},
+		{"OnCompositionUpdate", "compositionupdate", false, h.OnCompositionUpdate},
+		{"OnCompositionEnd", "compositionend", false, h.OnCompositionEnd},
+		{"OnPointerDown", "pointerdown", false, h.OnPointerDown},
+		{"OnPointerMove", "pointermove", false, h.OnPointerMove},
+		{"OnPointerUp", "pointerup", false, h.OnPointerUp},
+		{"OnClose", "close", false, h.OnClose},
+		{"OnDrop", "drop", false, h.OnDrop},
+		{"OnPaste", "paste", false, h.OnPaste},
+		{"OnLoad", "load", false, h.OnLoad},
+		{"OnError", "error", false, h.OnError},
 
 		// Mouse helpers
-		{"OnDblClick", "dblclick", h.OnDblClick},
-		{"OnContextMenu", "contextmenu", h.OnContextMenu},
-		{"OnMouseDown", "mousedown", h.OnMouseDown},
-		{"OnMouseUp", "mouseup", h.OnMouseUp},
-		{"OnMouseMove", "mousemove", h.OnMouseMove},
-		{"OnMouseEnter", "mouseenter", h.OnMouseEnter},
-		{"OnMouseLeave", "mouseleave", h.OnMouseLeave},
+		{"OnClick", "click", false, h.OnClick},
+		{"OnDblClick", "dblclick", false, h.OnDblClick},
+		{"OnAuxClick", "auxclick", false, h.OnAuxClick},
+		{"OnContextMenu", "contextmenu", false, h.OnContextMenu},
+		{"OnRightClick", "contextmenu", true, h.OnRightClick},
+		{"OnMouseDown", "mousedown", false, h.OnMouseDown},
+		{"OnMouseUp", "mouseup", false, h.OnMouseUp},
+		{"OnMouseMove", "mousemove", false, h.OnMouseMove},
+		{"OnMouseEnter", "mouseenter", false, h.OnMouseEnter},
+		{"OnMouseLeave", "mouseleave", false, h.OnMouseLeave},
+		{"OnMouseOver", "mouseover", false, h.OnMouseOver},
+		{"OnMouseOut", "mouseout", false, h.OnMouseOut},
 
 		// Pointer & Wheel helpers
-		{"OnPointerCancel", "pointercancel", h.OnPointerCancel},
-		{"OnPointerEnter", "pointerenter", h.OnPointerEnter},
-		{"OnPointerLeave", "pointerleave", h.OnPointerLeave},
-		{"OnWheel", "wheel", h.OnWheel},
+		{"OnPointerCancel", "pointercancel", false, h.OnPointerCancel},
+		{"OnPointerEnter", "pointerenter", false, h.OnPointerEnter},
+		{"OnPointerLeave", "pointerleave", false, h.OnPointerLeave},
+		{"OnPointerOver", "pointerover", false, h.OnPointerOver},
+		{"OnPointerOut", "pointerout", false, h.OnPointerOut},
+		{"OnGotPointerCapture", "gotpointercapture", false, h.OnGotPointerCapture},
+		{"OnLostPointerCapture", "lostpointercapture", false, h.OnLostPointerCapture},
+		{"OnWheel", "wheel", false, h.OnWheel},
 
 		// Touch helpers
-		{"OnTouchStart", "touchstart", h.OnTouchStart},
-		{"OnTouchMove", "touchmove", h.OnTouchMove},
-		{"OnTouchEnd", "touchend", h.OnTouchEnd},
-		{"OnTouchCancel", "touchcancel", h.OnTouchCancel},
+		{"OnTouchStart", "touchstart", false, h.OnTouchStart},
+		{"OnTouchMove", "touchmove", false, h.OnTouchMove},
+		{"OnTouchEnd", "touchend", false, h.OnTouchEnd},
+		{"OnTouchCancel", "touchcancel", false, h.OnTouchCancel},
 
 		// Drag & Drop helpers
-		{"OnDragStart", "dragstart", h.OnDragStart},
-		{"OnDragOver", "dragover", h.OnDragOver},
-		{"OnDragEnter", "dragenter", h.OnDragEnter},
-		{"OnDragLeave", "dragleave", h.OnDragLeave},
-		{"OnDragEnd", "dragend", h.OnDragEnd},
+		{"OnDrag", "drag", false, h.OnDrag},
+		{"OnDragStart", "dragstart", false, h.OnDragStart},
+		{"OnDragOver", "dragover", false, h.OnDragOver},
+		{"OnDragEnter", "dragenter", false, h.OnDragEnter},
+		{"OnDragLeave", "dragleave", false, h.OnDragLeave},
+		{"OnDragEnd", "dragend", false, h.OnDragEnd},
 
 		// Clipboard helpers
-		{"OnCopy", "copy", h.OnCopy},
-		{"OnCut", "cut", h.OnCut},
+		{"OnCopy", "copy", false, h.OnCopy},
+		{"OnCut", "cut", false, h.OnCut},
 
 		// Form & Input helpers
-		{"OnBeforeInput", "beforeinput", h.OnBeforeInput},
-		{"OnInvalid", "invalid", h.OnInvalid},
-		{"OnReset", "reset", h.OnReset},
-		{"OnSelect", "select", h.OnSelect},
+		{"OnSubmit", "submit", true, h.OnSubmit},
+		{"OnFormData", "formdata", false, h.OnFormData},
+		{"OnBeforeInput", "beforeinput", false, h.OnBeforeInput},
+		{"OnInvalid", "invalid", false, h.OnInvalid},
+		{"OnReset", "reset", false, h.OnReset},
+		{"OnSelect", "select", false, h.OnSelect},
+		{"OnSelectionChange", "selectionchange", false, h.OnSelectionChange},
 
-		// Scroll, Motion & Interactive HTML helpers
-		{"OnScroll", "scroll", h.OnScroll},
-		{"OnScrollEnd", "scrollend", h.OnScrollEnd},
-		{"OnTransitionEnd", "transitionend", h.OnTransitionEnd},
-		{"OnAnimationEnd", "animationend", h.OnAnimationEnd},
-		{"OnToggle", "toggle", h.OnToggle},
-		{"OnCancel", "cancel", h.OnCancel},
+		// Scroll, Motion, Resource & Interactive HTML helpers
+		{"OnScroll", "scroll", false, h.OnScroll},
+		{"OnScrollEnd", "scrollend", false, h.OnScrollEnd},
+		{"OnResize", "resize", false, h.OnResize},
+		{"OnTransitionStart", "transitionstart", false, h.OnTransitionStart},
+		{"OnTransitionRun", "transitionrun", false, h.OnTransitionRun},
+		{"OnTransitionEnd", "transitionend", false, h.OnTransitionEnd},
+		{"OnTransitionCancel", "transitioncancel", false, h.OnTransitionCancel},
+		{"OnAnimationStart", "animationstart", false, h.OnAnimationStart},
+		{"OnAnimationIteration", "animationiteration", false, h.OnAnimationIteration},
+		{"OnAnimationEnd", "animationend", false, h.OnAnimationEnd},
+		{"OnAnimationCancel", "animationcancel", false, h.OnAnimationCancel},
+		{"OnBeforeToggle", "beforetoggle", false, h.OnBeforeToggle},
+		{"OnToggle", "toggle", false, h.OnToggle},
+		{"OnCancel", "cancel", false, h.OnCancel},
+		{"OnAbort", "abort", false, h.OnAbort},
+		{"OnLoadStart", "loadstart", false, h.OnLoadStart},
+		{"OnLoadEnd", "loadend", false, h.OnLoadEnd},
+		{"OnProgress", "progress", false, h.OnProgress},
+
+		// HTML Media (<audio>/<video>) helpers
+		{"OnPlay", "play", false, h.OnPlay},
+		{"OnPause", "pause", false, h.OnPause},
+		{"OnEnded", "ended", false, h.OnEnded},
+		{"OnPlaying", "playing", false, h.OnPlaying},
+		{"OnWaiting", "waiting", false, h.OnWaiting},
+		{"OnSeeking", "seeking", false, h.OnSeeking},
+		{"OnSeeked", "seeked", false, h.OnSeeked},
+		{"OnTimeUpdate", "timeupdate", false, h.OnTimeUpdate},
+		{"OnDurationChange", "durationchange", false, h.OnDurationChange},
+		{"OnLoadedMetadata", "loadedmetadata", false, h.OnLoadedMetadata},
+		{"OnLoadedData", "loadeddata", false, h.OnLoadedData},
+		{"OnCanPlay", "canplay", false, h.OnCanPlay},
+		{"OnCanPlayThrough", "canplaythrough", false, h.OnCanPlayThrough},
+		{"OnRateChange", "ratechange", false, h.OnRateChange},
+		{"OnVolumeChange", "volumechange", false, h.OnVolumeChange},
+		{"OnStalled", "stalled", false, h.OnStalled},
+		{"OnSuspend", "suspend", false, h.OnSuspend},
+		{"OnEmptied", "emptied", false, h.OnEmptied},
 	}
 
 	for _, tc := range helpers {
@@ -247,7 +332,7 @@ func TestAllEventHelpersCoverage(t *testing.T) {
 				t.Fatalf("%s(nil) = %#v, want nil", tc.name, item)
 			}
 
-			// Default options: event name matches, prevent=false, all flags false/zero
+			// Default options: event name matches, prevent matches defaultPrevent, other flags false/zero
 			var gotType string
 			item := tc.build(func(ev h.Event) {
 				gotType = ev.Type()
@@ -259,8 +344,8 @@ func TestAllEventHelpersCoverage(t *testing.T) {
 			if eh.Event != tc.wantEvent {
 				t.Fatalf("%s() Event = %q, want %q", tc.name, eh.Event, tc.wantEvent)
 			}
-			if eh.Prevent || eh.Stop || eh.Passive || eh.Capture || eh.Debounce != 0 || eh.Throttle != 0 {
-				t.Fatalf("%s() default flags unexpected: %+v", tc.name, eh)
+			if eh.Prevent != tc.defaultPrevent || eh.Stop || eh.Passive || eh.Capture || eh.Debounce != 0 || eh.Throttle != 0 {
+				t.Fatalf("%s() default flags unexpected: %+v (want Prevent=%v)", tc.name, eh, tc.defaultPrevent)
 			}
 			eh.Fn(view.EventData{Type: tc.wantEvent})
 			if gotType != tc.wantEvent {
@@ -304,11 +389,17 @@ func TestAllEventHelpersCoverage(t *testing.T) {
 				t.Fatalf("%s(Throttle) = %v, want 50ms", tc.name, oeh.Throttle)
 			}
 
-			// AllowDefault overrides Prevent
+			// AllowDefault overrides Prevent (and defaultPrevent)
 			allowItem := tc.build(func(h.Event) {}, h.Prevent(), h.AllowDefault())
 			aeh := allowItem.(view.EventHandler)
 			if aeh.Prevent {
 				t.Fatalf("%s(Prevent, AllowDefault) Prevent = true, want false", tc.name)
+			}
+			if tc.defaultPrevent {
+				optOut := tc.build(func(h.Event) {}, h.AllowDefault()).(view.EventHandler)
+				if optOut.Prevent {
+					t.Fatalf("%s(AllowDefault) Prevent = true, want false", tc.name)
+				}
 			}
 		})
 	}

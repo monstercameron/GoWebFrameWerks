@@ -166,11 +166,11 @@ func (a *App) renderToStreamWithOpts(
 	bootBytes := a.buildBootJSON(reqCtx, matchRes, status, sink.Hashes(), locale, assets.buildHash)
 
 	extraScript := ""
-	if preWasmSwap && len(pending) > 0 {
+	if preWasmSwap && nonce != "" && len(pending) > 0 {
 		extraScript = preWasmStreamSwapScript
 	}
 	slots := a.buildDocumentSlots(locale, dir, nonce, hc, cssText, shellBuf.String(), bootBytes, assets, extraScript)
-	docNode := a.docFn(reqCtx, slots)
+	docNode := a.resolveDocumentFunc()(reqCtx, slots)
 
 	// Pass 2: outer document render.
 	r2 := newSSRRenderer(a, nil, nil, portalSlots, false)

@@ -197,9 +197,7 @@ func (rt *Runtime) allocCompLocked() *compNode {
 
 // NewRuntime creates a new isolated reactive Runtime.
 //
-// Note: Advanced/internal scheduler hook used by runtime hosts and test harnesses
-// to isolate reactive queues per mount or SSR request. Most applications should
-// use rx.NewRootContext, rx.Batch, and rx.AfterCommit instead.
+// Deprecated: Internal scheduler constructor. Use rx.NewRootContext for isolated reactive roots. Retained for v1.x compatibility; scheduled to become internal in v2.
 func NewRuntime() *Runtime {
 	return &Runtime{}
 }
@@ -330,8 +328,7 @@ func (rt *Runtime) takeBootData(key string) ([]byte, bool) {
 
 // Flush synchronously drains all pending reactive computations in this Runtime.
 //
-// Note: Advanced/internal scheduler hook for explicit flush points in tests and
-// custom integrations. Most applications should use rx.Batch and rx.AfterCommit instead.
+// Deprecated: Internal scheduler flush hook. Use rx.Batch and rx.AfterCommit instead. Retained for v1.x compatibility; scheduled to become internal in v2.
 func (rt *Runtime) Flush() {
 	if rt == nil {
 		return

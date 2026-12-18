@@ -1,8 +1,8 @@
 package css
 
 import (
-	"sort"
-	"strconv"
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -313,16 +313,16 @@ func (s *Sink) orderedLayers() []string {
 	for k := range s.byLayer {
 		layers = append(layers, k)
 	}
-	sort.Slice(layers, func(i, j int) bool {
-		ri, pi := layerRank(layers[i])
-		rj, pj := layerRank(layers[j])
+	slices.SortFunc(layers, func(a, b string) int {
+		ri, pi := layerRank(a)
+		rj, pj := layerRank(b)
 		if ri != rj {
-			return ri < rj
+			return cmp.Compare(ri, rj)
 		}
 		if pi != pj {
-			return pi < pj
+			return cmp.Compare(pi, pj)
 		}
-		return layers[i] < layers[j]
+		return cmp.Compare(a, b)
 	})
 	return layers
 }
@@ -340,16 +340,16 @@ func layerRank(layer string) (int, int) {
 	case layer == "fw-when":
 		return 4, -1
 	case strings.HasPrefix(layer, "fw-when.p"):
-		p, err := strconv.Atoi(layer[len("fw-when.p"):])
-		if err != nil {
+		p, ok := parseNonNegIntASCII(layer[len("fw-when.p"):])
+		if !ok {
 			return 4, 0
 		}
 		return 4, p
 	case layer == "fw-when-state":
 		return 5, -1
 	case strings.HasPrefix(layer, "fw-when-state.p"):
-		p, err := strconv.Atoi(layer[len("fw-when-state.p"):])
-		if err != nil {
+		p, ok := parseNonNegIntASCII(layer[len("fw-when-state.p"):])
+		if !ok {
 			return 5, 0
 		}
 		return 5, p
@@ -358,4 +358,22 @@ func layerRank(layer string) (int, int) {
 	default:
 		return 7, 0
 	}
+}
+
+func parseNonNegIntASCII(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if n > (1<<30-1)/10 {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
 }

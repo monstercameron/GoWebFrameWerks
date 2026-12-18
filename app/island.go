@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -140,7 +140,7 @@ func (r *IslandRegistry) Names() []string {
 		names = append(names, name)
 	}
 	r.mu.RUnlock()
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 

@@ -511,3 +511,97 @@ func TestPreWasmStreamSwapScriptExposesDisconnectHook(t *testing.T) {
 		t.Fatalf("preWasmStreamSwapScript missing observer disconnect(): %s", preWasmStreamSwapScript)
 	}
 }
+
+func TestStreamingPreWasmSwapperDefaultsWithCSPNonce(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/stream", func(ctx context.Context, _ *router.Context) h.Node {
+		res := rx.NewResource(ctx, func(context.Context) (string, error) {
+			time.Sleep(10 * time.Millisecond)
+			return "loaded-chunk", nil
+		})
+		return h.Suspense(h.Span(h.T("loading")), func(context.Context) h.Node {
+			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
+				return h.Span(h.T(v.Peek()))
+			})
+		})
+	})
+	mux.Handle("/static", func(context.Context, *router.Context) h.Node {
+		return h.P(h.T("no-suspense"))
+	})
+	a := New(mux)
+
+	t.Run("default_handler_with_csp_nonce_emits_nonced_swapper", func(t *testing.T) {
+		hnd := a.Handler()
+		rec := httptest.NewRecorder()
+		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		nonces := extractCSPNonces(rec.Header())
+		if len(nonces) != 1 || nonces[0] == "" {
+			t.Fatalf("expected 1 CSP nonce, got %v (header=%q)", nonces, rec.Header().Get("Content-Security-Policy"))
+		}
+		body := rec.Body.String()
+		wantTag := `<script nonce="` + nonces[0] + `">` + preWasmStreamSwapScript + `</script>`
+		if !strings.Contains(body, wantTag) {
+			t.Fatalf("expected nonced pre-Wasm swapper script by default, got: %s", body)
+		}
+	})
+
+	t.Run("nonceless_strict_csp_omits_inline_swapper_script", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			opts []HandlerOption
+		}{
+			{"default_nonceless", []HandlerOption{WithCSPNonce(func(*http.Request) string { return "" })}},
+			{"explicit_opt_in_still_blocked_without_nonce", []HandlerOption{WithCSPNonce(func(*http.Request) string { return "" }), WithPreWasmStreamSwap()}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				hnd := a.Handler(tc.opts...)
+				rec := httptest.NewRecorder()
+				hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200", rec.Code)
+				}
+				csp := rec.Header().Get("Content-Security-Policy")
+				if strings.Contains(csp, "'nonce-") {
+					t.Fatalf("nonceless Strict-CSP must not emit empty nonce directive: %q", csp)
+				}
+				body := rec.Body.String()
+				if strings.Contains(body, "__FW_DISCONNECT_STREAM_SWAP__") || strings.Contains(body, "MutationObserver") {
+					t.Fatalf("nonceless Strict-CSP must omit inline pre-Wasm swapper script: %s", body)
+				}
+				if strings.Contains(body, "<script>") || strings.Contains(body, "<script nonce=") {
+					t.Fatalf("nonceless Strict-CSP emitted executable inline <script>: %s", body)
+				}
+			})
+		}
+	})
+
+	t.Run("explicit_opt_out_omits_swapper_even_with_csp_nonce", func(t *testing.T) {
+		hnd := a.Handler(WithoutPreWasmStreamSwap())
+		rec := httptest.NewRecorder()
+		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if len(extractCSPNonces(rec.Header())) != 1 {
+			t.Fatalf("expected CSP nonce header to remain active")
+		}
+		if strings.Contains(rec.Body.String(), "__FW_DISCONNECT_STREAM_SWAP__") {
+			t.Fatalf("WithoutPreWasmStreamSwap must omit swapper script")
+		}
+	})
+
+	t.Run("no_pending_suspense_omits_swapper", func(t *testing.T) {
+		hnd := a.Handler()
+		rec := httptest.NewRecorder()
+		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "__FW_DISCONNECT_STREAM_SWAP__") {
+			t.Fatalf("static route without pending Suspense should not emit swapper script")
+		}
+	})
+}

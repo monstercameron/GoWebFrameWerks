@@ -7,10 +7,11 @@ import (
 	"errors"
 	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
-	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
 // Controller is a no-op handle on js/wasm where browser APIs are used directly.
@@ -45,12 +46,12 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	if swURL == "" {
 		return nil, ErrInvalidURL
 	}
-	nav := js.Global().Get("navigator")
-	if nav.IsUndefined() || nav.IsNull() {
+	nav, ok := safeGetJS(nil, "navigator")
+	if !ok {
 		return nil, ErrUnavailable
 	}
-	sw, panicVal := jsutil.SafeGet(nav, "serviceWorker")
-	if panicVal != nil || sw.IsUndefined() || sw.IsNull() {
+	sw, ok := safeGetJS(nav, "serviceWorker")
+	if !ok {
 		return nil, ErrUnavailable
 	}
 
@@ -463,4 +464,252 @@ func jsPromiseErr(v js.Value) error {
 		return errors.New("pwa: " + msg.String())
 	}
 	return errors.New("pwa: " + v.String())
+}
+
+func safeGetJS(target any, prop string) (js.Value, bool) {
+	raw, err := interop.SafeGet(target, prop)
+	if err != nil {
+		return js.Undefined(), false
+	}
+	v, ok := raw.(js.Value)
+	if !ok || v.IsUndefined() || v.IsNull() {
+		return js.Undefined(), false
+	}
+	return v, true
+}
+
+func safeCallJS(target js.Value, method string, args ...any) (res js.Value, err error) {
+	if target.IsUndefined() || target.IsNull() {
+		return js.Undefined(), ErrUnavailable
+	}
+	fn, ok := safeGetJS(target, method)
+	if !ok || fn.Type() != js.TypeFunction {
+		return js.Undefined(), ErrUnavailable
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			res = js.Undefined()
+			err = ErrUnavailable
+		}
+	}()
+	return target.Call(method, args...), nil
+}
+
+var (
+	noopLaunchOnce sync.Once
+	noopLaunchFn   js.Func
+)
+
+func getNoopLaunchConsumer() js.Func {
+	noopLaunchOnce.Do(func() {
+		noopLaunchFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+			return nil
+		})
+	})
+	return noopLaunchFn
+}
+
+// OnLaunchQueue registers a consumer with window.launchQueue.setConsumer when
+// supported by the installed PWA runtime.
+func OnLaunchQueue(ctx context.Context, fn func(LaunchParams)) {
+	if fn == nil || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	lq, ok := safeGetJS(nil, "launchQueue")
+	if !ok {
+		return
+	}
+	setConsumer, ok := safeGetJS(lq, "setConsumer")
+	if !ok || setConsumer.Type() != js.TypeFunction {
+		return
+	}
+
+	var mu sync.Mutex
+	disposed := false
+	consumer := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		defer func() {
+			_ = recover()
+		}()
+		mu.Lock()
+		if disposed {
+			mu.Unlock()
+			return nil
+		}
+		mu.Unlock()
+
+		var params LaunchParams
+		if len(args) > 0 && !args[0].IsUndefined() && !args[0].IsNull() {
+			lp := args[0]
+			if targetURL, ok := safeGetJS(lp, "targetURL"); ok && targetURL.Type() == js.TypeString {
+				params.TargetURL = targetURL.String()
+			}
+			if files, ok := safeGetJS(lp, "files"); ok {
+				if lenVal, ok := safeGetJS(files, "length"); ok && lenVal.Type() == js.TypeNumber {
+					n := lenVal.Int()
+					if n > 0 {
+						params.FileNames = make([]string, 0, n)
+						for i := 0; i < n; i++ {
+							f := files.Index(i)
+							if nameVal, ok := safeGetJS(f, "name"); ok && nameVal.Type() == js.TypeString {
+								params.FileNames = append(params.FileNames, nameVal.String())
+							}
+						}
+					}
+				}
+			}
+		}
+		fn(params)
+		return nil
+	})
+
+	if _, err := safeCallJS(lq, "setConsumer", consumer); err != nil {
+		consumer.Release()
+		return
+	}
+
+	registerCleanup(ctx, func() {
+		mu.Lock()
+		disposed = true
+		mu.Unlock()
+		_, _ = safeCallJS(lq, "setConsumer", getNoopLaunchConsumer())
+		consumer.Release()
+	})
+}
+
+func readyServiceWorkerRegistration(ctx context.Context) (js.Value, error) {
+	nav, ok := safeGetJS(nil, "navigator")
+	if !ok {
+		return js.Undefined(), ErrUnavailable
+	}
+	sw, ok := safeGetJS(nav, "serviceWorker")
+	if !ok {
+		return js.Undefined(), ErrUnavailable
+	}
+	readyPromise, ok := safeGetJS(sw, "ready")
+	if !ok {
+		return js.Undefined(), ErrUnavailable
+	}
+	return awaitPromise(ctx, readyPromise)
+}
+
+// RegisterBackgroundSync registers a one-shot Background Sync tag on the active
+// service worker registration via reg.sync.register(tag).
+func RegisterBackgroundSync(ctx context.Context, tag string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if tag == "" {
+		return ErrInvalidSyncTag
+	}
+	reg, err := readyServiceWorkerRegistration(ctx)
+	if err != nil {
+		return err
+	}
+	syncMgr, ok := safeGetJS(reg, "sync")
+	if !ok {
+		return ErrUnavailable
+	}
+	p, err := safeCallJS(syncMgr, "register", tag)
+	if err != nil {
+		return err
+	}
+	_, err = awaitPromise(ctx, p)
+	return err
+}
+
+// RegisterPeriodicSync registers a Periodic Background Sync tag and minimum
+// interval on the active service worker registration via reg.periodicSync.register.
+func RegisterPeriodicSync(ctx context.Context, tag string, minInterval time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if tag == "" {
+		return ErrInvalidSyncTag
+	}
+	if minInterval <= 0 {
+		return ErrInvalidSyncInterval
+	}
+	reg, err := readyServiceWorkerRegistration(ctx)
+	if err != nil {
+		return err
+	}
+	periodicMgr, ok := safeGetJS(reg, "periodicSync")
+	if !ok {
+		return ErrUnavailable
+	}
+	objCtor, ok := safeGetJS(nil, "Object")
+	if !ok || objCtor.Type() != js.TypeFunction {
+		return ErrUnavailable
+	}
+	opts := objCtor.New()
+	opts.Set("minInterval", minInterval.Milliseconds())
+
+	p, err := safeCallJS(periodicMgr, "register", tag, opts)
+	if err != nil {
+		return err
+	}
+	_, err = awaitPromise(ctx, p)
+	return err
+}
+
+func registerBackgroundSyncBestEffort(ctx context.Context, tag string) {
+	if ctx == nil || ctx.Err() != nil || tag == "" {
+		return
+	}
+	go func() {
+		defer func() {
+			_ = recover()
+		}()
+		_ = RegisterBackgroundSync(context.WithoutCancel(ctx), tag)
+	}()
+}
+
+func onBackgroundSync(ctx context.Context, tag string, fn func()) {
+	if fn == nil || tag == "" || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
+	defer func() {
+		_ = recover()
+	}()
+	nav, ok := safeGetJS(nil, "navigator")
+	if !ok {
+		return
+	}
+	sw, ok := safeGetJS(nav, "serviceWorker")
+	if !ok {
+		return
+	}
+	onMsg := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		defer func() {
+			_ = recover()
+		}()
+		if len(args) == 0 || args[0].IsUndefined() || args[0].IsNull() {
+			return nil
+		}
+		data, ok := safeGetJS(args[0], "data")
+		if !ok {
+			return nil
+		}
+		msgType, ok := safeGetJS(data, "type")
+		if !ok || msgType.Type() != js.TypeString || msgType.String() != "fw-bg-sync" {
+			return nil
+		}
+		msgTag, ok := safeGetJS(data, "tag")
+		if !ok || msgTag.Type() != js.TypeString || msgTag.String() != tag {
+			return nil
+		}
+		go fn()
+		return nil
+	})
+	if _, err := safeCallJS(sw, "addEventListener", "message", onMsg); err != nil {
+		onMsg.Release()
+		return
+	}
+	registerCleanup(ctx, func() {
+		_, _ = safeCallJS(sw, "removeEventListener", "message", onMsg)
+		onMsg.Release()
+	})
 }

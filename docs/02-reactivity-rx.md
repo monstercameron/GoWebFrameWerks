@@ -143,6 +143,53 @@ func effectAndBatch(ctx context.Context) {
 
 ---
 
+## Cross-Goroutine Read-After-Write Semantics (`STATE-12`)
+
+Every `*rx.Runtime` isolates its scheduler state while allowing concurrent `sig.Set(v)` calls from both the UI/runtime goroutine and background goroutines (`app.Go`, timers, or RPC callbacks). What a caller observes immediately after `sig.Set(v)` returns depends on where it runs:
+
+| Caller Context | `sig.Peek()` / `sig.Get(t)` Immediately After `sig.Set(v)` | Derived `Memo` & `WatchSync` / `Effect` Propagation |
+| --- | --- | --- |
+| **UI / runtime goroutine (idle, unbatched)** | **Synchronous read-after-write:** `sig.Peek()` and `sig.Get(t)` immediately reflect `v` (unless superseded by a later concurrent write). | Dirty memos pull lazily on read or during flush; `WatchSync` / `Effect` flush synchronously in `(ownerDepth ASC, creationID ASC)` order before `Set` returns. |
+| **Inside `rx.Batch(ctx, fn)`** | **Immediate on next line:** `sig.Peek()` and `sig.Get(t)` reflect `v` right away inside the batch callback. | Dirty memos evaluate lazily against the latest snapshot if pulled; downstream watchers and effects coalesce and flush **atomically when the outermost `Batch` exits**. |
+| **Background goroutine (`app.Go`, timers, RPC callbacks)** | **Atomic signal commit:** `sig.Set(v)` updates the signal atomically and enqueues notifications FIFO into the target `*rx.Runtime` inbox (concurrent writers linearize per signal). | If the runtime is idle and unbatched, `Set` drains and flushes per runtime; if a flush or memo evaluation is active, notifications buffer in the FIFO runtime inbox and flush atomically before the flush completes (or when the active `Batch` exits). |
+
+- **Formal invariants:** The cross-goroutine inbox is formally modeled in [formal/rxmodel/RxInbox.tla](../formal/rxmodel/RxInbox.tla) and documented in [formal/rxmodel/README.md](../formal/rxmodel/README.md), verifying `NoLostWrites`, `FIFOOrderingPerSender`, `ReadAfterWriteOnRuntime`, `GlitchFreeAfterInboxFlush`, and `DisposedOwnerSilence` (queued writes for a disposed `Owner` never execute disposed effects).
+
+```go
+package example
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func readAfterWriteAndInbox(ctx context.Context, load func(context.Context) string) {
+	status := rx.New("idle")
+
+	// 1. Synchronous read-after-write on the runtime goroutine:
+	status.Set("loading")
+	_ = status.Peek() // "loading" immediately
+
+	// 2. Coalesced inside rx.Batch (Peek reflects writes immediately; effects flush on exit):
+	count := rx.New(0)
+	rx.Batch(ctx, func() {
+		count.Set(1)
+		_ = count.Peek() // 1 immediately
+		count.Set(2)
+	})
+
+	// 3. Background goroutine write enqueues FIFO into the runtime inbox & flushes atomically:
+	app.Go(ctx, func(bgCtx context.Context) {
+		res := load(bgCtx)
+		status.Set(res)
+	})
+}
+```
+
+---
+
 ## O(1) Keyed Collections (`rx.KeyedList[K, T]`)
 
 `rx.KeyedList` separates **structural order changes** (`OrderVersion`) from **per-row content updates**. Updating a single row in a 1,000-row list mutates only that row's inline signal — `h.For` does **not** re-run list reconciliation or touch sibling rows.

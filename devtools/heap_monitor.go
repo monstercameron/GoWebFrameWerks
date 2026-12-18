@@ -65,6 +65,16 @@ func noopHeapMonitorStop() {}
 // js/wasm -tags fwdev builds and warns once per threshold doubling with code
 // FW-PERF-HEAP-BUDGET. Outside js/wasm -tags fwdev builds (including default
 // and -tags production Wasm builds), it is a zero-cost no-op.
+//
+// Platform limit: WebAssembly linear memory (WebAssembly.Memory.grow) is
+// strictly monotonic and never shrinks back to the OS after a heap spike — Go's
+// garbage collector reuses freed spans internally, but the browser tab retains
+// the peak high-water mark until full-document navigation or Web Worker
+// termination. Keep large or transient datasets out of the main UI Wasm heap by
+// storing them in IndexedDB (web/storage/idb) or offloading them to Web Workers
+// (web/workers) that can be terminated to reclaim 100% of their linear memory.
+// See docs/13-performance-and-scaling-playbook.md for heap budgets, GOGC
+// tuning, and worker/IndexedDB offloading guidance.
 func MonitorHeapBudget(ctx context.Context, cfg HeapBudgetConfig) (stop func()) {
 	if !devhook.Enabled || heapMonitorStartPlatform == nil {
 		return noopHeapMonitorStop

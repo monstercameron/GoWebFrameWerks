@@ -260,4 +260,81 @@ func QuickFindAndAutoSave(ctx context.Context, draft rx.Getter[string], save fun
 
 ---
 
+## 6. Children & Named Slots Convention (`CMP-14`)
+
+Because GoWebFrameWerks has no JSX/template compiler, choose one of three canonical Go signatures depending on whether a component forwards static nodes, mixed `h.Item`s, or owner-scoped lazy content:
+
+1. **Single or variadic children (`children ...h.Node` or `items ...h.Item`):**
+   - Use `items ...h.Item` when callers should be able to pass styles (`css.Rule`, `tw.Class`), attributes (`h.TestID`), event handlers, and child nodes together; wrap them with `h.Group(items...)`.
+   - Use `children ...h.Node` (or `child h.Node`) when the wrapper accepts strictly child elements/text and convert or spread via `h.Group(...)` / `h.Fragment(...)`.
+2. **Lazy / owner-scoped child factories (`func(ctx context.Context) h.Node`):**
+   - Essential whenever children mount conditionally or inside a **child `*rx.Owner`** — such as modal bodies (`h.If`), tab panels (`h.Switch`), `h.ErrorBoundary`, `h.Suspense`, or `h.Portal`. Passing a factory guarantees signals, memos, effects, and `rx.OnCleanup` inside the slot bind to the child owner and dispose cleanly on unmount.
+3. **Named slots struct (`Header`, `Footer`, `Actions`, `Body`):**
+   - Group multi-region layouts (dialogs, cards, drawers, page shells) into a plain Go props struct with optional `h.Node` slots, `[]h.Item` action slices, and `func(context.Context) h.Node` lazy bodies, defaulting nil slots to `h.None()`.
+
+```go
+package patterns
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// 1. Variadic h.Item wrapper (accepts styles, attrs, events, and child nodes):
+func Panel(items ...h.Item) h.Node {
+	return h.Section(
+		tw.Class("rounded-lg border p-4"),
+		h.Group(items...),
+	)
+}
+
+// 2. Variadic h.Node children wrapper:
+func Stack(gap css.Length, children ...h.Node) h.Node {
+	items := make([]h.Item, len(children))
+	for i, c := range children {
+		items[i] = c
+	}
+	return h.Div(css.DisplayFlex(), css.FlexCol(), css.Gap(gap), h.Group(items...))
+}
+
+// 3. Named slots + lazy owner-scoped Body factory:
+type ModalCardProps struct {
+	Title   string
+	Open    rx.Getter[bool]
+	Header  h.Node
+	Footer  h.Node
+	Actions []h.Item
+	Body    func(ctx context.Context) h.Node
+}
+
+func ModalCard(p ModalCardProps) h.Node {
+	header := p.Header
+	if header == nil {
+		header = h.H3(tw.Class("font-semibold"), h.T(p.Title))
+	}
+	footer := p.Footer
+	if footer == nil {
+		footer = h.None()
+	}
+	return h.If(p.Open, func(slotCtx context.Context) h.Node {
+		var body h.Node = h.None()
+		if p.Body != nil {
+			// Body receives slotCtx so child effects/cleanups dispose when Open becomes false.
+			body = p.Body(slotCtx)
+		}
+		return Panel(
+			h.Header(tw.Class("flex items-center justify-between"), header, h.Div(h.Group(p.Actions...))),
+			h.Div(body),
+			h.Footer(footer),
+		)
+	})
+}
+```
+
+---
+
 **Previous:** [&larr; 14 — Chrome DevTools, Replay &amp; Debugging Guide](14-devtools-and-debugging.md) &middot; **Up:** [Documentation Index](README.md)

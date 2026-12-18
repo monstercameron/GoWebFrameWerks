@@ -7,11 +7,11 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"encoding/binary"
 	"errors"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	gosync "sync"
@@ -417,8 +417,8 @@ func (e *Engine[T]) Load(ctx context.Context) error {
 	}
 
 	if e.metaStore != "" {
-		sort.SliceStable(loadedOutbox, func(i, j int) bool {
-			return loadedOutbox[i].seq < loadedOutbox[j].seq
+		slices.SortStableFunc(loadedOutbox, func(a, b outboxEntry[T]) int {
+			return cmp.Compare(a.seq, b.seq)
 		})
 		var maxSeq uint64
 		newIdx := make(map[string]int, len(loadedOutbox))
@@ -997,9 +997,9 @@ func (e *Engine[T]) encodeOutboxEntry(entry outboxEntry[T]) ([]byte, error) {
 	buf := make([]byte, outboxHeaderSize+idLen+len(valBytes))
 	buf[0] = outboxEntryVersion
 	buf[1] = byte(entry.mut.Kind)
-	binary.BigEndian.PutUint64(buf[2:10], entry.seq)
-	binary.BigEndian.PutUint64(buf[10:18], uint64(entry.mut.UpdatedAt))
-	binary.BigEndian.PutUint32(buf[18:22], uint32(idLen))
+	putBEUint64(buf[2:10], entry.seq)
+	putBEUint64(buf[10:18], uint64(entry.mut.UpdatedAt))
+	putBEUint32(buf[18:22], uint32(idLen))
 	copy(buf[22:22+idLen], entry.mut.ID)
 	copy(buf[22+idLen:], valBytes)
 	return buf, nil
@@ -1014,9 +1014,9 @@ func (e *Engine[T]) decodeOutboxEntry(raw []byte) (outboxEntry[T], error) {
 	if kind != OpPut && kind != OpDelete {
 		return zero, errors.New("idb/sync: corrupt outbox op kind")
 	}
-	seq := binary.BigEndian.Uint64(raw[2:10])
-	updatedAt := int64(binary.BigEndian.Uint64(raw[10:18]))
-	idLen := int(binary.BigEndian.Uint32(raw[18:22]))
+	seq := getBEUint64(raw[2:10])
+	updatedAt := int64(getBEUint64(raw[10:18]))
+	idLen := int(getBEUint32(raw[18:22]))
 	if len(raw) < outboxHeaderSize+idLen {
 		return zero, errors.New("idb/sync: truncated outbox entry")
 	}
@@ -1044,7 +1044,38 @@ func decodeOutboxSeq(raw []byte) (uint64, bool) {
 	if len(raw) < outboxHeaderSize || raw[0] != outboxEntryVersion {
 		return 0, false
 	}
-	return binary.BigEndian.Uint64(raw[2:10]), true
+	return getBEUint64(raw[2:10]), true
+}
+
+func putBEUint64(b []byte, v uint64) {
+	_ = b[7]
+	b[0] = byte(v >> 56)
+	b[1] = byte(v >> 48)
+	b[2] = byte(v >> 40)
+	b[3] = byte(v >> 32)
+	b[4] = byte(v >> 24)
+	b[5] = byte(v >> 16)
+	b[6] = byte(v >> 8)
+	b[7] = byte(v)
+}
+
+func getBEUint64(b []byte) uint64 {
+	_ = b[7]
+	return uint64(b[7]) | uint64(b[6])<<8 | uint64(b[5])<<16 | uint64(b[4])<<24 |
+		uint64(b[3])<<32 | uint64(b[2])<<40 | uint64(b[1])<<48 | uint64(b[0])<<56
+}
+
+func putBEUint32(b []byte, v uint32) {
+	_ = b[3]
+	b[0] = byte(v >> 24)
+	b[1] = byte(v >> 16)
+	b[2] = byte(v >> 8)
+	b[3] = byte(v)
+}
+
+func getBEUint32(b []byte) uint32 {
+	_ = b[3]
+	return uint32(b[3]) | uint32(b[2])<<8 | uint32(b[1])<<16 | uint32(b[0])<<24
 }
 
 func (e *Engine[T]) deletePersistedOutbox(ctx context.Context, pushed []outboxEntry[T]) error {
@@ -1157,13 +1188,19 @@ func (e *Engine[T]) sortItems(items []T) {
 		return
 	}
 	if e.less != nil {
-		sort.SliceStable(items, func(i, j int) bool {
-			return e.less(items[i], items[j])
+		slices.SortStableFunc(items, func(a, b T) int {
+			if e.less(a, b) {
+				return -1
+			}
+			if e.less(b, a) {
+				return 1
+			}
+			return 0
 		})
 		return
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return e.keyFn(items[i]) < e.keyFn(items[j])
+	slices.SortStableFunc(items, func(a, b T) int {
+		return cmp.Compare(e.keyFn(a), e.keyFn(b))
 	})
 }
 

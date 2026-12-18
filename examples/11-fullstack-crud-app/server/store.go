@@ -357,7 +357,7 @@ func (sm *SessionManager) Verify(token string) (shared.User, bool) {
 	if !ok || payloadB64 == "" || sigB64 == "" || strings.ContainsRune(sigB64, '.') {
 		return shared.User{}, false
 	}
-	gotSig, err := base64.RawURLEncoding.DecodeString(sigB64)
+	gotSig, err := base64.RawURLEncoding.Strict().DecodeString(sigB64)
 	if err != nil {
 		return shared.User{}, false
 	}
@@ -365,7 +365,7 @@ func (sm *SessionManager) Verify(token string) (shared.User, bool) {
 	if len(gotSig) != len(wantSig) || subtle.ConstantTimeCompare(gotSig, wantSig) != 1 {
 		return shared.User{}, false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(payloadB64)
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(payloadB64)
 	if err != nil {
 		return shared.User{}, false
 	}

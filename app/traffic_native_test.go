@@ -727,3 +727,76 @@ func TestHTTPRateLimiter_CustomKeyFuncAndRace(t *testing.T) {
 		t.Fatalf("Keys() = %d, exceeds MaxKeys=8", got)
 	}
 }
+
+func TestHTTPRateLimiter_IPv6Slash64AndTrustedProxy(t *testing.T) {
+	// Default KeyFunc groups IPv6 clients by /64 prefix.
+	lim := NewHTTPRateLimiter(HTTPRateLimitConfig{RatePerSec: 0.1, Burst: 1})
+	h := lim.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req1 := httptest.NewRequest(http.MethodGet, "/page", nil)
+	req1.RemoteAddr = "[2001:db8:42:7::1]:1111"
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("ipv6 #1 status = %d, want 200", rec1.Code)
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/page", nil)
+	req2.RemoteAddr = "[2001:db8:42:7:abcd::ef]:2222"
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("ipv6 #2 in same /64 status = %d, want 429", rec2.Code)
+	}
+
+	// TrustedProxyKeyFunc ignores spoofed XFF from untrusted peers and extracts
+	// the rightmost untrusted client IP when behind configured proxy CIDRs.
+	proxyLim := NewHTTPRateLimiter(HTTPRateLimitConfig{
+		RatePerSec: 0.1,
+		Burst:      1,
+		KeyFunc:    TrustedProxyKeyFunc("10.0.0.0/8"),
+	})
+	ph := proxyLim.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Untrusted peer spoofing X-Forwarded-For cannot bypass its own bucket.
+	u1 := httptest.NewRequest(http.MethodGet, "/page", nil)
+	u1.RemoteAddr = "203.0.113.15:1000"
+	u1.Header.Set("X-Forwarded-For", "1.1.1.1")
+	recU1 := httptest.NewRecorder()
+	ph.ServeHTTP(recU1, u1)
+	if recU1.Code != http.StatusOK {
+		t.Fatalf("untrusted #1 status = %d, want 200", recU1.Code)
+	}
+
+	u2 := httptest.NewRequest(http.MethodGet, "/page", nil)
+	u2.RemoteAddr = "203.0.113.15:2000"
+	u2.Header.Set("X-Forwarded-For", "2.2.2.2")
+	recU2 := httptest.NewRecorder()
+	ph.ServeHTTP(recU2, u2)
+	if recU2.Code != http.StatusTooManyRequests {
+		t.Fatalf("untrusted #2 spoofed XFF status = %d, want 429", recU2.Code)
+	}
+
+	// Trusted proxy chain extracts real client IP (not spoofed leftmost entry).
+	p1 := httptest.NewRequest(http.MethodGet, "/page", nil)
+	p1.RemoteAddr = "10.1.0.5:8080"
+	p1.Header.Set("X-Forwarded-For", "8.8.8.8, 198.51.100.33, 10.1.0.2")
+	recP1 := httptest.NewRecorder()
+	ph.ServeHTTP(recP1, p1)
+	if recP1.Code != http.StatusOK {
+		t.Fatalf("trusted proxy #1 status = %d, want 200", recP1.Code)
+	}
+
+	p2 := httptest.NewRequest(http.MethodGet, "/page", nil)
+	p2.RemoteAddr = "10.1.0.6:8080"
+	p2.Header.Set("X-Forwarded-For", "9.9.9.9, 198.51.100.33, 10.1.0.3")
+	recP2 := httptest.NewRecorder()
+	ph.ServeHTTP(recP2, p2)
+	if recP2.Code != http.StatusTooManyRequests {
+		t.Fatalf("trusted proxy #2 same client status = %d, want 429", recP2.Code)
+	}
+}

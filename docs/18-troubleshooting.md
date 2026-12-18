@@ -10,7 +10,7 @@ Symptom-indexed fixes for common GoWebFrameWerks build, hydration, storage, inte
 | --- | --- | --- |
 | Blank page / `WebAssembly.instantiateStreaming` fails | Wrong `.wasm` MIME type, stale `wasm_exec.js`, or double-compressed `.wasm.br` | Serve `.wasm` as `application/wasm` and keep `wasm_exec.js` matched to the Go toolchain (`fw release` / `fw export`). |
 | Crash or empty storage in Safari Private / sandboxed `<iframe>` | `window.localStorage` / `window.indexedDB` getter throws `SecurityError` | Use `idb.OpenWithFallback`, `storage.LocalSignal`, and `interop.SafeGet` (never raw `js.Global().Get("localStorage")`). |
-| Compiler error passing `"text"` or `css.Rule` to `h.Div(...)` | `h.Div` expects `h.Item`, not raw `string` or `css.Rule` | Wrap text in `h.T("...")`, wrap CSS rules in `css.Style(...)`, and bundle `[]h.Item` with `h.Group(...)`. |
+| Compiler error passing `"text"` or `[]h.Item` to `h.Div(...)` | `h.Div` expects `h.Item`, not raw `string` or `[]h.Item` (bare `css.Rule` works directly in `v1.1+`) | Wrap text in `h.T("...")` and bundle `[]h.Item` with `h.Group(...)`; upgrade to `v1.1+` (or wrap in `css.Style(...)` on `v1.0.x`) for bare `css.Rule`. |
 | `FW-VET-EFFECT-SSR` / state missing on SSR | Writing SSR-visible state inside `rx.Effect` (skipped on SSR) | Use `rx.NewMemo` for derived values or `rx.WatchSync` for SSR+client sync; keep `rx.Effect` for client-only effects. |
 | `FW-HYDRATE-MISMATCH` / `FW-HYDRATE-VERSION-SKEW` | Missing `h.Tbody` in `h.Table`, client-only initial branch, or stale `.wasm` | Wrap rows in `h.Tbody`, avoid browser-only branches on mount, and check `testkit.RoundTripHydrate`. |
 | `FW-PARALLEL-COI-REQUIRED` | `parallel.NewSharedRing` called without `COOP`/`COEP` headers | Enable `app.WithCrossOriginIsolation()` or fall back to Transferable `parallel.Bytes`. |
@@ -44,7 +44,7 @@ In Safari Private Browsing or sandboxed `<iframe sandbox="allow-scripts">` envir
 | Compiler Error | Cause | Fix |
 | --- | --- | --- |
 | `cannot use "hello" (untyped string constant) as h.Item` | Raw string passed to `h.P("hello")` | Wrap text in `h.T("hello")` (or `h.Int(n)`). |
-| `cannot use css.Bg("#fff") (value of type css.Rule) as h.Item` | `css.Rule` passed directly to an element instead of `css.Style(...)` | Pass `css.Style(css.Bg("#fff"))` (returns `css.Sheet`, which implements `h.Item`). |
+| `cannot use css.Bg("#fff") (value of type css.Rule) as h.Item` | Pre-`v1.1` build (`v1.0.x`) where `css.Rule` did not yet embed `view.StyleItem` (`h.Item`) | **Fixed in `v1.1.0+`:** `css.Rule` directly implements `h.Item` and merges identically to `css.Style(...)`, so bare `css.Rule` works inline in `h.Div(...)`. On `v1.0.x`, wrap in `css.Style(css.Bg("#fff"))` or upgrade to `v1.1+`. |
 | `cannot use items (type []h.Item) as h.Item` | Mixing slice spread `items...` with individual `h.Item` arguments | Wrap slices with `h.Group(items...)`. |
 | `sig.Get undefined` / `cannot use sig.Get as rx.Read[T]` | Passing a `func(*rx.Track) T` getter where `rx.Read[T]` is expected, or vice versa | Accept `rx.Getter[T]` for read-only reactive props; pass `sig` directly when `rx.Read[T]` (`.Get` + `.Peek`) is needed. |
 

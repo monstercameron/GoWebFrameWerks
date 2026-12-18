@@ -2,7 +2,7 @@
 
 Building a production browser application in Go WebAssembly requires understanding where Go's Wasm runtime excels, where the WebAssembly platform imposes hard physical constraints, and how to architect large datasets and third-party JavaScript widgets without giving up Strict CSP or 60 fps responsiveness.
 
-This guide gives an honest engineering analysis of Go WebAssembly limits at scale, concrete mitigation patterns backed by GoWebFrameWerks `v0.2.0` primitives, the canonical Strict-CSP wrapper pattern for third-party JS widgets, and our `0.x` API stability tiers.
+This guide gives an honest engineering analysis of Go WebAssembly limits at scale, concrete mitigation patterns backed by GoWebFrameWerks `v1.1.0` primitives, the canonical Strict-CSP wrapper pattern for third-party JS widgets, and our `v1.x` API stability tiers.
 
 ---
 
@@ -91,10 +91,16 @@ Unlike JavaScript bundlers that emit ES module chunks for dynamic `import()`, st
    }
    ```
 
-3. **Server-First Rendering & Future Islands:**
+3. **Server-First Rendering & Partial Islands (`app.Island` — Shipped in `v1.1`):**
    Pair `app.New` with streaming SSR (`app.SSRStream`) and `app.WithPreWasmStreamSwap()` (see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md)) so users receive semantic, styled HTML immediately on first byte while `app.wasm` downloads and compiles via `WebAssembly.instantiateStreaming` in the background. Serve precompressed `.br`/`.gz`/`.zst` binaries with immutable cache headers (`Cache-Control: public, max-age=31536000, immutable`) so repeat visits pay zero network download cost.
 
-   > **Roadmap Transparency:** GoWebFrameWerks `v0.2.0` hydrates the full mounted app root once `app.wasm` boots. Partial hydration and multi-island selective hydration remain a **post-`0.x` roadmap item** — do not plan a `0.2.x` architecture assuming islands exist today; use multi-binary area splitting + streaming SSR instead.
+   For mostly static SSR pages that only need interactive client hydration in bounded regions, **Partial Islands (`app.Island`)** shipped in `v1.1`: wrap SSR content with `app.Island(name, trigger, props, ssrContent)`, register client mounts in `*app.IslandRegistry`, and call `app.MountIslands(ctx, reg)` instead of mounting the entire document. Four built-in triggers control when each island hydrates:
+   - `app.IslandLoad`: hydrates immediately once `MountIslands` runs after Wasm boots.
+   - `app.IslandVisible`: hydrates lazily via `IntersectionObserver` when scrolled into view.
+   - `app.IslandIdle`: hydrates during browser idle time via `requestIdleCallback` (with a timeout fallback).
+   - `app.IslandInteraction`: hydrates on the first `pointerdown`, `focusin`, or `keydown` inside the island.
+
+   Static HTML outside `app.Island` boundaries incurs zero Wasm mount/hydration work, and server helpers (`app.RenderIslandSSR`, `app.DiscoverIslands`) support SSR island rendering and discovery alongside multi-binary `router.LazyBinary` splitting.
 
 ---
 
@@ -255,8 +261,8 @@ Set explicit per-surface client heap budgets and enforce them during load testin
 
 Our real-Chromium benchmark suite in [08 — Examples & Benchmarks](08-examples-and-benchmarks.md) (governed by [BENCHMARK_GOVERNANCE.md](../bench/vs-react/BENCHMARK_GOVERNANCE.md)) makes an important distinction transparent:
 
-- **Fine-grained updates & keyed mutations match Vanilla JS:** Once mounted, signal updates bypass virtual-DOM diffing completely and mutate cached DOM handles directly (`krause-swap-rows`: `4.8 ms` vs `41.2 ms` fair `React.memo` React 19.2.4 = `8.58x`; `krause-select-row`: `12.7 ms` vs `13.6 ms` Vanilla = `0.93x`; `krause-update-10th`: `12.3 ms` vs `13.0 ms` Vanilla = `0.95x`).
-- **Bulk initial mounts require deliberate architecture:** Mounting 1,000+ keyed rows at once (`krause-create-1k`: `94.6 ms` vs `41.7 ms` Vanilla / `54.3 ms` React) allocates per-row reactive owners, bindings, and descriptors inside Wasm linear memory.
+- **Fine-grained updates & keyed mutations match Vanilla JS:** Once mounted, signal updates bypass virtual-DOM diffing completely and mutate cached DOM handles directly (`krause-swap-rows`: `2.9 ms` vs `41.4 ms` fair `React.memo` React 19.2.4 = `14.28x`; `krause-select-row`: `11.3 ms` vs `10.9 ms` Vanilla = `1.04x`; `krause-update-10th`: `11.2 ms` vs `11.6 ms` Vanilla = `0.97x`).
+- **Bulk initial mounts require deliberate architecture:** Mounting 1,000+ keyed rows at once (`krause-create-1k`: `53.4 ms` vs `39.7 ms` Vanilla / `47.0 ms` React; `0.99x` vs React / `1.66x` vs Vanilla across the 7-scenario Mount Subset) allocates per-row reactive owners, bindings, and descriptors inside Wasm linear memory.
 
 Design your UI around three rules so users never feel bulk-mount overhead:
 
@@ -636,36 +642,36 @@ func NewServerApp(mux *router.Mux, reg *rpc.Registry, mw rpc.Middleware) *app.Ap
 
 ---
 
-## 3. API Evolution & `v0.2.0` (`0.x`) Stability Tiers
+## 3. API Evolution & `v1.1.0` (`v1.x`) Stability Tiers
 
-GoWebFrameWerks follows strict **Semantic Versioning 2.0.0** (see [AGENTS.md](../AGENTS.md) §6 and [VERSION](../VERSION)):
+GoWebFrameWerks follows strict **Semantic Versioning 2.0.0** (see [AGENTS.md](../AGENTS.md) §6, [COMPATIBILITY.md](../COMPATIBILITY.md), and [VERSION](../VERSION)):
 
-- **During `0.x` (`v0.2.0` series):** Exported API refinements are batched deliberately into `MINOR` releases (`0.1.0` -> `0.2.0`), while `PATCH` releases (`0.2.1`, `0.2.2`, ...) remain strictly backwards-compatible bug fixes, security hardening, and performance optimizations.
-- **`v0.2.0` single-name API convergence:** Canonical short names (`rx.New`, `rx.Untracked()`, `rx.WatchSync`, `rx.Effect`, `h.T`, `h.Click`, `h.Submit`, `router.From(ctx)`, `rpc.WithMiddleware`, `app.Mount`, `app.New`) are now the standard surface across all documentation and examples.
+- **During `v1.x` (`v1.1.0` series):** Frozen Tier-1 exported APIs maintain strict backwards compatibility across `MINOR` releases (`v1.0.0` -> `v1.1.0`), verified automatically by `scripts/ci apidiff` (11 packages / 1,586 symbols). Additive `MINOR` features ship cleanly while `PATCH` releases remain strictly backwards-compatible bug fixes, security hardening, and performance optimizations.
+- **Canonical single-name API surface:** Canonical short names (`rx.New`, `rx.Untracked()`, `rx.WatchSync`, `rx.Effect`, `h.T`, `h.Click`, `h.Submit`, `router.From(ctx)`, `rpc.WithMiddleware`, `app.Mount`, `app.New`) are the standard surface across all documentation and examples; deprecated `v1.0` aliases remain working through `v1.x`.
 
 ### Package Stability Tiers
 
 Not every subsystem matures at the same speed. Use this matrix when planning upgrades and wrapper boundaries in production repositories:
 
-| Tier | Packages | Stability Expectation in `0.x` |
+| Tier | Packages | Stability Expectation in `v1.x` |
 | --- | --- | --- |
-| **Tier 1 — Stabilizing Toward `1.0`** | `rx`, `h`, `css`, `router`, `sanitize` | Core reactivity, sealed HTML/SVG builders, 7-layer typed CSS, ServeMux-precedence routing, and XSS/URL/HTML sanitization. API surface has converged on the `v0.2.0` canonical names; breaking signature changes are avoided unless required by a security or soundness fix. |
-| **Tier 2 — Fast-Evolving `0.x`** | `app`, `rpc`, `rpc/grpcws`, `parallel`, `web/*`, `anim`, `virtual`, `i18n`, `flags`, `validate`, `head`, `a11y`, `testkit`, `devtools`, `cmd/fw` | Production-tested and fuzz/E2E-verified (see [notes/ENGINEERING_NOTES.md](../notes/ENGINEERING_NOTES.md)), but still iterating on ergonomics, worker diagnostics, transport options, and CLI/MCP workflows prior to `v1.0.0`. Expect occasional option or helper refinements across `0.x` minor tags. |
+| **Tier 1 — Frozen SemVer `v1.x` Core** | `rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit` | Core reactivity (`Signal`, `Memo`, `Store`, `KeyedList`), sealed HTML/SVG builders, 7-layer typed CSS, ServeMux-precedence routing, SSR/hydration/`Island`, typed RPC, A11y widgets, and XSS/URL/HTML sanitization. Backwards-compatible across `v1.x`; AST-enforced by `scripts/ci apidiff`. |
+| **Tier 2 — Active `v1.x` Companions & Tooling** | `rpc/grpcws`, `parallel`, `web/*`, `anim`, `virtual`, `i18n`, `flags`, `auth`, `db`, `sim`, `replay`, `devtools`, `editors/vscode`, `cmd/fw` | Production-tested and fuzz/E2E-verified, with additive capabilities (such as `app.Island`, `auth/`, `db/`, `sim/`, `editors/vscode/`) expanding across `v1.x` minor releases while avoiding gratuitous churn. |
 
 ### Auditing Upgrades with `apidiff`
 
-Before bumping GoWebFrameWerks across `0.x` minor tags (for example, `v0.1.0` -> `v0.2.0`), run Go's official **`apidiff`** tool to list every incompatible and compatible exported symbol change across the packages your module imports:
+Before bumping GoWebFrameWerks across `v1.x` minor tags (for example, `v1.0.0` -> `v1.1.0`), run Go's official **`apidiff`** tool (or `go run ./scripts/ci apidiff`) to list every incompatible and compatible exported symbol change across the packages your module imports:
 
 ```bash
 # Install Go's official apidiff tool
 go install golang.org/x/exp/cmd/apidiff@latest
 
 # Export the public API snapshot at your current tag and target tag
-git worktree add ../fw-old v0.1.0
-git worktree add ../fw-new v0.2.0
+git worktree add ../fw-old v1.0.0
+git worktree add ../fw-new v1.1.0
 
-(cd ../fw-old && apidiff -w ../old.api ./rx ./h ./css ./router ./app ./rpc ./parallel)
-(cd ../fw-new && apidiff -w ../new.api ./rx ./h ./css ./router ./app ./rpc ./parallel)
+(cd ../fw-old && apidiff -w ../old.api ./rx ./h ./css ./router ./app ./rpc ./sanitize ./validate ./head ./a11y ./testkit)
+(cd ../fw-new && apidiff -w ../new.api ./rx ./h ./css ./router ./app ./rpc ./sanitize ./validate ./head ./a11y ./testkit)
 
 # Inspect exact incompatible and compatible API deltas
 apidiff -incompatible ../old.api ../new.api

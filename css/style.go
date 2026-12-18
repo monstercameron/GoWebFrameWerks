@@ -641,11 +641,91 @@ func parseMediaMinWidthPx(atRule string) (float64, bool) {
 	if numStr == "" {
 		return 0, false
 	}
-	px, err := strconv.ParseFloat(numStr, 64)
-	if err != nil || math.IsNaN(px) || math.IsInf(px, 0) || px < 0 {
+	px, ok := parseNonNegFloatASCII(numStr)
+	if !ok || math.IsNaN(px) || math.IsInf(px, 0) || px < 0 {
 		return 0, false
 	}
 	return px, true
+}
+
+// parseNonNegFloatASCII parses a non-negative ASCII decimal number (with
+// optional fractional part and optional scientific exponent) without calling
+// strconv.ParseFloat, avoiding float-parser and strconv.NumError/IsPrint
+// Unicode tables in js/wasm binaries.
+func parseNonNegFloatASCII(s string) (float64, bool) {
+	n := len(s)
+	if n == 0 {
+		return 0, false
+	}
+	i := 0
+	if s[i] == '+' {
+		i++
+		if i == n {
+			return 0, false
+		}
+	}
+	var val float64
+	hasDigits := false
+	for i < n && s[i] >= '0' && s[i] <= '9' {
+		hasDigits = true
+		val = val*10 + float64(s[i]-'0')
+		i++
+	}
+	if i < n && s[i] == '.' {
+		i++
+		scale := 0.1
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			hasDigits = true
+			val += float64(s[i]-'0') * scale
+			scale *= 0.1
+			i++
+		}
+	}
+	if !hasDigits {
+		return 0, false
+	}
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		expNeg := false
+		if i < n && (s[i] == '+' || s[i] == '-') {
+			expNeg = s[i] == '-'
+			i++
+		}
+		exp := 0
+		hasExpDigits := false
+		for i < n && s[i] >= '0' && s[i] <= '9' {
+			hasExpDigits = true
+			if exp < 1000 {
+				exp = exp*10 + int(s[i]-'0')
+			}
+			i++
+		}
+		if !hasExpDigits {
+			return 0, false
+		}
+		if val != 0 {
+			if expNeg {
+				if exp > 325 {
+					val = 0
+				} else {
+					for k := 0; k < exp; k++ {
+						val /= 10
+					}
+				}
+			} else {
+				if exp > 308 {
+					return 0, false
+				}
+				for k := 0; k < exp; k++ {
+					val *= 10
+				}
+			}
+		}
+	}
+	if i != n || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
+		return 0, false
+	}
+	return val, true
 }
 
 func writeDecls(b *strings.Builder, decls []declRule) {

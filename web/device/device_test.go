@@ -8,8 +8,11 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/device"
 )
 
@@ -227,6 +230,15 @@ func TestNotifications(t *testing.T) {
 	perm, err = device.RequestNotificationPermission(mctx)
 	if err != nil || perm != device.NotificationDefault {
 		t.Fatalf("RequestNotificationPermission(empty) = (%q, %v), want (default, nil)", perm, err)
+	}
+
+	// Default permission must be rejected with ErrPermissionDenied (PLT-9).
+	mock.NotificationPerm = device.NotificationDefault
+	if err := device.ShowNotification(mctx, "Alert", "Not granted yet"); !errors.Is(err, device.ErrPermissionDenied) {
+		t.Fatalf("ShowNotification(default) error = %v, want ErrPermissionDenied", err)
+	}
+	if len(mock.Notifications) != 0 {
+		t.Fatalf("mock.Notifications = %+v, want empty when permission is default", mock.Notifications)
 	}
 
 	mock.NotificationPerm = device.NotificationGranted
@@ -456,7 +468,17 @@ func TestMockConcurrency(t *testing.T) {
 			defer wg.Done()
 			_ = device.ClipboardWriteText(ctx, "concurrent")
 			_, _ = device.ClipboardReadText(ctx)
+			_ = device.WriteClipboardImage(ctx, "image/png", []byte{1, 2, 3})
+			_, _, _ = device.ReadClipboardImage(ctx)
 			_ = device.ShowNotification(ctx, "t", "b")
+			if h, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{Title: "t", Body: "b"}); err == nil {
+				h.Close()
+			}
+			_ = device.SetAppBadge(ctx, 3)
+			_ = device.ClearAppBadge(ctx)
+			stop := device.WatchPosition(ctx, device.GeoOptions{}, nil, nil)
+			stop()
+			_ = device.PointerLocked(ctx)(rx.Untracked())
 			_ = device.Share(ctx, device.ShareData{Title: "t"})
 			_ = device.RequestFullscreen(ctx)
 			_ = device.ExitFullscreen(ctx)
@@ -718,5 +740,370 @@ func TestDownloadBlob(t *testing.T) {
 	mock.DownloadErr = wantErr
 	if err := device.DownloadBlob(mctx, "a.txt", "text/plain", []byte("a")); !errors.Is(err, wantErr) {
 		t.Fatalf("DownloadBlob() error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestNotificationWithOptionsAndHandle(t *testing.T) {
+	ctx := context.Background()
+	if _, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{Title: "Hi"}); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("ShowNotificationWithOptions unmocked error = %v, want ErrUnavailable", err)
+	}
+
+	var nilHandle *device.NotificationHandle
+	nilHandle.Close() // must not panic
+
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	rootCtx, owner := rx.NewRootContext(ctx)
+	mctx := device.WithMock(rootCtx, mock)
+
+	// Default permission must fail with ErrPermissionDenied.
+	if _, err := device.ShowNotificationWithOptions(mctx, device.NotificationOptions{Title: "Blocked"}); !errors.Is(err, device.ErrPermissionDenied) {
+		t.Fatalf("ShowNotificationWithOptions(default) error = %v, want ErrPermissionDenied", err)
+	}
+
+	mock.NotificationPerm = device.NotificationGranted
+	clicked := 0
+	closed := 0
+	actions := []device.NotificationAction{
+		{Action: "reply", Title: "Reply", Icon: "/reply.png"},
+		{Action: "dismiss", Title: "Dismiss"},
+	}
+	opts := device.NotificationOptions{
+		Title:              "New Message",
+		Body:               "Hello there",
+		Icon:               "/icon.png",
+		Badge:              "/badge.png",
+		Image:              "/preview.png",
+		Tag:                "chat-1",
+		Lang:               "en-US",
+		Dir:                "ltr",
+		Data:               "msg-42",
+		Actions:            actions,
+		Silent:             true,
+		RequireInteraction: true,
+		Renotify:           true,
+		OnClick:            func() { clicked++ },
+		OnClose:            func() { closed++ },
+	}
+	handle, err := device.ShowNotificationWithOptions(mctx, opts)
+	if err != nil {
+		t.Fatalf("ShowNotificationWithOptions() error = %v", err)
+	}
+	// Mutating caller slice must not mutate recorded options.
+	actions[0].Action = "mutated"
+
+	if len(mock.NotificationOptions) != 1 {
+		t.Fatalf("len(mock.NotificationOptions) = %d, want 1", len(mock.NotificationOptions))
+	}
+	got := mock.NotificationOptions[0]
+	if got.Title != "New Message" || got.Body != "Hello there" || got.Icon != "/icon.png" ||
+		got.Badge != "/badge.png" || got.Image != "/preview.png" || got.Tag != "chat-1" ||
+		got.Lang != "en-US" || got.Dir != "ltr" || got.Data != "msg-42" ||
+		!got.Silent || !got.RequireInteraction || !got.Renotify ||
+		len(got.Actions) != 2 || got.Actions[0].Action != "reply" {
+		t.Fatalf("recorded NotificationOptions = %+v, unexpected", got)
+	}
+
+	mock.TriggerNotificationClick(0)
+	if clicked != 1 {
+		t.Fatalf("clicked = %d, want 1", clicked)
+	}
+
+	handle.Close()
+	handle.Close() // idempotent
+	if closed != 1 {
+		t.Fatalf("closed = %d, want 1", closed)
+	}
+	if mock.ClosedNotifications != 1 {
+		t.Fatalf("mock.ClosedNotifications = %d, want 1", mock.ClosedNotifications)
+	}
+	// Click after Close must not fire.
+	mock.TriggerNotificationClick(0)
+	if clicked != 1 {
+		t.Fatalf("clicked after Close = %d, want 1", clicked)
+	}
+
+	// Owner disposal detaches callbacks cleanly.
+	disposedClicks := 0
+	disposedCloses := 0
+	h2, err := device.ShowNotificationWithOptions(mctx, device.NotificationOptions{
+		Title:   "Scoped",
+		OnClick: func() { disposedClicks++ },
+		OnClose: func() { disposedCloses++ },
+	})
+	if err != nil {
+		t.Fatalf("ShowNotificationWithOptions(scoped) error = %v", err)
+	}
+	owner.Dispose()
+	mock.TriggerNotificationClick(1)
+	h2.Close()
+	if disposedClicks != 0 || disposedCloses != 0 {
+		t.Fatalf("callbacks fired after Owner.Dispose(): clicks=%d closes=%d", disposedClicks, disposedCloses)
+	}
+}
+
+func TestAppBadging(t *testing.T) {
+	ctx := context.Background()
+	if err := device.SetAppBadge(ctx, 4); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("SetAppBadge unmocked error = %v, want ErrUnavailable", err)
+	}
+	if err := device.ClearAppBadge(ctx); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("ClearAppBadge unmocked error = %v, want ErrUnavailable", err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := device.SetAppBadge(canceled, 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("SetAppBadge(canceled) error = %v, want context.Canceled", err)
+	}
+	if err := device.ClearAppBadge(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ClearAppBadge(canceled) error = %v, want context.Canceled", err)
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	mctx := device.WithMock(ctx, mock)
+
+	if err := device.SetAppBadge(mctx, 7); err != nil {
+		t.Fatalf("SetAppBadge(7) error = %v", err)
+	}
+	if !mock.BadgeSet || mock.BadgeCount != 7 {
+		t.Fatalf("badge state = (set=%v, count=%d), want (true, 7)", mock.BadgeSet, mock.BadgeCount)
+	}
+
+	// count <= 0 must delegate to ClearAppBadge.
+	if err := device.SetAppBadge(mctx, 0); err != nil {
+		t.Fatalf("SetAppBadge(0) error = %v", err)
+	}
+	if mock.BadgeSet || mock.BadgeCount != 0 || mock.BadgeCleared != 1 {
+		t.Fatalf("after SetAppBadge(0): set=%v count=%d cleared=%d", mock.BadgeSet, mock.BadgeCount, mock.BadgeCleared)
+	}
+
+	if err := device.SetAppBadge(mctx, -5); err != nil {
+		t.Fatalf("SetAppBadge(-5) error = %v", err)
+	}
+	if mock.BadgeSet || mock.BadgeCleared != 2 {
+		t.Fatalf("after SetAppBadge(-5): set=%v cleared=%d", mock.BadgeSet, mock.BadgeCleared)
+	}
+
+	if err := device.ClearAppBadge(mctx); err != nil {
+		t.Fatalf("ClearAppBadge() error = %v", err)
+	}
+	if mock.BadgeCleared != 3 {
+		t.Fatalf("mock.BadgeCleared = %d, want 3", mock.BadgeCleared)
+	}
+
+	wantErr := errors.New("badge blocked")
+	mock.BadgeErr = wantErr
+	if err := device.SetAppBadge(mctx, 2); !errors.Is(err, wantErr) {
+		t.Fatalf("SetAppBadge(err) = %v, want %v", err, wantErr)
+	}
+	if err := device.ClearAppBadge(mctx); !errors.Is(err, wantErr) {
+		t.Fatalf("ClearAppBadge(err) = %v, want %v", err, wantErr)
+	}
+}
+
+func TestWatchPosition(t *testing.T) {
+	ctx := context.Background()
+
+	var unmockedErr error
+	stop := device.WatchPosition(ctx, device.GeoOptions{}, nil, func(err error) {
+		unmockedErr = err
+	})
+	stop()
+	if !errors.Is(unmockedErr, device.ErrUnavailable) {
+		t.Fatalf("WatchPosition unmocked error = %v, want ErrUnavailable", unmockedErr)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	var canceledErr error
+	stop = device.WatchPosition(canceled, device.GeoOptions{}, nil, func(err error) {
+		canceledErr = err
+	})
+	stop()
+	if !errors.Is(canceledErr, context.Canceled) {
+		t.Fatalf("WatchPosition(canceled) error = %v, want context.Canceled", canceledErr)
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	mctx := device.WithMock(ctx, mock)
+
+	opts := device.GeoOptions{
+		EnableHighAccuracy: true,
+		Timeout:            5 * time.Second,
+		MaximumAge:         2 * time.Second,
+	}
+	var gotPos []device.GeoPosition
+	var gotErrs []error
+	stop = device.WatchPosition(mctx, opts, func(p device.GeoPosition) {
+		gotPos = append(gotPos, p)
+	}, func(err error) {
+		gotErrs = append(gotErrs, err)
+	})
+	if mock.LastGeoOptions != opts {
+		t.Fatalf("mock.LastGeoOptions = %+v, want %+v", mock.LastGeoOptions, opts)
+	}
+	if mock.ActivePositionWatchers() != 1 {
+		t.Fatalf("ActivePositionWatchers() = %d, want 1", mock.ActivePositionWatchers())
+	}
+
+	p1 := device.GeoPosition{Lat: 37.7749, Lng: -122.4194, Accuracy: 3.0, Timestamp: 1001}
+	p2 := device.GeoPosition{Lat: 37.7750, Lng: -122.4195, Accuracy: 2.5, Timestamp: 1002}
+	mock.EmitPosition(p1)
+	mock.EmitPositionError(device.ErrPermissionDenied)
+	mock.EmitPosition(p2)
+
+	if len(gotPos) != 2 || gotPos[0] != p1 || gotPos[1] != p2 {
+		t.Fatalf("gotPos = %+v, want [%+v, %+v]", gotPos, p1, p2)
+	}
+	if len(gotErrs) != 1 || !errors.Is(gotErrs[0], device.ErrPermissionDenied) {
+		t.Fatalf("gotErrs = %+v, want [ErrPermissionDenied]", gotErrs)
+	}
+
+	// Manual stop unsubscribes idempotently.
+	stop()
+	stop()
+	if mock.ActivePositionWatchers() != 0 {
+		t.Fatalf("ActivePositionWatchers() after stop = %d, want 0", mock.ActivePositionWatchers())
+	}
+	mock.EmitPosition(device.GeoPosition{Lat: 1, Lng: 2})
+	if len(gotPos) != 2 {
+		t.Fatalf("received position after stop: %+v", gotPos)
+	}
+
+	// Owner disposal unsubscribes automatically.
+	rootCtx, owner := rx.NewRootContext(ctx)
+	ownerCtx := device.WithMock(rootCtx, mock)
+	_ = device.WatchPosition(ownerCtx, device.GeoOptions{}, func(p device.GeoPosition) {
+		gotPos = append(gotPos, p)
+	}, nil)
+	if mock.ActivePositionWatchers() != 1 {
+		t.Fatalf("ActivePositionWatchers() with owner = %d, want 1", mock.ActivePositionWatchers())
+	}
+	owner.Dispose()
+	if mock.ActivePositionWatchers() != 0 {
+		t.Fatalf("ActivePositionWatchers() after owner.Dispose() = %d, want 0", mock.ActivePositionWatchers())
+	}
+}
+
+func TestClipboardImage(t *testing.T) {
+	ctx := context.Background()
+	if _, _, err := device.ReadClipboardImage(ctx); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("ReadClipboardImage unmocked error = %v, want ErrUnavailable", err)
+	}
+	if err := device.WriteClipboardImage(ctx, "image/png", []byte{1, 2, 3}); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("WriteClipboardImage unmocked error = %v, want ErrUnavailable", err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, err := device.ReadClipboardImage(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ReadClipboardImage(canceled) error = %v, want context.Canceled", err)
+	}
+	if err := device.WriteClipboardImage(canceled, "image/png", []byte{1}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("WriteClipboardImage(canceled) error = %v, want context.Canceled", err)
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	mctx := device.WithMock(ctx, mock)
+
+	// Empty image clipboard reports ErrUnavailable.
+	if _, _, err := device.ReadClipboardImage(mctx); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("ReadClipboardImage(empty) error = %v, want ErrUnavailable", err)
+	}
+
+	src := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A}
+	if err := device.WriteClipboardImage(mctx, "image/png", src); err != nil {
+		t.Fatalf("WriteClipboardImage() error = %v", err)
+	}
+	// Mutating caller slice must not mutate stored clipboard bytes.
+	src[0] = 0x00
+
+	got, mime, err := device.ReadClipboardImage(mctx)
+	if err != nil {
+		t.Fatalf("ReadClipboardImage() error = %v", err)
+	}
+	if mime != "image/png" || !bytes.Equal(got, []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A}) {
+		t.Fatalf("ReadClipboardImage() = (%x, %q), unexpected", got, mime)
+	}
+	// Mutating returned slice must not mutate mock buffer.
+	got[0] = 0xFF
+	if mock.ClipboardImage[0] != 0x89 {
+		t.Fatalf("ReadClipboardImage returned aliased slice: %x", mock.ClipboardImage)
+	}
+
+	// Empty MIME defaults to image/png.
+	if err := device.WriteClipboardImage(mctx, "", []byte{1, 2}); err != nil {
+		t.Fatalf("WriteClipboardImage(default mime) error = %v", err)
+	}
+	_, mime, err = device.ReadClipboardImage(mctx)
+	if err != nil || mime != "image/png" {
+		t.Fatalf("ReadClipboardImage(default mime) = (%q, %v), want (image/png, nil)", mime, err)
+	}
+
+	mock.ClipboardErr = device.ErrPermissionDenied
+	if _, _, err := device.ReadClipboardImage(mctx); !errors.Is(err, device.ErrPermissionDenied) {
+		t.Fatalf("ReadClipboardImage(denied) error = %v, want ErrPermissionDenied", err)
+	}
+	if err := device.WriteClipboardImage(mctx, "image/png", []byte{1}); !errors.Is(err, device.ErrPermissionDenied) {
+		t.Fatalf("WriteClipboardImage(denied) error = %v, want ErrPermissionDenied", err)
+	}
+}
+
+func TestPointerLock(t *testing.T) {
+	ctx := context.Background()
+	if err := device.RequestPointerLock(nil); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("RequestPointerLock(nil) error = %v, want ErrUnavailable", err)
+	}
+	if err := device.RequestPointerLock(&h.ElRef{}); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("RequestPointerLock(unmounted) error = %v, want ErrUnavailable", err)
+	}
+	if err := device.ExitPointerLock(); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("ExitPointerLock() error = %v, want ErrUnavailable", err)
+	}
+	if locked := device.PointerLocked(ctx)(rx.Untracked()); locked {
+		t.Fatal("PointerLocked(unmocked) = true, want false")
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	rootCtx, owner := rx.NewRootContext(ctx)
+	mctx := device.WithMock(rootCtx, mock)
+
+	locked := device.PointerLocked(mctx)
+	if locked(rx.Untracked()) {
+		t.Fatal("initial PointerLocked() = true, want false")
+	}
+
+	mock.SetPointerLocked(true)
+	if !locked(rx.Untracked()) {
+		t.Fatal("PointerLocked() after SetPointerLocked(true) = false, want true")
+	}
+
+	mock.SetPointerLocked(false)
+	if locked(rx.Untracked()) {
+		t.Fatal("PointerLocked() after SetPointerLocked(false) = true, want false")
+	}
+
+	// After Owner disposal, further pointer lock changes must not update this getter.
+	owner.Dispose()
+	mock.SetPointerLocked(true)
+	if locked(rx.Untracked()) {
+		t.Fatal("PointerLocked() updated after Owner.Dispose()")
 	}
 }

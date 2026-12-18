@@ -1,0 +1,354 @@
+name: Cross-Browser Benchmarks
+
+# PERF-13: Weekly Chromium / Firefox / WebKit benchmark matrix.
+# Note: bench/vs-react/run.mjs is frozen per bench/vs-react/BENCHMARK_GOVERNANCE.md
+# and speaks Chrome DevTools Protocol (CDP) directly (no --browser flag).
+# Accordingly, the `chromium` matrix leg executes `node bench/vs-react/run.mjs --target=all`
+# directly, while `firefox` and `webkit` drive the exact same `bench/vs-react`
+# `window.__BENCH__.runScenario` harness via Playwright and emit the identical
+# `results-compare-<browser>.json` schema.
+
+on:
+  schedule:
+    - cron: "0 9 * * 0"
+  workflow_dispatch:
+    inputs:
+      warmups:
+        description: "Warmup iterations per scenario"
+        required: false
+        type: string
+        default: "3"
+      iterations:
+        description: "Measured iterations per scenario"
+        required: false
+        type: string
+        default: "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  bench-cross-browser:
+    name: Benchmark (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Build production bench/vs-react/fw/app.wasm
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          go build -tags production -trimpath -ldflags="-s -w" -o bench/vs-react/fw/app.wasm ./bench/vs-react/fw
+          WASM_EXEC="$(go env GOROOT)/lib/wasm/wasm_exec.js"
+          if [ -f "$WASM_EXEC" ]; then
+            cp "$WASM_EXEC" bench/vs-react/fw/wasm_exec.js
+          fi
+
+      - name: Cache Playwright browser (${{ matrix.browser }})
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-bench-${{ matrix.browser }}-${{ runner.os }}-v1
+
+      - name: Ensure Chromium executable for bench/vs-react/run.mjs
+        if: matrix.browser == 'chromium'
+        run: |
+          CHROME_BIN=""
+          for p in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$p" ]; then
+              CHROME_BIN="$p"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            npx --yes playwright@1.52.0 install chromium
+            CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium binary found"
+            exit 1
+          fi
+          SHIM_DIR="$HOME/AppData/Local/ms-playwright/chromium-1234/chrome-win64"
+          mkdir -p "$SHIM_DIR"
+          printf '#!/usr/bin/env bash\nexec "%s" --no-sandbox --disable-dev-shm-usage "$@"\n' "$CHROME_BIN" > "$SHIM_DIR/chrome.exe"
+          chmod +x "$SHIM_DIR/chrome.exe"
+
+      - name: Run Chromium benchmark via bench/vs-react/run.mjs
+        if: matrix.browser == 'chromium'
+        env:
+          BENCH_WARMUPS: ${{ inputs.warmups || '3' }}
+          BENCH_ITERATIONS: ${{ inputs.iterations || '15' }}
+        run: |
+          rm -f bench/vs-react/results-compare.json
+          set +e
+          node bench/vs-react/run.mjs --target=all --warmups="$BENCH_WARMUPS" --iterations="$BENCH_ITERATIONS"
+          RUN_EXIT=$?
+          set -e
+          if [ ! -f bench/vs-react/results-compare.json ]; then
+            echo "Chromium benchmark crashed before producing results-compare.json (exit $RUN_EXIT)"
+            exit 1
+          fi
+          cp bench/vs-react/results-compare.json bench/vs-react/results-compare-chromium.json
+
+      - name: Install Playwright and ${{ matrix.browser }} binary
+        if: matrix.browser != 'chromium'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" playwright@latest
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
+
+      - name: Run ${{ matrix.browser }} benchmark against bench/vs-react harness
+        if: matrix.browser != 'chromium'
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          BENCH_BROWSER: ${{ matrix.browser }}
+          BENCH_WARMUPS: ${{ inputs.warmups || '3' }}
+          BENCH_ITERATIONS: ${{ inputs.iterations || '15' }}
+        run: |
+          node --input-type=module <<'EOF'
+          import http from "node:http";
+          import fs from "node:fs";
+          import crypto from "node:crypto";
+          import path from "node:path";
+          import { execSync } from "node:child_process";
+          import { createRequire } from "node:module";
+
+          const require = createRequire(import.meta.url);
+          const pw = require("playwright");
+
+          const browserName = process.env.BENCH_BROWSER;
+          const warmups = Number(process.env.BENCH_WARMUPS || "3");
+          const iterations = Number(process.env.BENCH_ITERATIONS || "15");
+          const ROOT_DIR = path.resolve("bench/vs-react");
+          const MIME = {
+            ".html": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".mjs": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".wasm": "application/wasm",
+            ".svg": "image/svg+xml",
+            ".png": "image/png"
+          };
+          const MOUNT_SCENARIOS = [
+            "krause-create-1k",
+            "krause-replace-1k",
+            "core-list-render",
+            "deep-render",
+            "content-render",
+            "core-append",
+            "primitive-append"
+          ];
+          const round3 = (n) => Math.round(n * 1000) / 1000;
+          const geoMean = (vals) => {
+            const valid = vals.filter((v) => Number.isFinite(v) && v > 0);
+            if (!valid.length) return null;
+            return round3(Math.exp(valid.reduce((a, v) => a + Math.log(v), 0) / valid.length));
+          };
+          const computeStats = (samples) => {
+            const sorted = samples.slice().sort((a, b) => a - b);
+            const n = sorted.length;
+            const mid = Math.floor(n / 2);
+            const median = n % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+            const p95 = sorted[Math.min(n - 1, Math.ceil(n * 0.95) - 1)];
+            const mean = samples.reduce((a, v) => a + v, 0) / n;
+            return {
+              median: round3(median),
+              p95: round3(p95),
+              mean: round3(mean),
+              min: round3(sorted[0]),
+              max: round3(sorted[n - 1]),
+              samples: sorted.map(round3)
+            };
+          };
+
+          const server = http.createServer((req, res) => {
+            const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+            const rel = urlPath === "/" ? "react/index.html" : urlPath.replace(/^\/+/, "");
+            const filePath = path.resolve(ROOT_DIR, rel);
+            if (!filePath.startsWith(ROOT_DIR)) {
+              res.writeHead(403);
+              res.end("Forbidden");
+              return;
+            }
+            fs.readFile(filePath, (err, data) => {
+              if (err) {
+                res.writeHead(404);
+                res.end("Not Found");
+                return;
+              }
+              const ext = path.extname(filePath).toLowerCase();
+              res.writeHead(200, {
+                "Content-Type": MIME[ext] || "application/octet-stream",
+                "Cache-Control": "no-store"
+              });
+              res.end(data);
+            });
+          });
+
+          await new Promise((resolve, reject) => {
+            server.on("error", reject);
+            server.listen(0, "127.0.0.1", resolve);
+          });
+          const baseUrl = `http://127.0.0.1:${server.address().port}`;
+          const browser = await pw[browserName].launch({ headless: true });
+          const browserVersion = browser.version();
+          console.log(`Using Playwright ${browserName} (${browserVersion})`);
+
+          async function runTarget(page, targetName, targetPath) {
+            const url = `${baseUrl}${targetPath}`;
+            await page.goto(url, { waitUntil: "load" });
+            await page.waitForFunction(() => Boolean(window.__BENCH__), null, { timeout: 30000 });
+            const info = await page.evaluate(() => ({
+              framework: window.__BENCH__.framework,
+              version: window.__BENCH__.version || "",
+              scenarios: window.__BENCH__.scenarios
+            }));
+            console.log(`\nRunning ${targetName} (${info.framework} ${info.version}) on ${browserName} - ${info.scenarios.length} scenarios (${warmups} warmups + ${iterations} measured)`);
+            const scenarios = {};
+            for (const name of info.scenarios) {
+              for (let w = 0; w < warmups; w++) {
+                await page.evaluate((s) => window.__BENCH__.runScenario(s), name);
+              }
+              const samples = [];
+              let domNodes = 0;
+              let checksum = "";
+              for (let i = 0; i < iterations; i++) {
+                const out = await page.evaluate((s) => window.__BENCH__.runScenario(s), name);
+                if (i === 0) {
+                  domNodes = out.domNodes;
+                  checksum = out.checksum;
+                } else if (out.checksum !== checksum || out.domNodes !== domNodes) {
+                  throw new Error(`Non-deterministic DOM in ${targetName} "${name}" iter ${i}`);
+                }
+                samples.push(out.ms);
+              }
+              scenarios[name] = { ...computeStats(samples), domNodes, checksum };
+            }
+            return {
+              framework: info.framework,
+              version: info.version,
+              browser: browserName,
+              browserVersion,
+              url,
+              warmups,
+              iterations,
+              timestamp: new Date().toISOString(),
+              scenarios
+            };
+          }
+
+          try {
+            const context = await browser.newContext();
+            const page = await context.newPage();
+            const vanilla = await runTarget(page, "vanilla", "/vanilla/index.html");
+            const react = await runTarget(page, "react", "/react/index.html");
+            const fw = await runTarget(page, "fw", "/fw/index.html");
+
+            const wasmPath = path.join(ROOT_DIR, "fw", "app.wasm");
+            const wasmRaw = fs.existsSync(wasmPath) ? fs.readFileSync(wasmPath) : null;
+            const fwWasmBytes = wasmRaw ? wasmRaw.length : null;
+            const fwWasmSha256 = wasmRaw ? crypto.createHash("sha256").update(wasmRaw).digest("hex") : null;
+            let gitCommit = null;
+            try {
+              gitCommit = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
+            } catch {}
+
+            const comparison = {};
+            const sanityWarnings = [];
+            let allPassed = true;
+            for (const [name, r] of Object.entries(react.scenarios)) {
+              const f = fw.scenarios[name];
+              const v = vanilla.scenarios[name];
+              const validFw = Number.isFinite(f.median) && f.median > 0 && Number.isFinite(r.median) && r.median >= 0;
+              const speedupRatio = validFw ? round3(r.median / f.median) : null;
+              const domParity = r.checksum === f.checksum && r.domNodes === f.domNodes && v.checksum === f.checksum && v.domNodes === f.domNodes;
+              const passed = validFw && domParity && speedupRatio >= 2.0;
+              if (!passed) allPassed = false;
+              const fwVsVanillaRatio = v.median > 0 ? round3(f.median / v.median) : null;
+              const sanityWarn = v.median > 0 && f.median < v.median * 0.85;
+              if (sanityWarn) sanityWarnings.push(name);
+              comparison[name] = {
+                reactMedianMs: r.median,
+                reactP95Ms: r.p95,
+                fwMedianMs: f.median,
+                fwP95Ms: f.p95,
+                speedupRatio,
+                domParity,
+                passed,
+                vanillaMedianMs: v.median,
+                vanillaP95Ms: v.p95,
+                fwVsVanillaRatio,
+                sanityWarn,
+                sanityFlag: sanityWarn ? "SANITY_WARN (beats vanilla ceiling!)" : "OK"
+              };
+            }
+            const mountVals = MOUNT_SCENARIOS.filter((s) => comparison[s]).map((s) => comparison[s]);
+            const out = {
+              timestamp: new Date().toISOString(),
+              browser: browserName,
+              browserVersion,
+              target: "all",
+              fwWasmSha256,
+              fwWasmBytes,
+              gitCommit,
+              allPassed,
+              sanityWarnings,
+              mountSubset: {
+                scenarios: MOUNT_SCENARIOS,
+                passedCount: mountVals.filter((e) => e.passed).length,
+                totalCount: mountVals.length,
+                geoMeanSpeedupVsReact: geoMean(mountVals.map((e) => e.speedupRatio)),
+                geoMeanFwVsVanilla: geoMean(mountVals.map((e) => e.fwVsVanillaRatio))
+              },
+              vanilla,
+              react,
+              fw,
+              comparison
+            };
+            const outPath = path.join(ROOT_DIR, `results-compare-${browserName}.json`);
+            fs.writeFileSync(outPath, JSON.stringify(out, null, 2) + "\n");
+            console.log(`Saved ${outPath}`);
+            await context.close();
+          } finally {
+            await browser.close();
+            server.close();
+          }
+          EOF
+
+      - name: Enforce DOM parity and write ${{ matrix.browser }} summary
+        run: |
+          go run ./scripts/ci bench-report \
+            --compare=bench/vs-react/results-compare-${{ matrix.browser }}.json \
+            --parity-only=true \
+            --strict-2x=false
+
+      - name: Upload ${{ matrix.browser }} benchmark artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-cross-browser-${{ matrix.browser }}
+          path: bench/vs-react/results-compare-${{ matrix.browser }}.json
+          retention-days: 30
+          if-no-files-found: error

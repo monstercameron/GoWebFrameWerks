@@ -449,9 +449,9 @@ func StrictCSPChart(ctx context.Context, title rx.Getter[string], point rx.Gette
 
 ---
 
-## Recipe 7: Multi-Tab Live Sync (`idb.Collection`, `sync.Collection`, `realtime.LeaderElection`, `realtime.Presence`)
+## Recipe 7: Multi-Tab Live Sync (`idb.Collection`, `idbsync.Collection`, `realtime.LeaderElection`, `realtime.Presence`)
 
-`web/storage/idb/sync.NewCollection` coordinates IndexedDB persistence, an offline outbox, single-leader connection sharing across browser tabs (`ShareConnection: true`), and live peer presence (`Presence()`) over `BroadcastChannel`:
+`web/storage/idb/sync` (`import idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"`) coordinates IndexedDB persistence, an offline outbox, single-leader connection sharing across browser tabs (`ShareConnection: true`), and live peer presence (`Presence()`) over `BroadcastChannel`. Always alias the package as `idbsync` when importing alongside Go's stdlib `sync` package so `sync.Mutex` / `sync.Once` are never shadowed:
 
 ```go
 package cookbook
@@ -462,7 +462,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
-	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
+	idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
 )
 
 type Doc struct {
@@ -475,10 +475,10 @@ func MultiTabDocs(
 	ctx context.Context,
 	db *idb.DB,
 	codec idb.Codec[Doc],
-	push func(context.Context, []sync.Mutation[Doc]) error,
+	push func(context.Context, []idbsync.Mutation[Doc]) error,
 	pull func(context.Context, int64) ([]Doc, []string, int64, error),
 ) h.Node {
-	col := sync.NewCollection(ctx, sync.CollectionOptions[Doc]{
+	col := idbsync.NewCollection(ctx, idbsync.CollectionOptions[Doc]{
 		DB:              db,
 		Store:           "docs",
 		Codec:           codec,
@@ -488,7 +488,7 @@ func MultiTabDocs(
 		ShareConnection: true,
 		Push:            push,
 		Pull:            pull,
-		OnConflict:      sync.LastWriteWins(func(d Doc) int64 { return d.UpdatedAt }),
+		OnConflict:      idbsync.LastWriteWins(func(d Doc) int64 { return d.UpdatedAt }),
 	})
 	col.SetPresence("", "doc-1", "editing")
 

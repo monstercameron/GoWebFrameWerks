@@ -39,7 +39,7 @@ This package provides a formal specification, an executable zero-dependency refe
 
 ## Verified TLC Model-Checking Results
 
-Latest verified exhaustive breadth-first search run recorded in [`tlc-output.txt`](./tlc-output.txt) (`TLC2 Version 2026.12.16.022133`, 4 workers):
+Latest verified exhaustive breadth-first search run for `RxScheduler.tla` recorded in [`tlc-output.txt`](./tlc-output.txt) (`TLC2 Version 2026.12.16.022133`, 4 workers):
 
 - **States generated:** `884,834`
 - **Distinct states found:** `96,057` (`0` states left on queue)
@@ -48,18 +48,23 @@ Latest verified exhaustive breadth-first search run recorded in [`tlc-output.txt
 
 ## Running TLC Model Checking
 
-TLC runs automatically in CI on every push and pull request via the `tla-tlc` job in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+TLC model checking is verified **locally / on-demand** rather than in GitHub Actions (keeping CI lightweight without a JVM/TLA+ state-space job), with the verified `RxScheduler.tla` transcript committed in [`tlc-output.txt`](./tlc-output.txt) (`884,834` states generated, `0` errors). Meanwhile, Go's executable reference interpreter and differential fuzz suite (`./formal/rxmodel`, including the `FuzzRxAgainstFormalModel` seed corpus) run automatically on every CI push and pull request via `go test ./...` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 
-To run TLC locally, install TLA+ Tools (`tla2tools.jar` or `tlc` CLI) and run:
+To run TLC locally for both specifications, install TLA+ Tools (`tla2tools.jar` or `tlc` CLI) and run:
 
 ```bash
+# 2-phase push-pull scheduler model
 tlc RxScheduler.tla -config RxScheduler.cfg
+
+# Cross-goroutine inbox and read-after-write model
+tlc RxInbox.tla -config RxInbox.cfg
 ```
 
-Or directly via Java:
+Or directly via Java from the repository root:
 
 ```bash
 java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config formal/rxmodel/RxScheduler.cfg formal/rxmodel/RxScheduler.tla
+java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config formal/rxmodel/RxInbox.cfg formal/rxmodel/RxInbox.tla
 ```
 
 ## Running the Go Differential Verifier & Fuzzer
