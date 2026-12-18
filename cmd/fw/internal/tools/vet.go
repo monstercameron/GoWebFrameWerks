@@ -154,7 +154,7 @@ func checkCallAudits(fset *token.FileSet, f *ast.File, file string, res *VetResu
 }
 
 func checkWasmBannedImports(fset *token.FileSet, f *ast.File, file string, res *VetResult) {
-	isWasmFile := strings.HasSuffix(file, "_wasm.go") || strings.Contains(file, "/cmd/client/")
+	isWasmFile := strings.HasSuffix(file, "_wasm.go") || strings.Contains("/"+file, "/cmd/client/")
 	if !isWasmFile {
 		return
 	}

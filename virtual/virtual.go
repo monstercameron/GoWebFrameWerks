@@ -74,6 +74,10 @@ func ComputeRange(scrollTop, viewportHeight, itemHeight float64, totalCount, ove
 	}
 
 	totalHeight := float64(totalCount) * itemHeight
+	maxScroll := math.Max(0, totalHeight-viewportHeight)
+	if scrollTop > maxScroll {
+		scrollTop = maxScroll
+	}
 	firstVisible := int(math.Floor(scrollTop / itemHeight))
 	if firstVisible < 0 {
 		firstVisible = 0

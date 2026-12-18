@@ -1,6 +1,7 @@
 package router
 
 import (
+	"path"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -83,8 +84,9 @@ func trimTrailingSlashes(s string) string {
 	return s
 }
 
-// normalizePath applies canonical trailing-slash and index.html normalization:
-// "/dashboard/" -> "/dashboard", "/" stays "/", "" -> "/",
+// normalizePath applies canonical path cleaning (collapsing repeated slashes,
+// resolving "." and ".." segments), trailing-slash folding, and index.html
+// normalization: "/dashboard/" -> "/dashboard", "/" stays "/", "" -> "/",
 // "/index.html" -> "/", "/sub/index.html" -> "/sub" (case-insensitive).
 func normalizePath(p string) string {
 	if p == "" {
@@ -93,14 +95,13 @@ func normalizePath(p string) string {
 	if p[0] != '/' {
 		p = "/" + p
 	}
-	p = trimTrailingSlashes(p)
+	p = path.Clean(p)
 	const indexSeg = "/index.html"
 	if len(p) >= len(indexSeg) && strings.EqualFold(p[len(p)-len(indexSeg):], indexSeg) {
 		p = p[:len(p)-len(indexSeg)]
 		if p == "" {
 			return "/"
 		}
-		p = trimTrailingSlashes(p)
 	}
 	return p
 }
@@ -108,6 +109,9 @@ func normalizePath(p string) string {
 func parsePattern(raw string) parsedPattern {
 	if raw == "" || raw[0] != '/' || strings.ContainsAny(raw, " \t\r\n") {
 		panic(errcode.New(errcode.RouterConflict, "invalid route pattern: "+raw, nil))
+	}
+	if strings.Contains(raw, "//") {
+		panic(errcode.New(errcode.RouterConflict, "empty path segment in route pattern: "+raw, nil))
 	}
 	if raw == "/{$}" {
 		return parsedPattern{

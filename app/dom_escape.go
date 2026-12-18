@@ -98,6 +98,37 @@ func isValidFastAttr(name string) bool {
 // writeFastEscapedText appends s to b with &, <, and > escaped for safe HTML
 // text content inside fast-mount template serialization.
 func writeFastEscapedText(b *strings.Builder, s string) {
+	if len(s) < 16 {
+		start := 0
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c > '>' {
+				continue
+			}
+			var esc string
+			switch c {
+			case '&':
+				esc = "&amp;"
+			case '<':
+				esc = "&lt;"
+			case '>':
+				esc = "&gt;"
+			default:
+				continue
+			}
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			b.WriteString(esc)
+			start = i + 1
+		}
+		if start == 0 {
+			b.WriteString(s)
+		} else if start < len(s) {
+			b.WriteString(s[start:])
+		}
+		return
+	}
 	idx := simdfast.FindHTMLEscapeText(s)
 	if idx < 0 {
 		b.WriteString(s)
@@ -132,6 +163,41 @@ func writeFastEscapedText(b *strings.Builder, s string) {
 // writeFastEscapedAttr appends s to b with &, <, >, ", and ' escaped for safe
 // double-quoted HTML attribute values inside fast-mount template serialization.
 func writeFastEscapedAttr(b *strings.Builder, s string) {
+	if len(s) < 16 {
+		start := 0
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c > '>' {
+				continue
+			}
+			var esc string
+			switch c {
+			case '&':
+				esc = "&amp;"
+			case '<':
+				esc = "&lt;"
+			case '>':
+				esc = "&gt;"
+			case '"':
+				esc = "&#34;"
+			case '\'':
+				esc = "&#39;"
+			default:
+				continue
+			}
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			b.WriteString(esc)
+			start = i + 1
+		}
+		if start == 0 {
+			b.WriteString(s)
+		} else if start < len(s) {
+			b.WriteString(s[start:])
+		}
+		return
+	}
 	idx := simdfast.FindHTMLEscapeAttr(s)
 	if idx < 0 {
 		b.WriteString(s)

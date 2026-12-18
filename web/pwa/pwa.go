@@ -153,7 +153,7 @@ func NewMutationQueue[T any](ctx context.Context, opts MutationQueueOpts[T]) (*M
 	q.leader = newLeaderCoord(ctx, q.lockName, func() {
 		q.reloadFromStorage()
 	})
-	rx.OnCleanup(ctx, func() {
+	registerCleanup(ctx, func() {
 		if q.leader != nil {
 			q.leader.close()
 		}
@@ -429,6 +429,28 @@ func (q *MutationQueue[T]) reloadFromStorage() {
 	n := len(restored)
 	q.mu.Unlock()
 	q.pendingSig.Set(n)
+}
+
+func registerCleanup(ctx context.Context, fn func()) {
+	if fn == nil || ctx == nil {
+		return
+	}
+	var once sync.Once
+	run := func() {
+		once.Do(fn)
+	}
+	var stopAfter func() bool
+	if ctx.Done() != nil {
+		stopAfter = context.AfterFunc(ctx, run)
+	}
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(func() {
+			if stopAfter != nil {
+				stopAfter()
+			}
+			run()
+		})
+	}
 }
 
 func defaultSleep(ctx context.Context, d time.Duration) error {

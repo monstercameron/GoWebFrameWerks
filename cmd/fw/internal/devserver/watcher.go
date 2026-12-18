@@ -134,6 +134,7 @@ func (w *watchCoordinator) Run(ctx context.Context) error {
 			}
 		}
 		timer.Reset(w.debounce)
+		timerCh = timer.C
 	}
 
 	for {

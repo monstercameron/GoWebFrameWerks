@@ -119,7 +119,7 @@ func FontFace(ff FontFaceDef) GlobalRule {
 
 // ImportLayered emits a layered @import rule targeting the given cascade Layer.
 func ImportLayered(url string, layer Layer) GlobalRule {
-	if err := validateSelectorOrQuery(url); err != nil {
+	if err := validateImportURL(url); err != nil {
 		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
 	}
 	layerName := layer.String()

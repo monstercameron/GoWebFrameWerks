@@ -323,6 +323,30 @@ func validateFontSrcItem(item string) error {
 	return nil
 }
 
+func validateImportURL(u string) error {
+	if !isSafeImportURL(u) {
+		return errcode.New(errcode.SecRawCSSEscape, "css import url scheme or characters are disallowed", nil)
+	}
+	return nil
+}
+
+func isSafeImportURL(u string) bool {
+	if u == "" {
+		return false
+	}
+	for i := 0; i < len(u); i++ {
+		c := u[i]
+		if c <= 0x20 || c == 0x7f || c == ';' || c == '{' || c == '}' || c == '\\' || c == '<' || c == '>' || c == '"' || c == '\'' {
+			return false
+		}
+	}
+	return hasPrefixFoldASCII(u, "https://") ||
+		hasPrefixFoldASCII(u, "http://") ||
+		strings.HasPrefix(u, "/") ||
+		strings.HasPrefix(u, "./") ||
+		strings.HasPrefix(u, "../")
+}
+
 func isSafeFontURL(u string) bool {
 	if u == "" {
 		return false

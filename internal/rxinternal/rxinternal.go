@@ -2,22 +2,16 @@
 // to internal framework packages (app, router, testkit) without polluting rx's public API.
 package rxinternal
 
-// Runner is a zero-closure reactive computation target used by app's DOM binding slabs.
-type Runner interface {
-	Run(track any) // track is concrete *rx.Track
-}
-
 // Hooks holds the internal plumbing callbacks registered by package rx during init.
 type Hooks struct {
-	NewChildOwners       func(parent any, n int) any
-	WatchWithOwner       func(owner any, fn any)
-	WatchRunnerWithOwner func(owner any, r Runner)
-	SetAfterFlush        func(rt any, fn func())
-	BeginMount           func(rt any)
-	EndMount             func(rt any)
-	DeferEffects         func(rt any, deferMode bool)
-	SetBootData          func(rt any, key string, raw []byte)
-	BootData             func(rt any, key string) ([]byte, bool)
+	NewChildOwners func(parent any, n int) any
+	WatchWithOwner func(owner any, fn any)
+	SetAfterFlush  func(rt any, fn func())
+	BeginMount     func(rt any)
+	EndMount       func(rt any)
+	DeferEffects   func(rt any, deferMode bool)
+	SetBootData    func(rt any, key string, raw []byte)
+	BootData       func(rt any, key string) ([]byte, bool)
 }
 
 var hooks Hooks
@@ -30,45 +24,64 @@ func Register(h Hooks) {
 // NewChildOwners allocates a contiguous slab of n child *rx.Owner values under parent.
 // The returned concrete value is []rx.Owner.
 func NewChildOwners(parent any, n int) any {
+	if hooks.NewChildOwners == nil {
+		return nil
+	}
 	return hooks.NewChildOwners(parent, n)
 }
 
 // WatchWithOwner binds a synchronous reactive computation fn (func(*rx.Track)) directly to owner.
 func WatchWithOwner(owner any, fn any) {
+	if hooks.WatchWithOwner == nil {
+		return
+	}
 	hooks.WatchWithOwner(owner, fn)
-}
-
-// WatchRunnerWithOwner binds a zero-closure Runner computation directly to owner.
-func WatchRunnerWithOwner(owner any, r Runner) {
-	hooks.WatchRunnerWithOwner(owner, r)
 }
 
 // SetAfterFlush registers an optional callback invoked outside rt's lock after a flush drains.
 func SetAfterFlush(rt any, fn func()) {
+	if hooks.SetAfterFlush == nil {
+		return
+	}
 	hooks.SetAfterFlush(rt, fn)
 }
 
 // BeginMount defers rx.Effect executions and asynchronous Owner disposals until EndMount.
 func BeginMount(rt any) {
+	if hooks.BeginMount == nil {
+		return
+	}
 	hooks.BeginMount(rt)
 }
 
 // EndMount re-enables rx.Effect execution, applies deferred Owner disposals, and flushes deferred effects.
 func EndMount(rt any) {
+	if hooks.EndMount == nil {
+		return
+	}
 	hooks.EndMount(rt)
 }
 
 // DeferEffects toggles post-mount effect deferral mode on rt without blocking Owner.Dispose.
 func DeferEffects(rt any, deferMode bool) {
+	if hooks.DeferEffects == nil {
+		return
+	}
 	hooks.DeferEffects(rt, deferMode)
 }
 
 // SetBootData stores serialized hydration payload for a Resource SSR key on rt.
 func SetBootData(rt any, key string, raw []byte) {
+	if hooks.SetBootData == nil {
+		return
+	}
 	hooks.SetBootData(rt, key, raw)
 }
 
 // BootData retrieves and consumes serialized hydration payload for a Resource SSR key on rt.
 func BootData(rt any, key string) ([]byte, bool) {
+	if hooks.BootData == nil {
+		return nil, false
+	}
 	return hooks.BootData(rt, key)
 }

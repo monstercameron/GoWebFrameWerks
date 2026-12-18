@@ -49,6 +49,12 @@ jobs:
           "$RUNNER_TEMP/fw" --json vet
           "$RUNNER_TEMP/fw" --json doclint
 
+      - name: Verify CLAIMS_LEDGER links and test symbols
+        run: go run ./scripts/ci claims-check --ledger=docs/CLAIMS_LEDGER.md
+
+      - name: Verify Tier-1 frozen API surface (apidiff)
+        run: go run ./scripts/ci apidiff
+
   wasm-purity-and-examples:
     name: Wasm Purity and Examples
     runs-on: ubuntu-latest
@@ -75,6 +81,9 @@ jobs:
         run: |
           go build -C cmd/fw -o "$RUNNER_TEMP/fw" .
           "$RUNNER_TEMP/fw" --json reprobuild
+
+      - name: Enforce production Wasm bundle size report
+        run: go run ./scripts/ci size-report
 
   test-native:
     name: Native Tests (${{ matrix.os }})
@@ -158,6 +167,28 @@ jobs:
       - name: Run portable Wasm test suite via tools/gowasmexec
         run: go run ./scripts/ci wasm-test
 
+  simd-differential:
+    name: SIMD Differential & Wasm simd128
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.27+ for GOEXPERIMENT=simd
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run GOEXPERIMENT=simd differential, 3-arch cross-build, Wasm simd128, and purity checks
+        run: go run ./scripts/ci simd-test
+
   e2e-chromium:
     name: Chromium E2E Suite
     runs-on: ubuntu-latest
@@ -211,6 +242,51 @@ jobs:
       - name: Run Chromium E2E integration suite
         run: node bench/e2e/run-e2e.mjs
 
+      - name: Run Solid/React browser conformance suite
+        run: node tests/browser/run-jest.mjs
+
+  cross-browser-e2e:
+    name: Cross-Browser E2E (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Playwright browser (${{ matrix.browser }})
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ matrix.browser }}-${{ runner.os }}-1.52.0
+
+      - name: Install Playwright and ${{ matrix.browser }} binary
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" playwright@1.52.0
+          PATH="$RUNNER_TEMP/pw/node_modules/.bin:$PATH" npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Build E2E Wasm bundle and manifest
+        run: go run ./bench/e2e/build
+
+      - name: Run ${{ matrix.browser }} E2E integration suite
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: node bench/e2e/run-e2e.mjs --browser=${{ matrix.browser }}
+
   ci-pass:
     name: CI Gate
     if: always()
@@ -219,7 +295,9 @@ jobs:
       - wasm-purity-and-examples
       - test-native
       - test-wasm
+      - simd-differential
       - e2e-chromium
+      - cross-browser-e2e
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -230,7 +308,9 @@ jobs:
             "${{ needs.wasm-purity-and-examples.result }}" \
             "${{ needs.test-native.result }}" \
             "${{ needs.test-wasm.result }}" \
-            "${{ needs.e2e-chromium.result }}"; do
+            "${{ needs.simd-differential.result }}" \
+            "${{ needs.e2e-chromium.result }}" \
+            "${{ needs.cross-browser-e2e.result }}"; do
             if [ "$result" != "success" ]; then
               echo "Upstream CI job failed or was cancelled (result=$result)"
               exit 1

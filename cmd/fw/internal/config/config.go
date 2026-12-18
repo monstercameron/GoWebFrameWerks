@@ -62,6 +62,7 @@ type BuildConfig struct {
 	TinyGo   TinyGoConfig `json:"tinygo"`
 	WasmOpt  string       `json:"wasmOpt"`
 	Compress []string     `json:"compress"`
+	SIMD     bool         `json:"simd,omitempty"`
 	Flags    []string     `json:"flags,omitempty"`
 }
 
@@ -311,6 +312,13 @@ func applyEnvOverrides(cfg *Config, lookupEnv func(string) (string, bool)) error
 	if v, ok := lookupEnv("FW_BUILD_WASM_OPT"); ok && v != "" {
 		cfg.Build.WasmOpt = v
 	}
+	if v, ok := lookupEnv("FW_BUILD_SIMD"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_BUILD_SIMD %q: %w", v, err)
+		}
+		cfg.Build.SIMD = b
+	}
 	if v, ok := lookupEnv("FW_BUILD_COMPRESS"); ok && v != "" {
 		parts := strings.Split(v, ",")
 		out := make([]string, 0, len(parts))
@@ -445,6 +453,15 @@ func Validate(cfg Config) error {
 	if cfg.Features.Parallel.MaxWorkers < 0 || cfg.Features.Parallel.WarmWorkers < 0 {
 		return errors.New("features.parallel worker counts must be >= 0")
 	}
+	if cfg.Budgets.MaxWasmRawBytes < 0 {
+		return fmt.Errorf("budgets.maxWasmRawBytes must be >= 0 (got %d)", cfg.Budgets.MaxWasmRawBytes)
+	}
+	if cfg.Budgets.MaxWasmBrotliBytes < 0 {
+		return fmt.Errorf("budgets.maxWasmBrotliBytes must be >= 0 (got %d)", cfg.Budgets.MaxWasmBrotliBytes)
+	}
+	if cfg.Budgets.MaxStartupMs < 0 {
+		return fmt.Errorf("budgets.maxStartupMs must be >= 0 (got %d)", cfg.Budgets.MaxStartupMs)
+	}
 	if err := ValidatePackagePath(cfg.App.ServerPkg); err != nil {
 		return fmt.Errorf("invalid app.serverPkg: %w", err)
 	}
@@ -456,6 +473,27 @@ func Validate(cfg Config) error {
 	}
 	if err := ValidateRelativeDir("app.outDir", cfg.App.OutDir); err != nil {
 		return err
+	}
+	for _, target := range []struct {
+		field string
+		val   string
+	}{
+		{"targets.routes", cfg.Targets.Routes},
+		{"targets.rpc", cfg.Targets.RPC},
+		{"targets.rpcHandlers", cfg.Targets.RPCHandlers},
+		{"targets.theme", cfg.Targets.Theme},
+	} {
+		if target.val == "" {
+			continue
+		}
+		if err := ValidateRelativeDir(target.field, target.val); err != nil {
+			return err
+		}
+		for _, seg := range strings.Split(strings.ReplaceAll(target.val, "\\", "/"), "/") {
+			if seg == ".." {
+				return fmt.Errorf("%s %q contains forbidden '..' segment", target.field, target.val)
+			}
+		}
 	}
 	if err := ValidateBuildFlags(cfg.Build.Flags); err != nil {
 		return err

@@ -17,12 +17,17 @@ import (
 )
 
 const (
-	repoURL  = "https://github.com/monstercameron/GoWebFrameWerks"
-	docsURL  = "https://github.com/monstercameron/GoWebFrameWerks/tree/main/documentation"
-	scaleURL = "./scale/"
+	repoURL         = "https://github.com/monstercameron/GoWebFrameWerks"
+	docsURL         = "https://github.com/monstercameron/GoWebFrameWerks/tree/main/docs"
+	scaleURL        = "./scale/"
+	scaleWasmURL    = "./scale/scale.wasm"
+	scaleHandoffKey = "fw:handoff:./scale/"
 )
 
-var sitePoolKey = rx.NewKey[*parallel.Pool]()
+var (
+	sitePoolKey  = rx.NewKey[*parallel.Pool]()
+	siteThemeKey = rx.NewKey[*rx.Signal[string]]()
+)
 
 type demoMeta struct {
 	Num      string
@@ -144,18 +149,23 @@ func newSiteApp() *app.App {
 
 func newSiteAppWithPool(pool *parallel.Pool) *app.App {
 	mux := router.New(router.WithHashMode())
+	theme := rx.New("dark")
 	withPool := func(fn router.PageFunc) router.PageFunc {
 		return func(ctx context.Context, rc *router.Context) h.Node {
+			ctx = rx.Provide(ctx, siteThemeKey, theme)
 			if pool != nil {
 				ctx = rx.Provide(ctx, sitePoolKey, pool)
 			}
 			return fn(ctx, rc)
 		}
 	}
+	withThemeLayout := func(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
+		return siteLayout(rx.Provide(ctx, siteThemeKey, theme), rc, outlet)
+	}
 
 	mux.NotFound(withPool(homePage))
 
-	mux.Layout(siteLayout, func(r *router.Mux) {
+	mux.Layout(withThemeLayout, func(r *router.Mux) {
 		r.HandleIndex(withPool(homePage))
 		r.Handle("/demos", withPool(demosIndexPage))
 		r.Handle("/demos/{id}", withPool(demoDetailPage))
@@ -164,7 +174,7 @@ func newSiteAppWithPool(pool *parallel.Pool) *app.App {
 	})
 
 	opts := []app.Option{
-		app.WithBuildHash("v0.2.1-site"),
+		app.WithBuildHash("v1.0.0-site"),
 		app.WithI18n(i18n.Config{
 			DefaultLocale: "en",
 			Supported:     []string{"en", "es", "de", "ar", "ru"},
@@ -199,8 +209,47 @@ func siteLink(rc *router.Context, path string, items ...h.Item) h.Node {
 	return h.A(all...)
 }
 
+// scaleLink renders a lazy-binary handoff link to the standalone Scaling Workbench,
+// prefetching ./scale/scale.wasm on mouseenter/focus and writing origin/theme handoff state.
+func scaleLink(ctx context.Context, rc *router.Context, theme *rx.Signal[string], items ...h.Item) h.Node {
+	recordHandoff := func() {
+		origin := "/"
+		if rc != nil {
+			if p := rc.Path(rx.Untracked()); p != "" {
+				origin = p
+			}
+		}
+		activeTheme := "dark"
+		if theme != nil {
+			if t := theme.Peek(); t != "" {
+				activeTheme = t
+			}
+		}
+		_ = router.WriteHandoff(ctx, scaleHandoffKey, map[string]string{
+			"origin": origin,
+			"theme":  activeTheme,
+		})
+	}
+	prepare := func(_ h.Event) {
+		_ = router.PrefetchBinary(scaleWasmURL)
+		recordHandoff()
+	}
+	all := make([]h.Item, 0, len(items)+4)
+	all = append(all,
+		h.Href(scaleURL),
+		h.On("mouseenter", prepare),
+		h.On("focus", prepare),
+		h.On("click", func(_ h.Event) { recordHandoff() }),
+	)
+	all = append(all, items...)
+	return h.A(all...)
+}
+
 func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
-	theme := rx.New("dark")
+	theme, ok := rx.Use(ctx, siteThemeKey)
+	if !ok || theme == nil {
+		theme = rx.New("dark")
+	}
 
 	navBtn := func(path, label string, exact bool) h.Node {
 		active := router.IsActive(ctx, path, exact)
@@ -238,7 +287,7 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					brandLinkStyle,
 					h.Img(brandLogoStyle, h.Src("./assets/logo.png"), h.Alt("GoWebFrameWerks logo")),
 					h.Span(h.T("GoWebFrameWerks")),
-					h.Span(versionBadgeStyle, h.T("v0.2.1")),
+					h.Span(versionBadgeStyle, h.T("v1.0.0")),
 				),
 				h.Nav(
 					navLinksStyle,
@@ -247,10 +296,9 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					navBtn("/demos", "Live Demos", false),
 					navBtn("/benchmarks", "Benchmarks", true),
 					navBtn("/architecture", "Architecture", true),
-					h.A(
+					scaleLink(ctx, rc, theme,
 						navExternalStyle,
 						css.Style(css.BorderColor(tokBorderStrong), css.Color(tokCyanHi), css.Bg(tokAccentTint)),
-						h.Href(scaleURL),
 						h.T("Scaling Workbench ↗"),
 					),
 					h.Button(
@@ -300,13 +348,13 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 				h.Div(
 					rowWrapStyle,
 					h.Img(css.Style(css.Width(css.Px(22)), css.Height(css.Px(22)), css.Radius(css.Px(6))), h.Src("./assets/logo.png"), h.Alt("")),
-					h.Span(h.T("Built 100% in GoWebFrameWerks v0.2.1 · Compiled Go/Wasm · Zero VDOM · Zero External Deps")),
+					h.Span(h.T("Built 100% in GoWebFrameWerks v1.0.0 · Compiled Go/Wasm · Zero VDOM · Zero External Deps")),
 				),
 				h.Div(
 					rowWrapStyle,
 					siteLink(rc, "/demos/01-counter", footerLinkStyle, h.T("Playground")),
 					h.Span(h.T("·")),
-					h.A(footerLinkStyle, h.Href(scaleURL), h.T("Scaling Workbench ↗")),
+					scaleLink(ctx, rc, theme, footerLinkStyle, h.T("Scaling Workbench ↗")),
 					h.Span(h.T("·")),
 					siteLink(rc, "/benchmarks", footerLinkStyle, h.T("Benchmarks")),
 					h.Span(h.T("·")),
@@ -406,7 +454,7 @@ counts, err := parallel.Map(
 		Label: "CLI & MCP",
 		File:  "cmd/fw",
 		Code: `# Install the LLM-first CLI & MCP server
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.1
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.0.0
 
 # Start HMR dev server + MCP inspector
 fw dev --mcp
@@ -417,6 +465,7 @@ fw check && fw size && fw release`,
 }
 
 func homePage(ctx context.Context, rc *router.Context) h.Node {
+	theme, _ := rx.Use(ctx, siteThemeKey)
 	heroCount := rx.New(42)
 	heroSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
 		v := float64(heroCount.Get(t))
@@ -565,8 +614,8 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 				),
 				h.Div(
 					colTightStyle,
-					copyPill("goget", "go get github.com/monstercameron/GoWebFrameWerks@v0.2.1"),
-					copyPill("goinstall", "go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.1"),
+					copyPill("goget", "go get github.com/monstercameron/GoWebFrameWerks@v1.0.0"),
+					copyPill("goinstall", "go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.0.0"),
 					anim.Presence(
 						func(t *rx.Track) bool { return copiedCmd.Get(t) != "" },
 						sitePillTrans,
@@ -590,7 +639,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 				h.Div(
 					rowWrapStyle,
 					siteLink(rc, "/demos/01-counter", btnPrimaryStyle, h.T("Launch 10 Live Demos →")),
-					h.A(btnSecondaryStyle, css.Style(css.BorderColor(tokBorderStrong), css.Color(tokCyanHi)), h.Href(scaleURL), h.T("Scaling Workbench ↗")),
+					scaleLink(ctx, rc, theme, btnSecondaryStyle, css.Style(css.BorderColor(tokBorderStrong), css.Color(tokCyanHi)), h.T("Scaling Workbench ↗")),
 					h.A(btnSecondaryStyle, h.Href(docsURL), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T("Read Docs ↗")),
 					siteLink(rc, "/benchmarks", btnSecondaryStyle, h.T("View Chromium Benchmarks")),
 				),
@@ -1123,7 +1172,8 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 // Page 4: Architecture (#/architecture)
 // -----------------------------------------------------------------------------
 
-func architecturePage(_ context.Context, _ *router.Context) h.Node {
+func architecturePage(ctx context.Context, rc *router.Context) h.Node {
+	theme, _ := rx.Use(ctx, siteThemeKey)
 	stackLayers := []struct {
 		tier  string
 		pkgs  string
@@ -1202,7 +1252,7 @@ func architecturePage(_ context.Context, _ *router.Context) h.Node {
 					h.H2(css.Style(css.FontSizeXL(), css.FontBold(), css.Margin(css.Zero)), h.T("Standalone Scaling Workbench (./scale/)")),
 					h.P(css.Style(css.FontSizeSM(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("Large Go/Wasm apps split cleanly into independent feature binaries. ./scale/ ships as its own standalone Wasm bundle demonstrating 100k off-thread worker rows, live Go GC & Wasm linear memory HUD, and Strict-CSP JS Canvas widget interop without bloating the main site.")),
 				),
-				h.A(btnPrimaryStyle, h.Href(scaleURL), h.T("Scaling Workbench ↗")),
+				scaleLink(ctx, rc, theme, btnPrimaryStyle, h.T("Scaling Workbench ↗")),
 			),
 		),
 		h.Div(

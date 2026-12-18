@@ -22,7 +22,8 @@ type Controller struct {
 	applied     bool
 	unreg       bool
 	locks       map[string]*sync.Mutex
-	bcListeners map[string][]func()
+	nextBCID    uint64
+	bcListeners map[string]map[uint64]func()
 }
 
 var defaultController = NewController()
@@ -34,7 +35,7 @@ func NewController() *Controller {
 		updateSig:   rx.New(false),
 		canInstSig:  rx.New(false),
 		locks:       make(map[string]*sync.Mutex),
-		bcListeners: make(map[string][]func()),
+		bcListeners: make(map[string]map[uint64]func()),
 	}
 }
 
@@ -179,10 +180,12 @@ type leaderCoord interface {
 }
 
 type nativeLeaderCoord struct {
-	ctrl *Controller
-	name string
-	mu   *sync.Mutex
-	onBC func()
+	ctrl   *Controller
+	name   string
+	mu     *sync.Mutex
+	bcID   uint64
+	hasBC  bool
+	closed bool
 }
 
 func newLeaderCoord(ctx context.Context, name string, onBroadcast func()) leaderCoord {
@@ -193,15 +196,24 @@ func newLeaderCoord(ctx context.Context, name string, onBroadcast func()) leader
 		m = &sync.Mutex{}
 		c.locks[name] = m
 	}
+	var bcID uint64
+	hasBC := false
 	if onBroadcast != nil {
-		c.bcListeners[name] = append(c.bcListeners[name], onBroadcast)
+		c.nextBCID++
+		bcID = c.nextBCID
+		if c.bcListeners[name] == nil {
+			c.bcListeners[name] = make(map[uint64]func())
+		}
+		c.bcListeners[name][bcID] = onBroadcast
+		hasBC = true
 	}
 	c.mu.Unlock()
 	return &nativeLeaderCoord{
-		ctrl: c,
-		name: name,
-		mu:   m,
-		onBC: onBroadcast,
+		ctrl:  c,
+		name:  name,
+		mu:    m,
+		bcID:  bcID,
+		hasBC: hasBC,
 	}
 }
 
@@ -216,8 +228,11 @@ func (l *nativeLeaderCoord) withLock(ctx context.Context, fn func() error) error
 
 func (l *nativeLeaderCoord) notify() {
 	l.ctrl.mu.Lock()
-	listeners := make([]func(), len(l.ctrl.bcListeners[l.name]))
-	copy(listeners, l.ctrl.bcListeners[l.name])
+	byID := l.ctrl.bcListeners[l.name]
+	listeners := make([]func(), 0, len(byID))
+	for _, fn := range byID {
+		listeners = append(listeners, fn)
+	}
 	l.ctrl.mu.Unlock()
 	for _, fn := range listeners {
 		if fn != nil {
@@ -226,4 +241,19 @@ func (l *nativeLeaderCoord) notify() {
 	}
 }
 
-func (l *nativeLeaderCoord) close() {}
+func (l *nativeLeaderCoord) close() {
+	if l == nil || l.ctrl == nil {
+		return
+	}
+	l.ctrl.mu.Lock()
+	if !l.closed && l.hasBC {
+		l.closed = true
+		if byID := l.ctrl.bcListeners[l.name]; byID != nil {
+			delete(byID, l.bcID)
+			if len(byID) == 0 {
+				delete(l.ctrl.bcListeners, l.name)
+			}
+		}
+	}
+	l.ctrl.mu.Unlock()
+}

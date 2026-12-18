@@ -29,10 +29,6 @@ func init() {
 			f, _ := fn.(func(*Track))
 			watchWithOwner(o, f)
 		},
-		WatchRunnerWithOwner: func(owner any, r rxinternal.Runner) {
-			o, _ := owner.(*Owner)
-			watchRunnerWithOwner(o, r)
-		},
 		SetAfterFlush: func(rt any, fn func()) {
 			r, _ := rt.(*Runtime)
 			r.setAfterFlush(fn)
@@ -392,6 +388,10 @@ func (rt *Runtime) drainInboxLocked() {
 
 func (rt *Runtime) finishCheckDeps(c *compNode) {
 	c.executing = false
+	if done := c.evalDone; done != nil {
+		c.evalDone = nil
+		close(done)
+	}
 	if c.state == stateDisposed {
 		c.gen++
 		rt.mu.Unlock()
@@ -1048,7 +1048,7 @@ func (rt *Runtime) finishWatch(c *compNode) {
 			defer rt.mu.Lock()
 			c.finishDispose()
 		}()
-		if panicked && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
+		if rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
 			rt.flushLocked()
 		}
 		return
@@ -1099,42 +1099,6 @@ func watchWithOwner(owner *Owner, fn func(t *Track)) {
 	c.watchDone = true
 }
 
-// watchRunnerWithOwner creates a zero-closure synchronous reactive computation bound directly to owner.
-func watchRunnerWithOwner(owner *Owner, r rxinternal.Runner) {
-	if r == nil {
-		return
-	}
-	if owner == nil {
-		panic(errcode.New(errcode.RXNoOwner, "", nil))
-	}
-	if owner.Disposed() {
-		return
-	}
-	rt := owner.rt
-	rt.mu.Lock()
-	if owner.disposed.Load() {
-		rt.mu.Unlock()
-		return
-	}
-	c := rt.allocCompLocked()
-	c.rt = rt
-	c.owner = owner
-	c.ownerDepth = owner.depth
-	c.creationID = rt.nextCreationID()
-	c.state = stateClean
-	c.runner = r
-	c.nextOwnerComp = owner.compsHead
-	owner.compsHead = c
-	c.executing = true
-	rt.evaluating++
-	rt.mu.Unlock()
-
-	c.watchDone = false
-	defer rt.finishWatch(c)
-	c.execute()
-	c.watchDone = true
-}
-
 // Effect schedules a post-mount reactive side effect bound to ctx's Owner.
 // Unlike WatchSync (which runs immediately and synchronously), Effect is deferred
 // until mount completes, skipped during SSR, and receives a fresh child Owner context
@@ -1148,7 +1112,7 @@ func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 		return
 	}
 	rt := o.rt
-	var effOwner *Owner
+	var effOwner atomicPointer[Owner]
 
 	rt.mu.Lock()
 	defer rt.unlockAndNotify()
@@ -1162,18 +1126,23 @@ func Effect(ctx context.Context, fn func(effCtx context.Context, t *Track)) {
 	c.creationID = rt.nextCreationID()
 	c.state = stateDirty
 	c.runFn = func(t *Track) {
-		if effOwner != nil {
-			effOwner.Dispose()
-			effOwner = nil
+		if prev := effOwner.Swap(nil); prev != nil {
+			prev.Dispose()
 		}
-		effOwner = NewChildOwner(o)
-		effCtx := WithOwner(ctx, effOwner)
+		next := NewChildOwner(o)
+		effOwner.Store(next)
+		if o.Disposed() {
+			if cur := effOwner.Swap(nil); cur != nil {
+				cur.Dispose()
+			}
+			return
+		}
+		effCtx := WithOwner(ctx, next)
 		fn(effCtx, t)
 	}
 	o.cleanups = append(o.cleanups, func() {
-		if effOwner != nil {
-			effOwner.Dispose()
-			effOwner = nil
+		if prev := effOwner.Swap(nil); prev != nil {
+			prev.Dispose()
 		}
 	})
 	c.nextOwnerComp = o.compsHead

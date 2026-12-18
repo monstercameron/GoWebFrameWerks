@@ -155,6 +155,7 @@ func New(t testing.TB, opts ...Option) *Env {
 
 	ctx = i18n.WithLocale(ctx, cfg.locale)
 	ctx = rpc.WithQueryCache(ctx)
+	ctx = rpc.WithTransport(ctx, e.dispatchRPC)
 	ctx = storage.WithStorage(ctx, st)
 	ctx = pwa.WithController(ctx, pwaCtrl)
 	ctx = observers.WithMocks(ctx, obsMocks)
@@ -238,7 +239,7 @@ func (e *Env) registerDOM(dom *TestDOM) {
 	e.mu.Unlock()
 }
 
-func (e *Env) dispose() {
+func (e *Env) disposeResources() {
 	e.mu.Lock()
 	if e.disposed {
 		e.mu.Unlock()
@@ -255,6 +256,10 @@ func (e *Env) dispose() {
 	if e.rootOwner != nil {
 		e.rootOwner.Dispose()
 	}
+}
+
+func (e *Env) dispose() {
+	e.disposeResources()
 	if e.frameSched != nil {
 		e.frameSched.Close()
 	}
@@ -269,14 +274,20 @@ func (e *Env) AssertNoLeaks() {
 		return
 	}
 
-	e.dispose()
+	e.disposeResources()
 	runtime.Gosched()
+
+	var leakedFrames int
+	if e.frameSched != nil {
+		leakedFrames = e.frameSched.ActiveCount()
+		e.frameSched.Close()
+	}
 
 	if e.rootOwner != nil && !e.rootOwner.Disposed() {
 		e.t.Fatalf("testkit: root rx.Owner was not disposed")
 	}
-	if e.frameSched != nil && e.frameSched.ActiveCount() != 0 {
-		e.t.Fatalf("testkit: leaked %d active frame scheduler subscriber(s)", e.frameSched.ActiveCount())
+	if leakedFrames != 0 {
+		e.t.Fatalf("testkit: leaked %d active frame scheduler subscriber(s)", leakedFrames)
 	}
 
 	if prof := pprof.Lookup("goroutineleak"); prof != nil && prof.Count() > 0 {

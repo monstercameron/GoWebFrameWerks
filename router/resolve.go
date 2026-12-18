@@ -266,6 +266,7 @@ func (c *Context) dispose() {
 	c.navID++
 	activeOwner := c.activePageOwner
 	c.activePageOwner = nil
+	c.keepAlivePattern = ""
 	hc := c.history
 	c.history = nil
 	c.mu.Unlock()
@@ -301,8 +302,13 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		Hash:     targetHash,
 	}
 	if !c.allowLeave(targetLoc) {
-		if cfg.fromHistory && c.history != nil {
-			c.history.revertTo(cur)
+		if cfg.fromHistory {
+			c.mu.Lock()
+			hc := c.history
+			c.mu.Unlock()
+			if hc != nil {
+				hc.revertTo(cur)
+			}
 		}
 		return
 	}
@@ -319,6 +325,25 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	if targetPath == cur.Path && c.mux != nil {
 		route, _ := c.mux.root.match(targetPath)
 		if route != nil && route.pattern.raw == cur.Pattern {
+			c.mu.Lock()
+			if c.disposed {
+				c.mu.Unlock()
+				return
+			}
+			prevCancel := c.navCancel
+			c.navCancel = nil
+			c.navID++
+			hc := c.history
+			baseCtx := context.Background()
+			if hc != nil && hc.ctx != nil {
+				baseCtx = hc.ctx
+			}
+			c.mu.Unlock()
+			if prevCancel != nil {
+				prevCancel()
+			}
+			c.navigatingSig.Set(false)
+
 			changedKeys := diffQueryKeys(cur.RawQuery, targetQuery)
 			shouldReval := hasAnyKey(changedKeys, route.revalidateOnQuery)
 
@@ -327,16 +352,12 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			nextLoc.Hash = targetHash
 
 			c.setLocation(nextLoc)
-			if c.history != nil {
-				c.history.recordQueryOnly(nextLoc, cfg)
+			if hc != nil {
+				hc.recordQueryOnly(nextLoc, cfg)
 			}
 			if shouldReval {
 				c.mu.Lock()
 				reval := c.revalidator
-				baseCtx := context.Background()
-				if c.history != nil && c.history.ctx != nil {
-					baseCtx = c.history.ctx
-				}
 				c.mu.Unlock()
 				if reval != nil {
 					_ = reval(WithContext(baseCtx, c))
@@ -348,8 +369,11 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	if c.mux == nil {
 		c.setLocation(targetLoc)
-		if c.history != nil {
-			c.history.commit(targetLoc, nil, h.None(), cfg)
+		c.mu.Lock()
+		hc := c.history
+		c.mu.Unlock()
+		if hc != nil {
+			hc.commit(targetLoc, nil, h.None(), cfg)
 		}
 		return
 	}
@@ -359,24 +383,27 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Unlock()
 		return
 	}
-	if c.navCancel != nil {
-		c.navCancel()
-	}
+	prevCancel := c.navCancel
 	c.navID++
 	myID := c.navID
+	hc := c.history
+	activeKeepAlivePattern := c.keepAlivePattern
 	baseCtx := context.Background()
-	if c.history != nil && c.history.ctx != nil {
-		baseCtx = c.history.ctx
+	if hc != nil && hc.ctx != nil {
+		baseCtx = hc.ctx
 	}
 	navCtx, cancel := context.WithCancel(baseCtx)
 	c.navCancel = cancel
 	c.mu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
 
 	defer cancel()
 
 	// Check KeepAlive on same pattern with changed params before full remount.
 	route, params := c.mux.root.match(targetPath)
-	if route != nil && route.keepAlive && cur.Pattern == route.pattern.raw && cur.Pattern != "" {
+	if route != nil && route.keepAlive && cur.Pattern == route.pattern.raw && cur.Pattern != "" && activeKeepAlivePattern == route.pattern.raw {
 		nextLoc := Location{
 			Path:     targetPath,
 			RawQuery: targetQuery,
@@ -384,18 +411,51 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			Pattern:  route.pattern.raw,
 			Params:   params,
 		}
-		c.setLocation(nextLoc)
-		if c.history != nil {
-			c.history.commit(nextLoc, &MatchResult{
-				Location:  nextLoc,
-				Page:      route.page,
-				Layouts:   route.layouts,
-				KeepAlive: true,
-				Status:    200,
-				Context:   c,
-			}, nil, cfg)
+		keepAliveAllowed := true
+		if len(route.guards) > 0 {
+			guardRC := c.newRequestScope(nextLoc)
+			guardCtx := WithContext(navCtx, guardRC)
+			for _, g := range route.guards {
+				if g == nil {
+					continue
+				}
+				if g(guardCtx, guardRC).Action != GuardAllow {
+					keepAliveAllowed = false
+					break
+				}
+			}
 		}
-		return
+		if keepAliveAllowed {
+			c.mu.Lock()
+			stale := c.disposed || c.navID != myID || navCtx.Err() != nil
+			reval := c.revalidator
+			hc = c.history
+			c.mu.Unlock()
+			if stale {
+				return
+			}
+			c.navigatingSig.Set(false)
+			c.setLocation(nextLoc)
+			if hc != nil {
+				hc.commit(nextLoc, &MatchResult{
+					Location:  nextLoc,
+					Page:      route.page,
+					Layouts:   route.layouts,
+					KeepAlive: true,
+					Status:    200,
+					Context:   c,
+				}, nil, cfg)
+			}
+			if reval != nil {
+				_ = reval(WithContext(navCtx, c))
+			}
+			c.mu.Lock()
+			if c.navID == myID {
+				c.navCancel = nil
+			}
+			c.mu.Unlock()
+			return
+		}
 	}
 
 	c.navigatingSig.Set(true)
@@ -403,6 +463,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	c.mu.Lock()
 	stale := c.disposed || c.navID != myID || navCtx.Err() != nil
+	hc = c.history
 	c.mu.Unlock()
 	if stale {
 		return
@@ -414,8 +475,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	if res.Redirect != nil && res.Redirect.External {
 		c.navigatingSig.Set(false)
-		if c.history != nil {
-			c.history.replaceExternal(res.Redirect.Target)
+		if hc != nil {
+			hc.replaceExternal(res.Redirect.Target)
 		}
 		return
 	}
@@ -428,7 +489,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	pageCtx := rx.WithOwner(baseCtx, pageOwner)
 
 	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
-	node, _ := res.Render(pageCtx)
+	node, renderErr := res.Render(pageCtx)
 	stopAbort()
 
 	c.mu.Lock()
@@ -448,9 +509,16 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		c.mu.Lock()
 		stillValid := !c.disposed && c.navID == myID && !pageOwner.Disposed()
 		var prevOwner *rx.Owner
+		var commitHC *historyController
 		if stillValid {
 			prevOwner = c.activePageOwner
 			c.activePageOwner = pageOwner
+			if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil {
+				c.keepAlivePattern = res.Location.Pattern
+			} else {
+				c.keepAlivePattern = ""
+			}
+			commitHC = c.history
 		}
 		c.mu.Unlock()
 		if !stillValid {
@@ -465,8 +533,8 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			prevOwner.Dispose()
 		}
 		c.setLocation(res.Location)
-		if c.history != nil {
-			c.history.commit(res.Location, res, node, cfg)
+		if commitHC != nil {
+			commitHC.commit(res.Location, res, node, cfg)
 		}
 	}
 

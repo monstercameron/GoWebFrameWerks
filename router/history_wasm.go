@@ -24,11 +24,13 @@ type historyController struct {
 	ctx      context.Context
 	onCommit func(res *MatchResult, node h.Node)
 
-	idx      int
-	nextIdx  int
-	entries  []string // headless fallback when window.history is unavailable (e.g. Node tests)
-	scrolls  map[int]scrollPos
-	disposed bool
+	idx           int
+	nextIdx       int
+	entries       []string // headless fallback when window.history is unavailable (e.g. Node tests)
+	scrolls       map[int]scrollPos
+	lastPopURL    string
+	hasLastPopURL bool
+	disposed      bool
 
 	popFn      js.Func
 	hasPopFn   bool
@@ -154,6 +156,7 @@ func (hc *historyController) currentBrowserURL() string {
 }
 
 func (hc *historyController) handlePopState(args []js.Value) {
+	targetURL := hc.currentBrowserURL()
 	hc.mu.Lock()
 	if hc.disposed {
 		hc.mu.Unlock()
@@ -170,10 +173,10 @@ func (hc *historyController) handlePopState(args []js.Value) {
 			}
 		}
 	}
-	hc.idx = targetIdx
+	hc.lastPopURL = targetURL
+	hc.hasLastPopURL = true
 	hc.mu.Unlock()
 
-	targetURL := hc.currentBrowserURL()
 	go hc.rc.navigateWithConfig(targetURL, navConfig{
 		fromHistory: true,
 		historyIdx:  targetIdx,
@@ -182,16 +185,24 @@ func (hc *historyController) handlePopState(args []js.Value) {
 }
 
 func (hc *historyController) handleHashChange() {
+	targetURL := hc.currentBrowserURL()
 	hc.mu.Lock()
 	if hc.disposed {
 		hc.mu.Unlock()
 		return
 	}
+	if hc.hasLastPopURL && hc.lastPopURL == targetURL {
+		hc.hasLastPopURL = false
+		hc.lastPopURL = ""
+		hc.mu.Unlock()
+		return
+	}
+	hc.hasLastPopURL = false
+	hc.lastPopURL = ""
 	hc.saveCurrentScrollLocked()
 	targetIdx := hc.idx
 	hc.mu.Unlock()
 
-	targetURL := hc.currentBrowserURL()
 	go hc.rc.navigateWithConfig(targetURL, navConfig{
 		fromHistory: true,
 		historyIdx:  targetIdx,
@@ -208,11 +219,10 @@ func (hc *historyController) back() {
 			hc.mu.Unlock()
 			return
 		}
-		hc.idx--
-		target := hc.entries[hc.idx]
-		idx := hc.idx
+		targetIdx := hc.idx - 1
+		target := hc.entries[targetIdx]
 		hc.mu.Unlock()
-		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: idx, scroll: true})
+		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: targetIdx, scroll: true})
 		return
 	}
 	hc.mu.Unlock()
@@ -231,11 +241,10 @@ func (hc *historyController) forward() {
 			hc.mu.Unlock()
 			return
 		}
-		hc.idx++
-		target := hc.entries[hc.idx]
-		idx := hc.idx
+		targetIdx := hc.idx + 1
+		target := hc.entries[targetIdx]
 		hc.mu.Unlock()
-		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: idx, scroll: true})
+		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: targetIdx, scroll: true})
 		return
 	}
 	hc.mu.Unlock()
@@ -289,7 +298,14 @@ func (hc *historyController) replaceBrowserState(loc Location, idx int) {
 
 func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 	hc.mu.Lock()
-	if hc.disposed || cfg.fromHistory {
+	if hc.disposed {
+		hc.mu.Unlock()
+		return
+	}
+	hc.hasLastPopURL = false
+	hc.lastPopURL = ""
+	if cfg.fromHistory {
+		hc.idx = cfg.historyIdx
 		hc.mu.Unlock()
 		return
 	}
@@ -313,7 +329,11 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		hc.mu.Unlock()
 		return
 	}
-	if !cfg.fromHistory {
+	hc.hasLastPopURL = false
+	hc.lastPopURL = ""
+	if cfg.fromHistory {
+		hc.idx = cfg.historyIdx
+	} else {
 		hc.saveCurrentScrollLocked()
 		if cfg.replace {
 			idx := hc.idx
@@ -330,7 +350,11 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		}
 	}
 	cb := hc.onCommit
-	scrollTarget, hasSaved := hc.scrolls[hc.idx]
+	var scrollTarget scrollPos
+	var hasSaved bool
+	if cfg.fromHistory {
+		scrollTarget, hasSaved = hc.scrolls[cfg.historyIdx]
+	}
 	win := hc.window
 	hc.mu.Unlock()
 

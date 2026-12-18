@@ -44,6 +44,11 @@ func scaleThemeGlobals() []css.GlobalRule {
 	return []css.GlobalRule{
 		css.Reset(
 			css.BoxSizing("border-box"),
+			css.AttrSel(`class~="fw-scale-canvas"`,
+				css.WidthFull(),
+				css.HeightFull(),
+				css.DisplayBlock(),
+			),
 		),
 		css.RootVars(
 			css.VarDecl{Name: "--fw-bg", Value: "#0B1120"},

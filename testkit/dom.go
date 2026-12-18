@@ -276,6 +276,25 @@ func (d *TestDOM) clearChildren(parent *domNode) {
 	d.mu.Unlock()
 }
 
+func (d *TestDOM) removeNode(child *domNode) {
+	if child == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := child.parent
+	if p == nil {
+		return
+	}
+	for i, c := range p.children {
+		if c == child {
+			p.children = append(p.children[:i], p.children[i+1:]...)
+			child.parent = nil
+			return
+		}
+	}
+}
+
 func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 	if node == nil {
 		return
@@ -1461,6 +1480,18 @@ func (e *TestEl) Checked() bool {
 	e.dom.mu.RLock()
 	defer e.dom.mu.RUnlock()
 	return e.node.checked || e.node.bools["checked"]
+}
+
+// CSSVar returns the value of a bound CSS custom property (e.g. "--bar-w")
+// on the element and whether it is present.
+func (e *TestEl) CSSVar(name string) (string, bool) {
+	if !e.Exists() {
+		return "", false
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	v, ok := e.node.cssVars[name]
+	return v, ok
 }
 
 func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool) {

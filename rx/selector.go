@@ -32,7 +32,7 @@ func (k *selectorKey[K]) sourceVersion() uint64 {
 	return k.ver.Load()
 }
 
-func (k *selectorKey[K]) ensureFreshLocked(_ *Runtime) uint64 {
+func (k *selectorKey[K]) ensureFreshLocked(_ *Runtime, _ *compNode) uint64 {
 	return k.ver.Load()
 }
 
@@ -64,18 +64,21 @@ func (k *selectorKey[K]) removeSub(e *depEdge) {
 	e.prevSub = nil
 	e.nextSub = nil
 	empty := k.subsHead == nil && k.pins.Load() == 0
+	parent := k.parent
 	k.mu.Unlock()
-	if empty && k.parent != nil {
-		k.parent.mu.Lock()
-		if cur, ok := k.parent.subs[k.key]; ok && cur == k {
-			k.mu.RLock()
-			stillEmpty := k.subsHead == nil && k.pins.Load() == 0
-			k.mu.RUnlock()
-			if stillEmpty {
-				delete(k.parent.subs, k.key)
+	if empty && parent != nil {
+		parent.mu.Lock()
+		k.mu.Lock()
+		if k.parent == parent {
+			if cur, ok := parent.subs[k.key]; ok && cur == k && k.subsHead == nil && k.pins.Load() == 0 {
+				delete(parent.subs, k.key)
+				var zero K
+				k.key = zero
+				k.parent = nil
 			}
 		}
-		k.parent.mu.Unlock()
+		k.mu.Unlock()
+		parent.mu.Unlock()
 	}
 }
 

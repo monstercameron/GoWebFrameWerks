@@ -1,12 +1,15 @@
 // Package device provides typed Go wrappers for browser device and platform
 // APIs (File/FileList, Clipboard, Geolocation, Notifications, Share, Fullscreen,
-// WakeLock, Permissions, and Gamepad) with context-injectable native fallbacks.
+// WakeLock, Permissions, Gamepad, NetworkInfo, ScreenOrientation,
+// HardwareConcurrency, PreferredLanguages, Vibrate, and DownloadBlob) with
+// context-injectable native fallbacks.
 package device
 
 import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
@@ -128,4 +131,62 @@ type GamepadState struct {
 type ShownNotification struct {
 	Title string
 	Body  string
+}
+
+// NetworkInfo holds a snapshot from the browser Network Information API (navigator.connection).
+type NetworkInfo struct {
+	EffectiveType string
+	DownlinkMbps  float64
+	RTTMs         int
+	SaveData      bool
+}
+
+// ScreenOrientationInfo holds a snapshot from screen.orientation.
+type ScreenOrientationInfo struct {
+	Type  string
+	Angle int
+}
+
+// DownloadedBlob records a file download dispatched to DownloadBlob on a Mock.
+type DownloadedBlob struct {
+	Filename string
+	MimeType string
+	Data     []byte
+}
+
+func sanitizeDownloadFilename(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "download"
+	}
+	// Keep only the final path segment across both POSIX and Windows separators.
+	if idx := strings.LastIndexAny(name, `/\`); idx >= 0 {
+		name = name[idx+1:]
+	}
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		switch r {
+		case '<', '>', ':', '"', '|', '?', '*', '/', '\\':
+			b.WriteByte('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	clean := strings.TrimSpace(strings.TrimLeft(b.String(), "."))
+	if clean == "" {
+		return "download"
+	}
+	return clean
+}
+
+func normalizeDownloadMimeType(mimeType string) string {
+	mimeType = strings.TrimSpace(mimeType)
+	if mimeType == "" {
+		return "application/octet-stream"
+	}
+	return mimeType
 }

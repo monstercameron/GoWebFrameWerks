@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -455,4 +456,58 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 			t.Fatalf("expected WithOnError to receive 'unhandled await fail', got %q", got)
 		}
 	})
+}
+
+func TestRenderToStreamUnicodeCaseFoldBodySplit(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/unicode", func(ctx context.Context, _ *router.Context) h.Node {
+		res := rx.NewResource(ctx, func(context.Context) (string, error) {
+			time.Sleep(10 * time.Millisecond)
+			return "streamed-ok", nil
+		})
+		// Turkish dotted capital I (İ, expands on strings.ToLower) and Kelvin sign (K, shrinks on strings.ToLower)
+		return h.Div(
+			h.P(h.T("İstanbul 300K İİİİ KK")),
+			h.Suspense(h.Span(h.T("loading")), func(context.Context) h.Node {
+				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
+					return h.Span(h.T(v.Peek()))
+				})
+			}),
+		)
+	})
+
+	// Use uppercase </BODY> in custom document to verify ASCII case-insensitive backward scan.
+	upperDoc := func(_ context.Context, s DocumentSlots) h.Node {
+		return h.Elem("HTML",
+			h.Elem("HEAD", s.Head, s.Styles),
+			h.Elem("BODY", s.Body, s.BootScripts),
+		)
+	}
+	a := New(mux, WithDocument(upperDoc))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/unicode", nil)
+	if err := a.RenderToStream(context.Background(), rec, req); err != nil {
+		t.Fatalf("RenderToStream error: %v", err)
+	}
+	body := rec.Body.String()
+	if !utf8.ValidString(body) {
+		t.Fatalf("streamed HTML is not valid UTF-8")
+	}
+	chunkIdx := strings.Index(body, `<template data-fw-chunk="1">`)
+	closeBodyIdx := strings.LastIndex(body, "</BODY>")
+	if chunkIdx < 0 || closeBodyIdx < 0 || chunkIdx >= closeBodyIdx {
+		t.Fatalf("expected chunk template immediately before </BODY>, chunkIdx=%d closeBodyIdx=%d body=%s", chunkIdx, closeBodyIdx, body)
+	}
+	if !strings.HasSuffix(body, "</BODY></HTML>") {
+		t.Fatalf("expected intact </BODY></HTML> suffix, got tail: %q", body[max(0, len(body)-40):])
+	}
+}
+
+func TestPreWasmStreamSwapScriptExposesDisconnectHook(t *testing.T) {
+	if !strings.Contains(preWasmStreamSwapScript, "window.__FW_DISCONNECT_STREAM_SWAP__") {
+		t.Fatalf("preWasmStreamSwapScript missing window.__FW_DISCONNECT_STREAM_SWAP__ hook: %s", preWasmStreamSwapScript)
+	}
+	if !strings.Contains(preWasmStreamSwapScript, ".disconnect()") {
+		t.Fatalf("preWasmStreamSwapScript missing observer disconnect(): %s", preWasmStreamSwapScript)
+	}
 }

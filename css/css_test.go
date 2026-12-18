@@ -255,6 +255,70 @@ func TestMergeSheets(t *testing.T) {
 	}
 }
 
+func TestMergeSheetsNonSheetVariantsAndAtRules(t *testing.T) {
+	base := css.Style(
+		css.Bg("green"),
+		css.Hover(css.Bg("red")),
+	)
+	ext := view.StaticStyle{
+		ClassName: "fw-ext",
+		Entries: []view.StyleRuleEntry{
+			{Hash: "h1", Layer: "fw-base", CSS: ".fw-ext{color:white}"},
+			{Hash: "h2", Layer: "fw-base-state", CSS: ".fw-ext:hover{background-color:blue}"},
+			{Hash: "h3", Layer: "fw-base-state", CSS: `.fw-ext[data-open="true"]{display:block}`},
+			{Hash: "h4", Layer: "fw-base-state", CSS: "@media (min-width: 768px){.fw-ext{padding:2rem}}"},
+			{Hash: "h5", Layer: "fw-base-state", CSS: "@container (min-width: 400px){.fw-ext:hover{color:gold}}"},
+			{Hash: "h6", Layer: "fw-base-state", CSS: "@media (prefers-color-scheme: dark){@media (min-width: 768px){.fw-ext:hover{background-color:#111}}}"},
+			{Hash: "h7", Layer: "fw-disabled", CSS: "@media (prefers-color-scheme: dark){.fw-ext:disabled{opacity:0.3}}"},
+		},
+	}
+
+	mergedCls, mergedEntries := css.MergeSheets(base, ext)
+	if !strings.HasPrefix(mergedCls, "fw-") {
+		t.Fatalf("expected merged fw- class, got %q", mergedCls)
+	}
+
+	byLayer := make(map[string][]string)
+	for _, e := range mergedEntries {
+		byLayer[e.Layer] = append(byLayer[e.Layer], e.CSS)
+	}
+
+	if len(byLayer["fw-base"]) != 1 {
+		t.Fatalf("expected 1 fw-base entry, got %v", byLayer["fw-base"])
+	}
+	baseCSS := byLayer["fw-base"][0]
+	if !strings.Contains(baseCSS, "background-color:green") || !strings.Contains(baseCSS, "color:white") {
+		t.Fatalf("unexpected fw-base CSS: %s", baseCSS)
+	}
+	for _, leaked := range []string{"background-color:blue", "display:block", "padding:2rem", "color:gold", "#111", "opacity:0.3"} {
+		if strings.Contains(baseCSS, leaked) {
+			t.Errorf("variant declaration %q leaked into fw-base: %s", leaked, baseCSS)
+		}
+	}
+
+	stateJoined := strings.Join(byLayer["fw-base-state"], "\n")
+	for _, want := range []string{
+		"." + mergedCls + ":hover{background-color:blue}",
+		"." + mergedCls + `[data-open="true"]{display:block}`,
+		"@media (min-width: 768px){." + mergedCls + "{padding:2rem}}",
+		"@container (min-width: 400px){." + mergedCls + ":hover{color:gold}}",
+		"@media (prefers-color-scheme: dark){@media (min-width: 768px){." + mergedCls + ":hover{background-color:#111}}}",
+	} {
+		if !strings.Contains(stateJoined, want) {
+			t.Errorf("fw-base-state missing %q\ngot:\n%s", want, stateJoined)
+		}
+	}
+	if strings.Contains(stateJoined, "background-color:red") {
+		t.Errorf("expected :hover background-color:red to be overridden last-write-wins by blue, got:\n%s", stateJoined)
+	}
+
+	disabledJoined := strings.Join(byLayer["fw-disabled"], "\n")
+	wantDisabled := "@media (prefers-color-scheme: dark){." + mergedCls + ":disabled{opacity:0.3}}"
+	if !strings.Contains(disabledJoined, wantDisabled) {
+		t.Errorf("fw-disabled missing %q\ngot:\n%s", wantDisabled, disabledJoined)
+	}
+}
+
 func TestWhenAndWithWhenSublayer(t *testing.T) {
 	active := rx.New(true)
 
@@ -592,6 +656,51 @@ func TestGlobalRulesAndSink(t *testing.T) {
 	// GridCols clamping
 	if s := css.Style(css.GridCols(0)); !strings.Contains(s.StyleEntries()[0].CSS, "repeat(1,minmax(0,1fr))") {
 		t.Errorf("expected GridCols(0) clamped to 1, got %s", s.StyleEntries()[0].CSS)
+	}
+}
+
+func TestImportLayeredStrictURLValidation(t *testing.T) {
+	validURLs := []string{
+		"https://fonts.example.com/inter.css",
+		"HTTPS://cdn.example.com/theme.css?v=1",
+		"http://localhost:8080/app.css",
+		"/static/styles.css",
+		"./local.css",
+		"../shared/reset.css",
+	}
+	for _, u := range validURLs {
+		got := css.RenderGlobalCSS([]css.GlobalRule{css.ImportLayered(u, css.LayerReset)})
+		want := `@import url("` + u + `") layer(fw-reset);`
+		if got != want {
+			t.Errorf("ImportLayered(%q) = %q, want %q", u, got, want)
+		}
+	}
+
+	badURLs := []string{
+		"",
+		"javascript:alert(1)",
+		"JAVASCRIPT:alert(1)",
+		"data:text/css,body{color:red}",
+		"data:font/woff2;base64,d09GMgABAAAA",
+		"ftp://cdn.example.com/a.css",
+		"relative/no-prefix.css",
+		`https://a.test/a.css") layer(fw-disabled) /*"`,
+		`https://a.test/a.css'`,
+		`https://a.test/a.css with space`,
+		"https://a.test/a.css\t",
+		"https://a.test/a.css\n@import",
+		"https://a.test/a.css\x00",
+		"https://a.test/a.css\x7f",
+		"https://a.test/a.css;evil",
+		"https://a.test/a.css{}",
+		`https://a.test/a.css\escape`,
+		"https://a.test/a.css</style><script>alert(1)</script>",
+		"https://a.test/a.css>",
+	}
+	for _, u := range badURLs {
+		assertPanicsCode(t, errcode.SecRawCSSEscape, func() {
+			_ = css.ImportLayered(u, css.LayerReset)
+		})
 	}
 }
 

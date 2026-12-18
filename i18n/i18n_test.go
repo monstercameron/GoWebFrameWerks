@@ -64,6 +64,14 @@ func TestNegotiatePrecedence(t *testing.T) {
 			wantDir:    "ltr",
 		},
 		{
+			name:       "accept-language rejects q=NaN and Inf",
+			urlPath:    "/",
+			cookie:     "",
+			acceptLang: "fr;q=NaN, ar;q=nan, en-US;q=+Inf, he-IL;q=0.4",
+			wantLoc:    "he-IL",
+			wantDir:    "rtl",
+		},
+		{
 			name:       "wildcard ignored falls back to default",
 			urlPath:    "/",
 			cookie:     "zz",

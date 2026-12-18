@@ -315,6 +315,31 @@ func newHeadManager(jg *jsGlobals) *headManager {
 	return &headManager{js: jg}
 }
 
+func (hm *headManager) reset() {
+	if hm == nil {
+		return
+	}
+	hm.title = ""
+	hm.template = ""
+	if hm.js == nil || hm.js.doc.IsUndefined() || hm.js.doc.IsNull() {
+		return
+	}
+	nodes := hm.js.doc.Call("querySelectorAll", "head [data-fw-head]")
+	if nodes.IsUndefined() || nodes.IsNull() {
+		return
+	}
+	n := jsInt(nodes.Get("length"))
+	for i := 0; i < n; i++ {
+		el := nodes.Index(i)
+		if !el.IsUndefined() && !el.IsNull() {
+			p := el.Get("parentNode")
+			if !p.IsUndefined() && !p.IsNull() {
+				p.Call("removeChild", el)
+			}
+		}
+	}
+}
+
 func (hm *headManager) applyTitle() {
 	if hm.js.doc.IsUndefined() || hm.js.doc.IsNull() || hm.title == "" {
 		return
@@ -769,6 +794,9 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	rt.css.init(a.globalCSS)
+	if !versionSkew {
+		applyExistingStreamScripts(rt)
+	}
 	rt.events.install()
 	installHotSwap(rt, rootOwner, mountEl)
 
@@ -817,6 +845,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 				if res != nil && res.Context != nil {
 					pageCtx = router.WithContext(pageCtx, res.Context)
 				}
+				rt.head.reset()
 				mountEl.Set("textContent", "")
 				mountEl.Call("removeAttribute", "data-fw-root")
 				_, _ = mountRootNode(pageCtx, rt, mountEl, node)
@@ -824,6 +853,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 			return
 		}
 
+		rt.head.reset()
 		mountEl.Set("textContent", "")
 		_, _ = mountRootNode(pageCtx, rt, mountEl, node)
 	}
@@ -874,6 +904,9 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
+	if hasSSRRoot {
+		applyExistingStreamScripts(rt)
+	}
 	var mountStartMs float64
 	if devhook.Enabled {
 		mountStartMs = devhook.NowMs()

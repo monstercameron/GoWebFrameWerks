@@ -145,6 +145,8 @@ type wasmTaskRes struct {
 	err     error
 }
 
+const maxWorkerRestartRetries = 6
+
 type wasmWorker struct {
 	id         int
 	pool       *Pool
@@ -152,6 +154,7 @@ type wasmWorker struct {
 	mu         sync.Mutex
 	jsWorker   js.Value
 	ready      bool
+	restarting bool
 	readyCh    chan struct{}
 	readyErr   error
 	pending    map[uint64]*wasmPending
@@ -390,10 +393,50 @@ func (p *Pool) pickWorker() (*wasmWorker, error) {
 			return nil, errFallbackToMain
 		}
 	}
-	idx := p.nextWorker.Add(1) % uint64(len(p.workers))
-	w := p.workers[idx]
+	n := len(p.workers)
+	start := p.nextWorker.Add(1) % uint64(n)
+	var fallback *wasmWorker
+	for i := 0; i < n; i++ {
+		cand := p.workers[(int(start)+i)%n]
+		cand.mu.Lock()
+		ready := cand.ready && !cand.restarting && !cand.terminated && !cand.jsWorker.IsUndefined() && !cand.jsWorker.IsNull()
+		restarting := cand.restarting
+		cand.mu.Unlock()
+		if ready {
+			p.mu.Unlock()
+			return cand, nil
+		}
+		if fallback == nil && !restarting {
+			fallback = cand
+		}
+	}
+	if fallback == nil {
+		fallback = p.workers[start]
+	}
 	p.mu.Unlock()
-	return w, nil
+	return fallback, nil
+}
+
+func (p *Pool) removeWorker(target *wasmWorker) {
+	p.mu.Lock()
+	removed := false
+	for i, w := range p.workers {
+		if w == target {
+			p.workers = append(p.workers[:i], p.workers[i+1:]...)
+			removed = true
+			break
+		}
+	}
+	fallback := false
+	if removed && len(p.workers) == 0 && !p.closed.Load() && p.workerMode {
+		p.workerMode = false
+		p.fallbackReason = "spawn_failed"
+		fallback = true
+	}
+	p.mu.Unlock()
+	if fallback {
+		p.warnFallback("spawn_failed")
+	}
 }
 
 func (w *wasmWorker) start() bool {
@@ -409,9 +452,11 @@ func (w *wasmWorker) start() bool {
 		return false
 	}
 
-	readyCh := make(chan struct{})
+	if w.readyCh == nil {
+		w.readyCh = make(chan struct{})
+	}
 	w.ready = false
-	w.readyCh = readyCh
+	w.restarting = false
 	w.readyErr = nil
 	w.jsWorker = worker
 
@@ -450,8 +495,10 @@ func (w *wasmWorker) handleMessage(data js.Value) {
 		w.mu.Lock()
 		if readyVal.Bool() {
 			w.ready = true
+			w.restarting = false
 			w.restarts = 0
 		} else {
+			w.restarting = false
 			codeStr := data.Get("code").String()
 			w.readyErr = errcode.New(errcode.ParallelNoPool, codeStr, ErrWorkerDied)
 		}
@@ -502,63 +549,136 @@ func (w *wasmWorker) handleMessage(data js.Value) {
 	}
 }
 
-func (w *wasmWorker) handleCrash() {
-	w.terminatePendingAndRelease(ErrWorkerDied)
-	if w.pool.closed.Load() {
-		return
+func workerRestartBackoff(restarts int) time.Duration {
+	shift := restarts - 1
+	if shift < 0 {
+		shift = 0
 	}
-
-	w.mu.Lock()
-	w.restarts++
-	shift := w.restarts - 1
 	if shift > 6 {
 		shift = 6
 	}
-	backoff := (10 * time.Millisecond) << shift
+	backoff := (10 * time.Millisecond) << uint(shift)
 	if backoff > time.Second {
 		backoff = time.Second
 	}
-	w.mu.Unlock()
+	return backoff
+}
 
+func (w *wasmWorker) handleCrash() {
+	scheduled, exhausted, backoff := w.terminatePendingAndRelease(ErrWorkerDied, true)
+	if exhausted {
+		w.pool.removeWorker(w)
+		return
+	}
+	if !scheduled {
+		return
+	}
+	w.scheduleRestart(backoff)
+}
+
+func (w *wasmWorker) scheduleRestart(backoff time.Duration) {
 	time.AfterFunc(backoff, func() {
-		if !w.pool.closed.Load() {
-			w.start()
+		w.mu.Lock()
+		if w.terminated || w.pool.closed.Load() {
+			w.mu.Unlock()
+			return
 		}
+		w.mu.Unlock()
+
+		if w.start() {
+			return
+		}
+
+		w.mu.Lock()
+		if w.terminated || w.pool.closed.Load() {
+			w.mu.Unlock()
+			return
+		}
+		if w.restarts >= maxWorkerRestartRetries {
+			w.restarting = false
+			w.terminated = true
+			w.readyErr = ErrWorkerDied
+			ch := w.readyCh
+			w.readyCh = nil
+			w.mu.Unlock()
+			if ch != nil {
+				select {
+				case <-ch:
+				default:
+					close(ch)
+				}
+			}
+			w.pool.removeWorker(w)
+			return
+		}
+		w.restarts++
+		w.restarting = true
+		if w.readyCh == nil {
+			w.readyCh = make(chan struct{})
+		}
+		w.readyErr = nil
+		nextBackoff := workerRestartBackoff(w.restarts)
+		w.mu.Unlock()
+
+		w.scheduleRestart(nextBackoff)
 	})
 }
 
 func (w *wasmWorker) terminate(err error) {
 	w.mu.Lock()
 	w.terminated = true
+	w.restarting = false
 	w.mu.Unlock()
-	w.terminatePendingAndRelease(err)
+	w.terminatePendingAndRelease(err, false)
 }
 
-func (w *wasmWorker) terminatePendingAndRelease(err error) {
+func (w *wasmWorker) terminatePendingAndRelease(err error, prepareRestart bool) (scheduled bool, exhausted bool, backoff time.Duration) {
 	w.mu.Lock()
+	if prepareRestart && w.restarting && (w.jsWorker.IsUndefined() || w.jsWorker.IsNull()) {
+		w.mu.Unlock()
+		return false, false, 0
+	}
 	jw := w.jsWorker
 	w.jsWorker = js.Undefined()
 	w.ready = false
-	ch := w.readyCh
-	w.readyCh = nil
+	oldCh := w.readyCh
 	onMsg := w.onMsg
 	onErr := w.onErr
 	hasFuncs := w.hasFuncs
 	w.onMsg = js.Func{}
 	w.onErr = js.Func{}
 	w.hasFuncs = false
-	if w.readyErr == nil {
-		w.readyErr = err
+	if prepareRestart && !w.terminated && !w.pool.closed.Load() {
+		if w.restarts >= maxWorkerRestartRetries {
+			w.restarting = false
+			w.terminated = true
+			w.readyCh = nil
+			w.readyErr = ErrWorkerDied
+			exhausted = true
+		} else {
+			w.restarts++
+			w.restarting = true
+			w.readyCh = make(chan struct{})
+			w.readyErr = nil
+			backoff = workerRestartBackoff(w.restarts)
+			scheduled = true
+		}
+	} else {
+		w.restarting = false
+		w.readyCh = nil
+		if w.readyErr == nil {
+			w.readyErr = err
+		}
 	}
 	pending := w.pending
 	w.pending = make(map[uint64]*wasmPending)
 	w.mu.Unlock()
 
-	if ch != nil {
+	if oldCh != nil {
 		select {
-		case <-ch:
+		case <-oldCh:
 		default:
-			close(ch)
+			close(oldCh)
 		}
 	}
 	if !jw.IsUndefined() && !jw.IsNull() {
@@ -579,48 +699,72 @@ func (w *wasmWorker) terminatePendingAndRelease(err error) {
 			p.done <- wasmTaskRes{err: err}
 		}
 	}
+	return scheduled, exhausted, backoff
 }
 
 func (w *wasmWorker) waitReady(ctx context.Context) (js.Value, error) {
-	w.mu.Lock()
-	if w.terminated || w.pool.closed.Load() {
-		w.mu.Unlock()
-		return js.Undefined(), ErrRejected
-	}
-	if w.ready && !w.jsWorker.IsUndefined() && !w.jsWorker.IsNull() {
-		jw := w.jsWorker
-		w.mu.Unlock()
-		return jw, nil
-	}
-	ch := w.readyCh
-	readyErr := w.readyErr
-	w.mu.Unlock()
-
-	if ch == nil {
-		if readyErr != nil {
-			return js.Undefined(), readyErr
-		}
-		return js.Undefined(), ErrWorkerDied
-	}
-
-	select {
-	case <-ch:
+	for {
 		w.mu.Lock()
-		defer w.mu.Unlock()
-		if w.terminated || w.pool.closed.Load() {
+		if w.pool.closed.Load() {
+			w.mu.Unlock()
 			return js.Undefined(), ErrRejected
 		}
-		if w.readyErr != nil {
-			return js.Undefined(), w.readyErr
+		if w.terminated {
+			readyErr := w.readyErr
+			w.mu.Unlock()
+			if readyErr != nil {
+				return js.Undefined(), readyErr
+			}
+			return js.Undefined(), ErrRejected
 		}
-		if !w.ready || w.jsWorker.IsUndefined() || w.jsWorker.IsNull() {
+		if w.ready && !w.restarting && !w.jsWorker.IsUndefined() && !w.jsWorker.IsNull() {
+			jw := w.jsWorker
+			w.mu.Unlock()
+			return jw, nil
+		}
+		ch := w.readyCh
+		readyErr := w.readyErr
+		w.mu.Unlock()
+
+		if ch == nil {
+			if readyErr != nil {
+				return js.Undefined(), readyErr
+			}
 			return js.Undefined(), ErrWorkerDied
 		}
-		return w.jsWorker, nil
-	case <-ctx.Done():
-		return js.Undefined(), ctx.Err()
-	case <-w.pool.quit:
-		return js.Undefined(), ErrRejected
+
+		select {
+		case <-ch:
+			w.mu.Lock()
+			if w.pool.closed.Load() {
+				w.mu.Unlock()
+				return js.Undefined(), ErrRejected
+			}
+			if w.restarting && w.readyCh != nil && w.readyCh != ch {
+				w.mu.Unlock()
+				continue
+			}
+			if w.readyErr != nil {
+				err := w.readyErr
+				w.mu.Unlock()
+				return js.Undefined(), err
+			}
+			if w.terminated {
+				w.mu.Unlock()
+				return js.Undefined(), ErrRejected
+			}
+			if !w.ready || w.jsWorker.IsUndefined() || w.jsWorker.IsNull() {
+				w.mu.Unlock()
+				return js.Undefined(), ErrWorkerDied
+			}
+			jw := w.jsWorker
+			w.mu.Unlock()
+			return jw, nil
+		case <-ctx.Done():
+			return js.Undefined(), ctx.Err()
+		case <-w.pool.quit:
+			return js.Undefined(), ErrRejected
+		}
 	}
 }
 

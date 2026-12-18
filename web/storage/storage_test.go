@@ -384,3 +384,31 @@ func TestChildOwnerDisposeDoesNotWipeRuntimeRegistry(t *testing.T) {
 		t.Fatal("expected Runtime registry to be cleaned up after all owners disposed")
 	}
 }
+
+func TestApplyRemoteRemovalClearsErrorSignal(t *testing.T) {
+	ctx, st := testContext(t)
+	sig := LocalSignal(ctx, "counter", 10)
+
+	var observedErr error
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		observedErr = sig.Err(tr)
+	})
+
+	// Trigger a decode error via a corrupt remote value.
+	st.SimulateStorageEvent(AreaLocal, "counter", "not-an-int", true)
+	if observedErr == nil {
+		t.Fatal("expected decode error after corrupt remote event")
+	}
+
+	// Remote key removal must reset to default AND clear errSig.
+	st.SimulateStorageEvent(AreaLocal, "counter", "", false)
+	if got := sig.Peek(); got != 10 {
+		t.Fatalf("got value %d after remote removal, want default 10", got)
+	}
+	if observedErr != nil {
+		t.Fatalf("expected nil Err after remote removal, got %v", observedErr)
+	}
+	if err := sig.Err(rx.Untracked()); err != nil {
+		t.Fatalf("expected nil Untracked Err after remote removal, got %v", err)
+	}
+}

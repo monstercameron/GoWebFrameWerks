@@ -589,6 +589,9 @@ func Map[In, Out any](ctx context.Context, items []In, task *TaskDef[In, Out], o
 		if err := errors.Join(errs...); err != nil {
 			return results, err
 		}
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
 		return results, nil
 	}
 	if firstErr != nil {
@@ -1066,43 +1069,52 @@ func supportsWireType[T any](codec rx.Codec) bool {
 }
 
 func encodeValue[T any](v T, codec rx.Codec) ([]byte, bool, error) {
-	switch x := any(v).(type) {
+	var zero T
+	switch any(zero).(type) {
 	case Bytes:
+		x := any(v).(Bytes)
 		buf := make([]byte, 1+len(x))
 		buf[0] = wireTagBytes
 		copy(buf[1:], x)
 		return buf, true, nil
 	case []byte:
+		x := any(v).([]byte)
 		buf := make([]byte, 1+len(x))
 		buf[0] = wireTagSlice
 		copy(buf[1:], x)
 		return buf, false, nil
 	case string:
+		x := any(v).(string)
 		buf := make([]byte, 1+len(x))
 		buf[0] = wireTagStr
 		copy(buf[1:], x)
 		return buf, false, nil
 	case int:
+		x := any(v).(int)
 		var buf [9]byte
 		buf[0] = wireTagInt
 		putUint64LE(buf[1:], uint64(x))
 		return buf[:], false, nil
 	case int64:
+		x := any(v).(int64)
 		var buf [9]byte
 		buf[0] = wireTagInt64
 		putUint64LE(buf[1:], uint64(x))
 		return buf[:], false, nil
 	case uint64:
+		x := any(v).(uint64)
 		var buf [9]byte
 		buf[0] = wireTagUint
 		putUint64LE(buf[1:], x)
 		return buf[:], false, nil
 	case float64:
+		x := any(v).(float64)
 		var buf [9]byte
 		buf[0] = wireTagFloat
 		putUint64LE(buf[1:], math.Float64bits(x))
 		return buf[:], false, nil
 	case bool:
+		x := any(v).(bool)
 		var buf [2]byte
 		buf[0] = wireTagBool
 		if x {

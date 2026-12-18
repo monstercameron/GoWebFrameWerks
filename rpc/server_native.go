@@ -453,7 +453,8 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(req.Context(), m.timeout)
+		hdrBuf := NewSSRHeaderBuffer()
+		ctx, cancel := context.WithTimeout(WithSSRHeaders(req.Context(), hdrBuf, req.Host), m.timeout)
 		defer cancel()
 
 		out, err := invokeWithMiddleware(ctx, call, decodedIn, m.handler.(HandlerFunc), mws)
@@ -487,6 +488,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			return
 		}
 
+		hdrBuf.FlushTo(w.Header())
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(encodedOut)

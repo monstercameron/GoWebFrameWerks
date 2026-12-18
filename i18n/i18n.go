@@ -173,7 +173,7 @@ func parseAcceptLanguage(header string) []langWeight {
 				param = strings.TrimSpace(param)
 				if len(param) > 2 && (param[0] == 'q' || param[0] == 'Q') && param[1] == '=' {
 					parsed, err := strconv.ParseFloat(strings.TrimSpace(param[2:]), 64)
-					if err != nil || parsed < 0 || parsed > 1 {
+					if err != nil || !(parsed >= 0 && parsed <= 1) {
 						q = 0
 					} else {
 						q = parsed

@@ -474,6 +474,26 @@ func (q *QueryDef[In, Out]) Call(ctx context.Context, in In) (Out, error) {
 	return v.(Out), nil
 }
 
+const maxRetryDelay = 30 * time.Second
+
+func retryBackoffDelay(baseDelay time.Duration, attempt int) time.Duration {
+	if baseDelay <= 0 {
+		baseDelay = 50 * time.Millisecond
+	}
+	shift := min(attempt-1, 30)
+	if shift < 0 {
+		shift = 0
+	}
+	if baseDelay > maxRetryDelay>>uint(shift) {
+		return maxRetryDelay
+	}
+	delay := baseDelay << uint(shift)
+	if delay <= 0 || delay > maxRetryDelay {
+		delay = maxRetryDelay
+	}
+	return delay
+}
+
 func (q *QueryDef[In, Out]) fetchWithRetry(ctx context.Context, in In, rawIn []byte) (Out, error) {
 	var zero Out
 	attempts := q.m.retryMaxAttempts
@@ -488,7 +508,7 @@ func (q *QueryDef[In, Out]) fetchWithRetry(ctx context.Context, in In, rawIn []b
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			delay := baseDelay << uint(attempt-1)
+			delay := retryBackoffDelay(baseDelay, attempt)
 			// Add up to 25% jitter to prevent thundering herds.
 			jitter := time.Duration(rand.Int64N(int64(delay/4) + 1))
 			timer := time.NewTimer(delay + jitter)

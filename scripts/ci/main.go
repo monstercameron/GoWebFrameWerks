@@ -44,6 +44,7 @@ var wasmDepsPackages = []string{
 	"./rx",
 	"./h",
 	"./css",
+	"./css/tw",
 	"./head",
 	"./validate",
 	"./i18n",
@@ -68,6 +69,8 @@ var wasmDepsPackages = []string{
 	"./web/storage/idb",
 	"./web/pwa",
 	"./web/observers",
+	"./web/interop",
+	"./replay",
 }
 
 var wasmTestPackages = []string{
@@ -79,6 +82,7 @@ var wasmTestPackages = []string{
 	"./rx",
 	"./h",
 	"./css",
+	"./css/tw",
 	"./head",
 	"./validate",
 	"./i18n",
@@ -92,6 +96,11 @@ var wasmTestPackages = []string{
 	"./parallel",
 	"./web/crypto",
 	"./web/intl",
+	"./web/observers",
+	"./web/device",
+	"./web/storage",
+	"./web/storage/idb",
+	"./web/interop",
 }
 
 var bannedWasmDeps = []string{
@@ -143,6 +152,8 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return cmdWasmDeps(rest, stdout)
 	case "wasm-test":
 		return cmdWasmTest(rest, stdout, stderr)
+	case "simd-test":
+		return cmdSIMDTest(rest, stdout, stderr)
 	case "wasm-examples":
 		return cmdWasmExamples(rest, stdout)
 	case "coverage":
@@ -151,6 +162,18 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return cmdVerifyTag(rest, stdout)
 	case "bench-report":
 		return cmdBenchReport(rest, stdout)
+	case "bench-gate":
+		return runBenchGateTo(rest, stdout)
+	case "mutate":
+		return runMutateTo(rest, stdout)
+	case "size-report":
+		return runSizeReportTo(rest, stdout)
+	case "claims-check":
+		return runClaimsCheckTo(rest, stdout)
+	case "apidiff":
+		return runAPIDiffTo(rest, stdout)
+	case "soak":
+		return runSoakTo(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -167,10 +190,17 @@ Subcommands:
   hygiene        Check gofmt, VERSION SemVer, zero-dep root go.mod, and stray root files
   wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
+  simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
   wasm-examples  Build all 10 examples/*/client for js/wasm and enforce size ceilings
   coverage       Parse a Go coverprofile and enforce minimum statement coverage
   verify-tag     Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
-  bench-report   Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates`)
+  bench-report   Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates
+  bench-gate     Compare mount FW/Vanilla ratios against bench/vs-react/baseline.json (<=10% regression gate)
+  mutate         Run AST-level -overlay mutation testing across critical-path packages
+  size-report    Build production Wasm bundles, enforce size ceilings, and print per-package byte attribution
+  claims-check   Verify every Verified claim in docs/CLAIMS_LEDGER.md links to an existing file/test symbol
+  apidiff        Extract or diff Tier-1 frozen exported Go API surfaces against docs/api-v1-snapshot.json
+  soak           Run randomized multi-thousand-iteration leak & stability soak tests`)
 }
 
 // --- hygiene ---
@@ -617,6 +647,170 @@ func cleanWasmTestEnv(environ []string) []string {
 	}
 	out = append(out, "GOOS=js", "GOARCH=wasm")
 	return out
+}
+
+// --- simd-test ---
+
+var simdTestPackages = []string{
+	"./internal/simdfast",
+	"./app",
+	"./css",
+	"./scale-demo",
+}
+
+var simdWasmTestPackages = []string{
+	"./internal/simdfast",
+	"./css",
+}
+
+var simdWasmDepsPackages = []string{
+	"./internal/simdfast",
+	"./app",
+	"./css",
+}
+
+func withEnvOverrides(environ []string, overrides ...string) []string {
+	overrideKeys := make(map[string]bool, len(overrides))
+	for _, ov := range overrides {
+		if k, _, ok := strings.Cut(ov, "="); ok && k != "" {
+			overrideKeys[strings.ToUpper(k)] = true
+		}
+	}
+	out := make([]string, 0, len(environ)+len(overrides))
+	for _, entry := range environ {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || k == "" {
+			continue
+		}
+		if overrideKeys[strings.ToUpper(k)] {
+			continue
+		}
+		out = append(out, entry)
+	}
+	out = append(out, overrides...)
+	return out
+}
+
+func cmdSIMDTest(args []string, stdout, stderr io.Writer) error {
+	fsFlags := flag.NewFlagSet("simd-test", flag.ContinueOnError)
+	rootFlag := fsFlags.String("root", ".", "repository root directory")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	rootDir, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		return err
+	}
+
+	// 1. Host differential tests with GOEXPERIMENT=simd.
+	fmt.Fprintf(stdout, "==> [1/4] Host GOEXPERIMENT=simd differential tests (%s/%s)\n", runtime.GOOS, runtime.GOARCH)
+	var hostBuf bytes.Buffer
+	hostArgs := append([]string{"test", "-v", "-count=1"}, simdTestPackages...)
+	hostCmd := exec.Command("go", hostArgs...)
+	hostCmd.Dir = rootDir
+	hostCmd.Env = withEnvOverrides(os.Environ(), "GOEXPERIMENT=simd")
+	hostCmd.Stdout = io.MultiWriter(stdout, &hostBuf)
+	hostCmd.Stderr = stderr
+	if err := hostCmd.Run(); err != nil {
+		return fmt.Errorf("simd-test host failed: %w", err)
+	}
+	if runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" {
+		if !strings.Contains(hostBuf.String(), "simdfast.Enabled = true") {
+			return errors.New("simd-test host: expected simdfast.Enabled = true in test output")
+		}
+	}
+
+	// 2. Cross-compile GOEXPERIMENT=simd across linux/amd64, linux/arm64, and js/wasm.
+	fmt.Fprintln(stdout, "==> [2/4] Cross-compiling GOEXPERIMENT=simd (linux/amd64, linux/arm64, js/wasm)")
+	targets := []struct {
+		goos   string
+		goarch string
+	}{
+		{goos: "linux", goarch: "amd64"},
+		{goos: "linux", goarch: "arm64"},
+		{goos: "js", goarch: "wasm"},
+	}
+	for _, tgt := range targets {
+		buildArgs := append([]string{"build"}, simdTestPackages...)
+		buildCmd := exec.Command("go", buildArgs...)
+		buildCmd.Dir = rootDir
+		buildCmd.Env = withEnvOverrides(
+			os.Environ(),
+			"GOOS="+tgt.goos,
+			"GOARCH="+tgt.goarch,
+			"GOEXPERIMENT=simd",
+		)
+		if out, err := buildCmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("simd-test cross-build %s/%s failed: %w\n%s", tgt.goos, tgt.goarch, err, strings.TrimSpace(string(out)))
+		}
+		fmt.Fprintf(stdout, "    cross-build %s/%s (GOEXPERIMENT=simd): PASS\n", tgt.goos, tgt.goarch)
+	}
+
+	// 3. Run real Node Wasm simd128 tests via tools/gowasmexec.
+	fmt.Fprintln(stdout, "==> [3/4] Running GOOS=js GOARCH=wasm GOEXPERIMENT=simd tests in Node via gowasmexec")
+	tmpDir, err := os.MkdirTemp("", "fw-simd-gowasmexec-*")
+	if err != nil {
+		return fmt.Errorf("create temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	binName := "gowasmexec"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	execBin := filepath.Join(tmpDir, binName)
+
+	buildExecCmd := exec.Command("go", "build", "-o", execBin, "./tools/gowasmexec")
+	buildExecCmd.Dir = rootDir
+	if out, err := buildExecCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build tools/gowasmexec: %w\n%s", err, strings.TrimSpace(string(out)))
+	}
+
+	var wasmBuf bytes.Buffer
+	wasmArgs := append([]string{"test", "-v", "-exec", execBin, "-count=1"}, simdWasmTestPackages...)
+	wasmCmd := exec.Command("go", wasmArgs...)
+	wasmCmd.Dir = rootDir
+	wasmCmd.Env = withEnvOverrides(cleanWasmTestEnv(os.Environ()), "GOEXPERIMENT=simd")
+	wasmCmd.Stdout = io.MultiWriter(stdout, &wasmBuf)
+	wasmCmd.Stderr = stderr
+	if err := wasmCmd.Run(); err != nil {
+		return fmt.Errorf("simd-test js/wasm failed: %w", err)
+	}
+	if !strings.Contains(wasmBuf.String(), "simdfast.Enabled = true") {
+		return errors.New("simd-test js/wasm: expected simdfast.Enabled = true in Node Wasm simd128 test output")
+	}
+
+	// 4. Verify GOEXPERIMENT=simd js/wasm dependency purity (zero banned imports).
+	fmt.Fprintln(stdout, "==> [4/4] Verifying GOOS=js GOARCH=wasm GOEXPERIMENT=simd dependency purity")
+	listArgs := append([]string{"list", "-json"}, simdWasmDepsPackages...)
+	listCmd := exec.Command("go", listArgs...)
+	listCmd.Dir = rootDir
+	listCmd.Env = withEnvOverrides(os.Environ(), "GOOS=js", "GOARCH=wasm", "GOEXPERIMENT=simd")
+	var listOut bytes.Buffer
+	var listErr bytes.Buffer
+	listCmd.Stdout = &listOut
+	listCmd.Stderr = &listErr
+	if err := listCmd.Run(); err != nil {
+		return fmt.Errorf("simd-test go list -json (js/wasm): %w: %s", err, strings.TrimSpace(listErr.String()))
+	}
+	pkgs, err := decodeGoListPackages(&listOut)
+	if err != nil {
+		return err
+	}
+	rows, failed := auditWasmDeps(pkgs)
+	for _, r := range rows {
+		status := "OK"
+		if len(r.Violations) > 0 {
+			status = "BANNED: " + strings.Join(r.Violations, ", ")
+		}
+		fmt.Fprintf(stdout, "    %-48s %4d deps  %s\n", r.ImportPath, r.TotalDeps, status)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("simd-test wasm dependency purity violated: %s", strings.Join(failed, "; "))
+	}
+
+	fmt.Fprintln(stdout, "simd-test: PASS")
+	return nil
 }
 
 // --- wasm-examples ---

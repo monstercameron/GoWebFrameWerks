@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/anim"
@@ -16,7 +17,10 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/virtual"
+	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
+
+const scaleHandoffKey = "fw:handoff:./scale/"
 
 // TelemetrySnapshot holds live Go runtime memory stats, WebAssembly linear
 // memory bytes, and requestAnimationFrame smoothness metrics.
@@ -25,10 +29,87 @@ type TelemetrySnapshot struct {
 	HeapSysBytes    uint64
 	NumGC           uint32
 	LastGCPauseMs   float64
+	LastGCWallMs    float64
+	GCCPUPct        float64
 	WasmLinearBytes uint64
 	FrameDeltaMs    float64
+	MaxFrameMs      float64
+	DroppedFrames   uint64
 	FPS             float64
 	FrameHistory    []float64
+}
+
+// telemetryAccumulator tracks worst rAF frame spikes, dropped frames (>20ms),
+// and main-thread wall-clock GC latency on single-threaded WebAssembly.
+type telemetryAccumulator struct {
+	mu            sync.Mutex
+	maxFrameMs    float64
+	droppedFrames uint64
+	lastGCWallMs  float64
+	lastGCNum     uint32
+	windowMaxMs   float64
+}
+
+func (a *telemetryAccumulator) ObserveFrame(dt float64) {
+	if a == nil || dt <= 0 {
+		return
+	}
+	a.mu.Lock()
+	if dt > a.maxFrameMs {
+		a.maxFrameMs = dt
+	}
+	if dt > a.windowMaxMs {
+		a.windowMaxMs = dt
+	}
+	if dt > 20.0 {
+		a.droppedFrames++
+	}
+	a.mu.Unlock()
+}
+
+func (a *telemetryAccumulator) RecordGCWall(wallMs float64, numGC uint32) {
+	if a == nil {
+		return
+	}
+	if wallMs < 0 {
+		wallMs = 0
+	}
+	a.mu.Lock()
+	a.lastGCWallMs = wallMs
+	if numGC > a.lastGCNum {
+		a.lastGCNum = numGC
+	}
+	if wallMs > a.maxFrameMs {
+		a.maxFrameMs = wallMs
+	}
+	if wallMs > 20.0 {
+		a.droppedFrames++
+	}
+	a.mu.Unlock()
+}
+
+func (a *telemetryAccumulator) Snapshot(numGC uint32, currentDt, fallbackPauseMs float64) (maxFrameMs float64, droppedFrames uint64, lastGCWallMs float64) {
+	if a == nil {
+		return currentDt, 0, fallbackPauseMs
+	}
+	a.mu.Lock()
+	if a.maxFrameMs == 0 && currentDt > 0 {
+		a.maxFrameMs = currentDt
+	}
+	if numGC > a.lastGCNum {
+		if a.windowMaxMs > 0 {
+			a.lastGCWallMs = a.windowMaxMs
+		} else if a.lastGCWallMs == 0 {
+			a.lastGCWallMs = fallbackPauseMs
+		}
+		a.lastGCNum = numGC
+	}
+	a.windowMaxMs = 0
+	maxFrameMs = a.maxFrameMs
+	droppedFrames = a.droppedFrames
+	lastGCWallMs = a.lastGCWallMs
+	a.mu.Unlock()
+	return maxFrameMs, droppedFrames, lastGCWallMs
 }
 
 // ChartPayload is pushed reactively to the Strict-CSP external Canvas widget.
@@ -41,6 +122,98 @@ type ChartPayload struct {
 	Matched     uint32
 	FrameDeltas []float64
 	FPS         float64
+}
+
+func chartPayloadEqual(a, b ChartPayload) bool {
+	if a.Theme != b.Theme ||
+		a.P95Us != b.P95Us ||
+		a.AvgUs != b.AvgUs ||
+		a.MaxUs != b.MaxUs ||
+		a.Matched != b.Matched ||
+		a.FPS != b.FPS ||
+		a.Buckets != b.Buckets ||
+		len(a.FrameDeltas) != len(b.FrameDeltas) {
+		return false
+	}
+	for i := range a.FrameDeltas {
+		if a.FrameDeltas[i] != b.FrameDeltas[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func chartPayloadToJSMap(p ChartPayload) map[string]any {
+	buckets := make([]uint32, len(p.Buckets))
+	copy(buckets, p.Buckets[:])
+	return map[string]any{
+		"theme":       p.Theme,
+		"buckets":     buckets,
+		"p95Us":       p.P95Us,
+		"avgUs":       p.AvgUs,
+		"maxUs":       p.MaxUs,
+		"matched":     p.Matched,
+		"frameDeltas": p.FrameDeltas,
+		"fps":         p.FPS,
+	}
+}
+
+func renderInteropChartWidget(ctx context.Context, payload rx.Getter[ChartPayload]) h.Node {
+	attrs := []h.Item{
+		chartHostStyle,
+		h.TestID("scale-chart-host"),
+	}
+	if !interop.IsBrowser() {
+		attrs = append(attrs, h.Div(
+			css.Style(
+				css.Padding(css.Rem(1)),
+				css.FontMono(),
+				css.FontSizeXS(),
+				css.Color(tokMuted),
+			),
+			h.BindText(func(t *rx.Track) string {
+				p := payload(t)
+				return "Canvas Widget SSR Fallback · theme=" + p.Theme +
+					" · matched=" + strconv.FormatUint(uint64(p.Matched), 10) +
+					" · p95=" + strconv.FormatUint(uint64(p.P95Us), 10) + "us"
+			}),
+		))
+	}
+
+	return interop.Widget(ctx, interop.WidgetConfig[ChartPayload]{
+		Name: "scale-chart",
+		Tag:  "div",
+		Script: &interop.ScriptPolicy{
+			Src: "./chart_widget.js",
+		},
+		Props: payload,
+		Equal: chartPayloadEqual,
+		Attrs: attrs,
+		Mount: func(_ context.Context, el *h.ElRef, initial ChartPayload) (any, error) {
+			bridge, ok := interop.JSGlobal("__FW_SCALE_CHART__")
+			if !ok {
+				return nil, nil
+			}
+			handle, ok := interop.Call(bridge, "mount", el)
+			if !ok || handle == nil {
+				return nil, nil
+			}
+			interop.Call(handle, "update", chartPayloadToJSMap(initial))
+			return handle, nil
+		},
+		Update: func(inst any, next ChartPayload) {
+			if inst == nil {
+				return
+			}
+			interop.Call(inst, "update", chartPayloadToJSMap(next))
+		},
+		Unmount: func(inst any) {
+			if inst == nil {
+				return
+			}
+			interop.Call(inst, "destroy")
+		},
+	})
 }
 
 // BenchResult stores a side-by-side 1-worker vs N-worker parallel.Map run.
@@ -66,7 +239,8 @@ type MemLabReport struct {
 	HeapAfterMB    float64
 	LinearBeforeMB float64
 	LinearAfterMB  float64
-	GCPauseMs      float64
+	GCWallMs       float64
+	GCCPUPct       float64
 	DurationMs     float64
 	HasResult      bool
 }
@@ -101,7 +275,7 @@ func newScaleAppWithPool(pool *parallel.Pool) *app.App {
 
 	return app.New(
 		mux,
-		app.WithBuildHash("0.2.0-scale"),
+		app.WithBuildHash("1.0.0-scale"),
 		app.WithParallel(pool),
 		app.WithGlobalCSS(scaleThemeGlobals()...),
 	)
@@ -113,6 +287,10 @@ func formatMB(bytes uint64) string {
 
 func formatMs(ms float64) string {
 	return strconv.FormatFloat(ms, 'f', 2, 64) + " ms"
+}
+
+func formatMs1(ms float64) string {
+	return strconv.FormatFloat(ms, 'f', 1, 64) + " ms"
 }
 
 func formatPrice(cents uint32) string {
@@ -172,8 +350,14 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 	rc := router.From(ctx)
 	reducedMotion := anim.MotionPreference(ctx)
 
-	// Theme state synced to document root for consistent dark/light styling
-	theme := rx.New("dark")
+	// Theme state seeded from main showcase handoff (if present) and synced to document root
+	initialTheme := "dark"
+	if handoff, ok := router.ReadHandoff(ctx, scaleHandoffKey); ok {
+		if t := handoff["theme"]; t == "light" || t == "dark" {
+			initialTheme = t
+		}
+	}
+	theme := rx.New(initialTheme)
 	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
 		syncDocumentTheme(theme.Get(t))
 	})
@@ -202,8 +386,9 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 	}
 
 	// Live Telemetry HUD state
-	telemetry := rx.NewEqual(readTelemetryNow(16.6, nil), func(_, _ TelemetrySnapshot) bool { return false })
-	startTelemetryLoop(ctx, func(snap TelemetrySnapshot) {
+	telAcc := &telemetryAccumulator{}
+	telemetry := rx.NewEqual(readTelemetryNow(telAcc, 16.6, nil), func(_, _ TelemetrySnapshot) bool { return false })
+	startTelemetryLoop(ctx, telAcc, func(snap TelemetrySnapshot) {
 		telemetry.Set(snap)
 	})
 
@@ -461,7 +646,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 		ctx,
 		func(actCtx context.Context, _ struct{}) (MemLabReport, error) {
 			cur := telemetry.Peek()
-			before := readTelemetryNow(cur.FrameDeltaMs, cur.FrameHistory)
+			before := readTelemetryNow(telAcc, cur.FrameDeltaMs, cur.FrameHistory)
 			t0 := time.Now()
 			rawResp, err := QueryWindowTask.Run(actCtx, encodeQueryRequest(QueryRequest{
 				TotalRows:      100000,
@@ -480,9 +665,10 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				return MemLabReport{}, err
 			}
 			durMs := float64(time.Since(t0).Microseconds()) / 1000.0
-			after := readTelemetryNow(cur.FrameDeltaMs, cur.FrameHistory)
+			after := readTelemetryNow(telAcc, cur.FrameDeltaMs, cur.FrameHistory)
 
 			rx.Batch(ctx, func() {
+				datasetSize.Set(100000)
 				telemetry.Set(after)
 				queryMeta.Set(resp)
 				rowsList.SetAll(resp.Rows)
@@ -496,7 +682,8 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				HeapAfterMB:    float64(after.HeapAllocBytes) / (1024 * 1024),
 				LinearBeforeMB: float64(before.WasmLinearBytes) / (1024 * 1024),
 				LinearAfterMB:  float64(after.WasmLinearBytes) / (1024 * 1024),
-				GCPauseMs:      after.LastGCPauseMs,
+				GCWallMs:       after.LastGCWallMs,
+				GCCPUPct:       after.GCCPUPct,
 				DurationMs:     durMs,
 				HasResult:      true,
 			}, nil
@@ -508,7 +695,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 		ctx,
 		func(_ context.Context, _ struct{}) (MemLabReport, error) {
 			cur := telemetry.Peek()
-			before := readTelemetryNow(cur.FrameDeltaMs, cur.FrameHistory)
+			before := readTelemetryNow(telAcc, cur.FrameDeltaMs, cur.FrameHistory)
 			t0 := time.Now()
 
 			const nodeCount = 200000
@@ -529,27 +716,43 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				checksum ^= n.payload[0] + uint64(len(n.label))
 			}
 			memLabSink ^= checksum
-			peak := readTelemetryNow(cur.FrameDeltaMs, cur.FrameHistory)
+			peak := readTelemetryNow(telAcc, cur.FrameDeltaMs, cur.FrameHistory)
 
-			// Release entire pointer graph and force Go GC
+			// Release entire pointer graph and measure real main-thread wall time across runtime.GC().
 			prev = nil
 			nodes = nil
+			gcT0 := nowMs()
 			runtime.GC()
-			runtime.GC()
+			gcWallMs := nowMs() - gcT0
 
-			after := readTelemetryNow(cur.FrameDeltaMs, cur.FrameHistory)
+			var msAfter runtime.MemStats
+			runtime.ReadMemStats(&msAfter)
+			telAcc.RecordGCWall(gcWallMs, msAfter.NumGC)
+
+			after := readTelemetryNow(telAcc, cur.FrameDeltaMs, cur.FrameHistory)
 			durMs := float64(time.Since(t0).Microseconds()) / 1000.0
 			telemetry.Set(after)
 
+			heapBeforeMB := float64(before.HeapAllocBytes) / (1024 * 1024)
+			heapPeakMB := float64(peak.HeapAllocBytes) / (1024 * 1024)
+			heapAfterMB := float64(after.HeapAllocBytes) / (1024 * 1024)
+			linearBeforeMB := float64(before.WasmLinearBytes) / (1024 * 1024)
+			linearAfterMB := float64(after.WasmLinearBytes) / (1024 * 1024)
+
 			return MemLabReport{
-				Kind:           "MAIN-THREAD-GC-SPIKE",
-				Summary:        "Allocated 200,000 pointer-linked Go nodes on the main thread, then released them and called runtime.GC(). Notice Go HeapAlloc reclaimed cleanly while Wasm Linear Memory stayed at its high-water mark (WebAssembly memory.grow never shrinks!).",
-				HeapBeforeMB:   float64(before.HeapAllocBytes) / (1024 * 1024),
-				HeapPeakMB:     float64(peak.HeapAllocBytes) / (1024 * 1024),
-				HeapAfterMB:    float64(after.HeapAllocBytes) / (1024 * 1024),
-				LinearBeforeMB: float64(before.WasmLinearBytes) / (1024 * 1024),
-				LinearAfterMB:  float64(after.WasmLinearBytes) / (1024 * 1024),
-				GCPauseMs:      after.LastGCPauseMs,
+				Kind: "MAIN-THREAD-GC-SPIKE",
+				Summary: "runtime.GC() main-thread wall: " + formatMs1(gcWallMs) +
+					" · Heap: " + strconv.FormatFloat(heapPeakMB, 'f', 2, 64) +
+					" -> " + strconv.FormatFloat(heapAfterMB, 'f', 2, 64) +
+					" MB · Wasm Linear: " + strconv.FormatFloat(linearAfterMB, 'f', 2, 64) +
+					" MB (never shrinks)",
+				HeapBeforeMB:   heapBeforeMB,
+				HeapPeakMB:     heapPeakMB,
+				HeapAfterMB:    heapAfterMB,
+				LinearBeforeMB: linearBeforeMB,
+				LinearAfterMB:  linearAfterMB,
+				GCWallMs:       gcWallMs,
+				GCCPUPct:       after.GCCPUPct,
 				DurationMs:     durMs,
 				HasResult:      true,
 			}, nil
@@ -1233,7 +1436,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					h.Div(
 						colTightStyle,
 						h.H2(sectionTitleStyle, h.T("3. Strict-CSP Third-Party JS Canvas Widget")),
-						h.P(sectionSubStyle, h.T("External vanilla JS widget (chart_widget.js, script-src 'self', zero eval, zero inline scripts) mounted via h.OnMount, updated reactively by rx.WatchSync, and disposed cleanly via rx.OnCleanup.")),
+						h.P(sectionSubStyle, h.T("External vanilla JS widget (chart_widget.js, script-src 'self', zero eval, zero inline scripts) mounted via web/interop.Widget (h.OnMount + rx.WatchSync + rx.OnCleanup).")),
 					),
 					h.Button(
 						btnBaseStyle,
@@ -1251,7 +1454,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				h.IfElse(
 					chartMounted.Get,
 					func(wCtx context.Context) h.Node {
-						return renderChartWidget(wCtx, chartPayload)
+						return renderInteropChartWidget(wCtx, chartPayload)
 					},
 					func(_ context.Context) h.Node {
 						return h.Div(
@@ -1263,7 +1466,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				),
 				h.Div(
 					rowBetweenStyle,
-					h.Span(badgeCyanStyle, h.T("h.OnMount + rx.WatchSync + rx.OnCleanup")),
+					h.Span(badgeCyanStyle, h.T("web/interop.Widget · h.OnMount + rx.WatchSync + rx.OnCleanup")),
 					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
 						tel := telemetry.Get(t)
 						return "rAF EMA: " + strconv.FormatFloat(tel.FrameDeltaMs, 'f', 1, 64) + " ms (" + strconv.FormatFloat(tel.FPS, 'f', 0, 64) + " FPS)"
@@ -1285,6 +1488,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					colTightStyle,
 					h.H2(sectionTitleStyle, h.T("4. Live Main-Thread Memory & GC Lab")),
 					h.P(sectionSubStyle, h.T("Verify Go/WebAssembly memory physics firsthand: Go's GC reclaims HeapAlloc cleanly, but WebAssembly Linear Memory (memory.grow) NEVER shrinks. Keeping 100k records in flat worker-resident arrays avoids permanent main-thread high-water marks.")),
+					h.P(sectionSubStyle, h.T("Single-threaded Wasm GC note: concurrent GC marking executes on the main thread and surfaces as rAF frame jitter (Max Frame / Drops >20ms) and runtime.GC() wall-clock time rather than stop-the-world MemStats.PauseNs.")),
 				),
 				h.Div(
 					rowWrapStyle,
@@ -1322,7 +1526,8 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						h.Span(kpiLabelStyle, h.T("Live HeapAlloc / Wasm Linear Memory Utilization")),
 						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)), h.BindText(func(t *rx.Track) string {
 							s := telemetry.Get(t)
-							return formatMB(s.HeapAllocBytes) + " / " + formatMB(s.WasmLinearBytes)
+							return formatMB(s.HeapAllocBytes) + " / " + formatMB(s.WasmLinearBytes) +
+								" · GC CPU: " + strconv.FormatFloat(s.GCCPUPct, 'f', 1, 64) + "%"
 						})),
 					),
 					h.Div(
@@ -1350,7 +1555,9 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 								),
 								h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
 									r := memLabReport.Get(t)
-									return "Elapsed: " + formatMs(r.DurationMs) + " · Last GC Pause: " + formatMs(r.GCPauseMs)
+									return "Elapsed: " + formatMs(r.DurationMs) +
+										" · Main-Thread GC Wall: " + formatMs1(r.GCWallMs) +
+										" · GC CPU: " + strconv.FormatFloat(r.GCCPUPct, 'f', 1, 64) + "%"
 								})),
 							),
 							h.Div(
@@ -1476,7 +1683,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						h.Div(
 							colTightStyle,
 							h.Span(brandTitleStyle, h.T("GoWebFrameWerks · Scaling Workbench (Standalone Wasm Bundle)")),
-							h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("docs/scale/scale.wasm · Zero VDOM · Zero encoding/json · Zero rpc · Same-Binary Web Workers")),
+							h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("site-dist/scale/scale.wasm · Zero VDOM · Zero encoding/json · Zero rpc · Same-Binary Web Workers")),
 						),
 					),
 					h.Div(
@@ -1528,7 +1735,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 							s := telemetry.Get(t)
 							return "Go Heap: " + formatMB(s.HeapAllocBytes) +
 								" · GC #" + strconv.FormatUint(uint64(s.NumGC), 10) +
-								" (" + formatMs(s.LastGCPauseMs) + ")"
+								" · Last GC Wall: " + formatMs1(s.LastGCWallMs)
 						}),
 					),
 					h.Span(
@@ -1543,8 +1750,8 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						h.TestID("hud-raf"),
 						h.BindText(func(t *rx.Track) string {
 							s := telemetry.Get(t)
-							return "Frame Jitter: " + strconv.FormatFloat(s.FrameDeltaMs, 'f', 1, 64) +
-								" ms (" + strconv.FormatFloat(s.FPS, 'f', 0, 64) + " fps)"
+							return "Max Frame: " + formatMs1(s.MaxFrameMs) +
+								" · Drops (>20ms): " + strconv.FormatUint(s.DroppedFrames, 10)
 						}),
 					),
 				),
@@ -1604,7 +1811,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 		// Footer
 		h.Footer(
 			footerStyle,
-			h.T("GoWebFrameWerks v0.2.0 · Standalone Scaling Workbench (scale-demo → docs/scale/scale.wasm) · 100% Pure Go + Strict-CSP External Canvas"),
+			h.T("GoWebFrameWerks v1.0.0 · Standalone Scaling Workbench (scale-demo → site-dist/scale/scale.wasm) · 100% Pure Go + Strict-CSP External Canvas"),
 		),
 
 		// Slide-Over Row Inspector Drawer rendered via h.Portal("#modal-root") + anim.Presence

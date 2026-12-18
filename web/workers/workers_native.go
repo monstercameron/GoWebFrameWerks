@@ -31,6 +31,7 @@ type Worker struct {
 
 // SharedWorker represents an in-memory mock SharedWorker on non-Wasm targets.
 type SharedWorker struct {
+	mu        sync.Mutex
 	port      *MessagePort
 	stopAfter func() bool
 }
@@ -61,7 +62,9 @@ func Spawn(ctx context.Context, scriptURL string, _ Options) (*Worker, error) {
 	ep := &channelEndpoint{ctxDone: ctx.Done()}
 	ep.peer = ep
 	w := &Worker{ep: ep, peer: ep}
+	w.ep.mu.Lock()
 	w.stopAfter = context.AfterFunc(ctx, w.Terminate)
+	w.ep.mu.Unlock()
 	return w, nil
 }
 
@@ -77,7 +80,9 @@ func SpawnShared(ctx context.Context, scriptURL string, _ string) (*SharedWorker
 	ep.peer = ep
 	p := &MessagePort{ep: ep}
 	sw := &SharedWorker{port: p}
+	sw.mu.Lock()
 	sw.stopAfter = context.AfterFunc(ctx, sw.Close)
+	sw.mu.Unlock()
 	return sw, nil
 }
 
@@ -117,9 +122,12 @@ func (w *Worker) OnError(fn func(error)) {
 
 // Terminate closes the Worker and clears registered handlers.
 func (w *Worker) Terminate() {
-	if w.stopAfter != nil {
-		w.stopAfter()
-		w.stopAfter = nil
+	w.ep.mu.Lock()
+	stop := w.stopAfter
+	w.stopAfter = nil
+	w.ep.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
 	closeEndpoint(w.ep)
 }
@@ -136,12 +144,16 @@ func (s *SharedWorker) OnError(fn func(error)) {
 
 // Close closes the SharedWorker's MessagePort.
 func (s *SharedWorker) Close() {
-	if s.stopAfter != nil {
-		s.stopAfter()
-		s.stopAfter = nil
+	s.mu.Lock()
+	stop := s.stopAfter
+	s.stopAfter = nil
+	port := s.port
+	s.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
-	if s.port != nil {
-		s.port.Close()
+	if port != nil {
+		port.Close()
 	}
 }
 
@@ -173,9 +185,12 @@ func (p *MessagePort) OnError(fn func(error)) {
 
 // Close closes the MessagePort and clears registered handlers.
 func (p *MessagePort) Close() {
-	if p.stopAfter != nil {
-		p.stopAfter()
-		p.stopAfter = nil
+	p.ep.mu.Lock()
+	stop := p.stopAfter
+	p.stopAfter = nil
+	p.ep.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
 	closeEndpoint(p.ep)
 }

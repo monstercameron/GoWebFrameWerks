@@ -122,7 +122,7 @@ github.com/monstercameron/GoWebFrameWerks/
 ├── validate/              # Typed Schema[T] + Form[T] + ApplyRPCError
 ├── anim/                  # SpringSignal, Presence, 4-phase WAAPI ForFLIP, MotionPreference
 ├── i18n/  flags/  virtual/  devtools/
-├── web/                   # Browser suite (cache, storage, storage/idb, pwa, realtime, observers, device, graphics, crypto, intl, workers)
+├── web/                   # Browser suite (cache, storage, storage/idb, pwa, realtime, observers, device, graphics, crypto, intl, workers, interop)
 ├── testkit/               # Headless full-stack test harness, SSR/hydration round-trip, mocks, leak checks
 ├── tools/gowasmexec/      # Shell-free go test -exec runner for GOOS=js GOARCH=wasm
 ├── cmd/fw/                # Separate go.mod CLI: dev, mcp, build, release, export, test, vet, size, doctor, check
@@ -164,7 +164,7 @@ github.com/monstercameron/GoWebFrameWerks/
      - **`MAJOR` (`(x+1).0.0`):** Any breaking change to exported Go APIs, `fw.json` schema, `__fw_boot` wire format, CLI exit codes/JSON envelopes, or canonical `FW-*` error codes (requires Go module path major suffix `/vN` for `N >= 2`).
    - **Never mutate a published version:** Once committed/tagged, a version string is immutable; fixes always increment forward.
    - **Single Source of Truth:** [VERSION](./VERSION) holds the exact current SemVer string (no leading `v` in file; Git tags use `v<VERSION>`). `cmd/fw` embeds/reads this version cleanly.
-2. **Engineering Devlog ([DEVLOG.md](./DEVLOG.md)):**
+2. **Engineering Devlog ([DEVLOG.md](./notes/DEVLOG.md)):**
    - Record interesting engineering work chronologically under the active SemVer heading: architectural trade-offs, subtle bugs caught by fuzzing/Wasm tests, benchmark findings, and optimization wins with hard numbers.
 
 ---

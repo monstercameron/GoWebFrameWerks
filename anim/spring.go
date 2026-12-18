@@ -41,20 +41,24 @@ func WithFrameScheduler(ctx context.Context, sched *graphics.FrameScheduler) con
 	return rx.Provide(ctx, frameSchedulerKey, sched)
 }
 
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 func normalizeSpringConfig(cfg SpringConfig) SpringConfig {
 	if cfg == (SpringConfig{}) {
 		return SpringDefault
 	}
-	if cfg.Stiffness <= 0 {
+	if !isFinite(cfg.Stiffness) || cfg.Stiffness <= 0 {
 		cfg.Stiffness = SpringDefault.Stiffness
 	}
-	if cfg.Damping < 0 {
+	if !isFinite(cfg.Damping) || cfg.Damping < 0 {
 		cfg.Damping = SpringDefault.Damping
 	}
-	if cfg.Mass <= 0 {
+	if !isFinite(cfg.Mass) || cfg.Mass <= 0 {
 		cfg.Mass = 1
 	}
-	if cfg.Precision <= 0 {
+	if !isFinite(cfg.Precision) || cfg.Precision <= 0 {
 		cfg.Precision = SpringDefault.Precision
 	}
 	return cfg
@@ -87,6 +91,9 @@ func NewSpringSignal(ctx context.Context, cfg SpringConfig, target rx.Getter[flo
 	initial := 0.0
 	if target != nil {
 		initial = target(rx.Untracked())
+	}
+	if !isFinite(initial) {
+		initial = 0.0
 	}
 
 	sched, ok := rx.Use(ctx, frameSchedulerKey)
@@ -124,6 +131,9 @@ func NewSpringSignal(ctx context.Context, cfg SpringConfig, target rx.Getter[flo
 }
 
 func (s *SpringSignal) onTargetChange(nextTarget float64, reduced bool) {
+	if !isFinite(nextTarget) {
+		return
+	}
 	if reduced {
 		s.Snap(nextTarget)
 		return
@@ -177,7 +187,7 @@ func (s *SpringSignal) Settled(t *rx.Track) bool {
 
 // SetVelocity injects an instantaneous velocity (in units/second) into the spring.
 func (s *SpringSignal) SetVelocity(v float64) {
-	if s.reducedPref.Peek() {
+	if !isFinite(v) || s.reducedPref.Peek() {
 		return
 	}
 
@@ -205,6 +215,9 @@ func (s *SpringSignal) SetVelocity(v float64) {
 // Snap immediately sets the spring position and target to v, zeros velocity,
 // marks the spring settled, and unsubscribes from the frame loop.
 func (s *SpringSignal) Snap(v float64) {
+	if !isFinite(v) {
+		return
+	}
 	s.mu.Lock()
 	if s.disposed {
 		s.mu.Unlock()
@@ -228,31 +241,31 @@ func (s *SpringSignal) Snap(v float64) {
 // Step advances the spring physics deterministically by dtMs milliseconds
 // (clamped to <= 50ms with fixed-dt substepping).
 func (s *SpringSignal) Step(dtMs float64) {
-	settled := s.stepInternal(dtMs)
-	if settled {
-		s.mu.Lock()
-		cancel := s.cancelSub
-		s.cancelSub = nil
-		s.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
+	_, cancel := s.stepInternal(dtMs)
+	if cancel != nil {
+		cancel()
 	}
 }
 
-func (s *SpringSignal) stepInternal(dtMs float64) (settled bool) {
-	clamped := graphics.ClampDeltaMs(dtMs)
-	if clamped <= 0 {
+func (s *SpringSignal) stepInternal(dtMs float64) (settled bool, cancel func()) {
+	if !isFinite(dtMs) {
 		s.mu.Lock()
 		settled = s.settled
 		s.mu.Unlock()
-		return settled
+		return settled, nil
+	}
+	clamped := graphics.ClampDeltaMs(dtMs)
+	if math.IsNaN(clamped) || clamped <= 0 {
+		s.mu.Lock()
+		settled = s.settled
+		s.mu.Unlock()
+		return settled, nil
 	}
 
 	s.mu.Lock()
 	if s.disposed || s.settled {
 		s.mu.Unlock()
-		return true
+		return true, nil
 	}
 
 	pos := s.pos
@@ -279,6 +292,11 @@ func (s *SpringSignal) stepInternal(dtMs float64) (settled bool) {
 		pos += vel * dtSec
 	}
 
+	if !isFinite(pos) || !isFinite(vel) {
+		pos = target
+		vel = 0
+	}
+
 	nowSettled := math.Abs(pos-target) <= precision && math.Abs(vel) <= precision
 	if nowSettled {
 		pos = target
@@ -288,13 +306,14 @@ func (s *SpringSignal) stepInternal(dtMs float64) (settled bool) {
 	s.vel = vel
 	s.settled = nowSettled
 	if nowSettled {
+		cancel = s.cancelSub
 		s.cancelSub = nil
 	}
 	s.mu.Unlock()
 
 	s.posSig.Set(pos)
 	s.settledSig.Set(nowSettled)
-	return nowSettled
+	return nowSettled, cancel
 }
 
 func (s *SpringSignal) ensureSubscribed() {
@@ -307,7 +326,8 @@ func (s *SpringSignal) ensureSubscribed() {
 	s.mu.Unlock()
 
 	cancel := sched.Subscribe(func(dtMs float64) bool {
-		return !s.stepInternal(dtMs)
+		settled, _ := s.stepInternal(dtMs)
+		return !settled
 	})
 
 	s.mu.Lock()

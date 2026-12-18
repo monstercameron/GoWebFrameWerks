@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"syscall/js"
 	"time"
@@ -25,10 +26,11 @@ type eventEntry struct {
 	owner   *rx.Owner
 	ctx     context.Context
 
-	mu        sync.Mutex
-	timer     *time.Timer
-	lastRun   time.Time
-	throttled bool
+	mu          sync.Mutex
+	timer       *time.Timer
+	lastRun     time.Time
+	throttled   bool
+	pendingData view.EventData
 }
 
 type elementEventSlot struct {
@@ -124,6 +126,8 @@ func (e *eventEntry) stopTimer() {
 		e.timer.Stop()
 		e.timer = nil
 	}
+	e.throttled = false
+	e.pendingData = view.EventData{}
 	e.mu.Unlock()
 }
 
@@ -138,9 +142,11 @@ func isDirectOnlyEvent(name string) bool {
 
 func isNonBubblingDelegatedEvent(name string) bool {
 	switch name {
-	case "close", "cancel", "invalid", "scroll", "load", "error", "toggle", "reset",
+	case "close", "cancel", "invalid", "scroll", "scrollend", "load", "error", "toggle", "beforetoggle",
+		"gotpointercapture", "lostpointercapture",
 		"play", "pause", "ended", "timeupdate", "canplay", "progress",
-		"abort", "emptied", "stalled", "waiting", "loadeddata", "loadedmetadata", "volumechange":
+		"abort", "emptied", "stalled", "waiting", "loadeddata", "loadedmetadata", "volumechange",
+		"ratechange", "seeked", "seeking", "suspend":
 		return true
 	default:
 		return false
@@ -360,7 +366,7 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 		stopped := false
 		for i := len(ids) - 1; i >= 0 && !stopped; i-- {
 			isTarget := i == 0 && targetHasSlot
-			em.dispatchOnSlot(ids[i], logicalEvent, true, nonBubbling && isTarget, ev, target, &stopped)
+			em.dispatchOnSlot(ids[i], domEvent, logicalEvent, true, nonBubbling && isTarget, ev, target, &stopped)
 		}
 		return
 	}
@@ -373,11 +379,23 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 			continue
 		}
 		id := uint32(v.Int())
-		em.dispatchOnSlot(id, logicalEvent, false, false, ev, target, &stopped)
+		em.dispatchOnSlot(id, domEvent, logicalEvent, false, false, ev, target, &stopped)
 	}
 }
 
-func (em *eventManager) dispatchOnSlot(id uint32, logicalEvent string, capture, allowNonCaptureAtTarget bool, ev, target js.Value, stopped *bool) {
+func callBindElCallback(fn func(js.Value), el js.Value) {
+	devhook.EnterEventDispatch()
+	defer devhook.LeaveEventDispatch()
+	fn(el)
+}
+
+func callBindVoidCallback(fn func()) {
+	devhook.EnterEventDispatch()
+	defer devhook.LeaveEventDispatch()
+	fn()
+}
+
+func (em *eventManager) dispatchOnSlot(id uint32, domEvent, logicalEvent string, capture, allowNonCaptureAtTarget bool, ev, target js.Value, stopped *bool) {
 	em.mu.Lock()
 	slot := em.slots[id]
 	if slot == nil {
@@ -393,7 +411,8 @@ func (em *eventManager) dispatchOnSlot(id uint32, logicalEvent string, capture, 
 	)
 	var matched []*eventEntry
 	for _, e := range slot.entries {
-		if e.handler.Event == logicalEvent && (e.handler.Capture == capture || allowNonCaptureAtTarget) {
+		eventMatch := e.handler.Event == logicalEvent || (!capture && e.handler.Event == domEvent)
+		if eventMatch && (e.handler.Capture == capture || allowNonCaptureAtTarget) {
 			matched = append(matched, e)
 		}
 	}
@@ -403,19 +422,19 @@ func (em *eventManager) dispatchOnSlot(id uint32, logicalEvent string, capture, 
 		switch logicalEvent {
 		case "input":
 			if onInput != nil {
-				onInput(slotEl)
+				callBindElCallback(onInput, slotEl)
 			}
 		case "change":
 			if onChange != nil {
-				onChange(slotEl)
+				callBindElCallback(onChange, slotEl)
 			}
 		case "compositionstart":
 			if onCompStart != nil {
-				onCompStart()
+				callBindVoidCallback(onCompStart)
 			}
 		case "compositionend":
 			if onCompEnd != nil {
-				onCompEnd(slotEl)
+				callBindElCallback(onCompEnd, slotEl)
 			}
 		}
 	}
@@ -462,6 +481,7 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 			em.execUserHandlerSync(e, data)
 			return
 		}
+		e.pendingData = data
 		if !e.throttled {
 			e.throttled = true
 			rem := interval - now.Sub(e.lastRun)
@@ -472,8 +492,10 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 				e.mu.Lock()
 				e.throttled = false
 				e.lastRun = time.Now()
+				trailing := e.pendingData
+				e.pendingData = view.EventData{}
 				e.mu.Unlock()
-				em.execUserHandler(e, data)
+				em.execUserHandler(e, trailing)
 			})
 		}
 		e.mu.Unlock()
@@ -508,7 +530,9 @@ func (em *eventManager) execUserHandler(e *eventEntry, data view.EventData) {
 }
 
 func snapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
+	evType := jsString(ev.Get("type"))
 	d := view.EventData{
+		Type:             evType,
 		Value:            jsString(target.Get("value")),
 		Checked:          jsBool(target.Get("checked")),
 		Key:              jsString(ev.Get("key")),
@@ -523,15 +547,112 @@ func snapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 		DefaultPrevented: jsBool(ev.Get("defaultPrevented")),
 		RawVal:           ev,
 	}
+
+	// Populate specialized properties strictly by event family so common
+	// click/input events avoid extra JS interop crossings.
+	switch {
+	case evType == "click" || evType == "dblclick" || evType == "auxclick" || evType == "contextmenu" ||
+		strings.HasPrefix(evType, "mouse"):
+		d.Buttons = jsInt(ev.Get("buttons"))
+		d.Detail = jsInt(ev.Get("detail"))
+		d.PageX = jsFloat(ev.Get("pageX"))
+		d.PageY = jsFloat(ev.Get("pageY"))
+
+	case strings.HasPrefix(evType, "pointer") || evType == "gotpointercapture" || evType == "lostpointercapture":
+		d.Buttons = jsInt(ev.Get("buttons"))
+		d.Detail = jsInt(ev.Get("detail"))
+		d.PageX = jsFloat(ev.Get("pageX"))
+		d.PageY = jsFloat(ev.Get("pageY"))
+		d.PointerID = jsInt(ev.Get("pointerId"))
+		d.PointerType = jsString(ev.Get("pointerType"))
+		d.Pressure = jsFloat(ev.Get("pressure"))
+
+	case evType == "wheel":
+		d.Buttons = jsInt(ev.Get("buttons"))
+		d.Detail = jsInt(ev.Get("detail"))
+		d.PageX = jsFloat(ev.Get("pageX"))
+		d.PageY = jsFloat(ev.Get("pageY"))
+		d.DeltaX = jsFloat(ev.Get("deltaX"))
+		d.DeltaY = jsFloat(ev.Get("deltaY"))
+		d.DeltaZ = jsFloat(ev.Get("deltaZ"))
+		d.DeltaMode = jsInt(ev.Get("deltaMode"))
+
+	case strings.HasPrefix(evType, "key"):
+		d.Repeat = jsBool(ev.Get("repeat"))
+		d.IsComposing = jsBool(ev.Get("isComposing"))
+
+	case evType == "input" || evType == "beforeinput" || strings.HasPrefix(evType, "composition"):
+		d.IsComposing = jsBool(ev.Get("isComposing"))
+
+	case evType == "change":
+		d.FilesCount = jsFilesCount(target.Get("files"))
+
+	case strings.HasPrefix(evType, "touch"):
+		if touches := ev.Get("touches"); !touches.IsUndefined() && !touches.IsNull() {
+			d.TouchCount = jsInt(touches.Get("length"))
+		}
+
+	case evType == "paste" || evType == "copy" || evType == "cut":
+		if cd := ev.Get("clipboardData"); !cd.IsUndefined() && !cd.IsNull() {
+			d.DataText = jsPlainTextData(cd)
+			d.FilesCount = jsFilesCount(cd.Get("files"))
+		}
+
+	case evType == "drop" || strings.HasPrefix(evType, "drag"):
+		d.Buttons = jsInt(ev.Get("buttons"))
+		d.Detail = jsInt(ev.Get("detail"))
+		d.PageX = jsFloat(ev.Get("pageX"))
+		d.PageY = jsFloat(ev.Get("pageY"))
+		if dt := ev.Get("dataTransfer"); !dt.IsUndefined() && !dt.IsNull() {
+			d.DataText = jsPlainTextData(dt)
+			d.FilesCount = jsFilesCount(dt.Get("files"))
+		}
+
+	case evType == "scroll" || evType == "scrollend":
+		top := target.Get("scrollTop")
+		left := target.Get("scrollLeft")
+		if top.Type() != js.TypeNumber && left.Type() != js.TypeNumber {
+			if se := target.Get("scrollingElement"); !se.IsUndefined() && !se.IsNull() {
+				top = se.Get("scrollTop")
+				left = se.Get("scrollLeft")
+			}
+		}
+		d.ScrollTop = jsFloat(top)
+		d.ScrollLeft = jsFloat(left)
+
+	case strings.HasPrefix(evType, "transition"):
+		d.PropertyName = jsString(ev.Get("propertyName"))
+
+	case strings.HasPrefix(evType, "animation"):
+		d.AnimationName = jsString(ev.Get("animationName"))
+	}
+
 	d.PreventFn = func() {
-		d.DefaultPrevented = true
-		ev.Call("preventDefault")
+		if !ev.IsUndefined() && !ev.IsNull() {
+			ev.Call("preventDefault")
+		}
 	}
 	d.StopFn = func() {
 		*stopped = true
-		ev.Call("stopPropagation")
+		if !ev.IsUndefined() && !ev.IsNull() {
+			ev.Call("stopPropagation")
+		}
 	}
 	return d
+}
+
+func jsPlainTextData(transfer js.Value) string {
+	if transfer.Get("getData").Type() != js.TypeFunction {
+		return ""
+	}
+	return jsString(transfer.Call("getData", "text/plain"))
+}
+
+func jsFilesCount(files js.Value) int {
+	if files.IsUndefined() || files.IsNull() {
+		return 0
+	}
+	return jsInt(files.Get("length"))
 }
 
 func jsString(v js.Value) string {

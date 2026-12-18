@@ -163,3 +163,30 @@ func TestCLIReleaseForceFlag(t *testing.T) {
 		t.Fatal("expected unknown release flag to fail parsing")
 	}
 }
+
+func TestCLINewAndImportRejectSingleDashFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "new single-dash flag", args: []string{"--json", "new", "-h"}},
+		{name: "new single-dash unknown flag", args: []string{"--json", "new", "-foo"}},
+		{name: "import single-dash flag", args: []string{"--json", "import", "-h"}},
+		{name: "import single-dash unknown flag", args: []string{"--json", "import", "-foo"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), tc.args, &stdout, &stderr)
+			if code != exitUsageOrConfig {
+				t.Fatalf("code = %d, want %d (stdout=%s stderr=%s)", code, exitUsageOrConfig, stdout.String(), stderr.String())
+			}
+			var env Envelope
+			if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+				t.Fatalf("invalid JSON envelope: %v", err)
+			}
+			if env.OK || len(env.Diagnostics) == 0 || env.Diagnostics[0].Code != "FW-CLI-USAGE" {
+				t.Fatalf("expected FW-CLI-USAGE diagnostic, got %+v", env)
+			}
+		})
+	}
+}

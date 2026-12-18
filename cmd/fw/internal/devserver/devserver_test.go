@@ -1,16 +1,21 @@
 package devserver
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -556,5 +561,253 @@ func TestDevServerInitialBuildAndMCPOnMutateRebuild(t *testing.T) {
 	cancel()
 	if err := <-errCh; err != nil {
 		t.Fatalf("Start exit err: %v", err)
+	}
+}
+
+func TestWatchCoordinatorMultiRebuild(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(target, []byte("package main\n// v0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rebuilds := make(chan int, 16)
+	var count atomic.Int32
+	wc := newWatchCoordinator(dir, 25, func(ctx context.Context) {
+		rebuilds <- int(count.Add(1))
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- wc.Run(ctx)
+	}()
+	// Give fsnotify watcher a brief moment to register rootDir.
+	time.Sleep(50 * time.Millisecond)
+
+	for i := 1; i <= 3; i++ {
+		if err := os.WriteFile(target, []byte(fmt.Sprintf("package main\n// v%d\n", i)), 0o644); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		select {
+		case got := <-rebuilds:
+			if got != i {
+				cancel()
+				t.Fatalf("rebuild #%d got count %d", i, got)
+			}
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatalf("timed out waiting for file-triggered rebuild #%d (timerCh not reset?)", i)
+		}
+		// Small gap so next write is a distinct debounced event.
+		time.Sleep(40 * time.Millisecond)
+	}
+
+	cancel()
+	if err := <-errCh; err != nil {
+		t.Fatalf("watchCoordinator.Run exit err: %v", err)
+	}
+}
+
+func writeMaskedClientWSFrame(w io.Writer, opcode byte, payload []byte) error {
+	var hdr []byte
+	hdr = append(hdr, 0x80|opcode)
+	n := len(payload)
+	switch {
+	case n < 126:
+		hdr = append(hdr, 0x80|byte(n))
+	case n <= 65535:
+		hdr = append(hdr, 0x80|126, byte(n>>8), byte(n))
+	default:
+		var ext [8]byte
+		binary.BigEndian.PutUint64(ext[:], uint64(n))
+		hdr = append(hdr, 0x80|127)
+		hdr = append(hdr, ext[:]...)
+	}
+	mask := [4]byte{0x12, 0x34, 0x56, 0x78}
+	hdr = append(hdr, mask[:]...)
+	masked := make([]byte, n)
+	for i := range payload {
+		masked[i] = payload[i] ^ mask[i%4]
+	}
+	if _, err := w.Write(hdr); err != nil {
+		return err
+	}
+	if n > 0 {
+		_, err := w.Write(masked)
+		return err
+	}
+	return nil
+}
+
+func dialAgentWS(t *testing.T, addr, token, sessionID string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial ws: %v", err)
+	}
+	req := "GET /_fw/agent-ws HTTP/1.1\r\n" +
+		"Host: " + addr + "\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+		"Sec-WebSocket-Version: 13\r\n\r\n"
+	if _, err := io.WriteString(conn, req); err != nil {
+		conn.Close()
+		t.Fatalf("write upgrade: %v", err)
+	}
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		conn.Close()
+		t.Fatalf("unexpected upgrade status %q (err=%v)", statusLine, err)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			conn.Close()
+			t.Fatalf("read upgrade headers: %v", err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	authPayload, _ := json.Marshal(map[string]any{
+		"type":      "auth",
+		"token":     token,
+		"sessionId": sessionID,
+		"url":       "/",
+	})
+	if err := writeMaskedClientWSFrame(conn, 0x1, authPayload); err != nil {
+		conn.Close()
+		t.Fatalf("write auth frame: %v", err)
+	}
+	return conn, br
+}
+
+func TestAgentHubWSConcurrentWritesAndDisconnectCleanup(t *testing.T) {
+	hub := NewAgentHub("ws-tok", "127.0.0.1:0", 0, os.Getpid())
+	ts := httptest.NewServer(http.HandlerFunc(hub.HandleAgentWS))
+	defer ts.Close()
+	addr := ts.Listener.Addr().String()
+
+	conn, br := dialAgentWS(t, addr, "ws-tok", "tab-race")
+	deadline := time.Now().Add(2 * time.Second)
+	for len(hub.Sessions()) == 0 {
+		if time.Now().After(deadline) {
+			conn.Close()
+			t.Fatal("timed out waiting for WS session registration")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	const pingCount = 40
+	const msgCount = 40
+
+	var writeWG sync.WaitGroup
+	writeWG.Add(2)
+	go func() {
+		defer writeWG.Done()
+		for i := 0; i < pingCount; i++ {
+			payload := []byte(fmt.Sprintf("ping-%02d-%s", i, strings.Repeat("x", 128)))
+			if err := writeMaskedClientWSFrame(conn, 0x9, payload); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer writeWG.Done()
+		for i := 0; i < msgCount; i++ {
+			_, _ = hub.SetSignal(context.Background(), "tab-race", "counter", fmt.Sprintf("val-%02d-%s", i, strings.Repeat("y", 128)))
+		}
+	}()
+
+	pongs := 0
+	texts := 0
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for pongs < pingCount {
+		op, payload, err := readWSFrame(br)
+		if err != nil {
+			t.Fatalf("readWSFrame failed after %d pongs, %d texts: %v", pongs, texts, err)
+		}
+		switch op {
+		case 0xA:
+			if !strings.HasPrefix(string(payload), "ping-") {
+				t.Fatalf("corrupted pong payload: %q", string(payload))
+			}
+			pongs++
+		case 0x1:
+			var m map[string]any
+			if err := json.Unmarshal(payload, &m); err != nil {
+				t.Fatalf("corrupted text frame JSON: %v (raw=%q)", err, string(payload))
+			}
+			texts++
+		default:
+			t.Fatalf("unexpected opcode 0x%x", op)
+		}
+	}
+	writeWG.Wait()
+
+	// Closing the connection must clean up h.sessions["tab-race"].
+	_ = conn.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for len(hub.Sessions()) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected disconnected session cleanup, still have %+v", hub.Sessions())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := hub.Signals(""); err == nil || !strings.Contains(err.Error(), "no active browser sessions") {
+		t.Fatalf("expected no active browser sessions error after disconnect, got %v", err)
+	}
+
+	// Reconnecting with the same sessionId must NOT be deleted when the older connection closes.
+	conn1, _ := dialAgentWS(t, addr, "ws-tok", "tab-reuse")
+	deadline = time.Now().Add(2 * time.Second)
+	for len(hub.Sessions()) == 0 {
+		if time.Now().After(deadline) {
+			conn1.Close()
+			t.Fatal("timed out waiting for conn1")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	conn2, _ := dialAgentWS(t, addr, "ws-tok", "tab-reuse")
+	// Send a snapshot from conn2 so we know conn2 completed registration and replaced st.conn.
+	snap, _ := json.Marshal(map[string]any{
+		"type":    "snapshot",
+		"signals": []mcpserver.SignalSnapshot{{Key: "from", Value: "conn2"}},
+	})
+	if err := writeMaskedClientWSFrame(conn2, 0x1, snap); err != nil {
+		conn1.Close()
+		conn2.Close()
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		if sig, err := hub.GetSignal("tab-reuse", "from"); err == nil && sig.Value == "conn2" {
+			break
+		}
+		if time.Now().After(deadline) {
+			conn1.Close()
+			conn2.Close()
+			t.Fatal("timed out waiting for conn2 snapshot")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	_ = conn1.Close()
+	time.Sleep(50 * time.Millisecond)
+	if len(hub.Sessions()) != 1 {
+		conn2.Close()
+		t.Fatalf("closing replaced conn1 deleted active conn2 session: %+v", hub.Sessions())
+	}
+	_ = conn2.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for len(hub.Sessions()) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected session cleanup after conn2 close, got %+v", hub.Sessions())
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

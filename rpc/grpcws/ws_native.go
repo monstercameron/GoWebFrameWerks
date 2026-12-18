@@ -418,7 +418,8 @@ func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []st
 		http.Error(w, "missing Sec-WebSocket-Key", http.StatusBadRequest)
 		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: missing Sec-WebSocket-Key", nil)
 	}
-	if r.Header.Get("Sec-WebSocket-Protocol") != "" && !headerHasExactToken(r.Header, "Sec-WebSocket-Protocol", Subprotocol) {
+	hasSubprotocol := r.Header.Get("Sec-WebSocket-Protocol") != ""
+	if hasSubprotocol && !headerHasExactToken(r.Header, "Sec-WebSocket-Protocol", Subprotocol) {
 		http.Error(w, "unsupported websocket subprotocol", http.StatusBadRequest)
 		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unsupported websocket subprotocol", nil)
 	}
@@ -434,8 +435,11 @@ func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []st
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
-		"Sec-WebSocket-Accept: " + accept + "\r\n" +
-		"Sec-WebSocket-Protocol: " + Subprotocol + "\r\n\r\n"
+		"Sec-WebSocket-Accept: " + accept + "\r\n"
+	if hasSubprotocol {
+		resp += "Sec-WebSocket-Protocol: " + Subprotocol + "\r\n"
+	}
+	resp += "\r\n"
 	if _, err := rw.WriteString(resp); err != nil {
 		_ = conn.Close()
 		return nil, err

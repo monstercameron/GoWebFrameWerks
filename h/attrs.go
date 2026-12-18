@@ -224,6 +224,28 @@ func isValidAttrSuffix(suffix string) bool {
 
 // Aria sets an aria-<k> attribute.
 func Aria(k, v string) Item {
+	switch k {
+	case "hidden", "aria-hidden":
+		return strAttr("aria-hidden", v)
+	case "label", "aria-label":
+		return strAttr("aria-label", v)
+	case "selected", "aria-selected":
+		return strAttr("aria-selected", v)
+	case "expanded", "aria-expanded":
+		return strAttr("aria-expanded", v)
+	case "controls", "aria-controls":
+		return strAttr("aria-controls", v)
+	case "current", "aria-current":
+		return strAttr("aria-current", v)
+	case "live", "aria-live":
+		return strAttr("aria-live", v)
+	case "disabled", "aria-disabled":
+		return strAttr("aria-disabled", v)
+	case "pressed", "aria-pressed":
+		return strAttr("aria-pressed", v)
+	case "describedby", "aria-describedby":
+		return strAttr("aria-describedby", v)
+	}
 	suffix := strings.TrimPrefix(k, "aria-")
 	if !isValidAttrSuffix(suffix) {
 		if !isProduction {
@@ -274,6 +296,17 @@ func Attr(k, v string) Item {
 // BindAttr reactively binds a string attribute, blocking on*/srcdoc/style and
 // sanitizing URL, srcset, and SVG animation value attributes automatically.
 func BindAttr(k string, fn rx.Getter[string]) Item {
+	if k == "class" {
+		if fn == nil {
+			return nil
+		}
+		return view.DynamicAttr{
+			Name: "class",
+			Eval: func(tok view.TrackToken) string {
+				return fn(toTrack(tok))
+			},
+		}
+	}
 	if rejectBlockedAttr(k) {
 		return nil
 	}

@@ -136,6 +136,16 @@ type Mock struct {
 	Permissions      map[string]string
 	PermissionErr    error
 	GamepadList      []GamepadState
+	Network          NetworkInfo
+	NetworkErr       error
+	Orientation      ScreenOrientationInfo
+	OrientationErr   error
+	Cores            int
+	Languages        []string
+	VibrateSupported bool
+	Vibrations       [][]int
+	DownloadErr      error
+	Downloads        []DownloadedBlob
 }
 
 // NewMock creates a new Mock handle for API parity with native builds.
@@ -143,6 +153,7 @@ func NewMock() *Mock {
 	return &Mock{
 		NotificationPerm: NotificationDefault,
 		ShareSupported:   true,
+		VibrateSupported: true,
 		Permissions:      make(map[string]string),
 	}
 }
@@ -506,6 +517,206 @@ func Gamepads() []GamepadState {
 	return out
 }
 
+// GetNetworkInfo reads a snapshot from navigator.connection.
+func GetNetworkInfo(ctx context.Context) (NetworkInfo, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return NetworkInfo{}, err
+		}
+	}
+	nav, ok := navigatorGlobal()
+	if !ok {
+		return NetworkInfo{}, ErrUnavailable
+	}
+	conn := nav.Get("connection")
+	if conn.IsUndefined() || conn.IsNull() {
+		return NetworkInfo{}, ErrUnavailable
+	}
+	var info NetworkInfo
+	if v := conn.Get("effectiveType"); v.Type() == js.TypeString {
+		info.EffectiveType = v.String()
+	}
+	if v := conn.Get("downlink"); v.Type() == js.TypeNumber {
+		info.DownlinkMbps = v.Float()
+	}
+	if v := conn.Get("rtt"); v.Type() == js.TypeNumber {
+		info.RTTMs = v.Int()
+	}
+	if v := conn.Get("saveData"); v.Type() == js.TypeBoolean {
+		info.SaveData = v.Bool()
+	}
+	return info, nil
+}
+
+// ScreenOrientation reads a snapshot from screen.orientation.
+func ScreenOrientation(ctx context.Context) (ScreenOrientationInfo, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return ScreenOrientationInfo{}, err
+		}
+	}
+	scr := js.Global().Get("screen")
+	if scr.IsUndefined() || scr.IsNull() {
+		return ScreenOrientationInfo{}, ErrUnavailable
+	}
+	orient := scr.Get("orientation")
+	if orient.IsUndefined() || orient.IsNull() {
+		return ScreenOrientationInfo{}, ErrUnavailable
+	}
+	var info ScreenOrientationInfo
+	if v := orient.Get("type"); v.Type() == js.TypeString {
+		info.Type = v.String()
+	}
+	if v := orient.Get("angle"); v.Type() == js.TypeNumber {
+		info.Angle = v.Int()
+	}
+	return info, nil
+}
+
+// HardwareConcurrency returns navigator.hardwareConcurrency (or 1 if unavailable).
+func HardwareConcurrency(_ context.Context) int {
+	nav, ok := navigatorGlobal()
+	if !ok {
+		return 1
+	}
+	if v := nav.Get("hardwareConcurrency"); v.Type() == js.TypeNumber {
+		if n := v.Int(); n > 0 {
+			return n
+		}
+	}
+	return 1
+}
+
+// PreferredLanguages returns navigator.languages (falling back to navigator.language).
+func PreferredLanguages(_ context.Context) []string {
+	nav, ok := navigatorGlobal()
+	if !ok {
+		return nil
+	}
+	langs := nav.Get("languages")
+	if !langs.IsUndefined() && !langs.IsNull() {
+		if lenVal := langs.Get("length"); lenVal.Type() == js.TypeNumber {
+			n := lenVal.Int()
+			if n > 0 {
+				out := make([]string, 0, n)
+				for i := 0; i < n; i++ {
+					item := langs.Index(i)
+					if item.Type() == js.TypeString && item.String() != "" {
+						out = append(out, item.String())
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+			}
+		}
+	}
+	if lang := nav.Get("language"); lang.Type() == js.TypeString && lang.String() != "" {
+		return []string{lang.String()}
+	}
+	return nil
+}
+
+// Vibrate invokes navigator.vibrate with patternMs.
+func Vibrate(ctx context.Context, patternMs ...int) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	nav, ok := navigatorGlobal()
+	if !ok || nav.Get("vibrate").Type() != js.TypeFunction {
+		return false
+	}
+	if len(patternMs) == 0 {
+		return nav.Call("vibrate", 0).Bool()
+	}
+	if len(patternMs) == 1 {
+		ms := patternMs[0]
+		if ms < 0 {
+			ms = 0
+		}
+		return nav.Call("vibrate", ms).Bool()
+	}
+	arr := js.Global().Get("Array").New(len(patternMs))
+	for i, ms := range patternMs {
+		if ms < 0 {
+			ms = 0
+		}
+		arr.SetIndex(i, ms)
+	}
+	return nav.Call("vibrate", arr).Bool()
+}
+
+// DownloadBlob initiates a Strict-CSP-safe browser file download using Blob,
+// URL.createObjectURL, an anchor element with the download attribute, and
+// URL.revokeObjectURL.
+func DownloadBlob(ctx context.Context, filename, mimeType string, data []byte) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	doc := js.Global().Get("document")
+	if doc.IsUndefined() || doc.IsNull() || doc.Get("createElement").Type() != js.TypeFunction {
+		return ErrUnavailable
+	}
+	blobCtor := js.Global().Get("Blob")
+	if blobCtor.Type() != js.TypeFunction {
+		return ErrUnavailable
+	}
+	urlAPI := js.Global().Get("URL")
+	if urlAPI.IsUndefined() || urlAPI.IsNull() ||
+		urlAPI.Get("createObjectURL").Type() != js.TypeFunction ||
+		urlAPI.Get("revokeObjectURL").Type() != js.TypeFunction {
+		return ErrUnavailable
+	}
+
+	safeName := sanitizeDownloadFilename(filename)
+	mime := normalizeDownloadMimeType(mimeType)
+
+	u8 := js.Global().Get("Uint8Array").New(len(data))
+	if len(data) > 0 {
+		js.CopyBytesToJS(u8, data)
+	}
+	parts := js.Global().Get("Array").New(1)
+	parts.SetIndex(0, u8)
+	opts := js.Global().Get("Object").New()
+	opts.Set("type", mime)
+
+	blob := blobCtor.New(parts, opts)
+	objURL := urlAPI.Call("createObjectURL", blob)
+	defer func() {
+		setTimeout := js.Global().Get("setTimeout")
+		if setTimeout.Type() == js.TypeFunction {
+			var revokeFn js.Func
+			revokeFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+				defer revokeFn.Release()
+				urlAPI.Call("revokeObjectURL", objURL)
+				return nil
+			})
+			setTimeout.Invoke(revokeFn, 1000)
+		} else {
+			urlAPI.Call("revokeObjectURL", objURL)
+		}
+	}()
+
+	a := doc.Call("createElement", "a")
+	a.Set("href", objURL)
+	a.Set("download", safeName)
+	a.Set("rel", "noopener")
+	a.Set("hidden", true)
+
+	body := doc.Get("body")
+	attached := !body.IsUndefined() && !body.IsNull() && body.Get("appendChild").Type() == js.TypeFunction
+	if attached {
+		body.Call("appendChild", a)
+	}
+	a.Call("click")
+	if attached && body.Get("removeChild").Type() == js.TypeFunction {
+		body.Call("removeChild", a)
+	}
+	return nil
+}
+
 type promiseResult struct {
 	val js.Value
 	err error
@@ -513,6 +724,9 @@ type promiseResult struct {
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	devhook.AssertNotInEventDispatch("device.awaitPromise")
+	if p.IsUndefined() || p.IsNull() || (p.Type() != js.TypeObject && p.Type() != js.TypeFunction) || p.Get("then").Type() != js.TypeFunction {
+		return js.Undefined(), ErrUnavailable
+	}
 	ch := make(chan promiseResult, 1)
 	var thenFn, catchFn js.Func
 	thenFn = js.FuncOf(func(_ js.Value, args []js.Value) any {

@@ -227,3 +227,40 @@ func TestRollingDeployServerOptionsViaNewServer(t *testing.T) {
 		t.Fatalf("stale build via NewServer: code=%d build=%q reload=%q", rec426.Code, rec426.Header().Get("X-FW-Build"), rec426.Header().Get("X-FW-Reload-Max"))
 	}
 }
+
+func TestCopyHeadersDoesNotDuplicateXFWBuild(t *testing.T) {
+	prevFS := fstest.MapFS{
+		"app.old.wasm": &fstest.MapFile{Data: []byte("old-wasm")},
+	}
+	curFS := fstest.MapFS{
+		"app.cur.wasm": &fstest.MapFile{Data: []byte("cur-wasm")},
+	}
+	a := New(router.New(), WithBuildHash("v5"))
+	inner := a.Handler(WithAssets(curFS), WithBuildVersion("v5"))
+	srv := NewServer(
+		"127.0.0.1:0",
+		inner,
+		WithPreviousAssets(prevFS),
+		WithBuildVersion("v5"),
+	)
+
+	// Hit on current asset (assetFallbackWriter copies headers on 200).
+	recHit := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(recHit, httptest.NewRequest(http.MethodGet, "/_fw/assets/app.cur.wasm", nil))
+	if recHit.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", recHit.Code)
+	}
+	if vals := recHit.Header().Values(headerFWBuild); len(vals) != 1 || vals[0] != "v5" {
+		t.Fatalf("expected single X-FW-Build header on asset hit, got %v", vals)
+	}
+
+	// Miss on both current and previous assets (assetFallbackWriter copies headers on 404 flush).
+	recMiss := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(recMiss, httptest.NewRequest(http.MethodGet, "/_fw/assets/missing.wasm", nil))
+	if recMiss.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", recMiss.Code)
+	}
+	if vals := recMiss.Header().Values(headerFWBuild); len(vals) != 1 || vals[0] != "v5" {
+		t.Fatalf("expected single X-FW-Build header on asset 404, got %v", vals)
+	}
+}

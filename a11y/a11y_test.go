@@ -267,6 +267,59 @@ func TestFocusTrapLifecycle(t *testing.T) {
 	})
 }
 
+func TestTrapStackTopAndOutOfOrderRemoval(t *testing.T) {
+	var st trapStack
+	if st.isTop(nil) {
+		t.Fatal("nil entry must not be top")
+	}
+
+	e1 := st.push()
+	if !st.isTop(e1) {
+		t.Fatal("expected e1 to be top")
+	}
+	e2 := st.push()
+	if st.isTop(e1) || !st.isTop(e2) {
+		t.Fatalf("expected e2 top and e1 not top: isTop(e1)=%v isTop(e2)=%v", st.isTop(e1), st.isTop(e2))
+	}
+	e3 := st.push()
+	if !st.isTop(e3) || st.isTop(e2) || st.isTop(e1) {
+		t.Fatal("expected only e3 to be top")
+	}
+
+	// Out-of-order removal of middle entry leaves e3 on top.
+	st.remove(e2)
+	if !st.isTop(e3) || st.isTop(e2) || st.isTop(e1) {
+		t.Fatal("expected e3 to remain top after removing e2")
+	}
+	// Removing e3 promotes e1 back to top.
+	st.remove(e3)
+	if !st.isTop(e1) {
+		t.Fatal("expected e1 to be top after removing e3")
+	}
+	// Idempotent remove of already-removed entry and nil.
+	st.remove(e3)
+	st.remove(nil)
+	st.remove(e1)
+	if st.isTop(e1) {
+		t.Fatal("expected empty stack after removing e1")
+	}
+
+	// Concurrent push/isTop/remove race check.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				e := st.push()
+				_ = st.isTop(e)
+				st.remove(e)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func TestSkipLink(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -91,6 +91,45 @@ func TestValidate(t *testing.T) {
 			name:   "clientPkg wildcard pattern allowed",
 			mutate: func(c *Config) { c.App.ClientPkg = "./..." },
 		},
+		{
+			name:   "empty target paths allowed",
+			mutate: func(c *Config) { c.Targets = TargetsConfig{} },
+		},
+		{
+			name:    "targets.routes parent traversal blocked",
+			mutate:  func(c *Config) { c.Targets.Routes = "../outside.go" },
+			wantErr: "escapes project root",
+		},
+		{
+			name:    "targets.rpc inner dotdot segment blocked",
+			mutate:  func(c *Config) { c.Targets.RPC = "shared/../evil.go" },
+			wantErr: "forbidden '..'",
+		},
+		{
+			name:    "targets.rpcHandlers absolute path blocked",
+			mutate:  func(c *Config) { c.Targets.RPCHandlers = "/etc/passwd" },
+			wantErr: "must be a relative path",
+		},
+		{
+			name:    "targets.theme control byte blocked",
+			mutate:  func(c *Config) { c.Targets.Theme = "ui/theme\x00.go" },
+			wantErr: "control bytes",
+		},
+		{
+			name:    "negative maxWasmRawBytes rejected",
+			mutate:  func(c *Config) { c.Budgets.MaxWasmRawBytes = -1 },
+			wantErr: "budgets.maxWasmRawBytes must be >= 0",
+		},
+		{
+			name:    "negative maxWasmBrotliBytes rejected",
+			mutate:  func(c *Config) { c.Budgets.MaxWasmBrotliBytes = -5 },
+			wantErr: "budgets.maxWasmBrotliBytes must be >= 0",
+		},
+		{
+			name:    "negative maxStartupMs rejected",
+			mutate:  func(c *Config) { c.Budgets.MaxStartupMs = -10 },
+			wantErr: "budgets.maxStartupMs must be >= 0",
+		},
 	}
 
 	for _, tc := range tests {

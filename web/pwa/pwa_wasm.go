@@ -138,7 +138,7 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	r.cleanups[r.nextID] = detachUpdateFound
 	r.mu.Unlock()
 
-	rx.OnCleanup(ctx, func() {
+	registerCleanup(ctx, func() {
 		r.mu.Lock()
 		r.disposed = true
 		cleanups := r.cleanups
@@ -213,7 +213,7 @@ func Install(ctx context.Context) *InstallPrompt {
 		return nil
 	})
 	win.Call("addEventListener", "beforeinstallprompt", onPrompt)
-	rx.OnCleanup(ctx, func() {
+	registerCleanup(ctx, func() {
 		win.Call("removeEventListener", "beforeinstallprompt", onPrompt)
 		onPrompt.Release()
 	})
@@ -278,7 +278,7 @@ func Online(ctx context.Context) rx.Read[bool] {
 	})
 	win.Call("addEventListener", "online", onOnline)
 	win.Call("addEventListener", "offline", onOffline)
-	rx.OnCleanup(ctx, func() {
+	registerCleanup(ctx, func() {
 		win.Call("removeEventListener", "online", onOnline)
 		win.Call("removeEventListener", "offline", onOffline)
 		onOnline.Release()

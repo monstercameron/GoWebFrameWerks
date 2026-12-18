@@ -1,16 +1,20 @@
-//go:build !js || !wasm
-
 package idb
 
 import (
 	"bytes"
 	"context"
 	"errors"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
+
+func isWasmTarget() bool {
+	return runtime.GOOS == "js" && runtime.GOARCH == "wasm"
+}
 
 func testCtx(t *testing.T) context.Context {
 	t.Helper()
@@ -91,6 +95,9 @@ func TestMigrationValidation(t *testing.T) {
 }
 
 func TestUpgradeBackfillAndCRUD(t *testing.T) {
+	if isWasmTarget() {
+		t.Skip("native MemoryManager Open test; js/wasm fallback covered in TestOpenWithFallbackDegradedMode")
+	}
 	ctx := testCtx(t)
 
 	v1 := []Migration{
@@ -181,6 +188,9 @@ func TestUpgradeBackfillAndCRUD(t *testing.T) {
 }
 
 func TestPrimitiveAndCustomCodecs(t *testing.T) {
+	if isWasmTarget() {
+		t.Skip("native MemoryManager Open test; js/wasm fallback covered in TestOpenWithFallbackDegradedMode")
+	}
 	ctx := testCtx(t)
 	db, err := Open(ctx, "typesdb", OpenOpts{
 		Migrations: []Migration{
@@ -240,6 +250,9 @@ func TestPrimitiveAndCustomCodecs(t *testing.T) {
 }
 
 func TestTxChainingAndRollback(t *testing.T) {
+	if isWasmTarget() {
+		t.Skip("native MemoryManager Open test; js/wasm fallback covered in TestOpenWithFallbackDegradedMode")
+	}
 	ctx := testCtx(t)
 	db, err := Open(ctx, "txdb", OpenOpts{
 		Migrations: []Migration{
@@ -348,6 +361,9 @@ func TestTxChainingAndRollback(t *testing.T) {
 }
 
 func TestVersionChangeReactive(t *testing.T) {
+	if isWasmTarget() {
+		t.Skip("native MemoryManager Open test; js/wasm fallback covered in TestOpenWithFallbackDegradedMode")
+	}
 	ctx := testCtx(t)
 	db, err := Open(ctx, "verdb", OpenOpts{
 		Migrations: []Migration{
@@ -376,6 +392,9 @@ func TestVersionChangeReactive(t *testing.T) {
 }
 
 func TestErrorPaths(t *testing.T) {
+	if isWasmTarget() {
+		t.Skip("native MemoryManager Open test; js/wasm fallback covered in TestOpenWithFallbackDegradedMode")
+	}
 	ctx := testCtx(t)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -496,22 +515,539 @@ func TestErrorPaths(t *testing.T) {
 	}
 
 	// Nil Tx guards.
-	if f := TxGet[string](nil, "s", "k"); f.err == nil {
+	if f := TxGet[string](nil, "s", "k"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := TxPut[string](nil, "s", "k", "v"); f.err == nil {
+	if f := TxPut[string](nil, "s", "k", "v"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := TxDelete(nil, "s", "k"); f.err == nil {
+	if f := TxDelete(nil, "s", "k"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := TxPutIndex(nil, "s", "i", "ik", "pk"); f.err == nil {
+	if f := TxPutIndex(nil, "s", "i", "ik", "pk"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := TxGetByIndex[string](nil, "s", "i", "ik"); f.err == nil {
+	if f := TxGetByIndex[string](nil, "s", "i", "ik"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := TxCount(nil, "s"); f.err == nil {
+	if f := TxCount(nil, "s"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
+	}
+	if f := Count(nil, "s"); f.immediateErr() == nil {
+		t.Fatal("expected error for nil tx")
+	}
+	if f := GetAllKeys(nil, "s"); f.immediateErr() == nil {
+		t.Fatal("expected error for nil tx")
+	}
+	if f := GetAll[string](nil, "s"); f.immediateErr() == nil {
+		t.Fatal("expected error for nil tx")
+	}
+}
+
+func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
+	ctx := testCtx(t)
+	dbName := "getall_test_db"
+	db, _, err := OpenWithFallback(ctx, dbName, OpenOpts{
+		Migrations: []Migration{
+			{
+				Version: 1,
+				Up: func(u *Upgrader) error {
+					if err := u.CreateStore(StoreSchema{Name: "notes"}); err != nil {
+						return err
+					}
+					return u.CreateStore(StoreSchema{Name: "items"})
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenWithFallback error: %v", err)
+	}
+	defer db.Close()
+
+	// Empty store returns empty slices and count 0.
+	var emptyKeys []string
+	var emptyVals []string
+	var emptyCount int
+	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
+		Then(tx, GetAllKeys(tx, "notes"), func(keys []string) error {
+			emptyKeys = keys
+			return nil
+		})
+		Then(tx, GetAll[string](tx, "notes"), func(vals []string) error {
+			emptyVals = vals
+			return nil
+		})
+		Then(tx, Count(tx, "notes"), func(n int) error {
+			emptyCount = n
+			return nil
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("empty ReadTx error: %v", err)
+	}
+	if len(emptyKeys) != 0 || len(emptyVals) != 0 || emptyCount != 0 {
+		t.Fatalf("expected empty store, got keys=%v vals=%v count=%d", emptyKeys, emptyVals, emptyCount)
+	}
+
+	// Insert out of sorted key order and verify GetAllKeys/GetAll return sorted order + Count matches.
+	if err := Put(ctx, db, "notes", "k3", "third"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctx, db, "notes", "k1", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctx, db, "notes", "k2", "second"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Chain Count -> GetAllKeys -> GetAll -> conditional Put inside a single WriteTx without yielding!
+	var gotKeys []string
+	var gotVals []string
+	var gotCount int
+	var finalCount int
+	err = db.WriteTx(ctx, []string{"notes"}, func(tx *Tx) error {
+		Then(tx, Count(tx, "notes"), func(n int) error {
+			gotCount = n
+			Then(tx, GetAllKeys(tx, "notes"), func(keys []string) error {
+				gotKeys = keys
+				Then(tx, GetAll[string](tx, "notes"), func(vals []string) error {
+					gotVals = vals
+					Then(tx, TxPut(tx, "notes", "k4", "fourth"), func(_ struct{}) error {
+						Then(tx, Count(tx, "notes"), func(n2 int) error {
+							finalCount = n2
+							return nil
+						})
+						return nil
+					})
+					return nil
+				})
+				return nil
+			})
+			return nil
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("chained WriteTx error: %v", err)
+	}
+	if gotCount != 3 || finalCount != 4 {
+		t.Fatalf("got counts (%d, %d), want (3, 4)", gotCount, finalCount)
+	}
+	wantKeys := []string{"k1", "k2", "k3"}
+	if len(gotKeys) != len(wantKeys) {
+		t.Fatalf("gotKeys=%v, want %v", gotKeys, wantKeys)
+	}
+	for i := range wantKeys {
+		if gotKeys[i] != wantKeys[i] {
+			t.Fatalf("gotKeys[%d]=%q, want %q", i, gotKeys[i], wantKeys[i])
+		}
+	}
+	wantVals := []string{"first", "second", "third"}
+	if len(gotVals) != len(wantVals) {
+		t.Fatalf("gotVals=%v, want %v", gotVals, wantVals)
+	}
+	for i := range wantVals {
+		if gotVals[i] != wantVals[i] {
+			t.Fatalf("gotVals[%d]=%q, want %q", i, gotVals[i], wantVals[i])
+		}
+	}
+
+	// Test GetAll with custom Codec[T].
+	codec := itemCodec{}
+	if err := Put(ctx, db, "items", "b", item{ID: "b", Name: "beta"}, codec); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(ctx, db, "items", "a", item{ID: "a", Name: "alpha"}, codec); err != nil {
+		t.Fatal(err)
+	}
+	var gotItems []item
+	err = db.ReadTx(ctx, []string{"items"}, func(tx *Tx) error {
+		Then(tx, GetAll[item](tx, "items", codec), func(items []item) error {
+			gotItems = items
+			return nil
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GetAll custom codec error: %v", err)
+	}
+	if len(gotItems) != 2 || gotItems[0].Name != "alpha" || gotItems[1].Name != "beta" {
+		t.Fatalf("gotItems=%+v, want [alpha, beta]", gotItems)
+	}
+
+	// Missing store returns ErrNotFound for GetAllKeys/GetAll/Count.
+	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
+		Then(tx, GetAllKeys(tx, "missing"), func(_ []string) error { return nil })
+		return nil
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetAllKeys missing store got %v, want ErrNotFound", err)
+	}
+	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
+		Then(tx, GetAll[string](tx, "missing"), func(_ []string) error { return nil })
+		return nil
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetAll missing store got %v, want ErrNotFound", err)
+	}
+	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
+		Then(tx, Count(tx, "missing"), func(_ int) error { return nil })
+		return nil
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Count missing store got %v, want ErrNotFound", err)
+	}
+}
+
+func TestOpenWithFallbackDegradedMode(t *testing.T) {
+	mgr := NewMemoryManager()
+	// On native, simulate private-browsing SecurityError / ErrUnavailable.
+	// On js/wasm (Node.js), window.indexedDB is natively undefined (ErrUnavailable).
+	mgr.SetOpenError(ErrSecurity)
+
+	ctx, owner := rx.NewRootContext(WithManager(context.Background(), mgr))
+	t.Cleanup(owner.Dispose)
+
+	// Invalid inputs and migration errors must NOT be swallowed by OpenWithFallback.
+	if _, _, err := OpenWithFallback(ctx, "", OpenOpts{}); !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("empty name got %v, want ErrInvalidName", err)
+	}
+	migBoom := errors.New("migration syntax error")
+	if _, _, err := OpenWithFallback(ctx, "fallback_mig_fail", OpenOpts{
+		Migrations: []Migration{
+			{Version: 1, Up: func(_ *Upgrader) error { return migBoom }},
+		},
+	}); !errors.Is(err, migBoom) {
+		t.Fatalf("migration error got %v, want %v", err, migBoom)
+	}
+
+	// Open v1 in degraded in-memory mode.
+	v1 := []Migration{
+		{
+			Version: 1,
+			Up: func(u *Upgrader) error {
+				if err := u.CreateStore(StoreSchema{Name: "drafts"}); err != nil {
+					return err
+				}
+				return u.AddIndex("drafts", IndexSchema{Name: "by_tag", Unique: true})
+			},
+		},
+	}
+
+	db, degraded, err := OpenWithFallback(ctx, "fallback_app_db", OpenOpts{Migrations: v1})
+	if err != nil {
+		t.Fatalf("OpenWithFallback v1 error: %v", err)
+	}
+	if !degraded {
+		t.Fatal("expected degraded=true when IndexedDB is unavailable/blocked")
+	}
+
+	// Full CRUD + GetAllKeys + GetAll + Count + Rollback in degraded mode!
+	if err := Put(ctx, db, "drafts", "d2", "second"); err != nil {
+		t.Fatalf("Put d2 error: %v", err)
+	}
+	if err := Put(ctx, db, "drafts", "d1", "first"); err != nil {
+		t.Fatalf("Put d1 error: %v", err)
+	}
+
+	got, ok, err := Get[string](ctx, db, "drafts", "d1")
+	if err != nil || !ok || got != "first" {
+		t.Fatalf("Get d1 got (%q, %v, %v), want (%q, true, nil)", got, ok, err, "first")
+	}
+
+	// Rollback check in degraded mode.
+	rollbackErr := errors.New("abort degraded tx")
+	err = db.WriteTx(ctx, []string{"drafts"}, func(tx *Tx) error {
+		Then(tx, TxPut(tx, "drafts", "d1", "corrupted"), func(_ struct{}) error {
+			return rollbackErr
+		})
+		return nil
+	})
+	if !errors.Is(err, rollbackErr) {
+		t.Fatalf("got %v, want %v", err, rollbackErr)
+	}
+	gotAfterRollback, _, _ := Get[string](ctx, db, "drafts", "d1")
+	if gotAfterRollback != "first" {
+		t.Fatalf("rollback in degraded mode failed: got %q, want %q", gotAfterRollback, "first")
+	}
+
+	var keys []string
+	var vals []string
+	var cnt int
+	err = db.ReadTx(ctx, []string{"drafts"}, func(tx *Tx) error {
+		Then(tx, GetAllKeys(tx, "drafts"), func(k []string) error { keys = k; return nil })
+		Then(tx, GetAll[string](tx, "drafts"), func(v []string) error { vals = v; return nil })
+		Then(tx, Count(tx, "drafts"), func(n int) error { cnt = n; return nil })
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("degraded ReadTx error: %v", err)
+	}
+	if cnt != 2 || len(keys) != 2 || keys[0] != "d1" || keys[1] != "d2" || vals[0] != "first" || vals[1] != "second" {
+		t.Fatalf("degraded read got keys=%v vals=%v cnt=%d", keys, vals, cnt)
+	}
+
+	if err := Delete(ctx, db, "drafts", "d2"); err != nil {
+		t.Fatalf("Delete d2 error: %v", err)
+	}
+	if _, ok, err := Get[string](ctx, db, "drafts", "d2"); err != nil || ok {
+		t.Fatalf("expected d2 deleted, got (%v, %v)", ok, err)
+	}
+	_ = db.Close()
+
+	// Upgrade v1 -> v2 with Backfill in degraded mode!
+	v2 := append(v1, Migration{
+		Version: 2,
+		Up: func(u *Upgrader) error {
+			return u.Backfill("drafts", func(_ string, val []byte) ([]byte, bool, error) {
+				return append([]byte("migrated:"), val...), true, nil
+			})
+		},
+	})
+	db2, degraded2, err := OpenWithFallback(ctx, "fallback_app_db", OpenOpts{Migrations: v2})
+	if err != nil {
+		t.Fatalf("OpenWithFallback v2 error: %v", err)
+	}
+	if !degraded2 {
+		t.Fatal("expected degraded=true on v2")
+	}
+	defer db2.Close()
+
+	gotMigrated, ok, err := Get[string](ctx, db2, "drafts", "d1")
+	if err != nil || !ok || gotMigrated != "migrated:first" {
+		t.Fatalf("degraded v2 backfill got (%q, %v, %v), want (%q, true, nil)", gotMigrated, ok, err, "migrated:first")
+	}
+
+	// On native, clearing openErr makes OpenWithFallback return degraded=false.
+	if !isWasmTarget() {
+		mgr.SetOpenError(nil)
+		normalDB, normalDegraded, err := OpenWithFallback(ctx, "normal_db", OpenOpts{Migrations: v1})
+		if err != nil {
+			t.Fatalf("normal OpenWithFallback error: %v", err)
+		}
+		defer normalDB.Close()
+		if normalDegraded {
+			t.Fatal("expected degraded=false when IndexedDB succeeds")
+		}
+	}
+}
+
+func TestWriteQueueStrictFIFOOrdering(t *testing.T) {
+	mgr := NewMemoryManager()
+	ctx, owner := rx.NewRootContext(WithManager(context.Background(), mgr))
+
+	db, _, err := OpenWithFallback(ctx, "write_queue_fifo_db", OpenOpts{
+		Migrations: []Migration{
+			{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "doc"}) }},
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenWithFallback error: %v", err)
+	}
+	defer db.Close()
+
+	// Warm up Go runtime timer/js goroutines and settle scheduler before taking WriteQueue baseline.
+	time.Sleep(1 * time.Millisecond)
+	runtime.Gosched()
+	baseline := runtime.NumGoroutine()
+
+	q := NewWriteQueue(ctx)
+
+	// Enqueue slow save #1 ("v1") then fast save #2 ("v2") concurrently;
+	// strict FIFO guarantees "v1" runs first and "v2" ALWAYS lands last.
+	var mu sync.Mutex
+	var order []string
+
+	v1Started := make(chan struct{})
+	releaseV1 := make(chan struct{})
+
+	ch1 := q.Enqueue(func(wctx context.Context) error {
+		close(v1Started)
+		<-releaseV1
+		time.Sleep(25 * time.Millisecond)
+		if err := Put(wctx, db, "doc", "active", "v1"); err != nil {
+			return err
+		}
+		mu.Lock()
+		order = append(order, "v1")
+		mu.Unlock()
+		return nil
+	})
+
+	// Wait until v1 is actively in flight before enqueuing fast v2 from another goroutine.
+	<-v1Started
+
+	ch2Done := make(chan (<-chan error), 1)
+	go func() {
+		ch2Done <- q.Enqueue(func(wctx context.Context) error {
+			if err := Put(wctx, db, "doc", "active", "v2"); err != nil {
+				return err
+			}
+			mu.Lock()
+			order = append(order, "v2")
+			mu.Unlock()
+			return nil
+		})
+	}()
+	ch2 := <-ch2Done
+
+	// Also enqueue a failing job followed by a final "v3" job to verify errors don't wedge FIFO.
+	sentinel := errors.New("transient save failure")
+	chErr := q.Enqueue(func(_ context.Context) error {
+		return sentinel
+	})
+	ch3 := q.Enqueue(func(wctx context.Context) error {
+		if err := Put(wctx, db, "doc", "active", "v2"); err != nil {
+			return err
+		}
+		mu.Lock()
+		order = append(order, "v2-final")
+		mu.Unlock()
+		return nil
+	})
+
+	// Unblock slow save #1 now that v2 is already queued behind it.
+	close(releaseV1)
+
+	if err := q.Flush(ctx); err != nil {
+		t.Fatalf("Flush error: %v", err)
+	}
+	if err := <-ch1; err != nil {
+		t.Fatalf("save #1 error: %v", err)
+	}
+	if err := <-ch2; err != nil {
+		t.Fatalf("save #2 error: %v", err)
+	}
+	if err := <-chErr; !errors.Is(err, sentinel) {
+		t.Fatalf("err job got %v, want %v", err, sentinel)
+	}
+	if err := <-ch3; err != nil {
+		t.Fatalf("save #3 error: %v", err)
+	}
+
+	mu.Lock()
+	gotOrder := append([]string(nil), order...)
+	mu.Unlock()
+	if len(gotOrder) != 3 || gotOrder[0] != "v1" || gotOrder[1] != "v2" || gotOrder[2] != "v2-final" {
+		t.Fatalf("unexpected execution order %v, want [v1 v2 v2-final]", gotOrder)
+	}
+
+	latest, ok, err := Get[string](ctx, db, "doc", "active")
+	if err != nil || !ok || latest != "v2" {
+		t.Fatalf("latest saved value got (%q, %v, %v), want (%q, true, nil)", latest, ok, err, "v2")
+	}
+
+	// Disposing Owner stops the worker goroutine cleanly with zero goroutine leaks.
+	owner.Dispose()
+
+	select {
+	case <-q.stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WriteQueue worker did not stop after Owner.Dispose()")
+	}
+
+	// Enqueue after Owner.Dispose() returns ErrClosed immediately and Close is idempotent.
+	q.Close()
+	q.Close()
+	if err := <-q.Enqueue(func(_ context.Context) error { return nil }); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Enqueue after Close got %v, want ErrClosed", err)
+	}
+
+	// Verify zero goroutine leaks after worker exit.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.Gosched()
+		if runtime.NumGoroutine() <= baseline {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("goroutine leak detected: before=%d after=%d", baseline, runtime.NumGoroutine())
+}
+
+func TestTxDeleteCleansUpIndexes(t *testing.T) {
+	if isWasmTarget() {
+		t.Skip("native in-memory index cleanup test")
+	}
+	ctx := testCtx(t)
+	db, err := Open(ctx, "idx_delete_db", OpenOpts{
+		Migrations: []Migration{
+			{
+				Version: 1,
+				Up: func(u *Upgrader) error {
+					if err := u.CreateStore(StoreSchema{Name: "users"}); err != nil {
+						return err
+					}
+					if err := u.AddIndex("users", IndexSchema{Name: "email", Unique: true}); err != nil {
+						return err
+					}
+					return u.AddIndex("users", IndexSchema{Name: "role", Unique: false})
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Open error: %v", err)
+	}
+	defer db.Close()
+
+	err = db.WriteTx(ctx, []string{"users"}, func(tx *Tx) error {
+		Then(tx, TxPut(tx, "users", "u1", "alice"), func(_ struct{}) error { return nil })
+		Then(tx, TxPut(tx, "users", "u2", "bob"), func(_ struct{}) error { return nil })
+		Then(tx, TxPutIndex(tx, "users", "email", "alice@example.com", "u1"), func(_ struct{}) error { return nil })
+		Then(tx, TxPutIndex(tx, "users", "role", "admin", "u1"), func(_ struct{}) error { return nil })
+		Then(tx, TxPutIndex(tx, "users", "role", "admin", "u2"), func(_ struct{}) error { return nil })
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed WriteTx error: %v", err)
+	}
+
+	// Delete u1 and verify both unique and non-unique indexes pruned u1.
+	if err := Delete(ctx, db, "users", "u1"); err != nil {
+		t.Fatalf("Delete u1 error: %v", err)
+	}
+
+	err = db.ReadTx(ctx, []string{"users"}, func(tx *Tx) error {
+		Then(tx, TxGetByIndex[string](tx, "users", "email", "alice@example.com"), func(_ string) error { return nil })
+		return nil
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("lookup deleted unique index key got %v, want ErrNotFound", err)
+	}
+
+	// Reusing the freed unique email for u2 must succeed (no stale ErrConstraint).
+	err = db.WriteTx(ctx, []string{"users"}, func(tx *Tx) error {
+		Then(tx, TxPutIndex(tx, "users", "email", "alice@example.com", "u2"), func(_ struct{}) error { return nil })
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("reusing deleted unique index key failed: %v", err)
+	}
+
+	var byRole string
+	err = db.ReadTx(ctx, []string{"users"}, func(tx *Tx) error {
+		Then(tx, TxGetByIndex[string](tx, "users", "role", "admin"), func(v string) error {
+			byRole = v
+			return nil
+		})
+		return nil
+	})
+	if err != nil || byRole != "bob" {
+		t.Fatalf("non-unique index after deleting u1 got (%q, %v), want (%q, nil)", byRole, err, "bob")
+	}
+
+	// Deleting u2 leaves the role index empty -> ErrNotFound.
+	if err := Delete(ctx, db, "users", "u2"); err != nil {
+		t.Fatalf("Delete u2 error: %v", err)
+	}
+	err = db.ReadTx(ctx, []string{"users"}, func(tx *Tx) error {
+		Then(tx, TxGetByIndex[string](tx, "users", "role", "admin"), func(_ string) error { return nil })
+		return nil
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("lookup emptied non-unique index key got %v, want ErrNotFound", err)
 	}
 }

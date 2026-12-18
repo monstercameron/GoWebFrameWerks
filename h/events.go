@@ -16,6 +16,9 @@ func NewEvent(data view.EventData) Event {
 	return Event{data: data}
 }
 
+// Type returns the DOM event type string (e.g. "click", "keydown", "wheel").
+func (e Event) Type() string { return e.data.Type }
+
 // Value returns the target element's .value string at event time.
 func (e Event) Value() string { return e.data.Value }
 
@@ -27,6 +30,12 @@ func (e Event) Key() string { return e.data.Key }
 
 // Code returns the keyboard event's physical key code string.
 func (e Event) Code() string { return e.data.Code }
+
+// Repeat reports whether a keyboard key is being held down and auto-repeating.
+func (e Event) Repeat() bool { return e.data.Repeat }
+
+// IsComposing reports whether the event fired during an active IME composition session.
+func (e Event) IsComposing() bool { return e.data.IsComposing }
 
 // CtrlKey reports whether the Control key was pressed.
 func (e Event) CtrlKey() bool { return e.data.CtrlKey }
@@ -43,11 +52,65 @@ func (e Event) AltKey() bool { return e.data.AltKey }
 // Button returns the pointer/mouse button index.
 func (e Event) Button() int { return e.data.Button }
 
+// Buttons returns the bitmask of currently depressed mouse/pointer buttons.
+func (e Event) Buttons() int { return e.data.Buttons }
+
+// Detail returns the UI event detail count (e.g. click count).
+func (e Event) Detail() int { return e.data.Detail }
+
 // ClientX returns the horizontal viewport coordinate of a pointer/mouse event.
 func (e Event) ClientX() float64 { return e.data.ClientX }
 
 // ClientY returns the vertical viewport coordinate of a pointer/mouse event.
 func (e Event) ClientY() float64 { return e.data.ClientY }
+
+// PageX returns the horizontal document coordinate of a pointer/mouse event.
+func (e Event) PageX() float64 { return e.data.PageX }
+
+// PageY returns the vertical document coordinate of a pointer/mouse event.
+func (e Event) PageY() float64 { return e.data.PageY }
+
+// PointerID returns the unique pointer identifier for pointer events.
+func (e Event) PointerID() int { return e.data.PointerID }
+
+// PointerType returns the pointer device type (e.g. "mouse", "pen", "touch").
+func (e Event) PointerType() string { return e.data.PointerType }
+
+// Pressure returns the normalized pointer pressure in [0, 1].
+func (e Event) Pressure() float64 { return e.data.Pressure }
+
+// DeltaX returns the horizontal wheel scroll delta.
+func (e Event) DeltaX() float64 { return e.data.DeltaX }
+
+// DeltaY returns the vertical wheel scroll delta.
+func (e Event) DeltaY() float64 { return e.data.DeltaY }
+
+// DeltaZ returns the Z-axis wheel scroll delta.
+func (e Event) DeltaZ() float64 { return e.data.DeltaZ }
+
+// DeltaMode returns the unit mode of wheel deltas (0=pixel, 1=line, 2=page).
+func (e Event) DeltaMode() int { return e.data.DeltaMode }
+
+// TouchCount returns the number of active touch points on touch events.
+func (e Event) TouchCount() int { return e.data.TouchCount }
+
+// DataText returns the plain-text snapshot from clipboardData or dataTransfer.
+func (e Event) DataText() string { return e.data.DataText }
+
+// FilesCount returns the number of files in dataTransfer.files, clipboardData.files, or target.files.
+func (e Event) FilesCount() int { return e.data.FilesCount }
+
+// ScrollTop returns the vertical scroll offset of the scrolled target.
+func (e Event) ScrollTop() float64 { return e.data.ScrollTop }
+
+// ScrollLeft returns the horizontal scroll offset of the scrolled target.
+func (e Event) ScrollLeft() float64 { return e.data.ScrollLeft }
+
+// PropertyName returns the CSS property name for transition events.
+func (e Event) PropertyName() string { return e.data.PropertyName }
+
+// AnimationName returns the CSS animation name for animation events.
+func (e Event) AnimationName() string { return e.data.AnimationName }
 
 // DefaultPrevented reports whether PreventDefault was already invoked on this event.
 func (e Event) DefaultPrevented() bool { return e.data.DefaultPrevented }
@@ -217,4 +280,178 @@ func OnLoad(fn func(Event), opts ...EventOption) Item {
 // OnError attaches an error event listener.
 func OnError(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("error", fn, false, opts)
+}
+
+// Mouse event helpers.
+
+// OnDblClick attaches a dblclick event listener.
+func OnDblClick(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("dblclick", fn, false, opts)
+}
+
+// OnContextMenu attaches a contextmenu event listener.
+func OnContextMenu(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("contextmenu", fn, false, opts)
+}
+
+// OnMouseDown attaches a mousedown event listener.
+func OnMouseDown(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("mousedown", fn, false, opts)
+}
+
+// OnMouseUp attaches a mouseup event listener.
+func OnMouseUp(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("mouseup", fn, false, opts)
+}
+
+// OnMouseMove attaches a mousemove event listener.
+func OnMouseMove(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("mousemove", fn, false, opts)
+}
+
+// OnMouseEnter attaches a mouseenter event listener.
+func OnMouseEnter(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("mouseenter", fn, false, opts)
+}
+
+// OnMouseLeave attaches a mouseleave event listener.
+func OnMouseLeave(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("mouseleave", fn, false, opts)
+}
+
+// Pointer and wheel event helpers.
+
+// OnPointerCancel attaches a pointercancel event listener.
+func OnPointerCancel(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("pointercancel", fn, false, opts)
+}
+
+// OnPointerEnter attaches a pointerenter event listener.
+func OnPointerEnter(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("pointerenter", fn, false, opts)
+}
+
+// OnPointerLeave attaches a pointerleave event listener.
+func OnPointerLeave(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("pointerleave", fn, false, opts)
+}
+
+// OnWheel attaches a wheel event listener.
+func OnWheel(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("wheel", fn, false, opts)
+}
+
+// Touch event helpers.
+
+// OnTouchStart attaches a touchstart event listener.
+func OnTouchStart(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("touchstart", fn, false, opts)
+}
+
+// OnTouchMove attaches a touchmove event listener.
+func OnTouchMove(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("touchmove", fn, false, opts)
+}
+
+// OnTouchEnd attaches a touchend event listener.
+func OnTouchEnd(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("touchend", fn, false, opts)
+}
+
+// OnTouchCancel attaches a touchcancel event listener.
+func OnTouchCancel(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("touchcancel", fn, false, opts)
+}
+
+// Drag and drop event helpers.
+
+// OnDragStart attaches a dragstart event listener.
+func OnDragStart(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("dragstart", fn, false, opts)
+}
+
+// OnDragOver attaches a dragover event listener.
+func OnDragOver(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("dragover", fn, false, opts)
+}
+
+// OnDragEnter attaches a dragenter event listener.
+func OnDragEnter(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("dragenter", fn, false, opts)
+}
+
+// OnDragLeave attaches a dragleave event listener.
+func OnDragLeave(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("dragleave", fn, false, opts)
+}
+
+// OnDragEnd attaches a dragend event listener.
+func OnDragEnd(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("dragend", fn, false, opts)
+}
+
+// Clipboard event helpers.
+
+// OnCopy attaches a copy event listener.
+func OnCopy(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("copy", fn, false, opts)
+}
+
+// OnCut attaches a cut event listener.
+func OnCut(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("cut", fn, false, opts)
+}
+
+// Form and input event helpers.
+
+// OnBeforeInput attaches a beforeinput event listener.
+func OnBeforeInput(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("beforeinput", fn, false, opts)
+}
+
+// OnInvalid attaches an invalid event listener.
+func OnInvalid(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("invalid", fn, false, opts)
+}
+
+// OnReset attaches a reset event listener.
+func OnReset(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("reset", fn, false, opts)
+}
+
+// OnSelect attaches a select event listener.
+func OnSelect(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("select", fn, false, opts)
+}
+
+// Scroll, motion, and interactive HTML event helpers.
+
+// OnScroll attaches a scroll event listener.
+func OnScroll(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("scroll", fn, false, opts)
+}
+
+// OnScrollEnd attaches a scrollend event listener.
+func OnScrollEnd(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("scrollend", fn, false, opts)
+}
+
+// OnTransitionEnd attaches a transitionend event listener.
+func OnTransitionEnd(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("transitionend", fn, false, opts)
+}
+
+// OnAnimationEnd attaches an animationend event listener.
+func OnAnimationEnd(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("animationend", fn, false, opts)
+}
+
+// OnToggle attaches a toggle event listener (e.g. for <details> or popovers).
+func OnToggle(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("toggle", fn, false, opts)
+}
+
+// OnCancel attaches a cancel event listener (e.g. for <dialog>).
+func OnCancel(fn func(Event), opts ...EventOption) Item {
+	return buildEventHandler("cancel", fn, false, opts)
 }

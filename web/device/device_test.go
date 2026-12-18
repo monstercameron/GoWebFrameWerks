@@ -1,5 +1,3 @@
-//go:build !js || !wasm
-
 package device_test
 
 import (
@@ -7,12 +5,17 @@ import (
 	"context"
 	"errors"
 	"io"
+	"runtime"
 	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/web/device"
 )
+
+func isWasmTarget() bool {
+	return runtime.GOOS == "js" && runtime.GOARCH == "wasm"
+}
 
 func TestMemoryFile(t *testing.T) {
 	ctx := context.Background()
@@ -89,21 +92,25 @@ func TestBindFiles(t *testing.T) {
 	f2 := device.NewMemoryFile("b.txt", "text/plain", []byte("b"))
 
 	tests := []struct {
-		name    string
-		raw     any
-		wantLen int
+		name       string
+		raw        any
+		wantLen    int
+		nativeOnly bool
 	}{
 		{name: "nil", raw: nil, wantLen: 0},
 		{name: "empty_slice", raw: []device.File{}, wantLen: 0},
 		{name: "slice", raw: []device.File{f1, f2}, wantLen: 2},
-		{name: "ptr_slice", raw: &[]device.File{f1}, wantLen: 1},
-		{name: "nil_ptr_slice", raw: (*[]device.File)(nil), wantLen: 0},
-		{name: "single_file", raw: f1, wantLen: 1},
+		{name: "ptr_slice", raw: &[]device.File{f1}, wantLen: 1, nativeOnly: true},
+		{name: "nil_ptr_slice", raw: (*[]device.File)(nil), wantLen: 0, nativeOnly: true},
+		{name: "single_file", raw: f1, wantLen: 1, nativeOnly: true},
 		{name: "unknown_type", raw: "invalid", wantLen: 0},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.nativeOnly && isWasmTarget() {
+				return
+			}
 			got = nil
 			bf.OnFiles(tc.raw)
 			if len(got) != tc.wantLen {
@@ -120,6 +127,9 @@ func TestClipboard(t *testing.T) {
 	}
 	if _, err := device.ClipboardReadText(ctx); !errors.Is(err, device.ErrUnavailable) {
 		t.Fatalf("ClipboardReadText unmocked error = %v, want ErrUnavailable", err)
+	}
+	if isWasmTarget() {
+		return
 	}
 
 	mock := device.NewMock()
@@ -160,6 +170,9 @@ func TestGeolocation(t *testing.T) {
 	if _, err := device.GetCurrentPosition(ctx); !errors.Is(err, device.ErrUnavailable) {
 		t.Fatalf("GetCurrentPosition unmocked error = %v, want ErrUnavailable", err)
 	}
+	if isWasmTarget() {
+		return
+	}
 
 	mock := device.NewMock()
 	mock.Position = device.GeoPosition{
@@ -197,6 +210,9 @@ func TestNotifications(t *testing.T) {
 	}
 	if err := device.ShowNotification(ctx, "hi", "body"); !errors.Is(err, device.ErrUnavailable) {
 		t.Fatalf("ShowNotification unmocked error = %v, want ErrUnavailable", err)
+	}
+	if isWasmTarget() {
+		return
 	}
 
 	mock := device.NewMock()
@@ -255,6 +271,9 @@ func TestShare(t *testing.T) {
 	if err := device.Share(ctx, data); !errors.Is(err, device.ErrUnavailable) {
 		t.Fatalf("Share unmocked error = %v, want ErrUnavailable", err)
 	}
+	if isWasmTarget() {
+		return
+	}
 
 	mock := device.NewMock()
 	mctx := device.WithMock(ctx, mock)
@@ -293,6 +312,9 @@ func TestFullscreen(t *testing.T) {
 	}
 	if err := device.ExitFullscreen(ctx); !errors.Is(err, device.ErrUnavailable) {
 		t.Fatalf("ExitFullscreen unmocked error = %v, want ErrUnavailable", err)
+	}
+	if isWasmTarget() {
+		return
 	}
 
 	mock := device.NewMock()
@@ -340,6 +362,9 @@ func TestWakeLock(t *testing.T) {
 	if err := nilSentinel.Release(ctx); err != nil {
 		t.Fatalf("nilSentinel.Release() error = %v", err)
 	}
+	if isWasmTarget() {
+		return
+	}
 
 	mock := device.NewMock()
 	mctx := device.WithMock(ctx, mock)
@@ -382,6 +407,12 @@ func TestPermissionsAndGamepads(t *testing.T) {
 	}
 	if _, err := device.QueryPermission(ctx, "geolocation"); !errors.Is(err, device.ErrUnavailable) {
 		t.Fatalf("QueryPermission unmocked error = %v, want ErrUnavailable", err)
+	}
+	if isWasmTarget() {
+		if gps := device.Gamepads(); len(gps) != 0 {
+			t.Fatalf("Gamepads() = %+v, want empty", gps)
+		}
+		return
 	}
 
 	mock := device.NewMock()
@@ -433,6 +464,12 @@ func TestMockConcurrency(t *testing.T) {
 				_ = s.Release(ctx)
 			}
 			_, _ = device.QueryPermission(ctx, "geolocation")
+			_, _ = device.GetNetworkInfo(ctx)
+			_, _ = device.ScreenOrientation(ctx)
+			_ = device.HardwareConcurrency(ctx)
+			_ = device.PreferredLanguages(ctx)
+			_ = device.Vibrate(ctx, 25)
+			_ = device.DownloadBlob(ctx, "out.txt", "text/plain", []byte("hi"))
 		}()
 	}
 	wg.Wait()
@@ -441,5 +478,245 @@ func TestMockConcurrency(t *testing.T) {
 	f := device.NewMemoryFile("c.bin", "application/octet-stream", []byte("abc"))
 	if _, err := io.Copy(buf, f.Reader()); err != nil || buf.String() != "abc" {
 		t.Fatalf("io.Copy(f.Reader()) = (%q, %v), want (abc, nil)", buf.String(), err)
+	}
+}
+
+func TestNetworkInfo(t *testing.T) {
+	ctx := context.Background()
+	if _, err := device.GetNetworkInfo(ctx); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("GetNetworkInfo unmocked error = %v, want ErrUnavailable", err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := device.GetNetworkInfo(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetNetworkInfo(canceled) = %v, want context.Canceled", err)
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	mock.Network = device.NetworkInfo{
+		EffectiveType: "4g",
+		DownlinkMbps:  10.5,
+		RTTMs:         50,
+		SaveData:      true,
+	}
+	mctx := device.WithMock(ctx, mock)
+
+	got, err := device.GetNetworkInfo(mctx)
+	if err != nil {
+		t.Fatalf("GetNetworkInfo() error = %v", err)
+	}
+	if got != mock.Network {
+		t.Fatalf("GetNetworkInfo() = %+v, want %+v", got, mock.Network)
+	}
+
+	wantErr := errors.New("network probe failed")
+	mock.NetworkErr = wantErr
+	if _, err := device.GetNetworkInfo(mctx); !errors.Is(err, wantErr) {
+		t.Fatalf("GetNetworkInfo() error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestScreenOrientation(t *testing.T) {
+	ctx := context.Background()
+	if _, err := device.ScreenOrientation(ctx); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("ScreenOrientation unmocked error = %v, want ErrUnavailable", err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := device.ScreenOrientation(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ScreenOrientation(canceled) = %v, want context.Canceled", err)
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	mock.Orientation = device.ScreenOrientationInfo{
+		Type:  "landscape-primary",
+		Angle: 90,
+	}
+	mctx := device.WithMock(ctx, mock)
+
+	got, err := device.ScreenOrientation(mctx)
+	if err != nil {
+		t.Fatalf("ScreenOrientation() error = %v", err)
+	}
+	if got != mock.Orientation {
+		t.Fatalf("ScreenOrientation() = %+v, want %+v", got, mock.Orientation)
+	}
+
+	wantErr := errors.New("orientation unavailable")
+	mock.OrientationErr = wantErr
+	if _, err := device.ScreenOrientation(mctx); !errors.Is(err, wantErr) {
+		t.Fatalf("ScreenOrientation() error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestHardwareConcurrencyAndLanguages(t *testing.T) {
+	ctx := context.Background()
+
+	// Fallback must always be >= 1 on both native and Wasm.
+	if got := device.HardwareConcurrency(ctx); got < 1 {
+		t.Fatalf("HardwareConcurrency(unmocked) = %d, want >= 1", got)
+	}
+	if isWasmTarget() {
+		// PreferredLanguages must not panic on Node.js Wasm.
+		_ = device.PreferredLanguages(ctx)
+		return
+	}
+
+	if got := device.HardwareConcurrency(ctx); got != runtime.NumCPU() {
+		t.Fatalf("HardwareConcurrency(unmocked) = %d, want runtime.NumCPU() (%d)", got, runtime.NumCPU())
+	}
+	if langs := device.PreferredLanguages(ctx); langs != nil {
+		t.Fatalf("PreferredLanguages(unmocked) = %v, want nil", langs)
+	}
+
+	mock := device.NewMock()
+	mock.Cores = 8
+	mock.Languages = []string{"en-US", "fr-FR"}
+	mctx := device.WithMock(ctx, mock)
+
+	if got := device.HardwareConcurrency(mctx); got != 8 {
+		t.Fatalf("HardwareConcurrency(mock) = %d, want 8", got)
+	}
+
+	// Zero or negative mock cores falls back to runtime.NumCPU().
+	mock.Cores = 0
+	if got := device.HardwareConcurrency(mctx); got != runtime.NumCPU() {
+		t.Fatalf("HardwareConcurrency(mock.Cores=0) = %d, want %d", got, runtime.NumCPU())
+	}
+
+	langs := device.PreferredLanguages(mctx)
+	if len(langs) != 2 || langs[0] != "en-US" || langs[1] != "fr-FR" {
+		t.Fatalf("PreferredLanguages() = %v, want [en-US fr-FR]", langs)
+	}
+	// Mutating returned slice must not mutate Mock.Languages.
+	langs[0] = "de-DE"
+	if mock.Languages[0] != "en-US" {
+		t.Fatalf("PreferredLanguages returned aliased slice: mock.Languages = %v", mock.Languages)
+	}
+
+	mock.Languages = nil
+	if got := device.PreferredLanguages(mctx); got != nil {
+		t.Fatalf("PreferredLanguages(empty) = %v, want nil", got)
+	}
+}
+
+func TestVibrate(t *testing.T) {
+	ctx := context.Background()
+	if device.Vibrate(ctx, 100) {
+		t.Fatal("Vibrate(unmocked) = true, want false")
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if device.Vibrate(canceled, 100) {
+		t.Fatal("Vibrate(canceled) = true, want false")
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	mctx := device.WithMock(ctx, mock)
+
+	if !device.Vibrate(mctx, 200, 100, 200) {
+		t.Fatal("Vibrate(pattern) = false, want true")
+	}
+	// Negative values clamped to 0.
+	if !device.Vibrate(mctx, -50, 75) {
+		t.Fatal("Vibrate(negative) = false, want true")
+	}
+	// Empty pattern cancels vibration cleanly.
+	if !device.Vibrate(mctx) {
+		t.Fatal("Vibrate(empty) = false, want true")
+	}
+	if len(mock.Vibrations) != 3 {
+		t.Fatalf("len(mock.Vibrations) = %d, want 3", len(mock.Vibrations))
+	}
+	if len(mock.Vibrations[0]) != 3 || mock.Vibrations[0][0] != 200 || mock.Vibrations[0][1] != 100 || mock.Vibrations[0][2] != 200 {
+		t.Fatalf("mock.Vibrations[0] = %v, want [200 100 200]", mock.Vibrations[0])
+	}
+	if len(mock.Vibrations[1]) != 2 || mock.Vibrations[1][0] != 0 || mock.Vibrations[1][1] != 75 {
+		t.Fatalf("mock.Vibrations[1] = %v, want [0 75]", mock.Vibrations[1])
+	}
+	if len(mock.Vibrations[2]) != 0 {
+		t.Fatalf("mock.Vibrations[2] = %v, want []", mock.Vibrations[2])
+	}
+
+	mock.VibrateSupported = false
+	if device.Vibrate(mctx, 50) {
+		t.Fatal("Vibrate(unsupported) = true, want false")
+	}
+}
+
+func TestDownloadBlob(t *testing.T) {
+	ctx := context.Background()
+	if err := device.DownloadBlob(ctx, "report.csv", "text/csv", []byte("a,b\n1,2\n")); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("DownloadBlob unmocked error = %v, want ErrUnavailable", err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := device.DownloadBlob(canceled, "report.csv", "text/csv", []byte("x")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DownloadBlob(canceled) = %v, want context.Canceled", err)
+	}
+	if isWasmTarget() {
+		return
+	}
+
+	mock := device.NewMock()
+	mctx := device.WithMock(ctx, mock)
+
+	payload := []byte("hello,csv")
+	if err := device.DownloadBlob(mctx, "report.csv", "text/csv", payload); err != nil {
+		t.Fatalf("DownloadBlob() error = %v", err)
+	}
+	// Mutating caller slice must not affect recorded download data.
+	payload[0] = 'X'
+
+	// Filename sanitization edge cases + default mime type.
+	cases := []struct {
+		inName   string
+		inMime   string
+		wantName string
+		wantMime string
+	}{
+		{inName: "../../etc/passwd", inMime: "", wantName: "passwd", wantMime: "application/octet-stream"},
+		{inName: `C:\Users\me\secret:file*?.txt`, inMime: " text/plain ", wantName: "secret_file__.txt", wantMime: "text/plain"},
+		{inName: "  ...  ", inMime: "", wantName: "download", wantMime: "application/octet-stream"},
+		{inName: "bad\x00name\r\n.json", inMime: "application/json", wantName: "badname.json", wantMime: "application/json"},
+		{inName: "", inMime: "text/plain", wantName: "download", wantMime: "text/plain"},
+	}
+
+	for _, tc := range cases {
+		if err := device.DownloadBlob(mctx, tc.inName, tc.inMime, []byte("ok")); err != nil {
+			t.Fatalf("DownloadBlob(%q) error = %v", tc.inName, err)
+		}
+	}
+
+	if len(mock.Downloads) != 1+len(cases) {
+		t.Fatalf("len(mock.Downloads) = %d, want %d", len(mock.Downloads), 1+len(cases))
+	}
+	if mock.Downloads[0].Filename != "report.csv" || mock.Downloads[0].MimeType != "text/csv" || string(mock.Downloads[0].Data) != "hello,csv" {
+		t.Fatalf("mock.Downloads[0] = %+v, unexpected", mock.Downloads[0])
+	}
+	for i, tc := range cases {
+		got := mock.Downloads[i+1]
+		if got.Filename != tc.wantName || got.MimeType != tc.wantMime {
+			t.Fatalf("case %q: got (%q, %q), want (%q, %q)", tc.inName, got.Filename, got.MimeType, tc.wantName, tc.wantMime)
+		}
+	}
+
+	wantErr := errors.New("download blocked")
+	mock.DownloadErr = wantErr
+	if err := device.DownloadBlob(mctx, "a.txt", "text/plain", []byte("a")); !errors.Is(err, wantErr) {
+		t.Fatalf("DownloadBlob() error = %v, want %v", err, wantErr)
 	}
 }

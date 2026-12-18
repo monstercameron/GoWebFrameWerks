@@ -514,17 +514,28 @@ type itemPage struct {
 func (p *itemPage) View(_ context.Context) h.Node {
 	idSig := p.rc.PathValueSignal("id")
 	sortSig := p.rc.QuerySignal("sort")
-	initial := p.data.Peek()
+
+	currentID := func(t *rx.Track) string {
+		if id := idSig.Get(t); id != "" {
+			return id
+		}
+		return p.data.Get(t).ID
+	}
+	nextHref := func(t *rx.Track) string {
+		return "/items/" + nextItemID(currentID(t)) + "?sort=asc"
+	}
 
 	return h.Article(
 		cardStyle,
-		head.Title("Item "+initial.ID),
+		head.BindTitle(func(t *rx.Track) string {
+			return "Item " + currentID(t)
+		}),
 		h.H1(headingStyle, h.BindText(func(t *rx.Track) string {
 			return p.data.Get(t).Title
 		})),
 		h.P(
 			bodyTextStyle,
-			h.Attr("data-item-id", initial.ID),
+			h.BindAttr("data-item-id", currentID),
 			h.BindText(func(t *rx.Track) string {
 				id := idSig.Get(t)
 				sort := sortSig.Get(t)
@@ -548,9 +559,16 @@ func (p *itemPage) View(_ context.Context) h.Node {
 				}),
 				h.T("Toggle Sort"),
 			),
-			router.Link(
-				"/items/"+nextItemID(initial.ID)+"?sort=asc",
+			h.A(
 				navLinkStyle,
+				h.BindAttr("href", nextHref),
+				h.On("click", func(ev h.Event) {
+					if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
+						return
+					}
+					ev.PreventDefault()
+					p.rc.Navigate(nextHref(rx.Untracked()))
+				}),
 				h.T("Next Item"),
 			),
 		),

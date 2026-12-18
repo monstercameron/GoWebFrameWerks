@@ -130,8 +130,13 @@ func installWasm(ctx context.Context) {
 	sess.installConsoleAPI()
 
 	wasmMu.Lock()
+	prev = activeSession
 	activeSession = sess
 	wasmMu.Unlock()
+
+	if prev != nil && prev != sess {
+		prev.cleanup()
+	}
 
 	// Start lightweight GC & Heap Grow observer + context cleanup watcher.
 	go sess.runGCObserver(sessionCtx)
@@ -762,12 +767,27 @@ func (s *wasmSession) highlightElement(el js.Value) bool {
 		return false
 	}
 	hl := s.highlightEl
-	if !isJSObject(hl) {
-		hl = doc.Call("createElement", "div")
-		hl.Call("setAttribute", "data-fw-devtools-overlay", "true")
-		s.highlightEl = hl
-	}
 	s.mu.Unlock()
+
+	if !isJSObject(hl) {
+		newHL := doc.Call("createElement", "div")
+		newHL.Call("setAttribute", "data-fw-devtools-overlay", "true")
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			removeDOMNode(newHL)
+			return false
+		}
+		if isJSObject(s.highlightEl) {
+			hl = s.highlightEl
+			s.mu.Unlock()
+			removeDOMNode(newHL)
+		} else {
+			s.highlightEl = newHL
+			hl = newHL
+			s.mu.Unlock()
+		}
+	}
 
 	applyOverlayRectStyle(hl, rect, "#0ea5e9", "rgba(14, 165, 233, 0.15)", "2147483647", "3px")
 	if !isJSObject(hl.Get("parentNode")) {
@@ -835,15 +855,32 @@ func (s *wasmSession) flashElement(el js.Value, label string) {
 		return nil
 	})
 
-	s.mu.Lock()
-	if s.closed {
-		entry.done = true
-		s.mu.Unlock()
+	var timerID js.Value
+	timerOK := false
+	func() {
+		defer func() { _ = recover() }()
+		timerID = s.global.Call("setTimeout", entry.fn, flashDurationMs)
+		timerOK = true
+	}()
+	if !timerOK {
 		removeDOMNode(flashEl)
 		entry.fn.Release()
 		return
 	}
-	entry.timerID = s.global.Call("setTimeout", entry.fn, flashDurationMs)
+
+	s.mu.Lock()
+	if s.closed || entry.done {
+		alreadyDone := entry.done
+		entry.done = true
+		s.mu.Unlock()
+		if !alreadyDone {
+			safeCall(s.global, "clearTimeout", timerID)
+			removeDOMNode(flashEl)
+			entry.fn.Release()
+		}
+		return
+	}
+	entry.timerID = timerID
 	s.flashes = append(s.flashes, entry)
 	s.mu.Unlock()
 }
@@ -908,7 +945,7 @@ func (s *wasmSession) installConsoleAPI() {
 	}))
 
 	obj.Set("setSignal", s.trackFunc(func(_ js.Value, args []js.Value) any {
-		if len(args) < 2 {
+		if len(args) < 2 || args[0].Type() != js.TypeString {
 			return false
 		}
 		key := args[0].String()

@@ -777,13 +777,19 @@ func TestNativeCodecRoundTripNoAliasingAndErrors(t *testing.T) {
 	reg := NewRegistry()
 
 	// 1. Built-in []byte fast-path round-trips into fresh copies (no input/output aliasing).
-	var sharedOut []byte
+	var (
+		sharedOutMu sync.Mutex
+		sharedOut   []byte
+	)
 	mutateBytes := Define(reg, "rt.byteslice", func(_ context.Context, b []byte) ([]byte, error) {
 		if len(b) > 0 {
 			b[0] = 0xAA
 		}
-		sharedOut = []byte{10, 20, 30}
-		return sharedOut, nil
+		out := []byte{10, 20, 30}
+		sharedOutMu.Lock()
+		sharedOut = out
+		sharedOutMu.Unlock()
+		return out, nil
 	})
 
 	// 2. parallel.Bytes transfers ownership and round-trips cleanly.
@@ -832,7 +838,9 @@ func TestNativeCodecRoundTripNoAliasingAndErrors(t *testing.T) {
 	if callerSlice[0] != 1 || callerSlice[1] != 2 || callerSlice[2] != 3 {
 		t.Fatalf("caller []byte mutated via worker aliasing: got %v, want [1 2 3]", callerSlice)
 	}
+	sharedOutMu.Lock()
 	sharedOut[0] = 99
+	sharedOutMu.Unlock()
 	if gotOut[0] != 10 {
 		t.Fatalf("returned []byte aliased worker slice: got %v, want [10 20 30]", gotOut)
 	}
@@ -1071,5 +1079,99 @@ func TestPoolDiagnosticsWorkerCountAndFallbackReason(t *testing.T) {
 	if got := lazy.WorkerCount(); got != 0 {
 		t.Fatalf("closed lazy pool WorkerCount() = %d, want 0", got)
 	}
+	assertNoGoroutineLeaks(t)
+}
+
+func TestMapCollectAllReturnsContextErrorOnCancel(t *testing.T) {
+	reg := NewRegistry()
+	baseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var executed atomic.Int32
+	task := Define(reg, "map.collectall.cancel", func(_ context.Context, x int) (int, error) {
+		return x * 10, nil
+	})
+
+	// Intercept synchronously so item 0 returns (10, nil) while canceling ctx before
+	// the worker loop checks runCtx.Err() for item 1, leaving errs all nil.
+	ctx := WithTaskInterceptor(baseCtx, func(_ context.Context, _ string, in any) (any, error, bool) {
+		x := in.(int)
+		executed.Add(1)
+		if x == 1 {
+			cancel()
+		}
+		return x * 10, nil, true
+	})
+
+	results, err := Map(ctx, []int{1, 2, 3, 4}, task, WithConcurrency(1), WithCollectAll())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Map(WithCollectAll) err = %v, want context.Canceled", err)
+	}
+	if len(results) != 4 || results[0] != 10 {
+		t.Fatalf("expected partial results preserved with results[0]=10, got %v", results)
+	}
+	if executed.Load() != 1 {
+		t.Fatalf("expected cancellation to stop after first item, executed=%d", executed.Load())
+	}
+	assertNoGoroutineLeaks(t)
+}
+
+type anyStringCodec struct{}
+
+func (anyStringCodec) Marshal(v any) ([]byte, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, ErrRejected
+	}
+	return []byte("CODEC:" + s), nil
+}
+
+func (anyStringCodec) Unmarshal(data []byte, dst any) error {
+	ptr, ok := dst.(*any)
+	if !ok || len(data) < 6 || string(data[:6]) != "CODEC:" {
+		return ErrRejected
+	}
+	*ptr = string(data[6:])
+	return nil
+}
+
+func TestEncodeDecodeValueInterfaceWithCodec(t *testing.T) {
+	codec := anyStringCodec{}
+
+	// Even when the dynamic value inside `any` is a string, encodeValue[any] must use wireTagCodec
+	// to match decodeValue[any] and supportsWireType[any].
+	raw, transferable, err := encodeValue[any](any("hello"), codec)
+	if err != nil {
+		t.Fatalf("encodeValue[any] err = %v", err)
+	}
+	if transferable {
+		t.Fatalf("encodeValue[any] transferable = true, want false")
+	}
+	if len(raw) == 0 || raw[0] != wireTagCodec {
+		t.Fatalf("encodeValue[any] tag = %v, want wireTagCodec (%d)", raw, wireTagCodec)
+	}
+	got, err := decodeValue[any](raw, codec)
+	if err != nil {
+		t.Fatalf("decodeValue[any] err = %v", err)
+	}
+	if got != "hello" {
+		t.Fatalf("decodeValue[any] = %v, want hello", got)
+	}
+
+	// End-to-end through a Pool with strict codec round-tripping.
+	reg := NewRegistry()
+	echo := Define(reg, "iface.echo", func(_ context.Context, v any) (any, error) {
+		return v.(string) + "!", nil
+	}, WithCodec(codec))
+
+	pool := NewPool(reg, WithMaxWorkers(1), WithCodecRoundTrip(true))
+	defer func() { _ = pool.Close() }()
+	ctx := pool.BindRuntime(context.Background())
+
+	out, err := echo.Run(ctx, "world")
+	if err != nil || out != "world!" {
+		t.Fatalf("echo.Run got (%v, %v), want (world!, nil)", out, err)
+	}
+	_ = pool.Close()
 	assertNoGoroutineLeaks(t)
 }

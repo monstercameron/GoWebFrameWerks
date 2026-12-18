@@ -70,6 +70,50 @@ type trapRecord struct {
 	restored bool
 }
 
+type trapStackEntry struct {
+	id uint64
+}
+
+type trapStack struct {
+	mu      sync.Mutex
+	nextID  uint64
+	entries []*trapStackEntry
+}
+
+func (ts *trapStack) push() *trapStackEntry {
+	ts.mu.Lock()
+	ts.nextID++
+	e := &trapStackEntry{id: ts.nextID}
+	ts.entries = append(ts.entries, e)
+	ts.mu.Unlock()
+	return e
+}
+
+func (ts *trapStack) remove(e *trapStackEntry) {
+	if e == nil {
+		return
+	}
+	ts.mu.Lock()
+	for i := len(ts.entries) - 1; i >= 0; i-- {
+		if ts.entries[i] == e {
+			ts.entries = append(ts.entries[:i], ts.entries[i+1:]...)
+			break
+		}
+	}
+	ts.mu.Unlock()
+}
+
+func (ts *trapStack) isTop(e *trapStackEntry) bool {
+	if e == nil {
+		return false
+	}
+	ts.mu.Lock()
+	n := len(ts.entries)
+	top := n > 0 && ts.entries[n-1] == e
+	ts.mu.Unlock()
+	return top
+}
+
 var rtRegistry = struct {
 	mu sync.Mutex
 	m  map[*rx.Runtime]*runtimeState

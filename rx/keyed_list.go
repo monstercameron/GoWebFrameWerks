@@ -427,10 +427,25 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 		return
 	}
 	l.mu.Lock()
+	toAdd := make([]*keyedRow[K, T], 0, len(items))
 	backing := make([]keyedRow[K, T], len(items))
 	backIdx := 0
+	var seen map[K]struct{}
+	if len(items) > 1 {
+		seen = make(map[K]struct{}, len(items))
+	}
+	baseIdx := len(l.rows)
 	for _, item := range items {
 		k := l.keyFn(item)
+		if seen != nil {
+			if _, dup := seen[k]; dup {
+				if !isProduction {
+					l.mu.Unlock()
+					panic(errcode.New(errcode.RXDupKey, "", nil))
+				}
+				continue
+			}
+		}
 		if _, exists := l.byKey[k]; exists {
 			if !isProduction {
 				l.mu.Unlock()
@@ -438,15 +453,25 @@ func (l *KeyedList[K, T]) Append(items ...T) {
 			}
 			continue
 		}
-		idx := len(l.rows)
+		if seen != nil {
+			seen[k] = struct{}{}
+		}
 		r := &backing[backIdx]
 		backIdx++
 		r.key = k
 		r.val.val = item
 		r.val.eq = l.eq
-		r.indexVal.Store(int64(idx))
+		r.indexVal.Store(int64(baseIdx + len(toAdd)))
+		toAdd = append(toAdd, r)
+	}
+	if len(toAdd) == 0 {
+		l.mu.Unlock()
+		return
+	}
+	for _, r := range toAdd {
+		idx := len(l.rows)
 		l.rows = append(l.rows, r)
-		l.byKey[k] = idx
+		l.byKey[r.key] = idx
 	}
 	newLen := len(l.rows)
 	l.mu.Unlock()
@@ -574,20 +599,60 @@ func (l *KeyedList[K, T]) Insert(idx int, item T) {
 }
 
 // Set replaces the item at idx in O(1) without triggering order notifications if the key is unchanged.
+// If item's key differs from the current row's key, the key index is updated atomically and both
+// OrderVersion and ContentVersion are incremented.
 func (l *KeyedList[K, T]) Set(idx int, item T) bool {
+	newKey := l.keyFn(item)
+
 	l.mu.RLock()
 	if idx < 0 || idx >= len(l.rows) {
 		l.mu.RUnlock()
 		return false
 	}
 	r := l.rows[idx]
+	sameKey := r.key == newKey
 	l.mu.RUnlock()
 
-	old := r.val.Peek()
-	if l.eq(old, item) {
+	if sameKey {
+		old := r.val.Peek()
+		if l.eq(old, item) {
+			return true
+		}
+		r.val.Set(item)
+		l.bumpContent()
 		return true
 	}
+
+	l.mu.Lock()
+	if idx < 0 || idx >= len(l.rows) {
+		l.mu.Unlock()
+		return false
+	}
+	r = l.rows[idx]
+	if r.key == newKey {
+		l.mu.Unlock()
+		old := r.val.Peek()
+		if l.eq(old, item) {
+			return true
+		}
+		r.val.Set(item)
+		l.bumpContent()
+		return true
+	}
+	if _, exists := l.byKey[newKey]; exists {
+		l.mu.Unlock()
+		if !isProduction {
+			panic(errcode.New(errcode.RXDupKey, "", nil))
+		}
+		return false
+	}
+	delete(l.byKey, r.key)
+	r.key = newKey
+	l.byKey[newKey] = idx
+	l.mu.Unlock()
+
 	r.val.Set(item)
+	l.bumpOrder()
 	l.bumpContent()
 	return true
 }

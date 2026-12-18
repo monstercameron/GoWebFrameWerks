@@ -186,10 +186,11 @@ func (mr *mountedRange) firstNode() js.Value {
 // fallback static NodeList/Array) for lazy resolution on reactive updates,
 // releasing them once all referencing Owners dispose.
 type domBatch struct {
-	rt   *wasmRuntime
-	id   int32
-	els  js.Value
-	refs int
+	rt      *wasmRuntime
+	id      int32
+	els     js.Value
+	refs    int
+	aborted bool
 }
 
 func (b *domBatch) getEl(idx int) js.Value {
@@ -268,6 +269,7 @@ type eagerItem struct {
 	mountHook    view.MountHook
 	childNode    view.Node
 	rawHTML      string
+	inSVG        bool
 }
 
 type serializeState struct {
@@ -283,13 +285,6 @@ type serializeState struct {
 	textAnchors  []textAnchor
 	postMount    []func()
 	batchOwners  map[*rx.Owner]struct{}
-}
-
-func (st *serializeState) writeCloseTag(tag string) {
-	b := st.b
-	b.WriteString("</")
-	b.WriteString(tag)
-	b.WriteByte('>')
 }
 
 func (st *serializeState) retainOwner(o *rx.Owner) {
@@ -473,14 +468,17 @@ func isSpecialHTMLTag(tag string) bool {
 		}
 		return eqFoldASCII(tag, "html") || eqFoldASCII(tag, "head") || eqFoldASCII(tag, "body")
 	case 5:
-		return tag == "style" || eqFoldASCII(tag, "style")
+		if tag == "style" || tag == "title" {
+			return true
+		}
+		return eqFoldASCII(tag, "style") || eqFoldASCII(tag, "title")
 	case 6:
 		return tag == "script" || eqFoldASCII(tag, "script")
 	case 8:
-		if tag == "template" || tag == "noscript" {
+		if tag == "template" || tag == "noscript" || tag == "textarea" {
 			return true
 		}
-		return eqFoldASCII(tag, "template") || eqFoldASCII(tag, "noscript")
+		return eqFoldASCII(tag, "template") || eqFoldASCII(tag, "noscript") || eqFoldASCII(tag, "textarea")
 	default:
 		return false
 	}
@@ -730,6 +728,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 			batchID = rt.domBridge.mountHTML.Invoke(parent, beforeNode, htmlStr, st.needEls, false).Int()
 		}()
 		if !ok {
+			batch.aborted = true
 			rt.js.canUseTemplateHTML = false
 			return js.Undefined(), false
 		}
@@ -770,6 +769,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 		tpl.Set("innerHTML", htmlStr)
 	}()
 	if !ok {
+		batch.aborted = true
 		rt.js.canUseTemplateHTML = false
 		return js.Undefined(), false
 	}
@@ -882,6 +882,8 @@ func (st *serializeState) resolveEager() {
 			el.Call("removeChild", anchor)
 
 		case eagerChildControl:
+			prevInSVG := st.rt.inSVG
+			st.rt.inSVG = eb.inSVG
 			switch cn := eb.childNode.(type) {
 			case *view.ForNode:
 				if eb.childNodeIdx == -1 {
@@ -897,6 +899,7 @@ func (st *serializeState) resolveEager() {
 				_, _ = mountNode(eb.ctx, st.rt, el, anchor, eb.childNode)
 				el.Call("removeChild", anchor)
 			}
+			st.rt.inSVG = prevInSVG
 		}
 	}
 }
@@ -1044,7 +1047,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	if hasDynClass || hasDynStyle {
-		st.serializeElementClasses(owner, elemIdx, el.Items, baseClassStr, hasDynClass, dynClassItem, hasDynStyle)
+		st.serializeElementClasses(ctx, owner, elemIdx, el.Items, baseClassStr, hasDynClass, dynClassItem, hasDynStyle)
 	} else if baseClassStr != "" {
 		b.WriteString(` class="`)
 		writeEscapedAttr(b, baseClassStr)
@@ -1052,7 +1055,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	if hasDynAttr || hasDynBool || hasStatStyle || hasDynVar {
-		st.serializeElementDynamicAttrs(owner, elemIdx, el.Items, hasDynAttr, hasDynBool, hasStatStyle, staticStyle, hasDynVar)
+		st.serializeElementDynamicAttrs(ctx, owner, elemIdx, el.Items, hasDynAttr, hasDynBool, hasStatStyle, staticStyle, hasDynVar)
 	}
 
 	if hasHandler || hasBindEager {
@@ -1065,7 +1068,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	if childCount == 0 {
-		st.writeCloseTag(el.Tag)
+		b.WriteString("</")
+		b.WriteString(el.Tag)
+		b.WriteByte('>')
 		return elemIdx
 	}
 
@@ -1076,15 +1081,19 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		switch sole := el.Items[firstChildIdx].(type) {
 		case *view.BindTextNode:
 			if sole != nil {
-				st.serializeSoleBindText(owner, elemIdx, sole)
-				st.writeCloseTag(el.Tag)
+				st.serializeSoleBindText(ctx, owner, elemIdx, sole)
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
 				return elemIdx
 			}
 
 		case *view.BindIntNode:
 			if sole != nil {
-				st.serializeSoleBindInt(owner, elemIdx, sole)
-				st.writeCloseTag(el.Tag)
+				st.serializeSoleBindInt(ctx, owner, elemIdx, sole)
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
 				return elemIdx
 			}
 
@@ -1099,7 +1108,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 					owner:        owner,
 					childNode:    sole,
 				})
-				st.writeCloseTag(el.Tag)
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
 				return elemIdx
 			}
 
@@ -1107,29 +1118,39 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			if sole.Content != "" {
 				writeEscapedText(b, sole.Content)
 			}
-			st.writeCloseTag(el.Tag)
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
 			return elemIdx
 
 		case *view.TextNode:
 			if sole != nil && sole.Content != "" {
 				writeEscapedText(b, sole.Content)
 			}
-			st.writeCloseTag(el.Tag)
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
 			return elemIdx
 
 		case *view.ElementNode:
 			if sole != nil && canFastMountElement(rt, sole) && !(childSVG && sole.Tag != "svg") {
 				st.serializeElement(ctx, owner, sole, childSVG)
-				st.writeCloseTag(el.Tag)
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
 				return elemIdx
 			}
 			st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, sole)
-			st.writeCloseTag(el.Tag)
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
 			return elemIdx
 
 		default:
 			st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, el.Items[firstChildIdx].(view.Node))
-			st.writeCloseTag(el.Tag)
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
 			return elemIdx
 		}
 	}
@@ -1150,7 +1171,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 	st.hasChildMut = prevHasChildMut
 
-	st.writeCloseTag(el.Tag)
+	b.WriteString("</")
+	b.WriteString(el.Tag)
+	b.WriteByte('>')
 	return elemIdx
 }
 
@@ -1177,21 +1200,49 @@ func (st *serializeState) mergeStaticStyles(items []view.Item, baseClassStr stri
 	return joinNonEmpty(cls, baseClassStr)
 }
 
-func (st *serializeState) serializeSoleBindText(owner *rx.Owner, elemIdx int, sole *view.BindTextNode) {
+func (st *serializeState) serializeSoleBindText(ctx context.Context, owner *rx.Owner, elemIdx int, sole *view.BindTextNode) {
 	st.needEls = true
 	st.retainOwner(owner)
 	rt := st.rt
 	batch := st.batch
-	useBridge := rt.domBridge.enabled
 	evalFn := sole.Eval
 	elemIdx32 := int32(elemIdx)
+	if rt.domBridge.enabled {
+		var (
+			mounted bool
+			last    string
+			initB   = st.b
+		)
+		rx.WatchSync(ctx, func(t *rx.Track) {
+			next := ""
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if !mounted {
+				mounted = true
+				last = next
+				writeEscapedText(initB, next)
+				initB = nil
+				return
+			}
+			if batch.aborted || next == last {
+				return
+			}
+			last = next
+			rt.domBridge.queueOp(opSetText, batch.id, elemIdx32, next)
+			if devhook.Enabled {
+				notifyDevDOMUpdate(batch.getEl(int(elemIdx32)), "text")
+			}
+		})
+		return
+	}
 	var (
 		mounted  bool
 		last     string
 		cachedEl js.Value
-		initSt   = st
+		initB    = st.b
 	)
-	rxinternal.WatchWithOwner(owner, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		next := ""
 		if evalFn != nil {
 			next = evalFn(t)
@@ -1199,22 +1250,18 @@ func (st *serializeState) serializeSoleBindText(owner *rx.Owner, elemIdx int, so
 		if !mounted {
 			mounted = true
 			last = next
-			writeEscapedText(initSt.b, next)
-			initSt = nil
+			writeEscapedText(initB, next)
+			initB = nil
 			return
 		}
-		if next == last {
+		if batch.aborted || next == last {
 			return
 		}
 		last = next
-		if useBridge {
-			rt.domBridge.queueOp(opSetText, batch.id, elemIdx32, next)
-			if devhook.Enabled {
-				notifyDevDOMUpdate(batch.getEl(int(elemIdx32)), "text")
-			}
-			return
-		}
 		if cachedEl.IsUndefined() {
+			if batch.els.IsUndefined() || batch.els.IsNull() {
+				return
+			}
 			cachedEl = batch.els.Index(int(elemIdx32))
 		}
 		cachedEl.Set("textContent", next)
@@ -1224,21 +1271,49 @@ func (st *serializeState) serializeSoleBindText(owner *rx.Owner, elemIdx int, so
 	})
 }
 
-func (st *serializeState) serializeSoleBindInt(owner *rx.Owner, elemIdx int, sole *view.BindIntNode) {
+func (st *serializeState) serializeSoleBindInt(ctx context.Context, owner *rx.Owner, elemIdx int, sole *view.BindIntNode) {
 	st.needEls = true
 	st.retainOwner(owner)
 	rt := st.rt
 	batch := st.batch
-	useBridge := rt.domBridge.enabled
 	evalFn := sole.Eval
 	elemIdx32 := int32(elemIdx)
+	if rt.domBridge.enabled {
+		var (
+			mounted bool
+			last    int
+			initB   = st.b
+		)
+		rx.WatchSync(ctx, func(t *rx.Track) {
+			next := 0
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if !mounted {
+				mounted = true
+				last = next
+				writeInt(initB, next)
+				initB = nil
+				return
+			}
+			if batch.aborted || next == last {
+				return
+			}
+			last = next
+			rt.domBridge.queueOpInt(batch.id, elemIdx32, next)
+			if devhook.Enabled {
+				notifyDevDOMUpdate(batch.getEl(int(elemIdx32)), "int")
+			}
+		})
+		return
+	}
 	var (
 		mounted  bool
 		last     int
 		cachedEl js.Value
-		initSt   = st
+		initB    = st.b
 	)
-	rxinternal.WatchWithOwner(owner, func(t *rx.Track) {
+	rx.WatchSync(ctx, func(t *rx.Track) {
 		next := 0
 		if evalFn != nil {
 			next = evalFn(t)
@@ -1246,22 +1321,18 @@ func (st *serializeState) serializeSoleBindInt(owner *rx.Owner, elemIdx int, sol
 		if !mounted {
 			mounted = true
 			last = next
-			writeInt(initSt.b, next)
-			initSt = nil
+			writeInt(initB, next)
+			initB = nil
 			return
 		}
-		if next == last {
+		if batch.aborted || next == last {
 			return
 		}
 		last = next
-		if useBridge {
-			rt.domBridge.queueOpInt(batch.id, elemIdx32, next)
-			if devhook.Enabled {
-				notifyDevDOMUpdate(batch.getEl(int(elemIdx32)), "int")
-			}
-			return
-		}
 		if cachedEl.IsUndefined() {
+			if batch.els.IsUndefined() || batch.els.IsNull() {
+				return
+			}
 			cachedEl = batch.els.Index(int(elemIdx32))
 		}
 		cachedEl.Set("textContent", intToString(next))
@@ -1272,6 +1343,7 @@ func (st *serializeState) serializeSoleBindInt(owner *rx.Owner, elemIdx int, sol
 }
 
 func (st *serializeState) serializeElementClasses(
+	ctx context.Context,
 	owner *rx.Owner,
 	elemIdx int,
 	items []view.Item,
@@ -1290,34 +1362,32 @@ func (st *serializeState) serializeElementClasses(
 		st.retainOwner(owner)
 		evalFn := dynClassItem.Eval
 		if baseClassStr == "" && !hasDynStyle {
-			var (
-				mounted bool
-				last    string
-				cached  js.Value
-				initSt  = st
-			)
-			rxinternal.WatchWithOwner(owner, func(t *rx.Track) {
-				next := ""
-				if evalFn != nil {
-					next = evalFn(t)
-				}
-				if !mounted {
-					mounted = true
-					last = next
-					if next != "" {
-						b := initSt.b
-						b.WriteString(` class="`)
-						writeEscapedAttr(b, next)
-						b.WriteByte('"')
+			if useBridge {
+				var (
+					mounted bool
+					last    string
+					initB   = st.b
+				)
+				rx.WatchSync(ctx, func(t *rx.Track) {
+					next := ""
+					if evalFn != nil {
+						next = evalFn(t)
 					}
-					initSt = nil
-					return
-				}
-				if next == last {
-					return
-				}
-				last = next
-				if useBridge {
+					if !mounted {
+						mounted = true
+						last = next
+						if next != "" {
+							initB.WriteString(` class="`)
+							writeEscapedAttr(initB, next)
+							initB.WriteByte('"')
+						}
+						initB = nil
+						return
+					}
+					if batch.aborted || next == last {
+						return
+					}
+					last = next
 					if next == "" {
 						rt.domBridge.queueOp(opRemAttr, batch.id, elemIdx32, "class")
 					} else {
@@ -1326,9 +1396,39 @@ func (st *serializeState) serializeElementClasses(
 					if devhook.Enabled {
 						notifyDevDOMUpdate(batch.getEl(int(elemIdx32)), "class")
 					}
+				})
+				return
+			}
+			var (
+				mounted bool
+				last    string
+				cached  js.Value
+				initB   = st.b
+			)
+			rx.WatchSync(ctx, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				if !mounted {
+					mounted = true
+					last = next
+					if next != "" {
+						initB.WriteString(` class="`)
+						writeEscapedAttr(initB, next)
+						initB.WriteByte('"')
+					}
+					initB = nil
 					return
 				}
+				if batch.aborted || next == last {
+					return
+				}
+				last = next
 				if cached.IsUndefined() {
+					if batch.els.IsUndefined() || batch.els.IsNull() {
+						return
+					}
 					cached = batch.els.Index(int(elemIdx32))
 				}
 				if next == "" {
@@ -1367,7 +1467,7 @@ func (st *serializeState) serializeElementClasses(
 					initSt = nil
 					return
 				}
-				if next == last {
+				if batch.aborted || next == last {
 					return
 				}
 				last = next
@@ -1384,6 +1484,9 @@ func (st *serializeState) serializeElementClasses(
 					return
 				}
 				if cached.IsUndefined() {
+					if batch.els.IsUndefined() || batch.els.IsNull() {
+						return
+					}
 					cached = batch.els.Index(int(elemIdx32))
 				}
 				if combined == "" {
@@ -1441,7 +1544,7 @@ func (st *serializeState) serializeElementClasses(
 					whenFlags[i] = on
 					return
 				}
-				if on == whenFlags[i] {
+				if batch.aborted || on == whenFlags[i] {
 					return
 				}
 				whenFlags[i] = on
@@ -1458,6 +1561,9 @@ func (st *serializeState) serializeElementClasses(
 						return
 					}
 					if cached.IsUndefined() {
+						if batch.els.IsUndefined() || batch.els.IsNull() {
+							return
+						}
 						cached = batch.els.Index(int(elemIdx32))
 					}
 					cached.Get("classList").Call("toggle", cls, on)
@@ -1485,7 +1591,7 @@ func (st *serializeState) serializeElementClasses(
 				initSt = nil
 				return
 			}
-			if next == lastDyn {
+			if batch.aborted || next == lastDyn {
 				return
 			}
 			lastDyn = next
@@ -1502,6 +1608,9 @@ func (st *serializeState) serializeElementClasses(
 				return
 			}
 			if cached.IsUndefined() {
+				if batch.els.IsUndefined() || batch.els.IsNull() {
+					return
+				}
 				cached = batch.els.Index(int(elemIdx32))
 			}
 			if combined == "" {
@@ -1547,7 +1656,7 @@ func (st *serializeState) serializeElementClasses(
 				}
 				return
 			}
-			if on == lastOn {
+			if batch.aborted || on == lastOn {
 				return
 			}
 			lastOn = on
@@ -1564,6 +1673,9 @@ func (st *serializeState) serializeElementClasses(
 					return
 				}
 				if cached.IsUndefined() {
+					if batch.els.IsUndefined() || batch.els.IsNull() {
+						return
+					}
 					cached = batch.els.Index(int(elemIdx32))
 				}
 				cached.Get("classList").Call("toggle", cls, on)
@@ -1586,6 +1698,7 @@ func (st *serializeState) serializeElementClasses(
 }
 
 func (st *serializeState) serializeElementDynamicAttrs(
+	ctx context.Context,
 	owner *rx.Owner,
 	elemIdx int,
 	items []view.Item,
@@ -1612,13 +1725,55 @@ func (st *serializeState) serializeElementDynamicAttrs(
 			attrName := da.Name
 			evalFn := da.Eval
 
+			if useBridge {
+				var (
+					mounted bool
+					last    string
+					initB   = st.b
+				)
+				rx.WatchSync(ctx, func(t *rx.Track) {
+					next := ""
+					if evalFn != nil {
+						next = evalFn(t)
+					}
+					if isURL && next != "" {
+						next, _ = sanitize.URL(next)
+					}
+					if !mounted {
+						mounted = true
+						last = next
+						if next != "" {
+							initB.WriteByte(' ')
+							initB.WriteString(attrName)
+							initB.WriteString(`="`)
+							writeEscapedAttr(initB, next)
+							initB.WriteByte('"')
+						}
+						initB = nil
+						return
+					}
+					if batch.aborted || next == last {
+						return
+					}
+					last = next
+					if next == "" {
+						rt.domBridge.queueOp(opRemAttr, batch.id, elemIdx32, attrName)
+					} else {
+						rt.domBridge.queueOpKV(opSetAttr, batch.id, elemIdx32, attrName, next)
+					}
+					if devhook.Enabled {
+						notifyDevDOMUpdate(batch.getEl(int(elemIdx32)), "attr:"+attrName)
+					}
+				})
+				continue
+			}
 			var (
 				mounted bool
 				last    string
 				cached  js.Value
-				initSt  = st
+				initB   = st.b
 			)
-			rxinternal.WatchWithOwner(owner, func(t *rx.Track) {
+			rx.WatchSync(ctx, func(t *rx.Track) {
 				next := ""
 				if evalFn != nil {
 					next = evalFn(t)
@@ -1630,32 +1785,23 @@ func (st *serializeState) serializeElementDynamicAttrs(
 					mounted = true
 					last = next
 					if next != "" {
-						b := initSt.b
-						b.WriteByte(' ')
-						b.WriteString(attrName)
-						b.WriteString(`="`)
-						writeEscapedAttr(b, next)
-						b.WriteByte('"')
+						initB.WriteByte(' ')
+						initB.WriteString(attrName)
+						initB.WriteString(`="`)
+						writeEscapedAttr(initB, next)
+						initB.WriteByte('"')
 					}
-					initSt = nil
+					initB = nil
 					return
 				}
-				if next == last {
+				if batch.aborted || next == last {
 					return
 				}
 				last = next
-				if useBridge {
-					if next == "" {
-						rt.domBridge.queueOp(opRemAttr, batch.id, elemIdx32, attrName)
-					} else {
-						rt.domBridge.queueOpKV(opSetAttr, batch.id, elemIdx32, attrName, next)
-					}
-					if devhook.Enabled {
-						notifyDevDOMUpdate(batch.getEl(int(elemIdx32)), "attr:"+attrName)
-					}
-					return
-				}
 				if cached.IsUndefined() {
+					if batch.els.IsUndefined() || batch.els.IsNull() {
+						return
+					}
 					cached = batch.els.Index(int(elemIdx32))
 				}
 				if next == "" {
@@ -1703,12 +1849,15 @@ func (st *serializeState) serializeElementDynamicAttrs(
 					initSt = nil
 					return
 				}
-				if on == last {
+				if batch.aborted || on == last {
 					return
 				}
 				last = on
 				if cached.IsUndefined() {
 					cached = batch.getEl(int(elemIdx32))
+					if cached.IsUndefined() || cached.IsNull() {
+						return
+					}
 				}
 				setBoolDOMAttr(cached, attrName, on)
 				if devhook.Enabled {
@@ -1758,7 +1907,7 @@ func (st *serializeState) serializeElementDynamicAttrs(
 					}
 					return
 				}
-				if next == last {
+				if batch.aborted || next == last {
 					return
 				}
 				last = next
@@ -1770,6 +1919,9 @@ func (st *serializeState) serializeElementDynamicAttrs(
 					return
 				}
 				if cached.IsUndefined() {
+					if batch.els.IsUndefined() || batch.els.IsNull() {
+						return
+					}
 					cached = batch.els.Index(int(elemIdx32))
 				}
 				cached.Get("style").Call("setProperty", varName, next)
@@ -1941,6 +2093,7 @@ func (st *serializeState) serializeChildNode(
 				ctx:          ctx,
 				owner:        owner,
 				childNode:    cn,
+				inSVG:        childSVG,
 			})
 			childNodeIdx++
 		}
@@ -2016,7 +2169,7 @@ func (st *serializeState) serializeChildNode(
 				initSt = nil
 				return
 			}
-			if next == last {
+			if batch.aborted || next == last {
 				return
 			}
 			last = next
@@ -2024,6 +2177,9 @@ func (st *serializeState) serializeChildNode(
 				openC := cachedOpen
 				if openC.IsUndefined() {
 					elJS := batch.getEl(elemIdx)
+					if elJS.IsUndefined() || elJS.IsNull() {
+						return
+					}
 					openC = elJS.Get("childNodes").Index(openIdx)
 				}
 				sib := openC.Get("nextSibling")
@@ -2092,7 +2248,7 @@ func (st *serializeState) serializeChildNode(
 				initSt = nil
 				return
 			}
-			if next == last {
+			if batch.aborted || next == last {
 				return
 			}
 			last = next
@@ -2101,6 +2257,9 @@ func (st *serializeState) serializeChildNode(
 				openC := cachedOpen
 				if openC.IsUndefined() {
 					elJS := batch.getEl(elemIdx)
+					if elJS.IsUndefined() || elJS.IsNull() {
+						return
+					}
 					openC = elJS.Get("childNodes").Index(openIdx)
 				}
 				sib := openC.Get("nextSibling")
@@ -2141,6 +2300,7 @@ func (st *serializeState) serializeChildNode(
 			ctx:          ctx,
 			owner:        owner,
 			childNode:    cn,
+			inSVG:        childSVG,
 		})
 		childNodeIdx++
 	}
@@ -2755,7 +2915,9 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 	if n == nil {
 		return mountedRange{}
 	}
+	startMarker := rt.js.newComment("$eb")
 	endMarker := rt.js.newComment("/$eb")
+	insertBeforeOrAppend(parent, startMarker, beforeNode)
 	insertBeforeOrAppend(parent, endMarker, beforeNode)
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
@@ -2767,6 +2929,18 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		inError  bool
 	)
 
+	clearBetween := func() {
+		p := startMarker.Get("parentNode")
+		if p.IsUndefined() || p.IsNull() {
+			return
+		}
+		for cur := startMarker.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(endMarker); {
+			next := cur.Get("nextSibling")
+			p.Call("removeChild", cur)
+			cur = next
+		}
+	}
+
 	if parentOwner != nil {
 		parentOwner.OnCleanup(func() {
 			if subOwner != nil {
@@ -2774,6 +2948,7 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 				subOwner = nil
 			}
 			subRange.removeAll()
+			clearBetween()
 		})
 	}
 
@@ -2792,6 +2967,7 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			subOwner = nil
 		}
 		subRange.removeAll()
+		clearBetween()
 
 		rt.reportError(ctx, err)
 		if n.Fallback == nil {
@@ -2799,12 +2975,31 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		}
 		subOwner = parentOwner.NewChild()
 		fbCtx := rx.WithOwner(ctx, subOwner)
-		fbNode := n.Fallback(err, resetFn)
-		p := endMarker.Get("parentNode")
-		if p.IsUndefined() || p.IsNull() {
-			p = parent
+		var fbPanic error
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					fbPanic = recoverToPanicError(r)
+				}
+			}()
+			fbNode := n.Fallback(err, resetFn)
+			p := endMarker.Get("parentNode")
+			if p.IsUndefined() || p.IsNull() {
+				p = parent
+			}
+			subRange, _ = mountNode(fbCtx, rt, p, endMarker, fbNode)
+		}()
+		if fbPanic != nil {
+			if subOwner != nil {
+				subOwner.Dispose()
+				subOwner = nil
+			}
+			subRange.removeAll()
+			clearBetween()
+			if parentOwner == nil || !parentOwner.ReportError(fbPanic) {
+				rt.reportError(ctx, fbPanic)
+			}
 		}
-		subRange, _ = mountNode(fbCtx, rt, p, endMarker, fbNode)
 	}
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
@@ -2815,6 +3010,7 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			subOwner = nil
 		}
 		subRange.removeAll()
+		clearBetween()
 
 		if n.Child == nil {
 			return
@@ -2845,7 +3041,7 @@ func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		}
 	})
 
-	return mountedRange{nodes: []js.Value{endMarker}}
+	return mountedRange{nodes: []js.Value{startMarker, endMarker}}
 }
 
 var suspenseTrackerKey = rx.NewKey[*suspenseTracker]()
@@ -2900,6 +3096,8 @@ func mountSuspense(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.V
 	// Mount Child into an offscreen staging fragment first so pending AwaitNodes
 	// register synchronously without flashing unready content.
 	stage := rt.js.createDocFrag.Invoke()
+	startMarker := rt.js.newComment("$sus")
+	stage.Call("appendChild", startMarker)
 	var childRange mountedRange
 	if n.Child != nil {
 		childRange, _ = mountNode(childCtx, rt, stage, js.Undefined(), n.Child(childCtx))
@@ -2922,6 +3120,16 @@ func mountSuspense(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.V
 				childOwner.Dispose()
 				childOwner = nil
 			}
+			if attached {
+				for cur := startMarker; !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(endMarker); {
+					next := cur.Get("nextSibling")
+					if p := cur.Get("parentNode"); !p.IsUndefined() && !p.IsNull() {
+						p.Call("removeChild", cur)
+					}
+					cur = next
+				}
+				attached = false
+			}
 			childRange.removeAll()
 		})
 	}
@@ -2934,8 +3142,10 @@ func mountSuspense(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.V
 		}
 		if pendingCount > 0 {
 			if attached {
-				for _, nd := range childRange.nodes {
-					stage.Call("appendChild", nd)
+				for cur := startMarker; !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(endMarker); {
+					next := cur.Get("nextSibling")
+					stage.Call("appendChild", cur)
+					cur = next
 				}
 				attached = false
 			}
@@ -3244,6 +3454,9 @@ func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value,
 				if r.owner != nil {
 					r.owner.Dispose()
 				}
+				if !soleChild {
+					r.removeDOM()
+				}
 				r.releaseBatch(false)
 			}
 			rows = nil
@@ -3440,17 +3653,23 @@ func reconcileFor(
 				rb.batch != nil && rb.batch.id != 0 {
 				rt.domBridge.swapRows.Invoke(ra.batch.id, ra.rootElemIdx, rb.batch.id, rb.rootElemIdx)
 			} else if mismatchB == mismatchA+1 {
-				rb.insertBefore(parent, ra.firstNode())
-			} else {
-				refA := prev[mismatchA+1].firstNode()
-				var refB js.Value
-				if mismatchB+1 < len(prev) {
-					refB = prev[mismatchB+1].firstNode()
-				} else if !soleChild {
-					refB = endMarker
-				} else {
-					refB = js.Null()
+				if refA := ra.firstNode(); !refA.IsUndefined() && !refA.IsNull() {
+					rb.insertBefore(parent, refA)
 				}
+			} else {
+				findRefAfter := func(start int) js.Value {
+					for k := start; k < len(prev); k++ {
+						if first := prev[k].firstNode(); !first.IsUndefined() && !first.IsNull() {
+							return first
+						}
+					}
+					if !soleChild {
+						return endMarker
+					}
+					return js.Null()
+				}
+				refA := findRefAfter(mismatchA + 1)
+				refB := findRefAfter(mismatchB + 1)
 				rb.insertBefore(parent, refA)
 				ra.insertBefore(parent, refB)
 			}
@@ -3580,13 +3799,17 @@ func reconcileFor(
 			if fn.OnRowMount != nil {
 				fn.OnRowMount(r.key, r.handle())
 			}
-			nextSibling = r.firstNode()
+			if first := r.firstNode(); !first.IsUndefined() && !first.IsNull() {
+				nextSibling = first
+			}
 			continue
 		}
 		if !inLIS[i] {
 			r.insertBefore(parent, nextSibling)
 		}
-		nextSibling = r.firstNode()
+		if first := r.firstNode(); !first.IsUndefined() && !first.IsNull() {
+			nextSibling = first
+		}
 	}
 
 	for _, pm := range postMount {
@@ -3759,6 +3982,7 @@ func batchCreateForRowsWithHooks(
 					st.postMount = nil
 					return out, pm
 				}
+				batch.aborted = true
 				rt.js.canUseTemplateHTML = false
 			} else {
 				tpl := rt.js.newElement("template")
@@ -3808,6 +4032,7 @@ func batchCreateForRowsWithHooks(
 					st.postMount = nil
 					return out, pm
 				}
+				batch.aborted = true
 				rt.js.canUseTemplateHTML = false
 			}
 		} else {
@@ -3905,6 +4130,37 @@ func computeLISFlags(oldIdxPerNext []int) []bool {
 // Fast HTML escaping & integer formatting helpers (zero fmt/html overhead)
 
 func writeEscapedText(b *strings.Builder, s string) {
+	if len(s) < 16 {
+		start := 0
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c > '>' {
+				continue
+			}
+			var esc string
+			switch c {
+			case '&':
+				esc = "&amp;"
+			case '<':
+				esc = "&lt;"
+			case '>':
+				esc = "&gt;"
+			default:
+				continue
+			}
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			b.WriteString(esc)
+			start = i + 1
+		}
+		if start == 0 {
+			b.WriteString(s)
+		} else if start < len(s) {
+			b.WriteString(s[start:])
+		}
+		return
+	}
 	idx := simdfast.FindHTMLEscapeText(s)
 	if idx < 0 {
 		b.WriteString(s)
@@ -3937,6 +4193,41 @@ func writeEscapedText(b *strings.Builder, s string) {
 }
 
 func writeEscapedAttr(b *strings.Builder, s string) {
+	if len(s) < 16 {
+		start := 0
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c > '>' {
+				continue
+			}
+			var esc string
+			switch c {
+			case '&':
+				esc = "&amp;"
+			case '<':
+				esc = "&lt;"
+			case '>':
+				esc = "&gt;"
+			case '"':
+				esc = "&#34;"
+			case '\'':
+				esc = "&#39;"
+			default:
+				continue
+			}
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			b.WriteString(esc)
+			start = i + 1
+		}
+		if start == 0 {
+			b.WriteString(s)
+		} else if start < len(s) {
+			b.WriteString(s[start:])
+		}
+		return
+	}
 	idx := simdfast.FindHTMLEscapeAttr(s)
 	if idx < 0 {
 		b.WriteString(s)

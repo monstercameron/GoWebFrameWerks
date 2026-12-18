@@ -345,7 +345,6 @@ func (p *markupParser) renderNode(b *strings.Builder, n markupNode, indent int, 
 		case "alt":
 			args = append(args, fmt.Sprintf("h.Alt(%q)", a.value))
 		case "style":
-			args = append(args, fmt.Sprintf("/* TODO(fw-import): inline style %q */", a.value))
 			res.Todos = append(res.Todos, fmt.Sprintf("inline style %q on <%s>", a.value, n.tag))
 		default:
 			args = append(args, fmt.Sprintf("h.Attr(%q, %q)", a.name, a.value))

@@ -310,10 +310,10 @@ func DBMigrations() []idb.Migration {
 		{
 			Version: 1,
 			Up: func(u *idb.Upgrader) error {
-				if err := u.CreateStore(idb.StoreSchema{Name: notesStore, KeyPath: "id"}); err != nil {
+				if err := u.CreateStore(idb.StoreSchema{Name: notesStore}); err != nil {
 					return err
 				}
-				return u.CreateStore(idb.StoreSchema{Name: metaStore, KeyPath: "key"})
+				return u.CreateStore(idb.StoreSchema{Name: metaStore})
 			},
 		},
 		{
@@ -546,7 +546,10 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 			Version: 1,
 		}
 		if db != nil {
-			_ = SaveNoteTx(ctx, db, n)
+			noteCopy := n
+			app.Go(ctx, func(bg context.Context) {
+				_ = SaveNoteTx(bg, db, noteCopy)
+			})
 		}
 		notesList.Append(n)
 		if mq != nil {

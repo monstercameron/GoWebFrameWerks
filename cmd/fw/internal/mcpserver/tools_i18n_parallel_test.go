@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func callTestTool(t *testing.T, s *Server, tool string, args map[string]any) (map[string]any, *rpcError) {
@@ -334,5 +335,27 @@ var HashData = parallel.Define[string, string](Reg, "hashData", func(ctx context
 	}
 	if env["ok"] != false || env["code"] != "FW-MCP-AMBIGUOUS-TARGET" {
 		t.Fatalf("expected FW-MCP-AMBIGUOUS-TARGET on duplicate, got %+v", env)
+	}
+}
+
+func TestParallelHandlerNameUnicode(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"", "handleTask"},
+		{"pdfTask", "handlePdfTask"},
+		{"éclair", "handleÉclair"},
+		{"überWorker", "handleÜberWorker"},
+		{"δelta", "handleΔelta"},
+	}
+	for _, tc := range tests {
+		got := parallelHandlerName(tc.in)
+		if !utf8.ValidString(got) {
+			t.Errorf("parallelHandlerName(%q) produced invalid UTF-8: %q", tc.in, got)
+		}
+		if got != tc.want {
+			t.Errorf("parallelHandlerName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

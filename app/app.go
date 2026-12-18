@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"runtime"
+	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/flags"
@@ -89,6 +90,7 @@ func (e *PanicError) Unwrap() error {
 // App is the shared CSR + SSR application instance.
 type App struct {
 	mux       *router.Mux
+	rpcMu     sync.Mutex
 	rpcProv   RPCProvider
 	parallel  ParallelRunner
 	docFn     DocumentFunc
@@ -123,11 +125,17 @@ func New(mux *router.Mux, opts ...Option) *App {
 
 // Mux returns the application's router.Mux.
 func (a *App) Mux() *router.Mux {
+	if a == nil {
+		return nil
+	}
 	return a.mux
 }
 
 // BuildHash returns the application's build hash (used for skew detection).
 func (a *App) BuildHash() string {
+	if a == nil {
+		return ""
+	}
 	return a.buildHash
 }
 
@@ -246,7 +254,7 @@ func captureStack() []byte {
 
 // reportError routes err to the nearest rx.Owner error handler and app.onError.
 func (a *App) reportError(ctx context.Context, err error) {
-	if err == nil {
+	if a == nil || err == nil {
 		return
 	}
 	if a.onError != nil {

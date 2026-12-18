@@ -31,6 +31,7 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 			if rootOwner != nil {
 				rootOwner.Dispose()
 			}
+			rt.head.reset()
 			rt.css.clear()
 			if !mountEl.IsUndefined() && !mountEl.IsNull() {
 				mountEl.Set("textContent", "")

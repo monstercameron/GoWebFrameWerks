@@ -21,6 +21,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
@@ -75,7 +76,14 @@ func (e *Env) RenderSSR(path string) SSRResponse {
 		req.Header.Set("Accept-Language", e.locale)
 	}
 
-	res, err := e.app.RenderToString(e.ctx, req)
+	ssrCtx := e.ctx
+	e.mu.Lock()
+	hasRPCMocks := len(e.rpcMocks) > 0
+	e.mu.Unlock()
+	if !hasRPCMocks {
+		ssrCtx = rpc.WithTransport(ssrCtx, nil)
+	}
+	res, err := e.app.RenderToString(ssrCtx, req)
 	if err != nil {
 		e.t.Fatalf("testkit.RenderSSR(%q): %v", path, err)
 	}
@@ -174,6 +182,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	}
 
 	// Seed boot data into runtime if present.
+	var routeLoaderBoot map[string][]byte
 	if bootEl := findNodeDFS(docRoot, func(n *domNode) bool {
 		return n.kind == kindElement && n.attrs["id"] == "__fw_boot"
 	}); bootEl != nil {
@@ -184,8 +193,12 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 				for k, v := range bp.Resources {
 					rxinternal.SetBootData(e.rt, k, v)
 				}
-				for k, v := range bp.Route.Loaders {
-					rxinternal.SetBootData(e.rt, k, v)
+				if len(bp.Route.Loaders) > 0 {
+					routeLoaderBoot = make(map[string][]byte, len(bp.Route.Loaders))
+					for k, v := range bp.Route.Loaders {
+						routeLoaderBoot[k] = v
+						rxinternal.SetBootData(e.rt, k, v)
+					}
 				}
 			}
 		}
@@ -220,6 +233,9 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 		e.t.Fatalf("testkit.HydrateSSR(%q) route resolve: %v", path, err)
 	}
 	if matchRes.Context != nil {
+		if len(routeLoaderBoot) > 0 {
+			matchRes.Context.SetBootData(routeLoaderBoot)
+		}
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 
@@ -232,6 +248,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	idx := buildSSRIndex(dom.root)
 	hyd := &hydrator{
 		dom:             dom,
+		docRoot:         docRoot,
 		idx:             idx,
 		recoverMismatch: recoverMismatch,
 	}
@@ -318,9 +335,12 @@ func (c *childCursor) advancePast(target *domNode) {
 
 type hydrator struct {
 	dom             *TestDOM
+	docRoot         *domNode
 	idx             *ssrIndex
 	scopePrefix     string
 	nextChildIdx    int
+	nextAwaitIdx    int
+	inRawText       bool
 	recoverMismatch bool
 	warns           []string
 }
@@ -328,8 +348,10 @@ type hydrator struct {
 func (hy *hydrator) fork(scope string) *hydrator {
 	return &hydrator{
 		dom:             hy.dom,
+		docRoot:         hy.docRoot,
 		idx:             hy.idx,
 		scopePrefix:     scope,
+		inRawText:       hy.inRawText,
 		recoverMismatch: hy.recoverMismatch,
 		warns:           hy.warns,
 	}
@@ -370,6 +392,32 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 		if n == nil {
 			return
 		}
+		if hy.inRawText {
+			if n.Eval != nil {
+				expected := n.Eval(rx.Untracked())
+				actual := nodeText(parent)
+				if actual != expected {
+					hy.mismatch(fmt.Sprintf("raw text mismatch in <%s>: ssr=%q client=%q", parent.tag, actual, expected))
+					if hy.recoverMismatch {
+						hy.dom.setChildren(parent, []*domNode{{kind: kindText, text: expected}})
+					}
+				}
+				rx.WatchSync(ctx, func(t *rx.Track) {
+					val := n.Eval(t)
+					hy.dom.mu.Lock()
+					for _, old := range parent.children {
+						old.parent = nil
+					}
+					parent.children = []*domNode{{kind: kindText, text: val, parent: parent}}
+					if parent.tag == "textarea" {
+						parent.value = val
+						parent.hasValue = true
+					}
+					hy.dom.mu.Unlock()
+				})
+			}
+			return
+		}
 		scope := hy.nextScope()
 		openM := hy.idx.openMarkers[scope]
 		closeM := hy.idx.closeMarkers[scope]
@@ -399,6 +447,32 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 
 	case *view.BindIntNode:
 		if n == nil {
+			return
+		}
+		if hy.inRawText {
+			if n.Eval != nil {
+				expected := strconv.Itoa(n.Eval(rx.Untracked()))
+				actual := nodeText(parent)
+				if actual != expected {
+					hy.mismatch(fmt.Sprintf("raw int mismatch in <%s>: ssr=%q client=%q", parent.tag, actual, expected))
+					if hy.recoverMismatch {
+						hy.dom.setChildren(parent, []*domNode{{kind: kindText, text: expected}})
+					}
+				}
+				rx.WatchSync(ctx, func(t *rx.Track) {
+					val := strconv.Itoa(n.Eval(t))
+					hy.dom.mu.Lock()
+					for _, old := range parent.children {
+						old.parent = nil
+					}
+					parent.children = []*domNode{{kind: kindText, text: val, parent: parent}}
+					if parent.tag == "textarea" {
+						parent.value = val
+						parent.hasValue = true
+					}
+					hy.dom.mu.Unlock()
+				})
+			}
 			return
 		}
 		scope := hy.nextScope()
@@ -506,21 +580,23 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 		if n == nil {
 			return
 		}
-		scope := hy.nextScope()
-		sub := hy.fork(scope)
-		if n.Child != nil {
-			sub.hydrateNode(ctx, parent, cur, n.Child(ctx))
-		}
-		hy.mergeWarns(sub)
+		hy.hydrateErrorBoundary(ctx, parent, cur, n)
 
 	case *view.SuspenseNode:
 		if n == nil {
 			return
 		}
 		scope := hy.nextScope()
+		openM := hy.idx.openMarkers["sus:"+scope]
+		closeM := hy.idx.closeMarkers["$sus:"+scope]
 		sub := hy.fork(scope)
 		if n.Child != nil {
-			sub.hydrateNode(ctx, parent, cur, n.Child(ctx))
+			if openM != nil && closeM != nil && openM.parent == closeM.parent {
+				sub.hydrateNode(ctx, openM.parent, newCursorBetween(openM, closeM), n.Child(ctx))
+				cur.advancePast(closeM)
+			} else {
+				sub.hydrateNode(ctx, parent, cur, n.Child(ctx))
+			}
 		}
 		hy.mergeWarns(sub)
 
@@ -528,13 +604,333 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 		if n == nil || n.Poll == nil {
 			return
 		}
-		ready, _, resolved := n.Poll(ctx, rx.Untracked())
-		if ready {
-			hy.hydrateNode(ctx, parent, cur, resolved)
-		}
+		hy.hydrateAwait(ctx, parent, cur, n)
 
 	case *view.PortalNode:
-		_ = hy.nextScope()
+		if n == nil {
+			return
+		}
+		hy.hydratePortal(ctx, n)
+
+	case *view.PortalSlotNode:
+		if n == nil || n.ID == "" {
+			return
+		}
+		if slotEl := hy.dom.findByID(n.ID); slotEl != nil {
+			cur.advancePast(slotEl)
+		}
+	}
+}
+
+func (hy *hydrator) hydrateErrorBoundary(ctx context.Context, parent *domNode, cur *childCursor, n *view.ErrorBoundaryNode) {
+	scope := hy.nextScope()
+	openM := hy.idx.openMarkers["eb:"+scope]
+	closeM := hy.idx.closeMarkers["$eb:"+scope]
+	hasMarkers := openM != nil && closeM != nil && openM.parent == closeM.parent
+
+	var fallbackHost *domNode
+	if !hasMarkers {
+		fallbackHost = newAnchorNode()
+		hy.dom.appendChild(parent, fallbackHost)
+	}
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	var childOwner *rx.Owner
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if childOwner != nil {
+				childOwner.Dispose()
+				childOwner = nil
+			}
+		})
+	}
+
+	var mountFreshChild func()
+	showFallback := func(err error) {
+		if childOwner != nil {
+			childOwner.Dispose()
+			childOwner = nil
+		}
+		anchor := newAnchorNode()
+		if n.Fallback != nil {
+			hy.dom.mountNode(ctx, anchor, n.Fallback(err, func() {
+				mountFreshChild()
+			}))
+		}
+		if hasMarkers {
+			hy.replaceRange(openM, closeM, anchor)
+		} else {
+			hy.dom.setChildren(fallbackHost, []*domNode{anchor})
+		}
+	}
+
+	mountFreshChild = func() {
+		if childOwner != nil {
+			childOwner.Dispose()
+		}
+		var childCtx context.Context
+		if parentOwner != nil {
+			childOwner = parentOwner.NewChild()
+			childCtx = rx.WithOwner(ctx, childOwner)
+		} else {
+			childCtx, childOwner = rx.NewRootContext(ctx)
+		}
+		var asyncErr error
+		childOwner.SetErrorHandler(func(err error) bool {
+			asyncErr = err
+			showFallback(err)
+			return true
+		})
+
+		anchor := newAnchorNode()
+		var panicErr error
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					panicErr = &app.PanicError{Value: rec}
+				}
+			}()
+			if n.Child != nil {
+				hy.dom.mountNode(childCtx, anchor, n.Child(childCtx))
+			}
+		}()
+		if panicErr != nil && asyncErr == nil {
+			showFallback(panicErr)
+			return
+		}
+		if asyncErr == nil {
+			if hasMarkers {
+				hy.replaceRange(openM, closeM, anchor)
+			} else {
+				hy.dom.setChildren(fallbackHost, []*domNode{anchor})
+			}
+		}
+	}
+
+	var childCtx context.Context
+	if parentOwner != nil {
+		childOwner = parentOwner.NewChild()
+		childCtx = rx.WithOwner(ctx, childOwner)
+	} else {
+		childCtx, childOwner = rx.NewRootContext(ctx)
+	}
+	var asyncErr error
+	childOwner.SetErrorHandler(func(err error) bool {
+		asyncErr = err
+		showFallback(err)
+		return true
+	})
+
+	sub := hy.fork(scope)
+	var panicErr error
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				panicErr = &app.PanicError{Value: rec}
+			}
+		}()
+		if n.Child != nil {
+			if hasMarkers {
+				sub.hydrateNode(childCtx, openM.parent, newCursorBetween(openM, closeM), n.Child(childCtx))
+				cur.advancePast(closeM)
+			} else {
+				sub.hydrateNode(childCtx, parent, cur, n.Child(childCtx))
+			}
+		}
+	}()
+	hy.mergeWarns(sub)
+	if panicErr != nil && asyncErr == nil {
+		showFallback(panicErr)
+	}
+}
+
+func (hy *hydrator) hydrateAwait(ctx context.Context, parent *domNode, cur *childCursor, n *view.AwaitNode) {
+	awaitIdx := hy.nextAwaitIdx
+	hy.nextAwaitIdx++
+	awKey := "aw:" + hy.scopePrefix + ":" + strconv.Itoa(awaitIdx)
+	openM := hy.idx.openMarkers[awKey]
+	closeM := hy.idx.closeMarkers["$"+awKey]
+	hasMarkers := openM != nil && closeM != nil && openM.parent == closeM.parent
+
+	var fallbackAnchor *domNode
+	if !hasMarkers {
+		fallbackAnchor = newAnchorNode()
+		hy.dom.appendChild(parent, fallbackAnchor)
+	}
+
+	awaitID := hy.dom.nextID.Add(1)
+	tracker, _ := ctx.Value(suspenseCtxKey{}).(*suspenseTracker)
+	owner, _ := rx.OwnerFromContext(ctx)
+	if owner != nil && tracker != nil {
+		owner.OnCleanup(func() {
+			tracker.setPending(awaitID, false)
+		})
+	}
+
+	var hydrated bool
+	var lastReady bool
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		ready, err, resolved := n.Poll(ctx, t)
+		if err != nil {
+			hydrated = true
+			if tracker != nil {
+				tracker.setPending(awaitID, false)
+			}
+			if owner != nil {
+				owner.ReportError(err)
+			}
+			return
+		}
+		if !hydrated {
+			hydrated = true
+			if ready {
+				lastReady = true
+				if hasMarkers {
+					hy.hydrateNode(ctx, openM.parent, newCursorBetween(openM, closeM), resolved)
+					cur.advancePast(closeM)
+				} else {
+					hy.hydrateNode(ctx, parent, cur, resolved)
+				}
+				if tracker != nil {
+					tracker.setPending(awaitID, false)
+				}
+				return
+			}
+			lastReady = false
+			if hasMarkers {
+				hy.replaceRange(openM, closeM, nil)
+			} else {
+				hy.dom.clearChildren(fallbackAnchor)
+			}
+			if tracker != nil {
+				tracker.setPending(awaitID, true)
+			}
+			return
+		}
+
+		if ready {
+			if !lastReady {
+				lastReady = true
+				if hasMarkers {
+					anchor := newAnchorNode()
+					hy.dom.mountNode(ctx, anchor, resolved)
+					hy.replaceRange(openM, closeM, anchor)
+				} else {
+					hy.dom.clearChildren(fallbackAnchor)
+					hy.dom.mountNode(ctx, fallbackAnchor, resolved)
+				}
+			}
+			if tracker != nil {
+				tracker.setPending(awaitID, false)
+			}
+			return
+		}
+		lastReady = false
+		if hasMarkers {
+			hy.replaceRange(openM, closeM, nil)
+		} else {
+			hy.dom.clearChildren(fallbackAnchor)
+		}
+		if tracker != nil {
+			tracker.setPending(awaitID, true)
+		}
+	})
+}
+
+func (hy *hydrator) hydratePortal(ctx context.Context, n *view.PortalNode) {
+	scope := hy.nextScope()
+	if n.Child == nil {
+		return
+	}
+	var target *domNode
+	if n.TargetSelector != "" {
+		id := strings.TrimPrefix(n.TargetSelector, "#")
+		target = hy.dom.findByID(id)
+		if target == nil && hy.docRoot != nil {
+			target = findNodeDFS(hy.docRoot, func(dn *domNode) bool {
+				return dn.kind == kindElement && dn.attrs["id"] == id
+			})
+			if target != nil {
+				// Attach sibling portal target (e.g. DocumentShell's #modal-root) into dom.root so TestDOM queries find it too.
+				hy.dom.appendChild(hy.dom.root, target)
+			}
+		}
+	}
+	if target == nil {
+		target = hy.dom.root
+	}
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	var childOwner *rx.Owner
+	var childCtx context.Context
+	if parentOwner != nil {
+		childOwner = parentOwner.NewChild()
+		childCtx = rx.WithOwner(ctx, childOwner)
+	} else {
+		childCtx, childOwner = rx.NewRootContext(ctx)
+	}
+
+	portalIdx := buildSSRIndex(target)
+	sub := &hydrator{
+		dom:             hy.dom,
+		docRoot:         hy.docRoot,
+		idx:             portalIdx,
+		scopePrefix:     scope,
+		recoverMismatch: hy.recoverMismatch,
+	}
+	openP := portalIdx.openMarkers["p:"+scope]
+	closeP := portalIdx.closeMarkers["$p:"+scope]
+	var portalCur *childCursor
+	if openP != nil && closeP != nil && openP.parent == closeP.parent {
+		portalCur = newCursorBetween(openP, closeP)
+	} else {
+		portalCur = newCursor(target)
+	}
+	startPos := portalCur.pos
+	sub.hydrateNode(childCtx, target, portalCur, n.Child(childCtx))
+
+	var cleanupNodes []*domNode
+	if len(sub.warns) > 0 && hy.recoverMismatch {
+		hy.warns = append(hy.warns, sub.warns...)
+		childOwner.Dispose()
+		if parentOwner != nil {
+			childOwner = parentOwner.NewChild()
+			childCtx = rx.WithOwner(ctx, childOwner)
+		} else {
+			childCtx, childOwner = rx.NewRootContext(ctx)
+		}
+		if target != hy.dom.root {
+			hy.dom.clearChildren(target)
+		}
+		anchor := newAnchorNode()
+		hy.dom.appendChild(target, anchor)
+		hy.dom.mountNode(childCtx, anchor, n.Child(childCtx))
+		cleanupNodes = []*domNode{anchor}
+	} else {
+		hy.warns = append(hy.warns, sub.warns...)
+		if target != hy.dom.root {
+			hy.dom.mu.RLock()
+			if portalCur.pos > startPos && portalCur.pos <= len(target.children) {
+				cleanupNodes = append([]*domNode(nil), target.children[startPos:portalCur.pos]...)
+			} else if target.attrs["data-fw-portal-slot"] != "" {
+				cleanupNodes = append([]*domNode(nil), target.children...)
+			}
+			hy.dom.mu.RUnlock()
+		}
+	}
+
+	if parentOwner != nil {
+		ownerRef := childOwner
+		nodesRef := cleanupNodes
+		parentOwner.OnCleanup(func() {
+			if ownerRef != nil {
+				ownerRef.Dispose()
+			}
+			for _, cn := range nodesRef {
+				hy.dom.removeNode(cn)
+			}
+		})
 	}
 }
 
@@ -795,14 +1191,47 @@ func newCursorAfter(openM *domNode) *childCursor {
 	return newCursor(p)
 }
 
+func isRCDATAOrRAWTEXTTag(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "textarea", "title", "option", "style", "script":
+		return true
+	default:
+		return false
+	}
+}
+
+func containsBindTextOrInt(node view.Node) bool {
+	switch n := node.(type) {
+	case *view.BindTextNode:
+		return n != nil
+	case *view.BindIntNode:
+		return n != nil
+	case *view.FragmentNode:
+		if n == nil {
+			return false
+		}
+		for _, item := range n.Items {
+			if child, ok := item.(view.Node); ok && containsBindTextOrInt(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isDynamicElement(el *view.ElementNode) bool {
+	isRaw := isRCDATAOrRAWTEXTTag(el.Tag)
 	for _, item := range el.Items {
-		switch item.(type) {
+		switch it := item.(type) {
 		case view.DynamicAttr, view.DynamicBoolAttr,
 			view.BindValueItem, view.BindCheckedItem, view.BindSelectItem,
 			view.BindFilesItem, view.EventHandler, view.RefBinding,
 			view.MountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
 			return true
+		case view.Node:
+			if isRaw && containsBindTextOrInt(it) {
+				return true
+			}
 		}
 	}
 	return false
@@ -859,10 +1288,25 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 					val, _ = sanitize.URL(val)
 				}
 				h.dom.mu.Lock()
-				if val == "" {
+				if strings.EqualFold(name, "class") {
+					node.classes = nil
+					for _, c := range strings.Fields(val) {
+						if c != "" && !containsStr(node.classes, c) {
+							node.classes = append(node.classes, c)
+						}
+					}
+				} else if val == "" {
 					delete(node.attrs, name)
+					if name == "value" {
+						node.value = ""
+						node.hasValue = false
+					}
 				} else {
 					node.attrs[name] = val
+					if name == "value" {
+						node.value = val
+						node.hasValue = true
+					}
 				}
 				h.dom.mu.Unlock()
 			})
@@ -980,10 +1424,15 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 		}
 	}
 
+	prevRaw := h.inRawText
+	if isRCDATAOrRAWTEXTTag(el.Tag) {
+		h.inRawText = true
+	}
 	childCur := newCursor(node)
 	for _, child := range children {
 		h.hydrateNode(ctx, node, childCur, child)
 	}
+	h.inRawText = prevRaw
 
 	for _, ref := range refs {
 		if ref.Bind != nil {

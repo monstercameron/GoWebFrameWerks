@@ -111,7 +111,7 @@ func TestComputeRange(t *testing.T) {
 			itemHeight:     50,
 			totalCount:     100,
 			overscan:       5,
-			want:           Range{Start: 93, End: 100, OffsetTop: 4650, TotalHeight: 5000},
+			want:           Range{Start: 91, End: 100, OffsetTop: 4550, TotalHeight: 5000},
 		},
 		{
 			name:           "scrolled past bottom clamped",
@@ -120,7 +120,25 @@ func TestComputeRange(t *testing.T) {
 			itemHeight:     50,
 			totalCount:     100,
 			overscan:       2,
-			want:           Range{Start: 98, End: 100, OffsetTop: 4900, TotalHeight: 5000},
+			want:           Range{Start: 94, End: 100, OffsetTop: 4700, TotalHeight: 5000},
+		},
+		{
+			name:           "scrolled past bottom no overscan renders full bottom viewport",
+			scrollTop:      10000,
+			viewportHeight: 200,
+			itemHeight:     50,
+			totalCount:     100,
+			overscan:       0,
+			want:           Range{Start: 96, End: 100, OffsetTop: 4800, TotalHeight: 5000},
+		},
+		{
+			name:           "scrolled past bottom when list smaller than viewport",
+			scrollTop:      500,
+			viewportHeight: 500,
+			itemHeight:     40,
+			totalCount:     3,
+			overscan:       0,
+			want:           Range{Start: 0, End: 3, OffsetTop: 0, TotalHeight: 120},
 		},
 		{
 			name:           "negative scroll and viewport and overscan clamped",
@@ -388,6 +406,13 @@ func TestListScrollAndResizeReactivity(t *testing.T) {
 	st.viewportHeight.Set(400)
 	if r := st.rangeAt(rx.Untracked()); r.Start != 18 || r.End != 30 || r.OffsetTop != 900 {
 		t.Fatalf("unexpected resized range: %+v", r)
+	}
+
+	// Shrinking list while scrolled far down clamps scrollTop to maxScroll (no blank window).
+	st.scrollTop.Set(20000)
+	list.SetAll(makeItems(10)) // totalHeight=500, viewportHeight=400 -> maxScroll=100 -> visible [2:10], overscan 2 -> [0:10]
+	if r := st.rangeAt(rx.Untracked()); r.Start != 0 || r.End != 10 || r.OffsetTop != 0 || r.TotalHeight != 500 {
+		t.Fatalf("unexpected shrunk list range: %+v", r)
 	}
 
 	// Also exercise List's scroll EventHandler and MountHook wiring.

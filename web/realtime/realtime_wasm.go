@@ -136,12 +136,11 @@ func (c *WebSocketClient) connect() {
 	c.errFunc = errFn
 	c.closeFunc = closeFn
 	c.hasFuncs = true
-	c.mu.Unlock()
-
 	ws.Set("onopen", openFn)
 	ws.Set("onmessage", msgFn)
 	ws.Set("onerror", errFn)
 	ws.Set("onclose", closeFn)
+	c.mu.Unlock()
 }
 
 func (c *WebSocketClient) handleDisconnect() {
@@ -423,10 +422,8 @@ func (c *EventSourceClient) OnEvent(eventType string, fn func(Event)) {
 		return nil
 	})
 	c.listeners[eventType] = cb
-	es := c.es
+	c.es.Call("addEventListener", eventType, cb)
 	c.mu.Unlock()
-
-	es.Call("addEventListener", eventType, cb)
 }
 
 // OnError registers fn to receive EventSource error notifications.
@@ -453,10 +450,8 @@ func (c *EventSourceClient) OnError(fn func(error)) {
 	})
 	c.errFunc = cb
 	c.hasErrFunc = true
-	es := c.es
+	c.es.Set("onerror", cb)
 	c.mu.Unlock()
-
-	es.Set("onerror", cb)
 }
 
 // Close closes the EventSource stream and releases all JS callbacks.
@@ -576,10 +571,8 @@ func (b *BroadcastBus) OnMessage(fn func([]byte)) {
 	})
 	b.msgFunc = cb
 	b.hasMsgFunc = true
-	ch := b.ch
+	b.ch.Set("onmessage", cb)
 	b.mu.Unlock()
-
-	ch.Set("onmessage", cb)
 }
 
 // Close closes the BroadcastChannel and releases its JS callback.

@@ -375,9 +375,12 @@ func TestSolidEffectsOwnersAndDIConformance(t *testing.T) {
 
 		// Disposal runs cleanups in LIFO order.
 		root.Dispose()
-		lastTwo := timeline[len(timeline)-2:]
-		if lastTwo[0] != "effctx-cleanup:2" && lastTwo[0] != "track-cleanup:2" {
+		if len(timeline) < 2 {
 			t.Fatalf("disposal cleanups missing: %v", timeline)
+		}
+		lastTwo := timeline[len(timeline)-2:]
+		if lastTwo[0] != "effctx-cleanup:2" || lastTwo[1] != "track-cleanup:2" {
+			t.Fatalf("disposal cleanups not in LIFO order: got lastTwo=%v full=%v", lastTwo, timeline)
 		}
 	})
 

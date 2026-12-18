@@ -549,3 +549,40 @@ func TestServeAssetETagCachingAndServeContent(t *testing.T) {
 		t.Errorf("expected cached GET reads (%d) < miss reads (%d)", got, readsOnMiss)
 	}
 }
+
+func TestHandlerClearsWriteDeadlineOnReturn(t *testing.T) {
+	mux := router.New()
+	mux.Handle("/", func(context.Context, *router.Context) h.Node {
+		return h.Div(h.T("hello"))
+	})
+	a := New(mux)
+
+	for _, tc := range []struct {
+		name string
+		mode SSRMode
+	}{
+		{name: "SSRCSR", mode: SSRCSR},
+		{name: "SSRBuffered", mode: SSRBuffered},
+		{name: "SSRStream", mode: SSRStream},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := a.Handler(WithSSRMode(tc.mode))
+			dtw := &deadlineTrackingWriter{ResponseRecorder: httptest.NewRecorder()}
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			handler.ServeHTTP(dtw, req)
+			if dtw.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", dtw.Code)
+			}
+			if len(dtw.deadlines) < 2 {
+				t.Fatalf("expected at least 2 SetWriteDeadline calls (set + clear), got %d", len(dtw.deadlines))
+			}
+			if dtw.deadlines[0].IsZero() {
+				t.Errorf("expected first deadline to be non-zero")
+			}
+			last := dtw.deadlines[len(dtw.deadlines)-1]
+			if !last.IsZero() {
+				t.Errorf("expected final SetWriteDeadline to clear deadline to zero time, got %v", last)
+			}
+		})
+	}
+}

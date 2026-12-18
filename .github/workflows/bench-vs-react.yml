@@ -98,6 +98,12 @@ jobs:
             --compare=bench/vs-react/results-compare.json \
             --strict-2x=${{ inputs.strict_2x == true }}
 
+      - name: Enforce mount regression gate against baseline
+        run: |
+          go run ./scripts/ci bench-gate \
+            --baseline=bench/vs-react/baseline.json \
+            --results=bench/vs-react/results-compare.json
+
       - name: Upload results-compare.json artifact
         if: always()
         uses: actions/upload-artifact@v4

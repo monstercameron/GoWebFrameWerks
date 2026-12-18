@@ -218,6 +218,7 @@ func (s *StoredSignal[T]) Remove() {
 func (s *StoredSignal[T]) applyRemote(raw string, removed bool) {
 	if removed {
 		s.Signal.Set(s.def)
+		s.errSig.Set(nil)
 		return
 	}
 	val, _, err := decodeStored(raw, s.def, s.codec, s.hasVer, s.ver, s.mig)

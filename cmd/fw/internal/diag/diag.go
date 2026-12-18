@@ -196,6 +196,7 @@ func ParseGoTestJSON(raw []byte) (TestSummary, []Diagnostic) {
 	var sum TestSummary
 	var diags []Diagnostic
 	outputs := make(map[string][]string)
+	pkgFailedTests := make(map[string]bool)
 
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -211,7 +212,7 @@ func ParseGoTestJSON(raw []byte) (TestSummary, []Diagnostic) {
 		key := ev.Package + "::" + ev.Test
 		switch ev.Action {
 		case "output":
-			if ev.Test != "" && ev.Output != "" {
+			if ev.Output != "" {
 				outputs[key] = append(outputs[key], ev.Output)
 			}
 		case "pass":
@@ -227,6 +228,7 @@ func ParseGoTestJSON(raw []byte) (TestSummary, []Diagnostic) {
 		case "fail":
 			if ev.Test != "" {
 				sum.Failed++
+				pkgFailedTests[ev.Package] = true
 				body := strings.TrimSpace(strings.Join(outputs[key], ""))
 				diags = append(diags, Diagnostic{
 					Code:     "FW-TEST-FAIL",
@@ -234,8 +236,24 @@ func ParseGoTestJSON(raw []byte) (TestSummary, []Diagnostic) {
 					Message:  fmt.Sprintf("%s (%s): %s", ev.Test, ev.Package, compactTestOutput(body)),
 					Hint:     "Re-run the failing test with -v to inspect full output.",
 				})
-			} else if ev.Elapsed > sum.Elapsed {
-				sum.Elapsed = ev.Elapsed
+			} else {
+				if ev.Elapsed > sum.Elapsed {
+					sum.Elapsed = ev.Elapsed
+				}
+				if !pkgFailedTests[ev.Package] {
+					sum.Failed++
+					body := strings.TrimSpace(strings.Join(outputs[ev.Package+"::"], ""))
+					msg := fmt.Sprintf("package %s failed", ev.Package)
+					if body != "" {
+						msg = fmt.Sprintf("package %s: %s", ev.Package, compactTestOutput(body))
+					}
+					diags = append(diags, Diagnostic{
+						Code:     "FW-TEST-FAIL",
+						Severity: "error",
+						Message:  msg,
+						Hint:     "Re-run go test on this package to inspect build or TestMain failure output.",
+					})
+				}
 			}
 		}
 	}
@@ -304,8 +322,8 @@ func ClassifyStack(raw string) StackBuckets {
 
 func parseStackLocation(loc string) (string, int, bool) {
 	// Format: /path/to/file.go:123 +0x45
-	if spaceIdx := strings.IndexByte(loc, ' '); spaceIdx >= 0 {
-		loc = loc[:spaceIdx]
+	if offIdx := strings.LastIndex(loc, " +0x"); offIdx >= 0 {
+		loc = loc[:offIdx]
 	}
 	colonIdx := strings.LastIndexByte(loc, ':')
 	if colonIdx <= 0 {

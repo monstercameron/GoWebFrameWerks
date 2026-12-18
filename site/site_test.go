@@ -5,8 +5,12 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/parallel"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -106,5 +110,77 @@ func TestSiteParallelTasksRunAndVerifyChecksum(t *testing.T) {
 	}
 	if len(digest) != 64 {
 		t.Fatalf("len(digest) = %d, want 64", len(digest))
+	}
+}
+
+func TestDemo10WorkerTelemetryMatchesPoolWorkerCount(t *testing.T) {
+	for _, wantWorkers := range []int{1, 3} {
+		pool := parallel.NewPool(siteParallelReg, parallel.WithMaxWorkers(wantWorkers), parallel.WithWarmWorkers(wantWorkers))
+		if got := pool.WorkerCount(); got != wantWorkers {
+			_ = pool.Close()
+			t.Fatalf("pool.WorkerCount() = %d, want %d", got, wantWorkers)
+		}
+		ctx, owner := rx.NewRootContext(context.Background())
+		ctx = rx.Provide(ctx, sitePoolKey, pool)
+		ctx = pool.BindRuntime(ctx)
+		html := app.RenderNodeSSR(ctx, renderDemo10Parallel(ctx), nil, nil, nil)
+		owner.Dispose()
+		_ = pool.Close()
+
+		for i := 0; i < wantWorkers; i++ {
+			rowID := "worker-" + string(rune('0'+i))
+			if !strings.Contains(html, rowID) {
+				t.Fatalf("workers=%d: expected telemetry row %q in rendered HTML", wantWorkers, rowID)
+			}
+		}
+		extraID := "worker-" + string(rune('0'+wantWorkers))
+		if strings.Contains(html, extraID) {
+			t.Fatalf("workers=%d: unexpected extra telemetry row %q in rendered HTML", wantWorkers, extraID)
+		}
+	}
+}
+
+func TestSiteStaticStrictCSPAndDocsURL(t *testing.T) {
+	if !strings.HasSuffix(docsURL, "/tree/main/docs") {
+		t.Fatalf("docsURL = %q, want suffix /tree/main/docs", docsURL)
+	}
+
+	htmlFiles := []string{
+		filepath.Join("static", "index.html"),
+		filepath.Join("static", "scale", "index.html"),
+	}
+	for _, p := range htmlFiles {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		s := string(raw)
+		if strings.Contains(s, "<style") {
+			t.Errorf("%s contains inline <style> tag", p)
+		}
+		if strings.Contains(s, "<script>") {
+			t.Errorf("%s contains inline <script> tag", p)
+		}
+		if !strings.Contains(s, `href="./boot.css"`) || !strings.Contains(s, `src="./boot.js"`) {
+			t.Errorf("%s missing external ./boot.css or ./boot.js", p)
+		}
+	}
+
+	bootFiles := []string{
+		filepath.Join("static", "boot.js"),
+		filepath.Join("static", "scale", "boot.js"),
+	}
+	for _, p := range bootFiles {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		s := string(raw)
+		if strings.Contains(s, "createObjectURL") || strings.Contains(s, "new Blob") {
+			t.Errorf("%s still uses Blob URLs for workers", p)
+		}
+		if !strings.Contains(s, `"./worker.js"`) {
+			t.Errorf("%s missing ./worker.js reference", p)
+		}
 	}
 }

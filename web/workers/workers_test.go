@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"sync"
 	"testing"
 	"testing/synctest"
 )
@@ -178,4 +179,33 @@ func TestSpawnContextCancellation(t *testing.T) {
 			t.Fatalf("SpawnShared(canceled) err = %v, want context.Canceled", err)
 		}
 	})
+}
+
+func TestConcurrentCloseAndTerminateRace(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		wCtx, wCancel := context.WithCancel(context.Background())
+		w, err := Spawn(wCtx, "/worker.js", Options{Name: "race"})
+		if err != nil {
+			t.Fatalf("Spawn err = %v", err)
+		}
+
+		sCtx, sCancel := context.WithCancel(context.Background())
+		sw, err := SpawnShared(sCtx, "/shared.js", "race")
+		if err != nil {
+			t.Fatalf("SpawnShared err = %v", err)
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(8)
+		go func() { defer wg.Done(); wCancel() }()
+		go func() { defer wg.Done(); w.Terminate() }()
+		go func() { defer wg.Done(); w.Terminate() }()
+		go func() { defer wg.Done(); _ = w.Post([]byte("x"), false) }()
+
+		go func() { defer wg.Done(); sCancel() }()
+		go func() { defer wg.Done(); sw.Close() }()
+		go func() { defer wg.Done(); sw.Close() }()
+		go func() { defer wg.Done(); sw.Port().Close() }()
+		wg.Wait()
+	}
 }

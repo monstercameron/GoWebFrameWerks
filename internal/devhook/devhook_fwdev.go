@@ -4,6 +4,7 @@ package devhook
 
 import (
 	"encoding/json"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -169,8 +170,20 @@ func RestoreSignalsJSON(raw []byte) int {
 			continue
 		}
 		var val any
-		if err := json.Unmarshal(cell.Value, &val); err != nil {
-			continue
+		var cur any
+		if entry.Get != nil {
+			cur = entry.Get()
+		}
+		if t := reflect.TypeOf(cur); t != nil {
+			ptr := reflect.New(t)
+			if err := json.Unmarshal(cell.Value, ptr.Interface()); err != nil {
+				continue
+			}
+			val = ptr.Elem().Interface()
+		} else {
+			if err := json.Unmarshal(cell.Value, &val); err != nil {
+				continue
+			}
 		}
 		if entry.Set(val) {
 			restored++

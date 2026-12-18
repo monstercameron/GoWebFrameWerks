@@ -1,0 +1,200 @@
+# 14 — Chrome DevTools, Replay & Debugging Guide
+
+GoWebFrameWerks gives you full browser-native debugging, stripped-Wasm crash symbolication, and deterministic bug-report replay — with **zero bytes of debug overhead** in default and production builds.
+
+---
+
+## 1. Enabling `-tags fwdev` (Zero Cost in Production)
+
+Package `devtools` (`github.com/monstercameron/GoWebFrameWerks/devtools`) uses build-tag separation:
+
+- **Default and `-tags production` builds (`!fwdev`):** Every function in `devtools` (`Install`, `Memory`, `TraceSpan`, `TraceMarker`, `Signals`, etc.) compiles to an empty inlineable no-op contributing **0 bytes** to your production `.wasm`.
+- **Development builds (`-tags fwdev`, enabled automatically by `fw dev`):** Wiring `app.WithOnMount(devtools.Install)` installs Chrome Performance custom tracks, Console custom formatters, and the `window.__FW_DEVTOOLS__` inspector bridge.
+
+```go
+package debugguide
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/devtools"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func CounterView(ctx context.Context) h.Node {
+	// .DevKey registers this signal in __FW_DEVTOOLS__.signals() under -tags fwdev.
+	count := rx.New(0).DevKey("counter.value")
+	return h.Main(
+		h.P(h.T("Count: "), h.Span(h.BindInt(count.Get))),
+		h.Button(
+			h.Type("button"),
+			h.Click(func() {
+				start := devtools.NowMs()
+				count.Update(func(n int) int { return n + 1 })
+				devtools.TraceSpan("User", "counter.increment", "primary", start, "clicked +1")
+			}),
+			h.T("+1"),
+		),
+	)
+}
+
+func BootClient() {
+	// Safe to leave in production code: compiles to 0 bytes without -tags fwdev.
+	_ = app.Mount("#app", CounterView, app.WithOnMount(devtools.Install))
+}
+```
+
+To build a standalone Wasm bundle with DevTools hooks enabled manually:
+
+```bash
+GOOS=js GOARCH=wasm go build -tags fwdev -o dist/app.wasm ./client
+```
+
+---
+
+## 2. Chrome Performance Panel Custom Tracks (`GoWebFrameWerks`)
+
+When built with `-tags fwdev`, GoWebFrameWerks emits Chrome User Timing `devtools` track entries grouped under **`GoWebFrameWerks`** (`devtools.TrackGroup`):
+
+1. Open **Chrome DevTools -> Performance** and click **Record**.
+2. Interact with your application and stop recording.
+3. Expand the **`GoWebFrameWerks`** track group to inspect:
+   - Reactive flush spans and causal update durations
+   - Mount and SSR hydration spans
+   - Parallel worker dispatches
+   - Go GC pause markers alongside Blink layout/paint frames
+   - Any custom app spans (`devtools.TraceSpan`) or markers (`devtools.TraceMarker`)
+
+Toggle Chrome Performance track emission at runtime without rebuilding via `devtools.SetPerfTracksEnabled(false)` or `__FW_DEVTOOLS__.perfTracks(false)`.
+
+---
+
+## 3. Custom Console Formatters (`window.devtoolsFormatters`)
+
+`devtools.Install` registers a custom object formatter on `window.devtoolsFormatters` that pretty-prints GoWebFrameWerks objects (`fw.signal`, `fw.owner`, `fw.span`, `fw.memory`) with color-coded badges and expandable trees directly in Chrome's Console.
+
+**One-time Chrome setup:**
+1. Open Chrome DevTools -> **Settings (gear icon)** -> **Preferences**.
+2. Under **Console**, check **Enable custom formatters**.
+
+Once enabled, logging the output of `__FW_DEVTOOLS__.inspect($0)`, `__FW_DEVTOOLS__.signals()`, or `__FW_DEVTOOLS__.memory()` renders structured GoWebFrameWerks cards instead of raw JS objects.
+
+---
+
+## 4. `window.__FW_DEVTOOLS__` Console Reference
+
+Run these helpers directly in the Chrome DevTools Console while running `fw dev` or `-tags fwdev`:
+
+| Console Command | What It Does |
+| --- | --- |
+| `__FW_DEVTOOLS__.inspect($0)` | Inspects the DOM element currently selected in Chrome's **Elements** panel (`$0`), showing its owning `*rx.Owner` ID, parent ID, binding count, and registered signals. |
+| `__FW_DEVTOOLS__.memory()` | Returns a live Go runtime + Wasm linear memory snapshot (`heapAllocBytes`, `heapSysBytes`, `heapObjects`, `wasmLinearBytes`, `numGC`, `lastGCPauseUs`, `goroutines`). |
+| `__FW_DEVTOOLS__.traceUpdates(true)` | Flashes a visual highlight overlay on every DOM node mutated by a reactive binding (pass `false` to disable). |
+| `__FW_DEVTOOLS__.signals()` | Lists every signal tagged with `.DevKey("...")`, sorted deterministically by key with type tag and current value. |
+| `__FW_DEVTOOLS__.setSignal("counter.value", 42)` | Mutates a dev-keyed signal live from the Console to test edge states immediately. |
+| `__FW_DEVTOOLS__.causalTrace()` | Prints the recent reactive causal transaction ring buffer (which signal write triggered which memo/effect). |
+| `__FW_DEVTOOLS__.perfTrace()` | Returns recorded `PerfSpan` entries from the ring buffer (clear with `__FW_DEVTOOLS__.resetPerfTrace()`). |
+| `__FW_DEVTOOLS__.highlight($0)` | Briefly outlines a DOM element in the viewport. |
+| `__FW_DEVTOOLS__.lastError()` | Returns the most recent structured error envelope captured by the runtime. |
+| `__FW_DEVTOOLS__.help()` | Prints a quick summary of all available inspector methods. |
+
+---
+
+## 5. Symbolicating Stripped Production Wasm Panics (`fw symbolicate`)
+
+Production Wasm binaries built with `-ldflags="-s -w"` and `wasm-opt` strip DWARF debug info to save hundreds of kilobytes, turning browser panic traces into raw Wasm function indices (`wasm-function[1482]:0x4a2f1`).
+
+Keep the unstripped binary or symbol map emitted by `fw release` in your CI artifact store (never deploy the symbol map publicly), and translate any user crash stack back to exact Go `package.Func` and `file.go:line` frames with `fw symbolicate`:
+
+```bash
+# Symbolicate from a saved stack trace file using an unstripped .wasm or .sym file:
+fw symbolicate --wasm dist/app.unstripped.wasm --stack crash.txt
+
+# Or pass a generated symbol map with --sym and emit structured JSON:
+fw symbolicate --sym dist/app.wasm.sym --stack crash.txt --json
+
+# Or pipe the browser console stack trace via stdin:
+cat crash.txt | fw symbolicate --sym dist/app.wasm.sym
+```
+
+---
+
+## 6. Deterministic Bug-Report Replay (`replay/` & MCP Tools)
+
+Package `replay` (`github.com/monstercameron/GoWebFrameWerks/replay`) records user interactions and runtime transitions into a compact, zero-`reflect`, deterministic `.fwreplay.json` session that replays bit-for-bit inside headless `testkit` — turning production bug reports directly into Go regression tests.
+
+### Recording & Replaying a Session in Go
+
+```go
+package debugguide
+
+import (
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/replay"
+)
+
+func RecordBugSession() ([]byte, error) {
+	rec := replay.NewRecorder(
+		"/",
+		replay.WithAppVersion("1.0.0"),
+		replay.WithLocale("en"),
+		replay.WithSeed(42),
+	)
+	rec.RecordInput("testid:title-input", "Ship v1.0")
+	rec.RecordClick("testid:save-btn")
+	rec.RecordTimerAdvance(250)
+	return replay.EncodeJSON(rec.Snapshot())
+}
+
+func ReplayAndGenerateTest(t *testing.T, a *app.App, raw []byte) string {
+	sess, err := replay.DecodeJSON(raw)
+	if err != nil {
+		t.Fatalf("decode replay: %v", err)
+	}
+	res := replay.Run(t, a, sess)
+	if res.Error != nil {
+		t.Fatalf("replay failed at hash %s: %v", res.FinalDOMHash, res.Error)
+	}
+	// Produces gofmt-formatted Go testkit code with env.AssertNoLeaks():
+	return replay.GenerateRegressionTest("myapp_test", "TestBug42Regression", sess)
+}
+```
+
+Supported deterministic event kinds (`replay.EventKind`): `click`, `input`, `submit`, `navigate`, `timer_advance`, `signal_set`, `rpc_response`, `online`, and `reduced_motion`. Every step computes a 64-bit FNV-1a DOM snapshot hash (`replay.HashDOM`) so regressions are caught at the exact diverging step.
+
+### Turning Bug Reports into Tests via MCP (`fw mcp`)
+
+When working with an AI coding agent connected to `fw mcp`, two read-only MCP tools automate replay triage safely within `os.Root`:
+
+- **`fw_replay_inspect`:** Validates and summarizes a project-scoped `.fwreplay.json` file (format version, initial URL/locale, step count, step timeline, `expectedError`, and `expectedDOMHash`).
+- **`fw_replay_to_test`:** Accepts either a project-scoped `path` or inline `sessionJson` (plus optional `packageName` and `testName`) and returns a `gofmt`-formatted, runnable `testkit` Go regression test preview with `env.AssertNoLeaks()`.
+
+---
+
+## 7. Daily `fw vet` + `testkit` Debugging Workflow
+
+When diagnosing any bug, follow this fast, deterministic loop before reaching for a browser:
+
+1. **Run static checks first:**
+   ```bash
+   fw vet --json
+   ```
+   Catches package-level mutable signals (`FW-VET-GLOBAL-SIGNAL`), SSR-skipped effects (`FW-VET-EFFECT-SSR`), missing `<tbody>` hydration mismatches (`FW-VET-TABLE-TBODY`), accidental heavy Wasm imports (`FW-VET-BANNED-WASM-IMPORT`), and worker closure captures (`FW-VET-PARALLEL-CLOSURE`).
+2. **Reproduce deterministically in `testkit`:**
+   Use `env.HydrateSSR(path)` (or `testkit.RoundTripHydrate` / `testkit.RoundTripHydrateMismatch`), deterministic `testkit.MockQuery` / `testkit.DeferredAction`, `env.Clock().Advance(...)`, and `defer env.AssertNoLeaks()` (`FW-CONC-LEAK`) so the bug reproduces in milliseconds under `go test -race`.
+3. **Inspect live browser behavior with `-tags fwdev`:**
+   Run `fw dev`, open Chrome DevTools, enable `__FW_DEVTOOLS__.traceUpdates(true)`, record a Performance trace under the `GoWebFrameWerks` track group, and inspect DOM owners via `__FW_DEVTOOLS__.inspect($0)`.
+4. **Look up any `FW-*` code immediately:**
+   Check [error-codes.md](error-codes.md) or query the MCP tool `fw_error_code_lookup` for exact root causes and remediations.
+5. **Lock in the fix with the full verification gate:**
+   ```bash
+   fw check
+   ```
+
+---
+
+**Previous:** [&larr; 13 — Performance &amp; Scaling Playbook](13-performance-and-scaling-playbook.md) &middot; **Up:** [Documentation Index](README.md)

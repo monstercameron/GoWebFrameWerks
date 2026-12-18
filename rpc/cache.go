@@ -63,11 +63,12 @@ type invalidationListener struct {
 // QueryCache stores per-runtime cached query responses, in-flight deduplication
 // flights, and invalidation subscriptions.
 type QueryCache struct {
-	mu        sync.Mutex
-	entries   map[cacheKey]cacheEntry
-	inflight  map[cacheKey]*inflightCall
-	listeners map[string][]invalidationListener
-	nextID    uint64
+	mu         sync.Mutex
+	entries    map[cacheKey]cacheEntry
+	inflight   map[cacheKey]*inflightCall
+	listeners  map[string][]invalidationListener
+	nextID     uint64
+	generation uint64
 }
 
 // NewQueryCache constructs an isolated QueryCache.
@@ -107,6 +108,7 @@ func (c *QueryCache) Clear() {
 		return
 	}
 	c.mu.Lock()
+	c.generation++
 	clear(c.entries)
 	clear(c.listeners)
 	for k, fl := range c.inflight {
@@ -141,7 +143,7 @@ func (c *QueryCache) peek(proc, input string, now time.Time) (any, cacheEntrySta
 	return entry.val, cacheEntryStale
 }
 
-func (c *QueryCache) store(m *procMeta, input string, val any, now time.Time) {
+func (c *QueryCache) store(m *procMeta, input string, val any, now time.Time, gen uint64) {
 	if m.staleTime <= 0 && !m.swr && m.cacheTTL <= 0 {
 		return
 	}
@@ -158,10 +160,12 @@ func (c *QueryCache) store(m *procMeta, input string, val any, now time.Time) {
 		return
 	}
 	c.mu.Lock()
-	c.entries[cacheKey{proc: m.name, input: input}] = cacheEntry{
-		val:       val,
-		staleAt:   staleAt,
-		expiresAt: expiresAt,
+	if gen == c.generation {
+		c.entries[cacheKey{proc: m.name, input: input}] = cacheEntry{
+			val:       val,
+			staleAt:   staleAt,
+			expiresAt: expiresAt,
+		}
 	}
 	c.mu.Unlock()
 }
@@ -182,9 +186,12 @@ func (c *QueryCache) getOrFetch(ctx context.Context, m *procMeta, input string, 
 	}
 
 	if m.noDedup {
+		c.mu.Lock()
+		gen := c.generation
+		c.mu.Unlock()
 		val, err := fetcher(ctx)
 		if err == nil {
-			c.store(m, input, val, time.Now())
+			c.store(m, input, val, time.Now(), gen)
 		}
 		return val, err
 	}
@@ -217,6 +224,7 @@ func (c *QueryCache) doDedup(ctx context.Context, m *procMeta, input string, fet
 			cancel: cancel,
 			done:   make(chan struct{}),
 		}
+		gen := c.generation
 		c.inflight[key] = fl
 		c.mu.Unlock()
 
@@ -224,7 +232,7 @@ func (c *QueryCache) doDedup(ctx context.Context, m *procMeta, input string, fet
 			defer cancel()
 			val, err := fetcher(flightCtx)
 			if err == nil {
-				c.store(m, input, val, time.Now())
+				c.store(m, input, val, time.Now(), gen)
 			}
 
 			c.mu.Lock()

@@ -745,3 +745,118 @@ func TestForFLIPMidExitReadoptionPreservesNewRow(t *testing.T) {
 		t.Fatal("expected single MotionPreference watcher to disable FLIP reads when reduced=true")
 	}
 }
+
+func TestSpringSignalNonFiniteGuards(t *testing.T) {
+	// normalizeSpringConfig rejects NaN and +/-Inf across all fields.
+	nonFinite := []float64{math.NaN(), math.Inf(1), math.Inf(-1)}
+	for _, nf := range nonFinite {
+		got := normalizeSpringConfig(SpringConfig{
+			Stiffness: nf,
+			Damping:   nf,
+			Mass:      nf,
+			Precision: nf,
+		})
+		if got != SpringDefault {
+			t.Fatalf("normalizeSpringConfig(%v) = %+v, want %+v", nf, got, SpringDefault)
+		}
+	}
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	sched := graphics.NewFrameScheduler()
+	ctx = WithFrameScheduler(ctx, sched)
+
+	// NewSpringSignal defaults non-finite initial target to 0.
+	for _, nf := range nonFinite {
+		tSig := rx.New(nf)
+		s := NewSpringSignal(ctx, SpringDefault, tSig.Get)
+		if got := s.Peek(); got != 0 || math.IsNaN(got) || math.IsInf(got, 0) {
+			t.Fatalf("NewSpringSignal(%v) initial = %v, want 0", nf, got)
+		}
+		if !s.Settled(rx.Untracked()) {
+			t.Fatalf("NewSpringSignal(%v) should start settled", nf)
+		}
+	}
+
+	// onTargetChange, SetVelocity, Snap, and Step ignore non-finite inputs.
+	target := rx.New(10.0)
+	spring := NewSpringSignal(ctx, SpringDefault, target.Get)
+
+	for _, nf := range nonFinite {
+		target.Set(nf)
+		if got := spring.Peek(); got != 10.0 {
+			t.Fatalf("target.Set(%v) corrupted pos to %v", nf, got)
+		}
+		if !spring.Settled(rx.Untracked()) {
+			t.Fatalf("target.Set(%v) unsettled spring", nf)
+		}
+
+		spring.SetVelocity(nf)
+		if !spring.Settled(rx.Untracked()) || sched.ActiveCount() != 0 {
+			t.Fatalf("SetVelocity(%v) unsettled spring or subscribed", nf)
+		}
+
+		spring.Snap(nf)
+		if got := spring.Peek(); got != 10.0 {
+			t.Fatalf("Snap(%v) corrupted pos to %v", nf, got)
+		}
+
+		spring.Step(nf)
+		if got := spring.Peek(); got != 10.0 {
+			t.Fatalf("Step(%v) corrupted pos to %v", nf, got)
+		}
+	}
+
+	// Also guard Step(NaN/Inf) while unsettled mid-flight.
+	target.Set(100.0)
+	spring.Step(16.0)
+	midPos := spring.Peek()
+	for _, nf := range nonFinite {
+		spring.Step(nf)
+		if got := spring.Peek(); got != midPos || math.IsNaN(got) || math.IsInf(got, 0) {
+			t.Fatalf("mid-flight Step(%v) corrupted pos: got %v, want %v", nf, got, midPos)
+		}
+	}
+
+	// Reduced-motion path also ignores non-finite targets.
+	reduced := rx.New(true)
+	rCtx := WithReducedMotion(ctx, reduced)
+	rTarget := rx.New(25.0)
+	rSpring := NewSpringSignal(rCtx, SpringDefault, rTarget.Get)
+	for _, nf := range nonFinite {
+		rTarget.Set(nf)
+		if got := rSpring.Peek(); got != 25.0 {
+			t.Fatalf("reduced-motion target.Set(%v) corrupted pos to %v", nf, got)
+		}
+	}
+
+	// Concurrent non-finite and finite operations stay race-free and finite.
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			spring.SetVelocity(math.NaN())
+			spring.SetVelocity(50)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			spring.Step(math.NaN())
+			spring.Step(16)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			spring.Snap(math.Inf(1))
+			spring.Snap(float64(i))
+		}
+	}()
+	wg.Wait()
+	if got := spring.Peek(); math.IsNaN(got) || math.IsInf(got, 0) {
+		t.Fatalf("spring position became non-finite: %v", got)
+	}
+}

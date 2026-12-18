@@ -2,6 +2,7 @@ package devtools_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/devtools"
@@ -195,4 +196,18 @@ func TestDevtoolsDefaultAndFWDev(t *testing.T) {
 	if devtools.LastError() != nil {
 		t.Fatal("RecordLastError(nil) did not clear lastError")
 	}
+}
+
+func TestDevtoolsConcurrentInstall(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithCancel(context.Background())
+			devtools.Install(ctx)
+			cancel()
+		}()
+	}
+	wg.Wait()
 }

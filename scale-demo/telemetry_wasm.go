@@ -7,9 +7,21 @@ import (
 	"runtime"
 	"sync"
 	"syscall/js"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
+
+func nowMs() float64 {
+	perf := js.Global().Get("performance")
+	if !perf.IsUndefined() && !perf.IsNull() {
+		nowFn := perf.Get("now")
+		if nowFn.Type() == js.TypeFunction {
+			return perf.Call("now").Float()
+		}
+	}
+	return float64(time.Now().UnixNano()) / 1e6
+}
 
 func readWasmLinearBytes() uint64 {
 	mem := js.Global().Get("__FW_WASM_MEMORY__")
@@ -37,7 +49,7 @@ func readWasmLinearBytes() uint64 {
 	return uint64(v)
 }
 
-func readTelemetryNow(frameDeltaMs float64, history []float64) TelemetrySnapshot {
+func readTelemetryNow(acc *telemetryAccumulator, frameDeltaMs float64, history []float64) TelemetrySnapshot {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 
@@ -69,19 +81,25 @@ func readTelemetryNow(frameDeltaMs float64, history []float64) TelemetrySnapshot
 		cp = []float64{dt, dt}
 	}
 
+	maxFrameMs, droppedFrames, lastGCWallMs := acc.Snapshot(ms.NumGC, dt, lastPauseMs)
+
 	return TelemetrySnapshot{
 		HeapAllocBytes:  ms.HeapAlloc,
 		HeapSysBytes:    ms.HeapSys,
 		NumGC:           ms.NumGC,
 		LastGCPauseMs:   lastPauseMs,
+		LastGCWallMs:    lastGCWallMs,
+		GCCPUPct:        ms.GCCPUFraction * 100.0,
 		WasmLinearBytes: linear,
 		FrameDeltaMs:    dt,
+		MaxFrameMs:      maxFrameMs,
+		DroppedFrames:   droppedFrames,
 		FPS:             fps,
 		FrameHistory:    cp,
 	}
 }
 
-func startTelemetryLoop(ctx context.Context, onSample func(TelemetrySnapshot)) {
+func startTelemetryLoop(ctx context.Context, acc *telemetryAccumulator, onSample func(TelemetrySnapshot)) {
 	if onSample == nil {
 		return
 	}
@@ -99,7 +117,7 @@ func startTelemetryLoop(ctx context.Context, onSample func(TelemetrySnapshot)) {
 	)
 
 	// Emit immediate initial telemetry snapshot before first rAF tick.
-	onSample(readTelemetryNow(emaDelta, []float64{16.6, 16.6}))
+	onSample(readTelemetryNow(acc, emaDelta, []float64{16.6, 16.6}))
 
 	g := js.Global()
 	reqRAF := g.Get("requestAnimationFrame")
@@ -127,6 +145,7 @@ func startTelemetryLoop(ctx context.Context, onSample func(TelemetrySnapshot)) {
 			if dt > 250 {
 				dt = 250
 			}
+			acc.ObserveFrame(dt)
 			emaDelta = emaDelta*0.82 + dt*0.18
 			if len(ring) < 48 {
 				ring = append(ring, dt)
@@ -151,7 +170,7 @@ func startTelemetryLoop(ctx context.Context, onSample func(TelemetrySnapshot)) {
 		mu.Unlock()
 
 		if emitNow {
-			onSample(readTelemetryNow(snapDelta, snapHist))
+			onSample(readTelemetryNow(acc, snapDelta, snapHist))
 		}
 		return nil
 	})

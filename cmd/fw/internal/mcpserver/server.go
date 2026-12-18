@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
@@ -52,11 +53,12 @@ type asyncJob struct {
 
 // Server is the GoWebFrameWerks MCP server.
 type Server struct {
-	opts       Options
-	leases     *leaseManager
-	tools      map[string]toolDef
-	toolOrder  []string
-	stdioLease string
+	opts               Options
+	leases             *leaseManager
+	tools              map[string]toolDef
+	toolOrder          []string
+	stdioLease         string
+	stdioRenewInterval time.Duration
 
 	mu          sync.Mutex
 	jobs        map[string]*asyncJob
@@ -91,6 +93,7 @@ func New(opts Options) *Server {
 	s.registerRecordingTools()
 	s.registerI18nAndParallelTools()
 	s.registerExtendedTools()
+	s.registerReplayTools()
 	return s
 }
 
@@ -131,9 +134,43 @@ func (s *Server) ServeStdio(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
 	s.stdioLease = lease.LeaseID
+	renewInterval := s.stdioRenewInterval
+	s.mu.Unlock()
+	if renewInterval <= 0 {
+		renewInterval = time.Duration(maxLeaseTTLSec/2) * time.Second
+	}
+	renewCtx, cancelRenew := context.WithCancel(ctx)
+	renewStopped := make(chan struct{})
+	go func() {
+		defer close(renewStopped)
+		ticker := time.NewTicker(renewInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-renewCtx.Done():
+				return
+			case <-ticker.C:
+				s.mu.Lock()
+				sid := s.stdioLease
+				s.mu.Unlock()
+				if sid != "" {
+					_, _, _ = s.leases.Renew(sid, maxLeaseTTLSec)
+				}
+			}
+		}
+	}()
 	defer func() {
-		_ = s.leases.Release(s.stdioLease)
+		cancelRenew()
+		<-renewStopped
+		s.mu.Lock()
+		sid := s.stdioLease
+		s.stdioLease = ""
+		s.mu.Unlock()
+		if sid != "" {
+			_ = s.leases.Release(sid)
+		}
 	}()
 
 	var writeMu sync.Mutex
@@ -335,8 +372,19 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 		dryRunExempt := td.SupportsDryRun && dryRun
 		if td.Mutates && !dryRunExempt {
 			leaseID, _ := p.Arguments["leaseId"].(string)
-			if leaseID == "" && s.stdioLease != "" {
-				leaseID = s.stdioLease
+			s.mu.Lock()
+			stdioLeaseID := s.stdioLease
+			s.mu.Unlock()
+			if leaseID == "" && stdioLeaseID != "" {
+				leaseID = stdioLeaseID
+				if _, err, code := s.leases.Renew(leaseID, maxLeaseTTLSec); err != nil && code == CodeLeaseRequired {
+					if renewed, acqErr, _ := s.leases.Acquire("stdio", "fw mcp stdio session", maxLeaseTTLSec); acqErr == nil {
+						s.mu.Lock()
+						s.stdioLease = renewed.LeaseID
+						s.mu.Unlock()
+						leaseID = renewed.LeaseID
+					}
+				}
 			}
 			if code, err := s.leases.Require(leaseID); err != nil {
 				return nil, &rpcError{Code: code, Message: err.Error()}
@@ -433,7 +481,9 @@ func (s *Server) currentConfig() (config.Config, string, error) {
 			return cfg, config.Revision(cfg), nil
 		}
 	}
+	s.mu.Lock()
 	cfg := s.opts.Config
+	s.mu.Unlock()
 	if cfg.SchemaVersion == 0 {
 		cfg = config.Default()
 	}
@@ -444,12 +494,14 @@ func (s *Server) saveConfig(cfg config.Config) (string, error) {
 	if err := config.Validate(cfg); err != nil {
 		return "", err
 	}
-	s.opts.Config = cfg
 	if s.opts.ProjectDir != "" {
 		if err := config.Save(filepath.Join(s.opts.ProjectDir, "fw.json"), cfg); err != nil {
 			return "", err
 		}
 	}
+	s.mu.Lock()
+	s.opts.Config = cfg
+	s.mu.Unlock()
 	return config.Revision(cfg), nil
 }
 

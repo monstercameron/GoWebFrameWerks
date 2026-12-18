@@ -236,6 +236,107 @@ func TestSignalSnapshotRestore(t *testing.T) {
 	}
 }
 
+func TestSignalSnapshotRestoreTypedValues(t *testing.T) {
+	type profile struct {
+		Name  string `json:"name"`
+		Score int    `json:"score"`
+	}
+
+	keys := []string{"t_int", "t_int64", "t_slice", "t_struct", "t_nil_any"}
+	t.Cleanup(func() {
+		for _, k := range keys {
+			UnregisterSignal(k)
+		}
+	})
+
+	var intVal int = 42
+	var int64Val int64 = 9000000001
+	var sliceVal []string = []string{"alpha", "beta"}
+	var structVal = profile{Name: "Ada", Score: 99}
+	var anyVal any = "hello-any"
+
+	RegisterSignal("t_int",
+		func() any { return intVal },
+		func(v any) bool {
+			n, ok := v.(int)
+			if ok {
+				intVal = n
+			}
+			return ok
+		},
+		"",
+	)
+	RegisterSignal("t_int64",
+		func() any { return int64Val },
+		func(v any) bool {
+			n, ok := v.(int64)
+			if ok {
+				int64Val = n
+			}
+			return ok
+		},
+		"",
+	)
+	RegisterSignal("t_slice",
+		func() any { return sliceVal },
+		func(v any) bool {
+			s, ok := v.([]string)
+			if ok {
+				sliceVal = s
+			}
+			return ok
+		},
+		"",
+	)
+	RegisterSignal("t_struct",
+		func() any { return structVal },
+		func(v any) bool {
+			p, ok := v.(profile)
+			if ok {
+				structVal = p
+			}
+			return ok
+		},
+		"",
+	)
+	RegisterSignal("t_nil_any",
+		func() any { return anyVal },
+		func(v any) bool { anyVal = v; return true },
+		"",
+	)
+
+	snap := SnapshotSignalsJSON()
+	if len(snap) == 0 {
+		t.Fatalf("SnapshotSignalsJSON() returned empty bytes")
+	}
+
+	// Reset all signals (including untyped nil for t_nil_any and typed nil slice for t_slice).
+	intVal = 0
+	int64Val = 0
+	sliceVal = nil
+	structVal = profile{}
+	anyVal = nil
+
+	if n := RestoreSignalsJSON(snap); n != 5 {
+		t.Fatalf("RestoreSignalsJSON(snap) = %d, want 5", n)
+	}
+	if intVal != 42 {
+		t.Fatalf("intVal = %d, want 42", intVal)
+	}
+	if int64Val != 9000000001 {
+		t.Fatalf("int64Val = %d, want 9000000001", int64Val)
+	}
+	if len(sliceVal) != 2 || sliceVal[0] != "alpha" || sliceVal[1] != "beta" {
+		t.Fatalf("sliceVal = %#v, want []string{\"alpha\", \"beta\"}", sliceVal)
+	}
+	if structVal != (profile{Name: "Ada", Score: 99}) {
+		t.Fatalf("structVal = %+v, want {Name:Ada Score:99}", structVal)
+	}
+	if anyVal != "hello-any" {
+		t.Fatalf("anyVal = %#v, want \"hello-any\"", anyVal)
+	}
+}
+
 func TestEventDispatchGuard(t *testing.T) {
 	t.Cleanup(func() {
 		for InEventDispatch() {

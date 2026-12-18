@@ -258,7 +258,7 @@ func isValidEmail(s string) bool {
 // Range validates that a numeric value is within [min, max] inclusive.
 func Range[N Ordered](min, max N, msg string) FieldRule[N] {
 	return func(v N) string {
-		if v < min || v > max {
+		if !(v >= min && v <= max) {
 			return msg
 		}
 		return ""
@@ -315,7 +315,8 @@ type fieldState struct {
 
 // Form manages reactive per-field value, touched, and error signals for T.
 type Form[T any] struct {
-	mu      sync.Mutex
+	opMu    sync.Mutex // serializes SetField, TouchField, Validate, Reset, ApplyRPCError
+	mu      sync.Mutex // protects fields, order, and fieldState.dirty (never held across signal writes)
 	initial T
 	schema  *Schema[T]
 	fields  map[string]*fieldState
@@ -395,6 +396,9 @@ func (f *Form[T]) FieldTouched(name string) rx.Read[bool] {
 
 // SetField updates the field's value signal and marks it as modified.
 func (f *Form[T]) SetField(name, value string) {
+	f.opMu.Lock()
+	defer f.opMu.Unlock()
+
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(name)
 	fs.dirty = true
@@ -404,6 +408,9 @@ func (f *Form[T]) SetField(name, value string) {
 
 // TouchField marks the named field as touched.
 func (f *Form[T]) TouchField(name string) {
+	f.opMu.Lock()
+	defer f.opMu.Unlock()
+
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(name)
 	f.mu.Unlock()
@@ -415,15 +422,23 @@ func (f *Form[T]) Valid(t *rx.Track) bool {
 	return f.valid.Get(t)
 }
 
+type fieldSnapshot struct {
+	fs    *fieldState
+	dirty bool
+}
+
 // Validate runs all schema rules against current field values, updates all
 // field error signals, and returns true if the form is valid.
 func (f *Form[T]) Validate() bool {
+	f.opMu.Lock()
+	defer f.opMu.Unlock()
+
 	f.mu.Lock()
 	schema := f.schema
 	initial := f.initial
-	snapshot := make(map[string]*fieldState, len(f.fields))
+	snapshot := make(map[string]fieldSnapshot, len(f.fields))
 	for k, v := range f.fields {
-		snapshot[k] = v
+		snapshot[k] = fieldSnapshot{fs: v, dirty: v.dirty}
 	}
 	f.mu.Unlock()
 
@@ -436,10 +451,10 @@ func (f *Form[T]) Validate() bool {
 			if _, already := errs[r.name]; already {
 				continue
 			}
-			fs := snapshot[r.name]
+			snap, exists := snapshot[r.name]
 			var msg string
-			if fs != nil && fs.dirty && r.validateString != nil {
-				msg = r.validateString(fs.value.Peek())
+			if exists && snap.dirty && r.validateString != nil {
+				msg = r.validateString(snap.fs.value.Peek())
 			} else if r.validateTyped != nil {
 				msg = r.validateTyped(initial)
 			}
@@ -450,8 +465,8 @@ func (f *Form[T]) Validate() bool {
 	}
 
 	allValid := len(errs) == 0
-	for name, fs := range snapshot {
-		fs.err.Set(errs[name])
+	for name, snap := range snapshot {
+		snap.fs.err.Set(errs[name])
 	}
 	f.valid.Set(allValid)
 	return allValid
@@ -459,6 +474,9 @@ func (f *Form[T]) Validate() bool {
 
 // Reset restores all fields to their initial values and clears touched and error states.
 func (f *Form[T]) Reset() {
+	f.opMu.Lock()
+	defer f.opMu.Unlock()
+
 	f.mu.Lock()
 	snapshot := make([]*fieldState, 0, len(f.fields))
 	for _, fs := range f.fields {
@@ -490,13 +508,23 @@ func (f *Form[T]) ApplyRPCError(err error) {
 		return
 	}
 
+	f.opMu.Lock()
+	defer f.opMu.Unlock()
+
 	f.mu.Lock()
 	targets := make(map[*fieldState]string, len(fieldErrs))
 	for name, msg := range fieldErrs {
+		if msg == "" {
+			continue
+		}
 		fs := f.ensureFieldLocked(name)
 		targets[fs] = msg
 	}
 	f.mu.Unlock()
+
+	if len(targets) == 0 {
+		return
+	}
 
 	for fs, msg := range targets {
 		fs.err.Set(msg)

@@ -252,7 +252,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 	}
 
 	var rpcHandler http.Handler
-	if a.rpcProv != nil {
+	if a.hasRPCProvider() {
 		reg := a.RPCRegistry()
 		reg.ValidateCompleteness()
 		rpcOpts := []rpc.HTTPHandlerOption{
@@ -353,6 +353,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if cfg.ssrMode == SSRCSR {
 			rc := http.NewResponseController(w)
 			_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			defer func() {
+				_ = rc.Flush()
+				_ = rc.SetWriteDeadline(time.Time{})
+			}()
 			htmlOut := a.renderCSRShell(ctx, r, nonce, assets)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
@@ -366,6 +370,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if cfg.ssrMode == SSRBuffered {
 			rc := http.NewResponseController(w)
 			_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			defer func() {
+				_ = rc.Flush()
+				_ = rc.SetWriteDeadline(time.Time{})
+			}()
 			res, err := a.renderToStringWithOpts(ctx, r, nonce, assets)
 			if err != nil {
 				if cfg.observer != nil {
@@ -395,6 +403,11 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
+		rc := http.NewResponseController(w)
+		defer func() {
+			_ = rc.Flush()
+			_ = rc.SetWriteDeadline(time.Time{})
+		}()
 		status, err := a.renderToStreamWithOpts(ctx, w, r, nonce, assets, cfg.streamTimeout, cfg.preWasmSwap)
 		if cfg.observer != nil {
 			cfg.observer.OnRenderEnd(ctx, status, time.Since(start), err)

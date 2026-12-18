@@ -85,3 +85,23 @@ jobs:
           run_fuzz ./rpc FuzzHTTPHandlerDecode
           run_fuzz ./app FuzzEscapeBootJSON
           run_fuzz ./app FuzzFastMountSerializeHTML
+
+  mutation-and-soak:
+    name: Mutation & Leak Soak Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Run AST mutation gate on sanitize
+        run: go run ./scripts/ci mutate --pkg=./sanitize --max-mutants=15 --min-score=70
+
+      - name: Run randomized lifecycle leak soak
+        run: go run ./scripts/ci soak --iters=2000

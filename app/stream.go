@@ -19,6 +19,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -34,7 +35,23 @@ type cssChunkRule struct {
 	Rule  string `json:"rule"`
 }
 
-const preWasmStreamSwapScript = `(()=>{const s=n=>{if(n.nodeType!==1)return;if(n.tagName==="TEMPLATE"&&n.hasAttribute("data-fw-chunk")){const id=n.getAttribute("data-fw-chunk");const t=document.querySelector('[data-fw-suspense="'+id+'"]');if(t){t.replaceWith(n.content);n.remove();}}};new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)s(n);}).observe(document.documentElement,{childList:true,subtree:true});document.querySelectorAll("template[data-fw-chunk]").forEach(s);})();`
+const preWasmStreamSwapScript = `(()=>{const s=n=>{if(n.nodeType!==1)return;if(n.tagName==="TEMPLATE"&&n.hasAttribute("data-fw-chunk")){const id=n.getAttribute("data-fw-chunk");const t=document.querySelector('[data-fw-suspense="'+id+'"]');if(t){t.replaceWith(n.content);n.remove();}}};const o=new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)s(n);});o.observe(document.documentElement,{childList:true,subtree:true});window.__FW_DISCONNECT_STREAM_SWAP__=()=>{o.disconnect();delete window.__FW_DISCONNECT_STREAM_SWAP__;};document.querySelectorAll("template[data-fw-chunk]").forEach(s);})();`
+
+func lastIndexFoldASCII(s, lowerNeedle string) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return len(s)
+	}
+	if len(s) < n {
+		return -1
+	}
+	for i := len(s) - n; i >= 0; i-- {
+		if equalFoldASCII(s[i:i+n], lowerNeedle) {
+			return i
+		}
+	}
+	return -1
+}
 
 // RenderToStream executes 2-pass SSR and streams deferred Suspense chunks
 // before </body> using http.ResponseController.Flush.
@@ -84,7 +101,7 @@ func (a *App) renderToStreamWithOpts(
 		host = r.Host
 	}
 	reqCtx = rpc.WithSSRHeaders(reqCtx, hdrBuf, host)
-	if a.rpcProv != nil {
+	if a.hasRPCProvider() {
 		reqCtx = rpc.WithSSRDispatch(reqCtx, a.RPCRegistry(), r)
 	}
 
@@ -96,6 +113,9 @@ func (a *App) renderToStreamWithOpts(
 		}
 	}
 
+	if a.mux == nil {
+		return http.StatusInternalServerError, errcode.New(errcode.ConcPanic, "router mux is nil", nil)
+	}
 	matchRes, err := a.mux.Resolve(reqCtx, rawURL)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -109,6 +129,7 @@ func (a *App) renderToStreamWithOpts(
 
 	if matchRes.Context != nil {
 		matchRes.Context.SetCodec(jsonCodec{})
+		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 	shellNode, renderErr := matchRes.Render(reqCtx)
 
@@ -171,7 +192,7 @@ func (a *App) renderToStreamWithOpts(
 		return status, writeErr
 	}
 
-	bodyCloseIdx := strings.LastIndex(strings.ToLower(docHTML), "</body>")
+	bodyCloseIdx := lastIndexFoldASCII(docHTML, "</body>")
 	prefix := docHTML
 	suffix := ""
 	if bodyCloseIdx >= 0 {

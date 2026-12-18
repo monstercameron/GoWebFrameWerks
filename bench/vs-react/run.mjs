@@ -4,7 +4,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
 import os from "node:os";
-import { spawn, execSync } from "node:child_process";
+import { spawn, execSync, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -106,6 +106,21 @@ function startStaticServer(rootDir) {
   });
 }
 
+function killProcessTree(proc) {
+  if (!proc || proc.killed || !proc.pid) return;
+  try {
+    if (process.platform === "win32") {
+      execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      proc.kill("SIGTERM");
+    }
+  } catch {
+    try {
+      proc.kill();
+    } catch {}
+  }
+}
+
 function launchChromium(binaryPath) {
   return new Promise((resolve, reject) => {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-chrome-"));
@@ -128,12 +143,17 @@ function launchChromium(binaryPath) {
     const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
     let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killProcessTree(proc);
+      try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+      reject(err);
+    };
 
     const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        reject(new Error(`Timed out waiting for Chromium DevTools port. stderr:\n${stderr}`));
-      }
+      fail(new Error(`Timed out waiting for Chromium DevTools port. stderr:\n${stderr}`));
     }, 15000);
 
     proc.stderr.on("data", (chunk) => {
@@ -148,12 +168,12 @@ function launchChromium(binaryPath) {
       }
     });
 
+    proc.on("error", (err) => {
+      fail(new Error(`Chromium spawn error: ${err.message}. stderr:\n${stderr}`));
+    });
+
     proc.on("exit", (code) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error(`Chromium exited early with code ${code}. stderr:\n${stderr}`));
-      }
+      fail(new Error(`Chromium exited early with code ${code}. stderr:\n${stderr}`));
     });
   });
 }
@@ -198,6 +218,13 @@ class CDPClient {
   on(method, fn) {
     if (!this.events.has(method)) this.events.set(method, []);
     this.events.get(method).push(fn);
+  }
+
+  off(method, fn) {
+    const list = this.events.get(method);
+    if (!list) return;
+    const idx = list.indexOf(fn);
+    if (idx >= 0) list.splice(idx, 1);
   }
 
   async evalAsync(expression) {
@@ -275,12 +302,27 @@ function computeStats(samples) {
 
 async function runTarget(cdp, baseUrl, targetName, targetPath, opts) {
   const url = `${baseUrl}${targetPath}`;
-  const loadPromise = new Promise((resolve) => {
-    const handler = () => resolve();
-    cdp.on("Page.loadEventFired", handler);
+  let loadHandler = null;
+  let navTimer = null;
+  const loadPromise = new Promise((resolve, reject) => {
+    loadHandler = () => {
+      cdp.off("Page.loadEventFired", loadHandler);
+      if (navTimer) clearTimeout(navTimer);
+      resolve();
+    };
+    cdp.on("Page.loadEventFired", loadHandler);
+    navTimer = setTimeout(() => {
+      cdp.off("Page.loadEventFired", loadHandler);
+      reject(new Error(`Timed out waiting for Page.loadEventFired on ${url}`));
+    }, 30000);
   });
-  await cdp.send("Page.navigate", { url });
-  await loadPromise;
+  try {
+    await cdp.send("Page.navigate", { url });
+    await loadPromise;
+  } finally {
+    if (navTimer) clearTimeout(navTimer);
+    if (loadHandler) cdp.off("Page.loadEventFired", loadHandler);
+  }
 
   // Wait for window.__BENCH__ to be initialized (handles async WASM init too)
   const deadline = Date.now() + 30000;
@@ -406,12 +448,15 @@ function formatComparisonRow(name, entry, hasVanilla) {
     ? (entry.fwVsVanillaRatio != null ? `${entry.fwVsVanillaRatio.toFixed(2)}x` : "N/A").padStart(9)
     : "";
   const sanityCol = hasVanilla ? `  ${entry.sanityFlag}` : "";
+  const speedupCol = (entry.speedupRatio != null && Number.isFinite(entry.speedupRatio)
+    ? `${entry.speedupRatio.toFixed(2)}x`
+    : "INVALID").padStart(10);
   return (
     name.padEnd(28) +
     vanillaCol +
     entry.reactMedianMs.toFixed(3).padStart(11) +
     entry.fwMedianMs.toFixed(3).padStart(11) +
-    `${entry.speedupRatio.toFixed(2)}x`.padStart(10) +
+    speedupCol +
     fwVanCol +
     (entry.domParity ? "OK" : "DIFF").padStart(9) +
     (entry.passed ? "PASS" : "FAIL").padStart(11) +
@@ -442,11 +487,12 @@ function compareReports(reactReport, fwReport, vanillaReport = null) {
       continue;
     }
 
-    const ratio = f.median > 0 ? round3(r.median / f.median) : Infinity;
+    const validFwTiming = Number.isFinite(f.median) && f.median > 0 && Number.isFinite(r.median) && r.median >= 0;
+    const ratio = validFwTiming ? round3(r.median / f.median) : null;
     const reactParity = r.checksum === f.checksum && r.domNodes === f.domNodes;
     const vanillaParity = !v || (v.checksum === r.checksum && v.domNodes === f.domNodes && v.checksum === f.checksum && v.domNodes === f.domNodes);
     const parity = reactParity && vanillaParity;
-    const passed = parity && ratio >= 2.0;
+    const passed = validFwTiming && parity && ratio >= 2.0;
     if (!passed) allPassed = false;
 
     const entry = {
@@ -623,7 +669,7 @@ async function main() {
       try { cdp.close(); } catch {}
     }
     if (chrome) {
-      try { chrome.proc.kill(); } catch {}
+      killProcessTree(chrome.proc);
       try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
     }
     server.close();

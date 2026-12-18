@@ -137,17 +137,38 @@ func (ExternalClassItem) isViewItem() {}
 
 // EventData holds a synchronous snapshot of a browser DOM event.
 type EventData struct {
+	Type             string
 	Value            string
 	Checked          bool
 	Key              string
 	Code             string
+	Repeat           bool
+	IsComposing      bool
 	CtrlKey          bool
 	MetaKey          bool
 	ShiftKey         bool
 	AltKey           bool
 	Button           int
+	Buttons          int
+	Detail           int
 	ClientX          float64
 	ClientY          float64
+	PageX            float64
+	PageY            float64
+	PointerID        int
+	PointerType      string
+	Pressure         float64
+	DeltaX           float64
+	DeltaY           float64
+	DeltaZ           float64
+	DeltaMode        int
+	TouchCount       int
+	DataText         string
+	FilesCount       int
+	ScrollTop        float64
+	ScrollLeft       float64
+	PropertyName     string
+	AnimationName    string
 	DefaultPrevented bool
 	PreventFn        func()
 	StopFn           func()

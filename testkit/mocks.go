@@ -84,12 +84,6 @@ type rpcMockHandler func(ctx context.Context, kind rpc.ProcedureKind, in any, ou
 
 type taskMockHandler func(ctx context.Context, in any) (any, error)
 
-func (e *Env) ensureRPCTransportLocked() {
-	if len(e.rpcMocks) == 0 {
-		e.ctx = rpc.WithTransport(e.ctx, e.dispatchRPC)
-	}
-}
-
 func (e *Env) dispatchRPC(ctx context.Context, procName string, kind rpc.ProcedureKind, _ rpc.Codec, in any, outPtr any) error {
 	e.mu.Lock()
 	fn, ok := e.rpcMocks[procName]
@@ -135,7 +129,6 @@ func MockQuery[In, Out any](env *Env, proc *rpc.QueryDef[In, Out], fn func(conte
 		return
 	}
 	env.mu.Lock()
-	env.ensureRPCTransportLocked()
 	env.rpcMocks[proc.Name()] = func(ctx context.Context, kind rpc.ProcedureKind, in any, outPtr any) error {
 		typedIn, _ := in.(In)
 		out, err := fn(ctx, typedIn)
@@ -197,6 +190,21 @@ func (d *DeferredCall[In, Out]) invoke(ctx context.Context, in In) (Out, error) 
 	case res := <-ch:
 		return res.val, res.err
 	case <-ctx.Done():
+		d.mu.Lock()
+		removed := false
+		for i, w := range d.waiters {
+			if w == ch {
+				d.waiters = append(d.waiters[:i], d.waiters[i+1:]...)
+				removed = true
+				break
+			}
+		}
+		d.mu.Unlock()
+		if !removed {
+			// deliver already popped ch from waiters and will send on ch.
+			res := <-ch
+			return res.val, res.err
+		}
 		return zero, ctx.Err()
 	}
 }
@@ -247,7 +255,6 @@ func DeferredQuery[In, Out any](env *Env, proc *rpc.QueryDef[In, Out]) *Deferred
 		return dc
 	}
 	env.mu.Lock()
-	env.ensureRPCTransportLocked()
 	env.rpcMocks[proc.Name()] = func(ctx context.Context, _ rpc.ProcedureKind, in any, outPtr any) error {
 		typedIn, _ := in.(In)
 		out, err := dc.invoke(ctx, typedIn)
@@ -268,7 +275,6 @@ func DeferredAction[In, Out any](env *Env, proc *rpc.ActionDef[In, Out]) *Deferr
 		return dc
 	}
 	env.mu.Lock()
-	env.ensureRPCTransportLocked()
 	env.rpcMocks[proc.Name()] = func(ctx context.Context, _ rpc.ProcedureKind, in any, outPtr any) error {
 		typedIn, _ := in.(In)
 		out, err := dc.invoke(ctx, typedIn)

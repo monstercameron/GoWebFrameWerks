@@ -42,8 +42,19 @@ func ensureStorageListener() {
 	if win.IsUndefined() || win.IsNull() {
 		return
 	}
-	localStore := win.Get("localStorage")
-	sessionStore := win.Get("sessionStorage")
+	var localStore, sessionStore js.Value
+	func() {
+		defer func() {
+			_ = recover()
+		}()
+		localStore = win.Get("localStorage")
+	}()
+	func() {
+		defer func() {
+			_ = recover()
+		}()
+		sessionStore = win.Get("sessionStorage")
+	}()
 	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) == 0 {
 			return nil
@@ -80,8 +91,19 @@ func ensureStorageListener() {
 		}
 		return nil
 	})
-	win.Call("addEventListener", "storage", cb)
-	storageListenerOn = true
+	var attached bool
+	func() {
+		defer func() {
+			if recover() != nil {
+				cb.Release()
+			}
+		}()
+		win.Call("addEventListener", "storage", cb)
+		attached = true
+	}()
+	if attached {
+		storageListenerOn = true
+	}
 }
 
 func jsStorageArea(area Area) (js.Value, error) {

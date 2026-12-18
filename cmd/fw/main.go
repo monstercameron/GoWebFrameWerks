@@ -118,7 +118,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	// Commands that don't require an existing fw.json.
 	switch cmdName {
 	case "new":
-		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "--") {
+		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "-") {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new <name>"}}, nil)
 		}
 		res, err := tools.ScaffoldProject(wd, cmdArgs[0])
@@ -155,7 +155,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(code, rep, nil, nil)
 
 	case "import":
-		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "--") {
+		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "-") {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw import <file.html|jsx>"}}, nil)
 		}
 		res, err := tools.ImportHTMLOrJSX(cmdArgs[0])
@@ -175,7 +175,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 
 	switch cmdName {
 	case "build":
-		profileStr, fastNoDwarf, outDir, ok := parseBuildFlags(cmdArgs)
+		profileStr, fastNoDwarf, simd, outDir, ok := parseBuildFlags(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw build"}}, nil)
 		}
@@ -184,6 +184,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			Config:      cfg,
 			Profile:     builder.Profile(profileStr),
 			FastNoDwarf: fastNoDwarf,
+			SIMD:        simd || cfg.Build.SIMD,
 			OutDir:      outDir,
 		})
 		if err != nil {
@@ -511,12 +512,14 @@ func parseDocLintArgs(args []string) ([]string, string) {
 	return pos, ""
 }
 
-func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, outDir string, ok bool) {
+func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool, outDir string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "--fast-no-dwarf":
 			fastNoDwarf = true
+		case a == "--simd":
+			simd = true
 		case a == "--profile" && i+1 < len(args):
 			i++
 			profile = args[i]
@@ -528,10 +531,10 @@ func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, outDir st
 		case strings.HasPrefix(a, "--out="):
 			outDir = strings.TrimPrefix(a, "--out=")
 		default:
-			return "", false, "", false
+			return "", false, false, "", false
 		}
 	}
-	return profile, fastNoDwarf, outDir, true
+	return profile, fastNoDwarf, simd, outDir, true
 }
 
 func parseReleaseFlags(args []string) (docker bool, force bool, outBin string, ok bool) {
@@ -617,7 +620,7 @@ Usage:
 
 Commands:
   new <name>          Scaffold a new GoWebFrameWerks project
-  build               Build client Wasm bundle (--profile release|dev|tinygo)
+  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd])
   release             Build production Wasm + static server binary (--docker [--force])
   export              Export static/CDN bundle (--out <dir> --target <host>)
   test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,perf)

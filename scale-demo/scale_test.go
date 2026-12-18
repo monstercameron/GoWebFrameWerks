@@ -4,10 +4,17 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/parallel"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/testkit"
+	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
 func TestBinaryWireCodecsRoundTrip(t *testing.T) {
@@ -222,5 +229,137 @@ func TestScaleWorkbenchAppRendersAllRoutesWithoutPanic(t *testing.T) {
 				t.Fatalf("Render(%q) returned nil node", path)
 			}
 		})
+	}
+}
+
+func TestTelemetryAccumulatorTracksFrameDropsAndGCWall(t *testing.T) {
+	acc := &telemetryAccumulator{}
+	acc.ObserveFrame(16.4)
+	acc.ObserveFrame(24.8)
+	acc.ObserveFrame(16.7)
+	acc.ObserveFrame(31.2)
+
+	maxMs, drops, gcWall := acc.Snapshot(1, 16.6, 0.05)
+	if maxMs != 31.2 {
+		t.Fatalf("maxFrameMs = %.1f, want 31.2", maxMs)
+	}
+	if drops != 2 {
+		t.Fatalf("droppedFrames = %d, want 2", drops)
+	}
+	if gcWall != 31.2 {
+		t.Fatalf("lastGCWallMs on GC increment = %.1f, want 31.2", gcWall)
+	}
+
+	acc.RecordGCWall(14.2, 2)
+	snap := readTelemetryNow(acc, 16.6, []float64{16.4, 24.8})
+	if snap.MaxFrameMs < 31.2 {
+		t.Fatalf("snap.MaxFrameMs = %.1f, want >= 31.2", snap.MaxFrameMs)
+	}
+	if snap.DroppedFrames != 2 {
+		t.Fatalf("snap.DroppedFrames = %d, want 2", snap.DroppedFrames)
+	}
+	if snap.LastGCWallMs != 14.2 {
+		t.Fatalf("snap.LastGCWallMs = %.1f, want 14.2", snap.LastGCWallMs)
+	}
+	if snap.GCCPUPct < 0 {
+		t.Fatalf("snap.GCCPUPct = %.2f, want >= 0", snap.GCCPUPct)
+	}
+}
+
+func TestScaleInteropChartWidgetLifecycle(t *testing.T) {
+	var (
+		mountCalls   int
+		updateThemes []string
+		destroyCalls int
+	)
+
+	handle := map[string]func(args ...any) any{
+		"update": func(args ...any) any {
+			if len(args) > 0 {
+				if m, ok := args[0].(map[string]any); ok {
+					if theme, ok := m["theme"].(string); ok {
+						updateThemes = append(updateThemes, theme)
+					}
+				}
+			}
+			return nil
+		},
+		"destroy": func(_ ...any) any {
+			destroyCalls++
+			return nil
+		},
+	}
+
+	bridge := map[string]func(args ...any) any{
+		"mount": func(args ...any) any {
+			mountCalls++
+			return handle
+		},
+	}
+
+	restore := interop.SetMockGlobal("__FW_SCALE_CHART__", bridge)
+	defer restore()
+
+	themeSig := rx.New("dark")
+	mountedSig := rx.New(true)
+
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		return h.If(mountedSig.Get, func(wCtx context.Context) h.Node {
+			return renderInteropChartWidget(wCtx, func(tr *rx.Track) ChartPayload {
+				return ChartPayload{
+					Theme:   themeSig.Get(tr),
+					Matched: 100000,
+					P95Us:   420,
+					FPS:     60,
+				}
+			})
+		})
+	})
+	dom.Flush()
+
+	if mountCalls != 1 {
+		t.Fatalf("mountCalls = %d, want 1", mountCalls)
+	}
+	if len(updateThemes) != 1 || updateThemes[0] != "dark" {
+		t.Fatalf("initial updateThemes = %v, want [dark]", updateThemes)
+	}
+
+	themeSig.Set("light")
+	dom.Flush()
+	if len(updateThemes) != 2 || updateThemes[1] != "light" {
+		t.Fatalf("after theme change updateThemes = %v, want [dark light]", updateThemes)
+	}
+
+	mountedSig.Set(false)
+	dom.Flush()
+	if destroyCalls != 1 {
+		t.Fatalf("destroyCalls = %d, want 1", destroyCalls)
+	}
+}
+
+func TestScaleThemeGlobalsAndHandoffSeed(t *testing.T) {
+	globalCSS := css.RenderGlobalCSS(scaleThemeGlobals())
+	if !strings.Contains(globalCSS, "fw-scale-canvas") ||
+		!strings.Contains(globalCSS, "width:100%") ||
+		!strings.Contains(globalCSS, "height:100%") ||
+		!strings.Contains(globalCSS, "display:block") {
+		t.Fatalf("scaleThemeGlobals() missing fw-scale-canvas HiDPI rules, got: %s", globalCSS)
+	}
+
+	pool := parallel.NewPool(ScaleReg, parallel.WithMaxWorkers(1))
+	t.Cleanup(func() { _ = pool.Close() })
+
+	store := router.NewMemoryHandoffStore()
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+	ctx = router.WithHandoffStore(ctx, store)
+	ctx = pool.BindRuntime(ctx)
+	if err := router.WriteHandoff(ctx, scaleHandoffKey, map[string]string{"theme": "light"}); err != nil {
+		t.Fatalf("WriteHandoff error: %v", err)
+	}
+
+	html := app.RenderNodeSSR(ctx, renderScaleWorkbench(ctx, pool), nil, nil, nil)
+	if !strings.Contains(html, `data-theme="light"`) {
+		t.Fatalf("expected scale workbench seeded with data-theme=\"light\" from handoff")
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -257,6 +258,40 @@ func TestSSRHydrationAndThemePreference(t *testing.T) {
 		t.Errorf("net-status after SetOnline(false) got %q, want %q", got, "Offline")
 	}
 
+	env.AssertNoLeaks()
+}
+
+func TestDBMigrationsUseOutOfLineKeysAndSaveNoteFormIsAsync(t *testing.T) {
+	// Verify DBMigrations stores work with out-of-line TxPut keys (empty KeyPath)
+	// by inspecting schema creation and round-tripping through SaveNoteTx.
+	memMgr := idb.NewMemoryManager()
+	ctx := idb.WithManager(context.Background(), memMgr)
+	db, err := OpenNotesDB(ctx)
+	if err != nil {
+		t.Fatalf("OpenNotesDB: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	// Submit a note via the hydrated UI form to ensure saveNote executes
+	// SaveNoteTx asynchronously via app.Go without blocking Submit.
+	env := testkit.New(t, testkit.WithApp(NewApp()))
+	dom := env.HydrateSSR("/")
+
+	dom.ByTestID("note-title").Input("Async Note")
+	dom.ByTestID("note-body").Input("Saved via app.Go")
+	dom.ByTestID("save-note").Click()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		env.Flush()
+		if strings.Contains(dom.Text(), "Async Note") {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !strings.Contains(dom.Text(), "Async Note") {
+		t.Fatalf("expected submitted note to render in list, got text=%q", dom.Text())
+	}
 	env.AssertNoLeaks()
 }
 

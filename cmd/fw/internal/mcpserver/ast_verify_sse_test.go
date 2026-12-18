@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -130,6 +131,60 @@ func TestVerifyDualTargetGoFile(t *testing.T) {
 				t.Errorf("app_wasm.go modified on disk: got %q, want %q", string(gotWasm), origWasm)
 			}
 		})
+	}
+}
+
+func TestVerifyDualTargetGoFileRejectsSymlinkEscape(t *testing.T) {
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "secret.go")
+	if err := os.WriteFile(outsideFile, []byte("package outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	projectDir := writeTempGoModule(t, map[string]string{
+		"app/app.go": "package app\n\nfunc Hello() string { return \"hi\" }\n",
+	})
+
+	// Create a directory symlink (or Windows junction fallback) inside projectDir pointing outside.
+	linkDir := filepath.Join(projectDir, "app", "linked")
+	if err := os.Symlink(outside, linkDir); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+		if jErr := exec.Command("cmd", "/c", "mklink", "/J", linkDir, outside).Run(); jErr != nil {
+			t.Skipf("symlink and junction unavailable: %v / %v", err, jErr)
+		}
+	}
+
+	// 1. Existing file accessed via symlinked directory must be rejected.
+	err := VerifyDualTargetGoFile(context.Background(), projectDir, "app/linked/secret.go", []byte("package outside\n"))
+	if err == nil {
+		t.Fatal("expected symlink escape to existing outside file to be rejected")
+	}
+	var verifyErr *ASTVerifyError
+	if !errors.As(err, &verifyErr) || verifyErr.Target != "path" {
+		t.Fatalf("got err %v, want *ASTVerifyError with target=path", err)
+	}
+
+	// 2. Non-existent file inside symlinked directory (ancestor resolution) must also be rejected.
+	err = VerifyDualTargetGoFile(context.Background(), projectDir, "app/linked/newfile.go", []byte("package outside\n"))
+	if err == nil {
+		t.Fatal("expected symlink escape for non-existent file inside linked dir to be rejected")
+	}
+	if !errors.As(err, &verifyErr) || verifyErr.Target != "path" {
+		t.Fatalf("got err %v, want *ASTVerifyError with target=path", err)
+	}
+
+	// 3. If file symlinks are supported on this host, verify direct file symlink escape too.
+	linkFile := filepath.Join(projectDir, "app", "escape.go")
+	if symErr := os.Symlink(outsideFile, linkFile); symErr == nil {
+		err = VerifyDualTargetGoFile(context.Background(), projectDir, "app/escape.go", []byte("package outside\n"))
+		if err == nil {
+			t.Fatal("expected direct file symlink escape to be rejected")
+		}
+		if !errors.As(err, &verifyErr) || verifyErr.Target != "path" {
+			t.Fatalf("got err %v, want *ASTVerifyError with target=path", err)
+		}
 	}
 }
 

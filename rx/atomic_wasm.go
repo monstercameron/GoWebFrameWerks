@@ -50,3 +50,15 @@ func (a *atomicBool) CompareAndSwap(old, next bool) bool {
 	a.v = next
 	return true
 }
+
+type atomicPointer[T any] struct {
+	v *T
+}
+
+func (a *atomicPointer[T]) Load() *T   { return a.v }
+func (a *atomicPointer[T]) Store(v *T) { a.v = v }
+func (a *atomicPointer[T]) Swap(v *T) *T {
+	old := a.v
+	a.v = v
+	return old
+}

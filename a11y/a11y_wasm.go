@@ -13,6 +13,8 @@ import (
 
 const focusableSelector = `a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), details > summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]`
 
+var wasmTrapStack trapStack
+
 type liveRegion struct {
 	el       js.Value
 	timerSet bool
@@ -189,6 +191,8 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		el.Call("focus")
 	}
 
+	trapEntry := wasmTrapStack.push()
+
 	keydownFn := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) == 0 {
 			return nil
@@ -196,12 +200,20 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		ev := args[0]
 		key := ev.Get("key").String()
 		if key == "Escape" {
+			if !wasmTrapStack.isTop(trapEntry) {
+				return nil
+			}
 			if opts.OnEscape != nil {
+				ev.Call("preventDefault")
+				ev.Call("stopImmediatePropagation")
 				opts.OnEscape()
 			}
 			return nil
 		}
 		if key != "Tab" {
+			return nil
+		}
+		if !wasmTrapStack.isTop(trapEntry) {
 			return nil
 		}
 
@@ -218,7 +230,7 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 		shift := ev.Get("shiftKey").Bool()
 
 		if shift {
-			if active.Equal(first) || !el.Call("contains", active).Bool() {
+			if active.Equal(first) || active.Equal(el) || !el.Call("contains", active).Bool() {
 				ev.Call("preventDefault")
 				last.Call("focus")
 			}
@@ -235,6 +247,7 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
+			wasmTrapStack.remove(trapEntry)
 			doc.Call("removeEventListener", "keydown", keydownFn)
 			keydownFn.Release()
 			for _, sib := range inerted {

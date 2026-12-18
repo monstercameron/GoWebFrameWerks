@@ -825,59 +825,11 @@ func TestSetAfterFlush(t *testing.T) {
 	}
 }
 
-type benchRunner struct {
-	sig  *rx.Signal[int]
-	sink *int
-	runs int
-}
-
-func (r *benchRunner) Run(track any) {
-	tr := track.(*rx.Track)
-	r.runs++
-	*r.sink = r.sig.Get(tr)
-}
-
-func TestWatchRunnerWithOwner(t *testing.T) {
+func TestRXInternalBootDataAndUntracked(t *testing.T) {
 	t.Parallel()
-
-	sig := rx.New(10)
-	sink := 0
-	r := &benchRunner{sig: sig, sink: &sink}
-
-	assertErrCode(t, func() {
-		rxinternal.WatchRunnerWithOwner(nil, r)
-	}, errcode.RXNoOwner)
 
 	_, root := rx.NewRootContext(context.Background())
 	defer root.Dispose()
-
-	// nil runner is a no-op.
-	rxinternal.WatchRunnerWithOwner(root, nil)
-
-	// Disposed owner is a no-op.
-	disposed := root.NewChild()
-	disposed.Dispose()
-	rxinternal.WatchRunnerWithOwner(disposed, r)
-	if r.runs != 0 {
-		t.Fatalf("runner ran on disposed owner: runs=%d, want 0", r.runs)
-	}
-
-	child := root.NewChild()
-	rxinternal.WatchRunnerWithOwner(child, r)
-	if r.runs != 1 || sink != 10 {
-		t.Fatalf("initial WatchRunnerWithOwner got (runs=%d, sink=%d), want (1, 10)", r.runs, sink)
-	}
-
-	sig.Set(42)
-	if r.runs != 2 || sink != 42 {
-		t.Fatalf("after Set(42) got (runs=%d, sink=%d), want (2, 42)", r.runs, sink)
-	}
-
-	child.Dispose()
-	sig.Set(99)
-	if r.runs != 2 || sink != 42 {
-		t.Fatalf("after Dispose got (runs=%d, sink=%d), want (2, 42)", r.runs, sink)
-	}
 
 	// Verify Untracked() returns a consistent non-nil sentinel and BootData round-trips via rxinternal.
 	if rx.Untracked() == nil || rx.Untracked() != rx.Untracked() {
@@ -893,6 +845,110 @@ func TestWatchRunnerWithOwner(t *testing.T) {
 	}
 }
 
+func TestWatchSyncSelfDisposeFlushesSignalUpdate(t *testing.T) {
+	t.Parallel()
+
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+
+	target := rx.New(0)
+	var observed []int
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		observed = append(observed, target.Get(tr))
+	})
+	if len(observed) != 1 || observed[0] != 0 {
+		t.Fatalf("initial observed = %v, want [0]", observed)
+	}
+
+	child := rx.NewChildOwner(root)
+	childCtx := rx.WithOwner(ctx, child)
+	rx.WatchSync(childCtx, func(_ *rx.Track) {
+		target.Set(42)
+		child.Dispose()
+	})
+
+	// Even though the WatchSync disposed itself without panicking, finishWatch must flush
+	// the queued/inbox update so downstream watchers observe target=42 immediately.
+	if len(observed) != 2 || observed[1] != 42 {
+		t.Fatalf("observed after self-disposing WatchSync = %v, want [0 42]", observed)
+	}
+}
+
+func TestNewMemoEqualWithNilRuntimeOwner(t *testing.T) {
+	t.Parallel()
+
+	owner := &rx.Owner{} // zero-value owner with nil rt
+	ctx := rx.WithOwner(context.Background(), owner)
+	m := rx.NewMemoEqual(ctx, nil, func(_ *rx.Track) int { return 7 })
+	if m == nil {
+		t.Fatalf("NewMemoEqual returned nil")
+	}
+}
+
+func TestMemoCycleDetection(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DirectTrackedSelfCycle", func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+
+		var m *rx.Memo[int]
+		m = rx.NewMemo(ctx, func(tr *rx.Track) int {
+			return m.Get(tr) + 1
+		})
+		assertErrCode(t, func() {
+			_ = m.Peek()
+		}, errcode.RXCycle)
+	})
+
+	t.Run("MutualTrackedCycle", func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+
+		var m1, m2 *rx.Memo[int]
+		m1 = rx.NewMemo(ctx, func(tr *rx.Track) int {
+			return m2.Get(tr) + 1
+		})
+		m2 = rx.NewMemo(ctx, func(tr *rx.Track) int {
+			return m1.Get(tr) + 1
+		})
+		assertErrCode(t, func() {
+			_ = m1.Peek()
+		}, errcode.RXCycle)
+	})
+
+	t.Run("DirectUntrackedSelfCycle", func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+
+		var m *rx.Memo[int]
+		m = rx.NewMemo(ctx, func(_ *rx.Track) int {
+			return m.Peek() + 1
+		})
+		assertErrCode(t, func() {
+			_ = m.Peek()
+		}, errcode.RXCycle)
+	})
+
+	t.Run("CrossRuntimeMutualCycle", func(t *testing.T) {
+		ctxA, rootA := rx.NewRootContext(context.Background())
+		defer rootA.Dispose()
+		ctxB, rootB := rx.NewRootContext(context.Background())
+		defer rootB.Dispose()
+
+		var mA, mB *rx.Memo[int]
+		mA = rx.NewMemo(ctxA, func(tr *rx.Track) int {
+			return mB.Get(tr) + 1
+		})
+		mB = rx.NewMemo(ctxB, func(tr *rx.Track) int {
+			return mA.Get(tr) + 1
+		})
+		assertErrCode(t, func() {
+			_ = mA.Peek()
+		}, errcode.RXCycle)
+	})
+}
+
 func BenchmarkMount1000RowOwnersAndWatches(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
@@ -904,23 +960,6 @@ func BenchmarkMount1000RowOwnersAndWatches(b *testing.B) {
 			rxinternal.WatchWithOwner(&rows[i], func(tr *rx.Track) {
 				sink = sig.Get(tr)
 			})
-		}
-		_ = sink
-		root.Dispose()
-	}
-}
-
-func BenchmarkMount1000RowOwnersAndWatchRunners(b *testing.B) {
-	b.ReportAllocs()
-	for b.Loop() {
-		_, root := rx.NewRootContext(context.Background())
-		sig := rx.New(1)
-		rows := rxinternal.NewChildOwners(root, 1000).([]rx.Owner)
-		runners := make([]benchRunner, 1000)
-		var sink int
-		for i := range rows {
-			runners[i] = benchRunner{sig: sig, sink: &sink}
-			rxinternal.WatchRunnerWithOwner(&rows[i], &runners[i])
 		}
 		_ = sink
 		root.Dispose()

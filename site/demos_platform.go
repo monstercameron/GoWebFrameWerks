@@ -854,8 +854,8 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		benchWorkers = 4
 	}
 	slotCount := workerCount
-	if slotCount < 4 {
-		slotCount = 4
+	if slotCount < 1 {
+		slotCount = 1
 	}
 
 	reducedMotion := anim.MotionPreference(ctx)

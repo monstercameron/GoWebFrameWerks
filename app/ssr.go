@@ -169,6 +169,7 @@ type ssrRenderer struct {
 	nextPortalID  int
 	nextAwaitIdx  int
 	inRawText     bool
+	rawTextTag    string
 	streaming     bool
 	suspenseMu    *sync.Mutex
 	nextSuspense  *int
@@ -210,6 +211,7 @@ func (r *ssrRenderer) fork(scope string) *ssrRenderer {
 		scopePrefix:   scope,
 		whenPriority:  r.whenPriority,
 		inRawText:     r.inRawText,
+		rawTextTag:    r.rawTextTag,
 		streaming:     r.streaming,
 		suspenseMu:    r.suspenseMu,
 		nextSuspense:  r.nextSuspense,
@@ -306,6 +308,55 @@ func isRCDATAOrRAWTEXT(tag string) bool {
 	}
 }
 
+func rawTextElementTag(tag string) string {
+	switch strings.ToLower(tag) {
+	case "script":
+		return "script"
+	case "style":
+		return "style"
+	default:
+		return ""
+	}
+}
+
+func equalFoldASCII(a, lowerB string) bool {
+	if len(a) != len(lowerB) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		c := a[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerB[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// writeSafeRAWTEXT writes text inside HTML RAWTEXT elements (<script>, <style>)
+// without HTML-entity escaping, neutralizing only closing-tag breakouts
+// (</script or </style, ASCII case-insensitive) by inserting a backslash before '/'.
+func writeSafeRAWTEXT(b *strings.Builder, s, tag string) {
+	if s == "" {
+		return
+	}
+	tlen := len(tag)
+	start := 0
+	for i := 0; i+2+tlen <= len(s); i++ {
+		if s[i] == '<' && s[i+1] == '/' && equalFoldASCII(s[i+2:i+2+tlen], tag) {
+			b.WriteString(s[start : i+1])
+			b.WriteByte('\\')
+			start = i + 1
+			i += 1 + tlen
+		}
+	}
+	if start < len(s) {
+		b.WriteString(s[start:])
+	}
+}
+
 func childOwnerCtx(ctx context.Context) (context.Context, *rx.Owner) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -327,10 +378,18 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 		return
 
 	case view.TextNode:
-		writeFastEscapedAttr(b, n.Content)
+		if r.rawTextTag != "" {
+			writeSafeRAWTEXT(b, n.Content, r.rawTextTag)
+		} else {
+			writeFastEscapedAttr(b, n.Content)
+		}
 	case *view.TextNode:
 		if n != nil {
-			writeFastEscapedAttr(b, n.Content)
+			if r.rawTextTag != "" {
+				writeSafeRAWTEXT(b, n.Content, r.rawTextTag)
+			} else {
+				writeFastEscapedAttr(b, n.Content)
+			}
 		}
 
 	case view.RawHTMLNode:
@@ -349,7 +408,11 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 			val = n.Eval(rx.Untracked())
 		}
 		if r.inRawText {
-			writeFastEscapedAttr(b, val)
+			if r.rawTextTag != "" {
+				writeSafeRAWTEXT(b, val, r.rawTextTag)
+			} else {
+				writeFastEscapedAttr(b, val)
+			}
 			return
 		}
 		scope := r.nextScope()
@@ -552,14 +615,14 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 				subChunkErr = sub.chunkErr
 			}
 		}()
-		if childOwner != nil {
-			childOwner.SetErrorHandler(nil)
-			if !r.inSuspense {
-				childOwner.Dispose()
-			}
-		}
 		if caughtErr == nil && subChunkErr != nil {
 			caughtErr = subChunkErr
+		}
+		if childOwner != nil {
+			childOwner.SetErrorHandler(nil)
+			if !r.inSuspense || caughtErr != nil {
+				childOwner.Dispose()
+			}
 		}
 		if caughtErr != nil {
 			if n.Fallback != nil {
@@ -601,7 +664,13 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 				slot = &strings.Builder{}
 				r.portalSlots[target] = slot
 			}
+			slot.WriteString("<!--$p:")
+			slot.WriteString(scope)
+			slot.WriteString("-->")
 			slot.WriteString(pBuf.String())
+			slot.WriteString("<!--/$p:")
+			slot.WriteString(scope)
+			slot.WriteString("-->")
 		}
 		if !r.inRawText {
 			b.WriteString("<!--$portal:")
@@ -694,7 +763,15 @@ func (r *ssrRenderer) renderSuspense(ctx context.Context, b *strings.Builder, n 
 	sub := r.fork(scope)
 	sub.inSuspense = true
 	sub.suspenseHit = &pending
-	childCtx, _ := childOwnerCtx(ctx)
+	childCtx, childOwner := childOwnerCtx(ctx)
+	queued := false
+	if childOwner != nil {
+		defer func() {
+			if !queued {
+				childOwner.Dispose()
+			}
+		}()
+	}
 	childNode := n.Child(childCtx)
 	sub.renderNode(childCtx, &childBuf, childNode)
 
@@ -720,6 +797,7 @@ func (r *ssrRenderer) renderSuspense(ctx context.Context, b *strings.Builder, n 
 		b.WriteString(`">`)
 		r.renderNode(ctx, b, n.Fallback)
 		b.WriteString(`</div>`)
+		queued = true
 		*r.pendingChunks = append(*r.pendingChunks, ssrPendingSuspense{
 			id:    id,
 			scope: scope,
@@ -854,6 +932,18 @@ func containsBindTextOrInt(node view.Node) bool {
 		return n != nil
 	case *view.BindIntNode:
 		return n != nil
+	case *view.CondNode:
+		return n != nil
+	case *view.SwitchNode:
+		return n != nil
+	case *view.ForNode:
+		return n != nil
+	case *view.ErrorBoundaryNode:
+		return n != nil
+	case *view.SuspenseNode:
+		return n != nil
+	case *view.AwaitNode:
+		return n != nil
 	case *view.FragmentNode:
 		if n == nil {
 			return false
@@ -913,8 +1003,15 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 				continue
 			}
 			val := it.Value
-			if !it.BypassURLSanitize && sanitize.IsURLAttr(it.Name) {
-				val, _ = sanitize.URL(val)
+			if !it.BypassURLSanitize {
+				if strings.EqualFold(it.Name, "srcset") {
+					val = sanitize.Srcset(val)
+					if val == "" {
+						continue
+					}
+				} else if sanitize.IsURLAttr(it.Name) {
+					val, _ = sanitize.URL(val)
+				}
 			}
 			appendAttr(it.Name, val, it.Bool, it.Set)
 
@@ -927,7 +1024,12 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			if it.Eval != nil {
 				val = it.Eval(rx.Untracked())
 			}
-			if sanitize.IsURLAttr(it.Name) {
+			if strings.EqualFold(it.Name, "srcset") {
+				val = sanitize.Srcset(val)
+				if val == "" {
+					continue
+				}
+			} else if sanitize.IsURLAttr(it.Name) {
 				val, _ = sanitize.URL(val)
 			}
 			appendAttr(it.Name, val, false, val != "")
@@ -1077,8 +1179,12 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 	}
 
 	prevRaw := r.inRawText
+	prevRawTag := r.rawTextTag
 	if isRCDATAOrRAWTEXT(el.Tag) {
 		r.inRawText = true
+	}
+	if rt := rawTextElementTag(el.Tag); rt != "" {
+		r.rawTextTag = rt
 	}
 	for _, child := range children {
 		r.renderNode(ctx, b, child)
@@ -1087,6 +1193,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		writeFastEscapedAttr(b, bindVal)
 	}
 	r.inRawText = prevRaw
+	r.rawTextTag = prevRawTag
 
 	b.WriteString("</")
 	b.WriteString(el.Tag)
@@ -1128,7 +1235,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 		host = r.Host
 	}
 	reqCtx = rpc.WithSSRHeaders(reqCtx, hdrBuf, host)
-	if a.rpcProv != nil {
+	if a.hasRPCProvider() {
 		reqCtx = rpc.WithSSRDispatch(reqCtx, a.RPCRegistry(), r)
 	}
 
@@ -1140,6 +1247,9 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 		}
 	}
 
+	if a.mux == nil {
+		return RenderResult{}, errcode.New(errcode.ConcPanic, "router mux is nil", nil)
+	}
 	matchRes, err := a.mux.Resolve(reqCtx, rawURL)
 	if err != nil {
 		return RenderResult{}, err
@@ -1156,6 +1266,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 
 	if matchRes.Context != nil {
 		matchRes.Context.SetCodec(jsonCodec{})
+		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 	shellNode, renderErr := matchRes.Render(reqCtx)
 

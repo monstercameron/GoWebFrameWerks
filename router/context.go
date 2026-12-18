@@ -65,13 +65,15 @@ type Context struct {
 	leaveGuards []leaveGuardEntry
 	nextLeaveID uint64
 
-	history         *historyController
-	navID           uint64
-	navCancel       context.CancelFunc
-	disposed        bool
-	activePageOwner *rx.Owner
-	revalidator     func(context.Context) error
-	loadErr         error
+	history          *historyController
+	navID            uint64
+	navCancel        context.CancelFunc
+	disposed         bool
+	activePageOwner  *rx.Owner
+	keepAlivePattern string
+	revalidator      func(context.Context) error
+	revalidatorID    uint64
+	loadErr          error
 
 	bootCodec    rx.Codec
 	bootData     map[string][]byte
@@ -119,10 +121,23 @@ func (c *Context) CommitMatch(res *MatchResult) {
 		c.mu.Lock()
 		prev := c.activePageOwner
 		c.activePageOwner = po
+		if res.KeepAlive && !res.Denied && !res.NotFound {
+			c.keepAlivePattern = res.Location.Pattern
+		} else {
+			c.keepAlivePattern = ""
+		}
 		c.mu.Unlock()
 		if prev != nil && prev != po {
 			prev.Dispose()
 		}
+	} else {
+		c.mu.Lock()
+		if res.KeepAlive && !res.Denied && !res.NotFound {
+			c.keepAlivePattern = res.Location.Pattern
+		} else {
+			c.keepAlivePattern = ""
+		}
+		c.mu.Unlock()
 	}
 	c.setLocation(res.Location)
 }
@@ -319,19 +334,31 @@ func (c *Context) SetQuery(k, v string, opts ...NavOption) {
 // Back navigates one step backward in session history.
 func (c *Context) Back() {
 	c = c.target()
-	if c == nil || c.history == nil {
+	if c == nil {
 		return
 	}
-	c.history.back()
+	c.mu.Lock()
+	hc := c.history
+	c.mu.Unlock()
+	if hc == nil {
+		return
+	}
+	hc.back()
 }
 
 // Forward navigates one step forward in session history.
 func (c *Context) Forward() {
 	c = c.target()
-	if c == nil || c.history == nil {
+	if c == nil {
 		return
 	}
-	c.history.forward()
+	c.mu.Lock()
+	hc := c.history
+	c.mu.Unlock()
+	if hc == nil {
+		return
+	}
+	hc.forward()
 }
 
 // SetCodec configures the rx.Codec used for SSR loader boot serialization.
@@ -425,14 +452,18 @@ func (c *Context) recordLoaderResult(key string, val any) {
 }
 
 func (c *Context) setLoadError(err error) {
-	c = c.target()
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	c.loadErr = err
 	c.mu.Unlock()
 }
 
 func (c *Context) takeLoadError() error {
-	c = c.target()
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	err := c.loadErr
 	c.loadErr = nil
@@ -443,12 +474,16 @@ func (c *Context) takeLoadError() error {
 func (c *Context) registerRevalidator(ctx context.Context, fn func(context.Context) error) {
 	c = c.target()
 	c.mu.Lock()
+	c.revalidatorID++
+	myID := c.revalidatorID
 	c.revalidator = fn
 	c.mu.Unlock()
 	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
 		o.OnCleanup(func() {
 			c.mu.Lock()
-			c.revalidator = nil
+			if c.revalidatorID == myID {
+				c.revalidator = nil
+			}
 			c.mu.Unlock()
 		})
 	}
