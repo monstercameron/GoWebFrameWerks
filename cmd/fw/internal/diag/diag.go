@@ -333,7 +333,7 @@ func parseStackLocation(loc string) (string, int, bool) {
 	if err != nil {
 		return "", 0, false
 	}
-	return filepath.ToSlash(loc[:colonIdx]), lineNum, true
+	return strings.ReplaceAll(filepath.ToSlash(loc[:colonIdx]), "\\", "/"), lineNum, true
 }
 
 func classifyFrame(fn, file string) string {

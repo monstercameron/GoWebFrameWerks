@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 package testkit_test
 
 import (
