@@ -262,12 +262,22 @@ func (c *Combobox) InputAttrs() []h.Item {
 	}
 }
 
+// Input returns InputAttrs grouped into a single composable h.Item.
+func (c *Combobox) Input() h.Item {
+	return h.Items(c.InputAttrs()...)
+}
+
 // ListboxAttrs returns WAI-ARIA attributes for the combobox popup listbox.
 func (c *Combobox) ListboxAttrs() []h.Item {
 	return []h.Item{
 		h.ID(c.listboxID),
 		h.Role("listbox"),
 	}
+}
+
+// Listbox returns ListboxAttrs grouped into a single composable h.Item.
+func (c *Combobox) Listbox() h.Item {
+	return h.Items(c.ListboxAttrs()...)
 }
 
 // OptionAttrs returns WAI-ARIA attributes and click handler for option optionIdx.
@@ -299,4 +309,9 @@ func (c *Combobox) OptionAttrs(optionIdx int) []h.Item {
 			}
 		}),
 	}
+}
+
+// Option returns OptionAttrs(optionIdx) grouped into a single composable h.Item.
+func (c *Combobox) Option(optionIdx int) h.Item {
+	return h.Items(c.OptionAttrs(optionIdx)...)
 }

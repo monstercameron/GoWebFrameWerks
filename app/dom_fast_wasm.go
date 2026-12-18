@@ -1033,6 +1033,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		case view.HeadDirective:
 			rt.head.apply(ctx, it)
 
+		case view.GlobalEventHandler:
+			rt.events.attachGlobal(ctx, it)
+
 		case view.Node:
 			if childCount == 0 {
 				firstChildIdx = i
@@ -2488,6 +2491,9 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 
 		case view.HeadDirective:
 			rt.head.apply(ctx, it)
+
+		case view.GlobalEventHandler:
+			rt.events.attachGlobal(ctx, it)
 
 		case view.Node:
 			children = append(children, it)

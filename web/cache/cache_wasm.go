@@ -8,6 +8,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 // Storage is a no-op handle on js/wasm where window.caches is used directly.
@@ -30,8 +31,8 @@ type Cache struct {
 }
 
 func cachesGlobal() (js.Value, error) {
-	c := js.Global().Get("caches")
-	if c.IsUndefined() || c.IsNull() {
+	c, panicVal := jsutil.SafeGet(js.Global(), "caches")
+	if panicVal != nil || c.IsUndefined() || c.IsNull() {
 		return js.Undefined(), ErrUnavailable
 	}
 	return c, nil

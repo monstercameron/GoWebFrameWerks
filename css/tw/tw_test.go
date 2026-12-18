@@ -660,3 +660,245 @@ func TestWhenAndClassWhenReactiveLayers(t *testing.T) {
 			hasWhen, hasWhenState, hasDisabled, strconv.Itoa(len(dyn2.Entries)))
 	}
 }
+
+func TestParseArbitraryValuesAndVariants(t *testing.T) {
+	tests := []struct {
+		classes string
+		want    []string
+	}{
+		{
+			classes: "bg-[#008080] text-[#ffffff] border-[2px]",
+			want: []string{
+				"background-color:#008080",
+				"color:#ffffff",
+				"border-width:2px",
+			},
+		},
+		{
+			classes: "bg-[rgba(0,128,128,0.85)] text-[14px] border-[#000080]",
+			want: []string{
+				"background-color:rgba(0,128,128,0.85)",
+				"font-size:14px",
+				"border-color:#000080",
+			},
+		},
+		{
+			classes: "bg-[linear-gradient(90deg,_#000080,_#1084d0)] text-[clamp(0.875rem,1.5vw,1.25rem)]",
+			want: []string{
+				"background:linear-gradient(90deg, #000080, #1084d0)",
+				"font-size:clamp(0.875rem,1.5vw,1.25rem)",
+			},
+		},
+		{
+			classes: "bg-[var(--win_bg,_#c0c0c0)] text-[var(--win_fg)]",
+			want: []string{
+				"background-color:var(--win_bg, #c0c0c0)",
+				"color:var(--win_fg)",
+			},
+		},
+		{
+			classes: "p-[10px] px-[14px] py-[6px] pt-[1px] pr-[2px] pb-[3px] pl-[4px]",
+			want: []string{
+				"padding:10px",
+				"padding-top:1px",
+				"padding-right:2px",
+				"padding-bottom:3px",
+				"padding-left:4px",
+			},
+		},
+		{
+			classes: "m-[8px] mx-[auto] my-[12px] mt-[5px] mr-[6px] mb-[7px] ml-[9px] -mt-[4px]",
+			want: []string{
+				"margin:8px",
+				"margin-top:-4px",
+				"margin-right:6px",
+				"margin-bottom:7px",
+				"margin-left:9px",
+			},
+		},
+		{
+			classes: "gap-[12px] gap-x-[6px] gap-y-[18px] w-[230px] h-[calc(100vh_-_32px)] min-w-[160px] max-w-[960px] min-h-[200px] max-h-[80vh]",
+			want: []string{
+				"gap:12px",
+				"column-gap:6px",
+				"row-gap:18px",
+				"width:230px",
+				"height:calc(100vh - 32px)",
+				"min-width:160px",
+				"max-width:960px",
+				"min-height:200px",
+				"max-height:80vh",
+			},
+		},
+		{
+			classes: "top-[12px] right-[14px] bottom-[16px] left-[18px] inset-[4px] -left-[8px]",
+			want: []string{
+				"top:12px",
+				"right:14px",
+				"bottom:16px",
+				"left:-8px",
+				"inset:4px",
+			},
+		},
+		{
+			classes: "rounded-[3px] leading-[1.35] z-[999] opacity-[0.42] shadow-[inset_-1px_-1px_#0a0a0a,inset_1px_1px_#ffffff]",
+			want: []string{
+				"border-radius:3px",
+				"line-height:1.35",
+				"z-index:999",
+				"opacity:0.42",
+				"box-shadow:inset -1px -1px #0a0a0a,inset 1px 1px #ffffff",
+			},
+		},
+		{
+			classes: "grid-cols-[230px_minmax(0,1fr)] grid-rows-[auto_1fr_auto] font-['MS_Sans_Serif',Tahoma,sans-serif]",
+			want: []string{
+				"grid-template-columns:230px minmax(0,1fr)",
+				"grid-template-rows:auto 1fr auto",
+				"font-family:'MS Sans Serif',Tahoma,sans-serif",
+			},
+		},
+		{
+			classes: `font-[550] text-[length:var(--body_size)] border-[color:var(--border_hi)]`,
+			want: []string{
+				"font-weight:550",
+				"font-size:var(--body_size)",
+				"border-color:var(--border_hi)",
+			},
+		},
+		{
+			// Escaped underscore \_ stays literal _
+			classes: `font-['My\_Font',sans-serif]`,
+			want: []string{
+				`font-family:'My_Font',sans-serif`,
+			},
+		},
+	}
+
+	for idx, tc := range tests {
+		rules, err := tw.Parse(tc.classes)
+		if err != nil {
+			t.Fatalf("case %d Parse(%q) unexpected error: %v", idx, tc.classes, err)
+		}
+		_, out, _ := sheetCSS(t, tw.Use(rules...))
+		for _, w := range tc.want {
+			assertContains(t, out, w)
+		}
+	}
+
+	// Stacked variants combined with arbitrary values (including colons inside [...]).
+	variantClasses := "md:grid-cols-[230px_minmax(0,1fr)] hover:bg-[#000080] dark:hover:text-[rgb(240,248,255)] focus-visible:border-[2px] disabled:opacity-[0.35] md:text-[length:var(--lg_text)]"
+	rules, err := tw.Parse(variantClasses)
+	if err != nil {
+		t.Fatalf("Parse variant+arbitrary failed: %v", err)
+	}
+	cls, out, _ := sheetCSS(t, tw.Use(rules...))
+	assertContains(t, out, "fw-base-state|@media (min-width: 768px){."+cls+"{grid-template-columns:230px minmax(0,1fr);font-size:var(--lg_text)}}")
+	assertContains(t, out, "fw-base-state|."+cls+":hover{background-color:#000080}")
+	assertContains(t, out, "fw-base-state|@media (prefers-color-scheme: dark){."+cls+":hover{color:rgb(240,248,255)}}")
+	assertContains(t, out, "fw-base-state|."+cls+":focus-visible{border-width:2px}")
+	assertContains(t, out, "fw-disabled|."+cls+":disabled{opacity:0.35}")
+
+	// ValidateClassList returns nil for valid lists and lists offending tokens for invalid ones.
+	if bad := tw.ValidateClassList(variantClasses); len(bad) != 0 {
+		t.Fatalf("ValidateClassList(valid) = %v, want nil", bad)
+	}
+	badTokens := tw.ValidateClassList("flex bg-[#008080] bogus-token hover:bg-[url(javascript:alert(1))]")
+	if len(badTokens) != 2 || badTokens[0] != "bogus-token" || badTokens[1] != "hover:bg-[url(javascript:alert(1))]" {
+		t.Fatalf("ValidateClassList(invalid) = %v, want 2 offending tokens", badTokens)
+	}
+}
+
+func TestParseArbitraryRejectsInjectionsAndMalformed(t *testing.T) {
+	badInputs := []string{
+		"bg-[]",
+		"bg-[___]",
+		"bg-[#000",
+		"bg-#000]",
+		"bg-[#000]extra",
+		"bg-[red;color:blue]",
+		"bg-[red{display:none}]",
+		"bg-[red}]",
+		"bg-[</style><script>alert(1)</script>]",
+		"bg-[url(https://evil.example/a.png)]",
+		"bg-[URL(javascript:alert(1))]",
+		"bg-[image-set(url(https://evil.example/a.png))]",
+		"bg-[expression(alert(1))]",
+		`bg-[\75rl(https://evil.example/a.png)]`,
+		`bg-[red\003bcolor:blue]`,
+		"bg-[rgba(0,0,0,0.5]",
+		"bg-[rgba(0,0,0,0.5))]",
+		"font-['unclosed]",
+		`font-["unclosed]`,
+		"text-[length:]",
+		"text-[color:]",
+		"unknown-[#fff]",
+		"hover:bg-[url(javascript:alert(1))]",
+	}
+	for _, bad := range badInputs {
+		rules, err := tw.Parse(bad)
+		if err == nil {
+			t.Errorf("Parse(%q) expected error, got nil (rules=%d)", bad, len(rules))
+		}
+	}
+}
+
+func TestTWAndStdCSSFullComposition(t *testing.T) {
+	// 1. tw.Class returns css.Sheet (both h.Item and css.Rule), so it composes
+	// directly inside css.Style, css.When, css.Hover, and tw.Md alongside std css rules.
+	composed := css.Style(
+		tw.Class("flex items-center p-2 bg-red-500"),
+		css.Bg("#008080"),        // overrides bg-red-500 last-write-wins
+		css.Padding(css.Px(16)),  // overrides p-2 last-write-wins
+		css.FontFamily("Tahoma"), // std css font-family
+		css.Hover(tw.Class("bg-[#000080] text-white")),
+		tw.Md(tw.Class("gap-4"), css.MaxWidth(css.Px(960))),
+	)
+
+	cls, out, _ := sheetCSS(t, composed)
+	assertContains(t, out, "display:flex")
+	assertContains(t, out, "align-items:center")
+	assertContains(t, out, "background-color:#008080")
+	assertContains(t, out, "padding:16px")
+	assertContains(t, out, "font-family:Tahoma")
+	if strings.Contains(out, "#ef4444") {
+		t.Fatalf("expected css.Bg(#008080) to override bg-red-500, got:\n%s", out)
+	}
+	assertContains(t, out, "fw-base-state|."+cls+":hover{background-color:#000080;color:#ffffff}")
+	assertContains(t, out, "fw-base-state|@media (min-width: 768px){."+cls+"{gap:1rem;max-width:960px}}")
+
+	// 2. Mixing tw.Class, css.Style, bare css.Rule, and tw.Md directly on an element
+	// merges last-write-wins via css.MergeSheets into a single deterministic class.
+	mergedCls, mergedEntries := css.MergeSheets(
+		tw.Class("p-2 bg-blue-600 text-white"),
+		css.Padding(css.Px(20)),
+		tw.Md(css.Gap(css.Px(12))),
+		css.Style(css.Bg("linear-gradient(90deg, #000080, #1084d0)")),
+	)
+	if mergedCls == "" || len(mergedEntries) == 0 {
+		t.Fatalf("MergeSheets returned empty class/entries")
+	}
+	var mergedText strings.Builder
+	for _, e := range mergedEntries {
+		mergedText.WriteString(e.Layer + "|" + e.CSS + "\n")
+	}
+	mt := mergedText.String()
+	assertContains(t, mt, "padding:20px")
+	assertContains(t, mt, "color:#ffffff")
+	assertContains(t, mt, "background:linear-gradient(90deg, #000080, #1084d0)")
+	assertContains(t, mt, "@media (min-width: 768px){."+mergedCls+"{gap:12px}}")
+
+	// 3. Direct h.Div mixing all forms compiles and works with css.When(cond, tw.Class(...), css.Rule).
+	active := rx.New(true)
+	node := h.Div(
+		tw.Class("flex p-2"),
+		css.Padding(css.Px(12)),
+		css.FontFamily("Tahoma, sans-serif"),
+		tw.Md(css.Gap(css.Px(8))),
+		css.When(active.Get, tw.Class("bg-[#000080] text-white"), css.Border("1px solid #fff")),
+		h.T("Unified CSS"),
+	)
+	if node == nil {
+		t.Fatal("h.Div with mixed tw + std css returned nil")
+	}
+}

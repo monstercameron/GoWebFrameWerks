@@ -3,6 +3,7 @@ package tools
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -334,8 +335,141 @@ func TestVetExistingRepoClean(t *testing.T) {
 		t.Fatal("expected FilesScanned > 0")
 	}
 	for _, d := range res.Diagnostics {
-		if d.Code == "FW-VET-PARALLEL-CLOSURE" || d.Code == "FW-VET-INIT-DOM" || d.Code == "FW-VET-EFFECT-SSR" || d.Severity == "error" {
+		if d.Code == "FW-VET-PARALLEL-CLOSURE" || d.Code == "FW-VET-INIT-DOM" || d.Code == "FW-VET-EFFECT-SSR" || d.Code == "FW-VET-TW-CLASS" || d.Severity == "error" {
 			t.Errorf("unexpected vet diagnostic on repo: %+v", d)
 		}
 	}
+}
+
+func TestVetTWClassLiterals(t *testing.T) {
+	t.Run("valid_classes_and_arbitrary_values", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/good_tw.go", `package ui
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/css/tw"
+	twalias "github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func GoodCard(active *rx.Signal[bool], dyn string) h.Node {
+	return h.Div(
+		tw.Class("flex items-center justify-between gap-4 p-4 bg-blue-600/80 text-white rounded-lg dark:md:hover:bg-blue-700"),
+		tw.Class("bg-[#008080] bg-[linear-gradient(90deg,_#000080,_#1084d0)] text-[14px] text-[#ffffff] border-[2px] border-[#000080]"),
+		tw.Class("p-[10px] px-[12px] py-[6px] m-[4px] -mt-[2px] w-[230px] max-w-[960px] min-h-[200px] inset-[4px] top-[8px]"),
+		tw.Class("rounded-[3px] leading-[1.4] z-[999] opacity-[0.42] shadow-[inset_-1px_-1px_#0a0a0a] font-[550] font-['MS_Sans_Serif',sans-serif]"),
+		tw.Class("md:grid-cols-[230px_minmax(0,1fr)] grid-rows-[auto_1fr_auto] hover:bg-[var(--win_bg,_#000080)] font-['My\\_Font']"),
+		tw.Class("flex " + "items-center " + "p-2"),
+		twalias.ClassWhen(active.Get, "bg-emerald-600 hover:bg-[#047857] disabled:opacity-[0.5]"),
+		// Non-literal dynamic string is ignored by static vet.
+		tw.Class(dyn),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-TW-CLASS"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-TW-CLASS diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+
+	t.Run("unknown_tokens_bad_variants_injections_and_suggestions", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/bad_tw.go", `package ui
+
+import (
+	twx "github.com/monstercameron/GoWebFrameWerks/css/tw"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func BadCard(active *rx.Signal[bool]) h.Node {
+	return h.Div(
+		twx.Class("flxe grid-col-3 bg-blu-600 hover:itms-center"),
+		twx.Class("hovr:bg-blue-600 bogus:flex"),
+		twx.Class("bg-red-500;color:green p-4{display:none} bg-[url(javascript:alert(1))]"),
+		twx.ClassWhen(active.Get, "hover:bg-[expression(alert(1))] bg-[</style><script>] font-['unclosed]"),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		var twDiags []string
+		byToken := make(map[string]struct {
+			severity string
+			line     int
+			col      int
+			msg      string
+			hint     string
+		})
+		for _, d := range res.Diagnostics {
+			if d.Code != "FW-VET-TW-CLASS" {
+				continue
+			}
+			twDiags = append(twDiags, d.Message+" | "+d.Hint)
+			if d.Severity != "error" {
+				t.Errorf("expected error severity for FW-VET-TW-CLASS, got %q (%+v)", d.Severity, d)
+			}
+			if d.Line <= 0 || d.Col <= 0 {
+				t.Errorf("expected valid line:col, got %d:%d (%+v)", d.Line, d.Col, d)
+			}
+			for _, tok := range []string{
+				"flxe", "grid-col-3", "bg-blu-600", "hover:itms-center",
+				"hovr:bg-blue-600", "bogus:flex",
+				"bg-red-500;color:green", "p-4{display:none}", "bg-[url(javascript:alert(1))]",
+				"hover:bg-[expression(alert(1))]", "bg-[</style><script>]", "font-['unclosed]",
+			} {
+				if strings.Contains(d.Message, `"`+tok+`"`) {
+					byToken[tok] = struct {
+						severity string
+						line     int
+						col      int
+						msg      string
+						hint     string
+					}{d.Severity, d.Line, d.Col, d.Message, d.Hint}
+				}
+			}
+		}
+		if len(twDiags) != 12 {
+			t.Fatalf("expected 12 FW-VET-TW-CLASS diagnostics, got %d:\n%s", len(twDiags), strings.Join(twDiags, "\n"))
+		}
+
+		// Verify "Did you mean" edit-distance suggestions on typos.
+		wantHints := map[string]string{
+			"flxe":              `Did you mean "flex"?`,
+			"grid-col-3":        `Did you mean "grid-cols-3"?`,
+			"bg-blu-600":        `Did you mean "bg-blue-600"?`,
+			"hover:itms-center": `Did you mean "hover:items-center"?`,
+			"hovr:bg-blue-600":  `Did you mean "hover"?`,
+		}
+		for tok, wantSub := range wantHints {
+			got, ok := byToken[tok]
+			if !ok {
+				t.Errorf("missing diagnostic for token %q", tok)
+				continue
+			}
+			if !strings.Contains(got.hint, wantSub) {
+				t.Errorf("token %q hint = %q, want substring %q", tok, got.hint, wantSub)
+			}
+		}
+
+		// Verify injection tokens were reported.
+		for _, injTok := range []string{
+			"bg-red-500;color:green",
+			"p-4{display:none}",
+			"bg-[url(javascript:alert(1))]",
+			"hover:bg-[expression(alert(1))]",
+			"bg-[</style><script>]",
+			"font-['unclosed]",
+		} {
+			if _, ok := byToken[injTok]; !ok {
+				t.Errorf("expected FW-VET-TW-CLASS diagnostic for injection token %q", injTok)
+			}
+		}
+	})
 }

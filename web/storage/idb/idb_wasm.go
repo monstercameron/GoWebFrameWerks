@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -273,18 +274,9 @@ func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
 		return nil, err
 	}
 
-	var idbGlobal js.Value
-	var getErr error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				getErr = classifyJSOpenPanic(r)
-			}
-		}()
-		idbGlobal = js.Global().Get("indexedDB")
-	}()
-	if getErr != nil {
-		return nil, getErr
+	idbGlobal, panicVal := jsutil.SafeGet(js.Global(), "indexedDB")
+	if panicVal != nil {
+		return nil, classifyJSOpenPanic(panicVal)
 	}
 	if idbGlobal.IsUndefined() || idbGlobal.IsNull() {
 		return nil, ErrUnavailable

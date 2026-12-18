@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
@@ -66,6 +67,9 @@ func RunVet(rootDir string) (VetResult, error) {
 		checkParallelClosures(fset, f, relSlash, &res)
 		checkInitDOMGlobals(fset, f, relSlash, &res)
 		checkEffectSSR(fset, f, relSlash, &res)
+		checkTWClassLiterals(fset, f, relSlash, &res)
+		res.Diagnostics = append(res.Diagnostics, checkBlockingInHandlers(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuse(fset, f, relSlash)...)
 		return nil
 	})
 	return res, err
@@ -910,4 +914,1107 @@ func analyzeEffectBody(effLit *ast.FuncLit, localSignals map[string]bool, rxAlia
 		return true
 	})
 	return writtenSig, hasSideEffect
+}
+
+func checkTWClassLiterals(fset *token.FileSet, f *ast.File, file string, res *VetResult) {
+	twAliases, twDot := importIdents(f, "css/tw", true)
+	if len(twAliases) == 0 && !twDot {
+		return
+	}
+
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fnName, ok := matchTWClassCall(call, twAliases, twDot)
+		if !ok {
+			return true
+		}
+		var argExpr ast.Expr
+		switch fnName {
+		case "Class":
+			if len(call.Args) < 1 {
+				return true
+			}
+			argExpr = call.Args[0]
+		case "ClassWhen":
+			if len(call.Args) < 2 {
+				return true
+			}
+			argExpr = call.Args[1]
+		default:
+			return true
+		}
+		classList, ok := extractStaticStringExpr(argExpr)
+		if !ok {
+			return true
+		}
+		pos := fset.Position(argExpr.Pos())
+		for _, tok := range strings.Fields(classList) {
+			reason, hint, valid := validateTWClassToken(tok)
+			if !valid {
+				res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
+					Code:     "FW-VET-TW-CLASS",
+					Severity: "error",
+					File:     file,
+					Line:     pos.Line,
+					Col:      pos.Column,
+					Message:  fmt.Sprintf("invalid tw.%s token %q: %s", fnName, tok, reason),
+					Hint:     hint,
+				})
+			}
+		}
+		return true
+	})
+}
+
+func importIdents(f *ast.File, pkgPath string, suffixMatch bool) (aliases map[string]bool, dot bool) {
+	for _, imp := range f.Imports {
+		p := strings.Trim(imp.Path.Value, `"`)
+		matched := p == pkgPath || (suffixMatch && strings.HasSuffix(p, "/"+pkgPath))
+		if !matched {
+			continue
+		}
+		if imp.Name != nil {
+			switch imp.Name.Name {
+			case "_":
+				continue
+			case ".":
+				dot = true
+			default:
+				if aliases == nil {
+					aliases = make(map[string]bool)
+				}
+				aliases[imp.Name.Name] = true
+			}
+			continue
+		}
+		parts := strings.Split(p, "/")
+		if aliases == nil {
+			aliases = make(map[string]bool)
+		}
+		aliases[parts[len(parts)-1]] = true
+	}
+	return aliases, dot
+}
+
+func matchTWClassCall(call *ast.CallExpr, twAliases map[string]bool, twDot bool) (string, bool) {
+	switch fn := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		if len(twAliases) == 0 {
+			return "", false
+		}
+		id, ok := fn.X.(*ast.Ident)
+		if ok && twAliases[id.Name] && (fn.Sel.Name == "Class" || fn.Sel.Name == "ClassWhen") {
+			return fn.Sel.Name, true
+		}
+	case *ast.Ident:
+		if twDot && (fn.Name == "Class" || fn.Name == "ClassWhen") {
+			return fn.Name, true
+		}
+	}
+	return "", false
+}
+
+func extractStaticStringExpr(expr ast.Expr) (string, bool) {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(e.Value)
+		if err != nil {
+			return "", false
+		}
+		return s, true
+	case *ast.ParenExpr:
+		return extractStaticStringExpr(e.X)
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		left, okL := extractStaticStringExpr(e.X)
+		right, okR := extractStaticStringExpr(e.Y)
+		if !okL || !okR {
+			return "", false
+		}
+		return left + right, true
+	default:
+		return "", false
+	}
+}
+
+var twKnownVariants = []string{
+	"sm", "md", "lg", "xl", "2xl",
+	"dark", "hover", "focus", "focus-visible", "focus-within",
+	"active", "disabled", "motion-reduce",
+}
+
+var twKnownVariantSet = map[string]bool{
+	"sm":            true,
+	"md":            true,
+	"lg":            true,
+	"xl":            true,
+	"2xl":           true,
+	"dark":          true,
+	"hover":         true,
+	"focus":         true,
+	"focus-visible": true,
+	"focus-within":  true,
+	"active":        true,
+	"disabled":      true,
+	"motion-reduce": true,
+}
+
+var twStaticUtilitySet = map[string]bool{
+	"block": true, "inline-block": true, "inline": true, "flex": true, "inline-flex": true,
+	"grid": true, "inline-grid": true, "hidden": true, "container": true,
+	"grow": true, "grow-0": true, "shrink": true, "shrink-0": true,
+	"static": true, "relative": true, "absolute": true, "fixed": true, "sticky": true,
+	"italic": true, "not-italic": true, "underline": true, "overline": true,
+	"line-through": true, "no-underline": true, "uppercase": true, "lowercase": true,
+	"capitalize": true, "normal-case": true, "truncate": true, "antialiased": true,
+	"border": true, "rounded": true, "shadow": true, "ring": true, "outline": true,
+	"transition": true, "sr-only": true, "not-sr-only": true,
+}
+
+var twColorSpecials = map[string]bool{
+	"white": true, "black": true, "transparent": true, "current": true,
+}
+
+var twColorFamilies = []string{
+	"slate", "gray", "zinc", "neutral", "stone",
+	"red", "orange", "amber", "yellow", "lime",
+	"green", "emerald", "teal", "cyan", "sky",
+	"blue", "indigo", "violet", "purple", "fuchsia",
+	"pink", "rose",
+}
+
+var twColorFamilySet = map[string]bool{
+	"slate": true, "gray": true, "zinc": true, "neutral": true, "stone": true,
+	"red": true, "orange": true, "amber": true, "yellow": true, "lime": true,
+	"green": true, "emerald": true, "teal": true, "cyan": true, "sky": true,
+	"blue": true, "indigo": true, "violet": true, "purple": true, "fuchsia": true,
+	"pink": true, "rose": true,
+}
+
+var twColorShades = []string{
+	"50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950",
+}
+
+var twColorShadeSet = map[string]bool{
+	"50": true, "100": true, "200": true, "300": true, "400": true,
+	"500": true, "600": true, "700": true, "800": true, "900": true, "950": true,
+}
+
+var twSuggestionCatalog = []string{
+	"block", "inline-block", "inline", "flex", "inline-flex", "grid", "inline-grid", "hidden", "container",
+	"grow", "grow-0", "shrink", "shrink-0",
+	"static", "relative", "absolute", "fixed", "sticky",
+	"italic", "not-italic", "underline", "overline", "line-through", "no-underline",
+	"uppercase", "lowercase", "capitalize", "normal-case", "truncate", "antialiased",
+	"border", "border-0", "border-2", "border-4", "border-8", "border-solid", "border-dashed", "border-dotted", "border-none",
+	"rounded", "rounded-none", "rounded-sm", "rounded-md", "rounded-lg", "rounded-xl", "rounded-2xl", "rounded-3xl", "rounded-full",
+	"shadow", "shadow-none", "shadow-sm", "shadow-md", "shadow-lg", "shadow-xl", "shadow-2xl", "shadow-inner",
+	"ring", "outline", "outline-none", "transition", "transition-all", "transition-colors", "transition-opacity", "transition-shadow", "transition-transform",
+	"sr-only", "not-sr-only",
+	"flex-row", "flex-row-reverse", "flex-col", "flex-col-reverse", "flex-wrap", "flex-wrap-reverse", "flex-nowrap",
+	"flex-1", "flex-auto", "flex-initial", "flex-none",
+	"items-start", "items-center", "items-end", "items-stretch", "items-baseline",
+	"justify-start", "justify-center", "justify-end", "justify-between", "justify-around", "justify-evenly",
+	"self-auto", "self-start", "self-center", "self-end", "self-stretch",
+	"text-xs", "text-sm", "text-base", "text-lg", "text-xl", "text-2xl", "text-3xl", "text-4xl", "text-5xl",
+	"text-left", "text-center", "text-right", "text-justify", "text-start", "text-end",
+	"text-white", "text-black", "text-transparent",
+	"bg-white", "bg-black", "bg-transparent",
+	"font-thin", "font-extralight", "font-light", "font-normal", "font-medium", "font-semibold", "font-bold", "font-extrabold", "font-black",
+	"font-sans", "font-serif", "font-mono",
+	"leading-none", "leading-tight", "leading-snug", "leading-normal", "leading-relaxed", "leading-loose",
+	"tracking-tighter", "tracking-tight", "tracking-normal", "tracking-wide", "tracking-wider", "tracking-widest",
+	"w-auto", "w-full", "w-screen", "w-min", "w-max", "w-fit",
+	"h-auto", "h-full", "h-screen", "h-min", "h-max", "h-fit",
+	"min-h-screen", "min-h-full", "min-w-full", "max-w-full", "max-w-none", "mx-auto", "inset-0",
+	"overflow-auto", "overflow-hidden", "overflow-scroll", "overflow-visible", "overflow-clip",
+	"overflow-x-auto", "overflow-x-hidden", "overflow-y-auto", "overflow-y-hidden",
+	"cursor-pointer", "cursor-not-allowed", "cursor-default", "cursor-auto",
+	"select-none", "select-text", "select-all", "select-auto",
+	"pointer-events-none", "pointer-events-auto",
+	"whitespace-normal", "whitespace-nowrap", "whitespace-pre", "whitespace-pre-line", "whitespace-pre-wrap",
+	"break-normal", "break-words", "break-all",
+	"list-none", "list-disc", "list-decimal",
+	"box-border", "box-content",
+	"ease-linear", "ease-in", "ease-out", "ease-in-out",
+	"col-span-full", "col-auto", "grid-cols-none", "grid-rows-none",
+}
+
+var twKnownPrefixes = []string{
+	"grid-cols", "grid-rows", "col-span", "min-w", "max-w", "min-h", "max-h",
+	"gap-x", "gap-y", "inset-x", "inset-y", "overflow-x", "overflow-y", "pointer-events",
+	"p", "px", "py", "pt", "pr", "pb", "pl",
+	"m", "mx", "my", "mt", "mr", "mb", "ml",
+	"gap", "w", "h", "size", "bg", "text", "border", "rounded", "ring", "shadow",
+	"font", "leading", "tracking", "opacity", "z", "inset", "top", "right", "bottom", "left",
+	"overflow", "cursor", "select", "transition", "duration", "ease",
+	"whitespace", "break", "list", "self", "items", "justify", "flex", "outline", "box",
+}
+
+func validateTWClassToken(tok string) (reason, hint string, ok bool) {
+	if errMsg := validateTWSyntax(tok); errMsg != "" {
+		return errMsg, "Remove unsafe CSS syntax (';', '{', '}', '<', '>', '\\', unbalanced quotes/brackets) or use typed css.* rules.", false
+	}
+
+	var variantPrefixes []string
+	rest := tok
+	for {
+		colon := vetIndexVariantColon(rest)
+		if colon < 0 {
+			break
+		}
+		prefix := rest[:colon]
+		rest = rest[colon+1:]
+		if prefix == "" || rest == "" {
+			return "malformed variant prefix", "Use '<variant>:<utility>' (e.g. 'hover:bg-blue-600' or 'md:flex').", false
+		}
+		if !twKnownVariantSet[prefix] {
+			hintMsg := "Supported variants: sm, md, lg, xl, 2xl, dark, hover, focus, focus-visible, focus-within, active, disabled, motion-reduce."
+			if closest, found := closestTWMatch(prefix, twKnownVariants); found {
+				hintMsg = fmt.Sprintf("Did you mean %q? %s", closest, hintMsg)
+			}
+			return fmt.Sprintf("unknown variant %q", prefix), hintMsg, false
+		}
+		variantPrefixes = append(variantPrefixes, prefix)
+	}
+
+	if ok, unsafeReason := validateTWUtility(rest); ok {
+		return "", "", true
+	} else if unsafeReason != "" {
+		return unsafeReason, "Arbitrary '[...]' values must pass strict CSS safety checks (no ';', '{', '}', 'url(', 'image-set(', 'expression(', '</style', or unbalanced quotes/parens).", false
+	}
+
+	hintMsg := "Use a supported css/tw utility, arbitrary bracket syntax (e.g. bg-[#...], w-[...]), or typed css.* rules."
+	if suggestion, found := suggestTWUtility(rest); found {
+		if len(variantPrefixes) > 0 {
+			suggestion = strings.Join(variantPrefixes, ":") + ":" + suggestion
+		}
+		hintMsg = fmt.Sprintf("Did you mean %q? %s", suggestion, hintMsg)
+	}
+	return fmt.Sprintf("unknown utility %q", rest), hintMsg, false
+}
+
+func vetIndexVariantColon(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '[':
+			depth++
+		case ']':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func validateTWSyntax(tok string) string {
+	if tok == "" {
+		return "empty utility token"
+	}
+	bracketDepth := 0
+	for i := 0; i < len(tok); i++ {
+		b := tok[i]
+		if b <= 0x20 || b == 0x7f {
+			return "disallowed control character"
+		}
+		switch b {
+		case ';', '{', '}', '<', '>':
+			return "disallowed CSS syntax or injection payload"
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth == 0 {
+				return "unmatched ']'"
+			}
+			bracketDepth--
+		case '\\':
+			if bracketDepth == 0 || i+1 >= len(tok) || tok[i+1] != '_' {
+				return "disallowed backslash escape"
+			}
+			i++
+		case '"', '\'', '(', ')':
+			if bracketDepth == 0 {
+				return "disallowed CSS syntax outside arbitrary brackets"
+			}
+		}
+	}
+	if bracketDepth != 0 {
+		return "unclosed '['"
+	}
+	return ""
+}
+
+func vetParseArbitraryValue(raw string) (decoded string, isBracket bool, unsafeReason string) {
+	if len(raw) < 2 || raw[0] != '[' || raw[len(raw)-1] != ']' {
+		return "", false, ""
+	}
+	inner := raw[1 : len(raw)-1]
+	if inner == "" {
+		return "", true, "empty arbitrary bracket value"
+	}
+	var b strings.Builder
+	b.Grow(len(inner))
+
+	var inSingle, inDouble bool
+	parenDepth := 0
+	inVarName := false
+	varParenDepth := 0
+
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if c == '\\' {
+			if i+1 < len(inner) && inner[i+1] == '_' {
+				b.WriteByte('_')
+				i++
+				continue
+			}
+			return "", true, "disallowed backslash escape in arbitrary value"
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			b.WriteByte(c)
+			continue
+		}
+		if !inSingle && !inDouble {
+			switch c {
+			case '(':
+				parenDepth++
+				if i >= 3 && vetHasSuffixFoldASCII(inner[:i], "var") &&
+					(i == 3 || !vetIsCSSIdentByte(inner[i-4])) {
+					inVarName = true
+					varParenDepth = parenDepth
+				}
+			case ')':
+				if inVarName && parenDepth == varParenDepth {
+					inVarName = false
+				}
+				parenDepth--
+				if parenDepth < 0 {
+					return "", true, "unbalanced parentheses in arbitrary value"
+				}
+			case ',':
+				if inVarName && parenDepth == varParenDepth {
+					inVarName = false
+				}
+			}
+		}
+		if c == '_' {
+			if inVarName {
+				b.WriteByte('_')
+			} else {
+				b.WriteByte(' ')
+			}
+			continue
+		}
+		b.WriteByte(c)
+	}
+	if inSingle || inDouble {
+		return "", true, "unbalanced quotes in arbitrary value"
+	}
+	if parenDepth != 0 {
+		return "", true, "unbalanced parentheses in arbitrary value"
+	}
+	val := strings.TrimSpace(b.String())
+	if val == "" {
+		return "", true, "empty arbitrary bracket value"
+	}
+	if errMsg := vetValidateCSSValue(val); errMsg != "" {
+		return "", true, errMsg
+	}
+	return val, true, ""
+}
+
+func vetValidateCSSValue(val string) string {
+	if val == "" {
+		return "empty CSS value"
+	}
+	var inSingle, inDouble bool
+	for i := 0; i < len(val); i++ {
+		b := val[i]
+		if b == 0 {
+			return "CSS value contains nul byte"
+		}
+		if b == '\\' {
+			return "CSS value contains disallowed backslash escape"
+		}
+		switch b {
+		case ';', '{', '}':
+			return "CSS value contains disallowed delimiter"
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '<':
+			if vetHasPrefixFoldASCII(val[i:], "</style") {
+				return "CSS value contains disallowed </style sequence"
+			}
+		case 'u', 'U':
+			if vetHasPrefixFoldASCII(val[i:], "url(") {
+				return "CSS value contains disallowed url() call"
+			}
+		case 'i', 'I':
+			if vetHasPrefixFoldASCII(val[i:], "image-set(") {
+				return "CSS value contains disallowed image-set() call"
+			}
+		case 'e', 'E':
+			if vetHasPrefixFoldASCII(val[i:], "expression(") {
+				return "CSS value contains disallowed expression() call"
+			}
+		}
+	}
+	if inSingle || inDouble {
+		return "CSS value contains unbalanced quotes"
+	}
+	return ""
+}
+
+func vetIsCSSIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func vetHasPrefixFoldASCII(s, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		a, b := s[i], prefix[i]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func vetHasSuffixFoldASCII(s, suffix string) bool {
+	if len(s) < len(suffix) {
+		return false
+	}
+	return vetHasPrefixFoldASCII(s[len(s)-len(suffix):], suffix)
+}
+
+func validateTWUtility(u string) (bool, string) {
+	if twStaticUtilitySet[u] {
+		return true, ""
+	}
+	if len(u) > 1 && u[0] == '-' {
+		return validateTWNegativeUtility(u[1:])
+	}
+	dash := strings.IndexByte(u, '-')
+	if dash <= 0 || dash == len(u)-1 {
+		return false, ""
+	}
+	prefix := u[:dash]
+	val := u[dash+1:]
+
+	switch prefix {
+	case "p", "px", "py", "pt", "pr", "pb", "pl":
+		return vetValidateSpacing(val, false)
+	case "m", "mx", "my", "mt", "mr", "mb", "ml":
+		return vetValidateSpacing(val, true)
+	case "gap":
+		if strings.HasPrefix(val, "x-") || strings.HasPrefix(val, "y-") {
+			return vetValidateSpacing(val[2:], false)
+		}
+		return vetValidateSpacing(val, false)
+	case "w", "h", "size":
+		switch val {
+		case "auto", "full", "screen", "min", "max", "fit":
+			return true, ""
+		}
+		if vetIsFraction(val) {
+			return true, ""
+		}
+		return vetValidateSpacing(val, false)
+	case "min":
+		if strings.HasPrefix(val, "w-") {
+			v := val[2:]
+			switch v {
+			case "0", "full", "min", "max", "fit":
+				return true, ""
+			}
+			return vetValidateSpacing(v, false)
+		}
+		if strings.HasPrefix(val, "h-") {
+			v := val[2:]
+			switch v {
+			case "0", "full", "screen", "min", "max", "fit":
+				return true, ""
+			}
+			return vetValidateSpacing(v, false)
+		}
+		return false, ""
+	case "max":
+		if strings.HasPrefix(val, "w-") {
+			v := val[2:]
+			if _, isBrk, unsafe := vetParseArbitraryValue(v); isBrk {
+				return unsafe == "", unsafe
+			}
+			switch v {
+			case "none", "0", "xs", "sm", "md", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl",
+				"full", "min", "max", "fit", "prose",
+				"screen-sm", "screen-md", "screen-lg", "screen-xl", "screen-2xl":
+				return true, ""
+			}
+			return false, ""
+		}
+		if strings.HasPrefix(val, "h-") {
+			v := val[2:]
+			switch v {
+			case "none", "full", "screen", "min", "max", "fit":
+				return true, ""
+			}
+			return vetValidateSpacing(v, false)
+		}
+		return false, ""
+	case "bg":
+		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			return unsafe == "", unsafe
+		}
+		return vetIsTWColor(val), ""
+	case "text":
+		if arb, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			if unsafe != "" {
+				return false, unsafe
+			}
+			if strings.HasPrefix(arb, "length:") && strings.TrimSpace(arb[len("length:"):]) == "" {
+				return false, "empty length: arbitrary value"
+			}
+			if strings.HasPrefix(arb, "color:") && strings.TrimSpace(arb[len("color:"):]) == "" {
+				return false, "empty color: arbitrary value"
+			}
+			return true, ""
+		}
+		switch val {
+		case "xs", "sm", "base", "lg", "xl", "2xl", "3xl", "4xl", "5xl", "6xl", "7xl", "8xl", "9xl",
+			"left", "center", "right", "justify", "start", "end":
+			return true, ""
+		}
+		return vetIsTWColor(val), ""
+	case "border":
+		if arb, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			if unsafe != "" {
+				return false, unsafe
+			}
+			if strings.HasPrefix(arb, "length:") && strings.TrimSpace(arb[len("length:"):]) == "" {
+				return false, "empty length: arbitrary value"
+			}
+			if strings.HasPrefix(arb, "color:") && strings.TrimSpace(arb[len("color:"):]) == "" {
+				return false, "empty color: arbitrary value"
+			}
+			return true, ""
+		}
+		if len(val) > 2 && val[1] == '-' && val[2] == '[' && (val[0] == 't' || val[0] == 'r' || val[0] == 'b' || val[0] == 'l') {
+			if _, isBrk, unsafe := vetParseArbitraryValue(val[2:]); isBrk {
+				return unsafe == "", unsafe
+			}
+		}
+		switch val {
+		case "0", "2", "4", "8", "t", "r", "b", "l",
+			"t-0", "r-0", "b-0", "l-0", "t-2", "r-2", "b-2", "l-2",
+			"solid", "dashed", "dotted", "double", "none":
+			return true, ""
+		}
+		return vetIsTWColor(val), ""
+	case "rounded":
+		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			return unsafe == "", unsafe
+		}
+		switch val {
+		case "none", "sm", "md", "lg", "xl", "2xl", "3xl", "full":
+			return true, ""
+		}
+		return false, ""
+	case "ring":
+		switch val {
+		case "0", "1", "2", "4", "8", "inset":
+			return true, ""
+		}
+		return vetIsTWColor(val), ""
+	case "shadow":
+		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			return unsafe == "", unsafe
+		}
+		switch val {
+		case "none", "sm", "md", "lg", "xl", "2xl", "inner":
+			return true, ""
+		}
+		return false, ""
+	case "font":
+		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			return unsafe == "", unsafe
+		}
+		switch val {
+		case "thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black",
+			"sans", "serif", "mono":
+			return true, ""
+		}
+		return false, ""
+	case "leading":
+		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			return unsafe == "", unsafe
+		}
+		switch val {
+		case "none", "tight", "snug", "normal", "relaxed", "loose":
+			return true, ""
+		}
+		if n, ok := vetParsePositiveInt(val); ok && n >= 3 && n <= 12 {
+			return true, ""
+		}
+		return false, ""
+	case "tracking":
+		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			return unsafe == "", unsafe
+		}
+		switch val {
+		case "tighter", "tight", "normal", "wide", "wider", "widest":
+			return true, ""
+		}
+		return false, ""
+	case "opacity":
+		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+			return unsafe == "", unsafe
+		}
+		return vetIsOpacityPercent(val), ""
+	case "z":
+		return vetValidateZ(val, false)
+	case "grid":
+		if strings.HasPrefix(val, "cols-") || strings.HasPrefix(val, "rows-") {
+			v := val[5:]
+			if _, isBrk, unsafe := vetParseArbitraryValue(v); isBrk {
+				return unsafe == "", unsafe
+			}
+			if v == "none" {
+				return true, ""
+			}
+			n, ok := vetParsePositiveInt(v)
+			return ok && n >= 1 && n <= 12, ""
+		}
+		return false, ""
+	case "col":
+		if val == "auto" {
+			return true, ""
+		}
+		if strings.HasPrefix(val, "span-") {
+			v := val[5:]
+			if v == "full" {
+				return true, ""
+			}
+			n, ok := vetParsePositiveInt(v)
+			return ok && n >= 1 && n <= 12, ""
+		}
+		return false, ""
+	case "inset":
+		if strings.HasPrefix(val, "x-") || strings.HasPrefix(val, "y-") {
+			return vetValidateEdge(val[2:], false)
+		}
+		return vetValidateEdge(val, false)
+	case "top", "right", "bottom", "left":
+		return vetValidateEdge(val, false)
+	case "overflow":
+		switch val {
+		case "auto", "hidden", "scroll", "visible", "clip",
+			"x-auto", "x-hidden", "x-scroll", "y-auto", "y-hidden", "y-scroll":
+			return true, ""
+		}
+		return false, ""
+	case "cursor":
+		switch val {
+		case "pointer", "not-allowed", "auto", "default", "wait", "text", "move", "grab", "grabbing", "help", "crosshair":
+			return true, ""
+		}
+		return false, ""
+	case "select":
+		switch val {
+		case "none", "text", "all", "auto":
+			return true, ""
+		}
+		return false, ""
+	case "pointer":
+		return val == "events-none" || val == "events-auto", ""
+	case "transition":
+		switch val {
+		case "none", "all", "colors", "opacity", "shadow", "transform":
+			return true, ""
+		}
+		return false, ""
+	case "duration":
+		_, ok := vetParsePositiveInt(val)
+		return ok, ""
+	case "ease":
+		switch val {
+		case "linear", "in", "out", "in-out":
+			return true, ""
+		}
+		return false, ""
+	case "whitespace":
+		switch val {
+		case "normal", "nowrap", "pre", "pre-line", "pre-wrap", "break-spaces":
+			return true, ""
+		}
+		return false, ""
+	case "break":
+		switch val {
+		case "normal", "words", "all":
+			return true, ""
+		}
+		return false, ""
+	case "list":
+		switch val {
+		case "none", "disc", "decimal":
+			return true, ""
+		}
+		return false, ""
+	case "self":
+		switch val {
+		case "auto", "start", "center", "end", "stretch":
+			return true, ""
+		}
+		return false, ""
+	case "items":
+		switch val {
+		case "start", "center", "end", "stretch", "baseline":
+			return true, ""
+		}
+		return false, ""
+	case "justify":
+		switch val {
+		case "start", "center", "end", "between", "around", "evenly":
+			return true, ""
+		}
+		return false, ""
+	case "flex":
+		switch val {
+		case "row", "row-reverse", "col", "col-reverse", "wrap", "wrap-reverse", "nowrap", "1", "auto", "initial", "none":
+			return true, ""
+		}
+		return false, ""
+	case "outline":
+		return val == "none", ""
+	case "box":
+		return val == "border" || val == "content", ""
+	default:
+		return false, ""
+	}
+}
+
+func validateTWNegativeUtility(u string) (bool, string) {
+	dash := strings.IndexByte(u, '-')
+	if dash <= 0 || dash == len(u)-1 {
+		return false, ""
+	}
+	prefix := u[:dash]
+	val := u[dash+1:]
+	switch prefix {
+	case "m", "mx", "my", "mt", "mr", "mb", "ml":
+		return vetValidateSpacing(val, false)
+	case "z":
+		return vetValidateZ(val, true)
+	case "inset":
+		if strings.HasPrefix(val, "x-") || strings.HasPrefix(val, "y-") {
+			return vetValidateEdge(val[2:], true)
+		}
+		return vetValidateEdge(val, true)
+	case "top", "right", "bottom", "left":
+		return vetValidateEdge(val, true)
+	default:
+		return false, ""
+	}
+}
+
+func vetValidateSpacing(val string, allowAuto bool) (bool, string) {
+	if allowAuto && val == "auto" {
+		return true, ""
+	}
+	if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+		return unsafe == "", unsafe
+	}
+	if val == "px" || val == "0" {
+		return true, ""
+	}
+	return vetIsSpacingNumber(val), ""
+}
+
+func vetValidateEdge(val string, neg bool) (bool, string) {
+	if !neg && val == "auto" {
+		return true, ""
+	}
+	if val == "full" || vetIsFraction(val) {
+		return true, ""
+	}
+	return vetValidateSpacing(val, false)
+}
+
+func vetValidateZ(val string, neg bool) (bool, string) {
+	if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
+		return unsafe == "", unsafe
+	}
+	if !neg && val == "auto" {
+		return true, ""
+	}
+	_, ok := vetParsePositiveInt(val)
+	return ok, ""
+}
+
+func vetIsSpacingNumber(s string) bool {
+	if s == "" || len(s) > 6 {
+		return false
+	}
+	intPart := s
+	if dot := strings.IndexByte(s, '.'); dot >= 0 {
+		intPart = s[:dot]
+		if s[dot+1:] != "5" || intPart == "" {
+			return false
+		}
+	}
+	n := 0
+	for i := 0; i < len(intPart); i++ {
+		c := intPart[i]
+		if c < '0' || c > '9' {
+			return false
+		}
+		n = n*10 + int(c-'0')
+		if n > 1000 {
+			return false
+		}
+	}
+	return true
+}
+
+func vetParsePositiveInt(s string) (int, bool) {
+	if s == "" || len(s) > 6 {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+		if n > 100000 {
+			return 0, false
+		}
+	}
+	return n, true
+}
+
+func vetIsFraction(s string) bool {
+	slash := strings.IndexByte(s, '/')
+	if slash <= 0 || slash == len(s)-1 {
+		return false
+	}
+	num, ok1 := vetParsePositiveInt(s[:slash])
+	den, ok2 := vetParsePositiveInt(s[slash+1:])
+	return ok1 && ok2 && num > 0 && den > 0 && num <= den && den <= 12
+}
+
+func vetIsOpacityPercent(s string) bool {
+	if len(s) == 0 || len(s) > 3 {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n >= 0 && n <= 100
+}
+
+func vetIsTWColor(name string) bool {
+	if name == "" {
+		return false
+	}
+	base := name
+	if slash := strings.IndexByte(name, '/'); slash >= 0 {
+		base = name[:slash]
+		if !vetIsOpacityPercent(name[slash+1:]) {
+			return false
+		}
+	}
+	if twColorSpecials[base] {
+		return true
+	}
+	dash := strings.IndexByte(base, '-')
+	if dash <= 0 || dash == len(base)-1 {
+		return false
+	}
+	return twColorFamilySet[base[:dash]] && twColorShadeSet[base[dash+1:]]
+}
+
+func suggestTWUtility(u string) (string, bool) {
+	if u == "" {
+		return "", false
+	}
+
+	// 1. Check color utility typos (e.g. bg-blu-600 -> bg-blue-600, text-slate-6000 -> text-slate-600).
+	for _, cp := range []string{"bg-", "text-", "border-", "ring-"} {
+		if strings.HasPrefix(u, cp) {
+			rest := u[len(cp):]
+			opSuffix := ""
+			if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+				if vetIsOpacityPercent(rest[slash+1:]) {
+					opSuffix = rest[slash:]
+				}
+				rest = rest[:slash]
+			}
+			if dash := strings.IndexByte(rest, '-'); dash > 0 && dash < len(rest)-1 {
+				fam := rest[:dash]
+				shade := rest[dash+1:]
+				bestFam, okFam := fam, twColorFamilySet[fam]
+				if !okFam {
+					bestFam, okFam = closestTWMatch(fam, twColorFamilies)
+				}
+				bestShade, okShade := shade, twColorShadeSet[shade]
+				if !okShade {
+					bestShade, okShade = closestTWMatch(shade, twColorShades)
+				}
+				if okFam && okShade {
+					cand := cp + bestFam + "-" + bestShade + opSuffix
+					if valid, _ := validateTWUtility(cand); valid {
+						return cand, true
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Check prefix typos where replacing the prefix yields a valid utility
+	// (e.g. grid-col-3 -> grid-cols-3, rnded-lg -> rounded-lg, itms-center -> items-center).
+	if bestPrefCand, ok := suggestByPrefixSwap(u); ok {
+		return bestPrefCand, true
+	}
+
+	// 3. Fall back to closest known catalog utility.
+	return closestTWMatch(u, twSuggestionCatalog)
+}
+
+func suggestByPrefixSwap(u string) (string, bool) {
+	negPrefix := ""
+	target := u
+	if len(target) > 1 && target[0] == '-' {
+		negPrefix = "-"
+		target = target[1:]
+	}
+	bestDist := 999
+	bestCand := ""
+	for i := 1; i < len(target)-1; i++ {
+		if target[i] != '-' {
+			continue
+		}
+		pref := target[:i]
+		rest := target[i+1:]
+		maxDist := maxEditDistance(len(pref))
+		for _, kp := range twKnownPrefixes {
+			d := editDistance(pref, kp)
+			if d == 0 || d > maxDist || d >= bestDist {
+				continue
+			}
+			cand := negPrefix + kp + "-" + rest
+			if valid, _ := validateTWUtility(cand); valid {
+				bestDist = d
+				bestCand = cand
+			}
+		}
+	}
+	if bestCand != "" {
+		return bestCand, true
+	}
+	return "", false
+}
+
+func closestTWMatch(input string, candidates []string) (string, bool) {
+	maxDist := maxEditDistance(len(input))
+	bestDist := maxDist + 1
+	best := ""
+	for _, cand := range candidates {
+		d := editDistance(input, cand)
+		if d < bestDist {
+			bestDist = d
+			best = cand
+		}
+	}
+	if bestDist <= maxDist && best != "" {
+		return best, true
+	}
+	return "", false
+}
+
+func maxEditDistance(n int) int {
+	switch {
+	case n <= 3:
+		return 1
+	case n <= 7:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func editDistance(a, b string) int {
+	la, lb := len(a), len(b)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+	prev := make([]int, lb+1)
+	cur := make([]int, lb+1)
+	for j := 0; j <= lb; j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= la; i++ {
+		cur[0] = i
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			del := prev[j] + 1
+			ins := cur[j-1] + 1
+			sub := prev[j-1] + cost
+			m := del
+			if ins < m {
+				m = ins
+			}
+			if sub < m {
+				m = sub
+			}
+			cur[j] = m
+		}
+		prev, cur = cur, prev
+	}
+	return prev[lb]
 }

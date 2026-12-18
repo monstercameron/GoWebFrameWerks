@@ -7,6 +7,8 @@ import (
 	"errors"
 	"sync"
 	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 const isWasmRuntime = true
@@ -30,8 +32,8 @@ func browserSessionStorage() (js.Value, bool) {
 	if win.IsUndefined() || win.IsNull() {
 		return js.Undefined(), false
 	}
-	ss := win.Get("sessionStorage")
-	if ss.IsUndefined() || ss.IsNull() {
+	ss, panicVal := jsutil.SafeGet(win, "sessionStorage")
+	if panicVal != nil || ss.IsUndefined() || ss.IsNull() {
 		return js.Undefined(), false
 	}
 	return ss, true

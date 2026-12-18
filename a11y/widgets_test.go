@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 package a11y
 
 import (
@@ -9,6 +11,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/testkit"
 )
 
 func boolPtr(v bool) *bool { return &v }
@@ -1026,4 +1029,590 @@ func TestTooltipHoverFocusEscapeAndARIA(t *testing.T) {
 	if !slices.Equal(changes, wantChanges) {
 		t.Fatalf("OnOpenChange sequence: got %v, want %v", changes, wantChanges)
 	}
+}
+
+func TestWidgetSingleItemComposition(t *testing.T) {
+	var (
+		dlg    *Dialog
+		menu   *Menu
+		tabs   *Tabs
+		cb     *Combobox
+		tip    *Tooltip
+		picked string
+	)
+
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		dlg = NewDialog(ctx, DialogOptions{CloseOnBackdrop: true})
+		dlgNoBackdrop := NewDialog(ctx, DialogOptions{CloseOnBackdrop: false})
+		if dlgNoBackdrop.Backdrop() != nil {
+			t.Errorf("expected nil Backdrop() when CloseOnBackdrop=false")
+		}
+
+		menu = NewMenu(ctx, MenuOptions{
+			Items: []MenuItem{
+				{Label: "Edit"},
+				{Label: "Share"},
+			},
+		})
+		if menu.Item(99) != nil {
+			t.Errorf("expected nil Menu.Item(out-of-range)")
+		}
+
+		tabs = NewTabs(ctx, TabsOptions{
+			Items: []TabItem{
+				{Label: "One"},
+				{Label: "Two"},
+			},
+		})
+		if tabs.Tab(99) != nil || tabs.Panel(99) != nil {
+			t.Errorf("expected nil Tabs.Tab/Panel(out-of-range)")
+		}
+
+		cb = NewCombobox(ctx, ComboboxOptions{
+			Options: []ComboboxOption{
+				{Value: "go", Label: "Go"},
+				{Value: "rust", Label: "Rust"},
+			},
+			OnSelect: func(opt ComboboxOption) {
+				picked = opt.Value
+			},
+		})
+		if cb.Option(99) != nil {
+			t.Errorf("expected nil Combobox.Option(out-of-range)")
+		}
+
+		tip = NewTooltip(ctx, TooltipOptions{})
+
+		return h.Div(
+			// Dialog composed inline with single-item helpers
+			h.Button(dlg.Trigger(), h.TestID("dlg-trigger"), h.T("Open Dialog")),
+			h.Div(
+				dlg.Backdrop(),
+				h.TestID("dlg-backdrop"),
+				h.Div(
+					dlg.Dialog(),
+					h.TestID("dlg-surface"),
+					h.H2(dlg.Title(), h.TestID("dlg-title"), h.T("Confirm")),
+					h.P(dlg.Desc(), h.TestID("dlg-desc"), h.T("Are you sure?")),
+				),
+			),
+			// Menu composed inline
+			h.Button(menu.Trigger(), h.TestID("menu-trigger"), h.T("Actions")),
+			h.Div(
+				menu.Menu(),
+				h.TestID("menu-popup"),
+				h.Button(menu.Item(0), h.TestID("menu-item-0"), h.T("Edit")),
+				h.Button(menu.Item(1), h.TestID("menu-item-1"), h.T("Share")),
+			),
+			// Tabs composed inline
+			h.Div(
+				tabs.List(),
+				h.TestID("tabs-list"),
+				h.Button(tabs.Tab(0), h.TestID("tab-0"), h.T("One")),
+				h.Button(tabs.Tab(1), h.TestID("tab-1"), h.T("Two")),
+			),
+			h.Div(tabs.Panel(0), h.TestID("panel-0"), h.T("Panel One")),
+			h.Div(tabs.Panel(1), h.TestID("panel-1"), h.T("Panel Two")),
+			// Combobox composed inline
+			h.Input(cb.Input(), h.TestID("cb-input")),
+			h.Div(
+				cb.Listbox(),
+				h.TestID("cb-listbox"),
+				h.Div(cb.Option(0), h.TestID("cb-opt-0"), h.T("Go")),
+				h.Div(cb.Option(1), h.TestID("cb-opt-1"), h.T("Rust")),
+			),
+			// Tooltip composed inline
+			h.Button(tip.Trigger(), h.TestID("tip-trigger"), h.T("Info")),
+			h.Div(tip.Tooltip(), h.TestID("tip-popup"), h.T("Helpful tip")),
+		)
+	})
+
+	// Dialog single-item verification
+	dlgTrigger := dom.ByTestID("dlg-trigger")
+	dlgSurface := dom.ByTestID("dlg-surface")
+	dlgBackdrop := dom.ByTestID("dlg-backdrop")
+	if v, _ := dlgSurface.Attr("role"); v != "dialog" {
+		t.Fatalf("dialog role: got %q, want dialog", v)
+	}
+	if v, _ := dom.ByTestID("dlg-title").Attr("id"); v != dlg.TitleID() {
+		t.Fatalf("dialog title id: got %q, want %q", v, dlg.TitleID())
+	}
+	if v, _ := dom.ByTestID("dlg-desc").Attr("id"); v != dlg.DescID() {
+		t.Fatalf("dialog desc id: got %q, want %q", v, dlg.DescID())
+	}
+	dlgTrigger.Click()
+	if !dlg.Open().Peek() {
+		t.Fatal("expected dialog open after trigger click")
+	}
+	if v, _ := dlgTrigger.Attr("aria-expanded"); v != "true" {
+		t.Fatalf("dialog trigger aria-expanded: got %q, want true", v)
+	}
+	// Clicking dialog surface must not bubble to backdrop.
+	dlgSurface.Click()
+	if !dlg.Open().Peek() {
+		t.Fatal("expected dialog still open after clicking surface")
+	}
+	// Clicking backdrop closes dialog.
+	dlgBackdrop.Click()
+	if dlg.Open().Peek() {
+		t.Fatal("expected dialog closed after clicking backdrop")
+	}
+
+	// Menu single-item verification
+	menuTrigger := dom.ByTestID("menu-trigger")
+	if v, _ := menuTrigger.Attr("aria-haspopup"); v != "menu" {
+		t.Fatalf("menu trigger aria-haspopup: got %q, want menu", v)
+	}
+	if v, _ := dom.ByTestID("menu-popup").Attr("role"); v != "menu" {
+		t.Fatalf("menu popup role: got %q, want menu", v)
+	}
+	if v, _ := dom.ByTestID("menu-item-0").Attr("role"); v != "menuitem" {
+		t.Fatalf("menu item role: got %q, want menuitem", v)
+	}
+	menuTrigger.Click()
+	if !menu.Open().Peek() {
+		t.Fatal("expected menu open after trigger click")
+	}
+
+	// Tabs single-item verification
+	if v, _ := dom.ByTestID("tabs-list").Attr("role"); v != "tablist" {
+		t.Fatalf("tabs list role: got %q, want tablist", v)
+	}
+	if v, _ := dom.ByTestID("tab-0").Attr("aria-selected"); v != "true" {
+		t.Fatalf("tab 0 aria-selected: got %q, want true", v)
+	}
+	dom.ByTestID("tab-1").Click()
+	if tabs.Active().Peek() != 1 {
+		t.Fatalf("tabs active after click: got %d, want 1", tabs.Active().Peek())
+	}
+	if v, _ := dom.ByTestID("tab-1").Attr("aria-selected"); v != "true" {
+		t.Fatalf("tab 1 aria-selected: got %q, want true", v)
+	}
+	if _, hidden := dom.ByTestID("panel-0").Attr("hidden"); !hidden {
+		t.Fatal("expected panel 0 hidden after switching to tab 1")
+	}
+	if _, hidden := dom.ByTestID("panel-1").Attr("hidden"); hidden {
+		t.Fatal("expected panel 1 visible after switching to tab 1")
+	}
+
+	// Combobox single-item verification
+	cbInput := dom.ByTestID("cb-input")
+	if v, _ := cbInput.Attr("role"); v != "combobox" {
+		t.Fatalf("combobox input role: got %q, want combobox", v)
+	}
+	if v, _ := dom.ByTestID("cb-listbox").Attr("role"); v != "listbox" {
+		t.Fatalf("combobox listbox role: got %q, want listbox", v)
+	}
+	dom.ByTestID("cb-opt-1").Click()
+	if picked != "rust" || cb.Selected().Peek() != "rust" {
+		t.Fatalf("combobox selected: picked=%q selected=%q, want rust", picked, cb.Selected().Peek())
+	}
+
+	// Tooltip single-item verification
+	tipPopup := dom.ByTestID("tip-popup")
+	if v, _ := tipPopup.Attr("role"); v != "tooltip" {
+		t.Fatalf("tooltip role: got %q, want tooltip", v)
+	}
+	if v, _ := tipPopup.Attr("aria-hidden"); v != "true" {
+		t.Fatalf("tooltip aria-hidden initially: got %q, want true", v)
+	}
+	tip.Show()
+	dom.Flush()
+	if v, _ := tipPopup.Attr("aria-hidden"); v != "false" {
+		t.Fatalf("tooltip aria-hidden when open: got %q, want false", v)
+	}
+	if v, _ := dom.ByTestID("tip-trigger").Attr("aria-describedby"); v != tip.ID() {
+		t.Fatalf("tooltip trigger aria-describedby: got %q, want %q", v, tip.ID())
+	}
+}
+
+func TestMenuDOMFocusMovement(t *testing.T) {
+	t.Run("conditionally mounted via h.If with full keyboard focus lifecycle", func(t *testing.T) {
+		var (
+			m        *Menu
+			inputRef = &h.ElRef{}
+			actions  []string
+		)
+
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			m = NewMenu(ctx, MenuOptions{
+				Items: []MenuItem{
+					{ID: "mi-archive", Label: "Archive", Disabled: true},
+					{ID: "mi-copy", Label: "Copy", OnSelect: func() {
+						actions = append(actions, "Copy")
+					}},
+					{ID: "mi-cut", Label: "Cut", Disabled: true},
+					{ID: "mi-paste", Label: "Paste", OnSelect: func() {
+						actions = append(actions, "Paste")
+					}},
+					{ID: "mi-rename", Label: "Rename", OnSelect: func() {
+						actions = append(actions, "Rename")
+						inputRef.Focus()
+					}},
+				},
+			})
+
+			return h.Div(
+				h.Button(m.Trigger(), h.TestID("trigger"), h.T("Menu")),
+				h.If(m.Open().Get, func(_ context.Context) h.Node {
+					return h.Div(
+						m.Menu(),
+						h.TestID("menu"),
+						h.Button(m.Item(0), h.TestID("item-0"), h.T("Archive")),
+						h.Button(m.Item(1), h.TestID("item-1"), h.T("Copy")),
+						h.Button(m.Item(2), h.TestID("item-2"), h.T("Cut")),
+						h.Button(m.Item(3), h.TestID("item-3"), h.T("Paste")),
+						h.Button(m.Item(4), h.TestID("item-4"), h.T("Rename")),
+					)
+				}),
+				h.Input(h.ID("rename-input"), h.Ref(inputRef), h.TestID("rename-input")),
+			)
+		})
+
+		trigger := dom.ByTestID("trigger")
+
+		// Escape on trigger while closed does not consume the key.
+		if m.HandleTriggerKey("Escape") {
+			t.Fatal("expected Escape on closed trigger to return false")
+		}
+
+		// ArrowDown on trigger opens h.If menu and OnMount focuses first enabled item (Copy).
+		trigger.KeyDown("ArrowDown")
+		if !m.Open().Peek() {
+			t.Fatal("expected menu open after ArrowDown on trigger")
+		}
+		if got := dom.FocusedID(); got != "mi-copy" {
+			t.Fatalf("focus on open via h.If: got %q, want mi-copy", got)
+		}
+
+		// ArrowDown skips disabled Cut (2) and focuses Paste (3).
+		dom.ByTestID("item-1").KeyDown("ArrowDown")
+		if got := dom.FocusedID(); got != "mi-paste" {
+			t.Fatalf("focus after ArrowDown: got %q, want mi-paste", got)
+		}
+
+		// ArrowUp returns focus to Copy (1).
+		dom.ByTestID("item-3").KeyDown("ArrowUp")
+		if got := dom.FocusedID(); got != "mi-copy" {
+			t.Fatalf("focus after ArrowUp: got %q, want mi-copy", got)
+		}
+
+		// End moves focus to Rename (4).
+		dom.ByTestID("item-1").KeyDown("End")
+		if got := dom.FocusedID(); got != "mi-rename" {
+			t.Fatalf("focus after End: got %q, want mi-rename", got)
+		}
+
+		// Home moves focus to Copy (1).
+		dom.ByTestID("item-4").KeyDown("Home")
+		if got := dom.FocusedID(); got != "mi-copy" {
+			t.Fatalf("focus after Home: got %q, want mi-copy", got)
+		}
+
+		// Typeahead 'p' moves focus to Paste (3).
+		dom.ByTestID("item-1").KeyDown("p")
+		if got := dom.FocusedID(); got != "mi-paste" {
+			t.Fatalf("focus after typeahead 'p': got %q, want mi-paste", got)
+		}
+
+		// Escape from inside menu closes it and restores focus to trigger.
+		dom.ByTestID("item-3").KeyDown("Escape")
+		if m.Open().Peek() {
+			t.Fatal("expected menu closed after Escape from menu")
+		}
+		if got := dom.FocusedID(); got != m.TriggerID() {
+			t.Fatalf("focus after Escape from menu: got %q, want %q", got, m.TriggerID())
+		}
+
+		// ArrowUp on trigger re-mounts menu via h.If and focuses last enabled item (Rename).
+		trigger.KeyDown("ArrowUp")
+		if !m.Open().Peek() {
+			t.Fatal("expected menu open after ArrowUp on trigger")
+		}
+		if got := dom.FocusedID(); got != "mi-rename" {
+			t.Fatalf("focus on reopen via ArrowUp: got %q, want mi-rename", got)
+		}
+
+		// Escape from trigger while open closes menu and returns/keeps focus on trigger.
+		trigger.KeyDown("Escape")
+		if m.Open().Peek() {
+			t.Fatal("expected menu closed after Escape on trigger")
+		}
+		if got := dom.FocusedID(); got != m.TriggerID() {
+			t.Fatalf("focus after Escape on trigger: got %q, want %q", got, m.TriggerID())
+		}
+
+		// Select normal action via Enter -> restores focus to trigger.
+		trigger.KeyDown("ArrowDown")
+		if got := dom.FocusedID(); got != "mi-copy" {
+			t.Fatalf("focus before Enter Copy: got %q, want mi-copy", got)
+		}
+		dom.ByTestID("item-1").KeyDown("Enter")
+		if m.Open().Peek() {
+			t.Fatal("expected menu closed after Enter Copy")
+		}
+		if got := dom.FocusedID(); got != m.TriggerID() {
+			t.Fatalf("focus after normal Enter select: got %q, want %q", got, m.TriggerID())
+		}
+
+		// Select action that moves focus to an input -> OnSelect focus override wins!
+		trigger.KeyDown("ArrowUp")
+		if got := dom.FocusedID(); got != "mi-rename" {
+			t.Fatalf("focus before Enter Rename: got %q, want mi-rename", got)
+		}
+		dom.ByTestID("item-4").KeyDown("Enter")
+		if m.Open().Peek() {
+			t.Fatal("expected menu closed after Enter Rename")
+		}
+		if got := dom.FocusedID(); got != "rename-input" {
+			t.Fatalf("focus after OnSelect override: got %q, want rename-input", got)
+		}
+		if !slices.Equal(actions, []string{"Copy", "Rename"}) {
+			t.Fatalf("actions: got %v, want [Copy Rename]", actions)
+		}
+	})
+
+	t.Run("always-mounted menu focuses active item on openAt", func(t *testing.T) {
+		var m *Menu
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			m = NewMenu(ctx, MenuOptions{
+				Items: []MenuItem{
+					{ID: "am-first", Label: "First"},
+					{ID: "am-second", Label: "Second"},
+				},
+			})
+			return h.Div(
+				h.Button(m.Trigger(), h.TestID("trigger"), h.T("Menu")),
+				h.Div(
+					m.Menu(),
+					h.TestID("menu"),
+					h.Button(m.Item(0), h.TestID("item-0"), h.T("First")),
+					h.Button(m.Item(1), h.TestID("item-1"), h.T("Second")),
+				),
+			)
+		})
+
+		dom.ByTestID("trigger").KeyDown("ArrowDown")
+		if got := dom.FocusedID(); got != "am-first" {
+			t.Fatalf("always-mounted focus on open: got %q, want am-first", got)
+		}
+		dom.ByTestID("trigger").KeyDown("ArrowUp")
+		if got := dom.FocusedID(); got != "am-second" {
+			t.Fatalf("always-mounted focus on ArrowUp: got %q, want am-second", got)
+		}
+	})
+}
+
+func TestMenuDisabledFnReactive(t *testing.T) {
+	canDelete := rx.New(false)
+	var (
+		m        *Menu
+		selected []string
+	)
+
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		m = NewMenu(ctx, MenuOptions{
+			Items: []MenuItem{
+				{ID: "dyn-copy", Label: "Copy", OnSelect: func() { selected = append(selected, "Copy") }},
+				{
+					ID:    "dyn-delete",
+					Label: "Delete",
+					DisabledFn: func(tr *rx.Track) bool {
+						return !canDelete.Get(tr)
+					},
+					OnSelect: func() { selected = append(selected, "Delete") },
+				},
+				{ID: "dyn-export", Label: "Export", OnSelect: func() { selected = append(selected, "Export") }},
+			},
+		})
+		return h.Div(
+			h.Button(m.Trigger(), h.TestID("trigger"), h.T("Actions")),
+			h.Div(
+				m.Menu(),
+				h.TestID("menu"),
+				h.Button(m.Item(0), h.TestID("item-0"), h.T("Copy")),
+				h.Button(m.Item(1), h.TestID("item-1"), h.T("Delete")),
+				h.Button(m.Item(2), h.TestID("item-2"), h.T("Export")),
+			),
+		)
+	})
+
+	deleteBtn := dom.ByTestID("item-1")
+	if v, _ := deleteBtn.Attr("aria-disabled"); v != "true" {
+		t.Fatalf("initial aria-disabled: got %q, want true", v)
+	}
+	if v, _ := deleteBtn.Attr("tabindex"); v != "-1" {
+		t.Fatalf("initial tabindex: got %q, want -1", v)
+	}
+
+	// Open menu: ArrowDown from Copy (0) skips reactively-disabled Delete (1) -> Export (2).
+	dom.ByTestID("trigger").KeyDown("ArrowDown")
+	if got := dom.FocusedID(); got != "dyn-copy" {
+		t.Fatalf("initial focused: got %q, want dyn-copy", got)
+	}
+	dom.ByTestID("item-0").KeyDown("ArrowDown")
+	if got := m.ActiveIndex().Peek(); got != 2 {
+		t.Fatalf("ArrowDown skipping DisabledFn item: active=%d, want 2", got)
+	}
+	if got := dom.FocusedID(); got != "dyn-export" {
+		t.Fatalf("focused skipping DisabledFn item: got %q, want dyn-export", got)
+	}
+
+	// Clicking or programmatically selecting disabled Delete is blocked.
+	deleteBtn.Click()
+	m.Select(1)
+	if !m.Open().Peek() || len(selected) != 0 {
+		t.Fatalf("disabled item must not select: open=%v selected=%v", m.Open().Peek(), selected)
+	}
+
+	// Flip signal -> Delete becomes enabled reactively.
+	canDelete.Set(true)
+	dom.Flush()
+	if v, _ := deleteBtn.Attr("aria-disabled"); v != "false" {
+		t.Fatalf("re-enabled aria-disabled: got %q, want false", v)
+	}
+
+	// ArrowUp from Export (2) now lands on and focuses Delete (1).
+	dom.ByTestID("item-2").KeyDown("ArrowUp")
+	if got := m.ActiveIndex().Peek(); got != 1 {
+		t.Fatalf("ArrowUp after re-enable: active=%d, want 1", got)
+	}
+	if got := dom.FocusedID(); got != "dyn-delete" {
+		t.Fatalf("focused after re-enable: got %q, want dyn-delete", got)
+	}
+	if v, _ := deleteBtn.Attr("tabindex"); v != "0" {
+		t.Fatalf("active re-enabled tabindex: got %q, want 0", v)
+	}
+	if v, _ := deleteBtn.Attr("data-active"); v != "true" {
+		t.Fatalf("active re-enabled data-active: got %q, want true", v)
+	}
+
+	// Enter selects re-enabled Delete and restores trigger focus.
+	deleteBtn.KeyDown("Enter")
+	if m.Open().Peek() || !slices.Equal(selected, []string{"Delete"}) {
+		t.Fatalf("after selecting re-enabled item: open=%v selected=%v", m.Open().Peek(), selected)
+	}
+	if got := dom.FocusedID(); got != m.TriggerID() {
+		t.Fatalf("focus after selecting re-enabled item: got %q, want %q", got, m.TriggerID())
+	}
+
+	// Flip signal back to disabled -> aria-disabled returns to true and Select is blocked again.
+	canDelete.Set(false)
+	dom.Flush()
+	if v, _ := deleteBtn.Attr("aria-disabled"); v != "true" {
+		t.Fatalf("re-disabled aria-disabled: got %q, want true", v)
+	}
+	m.Show()
+	dom.Flush()
+	m.Select(1)
+	if !m.Open().Peek() || len(selected) != 1 {
+		t.Fatalf("re-disabled item must not select: open=%v selected=%v", m.Open().Peek(), selected)
+	}
+}
+
+func TestTabsDOMFocusMovement(t *testing.T) {
+	t.Run("horizontal automatic activation moves DOM focus", func(t *testing.T) {
+		var tabs *Tabs
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			tabs = NewTabs(ctx, TabsOptions{
+				Items: []TabItem{
+					{ID: "htab-0", Label: "Overview"},
+					{ID: "htab-1", Label: "Billing", Disabled: true},
+					{ID: "htab-2", Label: "Security"},
+				},
+				Orientation: OrientationHorizontal,
+			})
+			return h.Div(
+				h.Div(
+					tabs.List(),
+					h.Button(tabs.Tab(0), h.TestID("tab-0"), h.T("Overview")),
+					h.Button(tabs.Tab(1), h.TestID("tab-1"), h.T("Billing")),
+					h.Button(tabs.Tab(2), h.TestID("tab-2"), h.T("Security")),
+				),
+				h.Div(tabs.Panel(0), h.T("Overview panel")),
+				h.Div(tabs.Panel(1), h.T("Billing panel")),
+				h.Div(tabs.Panel(2), h.T("Security panel")),
+			)
+		})
+
+		dom.ByTestID("tab-0").KeyDown("ArrowRight")
+		if got := dom.FocusedID(); got != "htab-2" {
+			t.Fatalf("focus after ArrowRight skipping disabled: got %q, want htab-2", got)
+		}
+
+		dom.ByTestID("tab-2").KeyDown("ArrowRight")
+		if got := dom.FocusedID(); got != "htab-0" {
+			t.Fatalf("focus after wrap ArrowRight: got %q, want htab-0", got)
+		}
+
+		dom.ByTestID("tab-0").KeyDown("ArrowLeft")
+		if got := dom.FocusedID(); got != "htab-2" {
+			t.Fatalf("focus after wrap ArrowLeft: got %q, want htab-2", got)
+		}
+
+		dom.ByTestID("tab-2").KeyDown("Home")
+		if got := dom.FocusedID(); got != "htab-0" {
+			t.Fatalf("focus after Home: got %q, want htab-0", got)
+		}
+
+		dom.ByTestID("tab-0").KeyDown("End")
+		if got := dom.FocusedID(); got != "htab-2" {
+			t.Fatalf("focus after End: got %q, want htab-2", got)
+		}
+	})
+
+	t.Run("vertical manual activation moves DOM focus without activating", func(t *testing.T) {
+		var tabs *Tabs
+		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+			tabs = NewTabs(ctx, TabsOptions{
+				Items: []TabItem{
+					{ID: "vtab-0", Label: "General"},
+					{ID: "vtab-1", Label: "Advanced"},
+					{ID: "vtab-2", Label: "Danger"},
+				},
+				Orientation:      OrientationVertical,
+				ManualActivation: true,
+			})
+			return h.Div(
+				h.Div(
+					tabs.List(),
+					h.Button(tabs.Tab(0), h.TestID("vtab-0"), h.T("General")),
+					h.Button(tabs.Tab(1), h.TestID("vtab-1"), h.T("Advanced")),
+					h.Button(tabs.Tab(2), h.TestID("vtab-2"), h.T("Danger")),
+				),
+				h.Div(tabs.Panel(0), h.T("General panel")),
+				h.Div(tabs.Panel(1), h.T("Advanced panel")),
+				h.Div(tabs.Panel(2), h.T("Danger panel")),
+			)
+		})
+
+		dom.ByTestID("vtab-0").KeyDown("ArrowDown")
+		if got := dom.FocusedID(); got != "vtab-1" {
+			t.Fatalf("focus after ArrowDown: got %q, want vtab-1", got)
+		}
+		if tabs.Active().Peek() != 0 {
+			t.Fatalf("manual activation should not change active on ArrowDown: got %d, want 0", tabs.Active().Peek())
+		}
+
+		dom.ByTestID("vtab-1").KeyDown("End")
+		if got := dom.FocusedID(); got != "vtab-2" {
+			t.Fatalf("focus after End: got %q, want vtab-2", got)
+		}
+
+		dom.ByTestID("vtab-2").KeyDown("ArrowUp")
+		if got := dom.FocusedID(); got != "vtab-1" {
+			t.Fatalf("focus after ArrowUp: got %q, want vtab-1", got)
+		}
+
+		dom.ByTestID("vtab-1").KeyDown("Home")
+		if got := dom.FocusedID(); got != "vtab-0" {
+			t.Fatalf("focus after Home: got %q, want vtab-0", got)
+		}
+
+		dom.ByTestID("vtab-0").KeyDown("ArrowDown")
+		dom.ByTestID("vtab-1").KeyDown("Enter")
+		if tabs.Active().Peek() != 1 || dom.FocusedID() != "vtab-1" {
+			t.Fatalf("after Enter on vtab-1: active=%d focused=%q, want 1/vtab-1", tabs.Active().Peek(), dom.FocusedID())
+		}
+	})
 }

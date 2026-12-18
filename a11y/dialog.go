@@ -196,6 +196,11 @@ func (d *Dialog) TriggerAttrs() []h.Item {
 	}
 }
 
+// Trigger returns TriggerAttrs grouped into a single composable h.Item.
+func (d *Dialog) Trigger() h.Item {
+	return h.Items(d.TriggerAttrs()...)
+}
+
 // DialogAttrs returns WAI-ARIA attributes, keyboard handler, and focus
 // trap/restore mount hook for the dialog surface element.
 func (d *Dialog) DialogAttrs() []h.Item {
@@ -249,6 +254,11 @@ func (d *Dialog) DialogAttrs() []h.Item {
 	}
 }
 
+// Dialog returns DialogAttrs grouped into a single composable h.Item.
+func (d *Dialog) Dialog() h.Item {
+	return h.Items(d.DialogAttrs()...)
+}
+
 // TitleAttrs returns attributes linking the dialog title element via aria-labelledby.
 func (d *Dialog) TitleAttrs() []h.Item {
 	return []h.Item{
@@ -256,11 +266,21 @@ func (d *Dialog) TitleAttrs() []h.Item {
 	}
 }
 
+// Title returns TitleAttrs grouped into a single composable h.Item.
+func (d *Dialog) Title() h.Item {
+	return h.Items(d.TitleAttrs()...)
+}
+
 // DescAttrs returns attributes linking the dialog description element via aria-describedby.
 func (d *Dialog) DescAttrs() []h.Item {
 	return []h.Item{
 		h.ID(d.descID),
 	}
+}
+
+// Desc returns DescAttrs grouped into a single composable h.Item.
+func (d *Dialog) Desc() h.Item {
+	return h.Items(d.DescAttrs()...)
 }
 
 // BackdropAttrs returns attributes and click-to-close handler (when enabled)
@@ -274,6 +294,11 @@ func (d *Dialog) BackdropAttrs() []h.Item {
 			d.Close()
 		}),
 	}
+}
+
+// Backdrop returns BackdropAttrs grouped into a single composable h.Item.
+func (d *Dialog) Backdrop() h.Item {
+	return h.Items(d.BackdropAttrs()...)
 }
 
 func boolOrDefault(p *bool, def bool) bool {

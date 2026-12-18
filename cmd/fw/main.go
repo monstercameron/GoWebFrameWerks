@@ -118,10 +118,31 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	// Commands that don't require an existing fw.json.
 	switch cmdName {
 	case "new":
-		if len(cmdArgs) != 1 || strings.HasPrefix(cmdArgs[0], "-") {
-			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new <name>"}}, nil)
+		var tmpl, projName string
+		for i := 0; i < len(cmdArgs); i++ {
+			a := cmdArgs[i]
+			switch {
+			case strings.HasPrefix(a, "--template="):
+				tmpl = strings.TrimPrefix(a, "--template=")
+			case a == "--template" || a == "-t":
+				if i+1 >= len(cmdArgs) {
+					return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+				}
+				i++
+				tmpl = cmdArgs[i]
+			case strings.HasPrefix(a, "-"):
+				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+			default:
+				if projName != "" {
+					return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+				}
+				projName = a
+			}
 		}
-		res, err := tools.ScaffoldProject(wd, cmdArgs[0])
+		if projName == "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "usage: fw new [--template=default|local-first] <name>"}}, nil)
+		}
+		res, err := tools.ScaffoldProjectWithOptions(wd, projName, tools.ScaffoldOptions{Template: tmpl})
 		if err != nil {
 			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-CLI-NEW", Severity: "error", Message: err.Error()}}, nil)
 		}

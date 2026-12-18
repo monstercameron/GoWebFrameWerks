@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"runtime"
 	"sync"
 	"testing"
@@ -1049,5 +1050,359 @@ func TestTxDeleteCleansUpIndexes(t *testing.T) {
 	})
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("lookup emptied non-unique index key got %v, want ErrNotFound", err)
+	}
+}
+
+type richRecord struct {
+	Title    string
+	Body     string
+	Raw      []byte
+	EmptyRaw []byte
+	I64Min   int64
+	I64Max   int64
+	U64Max   uint64
+	Count    int
+	NegCount int
+	Score    float64
+	InfVal   float64
+	NaNVal   float64
+	Active   bool
+	Archived bool
+}
+
+func makeRichRecordCodec(version uint32) Codec[richRecord] {
+	return RecordCodec[richRecord](version,
+		func(w *RecordWriter, v richRecord) {
+			w.String(v.Title).
+				String(v.Body).
+				Bytes(v.Raw).
+				Bytes(v.EmptyRaw).
+				Int64(v.I64Min).
+				Int64(v.I64Max).
+				Uint64(v.U64Max).
+				Int(v.Count).
+				Int(v.NegCount).
+				Float64(v.Score).
+				Float64(v.InfVal).
+				Float64(v.NaNVal).
+				Bool(v.Active).
+				Bool(v.Archived)
+		},
+		func(r *RecordReader) (richRecord, error) {
+			rec := richRecord{
+				Title:    r.String(),
+				Body:     r.String(),
+				Raw:      r.Bytes(),
+				EmptyRaw: r.Bytes(),
+				I64Min:   r.Int64(),
+				I64Max:   r.Int64(),
+				U64Max:   r.Uint64(),
+				Count:    r.Int(),
+				NegCount: r.Int(),
+				Score:    r.Float64(),
+				InfVal:   r.Float64(),
+				NaNVal:   r.Float64(),
+				Active:   r.Bool(),
+				Archived: r.Bool(),
+			}
+			return rec, r.Err()
+		},
+	)
+}
+
+func TestRecordCodecRoundTripAndEdgeCases(t *testing.T) {
+	codecV1 := makeRichRecordCodec(1)
+
+	want := richRecord{
+		Title:    "alpha\x00beta|gamma\ndelta\r\n日本語🚀",
+		Body:     "",
+		Raw:      []byte{0x00, 0x01, '|', '\n', 0xff, 0xfe, 0x7f},
+		EmptyRaw: nil,
+		I64Min:   math.MinInt64,
+		I64Max:   math.MaxInt64,
+		U64Max:   math.MaxUint64,
+		Count:    1234567,
+		NegCount: -987654,
+		Score:    -3.141592653589793,
+		InfVal:   math.Inf(-1),
+		NaNVal:   math.NaN(),
+		Active:   true,
+		Archived: false,
+	}
+
+	encoded, err := codecV1.Encode(want)
+	if err != nil {
+		t.Fatalf("Encode error: %v", err)
+	}
+
+	got, err := codecV1.Decode(encoded)
+	if err != nil {
+		t.Fatalf("Decode error: %v", err)
+	}
+	if got.Title != want.Title ||
+		got.Body != want.Body ||
+		!bytes.Equal(got.Raw, want.Raw) ||
+		len(got.EmptyRaw) != 0 ||
+		got.I64Min != want.I64Min ||
+		got.I64Max != want.I64Max ||
+		got.U64Max != want.U64Max ||
+		got.Count != want.Count ||
+		got.NegCount != want.NegCount ||
+		got.Score != want.Score ||
+		!math.IsInf(got.InfVal, -1) ||
+		!math.IsNaN(got.NaNVal) ||
+		got.Active != want.Active ||
+		got.Archived != want.Archived {
+		t.Fatalf("round-trip mismatch:\n got=%+v\nwant=%+v", got, want)
+	}
+
+	// Version mismatch returns ErrCodec.
+	codecV2 := makeRichRecordCodec(2)
+	if _, err := codecV2.Decode(encoded); !errors.Is(err, ErrCodec) {
+		t.Fatalf("version mismatch got %v, want ErrCodec", err)
+	}
+
+	// Truncating at EVERY single byte offset must return ErrCodec and never panic.
+	for cut := 0; cut < len(encoded); cut++ {
+		if _, err := codecV1.Decode(encoded[:cut]); !errors.Is(err, ErrCodec) {
+			t.Fatalf("truncation at %d/%d got %v, want ErrCodec", cut, len(encoded), err)
+		}
+	}
+
+	// Corrupt magic header returns ErrCodec.
+	badMagic := append([]byte(nil), encoded...)
+	badMagic[0] = 'X'
+	if _, err := NewRecordReader(badMagic); !errors.Is(err, ErrCodec) {
+		t.Fatalf("bad magic got %v, want ErrCodec", err)
+	}
+
+	// Corrupt bool byte (neither 0 nor 1) returns ErrCodec.
+	badBool := append([]byte(nil), encoded...)
+	badBool[len(badBool)-1] = 2
+	if _, err := codecV1.Decode(badBool); !errors.Is(err, ErrCodec) {
+		t.Fatalf("bad bool byte got %v, want ErrCodec", err)
+	}
+
+	// Absurdly huge length prefix must not OOM or panic.
+	hugeLen := NewRecordWriter(1).Finish()
+	hugeLen = appendUvarint(hugeLen, math.MaxUint64)
+	rHuge, err := NewRecordReader(hugeLen)
+	if err != nil {
+		t.Fatalf("NewRecordReader hugeLen header err: %v", err)
+	}
+	if s := rHuge.String(); s != "" || !errors.Is(rHuge.Err(), ErrCodec) {
+		t.Fatalf("huge length got (%q, %v), want (\"\", ErrCodec)", s, rHuge.Err())
+	}
+	// Sticky error: subsequent reads remain zero and keep ErrCodec.
+	if n := rHuge.Int64(); n != 0 || !errors.Is(rHuge.Err(), ErrCodec) {
+		t.Fatalf("sticky error failed: (%d, %v)", n, rHuge.Err())
+	}
+
+	// FuncCodec and IDB Put/Get integration.
+	ctx := testCtx(t)
+	db, _, err := OpenWithFallback(ctx, "record_codec_db", OpenOpts{
+		Migrations: []Migration{
+			{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "docs"}) }},
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenWithFallback error: %v", err)
+	}
+	defer db.Close()
+
+	if err := Put(ctx, db, "docs", "r1", want, codecV1); err != nil {
+		t.Fatalf("Put RecordCodec error: %v", err)
+	}
+	loaded, ok, err := Get[richRecord](ctx, db, "docs", "r1", codecV1)
+	if err != nil || !ok || loaded.Title != want.Title || !bytes.Equal(loaded.Raw, want.Raw) {
+		t.Fatalf("Get RecordCodec got (%+v, %v, %v)", loaded, ok, err)
+	}
+
+	fc := NewFuncCodec[string](
+		func(s string) ([]byte, error) { return []byte("fc:" + s), nil },
+		func(b []byte) (string, error) {
+			if !bytes.HasPrefix(b, []byte("fc:")) {
+				return "", ErrCodec
+			}
+			return string(b[3:]), nil
+		},
+	)
+	if err := Put(ctx, db, "docs", "f1", "hello|world\x00", fc); err != nil {
+		t.Fatalf("Put FuncCodec error: %v", err)
+	}
+	fLoaded, ok, err := Get[string](ctx, db, "docs", "f1", fc)
+	if err != nil || !ok || fLoaded != "hello|world\x00" {
+		t.Fatalf("Get FuncCodec got (%q, %v, %v)", fLoaded, ok, err)
+	}
+}
+
+func TestWriteQueueEnqueueDoneAndNewAction(t *testing.T) {
+	ctx, owner := rx.NewRootContext(WithManager(context.Background(), NewMemoryManager()))
+	defer owner.Dispose()
+
+	db, _, err := OpenWithFallback(ctx, "queue_action_db", OpenOpts{
+		Migrations: []Migration{
+			{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "kv"}) }},
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenWithFallback error: %v", err)
+	}
+	defer db.Close()
+
+	q := NewWriteQueue(ctx)
+
+	// 1. EnqueueDone FIFO + nil onDone + error propagation.
+	var mu sync.Mutex
+	var events []string
+	done1 := make(chan error, 1)
+	done2 := make(chan error, 1)
+	sentinel := errors.New("boom-op")
+
+	q.EnqueueDone(func(wctx context.Context) error {
+		if err := Put(wctx, db, "kv", "k1", "v1"); err != nil {
+			return err
+		}
+		mu.Lock()
+		events = append(events, "op1")
+		mu.Unlock()
+		return nil
+	}, func(err error) {
+		mu.Lock()
+		events = append(events, "done1")
+		mu.Unlock()
+		done1 <- err
+	})
+
+	q.EnqueueDone(func(_ context.Context) error {
+		mu.Lock()
+		events = append(events, "op-nil-cb")
+		mu.Unlock()
+		return nil
+	}, nil)
+
+	q.EnqueueDone(func(_ context.Context) error {
+		mu.Lock()
+		events = append(events, "op2")
+		mu.Unlock()
+		return sentinel
+	}, func(err error) {
+		mu.Lock()
+		events = append(events, "done2")
+		mu.Unlock()
+		done2 <- err
+	})
+
+	if err := <-done1; err != nil {
+		t.Fatalf("EnqueueDone #1 err=%v, want nil", err)
+	}
+	if err := <-done2; !errors.Is(err, sentinel) {
+		t.Fatalf("EnqueueDone #2 err=%v, want %v", err, sentinel)
+	}
+	if err := q.Flush(ctx); err != nil {
+		t.Fatalf("Flush err=%v", err)
+	}
+
+	mu.Lock()
+	gotEvents := append([]string(nil), events...)
+	mu.Unlock()
+	wantEvents := []string{"op1", "done1", "op-nil-cb", "op2", "done2"}
+	if len(gotEvents) != len(wantEvents) {
+		t.Fatalf("events=%v, want %v", gotEvents, wantEvents)
+	}
+	for i := range wantEvents {
+		if gotEvents[i] != wantEvents[i] {
+			t.Fatalf("events[%d]=%q, want %q (all=%v)", i, gotEvents[i], wantEvents[i], gotEvents)
+		}
+	}
+
+	// 2. idb.NewAction serialized through WriteQueue.
+	var actionOrder []string
+	var actionMu sync.Mutex
+	saveAct := NewAction[string, string](ctx, q, func(wctx context.Context, val string) (string, error) {
+		if val == "fail" {
+			return "", sentinel
+		}
+		if err := Put(wctx, db, "kv", "latest", val); err != nil {
+			return "", err
+		}
+		actionMu.Lock()
+		actionOrder = append(actionOrder, val)
+		actionMu.Unlock()
+		return "saved:" + val, nil
+	})
+
+	saveAct.Submit("first")
+	saveAct.Submit("second")
+
+	waitActionIdle := func(act *rx.Action[string, string]) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if !act.Pending(rx.Untracked()) {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("action did not become idle in time")
+	}
+
+	waitActionIdle(saveAct)
+	if v, ok := saveAct.Value(rx.Untracked()); !ok || v != "saved:second" {
+		t.Fatalf("saveAct.Value got (%q, %v), want (%q, true)", v, ok, "saved:second")
+	}
+	if err := saveAct.Err(rx.Untracked()); err != nil {
+		t.Fatalf("saveAct.Err got %v, want nil", err)
+	}
+	actionMu.Lock()
+	gotActionOrder := append([]string(nil), actionOrder...)
+	actionMu.Unlock()
+	if len(gotActionOrder) != 2 || gotActionOrder[0] != "first" || gotActionOrder[1] != "second" {
+		t.Fatalf("actionOrder=%v, want [first second]", gotActionOrder)
+	}
+
+	// Action error propagation.
+	saveAct.Submit("fail")
+	waitActionIdle(saveAct)
+	if err := saveAct.Err(rx.Untracked()); !errors.Is(err, sentinel) {
+		t.Fatalf("saveAct.Err after fail got %v, want %v", err, sentinel)
+	}
+
+	// Direct NewAction with queue == nil.
+	directAct := NewAction[string, string](ctx, nil, func(_ context.Context, in string) (string, error) {
+		return "direct:" + in, nil
+	})
+	directAct.Submit("ok")
+	waitActionIdle(directAct)
+	if v, ok := directAct.Value(rx.Untracked()); !ok || v != "direct:ok" {
+		t.Fatalf("directAct.Value got (%q, %v), want (%q, true)", v, ok, "direct:ok")
+	}
+
+	// 3. Closed queue delivers ErrClosed to EnqueueDone and NewAction without hanging.
+	q.Close()
+	var closedErr error
+	q.EnqueueDone(func(_ context.Context) error { return nil }, func(err error) {
+		closedErr = err
+	})
+	if !errors.Is(closedErr, ErrClosed) {
+		t.Fatalf("EnqueueDone on closed queue got %v, want ErrClosed", closedErr)
+	}
+
+	var nilQ *WriteQueue
+	var nilQErr error
+	nilQ.EnqueueDone(func(_ context.Context) error { return nil }, func(err error) {
+		nilQErr = err
+	})
+	if !errors.Is(nilQErr, ErrClosed) {
+		t.Fatalf("EnqueueDone on nil queue got %v, want ErrClosed", nilQErr)
+	}
+
+	closedAct := NewAction[string, string](ctx, q, func(_ context.Context, in string) (string, error) {
+		return in, nil
+	})
+	closedAct.Submit("after-close")
+	waitActionIdle(closedAct)
+	if err := closedAct.Err(rx.Untracked()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("NewAction on closed queue Err got %v, want ErrClosed", err)
 	}
 }

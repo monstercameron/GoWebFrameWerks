@@ -10,7 +10,13 @@ func copyToClipboard(text string) {
 	if nav.IsUndefined() || nav.IsNull() {
 		return
 	}
-	clip := nav.Get("clipboard")
+	reflectObj := js.Global().Get("Reflect")
+	var clip js.Value
+	if reflectObj.Type() == js.TypeObject {
+		clip = reflectObj.Call("get", nav, "clipboard")
+	} else {
+		clip = nav.Get("clipboard")
+	}
 	if clip.IsUndefined() || clip.IsNull() {
 		return
 	}

@@ -45,13 +45,31 @@ func Parse(classList string) ([]css.Rule, error) {
 	return rules, nil
 }
 
+// ValidateClassList validates every whitespace-separated token in classList
+// and returns all offending tokens that fail parsing or CSS safety checks.
+// Returns nil when every token is valid.
+func ValidateClassList(classList string) []string {
+	tokens := strings.Fields(classList)
+	var bad []string
+	for _, tok := range tokens {
+		if _, err := parseToken(tok); err != nil {
+			bad = append(bad, tok)
+		}
+	}
+	return bad
+}
+
 // Class parses a Tailwind utility class list and compiles it into a cached,
-// content-hashed h.Item backed by css.Style.
+// content-hashed css.Sheet backed by css.Style. Because css.Sheet implements
+// both h.Item (view.StyleItem) and css.Rule, tw.Class(...) can be passed
+// directly to any h.* element builder OR composed inside css.Style(...),
+// css.When(...), css.Hover(...), tw.Md(...), etc., merging last-write-wins
+// with standard css rules on the same 7-layer @layer cascade.
 //
 // In development builds (!production), invalid or unknown tokens panic with a
 // descriptive error. In production builds (-tags production), invalid or
 // unknown tokens are safely skipped.
-func Class(classList string) h.Item {
+func Class(classList string) css.Sheet {
 	return compileClassSheet(classList)
 }
 
@@ -128,7 +146,7 @@ func parseToken(tok string) (css.Rule, error) {
 	var wrappers []variantWrapper
 	rest := tok
 	for {
-		colon := strings.IndexByte(rest, ':')
+		colon := indexVariantColon(rest)
 		if colon < 0 {
 			break
 		}
@@ -155,21 +173,234 @@ func parseToken(tok string) (css.Rule, error) {
 	return rule, nil
 }
 
+// indexVariantColon returns the index of the first ':' outside '[...]' brackets.
+func indexVariantColon(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '[':
+			depth++
+		case ']':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func validateToken(tok string) error {
 	if tok == "" {
 		return errors.New("tw: empty utility token")
 	}
+	bracketDepth := 0
 	for i := 0; i < len(tok); i++ {
 		b := tok[i]
 		if b <= 0x20 || b == 0x7f {
 			return errors.New("tw: disallowed control character in token \"" + tok + "\"")
 		}
 		switch b {
-		case ';', '{', '}', '\\', '<', '>', '"', '\'', '(', ')':
+		case ';', '{', '}', '<', '>':
 			return errors.New("tw: disallowed CSS syntax in token \"" + tok + "\"")
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth == 0 {
+				return errors.New("tw: unmatched ']' in token \"" + tok + "\"")
+			}
+			bracketDepth--
+		case '\\':
+			if bracketDepth == 0 || i+1 >= len(tok) || tok[i+1] != '_' {
+				return errors.New("tw: disallowed CSS syntax in token \"" + tok + "\"")
+			}
+			i++ // allow Tailwind '\_' escape inside [...]
+		case '"', '\'', '(', ')':
+			if bracketDepth == 0 {
+				return errors.New("tw: disallowed CSS syntax in token \"" + tok + "\"")
+			}
 		}
 	}
+	if bracketDepth != 0 {
+		return errors.New("tw: unclosed '[' in token \"" + tok + "\"")
+	}
 	return nil
+}
+
+// parseArbitraryValue decodes a Tailwind '[...]' arbitrary value, converting
+// unescaped '_' to space (while preserving '\_' as literal '_' and preserving
+// '_' inside CSS custom property names in var(--foo_bar)), checking balanced
+// quotes/parentheses, and validating against CSS injection via css.ValidateCSSValue.
+func parseArbitraryValue(raw string) (string, bool) {
+	if len(raw) < 3 || raw[0] != '[' || raw[len(raw)-1] != ']' {
+		return "", false
+	}
+	inner := raw[1 : len(raw)-1]
+	var b strings.Builder
+	b.Grow(len(inner))
+
+	var inSingle, inDouble bool
+	parenDepth := 0
+	inVarName := false
+	varParenDepth := 0
+
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if c == '\\' {
+			if i+1 < len(inner) && inner[i+1] == '_' {
+				b.WriteByte('_')
+				i++
+				continue
+			}
+			return "", false
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			b.WriteByte(c)
+			continue
+		}
+		if !inSingle && !inDouble {
+			switch c {
+			case '(':
+				parenDepth++
+				if i >= 3 && hasSuffixFoldASCII(inner[:i], "var") &&
+					(i == 3 || !isCSSIdentByte(inner[i-4])) {
+					inVarName = true
+					varParenDepth = parenDepth
+				}
+			case ')':
+				if inVarName && parenDepth == varParenDepth {
+					inVarName = false
+				}
+				parenDepth--
+				if parenDepth < 0 {
+					return "", false
+				}
+			case ',':
+				if inVarName && parenDepth == varParenDepth {
+					inVarName = false
+				}
+			}
+		}
+		if c == '_' {
+			if inVarName {
+				b.WriteByte('_')
+			} else {
+				b.WriteByte(' ')
+			}
+			continue
+		}
+		b.WriteByte(c)
+	}
+	if inSingle || inDouble || parenDepth != 0 {
+		return "", false
+	}
+	decoded := strings.TrimSpace(b.String())
+	if decoded == "" {
+		return "", false
+	}
+	if err := css.ValidateCSSValue(decoded); err != nil {
+		return "", false
+	}
+	return decoded, true
+}
+
+func isCSSIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func hasPrefixFoldASCII(s, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		a, b := s[i], prefix[i]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func hasSuffixFoldASCII(s, suffix string) bool {
+	if len(s) < len(suffix) {
+		return false
+	}
+	return hasPrefixFoldASCII(s[len(s)-len(suffix):], suffix)
+}
+
+func looksLikeCSSLength(val string) bool {
+	if val == "" {
+		return false
+	}
+	b0 := val[0]
+	if (b0 >= '0' && b0 <= '9') || b0 == '.' {
+		return true
+	}
+	if (b0 == '-' || b0 == '+') && len(val) > 1 && ((val[1] >= '0' && val[1] <= '9') || val[1] == '.') {
+		return true
+	}
+	if hasPrefixFoldASCII(val, "calc(") ||
+		hasPrefixFoldASCII(val, "clamp(") ||
+		hasPrefixFoldASCII(val, "min(") ||
+		hasPrefixFoldASCII(val, "max(") {
+		return true
+	}
+	for _, suf := range []string{"px", "rem", "em", "%", "vw", "vh", "ch", "dvh", "svh", "lvh", "vmin", "vmax", "pt"} {
+		if len(val) > len(suf) && hasSuffixFoldASCII(val, suf) {
+			prev := val[len(val)-len(suf)-1]
+			if prev >= '0' && prev <= '9' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isNumericCSSValue(s string) bool {
+	if s == "" {
+		return false
+	}
+	hasDigit := false
+	seenDot := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= '0' && b <= '9' {
+			hasDigit = true
+			continue
+		}
+		if b == '.' && !seenDot {
+			seenDot = true
+			continue
+		}
+		return false
+	}
+	return hasDigit
+}
+
+func negateArbitraryLength(arb string) string {
+	if arb == "" {
+		return arb
+	}
+	if ((arb[0] >= '0' && arb[0] <= '9') || arb[0] == '.') &&
+		strings.IndexByte(arb, ' ') < 0 && strings.IndexByte(arb, '(') < 0 {
+		return "-" + arb
+	}
+	return "calc((" + arb + ") * -1)"
 }
 
 func lookupVariant(name string) (variantWrapper, bool) {
@@ -264,6 +495,9 @@ func parseUtility(u string) (css.Rule, bool) {
 	case "max":
 		return parseMaxSize(val)
 	case "bg":
+		if arb, ok := parseArbitraryValue(val); ok {
+			return css.Bg(arb), true
+		}
 		if col, ok := LookupColor(val); ok {
 			return css.Bg(col), true
 		}
@@ -452,6 +686,12 @@ func parseNegSpacingRule(val string, build func(css.Length) css.Rule) (css.Rule,
 }
 
 func parseSpacingLength(val string, neg bool) (css.Length, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		if neg {
+			return css.Length(negateArbitraryLength(arb)), true
+		}
+		return css.Length(arb), true
+	}
 	if val == "px" {
 		if neg {
 			return css.Px(-1), true
@@ -669,7 +909,11 @@ func parseMinSize(val string) (css.Rule, bool) {
 
 func parseMaxSize(val string) (css.Rule, bool) {
 	if strings.HasPrefix(val, "w-") {
-		switch val[2:] {
+		v := val[2:]
+		if arb, ok := parseArbitraryValue(v); ok {
+			return css.MaxWidth(css.Length(arb)), true
+		}
+		switch v {
 		case "none":
 			return css.MaxWidth(css.Length("none")), true
 		case "0":
@@ -745,6 +989,26 @@ func parseMaxSize(val string) (css.Rule, bool) {
 }
 
 func parseText(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		if strings.HasPrefix(arb, "length:") {
+			v := strings.TrimSpace(arb[len("length:"):])
+			if v == "" {
+				return nil, false
+			}
+			return css.RawDecl("font-size", v), true
+		}
+		if strings.HasPrefix(arb, "color:") {
+			v := strings.TrimSpace(arb[len("color:"):])
+			if v == "" {
+				return nil, false
+			}
+			return css.Color(v), true
+		}
+		if looksLikeCSSLength(arb) {
+			return css.RawDecl("font-size", arb), true
+		}
+		return css.Color(arb), true
+	}
 	switch val {
 	case "xs":
 		return TextXS, true
@@ -792,6 +1056,47 @@ func parseText(val string) (css.Rule, bool) {
 }
 
 func parseBorder(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		if strings.HasPrefix(arb, "length:") {
+			v := strings.TrimSpace(arb[len("length:"):])
+			if v == "" {
+				return nil, false
+			}
+			return css.RawDecl("border-width", v), true
+		}
+		if strings.HasPrefix(arb, "color:") {
+			v := strings.TrimSpace(arb[len("color:"):])
+			if v == "" {
+				return nil, false
+			}
+			return css.BorderColor(v), true
+		}
+		if looksLikeCSSLength(arb) {
+			return css.RawDecl("border-width", arb), true
+		}
+		return css.BorderColor(arb), true
+	}
+	if len(val) > 2 && val[1] == '-' && val[2] == '[' {
+		var side string
+		switch val[0] {
+		case 't':
+			side = "top"
+		case 'r':
+			side = "right"
+		case 'b':
+			side = "bottom"
+		case 'l':
+			side = "left"
+		}
+		if side != "" {
+			if arb, ok := parseArbitraryValue(val[2:]); ok {
+				if looksLikeCSSLength(arb) {
+					return css.RawDecl("border-"+side+"-width", arb), true
+				}
+				return css.RawDecl("border-"+side+"-color", arb), true
+			}
+		}
+	}
 	switch val {
 	case "0":
 		return Border0, true
@@ -835,6 +1140,9 @@ func parseBorder(val string) (css.Rule, bool) {
 }
 
 func parseRounded(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		return css.Radius(css.Length(arb)), true
+	}
 	switch val {
 	case "none":
 		return RoundedNone, true
@@ -886,6 +1194,9 @@ func parseRing(val string) (css.Rule, bool) {
 }
 
 func parseShadow(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		return css.Shadow(arb), true
+	}
 	switch val {
 	case "none":
 		return ShadowNone, true
@@ -907,6 +1218,12 @@ func parseShadow(val string) (css.Rule, bool) {
 }
 
 func parseFont(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		if isNumericCSSValue(arb) {
+			return css.RawDecl("font-weight", arb), true
+		}
+		return css.FontFamily(arb), true
+	}
 	switch val {
 	case "thin":
 		return css.RawDecl("font-weight", "100"), true
@@ -938,6 +1255,9 @@ func parseFont(val string) (css.Rule, bool) {
 }
 
 func parseLeading(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		return css.LineHeight(arb), true
+	}
 	switch val {
 	case "none":
 		return LeadingNone, true
@@ -959,6 +1279,9 @@ func parseLeading(val string) (css.Rule, bool) {
 }
 
 func parseTracking(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		return css.RawDecl("letter-spacing", arb), true
+	}
 	switch val {
 	case "tighter":
 		return css.RawDecl("letter-spacing", "-0.05em"), true
@@ -978,6 +1301,9 @@ func parseTracking(val string) (css.Rule, bool) {
 }
 
 func parseOpacity(val string) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		return css.RawDecl("opacity", arb), true
+	}
 	pct, ok := parseOpacityPercent(val)
 	if !ok {
 		return nil, false
@@ -986,6 +1312,12 @@ func parseOpacity(val string) (css.Rule, bool) {
 }
 
 func parseZ(val string, neg bool) (css.Rule, bool) {
+	if arb, ok := parseArbitraryValue(val); ok {
+		if neg {
+			return css.RawDecl("z-index", negateArbitraryLength(arb)), true
+		}
+		return css.RawDecl("z-index", arb), true
+	}
 	if !neg && val == "auto" {
 		return css.RawDecl("z-index", "auto"), true
 	}
@@ -1000,18 +1332,35 @@ func parseZ(val string, neg bool) (css.Rule, bool) {
 }
 
 func parseGrid(val string) (css.Rule, bool) {
-	if !strings.HasPrefix(val, "cols-") {
-		return nil, false
+	if strings.HasPrefix(val, "cols-") {
+		v := val[5:]
+		if arb, ok := parseArbitraryValue(v); ok {
+			return css.RawDecl("grid-template-columns", arb), true
+		}
+		if v == "none" {
+			return css.RawDecl("grid-template-columns", "none"), true
+		}
+		n, ok := parsePositiveInt(v)
+		if !ok || n < 1 || n > 12 {
+			return nil, false
+		}
+		return GridCols(n), true
 	}
-	v := val[5:]
-	if v == "none" {
-		return css.RawDecl("grid-template-columns", "none"), true
+	if strings.HasPrefix(val, "rows-") {
+		v := val[5:]
+		if arb, ok := parseArbitraryValue(v); ok {
+			return css.RawDecl("grid-template-rows", arb), true
+		}
+		if v == "none" {
+			return css.RawDecl("grid-template-rows", "none"), true
+		}
+		n, ok := parsePositiveInt(v)
+		if !ok || n < 1 || n > 12 {
+			return nil, false
+		}
+		return css.RawDecl("grid-template-rows", "repeat("+strconv.Itoa(n)+",minmax(0,1fr))"), true
 	}
-	n, ok := parsePositiveInt(v)
-	if !ok || n < 1 || n > 12 {
-		return nil, false
-	}
-	return GridCols(n), true
+	return nil, false
 }
 
 func parseCol(val string) (css.Rule, bool) {

@@ -11,10 +11,25 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
+const (
+	// TemplateDefault scaffolds the minimal SSR + Wasm counter starter project.
+	TemplateDefault = "default"
+	// TemplateLocalFirst scaffolds a zero-dependency local-first CRUD app using
+	// rx.KeyedList, idb.OpenWithFallback, storage.LocalSignal, a11y.NewDialog,
+	// css/tw, and testkit tests.
+	TemplateLocalFirst = "local-first"
+)
+
+// ScaffoldOptions configures project scaffolding via ScaffoldProjectWithOptions.
+type ScaffoldOptions struct {
+	Template string `json:"template,omitempty"`
+}
+
 // ScaffoldResult lists files created by `fw new <name>`.
 type ScaffoldResult struct {
 	ProjectDir string   `json:"projectDir"`
 	ModuleName string   `json:"moduleName"`
+	Template   string   `json:"template,omitempty"`
 	Files      []string `json:"files"`
 }
 
@@ -23,8 +38,15 @@ func Scaffold(baseDir, name string) (ScaffoldResult, error) {
 	return ScaffoldProject(baseDir, name)
 }
 
-// ScaffoldProject creates a canonical GoWebFrameWerks starter project.
+// ScaffoldProject creates a canonical GoWebFrameWerks starter project using the
+// default template.
 func ScaffoldProject(baseDir, name string) (ScaffoldResult, error) {
+	return ScaffoldProjectWithOptions(baseDir, name, ScaffoldOptions{})
+}
+
+// ScaffoldProjectWithOptions creates a GoWebFrameWerks starter project using
+// the template configured in opts (default or local-first / local-first-crud).
+func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (ScaffoldResult, error) {
 	if name == "" || strings.ContainsAny(name, `/\:*?"<>|`) || strings.Contains(name, "..") {
 		return ScaffoldResult{}, fmt.Errorf("invalid project name %q", name)
 	}
@@ -36,7 +58,46 @@ func ScaffoldProject(baseDir, name string) (ScaffoldResult, error) {
 	modName := strings.ToLower(strings.ReplaceAll(name, " ", "-"))
 	cfg := config.Default()
 
-	files := map[string]string{
+	var (
+		templateName string
+		files        map[string]string
+	)
+	switch strings.ToLower(strings.TrimSpace(opts.Template)) {
+	case "", TemplateDefault:
+		templateName = TemplateDefault
+		files = defaultTemplateFiles(modName)
+	case TemplateLocalFirst, "local-first-crud":
+		templateName = TemplateLocalFirst
+		files = localFirstTemplateFiles(modName)
+	default:
+		return ScaffoldResult{}, fmt.Errorf("unknown scaffold template %q (supported: %s, %s)", opts.Template, TemplateDefault, TemplateLocalFirst)
+	}
+
+	res := ScaffoldResult{
+		ProjectDir: projectDir,
+		ModuleName: modName,
+		Template:   templateName,
+	}
+	if err := config.Save(filepath.Join(projectDir, "fw.json"), cfg); err != nil {
+		return res, err
+	}
+	res.Files = append(res.Files, "fw.json")
+
+	for rel, content := range files {
+		full := filepath.Join(projectDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			return res, err
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			return res, err
+		}
+		res.Files = append(res.Files, rel)
+	}
+	return res, nil
+}
+
+func defaultTemplateFiles(modName string) map[string]string {
+	return map[string]string{
 		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks v0.2.0\n", modName),
 		"assets.go": `package assets
 
@@ -168,25 +229,4 @@ func main() {
 `, modName, modName, modName),
 		"dist/.gitkeep": "",
 	}
-
-	res := ScaffoldResult{
-		ProjectDir: projectDir,
-		ModuleName: modName,
-	}
-	if err := config.Save(filepath.Join(projectDir, "fw.json"), cfg); err != nil {
-		return res, err
-	}
-	res.Files = append(res.Files, "fw.json")
-
-	for rel, content := range files {
-		full := filepath.Join(projectDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			return res, err
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			return res, err
-		}
-		res.Files = append(res.Files, rel)
-	}
-	return res, nil
 }

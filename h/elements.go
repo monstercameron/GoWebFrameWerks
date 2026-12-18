@@ -10,23 +10,50 @@ func compactItems(items []Item) []Item {
 	if len(items) == 0 {
 		return nil
 	}
-	hasNil := false
+	needsFlatten := false
 	for _, it := range items {
 		if it == nil {
-			hasNil = true
+			needsFlatten = true
+			break
+		}
+		if _, ok := it.(view.ItemGroup); ok {
+			needsFlatten = true
 			break
 		}
 	}
-	if !hasNil {
+	if !needsFlatten {
 		return items
 	}
 	out := make([]Item, 0, len(items))
-	for _, it := range items {
-		if it != nil {
+	var appendFlat func(list []Item)
+	appendFlat = func(list []Item) {
+		for _, it := range list {
+			if it == nil {
+				continue
+			}
+			if g, ok := it.(view.ItemGroup); ok {
+				appendFlat(g.Items)
+				continue
+			}
 			out = append(out, it)
 		}
 	}
+	appendFlat(items)
 	return out
+}
+
+// Items groups multiple Items (such as attributes, styles, refs, and event
+// handlers) into a single composable Item that element builders flatten
+// automatically.
+func Items(items ...Item) Item {
+	flat := compactItems(items)
+	if len(flat) == 0 {
+		return nil
+	}
+	if len(flat) == 1 {
+		return flat[0]
+	}
+	return view.ItemGroup{Items: flat}
 }
 
 func elem(tag string, items ...Item) Node {

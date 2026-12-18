@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 // Storage is a no-op handle on js/wasm where browser storage APIs are used directly.
@@ -42,19 +43,8 @@ func ensureStorageListener() {
 	if win.IsUndefined() || win.IsNull() {
 		return
 	}
-	var localStore, sessionStore js.Value
-	func() {
-		defer func() {
-			_ = recover()
-		}()
-		localStore = win.Get("localStorage")
-	}()
-	func() {
-		defer func() {
-			_ = recover()
-		}()
-		sessionStore = win.Get("sessionStorage")
-	}()
+	localStore, _ := jsutil.SafeGet(win, "localStorage")
+	sessionStore, _ := jsutil.SafeGet(win, "sessionStorage")
 	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) == 0 {
 			return nil
@@ -111,18 +101,9 @@ func jsStorageArea(area Area) (js.Value, error) {
 	if area == AreaSession {
 		prop = "sessionStorage"
 	}
-	var res js.Value
-	var err error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = classifyJSError(r)
-			}
-		}()
-		res = js.Global().Get(prop)
-	}()
-	if err != nil {
-		return js.Undefined(), err
+	res, panicVal := jsutil.SafeGet(js.Global(), prop)
+	if panicVal != nil {
+		return js.Undefined(), classifyJSError(panicVal)
 	}
 	if res.IsUndefined() || res.IsNull() {
 		return js.Undefined(), ErrUnavailable
@@ -237,7 +218,10 @@ func opfsRoot(ctx context.Context) (js.Value, error) {
 	if nav.IsUndefined() || nav.IsNull() {
 		return js.Undefined(), ErrUnavailable
 	}
-	sm := nav.Get("storage")
+	sm, panicVal := jsutil.SafeGet(nav, "storage")
+	if panicVal != nil {
+		return js.Undefined(), classifyJSError(panicVal)
+	}
 	if sm.IsUndefined() || sm.IsNull() {
 		return js.Undefined(), ErrUnavailable
 	}
@@ -415,7 +399,14 @@ func GetCookie(ctx context.Context, name string) (string, error) {
 	if doc.IsUndefined() || doc.IsNull() {
 		return "", ErrUnavailable
 	}
-	val, ok := parseCookieHeader(doc.Get("cookie").String(), name)
+	cookieVal, panicVal := jsutil.SafeGet(doc, "cookie")
+	if panicVal != nil {
+		return "", classifyJSError(panicVal)
+	}
+	if cookieVal.Type() != js.TypeString {
+		return "", ErrNotFound
+	}
+	val, ok := parseCookieHeader(cookieVal.String(), name)
 	if !ok {
 		return "", ErrNotFound
 	}
@@ -434,7 +425,9 @@ func SetCookie(ctx context.Context, name, val string, opts CookieOptions) error 
 	if doc.IsUndefined() || doc.IsNull() {
 		return ErrUnavailable
 	}
-	doc.Set("cookie", formatCookieString(name, val, opts))
+	if panicVal := jsutil.SafeSet(doc, "cookie", formatCookieString(name, val, opts)); panicVal != nil {
+		return classifyJSError(panicVal)
+	}
 	return nil
 }
 

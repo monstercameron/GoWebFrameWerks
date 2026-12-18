@@ -326,3 +326,148 @@ func TestAllEventHelpersCoverage(t *testing.T) {
 		t.Fatalf("On(custom-event) = %#v, unexpected", custom)
 	}
 }
+
+func TestItemsFlatteningAndNilFiltering(t *testing.T) {
+	if got := h.Items(); got != nil {
+		t.Fatalf("Items() = %#v, want nil", got)
+	}
+	if got := h.Items(nil, nil); got != nil {
+		t.Fatalf("Items(nil, nil) = %#v, want nil", got)
+	}
+	if got := h.Items(nil, h.Items(nil), nil); got != nil {
+		t.Fatalf("Items(nested nils) = %#v, want nil", got)
+	}
+
+	single := h.Items(nil, h.ID("only"), nil)
+	if attr, ok := single.(view.Attr); !ok || attr.Name != "id" || attr.Value != "only" {
+		t.Fatalf("Items(nil, single, nil) = %#v, want unwrapped view.Attr(id=only)", single)
+	}
+
+	nested := h.Items(
+		nil,
+		h.ID("root"),
+		h.Items(
+			nil,
+			h.Attr("data-a", "1"),
+			h.Items(h.Attr("data-b", "2"), nil, h.OnKeyDown(func(h.Event) {})),
+		),
+		nil,
+		h.T("hello"),
+	)
+	grp, ok := nested.(view.ItemGroup)
+	if !ok {
+		t.Fatalf("Items(nested) returned %T, want view.ItemGroup", nested)
+	}
+	if len(grp.Items) != 5 {
+		t.Fatalf("Items(nested) len = %d, want 5", len(grp.Items))
+	}
+	for i, it := range grp.Items {
+		if it == nil {
+			t.Fatalf("Items(nested)[%d] is nil", i)
+		}
+		if _, isGroup := it.(view.ItemGroup); isGroup {
+			t.Fatalf("Items(nested)[%d] was not flattened: %#v", i, it)
+		}
+	}
+
+	// Verify element and fragment builders flatten nested Items and drop nils.
+	elNode, ok := h.Div(nil, nested, nil).(*view.ElementNode)
+	if !ok {
+		t.Fatalf("Div() returned unexpected type")
+	}
+	if len(elNode.Items) != 5 {
+		t.Fatalf("Div(nested) Items len = %d, want 5", len(elNode.Items))
+	}
+	for i, it := range elNode.Items {
+		if it == nil {
+			t.Fatalf("Div(nested).Items[%d] is nil", i)
+		}
+		if _, isGroup := it.(view.ItemGroup); isGroup {
+			t.Fatalf("Div(nested).Items[%d] remained view.ItemGroup", i)
+		}
+	}
+
+	fragNode, ok := h.Fragment(nil, nested, nil).(*view.FragmentNode)
+	if !ok {
+		t.Fatalf("Fragment() returned unexpected type")
+	}
+	if len(fragNode.Items) != 5 {
+		t.Fatalf("Fragment(nested) Items len = %d, want 5", len(fragNode.Items))
+	}
+}
+
+func TestGlobalEventHelpersOnDocumentAndOnWindow(t *testing.T) {
+	specs := []struct {
+		name       string
+		wantTarget string
+		build      func(name string, fn func(h.Event), opts ...h.EventOption) h.Item
+	}{
+		{"OnDocument", "document", h.OnDocument},
+		{"OnWindow", "window", h.OnWindow},
+	}
+
+	for _, tc := range specs {
+		t.Run(tc.name, func(t *testing.T) {
+			if item := tc.build("", func(h.Event) {}); item != nil {
+				t.Fatalf("%s(\"\", fn) = %#v, want nil", tc.name, item)
+			}
+			if item := tc.build("keydown", nil); item != nil {
+				t.Fatalf("%s(\"keydown\", nil) = %#v, want nil", tc.name, item)
+			}
+
+			var gotKey string
+			item := tc.build("keydown", func(ev h.Event) {
+				gotKey = ev.Key()
+			})
+			gh, ok := item.(view.GlobalEventHandler)
+			if !ok {
+				t.Fatalf("%s() returned %T, want view.GlobalEventHandler", tc.name, item)
+			}
+			if gh.Target != tc.wantTarget {
+				t.Fatalf("%s() Target = %q, want %q", tc.name, gh.Target, tc.wantTarget)
+			}
+			if gh.Handler.Event != "keydown" {
+				t.Fatalf("%s() Handler.Event = %q, want %q", tc.name, gh.Handler.Event, "keydown")
+			}
+			if gh.Handler.Prevent || gh.Handler.Stop || gh.Handler.Passive || gh.Handler.Capture ||
+				gh.Handler.Debounce != 0 || gh.Handler.Throttle != 0 {
+				t.Fatalf("%s() default Handler flags unexpected: %+v", tc.name, gh.Handler)
+			}
+			gh.Handler.Fn(view.EventData{Type: "keydown", Key: "Escape"})
+			if gotKey != "Escape" {
+				t.Fatalf("%s() handler got Key = %q, want %q", tc.name, gotKey, "Escape")
+			}
+
+			optItem := tc.build(
+				"resize",
+				func(h.Event) {},
+				nil,
+				h.Prevent(),
+				h.Stop(),
+				h.Passive(),
+				h.Capture(),
+				h.Debounce(100*time.Millisecond),
+				h.Throttle(25*time.Millisecond),
+			)
+			ogh, ok := optItem.(view.GlobalEventHandler)
+			if !ok {
+				t.Fatalf("%s(opts) returned %T, want view.GlobalEventHandler", tc.name, optItem)
+			}
+			if ogh.Target != tc.wantTarget || ogh.Handler.Event != "resize" {
+				t.Fatalf("%s(opts) target/event = (%q, %q), want (%q, %q)", tc.name, ogh.Target, ogh.Handler.Event, tc.wantTarget, "resize")
+			}
+			if !ogh.Handler.Prevent || !ogh.Handler.Stop || !ogh.Handler.Passive || !ogh.Handler.Capture {
+				t.Fatalf("%s(opts) boolean flags not applied: %+v", tc.name, ogh.Handler)
+			}
+			if ogh.Handler.Debounce != 100*time.Millisecond || ogh.Handler.Throttle != 25*time.Millisecond {
+				t.Fatalf("%s(opts) timing options = (%v, %v), want (100ms, 25ms)", tc.name, ogh.Handler.Debounce, ogh.Handler.Throttle)
+			}
+
+			allowItem := tc.build("keydown", func(h.Event) {}, h.Prevent(), h.AllowDefault())
+			agh := allowItem.(view.GlobalEventHandler)
+			if agh.Handler.Prevent {
+				t.Fatalf("%s(Prevent, AllowDefault) Prevent = true, want false", tc.name)
+			}
+		})
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/head"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/parallel"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
@@ -795,4 +796,251 @@ func TestHydrationBindAndCondMismatches(t *testing.T) {
 	if !domPartial.ByText("World").Exists() {
 		t.Fatal("expected partial ByText match")
 	}
+}
+
+func TestItemsCompositionInTestDOM(t *testing.T) {
+	clicks := rx.New(0)
+	active := rx.New(false)
+	chipStyle := css.Style(css.Padding("4px"), css.Color("navy"))
+
+	composedProps := h.Items(
+		nil,
+		h.TestID("composed-btn"),
+		h.Attr("data-kind", "chip"),
+		chipStyle,
+		h.Items(
+			nil,
+			css.UnsafeExternalClass("ext-chip"),
+			css.When(active.Get, css.Color("crimson")),
+			h.Click(func() {
+				clicks.Update(func(n int) int { return n + 1 })
+				active.Set(true)
+			}),
+		),
+	)
+
+	dom := testkit.Mount(t, func(_ context.Context) h.Node {
+		return h.Div(
+			h.Button(composedProps, h.T("Press")),
+			h.Span(h.TestID("click-count"), h.BindInt(clicks.Get)),
+		)
+	})
+
+	btn := dom.ByTestID("composed-btn")
+	if !btn.Exists() {
+		t.Fatal("composed button not found by data-testid")
+	}
+	if v, ok := btn.Attr("data-kind"); !ok || v != "chip" {
+		t.Fatalf("data-kind attr = %q (%v), want %q", v, ok, "chip")
+	}
+	if !btn.HasClass("ext-chip") {
+		t.Fatal("composed button missing external class ext-chip")
+	}
+	clsBefore, _ := btn.Attr("class")
+	if len(strings.Fields(clsBefore)) < 2 {
+		t.Fatalf("expected style class + ext-chip class, got %q", clsBefore)
+	}
+
+	btn.Click()
+	if got := dom.ByTestID("click-count").Text(); got != "1" {
+		t.Fatalf("click-count after composed Click = %q, want %q", got, "1")
+	}
+	clsAfter, _ := btn.Attr("class")
+	if len(strings.Fields(clsAfter)) <= len(strings.Fields(clsBefore)) {
+		t.Fatalf("expected reactive css.When class to be added after click: before=%q after=%q", clsBefore, clsAfter)
+	}
+}
+
+func TestGlobalDocumentAndWindowEventsLifecycle(t *testing.T) {
+	showBranch := rx.New(true)
+	lastDocKey := rx.New("")
+	stopDoc := false
+	secondDocCalls := 0
+
+	winCalls := 0
+	stopWin := false
+	secondWinCalls := 0
+
+	dom := testkit.Mount(t, func(_ context.Context) h.Node {
+		return h.Div(
+			h.Span(h.TestID("doc-key"), h.BindText(lastDocKey.Get)),
+			h.If(showBranch.Get, func(_ context.Context) h.Node {
+				return h.Div(
+					h.TestID("global-host"),
+					h.OnDocument("keydown", func(e h.Event) {
+						lastDocKey.Set(e.Key())
+						if e.Key() == "Escape" {
+							e.PreventDefault()
+						}
+						if stopDoc {
+							e.StopPropagation()
+						}
+					}),
+					h.OnDocument("keydown", func(h.Event) {
+						secondDocCalls++
+					}),
+					h.OnWindow("resize", func(e h.Event) {
+						winCalls++
+						if stopWin {
+							e.StopPropagation()
+						}
+					}, h.Prevent()),
+					h.OnWindow("resize", func(h.Event) {
+						secondWinCalls++
+					}),
+				)
+			}),
+		)
+	})
+
+	// Document keydown without PreventDefault or StopPropagation
+	if prevented := dom.DispatchDocumentEvent("keydown", view.EventData{Key: "a"}); prevented {
+		t.Fatal("DispatchDocumentEvent(a) returned prevented=true, want false")
+	}
+	if got := dom.ByTestID("doc-key").Text(); got != "a" {
+		t.Fatalf("doc-key = %q, want %q", got, "a")
+	}
+	if secondDocCalls != 1 {
+		t.Fatalf("secondDocCalls = %d, want 1", secondDocCalls)
+	}
+
+	// Document keydown with PreventDefault and StopPropagation
+	stopDoc = true
+	if prevented := dom.DispatchDocumentEvent("keydown", view.EventData{Key: "Escape"}); !prevented {
+		t.Fatal("DispatchDocumentEvent(Escape) returned prevented=false, want true")
+	}
+	if got := dom.ByTestID("doc-key").Text(); got != "Escape" {
+		t.Fatalf("doc-key = %q, want %q", got, "Escape")
+	}
+	if secondDocCalls != 1 {
+		t.Fatalf("secondDocCalls after StopPropagation = %d, want 1", secondDocCalls)
+	}
+
+	// Window resize with h.Prevent() and without StopPropagation
+	if prevented := dom.DispatchWindowEvent("resize", view.EventData{}); !prevented {
+		t.Fatal("DispatchWindowEvent(resize) returned prevented=false, want true")
+	}
+	if winCalls != 1 || secondWinCalls != 1 {
+		t.Fatalf("window calls = (%d, %d), want (1, 1)", winCalls, secondWinCalls)
+	}
+
+	// Window resize with StopPropagation blocks second listener
+	stopWin = true
+	if prevented := dom.DispatchWindowEvent("resize", view.EventData{}); !prevented {
+		t.Fatal("DispatchWindowEvent(resize, stop) returned prevented=false, want true")
+	}
+	if winCalls != 2 || secondWinCalls != 1 {
+		t.Fatalf("window calls after stop = (%d, %d), want (2, 1)", winCalls, secondWinCalls)
+	}
+
+	// Unmount enclosing h.If branch -> both document and window listeners must be cleaned up.
+	showBranch.Set(false)
+	dom.Flush()
+	if dom.ByTestID("global-host").Exists() {
+		t.Fatal("expected global-host to be unmounted")
+	}
+
+	if prevented := dom.DispatchDocumentEvent("keydown", view.EventData{Key: "Enter"}); prevented {
+		t.Fatal("unmounted document listener should not prevent default")
+	}
+	if got := dom.ByTestID("doc-key").Text(); got != "Escape" {
+		t.Fatalf("unmounted document listener still fired: doc-key = %q, want %q", got, "Escape")
+	}
+	if secondDocCalls != 1 {
+		t.Fatalf("unmounted second document listener still fired: %d", secondDocCalls)
+	}
+
+	if prevented := dom.DispatchWindowEvent("resize", view.EventData{}); prevented {
+		t.Fatal("unmounted window listener should not prevent default")
+	}
+	if winCalls != 2 || secondWinCalls != 1 {
+		t.Fatalf("unmounted window listeners still fired: (%d, %d)", winCalls, secondWinCalls)
+	}
+}
+
+func TestEventBubblingAcrossElementRemoval(t *testing.T) {
+	t.Run("bubbles to ancestors after child unmounts subtree during dispatch", func(t *testing.T) {
+		show := rx.New(true)
+		var order []string
+		var dom *testkit.TestDOM
+
+		dom = testkit.Mount(t, func(_ context.Context) h.Node {
+			return h.Div(
+				h.TestID("outer"),
+				h.On("click", func(h.Event) {
+					order = append(order, "outer")
+				}),
+				h.If(show.Get, func(_ context.Context) h.Node {
+					return h.Div(
+						h.TestID("inner-wrap"),
+						h.On("click", func(h.Event) {
+							order = append(order, "inner-wrap")
+						}),
+						h.Button(
+							h.TestID("remove-btn"),
+							h.On("click", func(h.Event) {
+								order = append(order, "child")
+								show.Set(false)
+								dom.Flush()
+							}),
+							h.T("Remove"),
+						),
+					)
+				}),
+			)
+		})
+
+		dom.ByTestID("remove-btn").Click()
+
+		if dom.ByTestID("remove-btn").Exists() || dom.ByTestID("inner-wrap").Exists() {
+			t.Fatal("expected child and inner-wrap to be unmounted during click")
+		}
+		got := strings.Join(order, ">")
+		if got != "child>inner-wrap>outer" {
+			t.Fatalf("bubbling order = %q, want %q", got, "child>inner-wrap>outer")
+		}
+	})
+
+	t.Run("StopPropagation halts bubbling when child unmounts subtree", func(t *testing.T) {
+		show := rx.New(true)
+		var order []string
+		var dom *testkit.TestDOM
+
+		dom = testkit.Mount(t, func(_ context.Context) h.Node {
+			return h.Div(
+				h.TestID("outer"),
+				h.On("click", func(h.Event) {
+					order = append(order, "outer")
+				}),
+				h.If(show.Get, func(_ context.Context) h.Node {
+					return h.Div(
+						h.TestID("inner-wrap"),
+						h.On("click", func(h.Event) {
+							order = append(order, "inner-wrap")
+						}),
+						h.Button(
+							h.TestID("remove-stop-btn"),
+							h.On("click", func(e h.Event) {
+								order = append(order, "child")
+								e.StopPropagation()
+								show.Set(false)
+								dom.Flush()
+							}),
+							h.T("Remove and Stop"),
+						),
+					)
+				}),
+			)
+		})
+
+		dom.ByTestID("remove-stop-btn").Click()
+
+		if dom.ByTestID("remove-stop-btn").Exists() || dom.ByTestID("inner-wrap").Exists() {
+			t.Fatal("expected child and inner-wrap to be unmounted during click")
+		}
+		got := strings.Join(order, ">")
+		if got != "child" {
+			t.Fatalf("bubbling order with StopPropagation = %q, want %q", got, "child")
+		}
+	})
 }

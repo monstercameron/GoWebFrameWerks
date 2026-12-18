@@ -93,6 +93,11 @@ func (tp *Tooltip) TriggerAttrs() []h.Item {
 	}
 }
 
+// Trigger returns TriggerAttrs grouped into a single composable h.Item.
+func (tp *Tooltip) Trigger() h.Item {
+	return h.Items(tp.TriggerAttrs()...)
+}
+
 // TooltipAttrs returns WAI-ARIA attributes for the tooltip popup element.
 func (tp *Tooltip) TooltipAttrs() []h.Item {
 	return []h.Item{
@@ -102,4 +107,9 @@ func (tp *Tooltip) TooltipAttrs() []h.Item {
 			return boolStr(!tp.open.Get(t))
 		}),
 	}
+}
+
+// Tooltip returns TooltipAttrs grouped into a single composable h.Item.
+func (tp *Tooltip) Tooltip() h.Item {
+	return h.Items(tp.TooltipAttrs()...)
 }

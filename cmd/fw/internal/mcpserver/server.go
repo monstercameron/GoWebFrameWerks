@@ -94,6 +94,7 @@ func New(opts Options) *Server {
 	s.registerI18nAndParallelTools()
 	s.registerExtendedTools()
 	s.registerReplayTools()
+	s.registerHeadlessTools()
 	return s
 }
 

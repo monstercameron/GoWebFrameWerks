@@ -1940,10 +1940,9 @@ func TestMaxStreamQueueBytesOverflow(t *testing.T) {
 	op, _ := EncodeOpenPayload(OpenPayload{Method: "/test.Queue/Ingest"})
 	of, _ := EncodeFrame(Frame{StreamID: 1, Type: FrameOpen, Payload: op})
 	_ = rawConn.Send(of)
-	chunk, _ := EncodeLPM(bytes.Repeat([]byte("A"), 40), false)
+	chunk, _ := EncodeLPM(bytes.Repeat([]byte("A"), 70), false)
 	df, _ := EncodeFrame(Frame{StreamID: 1, Type: FrameData, Payload: chunk})
-	_ = rawConn.Send(df)
-	_ = rawConn.Send(df) // 2 * 45 bytes > 64 bytes cap
+	_ = rawConn.Send(df) // 75 bytes > 64 bytes cap (deterministic regardless of reader scheduling)
 
 	respBytes, err := rawConn.Recv()
 	if err != nil {

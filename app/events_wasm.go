@@ -255,6 +255,26 @@ func (em *eventManager) attachHandler(ctx context.Context, el js.Value, h view.E
 	em.mu.Unlock()
 }
 
+func (em *eventManager) attachGlobal(ctx context.Context, gh view.GlobalEventHandler) {
+	if gh.Handler.Event == "" || gh.Handler.Fn == nil {
+		return
+	}
+	var target js.Value
+	switch gh.Target {
+	case "document":
+		target = em.rt.js.doc
+	case "window":
+		target = em.rt.js.win
+	default:
+		return
+	}
+	if target.IsUndefined() || target.IsNull() {
+		return
+	}
+	owner, _ := rx.OwnerFromContext(ctx)
+	em.attachDirect(ctx, owner, target, gh.Handler)
+}
+
 func (em *eventManager) attachDirect(ctx context.Context, owner *rx.Owner, el js.Value, h view.EventHandler) {
 	entry := &eventEntry{
 		handler: h,
@@ -371,15 +391,22 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 		return
 	}
 
-	// Bubbling-phase dispatch walks from target up via parentNode.
-	stopped := false
-	for cur := target; !cur.IsUndefined() && !cur.IsNull() && !stopped; cur = cur.Get("parentNode") {
-		v := cur.Get(evExpandoProp)
-		if v.Type() != js.TypeNumber {
-			continue
+	// Bubbling-phase dispatch snapshots the propagation path before invoking
+	// any handlers so removing an element during dispatch does not cut off
+	// bubbling to ancestor handlers (matching the DOM Events composed path).
+	var idBuf [16]uint32
+	ids := idBuf[:0]
+	for cur := target; !cur.IsUndefined() && !cur.IsNull(); cur = cur.Get("parentNode") {
+		if v := cur.Get(evExpandoProp); v.Type() == js.TypeNumber {
+			ids = append(ids, uint32(v.Int()))
 		}
-		id := uint32(v.Int())
+	}
+	stopped := false
+	for _, id := range ids {
 		em.dispatchOnSlot(id, domEvent, logicalEvent, false, false, ev, target, &stopped)
+		if stopped {
+			break
+		}
 	}
 }
 

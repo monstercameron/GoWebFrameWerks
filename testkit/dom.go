@@ -151,20 +151,26 @@ func (s *suspenseTracker) setPending(id uint64, isPending bool) {
 	}
 }
 
+type globalEventEntry struct {
+	id      uint64
+	handler view.EventHandler
+}
+
 // TestDOM is a reactive headless DOM tree for testing GoWebFrameWerks UIs
 // without a browser.
 type TestDOM struct {
-	t         testing.TB
-	env       *Env
-	ctx       context.Context
-	owner     *rx.Owner
-	mu        sync.RWMutex
-	root      *domNode
-	focused   *domNode
-	title     string
-	titleTmpl string
-	meta      map[string]string
-	nextID    atomic.Uint64
+	t            testing.TB
+	env          *Env
+	ctx          context.Context
+	owner        *rx.Owner
+	mu           sync.RWMutex
+	root         *domNode
+	focused      *domNode
+	title        string
+	titleTmpl    string
+	meta         map[string]string
+	globalEvents map[string][]globalEventEntry
+	nextID       atomic.Uint64
 }
 
 func newTestDOM(t testing.TB, env *Env, ctx context.Context, owner *rx.Owner) *TestDOM {
@@ -965,6 +971,9 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 		case view.HeadDirective:
 			d.applyHeadDirective(it, ctx)
 
+		case view.GlobalEventHandler:
+			d.attachGlobalEvent(ctx, it)
+
 		case view.Node:
 			children = append(children, it)
 		}
@@ -1686,6 +1695,90 @@ func (e *TestEl) KeyDown(key string) {
 
 	e.dispatchEvent("keydown", view.EventData{Key: key})
 	e.dom.Flush()
+}
+
+func (d *TestDOM) attachGlobalEvent(ctx context.Context, gh view.GlobalEventHandler) {
+	if gh.Handler.Event == "" || gh.Handler.Fn == nil {
+		return
+	}
+	key := gh.Target + ":" + strings.ToLower(gh.Handler.Event)
+	id := d.nextID.Add(1)
+	d.mu.Lock()
+	if d.globalEvents == nil {
+		d.globalEvents = make(map[string][]globalEventEntry)
+	}
+	d.globalEvents[key] = append(d.globalEvents[key], globalEventEntry{id: id, handler: gh.Handler})
+	d.mu.Unlock()
+
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(func() {
+			d.mu.Lock()
+			list := d.globalEvents[key]
+			for i := range list {
+				if list[i].id == id {
+					d.globalEvents[key] = append(list[:i], list[i+1:]...)
+					break
+				}
+			}
+			d.mu.Unlock()
+		})
+	}
+}
+
+// DispatchDocumentEvent dispatches a document-level event registered via
+// h.OnDocument and flushes reactive updates.
+func (d *TestDOM) DispatchDocumentEvent(name string, data view.EventData) bool {
+	return d.dispatchGlobalEvent("document", name, data)
+}
+
+// DispatchWindowEvent dispatches a window-level event registered via
+// h.OnWindow and flushes reactive updates.
+func (d *TestDOM) DispatchWindowEvent(name string, data view.EventData) bool {
+	return d.dispatchGlobalEvent("window", name, data)
+}
+
+func (d *TestDOM) dispatchGlobalEvent(target, name string, data view.EventData) bool {
+	var prevented, stopped bool
+	data.Type = strings.ToLower(name)
+	data.PreventFn = func() {
+		prevented = true
+		data.DefaultPrevented = true
+	}
+	data.StopFn = func() {
+		stopped = true
+	}
+	key := target + ":" + strings.ToLower(name)
+	d.mu.RLock()
+	entries := append([]globalEventEntry(nil), d.globalEvents[key]...)
+	d.mu.RUnlock()
+	for _, ent := range entries {
+		if ent.handler.Prevent {
+			prevented = true
+			data.DefaultPrevented = true
+		}
+		if ent.handler.Stop {
+			stopped = true
+		}
+		if ent.handler.Fn != nil {
+			ent.handler.Fn(data)
+		}
+		if stopped {
+			break
+		}
+	}
+	d.Flush()
+	return prevented
+}
+
+// FocusedID returns the id attribute of the currently focused element in
+// TestDOM, or "" if no element is focused.
+func (d *TestDOM) FocusedID() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.focused == nil {
+		return ""
+	}
+	return d.focused.attrs["id"]
 }
 
 // parseHTMLFragment parses an HTML5 fragment into headless domNodes (handling

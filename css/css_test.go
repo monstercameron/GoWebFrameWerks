@@ -813,6 +813,7 @@ func TestBgGradientsBackgroundAndFontFamily(t *testing.T) {
 
 	// All CSS gradient functions emit background so browsers render them.
 	gradients := []string{
+		"linear-gradient(90deg, #000080, #1084d0)",
 		"linear-gradient(135deg, #2563eb 0%, #38bdf8 100%)",
 		"RADIAL-GRADIENT(circle at top, rgba(37,99,235,0.2), transparent)",
 		"conic-gradient(from 90deg, #2563eb, #22c55e, #2563eb)",
@@ -825,6 +826,15 @@ func TestBgGradientsBackgroundAndFontFamily(t *testing.T) {
 		got := sh.StyleEntries()[0].CSS
 		if !strings.Contains(got, "background:"+g) || strings.Contains(got, "background-color:") {
 			t.Fatalf("css.Bg(%q) got %q, want background: shorthand", g, got)
+		}
+	}
+
+	// rgba(...) and var(...) remain background-color.
+	for _, colorVal := range []string{"rgba(0, 128, 128, 0.75)", "var(--surface-bg)"} {
+		sh := css.Style(css.Bg(colorVal))
+		got := sh.StyleEntries()[0].CSS
+		if !strings.Contains(got, "background-color:"+colorVal) {
+			t.Fatalf("css.Bg(%q) got %q, want background-color", colorVal, got)
 		}
 	}
 
@@ -853,6 +863,89 @@ func TestBgGradientsBackgroundAndFontFamily(t *testing.T) {
 			}()
 			_ = css.Style(css.Bg(val))
 		}(bad)
+	}
+}
+
+func TestBareRuleAsViewStyleItemAndMerge(t *testing.T) {
+	decl := css.Padding(css.Px(16))
+	multi := css.SROnly()
+	padX := css.PaddingX(css.Px(8))
+	hover := css.Hover(css.Bg("#006060"))
+	media := css.Media("(min-width: 768px)", css.FlexRow())
+	dis := css.Disabled(css.Opacity(0.5))
+
+	// Every bare css.Rule satisfies view.Item and view.StyleItem, and never view.Node
+	// or view.ExternalClassItem.
+	for i, r := range []css.Rule{decl, multi, padX, hover, media, dis} {
+		var item view.Item = r
+		si, ok := item.(view.StyleItem)
+		if !ok {
+			t.Fatalf("rule[%d] does not satisfy view.StyleItem", i)
+		}
+		if _, isNode := item.(view.Node); isNode {
+			t.Fatalf("rule[%d] must not satisfy view.Node", i)
+		}
+		if _, isExt := item.(view.ExternalClassItem); isExt {
+			t.Fatalf("rule[%d] must not match concrete view.ExternalClassItem", i)
+		}
+
+		expected := css.Style(r)
+		if si.StyleClassName() != expected.ClassName() {
+			t.Fatalf("rule[%d] StyleClassName=%q, want %q", i, si.StyleClassName(), expected.ClassName())
+		}
+		gotEntries := si.StyleEntries()
+		wantEntries := expected.StyleEntries()
+		if len(gotEntries) != len(wantEntries) || gotEntries[0] != wantEntries[0] {
+			t.Fatalf("rule[%d] StyleEntries=%+v, want %+v", i, gotEntries, wantEntries)
+		}
+
+		// Single-item MergeSheets fast-path must also match css.Style(r).
+		mCls, mEntries := css.MergeSheets(si)
+		if mCls != expected.ClassName() || len(mEntries) != len(wantEntries) || mEntries[0] != wantEntries[0] {
+			t.Fatalf("rule[%d] single MergeSheets=(%q, %+v), want (%q, %+v)", i, mCls, mEntries, expected.ClassName(), wantEntries)
+		}
+	}
+
+	// Merging bare rules directly produces the EXACT same class name and entries
+	// as wrapping them in css.Style(...).
+	bareCls, bareEntries := css.MergeSheets(
+		css.Padding(css.Px(16)),
+		css.Bg("#008080"),
+		css.PaddingX(css.Px(12)),
+		css.Hover(css.Bg("#006060")),
+		css.Media("(min-width: 768px)", css.FlexRow()),
+		css.Disabled(css.Opacity(0.5)),
+	)
+	styled := css.Style(
+		css.Padding(css.Px(16)),
+		css.Bg("#008080"),
+		css.PaddingX(css.Px(12)),
+		css.Hover(css.Bg("#006060")),
+		css.Media("(min-width: 768px)", css.FlexRow()),
+		css.Disabled(css.Opacity(0.5)),
+	)
+	if bareCls != styled.ClassName() {
+		t.Fatalf("bare MergeSheets class=%q != css.Style class=%q", bareCls, styled.ClassName())
+	}
+	wantEntries := styled.StyleEntries()
+	if len(bareEntries) != len(wantEntries) {
+		t.Fatalf("bare MergeSheets entries=%d != css.Style entries=%d", len(bareEntries), len(wantEntries))
+	}
+	for i := range wantEntries {
+		if bareEntries[i] != wantEntries[i] {
+			t.Fatalf("entry[%d] mismatch:\ngot:  %+v\nwant: %+v", i, bareEntries[i], wantEntries[i])
+		}
+	}
+
+	// Mixing a compiled Sheet with bare css.Rule overrides resolves last-write-wins identically.
+	base := css.Style(css.Padding(css.Px(8)), css.Bg("#008080"), css.Hover(css.Bg("#004040")))
+	mixedCls, mixedEntries := css.MergeSheets(base, css.Bg("#1084d0"), css.Hover(css.Bg("#000080")), css.SROnly())
+	expectedMixed := css.Style(base, css.Bg("#1084d0"), css.Hover(css.Bg("#000080")), css.SROnly())
+	if mixedCls != expectedMixed.ClassName() {
+		t.Fatalf("mixed MergeSheets class=%q != css.Style class=%q", mixedCls, expectedMixed.ClassName())
+	}
+	if len(mixedEntries) != len(expectedMixed.StyleEntries()) {
+		t.Fatalf("mixed MergeSheets entries len=%d != %d", len(mixedEntries), len(expectedMixed.StyleEntries()))
 	}
 }
 

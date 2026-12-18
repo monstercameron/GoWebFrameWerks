@@ -189,6 +189,23 @@ type EventHandler struct {
 
 func (EventHandler) isViewItem() {}
 
+// GlobalEventHandler attaches a document- or window-level DOM event listener
+// scoped to the enclosing element's reactive Owner lifetime.
+type GlobalEventHandler struct {
+	Target  string // "document" or "window"
+	Handler EventHandler
+}
+
+func (GlobalEventHandler) isViewItem() {}
+
+// ItemGroup composes multiple Item descriptors into a single Item that element
+// builders flatten automatically.
+type ItemGroup struct {
+	Items []Item
+}
+
+func (ItemGroup) isViewItem() {}
+
 // Rect describes an element's bounding client rectangle.
 type Rect struct {
 	Top, Left, Right, Bottom, Width, Height float64

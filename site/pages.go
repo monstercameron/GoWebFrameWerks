@@ -130,6 +130,15 @@ var demoCatalog = []demoMeta{
 		APIs:     []string{"parallel.Map", "parallel.Bytes", "anim.SpringSignal", "anim.MotionPreference"},
 		RenderFn: renderDemo10Parallel,
 	},
+	{
+		Num:      "11",
+		ID:       "11-notepad-journal",
+		Title:    "Classic Notepad Journal (IndexedDB + ARIA)",
+		Short:    "Notepad Journal",
+		Summary:  "Classic Windows 95 Notepad journal with IndexedDB + graceful in-memory fallback, crash-safe storage.Draft recovery, serialized WriteQueue, BroadcastChannel multi-tab sync, and headless WAI-ARIA Menubar & Dialogs.",
+		APIs:     []string{"idb.OpenWithFallback", "idb.WriteQueue", "storage.Draft", "a11y.Menubar", "h.Shortcut"},
+		RenderFn: renderDemo11Notepad,
+	},
 }
 
 func findDemo(id string) (demoMeta, int) {

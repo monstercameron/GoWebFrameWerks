@@ -7,6 +7,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -70,8 +71,8 @@ func writeSessionStorage(win js.Value, key, val string) {
 	defer func() {
 		_ = recover()
 	}()
-	ss := win.Get("sessionStorage")
-	if ss.IsUndefined() || ss.IsNull() {
+	ss, panicVal := jsutil.SafeGet(win, "sessionStorage")
+	if panicVal != nil || ss.IsUndefined() || ss.IsNull() {
 		return
 	}
 	ss.Call("setItem", key, val)
@@ -82,8 +83,8 @@ func readAndClearSessionStorage(win js.Value, key string) string {
 	defer func() {
 		_ = recover()
 	}()
-	ss := win.Get("sessionStorage")
-	if ss.IsUndefined() || ss.IsNull() {
+	ss, panicVal := jsutil.SafeGet(win, "sessionStorage")
+	if panicVal != nil || ss.IsUndefined() || ss.IsNull() {
 		return ""
 	}
 	v := ss.Call("getItem", key)

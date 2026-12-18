@@ -212,6 +212,31 @@ func On(name string, fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler(name, fn, false, opts)
 }
 
+// OnDocument attaches a typed event listener to the browser document (ideal
+// for global keyboard shortcuts such as Ctrl+S or Escape regardless of focus).
+// The listener is automatically removed when the enclosing element's reactive
+// Owner disposes.
+func OnDocument(name string, fn func(Event), opts ...EventOption) Item {
+	raw := buildEventHandler(name, fn, false, opts)
+	eh, ok := raw.(view.EventHandler)
+	if !ok {
+		return nil
+	}
+	return view.GlobalEventHandler{Target: "document", Handler: eh}
+}
+
+// OnWindow attaches a typed event listener to the browser window (such as
+// resize, focus, blur, or keydown). The listener is automatically removed when
+// the enclosing element's reactive Owner disposes.
+func OnWindow(name string, fn func(Event), opts ...EventOption) Item {
+	raw := buildEventHandler(name, fn, false, opts)
+	eh, ok := raw.(view.EventHandler)
+	if !ok {
+		return nil
+	}
+	return view.GlobalEventHandler{Target: "window", Handler: eh}
+}
+
 // OnChange attaches a change event listener.
 func OnChange(fn func(Event), opts ...EventOption) Item {
 	return buildEventHandler("change", fn, false, opts)

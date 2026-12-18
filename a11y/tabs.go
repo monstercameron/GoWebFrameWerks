@@ -55,6 +55,7 @@ type Tabs struct {
 	loop             bool
 	active           *rx.Signal[int]
 	focused          *rx.Signal[int]
+	tabRefs          []*h.ElRef
 	onChange         func(idx int)
 }
 
@@ -64,6 +65,10 @@ func NewTabs(ctx context.Context, opts TabsOptions) *Tabs {
 	base := UseID(ctx, "tabs")
 	items := make([]TabItem, len(opts.Items))
 	copy(items, opts.Items)
+	tabRefs := make([]*h.ElRef, len(items))
+	for i := range tabRefs {
+		tabRefs[i] = &h.ElRef{}
+	}
 
 	t := &Tabs{
 		baseID:           base,
@@ -71,6 +76,7 @@ func NewTabs(ctx context.Context, opts TabsOptions) *Tabs {
 		orientation:      opts.Orientation,
 		manualActivation: opts.ManualActivation,
 		loop:             boolOrDefault(opts.Loop, true),
+		tabRefs:          tabRefs,
 		onChange:         opts.OnChange,
 	}
 
@@ -174,6 +180,9 @@ func (t *Tabs) moveFocus(next int) {
 	if !t.manualActivation {
 		t.Select(next)
 	}
+	if next < len(t.tabRefs) && t.tabRefs[next] != nil && t.tabRefs[next].IsConnected() {
+		t.tabRefs[next].Focus()
+	}
 }
 
 // HandleKeyDown processes a keyboard key name on the tablist and reports
@@ -216,6 +225,11 @@ func (t *Tabs) ListAttrs() []h.Item {
 	}
 }
 
+// List returns ListAttrs grouped into a single composable h.Item.
+func (t *Tabs) List() h.Item {
+	return h.Items(t.ListAttrs()...)
+}
+
 // TabAttrs returns WAI-ARIA attributes, roving tabindex, and event handlers for tab idx.
 func (t *Tabs) TabAttrs(idx int) []h.Item {
 	if idx < 0 || idx >= len(t.items) {
@@ -225,6 +239,7 @@ func (t *Tabs) TabAttrs(idx int) []h.Item {
 	return []h.Item{
 		h.ID(t.TabID(idx)),
 		h.Role("tab"),
+		h.Ref(t.tabRefs[idx]),
 		h.BindAttr("aria-selected", func(tr *rx.Track) string {
 			return boolStr(t.active.Get(tr) == idx)
 		}),
@@ -254,6 +269,11 @@ func (t *Tabs) TabAttrs(idx int) []h.Item {
 	}
 }
 
+// Tab returns TabAttrs(idx) grouped into a single composable h.Item.
+func (t *Tabs) Tab(idx int) h.Item {
+	return h.Items(t.TabAttrs(idx)...)
+}
+
 // PanelAttrs returns WAI-ARIA attributes and reactive hidden state for tabpanel idx.
 func (t *Tabs) PanelAttrs(idx int) []h.Item {
 	if idx < 0 || idx >= len(t.items) {
@@ -268,4 +288,9 @@ func (t *Tabs) PanelAttrs(idx int) []h.Item {
 			return t.active.Get(tr) != idx
 		}),
 	}
+}
+
+// Panel returns PanelAttrs(idx) grouped into a single composable h.Item.
+func (t *Tabs) Panel(idx int) h.Item {
+	return h.Items(t.PanelAttrs(idx)...)
 }

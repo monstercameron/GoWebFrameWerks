@@ -11,6 +11,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 type filePlatform struct {
@@ -180,8 +181,8 @@ func ClipboardWriteText(ctx context.Context, text string) error {
 	if !ok {
 		return ErrUnavailable
 	}
-	cb := nav.Get("clipboard")
-	if cb.IsUndefined() || cb.IsNull() || cb.Get("writeText").Type() != js.TypeFunction {
+	cb, panicVal := jsutil.SafeGet(nav, "clipboard")
+	if panicVal != nil || cb.IsUndefined() || cb.IsNull() || cb.Get("writeText").Type() != js.TypeFunction {
 		return ErrUnavailable
 	}
 	_, err := awaitPromise(ctx, cb.Call("writeText", text))
@@ -197,8 +198,8 @@ func ClipboardReadText(ctx context.Context) (string, error) {
 	if !ok {
 		return "", ErrUnavailable
 	}
-	cb := nav.Get("clipboard")
-	if cb.IsUndefined() || cb.IsNull() || cb.Get("readText").Type() != js.TypeFunction {
+	cb, panicVal := jsutil.SafeGet(nav, "clipboard")
+	if panicVal != nil || cb.IsUndefined() || cb.IsNull() || cb.Get("readText").Type() != js.TypeFunction {
 		return "", ErrUnavailable
 	}
 	val, err := awaitPromise(ctx, cb.Call("readText"))
@@ -223,8 +224,8 @@ func GetCurrentPosition(ctx context.Context) (GeoPosition, error) {
 	if !ok {
 		return GeoPosition{}, ErrUnavailable
 	}
-	geo := nav.Get("geolocation")
-	if geo.IsUndefined() || geo.IsNull() || geo.Get("getCurrentPosition").Type() != js.TypeFunction {
+	geo, panicVal := jsutil.SafeGet(nav, "geolocation")
+	if panicVal != nil || geo.IsUndefined() || geo.IsNull() || geo.Get("getCurrentPosition").Type() != js.TypeFunction {
 		return GeoPosition{}, ErrUnavailable
 	}
 

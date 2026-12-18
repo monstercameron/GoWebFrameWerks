@@ -673,6 +673,9 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode)
 		case view.HeadDirective:
 			sc.rt.head.apply(ctx, it)
 
+		case view.GlobalEventHandler:
+			sc.rt.events.attachGlobal(ctx, it)
+
 		case view.Node:
 			children = append(children, it)
 		}

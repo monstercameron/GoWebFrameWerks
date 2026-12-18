@@ -8,16 +8,19 @@ import (
 )
 
 type writeJob struct {
-	fn   func(context.Context) error
-	done chan error
+	fn     func(context.Context) error
+	done   chan error
+	onDone func(error)
 }
 
 func (j writeJob) finish(err error) {
-	if j.done == nil {
-		return
+	if j.done != nil {
+		j.done <- err
+		close(j.done)
 	}
-	j.done <- err
-	close(j.done)
+	if j.onDone != nil {
+		j.onDone(err)
+	}
 }
 
 // WriteQueue serializes asynchronous writes in strict FIFO order on a single
@@ -96,6 +99,93 @@ func (q *WriteQueue) Enqueue(fn func(context.Context) error) <-chan error {
 	q.signalLocked()
 	q.mu.Unlock()
 	return ch
+}
+
+// EnqueueDone appends op to the FIFO queue without blocking the caller and
+// invokes onDone(err) once op finishes (if onDone != nil). If the queue is
+// nil or already closed/disposed, ErrClosed is delivered to onDone immediately
+// without hanging.
+func (q *WriteQueue) EnqueueDone(op func(context.Context) error, onDone func(error)) {
+	if q == nil {
+		if onDone != nil {
+			onDone(ErrClosed)
+		}
+		return
+	}
+
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		if onDone != nil {
+			onDone(ErrClosed)
+		}
+		return
+	}
+	q.jobs = append(q.jobs, writeJob{fn: op, onDone: onDone})
+	q.signalLocked()
+	q.mu.Unlock()
+}
+
+// NewAction wraps a serialized WriteQueue operation (or a direct call when
+// queue == nil) in an *rx.Action[In, Out], exposing reactive .Pending(),
+// .Err(), .Value(), and .Submit(in) signals bound to ctx's Owner.
+func NewAction[In, Out any](
+	ctx context.Context,
+	queue *WriteQueue,
+	fn func(context.Context, In) (Out, error),
+	opts ...rx.ActionOption,
+) *rx.Action[In, Out] {
+	if fn == nil {
+		return rx.NewAction[In, Out](ctx, nil, opts...)
+	}
+	if queue == nil {
+		return rx.NewAction[In, Out](ctx, fn, opts...)
+	}
+
+	allOpts := make([]rx.ActionOption, 0, 1+len(opts))
+	allOpts = append(allOpts, rx.WithConcurrency(rx.ActionQueue))
+	allOpts = append(allOpts, opts...)
+
+	return rx.NewAction[In, Out](ctx, func(actCtx context.Context, in In) (Out, error) {
+		var zero Out
+		if err := actCtx.Err(); err != nil {
+			return zero, err
+		}
+		type result struct {
+			val Out
+			err error
+		}
+		resCh := make(chan result, 1)
+		doneCh := queue.Enqueue(func(qCtx context.Context) error {
+			if err := actCtx.Err(); err != nil {
+				resCh <- result{err: err}
+				return err
+			}
+			if err := qCtx.Err(); err != nil {
+				resCh <- result{err: err}
+				return err
+			}
+			runCtx, cancel := context.WithCancel(actCtx)
+			defer cancel()
+			stopWatch := context.AfterFunc(qCtx, cancel)
+			defer stopWatch()
+
+			val, err := fn(runCtx, in)
+			resCh <- result{val: val, err: err}
+			return err
+		})
+		select {
+		case err := <-doneCh:
+			select {
+			case r := <-resCh:
+				return r.val, r.err
+			default:
+				return zero, err
+			}
+		case <-actCtx.Done():
+			return zero, actCtx.Err()
+		}
+	}, allOpts...)
 }
 
 // Flush waits until all previously enqueued writes have completed, or until

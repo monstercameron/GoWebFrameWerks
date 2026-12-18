@@ -9,20 +9,46 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
+// ruleItemMarker embeds a concrete view.Item so uncompiled Rule values
+// (declRule, multiDeclRule, variantRule) satisfy view.Item / view.StyleItem
+// directly without satisfying view.Node or matching view.ExternalClassItem.
+type ruleItemMarker struct {
+	view.ExternalClassItem
+}
+
 type declRule struct {
+	ruleItemMarker
 	prop string
 	val  string
 }
 
 func (declRule) cssRule() {}
 
+func (r declRule) StyleClassName() string {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.ClassName
+}
+
+func (r declRule) StyleEntries() []view.StyleRuleEntry {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.Entries
+}
+
 type multiDeclRule struct {
+	ruleItemMarker
 	decls []declRule
 }
 
 func (multiDeclRule) cssRule() {}
 
+func (r multiDeclRule) StyleClassName() string {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.ClassName
+}
+
+func (r multiDeclRule) StyleEntries() []view.StyleRuleEntry {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.Entries
+}
+
 type variantRule struct {
+	ruleItemMarker
 	suffix   string
 	atRule   string
 	disabled bool
@@ -30,6 +56,14 @@ type variantRule struct {
 }
 
 func (variantRule) cssRule() {}
+
+func (r variantRule) StyleClassName() string {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.ClassName
+}
+
+func (r variantRule) StyleEntries() []view.StyleRuleEntry {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{r}).StaticStyle.Entries
+}
 
 type compiledVariant struct {
 	atRules  []string
@@ -71,6 +105,17 @@ func MergeSheets(sheets ...view.StyleItem) (string, []view.StyleRuleEntry) {
 		return "", nil
 	}
 	if len(nonNil) == 1 {
+		switch s := nonNil[0].(type) {
+		case declRule:
+			compiled := compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{s})
+			return compiled.StaticStyle.ClassName, compiled.StaticStyle.Entries
+		case multiDeclRule:
+			compiled := compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{s})
+			return compiled.StaticStyle.ClassName, compiled.StaticStyle.Entries
+		case variantRule:
+			compiled := compileSheet(LayerBase, LayerBaseState, LayerDisabled, []Rule{s})
+			return compiled.StaticStyle.ClassName, compiled.StaticStyle.Entries
+		}
 		return nonNil[0].StyleClassName(), nonNil[0].StyleEntries()
 	}
 
@@ -82,6 +127,12 @@ func MergeSheets(sheets ...view.StyleItem) (string, []view.StyleRuleEntry) {
 			for _, v := range s.variants {
 				acc.addVariant(v.atRules, v.suffix, v.disabled, v.decls)
 			}
+		case declRule:
+			acc.addDecl(s)
+		case multiDeclRule:
+			acc.addDecls(s.decls)
+		case variantRule:
+			acc.collect(nil, "", false, []Rule{s})
 		default:
 			cls := item.StyleClassName()
 			for _, e := range item.StyleEntries() {

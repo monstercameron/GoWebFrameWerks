@@ -9,6 +9,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -48,8 +49,8 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	if nav.IsUndefined() || nav.IsNull() {
 		return nil, ErrUnavailable
 	}
-	sw := nav.Get("serviceWorker")
-	if sw.IsUndefined() || sw.IsNull() {
+	sw, panicVal := jsutil.SafeGet(nav, "serviceWorker")
+	if panicVal != nil || sw.IsUndefined() || sw.IsNull() {
 		return nil, ErrUnavailable
 	}
 
