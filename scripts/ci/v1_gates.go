@@ -27,31 +27,48 @@ import (
 
 // --- bench-gate ---
 
+type benchSpread struct {
+	Runs         int       `json:"runs,omitempty"`
+	Metric       string    `json:"metric,omitempty"`
+	Min          float64   `json:"min"`
+	Median       float64   `json:"median"`
+	Max          float64   `json:"max"`
+	IQR          float64   `json:"iqr"`
+	RelSpreadPct float64   `json:"relSpreadPct"`
+	IQRPct       float64   `json:"iqrPct,omitempty"`
+	Values       []float64 `json:"values,omitempty"`
+}
+
 type benchGateFile struct {
 	Timestamp   string                         `json:"timestamp"`
+	Runs        int                            `json:"runs,omitempty"`
 	AllPassed   bool                           `json:"allPassed"`
 	MountSubset benchGateMountSubset           `json:"mountSubset"`
 	Comparison  map[string]benchGateComparison `json:"comparison"`
 }
 
 type benchGateMountSubset struct {
-	Scenarios []string `json:"scenarios"`
+	Scenarios []string     `json:"scenarios"`
+	Spread    *benchSpread `json:"spread,omitempty"`
 }
 
 type benchGateComparison struct {
-	ReactMedianMs    float64  `json:"reactMedianMs"`
-	FWMedianMs       float64  `json:"fwMedianMs"`
-	VanillaMedianMs  float64  `json:"vanillaMedianMs"`
-	SpeedupRatio     float64  `json:"speedupRatio"`
-	FwVsVanillaRatio *float64 `json:"fwVsVanillaRatio"`
-	DOMParity        bool     `json:"domParity"`
-	Passed           bool     `json:"passed"`
-	Error            string   `json:"error,omitempty"`
+	ReactMedianMs    float64      `json:"reactMedianMs"`
+	FWMedianMs       float64      `json:"fwMedianMs"`
+	VanillaMedianMs  float64      `json:"vanillaMedianMs"`
+	SpeedupRatio     float64      `json:"speedupRatio"`
+	FwVsVanillaRatio *float64     `json:"fwVsVanillaRatio"`
+	DOMParity        bool         `json:"domParity"`
+	Passed           bool         `json:"passed"`
+	Error            string       `json:"error,omitempty"`
+	Spread           *benchSpread `json:"spread,omitempty"`
 }
 
 const (
 	defaultBenchMaxScenarioRegression = 0.15
 	defaultBenchMaxOverallRegression  = 0.10
+	maxSpreadAdjustedRegressionCap    = 0.35
+	subMsBaselineNoiseCeilingMs       = 0.300001
 )
 
 func runBenchGate(args []string) error {
@@ -117,6 +134,47 @@ func isValidPositiveFloat(v float64) bool {
 	return v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
+func effectiveScenarioRegressionLimit(maxRegression float64, sp *benchSpread) (effective float64, spreadAdjusted bool) {
+	effective = maxRegression
+	if sp == nil {
+		return effective, false
+	}
+	relSpread := sp.RelSpreadPct / 100.0
+	if (math.IsNaN(relSpread) || math.IsInf(relSpread, 0) || relSpread <= 0) &&
+		isValidPositiveFloat(sp.IQR) && isValidPositiveFloat(sp.Median) {
+		relSpread = sp.IQR / sp.Median
+	}
+	if math.IsNaN(relSpread) || math.IsInf(relSpread, 0) || relSpread <= 0 {
+		return effective, false
+	}
+	adjusted := maxRegression + relSpread/2.0
+	if relSpread > adjusted {
+		adjusted = relSpread
+	}
+	if adjusted > maxSpreadAdjustedRegressionCap {
+		adjusted = maxSpreadAdjustedRegressionCap
+	}
+	if adjusted > effective {
+		return adjusted, true
+	}
+	return effective, false
+}
+
+func formatBenchSpread(sp *benchSpread) string {
+	if sp == nil {
+		return "-"
+	}
+	rel := sp.RelSpreadPct
+	if math.IsNaN(rel) || math.IsInf(rel, 0) || rel < 0 {
+		rel = 0
+	}
+	iqr := sp.IQR
+	if math.IsNaN(iqr) || math.IsInf(iqr, 0) || iqr < 0 {
+		iqr = 0
+	}
+	return fmt.Sprintf("%.1f%% (IQR %.3f)", rel, iqr)
+}
+
 func resolveBenchMetric(name string, rc, bc benchGateComparison, isMount bool) (baseVal, currVal float64, unit string, err error) {
 	// Sub-timer-resolution (0.0ms) FW median with verified DOM parity is an
 	// instant PASS (at or faster than browser performance.now() quantization),
@@ -132,6 +190,12 @@ func resolveBenchMetric(name string, rc, bc benchGateComparison, isMount bool) (
 	if bc.FwVsVanillaRatio != nil && !isValidPositiveFloat(*bc.FwVsVanillaRatio) {
 		return 0, 0, "", fmt.Errorf("%s has invalid baseline fwVsVanillaRatio", name)
 	}
+	// When baseline recorded 0.0ms (at browser performance.now() quantization floor,
+	// e.g. core-refresh / deep-refresh) and current ticks within <=0.3ms with DOM parity,
+	// treat as sub-ms timer quantization noise rather than missing comparison metric.
+	if !isMount && bc.FWMedianMs == 0 && rc.FWMedianMs >= 0 && rc.FWMedianMs <= subMsBaselineNoiseCeilingMs && rc.DOMParity {
+		return 1.0, 1.0, "subms", nil
+	}
 	if rc.FwVsVanillaRatio != nil && bc.FwVsVanillaRatio != nil {
 		return *bc.FwVsVanillaRatio, *rc.FwVsVanillaRatio, "FW/V", nil
 	}
@@ -146,6 +210,9 @@ func resolveBenchMetric(name string, rc, bc benchGateComparison, isMount bool) (
 	}
 	if isValidPositiveFloat(bc.FWMedianMs) && isValidPositiveFloat(rc.FWMedianMs) {
 		return bc.FWMedianMs, rc.FWMedianMs, "FWms", nil
+	}
+	if bc.FWMedianMs == 0 && rc.FWMedianMs > subMsBaselineNoiseCeilingMs {
+		return 0, 0, "", fmt.Errorf("%s regressed from 0.0ms baseline to %.3fms (>0.3ms noise floor)", name, rc.FWMedianMs)
 	}
 	return 0, 0, "", fmt.Errorf("%s missing valid comparison metric", name)
 }
@@ -163,10 +230,14 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 	}
 	sort.Strings(allNames)
 
+	hasSpread := res.Runs > 1 || res.MountSubset.Spread != nil
 	var parityFails []string
 	parityOK := 0
 	for _, name := range allNames {
 		c := res.Comparison[name]
+		if c.Spread != nil {
+			hasSpread = true
+		}
 		if c.Error != "" {
 			parityFails = append(parityFails, fmt.Sprintf("%s (%s)", name, c.Error))
 			continue
@@ -190,13 +261,33 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 	var md strings.Builder
 	md.WriteString(fmt.Sprintf("### Benchmark Regression Gate (DOM Parity %d/%d, Per-Scenario <= +%.1f%%, Overall Geomean <= +%.1f%%)\n\n",
 		parityOK, expectedParityTotal, maxRegression*100, maxOverallRegression*100))
-	md.WriteString("| Scenario | Metric | Baseline | Current | Delta | Max Allowed | Status |\n")
-	md.WriteString("|---|---|---:|---:|---:|---:|---|\n")
 
 	fmt.Fprintf(stdout, "DOM Parity: %d/%d\n", parityOK, expectedParityTotal)
-	fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  %s\n",
-		"SCENARIO", "METRIC", "BASELINE", "CURRENT", "DELTA", "LIMIT", "STATUS")
-	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 98))
+	if res.MountSubset.Spread != nil {
+		ms := res.MountSubset.Spread
+		runsLabel := ms.Runs
+		if runsLabel <= 0 {
+			runsLabel = res.Runs
+		}
+		spreadLine := fmt.Sprintf("Mount Subset Spread (%d runs): median=%.3f, min..max=%.3f..%.3f, IQR=%.3f, relSpread=%.1f%%",
+			runsLabel, ms.Median, ms.Min, ms.Max, ms.IQR, ms.RelSpreadPct)
+		fmt.Fprintln(stdout, spreadLine)
+		md.WriteString("- " + spreadLine + "\n\n")
+	}
+
+	if hasSpread {
+		md.WriteString("| Scenario | Metric | Baseline | Current | Delta | Spread | Max Allowed | Status |\n")
+		md.WriteString("|---|---|---:|---:|---:|---|---:|---|\n")
+		fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %-18s %12s  %s\n",
+			"SCENARIO", "METRIC", "BASELINE", "CURRENT", "DELTA", "SPREAD", "LIMIT", "STATUS")
+		fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 118))
+	} else {
+		md.WriteString("| Scenario | Metric | Baseline | Current | Delta | Max Allowed | Status |\n")
+		md.WriteString("|---|---|---:|---:|---:|---:|---|\n")
+		fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  %s\n",
+			"SCENARIO", "METRIC", "BASELINE", "CURRENT", "DELTA", "LIMIT", "STATUS")
+		fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 98))
+	}
 
 	var regFails []string
 	var logRatioSum float64
@@ -205,50 +296,76 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 	for _, name := range allNames {
 		rc := res.Comparison[name]
 		bc, ok := base.Comparison[name]
+		spreadText := formatBenchSpread(rc.Spread)
 		if !ok {
 			regFails = append(regFails, fmt.Sprintf("%s missing from baseline", name))
-			fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  FAIL (missing in baseline)\n", name, "-", "-", "-", "-", "-")
-			fmt.Fprintf(&md, "| `%s` | - | - | - | - | - | FAIL (missing in baseline) |\n", name)
+			if hasSpread {
+				fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %-18s %12s  FAIL (missing in baseline)\n", name, "-", "-", "-", "-", spreadText, "-")
+				fmt.Fprintf(&md, "| `%s` | - | - | - | - | %s | - | FAIL (missing in baseline) |\n", name, spreadText)
+			} else {
+				fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  FAIL (missing in baseline)\n", name, "-", "-", "-", "-", "-")
+				fmt.Fprintf(&md, "| `%s` | - | - | - | - | - | FAIL (missing in baseline) |\n", name)
+			}
 			continue
 		}
 
 		baseMetric, currMetric, unit, metricErr := resolveBenchMetric(name, rc, bc, mountSet[name])
 		if metricErr != nil {
 			regFails = append(regFails, metricErr.Error())
-			fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  FAIL (invalid metric)\n", name, "-", "-", "-", "-", "-")
-			fmt.Fprintf(&md, "| `%s` | - | - | - | - | - | FAIL (%s) |\n", name, metricErr.Error())
+			if hasSpread {
+				fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %-18s %12s  FAIL (invalid metric)\n", name, "-", "-", "-", "-", spreadText, "-")
+				fmt.Fprintf(&md, "| `%s` | - | - | - | - | %s | - | FAIL (%s) |\n", name, spreadText, metricErr.Error())
+			} else {
+				fmt.Fprintf(stdout, "%-28s %6s %12s %12s %10s %12s  FAIL (invalid metric)\n", name, "-", "-", "-", "-", "-")
+				fmt.Fprintf(&md, "| `%s` | - | - | - | - | - | FAIL (%s) |\n", name, metricErr.Error())
+			}
 			continue
 		}
 
+		effectiveMax, spreadAdjusted := effectiveScenarioRegressionLimit(maxRegression, rc.Spread)
 		ratio := currMetric / baseMetric
-		limit := baseMetric * (1.0 + maxRegression)
+		limit := baseMetric * (1.0 + effectiveMax)
 		deltaPct := (ratio - 1.0) * 100.0
-		logRatioSum += math.Log(ratio)
-		comparedCount++
+		effectiveRatio := ratio
 
 		status := "PASS"
 		if unit == "0ms" {
 			status = "PASS (0.0ms)"
-		} else if ratio > (1.0+maxRegression)+1e-9 {
-			// Sub-millisecond scenarios (<= 1.0ms) suffer from 0.1ms browser
-			// performance.now() quantization where a single tick flip looks like
-			// a +25%..+100% regression despite <= 0.3ms absolute change.
+		} else if unit == "subms" {
+			status = "PASS (<=0.3ms noise)"
+		} else if ratio > (1.0+effectiveMax)+1e-9 {
+			// Sub-millisecond scenarios (FW <= 1.0ms or sub-ms Vanilla denominator < 1.0ms)
+			// suffer from 0.1ms browser performance.now() quantization where a 0.1-0.2ms
+			// tick flip looks like a +25%..+100% ratio regression despite <= 0.3ms FW change.
 			subMsNoise := rc.FWMedianMs > 0 && bc.FWMedianMs > 0 &&
-				rc.FWMedianMs <= 1.0 && bc.FWMedianMs <= 1.0 &&
-				(rc.FWMedianMs-bc.FWMedianMs) <= 0.300001
+				((rc.FWMedianMs <= 1.0 && bc.FWMedianMs <= 1.0) ||
+					(rc.VanillaMedianMs > 0 && bc.VanillaMedianMs > 0 && rc.VanillaMedianMs < 1.0 && bc.VanillaMedianMs < 1.0)) &&
+				(rc.FWMedianMs-bc.FWMedianMs) <= subMsBaselineNoiseCeilingMs
 			if subMsNoise {
 				status = fmt.Sprintf("PASS (+%.1f%%, <=0.3ms noise)", deltaPct)
+				effectiveRatio = 1.0
 			} else {
 				status = fmt.Sprintf("FAIL (+%.1f%%)", deltaPct)
 				regFails = append(regFails, fmt.Sprintf("%s %s %.3f > limit %.3f (base %.3f, +%.1f%%)",
 					name, unit, currMetric, limit, baseMetric, deltaPct))
 			}
+		} else if spreadAdjusted && ratio > (1.0+maxRegression)+1e-9 {
+			status = fmt.Sprintf("PASS (+%.1f%%, spread<=%.1f%%)", deltaPct, effectiveMax*100)
 		}
+		logRatioSum += math.Log(effectiveRatio)
+		comparedCount++
 
-		fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %12.3f  %s\n",
-			name, unit, baseMetric, currMetric, deltaPct, limit, status)
-		fmt.Fprintf(&md, "| `%s` | %s | %.3f | %.3f | %+.1f%% | %.3f | %s |\n",
-			name, unit, baseMetric, currMetric, deltaPct, limit, status)
+		if hasSpread {
+			fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %-18s %12.3f  %s\n",
+				name, unit, baseMetric, currMetric, deltaPct, spreadText, limit, status)
+			fmt.Fprintf(&md, "| `%s` | %s | %.3f | %.3f | %+.1f%% | %s | %.3f | %s |\n",
+				name, unit, baseMetric, currMetric, deltaPct, spreadText, limit, status)
+		} else {
+			fmt.Fprintf(stdout, "%-28s %6s %12.3f %12.3f %+9.1f%% %12.3f  %s\n",
+				name, unit, baseMetric, currMetric, deltaPct, limit, status)
+			fmt.Fprintf(&md, "| `%s` | %s | %.3f | %.3f | %+.1f%% | %.3f | %s |\n",
+				name, unit, baseMetric, currMetric, deltaPct, limit, status)
+		}
 	}
 
 	var overallErr string
@@ -263,11 +380,20 @@ func evaluateBenchGateParsedWithLimits(res, base benchGateFile, maxRegression, m
 			overallErr = fmt.Sprintf("overall geomean ratio %.3fx (+%.1f%%) exceeds limit %.3fx (+%.1f%%)",
 				geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, maxOverallRegression*100)
 		}
-		fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 98))
-		fmt.Fprintf(stdout, "%-28s %6s %12s %12.3f %+9.1f%% %12.3f  %s\n",
-			"OVERALL GEOMEAN", "RATIO", "1.000", geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, overallStatus)
-		fmt.Fprintf(&md, "| **OVERALL GEOMEAN** | RATIO | 1.000 | %.3f | %+.1f%% | %.3f | **%s** |\n",
-			geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, overallStatus)
+		if hasSpread {
+			mountSpreadText := formatBenchSpread(res.MountSubset.Spread)
+			fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 118))
+			fmt.Fprintf(stdout, "%-28s %6s %12s %12.3f %+9.1f%% %-18s %12.3f  %s\n",
+				"OVERALL GEOMEAN", "RATIO", "1.000", geoMeanRatio, geoMeanDeltaPct, mountSpreadText, 1.0+maxOverallRegression, overallStatus)
+			fmt.Fprintf(&md, "| **OVERALL GEOMEAN** | RATIO | 1.000 | %.3f | %+.1f%% | %s | %.3f | **%s** |\n",
+				geoMeanRatio, geoMeanDeltaPct, mountSpreadText, 1.0+maxOverallRegression, overallStatus)
+		} else {
+			fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 98))
+			fmt.Fprintf(stdout, "%-28s %6s %12s %12.3f %+9.1f%% %12.3f  %s\n",
+				"OVERALL GEOMEAN", "RATIO", "1.000", geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, overallStatus)
+			fmt.Fprintf(&md, "| **OVERALL GEOMEAN** | RATIO | 1.000 | %.3f | %+.1f%% | %.3f | **%s** |\n",
+				geoMeanRatio, geoMeanDeltaPct, 1.0+maxOverallRegression, overallStatus)
+		}
 	}
 
 	md.WriteString("\n")

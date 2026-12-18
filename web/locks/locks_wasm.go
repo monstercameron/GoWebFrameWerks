@@ -11,6 +11,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
@@ -115,6 +116,9 @@ func requestPlatform(ctx context.Context, name string, opts Options, fn func(con
 	}
 
 	devhook.AssertNotInEventDispatch("locks.Request")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 
 	objCtorRaw, err := interop.SafeGet(nil, "Object")
 	if err != nil {
@@ -378,6 +382,9 @@ func queryPlatform(ctx context.Context) (Snapshot, error) {
 	}
 
 	devhook.AssertNotInEventDispatch("locks.Query")
+	if jsutil.InEventDispatch() {
+		return Snapshot{}, jsutil.ErrBlockingInEventHandler
+	}
 
 	var qPromise js.Value
 	callErr := func() (cErr error) {
@@ -413,6 +420,10 @@ type locksPromiseResult struct {
 }
 
 func awaitLocksPromise(ctx context.Context, p js.Value) (js.Value, error) {
+	devhook.AssertNotInEventDispatch("locks.awaitLocksPromise")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	ch := make(chan locksPromiseResult, 1)
 	var thenFn, catchFn js.Func
 	thenFn = js.FuncOf(func(_ js.Value, args []js.Value) any {

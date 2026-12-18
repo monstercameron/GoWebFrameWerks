@@ -1,13 +1,13 @@
 //go:build !js || !wasm
 
-package sync_test
+package idbsync_test
 
 import (
 	"context"
 	"errors"
 	"strconv"
 	"strings"
-	gosync "sync"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,7 +15,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
-	idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
 )
 
 type hlcDoc struct {
@@ -292,7 +292,7 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 	bus2 := openBus(ctx2)
 	bus3 := openBus(ctx3)
 
-	var serverMu gosync.Mutex
+	var serverMu sync.Mutex
 	serverStore := map[string]syncNote{
 		"srv-1": {ID: "srv-1", Title: "Initial Cloud Note", UpdatedAt: 100},
 	}

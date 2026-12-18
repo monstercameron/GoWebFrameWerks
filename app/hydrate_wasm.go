@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"syscall/js"
+	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
@@ -35,6 +36,7 @@ func (e *hydrateMismatchDetail) Unwrap() error {
 	return e.err
 }
 
+//go:noinline
 func newHydrateMismatch(nodePath, expected, actual, reason string) error {
 	return &hydrateMismatchDetail{
 		err:      errcode.New(errcode.HydrateMismatch, reason, nil),
@@ -51,8 +53,8 @@ func hydrationRoutePath(ctx context.Context, rt *wasmRuntime) string {
 			return p
 		}
 	}
-	if rt != nil && !rt.js.win.IsUndefined() && !rt.js.win.IsNull() {
-		if loc := rt.js.win.Get("location"); !loc.IsUndefined() && !loc.IsNull() {
+	if rt != nil && !jsNil(rt.js.win) {
+		if loc := rt.js.win.Get("location"); !jsNil(loc) {
 			if p := jsString(loc.Get("pathname")); p != "" {
 				return p
 			}
@@ -84,6 +86,7 @@ func findHydrateMismatchDetail(err error) *hydrateMismatchDetail {
 	return nil
 }
 
+//go:noinline
 func reportWasmHydrationFallback(ctx context.Context, rt *wasmRuntime, nodePath, expected, actual string, err error) {
 	if !hasHydrationFallbackObserver() {
 		return
@@ -127,7 +130,7 @@ type bootData struct {
 
 func parseBootPayload(rt *wasmRuntime) (bootData, bool) {
 	el := rt.js.doc.Call("getElementById", "__fw_boot")
-	if el.IsUndefined() || el.IsNull() {
+	if jsNil(el) {
 		return bootData{}, false
 	}
 	raw := jsString(el.Get("textContent"))
@@ -144,7 +147,7 @@ func parseBootPayload(rt *wasmRuntime) (bootData, bool) {
 			}
 		}()
 		parsed = rt.js.jsonObj.Call("parse", raw)
-		ok = !parsed.IsUndefined() && !parsed.IsNull() && parsed.Type() == js.TypeObject
+		ok = !jsNil(parsed) && parsed.Type() == js.TypeObject
 	}()
 	if !ok {
 		rt.reportError(context.Background(), errcode.New(
@@ -161,7 +164,7 @@ func parseBootPayload(rt *wasmRuntime) (bootData, bool) {
 		locale: jsString(parsed.Get("locale")),
 	}
 
-	if cssArr := parsed.Get("css"); !cssArr.IsUndefined() && !cssArr.IsNull() {
+	if cssArr := parsed.Get("css"); !jsNil(cssArr) {
 		n := jsInt(cssArr.Get("length"))
 		if n > 0 {
 			bd.css = make([]string, 0, n)
@@ -173,7 +176,7 @@ func parseBootPayload(rt *wasmRuntime) (bootData, bool) {
 		}
 	}
 
-	if flagsObj := parsed.Get("flags"); !flagsObj.IsUndefined() && !flagsObj.IsNull() && flagsObj.Type() == js.TypeObject {
+	if flagsObj := parsed.Get("flags"); !jsNil(flagsObj) && flagsObj.Type() == js.TypeObject {
 		keys := rt.js.objectObj.Call("keys", flagsObj)
 		n := jsInt(keys.Get("length"))
 		if n > 0 {
@@ -187,12 +190,12 @@ func parseBootPayload(rt *wasmRuntime) (bootData, bool) {
 		}
 	}
 
-	if resObj := parsed.Get("resources"); !resObj.IsUndefined() && !resObj.IsNull() && resObj.Type() == js.TypeObject {
+	if resObj := parsed.Get("resources"); !jsNil(resObj) && resObj.Type() == js.TypeObject {
 		bd.resources = jsObjectToRawBytesMap(rt, resObj)
 	}
 
-	if routeObj := parsed.Get("route"); !routeObj.IsUndefined() && !routeObj.IsNull() && routeObj.Type() == js.TypeObject {
-		if loadersObj := routeObj.Get("loaders"); !loadersObj.IsUndefined() && !loadersObj.IsNull() && loadersObj.Type() == js.TypeObject {
+	if routeObj := parsed.Get("route"); !jsNil(routeObj) && routeObj.Type() == js.TypeObject {
+		if loadersObj := routeObj.Get("loaders"); !jsNil(loadersObj) && loadersObj.Type() == js.TypeObject {
 			bd.routeLoaders = jsObjectToRawBytesMap(rt, loadersObj)
 		}
 	}
@@ -249,19 +252,8 @@ func indexCommentNode(idx *domIndex, n js.Value) {
 	}
 }
 
-func buildDOMIndex(rt *wasmRuntime, rootEl js.Value) *domIndex {
-	idx := &domIndex{
-		elements:     make(map[string]js.Value, 64),
-		openMarkers:  make(map[string]js.Value, 64),
-		closeMarkers: make(map[string]js.Value, 64),
-		suspense:     make(map[string]js.Value, 8),
-	}
-	if rootEl.IsUndefined() || rootEl.IsNull() {
-		return idx
-	}
-	// Collect only elements carrying data-fw / data-fw-suspense via native selector
-	// engine instead of calling getAttribute on every static element in the tree.
-	if fwList := rootEl.Call("querySelectorAll", "[data-fw]"); !fwList.IsUndefined() && !fwList.IsNull() {
+func indexSubtreeDOM(rt *wasmRuntime, idx *domIndex, root js.Value) {
+	if fwList := root.Call("querySelectorAll", "[data-fw]"); !jsNil(fwList) {
 		n := jsInt(fwList.Get("length"))
 		for i := 0; i < n; i++ {
 			el := fwList.Index(i)
@@ -270,7 +262,7 @@ func buildDOMIndex(rt *wasmRuntime, rootEl js.Value) *domIndex {
 			}
 		}
 	}
-	if susList := rootEl.Call("querySelectorAll", "[data-fw-suspense]"); !susList.IsUndefined() && !susList.IsNull() {
+	if susList := root.Call("querySelectorAll", "[data-fw-suspense]"); !jsNil(susList) {
 		n := jsInt(susList.Get("length"))
 		for i := 0; i < n; i++ {
 			el := susList.Index(i)
@@ -280,13 +272,28 @@ func buildDOMIndex(rt *wasmRuntime, rootEl js.Value) *domIndex {
 		}
 	}
 	// NodeFilter.SHOW_COMMENT (128) skips all element and text nodes natively.
-	tw := rt.js.doc.Call("createTreeWalker", rootEl, 128, js.Null())
-	for n := tw.Call("nextNode"); !n.IsUndefined() && !n.IsNull(); n = tw.Call("nextNode") {
+	tw := rt.js.doc.Call("createTreeWalker", root, 128, js.Null())
+	for n := tw.Call("nextNode"); !jsNil(n); n = tw.Call("nextNode") {
 		indexCommentNode(idx, n)
 	}
+}
+
+//go:noinline
+func buildDOMIndex(rt *wasmRuntime, rootEl js.Value) *domIndex {
+	idx := &domIndex{
+		elements:     make(map[string]js.Value, 64),
+		openMarkers:  make(map[string]js.Value, 64),
+		closeMarkers: make(map[string]js.Value, 64),
+		suspense:     make(map[string]js.Value, 8),
+	}
+	if jsNil(rootEl) {
+		return idx
+	}
+	indexSubtreeDOM(rt, idx, rootEl)
 	return idx
 }
 
+//go:noinline
 func buildRangeDOMIndex(rt *wasmRuntime, openC, closeC js.Value) *domIndex {
 	idx := &domIndex{
 		elements:     make(map[string]js.Value, 16),
@@ -294,7 +301,7 @@ func buildRangeDOMIndex(rt *wasmRuntime, openC, closeC js.Value) *domIndex {
 		closeMarkers: make(map[string]js.Value, 16),
 		suspense:     make(map[string]js.Value, 4),
 	}
-	for cur := openC.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
+	for cur := openC.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
 		nt := jsInt(cur.Get("nodeType"))
 		if nt == 1 {
 			if s := jsString(cur.Call("getAttribute", "data-fw")); s != "" {
@@ -303,28 +310,7 @@ func buildRangeDOMIndex(rt *wasmRuntime, openC, closeC js.Value) *domIndex {
 			if s := jsString(cur.Call("getAttribute", "data-fw-suspense")); s != "" {
 				idx.suspense[s] = cur
 			}
-			if fwList := cur.Call("querySelectorAll", "[data-fw]"); !fwList.IsUndefined() && !fwList.IsNull() {
-				n := jsInt(fwList.Get("length"))
-				for i := 0; i < n; i++ {
-					el := fwList.Index(i)
-					if s := jsString(el.Call("getAttribute", "data-fw")); s != "" {
-						idx.elements[s] = el
-					}
-				}
-			}
-			if susList := cur.Call("querySelectorAll", "[data-fw-suspense]"); !susList.IsUndefined() && !susList.IsNull() {
-				n := jsInt(susList.Get("length"))
-				for i := 0; i < n; i++ {
-					el := susList.Index(i)
-					if s := jsString(el.Call("getAttribute", "data-fw-suspense")); s != "" {
-						idx.suspense[s] = el
-					}
-				}
-			}
-			tw := rt.js.doc.Call("createTreeWalker", cur, 128, js.Null())
-			for n := tw.Call("nextNode"); !n.IsUndefined() && !n.IsNull(); n = tw.Call("nextNode") {
-				indexCommentNode(idx, n)
-			}
+			indexSubtreeDOM(rt, idx, cur)
 		} else if nt == 8 {
 			indexCommentNode(idx, cur)
 		}
@@ -421,7 +407,7 @@ func (sc *scopeCursor) forkWithCursor(scope string, parentEl, cur js.Value) *sco
 		inRawText:   sc.inRawText,
 		parentEl:    parentEl,
 		cur:         cur,
-		cursorValid: !cur.IsUndefined() && !cur.IsNull(),
+		cursorValid: !jsNil(cur),
 	}
 }
 
@@ -439,7 +425,7 @@ func (sc *scopeCursor) skipPendingText() {
 		return
 	}
 	sc.sawText = false
-	for !sc.cur.IsUndefined() && !sc.cur.IsNull() && jsInt(sc.cur.Get("nodeType")) == 3 {
+	for !jsNil(sc.cur) && jsInt(sc.cur.Get("nodeType")) == 3 {
 		sc.cur = sc.cur.Get("nextSibling")
 	}
 }
@@ -466,7 +452,7 @@ func (sc *scopeCursor) skipStaticNode(node view.Node) {
 			return
 		}
 		sc.skipPendingText()
-		if sc.cur.IsUndefined() || sc.cur.IsNull() {
+		if jsNil(sc.cur) {
 			sc.cursorValid = false
 			return
 		}
@@ -476,7 +462,7 @@ func (sc *scopeCursor) skipStaticNode(node view.Node) {
 			return
 		}
 		sc.skipPendingText()
-		if sc.cur.IsUndefined() || sc.cur.IsNull() {
+		if jsNil(sc.cur) {
 			sc.cursorValid = false
 			return
 		}
@@ -499,24 +485,24 @@ func (sc *scopeCursor) skipStaticNode(node view.Node) {
 func (sc *scopeCursor) findMarkerPair(openKey, closeKey string, isLast bool) (openC, closeC js.Value, ok bool) {
 	if sc.cursorValid {
 		sc.skipPendingText()
-		if !sc.cur.IsUndefined() && !sc.cur.IsNull() {
+		if !jsNil(sc.cur) {
 			if jsString(sc.cur.Get("nodeValue")) == "$"+openKey && jsInt(sc.cur.Get("nodeType")) == 8 {
 				candOpen := sc.cur
 				wantClose := "/" + closeKey
 				var candClose js.Value
-				if isLast && !sc.parentEl.IsUndefined() && !sc.parentEl.IsNull() {
+				if isLast && !jsNil(sc.parentEl) {
 					lc := sc.parentEl.Get("lastChild")
-					if !lc.IsUndefined() && !lc.IsNull() && jsString(lc.Get("nodeValue")) == wantClose && jsInt(lc.Get("nodeType")) == 8 {
+					if !jsNil(lc) && jsString(lc.Get("nodeValue")) == wantClose && jsInt(lc.Get("nodeType")) == 8 {
 						candClose = lc
 					}
 				}
-				if candClose.IsUndefined() || candClose.IsNull() {
+				if jsNil(candClose) {
 					sib := candOpen.Get("nextSibling")
-					if !sib.IsUndefined() && !sib.IsNull() && jsString(sib.Get("nodeValue")) == wantClose && jsInt(sib.Get("nodeType")) == 8 {
+					if !jsNil(sib) && jsString(sib.Get("nodeValue")) == wantClose && jsInt(sib.Get("nodeType")) == 8 {
 						candClose = sib
 					}
 				}
-				if !candClose.IsUndefined() && !candClose.IsNull() {
+				if !jsNil(candClose) {
 					if !isLast {
 						sc.cur = candClose.Get("nextSibling")
 					}
@@ -538,7 +524,7 @@ func hydrateRoot(ctx context.Context, rt *wasmRuntime, rootEl js.Value, node vie
 		rootEl: rootEl,
 	}
 	var first js.Value
-	if !rootEl.IsUndefined() && !rootEl.IsNull() {
+	if !jsNil(rootEl) {
 		first = rootEl.Get("firstChild")
 	}
 	sc := &scopeCursor{
@@ -546,7 +532,7 @@ func hydrateRoot(ctx context.Context, rt *wasmRuntime, rootEl js.Value, node vie
 		sess:        sess,
 		parentEl:    rootEl,
 		cur:         first,
-		cursorValid: !first.IsUndefined() && !first.IsNull(),
+		cursorValid: !jsNil(first),
 	}
 	if err := sc.hydrateNode(ctx, node, true); err != nil {
 		reportWasmHydrationFallback(ctx, rt, "", "", "", err)
@@ -584,7 +570,7 @@ func (sc *scopeCursor) hydrateNode(ctx context.Context, node view.Node, isLast b
 	case *view.PortalSlotNode:
 		if !isLast && sc.cursorValid && n != nil && n.ID != "" {
 			sc.skipPendingText()
-			if !sc.cur.IsUndefined() && !sc.cur.IsNull() {
+			if !jsNil(sc.cur) {
 				sc.cur = sc.cur.Get("nextSibling")
 			} else {
 				sc.cursorValid = false
@@ -702,82 +688,78 @@ func (sc *scopeCursor) hydrateNode(ctx context.Context, node view.Node, isLast b
 		if n == nil {
 			return nil
 		}
-		sc.nextPortalID++
-		scope := sc.nextScope()
-		if !isLast && sc.cursorValid {
-			// Advance past <!--$portal:pid--> comment in the host tree.
-			sc.skipPendingText()
-			if !sc.cur.IsUndefined() && !sc.cur.IsNull() {
-				sc.cur = sc.cur.Get("nextSibling")
-			} else {
-				sc.cursorValid = false
-			}
+		return sc.hydratePortal(ctx, n, isLast)
+	}
+	return nil
+}
+
+//go:noinline
+func (sc *scopeCursor) hydratePortal(ctx context.Context, n *view.PortalNode, isLast bool) error {
+	sc.nextPortalID++
+	scope := sc.nextScope()
+	if !isLast && sc.cursorValid {
+		// Advance past <!--$portal:pid--> comment in the host tree.
+		sc.skipPendingText()
+		if !jsNil(sc.cur) {
+			sc.cur = sc.cur.Get("nextSibling")
+		} else {
+			sc.cursorValid = false
 		}
-		if n.Child != nil {
-			var target js.Value
-			if n.TargetSelector != "" {
-				target = sc.rt.js.query(n.TargetSelector)
-			}
-			if target.IsUndefined() || target.IsNull() {
-				target = sc.rt.js.doc.Get("body")
-			}
-			if target.IsUndefined() || target.IsNull() {
-				return nil
-			}
-			parentOwner, _ := rx.OwnerFromContext(ctx)
-			childOwner := parentOwner.NewChild()
-			childCtx := rx.WithOwner(ctx, childOwner)
-			portalIdx := buildDOMIndex(sc.rt, target)
-			openC, ok1 := portalIdx.openMarkers["p:"+scope]
-			closeC, ok2 := portalIdx.closeMarkers["$p:"+scope]
-			if ok1 && ok2 {
-				rangeIdx := buildRangeDOMIndex(sc.rt, openC, closeC)
-				subSess := &hydrateSession{
-					rt:     sc.rt,
-					rootEl: target,
-					idx:    rangeIdx,
-				}
-				sub := &scopeCursor{
-					rt:          sc.rt,
-					sess:        subSess,
-					scopePrefix: scope,
-					parentEl:    target,
-					cur:         openC.Get("nextSibling"),
-					cursorValid: true,
-				}
-				if err := sub.hydrateNode(childCtx, n.Child(childCtx), true); err != nil {
-					sc.rt.reportError(childCtx, err)
-					reportWasmHydrationFallback(childCtx, sc.rt, scope, "", "", err)
-					childOwner.Dispose()
-					removeBetweenMarkers(openC, closeC)
-					childOwner = parentOwner.NewChild()
-					childCtx = rx.WithOwner(ctx, childOwner)
-					p := closeC.Get("parentNode")
-					if p.IsUndefined() || p.IsNull() {
-						p = target
-					}
-					_, _ = mountNode(childCtx, sc.rt, p, closeC, n.Child(childCtx))
-				}
-			} else {
-				openC = sc.rt.js.newComment("$p:" + scope)
-				closeC = sc.rt.js.newComment("/$p:" + scope)
-				target.Call("appendChild", openC)
-				target.Call("appendChild", closeC)
-				_, _ = mountNode(childCtx, sc.rt, target, closeC, n.Child(childCtx))
-			}
-			if parentOwner != nil {
-				parentOwner.OnCleanup(func() {
-					if childOwner != nil {
-						childOwner.Dispose()
-						childOwner = nil
-					}
-					removeBetweenMarkers(openC, closeC)
-					removeDOMNode(openC)
-					removeDOMNode(closeC)
-				})
-			}
-		}
+	}
+	if n.Child == nil {
 		return nil
+	}
+	var target js.Value
+	if n.TargetSelector != "" {
+		target = sc.rt.js.query(n.TargetSelector)
+	}
+	if jsNil(target) {
+		target = sc.rt.js.doc.Get("body")
+	}
+	if jsNil(target) {
+		return nil
+	}
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	childOwner := parentOwner.NewChild()
+	childCtx := rx.WithOwner(ctx, childOwner)
+	portalIdx := buildDOMIndex(sc.rt, target)
+	openC, ok1 := portalIdx.openMarkers["p:"+scope]
+	closeC, ok2 := portalIdx.closeMarkers["$p:"+scope]
+	if ok1 && ok2 {
+		rangeIdx := buildRangeDOMIndex(sc.rt, openC, closeC)
+		subSess := &hydrateSession{
+			rt:     sc.rt,
+			rootEl: target,
+			idx:    rangeIdx,
+		}
+		sub := &scopeCursor{
+			rt:          sc.rt,
+			sess:        subSess,
+			scopePrefix: scope,
+			parentEl:    target,
+			cur:         openC.Get("nextSibling"),
+			cursorValid: true,
+		}
+		if err := sub.hydrateNode(childCtx, n.Child(childCtx), true); err != nil {
+			childOwner, _ = hydrateFallbackRemount(ctx, sc.rt, parentOwner, childOwner, openC, closeC, scope, err, n.Child)
+		}
+	} else {
+		openC = sc.rt.js.newComment("$p:" + scope)
+		closeC = sc.rt.js.newComment("/$p:" + scope)
+		target.Call("appendChild", openC)
+		target.Call("appendChild", closeC)
+		_, _ = mountNode(childCtx, sc.rt, target, closeC, n.Child(childCtx))
+	}
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if childOwner != nil {
+				childOwner.Dispose()
+				childOwner = nil
+			}
+			removeBetweenMarkers(openC, closeC)
+			removeDOMNode(openC)
+			removeDOMNode(closeC)
+		})
 	}
 	return nil
 }
@@ -788,11 +770,11 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 
 	if sc.cursorValid {
 		sc.skipPendingText()
-		if !sc.cur.IsUndefined() && !sc.cur.IsNull() {
+		if !jsNil(sc.cur) {
 			if jsString(sc.cur.Get("nodeValue")) == wantOpen && jsInt(sc.cur.Get("nodeType")) == 8 {
 				openC := sc.cur
 				sib := openC.Get("nextSibling")
-				if !sib.IsUndefined() && !sib.IsNull() {
+				if !jsNil(sib) {
 					nv := sib.Get("nodeValue")
 					if nv.Type() == js.TypeString {
 						s := nv.String()
@@ -800,10 +782,10 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 							// Empty SSR slot: <!--$scope--><!--/scope-->
 							tn = sc.rt.js.newText("")
 							p := sc.parentEl
-							if p.IsUndefined() || p.IsNull() {
+							if jsNil(p) {
 								p = sib.Get("parentNode")
 							}
-							if !p.IsUndefined() && !p.IsNull() {
+							if !jsNil(p) {
 								p.Call("insertBefore", tn, sib)
 							}
 							if !isLast {
@@ -814,7 +796,7 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 						if (len(s) == 0 || (s[0] != '$' && s[0] != '/')) || jsInt(sib.Get("nodeType")) == 3 {
 							if !isLast {
 								closeC := sib.Get("nextSibling")
-								if !closeC.IsUndefined() && !closeC.IsNull() && jsString(closeC.Get("nodeValue")) == wantClose && jsInt(closeC.Get("nodeType")) == 8 {
+								if !jsNil(closeC) && jsString(closeC.Get("nodeValue")) == wantClose && jsInt(closeC.Get("nodeType")) == 8 {
 									sc.cur = closeC.Get("nextSibling")
 								} else {
 									sc.cursorValid = false
@@ -837,14 +819,14 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 	}
 
 	sib := openC.Get("nextSibling")
-	if !sib.IsUndefined() && !sib.IsNull() {
+	if !jsNil(sib) {
 		nv := sib.Get("nodeValue")
 		if nv.Type() == js.TypeString {
 			s := nv.String()
 			if s == wantClose && jsInt(sib.Get("nodeType")) == 8 {
 				tn = sc.rt.js.newText("")
 				p := closeC.Get("parentNode")
-				if !p.IsUndefined() && !p.IsNull() {
+				if !jsNil(p) {
 					p.Call("insertBefore", tn, closeC)
 				}
 				return tn, "", nil
@@ -856,130 +838,559 @@ func (sc *scopeCursor) resolveBindSlot(scope string, kindLabel string, isLast bo
 	}
 	tn = sc.rt.js.newText("")
 	p := closeC.Get("parentNode")
-	if !p.IsUndefined() && !p.IsNull() {
+	if !jsNil(p) {
 		p.Call("insertBefore", tn, closeC)
 	}
 	return tn, "", nil
 }
 
 func (sc *scopeCursor) hydrateBindText(ctx context.Context, n *view.BindTextNode, isLast bool) error {
+	var target js.Value
+	var last, prop string
 	if sc.inRawText {
-		parentEl := sc.parentEl
-		if parentEl.IsUndefined() || parentEl.IsNull() {
+		target = sc.parentEl
+		if jsNil(target) {
 			return nil
 		}
-		first := true
-		last := jsString(parentEl.Get("textContent"))
-		rx.WatchSync(ctx, func(t *rx.Track) {
-			next := ""
-			if n.Eval != nil {
-				next = n.Eval(t)
-			}
-			if first {
-				first = false
-				if next == last {
-					return
-				}
-			} else if next == last {
-				return
-			}
-			last = next
-			parentEl.Set("textContent", next)
-			if devhook.Enabled {
-				notifyDevDOMUpdate(parentEl, "text")
-			}
-		})
-		return nil
+		last = jsString(target.Get("textContent"))
+		prop = "textContent"
+	} else {
+		var err error
+		target, last, err = sc.resolveBindSlot(sc.nextScope(), "text", isLast)
+		if err != nil {
+			return err
+		}
+		prop = "nodeValue"
 	}
-
-	scope := sc.nextScope()
-	tn, last, err := sc.resolveBindSlot(scope, "text", isLast)
-	if err != nil {
-		return err
-	}
-
-	first := true
+	evalFn := n.Eval
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		next := ""
-		if n.Eval != nil {
-			next = n.Eval(t)
+		if evalFn != nil {
+			next = evalFn(t)
 		}
-		if first {
-			first = false
-			if next == last {
-				return
-			}
-		} else if next == last {
+		if next == last {
 			return
 		}
 		last = next
-		tn.Set("nodeValue", next)
+		target.Set(prop, next)
 		if devhook.Enabled {
-			notifyDevDOMUpdate(tn, "text")
+			notifyDevDOMUpdate(target, "text")
 		}
 	})
 	return nil
 }
 
 func (sc *scopeCursor) hydrateBindInt(ctx context.Context, n *view.BindIntNode, isLast bool) error {
+	var target js.Value
+	var lastStr, prop string
 	if sc.inRawText {
-		parentEl := sc.parentEl
-		if parentEl.IsUndefined() || parentEl.IsNull() {
+		target = sc.parentEl
+		if jsNil(target) {
 			return nil
 		}
-		first := true
-		lastStr := jsString(parentEl.Get("textContent"))
-		rx.WatchSync(ctx, func(t *rx.Track) {
-			next := 0
-			if n.Eval != nil {
-				next = n.Eval(t)
-			}
-			s := intToString(next)
-			if first {
-				first = false
-				if s == lastStr {
-					return
-				}
-			} else if s == lastStr {
-				return
-			}
-			lastStr = s
-			parentEl.Set("textContent", s)
-			if devhook.Enabled {
-				notifyDevDOMUpdate(parentEl, "int")
-			}
-		})
-		return nil
+		lastStr = jsString(target.Get("textContent"))
+		prop = "textContent"
+	} else {
+		var err error
+		target, lastStr, err = sc.resolveBindSlot(sc.nextScope(), "int", isLast)
+		if err != nil {
+			return err
+		}
+		prop = "nodeValue"
 	}
-
-	scope := sc.nextScope()
-	tn, lastStr, err := sc.resolveBindSlot(scope, "int", isLast)
-	if err != nil {
-		return err
-	}
-
+	evalFn := n.Eval
 	first := true
+	var lastInt int
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		next := 0
-		if n.Eval != nil {
-			next = n.Eval(t)
+		if evalFn != nil {
+			next = evalFn(t)
 		}
-		s := intToString(next)
 		if first {
 			first = false
-			if s == lastStr {
+			lastInt = next
+			if intMatchesASCII(next, lastStr) {
+				lastStr = ""
 				return
 			}
-		} else if s == lastStr {
+			lastStr = ""
+		} else if next == lastInt {
 			return
 		}
-		lastStr = s
-		tn.Set("nodeValue", s)
+		lastInt = next
+		target.Set(prop, intToString(next))
 		if devhook.Enabled {
-			notifyDevDOMUpdate(tn, "int")
+			notifyDevDOMUpdate(target, "int")
 		}
 	})
 	return nil
+}
+
+func isBlockedAttrHydrate(name string) bool {
+	if isValidAttrASCII(name) {
+		return isBlockedAttrFast(name)
+	}
+	return sanitize.IsBlockedAttr(name)
+}
+
+func isURLAttrHydrate(name string) bool {
+	if isValidAttrASCII(name) {
+		return isURLAttrFast(name)
+	}
+	return sanitize.IsURLAttr(name)
+}
+
+func watchWithOwnerOrCtx(ctx context.Context, owner *rx.Owner, fn func(*rx.Track)) {
+	if owner != nil {
+		rxinternal.WatchWithOwner(owner, fn)
+		return
+	}
+	rx.WatchSync(ctx, fn)
+}
+
+// lazyHydrateElem provides either an already-resolved js.Value element (hydrateElement)
+// or lazily resolves a batchElemRef on first mutation (scanDynamicElementFull).
+type lazyHydrateElem struct {
+	el  js.Value
+	ref batchElemRef
+}
+
+func (l *lazyHydrateElem) get() js.Value {
+	if jsNil(l.el) {
+		if l.ref.batch != nil {
+			l.el = l.ref.resolve()
+		}
+	}
+	return l.el
+}
+
+type hydrateElemItems struct {
+	staticStyles   []view.StyleItem
+	extClasses     []string
+	staticClass    string
+	hasStaticCls   bool
+	dynClassItem   *view.DynamicAttr
+	dynStyles      []view.DynamicStyleItem
+	dynVars        []view.DynamicCSSVarItem
+	dynAttrs       []view.DynamicAttr
+	dynBools       []view.DynamicBoolAttr
+	handlers       []view.EventHandler
+	bindVals       []view.BindValueItem
+	bindChks       []view.BindCheckedItem
+	bindSels       []view.BindSelectItem
+	bindFiles      []view.BindFilesItem
+	refs           []view.RefBinding
+	mounts         []view.MountHook
+	headDirectives []view.HeadDirective
+	globalHandlers []view.GlobalEventHandler
+}
+
+//go:noinline
+func collectHydrateElemItems(el *view.ElementNode, isRawTag bool, scanChildren bool) (items hydrateElemItems, isDynamic, hasAnyChild bool, lastDynItem int) {
+	lastDynItem = -1
+	for i, item := range el.Items {
+		if item == nil {
+			continue
+		}
+		switch it := item.(type) {
+		case view.Attr:
+			if isClassAttrFast(it.Name) && it.Set && it.Value != "" {
+				if items.hasStaticCls {
+					items.staticClass += " " + it.Value
+				} else {
+					items.staticClass = it.Value
+					items.hasStaticCls = true
+				}
+			}
+		case view.DynamicAttr:
+			isDynamic = true
+			if isBlockedAttrHydrate(it.Name) {
+				continue
+			}
+			if isClassAttrFast(it.Name) {
+				cp := it
+				items.dynClassItem = &cp
+			} else {
+				items.dynAttrs = append(items.dynAttrs, it)
+			}
+		case view.DynamicBoolAttr:
+			isDynamic = true
+			if !isBlockedAttrHydrate(it.Name) {
+				items.dynBools = append(items.dynBools, it)
+			}
+		case view.BindValueItem:
+			isDynamic = true
+			items.bindVals = append(items.bindVals, it)
+		case view.BindCheckedItem:
+			isDynamic = true
+			items.bindChks = append(items.bindChks, it)
+		case view.BindSelectItem:
+			isDynamic = true
+			items.bindSels = append(items.bindSels, it)
+		case view.BindFilesItem:
+			isDynamic = true
+			items.bindFiles = append(items.bindFiles, it)
+		case view.EventHandler:
+			isDynamic = true
+			items.handlers = append(items.handlers, it)
+		case view.RefBinding:
+			isDynamic = true
+			items.refs = append(items.refs, it)
+		case view.MountHook:
+			isDynamic = true
+			items.mounts = append(items.mounts, it)
+		case view.StyleItem:
+			items.staticStyles = append(items.staticStyles, it)
+		case view.ExternalClassItem:
+			if it.ClassName != "" {
+				items.extClasses = append(items.extClasses, it.ClassName)
+			}
+		case view.DynamicStyleItem:
+			isDynamic = true
+			items.dynStyles = append(items.dynStyles, it)
+		case view.DynamicCSSVarItem:
+			isDynamic = true
+			items.dynVars = append(items.dynVars, it)
+		case view.HeadDirective:
+			items.headDirectives = append(items.headDirectives, it)
+		case view.GlobalEventHandler:
+			items.globalHandlers = append(items.globalHandlers, it)
+		case view.Node:
+			if scanChildren {
+				hasAnyChild = true
+				if isRawTag {
+					if !isDynamic && containsBindTextOrInt(it) {
+						isDynamic = true
+					}
+					lastDynItem = i
+				} else if !isStaticSubtree(it, 0) {
+					lastDynItem = i
+				}
+			}
+		}
+	}
+	return items, isDynamic, hasAnyChild, lastDynItem
+}
+
+func hydrateBaseClassStr(rt *wasmRuntime, sess *hydrateSession, items *hydrateElemItems, needAlways bool) string {
+	var styleCls string
+	if len(items.staticStyles) > 0 {
+		if sess != nil {
+			styleCls = sess.ensureStaticStyles(items.staticStyles)
+		} else {
+			var entries []view.StyleRuleEntry
+			styleCls, entries = css.MergeSheets(items.staticStyles...)
+			rt.css.ensureEntries(entries)
+		}
+	}
+	if !needAlways && items.dynClassItem == nil {
+		return ""
+	}
+	if styleCls == "" && len(items.extClasses) == 0 {
+		return items.staticClass
+	}
+	baseClasses := make([]string, 0, len(items.extClasses)+2)
+	if styleCls != "" {
+		baseClasses = append(baseClasses, styleCls)
+	}
+	baseClasses = append(baseClasses, items.extClasses...)
+	if items.hasStaticCls {
+		baseClasses = append(baseClasses, items.staticClass)
+	}
+	return strings.Join(baseClasses, " ")
+}
+
+//go:noinline
+func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime, sess *hydrateSession, target *lazyHydrateElem, items *hydrateElemItems, skipInitial bool) {
+	baseClassStr := hydrateBaseClassStr(rt, sess, items, !skipInitial)
+	if !skipInitial && items.dynClassItem == nil && baseClassStr != "" {
+		setElementClass(target.get(), baseClassStr)
+	}
+
+	var whenFlags []bool
+	var whenClasses []string
+	if (items.dynClassItem != nil || !skipInitial) && len(items.dynStyles) > 0 {
+		whenFlags = make([]bool, len(items.dynStyles))
+		whenClasses = make([]string, len(items.dynStyles))
+	}
+	for idx, ds := range items.dynStyles {
+		i := idx
+		if sess != nil {
+			sess.ensureWhenStyle(ds.ClassName, idx, ds.Entries)
+		} else {
+			rt.css.ensureEntries(css.WithWhenSublayer(ds.Entries, idx))
+		}
+		cls := ds.ClassName
+		if whenClasses != nil {
+			whenClasses[i] = cls
+		}
+		whenFn := ds.When
+		first := true
+		last := false
+		var cl js.Value
+		watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+			on := false
+			if whenFn != nil {
+				on = whenFn(t)
+			}
+			if first {
+				first = false
+				last = on
+				if whenFlags != nil {
+					whenFlags[i] = on
+				}
+				if !skipInitial && items.dynClassItem == nil && on && cls != "" {
+					elJS := target.get()
+					if !jsNil(elJS) {
+						cl = elJS.Get("classList")
+						cl.Call("toggle", cls, true)
+					}
+				}
+				return
+			}
+			if on == last {
+				return
+			}
+			last = on
+			if whenFlags != nil {
+				whenFlags[i] = on
+			}
+			if cls != "" {
+				elJS := target.get()
+				if !jsNil(elJS) {
+					if cl.IsUndefined() {
+						cl = elJS.Get("classList")
+					}
+					cl.Call("toggle", cls, on)
+					if devhook.Enabled {
+						notifyDevDOMUpdate(elJS, "class")
+					}
+				}
+			}
+		})
+	}
+
+	if items.dynClassItem != nil {
+		evalFn := items.dynClassItem.Eval
+		first := true
+		last := ""
+		watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+			next := ""
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			wasFirst := first
+			if first {
+				first = false
+				last = next
+				if skipInitial {
+					return
+				}
+			} else if next == last {
+				return
+			}
+			last = next
+			elJS := target.get()
+			if jsNil(elJS) {
+				return
+			}
+			combined := joinNonEmpty(baseClassStr, next)
+			for i, on := range whenFlags {
+				if on && whenClasses[i] != "" {
+					combined = joinNonEmpty(combined, whenClasses[i])
+				}
+			}
+			if combined == "" {
+				elJS.Call("removeAttribute", "class")
+			} else {
+				setElementClass(elJS, combined)
+			}
+			if devhook.Enabled && !wasFirst {
+				notifyDevDOMUpdate(elJS, "class")
+			}
+		})
+	}
+
+	for _, da := range items.dynAttrs {
+		attrName := da.Name
+		evalFn := da.Eval
+		isURL := isURLAttrHydrate(attrName)
+		first := true
+		last := ""
+		watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+			next := ""
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if isURL && next != "" {
+				next, _ = sanitize.URL(next)
+			}
+			wasFirst := first
+			if first {
+				first = false
+				last = next
+				if skipInitial {
+					return
+				}
+			} else if next == last {
+				return
+			}
+			last = next
+			elJS := target.get()
+			if jsNil(elJS) {
+				return
+			}
+			if next == "" {
+				elJS.Call("removeAttribute", attrName)
+			} else {
+				elJS.Call("setAttribute", attrName, next)
+			}
+			if devhook.Enabled && !wasFirst {
+				notifyDevDOMUpdate(elJS, "attr:"+attrName)
+			}
+		})
+	}
+
+	for _, db := range items.dynBools {
+		attrName := db.Name
+		evalFn := db.Eval
+		first := true
+		last := false
+		watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+			on := false
+			if evalFn != nil {
+				on = evalFn(t)
+			}
+			wasFirst := first
+			if first {
+				first = false
+				last = on
+				if skipInitial {
+					return
+				}
+			} else if on == last {
+				return
+			}
+			last = on
+			elJS := target.get()
+			if jsNil(elJS) {
+				return
+			}
+			setBoolDOMAttr(elJS, attrName, on)
+			if devhook.Enabled && !wasFirst {
+				notifyDevDOMUpdate(elJS, "attr:"+attrName)
+			}
+		})
+	}
+
+	if len(items.dynVars) > 0 {
+		var styleObj js.Value
+		for _, dv := range items.dynVars {
+			varName := dv.VarName
+			evalFn := dv.Eval
+			first := true
+			last := ""
+			watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				wasFirst := first
+				if first {
+					first = false
+					last = next
+					if skipInitial {
+						return
+					}
+				} else if next == last {
+					return
+				}
+				last = next
+				elJS := target.get()
+				if jsNil(elJS) {
+					return
+				}
+				if styleObj.IsUndefined() {
+					styleObj = elJS.Get("style")
+				}
+				styleObj.Call("setProperty", varName, next)
+				if devhook.Enabled && !wasFirst {
+					notifyDevDOMUpdate(elJS, "cssvar:"+varName)
+				}
+			})
+		}
+	}
+}
+
+func attachRefsAndMounts(ctx context.Context, owner *rx.Owner, domEl js.Value, tag string, refs []view.RefBinding, mounts []view.MountHook) {
+	for _, rb := range refs {
+		rb.Bind(wasmElHandle{el: domEl})
+		if owner != nil {
+			r := rb
+			owner.OnCleanup(func() {
+				r.Bind(nil)
+			})
+		}
+	}
+	for _, mh := range mounts {
+		mh.Fn(ctx, wasmElHandle{el: domEl})
+	}
+	if devhook.Enabled {
+		registerDevOwnerDOM(owner, domEl, tag)
+	}
+}
+
+//go:noinline
+func hydrateAttachFormAndEvents(ctx context.Context, rt *wasmRuntime, domEl js.Value, items *hydrateElemItems) {
+	if jsNil(domEl) {
+		return
+	}
+	for _, h := range items.handlers {
+		rt.events.attachHandler(ctx, domEl, h)
+	}
+	// Adopt live user input values BEFORE starting initial BindValue/BindChecked effects.
+	for _, bv := range items.bindVals {
+		cur := jsString(domEl.Get("value"))
+		def := jsString(domEl.Get("defaultValue"))
+		adopted := cur != def
+		if adopted && bv.Write != nil {
+			bv.Write(cur)
+		}
+		bindValueDirect(ctx, rt, domEl, bv, adopted)
+	}
+	for _, bc := range items.bindChks {
+		cur := jsBool(domEl.Get("checked"))
+		def := jsBool(domEl.Get("defaultChecked"))
+		adopted := cur != def
+		if adopted && bc.Write != nil {
+			bc.Write(cur)
+		}
+		bindCheckedDirect(ctx, rt, domEl, bc, adopted)
+	}
+	for _, bf := range items.bindFiles {
+		if bf.OnFiles != nil {
+			onFiles := bf.OnFiles
+			rt.events.attachBindChange(ctx, domEl, func(target js.Value) {
+				onFiles(target.Get("files"))
+			})
+		}
+	}
+}
+
+//go:noinline
+func hydrateAttachPostChildren(ctx context.Context, rt *wasmRuntime, domEl js.Value, tag string, items *hydrateElemItems) {
+	if jsNil(domEl) {
+		return
+	}
+	owner, _ := rx.OwnerFromContext(ctx)
+	for _, bs := range items.bindSels {
+		adopted := isSelectDirty(domEl)
+		if adopted && bs.Write != nil {
+			bs.Write(jsString(domEl.Get("value")))
+		}
+		bindSelectDirect(ctx, rt, domEl, bs, adopted)
+	}
+	attachRefsAndMounts(ctx, owner, domEl, tag, items.refs, items.mounts)
 }
 
 func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode, isLast bool) error {
@@ -996,124 +1407,13 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 		return nil
 	}
 
-	var (
-		isDynamic    bool
-		staticStyles []view.StyleItem
-		extClasses   []string
-		staticClass  string
-		hasStaticCls bool
-		dynClassItem *view.DynamicAttr
-		dynStyles    []view.DynamicStyleItem
-		dynVars      []view.DynamicCSSVarItem
-		dynAttrs     []view.DynamicAttr
-		dynBools     []view.DynamicBoolAttr
-		handlers     []view.EventHandler
-		bindVals     []view.BindValueItem
-		bindChks     []view.BindCheckedItem
-		bindSels     []view.BindSelectItem
-		bindFiles    []view.BindFilesItem
-		refs         []view.RefBinding
-		mounts       []view.MountHook
-		lastDynItem  = -1
-		hasAnyChild  bool
-	)
-
 	isRawTag := hydrateIsRCDATAOrRAWTEXTTag(el.Tag)
-
-	for i, item := range el.Items {
-		if item == nil {
-			continue
-		}
-		switch it := item.(type) {
-		case view.Attr:
-			if hydrateEqualFoldASCII(it.Name, "class") && it.Set && it.Value != "" {
-				if hasStaticCls {
-					staticClass += " " + it.Value
-				} else {
-					staticClass = it.Value
-					hasStaticCls = true
-				}
-			}
-
-		case view.DynamicAttr:
-			isDynamic = true
-			if sanitize.IsBlockedAttr(it.Name) {
-				continue
-			}
-			if hydrateEqualFoldASCII(it.Name, "class") {
-				cp := it
-				dynClassItem = &cp
-			} else {
-				dynAttrs = append(dynAttrs, it)
-			}
-
-		case view.DynamicBoolAttr:
-			isDynamic = true
-			if !sanitize.IsBlockedAttr(it.Name) {
-				dynBools = append(dynBools, it)
-			}
-
-		case view.BindValueItem:
-			isDynamic = true
-			bindVals = append(bindVals, it)
-
-		case view.BindCheckedItem:
-			isDynamic = true
-			bindChks = append(bindChks, it)
-
-		case view.BindSelectItem:
-			isDynamic = true
-			bindSels = append(bindSels, it)
-
-		case view.BindFilesItem:
-			isDynamic = true
-			bindFiles = append(bindFiles, it)
-
-		case view.EventHandler:
-			isDynamic = true
-			handlers = append(handlers, it)
-
-		case view.RefBinding:
-			isDynamic = true
-			refs = append(refs, it)
-
-		case view.MountHook:
-			isDynamic = true
-			mounts = append(mounts, it)
-
-		case view.StyleItem:
-			staticStyles = append(staticStyles, it)
-
-		case view.ExternalClassItem:
-			if it.ClassName != "" {
-				extClasses = append(extClasses, it.ClassName)
-			}
-
-		case view.DynamicStyleItem:
-			isDynamic = true
-			dynStyles = append(dynStyles, it)
-
-		case view.DynamicCSSVarItem:
-			isDynamic = true
-			dynVars = append(dynVars, it)
-
-		case view.HeadDirective:
-			sc.rt.head.apply(ctx, it)
-
-		case view.GlobalEventHandler:
-			sc.rt.events.attachGlobal(ctx, it)
-
-		case view.Node:
-			hasAnyChild = true
-			if isRawTag {
-				if !isDynamic && containsBindTextOrInt(it) {
-					isDynamic = true
-				}
-				lastDynItem = i
-			} else if !isStaticSubtree(it, 0) {
-				lastDynItem = i
-			}
-		}
+	items, isDynamic, hasAnyChild, lastDynItem := collectHydrateElemItems(el, isRawTag, true)
+	for _, hd := range items.headDirectives {
+		sc.rt.head.apply(ctx, hd)
+	}
+	for _, gh := range items.globalHandlers {
+		sc.rt.events.attachGlobal(ctx, gh)
 	}
 
 	var domEl js.Value
@@ -1125,7 +1425,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 		matched := false
 		if sc.cursorValid {
 			sc.skipPendingText()
-			if !sc.cur.IsUndefined() && !sc.cur.IsNull() {
+			if !jsNil(sc.cur) {
 				actualTag := jsString(sc.cur.Get("tagName"))
 				if hydrateEqualFoldASCII(actualTag, el.Tag) && jsString(sc.cur.Call("getAttribute", "data-fw")) == elScope {
 					domEl = sc.cur
@@ -1142,7 +1442,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 			idx := sc.sess.ensureIndex()
 			var ok bool
 			domEl, ok = idx.elements[elScope]
-			if !ok || domEl.IsUndefined() || domEl.IsNull() {
+			if !ok || jsNil(domEl) {
 				return newHydrateMismatch(elScope, el.Tag, "missing", "missing element at scope "+elScope)
 			}
 			actualTag := jsString(domEl.Get("tagName"))
@@ -1156,247 +1456,16 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 			}
 		}
 
-		// Attach reactive class/attribute/CSS-var bindings without mutating identical SSR DOM.
-		var baseClassStr string
-		if len(staticStyles) > 0 {
-			cls := sc.sess.ensureStaticStyles(staticStyles)
-			if dynClassItem != nil {
-				var baseClasses []string
-				if cls != "" {
-					baseClasses = append(baseClasses, cls)
-				}
-				baseClasses = append(baseClasses, extClasses...)
-				if hasStaticCls {
-					baseClasses = append(baseClasses, staticClass)
-				}
-				baseClassStr = strings.Join(baseClasses, " ")
-			}
-		} else if dynClassItem != nil {
-			if len(extClasses) == 0 {
-				baseClassStr = staticClass
-			} else {
-				baseClasses := make([]string, 0, len(extClasses)+1)
-				baseClasses = append(baseClasses, extClasses...)
-				if hasStaticCls {
-					baseClasses = append(baseClasses, staticClass)
-				}
-				baseClassStr = strings.Join(baseClasses, " ")
-			}
-		}
-
-		var whenFlags []bool
-		var whenClasses []string
-		if dynClassItem != nil && len(dynStyles) > 0 {
-			whenFlags = make([]bool, len(dynStyles))
-			whenClasses = make([]string, len(dynStyles))
-		}
-		for idx, ds := range dynStyles {
-			i := idx
-			sc.sess.ensureWhenStyle(ds.ClassName, idx, ds.Entries)
-			cls := ds.ClassName
-			if whenClasses != nil {
-				whenClasses[i] = cls
-			}
-			whenFn := ds.When
-			first := true
-			last := false
-			var cl js.Value
-			rx.WatchSync(ctx, func(t *rx.Track) {
-				on := false
-				if whenFn != nil {
-					on = whenFn(t)
-				}
-				if first {
-					first = false
-					last = on
-					if whenFlags != nil {
-						whenFlags[i] = on
-					}
-					return
-				}
-				if on == last {
-					return
-				}
-				last = on
-				if whenFlags != nil {
-					whenFlags[i] = on
-				}
-				if cls != "" {
-					if cl.IsUndefined() {
-						cl = domEl.Get("classList")
-					}
-					cl.Call("toggle", cls, on)
-					if devhook.Enabled {
-						notifyDevDOMUpdate(domEl, "class")
-					}
-				}
-			})
-		}
-
-		if dynClassItem != nil {
-			evalFn := dynClassItem.Eval
-			first := true
-			last := ""
-			rx.WatchSync(ctx, func(t *rx.Track) {
-				next := ""
-				if evalFn != nil {
-					next = evalFn(t)
-				}
-				if first {
-					first = false
-					last = next
-					return
-				}
-				if next == last {
-					return
-				}
-				last = next
-				combined := joinNonEmpty(baseClassStr, next)
-				for i, on := range whenFlags {
-					if on && whenClasses[i] != "" {
-						combined = joinNonEmpty(combined, whenClasses[i])
-					}
-				}
-				if combined == "" {
-					domEl.Call("removeAttribute", "class")
-				} else {
-					setElementClass(domEl, combined)
-				}
-				if devhook.Enabled {
-					notifyDevDOMUpdate(domEl, "class")
-				}
-			})
-		}
-
-		for _, da := range dynAttrs {
-			attrName := da.Name
-			evalFn := da.Eval
-			isURL := sanitize.IsURLAttr(attrName)
-			first := true
-			last := ""
-			rx.WatchSync(ctx, func(t *rx.Track) {
-				next := ""
-				if evalFn != nil {
-					next = evalFn(t)
-				}
-				if isURL && next != "" {
-					next, _ = sanitize.URL(next)
-				}
-				if first {
-					first = false
-					last = next
-					return
-				}
-				if next == last {
-					return
-				}
-				last = next
-				if next == "" {
-					domEl.Call("removeAttribute", attrName)
-				} else {
-					domEl.Call("setAttribute", attrName, next)
-				}
-				if devhook.Enabled {
-					notifyDevDOMUpdate(domEl, "attr:"+attrName)
-				}
-			})
-		}
-
-		for _, db := range dynBools {
-			attrName := db.Name
-			evalFn := db.Eval
-			first := true
-			last := false
-			rx.WatchSync(ctx, func(t *rx.Track) {
-				on := false
-				if evalFn != nil {
-					on = evalFn(t)
-				}
-				if first {
-					first = false
-					last = on
-					return
-				}
-				if on == last {
-					return
-				}
-				last = on
-				setBoolDOMAttr(domEl, attrName, on)
-				if devhook.Enabled {
-					notifyDevDOMUpdate(domEl, "attr:"+attrName)
-				}
-			})
-		}
-
-		if len(dynVars) > 0 {
-			var styleObj js.Value
-			for _, dv := range dynVars {
-				varName := dv.VarName
-				evalFn := dv.Eval
-				first := true
-				last := ""
-				rx.WatchSync(ctx, func(t *rx.Track) {
-					next := ""
-					if evalFn != nil {
-						next = evalFn(t)
-					}
-					if first {
-						first = false
-						last = next
-						return
-					}
-					if next == last {
-						return
-					}
-					last = next
-					if styleObj.IsUndefined() {
-						styleObj = domEl.Get("style")
-					}
-					styleObj.Call("setProperty", varName, next)
-					if devhook.Enabled {
-						notifyDevDOMUpdate(domEl, "cssvar:"+varName)
-					}
-				})
-			}
-		}
-
-		for _, h := range handlers {
-			sc.rt.events.attachHandler(ctx, domEl, h)
-		}
-
-		// Adopt live user input values BEFORE starting initial BindValue/BindChecked effects.
-		for _, bv := range bindVals {
-			cur := jsString(domEl.Get("value"))
-			def := jsString(domEl.Get("defaultValue"))
-			adopted := cur != def
-			if adopted && bv.Write != nil {
-				bv.Write(cur)
-			}
-			bindValueDirect(ctx, sc.rt, domEl, bv, adopted)
-		}
-
-		for _, bc := range bindChks {
-			cur := jsBool(domEl.Get("checked"))
-			def := jsBool(domEl.Get("defaultChecked"))
-			adopted := cur != def
-			if adopted && bc.Write != nil {
-				bc.Write(cur)
-			}
-			bindCheckedDirect(ctx, sc.rt, domEl, bc, adopted)
-		}
-
-		for _, bf := range bindFiles {
-			if bf.OnFiles != nil {
-				onFiles := bf.OnFiles
-				sc.rt.events.attachBindChange(ctx, domEl, func(target js.Value) {
-					onFiles(target.Get("files"))
-				})
-			}
+		owner, _ := rx.OwnerFromContext(ctx)
+		target := &lazyHydrateElem{el: domEl}
+		bindElemDynProperties(ctx, owner, sc.rt, sc.sess, target, &items, true)
+		if len(items.handlers) > 0 || len(items.bindVals) > 0 || len(items.bindChks) > 0 || len(items.bindFiles) > 0 {
+			hydrateAttachFormAndEvents(ctx, sc.rt, domEl, &items)
 		}
 	} else if sc.cursorValid {
 		// Non-dynamic wrapper element that has dynamic descendants (or head/global directives).
 		sc.skipPendingText()
-		if !sc.cur.IsUndefined() && !sc.cur.IsNull() && hydrateEqualFoldASCII(jsString(sc.cur.Get("tagName")), el.Tag) {
+		if !jsNil(sc.cur) && hydrateEqualFoldASCII(jsString(sc.cur.Get("tagName")), el.Tag) {
 			domEl = sc.cur
 			if !isLast {
 				nextSib = sc.cur.Get("nextSibling")
@@ -1421,7 +1490,7 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 					}
 				}
 			}
-			if hasDynText && !domEl.IsUndefined() && !domEl.IsNull() {
+			if hasDynText && !jsNil(domEl) {
 				hydrateRawTextChildren(ctx, sc.rt, domEl, children)
 			}
 		}
@@ -1432,10 +1501,10 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 		prevValid := sc.cursorValid
 		prevSawText := sc.sawText
 
-		if !domEl.IsUndefined() && !domEl.IsNull() {
+		if !jsNil(domEl) {
 			sc.parentEl = domEl
 			sc.cur = domEl.Get("firstChild")
-			sc.cursorValid = !sc.cur.IsUndefined() && !sc.cur.IsNull()
+			sc.cursorValid = !jsNil(sc.cur)
 			sc.sawText = false
 		} else {
 			sc.cursorValid = false
@@ -1478,34 +1547,12 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 	// Advance outer cursor past this element if caller has subsequent siblings.
 	if nextValid {
 		sc.cur = nextSib
-		sc.cursorValid = !nextSib.IsUndefined() && !nextSib.IsNull()
+		sc.cursorValid = !jsNil(nextSib)
 		sc.sawText = false
 	}
 
-	if isDynamic {
-		owner, _ := rx.OwnerFromContext(ctx)
-		for _, bs := range bindSels {
-			adopted := isSelectDirty(domEl)
-			if adopted && bs.Write != nil {
-				bs.Write(jsString(domEl.Get("value")))
-			}
-			bindSelectDirect(ctx, sc.rt, domEl, bs, adopted)
-		}
-		for _, rb := range refs {
-			rb.Bind(wasmElHandle{el: domEl})
-			if owner != nil {
-				r := rb
-				owner.OnCleanup(func() {
-					r.Bind(nil)
-				})
-			}
-		}
-		for _, mh := range mounts {
-			mh.Fn(ctx, wasmElHandle{el: domEl})
-		}
-		if devhook.Enabled {
-			registerDevOwnerDOM(owner, domEl, el.Tag)
-		}
+	if isDynamic && (len(items.bindSels) > 0 || len(items.refs) > 0 || len(items.mounts) > 0 || devhook.Enabled) {
+		hydrateAttachPostChildren(ctx, sc.rt, domEl, el.Tag, &items)
 	}
 	return nil
 }
@@ -1587,6 +1634,7 @@ func (sc *scopeCursor) advanceRawTextScopes(node view.Node) {
 	}
 }
 
+//go:noinline
 func hydrateRawTextChildren(ctx context.Context, rt *wasmRuntime, domEl js.Value, children []view.Node) {
 	parentOwner, _ := rx.OwnerFromContext(ctx)
 	var evalOwner *rx.Owner
@@ -1611,11 +1659,11 @@ func hydrateRawTextChildren(ctx context.Context, rt *wasmRuntime, domEl js.Value
 			evalOwner = parentOwner.NewChild()
 			runCtx = rx.WithOwner(ctx, evalOwner)
 		}
-		var b strings.Builder
+		var buf []byte
 		for _, ch := range children {
-			evalRawTextNode(runCtx, rt, t, &b, ch)
+			evalRawTextNode(runCtx, rt, t, &buf, ch)
 		}
-		next := b.String()
+		next := string(buf)
 		if first {
 			first = false
 			if next == last {
@@ -1632,7 +1680,8 @@ func hydrateRawTextChildren(ctx context.Context, rt *wasmRuntime, domEl js.Value
 	})
 }
 
-func evalRawTextNode(ctx context.Context, rt *wasmRuntime, t *rx.Track, b *strings.Builder, node view.Node) {
+//go:noinline
+func evalRawTextNode(ctx context.Context, rt *wasmRuntime, t *rx.Track, b *[]byte, node view.Node) {
 	if node == nil {
 		return
 	}
@@ -1640,24 +1689,24 @@ func evalRawTextNode(ctx context.Context, rt *wasmRuntime, t *rx.Track, b *strin
 	case view.NoneNode, *view.NoneNode:
 		return
 	case view.TextNode:
-		b.WriteString(n.Content)
+		*b = append(*b, n.Content...)
 	case *view.TextNode:
 		if n != nil {
-			b.WriteString(n.Content)
+			*b = append(*b, n.Content...)
 		}
 	case view.RawHTMLNode:
-		b.WriteString(n.HTML)
+		*b = append(*b, n.HTML...)
 	case *view.RawHTMLNode:
 		if n != nil {
-			b.WriteString(n.HTML)
+			*b = append(*b, n.HTML...)
 		}
 	case *view.BindTextNode:
 		if n != nil && n.Eval != nil {
-			b.WriteString(n.Eval(t))
+			*b = append(*b, n.Eval(t)...)
 		}
 	case *view.BindIntNode:
 		if n != nil && n.Eval != nil {
-			writeInt(b, n.Eval(t))
+			*b = strconv.AppendInt(*b, int64(n.Eval(t)), 10)
 		}
 	case *view.FragmentNode:
 		if n == nil {
@@ -1717,7 +1766,7 @@ func evalRawTextNode(ctx context.Context, rt *wasmRuntime, t *rx.Track, b *strin
 			return
 		}
 		var caught error
-		var sub strings.Builder
+		var sub []byte
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -1732,7 +1781,7 @@ func evalRawTextNode(ctx context.Context, rt *wasmRuntime, t *rx.Track, b *strin
 				evalRawTextNode(ctx, rt, t, b, n.Fallback(caught, func() {}))
 			}
 		} else {
-			b.WriteString(sub.String())
+			*b = append(*b, sub...)
 		}
 	case *view.AwaitNode:
 		if n == nil || n.Poll == nil {
@@ -1756,7 +1805,7 @@ func evalRawTextNode(ctx context.Context, rt *wasmRuntime, t *rx.Track, b *strin
 
 func isSelectDirty(selEl js.Value) bool {
 	opts := selEl.Get("options")
-	if opts.IsUndefined() || opts.IsNull() {
+	if jsNil(opts) {
 		return false
 	}
 	n := jsInt(opts.Get("length"))
@@ -1767,6 +1816,35 @@ func isSelectDirty(selEl js.Value) bool {
 		}
 	}
 	return false
+}
+
+//go:noinline
+func hydrateFallbackRemount(
+	ctx context.Context,
+	rt *wasmRuntime,
+	parentOwner *rx.Owner,
+	branchOwner *rx.Owner,
+	openC, closeC js.Value,
+	scope string,
+	err error,
+	renderFn func(context.Context) view.Node,
+) (*rx.Owner, mountedRange) {
+	rt.reportError(ctx, err)
+	reportWasmHydrationFallback(ctx, rt, scope, "", "", err)
+	if branchOwner != nil {
+		branchOwner.Dispose()
+	}
+	removeBetweenMarkers(openC, closeC)
+	var nextOwner *rx.Owner
+	if parentOwner != nil {
+		nextOwner = parentOwner.NewChild()
+	} else {
+		_, nextOwner = rx.NewRootContext(ctx)
+	}
+	nextCtx := rx.WithOwner(ctx, nextOwner)
+	p := closeC.Get("parentNode")
+	mr, _ := mountNode(nextCtx, rt, p, closeC, renderFn(nextCtx))
+	return nextOwner, mr
 }
 
 func (sc *scopeCursor) hydrateCond(ctx context.Context, n *view.CondNode, isLast bool) error {
@@ -1798,34 +1876,23 @@ func (sc *scopeCursor) hydrateCond(ctx context.Context, n *view.CondNode, isLast
 		if n.When != nil {
 			next = n.When(t)
 		}
+		var renderFn func(context.Context) view.Node
+		if next {
+			renderFn = n.Then
+		} else {
+			renderFn = n.Otherwise
+		}
 		if !hydrated {
 			hydrated = true
 			lastCond = next
-
-			var renderFn func(context.Context) view.Node
-			if next {
-				renderFn = n.Then
-			} else {
-				renderFn = n.Otherwise
-			}
 			if renderFn == nil {
 				return
 			}
 			branchOwner = parentOwner.NewChild()
 			branchCtx := rx.WithOwner(ctx, branchOwner)
-			node := renderFn(branchCtx)
-
 			sub := sc.forkWithCursor(scope, sc.parentEl, openC.Get("nextSibling"))
-			if err := sub.hydrateNode(branchCtx, node, true); err != nil {
-				// Scoped subtree recovery without disturbing sibling subtrees.
-				sc.rt.reportError(branchCtx, err)
-				reportWasmHydrationFallback(branchCtx, sc.rt, scope, "", "", err)
-				branchOwner.Dispose()
-				removeBetweenMarkers(openC, closeC)
-				branchOwner = parentOwner.NewChild()
-				branchCtx = rx.WithOwner(ctx, branchOwner)
-				p := closeC.Get("parentNode")
-				_, _ = mountNode(branchCtx, sc.rt, p, closeC, renderFn(branchCtx))
+			if err := sub.hydrateNode(branchCtx, renderFn(branchCtx), true); err != nil {
+				branchOwner, _ = hydrateFallbackRemount(ctx, sc.rt, parentOwner, branchOwner, openC, closeC, scope, err, renderFn)
 			}
 			return
 		}
@@ -1834,26 +1901,17 @@ func (sc *scopeCursor) hydrateCond(ctx context.Context, n *view.CondNode, isLast
 			return
 		}
 		lastCond = next
-
 		if branchOwner != nil {
 			branchOwner.Dispose()
 			branchOwner = nil
 		}
 		removeBetweenMarkers(openC, closeC)
-
-		var renderFn func(context.Context) view.Node
-		if next {
-			renderFn = n.Then
-		} else {
-			renderFn = n.Otherwise
-		}
 		if renderFn == nil {
 			return
 		}
 		branchOwner = parentOwner.NewChild()
 		branchCtx := rx.WithOwner(ctx, branchOwner)
-		p := closeC.Get("parentNode")
-		_, _ = mountNode(branchCtx, sc.rt, p, closeC, renderFn(branchCtx))
+		_, _ = mountNode(branchCtx, sc.rt, closeC.Get("parentNode"), closeC, renderFn(branchCtx))
 	})
 
 	return nil
@@ -1896,18 +1954,9 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 			}
 			branchOwner = parentOwner.NewChild()
 			branchCtx := rx.WithOwner(ctx, branchOwner)
-			node := renderFn(branchCtx)
-
 			sub := sc.forkWithCursor(scope, sc.parentEl, openC.Get("nextSibling"))
-			if err := sub.hydrateNode(branchCtx, node, true); err != nil {
-				sc.rt.reportError(branchCtx, err)
-				reportWasmHydrationFallback(branchCtx, sc.rt, scope, "", "", err)
-				branchOwner.Dispose()
-				removeBetweenMarkers(openC, closeC)
-				branchOwner = parentOwner.NewChild()
-				branchCtx = rx.WithOwner(ctx, branchOwner)
-				p := closeC.Get("parentNode")
-				_, _ = mountNode(branchCtx, sc.rt, p, closeC, renderFn(branchCtx))
+			if err := sub.hydrateNode(branchCtx, renderFn(branchCtx), true); err != nil {
+				branchOwner, _ = hydrateFallbackRemount(ctx, sc.rt, parentOwner, branchOwner, openC, closeC, scope, err, renderFn)
 			}
 			return
 		}
@@ -1916,7 +1965,6 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 			return
 		}
 		lastIdx = idx
-
 		if branchOwner != nil {
 			branchOwner.Dispose()
 			branchOwner = nil
@@ -1927,8 +1975,7 @@ func (sc *scopeCursor) hydrateSwitch(ctx context.Context, n *view.SwitchNode, is
 		}
 		branchOwner = parentOwner.NewChild()
 		branchCtx := rx.WithOwner(ctx, branchOwner)
-		p := closeC.Get("parentNode")
-		_, _ = mountNode(branchCtx, sc.rt, p, closeC, renderFn(branchCtx))
+		_, _ = mountNode(branchCtx, sc.rt, closeC.Get("parentNode"), closeC, renderFn(branchCtx))
 	})
 
 	return nil
@@ -1972,7 +2019,7 @@ func (sc *scopeCursor) hydrateFor(ctx context.Context, n *view.ForNode, isLast b
 			next = forRowSlice(n.Rows(t))
 		}
 		p := parentEl
-		if p.IsUndefined() || p.IsNull() {
+		if jsNil(p) {
 			p = closeC.Get("parentNode")
 		}
 		if !hydrated {
@@ -2008,7 +2055,7 @@ type batchElemRef struct {
 
 func (ref batchElemRef) resolve() js.Value {
 	el := ref.batch.getEl(ref.rowIdx)
-	if el.IsUndefined() || el.IsNull() {
+	if jsNil(el) {
 		return el
 	}
 	if ref.depth == 0 {
@@ -2016,18 +2063,18 @@ func (ref batchElemRef) resolve() js.Value {
 	}
 	if ref.depth == 1 {
 		ch := el.Get("children")
-		if ch.IsUndefined() || ch.IsNull() {
+		if jsNil(ch) {
 			return js.Undefined()
 		}
 		return ch.Index(int(ref.child0))
 	}
 	for _, idx := range ref.path {
 		ch := el.Get("children")
-		if ch.IsUndefined() || ch.IsNull() {
+		if jsNil(ch) {
 			return js.Undefined()
 		}
 		el = ch.Index(int(idx))
-		if el.IsUndefined() || el.IsNull() {
+		if jsNil(el) {
 			return el
 		}
 	}
@@ -2043,7 +2090,7 @@ type forHydrateMeta struct {
 
 func (m *forHydrateMeta) resolveElem(rowIdx int32, depth uint8, child0 int32, path []int32) js.Value {
 	el := m.batch.getEl(int(rowIdx))
-	if el.IsUndefined() || el.IsNull() {
+	if jsNil(el) {
 		return el
 	}
 	if depth == 0 {
@@ -2051,18 +2098,18 @@ func (m *forHydrateMeta) resolveElem(rowIdx int32, depth uint8, child0 int32, pa
 	}
 	if depth == 1 {
 		ch := el.Get("children")
-		if ch.IsUndefined() || ch.IsNull() {
+		if jsNil(ch) {
 			return js.Undefined()
 		}
 		return ch.Index(int(child0))
 	}
 	for _, idx := range path {
 		ch := el.Get("children")
-		if ch.IsUndefined() || ch.IsNull() {
+		if jsNil(ch) {
 			return js.Undefined()
 		}
 		el = ch.Index(int(idx))
-		if el.IsUndefined() || el.IsNull() {
+		if jsNil(el) {
 			return el
 		}
 	}
@@ -2071,7 +2118,7 @@ func (m *forHydrateMeta) resolveElem(rowIdx int32, depth uint8, child0 int32, pa
 
 func (m *forHydrateMeta) resolveBindText(rowIdx int32, depth uint8, child0 int32, path []int32, openChildIdx, scopeIdx int32) js.Value {
 	parentEl := m.resolveElem(rowIdx, depth, child0, path)
-	if parentEl.IsUndefined() || parentEl.IsNull() {
+	if jsNil(parentEl) {
 		return js.Undefined()
 	}
 	keyEsc := ""
@@ -2081,25 +2128,25 @@ func (m *forHydrateMeta) resolveBindText(rowIdx int32, depth uint8, child0 int32
 	wantOpen := "$" + m.forScope + ":K:" + keyEsc + "." + strconv.Itoa(int(scopeIdx))
 	var openC js.Value
 	cn := parentEl.Get("childNodes")
-	if !cn.IsUndefined() && !cn.IsNull() {
+	if !jsNil(cn) {
 		cand := cn.Index(int(openChildIdx))
-		if !cand.IsUndefined() && !cand.IsNull() && jsInt(cand.Get("nodeType")) == 8 && jsString(cand.Get("nodeValue")) == wantOpen {
+		if !jsNil(cand) && jsInt(cand.Get("nodeType")) == 8 && jsString(cand.Get("nodeValue")) == wantOpen {
 			openC = cand
 		}
 	}
-	if openC.IsUndefined() || openC.IsNull() {
-		for cur := parentEl.Get("firstChild"); !cur.IsUndefined() && !cur.IsNull(); cur = cur.Get("nextSibling") {
+	if jsNil(openC) {
+		for cur := parentEl.Get("firstChild"); !jsNil(cur); cur = cur.Get("nextSibling") {
 			if jsInt(cur.Get("nodeType")) == 8 && jsString(cur.Get("nodeValue")) == wantOpen {
 				openC = cur
 				break
 			}
 		}
 	}
-	if openC.IsUndefined() || openC.IsNull() {
+	if jsNil(openC) {
 		return js.Undefined()
 	}
 	sib := openC.Get("nextSibling")
-	if !sib.IsUndefined() && !sib.IsNull() && jsInt(sib.Get("nodeType")) == 3 {
+	if !jsNil(sib) && jsInt(sib.Get("nodeType")) == 3 {
 		return sib
 	}
 	tn := m.rt.js.newText("")
@@ -2107,7 +2154,18 @@ func (m *forHydrateMeta) resolveBindText(rowIdx int32, depth uint8, child0 int32
 	return tn
 }
 
-const watcherPoolChunk = 128
+//go:noinline
+func applyBatchTextNode(meta *forHydrateMeta, rowIdx int32, depth uint8, child0 int32, path []int32, openChildIdx, scopeIdx int32, tn *js.Value, val, label string) {
+	if tn.IsUndefined() {
+		*tn = meta.resolveBindText(rowIdx, depth, child0, path, openChildIdx, scopeIdx)
+	}
+	if !jsNil(*tn) {
+		tn.Set("nodeValue", val)
+		if devhook.Enabled {
+			notifyDevDOMUpdate(*tn, label)
+		}
+	}
+}
 
 type batchTextWatcher struct {
 	meta         *forHydrateMeta
@@ -2141,15 +2199,7 @@ func (w *batchTextWatcher) run(t *rx.Track) {
 		val := next
 		if w.postOps != nil {
 			*w.postOps = append(*w.postOps, func() {
-				if w.tn.IsUndefined() {
-					w.tn = w.meta.resolveBindText(w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx)
-				}
-				if !w.tn.IsUndefined() && !w.tn.IsNull() {
-					w.tn.Set("nodeValue", val)
-					if devhook.Enabled {
-						notifyDevDOMUpdate(w.tn, "text")
-					}
-				}
+				applyBatchTextNode(w.meta, w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx, &w.tn, val, "text")
 			})
 			w.postOps = nil
 			return
@@ -2158,15 +2208,7 @@ func (w *batchTextWatcher) run(t *rx.Track) {
 		return
 	}
 	w.last = next
-	if w.tn.IsUndefined() {
-		w.tn = w.meta.resolveBindText(w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx)
-	}
-	if !w.tn.IsUndefined() && !w.tn.IsNull() {
-		w.tn.Set("nodeValue", next)
-		if devhook.Enabled {
-			notifyDevDOMUpdate(w.tn, "text")
-		}
-	}
+	applyBatchTextNode(w.meta, w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx, &w.tn, next, "text")
 }
 
 type batchIntWatcher struct {
@@ -2202,15 +2244,7 @@ func (w *batchIntWatcher) run(t *rx.Track) {
 		val := intToString(next)
 		if w.postOps != nil {
 			*w.postOps = append(*w.postOps, func() {
-				if w.tn.IsUndefined() {
-					w.tn = w.meta.resolveBindText(w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx)
-				}
-				if !w.tn.IsUndefined() && !w.tn.IsNull() {
-					w.tn.Set("nodeValue", val)
-					if devhook.Enabled {
-						notifyDevDOMUpdate(w.tn, "int")
-					}
-				}
+				applyBatchTextNode(w.meta, w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx, &w.tn, val, "int")
 			})
 			w.postOps = nil
 			return
@@ -2219,15 +2253,7 @@ func (w *batchIntWatcher) run(t *rx.Track) {
 		return
 	}
 	w.last = next
-	if w.tn.IsUndefined() {
-		w.tn = w.meta.resolveBindText(w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx)
-	}
-	if !w.tn.IsUndefined() && !w.tn.IsNull() {
-		w.tn.Set("nodeValue", intToString(next))
-		if devhook.Enabled {
-			notifyDevDOMUpdate(w.tn, "int")
-		}
-	}
+	applyBatchTextNode(w.meta, w.rowIdx, w.depth, w.child0, w.path, w.openChildIdx, w.scopeIdx, &w.tn, intToString(next), "int")
 }
 
 type batchAttrWatcher struct {
@@ -2261,9 +2287,9 @@ func (w *batchAttrWatcher) run(t *rx.Track) {
 		return
 	}
 	w.last = next
-	if w.el.IsUndefined() || w.el.IsNull() {
+	if jsNil(w.el) {
 		w.el = w.meta.resolveElem(w.rowIdx, w.depth, w.child0, w.path)
-		if w.el.IsUndefined() || w.el.IsNull() {
+		if jsNil(w.el) {
 			return
 		}
 	}
@@ -2309,9 +2335,9 @@ func (w *batchWhenWatcher) run(t *rx.Track) {
 		return
 	}
 	if w.cl.IsUndefined() {
-		if w.el.IsUndefined() || w.el.IsNull() {
+		if jsNil(w.el) {
 			w.el = w.meta.resolveElem(w.rowIdx, w.depth, w.child0, w.path)
-			if w.el.IsUndefined() || w.el.IsNull() {
+			if jsNil(w.el) {
 				return
 			}
 		}
@@ -2350,9 +2376,9 @@ func (w *batchBoolWatcher) run(t *rx.Track) {
 		return
 	}
 	w.last = on
-	if w.el.IsUndefined() || w.el.IsNull() {
+	if jsNil(w.el) {
 		w.el = w.meta.resolveElem(w.rowIdx, w.depth, w.child0, w.path)
-		if w.el.IsUndefined() || w.el.IsNull() {
+		if jsNil(w.el) {
 			return
 		}
 	}
@@ -2371,71 +2397,62 @@ type htmlRowScanner struct {
 	html         string
 	pos          int
 	endPos       int
-	forScope     string
-	keyEsc       string
+	rowPrefixBuf []byte
+	rowPrefix    string
 	nextChildIdx int32
 	postOps      *[]func()
 	pathScratch  []int32
+	slabSize     int
 
-	textChunk *[watcherPoolChunk]batchTextWatcher
-	textUsed  int
-	intChunk  *[watcherPoolChunk]batchIntWatcher
-	intUsed   int
-	attrChunk *[watcherPoolChunk]batchAttrWatcher
-	attrUsed  int
-	whenChunk *[watcherPoolChunk]batchWhenWatcher
-	whenUsed  int
-	boolChunk *[watcherPoolChunk]batchBoolWatcher
-	boolUsed  int
+	textSlab []batchTextWatcher
+	intSlab  []batchIntWatcher
+	attrSlab []batchAttrWatcher
+	whenSlab []batchWhenWatcher
+	boolSlab []batchBoolWatcher
 }
 
 func (s *htmlRowScanner) allocTextWatcher() *batchTextWatcher {
-	if s.textChunk == nil || s.textUsed == watcherPoolChunk {
-		s.textChunk = new([watcherPoolChunk]batchTextWatcher)
-		s.textUsed = 0
+	if len(s.textSlab) == 0 {
+		s.textSlab = make([]batchTextWatcher, s.slabSize)
 	}
-	w := &s.textChunk[s.textUsed]
-	s.textUsed++
+	w := &s.textSlab[0]
+	s.textSlab = s.textSlab[1:]
 	return w
 }
 
 func (s *htmlRowScanner) allocIntWatcher() *batchIntWatcher {
-	if s.intChunk == nil || s.intUsed == watcherPoolChunk {
-		s.intChunk = new([watcherPoolChunk]batchIntWatcher)
-		s.intUsed = 0
+	if len(s.intSlab) == 0 {
+		s.intSlab = make([]batchIntWatcher, s.slabSize)
 	}
-	w := &s.intChunk[s.intUsed]
-	s.intUsed++
+	w := &s.intSlab[0]
+	s.intSlab = s.intSlab[1:]
 	return w
 }
 
 func (s *htmlRowScanner) allocAttrWatcher() *batchAttrWatcher {
-	if s.attrChunk == nil || s.attrUsed == watcherPoolChunk {
-		s.attrChunk = new([watcherPoolChunk]batchAttrWatcher)
-		s.attrUsed = 0
+	if len(s.attrSlab) == 0 {
+		s.attrSlab = make([]batchAttrWatcher, s.slabSize)
 	}
-	w := &s.attrChunk[s.attrUsed]
-	s.attrUsed++
+	w := &s.attrSlab[0]
+	s.attrSlab = s.attrSlab[1:]
 	return w
 }
 
 func (s *htmlRowScanner) allocWhenWatcher() *batchWhenWatcher {
-	if s.whenChunk == nil || s.whenUsed == watcherPoolChunk {
-		s.whenChunk = new([watcherPoolChunk]batchWhenWatcher)
-		s.whenUsed = 0
+	if len(s.whenSlab) == 0 {
+		s.whenSlab = make([]batchWhenWatcher, s.slabSize)
 	}
-	w := &s.whenChunk[s.whenUsed]
-	s.whenUsed++
+	w := &s.whenSlab[0]
+	s.whenSlab = s.whenSlab[1:]
 	return w
 }
 
 func (s *htmlRowScanner) allocBoolWatcher() *batchBoolWatcher {
-	if s.boolChunk == nil || s.boolUsed == watcherPoolChunk {
-		s.boolChunk = new([watcherPoolChunk]batchBoolWatcher)
-		s.boolUsed = 0
+	if len(s.boolSlab) == 0 {
+		s.boolSlab = make([]batchBoolWatcher, s.slabSize)
 	}
-	w := &s.boolChunk[s.boolUsed]
-	s.boolUsed++
+	w := &s.boolSlab[0]
+	s.boolSlab = s.boolSlab[1:]
 	return w
 }
 
@@ -2471,8 +2488,74 @@ func (s *htmlRowScanner) currentElemRef() batchElemRef {
 	return batchElemRef{batch: s.batch, rowIdx: int(s.rowIdx), depth: 2, path: cp}
 }
 
+func (s *htmlRowScanner) scanBindRawSlot() (rawText string, scopeIdx int32, adv int, ok bool) {
+	scopeIdx = s.nextScopeIdx()
+	afterOpen, ok := matchScopeCommentPrefix(s.html, s.pos, s.endPos, '$', s.rowPrefix, scopeIdx)
+	if !ok {
+		return "", 0, 0, false
+	}
+	s.pos = afterOpen
+
+	closeRel := strings.IndexByte(s.html[s.pos:s.endPos], '<')
+	if closeRel < 0 {
+		return "", 0, 0, false
+	}
+	rawText = s.html[s.pos : s.pos+closeRel]
+	afterClose, ok := matchScopeCommentPrefix(s.html, s.pos+closeRel, s.endPos, '/', s.rowPrefix, scopeIdx)
+	if !ok {
+		return "", 0, 0, false
+	}
+	s.pos = afterClose
+	if len(rawText) > 0 {
+		return rawText, scopeIdx, 3, true
+	}
+	return rawText, scopeIdx, 2, true
+}
+
+func (s *htmlRowScanner) scanBindTextSlot(n *view.BindTextNode, openChildIdx int) (int, bool) {
+	rawText, scopeIdx, adv, ok := s.scanBindRawSlot()
+	if !ok {
+		return 0, false
+	}
+	depth, child0, path := s.currentPath()
+	w := s.allocTextWatcher()
+	w.meta = s.meta
+	w.evalFn = n.Eval
+	w.last = unescapeInnerHTMLText(rawText)
+	w.rowIdx = s.rowIdx
+	w.depth = depth
+	w.child0 = child0
+	w.path = path
+	w.openChildIdx = int32(openChildIdx)
+	w.scopeIdx = scopeIdx
+	w.postOps = s.postOps
+	rxinternal.WatchWithOwner(s.rowOwner, w.run)
+	return adv, true
+}
+
+func (s *htmlRowScanner) scanBindIntSlot(n *view.BindIntNode, openChildIdx int) (int, bool) {
+	rawText, scopeIdx, adv, ok := s.scanBindRawSlot()
+	if !ok {
+		return 0, false
+	}
+	depth, child0, path := s.currentPath()
+	w := s.allocIntWatcher()
+	w.meta = s.meta
+	w.evalFn = n.Eval
+	w.initRaw = rawText
+	w.rowIdx = s.rowIdx
+	w.depth = depth
+	w.child0 = child0
+	w.path = path
+	w.openChildIdx = int32(openChildIdx)
+	w.scopeIdx = scopeIdx
+	w.postOps = s.postOps
+	rxinternal.WatchWithOwner(s.rowOwner, w.run)
+	return adv, true
+}
+
 func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) bool {
-	if el == nil || (!el.SafeTag && !hydrateIsValidHTMLTag(el.Tag)) {
+	if el == nil || (!el.SafeTag && !isValidTagASCII(el.Tag)) {
 		return true
 	}
 	if hydrateIsRCDATAOrRAWTEXTTag(el.Tag) {
@@ -2480,21 +2563,43 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 	}
 
 	// Pass 1: zero-allocation classification of el.Items.
+	// Concrete Node types are matched before view.Node to avoid runtime.assertI2I2 on the hot path.
 	var (
-		isDynamic   bool
-		hasDynChild bool
-		needsFull   bool
+		isDynamic     bool
+		hasDynChild   bool
+		needsFull     bool
+		childCount    int
+		firstChildIdx int
 	)
-	for _, item := range el.Items {
+	for i, item := range el.Items {
 		if item == nil {
 			continue
 		}
 		switch it := item.(type) {
 		case view.Attr, view.StyleItem, view.ExternalClassItem:
 			// Static metadata.
+		case *view.BindIntNode, *view.BindTextNode:
+			if childCount == 0 {
+				firstChildIdx = i
+			}
+			childCount++
+			hasDynChild = true
+		case view.TextNode, *view.TextNode, view.NoneNode, *view.NoneNode:
+			if childCount == 0 {
+				firstChildIdx = i
+			}
+			childCount++
+		case *view.ElementNode:
+			if childCount == 0 {
+				firstChildIdx = i
+			}
+			childCount++
+			if !hasDynChild && !isStaticSubtree(it, 0) {
+				hasDynChild = true
+			}
 		case view.DynamicAttr:
 			isDynamic = true
-			if hydrateEqualFoldASCII(it.Name, "class") {
+			if isClassAttrFast(it.Name) {
 				needsFull = true
 			}
 		case view.DynamicBoolAttr, view.DynamicStyleItem:
@@ -2507,6 +2612,10 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 		case view.HeadDirective, view.GlobalEventHandler:
 			needsFull = true
 		case view.Node:
+			if childCount == 0 {
+				firstChildIdx = i
+			}
+			childCount++
 			if !hasDynChild && !isStaticSubtree(it, 0) {
 				hasDynChild = true
 			}
@@ -2522,17 +2631,28 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 	}
 	if isDynamic {
 		elIdx := s.nextScopeIdx()
-		if !attrSpanHasDataFWParts(s.html[attrStart:attrEnd], s.forScope, s.keyEsc, elIdx) {
+		if !attrSpanHasDataFWPrefix(s.html[attrStart:attrEnd], s.rowPrefix, elIdx) {
 			return false
 		}
 	}
 	s.pos = afterOpen
 
 	if !isDynamic && !needsFull {
-		if hydrateIsVoidTag(el.Tag) {
+		if isVoidHTMLTag(el.Tag) {
 			return true
 		}
 		if !hasDynChild {
+			if childCount == 1 {
+				switch el.Items[firstChildIdx].(type) {
+				case view.TextNode, *view.TextNode:
+					if rel := strings.IndexByte(s.html[s.pos:s.endPos], '<'); rel >= 0 {
+						if afterClose, ok := matchCloseTag(s.html, s.pos+rel, s.endPos, el.Tag); ok {
+							s.pos = afterClose
+							return true
+						}
+					}
+				}
+			}
 			afterClose := skipToClosingTag(s.html, s.pos, s.endPos, el.Tag)
 			if afterClose < 0 {
 				return false
@@ -2540,7 +2660,35 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 			s.pos = afterClose
 			return true
 		}
-		return s.scanElementChildren(ctx, el)
+		if childCount == 1 {
+			switch sole := el.Items[firstChildIdx].(type) {
+			case *view.BindIntNode:
+				if sole != nil {
+					if _, ok := s.scanBindIntSlot(sole, 0); !ok {
+						return false
+					}
+				}
+				afterClose, ok := matchCloseTag(s.html, s.pos, s.endPos, el.Tag)
+				if !ok {
+					return false
+				}
+				s.pos = afterClose
+				return true
+			case *view.BindTextNode:
+				if sole != nil {
+					if _, ok := s.scanBindTextSlot(sole, 0); !ok {
+						return false
+					}
+				}
+				afterClose, ok := matchCloseTag(s.html, s.pos, s.endPos, el.Tag)
+				if !ok {
+					return false
+				}
+				s.pos = afterClose
+				return true
+			}
+		}
+		return s.scanElementChildren(ctx, el, firstChildIdx)
 	}
 
 	if !needsFull {
@@ -2575,7 +2723,7 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 				w.path = path
 				rxinternal.WatchWithOwner(s.rowOwner, w.run)
 			case view.DynamicAttr:
-				if sanitize.IsBlockedAttr(it.Name) {
+				if isBlockedAttrHydrate(it.Name) {
 					continue
 				}
 				w := s.allocAttrWatcher()
@@ -2586,10 +2734,10 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 				w.depth = depth
 				w.child0 = child0
 				w.path = path
-				w.isURL = sanitize.IsURLAttr(it.Name)
+				w.isURL = isURLAttrHydrate(it.Name)
 				rxinternal.WatchWithOwner(s.rowOwner, w.run)
 			case view.DynamicBoolAttr:
-				if sanitize.IsBlockedAttr(it.Name) {
+				if isBlockedAttrHydrate(it.Name) {
 					continue
 				}
 				w := s.allocBoolWatcher()
@@ -2603,7 +2751,7 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 				rxinternal.WatchWithOwner(s.rowOwner, w.run)
 			}
 		}
-		if hydrateIsVoidTag(el.Tag) {
+		if isVoidHTMLTag(el.Tag) {
 			return true
 		}
 		if !hasDynChild {
@@ -2614,18 +2762,35 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 			s.pos = afterClose
 			return true
 		}
-		return s.scanElementChildren(ctx, el)
+		return s.scanElementChildren(ctx, el, firstChildIdx)
 	}
 
-	return s.scanDynamicElementFull(ctx, el, isDynamic, hasDynChild)
+	return s.scanDynamicElementFull(ctx, el, isDynamic, hasDynChild, firstChildIdx)
 }
 
-func (s *htmlRowScanner) scanElementChildren(ctx context.Context, el *view.ElementNode) bool {
+func (s *htmlRowScanner) scanElementChildren(ctx context.Context, el *view.ElementNode, startIdx int) bool {
 	var childElemIdx int32
 	var childNodeIdx int
 	inTextRun := false
-	for _, item := range el.Items {
+	for i := startIdx; i < len(el.Items); i++ {
+		item := el.Items[i]
 		if item == nil {
+			continue
+		}
+		if childEl, ok := item.(*view.ElementNode); ok {
+			if childEl == nil || (!childEl.SafeTag && !isValidTagASCII(childEl.Tag)) {
+				continue
+			}
+			inTextRun = false
+			idx := childElemIdx
+			childElemIdx++
+			childNodeIdx++
+			s.pathScratch = append(s.pathScratch, idx)
+			ok := s.scanElement(ctx, childEl)
+			s.pathScratch = s.pathScratch[:len(s.pathScratch)-1]
+			if !ok {
+				return false
+			}
 			continue
 		}
 		child, ok := item.(view.Node)
@@ -2644,89 +2809,12 @@ func (s *htmlRowScanner) scanElementChildren(ctx context.Context, el *view.Eleme
 	return true
 }
 
-func (s *htmlRowScanner) scanDynamicElementFull(ctx context.Context, el *view.ElementNode, isDynamic, hasDynChild bool) bool {
-	var (
-		staticStyles   []view.StyleItem
-		extClasses     []string
-		staticClass    string
-		hasStaticCls   bool
-		dynClassItem   *view.DynamicAttr
-		dynStyles      []view.DynamicStyleItem
-		dynVars        []view.DynamicCSSVarItem
-		dynAttrs       []view.DynamicAttr
-		dynBools       []view.DynamicBoolAttr
-		handlers       []view.EventHandler
-		bindVals       []view.BindValueItem
-		bindChks       []view.BindCheckedItem
-		bindSels       []view.BindSelectItem
-		bindFiles      []view.BindFilesItem
-		refs           []view.RefBinding
-		mounts         []view.MountHook
-		headDirectives []view.HeadDirective
-		globalHandlers []view.GlobalEventHandler
-	)
+//go:noinline
+func (s *htmlRowScanner) scanDynamicElementFull(ctx context.Context, el *view.ElementNode, isDynamic, hasDynChild bool, firstChildIdx int) bool {
+	items, _, _, _ := collectHydrateElemItems(el, false, false)
 
-	for _, item := range el.Items {
-		if item == nil {
-			continue
-		}
-		switch it := item.(type) {
-		case view.Attr:
-			if hydrateEqualFoldASCII(it.Name, "class") && it.Set && it.Value != "" {
-				if hasStaticCls {
-					staticClass += " " + it.Value
-				} else {
-					staticClass = it.Value
-					hasStaticCls = true
-				}
-			}
-		case view.DynamicAttr:
-			if sanitize.IsBlockedAttr(it.Name) {
-				continue
-			}
-			if hydrateEqualFoldASCII(it.Name, "class") {
-				cp := it
-				dynClassItem = &cp
-			} else {
-				dynAttrs = append(dynAttrs, it)
-			}
-		case view.DynamicBoolAttr:
-			if !sanitize.IsBlockedAttr(it.Name) {
-				dynBools = append(dynBools, it)
-			}
-		case view.BindValueItem:
-			bindVals = append(bindVals, it)
-		case view.BindCheckedItem:
-			bindChks = append(bindChks, it)
-		case view.BindSelectItem:
-			bindSels = append(bindSels, it)
-		case view.BindFilesItem:
-			bindFiles = append(bindFiles, it)
-		case view.EventHandler:
-			handlers = append(handlers, it)
-		case view.RefBinding:
-			refs = append(refs, it)
-		case view.MountHook:
-			mounts = append(mounts, it)
-		case view.StyleItem:
-			staticStyles = append(staticStyles, it)
-		case view.ExternalClassItem:
-			if it.ClassName != "" {
-				extClasses = append(extClasses, it.ClassName)
-			}
-		case view.DynamicStyleItem:
-			dynStyles = append(dynStyles, it)
-		case view.DynamicCSSVarItem:
-			dynVars = append(dynVars, it)
-		case view.HeadDirective:
-			headDirectives = append(headDirectives, it)
-		case view.GlobalEventHandler:
-			globalHandlers = append(globalHandlers, it)
-		}
-	}
-
-	if len(headDirectives) > 0 {
-		hds := headDirectives
+	if len(items.headDirectives) > 0 {
+		hds := items.headDirectives
 		rt := s.sess.rt
 		*s.postOps = append(*s.postOps, func() {
 			for _, hd := range hds {
@@ -2734,8 +2822,8 @@ func (s *htmlRowScanner) scanDynamicElementFull(ctx context.Context, el *view.El
 			}
 		})
 	}
-	if len(globalHandlers) > 0 {
-		ghs := globalHandlers
+	if len(items.globalHandlers) > 0 {
+		ghs := items.globalHandlers
 		rt := s.sess.rt
 		*s.postOps = append(*s.postOps, func() {
 			for _, gh := range ghs {
@@ -2745,274 +2833,30 @@ func (s *htmlRowScanner) scanDynamicElementFull(ctx context.Context, el *view.El
 	}
 
 	if isDynamic {
-		ref := s.currentElemRef()
-		var cachedEl js.Value
-		getEl := func() js.Value {
-			if cachedEl.IsUndefined() || cachedEl.IsNull() {
-				cachedEl = ref.resolve()
-			}
-			return cachedEl
-		}
+		target := &lazyHydrateElem{ref: s.currentElemRef()}
+		bindElemDynProperties(ctx, s.rowOwner, s.sess.rt, s.sess, target, &items, true)
 
-		var baseClassStr string
-		if len(staticStyles) > 0 {
-			cls := s.sess.ensureStaticStyles(staticStyles)
-			if dynClassItem != nil {
-				var baseClasses []string
-				if cls != "" {
-					baseClasses = append(baseClasses, cls)
-				}
-				baseClasses = append(baseClasses, extClasses...)
-				if hasStaticCls {
-					baseClasses = append(baseClasses, staticClass)
-				}
-				baseClassStr = strings.Join(baseClasses, " ")
-			}
-		} else if dynClassItem != nil {
-			if len(extClasses) == 0 {
-				baseClassStr = staticClass
-			} else {
-				baseClasses := make([]string, 0, len(extClasses)+1)
-				baseClasses = append(baseClasses, extClasses...)
-				if hasStaticCls {
-					baseClasses = append(baseClasses, staticClass)
-				}
-				baseClassStr = strings.Join(baseClasses, " ")
-			}
-		}
-
-		var whenFlags []bool
-		var whenClasses []string
-		if dynClassItem != nil && len(dynStyles) > 0 {
-			whenFlags = make([]bool, len(dynStyles))
-			whenClasses = make([]string, len(dynStyles))
-		}
-		for idx, ds := range dynStyles {
-			i := idx
-			s.sess.ensureWhenStyle(ds.ClassName, idx, ds.Entries)
-			cls := ds.ClassName
-			if whenClasses != nil {
-				whenClasses[i] = cls
-			}
-			whenFn := ds.When
-			first := true
-			last := false
-			var cl js.Value
-			rxinternal.WatchWithOwner(s.rowOwner, func(t *rx.Track) {
-				on := false
-				if whenFn != nil {
-					on = whenFn(t)
-				}
-				if first {
-					first = false
-					last = on
-					if whenFlags != nil {
-						whenFlags[i] = on
-					}
-					return
-				}
-				if on == last {
-					return
-				}
-				last = on
-				if whenFlags != nil {
-					whenFlags[i] = on
-				}
-				if cls != "" {
-					elJS := getEl()
-					if !elJS.IsUndefined() && !elJS.IsNull() {
-						if cl.IsUndefined() {
-							cl = elJS.Get("classList")
-						}
-						cl.Call("toggle", cls, on)
-						if devhook.Enabled {
-							notifyDevDOMUpdate(elJS, "class")
-						}
-					}
-				}
-			})
-		}
-
-		if dynClassItem != nil {
-			evalFn := dynClassItem.Eval
-			first := true
-			last := ""
-			rxinternal.WatchWithOwner(s.rowOwner, func(t *rx.Track) {
-				next := ""
-				if evalFn != nil {
-					next = evalFn(t)
-				}
-				if first {
-					first = false
-					last = next
-					return
-				}
-				if next == last {
-					return
-				}
-				last = next
-				elJS := getEl()
-				if elJS.IsUndefined() || elJS.IsNull() {
-					return
-				}
-				combined := joinNonEmpty(baseClassStr, next)
-				for i, on := range whenFlags {
-					if on && whenClasses[i] != "" {
-						combined = joinNonEmpty(combined, whenClasses[i])
-					}
-				}
-				if combined == "" {
-					elJS.Call("removeAttribute", "class")
-				} else {
-					setElementClass(elJS, combined)
-				}
-				if devhook.Enabled {
-					notifyDevDOMUpdate(elJS, "class")
-				}
-			})
-		}
-
-		depth, child0, path := s.currentPath()
-		for _, da := range dynAttrs {
-			w := s.allocAttrWatcher()
-			w.meta = s.meta
-			w.evalFn = da.Eval
-			w.attrName = da.Name
-			w.rowIdx = s.rowIdx
-			w.depth = depth
-			w.child0 = child0
-			w.path = path
-			w.isURL = sanitize.IsURLAttr(da.Name)
-			rxinternal.WatchWithOwner(s.rowOwner, w.run)
-		}
-
-		for _, db := range dynBools {
-			w := s.allocBoolWatcher()
-			w.meta = s.meta
-			w.evalFn = db.Eval
-			w.attrName = db.Name
-			w.rowIdx = s.rowIdx
-			w.depth = depth
-			w.child0 = child0
-			w.path = path
-			rxinternal.WatchWithOwner(s.rowOwner, w.run)
-		}
-
-		if len(dynVars) > 0 {
-			var styleObj js.Value
-			for _, dv := range dynVars {
-				varName := dv.VarName
-				evalFn := dv.Eval
-				first := true
-				last := ""
-				rxinternal.WatchWithOwner(s.rowOwner, func(t *rx.Track) {
-					next := ""
-					if evalFn != nil {
-						next = evalFn(t)
-					}
-					if first {
-						first = false
-						last = next
-						return
-					}
-					if next == last {
-						return
-					}
-					last = next
-					elJS := getEl()
-					if elJS.IsUndefined() || elJS.IsNull() {
-						return
-					}
-					if styleObj.IsUndefined() {
-						styleObj = elJS.Get("style")
-					}
-					styleObj.Call("setProperty", varName, next)
-					if devhook.Enabled {
-						notifyDevDOMUpdate(elJS, "cssvar:"+varName)
-					}
-				})
-			}
-		}
-
-		if len(handlers) > 0 || len(bindVals) > 0 || len(bindChks) > 0 || len(bindFiles) > 0 {
+		if len(items.handlers) > 0 || len(items.bindVals) > 0 || len(items.bindChks) > 0 || len(items.bindFiles) > 0 {
 			rt := s.sess.rt
-			hs, bvs, bcs, bfs := handlers, bindVals, bindChks, bindFiles
+			itCopy := items
 			*s.postOps = append(*s.postOps, func() {
-				elJS := getEl()
-				if elJS.IsUndefined() || elJS.IsNull() {
-					return
-				}
-				for _, h := range hs {
-					rt.events.attachHandler(ctx, elJS, h)
-				}
-				for _, bv := range bvs {
-					cur := jsString(elJS.Get("value"))
-					def := jsString(elJS.Get("defaultValue"))
-					adopted := cur != def
-					if adopted && bv.Write != nil {
-						bv.Write(cur)
-					}
-					bindValueDirect(ctx, rt, elJS, bv, adopted)
-				}
-				for _, bc := range bcs {
-					cur := jsBool(elJS.Get("checked"))
-					def := jsBool(elJS.Get("defaultChecked"))
-					adopted := cur != def
-					if adopted && bc.Write != nil {
-						bc.Write(cur)
-					}
-					bindCheckedDirect(ctx, rt, elJS, bc, adopted)
-				}
-				for _, bf := range bfs {
-					if bf.OnFiles != nil {
-						onFiles := bf.OnFiles
-						rt.events.attachBindChange(ctx, elJS, func(target js.Value) {
-							onFiles(target.Get("files"))
-						})
-					}
-				}
+				hydrateAttachFormAndEvents(ctx, rt, target.get(), &itCopy)
 			})
 		}
 
-		if len(bindSels) > 0 || len(refs) > 0 || len(mounts) > 0 || devhook.Enabled {
+		if len(items.bindSels) > 0 || len(items.refs) > 0 || len(items.mounts) > 0 || devhook.Enabled {
 			rt := s.sess.rt
-			bss, rbs, mhs := bindSels, refs, mounts
+			itCopy := items
 			tag := el.Tag
 			defer func() {
 				*s.postOps = append(*s.postOps, func() {
-					elJS := getEl()
-					if elJS.IsUndefined() || elJS.IsNull() {
-						return
-					}
-					owner, _ := rx.OwnerFromContext(ctx)
-					for _, bs := range bss {
-						adopted := isSelectDirty(elJS)
-						if adopted && bs.Write != nil {
-							bs.Write(jsString(elJS.Get("value")))
-						}
-						bindSelectDirect(ctx, rt, elJS, bs, adopted)
-					}
-					for _, rb := range rbs {
-						rb.Bind(wasmElHandle{el: elJS})
-						if owner != nil {
-							r := rb
-							owner.OnCleanup(func() {
-								r.Bind(nil)
-							})
-						}
-					}
-					for _, mh := range mhs {
-						mh.Fn(ctx, wasmElHandle{el: elJS})
-					}
-					if devhook.Enabled {
-						registerDevOwnerDOM(owner, elJS, tag)
-					}
+					hydrateAttachPostChildren(ctx, rt, target.get(), tag, &itCopy)
 				})
 			}()
 		}
 	}
 
-	if hydrateIsVoidTag(el.Tag) {
+	if isVoidHTMLTag(el.Tag) {
 		return true
 	}
 
@@ -3025,7 +2869,7 @@ func (s *htmlRowScanner) scanDynamicElementFull(ctx context.Context, el *view.El
 		return true
 	}
 
-	return s.scanElementChildren(ctx, el)
+	return s.scanElementChildren(ctx, el, firstChildIdx)
 }
 
 func (s *htmlRowScanner) scanChild(ctx context.Context, node view.Node, childElemIdx *int32, childNodeIdx *int, inTextRun *bool) bool {
@@ -3103,7 +2947,7 @@ func (s *htmlRowScanner) scanChild(ctx context.Context, node view.Node, childEle
 		return true
 
 	case *view.ElementNode:
-		if n == nil || (!n.SafeTag && !hydrateIsValidHTMLTag(n.Tag)) {
+		if n == nil || (!n.SafeTag && !isValidTagASCII(n.Tag)) {
 			return true
 		}
 		*inTextRun = false
@@ -3120,43 +2964,11 @@ func (s *htmlRowScanner) scanChild(ctx context.Context, node view.Node, childEle
 			return true
 		}
 		*inTextRun = false
-		scopeIdx := s.nextScopeIdx()
-		afterOpen, ok := matchScopeComment(s.html, s.pos, s.endPos, '$', s.forScope, s.keyEsc, scopeIdx)
+		adv, ok := s.scanBindTextSlot(n, *childNodeIdx)
 		if !ok {
 			return false
 		}
-		openChildIdx := *childNodeIdx
-		*childNodeIdx++
-		s.pos = afterOpen
-
-		closeRel := strings.IndexByte(s.html[s.pos:s.endPos], '<')
-		if closeRel < 0 {
-			return false
-		}
-		rawText := s.html[s.pos : s.pos+closeRel]
-		afterClose, ok := matchScopeComment(s.html, s.pos+closeRel, s.endPos, '/', s.forScope, s.keyEsc, scopeIdx)
-		if !ok {
-			return false
-		}
-		if len(rawText) > 0 {
-			*childNodeIdx++
-		}
-		*childNodeIdx++
-		s.pos = afterClose
-
-		depth, child0, path := s.currentPath()
-		w := s.allocTextWatcher()
-		w.meta = s.meta
-		w.evalFn = n.Eval
-		w.last = unescapeInnerHTMLText(rawText)
-		w.rowIdx = s.rowIdx
-		w.depth = depth
-		w.child0 = child0
-		w.path = path
-		w.openChildIdx = int32(openChildIdx)
-		w.scopeIdx = scopeIdx
-		w.postOps = s.postOps
-		rxinternal.WatchWithOwner(s.rowOwner, w.run)
+		*childNodeIdx += adv
 		return true
 
 	case *view.BindIntNode:
@@ -3164,43 +2976,11 @@ func (s *htmlRowScanner) scanChild(ctx context.Context, node view.Node, childEle
 			return true
 		}
 		*inTextRun = false
-		scopeIdx := s.nextScopeIdx()
-		afterOpen, ok := matchScopeComment(s.html, s.pos, s.endPos, '$', s.forScope, s.keyEsc, scopeIdx)
+		adv, ok := s.scanBindIntSlot(n, *childNodeIdx)
 		if !ok {
 			return false
 		}
-		openChildIdx := *childNodeIdx
-		*childNodeIdx++
-		s.pos = afterOpen
-
-		closeRel := strings.IndexByte(s.html[s.pos:s.endPos], '<')
-		if closeRel < 0 {
-			return false
-		}
-		rawText := s.html[s.pos : s.pos+closeRel]
-		afterClose, ok := matchScopeComment(s.html, s.pos+closeRel, s.endPos, '/', s.forScope, s.keyEsc, scopeIdx)
-		if !ok {
-			return false
-		}
-		if len(rawText) > 0 {
-			*childNodeIdx++
-		}
-		*childNodeIdx++
-		s.pos = afterClose
-
-		depth, child0, path := s.currentPath()
-		w := s.allocIntWatcher()
-		w.meta = s.meta
-		w.evalFn = n.Eval
-		w.initRaw = rawText
-		w.rowIdx = s.rowIdx
-		w.depth = depth
-		w.child0 = child0
-		w.path = path
-		w.openChildIdx = int32(openChildIdx)
-		w.scopeIdx = scopeIdx
-		w.postOps = s.postOps
-		rxinternal.WatchWithOwner(s.rowOwner, w.run)
+		*childNodeIdx += adv
 		return true
 
 	default:
@@ -3228,7 +3008,7 @@ func tryHydrateForBatch(
 	if rowCount == 0 {
 		return nil, false
 	}
-	if parent.IsUndefined() || parent.IsNull() {
+	if jsNil(parent) {
 		return nil, false
 	}
 	// Require sole-child ForNode inside parent so parent.children maps 1:1 to rows.
@@ -3266,16 +3046,27 @@ func tryHydrateForBatch(
 	rowSlab := make([]mountedForRow, rowCount)
 	out := make([]*mountedForRow, rowCount)
 	var postOps []func()
+	if fn.OnRowMount != nil {
+		postOps = make([]func(), 0, rowCount)
+	}
+
+	slabSize := rowCount
+	if slabSize < 32 {
+		slabSize = 32
+	} else if slabSize > 512 {
+		slabSize = 512
+	}
 
 	scanner := htmlRowScanner{
-		sess:        sc.sess,
-		meta:        meta,
-		batch:       batch,
-		html:        html,
-		endPos:      endPos,
-		forScope:    scope,
-		postOps:     &postOps,
-		pathScratch: make([]int32, 0, 4),
+		sess:         sc.sess,
+		meta:         meta,
+		batch:        batch,
+		html:         html,
+		endPos:       endPos,
+		rowPrefixBuf: make([]byte, 0, len(scope)+32),
+		postOps:      &postOps,
+		pathScratch:  make([]int32, 0, 4),
+		slabSize:     slabSize,
 	}
 
 	rollback := func() ([]*mountedForRow, bool) {
@@ -3303,14 +3094,15 @@ func tryHydrateForBatch(
 		rCtx := rx.WithOwner(ctx, ro)
 		rNode := specs.Render(i, rCtx)
 		elNode, ok := rNode.(*view.ElementNode)
-		if !ok || elNode == nil || (!elNode.SafeTag && !hydrateIsValidHTMLTag(elNode.Tag)) {
+		if !ok || elNode == nil || (!elNode.SafeTag && !isValidTagASCII(elNode.Tag)) {
 			return rollback()
 		}
 
 		scanner.rowOwner = ro
 		scanner.rowIdx = int32(i)
 		scanner.pos = pos
-		scanner.keyEsc = escKey
+		scanner.rowPrefixBuf = appendScopePrefix(scanner.rowPrefixBuf, scope, escKey)
+		scanner.rowPrefix = unsafe.String(unsafe.SliceData(scanner.rowPrefixBuf), len(scanner.rowPrefixBuf))
 		scanner.nextChildIdx = 0
 		scanner.pathScratch = scanner.pathScratch[:0]
 
@@ -3353,11 +3145,12 @@ func tryHydrateForBatch(
 	return out, true
 }
 
+//go:noinline
 func trimForRowComments(parent, openC, closeC js.Value) {
-	if parent.IsUndefined() || parent.IsNull() {
+	if jsNil(parent) {
 		return
 	}
-	for cur := openC.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(closeC); {
+	for cur := openC.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); {
 		next := cur.Get("nextSibling")
 		if jsInt(cur.Get("nodeType")) == 8 {
 			parent.Call("removeChild", cur)
@@ -3366,6 +3159,31 @@ func trimForRowComments(parent, openC, closeC js.Value) {
 	}
 }
 
+//go:noinline
+func fallbackRebuildForRows(
+	ctx context.Context,
+	rt *wasmRuntime,
+	parentOwner *rx.Owner,
+	parent, openC, closeC js.Value,
+	fn *view.ForNode,
+	specs view.ForCursor,
+	out []*mountedForRow,
+	built int,
+	rowScope, expected, actual, reason string,
+) []*mountedForRow {
+	for j := 0; j < built; j++ {
+		if out[j] != nil && out[j].owner != nil {
+			out[j].owner.Dispose()
+		}
+	}
+	err := newHydrateMismatch(rowScope, expected, actual, reason)
+	rt.reportError(ctx, err)
+	reportWasmHydrationFallback(ctx, rt, rowScope, expected, actual, err)
+	removeBetweenMarkers(openC, closeC)
+	return batchCreateForRows(ctx, rt, parentOwner, parent, closeC, false, fn, specs, true)
+}
+
+//go:noinline
 func hydrateForInitialRows(
 	ctx context.Context,
 	sc *scopeCursor,
@@ -3401,59 +3219,34 @@ func hydrateForInitialRows(
 		rowScope := scope + ":K:" + escKey
 		rowOpen, ok := idx.openMarkers[rowScope]
 		if !ok {
-			// Fallback: rebuild entire list cleanly in place if SSR keys diverged.
-			for j := 0; j < i; j++ {
-				if out[j] != nil && out[j].owner != nil {
-					out[j].owner.Dispose()
-				}
-			}
-			err := newHydrateMismatch(rowScope, "for-row-marker", "missing", "missing ForRow marker "+rowScope)
-			sc.rt.reportError(ctx, err)
-			reportWasmHydrationFallback(ctx, sc.rt, rowScope, "for-row-marker", "missing", err)
-			removeBetweenMarkers(openC, closeC)
-			return batchCreateForRows(ctx, sc.rt, parentOwner, parent, closeC, false, fn, specs, true)
+			return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
+				rowScope, "for-row-marker", "missing", "missing ForRow marker "+rowScope)
 		}
 
 		// Verify rowOpen appears in DOM order between prevBoundary and closeC.
 		foundInOrder := false
-		for cur := prevBoundary.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
+		for cur := prevBoundary.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
 			if cur.Equal(rowOpen) {
 				foundInOrder = true
 				break
 			}
 		}
 		if !foundInOrder {
-			for j := 0; j < i; j++ {
-				if out[j] != nil && out[j].owner != nil {
-					out[j].owner.Dispose()
-				}
-			}
-			err := newHydrateMismatch(rowScope, "for-row-marker", "out-of-order", "out-of-order ForRow marker "+rowScope)
-			sc.rt.reportError(ctx, err)
-			reportWasmHydrationFallback(ctx, sc.rt, rowScope, "for-row-marker", "out-of-order", err)
-			removeBetweenMarkers(openC, closeC)
-			return batchCreateForRows(ctx, sc.rt, parentOwner, parent, closeC, false, fn, specs, true)
+			return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
+				rowScope, "for-row-marker", "out-of-order", "out-of-order ForRow marker "+rowScope)
 		}
 
 		rowClose := findClosingCommentAfter(rowOpen, closeMarkerText, closeC)
-		if rowClose.IsUndefined() || rowClose.IsNull() {
-			for j := 0; j < i; j++ {
-				if out[j] != nil && out[j].owner != nil {
-					out[j].owner.Dispose()
-				}
-			}
-			err := newHydrateMismatch(rowScope, "for-row-close-marker", "missing", "missing closing ForRow marker "+rowScope)
-			sc.rt.reportError(ctx, err)
-			reportWasmHydrationFallback(ctx, sc.rt, rowScope, "for-row-close-marker", "missing", err)
-			removeBetweenMarkers(openC, closeC)
-			return batchCreateForRows(ctx, sc.rt, parentOwner, parent, closeC, false, fn, specs, true)
+		if jsNil(rowClose) {
+			return fallbackRebuildForRows(ctx, sc.rt, parentOwner, parent, openC, closeC, fn, specs, out, i,
+				rowScope, "for-row-close-marker", "missing", "missing closing ForRow marker "+rowScope)
 		}
 
 		// Remove any stale leading or interstitial DOM nodes between prevBoundary and rowOpen.
 		if !prevBoundary.Get("nextSibling").Equal(rowOpen) {
 			removeBetweenMarkers(prevBoundary, rowOpen)
 		}
-		if !prevRowClose.IsUndefined() && !prevRowClose.IsNull() {
+		if !jsNil(prevRowClose) {
 			parent.Call("removeChild", prevRowClose)
 			prevRowClose = js.Undefined()
 		}
@@ -3481,7 +3274,7 @@ func hydrateForInitialRows(
 			}
 			out[i] = &rowSlab[i]
 		} else {
-			if !firstRowNode.IsUndefined() && !firstRowNode.IsNull() && !firstRowNode.Equal(rowClose) && firstRowNode.Get("nextSibling").Equal(rowClose) {
+			if !jsNil(firstRowNode) && !firstRowNode.Equal(rowClose) && firstRowNode.Get("nextSibling").Equal(rowClose) {
 				rowSlab[i] = mountedForRow{
 					key:         key,
 					owner:       ro,
@@ -3514,13 +3307,14 @@ func hydrateForInitialRows(
 	if !prevBoundary.Get("nextSibling").Equal(closeC) {
 		removeBetweenMarkers(prevBoundary, closeC)
 	}
-	if !prevRowClose.IsUndefined() && !prevRowClose.IsNull() {
+	if !jsNil(prevRowClose) {
 		parent.Call("removeChild", prevRowClose)
 	}
 
 	return out
 }
 
+//go:noinline
 func (sc *scopeCursor) hydrateErrorBoundary(ctx context.Context, n *view.ErrorBoundaryNode, isLast bool) error {
 	scope := sc.nextScope()
 	if n.Child == nil {
@@ -3667,6 +3461,7 @@ func (sc *scopeCursor) hydrateErrorBoundary(ctx context.Context, n *view.ErrorBo
 	return initialHydrateErr
 }
 
+//go:noinline
 func (sc *scopeCursor) hydrateAwait(ctx context.Context, n *view.AwaitNode, isLast bool) error {
 	if n == nil || n.Poll == nil {
 		return nil
@@ -3755,27 +3550,14 @@ func (sc *scopeCursor) hydrateAwait(ctx context.Context, n *view.AwaitNode, isLa
 			prevValid := sc.cursorValid
 			prevSawText := sc.sawText
 			sc.cur = openC.Get("nextSibling")
-			sc.cursorValid = !sc.cur.IsUndefined() && !sc.cur.IsNull()
+			sc.cursorValid = !jsNil(sc.cur)
 			sc.sawText = false
 			hErr := sc.hydrateNode(subCtx, resolved, true)
 			sc.cur = prevCur
 			sc.cursorValid = prevValid
 			sc.sawText = prevSawText
 			if hErr != nil {
-				sc.rt.reportError(subCtx, hErr)
-				reportWasmHydrationFallback(subCtx, sc.rt, awKey, "", "", hErr)
-				if subOwner != nil {
-					subOwner.Dispose()
-				}
-				removeBetweenMarkers(openC, closeC)
-				if parentOwner != nil {
-					subOwner = parentOwner.NewChild()
-				} else {
-					_, subOwner = rx.NewRootContext(ctx)
-				}
-				subCtx = rx.WithOwner(ctx, subOwner)
-				p := closeC.Get("parentNode")
-				subRange, _ = mountNode(subCtx, sc.rt, p, closeC, resolved)
+				subOwner, subRange = hydrateFallbackRemount(ctx, sc.rt, parentOwner, subOwner, openC, closeC, awKey, hErr, func(context.Context) view.Node { return resolved })
 			} else {
 				subRange = collectNodesBetween(openC, closeC)
 			}
@@ -3873,6 +3655,7 @@ func cleanupStreamHydrators(rt *wasmRuntime) {
 	streamHydratorsMu.Unlock()
 }
 
+//go:noinline
 func (sc *scopeCursor) hydrateSuspense(ctx context.Context, n *view.SuspenseNode, isLast bool) error {
 	scope := sc.nextScope()
 	if n.Child == nil {
@@ -3884,12 +3667,12 @@ func (sc *scopeCursor) hydrateSuspense(ctx context.Context, n *view.SuspenseNode
 	var susID string
 	var susEl js.Value
 	if hasMarkers {
-		for cur := openC.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
+		for cur := openC.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
 			if jsInt(cur.Get("nodeType")) == 1 {
 				if attr := cur.Call("getAttribute", "data-fw-suspense"); attr.Type() == js.TypeString {
 					if id := attr.String(); id != "" {
 						if sc.sess.idx != nil {
-							if el, ok := sc.sess.idx.suspense[id]; ok && !el.IsUndefined() && !el.IsNull() {
+							if el, ok := sc.sess.idx.suspense[id]; ok && !jsNil(el) {
 								susID = id
 								susEl = el
 							} else {
@@ -3907,14 +3690,14 @@ func (sc *scopeCursor) hydrateSuspense(ctx context.Context, n *view.SuspenseNode
 		}
 	}
 
-	if susID != "" && !susEl.IsUndefined() && !susEl.IsNull() {
+	if susID != "" && !jsNil(susEl) {
 		parentOwner, _ := rx.OwnerFromContext(ctx)
 		registerChunkHydrator(sc.rt, susID, func() {
 			if parentOwner != nil && parentOwner.Disposed() {
 				return
 			}
 			p := closeC.Get("parentNode")
-			if p.IsUndefined() || p.IsNull() {
+			if jsNil(p) {
 				return
 			}
 			chunkIdx := buildRangeDOMIndex(sc.rt, openC, closeC)
@@ -3939,19 +3722,7 @@ func (sc *scopeCursor) hydrateSuspense(ctx context.Context, n *view.SuspenseNode
 				cursorValid: true,
 			}
 			if err := sub.hydrateNode(childCtx, n.Child(childCtx), true); err != nil {
-				sc.rt.reportError(childCtx, err)
-				reportWasmHydrationFallback(childCtx, sc.rt, scope, "", "", err)
-				if childOwner != nil {
-					childOwner.Dispose()
-				}
-				removeBetweenMarkers(openC, closeC)
-				if parentOwner != nil {
-					childOwner = parentOwner.NewChild()
-				} else {
-					_, childOwner = rx.NewRootContext(ctx)
-				}
-				childCtx = rx.WithOwner(ctx, childOwner)
-				_, _ = mountNode(childCtx, sc.rt, p, closeC, n.Child(childCtx))
+				_, _ = hydrateFallbackRemount(ctx, sc.rt, parentOwner, childOwner, openC, closeC, scope, err, n.Child)
 			}
 		})
 		if parentOwner != nil {
@@ -3973,10 +3744,10 @@ func (sc *scopeCursor) hydrateSuspense(ctx context.Context, n *view.SuspenseNode
 // Streaming SSR MutationObserver
 
 func applyStreamScriptNode(rt *wasmRuntime, node js.Value) bool {
-	if node.IsUndefined() || node.IsNull() || jsInt(node.Get("nodeType")) != 1 {
+	if jsNil(node) || jsInt(node.Get("nodeType")) != 1 {
 		return false
 	}
-	if strings.ToUpper(jsString(node.Get("tagName"))) != "SCRIPT" {
+	if !eqFoldASCII(jsString(node.Get("tagName")), "script") {
 		return false
 	}
 	if id := jsString(node.Call("getAttribute", "data-fw-css-chunk")); id != "" {
@@ -3997,11 +3768,11 @@ func applyStreamScriptNode(rt *wasmRuntime, node js.Value) bool {
 }
 
 func applyExistingStreamScripts(rt *wasmRuntime) {
-	if rt == nil || rt.js.doc.IsUndefined() || rt.js.doc.IsNull() {
+	if rt == nil || jsNil(rt.js.doc) {
 		return
 	}
 	scripts := rt.js.doc.Call("querySelectorAll", "script[data-fw-css-chunk], script[data-fw-res]")
-	if scripts.IsUndefined() || scripts.IsNull() {
+	if jsNil(scripts) {
 		return
 	}
 	n := jsInt(scripts.Get("length"))
@@ -4011,7 +3782,7 @@ func applyExistingStreamScripts(rt *wasmRuntime) {
 }
 
 func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
-	if !rt.js.win.IsUndefined() && !rt.js.win.IsNull() {
+	if !jsNil(rt.js.win) {
 		if disconnectPre := rt.js.win.Get("__FW_DISCONNECT_STREAM_SWAP__"); disconnectPre.Type() == js.TypeFunction {
 			disconnectPre.Invoke()
 		}
@@ -4019,7 +3790,7 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 
 	doc := rt.js.doc
 	body := doc.Get("body")
-	if body.IsUndefined() || body.IsNull() {
+	if jsNil(body) {
 		return
 	}
 
@@ -4028,15 +3799,15 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 	}
 
 	applyTemplate := func(node js.Value) {
-		if node.IsUndefined() || node.IsNull() || jsInt(node.Get("nodeType")) != 1 {
+		if jsNil(node) || jsInt(node.Get("nodeType")) != 1 {
 			return
 		}
-		if strings.ToUpper(jsString(node.Get("tagName"))) != "TEMPLATE" {
+		if !eqFoldASCII(jsString(node.Get("tagName")), "template") {
 			return
 		}
 		if id := jsString(node.Call("getAttribute", "data-fw-chunk")); id != "" {
 			target := doc.Call("querySelector", `[data-fw-suspense="`+escapeAttrSelector(id)+`"]`)
-			if !target.IsUndefined() && !target.IsNull() {
+			if !jsNil(target) {
 				content := node.Get("content")
 				target.Call("replaceWith", content)
 				invokeChunkHydrator(rt, id)
@@ -4048,7 +3819,7 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 		}
 		if id := jsString(node.Call("getAttribute", "data-fw-err")); id != "" {
 			target := doc.Call("querySelector", `[data-fw-suspense="`+escapeAttrSelector(id)+`"]`)
-			if !target.IsUndefined() && !target.IsNull() {
+			if !jsNil(target) {
 				target.Set("textContent", "Error loading content")
 			}
 			unregisterChunkHydrator(rt, id)
@@ -4076,7 +3847,7 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 	// subtree:false avoids firing Wasm callbacks on normal app DOM updates inside #app.
 	hasPendingSuspense := func() bool {
 		q := doc.Call("querySelector", "[data-fw-suspense]")
-		return !q.IsUndefined() && !q.IsNull()
+		return !jsNil(q)
 	}
 	isStillLoading := func() bool {
 		return jsString(doc.Get("readyState")) == "loading"
@@ -4089,7 +3860,7 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 	}
 
 	moCtor := rt.js.global.Get("MutationObserver")
-	if moCtor.IsUndefined() || moCtor.IsNull() {
+	if jsNil(moCtor) {
 		rt.rootOwner.OnCleanup(func() {
 			cleanupStreamHydrators(rt)
 		})
@@ -4104,7 +3875,7 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 			return
 		}
 		disconnected = true
-		if !observer.IsUndefined() && !observer.IsNull() {
+		if !jsNil(observer) {
 			observer.Call("disconnect")
 		}
 	}
@@ -4161,7 +3932,7 @@ func applyCSSChunkJSON(rt *wasmRuntime, raw string) {
 			}
 		}()
 		arr = rt.js.jsonObj.Call("parse", raw)
-		ok = !arr.IsUndefined() && !arr.IsNull()
+		ok = !jsNil(arr)
 	}()
 	if !ok {
 		return
@@ -4180,7 +3951,7 @@ func applyCSSChunkJSON(rt *wasmRuntime, raw string) {
 
 func collectNodesBetween(openC, closeC js.Value) mountedRange {
 	var mr mountedRange
-	for cur := openC.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
+	for cur := openC.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); cur = cur.Get("nextSibling") {
 		mr.nodes = append(mr.nodes, cur)
 	}
 	return mr
@@ -4188,10 +3959,10 @@ func collectNodesBetween(openC, closeC js.Value) mountedRange {
 
 func removeBetweenMarkers(openC, closeC js.Value) {
 	p := openC.Get("parentNode")
-	if p.IsUndefined() || p.IsNull() {
+	if jsNil(p) {
 		return
 	}
-	for cur := openC.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(closeC); {
+	for cur := openC.Get("nextSibling"); !jsNil(cur) && !cur.Equal(closeC); {
 		next := cur.Get("nextSibling")
 		p.Call("removeChild", cur)
 		cur = next
@@ -4199,7 +3970,7 @@ func removeBetweenMarkers(openC, closeC js.Value) {
 }
 
 func findClosingCommentAfter(startNode js.Value, closeText string, limitNode js.Value) js.Value {
-	for cur := startNode.Get("nextSibling"); !cur.IsUndefined() && !cur.IsNull() && !cur.Equal(limitNode); cur = cur.Get("nextSibling") {
+	for cur := startNode.Get("nextSibling"); !jsNil(cur) && !cur.Equal(limitNode); cur = cur.Get("nextSibling") {
 		if jsInt(cur.Get("nodeType")) == 8 && jsString(cur.Get("nodeValue")) == closeText {
 			return cur
 		}
@@ -4208,11 +3979,11 @@ func findClosingCommentAfter(startNode js.Value, closeText string, limitNode js.
 }
 
 func removeDOMNode(n js.Value) {
-	if n.IsUndefined() || n.IsNull() {
+	if jsNil(n) {
 		return
 	}
 	p := n.Get("parentNode")
-	if !p.IsUndefined() && !p.IsNull() {
+	if !jsNil(p) {
 		p.Call("removeChild", n)
 	}
 }

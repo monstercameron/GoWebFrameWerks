@@ -3,57 +3,88 @@ package app
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
 
-func hydrateIsRCDATAOrRAWTEXTTag(tag string) bool {
-	switch len(tag) {
-	case 5:
-		return hydrateEqualFoldASCII(tag, "title") || hydrateEqualFoldASCII(tag, "style")
-	case 6:
-		return hydrateEqualFoldASCII(tag, "option") || hydrateEqualFoldASCII(tag, "script")
-	case 8:
-		return hydrateEqualFoldASCII(tag, "textarea")
-	default:
-		return false
-	}
-}
+var (
+	validTagByte = func() [256]uint8 {
+		var t [256]uint8
+		for c := 'a'; c <= 'z'; c++ {
+			t[c] = 3
+		}
+		for c := 'A'; c <= 'Z'; c++ {
+			t[c] = 3
+		}
+		for c := '0'; c <= '9'; c++ {
+			t[c] = 1
+		}
+		t['-'] = 1
+		return t
+	}()
 
-func hydrateIsVoidTag(tag string) bool {
-	switch len(tag) {
-	case 2:
-		return hydrateEqualFoldASCII(tag, "br") || hydrateEqualFoldASCII(tag, "hr")
-	case 3:
-		return hydrateEqualFoldASCII(tag, "col") || hydrateEqualFoldASCII(tag, "img") || hydrateEqualFoldASCII(tag, "wbr")
-	case 4:
-		return hydrateEqualFoldASCII(tag, "area") || hydrateEqualFoldASCII(tag, "base") || hydrateEqualFoldASCII(tag, "link") || hydrateEqualFoldASCII(tag, "meta")
-	case 5:
-		return hydrateEqualFoldASCII(tag, "embed") || hydrateEqualFoldASCII(tag, "input") || hydrateEqualFoldASCII(tag, "param") || hydrateEqualFoldASCII(tag, "track")
-	case 6:
-		return hydrateEqualFoldASCII(tag, "source")
-	default:
-		return false
-	}
-}
+	validAttrByte = func() [256]uint8 {
+		var t [256]uint8
+		for c := 'a'; c <= 'z'; c++ {
+			t[c] = 3
+		}
+		for c := 'A'; c <= 'Z'; c++ {
+			t[c] = 3
+		}
+		for c := '0'; c <= '9'; c++ {
+			t[c] = 1
+		}
+		t['_'] = 3
+		t[':'] = 3
+		t['.'] = 1
+		t['-'] = 1
+		return t
+	}()
+)
 
-func hydrateIsValidHTMLTag(tag string) bool {
-	if len(tag) == 0 {
-		return false
-	}
-	c0 := tag[0]
-	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) {
+func isValidTagASCII(tag string) bool {
+	if len(tag) == 0 || validTagByte[tag[0]]&2 == 0 {
 		return false
 	}
 	for i := 1; i < len(tag); i++ {
-		c := tag[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+		if validTagByte[tag[i]] == 0 {
 			return false
 		}
 	}
 	return true
 }
 
+func isValidAttrASCII(name string) bool {
+	if len(name) == 0 || validAttrByte[name[0]]&2 == 0 {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if validAttrByte[name[i]] == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+//go:noinline
+func eqFoldASCII(a, lowerB string) bool {
+	if len(a) != len(lowerB) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		c := a[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerB[i] {
+			return false
+		}
+	}
+	return true
+}
+
+//go:noinline
 func hydrateEqualFoldASCII(a, b string) bool {
 	if len(a) != len(b) {
 		return false
@@ -75,6 +106,140 @@ func hydrateEqualFoldASCII(a, b string) bool {
 		}
 	}
 	return true
+}
+
+func isBlockedAttrFast(name string) bool {
+	// Precondition: name passed isValidAttrASCII (len > 0, no spaces/controls).
+	c0 := name[0]
+	if c0 == 'o' || c0 == 'O' {
+		return len(name) >= 2 && (name[1] == 'n' || name[1] == 'N')
+	}
+	if c0 == 's' || c0 == 'S' {
+		return len(name) == 6 && (name == "srcdoc" || eqFoldASCII(name, "srcdoc"))
+	}
+	return false
+}
+
+func isClassAttrFast(name string) bool {
+	return len(name) == 5 && (name == "class" || ((name[0] == 'c' || name[0] == 'C') && eqFoldASCII(name, "class")))
+}
+
+func isStyleAttrFast(name string) bool {
+	return len(name) == 5 && (name == "style" || ((name[0] == 's' || name[0] == 'S') && eqFoldASCII(name, "style")))
+}
+
+func hasUpperASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+func isURLAttrLower(name string) bool {
+	switch name {
+	case "src", "href", "cite", "action", "poster", "xlink:href", "formaction":
+		return true
+	default:
+		return false
+	}
+}
+
+//go:noinline
+func isURLAttrSlow(name string) bool {
+	if len(name) > 10 || !hasUpperASCII(name) {
+		return false
+	}
+	var buf [10]byte
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	return isURLAttrLower(string(buf[:len(name)]))
+}
+
+func isURLAttrFast(name string) bool {
+	if isURLAttrLower(name) {
+		return true
+	}
+	return len(name) >= 3 && len(name) <= 10 && isURLAttrSlow(name)
+}
+
+func isVoidHTMLTagLower(tag string) bool {
+	switch tag {
+	case "br", "hr", "img", "col", "wbr", "meta", "link", "area", "base",
+		"input", "embed", "param", "track", "source":
+		return true
+	default:
+		return false
+	}
+}
+
+//go:noinline
+func isVoidHTMLTagSlow(tag string) bool {
+	if len(tag) > 6 || !hasUpperASCII(tag) {
+		return false
+	}
+	var buf [6]byte
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	return isVoidHTMLTagLower(string(buf[:len(tag)]))
+}
+
+func isVoidHTMLTag(tag string) bool {
+	if isVoidHTMLTagLower(tag) {
+		return true
+	}
+	return len(tag) >= 2 && len(tag) <= 6 && isVoidHTMLTagSlow(tag)
+}
+
+func hydrateIsRCDATAOrRAWTEXTTagLower(tag string) bool {
+	switch tag {
+	case "title", "style", "option", "script", "textarea":
+		return true
+	default:
+		return false
+	}
+}
+
+//go:noinline
+func hydrateIsRCDATAOrRAWTEXTTagSlow(tag string) bool {
+	if len(tag) > 8 || !hasUpperASCII(tag) {
+		return false
+	}
+	var buf [8]byte
+	for i := 0; i < len(tag); i++ {
+		c := tag[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	return hydrateIsRCDATAOrRAWTEXTTagLower(string(buf[:len(tag)]))
+}
+
+func hydrateIsRCDATAOrRAWTEXTTag(tag string) bool {
+	if hydrateIsRCDATAOrRAWTEXTTagLower(tag) {
+		return true
+	}
+	return len(tag) >= 5 && len(tag) <= 8 && hydrateIsRCDATAOrRAWTEXTTagSlow(tag)
+}
+
+func hydrateIsVoidTag(tag string) bool {
+	return isVoidHTMLTag(tag)
+}
+
+func hydrateIsValidHTMLTag(tag string) bool {
+	return isValidTagASCII(tag)
 }
 
 // isStaticSubtree reports whether node and all of its descendants contain zero
@@ -147,6 +312,9 @@ func intMatchesASCII(v int, s string) bool {
 	if len(s) == 0 {
 		return false
 	}
+	if v >= 0 && v < 10 {
+		return len(s) == 1 && s[0] == byte('0'+v)
+	}
 	var buf [24]byte
 	b := strconv.AppendInt(buf[:0], int64(v), 10)
 	if len(b) != len(s) {
@@ -158,6 +326,68 @@ func intMatchesASCII(v int, s string) bool {
 		}
 	}
 	return true
+}
+
+func appendScopePrefix(dst []byte, forScope, keyEsc string) []byte {
+	dst = append(dst[:0], forScope...)
+	dst = append(dst, ':', 'K', ':')
+	dst = append(dst, keyEsc...)
+	dst = append(dst, '.')
+	return dst
+}
+
+func matchDigitsAt(s string, pos int, idx int32) (int, bool) {
+	if idx >= 0 && idx < 10 {
+		if pos < len(s) && s[pos] == byte('0'+idx) {
+			return pos + 1, true
+		}
+		return 0, false
+	}
+	var numBuf [16]byte
+	num := strconv.AppendInt(numBuf[:0], int64(idx), 10)
+	if pos+len(num) > len(s) {
+		return 0, false
+	}
+	for i := 0; i < len(num); i++ {
+		if s[pos+i] != num[i] {
+			return 0, false
+		}
+	}
+	return pos + len(num), true
+}
+
+// matchScopeCommentPrefix verifies html[pos:endPos] starts with
+// "<!--" + leadByte + rowPrefix + idx + "-->" with zero heap allocations.
+func matchScopeCommentPrefix(html string, pos, endPos int, leadByte byte, rowPrefix string, idx int32) (int, bool) {
+	pLen := len(rowPrefix)
+	if pos+5+pLen+4 > endPos {
+		return 0, false
+	}
+	if html[pos] != '<' || html[pos+1] != '!' || html[pos+2] != '-' || html[pos+3] != '-' || html[pos+4] != leadByte {
+		return 0, false
+	}
+	p := pos + 5
+	if html[p:p+pLen] != rowPrefix {
+		return 0, false
+	}
+	p += pLen
+	p, ok := matchDigitsAt(html[:endPos], p, idx)
+	if !ok || p+3 > endPos {
+		return 0, false
+	}
+	if html[p] != '-' || html[p+1] != '-' || html[p+2] != '>' {
+		return 0, false
+	}
+	return p + 3, true
+}
+
+func equalsScopePrefix(val, rowPrefix string, idx int32) bool {
+	pLen := len(rowPrefix)
+	if len(val) <= pLen || val[:pLen] != rowPrefix {
+		return false
+	}
+	end, ok := matchDigitsAt(val, pLen, idx)
+	return ok && end == len(val)
 }
 
 // matchScopeComment verifies html[pos:endPos] starts with
@@ -241,7 +471,11 @@ func matchOpenTag(html string, pos, endPos int, wantTag string) (attrStart, attr
 	}
 	i := pos + 1
 	tlen := len(wantTag)
-	if i+tlen > endPos || !hydrateEqualFoldASCII(html[i:i+tlen], wantTag) {
+	if i+tlen > endPos {
+		return 0, 0, 0, false
+	}
+	gotTag := html[i : i+tlen]
+	if gotTag != wantTag && !hydrateEqualFoldASCII(gotTag, wantTag) {
 		return 0, 0, 0, false
 	}
 	i += tlen
@@ -279,9 +513,9 @@ func matchOpenTag(html string, pos, endPos int, wantTag string) (attrStart, attr
 	return 0, 0, 0, false
 }
 
-// attrSpanHasDataFWParts checks whether an HTML open tag's attribute span contains
-// data-fw="<forScope>:K:<keyEsc>.<idx>" outside quoted attribute values with zero allocations.
-func attrSpanHasDataFWParts(attrSpan, forScope, keyEsc string, idx int32) bool {
+// findAttrValue returns the value of an attribute matching wantName in attrSpan
+// (outside quoted values), with zero allocations.
+func findAttrValue(attrSpan, wantName string) (string, bool) {
 	n := len(attrSpan)
 	i := 0
 	for i < n {
@@ -326,12 +560,26 @@ func attrSpanHasDataFWParts(attrSpan, forScope, keyEsc string, idx int32) bool {
 				}
 				val = attrSpan[vStart:i]
 			}
-			if name == "data-fw" && equalsScopeParts(val, forScope, keyEsc, idx) {
-				return true
+			if name == wantName {
+				return val, true
 			}
 		}
 	}
-	return false
+	return "", false
+}
+
+// attrSpanHasDataFWPrefix checks whether an HTML open tag's attribute span contains
+// data-fw="<rowPrefix><idx>" outside quoted attribute values with zero allocations.
+func attrSpanHasDataFWPrefix(attrSpan, rowPrefix string, idx int32) bool {
+	val, ok := findAttrValue(attrSpan, "data-fw")
+	return ok && equalsScopePrefix(val, rowPrefix, idx)
+}
+
+// attrSpanHasDataFWParts checks whether an HTML open tag's attribute span contains
+// data-fw="<forScope>:K:<keyEsc>.<idx>" outside quoted attribute values with zero allocations.
+func attrSpanHasDataFWParts(attrSpan, forScope, keyEsc string, idx int32) bool {
+	val, ok := findAttrValue(attrSpan, "data-fw")
+	return ok && equalsScopeParts(val, forScope, keyEsc, idx)
 }
 
 // matchCloseTag verifies html[pos:endPos] begins with </tag> and returns the index after '>'.
@@ -341,10 +589,17 @@ func matchCloseTag(html string, pos, endPos int, wantTag string) (int, bool) {
 	}
 	i := pos + 2
 	tlen := len(wantTag)
-	if i+tlen >= endPos || !hydrateEqualFoldASCII(html[i:i+tlen], wantTag) {
+	if i+tlen >= endPos {
+		return 0, false
+	}
+	gotTag := html[i : i+tlen]
+	if gotTag != wantTag && !hydrateEqualFoldASCII(gotTag, wantTag) {
 		return 0, false
 	}
 	i += tlen
+	if html[i] == '>' {
+		return i + 1, true
+	}
 	for i < endPos && (html[i] == ' ' || html[i] == '\t' || html[i] == '\n' || html[i] == '\r') {
 		i++
 	}
@@ -385,7 +640,7 @@ func skipToClosingTag(html string, pos, endPos int, targetTag string) int {
 				return -1
 			}
 			pos = i + gt + 1
-			if hydrateEqualFoldASCII(closeTag, targetTag) {
+			if closeTag == targetTag || hydrateEqualFoldASCII(closeTag, targetTag) {
 				depth--
 				if depth == 0 {
 					return pos
@@ -422,7 +677,7 @@ func skipToClosingTag(html string, pos, endPos int, targetTag string) int {
 			i++
 		}
 		pos = i
-		if hydrateEqualFoldASCII(openTag, targetTag) && !hydrateIsVoidTag(openTag) {
+		if (openTag == targetTag || hydrateEqualFoldASCII(openTag, targetTag)) && !isVoidHTMLTag(openTag) {
 			depth++
 		}
 	}
@@ -436,103 +691,100 @@ func unescapeInnerHTMLText(s string) string {
 	if firstAmp < 0 {
 		return s
 	}
-	var b strings.Builder
-	b.Grow(len(s))
-	b.WriteString(s[:firstAmp])
+	return unescapeInnerHTMLTextSlow(s, firstAmp)
+}
+
+//go:noinline
+func unescapeInnerHTMLTextSlow(s string, firstAmp int) string {
+	buf := make([]byte, 0, len(s))
+	buf = append(buf, s[:firstAmp]...)
 	i := firstAmp
 	for i < len(s) {
 		if s[i] != '&' {
 			next := strings.IndexByte(s[i:], '&')
 			if next < 0 {
-				b.WriteString(s[i:])
+				buf = append(buf, s[i:]...)
 				break
 			}
-			b.WriteString(s[i : i+next])
+			buf = append(buf, s[i:i+next]...)
 			i += next
 			continue
 		}
 		semi := strings.IndexByte(s[i:], ';')
 		if semi > 1 && semi <= 10 {
 			ent := s[i+1 : i+semi]
+			var repl byte
 			switch ent {
 			case "amp":
-				b.WriteByte('&')
-				i += semi + 1
-				continue
+				repl = '&'
 			case "lt":
-				b.WriteByte('<')
-				i += semi + 1
-				continue
+				repl = '<'
 			case "gt":
-				b.WriteByte('>')
-				i += semi + 1
-				continue
+				repl = '>'
 			case "quot":
-				b.WriteByte('"')
-				i += semi + 1
-				continue
+				repl = '"'
 			case "apos", "#39", "#x27", "#X27":
-				b.WriteByte('\'')
+				repl = '\''
+			case "nbsp":
+				buf = append(buf, "\u00a0"...)
 				i += semi + 1
 				continue
-			case "nbsp":
-				b.WriteString("\u00a0")
+			}
+			if repl != 0 {
+				buf = append(buf, repl)
 				i += semi + 1
 				continue
 			}
 			if len(ent) > 1 && ent[0] == '#' {
-				var code uint64
-				var err error
+				base := 10
+				numStr := ent[1:]
 				if len(ent) > 2 && (ent[1] == 'x' || ent[1] == 'X') {
-					code, err = strconv.ParseUint(ent[2:], 16, 32)
-				} else {
-					code, err = strconv.ParseUint(ent[1:], 10, 32)
+					base = 16
+					numStr = ent[2:]
 				}
-				if err == nil && code > 0 && code <= 0x10FFFF {
-					b.WriteRune(rune(code))
+				if code, err := strconv.ParseUint(numStr, base, 32); err == nil && code > 0 && code <= 0x10FFFF {
+					buf = utf8.AppendRune(buf, rune(code))
 					i += semi + 1
 					continue
 				}
 			}
 		}
-		b.WriteByte('&')
+		buf = append(buf, '&')
 		i++
 	}
-	return b.String()
+	return string(buf)
+}
+
+func isUnescapedQueryByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+		c == '-' || c == '_' || c == '.' || c == '~'
 }
 
 // escapeQueryKey matches net/url.QueryEscape encoding for hydration key lookup
 // without importing net/url. Uses a zero-allocation fast path for safe ASCII keys.
 func escapeQueryKey(s string) string {
-	needsEscape := false
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '-' || c == '_' || c == '.' || c == '~') {
-			needsEscape = true
-			break
+		if !isUnescapedQueryByte(s[i]) {
+			return escapeQueryKeySlow(s, i)
 		}
 	}
-	if !needsEscape {
-		return s
-	}
+	return s
+}
+
+//go:noinline
+func escapeQueryKeySlow(s string, first int) string {
 	const hex = "0123456789ABCDEF"
-	var b strings.Builder
-	b.Grow(len(s) + 8)
-	for i := 0; i < len(s); i++ {
+	buf := make([]byte, 0, len(s)+8)
+	buf = append(buf, s[:first]...)
+	for i := first; i < len(s); i++ {
 		c := s[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '-' || c == '_' || c == '.' || c == '~' {
-			b.WriteByte(c)
-			continue
+		if isUnescapedQueryByte(c) {
+			buf = append(buf, c)
+		} else if c == ' ' {
+			buf = append(buf, '+')
+		} else {
+			buf = append(buf, '%', hex[c>>4], hex[c&0x0f])
 		}
-		if c == ' ' {
-			b.WriteByte('+')
-			continue
-		}
-		b.WriteByte('%')
-		b.WriteByte(hex[c>>4])
-		b.WriteByte(hex[c&0x0f])
 	}
-	return b.String()
+	return string(buf)
 }

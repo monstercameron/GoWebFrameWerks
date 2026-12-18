@@ -44,6 +44,8 @@ function parseArgs(argv) {
       opts.runs = Number.parseInt(argv[++i], 10);
     } else if (arg.startsWith("--target=")) {
       opts.target = arg.slice("--target=".length);
+    } else if (arg === "--target" && i + 1 < argv.length) {
+      opts.target = argv[++i];
     } else if (arg.startsWith("--warmups=")) {
       opts.warmups = Number.parseInt(arg.slice("--warmups=".length), 10);
     } else if (arg.startsWith("--iterations=")) {
@@ -52,6 +54,8 @@ function parseArgs(argv) {
       opts.scenario = arg.slice("--scenario=".length);
     } else if (arg.startsWith("--out=")) {
       opts.outPath = path.resolve(arg.slice("--out=".length));
+    } else if (arg === "--out" && i + 1 < argv.length) {
+      opts.outPath = path.resolve(argv[++i]);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -113,7 +117,53 @@ function summarizeSeries(rawValues) {
     iqr: round3(iqr),
     spread: round3(spread),
     spreadPct,
+    relSpreadPct: spreadPct,
     iqrPct
+  };
+}
+
+function buildSpreadMeta(stats, runCount, metric) {
+  if (!stats) return null;
+  return {
+    runs: runCount,
+    ...(metric ? { metric } : {}),
+    min: stats.min,
+    median: stats.median,
+    max: stats.max,
+    iqr: stats.iqr,
+    relSpreadPct: stats.spreadPct,
+    iqrPct: stats.iqrPct,
+    values: stats.runs
+  };
+}
+
+function aggregateTargetReports(runReports, key, scenarioNames) {
+  const firstTarget = runReports[0]?.[key];
+  if (!firstTarget || typeof firstTarget !== "object") return null;
+  const aggScenarios = {};
+  for (const name of scenarioNames) {
+    const entries = runReports.map((r) => r?.[key]?.scenarios?.[name]).filter(Boolean);
+    if (entries.length === 0) continue;
+    const base = entries[0];
+    const medStats = summarizeSeries(entries.map((e) => e.median));
+    const p95Stats = summarizeSeries(entries.map((e) => e.p95));
+    const meanStats = summarizeSeries(entries.map((e) => e.mean));
+    const minStats = summarizeSeries(entries.map((e) => e.min));
+    const maxStats = summarizeSeries(entries.map((e) => e.max));
+    aggScenarios[name] = {
+      median: medStats ? medStats.median : base.median,
+      p95: p95Stats ? p95Stats.median : base.p95,
+      mean: meanStats ? meanStats.median : base.mean,
+      min: minStats ? minStats.min : base.min,
+      max: maxStats ? maxStats.max : base.max,
+      samples: entries.flatMap((e) => (Array.isArray(e.samples) ? e.samples : [])),
+      domNodes: base.domNodes,
+      checksum: base.checksum
+    };
+  }
+  return {
+    ...firstTarget,
+    scenarios: aggScenarios
   };
 }
 
@@ -177,7 +227,10 @@ function aggregateRuns(runReports, opts) {
   const hasVanilla = runReports.every((r) => Boolean(r.vanilla));
 
   const scenarios = {};
+  const comparison = {};
+  const sanityWarnings = [];
   let parityPassedCount = 0;
+  let allComparisonPassed = true;
   let highConfidenceCount = 0;
   let mediumConfidenceCount = 0;
   let lowConfidenceCount = 0;
@@ -192,8 +245,11 @@ function aggregateRuns(runReports, opts) {
     });
 
     const fwMs = summarizeSeries(entries.map((e) => e.fwMedianMs));
+    const fwP95Ms = summarizeSeries(entries.map((e) => e.fwP95Ms));
     const reactMs = summarizeSeries(entries.map((e) => e.reactMedianMs));
+    const reactP95Ms = summarizeSeries(entries.map((e) => e.reactP95Ms));
     const vanillaMs = hasVanilla ? summarizeSeries(entries.map((e) => e.vanillaMedianMs)) : null;
+    const vanillaP95Ms = hasVanilla ? summarizeSeries(entries.map((e) => e.vanillaP95Ms)) : null;
     const speedupRatio = summarizeSeries(entries.map((e) => e.speedupRatio).filter((v) => v != null && v > 0));
     const fwVsVanillaRatio = hasVanilla
       ? summarizeSeries(entries.map((e) => e.fwVsVanillaRatio).filter((v) => v != null && v > 0))
@@ -202,12 +258,14 @@ function aggregateRuns(runReports, opts) {
     const domParityAllRuns = entries.every((e) => e.domParity === true);
     if (domParityAllRuns) parityPassedCount++;
 
-    const primaryMetric = fwVsVanillaRatio ? "fwVsVanillaRatio" : "fwMedianMs";
-    const primaryStats = fwVsVanillaRatio || fwMs;
+    const primaryMetric = fwVsVanillaRatio ? "fwVsVanillaRatio" : speedupRatio ? "speedupRatio" : "fwMedianMs";
+    const primaryStats = fwVsVanillaRatio || speedupRatio || fwMs;
     const confidence = classifyConfidence(primaryStats, fwMs, runReports.length);
     if (confidence.startsWith("HIGH")) highConfidenceCount++;
     else if (confidence.startsWith("MEDIUM")) mediumConfidenceCount++;
     else if (confidence.startsWith("LOW")) lowConfidenceCount++;
+
+    const spreadMeta = buildSpreadMeta(primaryStats, runReports.length, primaryMetric);
 
     scenarios[name] = {
       primaryMetric,
@@ -218,13 +276,60 @@ function aggregateRuns(runReports, opts) {
       ...(hasVanilla ? { fwVsVanillaRatio } : {}),
       domParityAllRuns,
       spreadPct: primaryStats ? primaryStats.spreadPct : 0,
+      relSpreadPct: primaryStats ? primaryStats.spreadPct : 0,
       iqrPct: primaryStats ? primaryStats.iqrPct : 0,
+      spread: spreadMeta,
       confidence
     };
+
+    const fwMedian = fwMs ? fwMs.median : 0;
+    const reactMedian = reactMs ? reactMs.median : 0;
+    const vanillaMedian = vanillaMs ? vanillaMs.median : 0;
+    const compSpeedup = fwMedian > 0 && speedupRatio ? speedupRatio.median : null;
+    const compFwVsVanilla = hasVanilla && vanillaMedian > 0 && fwVsVanillaRatio ? fwVsVanillaRatio.median : null;
+    const compPassed = domParityAllRuns && compSpeedup !== null && compSpeedup >= 2.0;
+    if (!compPassed) allComparisonPassed = false;
+
+    const compEntry = {
+      reactMedianMs: reactMedian,
+      reactP95Ms: reactP95Ms ? reactP95Ms.median : 0,
+      fwMedianMs: fwMedian,
+      fwP95Ms: fwP95Ms ? fwP95Ms.median : 0,
+      speedupRatio: compSpeedup,
+      domParity: domParityAllRuns,
+      passed: compPassed
+    };
+    if (hasVanilla) {
+      const sanityWarn = vanillaMedian > 0 && fwMedian < vanillaMedian * 0.85;
+      const sanityFlag = sanityWarn ? "SANITY_WARN (beats vanilla ceiling!)" : "OK";
+      if (sanityWarn) sanityWarnings.push(name);
+      compEntry.vanillaMedianMs = vanillaMedian;
+      compEntry.vanillaP95Ms = vanillaP95Ms ? vanillaP95Ms.median : 0;
+      compEntry.fwVsVanillaRatio = compFwVsVanilla;
+      compEntry.sanityWarn = sanityWarn;
+      compEntry.sanityFlag = sanityFlag;
+    }
+    if (spreadMeta) {
+      compEntry.spread = spreadMeta;
+    }
+    comparison[name] = compEntry;
   }
 
   const allEntries = Object.values(scenarios);
   const mountEntries = mountScenarios.filter((s) => scenarios[s]).map((s) => scenarios[s]);
+  const mountCompEntries = mountScenarios.filter((s) => comparison[s]).map((s) => comparison[s]);
+  const mountPassedCount = mountCompEntries.filter((e) => e.passed).length;
+
+  const perRunMountPrimary = hasVanilla
+    ? runReports.map((r) => r.mountSubset?.geoMeanFwVsVanilla).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0)
+    : runReports.map((r) => r.mountSubset?.geoMeanSpeedupVsReact).filter((v) => typeof v === "number" && Number.isFinite(v) && v > 0);
+  const mountSpreadMetric = hasVanilla ? "geoMeanFwVsVanilla" : "geoMeanSpeedupVsReact";
+  const mountSpreadStats = summarizeSeries(perRunMountPrimary);
+  const mountSpreadMeta = buildSpreadMeta(mountSpreadStats, runReports.length, mountSpreadMetric);
+
+  const aggVanilla = hasVanilla ? aggregateTargetReports(runReports, "vanilla", scenarioNames) : null;
+  const aggReact = aggregateTargetReports(runReports, "react", scenarioNames);
+  const aggFw = aggregateTargetReports(runReports, "fw", scenarioNames);
 
   return {
     timestamp: new Date().toISOString(),
@@ -235,8 +340,10 @@ function aggregateRuns(runReports, opts) {
     fwWasmSha256: first.fwWasmSha256 ?? null,
     fwWasmBytes: first.fwWasmBytes ?? null,
     gitCommit: first.gitCommit ?? null,
-    runTimestamps: runReports.map((r) => r.timestamp),
+    allPassed: allComparisonPassed,
     allParityPassed: parityPassedCount === scenarioNames.length,
+    ...(hasVanilla ? { sanityWarnings } : {}),
+    runTimestamps: runReports.map((r) => r.timestamp),
     overall: {
       totalCount: scenarioNames.length,
       parityPassedCount,
@@ -245,15 +352,21 @@ function aggregateRuns(runReports, opts) {
     },
     mountSubset: {
       scenarios: mountScenarios,
+      passedCount: mountPassedCount,
       totalCount: mountEntries.length,
       geoMeanSpeedupVsReact: geoMean(mountEntries.map((s) => s.speedupRatio?.median)),
-      ...(hasVanilla ? { geoMeanFwVsVanilla: geoMean(mountEntries.map((s) => s.fwVsVanillaRatio?.median)) } : {})
+      ...(hasVanilla ? { geoMeanFwVsVanilla: geoMean(mountEntries.map((s) => s.fwVsVanillaRatio?.median)) } : {}),
+      ...(mountSpreadMeta ? { spread: mountSpreadMeta } : {})
     },
     stability: {
       highConfidenceCount,
       mediumConfidenceCount,
       lowConfidenceCount
     },
+    ...(aggVanilla ? { vanilla: aggVanilla } : {}),
+    ...(aggReact ? { react: aggReact } : {}),
+    ...(aggFw ? { fw: aggFw } : {}),
+    comparison,
     scenarios
   };
 }
@@ -335,9 +448,16 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (err) {
-  console.error(`[multi-run] ERROR: ${err.message}`);
-  process.exit(1);
+export { parseArgs, summarizeSeries, buildSpreadMeta, aggregateRuns, printSummaryTable };
+
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  try {
+    main();
+  } catch (err) {
+    console.error(`[multi-run] ERROR: ${err.message}`);
+    process.exit(1);
+  }
 }

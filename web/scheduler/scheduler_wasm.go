@@ -11,10 +11,16 @@ import (
 	"syscall/js"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
 func yieldPlatform(ctx context.Context) error {
+	devhook.AssertNotInEventDispatch("scheduler.Yield")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -28,6 +34,10 @@ func yieldPlatform(ctx context.Context) error {
 }
 
 func postTaskPlatform(ctx context.Context, priority Priority, fn func()) error {
+	devhook.AssertNotInEventDispatch("scheduler.PostTask")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -64,6 +74,10 @@ func postTaskPlatform(ctx context.Context, priority Priority, fn func()) error {
 }
 
 func requestIdlePlatform(ctx context.Context, timeout time.Duration) (IdleDeadline, error) {
+	devhook.AssertNotInEventDispatch("scheduler.RequestIdle")
+	if jsutil.InEventDispatch() {
+		return IdleDeadline{}, jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return IdleDeadline{}, err
 	}
@@ -149,6 +163,13 @@ func waitSchedulerPostTask(ctx context.Context, priority Priority) (bool, error)
 }
 
 func awaitPromise(ctx context.Context, p js.Value, onCancel func(), onSettled func()) error {
+	devhook.AssertNotInEventDispatch("scheduler.awaitPromise")
+	if jsutil.InEventDispatch() {
+		if onSettled != nil {
+			onSettled()
+		}
+		return jsutil.ErrBlockingInEventHandler
+	}
 	ch := make(chan error, 1)
 	var thenFn, catchFn js.Func
 	var relOnce sync.Once
@@ -208,6 +229,10 @@ func awaitPromise(ctx context.Context, p js.Value, onCancel func(), onSettled fu
 }
 
 func waitRequestIdleCallback(ctx context.Context, ricFn js.Value, timeout time.Duration) (IdleDeadline, bool, error) {
+	devhook.AssertNotInEventDispatch("scheduler.RequestIdle")
+	if jsutil.InEventDispatch() {
+		return IdleDeadline{}, true, jsutil.ErrBlockingInEventHandler
+	}
 	ch := make(chan IdleDeadline, 1)
 	var mu sync.Mutex
 	var fired bool
@@ -306,6 +331,10 @@ func waitRequestIdleCallback(ctx context.Context, ricFn js.Value, timeout time.D
 }
 
 func waitTimeout(ctx context.Context, delayMs int) error {
+	devhook.AssertNotInEventDispatch("scheduler.waitTimeout")
+	if jsutil.InEventDispatch() {
+		return jsutil.ErrBlockingInEventHandler
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -69,6 +69,7 @@ func RunVet(rootDir string) (VetResult, error) {
 		checkEffectSSR(fset, f, relSlash, &res)
 		checkTWClassLiterals(fset, f, relSlash, &res)
 		res.Diagnostics = append(res.Diagnostics, checkBlockingInHandlers(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkWebBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuse(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkEffectSSRServerOnly(fset, f, relSlash, res.Diagnostics)...)
@@ -2169,4 +2170,457 @@ func editDistance(a, b string) int {
 		prev, cur = cur, prev
 	}
 	return prev[lb]
+}
+
+type blockingPkgSpec struct {
+	pkgPath string
+	label   string
+	funcs   map[string]bool
+}
+
+var webBlockingPkgCatalog = []blockingPkgSpec{
+	{
+		pkgPath: "web/device",
+		label:   "device",
+		funcs: map[string]bool{
+			"ShowNotification":              true,
+			"ShowNotificationWithOptions":   true,
+			"RequestNotificationPermission": true,
+			"GetPosition":                   true,
+			"GetCurrentPosition":            true,
+			"ReadClipboard":                 true,
+			"WriteClipboard":                true,
+			"ClipboardReadText":             true,
+			"ClipboardWriteText":            true,
+			"ReadClipboardImage":            true,
+			"WriteClipboardImage":           true,
+			"SetAppBadge":                   true,
+			"ClearAppBadge":                 true,
+			"OpenFilePicker":                true,
+			"SaveFilePicker":                true,
+			"OpenDirectoryPicker":           true,
+			"OpenFile":                      true,
+			"SaveFile":                      true,
+			"RequestWakeLock":               true,
+			"Share":                         true,
+			"RequestFullscreen":             true,
+			"ExitFullscreen":                true,
+			"QueryPermission":               true,
+		},
+	},
+	{
+		pkgPath: "web/push",
+		label:   "push",
+		funcs: map[string]bool{
+			"Subscribe":       true,
+			"GetSubscription": true,
+			"Unsubscribe":     true,
+		},
+	},
+	{
+		pkgPath: "web/media",
+		label:   "media",
+		funcs: map[string]bool{
+			"GetUserMedia":   true,
+			"StopAndCollect": true,
+		},
+	},
+	{
+		pkgPath: "web/locks",
+		label:   "locks",
+		funcs: map[string]bool{
+			"Lock":    true,
+			"Acquire": true,
+			"Request": true,
+			"Query":   true,
+		},
+	},
+	{
+		pkgPath: "web/crypto",
+		label:   "crypto",
+		funcs: map[string]bool{
+			"Encrypt":              true,
+			"Decrypt":              true,
+			"EncryptAESGCM":        true,
+			"DecryptAESGCM":        true,
+			"Sign":                 true,
+			"Verify":               true,
+			"Digest":               true,
+			"DeriveKey":            true,
+			"DeriveKeyPBKDF2":      true,
+			"DeriveKeyHKDF":        true,
+			"GenerateKey":          true,
+			"GenerateECDSAKeyPair": true,
+			"SignECDSA":            true,
+			"VerifyECDSA":          true,
+		},
+	},
+	{
+		pkgPath: "web/cache",
+		label:   "cache",
+		funcs: map[string]bool{
+			"Open":                 true,
+			"DeleteCache":          true,
+			"CacheNames":           true,
+			"CacheFirst":           true,
+			"StaleWhileRevalidate": true,
+			"NetworkFirst":         true,
+			"Match":                true,
+			"Put":                  true,
+			"Delete":               true,
+			"Keys":                 true,
+			"AddAll":               true,
+		},
+	},
+	{
+		pkgPath: "web/pwa",
+		label:   "pwa",
+		funcs: map[string]bool{
+			"Register":               true,
+			"RegisterBackgroundSync": true,
+			"RegisterPeriodicSync":   true,
+			"PromptInstall":          true,
+			"ClearUserCaches":        true,
+		},
+	},
+	{
+		pkgPath: "web/scheduler",
+		label:   "scheduler",
+		funcs: map[string]bool{
+			"Yield":          true,
+			"PostTask":       true,
+			"RequestIdle":    true,
+			"ForEachChunked": true,
+		},
+	},
+	{
+		pkgPath: "web/storage",
+		label:   "storage",
+		funcs: map[string]bool{
+			"Estimate":   true,
+			"Persist":    true,
+			"Persisted":  true,
+			"ReadFile":   true,
+			"WriteFile":  true,
+			"RemoveFile": true,
+			"ListFiles":  true,
+		},
+	},
+	{
+		pkgPath: "web/storage/idb",
+		label:   "idb",
+		funcs: map[string]bool{
+			"GetAll":     true,
+			"GetAllKeys": true,
+			"Clear":      true,
+		},
+	},
+	{
+		pkgPath: "web/interop",
+		label:   "interop",
+		funcs: map[string]bool{
+			"LoadScript": true,
+		},
+	},
+	{
+		pkgPath: "parallel",
+		label:   "parallel",
+		funcs: map[string]bool{
+			"Map":  true,
+			"Run":  true,
+			"Call": true,
+		},
+	},
+}
+
+type resolvedBlockingPkg struct {
+	alias string
+	dot   bool
+	label string
+	funcs map[string]bool
+}
+
+func isExtraDOMEventHandlerCall(call *ast.CallExpr, hAlias string, hDot bool) bool {
+	fun := unwrapGenericFun(call.Fun)
+	var name string
+	switch fn := fun.(type) {
+	case *ast.SelectorExpr:
+		if hAlias == "" {
+			return false
+		}
+		id, ok := fn.X.(*ast.Ident)
+		if !ok || id.Name != hAlias {
+			return false
+		}
+		name = fn.Sel.Name
+	case *ast.Ident:
+		if !hDot {
+			return false
+		}
+		name = fn.Name
+	default:
+		return false
+	}
+	return name == "DblClick" || name == "RightClick" || name == "Shortcut"
+}
+
+func collectTypedReceiverNames(f *ast.File, pkgAlias string, pkgDot, pkgFound bool, typeName string, ctorNames ...string) map[string]bool {
+	names := make(map[string]bool)
+	if !pkgFound {
+		return names
+	}
+	isType := func(expr ast.Expr) bool {
+		if expr == nil {
+			return false
+		}
+		if star, ok := expr.(*ast.StarExpr); ok {
+			expr = star.X
+		}
+		expr = unwrapGenericFun(expr)
+		switch t := expr.(type) {
+		case *ast.SelectorExpr:
+			id, ok := t.X.(*ast.Ident)
+			return ok && pkgAlias != "" && id.Name == pkgAlias && t.Sel.Name == typeName
+		case *ast.Ident:
+			return pkgDot && t.Name == typeName
+		default:
+			return false
+		}
+	}
+	isCtorCall := func(expr ast.Expr) bool {
+		call, ok := expr.(*ast.CallExpr)
+		if !ok || len(ctorNames) == 0 {
+			return false
+		}
+		_, matched := isNamedPkgCall(call, pkgAlias, pkgDot, pkgFound, ctorNames...)
+		return matched
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.ValueSpec:
+			if isType(node.Type) {
+				for _, id := range node.Names {
+					if id.Name != "_" {
+						names[id.Name] = true
+					}
+				}
+			}
+			for i, val := range node.Values {
+				if i < len(node.Names) && node.Names[i].Name != "_" && isCtorCall(val) {
+					names[node.Names[i].Name] = true
+				}
+			}
+		case *ast.Field:
+			if isType(node.Type) {
+				for _, id := range node.Names {
+					if id.Name != "_" {
+						names[id.Name] = true
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			if len(node.Rhs) == 1 && isCtorCall(node.Rhs[0]) && len(node.Lhs) >= 1 {
+				if id, ok := node.Lhs[0].(*ast.Ident); ok && id.Name != "_" {
+					names[id.Name] = true
+				}
+			} else {
+				for i, rhs := range node.Rhs {
+					if i < len(node.Lhs) && isCtorCall(rhs) {
+						if id, ok := node.Lhs[i].(*ast.Ident); ok && id.Name != "_" {
+							names[id.Name] = true
+						}
+					}
+				}
+			}
+		}
+		return true
+	})
+	return names
+}
+
+func matchesTrackedReceiver(sel *ast.SelectorExpr, tracked map[string]bool) bool {
+	if len(tracked) == 0 {
+		return false
+	}
+	switch recv := sel.X.(type) {
+	case *ast.Ident:
+		return tracked[recv.Name]
+	case *ast.SelectorExpr:
+		return tracked[recv.Sel.Name]
+	default:
+		return false
+	}
+}
+
+// checkWebBlockingInHandlers extends FW-VET-BLOCKING-HANDLER to flag synchronous
+// Promise-backed web/* and parallel calls inside DOM event handlers (including
+// h.DblClick, h.RightClick, h.Shortcut, h.OnDocument, h.OnWindow, h.Click,
+// h.Submit, and h.On*), while excluding calls wrapped in `go` or `app.Go(...)`.
+func checkWebBlockingInHandlers(fset *token.FileSet, f *ast.File, relPath string) []diag.Diagnostic {
+	if f == nil {
+		return nil
+	}
+	hAlias, hDot, hFound := importIdent(f, "h", true)
+	if !hFound {
+		return nil
+	}
+
+	appAlias, appDot, appFound := importIdent(f, "app", true)
+	timeAlias, timeDot, timeFound := importIdent(f, "time", false)
+	idbAlias, idbDot, idbFound := importIdent(f, "web/storage/idb", true)
+	httpAlias, httpDot, httpFound := importIdent(f, "net/http", false)
+	syncAlias, syncDot, syncFound := importIdent(f, "sync", false)
+
+	var pkgs []resolvedBlockingPkg
+	for _, spec := range webBlockingPkgCatalog {
+		alias, dot, found := importIdent(f, spec.pkgPath, true)
+		if found {
+			pkgs = append(pkgs, resolvedBlockingPkg{
+				alias: alias,
+				dot:   dot,
+				label: spec.label,
+				funcs: spec.funcs,
+			})
+		}
+	}
+
+	mediaAlias, mediaDot, mediaFound := importIdent(f, "web/media", true)
+	_ = mediaAlias
+	_ = mediaDot
+	cacheAlias, cacheDot, cacheFound := importIdent(f, "web/cache", true)
+	pwaAlias, pwaDot, pwaFound := importIdent(f, "web/pwa", true)
+	parallelAlias, parallelDot, parallelFound := importIdent(f, "parallel", true)
+
+	cacheRecvNames := collectTypedReceiverNames(f, cacheAlias, cacheDot, cacheFound, "Cache", "Open")
+	pwaPromptRecvNames := collectTypedReceiverNames(f, pwaAlias, pwaDot, pwaFound, "InstallPrompt", "Install")
+	pwaRegRecvNames := collectTypedReceiverNames(f, pwaAlias, pwaDot, pwaFound, "Registration", "Register")
+	parallelTaskRecvNames := collectTypedReceiverNames(f, parallelAlias, parallelDot, parallelFound, "TaskDef", "Define")
+
+	baseCtx := handlerCheckCtx{
+		appAlias:  appAlias,
+		appDot:    appDot,
+		appFound:  appFound,
+		timeAlias: timeAlias,
+		timeDot:   timeDot,
+		timeFound: timeFound,
+		idbAlias:  idbAlias,
+		idbDot:    idbDot,
+		idbFound:  idbFound,
+		httpAlias: httpAlias,
+		httpDot:   httpDot,
+		httpFound: httpFound,
+		syncAlias: syncAlias,
+		syncDot:   syncDot,
+		syncFound: syncFound,
+		wgNames:   collectWaitGroupNames(f, syncAlias, syncDot, syncFound),
+	}
+
+	var diags []diag.Diagnostic
+	scanned := make(map[*ast.FuncLit]bool)
+
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		isExtra := isExtraDOMEventHandlerCall(call, hAlias, hDot)
+		if !isExtra && !isDOMEventHandlerCall(call, hAlias, hDot) {
+			return true
+		}
+		for _, arg := range call.Args {
+			fnLit, ok := arg.(*ast.FuncLit)
+			if !ok || fnLit.Body == nil || scanned[fnLit] {
+				continue
+			}
+			scanned[fnLit] = true
+
+			// For extra handlers (DblClick/RightClick/Shortcut) not covered by
+			// checkBlockingInHandlers, run the core blocking checks too.
+			if isExtra {
+				inspectHandlerBody(fset, fnLit.Body, relPath, baseCtx, &diags)
+			}
+
+			emitBlocking := func(pos token.Pos, op string) {
+				p := fset.Position(pos)
+				diags = append(diags, diag.Diagnostic{
+					Code:     "FW-VET-BLOCKING-HANDLER",
+					Severity: "error",
+					File:     relPath,
+					Line:     p.Line,
+					Col:      p.Column,
+					Message:  fmt.Sprintf("blocking operation %s directly inside DOM event handler blocks the browser main thread", op),
+					Hint:     "Move blocking I/O or waits into app.Go(ctx, func(ctx context.Context) { ... }) or a goroutine so DOM event handlers return immediately.",
+					Docs:     "docs/error-codes.md#fw-vet-blocking-handler",
+				})
+			}
+
+			skippedNodes := make(map[ast.Node]bool)
+			ast.Inspect(fnLit.Body, func(inner ast.Node) bool {
+				if inner == nil || skippedNodes[inner] {
+					return false
+				}
+				switch node := inner.(type) {
+				case *ast.GoStmt:
+					return false
+				case *ast.CallExpr:
+					if isAppGoCall(node, baseCtx) || isDotGoCall(node) || isTimeAfterFuncCall(node, baseCtx) {
+						for _, a := range node.Args {
+							if lit, ok := a.(*ast.FuncLit); ok {
+								skippedNodes[lit] = true
+							}
+						}
+						return true
+					}
+					fun := unwrapGenericFun(node.Fun)
+					switch fn := fun.(type) {
+					case *ast.SelectorExpr:
+						if id, ok := fn.X.(*ast.Ident); ok {
+							for _, pkg := range pkgs {
+								if pkg.alias != "" && id.Name == pkg.alias && pkg.funcs[fn.Sel.Name] {
+									emitBlocking(node.Pos(), pkg.label+"."+fn.Sel.Name)
+									return true
+								}
+							}
+						}
+						if mediaFound && fn.Sel.Name == "StopAndCollect" {
+							emitBlocking(node.Pos(), "media.StopAndCollect")
+							return true
+						}
+						if cacheFound && matchesTrackedReceiver(fn, cacheRecvNames) {
+							switch fn.Sel.Name {
+							case "Match", "Put", "Delete", "Keys", "AddAll":
+								emitBlocking(node.Pos(), "cache."+fn.Sel.Name)
+								return true
+							}
+						}
+						if pwaFound {
+							if fn.Sel.Name == "Prompt" && matchesTrackedReceiver(fn, pwaPromptRecvNames) {
+								emitBlocking(node.Pos(), "pwa.InstallPrompt.Prompt")
+								return true
+							}
+							if fn.Sel.Name == "Unregister" && matchesTrackedReceiver(fn, pwaRegRecvNames) {
+								emitBlocking(node.Pos(), "pwa.Registration.Unregister")
+								return true
+							}
+						}
+						if parallelFound && fn.Sel.Name == "Run" && matchesTrackedReceiver(fn, parallelTaskRecvNames) {
+							emitBlocking(node.Pos(), "parallel.Run")
+							return true
+						}
+					case *ast.Ident:
+						for _, pkg := range pkgs {
+							if pkg.dot && pkg.funcs[fn.Name] {
+								emitBlocking(node.Pos(), pkg.label+"."+fn.Name)
+								return true
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+		return true
+	})
+
+	return diags
 }

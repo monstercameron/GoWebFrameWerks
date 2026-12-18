@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/device"
@@ -744,4 +745,108 @@ func TestPointerLockWasm(t *testing.T) {
 			t.Fatal("PointerLocked(throwing getter) = true, want false")
 		}
 	})
+}
+
+func TestShowNotificationWasmInEventDispatchGuard(t *testing.T) {
+	ctx := context.Background()
+
+	// Simulate Android Chrome: `new Notification(...)` throws TypeError and
+	// `navigator.serviceWorker.getRegistration()` returns a Promise resolving
+	// to an active registration with `showNotification()`.
+	env := evalJS(`(() => {
+		const calls = [];
+		let getRegCalls = 0;
+		function AndroidNotification() {
+			throw new TypeError("Failed to construct 'Notification': Illegal constructor. Use ServiceWorkerRegistration.showNotification() instead.");
+		}
+		AndroidNotification.permission = "granted";
+		AndroidNotification.requestPermission = () => Promise.resolve("granted");
+		const nav = {
+			serviceWorker: {
+				getRegistration() {
+					getRegCalls++;
+					return Promise.resolve({
+						active: { state: "activated" },
+						showNotification(title, opts) {
+							calls.push({ title, opts });
+							return Promise.resolve();
+						}
+					});
+				}
+			},
+			clipboard: {
+				readText() { return Promise.resolve("copied"); },
+				writeText() { return Promise.resolve(); }
+			},
+			setAppBadge() { return Promise.resolve(); },
+			clearAppBadge() { return Promise.resolve(); },
+			geolocation: {
+				getCurrentPosition(ok) { ok({ coords: { latitude: 1, longitude: 2, accuracy: 3 }, timestamp: 4 }); }
+			}
+		};
+		return { ctor: AndroidNotification, nav, calls, getRegCalls: () => getRegCalls };
+	})()`)
+	patchGlobalProp(t, "Notification", env.Get("ctor"))
+	patchGlobalProp(t, "navigator", env.Get("nav"))
+
+	// Simulate synchronous DOM click handler dispatch in a production build
+	// (jsutil.EnterEventDispatch is always active, even when devhook is disabled).
+	func() {
+		jsutil.EnterEventDispatch()
+		defer jsutil.ExitEventDispatch()
+
+		if err := device.ShowNotification(ctx, "Hi", "Body"); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("ShowNotification inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+		if _, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{
+			Title:   "Hi Options",
+			Body:    "Body Options",
+			OnClick: func() {},
+		}); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("ShowNotificationWithOptions inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+		if _, err := device.RequestNotificationPermission(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("RequestNotificationPermission inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+		if _, err := device.ClipboardReadText(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("ClipboardReadText inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+		if err := device.ClipboardWriteText(ctx, "x"); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("ClipboardWriteText inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+		if err := device.SetAppBadge(ctx, 2); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("SetAppBadge inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+		if err := device.ClearAppBadge(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("ClearAppBadge inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+		if _, err := device.GetCurrentPosition(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("GetCurrentPosition inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		}
+	}()
+
+	if env.Call("getRegCalls").Int() != 0 {
+		t.Fatalf("getRegistration called %d times during event dispatch, want 0", env.Call("getRegCalls").Int())
+	}
+
+	// After exiting event dispatch, running inside a goroutine must succeed cleanly.
+	done := make(chan error, 1)
+	go func() {
+		if err := device.ShowNotification(ctx, "Hi", "Body"); err != nil {
+			done <- err
+			return
+		}
+		_, err := device.ShowNotificationWithOptions(ctx, device.NotificationOptions{
+			Title:   "Hi Options",
+			Body:    "Body Options",
+			OnClick: func() {},
+		})
+		done <- err
+	}()
+	if err := <-done; err != nil {
+		t.Fatalf("ShowNotification outside event dispatch (goroutine) error = %v", err)
+	}
+	if env.Get("calls").Length() != 2 {
+		t.Fatalf("showNotification calls after goroutine = %d, want 2", env.Get("calls").Length())
+	}
 }

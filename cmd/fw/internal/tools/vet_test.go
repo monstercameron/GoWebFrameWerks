@@ -515,3 +515,128 @@ func Breakout() h.Node {
 		}
 	})
 }
+
+func TestVetWebBlockingInHandlers(t *testing.T) {
+	t.Run("true_positives", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/web_blocking.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/parallel"
+	"github.com/monstercameron/GoWebFrameWerks/web/cache"
+	"github.com/monstercameron/GoWebFrameWerks/web/crypto"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
+	"github.com/monstercameron/GoWebFrameWerks/web/interop"
+	"github.com/monstercameron/GoWebFrameWerks/web/locks"
+	"github.com/monstercameron/GoWebFrameWerks/web/media"
+	"github.com/monstercameron/GoWebFrameWerks/web/push"
+	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
+	"github.com/monstercameron/GoWebFrameWerks/web/scheduler"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
+)
+
+func BadWebHandlers(ctx context.Context, rec *media.Recorder, c *cache.Cache, db *idb.DB) h.Node {
+	return h.Div(
+		h.Button(h.Click(func() {
+			_ = device.ShowNotification(ctx, "Hi", "Body")
+			_, _ = push.Subscribe(ctx, "vapid")
+			_, _ = media.GetUserMedia(ctx, media.MediaConstraints{})
+			_ = locks.Lock(ctx, "k", nil)
+			_ = scheduler.Yield(ctx)
+			_, _ = pwa.Register(ctx, "/sw.js")
+		})),
+		h.Button(h.OnClick(func(_ h.Event) {
+			_, _ = rec.StopAndCollect(ctx)
+			_, _, _ = crypto.EncryptAESGCM(ctx, nil, nil, nil)
+			_, _ = cache.Open(ctx, "v1")
+			_, _, _ = c.Match(ctx, "/api")
+		})),
+		h.Button(h.DblClick(func() {
+			_, _ = storage.Estimate(ctx)
+			_, _ = idb.GetAll[string](ctx, db, "items")
+		})),
+		h.Button(h.RightClick(func() {
+			_ = interop.LoadScript(ctx, interop.ScriptPolicy{Src: "/app.js"})
+		})),
+		h.Div(h.OnDocument("keydown", func(_ h.Event) {
+			_, _ = parallel.Map[int, int](ctx, nil, nil)
+		})),
+		h.Div(h.OnWindow("focus", func(_ h.Event) {
+			_ = device.SetAppBadge(ctx, 1)
+		})),
+		h.Div(h.Shortcut("ctrl+s", func(_ h.Event) {
+			_ = idb.Put(ctx, db, "items", "k", "v")
+		})),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-BLOCKING-HANDLER"); got != 16 {
+			t.Fatalf("got %d FW-VET-BLOCKING-HANDLER diagnostics, want 16: %+v", got, res.Diagnostics)
+		}
+	})
+
+	t.Run("wrapped_in_app_go_and_goroutine_passes", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTempGoFile(t, dir, "ui/web_blocking_clean.go", `package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
+	"github.com/monstercameron/GoWebFrameWerks/web/locks"
+	"github.com/monstercameron/GoWebFrameWerks/web/media"
+	"github.com/monstercameron/GoWebFrameWerks/web/push"
+	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
+	"github.com/monstercameron/GoWebFrameWerks/web/scheduler"
+)
+
+func GoodWebHandlers(ctx context.Context, rec *media.Recorder) h.Node {
+	return h.Div(
+		h.Button(h.Click(func() {
+			app.Go(ctx, func(c context.Context) {
+				_ = device.ShowNotification(c, "Hi", "Body")
+				_, _ = push.Subscribe(c, "vapid")
+				_, _ = media.GetUserMedia(c, media.MediaConstraints{})
+				_ = locks.Lock(c, "k", nil)
+				_ = scheduler.Yield(c)
+				_, _ = pwa.Register(c, "/sw.js")
+			})
+		})),
+		h.Button(h.OnClick(func(_ h.Event) {
+			go func() {
+				_, _ = rec.StopAndCollect(ctx)
+				_ = device.SetAppBadge(ctx, 1)
+			}()
+		})),
+		h.Button(h.DblClick(func() {
+			app.Go(ctx, func(c context.Context) {
+				_ = scheduler.Yield(c)
+			})
+		})),
+		h.Div(h.Shortcut("ctrl+k", func(_ h.Event) {
+			app.Go(ctx, func(c context.Context) {
+				_ = device.ShowNotification(c, "Shortcut", "OK")
+			})
+		})),
+	)
+}
+`)
+		res, err := RunVet(dir)
+		if err != nil {
+			t.Fatalf("RunVet() err = %v", err)
+		}
+		if got := countCode(res, "FW-VET-BLOCKING-HANDLER"); got != 0 {
+			t.Fatalf("expected 0 FW-VET-BLOCKING-HANDLER diagnostics, got %d: %+v", got, res.Diagnostics)
+		}
+	})
+}

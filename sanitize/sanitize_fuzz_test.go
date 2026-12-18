@@ -89,6 +89,8 @@ func FuzzHTML(f *testing.F) {
 		`<svg><animate attributeName=href values=javascript:alert(1)></svg>`,
 		`<base href="https://evil.example/"><meta http-equiv="refresh" content="0;url=javascript:alert(1)">`,
 		`<p style="color:red;background:url(javascript:alert(1))">hi</p>`,
+		`<A href="0000000000000000&co on0">`,
+		`<a title='a style=1 srcdoc=2 on0=3' href="ok">x</a>`,
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -114,7 +116,8 @@ func FuzzHTML(f *testing.F) {
 				t.Fatalf("HTML(%q) leaked %s in %q", raw, badAttrURL, out)
 			}
 		}
-		// No emitted tag may contain an on*, srcdoc, or style attribute.
+		// No emitted tag may contain an on*, srcdoc, or style attribute name
+		// (ignoring quoted attribute values such as href="... on0").
 		for i := 0; i < len(low); i++ {
 			if low[i] != '<' || (i+1 < len(low) && low[i+1] == '/') {
 				continue
@@ -124,12 +127,122 @@ func FuzzHTML(f *testing.F) {
 				break
 			}
 			tag := low[i : end+1]
-			if strings.Contains(tag, " on") || strings.Contains(tag, " srcdoc") || strings.Contains(tag, " style") {
-				t.Fatalf("HTML(%q) leaked blocked attr in tag %q", raw, tag)
+			for _, attrName := range extractTagAttrNames(tag) {
+				if strings.HasPrefix(attrName, "on") || attrName == "srcdoc" || attrName == "style" {
+					t.Fatalf("HTML(%q) leaked blocked attr %q in tag %q", raw, attrName, tag)
+				}
 			}
 			i = end
 		}
 	})
+}
+
+// extractTagAttrNames parses attribute names from an HTML start tag (e.g.
+// `<a href="x on0" title='style=1'>`) while skipping quoted and unquoted
+// attribute values so text inside values cannot trigger false positives.
+func extractTagAttrNames(tag string) []string {
+	if len(tag) < 2 || tag[0] != '<' {
+		return nil
+	}
+	inner := tag[1:]
+	if len(inner) > 0 && inner[len(inner)-1] == '>' {
+		inner = inner[:len(inner)-1]
+	}
+	n := len(inner)
+	i := 0
+	for i < n && isSpace(inner[i]) {
+		i++
+	}
+	// Skip tag name.
+	for i < n && !isSpace(inner[i]) && inner[i] != '/' {
+		i++
+	}
+
+	var attrs []string
+	for i < n {
+		for i < n && (isSpace(inner[i]) || inner[i] == '/') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		nameStart := i
+		for i < n && !isSpace(inner[i]) && inner[i] != '=' && inner[i] != '/' {
+			i++
+		}
+		name := strings.ToLower(stripASCIIControls(inner[nameStart:i]))
+		if name != "" {
+			attrs = append(attrs, name)
+		}
+		for i < n && isSpace(inner[i]) {
+			i++
+		}
+		if i < n && inner[i] == '=' {
+			i++
+			for i < n && isSpace(inner[i]) {
+				i++
+			}
+			if i < n && (inner[i] == '"' || inner[i] == '\'') {
+				q := inner[i]
+				i++
+				for i < n && inner[i] != q {
+					i++
+				}
+				if i < n {
+					i++
+				}
+			} else {
+				for i < n && !isSpace(inner[i]) {
+					i++
+				}
+			}
+		}
+	}
+	return attrs
+}
+
+func TestFuzzHTMLAttrScanner(t *testing.T) {
+	// Regression for CI FuzzHTML false positive: " on0" inside quoted href value.
+	raw := `<A href="0000000000000000&co on0">`
+	out := HTML(raw, DefaultPolicy()).String()
+	end := findTagEnd(out, 1)
+	if end < 0 {
+		t.Fatalf("expected sanitized <a> tag in %q", out)
+	}
+	attrs := extractTagAttrNames(strings.ToLower(out[:end+1]))
+	if len(attrs) != 1 || attrs[0] != "href" {
+		t.Fatalf("extractTagAttrNames(%q) = %v, want [href]", out[:end+1], attrs)
+	}
+
+	// Single- and double-quoted values containing blocked-looking words must not trigger.
+	safeTag := `<a href="https://example.com/?a=1 on0=2" title='foo style=1 srcdoc=2'>`
+	gotSafe := extractTagAttrNames(safeTag)
+	if len(gotSafe) != 2 || gotSafe[0] != "href" || gotSafe[1] != "title" {
+		t.Fatalf("extractTagAttrNames(%q) = %v, want [href title]", safeTag, gotSafe)
+	}
+
+	// Real unquoted or quoted blocked attributes MUST still be detected.
+	for _, tc := range []struct {
+		tag  string
+		want string
+	}{
+		{`<a href="ok" onclick=alert(1)>`, "onclick"},
+		{`<a/onmouseover="alert(1)">`, "onmouseover"},
+		{`<a href="ok" srcdoc="x">`, "srcdoc"},
+		{`<a href="ok" style="color:red">`, "style"},
+		{`<a on0>`, "on0"},
+	} {
+		found := false
+		for _, a := range extractTagAttrNames(strings.ToLower(tc.tag)) {
+			if a == tc.want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("extractTagAttrNames(%q) missed blocked attr %q", tc.tag, tc.want)
+		}
+	}
 }
 
 func FuzzSrcset(f *testing.F) {

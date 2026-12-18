@@ -256,3 +256,16 @@ func TestGuardAutoSaveProtectsUnsavedSavingErrorAndAllowsAfterSave(t *testing.T)
 		t.Fatalf("saved AutoSave should allow navigation to /other, got %q", got)
 	}
 }
+
+func TestDefaultDirtyLeaveOptions(t *testing.T) {
+	opts := router.DefaultDirtyLeaveOptions()
+	if opts.Message != router.DefaultDirtyLeaveMessage {
+		t.Fatalf("DefaultDirtyLeaveOptions().Message = %q, want %q", opts.Message, router.DefaultDirtyLeaveMessage)
+	}
+	if !opts.IncludeBeforeUnload {
+		t.Fatal("DefaultDirtyLeaveOptions().IncludeBeforeUnload = false, want true")
+	}
+	if opts.Confirm != nil {
+		t.Fatal("DefaultDirtyLeaveOptions().Confirm should default to nil")
+	}
+}

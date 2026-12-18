@@ -726,14 +726,15 @@ func TestLockoutSurvivesTableFlooding(t *testing.T) {
 		t.Fatalf("expected Len <= %d, got %d", defaultLockoutMaxEntries, got)
 	}
 
-	// "alice" MUST still be actively locked.
+	// SEC-6: "alice" MUST still be actively locked.
 	locked, retry = lo.Check("alice")
 	if !locked || retry != 5*time.Minute {
 		t.Fatalf("SEC-6 regression: alice unlocked after table flood! locked=%v retry=%v", locked, retry)
 	}
 
-	// Saturated table of 100% actively locked accounts must never evict any
-	// locked account and must fail closed for unknown keys until one expires.
+	// Default policy (LockoutFallbackIP): when 100% of table is actively locked,
+	// locked victims are NEVER evicted (SEC-6) and unknown keys without an IP are
+	// NOT globally locked out (SEC-12).
 	satNow := now
 	sat := NewAccountLockout(LockoutConfig{
 		MaxAttempts: 2,
@@ -752,15 +753,13 @@ func TestLockoutSurvivesTableFlooding(t *testing.T) {
 		}
 	}
 
-	// Flooding unknown keys when 100% of table is locked must fail closed and
-	// preserve all 4 actively locked entries.
 	for i := 0; i < 25; i++ {
 		junk := "flood-" + strconv.Itoa(i)
-		if l, r := sat.Check(junk); !l || r <= 0 {
-			t.Fatalf("expected saturated Check(%s) to fail closed, got locked=%v retry=%v", junk, l, r)
+		if l, r := sat.Check(junk); l || r != 0 {
+			t.Fatalf("SEC-12 regression: default Check(%s) globally locked untried user under saturation: locked=%v retry=%v", junk, l, r)
 		}
-		if l, r := sat.RecordFailure(junk); !l || r <= 0 {
-			t.Fatalf("expected saturated RecordFailure(%s) to fail closed, got locked=%v retry=%v", junk, l, r)
+		if l, r := sat.RecordFailure(junk); l || r != 0 {
+			t.Fatalf("SEC-12 regression: default RecordFailure(%s) globally locked untried user under saturation: locked=%v retry=%v", junk, l, r)
 		}
 	}
 	if sat.Len() != 4 {
@@ -768,7 +767,7 @@ func TestLockoutSurvivesTableFlooding(t *testing.T) {
 	}
 	for _, v := range victims {
 		if l, r := sat.Check(v); !l || r != time.Minute {
-			t.Fatalf("actively locked victim %s was evicted or altered: locked=%v retry=%v", v, l, r)
+			t.Fatalf("SEC-6 regression: actively locked victim %s was evicted or altered: locked=%v retry=%v", v, l, r)
 		}
 	}
 
@@ -780,6 +779,190 @@ func TestLockoutSurvivesTableFlooding(t *testing.T) {
 	if l, _ := sat.RecordFailure("new-user"); l {
 		t.Fatalf("expected first failure for new-user not to lock after capacity recovery")
 	}
+}
+
+func TestLockoutFullTableFallbackIPPreventsSiteWideDoS(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	lo := NewAccountLockout(LockoutConfig{
+		MaxAttempts:       2,
+		Window:            15 * time.Minute,
+		BaseLockout:       5 * time.Minute,
+		MaxLockout:        time.Hour,
+		MaxEntries:        defaultLockoutMaxEntries, // 10,000
+		IPRate:            1.0,
+		IPBurst:           5,
+		TrustedProxyCIDRs: []string{"10.0.0.0/8"},
+		Now:               func() time.Time { return now },
+	})
+
+	const (
+		attackerIP = "198.51.100.10"
+		legitIP    = "203.0.113.5"
+	)
+
+	// Lock "alice" first (must survive the full-table flood per SEC-6).
+	lo.RecordFailureIP("alice", "192.0.2.50")
+	if l, r := lo.RecordFailureIP("alice", "192.0.2.50"); !l || r != 5*time.Minute {
+		t.Fatalf("expected alice locked for 5m, got locked=%v retry=%v", l, r)
+	}
+
+	// Attacker floods 10,000 junk usernames until all 10,000 slots are actively locked.
+	for i := 0; i < defaultLockoutMaxEntries; i++ {
+		user := "junk-" + strconv.Itoa(i)
+		lo.RecordFailureIP(user, attackerIP)
+		lo.RecordFailureIP(user, attackerIP)
+	}
+
+	if got := lo.Len(); got != defaultLockoutMaxEntries {
+		t.Fatalf("expected saturated Len == %d, got %d", defaultLockoutMaxEntries, got)
+	}
+
+	// SEC-6: "alice" MUST remain locked regardless of caller IP.
+	if l, r := lo.Check("alice"); !l || r != 5*time.Minute {
+		t.Fatalf("SEC-6 regression: Check(alice) = (%v, %v), want (true, 5m)", l, r)
+	}
+	if l, r := lo.CheckIP("alice", legitIP); !l || r != 5*time.Minute {
+		t.Fatalf("SEC-6 regression: CheckIP(alice, legitIP) = (%v, %v), want (true, 5m)", l, r)
+	}
+
+	// SEC-12: Legitimate untried user "bob" from normal IP MUST NOT be locked out.
+	if l, r := lo.Check("bob"); l || r != 0 {
+		t.Fatalf("SEC-12 regression: plain Check(bob) = (%v, %v), want (false, 0)", l, r)
+	}
+	if l, r := lo.CheckIP("bob", legitIP); l || r != 0 {
+		t.Fatalf("SEC-12 regression: CheckIP(bob, legitIP) = (%v, %v), want (false, 0)", l, r)
+	}
+	if l, r := lo.RecordFailureIP("bob", legitIP); l || r != 0 {
+		t.Fatalf("SEC-12 regression: first RecordFailureIP(bob, legitIP) = (%v, %v), want (false, 0)", l, r)
+	}
+
+	// Attacker IP MUST be throttled under saturation on further unknown accounts.
+	if l, r := lo.CheckIP("charlie", attackerIP); !l || r <= 0 {
+		t.Fatalf("expected flooding attacker IP %s to be throttled on CheckIP, got locked=%v retry=%v", attackerIP, l, r)
+	}
+	if l, r := lo.RecordFailureIP("charlie", attackerIP); !l || r <= 0 {
+		t.Fatalf("expected flooding attacker IP %s to be throttled on RecordFailureIP, got locked=%v retry=%v", attackerIP, l, r)
+	}
+
+	// Request helpers with TrustedProxyCIDRs: legitimate user behind trusted proxy
+	// passes while attacker behind the same proxy is throttled.
+	legitReq := httptest.NewRequest(http.MethodPost, "https://example.com/login", nil)
+	legitReq.RemoteAddr = "10.0.0.5:43210"
+	legitReq.Header.Set("X-Forwarded-For", legitIP)
+	if l, r := lo.CheckRequest(legitReq, "bob"); l || r != 0 {
+		t.Fatalf("CheckRequest(legitReq, bob) = (%v, %v), want (false, 0)", l, r)
+	}
+
+	attackReq := httptest.NewRequest(http.MethodPost, "https://example.com/login", nil)
+	attackReq.RemoteAddr = "10.0.0.5:43211"
+	attackReq.Header.Set("X-Forwarded-For", attackerIP)
+	if l, r := lo.CheckRequest(attackReq, "charlie"); !l || r <= 0 {
+		t.Fatalf("CheckRequest(attackReq, charlie) expected throttled, got locked=%v retry=%v", l, r)
+	}
+	if l, r := lo.RecordFailureRequest(attackReq, "charlie"); !l || r <= 0 {
+		t.Fatalf("RecordFailureRequest(attackReq, charlie) expected throttled, got locked=%v retry=%v", l, r)
+	}
+
+	// Untrusted direct peer spoofing X-Forwarded-For cannot impersonate legitIP.
+	spoofReq := httptest.NewRequest(http.MethodPost, "https://example.com/login", nil)
+	spoofReq.RemoteAddr = attackerIP + ":12345"
+	spoofReq.Header.Set("X-Forwarded-For", legitIP)
+	if l, r := lo.CheckRequest(spoofReq, "charlie"); !l || r <= 0 {
+		t.Fatalf("spoofed X-Forwarded-For from untrusted peer bypassed IP throttle: locked=%v retry=%v", l, r)
+	}
+
+	// IPv6 /64 grouping under saturation: exhausting one IPv6 address in a /64
+	// throttles sibling addresses in the same /64 while leaving another /64 open.
+	for i := 0; i < 6; i++ {
+		lo.RecordFailureIP("v6-user-"+strconv.Itoa(i), "2001:db8:abcd:1::1")
+	}
+	if l, r := lo.CheckIP("v6-other", "2001:db8:abcd:1::9999"); !l || r <= 0 {
+		t.Fatalf("expected IPv6 /64 sibling to be throttled, got locked=%v retry=%v", l, r)
+	}
+	if l, r := lo.CheckIP("v6-other", "2001:db8:abcd:2::1"); l || r != 0 {
+		t.Fatalf("expected distinct IPv6 /64 to be allowed, got locked=%v retry=%v", l, r)
+	}
+}
+
+func TestLockoutFullTablePoliciesFailClosedAndFailOpen(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	t.Run("LockoutFailClosed", func(t *testing.T) {
+		satNow := now
+		sat := NewAccountLockout(LockoutConfig{
+			MaxAttempts:     2,
+			Window:          10 * time.Minute,
+			BaseLockout:     time.Minute,
+			MaxLockout:      5 * time.Minute,
+			MaxEntries:      4,
+			FullTablePolicy: LockoutFailClosed,
+			Now:             func() time.Time { return satNow },
+		})
+
+		victims := []string{"v1", "v2", "v3", "v4"}
+		for _, v := range victims {
+			sat.RecordFailure(v)
+			if l, _ := sat.RecordFailure(v); !l {
+				t.Fatalf("expected %s to lock", v)
+			}
+		}
+
+		// Unknown keys must fail closed while all 4 actively locked entries remain.
+		for i := 0; i < 10; i++ {
+			junk := "flood-" + strconv.Itoa(i)
+			if l, r := sat.Check(junk); !l || r <= 0 {
+				t.Fatalf("LockoutFailClosed Check(%s): expected fail closed, got locked=%v retry=%v", junk, l, r)
+			}
+			if l, r := sat.CheckIP(junk, "203.0.113.5"); !l || r <= 0 {
+				t.Fatalf("LockoutFailClosed CheckIP(%s): expected fail closed, got locked=%v retry=%v", junk, l, r)
+			}
+			if l, r := sat.RecordFailure(junk); !l || r <= 0 {
+				t.Fatalf("LockoutFailClosed RecordFailure(%s): expected fail closed, got locked=%v retry=%v", junk, l, r)
+			}
+		}
+		if sat.Len() != 4 {
+			t.Fatalf("expected Len == 4, got %d", sat.Len())
+		}
+		for _, v := range victims {
+			if l, r := sat.Check(v); !l || r != time.Minute {
+				t.Fatalf("actively locked victim %s altered: locked=%v retry=%v", v, l, r)
+			}
+		}
+
+		// Capacity recovers automatically once active lockouts expire.
+		satNow = satNow.Add(time.Minute)
+		if l, _ := sat.Check("new-user"); l {
+			t.Fatalf("expected new-user unlocked after active lockouts expired")
+		}
+	})
+
+	t.Run("LockoutFailOpen", func(t *testing.T) {
+		sat := NewAccountLockout(LockoutConfig{
+			MaxAttempts:     2,
+			Window:          10 * time.Minute,
+			BaseLockout:     time.Minute,
+			MaxLockout:      5 * time.Minute,
+			MaxEntries:      2,
+			FullTablePolicy: LockoutFailOpen,
+			Now:             func() time.Time { return now },
+		})
+		for _, v := range []string{"alice", "locked-2"} {
+			sat.RecordFailure(v)
+			sat.RecordFailure(v)
+		}
+		// Locked entries are still never evicted (SEC-6).
+		for i := 0; i < 20; i++ {
+			if l, r := sat.CheckIP("bob", "198.51.100.10"); l || r != 0 {
+				t.Fatalf("LockoutFailOpen CheckIP(bob) = (%v, %v), want (false, 0)", l, r)
+			}
+			if l, r := sat.RecordFailureIP("bob", "198.51.100.10"); l || r != 0 {
+				t.Fatalf("LockoutFailOpen RecordFailureIP(bob) = (%v, %v), want (false, 0)", l, r)
+			}
+		}
+		if l, r := sat.Check("alice"); !l || r != time.Minute {
+			t.Fatalf("SEC-6 regression under LockoutFailOpen: alice = (%v, %v)", l, r)
+		}
+	})
 }
 
 func TestCookieSessionPayloadIsEncrypted(t *testing.T) {

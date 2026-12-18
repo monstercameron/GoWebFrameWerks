@@ -1,9 +1,9 @@
-package sync_test
+package idbsync_test
 
 import (
 	"fmt"
 
-	idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
 )
 
 func ExampleNewClock() {

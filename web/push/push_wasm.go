@@ -10,6 +10,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
 )
 
@@ -133,6 +134,10 @@ func readyPushManager(ctx context.Context) (js.Value, error) {
 	readyPromise, ok := safeGetJS(sw, "ready")
 	if !ok {
 		return js.Undefined(), ErrPushUnsupported
+	}
+	devhook.AssertNotInEventDispatch("push.readyPushManager")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	reg, err := awaitPromise(ctx, readyPromise)
 	if err != nil {
@@ -316,6 +321,9 @@ type promiseResult struct {
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	devhook.AssertNotInEventDispatch("push.awaitPromise")
+	if jsutil.InEventDispatch() {
+		return js.Undefined(), jsutil.ErrBlockingInEventHandler
+	}
 	if p.IsUndefined() || p.IsNull() {
 		return js.Undefined(), ErrPushUnsupported
 	}

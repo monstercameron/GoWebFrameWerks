@@ -105,6 +105,13 @@ func runBeforeUnloadCallback(ctx context.Context, fn func()) {
 // The returned cancel function unregisters fn immediately and is safe to call
 // multiple times. Registration is also automatically cleaned up when ctx's
 // rx.Owner disposes or ctx is cancelled.
+//
+// Deprecated: app.OnBeforeUnload shares its name with web/observers.OnBeforeUnload
+// (which has signature func(context.Context, func() bool) func()). Use
+// web/observers.OnBeforeUnload for browser leave-confirmation prompts,
+// router.GuardDirty / router.GuardAutoSave for unsaved-changes route and unload
+// guards, or web/observers.OnPageHide for synchronous teardown/flush hooks.
+// Will be removed in v2.0.0.
 func OnBeforeUnload(ctx context.Context, fn func()) (cancel func()) {
 	noop := func() {}
 	if fn == nil {

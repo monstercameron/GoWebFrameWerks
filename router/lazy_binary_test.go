@@ -456,3 +456,34 @@ func TestLazyBinaryEffectHandoffAndNavigateLifecycle(t *testing.T) {
 		t.Fatalf("unexpected default prefix %q", defaultHandoffKeyPrefix)
 	}
 }
+
+func TestMemoryHandoffStoreMultipleKeysAndZeroValue(t *testing.T) {
+	store := NewMemoryHandoffStore()
+	if err := store.Set("k1", "v1"); err != nil {
+		t.Fatalf("Set k1: %v", err)
+	}
+	if err := store.Set("k2", "v2"); err != nil {
+		t.Fatalf("Set k2: %v", err)
+	}
+	if v, ok := store.Get("k1"); !ok || v != "v1" {
+		t.Fatalf("Get(k1) = (%q, %v), want (v1, true)", v, ok)
+	}
+	if v, ok := store.Get("k2"); !ok || v != "v2" {
+		t.Fatalf("Get(k2) = (%q, %v), want (v2, true)", v, ok)
+	}
+
+	// Zero-value memoryHandoffStore lazily initializes its map on Set.
+	var zero memoryHandoffStore
+	if err := zero.Set("a", "1"); err != nil {
+		t.Fatalf("zero.Set(a): %v", err)
+	}
+	if err := zero.Set("b", "2"); err != nil {
+		t.Fatalf("zero.Set(b): %v", err)
+	}
+	if v, ok := zero.Get("a"); !ok || v != "1" {
+		t.Fatalf("zero.Get(a) = (%q, %v), want (1, true)", v, ok)
+	}
+	if v, ok := zero.Get("b"); !ok || v != "2" {
+		t.Fatalf("zero.Get(b) = (%q, %v), want (2, true)", v, ok)
+	}
+}

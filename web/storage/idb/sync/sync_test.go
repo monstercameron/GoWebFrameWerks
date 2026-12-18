@@ -1,19 +1,19 @@
 //go:build !js || !wasm
 
-package sync_test
+package idbsync_test
 
 import (
 	"context"
 	"errors"
 	"strconv"
 	"strings"
-	gosync "sync"
+	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
-	idbsync "github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"
 )
 
 type syncNote struct {
@@ -483,7 +483,7 @@ func TestTwoTabsConvergeOverSharedMemoryIDBAndBroadcastHub(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = busB.Close() })
 
-	var serverMu gosync.Mutex
+	var serverMu sync.Mutex
 	serverStore := map[string]syncNote{
 		"s1": {ID: "s1", Title: "Cloud Note", UpdatedAt: 500},
 	}

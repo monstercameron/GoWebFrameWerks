@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -408,6 +409,8 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 }
 
 func callBindElCallback(fn func(js.Value), el js.Value) {
+	jsutil.EnterEventDispatch()
+	defer jsutil.ExitEventDispatch()
 	if devhook.Enabled {
 		devhook.EnterEventDispatch()
 		defer devhook.LeaveEventDispatch()
@@ -416,6 +419,8 @@ func callBindElCallback(fn func(js.Value), el js.Value) {
 }
 
 func callBindVoidCallback(fn func()) {
+	jsutil.EnterEventDispatch()
+	defer jsutil.ExitEventDispatch()
 	if devhook.Enabled {
 		devhook.EnterEventDispatch()
 		defer devhook.LeaveEventDispatch()
@@ -533,6 +538,8 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 }
 
 func (em *eventManager) execUserHandlerSync(e *eventEntry, data view.EventData) {
+	jsutil.EnterEventDispatch()
+	defer jsutil.ExitEventDispatch()
 	if devhook.Enabled {
 		devhook.EnterEventDispatch()
 		defer devhook.LeaveEventDispatch()

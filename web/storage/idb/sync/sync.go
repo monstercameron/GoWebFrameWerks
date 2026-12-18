@@ -1,9 +1,9 @@
-// Package sync provides a local-first synchronization engine over IndexedDB
+// Package idbsync provides a local-first synchronization engine over IndexedDB
 // (*idb.DB), combining instant offline local reads/writes, a reactive sorted
 // *rx.KeyedList[string, T], an outbox queue for deferred push synchronization,
 // pluggable conflict resolution (including LastWriteWins), and automatic
 // multi-tab fanout via BroadcastChannel.
-package sync
+package idbsync
 
 import (
 	"bytes"
@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	gosync "sync"
+	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
@@ -187,8 +187,8 @@ type Engine[T any] struct {
 	bus    *realtime.BroadcastBus
 	ownBus bool
 
-	syncMu        gosync.Mutex
-	mu            gosync.Mutex
+	syncMu        sync.Mutex
+	mu            sync.Mutex
 	seq           uint64
 	cursor        int64
 	outbox        []outboxEntry[T]

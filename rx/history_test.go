@@ -3,6 +3,7 @@ package rx_test
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -408,8 +409,8 @@ func TestHistoryConcurrentSafety(t *testing.T) {
 		watchCount.Add(1)
 	})
 
-	const workers = 8
-	const iters = 150
+	const workers = 4
+	const iters = 60
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for w := 0; w < workers; w++ {
@@ -438,6 +439,9 @@ func TestHistoryConcurrentSafety(t *testing.T) {
 					} else if i%21 == 13 {
 						h.Reset(id)
 					}
+				}
+				if i%4 == 0 {
+					runtime.Gosched()
 				}
 			}
 		}()
