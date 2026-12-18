@@ -16,9 +16,16 @@ type DialogOptions struct {
 	CloseOnEscape *bool
 	// CloseOnBackdrop closes the dialog when the backdrop element is clicked.
 	CloseOnBackdrop bool
-	// Modal sets aria-modal="true" and marks background siblings inert while trapped.
-	// Defaults to true.
+	// Modal sets aria-modal="true", marks background siblings inert (with
+	// aria-hidden="true"), and locks document scroll while trapped unless
+	// explicitly opted out. Defaults to true.
 	Modal *bool
+	// DisableInertBackground opts out of marking background sibling subtrees
+	// inert/aria-hidden while a modal dialog is open.
+	DisableInertBackground bool
+	// DisableScrollLock opts out of locking document scroll while a modal
+	// dialog is open.
+	DisableScrollLock bool
 	// OnOpenChange is invoked whenever the dialog transitions between open and closed.
 	OnOpenChange func(open bool)
 	// AnnounceTitle, when non-empty, is announced via Announce(..., Polite) when opened.
@@ -32,17 +39,19 @@ type DialogOptions struct {
 // Dialog manages headless WAI-ARIA APG state, IDs, attributes, keyboard
 // handling, and focus trapping for a dialog widget without any CSS styling.
 type Dialog struct {
-	ctx             context.Context
-	id              string
-	titleID         string
-	descID          string
-	open            *rx.Signal[bool]
-	closeOnEscape   bool
-	closeOnBackdrop bool
-	modal           bool
-	onOpenChange    func(open bool)
-	announceTitle   string
-	initialFocus    *h.ElRef
+	ctx                    context.Context
+	id                     string
+	titleID                string
+	descID                 string
+	open                   *rx.Signal[bool]
+	closeOnEscape          bool
+	closeOnBackdrop        bool
+	modal                  bool
+	disableInertBackground bool
+	disableScrollLock      bool
+	onOpenChange           func(open bool)
+	announceTitle          string
+	initialFocus           *h.ElRef
 
 	mu          sync.Mutex
 	trapRelease func()
@@ -55,17 +64,19 @@ type Dialog struct {
 func NewDialog(ctx context.Context, opts DialogOptions) *Dialog {
 	id := UseID(ctx, "dialog")
 	return &Dialog{
-		ctx:             ctx,
-		id:              id,
-		titleID:         id + "-title",
-		descID:          id + "-desc",
-		open:            rx.New(opts.InitialOpen),
-		closeOnEscape:   boolOrDefault(opts.CloseOnEscape, true),
-		closeOnBackdrop: opts.CloseOnBackdrop,
-		modal:           boolOrDefault(opts.Modal, true),
-		onOpenChange:    opts.OnOpenChange,
-		announceTitle:   opts.AnnounceTitle,
-		initialFocus:    opts.InitialFocus,
+		ctx:                    ctx,
+		id:                     id,
+		titleID:                id + "-title",
+		descID:                 id + "-desc",
+		open:                   rx.New(opts.InitialOpen),
+		closeOnEscape:          boolOrDefault(opts.CloseOnEscape, true),
+		closeOnBackdrop:        opts.CloseOnBackdrop,
+		modal:                  boolOrDefault(opts.Modal, true),
+		disableInertBackground: opts.DisableInertBackground,
+		disableScrollLock:      opts.DisableScrollLock,
+		onOpenChange:           opts.OnOpenChange,
+		announceTitle:          opts.AnnounceTitle,
+		initialFocus:           opts.InitialFocus,
 	}
 }
 
@@ -111,7 +122,8 @@ func (d *Dialog) setOpen(next bool) {
 func (d *Dialog) trapOpts() FocusTrapOpts {
 	opts := FocusTrapOpts{
 		RestoreFocus:    true,
-		InertBackground: d.modal,
+		InertBackground: d.modal && !d.disableInertBackground,
+		LockScroll:      d.modal && !d.disableScrollLock,
 		InitialFocus:    d.initialFocus,
 	}
 	if d.closeOnEscape {

@@ -3,6 +3,7 @@ package a11y
 import (
 	"context"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -412,5 +413,346 @@ func TestMoveFocusOnRoute(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("[%d]: got %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestVisuallyHidden(t *testing.T) {
+	item1 := VisuallyHidden()
+	item2 := VisuallyHidden()
+	if item1 == nil || item2 == nil {
+		t.Fatal("expected non-nil VisuallyHidden item")
+	}
+
+	node := h.Span(item1, h.T("Screen reader only"))
+	el, ok := node.(*view.ElementNode)
+	if !ok {
+		t.Fatalf("got %T, want *view.ElementNode", node)
+	}
+
+	var gotClass string
+	var cssRules strings.Builder
+	for _, item := range el.Items {
+		switch v := item.(type) {
+		case view.Attr:
+			if v.Name == "style" {
+				t.Fatalf("VisuallyHidden must not emit inline style attribute, got style=%q", v.Value)
+			}
+		case view.StyleItem:
+			gotClass = v.StyleClassName()
+			for _, e := range v.StyleEntries() {
+				cssRules.WriteString(e.CSS)
+			}
+		}
+	}
+
+	if gotClass == "" {
+		t.Fatal("expected non-empty scoped CSS class from VisuallyHidden()")
+	}
+	s2, ok := item2.(view.StyleItem)
+	if !ok {
+		t.Fatalf("item2 does not implement view.StyleItem: %T", item2)
+	}
+	if s2.StyleClassName() != gotClass {
+		t.Fatalf("expected package-cached class name: got %q, want %q", s2.StyleClassName(), gotClass)
+	}
+
+	cssText := cssRules.String()
+	wantDecls := []string{
+		"position:absolute",
+		"width:1px",
+		"height:1px",
+		"overflow:hidden",
+		"white-space:nowrap",
+		"clip-path:inset(50%)",
+		"border:0",
+		"margin:-1px",
+		"padding:0",
+	}
+	for _, decl := range wantDecls {
+		if !strings.Contains(cssText, decl) {
+			t.Fatalf("VisuallyHidden CSS %q missing %q", cssText, decl)
+		}
+	}
+}
+
+func TestInertRefCounterNestedModals(t *testing.T) {
+	type fakeNode struct {
+		id         string
+		inert      bool
+		ariaHidden string
+		hasAria    bool
+	}
+	apply := func(n *fakeNode) {
+		n.inert = true
+		n.hasAria = true
+		n.ariaHidden = "true"
+	}
+	restore := func(n *fakeNode, snap inertSnapshot) {
+		n.inert = snap.wasInert
+		n.hasAria = snap.hadAriaHidden
+		n.ariaHidden = snap.ariaHidden
+	}
+	read := func(n *fakeNode) inertSnapshot {
+		return inertSnapshot{
+			wasInert:      n.inert,
+			hadAriaHidden: n.hasAria,
+			ariaHidden:    n.ariaHidden,
+		}
+	}
+
+	c := inertRefCounter[*fakeNode]{equal: func(a, b *fakeNode) bool { return a == b }}
+
+	mainEl := &fakeNode{id: "main", inert: false, hasAria: false}
+	asideEl := &fakeNode{id: "aside", inert: false, hasAria: true, ariaHidden: "false"}
+	preInert := &fakeNode{id: "pre", inert: true, hasAria: true, ariaHidden: "true"}
+
+	// Outer modal opens -> first acquisition marks nodes and snapshots original state.
+	for _, n := range []*fakeNode{mainEl, asideEl, preInert} {
+		if _, first := c.acquire(n, read); !first {
+			t.Fatalf("outer acquire %s: expected first=true", n.id)
+		}
+		apply(n)
+	}
+	if c.activeCount() != 3 {
+		t.Fatalf("activeCount after outer open: got %d, want 3", c.activeCount())
+	}
+
+	// Inner confirmation modal opens -> increments ref count without overwriting snapshots.
+	for _, n := range []*fakeNode{mainEl, asideEl, preInert} {
+		if _, first := c.acquire(n, read); first {
+			t.Fatalf("inner acquire %s: expected first=false", n.id)
+		}
+	}
+
+	// Inner modal closes -> nodes MUST stay inert + aria-hidden="true".
+	for _, n := range []*fakeNode{mainEl, asideEl, preInert} {
+		if _, shouldRestore := c.release(n); shouldRestore {
+			t.Fatalf("inner release %s: must not restore while outer modal is open", n.id)
+		}
+		if !n.inert || !n.hasAria || n.ariaHidden != "true" {
+			t.Fatalf("%s lost inert/aria-hidden after inner close: %+v", n.id, n)
+		}
+	}
+
+	// Outer modal closes -> exact original states restored.
+	for _, n := range []*fakeNode{mainEl, asideEl, preInert} {
+		snap, shouldRestore := c.release(n)
+		if !shouldRestore {
+			t.Fatalf("outer release %s: expected restore=true", n.id)
+		}
+		restore(n, snap)
+	}
+	if c.activeCount() != 0 {
+		t.Fatalf("activeCount after outer close: got %d, want 0", c.activeCount())
+	}
+
+	if mainEl.inert || mainEl.hasAria || mainEl.ariaHidden != "" {
+		t.Fatalf("mainEl not restored to original state: %+v", mainEl)
+	}
+	if asideEl.inert || !asideEl.hasAria || asideEl.ariaHidden != "false" {
+		t.Fatalf("asideEl not restored to original state: %+v", asideEl)
+	}
+	if !preInert.inert || !preInert.hasAria || preInert.ariaHidden != "true" {
+		t.Fatalf("preInert not restored to original state: %+v", preInert)
+	}
+
+	// Double/unknown release is a safe no-op.
+	if _, shouldRestore := c.release(mainEl); shouldRestore {
+		t.Fatal("extra release must return restore=false")
+	}
+
+	// Out-of-order close (outer closes before inner) keeps node inert until both release.
+	if _, first := c.acquire(mainEl, read); !first {
+		t.Fatal("re-acquire outer: expected first=true")
+	}
+	apply(mainEl)
+	if _, first := c.acquire(mainEl, read); first {
+		t.Fatal("re-acquire inner: expected first=false")
+	}
+	if _, shouldRestore := c.release(mainEl); shouldRestore {
+		t.Fatal("out-of-order first release must not restore")
+	}
+	snap, shouldRestore := c.release(mainEl)
+	if !shouldRestore {
+		t.Fatal("final release must restore")
+	}
+	restore(mainEl, snap)
+	if mainEl.inert || mainEl.hasAria {
+		t.Fatalf("mainEl not restored after out-of-order close: %+v", mainEl)
+	}
+
+	// Concurrent acquire/release race check.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				c.acquire(mainEl, read)
+				c.release(mainEl)
+			}
+		}()
+	}
+	wg.Wait()
+	if c.activeCount() != 0 {
+		t.Fatalf("activeCount after concurrent test: got %d, want 0", c.activeCount())
+	}
+}
+
+func TestScrollLockCounterNestedModals(t *testing.T) {
+	var c scrollLockCounter
+	bodyOverflow := "auto"
+	docOverflow := "scroll"
+
+	read := func() scrollLockSnapshot {
+		return scrollLockSnapshot{
+			bodyOverflow: bodyOverflow,
+			docOverflow:  docOverflow,
+		}
+	}
+
+	// Extra release at zero is a safe no-op.
+	if _, restore := c.release(); restore {
+		t.Fatal("release at zero count must return false")
+	}
+
+	// Outer modal locks scroll.
+	snap, first := c.acquire(read)
+	if !first {
+		t.Fatal("outer acquire: expected first=true")
+	}
+	if snap.bodyOverflow != "auto" || snap.docOverflow != "scroll" {
+		t.Fatalf("unexpected outer snapshot: %+v", snap)
+	}
+	bodyOverflow = "hidden"
+	docOverflow = "hidden"
+
+	// Inner modal acquires scroll lock without overwriting snapshot.
+	if _, first := c.acquire(read); first {
+		t.Fatal("inner acquire: expected first=false")
+	}
+	if c.activeCount() != 2 {
+		t.Fatalf("activeCount: got %d, want 2", c.activeCount())
+	}
+
+	// Inner modal closes -> scroll MUST stay locked.
+	if _, restore := c.release(); restore {
+		t.Fatal("inner release must not unlock scroll while outer modal is open")
+	}
+	if bodyOverflow != "hidden" || docOverflow != "hidden" {
+		t.Fatalf("scroll unlocked prematurely: body=%q doc=%q", bodyOverflow, docOverflow)
+	}
+
+	// Outer modal closes -> exact original overflow values restored.
+	restoreSnap, restore := c.release()
+	if !restore {
+		t.Fatal("outer release: expected restore=true")
+	}
+	bodyOverflow = restoreSnap.bodyOverflow
+	docOverflow = restoreSnap.docOverflow
+	if bodyOverflow != "auto" || docOverflow != "scroll" {
+		t.Fatalf("overflow not restored: body=%q doc=%q", bodyOverflow, docOverflow)
+	}
+	if c.activeCount() != 0 {
+		t.Fatalf("activeCount after outer release: got %d, want 0", c.activeCount())
+	}
+
+	// Subsequent lock captures fresh overflow values.
+	bodyOverflow = ""
+	docOverflow = "clip"
+	if _, first := c.acquire(read); !first {
+		t.Fatal("re-acquire: expected first=true")
+	}
+	bodyOverflow = "hidden"
+	docOverflow = "hidden"
+	freshSnap, restore := c.release()
+	if !restore || freshSnap.bodyOverflow != "" || freshSnap.docOverflow != "clip" {
+		t.Fatalf("fresh snapshot mismatch: restore=%v snap=%+v", restore, freshSnap)
+	}
+
+	// Concurrent acquire/release race check.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				c.acquire(read)
+				c.release()
+			}
+		}()
+	}
+	wg.Wait()
+	if c.activeCount() != 0 {
+		t.Fatalf("activeCount after concurrent test: got %d, want 0", c.activeCount())
+	}
+}
+
+func TestFocusFirstSafety(t *testing.T) {
+	if FocusFirst(nil) {
+		t.Fatal("FocusFirst(nil) must return false")
+	}
+	if FocusFirst(&h.ElRef{}) {
+		t.Fatal("FocusFirst(unmounted ElRef) must return false")
+	}
+}
+
+func TestDialogTrapOptsDefaultsAndOptOuts(t *testing.T) {
+	modalFalse := false
+	tests := []struct {
+		name      string
+		opts      DialogOptions
+		wantInert bool
+		wantLock  bool
+	}{
+		{
+			name:      "zero-value defaults enable inert and scroll lock",
+			opts:      DialogOptions{},
+			wantInert: true,
+			wantLock:  true,
+		},
+		{
+			name:      "DisableInertBackground opts out of inert only",
+			opts:      DialogOptions{DisableInertBackground: true},
+			wantInert: false,
+			wantLock:  true,
+		},
+		{
+			name:      "DisableScrollLock opts out of scroll lock only",
+			opts:      DialogOptions{DisableScrollLock: true},
+			wantInert: true,
+			wantLock:  false,
+		},
+		{
+			name:      "both opt-outs disable inert and scroll lock",
+			opts:      DialogOptions{DisableInertBackground: true, DisableScrollLock: true},
+			wantInert: false,
+			wantLock:  false,
+		},
+		{
+			name:      "non-modal dialog disables inert and scroll lock",
+			opts:      DialogOptions{Modal: &modalFalse},
+			wantInert: false,
+			wantLock:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, root := rx.NewRootContext(context.Background())
+			defer root.Dispose()
+
+			d := NewDialog(ctx, tc.opts)
+			got := d.trapOpts()
+			if !got.RestoreFocus {
+				t.Fatal("expected RestoreFocus=true")
+			}
+			if got.InertBackground != tc.wantInert {
+				t.Fatalf("InertBackground: got %v, want %v", got.InertBackground, tc.wantInert)
+			}
+			if got.LockScroll != tc.wantLock {
+				t.Fatalf("LockScroll: got %v, want %v", got.LockScroll, tc.wantLock)
+			}
+		})
 	}
 }

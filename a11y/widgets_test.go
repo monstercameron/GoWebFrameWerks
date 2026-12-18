@@ -2477,3 +2477,48 @@ func TestComboboxPanelFilteringSelectionAndCallbacks(t *testing.T) {
 		}
 	})
 }
+
+func TestDialogShowForwardsTrapOpts(t *testing.T) {
+	modalFalse := false
+	tests := []struct {
+		name      string
+		opts      DialogOptions
+		wantInert bool
+		wantLock  bool
+	}{
+		{name: "defaults", opts: DialogOptions{}, wantInert: true, wantLock: true},
+		{name: "disable inert", opts: DialogOptions{DisableInertBackground: true}, wantInert: false, wantLock: true},
+		{name: "disable scroll lock", opts: DialogOptions{DisableScrollLock: true}, wantInert: true, wantLock: false},
+		{name: "disable both", opts: DialogOptions{DisableInertBackground: true, DisableScrollLock: true}, wantInert: false, wantLock: false},
+		{name: "non-modal", opts: DialogOptions{Modal: &modalFalse}, wantInert: false, wantLock: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, root := rx.NewRootContext(context.Background())
+			defer root.Dispose()
+
+			d := NewDialog(ctx, tc.opts)
+			mountElem(t, ctx, h.Div(d.Dialog()))
+			d.Show()
+
+			s := getState(ctx)
+			s.mu.Lock()
+			if len(s.activeTraps) != 1 {
+				s.mu.Unlock()
+				t.Fatalf("activeTraps len: got %d, want 1", len(s.activeTraps))
+			}
+			var rec *trapRecord
+			for _, r := range s.activeTraps {
+				rec = r
+			}
+			s.mu.Unlock()
+
+			if rec.opts.InertBackground != tc.wantInert || rec.opts.LockScroll != tc.wantLock {
+				t.Fatalf("FocusTrap opts: got inert=%v lock=%v, want inert=%v lock=%v",
+					rec.opts.InertBackground, rec.opts.LockScroll, tc.wantInert, tc.wantLock)
+			}
+			d.Close()
+		})
+	}
+}

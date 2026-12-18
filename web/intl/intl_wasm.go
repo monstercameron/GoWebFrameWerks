@@ -86,6 +86,41 @@ func PluralRule(locale string, n float64) PluralCategory {
 	return PluralCategory(pr.Call("select", n).String())
 }
 
+// OrdinalRule returns the CLDR ordinal plural category for n using
+// Intl.PluralRules with { type: "ordinal" }, falling back to the
+// deterministic native rule if Intl.PluralRules is unavailable or throws.
+func OrdinalRule(locale string, n float64) PluralCategory {
+	var cat PluralCategory
+	ok := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				ok = false
+			}
+		}()
+		intlObj := js.Global().Get("Intl")
+		if intlObj.IsUndefined() || intlObj.IsNull() {
+			return
+		}
+		prCtor := intlObj.Get("PluralRules")
+		if prCtor.IsUndefined() || prCtor.IsNull() {
+			return
+		}
+		jsOpts := js.Global().Get("Object").New()
+		jsOpts.Set("type", "ordinal")
+		pr := prCtor.New(localeArg(locale), jsOpts)
+		res := pr.Call("select", n).String()
+		if res != "" {
+			cat = PluralCategory(res)
+			ok = true
+		}
+	}()
+	if ok {
+		return cat
+	}
+	return ordinalRuleFallback(locale, n)
+}
+
 func localeArg(locale string) any {
 	if locale == "" {
 		return js.Undefined()

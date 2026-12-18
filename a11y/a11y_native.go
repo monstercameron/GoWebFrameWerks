@@ -81,6 +81,13 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 	return release
 }
 
+func platformFocusFirst(ref *h.ElRef) bool {
+	if ref == nil || !ref.IsConnected() {
+		return false
+	}
+	return false
+}
+
 func platformMoveFocusOnRoute(ctx context.Context, targetSelector string) {
 	sel := targetSelector
 	if sel == "" {

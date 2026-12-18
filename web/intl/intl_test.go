@@ -163,3 +163,131 @@ func TestPluralRule(t *testing.T) {
 		})
 	}
 }
+
+func TestOrdinalRule(t *testing.T) {
+	tests := []struct {
+		name   string
+		locale string
+		n      float64
+		want   intl.PluralCategory
+	}{
+		{"en_0", "en", 0, intl.PluralOther},
+		{"en_1", "en-US", 1, intl.PluralOne},
+		{"en_2", "en-US", 2, intl.PluralTwo},
+		{"en_3", "en-US", 3, intl.PluralFew},
+		{"en_4", "en-US", 4, intl.PluralOther},
+		{"en_11", "en-US", 11, intl.PluralOther},
+		{"en_12", "en-US", 12, intl.PluralOther},
+		{"en_13", "en-US", 13, intl.PluralOther},
+		{"en_21", "en-US", 21, intl.PluralOne},
+		{"en_22", "en-US", 22, intl.PluralTwo},
+		{"en_23", "en-US", 23, intl.PluralFew},
+		{"en_111", "en-US", 111, intl.PluralOther},
+		{"en_frac", "en-US", 1.5, intl.PluralOther},
+		{"fr_1", "fr", 1, intl.PluralOne},
+		{"fr_2", "fr", 2, intl.PluralOther},
+		{"de_1", "de", 1, intl.PluralOther},
+		{"es_1", "es", 1, intl.PluralOther},
+		{"pt_1", "pt", 1, intl.PluralOther},
+		{"ja_1", "ja", 1, intl.PluralOther},
+		{"zh_1", "zh", 1, intl.PluralOther},
+		{"ko_1", "ko", 1, intl.PluralOther},
+		{"ar_1", "ar", 1, intl.PluralOther},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := intl.OrdinalRule(tc.locale, tc.n); got != tc.want {
+				t.Fatalf("OrdinalRule(%q, %v): got %q, want %q", tc.locale, tc.n, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatDateTimeLocalizedNative(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("native SSR formatting check")
+	}
+	tm := time.Date(2026, time.December, 17, 15, 4, 5, 0, time.UTC)
+
+	tests := []struct {
+		name   string
+		locale string
+		opts   intl.DateTimeOptions
+		want   string
+	}{
+		{"en_US_long", "en-US", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "December 17, 2026"},
+		{"en_GB_short", "en-GB", intl.DateTimeOptions{DateStyle: "short", TimeZone: "UTC"}, "17/12/2026"},
+		{"en_GB_long", "en-GB", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "17 December 2026"},
+		{"es_long", "es-ES", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "17 de diciembre de 2026"},
+		{"es_full", "es", intl.DateTimeOptions{DateStyle: "full", TimeZone: "UTC"}, "jueves, 17 de diciembre de 2026"},
+		{"fr_long", "fr-FR", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "17 décembre 2026"},
+		{"fr_full", "fr", intl.DateTimeOptions{DateStyle: "full", TimeZone: "UTC"}, "jeudi 17 décembre 2026"},
+		{"fr_date_time", "fr", intl.DateTimeOptions{DateStyle: "short", TimeStyle: "short", TimeZone: "UTC"}, "17/12/2026, 15:04"},
+		{"de_short", "de-DE", intl.DateTimeOptions{DateStyle: "short", TimeZone: "UTC"}, "17.12.26"},
+		{"de_long", "de", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "17. Dezember 2026"},
+		{"de_full", "de", intl.DateTimeOptions{DateStyle: "full", TimeZone: "UTC"}, "Donnerstag, 17. Dezember 2026"},
+		{"pt_long", "pt-BR", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "17 de dezembro de 2026"},
+		{"ja_short", "ja-JP", intl.DateTimeOptions{DateStyle: "short", TimeZone: "UTC"}, "2026/12/17"},
+		{"ja_long", "ja", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "2026年12月17日"},
+		{"ja_full", "ja", intl.DateTimeOptions{DateStyle: "full", TimeZone: "UTC"}, "2026年12月17日木曜日"},
+		{"zh_long", "zh-CN", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "2026年12月17日"},
+		{"ko_long", "ko-KR", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "2026년 12월 17일"},
+		{"ar_short", "ar", intl.DateTimeOptions{DateStyle: "short", TimeZone: "UTC"}, "17/12/2026"},
+		{"ar_long", "ar-EG", intl.DateTimeOptions{DateStyle: "long", TimeZone: "UTC"}, "17 ديسمبر 2026"},
+		{"ar_full", "ar", intl.DateTimeOptions{DateStyle: "full", TimeZone: "UTC"}, "الخميس، 17 ديسمبر 2026"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := intl.FormatDateTime(tc.locale, tm, tc.opts); got != tc.want {
+				t.Fatalf("FormatDateTime(%q, %+v): got %q, want %q", tc.locale, tc.opts, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFormatRelativeTimeLocalizedNative(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("native SSR formatting check")
+	}
+	tests := []struct {
+		name   string
+		locale string
+		val    float64
+		unit   intl.RelativeTimeUnit
+		want   string
+	}{
+		{"en_future", "en", 3, intl.UnitDay, "in 3 days"},
+		{"en_past", "en", -3, intl.UnitDay, "3 days ago"},
+		{"es_future", "es", 3, intl.UnitDay, "en 3 días"},
+		{"es_past", "es-MX", -3, intl.UnitDay, "hace 3 días"},
+		{"es_singular", "es", 1, intl.UnitDay, "en 1 día"},
+		{"fr_future", "fr", 3, intl.UnitDay, "dans 3 jours"},
+		{"fr_past", "fr-CA", -3, intl.UnitDay, "il y a 3 jours"},
+		{"fr_zero", "fr", 0, intl.UnitDay, "dans 0 jour"},
+		{"de_future", "de", 3, intl.UnitDay, "in 3 Tagen"},
+		{"de_past", "de-DE", -3, intl.UnitDay, "vor 3 Tagen"},
+		{"de_singular", "de", -1, intl.UnitDay, "vor 1 Tag"},
+		{"pt_future", "pt", 3, intl.UnitDay, "em 3 dias"},
+		{"pt_past", "pt-BR", -3, intl.UnitDay, "há 3 dias"},
+		{"ja_future", "ja", 3, intl.UnitDay, "3日後"},
+		{"ja_past", "ja-JP", -3, intl.UnitDay, "3日前"},
+		{"zh_future", "zh", 3, intl.UnitDay, "3天后"},
+		{"zh_past", "zh-CN", -3, intl.UnitDay, "3天前"},
+		{"ko_future", "ko", 3, intl.UnitDay, "3일 후"},
+		{"ko_past", "ko-KR", -3, intl.UnitDay, "3일 전"},
+		{"ar_future_few", "ar", 3, intl.UnitDay, "خلال 3 أيام"},
+		{"ar_past_few", "ar", -3, intl.UnitDay, "قبل 3 أيام"},
+		{"ar_future_two", "ar", 2, intl.UnitDay, "خلال 2 يومين"},
+		{"ar_past_one", "ar", -1, intl.UnitDay, "قبل 1 يوم"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := intl.FormatRelativeTime(tc.locale, tc.val, tc.unit); got != tc.want {
+				t.Fatalf("FormatRelativeTime(%q, %v, %q): got %q, want %q", tc.locale, tc.val, tc.unit, got, tc.want)
+			}
+		})
+	}
+}

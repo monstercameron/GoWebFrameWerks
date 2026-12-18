@@ -4,6 +4,7 @@ package a11y
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall/js"
@@ -12,9 +13,13 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-const focusableSelector = `a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), details > summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]`
+const focusableSelector = `a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), audio[controls], video[controls], details > summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]`
 
-var wasmTrapStack trapStack
+var (
+	wasmTrapStack  trapStack
+	wasmInertRefs  = inertRefCounter[js.Value]{equal: func(a, b js.Value) bool { return a.Equal(b) }}
+	wasmScrollLock scrollLockCounter
+)
 
 type liveRegion struct {
 	el       js.Value
@@ -162,24 +167,12 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 
 	var inerted []js.Value
 	if opts.InertBackground {
-		body := doc.Get("body")
-		if !body.IsUndefined() && !body.IsNull() {
-			children := body.Get("children")
-			n := children.Get("length").Int()
-			for i := 0; i < n; i++ {
-				sib := children.Index(i)
-				if sib.Equal(el) || sib.Call("contains", el).Bool() {
-					continue
-				}
-				if sib.Call("hasAttribute", "data-fw-a11y-live").Bool() {
-					continue
-				}
-				if !sib.Get("inert").Bool() {
-					sib.Set("inert", true)
-					inerted = append(inerted, sib)
-				}
-			}
-		}
+		inerted = acquireInertBackground(doc, el)
+	}
+
+	scrollLocked := false
+	if opts.LockScroll {
+		scrollLocked = acquireScrollLock(doc)
 	}
 
 	tryFocusInitial := func() bool {
@@ -288,10 +281,10 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 			wasmTrapStack.remove(trapEntry)
 			doc.Call("removeEventListener", "keydown", keydownFn)
 			keydownFn.Release()
-			for _, sib := range inerted {
-				if !sib.IsUndefined() && !sib.IsNull() {
-					sib.Set("inert", false)
-				}
+			releaseInertBackground(inerted)
+			if scrollLocked {
+				releaseScrollLock()
+				scrollLocked = false
 			}
 			if opts.RestoreFocus && !prevActive.IsUndefined() && !prevActive.IsNull() {
 				if prevActive.Get("isConnected").Bool() && prevActive.Get("focus").Type() == js.TypeFunction {
@@ -312,6 +305,252 @@ func platformFocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) fu
 	return release
 }
 
+func shouldSkipInertSibling(sib js.Value) bool {
+	if sib.IsUndefined() || sib.IsNull() {
+		return true
+	}
+	if tn := sib.Get("tagName"); tn.Type() == js.TypeString {
+		switch strings.ToLower(tn.String()) {
+		case "script", "style", "link":
+			return true
+		}
+	}
+	if sib.Call("hasAttribute", "data-fw-a11y-live").Bool() {
+		return true
+	}
+	return false
+}
+
+func readInertSnapshot(sib js.Value) inertSnapshot {
+	var snap inertSnapshot
+	if v := sib.Get("inert"); v.Type() == js.TypeBoolean {
+		snap.wasInert = v.Bool()
+	}
+	if sib.Call("hasAttribute", "aria-hidden").Bool() {
+		snap.hadAriaHidden = true
+		if raw := sib.Call("getAttribute", "aria-hidden"); raw.Type() == js.TypeString {
+			snap.ariaHidden = raw.String()
+		}
+	}
+	return snap
+}
+
+func acquireInertBackground(doc, el js.Value) []js.Value {
+	body := doc.Get("body")
+	if body.IsUndefined() || body.IsNull() || el.Equal(body) {
+		return nil
+	}
+	var chain []js.Value
+	reachedBody := false
+	cur := el
+	for !cur.IsUndefined() && !cur.IsNull() {
+		if cur.Equal(body) {
+			reachedBody = true
+			break
+		}
+		chain = append(chain, cur)
+		cur = cur.Get("parentElement")
+	}
+	if !reachedBody {
+		return nil
+	}
+
+	var inerted []js.Value
+	for _, child := range chain {
+		parent := child.Get("parentElement")
+		if parent.IsUndefined() || parent.IsNull() {
+			continue
+		}
+		children := parent.Get("children")
+		n := children.Get("length").Int()
+		for i := 0; i < n; i++ {
+			sib := children.Index(i)
+			if sib.Equal(child) || shouldSkipInertSibling(sib) {
+				continue
+			}
+			if _, first := wasmInertRefs.acquire(sib, readInertSnapshot); first {
+				sib.Set("inert", true)
+				sib.Call("setAttribute", "aria-hidden", "true")
+			}
+			inerted = append(inerted, sib)
+		}
+	}
+	return inerted
+}
+
+func releaseInertBackground(inerted []js.Value) {
+	for _, sib := range inerted {
+		if sib.IsUndefined() || sib.IsNull() {
+			continue
+		}
+		snap, restore := wasmInertRefs.release(sib)
+		if !restore {
+			continue
+		}
+		sib.Set("inert", snap.wasInert)
+		if snap.hadAriaHidden {
+			sib.Call("setAttribute", "aria-hidden", snap.ariaHidden)
+		} else {
+			sib.Call("removeAttribute", "aria-hidden")
+		}
+	}
+}
+
+func acquireScrollLock(doc js.Value) bool {
+	body := doc.Get("body")
+	docEl := doc.Get("documentElement")
+	hasBody := !body.IsUndefined() && !body.IsNull()
+	hasDocEl := !docEl.IsUndefined() && !docEl.IsNull()
+	if !hasBody && !hasDocEl {
+		return false
+	}
+	if _, first := wasmScrollLock.acquire(func() scrollLockSnapshot {
+		var snap scrollLockSnapshot
+		if hasBody {
+			if st := body.Get("style"); !st.IsUndefined() && !st.IsNull() {
+				if ov := st.Get("overflow"); ov.Type() == js.TypeString {
+					snap.bodyOverflow = ov.String()
+				}
+			}
+		}
+		if hasDocEl {
+			if st := docEl.Get("style"); !st.IsUndefined() && !st.IsNull() {
+				if ov := st.Get("overflow"); ov.Type() == js.TypeString {
+					snap.docOverflow = ov.String()
+				}
+			}
+		}
+		return snap
+	}); first {
+		if hasBody {
+			if st := body.Get("style"); !st.IsUndefined() && !st.IsNull() {
+				st.Set("overflow", "hidden")
+			}
+		}
+		if hasDocEl {
+			if st := docEl.Get("style"); !st.IsUndefined() && !st.IsNull() {
+				st.Set("overflow", "hidden")
+			}
+		}
+	}
+	return true
+}
+
+func releaseScrollLock() {
+	snap, restore := wasmScrollLock.release()
+	if !restore {
+		return
+	}
+	doc, ok := getDocument()
+	if !ok {
+		return
+	}
+	if body := doc.Get("body"); !body.IsUndefined() && !body.IsNull() {
+		if st := body.Get("style"); !st.IsUndefined() && !st.IsNull() {
+			st.Set("overflow", snap.bodyOverflow)
+		}
+	}
+	if docEl := doc.Get("documentElement"); !docEl.IsUndefined() && !docEl.IsNull() {
+		if st := docEl.Get("style"); !st.IsUndefined() && !st.IsNull() {
+			st.Set("overflow", snap.docOverflow)
+		}
+	}
+}
+
+func isInertOrHidden(node js.Value) bool {
+	if node.IsUndefined() || node.IsNull() {
+		return true
+	}
+	if node.Call("hasAttribute", "hidden").Bool() {
+		return true
+	}
+	if closest := node.Get("closest"); closest.Type() == js.TypeFunction {
+		if inert := node.Call("closest", "[inert]"); !inert.IsUndefined() && !inert.IsNull() {
+			return true
+		}
+	}
+	if node.Call("getClientRects").Get("length").Int() == 0 {
+		return true
+	}
+	return isComputedHidden(node)
+}
+
+func isComputedHidden(node js.Value) (hidden bool) {
+	defer func() {
+		if recover() != nil {
+			hidden = false
+		}
+	}()
+	win := js.Global()
+	if win.Get("getComputedStyle").Type() != js.TypeFunction {
+		return false
+	}
+	style := win.Call("getComputedStyle", node)
+	if style.IsUndefined() || style.IsNull() {
+		return false
+	}
+	if d := style.Get("display"); d.Type() == js.TypeString && d.String() == "none" {
+		return true
+	}
+	if v := style.Get("visibility"); v.Type() == js.TypeString {
+		s := v.String()
+		return s == "hidden" || s == "collapse"
+	}
+	return false
+}
+
+func isElementFocusable(el js.Value) bool {
+	if el.IsUndefined() || el.IsNull() {
+		return false
+	}
+	if el.Get("focus").Type() != js.TypeFunction {
+		return false
+	}
+	if d := el.Get("disabled"); d.Type() == js.TypeBoolean && d.Bool() {
+		return false
+	}
+	if isInertOrHidden(el) {
+		return false
+	}
+	if matches := el.Get("matches"); matches.Type() == js.TypeFunction && el.Call("matches", focusableSelector).Bool() {
+		if ti := el.Get("tabIndex"); ti.Type() == js.TypeNumber && ti.Int() < 0 {
+			return false
+		}
+		if raw := el.Call("getAttribute", "tabindex"); raw.Type() == js.TypeString && raw.String() == "-1" {
+			return false
+		}
+		return true
+	}
+	if el.Call("hasAttribute", "tabindex").Bool() {
+		return true
+	}
+	return false
+}
+
+func platformFocusFirst(ref *h.ElRef) bool {
+	if ref == nil {
+		return false
+	}
+	el, ok := ref.JS()
+	if !ok || el.IsUndefined() || el.IsNull() {
+		return false
+	}
+	if c := el.Get("isConnected"); c.Type() == js.TypeBoolean && !c.Bool() {
+		return false
+	}
+	if focusables := queryFocusables(el); len(focusables) > 0 {
+		if focusables[0].Get("focus").Type() == js.TypeFunction {
+			focusables[0].Call("focus")
+			return true
+		}
+	}
+	if isElementFocusable(el) {
+		el.Call("focus")
+		return true
+	}
+	return false
+}
+
 func queryFocusables(root js.Value) []js.Value {
 	list := root.Call("querySelectorAll", focusableSelector)
 	n := list.Get("length").Int()
@@ -327,9 +566,10 @@ func queryFocusables(root js.Value) []js.Value {
 		if raw := node.Call("getAttribute", "tabindex"); raw.Type() == js.TypeString && raw.String() == "-1" {
 			continue
 		}
-		if node.Call("getClientRects").Get("length").Int() > 0 {
-			out = append(out, node)
+		if isInertOrHidden(node) {
+			continue
 		}
+		out = append(out, node)
 	}
 	return out
 }

@@ -65,18 +65,46 @@ func Negotiate(urlPath, cookieVal, acceptLang string, cfg Config) (locale string
 	return def, Dir(def)
 }
 
-// Dir returns "rtl" for right-to-left locales (ar, he, fa, ur) and "ltr" otherwise.
+// Dir returns "rtl" for right-to-left locales and "ltr" otherwise.
+// It parses BCP-47 subtags separated by '-' or '_': an explicit 4-letter
+// ISO 15924 script subtag (before any extension/private-use singleton) takes
+// precedence over the primary language subtag.
 func Dir(locale string) string {
-	primary := strings.TrimSpace(locale)
-	if idx := strings.IndexAny(primary, "-_"); idx >= 0 {
-		primary = primary[:idx]
+	norm := normalizeTag(locale)
+	if norm == "" {
+		return "ltr"
 	}
-	switch strings.ToLower(primary) {
-	case "ar", "he", "fa", "ur":
+	parts := strings.Split(norm, "-")
+	for _, sub := range parts[1:] {
+		if len(sub) == 1 {
+			// Singleton introduces an extension or private-use subtag; stop scanning for script.
+			break
+		}
+		if len(sub) == 4 && isASCIIAlpha(sub) {
+			switch sub {
+			case "arab", "hebr", "syrc", "thaa", "nkoo", "adlm", "mand", "samr", "mend", "rohg", "yezi":
+				return "rtl"
+			default:
+				return "ltr"
+			}
+		}
+	}
+	switch parts[0] {
+	case "ar", "he", "iw", "fa", "ur", "yi", "ji", "ps", "sd", "dv", "ckb", "ug", "ks", "syr", "nqo":
 		return "rtl"
 	default:
 		return "ltr"
 	}
+}
+
+func isASCIIAlpha(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 'a' || c > 'z' {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 // WithLocale binds a reactive locale signal initialized to locale on ctx.
@@ -96,14 +124,34 @@ func Locale(ctx context.Context) rx.Read[string] {
 	return rx.Const("en")
 }
 
-// SetLocale updates the reactive locale signal bound on ctx.
+// SetLocale updates the reactive locale signal bound on ctx and, on js/wasm,
+// synchronizes document.documentElement's lang and dir attributes (WCAG 3.1.1).
 func SetLocale(ctx context.Context, tag string) {
 	if tag == "" {
 		return
 	}
 	if sig, ok := rx.Use(ctx, localeKey); ok && sig != nil {
 		sig.Set(tag)
+		applyDocumentLangDir(tag)
 	}
+}
+
+// SyncDocumentLang keeps document.documentElement's lang and dir attributes
+// synchronized with Locale(ctx) and Dir(locale) on js/wasm (WCAG 3.1.1).
+// When ctx carries an rx.Owner it registers a synchronous reactive watcher via
+// rx.WatchSync; otherwise it performs an immediate one-shot sync.
+// On non-wasm targets applying the DOM attributes is a no-op.
+func SyncDocumentLang(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if owner, ok := rx.OwnerFromContext(ctx); ok && owner != nil {
+		rx.WatchSync(ctx, func(t *rx.Track) {
+			applyDocumentLangDir(Locale(ctx).Get(t))
+		})
+		return
+	}
+	applyDocumentLangDir(Locale(ctx).Peek())
 }
 
 func firstPathSegment(p string) string {

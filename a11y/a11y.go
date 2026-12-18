@@ -43,9 +43,17 @@ type FocusTrapOpts struct {
 	RestoreFocus bool
 	// OnEscape is invoked when the user presses Escape while the trap is active.
 	OnEscape func()
-	// InertBackground marks sibling background subtrees as inert while the
-	// focus trap is active, restoring them on release.
+	// InertBackground marks sibling background subtrees outside the trapped
+	// element (walking ancestors up to document.body, skipping <script>, <style>,
+	// <link>, and [data-fw-a11y-live]) with inert and aria-hidden="true" while
+	// the focus trap is active. Uses ref-counting so nested traps preserve the
+	// background state until the last trap releases.
 	InertBackground bool
+	// LockScroll sets overflow: hidden on document.body and
+	// document.documentElement while the focus trap is active. Uses ref-counting
+	// so nested traps restore original overflow values only when the last trap
+	// releases.
+	LockScroll bool
 	// InitialFocus, when non-nil and mounted/connected inside the trapped
 	// container, receives focus first when the focus trap activates. When nil
 	// or unmounted, focus falls back to the first tabbable descendant or the
@@ -119,6 +127,130 @@ func (ts *trapStack) isTop(e *trapStackEntry) bool {
 	top := n > 0 && ts.entries[n-1] == e
 	ts.mu.Unlock()
 	return top
+}
+
+type inertSnapshot struct {
+	hadAriaHidden bool
+	ariaHidden    string
+	wasInert      bool
+}
+
+type inertRefEntry[T any] struct {
+	node     T
+	count    int
+	snapshot inertSnapshot
+}
+
+// inertRefCounter ref-counts elements marked inert + aria-hidden="true" by
+// nested focus traps so each element's original state is only restored once
+// the last trap covering it releases.
+type inertRefCounter[T any] struct {
+	mu      sync.Mutex
+	equal   func(a, b T) bool
+	entries []inertRefEntry[T]
+}
+
+// acquire increments the ref-count for node. When the count transitions 0 -> 1,
+// it calls read to snapshot node's original state and returns (snapshot, true).
+func (c *inertRefCounter[T]) acquire(node T, read func(T) inertSnapshot) (inertSnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.entries {
+		if c.equal(c.entries[i].node, node) {
+			c.entries[i].count++
+			return c.entries[i].snapshot, false
+		}
+	}
+	snap := read(node)
+	c.entries = append(c.entries, inertRefEntry[T]{
+		node:     node,
+		count:    1,
+		snapshot: snap,
+	})
+	return snap, true
+}
+
+// release decrements the ref-count for node. When the count transitions 1 -> 0,
+// it removes the entry and returns (snapshot, true) so the caller can restore
+// the element's original state.
+func (c *inertRefCounter[T]) release(node T) (inertSnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.entries {
+		if c.equal(c.entries[i].node, node) {
+			c.entries[i].count--
+			if c.entries[i].count <= 0 {
+				snap := c.entries[i].snapshot
+				last := len(c.entries) - 1
+				c.entries[i] = c.entries[last]
+				var zero inertRefEntry[T]
+				c.entries[last] = zero
+				c.entries = c.entries[:last]
+				return snap, true
+			}
+			return c.entries[i].snapshot, false
+		}
+	}
+	return inertSnapshot{}, false
+}
+
+func (c *inertRefCounter[T]) activeCount() int {
+	c.mu.Lock()
+	n := len(c.entries)
+	c.mu.Unlock()
+	return n
+}
+
+type scrollLockSnapshot struct {
+	bodyOverflow string
+	docOverflow  string
+}
+
+// scrollLockCounter ref-counts document scroll-locks across nested focus traps
+// so original body and documentElement overflow styles are restored only when
+// the last locking trap releases.
+type scrollLockCounter struct {
+	mu       sync.Mutex
+	count    int
+	snapshot scrollLockSnapshot
+}
+
+// acquire increments the lock count. When transitioning 0 -> 1, it calls read
+// to capture original overflow styles and returns (snapshot, true).
+func (c *scrollLockCounter) acquire(read func() scrollLockSnapshot) (scrollLockSnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.count == 0 {
+		c.snapshot = read()
+		c.count = 1
+		return c.snapshot, true
+	}
+	c.count++
+	return c.snapshot, false
+}
+
+// release decrements the lock count. When transitioning 1 -> 0, it clears the
+// snapshot and returns (snapshot, true) so the caller can restore overflow.
+func (c *scrollLockCounter) release() (scrollLockSnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.count <= 0 {
+		return scrollLockSnapshot{}, false
+	}
+	c.count--
+	if c.count == 0 {
+		snap := c.snapshot
+		c.snapshot = scrollLockSnapshot{}
+		return snap, true
+	}
+	return c.snapshot, false
+}
+
+func (c *scrollLockCounter) activeCount() int {
+	c.mu.Lock()
+	n := c.count
+	c.mu.Unlock()
+	return n
 }
 
 var rtRegistry = struct {
@@ -243,6 +375,33 @@ func Announcements(ctx context.Context) []Announcement {
 // focus are cleaned up synchronously on disposal.
 func FocusTrap(ctx context.Context, ref *h.ElRef, opts FocusTrapOpts) (release func()) {
 	return platformFocusTrap(ctx, ref, opts)
+}
+
+// FocusFirst focuses the first focusable descendant inside ref, falling back
+// to focusing ref itself if ref is focusable. Returns true if focus was moved.
+// Safe no-op returning false on nil/unmounted refs or native builds.
+func FocusFirst(ref *h.ElRef) bool {
+	return platformFocusFirst(ref)
+}
+
+var visuallyHiddenStyle = css.Style(
+	css.Position("absolute"),
+	css.Width(css.Px(1)),
+	css.Height(css.Px(1)),
+	css.Padding(css.Px(0)),
+	css.Margin(css.Px(-1)),
+	css.Overflow("hidden"),
+	css.RawDecl("clip", "rect(0, 0, 0, 0)"),
+	css.RawDecl("clip-path", "inset(50%)"),
+	css.WhiteSpace("nowrap"),
+	css.Border("0"),
+)
+
+// VisuallyHidden returns a package-cached, CSP-safe scoped CSS style item that
+// hides content visually while keeping it accessible to screen readers without
+// emitting inline style attributes or requiring css/tw.
+func VisuallyHidden() h.Item {
+	return visuallyHiddenStyle
 }
 
 var skipLinkStyle = css.Style(

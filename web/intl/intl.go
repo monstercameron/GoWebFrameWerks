@@ -3,6 +3,8 @@
 // library fallback on native/SSR targets.
 package intl
 
+import "math"
+
 // NumberOptions configures number formatting for FormatNumber.
 type NumberOptions struct {
 	Style                 string
@@ -98,4 +100,64 @@ func toLowerASCII(s string) string {
 		return s
 	}
 	return string(b)
+}
+
+func ordinalRuleFallback(locale string, n float64) PluralCategory {
+	lang := primaryLanguage(locale)
+	absN := math.Abs(n)
+	isInt := absN == math.Trunc(absN)
+	i := int64(absN)
+
+	switch lang {
+	case "en":
+		if !isInt {
+			return PluralOther
+		}
+		mod10, mod100 := i%10, i%100
+		if mod10 == 1 && mod100 != 11 {
+			return PluralOne
+		}
+		if mod10 == 2 && mod100 != 12 {
+			return PluralTwo
+		}
+		if mod10 == 3 && mod100 != 13 {
+			return PluralFew
+		}
+		return PluralOther
+	case "fr":
+		if absN == 1 {
+			return PluralOne
+		}
+		return PluralOther
+	case "de", "es", "pt", "ja", "zh", "ko", "ar":
+		return PluralOther
+	default:
+		return PluralOther
+	}
+}
+
+func regionSubtag(locale string) string {
+	norm := toLowerASCII(locale)
+	start := 0
+	partIdx := 0
+	for i := 0; i <= len(norm); i++ {
+		if i < len(norm) && norm[i] != '-' && norm[i] != '_' {
+			continue
+		}
+		sub := norm[start:i]
+		start = i + 1
+		if partIdx == 0 {
+			partIdx++
+			continue
+		}
+		partIdx++
+		if len(sub) == 1 {
+			// Extension or private-use singleton.
+			break
+		}
+		if len(sub) == 2 && sub[0] >= 'a' && sub[0] <= 'z' && sub[1] >= 'a' && sub[1] <= 'z' {
+			return sub
+		}
+	}
+	return ""
 }
