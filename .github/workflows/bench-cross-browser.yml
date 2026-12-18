@@ -346,7 +346,7 @@ jobs:
 
       - name: Upload ${{ matrix.browser }} benchmark artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-cross-browser-${{ matrix.browser }}
           path: bench/vs-react/results-compare-${{ matrix.browser }}.json
