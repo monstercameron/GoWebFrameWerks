@@ -1464,7 +1464,6 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 	})
 }
 
-//go:noinline
 func applyBatchClass(rt *wasmRuntime, batch *domBatch, elemIdx32 int32, cached *js.Value, combined string) {
 	if rt.domBridge.enabled {
 		if combined == "" {
@@ -1493,7 +1492,6 @@ func applyBatchClass(rt *wasmRuntime, batch *domBatch, elemIdx32 int32, cached *
 	}
 }
 
-//go:noinline
 func toggleBatchClass(rt *wasmRuntime, batch *domBatch, elemIdx32 int32, cached *js.Value, cls string, on bool) {
 	if rt.domBridge.enabled {
 		if on {
@@ -1943,7 +1941,6 @@ func (st *serializeState) serializeElementEager(ctx context.Context, owner *rx.O
 	}
 }
 
-//go:noinline
 func updateBatchTextSlot(
 	rt *wasmRuntime,
 	batch *domBatch,
@@ -4030,7 +4027,6 @@ func writeIntBuf(b *htmlBuf, v int) {
 	b.buf = strconv.AppendInt(b.buf, int64(v), 10)
 }
 
-//go:noinline
 func joinNonEmpty(a, b string) string {
 	if a == "" {
 		return b
