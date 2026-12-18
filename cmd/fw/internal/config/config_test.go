@@ -221,6 +221,7 @@ func TestLoadWithEnvAndSave(t *testing.T) {
 		"FW_HASH_MODE":              "true",
 		"FW_DEV_DEBOUNCE_MS":        "75",
 		"FW_BUILD_COMPRESS":         "br, gz",
+		"FW_BUILD_EXPERIMENTAL":     "true",
 		"FW_CROSS_ORIGIN_ISOLATION": "credentialless",
 	}
 	loaded, err := LoadWithEnv(dir, "", func(k string) (string, bool) {
@@ -235,6 +236,9 @@ func TestLoadWithEnvAndSave(t *testing.T) {
 	}
 	if !loaded.Features.HashMode {
 		t.Fatalf("HashMode = false, want true")
+	}
+	if !loaded.Build.Experimental {
+		t.Fatalf("Build.Experimental = false, want true")
 	}
 	if loaded.Dev.DebounceMs != 75 {
 		t.Fatalf("DebounceMs = %d, want 75", loaded.Dev.DebounceMs)

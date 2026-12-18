@@ -591,3 +591,28 @@ func TestCLIAuditJSONAndPolicyGate(t *testing.T) {
 		t.Fatalf("unexpected audit fail envelope: %+v", envFail)
 	}
 }
+
+func TestCLIExperimentalFlagParsing(t *testing.T) {
+	prof, fast, simd, exp, outDir, ok := parseBuildFlags([]string{"--profile", "release", "--simd", "--experimental", "--out", "dist2"})
+	if !ok || prof != "release" || fast || !simd || !exp || outDir != "dist2" {
+		t.Fatalf("unexpected parseBuildFlags result: prof=%q fast=%v simd=%v exp=%v outDir=%q ok=%v", prof, fast, simd, exp, outDir, ok)
+	}
+
+	docker, force, relExp, outBin, ok := parseReleaseOptions([]string{"--docker", "--force", "--experimental", "--out=bin/srv"})
+	if !ok || !docker || !force || !relExp || outBin != "bin/srv" {
+		t.Fatalf("unexpected parseReleaseOptions result: docker=%v force=%v exp=%v outBin=%q ok=%v", docker, force, relExp, outBin, ok)
+	}
+
+	testOpts, errMsg := parseTestFlags([]string{"--lane", "unit", "--experimental"})
+	if errMsg != "" || !testOpts.Experimental {
+		t.Fatalf("unexpected parseTestFlags result: opts=%+v errMsg=%q", testOpts, errMsg)
+	}
+
+	checkOpts, errMsg := parseCheckFlags([]string{"--experimental", "--wasm=dist/app.wasm"})
+	if errMsg != "" || !checkOpts.Experimental || checkOpts.WasmPath != "dist/app.wasm" {
+		t.Fatalf("unexpected parseCheckFlags result: opts=%+v errMsg=%q", checkOpts, errMsg)
+	}
+	if _, errMsg := parseCheckFlags([]string{"--unknown"}); errMsg == "" {
+		t.Fatal("expected error for unknown flag in parseCheckFlags")
+	}
+}

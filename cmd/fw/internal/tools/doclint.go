@@ -29,7 +29,7 @@ var KnownCLIFlags = map[string]bool{
 	"--dry-run": true, "--fast-no-dwarf": true, "--config": true,
 	"--precompressed-edge": true, "--allow-csr-fallback": true, "--api-origin": true,
 	"--wasm": true, "--sym": true, "--stack": true, "--force": true, "--help": true, "--version": true,
-	"--simd": true, "--browser": true, "--results": true, "--baseline": true, "--max-regression": true,
+	"--simd": true, "--experimental": true, "--browser": true, "--results": true, "--baseline": true, "--max-regression": true,
 	"--pkg": true, "--max-mutants": true, "--min-score": true, "--ledger": true, "--packages": true,
 	"--snapshot": true, "--write": true, "--iters": true, "--tag": true, "--root": true,
 	"--url": true, "--script": true, "--timeout": true, "--duration": true,

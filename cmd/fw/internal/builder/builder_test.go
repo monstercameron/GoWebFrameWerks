@@ -757,3 +757,88 @@ func TestDockerfileStripsSymbolsAndDocumentsWasmSource(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildArgsExperimentalTags(t *testing.T) {
+	countTagFlags := func(args []string) (int, string) {
+		count := 0
+		last := ""
+		for _, a := range args {
+			if strings.HasPrefix(a, "-tags=") {
+				count++
+				last = a
+			}
+		}
+		return count, last
+	}
+
+	// 1. Default builds (Experimental=false) stay unchanged.
+	relDefault := clientWasmBuildArgs(BuildOptions{Profile: ProfileRelease}, "out.wasm", "./cmd/client")
+	if n, flag := countTagFlags(relDefault); n != 1 || flag != "-tags=production" {
+		t.Fatalf("release default tags: count=%d flag=%q args=%v", n, flag, relDefault)
+	}
+	devDefault := clientWasmBuildArgs(BuildOptions{Profile: ProfileDev}, "out.wasm", "./cmd/client")
+	if n, flag := countTagFlags(devDefault); n != 1 || flag != "-tags=fwdev" {
+		t.Fatalf("dev default tags: count=%d flag=%q args=%v", n, flag, devDefault)
+	}
+	srvDefault := serverReleaseBuildArgs(ReleaseOptions{}, "bin/server", "./cmd/server")
+	if n, flag := countTagFlags(srvDefault); n != 1 || flag != "-tags=production" {
+		t.Fatalf("server default tags: count=%d flag=%q args=%v", n, flag, srvDefault)
+	}
+
+	// 2. Experimental=true appends fwexp alongside production and fwdev.
+	relExp := clientWasmBuildArgs(BuildOptions{Profile: ProfileRelease, Experimental: true}, "out.wasm", "./cmd/client")
+	if n, flag := countTagFlags(relExp); n != 1 || flag != "-tags=production,fwexp" {
+		t.Fatalf("release experimental tags: count=%d flag=%q args=%v", n, flag, relExp)
+	}
+	devExp := clientWasmBuildArgs(BuildOptions{Profile: ProfileDev, Experimental: true}, "out.wasm", "./cmd/client")
+	if n, flag := countTagFlags(devExp); n != 1 || flag != "-tags=fwdev,fwexp" {
+		t.Fatalf("dev experimental tags: count=%d flag=%q args=%v", n, flag, devExp)
+	}
+	srvExp := serverReleaseBuildArgs(ReleaseOptions{Experimental: true}, "bin/server", "./cmd/server")
+	if n, flag := countTagFlags(srvExp); n != 1 || flag != "-tags=production,fwexp" {
+		t.Fatalf("server experimental tags: count=%d flag=%q args=%v", n, flag, srvExp)
+	}
+
+	// 3. Config.Build.Experimental enables fwexp without CLI flag.
+	cfgExp := config.Default()
+	cfgExp.Build.Experimental = true
+	relCfgExp := clientWasmBuildArgs(BuildOptions{Profile: ProfileRelease, Config: cfgExp}, "out.wasm", "./cmd/client")
+	if n, flag := countTagFlags(relCfgExp); n != 1 || flag != "-tags=production,fwexp" {
+		t.Fatalf("release config experimental tags: count=%d flag=%q args=%v", n, flag, relCfgExp)
+	}
+	srvCfgExp := serverReleaseBuildArgs(ReleaseOptions{Config: cfgExp}, "bin/server", "./cmd/server")
+	if n, flag := countTagFlags(srvCfgExp); n != 1 || flag != "-tags=production,fwexp" {
+		t.Fatalf("server config experimental tags: count=%d flag=%q args=%v", n, flag, srvCfgExp)
+	}
+
+	// 4. Custom -tags= flags merge cleanly with zero duplicates.
+	cfgCustom := config.Default()
+	cfgCustom.Build.Experimental = true
+	cfgCustom.Build.Flags = []string{"-tags=production,fwexp,custom1", "-tags=custom1,custom2", "-a"}
+	merged := clientWasmBuildArgs(BuildOptions{Profile: ProfileRelease, Config: cfgCustom, Experimental: true}, "out.wasm", "./cmd/client")
+	if n, flag := countTagFlags(merged); n != 1 || flag != "-tags=production,fwexp,custom1,custom2" {
+		t.Fatalf("merged client tags: count=%d flag=%q args=%v", n, flag, merged)
+	}
+	hasA := false
+	for _, a := range merged {
+		if a == "-a" {
+			hasA = true
+		}
+	}
+	if !hasA {
+		t.Fatalf("expected non-tags flag -a to be preserved: %v", merged)
+	}
+
+	mergedSrv := serverReleaseBuildArgs(ReleaseOptions{Config: cfgCustom, Experimental: true}, "bin/server", "./cmd/server")
+	if n, flag := countTagFlags(mergedSrv); n != 1 || flag != "-tags=production,fwexp,custom1,custom2" {
+		t.Fatalf("merged server tags: count=%d flag=%q args=%v", n, flag, mergedSrv)
+	}
+
+	// 5. Dev profile with custom tags and Experimental=false does not add fwexp.
+	cfgDevCustom := config.Default()
+	cfgDevCustom.Build.Flags = []string{"-tags=fwdev,customdev"}
+	devMerged := clientWasmBuildArgs(BuildOptions{Profile: ProfileDev, Config: cfgDevCustom}, "out.wasm", "./cmd/client")
+	if n, flag := countTagFlags(devMerged); n != 1 || flag != "-tags=fwdev,customdev" {
+		t.Fatalf("merged dev tags (no exp): count=%d flag=%q args=%v", n, flag, devMerged)
+	}
+}

@@ -113,15 +113,23 @@ type CookieCodec[U any] struct {
 }
 
 func deriveCookieAEAD(secret []byte) (cipher.AEAD, error) {
-	h := sha256.New()
-	_, _ = h.Write([]byte(cookieAEADDomain))
-	_, _ = h.Write(secret)
-	key := h.Sum(nil) // 32 bytes -> AES-256
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+	var (
+		aead cipher.AEAD
+		err  error
+	)
+	runSecret(func() {
+		h := sha256.New()
+		_, _ = h.Write([]byte(cookieAEADDomain))
+		_, _ = h.Write(secret)
+		key := h.Sum(nil) // 32 bytes -> AES-256
+		var block cipher.Block
+		block, err = aes.NewCipher(key)
+		if err != nil {
+			return
+		}
+		aead, err = cipher.NewGCM(block)
+	})
+	return aead, err
 }
 
 // NewCookieCodec validates cfg and constructs an AES-256-GCM CookieCodec[U].
@@ -303,7 +311,10 @@ func (c *CookieCodec[U]) Encode(s Session[U]) (string, error) {
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
-	sealed := c.aead.Seal(buf, buf[:nonceSize], payloadJSON, []byte(cookieTokenVersion))
+	var sealed []byte
+	runSecret(func() {
+		sealed = c.aead.Seal(buf, buf[:nonceSize], payloadJSON, []byte(cookieTokenVersion))
+	})
 
 	token := cookieTokenVersion + "." + base64.RawURLEncoding.EncodeToString(sealed)
 	if len(token) > maxCookieBytes {
@@ -354,17 +365,23 @@ func (c *CookieCodec[U]) decode(val string) (Session[U], error) {
 	ciphertext := raw[nonceSize:]
 	aad := []byte(cookieTokenVersion)
 
-	payloadJSON, err := c.aead.Open(nil, nonce, ciphertext, aad)
-	if err != nil {
-		for _, prev := range c.previousAEADs {
-			payloadJSON, err = prev.Open(nil, nonce, ciphertext, aad)
-			if err == nil {
-				break
+	var (
+		payloadJSON []byte
+		openErr     error
+	)
+	runSecret(func() {
+		payloadJSON, openErr = c.aead.Open(nil, nonce, ciphertext, aad)
+		if openErr != nil {
+			for _, prev := range c.previousAEADs {
+				payloadJSON, openErr = prev.Open(nil, nonce, ciphertext, aad)
+				if openErr == nil {
+					break
+				}
 			}
 		}
-		if err != nil {
-			return zero, ErrInvalidSignature
-		}
+	})
+	if openErr != nil {
+		return zero, ErrInvalidSignature
 	}
 
 	var sess Session[U]

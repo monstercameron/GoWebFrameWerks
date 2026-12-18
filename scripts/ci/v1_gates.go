@@ -1897,7 +1897,7 @@ func extractPackageAPI(pkgDir string) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if hasBuildIgnore(string(src)) {
+		if hasBuildIgnore(string(src)) || hasBuildExperimentalOnly(string(src)) {
 			continue
 		}
 		f, err := parser.ParseFile(fset, gf, src, 0)
@@ -2000,6 +2000,26 @@ func hasBuildIgnore(src string) bool {
 		}
 		if line == "//go:build ignore" || line == "// +build ignore" {
 			return true
+		}
+	}
+	return false
+}
+
+// hasBuildExperimentalOnly reports whether a file requires an opt-in
+// experimental build tag (such as `fwexp`) so experimental Tier-3 APIs stay
+// excluded from the frozen default Tier-1 API snapshot.
+func hasBuildExperimentalOnly(src string) bool {
+	sc := bufio.NewScanner(strings.NewReader(src))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "package ") {
+			return false
+		}
+		if strings.HasPrefix(line, "//go:build ") {
+			expr := strings.TrimSpace(strings.TrimPrefix(line, "//go:build "))
+			if strings.Contains(expr, "fwexp") && !strings.Contains(expr, "!fwexp") {
+				return true
+			}
 		}
 	}
 	return false

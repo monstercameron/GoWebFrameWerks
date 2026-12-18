@@ -270,7 +270,7 @@ GoWebFrameWerks ships as **`v1.1.0`** under the [MIT License](LICENSE) with an e
 
 - **v1.x API Stability Tiers:** All 11 Tier-1 Frozen Core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit` — 1,586 exported symbols) carry strict SemVer 2.0.0 backward-compatibility enforced by `scripts/ci apidiff`. Legacy `[]h.Item` `a11y` `*Attrs` methods and duplicate `rx` aliases carry `Deprecated:` comments pointing to their v1.1 single-item/canonical replacements while remaining intact through v1.x.
 - **Standard-Go Wasm Binary Size:** Minimal production Go Wasm apps are ~`3.4–4.1 MiB` raw (~`0.8–1.1 MiB` compressed), tracked on every release via `scripts/ci size-report` and per-route `fw size --route-budget`. Split large apps by area with `router.LazyBinary` and always serve precompressed `.br`/`.gz`.
-- **Optional Experimental SIMD:** Default release builds use portable scalar paths; `GOEXPERIMENT=simd` / `fw build --simd` is an experimental opt-in verified in CI.
+- **Optional Experimental Go 1.27+ / SIMD APIs:** Default release builds stay Go 1.25.0 compatible with portable scalar paths; opt-in `GOEXPERIMENT=simd` / `fw build --simd` and `-tags fwexp` / `fw build --experimental` APIs are documented in [docs/EXPERIMENTAL_GO_APIS.md](docs/EXPERIMENTAL_GO_APIS.md) and verified in CI.
 - **Security Policy & Threat Model:** See [SECURITY.md](SECURITY.md), [docs/12-security-threat-model.md](docs/12-security-threat-model.md), [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md), and the 101-payload differential Chromium mXSS verifier (`bench/e2e/mxss-diff.mjs`).
 
 ---

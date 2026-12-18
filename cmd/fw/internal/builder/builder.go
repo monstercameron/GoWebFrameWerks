@@ -35,37 +35,40 @@ const (
 
 // BuildOptions configures a Wasm build invocation.
 type BuildOptions struct {
-	ProjectDir  string
-	Config      config.Config
-	Profile     Profile
-	FastNoDwarf bool
-	SIMD        bool
-	OutDir      string
+	ProjectDir   string
+	Config       config.Config
+	Profile      Profile
+	FastNoDwarf  bool
+	SIMD         bool
+	Experimental bool
+	OutDir       string
 }
 
 // BuildResult summarizes the emitted Wasm bundle and diagnostics.
 type BuildResult struct {
-	BuildHash   string            `json:"buildHash"`
-	Profile     Profile           `json:"profile"`
-	OutDir      string            `json:"outDir"`
-	WasmFile    string            `json:"wasmFile"`
-	WasmExec    string            `json:"wasmExec"`
-	Loader      string            `json:"loader"`
-	SymMap      string            `json:"symMap,omitempty"`
-	RawBytes    int64             `json:"rawBytes"`
-	BrotliBytes int64             `json:"brotliBytes,omitempty"`
-	GzipBytes   int64             `json:"gzipBytes,omitempty"`
-	Warnings    []string          `json:"warnings,omitempty"`
-	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
+	BuildHash    string            `json:"buildHash"`
+	Profile      Profile           `json:"profile"`
+	OutDir       string            `json:"outDir"`
+	WasmFile     string            `json:"wasmFile"`
+	WasmExec     string            `json:"wasmExec"`
+	Loader       string            `json:"loader"`
+	SymMap       string            `json:"symMap,omitempty"`
+	Experimental bool              `json:"experimental,omitempty"`
+	RawBytes     int64             `json:"rawBytes"`
+	BrotliBytes  int64             `json:"brotliBytes,omitempty"`
+	GzipBytes    int64             `json:"gzipBytes,omitempty"`
+	Warnings     []string          `json:"warnings,omitempty"`
+	Diagnostics  []diag.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // ReleaseOptions configures `fw release`.
 type ReleaseOptions struct {
-	ProjectDir string
-	Config     config.Config
-	Docker     bool
-	Force      bool
-	BinaryOut  string
+	ProjectDir   string
+	Config       config.Config
+	Docker       bool
+	Force        bool
+	Experimental bool
+	BinaryOut    string
 }
 
 // ReleaseResult summarizes a production release build.
@@ -120,6 +123,7 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	var res BuildResult
 	res.Profile = opts.Profile
 	res.OutDir = outDir
+	res.Experimental = opts.Experimental || opts.Config.Build.Experimental
 
 	rawWasmPath := filepath.Join(outDir, "app.raw.wasm")
 	defer func() { _ = os.Remove(rawWasmPath) }()
@@ -231,17 +235,7 @@ func compileClientWasm(ctx context.Context, opts BuildOptions, outWasm string) (
 		return compileTinyGoWasm(ctx, opts, clientPkg, outWasm)
 	}
 
-	args := []string{"build", "-json"}
-	if opts.Profile == ProfileRelease {
-		args = append(args, "-trimpath", "-buildvcs=false", "-tags=production", "-ldflags=-s -w")
-	} else {
-		args = append(args, "-tags=fwdev")
-		if opts.FastNoDwarf {
-			args = append(args, "-ldflags=-w")
-		}
-	}
-	args = append(args, opts.Config.Build.Flags...)
-	args = append(args, "-o", outWasm, clientPkg)
+	args := clientWasmBuildArgs(opts, outWasm, clientPkg)
 
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = opts.ProjectDir
@@ -264,6 +258,86 @@ func compileClientWasm(ctx context.Context, opts BuildOptions, outWasm string) (
 		return diags, nil, fmt.Errorf("go build wasm failed: %w", err)
 	}
 	return diags, nil, nil
+}
+
+func clientWasmBuildArgs(opts BuildOptions, outWasm, clientPkg string) []string {
+	expEnabled := opts.Experimental || opts.Config.Build.Experimental
+	var baseTags []string
+	args := []string{"build", "-json"}
+	if opts.Profile == ProfileRelease {
+		args = append(args, "-trimpath", "-buildvcs=false")
+		baseTags = []string{"production"}
+	} else {
+		baseTags = []string{"fwdev"}
+	}
+	otherFlags, extraTags := splitTagsFlags(opts.Config.Build.Flags)
+	allTags := mergeBuildTags(baseTags, expEnabled, extraTags...)
+	if len(allTags) > 0 {
+		args = append(args, "-tags="+strings.Join(allTags, ","))
+	}
+	if opts.Profile == ProfileRelease {
+		args = append(args, "-ldflags=-s -w")
+	} else if opts.FastNoDwarf {
+		args = append(args, "-ldflags=-w")
+	}
+	args = append(args, otherFlags...)
+	args = append(args, "-o", outWasm, clientPkg)
+	return args
+}
+
+func serverReleaseBuildArgs(opts ReleaseOptions, binOut, serverPkg string) []string {
+	expEnabled := opts.Experimental || opts.Config.Build.Experimental
+	otherFlags, extraTags := splitTagsFlags(opts.Config.Build.Flags)
+	allTags := mergeBuildTags([]string{"production"}, expEnabled, extraTags...)
+	args := []string{
+		"build",
+		"-trimpath",
+		"-buildvcs=false",
+		"-tags=" + strings.Join(allTags, ","),
+		"-ldflags=-s -w",
+	}
+	args = append(args, otherFlags...)
+	args = append(args, "-o", binOut, serverPkg)
+	return args
+}
+
+func splitTagsFlags(flags []string) (other []string, tags []string) {
+	for _, f := range flags {
+		if strings.HasPrefix(f, "-tags=") {
+			raw := strings.TrimPrefix(f, "-tags=")
+			for _, tok := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+				if tok != "" {
+					tags = append(tags, tok)
+				}
+			}
+			continue
+		}
+		other = append(other, f)
+	}
+	return other, tags
+}
+
+func mergeBuildTags(base []string, experimental bool, extra ...string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(tag string) {
+		tag = strings.TrimSpace(tag)
+		if tag == "" || seen[tag] {
+			return
+		}
+		seen[tag] = true
+		out = append(out, tag)
+	}
+	for _, t := range base {
+		add(t)
+	}
+	if experimental {
+		add("fwexp")
+	}
+	for _, t := range extra {
+		add(t)
+	}
+	return out
 }
 
 func wasmBuildEnv(baseEnv []string, opts BuildOptions) []string {
@@ -351,6 +425,8 @@ func compileTinyGoWasm(ctx context.Context, opts BuildOptions, clientPkg, outWas
 		warns = append(warns, "tinygo -panic=trap prevents h.ErrorBoundary recovery on panics")
 	}
 
+	otherFlags, extraTags := splitTagsFlags(opts.Config.Build.Flags)
+	allTags := mergeBuildTags([]string{"production"}, opts.Experimental || opts.Config.Build.Experimental, extraTags...)
 	args := []string{
 		"build",
 		"-target=wasm",
@@ -358,10 +434,10 @@ func compileTinyGoWasm(ctx context.Context, opts BuildOptions, clientPkg, outWas
 		"-scheduler=" + sched,
 		"-panic=" + panicMode,
 		"-no-debug",
-		"-tags=production",
-		"-o", outWasm,
-		clientPkg,
+		"-tags=" + strings.Join(allTags, ","),
 	}
+	args = append(args, otherFlags...)
+	args = append(args, "-o", outWasm, clientPkg)
 	cmd := exec.CommandContext(ctx, "tinygo", args...)
 	cmd.Dir = opts.ProjectDir
 	out, err := cmd.CombinedOutput()
@@ -961,11 +1037,13 @@ func LoaderJS() string {
 // server binary, and optionally writes a 2-stage FROM scratch Dockerfile.
 func Release(ctx context.Context, opts ReleaseOptions) (ReleaseResult, error) {
 	var res ReleaseResult
+	expEnabled := opts.Experimental || opts.Config.Build.Experimental
 	wasmRes, err := BuildWasm(ctx, BuildOptions{
-		ProjectDir: opts.ProjectDir,
-		Config:     opts.Config,
-		Profile:    ProfileRelease,
-		SIMD:       opts.Config.Build.SIMD,
+		ProjectDir:   opts.ProjectDir,
+		Config:       opts.Config,
+		Profile:      ProfileRelease,
+		SIMD:         opts.Config.Build.SIMD,
+		Experimental: expEnabled,
 	})
 	res.Wasm = wasmRes
 	if err != nil {
@@ -1020,14 +1098,7 @@ func Release(ctx context.Context, opts ReleaseOptions) (ReleaseResult, error) {
 		return res, fmt.Errorf("create server binary dir: %w", err)
 	}
 
-	cmd := exec.CommandContext(ctx, "go", "build",
-		"-trimpath",
-		"-buildvcs=false",
-		"-tags=production",
-		"-ldflags=-s -w",
-		"-o", binOut,
-		serverPkg,
-	)
+	cmd := exec.CommandContext(ctx, "go", serverReleaseBuildArgs(opts, binOut, serverPkg)...)
 	cmd.Dir = opts.ProjectDir
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {

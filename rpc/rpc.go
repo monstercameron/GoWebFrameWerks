@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"math/rand/v2"
@@ -41,8 +40,8 @@ type Codec = rx.Codec
 
 type jsonCodec struct{}
 
-func (jsonCodec) Marshal(v any) ([]byte, error)        { return json.Marshal(v) }
-func (jsonCodec) Unmarshal(data []byte, dst any) error { return json.Unmarshal(data, dst) }
+func (jsonCodec) Marshal(v any) ([]byte, error)        { return marshalJSON(v) }
+func (jsonCodec) Unmarshal(data []byte, dst any) error { return unmarshalJSON(data, dst) }
 
 var defaultCodec Codec = jsonCodec{}
 

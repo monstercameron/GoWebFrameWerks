@@ -62,8 +62,9 @@ type BuildConfig struct {
 	TinyGo   TinyGoConfig `json:"tinygo"`
 	WasmOpt  string       `json:"wasmOpt"`
 	Compress []string     `json:"compress"`
-	SIMD     bool         `json:"simd,omitempty"`
-	Flags    []string     `json:"flags,omitempty"`
+	SIMD         bool         `json:"simd,omitempty"`
+	Experimental bool         `json:"experimental,omitempty"`
+	Flags        []string     `json:"flags,omitempty"`
 }
 
 // TinyGoConfig holds TinyGo-specific compiler flags.
@@ -319,6 +320,13 @@ func applyEnvOverrides(cfg *Config, lookupEnv func(string) (string, bool)) error
 			return fmt.Errorf("invalid FW_BUILD_SIMD %q: %w", v, err)
 		}
 		cfg.Build.SIMD = b
+	}
+	if v, ok := lookupEnv("FW_BUILD_EXPERIMENTAL"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_BUILD_EXPERIMENTAL %q: %w", v, err)
+		}
+		cfg.Build.Experimental = b
 	}
 	if v, ok := lookupEnv("FW_BUILD_COMPRESS"); ok && v != "" {
 		parts := strings.Split(v, ",")

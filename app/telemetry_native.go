@@ -80,7 +80,7 @@ func resolveRequestID(r *http.Request) string {
 			return id
 		}
 	}
-	return randomHex(16)
+	return newRequestID()
 }
 
 type symbolMapPayload struct {

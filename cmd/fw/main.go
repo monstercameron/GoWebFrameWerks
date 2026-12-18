@@ -232,7 +232,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 
 	switch cmdName {
 	case "build":
-		profileStr, fastNoDwarf, simd, outDir, ok := parseBuildFlags(cmdArgs)
+		profileStr, fastNoDwarf, simd, experimental, outDir, ok := parseBuildFlags(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw build"}}, nil)
 		}
@@ -242,12 +242,13 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			return emit(exitFailure, nil, twVet.Diagnostics, nil)
 		}
 		res, err := builder.BuildWasm(ctx, builder.BuildOptions{
-			ProjectDir:  wd,
-			Config:      cfg,
-			Profile:     builder.Profile(profileStr),
-			FastNoDwarf: fastNoDwarf,
-			SIMD:        simd || cfg.Build.SIMD,
-			OutDir:      outDir,
+			ProjectDir:   wd,
+			Config:       cfg,
+			Profile:      builder.Profile(profileStr),
+			FastNoDwarf:  fastNoDwarf,
+			SIMD:         simd || cfg.Build.SIMD,
+			Experimental: experimental || cfg.Build.Experimental,
+			OutDir:       outDir,
 		})
 		if err != nil {
 			return emit(exitFailure, res, res.Diagnostics, res.Warnings)
@@ -258,7 +259,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(exitOK, res, res.Diagnostics, res.Warnings)
 
 	case "release":
-		docker, force, outBin, ok := parseReleaseFlags(cmdArgs)
+		docker, force, experimental, outBin, ok := parseReleaseOptions(cmdArgs)
 		if !ok {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw release"}}, nil)
 		}
@@ -268,11 +269,12 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			return emit(exitFailure, nil, twVet.Diagnostics, nil)
 		}
 		res, err := builder.Release(ctx, builder.ReleaseOptions{
-			ProjectDir: wd,
-			Config:     cfg,
-			Docker:     docker,
-			Force:      force,
-			BinaryOut:  outBin,
+			ProjectDir:   wd,
+			Config:       cfg,
+			Docker:       docker,
+			Force:        force,
+			Experimental: experimental || cfg.Build.Experimental,
+			BinaryOut:    outBin,
 		})
 		if err != nil {
 			return emit(exitFailure, res, res.Wasm.Diagnostics, res.Wasm.Warnings)
@@ -496,11 +498,12 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(exitOK, rep, allDiags, nil)
 
 	case "check":
-		wasmPath, errMsg := parseOptionalWasmFlag(cmdArgs, "fw check")
+		checkOpts, errMsg := parseCheckFlags(cmdArgs)
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		rep, code := tools.RunCheck(ctx, wd, cfg, wasmPath)
+		checkOpts.Experimental = checkOpts.Experimental || cfg.Build.Experimental
+		rep, code := tools.RunCheckWithOptions(ctx, wd, cfg, checkOpts)
 		var allDiags []diag.Diagnostic
 		allDiags = append(allDiags, rep.Vet.Diagnostics...)
 		allDiags = append(allDiags, rep.DocLint.Diagnostics...)
@@ -763,6 +766,8 @@ func parseTestFlags(args []string) (tools.TestOptions, string) {
 			lanesRaw = strings.TrimPrefix(a, "--lane=")
 		case a == "--browser":
 			useBrowser = true
+		case a == "--experimental":
+			opts.Experimental = true
 		case a == "--soak":
 			if i+1 >= len(args) {
 				return opts, "missing value for --soak in fw test"
@@ -1036,6 +1041,25 @@ func parseSizeFlags(args []string) (tools.SizeOptions, string) {
 	return opts, ""
 }
 
+func parseCheckFlags(args []string) (tools.CheckOptions, string) {
+	var opts tools.CheckOptions
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--experimental":
+			opts.Experimental = true
+		case a == "--wasm" && i+1 < len(args):
+			i++
+			opts.WasmPath = args[i]
+		case strings.HasPrefix(a, "--wasm="):
+			opts.WasmPath = strings.TrimPrefix(a, "--wasm=")
+		default:
+			return opts, fmt.Sprintf("unsupported flag or argument %q for fw check", a)
+		}
+	}
+	return opts, ""
+}
+
 func parseOptionalWasmFlag(args []string, cmdLabel string) (wasmPath string, errMsg string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1120,7 +1144,7 @@ func parseDocLintArgs(args []string) ([]string, string) {
 	return pos, ""
 }
 
-func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool, outDir string, ok bool) {
+func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool, experimental bool, outDir string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -1128,6 +1152,8 @@ func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool
 			fastNoDwarf = true
 		case a == "--simd":
 			simd = true
+		case a == "--experimental":
+			experimental = true
 		case a == "--profile" && i+1 < len(args):
 			i++
 			profile = args[i]
@@ -1139,13 +1165,18 @@ func parseBuildFlags(args []string) (profile string, fastNoDwarf bool, simd bool
 		case strings.HasPrefix(a, "--out="):
 			outDir = strings.TrimPrefix(a, "--out=")
 		default:
-			return "", false, false, "", false
+			return "", false, false, false, "", false
 		}
 	}
-	return profile, fastNoDwarf, simd, outDir, true
+	return profile, fastNoDwarf, simd, experimental, outDir, true
 }
 
 func parseReleaseFlags(args []string) (docker bool, force bool, outBin string, ok bool) {
+	docker, force, _, outBin, ok = parseReleaseOptions(args)
+	return docker, force, outBin, ok
+}
+
+func parseReleaseOptions(args []string) (docker bool, force bool, experimental bool, outBin string, ok bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -1153,16 +1184,18 @@ func parseReleaseFlags(args []string) (docker bool, force bool, outBin string, o
 			docker = true
 		case a == "--force":
 			force = true
+		case a == "--experimental":
+			experimental = true
 		case a == "--out" && i+1 < len(args):
 			i++
 			outBin = args[i]
 		case strings.HasPrefix(a, "--out="):
 			outBin = strings.TrimPrefix(a, "--out=")
 		default:
-			return false, false, "", false
+			return false, false, false, "", false
 		}
 	}
-	return docker, force, outBin, true
+	return docker, force, experimental, outBin, true
 }
 
 func parseExportFlags(args []string, wd string, cfg config.Config) (builder.ExportOptions, bool) {
@@ -1272,12 +1305,12 @@ Usage:
 Commands:
   new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] | new crud --table <name>)
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
-  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd])
-  release             Build production Wasm + static server binary (--docker [--force])
+  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental])
+  release             Build production Wasm + static server binary (--docker [--force] [--experimental])
   export              Export static/CDN bundle (--out <dir> --target <host>)
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
   audit               Run security scorecard audit (--json)
-  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
+  test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
   soak                Run headless Chromium randomized UI soak test (--url <url> [--duration 30s] [--actions 0] [--seed 1] [--interval-ms 25])
   vet                 Run GoWebFrameWerks static AST checks (--perf for scaling trap audit)
   fix                 Run automated AST codemods (--dry-run | --write)
@@ -1289,7 +1322,7 @@ Commands:
   reprobuild          Verify reproducible SHA-256 Wasm builds
   doctor              Verify toolchain dependencies (--fix)
   import <file>       Convert static HTML5/JSX to Go h.* + css.Style
-  check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size)
+  check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental]
   dev                 Start in-process dev server (hook)
   mcp                 Start stdio MCP server (hook)`)
 }

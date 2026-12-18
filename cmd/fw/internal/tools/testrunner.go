@@ -44,9 +44,16 @@ type CheckResult struct {
 // TestOptions configures `fw test` lane execution and optional browser/soak runner flags.
 type TestOptions struct {
 	Lanes        []string
+	Experimental bool
 	Browser      BrowserTestOptions
 	SoakDuration time.Duration
 	SoakSeed     int64
+}
+
+// CheckOptions configures `fw check` CI gates.
+type CheckOptions struct {
+	WasmPath     string
+	Experimental bool
 }
 
 // RunTests executes the requested test lanes: unit, race, wasm, tinygo, hydration, browser, perf.
@@ -73,9 +80,15 @@ func RunTestsWithOptions(ctx context.Context, projectDir string, cfg config.Conf
 }
 
 func runLane(ctx context.Context, projectDir string, cfg config.Config, lane string, opts TestOptions) LaneResult {
+	expEnabled := opts.Experimental || cfg.Build.Experimental
 	switch lane {
 	case "unit":
-		return execGoTest(ctx, projectDir, lane, nil, []string{"test", "-json", "-count=1", "./..."})
+		args := []string{"test", "-json", "-count=1"}
+		if expEnabled {
+			args = append(args, "-tags=fwexp")
+		}
+		args = append(args, "./...")
+		return execGoTest(ctx, projectDir, lane, nil, args)
 	case "race":
 		if !supportsRace() {
 			return LaneResult{
@@ -85,10 +98,18 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 				Note:    fmt.Sprintf("go test -race is not supported on %s/%s", runtime.GOOS, runtime.GOARCH),
 			}
 		}
-		return execGoTest(ctx, projectDir, lane, []string{"CGO_ENABLED=1"}, []string{"test", "-json", "-race", "-count=1", "./..."})
+		args := []string{"test", "-json", "-race", "-count=1"}
+		if expEnabled {
+			args = append(args, "-tags=fwexp")
+		}
+		args = append(args, "./...")
+		return execGoTest(ctx, projectDir, lane, []string{"CGO_ENABLED=1"}, args)
 	case "wasm":
 		execBin := findGoWasmExec(projectDir)
 		args := []string{"test", "-json", "-count=1"}
+		if expEnabled {
+			args = append(args, "-tags=fwexp")
+		}
 		if execBin != "" {
 			args = append(args, "-exec="+execBin)
 		}
@@ -113,7 +134,12 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 				}},
 			}
 		}
-		cmd := exec.CommandContext(ctx, "tinygo", "build", "-target=wasm", "-opt=z", "-o", os.DevNull, pkg)
+		tgArgs := []string{"build", "-target=wasm", "-opt=z"}
+		if expEnabled {
+			tgArgs = append(tgArgs, "-tags=fwexp")
+		}
+		tgArgs = append(tgArgs, "-o", os.DevNull, pkg)
+		cmd := exec.CommandContext(ctx, "tinygo", tgArgs...)
 		cmd.Dir = projectDir
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -129,7 +155,12 @@ func runLane(ctx context.Context, projectDir string, cfg config.Config, lane str
 		}
 		return LaneResult{Lane: lane, OK: true}
 	case "hydration":
-		return execGoTest(ctx, projectDir, lane, nil, []string{"test", "-json", "-count=1", "-run", "Hydrat", "./..."})
+		args := []string{"test", "-json", "-count=1"}
+		if expEnabled {
+			args = append(args, "-tags=fwexp")
+		}
+		args = append(args, "-run", "Hydrat", "./...")
+		return execGoTest(ctx, projectDir, lane, nil, args)
 	case "browser":
 		return RunBrowserTests(ctx, projectDir, cfg, opts.Browser)
 	case "soak":
@@ -231,8 +262,14 @@ func supportsRace() bool {
 
 // RunCheck executes the aggregate `fw check` CI gate: vet + doclint + unit tests + size check.
 func RunCheck(ctx context.Context, projectDir string, cfg config.Config, wasmPath string) (CheckResult, int) {
+	return RunCheckWithOptions(ctx, projectDir, cfg, CheckOptions{WasmPath: wasmPath})
+}
+
+// RunCheckWithOptions executes the aggregate `fw check` CI gate with optional experimental flags.
+func RunCheckWithOptions(ctx context.Context, projectDir string, cfg config.Config, opts CheckOptions) (CheckResult, int) {
 	var out CheckResult
 	out.OK = true
+	expEnabled := opts.Experimental || cfg.Build.Experimental
 
 	vetRes, err := RunVet(projectDir)
 	out.Vet = vetRes
@@ -258,7 +295,11 @@ func RunCheck(ctx context.Context, projectDir string, cfg config.Config, wasmPat
 	}
 	clientDir := filepath.Join(projectDir, filepath.FromSlash(strings.TrimPrefix(clientPkg, "./")))
 	if fi, statErr := os.Stat(clientDir); statErr == nil && fi.IsDir() {
-		cmd := exec.CommandContext(ctx, "go", "build", "-tags=fwdev", "-o", os.DevNull, clientPkg)
+		tagsArg := "-tags=fwdev"
+		if expEnabled {
+			tagsArg = "-tags=fwdev,fwexp"
+		}
+		cmd := exec.CommandContext(ctx, "go", "build", tagsArg, "-o", os.DevNull, clientPkg)
 		cmd.Dir = projectDir
 		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 		rawOut, buildErr := cmd.CombinedOutput()
@@ -276,15 +317,18 @@ func RunCheck(ctx context.Context, projectDir string, cfg config.Config, wasmPat
 		}
 	}
 
-	testRes := RunTests(ctx, projectDir, cfg, []string{"unit"})
+	testRes := RunTestsWithOptions(ctx, projectDir, cfg, TestOptions{
+		Lanes:        []string{"unit"},
+		Experimental: expEnabled,
+	})
 	out.Tests = testRes
 	if !testRes.OK {
 		out.OK = false
 		return out, 1
 	}
 
-	if wasmPath != "" {
-		sz, err := AnalyzeSize(ctx, projectDir, cfg, wasmPath)
+	if opts.WasmPath != "" {
+		sz, err := AnalyzeSize(ctx, projectDir, cfg, opts.WasmPath)
 		out.Size = &sz
 		if err != nil || !sz.BudgetPassed {
 			out.OK = false

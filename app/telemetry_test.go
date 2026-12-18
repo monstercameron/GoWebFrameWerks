@@ -433,7 +433,19 @@ func TestRequestIDCorrelationSSR(t *testing.T) {
 
 	a := New(mux, WithBuildHash("rel-77"))
 
-	// 1. Auto-generated 128-bit hex X-FW-Request-ID on buffered SSR.
+	isValidGenID := func(id string) bool {
+		if len(id) == 32 && isLowerHex(id) {
+			return true
+		}
+		// Under -tags fwexp on Go 1.27+, newRequestID() returns canonical RFC 9562 UUIDv7.
+		if len(id) == 36 && id[8] == '-' && id[13] == '-' && id[18] == '-' && id[23] == '-' {
+			raw := id[0:8] + id[9:13] + id[14:18] + id[19:23] + id[24:36]
+			return isLowerHex(raw)
+		}
+		return false
+	}
+
+	// 1. Auto-generated X-FW-Request-ID (128-bit hex or UUIDv7 under -tags fwexp) on buffered SSR.
 	hBuf := a.Handler(WithSSRMode(SSRBuffered))
 	rec := httptest.NewRecorder()
 	hBuf.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -441,8 +453,8 @@ func TestRequestIDCorrelationSSR(t *testing.T) {
 		t.Fatalf("SSRBuffered status = %d, want 200", rec.Code)
 	}
 	hdrID := rec.Header().Get(HeaderFWRequestID)
-	if len(hdrID) != 32 || !isLowerHex(hdrID) {
-		t.Fatalf("generated %s = %q, want 32-char lowercase hex", HeaderFWRequestID, hdrID)
+	if !isValidGenID(hdrID) {
+		t.Fatalf("generated %s = %q, want 32-char lowercase hex or UUIDv7", HeaderFWRequestID, hdrID)
 	}
 	mu.Lock()
 	ctxID := gotCtxID
@@ -473,8 +485,8 @@ func TestRequestIDCorrelationSSR(t *testing.T) {
 	recBad := httptest.NewRecorder()
 	hBuf.ServeHTTP(recBad, reqBad)
 	badRespID := recBad.Header().Get(HeaderFWRequestID)
-	if len(badRespID) != 32 || !isLowerHex(badRespID) {
-		t.Fatalf("expected sanitized regenerated hex ID, got %q", badRespID)
+	if !isValidGenID(badRespID) {
+		t.Fatalf("expected sanitized regenerated ID, got %q", badRespID)
 	}
 	if strings.Contains(recBad.Body.String(), "<script>alert(1)</script>") {
 		t.Fatalf("XSS payload leaked into HTML")
@@ -492,8 +504,8 @@ func TestRequestIDCorrelationSSR(t *testing.T) {
 		rMode := httptest.NewRecorder()
 		hMode.ServeHTTP(rMode, httptest.NewRequest(http.MethodGet, "/", nil))
 		id := rMode.Header().Get(HeaderFWRequestID)
-		if len(id) != 32 || !isLowerHex(id) {
-			t.Fatalf("%s mode %s = %q, want 32-char lowercase hex", tc.name, HeaderFWRequestID, id)
+		if !isValidGenID(id) {
+			t.Fatalf("%s mode %s = %q, want 32-char lowercase hex or UUIDv7", tc.name, HeaderFWRequestID, id)
 		}
 		if !strings.Contains(rMode.Body.String(), `name="fw-request-id" content="`+id+`"`) {
 			t.Fatalf("%s mode HTML missing fw-request-id meta: %s", tc.name, rMode.Body.String())

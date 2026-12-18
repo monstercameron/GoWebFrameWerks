@@ -216,6 +216,35 @@ jobs:
       - name: Run GOEXPERIMENT=simd differential, 3-arch cross-build, Wasm simd128, and purity checks
         run: go run ./scripts/ci simd-test
 
+  experimental-go-apis:
+    name: Experimental Go APIs (-tags fwexp)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go (stable)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          check-latest: true
+
+      - name: Run experimental Go API tests (-tags fwexp)
+        run: go test -tags fwexp -count=1 ./rx/... ./rpc/... ./auth/... ./app/...
+
+      - name: Cross-build Wasm with -tags fwexp
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: go build -tags fwexp ./rx/... ./rpc/... ./auth/... ./app/...
+
+      - name: Run auth tests with GOEXPERIMENT=runtimesecret -tags fwexp
+        continue-on-error: true
+        env:
+          GOEXPERIMENT: runtimesecret
+        run: go test -tags fwexp -count=1 ./auth/...
+
   e2e-chromium:
     name: Chromium E2E Suite
     runs-on: ubuntu-latest
@@ -324,6 +353,7 @@ jobs:
       - test-native
       - test-wasm
       - simd-differential
+      - experimental-go-apis
       - e2e-chromium
       - cross-browser-e2e
     runs-on: ubuntu-latest
@@ -338,6 +368,7 @@ jobs:
             "${{ needs.test-native.result }}" \
             "${{ needs.test-wasm.result }}" \
             "${{ needs.simd-differential.result }}" \
+            "${{ needs.experimental-go-apis.result }}" \
             "${{ needs.e2e-chromium.result }}" \
             "${{ needs.cross-browser-e2e.result }}"; do
             if [ "$result" != "success" ]; then
