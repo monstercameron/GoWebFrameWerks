@@ -1,0 +1,3943 @@
+//go:build js && wasm
+
+package app
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/sanitize"
+)
+
+var builderPool = sync.Pool{
+	New: func() any {
+		b := &strings.Builder{}
+		b.Grow(4096)
+		return b
+	},
+}
+
+func getBuilder() *strings.Builder {
+	b := builderPool.Get().(*strings.Builder)
+	b.Reset()
+	return b
+}
+
+func putBuilder(b *strings.Builder) {
+	if b.Cap() <= 1<<20 {
+		builderPool.Put(b)
+	}
+}
+
+// wasmElHandle implements view.ElementHandle over a browser js.Value element.
+type wasmElHandle struct {
+	el js.Value
+}
+
+func (h wasmElHandle) Focus() {
+	if !h.el.IsUndefined() && !h.el.IsNull() {
+		h.el.Call("focus")
+	}
+}
+
+func (h wasmElHandle) Blur() {
+	if !h.el.IsUndefined() && !h.el.IsNull() {
+		h.el.Call("blur")
+	}
+}
+
+func (h wasmElHandle) ScrollIntoView(opts view.ScrollOpts) {
+	if h.el.IsUndefined() || h.el.IsNull() {
+		return
+	}
+	if opts.Behavior == "" && opts.Block == "" && opts.Inline == "" {
+		h.el.Call("scrollIntoView")
+		return
+	}
+	o := js.Global().Get("Object").New()
+	if opts.Behavior != "" {
+		o.Set("behavior", opts.Behavior)
+	}
+	if opts.Block != "" {
+		o.Set("block", opts.Block)
+	}
+	if opts.Inline != "" {
+		o.Set("inline", opts.Inline)
+	}
+	h.el.Call("scrollIntoView", o)
+}
+
+func (h wasmElHandle) ShowModal() {
+	if !h.el.IsUndefined() && !h.el.IsNull() {
+		h.el.Call("showModal")
+	}
+}
+
+func (h wasmElHandle) Close() {
+	if !h.el.IsUndefined() && !h.el.IsNull() {
+		h.el.Call("close")
+	}
+}
+
+func (h wasmElHandle) Select() {
+	if !h.el.IsUndefined() && !h.el.IsNull() {
+		h.el.Call("select")
+	}
+}
+
+func (h wasmElHandle) BoundingRect() view.Rect {
+	if h.el.IsUndefined() || h.el.IsNull() {
+		return view.Rect{}
+	}
+	r := h.el.Call("getBoundingClientRect")
+	return view.Rect{
+		Top:    jsFloat(r.Get("top")),
+		Left:   jsFloat(r.Get("left")),
+		Right:  jsFloat(r.Get("right")),
+		Bottom: jsFloat(r.Get("bottom")),
+		Width:  jsFloat(r.Get("width")),
+		Height: jsFloat(r.Get("height")),
+	}
+}
+
+func (h wasmElHandle) IsConnected() bool {
+	if h.el.IsUndefined() || h.el.IsNull() {
+		return false
+	}
+	return jsBool(h.el.Get("isConnected"))
+}
+
+func (h wasmElHandle) RawJS() (any, bool) {
+	if h.el.IsUndefined() || h.el.IsNull() {
+		return nil, false
+	}
+	return h.el, true
+}
+
+// mountedRange tracks the live DOM nodes produced by a control-flow branch or node.
+type mountedRange struct {
+	nodes []js.Value
+}
+
+func (mr *mountedRange) removeAll() {
+	for i := len(mr.nodes) - 1; i >= 0; i-- {
+		n := mr.nodes[i]
+		if !n.IsUndefined() && !n.IsNull() {
+			p := n.Get("parentNode")
+			if !p.IsUndefined() && !p.IsNull() {
+				p.Call("removeChild", n)
+			}
+		}
+	}
+	mr.nodes = nil
+}
+
+func (mr *mountedRange) firstNode() js.Value {
+	if len(mr.nodes) == 0 {
+		return js.Undefined()
+	}
+	return mr.nodes[0]
+}
+
+// domBatch holds element references (either via domBridge batch ID or
+// fallback static NodeList/Array) for lazy resolution on reactive updates,
+// releasing them once all referencing Owners dispose.
+type domBatch struct {
+	rt   *wasmRuntime
+	id   int32
+	els  js.Value
+	refs int
+}
+
+func (b *domBatch) getEl(idx int) js.Value {
+	if b == nil {
+		return js.Undefined()
+	}
+	if !b.els.IsUndefined() && !b.els.IsNull() {
+		return b.els.Index(idx)
+	}
+	if b.id != 0 && b.rt != nil && b.rt.domBridge.enabled {
+		return b.rt.domBridge.getEl.Invoke(b.id, idx)
+	}
+	return js.Undefined()
+}
+
+func (b *domBatch) free() {
+	if b == nil {
+		return
+	}
+	b.els = js.Undefined()
+	if b.id != 0 {
+		if b.rt != nil && b.rt.domBridge.enabled {
+			b.rt.domBridge.freeBatch.Invoke(b.id)
+		}
+		b.id = 0
+	}
+}
+
+func (b *domBatch) retain(o *rx.Owner) {
+	if b == nil || o == nil {
+		return
+	}
+	b.refs++
+	o.OnCleanup(func() {
+		b.refs--
+		if b.refs <= 0 {
+			b.free()
+		}
+	})
+}
+
+type textAnchor struct {
+	elemIdx      int
+	childNodeIdx int
+	openPtr      *js.Value
+}
+
+// eagerKind classifies bindings that need the DOM Element or child anchor at mount time.
+type eagerKind uint8
+
+const (
+	eagerEvents eagerKind = iota
+	eagerBindValue
+	eagerBindChecked
+	eagerBindSelect
+	eagerBindFiles
+	eagerRef
+	eagerMountHook
+	eagerChildControl
+	eagerChildRawHTML
+)
+
+type eagerItem struct {
+	kind         eagerKind
+	elemIdx      int
+	childNodeIdx int
+	ctx          context.Context
+	owner        *rx.Owner
+	elNode       *view.ElementNode
+	handlers     []view.EventHandler
+	bindVal      view.BindValueItem
+	bindChk      view.BindCheckedItem
+	bindSel      view.BindSelectItem
+	bindFiles    view.BindFilesItem
+	refBind      view.RefBinding
+	mountHook    view.MountHook
+	childNode    view.Node
+	rawHTML      string
+}
+
+type serializeState struct {
+	rt           *wasmRuntime
+	b            *strings.Builder
+	batch        *domBatch
+	batchManaged bool
+	batchOwner   *rx.Owner
+	elemCount    int
+	needEls      bool
+	hasChildMut  bool
+	eager        []eagerItem
+	textAnchors  []textAnchor
+	postMount    []func()
+	batchOwners  map[*rx.Owner]struct{}
+}
+
+func (st *serializeState) retainOwner(o *rx.Owner) {
+	if st.batch == nil || st.batchManaged || o == nil {
+		return
+	}
+	if st.batchOwner == nil {
+		st.batchOwner = o
+		st.batch.retain(o)
+		return
+	}
+	if st.batchOwner == o {
+		return
+	}
+	if st.batchOwners == nil {
+		st.batchOwners = make(map[*rx.Owner]struct{}, 4)
+		st.batchOwners[st.batchOwner] = struct{}{}
+	}
+	if _, exists := st.batchOwners[o]; exists {
+		return
+	}
+	st.batchOwners[o] = struct{}{}
+	st.batch.retain(o)
+}
+
+func isValidTagASCII(tag string) bool {
+	if len(tag) == 0 {
+		return false
+	}
+	c0 := tag[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) {
+		return false
+	}
+	for i := 1; i < len(tag); i++ {
+		c := tag[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidAttrASCII(name string) bool {
+	if len(name) == 0 {
+		return false
+	}
+	c0 := name[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_' || c0 == ':') {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func eqFoldASCII(a, lowerB string) bool {
+	if len(a) != len(lowerB) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		c := a[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerB[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func isBlockedAttrFast(name string) bool {
+	// Precondition: name passed isValidAttrASCII (len > 0, no spaces/controls).
+	c0 := name[0]
+	if c0 != 'o' && c0 != 'O' && c0 != 's' && c0 != 'S' {
+		return false
+	}
+	if c0 == 'o' || c0 == 'O' {
+		return len(name) >= 2 && (name[1] == 'n' || name[1] == 'N')
+	}
+	return len(name) == 6 && eqFoldASCII(name, "srcdoc")
+}
+
+func isClassAttrFast(name string) bool {
+	if len(name) != 5 {
+		return false
+	}
+	if name == "class" {
+		return true
+	}
+	return name[0] == 'C' && eqFoldASCII(name, "class") || eqFoldASCII(name, "class")
+}
+
+func isStyleAttrFast(name string) bool {
+	if len(name) != 5 {
+		return false
+	}
+	if name == "style" {
+		return true
+	}
+	return eqFoldASCII(name, "style")
+}
+
+func isURLAttrFast(name string) bool {
+	switch len(name) {
+	case 3:
+		return name == "src" || (name[0] < 'a' || name[1] < 'a' || name[2] < 'a') && eqFoldASCII(name, "src")
+	case 4:
+		if name == "href" || name == "cite" {
+			return true
+		}
+		if name[0] >= 'a' && name[1] >= 'a' && name[2] >= 'a' && name[3] >= 'a' {
+			return false
+		}
+		return eqFoldASCII(name, "href") || eqFoldASCII(name, "cite")
+	case 6:
+		if name == "action" || name == "poster" {
+			return true
+		}
+		return eqFoldASCII(name, "action") || eqFoldASCII(name, "poster")
+	case 10:
+		if name == "xlink:href" || name == "formaction" {
+			return true
+		}
+		return eqFoldASCII(name, "xlink:href") || eqFoldASCII(name, "formaction")
+	default:
+		return false
+	}
+}
+
+func isVoidHTMLTag(tag string) bool {
+	switch len(tag) {
+	case 2:
+		if tag == "br" || tag == "hr" {
+			return true
+		}
+		if tag[0] >= 'a' && tag[1] >= 'a' {
+			return false
+		}
+		return eqFoldASCII(tag, "br") || eqFoldASCII(tag, "hr")
+	case 3:
+		if tag == "img" || tag == "col" || tag == "wbr" {
+			return true
+		}
+		if tag[0] >= 'a' && tag[1] >= 'a' && tag[2] >= 'a' {
+			return false
+		}
+		return eqFoldASCII(tag, "img") || eqFoldASCII(tag, "col") || eqFoldASCII(tag, "wbr")
+	case 4:
+		if tag == "meta" || tag == "link" || tag == "area" || tag == "base" {
+			return true
+		}
+		if tag[0] >= 'a' && tag[1] >= 'a' && tag[2] >= 'a' && tag[3] >= 'a' {
+			return false
+		}
+		return eqFoldASCII(tag, "meta") || eqFoldASCII(tag, "link") || eqFoldASCII(tag, "area") || eqFoldASCII(tag, "base")
+	case 5:
+		if tag == "input" || tag == "embed" || tag == "param" || tag == "track" {
+			return true
+		}
+		return eqFoldASCII(tag, "input") || eqFoldASCII(tag, "embed") || eqFoldASCII(tag, "param") || eqFoldASCII(tag, "track")
+	case 6:
+		return tag == "source" || eqFoldASCII(tag, "source")
+	default:
+		return false
+	}
+}
+
+func isSpecialHTMLTag(tag string) bool {
+	switch len(tag) {
+	case 4:
+		if tag == "html" || tag == "head" || tag == "body" {
+			return true
+		}
+		if tag[0] >= 'a' && tag[1] >= 'a' && tag[2] >= 'a' && tag[3] >= 'a' {
+			return false
+		}
+		return eqFoldASCII(tag, "html") || eqFoldASCII(tag, "head") || eqFoldASCII(tag, "body")
+	case 5:
+		return tag == "style" || eqFoldASCII(tag, "style")
+	case 6:
+		return tag == "script" || eqFoldASCII(tag, "script")
+	case 8:
+		if tag == "template" || tag == "noscript" {
+			return true
+		}
+		return eqFoldASCII(tag, "template") || eqFoldASCII(tag, "noscript")
+	default:
+		return false
+	}
+}
+
+func isSVGTag(tag string) bool {
+	switch tag {
+	case "svg", "g", "path", "circle", "rect", "line", "polygon",
+		"defs", "linearGradient", "stop", "clipPath", "foreignObject":
+		return true
+	default:
+		return false
+	}
+}
+
+func canFastMountElement(rt *wasmRuntime, el *view.ElementNode) bool {
+	if !rt.js.canUseTemplateHTML || el == nil || !isValidTagASCII(el.Tag) {
+		return false
+	}
+	if isSpecialHTMLTag(el.Tag) {
+		return false
+	}
+	if rt.inSVG && el.Tag != "svg" {
+		return false
+	}
+	if len(el.Tag) == 5 && strings.EqualFold(el.Tag, "table") {
+		for _, it := range el.Items {
+			if child, ok := it.(*view.ElementNode); ok && len(child.Tag) == 2 && strings.EqualFold(child.Tag, "tr") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func mountRootNode(ctx context.Context, rt *wasmRuntime, parent js.Value, node view.Node) (mountedRange, error) {
+	return mountNode(ctx, rt, parent, js.Undefined(), node)
+}
+
+func mountNode(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, node view.Node) (mountedRange, error) {
+	if node == nil {
+		return mountedRange{}, nil
+	}
+	switch n := node.(type) {
+	case view.NoneNode, *view.NoneNode:
+		return mountedRange{}, nil
+
+	case view.TextNode:
+		tn := rt.js.newText(n.Content)
+		insertBeforeOrAppend(parent, tn, beforeNode)
+		return mountedRange{nodes: []js.Value{tn}}, nil
+
+	case *view.TextNode:
+		if n == nil {
+			return mountedRange{}, nil
+		}
+		tn := rt.js.newText(n.Content)
+		insertBeforeOrAppend(parent, tn, beforeNode)
+		return mountedRange{nodes: []js.Value{tn}}, nil
+
+	case view.RawHTMLNode:
+		return mountRawHTML(rt, parent, beforeNode, n.HTML), nil
+
+	case *view.RawHTMLNode:
+		if n == nil {
+			return mountedRange{}, nil
+		}
+		return mountRawHTML(rt, parent, beforeNode, n.HTML), nil
+
+	case *view.BindTextNode:
+		if n == nil {
+			return mountedRange{}, nil
+		}
+		tn := rt.js.newText("")
+		insertBeforeOrAppend(parent, tn, beforeNode)
+		last := ""
+		first := true
+		rx.Watch(ctx, func(t *rx.Track) {
+			next := ""
+			if n.Eval != nil {
+				next = n.Eval(t)
+			}
+			if first || next != last {
+				first = false
+				last = next
+				tn.Set("nodeValue", next)
+			}
+		})
+		return mountedRange{nodes: []js.Value{tn}}, nil
+
+	case *view.BindIntNode:
+		if n == nil {
+			return mountedRange{}, nil
+		}
+		tn := rt.js.newText("")
+		insertBeforeOrAppend(parent, tn, beforeNode)
+		last := 0
+		first := true
+		rx.Watch(ctx, func(t *rx.Track) {
+			next := 0
+			if n.Eval != nil {
+				next = n.Eval(t)
+			}
+			if first || next != last {
+				first = false
+				last = next
+				tn.Set("nodeValue", intToString(next))
+			}
+		})
+		return mountedRange{nodes: []js.Value{tn}}, nil
+
+	case *view.FragmentNode:
+		if n == nil || len(n.Items) == 0 {
+			return mountedRange{}, nil
+		}
+		var out mountedRange
+		for _, item := range n.Items {
+			if item == nil {
+				continue
+			}
+			if hd, ok := item.(view.HeadDirective); ok {
+				rt.head.apply(ctx, hd)
+				continue
+			}
+			if child, ok := item.(view.Node); ok {
+				r, err := mountNode(ctx, rt, parent, beforeNode, child)
+				if err != nil {
+					return out, err
+				}
+				out.nodes = append(out.nodes, r.nodes...)
+			}
+		}
+		return out, nil
+
+	case *view.ElementNode:
+		if n == nil || n.Tag == "" {
+			return mountedRange{}, nil
+		}
+		if canFastMountElement(rt, n) {
+			if el, ok := mountElementFast(ctx, rt, parent, beforeNode, n); ok {
+				return mountedRange{nodes: []js.Value{el}}, nil
+			}
+		}
+		el := mountElementDirect(ctx, rt, parent, beforeNode, n)
+		return mountedRange{nodes: []js.Value{el}}, nil
+
+	case *view.CondNode:
+		return mountCond(ctx, rt, parent, beforeNode, n), nil
+
+	case *view.SwitchNode:
+		return mountSwitch(ctx, rt, parent, beforeNode, n), nil
+
+	case *view.ForNode:
+		return mountFor(ctx, rt, parent, beforeNode, n, false), nil
+
+	case *view.AwaitNode:
+		return mountAwait(ctx, rt, parent, beforeNode, n), nil
+
+	case *view.SuspenseNode:
+		return mountSuspense(ctx, rt, parent, beforeNode, n), nil
+
+	case *view.ErrorBoundaryNode:
+		return mountErrorBoundary(ctx, rt, parent, beforeNode, n), nil
+
+	case *view.PortalNode:
+		return mountPortal(ctx, rt, parent, beforeNode, n), nil
+	}
+	return mountedRange{}, nil
+}
+
+func mountRawHTML(rt *wasmRuntime, parent, beforeNode js.Value, raw string) mountedRange {
+	if raw == "" {
+		return mountedRange{}
+	}
+	if rt.js.canUseTemplateHTML {
+		var mr mountedRange
+		ok := false
+		func() {
+			defer func() {
+				if recover() != nil {
+					ok = false
+				}
+			}()
+			tpl := rt.js.newElement("template")
+			tpl.Set("innerHTML", raw)
+			frag := tpl.Get("content")
+			children := frag.Get("childNodes")
+			n := children.Get("length").Int()
+			mr.nodes = make([]js.Value, n)
+			for i := 0; i < n; i++ {
+				mr.nodes[i] = children.Index(i)
+			}
+			insertBeforeOrAppend(parent, frag, beforeNode)
+			ok = true
+		}()
+		if ok {
+			return mr
+		}
+	}
+	span := rt.js.newElement("span")
+	span.Set("textContent", raw)
+	insertBeforeOrAppend(parent, span, beforeNode)
+	return mountedRange{nodes: []js.Value{span}}
+}
+
+func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, el *view.ElementNode) (js.Value, bool) {
+	b := getBuilder()
+	defer putBuilder(b)
+
+	batch := &domBatch{rt: rt}
+	st := &serializeState{
+		rt:    rt,
+		b:     b,
+		batch: batch,
+	}
+
+	owner, _ := rx.OwnerFromContext(ctx)
+	st.serializeElement(ctx, owner, el, false)
+
+	htmlStr := b.String()
+	if htmlStr == "" {
+		return js.Undefined(), true
+	}
+
+	if rt.domBridge.enabled {
+		var batchID int
+		ok := true
+		func() {
+			defer func() {
+				if recover() != nil {
+					ok = false
+				}
+			}()
+			batchID = rt.domBridge.mountHTML.Invoke(parent, beforeNode, htmlStr, st.needEls, false).Int()
+		}()
+		if !ok {
+			rt.js.canUseTemplateHTML = false
+			return js.Undefined(), false
+		}
+		batch.id = int32(batchID)
+		st.resolveEager()
+		st.runPostMount()
+		if st.needEls && batchID != 0 {
+			rootEl := rt.domBridge.getEl.Invoke(batchID, 0)
+			if batch.refs == 0 {
+				batch.free()
+			}
+			return rootEl, true
+		}
+		if batch.refs == 0 {
+			batch.free()
+		}
+		if !beforeNode.IsUndefined() && !beforeNode.IsNull() {
+			return beforeNode.Get("previousSibling"), true
+		}
+		return parent.Get("lastChild"), true
+	}
+
+	tpl := rt.js.newElement("template")
+	ok := true
+	func() {
+		defer func() {
+			if recover() != nil {
+				ok = false
+			}
+		}()
+		tpl.Set("innerHTML", htmlStr)
+	}()
+	if !ok {
+		rt.js.canUseTemplateHTML = false
+		return js.Undefined(), false
+	}
+
+	frag := tpl.Get("content")
+	rootEl := frag.Get("firstChild")
+	if st.needEls {
+		batch.els = frag.Call("querySelectorAll", "*")
+	}
+
+	st.resolveEager()
+	insertBeforeOrAppend(parent, frag, beforeNode)
+	st.runPostMount()
+
+	return rootEl, true
+}
+
+func (st *serializeState) resolveEager() {
+	if len(st.eager) == 0 && len(st.textAnchors) == 0 {
+		return
+	}
+	lastIdx := -1
+	var lastEl js.Value
+
+	getEl := func(idx int) js.Value {
+		if idx == lastIdx {
+			return lastEl
+		}
+		lastIdx = idx
+		lastEl = st.batch.getEl(idx)
+		return lastEl
+	}
+
+	// Pass 1: capture all childNodes anchors and BindText/BindInt open comment
+	// handles BEFORE any child mutation shifts sibling indices.
+	var anchors []js.Value
+	for i := range st.eager {
+		eb := &st.eager[i]
+		if (eb.kind == eagerChildControl || eb.kind == eagerChildRawHTML) && eb.childNodeIdx >= 0 {
+			if anchors == nil {
+				anchors = make([]js.Value, len(st.eager))
+			}
+			el := getEl(eb.elemIdx)
+			anchors[i] = el.Get("childNodes").Index(eb.childNodeIdx)
+		}
+	}
+	for i := range st.textAnchors {
+		ta := &st.textAnchors[i]
+		el := getEl(ta.elemIdx)
+		*ta.openPtr = el.Get("childNodes").Index(ta.childNodeIdx)
+	}
+
+	// Pass 2: attach eager bindings, mount child controls/RawHTML, and remove <!--$--> anchors.
+	for i := range st.eager {
+		eb := &st.eager[i]
+		el := getEl(eb.elemIdx)
+
+		switch eb.kind {
+		case eagerEvents:
+			for _, h := range eb.handlers {
+				st.rt.events.attachHandler(eb.ctx, el, h)
+			}
+
+		case eagerBindValue:
+			st.bindValueOnElement(eb.ctx, el, eb.bindVal, false)
+
+		case eagerBindChecked:
+			st.bindCheckedOnElement(eb.ctx, el, eb.bindChk, false)
+
+		case eagerBindSelect:
+			st.bindSelectOnElement(eb.ctx, el, eb.bindSel, false, st)
+
+		case eagerBindFiles:
+			bf := eb.bindFiles
+			if bf.OnFiles != nil {
+				st.rt.events.attachBindChange(eb.ctx, el, func(target js.Value) {
+					bf.OnFiles(target.Get("files"))
+				})
+			}
+
+		case eagerRef:
+			rb := eb.refBind
+			elCopy := el
+			st.postMount = append(st.postMount, func() {
+				rb.Bind(wasmElHandle{el: elCopy})
+			})
+			if eb.owner != nil {
+				eb.owner.OnCleanup(func() {
+					rb.Bind(nil)
+				})
+			}
+
+		case eagerMountHook:
+			mh := eb.mountHook
+			mCtx := eb.ctx
+			elCopy := el
+			st.postMount = append(st.postMount, func() {
+				mh.Fn(mCtx, wasmElHandle{el: elCopy})
+			})
+
+		case eagerChildRawHTML:
+			anchor := anchors[i]
+			mountRawHTML(st.rt, el, anchor, eb.rawHTML)
+			el.Call("removeChild", anchor)
+
+		case eagerChildControl:
+			switch cn := eb.childNode.(type) {
+			case *view.ForNode:
+				if eb.childNodeIdx == -1 {
+					// Sole child optimization: parent has no other child nodes.
+					mountFor(eb.ctx, st.rt, el, js.Undefined(), cn, true)
+				} else {
+					anchor := anchors[i]
+					_, _ = mountNode(eb.ctx, st.rt, el, anchor, cn)
+					el.Call("removeChild", anchor)
+				}
+			default:
+				anchor := anchors[i]
+				_, _ = mountNode(eb.ctx, st.rt, el, anchor, eb.childNode)
+				el.Call("removeChild", anchor)
+			}
+		}
+	}
+}
+
+func (st *serializeState) runPostMount() {
+	for _, fn := range st.postMount {
+		fn()
+	}
+	st.postMount = nil
+}
+
+// serializeElement writes el into st.b in exact DFS preorder matching querySelectorAll("*").
+// Kept intentionally small with cold/reactive helpers outlined so V8 TurboFan
+// keeps the hot element-serialization frame tiny and fully tier-up optimized.
+func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner, el *view.ElementNode, inSVG bool) int {
+	if el == nil || !isValidTagASCII(el.Tag) {
+		return -1
+	}
+	elemIdx := st.elemCount
+	st.elemCount++
+
+	rt := st.rt
+	b := st.b
+
+	var (
+		extClassStr   string
+		staticClass   string
+		hasStaticCls  bool
+		dynClassItem  view.DynamicAttr
+		hasDynClass   bool
+		staticStyle   string
+		hasStatStyle  bool
+		hasStaticSty  bool
+		hasDynStyle   bool
+		hasDynVar     bool
+		hasDynAttr    bool
+		hasDynBool    bool
+		hasHandler    bool
+		hasBindEager  bool
+		childCount    int
+		firstChildIdx int
+	)
+
+	b.WriteByte('<')
+	b.WriteString(el.Tag)
+
+	// Pass 1: lightweight metadata scan over el.Items with zero slice allocations;
+	// static non-class/non-style attributes are written directly in-pass.
+	for i, item := range el.Items {
+		if item == nil {
+			continue
+		}
+		switch it := item.(type) {
+		case view.Attr:
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+				continue
+			}
+			if isClassAttrFast(it.Name) {
+				if it.Set && it.Value != "" {
+					if hasStaticCls {
+						staticClass += " " + it.Value
+					} else {
+						staticClass = it.Value
+						hasStaticCls = true
+					}
+				}
+				continue
+			}
+			if isStyleAttrFast(it.Name) {
+				if it.Set && it.Value != "" {
+					staticStyle = it.Value
+					hasStatStyle = true
+				}
+				continue
+			}
+			if it.Set {
+				b.WriteByte(' ')
+				b.WriteString(it.Name)
+				if !it.Bool {
+					val := it.Value
+					if !it.BypassURLSanitize && isURLAttrFast(it.Name) {
+						val, _ = sanitize.URL(val)
+					}
+					b.WriteString(`="`)
+					writeEscapedAttr(b, val)
+					b.WriteByte('"')
+				}
+			}
+
+		case view.ExternalClassItem:
+			if it.ClassName != "" {
+				if extClassStr == "" {
+					extClassStr = it.ClassName
+				} else {
+					extClassStr += " " + it.ClassName
+				}
+			}
+
+		case view.DynamicAttr:
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+				continue
+			}
+			if isClassAttrFast(it.Name) {
+				dynClassItem = it
+				hasDynClass = true
+				continue
+			}
+			hasDynAttr = true
+
+		case view.DynamicBoolAttr:
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+				continue
+			}
+			hasDynBool = true
+
+		case view.StyleItem:
+			hasStaticSty = true
+
+		case view.DynamicStyleItem:
+			hasDynStyle = true
+
+		case view.DynamicCSSVarItem:
+			hasDynVar = true
+
+		case view.EventHandler:
+			hasHandler = true
+
+		case view.BindValueItem, view.BindCheckedItem, view.BindSelectItem, view.BindFilesItem, view.RefBinding, view.MountHook:
+			hasBindEager = true
+
+		case view.HeadDirective:
+			rt.head.apply(ctx, it)
+
+		case view.Node:
+			if childCount == 0 {
+				firstChildIdx = i
+			}
+			childCount++
+		}
+	}
+
+	baseClassStr := joinNonEmpty(extClassStr, staticClass)
+	if hasStaticSty {
+		baseClassStr = st.mergeStaticStyles(el.Items, baseClassStr)
+	}
+
+	if hasDynClass || hasDynStyle {
+		st.serializeElementClasses(owner, elemIdx, el.Items, baseClassStr, hasDynClass, dynClassItem, hasDynStyle)
+	} else if baseClassStr != "" {
+		b.WriteString(` class="`)
+		writeEscapedAttr(b, baseClassStr)
+		b.WriteByte('"')
+	}
+
+	if hasDynAttr || hasDynBool || hasStatStyle || hasDynVar {
+		st.serializeElementDynamicAttrs(owner, elemIdx, el.Items, hasDynAttr, hasDynBool, hasStatStyle, staticStyle, hasDynVar)
+	}
+
+	if hasHandler || hasBindEager {
+		st.serializeElementEager(ctx, owner, elemIdx, el.Items, hasHandler, hasBindEager)
+	}
+
+	b.WriteByte('>')
+	if isVoidHTMLTag(el.Tag) {
+		return elemIdx
+	}
+
+	if childCount == 0 {
+		b.WriteString("</")
+		b.WriteString(el.Tag)
+		b.WriteByte('>')
+		return elemIdx
+	}
+
+	childSVG := inSVG || el.Tag == "svg"
+
+	// Fast path 1: Sole child -> zero slice/closure allocation!
+	if childCount == 1 {
+		switch sole := el.Items[firstChildIdx].(type) {
+		case *view.BindTextNode:
+			if sole != nil {
+				st.serializeSoleBindText(owner, elemIdx, sole)
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
+				return elemIdx
+			}
+
+		case *view.BindIntNode:
+			if sole != nil {
+				st.serializeSoleBindInt(owner, elemIdx, sole)
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
+				return elemIdx
+			}
+
+		case *view.ForNode:
+			if sole != nil && !childSVG {
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:         eagerChildControl,
+					elemIdx:      elemIdx,
+					childNodeIdx: -1, // Sole child flag for bulk clear / replace.
+					ctx:          ctx,
+					owner:        owner,
+					childNode:    sole,
+				})
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
+				return elemIdx
+			}
+
+		case view.TextNode:
+			if sole.Content != "" {
+				writeEscapedText(b, sole.Content)
+			}
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
+			return elemIdx
+
+		case *view.TextNode:
+			if sole != nil && sole.Content != "" {
+				writeEscapedText(b, sole.Content)
+			}
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
+			return elemIdx
+
+		case *view.ElementNode:
+			if sole != nil && canFastMountElement(rt, sole) && !(childSVG && sole.Tag != "svg") && !isSpecialHTMLTag(sole.Tag) {
+				st.serializeElement(ctx, owner, sole, childSVG)
+				b.WriteString("</")
+				b.WriteString(el.Tag)
+				b.WriteByte('>')
+				return elemIdx
+			}
+			st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, sole)
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
+			return elemIdx
+
+		default:
+			st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, el.Items[firstChildIdx].(view.Node))
+			b.WriteString("</")
+			b.WriteString(el.Tag)
+			b.WriteByte('>')
+			return elemIdx
+		}
+	}
+
+	// Pass 2: multiple children -> iterate el.Items in place without allocating a children slice.
+	prevHasChildMut := st.hasChildMut
+	textStart := len(st.textAnchors)
+	st.hasChildMut = false
+	childNodeIdx := 0
+	prevWasText := false
+	for _, item := range el.Items {
+		if cn, ok := item.(view.Node); ok {
+			childNodeIdx, prevWasText = st.serializeChildNode(ctx, cn, elemIdx, childSVG, owner, childNodeIdx, prevWasText)
+		}
+	}
+	if !st.hasChildMut {
+		st.textAnchors = st.textAnchors[:textStart]
+	}
+	st.hasChildMut = prevHasChildMut
+
+	b.WriteString("</")
+	b.WriteString(el.Tag)
+	b.WriteByte('>')
+	return elemIdx
+}
+
+func (st *serializeState) serializeSingleFallbackChild(ctx context.Context, owner *rx.Owner, elemIdx int, childSVG bool, child view.Node) {
+	prevHasChildMut := st.hasChildMut
+	textStart := len(st.textAnchors)
+	st.hasChildMut = false
+	st.serializeChildNode(ctx, child, elemIdx, childSVG, owner, 0, false)
+	if !st.hasChildMut {
+		st.textAnchors = st.textAnchors[:textStart]
+	}
+	st.hasChildMut = prevHasChildMut
+}
+
+func (st *serializeState) mergeStaticStyles(items []view.Item, baseClassStr string) string {
+	var staticStyles []view.StyleItem
+	for _, item := range items {
+		if si, ok := item.(view.StyleItem); ok {
+			staticStyles = append(staticStyles, si)
+		}
+	}
+	cls, entries := css.MergeSheets(staticStyles...)
+	st.rt.css.ensureEntries(entries)
+	return joinNonEmpty(cls, baseClassStr)
+}
+
+func (st *serializeState) serializeSoleBindText(owner *rx.Owner, elemIdx int, sole *view.BindTextNode) {
+	st.needEls = true
+	st.retainOwner(owner)
+	rt := st.rt
+	batch := st.batch
+	evalFn := sole.Eval
+	elemIdx32 := int32(elemIdx)
+	if rt.domBridge.enabled {
+		var (
+			mounted bool
+			last    string
+			initB   = st.b
+		)
+		rx.WatchWithOwner(owner, func(t *rx.Track) {
+			next := ""
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if !mounted {
+				mounted = true
+				last = next
+				writeEscapedText(initB, next)
+				initB = nil
+				return
+			}
+			if next == last {
+				return
+			}
+			last = next
+			rt.domBridge.queueOp(opSetText, batch.id, elemIdx32, next)
+		})
+		return
+	}
+	var (
+		mounted  bool
+		last     string
+		cachedEl js.Value
+		initB    = st.b
+	)
+	rx.WatchWithOwner(owner, func(t *rx.Track) {
+		next := ""
+		if evalFn != nil {
+			next = evalFn(t)
+		}
+		if !mounted {
+			mounted = true
+			last = next
+			writeEscapedText(initB, next)
+			initB = nil
+			return
+		}
+		if next == last {
+			return
+		}
+		last = next
+		if cachedEl.IsUndefined() {
+			cachedEl = batch.els.Index(int(elemIdx32))
+		}
+		cachedEl.Set("textContent", next)
+	})
+}
+
+func (st *serializeState) serializeSoleBindInt(owner *rx.Owner, elemIdx int, sole *view.BindIntNode) {
+	st.needEls = true
+	st.retainOwner(owner)
+	rt := st.rt
+	batch := st.batch
+	evalFn := sole.Eval
+	elemIdx32 := int32(elemIdx)
+	if rt.domBridge.enabled {
+		var (
+			mounted bool
+			last    int
+			initB   = st.b
+		)
+		rx.WatchWithOwner(owner, func(t *rx.Track) {
+			next := 0
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if !mounted {
+				mounted = true
+				last = next
+				writeInt(initB, next)
+				initB = nil
+				return
+			}
+			if next == last {
+				return
+			}
+			last = next
+			rt.domBridge.queueOpInt(batch.id, elemIdx32, next)
+		})
+		return
+	}
+	var (
+		mounted  bool
+		last     int
+		cachedEl js.Value
+		initB    = st.b
+	)
+	rx.WatchWithOwner(owner, func(t *rx.Track) {
+		next := 0
+		if evalFn != nil {
+			next = evalFn(t)
+		}
+		if !mounted {
+			mounted = true
+			last = next
+			writeInt(initB, next)
+			initB = nil
+			return
+		}
+		if next == last {
+			return
+		}
+		last = next
+		if cachedEl.IsUndefined() {
+			cachedEl = batch.els.Index(int(elemIdx32))
+		}
+		cachedEl.Set("textContent", intToString(next))
+	})
+}
+
+func (st *serializeState) serializeElementClasses(
+	owner *rx.Owner,
+	elemIdx int,
+	items []view.Item,
+	baseClassStr string,
+	hasDynClass bool,
+	dynClassItem view.DynamicAttr,
+	hasDynStyle bool,
+) {
+	rt := st.rt
+	b := st.b
+	batch := st.batch
+	useBridge := rt.domBridge.enabled
+	elemIdx32 := int32(elemIdx)
+
+	if hasDynClass {
+		st.needEls = true
+		st.retainOwner(owner)
+		evalFn := dynClassItem.Eval
+		if baseClassStr == "" && !hasDynStyle {
+			if useBridge {
+				var (
+					mounted bool
+					last    string
+					initB   = b
+				)
+				rx.WatchWithOwner(owner, func(t *rx.Track) {
+					next := ""
+					if evalFn != nil {
+						next = evalFn(t)
+					}
+					if !mounted {
+						mounted = true
+						last = next
+						if next != "" {
+							initB.WriteString(` class="`)
+							writeEscapedAttr(initB, next)
+							initB.WriteByte('"')
+						}
+						initB = nil
+						return
+					}
+					if next == last {
+						return
+					}
+					last = next
+					if next == "" {
+						rt.domBridge.queueOp(opRemAttr, batch.id, elemIdx32, "class")
+					} else {
+						rt.domBridge.queueOp(opSetClass, batch.id, elemIdx32, next)
+					}
+				})
+				return
+			}
+			var (
+				mounted bool
+				last    string
+				cached  js.Value
+				initB   = b
+			)
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				if !mounted {
+					mounted = true
+					last = next
+					if next != "" {
+						initB.WriteString(` class="`)
+						writeEscapedAttr(initB, next)
+						initB.WriteByte('"')
+					}
+					initB = nil
+					return
+				}
+				if next == last {
+					return
+				}
+				last = next
+				if cached.IsUndefined() {
+					cached = batch.els.Index(int(elemIdx32))
+				}
+				if next == "" {
+					cached.Call("removeAttribute", "class")
+				} else {
+					setElementClass(cached, next)
+				}
+			})
+			return
+		}
+		if !hasDynStyle {
+			var (
+				mounted bool
+				last    string
+				cached  js.Value
+				initB   = b
+			)
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				if !mounted {
+					mounted = true
+					last = next
+					combined := joinNonEmpty(baseClassStr, next)
+					if combined != "" {
+						initB.WriteString(` class="`)
+						writeEscapedAttr(initB, combined)
+						initB.WriteByte('"')
+					}
+					initB = nil
+					return
+				}
+				if next == last {
+					return
+				}
+				last = next
+				combined := joinNonEmpty(baseClassStr, next)
+				if useBridge {
+					if combined == "" {
+						rt.domBridge.queueOp(opRemAttr, batch.id, elemIdx32, "class")
+					} else {
+						rt.domBridge.queueOp(opSetClass, batch.id, elemIdx32, combined)
+					}
+					return
+				}
+				if cached.IsUndefined() {
+					cached = batch.els.Index(int(elemIdx32))
+				}
+				if combined == "" {
+					cached.Call("removeAttribute", "class")
+				} else {
+					setElementClass(cached, combined)
+				}
+			})
+			return
+		}
+		var dynStyles []view.DynamicStyleItem
+		for _, item := range items {
+			if ds, ok := item.(view.DynamicStyleItem); ok {
+				dynStyles = append(dynStyles, ds)
+			}
+		}
+		var (
+			mounted bool
+			lastDyn string
+			cached  js.Value
+			initB   = b
+		)
+		whenFlags := make([]bool, len(dynStyles))
+		whenClasses := make([]string, len(dynStyles))
+		for idx := range dynStyles {
+			ds := dynStyles[idx]
+			entries := css.WithWhenSublayer(ds.Entries, int(rt.whenPriority.Add(1)))
+			rt.css.ensureEntries(entries)
+			whenClasses[idx] = ds.ClassName
+		}
+		computeCombined := func(dyn string) string {
+			all := joinNonEmpty(baseClassStr, dyn)
+			for i, on := range whenFlags {
+				if on && whenClasses[i] != "" {
+					all = joinNonEmpty(all, whenClasses[i])
+				}
+			}
+			return all
+		}
+		for idx := range dynStyles {
+			i := idx
+			whenFn := dynStyles[i].When
+			cls := dynStyles[i].ClassName
+			var dsMounted bool
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				on := false
+				if whenFn != nil {
+					on = whenFn(t)
+				}
+				if !dsMounted {
+					dsMounted = true
+					whenFlags[i] = on
+					return
+				}
+				if on == whenFlags[i] {
+					return
+				}
+				whenFlags[i] = on
+				if cls != "" {
+					if useBridge {
+						if on {
+							rt.domBridge.queueOp(opToggleClassOn, batch.id, elemIdx32, cls)
+						} else {
+							rt.domBridge.queueOp(opToggleClassOff, batch.id, elemIdx32, cls)
+						}
+						return
+					}
+					if cached.IsUndefined() {
+						cached = batch.els.Index(int(elemIdx32))
+					}
+					cached.Get("classList").Call("toggle", cls, on)
+				}
+			})
+		}
+		rx.WatchWithOwner(owner, func(t *rx.Track) {
+			next := ""
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if !mounted {
+				mounted = true
+				lastDyn = next
+				combined := computeCombined(next)
+				if combined != "" {
+					initB.WriteString(` class="`)
+					writeEscapedAttr(initB, combined)
+					initB.WriteByte('"')
+				}
+				initB = nil
+				return
+			}
+			if next == lastDyn {
+				return
+			}
+			lastDyn = next
+			combined := computeCombined(next)
+			if useBridge {
+				if combined == "" {
+					rt.domBridge.queueOp(opRemAttr, batch.id, elemIdx32, "class")
+				} else {
+					rt.domBridge.queueOp(opSetClass, batch.id, elemIdx32, combined)
+				}
+				return
+			}
+			if cached.IsUndefined() {
+				cached = batch.els.Index(int(elemIdx32))
+			}
+			if combined == "" {
+				cached.Call("removeAttribute", "class")
+			} else {
+				setElementClass(cached, combined)
+			}
+		})
+		return
+	}
+
+	var whenInitial []string
+	for _, item := range items {
+		ds, ok := item.(view.DynamicStyleItem)
+		if !ok {
+			continue
+		}
+		entries := css.WithWhenSublayer(ds.Entries, int(rt.whenPriority.Add(1)))
+		rt.css.ensureEntries(entries)
+		st.needEls = true
+		st.retainOwner(owner)
+
+		var (
+			mounted bool
+			lastOn  bool
+			cached  js.Value
+		)
+		cls := ds.ClassName
+		whenFn := ds.When
+		rx.WatchWithOwner(owner, func(t *rx.Track) {
+			on := false
+			if whenFn != nil {
+				on = whenFn(t)
+			}
+			if !mounted {
+				mounted = true
+				lastOn = on
+				if on && cls != "" {
+					whenInitial = append(whenInitial, cls)
+				}
+				return
+			}
+			if on == lastOn {
+				return
+			}
+			lastOn = on
+			if cls != "" {
+				if useBridge {
+					if on {
+						rt.domBridge.queueOp(opToggleClassOn, batch.id, elemIdx32, cls)
+					} else {
+						rt.domBridge.queueOp(opToggleClassOff, batch.id, elemIdx32, cls)
+					}
+					return
+				}
+				if cached.IsUndefined() {
+					cached = batch.els.Index(int(elemIdx32))
+				}
+				cached.Get("classList").Call("toggle", cls, on)
+			}
+		})
+	}
+	allCls := baseClassStr
+	if len(whenInitial) > 0 {
+		allCls = joinNonEmpty(baseClassStr, strings.Join(whenInitial, " "))
+	}
+	if allCls != "" {
+		b.WriteString(` class="`)
+		writeEscapedAttr(b, allCls)
+		b.WriteByte('"')
+	}
+}
+
+func (st *serializeState) serializeElementDynamicAttrs(
+	owner *rx.Owner,
+	elemIdx int,
+	items []view.Item,
+	hasDynAttr bool,
+	hasDynBool bool,
+	hasStatStyle bool,
+	staticStyle string,
+	hasDynVar bool,
+) {
+	rt := st.rt
+	b := st.b
+	batch := st.batch
+	useBridge := rt.domBridge.enabled
+	elemIdx32 := int32(elemIdx)
+
+	if hasDynAttr {
+		for _, item := range items {
+			da, ok := item.(view.DynamicAttr)
+			if !ok || !isValidAttrASCII(da.Name) || isClassAttrFast(da.Name) || isBlockedAttrFast(da.Name) {
+				continue
+			}
+			st.needEls = true
+			st.retainOwner(owner)
+			isURL := isURLAttrFast(da.Name)
+			attrName := da.Name
+			evalFn := da.Eval
+
+			if useBridge {
+				var (
+					mounted bool
+					last    string
+					initB   = b
+				)
+				rx.WatchWithOwner(owner, func(t *rx.Track) {
+					next := ""
+					if evalFn != nil {
+						next = evalFn(t)
+					}
+					if isURL && next != "" {
+						next, _ = sanitize.URL(next)
+					}
+					if !mounted {
+						mounted = true
+						last = next
+						if next != "" {
+							initB.WriteByte(' ')
+							initB.WriteString(attrName)
+							initB.WriteString(`="`)
+							writeEscapedAttr(initB, next)
+							initB.WriteByte('"')
+						}
+						initB = nil
+						return
+					}
+					if next == last {
+						return
+					}
+					last = next
+					if next == "" {
+						rt.domBridge.queueOp(opRemAttr, batch.id, elemIdx32, attrName)
+					} else {
+						rt.domBridge.queueOpKV(opSetAttr, batch.id, elemIdx32, attrName, next)
+					}
+				})
+				continue
+			}
+			var (
+				mounted bool
+				last    string
+				cached  js.Value
+				initB   = b
+			)
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				if isURL && next != "" {
+					next, _ = sanitize.URL(next)
+				}
+				if !mounted {
+					mounted = true
+					last = next
+					if next != "" {
+						initB.WriteByte(' ')
+						initB.WriteString(attrName)
+						initB.WriteString(`="`)
+						writeEscapedAttr(initB, next)
+						initB.WriteByte('"')
+					}
+					initB = nil
+					return
+				}
+				if next == last {
+					return
+				}
+				last = next
+				if cached.IsUndefined() {
+					cached = batch.els.Index(int(elemIdx32))
+				}
+				if next == "" {
+					cached.Call("removeAttribute", attrName)
+				} else {
+					cached.Call("setAttribute", attrName, next)
+				}
+			})
+		}
+	}
+
+	if hasDynBool {
+		for _, item := range items {
+			db, ok := item.(view.DynamicBoolAttr)
+			if !ok || !isValidAttrASCII(db.Name) || isBlockedAttrFast(db.Name) {
+				continue
+			}
+			st.needEls = true
+			st.retainOwner(owner)
+			attrName := db.Name
+			evalFn := db.Eval
+
+			var (
+				mounted bool
+				last    bool
+				cached  js.Value
+				initB   = b
+			)
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				on := false
+				if evalFn != nil {
+					on = evalFn(t)
+				}
+				if !mounted {
+					mounted = true
+					last = on
+					if on {
+						initB.WriteByte(' ')
+						initB.WriteString(attrName)
+					}
+					initB = nil
+					return
+				}
+				if on == last {
+					return
+				}
+				last = on
+				if cached.IsUndefined() {
+					cached = batch.getEl(int(elemIdx32))
+				}
+				setBoolDOMAttr(cached, attrName, on)
+			})
+		}
+	}
+
+	if hasStatStyle || hasDynVar {
+		if !hasDynVar {
+			b.WriteString(` style="`)
+			writeEscapedAttr(b, staticStyle)
+			b.WriteByte('"')
+			return
+		}
+		var styleParts []string
+		if hasStatStyle {
+			styleParts = append(styleParts, staticStyle)
+		}
+		for _, item := range items {
+			dv, ok := item.(view.DynamicCSSVarItem)
+			if !ok {
+				continue
+			}
+			st.needEls = true
+			st.retainOwner(owner)
+			varName := dv.VarName
+			evalFn := dv.Eval
+
+			var (
+				mounted bool
+				last    string
+				cached  js.Value
+			)
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				if !mounted {
+					mounted = true
+					last = next
+					if next != "" {
+						styleParts = append(styleParts, varName+":"+next)
+					}
+					return
+				}
+				if next == last {
+					return
+				}
+				last = next
+				if useBridge {
+					rt.domBridge.queueOpKV(opSetProp, batch.id, elemIdx32, varName, next)
+					return
+				}
+				if cached.IsUndefined() {
+					cached = batch.els.Index(int(elemIdx32))
+				}
+				cached.Get("style").Call("setProperty", varName, next)
+			})
+		}
+		if len(styleParts) > 0 {
+			b.WriteString(` style="`)
+			writeEscapedAttr(b, strings.Join(styleParts, ";"))
+			b.WriteByte('"')
+		}
+	}
+}
+
+func (st *serializeState) serializeElementEager(ctx context.Context, owner *rx.Owner, elemIdx int, items []view.Item, hasHandler, hasBindEager bool) {
+	if hasHandler {
+		var handlers []view.EventHandler
+		for _, item := range items {
+			if eh, ok := item.(view.EventHandler); ok {
+				handlers = append(handlers, eh)
+			}
+		}
+		if len(handlers) > 0 {
+			st.needEls = true
+			st.eager = append(st.eager, eagerItem{
+				kind:     eagerEvents,
+				elemIdx:  elemIdx,
+				ctx:      ctx,
+				owner:    owner,
+				handlers: handlers,
+			})
+		}
+	}
+	if hasBindEager {
+		for _, item := range items {
+			switch it := item.(type) {
+			case view.BindValueItem:
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:    eagerBindValue,
+					elemIdx: elemIdx,
+					ctx:     ctx,
+					owner:   owner,
+					bindVal: it,
+				})
+			case view.BindCheckedItem:
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:    eagerBindChecked,
+					elemIdx: elemIdx,
+					ctx:     ctx,
+					owner:   owner,
+					bindChk: it,
+				})
+			case view.BindSelectItem:
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:    eagerBindSelect,
+					elemIdx: elemIdx,
+					ctx:     ctx,
+					owner:   owner,
+					bindSel: it,
+				})
+			case view.BindFilesItem:
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:      eagerBindFiles,
+					elemIdx:   elemIdx,
+					ctx:       ctx,
+					owner:     owner,
+					bindFiles: it,
+				})
+			case view.RefBinding:
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:    eagerRef,
+					elemIdx: elemIdx,
+					ctx:     ctx,
+					owner:   owner,
+					refBind: it,
+				})
+			case view.MountHook:
+				st.needEls = true
+				st.eager = append(st.eager, eagerItem{
+					kind:      eagerMountHook,
+					elemIdx:   elemIdx,
+					ctx:       ctx,
+					owner:     owner,
+					mountHook: it,
+				})
+			}
+		}
+	}
+}
+
+func (st *serializeState) serializeChildNode(
+	ctx context.Context,
+	n view.Node,
+	elemIdx int,
+	childSVG bool,
+	owner *rx.Owner,
+	childNodeIdx int,
+	prevWasText bool,
+) (int, bool) {
+	if n == nil {
+		return childNodeIdx, prevWasText
+	}
+	rt := st.rt
+	b := st.b
+	batch := st.batch
+	switch cn := n.(type) {
+	case view.NoneNode, *view.NoneNode:
+		return childNodeIdx, prevWasText
+
+	case view.TextNode:
+		if cn.Content != "" {
+			writeEscapedText(b, cn.Content)
+			if !prevWasText {
+				childNodeIdx++
+				prevWasText = true
+			}
+		}
+
+	case *view.TextNode:
+		if cn != nil && cn.Content != "" {
+			writeEscapedText(b, cn.Content)
+			if !prevWasText {
+				childNodeIdx++
+				prevWasText = true
+			}
+		}
+
+	case *view.FragmentNode:
+		if cn == nil {
+			return childNodeIdx, prevWasText
+		}
+		for _, item := range cn.Items {
+			if item == nil {
+				continue
+			}
+			if hd, ok := item.(view.HeadDirective); ok {
+				rt.head.apply(ctx, hd)
+				continue
+			}
+			if sub, ok := item.(view.Node); ok {
+				childNodeIdx, prevWasText = st.serializeChildNode(ctx, sub, elemIdx, childSVG, owner, childNodeIdx, prevWasText)
+			}
+		}
+
+	case *view.ElementNode:
+		if cn == nil || !isValidTagASCII(cn.Tag) {
+			return childNodeIdx, prevWasText
+		}
+		if canFastMountElement(rt, cn) && !(childSVG && cn.Tag != "svg") && !isSpecialHTMLTag(cn.Tag) {
+			prevWasText = false
+			childNodeIdx++
+			st.serializeElement(ctx, owner, cn, childSVG)
+		} else {
+			prevWasText = false
+			b.WriteString("<!--$-->")
+			st.needEls = true
+			st.hasChildMut = true
+			st.eager = append(st.eager, eagerItem{
+				kind:         eagerChildControl,
+				elemIdx:      elemIdx,
+				childNodeIdx: childNodeIdx,
+				ctx:          ctx,
+				owner:        owner,
+				childNode:    cn,
+			})
+			childNodeIdx++
+		}
+
+	case view.RawHTMLNode:
+		prevWasText = false
+		b.WriteString("<!--$-->")
+		st.needEls = true
+		st.hasChildMut = true
+		st.eager = append(st.eager, eagerItem{
+			kind:         eagerChildRawHTML,
+			elemIdx:      elemIdx,
+			childNodeIdx: childNodeIdx,
+			rawHTML:      cn.HTML,
+		})
+		childNodeIdx++
+
+	case *view.RawHTMLNode:
+		if cn == nil {
+			return childNodeIdx, prevWasText
+		}
+		prevWasText = false
+		b.WriteString("<!--$-->")
+		st.needEls = true
+		st.hasChildMut = true
+		st.eager = append(st.eager, eagerItem{
+			kind:         eagerChildRawHTML,
+			elemIdx:      elemIdx,
+			childNodeIdx: childNodeIdx,
+			rawHTML:      cn.HTML,
+		})
+		childNodeIdx++
+
+	case *view.BindTextNode:
+		if cn == nil {
+			return childNodeIdx, prevWasText
+		}
+		prevWasText = false
+		openIdx := childNodeIdx
+		b.WriteString("<!--$t-->")
+		childNodeIdx++
+
+		st.needEls = true
+		st.retainOwner(owner)
+		evalFn := cn.Eval
+		var (
+			mounted    bool
+			last       string
+			cachedOpen js.Value
+			cachedText js.Value
+			cachedEnd  js.Value
+			initB      = b
+		)
+		st.textAnchors = append(st.textAnchors, textAnchor{
+			elemIdx:      elemIdx,
+			childNodeIdx: openIdx,
+			openPtr:      &cachedOpen,
+		})
+		rx.WatchWithOwner(owner, func(t *rx.Track) {
+			next := ""
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if !mounted {
+				mounted = true
+				last = next
+				if next != "" {
+					writeEscapedText(initB, next)
+					childNodeIdx++
+				}
+				initB.WriteString("<!--/$t-->")
+				childNodeIdx++
+				initB = nil
+				return
+			}
+			if next == last {
+				return
+			}
+			last = next
+			if cachedText.IsUndefined() && cachedEnd.IsUndefined() {
+				openC := cachedOpen
+				if openC.IsUndefined() {
+					elJS := batch.getEl(elemIdx)
+					openC = elJS.Get("childNodes").Index(openIdx)
+				}
+				sib := openC.Get("nextSibling")
+				if !sib.IsUndefined() && !sib.IsNull() && sib.Get("nodeType").Int() == 3 {
+					cachedText = sib
+					cachedEnd = sib.Get("nextSibling")
+				} else {
+					cachedEnd = sib
+				}
+			}
+			if !cachedText.IsUndefined() {
+				cachedText.Set("nodeValue", next)
+			} else if !cachedEnd.IsUndefined() && !cachedEnd.IsNull() {
+				tn := rt.js.newText(next)
+				p := cachedEnd.Get("parentNode")
+				if !p.IsUndefined() && !p.IsNull() {
+					p.Call("insertBefore", tn, cachedEnd)
+					cachedText = tn
+				}
+			}
+		})
+
+	case *view.BindIntNode:
+		if cn == nil {
+			return childNodeIdx, prevWasText
+		}
+		prevWasText = false
+		openIdx := childNodeIdx
+		b.WriteString("<!--$t-->")
+		childNodeIdx++
+
+		st.needEls = true
+		st.retainOwner(owner)
+		evalFn := cn.Eval
+		var (
+			mounted    bool
+			last       int
+			cachedOpen js.Value
+			cachedText js.Value
+			cachedEnd  js.Value
+			initB      = b
+		)
+		st.textAnchors = append(st.textAnchors, textAnchor{
+			elemIdx:      elemIdx,
+			childNodeIdx: openIdx,
+			openPtr:      &cachedOpen,
+		})
+		rx.WatchWithOwner(owner, func(t *rx.Track) {
+			next := 0
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if !mounted {
+				mounted = true
+				last = next
+				s := intToString(next)
+				if s != "" {
+					writeInt(initB, next)
+					childNodeIdx++
+				}
+				initB.WriteString("<!--/$t-->")
+				childNodeIdx++
+				initB = nil
+				return
+			}
+			if next == last {
+				return
+			}
+			last = next
+			s := intToString(next)
+			if cachedText.IsUndefined() && cachedEnd.IsUndefined() {
+				openC := cachedOpen
+				if openC.IsUndefined() {
+					elJS := batch.getEl(elemIdx)
+					openC = elJS.Get("childNodes").Index(openIdx)
+				}
+				sib := openC.Get("nextSibling")
+				if !sib.IsUndefined() && !sib.IsNull() && sib.Get("nodeType").Int() == 3 {
+					cachedText = sib
+					cachedEnd = sib.Get("nextSibling")
+				} else {
+					cachedEnd = sib
+				}
+			}
+			if !cachedText.IsUndefined() {
+				cachedText.Set("nodeValue", s)
+			} else if !cachedEnd.IsUndefined() && !cachedEnd.IsNull() {
+				tn := rt.js.newText(s)
+				p := cachedEnd.Get("parentNode")
+				if !p.IsUndefined() && !p.IsNull() {
+					p.Call("insertBefore", tn, cachedEnd)
+					cachedText = tn
+				}
+			}
+		})
+
+	default:
+		prevWasText = false
+		b.WriteString("<!--$-->")
+		st.needEls = true
+		st.hasChildMut = true
+		st.eager = append(st.eager, eagerItem{
+			kind:         eagerChildControl,
+			elemIdx:      elemIdx,
+			childNodeIdx: childNodeIdx,
+			ctx:          ctx,
+			owner:        owner,
+			childNode:    cn,
+		})
+		childNodeIdx++
+	}
+	return childNodeIdx, prevWasText
+}
+
+func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, el *view.ElementNode) js.Value {
+	if el == nil || !isValidTagASCII(el.Tag) {
+		return js.Undefined()
+	}
+	childSVG := rt.inSVG || el.Tag == "svg" || isSVGTag(el.Tag)
+	var domEl js.Value
+	if childSVG {
+		domEl = rt.js.newElementNS(svgNamespace, el.Tag)
+	} else {
+		domEl = rt.js.newElement(el.Tag)
+	}
+
+	owner, _ := rx.OwnerFromContext(ctx)
+	var (
+		staticStyles []view.StyleItem
+		extClasses   []string
+		staticClass  string
+		hasStaticCls bool
+		dynClassItem *view.DynamicAttr
+		dynStyles    []view.DynamicStyleItem
+		children     []view.Node
+		refs         []view.RefBinding
+		mounts       []view.MountHook
+		bindSels     []view.BindSelectItem
+	)
+
+	for _, item := range el.Items {
+		if item == nil {
+			continue
+		}
+		switch it := item.(type) {
+		case view.Attr:
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+				continue
+			}
+			if isClassAttrFast(it.Name) {
+				if it.Set && it.Value != "" {
+					if hasStaticCls {
+						staticClass += " " + it.Value
+					} else {
+						staticClass = it.Value
+						hasStaticCls = true
+					}
+				}
+				continue
+			}
+			if !it.Set {
+				continue
+			}
+			if it.Bool {
+				setBoolDOMAttr(domEl, it.Name, true)
+			} else {
+				val := it.Value
+				if !it.BypassURLSanitize && isURLAttrFast(it.Name) {
+					val, _ = sanitize.URL(val)
+				}
+				domEl.Call("setAttribute", it.Name, val)
+			}
+
+		case view.DynamicAttr:
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+				continue
+			}
+			if isClassAttrFast(it.Name) {
+				copyIt := it
+				dynClassItem = &copyIt
+				continue
+			}
+			attrName := it.Name
+			evalFn := it.Eval
+			isURL := isURLAttrFast(attrName)
+			last := ""
+			first := true
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				if isURL && next != "" {
+					next, _ = sanitize.URL(next)
+				}
+				if first || next != last {
+					first = false
+					last = next
+					if next == "" {
+						domEl.Call("removeAttribute", attrName)
+					} else {
+						domEl.Call("setAttribute", attrName, next)
+					}
+				}
+			})
+
+		case view.DynamicBoolAttr:
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+				continue
+			}
+			attrName := it.Name
+			evalFn := it.Eval
+			last := false
+			first := true
+			rx.Watch(ctx, func(t *rx.Track) {
+				on := false
+				if evalFn != nil {
+					on = evalFn(t)
+				}
+				if first || on != last {
+					first = false
+					last = on
+					setBoolDOMAttr(domEl, attrName, on)
+				}
+			})
+
+		case view.StyleItem:
+			staticStyles = append(staticStyles, it)
+
+		case view.ExternalClassItem:
+			if it.ClassName != "" {
+				extClasses = append(extClasses, it.ClassName)
+			}
+
+		case view.DynamicStyleItem:
+			dynStyles = append(dynStyles, it)
+
+		case view.DynamicCSSVarItem:
+			varName := it.VarName
+			evalFn := it.Eval
+			last := ""
+			first := true
+			styleObj := domEl.Get("style")
+			rx.Watch(ctx, func(t *rx.Track) {
+				next := ""
+				if evalFn != nil {
+					next = evalFn(t)
+				}
+				if first || next != last {
+					first = false
+					last = next
+					styleObj.Call("setProperty", varName, next)
+				}
+			})
+
+		case view.EventHandler:
+			rt.events.attachHandler(ctx, domEl, it)
+
+		case view.BindValueItem:
+			bindValueDirect(ctx, rt, domEl, it, false)
+
+		case view.BindCheckedItem:
+			bindCheckedDirect(ctx, rt, domEl, it, false)
+
+		case view.BindSelectItem:
+			bindSels = append(bindSels, it)
+
+		case view.BindFilesItem:
+			bf := it
+			if bf.OnFiles != nil {
+				rt.events.attachBindChange(ctx, domEl, func(target js.Value) {
+					bf.OnFiles(target.Get("files"))
+				})
+			}
+
+		case view.RefBinding:
+			refs = append(refs, it)
+
+		case view.MountHook:
+			mounts = append(mounts, it)
+
+		case view.HeadDirective:
+			rt.head.apply(ctx, it)
+
+		case view.Node:
+			children = append(children, it)
+		}
+	}
+
+	var baseClasses []string
+	if len(staticStyles) > 0 {
+		cls, entries := css.MergeSheets(staticStyles...)
+		rt.css.ensureEntries(entries)
+		if cls != "" {
+			baseClasses = append(baseClasses, cls)
+		}
+	}
+	baseClasses = append(baseClasses, extClasses...)
+	if hasStaticCls {
+		baseClasses = append(baseClasses, staticClass)
+	}
+	baseClassStr := strings.Join(baseClasses, " ")
+
+	var (
+		whenFlags   []bool
+		whenClasses []string
+	)
+	if len(dynStyles) > 0 {
+		whenFlags = make([]bool, len(dynStyles))
+		whenClasses = make([]string, len(dynStyles))
+		if dynClassItem == nil && baseClassStr != "" {
+			setElementClass(domEl, baseClassStr)
+		}
+		for idx, ds := range dynStyles {
+			i := idx
+			entries := css.WithWhenSublayer(ds.Entries, int(rt.whenPriority.Add(1)))
+			rt.css.ensureEntries(entries)
+			cls := ds.ClassName
+			whenClasses[i] = cls
+			whenFn := ds.When
+			last := false
+			first := true
+			cl := domEl.Get("classList")
+			rx.WatchWithOwner(owner, func(t *rx.Track) {
+				on := false
+				if whenFn != nil {
+					on = whenFn(t)
+				}
+				if first {
+					first = false
+					last = on
+					whenFlags[i] = on
+					if dynClassItem == nil && on && cls != "" {
+						cl.Call("toggle", cls, true)
+					}
+					return
+				}
+				if on == last {
+					return
+				}
+				last = on
+				whenFlags[i] = on
+				if cls != "" {
+					cl.Call("toggle", cls, on)
+				}
+			})
+		}
+	} else if dynClassItem == nil && baseClassStr != "" {
+		setElementClass(domEl, baseClassStr)
+	}
+
+	if dynClassItem != nil {
+		last := ""
+		first := true
+		evalFn := dynClassItem.Eval
+		rx.WatchWithOwner(owner, func(t *rx.Track) {
+			next := ""
+			if evalFn != nil {
+				next = evalFn(t)
+			}
+			if first || next != last {
+				first = false
+				last = next
+				combined := joinNonEmpty(baseClassStr, next)
+				for i, on := range whenFlags {
+					if on && whenClasses[i] != "" {
+						combined = joinNonEmpty(combined, whenClasses[i])
+					}
+				}
+				if combined == "" {
+					domEl.Call("removeAttribute", "class")
+				} else {
+					setElementClass(domEl, combined)
+				}
+			}
+		})
+	}
+
+	prevSVG := rt.inSVG
+	rt.inSVG = childSVG
+	if len(children) == 1 {
+		if fn, ok := children[0].(*view.ForNode); ok && fn != nil && !childSVG {
+			mountFor(ctx, rt, domEl, js.Undefined(), fn, true)
+			children = nil
+		}
+	}
+	for _, ch := range children {
+		_, _ = mountNode(ctx, rt, domEl, js.Undefined(), ch)
+	}
+	rt.inSVG = prevSVG
+
+	for _, bs := range bindSels {
+		bindSelectDirect(ctx, rt, domEl, bs, false)
+	}
+
+	insertBeforeOrAppend(parent, domEl, beforeNode)
+
+	for _, rb := range refs {
+		rb.Bind(wasmElHandle{el: domEl})
+		if owner != nil {
+			r := rb
+			owner.OnCleanup(func() {
+				r.Bind(nil)
+			})
+		}
+	}
+	for _, mh := range mounts {
+		mh.Fn(ctx, wasmElHandle{el: domEl})
+	}
+	return domEl
+}
+
+func (st *serializeState) bindValueOnElement(ctx context.Context, el js.Value, bv view.BindValueItem, adopted bool) {
+	bindValueDirect(ctx, st.rt, el, bv, adopted)
+}
+
+func (st *serializeState) bindCheckedOnElement(ctx context.Context, el js.Value, bc view.BindCheckedItem, adopted bool) {
+	bindCheckedDirect(ctx, st.rt, el, bc, adopted)
+}
+
+func (st *serializeState) bindSelectOnElement(ctx context.Context, el js.Value, bs view.BindSelectItem, adopted bool, batchSt *serializeState) {
+	if batchSt != nil {
+		batchSt.postMount = append(batchSt.postMount, func() {
+			bindSelectDirect(ctx, st.rt, el, bs, adopted)
+		})
+		return
+	}
+	bindSelectDirect(ctx, st.rt, el, bs, adopted)
+}
+
+func bindValueDirect(ctx context.Context, rt *wasmRuntime, el js.Value, bv view.BindValueItem, adopted bool) {
+	composing := false
+	rt.events.attachBindValue(
+		ctx,
+		el,
+		func(target js.Value) {
+			if composing || bv.Write == nil {
+				return
+			}
+			bv.Write(jsString(target.Get("value")))
+		},
+		func() {
+			composing = true
+		},
+		func(target js.Value) {
+			composing = false
+			if bv.Write != nil {
+				bv.Write(jsString(target.Get("value")))
+			}
+		},
+	)
+
+	first := true
+	rx.Watch(ctx, func(t *rx.Track) {
+		if bv.Read == nil {
+			return
+		}
+		next := bv.Read(t)
+		if first && adopted {
+			first = false
+			return
+		}
+		first = false
+		if composing {
+			return
+		}
+		if jsString(el.Get("value")) != next {
+			el.Set("value", next)
+		}
+	})
+}
+
+func bindCheckedDirect(ctx context.Context, rt *wasmRuntime, el js.Value, bc view.BindCheckedItem, adopted bool) {
+	rt.events.attachBindChange(ctx, el, func(target js.Value) {
+		if bc.Write != nil {
+			bc.Write(jsBool(target.Get("checked")))
+		}
+	})
+
+	first := true
+	rx.Watch(ctx, func(t *rx.Track) {
+		if bc.Read == nil {
+			return
+		}
+		next := bc.Read(t)
+		if first && adopted {
+			first = false
+			return
+		}
+		first = false
+		if jsBool(el.Get("checked")) != next {
+			el.Set("checked", next)
+		}
+	})
+}
+
+func bindSelectDirect(ctx context.Context, rt *wasmRuntime, el js.Value, bs view.BindSelectItem, adopted bool) {
+	rt.events.attachBindChange(ctx, el, func(target js.Value) {
+		if bs.Write != nil {
+			bs.Write(jsString(target.Get("value")))
+		}
+	})
+
+	first := true
+	rx.Watch(ctx, func(t *rx.Track) {
+		if bs.Read == nil {
+			return
+		}
+		next := bs.Read(t)
+		if first && adopted {
+			first = false
+			return
+		}
+		first = false
+		if jsString(el.Get("value")) != next {
+			el.Set("value", next)
+		}
+	})
+}
+
+func setElementClass(el js.Value, cls string) {
+	if !el.Get("namespaceURI").IsUndefined() && el.Get("namespaceURI").String() == svgNamespace {
+		el.Call("setAttribute", "class", cls)
+		return
+	}
+	el.Set("className", cls)
+}
+
+func setBoolDOMAttr(el js.Value, name string, on bool) {
+	switch strings.ToLower(name) {
+	case "disabled":
+		el.Set("disabled", on)
+	case "checked":
+		el.Set("checked", on)
+	case "selected":
+		el.Set("selected", on)
+	case "readonly":
+		el.Set("readOnly", on)
+	case "hidden":
+		el.Set("hidden", on)
+	case "open":
+		el.Set("open", on)
+	case "multiple":
+		el.Set("multiple", on)
+	case "required":
+		el.Set("required", on)
+	default:
+		if on {
+			el.Call("setAttribute", name, "")
+		} else {
+			el.Call("removeAttribute", name)
+		}
+	}
+}
+
+func insertBeforeOrAppend(parent, child, beforeNode js.Value) {
+	if !beforeNode.IsUndefined() && !beforeNode.IsNull() {
+		parent.Call("insertBefore", child, beforeNode)
+		return
+	}
+	parent.Call("appendChild", child)
+}
+
+// Control flow implementations: CondNode, SwitchNode, ErrorBoundaryNode, SuspenseNode, AwaitNode, PortalNode
+
+func mountCond(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.CondNode) mountedRange {
+	if n == nil {
+		return mountedRange{}
+	}
+	endMarker := rt.js.newComment("/$")
+	insertBeforeOrAppend(parent, endMarker, beforeNode)
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	var (
+		branchOwner *rx.Owner
+		branchRange mountedRange
+		hasMounted  bool
+		lastCond    bool
+	)
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if branchOwner != nil {
+				branchOwner.Dispose()
+				branchOwner = nil
+			}
+			branchRange.removeAll()
+		})
+	}
+
+	watchSafe(ctx, rt, func(t *rx.Track) {
+		next := false
+		if n.When != nil {
+			next = n.When(t)
+		}
+		if hasMounted && next == lastCond {
+			return
+		}
+		hasMounted = true
+		lastCond = next
+
+		if branchOwner != nil {
+			branchOwner.Dispose()
+			branchOwner = nil
+		}
+		branchRange.removeAll()
+
+		var renderFn func(context.Context) view.Node
+		if next {
+			renderFn = n.Then
+		} else {
+			renderFn = n.Otherwise
+		}
+		if renderFn == nil {
+			return
+		}
+		branchOwner = parentOwner.NewChild()
+		branchCtx := rx.WithOwner(ctx, branchOwner)
+		node := renderFn(branchCtx)
+		p := endMarker.Get("parentNode")
+		if p.IsUndefined() || p.IsNull() {
+			p = parent
+		}
+		branchRange, _ = mountNode(branchCtx, rt, p, endMarker, node)
+	})
+
+	return mountedRange{nodes: []js.Value{endMarker}}
+}
+
+func mountSwitch(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.SwitchNode) mountedRange {
+	if n == nil || n.Eval == nil {
+		return mountedRange{}
+	}
+	endMarker := rt.js.newComment("/$s")
+	insertBeforeOrAppend(parent, endMarker, beforeNode)
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	var (
+		branchOwner *rx.Owner
+		branchRange mountedRange
+		hasMounted  bool
+		lastIdx     = -2
+	)
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if branchOwner != nil {
+				branchOwner.Dispose()
+				branchOwner = nil
+			}
+			branchRange.removeAll()
+		})
+	}
+
+	watchSafe(ctx, rt, func(t *rx.Track) {
+		idx, renderFn := n.Eval(t)
+		if hasMounted && idx == lastIdx {
+			return
+		}
+		hasMounted = true
+		lastIdx = idx
+
+		if branchOwner != nil {
+			branchOwner.Dispose()
+			branchOwner = nil
+		}
+		branchRange.removeAll()
+
+		if renderFn == nil {
+			return
+		}
+		branchOwner = parentOwner.NewChild()
+		branchCtx := rx.WithOwner(ctx, branchOwner)
+		node := renderFn(branchCtx)
+		p := endMarker.Get("parentNode")
+		if p.IsUndefined() || p.IsNull() {
+			p = parent
+		}
+		branchRange, _ = mountNode(branchCtx, rt, p, endMarker, node)
+	})
+
+	return mountedRange{nodes: []js.Value{endMarker}}
+}
+
+func mountErrorBoundary(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.ErrorBoundaryNode) mountedRange {
+	if n == nil {
+		return mountedRange{}
+	}
+	endMarker := rt.js.newComment("/$eb")
+	insertBeforeOrAppend(parent, endMarker, beforeNode)
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	resetSig := rx.NewSignal(0)
+
+	var (
+		subOwner *rx.Owner
+		subRange mountedRange
+		inError  bool
+	)
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if subOwner != nil {
+				subOwner.Dispose()
+				subOwner = nil
+			}
+			subRange.removeAll()
+		})
+	}
+
+	var showFallback func(err error)
+	resetFn := func() {
+		resetSig.Update(func(v int) int { return v + 1 })
+	}
+
+	showFallback = func(err error) {
+		if inError {
+			return
+		}
+		inError = true
+		if subOwner != nil {
+			subOwner.Dispose()
+			subOwner = nil
+		}
+		subRange.removeAll()
+
+		rt.reportError(ctx, err)
+		if n.Fallback == nil {
+			return
+		}
+		subOwner = parentOwner.NewChild()
+		fbCtx := rx.WithOwner(ctx, subOwner)
+		fbNode := n.Fallback(err, resetFn)
+		p := endMarker.Get("parentNode")
+		if p.IsUndefined() || p.IsNull() {
+			p = parent
+		}
+		subRange, _ = mountNode(fbCtx, rt, p, endMarker, fbNode)
+	}
+
+	rx.Watch(ctx, func(t *rx.Track) {
+		_ = resetSig.Get(t)
+		inError = false
+		if subOwner != nil {
+			subOwner.Dispose()
+			subOwner = nil
+		}
+		subRange.removeAll()
+
+		if n.Child == nil {
+			return
+		}
+		subOwner = parentOwner.NewChild()
+		subOwner.SetErrorHandler(func(err error) bool {
+			showFallback(err)
+			return true
+		})
+		childCtx := rx.WithOwner(ctx, subOwner)
+
+		var caught error
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					caught = recoverToPanicError(r)
+				}
+			}()
+			childNode := n.Child(childCtx)
+			p := endMarker.Get("parentNode")
+			if p.IsUndefined() || p.IsNull() {
+				p = parent
+			}
+			subRange, _ = mountNode(childCtx, rt, p, endMarker, childNode)
+		}()
+		if caught != nil {
+			showFallback(caught)
+		}
+	})
+
+	return mountedRange{nodes: []js.Value{endMarker}}
+}
+
+var suspenseTrackerKey = rx.NewContextKey[*suspenseTracker]("app.suspenseTracker")
+
+type suspenseTracker struct {
+	mu      sync.Mutex
+	pending map[uint64]struct{}
+	nextID  uint64
+	sig     *rx.Signal[int]
+}
+
+func newSuspenseTracker() *suspenseTracker {
+	return &suspenseTracker{
+		pending: make(map[uint64]struct{}),
+		sig:     rx.NewSignal(0),
+	}
+}
+
+func (st *suspenseTracker) alloc() uint64 {
+	st.mu.Lock()
+	st.nextID++
+	id := st.nextID
+	st.mu.Unlock()
+	return id
+}
+
+func (st *suspenseTracker) setPending(id uint64, isPending bool) {
+	st.mu.Lock()
+	if isPending {
+		st.pending[id] = struct{}{}
+	} else {
+		delete(st.pending, id)
+	}
+	n := len(st.pending)
+	st.mu.Unlock()
+	st.sig.Set(n)
+}
+
+func mountSuspense(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.SuspenseNode) mountedRange {
+	if n == nil {
+		return mountedRange{}
+	}
+	endMarker := rt.js.newComment("/$sus")
+	insertBeforeOrAppend(parent, endMarker, beforeNode)
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	tracker := newSuspenseTracker()
+
+	childOwner := parentOwner.NewChild()
+	childCtx := rx.Provide(rx.WithOwner(ctx, childOwner), suspenseTrackerKey, tracker)
+
+	// Mount Child into an offscreen staging fragment first so pending AwaitNodes
+	// register synchronously without flashing unready content.
+	stage := rt.js.createDocFrag.Invoke()
+	var childRange mountedRange
+	if n.Child != nil {
+		childRange, _ = mountNode(childCtx, rt, stage, js.Undefined(), n.Child(childCtx))
+	}
+
+	var (
+		fbOwner  *rx.Owner
+		fbRange  mountedRange
+		attached bool
+	)
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if fbOwner != nil {
+				fbOwner.Dispose()
+				fbOwner = nil
+			}
+			fbRange.removeAll()
+			if childOwner != nil {
+				childOwner.Dispose()
+				childOwner = nil
+			}
+			childRange.removeAll()
+		})
+	}
+
+	watchSafe(ctx, rt, func(t *rx.Track) {
+		pendingCount := tracker.sig.Get(t)
+		p := endMarker.Get("parentNode")
+		if p.IsUndefined() || p.IsNull() {
+			p = parent
+		}
+		if pendingCount > 0 {
+			if attached {
+				for _, nd := range childRange.nodes {
+					stage.Call("appendChild", nd)
+				}
+				attached = false
+			}
+			if fbOwner == nil && n.Fallback != nil {
+				fbOwner = parentOwner.NewChild()
+				fbCtx := rx.WithOwner(ctx, fbOwner)
+				fbRange, _ = mountNode(fbCtx, rt, p, endMarker, n.Fallback)
+			}
+			return
+		}
+		if fbOwner != nil {
+			fbOwner.Dispose()
+			fbOwner = nil
+		}
+		fbRange.removeAll()
+		if !attached {
+			insertBeforeOrAppend(p, stage, endMarker)
+			attached = true
+		}
+	})
+
+	return mountedRange{nodes: []js.Value{endMarker}}
+}
+
+func mountAwait(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.AwaitNode) mountedRange {
+	if n == nil || n.Poll == nil {
+		return mountedRange{}
+	}
+	endMarker := rt.js.newComment("/$aw")
+	insertBeforeOrAppend(parent, endMarker, beforeNode)
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	tracker, hasTracker := rx.Use(ctx, suspenseTrackerKey)
+	var awaitID uint64
+	if hasTracker && tracker != nil {
+		awaitID = tracker.alloc()
+		if parentOwner != nil {
+			parentOwner.OnCleanup(func() {
+				tracker.setPending(awaitID, false)
+			})
+		}
+	}
+
+	var (
+		subOwner *rx.Owner
+		subRange mountedRange
+	)
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if subOwner != nil {
+				subOwner.Dispose()
+				subOwner = nil
+			}
+			subRange.removeAll()
+		})
+	}
+
+	watchSafe(ctx, rt, func(t *rx.Track) {
+		ready, err, resolved := n.Poll(ctx, t)
+		if err != nil {
+			if hasTracker && tracker != nil {
+				tracker.setPending(awaitID, false)
+			}
+			if parentOwner != nil && parentOwner.ReportError(err) {
+				return
+			}
+			rt.reportError(ctx, err)
+			return
+		}
+		if !ready {
+			if hasTracker && tracker != nil {
+				tracker.setPending(awaitID, true)
+			}
+			if subOwner != nil {
+				subOwner.Dispose()
+				subOwner = nil
+			}
+			subRange.removeAll()
+			return
+		}
+
+		if subOwner != nil {
+			subOwner.Dispose()
+			subOwner = nil
+		}
+		subRange.removeAll()
+
+		subOwner = parentOwner.NewChild()
+		subCtx := rx.WithOwner(ctx, subOwner)
+		p := endMarker.Get("parentNode")
+		if p.IsUndefined() || p.IsNull() {
+			p = parent
+		}
+		subRange, _ = mountNode(subCtx, rt, p, endMarker, resolved)
+		if hasTracker && tracker != nil {
+			tracker.setPending(awaitID, false)
+		}
+	})
+
+	return mountedRange{nodes: []js.Value{endMarker}}
+}
+
+func mountPortal(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.PortalNode) mountedRange {
+	if n == nil || n.Child == nil {
+		return mountedRange{}
+	}
+	var target js.Value
+	if n.TargetSelector != "" {
+		target = rt.js.query(n.TargetSelector)
+	}
+	if target.IsUndefined() || target.IsNull() {
+		target = rt.js.doc.Get("body")
+	}
+	if target.IsUndefined() || target.IsNull() {
+		return mountedRange{}
+	}
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	childOwner := parentOwner.NewChild()
+	childCtx := rx.WithOwner(ctx, childOwner)
+	portalRange, _ := mountNode(childCtx, rt, target, js.Undefined(), n.Child(childCtx))
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			if childOwner != nil {
+				childOwner.Dispose()
+			}
+			portalRange.removeAll()
+		})
+	}
+
+	anchor := rt.js.newComment("$portal")
+	insertBeforeOrAppend(parent, anchor, beforeNode)
+	return mountedRange{nodes: []js.Value{anchor}}
+}
+
+// Keyed h.For Reconciler with 4 Fast Paths + O(N log N) LIS
+
+type mountedForRow struct {
+	key         string
+	owner       *rx.Owner
+	batch       *domBatch
+	rootElemIdx int
+	elemEnd     int
+	rootEl      js.Value
+	nodes       []js.Value // populated for non-single-element rows
+	exiting     bool
+}
+
+func (r *mountedForRow) ensureRootEl() js.Value {
+	if !r.rootEl.IsUndefined() && !r.rootEl.IsNull() {
+		return r.rootEl
+	}
+	if r.batch != nil && r.rootElemIdx >= 0 {
+		el := r.batch.getEl(r.rootElemIdx)
+		if !el.IsUndefined() && !el.IsNull() {
+			r.rootEl = el
+			return r.rootEl
+		}
+	}
+	if len(r.nodes) > 0 {
+		return r.nodes[0]
+	}
+	return js.Undefined()
+}
+
+func (r *mountedForRow) firstNode() js.Value {
+	if len(r.nodes) > 0 {
+		return r.nodes[0]
+	}
+	return r.ensureRootEl()
+}
+
+func (r *mountedForRow) removeDOM() {
+	if len(r.nodes) > 0 {
+		for i := len(r.nodes) - 1; i >= 0; i-- {
+			n := r.nodes[i]
+			if !n.IsUndefined() && !n.IsNull() {
+				p := n.Get("parentNode")
+				if !p.IsUndefined() && !p.IsNull() {
+					p.Call("removeChild", n)
+				}
+			}
+		}
+		r.nodes = nil
+		r.rootEl = js.Undefined()
+		return
+	}
+	if r.batch != nil && r.batch.id != 0 && r.batch.rt != nil && r.batch.rt.domBridge.enabled {
+		count := r.elemEnd - r.rootElemIdx
+		if count < 1 {
+			count = 1
+		}
+		r.batch.rt.domBridge.removeRow.Invoke(r.batch.id, r.rootElemIdx, count)
+		r.rootEl = js.Undefined()
+		return
+	}
+	el := r.ensureRootEl()
+	if !el.IsUndefined() && !el.IsNull() {
+		p := el.Get("parentNode")
+		if !p.IsUndefined() && !p.IsNull() {
+			p.Call("removeChild", el)
+		}
+	}
+	r.rootEl = js.Undefined()
+}
+
+func (r *mountedForRow) insertBefore(parent, refNode js.Value) {
+	if len(r.nodes) > 0 {
+		for i := 0; i < len(r.nodes); i++ {
+			insertBeforeOrAppend(parent, r.nodes[i], refNode)
+		}
+		return
+	}
+	el := r.ensureRootEl()
+	if !el.IsUndefined() && !el.IsNull() {
+		insertBeforeOrAppend(parent, el, refNode)
+	}
+}
+
+func (r *mountedForRow) handle() view.ElementHandle {
+	el := r.firstNode()
+	if el.IsUndefined() || el.IsNull() {
+		return nil
+	}
+	return wasmElHandle{el: el}
+}
+
+func (r *mountedForRow) releaseBatch(clearSlots bool) {
+	if r.batch != nil {
+		r.batch.refs--
+		if r.batch.refs <= 0 {
+			r.batch.free()
+		} else if clearSlots && !r.batch.els.IsUndefined() && !r.batch.els.IsNull() && r.rootElemIdx >= 0 {
+			end := r.elemEnd
+			if end <= r.rootElemIdx {
+				end = r.rootElemIdx + 1
+			}
+			for k := r.rootElemIdx; k < end; k++ {
+				r.batch.els.SetIndex(k, js.Null())
+			}
+		}
+		r.batch = nil
+	}
+	r.rootEl = js.Undefined()
+}
+
+type forRowSlice []view.ForRow
+
+func (s forRowSlice) Len() int { return len(s) }
+func (s forRowSlice) Key(i int) string {
+	return s[i].Key
+}
+func (s forRowSlice) Render(i int, rowCtx context.Context) view.Node {
+	if s[i].Render == nil {
+		return nil
+	}
+	return s[i].Render(rowCtx)
+}
+
+type forCursorSubslice struct {
+	base  view.ForCursor
+	start int
+	count int
+}
+
+func (s forCursorSubslice) Len() int { return s.count }
+func (s forCursorSubslice) Key(i int) string {
+	return s.base.Key(s.start + i)
+}
+func (s forCursorSubslice) Render(i int, rowCtx context.Context) view.Node {
+	return s.base.Render(s.start+i, rowCtx)
+}
+
+type forCursorIndexed struct {
+	base    view.ForCursor
+	indices []int
+	keys    []string
+}
+
+func (s forCursorIndexed) Len() int { return len(s.indices) }
+func (s forCursorIndexed) Key(i int) string {
+	return s.keys[s.indices[i]]
+}
+func (s forCursorIndexed) Render(i int, rowCtx context.Context) view.Node {
+	return s.base.Render(s.indices[i], rowCtx)
+}
+
+func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.ForNode, soleChild bool) mountedRange {
+	if n == nil || (n.Rows == nil && n.RowsFast == nil) {
+		return mountedRange{}
+	}
+	var endMarker js.Value
+	if !soleChild {
+		endMarker = rt.js.newComment("/$f")
+		insertBeforeOrAppend(parent, endMarker, beforeNode)
+	}
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	var rows []*mountedForRow
+
+	if parentOwner != nil {
+		parentOwner.OnCleanup(func() {
+			for _, r := range rows {
+				if r.owner != nil {
+					r.owner.Dispose()
+				}
+				r.releaseBatch(false)
+			}
+			rows = nil
+		})
+	}
+
+	watchSafe(ctx, rt, func(t *rx.Track) {
+		var next view.ForCursor
+		if n.RowsFast != nil {
+			next = n.RowsFast(t)
+		} else {
+			next = forRowSlice(n.Rows(t))
+		}
+		curParent := parent
+		if !soleChild {
+			if p := endMarker.Get("parentNode"); !p.IsUndefined() && !p.IsNull() {
+				curParent = p
+			}
+		}
+		rows = reconcileFor(ctx, rt, parentOwner, curParent, endMarker, soleChild, n, rows, next)
+	})
+
+	if soleChild {
+		return mountedRange{}
+	}
+	return mountedRange{nodes: []js.Value{endMarker}}
+}
+
+func bulkClearForRows(rt *wasmRuntime, parent js.Value, prev []*mountedForRow) {
+	if rt.domBridge.enabled {
+		var firstBatchID int32
+		if len(prev) > 0 && prev[0].batch != nil && prev[0].batch.id != 0 {
+			firstBatchID = prev[0].batch.id
+		}
+		for _, r := range prev {
+			if r.owner != nil {
+				r.owner.Dispose()
+			}
+			if r.batch != nil {
+				r.batch.refs--
+				if r.batch.refs <= 0 {
+					if r.batch.id != 0 && r.batch.id == firstBatchID {
+						r.batch.id = 0
+					} else {
+						r.batch.free()
+					}
+				}
+				r.batch = nil
+			}
+			r.rootEl = js.Undefined()
+		}
+		rt.domBridge.clearParent.Invoke(parent, firstBatchID)
+		return
+	}
+	for _, r := range prev {
+		if r.owner != nil {
+			r.owner.Dispose()
+		}
+		r.releaseBatch(false)
+	}
+	parent.Set("textContent", "")
+}
+
+func reconcileFor(
+	ctx context.Context,
+	rt *wasmRuntime,
+	parentOwner *rx.Owner,
+	parent js.Value,
+	endMarker js.Value,
+	soleChild bool,
+	fn *view.ForNode,
+	prev []*mountedForRow,
+	next view.ForCursor,
+) []*mountedForRow {
+	nextLen := 0
+	if next != nil {
+		nextLen = next.Len()
+	}
+
+	// Fast Path 1: Bulk Clear.
+	if nextLen == 0 {
+		if len(prev) == 0 {
+			return nil
+		}
+		if fn.BeforeReorder != nil {
+			fn.BeforeReorder()
+		}
+		if soleChild && fn.OnRowExit == nil {
+			bulkClearForRows(rt, parent, prev)
+		} else {
+			for _, r := range prev {
+				removeForRow(fn, r)
+			}
+		}
+		if fn.AfterReorder != nil {
+			fn.AfterReorder()
+		}
+		return nil
+	}
+
+	// Fast Path 2a: Initial Mount (prev empty).
+	if len(prev) == 0 {
+		if fn.BeforeReorder != nil {
+			fn.BeforeReorder()
+		}
+		created := batchCreateForRows(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, next, true)
+		if fn.AfterReorder != nil {
+			fn.AfterReorder()
+		}
+		return created
+	}
+
+	// Fast Path 3a: Bulk Append (all prev keys match prefix of next).
+	if nextLen > len(prev) {
+		isPrefix := true
+		for i := range prev {
+			if prev[i].key != next.Key(i) {
+				isPrefix = false
+				break
+			}
+		}
+		if isPrefix {
+			if fn.BeforeReorder != nil {
+				fn.BeforeReorder()
+			}
+			tail := forCursorSubslice{base: next, start: len(prev), count: nextLen - len(prev)}
+			appended := batchCreateForRows(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, tail, true)
+			out := make([]*mountedForRow, len(prev)+len(appended))
+			copy(out, prev)
+			copy(out[len(prev):], appended)
+			if fn.AfterReorder != nil {
+				fn.AfterReorder()
+			}
+			return out
+		}
+	}
+
+	// Fast Path 3b: Prefix Shrink (all next keys match prefix of prev).
+	if nextLen < len(prev) {
+		isPrefix := true
+		for i := 0; i < nextLen; i++ {
+			if prev[i].key != next.Key(i) {
+				isPrefix = false
+				break
+			}
+		}
+		if isPrefix {
+			if fn.BeforeReorder != nil {
+				fn.BeforeReorder()
+			}
+			for i := nextLen; i < len(prev); i++ {
+				removeForRow(fn, prev[i])
+				prev[i] = nil
+			}
+			if fn.AfterReorder != nil {
+				fn.AfterReorder()
+			}
+			return prev[:nextLen]
+		}
+	}
+
+	// Fast Path 3c: Same-length no-op or 2-Row Swap (zero map/LIS allocations).
+	if nextLen == len(prev) {
+		mismatchA, mismatchB := -1, -1
+		var keyA, keyB string
+		mismatches := 0
+		for i := range prev {
+			nk := next.Key(i)
+			if prev[i].key != nk {
+				mismatches++
+				if mismatches == 1 {
+					mismatchA = i
+					keyA = nk
+				} else if mismatches == 2 {
+					mismatchB = i
+					keyB = nk
+				} else {
+					break
+				}
+			}
+		}
+		if mismatches == 0 {
+			return prev
+		}
+		if mismatches == 2 && prev[mismatchA].key == keyB && prev[mismatchB].key == keyA {
+			if fn.BeforeReorder != nil {
+				fn.BeforeReorder()
+			}
+			ra := prev[mismatchA]
+			rb := prev[mismatchB]
+			if rt.domBridge.enabled &&
+				len(ra.nodes) == 0 && len(rb.nodes) == 0 &&
+				ra.batch != nil && ra.batch.id != 0 &&
+				rb.batch != nil && rb.batch.id != 0 {
+				rt.domBridge.swapRows.Invoke(ra.batch.id, ra.rootElemIdx, rb.batch.id, rb.rootElemIdx)
+			} else if mismatchB == mismatchA+1 {
+				rb.insertBefore(parent, ra.firstNode())
+			} else {
+				refA := prev[mismatchA+1].firstNode()
+				var refB js.Value
+				if mismatchB+1 < len(prev) {
+					refB = prev[mismatchB+1].firstNode()
+				} else if !soleChild {
+					refB = endMarker
+				} else {
+					refB = js.Null()
+				}
+				rb.insertBefore(parent, refA)
+				ra.insertBefore(parent, refB)
+			}
+			prev[mismatchA], prev[mismatchB] = rb, ra
+			if fn.AfterReorder != nil {
+				fn.AfterReorder()
+			}
+			return prev
+		}
+	}
+
+	// Fast Path 3d: Single-Row Remove (zero map/LIS allocations).
+	if nextLen == len(prev)-1 {
+		idx := 0
+		for idx < nextLen && prev[idx].key == next.Key(idx) {
+			idx++
+		}
+		match := true
+		for j := idx; j < nextLen; j++ {
+			if prev[j+1].key != next.Key(j) {
+				match = false
+				break
+			}
+		}
+		if match {
+			if fn.BeforeReorder != nil {
+				fn.BeforeReorder()
+			}
+			removeForRow(fn, prev[idx])
+			copy(prev[idx:], prev[idx+1:])
+			prev[len(prev)-1] = nil
+			if fn.AfterReorder != nil {
+				fn.AfterReorder()
+			}
+			return prev[:nextLen]
+		}
+	}
+
+	// Map old rows by key for overlap detection & LIS reconciliation.
+	oldByKey := make(map[string]int, len(prev))
+	for i, r := range prev {
+		oldByKey[r.key] = i
+	}
+
+	nextKeys := make([]string, nextLen)
+	overlap := 0
+	for i := 0; i < nextLen; i++ {
+		k := next.Key(i)
+		nextKeys[i] = k
+		if _, ok := oldByKey[k]; ok {
+			overlap++
+		}
+	}
+
+	// Fast Path 2b: Bulk Replace (0 overlapping keys).
+	if overlap == 0 && fn.OnRowExit == nil && fn.BeforeReorder == nil {
+		if soleChild {
+			bulkClearForRows(rt, parent, prev)
+		} else {
+			for _, r := range prev {
+				if r.owner != nil {
+					r.owner.Dispose()
+				}
+				r.removeDOM()
+				r.releaseBatch(false)
+			}
+		}
+		created := batchCreateForRows(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, next, true)
+		if fn.AfterReorder != nil {
+			fn.AfterReorder()
+		}
+		return created
+	}
+
+	// Fast Path 4: General Update / Filter / Swap / Remove with LIS minimal moves.
+	if fn.BeforeReorder != nil {
+		fn.BeforeReorder()
+	}
+
+	// Identify which old indices survive.
+	surviving := make([]bool, len(prev))
+	newIndices := make([]int, 0, nextLen-overlap)
+	nextRows := make([]*mountedForRow, nextLen)
+	oldIdxPerNext := make([]int, nextLen)
+
+	for i := 0; i < nextLen; i++ {
+		if oldIdx, ok := oldByKey[nextKeys[i]]; ok && !surviving[oldIdx] {
+			surviving[oldIdx] = true
+			nextRows[i] = prev[oldIdx]
+			oldIdxPerNext[i] = oldIdx
+		} else {
+			oldIdxPerNext[i] = -1
+			newIndices = append(newIndices, i)
+		}
+	}
+
+	// Remove deleted rows before reordering.
+	for i, r := range prev {
+		if !surviving[i] {
+			removeForRow(fn, r)
+		}
+	}
+
+	// Batch-create any newly inserted rows without committing yet.
+	var postMount []func()
+	if len(newIndices) > 0 {
+		sub := forCursorIndexed{base: next, indices: newIndices, keys: nextKeys}
+		var created []*mountedForRow
+		created, postMount = batchCreateForRowsWithHooks(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, sub, false)
+		for k, idx := range newIndices {
+			nextRows[idx] = created[k]
+		}
+	}
+
+	// Compute LIS on surviving old indices.
+	inLIS := computeLISFlags(oldIdxPerNext)
+
+	// Walk backwards from end to start, issuing minimal insertBefore calls.
+	nextSibling := endMarker
+	if soleChild {
+		nextSibling = js.Null()
+	}
+	for i := len(nextRows) - 1; i >= 0; i-- {
+		r := nextRows[i]
+		if oldIdxPerNext[i] == -1 {
+			r.insertBefore(parent, nextSibling)
+			if fn.OnRowMount != nil {
+				fn.OnRowMount(r.key, r.handle())
+			}
+			nextSibling = r.firstNode()
+			continue
+		}
+		if !inLIS[i] {
+			r.insertBefore(parent, nextSibling)
+		}
+		nextSibling = r.firstNode()
+	}
+
+	for _, pm := range postMount {
+		pm()
+	}
+
+	if fn.AfterReorder != nil {
+		fn.AfterReorder()
+	}
+	return nextRows
+}
+
+func removeForRow(fn *view.ForNode, r *mountedForRow) {
+	if r == nil || r.exiting {
+		return
+	}
+	if fn.OnRowExit != nil {
+		h := r.handle()
+		if h != nil {
+			r.exiting = true
+			handled := fn.OnRowExit(r.key, h, func() {
+				r.removeDOM()
+				if r.owner != nil {
+					r.owner.Dispose()
+				}
+				r.releaseBatch(true)
+			})
+			if handled {
+				return
+			}
+			r.exiting = false
+		}
+	}
+	r.removeDOM()
+	if r.owner != nil {
+		r.owner.Dispose()
+	}
+	r.releaseBatch(true)
+}
+
+func batchCreateForRows(
+	ctx context.Context,
+	rt *wasmRuntime,
+	parentOwner *rx.Owner,
+	parent js.Value,
+	endMarker js.Value,
+	soleChild bool,
+	fn *view.ForNode,
+	specs view.ForCursor,
+	commitToParent bool,
+) []*mountedForRow {
+	rows, postMount := batchCreateForRowsWithHooks(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, specs, commitToParent)
+	for _, pm := range postMount {
+		pm()
+	}
+	return rows
+}
+
+func batchCreateForRowsWithHooks(
+	ctx context.Context,
+	rt *wasmRuntime,
+	parentOwner *rx.Owner,
+	parent js.Value,
+	endMarker js.Value,
+	soleChild bool,
+	fn *view.ForNode,
+	specs view.ForCursor,
+	commitToParent bool,
+) ([]*mountedForRow, []func()) {
+	n := 0
+	if specs != nil {
+		n = specs.Len()
+	}
+	out := make([]*mountedForRow, n)
+	if n == 0 {
+		return out, nil
+	}
+	rowSlab := make([]mountedForRow, n)
+
+	if rt.js.canUseTemplateHTML && !rt.inSVG {
+		b := getBuilder()
+		b.Grow(n * 256)
+		batch := &domBatch{rt: rt, refs: n}
+		st := &serializeState{
+			rt:           rt,
+			b:            b,
+			batch:        batch,
+			batchManaged: true,
+		}
+		allSingleElem := true
+		owners := rx.NewChildOwners(parentOwner, n)
+		needRowMount := fn.OnRowMount != nil
+
+		// Stream row-by-row: render and serialize each row immediately so temporary
+		// *view.ElementNode trees die right away instead of pinning N trees live in GC.
+		for i := 0; i < n; i++ {
+			ro := &owners[i]
+			rowSlab[i] = mountedForRow{
+				key:   specs.Key(i),
+				owner: ro,
+				batch: batch,
+			}
+			rCtx := rx.WithOwner(ctx, ro)
+			rNode := specs.Render(i, rCtx)
+			elNode, ok := rNode.(*view.ElementNode)
+			if !ok || !canFastMountElement(rt, elNode) {
+				allSingleElem = false
+				break
+			}
+			rowSlab[i].rootElemIdx = st.serializeElement(rCtx, ro, elNode, false)
+			rowSlab[i].elemEnd = st.elemCount
+			if needRowMount {
+				st.needEls = true
+			}
+		}
+
+		if allSingleElem {
+			htmlStr := b.String()
+			putBuilder(b)
+
+			if rt.domBridge.enabled {
+				var targetParent, targetBefore js.Value
+				if commitToParent {
+					targetParent = parent
+					if !soleChild {
+						targetBefore = endMarker
+					}
+				}
+				var batchID int
+				ok := true
+				func() {
+					defer func() {
+						if recover() != nil {
+							ok = false
+						}
+					}()
+					batchID = rt.domBridge.mountHTML.Invoke(targetParent, targetBefore, htmlStr, st.needEls, !st.needEls).Int()
+				}()
+				if ok {
+					batch.id = int32(batchID)
+					if !st.needEls {
+						for i := range rowSlab {
+							rowSlab[i].rootElemIdx = i
+							rowSlab[i].elemEnd = i + 1
+						}
+					}
+					st.resolveEager()
+					for i := range rowSlab {
+						out[i] = &rowSlab[i]
+					}
+					if commitToParent {
+						st.runPostMount()
+						if fn.OnRowMount != nil {
+							for _, r := range out {
+								fn.OnRowMount(r.key, r.handle())
+							}
+						}
+						return out, nil
+					}
+					for _, r := range out {
+						r.ensureRootEl()
+					}
+					pm := st.postMount
+					st.postMount = nil
+					return out, pm
+				}
+				rt.js.canUseTemplateHTML = false
+			} else {
+				tpl := rt.js.newElement("template")
+				ok := true
+				func() {
+					defer func() {
+						if recover() != nil {
+							ok = false
+						}
+					}()
+					tpl.Set("innerHTML", htmlStr)
+				}()
+				if ok {
+					frag := tpl.Get("content")
+					if st.needEls {
+						batch.els = rt.js.arrayObj.Call("from", frag.Call("querySelectorAll", "*"))
+					} else {
+						batch.els = rt.js.arrayObj.Call("from", frag.Get("children"))
+						for i := range rowSlab {
+							rowSlab[i].rootElemIdx = i
+							rowSlab[i].elemEnd = i + 1
+						}
+					}
+					st.resolveEager()
+
+					for i := range rowSlab {
+						out[i] = &rowSlab[i]
+					}
+					if commitToParent {
+						if soleChild {
+							parent.Call("appendChild", frag)
+						} else {
+							insertBeforeOrAppend(parent, frag, endMarker)
+						}
+						st.runPostMount()
+						if fn.OnRowMount != nil {
+							for _, r := range out {
+								fn.OnRowMount(r.key, r.handle())
+							}
+						}
+						return out, nil
+					}
+					for _, r := range out {
+						r.ensureRootEl()
+					}
+					pm := st.postMount
+					st.postMount = nil
+					return out, pm
+				}
+				rt.js.canUseTemplateHTML = false
+			}
+		} else {
+			putBuilder(b)
+		}
+
+		// Partial owners created before fallback must be cleaned up.
+		for i := range owners {
+			owners[i].Dispose()
+		}
+		for i := range rowSlab {
+			rowSlab[i] = mountedForRow{}
+		}
+	}
+
+	// Direct DOM fallback per row.
+	for i := 0; i < n; i++ {
+		ro := parentOwner.NewChild()
+		rCtx := rx.WithOwner(ctx, ro)
+		rNode := specs.Render(i, rCtx)
+		var targetParent js.Value
+		var targetBefore js.Value
+		if commitToParent {
+			targetParent = parent
+			if !soleChild {
+				targetBefore = endMarker
+			}
+		} else {
+			targetParent = rt.js.createDocFrag.Invoke()
+		}
+		mr, _ := mountNode(rCtx, rt, targetParent, targetBefore, rNode)
+		rowSlab[i] = mountedForRow{
+			key:   specs.Key(i),
+			owner: ro,
+			nodes: mr.nodes,
+		}
+		r := &rowSlab[i]
+		if commitToParent && fn.OnRowMount != nil {
+			fn.OnRowMount(r.key, r.handle())
+		}
+		out[i] = r
+	}
+	return out, nil
+}
+
+// computeLISFlags returns a boolean slice marking indices in oldIdxPerNext that
+// belong to the Longest Increasing Subsequence of surviving old indices.
+func computeLISFlags(oldIdxPerNext []int) []bool {
+	n := len(oldIdxPerNext)
+	inLIS := make([]bool, n)
+	if n == 0 {
+		return inLIS
+	}
+
+	tails := make([]int, 0, n)
+	tailPos := make([]int, 0, n)
+	prevPos := make([]int, n)
+	for i := range prevPos {
+		prevPos[i] = -1
+	}
+
+	for i, val := range oldIdxPerNext {
+		if val < 0 {
+			continue
+		}
+		lo, hi := 0, len(tails)
+		for lo < hi {
+			mid := (lo + hi) >> 1
+			if tails[mid] < val {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if lo > 0 {
+			prevPos[i] = tailPos[lo-1]
+		}
+		if lo == len(tails) {
+			tails = append(tails, val)
+			tailPos = append(tailPos, i)
+		} else {
+			tails[lo] = val
+			tailPos[lo] = i
+		}
+	}
+
+	if len(tailPos) > 0 {
+		for k := tailPos[len(tailPos)-1]; k >= 0; k = prevPos[k] {
+			inLIS[k] = true
+		}
+	}
+	return inLIS
+}
+
+// Fast HTML escaping & integer formatting helpers (zero fmt/html overhead)
+
+func writeEscapedText(b *strings.Builder, s string) {
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c > '>' {
+			continue
+		}
+		var esc string
+		switch c {
+		case '&':
+			esc = "&amp;"
+		case '<':
+			esc = "&lt;"
+		case '>':
+			esc = "&gt;"
+		default:
+			continue
+		}
+		if i > start {
+			b.WriteString(s[start:i])
+		}
+		b.WriteString(esc)
+		start = i + 1
+	}
+	if start == 0 {
+		b.WriteString(s)
+	} else if start < len(s) {
+		b.WriteString(s[start:])
+	}
+}
+
+func writeEscapedAttr(b *strings.Builder, s string) {
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c > '>' {
+			continue
+		}
+		var esc string
+		switch c {
+		case '&':
+			esc = "&amp;"
+		case '<':
+			esc = "&lt;"
+		case '>':
+			esc = "&gt;"
+		case '"':
+			esc = "&#34;"
+		default:
+			continue
+		}
+		if i > start {
+			b.WriteString(s[start:i])
+		}
+		b.WriteString(esc)
+		start = i + 1
+	}
+	if start == 0 {
+		b.WriteString(s)
+	} else if start < len(s) {
+		b.WriteString(s[start:])
+	}
+}
+
+func watchSafe(ctx context.Context, rt *wasmRuntime, fn func(t *rx.Track)) {
+	owner, _ := rx.OwnerFromContext(ctx)
+	rx.Watch(ctx, func(t *rx.Track) {
+		defer func() {
+			if r := recover(); r != nil {
+				pe := recoverToPanicError(r)
+				if owner != nil && owner.ReportError(pe) {
+					return
+				}
+				rt.reportError(ctx, pe)
+			}
+		}()
+		fn(t)
+	})
+}
+
+func intToString(v int) string {
+	return strconv.Itoa(v)
+}
+
+func writeInt(b *strings.Builder, v int) {
+	var buf [24]byte
+	out := strconv.AppendInt(buf[:0], int64(v), 10)
+	b.Write(out)
+}
+
+func joinNonEmpty(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + " " + b
+}

@@ -1,0 +1,146 @@
+//go:build !js || !wasm
+
+package router
+
+import (
+	"context"
+	"sync"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+type scrollPos struct {
+	x float64
+	y float64
+}
+
+type historyController struct {
+	mu       sync.Mutex
+	mux      *Mux
+	rc       *Context
+	ctx      context.Context
+	onCommit func(res *MatchResult, node h.Node)
+
+	entries           []string
+	idx               int
+	scrolls           map[int]scrollPos
+	externalRedirects []string
+	disposed          bool
+}
+
+func newHistoryController(mux *Mux, rc *Context, ctx context.Context, onCommit func(res *MatchResult, node h.Node)) *historyController {
+	loc := rc.locSig.Peek()
+	initial := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	return &historyController{
+		mux:      mux,
+		rc:       rc,
+		ctx:      ctx,
+		onCommit: onCommit,
+		entries:  []string{initial},
+		idx:      0,
+		scrolls:  make(map[int]scrollPos),
+	}
+}
+
+func (hc *historyController) dispose() {
+	hc.mu.Lock()
+	hc.disposed = true
+	hc.onCommit = nil
+	hc.mu.Unlock()
+}
+
+func (hc *historyController) back() {
+	hc.mu.Lock()
+	if hc.disposed || hc.idx <= 0 {
+		hc.mu.Unlock()
+		return
+	}
+	hc.idx--
+	target := hc.entries[hc.idx]
+	targetIdx := hc.idx
+	hc.mu.Unlock()
+
+	hc.rc.navigateWithConfig(target, navConfig{
+		fromHistory: true,
+		historyIdx:  targetIdx,
+		scroll:      true,
+	})
+}
+
+func (hc *historyController) forward() {
+	hc.mu.Lock()
+	if hc.disposed || hc.idx+1 >= len(hc.entries) {
+		hc.mu.Unlock()
+		return
+	}
+	hc.idx++
+	target := hc.entries[hc.idx]
+	targetIdx := hc.idx
+	hc.mu.Unlock()
+
+	hc.rc.navigateWithConfig(target, navConfig{
+		fromHistory: true,
+		historyIdx:  targetIdx,
+		scroll:      true,
+	})
+}
+
+func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
+	urlStr := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	if hc.disposed || cfg.fromHistory {
+		return
+	}
+	if cfg.replace {
+		hc.entries[hc.idx] = urlStr
+		return
+	}
+	hc.entries = append(hc.entries[:hc.idx+1], urlStr)
+	hc.idx = len(hc.entries) - 1
+}
+
+func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node, cfg navConfig) {
+	urlStr := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	hc.mu.Lock()
+	if hc.disposed {
+		hc.mu.Unlock()
+		return
+	}
+	if !cfg.fromHistory {
+		if cfg.replace {
+			hc.entries[hc.idx] = urlStr
+		} else {
+			hc.entries = append(hc.entries[:hc.idx+1], urlStr)
+			hc.idx = len(hc.entries) - 1
+		}
+	}
+	cb := hc.onCommit
+	hc.mu.Unlock()
+
+	if cb != nil && res != nil && node != nil {
+		cb(res, node)
+	}
+}
+
+func (hc *historyController) revertTo(loc Location) {
+	urlStr := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+	hc.mu.Lock()
+	for i, e := range hc.entries {
+		if e == urlStr {
+			hc.idx = i
+			break
+		}
+	}
+	hc.mu.Unlock()
+}
+
+func (hc *historyController) replaceExternal(target string) {
+	hc.mu.Lock()
+	hc.externalRedirects = append(hc.externalRedirects, target)
+	hc.mu.Unlock()
+}
+
+func dispatchNav(fn func()) {
+	fn()
+}

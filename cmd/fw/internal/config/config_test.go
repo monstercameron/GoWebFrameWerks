@@ -1,0 +1,205 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*Config)
+		wantErr string
+	}{
+		{
+			name:   "default config is valid",
+			mutate: func(c *Config) {},
+		},
+		{
+			name:    "invalid schema version",
+			mutate:  func(c *Config) { c.SchemaVersion = 99 },
+			wantErr: "unsupported schemaVersion",
+		},
+		{
+			name:    "invalid ssrMode",
+			mutate:  func(c *Config) { c.Features.SSRMode = "invalid" },
+			wantErr: "invalid features.ssrMode",
+		},
+		{
+			name: "hashMode requires csr",
+			mutate: func(c *Config) {
+				c.Features.HashMode = true
+				c.Features.SSRMode = "stream"
+			},
+			wantErr: "requires features.ssrMode=\"csr\"",
+		},
+		{
+			name: "hashMode with csr is valid",
+			mutate: func(c *Config) {
+				c.Features.HashMode = true
+				c.Features.SSRMode = "csr"
+			},
+		},
+		{
+			name:    "invalid crossOriginIsolation",
+			mutate:  func(c *Config) { c.Security.CrossOriginIsolation = "unsafe" },
+			wantErr: "invalid security.crossOriginIsolation",
+		},
+		{
+			name:    "toolexec blocked",
+			mutate:  func(c *Config) { c.Build.Flags = []string{"-toolexec=/bin/sh"} },
+			wantErr: "forbidden",
+		},
+		{
+			name:    "shell metacharacters blocked",
+			mutate:  func(c *Config) { c.Build.Flags = []string{"-tags=prod;rm"} },
+			wantErr: "metacharacters",
+		},
+		{
+			name:    "path traversal blocked",
+			mutate:  func(c *Config) { c.Build.Flags = []string{"-tags=../evil"} },
+			wantErr: "traversal",
+		},
+		{
+			name:   "safe flags allowed",
+			mutate: func(c *Config) { c.Build.Flags = []string{"-trimpath", "-tags=production", "-ldflags=-s -w"} },
+		},
+		{
+			name:    "clientPkg flag injection blocked",
+			mutate:  func(c *Config) { c.App.ClientPkg = "-toolexec=evil" },
+			wantErr: "flag injection blocked",
+		},
+		{
+			name:    "serverPkg flag injection blocked",
+			mutate:  func(c *Config) { c.App.ServerPkg = "-ldflags=evil" },
+			wantErr: "flag injection blocked",
+		},
+		{
+			name:    "outDir absolute path blocked",
+			mutate:  func(c *Config) { c.App.OutDir = "/tmp/outside" },
+			wantErr: "must be a relative path",
+		},
+		{
+			name:    "publicDir parent traversal blocked",
+			mutate:  func(c *Config) { c.App.PublicDir = "../outside" },
+			wantErr: "escapes project root",
+		},
+		{
+			name:   "clientPkg wildcard pattern allowed",
+			mutate: func(c *Config) { c.App.ClientPkg = "./..." },
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			tc.mutate(&cfg)
+			err := Validate(cfg)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Validate() err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidatePackagePath(t *testing.T) {
+	valid := []string{".", "./cmd/client", "./...", "example.com/app/cmd/client"}
+	for _, p := range valid {
+		if err := ValidatePackagePath(p); err != nil {
+			t.Errorf("ValidatePackagePath(%q) unexpected error: %v", p, err)
+		}
+	}
+	invalid := []string{
+		"",
+		"-toolexec=/bin/sh",
+		"-ldflags=-s",
+		"../evil",
+		"cmd/../evil",
+		"cmd/client;rm",
+		"cmd/client evil",
+		"cmd/client\nevil",
+		"cmd/client\x00",
+	}
+	for _, p := range invalid {
+		if err := ValidatePackagePath(p); err == nil {
+			t.Errorf("ValidatePackagePath(%q) succeeded, want error", p)
+		}
+	}
+}
+
+func TestLoadWithEnvAndSave(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "fw.json")
+	cfg := Default()
+	cfg.Features.SSRMode = "buffered"
+	if err := Save(cfgPath, cfg); err != nil {
+		t.Fatalf("Save() err = %v", err)
+	}
+
+	env := map[string]string{
+		"FW_SSR_MODE":               "csr",
+		"FW_HASH_MODE":              "true",
+		"FW_DEV_DEBOUNCE_MS":        "75",
+		"FW_BUILD_COMPRESS":         "br, gz",
+		"FW_CROSS_ORIGIN_ISOLATION": "credentialless",
+	}
+	loaded, err := LoadWithEnv(dir, "", func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatalf("LoadWithEnv() err = %v", err)
+	}
+	if loaded.Features.SSRMode != "csr" {
+		t.Fatalf("SSRMode = %q, want %q", loaded.Features.SSRMode, "csr")
+	}
+	if !loaded.Features.HashMode {
+		t.Fatalf("HashMode = false, want true")
+	}
+	if loaded.Dev.DebounceMs != 75 {
+		t.Fatalf("DebounceMs = %d, want 75", loaded.Dev.DebounceMs)
+	}
+	if loaded.Security.CrossOriginIsolation != "credentialless" {
+		t.Fatalf("CrossOriginIsolation = %q, want credentialless", loaded.Security.CrossOriginIsolation)
+	}
+}
+
+func TestEmitManifest(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "dist")
+	m := Manifest{
+		BuildHash: "abc123",
+		Features:  Default().Features,
+		Security:  Default().Security,
+		Assets: ManifestAssets{
+			Wasm:     "app.abc123.wasm",
+			WasmExec: "wasm_exec.abc123.js",
+			Loader:   "loader.abc123.js",
+		},
+		SRI: map[string]string{
+			"app.abc123.wasm": "sha384-deadbeef",
+		},
+	}
+	if err := EmitManifest(outDir, m); err != nil {
+		t.Fatalf("EmitManifest() err = %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(outDir, "fw-manifest.json"))
+	if err != nil {
+		t.Fatalf("ReadFile() err = %v", err)
+	}
+	var got Manifest
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("Unmarshal() err = %v", err)
+	}
+	if got.BuildHash != "abc123" || got.SchemaVersion != SchemaVersionV1 {
+		t.Fatalf("got manifest %+v, want buildHash abc123 and schemaVersion 1", got)
+	}
+}

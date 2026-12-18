@@ -1,0 +1,369 @@
+//go:build js && wasm
+
+package router
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+)
+
+type scrollPos struct {
+	x float64
+	y float64
+}
+
+type historyController struct {
+	mu       sync.Mutex
+	mux      *Mux
+	rc       *Context
+	ctx      context.Context
+	onCommit func(res *MatchResult, node h.Node)
+
+	idx      int
+	nextIdx  int
+	entries  []string // headless fallback when window.history is unavailable (e.g. Node tests)
+	scrolls  map[int]scrollPos
+	disposed bool
+
+	popFn      js.Func
+	hasPopFn   bool
+	hashFn     js.Func
+	hasHashFn  bool
+	window     js.Value
+	historyObj js.Value
+}
+
+func newHistoryController(mux *Mux, rc *Context, ctx context.Context, onCommit func(res *MatchResult, node h.Node)) *historyController {
+	win := js.Global().Get("window")
+	hist := js.Undefined()
+	if !win.IsUndefined() && !win.IsNull() {
+		hist = win.Get("history")
+	}
+	hc := &historyController{
+		mux:        mux,
+		rc:         rc,
+		ctx:        ctx,
+		onCommit:   onCommit,
+		nextIdx:    1,
+		scrolls:    make(map[int]scrollPos),
+		window:     win,
+		historyObj: hist,
+	}
+
+	if !hist.IsUndefined() && !hist.IsNull() {
+		hist.Set("scrollRestoration", "manual")
+		state := hist.Get("state")
+		if !state.IsUndefined() && !state.IsNull() && state.Type() == js.TypeObject {
+			v := state.Get("__fw_idx")
+			if v.Type() == js.TypeNumber {
+				hc.idx = v.Int()
+				if hc.idx >= hc.nextIdx {
+					hc.nextIdx = hc.idx + 1
+				}
+			}
+		} else {
+			hc.replaceBrowserState(rc.locSig.Peek(), 0)
+		}
+	} else {
+		loc := rc.locSig.Peek()
+		hc.entries = []string{formatURL(loc.Path, loc.RawQuery, loc.Hash)}
+	}
+
+	if !win.IsUndefined() && !win.IsNull() {
+		hc.popFn = js.FuncOf(func(_ js.Value, args []js.Value) any {
+			devhook.EnterEventDispatch()
+			defer devhook.LeaveEventDispatch()
+			hc.handlePopState(args)
+			return nil
+		})
+		hc.hasPopFn = true
+		win.Call("addEventListener", "popstate", hc.popFn)
+
+		if mux != nil && mux.HashMode() {
+			hc.hashFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+				devhook.EnterEventDispatch()
+				defer devhook.LeaveEventDispatch()
+				hc.handleHashChange()
+				return nil
+			})
+			hc.hasHashFn = true
+			win.Call("addEventListener", "hashchange", hc.hashFn)
+		}
+	}
+
+	return hc
+}
+
+func (hc *historyController) dispose() {
+	hc.mu.Lock()
+	if hc.disposed {
+		hc.mu.Unlock()
+		return
+	}
+	hc.disposed = true
+	hc.onCommit = nil
+	win := hc.window
+	hasPop := hc.hasPopFn
+	popFn := hc.popFn
+	hc.hasPopFn = false
+	hasHash := hc.hasHashFn
+	hashFn := hc.hashFn
+	hc.hasHashFn = false
+	hc.mu.Unlock()
+
+	if !win.IsUndefined() && !win.IsNull() {
+		if hasPop {
+			win.Call("removeEventListener", "popstate", popFn)
+			popFn.Release()
+		}
+		if hasHash {
+			win.Call("removeEventListener", "hashchange", hashFn)
+			hashFn.Release()
+		}
+	}
+}
+
+func (hc *historyController) saveCurrentScrollLocked() {
+	if hc.window.IsUndefined() || hc.window.IsNull() {
+		return
+	}
+	x := hc.window.Get("scrollX").Float()
+	y := hc.window.Get("scrollY").Float()
+	hc.scrolls[hc.idx] = scrollPos{x: x, y: y}
+}
+
+func (hc *historyController) currentBrowserURL() string {
+	if hc.window.IsUndefined() || hc.window.IsNull() {
+		return "/"
+	}
+	loc := hc.window.Get("location")
+	if hc.mux != nil && hc.mux.HashMode() {
+		hash := loc.Get("hash").String()
+		hash = strings.TrimPrefix(hash, "#")
+		if hash == "" {
+			return "/"
+		}
+		return hash
+	}
+	return loc.Get("pathname").String() + loc.Get("search").String() + loc.Get("hash").String()
+}
+
+func (hc *historyController) handlePopState(args []js.Value) {
+	hc.mu.Lock()
+	if hc.disposed {
+		hc.mu.Unlock()
+		return
+	}
+	hc.saveCurrentScrollLocked()
+	targetIdx := 0
+	if len(args) > 0 && !args[0].IsUndefined() && !args[0].IsNull() {
+		st := args[0].Get("state")
+		if !st.IsUndefined() && !st.IsNull() && st.Type() == js.TypeObject {
+			v := st.Get("__fw_idx")
+			if v.Type() == js.TypeNumber {
+				targetIdx = v.Int()
+			}
+		}
+	}
+	hc.idx = targetIdx
+	hc.mu.Unlock()
+
+	targetURL := hc.currentBrowserURL()
+	go hc.rc.navigateWithConfig(targetURL, navConfig{
+		fromHistory: true,
+		historyIdx:  targetIdx,
+		scroll:      true,
+	})
+}
+
+func (hc *historyController) handleHashChange() {
+	hc.mu.Lock()
+	if hc.disposed {
+		hc.mu.Unlock()
+		return
+	}
+	hc.saveCurrentScrollLocked()
+	targetIdx := hc.idx
+	hc.mu.Unlock()
+
+	targetURL := hc.currentBrowserURL()
+	go hc.rc.navigateWithConfig(targetURL, navConfig{
+		fromHistory: true,
+		historyIdx:  targetIdx,
+		scroll:      true,
+	})
+}
+
+func (hc *historyController) back() {
+	hc.mu.Lock()
+	disposed := hc.disposed
+	hist := hc.historyObj
+	if !disposed && (hist.IsUndefined() || hist.IsNull()) {
+		if hc.idx <= 0 || hc.idx-1 >= len(hc.entries) {
+			hc.mu.Unlock()
+			return
+		}
+		hc.idx--
+		target := hc.entries[hc.idx]
+		idx := hc.idx
+		hc.mu.Unlock()
+		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: idx, scroll: true})
+		return
+	}
+	hc.mu.Unlock()
+	if disposed || hist.IsUndefined() || hist.IsNull() {
+		return
+	}
+	hist.Call("back")
+}
+
+func (hc *historyController) forward() {
+	hc.mu.Lock()
+	disposed := hc.disposed
+	hist := hc.historyObj
+	if !disposed && (hist.IsUndefined() || hist.IsNull()) {
+		if hc.idx+1 >= len(hc.entries) {
+			hc.mu.Unlock()
+			return
+		}
+		hc.idx++
+		target := hc.entries[hc.idx]
+		idx := hc.idx
+		hc.mu.Unlock()
+		hc.rc.navigateWithConfig(target, navConfig{fromHistory: true, historyIdx: idx, scroll: true})
+		return
+	}
+	hc.mu.Unlock()
+	if disposed || hist.IsUndefined() || hist.IsNull() {
+		return
+	}
+	hist.Call("forward")
+}
+
+func (hc *historyController) formatBrowserURL(loc Location) string {
+	if hc.mux != nil && hc.mux.HashMode() {
+		return "#" + formatURL(loc.Path, loc.RawQuery, "")
+	}
+	return formatURL(loc.Path, loc.RawQuery, loc.Hash)
+}
+
+func (hc *historyController) pushBrowserState(loc Location, idx int) {
+	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
+		hc.mu.Lock()
+		url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+		if hc.idx+1 < len(hc.entries) {
+			hc.entries = hc.entries[:hc.idx+1]
+		}
+		hc.entries = append(hc.entries, url)
+		hc.idx = len(hc.entries) - 1
+		hc.mu.Unlock()
+		return
+	}
+	state := js.Global().Get("Object").New()
+	state.Set("__fw_idx", idx)
+	hc.historyObj.Call("pushState", state, "", hc.formatBrowserURL(loc))
+}
+
+func (hc *historyController) replaceBrowserState(loc Location, idx int) {
+	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
+		hc.mu.Lock()
+		url := formatURL(loc.Path, loc.RawQuery, loc.Hash)
+		if hc.idx >= 0 && hc.idx < len(hc.entries) {
+			hc.entries[hc.idx] = url
+		} else {
+			hc.entries = append(hc.entries, url)
+			hc.idx = len(hc.entries) - 1
+		}
+		hc.mu.Unlock()
+		return
+	}
+	state := js.Global().Get("Object").New()
+	state.Set("__fw_idx", idx)
+	hc.historyObj.Call("replaceState", state, "", hc.formatBrowserURL(loc))
+}
+
+func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
+	hc.mu.Lock()
+	if hc.disposed || cfg.fromHistory {
+		hc.mu.Unlock()
+		return
+	}
+	if cfg.replace {
+		idx := hc.idx
+		hc.mu.Unlock()
+		hc.replaceBrowserState(loc, idx)
+		return
+	}
+	hc.saveCurrentScrollLocked()
+	hc.idx = hc.nextIdx
+	hc.nextIdx++
+	idx := hc.idx
+	hc.mu.Unlock()
+	hc.pushBrowserState(loc, idx)
+}
+
+func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node, cfg navConfig) {
+	hc.mu.Lock()
+	if hc.disposed {
+		hc.mu.Unlock()
+		return
+	}
+	if !cfg.fromHistory {
+		hc.saveCurrentScrollLocked()
+		if cfg.replace {
+			idx := hc.idx
+			hc.mu.Unlock()
+			hc.replaceBrowserState(loc, idx)
+			hc.mu.Lock()
+		} else {
+			hc.idx = hc.nextIdx
+			hc.nextIdx++
+			idx := hc.idx
+			hc.mu.Unlock()
+			hc.pushBrowserState(loc, idx)
+			hc.mu.Lock()
+		}
+	}
+	cb := hc.onCommit
+	scrollTarget, hasSaved := hc.scrolls[hc.idx]
+	win := hc.window
+	hc.mu.Unlock()
+
+	if cb != nil && res != nil && node != nil {
+		cb(res, node)
+	}
+
+	if !win.IsUndefined() && !win.IsNull() {
+		if cfg.fromHistory && hasSaved {
+			win.Call("scrollTo", scrollTarget.x, scrollTarget.y)
+		} else if !cfg.hasScroll || cfg.scroll {
+			win.Call("scrollTo", 0, 0)
+		}
+	}
+}
+
+func (hc *historyController) revertTo(loc Location) {
+	hc.mu.Lock()
+	idx := hc.idx
+	disposed := hc.disposed
+	hc.mu.Unlock()
+	if !disposed {
+		hc.replaceBrowserState(loc, idx)
+	}
+}
+
+func (hc *historyController) replaceExternal(target string) {
+	if hc.window.IsUndefined() || hc.window.IsNull() {
+		return
+	}
+	hc.window.Get("location").Call("replace", target)
+}
+
+func dispatchNav(fn func()) {
+	go fn()
+}

@@ -1,0 +1,556 @@
+package css
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type declRule struct {
+	prop string
+	val  string
+}
+
+func (declRule) cssRule() {}
+
+type multiDeclRule struct {
+	decls []declRule
+}
+
+func (multiDeclRule) cssRule() {}
+
+type variantRule struct {
+	suffix   string
+	atRule   string
+	disabled bool
+	rules    []Rule
+}
+
+func (variantRule) cssRule() {}
+
+type compiledVariant struct {
+	atRules  []string
+	suffix   string
+	disabled bool
+	decls    []declRule
+}
+
+type sheet struct {
+	view.StaticStyle
+	baseDecls []declRule
+	variants  []compiledVariant
+}
+
+func (*sheet) cssRule() {}
+
+// ClassName returns the deterministic hashed class name for this sheet.
+func (s *sheet) ClassName() string { return s.StaticStyle.ClassName }
+
+// Style compiles one or more Rules (declarations, variants, or nested Sheets)
+// into an immutable Sheet with a deterministic 64-bit FNV-1a class name.
+// Static declarations merge last-write-wins into @layer fw-base, pseudo-state
+// and media/container variants route to @layer fw-base-state, and Disabled
+// variants route to @layer fw-disabled.
+func Style(rules ...Rule) Sheet {
+	return compileSheet(LayerBase, LayerBaseState, LayerDisabled, rules)
+}
+
+// MergeSheets merges multiple static view.StyleItem values on one element
+// last-write-wins into a single deterministic class and rule entry list.
+func MergeSheets(sheets ...view.StyleItem) (string, []view.StyleRuleEntry) {
+	var nonNil []view.StyleItem
+	for _, item := range sheets {
+		if item != nil {
+			nonNil = append(nonNil, item)
+		}
+	}
+	if len(nonNil) == 0 {
+		return "", nil
+	}
+	if len(nonNil) == 1 {
+		return nonNil[0].StyleClassName(), nonNil[0].StyleEntries()
+	}
+
+	var acc ruleAccumulator
+	for _, item := range nonNil {
+		switch s := item.(type) {
+		case *sheet:
+			acc.addDecls(s.baseDecls)
+			for _, v := range s.variants {
+				acc.addVariant(v.atRules, v.suffix, v.disabled, v.decls)
+			}
+		default:
+			for _, e := range item.StyleEntries() {
+				decls := parseCSSDecls(e.CSS)
+				if len(decls) == 0 {
+					continue
+				}
+				if e.Layer == LayerDisabled.String() {
+					acc.addVariant(nil, ":disabled", true, decls)
+				} else {
+					acc.addDecls(decls)
+				}
+			}
+		}
+	}
+	merged := finalizeSheet(LayerBase, LayerBaseState, LayerDisabled, &acc)
+	return merged.StaticStyle.ClassName, merged.StaticStyle.Entries
+}
+
+// When creates a reactive conditional style item targeting @layer fw-when
+// (with nested pseudo-states in @layer fw-when-state and Disabled in @layer fw-disabled).
+func When(cond rx.Getter[bool], rules ...Rule) view.Item {
+	s := compileSheet(LayerWhen, LayerWhenState, LayerDisabled, rules)
+	return view.DynamicStyleItem{
+		ClassName: s.StaticStyle.ClassName,
+		Entries:   s.StaticStyle.Entries,
+		When: func(t view.TrackToken) bool {
+			if cond == nil {
+				return false
+			}
+			tr, _ := t.(*rx.Track)
+			return cond(tr)
+		},
+	}
+}
+
+// MaxWhenSublayer is the maximum priority sublayer index pre-declared in
+// LayerPrelude for css.When items (p0 through p7). Priorities passed to
+// WithWhenSublayer are clamped to [0, MaxWhenSublayer] so runtime insertRule
+// never creates an undeclared @layer after fw-disabled.
+const MaxWhenSublayer = 7
+
+// WithWhenSublayer rewrites fw-when and fw-when-state entries to ordered sublayers
+// (fw-when.p<priority>, fw-when-state.p<priority>) so multiple css.When items on
+// one element resolve deterministically in source order. Priority is clamped to
+// [0, MaxWhenSublayer].
+func WithWhenSublayer(entries []view.StyleRuleEntry, priority int) []view.StyleRuleEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	if priority < 0 {
+		priority = 0
+	} else if priority > MaxWhenSublayer {
+		priority = MaxWhenSublayer
+	}
+	pStr := strconv.Itoa(priority)
+	out := make([]view.StyleRuleEntry, len(entries))
+	for i, e := range entries {
+		switch e.Layer {
+		case "fw-when":
+			e.Layer = "fw-when.p" + pStr
+			e.Hash = hashRule(e.Layer + "|" + e.CSS)
+		case "fw-when-state":
+			e.Layer = "fw-when-state.p" + pStr
+			e.Hash = hashRule(e.Layer + "|" + e.CSS)
+		}
+		out[i] = e
+	}
+	return out
+}
+
+// BindPx binds a reactive float64 getter to a CSS custom property formatted in px.
+func BindPx(varName string, fn rx.Getter[float64]) view.Item {
+	mustValidVarName(varName)
+	return view.DynamicCSSVarItem{
+		VarName: varName,
+		Eval: func(t view.TrackToken) string {
+			if fn == nil {
+				return "0px"
+			}
+			tr, _ := t.(*rx.Track)
+			return formatFloat(fn(tr)) + "px"
+		},
+	}
+}
+
+// BindPercent binds a reactive float64 getter to a CSS custom property formatted in %.
+func BindPercent(varName string, fn rx.Getter[float64]) view.Item {
+	mustValidVarName(varName)
+	return view.DynamicCSSVarItem{
+		VarName: varName,
+		Eval: func(t view.TrackToken) string {
+			if fn == nil {
+				return "0%"
+			}
+			tr, _ := t.(*rx.Track)
+			return formatFloat(fn(tr)) + "%"
+		},
+	}
+}
+
+// BindProp binds a reactive string getter to a CSS custom property after
+// validating both varName and every produced value against CSS injection.
+func BindProp(varName string, fn rx.Getter[string]) view.Item {
+	mustValidVarName(varName)
+	return view.DynamicCSSVarItem{
+		VarName: varName,
+		Eval: func(t view.TrackToken) string {
+			if fn == nil {
+				return ""
+			}
+			tr, _ := t.(*rx.Track)
+			val := fn(tr)
+			mustValidCSSValue(val)
+			return EscapeCSS(val)
+		},
+	}
+}
+
+// RawDecl creates an auditable raw CSS declaration after validating prop and val
+// against CSS injection payloads (';', '{', '}', '</style', unbalanced quotes, 'url(').
+func RawDecl(prop, val string) Rule {
+	if err := validatePropName(prop); err != nil {
+		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
+	}
+	mustValidCSSValue(val)
+	return declRule{prop: prop, val: val}
+}
+
+// UnsafeExternalClass attaches an external unlayered class name (auditable escape hatch).
+func UnsafeExternalClass(className string) view.Item {
+	return view.ExternalClassItem{ClassName: className}
+}
+
+// Hover applies rules on :hover in @layer fw-base-state (or fw-when-state).
+func Hover(rules ...Rule) Rule {
+	return variantRule{suffix: ":hover", rules: rules}
+}
+
+// Active applies rules on :active in @layer fw-base-state (or fw-when-state).
+func Active(rules ...Rule) Rule {
+	return variantRule{suffix: ":active", rules: rules}
+}
+
+// Focus applies rules on :focus in @layer fw-base-state (or fw-when-state).
+func Focus(rules ...Rule) Rule {
+	return variantRule{suffix: ":focus", rules: rules}
+}
+
+// FocusVisible applies rules on :focus-visible in @layer fw-base-state (or fw-when-state).
+func FocusVisible(rules ...Rule) Rule {
+	return variantRule{suffix: ":focus-visible", rules: rules}
+}
+
+// FocusWithin applies rules on :focus-within in @layer fw-base-state (or fw-when-state).
+func FocusWithin(rules ...Rule) Rule {
+	return variantRule{suffix: ":focus-within", rules: rules}
+}
+
+// Disabled applies rules on :disabled and always routes to @layer fw-disabled.
+func Disabled(rules ...Rule) Rule {
+	return variantRule{suffix: ":disabled", disabled: true, rules: rules}
+}
+
+// Before applies rules on ::before in @layer fw-base-state (or fw-when-state).
+func Before(rules ...Rule) Rule {
+	return variantRule{suffix: "::before", rules: rules}
+}
+
+// After applies rules on ::after in @layer fw-base-state (or fw-when-state).
+func After(rules ...Rule) Rule {
+	return variantRule{suffix: "::after", rules: rules}
+}
+
+// Dark applies rules inside @media (prefers-color-scheme: dark).
+func Dark(rules ...Rule) Rule {
+	return variantRule{atRule: "@media (prefers-color-scheme: dark)", rules: rules}
+}
+
+// ReducedMotion applies rules inside @media (prefers-reduced-motion: reduce).
+func ReducedMotion(rules ...Rule) Rule {
+	return variantRule{atRule: "@media (prefers-reduced-motion: reduce)", rules: rules}
+}
+
+// AttrSel applies rules when the element matches the attribute selector expr
+// (e.g. `data-state="open"` or `[aria-expanded="true"]`).
+func AttrSel(attrExpr string, rules ...Rule) Rule {
+	if err := validateSelectorOrQuery(attrExpr); err != nil {
+		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
+	}
+	if hasUnquotedComma(attrExpr) {
+		panic(errcode.New(errcode.SecRawCSSEscape, "css attribute selector must not contain ','", nil))
+	}
+	sel := attrExpr
+	if sel[0] != '[' {
+		sel = "[" + sel + "]"
+	}
+	return variantRule{suffix: sel, rules: rules}
+}
+
+func hasUnquotedComma(s string) bool {
+	var inSingle, inDouble bool
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case ',':
+			if !inSingle && !inDouble {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Media applies rules inside an @media query block.
+func Media(query string, rules ...Rule) Rule {
+	if err := validateSelectorOrQuery(query); err != nil {
+		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
+	}
+	return variantRule{atRule: "@media " + query, rules: rules}
+}
+
+// Container applies rules inside an @container query block.
+func Container(query string, rules ...Rule) Rule {
+	if err := validateSelectorOrQuery(query); err != nil {
+		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
+	}
+	return variantRule{atRule: "@container " + query, rules: rules}
+}
+
+type ruleAccumulator struct {
+	baseDecls []declRule
+	variants  []compiledVariant
+}
+
+func (a *ruleAccumulator) addDecl(d declRule) {
+	a.baseDecls = upsertDecl(a.baseDecls, d)
+}
+
+func (a *ruleAccumulator) addDecls(decls []declRule) {
+	for _, d := range decls {
+		a.baseDecls = upsertDecl(a.baseDecls, d)
+	}
+}
+
+func (a *ruleAccumulator) addVariant(atRules []string, suffix string, disabled bool, decls []declRule) {
+	if len(decls) == 0 {
+		return
+	}
+	for i := range a.variants {
+		v := &a.variants[i]
+		if v.suffix == suffix && v.disabled == disabled && equalStrings(v.atRules, atRules) {
+			for _, d := range decls {
+				v.decls = upsertDecl(v.decls, d)
+			}
+			return
+		}
+	}
+	cpAt := make([]string, len(atRules))
+	copy(cpAt, atRules)
+	var merged []declRule
+	for _, d := range decls {
+		merged = upsertDecl(merged, d)
+	}
+	a.variants = append(a.variants, compiledVariant{
+		atRules:  cpAt,
+		suffix:   suffix,
+		disabled: disabled,
+		decls:    merged,
+	})
+}
+
+func upsertDecl(decls []declRule, d declRule) []declRule {
+	for i := range decls {
+		if decls[i].prop == d.prop {
+			copy(decls[i:], decls[i+1:])
+			decls[len(decls)-1] = d
+			return decls
+		}
+	}
+	return append(decls, d)
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *ruleAccumulator) collect(atRules []string, suffix string, disabled bool, rules []Rule) {
+	for _, r := range rules {
+		if r == nil {
+			continue
+		}
+		switch v := r.(type) {
+		case declRule:
+			if len(atRules) == 0 && suffix == "" && !disabled {
+				a.addDecl(v)
+			} else {
+				a.addVariant(atRules, suffix, disabled, []declRule{v})
+			}
+		case multiDeclRule:
+			if len(atRules) == 0 && suffix == "" && !disabled {
+				a.addDecls(v.decls)
+			} else {
+				a.addVariant(atRules, suffix, disabled, v.decls)
+			}
+		case *sheet:
+			if len(atRules) == 0 && suffix == "" && !disabled {
+				a.addDecls(v.baseDecls)
+			} else {
+				a.addVariant(atRules, suffix, disabled, v.baseDecls)
+			}
+			for _, sv := range v.variants {
+				mergedAt := make([]string, 0, len(atRules)+len(sv.atRules))
+				mergedAt = append(mergedAt, atRules...)
+				mergedAt = append(mergedAt, sv.atRules...)
+				a.addVariant(mergedAt, suffix+sv.suffix, disabled || sv.disabled, sv.decls)
+			}
+		case variantRule:
+			nextAt := atRules
+			if v.atRule != "" {
+				nextAt = make([]string, len(atRules)+1)
+				copy(nextAt, atRules)
+				nextAt[len(atRules)] = v.atRule
+			}
+			a.collect(nextAt, suffix+v.suffix, disabled || v.disabled, v.rules)
+		default:
+			panic(errcode.New(errcode.SecRawCSSEscape, "unsupported css.Rule implementation", nil))
+		}
+	}
+}
+
+func compileSheet(baseLayer, stateLayer, disabledLayer Layer, rules []Rule) *sheet {
+	var acc ruleAccumulator
+	acc.collect(nil, "", false, rules)
+	return finalizeSheet(baseLayer, stateLayer, disabledLayer, &acc)
+}
+
+func finalizeSheet(baseLayer, stateLayer, disabledLayer Layer, acc *ruleAccumulator) *sheet {
+	var sig strings.Builder
+	sig.WriteString(baseLayer.String())
+	sig.WriteByte('|')
+	writeDecls(&sig, acc.baseDecls)
+	for _, v := range acc.variants {
+		sig.WriteByte('|')
+		if v.disabled {
+			sig.WriteString(disabledLayer.String())
+		} else {
+			sig.WriteString(stateLayer.String())
+		}
+		sig.WriteByte(':')
+		for _, at := range v.atRules {
+			sig.WriteString(at)
+			sig.WriteByte('{')
+		}
+		sig.WriteString(v.suffix)
+		sig.WriteByte('{')
+		writeDecls(&sig, v.decls)
+		sig.WriteByte('}')
+		for range v.atRules {
+			sig.WriteByte('}')
+		}
+	}
+
+	className := hashRule(sig.String())
+	entries := make([]view.StyleRuleEntry, 0, 1+len(acc.variants))
+
+	if len(acc.baseDecls) > 0 {
+		var b strings.Builder
+		b.WriteByte('.')
+		b.WriteString(className)
+		b.WriteByte('{')
+		writeDecls(&b, acc.baseDecls)
+		b.WriteByte('}')
+		cssText := EscapeCSS(b.String())
+		entries = append(entries, view.StyleRuleEntry{
+			Hash:  className,
+			Layer: baseLayer.String(),
+			CSS:   cssText,
+		})
+	}
+
+	for _, v := range acc.variants {
+		if len(v.decls) == 0 {
+			continue
+		}
+		layer := stateLayer.String()
+		if v.disabled {
+			layer = disabledLayer.String()
+		}
+		var b strings.Builder
+		for _, at := range v.atRules {
+			b.WriteString(at)
+			b.WriteByte('{')
+		}
+		b.WriteByte('.')
+		b.WriteString(className)
+		b.WriteString(v.suffix)
+		b.WriteByte('{')
+		writeDecls(&b, v.decls)
+		b.WriteByte('}')
+		for range v.atRules {
+			b.WriteByte('}')
+		}
+		cssText := EscapeCSS(b.String())
+		entries = append(entries, view.StyleRuleEntry{
+			Hash:  hashRule(layer + "|" + cssText),
+			Layer: layer,
+			CSS:   cssText,
+		})
+	}
+
+	return &sheet{
+		StaticStyle: view.StaticStyle{
+			ClassName: className,
+			Entries:   entries,
+		},
+		baseDecls: acc.baseDecls,
+		variants:  acc.variants,
+	}
+}
+
+func writeDecls(b *strings.Builder, decls []declRule) {
+	for i, d := range decls {
+		if i > 0 {
+			b.WriteByte(';')
+		}
+		b.WriteString(d.prop)
+		b.WriteByte(':')
+		b.WriteString(d.val)
+	}
+}
+
+func parseCSSDecls(cssText string) []declRule {
+	openIdx := strings.IndexByte(cssText, '{')
+	closeIdx := strings.LastIndexByte(cssText, '}')
+	if openIdx < 0 || closeIdx <= openIdx+1 {
+		return nil
+	}
+	body := cssText[openIdx+1 : closeIdx]
+	parts := strings.Split(body, ";")
+	out := make([]declRule, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		colon := strings.IndexByte(p, ':')
+		if colon <= 0 {
+			continue
+		}
+		prop := strings.TrimSpace(p[:colon])
+		val := strings.TrimSpace(p[colon+1:])
+		if prop != "" && val != "" {
+			out = append(out, declRule{prop: prop, val: val})
+		}
+	}
+	return out
+}

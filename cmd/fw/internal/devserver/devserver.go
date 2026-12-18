@@ -1,0 +1,441 @@
+// Package devserver provides the in-process live-reload dev server,
+// strict-CSP proxy, AgentHub runtime bridge, and embedded MCP HTTP endpoint.
+package devserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/builder"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
+)
+
+// ErrPortOrLockConflict indicates a port, file lock, or singleton conflict (exit code 5).
+var ErrPortOrLockConflict = errors.New("dev server port or lock conflict")
+
+// Event describes a devserver lifecycle or build event.
+type Event struct {
+	Type        string            `json:"type"`
+	BuildHash   string            `json:"buildHash,omitempty"`
+	DurationMs  int64             `json:"durationMs,omitempty"`
+	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
+	Message     string            `json:"message,omitempty"`
+}
+
+// Options configures `fw dev`.
+type Options struct {
+	ProjectDir   string
+	Config       config.Config
+	JSONStream   bool
+	FastNoDwarf  bool
+	UpstreamAddr string
+	BuildFunc    func(context.Context) (builder.BuildResult, error)
+	OnEvent      func(Event)
+}
+
+// Server is the in-process GoWebFrameWerks dev server.
+type Server struct {
+	opts         Options
+	mcpToken     string
+	browserToken string
+	hub          *AgentHub
+	mcpSrv       *mcpserver.Server
+	watcher      *watchCoordinator
+	upstream     *upstreamManager
+	mux          *http.ServeMux
+
+	mu          sync.Mutex
+	httpSrv     *http.Server
+	releaseLock func()
+	addr        string
+	port        int
+}
+
+// New constructs a Server with dual 256-bit CSPRNG tokens, AgentHub, MCP
+// handler, and strict-CSP dev proxy. It is directly testable via httptest.NewServer(s.Handler()).
+func New(opts Options) (*Server, error) {
+	if opts.Config.SchemaVersion == 0 {
+		opts.Config = config.Default()
+	}
+	mcpTok, err := generateToken256()
+	if err != nil {
+		return nil, err
+	}
+	browserTok, err := generateToken256()
+	if err != nil {
+		return nil, err
+	}
+
+	addr := opts.Config.Dev.Addr
+	if addr == "" {
+		addr = "127.0.0.1:3000"
+	}
+	_, portStr, _ := net.SplitHostPort(addr)
+	port, _ := strconv.Atoi(portStr)
+
+	hub := NewAgentHub(browserTok, addr, port, os.Getpid())
+
+	s := &Server{
+		opts:         opts,
+		mcpToken:     mcpTok,
+		browserToken: browserTok,
+		hub:          hub,
+		addr:         addr,
+		port:         port,
+		mux:          http.NewServeMux(),
+	}
+
+	if opts.UpstreamAddr == "" && hasGoPackageFiles(opts.ProjectDir, opts.Config.App.ServerPkg) {
+		s.upstream = newUpstreamManager(opts.ProjectDir, opts.Config.App.ServerPkg)
+	}
+
+	s.watcher = newWatchCoordinator(opts.ProjectDir, opts.Config.Dev.DebounceMs, func(buildCtx context.Context) {
+		s.runBuild(buildCtx)
+	})
+
+	s.mcpSrv = mcpserver.New(mcpserver.Options{
+		ProjectDir: opts.ProjectDir,
+		Config:     opts.Config,
+		MCPToken:   mcpTok,
+		Runtime:    hub,
+		OnMutate: func() {
+			if s.watcher != nil {
+				s.watcher.Coalesce(250 * time.Millisecond)
+			}
+		},
+	})
+
+	s.registerRoutes()
+	return s, nil
+}
+
+func (s *Server) registerRoutes() {
+	s.mux.HandleFunc("/_fw/dev/client.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(ClientJS))
+	})
+	s.mux.HandleFunc("/_fw/dev/overlay.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(OverlayCSS))
+	})
+	s.mux.HandleFunc("/_fw/assets/", func(w http.ResponseWriter, r *http.Request) {
+		outDir := s.opts.Config.App.OutDir
+		if outDir == "" {
+			outDir = "./dist"
+		}
+		serveDistAsset(w, r, s.opts.ProjectDir, outDir, strings.TrimPrefix(r.URL.Path, "/_fw/assets/"))
+	})
+	s.mux.HandleFunc("/_fw/dev/events", s.hub.HandleSSE)
+	s.mux.HandleFunc("/_fw/agent-ws", s.hub.HandleAgentWS)
+
+	if s.opts.Config.Dev.MCP {
+		s.mux.Handle("/_fw/mcp", s.mcpSrv.HTTPHandler())
+	}
+
+	upstreamURLFn := func() string {
+		if s.opts.UpstreamAddr != "" {
+			return s.opts.UpstreamAddr
+		}
+		if s.upstream != nil {
+			return s.upstream.TargetURL()
+		}
+		return ""
+	}
+
+	proxyHandler := newAppProxyHandler(
+		upstreamURLFn,
+		s.opts.ProjectDir,
+		s.opts.Config.App.PublicDir,
+		s.opts.Config.App.OutDir,
+		s.browserToken,
+		s.addr,
+		s.opts.Config.Security.StrictCSP,
+	)
+	s.mux.Handle("/", proxyHandler)
+}
+
+// Handler returns the root http.Handler for the dev server, wrapped with
+// loopback Host header validation to prevent DNS rebinding attacks.
+func (s *Server) Handler() http.Handler {
+	return loopbackHostMiddleware(s.mux)
+}
+
+func loopbackHostMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isAllowedLoopbackHost(r.Host) {
+			http.Error(w, "forbidden Host header", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isAllowedLoopbackHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	h := host
+	if strings.Contains(h, ":") {
+		parsedHost, _, err := net.SplitHostPort(h)
+		if err != nil {
+			if strings.EqualFold(h, "[::1]") {
+				return true
+			}
+			return false
+		}
+		h = parsedHost
+	}
+	switch strings.ToLower(h) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	default:
+		return false
+	}
+}
+
+// Hub returns the server's AgentHub.
+func (s *Server) Hub() *AgentHub {
+	return s.hub
+}
+
+// MCPServer returns the embedded MCP server instance.
+func (s *Server) MCPServer() *mcpserver.Server {
+	return s.mcpSrv
+}
+
+// MCPToken returns the 256-bit MCP bearer token (stored only in .fw/dev.json).
+func (s *Server) MCPToken() string {
+	return s.mcpToken
+}
+
+// BrowserSessionToken returns the 256-bit browser dev-session token.
+func (s *Server) BrowserSessionToken() string {
+	return s.browserToken
+}
+
+// CancelBuild immediately cancels any in-flight Wasm build.
+func (s *Server) CancelBuild() {
+	if s.watcher != nil {
+		s.watcher.CancelBuild()
+	}
+}
+
+// TriggerBuild runs a debounced/cancellable dev Wasm build.
+func (s *Server) TriggerBuild(ctx context.Context) {
+	s.runBuild(ctx)
+}
+
+func (s *Server) clientPkg() string {
+	if s.opts.Config.App.ClientPkg != "" {
+		return s.opts.Config.App.ClientPkg
+	}
+	return "./cmd/client"
+}
+
+func (s *Server) runBuild(ctx context.Context) {
+	start := time.Now()
+	s.hub.SetBuildState("building", "", 0, nil)
+	s.emitEvent(Event{Type: "build-start"})
+
+	var (
+		res builder.BuildResult
+		err error
+	)
+	if s.opts.BuildFunc != nil {
+		res, err = s.opts.BuildFunc(ctx)
+	} else if hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) {
+		res, err = builder.BuildWasm(ctx, builder.BuildOptions{
+			ProjectDir:  s.opts.ProjectDir,
+			Config:      s.opts.Config,
+			Profile:     builder.ProfileDev,
+			FastNoDwarf: s.opts.FastNoDwarf,
+		})
+	}
+	if ctx.Err() != nil {
+		s.hub.SetBuildState("canceled", "", time.Since(start).Milliseconds(), nil)
+		s.emitEvent(Event{Type: "build-canceled"})
+		return
+	}
+	dur := time.Since(start).Milliseconds()
+	if err != nil {
+		s.hub.SetBuildState("error", "", dur, res.Diagnostics)
+		s.hub.BroadcastSSE("build-error", map[string]any{
+			"ok":          false,
+			"diagnostics": res.Diagnostics,
+			"message":     err.Error(),
+		})
+		s.emitEvent(Event{Type: "build-error", DurationMs: dur, Diagnostics: res.Diagnostics, Message: err.Error()})
+		return
+	}
+
+	if s.upstream != nil {
+		if upErr := s.upstream.StartOrRestart(ctx); upErr != nil {
+			if ctx.Err() != nil {
+				s.hub.SetBuildState("canceled", "", time.Since(start).Milliseconds(), nil)
+				s.emitEvent(Event{Type: "build-canceled"})
+				return
+			}
+			s.hub.SetBuildState("error", "", time.Since(start).Milliseconds(), nil)
+			s.hub.BroadcastSSE("build-error", map[string]any{
+				"ok":      false,
+				"message": upErr.Error(),
+			})
+			s.emitEvent(Event{Type: "build-error", DurationMs: time.Since(start).Milliseconds(), Message: upErr.Error()})
+			return
+		}
+	}
+
+	s.hub.SetBuildState("ready", res.BuildHash, dur, nil)
+	wasmURL := "/_fw/assets/" + res.WasmFile
+	if res.WasmFile == "" {
+		wasmURL = ""
+	}
+	s.hub.BroadcastSSE("build-ok", map[string]any{
+		"ok":        true,
+		"buildHash": res.BuildHash,
+		"wasmURL":   wasmURL,
+	})
+	s.emitEvent(Event{Type: "build-ok", BuildHash: res.BuildHash, DurationMs: dur})
+}
+
+func (s *Server) emitEvent(ev Event) {
+	if s.opts.OnEvent != nil {
+		s.opts.OnEvent(ev)
+	}
+}
+
+// Start binds the loopback TCP listener, acquires .fw/dev.lock, writes .fw/dev.json,
+// runs the fsnotify watcher, triggers the initial build, and blocks until ctx is canceled.
+func (s *Server) Start(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.addr)
+	if err != nil {
+		return fmt.Errorf("%w: listen %s: %v", ErrPortOrLockConflict, s.addr, err)
+	}
+	tcpAddr, _ := ln.Addr().(*net.TCPAddr)
+	port := s.port
+	if tcpAddr != nil {
+		port = tcpAddr.Port
+		s.addr = ln.Addr().String()
+		s.port = port
+	}
+	s.hub.mu.Lock()
+	s.hub.addr = s.addr
+	s.hub.port = port
+	s.hub.mu.Unlock()
+
+	releaseLock, err := acquireLock(s.opts.ProjectDir, os.Getpid(), port)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+
+	if err := writeDevJSON(s.opts.ProjectDir, DevRuntimeInfo{
+		PID:        os.Getpid(),
+		Port:       port,
+		Addr:       s.addr,
+		MCPToken:   s.mcpToken,
+		StartedAt:  time.Now().UTC().Format(time.RFC3339),
+		ProjectDir: s.opts.ProjectDir,
+	}); err != nil {
+		releaseLock()
+		_ = ln.Close()
+		return err
+	}
+
+	httpSrv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	s.mu.Lock()
+	s.httpSrv = httpSrv
+	s.releaseLock = releaseLock
+	s.mu.Unlock()
+
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+
+	watchDone := make(chan error, 1)
+	go func() {
+		watchDone <- s.watcher.Run(watchCtx)
+	}()
+
+	if s.opts.BuildFunc != nil || hasGoPackageFiles(s.opts.ProjectDir, s.clientPkg()) || s.upstream != nil {
+		s.watcher.startBuild(watchCtx)
+	}
+
+	srvErr := make(chan error, 1)
+	go func() {
+		err := httpSrv.Serve(ln)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		srvErr <- err
+	}()
+
+	select {
+	case <-ctx.Done():
+		cancelWatch()
+		_ = s.Close()
+		<-watchDone
+		return <-srvErr
+	case err := <-srvErr:
+		cancelWatch()
+		_ = s.Close()
+		<-watchDone
+		return err
+	}
+}
+
+// Close shuts down the HTTP server, cancels any active builds, stops any
+// supervised upstream server, and unlinks .fw/dev.json and .fw/dev.lock.
+func (s *Server) Close() error {
+	s.CancelBuild()
+	if s.watcher != nil {
+		s.watcher.Wait()
+	}
+	if s.upstream != nil {
+		s.upstream.Stop()
+	}
+	s.mu.Lock()
+	httpSrv := s.httpSrv
+	s.httpSrv = nil
+	release := s.releaseLock
+	s.releaseLock = nil
+	s.mu.Unlock()
+
+	var err error
+	if httpSrv != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = httpSrv.Shutdown(shutCtx)
+		cancel()
+	}
+	removeDevJSON(s.opts.ProjectDir)
+	if release != nil {
+		release()
+	}
+	return err
+}
+
+// Run starts the dev server until ctx is canceled.
+func Run(ctx context.Context, opts Options) error {
+	srv, err := New(opts)
+	if err != nil {
+		return err
+	}
+	return srv.Start(ctx)
+}

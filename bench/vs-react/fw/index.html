@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GoWebFrameWerks Benchmark</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.4;
+      color: #111827;
+      background: #f9fafb;
+    }
+    .bench-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      padding: 10px 14px;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+    }
+    .bench-title { font-weight: 700; font-size: 15px; }
+    .bench-meta { color: #6b7280; font-size: 12px; }
+    #bench-root {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      padding: 12px;
+      min-height: 200px;
+    }
+    .prim-list, .core-list { display: flex; flex-direction: column; gap: 4px; }
+    .prim-row, .core-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 4px 8px;
+      border: 1px solid #e5e7eb;
+      border-radius: 4px;
+    }
+    .is-active { background: #eff6ff; border-color: #3b82f6; }
+    .is-updated { background: #fefce8; }
+    .deep-node {
+      margin-left: 10px;
+      padding: 2px 6px;
+      border-left: 2px solid #d1d5db;
+    }
+    .content-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+    .content-card {
+      padding: 10px;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+    }
+    .card-tags { display: flex; gap: 4px; margin-top: 6px; }
+    .card-tag {
+      font-size: 11px;
+      padding: 1px 6px;
+      background: #f3f4f6;
+      border-radius: 999px;
+    }
+    .ent-dashboard {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .ent-section {
+      padding: 10px;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+    }
+    .ent-record {
+      display: flex;
+      justify-content: space-between;
+      padding: 4px 0;
+      border-top: 1px solid #f3f4f6;
+    }
+    .krause-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .krause-table td {
+      padding: 4px 8px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .krause-table tr.danger {
+      background: #fee2e2;
+      font-weight: 600;
+    }
+  </style>
+  <script src="./wasm_exec.js"></script>
+</head>
+<body>
+  <div class="bench-header">
+    <span class="bench-title">GoWebFrameWerks Benchmark</span>
+    <span class="bench-meta" id="bench-status">Initializing...</span>
+  </div>
+  <div id="app"></div>
+  <script>
+    "use strict";
+    (function () {
+      const VERIFIERS = {
+        "primitive-text-update": (el) => el.querySelectorAll(".prim-row").length === 200,
+        "primitive-attribute-update": (el) => el.querySelectorAll(".prim-row.is-active").length === 100,
+        "primitive-append": (el) => el.querySelectorAll(".prim-row").length === 250,
+        "primitive-remove": (el) => el.querySelectorAll(".prim-row").length === 150,
+        "core-list-render": (el) => el.querySelectorAll(".core-row").length === 200,
+        "core-update": (el) => el.querySelectorAll(".core-row.is-updated").length === 50,
+        "core-append": (el) => el.querySelectorAll(".core-row").length === 300,
+        "core-filter": (el) => el.querySelectorAll(".core-row").length === 66,
+        "core-refresh": (el) => el.querySelectorAll(".core-row").length === 200,
+        "core-stress-update": (el) => el.querySelectorAll(".core-row.is-updated").length === 100,
+        "deep-render": (el) => el.querySelectorAll(".deep-node").length === 255,
+        "deep-update": (el) => el.querySelectorAll(".deep-node").length === 255,
+        "deep-refresh": (el) => el.querySelectorAll(".deep-node").length === 255,
+        "content-render": (el) => el.querySelectorAll(".content-card").length === 60,
+        "content-update": (el) => el.querySelectorAll('.card-status[data-status="published"]').length === 60,
+        "enterprise-subtree-update": (el) => {
+          const target = el.querySelector('[data-metric-id="m-3-2-1"]');
+          return target && target.textContent === "M1:999";
+        },
+        "krause-create-1k": (el) => el.querySelectorAll("tbody tr").length === 1000,
+        "krause-replace-1k": (el) => {
+          const first = el.querySelector("tbody tr td");
+          return el.querySelectorAll("tbody tr").length === 1000 && first && first.textContent === "1001";
+        },
+        "krause-update-10th": (el) => {
+          const firstLink = el.querySelector("tbody tr a");
+          return firstLink && firstLink.textContent.endsWith(" !!!");
+        },
+        "krause-select-row": (el) => {
+          const sel = el.querySelector("tbody tr.danger");
+          return sel && sel.getAttribute("data-row-id") === "501";
+        },
+        "krause-swap-rows": (el) => {
+          const rows = el.querySelectorAll("tbody tr");
+          return rows.length === 1000 &&
+            rows[1].getAttribute("data-row-id") === "999" &&
+            rows[998].getAttribute("data-row-id") === "2";
+        },
+        "krause-remove-row": (el) => el.querySelectorAll("tbody tr").length === 999,
+        "krause-clear-1k": (el) => el.querySelectorAll("tbody tr").length === 0
+      };
+
+      function computeDomChecksum(root) {
+        let hash = 0x811c9dc5;
+        function mixStr(str) {
+          for (let i = 0; i < str.length; i++) {
+            hash ^= str.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193);
+          }
+        }
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+        let node;
+        let domNodes = 0;
+        while ((node = walker.nextNode())) {
+          if (node.nodeType === 1) {
+            domNodes++;
+            mixStr(node.tagName);
+            if (node.className) mixStr(String(node.className));
+            const attrs = node.attributes;
+            for (let i = 0; i < attrs.length; i++) {
+              const a = attrs[i];
+              if (a.name.startsWith("data-")) {
+                mixStr(a.name);
+                mixStr(a.value);
+              }
+            }
+          } else if (node.nodeType === 3) {
+            const txt = node.nodeValue;
+            if (txt) mixStr(txt);
+          }
+        }
+        return {
+          domNodes,
+          checksum: (hash >>> 0).toString(16).padStart(8, "0")
+        };
+      }
+
+      function nextFrame() {
+        return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      }
+
+      const __fwBatches = new Map();
+      let __fwNextBatchId = 1;
+      const __fwTpl = document.createElement("template");
+      window.__FW_DOM__ = {
+        mountHTML(parent, before, html, needEls, captureChildren) {
+          __fwTpl.innerHTML = html;
+          const frag = __fwTpl.content;
+          let id = 0;
+          if (needEls || captureChildren) {
+            const arr = needEls ? Array.from(frag.querySelectorAll("*")) : Array.from(frag.children);
+            id = __fwNextBatchId++;
+            __fwBatches.set(id, arr);
+          }
+          if (parent) {
+            if (before) parent.insertBefore(frag, before);
+            else parent.appendChild(frag);
+          }
+          return id;
+        },
+        getEl(batchId, idx) {
+          const arr = __fwBatches.get(batchId);
+          return arr ? arr[idx] : undefined;
+        },
+        clearParent(parent, batchId) {
+          parent.textContent = "";
+          if (batchId) __fwBatches.delete(batchId);
+        },
+        freeBatch(batchId) {
+          if (batchId) __fwBatches.delete(batchId);
+        },
+        removeRow(batchId, idx, count) {
+          const arr = __fwBatches.get(batchId);
+          if (!arr) return;
+          const el = arr[idx];
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+          const end = idx + (count || 1);
+          for (let i = idx; i < end && i < arr.length; i++) arr[i] = null;
+        },
+        swapRows(batchIdA, idxA, batchIdB, idxB) {
+          const arrA = __fwBatches.get(batchIdA);
+          const arrB = __fwBatches.get(batchIdB);
+          if (!arrA || !arrB) return;
+          const a = arrA[idxA];
+          const b = arrB[idxB];
+          if (!a || !b || a === b) return;
+          const p = a.parentNode;
+          if (!p || b.parentNode !== p) return;
+          const aNext = a.nextSibling;
+          if (aNext === b) p.insertBefore(b, a);
+          else if (b.nextSibling === a) p.insertBefore(a, b);
+          else {
+            p.insertBefore(a, b.nextSibling);
+            p.insertBefore(b, aNext);
+          }
+        },
+        flushOps(opBytes, opCount, strData) {
+          if (!opCount) return;
+          const ops = new Int32Array(opBytes.buffer, opBytes.byteOffset, opCount * 5);
+          for (let i = 0, p = 0; i < opCount; i++, p += 5) {
+            const op = ops[p];
+            const bid = ops[p + 1];
+            if (op === 9) {
+              __fwBatches.delete(bid);
+              continue;
+            }
+            const arr = __fwBatches.get(bid);
+            if (!arr) continue;
+            const el = arr[ops[p + 2]];
+            if (!el) continue;
+            const off = ops[p + 3];
+            const len = ops[p + 4];
+            const s = len > 0 ? strData.slice(off, off + len) : "";
+            switch (op) {
+              case 1: {
+                const fc = el.firstChild;
+                if (fc && fc.nodeType === 3) fc.nodeValue = s;
+                else el.textContent = s;
+                break;
+              }
+              case 2:
+                if (typeof el.className === "string") el.className = s;
+                else el.setAttribute("class", s);
+                break;
+              case 3: {
+                const sep = s.indexOf("\0");
+                if (sep > 0) el.setAttribute(s.slice(0, sep), s.slice(sep + 1));
+                break;
+              }
+              case 4:
+                el.removeAttribute(s);
+                break;
+              case 5:
+                el.classList.add(s);
+                break;
+              case 6:
+                el.classList.remove(s);
+                break;
+              case 7: {
+                const sep = s.indexOf("\0");
+                if (sep > 0) el.style.setProperty(s.slice(0, sep), s.slice(sep + 1));
+                break;
+              }
+              case 8:
+                if (el.parentNode) el.parentNode.removeChild(el);
+                arr[ops[p + 2]] = null;
+                break;
+            }
+          }
+        }
+      };
+
+      const go = new Go();
+      window.__FW_BENCH_READY__ = function () {
+        const statusEl = document.getElementById("bench-status");
+        if (statusEl) statusEl.textContent = "Ready (GoWebFrameWerks 0.1.0)";
+        window.__BENCH__ = {
+          framework: "gowebframewerks",
+          version: "0.1.0",
+          scenarios: Object.keys(VERIFIERS),
+          async runScenario(name) {
+            const fw = window.__FW_BENCH__;
+            const verify = VERIFIERS[name];
+            if (!fw || !verify) throw new Error("Unknown scenario or bridge missing: " + name);
+
+            fw.setup(name);
+            await nextFrame();
+
+            const benchRoot = document.getElementById("bench-root");
+            // Pre-run layout flush so setup layout never leaks into t0
+            void benchRoot.offsetHeight;
+            const t0 = performance.now();
+            fw.run(name);
+            void benchRoot.offsetHeight;
+            const ms = performance.now() - t0;
+
+            await nextFrame();
+
+            if (!verify(benchRoot)) {
+              throw new Error("Scenario verification failed: " + name);
+            }
+            const { domNodes, checksum } = computeDomChecksum(benchRoot);
+            return { ms, domNodes, checksum };
+          }
+        };
+      };
+
+      (async function boot() {
+        let result;
+        if (WebAssembly.instantiateStreaming) {
+          try {
+            result = await WebAssembly.instantiateStreaming(fetch("./app.wasm"), go.importObject);
+          } catch (_) {
+            const resp = await fetch("./app.wasm");
+            const bytes = await resp.arrayBuffer();
+            result = await WebAssembly.instantiate(bytes, go.importObject);
+          }
+        } else {
+          const resp = await fetch("./app.wasm");
+          const bytes = await resp.arrayBuffer();
+          result = await WebAssembly.instantiate(bytes, go.importObject);
+        }
+        go.run(result.instance);
+      })();
+    })();
+  </script>
+</body>
+</html>

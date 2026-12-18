@@ -1,0 +1,133 @@
+package h_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type keyStringCustom struct {
+	id string
+}
+
+func (k keyStringCustom) KeyString() string { return "ks:" + k.id }
+func (k keyStringCustom) String() string    { return "str:" + k.id }
+
+type stringerOnlyCustom struct {
+	id string
+}
+
+func (s stringerOnlyCustom) String() string { return "s:" + s.id }
+
+type namedID string
+
+func (id namedID) KeyString() string { return string(id) }
+
+type unstringableNamedID string
+
+type unstringableStructKey struct {
+	ID int
+}
+
+func isProdBuild() bool {
+	defer func() { _ = recover() }()
+	return h.Attr("onclick", "x") == nil
+}
+
+func TestControlKeyStringAndStringer(t *testing.T) {
+	if got := h.KeyString(keyStringCustom{id: "42"}); got != "ks:42" {
+		t.Fatalf("KeyString() method priority got %q, want %q", got, "ks:42")
+	}
+	if got := h.KeyString(stringerOnlyCustom{id: "7"}); got != "s:7" {
+		t.Fatalf("String() fallback got %q, want %q", got, "s:7")
+	}
+	if got := h.KeyString(namedID("user-1")); got != "user-1" {
+		t.Fatalf("namedID.KeyString() got %q, want %q", got, "user-1")
+	}
+
+	// Primitives through h.For.
+	list := rx.NewKeyedList(
+		[]string{"a", "b"},
+		func(s string) string { return s },
+	)
+	forNode := h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
+		return h.Text(item.Peek())
+	}).(*view.ForNode)
+	rows := forNode.Rows(nil)
+	if len(rows) != 2 || rows[0].Key != "a" || rows[1].Key != "b" {
+		t.Fatalf("unexpected For string keys: %+v", rows)
+	}
+
+	// Named primitive with KeyString() through h.ForSlice.
+	items := rx.NewEqual([]namedID{"n1", "n2"}, nil)
+	sliceNode := h.ForSlice(items.Get, func(v namedID) namedID { return v }, func(a, b namedID) bool { return a == b },
+		func(_ context.Context, _ rx.Read[namedID], _ rx.Read[int]) h.Node {
+			return h.Text("ok")
+		}).(*view.ForNode)
+	sRows := sliceNode.Rows(nil)
+	if len(sRows) != 2 || sRows[0].Key != "n1" || sRows[1].Key != "n2" {
+		t.Fatalf("unexpected ForSlice KeyString() keys: %+v", sRows)
+	}
+
+	// KeyString() and String() custom structs through h.For.
+	ksList := rx.NewKeyedList(
+		[]keyStringCustom{{id: "1"}},
+		func(k keyStringCustom) keyStringCustom { return k },
+	)
+	ksRows := h.For(ksList, func(_ context.Context, _ rx.Read[keyStringCustom], _ rx.Read[int]) h.Node {
+		return h.Text("ok")
+	}).(*view.ForNode).Rows(nil)
+	if len(ksRows) != 1 || ksRows[0].Key != "ks:1" {
+		t.Fatalf("unexpected KeyString() row keys: %+v", ksRows)
+	}
+
+	strList := rx.NewKeyedList(
+		[]stringerOnlyCustom{{id: "2"}},
+		func(k stringerOnlyCustom) stringerOnlyCustom { return k },
+	)
+	strRows := h.For(strList, func(_ context.Context, _ rx.Read[stringerOnlyCustom], _ rx.Read[int]) h.Node {
+		return h.Text("ok")
+	}).(*view.ForNode).Rows(nil)
+	if len(strRows) != 1 || strRows[0].Key != "s:2" {
+		t.Fatalf("unexpected String() row keys: %+v", strRows)
+	}
+}
+
+func TestForUnstringableKeyDevPanicAndProdFallback(t *testing.T) {
+	structList := rx.NewKeyedList(
+		[]unstringableStructKey{{ID: 1}, {ID: 2}},
+		func(k unstringableStructKey) unstringableStructKey { return k },
+	)
+	forNode := h.For(structList, func(_ context.Context, _ rx.Read[unstringableStructKey], _ rx.Read[int]) h.Node {
+		return h.Text("row")
+	}).(*view.ForNode)
+
+	namedSig := rx.NewEqual([]unstringableNamedID{"a", "b"}, nil)
+	sliceNode := h.ForSlice(namedSig.Get, func(v unstringableNamedID) unstringableNamedID { return v }, func(a, b unstringableNamedID) bool { return a == b },
+		func(_ context.Context, _ rx.Read[unstringableNamedID], _ rx.Read[int]) h.Node {
+			return h.Text("row")
+		}).(*view.ForNode)
+
+	if !isProdBuild() {
+		assertPanicsCode(t, errcode.ForUnstringableKey, func() {
+			forNode.Rows(nil)
+		})
+		assertPanicsCode(t, errcode.ForUnstringableKey, func() {
+			sliceNode.Rows(nil)
+		})
+		return
+	}
+
+	rows := forNode.Rows(nil)
+	if len(rows) != 2 || rows[0].Key == "" || rows[1].Key == "" || rows[0].Key == rows[1].Key {
+		t.Fatalf("production For fallback should emit non-empty distinct keys, got: %+v", rows)
+	}
+	sRows := sliceNode.Rows(nil)
+	if len(sRows) != 2 || sRows[0].Key == "" || sRows[1].Key == "" || sRows[0].Key == sRows[1].Key {
+		t.Fatalf("production ForSlice fallback should emit non-empty distinct keys, got: %+v", sRows)
+	}
+}

@@ -1,0 +1,239 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  hygiene-and-lint:
+    name: Hygiene and Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Run repository hygiene checks
+        run: go run ./scripts/ci hygiene
+
+      - name: Run native go vet (root module)
+        run: go vet ./...
+
+      - name: Run Wasm go vet (js/wasm)
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: go vet ./...
+
+      - name: Run native go vet (cmd/fw)
+        run: go vet -C cmd/fw ./...
+
+      - name: Build fw CLI and run fw vet / fw doclint
+        run: |
+          go build -C cmd/fw -o "$RUNNER_TEMP/fw" .
+          "$RUNNER_TEMP/fw" --json vet
+          "$RUNNER_TEMP/fw" --json doclint
+
+  wasm-purity-and-examples:
+    name: Wasm Purity and Examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Verify Wasm dependency purity
+        run: go run ./scripts/ci wasm-deps
+
+      - name: Build all 10 Wasm examples and enforce size ceilings
+        run: go run ./scripts/ci wasm-examples
+
+      - name: Verify reproducible Wasm build (fw reprobuild)
+        env:
+          FW_CLIENT_PKG: ./examples/01-counter/client
+        run: |
+          go build -C cmd/fw -o "$RUNNER_TEMP/fw" .
+          "$RUNNER_TEMP/fw" --json reprobuild
+
+  test-native:
+    name: Native Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run root, fwdev, coverage, and cmd/fw tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" \
+            GOROOT="$(go env GOROOT)" GOPATH="$(go env GOPATH)" \
+            GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
+            TMPDIR="$RUNNER_TEMP" \
+            go test -race -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./...
+          go test -race -tags fwdev -count=1 ./devtools ./internal/devhook
+          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=80
+          go test -C cmd/fw -race -count=1 ./...
+
+      - name: Run root, fwdev, and cmd/fw tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $keep = @("PATH","HOME","USERPROFILE","SYSTEMROOT","WINDIR","TEMP","TMP","APPDATA","LOCALAPPDATA","GOROOT","GOPATH","GOCACHE","GOMODCACHE")
+          $orig = @{}
+          foreach ($item in Get-ChildItem Env:) {
+            $orig[$item.Name] = $item.Value
+            if ($keep -notcontains $item.Name.ToUpperInvariant()) {
+              Remove-Item "Env:$($item.Name)" -ErrorAction SilentlyContinue
+            }
+          }
+          try {
+            go test -count=1 ./...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            go test -tags fwdev -count=1 ./devtools ./internal/devhook
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            go test -C cmd/fw -count=1 ./...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            foreach ($k in $orig.Keys) {
+              Set-Item "Env:$k" $orig[$k]
+            }
+          }
+
+  test-wasm:
+    name: Wasm Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run portable Wasm test suite via tools/gowasmexec
+        run: go run ./scripts/ci wasm-test
+
+  e2e-chromium:
+    name: Chromium E2E Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}
+
+      - name: Ensure Chromium executable for bench/e2e/run-e2e.mjs
+        run: |
+          CHROME_BIN=""
+          for p in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$p" ]; then
+              CHROME_BIN="$p"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            npx --yes playwright@1.52.0 install chromium
+            CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium binary found"
+            exit 1
+          fi
+          SHIM_DIR="$HOME/AppData/Local/ms-playwright/chromium-1234/chrome-win64"
+          mkdir -p "$SHIM_DIR"
+          printf '#!/usr/bin/env bash\nexec "%s" --no-sandbox --disable-dev-shm-usage "$@"\n' "$CHROME_BIN" > "$SHIM_DIR/chrome.exe"
+          chmod +x "$SHIM_DIR/chrome.exe"
+
+      - name: Build E2E Wasm bundle and manifest
+        run: go run ./bench/e2e/build
+
+      - name: Run Chromium E2E integration suite
+        run: node bench/e2e/run-e2e.mjs
+
+  ci-pass:
+    name: CI Gate
+    if: always()
+    needs:
+      - hygiene-and-lint
+      - wasm-purity-and-examples
+      - test-native
+      - test-wasm
+      - e2e-chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all required CI jobs succeeded
+        run: |
+          for result in \
+            "${{ needs.hygiene-and-lint.result }}" \
+            "${{ needs.wasm-purity-and-examples.result }}" \
+            "${{ needs.test-native.result }}" \
+            "${{ needs.test-wasm.result }}" \
+            "${{ needs.e2e-chromium.result }}"; do
+            if [ "$result" != "success" ]; then
+              echo "Upstream CI job failed or was cancelled (result=$result)"
+              exit 1
+            fi
+          done
+          echo "All required CI jobs passed."

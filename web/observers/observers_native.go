@@ -1,0 +1,239 @@
+//go:build !js || !wasm
+
+package observers
+
+import (
+	"context"
+	"sync"
+
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+type mocksCtxKey struct{}
+
+// Mocks provides context-injectable observer triggers for native and testkit tests.
+type Mocks struct {
+	mu            sync.Mutex
+	intersections map[any][]*rx.Signal[IntersectionEntry]
+	resizes       map[any][]*rx.Signal[SizeEntry]
+	mutations     map[any]map[uint64]func()
+	nextMutID     uint64
+	mediaState    map[string]bool
+	mediaSigs     map[string][]*rx.Signal[bool]
+	pageVisible   bool
+	pageVisSigs   []*rx.Signal[bool]
+}
+
+var defaultMocks = NewMocks()
+
+// NewMocks creates a new isolated Mocks controller defaulting to pageVisible=true.
+func NewMocks() *Mocks {
+	return &Mocks{
+		intersections: make(map[any][]*rx.Signal[IntersectionEntry]),
+		resizes:       make(map[any][]*rx.Signal[SizeEntry]),
+		mutations:     make(map[any]map[uint64]func()),
+		mediaState:    make(map[string]bool),
+		mediaSigs:     make(map[string][]*rx.Signal[bool]),
+		pageVisible:   true,
+	}
+}
+
+// WithMocks attaches m to ctx.
+func WithMocks(ctx context.Context, m *Mocks) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, mocksCtxKey{}, m)
+}
+
+func mocksFromContext(ctx context.Context) *Mocks {
+	if ctx != nil {
+		if m, ok := ctx.Value(mocksCtxKey{}).(*Mocks); ok && m != nil {
+			return m
+		}
+	}
+	return defaultMocks
+}
+
+// TriggerIntersection pushes an IntersectionEntry update to observers of el.
+func (m *Mocks) TriggerIntersection(el any, entry IntersectionEntry) {
+	m.mu.Lock()
+	sigs := append([]*rx.Signal[IntersectionEntry](nil), m.intersections[el]...)
+	m.mu.Unlock()
+	for _, sig := range sigs {
+		sig.Set(entry)
+	}
+}
+
+// TriggerResize pushes a SizeEntry update to observers of el.
+func (m *Mocks) TriggerResize(el any, entry SizeEntry) {
+	m.mu.Lock()
+	sigs := append([]*rx.Signal[SizeEntry](nil), m.resizes[el]...)
+	m.mu.Unlock()
+	for _, sig := range sigs {
+		sig.Set(entry)
+	}
+}
+
+// TriggerMutation invokes registered mutation callbacks for el.
+func (m *Mocks) TriggerMutation(el any) {
+	m.mu.Lock()
+	cbs := make([]func(), 0, len(m.mutations[el]))
+	for _, fn := range m.mutations[el] {
+		cbs = append(cbs, fn)
+	}
+	m.mu.Unlock()
+	for _, fn := range cbs {
+		fn()
+	}
+}
+
+// SetMediaQuery updates the match state for query and notifies subscribers.
+func (m *Mocks) SetMediaQuery(query string, matches bool) {
+	m.mu.Lock()
+	m.mediaState[query] = matches
+	sigs := append([]*rx.Signal[bool](nil), m.mediaSigs[query]...)
+	m.mu.Unlock()
+	for _, sig := range sigs {
+		sig.Set(matches)
+	}
+}
+
+// SetReducedMotion updates the "(prefers-reduced-motion: reduce)" media query.
+func (m *Mocks) SetReducedMotion(reduced bool) {
+	m.SetMediaQuery(reducedMotionQuery, reduced)
+}
+
+// SetPageVisible updates the simulated document visibility state.
+func (m *Mocks) SetPageVisible(visible bool) {
+	m.mu.Lock()
+	m.pageVisible = visible
+	sigs := append([]*rx.Signal[bool](nil), m.pageVisSigs...)
+	m.mu.Unlock()
+	for _, sig := range sigs {
+		sig.Set(visible)
+	}
+}
+
+// ObserveIntersection returns a reactive IntersectionEntry signal for el.
+func ObserveIntersection(ctx context.Context, el any, _ IntersectionOpts) rx.Read[IntersectionEntry] {
+	sig := rx.New(IntersectionEntry{})
+	if el == nil {
+		return sig
+	}
+	m := mocksFromContext(ctx)
+	m.mu.Lock()
+	m.intersections[el] = append(m.intersections[el], sig)
+	m.mu.Unlock()
+	registerCleanup(ctx, func() {
+		m.mu.Lock()
+		list := m.intersections[el]
+		for i, s := range list {
+			if s == sig {
+				m.intersections[el] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+	})
+	return sig
+}
+
+// ObserveResize returns a reactive SizeEntry signal for el.
+func ObserveResize(ctx context.Context, el any) rx.Read[SizeEntry] {
+	sig := rx.New(SizeEntry{})
+	if el == nil {
+		return sig
+	}
+	m := mocksFromContext(ctx)
+	m.mu.Lock()
+	m.resizes[el] = append(m.resizes[el], sig)
+	m.mu.Unlock()
+	registerCleanup(ctx, func() {
+		m.mu.Lock()
+		list := m.resizes[el]
+		for i, s := range list {
+			if s == sig {
+				m.resizes[el] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+	})
+	return sig
+}
+
+// ObserveMutation registers fn to run when el mutates, returning a stop function.
+func ObserveMutation(ctx context.Context, el any, _ MutationOpts, fn func()) func() {
+	if el == nil || fn == nil {
+		return func() {}
+	}
+	m := mocksFromContext(ctx)
+	m.mu.Lock()
+	m.nextMutID++
+	id := m.nextMutID
+	if m.mutations[el] == nil {
+		m.mutations[el] = make(map[uint64]func())
+	}
+	m.mutations[el][id] = fn
+	m.mu.Unlock()
+
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			m.mu.Lock()
+			if subs := m.mutations[el]; subs != nil {
+				delete(subs, id)
+				if len(subs) == 0 {
+					delete(m.mutations, el)
+				}
+			}
+			m.mu.Unlock()
+		})
+	}
+	registerCleanup(ctx, stop)
+	return stop
+}
+
+// MediaQuery returns a reactive rx.Read[bool] tracking the CSS media query.
+func MediaQuery(ctx context.Context, query string) rx.Read[bool] {
+	m := mocksFromContext(ctx)
+	m.mu.Lock()
+	initial := m.mediaState[query]
+	sig := rx.New(initial)
+	m.mediaSigs[query] = append(m.mediaSigs[query], sig)
+	m.mu.Unlock()
+	registerCleanup(ctx, func() {
+		m.mu.Lock()
+		list := m.mediaSigs[query]
+		for i, s := range list {
+			if s == sig {
+				m.mediaSigs[query] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+	})
+	return sig
+}
+
+// PageVisibility returns a reactive rx.Read[bool] that is true when the page is visible.
+func PageVisibility(ctx context.Context) rx.Read[bool] {
+	m := mocksFromContext(ctx)
+	m.mu.Lock()
+	initial := m.pageVisible
+	sig := rx.New(initial)
+	m.pageVisSigs = append(m.pageVisSigs, sig)
+	m.mu.Unlock()
+	registerCleanup(ctx, func() {
+		m.mu.Lock()
+		for i, s := range m.pageVisSigs {
+			if s == sig {
+				m.pageVisSigs = append(m.pageVisSigs[:i], m.pageVisSigs[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+	})
+	return sig
+}

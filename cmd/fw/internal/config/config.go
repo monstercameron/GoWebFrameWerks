@@ -1,0 +1,636 @@
+// Package config implements the fw.json v1 schema, validation, environment
+// variable overrides, and fw-manifest.json emission for cmd/fw.
+package config
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// SchemaVersionV1 is the current supported fw.json schema version.
+const SchemaVersionV1 = 1
+
+// Config represents the complete fw.json configuration schema.
+type Config struct {
+	SchemaVersion int            `json:"schemaVersion"`
+	App           AppConfig      `json:"app"`
+	Targets       TargetsConfig  `json:"targets"`
+	Dev           DevConfig      `json:"dev"`
+	Build         BuildConfig    `json:"build"`
+	Features      FeaturesConfig `json:"features"`
+	Security      SecurityConfig `json:"security"`
+	Budgets       BudgetsConfig  `json:"budgets"`
+}
+
+// AppConfig defines package and directory paths for the application.
+type AppConfig struct {
+	ServerPkg string `json:"serverPkg"`
+	ClientPkg string `json:"clientPkg"`
+	PublicDir string `json:"publicDir"`
+	OutDir    string `json:"outDir"`
+}
+
+// TargetsConfig provides explicit AST edit targets for MCP tools.
+type TargetsConfig struct {
+	Routes      string `json:"routes"`
+	RPC         string `json:"rpc"`
+	RPCHandlers string `json:"rpcHandlers"`
+	Theme       string `json:"theme"`
+}
+
+// DevConfig configures the local development server and live reloader.
+type DevConfig struct {
+	Addr          string `json:"addr"`
+	DebounceMs    int    `json:"debounceMs"`
+	HotReload     bool   `json:"hotReload"`
+	MCP           bool   `json:"mcp"`
+	StateSnapshot bool   `json:"stateSnapshot"`
+}
+
+// BuildConfig configures Wasm compilation, optimization, and precompression.
+type BuildConfig struct {
+	Compiler string       `json:"compiler"`
+	TinyGo   TinyGoConfig `json:"tinygo"`
+	WasmOpt  string       `json:"wasmOpt"`
+	Compress []string     `json:"compress"`
+	Flags    []string     `json:"flags,omitempty"`
+}
+
+// TinyGoConfig holds TinyGo-specific compiler flags.
+type TinyGoConfig struct {
+	Opt       string `json:"opt"`
+	Scheduler string `json:"scheduler"`
+	Panic     string `json:"panic"`
+}
+
+// FeaturesConfig configures runtime rendering, routing, and worker features.
+type FeaturesConfig struct {
+	SSRMode           string         `json:"ssrMode"`
+	PreWasmStreamSwap bool           `json:"preWasmStreamSwap"`
+	PWA               bool           `json:"pwa"`
+	ViewTransitions   bool           `json:"viewTransitions"`
+	HashMode          bool           `json:"hashMode"`
+	Parallel          ParallelConfig `json:"parallel"`
+}
+
+// ParallelConfig configures the client same-binary Web Worker pool.
+type ParallelConfig struct {
+	MaxWorkers  int `json:"maxWorkers"`
+	WarmWorkers int `json:"warmWorkers"`
+}
+
+// SecurityConfig configures CSP, cross-origin isolation, and RPC limits.
+type SecurityConfig struct {
+	StrictCSP            bool     `json:"strictCSP"`
+	CrossOriginIsolation string   `json:"crossOriginIsolation"`
+	TrustedOrigins       []string `json:"trustedOrigins"`
+	MaxRPCBodyBytes      int64    `json:"maxRPCBodyBytes"`
+}
+
+// BudgetsConfig defines bundle size and startup performance gates.
+type BudgetsConfig struct {
+	MaxWasmRawBytes    int64 `json:"maxWasmRawBytes"`
+	MaxWasmBrotliBytes int64 `json:"maxWasmBrotliBytes"`
+	MaxStartupMs       int64 `json:"maxStartupMs"`
+}
+
+// Manifest is the compiled dist/fw-manifest.json consumed by app.Handler and fw export.
+type Manifest struct {
+	SchemaVersion int               `json:"schemaVersion"`
+	BuildHash     string            `json:"buildHash"`
+	Features      FeaturesConfig    `json:"features"`
+	Security      SecurityConfig    `json:"security"`
+	Assets        ManifestAssets    `json:"assets"`
+	SRI           map[string]string `json:"sri,omitempty"`
+}
+
+// ManifestAssets lists the content-hashed client bundle filenames.
+type ManifestAssets struct {
+	Wasm     string `json:"wasm"`
+	WasmExec string `json:"wasmExec"`
+	Loader   string `json:"loader"`
+	SymMap   string `json:"symMap,omitempty"`
+}
+
+// Default returns a Config populated with canonical v1.0 defaults.
+func Default() Config {
+	return Config{
+		SchemaVersion: SchemaVersionV1,
+		App: AppConfig{
+			ServerPkg: "./cmd/server",
+			ClientPkg: "./cmd/client",
+			PublicDir: "./public",
+			OutDir:    "./dist",
+		},
+		Targets: TargetsConfig{
+			Routes:      "ui/app.go",
+			RPC:         "shared/rpc.go",
+			RPCHandlers: "cmd/server/main.go",
+			Theme:       "ui/theme.go",
+		},
+		Dev: DevConfig{
+			Addr:          "127.0.0.1:3000",
+			DebounceMs:    100,
+			HotReload:     true,
+			MCP:           true,
+			StateSnapshot: true,
+		},
+		Build: BuildConfig{
+			Compiler: "go",
+			TinyGo: TinyGoConfig{
+				Opt:       "z",
+				Scheduler: "asyncify",
+				Panic:     "print",
+			},
+			WasmOpt:  "auto",
+			Compress: []string{"br", "gz"},
+		},
+		Features: FeaturesConfig{
+			SSRMode:           "stream",
+			PreWasmStreamSwap: false,
+			PWA:               false,
+			ViewTransitions:   true,
+			HashMode:          false,
+			Parallel: ParallelConfig{
+				MaxWorkers:  0,
+				WarmWorkers: 0,
+			},
+		},
+		Security: SecurityConfig{
+			StrictCSP:            true,
+			CrossOriginIsolation: "off",
+			TrustedOrigins:       []string{},
+			MaxRPCBodyBytes:      1048576,
+		},
+		Budgets: BudgetsConfig{
+			MaxWasmRawBytes:    3145728,
+			MaxWasmBrotliBytes: 768000,
+			MaxStartupMs:       500,
+		},
+	}
+}
+
+// Load reads and validates a single fw.json file, overlaying onto Default().
+func Load(path string) (Config, error) {
+	cfg := Default()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("parse config %q: %w", path, err)
+	}
+	if err := Validate(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// LoadProject loads config following precedence:
+// explicitPath / FW_CONFIG_PATH > ./fw.json > ~/.fw/config.json > Default,
+// then applies FW_* environment variable overrides and validates.
+func LoadProject(projectDir, explicitPath string) (Config, error) {
+	return LoadWithEnv(projectDir, explicitPath, os.LookupEnv)
+}
+
+// LoadWithEnv is the testable form of LoadProject accepting a custom env lookup.
+func LoadWithEnv(projectDir, explicitPath string, lookupEnv func(string) (string, bool)) (Config, error) {
+	cfg := Default()
+
+	// 1. User global config (~/.fw/config.json) if present.
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		globalPath := filepath.Join(home, ".fw", "config.json")
+		if _, statErr := os.Stat(globalPath); statErr == nil {
+			if err := mergeJSONFile(globalPath, &cfg); err != nil {
+				return Config{}, err
+			}
+		}
+	}
+
+	// 2. Project fw.json or FW_CONFIG_PATH or explicitPath.
+	cfgPath := explicitPath
+	if cfgPath == "" {
+		if envPath, ok := lookupEnv("FW_CONFIG_PATH"); ok && envPath != "" {
+			cfgPath = envPath
+		}
+	}
+	if cfgPath == "" && projectDir != "" {
+		candidate := filepath.Join(projectDir, "fw.json")
+		if _, err := os.Stat(candidate); err == nil {
+			cfgPath = candidate
+		}
+	}
+	if cfgPath != "" {
+		if err := mergeJSONFile(cfgPath, &cfg); err != nil {
+			return Config{}, err
+		}
+	}
+
+	// 3. Apply FW_* environment variable overrides.
+	if err := applyEnvOverrides(&cfg, lookupEnv); err != nil {
+		return Config{}, err
+	}
+
+	if err := Validate(cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func mergeJSONFile(path string, cfg *Config) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config %q: %w", path, err)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return fmt.Errorf("parse config %q: %w", path, err)
+	}
+	return nil
+}
+
+func applyEnvOverrides(cfg *Config, lookupEnv func(string) (string, bool)) error {
+	if v, ok := lookupEnv("FW_SERVER_PKG"); ok && v != "" {
+		cfg.App.ServerPkg = v
+	}
+	if v, ok := lookupEnv("FW_CLIENT_PKG"); ok && v != "" {
+		cfg.App.ClientPkg = v
+	}
+	if v, ok := lookupEnv("FW_PUBLIC_DIR"); ok && v != "" {
+		cfg.App.PublicDir = v
+	}
+	if v, ok := lookupEnv("FW_OUT_DIR"); ok && v != "" {
+		cfg.App.OutDir = v
+	}
+	if v, ok := lookupEnv("FW_DEV_ADDR"); ok && v != "" {
+		cfg.Dev.Addr = v
+	}
+	if v, ok := lookupEnv("FW_DEV_DEBOUNCE_MS"); ok && v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_DEV_DEBOUNCE_MS %q: %w", v, err)
+		}
+		cfg.Dev.DebounceMs = n
+	}
+	if v, ok := lookupEnv("FW_DEV_HOT_RELOAD"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_DEV_HOT_RELOAD %q: %w", v, err)
+		}
+		cfg.Dev.HotReload = b
+	}
+	if v, ok := lookupEnv("FW_DEV_MCP"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_DEV_MCP %q: %w", v, err)
+		}
+		cfg.Dev.MCP = b
+	}
+	if v, ok := lookupEnv("FW_DEV_STATE_SNAPSHOT"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_DEV_STATE_SNAPSHOT %q: %w", v, err)
+		}
+		cfg.Dev.StateSnapshot = b
+	}
+	if v, ok := lookupEnv("FW_BUILD_COMPILER"); ok && v != "" {
+		cfg.Build.Compiler = v
+	}
+	if v, ok := lookupEnv("FW_BUILD_WASM_OPT"); ok && v != "" {
+		cfg.Build.WasmOpt = v
+	}
+	if v, ok := lookupEnv("FW_BUILD_COMPRESS"); ok && v != "" {
+		parts := strings.Split(v, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		cfg.Build.Compress = out
+	}
+	if v, ok := lookupEnv("FW_SSR_MODE"); ok && v != "" {
+		cfg.Features.SSRMode = v
+	}
+	if v, ok := lookupEnv("FW_HASH_MODE"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_HASH_MODE %q: %w", v, err)
+		}
+		cfg.Features.HashMode = b
+	}
+	if v, ok := lookupEnv("FW_VIEW_TRANSITIONS"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_VIEW_TRANSITIONS %q: %w", v, err)
+		}
+		cfg.Features.ViewTransitions = b
+	}
+	if v, ok := lookupEnv("FW_PWA"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_PWA %q: %w", v, err)
+		}
+		cfg.Features.PWA = b
+	}
+	if v, ok := lookupEnv("FW_STRICT_CSP"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid FW_STRICT_CSP %q: %w", v, err)
+		}
+		cfg.Security.StrictCSP = b
+	}
+	if v, ok := lookupEnv("FW_CROSS_ORIGIN_ISOLATION"); ok && v != "" {
+		cfg.Security.CrossOriginIsolation = v
+	}
+	if v, ok := lookupEnv("FW_MAX_RPC_BODY_BYTES"); ok && v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid FW_MAX_RPC_BODY_BYTES %q: %w", v, err)
+		}
+		cfg.Security.MaxRPCBodyBytes = n
+	}
+	return nil
+}
+
+// Save validates and atomically writes cfg to path.
+func Save(path string, cfg Config) error {
+	if err := Validate(cfg); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal config: %w", err)
+	}
+	data = append(data, '\n')
+	return writeFileAtomic(path, data, 0o644)
+}
+
+// Revision returns a deterministic sha256 revision string for cfg.
+func Revision(cfg Config) string {
+	data, _ := json.Marshal(cfg)
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// Validate checks all fw.json invariants, enums, mutual exclusions, and flag safety.
+func Validate(cfg Config) error {
+	if cfg.SchemaVersion != SchemaVersionV1 {
+		return fmt.Errorf("unsupported schemaVersion %d (want %d)", cfg.SchemaVersion, SchemaVersionV1)
+	}
+	switch cfg.Features.SSRMode {
+	case "stream", "buffered", "csr":
+	default:
+		return fmt.Errorf("invalid features.ssrMode %q (want stream, buffered, or csr)", cfg.Features.SSRMode)
+	}
+	if cfg.Features.HashMode && cfg.Features.SSRMode != "csr" {
+		return errors.New("features.hashMode=true requires features.ssrMode=\"csr\"")
+	}
+	switch cfg.Security.CrossOriginIsolation {
+	case "off", "credentialless", "require-corp":
+	default:
+		return fmt.Errorf("invalid security.crossOriginIsolation %q (want off, credentialless, or require-corp)", cfg.Security.CrossOriginIsolation)
+	}
+	switch cfg.Build.Compiler {
+	case "go", "tinygo":
+	default:
+		return fmt.Errorf("invalid build.compiler %q (want go or tinygo)", cfg.Build.Compiler)
+	}
+	switch cfg.Build.WasmOpt {
+	case "auto", "on", "off":
+	default:
+		return fmt.Errorf("invalid build.wasmOpt %q (want auto, on, or off)", cfg.Build.WasmOpt)
+	}
+	switch cfg.Build.TinyGo.Opt {
+	case "", "z", "s", "0", "1", "2":
+	default:
+		return fmt.Errorf("invalid build.tinygo.opt %q", cfg.Build.TinyGo.Opt)
+	}
+	switch cfg.Build.TinyGo.Scheduler {
+	case "", "asyncify", "none", "tasks":
+	default:
+		return fmt.Errorf("invalid build.tinygo.scheduler %q", cfg.Build.TinyGo.Scheduler)
+	}
+	switch cfg.Build.TinyGo.Panic {
+	case "", "print", "trap":
+	default:
+		return fmt.Errorf("invalid build.tinygo.panic %q", cfg.Build.TinyGo.Panic)
+	}
+	for _, c := range cfg.Build.Compress {
+		switch c {
+		case "br", "gz", "zst":
+		default:
+			return fmt.Errorf("invalid build.compress algorithm %q (want br, gz, or zst)", c)
+		}
+	}
+	if cfg.Dev.DebounceMs < 0 {
+		return fmt.Errorf("dev.debounceMs must be >= 0 (got %d)", cfg.Dev.DebounceMs)
+	}
+	if cfg.Security.MaxRPCBodyBytes < 0 {
+		return fmt.Errorf("security.maxRPCBodyBytes must be >= 0 (got %d)", cfg.Security.MaxRPCBodyBytes)
+	}
+	if cfg.Features.Parallel.MaxWorkers < 0 || cfg.Features.Parallel.WarmWorkers < 0 {
+		return errors.New("features.parallel worker counts must be >= 0")
+	}
+	if err := ValidatePackagePath(cfg.App.ServerPkg); err != nil {
+		return fmt.Errorf("invalid app.serverPkg: %w", err)
+	}
+	if err := ValidatePackagePath(cfg.App.ClientPkg); err != nil {
+		return fmt.Errorf("invalid app.clientPkg: %w", err)
+	}
+	if err := ValidateRelativeDir("app.publicDir", cfg.App.PublicDir); err != nil {
+		return err
+	}
+	if err := ValidateRelativeDir("app.outDir", cfg.App.OutDir); err != nil {
+		return err
+	}
+	if err := ValidateBuildFlags(cfg.Build.Flags); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ValidatePackagePath rejects empty strings, leading '-' flags (such as -toolexec),
+// '..' path segments, NUL/control bytes, and shell/whitespace characters.
+func ValidatePackagePath(pkg string) error {
+	if pkg == "" {
+		return errors.New("package path cannot be empty")
+	}
+	if strings.HasPrefix(pkg, "-") {
+		return fmt.Errorf("package path %q cannot start with '-' (flag injection blocked)", pkg)
+	}
+	for _, r := range pkg {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("package path %q contains forbidden control bytes", pkg)
+		}
+		if unicode.IsSpace(r) {
+			return fmt.Errorf("package path %q contains forbidden whitespace", pkg)
+		}
+	}
+	if strings.ContainsAny(pkg, ";&|`$()<>'\"\\*?!{}[]~#") {
+		return fmt.Errorf("package path %q contains forbidden shell characters", pkg)
+	}
+	for _, seg := range strings.Split(pkg, "/") {
+		if seg == ".." {
+			return fmt.Errorf("package path %q contains forbidden '..' segment", pkg)
+		}
+	}
+	return nil
+}
+
+// ValidateRelativeDir ensures a configured directory stays a relative path inside the project root.
+func ValidateRelativeDir(field, dir string) error {
+	if dir == "" {
+		return fmt.Errorf("%s cannot be empty", field)
+	}
+	for _, r := range dir {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%s %q contains forbidden control bytes", field, dir)
+		}
+	}
+	if filepath.IsAbs(dir) || filepath.VolumeName(dir) != "" || strings.HasPrefix(dir, "/") || strings.HasPrefix(dir, "\\") {
+		return fmt.Errorf("%s %q must be a relative path inside the project root", field, dir)
+	}
+	cleaned := path.Clean(strings.ReplaceAll(dir, "\\", "/"))
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return fmt.Errorf("%s %q escapes project root", field, dir)
+	}
+	return nil
+}
+
+// ValidateBuildFlags enforces a strict allowlist on user/MCP-supplied build flags,
+// blocking -toolexec, shell metacharacters, and path traversal.
+func ValidateBuildFlags(flags []string) error {
+	for _, f := range flags {
+		if f == "" {
+			return errors.New("empty build flag is not allowed")
+		}
+		if strings.ContainsAny(f, ";&|`$()<>\n\r") {
+			return fmt.Errorf("build flag %q contains forbidden shell metacharacters", f)
+		}
+		if strings.Contains(f, "..") {
+			return fmt.Errorf("build flag %q contains forbidden path traversal", f)
+		}
+		lower := strings.ToLower(f)
+		if strings.HasPrefix(lower, "-toolexec") || strings.HasPrefix(lower, "--toolexec") {
+			return fmt.Errorf("build flag %q is forbidden (-toolexec is blocked)", f)
+		}
+		if !isAllowedFlag(f) {
+			return fmt.Errorf("build flag %q is not in the safe allowlist", f)
+		}
+	}
+	return nil
+}
+
+func isAllowedFlag(f string) bool {
+	allowedExact := map[string]bool{
+		"-trimpath": true,
+		"-race":     true,
+		"-v":        true,
+		"-no-debug": true,
+		"-a":        true,
+	}
+	if allowedExact[f] {
+		return true
+	}
+	allowedPrefixes := []string{
+		"-tags=",
+		"-ldflags=",
+		"-opt=",
+		"-scheduler=",
+		"-panic=",
+		"-target=",
+		"-gcflags=",
+	}
+	for _, p := range allowedPrefixes {
+		if strings.HasPrefix(f, p) {
+			// Ensure -ldflags/-gcflags do not smuggle -extld or arbitrary binaries.
+			if p == "-ldflags=" || p == "-gcflags=" {
+				val := strings.TrimPrefix(f, p)
+				if strings.Contains(val, "-extld") || strings.Contains(val, "-toolexec") {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// EmitManifest writes fw-manifest.json into outDir using os.Root confinement.
+func EmitManifest(outDir string, m Manifest) error {
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return fmt.Errorf("create outDir %q: %w", outDir, err)
+	}
+	root, err := os.OpenRoot(outDir)
+	if err != nil {
+		return fmt.Errorf("open root %q: %w", outDir, err)
+	}
+	defer root.Close()
+
+	if m.SchemaVersion == 0 {
+		m.SchemaVersion = SchemaVersionV1
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal manifest: %w", err)
+	}
+	data = append(data, '\n')
+
+	f, err := root.OpenFile("fw-manifest.json", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("open fw-manifest.json: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write fw-manifest.json: %w", err)
+	}
+	return f.Close()
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".fw-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}

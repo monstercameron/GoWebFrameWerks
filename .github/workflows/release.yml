@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "SemVer tag to verify against VERSION (defaults to v<VERSION>)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Release Candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify release tag matches VERSION
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            if [ -z "$TAG" ]; then
+              TAG="v$(tr -d '[:space:]' < VERSION)"
+            fi
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          go run ./scripts/ci verify-tag --tag="$TAG"
+
+      - name: Run hygiene and Wasm dependency purity
+        run: |
+          go run ./scripts/ci hygiene
+          go run ./scripts/ci wasm-deps
+
+      - name: Run native and fwdev test suites
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" \
+            GOROOT="$(go env GOROOT)" GOPATH="$(go env GOPATH)" \
+            GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)" \
+            TMPDIR="$RUNNER_TEMP" \
+            go test -race -count=1 ./...
+          go test -race -tags fwdev -count=1 ./devtools ./internal/devhook
+          go test -C cmd/fw -race -count=1 ./...
+
+      - name: Run portable Wasm test suite
+        run: go run ./scripts/ci wasm-test
+
+      - name: Build fw CLI and run doclint
+        run: |
+          go build -C cmd/fw -o "$RUNNER_TEMP/fw" .
+          "$RUNNER_TEMP/fw" --json doclint
+
+  release:
+    name: Build and Publish fw Release
+    needs:
+      - verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Cross-compile cmd/fw binaries and generate SHA256SUMS.txt
+        run: |
+          OUT_DIR="$PWD/dist-release"
+          mkdir -p "$OUT_DIR"
+          for target in \
+            "linux amd64 fw-linux-amd64" \
+            "linux arm64 fw-linux-arm64" \
+            "darwin amd64 fw-darwin-amd64" \
+            "darwin arm64 fw-darwin-arm64" \
+            "windows amd64 fw-windows-amd64.exe" \
+            "windows arm64 fw-windows-arm64.exe"; do
+            set -- $target
+            GOOS="$1" GOARCH="$2" CGO_ENABLED=0 \
+              go build -C cmd/fw -trimpath -ldflags="-s -w" -o "$OUT_DIR/$3" .
+          done
+          (cd "$OUT_DIR" && sha256sum fw-* > SHA256SUMS.txt)
+          cat "$OUT_DIR/SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-release/*
+          generate_release_notes: true

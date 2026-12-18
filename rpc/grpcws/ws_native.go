@@ -1,0 +1,448 @@
+//go:build !js || !wasm
+
+package grpcws
+
+import (
+	"bufio"
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/binary"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+)
+
+const defaultWSWriteTimeout = 15 * time.Second
+
+const (
+	wsOpcodeCont   byte = 0x0
+	wsOpcodeText   byte = 0x1
+	wsOpcodeBinary byte = 0x2
+	wsOpcodeClose  byte = 0x8
+	wsOpcodePing   byte = 0x9
+	wsOpcodePong   byte = 0xA
+
+	wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+)
+
+type wsConn interface {
+	Send(data []byte) error
+	Recv() ([]byte, error)
+	Close() error
+}
+
+type wsFrameConn struct {
+	conn          net.Conn
+	r             *bufio.Reader
+	isClient      bool
+	maxFrameBytes int
+	writeTimeout  time.Duration
+
+	writeMu sync.Mutex
+	closed  atomic.Bool
+}
+
+func newWSFrameConn(conn net.Conn, r *bufio.Reader, isClient bool, maxFrameBytes int) *wsFrameConn {
+	if r == nil {
+		r = bufio.NewReader(conn)
+	}
+	if maxFrameBytes <= 0 {
+		maxFrameBytes = DefaultMaxMessageBytes + 64*1024
+	}
+	return &wsFrameConn{
+		conn:          conn,
+		r:             r,
+		isClient:      isClient,
+		maxFrameBytes: maxFrameBytes,
+		writeTimeout:  defaultWSWriteTimeout,
+	}
+}
+
+func computeAcceptKey(clientKey string) string {
+	h := sha1.New()
+	_, _ = io.WriteString(h, clientKey)
+	_, _ = io.WriteString(h, wsGUID)
+	return base64.StdEncoding.EncodeToString(h.Sum(nil))
+}
+
+func (c *wsFrameConn) Send(data []byte) error {
+	if c.closed.Load() {
+		return net.ErrClosed
+	}
+	return c.writeFrame(wsOpcodeBinary, data)
+}
+
+func (c *wsFrameConn) Recv() ([]byte, error) {
+	var msgBuf []byte
+	inFragment := false
+
+	for {
+		fin, opcode, payload, err := c.readFrame()
+		if err != nil {
+			return nil, err
+		}
+		if opcode >= 0x8 {
+			switch opcode {
+			case wsOpcodePing:
+				_ = c.writeFrame(wsOpcodePong, payload)
+			case wsOpcodePong:
+				// Keepalive pong received.
+			case wsOpcodeClose:
+				_ = c.closeWithCode(1000, "")
+				return nil, io.EOF
+			default:
+				_ = c.closeWithCode(1002, "unsupported control opcode")
+				return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unsupported websocket control opcode", nil)
+			}
+			continue
+		}
+
+		switch opcode {
+		case wsOpcodeBinary, wsOpcodeText:
+			if inFragment {
+				_ = c.closeWithCode(1002, "unexpected data frame during fragment")
+				return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unexpected websocket data frame during fragment", nil)
+			}
+			if fin {
+				return payload, nil
+			}
+			inFragment = true
+			msgBuf = append(msgBuf[:0], payload...)
+		case wsOpcodeCont:
+			if !inFragment {
+				_ = c.closeWithCode(1002, "unexpected continuation frame")
+				return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unexpected websocket continuation frame", nil)
+			}
+			if len(msgBuf)+len(payload) > c.maxFrameBytes {
+				_ = c.closeWithCode(1009, "message too large")
+				return nil, errcode.New(errcode.RPCTooLarge, "grpcws: fragmented websocket message exceeds limit", nil)
+			}
+			msgBuf = append(msgBuf, payload...)
+			if fin {
+				out := make([]byte, len(msgBuf))
+				copy(out, msgBuf)
+				return out, nil
+			}
+		default:
+			_ = c.closeWithCode(1002, "unsupported opcode")
+			return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unsupported websocket opcode", nil)
+		}
+	}
+}
+
+func (c *wsFrameConn) Close() error {
+	return c.closeWithCode(1000, "normal closure")
+}
+
+func (c *wsFrameConn) closeWithCode(code uint16, reason string) error {
+	c.writeMu.Lock()
+	if !c.closed.CompareAndSwap(false, true) {
+		c.writeMu.Unlock()
+		return nil
+	}
+	_ = c.writeCloseFrameLocked(code, reason)
+	c.writeMu.Unlock()
+	return c.conn.Close()
+}
+
+func (c *wsFrameConn) readFrame() (fin bool, opcode byte, payload []byte, err error) {
+	var hdr [2]byte
+	if _, err := io.ReadFull(c.r, hdr[:]); err != nil {
+		return false, 0, nil, err
+	}
+	if hdr[0]&0x70 != 0 {
+		_ = c.closeWithCode(1002, "reserved bits set")
+		return false, 0, nil, errcode.New(errcode.RPCBadRequest, "grpcws: websocket reserved bits set", nil)
+	}
+	fin = hdr[0]&0x80 != 0
+	opcode = hdr[0] & 0x0f
+	masked := hdr[1]&0x80 != 0
+	plen := uint64(hdr[1] & 0x7f)
+
+	if opcode >= 0x8 {
+		if !fin || plen > 125 {
+			_ = c.closeWithCode(1002, "invalid control frame")
+			return false, 0, nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid websocket control frame", nil)
+		}
+	}
+
+	switch plen {
+	case 126:
+		var ext [2]byte
+		if _, err := io.ReadFull(c.r, ext[:]); err != nil {
+			return false, 0, nil, err
+		}
+		plen = uint64(binary.BigEndian.Uint16(ext[:]))
+	case 127:
+		var ext [8]byte
+		if _, err := io.ReadFull(c.r, ext[:]); err != nil {
+			return false, 0, nil, err
+		}
+		plen = binary.BigEndian.Uint64(ext[:])
+		if plen&(1<<63) != 0 {
+			_ = c.closeWithCode(1002, "invalid 64-bit length")
+			return false, 0, nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid websocket 64-bit length", nil)
+		}
+	}
+
+	if plen > uint64(c.maxFrameBytes) {
+		_ = c.closeWithCode(1009, "frame too large")
+		return false, 0, nil, errcode.New(errcode.RPCTooLarge, "grpcws: websocket frame exceeds max bytes", nil)
+	}
+
+	if c.isClient && masked {
+		_ = c.closeWithCode(1002, "server frame must not be masked")
+		return false, 0, nil, errcode.New(errcode.RPCBadRequest, "grpcws: masked frame received from server", nil)
+	}
+	if !c.isClient && !masked {
+		_ = c.closeWithCode(1002, "client frame must be masked")
+		return false, 0, nil, errcode.New(errcode.RPCBadRequest, "grpcws: unmasked frame received from client", nil)
+	}
+
+	var maskKey [4]byte
+	if masked {
+		if _, err := io.ReadFull(c.r, maskKey[:]); err != nil {
+			return false, 0, nil, err
+		}
+	}
+
+	if plen > 0 {
+		payload = make([]byte, int(plen))
+		if _, err := io.ReadFull(c.r, payload); err != nil {
+			return false, 0, nil, err
+		}
+		if masked {
+			for i := range payload {
+				payload[i] ^= maskKey[i&3]
+			}
+		}
+	}
+	return fin, opcode, payload, nil
+}
+
+func (c *wsFrameConn) writeCloseFrame(code uint16, reason string) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.closed.Load() {
+		return net.ErrClosed
+	}
+	return c.writeCloseFrameLocked(code, reason)
+}
+
+func (c *wsFrameConn) writeCloseFrameLocked(code uint16, reason string) error {
+	var buf [125]byte
+	binary.BigEndian.PutUint16(buf[:2], code)
+	n := 2
+	if reason != "" {
+		if len(reason) > 123 {
+			reason = reason[:123]
+		}
+		n += copy(buf[2:], reason)
+	}
+	return c.writeFrameLocked(wsOpcodeClose, buf[:n])
+}
+
+func (c *wsFrameConn) writeFrame(opcode byte, payload []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.closed.Load() {
+		return net.ErrClosed
+	}
+	return c.writeFrameLocked(opcode, payload)
+}
+
+func (c *wsFrameConn) writeFrameLocked(opcode byte, payload []byte) error {
+	var hdr [14]byte
+	hdr[0] = 0x80 | opcode
+	n := 2
+	plen := len(payload)
+	switch {
+	case plen < 126:
+		hdr[1] = byte(plen)
+	case plen <= 0xffff:
+		hdr[1] = 126
+		binary.BigEndian.PutUint16(hdr[2:4], uint16(plen))
+		n = 4
+	default:
+		hdr[1] = 127
+		binary.BigEndian.PutUint64(hdr[2:10], uint64(plen))
+		n = 10
+	}
+
+	var maskKey [4]byte
+	if c.isClient {
+		hdr[1] |= 0x80
+		if _, err := rand.Read(maskKey[:]); err != nil {
+			return err
+		}
+		copy(hdr[n:n+4], maskKey[:])
+		n += 4
+	}
+
+	frame := make([]byte, n+plen)
+	copy(frame[:n], hdr[:n])
+	copy(frame[n:], payload)
+	if c.isClient && plen > 0 {
+		body := frame[n:]
+		for i := range body {
+			body[i] ^= maskKey[i&3]
+		}
+	}
+	timeout := c.writeTimeout
+	if timeout <= 0 {
+		timeout = defaultWSWriteTimeout
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(timeout))
+	return writeAll(c.conn, frame)
+}
+
+func writeAll(w io.Writer, buf []byte) error {
+	for len(buf) > 0 {
+		n, err := w.Write(buf)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		buf = buf[n:]
+	}
+	return nil
+}
+
+func headerHasToken(h http.Header, key, token string) bool {
+	for _, val := range h.Values(key) {
+		for part := range strings.SplitSeq(val, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func headerHasExactToken(h http.Header, key, token string) bool {
+	for _, val := range h.Values(key) {
+		for part := range strings.SplitSeq(val, ",") {
+			if strings.TrimSpace(part) == token {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func normalizeHostPort(host, scheme string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	defaultPort := "80"
+	if strings.EqualFold(scheme, "https") {
+		defaultPort = "443"
+	}
+	h, p, err := net.SplitHostPort(host)
+	if err != nil {
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = host[1 : len(host)-1]
+		}
+		return strings.ToLower(net.JoinHostPort(host, defaultPort))
+	}
+	if p == "" {
+		p = defaultPort
+	}
+	return strings.ToLower(net.JoinHostPort(h, p))
+}
+
+func isOriginAllowed(origin, reqHost string, isTLS bool, allowed []string, requireOrigin bool) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return !requireOrigin
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if len(allowed) > 0 {
+		normalized := u.Scheme + "://" + u.Host
+		normHost := normalizeHostPort(u.Host, u.Scheme)
+		for _, ao := range allowed {
+			if ao == "*" || strings.EqualFold(ao, origin) || strings.EqualFold(ao, normalized) {
+				return true
+			}
+			if au, aErr := url.Parse(strings.TrimSpace(ao)); aErr == nil && au.Host != "" && strings.EqualFold(au.Scheme, u.Scheme) {
+				if normalizeHostPort(au.Host, au.Scheme) == normHost {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	expectedScheme := "http"
+	if isTLS {
+		expectedScheme = "https"
+	}
+	if !strings.EqualFold(u.Scheme, expectedScheme) {
+		return false
+	}
+	normOriginHost := normalizeHostPort(u.Host, u.Scheme)
+	normReqHost := normalizeHostPort(reqHost, expectedScheme)
+	return normOriginHost != "" && normReqHost != "" && normOriginHost == normReqHost
+}
+
+func acceptWebSocket(w http.ResponseWriter, r *http.Request, allowedOrigins []string, requireOrigin bool, maxFrameBytes int) (*wsFrameConn, error) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: websocket upgrade requires GET", nil)
+	}
+	if !isOriginAllowed(r.Header.Get("Origin"), r.Host, r.TLS != nil, allowedOrigins, requireOrigin) {
+		http.Error(w, "cross-origin websocket rejected", http.StatusForbidden)
+		return nil, errcode.New(errcode.RPCCSRF, "grpcws: cross-origin websocket rejected", nil)
+	}
+	if !headerHasToken(r.Header, "Connection", "upgrade") ||
+		!strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") ||
+		strings.TrimSpace(r.Header.Get("Sec-WebSocket-Version")) != "13" {
+		http.Error(w, "invalid websocket upgrade headers", http.StatusBadRequest)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid websocket upgrade headers", nil)
+	}
+	key := strings.TrimSpace(r.Header.Get("Sec-WebSocket-Key"))
+	if key == "" {
+		http.Error(w, "missing Sec-WebSocket-Key", http.StatusBadRequest)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: missing Sec-WebSocket-Key", nil)
+	}
+	if r.Header.Get("Sec-WebSocket-Protocol") != "" && !headerHasExactToken(r.Header, "Sec-WebSocket-Protocol", Subprotocol) {
+		http.Error(w, "unsupported websocket subprotocol", http.StatusBadRequest)
+		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unsupported websocket subprotocol", nil)
+	}
+
+	rc := http.NewResponseController(w)
+	conn, rw, err := rc.Hijack()
+	if err != nil {
+		http.Error(w, "websocket hijack failed", http.StatusInternalServerError)
+		return nil, errcode.New(errcode.RPCInternal, "grpcws: websocket hijack failed", err)
+	}
+
+	accept := computeAcceptKey(key)
+	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Sec-WebSocket-Accept: " + accept + "\r\n" +
+		"Sec-WebSocket-Protocol: " + Subprotocol + "\r\n\r\n"
+	if _, err := rw.WriteString(resp); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if err := rw.Flush(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return newWSFrameConn(conn, rw.Reader, false, maxFrameBytes), nil
+}

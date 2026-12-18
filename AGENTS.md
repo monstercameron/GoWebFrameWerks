@@ -1,0 +1,189 @@
+# GoWebFrameWerks — Project-Wide Engineering & Agent Guide
+
+> **Authoritative Reference:** Every human and AI agent contributing to `GoWebFrameWerks` MUST follow this guide together with [spec.md](./spec.md) and the **Google Go Style Guide** (`https://google.github.io/styleguide/go/`).
+
+---
+
+## 1. Go Style & Engineering Baseline (Google Go Style Guide)
+
+All Go code in this repository adheres to the **Google Go Style Guide** ([Style Guide](https://google.github.io/styleguide/go/guide), [Style Decisions](https://google.github.io/styleguide/go/decisions), [Best Practices](https://google.github.io/styleguide/go/best-practices)) and **Effective Go**:
+
+1. **Clarity > Simplicity > Concision > Maintainability > Consistency** (Google Go Style Core Principles):
+   - Write obvious, linear, least-surprise Go. Avoid clever abstractions, reflection magic, and premature generalization.
+   - Always format with `gofmt`. Never suppress `go vet`.
+2. **Naming (Google Go Style Decisions — Naming):**
+   - **MixedCaps** (`camelCase` / `PascalCase`); never `snake_case` in Go identifiers (only in file build-tag suffixes like `foo_wasm.go`, `foo_native.go`, `foo_test.go`).
+   - **Initialisms** keep consistent casing (`URL`, `HTML`, `CSS`, `DOM`, `RPC`, `SSR`, `CSR`, `ID`, `JS`, `JSON`, `HTTP`, `CSP`, `Wasm` or `WASM` consistently — prefer `Wasm` in identifiers, `URL`/`ID`/`HTML`/`CSS`/`RPC`/`SSR`/`DOM`/`JS` all-caps).
+   - **No stuttering:** Never repeat the package name in exported symbols (`router.Mux`, not `router.RouterMux`; `css.Style`, not `css.CSSStyle`; `rx.Signal`, not `rx.RxSignal`).
+   - **No `Get` prefix** on simple getters (`sig.Peek()`, `s.ClassName()`; `sig.Get(t)` is the explicit tracked reactive read).
+   - **Short, consistent receiver names** (1–2 letters, never `this` or `self`, consistent across every method on a type).
+   - **Short local variable names** proportional to scope (`i`, `n`, `el`, `t`, `ctx` in tight scopes; descriptive names for larger scopes or struct fields).
+   - **Package names:** lowercase, single-word, singular nouns (`rx`, `h`, `css`, `app`, `router`, `rpc`, `parallel`, `sanitize`, `head`, `a11y`, `validate`, `anim`, `testkit`). Never create `util`, `common`, `helpers`, or `misc`.
+3. **Control Flow, Errors & Panics (Google Go Best Practices):**
+   - **Indent error flow / happy path left:** Return early; avoid `else` after `return`, `break`, or `continue`.
+   - **Context first:** Always pass `ctx context.Context` as the first parameter; never store `context.Context` inside a long-lived struct (only transient request/render scopes if unavoidable).
+   - **Explicit error handling:** Never silently ignore errors (`_ = ...` only with a brief rationale or when truly infallible). Wrap errors with `%w` (or `errcode.New(code, msg, cause)`) preserving `errors.Is`/`errors.As`. Never capitalize error strings or end them with punctuation.
+   - **Coded panics & errors ONLY:** Every framework panic or structured error MUST use a canonical code from `internal/errcode` (`FW-*`). Never invent ad-hoc uncoded panics.
+   - **Zero-value usefulness:** Design structs so their zero value is safe or clearly documented; pre-allocate slices/maps with known capacity (`make([]T, 0, n)`).
+4. **Documentation & Comments:**
+   - Every exported package, type, function, method, and constant MUST have a GoDoc comment starting with the exact symbol name (`// Signal holds a reactive value...`).
+   - Comment *why* (invariants, concurrency protocols, performance trade-offs, browser quirks), never *what* obvious code does.
+   - Use `// TODO(area): actionable reason` for intentional deferred work; never leave dead commented-out code.
+5. **Interfaces & API Hygiene:**
+   - **Accept interfaces, return concrete structs** (except sealed marker interfaces like `h.Item` / `h.Node` / `rx.Read[T]`).
+   - **Define interfaces at the consumer** (e.g. `app.ParallelRunner` decouples `app` from `parallel`; structural `HTTPStatus() int`, `FieldErrors() map[string]string`, `JSBlob() (any, bool)` prevent import cycles).
+   - **Functional options** (`Option` funcs) for extensible constructors (`app.New`, `router.New`, `testkit.New`, `rpc.Query`).
+   - **Zero `any` in public UI/state APIs** — use Go generics (`[T any]`, `[K comparable, T any]`).
+   - **Concise DX helpers:** Use `h.T` (alias for `h.Text`), `h.Click`, `h.Submit` for zero-arg handlers/text, and `app.NewRoot` / `app.Mount` for single-component apps without manual `router.Mux` setup (`h.OnClick`/`h.OnSubmit`/`app.New` remain canonical when `h.Event` or multi-route muxes are needed).
+6. **Concurrency Discipline (Google Go Best Practices):**
+   - Every goroutine MUST have a clear owner, bounded lifetime, and deterministic cancellation path via `ctx.Done()` or `rx.Owner` disposal. Never fire-and-forget `go fn()`; inside UI/app code, use `app.Go(ctx, fn)` or `rx.Resource`/`rx.Action`.
+   - Never mutate shared state without synchronization; every test suite MUST be `-race`-clean and leak-free (`pprof.Lookup("goroutineleak")` / `env.AssertNoLeaks()`).
+   - Keep critical sections minimal; never invoke user callbacks or DOM/JS calls while holding internal locks.
+
+---
+
+## 2. GoWebFrameWerks v1.0 Non-Negotiable Architecture Rules
+
+1. **Zero External Dependencies in Root `go.mod`:**
+   - Root `go.mod` (`module github.com/monstercameron/GoWebFrameWerks`) uses **Go standard library ONLY**. Never add third-party `require` entries to root `go.mod`.
+   - CLI/tooling dependencies (`fsnotify`, `andybalholm/brotli`, `golang.org/x/tools`, etc.) belong exclusively in `cmd/fw/go.mod`.
+   - Browser E2E dependencies belong exclusively in isolated nested test modules.
+2. **Zero `reflect` & Zero Bloat in Client Wasm Core:**
+   - `rx`, `h`, `css`, `router`, `parallel`, `sanitize`, `anim`, `internal/view`, `internal/errcode`, `internal/devhook`, and `app` (`js/wasm` build) MUST NOT import `reflect`, `regexp`, `fmt`, `html/template`, `log/slog`, `net/http`, `crypto/tls`, `database/sql`, or `encoding/json/v2`.
+   - Verify with `GOOS=js GOARCH=wasm go list -deps ./rx ./h ./css ./router ./parallel ./sanitize ./anim ./app`.
+   - Keep client code **TinyGo-compatible** (`tinygo build -target=wasm -opt=z`): avoid `reflect`, `runtime.SetFinalizer`, and unsafe internal runtime assumptions.
+3. **Zero Global Mutable Runtime State:**
+   - Never store reactive queues, owners, router state, RPC registries, or CSS registries in package-level globals.
+   - Everything is scoped per `*rx.Runtime` / `*app.App` / per-SSR-request so concurrent SSR renders are 100% isolated and leak-free.
+4. **Strict CSP & Minimal JS Bridge (`window.__FW_DOM__`):**
+   - Framework DOM logic, event delegation, hydration, and reactivity run in Go, paired with a compact, Strict-CSP-safe JS command-buffer bridge (`window.__FW_DOM__` in `loader.<hash>.js`, zero synthetic `data-*`) and a tested pure-`syscall/js` fallback when absent.
+   - **Zero `eval`, zero `new Function`, zero inline `<script>`/`<style>` without nonces.**
+   - Strict CSP target: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-<n>'; style-src 'self' 'nonce-<n>'; worker-src 'self'; object-src 'none'; base-uri 'self'` — **0 `securitypolicyviolation` events** in dev and prod.
+5. **Security-by-Default:**
+   - All URL attributes (`href`, `src`, `action`, `formaction`, `xlink:href`) pass through `sanitize.URL` (blocking `javascript:`, `vbscript:`, unsafe `data:`).
+   - All `on*` and `srcdoc` attributes are blocked via `sanitize.IsBlockedAttr` (use typed `h.On*`).
+   - `h.RawHTML` accepts ONLY `sanitize.SafeHTML` (never raw `string`).
+   - `css.BindProp` / `css.RawDecl` validate values with manual ASCII byte checks (zero `regexp`), rejecting `;`, `{`, `}`, `</style`, and unsafe `url(...)`.
+   - Boot JSON inside `<script id="__fw_boot">` MUST escape `<`, `>`, `&`, U+2028, U+2029.
+6. **Build-Tag Parity & Tree Shaking:**
+   - Keep shared portable logic in untagged `*.go` files; isolate platform code strictly to `*_wasm.go` (`//go:build js && wasm`) and `*_native.go` (`//go:build !js || !wasm`).
+   - Exported APIs MUST match identically across native and `js/wasm` (except explicitly Wasm-only escape hatches like `ElRef.JS()` and `Event.Raw()`).
+   - Unimported optional packages (`parallel`, `anim`, `web/*`) MUST add 0 bytes to client `.wasm`.
+   - Dev-only instrumentation (`internal/devhook`, `devtools`) MUST compile to 0 bytes unless `-tags fwdev` is set.
+
+---
+
+## 3. Performance Mandate: ≥ 2× Faster Than React 19.2.4 Across ALL Dimensions
+
+Performance is a first-class architectural invariant, not an afterthought:
+
+1. **Zero-Allocation Hot Paths:**
+   - Avoid per-update heap allocations, closures in inner loops, `fmt.Sprintf`, and unnecessary interface boxing in `rx`, `h`, `css`, and `app`.
+   - Use intrusive linked nodes / versioned dependency edges in `rx` (O(1) unlink, zero map churn on steady-state reads).
+   - Use `strconv.AppendInt` / `strconv.AppendFloat` and pooled `strings.Builder` buffers where appropriate.
+2. **Minimize JS/Wasm Boundary Crossings (`syscall/js`):**
+   - Cache hot JS globals (`document`, `window`, `Object`, `Array`, `Uint8Array`, `Promise`) and bound prototype methods once per Wasm runtime instance.
+   - **Initial & Bulk Mount Fast Path:** Serialize static subtrees and bulk `h.For` inserts in Go (`strings.Builder`, HTML-escaped + URL-sanitized) with baked `data-fw-ev` / `data-fw-s` slot attributes and mount via **1** `<template>.innerHTML` call (Blink C++ HTML parser) + **1** `appendChild(tpl.content)` — with a pure-DOM `createElement` fallback when Trusted Types blocks `innerHTML`.
+   - **Root Event Delegation:** Register at most **1** `js.FuncOf` per bubbling event type on `document` — **never** allocate a `js.FuncOf` per row or button!
+   - **Atomic Slot Updates:** Bound text (`node.Set("nodeValue", s)`), bound class toggles (`classList.Call("toggle", cls, on)`), and bound attributes mutate 1 cached `js.Value` directly with zero VDOM diffing.
+   - **Bulk Clear & LIS Reorder:** Clear empty `h.For` containers via single `parent.Set("textContent", "")` + `Owner.Dispose()`; reorder keyed lists via Longest Increasing Subsequence (LIS) minimal `insertBefore` moves.
+3. **Never Optimize Blind:**
+   - Write Go `testing.B` microbenchmarks (`b.Loop()` / `b.ReportAllocs()`) for `rx`, `css`, `router`, `h`, and SSR.
+   - Validate end-to-end client performance in **real Playwright Chromium** against vendored React 19.2.4 across every scenario (warm-up + repeated median/p95).
+4. **Benchmark Governance & Anti-Reward-Hacking:**
+   - Runtime optimization subagents MUST NOT edit `bench/vs-react/*` (edit only framework packages).
+   - Benchmark harness changes require an independent owner and review.
+   - Always run a **Vanilla JS reference ceiling** alongside React 19.2.4 and `GoWebFrameWerks` (`FW`).
+   - Never present native Go `ns/op` microbenchmarks beside Chromium Wasm `ms` timings.
+
+---
+
+## 4. Package Map & Ownership Boundaries
+
+```
+github.com/monstercameron/GoWebFrameWerks/
+├── AGENTS.md              # This engineering & agent guide
+├── spec.md                # Canonical v1.0 technical specification
+├── go.mod                 # Zero external dependencies (Go 1.27 stdlib only)
+├── internal/
+│   ├── errcode/           # Canonical FW-* error/panic registry
+│   ├── devhook/           # Zero-cost !fwdev stubs; SignalRegistry + causal ring under fwdev
+│   └── view/              # Sealed internal UI descriptor types (shared by h, css, head, anim, app)
+├── sanitize/              # Zero-reflect URL, attr, and allowlist HTML sanitizer
+├── rx/                    # Solid-style fine-grained reactivity, Owner tree, KeyedList, Resource, Action
+├── h/                     # Unified typed HTML/SVG builders, events (Click/Submit/On*), text (T/Text), bindings, control flow
+├── css/                   # 7-layer @layer typed CSS, 64-bit hashes, CSSOM runtime
+├── router/                # Flattened Go 1.22+ ServeMux matcher, layouts, guards, loaders, History/Hash
+├── rpc/                   # Zero-codegen typed Query/Action/Stream, unified middleware, CSRF, SWR cache
+├── parallel/              # Native goroutines (!wasm) + same-binary Web Worker pool (js/wasm)
+├── app/                   # App wiring (New/NewRoot/Mount), SSR, Streaming SSR, HTTP handler, pure-Go Wasm DOM & hydration
+├── head/                  # Reactive & SSR <head> directives (Title, Meta, Canonical, JSON-LD)
+├── a11y/                  # UseID, FocusTrap, Announce, SkipLink
+├── validate/              # Typed Schema[T] + Form[T] + ApplyRPCError
+├── anim/                  # SpringSignal, Presence, 4-phase WAAPI ForFLIP, MotionPreference
+├── i18n/  flags/  virtual/  devtools/
+├── web/                   # Browser suite (cache, storage, storage/idb, pwa, realtime, observers, device, graphics, crypto, intl, workers)
+├── testkit/               # Headless full-stack test harness, SSR/hydration round-trip, mocks, leak checks
+├── tools/gowasmexec/      # Shell-free go test -exec runner for GOOS=js GOARCH=wasm
+├── cmd/fw/                # Separate go.mod CLI: dev, mcp, build, release, export, test, vet, size, doctor, check
+└── bench/vs-react/        # Real Chromium Playwright benchmark harness vs. React 19.2.4
+```
+
+---
+
+## 5. Testing, Verification & Agent Workflow Rules
+
+1. **Mandatory Local Checks Before Finishing Any Task:**
+   - `go vet ./...`
+   - `go test -count=1 ./...` (and `go test -race -count=1 ./...` on race-supported platforms; on `windows/arm64` use `-count=1` + `testing/synctest` + `pprof.Lookup("goroutineleak")`)
+   - `GOOS=js GOARCH=wasm go vet ./...` and `GOOS=js GOARCH=wasm go build ./...`
+   - Verify zero banned imports (`reflect`, `net/http`, `fmt`, `regexp`) in core Wasm packages.
+2. **Test Quality Standards (Google Go Testing Best Practices):**
+   - Prefer **table-driven tests** with descriptive subtest names (`t.Run(tc.name, ...)`).
+   - Call `t.Helper()` in all test helpers; use `t.Cleanup(...)` for deterministic teardown.
+   - Test failure messages follow `"got %v, want %v"` (Google Go Style convention: `got` before `want`).
+   - Never use `time.Sleep` in unit tests — use `testing/synctest`, `FakeClock`, or explicit channels.
+   - Include edge cases: nil/stale `*rx.Track`, diamond dependencies, zombie-child `If` disposal, duplicate keys, XSS payloads (`javascript:`, `on*`, `</script>`), malformed inputs, and leak assertions.
+3. **Multi-Agent Coordination Rules:**
+   - **Strict file ownership:** Never modify files outside your assigned package(s) without explicit coordinator approval.
+   - **Follow `spec.md` exact signatures:** Check `spec.md` and `internal/view/view.go` before defining exported symbols so sibling packages integrate cleanly without glue hacks.
+   - **Leave the tree greener than you found it:** Every task ends with all relevant native + `js/wasm` builds and tests passing with zero warnings.
+
+---
+
+## 6. Strict Semantic Versioning (SemVer 2.0.0) & Devlog Discipline
+
+`GoWebFrameWerks` starts at **`0.1.0`** (tracked in [VERSION](./VERSION)) and strictly follows **Semantic Versioning 2.0.0** (`https://semver.org/`) and Go module version conventions:
+
+1. **Version Format (`MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`):**
+   - **Current Baseline:** `0.1.0` (initial v1.0 spec implementation series).
+   - **`PATCH` (`0.1.x` / `1.0.x`):** Backwards-compatible bug fixes, performance optimizations, security hardening, test/doc improvements, and internal refactors with **zero** exported API changes.
+   - **`MINOR` (`0.x.0` / `1.x.0`):** Strictly backwards-compatible new exported APIs, options, packages, CLI subcommands, or MCP tools. Never change or remove an existing exported signature in a MINOR bump once `>= 1.0.0`.
+   - **`MAJOR` (`x.0.0`):** Any breaking change to exported Go APIs, `fw.json` schema, `__fw_boot` wire format, CLI exit codes/JSON envelopes, or canonical `FW-*` error codes (requires Go module path major suffix `/vN` for `N >= 2`).
+   - **Pre-`1.0.0` (`0.y.z`) Discipline:** Even while `< 1.0.0`, treat breaking exported API changes strictly — bump `MINOR` (`0.(y+1).0`) for any breaking or new-feature change and `PATCH` (`0.y.(z+1)`) for fixes/optimizations; never silently break documented `spec.md` signatures without updating `spec.md`, `DEVLOG.md`, and `VERSION`.
+   - **Never mutate a published version:** Once tagged/released, a version string is immutable; fixes always increment forward.
+   - **Single Source of Truth:** [VERSION](./VERSION) holds the exact current SemVer string (no leading `v` in file; Git tags use `v<VERSION>`). `cmd/fw` embeds/reads this version cleanly.
+2. **Engineering Devlog ([DEVLOG.md](./DEVLOG.md)):**
+   - Record interesting engineering work chronologically under the active SemVer heading: architectural trade-offs, subtle bugs caught by fuzzing/Wasm tests, benchmark findings, and optimization wins with hard numbers.
+
+---
+
+## 7. Repository Hygiene, Organization & Maintainability Rules
+
+1. **Zero Clutter & Clean Tree:**
+   - Never leave scratch files, `.tmp`, `.bak`, stray binaries (`.exe`, `.wasm`, `.test`), or debug dumps anywhere in the repository. Tests MUST use `t.TempDir()`.
+   - Keep generated outputs confined to `dist/` or `.fw/` (runtime dev artifacts like `.fw/dev.json` and `.fw/dev.lock` are strictly ephemeral and never committed).
+   - Never hard-code machine-specific absolute paths in source or test files; derive paths relative to module root or `t.TempDir()`.
+2. **Cohesive File Structure & Naming:**
+   - Organize packages into focused, cohesive files (~150–500 lines each): split overly large files (>800 lines) by clear responsibility, and avoid fragmented one-function micro-files.
+   - Standardize platform/build-tag suffixes: `<name>.go` (portable), `<name>_wasm.go` (`//go:build js && wasm`), `<name>_native.go` (`//go:build !js || !wasm`), `<name>_fwdev.go` (`//go:build fwdev`), `<name>_prod.go` (`//go:build production`), `<name>_test.go`, `<name>_fuzz_test.go` (`//go:build !js || !wasm`).
+   - Place shared internal plumbing exclusively under `internal/`; keep every root package's exported surface minimal, intentional, and documented.
+3. **Import Order & Acyclic DAG Discipline:**
+   - Group imports in 3 blank-line-separated blocks: (1) Go standard library, (2) `github.com/monstercameron/GoWebFrameWerks/...` module packages, (3) external packages (permitted ONLY in `cmd/fw` or isolated `ext/*` modules).
+   - Strictly obey the one-way dependency DAG in [spec.md](./spec.md) §2.2. Never introduce circular dependencies or work around them with globals or `reflect`.
+4. **Dead-Code & Artifact Sync Discipline:**
+   - Delete unused helpers, stale stubs, and dead branches immediately; never leave commented-out code blocks.
+   - Keep single-source artifacts synchronized: changes to `internal/errcode` MUST update `docs/error-codes.md`; public API or feature additions MUST align with `spec.md`, `VERSION`, and `DEVLOG.md`.
+   - Never commit secrets, bearer tokens, cookies, or local credentials anywhere in source, fixtures, or docs.
+5. **Pre-Handoff Verification Gate:**
+   - Before marking any task complete, confirm: `gofmt -l` is empty, `go vet` passes on native and `GOOS=js GOARCH=wasm`, tests pass with target coverage (`>= 85%` core, `>= 95%` security/parsers), and `go list -deps` contains zero banned Wasm imports.

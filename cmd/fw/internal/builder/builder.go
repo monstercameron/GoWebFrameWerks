@@ -1,0 +1,860 @@
+// Package builder implements dual-profile Wasm compilation, 2-pass wasm-opt
+// optimization with post-opt symbolication, Brotli/Gzip precompression,
+// content-hashed CSP-safe loader/manifest emission, and production release.
+package builder
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/andybalholm/brotli"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+)
+
+// Profile selects the Wasm build configuration.
+type Profile string
+
+const (
+	ProfileRelease Profile = "release"
+	ProfileDev     Profile = "dev"
+	ProfileTinyGo  Profile = "tinygo"
+)
+
+// BuildOptions configures a Wasm build invocation.
+type BuildOptions struct {
+	ProjectDir  string
+	Config      config.Config
+	Profile     Profile
+	FastNoDwarf bool
+	OutDir      string
+}
+
+// BuildResult summarizes the emitted Wasm bundle and diagnostics.
+type BuildResult struct {
+	BuildHash   string            `json:"buildHash"`
+	Profile     Profile           `json:"profile"`
+	OutDir      string            `json:"outDir"`
+	WasmFile    string            `json:"wasmFile"`
+	WasmExec    string            `json:"wasmExec"`
+	Loader      string            `json:"loader"`
+	SymMap      string            `json:"symMap,omitempty"`
+	RawBytes    int64             `json:"rawBytes"`
+	BrotliBytes int64             `json:"brotliBytes,omitempty"`
+	GzipBytes   int64             `json:"gzipBytes,omitempty"`
+	Warnings    []string          `json:"warnings,omitempty"`
+	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
+}
+
+// ReleaseOptions configures `fw release`.
+type ReleaseOptions struct {
+	ProjectDir string
+	Config     config.Config
+	Docker     bool
+	Force      bool
+	BinaryOut  string
+}
+
+// ReleaseResult summarizes a production release build.
+type ReleaseResult struct {
+	Wasm       BuildResult `json:"wasm"`
+	ServerBin  string      `json:"serverBin"`
+	Dockerfile string      `json:"dockerfile,omitempty"`
+}
+
+// BuildWasm compiles the client Wasm binary, optionally optimizes via 2-pass
+// wasm-opt -Oz, precompresses assets, and emits fw-manifest.json.
+func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
+	if opts.Profile == "" {
+		if opts.Config.Build.Compiler == "tinygo" {
+			opts.Profile = ProfileTinyGo
+		} else {
+			opts.Profile = ProfileRelease
+		}
+	}
+	if err := config.ValidateBuildFlags(opts.Config.Build.Flags); err != nil {
+		return BuildResult{}, err
+	}
+	clientPkg := opts.Config.App.ClientPkg
+	if clientPkg == "" {
+		clientPkg = "./cmd/client"
+	}
+	if err := config.ValidatePackagePath(clientPkg); err != nil {
+		return BuildResult{}, fmt.Errorf("invalid clientPkg: %w", err)
+	}
+
+	outDir := opts.OutDir
+	if outDir == "" {
+		outDir = opts.Config.App.OutDir
+		if opts.ProjectDir != "" {
+			if err := config.ValidateRelativeDir("app.outDir", outDir); err != nil {
+				return BuildResult{}, err
+			}
+			confined, err := resolveInsideProject(opts.ProjectDir, outDir)
+			if err != nil {
+				return BuildResult{}, err
+			}
+			outDir = confined
+		}
+	}
+	if !filepath.IsAbs(outDir) && opts.ProjectDir != "" {
+		outDir = filepath.Join(opts.ProjectDir, outDir)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return BuildResult{}, fmt.Errorf("create outDir: %w", err)
+	}
+
+	var res BuildResult
+	res.Profile = opts.Profile
+	res.OutDir = outDir
+
+	rawWasmPath := filepath.Join(outDir, "app.raw.wasm")
+	defer func() { _ = os.Remove(rawWasmPath) }()
+
+	// Compile raw Wasm.
+	diags, warns, err := compileClientWasm(ctx, opts, rawWasmPath)
+	res.Diagnostics = append(res.Diagnostics, diags...)
+	res.Warnings = append(res.Warnings, warns...)
+	if err != nil {
+		return res, err
+	}
+
+	// Optional 2-pass wasm-opt -Oz pipeline.
+	finalWasmBytes, symJSONBytes, optWarns, err := runWasmOptPipeline(ctx, opts.Config.Build.WasmOpt, rawWasmPath, outDir)
+	res.Warnings = append(res.Warnings, optWarns...)
+	if err != nil {
+		return res, err
+	}
+
+	sum := sha256.Sum256(finalWasmBytes)
+	buildHash := hex.EncodeToString(sum[:])[:12]
+	res.BuildHash = buildHash
+	res.RawBytes = int64(len(finalWasmBytes))
+
+	wasmName := fmt.Sprintf("app.%s.wasm", buildHash)
+	wasmPath := filepath.Join(outDir, wasmName)
+	if err := os.WriteFile(wasmPath, finalWasmBytes, 0o644); err != nil {
+		return res, fmt.Errorf("write %s: %w", wasmName, err)
+	}
+	res.WasmFile = wasmName
+
+	if len(symJSONBytes) > 0 {
+		symName := fmt.Sprintf("app.%s.sym.json", buildHash)
+		if err := os.WriteFile(filepath.Join(outDir, symName), symJSONBytes, 0o644); err != nil {
+			return res, fmt.Errorf("write %s: %w", symName, err)
+		}
+		res.SymMap = symName
+	}
+
+	// Copy toolchain-matched wasm_exec.js.
+	wasmExecBytes, err := readWasmExecJS(ctx, opts.Profile)
+	if err != nil {
+		return res, err
+	}
+	weSum := sha256.Sum256(wasmExecBytes)
+	wasmExecName := fmt.Sprintf("wasm_exec.%s.js", hex.EncodeToString(weSum[:])[:12])
+	if err := os.WriteFile(filepath.Join(outDir, wasmExecName), wasmExecBytes, 0o644); err != nil {
+		return res, fmt.Errorf("write %s: %w", wasmExecName, err)
+	}
+	res.WasmExec = wasmExecName
+
+	// Generate static strict-CSP loader.<hash>.js.
+	loaderBytes := []byte(LoaderJS())
+	ldSum := sha256.Sum256(loaderBytes)
+	loaderName := fmt.Sprintf("loader.%s.js", hex.EncodeToString(ldSum[:])[:12])
+	if err := os.WriteFile(filepath.Join(outDir, loaderName), loaderBytes, 0o644); err != nil {
+		return res, fmt.Errorf("write %s: %w", loaderName, err)
+	}
+	res.Loader = loaderName
+
+	// Precompress .wasm and .js assets.
+	if opts.Profile != ProfileDev {
+		for _, target := range []string{wasmName, wasmExecName, loaderName} {
+			p := filepath.Join(outDir, target)
+			compInfo, cWarns, err := PrecompressFile(ctx, p, opts.Config.Build.Compress)
+			res.Warnings = append(res.Warnings, cWarns...)
+			if err != nil {
+				return res, err
+			}
+			if target == wasmName {
+				res.BrotliBytes = compInfo.BrotliBytes
+				res.GzipBytes = compInfo.GzipBytes
+			}
+		}
+	}
+
+	// Emit fw-manifest.json with SHA-384 SRI hashes.
+	manifest := config.Manifest{
+		SchemaVersion: config.SchemaVersionV1,
+		BuildHash:     buildHash,
+		Features:      opts.Config.Features,
+		Security:      opts.Config.Security,
+		Assets: config.ManifestAssets{
+			Wasm:     wasmName,
+			WasmExec: wasmExecName,
+			Loader:   loaderName,
+			SymMap:   res.SymMap,
+		},
+		SRI: map[string]string{
+			wasmName:     sriSHA384(finalWasmBytes),
+			wasmExecName: sriSHA384(wasmExecBytes),
+			loaderName:   sriSHA384(loaderBytes),
+		},
+	}
+	if err := config.EmitManifest(outDir, manifest); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+func compileClientWasm(ctx context.Context, opts BuildOptions, outWasm string) ([]diag.Diagnostic, []string, error) {
+	clientPkg := opts.Config.App.ClientPkg
+	if clientPkg == "" {
+		clientPkg = "./cmd/client"
+	}
+
+	if opts.Profile == ProfileTinyGo {
+		return compileTinyGoWasm(ctx, opts, clientPkg, outWasm)
+	}
+
+	args := []string{"build", "-json"}
+	if opts.Profile == ProfileRelease {
+		args = append(args, "-trimpath", "-buildvcs=false", "-tags=production", "-ldflags=-s -w")
+	} else {
+		args = append(args, "-tags=fwdev")
+		if opts.FastNoDwarf {
+			args = append(args, "-ldflags=-w")
+		}
+	}
+	args = append(args, opts.Config.Build.Flags...)
+	args = append(args, "-o", outWasm, clientPkg)
+
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Dir = opts.ProjectDir
+	env := os.Environ()
+	env = append(env, "GOOS=js", "GOARCH=wasm")
+	if opts.Profile == ProfileRelease {
+		env = append(env, "GOEXPERIMENT=nojsonv2")
+	}
+	cmd.Env = env
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	combined := append(stdout.Bytes(), stderr.Bytes()...)
+	diags := diag.ParseGoBuildJSON(combined, opts.ProjectDir)
+	if err != nil {
+		if len(diags) == 0 {
+			diags = append(diags, diag.Diagnostic{
+				Code:     "FW-BUILD-TYPE",
+				Severity: "error",
+				Message:  strings.TrimSpace(string(combined)),
+			})
+		}
+		return diags, nil, fmt.Errorf("go build wasm failed: %w", err)
+	}
+	return diags, nil, nil
+}
+
+func compileTinyGoWasm(ctx context.Context, opts BuildOptions, clientPkg, outWasm string) ([]diag.Diagnostic, []string, error) {
+	var warns []string
+	tg := opts.Config.Build.TinyGo
+	sched := tg.Scheduler
+	if sched == "" {
+		sched = "asyncify"
+	}
+	optLevel := tg.Opt
+	if optLevel == "" {
+		optLevel = "z"
+	}
+	panicMode := tg.Panic
+	if panicMode == "" {
+		panicMode = "print"
+	}
+
+	if sched == "none" {
+		if err := ValidateTinyGoSchedulerNone(ctx, opts.ProjectDir, clientPkg); err != nil {
+			d := diag.Diagnostic{
+				Code:     "FW-BUILD-TINYGO-SCHEDULER",
+				Severity: "error",
+				Message:  err.Error(),
+				Hint:     "Use build.tinygo.scheduler=\"asyncify\" or remove async/goroutine/RPC/parallel imports.",
+				Docs:     "docs/error-codes.md#fw-build-tinygo-scheduler",
+			}
+			return []diag.Diagnostic{d}, warns, err
+		}
+	}
+	if panicMode == "trap" {
+		warns = append(warns, "tinygo -panic=trap prevents h.ErrorBoundary recovery on panics")
+	}
+
+	args := []string{
+		"build",
+		"-target=wasm",
+		"-opt=" + optLevel,
+		"-scheduler=" + sched,
+		"-panic=" + panicMode,
+		"-no-debug",
+		"-tags=production",
+		"-o", outWasm,
+		clientPkg,
+	}
+	cmd := exec.CommandContext(ctx, "tinygo", args...)
+	cmd.Dir = opts.ProjectDir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		d := diag.Diagnostic{
+			Code:     "FW-BUILD-TYPE",
+			Severity: "error",
+			Message:  strings.TrimSpace(string(out)),
+		}
+		return []diag.Diagnostic{d}, warns, fmt.Errorf("tinygo build failed: %w", err)
+	}
+	return nil, warns, nil
+}
+
+// ValidateTinyGoSchedulerNone checks whether clientPkg imports async packages
+// (rpc, parallel, net/http) that are incompatible with TinyGo -scheduler=none.
+func ValidateTinyGoSchedulerNone(ctx context.Context, projectDir, clientPkg string) error {
+	if err := config.ValidatePackagePath(clientPkg); err != nil {
+		return fmt.Errorf("FW-BUILD-TINYGO-SCHEDULER: invalid clientPkg: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, "go", "list", "-deps", clientPkg)
+	cmd.Dir = projectDir
+	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("FW-BUILD-TINYGO-SCHEDULER: unable to inspect deps for %s: %w", clientPkg, err)
+	}
+	bannedForNoSched := []string{
+		"github.com/monstercameron/GoWebFrameWerks/rpc",
+		"github.com/monstercameron/GoWebFrameWerks/parallel",
+		"net/http",
+	}
+	deps := string(out)
+	for _, b := range bannedForNoSched {
+		if strings.Contains(deps, b) {
+			return fmt.Errorf("FW-BUILD-TINYGO-SCHEDULER: -scheduler=none is incompatible with async package %q", b)
+		}
+	}
+	return nil
+}
+
+func runWasmOptPipeline(ctx context.Context, mode, rawWasmPath, outDir string) ([]byte, []byte, []string, error) {
+	if mode == "off" {
+		b, err := os.ReadFile(rawWasmPath)
+		return b, nil, nil, err
+	}
+	wasmOptBin, err := exec.LookPath("wasm-opt")
+	if err != nil {
+		if mode == "on" {
+			return nil, nil, nil, errors.New("build.wasmOpt=\"on\" but wasm-opt was not found in PATH")
+		}
+		b, readErr := os.ReadFile(rawWasmPath)
+		return b, nil, []string{"wasm-opt not found in PATH; skipping Binaryen -Oz pass"}, readErr
+	}
+
+	optDebugPath := filepath.Join(outDir, "app.opt.debug.wasm")
+	symPath := filepath.Join(outDir, "app.opt.sym")
+	symJSONPath := filepath.Join(outDir, "app.opt.sym.json")
+	optFinalPath := filepath.Join(outDir, "app.opt.final.wasm")
+	defer func() {
+		_ = os.Remove(optDebugPath)
+		_ = os.Remove(symPath)
+		_ = os.Remove(symJSONPath)
+		_ = os.Remove(optFinalPath)
+	}()
+
+	// Pass 1: Optimize + emit exact post-opt symbolmap.
+	pass1 := exec.CommandContext(ctx, wasmOptBin,
+		"-Oz",
+		"--enable-bulk-memory",
+		"--enable-sign-ext",
+		"--enable-mutable-globals",
+		"--enable-nontrapping-float-to-int",
+		"--vacuum",
+		"--dce",
+		"-g",
+		"--symbolmap="+symPath,
+		"-o", optDebugPath,
+		rawWasmPath,
+	)
+	if out, err := pass1.CombinedOutput(); err != nil {
+		return nil, nil, nil, fmt.Errorf("wasm-opt pass 1 failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if err := diag.BuildSymbolMapJSON(symPath, symJSONPath); err != nil {
+		return nil, nil, nil, err
+	}
+	symJSONBytes, err := os.ReadFile(symJSONPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	// Pass 2: Strip debug/producers only (preserves function indices).
+	pass2 := exec.CommandContext(ctx, wasmOptBin,
+		"--strip-debug",
+		"--strip-producers",
+		"-o", optFinalPath,
+		optDebugPath,
+	)
+	if out, err := pass2.CombinedOutput(); err != nil {
+		return nil, nil, nil, fmt.Errorf("wasm-opt pass 2 failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	finalBytes, err := os.ReadFile(optFinalPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return finalBytes, symJSONBytes, nil, nil
+}
+
+// CompressionStats records compressed artifact sizes.
+type CompressionStats struct {
+	BrotliBytes int64
+	GzipBytes   int64
+	ZstdBytes   int64
+}
+
+// PrecompressFile writes .br (Brotli q11), .gz (Gzip L9), and optional .zst sidecars.
+func PrecompressFile(ctx context.Context, path string, algos []string) (CompressionStats, []string, error) {
+	var stats CompressionStats
+	var warns []string
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return stats, warns, fmt.Errorf("read %q for precompression: %w", path, err)
+	}
+	for _, algo := range algos {
+		switch algo {
+		case "gz":
+			var buf bytes.Buffer
+			gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+			if err != nil {
+				return stats, warns, err
+			}
+			if _, err := gw.Write(raw); err != nil {
+				_ = gw.Close()
+				return stats, warns, err
+			}
+			if err := gw.Close(); err != nil {
+				return stats, warns, err
+			}
+			if err := os.WriteFile(path+".gz", buf.Bytes(), 0o644); err != nil {
+				return stats, warns, err
+			}
+			stats.GzipBytes = int64(buf.Len())
+		case "br":
+			var buf bytes.Buffer
+			bw := brotli.NewWriterLevel(&buf, brotli.BestCompression)
+			if _, err := bw.Write(raw); err != nil {
+				_ = bw.Close()
+				return stats, warns, err
+			}
+			if err := bw.Close(); err != nil {
+				return stats, warns, err
+			}
+			if err := os.WriteFile(path+".br", buf.Bytes(), 0o644); err != nil {
+				return stats, warns, err
+			}
+			stats.BrotliBytes = int64(buf.Len())
+		case "zst":
+			zstdBin, err := exec.LookPath("zstd")
+			if err != nil {
+				warns = append(warns, "zstd binary not found in PATH; skipping .zst precompression")
+				continue
+			}
+			outPath := path + ".zst"
+			cmd := exec.CommandContext(ctx, zstdBin, "-19", "-q", "-f", "-o", outPath, path)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return stats, warns, fmt.Errorf("zstd compression failed: %w: %s", err, strings.TrimSpace(string(out)))
+			}
+			if fi, err := os.Stat(outPath); err == nil {
+				stats.ZstdBytes = fi.Size()
+			}
+		}
+	}
+	return stats, warns, nil
+}
+
+func readWasmExecJS(ctx context.Context, profile Profile) ([]byte, error) {
+	if profile == ProfileTinyGo {
+		out, err := exec.CommandContext(ctx, "tinygo", "env", "TINYGOROOT").Output()
+		if err == nil {
+			tgRoot := strings.TrimSpace(string(out))
+			p := filepath.Join(tgRoot, "targets", "wasm_exec.js")
+			if b, err := os.ReadFile(p); err == nil {
+				return b, nil
+			}
+		}
+	}
+	out, err := exec.CommandContext(ctx, "go", "env", "GOROOT").Output()
+	if err != nil {
+		return nil, fmt.Errorf("resolve GOROOT for wasm_exec.js: %w", err)
+	}
+	goRoot := strings.TrimSpace(string(out))
+	candidates := []string{
+		filepath.Join(goRoot, "lib", "wasm", "wasm_exec.js"),
+		filepath.Join(goRoot, "misc", "wasm", "wasm_exec.js"),
+	}
+	for _, p := range candidates {
+		if b, err := os.ReadFile(p); err == nil {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("wasm_exec.js not found under GOROOT %q", goRoot)
+}
+
+func sriSHA384(data []byte) string {
+	sum := sha512.Sum384(data)
+	return "sha384-" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// LoaderJS returns the static ~50-line strict-CSP loader script supporting both
+// window boot, same-binary pre-compiled WebAssembly.Module worker boot, and dev client loading.
+func LoaderJS() string {
+	return `(() => {
+  "use strict";
+  const isWorker = typeof window === "undefined" || (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope);
+  if (isWorker) {
+    self.onmessage = async (ev) => {
+      const msg = ev.data;
+      if (!msg || msg.type !== "fw-init") return;
+      try {
+        if (msg.wasmExecURL) importScripts(msg.wasmExecURL);
+        const go = new Go();
+        const inst = await WebAssembly.instantiate(msg.module, go.importObject);
+        go.run(inst);
+      } catch (err) {
+        self.postMessage({ ready: false, error: String(err) });
+      }
+    };
+    return;
+  }
+  const meta = (n) => (document.querySelector('meta[name="' + n + '"]') || {}).content || "";
+  const preload = document.querySelector('link[rel="preload"][as="fetch"][href$=".wasm"]');
+  const wasmURL = meta("fw-wasm") || (preload ? preload.getAttribute("href") : "");
+  const wasmSRI = meta("fw-wasm-sri") || (preload ? preload.getAttribute("integrity") || "" : "");
+  const loaderScript = document.currentScript || document.querySelector('script[src*="loader."]');
+  const wasmExecScript = document.querySelector('script[src*="wasm_exec"]');
+  const loaderURL = loaderScript ? loaderScript.src : "";
+  const wasmExecURL = wasmExecScript ? wasmExecScript.src : "";
+  if meta("fw-dev") === "1" && !document.querySelector('script[src="/_fw/dev/client.js"]') {
+    const s = document.createElement("script");
+    s.src = "/_fw/dev/client.js";
+    s.defer = true;
+    document.head.appendChild(s);
+  }
+  async function bootWasm(url, sri) {
+    const go = new Go();
+    let mod, inst;
+    if (sri) {
+      const resp = await fetch(url, { integrity: sri, credentials: "same-origin" });
+      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      inst = await WebAssembly.instantiate(mod, go.importObject);
+    } else if (WebAssembly.instantiateStreaming) {
+      const res = await WebAssembly.instantiateStreaming(fetch(url, { credentials: "same-origin" }), go.importObject);
+      mod = res.module;
+      inst = res.instance;
+    } else {
+      const resp = await fetch(url, { credentials: "same-origin" });
+      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      inst = await WebAssembly.instantiate(mod, go.importObject);
+    }
+    const buildHashAttr = (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
+    const hashMatch = /(?:^|\/)app\.([a-zA-Z0-9_-]+)\.wasm(?:[?#]|$)/.exec(url || "");
+    const buildHash = buildHashAttr || (hashMatch ? hashMatch[1] : "");
+    window.__FW_LOADER__ = { loaderURL, wasmExecURL, buildHash, module: mod };
+    window.__FW_WASM_MODULE__ = mod;
+    return go.run(inst);
+  }
+  const __fwBatches = new Map();
+  let __fwNextBatchId = 1;
+  const __fwTpl = document.createElement("template");
+  window.__FW_DOM__ = {
+    mountHTML(parent, before, html, needEls, captureChildren) {
+      __fwTpl.innerHTML = html;
+      const frag = __fwTpl.content;
+      let id = 0;
+      if (needEls || captureChildren) {
+        const arr = needEls ? Array.from(frag.querySelectorAll("*")) : Array.from(frag.children);
+        id = __fwNextBatchId++;
+        __fwBatches.set(id, arr);
+      }
+      if (parent) {
+        if (before) parent.insertBefore(frag, before);
+        else parent.appendChild(frag);
+      }
+      return id;
+    },
+    getEl(batchId, idx) {
+      const arr = __fwBatches.get(batchId);
+      return arr ? arr[idx] : undefined;
+    },
+    clearParent(parent, batchId) {
+      parent.textContent = "";
+      if (batchId) __fwBatches.delete(batchId);
+    },
+    freeBatch(batchId) {
+      if (batchId) __fwBatches.delete(batchId);
+    },
+    removeRow(batchId, idx, count) {
+      const arr = __fwBatches.get(batchId);
+      if (!arr) return;
+      const el = arr[idx];
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      const end = idx + (count || 1);
+      for (let i = idx; i < end && i < arr.length; i++) arr[i] = null;
+    },
+    swapRows(batchIdA, idxA, batchIdB, idxB) {
+      const arrA = __fwBatches.get(batchIdA);
+      const arrB = __fwBatches.get(batchIdB);
+      if (!arrA || !arrB) return;
+      const a = arrA[idxA];
+      const b = arrB[idxB];
+      if (!a || !b || a === b) return;
+      const p = a.parentNode;
+      if (!p || b.parentNode !== p) return;
+      const aNext = a.nextSibling;
+      if (aNext === b) p.insertBefore(b, a);
+      else if (b.nextSibling === a) p.insertBefore(a, b);
+      else {
+        p.insertBefore(a, b.nextSibling);
+        p.insertBefore(b, aNext);
+      }
+    },
+    flushOps(opBytes, opCount, strData) {
+      if (!opCount) return;
+      const ops = new Int32Array(opBytes.buffer, opBytes.byteOffset, opCount * 5);
+      for (let i = 0, p = 0; i < opCount; i++, p += 5) {
+        const op = ops[p];
+        const bid = ops[p + 1];
+        if (op === 9) {
+          __fwBatches.delete(bid);
+          continue;
+        }
+        const arr = __fwBatches.get(bid);
+        if (!arr) continue;
+        const el = arr[ops[p + 2]];
+        if (!el) continue;
+        const off = ops[p + 3];
+        const len = ops[p + 4];
+        const s = len > 0 ? strData.slice(off, off + len) : "";
+        switch (op) {
+          case 1: {
+            const fc = el.firstChild;
+            if (fc && fc.nodeType === 3) fc.nodeValue = s;
+            else el.textContent = s;
+            break;
+          }
+          case 2:
+            if (typeof el.className === "string") el.className = s;
+            else el.setAttribute("class", s);
+            break;
+          case 3: {
+            const sep = s.indexOf("\0");
+            if (sep > 0) el.setAttribute(s.slice(0, sep), s.slice(sep + 1));
+            break;
+          }
+          case 4:
+            el.removeAttribute(s);
+            break;
+          case 5:
+            el.classList.add(s);
+            break;
+          case 6:
+            el.classList.remove(s);
+            break;
+          case 7: {
+            const sep = s.indexOf("\0");
+            if (sep > 0) el.style.setProperty(s.slice(0, sep), s.slice(sep + 1));
+            break;
+          }
+          case 8:
+            if (el.parentNode) el.parentNode.removeChild(el);
+            arr[ops[p + 2]] = null;
+            break;
+        }
+      }
+    }
+  };
+  if (wasmURL) bootWasm(wasmURL, wasmSRI);
+})();
+`
+}
+
+// Release builds the production Wasm bundle, compiles the static CGO_ENABLED=0
+// server binary, and optionally writes a 2-stage FROM scratch Dockerfile.
+func Release(ctx context.Context, opts ReleaseOptions) (ReleaseResult, error) {
+	var res ReleaseResult
+	wasmRes, err := BuildWasm(ctx, BuildOptions{
+		ProjectDir: opts.ProjectDir,
+		Config:     opts.Config,
+		Profile:    ProfileRelease,
+	})
+	res.Wasm = wasmRes
+	if err != nil {
+		return res, err
+	}
+
+	serverPkg := opts.Config.App.ServerPkg
+	if serverPkg == "" {
+		serverPkg = "./cmd/server"
+	}
+	if err := config.ValidatePackagePath(serverPkg); err != nil {
+		return res, fmt.Errorf("invalid serverPkg: %w", err)
+	}
+	binOut := opts.BinaryOut
+	if binOut == "" {
+		if opts.ProjectDir != "" {
+			binDir, err := resolveInsideProject(opts.ProjectDir, "bin")
+			if err != nil {
+				return res, err
+			}
+			binOut = filepath.Join(binDir, "server")
+		} else {
+			binOut = filepath.Join("bin", "server")
+		}
+	}
+	if !filepath.IsAbs(binOut) && opts.ProjectDir != "" {
+		binOut = filepath.Join(opts.ProjectDir, binOut)
+	}
+	if err := os.MkdirAll(filepath.Dir(binOut), 0o755); err != nil {
+		return res, fmt.Errorf("create server binary dir: %w", err)
+	}
+
+	cmd := exec.CommandContext(ctx, "go", "build",
+		"-trimpath",
+		"-buildvcs=false",
+		"-tags=production",
+		"-ldflags=-s -w",
+		"-o", binOut,
+		serverPkg,
+	)
+	cmd.Dir = opts.ProjectDir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return res, fmt.Errorf("server release build failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	res.ServerBin = binOut
+
+	if opts.Docker {
+		dockerfilePath := filepath.Join(opts.ProjectDir, "Dockerfile")
+		if !opts.Force {
+			if _, err := os.Stat(dockerfilePath); err == nil {
+				return res, fmt.Errorf("Dockerfile already exists at %s (pass --force to overwrite)", dockerfilePath)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return res, fmt.Errorf("stat Dockerfile: %w", err)
+			}
+		}
+		if err := os.WriteFile(dockerfilePath, []byte(DockerfileTemplate(serverPkg)), 0o644); err != nil {
+			return res, fmt.Errorf("write Dockerfile: %w", err)
+		}
+		res.Dockerfile = dockerfilePath
+	}
+	return res, nil
+}
+
+func resolveInsideProject(projectDir, relOrSub string) (string, error) {
+	baseAbs, err := filepath.Abs(projectDir)
+	if err != nil {
+		return "", err
+	}
+	baseReal, err := evalExistingPath(baseAbs)
+	if err != nil {
+		return "", err
+	}
+	targetAbs := filepath.Clean(filepath.Join(baseAbs, relOrSub))
+	relLex, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil || relLex == ".." || strings.HasPrefix(relLex, ".."+string(filepath.Separator)) || filepath.IsAbs(relLex) {
+		return "", fmt.Errorf("path %q escapes project directory", relOrSub)
+	}
+	targetReal, err := evalExistingPath(filepath.Join(baseReal, relLex))
+	if err != nil {
+		return "", fmt.Errorf("path %q escapes project directory: %w", relOrSub, err)
+	}
+	relReal, err := filepath.Rel(baseReal, targetReal)
+	if err != nil || relReal == ".." || strings.HasPrefix(relReal, ".."+string(filepath.Separator)) || filepath.IsAbs(relReal) {
+		return "", fmt.Errorf("path %q escapes project directory via symlink", relOrSub)
+	}
+	if relReal != "." && relReal != "" {
+		root, err := os.OpenRoot(baseReal)
+		if err != nil {
+			return "", err
+		}
+		defer root.Close()
+		curr := filepath.ToSlash(relReal)
+		for curr != "." && curr != "" {
+			_, statErr := root.Stat(curr)
+			if statErr == nil {
+				break
+			}
+			if !errors.Is(statErr, os.ErrNotExist) {
+				return "", fmt.Errorf("path %q escapes project directory: %w", relOrSub, statErr)
+			}
+			lastSlash := strings.LastIndexByte(curr, '/')
+			if lastSlash < 0 {
+				break
+			}
+			curr = curr[:lastSlash]
+		}
+	}
+	return targetReal, nil
+}
+
+func evalExistingPath(absPath string) (string, error) {
+	curr := absPath
+	var tail []string
+	for {
+		realPath, err := filepath.EvalSymlinks(curr)
+		if err == nil {
+			if len(tail) == 0 {
+				return realPath, nil
+			}
+			for i, j := 0, len(tail)-1; i < j; i, j = i+1, j-1 {
+				tail[i], tail[j] = tail[j], tail[i]
+			}
+			return filepath.Join(append([]string{realPath}, tail...)...), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if fi, lerr := os.Lstat(curr); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("dangling symlink at %q", curr)
+		}
+		parent := filepath.Dir(curr)
+		if parent == curr {
+			return "", err
+		}
+		tail = append(tail, filepath.Base(curr))
+		curr = parent
+	}
+}
+
+// DockerfileTemplate returns the 2-stage FROM scratch Dockerfile for fw release --docker.
+func DockerfileTemplate(serverPkg string) string {
+	return fmt.Sprintf(`# syntax=docker/dockerfile:1
+FROM golang:1.27-alpine AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -tags=production -ldflags="-s -w" -o /out/server %s
+
+FROM scratch
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /out/server /server
+EXPOSE 8080
+ENTRYPOINT ["/server"]
+`, serverPkg)
+}

@@ -1,0 +1,331 @@
+package router
+
+import (
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+)
+
+type segKind uint8
+
+const (
+	segLiteral segKind = iota
+	segSingle
+	segMulti
+	segExactEnd
+)
+
+type segment struct {
+	kind segKind
+	val  string // literal text for segLiteral; param name for segSingle/segMulti
+}
+
+type parsedPattern struct {
+	raw      string
+	segs     []segment
+	hasMulti bool
+}
+
+type compiledRoute struct {
+	pattern           parsedPattern
+	page              PageFunc
+	layouts           []LayoutFunc
+	guards            []GuardFunc
+	keepAlive         bool
+	revalidateOnQuery []string
+}
+
+type patternRel uint8
+
+const (
+	relDisjoint patternRel = iota
+	relEquiv
+	relMore
+	relLess
+	relConflict
+)
+
+func joinPrefix(base, sub string) string {
+	b := trimTrailingSlashes(base)
+	s := trimTrailingSlashes(sub)
+	if s == "" || s == "/" {
+		return b
+	}
+	if b == "" || b == "/" {
+		return s
+	}
+	return b + s
+}
+
+func joinPattern(prefix, pattern string) string {
+	if strings.ContainsAny(pattern, " \t") || pattern == "" || pattern[0] != '/' {
+		panic(errcode.New(errcode.RouterConflict, "invalid route pattern (method/host prefixes not allowed): "+pattern, nil))
+	}
+	if prefix == "" || prefix == "/" {
+		return pattern
+	}
+	if pattern == "/" {
+		return prefix
+	}
+	if pattern == "/{$}" {
+		return prefix
+	}
+	return trimTrailingSlashes(prefix) + pattern
+}
+
+func trimTrailingSlashes(s string) string {
+	if s == "" || s == "/" {
+		return s
+	}
+	for len(s) > 1 && s[len(s)-1] == '/' {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// normalizePath applies canonical trailing-slash normalization:
+// "/dashboard/" -> "/dashboard", "/" stays "/", "" -> "/".
+func normalizePath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	if p[0] != '/' {
+		p = "/" + p
+	}
+	return trimTrailingSlashes(p)
+}
+
+func parsePattern(raw string) parsedPattern {
+	if raw == "" || raw[0] != '/' || strings.ContainsAny(raw, " \t\r\n") {
+		panic(errcode.New(errcode.RouterConflict, "invalid route pattern: "+raw, nil))
+	}
+	if raw == "/{$}" {
+		return parsedPattern{
+			raw:  "/{$}",
+			segs: []segment{{kind: segExactEnd}},
+		}
+	}
+	if raw == "/" {
+		return parsedPattern{
+			raw:      "/",
+			segs:     []segment{{kind: segMulti}},
+			hasMulti: true,
+		}
+	}
+
+	norm := trimTrailingSlashes(raw)
+	if norm == "/" {
+		return parsedPattern{
+			raw:      "/",
+			segs:     []segment{{kind: segMulti}},
+			hasMulti: true,
+		}
+	}
+
+	parts := strings.Split(norm[1:], "/")
+	segs := make([]segment, 0, len(parts))
+	seenParams := make(map[string]struct{})
+	hasMulti := false
+
+	for i, part := range parts {
+		if part == "" {
+			panic(errcode.New(errcode.RouterConflict, "empty path segment in route pattern: "+raw, nil))
+		}
+		isLast := i == len(parts)-1
+		if part == "{$}" {
+			if !isLast {
+				panic(errcode.New(errcode.RouterConflict, "{$}"+" must be at the end of route pattern: "+raw, nil))
+			}
+			// /foo/{$} is canonically equivalent to /foo.
+			if len(segs) == 0 {
+				segs = append(segs, segment{kind: segExactEnd})
+			}
+			continue
+		}
+
+		openIdx := strings.IndexByte(part, '{')
+		closeIdx := strings.IndexByte(part, '}')
+		if openIdx >= 0 || closeIdx >= 0 {
+			if openIdx != 0 || closeIdx != len(part)-1 {
+				panic(errcode.New(errcode.RouterConflict, "wildcard must span entire segment in route pattern: "+raw, nil))
+			}
+			inner := part[1 : len(part)-1]
+			if strings.ContainsAny(inner, "{}") {
+				panic(errcode.New(errcode.RouterConflict, "nested braces in route pattern: "+raw, nil))
+			}
+			if strings.HasSuffix(inner, "...") {
+				if !isLast {
+					panic(errcode.New(errcode.RouterConflict, "multi-segment wildcard must be final segment: "+raw, nil))
+				}
+				name := inner[:len(inner)-3]
+				if name == "" {
+					panic(errcode.New(errcode.RouterConflict, "empty wildcard name in route pattern: "+raw, nil))
+				}
+				if _, dup := seenParams[name]; dup {
+					panic(errcode.New(errcode.RouterConflict, "duplicate wildcard name "+name+" in route pattern: "+raw, nil))
+				}
+				seenParams[name] = struct{}{}
+				segs = append(segs, segment{kind: segMulti, val: name})
+				hasMulti = true
+				continue
+			}
+			if inner == "" {
+				panic(errcode.New(errcode.RouterConflict, "empty wildcard name in route pattern: "+raw, nil))
+			}
+			if _, dup := seenParams[inner]; dup {
+				panic(errcode.New(errcode.RouterConflict, "duplicate wildcard name "+inner+" in route pattern: "+raw, nil))
+			}
+			seenParams[inner] = struct{}{}
+			segs = append(segs, segment{kind: segSingle, val: inner})
+			continue
+		}
+
+		segs = append(segs, segment{kind: segLiteral, val: part})
+	}
+
+	return parsedPattern{
+		raw:      norm,
+		segs:     segs,
+		hasMulti: hasMulti,
+	}
+}
+
+func (p parsedPattern) prefix() []segment {
+	if len(p.segs) == 1 && p.segs[0].kind == segExactEnd {
+		return nil
+	}
+	if p.hasMulti {
+		return p.segs[:len(p.segs)-1]
+	}
+	return p.segs
+}
+
+func comparePatterns(a, b parsedPattern) patternRel {
+	ap := a.prefix()
+	bp := b.prefix()
+	minLen := len(ap)
+	if len(bp) < minLen {
+		minLen = len(bp)
+	}
+
+	var aWins, bWins bool
+	for i := 0; i < minLen; i++ {
+		sa, sb := ap[i], bp[i]
+		switch {
+		case sa.kind == segLiteral && sb.kind == segLiteral:
+			if sa.val != sb.val {
+				return relDisjoint
+			}
+		case sa.kind == segLiteral && sb.kind == segSingle:
+			aWins = true
+		case sa.kind == segSingle && sb.kind == segLiteral:
+			bWins = true
+		}
+	}
+
+	switch {
+	case len(ap) == len(bp):
+		if a.hasMulti && !b.hasMulti {
+			bWins = true
+		} else if !a.hasMulti && b.hasMulti {
+			aWins = true
+		}
+	case len(ap) > len(bp):
+		if !b.hasMulti {
+			return relDisjoint
+		}
+		aWins = true
+	case len(bp) > len(ap):
+		if !a.hasMulti {
+			return relDisjoint
+		}
+		bWins = true
+	}
+
+	if aWins && bWins {
+		return relConflict
+	}
+	if !aWins && !bWins {
+		return relEquiv
+	}
+	if aWins {
+		return relMore
+	}
+	return relLess
+}
+
+func patternsConflict(a, b parsedPattern) bool {
+	rel := comparePatterns(a, b)
+	return rel == relConflict || rel == relEquiv
+}
+
+func (p parsedPattern) match(pathSegs []string) (map[string]string, bool) {
+	if len(p.segs) == 1 && p.segs[0].kind == segExactEnd {
+		if len(pathSegs) == 0 {
+			return nil, true
+		}
+		return nil, false
+	}
+
+	var params map[string]string
+	for i, seg := range p.segs {
+		switch seg.kind {
+		case segMulti:
+			if seg.val != "" {
+				if params == nil {
+					params = make(map[string]string, 1)
+				}
+				if i < len(pathSegs) {
+					params[seg.val] = strings.Join(pathSegs[i:], "/")
+				} else {
+					params[seg.val] = ""
+				}
+			}
+			return params, true
+		case segSingle:
+			if i >= len(pathSegs) {
+				return nil, false
+			}
+			if params == nil {
+				params = make(map[string]string, 2)
+			}
+			params[seg.val] = pathSegs[i]
+		case segLiteral:
+			if i >= len(pathSegs) || pathSegs[i] != seg.val {
+				return nil, false
+			}
+		}
+	}
+
+	if len(pathSegs) != len(p.segs) {
+		return nil, false
+	}
+	return params, true
+}
+
+func splitPathSegments(normPath string) []string {
+	if normPath == "/" || normPath == "" {
+		return nil
+	}
+	return strings.Split(normPath[1:], "/")
+}
+
+func (r *muxRoot) match(normPath string) (*compiledRoute, map[string]string) {
+	if r == nil || len(r.routes) == 0 {
+		return nil, nil
+	}
+	segs := splitPathSegments(normPath)
+	var best *compiledRoute
+	var bestParams map[string]string
+	for _, candidate := range r.routes {
+		params, ok := candidate.pattern.match(segs)
+		if !ok {
+			continue
+		}
+		if best == nil || comparePatterns(candidate.pattern, best.pattern) == relMore {
+			best = candidate
+			bestParams = params
+		}
+	}
+	return best, bestParams
+}

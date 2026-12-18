@@ -1,0 +1,237 @@
+// Package app wires together GoWebFrameWerks applications across server-side
+// rendering (buffered and streaming), HTTP delivery, strict CSP, crash
+// containment, and the pure-Go syscall/js browser DOM + hydration runtime.
+package app
+
+import (
+	"context"
+	"runtime"
+
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/flags"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// RPCProvider is the structural interface satisfied by *rpc.Registry.
+// Decoupling app from rpc on js/wasm ensures minimal apps without RPC link
+// zero bytes of encoding/json or reflect.
+type RPCProvider interface {
+	RPCNames() []string
+}
+
+// ParallelRunner is the structural interface decoupling app from parallel.
+// When parallel is unimported, zero bytes of parallel are linked into app.wasm.
+type ParallelRunner interface {
+	BindRuntime(ctx context.Context) context.Context
+	ServeWorker(ctx context.Context) error
+	Close() error
+}
+
+// Option configures an App created with New.
+type Option interface {
+	appOption()
+}
+
+type optionFunc func(*App)
+
+func (f optionFunc) appOption() {}
+
+// DocumentSlots carries the resolved Pass-1 SSR slots passed to a DocumentFunc.
+type DocumentSlots struct {
+	Lang        string // Resolved i18n BCP-47 tag (default "en")
+	Dir         string // "ltr" | "rtl"
+	Head        h.Node // Merged head.* tags + <meta name="fw-build">
+	Styles      h.Node // Nonced <style data-fw-css nonce="..."> + css.ImportLayered
+	Preloads    h.Node // <link rel="preload" as="fetch" crossorigin> for app.<hash>.wasm
+	Body        h.Node // <div id="<rootID>" data-fw-root="<rootID>">...SSR shell...</div>
+	BootScripts h.Node // <script id="__fw_boot"> + external wasm_exec + loader
+	Nonce       string // Per-request 128-bit CSP nonce (empty on CSR)
+}
+
+// DocumentFunc renders the outer HTML document shell around resolved SSR slots.
+type DocumentFunc func(ctx context.Context, slots DocumentSlots) h.Node
+
+// PanicError wraps a recovered panic value and captured stack trace for
+// unified crash containment across render, flush, events, and app.Go.
+type PanicError struct {
+	Value any
+	Stack []byte
+}
+
+func (e *PanicError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if err, ok := e.Value.(error); ok {
+		return "[" + string(errcode.ConcPanic) + "] " + err.Error()
+	}
+	if s, ok := e.Value.(string); ok {
+		return "[" + string(errcode.ConcPanic) + "] " + s
+	}
+	return "[" + string(errcode.ConcPanic) + "] panic recovered"
+}
+
+func (e *PanicError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	if err, ok := e.Value.(error); ok {
+		return err
+	}
+	return nil
+}
+
+// App is the shared CSR + SSR application instance.
+type App struct {
+	mux       *router.Mux
+	rpcProv   RPCProvider
+	parallel  ParallelRunner
+	docFn     DocumentFunc
+	globalCSS []css.GlobalRule
+	onError   func(ctx context.Context, err error)
+	i18nCfg   i18n.Config
+	hasI18n   bool
+	flagsProv flags.Provider
+	buildHash string
+}
+
+// New constructs a new GoWebFrameWerks App backed by mux.
+func New(mux *router.Mux, opts ...Option) *App {
+	if mux == nil {
+		mux = router.New()
+	}
+	a := &App{
+		mux:       mux,
+		docFn:     DefaultDocument,
+		buildHash: "dev",
+	}
+	for _, opt := range opts {
+		if fn, ok := opt.(optionFunc); ok && fn != nil {
+			fn(a)
+		}
+	}
+	return a
+}
+
+// Mux returns the application's router.Mux.
+func (a *App) Mux() *router.Mux {
+	return a.mux
+}
+
+// BuildHash returns the application's build hash (used for skew detection).
+func (a *App) BuildHash() string {
+	return a.buildHash
+}
+
+// WithRPC attaches a shared *rpc.Registry (or RPCProvider) to the application.
+func WithRPC(reg RPCProvider) Option {
+	return optionFunc(func(a *App) { a.rpcProv = reg })
+}
+
+// WithParallel attaches a ParallelRunner (e.g. parallel.NewPool(reg)) to the application.
+func WithParallel(p ParallelRunner) Option {
+	return optionFunc(func(a *App) { a.parallel = p })
+}
+
+// WithDocument sets a custom outer HTML DocumentFunc (defaults to DefaultDocument).
+func WithDocument(fn DocumentFunc) Option {
+	return optionFunc(func(a *App) {
+		if fn != nil {
+			a.docFn = fn
+		}
+	})
+}
+
+// WithGlobalCSS attaches global CSS rules (Reset, RootVars, Theme, FontFace,
+// Keyframes, ImportLayered) emitted in both SSR and CSR.
+func WithGlobalCSS(rules ...css.GlobalRule) Option {
+	return optionFunc(func(a *App) {
+		a.globalCSS = append(a.globalCSS, rules...)
+	})
+}
+
+// WithOnError registers an application-level error observer notified on
+// recovered panics, unhandled boundary errors, and worker crashes.
+func WithOnError(fn func(ctx context.Context, err error)) Option {
+	return optionFunc(func(a *App) { a.onError = fn })
+}
+
+// WithI18n enables SSR locale negotiation and reactive locale propagation.
+func WithI18n(cfg i18n.Config) Option {
+	return optionFunc(func(a *App) {
+		a.i18nCfg = cfg
+		a.hasI18n = true
+	})
+}
+
+// WithFlags attaches a feature-flag provider injected into request & client ctx.
+func WithFlags(provider flags.Provider) Option {
+	return optionFunc(func(a *App) { a.flagsProv = provider })
+}
+
+// WithBuildHash overrides the build identifier embedded in __fw_boot and headers.
+func WithBuildHash(hash string) Option {
+	return optionFunc(func(a *App) {
+		if hash != "" {
+			a.buildHash = hash
+		}
+	})
+}
+
+// DefaultDocument is the canonical Strict-CSP-safe outer HTML document shell.
+func DefaultDocument(_ context.Context, s DocumentSlots) h.Node {
+	lang := s.Lang
+	if lang == "" {
+		lang = "en"
+	}
+	dir := s.Dir
+	if dir == "" {
+		dir = "ltr"
+	}
+	return h.Html(
+		h.Lang(lang),
+		h.Dir(dir),
+		h.Head(
+			h.Meta(h.Charset("utf-8")),
+			h.Meta(h.Name("viewport"), h.Content("width=device-width, initial-scale=1")),
+			s.Head,
+			s.Preloads,
+			s.Styles,
+		),
+		h.Body(
+			s.Body,
+			s.BootScripts,
+		),
+	)
+}
+
+// PortalSlot declares an SSR-capable portal target element inside DocumentFunc.
+func PortalSlot(id string) h.Node {
+	return &view.PortalSlotNode{ID: id}
+}
+
+// captureStack captures the current goroutine stack using runtime.Stack
+// directly (avoiding runtime/debug, which pulls fmt and reflect into Wasm).
+func captureStack() []byte {
+	buf := make([]byte, 4096)
+	n := runtime.Stack(buf, false)
+	return buf[:n]
+}
+
+// reportError routes err to the nearest rx.Owner error handler and app.onError.
+func (a *App) reportError(ctx context.Context, err error) {
+	if err == nil {
+		return
+	}
+	if a.onError != nil {
+		a.onError(ctx, err)
+	}
+	if owner, ok := rx.OwnerFromContext(ctx); ok && owner != nil {
+		owner.ReportError(err)
+	}
+}

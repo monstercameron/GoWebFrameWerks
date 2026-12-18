@@ -1,0 +1,287 @@
+//go:build !js || !wasm
+
+// Package testkit provides a headless, zero-dependency full-stack test harness
+// for GoWebFrameWerks applications, including reactive DOM mounting,
+// accessible queries, SSR & hydration round-trip verification, deterministic
+// RPC/parallel/clock fakes, and leak assertions.
+package testkit
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"runtime"
+	"runtime/pprof"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/anim"
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/parallel"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/graphics"
+	"github.com/monstercameron/GoWebFrameWerks/web/observers"
+	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
+	"github.com/monstercameron/GoWebFrameWerks/web/storage"
+)
+
+// Option configures an Env created with New.
+type Option interface {
+	applyEnv(*envConfig)
+}
+
+type envOptionFn func(*envConfig)
+
+func (f envOptionFn) applyEnv(c *envConfig) { f(c) }
+
+type envConfig struct {
+	app        *app.App
+	initialURL string
+	locale     string
+	headers    http.Header
+}
+
+// WithApp attaches an *app.App to the test environment for SSR and hydration tests.
+func WithApp(a *app.App) Option {
+	return envOptionFn(func(c *envConfig) {
+		c.app = a
+	})
+}
+
+// InitialURL sets the initial URL path for the test environment (default "/").
+func InitialURL(url string) Option {
+	return envOptionFn(func(c *envConfig) {
+		c.initialURL = url
+	})
+}
+
+// WithLocale sets the initial BCP-47 locale for SSR and client context (default "en").
+func WithLocale(tag string) Option {
+	return envOptionFn(func(c *envConfig) {
+		c.locale = tag
+	})
+}
+
+// WithHeaders sets default HTTP request headers sent during RenderSSR and HydrateSSR.
+func WithHeaders(h http.Header) Option {
+	return envOptionFn(func(c *envConfig) {
+		if h != nil {
+			c.headers = h.Clone()
+		}
+	})
+}
+
+// Env is an isolated full-stack test environment owning a reactive Runtime,
+// Root Owner, deterministic fakes (RPC, parallel, clock, storage, PWA,
+// observers, reduced motion), and leak tracking.
+type Env struct {
+	t          testing.TB
+	app        *app.App
+	initialURL string
+	locale     string
+	headers    http.Header
+
+	ctx        context.Context
+	rootOwner  *rx.Owner
+	rt         *rx.Runtime
+	storage    *storage.Storage
+	pwaCtrl    *pwa.Controller
+	obsMocks   *observers.Mocks
+	reducedSig *rx.Signal[bool]
+	frameSched *graphics.FrameScheduler
+	clock      *FakeClock
+
+	mu         sync.Mutex
+	rpcMocks   map[string]rpcMockHandler
+	taskMocks  map[string]taskMockHandler
+	doms       []*TestDOM
+	disposed   bool
+	leakAssert bool
+}
+
+// New creates an isolated test Env and registers automatic cleanup via t.Cleanup.
+func New(t testing.TB, opts ...Option) *Env {
+	t.Helper()
+
+	cfg := envConfig{
+		initialURL: "/",
+		locale:     "en",
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt.applyEnv(&cfg)
+		}
+	}
+	if cfg.initialURL == "" {
+		cfg.initialURL = "/"
+	}
+	if cfg.locale == "" {
+		cfg.locale = "en"
+	}
+
+	ctx, rootOwner := rx.NewRootContext(context.Background())
+	rt := rootOwner.Runtime()
+
+	st := storage.NewMemoryStorage()
+	pwaCtrl := pwa.NewController()
+	obsMocks := observers.NewMocks()
+	reducedSig := rx.New(false)
+	frameSched := graphics.NewFrameScheduler()
+
+	e := &Env{
+		t:          t,
+		app:        cfg.app,
+		initialURL: cfg.initialURL,
+		locale:     cfg.locale,
+		headers:    cfg.headers,
+		rootOwner:  rootOwner,
+		rt:         rt,
+		storage:    st,
+		pwaCtrl:    pwaCtrl,
+		obsMocks:   obsMocks,
+		reducedSig: reducedSig,
+		frameSched: frameSched,
+		rpcMocks:   make(map[string]rpcMockHandler),
+		taskMocks:  make(map[string]taskMockHandler),
+	}
+	e.clock = &FakeClock{
+		now:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		sched: frameSched,
+		rt:    rt,
+	}
+
+	ctx = i18n.WithLocale(ctx, cfg.locale)
+	ctx = rpc.WithQueryCache(ctx)
+	ctx = storage.WithStorage(ctx, st)
+	ctx = pwa.WithController(ctx, pwaCtrl)
+	ctx = observers.WithMocks(ctx, obsMocks)
+	ctx = anim.WithReducedMotion(ctx, reducedSig)
+	ctx = anim.WithFrameScheduler(ctx, frameSched)
+	ctx = parallel.WithTaskInterceptor(ctx, e.interceptTask)
+	e.ctx = ctx
+
+	t.Cleanup(func() {
+		e.dispose()
+	})
+
+	return e
+}
+
+// Ctx returns the environment's root reactive context carrying all fakes and
+// isolated runtime services.
+func (e *Env) Ctx() context.Context {
+	return e.ctx
+}
+
+// Flush synchronously drains all pending reactive computations in the environment.
+func (e *Env) Flush() {
+	if e == nil || e.rt == nil {
+		return
+	}
+	runtime.Gosched()
+	e.rt.Flush()
+}
+
+// Clock returns the deterministic FakeClock bound to this environment.
+func (e *Env) Clock() *FakeClock {
+	return e.clock
+}
+
+// SetOnline updates the simulated network connectivity state for pwa.Online.
+func (e *Env) SetOnline(online bool) {
+	if e == nil || e.pwaCtrl == nil {
+		return
+	}
+	e.pwaCtrl.SetOnline(online)
+	e.Flush()
+}
+
+// SetReducedMotion updates the simulated prefers-reduced-motion state for
+// anim.MotionPreference and observers.MediaQuery.
+func (e *Env) SetReducedMotion(reduced bool) {
+	if e == nil {
+		return
+	}
+	if e.reducedSig != nil {
+		e.reducedSig.Set(reduced)
+	}
+	if e.obsMocks != nil {
+		e.obsMocks.SetReducedMotion(reduced)
+	}
+	e.Flush()
+}
+
+// Storage returns the isolated in-memory storage backend for this environment.
+func (e *Env) Storage() *storage.Storage {
+	return e.storage
+}
+
+// PWAController returns the isolated PWA controller for this environment.
+func (e *Env) PWAController() *pwa.Controller {
+	return e.pwaCtrl
+}
+
+// Observers returns the isolated observer mocks controller for this environment.
+func (e *Env) Observers() *observers.Mocks {
+	return e.obsMocks
+}
+
+func (e *Env) registerDOM(dom *TestDOM) {
+	if e == nil || dom == nil {
+		return
+	}
+	e.mu.Lock()
+	e.doms = append(e.doms, dom)
+	e.mu.Unlock()
+}
+
+func (e *Env) dispose() {
+	e.mu.Lock()
+	if e.disposed {
+		e.mu.Unlock()
+		return
+	}
+	e.disposed = true
+	doms := append([]*TestDOM(nil), e.doms...)
+	e.doms = nil
+	e.mu.Unlock()
+
+	for _, dom := range doms {
+		dom.dispose()
+	}
+	if e.rootOwner != nil {
+		e.rootOwner.Dispose()
+	}
+	if e.frameSched != nil {
+		e.frameSched.Close()
+	}
+}
+
+// AssertNoLeaks disposes all reactive owners and attached resources in the
+// environment and verifies zero leaked owners, frame subscribers, or goroutines
+// (including pprof.Lookup("goroutineleak") when enabled).
+func (e *Env) AssertNoLeaks() {
+	e.t.Helper()
+	if e == nil {
+		return
+	}
+
+	e.dispose()
+	runtime.Gosched()
+
+	if e.rootOwner != nil && !e.rootOwner.Disposed() {
+		e.t.Fatalf("testkit: root rx.Owner was not disposed")
+	}
+	if e.frameSched != nil && e.frameSched.ActiveCount() != 0 {
+		e.t.Fatalf("testkit: leaked %d active frame scheduler subscriber(s)", e.frameSched.ActiveCount())
+	}
+
+	if prof := pprof.Lookup("goroutineleak"); prof != nil && prof.Count() > 0 {
+		var buf bytes.Buffer
+		_ = prof.WriteTo(&buf, 2)
+		e.t.Fatalf("testkit: detected %d leaked goroutine(s):\n%s", prof.Count(), buf.String())
+	}
+}

@@ -1,0 +1,211 @@
+package router
+
+import "strings"
+
+const upperHex = "0123456789ABCDEF"
+
+func parseRawURL(raw string) (path, rawQuery, hash string) {
+	s := raw
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		hash = s[i+1:]
+		s = s[:i]
+	}
+	if i := strings.IndexByte(s, '?'); i >= 0 {
+		rawQuery = s[i+1:]
+		s = s[:i]
+	}
+	path = normalizePath(s)
+	return path, rawQuery, hash
+}
+
+func formatURL(path, rawQuery, hash string) string {
+	var b strings.Builder
+	b.Grow(len(path) + len(rawQuery) + len(hash) + 2)
+	b.WriteString(normalizePath(path))
+	if rawQuery != "" {
+		b.WriteByte('?')
+		b.WriteString(rawQuery)
+	}
+	if hash != "" {
+		b.WriteByte('#')
+		b.WriteString(hash)
+	}
+	return b.String()
+}
+
+func parseQuery(rawQuery string) map[string][]string {
+	if rawQuery == "" {
+		return nil
+	}
+	out := make(map[string][]string)
+	for len(rawQuery) > 0 {
+		part := rawQuery
+		if i := strings.IndexByte(rawQuery, '&'); i >= 0 {
+			part = rawQuery[:i]
+			rawQuery = rawQuery[i+1:]
+		} else {
+			rawQuery = ""
+		}
+		if part == "" {
+			continue
+		}
+		key, val := part, ""
+		if eq := strings.IndexByte(part, '='); eq >= 0 {
+			key = part[:eq]
+			val = part[eq+1:]
+		}
+		k := queryUnescape(key)
+		v := queryUnescape(val)
+		out[k] = append(out[k], v)
+	}
+	return out
+}
+
+func setQueryParam(rawQuery, key, val string) string {
+	type kv struct {
+		k string
+		v string
+	}
+	var pairs []kv
+	replaced := false
+
+	rem := rawQuery
+	for len(rem) > 0 {
+		part := rem
+		if i := strings.IndexByte(rem, '&'); i >= 0 {
+			part = rem[:i]
+			rem = rem[i+1:]
+		} else {
+			rem = ""
+		}
+		if part == "" {
+			continue
+		}
+		pk, pv := part, ""
+		if eq := strings.IndexByte(part, '='); eq >= 0 {
+			pk = part[:eq]
+			pv = part[eq+1:]
+		}
+		dk := queryUnescape(pk)
+		if dk == key {
+			if !replaced && val != "" {
+				pairs = append(pairs, kv{k: key, v: val})
+				replaced = true
+			}
+			continue
+		}
+		pairs = append(pairs, kv{k: dk, v: queryUnescape(pv)})
+	}
+
+	if !replaced && val != "" {
+		pairs = append(pairs, kv{k: key, v: val})
+	}
+	if len(pairs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, p := range pairs {
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		b.WriteString(queryEscape(p.k))
+		b.WriteByte('=')
+		b.WriteString(queryEscape(p.v))
+	}
+	return b.String()
+}
+
+func queryUnescape(s string) string {
+	need := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '+' || s[i] == '%' {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '+':
+			b.WriteByte(' ')
+		case '%':
+			if i+2 < len(s) {
+				hi := unhex(s[i+1])
+				lo := unhex(s[i+2])
+				if hi >= 0 && lo >= 0 {
+					b.WriteByte(byte(hi<<4 | lo))
+					i += 2
+					continue
+				}
+			}
+			b.WriteByte('%')
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func queryEscape(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isUnreserved(c) {
+			b.WriteByte(c)
+		} else if c == ' ' {
+			b.WriteByte('+')
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(upperHex[c>>4])
+			b.WriteByte(upperHex[c&0x0F])
+		}
+	}
+	return b.String()
+}
+
+func isUnreserved(c byte) bool {
+	return (c >= 'A' && c <= 'Z') ||
+		(c >= 'a' && c <= 'z') ||
+		(c >= '0' && c <= '9') ||
+		c == '-' || c == '_' || c == '.' || c == '~'
+}
+
+func unhex(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c - 'a' + 10)
+	case c >= 'A' && c <= 'F':
+		return int(c - 'A' + 10)
+	default:
+		return -1
+	}
+}
+
+func isExternalHref(href string) bool {
+	if href == "" {
+		return false
+	}
+	if strings.HasPrefix(href, "//") {
+		return true
+	}
+	if href[0] == '/' || href[0] == '#' || href[0] == '?' {
+		return false
+	}
+	for i := 0; i < len(href); i++ {
+		c := href[i]
+		if c == ':' {
+			return true
+		}
+		if c == '/' || c == '?' || c == '#' {
+			return false
+		}
+	}
+	return false
+}

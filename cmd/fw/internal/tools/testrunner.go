@@ -1,0 +1,228 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
+)
+
+// LaneResult records the outcome of a single test lane in `fw test`.
+type LaneResult struct {
+	Lane        string            `json:"lane"`
+	OK          bool              `json:"ok"`
+	Skipped     bool              `json:"skipped,omitempty"`
+	Summary     diag.TestSummary  `json:"summary,omitempty"`
+	Diagnostics []diag.Diagnostic `json:"diagnostics,omitempty"`
+	Note        string            `json:"note,omitempty"`
+}
+
+// TestRunResult aggregates all executed lanes.
+type TestRunResult struct {
+	OK    bool         `json:"ok"`
+	Lanes []LaneResult `json:"lanes"`
+}
+
+// CheckResult aggregates `fw check` CI gates.
+type CheckResult struct {
+	OK      bool          `json:"ok"`
+	Vet     VetResult     `json:"vet"`
+	DocLint DocLintResult `json:"doclint"`
+	Tests   TestRunResult `json:"tests"`
+	Size    *SizeReport   `json:"size,omitempty"`
+}
+
+// RunTests executes the requested test lanes: unit, race, wasm, tinygo, hydration, browser, perf.
+func RunTests(ctx context.Context, projectDir string, cfg config.Config, lanes []string) TestRunResult {
+	if len(lanes) == 0 {
+		lanes = []string{"unit"}
+	}
+	res := TestRunResult{OK: true}
+	for _, lane := range lanes {
+		lr := runLane(ctx, projectDir, cfg, lane)
+		res.Lanes = append(res.Lanes, lr)
+		if !lr.OK && !lr.Skipped {
+			res.OK = false
+		}
+	}
+	return res
+}
+
+func runLane(ctx context.Context, projectDir string, cfg config.Config, lane string) LaneResult {
+	switch lane {
+	case "unit":
+		return execGoTest(ctx, projectDir, lane, nil, []string{"test", "-json", "-count=1", "./..."})
+	case "race":
+		if !supportsRace() {
+			return LaneResult{
+				Lane:    lane,
+				OK:      true,
+				Skipped: true,
+				Note:    fmt.Sprintf("go test -race is not supported on %s/%s", runtime.GOOS, runtime.GOARCH),
+			}
+		}
+		return execGoTest(ctx, projectDir, lane, []string{"CGO_ENABLED=1"}, []string{"test", "-json", "-race", "-count=1", "./..."})
+	case "wasm":
+		execBin := findGoWasmExec(projectDir)
+		args := []string{"test", "-json", "-count=1"}
+		if execBin != "" {
+			args = append(args, "-exec="+execBin)
+		}
+		args = append(args, "./...")
+		return execGoTest(ctx, projectDir, lane, []string{"GOOS=js", "GOARCH=wasm"}, args)
+	case "tinygo":
+		if _, err := exec.LookPath("tinygo"); err != nil {
+			return LaneResult{Lane: lane, OK: true, Skipped: true, Note: "tinygo not installed"}
+		}
+		pkg := cfg.App.ClientPkg
+		if pkg == "" {
+			pkg = "./cmd/client"
+		}
+		if err := config.ValidatePackagePath(pkg); err != nil {
+			return LaneResult{
+				Lane: lane,
+				OK:   false,
+				Diagnostics: []diag.Diagnostic{{
+					Code:     "FW-BUILD-TYPE",
+					Severity: "error",
+					Message:  fmt.Sprintf("invalid clientPkg: %v", err),
+				}},
+			}
+		}
+		cmd := exec.CommandContext(ctx, "tinygo", "build", "-target=wasm", "-opt=z", "-o", os.DevNull, pkg)
+		cmd.Dir = projectDir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return LaneResult{
+				Lane: lane,
+				OK:   false,
+				Diagnostics: []diag.Diagnostic{{
+					Code:     "FW-BUILD-TYPE",
+					Severity: "error",
+					Message:  strings.TrimSpace(string(out)),
+				}},
+			}
+		}
+		return LaneResult{Lane: lane, OK: true}
+	case "hydration":
+		return execGoTest(ctx, projectDir, lane, nil, []string{"test", "-json", "-count=1", "-run", "Hydrat", "./..."})
+	case "browser", "perf":
+		return LaneResult{
+			Lane:    lane,
+			OK:      true,
+			Skipped: true,
+			Note:    fmt.Sprintf("%s lane requires nested Playwright harness", lane),
+		}
+	default:
+		return LaneResult{
+			Lane: lane,
+			OK:   false,
+			Diagnostics: []diag.Diagnostic{{
+				Code:     "FW-TEST-LANE",
+				Severity: "error",
+				Message:  fmt.Sprintf("unknown test lane %q", lane),
+			}},
+		}
+	}
+}
+
+func execGoTest(ctx context.Context, projectDir, lane string, extraEnv, args []string) LaneResult {
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Dir = projectDir
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	out, err := cmd.CombinedOutput()
+	sum, diags := diag.ParseGoTestJSON(out)
+	if err != nil && len(diags) == 0 {
+		diags = diag.ParseGoBuildJSON(out, projectDir)
+		if len(diags) == 0 {
+			diags = append(diags, diag.Diagnostic{
+				Code:     "FW-TEST-FAIL",
+				Severity: "error",
+				Message:  strings.TrimSpace(string(out)),
+			})
+		}
+	}
+	return LaneResult{
+		Lane:        lane,
+		OK:          err == nil,
+		Summary:     sum,
+		Diagnostics: diags,
+	}
+}
+
+func findGoWasmExec(projectDir string) string {
+	candidates := []string{
+		filepath.Join(projectDir, "tools", "gowasmexec"),
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(filepath.Join(c, "main.go")); err == nil {
+			// Caller can run `go run ./tools/gowasmexec` or prebuilt binary; check PATH first.
+			break
+		}
+	}
+	if p, err := exec.LookPath("gowasmexec"); err == nil {
+		return p
+	}
+	return ""
+}
+
+func supportsRace() bool {
+	return (runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows") &&
+		(runtime.GOARCH == "amd64" || (runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"))
+}
+
+// RunCheck executes the aggregate `fw check` CI gate: vet + doclint + unit tests + size check.
+func RunCheck(ctx context.Context, projectDir string, cfg config.Config, wasmPath string) (CheckResult, int) {
+	var out CheckResult
+	out.OK = true
+
+	vetRes, err := RunVet(projectDir)
+	out.Vet = vetRes
+	if err != nil || hasErrorDiag(vetRes.Diagnostics) {
+		out.OK = false
+	}
+
+	docRes, err := RunDocLint(projectDir, nil)
+	out.DocLint = docRes
+	if err != nil || hasErrorDiag(docRes.Diagnostics) {
+		out.OK = false
+	}
+
+	if !out.OK {
+		return out, 3
+	}
+
+	testRes := RunTests(ctx, projectDir, cfg, []string{"unit"})
+	out.Tests = testRes
+	if !testRes.OK {
+		out.OK = false
+		return out, 1
+	}
+
+	if wasmPath != "" {
+		sz, err := AnalyzeSize(ctx, projectDir, cfg, wasmPath)
+		out.Size = &sz
+		if err != nil || !sz.BudgetPassed {
+			out.OK = false
+			return out, 3
+		}
+	}
+	return out, 0
+}
+
+func hasErrorDiag(diags []diag.Diagnostic) bool {
+	for _, d := range diags {
+		if d.Severity == "error" {
+			return true
+		}
+	}
+	return false
+}

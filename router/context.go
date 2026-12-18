@@ -1,0 +1,649 @@
+package router
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+var routerContextKey = rx.NewContextKey[*Context]("router.Context")
+
+// NavOption configures imperative navigation via Context.Navigate or Context.SetQuery.
+type NavOption interface {
+	applyNav(*navConfig)
+}
+
+type navOptionFn func(*navConfig)
+
+func (f navOptionFn) applyNav(c *navConfig) { f(c) }
+
+type navConfig struct {
+	replace     bool
+	scroll      bool
+	hasScroll   bool
+	fromHistory bool
+	historyIdx  int
+}
+
+// WithReplace replaces the current history entry instead of pushing a new one.
+func WithReplace() NavOption {
+	return navOptionFn(func(c *navConfig) { c.replace = true })
+}
+
+// WithScroll controls whether navigation scrolls to the top (or saved scroll
+// position) after committing.
+func WithScroll(scroll bool) NavOption {
+	return navOptionFn(func(c *navConfig) {
+		c.scroll = scroll
+		c.hasScroll = true
+	})
+}
+
+type leaveGuardEntry struct {
+	id uint64
+	fn func(to Location) bool
+}
+
+// Context holds the active router location, reactive param/query signals,
+// navigation methods, and loader/lifecycle state.
+type Context struct {
+	mu sync.Mutex
+
+	mux           *Mux
+	locSig        *rx.Signal[Location]
+	navigatingSig *rx.Signal[bool]
+
+	pathSignals     map[string]*rx.Signal[string]
+	querySignals    map[string]*rx.Signal[string]
+	queryAllSignals map[string]*rx.Signal[[]string]
+
+	leaveGuards []leaveGuardEntry
+	nextLeaveID uint64
+
+	history         *historyController
+	navID           uint64
+	navCancel       context.CancelFunc
+	disposed        bool
+	activePageOwner *rx.Owner
+	revalidator     func(context.Context) error
+	loadErr         error
+
+	bootCodec    rx.Codec
+	bootData     map[string][]byte
+	recordedBoot map[string][]byte
+
+	live      *Context
+	committed atomic.Bool
+}
+
+func (c *Context) target() *Context {
+	if c != nil && c.live != nil {
+		return c.live
+	}
+	return c
+}
+
+func (c *Context) newRequestScope(loc Location) *Context {
+	root := c.target()
+	return &Context{
+		mux:           root.mux,
+		locSig:        rx.NewSignalEqual(cloneLocation(loc), locationEqual),
+		navigatingSig: root.navigatingSig,
+		live:          root,
+	}
+}
+
+func (c *Context) markCommitted() {
+	if c != nil {
+		c.committed.Store(true)
+	}
+}
+
+// CommitMatch commits a resolved MatchResult onto this Context, updating its
+// live Location and active page owner.
+func (c *Context) CommitMatch(res *MatchResult) {
+	if c == nil || res == nil {
+		return
+	}
+	c = c.target()
+	if res.Context != nil && res.Context != c {
+		res.Context.markCommitted()
+		res.Context = c
+	}
+	if po := res.PageOwner(); po != nil {
+		c.mu.Lock()
+		prev := c.activePageOwner
+		c.activePageOwner = po
+		c.mu.Unlock()
+		if prev != nil && prev != po {
+			prev.Dispose()
+		}
+	}
+	c.setLocation(res.Location)
+}
+
+// NewContext creates a new router *Context bound to mux and initial Location.
+func NewContext(mux *Mux, initial Location) *Context {
+	if initial.Path == "" {
+		initial.Path = "/"
+	} else {
+		initial.Path = normalizePath(initial.Path)
+	}
+	return &Context{
+		mux:           mux,
+		locSig:        rx.NewSignalEqual(cloneLocation(initial), locationEqual),
+		navigatingSig: rx.NewSignal(false),
+	}
+}
+
+// WithContext returns a derived context carrying rc for Use(ctx).
+func WithContext(ctx context.Context, rc *Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return rx.Provide(ctx, routerContextKey, rc)
+}
+
+// Use retrieves the active *router.Context from ctx, or nil if none is bound.
+func Use(ctx context.Context) *Context {
+	rc, _ := rx.Use(ctx, routerContextKey)
+	return rc
+}
+
+// Location returns the current Location, tracking reactive dependencies when t != nil.
+func (c *Context) Location(t *rx.Track) Location {
+	if c == nil {
+		return Location{Path: "/"}
+	}
+	if c.live != nil {
+		if c.committed.Load() {
+			return c.live.Location(t)
+		}
+		return cloneLocation(c.locSig.Peek())
+	}
+	return cloneLocation(c.locSig.Get(t))
+}
+
+// Path returns the current normalized URL path, tracking reactive dependencies when t != nil.
+func (c *Context) Path(t *rx.Track) string {
+	if c == nil {
+		return "/"
+	}
+	if c.live != nil {
+		if c.committed.Load() {
+			return c.live.Path(t)
+		}
+		return c.locSig.Peek().Path
+	}
+	return c.locSig.Get(t).Path
+}
+
+// Navigating reports whether an asynchronous navigation/loader is currently in flight.
+func (c *Context) Navigating(t *rx.Track) bool {
+	c = c.target()
+	if c == nil {
+		return false
+	}
+	return c.navigatingSig.Get(t)
+}
+
+// PathValue returns the current value of route parameter k (untracked).
+func (c *Context) PathValue(k string) string {
+	if c == nil || k == "" {
+		return ""
+	}
+	if c.live != nil && c.committed.Load() {
+		return c.live.PathValue(k)
+	}
+	loc := c.locSig.Peek()
+	if loc.Params == nil {
+		return ""
+	}
+	return loc.Params[k]
+}
+
+// PathValueSignal returns a reactive read-only signal for route parameter k.
+func (c *Context) PathValueSignal(k string) rx.Read[string] {
+	c = c.target()
+	if c == nil {
+		return rx.Const("")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pathSignals == nil {
+		c.pathSignals = make(map[string]*rx.Signal[string])
+	}
+	if sig, ok := c.pathSignals[k]; ok {
+		return sig
+	}
+	cur := c.locSig.Peek().Params[k]
+	sig := rx.NewSignal(cur)
+	c.pathSignals[k] = sig
+	return sig
+}
+
+// Query returns the first value for query parameter k (untracked).
+func (c *Context) Query(k string) string {
+	if c == nil || k == "" {
+		return ""
+	}
+	if c.live != nil && c.committed.Load() {
+		return c.live.Query(k)
+	}
+	vals := parseQuery(c.locSig.Peek().RawQuery)
+	if len(vals[k]) == 0 {
+		return ""
+	}
+	return vals[k][0]
+}
+
+// QuerySignal returns a reactive read-only signal for the first value of query parameter k.
+func (c *Context) QuerySignal(k string) rx.Read[string] {
+	c = c.target()
+	if c == nil {
+		return rx.Const("")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.querySignals == nil {
+		c.querySignals = make(map[string]*rx.Signal[string])
+	}
+	if sig, ok := c.querySignals[k]; ok {
+		return sig
+	}
+	vals := parseQuery(c.locSig.Peek().RawQuery)
+	var cur string
+	if len(vals[k]) > 0 {
+		cur = vals[k][0]
+	}
+	sig := rx.NewSignal(cur)
+	c.querySignals[k] = sig
+	return sig
+}
+
+// QueryAllSignal returns a reactive read-only signal for all values of query parameter k.
+func (c *Context) QueryAllSignal(k string) rx.Read[[]string] {
+	c = c.target()
+	if c == nil {
+		return rx.Const([]string(nil))
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.queryAllSignals == nil {
+		c.queryAllSignals = make(map[string]*rx.Signal[[]string])
+	}
+	if sig, ok := c.queryAllSignals[k]; ok {
+		return sig
+	}
+	vals := parseQuery(c.locSig.Peek().RawQuery)
+	cur := copyStrings(vals[k])
+	sig := rx.NewSignalEqual(cur, stringsEqual)
+	c.queryAllSignals[k] = sig
+	return sig
+}
+
+// Navigate navigates imperatively to to using the bound Mux/history controller.
+func (c *Context) Navigate(to string, opts ...NavOption) {
+	c = c.target()
+	if c == nil {
+		return
+	}
+	var cfg navConfig
+	cfg.scroll = true
+	for _, opt := range opts {
+		if opt != nil {
+			opt.applyNav(&cfg)
+		}
+	}
+	c.navigateWithConfig(to, cfg)
+}
+
+// SetQuery updates query parameter k to v (or removes k when v == "") and navigates
+// to the resulting URL.
+func (c *Context) SetQuery(k, v string, opts ...NavOption) {
+	c = c.target()
+	if c == nil || k == "" {
+		return
+	}
+	cur := c.locSig.Peek()
+	nextQuery := setQueryParam(cur.RawQuery, k, v)
+	target := formatURL(cur.Path, nextQuery, cur.Hash)
+	c.Navigate(target, opts...)
+}
+
+// Back navigates one step backward in session history.
+func (c *Context) Back() {
+	c = c.target()
+	if c == nil || c.history == nil {
+		return
+	}
+	c.history.back()
+}
+
+// Forward navigates one step forward in session history.
+func (c *Context) Forward() {
+	c = c.target()
+	if c == nil || c.history == nil {
+		return
+	}
+	c.history.forward()
+}
+
+// SetCodec configures the rx.Codec used for SSR loader boot serialization.
+func (c *Context) SetCodec(codec rx.Codec) {
+	c = c.target()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.bootCodec = codec
+	c.mu.Unlock()
+}
+
+// SetBootData injects serialized loader payloads for SSR hydration (0 client refetch).
+func (c *Context) SetBootData(data map[string][]byte) {
+	c = c.target()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if len(data) == 0 {
+		c.bootData = nil
+	} else {
+		cp := make(map[string][]byte, len(data))
+		for k, v := range data {
+			b := make([]byte, len(v))
+			copy(b, v)
+			cp[k] = b
+		}
+		c.bootData = cp
+	}
+	c.mu.Unlock()
+}
+
+// DrainBootData returns and clears all loader payloads recorded during SSR.
+func (c *Context) DrainBootData() map[string][]byte {
+	c = c.target()
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	out := c.recordedBoot
+	c.recordedBoot = nil
+	c.mu.Unlock()
+	return out
+}
+
+func (c *Context) loaderKey() string {
+	if c.live != nil && c.committed.Load() {
+		return c.live.loaderKey()
+	}
+	loc := c.locSig.Peek()
+	if loc.Pattern != "" {
+		return "route:" + loc.Pattern + ":" + loc.Path
+	}
+	return "route:" + loc.Path
+}
+
+func (c *Context) takeLoaderBoot(key string) ([]byte, rx.Codec, bool) {
+	c = c.target()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.bootData == nil {
+		return nil, nil, false
+	}
+	raw, ok := c.bootData[key]
+	if ok {
+		delete(c.bootData, key)
+	}
+	return raw, c.bootCodec, ok
+}
+
+func (c *Context) recordLoaderResult(key string, val any) {
+	c = c.target()
+	c.mu.Lock()
+	codec := c.bootCodec
+	c.mu.Unlock()
+	if codec == nil {
+		return
+	}
+	raw, err := codec.Marshal(val)
+	if err != nil {
+		return
+	}
+	c.mu.Lock()
+	if c.recordedBoot == nil {
+		c.recordedBoot = make(map[string][]byte)
+	}
+	c.recordedBoot[key] = raw
+	c.mu.Unlock()
+}
+
+func (c *Context) setLoadError(err error) {
+	c = c.target()
+	c.mu.Lock()
+	c.loadErr = err
+	c.mu.Unlock()
+}
+
+func (c *Context) takeLoadError() error {
+	c = c.target()
+	c.mu.Lock()
+	err := c.loadErr
+	c.loadErr = nil
+	c.mu.Unlock()
+	return err
+}
+
+func (c *Context) registerRevalidator(ctx context.Context, fn func(context.Context) error) {
+	c = c.target()
+	c.mu.Lock()
+	c.revalidator = fn
+	c.mu.Unlock()
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(func() {
+			c.mu.Lock()
+			c.revalidator = nil
+			c.mu.Unlock()
+		})
+	}
+}
+
+func (c *Context) setLocation(loc Location) {
+	next := cloneLocation(loc)
+	old := c.locSig.Peek()
+	c.locSig.Set(next)
+
+	c.mu.Lock()
+	pathSigs := make(map[string]*rx.Signal[string], len(c.pathSignals))
+	for k, s := range c.pathSignals {
+		pathSigs[k] = s
+	}
+	querySigs := make(map[string]*rx.Signal[string], len(c.querySignals))
+	for k, s := range c.querySignals {
+		querySigs[k] = s
+	}
+	queryAllSigs := make(map[string]*rx.Signal[[]string], len(c.queryAllSignals))
+	for k, s := range c.queryAllSignals {
+		queryAllSigs[k] = s
+	}
+	c.mu.Unlock()
+
+	for k, s := range pathSigs {
+		s.Set(next.Params[k])
+	}
+	if old.RawQuery != next.RawQuery || len(querySigs) > 0 || len(queryAllSigs) > 0 {
+		qvals := parseQuery(next.RawQuery)
+		for k, s := range querySigs {
+			var v string
+			if len(qvals[k]) > 0 {
+				v = qvals[k][0]
+			}
+			s.Set(v)
+		}
+		for k, s := range queryAllSigs {
+			s.Set(copyStrings(qvals[k]))
+		}
+	}
+}
+
+func (c *Context) addLeaveGuard(fn func(to Location) bool) uint64 {
+	c = c.target()
+	c.mu.Lock()
+	c.nextLeaveID++
+	id := c.nextLeaveID
+	c.leaveGuards = append(c.leaveGuards, leaveGuardEntry{id: id, fn: fn})
+	c.mu.Unlock()
+	return id
+}
+
+func (c *Context) removeLeaveGuard(id uint64) {
+	c = c.target()
+	c.mu.Lock()
+	for i := range c.leaveGuards {
+		if c.leaveGuards[i].id == id {
+			c.leaveGuards = append(c.leaveGuards[:i], c.leaveGuards[i+1:]...)
+			break
+		}
+	}
+	c.mu.Unlock()
+}
+
+func (c *Context) allowLeave(to Location) bool {
+	c = c.target()
+	c.mu.Lock()
+	if len(c.leaveGuards) == 0 {
+		c.mu.Unlock()
+		return true
+	}
+	snap := make([]leaveGuardEntry, len(c.leaveGuards))
+	copy(snap, c.leaveGuards)
+	c.mu.Unlock()
+
+	for _, g := range snap {
+		if g.fn != nil && !g.fn(cloneLocation(to)) {
+			return false
+		}
+	}
+	return true
+}
+
+// OnBeforeLeave registers a navigation guard that is invoked before leaving the
+// current route. It is automatically removed when ctx's rx.Owner is disposed.
+func OnBeforeLeave(ctx context.Context, guard func(to Location) bool) {
+	if guard == nil {
+		return
+	}
+	rc := Use(ctx)
+	if rc == nil {
+		return
+	}
+	id := rc.addLeaveGuard(guard)
+	if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
+		o.OnCleanup(func() {
+			rc.removeLeaveGuard(id)
+		})
+	}
+}
+
+// IsActive returns a reactive getter reporting whether path matches the current
+// router path (exact or prefix match).
+func IsActive(ctx context.Context, path string, exact bool) rx.Getter[bool] {
+	rc := Use(ctx)
+	if rc == nil {
+		return func(*rx.Track) bool { return false }
+	}
+	target, _, _ := parseRawURL(path)
+	return func(t *rx.Track) bool {
+		return isPathActive(rc.Path(t), target, exact)
+	}
+}
+
+func isPathActive(cur, target string, exact bool) bool {
+	cur = normalizePath(cur)
+	target = normalizePath(target)
+	if exact {
+		return cur == target
+	}
+	if target == "/" {
+		return strings.HasPrefix(cur, "/")
+	}
+	return cur == target || strings.HasPrefix(cur, target+"/")
+}
+
+// Link renders an <a> element that automatically sets aria-current="page"
+// when active and intercepts local left-clicks (without Ctrl/Cmd/Shift/Alt,
+// target="_blank", or download) to call rc.Navigate(href).
+func Link(href string, items ...h.Item) h.Node {
+	var hasBlankTarget, hasDownload bool
+	for _, it := range items {
+		a, ok := it.(view.Attr)
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(a.Name, "target") && a.Value != "" && !strings.EqualFold(a.Value, "_self") {
+			hasBlankTarget = true
+		}
+		if strings.EqualFold(a.Name, "download") && a.Set {
+			hasDownload = true
+		}
+	}
+	targetPath, _, _ := parseRawURL(href)
+	external := isExternalHref(href)
+
+	return &view.CondNode{
+		When: func(view.TrackToken) bool { return true },
+		Then: func(ctx context.Context) view.Node {
+			rc := Use(ctx)
+			aItems := make([]h.Item, 0, len(items)+3)
+			aItems = append(aItems, h.Href(href))
+			if rc != nil && !external {
+				aItems = append(aItems, h.BindAttr("aria-current", func(t *rx.Track) string {
+					if isPathActive(rc.Path(t), targetPath, true) {
+						return "page"
+					}
+					return ""
+				}))
+				if !hasBlankTarget && !hasDownload {
+					aItems = append(aItems, h.OnClick(func(ev h.Event) {
+						if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
+							return
+						}
+						ev.PreventDefault()
+						dispatchNav(func() {
+							rc.Navigate(href)
+						})
+					}))
+				}
+			}
+			aItems = append(aItems, items...)
+			return h.A(aItems...)
+		},
+	}
+}
+
+func copyStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func stringsEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

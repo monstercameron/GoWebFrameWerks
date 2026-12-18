@@ -1,0 +1,107 @@
+name: Bench vs React
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      strict_2x:
+        description: "Require >= 2.0x speedup on all 23 scenarios"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  bench-vs-react:
+    name: Benchmark vs React 19.2.4
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}
+
+      - name: Ensure Chromium executable for bench/vs-react/run.mjs
+        run: |
+          CHROME_BIN=""
+          for p in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$p" ]; then
+              CHROME_BIN="$p"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            npx --yes playwright@1.52.0 install chromium
+            CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium binary found"
+            exit 1
+          fi
+          SHIM_DIR="$HOME/AppData/Local/ms-playwright/chromium-1234/chrome-win64"
+          mkdir -p "$SHIM_DIR"
+          printf '#!/usr/bin/env bash\nexec "%s" --no-sandbox --disable-dev-shm-usage "$@"\n' "$CHROME_BIN" > "$SHIM_DIR/chrome.exe"
+          chmod +x "$SHIM_DIR/chrome.exe"
+
+      - name: Build production bench/vs-react/fw/app.wasm
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          go build -tags production -trimpath -ldflags="-s -w" -o bench/vs-react/fw/app.wasm ./bench/vs-react/fw
+          WASM_EXEC="$(go env GOROOT)/lib/wasm/wasm_exec.js"
+          if [ -f "$WASM_EXEC" ]; then
+            cp "$WASM_EXEC" bench/vs-react/fw/wasm_exec.js
+          fi
+
+      - name: Run React vs GoWebFrameWerks benchmark
+        run: |
+          rm -f bench/vs-react/results-compare.json
+          set +e
+          node bench/vs-react/run.mjs --target=both
+          RUN_EXIT=$?
+          set -e
+          if [ ! -f bench/vs-react/results-compare.json ]; then
+            echo "Benchmark crashed before producing results-compare.json (exit $RUN_EXIT)"
+            exit 1
+          fi
+
+      - name: Enforce DOM parity and speedup gate + write summary
+        run: |
+          go run ./scripts/ci bench-report \
+            --compare=bench/vs-react/results-compare.json \
+            --strict-2x=${{ inputs.strict_2x == true }}
+
+      - name: Upload results-compare.json artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-vs-react-compare
+          path: bench/vs-react/results-compare.json
+          if-no-files-found: error

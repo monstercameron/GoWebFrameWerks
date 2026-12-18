@@ -1,0 +1,505 @@
+// Package validate provides zero-reflection, client-and-server shared typed
+// validation schemas and reactive form state management.
+package validate
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// Errors maps field names to validation error messages.
+type Errors map[string]string
+
+// HasErrors reports whether any field has a validation error.
+func (e Errors) HasErrors() bool {
+	return len(e) > 0
+}
+
+// FieldErrors returns the underlying map, satisfying structural RPC error interfaces.
+func (e Errors) FieldErrors() map[string]string {
+	return e
+}
+
+// Error implements the error interface with deterministic key ordering.
+func (e Errors) Error() string {
+	if len(e) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(e))
+	for k := range e {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(k)
+		b.WriteString(": ")
+		b.WriteString(e[k])
+	}
+	return b.String()
+}
+
+// Ordered constrains numeric types supported by Range.
+type Ordered interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr |
+		~float32 | ~float64
+}
+
+// FieldRule validates a single typed field value, returning "" when valid or an
+// error message when invalid.
+type FieldRule[F any] func(val F) string
+
+// Rule validates one field on a struct/value of type T.
+type Rule[T any] struct {
+	name           string
+	validateTyped  func(v T) string
+	validateString func(s string) string
+	initialString  func(v T) string
+}
+
+// Field binds one or more FieldRules to a named field extracted by get.
+func Field[T any, F any](name string, get func(T) F, rules ...FieldRule[F]) Rule[T] {
+	return Rule[T]{
+		name: name,
+		validateTyped: func(v T) string {
+			if get == nil {
+				return ""
+			}
+			fv := get(v)
+			for _, r := range rules {
+				if r == nil {
+					continue
+				}
+				if msg := r(fv); msg != "" {
+					return msg
+				}
+			}
+			return ""
+		},
+		validateString: func(s string) string {
+			fv, ok := parseFieldString[F](s)
+			if !ok {
+				return "invalid value"
+			}
+			for _, r := range rules {
+				if r == nil {
+					continue
+				}
+				if msg := r(fv); msg != "" {
+					return msg
+				}
+			}
+			return ""
+		},
+		initialString: func(v T) string {
+			if get == nil {
+				return ""
+			}
+			return formatFieldValue(get(v))
+		},
+	}
+}
+
+func formatFieldValue(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case uint:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'g', -1, 32)
+	case bool:
+		return strconv.FormatBool(x)
+	default:
+		return ""
+	}
+}
+
+func parseFieldString[F any](s string) (F, bool) {
+	var zero F
+	switch any(zero).(type) {
+	case string:
+		return any(s).(F), true
+	case int:
+		n, err := strconv.Atoi(strings.TrimSpace(s))
+		if err != nil {
+			return zero, false
+		}
+		return any(n).(F), true
+	case int64:
+		n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+		if err != nil {
+			return zero, false
+		}
+		return any(n).(F), true
+	case uint:
+		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+		if err != nil {
+			return zero, false
+		}
+		return any(uint(n)).(F), true
+	case uint64:
+		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+		if err != nil {
+			return zero, false
+		}
+		return any(n).(F), true
+	case float64:
+		n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		if err != nil {
+			return zero, false
+		}
+		return any(n).(F), true
+	case float32:
+		n, err := strconv.ParseFloat(strings.TrimSpace(s), 32)
+		if err != nil {
+			return zero, false
+		}
+		return any(float32(n)).(F), true
+	case bool:
+		b, err := strconv.ParseBool(strings.TrimSpace(s))
+		if err != nil {
+			return zero, false
+		}
+		return any(b).(F), true
+	default:
+		return zero, false
+	}
+}
+
+// Required rejects empty or whitespace-only strings.
+func Required(msg string) FieldRule[string] {
+	return func(v string) string {
+		if strings.TrimSpace(v) == "" {
+			return msg
+		}
+		return ""
+	}
+}
+
+// MinLen rejects strings with fewer than n Unicode runes.
+func MinLen(n int, msg string) FieldRule[string] {
+	return func(v string) string {
+		if utf8.RuneCountInString(v) < n {
+			return msg
+		}
+		return ""
+	}
+}
+
+// MaxLen rejects strings with more than n Unicode runes.
+func MaxLen(n int, msg string) FieldRule[string] {
+	return func(v string) string {
+		if utf8.RuneCountInString(v) > n {
+			return msg
+		}
+		return ""
+	}
+}
+
+// Email validates non-empty email addresses without regular expressions.
+// Pair with Required to disallow empty strings.
+func Email(msg string) FieldRule[string] {
+	return func(v string) string {
+		if v == "" {
+			return ""
+		}
+		if !isValidEmail(v) {
+			return msg
+		}
+		return ""
+	}
+}
+
+func isValidEmail(s string) bool {
+	if len(s) > 254 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] <= ' ' || s[i] == 0x7f {
+			return false
+		}
+	}
+	at := strings.IndexByte(s, '@')
+	if at <= 0 || at != strings.LastIndexByte(s, '@') {
+		return false
+	}
+	local := s[:at]
+	domain := s[at+1:]
+	if len(local) == 0 || len(local) > 64 || len(domain) < 3 {
+		return false
+	}
+	if domain[0] == '.' || domain[len(domain)-1] == '.' || strings.Contains(domain, "..") {
+		return false
+	}
+	return strings.IndexByte(domain, '.') > 0
+}
+
+// Range validates that a numeric value is within [min, max] inclusive.
+func Range[N Ordered](min, max N, msg string) FieldRule[N] {
+	return func(v N) string {
+		if v < min || v > max {
+			return msg
+		}
+		return ""
+	}
+}
+
+// Custom wraps an arbitrary validation predicate as a FieldRule.
+func Custom[F any](fn func(F) string) FieldRule[F] {
+	return fn
+}
+
+// Schema holds an ordered set of typed validation Rules for T.
+type Schema[T any] struct {
+	rules []Rule[T]
+}
+
+// NewSchema constructs a Schema[T] from the given rules.
+func NewSchema[T any](rules ...Rule[T]) *Schema[T] {
+	cp := make([]Rule[T], len(rules))
+	copy(cp, rules)
+	return &Schema[T]{rules: cp}
+}
+
+// Validate runs all rules against v and returns any field errors.
+func (s *Schema[T]) Validate(v T) Errors {
+	if s == nil || len(s.rules) == 0 {
+		return nil
+	}
+	var errs Errors
+	for _, r := range s.rules {
+		if r.name == "" || r.validateTyped == nil {
+			continue
+		}
+		if _, exists := errs[r.name]; exists {
+			continue
+		}
+		if msg := r.validateTyped(v); msg != "" {
+			if errs == nil {
+				errs = make(Errors)
+			}
+			errs[r.name] = msg
+		}
+	}
+	return errs
+}
+
+type fieldState struct {
+	value   *rx.Signal[string]
+	err     *rx.Signal[string]
+	touched *rx.Signal[bool]
+	initial string
+	dirty   bool
+}
+
+// Form manages reactive per-field value, touched, and error signals for T.
+type Form[T any] struct {
+	mu      sync.Mutex
+	initial T
+	schema  *Schema[T]
+	fields  map[string]*fieldState
+	order   []string
+	valid   *rx.Signal[bool]
+}
+
+// NewForm creates a reactive Form[T] seeded from initial and validated by schema.
+func NewForm[T any](_ context.Context, initial T, schema *Schema[T]) *Form[T] {
+	f := &Form[T]{
+		initial: initial,
+		schema:  schema,
+		fields:  make(map[string]*fieldState),
+		valid:   rx.NewSignal(true),
+	}
+	if schema != nil {
+		for _, r := range schema.rules {
+			if r.name == "" {
+				continue
+			}
+			if _, exists := f.fields[r.name]; exists {
+				continue
+			}
+			initVal := ""
+			if r.initialString != nil {
+				initVal = r.initialString(initial)
+			}
+			f.fields[r.name] = &fieldState{
+				value:   rx.NewSignal(initVal),
+				err:     rx.NewSignal(""),
+				touched: rx.NewSignal(false),
+				initial: initVal,
+			}
+			f.order = append(f.order, r.name)
+		}
+	}
+	return f
+}
+
+func (f *Form[T]) ensureFieldLocked(name string) *fieldState {
+	if fs, ok := f.fields[name]; ok {
+		return fs
+	}
+	fs := &fieldState{
+		value:   rx.NewSignal(""),
+		err:     rx.NewSignal(""),
+		touched: rx.NewSignal(false),
+	}
+	f.fields[name] = fs
+	f.order = append(f.order, name)
+	return fs
+}
+
+// FieldValue returns the reactive string value signal for name.
+func (f *Form[T]) FieldValue(name string) rx.Read[string] {
+	f.mu.Lock()
+	fs := f.ensureFieldLocked(name)
+	f.mu.Unlock()
+	return fs.value
+}
+
+// FieldError returns the reactive error message signal for name.
+func (f *Form[T]) FieldError(name string) rx.Read[string] {
+	f.mu.Lock()
+	fs := f.ensureFieldLocked(name)
+	f.mu.Unlock()
+	return fs.err
+}
+
+// FieldTouched returns the reactive touched-state signal for name.
+func (f *Form[T]) FieldTouched(name string) rx.Read[bool] {
+	f.mu.Lock()
+	fs := f.ensureFieldLocked(name)
+	f.mu.Unlock()
+	return fs.touched
+}
+
+// SetField updates the field's value signal and marks it as modified.
+func (f *Form[T]) SetField(name, value string) {
+	f.mu.Lock()
+	fs := f.ensureFieldLocked(name)
+	fs.dirty = true
+	f.mu.Unlock()
+	fs.value.Set(value)
+}
+
+// TouchField marks the named field as touched.
+func (f *Form[T]) TouchField(name string) {
+	f.mu.Lock()
+	fs := f.ensureFieldLocked(name)
+	f.mu.Unlock()
+	fs.touched.Set(true)
+}
+
+// Valid returns whether the form currently has zero validation errors.
+func (f *Form[T]) Valid(t *rx.Track) bool {
+	return f.valid.Get(t)
+}
+
+// Validate runs all schema rules against current field values, updates all
+// field error signals, and returns true if the form is valid.
+func (f *Form[T]) Validate() bool {
+	f.mu.Lock()
+	schema := f.schema
+	initial := f.initial
+	snapshot := make(map[string]*fieldState, len(f.fields))
+	for k, v := range f.fields {
+		snapshot[k] = v
+	}
+	f.mu.Unlock()
+
+	errs := make(map[string]string, len(snapshot))
+	if schema != nil {
+		for _, r := range schema.rules {
+			if r.name == "" {
+				continue
+			}
+			if _, already := errs[r.name]; already {
+				continue
+			}
+			fs := snapshot[r.name]
+			var msg string
+			if fs != nil && fs.dirty && r.validateString != nil {
+				msg = r.validateString(fs.value.Peek())
+			} else if r.validateTyped != nil {
+				msg = r.validateTyped(initial)
+			}
+			if msg != "" {
+				errs[r.name] = msg
+			}
+		}
+	}
+
+	allValid := len(errs) == 0
+	for name, fs := range snapshot {
+		fs.err.Set(errs[name])
+	}
+	f.valid.Set(allValid)
+	return allValid
+}
+
+// Reset restores all fields to their initial values and clears touched and error states.
+func (f *Form[T]) Reset() {
+	f.mu.Lock()
+	snapshot := make([]*fieldState, 0, len(f.fields))
+	for _, fs := range f.fields {
+		fs.dirty = false
+		snapshot = append(snapshot, fs)
+	}
+	f.mu.Unlock()
+
+	for _, fs := range snapshot {
+		fs.value.Set(fs.initial)
+		fs.err.Set("")
+		fs.touched.Set(false)
+	}
+	f.valid.Set(true)
+}
+
+// ApplyRPCError inspects err for a structural FieldErrors() map[string]string
+// method (without importing rpc) and applies any returned field errors to the form.
+func (f *Form[T]) ApplyRPCError(err error) {
+	if err == nil {
+		return
+	}
+	var provider interface{ FieldErrors() map[string]string }
+	if !errors.As(err, &provider) {
+		return
+	}
+	fieldErrs := provider.FieldErrors()
+	if len(fieldErrs) == 0 {
+		return
+	}
+
+	f.mu.Lock()
+	targets := make(map[*fieldState]string, len(fieldErrs))
+	for name, msg := range fieldErrs {
+		fs := f.ensureFieldLocked(name)
+		targets[fs] = msg
+	}
+	f.mu.Unlock()
+
+	for fs, msg := range targets {
+		fs.err.Set(msg)
+	}
+	f.valid.Set(false)
+}

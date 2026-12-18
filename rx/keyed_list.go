@@ -1,0 +1,778 @@
+package rx
+
+import (
+	"sync/atomic"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+)
+
+type keyedRow[K comparable, T any] struct {
+	key      K
+	val      Signal[T] // embedded inline: 0 extra heap alloc per row!
+	indexVal atomic.Int64
+	index    *Signal[int] // allocated lazily only if Index.Get(tracked) is called
+}
+
+type indexSync[K comparable, T any] struct {
+	row *keyedRow[K, T]
+	sig *Signal[int]
+}
+
+func syncIndexSig[K comparable, T any](r *keyedRow[K, T], sig *Signal[int]) {
+	checkMemoWrite()
+
+	sig.mu.Lock()
+	next := int(r.indexVal.Load())
+	if sig.eq(sig.val, next) {
+		sig.mu.Unlock()
+		return
+	}
+	sig.val = next
+	sig.ver.Add(1)
+
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	for e := sig.subsHead; e != nil; e = e.nextSub {
+		subs = append(subs, e.comp)
+	}
+	sig.mu.Unlock()
+
+	if devhook.Enabled && sig.devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{
+			Kind:   "signal.set",
+			Target: sig.devKey,
+		})
+	}
+
+	notifySubscribers(subs)
+}
+
+type lazyIndexRead[K comparable, T any] struct {
+	l   *KeyedList[K, T]
+	row *keyedRow[K, T]
+}
+
+func (ir lazyIndexRead[K, T]) Get(t *Track) int {
+	if t == nil || t.untracked {
+		validateTrack(t)
+		return ir.Peek()
+	}
+	ir.l.mu.Lock()
+	sig := ir.row.index
+	if sig == nil {
+		sig = New(int(ir.row.indexVal.Load()))
+		ir.row.index = sig
+	}
+	ir.l.mu.Unlock()
+	return sig.Get(t)
+}
+
+func (ir lazyIndexRead[K, T]) Peek() int {
+	return int(ir.row.indexVal.Load())
+}
+
+// KeyedRow is an immutable snapshot of a row's key and reactive item/index readers
+// used by list renderers such as h.For.
+type KeyedRow[K comparable, T any] struct {
+	Key   K
+	Item  Read[T]
+	Index Read[int]
+}
+
+// KeyedList is an ordered, keyed reactive collection with O(1) per-row updates
+// and separate order/content versioning for glitch-free list reconciliation.
+type KeyedList[K comparable, T any] struct {
+	mu         rwMutex
+	keyFn      func(T) K
+	eq         func(a, b T) bool
+	rows       []*keyedRow[K, T]
+	byKey      map[K]int
+	orderSig   *Signal[uint64]
+	contentSig *Signal[uint64]
+	lenSig     *Signal[int]
+	orderVer   uint64
+	contentVer uint64
+	devKey     string
+}
+
+// NewKeyedList creates a KeyedList for comparable item types using == equality.
+func NewKeyedList[K, T comparable](initial []T, keyFn func(T) K) *KeyedList[K, T] {
+	return NewKeyedListEqual(initial, keyFn, func(a, b T) bool { return a == b })
+}
+
+// NewKeyedListEqual creates a KeyedList with a custom item equality predicate.
+func NewKeyedListEqual[K comparable, T any](initial []T, keyFn func(T) K, eq func(a, b T) bool) *KeyedList[K, T] {
+	if eq == nil {
+		eq = func(_, _ T) bool { return false }
+	}
+	l := &KeyedList[K, T]{
+		keyFn:      keyFn,
+		eq:         eq,
+		byKey:      make(map[K]int, len(initial)),
+		orderSig:   New[uint64](0),
+		contentSig: New[uint64](0),
+		lenSig:     New[int](0),
+	}
+	if len(initial) > 0 {
+		l.SetAll(initial)
+	}
+	return l
+}
+
+// DevKey registers this KeyedList under key in internal/devhook when -tags fwdev is enabled.
+func (l *KeyedList[K, T]) DevKey(key string) *KeyedList[K, T] {
+	if devhook.Enabled && key != "" {
+		l.devKey = key
+	}
+	return l
+}
+
+// OrderVersion reads the list's structural order version and subscribes t.
+// Row value updates do not increment OrderVersion.
+func (l *KeyedList[K, T]) OrderVersion(t *Track) uint64 {
+	return l.orderSig.Get(t)
+}
+
+// All returns a snapshot of all items and subscribes t to both order and item-value changes.
+func (l *KeyedList[K, T]) All(t *Track) []T {
+	l.contentSig.Get(t)
+	return l.PeekAll()
+}
+
+// PeekAll returns a snapshot of all items without tracking dependencies.
+func (l *KeyedList[K, T]) PeekAll() []T {
+	l.mu.RLock()
+	out := make([]T, len(l.rows))
+	for i, r := range l.rows {
+		out[i] = r.val.Peek()
+	}
+	l.mu.RUnlock()
+	return out
+}
+
+// Len returns the current number of items and subscribes t to length changes.
+func (l *KeyedList[K, T]) Len(t *Track) int {
+	return l.lenSig.Get(t)
+}
+
+// PeekLen returns the current number of items without tracking dependencies.
+func (l *KeyedList[K, T]) PeekLen() int {
+	return l.lenSig.Peek()
+}
+
+// At returns the item at idx and subscribes t to that row's value.
+func (l *KeyedList[K, T]) At(t *Track, idx int) (T, bool) {
+	l.mu.RLock()
+	if idx < 0 || idx >= len(l.rows) {
+		l.mu.RUnlock()
+		var zero T
+		return zero, false
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+	return r.val.Get(t), true
+}
+
+// GetKey returns the item for key k and subscribes t to that row's value.
+func (l *KeyedList[K, T]) GetKey(t *Track, k K) (T, bool) {
+	l.mu.RLock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.RUnlock()
+		var zero T
+		return zero, false
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+	return r.val.Get(t), true
+}
+
+// PeekKey returns the item for key k without tracking dependencies.
+func (l *KeyedList[K, T]) PeekKey(k K) (T, bool) {
+	l.mu.RLock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.RUnlock()
+		var zero T
+		return zero, false
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+	return r.val.Peek(), true
+}
+
+// IndexOf returns the current index of key k and subscribes t to that row's index signal.
+func (l *KeyedList[K, T]) IndexOf(t *Track, k K) int {
+	l.mu.RLock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.RUnlock()
+		return -1
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+	return lazyIndexRead[K, T]{l: l, row: r}.Get(t)
+}
+
+// RowRead returns the per-row item and index readers for key k.
+func (l *KeyedList[K, T]) RowRead(k K) (Read[T], Read[int], bool) {
+	l.mu.RLock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.RUnlock()
+		return nil, nil, false
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+	return &r.val, lazyIndexRead[K, T]{l: l, row: r}, true
+}
+
+// Keys returns the current slice of keys and subscribes t to structural order changes.
+func (l *KeyedList[K, T]) Keys(t *Track) []K {
+	l.orderSig.Get(t)
+	l.mu.RLock()
+	out := make([]K, len(l.rows))
+	for i, r := range l.rows {
+		out[i] = r.key
+	}
+	l.mu.RUnlock()
+	return out
+}
+
+// RowsSnapshot returns reactive KeyedRow descriptors and subscribes t to structural order changes.
+func (l *KeyedList[K, T]) RowsSnapshot(t *Track) []KeyedRow[K, T] {
+	l.orderSig.Get(t)
+	l.mu.RLock()
+	out := make([]KeyedRow[K, T], len(l.rows))
+	for i, r := range l.rows {
+		out[i] = KeyedRow[K, T]{
+			Key:   r.key,
+			Item:  &r.val,
+			Index: lazyIndexRead[K, T]{l: l, row: r},
+		}
+	}
+	l.mu.RUnlock()
+	return out
+}
+
+// Items is an alias for All(t).
+func (l *KeyedList[K, T]) Items(t *Track) []T {
+	return l.All(t)
+}
+
+// GetByKey is an alias for GetKey(t, k).
+func (l *KeyedList[K, T]) GetByKey(t *Track, k K) (T, bool) {
+	return l.GetKey(t, k)
+}
+
+// Replace is an alias for SetAll(items).
+func (l *KeyedList[K, T]) Replace(items []T) {
+	l.SetAll(items)
+}
+
+func (l *KeyedList[K, T]) bumpOrder() {
+	l.mu.Lock()
+	l.orderVer++
+	v := l.orderVer
+	l.mu.Unlock()
+	l.orderSig.Set(v)
+}
+
+func (l *KeyedList[K, T]) bumpContent() {
+	l.mu.Lock()
+	l.contentVer++
+	v := l.contentVer
+	l.mu.Unlock()
+	l.contentSig.Set(v)
+}
+
+// SetAll replaces the list contents while preserving per-row signals for unchanged keys.
+func (l *KeyedList[K, T]) SetAll(items []T) {
+	type rowUpdate struct {
+		row    *keyedRow[K, T]
+		val    T
+		hasVal bool
+		idxSig *Signal[int]
+	}
+
+	l.mu.Lock()
+
+	// Fast path A: prefix shrink or exact same key sequence in place (0 map allocs!).
+	if len(items) > 0 && len(items) <= len(l.rows) {
+		prefixMatch := true
+		for i, item := range items {
+			if l.keyFn(item) != l.rows[i].key {
+				prefixMatch = false
+				break
+			}
+		}
+		if prefixMatch {
+			var updates []rowUpdate
+			for i, item := range items {
+				r := l.rows[i]
+				if !l.eq(r.val.Peek(), item) {
+					updates = append(updates, rowUpdate{row: r, val: item, hasVal: true})
+				}
+			}
+			orderChanged := len(items) != len(l.rows)
+			if orderChanged {
+				for i := len(items); i < len(l.rows); i++ {
+					delete(l.byKey, l.rows[i].key)
+					l.rows[i] = nil
+				}
+				l.rows = l.rows[:len(items)]
+			}
+			newLen := len(l.rows)
+			l.mu.Unlock()
+
+			for _, u := range updates {
+				u.row.val.Set(u.val)
+			}
+			if orderChanged {
+				l.lenSig.Set(newLen)
+				l.bumpOrder()
+			}
+			if orderChanged || len(updates) > 0 {
+				l.bumpContent()
+			}
+			return
+		}
+	}
+
+	newRows := make([]*keyedRow[K, T], 0, len(items))
+	newByKey := make(map[K]int, len(items))
+	// Single contiguous backing allocation for newly created rows (eliminates N heap allocs!).
+	var backing []keyedRow[K, T]
+	backIdx := 0
+	var updates []rowUpdate
+
+	for _, item := range items {
+		k := l.keyFn(item)
+		if dupIdx, exists := newByKey[k]; exists {
+			if !isProduction {
+				l.mu.Unlock()
+				panic(errcode.New(errcode.RXDupKey, "", nil))
+			}
+			// Production: dedupe last-wins without mutating existing rows or calling Set under l.mu.
+			r := newRows[dupIdx]
+			if _, existed := l.byKey[k]; !existed {
+				r.val.val = item
+				continue
+			}
+			found := false
+			for ui := range updates {
+				if updates[ui].row == r {
+					updates[ui].val = item
+					updates[ui].hasVal = true
+					found = true
+					break
+				}
+			}
+			if !found && !l.eq(r.val.Peek(), item) {
+				updates = append(updates, rowUpdate{row: r, val: item, hasVal: true})
+			}
+			continue
+		}
+
+		idx := len(newRows)
+		newByKey[k] = idx
+		if oldIdx, existed := l.byKey[k]; existed {
+			r := l.rows[oldIdx]
+			newRows = append(newRows, r)
+			idxChanged := int(r.indexVal.Load()) != idx
+			if idxChanged {
+				r.indexVal.Store(int64(idx))
+			}
+			valChanged := !l.eq(r.val.Peek(), item)
+			var idxSig *Signal[int]
+			if idxChanged {
+				idxSig = r.index
+			}
+			if valChanged || idxSig != nil {
+				updates = append(updates, rowUpdate{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+			}
+		} else {
+			if backing == nil {
+				backing = make([]keyedRow[K, T], len(items)-idx)
+			}
+			r := &backing[backIdx]
+			backIdx++
+			r.key = k
+			r.val.val = item
+			r.val.eq = l.eq
+			r.indexVal.Store(int64(idx))
+			newRows = append(newRows, r)
+		}
+	}
+
+	orderChanged := len(newRows) != len(l.rows)
+	if !orderChanged {
+		for i := range newRows {
+			if newRows[i].key != l.rows[i].key {
+				orderChanged = true
+				break
+			}
+		}
+	}
+	contentChanged := orderChanged || len(updates) > 0
+	newLen := len(newRows)
+	l.rows = newRows
+	l.byKey = newByKey
+	l.mu.Unlock()
+
+	for _, u := range updates {
+		if u.idxSig != nil {
+			syncIndexSig(u.row, u.idxSig)
+		}
+		if u.hasVal {
+			u.row.val.Set(u.val)
+		}
+	}
+	l.lenSig.Set(newLen)
+	if orderChanged {
+		l.bumpOrder()
+	}
+	if contentChanged {
+		l.bumpContent()
+	}
+}
+
+// Append adds items to the end of the list.
+func (l *KeyedList[K, T]) Append(items ...T) {
+	if len(items) == 0 {
+		return
+	}
+	l.mu.Lock()
+	backing := make([]keyedRow[K, T], len(items))
+	backIdx := 0
+	for _, item := range items {
+		k := l.keyFn(item)
+		if _, exists := l.byKey[k]; exists {
+			if !isProduction {
+				l.mu.Unlock()
+				panic(errcode.New(errcode.RXDupKey, "", nil))
+			}
+			continue
+		}
+		idx := len(l.rows)
+		r := &backing[backIdx]
+		backIdx++
+		r.key = k
+		r.val.val = item
+		r.val.eq = l.eq
+		r.indexVal.Store(int64(idx))
+		l.rows = append(l.rows, r)
+		l.byKey[k] = idx
+	}
+	newLen := len(l.rows)
+	l.mu.Unlock()
+
+	l.lenSig.Set(newLen)
+	l.bumpOrder()
+	l.bumpContent()
+}
+
+// Prepend adds items to the beginning of the list.
+func (l *KeyedList[K, T]) Prepend(items ...T) {
+	if len(items) == 0 {
+		return
+	}
+	l.mu.Lock()
+	prefix := make([]*keyedRow[K, T], 0, len(items))
+	backing := make([]keyedRow[K, T], len(items))
+	backIdx := 0
+	seen := make(map[K]struct{}, len(items))
+	for _, item := range items {
+		k := l.keyFn(item)
+		if _, dup := seen[k]; dup {
+			if !isProduction {
+				l.mu.Unlock()
+				panic(errcode.New(errcode.RXDupKey, "", nil))
+			}
+			continue
+		}
+		if _, exists := l.byKey[k]; exists {
+			if !isProduction {
+				l.mu.Unlock()
+				panic(errcode.New(errcode.RXDupKey, "", nil))
+			}
+			continue
+		}
+		seen[k] = struct{}{}
+		r := &backing[backIdx]
+		backIdx++
+		r.key = k
+		r.val.val = item
+		r.val.eq = l.eq
+		r.indexVal.Store(int64(len(prefix)))
+		prefix = append(prefix, r)
+	}
+	if len(prefix) == 0 {
+		l.mu.Unlock()
+		return
+	}
+	combined := make([]*keyedRow[K, T], 0, len(prefix)+len(l.rows))
+	combined = append(combined, prefix...)
+	combined = append(combined, l.rows...)
+	var indexSyncs []indexSync[K, T]
+	for i, r := range combined {
+		l.byKey[r.key] = i
+		if i >= len(prefix) {
+			r.indexVal.Store(int64(i))
+			if r.index != nil {
+				indexSyncs = append(indexSyncs, indexSync[K, T]{row: r, sig: r.index})
+			}
+		}
+	}
+	l.rows = combined
+	newLen := len(combined)
+	l.mu.Unlock()
+
+	for _, s := range indexSyncs {
+		syncIndexSig(s.row, s.sig)
+	}
+	l.lenSig.Set(newLen)
+	l.bumpOrder()
+	l.bumpContent()
+}
+
+// InsertAt inserts item at idx (clamped to [0, len]).
+func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
+	l.mu.Lock()
+	k := l.keyFn(item)
+	if _, exists := l.byKey[k]; exists {
+		if !isProduction {
+			l.mu.Unlock()
+			panic(errcode.New(errcode.RXDupKey, "", nil))
+		}
+		l.mu.Unlock()
+		return
+	}
+	if idx < 0 {
+		idx = 0
+	}
+	if idx > len(l.rows) {
+		idx = len(l.rows)
+	}
+	r := &keyedRow[K, T]{
+		key: k,
+		val: Signal[T]{val: item, eq: l.eq},
+	}
+	r.indexVal.Store(int64(idx))
+	l.rows = append(l.rows, nil)
+	copy(l.rows[idx+1:], l.rows[idx:])
+	l.rows[idx] = r
+	var indexSyncs []indexSync[K, T]
+	for i := idx; i < len(l.rows); i++ {
+		sr := l.rows[i]
+		l.byKey[sr.key] = i
+		if i > idx {
+			sr.indexVal.Store(int64(i))
+			if sr.index != nil {
+				indexSyncs = append(indexSyncs, indexSync[K, T]{row: sr, sig: sr.index})
+			}
+		}
+	}
+	newLen := len(l.rows)
+	l.mu.Unlock()
+
+	for _, s := range indexSyncs {
+		syncIndexSig(s.row, s.sig)
+	}
+	l.lenSig.Set(newLen)
+	l.bumpOrder()
+	l.bumpContent()
+}
+
+// Insert is an alias for InsertAt.
+func (l *KeyedList[K, T]) Insert(idx int, item T) {
+	l.InsertAt(idx, item)
+}
+
+// Set replaces the item at idx in O(1) without triggering order notifications if the key is unchanged.
+func (l *KeyedList[K, T]) Set(idx int, item T) bool {
+	l.mu.RLock()
+	if idx < 0 || idx >= len(l.rows) {
+		l.mu.RUnlock()
+		return false
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+
+	old := r.val.Peek()
+	if l.eq(old, item) {
+		return true
+	}
+	r.val.Set(item)
+	l.bumpContent()
+	return true
+}
+
+// UpdateKey updates the item for key k in O(1) without triggering order notifications.
+// It copies the current value before passing &cur to fn so equality checks work reliably.
+func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
+	if fn == nil {
+		return false
+	}
+	l.mu.RLock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.RUnlock()
+		return false
+	}
+	r := l.rows[idx]
+	l.mu.RUnlock()
+
+	cur := r.val.Peek()
+	next := cur
+	fn(&next)
+	if l.eq(cur, next) {
+		return true
+	}
+	r.val.Set(next)
+	l.bumpContent()
+	return true
+}
+
+// UpdateByKey is an alias for UpdateKey.
+func (l *KeyedList[K, T]) UpdateByKey(k K, fn func(*T)) bool {
+	return l.UpdateKey(k, fn)
+}
+
+// RemoveKey removes the item with key k and returns it.
+func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
+	l.mu.Lock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.Unlock()
+		var zero T
+		return zero, false
+	}
+	removed := l.rows[idx]
+	delete(l.byKey, k)
+	copy(l.rows[idx:], l.rows[idx+1:])
+	l.rows[len(l.rows)-1] = nil
+	l.rows = l.rows[:len(l.rows)-1]
+	var indexSyncs []indexSync[K, T]
+	for i := idx; i < len(l.rows); i++ {
+		sr := l.rows[i]
+		l.byKey[sr.key] = i
+		sr.indexVal.Store(int64(i))
+		if sr.index != nil {
+			indexSyncs = append(indexSyncs, indexSync[K, T]{row: sr, sig: sr.index})
+		}
+	}
+	newLen := len(l.rows)
+	l.mu.Unlock()
+
+	for _, s := range indexSyncs {
+		syncIndexSig(s.row, s.sig)
+	}
+	l.lenSig.Set(newLen)
+	l.bumpOrder()
+	l.bumpContent()
+	return removed.val.Peek(), true
+}
+
+// RemoveByKey is an alias for RemoveKey.
+func (l *KeyedList[K, T]) RemoveByKey(k K) (T, bool) {
+	return l.RemoveKey(k)
+}
+
+// MoveKey moves the item with key k to toIdx (clamped to [0, len-1]).
+func (l *KeyedList[K, T]) MoveKey(k K, toIdx int) bool {
+	l.mu.Lock()
+	fromIdx, ok := l.byKey[k]
+	if !ok || len(l.rows) == 0 {
+		l.mu.Unlock()
+		return false
+	}
+	if toIdx < 0 {
+		toIdx = 0
+	}
+	if toIdx >= len(l.rows) {
+		toIdx = len(l.rows) - 1
+	}
+	if fromIdx == toIdx {
+		l.mu.Unlock()
+		return true
+	}
+
+	r := l.rows[fromIdx]
+	if fromIdx < toIdx {
+		copy(l.rows[fromIdx:toIdx], l.rows[fromIdx+1:toIdx+1])
+	} else {
+		copy(l.rows[toIdx+1:fromIdx+1], l.rows[toIdx:fromIdx])
+	}
+	l.rows[toIdx] = r
+
+	lo, hi := fromIdx, toIdx
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	var indexSyncs []indexSync[K, T]
+	for i := lo; i <= hi; i++ {
+		mr := l.rows[i]
+		l.byKey[mr.key] = i
+		mr.indexVal.Store(int64(i))
+		if mr.index != nil {
+			indexSyncs = append(indexSyncs, indexSync[K, T]{row: mr, sig: mr.index})
+		}
+	}
+	l.mu.Unlock()
+
+	for _, s := range indexSyncs {
+		syncIndexSig(s.row, s.sig)
+	}
+	l.bumpOrder()
+	l.bumpContent()
+	return true
+}
+
+// Swap exchanges the items at indices i and j.
+func (l *KeyedList[K, T]) Swap(i, j int) bool {
+	l.mu.Lock()
+	if i < 0 || i >= len(l.rows) || j < 0 || j >= len(l.rows) {
+		l.mu.Unlock()
+		return false
+	}
+	if i == j {
+		l.mu.Unlock()
+		return true
+	}
+	ri, rj := l.rows[i], l.rows[j]
+	l.rows[i], l.rows[j] = rj, ri
+	l.byKey[ri.key] = j
+	l.byKey[rj.key] = i
+	ri.indexVal.Store(int64(j))
+	rj.indexVal.Store(int64(i))
+	sigi, sigj := ri.index, rj.index
+	l.mu.Unlock()
+
+	if sigi != nil {
+		syncIndexSig(ri, sigi)
+	}
+	if sigj != nil {
+		syncIndexSig(rj, sigj)
+	}
+	l.bumpOrder()
+	l.bumpContent()
+	return true
+}
+
+// Clear removes all items from the list.
+func (l *KeyedList[K, T]) Clear() {
+	l.mu.Lock()
+	if len(l.rows) == 0 {
+		l.mu.Unlock()
+		return
+	}
+	l.rows = nil
+	l.byKey = make(map[K]int)
+	l.mu.Unlock()
+
+	l.lenSig.Set(0)
+	l.bumpOrder()
+	l.bumpContent()
+}

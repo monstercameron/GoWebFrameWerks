@@ -1,0 +1,87 @@
+name: Security and Fuzz
+
+on:
+  pull_request:
+    paths:
+      - "sanitize/**"
+      - "css/**"
+      - "router/**"
+      - "rpc/**"
+      - "app/**"
+      - "go.mod"
+      - "cmd/fw/go.mod"
+      - ".github/workflows/security-and-fuzz.yml"
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  govulncheck:
+    name: Go Vulnerability Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Scan root module
+        run: '"$(go env GOPATH)/bin/govulncheck" ./...'
+
+      - name: Scan cmd/fw module
+        working-directory: cmd/fw
+        run: '"$(go env GOPATH)/bin/govulncheck" ./...'
+
+  fuzz:
+    name: Bounded Fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Run fuzz targets
+        env:
+          FUZZTIME: ${{ github.event_name == 'pull_request' && '10s' || '45s' }}
+        run: |
+          run_fuzz() {
+            local pkg="$1"
+            local target="$2"
+            echo "=== Fuzzing $pkg ($target, -fuzztime=$FUZZTIME) ==="
+            go test -fuzz="^${target}\$" -fuzztime="$FUZZTIME" -run="^$" "$pkg"
+          }
+
+          run_fuzz ./sanitize FuzzURL
+          run_fuzz ./sanitize FuzzIsBlockedAttr
+          run_fuzz ./sanitize FuzzHTML
+          run_fuzz ./sanitize FuzzSrcset
+          run_fuzz ./css FuzzRawDeclAndBindProp
+          run_fuzz ./router FuzzParsePatternAndMatch
+          run_fuzz ./router FuzzSafeLocalRedirect
+          run_fuzz ./router FuzzRouterVsServeMux
+          run_fuzz ./rpc FuzzCheckJSONDepth
+          run_fuzz ./rpc FuzzIsValidProcName
+          run_fuzz ./rpc FuzzHTTPHandlerDecode
+          run_fuzz ./app FuzzEscapeBootJSON
+          run_fuzz ./app FuzzFastMountSerializeHTML

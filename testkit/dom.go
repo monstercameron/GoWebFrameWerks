@@ -1,0 +1,1908 @@
+//go:build !js || !wasm
+
+package testkit
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/sanitize"
+)
+
+type nodeKind uint8
+
+const (
+	kindRoot nodeKind = iota
+	kindElement
+	kindText
+	kindComment
+	kindAnchor
+)
+
+type domNode struct {
+	kind     nodeKind
+	tag      string
+	text     string
+	scope    string // data-fw scope if any
+	attrs    map[string]string
+	bools    map[string]bool
+	classes  []string
+	cssVars  map[string]string
+	value    string
+	hasValue bool
+	checked  bool
+	events   map[string][]view.EventHandler
+	bindVal  *view.BindValueItem
+	bindChk  *view.BindCheckedItem
+	bindSel  *view.BindSelectItem
+	bindFile *view.BindFilesItem
+	handle   *headlessHandle
+
+	parent   *domNode
+	children []*domNode
+}
+
+func newAnchorNode() *domNode {
+	return &domNode{kind: kindAnchor}
+}
+
+type headlessHandle struct {
+	dom *TestDOM
+	el  *domNode
+}
+
+func (h *headlessHandle) Focus() {
+	if h == nil || h.dom == nil {
+		return
+	}
+	h.dom.mu.Lock()
+	h.dom.focused = h.el
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) Blur() {
+	if h == nil || h.dom == nil {
+		return
+	}
+	h.dom.mu.Lock()
+	if h.dom.focused == h.el {
+		h.dom.focused = nil
+	}
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) ScrollIntoView(_ view.ScrollOpts) {}
+
+func (h *headlessHandle) ShowModal() {
+	if h == nil || h.dom == nil || h.el == nil {
+		return
+	}
+	h.dom.mu.Lock()
+	if h.el.bools == nil {
+		h.el.bools = make(map[string]bool)
+	}
+	h.el.bools["open"] = true
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) Close() {
+	if h == nil || h.dom == nil || h.el == nil {
+		return
+	}
+	h.dom.mu.Lock()
+	delete(h.el.bools, "open")
+	h.dom.mu.Unlock()
+}
+
+func (h *headlessHandle) Select() {}
+
+func (h *headlessHandle) BoundingRect() view.Rect { return view.Rect{} }
+
+func (h *headlessHandle) IsConnected() bool {
+	if h == nil || h.dom == nil || h.el == nil {
+		return false
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	for cur := h.el; cur != nil; cur = cur.parent {
+		if cur == h.dom.root {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *headlessHandle) RawJS() (any, bool) { return nil, false }
+
+type suspenseCtxKey struct{}
+
+type suspenseTracker struct {
+	mu      sync.Mutex
+	pending map[uint64]bool
+	onReady func(hasPending bool)
+}
+
+func (s *suspenseTracker) setPending(id uint64, isPending bool) {
+	s.mu.Lock()
+	if s.pending == nil {
+		s.pending = make(map[uint64]bool)
+	}
+	if isPending {
+		s.pending[id] = true
+	} else {
+		delete(s.pending, id)
+	}
+	hasPending := len(s.pending) > 0
+	cb := s.onReady
+	s.mu.Unlock()
+	if cb != nil {
+		cb(hasPending)
+	}
+}
+
+// TestDOM is a reactive headless DOM tree for testing GoWebFrameWerks UIs
+// without a browser.
+type TestDOM struct {
+	t         testing.TB
+	env       *Env
+	ctx       context.Context
+	owner     *rx.Owner
+	mu        sync.RWMutex
+	root      *domNode
+	focused   *domNode
+	title     string
+	titleTmpl string
+	meta      map[string]string
+	nextID    atomic.Uint64
+}
+
+func newTestDOM(t testing.TB, env *Env, ctx context.Context, owner *rx.Owner) *TestDOM {
+	return &TestDOM{
+		t:     t,
+		env:   env,
+		ctx:   ctx,
+		owner: owner,
+		root:  &domNode{kind: kindRoot},
+		meta:  make(map[string]string),
+	}
+}
+
+func (d *TestDOM) dispose() {
+	if d == nil || d.owner == nil {
+		return
+	}
+	d.owner.Dispose()
+}
+
+// Flush drains all pending reactive computations on this TestDOM's runtime.
+func (d *TestDOM) Flush() {
+	if d == nil {
+		return
+	}
+	if d.env != nil {
+		d.env.Flush()
+		return
+	}
+	rx.Flush(d.ctx)
+}
+
+// Title returns the resolved document title from head.* directives.
+func (d *TestDOM) Title() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.titleTmpl != "" && d.title != "" {
+		return strings.ReplaceAll(d.titleTmpl, "%s", d.title)
+	}
+	return d.title
+}
+
+func (d *TestDOM) applyHeadDirective(hd view.HeadDirective, ctx context.Context) {
+	switch hd.Kind {
+	case "title":
+		d.mu.Lock()
+		d.title = hd.Value
+		d.mu.Unlock()
+	case "titleTemplate":
+		d.mu.Lock()
+		d.titleTmpl = hd.Value
+		d.mu.Unlock()
+	case "bindTitle":
+		if hd.Eval != nil {
+			rx.Watch(ctx, func(t *rx.Track) {
+				v := hd.Eval(t)
+				d.mu.Lock()
+				d.title = v
+				d.mu.Unlock()
+			})
+		}
+	case "meta":
+		d.mu.Lock()
+		if d.meta == nil {
+			d.meta = make(map[string]string)
+		}
+		d.meta[hd.Key] = hd.Value
+		d.mu.Unlock()
+	}
+}
+
+func (d *TestDOM) appendChild(parent, child *domNode) {
+	if parent == nil || child == nil {
+		return
+	}
+	d.mu.Lock()
+	child.parent = parent
+	parent.children = append(parent.children, child)
+	d.mu.Unlock()
+}
+
+func (d *TestDOM) setChildren(parent *domNode, children []*domNode) {
+	if parent == nil {
+		return
+	}
+	d.mu.Lock()
+	for _, old := range parent.children {
+		old.parent = nil
+	}
+	parent.children = make([]*domNode, 0, len(children))
+	for _, c := range children {
+		if c != nil {
+			c.parent = parent
+			parent.children = append(parent.children, c)
+		}
+	}
+	d.mu.Unlock()
+}
+
+func (d *TestDOM) clearChildren(parent *domNode) {
+	if parent == nil {
+		return
+	}
+	d.mu.Lock()
+	for _, old := range parent.children {
+		old.parent = nil
+	}
+	parent.children = nil
+	d.mu.Unlock()
+}
+
+func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
+	if node == nil {
+		return
+	}
+	switch n := node.(type) {
+	case view.NoneNode, *view.NoneNode:
+		return
+
+	case view.TextNode:
+		d.appendChild(parent, &domNode{kind: kindText, text: n.Content})
+	case *view.TextNode:
+		if n != nil {
+			d.appendChild(parent, &domNode{kind: kindText, text: n.Content})
+		}
+
+	case view.RawHTMLNode:
+		for _, c := range parseHTMLFragment(n.HTML) {
+			d.appendChild(parent, c)
+		}
+	case *view.RawHTMLNode:
+		if n != nil {
+			for _, c := range parseHTMLFragment(n.HTML) {
+				d.appendChild(parent, c)
+			}
+		}
+
+	case *view.BindTextNode:
+		if n == nil {
+			return
+		}
+		tn := &domNode{kind: kindText}
+		d.appendChild(parent, tn)
+		if n.Eval != nil {
+			rx.Watch(ctx, func(t *rx.Track) {
+				val := n.Eval(t)
+				d.mu.Lock()
+				tn.text = val
+				d.mu.Unlock()
+			})
+		}
+
+	case *view.BindIntNode:
+		if n == nil {
+			return
+		}
+		tn := &domNode{kind: kindText}
+		d.appendChild(parent, tn)
+		if n.Eval != nil {
+			rx.Watch(ctx, func(t *rx.Track) {
+				val := strconv.Itoa(n.Eval(t))
+				d.mu.Lock()
+				tn.text = val
+				d.mu.Unlock()
+			})
+		}
+
+	case *view.FragmentNode:
+		if n == nil {
+			return
+		}
+		for _, item := range n.Items {
+			if item == nil {
+				continue
+			}
+			if hd, ok := item.(view.HeadDirective); ok {
+				d.applyHeadDirective(hd, ctx)
+				continue
+			}
+			if child, ok := item.(view.Node); ok {
+				d.mountNode(ctx, parent, child)
+			}
+		}
+
+	case *view.ElementNode:
+		if n == nil || n.Tag == "" {
+			return
+		}
+		d.mountElement(ctx, parent, n)
+
+	case *view.CondNode:
+		if n == nil {
+			return
+		}
+		anchor := newAnchorNode()
+		d.appendChild(parent, anchor)
+
+		parentOwner, _ := rx.OwnerFromContext(ctx)
+		var (
+			branchOwner *rx.Owner
+			hasBranch   bool
+			lastCond    bool
+		)
+		rx.Watch(ctx, func(t *rx.Track) {
+			cond := false
+			if n.When != nil {
+				cond = n.When(t)
+			}
+			if hasBranch && cond == lastCond {
+				return
+			}
+			if branchOwner != nil {
+				branchOwner.Dispose()
+				branchOwner = nil
+			}
+			d.clearChildren(anchor)
+			lastCond = cond
+			hasBranch = true
+
+			var childCtx context.Context
+			if parentOwner != nil {
+				branchOwner = parentOwner.NewChild()
+				childCtx = rx.WithOwner(ctx, branchOwner)
+			} else {
+				childCtx, branchOwner = rx.NewRootContext(ctx)
+			}
+			if cond && n.Then != nil {
+				d.mountNode(childCtx, anchor, n.Then(childCtx))
+			} else if !cond && n.Otherwise != nil {
+				d.mountNode(childCtx, anchor, n.Otherwise(childCtx))
+			}
+		})
+
+	case *view.SwitchNode:
+		if n == nil {
+			return
+		}
+		anchor := newAnchorNode()
+		d.appendChild(parent, anchor)
+
+		parentOwner, _ := rx.OwnerFromContext(ctx)
+		var (
+			branchOwner *rx.Owner
+			hasBranch   bool
+			lastIdx     int
+		)
+		rx.Watch(ctx, func(t *rx.Track) {
+			if n.Eval == nil {
+				return
+			}
+			idx, renderFn := n.Eval(t)
+			if hasBranch && idx == lastIdx {
+				return
+			}
+			if branchOwner != nil {
+				branchOwner.Dispose()
+				branchOwner = nil
+			}
+			d.clearChildren(anchor)
+			lastIdx = idx
+			hasBranch = true
+
+			if renderFn != nil {
+				var childCtx context.Context
+				if parentOwner != nil {
+					branchOwner = parentOwner.NewChild()
+					childCtx = rx.WithOwner(ctx, branchOwner)
+				} else {
+					childCtx, branchOwner = rx.NewRootContext(ctx)
+				}
+				d.mountNode(childCtx, anchor, renderFn(childCtx))
+			}
+		})
+
+	case *view.ForNode:
+		if n == nil {
+			return
+		}
+		d.mountFor(ctx, parent, n)
+
+	case *view.AwaitNode:
+		if n == nil || n.Poll == nil {
+			return
+		}
+		anchor := newAnchorNode()
+		d.appendChild(parent, anchor)
+		awaitID := d.nextID.Add(1)
+		tracker, _ := ctx.Value(suspenseCtxKey{}).(*suspenseTracker)
+		owner, _ := rx.OwnerFromContext(ctx)
+		if owner != nil && tracker != nil {
+			owner.OnCleanup(func() {
+				tracker.setPending(awaitID, false)
+			})
+		}
+
+		var lastReady bool
+		rx.Watch(ctx, func(t *rx.Track) {
+			ready, err, resolved := n.Poll(ctx, t)
+			if err != nil {
+				if tracker != nil {
+					tracker.setPending(awaitID, false)
+				}
+				if owner != nil {
+					owner.ReportError(err)
+				}
+				return
+			}
+			if ready {
+				if tracker != nil {
+					tracker.setPending(awaitID, false)
+				}
+				if !lastReady {
+					lastReady = true
+					d.clearChildren(anchor)
+					d.mountNode(ctx, anchor, resolved)
+				}
+				return
+			}
+			lastReady = false
+			d.clearChildren(anchor)
+			if tracker != nil {
+				tracker.setPending(awaitID, true)
+			}
+		})
+
+	case *view.SuspenseNode:
+		if n == nil {
+			return
+		}
+		anchor := newAnchorNode()
+		d.appendChild(parent, anchor)
+
+		childHost := newAnchorNode()
+		fallbackHost := newAnchorNode()
+
+		if n.Fallback != nil {
+			d.mountNode(ctx, fallbackHost, n.Fallback)
+		}
+
+		tracker := &suspenseTracker{}
+		tracker.onReady = func(hasPending bool) {
+			if hasPending {
+				d.setChildren(anchor, []*domNode{fallbackHost})
+			} else {
+				d.setChildren(anchor, []*domNode{childHost})
+			}
+		}
+		susCtx := context.WithValue(ctx, suspenseCtxKey{}, tracker)
+		if n.Child != nil {
+			d.mountNode(susCtx, childHost, n.Child(susCtx))
+		}
+		tracker.mu.Lock()
+		hasPending := len(tracker.pending) > 0
+		tracker.mu.Unlock()
+		if hasPending {
+			d.setChildren(anchor, []*domNode{fallbackHost})
+		} else {
+			d.setChildren(anchor, []*domNode{childHost})
+		}
+
+	case *view.ErrorBoundaryNode:
+		if n == nil {
+			return
+		}
+		d.mountErrorBoundary(ctx, parent, n)
+
+	case *view.PortalNode:
+		if n == nil {
+			return
+		}
+		var target *domNode
+		if n.TargetSelector != "" {
+			id := strings.TrimPrefix(n.TargetSelector, "#")
+			target = d.findByID(id)
+		}
+		if target == nil {
+			target = newAnchorNode()
+			d.appendChild(parent, target)
+		}
+		if n.Child != nil {
+			d.mountNode(ctx, target, n.Child(ctx))
+		}
+
+	case *view.PortalSlotNode:
+		if n == nil || n.ID == "" {
+			return
+		}
+		el := &domNode{
+			kind: kindElement,
+			tag:  "div",
+			attrs: map[string]string{
+				"id":                  n.ID,
+				"data-fw-portal-slot": n.ID,
+			},
+		}
+		d.appendChild(parent, el)
+	}
+}
+
+func (d *TestDOM) mountErrorBoundary(ctx context.Context, parent *domNode, n *view.ErrorBoundaryNode) {
+	anchor := newAnchorNode()
+	d.appendChild(parent, anchor)
+
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+	var childOwner *rx.Owner
+
+	var mountChild func()
+	showFallback := func(err error) {
+		if childOwner != nil {
+			childOwner.Dispose()
+			childOwner = nil
+		}
+		d.clearChildren(anchor)
+		if n.Fallback != nil {
+			d.mountNode(ctx, anchor, n.Fallback(err, func() {
+				mountChild()
+			}))
+		}
+	}
+
+	mountChild = func() {
+		if childOwner != nil {
+			childOwner.Dispose()
+		}
+		d.clearChildren(anchor)
+		var childCtx context.Context
+		if parentOwner != nil {
+			childOwner = parentOwner.NewChild()
+			childCtx = rx.WithOwner(ctx, childOwner)
+		} else {
+			childCtx, childOwner = rx.NewRootContext(ctx)
+		}
+		var asyncErr error
+		childOwner.SetErrorHandler(func(err error) bool {
+			asyncErr = err
+			showFallback(err)
+			return true
+		})
+
+		var panicErr error
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					panicErr = &app.PanicError{Value: rec}
+				}
+			}()
+			if n.Child != nil {
+				d.mountNode(childCtx, anchor, n.Child(childCtx))
+			}
+		}()
+		if panicErr != nil && asyncErr == nil {
+			showFallback(panicErr)
+		}
+	}
+
+	mountChild()
+}
+
+type forRowState struct {
+	key    string
+	owner  *rx.Owner
+	anchor *domNode
+}
+
+func (d *TestDOM) mountFor(ctx context.Context, parent *domNode, n *view.ForNode) {
+	container := newAnchorNode()
+	d.appendChild(parent, container)
+	parentOwner, _ := rx.OwnerFromContext(ctx)
+
+	var active []*forRowState
+
+	rx.Watch(ctx, func(t *rx.Track) {
+		var rows []view.ForRow
+		if n.Rows != nil {
+			rows = n.Rows(t)
+		}
+
+		oldByKey := make(map[string]*forRowState, len(active))
+		for _, r := range active {
+			oldByKey[r.key] = r
+		}
+
+		newKeys := make(map[string]struct{}, len(rows))
+		for _, r := range rows {
+			newKeys[r.Key] = struct{}{}
+		}
+
+		// Dispose removed rows.
+		for _, oldRow := range active {
+			if _, keep := newKeys[oldRow.key]; !keep {
+				removeRow := func(row *forRowState) func() {
+					return func() {
+						row.owner.Dispose()
+					}
+				}(oldRow)
+				if n.OnRowExit != nil {
+					var firstEl *headlessHandle
+					d.mu.RLock()
+					for _, c := range oldRow.anchor.children {
+						if c.kind == kindElement {
+							firstEl = c.handle
+							break
+						}
+					}
+					d.mu.RUnlock()
+					if !n.OnRowExit(oldRow.key, firstEl, removeRow) {
+						removeRow()
+					}
+				} else {
+					removeRow()
+				}
+			}
+		}
+
+		if n.BeforeReorder != nil {
+			n.BeforeReorder()
+		}
+
+		nextActive := make([]*forRowState, 0, len(rows))
+		nextChildren := make([]*domNode, 0, len(rows))
+		type mountedNew struct {
+			key    string
+			handle *headlessHandle
+		}
+		var newlyMounted []mountedNew
+
+		for _, row := range rows {
+			if existing, ok := oldByKey[row.Key]; ok {
+				nextActive = append(nextActive, existing)
+				nextChildren = append(nextChildren, existing.anchor)
+				continue
+			}
+
+			var rowOwner *rx.Owner
+			var rowCtx context.Context
+			if parentOwner != nil {
+				rowOwner = parentOwner.NewChild()
+				rowCtx = rx.WithOwner(ctx, rowOwner)
+			} else {
+				rowCtx, rowOwner = rx.NewRootContext(ctx)
+			}
+			rowAnchor := newAnchorNode()
+			if row.Render != nil {
+				d.mountNode(rowCtx, rowAnchor, row.Render(rowCtx))
+			}
+			rs := &forRowState{
+				key:    row.Key,
+				owner:  rowOwner,
+				anchor: rowAnchor,
+			}
+			nextActive = append(nextActive, rs)
+			nextChildren = append(nextChildren, rowAnchor)
+
+			if n.OnRowMount != nil {
+				d.mu.RLock()
+				for _, c := range rowAnchor.children {
+					if c.kind == kindElement {
+						newlyMounted = append(newlyMounted, mountedNew{key: row.Key, handle: c.handle})
+						break
+					}
+				}
+				d.mu.RUnlock()
+			}
+		}
+
+		active = nextActive
+		d.setChildren(container, nextChildren)
+
+		if n.AfterReorder != nil {
+			n.AfterReorder()
+		}
+		for _, m := range newlyMounted {
+			n.OnRowMount(m.key, m.handle)
+		}
+	})
+}
+
+func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.ElementNode) {
+	node := &domNode{
+		kind:    kindElement,
+		tag:     strings.ToLower(el.Tag),
+		attrs:   make(map[string]string),
+		bools:   make(map[string]bool),
+		cssVars: make(map[string]string),
+		events:  make(map[string][]view.EventHandler),
+	}
+	node.handle = &headlessHandle{dom: d, el: node}
+
+	var (
+		children   []view.Node
+		refs       []view.RefBinding
+		mountHooks []view.MountHook
+	)
+
+	addClass := func(cls string) {
+		for _, c := range strings.Fields(cls) {
+			if c != "" && !slices.Contains(node.classes, c) {
+				node.classes = append(node.classes, c)
+			}
+		}
+	}
+	removeClass := func(cls string) {
+		for _, c := range strings.Fields(cls) {
+			node.classes = slices.DeleteFunc(node.classes, func(x string) bool { return x == c })
+		}
+	}
+
+	for _, item := range el.Items {
+		if item == nil {
+			continue
+		}
+		switch it := item.(type) {
+		case view.Attr:
+			if sanitize.IsBlockedAttr(it.Name) {
+				continue
+			}
+			val := it.Value
+			if !it.BypassURLSanitize && sanitize.IsURLAttr(it.Name) {
+				val, _ = sanitize.URL(val)
+			}
+			if strings.EqualFold(it.Name, "class") {
+				addClass(val)
+				continue
+			}
+			if it.Bool {
+				if it.Set {
+					node.bools[it.Name] = true
+				}
+				continue
+			}
+			if it.Set {
+				node.attrs[it.Name] = val
+				if it.Name == "value" {
+					node.value = val
+					node.hasValue = true
+				}
+			}
+
+		case view.DynamicAttr:
+			if sanitize.IsBlockedAttr(it.Name) || it.Eval == nil {
+				continue
+			}
+			name := it.Name
+			eval := it.Eval
+			rx.Watch(ctx, func(t *rx.Track) {
+				val := eval(t)
+				if sanitize.IsURLAttr(name) {
+					val, _ = sanitize.URL(val)
+				}
+				d.mu.Lock()
+				if strings.EqualFold(name, "class") {
+					node.classes = nil
+					addClass(val)
+				} else if val == "" {
+					delete(node.attrs, name)
+				} else {
+					node.attrs[name] = val
+					if name == "value" {
+						node.value = val
+						node.hasValue = true
+					}
+				}
+				d.mu.Unlock()
+			})
+
+		case view.DynamicBoolAttr:
+			if sanitize.IsBlockedAttr(it.Name) || it.Eval == nil {
+				continue
+			}
+			name := it.Name
+			eval := it.Eval
+			rx.Watch(ctx, func(t *rx.Track) {
+				on := eval(t)
+				d.mu.Lock()
+				if on {
+					node.bools[name] = true
+				} else {
+					delete(node.bools, name)
+				}
+				d.mu.Unlock()
+			})
+
+		case view.BindValueItem:
+			cp := it
+			node.bindVal = &cp
+			if cp.Read != nil {
+				rx.Watch(ctx, func(t *rx.Track) {
+					v := cp.Read(t)
+					d.mu.Lock()
+					node.value = v
+					node.hasValue = true
+					node.attrs["value"] = v
+					d.mu.Unlock()
+				})
+			}
+
+		case view.BindCheckedItem:
+			cp := it
+			node.bindChk = &cp
+			if cp.Read != nil {
+				rx.Watch(ctx, func(t *rx.Track) {
+					chk := cp.Read(t)
+					d.mu.Lock()
+					node.checked = chk
+					if chk {
+						node.bools["checked"] = true
+					} else {
+						delete(node.bools, "checked")
+					}
+					d.mu.Unlock()
+				})
+			}
+
+		case view.BindSelectItem:
+			cp := it
+			node.bindSel = &cp
+			if cp.Read != nil {
+				rx.Watch(ctx, func(t *rx.Track) {
+					v := cp.Read(t)
+					d.mu.Lock()
+					node.value = v
+					node.hasValue = true
+					d.mu.Unlock()
+				})
+			}
+
+		case view.BindFilesItem:
+			cp := it
+			node.bindFile = &cp
+
+		case view.StyleItem:
+			if cls := it.StyleClassName(); cls != "" {
+				addClass(cls)
+			}
+
+		case view.DynamicStyleItem:
+			if it.When != nil && it.ClassName != "" {
+				cls := it.ClassName
+				when := it.When
+				rx.Watch(ctx, func(t *rx.Track) {
+					on := when(t)
+					d.mu.Lock()
+					if on {
+						addClass(cls)
+					} else {
+						removeClass(cls)
+					}
+					d.mu.Unlock()
+				})
+			}
+
+		case view.DynamicCSSVarItem:
+			if it.Eval != nil && it.VarName != "" {
+				name := it.VarName
+				eval := it.Eval
+				rx.Watch(ctx, func(t *rx.Track) {
+					v := eval(t)
+					d.mu.Lock()
+					node.cssVars[name] = v
+					d.mu.Unlock()
+				})
+			}
+
+		case view.ExternalClassItem:
+			if it.ClassName != "" {
+				addClass(it.ClassName)
+			}
+
+		case view.EventHandler:
+			ev := strings.ToLower(it.Event)
+			node.events[ev] = append(node.events[ev], it)
+
+		case view.RefBinding:
+			refs = append(refs, it)
+
+		case view.MountHook:
+			mountHooks = append(mountHooks, it)
+
+		case view.HeadDirective:
+			d.applyHeadDirective(it, ctx)
+
+		case view.Node:
+			children = append(children, it)
+		}
+	}
+
+	d.appendChild(parent, node)
+
+	for _, child := range children {
+		d.mountNode(ctx, node, child)
+	}
+
+	for _, ref := range refs {
+		if ref.Bind != nil {
+			ref.Bind(node.handle)
+		}
+	}
+	for _, mh := range mountHooks {
+		if mh.Fn != nil {
+			fn := mh.Fn
+			rx.Effect(ctx, func(effCtx context.Context, _ *rx.Track) {
+				fn(effCtx, node.handle)
+			})
+		}
+	}
+}
+
+func (d *TestDOM) findByID(id string) *domNode {
+	if id == "" {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return findNodeDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && n.attrs["id"] == id
+	})
+}
+
+func findNodeDFS(n *domNode, pred func(*domNode) bool) *domNode {
+	if n == nil {
+		return nil
+	}
+	if pred(n) {
+		return n
+	}
+	for _, c := range n.children {
+		if found := findNodeDFS(c, pred); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func collectNodesDFS(n *domNode, pred func(*domNode) bool, out *[]*domNode) {
+	if n == nil {
+		return
+	}
+	if pred(n) {
+		*out = append(*out, n)
+	}
+	for _, c := range n.children {
+		collectNodesDFS(c, pred, out)
+	}
+}
+
+func nodeText(n *domNode) string {
+	if n == nil {
+		return ""
+	}
+	var b strings.Builder
+	writeNodeText(n, &b)
+	return b.String()
+}
+
+func writeNodeText(n *domNode, b *strings.Builder) {
+	if n == nil {
+		return
+	}
+	switch n.kind {
+	case kindText:
+		b.WriteString(n.text)
+	case kindElement, kindRoot, kindAnchor:
+		for _, c := range n.children {
+			writeNodeText(c, b)
+		}
+	}
+}
+
+func isVoidHTMLTag(tag string) bool {
+	switch tag {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input",
+		"link", "meta", "param", "source", "track", "wbr":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeNodeHTML(n *domNode, b *strings.Builder) {
+	if n == nil {
+		return
+	}
+	switch n.kind {
+	case kindText:
+		b.WriteString(html.EscapeString(n.text))
+	case kindComment:
+		b.WriteString("<!--")
+		b.WriteString(n.text)
+		b.WriteString("-->")
+	case kindRoot, kindAnchor:
+		for _, c := range n.children {
+			writeNodeHTML(c, b)
+		}
+	case kindElement:
+		b.WriteByte('<')
+		b.WriteString(n.tag)
+		if len(n.classes) > 0 {
+			b.WriteString(` class="`)
+			b.WriteString(html.EscapeString(strings.Join(n.classes, " ")))
+			b.WriteByte('"')
+		}
+		if len(n.attrs) > 0 {
+			keys := make([]string, 0, len(n.attrs))
+			for k := range n.attrs {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				b.WriteByte(' ')
+				b.WriteString(k)
+				b.WriteString(`="`)
+				b.WriteString(html.EscapeString(n.attrs[k]))
+				b.WriteByte('"')
+			}
+		}
+		if len(n.bools) > 0 {
+			keys := make([]string, 0, len(n.bools))
+			for k, on := range n.bools {
+				if on {
+					keys = append(keys, k)
+				}
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				b.WriteByte(' ')
+				b.WriteString(k)
+			}
+		}
+		b.WriteByte('>')
+		if isVoidHTMLTag(n.tag) {
+			return
+		}
+		for _, c := range n.children {
+			writeNodeHTML(c, b)
+		}
+		if n.tag == "textarea" && n.hasValue && len(n.children) == 0 {
+			b.WriteString(html.EscapeString(n.value))
+		}
+		b.WriteString("</")
+		b.WriteString(n.tag)
+		b.WriteByte('>')
+	}
+}
+
+// HTML returns the serialized inner HTML of the mounted headless DOM.
+func (d *TestDOM) HTML() string {
+	if d == nil {
+		return ""
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var b strings.Builder
+	writeNodeHTML(d.root, &b)
+	return b.String()
+}
+
+// Text returns the concatenated text content of the mounted headless DOM.
+func (d *TestDOM) Text() string {
+	if d == nil {
+		return ""
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return nodeText(d.root)
+}
+
+func implicitRole(n *domNode) string {
+	if n == nil || n.kind != kindElement {
+		return ""
+	}
+	if r, ok := n.attrs["role"]; ok && r != "" {
+		return r
+	}
+	switch n.tag {
+	case "button":
+		return "button"
+	case "a":
+		if _, hasHref := n.attrs["href"]; hasHref {
+			return "link"
+		}
+	case "input":
+		typ := strings.ToLower(n.attrs["type"])
+		switch typ {
+		case "", "text", "email", "password", "search", "tel", "url":
+			return "textbox"
+		case "checkbox":
+			return "checkbox"
+		case "radio":
+			return "radio"
+		case "number":
+			return "spinbutton"
+		case "range":
+			return "slider"
+		case "submit", "button", "reset":
+			return "button"
+		}
+	case "textarea":
+		return "textbox"
+	case "select":
+		return "combobox"
+	case "h1", "h2", "h3", "h4", "h5", "h6":
+		return "heading"
+	case "main":
+		return "main"
+	case "nav":
+		return "navigation"
+	case "dialog":
+		return "dialog"
+	case "ul", "ol":
+		return "list"
+	case "li":
+		return "listitem"
+	case "form":
+		return "form"
+	case "img":
+		return "img"
+	}
+	return ""
+}
+
+func accessibleNameLocked(root, n *domNode) string {
+	if n == nil {
+		return ""
+	}
+	if lbl := strings.TrimSpace(n.attrs["aria-label"]); lbl != "" {
+		return lbl
+	}
+	if id := n.attrs["id"]; id != "" && root != nil {
+		lblNode := findNodeDFS(root, func(cand *domNode) bool {
+			return cand.kind == kindElement && cand.tag == "label" && cand.attrs["for"] == id
+		})
+		if lblNode != nil {
+			return strings.TrimSpace(nodeText(lblNode))
+		}
+	}
+	for p := n.parent; p != nil; p = p.parent {
+		if p.kind == kindElement && p.tag == "label" {
+			return strings.TrimSpace(nodeText(p))
+		}
+	}
+	if n.tag == "img" {
+		return strings.TrimSpace(n.attrs["alt"])
+	}
+	return strings.TrimSpace(nodeText(n))
+}
+
+// ByRole finds the first element matching the ARIA or semantic HTML role and
+// optional accessible name.
+func (d *TestDOM) ByRole(role string, name ...string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "role " + role}
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	wantName := ""
+	hasName := len(name) > 0 && name[0] != ""
+	if hasName {
+		wantName = name[0]
+	}
+
+	found := findNodeDFS(d.root, func(n *domNode) bool {
+		if n.kind != kindElement || implicitRole(n) != role {
+			return false
+		}
+		if !hasName {
+			return true
+		}
+		return accessibleNameLocked(d.root, n) == wantName
+	})
+
+	desc := fmt.Sprintf("role=%q", role)
+	if hasName {
+		desc = fmt.Sprintf("role=%q name=%q", role, wantName)
+	}
+	return &TestEl{t: d.t, dom: d, node: found, desc: desc}
+}
+
+// ByTestID finds the first element with data-testid equal to id.
+func (d *TestDOM) ByTestID(id string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "testid " + id}
+	}
+	d.mu.RLock()
+	found := findNodeDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && n.attrs["data-testid"] == id
+	})
+	d.mu.RUnlock()
+	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("data-testid=%q", id)}
+}
+
+// ByLabel finds the form control associated with label via <label for="id">,
+// wrapped <label><input></label>, or aria-label.
+func (d *TestDOM) ByLabel(label string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "label " + label}
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	var found *domNode
+	// 1. <label for="id"> or wrapped <label>
+	lblNode := findNodeDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && n.tag == "label" && strings.TrimSpace(nodeText(n)) == label
+	})
+	if lblNode != nil {
+		if forID := lblNode.attrs["for"]; forID != "" {
+			found = findNodeDFS(d.root, func(n *domNode) bool {
+				return n.kind == kindElement && n.attrs["id"] == forID
+			})
+		}
+		if found == nil {
+			found = findNodeDFS(lblNode, func(n *domNode) bool {
+				return n.kind == kindElement && (n.tag == "input" || n.tag == "textarea" || n.tag == "select" || n.tag == "button")
+			})
+		}
+	}
+	// 2. aria-label fallback
+	if found == nil {
+		found = findNodeDFS(d.root, func(n *domNode) bool {
+			return n.kind == kindElement && strings.TrimSpace(n.attrs["aria-label"]) == label
+		})
+	}
+	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("label=%q", label)}
+}
+
+// ByText finds the most specific element whose trimmed text equals text
+// (falling back to substring match if no exact match exists).
+func (d *TestDOM) ByText(text string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "text " + text}
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	var exact, partial []*domNode
+	collectNodesDFS(d.root, func(n *domNode) bool {
+		if n.kind != kindElement {
+			return false
+		}
+		trimmed := strings.TrimSpace(nodeText(n))
+		if trimmed == text {
+			exact = append(exact, n)
+			return false
+		}
+		if strings.Contains(trimmed, text) {
+			partial = append(partial, n)
+		}
+		return false
+	}, &[]*domNode{})
+
+	var found *domNode
+	if len(exact) > 0 {
+		// Deepest match (last in pre-order DFS among equal-text ancestors).
+		found = exact[len(exact)-1]
+	} else if len(partial) > 0 {
+		found = partial[len(partial)-1]
+	}
+	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("text=%q", text)}
+}
+
+// QueryAll returns all elements matching a simple selector (#id, .class,
+// [attr], [attr=val], tag) or ARIA/semantic role.
+func (d *TestDOM) QueryAll(selectorOrRole string) []*TestEl {
+	d.t.Helper()
+	if d == nil || selectorOrRole == "" {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	var matches []*domNode
+	collectNodesDFS(d.root, func(n *domNode) bool {
+		if n.kind != kindElement {
+			return false
+		}
+		return matchSelectorOrRole(n, selectorOrRole)
+	}, &matches)
+
+	out := make([]*TestEl, len(matches))
+	for i, m := range matches {
+		out[i] = &TestEl{t: d.t, dom: d, node: m, desc: selectorOrRole}
+	}
+	return out
+}
+
+func matchSelectorOrRole(n *domNode, q string) bool {
+	switch {
+	case strings.HasPrefix(q, "#"):
+		return n.attrs["id"] == q[1:]
+	case strings.HasPrefix(q, "."):
+		return slices.Contains(n.classes, q[1:])
+	case strings.HasPrefix(q, "[") && strings.HasSuffix(q, "]"):
+		inner := q[1 : len(q)-1]
+		if k, v, ok := strings.Cut(inner, "="); ok {
+			v = strings.Trim(v, `"'`)
+			return n.attrs[k] == v
+		}
+		if _, ok := n.attrs[inner]; ok {
+			return true
+		}
+		return n.bools[inner]
+	default:
+		return n.tag == strings.ToLower(q) || implicitRole(n) == q
+	}
+}
+
+// TestEl wraps a queried headless DOM element for assertions and interactions.
+type TestEl struct {
+	t    testing.TB
+	dom  *TestDOM
+	node *domNode
+	desc string
+}
+
+func (e *TestEl) mustExist(op string) {
+	e.t.Helper()
+	if e == nil || e.node == nil {
+		if e != nil && e.t != nil {
+			e.t.Fatalf("testkit: %s on missing element (%s)", op, e.desc)
+		}
+	}
+}
+
+// Exists reports whether the queried element was found in the DOM.
+func (e *TestEl) Exists() bool {
+	return e != nil && e.node != nil
+}
+
+// Text returns the element's text content.
+func (e *TestEl) Text() string {
+	if !e.Exists() {
+		return ""
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	return nodeText(e.node)
+}
+
+// Attr returns the named attribute value and whether it is present.
+func (e *TestEl) Attr(name string) (string, bool) {
+	if !e.Exists() {
+		return "", false
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	if strings.EqualFold(name, "class") {
+		if len(e.node.classes) == 0 {
+			return "", false
+		}
+		return strings.Join(e.node.classes, " "), true
+	}
+	if v, ok := e.node.attrs[name]; ok {
+		return v, true
+	}
+	if e.node.bools[name] {
+		return "", true
+	}
+	return "", false
+}
+
+// HasClass reports whether the element has CSS class cls.
+func (e *TestEl) HasClass(cls string) bool {
+	if !e.Exists() {
+		return false
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	return slices.Contains(e.node.classes, cls)
+}
+
+// Value returns the current value of an input, textarea, or select element.
+func (e *TestEl) Value() string {
+	if !e.Exists() {
+		return ""
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	if e.node.hasValue {
+		return e.node.value
+	}
+	return e.node.attrs["value"]
+}
+
+// Checked returns the current checked state of a checkbox or radio input.
+func (e *TestEl) Checked() bool {
+	if !e.Exists() {
+		return false
+	}
+	e.dom.mu.RLock()
+	defer e.dom.mu.RUnlock()
+	return e.node.checked || e.node.bools["checked"]
+}
+
+func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool) {
+	var stopped bool
+	data.PreventFn = func() {
+		prevented = true
+		data.DefaultPrevented = true
+	}
+	data.StopFn = func() {
+		stopped = true
+	}
+
+	e.dom.mu.RLock()
+	var chain []*domNode
+	for cur := e.node; cur != nil; cur = cur.parent {
+		if cur.kind == kindElement {
+			chain = append(chain, cur)
+		}
+	}
+	e.dom.mu.RUnlock()
+
+	for _, target := range chain {
+		e.dom.mu.RLock()
+		handlers := append([]view.EventHandler(nil), target.events[name]...)
+		e.dom.mu.RUnlock()
+
+		for _, hnd := range handlers {
+			if hnd.Prevent {
+				prevented = true
+				data.DefaultPrevented = true
+			}
+			if hnd.Stop {
+				stopped = true
+			}
+			if hnd.Fn != nil {
+				hnd.Fn(data)
+			}
+		}
+		if stopped {
+			break
+		}
+	}
+	return prevented
+}
+
+// Click dispatches a click event on the element (toggling checkboxes or
+// submitting enclosing forms when appropriate) and flushes reactive updates.
+func (e *TestEl) Click() {
+	e.t.Helper()
+	e.mustExist("Click")
+
+	e.dom.mu.RLock()
+	tag := e.node.tag
+	typ := strings.ToLower(e.node.attrs["type"])
+	disabled := e.node.bools["disabled"]
+	checked := e.node.checked
+	chkBind := e.node.bindChk
+	var formNode *domNode
+	if tag == "button" && (typ == "" || typ == "submit") {
+		for p := e.node.parent; p != nil; p = p.parent {
+			if p.kind == kindElement && p.tag == "form" {
+				formNode = p
+				break
+			}
+		}
+	}
+	e.dom.mu.RUnlock()
+
+	if disabled {
+		return
+	}
+
+	prevented := e.dispatchEvent("click", view.EventData{})
+
+	if tag == "input" && typ == "checkbox" && !prevented {
+		next := !checked
+		e.dom.mu.Lock()
+		e.node.checked = next
+		if next {
+			e.node.bools["checked"] = true
+		} else {
+			delete(e.node.bools, "checked")
+		}
+		e.dom.mu.Unlock()
+		if chkBind != nil && chkBind.Write != nil {
+			chkBind.Write(next)
+		}
+		e.dispatchEvent("change", view.EventData{Checked: next})
+	}
+
+	if formNode != nil && !prevented {
+		formEl := &TestEl{t: e.t, dom: e.dom, node: formNode, desc: "form"}
+		formEl.dispatchEvent("submit", view.EventData{})
+	}
+
+	e.dom.Flush()
+}
+
+// Input updates the element's value, invokes BindValueItem.Write if present,
+// dispatches an input event, and flushes reactive updates.
+func (e *TestEl) Input(val string) {
+	e.t.Helper()
+	e.mustExist("Input")
+
+	e.dom.mu.Lock()
+	e.node.value = val
+	e.node.hasValue = true
+	e.node.attrs["value"] = val
+	bv := e.node.bindVal
+	e.dom.mu.Unlock()
+
+	if bv != nil && bv.Write != nil {
+		bv.Write(val)
+	}
+	e.dispatchEvent("input", view.EventData{Value: val})
+	e.dom.Flush()
+}
+
+// Change updates the element's value, invokes BindValueItem/BindSelectItem
+// Write if present, dispatches a change event, and flushes reactive updates.
+func (e *TestEl) Change(val string) {
+	e.t.Helper()
+	e.mustExist("Change")
+
+	e.dom.mu.Lock()
+	e.node.value = val
+	e.node.hasValue = true
+	e.node.attrs["value"] = val
+	bv := e.node.bindVal
+	bs := e.node.bindSel
+	e.dom.mu.Unlock()
+
+	if bv != nil && bv.Write != nil {
+		bv.Write(val)
+	}
+	if bs != nil && bs.Write != nil {
+		bs.Write(val)
+	}
+	e.dispatchEvent("change", view.EventData{Value: val})
+	e.dom.Flush()
+}
+
+// Check sets the checkbox/radio checked state, invokes BindCheckedItem.Write,
+// dispatches a change event, and flushes reactive updates.
+func (e *TestEl) Check(checked bool) {
+	e.t.Helper()
+	e.mustExist("Check")
+
+	e.dom.mu.Lock()
+	e.node.checked = checked
+	if checked {
+		e.node.bools["checked"] = true
+	} else {
+		delete(e.node.bools, "checked")
+	}
+	bc := e.node.bindChk
+	e.dom.mu.Unlock()
+
+	if bc != nil && bc.Write != nil {
+		bc.Write(checked)
+	}
+	e.dispatchEvent("change", view.EventData{Checked: checked})
+	e.dom.Flush()
+}
+
+// Submit dispatches a submit event on the element (or its enclosing form) and
+// flushes reactive updates.
+func (e *TestEl) Submit() {
+	e.t.Helper()
+	e.mustExist("Submit")
+
+	target := e
+	e.dom.mu.RLock()
+	if e.node.tag != "form" {
+		for p := e.node.parent; p != nil; p = p.parent {
+			if p.kind == kindElement && p.tag == "form" {
+				target = &TestEl{t: e.t, dom: e.dom, node: p, desc: "form"}
+				break
+			}
+		}
+	}
+	e.dom.mu.RUnlock()
+
+	target.dispatchEvent("submit", view.EventData{})
+	e.dom.Flush()
+}
+
+// KeyDown dispatches a keydown event with key and flushes reactive updates.
+func (e *TestEl) KeyDown(key string) {
+	e.t.Helper()
+	e.mustExist("KeyDown")
+
+	e.dispatchEvent("keydown", view.EventData{Key: key})
+	e.dom.Flush()
+}
+
+// parseHTMLFragment parses an HTML5 fragment into headless domNodes (handling
+// void tags, comments, attributes, and text).
+func parseHTMLFragment(raw string) []*domNode {
+	root := &domNode{kind: kindRoot}
+	stack := []*domNode{root}
+	i := 0
+	n := len(raw)
+
+	appendToTop := func(child *domNode) {
+		top := stack[len(stack)-1]
+		child.parent = top
+		top.children = append(top.children, child)
+	}
+
+	for i < n {
+		if raw[i] != '<' {
+			next := strings.IndexByte(raw[i:], '<')
+			if next < 0 {
+				text := html.UnescapeString(raw[i:])
+				if text != "" {
+					appendToTop(&domNode{kind: kindText, text: text})
+				}
+				break
+			}
+			if next > 0 {
+				text := html.UnescapeString(raw[i : i+next])
+				if text != "" {
+					appendToTop(&domNode{kind: kindText, text: text})
+				}
+				i += next
+				continue
+			}
+		}
+
+		// Comment <!-- ... -->
+		if strings.HasPrefix(raw[i:], "<!--") {
+			end := strings.Index(raw[i+4:], "-->")
+			if end < 0 {
+				appendToTop(&domNode{kind: kindComment, text: raw[i+4:]})
+				break
+			}
+			appendToTop(&domNode{kind: kindComment, text: raw[i+4 : i+4+end]})
+			i += 4 + end + 3
+			continue
+		}
+
+		// DOCTYPE or processing instruction
+		if strings.HasPrefix(raw[i:], "<!") || strings.HasPrefix(raw[i:], "<?") {
+			end := strings.IndexByte(raw[i:], '>')
+			if end < 0 {
+				break
+			}
+			i += end + 1
+			continue
+		}
+
+		// Closing tag </tag>
+		if strings.HasPrefix(raw[i:], "</") {
+			end := strings.IndexByte(raw[i:], '>')
+			if end < 0 {
+				break
+			}
+			tag := strings.ToLower(strings.TrimSpace(raw[i+2 : i+end]))
+			for idx := len(stack) - 1; idx >= 1; idx-- {
+				if stack[idx].tag == tag {
+					stack = stack[:idx]
+					break
+				}
+			}
+			i += end + 1
+			continue
+		}
+
+		// Opening tag <tag ...>
+		tagEnd := findTagEnd(raw, i+1)
+		if tagEnd < 0 {
+			break
+		}
+		tagContent := raw[i+1 : tagEnd]
+		selfClosing := false
+		if strings.HasSuffix(tagContent, "/") {
+			selfClosing = true
+			tagContent = strings.TrimSpace(tagContent[:len(tagContent)-1])
+		}
+		tagName, attrs, bools, classes := parseTagAndAttrs(tagContent)
+		i = tagEnd + 1
+		if tagName == "" {
+			continue
+		}
+
+		el := &domNode{
+			kind:    kindElement,
+			tag:     tagName,
+			attrs:   attrs,
+			bools:   bools,
+			classes: classes,
+			cssVars: make(map[string]string),
+			events:  make(map[string][]view.EventHandler),
+			scope:   attrs["data-fw"],
+		}
+		if v, ok := attrs["value"]; ok {
+			el.value = v
+			el.hasValue = true
+		}
+		if bools["checked"] {
+			el.checked = true
+		}
+		appendToTop(el)
+
+		if selfClosing || isVoidHTMLTag(tagName) {
+			continue
+		}
+
+		if tagName == "script" || tagName == "style" || tagName == "textarea" || tagName == "title" {
+			closeTag := "</" + tagName
+			closeIdx := indexCaseInsensitive(raw[i:], closeTag)
+			if closeIdx >= 0 {
+				content := raw[i : i+closeIdx]
+				if tagName == "textarea" || tagName == "title" {
+					content = html.UnescapeString(content)
+				}
+				if content != "" {
+					el.children = append(el.children, &domNode{kind: kindText, text: content, parent: el})
+					if tagName == "textarea" {
+						el.value = content
+						el.hasValue = true
+					}
+				}
+				gt := strings.IndexByte(raw[i+closeIdx:], '>')
+				if gt >= 0 {
+					i += closeIdx + gt + 1
+				} else {
+					i = n
+				}
+				continue
+			}
+		}
+
+		stack = append(stack, el)
+	}
+
+	for _, c := range root.children {
+		c.parent = nil
+	}
+	return root.children
+}
+
+func findTagEnd(raw string, start int) int {
+	var quote byte
+	for i := start; i < len(raw); i++ {
+		c := raw[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if c == '>' {
+			return i
+		}
+	}
+	return -1
+}
+
+func indexCaseInsensitive(s, sub string) int {
+	if len(sub) == 0 {
+		return 0
+	}
+	ls := strings.ToLower(s)
+	return strings.Index(ls, strings.ToLower(sub))
+}
+
+func parseTagAndAttrs(src string) (tag string, attrs map[string]string, bools map[string]bool, classes []string) {
+	attrs = make(map[string]string)
+	bools = make(map[string]bool)
+
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return "", attrs, bools, nil
+	}
+
+	i := 0
+	for i < len(src) && !isSpace(src[i]) {
+		i++
+	}
+	tag = strings.ToLower(src[:i])
+
+	for i < len(src) {
+		for i < len(src) && isSpace(src[i]) {
+			i++
+		}
+		if i >= len(src) {
+			break
+		}
+		kStart := i
+		for i < len(src) && !isSpace(src[i]) && src[i] != '=' {
+			i++
+		}
+		name := strings.ToLower(src[kStart:i])
+		for i < len(src) && isSpace(src[i]) {
+			i++
+		}
+		if i < len(src) && src[i] == '=' {
+			i++
+			for i < len(src) && isSpace(src[i]) {
+				i++
+			}
+			var val string
+			if i < len(src) && (src[i] == '"' || src[i] == '\'') {
+				q := src[i]
+				i++
+				vStart := i
+				for i < len(src) && src[i] != q {
+					i++
+				}
+				val = html.UnescapeString(src[vStart:i])
+				if i < len(src) {
+					i++
+				}
+			} else {
+				vStart := i
+				for i < len(src) && !isSpace(src[i]) {
+					i++
+				}
+				val = html.UnescapeString(src[vStart:i])
+			}
+			if name == "class" {
+				for _, c := range strings.Fields(val) {
+					if c != "" && !slices.Contains(classes, c) {
+						classes = append(classes, c)
+					}
+				}
+			} else if name != "" {
+				attrs[name] = val
+			}
+		} else if name != "" {
+			bools[name] = true
+		}
+	}
+	return tag, attrs, bools, classes
+}
+
+func isSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}

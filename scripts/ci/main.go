@@ -1,0 +1,1047 @@
+//go:build !js || !wasm
+
+// Command ci provides cross-platform, shell-independent CI checks and summary
+// reporters for GoWebFrameWerks using only the Go standard library.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	miB               = 1024 * 1024
+	maxCounterRawSize = 45 * miB / 10   // 4.50 MiB
+	maxCounterGzSize  = 135 * miB / 100 // 1.35 MiB
+)
+
+// strictSemVerRE validates SemVer 2.0.0 (major.minor.patch[-prerelease][+build])
+// without a leading "v" and without leading zeroes on numeric core components.
+var strictSemVerRE = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$`)
+
+var wasmDepsPackages = []string{
+	"./sanitize",
+	"./internal/errcode",
+	"./internal/devhook",
+	"./internal/view",
+	"./rx",
+	"./h",
+	"./css",
+	"./head",
+	"./validate",
+	"./i18n",
+	"./flags",
+	"./devtools",
+	"./router",
+	"./rpc",
+	"./rpc/grpcws",
+	"./parallel",
+	"./app",
+	"./a11y",
+	"./anim",
+	"./virtual",
+	"./web/cache",
+	"./web/crypto",
+	"./web/intl",
+	"./web/workers",
+	"./web/graphics",
+	"./web/realtime",
+	"./web/device",
+	"./web/storage",
+	"./web/storage/idb",
+	"./web/pwa",
+	"./web/observers",
+}
+
+var wasmTestPackages = []string{
+	"./sanitize",
+	"./internal/errcode",
+	"./internal/devhook",
+	"./internal/view",
+	"./rx",
+	"./h",
+	"./css",
+	"./head",
+	"./validate",
+	"./i18n",
+	"./flags",
+	"./devtools",
+	"./router",
+	"./rpc/grpcws",
+	"./a11y",
+	"./anim",
+	"./virtual",
+	"./parallel",
+	"./web/crypto",
+	"./web/intl",
+}
+
+var bannedWasmDeps = []string{
+	"reflect",
+	"fmt",
+	"regexp",
+	"net/http",
+	"encoding/json",
+	"encoding/json/v2",
+	"html/template",
+	"log/slog",
+	"database/sql",
+}
+
+// wasmDepAllowances documents intentional, narrow per-package exceptions on
+// GOOS=js GOARCH=wasm. Specifically, github.com/monstercameron/GoWebFrameWerks/rpc uses encoding/json for
+// typed RPC payloads (which transitively imports encoding/json/v2, fmt, and
+// reflect in Go 1.27), while all other 30 core/web packages must have zero
+// banned imports.
+var wasmDepAllowances = map[string]map[string]bool{
+	"github.com/monstercameron/GoWebFrameWerks/rpc": {
+		"encoding/json":    true,
+		"encoding/json/v2": true,
+		"fmt":              true,
+		"reflect":          true,
+	},
+}
+
+func main() {
+	if err := runCLI(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "ci error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runCLI(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return errors.New("missing subcommand")
+	}
+
+	sub := args[0]
+	rest := args[1:]
+
+	switch sub {
+	case "hygiene":
+		return cmdHygiene(rest, stdout)
+	case "wasm-deps":
+		return cmdWasmDeps(rest, stdout)
+	case "wasm-test":
+		return cmdWasmTest(rest, stdout, stderr)
+	case "wasm-examples":
+		return cmdWasmExamples(rest, stdout)
+	case "coverage":
+		return cmdCoverage(rest, stdout)
+	case "verify-tag":
+		return cmdVerifyTag(rest, stdout)
+	case "bench-report":
+		return cmdBenchReport(rest, stdout)
+	case "-h", "--help", "help":
+		printUsage(stdout)
+		return nil
+	default:
+		printUsage(stderr)
+		return fmt.Errorf("unknown subcommand %q", sub)
+	}
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, `Usage: go run ./scripts/ci <subcommand> [flags]
+
+Subcommands:
+  hygiene        Check gofmt, VERSION SemVer, zero-dep root go.mod, and stray root files
+  wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
+  wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
+  wasm-examples  Build all 10 examples/*/client for js/wasm and enforce size ceilings
+  coverage       Parse a Go coverprofile and enforce minimum statement coverage
+  verify-tag     Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
+  bench-report   Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates`)
+}
+
+// --- hygiene ---
+
+func cmdHygiene(args []string, stdout io.Writer) error {
+	fsFlags := flag.NewFlagSet("hygiene", flag.ContinueOnError)
+	rootFlag := fsFlags.String("root", ".", "repository root directory")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	rootDir, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		return err
+	}
+
+	var failures []string
+
+	unformatted, err := checkGofmt(rootDir)
+	if err != nil {
+		return err
+	}
+	if len(unformatted) > 0 {
+		failures = append(failures, fmt.Sprintf("unformatted Go files (%d): %s", len(unformatted), strings.Join(unformatted, ", ")))
+	}
+
+	ver, err := readAndValidateVersion(rootDir)
+	if err != nil {
+		failures = append(failures, err.Error())
+	} else {
+		fmt.Fprintf(stdout, "VERSION: %s (valid SemVer 2.0.0)\n", ver)
+	}
+
+	extReqs, err := checkRootGoModZeroDeps(filepath.Join(rootDir, "go.mod"))
+	if err != nil {
+		failures = append(failures, err.Error())
+	} else if len(extReqs) > 0 {
+		failures = append(failures, fmt.Sprintf("root go.mod must have 0 external dependencies, found: %s", strings.Join(extReqs, ", ")))
+	} else {
+		fmt.Fprintln(stdout, "go.mod: 0 external dependencies")
+	}
+
+	stray, err := findStrayRootFiles(rootDir)
+	if err != nil {
+		return err
+	}
+	if len(stray) > 0 {
+		failures = append(failures, fmt.Sprintf("stray files in repo root: %s", strings.Join(stray, ", ")))
+	} else {
+		fmt.Fprintln(stdout, "root tree: 0 stray artifacts")
+	}
+
+	if len(failures) > 0 {
+		return errors.New(strings.Join(failures, "; "))
+	}
+	fmt.Fprintln(stdout, "hygiene: PASS")
+	return nil
+}
+
+func checkGofmt(rootDir string) ([]string, error) {
+	var goFiles []string
+	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "vendor", "dist", ".fw":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".go") {
+			rel, err := filepath.Rel(rootDir, p)
+			if err != nil {
+				return err
+			}
+			goFiles = append(goFiles, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk Go files: %w", err)
+	}
+	sort.Strings(goFiles)
+
+	var unformatted []string
+	const batchSize = 100
+	for i := 0; i < len(goFiles); i += batchSize {
+		end := i + batchSize
+		if end > len(goFiles) {
+			end = len(goFiles)
+		}
+		args := append([]string{"-l"}, goFiles[i:end]...)
+		cmd := exec.Command("gofmt", args...)
+		cmd.Dir = rootDir
+		var out bytes.Buffer
+		var errBuf bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &errBuf
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("gofmt -l: %w: %s", err, strings.TrimSpace(errBuf.String()))
+		}
+		for _, line := range strings.Split(out.String(), "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" {
+				unformatted = append(unformatted, filepath.ToSlash(line))
+			}
+		}
+	}
+	return unformatted, nil
+}
+
+func isValidSemVer(v string) bool {
+	if v == "" {
+		return false
+	}
+	m := strictSemVerRE.FindStringSubmatch(v)
+	if m == nil {
+		return false
+	}
+	// SemVer 2.0.0 §9 forbids numeric pre-release identifiers with leading zeroes.
+	if m[4] != "" {
+		for _, id := range strings.Split(m[4], ".") {
+			if len(id) > 1 && id[0] == '0' && isAllDigits(id) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func readAndValidateVersion(rootDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(rootDir, "VERSION"))
+	if err != nil {
+		return "", fmt.Errorf("read VERSION: %w", err)
+	}
+	ver := strings.TrimSpace(string(raw))
+	if !isValidSemVer(ver) {
+		return "", fmt.Errorf("invalid VERSION %q: must match strict SemVer 2.0.0 (e.g. 0.1.0)", ver)
+	}
+	return ver, nil
+}
+
+func checkRootGoModZeroDeps(goModPath string) ([]string, error) {
+	raw, err := os.ReadFile(goModPath)
+	if err != nil {
+		return nil, fmt.Errorf("read go.mod: %w", err)
+	}
+	return findGoModRequires(string(raw))
+}
+
+func findGoModRequires(content string) ([]string, error) {
+	var requires []string
+	var hasModule bool
+	var hasGo bool
+	inRequireBlock := false
+
+	sc := bufio.NewScanner(strings.NewReader(content))
+	for sc.Scan() {
+		line := sc.Text()
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = line[:idx]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inRequireBlock {
+			if line == ")" {
+				inRequireBlock = false
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) > 0 {
+				requires = append(requires, fields[0])
+			}
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "module "):
+			hasModule = true
+		case strings.HasPrefix(line, "go "):
+			hasGo = true
+		case line == "require (" || strings.HasPrefix(line, "require("):
+			inRequireBlock = true
+		case strings.HasPrefix(line, "require "):
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "require "))
+			if strings.HasPrefix(rest, "(") {
+				inRequireBlock = true
+				rest = strings.TrimSpace(strings.TrimPrefix(rest, "("))
+				if rest == ")" {
+					inRequireBlock = false
+					continue
+				}
+			}
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				requires = append(requires, fields[0])
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if !hasModule || !hasGo {
+		return nil, errors.New("root go.mod missing module or go directive")
+	}
+	return requires, nil
+}
+
+func findStrayRootFiles(rootDir string) ([]string, error) {
+	entries, err := os.ReadDir(rootDir)
+	if err != nil {
+		return nil, fmt.Errorf("read root dir: %w", err)
+	}
+	var stray []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if isStrayFileName(name) {
+			stray = append(stray, name)
+		}
+	}
+	sort.Strings(stray)
+	return stray, nil
+}
+
+func isStrayFileName(name string) bool {
+	if strings.HasPrefix(name, "$") || name == "css_cov" {
+		return true
+	}
+	lower := strings.ToLower(name)
+	for _, ext := range []string{".out", ".exe", ".bak", ".tmp"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- wasm-deps ---
+
+type goListPkg struct {
+	ImportPath string   `json:"ImportPath"`
+	Deps       []string `json:"Deps"`
+}
+
+type wasmDepReportRow struct {
+	ImportPath string
+	TotalDeps  int
+	Allowed    []string
+	Violations []string
+}
+
+func cmdWasmDeps(args []string, stdout io.Writer) error {
+	fsFlags := flag.NewFlagSet("wasm-deps", flag.ContinueOnError)
+	rootFlag := fsFlags.String("root", ".", "repository root directory")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	rootDir, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		return err
+	}
+
+	cmdArgs := append([]string{"list", "-json"}, wasmDepsPackages...)
+	cmd := exec.Command("go", cmdArgs...)
+	cmd.Dir = rootDir
+	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	var out bytes.Buffer
+	var errBuf bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errBuf
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("go list -json (js/wasm): %w: %s", err, strings.TrimSpace(errBuf.String()))
+	}
+
+	pkgs, err := decodeGoListPackages(&out)
+	if err != nil {
+		return err
+	}
+
+	rows, failed := auditWasmDeps(pkgs)
+	fmt.Fprintf(stdout, "%-36s %6s  %-38s  %s\n", "PACKAGE", "DEPS", "ALLOWED EXCEPTIONS", "VIOLATIONS")
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 104))
+	for _, r := range rows {
+		allowedStr := "-"
+		if len(r.Allowed) > 0 {
+			allowedStr = strings.Join(r.Allowed, ", ")
+		}
+		violStr := "OK"
+		if len(r.Violations) > 0 {
+			violStr = "BANNED: " + strings.Join(r.Violations, ", ")
+		}
+		fmt.Fprintf(stdout, "%-36s %6d  %-38s  %s\n", r.ImportPath, r.TotalDeps, allowedStr, violStr)
+	}
+
+	if len(failed) > 0 {
+		return fmt.Errorf("wasm dependency purity violated: %s", strings.Join(failed, "; "))
+	}
+	fmt.Fprintf(stdout, "wasm-deps: PASS (%d packages checked)\n", len(rows))
+	return nil
+}
+
+func decodeGoListPackages(r io.Reader) ([]goListPkg, error) {
+	dec := json.NewDecoder(r)
+	var pkgs []goListPkg
+	for {
+		var p goListPkg
+		err := dec.Decode(&p)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("decode go list json: %w", err)
+		}
+		pkgs = append(pkgs, p)
+	}
+	return pkgs, nil
+}
+
+func auditWasmDeps(pkgs []goListPkg) ([]wasmDepReportRow, []string) {
+	bannedSet := make(map[string]bool, len(bannedWasmDeps))
+	for _, b := range bannedWasmDeps {
+		bannedSet[b] = true
+	}
+
+	rows := make([]wasmDepReportRow, 0, len(pkgs))
+	var failed []string
+
+	for _, p := range pkgs {
+		allow := wasmDepAllowances[p.ImportPath]
+		var allowed []string
+		var violations []string
+		for _, dep := range p.Deps {
+			if !bannedSet[dep] {
+				continue
+			}
+			if allow[dep] {
+				allowed = append(allowed, dep)
+			} else {
+				violations = append(violations, dep)
+			}
+		}
+		sort.Strings(allowed)
+		sort.Strings(violations)
+		rows = append(rows, wasmDepReportRow{
+			ImportPath: p.ImportPath,
+			TotalDeps:  len(p.Deps),
+			Allowed:    allowed,
+			Violations: violations,
+		})
+		if len(violations) > 0 {
+			failed = append(failed, fmt.Sprintf("%s imports [%s]", p.ImportPath, strings.Join(violations, ", ")))
+		}
+	}
+	return rows, failed
+}
+
+// --- wasm-test ---
+
+func cmdWasmTest(args []string, stdout, stderr io.Writer) error {
+	fsFlags := flag.NewFlagSet("wasm-test", flag.ContinueOnError)
+	rootFlag := fsFlags.String("root", ".", "repository root directory")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	rootDir, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		return err
+	}
+
+	tmpDir, err := os.MkdirTemp("", "fw-gowasmexec-*")
+	if err != nil {
+		return fmt.Errorf("create temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	binName := "gowasmexec"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	execBin := filepath.Join(tmpDir, binName)
+
+	buildCmd := exec.Command("go", "build", "-o", execBin, "./tools/gowasmexec")
+	buildCmd.Dir = rootDir
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build tools/gowasmexec: %w\n%s", err, strings.TrimSpace(string(out)))
+	}
+
+	testArgs := append([]string{"test", "-exec", execBin, "-count=1"}, wasmTestPackages...)
+	testCmd := exec.Command("go", testArgs...)
+	testCmd.Dir = rootDir
+	testCmd.Env = cleanWasmTestEnv(os.Environ())
+	testCmd.Stdout = stdout
+	testCmd.Stderr = stderr
+	if err := testCmd.Run(); err != nil {
+		return fmt.Errorf("wasm-test failed: %w", err)
+	}
+	return nil
+}
+
+// cleanWasmTestEnv strips unrelated CI/host environment variables so wasm_exec.js
+// never overflows its 8 KiB argv+env memory budget when executing Wasm test binaries.
+func cleanWasmTestEnv(environ []string) []string {
+	keep := map[string]bool{
+		"PATH":         true,
+		"HOME":         true,
+		"USERPROFILE":  true,
+		"SYSTEMROOT":   true,
+		"WINDIR":       true,
+		"TEMP":         true,
+		"TMP":          true,
+		"TMPDIR":       true,
+		"APPDATA":      true,
+		"LOCALAPPDATA": true,
+		"GOROOT":       true,
+		"GOPATH":       true,
+		"GOCACHE":      true,
+		"GOMODCACHE":   true,
+		"GOTMPDIR":     true,
+		"GOENV":        true,
+	}
+	out := make([]string, 0, len(keep)+4)
+	for _, entry := range environ {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || name == "" {
+			continue
+		}
+		upper := strings.ToUpper(name)
+		if upper == "GOOS" || upper == "GOARCH" {
+			continue
+		}
+		if keep[upper] || strings.HasPrefix(upper, "FW_") {
+			out = append(out, entry)
+		}
+	}
+	out = append(out, "GOOS=js", "GOARCH=wasm")
+	return out
+}
+
+// --- wasm-examples ---
+
+type exampleBuildSize struct {
+	Name      string
+	Pkg       string
+	RawBytes  int64
+	GzipBytes int64
+}
+
+func cmdWasmExamples(args []string, stdout io.Writer) error {
+	fsFlags := flag.NewFlagSet("wasm-examples", flag.ContinueOnError)
+	rootFlag := fsFlags.String("root", ".", "repository root directory")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	rootDir, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		return err
+	}
+
+	clientDirs, err := filepath.Glob(filepath.Join(rootDir, "examples", "*", "client"))
+	if err != nil {
+		return fmt.Errorf("glob examples: %w", err)
+	}
+	sort.Strings(clientDirs)
+	if len(clientDirs) < 10 {
+		return fmt.Errorf("expected at least 10 examples/*/client packages, found %d", len(clientDirs))
+	}
+
+	tmpDir, err := os.MkdirTemp("", "fw-examples-wasm-*")
+	if err != nil {
+		return fmt.Errorf("create temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	results := make([]exampleBuildSize, 0, len(clientDirs))
+	for _, dir := range clientDirs {
+		exName := filepath.Base(filepath.Dir(dir))
+		pkg := "./examples/" + exName + "/client"
+		outWasm := filepath.Join(tmpDir, exName+".wasm")
+
+		cmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-ldflags=-s -w", "-o", outWasm, pkg)
+		cmd.Dir = rootDir
+		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("build %s: %w\n%s", pkg, err, strings.TrimSpace(string(out)))
+		}
+
+		rawBytes, gzBytes, err := measureFileAndGzip(outWasm)
+		_ = os.Remove(outWasm)
+		if err != nil {
+			return fmt.Errorf("measure %s: %w", pkg, err)
+		}
+		results = append(results, exampleBuildSize{
+			Name:      exName,
+			Pkg:       pkg,
+			RawBytes:  rawBytes,
+			GzipBytes: gzBytes,
+		})
+	}
+
+	var md strings.Builder
+	md.WriteString("### Wasm Example Builds (`-tags production -trimpath -ldflags=\"-s -w\"`)\n\n")
+	md.WriteString("| Example | Raw Size | Gzip Size | Status |\n")
+	md.WriteString("|---|---:|---:|---|\n")
+
+	fmt.Fprintf(stdout, "%-28s %12s %12s  %s\n", "EXAMPLE", "RAW", "GZIP", "STATUS")
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 68))
+
+	var ceilingErrs []string
+	for _, r := range results {
+		status := "PASS"
+		if r.Name == "01-counter" {
+			if r.RawBytes > maxCounterRawSize {
+				status = fmt.Sprintf("FAIL (raw > %.2f MiB)", float64(maxCounterRawSize)/miB)
+				ceilingErrs = append(ceilingErrs, fmt.Sprintf("%s raw=%d > max=%d", r.Pkg, r.RawBytes, maxCounterRawSize))
+			} else if r.GzipBytes > maxCounterGzSize {
+				status = fmt.Sprintf("FAIL (gzip > %.2f MiB)", float64(maxCounterGzSize)/miB)
+				ceilingErrs = append(ceilingErrs, fmt.Sprintf("%s gzip=%d > max=%d", r.Pkg, r.GzipBytes, maxCounterGzSize))
+			}
+		}
+		rawStr := fmt.Sprintf("%.2f MiB", float64(r.RawBytes)/miB)
+		gzStr := fmt.Sprintf("%.2f MiB", float64(r.GzipBytes)/miB)
+		fmt.Fprintf(stdout, "%-28s %12s %12s  %s\n", r.Name, rawStr, gzStr, status)
+		fmt.Fprintf(&md, "| `%s` | %s (%d B) | %s (%d B) | %s |\n", r.Name, rawStr, r.RawBytes, gzStr, r.GzipBytes, status)
+	}
+	md.WriteString("\n")
+	appendStepSummary(md.String())
+
+	if len(ceilingErrs) > 0 {
+		return fmt.Errorf("wasm example size ceiling exceeded: %s", strings.Join(ceilingErrs, "; "))
+	}
+	fmt.Fprintf(stdout, "wasm-examples: PASS (%d examples built)\n", len(results))
+	return nil
+}
+
+func measureFileAndGzip(filePath string) (int64, int64, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return 0, 0, err
+	}
+	var gzBuf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression)
+	if err != nil {
+		return 0, 0, err
+	}
+	if _, err := gz.Write(data); err != nil {
+		return 0, 0, err
+	}
+	if err := gz.Close(); err != nil {
+		return 0, 0, err
+	}
+	return int64(len(data)), int64(gzBuf.Len()), nil
+}
+
+// --- coverage ---
+
+type pkgCoverage struct {
+	Pkg     string
+	Stmts   int64
+	Covered int64
+}
+
+func (c pkgCoverage) Pct() float64 {
+	if c.Stmts == 0 {
+		return 0
+	}
+	return 100.0 * float64(c.Covered) / float64(c.Stmts)
+}
+
+func cmdCoverage(args []string, stdout io.Writer) error {
+	fsFlags := flag.NewFlagSet("coverage", flag.ContinueOnError)
+	profilePath := fsFlags.String("profile", "", "path to go test -coverprofile output")
+	minPct := fsFlags.Float64("min", 80.0, "minimum required total statement coverage percentage")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*profilePath) == "" {
+		return errors.New("--profile is required")
+	}
+
+	raw, err := os.ReadFile(*profilePath)
+	if err != nil {
+		return fmt.Errorf("read coverage profile: %w", err)
+	}
+	rows, total, err := parseCoverProfile(string(raw))
+	if err != nil {
+		return err
+	}
+	if total.Stmts == 0 {
+		return errors.New("coverage profile contains 0 statements")
+	}
+
+	var md strings.Builder
+	md.WriteString(fmt.Sprintf("### Native Go Statement Coverage (Floor: %.1f%%)\n\n", *minPct))
+	md.WriteString("| Package | Statements | Covered | Coverage |\n")
+	md.WriteString("|---|---:|---:|---:|\n")
+
+	fmt.Fprintf(stdout, "%-48s %8s %8s %9s\n", "PACKAGE", "STMTS", "COVERED", "COVERAGE")
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 78))
+	for _, r := range rows {
+		fmt.Fprintf(stdout, "%-48s %8d %8d %8.1f%%\n", r.Pkg, r.Stmts, r.Covered, r.Pct())
+		fmt.Fprintf(&md, "| `%s` | %d | %d | %.1f%% |\n", r.Pkg, r.Stmts, r.Covered, r.Pct())
+	}
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 78))
+	fmt.Fprintf(stdout, "%-48s %8d %8d %8.1f%% (min %.1f%%)\n", "TOTAL", total.Stmts, total.Covered, total.Pct(), *minPct)
+	fmt.Fprintf(&md, "| **TOTAL** | **%d** | **%d** | **%.1f%%** |\n\n", total.Stmts, total.Covered, total.Pct())
+	appendStepSummary(md.String())
+
+	if total.Pct() < *minPct {
+		return fmt.Errorf("total statement coverage %.2f%% is below minimum %.2f%%", total.Pct(), *minPct)
+	}
+	fmt.Fprintf(stdout, "coverage: PASS (%.1f%% >= %.1f%%)\n", total.Pct(), *minPct)
+	return nil
+}
+
+func parseCoverProfile(content string) ([]pkgCoverage, pkgCoverage, error) {
+	type blockKey struct {
+		file string
+		span string
+	}
+	type blockVal struct {
+		stmts int64
+		count int64
+	}
+	blocks := make(map[blockKey]blockVal)
+
+	sc := bufio.NewScanner(strings.NewReader(content))
+	sawMode := false
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "mode:") {
+			sawMode = true
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			return nil, pkgCoverage{}, fmt.Errorf("malformed coverage line %q", line)
+		}
+		colonIdx := strings.LastIndexByte(fields[0], ':')
+		if colonIdx <= 0 {
+			return nil, pkgCoverage{}, fmt.Errorf("malformed coverage target %q", fields[0])
+		}
+		file := fields[0][:colonIdx]
+		span := fields[0][colonIdx+1:]
+		stmts, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil {
+			return nil, pkgCoverage{}, fmt.Errorf("parse statement count in %q: %w", line, err)
+		}
+		count, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil {
+			return nil, pkgCoverage{}, fmt.Errorf("parse hit count in %q: %w", line, err)
+		}
+		key := blockKey{file: file, span: span}
+		prev := blocks[key]
+		if stmts > prev.stmts {
+			prev.stmts = stmts
+		}
+		if count > prev.count {
+			prev.count = count
+		}
+		blocks[key] = prev
+	}
+	if err := sc.Err(); err != nil {
+		return nil, pkgCoverage{}, err
+	}
+	if !sawMode {
+		return nil, pkgCoverage{}, errors.New("coverage profile missing mode header")
+	}
+
+	byPkg := make(map[string]*pkgCoverage)
+	var total pkgCoverage
+	total.Pkg = "TOTAL"
+	for k, v := range blocks {
+		pkg := path.Dir(filepath.ToSlash(k.file))
+		entry, ok := byPkg[pkg]
+		if !ok {
+			entry = &pkgCoverage{Pkg: pkg}
+			byPkg[pkg] = entry
+		}
+		entry.Stmts += v.stmts
+		total.Stmts += v.stmts
+		if v.count > 0 {
+			entry.Covered += v.stmts
+			total.Covered += v.stmts
+		}
+	}
+
+	rows := make([]pkgCoverage, 0, len(byPkg))
+	for _, entry := range byPkg {
+		rows = append(rows, *entry)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Pkg < rows[j].Pkg })
+	return rows, total, nil
+}
+
+// --- verify-tag ---
+
+func cmdVerifyTag(args []string, stdout io.Writer) error {
+	fsFlags := flag.NewFlagSet("verify-tag", flag.ContinueOnError)
+	rootFlag := fsFlags.String("root", ".", "repository root directory")
+	tagFlag := fsFlags.String("tag", "", "git tag to verify (e.g. v0.1.0)")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	rootDir, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		return err
+	}
+
+	tag := strings.TrimSpace(*tagFlag)
+	if tag == "" {
+		return errors.New("--tag is required")
+	}
+	if !strings.HasPrefix(tag, "v") {
+		return fmt.Errorf("tag %q must start with 'v'", tag)
+	}
+	tagVer := strings.TrimPrefix(tag, "v")
+	if !isValidSemVer(tagVer) {
+		return fmt.Errorf("tag %q does not contain a valid SemVer 2.0.0 version", tag)
+	}
+
+	fileVer, err := readAndValidateVersion(rootDir)
+	if err != nil {
+		return err
+	}
+	if tagVer != fileVer {
+		return fmt.Errorf("tag %q does not match VERSION file %q (expected v%s)", tag, fileVer, fileVer)
+	}
+	fmt.Fprintf(stdout, "verify-tag: PASS (%s matches VERSION %s)\n", tag, fileVer)
+	return nil
+}
+
+// --- bench-report ---
+
+type benchCompareFile struct {
+	Timestamp  string                     `json:"timestamp"`
+	AllPassed  bool                       `json:"allPassed"`
+	React      benchTargetReport          `json:"react"`
+	Comparison map[string]benchComparison `json:"comparison"`
+}
+
+type benchTargetReport struct {
+	Scenarios map[string]json.RawMessage `json:"scenarios"`
+}
+
+type benchComparison struct {
+	ReactMedianMs float64 `json:"reactMedianMs"`
+	ReactP95Ms    float64 `json:"reactP95Ms"`
+	FWMedianMs    float64 `json:"fwMedianMs"`
+	FWP95Ms       float64 `json:"fwP95Ms"`
+	SpeedupRatio  float64 `json:"speedupRatio"`
+	DOMParity     bool    `json:"domParity"`
+	Passed        bool    `json:"passed"`
+	Error         string  `json:"error,omitempty"`
+}
+
+func cmdBenchReport(args []string, stdout io.Writer) error {
+	fsFlags := flag.NewFlagSet("bench-report", flag.ContinueOnError)
+	comparePath := fsFlags.String("compare", "bench/vs-react/results-compare.json", "path to results-compare.json")
+	strict2x := fsFlags.Bool("strict-2x", false, "require >= 2.0x speedup on every scenario")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+
+	raw, err := os.ReadFile(*comparePath)
+	if err != nil {
+		return fmt.Errorf("read bench compare file: %w", err)
+	}
+	return evaluateBenchReport(raw, *strict2x, stdout)
+}
+
+func evaluateBenchReport(raw []byte, strict2x bool, stdout io.Writer) error {
+	var rep benchCompareFile
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		return fmt.Errorf("parse bench compare json: %w", err)
+	}
+	if len(rep.Comparison) == 0 {
+		return errors.New("bench comparison report contains 0 scenarios")
+	}
+
+	names := make([]string, 0, len(rep.Comparison))
+	for name := range rep.Comparison {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var md strings.Builder
+	mode := "VM-safe (>= 1.0x median, strict DOM parity)"
+	if strict2x {
+		mode = "strict (>= 2.0x median on all scenarios, strict DOM parity)"
+	}
+	md.WriteString(fmt.Sprintf("### GoWebFrameWerks vs React 19.2.4 (%s)\n\n", mode))
+	md.WriteString("| Scenario | React (ms) | FW (ms) | Speedup | Parity | Status |\n")
+	md.WriteString("|---|---:|---:|---:|---|---|\n")
+
+	fmt.Fprintf(stdout, "%-28s %10s %10s %9s %8s  %s\n", "SCENARIO", "REACT(ms)", "FW(ms)", "SPEEDUP", "PARITY", "STATUS")
+	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 82))
+
+	var parityFails []string
+	var speedFails []string
+	warnCount := 0
+
+	for _, name := range names {
+		c := rep.Comparison[name]
+		if c.Error != "" {
+			parityFails = append(parityFails, fmt.Sprintf("%s (%s)", name, c.Error))
+			fmt.Fprintf(stdout, "%-28s %10s %10s %9s %8s  FAIL (%s)\n", name, "-", "-", "-", "ERR", c.Error)
+			fmt.Fprintf(&md, "| `%s` | - | - | - | ERR | FAIL (%s) |\n", name, c.Error)
+			continue
+		}
+
+		parityStr := "OK"
+		if !c.DOMParity {
+			parityStr = "DIFF"
+			parityFails = append(parityFails, name)
+		}
+
+		status := "PASS"
+		switch {
+		case !c.DOMParity:
+			status = "FAIL (parity)"
+		case c.SpeedupRatio < 1.0:
+			status = "FAIL (<1.0x)"
+			speedFails = append(speedFails, fmt.Sprintf("%s=%.2fx", name, c.SpeedupRatio))
+		case c.SpeedupRatio < 2.0:
+			if strict2x {
+				status = "FAIL (<2.0x)"
+				speedFails = append(speedFails, fmt.Sprintf("%s=%.2fx", name, c.SpeedupRatio))
+			} else {
+				status = "WARN (<2.0x)"
+				warnCount++
+			}
+		}
+
+		fmt.Fprintf(stdout, "%-28s %10.3f %10.3f %8.2fx %8s  %s\n",
+			name, c.ReactMedianMs, c.FWMedianMs, c.SpeedupRatio, parityStr, status)
+		fmt.Fprintf(&md, "| `%s` | %.3f | %.3f | %.2fx | %s | %s |\n",
+			name, c.ReactMedianMs, c.FWMedianMs, c.SpeedupRatio, parityStr, status)
+	}
+	md.WriteString("\n")
+	appendStepSummary(md.String())
+
+	if len(parityFails) > 0 {
+		return fmt.Errorf("DOM checksum parity failed on %d scenario(s): %s", len(parityFails), strings.Join(parityFails, ", "))
+	}
+	if len(speedFails) > 0 {
+		return fmt.Errorf("speedup gate failed (%s): %s", mode, strings.Join(speedFails, ", "))
+	}
+	fmt.Fprintf(stdout, "bench-report: PASS (%d scenarios, %d <2.0x warnings)\n", len(names), warnCount)
+	return nil
+}
+
+func appendStepSummary(markdown string) {
+	summaryPath := strings.TrimSpace(os.Getenv("GITHUB_STEP_SUMMARY"))
+	if summaryPath == "" {
+		return
+	}
+	f, err := os.OpenFile(summaryPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	_, _ = io.WriteString(f, markdown)
+}

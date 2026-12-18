@@ -1,0 +1,513 @@
+package i18n
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/intl"
+)
+
+var bundleKey = rx.NewContextKey[*Bundle]("i18n.bundle")
+
+// Arg represents a named interpolation parameter for message templates.
+type Arg struct {
+	Key   string
+	Value string
+}
+
+// Str creates a string interpolation argument.
+func Str(k, v string) Arg {
+	return Arg{Key: k, Value: v}
+}
+
+// Int creates an integer interpolation argument without fmt.
+func Int(k string, v int) Arg {
+	return Arg{Key: k, Value: strconv.Itoa(v)}
+}
+
+// Float creates a floating-point interpolation argument with fixed precision
+// without fmt.
+func Float(k string, v float64, prec int) Arg {
+	return Arg{Key: k, Value: strconv.FormatFloat(v, 'f', prec, 64)}
+}
+
+// PluralForms holds CLDR plural category templates for a single message key.
+type PluralForms struct {
+	Zero  string
+	One   string
+	Two   string
+	Few   string
+	Many  string
+	Other string
+}
+
+func (p PluralForms) selectForm(cat intl.PluralCategory) (string, bool) {
+	switch cat {
+	case intl.PluralZero:
+		if p.Zero != "" {
+			return p.Zero, true
+		}
+	case intl.PluralOne:
+		if p.One != "" {
+			return p.One, true
+		}
+	case intl.PluralTwo:
+		if p.Two != "" {
+			return p.Two, true
+		}
+	case intl.PluralFew:
+		if p.Few != "" {
+			return p.Few, true
+		}
+	case intl.PluralMany:
+		if p.Many != "" {
+			return p.Many, true
+		}
+	}
+	if p.Other != "" {
+		return p.Other, true
+	}
+	return "", false
+}
+
+// Catalog groups message and plural templates for a single locale.
+type Catalog struct {
+	Messages map[string]string
+	Plurals  map[string]PluralForms
+}
+
+// Bundle is a thread-safe multi-locale message and plural catalog.
+type Bundle struct {
+	mu            sync.RWMutex
+	defaultLocale string
+	messages      map[string]map[string]string
+	plurals       map[string]map[string]PluralForms
+}
+
+// NewBundle creates a Bundle with the given fallback defaultLocale (defaulting
+// to "en" when empty).
+func NewBundle(defaultLocale string) *Bundle {
+	norm := normalizeTag(defaultLocale)
+	if norm == "" {
+		norm = "en"
+	}
+	return &Bundle{
+		defaultLocale: norm,
+		messages:      make(map[string]map[string]string),
+		plurals:       make(map[string]map[string]PluralForms),
+	}
+}
+
+// AddMessages registers or updates flat message templates for locale.
+func (b *Bundle) AddMessages(locale string, msgs map[string]string) {
+	if b == nil || len(msgs) == 0 {
+		return
+	}
+	norm := normalizeTag(locale)
+	if norm == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.addMessagesLocked(norm, msgs)
+}
+
+func (b *Bundle) addMessagesLocked(norm string, msgs map[string]string) {
+	dst, ok := b.messages[norm]
+	if !ok {
+		dst = make(map[string]string, len(msgs))
+		b.messages[norm] = dst
+	}
+	for k, v := range msgs {
+		dst[k] = v
+	}
+}
+
+// AddPlurals registers or updates CLDR plural templates for locale.
+func (b *Bundle) AddPlurals(locale string, plurals map[string]PluralForms) {
+	if b == nil || len(plurals) == 0 {
+		return
+	}
+	norm := normalizeTag(locale)
+	if norm == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.addPluralsLocked(norm, plurals)
+}
+
+func (b *Bundle) addPluralsLocked(norm string, plurals map[string]PluralForms) {
+	dst, ok := b.plurals[norm]
+	if !ok {
+		dst = make(map[string]PluralForms, len(plurals))
+		b.plurals[norm] = dst
+	}
+	for k, v := range plurals {
+		dst[k] = v
+	}
+}
+
+// AddCatalog registers both messages and plurals from cat for locale.
+func (b *Bundle) AddCatalog(locale string, cat Catalog) {
+	if b == nil {
+		return
+	}
+	norm := normalizeTag(locale)
+	if norm == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(cat.Messages) > 0 {
+		b.addMessagesLocked(norm, cat.Messages)
+	}
+	if len(cat.Plurals) > 0 {
+		b.addPluralsLocked(norm, cat.Plurals)
+	}
+}
+
+// WithBundle binds b onto ctx so translation helpers can resolve messages.
+func WithBundle(ctx context.Context, b *Bundle) context.Context {
+	return rx.Provide(ctx, bundleKey, b)
+}
+
+// BundleFromContext returns the Bundle bound on ctx, if any.
+func BundleFromContext(ctx context.Context) (*Bundle, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	b, ok := rx.Use(ctx, bundleKey)
+	return b, ok && b != nil
+}
+
+// MissingKeys returns a sorted slice of message and plural keys present in
+// the bundle's defaultLocale that are missing from locale.
+func (b *Bundle) MissingKeys(locale string) []string {
+	if b == nil {
+		return nil
+	}
+	norm := normalizeTag(locale)
+
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	if norm == b.defaultLocale {
+		return nil
+	}
+
+	defMsgs := b.messages[b.defaultLocale]
+	defPlurals := b.plurals[b.defaultLocale]
+	if len(defMsgs) == 0 && len(defPlurals) == 0 {
+		return nil
+	}
+
+	locMsgs := b.messages[norm]
+	locPlurals := b.plurals[norm]
+
+	var missing []string
+	var seen map[string]struct{}
+
+	for k := range defMsgs {
+		if _, ok := locMsgs[k]; !ok {
+			if seen == nil {
+				seen = make(map[string]struct{})
+			}
+			seen[k] = struct{}{}
+			missing = append(missing, k)
+		}
+	}
+	for k := range defPlurals {
+		if _, ok := locPlurals[k]; !ok {
+			if _, dup := seen[k]; !dup {
+				missing = append(missing, k)
+			}
+		}
+	}
+
+	slices.Sort(missing)
+	return missing
+}
+
+func (b *Bundle) lookupMessage(locale, key string) (string, bool) {
+	if b == nil {
+		return "", false
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	for tag := normalizeTag(locale); tag != ""; tag = parentTag(tag) {
+		if msgs := b.messages[tag]; msgs != nil {
+			if v, ok := msgs[key]; ok {
+				return v, true
+			}
+		}
+	}
+
+	for tag := b.defaultLocale; tag != ""; tag = parentTag(tag) {
+		if msgs := b.messages[tag]; msgs != nil {
+			if v, ok := msgs[key]; ok {
+				return v, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (b *Bundle) lookupPlural(locale, key string) (PluralForms, string, bool) {
+	if b == nil {
+		return PluralForms{}, "", false
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	for tag := normalizeTag(locale); tag != ""; tag = parentTag(tag) {
+		if plurals := b.plurals[tag]; plurals != nil {
+			if pf, ok := plurals[key]; ok {
+				return pf, tag, true
+			}
+		}
+	}
+
+	for tag := b.defaultLocale; tag != ""; tag = parentTag(tag) {
+		if plurals := b.plurals[tag]; plurals != nil {
+			if pf, ok := plurals[key]; ok {
+				return pf, tag, true
+			}
+		}
+	}
+	return PluralForms{}, "", false
+}
+
+func parentTag(tag string) string {
+	idx := strings.LastIndexByte(tag, '-')
+	if idx <= 0 {
+		return ""
+	}
+	return tag[:idx]
+}
+
+// T resolves key for the current untracked locale on ctx and interpolates args.
+func T(ctx context.Context, key string, args ...Arg) string {
+	return resolveMessage(ctx, Locale(ctx).Peek(), key, args)
+}
+
+// BindT returns a reactive getter that resolves key for the current locale on
+// ctx and re-evaluates whenever SetLocale updates it.
+func BindT(ctx context.Context, key string, args ...Arg) rx.Getter[string] {
+	return func(t *rx.Track) string {
+		return resolveMessage(ctx, Locale(ctx).Get(t), key, args)
+	}
+}
+
+func resolveMessage(ctx context.Context, locale, key string, args []Arg) string {
+	tmpl := key
+	if b, ok := BundleFromContext(ctx); ok {
+		if resolved, found := b.lookupMessage(locale, key); found {
+			tmpl = resolved
+		}
+	}
+	return interpolate(tmpl, args, Arg{}, false)
+}
+
+// Plural resolves a CLDR pluralized message key for count using the current
+// untracked locale on ctx, auto-injecting {count} if not explicitly provided.
+func Plural(ctx context.Context, key string, count float64, args ...Arg) string {
+	return resolvePlural(ctx, Locale(ctx).Peek(), key, count, args)
+}
+
+// BindPlural returns a reactive getter that resolves a CLDR pluralized message
+// key as either the locale or count getter changes.
+func BindPlural(ctx context.Context, key string, count rx.Getter[float64], args ...Arg) rx.Getter[string] {
+	return func(t *rx.Track) string {
+		loc := Locale(ctx).Get(t)
+		var c float64
+		if count != nil {
+			c = count(t)
+		}
+		return resolvePlural(ctx, loc, key, c, args)
+	}
+}
+
+func resolvePlural(ctx context.Context, locale, key string, count float64, args []Arg) string {
+	tmpl := key
+	if b, ok := BundleFromContext(ctx); ok {
+		if pf, matchedLoc, found := b.lookupPlural(locale, key); found {
+			cat := intl.PluralRule(matchedLoc, count)
+			if form, hasForm := pf.selectForm(cat); hasForm {
+				tmpl = form
+			}
+		}
+	}
+	var extra Arg
+	injectCount := !hasArg(args, "count")
+	if injectCount {
+		extra = Arg{
+			Key:   "count",
+			Value: intl.FormatNumber(locale, count, intl.NumberOptions{}),
+		}
+	}
+	return interpolate(tmpl, args, extra, injectCount)
+}
+
+func hasArg(args []Arg, key string) bool {
+	for _, a := range args {
+		if a.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// interpolate replaces {name} placeholders and unescapes {{ and }} in a single
+// pass without fmt or regexp.
+func interpolate(tmpl string, args []Arg, extra Arg, hasExtra bool) string {
+	if !strings.ContainsAny(tmpl, "{}") {
+		return tmpl
+	}
+
+	var sb strings.Builder
+	sb.Grow(len(tmpl))
+
+	plainStart := 0
+	for i := 0; i < len(tmpl); i++ {
+		c := tmpl[i]
+		if c == '{' {
+			if i+1 < len(tmpl) && tmpl[i+1] == '{' {
+				sb.WriteString(tmpl[plainStart:i])
+				sb.WriteByte('{')
+				i++
+				plainStart = i + 1
+				continue
+			}
+			// Scan forward for matching '}' before another '{'.
+			end := -1
+			for j := i + 1; j < len(tmpl); j++ {
+				if tmpl[j] == '}' {
+					end = j
+					break
+				}
+				if tmpl[j] == '{' {
+					break
+				}
+			}
+			if end > i {
+				name := tmpl[i+1 : end]
+				if val, ok := findArg(args, extra, hasExtra, name); ok {
+					sb.WriteString(tmpl[plainStart:i])
+					sb.WriteString(val)
+					i = end
+					plainStart = end + 1
+					continue
+				}
+			}
+		} else if c == '}' {
+			if i+1 < len(tmpl) && tmpl[i+1] == '}' {
+				sb.WriteString(tmpl[plainStart:i])
+				sb.WriteByte('}')
+				i++
+				plainStart = i + 1
+			}
+		}
+	}
+	if plainStart < len(tmpl) {
+		sb.WriteString(tmpl[plainStart:])
+	}
+	return sb.String()
+}
+
+func findArg(args []Arg, extra Arg, hasExtra bool, key string) (string, bool) {
+	for _, a := range args {
+		if a.Key == key {
+			return a.Value, true
+		}
+	}
+	if hasExtra && extra.Key == key {
+		return extra.Value, true
+	}
+	return "", false
+}
+
+// FormatNumber formats v for the current untracked locale on ctx.
+func FormatNumber(ctx context.Context, v float64, opts intl.NumberOptions) string {
+	return intl.FormatNumber(Locale(ctx).Peek(), v, opts)
+}
+
+// BindNumber returns a reactive getter formatting v for the current locale on ctx.
+func BindNumber(ctx context.Context, v rx.Getter[float64], opts intl.NumberOptions) rx.Getter[string] {
+	return func(t *rx.Track) string {
+		loc := Locale(ctx).Get(t)
+		var val float64
+		if v != nil {
+			val = v(t)
+		}
+		return intl.FormatNumber(loc, val, opts)
+	}
+}
+
+// FormatCurrency formats v in currency for the current untracked locale on ctx.
+func FormatCurrency(ctx context.Context, currency string, v float64) string {
+	return intl.FormatCurrency(Locale(ctx).Peek(), currency, v)
+}
+
+// BindCurrency returns a reactive getter formatting v in currency for the
+// current locale on ctx.
+func BindCurrency(ctx context.Context, currency string, v rx.Getter[float64]) rx.Getter[string] {
+	return func(t *rx.Track) string {
+		loc := Locale(ctx).Get(t)
+		var val float64
+		if v != nil {
+			val = v(t)
+		}
+		return intl.FormatCurrency(loc, currency, val)
+	}
+}
+
+// FormatDateTime formats tm for the current untracked locale on ctx.
+func FormatDateTime(ctx context.Context, tm time.Time, opts intl.DateTimeOptions) string {
+	return intl.FormatDateTime(Locale(ctx).Peek(), tm, opts)
+}
+
+// BindDateTime returns a reactive getter formatting tm for the current locale on ctx.
+func BindDateTime(ctx context.Context, tm rx.Getter[time.Time], opts intl.DateTimeOptions) rx.Getter[string] {
+	return func(t *rx.Track) string {
+		loc := Locale(ctx).Get(t)
+		var val time.Time
+		if tm != nil {
+			val = tm(t)
+		}
+		return intl.FormatDateTime(loc, val, opts)
+	}
+}
+
+// FormatRelativeTime formats a relative time value and unit for the current
+// untracked locale on ctx.
+func FormatRelativeTime(ctx context.Context, v float64, unit intl.RelativeTimeUnit) string {
+	return intl.FormatRelativeTime(Locale(ctx).Peek(), v, unit)
+}
+
+// BindRelativeTime returns a reactive getter formatting a relative time value
+// and unit for the current locale on ctx.
+func BindRelativeTime(ctx context.Context, v rx.Getter[float64], unit intl.RelativeTimeUnit) rx.Getter[string] {
+	return func(t *rx.Track) string {
+		loc := Locale(ctx).Get(t)
+		var val float64
+		if v != nil {
+			val = v(t)
+		}
+		return intl.FormatRelativeTime(loc, val, unit)
+	}
+}
+
+// BindDir returns a reactive getter returning "rtl" or "ltr" as the locale on
+// ctx changes.
+func BindDir(ctx context.Context) rx.Getter[string] {
+	return func(t *rx.Track) string {
+		return Dir(Locale(ctx).Get(t))
+	}
+}

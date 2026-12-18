@@ -1,0 +1,13 @@
+{
+  "name": "gowebframewerks-browser-conformance",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-vm-modules ./run-jest.mjs",
+    "test:jest": "jest"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  }
+}

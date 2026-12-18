@@ -1,0 +1,1008 @@
+//go:build js && wasm
+
+package app
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall/js"
+	"unicode/utf8"
+
+	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/devtools"
+	"github.com/monstercameron/GoWebFrameWerks/flags"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/sanitize"
+)
+
+const svgNamespace = "http://www.w3.org/2000/svg"
+
+// jsGlobals caches hot browser objects and bound document factory methods once
+// per mounted runtime so DOM operations minimize syscall/js boundary crossings.
+type jsGlobals struct {
+	global    js.Value
+	doc       js.Value
+	win       js.Value
+	jsonObj   js.Value
+	arrayObj  js.Value
+	objectObj js.Value
+
+	createElement   js.Value
+	createElementNS js.Value
+	createTextNode  js.Value
+	createComment   js.Value
+	createDocFrag   js.Value
+	querySelector   js.Value
+
+	canUseTemplateHTML bool
+}
+
+func newJSGlobals() *jsGlobals {
+	g := js.Global()
+	doc := g.Get("document")
+	win := g.Get("window")
+
+	jg := &jsGlobals{
+		global:    g,
+		doc:       doc,
+		win:       win,
+		jsonObj:   g.Get("JSON"),
+		arrayObj:  g.Get("Array"),
+		objectObj: g.Get("Object"),
+	}
+
+	if !doc.IsUndefined() && !doc.IsNull() {
+		jg.createElement = bindDocMethod(doc, "createElement")
+		jg.createElementNS = bindDocMethod(doc, "createElementNS")
+		jg.createTextNode = bindDocMethod(doc, "createTextNode")
+		jg.createComment = bindDocMethod(doc, "createComment")
+		jg.createDocFrag = bindDocMethod(doc, "createDocumentFragment")
+		jg.querySelector = bindDocMethod(doc, "querySelector")
+		jg.canUseTemplateHTML = probeTemplateHTML(doc)
+	}
+	return jg
+}
+
+func bindDocMethod(doc js.Value, name string) js.Value {
+	fn := doc.Get(name)
+	if fn.Type() == js.TypeFunction {
+		return fn.Call("bind", doc)
+	}
+	return js.Undefined()
+}
+
+func probeTemplateHTML(doc js.Value) bool {
+	tpl := doc.Call("createElement", "template")
+	if tpl.IsUndefined() || tpl.IsNull() {
+		return false
+	}
+	ok := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				ok = false
+			}
+		}()
+		tpl.Set("innerHTML", "<span></span>")
+		content := tpl.Get("content")
+		if !content.IsUndefined() && !content.IsNull() {
+			first := content.Get("firstChild")
+			ok = !first.IsUndefined() && !first.IsNull()
+		}
+	}()
+	return ok
+}
+
+func (jg *jsGlobals) newElement(tag string) js.Value {
+	if !jg.createElement.IsUndefined() {
+		return jg.createElement.Invoke(tag)
+	}
+	return jg.doc.Call("createElement", tag)
+}
+
+func (jg *jsGlobals) newElementNS(ns, tag string) js.Value {
+	if !jg.createElementNS.IsUndefined() {
+		return jg.createElementNS.Invoke(ns, tag)
+	}
+	return jg.doc.Call("createElementNS", ns, tag)
+}
+
+func (jg *jsGlobals) newText(s string) js.Value {
+	if !jg.createTextNode.IsUndefined() {
+		return jg.createTextNode.Invoke(s)
+	}
+	return jg.doc.Call("createTextNode", s)
+}
+
+func (jg *jsGlobals) newComment(s string) js.Value {
+	if !jg.createComment.IsUndefined() {
+		return jg.createComment.Invoke(s)
+	}
+	return jg.doc.Call("createComment", s)
+}
+
+func (jg *jsGlobals) query(sel string) js.Value {
+	if !jg.querySelector.IsUndefined() {
+		return jg.querySelector.Invoke(sel)
+	}
+	return jg.doc.Call("querySelector", sel)
+}
+
+// cssManager manages the runtime <style data-fw-css> sheet and deduplicated
+// CSSOM insertRule calls across SSR hydration and CSR updates.
+type cssManager struct {
+	js      *jsGlobals
+	styleEl js.Value
+	sheet   js.Value
+	seen    map[string]struct{}
+	seeded  bool
+}
+
+func newCSSManager(jg *jsGlobals) *cssManager {
+	return &cssManager{
+		js:   jg,
+		seen: make(map[string]struct{}, 64),
+	}
+}
+
+func (cm *cssManager) seedHashes(hashes []string) {
+	for _, h := range hashes {
+		if h != "" {
+			cm.seen[h] = struct{}{}
+		}
+	}
+}
+
+func (cm *cssManager) init(globals []css.GlobalRule) {
+	if cm.js.doc.IsUndefined() || cm.js.doc.IsNull() {
+		return
+	}
+	styleEl := cm.js.query("style[data-fw-css]")
+	if styleEl.IsUndefined() || styleEl.IsNull() {
+		styleEl = cm.js.newElement("style")
+		styleEl.Call("setAttribute", "data-fw-css", "")
+		if nonce := discoverCSPNonce(cm.js.doc); nonce != "" {
+			styleEl.Call("setAttribute", "nonce", nonce)
+		}
+		head := cm.js.doc.Get("head")
+		if !head.IsUndefined() && !head.IsNull() {
+			head.Call("appendChild", styleEl)
+		}
+	}
+	cm.styleEl = styleEl
+	cm.sheet = styleEl.Get("sheet")
+
+	if !cm.seeded {
+		needPrelude := true
+		if !cm.sheet.IsUndefined() && !cm.sheet.IsNull() {
+			rules := cm.sheet.Get("cssRules")
+			if !rules.IsUndefined() && !rules.IsNull() && rules.Get("length").Int() > 0 {
+				needPrelude = false
+			}
+		} else if styleEl.Get("textContent").String() != "" {
+			needPrelude = false
+		}
+		if needPrelude {
+			initial := css.LayerPrelude
+			if len(globals) > 0 {
+				initial += css.RenderGlobalCSS(globals)
+			}
+			cm.setInitialCSS(initial)
+		}
+		cm.seeded = true
+	}
+}
+
+func (cm *cssManager) setInitialCSS(text string) {
+	if cm.styleEl.IsUndefined() || cm.styleEl.IsNull() {
+		return
+	}
+	func() {
+		defer func() {
+			_ = recover()
+		}()
+		cm.styleEl.Set("textContent", text)
+		cm.sheet = cm.styleEl.Get("sheet")
+	}()
+}
+
+func (cm *cssManager) ensureEntries(entries []view.StyleRuleEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	for i := range entries {
+		e := entries[i]
+		if e.Hash == "" || e.CSS == "" {
+			continue
+		}
+		if _, ok := cm.seen[e.Hash]; ok {
+			continue
+		}
+		cm.seen[e.Hash] = struct{}{}
+		cm.insertRule(e.Layer, e.CSS)
+	}
+}
+
+func (cm *cssManager) insertRawRule(hash, layer, rule string) {
+	if hash != "" {
+		if _, ok := cm.seen[hash]; ok {
+			return
+		}
+		cm.seen[hash] = struct{}{}
+	}
+	if rule == "" {
+		return
+	}
+	if layer != "" && !strings.HasPrefix(rule, "@layer") {
+		cm.insertRule(layer, rule)
+		return
+	}
+	cm.appendSheetRule(rule)
+}
+
+func (cm *cssManager) insertRule(layer, cssText string) {
+	rule := cssText
+	if layer != "" && !strings.HasPrefix(cssText, "@layer") {
+		rule = "@layer " + layer + "{" + cssText + "}"
+	}
+	cm.appendSheetRule(rule)
+}
+
+func (cm *cssManager) appendSheetRule(rule string) {
+	if !cm.sheet.IsUndefined() && !cm.sheet.IsNull() {
+		inserted := false
+		func() {
+			defer func() {
+				if recover() != nil {
+					inserted = false
+				}
+			}()
+			idx := cm.sheet.Get("cssRules").Get("length").Int()
+			cm.sheet.Call("insertRule", rule, idx)
+			inserted = true
+		}()
+		if inserted {
+			return
+		}
+	}
+	if !cm.styleEl.IsUndefined() && !cm.styleEl.IsNull() {
+		func() {
+			defer func() { _ = recover() }()
+			cm.styleEl.Call("appendChild", cm.js.newText(rule))
+		}()
+	}
+}
+
+func (cm *cssManager) clear() {
+	if !cm.styleEl.IsUndefined() && !cm.styleEl.IsNull() {
+		cm.styleEl.Set("textContent", "")
+	}
+	clear(cm.seen)
+	cm.seeded = false
+}
+
+func discoverCSPNonce(doc js.Value) string {
+	el := doc.Call("querySelector", "style[nonce], script[nonce]")
+	if el.IsUndefined() || el.IsNull() {
+		return ""
+	}
+	if n := el.Get("nonce").String(); n != "" {
+		return n
+	}
+	return el.Call("getAttribute", "nonce").String()
+}
+
+// headManager applies reactive and static head.Title / Meta / Property / Canonical
+// directives to document.head on CSR mounts and client navigations.
+type headManager struct {
+	js       *jsGlobals
+	title    string
+	template string
+}
+
+func newHeadManager(jg *jsGlobals) *headManager {
+	return &headManager{js: jg}
+}
+
+func (hm *headManager) applyTitle() {
+	if hm.js.doc.IsUndefined() || hm.js.doc.IsNull() || hm.title == "" {
+		return
+	}
+	resolved := hm.title
+	if hm.template != "" && strings.Contains(hm.template, "%s") {
+		resolved = strings.ReplaceAll(hm.template, "%s", hm.title)
+	}
+	hm.js.doc.Set("title", resolved)
+}
+
+func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
+	if hm.js.doc.IsUndefined() || hm.js.doc.IsNull() {
+		return
+	}
+	switch d.Kind {
+	case "title":
+		hm.title = d.Value
+		hm.applyTitle()
+	case "titleTemplate":
+		hm.template = d.Value
+		hm.applyTitle()
+	case "bindTitle":
+		if d.Eval == nil {
+			return
+		}
+		rx.Watch(ctx, func(t *rx.Track) {
+			hm.title = d.Eval(t)
+			hm.applyTitle()
+		})
+	case "meta":
+		if d.Key == "" {
+			return
+		}
+		hm.upsertMeta("name", d.Key, d.Value)
+	case "property":
+		if d.Key == "" {
+			return
+		}
+		hm.upsertMeta("property", d.Key, d.Value)
+	case "canonical":
+		safe, _ := sanitize.URL(d.Value)
+		if safe == "" {
+			return
+		}
+		head := hm.js.doc.Get("head")
+		if head.IsUndefined() || head.IsNull() {
+			return
+		}
+		link := hm.js.doc.Call("querySelector", `link[rel="canonical"][data-fw-head]`)
+		if link.IsUndefined() || link.IsNull() {
+			link = hm.js.newElement("link")
+			link.Call("setAttribute", "rel", "canonical")
+			link.Call("setAttribute", "data-fw-head", "")
+			head.Call("appendChild", link)
+		}
+		link.Call("setAttribute", "href", safe)
+	}
+}
+
+func (hm *headManager) upsertMeta(attr, key, val string) {
+	head := hm.js.doc.Get("head")
+	if head.IsUndefined() || head.IsNull() {
+		return
+	}
+	sel := `meta[` + attr + `="` + escapeAttrSelector(key) + `"]`
+	el := hm.js.doc.Call("querySelector", sel)
+	if el.IsUndefined() || el.IsNull() {
+		el = hm.js.newElement("meta")
+		el.Call("setAttribute", attr, key)
+		el.Call("setAttribute", "data-fw-head", "")
+		head.Call("appendChild", el)
+	}
+	el.Call("setAttribute", "content", val)
+}
+
+func escapeAttrSelector(s string) string {
+	if !strings.ContainsAny(s, `\"`) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '"' || c == '\\' {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// wasmRuntime holds all per-mount browser state with zero package-level globals.
+type wasmRuntime struct {
+	app          *App
+	js           *jsGlobals
+	rxRT         *rx.Runtime
+	rootOwner    *rx.Owner
+	css          *cssManager
+	events       *eventManager
+	head         *headManager
+	domBridge    domBridge
+	whenPriority atomic.Int32
+	shutdownCh   chan struct{}
+	shutdownOnce sync.Once
+	pendingScope *scopeCursor
+	inSVG        bool
+}
+
+const (
+	opSetText        int32 = 1
+	opSetClass       int32 = 2
+	opSetAttr        int32 = 3
+	opRemAttr        int32 = 4
+	opToggleClassOn  int32 = 5
+	opToggleClassOff int32 = 6
+	opSetProp        int32 = 7
+	opRemoveEl       int32 = 8
+	opFreeBatch      int32 = 9
+)
+
+type domBridge struct {
+	enabled     bool
+	mountHTML   js.Value
+	getEl       js.Value
+	clearParent js.Value
+	freeBatch   js.Value
+	removeRow   js.Value
+	swapRows    js.Value
+	flushOps    js.Value
+
+	jsUint8Array js.Value
+	jsOpBuf      js.Value
+	jsOpCap      int
+
+	opBuf     []byte
+	opCount   int
+	strBuf    strings.Builder
+	strU16Len int
+}
+
+func (rt *wasmRuntime) initDOMBridge() {
+	if rt.js == nil || rt.js.global.IsUndefined() || rt.js.global.IsNull() {
+		return
+	}
+	b := rt.js.global.Get("__FW_DOM__")
+	if b.IsUndefined() || b.IsNull() || b.Type() != js.TypeObject {
+		return
+	}
+	mountHTML := b.Get("mountHTML")
+	flushOps := b.Get("flushOps")
+	if mountHTML.Type() != js.TypeFunction || flushOps.Type() != js.TypeFunction {
+		return
+	}
+	u8 := rt.js.global.Get("Uint8Array")
+	if u8.Type() != js.TypeFunction {
+		return
+	}
+	const initCap = 4096
+	rt.domBridge = domBridge{
+		enabled:      true,
+		mountHTML:    mountHTML.Call("bind", b),
+		getEl:        b.Get("getEl").Call("bind", b),
+		clearParent:  b.Get("clearParent").Call("bind", b),
+		freeBatch:    b.Get("freeBatch").Call("bind", b),
+		removeRow:    b.Get("removeRow").Call("bind", b),
+		swapRows:     b.Get("swapRows").Call("bind", b),
+		flushOps:     flushOps.Call("bind", b),
+		jsUint8Array: u8,
+		jsOpBuf:      u8.New(initCap),
+		jsOpCap:      initCap,
+		opBuf:        make([]byte, 0, initCap),
+	}
+}
+
+func (db *domBridge) queueOp(op, batchID, elemIdx int32, s string) {
+	off := int32(db.strU16Len)
+	var uLen int32
+	if s != "" {
+		db.strBuf.WriteString(s)
+		n := utf16Len(s)
+		uLen = int32(n)
+		db.strU16Len += n
+	}
+	db.appendOpRecord(op, batchID, elemIdx, off, uLen)
+}
+
+func (db *domBridge) queueOpInt(batchID, elemIdx int32, v int) {
+	off := int32(db.strU16Len)
+	var buf [24]byte
+	out := strconv.AppendInt(buf[:0], int64(v), 10)
+	db.strBuf.Write(out)
+	n := len(out)
+	db.strU16Len += n
+	db.appendOpRecord(opSetText, batchID, elemIdx, off, int32(n))
+}
+
+func (db *domBridge) queueOpKV(op, batchID, elemIdx int32, k, v string) {
+	off := int32(db.strU16Len)
+	db.strBuf.WriteString(k)
+	db.strBuf.WriteByte(0)
+	db.strBuf.WriteString(v)
+	n := len(k) + 1 + utf16Len(v)
+	db.strU16Len += n
+	db.appendOpRecord(op, batchID, elemIdx, off, int32(n))
+}
+
+func (db *domBridge) appendOpRecord(op, batchID, elemIdx, off, uLen int32) {
+	cur := len(db.opBuf)
+	need := cur + 20
+	if cap(db.opBuf) < need {
+		newCap := cap(db.opBuf) * 2
+		if newCap < 4096 {
+			newCap = 4096
+		}
+		if newCap < need {
+			newCap = need
+		}
+		nb := make([]byte, need, newCap)
+		copy(nb, db.opBuf)
+		db.opBuf = nb
+	} else {
+		db.opBuf = db.opBuf[:need]
+	}
+	b := db.opBuf[cur:need]
+	putI32LE(b[0:4], op)
+	putI32LE(b[4:8], batchID)
+	putI32LE(b[8:12], elemIdx)
+	putI32LE(b[12:16], off)
+	putI32LE(b[16:20], uLen)
+	db.opCount++
+}
+
+func (rt *wasmRuntime) flushDOMOps() {
+	db := &rt.domBridge
+	if !db.enabled || db.opCount == 0 {
+		return
+	}
+	need := db.opCount * 20
+	if db.jsOpCap < need {
+		newCap := db.jsOpCap * 2
+		if newCap < 4096 {
+			newCap = 4096
+		}
+		if newCap < need {
+			newCap = need
+		}
+		db.jsOpBuf = db.jsUint8Array.New(newCap)
+		db.jsOpCap = newCap
+	}
+	js.CopyBytesToJS(db.jsOpBuf, db.opBuf[:need])
+	strData := db.strBuf.String()
+	opCount := db.opCount
+
+	db.opBuf = db.opBuf[:0]
+	db.opCount = 0
+	db.strBuf.Reset()
+	db.strU16Len = 0
+
+	db.flushOps.Invoke(db.jsOpBuf, opCount, strData)
+}
+
+func putI32LE(b []byte, v int32) {
+	u := uint32(v)
+	b[0] = byte(u)
+	b[1] = byte(u >> 8)
+	b[2] = byte(u >> 16)
+	b[3] = byte(u >> 24)
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < 0x80 {
+			n++
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+		i += sz
+	}
+	return n
+}
+
+func newWasmRuntime(a *App, rootOwner *rx.Owner) *wasmRuntime {
+	jg := newJSGlobals()
+	cm := newCSSManager(jg)
+	rt := &wasmRuntime{
+		app:        a,
+		js:         jg,
+		rxRT:       rootOwner.Runtime(),
+		rootOwner:  rootOwner,
+		css:        cm,
+		head:       newHeadManager(jg),
+		shutdownCh: make(chan struct{}),
+	}
+	rt.initDOMBridge()
+	if rt.domBridge.enabled {
+		rt.rxRT.SetAfterFlush(rt.flushDOMOps)
+	}
+	rt.events = newEventManager(rt)
+	rootOwner.OnCleanup(func() {
+		rt.closeShutdown()
+	})
+	return rt
+}
+
+func (rt *wasmRuntime) closeShutdown() {
+	rt.shutdownOnce.Do(func() {
+		close(rt.shutdownCh)
+	})
+}
+
+func (rt *wasmRuntime) reportError(ctx context.Context, err error) {
+	if err == nil {
+		return
+	}
+	if rt.app != nil && rt.app.onError != nil {
+		rt.app.onError(ctx, err)
+	}
+}
+
+func recoverToPanicError(r any) *PanicError {
+	if r == nil {
+		return nil
+	}
+	if pe, ok := r.(*PanicError); ok && pe != nil {
+		return pe
+	}
+	return &PanicError{
+		Value: r,
+		Stack: captureStack(),
+	}
+}
+
+func isWorkerScope() bool {
+	win := js.Global().Get("window")
+	return win.IsUndefined() || win.IsNull()
+}
+
+// Mount mounts or hydrates the application into the DOM element matching selector
+// (e.g. "#app"), blocking until disposed by hot-swap or context cancellation.
+// When invoked inside a Web Worker scope, it delegates directly to ParallelRunner.ServeWorker.
+func (a *App) Mount(selector string) error {
+	return a.MountContext(context.Background(), selector)
+}
+
+// MountContext mounts or hydrates the application into selector bound to ctx,
+// blocking until ctx is cancelled or __FW_HOTSWAP__.teardown() executes.
+func (a *App) MountContext(ctx context.Context, selector string) error {
+	if a == nil {
+		return errcode.New(errcode.ConcPanic, "app is nil", nil)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	// Detect Web Worker scope FIRST before touching DOM or router.
+	if isWorkerScope() {
+		if a.parallel != nil {
+			return a.parallel.ServeWorker(ctx)
+		}
+		g := js.Global()
+		if postFn := g.Get("postMessage"); postFn.Type() == js.TypeFunction {
+			msg := g.Get("Object").New()
+			msg.Set("ready", false)
+			msg.Set("code", string(errcode.ParallelNoPool))
+			g.Call("postMessage", msg)
+		}
+		return errcode.New(errcode.ParallelNoPool, "worker booted without an app.ParallelRunner", nil)
+	}
+
+	rootCtx, rootOwner := rx.NewRootContext(ctx)
+	defer rootOwner.Dispose()
+
+	rt := newWasmRuntime(a, rootOwner)
+	if rt.js.doc.IsUndefined() || rt.js.doc.IsNull() {
+		return errcode.New(errcode.HydrateMissingRoot, "document is unavailable", nil)
+	}
+
+	mountEl := rt.js.query(selector)
+	if mountEl.IsUndefined() || mountEl.IsNull() {
+		return errcode.New(errcode.HydrateMissingRoot, "mount target not found: "+selector, nil)
+	}
+
+	rootOwner.SetErrorHandler(func(err error) bool {
+		if a.onError != nil {
+			a.onError(rootCtx, err)
+			return true
+		}
+		return false
+	})
+
+	if a.parallel != nil {
+		rootCtx = a.parallel.BindRuntime(rootCtx)
+		rootOwner.OnCleanup(func() {
+			_ = a.parallel.Close()
+		})
+	}
+
+	boot, hasBoot := parseBootPayload(rt)
+	versionSkew := false
+	clientBuild := effectiveClientBuildHash(rt, a.buildHash)
+	if hasBoot && boot.build != "" && boot.build != "dev" && clientBuild != "" && clientBuild != "dev" && boot.build != clientBuild {
+		versionSkew = true
+		rt.reportError(rootCtx, errcode.New(
+			errcode.HydrateVersionSkew,
+			"SSR build "+boot.build+" differs from Wasm build "+clientBuild,
+			nil,
+		))
+	}
+
+	if hasBoot && !versionSkew {
+		rt.css.seedHashes(boot.css)
+		for k, raw := range boot.resources {
+			rt.rxRT.SetBootData(k, raw)
+		}
+	}
+
+	locale := "en"
+	if hasBoot && boot.locale != "" {
+		locale = boot.locale
+	} else if a.hasI18n && a.i18nCfg.DefaultLocale != "" {
+		locale = a.i18nCfg.DefaultLocale
+	}
+	rootCtx = i18n.WithLocale(rootCtx, locale)
+	if a.i18nCfg.Bundle != nil {
+		rootCtx = i18n.WithBundle(rootCtx, a.i18nCfg.Bundle)
+	}
+
+	if a.flagsProv != nil {
+		rootCtx = flags.WithProvider(rootCtx, a.flagsProv)
+	} else if hasBoot && len(boot.flags) > 0 {
+		rootCtx = flags.WithProvider(rootCtx, flags.NewStatic(boot.flags, nil))
+	}
+
+	rt.css.init(a.globalCSS)
+	rt.events.install()
+	installHotSwap(rt, rootOwner, mountEl)
+
+	initialURL := currentWindowURL(rt.js.win, a.mux != nil && a.mux.HashMode())
+
+	var (
+		pageMu    sync.Mutex
+		pageOwner *rx.Owner
+	)
+
+	swapPage := func(node h.Node, res *router.MatchResult, hydrate bool) {
+		var po *rx.Owner
+		if res != nil {
+			po = res.PageOwner()
+		}
+		if po == nil {
+			po = rootOwner.NewChild()
+		}
+
+		pageMu.Lock()
+		prev := pageOwner
+		pageOwner = po
+		pageMu.Unlock()
+		if prev != nil && prev != po {
+			prev.Dispose()
+		}
+
+		pageCtx := rx.WithOwner(rootCtx, po)
+		if res != nil && res.Context != nil {
+			pageCtx = router.WithContext(pageCtx, res.Context)
+		}
+
+		rt.rxRT.BeginMount()
+		defer rt.rxRT.EndMount()
+
+		if hydrate {
+			if err := hydrateRoot(pageCtx, rt, mountEl, node); err != nil {
+				rt.reportError(pageCtx, err)
+				// Clean scoped fallback to CSR mount.
+				po.Dispose()
+				pageMu.Lock()
+				po = rootOwner.NewChild()
+				pageOwner = po
+				pageMu.Unlock()
+				pageCtx = rx.WithOwner(rootCtx, po)
+				if res != nil && res.Context != nil {
+					pageCtx = router.WithContext(pageCtx, res.Context)
+				}
+				mountEl.Set("textContent", "")
+				mountEl.Call("removeAttribute", "data-fw-root")
+				_, _ = mountRootNode(pageCtx, rt, mountEl, node)
+			}
+			return
+		}
+
+		mountEl.Set("textContent", "")
+		_, _ = mountRootNode(pageCtx, rt, mountEl, node)
+	}
+
+	rootOwner.OnCleanup(func() {
+		pageMu.Lock()
+		po := pageOwner
+		pageOwner = nil
+		pageMu.Unlock()
+		if po != nil {
+			po.Dispose()
+		}
+	})
+
+	onCommit := func(res *router.MatchResult, node h.Node) {
+		swapPage(node, res, false)
+		if a.mux != nil && a.mux.A11yFocus() {
+			a11y.MoveFocusOnRoute(rootCtx, "")
+		}
+	}
+
+	var rc *router.Context
+	if a.mux != nil {
+		rc = a.mux.Bind(rootCtx, initialURL, onCommit)
+		if hasBoot && !versionSkew && len(boot.routeLoaders) > 0 {
+			rc.SetBootData(boot.routeLoaders)
+		}
+		rootCtx = router.WithContext(rootCtx, rc)
+	}
+
+	var initialNode h.Node = h.None()
+	var matchRes *router.MatchResult
+	if a.mux != nil {
+		res, err := a.mux.Resolve(rootCtx, initialURL)
+		if err != nil {
+			return err
+		}
+		matchRes = res
+		if res.Redirect != nil && res.Redirect.External {
+			rt.js.win.Get("location").Call("replace", res.Redirect.Target)
+			return nil
+		}
+		po := rootOwner.NewChild()
+		pageCtx := rx.WithOwner(rootCtx, po)
+		initialNode, _ = res.Render(pageCtx)
+		res.SetPageOwner(po)
+		rc.CommitMatch(res)
+	}
+
+	hasSSRRoot := !versionSkew && mountEl.Call("hasAttribute", "data-fw-root").Bool()
+	swapPage(initialNode, matchRes, hasSSRRoot)
+
+	startStreamObserver(rootCtx, rt)
+	devtools.Install(rootCtx)
+	restoreHotSwapSignals(rt)
+
+	select {
+	case <-rt.shutdownCh:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// MountNode mounts a standalone root view into selector using the fast pure-Go
+// DOM engine and root event delegation, returning a synchronous dispose function.
+func MountNode(ctx context.Context, selector string, rootFn func(context.Context) h.Node) (dispose func(), err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rootCtx, rootOwner := rx.NewRootContext(ctx)
+	rt := newWasmRuntime(nil, rootOwner)
+
+	if rt.js.doc.IsUndefined() || rt.js.doc.IsNull() {
+		rootOwner.Dispose()
+		return nil, errcode.New(errcode.HydrateMissingRoot, "document is unavailable", nil)
+	}
+
+	mountEl := rt.js.query(selector)
+	if mountEl.IsUndefined() || mountEl.IsNull() {
+		rootOwner.Dispose()
+		return nil, errcode.New(errcode.HydrateMissingRoot, "mount target not found: "+selector, nil)
+	}
+
+	rt.css.init(nil)
+	rt.events.install()
+
+	mountEl.Set("textContent", "")
+	rt.rxRT.BeginMount()
+	var node h.Node = h.None()
+	if rootFn != nil {
+		node = rootFn(rootCtx)
+	}
+	_, mountErr := mountRootNode(rootCtx, rt, mountEl, node)
+	rt.rxRT.EndMount()
+
+	if mountErr != nil {
+		rootOwner.Dispose()
+		return nil, mountErr
+	}
+	return rootOwner.Dispose, nil
+}
+
+func currentWindowURL(win js.Value, hashMode bool) string {
+	if win.IsUndefined() || win.IsNull() {
+		return "/"
+	}
+	loc := win.Get("location")
+	if loc.IsUndefined() || loc.IsNull() {
+		return "/"
+	}
+	if hashMode {
+		hash := strings.TrimPrefix(loc.Get("hash").String(), "#")
+		if hash == "" {
+			return "/"
+		}
+		return hash
+	}
+	u := loc.Get("pathname").String() + loc.Get("search").String() + loc.Get("hash").String()
+	if u == "" {
+		return "/"
+	}
+	return u
+}
+
+func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
+	if explicit != "" && explicit != "dev" {
+		return explicit
+	}
+	if rt == nil || rt.js == nil {
+		return ""
+	}
+	if h := readLoaderBuildHash(rt.js.win); h != "" && h != "dev" {
+		return h
+	}
+	if h := readLoaderBuildHash(rt.js.global); h != "" && h != "dev" {
+		return h
+	}
+	if !rt.js.doc.IsUndefined() && !rt.js.doc.IsNull() {
+		if el := rt.js.query("script[data-fw-build]"); !el.IsUndefined() && !el.IsNull() {
+			if v := strings.TrimSpace(jsString(el.Call("getAttribute", "data-fw-build"))); v != "" && v != "dev" {
+				return v
+			}
+		}
+		if links := rt.js.doc.Call("querySelectorAll", `link[rel="preload"][as="fetch"][href*="app."]`); !links.IsUndefined() && !links.IsNull() {
+			n := jsInt(links.Get("length"))
+			for i := 0; i < n; i++ {
+				href := jsString(links.Index(i).Call("getAttribute", "href"))
+				if h := extractWasmBuildHash(href); h != "" && h != "dev" {
+					return h
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func readLoaderBuildHash(scope js.Value) string {
+	if scope.IsUndefined() || scope.IsNull() {
+		return ""
+	}
+	loader := scope.Get("__FW_LOADER__")
+	if loader.IsUndefined() || loader.IsNull() || loader.Type() != js.TypeObject {
+		return ""
+	}
+	bh := loader.Get("buildHash")
+	if bh.Type() != js.TypeString {
+		return ""
+	}
+	return strings.TrimSpace(bh.String())
+}
+
+func extractWasmBuildHash(href string) string {
+	if href == "" {
+		return ""
+	}
+	if q := strings.IndexByte(href, '?'); q >= 0 {
+		href = href[:q]
+	}
+	if f := strings.IndexByte(href, '#'); f >= 0 {
+		href = href[:f]
+	}
+	if slash := strings.LastIndexByte(href, '/'); slash >= 0 {
+		href = href[slash+1:]
+	}
+	const prefix = "app."
+	const suffix = ".wasm"
+	if len(href) <= len(prefix)+len(suffix) {
+		return ""
+	}
+	if !strings.HasPrefix(href, prefix) || !strings.HasSuffix(href, suffix) {
+		return ""
+	}
+	return href[len(prefix) : len(href)-len(suffix)]
+}

@@ -1,0 +1,644 @@
+// Package sanitize provides zero-reflection, zero-regexp URL protocol
+// sanitization, unsafe HTML attribute blocking, and allowlist HTML sanitization
+// producing typed SafeHTML values for h.RawHTML.
+package sanitize
+
+import (
+	stdhtml "html"
+	"strings"
+)
+
+// SafeHTML is a sealed string wrapper representing sanitized HTML safe to
+// pass to h.RawHTML. Only sanitize.HTML or sanitize.TrustedHTML can produce it.
+type SafeHTML struct {
+	html string
+}
+
+// String returns the sanitized HTML string.
+func (s SafeHTML) String() string { return s.html }
+
+// TrustedHTML wraps a developer-audited HTML string as SafeHTML.
+// Flagged for audit by `fw vet`.
+func TrustedHTML(raw string) SafeHTML { return SafeHTML{html: raw} }
+
+// URL validates a URL attribute value against the safe scheme allowlist
+// (http, https, mailto, tel, or relative paths /, ./, ../, #, ?).
+// It strips ASCII tab (\t), LF (\n), and CR (\r) anywhere in the candidate
+// before scheme inspection (matching WHATWG browser URL preprocessing), trims
+// leading/trailing whitespace and ASCII control characters, and rejects any
+// remaining control characters (0x00..0x1F, 0x7F) inside the scheme.
+// Disallowed schemes (javascript:, vbscript:, data:, etc.) are replaced with
+// "about:blank" and ok=false is returned.
+func URL(raw string) (safe string, ok bool) {
+	trimmed := trimASCIIControlAndSpace(raw)
+	if trimmed == "" {
+		return "", true
+	}
+	// Browsers strip ASCII tab, LF, and CR anywhere in a URL before parsing
+	// the scheme, so "java\tscript:alert(1)" becomes "javascript:alert(1)".
+	cleaned := stripURLTabsAndNewlines(trimmed)
+	if cleaned == "" {
+		return "", true
+	}
+
+	// Relative paths (/, ./, ../, #, ?) have no scheme before delimiter.
+	if cleaned[0] == '/' || cleaned[0] == '#' || cleaned[0] == '?' {
+		return cleaned, true
+	}
+
+	// Find first ':' before any '/', '?', or '#'.
+	colon := -1
+	for i := 0; i < len(cleaned); i++ {
+		c := cleaned[i]
+		if c == ':' {
+			colon = i
+			break
+		}
+		if c == '/' || c == '?' || c == '#' {
+			// Relative path like "docs/page.html" or "./foo"
+			return cleaned, true
+		}
+	}
+	if colon < 0 {
+		// Plain relative path like "page.html"
+		return cleaned, true
+	}
+
+	schemeRaw := cleaned[:colon]
+	if hasASCIIControl(schemeRaw) {
+		return "about:blank", false
+	}
+
+	scheme := strings.ToLower(schemeRaw)
+	switch scheme {
+	case "http", "https", "mailto", "tel":
+		return cleaned, true
+	default:
+		return "about:blank", false
+	}
+}
+
+// Srcset parses a comma-separated HTML srcset attribute value ("url [descriptor]"),
+// sanitizes each candidate URL via URL, drops unsafe candidates, and rejoins the
+// safe candidates with ", ". URL scanning stops at ASCII whitespace or ','
+// (URLs with literal commas in srcset must percent-encode them as %2C), except
+// for data: URIs whose header/payload comma precedes whitespace so the full
+// rejected data: token is consumed and dropped cleanly.
+func Srcset(raw string) string {
+	n := len(raw)
+	i := 0
+	var out []string
+
+	for i < n {
+		for i < n && (isSpace(raw[i]) || raw[i] == ',') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+
+		// Collect URL token up to ASCII whitespace or ',' (unless it is a data: URI,
+		// whose payload comma precedes whitespace).
+		urlStart := i
+		isData := startsWithDataScheme(raw[urlStart:])
+		for i < n && !isSpace(raw[i]) && (isData || raw[i] != ',') {
+			i++
+		}
+		url := raw[urlStart:i]
+
+		var desc string
+		if i < n && raw[i] == ',' {
+			// Comma immediately following URL delimits a candidate with no descriptor.
+			i++
+		} else if strings.HasSuffix(url, ",") {
+			// Trailing comma(s) (possible on data: URIs) delimit a candidate with no descriptor.
+			url = strings.TrimRight(url, ",")
+		} else {
+			for i < n && isSpace(raw[i]) {
+				i++
+			}
+			if i < n && raw[i] != ',' {
+				descStart := i
+				parenDepth := 0
+				for i < n {
+					c := raw[i]
+					if c == '(' {
+						parenDepth++
+					} else if c == ')' && parenDepth > 0 {
+						parenDepth--
+					} else if c == ',' && parenDepth == 0 {
+						break
+					}
+					i++
+				}
+				desc = trimASCIIControlAndSpace(raw[descStart:i])
+			}
+			if i < n && raw[i] == ',' {
+				i++
+			}
+		}
+
+		if url == "" {
+			continue
+		}
+		if desc != "" && !isValidSrcsetDesc(desc) {
+			continue
+		}
+		safe, ok := URL(url)
+		if !ok || safe == "" {
+			continue
+		}
+		if desc != "" {
+			out = append(out, safe+" "+desc)
+		} else {
+			out = append(out, safe)
+		}
+	}
+
+	return strings.Join(out, ", ")
+}
+
+func startsWithDataScheme(s string) bool {
+	var buf [5]byte
+	n := 0
+	for i := 0; i < len(s) && n < 5; i++ {
+		c := s[i]
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[n] = c
+		n++
+	}
+	return n == 5 && string(buf[:]) == "data:"
+}
+
+func isValidSrcsetDesc(desc string) bool {
+	i := 0
+	n := len(desc)
+	tokens := 0
+	for i < n {
+		for i < n && isSpace(desc[i]) {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n && !isSpace(desc[i]) {
+			i++
+		}
+		tok := desc[start:i]
+		if !isValidSrcsetDescToken(tok) {
+			return false
+		}
+		tokens++
+	}
+	return tokens > 0
+}
+
+func isValidSrcsetDescToken(tok string) bool {
+	if len(tok) < 2 {
+		return false
+	}
+	unit := tok[len(tok)-1]
+	body := tok[:len(tok)-1]
+	switch unit {
+	case 'w', 'W', 'h', 'H':
+		for i := 0; i < len(body); i++ {
+			if body[i] < '0' || body[i] > '9' {
+				return false
+			}
+		}
+		return true
+	case 'x', 'X':
+		dots := 0
+		digits := 0
+		for i := 0; i < len(body); i++ {
+			c := body[i]
+			if c >= '0' && c <= '9' {
+				digits++
+			} else if c == '.' {
+				dots++
+				if dots > 1 {
+					return false
+				}
+			} else {
+				return false
+			}
+		}
+		return digits > 0
+	default:
+		return false
+	}
+}
+
+// IsURLAttr reports whether attrName is an HTML/SVG attribute that accepts URLs.
+func IsURLAttr(attrName string) bool {
+	switch strings.ToLower(stripASCIIControls(strings.TrimSpace(attrName))) {
+	case "href", "xlink:href", "src", "action", "formaction", "poster", "cite":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsBlockedAttr reports whether attrName is forbidden in generic h.Attr/BindAttr
+// (inline event handlers on* and iframe srcdoc).
+func IsBlockedAttr(attrName string) bool {
+	low := strings.ToLower(stripASCIIControls(strings.TrimSpace(attrName)))
+	if low == "" || low == "srcdoc" {
+		return true
+	}
+	return len(low) >= 2 && low[0] == 'o' && low[1] == 'n'
+}
+
+// Policy configures allowlist HTML sanitization.
+type Policy struct {
+	AllowedTags  map[string]bool
+	AllowedAttrs map[string]bool
+}
+
+// DefaultPolicy returns a strict safe allowlist policy for prose/rich text.
+func DefaultPolicy() Policy {
+	return Policy{
+		AllowedTags: map[string]bool{
+			"p": true, "br": true, "hr": true, "b": true, "i": true, "strong": true, "em": true,
+			"u": true, "s": true, "code": true, "pre": true, "blockquote": true, "mark": true, "small": true,
+			"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+			"ul": true, "ol": true, "li": true, "a": true, "span": true, "div": true,
+			"table": true, "thead": true, "tbody": true, "tfoot": true, "tr": true, "th": true, "td": true,
+			"img": true,
+		},
+		AllowedAttrs: map[string]bool{
+			"href": true, "src": true, "srcset": true, "alt": true, "title": true, "rel": true, "target": true,
+			"colspan": true, "rowspan": true, "width": true, "height": true,
+		},
+	}
+}
+
+var voidTags = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true, "frame": true, "hr": true,
+	"img": true, "input": true, "link": true, "meta": true, "param": true, "source": true, "track": true, "wbr": true,
+}
+
+// forbiddenTags are never permitted in sanitize.HTML even if listed in a custom
+// Policy.AllowedTags. Void tags in this set drop only the tag; rawTextTags and
+// container tags drop their entire body until the matching closing tag.
+var forbiddenTags = map[string]bool{
+	"script": true, "style": true, "iframe": true, "object": true, "embed": true,
+	"applet": true, "base": true, "meta": true, "frame": true, "frameset": true,
+	"svg": true, "math": true, "template": true, "textarea": true, "title": true,
+	"noscript": true,
+}
+
+var rawTextTags = map[string]bool{
+	"script": true, "style": true, "textarea": true, "title": true,
+}
+
+// HTML is a zero-dependency strict safe-subset HTML allowlist sanitizer.
+//
+// Security boundary: HTML intentionally excludes <svg> and <math> foreign-content
+// namespaces—as well as raw-text and dangerous tags (script, style, iframe,
+// object, embed, applet, base, meta, frame, frameset, template, textarea, title,
+// noscript) and inline style attributes—to prevent mutation XSS (mXSS) and
+// strict-CSP violations without external HTML5 tree-parser dependencies.
+// Applications that need arbitrary full HTML5 sanitization can compose
+// golang.org/x/net/html or the browser Sanitizer API and wrap audited output
+// with TrustedHTML.
+func HTML(raw string, policy Policy) SafeHTML {
+	if policy.AllowedTags == nil {
+		policy = DefaultPolicy()
+	}
+	var out strings.Builder
+	out.Grow(len(raw))
+
+	var openStack []string
+	skipTag := ""
+	skipDepth := 0
+	i := 0
+	n := len(raw)
+
+	for i < n {
+		if skipTag != "" && rawTextTags[skipTag] {
+			end := findRawTextEnd(raw, i, skipTag)
+			if end < 0 {
+				break
+			}
+			i = end
+			skipTag = ""
+			skipDepth = 0
+			continue
+		}
+
+		if raw[i] != '<' {
+			next := strings.IndexByte(raw[i:], '<')
+			var text string
+			if next < 0 {
+				text = raw[i:]
+				i = n
+			} else {
+				text = raw[i : i+next]
+				i += next
+			}
+			if skipTag == "" {
+				out.WriteString(stdhtml.EscapeString(stdhtml.UnescapeString(text)))
+			}
+			continue
+		}
+
+		// Comment <!-- ... -->: always strip.
+		if strings.HasPrefix(raw[i:], "<!--") {
+			end := strings.Index(raw[i+4:], "-->")
+			if end < 0 {
+				break
+			}
+			i += 4 + end + 3
+			continue
+		}
+
+		// Find closing '>' respecting quoted attribute values.
+		end := findTagEnd(raw, i+1)
+		if end < 0 {
+			if skipTag == "" {
+				out.WriteString(stdhtml.EscapeString(raw[i:]))
+			}
+			break
+		}
+		inside := strings.TrimSpace(raw[i+1 : end])
+		i = end + 1
+		if inside == "" {
+			continue
+		}
+
+		isClosing := inside[0] == '/'
+		if isClosing {
+			inside = strings.TrimSpace(inside[1:])
+		}
+		tagEnd := 0
+		for tagEnd < len(inside) && isASCIIAlphaNum(inside[tagEnd]) {
+			tagEnd++
+		}
+		tagName := strings.ToLower(inside[:tagEnd])
+		if tagName == "" {
+			continue
+		}
+
+		if skipTag != "" {
+			if tagName == skipTag {
+				if isClosing {
+					skipDepth--
+					if skipDepth <= 0 {
+						skipTag = ""
+						skipDepth = 0
+					}
+				} else if !voidTags[tagName] && !strings.HasSuffix(inside, "/") {
+					skipDepth++
+				}
+			}
+			continue
+		}
+
+		if isClosing {
+			if !forbiddenTags[tagName] && policy.AllowedTags[tagName] && !voidTags[tagName] {
+				// Pop matching open tag if present.
+				for k := len(openStack) - 1; k >= 0; k-- {
+					if openStack[k] == tagName {
+						for m := len(openStack) - 1; m >= k; m-- {
+							out.WriteString("</")
+							out.WriteString(openStack[m])
+							out.WriteByte('>')
+						}
+						openStack = openStack[:k]
+						break
+					}
+				}
+			}
+			continue
+		}
+
+		if forbiddenTags[tagName] {
+			if !voidTags[tagName] && !strings.HasSuffix(inside, "/") {
+				skipTag = tagName
+				skipDepth = 1
+			}
+			continue
+		}
+
+		if !policy.AllowedTags[tagName] {
+			continue
+		}
+
+		selfClosing := strings.HasSuffix(inside, "/")
+		attrPart := inside[tagEnd:]
+		if selfClosing && len(attrPart) > 0 {
+			attrPart = attrPart[:len(attrPart)-1]
+		}
+
+		out.WriteByte('<')
+		out.WriteString(tagName)
+		writeSanitizedAttrs(&out, attrPart, policy)
+		out.WriteByte('>')
+
+		if !voidTags[tagName] && !selfClosing {
+			openStack = append(openStack, tagName)
+		}
+	}
+
+	for k := len(openStack) - 1; k >= 0; k-- {
+		out.WriteString("</")
+		out.WriteString(openStack[k])
+		out.WriteByte('>')
+	}
+	return SafeHTML{html: out.String()}
+}
+
+func findRawTextEnd(s string, start int, tag string) int {
+	n := len(s)
+	prefixLen := 2 + len(tag)
+	for i := start; i+prefixLen < n; i++ {
+		if s[i] != '<' || s[i+1] != '/' {
+			continue
+		}
+		if !strings.EqualFold(s[i+2:i+prefixLen], tag) {
+			continue
+		}
+		next := s[i+prefixLen]
+		if !isSpace(next) && next != '/' && next != '>' {
+			continue
+		}
+		gt := strings.IndexByte(s[i+prefixLen:], '>')
+		if gt < 0 {
+			return -1
+		}
+		return i + prefixLen + gt + 1
+	}
+	return -1
+}
+
+func findTagEnd(s string, start int) int {
+	var quote byte
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		if c == '>' {
+			return i
+		}
+	}
+	return -1
+}
+
+func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {
+	i := 0
+	n := len(s)
+	for i < n {
+		for i < n && (isSpace(s[i]) || s[i] == '/') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		nameStart := i
+		for i < n && !isSpace(s[i]) && s[i] != '=' && s[i] != '/' {
+			i++
+		}
+		name := strings.ToLower(stripASCIIControls(s[nameStart:i]))
+		for i < n && isSpace(s[i]) {
+			i++
+		}
+		var val string
+		hasVal := false
+		if i < n && s[i] == '=' {
+			hasVal = true
+			i++
+			for i < n && isSpace(s[i]) {
+				i++
+			}
+			if i < n && (s[i] == '"' || s[i] == '\'') {
+				q := s[i]
+				i++
+				valStart := i
+				for i < n && s[i] != q {
+					i++
+				}
+				val = s[valStart:i]
+				if i < n {
+					i++
+				}
+			} else {
+				valStart := i
+				for i < n && !isSpace(s[i]) {
+					i++
+				}
+				val = s[valStart:i]
+			}
+		}
+
+		if name == "" || name == "style" || IsBlockedAttr(name) || !policy.AllowedAttrs[name] {
+			continue
+		}
+		if hasVal {
+			val = stdhtml.UnescapeString(val)
+			if name == "srcset" {
+				safeSrcset := Srcset(val)
+				if safeSrcset == "" {
+					continue
+				}
+				val = safeSrcset
+			} else if IsURLAttr(name) {
+				safe, _ := URL(val)
+				val = safe
+			}
+			out.WriteByte(' ')
+			out.WriteString(name)
+			out.WriteString(`="`)
+			out.WriteString(stdhtml.EscapeString(val))
+			out.WriteByte('"')
+		} else {
+			out.WriteByte(' ')
+			out.WriteString(name)
+		}
+	}
+}
+
+func trimASCIIControlAndSpace(s string) string {
+	start := 0
+	for start < len(s) && (s[start] <= 0x20 || s[start] == 0x7f) {
+		start++
+	}
+	end := len(s)
+	for end > start && (s[end-1] <= 0x20 || s[end-1] == 0x7f) {
+		end--
+	}
+	return s[start:end]
+}
+
+func stripURLTabsAndNewlines(s string) string {
+	hasTabOrNL := false
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\t' || s[i] == '\n' || s[i] == '\r' {
+			hasTabOrNL = true
+			break
+		}
+	}
+	if !hasTabOrNL {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func hasASCIIControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func stripASCIIControls(s string) string {
+	hasCtrl := false
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			hasCtrl = true
+			break
+		}
+	}
+	if !hasCtrl {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x20 && s[i] != 0x7f {
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func isASCIIAlphaNum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+}
+
+func isSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}

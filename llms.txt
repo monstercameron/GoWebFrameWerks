@@ -1,0 +1,31 @@
+# GoWebFrameWerks (`llms.txt`)
+
+> Pure-Go, CSR-first full-stack web framework with Solid-style fine-grained reactivity (`rx`), pure-Go `syscall/js` DOM (`app`), sealed HTML builders (`h`), 7-layer typed CSS (`css`), stdlib-aligned routing (`router`), zero-codegen typed RPC (`rpc`), same-binary multi-core browser workers (`parallel`), and LLM-first CLI/MCP (`cmd/fw`).
+
+## Core Entry Points
+- Spec: [spec.md](./spec.md)
+- Agent & Go Style Guide: [AGENTS.md](./AGENTS.md)
+- Error Codes: [docs/error-codes.md](./docs/error-codes.md)
+
+## Quick Rules for LLMs Writing GoWebFrameWerks Code
+1. **Explicit `*rx.Track`:** Always pass `t` into `sig.Get(t)` inside reactive closures; use `sig.Peek()` or `sig.Get(rx.Untracked)` outside tracked reads. Never store/escape `*rx.Track`.
+2. **Components run once:** Create signals and memos in component constructors or setup bodies; attach reactive UI with `h.BindText`, `h.BindInt`, `h.BindAttr`, `h.If`, `h.Switch`, `h.For`, `css.When`, `css.BindPx`.
+3. **No raw `h.Class(string)` or dot-imports:** Always import `github.com/monstercameron/GoWebFrameWerks/h` as `h` and style elements with `css.Style(...)` / `css.When(...)` (or auditable `css.UnsafeExternalClass(...)`).
+4. **No global mutable signals in shared/SSR packages:** Scope shared state with `rx.Provide` / `rx.Use` on `ctx` or component structs.
+5. **Security by default:** URL attributes (`h.Href`, `h.Src`, `h.Action`) are automatically sanitized (`javascript:` blocked); `on*` and `srcdoc` attributes are rejected (use `h.OnClick`, `h.OnInput`, `h.OnSubmit`); `h.RawHTML` requires `sanitize.HTML(raw, policy)`.
+6. **Zero external dependencies in core & zero `reflect` in Wasm:** Keep `net/http`, `reflect`, `fmt`, `regexp`, and `encoding/json/v2` out of client `_wasm.go` code.
+7. **Post-mount effects only:** `rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) { ... })` runs post-mount on client and never during SSR.
+8. **Zero-codegen RPC:** Declare shared contracts on `rpc.NewRegistry()` with `rpc.Query`, `rpc.Action`, `rpc.Stream`; attach server handlers with `rpc.Handle(app, proc, fn)` and middleware with `rpc.Use(app, mw)`.
+9. **Multi-core browser compute:** Register CPU-heavy tasks in `parallel.NewRegistry()` with `parallel.Define` / `parallel.DefineStream` and attach `app.WithParallel(parallel.NewPool(reg))`.
+
+## Packages
+- `rx`: `New`, `NewEqual`, `NewMemo`, `Effect`, `Batch`, `KeyedList`, `Resource`, `Action`, `Provide`, `Use`
+- `h`: `Div`, `Button`, `Input`, `Text`, `Int`, `Float`, `BindText`, `BindInt`, `BindValue`, `OnClick`, `If`, `IfElse`, `Switch`, `For`, `Await`, `Suspense`, `ErrorBoundary`, `Portal`
+- `css`: `Style`, `When`, `BindPx`, `BindPercent`, `BindProp`, `Reset`, `RootVars`, `Theme`, `Keyframes`, `RawDecl`, `UnsafeExternalClass`
+- `router`: `New`, `Handle`, `HandleIndex`, `Prefix`, `Layout`, `Page`, `Loaded`, `LoadedPage`, `WithGuard`, `KeepAlive`, `Link`
+- `rpc`: `NewRegistry`, `Query`, `Action`, `Stream`, `Handle`, `HandleStream`, `Use`, `Error`, `SetCookie`, `Upload`
+- `parallel`: `NewRegistry`, `NewPool`, `Define`, `DefineStream`, `Map`, `SyncList`, `Bytes`, `SharedRing`
+- `app`: `New`, `Mount`, `MountContext`, `Handler`, `RenderToString`, `RenderToStream`, `NewServer`, `ListenAndServe`, `Go`
+- `head`, `a11y`, `validate`, `sanitize`, `i18n`, `flags`, `anim`, `virtual`, `devtools`, `testkit`
+- `web/*`: `cache`, `storage`, `storage/idb`, `pwa`, `realtime`, `observers`, `device`, `graphics`, `crypto`, `intl`, `workers`
+- `cmd/fw`: `new`, `dev`, `mcp`, `build`, `release`, `export`, `test`, `vet`, `size`, `buildreport`, `import`, `symbolicate`, `reprobuild`, `doctor`, `check`, `doclint`

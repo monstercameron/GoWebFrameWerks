@@ -1,0 +1,21 @@
+# Build & test artifacts
+*.exe
+*.test
+*.out
+*.prof
+*.wasm
+!bench/vs-react/fw/app.wasm
+!docs/*.wasm
+!docs/**/*.wasm
+dist/
+.fw/
+coverage*
+css_cov
+$*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+node_modules/

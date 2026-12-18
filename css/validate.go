@@ -1,0 +1,448 @@
+package css
+
+import (
+	"hash/fnv"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+)
+
+const hexDigits = "0123456789abcdef"
+
+// hashRule returns a deterministic 64-bit FNV-1a class/rule identifier formatted
+// as "fw-<12-hex>" without using fmt.
+func hashRule(s string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	sum := h.Sum64()
+	var out [15]byte
+	out[0] = 'f'
+	out[1] = 'w'
+	out[2] = '-'
+	for i := range 12 {
+		shift := uint(60 - i*4)
+		out[3+i] = hexDigits[(sum>>shift)&0xf]
+	}
+	return string(out[:])
+}
+
+// formatFloat formats a finite float64 concisely without scientific notation.
+func formatFloat(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "0"
+	}
+	if v == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// EscapeCSS escapes "</" sequences as "<\/" so rendered CSS rules cannot
+// prematurely close an enclosing <style> element during SSR.
+func EscapeCSS(s string) string {
+	if !strings.Contains(s, "</") {
+		return s
+	}
+	return strings.ReplaceAll(s, "</", "<\\/")
+}
+
+// ValidateVarName validates that name matches ^--[a-zA-Z0-9_-]+$ using a
+// manual ASCII byte check (zero regexp).
+func ValidateVarName(name string) error {
+	if len(name) < 3 || name[0] != '-' || name[1] != '-' {
+		return errcode.New(errcode.SecRawCSSEscape, "css custom property name must start with '--' and be at least 3 bytes", nil)
+	}
+	for i := 2; i < len(name); i++ {
+		b := name[i]
+		isAlpha := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+		isDigit := b >= '0' && b <= '9'
+		if !isAlpha && !isDigit && b != '_' && b != '-' {
+			return errcode.New(errcode.SecRawCSSEscape, "css custom property name contains invalid character", nil)
+		}
+	}
+	return nil
+}
+
+// ValidateCSSValue validates a CSS property value using manual ASCII byte checks,
+// rejecting ';', '{', '}', '\', '</style' (case-insensitive), unbalanced quotes,
+// nul bytes, and 'url(', 'image-set(', and 'expression(' (case-insensitive).
+func ValidateCSSValue(val string) error {
+	if val == "" {
+		return errcode.New(errcode.SecRawCSSEscape, "css value must not be empty", nil)
+	}
+	var inSingle, inDouble bool
+	n := len(val)
+	for i := 0; i < n; i++ {
+		b := val[i]
+		if b == 0 {
+			return errcode.New(errcode.SecRawCSSEscape, "css value contains nul byte", nil)
+		}
+		if b == '\\' {
+			return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed backslash escape", nil)
+		}
+		switch b {
+		case ';', '{', '}':
+			return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed delimiter", nil)
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '<':
+			if hasPrefixFoldASCII(val[i:], "</style") {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed </style sequence", nil)
+			}
+		case 'u', 'U':
+			if hasPrefixFoldASCII(val[i:], "url(") {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed url() call", nil)
+			}
+		case 'i', 'I':
+			if hasPrefixFoldASCII(val[i:], "image-set(") {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed image-set() call", nil)
+			}
+		case 'e', 'E':
+			if hasPrefixFoldASCII(val[i:], "expression(") {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed expression() call", nil)
+			}
+		}
+	}
+	if inSingle || inDouble {
+		return errcode.New(errcode.SecRawCSSEscape, "css value contains unbalanced quotes", nil)
+	}
+	return nil
+}
+
+func validatePropName(prop string) error {
+	if len(prop) == 0 {
+		return errcode.New(errcode.SecRawCSSEscape, "css property name must not be empty", nil)
+	}
+	for i := 0; i < len(prop); i++ {
+		b := prop[i]
+		isAlpha := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+		isDigit := b >= '0' && b <= '9'
+		if !isAlpha && !isDigit && b != '-' && b != '_' {
+			return errcode.New(errcode.SecRawCSSEscape, "css property name contains invalid character", nil)
+		}
+	}
+	return nil
+}
+
+func validateSelectorOrQuery(s string) error {
+	if s == "" {
+		return errcode.New(errcode.SecRawCSSEscape, "css selector or query must not be empty", nil)
+	}
+	var inSingle, inDouble bool
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b == 0 {
+			return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains nul byte", nil)
+		}
+		if b == '\\' {
+			return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains disallowed backslash escape", nil)
+		}
+		switch b {
+		case ';', '{', '}':
+			return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains disallowed delimiter", nil)
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '<':
+			if hasPrefixFoldASCII(s[i:], "</style") {
+				return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains disallowed </style sequence", nil)
+			}
+		}
+	}
+	if inSingle || inDouble {
+		return errcode.New(errcode.SecRawCSSEscape, "css selector or query has unbalanced quotes", nil)
+	}
+	return nil
+}
+
+func validateFontSrc(src string) error {
+	if src == "" {
+		return errcode.New(errcode.SecRawCSSEscape, "font src must not be empty", nil)
+	}
+	var inSingle, inDouble bool
+	parenDepth := 0
+	for i := 0; i < len(src); i++ {
+		b := src[i]
+		if b == 0 {
+			return errcode.New(errcode.SecRawCSSEscape, "font src contains nul byte", nil)
+		}
+		if b == '\\' {
+			return errcode.New(errcode.SecRawCSSEscape, "font src contains disallowed backslash escape", nil)
+		}
+		if b == '{' || b == '}' {
+			return errcode.New(errcode.SecRawCSSEscape, "font src contains disallowed brace", nil)
+		}
+		switch b {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				parenDepth++
+			}
+		case ')':
+			if !inSingle && !inDouble {
+				parenDepth--
+				if parenDepth < 0 {
+					return errcode.New(errcode.SecRawCSSEscape, "font src contains unbalanced parenthesis", nil)
+				}
+			}
+		case '<':
+			if hasPrefixFoldASCII(src[i:], "</style") {
+				return errcode.New(errcode.SecRawCSSEscape, "font src contains disallowed </style sequence", nil)
+			}
+		case 'i', 'I':
+			if hasPrefixFoldASCII(src[i:], "image-set(") {
+				return errcode.New(errcode.SecRawCSSEscape, "font src contains disallowed image-set() call", nil)
+			}
+		case 'e', 'E':
+			if hasPrefixFoldASCII(src[i:], "expression(") {
+				return errcode.New(errcode.SecRawCSSEscape, "font src contains disallowed expression() call", nil)
+			}
+		}
+	}
+	if inSingle || inDouble || parenDepth != 0 {
+		return errcode.New(errcode.SecRawCSSEscape, "font src contains unbalanced quotes or parentheses", nil)
+	}
+
+	start := 0
+	inSingle, inDouble = false, false
+	parenDepth = 0
+	for i := 0; i <= len(src); i++ {
+		if i < len(src) {
+			b := src[i]
+			switch b {
+			case '\'':
+				if !inDouble {
+					inSingle = !inSingle
+				}
+				continue
+			case '"':
+				if !inSingle {
+					inDouble = !inDouble
+				}
+				continue
+			case '(':
+				if !inSingle && !inDouble {
+					parenDepth++
+				}
+				continue
+			case ')':
+				if !inSingle && !inDouble && parenDepth > 0 {
+					parenDepth--
+				}
+				continue
+			}
+			if b != ',' || inSingle || inDouble || parenDepth != 0 {
+				continue
+			}
+		}
+		if err := validateFontSrcItem(trimASCIIWS(src[start:i])); err != nil {
+			return err
+		}
+		start = i + 1
+	}
+	return nil
+}
+
+func validateFontSrcItem(item string) error {
+	if item == "" {
+		return errcode.New(errcode.SecRawCSSEscape, "font src contains empty source item", nil)
+	}
+	if hasPrefixFoldASCII(item, "local(") {
+		end := findClosingParen(item, len("local("))
+		if end < 0 || trimASCIIWS(item[end+1:]) != "" {
+			return errcode.New(errcode.SecRawCSSEscape, "font src local() syntax is invalid", nil)
+		}
+		arg := trimASCIIWS(item[len("local("):end])
+		if arg == "" || strings.ContainsRune(arg, ';') || containsFoldASCII(arg, "url(") {
+			return errcode.New(errcode.SecRawCSSEscape, "font src local() argument is invalid", nil)
+		}
+		return nil
+	}
+	if !hasPrefixFoldASCII(item, "url(") {
+		return errcode.New(errcode.SecRawCSSEscape, "font src item must begin with local() or url()", nil)
+	}
+	end := findClosingParen(item, len("url("))
+	if end < 0 {
+		return errcode.New(errcode.SecRawCSSEscape, "font src url() is unclosed", nil)
+	}
+	rawURL := unwrapCSSQuotes(trimASCIIWS(item[len("url("):end]))
+	if !isSafeFontURL(rawURL) {
+		return errcode.New(errcode.SecRawCSSEscape, "font src url() scheme or characters are disallowed", nil)
+	}
+	rest := trimASCIIWS(item[end+1:])
+	for rest != "" {
+		var prefixLen int
+		switch {
+		case hasPrefixFoldASCII(rest, "format("):
+			prefixLen = len("format(")
+		case hasPrefixFoldASCII(rest, "tech("):
+			prefixLen = len("tech(")
+		default:
+			return errcode.New(errcode.SecRawCSSEscape, "font src contains unexpected trailing modifier", nil)
+		}
+		modEnd := findClosingParen(rest, prefixLen)
+		if modEnd < 0 {
+			return errcode.New(errcode.SecRawCSSEscape, "font src modifier is unclosed", nil)
+		}
+		modArg := trimASCIIWS(rest[prefixLen:modEnd])
+		if modArg == "" || strings.ContainsRune(modArg, ';') || containsFoldASCII(modArg, "url(") {
+			return errcode.New(errcode.SecRawCSSEscape, "font src modifier argument is invalid", nil)
+		}
+		rest = trimASCIIWS(rest[modEnd+1:])
+	}
+	return nil
+}
+
+func isSafeFontURL(u string) bool {
+	if u == "" {
+		return false
+	}
+	for i := 0; i < len(u); i++ {
+		c := u[i]
+		if c <= 0x20 || c == 0x7f || c == '{' || c == '}' || c == '\\' || c == '<' || c == '>' || c == '"' || c == '\'' {
+			return false
+		}
+	}
+	if hasPrefixFoldASCII(u, "data:font/") {
+		comma := strings.IndexByte(u, ',')
+		if comma <= len("data:font/") {
+			return false
+		}
+		hdr := u[len("data:font/"):comma]
+		data := u[comma+1:]
+		if strings.ContainsRune(data, ';') {
+			return false
+		}
+		semi := strings.IndexByte(hdr, ';')
+		if semi >= 0 {
+			subtype := hdr[:semi]
+			param := hdr[semi+1:]
+			if subtype == "" || !strings.EqualFold(param, "base64") {
+				return false
+			}
+		} else if hdr == "" {
+			return false
+		}
+		return true
+	}
+	if strings.ContainsRune(u, ';') {
+		return false
+	}
+	return hasPrefixFoldASCII(u, "https://") ||
+		hasPrefixFoldASCII(u, "http://") ||
+		strings.HasPrefix(u, "/") ||
+		strings.HasPrefix(u, "./") ||
+		strings.HasPrefix(u, "../")
+}
+
+func findClosingParen(s string, start int) int {
+	var inSingle, inDouble bool
+	depth := 1
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				depth++
+			}
+		case ')':
+			if !inSingle && !inDouble {
+				depth--
+				if depth == 0 {
+					return i
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func unwrapCSSQuotes(s string) string {
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		return trimASCIIWS(s[1 : len(s)-1])
+	}
+	return s
+}
+
+func trimASCIIWS(s string) string {
+	start := 0
+	for start < len(s) && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r' || s[start] == '\f') {
+		start++
+	}
+	end := len(s)
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r' || s[end-1] == '\f') {
+		end--
+	}
+	return s[start:end]
+}
+
+func containsFoldASCII(s, substr string) bool {
+	if len(substr) == 0 {
+		return true
+	}
+	for i := 0; i+len(substr) <= len(s); i++ {
+		if hasPrefixFoldASCII(s[i:], substr) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPrefixFoldASCII(s, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		a := s[i]
+		b := prefix[i]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func mustValidCSSValue(val string) {
+	if err := ValidateCSSValue(val); err != nil {
+		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
+	}
+}
+
+func mustValidVarName(name string) {
+	if err := ValidateVarName(name); err != nil {
+		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
+	}
+}

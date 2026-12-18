@@ -1,0 +1,239 @@
+//go:build js && wasm
+
+package observers
+
+import (
+	"context"
+	"sync"
+	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// Mocks is a no-op handle on js/wasm where real browser observers are used.
+type Mocks struct{}
+
+// NewMocks returns a Mocks handle for API parity with native builds.
+func NewMocks() *Mocks {
+	return &Mocks{}
+}
+
+// WithMocks returns ctx unchanged on js/wasm.
+func WithMocks(ctx context.Context, _ *Mocks) context.Context {
+	return ctx
+}
+
+// TriggerIntersection is a no-op on js/wasm.
+func (m *Mocks) TriggerIntersection(_ any, _ IntersectionEntry) {}
+
+// TriggerResize is a no-op on js/wasm.
+func (m *Mocks) TriggerResize(_ any, _ SizeEntry) {}
+
+// TriggerMutation is a no-op on js/wasm.
+func (m *Mocks) TriggerMutation(_ any) {}
+
+// SetMediaQuery is a no-op on js/wasm.
+func (m *Mocks) SetMediaQuery(_ string, _ bool) {}
+
+// SetReducedMotion is a no-op on js/wasm.
+func (m *Mocks) SetReducedMotion(_ bool) {}
+
+// SetPageVisible is a no-op on js/wasm.
+func (m *Mocks) SetPageVisible(_ bool) {}
+
+func extractJSElement(el any) (js.Value, bool) {
+	if el == nil {
+		return js.Undefined(), false
+	}
+	if v, ok := el.(js.Value); ok {
+		return v, !v.IsUndefined() && !v.IsNull()
+	}
+	if jser, ok := el.(interface{ JS() js.Value }); ok {
+		v := jser.JS()
+		return v, !v.IsUndefined() && !v.IsNull()
+	}
+	return js.Undefined(), false
+}
+
+// ObserveIntersection observes el with browser IntersectionObserver.
+func ObserveIntersection(ctx context.Context, el any, opts IntersectionOpts) rx.Read[IntersectionEntry] {
+	sig := rx.New(IntersectionEntry{})
+	jsEl, ok := extractJSElement(el)
+	if !ok {
+		return sig
+	}
+	ctor := js.Global().Get("IntersectionObserver")
+	if ctor.Type() != js.TypeFunction {
+		return sig
+	}
+
+	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 {
+			return nil
+		}
+		entries := args[0]
+		n := entries.Length()
+		if n == 0 {
+			return nil
+		}
+		last := entries.Index(n - 1)
+		sig.Set(IntersectionEntry{
+			IsIntersecting: last.Get("isIntersecting").Bool(),
+			Ratio:          last.Get("intersectionRatio").Float(),
+		})
+		return nil
+	})
+
+	jsOpts := js.Global().Get("Object").New()
+	if root, ok := extractJSElement(opts.Root); ok {
+		jsOpts.Set("root", root)
+	}
+	if opts.RootMargin != "" {
+		jsOpts.Set("rootMargin", opts.RootMargin)
+	}
+	if len(opts.Thresholds) > 0 {
+		arr := js.Global().Get("Array").New(len(opts.Thresholds))
+		for i, th := range opts.Thresholds {
+			arr.SetIndex(i, th)
+		}
+		jsOpts.Set("threshold", arr)
+	}
+
+	obs := ctor.New(cb, jsOpts)
+	obs.Call("observe", jsEl)
+	registerCleanup(ctx, func() {
+		obs.Call("disconnect")
+		cb.Release()
+	})
+	return sig
+}
+
+// ObserveResize observes el with browser ResizeObserver.
+func ObserveResize(ctx context.Context, el any) rx.Read[SizeEntry] {
+	sig := rx.New(SizeEntry{})
+	jsEl, ok := extractJSElement(el)
+	if !ok {
+		return sig
+	}
+	ctor := js.Global().Get("ResizeObserver")
+	if ctor.Type() != js.TypeFunction {
+		return sig
+	}
+
+	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 {
+			return nil
+		}
+		entries := args[0]
+		n := entries.Length()
+		if n == 0 {
+			return nil
+		}
+		rect := entries.Index(n - 1).Get("contentRect")
+		if rect.IsUndefined() || rect.IsNull() {
+			return nil
+		}
+		sig.Set(SizeEntry{
+			Width:  rect.Get("width").Float(),
+			Height: rect.Get("height").Float(),
+		})
+		return nil
+	})
+
+	obs := ctor.New(cb)
+	obs.Call("observe", jsEl)
+	registerCleanup(ctx, func() {
+		obs.Call("disconnect")
+		cb.Release()
+	})
+	return sig
+}
+
+// ObserveMutation observes DOM mutations on el and invokes fn on each batch.
+func ObserveMutation(ctx context.Context, el any, opts MutationOpts, fn func()) func() {
+	jsEl, ok := extractJSElement(el)
+	if !ok || fn == nil {
+		return func() {}
+	}
+	ctor := js.Global().Get("MutationObserver")
+	if ctor.Type() != js.TypeFunction {
+		return func() {}
+	}
+
+	cb := js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		fn()
+		return nil
+	})
+
+	jsOpts := js.Global().Get("Object").New()
+	jsOpts.Set("childList", opts.ChildList)
+	jsOpts.Set("attributes", opts.Attributes)
+	jsOpts.Set("characterData", opts.CharacterData)
+	jsOpts.Set("subtree", opts.Subtree)
+	if len(opts.AttributeFilter) > 0 {
+		arr := js.Global().Get("Array").New(len(opts.AttributeFilter))
+		for i, a := range opts.AttributeFilter {
+			arr.SetIndex(i, a)
+		}
+		jsOpts.Set("attributeFilter", arr)
+	}
+
+	obs := ctor.New(cb)
+	obs.Call("observe", jsEl, jsOpts)
+
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			obs.Call("disconnect")
+			cb.Release()
+		})
+	}
+	registerCleanup(ctx, stop)
+	return stop
+}
+
+// MediaQuery returns a reactive rx.Read[bool] backed by window.matchMedia.
+func MediaQuery(ctx context.Context, query string) rx.Read[bool] {
+	win := js.Global()
+	if win.IsUndefined() || win.IsNull() || query == "" {
+		return rx.New(false)
+	}
+	mm := win.Get("matchMedia")
+	if mm.Type() != js.TypeFunction {
+		return rx.New(false)
+	}
+	mql := win.Call("matchMedia", query)
+	sig := rx.New(mql.Get("matches").Bool())
+	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) > 0 {
+			sig.Set(args[0].Get("matches").Bool())
+		}
+		return nil
+	})
+	mql.Call("addEventListener", "change", cb)
+	registerCleanup(ctx, func() {
+		mql.Call("removeEventListener", "change", cb)
+		cb.Release()
+	})
+	return sig
+}
+
+// PageVisibility returns a reactive rx.Read[bool] tracking document.visibilityState.
+func PageVisibility(ctx context.Context) rx.Read[bool] {
+	doc := js.Global().Get("document")
+	if doc.IsUndefined() || doc.IsNull() {
+		return rx.New(true)
+	}
+	initial := doc.Get("visibilityState").String() != "hidden"
+	sig := rx.New(initial)
+	cb := js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		sig.Set(doc.Get("visibilityState").String() != "hidden")
+		return nil
+	})
+	doc.Call("addEventListener", "visibilitychange", cb)
+	registerCleanup(ctx, func() {
+		doc.Call("removeEventListener", "visibilitychange", cb)
+		cb.Release()
+	})
+	return sig
+}

@@ -1,0 +1,393 @@
+package h
+
+import (
+	"context"
+	"strconv"
+	"sync"
+	"sync/atomic"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+// If lazily mounts then(ctx) when when(t) is true and disposes it when false.
+func If(when rx.Getter[bool], then func(ctx context.Context) Node) Node {
+	return IfElse(when, then, nil)
+}
+
+// IfElse lazily mounts then(ctx) when when(t) is true or otherwise(ctx) when false.
+func IfElse(when rx.Getter[bool], then, otherwise func(ctx context.Context) Node) Node {
+	if when == nil {
+		if otherwise == nil {
+			return None()
+		}
+		return &view.CondNode{
+			When:      func(view.TrackToken) bool { return false },
+			Otherwise: otherwise,
+		}
+	}
+	return &view.CondNode{
+		When:      func(tok view.TrackToken) bool { return when(toTrack(tok)) },
+		Then:      then,
+		Otherwise: otherwise,
+	}
+}
+
+// Unless lazily mounts then(ctx) when when(t) is false.
+func Unless(when rx.Getter[bool], then func(ctx context.Context) Node) Node {
+	if when == nil {
+		return &view.CondNode{
+			When: func(view.TrackToken) bool { return true },
+			Then: then,
+		}
+	}
+	return &view.CondNode{
+		When: func(tok view.TrackToken) bool { return !when(toTrack(tok)) },
+		Then: then,
+	}
+}
+
+type maybeRead[T any] struct {
+	val  rx.Getter[*T]
+	last atomic.Pointer[T]
+}
+
+func (m *maybeRead[T]) Get(t *rx.Track) T {
+	if p := m.val(t); p != nil {
+		cp := *p
+		m.last.Store(&cp)
+		return cp
+	}
+	if p := m.last.Load(); p != nil {
+		return *p
+	}
+	var zero T
+	return zero
+}
+
+func (m *maybeRead[T]) Peek() T {
+	return m.Get(rx.Untracked)
+}
+
+// Maybe mounts render(ctx, v) only on nil <-> non-nil transitions of val(t),
+// preserving DOM identity and focus across non-nil value updates.
+func Maybe[T any](val rx.Getter[*T], render func(ctx context.Context, v rx.Read[T]) Node) Node {
+	if val == nil || render == nil {
+		return None()
+	}
+	mr := &maybeRead[T]{val: val}
+	return &view.CondNode{
+		When: func(tok view.TrackToken) bool {
+			p := val(toTrack(tok))
+			if p != nil {
+				cp := *p
+				mr.last.Store(&cp)
+				return true
+			}
+			return false
+		},
+		Then: func(ctx context.Context) Node {
+			return render(ctx, mr)
+		},
+	}
+}
+
+// CaseBranch represents one branch in a Switch control-flow node.
+type CaseBranch[T comparable] struct {
+	vals      []T
+	isDefault bool
+	render    func(ctx context.Context) Node
+}
+
+// Case matches when target equals val.
+func Case[T comparable](val T, render func(ctx context.Context) Node) CaseBranch[T] {
+	return CaseBranch[T]{
+		vals:   []T{val},
+		render: render,
+	}
+}
+
+// CaseAny matches when target equals any value in vals.
+func CaseAny[T comparable](vals []T, render func(ctx context.Context) Node) CaseBranch[T] {
+	cp := make([]T, len(vals))
+	copy(cp, vals)
+	return CaseBranch[T]{
+		vals:   cp,
+		render: render,
+	}
+}
+
+// Default matches when no preceding Case or CaseAny branch matched.
+func Default[T comparable](render func(ctx context.Context) Node) CaseBranch[T] {
+	return CaseBranch[T]{
+		isDefault: true,
+		render:    render,
+	}
+}
+
+// Switch lazily mounts the first matching branch for target(t).
+func Switch[T comparable](target rx.Getter[T], branches ...CaseBranch[T]) Node {
+	if target == nil || len(branches) == 0 {
+		return None()
+	}
+	cp := make([]CaseBranch[T], len(branches))
+	copy(cp, branches)
+	return &view.SwitchNode{
+		Eval: func(tok view.TrackToken) (int, func(context.Context) Node) {
+			v := target(toTrack(tok))
+			defaultIdx := -1
+			var defaultRender func(context.Context) Node
+			for i := range cp {
+				b := &cp[i]
+				if b.isDefault {
+					if defaultIdx < 0 {
+						defaultIdx = i
+						defaultRender = b.render
+					}
+					continue
+				}
+				for _, candidate := range b.vals {
+					if v == candidate {
+						return i, b.render
+					}
+				}
+			}
+			return defaultIdx, defaultRender
+		},
+	}
+}
+
+// KeyString converts a comparable key k to a string without using reflect or fmt.
+// Custom key types should implement interface{ KeyString() string } or interface{ String() string }.
+func KeyString[K comparable](k K) string {
+	s, _ := formatKey(k)
+	return s
+}
+
+func formatKey[K comparable](k K) (string, bool) {
+	switch v := any(k).(type) {
+	case string:
+		return v, true
+	case int:
+		return strconv.Itoa(v), true
+	case int64:
+		return strconv.FormatInt(v, 10), true
+	case int32:
+		return strconv.FormatInt(int64(v), 10), true
+	case int16:
+		return strconv.FormatInt(int64(v), 10), true
+	case int8:
+		return strconv.FormatInt(int64(v), 10), true
+	case uint:
+		return strconv.FormatUint(uint64(v), 10), true
+	case uint64:
+		return strconv.FormatUint(v, 10), true
+	case uint32:
+		return strconv.FormatUint(uint64(v), 10), true
+	case uint16:
+		return strconv.FormatUint(uint64(v), 10), true
+	case uint8:
+		return strconv.FormatUint(uint64(v), 10), true
+	case uintptr:
+		return strconv.FormatUint(uint64(v), 10), true
+	case bool:
+		if v {
+			return "true", true
+		}
+		return "false", true
+	case float64:
+		return strconv.FormatFloat(v, 'g', -1, 64), true
+	case float32:
+		return strconv.FormatFloat(float64(v), 'g', -1, 32), true
+	case interface{ KeyString() string }:
+		return v.KeyString(), true
+	case interface{ String() string }:
+		return v.String(), true
+	default:
+		return "", false
+	}
+}
+
+func forKeyString[K comparable](k K, idx int) string {
+	if s, ok := formatKey(k); ok {
+		return s
+	}
+	if !isProduction {
+		panic(errcode.New(errcode.ForUnstringableKey, "h.For key type must be a primitive or implement KeyString() string", nil))
+	}
+	return "__fw_idx_" + strconv.Itoa(idx)
+}
+
+type forKeyedCursor[K comparable, T any] struct {
+	snap   []rx.KeyedRow[K, T]
+	render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node
+}
+
+func (c *forKeyedCursor[K, T]) Len() int {
+	return len(c.snap)
+}
+
+func (c *forKeyedCursor[K, T]) Key(i int) string {
+	return forKeyString(c.snap[i].Key, i)
+}
+
+func (c *forKeyedCursor[K, T]) Render(i int, rowCtx context.Context) Node {
+	r := &c.snap[i]
+	return c.render(rowCtx, r.Item, r.Index)
+}
+
+// For renders a keyed list using LIS minimal DOM moves. Structural order
+// changes subscribe to list.OrderVersion via list.RowsSnapshot so per-row
+// value updates do not re-run the list.
+func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
+	if list == nil || render == nil {
+		return None()
+	}
+	return &view.ForNode{
+		Rows: func(tok view.TrackToken) []view.ForRow {
+			snap := list.RowsSnapshot(toTrack(tok))
+			rows := make([]view.ForRow, len(snap))
+			for i := range snap {
+				r := snap[i]
+				rows[i] = view.ForRow{
+					Key: forKeyString(r.Key, i),
+					Render: func(rowCtx context.Context) Node {
+						return render(rowCtx, r.Item, r.Index)
+					},
+				}
+			}
+			return rows
+		},
+		RowsFast: func(tok view.TrackToken) view.ForCursor {
+			return &forKeyedCursor[K, T]{
+				snap:   list.RowsSnapshot(toTrack(tok)),
+				render: render,
+			}
+		},
+	}
+}
+
+type sliceRow[T any] struct {
+	val *rx.Signal[T]
+	idx *rx.Signal[int]
+}
+
+// ForSlice renders a keyed reactive slice using LIS minimal DOM moves and
+// per-row item/index signals.
+func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(T, T) bool, render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
+	if items == nil || key == nil || render == nil {
+		return None()
+	}
+	var (
+		mu     sync.Mutex
+		rowMap = make(map[K]*sliceRow[T])
+	)
+	return &view.ForNode{
+		Rows: func(tok view.TrackToken) []view.ForRow {
+			cur := items(toTrack(tok))
+			mu.Lock()
+			defer mu.Unlock()
+			nextMap := make(map[K]*sliceRow[T], len(cur))
+			rows := make([]view.ForRow, 0, len(cur))
+			for i, item := range cur {
+				k := key(item)
+				keyStr := forKeyString(k, i)
+				if _, dup := nextMap[k]; dup {
+					if !isProduction {
+						panic(errcode.New(errcode.RXDupKey, "", nil))
+					}
+					continue
+				}
+				sr, existed := rowMap[k]
+				if existed {
+					sr.idx.Set(i)
+					sr.val.Set(item)
+				} else {
+					sr = &sliceRow[T]{
+						val: rx.NewEqual(item, eq),
+						idx: rx.New(i),
+					}
+				}
+				nextMap[k] = sr
+				rowRef := sr
+				rows = append(rows, view.ForRow{
+					Key: keyStr,
+					Render: func(rowCtx context.Context) Node {
+						return render(rowCtx, rowRef.val, rowRef.idx)
+					},
+				})
+			}
+			rowMap = nextMap
+			return rows
+		},
+	}
+}
+
+type awaitRead[T any] struct {
+	res      *rx.Resource[T]
+	fallback T
+}
+
+func (a awaitRead[T]) Get(t *rx.Track) T {
+	if v, ok := a.res.Ready(t); ok {
+		return v
+	}
+	return a.fallback
+}
+
+func (a awaitRead[T]) Peek() T {
+	if v, ok := a.res.Peek(); ok {
+		return v
+	}
+	return a.fallback
+}
+
+// Await coordinates with the nearest enclosing Suspense boundary and executes
+// render only once res has resolved with a value.
+func Await[T any](res *rx.Resource[T], render func(ctx context.Context, v rx.Read[T]) Node) Node {
+	if res == nil || render == nil {
+		return None()
+	}
+	return &view.AwaitNode{
+		Poll: func(ctx context.Context, tok view.TrackToken) (bool, error, Node) {
+			t := toTrack(tok)
+			if err := res.Err(t); err != nil {
+				return false, err, nil
+			}
+			val, ok := res.Ready(t)
+			if !ok {
+				return false, nil, nil
+			}
+			return true, nil, render(ctx, awaitRead[T]{res: res, fallback: val})
+		},
+	}
+}
+
+// Suspense renders fallback while any descendant Await node is pending.
+func Suspense(fallback Node, child func(ctx context.Context) Node) Node {
+	if fallback == nil {
+		fallback = None()
+	}
+	return &view.SuspenseNode{
+		Fallback: fallback,
+		Child:    child,
+	}
+}
+
+// ErrorBoundary catches panics and escalated errors from its child Owner subtree
+// and renders fallback(err, reset).
+func ErrorBoundary(fallback func(err error, reset func()) Node, child func(ctx context.Context) Node) Node {
+	return &view.ErrorBoundaryNode{
+		Fallback: fallback,
+		Child:    child,
+	}
+}
+
+// Portal renders child into targetSelector on CSR (or an app.PortalSlot on SSR).
+func Portal(targetSelector string, child func(ctx context.Context) Node) Node {
+	return &view.PortalNode{
+		TargetSelector: targetSelector,
+		Child:          child,
+	}
+}
