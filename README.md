@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <code>v1.2.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.2.1</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -53,11 +53,11 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.2.0 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.2.0
+# Add GoWebFrameWerks v1.2.1 to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@v1.2.1
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.2.0
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.2.1
 ```
 
 ### 2. Scaffold and Run a New Project
@@ -198,13 +198,13 @@ Try all 11 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFr
 
 ---
 
-## Real Chromium Benchmarks (`v1.2.0` Linux x86_64 CI Release Snapshot)
+## Real Chromium Benchmarks (`v1.2.1` Linux x86_64 CI 3-Run Release Snapshot)
 
-Measured directly on the released `v1.2.0` code commit (`d28d50d39f51`, `2026-12-18T16:41Z`, `fwWasmSha256: 2ceb0059e337`, `4,620,833` bytes) in GitHub Actions Linux x86_64 Playwright Chromium (`node bench/vs-react/run.mjs --target=all`) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**, **0 sanity warnings**, standard `-tags production -trimpath -ldflags='-s -w'` Wasm build). Verified automatically by `scripts/ci verify-bench-commit`. Full 23-scenario data and governance live in [08 — Examples & Benchmarks](docs/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
+Measured directly on the released `v1.2.1` code commit (`b40a5745aa73`, `2026-12-18T19:52Z`, `fwWasmSha256: 1fc294eeb97d`, `4,458,333` bytes) in GitHub Actions Linux x86_64 Playwright Chromium (`node bench/vs-react/multi-run.mjs --runs=3 --target=all`) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` full runs × `3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**, **0 sanity warnings**, standard `-tags production -trimpath -ldflags='-s -w'` Wasm build). Verified automatically by `scripts/ci verify-bench-commit`. Full 23-scenario data, spread metrics, and governance live in [08 — Examples & Benchmarks](docs/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
 
-- **Overall (23 scenarios):** **`2.20x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`21/23`** faster-or-tied including `core-refresh` and `deep-refresh` at `0.0 ms`, **`12/23`** `>= 2x`) &middot; **`1.38x`** GeoMean vs. Vanilla JS ceiling (**`0`** sanity warnings)
-- **Updates & Keyed Mutations (16 scenarios):** **`3.24x`** GeoMean vs. React 19.2.4 (**`16/16`** faster than React 19.2.4)
-- **Mount / First-Paint (7 scenarios):** **`1.02x`** GeoMean vs. React 19.2.4 (`5/7` faster-or-tied with React) &middot; **`1.38x`** GeoMean vs. Vanilla JS ceiling (**`6/7`** within `1.50x` Vanilla — beating the `<= 1.50x` gate, down from `3.999x` in `v1.0.0` and `1.66x` in `v1.1.0`)
+- **Overall (23 scenarios):** **`2.39x`** GeoMean vs. fair `React.memo` React 19.2.4 (**`21/23`** faster-or-tied, **`14/23`** `>= 2x`) &middot; **`1.46x`** GeoMean vs. Vanilla JS ceiling (**`0`** sanity warnings)
+- **Updates & Keyed Mutations (16 scenarios):** **`3.37x`** GeoMean vs. React 19.2.4 (**`16/16`** faster than React 19.2.4; `krause-select-row` `0.95x` and `krause-update-10th` `0.97x` faster than Vanilla JS)
+- **Mount / First-Paint (7 scenarios, 3-run spread):** **`1.09x`** GeoMean faster than React 19.2.4 (`5/7` faster-or-tied) &middot; **`1.49x`** GeoMean vs. Vanilla JS ceiling (`3`-run spread `1.478..1.537`, `IQR 0.029`, `relSpread 3.89%`)
 
 ### Mount / First-Paint Subset (7 Scenarios — Leading Honestly)
 
@@ -212,32 +212,32 @@ Per [Benchmark Governance](bench/vs-react/BENCHMARK_GOVERNANCE.md), bulk first-p
 
 | Mount / First-Paint Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | vs. React | vs. Vanilla |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `krause-create-1k` (8,002 nodes) | 40.2 | 40.9 | 49.3 | 0.83x | 1.23x |
-| `krause-replace-1k` (8,002 nodes) | 28.8 | 42.3 | **40.6** | **1.04x** | 1.41x |
-| `core-list-render` (601 nodes) | 2.9 | 4.0 | 4.3 | 0.93x | 1.48x |
-| `deep-render` (511 nodes) | 2.8 | 3.6 | **3.6** | **1.00x** | 1.29x |
-| `content-render` (601 nodes) | 4.1 | 5.0 | **4.7** | **1.06x** | 1.15x |
-| `core-append` (901 nodes) | 1.5 | 2.3 | **2.2** | **1.05x** | 1.47x |
-| `primitive-append` (751 nodes) | 0.8 | 1.8 | **1.4** | **1.29x** | 1.75x |
+| `krause-create-1k` (8,002 nodes) | 47.9 | 55.6 | 58.2 | 0.96x | 1.22x |
+| `krause-replace-1k` (8,002 nodes) | 36.9 | 55.0 | **50.3** | **1.09x** | 1.36x |
+| `core-list-render` (601 nodes) | 3.3 | 4.7 | 5.1 | 0.92x | 1.55x |
+| `deep-render` (511 nodes) | 3.1 | 4.4 | **4.3** | **1.02x** | 1.39x |
+| `content-render` (601 nodes) | 4.4 | 5.5 | **5.5** | **1.00x** | 1.25x |
+| `core-append` (901 nodes) | 1.5 | 3.4 | **2.7** | **1.26x** | 1.80x |
+| `primitive-append` (751 nodes) | 0.9 | 2.7 | **1.8** | **1.50x** | 2.00x |
 
 ### Incremental Reactive Updates & Keyed Mutations (Selected Highlights)
 
-On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and averages **`3.24x` faster than fair `React.memo` React 19.2.4** (`16/16` update scenarios faster, `12/23` `>= 2x`):
+On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids VDOM diffing and averages **`3.37x` faster than fair `React.memo` React 19.2.4** (`16/16` update scenarios faster, `14/23` `>= 2x`):
 
 | Incremental Update Scenario | Vanilla JS (ms) | React 19.2.4 (ms) | GoWebFrameWerks (ms) | Speedup vs. React |
 | --- | ---: | ---: | ---: | ---: |
-| `krause-swap-rows` (1,000 rows) | 2.1 | 41.5 | **3.2** | **12.97x** |
-| `deep-update` (deep tree) | 0.0 | 1.1 | **0.1** | **11.00x** |
-| `enterprise-subtree-update` | 0.1 | 0.6 | **0.1** | **6.00x** |
-| `primitive-remove` | 0.2 | 1.2 | **0.3** | **4.00x** |
-| `krause-clear-1k` (1,000 rows) | 2.4 | 11.5 | **3.1** | **3.71x** |
-| `content-update` | 1.1 | 4.1 | **1.3** | **3.15x** |
-| `core-filter` (200 -> 66) | 0.3 | 1.8 | **0.6** | **3.00x** |
-| `krause-remove-row` (1,000 rows) | 1.9 | 7.0 | **2.8** | **2.50x** |
-| `primitive-attribute-update` | 0.4 | 1.7 | **0.7** | **2.43x** |
-| `core-update` (50/200 rows) | 0.6 | 1.9 | **0.8** | **2.37x** |
-| `primitive-text-update` | 1.4 | 2.7 | **1.5** | **1.80x** |
-| `core-stress-update` | 1.0 | 2.3 | **1.3** | **1.77x** |
+| `krause-swap-rows` (1,000 rows) | 3.2 | 45.0 | **3.5** | **12.86x** |
+| `deep-refresh` (no-op refresh) | 0.0 | 0.7 | **0.1** | **7.00x** |
+| `deep-update` (deep tree) | 0.1 | 1.3 | **0.2** | **6.50x** |
+| `enterprise-subtree-update` | 0.1 | 0.9 | **0.2** | **4.50x** |
+| `core-filter` (200 -> 66) | 0.3 | 2.6 | **0.6** | **4.33x** |
+| `primitive-remove` | 0.2 | 1.5 | **0.4** | **3.75x** |
+| `krause-clear-1k` (1,000 rows) | 3.8 | 14.3 | **4.2** | **3.40x** |
+| `content-update` | 1.2 | 4.3 | **1.5** | **2.87x** |
+| `primitive-attribute-update` | 0.4 | 2.4 | **0.9** | **2.67x** |
+| `krause-remove-row` (1,000 rows) | 2.9 | 8.1 | **3.3** | **2.45x** |
+| `core-update` (50/200 rows) | 0.6 | 2.4 | **1.0** | **2.40x** |
+| `core-stress-update` | 1.1 | 3.4 | **1.6** | **2.13x** |
 | `krause-update-10th` (100 rows) | 11.6 | 20.3 | **11.2** | **1.81x** |
 | `krause-select-row` (1,000 rows) | 10.9 | 19.6 | **11.3** | **1.74x** |
 

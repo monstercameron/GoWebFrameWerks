@@ -46,15 +46,15 @@ $env:GOOS='js'; $env:GOARCH='wasm'; go build ./examples/...
 
 ## Real Chromium Benchmarks (`bench/vs-react`)
 
-All browser timings below come directly from [../bench/vs-react/results-compare.json](../bench/vs-react/results-compare.json) (`2026-12-18T16:41:00Z`, commit `d28d50d39f51`, `fwWasmSha256: 2ceb0059e337`, `4,620,833` bytes, built on Linux x86_64 CI with standard default production flags `-tags production -trimpath -ldflags='-s -w'`), executed under the frozen-harness rules in [../bench/vs-react/BENCHMARK_GOVERNANCE.md](../bench/vs-react/BENCHMARK_GOVERNANCE.md):
+All browser timings below come directly from [../bench/vs-react/results-compare.json](../bench/vs-react/results-compare.json) (`2026-12-18T19:52:18Z`, commit `b40a5745aa73`, `fwWasmSha256: 1fc294eeb97d`, `4,458,333` bytes, built on Linux x86_64 CI with standard default production flags `-tags production -trimpath -ldflags='-s -w'`), executed as a 3-run median + spread aggregation (`node bench/vs-react/multi-run.mjs --runs=3 --target=all`) under the frozen-harness rules in [../bench/vs-react/BENCHMARK_GOVERNANCE.md](../bench/vs-react/BENCHMARK_GOVERNANCE.md):
 
-- **Targets tested in the same Chromium session (`node bench/vs-react/run.mjs --target=all`):**
+- **Targets tested in the same Chromium session (`node bench/vs-react/multi-run.mjs --runs=3 --target=all`):**
   - **Vanilla JS (ES2022):** Direct DOM + `cloneNode(true)` + `DocumentFragment` ceiling (0 framework or Wasm cost).
   - **React 19.2.4 (Fair `React.memo`):** Production React 19.2.4 with fair `React.memo` row memoization.
-  - **GoWebFrameWerks (`v1.2.0` default production build):** Pure-Go `app.wasm` + strict-CSP loader.
-- **Measurement boundary:** `3` warm-up runs + `15` measured iterations; timer starts at `t0 = performance.now()`, runs the state update + DOM mutation synchronously, forces synchronous layout via `void benchRoot.offsetHeight`, and stops immediately after.
+  - **GoWebFrameWerks (`v1.2.1` default production build):** Pure-Go `app.wasm` + strict-CSP loader.
+- **Measurement boundary:** `3` full runs × (`3` warm-up runs + `15` measured iterations); timer starts at `t0 = performance.now()`, runs the state update + DOM mutation synchronously, forces synchronous layout via `void benchRoot.offsetHeight`, and stops immediately after.
 - **Integrity verification:** **23 / 23 scenarios** achieve 100% bit-for-bit identical `domNodes` and FNV-1a DOM `checksum` across Vanilla JS, React 19.2.4, and GoWebFrameWerks (**`0`** sanity warnings).
-- **Headline Summary:** Overall **`2.20x`** GeoMean vs. React 19.2.4 (**`21/23`** faster-or-tied including `core-refresh` and `deep-refresh` at `0.0 ms`, **`12/23`** `>= 2x`) &middot; **`1.38x`** GeoMean vs. Vanilla JS &middot; Updates subset (16) **`3.24x`** GeoMean vs. React 19.2.4.
+- **Headline Summary:** Overall **`2.39x`** GeoMean vs. React 19.2.4 (**`21/23`** faster-or-tied, **`14/23`** `>= 2x`) &middot; **`1.46x`** GeoMean vs. Vanilla JS &middot; Updates subset (16) **`3.37x`** GeoMean vs. React 19.2.4.
 
 ---
 
@@ -62,43 +62,43 @@ All browser timings below come directly from [../bench/vs-react/results-compare.
 
 Per [Benchmark Governance](../bench/vs-react/BENCHMARK_GOVERNANCE.md) §4 and [AGENTS.md](../AGENTS.md) §3.4, initial mount and bulk-DOM creation are always reported first so incremental reactive wins never obscure first-paint costs.
 
-- **Mount Subset Geometric Mean vs. React 19.2.4:** **`1.02x`** (`5 / 7` faster-or-tied with React 19.2.4)
-- **Mount Subset Geometric Mean vs. Vanilla JS Ceiling:** **`1.38x`** (`6 / 7` within `1.50x` Vanilla — meeting the `<= 1.50x` gate, down from `3.999x` in `v1.0.0` and `1.66x` in `v1.1.0`)
+- **Mount Subset Geometric Mean vs. React 19.2.4:** **`1.09x`** faster than React 19.2.4 (`5 / 7` faster-or-tied)
+- **Mount Subset Geometric Mean vs. Vanilla JS Ceiling:** **`1.49x`** (`3`-run spread: `min..max = 1.478..1.537`, `IQR = 0.029`, `relSpread = 3.89%`)
 
-| Scenario | Nodes | Vanilla Med (p95) ms | React 19.2.4 Med (p95) ms | FW Med (p95) ms | Speedup vs. React | Ratio vs. Vanilla |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `krause-create-1k` | 8,002 | 40.2 (63.7) | 40.9 (65.6) | 49.3 (89.3) | 0.83x | 1.23x |
-| `krause-replace-1k` | 8,002 | 28.8 (44.1) | 42.3 (58.3) | **40.6** (54.0) | **1.04x** | 1.41x |
-| `core-list-render` | 601 | 2.9 (3.1) | 4.0 (5.5) | 4.3 (7.8) | 0.93x | 1.48x |
-| `deep-render` | 511 | 2.8 (3.4) | 3.6 (4.5) | **3.6** (4.3) | **1.00x** | 1.29x |
-| `content-render` | 601 | 4.1 (4.4) | 5.0 (6.4) | **4.7** (5.0) | **1.06x** | 1.15x |
-| `core-append` | 901 | 1.5 (2.8) | 2.3 (2.8) | **2.2** (4.9) | **1.05x** | 1.47x |
-| `primitive-append` | 751 | 0.8 (0.8) | 1.8 (5.3) | **1.4** (15.8) | **1.29x** | 1.75x |
+| Scenario | Nodes | Vanilla Med (p95) ms | React 19.2.4 Med (p95) ms | FW Med (p95) ms | Speedup vs. React | Ratio vs. Vanilla | 3-Run Spread |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `krause-create-1k` | 8,002 | 47.9 (66.4) | 55.6 (72.2) | 58.2 (77.2) | 0.96x | 1.22x | 10.8% |
+| `krause-replace-1k` | 8,002 | 36.9 (77.3) | 55.0 (67.7) | **50.3** (59.1) | **1.09x** | 1.36x | 8.0% |
+| `core-list-render` | 601 | 3.3 (3.6) | 4.7 (7.2) | 5.1 (9.5) | 0.92x | 1.55x | 5.0% |
+| `deep-render` | 511 | 3.1 (3.3) | 4.4 (6.5) | **4.3** (4.9) | **1.02x** | 1.39x | 4.8% |
+| `content-render` | 601 | 4.4 (4.9) | 5.5 (6.0) | **5.5** (5.7) | **1.00x** | 1.25x | 1.8% |
+| `core-append` | 901 | 1.5 (2.8) | 3.4 (3.9) | **2.7** (7.8) | **1.26x** | 1.80x | 0.0% |
+| `primitive-append` | 751 | 0.9 (1.0) | 2.7 (3.2) | **1.8** (23.4) | **1.50x** | 2.00x | 34.6% |
 
 ---
 
 ### 2. Incremental Reactive Updates & Keyed Mutations (16 Scenarios)
 
-Once mounted, GoWebFrameWerks's fine-grained signal graph, O(1) `Selector`, O(1) `KeyedList` row updates, and LIS DOM reconciler bypass virtual-DOM tree diffing completely — averaging **`3.24x` faster than fair `React.memo` React 19.2.4** (`16 / 16` update scenarios faster, `12 / 23` overall `>= 2x`):
+Once mounted, GoWebFrameWerks's fine-grained signal graph, O(1) `Selector`, O(1) `KeyedList` row updates, and LIS DOM reconciler bypass virtual-DOM tree diffing completely — averaging **`3.37x` faster than fair `React.memo` React 19.2.4** (`16 / 16` update scenarios faster, `14 / 23` overall `>= 2x`):
 
-| Scenario | Nodes | Vanilla Med (p95) ms | React 19.2.4 Med (p95) ms | FW Med (p95) ms | Speedup vs. React | Ratio vs. Vanilla |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `krause-swap-rows` | 8,002 | 2.1 (2.7) | 41.5 (53.6) | **3.2** (3.7) | **12.97x** | 1.52x |
-| `deep-update` | 511 | 0.0 (0.1) | 1.1 (1.5) | **0.1** (0.2) | **11.00x** | — |
-| `enterprise-subtree-update` | 497 | 0.1 (0.2) | 0.6 (1.0) | **0.1** (0.2) | **6.00x** | 1.00x |
-| `primitive-remove` | 451 | 0.2 (0.3) | 1.2 (1.6) | **0.3** (0.5) | **4.00x** | 1.50x |
-| `krause-clear-1k` | 2 | 2.4 (2.8) | 11.5 (15.0) | **3.1** (6.1) | **3.71x** | 1.29x |
-| `content-update` | 601 | 1.1 (1.8) | 4.1 (5.5) | **1.3** (1.9) | **3.15x** | 1.18x |
-| `core-filter` | 199 | 0.3 (0.4) | 1.8 (2.6) | **0.6** (0.8) | **3.00x** | 2.00x |
-| `krause-remove-row` | 7,994 | 1.9 (2.4) | 7.0 (8.4) | **2.8** (7.1) | **2.50x** | 1.47x |
-| `primitive-attribute-update` | 601 | 0.4 (0.5) | 1.7 (2.2) | **0.7** (1.0) | **2.43x** | 1.75x |
-| `core-update` | 601 | 0.6 (0.8) | 1.9 (2.3) | **0.8** (1.0) | **2.37x** | 1.33x |
-| `primitive-text-update` | 601 | 1.4 (1.5) | 2.7 (3.2) | **1.5** (2.1) | **1.80x** | 1.07x |
-| `core-stress-update` | 601 | 1.0 (1.2) | 2.3 (3.1) | **1.3** (1.5) | **1.77x** | 1.30x |
-| `krause-select-row` | 8,002 | 10.8 (18.8) | 23.0 (25.8) | **13.3** (17.0) | **1.73x** | 1.23x |
-| `krause-update-10th` | 8,002 | 10.1 (17.3) | 22.2 (28.0) | **15.3** (17.7) | **1.45x** | 1.51x |
-| `deep-refresh` | 511 | 0.0 (0.1) | 0.5 (0.6) | **0.0** (0.2) | **∞ (0.0 ms)** | — |
-| `core-refresh` | 601 | 0.0 (0.1) | 0.2 (0.3) | **0.0** (0.3) | **∞ (0.0 ms)** | — |
+| Scenario | Nodes | Vanilla Med (p95) ms | React 19.2.4 Med (p95) ms | FW Med (p95) ms | Speedup vs. React | Ratio vs. Vanilla | 3-Run Spread |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `krause-swap-rows` | 8,002 | 3.2 (8.3) | 45.0 (62.3) | **3.5** (7.5) | **12.86x** | 1.09x | 20.7% |
+| `deep-refresh` | 511 | 0.0 (0.1) | 0.7 (1.2) | **0.1** (0.2) | **7.00x** | — | 28.6% |
+| `deep-update` | 511 | 0.1 (0.2) | 1.3 (1.7) | **0.2** (0.3) | **6.50x** | 2.00x | 0.0% |
+| `enterprise-subtree-update` | 497 | 0.1 (0.2) | 0.9 (1.0) | **0.2** (0.3) | **4.50x** | 2.00x | 0.0% |
+| `core-filter` | 199 | 0.3 (0.4) | 2.6 (3.1) | **0.6** (0.7) | **4.33x** | 2.00x | 57.1% |
+| `primitive-remove` | 451 | 0.2 (0.3) | 1.5 (1.8) | **0.4** (0.5) | **3.75x** | 2.00x | 0.0% |
+| `krause-clear-1k` | 2 | 3.8 (7.9) | 14.3 (20.8) | **4.2** (5.0) | **3.40x** | 1.11x | 21.0% |
+| `core-refresh` | 601 | 0.0 (0.0) | 0.3 (0.4) | **0.1** (0.2) | **3.00x** | — | 33.3% |
+| `content-update` | 601 | 1.2 (1.3) | 4.3 (5.1) | **1.5** (2.1) | **2.87x** | 1.25x | 6.6% |
+| `primitive-attribute-update` | 601 | 0.4 (0.6) | 2.4 (2.7) | **0.9** (1.1) | **2.67x** | 2.25x | 11.1% |
+| `krause-remove-row` | 7,994 | 2.9 (5.8) | 8.1 (9.5) | **3.3** (7.4) | **2.45x** | 1.14x | 14.3% |
+| `core-update` | 601 | 0.6 (0.8) | 2.4 (2.7) | **1.0** (1.0) | **2.40x** | 1.67x | 10.0% |
+| `core-stress-update` | 601 | 1.1 (1.3) | 3.4 (3.6) | **1.6** (1.7) | **2.13x** | 1.45x | 24.9% |
+| `primitive-text-update` | 601 | 1.5 (1.7) | 3.7 (4.5) | **1.8** (2.2) | **2.06x** | 1.20x | 16.7% |
+| `krause-update-10th` | 8,002 | 15.2 (23.6) | 26.8 (36.3) | **14.8** (18.6) | **1.81x** | **0.97x** | 4.0% |
+| `krause-select-row` | 8,002 | 15.5 (23.7) | 26.4 (33.0) | **14.8** (20.9) | **1.78x** | **0.95x** | 10.7% |
 
 ### Reproducing Chromium Benchmarks & E2E Security Suite
 

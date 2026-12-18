@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.2.1] - 2026-12-18
+
+### Fixed
+- **Production Event-Loop Deadlock Guard (`PLT-17` — High):** Added always-on `internal/jsutil` event-dispatch tracking wired into `app/events_wasm.go` and guarded every Promise/async wait across all 12 `web/*` Wasm adapters (`device`, `fs_picker`, `idb`, `storage`, `quota`, `push`, `media`, `locks`, `crypto`, `cache`, `pwa`, `scheduler`, `interop`) so synchronous calls inside DOM event handlers (including Android `ShowNotification` SW fallback in `-tags production` builds) return an actionable Go error immediately instead of deadlocking the Go Wasm runtime. Expanded `fw vet` (`FW-VET-BLOCKING-HANDLER`) to flag all promise-backed `web/*` and `parallel` calls inside event handlers.
+- **Account Lockout Full-Table DoS Prevention (`SEC-12`):** Added configurable `LockoutFullTablePolicy` (`LockoutFallbackIP` default, `LockoutFailOpen`, `LockoutFailClosed`) and IP/request-aware `CheckIP`/`RecordFailureIP`/`CheckRequest`/`RecordFailureRequest` (with IPv6 `/64` grouping) in Tier-2 `auth.AccountLockout`, preventing 10,000-entry floods from locking out untried users while keeping actively locked accounts unevictable (`SEC-6`).
+- **Security & Fuzz CI Hardening (`SEC-1`):** Added deterministic W3C WebAuthn Level 2 / FIDO2 and RFC 8152 COSE ES256/RS256 test vectors to `auth/webauthn_test.go`, fixed the quoted-attribute false positive in `sanitize/sanitize_fuzz_test.go`, boosted `./router` AST mutation coverage to `100.0%`, and updated `govulncheck` CI to `go-version: "stable"`.
+- **Wasm Binary Size & Hydration (`PERF-8`, `PERF-19`, `PERF-12`, `PERF-20`):** Decoupled `a11y`, `i18n`, and `flags` from minimal apps via unexported hooks and deduplicated `app/hydrate_wasm.go` / `app/hydrate_scan.go` — trimming `examples/01-counter` by `-150 KiB` raw / `-40 KiB` gzip (`4.05 MiB` raw / `1.12 MiB` gzip; hard CI ceiling tightened to `4.20 MiB / 1.16 MiB`), reducing 1,000-row SSR hydration to `96.7 ms` p50 (`7.07x` faster than v1.1), adding Wasm `runtime.ReadMemStats` GC pause telemetry to `bench/e2e/soak.mjs`, and documenting `fw release` Brotli `.wasm.br` + `wasm-opt -Oz` defaults.
+- **3-Run Benchmark Spread & `axe-core` E2E (`PERF-18`, `REL-1`, `A11Y-8`):** Wired 3-run median + spread reporting (`bench/vs-react/multi-run.mjs --runs=3`) and spread-adjusted gating into `.github/workflows/bench-vs-react.yml` and `scripts/ci bench-gate`, hardened Chromium DevTools startup in `bench/vs-react/run.mjs`, and integrated `axe-core@4.14.1` across all 5 E2E routes in Chromium, Firefox, and WebKit (`0` WCAG 2.1 A/AA violations, `0` CSP violations).
+  - **Official 3-Run Linux x86_64 `-tags production` Benchmark (`b40a574`, `23/23` DOM parity, `0` sanity warnings, `4,458,333` B):** **`2.39x`** overall GeoMean vs. fair `React.memo` React 19.2.4 (`21/23` faster-or-tied, `14/23 >= 2x`), **`3.37x`** updates GeoMean (`16/16` faster), **`1.49x`** Mount Subset vs. Vanilla JS (`3`-run spread `1.478..1.537`, `IQR 0.029`, `relSpread 3.89%`) and **`1.09x`** faster than React 19.2.4 on mount.
+- **Formal Model, Tier-2 Polish & Docs (`TST-3`, `API-10`, `API-11`, `DOC-3`, `DOC-9`, `REL-2`, `PLT-16`):** Added `formal/rxmodel/RxAsync.tla` + `RxAsync.cfg` + `rxasync_test.go` (95,990 exhaustive BFS states + 2,600+ `testing/synctest` differential traces for `rx.Resource` and `rx.Action`), renamed Tier-2 `web/storage/idb/sync` package declaration to `package idbsync` (import path unchanged), deprecated `app.OnBeforeUnload` pointing to `web/observers.OnBeforeUnload`/`OnPageHide` (`0` Tier-1 API additions), added runnable `web/push` & `web/vitals` godoc examples, synced `site/bench_data.go`/`llms.txt`/`docs/CLAIMS_LEDGER.md`/`spec.md`, and added automated `llms.txt` vs `VERSION` sync checking to `scripts/ci hygiene`.
+
+---
+
 ## [1.2.0] - 2026-12-18
 
 ### Security
