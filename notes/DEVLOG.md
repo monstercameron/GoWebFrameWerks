@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.27 — Attributes Catch Up on Hydration (`2026-12-19`)
+
+- **A silent stale attribute.** An application rendered `data-theme="light"` on the server and computed `dark` in the browser; the text beside it updated but the attribute never did. The first hydration pass recorded the client value as current without writing it. Now the first pass compares with the server attribute and writes only on a mismatch.
+- **Paying for it.** The first version cost 4,119 B, mostly from moving the boolean property map into a shared helper. Reading presence with `hasAttribute` instead, and inlining the boolean check, brought it to 2,627 B, leaving the site 2,028 B under its budget.
+- **Wasm test suites that can pass.** Eight `fwlog` tests and eleven `web/media` tests exercised native-only paths; one hung under `synctest` on `js/wasm`. They now carry a native build tag, with their bodies unchanged.
+
+---
+
 ## v1.6.26 — The Rest of the Free Splits (`2026-12-19`)
 
 - **Ten more files, zero client bytes.** Dev-only and unlinked packages split cleanly; every other file over 800 lines is now compiled into the site, where each new file costs line-table bytes.

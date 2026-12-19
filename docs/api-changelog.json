@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.26",
+  "currentVersion": "1.6.27",
   "versions": [
     {
       "version": "1.0.0",
@@ -3848,6 +3848,16 @@
       "version": "1.6.26",
       "date": "2026-12-19",
       "summary": "Dev-only and unlinked oversized files split by responsibility (pure moves). No behaviour or exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.27",
+      "date": "2026-12-19",
+      "summary": "Hydration applies a bound attribute that differs from the server HTML; native-only fwlog and web/media tests move to native files so the js/wasm suites pass.",
       "added": [],
       "deprecated": [],
       "renamed": [],

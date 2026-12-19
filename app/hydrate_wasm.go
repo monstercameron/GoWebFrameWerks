@@ -1285,7 +1285,7 @@ func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime
 			if first {
 				first = false
 				last = next
-				if skipInitial {
+				if skipInitial && hydrateAttrMatches(target.get(), attrName, next) {
 					return
 				}
 			} else if next == last {
@@ -1322,7 +1322,9 @@ func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime
 				first = false
 				last = on
 				if skipInitial {
-					return
+					if el := target.get(); jsNil(el) || el.Call("hasAttribute", attrName).Bool() == on {
+						return
+					}
 				}
 			} else if on == last {
 				return
@@ -1394,6 +1396,20 @@ func attachRefsAndMounts(ctx context.Context, owner *rx.Owner, domEl js.Value, t
 	if devhook.Enabled {
 		registerDevOwnerDOM(owner, domEl, tag)
 	}
+}
+
+// hydrateAttrMatches reports whether the server-rendered attribute already holds
+// want. It runs once per bound attribute on the first hydration pass, so a
+// server value that differs from the client value is patched, not left stale.
+func hydrateAttrMatches(el js.Value, name, want string) bool {
+	if jsNil(el) {
+		return true
+	}
+	cur := el.Call("getAttribute", name)
+	if cur.IsNull() || cur.IsUndefined() {
+		return want == ""
+	}
+	return cur.String() == want
 }
 
 //go:noinline

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.27] - 2026-12-19
+
+### Fixed
+- Hydration now applies a bound attribute or boolean attribute whose first value in the browser differs from the server-rendered HTML. Before, the server value stayed and the client value was recorded as current, so the attribute stayed wrong until the value changed again (bound text was already patched). It costs one attribute read per bound attribute, once, at hydration (+2,627 B site Wasm).
+
+### Changed
+- Tests that depend on native-only behaviour run only on native builds: the `web/media` mock-provider tests, and the `fwlog` tests that read the `Writer` option (ignored on Wasm), use the native transport, or advance a `synctest` clock that does not settle under `js/wasm`. `GOOS=js GOARCH=wasm go test ./fwlog ./web/media` now passes instead of failing or hanging. Test bodies are unchanged.
+
 ## [1.6.26] - 2026-12-19
 
 ### Changed
