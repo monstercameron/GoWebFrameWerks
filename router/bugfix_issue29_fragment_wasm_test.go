@@ -53,7 +53,6 @@ func bugfixIssue29Window(t *testing.T, h *bugfixIssue29Host, withElement bool) j
 }
 
 func TestBugfixIssue29FragmentScroll(t *testing.T) {
-	t.Skip("BUG(#29 H-12): commit never scrolls to a #fragment; the fix costs about 1.5 KB of site wasm, over the batch budget (router/history_wasm.go)")
 	cases := []struct {
 		name          string
 		withElement   bool

@@ -4125,6 +4125,11 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 	doc := rt.js.doc
 	body := doc.Get("body")
 	if jsNil(body) {
+		// Register the cleanup before returning so hydrators registered
+		// earlier are released when the owner is disposed.
+		rt.rootOwner.OnCleanup(func() {
+			cleanupStreamHydrators(rt)
+		})
 		return
 	}
 

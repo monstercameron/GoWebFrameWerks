@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.23] - 2026-12-19
+
+### Fixed
+- **Effects survive a hydration mismatch.** When hydration fails and the client remounts, the page is rendered again under the new owner, so effects and head directives created during render stay alive instead of belonging to the disposed owner (#48).
+- **Client navigation scrolls to a `#fragment`.** After a navigation commits, the router scrolls the element whose id matches the URL fragment into view, and scrolls to the top when there is none (#29).
+- **Stream hydrators are released** when the owner is disposed, also when the document has no body (#25).
+- **`css/tw`: `tabular-nums`** utility (#20).
+
+Client size: +4,607 bytes on the site, paid for by the 8,130 bytes saved in v1.6.22.
+
 ## [1.6.22] - 2026-12-19
 
 ### Performance

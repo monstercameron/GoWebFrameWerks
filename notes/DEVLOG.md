@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.23 — Spending the Saved Bytes (`2026-12-19`)
+
+- **Four held fixes, 4,607 bytes.** The remount fix cost 347 bytes, not the 1,460 first measured: rendering the page again needs only the route result already in scope. Fragment scrolling cost 2,995, twice the estimate, because a partial host may lack `getElementById` or `scrollIntoView` and calling a missing function panics.
+- **Still held:** client `head.Preload`/`head.Alternate`/JSON-LD (+5,813 B) and routing effect panics to `ErrorBoundary` (+4,830 B) do not fit the 4,655 bytes left.
+
+---
+
 ## v1.6.22 — Maps Are Code (`2026-12-19`)
 
 - **A map literal is an init function.** `css/tw` built a 246-entry color map and a 50-entry utility map at startup; in Wasm every entry became init-time code. As sorted arrays of constants with a binary search, the same tables are static data: 8,130 bytes off the site, with the lookup run only when a class is compiled and cached. A throwaway test dumped both tables from the old and new code and compared them line by line.

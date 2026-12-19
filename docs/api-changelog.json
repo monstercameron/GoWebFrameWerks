@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.22",
+  "currentVersion": "1.6.23",
   "versions": [
     {
       "version": "1.0.0",
@@ -3808,6 +3808,16 @@
       "version": "1.6.22",
       "date": "2026-12-19",
       "summary": "css/tw palette and static utilities as static sorted tables (-8,130 B site Wasm). No exported API or output change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.23",
+      "date": "2026-12-19",
+      "summary": "Effects survive hydration-mismatch remount; fragment scroll on client navigation; stream hydrator release; tw tabular-nums. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

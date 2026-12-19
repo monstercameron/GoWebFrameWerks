@@ -1108,6 +1108,15 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 				rt.head.reset()
 				mountEl.Set("textContent", "")
 				mountEl.Call("removeAttribute", "data-fw-root")
+				// Render again under the new owner: nodes built under the
+				// disposed owner would leave render-time effects dead.
+				if res != nil {
+					if fresh, rerr := res.Render(pageCtx); rerr == nil {
+						node = fresh
+					} else {
+						rt.reportError(pageCtx, rerr)
+					}
+				}
 				_, _ = mountRootNode(pageCtx, rt, mountEl, node)
 			}
 			return

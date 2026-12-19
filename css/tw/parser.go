@@ -820,6 +820,7 @@ var staticUtilities = [...]staticUtility{
 	{"sr-only", SrOnly},
 	{"static", css.Position("static")},
 	{"sticky", Sticky},
+	{"tabular-nums", css.RawDecl("font-variant-numeric", "tabular-nums")},
 	{"transform", css.RawDecl("transform", twTransformValue)},
 	{"transform-gpu", css.RawDecl("transform", twTransformGPUValue)},
 	{"transform-none", css.RawDecl("transform", "none")},

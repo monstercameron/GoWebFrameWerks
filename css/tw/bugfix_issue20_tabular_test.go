@@ -8,7 +8,6 @@ import (
 // TestBugfixIssue20TabularNums pins the tabular-nums utility from #20, which
 // css/tw did not recognise.
 func TestBugfixIssue20TabularNums(t *testing.T) {
-	t.Skip("BUG(#20 tabular-nums): css/tw has no tabular-nums utility; the map entry costs about 450 B of site wasm, over the 300 B item budget (css/tw/parser.go)")
 	cases := []struct {
 		name  string
 		class string

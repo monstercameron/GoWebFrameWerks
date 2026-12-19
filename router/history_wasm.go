@@ -459,9 +459,31 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		if cfg.fromHistory && hasSaved {
 			win.Call("scrollTo", scrollTarget.x, scrollTarget.y)
 		} else if !cfg.hasScroll || cfg.scroll {
-			win.Call("scrollTo", 0, 0)
+			if !scrollToFragment(win, loc.Hash) {
+				win.Call("scrollTo", 0, 0)
+			}
 		}
 	}
+}
+
+// scrollToFragment scrolls the element whose id is hash into view and reports
+// whether it did. Browsers honour a #fragment only on a full load, so a
+// client-side navigation must do it after commit. Partial hosts may lack
+// getElementById or scrollIntoView, so both are checked before calling.
+func scrollToFragment(win js.Value, hash string) bool {
+	if hash == "" {
+		return false
+	}
+	doc := win.Get("document")
+	if doc.Type() != js.TypeObject || doc.Get("getElementById").Type() != js.TypeFunction {
+		return false
+	}
+	el := doc.Call("getElementById", hash)
+	if el.Type() != js.TypeObject || el.Get("scrollIntoView").Type() != js.TypeFunction {
+		return false
+	}
+	el.Call("scrollIntoView")
+	return true
 }
 
 func (hc *historyController) revertTo(loc Location) {
