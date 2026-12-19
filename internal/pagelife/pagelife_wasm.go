@@ -11,6 +11,10 @@ import (
 // OnPageHide attaches synchronous browser pagehide and visibilitychange
 // (visibilityState === "hidden") listeners that invoke fn. Listeners and
 // js.Func handles are released automatically on Owner.Dispose() or ctx.Done().
+//
+// The listener stays registered until the page unloads unless ctx carries an
+// rx.Owner or can be cancelled (ctx.Done() is non-nil). A context.Background
+// registration is never removed.
 func OnPageHide(ctx context.Context, fn func()) {
 	if fn == nil || scopeClosed(ctx) {
 		return
@@ -73,6 +77,10 @@ func OnPageHide(ctx context.Context, fn func()) {
 
 // OnBeforeUnload attaches a browser beforeunload leave-prompt hook. When fn
 // returns true, ev.preventDefault() is called and ev.returnValue is set to "".
+//
+// The listener stays registered until the page unloads unless ctx carries an
+// rx.Owner or can be cancelled (ctx.Done() is non-nil). A context.Background
+// registration is never removed.
 func OnBeforeUnload(ctx context.Context, fn func() (prompt bool)) {
 	if fn == nil || scopeClosed(ctx) {
 		return

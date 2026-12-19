@@ -252,6 +252,9 @@ func (c *forKeyedCursor[K, T]) Render(i int, rowCtx context.Context) Node {
 // For renders a keyed list using LIS minimal DOM moves. Structural order
 // changes subscribe to list.OrderVersion via list.RowsSnapshot so per-row
 // value updates do not re-run the list.
+//
+// Render may run more than once for a row while the list first mounts; keep side
+// effects owner-scoped (they are disposed with the discarded attempt).
 func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
 	if list == nil || render == nil {
 		return None()
@@ -294,6 +297,9 @@ type sliceRowPending[K comparable, T any] struct {
 
 // ForSlice renders a keyed reactive slice using LIS minimal DOM moves and
 // per-row item/index signals.
+//
+// Render may run more than once for a row while the list first mounts; keep side
+// effects owner-scoped (they are disposed with the discarded attempt).
 func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(T, T) bool, render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
 	if items == nil || key == nil || render == nil {
 		return None()

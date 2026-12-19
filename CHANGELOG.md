@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.19] - 2026-12-19
+
+### Documentation
+- **`llms.txt`: "Which API for which job"**, one row per common job (binding text and attributes, lists, conditionals, forms, async data, mutations, navigation, head tags, accessibility, animation) naming the function to use; every name is checked against the source (#38).
+- `h.For` and `h.ForSlice`: a row's Render may run more than once while the list first mounts; keep side effects owner-scoped, as discarded attempts are disposed (#25).
+- `pagelife` listeners (`OnPageHide`, `OnBeforeUnload`) stay registered until the page unloads unless the context carries an Owner or can be cancelled (#27).
+
+### Tests
+- Pinned: the sole-child `For` fast-path rollback renders each row three times and disposes the discarded attempts' owners (#25); radio siblings' bound signals are not cleared when another radio in the group is chosen (skipped BUG test, #22).
+
+No exported API or behaviour change.
+
 ## [1.6.18] - 2026-12-19
 
 ### Fixed

@@ -40,3 +40,27 @@ func TestBugfixIssue22RadioSiblingBoundSignalIsNotWritten(t *testing.T) {
 		t.Fatalf("sibling radio signal: sa = %v, want true (client does not write siblings)", sa.Peek())
 	}
 }
+
+// BUG(#22): the sibling's bound signal should follow the DOM. The clicked radio
+// unchecks radio a in the DOM, so sa should become false. A fix needs each radio
+// to reach the write functions of its name group. That means a per-group registry
+// (global state, which the runtime rules forbid) or a per-runtime map, so it is
+// not a 300 B change. The gap is pinned above until that design lands.
+func TestBugfixIssue22RadioSiblingBoundSignalFollowsDOM(t *testing.T) {
+	t.Skip("BUG(#22): sibling radio bound signals stay true; fix needs a group registry, not a <=300 B change")
+
+	sa := rx.New(true)
+	sb := rx.New(false)
+	dom := testkit.Mount(t, func(context.Context) h.Node {
+		return h.Div(
+			h.Input(h.TestID("a"), h.Type("radio"), h.Name("g"), h.BindChecked(sa)),
+			h.Input(h.TestID("b"), h.Type("radio"), h.Name("g"), h.BindChecked(sb)),
+		)
+	})
+
+	dom.ByTestID("b").Click()
+
+	if sa.Peek() {
+		t.Fatalf("sibling radio signal: sa = %v, want false (DOM unchecked radio a)", sa.Peek())
+	}
+}

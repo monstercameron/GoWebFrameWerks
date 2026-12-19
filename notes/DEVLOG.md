@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.19 — An API Map for Agents (`2026-12-19`)
+
+- **One row per job.** `llms.txt` now opens with a table that maps each common job to the one function to call. The 59 qualified names were checked with `go doc` against the source before release.
+- **Three renders, not two.** The audit expected the sole-child `For` rollback to render rows twice; the test measured three. Every discarded attempt's owners are disposed, so the cost is time, not leaks; the GoDoc now says Render may repeat on first mount.
+
+---
+
 ## v1.6.18 — The Suggested Fix That Did Not Work (`2026-12-19`)
 
 - **Flush in a cleanup saves nothing.** The audit suggested flushing `AutoSave` from an `OnCleanup` registered on the same owner. A test showed it never saves: the owner cancels its context before running cleanups, and `Flush` returns early on a done context. The documentation now says to flush before the owner disposes.

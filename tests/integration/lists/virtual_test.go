@@ -189,7 +189,7 @@ func TestVirtualListDOMScrollEvent(t *testing.T) {
 }
 
 func TestVirtualListResizeObserverUpdate(t *testing.T) {
-	t.Skip("BUG(#13): virtual.List passes an internal ephemeral *h.ElRef from h.OnMount to observers.ObserveResize, so testkit TriggerResize cannot target the container (virtual/virtual.go:520)")
+	t.Skip("BUG(#13): the list observes the ElRef from its own h.OnMount (virtual/virtual.go:520, a live ref cleared on owner dispose), but this test triggers on the user ref from ContainerItems, a different pointer. The mock keys are that pointer, and no API lets a test reach the observed key yet")
 
 	list := rx.NewKeyedList(makeListItems(100), itemKey)
 	var containerRef h.ElRef
