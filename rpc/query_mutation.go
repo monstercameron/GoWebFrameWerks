@@ -33,6 +33,8 @@ type queryHandleConfig struct {
 	hasInitial       bool
 	initialData      any
 	keepPreviousData bool
+	initFetchVer     uint64
+	nextFetchSeq     func() uint64
 }
 
 // UseQueryOption configures a QueryHandle created by UseQuery or UseQueryStatic.
@@ -83,6 +85,13 @@ func WithKeepPreviousData(keep bool) UseQueryOption {
 	})
 }
 
+func withInitialFetchSeq(next func() uint64, initVer uint64) UseQueryOption {
+	return queryHandleOptFn(func(cfg *queryHandleConfig) {
+		cfg.nextFetchSeq = next
+		cfg.initFetchVer = initVer
+	})
+}
+
 type optimisticPatch[Out any] struct {
 	id    uint64
 	epoch uint64
@@ -109,6 +118,7 @@ type QueryHandle[Out any] struct {
 
 	fetchMu      sync.Mutex
 	fetchDoneSeq uint64
+	fetchDoneVer uint64
 	seenDoneSeq  uint64
 	fetchEpoch   uint64
 }
@@ -152,11 +162,13 @@ func UseQuery[In, Out any](ctx context.Context, def *QueryDef[In, Out], input rx
 	}
 
 	var (
-		mu      sync.Mutex
-		byKey   = make(map[string]In)
-		lastKey string
-		hasKey  bool
-		force   bool
+		mu        sync.Mutex
+		byKey     = make(map[string]In)
+		lastKey   string
+		hasKey    bool
+		force     bool
+		initVer   = cfg.initFetchVer
+		nextSeqFn = cfg.nextFetchSeq
 	)
 
 	keyGetter := func(t *rx.Track) string {
@@ -200,7 +212,22 @@ func UseQuery[In, Out any](ctx context.Context, def *QueryDef[In, Out], input rx
 		val := byKey[key]
 		isForce := force
 		force = false
+		var fetchVer uint64
+		if !isForce && initVer > 0 {
+			fetchVer = initVer
+			initVer = 0
+		} else {
+			initVer = 0
+		}
 		mu.Unlock()
+
+		if fetchVer == 0 {
+			if nextSeqFn != nil {
+				fetchVer = nextSeqFn()
+			} else if h.cache != nil {
+				fetchVer = h.cache.nextSeq()
+			}
+		}
 
 		h.optMu.Lock()
 		startEpoch := h.optEpoch
@@ -216,11 +243,17 @@ func UseQuery[In, Out any](ctx context.Context, def *QueryDef[In, Out], input rx
 		if isForce {
 			callCtx = withForceRefresh(callCtx)
 		}
+		if fetchVer > 0 {
+			callCtx = withFetchVersion(callCtx, fetchVer)
+		}
 
 		out, err := def.Call(callCtx, val)
 		if err == nil {
 			h.fetchMu.Lock()
 			h.fetchDoneSeq++
+			if fetchVer > h.fetchDoneVer {
+				h.fetchDoneVer = fetchVer
+			}
 			if startEpoch > h.fetchEpoch {
 				h.fetchEpoch = startEpoch
 			}

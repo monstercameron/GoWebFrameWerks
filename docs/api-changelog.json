@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.2",
+  "currentVersion": "1.4.3",
   "versions": [
     {
       "version": "1.0.0",
@@ -1231,6 +1231,16 @@
       "version": "1.4.2",
       "date": "2026-12-18",
       "summary": "examples: examples 01-14 runnable with built Wasm assets, examples/smoke.mjs browser smoke runner, example 14 (islands, Auto mode, DerivedList) with the cart island mounted from WithOnMount, example tests on synctest fake time, and docs scope corrections. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.3",
+      "date": "2026-12-18",
+      "summary": "tests: coverage suites for rx, css, app, rpc, web, auth and validate reconciled with the earlier fixes (helpers prefixed cover*); also lands earlier accepted fixes in rpc (live query cache ordering, filename sanitization, Accept q=0, duration clamping) and web/push, realtime, pwa, workers and idb/sync. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

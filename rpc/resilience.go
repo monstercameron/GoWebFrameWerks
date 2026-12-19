@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -333,6 +334,8 @@ var httpDateFormats = []string{
 	time.ANSIC,
 }
 
+const maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
+
 // ParseRetryAfter parses an HTTP Retry-After header value (either non-negative
 // delta-seconds or an HTTP-date) relative to now.
 func ParseRetryAfter(headerVal string, now time.Time) (time.Duration, bool) {
@@ -340,9 +343,15 @@ func ParseRetryAfter(headerVal string, now time.Time) (time.Duration, bool) {
 	if s == "" {
 		return 0, false
 	}
-	if secs, err := strconv.ParseInt(s, 10, 64); err == nil {
+	secs, err := strconv.ParseInt(s, 10, 64)
+	if err == nil || errors.Is(err, strconv.ErrRange) {
 		if secs < 0 {
 			return 0, false
+		}
+		// Clamp values exceeding time.Duration range instead of overflowing
+		// into negative durations (which would disable retry backoff).
+		if errors.Is(err, strconv.ErrRange) || secs > maxRetryAfterSeconds {
+			return time.Duration(math.MaxInt64), true
 		}
 		return time.Duration(secs) * time.Second, true
 	}

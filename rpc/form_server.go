@@ -94,17 +94,68 @@ func sameOriginRefererPath(referer, host string) (string, bool) {
 	return sanitizeRedirectPath(u.RequestURI())
 }
 
-func acceptsJSON(r *http.Request) bool {
-	accept := r.Header.Get("Accept")
-	if accept == "" {
+// isPositiveAcceptQ reports whether an RFC 9110 §12.4.2 Accept quality value
+// represents a positive weight (0 < q <= 1). Per RFC 9110, q=0 explicitly
+// marks a media range as "not acceptable", and malformed weights are ignored.
+func isPositiveAcceptQ(raw string) bool {
+	if len(raw) == 0 {
 		return false
 	}
-	for _, part := range strings.Split(accept, ",") {
-		mediaType, _, err := mime.ParseMediaType(part)
-		if err != nil {
+	switch raw[0] {
+	case '1':
+		if len(raw) == 1 {
+			return true
+		}
+		if raw[1] != '.' {
+			return false
+		}
+		for i := 2; i < len(raw); i++ {
+			if raw[i] != '0' {
+				return false
+			}
+		}
+		return true
+	case '0':
+		if len(raw) == 1 || raw[1] != '.' {
+			return false
+		}
+		nonZero := false
+		for i := 2; i < len(raw); i++ {
+			c := raw[i]
+			if c < '0' || c > '9' {
+				return false
+			}
+			if c != '0' {
+				nonZero = true
+			}
+		}
+		return nonZero
+	default:
+		return false
+	}
+}
+
+func acceptsJSON(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, accept := range r.Header.Values("Accept") {
+		if accept == "" {
 			continue
 		}
-		if strings.EqualFold(mediaType, "application/json") {
+		for _, part := range strings.Split(accept, ",") {
+			mediaType, params, err := mime.ParseMediaType(part)
+			if err != nil {
+				continue
+			}
+			if !strings.EqualFold(mediaType, "application/json") {
+				continue
+			}
+			// Honor RFC 9110 §12.4.2 quality weights: omitted q defaults to 1,
+			// while q=0 explicitly rejects JSON.
+			if q, hasQ := params["q"]; hasQ && !isPositiveAcceptQ(q) {
+				continue
+			}
 			return true
 		}
 	}

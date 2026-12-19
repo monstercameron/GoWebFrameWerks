@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.3 — Coverage Suites for rx/css/app/rpc/web/auth/validate Reconciled with Fixes; rpc and web/* Bug Fixes (`2026-12-18`)
+
+- **Coverage suites:** new `cover_*_test.go` and security/failure-path tests raising coverage for rx, css, css/tw, app, testkit, rpc (88.7%), virtual, flags, auth, validate and six web packages, reconciled with the earlier fix internals and with helpers prefixed `cover`.
+- **rpc (`rpc/live_query.go`, `rpc/form_server.go`, `rpc/upload.go`, `rpc/query_mutation.go`, `rpc/resilience.go`):** fixed live query cache ordering, upload filename sanitization, `Accept` `q=0` handling and duration overflow clamping.
+- **web/push, web/workers (`web/push/sender_native.go`, `web/workers/workers.go`):** guard `Retry-After` and record-size integer bounds; normalize script URLs before scheme validation.
+- **web/realtime, web/pwa, web/storage/idb/sync:** `BackoffDelay` and frame-decoder overflow guards and URL check normalization, presence tombstones/epochs and a FIFO trampoline in `BroadcastBus`, serialized `MutationQueue` persistence with a bounded decoder, and `SyncNow` protection of pushed deletes plus HLC tombstones in `SyncedList`.
+- **Test hygiene:** the auto-handoff tests added in v1.3.8 are retained unchanged.
+
+---
+
 ## v1.4.2 — Runnable Examples 01-14, Smoke Runner, Example 14 (Islands, Auto Mode, DerivedList) & Docs Scope Corrections (`2026-12-18`)
 
 - **Examples (`examples/01..14`, `examples/smoke.mjs`):** examples 01-13 serve built Wasm assets with a CDP smoke test, example 06 refetches its feed, and `examples/smoke.mjs` rejects error/fallback outputs; new example 14 (islands, Auto mode, DerivedList) wires the Wasm loader, Auto bridge and a real Auto handler, mounts its cart island from the `WithOnMount` hook, and no longer needs workarounds.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -63,13 +64,26 @@ type peerRecord[T any] struct {
 	state    T
 	raw      []byte
 	lastSeen time.Time
+	hasEpoch bool
+	epoch    uint64
+	lastSeq  uint64
 }
+
+type peerTombstone struct {
+	hasEpoch bool
+	epoch    uint64
+	seq      uint64
+	leftAt   time.Time
+}
+
+var presenceEpochCounter atomic.Uint64
 
 // Presence tracks active remote peers sharing a BroadcastChannel with typed
 // metadata T, reactive peer list and count signals, periodic heartbeats, TTL
 // eviction, and clean leave broadcasts on Close or Owner.Dispose.
 type Presence[T any] struct {
 	peerID            string
+	epoch             uint64
 	heartbeatInterval time.Duration
 	peerTTL           time.Duration
 	encode            func(T) ([]byte, error)
@@ -83,9 +97,11 @@ type Presence[T any] struct {
 	mu         sync.Mutex
 	bus        *BroadcastBus
 	ownedBus   bool
+	seq        uint64
 	state      T
 	encoded    []byte
 	peers      map[string]peerRecord[T]
+	tombstones map[string]peerTombstone
 	snapshot   []Peer[T]
 	stateVer   uint64
 	flushedVer uint64
@@ -154,8 +170,10 @@ func NewPresence[T any](ctx context.Context, channelName string, opts PresenceOp
 		return nil, err
 	}
 
+	epoch := presenceEpochCounter.Add(1)
 	p := &Presence[T]{
 		peerID:            peerID,
+		epoch:             epoch,
 		heartbeatInterval: hb,
 		peerTTL:           ttl,
 		encode:            enc,
@@ -166,9 +184,11 @@ func NewPresence[T any](ctx context.Context, channelName string, opts PresenceOp
 		countSig:          rx.New(0),
 		bus:               bus,
 		ownedBus:          ownedBus,
+		seq:               1,
 		state:             opts.InitialState,
 		encoded:           initialCopy,
 		peers:             make(map[string]peerRecord[T]),
+		tombstones:        make(map[string]peerTombstone),
 		lastBeat:          nowFn(),
 		doneCh:            make(chan struct{}),
 	}
@@ -195,7 +215,7 @@ func NewPresence[T any](ctx context.Context, channelName string, opts PresenceOp
 	}
 
 	// Broadcast join frame so existing peers discover us and reply with their state.
-	_ = bus.Post(encodePresenceFrame(presenceMsgJoin, peerID, initialCopy))
+	_ = bus.Post(encodePresenceFrameSeq(presenceMsgJoin, peerID, epoch, 1, initialCopy))
 
 	p.mu.Lock()
 	closed := p.closed
@@ -242,13 +262,15 @@ func (p *Presence[T]) SetState(state T) error {
 		p.mu.Unlock()
 		return ErrClosed
 	}
+	p.seq++
+	seq := p.seq
 	p.state = state
 	p.encoded = cp
 	p.lastBeat = p.nowFn()
 	bus := p.bus
 	p.mu.Unlock()
 
-	return bus.Post(encodePresenceFrame(presenceMsgUpdate, p.peerID, cp))
+	return bus.Post(encodePresenceFrameSeq(presenceMsgUpdate, p.peerID, p.epoch, seq, cp))
 }
 
 // Peers returns a reactive signal containing the sorted snapshot of active remote peers.
@@ -270,6 +292,8 @@ func (p *Presence[T]) Close() error {
 		return nil
 	}
 	p.closed = true
+	p.seq++
+	leaveSeq := p.seq
 	bus := p.bus
 	ownedBus := p.ownedBus
 	stop := p.stopAfter
@@ -279,6 +303,7 @@ func (p *Presence[T]) Close() error {
 		p.snapshot = nil
 		p.stateVer++
 	}
+	clear(p.tombstones)
 	close(p.doneCh)
 	p.mu.Unlock()
 
@@ -286,7 +311,7 @@ func (p *Presence[T]) Close() error {
 		stop()
 	}
 	if bus != nil {
-		_ = bus.Post(encodePresenceFrame(presenceMsgLeave, p.peerID, nil))
+		_ = bus.Post(encodePresenceFrameSeq(presenceMsgLeave, p.peerID, p.epoch, leaveSeq, nil))
 		if ownedBus {
 			_ = bus.Close()
 		} else {
@@ -335,12 +360,18 @@ func (p *Presence[T]) tick() {
 	bus = p.bus
 	if now.Sub(p.lastBeat) >= p.heartbeatInterval {
 		p.lastBeat = now
-		beatFrame = encodePresenceFrame(presenceMsgUpdate, p.peerID, p.encoded)
+		p.seq++
+		beatFrame = encodePresenceFrameSeq(presenceMsgUpdate, p.peerID, p.epoch, p.seq, p.encoded)
 	}
 	for id, rec := range p.peers {
 		if now.Sub(rec.lastSeen) >= p.peerTTL {
 			delete(p.peers, id)
 			evicted = true
+		}
+	}
+	for id, tomb := range p.tombstones {
+		if now.Sub(tomb.leftAt) >= p.peerTTL {
+			delete(p.tombstones, id)
 		}
 	}
 	if evicted {
@@ -357,10 +388,12 @@ func (p *Presence[T]) tick() {
 }
 
 func (p *Presence[T]) handleRaw(raw []byte) {
-	kind, senderID, payload, ok := decodePresenceFrame(raw)
+	kind, senderID, epoch, seq, payload, hasSeq, ok := decodePresenceFrameSeq(raw)
 	if !ok || senderID == "" || senderID == p.peerID {
 		return
 	}
+
+	now := p.nowFn()
 
 	if kind == presenceMsgLeave {
 		p.mu.Lock()
@@ -368,7 +401,29 @@ func (p *Presence[T]) handleRaw(raw []byte) {
 			p.mu.Unlock()
 			return
 		}
-		if _, exists := p.peers[senderID]; exists {
+		prev, exists := p.peers[senderID]
+		// Ignore a stale sequenced leave from an older epoch or earlier sequence.
+		if hasSeq && exists && prev.hasEpoch {
+			if prev.epoch != epoch {
+				p.mu.Unlock()
+				return
+			}
+		}
+		tomb := peerTombstone{
+			hasEpoch: hasSeq,
+			epoch:    epoch,
+			seq:      seq,
+			leftAt:   now,
+		}
+		if !hasSeq && exists && prev.hasEpoch {
+			// Legacy P1 leave terminates the peer's currently active P2 session epoch
+			// so delayed pre-leave updates from that session cannot resurrect it.
+			tomb.hasEpoch = true
+			tomb.epoch = prev.epoch
+			tomb.seq = prev.lastSeq
+		}
+		p.tombstones[senderID] = tomb
+		if exists {
 			delete(p.peers, senderID)
 			p.rebuildSnapshotLocked()
 			p.mu.Unlock()
@@ -387,7 +442,6 @@ func (p *Presence[T]) handleRaw(raw []byte) {
 		return
 	}
 
-	now := p.nowFn()
 	var (
 		changed    bool
 		replyFrame []byte
@@ -401,7 +455,34 @@ func (p *Presence[T]) handleRaw(raw []byte) {
 	}
 	bus = p.bus
 
+	// Reject delayed updates/joins belonging to a departed session tombstone so
+	// out-of-order frames cannot resurrect a peer that already left.
+	if tomb, hasTomb := p.tombstones[senderID]; hasTomb {
+		if now.Sub(tomb.leftAt) >= p.peerTTL {
+			delete(p.tombstones, senderID)
+		} else if kind == presenceMsgUpdate {
+			if !hasSeq || !tomb.hasEpoch || epoch == tomb.epoch {
+				p.mu.Unlock()
+				return
+			}
+			// A sequenced update from a distinct new epoch indicates a rejoined session.
+			delete(p.tombstones, senderID)
+		} else {
+			// presenceMsgJoin: reject delayed join from the same departed epoch; allow genuine rejoin.
+			if hasSeq && tomb.hasEpoch && epoch == tomb.epoch {
+				p.mu.Unlock()
+				return
+			}
+			delete(p.tombstones, senderID)
+		}
+	}
+
 	prev, existed := p.peers[senderID]
+	if existed && hasSeq && prev.hasEpoch && epoch == prev.epoch && seq <= prev.lastSeq {
+		// Drop stale out-of-order update/join within the same active session.
+		p.mu.Unlock()
+		return
+	}
 	payloadChanged := !existed || !bytes.Equal(prev.raw, payload)
 	payloadCopy := prev.raw
 	if payloadChanged {
@@ -413,13 +494,17 @@ func (p *Presence[T]) handleRaw(raw []byte) {
 		state:    state,
 		raw:      payloadCopy,
 		lastSeen: now,
+		hasEpoch: hasSeq,
+		epoch:    epoch,
+		lastSeq:  seq,
 	}
 	if payloadChanged {
 		p.rebuildSnapshotLocked()
 		changed = true
 	}
 	if kind == presenceMsgJoin {
-		replyFrame = encodePresenceFrame(presenceMsgUpdate, p.peerID, p.encoded)
+		p.seq++
+		replyFrame = encodePresenceFrameSeq(presenceMsgUpdate, p.peerID, p.epoch, p.seq, p.encoded)
 	}
 	p.mu.Unlock()
 
@@ -477,13 +562,33 @@ func (p *Presence[T]) flushState() {
 	}
 }
 
-// Wire framing: "P1|<K>|<idLen>:<id><payload>"
-var presenceFramePrefix = []byte("P1|")
+// Wire framing:
+//   - Legacy v1: "P1|<K>|<idLen>:<id><payload>" (accepted for backwards compatibility)
+//   - Sequenced v2: "P2|<K>|<epoch>:<seq>|<idLen>:<id><payload>" (emitted by Presence)
+var (
+	presenceFramePrefix   = []byte("P1|")
+	presenceFrameV2Prefix = []byte("P2|")
+)
 
 func encodePresenceFrame(kind byte, peerID string, payload []byte) []byte {
 	buf := make([]byte, 0, len(presenceFramePrefix)+2+12+len(peerID)+len(payload))
 	buf = append(buf, presenceFramePrefix...)
 	buf = append(buf, kind, '|')
+	buf = strconv.AppendInt(buf, int64(len(peerID)), 10)
+	buf = append(buf, ':')
+	buf = append(buf, peerID...)
+	buf = append(buf, payload...)
+	return buf
+}
+
+func encodePresenceFrameSeq(kind byte, peerID string, epoch, seq uint64, payload []byte) []byte {
+	buf := make([]byte, 0, len(presenceFrameV2Prefix)+2+42+12+len(peerID)+len(payload))
+	buf = append(buf, presenceFrameV2Prefix...)
+	buf = append(buf, kind, '|')
+	buf = strconv.AppendUint(buf, epoch, 10)
+	buf = append(buf, ':')
+	buf = strconv.AppendUint(buf, seq, 10)
+	buf = append(buf, '|')
 	buf = strconv.AppendInt(buf, int64(len(peerID)), 10)
 	buf = append(buf, ':')
 	buf = append(buf, peerID...)
@@ -504,4 +609,41 @@ func decodePresenceFrame(raw []byte) (kind byte, peerID string, payload []byte, 
 		return 0, "", nil, false
 	}
 	return kind, string(idBytes), rest, true
+}
+
+func decodePresenceFrameSeq(raw []byte) (kind byte, peerID string, epoch, seq uint64, payload []byte, hasSeq bool, ok bool) {
+	if bytes.HasPrefix(raw, presenceFramePrefix) {
+		k, id, pl, parsed := decodePresenceFrame(raw)
+		return k, id, 0, 0, pl, false, parsed
+	}
+	if len(raw) < 9 || !bytes.HasPrefix(raw, presenceFrameV2Prefix) || raw[4] != '|' {
+		return 0, "", 0, 0, nil, false, false
+	}
+	kind = raw[3]
+	if kind != presenceMsgJoin && kind != presenceMsgUpdate && kind != presenceMsgLeave {
+		return 0, "", 0, 0, nil, false, false
+	}
+	rest := raw[5:]
+	pipe := bytes.IndexByte(rest, '|')
+	if pipe <= 0 {
+		return 0, "", 0, 0, nil, false, false
+	}
+	meta := rest[:pipe]
+	colon := bytes.IndexByte(meta, ':')
+	if colon <= 0 || colon >= len(meta)-1 {
+		return 0, "", 0, 0, nil, false, false
+	}
+	ep, err := strconv.ParseUint(string(meta[:colon]), 10, 64)
+	if err != nil {
+		return 0, "", 0, 0, nil, false, false
+	}
+	sq, err := strconv.ParseUint(string(meta[colon+1:]), 10, 64)
+	if err != nil {
+		return 0, "", 0, 0, nil, false, false
+	}
+	idBytes, tail, parsed := cutLengthPrefixed(rest[pipe+1:])
+	if !parsed {
+		return 0, "", 0, 0, nil, false, false
+	}
+	return kind, string(idBytes), ep, sq, tail, true, true
 }
