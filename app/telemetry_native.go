@@ -444,6 +444,9 @@ func newHistVec(maxSize int) *histVec {
 }
 
 func (hv *histVec) observe(key string, seconds float64) {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 0 {
+		return
+	}
 	hv.getOrCreate(key).observe(seconds)
 }
 
@@ -787,7 +790,47 @@ func parseClientLogLevel(level string) slog.Level {
 	}
 }
 
+// scrubTelemetryAttrs recursively redacts secrets from client log attributes
+// before they reach server logs. Map keys are scrubbed as well so callers
+// cannot smuggle secrets into attribute names.
+func scrubTelemetryAttrs(attrs map[string]any) map[string]any {
+	if len(attrs) == 0 {
+		return attrs
+	}
+	out := make(map[string]any, len(attrs))
+	for k, v := range attrs {
+		out[scrubTelemetryText(k)] = scrubTelemetryValue(v)
+	}
+	return out
+}
+
+func scrubTelemetryValue(v any) any {
+	switch x := v.(type) {
+	case string:
+		return scrubTelemetryText(x)
+	case map[string]any:
+		return scrubTelemetryAttrs(x)
+	case []any:
+		if len(x) == 0 {
+			return x
+		}
+		out := make([]any, len(x))
+		for i, elem := range x {
+			out[i] = scrubTelemetryValue(elem)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 func (tr *telemetryRuntime) logClientEntry(ctx context.Context, entry telemetryLogEntry) {
+	entry.Message = scrubTelemetryText(entry.Message)
+	entry.RequestID = scrubTelemetryText(entry.RequestID)
+	entry.SessionID = scrubTelemetryText(entry.SessionID)
+	entry.Route = scrubTelemetryText(entry.Route)
+	entry.BuildHash = scrubTelemetryText(entry.BuildHash)
+	entry.Attrs = scrubTelemetryAttrs(entry.Attrs)
 	args := make([]any, 0, 10+len(entry.Attrs)*2)
 	args = append(args,
 		"source", "client",
@@ -847,6 +890,20 @@ func (tr *telemetryRuntime) handleIngest(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// Scrub all inbound beacon strings at ingest before metrics, logging,
+	// symbolication, or callbacks so client-side secrets/PII cannot leak.
+	p.Error = scrubTelemetryText(p.Error)
+	p.Stack = scrubTelemetryText(p.Stack)
+	p.RequestID = scrubTelemetryText(p.RequestID)
+	p.SessionID = scrubTelemetryText(p.SessionID)
+	p.Route = scrubTelemetryText(p.Route)
+	p.Name = scrubTelemetryText(p.Name)
+	p.Rating = scrubTelemetryText(p.Rating)
+	p.BuildHash = scrubTelemetryText(p.BuildHash)
+	p.URL = scrubTelemetryText(p.URL)
+	p.Message = scrubTelemetryText(p.Message)
+	userAgent := scrubTelemetryText(r.UserAgent())
+
 	now := time.Now().UTC()
 	buildLabel := p.BuildHash
 	if buildLabel == "" {
@@ -858,6 +915,10 @@ func (tr *telemetryRuntime) handleIngest(w http.ResponseWriter, r *http.Request)
 		codeStr := strconv.Itoa(p.Code)
 		tr.crashes.inc(encodeLabels("build_hash", buildLabel, "code", codeStr))
 		symStack := symbolicateStack(p.Stack, tr.symMap)
+		recentActions := normalizeRecentActions(p.RecentActions)
+		for i := range recentActions {
+			recentActions[i] = scrubTelemetryText(recentActions[i])
+		}
 		tr.log().Error("client wasm crash beacon",
 			"request_id", p.RequestID,
 			"build_hash", p.BuildHash,
@@ -866,7 +927,7 @@ func (tr *telemetryRuntime) handleIngest(w http.ResponseWriter, r *http.Request)
 			"error", p.Error,
 			"symbolicated_stack", symStack,
 			"url", p.URL,
-			"user_agent", r.UserAgent(),
+			"user_agent", userAgent,
 		)
 		if tr.cfg.onClientCrash != nil {
 			tr.cfg.onClientCrash(ClientCrashReport{
@@ -877,9 +938,9 @@ func (tr *telemetryRuntime) handleIngest(w http.ResponseWriter, r *http.Request)
 				SymbolicatedStack: symStack,
 				RequestID:         p.RequestID,
 				Route:             p.Route,
-				RecentActions:     normalizeRecentActions(p.RecentActions),
+				RecentActions:     recentActions,
 				URL:               p.URL,
-				UserAgent:         r.UserAgent(),
+				UserAgent:         userAgent,
 				ReceivedAt:        now,
 			})
 		}
