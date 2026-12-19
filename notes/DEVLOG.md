@@ -115,6 +115,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.15 — app Client DOM Path Hardening (srcset, Trusted Types Recovery, Shared __FW_TT__ Slot) (`2026-12-18`)
+
+- **Client DOM attributes (`app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** srcset and SMIL animation values are sanitised and duplicate attributes de-duplicated on the client mount path.
+- **Trusted Types (`app/trusted_types_wasm.go`, `app/boost.go`, `cmd/fw/internal/builder/builder.go`):** a Trusted Types `innerHTML` throw is recovered with the DOM fallback, and Go, `BoostScript` and the loader share one `window.__FW_TT__` policy slot.
+- **Hot swap and events (`app/hotswap_wasm.go`, `app/events_wasm.go`):** fixed hot-swap teardown running twice and disposed-owner event ordering.
+- **Tests:** `app/bugfix_appdom_wasm_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

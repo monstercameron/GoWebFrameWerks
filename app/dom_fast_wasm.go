@@ -18,7 +18,6 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
 var devOwnerDOMSeq atomic.Uint64
@@ -295,7 +294,7 @@ type bridgeAttrWatcher struct {
 	attrName string
 	last     string
 	elemIdx  int32
-	isURL    bool
+	kind     attrKind
 }
 
 type initCSSProp struct {
@@ -420,7 +419,11 @@ var htmlEscapeMask = [256]uint8{
 
 func isSpecialHTMLTagLower(tag string) bool {
 	switch tag {
-	case "html", "head", "body", "style", "title", "script", "template", "noscript", "textarea":
+	case "html", "head", "body", "style", "title", "script", "template", "noscript", "textarea",
+		"xmp", "iframe", "noembed", "noframes", "plaintext":
+		// Raw-text and RCDATA elements: their content is not parsed as markup, so
+		// serialising child elements into the innerHTML string would let a nested
+		// tag terminate the parent early. They always take the createElement path.
 		return true
 	default:
 		return false
@@ -429,10 +432,10 @@ func isSpecialHTMLTagLower(tag string) bool {
 
 //go:noinline
 func isSpecialHTMLTagSlow(tag string) bool {
-	if len(tag) > 8 || !hasUpperASCII(tag) {
+	if len(tag) > 9 || !hasUpperASCII(tag) {
 		return false
 	}
-	var buf [8]byte
+	var buf [9]byte
 	for i := 0; i < len(tag); i++ {
 		c := tag[i]
 		if c >= 'A' && c <= 'Z' {
@@ -447,7 +450,7 @@ func isSpecialHTMLTag(tag string) bool {
 	if isSpecialHTMLTagLower(tag) {
 		return true
 	}
-	return len(tag) >= 4 && len(tag) <= 8 && isSpecialHTMLTagSlow(tag)
+	return len(tag) >= 3 && len(tag) <= 9 && isSpecialHTMLTagSlow(tag)
 }
 
 func isSVGTag(tag string) bool {
@@ -648,7 +651,7 @@ func mountRawHTML(rt *wasmRuntime, parent, beforeNode js.Value, raw string) moun
 				}
 			}()
 			tpl := rt.js.newElement("template")
-			setTemplateHTML(tpl, raw)
+			setTemplateHTMLCached(tpl, raw)
 			frag := tpl.Get("content")
 			children := frag.Get("childNodes")
 			n := children.Get("length").Int()
@@ -773,7 +776,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 				ok = false
 			}
 		}()
-		setTemplateHTML(tpl, htmlStr)
+		setTemplateHTMLCached(tpl, htmlStr)
 	}()
 	bufReturned = true
 	putHTMLBuf(b)
@@ -1078,14 +1081,22 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 					continue
 				}
 			}
+			if attrShadowed(el.Items, i, it.Name) {
+				continue
+			}
 			if it.Set {
+				val := it.Value
+				if !it.Bool {
+					if kind := attrKindOf(it.Name); kind != attrKindPlain {
+						var keep bool
+						if val, keep = sanitizeAttrValue(kind, val, it.BypassURLSanitize); !keep {
+							continue
+						}
+					}
+				}
 				b.writeByte(' ')
 				b.writeString(it.Name)
 				if !it.Bool {
-					val := it.Value
-					if !it.BypassURLSanitize && isURLAttrFast(it.Name) {
-						val, _ = sanitize.URL(val)
-					}
 					b.writeString(`="`)
 					writeEscapedAttr(b, val)
 					b.writeByte('"')
@@ -1101,13 +1112,16 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 				hasDynClass = true
 				continue
 			}
+			if attrShadowed(el.Items, i, it.Name) {
+				continue
+			}
 			if dynAttrCount == 0 {
 				firstDynAttr = it
 			}
 			dynAttrCount++
 
 		case view.DynamicBoolAttr:
-			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) {
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) || attrShadowed(el.Items, i, it.Name) {
 				continue
 			}
 			hasDynBool = true
@@ -1464,11 +1478,11 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 	w.initB = st.b
 	w.attrName = da.Name
 	w.elemIdx = int32(elemIdx)
-	w.isURL = isURLAttrFast(da.Name)
+	w.kind = attrKindOf(da.Name)
 	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
 		next := w.evalFn(t)
-		if w.isURL && next != "" {
-			next, _ = sanitize.URL(next)
+		if w.kind != attrKindPlain && next != "" {
+			next, _ = sanitizeAttrValue(w.kind, next, false)
 		}
 		if w.initB != nil {
 			w.last = next
@@ -1759,9 +1773,9 @@ func (st *serializeState) serializeElementDynamicAttrs(
 	elemIdx32 := int32(elemIdx)
 
 	if hasDynAttr {
-		for _, item := range items {
+		for i, item := range items {
 			da, ok := item.(view.DynamicAttr)
-			if !ok || !isValidAttrASCII(da.Name) || isClassAttrFast(da.Name) || isStyleAttrFast(da.Name) || isBlockedAttrFast(da.Name) {
+			if !ok || !isValidAttrASCII(da.Name) || isClassAttrFast(da.Name) || isStyleAttrFast(da.Name) || isBlockedAttrFast(da.Name) || attrShadowed(items, i, da.Name) {
 				continue
 			}
 			st.serializeSingleDynAttr(ctx, owner, elemIdx, da)
@@ -1769,9 +1783,9 @@ func (st *serializeState) serializeElementDynamicAttrs(
 	}
 
 	if hasDynBool {
-		for _, item := range items {
+		for i, item := range items {
 			db, ok := item.(view.DynamicBoolAttr)
-			if !ok || !isValidAttrASCII(db.Name) || isStyleAttrFast(db.Name) || isBlockedAttrFast(db.Name) {
+			if !ok || !isValidAttrASCII(db.Name) || isStyleAttrFast(db.Name) || isBlockedAttrFast(db.Name) || attrShadowed(items, i, db.Name) {
 				continue
 			}
 			st.needEls = true
@@ -2259,7 +2273,7 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		children []view.Node
 	)
 
-	for _, item := range el.Items {
+	for i, item := range el.Items {
 		if item == nil {
 			continue
 		}
@@ -2279,15 +2293,15 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 				}
 				continue
 			}
-			if !it.Set {
+			if !it.Set || attrShadowed(el.Items, i, it.Name) {
 				continue
 			}
 			if it.Bool {
 				setBoolDOMAttr(domEl, it.Name, true)
 			} else {
-				val := it.Value
-				if !it.BypassURLSanitize && isURLAttrFast(it.Name) {
-					val, _ = sanitize.URL(val)
+				val, keep := sanitizeAttrValue(attrKindOf(it.Name), it.Value, it.BypassURLSanitize)
+				if !keep {
+					continue
 				}
 				domEl.Call("setAttribute", it.Name, val)
 			}
@@ -2299,12 +2313,17 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			if isClassAttrFast(it.Name) {
 				copyIt := it
 				items.dynClassItem = &copyIt
-			} else {
+			} else if !attrShadowed(el.Items, i, it.Name) {
+				// URL values are sanitised by the shared binder; srcset and SMIL
+				// animation values are screened here before they reach it.
+				if k := attrKindOf(it.Name); k == attrKindSrcset || k == attrKindAnim {
+					it.Eval = sanitizedAttrEval(it.Eval, k)
+				}
 				items.dynAttrs = append(items.dynAttrs, it)
 			}
 
 		case view.DynamicBoolAttr:
-			if isValidAttrASCII(it.Name) && !isBlockedAttrFast(it.Name) && !isStyleAttrFast(it.Name) {
+			if isValidAttrASCII(it.Name) && !isBlockedAttrFast(it.Name) && !isStyleAttrFast(it.Name) && !attrShadowed(el.Items, i, it.Name) {
 				items.dynBools = append(items.dynBools, it)
 			}
 
@@ -3847,7 +3866,7 @@ func batchCreateForRowsRange(
 							ok = false
 						}
 					}()
-					setTemplateHTML(tpl, htmlStr)
+					setTemplateHTMLCached(tpl, htmlStr)
 				}()
 				putHTMLBuf(b)
 				if ok {

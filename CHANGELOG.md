@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.15] - 2026-12-18
+
+### Fixed
+- **Client DOM attributes (`app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** srcset and SMIL animation values are sanitised and duplicate attributes de-duplicated on the client mount path.
+- **Trusted Types (`app/trusted_types_wasm.go`, `app/boost.go`, `cmd/fw/internal/builder/builder.go`):** a Trusted Types `innerHTML` throw is recovered with the DOM fallback, and Go, `BoostScript` and the loader share one `window.__FW_TT__` policy slot.
+- **Hot swap and events (`app/hotswap_wasm.go`, `app/events_wasm.go`):** fixed hot-swap teardown running twice and disposed-owner event ordering.
+- **Tests:** `app/bugfix_appdom_wasm_test.go`.
+
 ## [1.3.14] - 2026-12-18
 
 ### Fixed
