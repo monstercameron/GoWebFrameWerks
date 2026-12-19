@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.15",
+  "currentVersion": "1.5.16",
   "versions": [
     {
       "version": "1.0.0",
@@ -1528,6 +1528,16 @@
       "version": "1.5.15",
       "date": "2026-12-19",
       "summary": "sanitize: test-only change. FuzzSrcsetAndSanitizeIdempotence now checks the real safety property; no product code changed.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.16",
+      "date": "2026-12-19",
+      "summary": "validate: one non-generic numeric parse/format core replaces per-type generic copies, shrinking the documentation site bundle by about 56 KB. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

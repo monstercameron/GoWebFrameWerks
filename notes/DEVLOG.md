@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.16 — Documentation Site Bundle Back Under Its Size Budget (validate numeric core) (`2026-12-19`)
+
+- **Problem:** the documentation site bundle had been over its 12.00 MiB CI budget since v1.5.0 (12,628,513 B at v1.5.12 against 12,582,912 B), failing the `size-report` step of CI on every version from v1.5.0 to v1.5.15. Cause: v1.5.0's numeric field support made `parseFieldString[F]` and `formatFieldValue[F]` in `validate` switch over 13 numeric types with a generic `parseNumber[N]` inlined per type, and the linker kept one copy per field shape used (about +50 KB of `validate` symbols plus the matching pclntab and type data; no new package entered the client).
+- **Fix (`validate/validate.go`):** one non-generic numeric core (`parseNumberBits` / `formatNumberBits` over a uint64 representation with a class and bit width); the generic functions are thin wrappers. Measured on v1.5.12 with the size-report flags on Go 1.25.0: 12,628,513 B to 12,572,196 B (-56,317 B); with v1.5.13 to v1.5.15 merged the site is 12,572,753 B, about 10 KB under budget. 01-counter is unchanged.
+- **Behaviour pinned:** `validate/bugfix_site_size_numeric_test.go` is a differential test that keeps the v1.5.9 generic implementations as the reference across all 13 numeric types plus named types and about 70 inputs.
+- **Headroom is thin:** about 10 KB under the site budget, and about 16 KB of growth from v1.5.1 to v1.5.9 in `app`, `rx` and `router` remains. The budget is not changed.
+- **Process note:** the 01-counter size gate does not see code that only larger applications link (timers, forms). From this version the local gate also runs `size-report`.
+
+---
+
 ## v1.5.15 — Srcset Fuzz Property Corrected (GitHub #20) (`2026-12-19`)
 
 - **Fix (test only, GitHub #20):** `FuzzSrcsetAndSanitizeIdempotence` failed on `Srcset("#jAvAsCript:")` because its safety property searched the output for the substring `javascript:`. That input is a fragment-only reference with no scheme, the product output is safe and idempotent, and no product code changed. The property is now: every emitted candidate's scheme, extracted by the WHATWG rules, is empty or on the allowlist (http, https, mailto, tel), plus exact `Srcset` idempotence. Regression tables cover fragment, query, path and hyphenated-scheme neighbours (`sanitize/bugfix_issue20_srcset_test.go`).

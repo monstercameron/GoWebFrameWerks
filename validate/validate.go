@@ -140,161 +140,250 @@ func newFieldRule[T any, F any](
 	}
 }
 
+// formatFieldValue renders v for Form.Value. The work lives in the non-generic
+// formatFieldAny so each field type does not instantiate its own copy of the
+// per-type switch, which would be linked into every Wasm bundle that uses Field.
 func formatFieldValue[F any](v F) string {
-	switch x := any(v).(type) {
+	return formatFieldAny(any(v))
+}
+
+// formatFieldAny renders a string, bool, or predeclared numeric value. Any other
+// dynamic type renders as "".
+func formatFieldAny(v any) string {
+	switch x := v.(type) {
 	case string:
 		return x
 	case bool:
 		return strconv.FormatBool(x)
 	case int:
-		return formatNumber(x)
+		return formatNumberBits(uint64(int64(x)), numSigned, strconv.IntSize)
 	case int8:
-		return formatNumber(x)
+		return formatNumberBits(uint64(int64(x)), numSigned, 8)
 	case int16:
-		return formatNumber(x)
+		return formatNumberBits(uint64(int64(x)), numSigned, 16)
 	case int32:
-		return formatNumber(x)
+		return formatNumberBits(uint64(int64(x)), numSigned, 32)
 	case int64:
-		return formatNumber(x)
+		return formatNumberBits(uint64(x), numSigned, 64)
 	case uint:
-		return formatNumber(x)
+		return formatNumberBits(uint64(x), numUnsigned, strconv.IntSize)
 	case uint8:
-		return formatNumber(x)
+		return formatNumberBits(uint64(x), numUnsigned, 8)
 	case uint16:
-		return formatNumber(x)
+		return formatNumberBits(uint64(x), numUnsigned, 16)
 	case uint32:
-		return formatNumber(x)
+		return formatNumberBits(uint64(x), numUnsigned, 32)
 	case uint64:
-		return formatNumber(x)
+		return formatNumberBits(x, numUnsigned, 64)
 	case uintptr:
-		return formatNumber(x)
+		return formatNumberBits(uint64(x), numUnsigned, int(unsafe.Sizeof(x))*8)
 	case float32:
-		return formatNumber(x)
+		return formatNumberBits(math.Float64bits(float64(x)), numFloat, 32)
 	case float64:
-		return formatNumber(x)
-	default:
-		return ""
+		return formatNumberBits(math.Float64bits(x), numFloat, 64)
 	}
+	return ""
 }
 
+// parseFieldString parses form input into F. The type switch runs once in the
+// non-generic parseFieldInto, so the generic layer stays a thin wrapper and no
+// per-type copy of the parser is linked.
 func parseFieldString[F any](s string) (F, bool) {
-	var zero F
-	switch any(zero).(type) {
-	case string:
-		return any(s).(F), true
-	case bool:
+	var v F
+	if !parseFieldInto(s, &v) {
+		var zero F
+		return zero, false
+	}
+	return v, true
+}
+
+// parseFieldInto parses s and stores the result through dst, a pointer to a
+// string, bool, or predeclared numeric type. It reports false when s is invalid
+// or dst points to any other type.
+func parseFieldInto(s string, dst any) bool {
+	switch p := dst.(type) {
+	case *string:
+		*p = s
+		return true
+	case *bool:
 		b, err := strconv.ParseBool(strings.TrimSpace(s))
-		if err != nil {
-			return zero, false
-		}
-		return any(b).(F), true
-	case int:
-		return parseNumberAs[F](s, parseNumber[int])
-	case int8:
-		return parseNumberAs[F](s, parseNumber[int8])
-	case int16:
-		return parseNumberAs[F](s, parseNumber[int16])
-	case int32:
-		return parseNumberAs[F](s, parseNumber[int32])
-	case int64:
-		return parseNumberAs[F](s, parseNumber[int64])
-	case uint:
-		return parseNumberAs[F](s, parseNumber[uint])
-	case uint8:
-		return parseNumberAs[F](s, parseNumber[uint8])
-	case uint16:
-		return parseNumberAs[F](s, parseNumber[uint16])
-	case uint32:
-		return parseNumberAs[F](s, parseNumber[uint32])
-	case uint64:
-		return parseNumberAs[F](s, parseNumber[uint64])
-	case uintptr:
-		return parseNumberAs[F](s, parseNumber[uintptr])
-	case float32:
-		return parseNumberAs[F](s, parseNumber[float32])
-	case float64:
-		return parseNumberAs[F](s, parseNumber[float64])
-	default:
-		return zero, false
+		*p = b
+		return err == nil
+	case *int:
+		n, ok := parseNumberBits(s, numSigned, strconv.IntSize)
+		*p = int(int64(n))
+		return ok
+	case *int8:
+		n, ok := parseNumberBits(s, numSigned, 8)
+		*p = int8(int64(n))
+		return ok
+	case *int16:
+		n, ok := parseNumberBits(s, numSigned, 16)
+		*p = int16(int64(n))
+		return ok
+	case *int32:
+		n, ok := parseNumberBits(s, numSigned, 32)
+		*p = int32(int64(n))
+		return ok
+	case *int64:
+		n, ok := parseNumberBits(s, numSigned, 64)
+		*p = int64(n)
+		return ok
+	case *uint:
+		n, ok := parseNumberBits(s, numUnsigned, strconv.IntSize)
+		*p = uint(n)
+		return ok
+	case *uint8:
+		n, ok := parseNumberBits(s, numUnsigned, 8)
+		*p = uint8(n)
+		return ok
+	case *uint16:
+		n, ok := parseNumberBits(s, numUnsigned, 16)
+		*p = uint16(n)
+		return ok
+	case *uint32:
+		n, ok := parseNumberBits(s, numUnsigned, 32)
+		*p = uint32(n)
+		return ok
+	case *uint64:
+		n, ok := parseNumberBits(s, numUnsigned, 64)
+		*p = n
+		return ok
+	case *uintptr:
+		n, ok := parseNumberBits(s, numUnsigned, int(unsafe.Sizeof(*p))*8)
+		*p = uintptr(n)
+		return ok
+	case *float32:
+		n, ok := parseNumberBits(s, numFloat, 32)
+		*p = float32(math.Float64frombits(n))
+		return ok
+	case *float64:
+		n, ok := parseNumberBits(s, numFloat, 64)
+		*p = math.Float64frombits(n)
+		return ok
 	}
+	return false
 }
 
-// parseNumberAs adapts a typed numeric parser to the F-typed result used by
-// parseFieldString. It is only called when F's dynamic type is N.
-func parseNumberAs[F any, N Ordered](s string, parse func(string) (N, bool)) (F, bool) {
-	var zero F
-	n, ok := parse(s)
-	if !ok {
-		return zero, false
-	}
-	return any(n).(F), true
-}
+// numClass is the representation family of a numeric type.
+type numClass uint8
 
-// isFloatNumber reports whether N is a floating-point type. Integer division
-// truncates to zero while float division does not.
-func isFloatNumber[N Ordered](_ N) bool {
-	return N(1)/N(2) != 0
-}
+const (
+	numFloat numClass = iota
+	numSigned
+	numUnsigned
+)
 
-// isSignedNumber reports whether N is a signed integer type. Unsigned
+// numberClass reports N's representation family and size in bits. Integer
+// division truncates to zero while float division does not, and unsigned
 // subtraction wraps around to a large positive value.
-func isSignedNumber[N Ordered](_ N) bool {
-	return N(0)-N(1) < N(0)
+func numberClass[N Ordered]() (numClass, int) {
+	var zero N
+	bits := int(unsafe.Sizeof(zero)) * 8
+	switch {
+	case N(1)/N(2) != 0:
+		return numFloat, bits
+	case N(0)-N(1) < N(0):
+		return numSigned, bits
+	default:
+		return numUnsigned, bits
+	}
+}
+
+// numberFromBits converts the common representation used by parseNumberBits to N.
+func numberFromBits[N Ordered](u uint64, class numClass) N {
+	switch class {
+	case numFloat:
+		return N(math.Float64frombits(u))
+	case numSigned:
+		return N(int64(u))
+	default:
+		return N(u)
+	}
+}
+
+// numberToBits converts n to the common representation: float64 bits for
+// floats, the sign-extended value for signed integers, and the value for
+// unsigned integers.
+func numberToBits[N Ordered](n N, class numClass) uint64 {
+	switch class {
+	case numFloat:
+		return math.Float64bits(float64(n))
+	case numSigned:
+		return uint64(int64(n))
+	default:
+		return uint64(n)
+	}
 }
 
 // formatNumber renders n in decimal, using the shortest representation that
 // round-trips through its own bit size.
 func formatNumber[N Ordered](n N) string {
-	if isFloatNumber(n) {
-		bits := 64
-		if unsafe.Sizeof(n) == 4 {
-			bits = 32
-		}
-		return strconv.FormatFloat(float64(n), 'g', -1, bits)
-	}
-	if isSignedNumber(n) {
-		return strconv.FormatInt(int64(n), 10)
-	}
-	return strconv.FormatUint(uint64(n), 10)
+	class, bits := numberClass[N]()
+	return formatNumberBits(numberToBits(n, class), class, bits)
 }
 
 // parseNumber parses decimal input into N. Integers are rejected when they do
 // not fit N exactly, and floats when they overflow N. NaN and Inf are parsed
 // and left to the field's rules, which reject them with their own message.
 func parseNumber[N Ordered](s string) (N, bool) {
-	var zero N
+	class, bits := numberClass[N]()
+	u, ok := parseNumberBits(s, class, bits)
+	if !ok {
+		var zero N
+		return zero, false
+	}
+	return numberFromBits[N](u, class), true
+}
+
+// formatNumberBits is the non-generic core of formatNumber. A float of 32 bits
+// is formatted at float32 precision.
+func formatNumberBits(u uint64, class numClass, bits int) string {
+	switch class {
+	case numFloat:
+		size := 64
+		if bits == 32 {
+			size = 32
+		}
+		return strconv.FormatFloat(math.Float64frombits(u), 'g', -1, size)
+	case numSigned:
+		return strconv.FormatInt(int64(u), 10)
+	default:
+		return strconv.FormatUint(u, 10)
+	}
+}
+
+// parseNumberBits is the non-generic core shared by every numeric type. It
+// returns the parsed value in the common representation of numberToBits.
+func parseNumberBits(s string, class numClass, bits int) (uint64, bool) {
 	s = strings.TrimSpace(s)
-	if isFloatNumber(zero) {
+	switch class {
+	case numFloat:
 		f, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			return zero, false
+			return 0, false
 		}
-		n := N(f)
-		if math.IsInf(float64(n), 0) && !math.IsInf(f, 0) {
-			return zero, false
+		if bits == 32 {
+			f32 := float32(f)
+			if math.IsInf(float64(f32), 0) && !math.IsInf(f, 0) {
+				return 0, false
+			}
+			f = float64(f32)
 		}
-		return n, true
-	}
-	if isSignedNumber(zero) {
-		v, err := strconv.ParseInt(s, 10, 64)
+		return math.Float64bits(f), true
+	case numSigned:
+		v, err := strconv.ParseInt(s, 10, bits)
 		if err != nil {
-			return zero, false
+			return 0, false
 		}
-		n := N(v)
-		if int64(n) != v {
-			return zero, false
+		return uint64(v), true
+	default:
+		u, err := strconv.ParseUint(s, 10, bits)
+		if err != nil {
+			return 0, false
 		}
-		return n, true
+		return u, true
 	}
-	u, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return zero, false
-	}
-	n := N(u)
-	if uint64(n) != u {
-		return zero, false
-	}
-	return n, true
 }
 
 // Required rejects empty or whitespace-only strings.
