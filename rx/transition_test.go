@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -182,21 +183,34 @@ func TestWithTransitionsIsolationAndDisposal(t *testing.T) {
 }
 
 func TestTransitionQueuedCancelledOnDispose(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	var ran atomic.Bool
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
 
-	rx.Transition(ctx, func() {
-		ran.Store(true)
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		rx.Transition(ctx, func() {
+			close(entered)
+			<-release
+		})
+		<-entered
+
+		var ran atomic.Bool
+		rx.Transition(ctx, func() {
+			ran.Store(true)
+		})
+		owner.Dispose()
+		if rx.IsPending(ctx).Peek() {
+			t.Fatalf("IsPending = true, want false after dispose")
+		}
+
+		close(release)
+		synctest.Wait()
+
+		if ran.Load() {
+			t.Fatalf("ran = true, want false after Owner.Dispose()")
+		}
 	})
-	owner.Dispose()
-
-	time.Sleep(25 * time.Millisecond)
-	if ran.Load() {
-		t.Fatalf("transition ran after Owner.Dispose()")
-	}
-	if rx.IsPending(ctx).Peek() {
-		t.Fatalf("expected IsPending false after dispose")
-	}
+	assertNoGoroutineLeaks(t)
 }
 
 func TestDeferredCoalescesRapidUpdates(t *testing.T) {
