@@ -196,6 +196,9 @@ func (cm *cssManager) init(globals []css.GlobalRule) {
 			needPrelude = false
 		}
 		if needPrelude {
+			// Seeded boot hashes are only true while their rules are in the
+			// sheet; an empty sheet means they must be inserted again.
+			clear(cm.seen)
 			initial := css.LayerPrelude
 			if len(globals) > 0 {
 				initial += css.RenderGlobalCSS(globals)

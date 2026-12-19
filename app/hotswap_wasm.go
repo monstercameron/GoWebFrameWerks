@@ -52,6 +52,7 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 			}
 			rt.head.reset()
 			rt.css.clear()
+			invalidateServerRender(rt, mountEl)
 			if !mountEl.IsUndefined() && !mountEl.IsNull() {
 				mountEl.Set("textContent", "")
 			}
@@ -132,6 +133,23 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 				rt.js.win.Set("__FW_HOTSWAP__", js.Null())
 			}
 		})
+	}
+}
+
+// invalidateServerRender drops the server render's boot payload and root marker
+// once the page is torn down for a hot swap. The next instance must do a clean
+// client mount: its boot hashes describe CSS that teardown just removed, and
+// its boot data (resources, route loaders) is stale after a code change.
+func invalidateServerRender(rt *wasmRuntime, mountEl js.Value) {
+	if !jsNil(rt.js.doc) {
+		if boot := rt.js.doc.Call("querySelector", "#__fw_boot"); !jsNil(boot) {
+			if p := boot.Get("parentNode"); !jsNil(p) {
+				p.Call("removeChild", boot)
+			}
+		}
+	}
+	if !jsNil(mountEl) {
+		mountEl.Call("removeAttribute", "data-fw-root")
 	}
 }
 

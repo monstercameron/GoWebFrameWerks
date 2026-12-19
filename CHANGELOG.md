@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.5] - 2026-12-19
+
+### Fixed
+- **Dev hot swap left a server-rendered page without CSS (`app/hotswap_wasm.go`, `app/app_wasm.go`):** under `fw dev`, after a source change the page came back with browser default styling until it was reloaded by hand. The hot-swap teardown emptied the framework's style sheet but left the server render's boot payload (`#__fw_boot`) and root marker (`data-fw-root`) in the document. The new instance read the payload, marked every server-rendered style rule as already present and inserted none; it also took the hydration path on the emptied root. Teardown now removes both, so the new instance does a clean client mount, and the CSS manager no longer trusts seeded rule hashes when the sheet is empty. Development builds only; production builds change by 211 bytes (the CSS manager part). Regression test: `app/bugfix_hotswap_css_wasm_test.go`. Checked in a browser: styles, heading change and click handling survive repeated swaps in the same document.
+
+### Known issues
+- A page load that lands while `fw dev` restarts the app server can still be served the dev server's fallback page, which cannot apply styles under its security policy, and each hot swap logs one "Go program has already exited" console error. Both are being fixed for the next patch release.
+
+No exported API change.
+
 ## [1.6.4] - 2026-12-19
 
 ### Fixed

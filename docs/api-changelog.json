@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.4",
+  "currentVersion": "1.6.5",
   "versions": [
     {
       "version": "1.0.0",
@@ -3628,6 +3628,16 @@
       "version": "1.6.4",
       "date": "2026-12-19",
       "summary": "Tests only: two scheduler-dependent tests (rpc concurrency limiter, rx transition example) made deterministic. No framework code and no exported API changed.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.5",
+      "date": "2026-12-19",
+      "summary": "app: a dev hot swap no longer leaves a server-rendered page without its CSS. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.5 — Dev Hot Swap Keeps Its CSS (`2026-12-19`)
+
+- **Reported by the user with a screenshot: after a dev reload the page lost all styling until a manual refresh.** Reproduced in a scratch project under `fw dev` with a styled `<main>`: before the change, background and padding computed; after one edit, the heading text updated in the same document but `main` had a transparent background and 0px padding, with only the layer prelude left in the style sheet.
+- **Why the rules were skipped.** The client CSS manager deduplicates rules by hash and seeds that set from the server render's boot payload, because on a normal load those rules are already in the server-rendered `<style>`. A hot swap empties that `<style>` but left the payload behind, so the next instance believed every rule was present. The same stale payload also re-seeded resource and loader data from before the code change, and the leftover `data-fw-root` sent the new instance down the hydration path on an empty root.
+- **Two more ways to the same symptom, found while reproducing it.** A request that lands while the dev server restarts the app server gets a fallback page served under `style-src 'self'` with no nonce, so the client's style element is blocked outright; and the old Go instance's pending timers fire after it exits, throwing in the console. Both are being fixed separately.
+
+---
+
 ## v1.6.4 — Two Scheduler-Dependent Tests Made Deterministic (`2026-12-19`)
 
 - **The race job only runs on Linux, and this machine cannot run it.** `windows/arm64` has no race detector, so the local gate runs the suite without `-race`. Both failures needed the Linux runner's scheduling to show up: a lost wake-up in an `rpc` middleware test (non-blocking send, unbuffered channel, receiver not there yet) and an `rx` example whose expected output assumed the main goroutine prints before a zero-delay timer goroutine runs. Neither is a framework bug. Eleven other tests in the tree use the same "non-blocking signal" idiom; all of them already use a buffered channel.
