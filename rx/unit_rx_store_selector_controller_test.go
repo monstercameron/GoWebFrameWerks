@@ -223,6 +223,37 @@ func TestUnitSelectorConcurrentAccess(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+
+	finalKey := selected.Peek()
+	for k := range 16 {
+		if got, want := sel.Peek(k), k == finalKey; got != want {
+			t.Fatalf("after concurrent access sel.Peek(%d) got %v, want %v (finalKey=%d)", k, got, want, finalKey)
+		}
+	}
+
+	// Verify O(1) notification still works accurately after concurrent churn.
+	const kTarget, kOther = 99, 100
+	var targetRuns, otherRuns int
+	var targetActive, otherActive bool
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		targetRuns++
+		targetActive = sel.Is(tr, kTarget)
+	})
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		otherRuns++
+		otherActive = sel.Is(tr, kOther)
+	})
+
+	selected.Set(kTarget)
+	if !targetActive || otherActive || targetRuns != 2 || otherRuns != 1 {
+		t.Fatalf("after Set(%d) got active=(%v,%v) runs=(%d,%d), want (true,false) (2,1)",
+			kTarget, targetActive, otherActive, targetRuns, otherRuns)
+	}
+	selected.Set(kOther)
+	if targetActive || !otherActive || targetRuns != 3 || otherRuns != 2 {
+		t.Fatalf("after Set(%d) got active=(%v,%v) runs=(%d,%d), want (false,true) (3,2)",
+			kOther, targetActive, otherActive, targetRuns, otherRuns)
+	}
 }
 
 func TestUnitUseControllerEdges(t *testing.T) {

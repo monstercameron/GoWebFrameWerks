@@ -39,25 +39,30 @@ func TestUnitClockControllerSynctestAndLeaks(t *testing.T) {
 			t.Fatalf("got initial updates=%d, want 1", got)
 		}
 
+		// Advance synctest's fake clock using a timer.
+		advance := func(d time.Duration) {
+			timer := time.NewTimer(d)
+			<-timer.C
+			timer.Stop()
+			synctest.Wait()
+		}
+
 		// Reconnecting replaces the previous ticker rather than doubling ticks.
 		clock.Connect(ctx)
 		before := updates.Load()
-		time.Sleep(50 * time.Millisecond)
-		synctest.Wait()
+		advance(50 * time.Millisecond)
 		if got := updates.Load() - before; got != 1 {
 			t.Fatalf("got tick delta=%d after double Connect, want 1", got)
 		}
 
-		time.Sleep(100 * time.Millisecond)
-		synctest.Wait()
+		advance(100 * time.Millisecond)
 		if got := updates.Load() - before; got != 3 {
 			t.Fatalf("got tick delta=%d after 150ms, want 3", got)
 		}
 
 		owner.Dispose()
 		afterDispose := updates.Load()
-		time.Sleep(200 * time.Millisecond)
-		synctest.Wait()
+		advance(200 * time.Millisecond)
 		if got := updates.Load(); got != afterDispose {
 			t.Fatalf("got updates=%d after Dispose, want %d", got, afterDispose)
 		}
