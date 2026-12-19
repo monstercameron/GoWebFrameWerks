@@ -21,7 +21,6 @@ type Selector[K comparable] struct {
 type selectorKey[K comparable] struct {
 	mu       rwMutex
 	ver      atomicUint64
-	pins     atomicInt32
 	subsHead *depEdge
 	subsTail *depEdge
 	parent   *Selector[K]
@@ -36,8 +35,7 @@ func (k *selectorKey[K]) ensureFreshLocked(_ *Runtime, _ *compNode) uint64 {
 	return k.ver.Load()
 }
 
-func (k *selectorKey[K]) addSub(e *depEdge) {
-	k.mu.Lock()
+func (k *selectorKey[K]) addSubLocked(e *depEdge) {
 	e.prevSub = k.subsTail
 	e.nextSub = nil
 	if k.subsTail != nil {
@@ -46,6 +44,11 @@ func (k *selectorKey[K]) addSub(e *depEdge) {
 		k.subsHead = e
 	}
 	k.subsTail = e
+}
+
+func (k *selectorKey[K]) addSub(e *depEdge) {
+	k.mu.Lock()
+	k.addSubLocked(e)
 	k.mu.Unlock()
 }
 
@@ -63,14 +66,14 @@ func (k *selectorKey[K]) removeSub(e *depEdge) {
 	}
 	e.prevSub = nil
 	e.nextSub = nil
-	empty := k.subsHead == nil && k.pins.Load() == 0
+	empty := k.subsHead == nil
 	parent := k.parent
 	k.mu.Unlock()
 	if empty && parent != nil {
 		parent.mu.Lock()
 		k.mu.Lock()
 		if k.parent == parent {
-			if cur, ok := parent.subs[k.key]; ok && cur == k && k.subsHead == nil && k.pins.Load() == 0 {
+			if cur, ok := parent.subs[k.key]; ok && cur == k && k.subsHead == nil {
 				delete(parent.subs, k.key)
 				var zero K
 				k.key = zero
@@ -131,33 +134,41 @@ func NewSelector[K comparable](ctx context.Context, source Getter[K]) *Selector[
 // Is returns whether key equals the selector's current value and subscribes t
 // ONLY to changes entering or leaving key (O(1) fanout).
 func (s *Selector[K]) Is(t *Track, key K) bool {
-	tracked := validateTrack(t)
+	if !validateTrack(t) {
+		s.mu.RLock()
+		match := s.hasVal && s.current == key
+		s.mu.RUnlock()
+		return match
+	}
+	c := t.node
+	// Read current match and ensure c is subscribed to entry while holding s.mu
+	// (lock order: s.mu -> entry.mu, matching removeSub) so a concurrent source
+	// update cannot publish to entry.notify() before c is in entry.subsHead.
 	s.mu.Lock()
 	match := s.hasVal && s.current == key
-	var entry *selectorKey[K]
-	var ver uint64
-	if tracked {
-		entry = s.subs[key]
-		if entry == nil {
-			if s.keySlabIdx >= len(s.keySlab) {
-				s.keySlab = make([]selectorKey[K], selectorKeySlabSize)
-				s.keySlabIdx = 0
-			}
-			entry = &s.keySlab[s.keySlabIdx]
-			s.keySlabIdx++
-			entry.parent = s
-			entry.key = key
-			s.subs[key] = entry
+	entry := s.subs[key]
+	if entry == nil {
+		if s.keySlabIdx >= len(s.keySlab) {
+			s.keySlab = make([]selectorKey[K], selectorKeySlabSize)
+			s.keySlabIdx = 0
 		}
-		ver = entry.ver.Load()
-		entry.pins.Add(1)
+		entry = &s.keySlab[s.keySlabIdx]
+		s.keySlabIdx++
+		entry.parent = s
+		entry.key = key
+		s.subs[key] = entry
+	}
+	if e := c.findDep(entry); e != nil {
+		e.used = true
+		e.seenVersion = entry.ver.Load()
+	} else {
+		e = c.allocDep(entry)
+		entry.mu.Lock()
+		entry.addSubLocked(e)
+		e.seenVersion = entry.ver.Load()
+		entry.mu.Unlock()
 	}
 	s.mu.Unlock()
-
-	if tracked && entry != nil {
-		t.node.trackSource(entry, ver)
-		entry.pins.Add(-1)
-	}
 	return match
 }
 

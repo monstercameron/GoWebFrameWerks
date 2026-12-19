@@ -191,43 +191,52 @@ func (c *compNode) markDepsUnused() {
 	}
 }
 
-func (c *compNode) trackSource(src source, ver uint64) {
+func (c *compNode) findDep(src source) *depEdge {
 	if d := c.depsHead; d != nil {
 		if d.src == src {
-			d.used = true
-			d.seenVersion = ver
-			return
+			return d
 		}
 		for e := d.nextDep; e != nil; e = e.nextDep {
 			if e.src == src {
-				e.used = true
-				e.seenVersion = ver
-				return
+				return e
 			}
 		}
-	} else if !c.inlineDepUsed {
+	}
+	return nil
+}
+
+func (c *compNode) allocDep(src source) *depEdge {
+	if c.depsHead == nil && !c.inlineDepUsed {
 		c.inlineDepUsed = true
 		c.inlineDep = depEdge{
-			comp:        c,
-			src:         src,
-			seenVersion: ver,
-			used:        true,
+			comp: c,
+			src:  src,
+			used: true,
 		}
 		c.depsHead = &c.inlineDep
-		src.addSub(&c.inlineDep)
-		return
+		return &c.inlineDep
 	}
 	e := &depEdge{
-		comp:        c,
-		src:         src,
-		seenVersion: ver,
-		used:        true,
-		nextDep:     c.depsHead,
+		comp:    c,
+		src:     src,
+		used:    true,
+		nextDep: c.depsHead,
 	}
 	if c.depsHead != nil {
 		c.depsHead.prevDep = e
 	}
 	c.depsHead = e
+	return e
+}
+
+func (c *compNode) trackSource(src source, ver uint64) {
+	if e := c.findDep(src); e != nil {
+		e.used = true
+		e.seenVersion = ver
+		return
+	}
+	e := c.allocDep(src)
+	e.seenVersion = ver
 	src.addSub(e)
 }
 
@@ -417,8 +426,7 @@ func (s *Signal[T]) ensureFreshLocked(_ *Runtime, _ *compNode) uint64 {
 	return s.ver.Load()
 }
 
-func (s *Signal[T]) addSub(e *depEdge) {
-	s.mu.Lock()
+func (s *Signal[T]) addSubLocked(e *depEdge) {
 	e.prevSub = s.subsTail
 	e.nextSub = nil
 	if s.subsTail != nil {
@@ -427,6 +435,11 @@ func (s *Signal[T]) addSub(e *depEdge) {
 		s.subsHead = e
 	}
 	s.subsTail = e
+}
+
+func (s *Signal[T]) addSub(e *depEdge) {
+	s.mu.Lock()
+	s.addSubLocked(e)
 	s.mu.Unlock()
 }
 
@@ -449,14 +462,39 @@ func (s *Signal[T]) removeSub(e *depEdge) {
 
 // Get reads the Signal's current value and subscribes t's computation if t is tracked.
 func (s *Signal[T]) Get(t *Track) T {
-	tracked := validateTrack(t)
+	if !validateTrack(t) {
+		s.mu.RLock()
+		val := s.val
+		s.mu.RUnlock()
+		return val
+	}
 	s.mu.RLock()
 	val := s.val
 	ver := s.ver.Load()
 	s.mu.RUnlock()
-	if tracked {
-		t.node.trackSource(s, ver)
+	c := t.node
+	if e := c.findDep(s); e != nil {
+		// Already linked in s.subsHead before RLock: any concurrent Set after
+		// RUnlock will observe e and notify c.
+		e.used = true
+		e.seenVersion = ver
+		return val
 	}
+	return s.getFirstSub(c)
+}
+
+//go:noinline
+func (s *Signal[T]) getFirstSub(c *compNode) T {
+	// First-time subscription: link into s.subsHead and snapshot val/ver under
+	// a single write lock so a concurrent Set cannot slip between read and
+	// subscribe and miss notifying c.
+	e := c.allocDep(s)
+	s.mu.Lock()
+	s.addSubLocked(e)
+	val := s.val
+	ver := s.ver.Load()
+	e.seenVersion = ver
+	s.mu.Unlock()
 	return val
 }
 
@@ -968,6 +1006,8 @@ func (m *Memo[T]) Get(t *Track) T {
 		caller = t.node
 	}
 
+	var val T
+	var ver uint64
 	rt := m.comp.rt
 	if rt != nil {
 		crossRTCaller := caller != nil && caller.rt != nil && caller.rt != rt
@@ -996,8 +1036,18 @@ func (m *Memo[T]) Get(t *Track) T {
 			if len(rt.inbox) > 0 {
 				rt.drainInboxLocked()
 			}
-			if m.comp.state != stateDisposed && (m.comp.state != stateClean || m.comp.executing) {
+			for m.comp.state != stateDisposed && (m.comp.state != stateClean || m.comp.executing) {
 				m.core.ensureFreshLocked(rt, caller)
+			}
+			// Snapshot value/version and subscribe while holding rt.mu (obeying
+			// rt.mu -> m.mu and rt.mu -> m.core.mu) so concurrent dirtying cannot
+			// scan m.core.subsHead before caller is subscribed.
+			m.mu.RLock()
+			val = m.val
+			ver = m.core.ver.Load()
+			m.mu.RUnlock()
+			if tracked && m.comp.state != stateDisposed {
+				caller.trackSource(m.core, ver)
 			}
 			if !crossRTCaller && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
 				rt.flushLocked()
@@ -1011,15 +1061,16 @@ func (m *Memo[T]) Get(t *Track) T {
 		if afterFlush != nil {
 			afterFlush()
 		}
+		return val
 	}
 
 	m.mu.RLock()
-	val := m.val
-	ver := m.core.ver.Load()
+	val = m.val
+	ver = m.core.ver.Load()
 	m.mu.RUnlock()
 
 	if tracked && !m.comp.disposed.Load() {
-		t.node.trackSource(m.core, ver)
+		caller.trackSource(m.core, ver)
 	}
 	return val
 }
