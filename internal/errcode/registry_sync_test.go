@@ -5,6 +5,7 @@ package errcode_test
 import (
 	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"io/fs"
 	"os"
@@ -105,28 +106,35 @@ func TestEmittedFWLiteralsAreRegistered(t *testing.T) {
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			return nil
 		}
-		file, err := parser.ParseFile(fset, path, nil, 0)
+		src, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
+			t.Fatalf("read %s: %v", path, err)
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
+		// go/scanner only tokenizes, so files gated to a newer Go version
+		// (generic methods, for example) still scan under an older toolchain.
+		tokFile := fset.AddFile(path, -1, len(src))
+		var sc scanner.Scanner
+		sc.Init(tokFile, src, nil, 0)
+		for {
+			pos, tok, lit := sc.Scan()
+			if tok == token.EOF {
+				break
 			}
-			value, err := strconv.Unquote(lit.Value)
+			if tok != token.STRING {
+				continue
+			}
+			value, err := strconv.Unquote(lit)
 			if err != nil {
-				return true
+				continue
 			}
 			for _, code := range registryEmitCodeRE.FindAllString(value, -1) {
 				literals++
 				if !registered[code] {
 					rel, _ := filepath.Rel(root, path)
-					violations = append(violations, rel+":"+strconv.Itoa(fset.Position(lit.Pos()).Line)+": "+code)
+					violations = append(violations, rel+":"+strconv.Itoa(tokFile.Line(pos))+": "+code)
 				}
 			}
-			return true
-		})
+		}
 		return nil
 	})
 	if err != nil {
