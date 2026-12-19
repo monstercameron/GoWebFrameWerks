@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.14] - 2026-12-19
+
+### Fixed
+- **`virtual` lists follow scroll events in native tests and SSR tooling:** the native build read a scroll offset of 0 for every scroll event; it now reads the event's `ScrollTop` (#13).
+
+### Tests
+- Skipped regression tests (marked BUG) pin three defects whose measured fixes exceed the client size budget: scrolling to a `#fragment` after navigation (#29), per-side and per-axis border widths and `tabular-nums` in `css/tw` (#20).
+
 ## [1.6.13] - 2026-12-19
 
 ### Fixed

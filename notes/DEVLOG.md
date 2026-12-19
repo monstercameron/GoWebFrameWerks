@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.14 — What the Budget Holds Back (`2026-12-19`)
+
+- **Measured, then reverted.** Scrolling to a `#fragment` after navigation costs 1,460 to 2,177 B of site Wasm on Go 1.25.0; the `css/tw` side and axis border tokens cost 5,630 to 7,397 B; one `tabular-nums` utility entry costs 449 B. The site has under 1 KB left, so each defect is pinned by a skipped test instead.
+
+---
+
 ## v1.6.13 — Hash Links, the Client Shell, and Checked Snippets (`2026-12-19`)
 
 - **A test that only passed natively.** The new hash-mode `Link` click test checked the path right after the click. On js/wasm the router navigates in a goroutine (`dispatchNav` is `go fn()`), so the path was still `/`. The coordinator caught it by running the router tests under Wasm; the test now yields until the navigation has run.

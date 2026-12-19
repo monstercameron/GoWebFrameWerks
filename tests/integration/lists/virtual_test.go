@@ -161,7 +161,7 @@ func TestVirtualListScrollControllerIdentityAndVars(t *testing.T) {
 }
 
 func TestVirtualListDOMScrollEvent(t *testing.T) {
-	t.Skip("BUG(#13): readScrollTop unconditionally returns 0 on native (!js||!wasm), so testkit scroll events never update virtual.List (virtual/scroll_native.go:14)")
+	// Regression for #13 item 4: native scroll events carry their offset in ScrollTop.
 
 	list := rx.NewKeyedList(makeListItems(100), itemKey)
 	dom := testkit.Mount(t, func(ctx context.Context) h.Node {

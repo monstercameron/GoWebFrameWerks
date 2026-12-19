@@ -11,8 +11,8 @@ func observeTarget(el *h.ElRef) any {
 	return el
 }
 
-func readScrollTop(_ h.Event, _ *h.ElRef) float64 {
-	return 0
+func readScrollTop(ev h.Event, _ *h.ElRef) float64 {
+	return ev.ScrollTop()
 }
 
 func readClientHeight(_ *h.ElRef) float64 {

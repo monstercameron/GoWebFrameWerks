@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.13",
+  "currentVersion": "1.6.14",
   "versions": [
     {
       "version": "1.0.0",
@@ -3718,6 +3718,16 @@
       "version": "1.6.13",
       "date": "2026-12-19",
       "summary": "router.Link renders #/ hrefs in hash mode; SSRCSR client shell not marked data-fw-root; testkit function-less handlers; doc snippet checker. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.14",
+      "date": "2026-12-19",
+      "summary": "virtual: native scroll events update the list offset; skipped regression tests for size-blocked fixes. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],
