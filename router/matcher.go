@@ -97,11 +97,11 @@ func normalizePath(p string) string {
 	}
 	p = path.Clean(p)
 	const indexSeg = "/index.html"
-	if len(p) >= len(indexSeg) && strings.EqualFold(p[len(p)-len(indexSeg):], indexSeg) {
+	for len(p) >= len(indexSeg) && strings.EqualFold(p[len(p)-len(indexSeg):], indexSeg) {
 		p = p[:len(p)-len(indexSeg)]
-		if p == "" {
-			return "/"
-		}
+	}
+	if p == "" {
+		return "/"
 	}
 	return p
 }
