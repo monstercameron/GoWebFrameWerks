@@ -69,6 +69,8 @@ html[data-theme="dark"] {
   img, svg { display: block; max-width: 100%; }
   button, input, select, textarea { font: inherit; color: inherit; }
   a { color: var(--boot-blue); }
+  ::placeholder { color: var(--boot-muted); opacity: 1; }
+  input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--boot-fg); }
 }
 
 html, body {
