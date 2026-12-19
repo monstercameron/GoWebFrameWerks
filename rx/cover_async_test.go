@@ -197,23 +197,36 @@ func TestCoverTimersDebouncerThrottlerAndMapHelpers(t *testing.T) {
 		}
 
 		var debCalls atomic.Int64
-		deb := rx.NewDebouncer(ctx, -5*time.Millisecond, func() { debCalls.Add(1) })
-		if deb.Flush() {
+		// A negative delay is clamped to zero, so the timer is already due when
+		// Trigger returns and may fire before the next statement runs. Assert only
+		// the settled outcome (after fake time has advanced), never Pending or
+		// Cancel against a zero-delay timer.
+		zeroDeb := rx.NewDebouncer(ctx, -5*time.Millisecond, func() { debCalls.Add(1) })
+		if zeroDeb.Flush() {
 			t.Fatal("Flush on idle Debouncer returned true")
 		}
+		zeroDeb.Trigger()
+		coverSettle()
+		if debCalls.Load() != 1 || zeroDeb.Pending() {
+			t.Fatalf("clamped-delay Debouncer = (calls=%d, pending=%v), want (1, false)", debCalls.Load(), zeroDeb.Pending())
+		}
+
+		// With a positive delay the fake clock cannot advance until the test
+		// blocks, so Pending, Flush and Cancel are deterministic.
+		deb := rx.NewDebouncer(ctx, 10*time.Millisecond, func() { debCalls.Add(1) })
 		deb.Trigger()
 		if !deb.Pending() {
 			t.Fatal("Debouncer.Pending() = false after Trigger")
 		}
-		if !deb.Flush() || debCalls.Load() != 1 || deb.Pending() {
-			t.Fatalf("Flush() = (calls=%d, pending=%v), want (1, false)", debCalls.Load(), deb.Pending())
+		if !deb.Flush() || debCalls.Load() != 2 || deb.Pending() {
+			t.Fatalf("Flush() = (calls=%d, pending=%v), want (2, false)", debCalls.Load(), deb.Pending())
 		}
 		deb.Trigger()
 		deb.Cancel()
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 		synctest.Wait()
-		if debCalls.Load() != 1 {
-			t.Fatalf("cancelled Debouncer fired: calls=%d, want 1", debCalls.Load())
+		if debCalls.Load() != 2 {
+			t.Fatalf("cancelled Debouncer fired: calls=%d, want 2", debCalls.Load())
 		}
 
 		// Debounce helper with nil fn is safe no-op; real fn coalesces.
@@ -369,22 +382,27 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		rx.Transition(ctx, nil)
 		rx.TransitionCancellable(ctx, nil)
 
-		// Supersession: first transition is replaced before running.
+		// Supersession: first transition is replaced before running. A zero-delay
+		// flush timer may run between two top-level Transition calls, so both are
+		// enqueued from inside a running transition: the controller is flushing,
+		// cannot re-arm its timer, and the next flush sees both items queued.
 		out := rx.New(0)
 		var firstRan, secondRan atomic.Bool
-		rx.TransitionCancellable(ctx, func(stale func() bool) {
-			firstRan.Store(true)
-			if !stale() {
-				out.Set(1)
-			}
+		rx.Transition(ctx, func() {
+			rx.TransitionCancellable(ctx, func(stale func() bool) {
+				firstRan.Store(true)
+				if !stale() {
+					out.Set(1)
+				}
+			})
+			rx.TransitionCancellable(ctx, func(stale func() bool) {
+				secondRan.Store(true)
+				if !stale() {
+					out.Set(2)
+				}
+			})
 		})
-		rx.TransitionCancellable(ctx, func(stale func() bool) {
-			secondRan.Store(true)
-			if !stale() {
-				out.Set(2)
-			}
-		})
-		synctest.Wait()
+		coverSettle()
 		if firstRan.Load() || !secondRan.Load() || out.Peek() != 2 {
 			t.Fatalf("supersession: first=%v second=%v out=%d, want (false, true, 2)", firstRan.Load(), secondRan.Load(), out.Peek())
 		}
@@ -394,7 +412,7 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		rx.TransitionCancellable(context.Background(), func(stale func() bool) {
 			noOwnerRan = !stale()
 		})
-		synctest.Wait()
+		coverSettle()
 		if !noOwnerRan {
 			t.Fatal("no-owner TransitionCancellable did not run")
 		}
@@ -412,7 +430,9 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		synctest.Wait()
 
 		// Isolated WithTransitions scope queues plain Transition callbacks in FIFO
-		// order inside a single Batch while IsPending flips true -> false.
+		// order inside a single Batch while IsPending flips true -> false. A gate
+		// transition keeps the controller flushing, so the queued callbacks cannot
+		// be picked up by the zero-delay flush timer before the assertions run.
 		isoCtx := rx.WithTransitions(ctx)
 		a := rx.New(0)
 		b := rx.New(0)
@@ -421,6 +441,9 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		rx.WatchSync(isoCtx, func(tr *rx.Track) {
 			seen = append(seen, a.Get(tr)+b.Get(tr))
 		})
+		gate := make(chan struct{})
+		rx.Transition(isoCtx, func() { <-gate })
+		synctest.Wait()
 		rx.Transition(isoCtx, func() {
 			order = append(order, "first")
 			a.Set(10)
@@ -435,6 +458,7 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		if rx.IsPending(ctx).Peek() {
 			t.Fatal("parent IsPending(ctx) = true for isolated WithTransitions scope, want false")
 		}
+		close(gate)
 		synctest.Wait()
 		if len(order) != 2 || order[0] != "first" || order[1] != "second" {
 			t.Fatalf("plain Transition order = %v, want [first second]", order)
@@ -450,7 +474,7 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		var nilRan, nilCancelRan atomic.Bool
 		rx.Transition(nil, func() { nilRan.Store(true) })
 		rx.TransitionCancellable(nil, func(stale func() bool) { nilCancelRan.Store(!stale()) })
-		synctest.Wait()
+		coverSettle()
 		if !nilRan.Load() || !nilCancelRan.Load() {
 			t.Fatalf("nil-ctx transitions: ran=%v cancelRan=%v, want (true, true)", nilRan.Load(), nilCancelRan.Load())
 		}
@@ -459,6 +483,9 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		// while preserving queued plain Transition work.
 		iso2 := rx.WithTransitions(ctx)
 		var events []string
+		gate2 := make(chan struct{})
+		rx.Transition(iso2, func() { <-gate2 })
+		synctest.Wait()
 		rx.Transition(iso2, func() { events = append(events, "plain") })
 		rx.TransitionCancellable(iso2, func(stale func() bool) {
 			events = append(events, "c1:"+coverBoolLabel(stale()))
@@ -466,21 +493,36 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		rx.TransitionCancellable(iso2, func(stale func() bool) {
 			events = append(events, "c2:"+coverBoolLabel(stale()))
 		})
+		close(gate2)
 		synctest.Wait()
 		if len(events) != 2 || events[0] != "plain" || events[1] != "c2:fresh" {
 			t.Fatalf("mixed Transition/TransitionCancellable events = %v, want [plain c2:fresh]", events)
 		}
 
 		// Disposed owner skips queued plain Transition and clears IsPending.
+		// The queued callback sits behind a running gate transition, so it cannot
+		// have started when Dispose runs.
 		dispCtx, dispOwner := rx.NewRootContext(context.Background())
-		rx.Transition(dispCtx, func() { t.Fatal("disposed Transition ran") })
+		gate3 := make(chan struct{})
+		rx.Transition(dispCtx, func() { <-gate3 })
+		synctest.Wait()
+		rx.Transition(dispCtx, func() { t.Error("disposed Transition ran") })
 		dispOwner.Dispose()
+		close(gate3)
 		synctest.Wait()
 		if rx.IsPending(dispCtx).Peek() {
 			t.Fatal("IsPending(dispCtx) = true after Dispose, want false")
 		}
 		assertNoGoroutineLeaks(t)
 	})
+}
+
+// coverSettle lets every timer that is due, including zero-delay ones, fire and
+// every resulting goroutine finish. synctest.Wait alone does not promise that a
+// zero-delay timer has already run, so fake time is advanced first.
+func coverSettle() {
+	time.Sleep(time.Millisecond)
+	synctest.Wait()
 }
 
 func coverBoolLabel(stale bool) string {

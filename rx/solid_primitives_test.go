@@ -584,43 +584,46 @@ func TestMicrotaskBatchingFIFOCoalescingAndDisposal(t *testing.T) {
 }
 
 func TestMicrotaskAutoDrainCoalescesWithoutManualFlush(t *testing.T) {
-	t.Parallel()
+	// The 1ms auto-drain timer would otherwise fire between the two scheduling
+	// calls on a loaded machine and split the batch; a synctest bubble makes the
+	// clock fake, so it can only fire once the test blocks.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
 
-	ctx, root := rx.NewRootContext(context.Background())
-	defer root.Dispose()
+		x := rx.New(0)
+		y := rx.New(0)
+		var flushes atomic.Int32
+		done := make(chan struct{}, 1)
 
-	x := rx.New(0)
-	y := rx.New(0)
-	var flushes atomic.Int32
-	done := make(chan struct{}, 1)
-
-	rx.WatchSync(ctx, func(tr *rx.Track) {
-		xv := x.Get(tr)
-		yv := y.Get(tr)
-		if xv == 0 && yv == 0 {
-			return
-		}
-		flushes.Add(1)
-		if xv == 1 && yv == 2 {
-			select {
-			case done <- struct{}{}:
-			default:
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			xv := x.Get(tr)
+			yv := y.Get(tr)
+			if xv == 0 && yv == 0 {
+				return
 			}
+			flushes.Add(1)
+			if xv == 1 && yv == 2 {
+				select {
+				case done <- struct{}{}:
+				default:
+				}
+			}
+		})
+
+		rx.ScheduleMicrotask(ctx, func() { x.Set(1) })
+		rx.BatchMicrotask(ctx, func() { y.Set(2) })
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("auto-drain microtasks did not run within timeout")
+		}
+
+		if got := flushes.Load(); got != 1 {
+			t.Fatalf("expected 1 coalesced auto-drain flush, got %d", got)
 		}
 	})
-
-	rx.ScheduleMicrotask(ctx, func() { x.Set(1) })
-	rx.BatchMicrotask(ctx, func() { y.Set(2) })
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("auto-drain microtasks did not run within timeout")
-	}
-
-	if got := flushes.Load(); got != 1 {
-		t.Fatalf("expected 1 coalesced auto-drain flush, got %d", got)
-	}
 }
 
 func BenchmarkReconcileUnchanged1000(b *testing.B) {
