@@ -8,29 +8,29 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-type stubNoSnapSource struct {
+type coverStubNoSnapSource struct {
 	vals map[string]any
 	sub  func()
 }
 
-func (s *stubNoSnapSource) Get(key string) (any, bool) {
+func (s *coverStubNoSnapSource) Get(key string) (any, bool) {
 	v, ok := s.vals[key]
 	return v, ok
 }
 
-func (s *stubNoSnapSource) Subscribe(fn func()) func() {
+func (s *coverStubNoSnapSource) Subscribe(fn func()) func() {
 	s.sub = fn
 	return func() {}
 }
 
-type stubSwapOnSubSource struct {
+type coverStubSwapOnSubSource struct {
 	onSubscribe func()
 	unsubCalls  atomic.Int32
 }
 
-func (s *stubSwapOnSubSource) Get(string) (any, bool) { return nil, false }
+func (s *coverStubSwapOnSubSource) Get(string) (any, bool) { return nil, false }
 
-func (s *stubSwapOnSubSource) Subscribe(func()) func() {
+func (s *coverStubSwapOnSubSource) Subscribe(func()) func() {
 	if s.onSubscribe != nil {
 		s.onSubscribe()
 	}
@@ -205,7 +205,7 @@ func TestCoverRemoteFlagsFallbackFailureAndLifecycle(t *testing.T) {
 			t.Errorf("nil-source Snapshot: got %v, want nil", got)
 		}
 
-		noSnap := &stubNoSnapSource{vals: map[string]any{"not_str": 123}}
+		noSnap := &coverStubNoSnapSource{vals: map[string]any{"not_str": 123}}
 		rf.SetSource(noSnap)
 		if got := rf.String("not_str", "fallback"); got != "fallback" {
 			t.Errorf("non-string String: got %q, want fallback", got)
@@ -232,7 +232,7 @@ func TestCoverRemoteFlagsFallbackFailureAndLifecycle(t *testing.T) {
 	t.Run("SetSource closes stale subscription when replaced during Subscribe", func(t *testing.T) {
 		rf := NewRemoteFlags(context.Background(), nil)
 		replacement := NewMemorySource(map[string]any{"ok": true})
-		racer := &stubSwapOnSubSource{}
+		racer := &coverStubSwapOnSubSource{}
 		racer.onSubscribe = func() {
 			rf.SetSource(replacement)
 		}

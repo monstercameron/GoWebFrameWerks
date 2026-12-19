@@ -17,16 +17,16 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-type stubBatchPoster struct {
+type coverStubBatchPoster struct {
 	post func(ctx context.Context, endpoint string, body []byte) ([]byte, error)
 	call func(ctx context.Context, procName string, kind ProcedureKind, codec Codec, in any, outPtr any) error
 }
 
-func (s *stubBatchPoster) PostBatch(ctx context.Context, endpoint string, body []byte) ([]byte, error) {
+func (s *coverStubBatchPoster) PostBatch(ctx context.Context, endpoint string, body []byte) ([]byte, error) {
 	return s.post(ctx, endpoint, body)
 }
 
-func (s *stubBatchPoster) Call(ctx context.Context, procName string, kind ProcedureKind, codec Codec, in any, outPtr any) error {
+func (s *coverStubBatchPoster) Call(ctx context.Context, procName string, kind ProcedureKind, codec Codec, in any, outPtr any) error {
 	if s.call != nil {
 		return s.call(ctx, procName, kind, codec, in, outPtr)
 	}
@@ -81,7 +81,7 @@ func TestBatchClientErrorAndAdapterPaths(t *testing.T) {
 
 		delegated := false
 		posterErr := errors.New("poster down")
-		bp := &stubBatchPoster{
+		bp := &coverStubBatchPoster{
 			call: func(_ context.Context, _ string, kind ProcedureKind, _ Codec, _ any, _ any) error {
 				delegated = kind == KindStream
 				return nil

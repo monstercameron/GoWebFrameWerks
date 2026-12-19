@@ -7,7 +7,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/css"
 )
 
-func renderRuleCSS(r css.Rule) string {
+func coverRenderRuleCSS(r css.Rule) string {
 	var b strings.Builder
 	for _, e := range r.StyleEntries() {
 		b.WriteString(e.Layer)
@@ -235,7 +235,7 @@ func TestCoverVariantsNegativeAndArbitraryUtilities(t *testing.T) {
 			if len(rules) != 1 {
 				t.Fatalf("Parse(%q): got %d rules, want 1", tc.tok, len(rules))
 			}
-			got := renderRuleCSS(rules[0])
+			got := coverRenderRuleCSS(rules[0])
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("Parse(%q): got CSS %q, want substring %q", tc.tok, got, tc.want)
 			}
@@ -307,16 +307,16 @@ func TestCoverRemainingUtilityFamiliesAndPalette(t *testing.T) {
 	}
 
 	// Verify clamping in Go helper constructors.
-	if got := renderRuleCSS(ColSpan(0)); !strings.Contains(got, "span 1 / span 1") {
+	if got := coverRenderRuleCSS(ColSpan(0)); !strings.Contains(got, "span 1 / span 1") {
 		t.Errorf("ColSpan(0): got %q, want span 1 / span 1", got)
 	}
-	if got := renderRuleCSS(Opacity(-10)); !strings.Contains(got, "opacity:0") {
+	if got := coverRenderRuleCSS(Opacity(-10)); !strings.Contains(got, "opacity:0") {
 		t.Errorf("Opacity(-10): got %q, want opacity:0", got)
 	}
-	if got := renderRuleCSS(Opacity(150)); !strings.Contains(got, "opacity:1") {
+	if got := coverRenderRuleCSS(Opacity(150)); !strings.Contains(got, "opacity:1") {
 		t.Errorf("Opacity(150): got %q, want opacity:1", got)
 	}
-	if got := renderRuleCSS(Duration(-5)); !strings.Contains(got, "transition-duration:0ms") {
+	if got := coverRenderRuleCSS(Duration(-5)); !strings.Contains(got, "transition-duration:0ms") {
 		t.Errorf("Duration(-5): got %q, want transition-duration:0ms", got)
 	}
 

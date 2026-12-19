@@ -21,15 +21,15 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
-type failingReader struct {
+type coverFailingReader struct {
 	err error
 }
 
-func (f failingReader) Read([]byte) (int, error) {
+func (f coverFailingReader) Read([]byte) (int, error) {
 	return 0, f.err
 }
 
-func (f failingReader) Close() error {
+func (f coverFailingReader) Close() error {
 	return nil
 }
 
@@ -117,7 +117,7 @@ func TestBatchHandlerSecurityAndFailurePaths(t *testing.T) {
 			name:        "unreadable body returns 400",
 			method:      http.MethodPost,
 			contentType: "application/json",
-			body:        failingReader{err: errors.New("broken pipe")},
+			body:        coverFailingReader{err: errors.New("broken pipe")},
 			wantStatus:  http.StatusBadRequest,
 			wantCode:    string(errcode.RPCBadRequest),
 		},
@@ -374,7 +374,7 @@ func TestServerCacheAuthBypassEvictionAndNilSafety(t *testing.T) {
 	})
 }
 
-func makeMultipartReq(t *testing.T, field, filename, partCT string, content []byte) *http.Request {
+func coverMakeMultipartReq(t *testing.T, field, filename, partCT string, content []byte) *http.Request {
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
@@ -552,7 +552,7 @@ func TestUploadSecurityFailurePathsAndFilenameSanitization(t *testing.T) {
 			{
 				name:       "body exceeding MaxUploadBytes returns 413",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "big.png", "image/png", bytes.Repeat([]byte("a"), 2048)),
+				req:        coverMakeMultipartReq(t, "avatar", "big.png", "image/png", bytes.Repeat([]byte("a"), 2048)),
 				wantStatus: http.StatusRequestEntityTooLarge,
 				wantCode:   string(errcode.RPCTooLarge),
 			},
@@ -570,63 +570,63 @@ func TestUploadSecurityFailurePathsAndFilenameSanitization(t *testing.T) {
 			{
 				name:       "missing file returns 400",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "", "", "", nil),
+				req:        coverMakeMultipartReq(t, "", "", "", nil),
 				wantStatus: http.StatusBadRequest,
 				wantCode:   string(errcode.RPCBadRequest),
 			},
 			{
 				name:       "missing required upload field returns 400",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "wrong", "a.png", "image/png", pngMagic),
+				req:        coverMakeMultipartReq(t, "wrong", "a.png", "image/png", pngMagic),
 				wantStatus: http.StatusBadRequest,
 				wantCode:   string(errcode.RPCBadRequest),
 			},
 			{
 				name:       "unsupported declared content type returns 415",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "a.pdf", "application/pdf", []byte("%PDF-1.4")),
+				req:        coverMakeMultipartReq(t, "avatar", "a.pdf", "application/pdf", []byte("%PDF-1.4")),
 				wantStatus: http.StatusUnsupportedMediaType,
 				wantCode:   string(errcode.RPCBadRequest),
 			},
 			{
 				name:       "default octet-stream rejected when png required",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "a.png", "", pngMagic),
+				req:        coverMakeMultipartReq(t, "avatar", "a.png", "", pngMagic),
 				wantStatus: http.StatusUnsupportedMediaType,
 				wantCode:   string(errcode.RPCBadRequest),
 			},
 			{
 				name:       "spoofed content sniffing rejected with 415",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "evil.png", "image/png", []byte("<html><script>alert(1)</script></html>")),
+				req:        coverMakeMultipartReq(t, "avatar", "evil.png", "image/png", []byte("<html><script>alert(1)</script></html>")),
 				wantStatus: http.StatusUnsupportedMediaType,
 				wantCode:   string(errcode.RPCBadRequest),
 			},
 			{
 				name:       "out-of-range StatusError normalized to 400",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "status_zero.png", "image/png", pngMagic),
+				req:        coverMakeMultipartReq(t, "avatar", "status_zero.png", "image/png", pngMagic),
 				wantStatus: http.StatusBadRequest,
 				wantCode:   "weird",
 			},
 			{
 				name:       "DeadlineExceeded returns 504",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "timeout.png", "image/png", pngMagic),
+				req:        coverMakeMultipartReq(t, "avatar", "timeout.png", "image/png", pngMagic),
 				wantStatus: http.StatusGatewayTimeout,
 				wantCode:   string(errcode.RPCTimeout),
 			},
 			{
 				name:       "internal error returns sanitized 500",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "boom.png", "image/png", pngMagic),
+				req:        coverMakeMultipartReq(t, "avatar", "boom.png", "image/png", pngMagic),
 				wantStatus: http.StatusInternalServerError,
 				wantCode:   "internal_error",
 			},
 			{
 				name:       "encode error returns sanitized 500",
 				handler:    hAny,
-				req:        makeMultipartReq(t, "avatar", "bad_encode.png", "image/png", pngMagic),
+				req:        coverMakeMultipartReq(t, "avatar", "bad_encode.png", "image/png", pngMagic),
 				wantStatus: http.StatusInternalServerError,
 				wantCode:   "internal_error",
 			},
@@ -634,7 +634,7 @@ func TestUploadSecurityFailurePathsAndFilenameSanitization(t *testing.T) {
 				name:       "fallback selects first sorted field when file absent",
 				handler:    hSort,
 				path:       "/_fw/rpc/sort_up",
-				req:        makeMultipartReq(t, "zeta", "a.txt", "text/plain", []byte("hi")),
+				req:        coverMakeMultipartReq(t, "zeta", "a.txt", "text/plain", []byte("hi")),
 				wantStatus: http.StatusOK,
 				wantField:  "zeta",
 			},

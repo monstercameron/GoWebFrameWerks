@@ -57,8 +57,8 @@ func TestCoverWSOptionsBackoffAndNativeClients(t *testing.T) {
 		if got := BackoffDelay(1, 5*time.Second, 2*time.Second, 2, 2); got != 5*time.Second {
 			t.Fatalf("clamped randUnit=2 jitter=1 got %v, want 5s", got)
 		}
-		if got := toLowerASCII("JaVaScRiPt"); got != "javascript" {
-			t.Fatalf("toLowerASCII got %q, want javascript", got)
+		if got := strings.ToLower("JaVaScRiPt"); got != "javascript" {
+			t.Fatalf("strings.ToLower got %q, want javascript", got)
 		}
 	})
 

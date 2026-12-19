@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -384,7 +386,7 @@ func TestCoverCustomElementAndWidgetEdgeCases(t *testing.T) {
 		}
 		nilEl.Disconnect()
 
-		tag := "fw-cover-ce-edge"
+		tag := coverCETag("fw-cover-ce-edge")
 		var mountCtx context.Context
 		err := DefineCustomElement(tag, CustomElementOptions{
 			ObservedAttributes: []string{"  Title ", "title", "", "Count"},
@@ -489,4 +491,13 @@ func TestCoverCustomElementAndWidgetEdgeCases(t *testing.T) {
 			t.Fatal("expected non-nil widget node for canvas tag")
 		}
 	})
+}
+
+// coverCETagSeq makes custom element tags unique per test run, because the
+// custom element registry is process-global and tests may run with -count > 1.
+var coverCETagSeq atomic.Uint64
+
+// coverCETag returns base with a unique numeric suffix.
+func coverCETag(base string) string {
+	return base + "-" + strconv.FormatUint(coverCETagSeq.Add(1), 10)
 }

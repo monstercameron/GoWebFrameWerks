@@ -492,7 +492,7 @@ func TestFormProcAndUseFormEdgePaths(t *testing.T) {
 		qMeta := &procMeta{name: "users", staleTime: time.Minute, cacheTTL: time.Minute}
 		cache.RegisterTags("users", "users")
 		now := time.Now()
-		cache.store(qMeta, "1", "old", now, cache.generation)
+		cache.storeLive(qMeta, "1", "old", now)
 
 		var gotErr error
 		var gotOK string

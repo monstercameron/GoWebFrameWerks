@@ -8,7 +8,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
 
-func assertCoverPanicsCode(t *testing.T, want errcode.Code, fn func()) {
+func coverAssertPanicsCode(t *testing.T, want errcode.Code, fn func()) {
 	t.Helper()
 	defer func() {
 		r := recover()
@@ -298,14 +298,14 @@ func TestCoverHashStabilityAndLayerOrdering(t *testing.T) {
 	})
 }
 
-type fakeStyleItem struct {
+type coverFakeStyleItem struct {
 	view.ExternalClassItem
 	cls     string
 	entries []view.StyleRuleEntry
 }
 
-func (f fakeStyleItem) StyleClassName() string              { return f.cls }
-func (f fakeStyleItem) StyleEntries() []view.StyleRuleEntry { return f.entries }
+func (f coverFakeStyleItem) StyleClassName() string              { return f.cls }
+func (f coverFakeStyleItem) StyleEntries() []view.StyleRuleEntry { return f.entries }
 
 func TestCoverStyleMergeParsingAndTokens(t *testing.T) {
 	t.Run("MergeSheets with bare rules and custom StyleItem", func(t *testing.T) {
@@ -322,7 +322,7 @@ func TestCoverStyleMergeParsingAndTokens(t *testing.T) {
 			t.Fatalf("single variantRule: cls=%q entries=%d", cls, len(entries))
 		}
 
-		custom := fakeStyleItem{
+		custom := coverFakeStyleItem{
 			cls: "ext",
 			entries: []view.StyleRuleEntry{
 				{Hash: "1", Layer: "fw-base", CSS: `.ext{color:"a;b";padding:4px;badnoColon;:emptyprop;emptyval:}`},
@@ -367,11 +367,11 @@ func TestCoverStyleMergeParsingAndTokens(t *testing.T) {
 		if got := findMatchingBrace(`{"a}" 'b}' }`, 0); got != 11 {
 			t.Errorf("findMatchingBrace: got %d, want 11", got)
 		}
-		if !hasUnquotedComma(`a='x,y',b`) {
-			t.Error("hasUnquotedComma: got false, want true")
+		if !coverAttrSelPanics(`a='x,y',b`) {
+			t.Error("AttrSel with unquoted comma: got no panic, want panic")
 		}
-		if hasUnquotedComma(`"x,y"`) || hasUnquotedComma(`'z,w'`) {
-			t.Error("hasUnquotedComma quoted only: got true, want false")
+		if coverAttrSelPanics(`a='x,y'`) {
+			t.Error("AttrSel with quoted comma: got panic, want none")
 		}
 	})
 
@@ -409,18 +409,29 @@ func TestCoverStyleMergeParsingAndTokens(t *testing.T) {
 		if got := RenderGlobalCSS([]GlobalRule{nilTS.Global()}); got != "" {
 			t.Fatalf("nilTS.Global rendered %q, want empty", got)
 		}
-		assertCoverPanicsCode(t, errcode.SecRawCSSEscape, func() {
+		coverAssertPanicsCode(t, errcode.SecRawCSSEscape, func() {
 			NewTokens("--")
 		})
 		ts := NewTokens("app", VarDecl{Name: "fg", Value: "#000"})
-		assertCoverPanicsCode(t, errcode.SecRawCSSEscape, func() {
+		coverAssertPanicsCode(t, errcode.SecRawCSSEscape, func() {
 			ts.Theme("bad attr", "dark")
 		})
-		assertCoverPanicsCode(t, errcode.SecRawCSSEscape, func() {
+		coverAssertPanicsCode(t, errcode.SecRawCSSEscape, func() {
 			ts.Theme("data-theme", `bad"val`)
 		})
 		if got := RenderGlobalCSS([]GlobalRule{ts.Theme("data-theme", "")}); got != "" {
 			t.Fatalf("empty Theme override rendered %q, want empty", got)
 		}
 	})
+}
+
+// coverAttrSelPanics reports whether css.AttrSel rejects expr.
+func coverAttrSelPanics(expr string) (panicked bool) {
+	defer func() {
+		if recover() != nil {
+			panicked = true
+		}
+	}()
+	_ = AttrSel(expr)
+	return false
 }
