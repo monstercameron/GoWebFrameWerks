@@ -407,7 +407,8 @@ func (hm *headManager) upsertMeta(attr, key, val string) {
 	if jsNil(head) {
 		return
 	}
-	sel := `meta[` + attr + `="` + escapeAttrSelector(key) + `"]`
+	// Scope to managed nodes so a hand-written shell meta is never adopted.
+	sel := `meta[` + attr + `="` + escapeAttrSelector(key) + `"][data-fw-head]`
 	el := hm.js.doc.Call("querySelector", sel)
 	if jsNil(el) {
 		el = hm.js.newElement("meta")
