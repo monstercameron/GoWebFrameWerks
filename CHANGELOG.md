@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.20] - 2026-12-19
+
+### Tests
+- `validate` coverage 86.5% to 95.5%: table tests for the async validator (publish, stale-result cancel, `CancelAll`, `Close`, rule panics), typed-form and adapter getters, `ApplyRPCError`, `SubmitError`, field arrays, the URL rule and pattern shorthand parsing (#23).
+- `router` matcher and resolve helpers: table tests for pattern parsing, normalization, wildcard rules and query diffing; `matcher.go` at 98% of statements (#23).
+
+No product code change.
+
 ## [1.6.19] - 2026-12-19
 
 ### Documentation

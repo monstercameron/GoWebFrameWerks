@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.19",
+  "currentVersion": "1.6.20",
   "versions": [
     {
       "version": "1.0.0",
@@ -3778,6 +3778,16 @@
       "version": "1.6.19",
       "date": "2026-12-19",
       "summary": "llms.txt API-per-job table; documented For render repetition and pagelife listener lifetime; pinned tests. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.20",
+      "date": "2026-12-19",
+      "summary": "Tests: validate coverage to 95.5%, router matcher and resolve table tests. No product code change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

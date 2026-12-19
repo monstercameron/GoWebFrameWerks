@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.20 — Ready Is Not Interactive (`2026-12-19`)
+
+- **A faster smoke runner that was less reliable.** Replacing the smoke runner's fixed 750 ms pause with `window.__FW_WASM_READY__` cut a full run from 41 s to 31 s, but the notepad example then missed its first click in 2 of 9 runs, both right after a rebuild: the ready flag can be set before every handler the page needs is in place. The change was not landed; the pause stays until the flag means "interactive".
+- **Two validate behaviours found by coverage work:** `TypedForm.Validate` clears an error set by hand with `SetError`, and an untouched field keeps a stale parse error after a valid `Set`. Both are pinned by tests and recorded on #19.
+
+---
+
 ## v1.6.19 — An API Map for Agents (`2026-12-19`)
 
 - **One row per job.** `llms.txt` now opens with a table that maps each common job to the one function to call. The 59 qualified names were checked with `go doc` against the source before release.
