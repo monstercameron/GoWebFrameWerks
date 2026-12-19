@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.21] - 2026-12-19
+
+### Tests
+- The browser smoke runner (`examples/smoke.mjs`) waits for `window.__FW_WASM_READY__` instead of a fixed 750 ms pause, and the notepad check waits for the example's own storage load before clicking. A full run takes about 31 s instead of 41 s (#23).
+
+No product code change.
+
 ## [1.6.20] - 2026-12-19
 
 ### Tests

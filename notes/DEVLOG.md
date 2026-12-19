@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.21 — The Click Went to a Disabled Button (`2026-12-19`)
+
+- **Ready was right.** The notepad's missed click was not the framework losing an event: the example disables its "new entry" button until its IndexedDB load finishes, and on a slow run the smoke runner clicked during that window (reproduced 1 in 20 with a click-time probe: `disabled=true`, status "Loading..."). `__FW_WASM_READY__` means the first mount is done, not that an app's own async work is. The runner now waits for the app's own gate as a user would.
+
+---
+
 ## v1.6.20 — Ready Is Not Interactive (`2026-12-19`)
 
 - **A faster smoke runner that was less reliable.** Replacing the smoke runner's fixed 750 ms pause with `window.__FW_WASM_READY__` cut a full run from 41 s to 31 s, but the notepad example then missed its first click in 2 of 9 runs, both right after a rebuild: the ready flag can be set before every handler the page needs is in place. The change was not landed; the pause stays until the flag means "interactive".

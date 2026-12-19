@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.20",
+  "currentVersion": "1.6.21",
   "versions": [
     {
       "version": "1.0.0",
@@ -3788,6 +3788,16 @@
       "version": "1.6.20",
       "date": "2026-12-19",
       "summary": "Tests: validate coverage to 95.5%, router matcher and resolve table tests. No product code change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.21",
+      "date": "2026-12-19",
+      "summary": "Smoke runner waits for __FW_WASM_READY__ and the notepad load gate. No product code change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

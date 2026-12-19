@@ -87,9 +87,18 @@ function assertMatches(label, text, re) {
   return s;
 }
 
-async function waitForAppReady(pageCDP) {
-  await pageCDP.waitFor(`Boolean(window.__FW_LOADER__ && window.__FW_LOADER__.module && window.__FW_HOTSWAP__)`, 20000);
-  await new Promise((r) => setTimeout(r, 750));
+// waitForAppReady blocks until the framework reports that the first mount has
+// hydrated and flushed its initial effects (window.__FW_WASM_READY__, set in
+// app/app_wasm.go). It waits on that marker rather than a fixed delay, so a slow
+// machine gets the full budget and a fast one does not wait. A timeout names the
+// example so the failing page is identifiable in the report.
+async function waitForAppReady(pageCDP, exampleDir) {
+  try {
+    await pageCDP.waitFor(`Boolean(window.__FW_LOADER__ && window.__FW_LOADER__.module)`, 20000);
+    await pageCDP.waitFor(`window.__FW_WASM_READY__ === true`, 20000);
+  } catch (err) {
+    throw new Error(`${exampleDir}: app never reported __FW_WASM_READY__: ${err.message}`);
+  }
   await pageCDP.evalAsync(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
 }
 
@@ -423,7 +432,10 @@ const EXAMPLES = [
     id: "12",
     dir: "12-notepad-journal",
     async check(ctx) {
-      await ctx.waitFor(`!!document.querySelector('[data-testid="sidebar-new-btn"]')`);
+      // The new-entry button stays disabled until the example finishes loading its
+      // IndexedDB journal (status "Ready"). Framework READY only means the first
+      // mount finished, so wait for the example's own gate before clicking.
+      await ctx.waitFor(`(() => { const b = document.querySelector('[data-testid="sidebar-new-btn"]'); return !!b && !b.disabled && document.querySelector('[data-testid="status-text"]')?.textContent?.trim() === "Ready"; })()`);
       const before = assertMatches("entry-count(before)", await ctx.evalAsync(`document.querySelector('[data-testid="entry-count"]').textContent.trim()`), /^0 entries$/);
       await clickEl(ctx, '[data-testid="sidebar-new-btn"]');
       await ctx.waitFor(`document.querySelector('[data-testid="entry-count"]')?.textContent?.trim() === "1 entry"`);
@@ -850,7 +862,7 @@ async function runExample(chrome, browserCDP, example) {
     await pageCDP.send("Page.navigate", { url: `${baseUrl}/` });
     await loadPromise;
 
-    await waitForAppReady(pageCDP);
+    await waitForAppReady(pageCDP, example.dir);
 
     if (wasmResponses.length === 0) {
       throw new Error("no .wasm response observed");
