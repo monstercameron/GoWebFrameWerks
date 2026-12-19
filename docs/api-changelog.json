@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.3",
+  "currentVersion": "1.5.4",
   "versions": [
     {
       "version": "1.0.0",
@@ -1408,6 +1408,16 @@
       "version": "1.5.3",
       "date": "2026-12-18",
       "summary": "router: path segments are percent-decoded for literal comparison and for params (including the multi-segment wildcard); pattern literals are decoded once at registration. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.4",
+      "date": "2026-12-18",
+      "summary": "app: multi-node keyed h.For rows move and are removed as a unit on the client and when hydrated; the hydration scanner no longer mispairs rows containing conditionals; bridge text offsets match the JS decoder for invalid UTF-8; a partial window.__FW_DOM__ falls back to syscall/js; the leading LF of pre/listing/textarea text is kept. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

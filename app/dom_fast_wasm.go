@@ -106,6 +106,20 @@ func (b *htmlBuf) writeCloseTag(tag string) {
 	b.buf = append(append(append(b.buf, '<', '/'), tag...), '>')
 }
 
+// closeElement writes the end tag of el, whose start tag ends at openEnd. The
+// HTML parser drops the one LF that directly follows <pre> or <listing>, so
+// when the first byte of content is LF an extra LF is inserted after the start
+// tag; the parsed text then matches the createElement path and SSR. Only that
+// first byte is inspected, so the common case is one comparison.
+func (b *htmlBuf) closeElement(tag string, openEnd int) {
+	if (tag == "pre" || tag == "listing") && len(b.buf) > openEnd && b.buf[openEnd] == '\n' {
+		b.buf = append(b.buf, '\n')
+		copy(b.buf[openEnd+1:], b.buf[openEnd:])
+		b.buf[openEnd] = '\n'
+	}
+	b.writeCloseTag(tag)
+}
+
 func (b *htmlBuf) unsafeString() string {
 	if len(b.buf) == 0 {
 		return ""
@@ -1321,6 +1335,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	b.writeByte('>')
+	openEnd := len(b.buf)
 	if el.SafeTag {
 		if isVoidHTMLTagLower(el.Tag) {
 			if capture && st.sideEffects == startSide {
@@ -1333,7 +1348,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	if childCount == 0 {
-		b.writeCloseTag(el.Tag)
+		b.closeElement(el.Tag, openEnd)
 		if capture && st.sideEffects == startSide {
 			st.saveStaticEl(el, startOff, elemIdx)
 		}
@@ -1395,7 +1410,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		default:
 			st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, el.Items[firstChildIdx].(view.Node))
 		}
-		b.writeCloseTag(el.Tag)
+		b.closeElement(el.Tag, openEnd)
 		if capture && st.sideEffects == startSide {
 			st.saveStaticEl(el, startOff, elemIdx)
 		}
@@ -1430,7 +1445,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 	st.hasChildMut = prevHasChildMut
 
-	b.writeCloseTag(el.Tag)
+	b.closeElement(el.Tag, openEnd)
 	if capture && st.sideEffects == startSide {
 		st.saveStaticEl(el, startOff, elemIdx)
 	}
@@ -3471,9 +3486,15 @@ func mountPortal(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Val
 // Keyed h.For Reconciler with 4 Fast Paths + O(N log N) LIS
 
 type mountedForRow struct {
-	owner       *rx.Owner
-	batch       *domBatch
-	nodes       []js.Value // populated for non-single-element rows
+	owner *rx.Owner
+	batch *domBatch
+	// nodes holds the last top-level node of a multi-node row, plus the nodes
+	// of the row built by the direct fallback (or hydration).
+	nodes []js.Value
+	// mark is a comment that starts the DOM range of a multi-node row built by
+	// the direct fallback. The range runs from mark to the last node in nodes,
+	// and it moves as one unit. It is undefined for single-element rows.
+	mark        js.Value
 	key         string
 	rootEl      js.Value
 	rootElemIdx int32
@@ -3498,14 +3519,56 @@ func (r *mountedForRow) ensureRootEl() js.Value {
 	return js.Undefined()
 }
 
+// firstNode returns the first DOM node of the row, which is where a move
+// places the row. For a multi-node row that is its start mark.
 func (r *mountedForRow) firstNode() js.Value {
+	if !jsNil(r.mark) {
+		return r.mark
+	}
+	return r.contentFirst()
+}
+
+// contentFirst returns the row's first top-level node, excluding any mark.
+func (r *mountedForRow) contentFirst() js.Value {
 	if len(r.nodes) > 0 {
 		return r.nodes[0]
 	}
 	return r.ensureRootEl()
 }
 
+// moveRange moves the DOM range of a multi-node row before refNode, or removes
+// it when remove is set. The range runs from the mark to the last top-level
+// node, which is stable while the branch content before it changes. Each next
+// sibling is read before its node moves, so no slice is needed.
+func (r *mountedForRow) moveRange(parent, refNode js.Value, remove bool) {
+	last := r.mark
+	if len(r.nodes) > 0 {
+		last = r.nodes[len(r.nodes)-1]
+	}
+	for n := r.mark; !jsNil(n); {
+		next := n.Get("nextSibling")
+		if remove {
+			if p := n.Get("parentNode"); !jsNil(p) {
+				p.Call("removeChild", n)
+			}
+		} else {
+			insertBeforeOrAppend(parent, n, refNode)
+		}
+		if n.Equal(last) {
+			return
+		}
+		n = next
+	}
+}
+
 func (r *mountedForRow) removeDOM() {
+	if !jsNil(r.mark) {
+		r.moveRange(js.Undefined(), js.Undefined(), true)
+		r.mark = js.Undefined()
+		r.nodes = nil
+		r.rootEl = js.Undefined()
+		return
+	}
 	if len(r.nodes) > 0 {
 		for i := len(r.nodes) - 1; i >= 0; i-- {
 			n := r.nodes[i]
@@ -3540,6 +3603,10 @@ func (r *mountedForRow) removeDOM() {
 }
 
 func (r *mountedForRow) insertBefore(parent, refNode js.Value) {
+	if !jsNil(r.mark) {
+		r.moveRange(parent, refNode, false)
+		return
+	}
 	if len(r.nodes) > 0 {
 		for i := 0; i < len(r.nodes); i++ {
 			insertBeforeOrAppend(parent, r.nodes[i], refNode)
@@ -3553,7 +3620,7 @@ func (r *mountedForRow) insertBefore(parent, refNode js.Value) {
 }
 
 func (r *mountedForRow) handle() view.ElementHandle {
-	el := r.firstNode()
+	el := r.contentFirst()
 	if jsNil(el) {
 		return nil
 	}
@@ -4358,6 +4425,13 @@ func batchCreateForRowsRange(
 		} else {
 			targetParent = rt.js.createDocFrag.Invoke()
 		}
+		// A row that is not a single element gets a start mark, so its whole
+		// range can be moved and removed (see moveRange).
+		var mark js.Value
+		if _, single := rNode.(*view.ElementNode); !single {
+			mark = rt.js.newComment("$fr")
+			insertBeforeOrAppend(targetParent, mark, targetBefore)
+		}
 		mr, _ := mountNode(rCtx, rt, targetParent, targetBefore, rNode)
 		key := ""
 		if preKeys != nil {
@@ -4369,6 +4443,7 @@ func batchCreateForRowsRange(
 			key:   key,
 			owner: ro,
 			nodes: mr.nodes,
+			mark:  mark,
 		}
 		r := &rowSlab[i]
 		if commitToParent && fn.OnRowMount != nil {

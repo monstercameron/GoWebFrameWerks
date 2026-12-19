@@ -3309,7 +3309,10 @@ func scanForRowMarkerPairs(openC, closeC js.Value, scope string) map[string]forR
 			continue
 		}
 		text := jsString(cur.Get("data"))
-		if strings.HasPrefix(text, openPrefix) {
+		// Markers nested inside a row (conditionals, binds, nested lists) start
+		// with openPrefix too; only the row's own close ends it, so they are
+		// skipped while a row is open.
+		if jsNil(curOpen) && strings.HasPrefix(text, openPrefix) {
 			curScope = text[1:]
 			curOpen = cur
 			continue
@@ -3515,6 +3518,9 @@ func hydrateForInitialRowsChunked(
 					nodes:       mr.nodes,
 					rootElemIdx: -1,
 				}
+				if _, single := rNode.(*view.ElementNode); !single {
+					rowSlab[i].mark = rowOpen
+				}
 				out[i] = &rowSlab[i]
 			} else {
 				if !jsNil(firstRowNode) && !firstRowNode.Equal(rowClose) && firstRowNode.Get("nextSibling").Equal(rowClose) {
@@ -3525,11 +3531,14 @@ func hydrateForInitialRowsChunked(
 						rootElemIdx: -1,
 					}
 				} else {
+					// A multi-node row keeps rowOpen as its start mark, so its
+					// range moves as a unit when a branch inside it changes.
 					mr := collectNodesBetween(rowOpen, rowClose)
 					rowSlab[i] = mountedForRow{
 						key:         key,
 						owner:       ro,
 						nodes:       mr.nodes,
+						mark:        rowOpen,
 						rootElemIdx: -1,
 					}
 				}
@@ -3538,7 +3547,10 @@ func hydrateForInitialRowsChunked(
 
 			// Remove rowOpen now and keep rowClose as prevBoundary until the next
 			// matched row (or end of loop) so stale interstitial/trailing nodes can be trimmed.
-			parent.Call("removeChild", rowOpen)
+			// A multi-node row keeps rowOpen, which is its mark.
+			if jsNil(out[i].mark) {
+				parent.Call("removeChild", rowOpen)
+			}
 			prevBoundary = rowClose
 			prevRowClose = rowClose
 
