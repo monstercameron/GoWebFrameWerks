@@ -29,20 +29,22 @@ var (
 	stepStyle     = sx("flex: 1; padding: 0.45rem 0.5rem; border-top: 3px solid var(--fw-border); font-size: 0.8125rem; color: var(--fw-muted); cursor: pointer",
 		attr(`[aria-current="step"]`, "border-top-color: var(--fw-red); color: var(--fw-fg); font-weight: 600"),
 		attr(`[data-fw-step-completed="true"]`, "border-top-color: var(--fw-fg); color: var(--fw-fg)"))
-	chipBoxStyle = sx("display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; padding: 0.4rem; border: 1px solid var(--fw-border-strong); border-radius: 3px; background: var(--fw-surface-elev)")
-	tagStyle     = sx("display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.2rem 0.15rem 0.5rem; background: var(--fw-surface-alt); border: 1px solid var(--fw-border); border-radius: 2px; font-size: 0.8125rem")
-	tagXStyle    = sx("border: none; background: none; color: var(--fw-muted); cursor: pointer; padding: 0 0.25rem; font-size: 1rem; line-height: 1", hover("color: var(--fw-red)"), focusRing)
-	chipInput    = sx("flex: 1; min-width: 8ch; border: none; background: transparent; outline: none; font-size: 0.875rem; padding: 0.2rem")
-	treeItem     = sx("padding: 0.25rem 0.4rem; border-radius: 2px; cursor: pointer; list-style: none; outline: none",
+	chipBoxStyle = sx("display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; padding: 0.4rem; border: 1px solid var(--fw-border-strong); border-radius: 3px; background: var(--fw-surface-elev)",
+		css.FocusWithin(decl("outline: 2px solid var(--boot-blue); outline-offset: 2px")...))
+	tagStyle  = sx("display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.2rem 0.15rem 0.5rem; background: var(--fw-surface-alt); border: 1px solid var(--fw-border); border-radius: 2px; font-size: 0.8125rem")
+	tagXStyle = sx("border: none; background: none; color: var(--fw-muted); cursor: pointer; padding: 0 0.25rem; font-size: 1rem; line-height: 1", hover("color: var(--fw-red)"), focusRing)
+	chipInput = sx("flex: 1; min-width: 8ch; border: none; background: transparent; outline: none; font-size: 0.875rem; padding: 0.2rem")
+	treeItem  = sx("padding: 0.25rem 0.4rem; border-radius: 2px; cursor: pointer; list-style: none; outline: none",
 		css.Focus(decl("box-shadow: inset 0 0 0 2px var(--fw-blue)")...), attr(`[aria-selected="true"]`, "background: var(--fw-fg); color: var(--fw-bg)"))
-	treeGroup = sx("margin: 0; padding-inline-start: 1.1rem; border-inline-start: 1px solid var(--fw-border)")
-	tipWrap   = sx("position: relative; display: inline-flex")
-	tipStyle  = sx("position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 240px; padding: 0.4rem 0.6rem; background: var(--fw-fg); color: var(--fw-bg); font-size: 0.8125rem; border-radius: 3px; pointer-events: none")
-	progTrack = sx("height: 8px; background: var(--fw-surface-alt); border: 1px solid var(--fw-border-strong)")
-	progFill  = sx("height: 100%; width: var(--p, 0%); background: var(--fw-fg); transition: width 120ms linear")
-	menuPanel = sx("position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 160px; margin: 0; padding: 0.25rem; list-style: none; background: var(--fw-bg); border: 1px solid var(--fw-fg); border-radius: 3px; box-shadow: var(--fw-shadow-float)")
-	listNone  = sx("list-style: none")
-	menuWrap  = sx("position: relative; display: inline-block")
+	treeGroup    = sx("margin: 0; padding-inline-start: 1.1rem; border-inline-start: 1px solid var(--fw-border)")
+	tipWrap      = sx("position: relative; display: inline-flex")
+	tipStyle     = sx("position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 240px; padding: 0.4rem 0.6rem; background: var(--fw-fg); color: var(--fw-bg); font-size: 0.8125rem; border-radius: 3px; pointer-events: none")
+	progTrack    = sx("height: 8px; background: var(--fw-surface-alt); border: 1px solid var(--fw-border-strong)")
+	progFill     = sx("height: 100%; width: var(--p, 0%); background: var(--fw-fg); transition: width 120ms linear")
+	menuPanel    = sx("position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 160px; margin: 0; padding: 0.25rem; list-style: none; background: var(--fw-bg); border: 1px solid var(--fw-fg); border-radius: 3px; box-shadow: var(--fw-shadow-float)")
+	listNone     = sx("list-style: none")
+	logListStyle = sx("list-style: none; margin: 0; padding: 0", colTightStyle)
+	menuWrap     = sx("position: relative; display: inline-block")
 )
 
 var accordionSections = [][2]string{
@@ -76,7 +78,7 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 				h.Span(accMark, h.Aria("hidden", "true"), h.BindAttr("data-open", func(t *rx.Track) string { return strconv.FormatBool(open(t)) }), h.T("+"))),
 			// The panel keeps its region semantics; anim.Collapse animates the content.
 			h.Div(h.ID(acc.PanelID(i)), h.Role("region"), h.Aria("labelledby", acc.TriggerID(i)),
-				anim.If(open, anim.Collapse(anim.WithDistance(160)), func(context.Context) h.Node {
+				animIf(open, anim.Collapse(anim.WithDistance(160)), func(context.Context) h.Node {
 					return h.P(statusStyle, css.Style(css.PaddingY(css.Rem(0.6))), h.T(body))
 				})),
 		))
@@ -150,7 +152,7 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 				h.Button(btnSecondaryStyle, h.Type("button"), drawer.Trigger(), h.T("Open the instrument log"))),
 			h.Portal("#modal-root", func(context.Context) h.Node {
 				return h.Fragment(
-					anim.If(dlg.Open().Get, siteFadeTrans, func(context.Context) h.Node {
+					animIf(dlg.Open().Get, siteFadeTrans, func(context.Context) h.Node {
 						return h.Div(scrimStyle, dlg.Backdrop(), h.Div(dialogStyle, dlg.Dialog(),
 							h.H2(specTitleStyle, dlg.Title(), h.T("Recalibrate DI-12?")),
 							h.P(proseStyle, dlg.Desc(), h.T("The indicator goes out of service for about ten minutes while you zero it and take readings.")),
@@ -160,10 +162,7 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 					}),
 					drawer.Panel("", func(context.Context) h.Node {
 						return h.Fragment(
-							mk(`ul.colTight
-  li.soft 09:12 DI-12 zeroed against the 25 mm block.
-  li.soft 09:20 Ten readings recorded, largest +9.1 µm.
-  li.soft 09:31 Signed off by the bench supervisor.`),
+							h.Ul(logListStyle, el("li", softStyle, "09:12 DI-12 zeroed against the 25 mm block."), el("li", softStyle, "09:20 Ten readings recorded, largest +9.1 µm."), el("li", softStyle, "09:31 Signed off by the bench supervisor.")),
 							button(btnSmallStyle, "Close the log", drawer.Close))
 					}),
 					h.Div(toastRegion, toasts.RegionItem(), h.Each(toasts.Items(), func(_ context.Context, it a11y.ToastItem) h.Node {
@@ -193,7 +192,7 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 			h.Ol(stepItems...),
 			h.Div(stepPanels...),
 			h.Div(rowWrapStyle,
-				button(btnSmallStyle, "Back", func() { steps.Prev() }),
+				button(btnSecondaryStyle, "Back", func() { steps.Prev() }),
 				button(btnPrimaryStyle, "Complete step", func() {
 					steps.CompleteCurrent()
 					if !steps.Next() {

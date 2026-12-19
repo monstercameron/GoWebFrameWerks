@@ -46,7 +46,7 @@ func demo(num, id, title, short, summary, apis, src string, fn func(context.Cont
 }
 
 // demoCatalog lists every live example in graduated order. 01–11 port the
-// examples/ directory; 12–15 are the 1.3.0 feature studio.
+// examples/ directory; 12–14 are the 1.3.0 feature studio.
 var demoCatalog = []demoMeta{
 	demo("01", "01-counter", "Reactive counter", "Counter",
 		"A signal, two memos, a spring-driven meter and a milestone pill that enters and leaves with Presence.",
@@ -79,8 +79,8 @@ var demoCatalog = []demoMeta{
 		"The same Go binary fans SHA-256 and prime sieves out across workers and compares one worker against N.",
 		"parallel.Map parallel.Bytes parallel.Pool", "", renderDemo10Parallel),
 	demo("11", "11-notepad-journal", "Notepad journal on IndexedDB", "Notepad journal",
-		"IndexedDB with an in-memory fallback, crash-safe drafts, multi-tab sync and an accessible menubar.",
-		"idb.OpenWithFallback storage.Draft a11y.Menubar h.Shortcut", "", renderDemo11Notepad),
+		"A journal in a classic desktop notepad window: IndexedDB with an in-memory fallback, crash-safe drafts, multi-tab sync and an accessible menubar.",
+		"idb.OpenWithFallback storage.Draft a11y.Menubar h.Shortcut", "examples/12-notepad-journal", renderDemo11Notepad),
 	demo("12", "12-v13-reactive-core", "Undo history, deferred search and optimistic saves", "Reactive core",
 		"Readings you can undo with Ctrl+Z and re-sort with FLIP, a server merge with rx.Reconcile, a 4,000-part search that never blocks typing, optimistic saves that roll back, and a report revealed in order.",
 		"rx.CommandHistory rx.Reconcile rx.Deferred rx.Transition rx.Optimistic h.Reveal", "site/demos_v13_core.go", renderDemo12Core),
@@ -231,19 +231,20 @@ circle cx=16 cy=16 r=2.5 fill=currentColor`
 
 var (
 	headerStyle      = sx("position: sticky; top: 0; z-index: 40; background: var(--fw-bg); border-bottom: 1px solid var(--fw-border)")
-	headerInnerStyle = sx("display: flex; flex-wrap: wrap; align-items: center; column-gap: 1.5rem; min-height: 60px")
+	headerInnerStyle = sx("display: flex; flex-wrap: wrap; align-items: center; column-gap: 1.5rem; min-height: 60px", narrow("padding-top: 0.6rem"))
 	brandLinkStyle   = sx("display: inline-flex; align-items: center; gap: 0.6rem; color: var(--fw-fg); text-decoration: none; font-family: var(--fw-font-display); font-weight: 600; font-size: 1.3125rem; border-radius: 3px", focusRing)
 	versionTagStyle  = sx("font-family: var(--fw-font-display); font-size: 0.9375rem; font-weight: 500; color: var(--fw-muted)")
 	skipLinkStyle    = sx("position: absolute; left: 1rem; top: -80px; z-index: 70", btnPrimaryStyle, css.Focus(css.Top(css.Rem(0.75))))
 	titleBlockStyle  = css.Style(css.DisplayGrid(), css.GridColsTracks(css.RepeatAutoFit(css.PxTrack(150), css.Fr(1))),
 		sx("gap: 1px; background: var(--fw-border); border: 1px solid var(--fw-fg); margin-block: 2.5rem"))
 	titleCellStyle  = sx("background: var(--fw-bg); padding: 0.6rem 0.75rem; display: flex; flex-direction: column; gap: 0.15rem")
+	titleWideStyle  = css.Media("(min-width: 1100px)", decl("grid-column: span 2")...)
 	titleLabelStyle = sx("font-size: 0.75rem; color: var(--fw-muted)")
 	titleValueStyle = sx("font-size: 1.0625rem; font-weight: 500", tNum)
 	mainStyle       = sx("flex: 1; padding-block: clamp(1.5rem, 4vw, 3rem); outline: none")
 )
 
-var navItems = [][2]string{{"/", "Overview"}, {"/demos", "Demos"}, {"/studio", "1.3.0 studio"}, {"/benchmarks", "Benchmarks"}, {"/architecture", "Architecture"}}
+var navItems = [][2]string{{"/", "Overview"}, {"/demos", "Demos"}, {"/studio", "Studio"}, {"/benchmarks", "Benchmarks"}, {"/architecture", "Architecture"}}
 
 func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 	stored, theme := siteTheme(ctx)
@@ -321,8 +322,8 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					}
 					return "Not measured yet"
 				})),
-				cell("Read more", h.Span(rowWrapStyle,
-					extLink(docsURL, "Docs"), extLink(repoURL, "GitHub"), scaleLink(ctx, rc, textLinkStyle, "Scaling workbench"))),
+				h.Div(titleCellStyle, css.Style(titleWideStyle), el("span", titleLabelStyle, "Read more"), h.Span(titleValueStyle, linkRowStyle,
+					extLink(docsURL, "Docs"), extLink(repoURL, "GitHub"), scaleLink(ctx, rc, textLinkStyle, "Scaling Workbench"))),
 			),
 		)),
 	)

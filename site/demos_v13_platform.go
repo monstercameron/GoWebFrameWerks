@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -131,7 +130,7 @@ func renderDemo14Platform(ctx context.Context) h.Node {
 	for slot := 0; slot < 8; slot++ {
 		slot := slot
 		cell := func(col int) h.Node {
-			return h.Td(tdStyle, text(func(t *rx.Track) string {
+			return h.Td(nowrapCell, text(func(t *rx.Track) string {
 				r, _ := rowAt(t, slot)
 				switch col {
 				case 0:
@@ -182,6 +181,7 @@ func renderDemo14Platform(ctx context.Context) h.Node {
 			})),
 		),
 		plate("Sortable table", "virtual.TableSort gives each header aria-sort and keyboard toggling; virtual.Paginator slices the rows. A single h.Delegate listener on the table body handles clicks for every row.",
+			tallPlateStyle,
 			h.Div(tableWrapStyle, h.Table(tableStyle, h.Thead(h.Tr(head...)), h.Tbody(body...))),
 			h.Div(pagerStyle,
 				button(btnSmallStyle, "Previous page", pager.Prev, h.DisabledIf(rx.Not(pager.HasPrev))),
@@ -205,5 +205,3 @@ func renderDemo14Platform(ctx context.Context) h.Node {
 		),
 	)
 }
-
-var _ = css.Style

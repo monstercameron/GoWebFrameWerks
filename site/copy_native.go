@@ -2,7 +2,7 @@
 
 package main
 
-func copyToClipboard(string) {}
+func copyToClipboard(_ string, done func(ok bool)) { done(false) }
 
 func querySelectorCount(string) int { return 0 }
 

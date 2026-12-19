@@ -61,23 +61,26 @@ var (
 	stepGroupStyle   = sx("display: flex; gap: 0.3rem")
 
 	// Reactive-graph strip under the dial.
-	stripStyle      = sx("display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--fw-border); border: 1px solid var(--fw-fg)", css.Media("(max-width: 520px)", css.GridCols(2)))
+	stripStyle      = sx("display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.45fr); gap: 1px; background: var(--fw-border); border: 1px solid var(--fw-fg)", css.Media("(max-width: 1240px)", css.GridCols(2)))
+	stripHeadStyle  = sx("display: flex; align-items: center; justify-content: space-between; gap: 0.4rem")
 	stripCellStyle  = sx("background: var(--fw-bg); padding: 0.6rem; display: flex; flex-direction: column; gap: 0.1rem")
 	stripValueStyle = sx("font-size: 1.375rem; font-weight: 600; line-height: 1.1", tNum)
 	stripKindStyle  = sx("font-family: var(--fw-font-code); font-size: 0.75rem; color: var(--fw-muted)")
-	lampStyle       = sx("display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--fw-red); opacity: 0.18; animation: fw-lamp-a 900ms ease-out")
+	lampStyle       = sx("display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fw-red); opacity: 0.18; animation: fw-lamp-a 900ms ease-out")
 	lampAltStyle    = sx("animation-name: fw-lamp-b")
 	lampOnStyle     = sx("opacity: 1; animation: none")
 
 	installStyle  = sx("display: flex; align-items: center; gap: 0.5rem; padding: 0.35rem; padding-inline-start: 0.85rem; background: var(--fw-code-bg); color: var(--fw-code-fg); border-radius: 3px; max-width: 560px")
-	installCode   = sx("flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap", tCode)
+	installCode   = sx("flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none", tCode)
 	copyBtnStyle  = sx("background: transparent; color: var(--fw-code-fg); border-color: rgba(220, 227, 223, 0.35)", btnSmallStyle, hover("border-color: var(--fw-code-fg); background: rgba(220, 227, 223, 0.08)"))
 	pageStackXL   = sx("display: flex; flex-direction: column; gap: var(--fw-space-xl)")
-	resultCell    = sx("font-size: 1.5rem; font-weight: 600; white-space: nowrap; line-height: 1.2", tdStyle, tNum)
-	rowHeadCell   = sx("font-weight: 500; text-align: start", tdStyle)
-	softCell      = sx("color: var(--fw-fg-soft)", tdStyle)
-	itemCell      = sx("color: var(--fw-muted); font-size: 1rem", tdStyle, tNum)
+	resultCell    = sx("font-size: 1.5rem; font-weight: 600; white-space: nowrap; line-height: 1.2", tdStyle, tNum, stackCell)
+	rowHeadCell   = sx("font-weight: 500; text-align: start", tdStyle, stackCell)
+	softCell      = sx("color: var(--fw-fg-soft)", tdStyle, stackCell)
+	itemCell      = sx("color: var(--fw-muted); font-size: 1rem", tdStyle, tNum, css.Media("(max-width: 640px)", decl("display: none")...))
+	partCell      = sx("", tdStyle, stackCell)
 	nowrapCell    = sx("white-space: nowrap", tdStyle)
+	whereCell     = sx("white-space: nowrap", tdStyle, stackCell)
 	sheetRowStyle = sx("display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(0, 0.9fr); gap: 0.25rem 1.25rem; padding: 0.85rem 0.25rem; border-bottom: 1px solid var(--fw-border); color: var(--fw-fg); text-decoration: none",
 		hover("background: var(--fw-subtle-hover)"), focusRing, css.Media("(max-width: 720px)", decl("grid-template-columns: 36px minmax(0, 1fr)")...))
 	sheetNumStyle   = sx("font-size: 1.375rem; font-weight: 600; color: var(--fw-muted); line-height: 1.2", tNum)
@@ -98,7 +101,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 	})
 	needle := anim.NewSpringSignal(ctx, needleSpring, func(t *rx.Track) float64 { return float64(count.Get(t)) })
 	moving := func(t *rx.Track) bool { return !needle.Settled(t) }
-	copied := rx.New(false)
+	copied := rx.New("") // "", "ok" or "failed"
 
 	steps := func(deltas ...int) h.Node {
 		items := []h.Item{stepGroupStyle}
@@ -134,20 +137,30 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 						el("code", installCode, installCmd),
 						h.Button(copyBtnStyle, h.Type("button"), h.TestID("hero-copy"),
 							h.Click(func() {
-								copyToClipboard(installCmd)
-								copied.Set(true)
-								rx.After(ctx, 2400*time.Millisecond, func() { copied.Set(false) })
+								copyToClipboard(installCmd, func(ok bool) {
+									if ok {
+										copied.Set("ok")
+									} else {
+										copied.Set("failed")
+									}
+									rx.After(ctx, 4*time.Second, func() { copied.Set("") })
+								})
 							}),
 							h.BindText(func(t *rx.Track) string {
-								if copied.Get(t) {
+								if copied.Get(t) == "ok" {
 									return "Copied"
 								}
 								return "Copy"
 							}),
 						),
 					),
-					anim.If(copied.Get, siteFadeTrans, func(context.Context) h.Node {
-						return h.P(mutedStyle, h.Role("status"), h.T("Copied. Paste it into a module that targets Go 1.25 or later."))
+					animIf(func(t *rx.Track) bool { return copied.Get(t) != "" }, siteFadeTrans, func(context.Context) h.Node {
+						return h.P(mutedStyle, h.Role("status"), h.BindText(func(t *rx.Track) string {
+							if copied.Get(t) == "failed" {
+								return "The browser blocked the copy. Select the command and copy it yourself."
+							}
+							return "Copied. Paste it into a module that targets Go 1.25 or later."
+						}))
 					}),
 				),
 				h.Div(rowWrapStyle,
@@ -208,7 +221,7 @@ func stripCell(ctx context.Context, kind, name string, value rx.Getter[string], 
 		lamp = append(lamp, css.When(func(t *rx.Track) bool { return alt.Get(t)%2 == 1 }, lampAltStyle))
 	}
 	return h.Div(stripCellStyle,
-		h.Div(rowBetweenStyle, el("code", stripKindStyle, kind), h.Span(lamp...)),
+		h.Div(stripHeadStyle, el("code", stripKindStyle, kind), h.Span(lamp...)),
 		h.Span(stripValueStyle, h.BindText(value)),
 		el("span", softStyle, name),
 	)
@@ -268,7 +281,7 @@ func dialSVG(needle *anim.SpringSignal, count *rx.Memo[int]) h.Node {
 				}
 				return v
 			})),
-		sv("text", "x=200 y=318 text-anchor=middle", dialSmallStyle, h.T("GoWebFrameWerks 1.3.0")),
+		sv("text", "x=200 y=247 text-anchor=middle", dialSmallStyle, h.T("GoWebFrameWerks")),
 		sv("g", "", h.BindAttr("transform", func(t *rx.Track) string { return rotate(needle.Get(t)*3.6, "200 200") }),
 			sv("line", "x1=200 y1=236 x2=200 y2=42 stroke=var(--fw-red) stroke-width=3 stroke-linecap=round"),
 			sv("circle", "cx=200 cy=228 r=7 fill=var(--fw-red)")),
@@ -287,18 +300,28 @@ func table(head []string, rows ...h.Item) h.Node {
 	return h.Div(tableWrapStyle, h.Table(tableStyle, h.Thead(h.Tr(ths...)), h.Tbody(rows...)))
 }
 
-const measured = `Fine-grained updates, 16 scenarios|3.24× React|Geometric mean. Swapping two rows in 1,000 is 12.97× faster because only two rows move.
-Mount and first paint, 7 scenarios|1.02× React|Level with React on first render. Use virtual.List for lists above 1,000 rows.
+// stackTable is table for prose rows: it stacks into records on phones. Rows
+// use stackRow and cells built on stackCell.
+func stackTable(head []string, rows ...h.Item) h.Node {
+	ths := make([]h.Item, len(head))
+	for i, c := range head {
+		ths[i] = h.Th(thStyle, h.Attr("scope", "col"), h.T(c))
+	}
+	return h.Div(tableWrapStyle, h.Table(tableStyle, h.Thead(css.Style(stackHead), h.Tr(ths...)), h.Tbody(rows...)))
+}
+
+const measured = `Fine-grained updates, 16 scenarios|3.15× React|Geometric mean. Swapping two rows in 1,000 is 13.23× faster because only two rows move.
+Mount and first paint, 7 scenarios|1.03× React|Level with React on first render. Use virtual.List for lists above 1,000 rows.
 DOM parity|23 of 23|A TreeWalker checksum of tags, classes, data attributes and text matches across all three.`
 
 func measuredSection(rc *router.Context) h.Node {
 	var rows []h.Item
 	for _, ln := range splitLines(measured) {
 		f := splitBar(ln)
-		rows = append(rows, h.Tr(h.Th(rowHeadCell, h.Attr("scope", "row"), h.T(f[0])), el("td", resultCell, f[1]), el("td", softCell, f[2])))
+		rows = append(rows, h.Tr(stackRow, h.Th(rowHeadCell, h.Attr("scope", "row"), h.T(f[0])), el("td", resultCell, f[1]), el("td", softCell, f[2])))
 	}
-	return specSection("Measured", "Headless Chromium against vanilla JS and React 19.2.4 with React.memo. Recorded on the 1.2.0 build; every scenario verifies an identical DOM.",
-		table([]string{"Measure", "Result", "Detail"}, rows...),
+	return specSection("Measured", "Headless Chromium against vanilla JS and React 19.2.4 with React.memo. Recorded on Linux CI with the 1.3.0 build; every scenario verifies an identical DOM.",
+		stackTable([]string{"Measure", "Result", "Detail"}, rows...),
 		h.Div(siteLink(rc, "/benchmarks", textLinkStyle, h.T("See all 23 scenarios with p95 timings"))),
 	)
 }
@@ -324,10 +347,10 @@ func partsListSection(rc *router.Context) h.Node {
 		if f[2] != "" {
 			where = siteLink(rc, "/demos/"+f[2], textLinkStyle, h.T(f[3]))
 		}
-		rows = append(rows, h.Tr(el("td", itemCell, strconv.Itoa(i+1)), h.Td(tdStyle, el("code", codeNameStyle, f[0])), el("td", softCell, f[1]), h.Td(nowrapCell, where)))
+		rows = append(rows, h.Tr(stackRow, el("td", itemCell, strconv.Itoa(i+1)), h.Td(partCell, el("code", codeNameStyle, f[0])), el("td", softCell, f[1]), h.Td(whereCell, where)))
 	}
 	return specSection("New in 1.3.0", "The parts list for this release. Each part has a live sheet in the studio.",
-		table([]string{"Item", "Part", "What it gives you", "Try it"}, rows...),
+		stackTable([]string{"Item", "Part", "What it gives you", "Try it"}, rows...),
 		h.Div(siteLink(rc, "/studio", btnSecondaryStyle, h.T("Open the 1.3.0 studio"))),
 	)
 }

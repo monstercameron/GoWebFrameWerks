@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -312,7 +313,10 @@ func injectPersistScriptAtEnd(html string, ctx context.Context) string {
 		return html
 	}
 	// Place state script at the end of <body> (Qwik 2 style: UI HTML streams/paints first).
-	idx := strings.LastIndex(strings.ToLower(html), "</body>")
+	// Use ASCII case-folding on original byte offsets: strings.ToLower changes UTF-8
+	// byte lengths for runes like U+0130 and U+212A, which would misplace the script
+	// or split a multi-byte UTF-8 sequence.
+	idx := lastIndexFoldASCII(html, "</body>")
 	if idx >= 0 {
 		return html[:idx] + s + html[idx:]
 	}
@@ -683,6 +687,9 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 			childCtx, childOwner := childOwnerCtx(ctx)
 			sub := r.fork(scope)
 			sub.renderNode(childCtx, &pBuf, n.Child(childCtx))
+			if sub.chunkErr != nil && r.chunkErr == nil {
+				r.chunkErr = sub.chunkErr
+			}
 			if childOwner != nil {
 				childOwner.Dispose()
 			}
@@ -1231,8 +1238,27 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 	b.WriteByte('>')
 }
 
+func httpStatusForRenderErr(current int, err error) int {
+	if err == nil {
+		return current
+	}
+	var hs interface{ HTTPStatus() int }
+	if errors.As(err, &hs) && hs.HTTPStatus() > 0 {
+		return hs.HTTPStatus()
+	}
+	if current == http.StatusOK {
+		return http.StatusInternalServerError
+	}
+	return current
+}
+
 // RenderToString executes SSR for r and returns the complete buffered HTML document.
 func (a *App) RenderToString(ctx context.Context, r *http.Request) (RenderResult, error) {
+	// Guard nil receiver before dereferencing a.buildHash so request paths return
+	// a coded FW-CONC-PANIC error instead of crashing with a nil-pointer panic.
+	if a == nil {
+		return RenderResult{}, errcode.New(errcode.ConcPanic, "app is nil", nil)
+	}
 	return a.renderToStringWithOpts(ctx, r, "", assetRefs{buildHash: a.buildHash})
 }
 
@@ -1309,13 +1335,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	if status == 0 {
 		status = http.StatusOK
 	}
-	if renderErr != nil {
-		if hs, ok := renderErr.(interface{ HTTPStatus() int }); ok && hs.HTTPStatus() > 0 {
-			status = hs.HTTPStatus()
-		} else if status == http.StatusOK {
-			status = http.StatusInternalServerError
-		}
-	}
+	status = httpStatusForRenderErr(status, renderErr)
 
 	sink := css.NewSink(a.globalCSS...)
 	hc := head.NewCollector()
@@ -1323,13 +1343,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	r1 := newSSRRenderer(a, sink, hc, portalSlots, false)
 	var shellBuf strings.Builder
 	r1.renderNode(reqCtx, &shellBuf, shellNode)
-	if r1.chunkErr != nil {
-		if hs, ok := r1.chunkErr.(interface{ HTTPStatus() int }); ok && hs.HTTPStatus() > 0 {
-			status = hs.HTTPStatus()
-		} else if status == http.StatusOK {
-			status = http.StatusInternalServerError
-		}
-	}
+	status = httpStatusForRenderErr(status, r1.chunkErr)
 
 	cssText := sink.Render()
 	bootBytes := a.buildBootJSON(reqCtx, matchRes, status, sink.Hashes(), locale, assets.buildHash)
@@ -1388,7 +1402,7 @@ func (a *App) buildBootJSON(
 	locale string,
 	buildHash string,
 ) []byte {
-	if buildHash == "" {
+	if buildHash == "" && a != nil {
 		buildHash = a.buildHash
 	}
 	if cssHashes == nil {
@@ -1408,7 +1422,7 @@ func (a *App) buildBootJSON(
 		params = matchRes.Location.Params
 	}
 	var viewTransitions, hashMode bool
-	if a.mux != nil {
+	if a != nil && a.mux != nil {
 		viewTransitions = a.mux.ViewTransition()
 		hashMode = a.mux.HashMode()
 	}
@@ -1445,7 +1459,7 @@ func (a *App) buildDocumentSlots(
 	requestID string,
 ) DocumentSlots {
 	buildHash := assets.buildHash
-	if buildHash == "" {
+	if buildHash == "" && a != nil {
 		buildHash = a.buildHash
 	}
 

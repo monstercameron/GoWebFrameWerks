@@ -16,8 +16,8 @@ import (
 // with lume-white engraving. Every token is a CSS custom property, so the whole
 // page re-themes by flipping one data-theme attribute.
 
-// Semantic token references. The legacy names (tokCyan, tokEmerald, ...) are
-// kept so the eleven original demos re-skin without edits.
+// Semantic token references. tokCyan is the graphite ink of primary controls
+// and tokCyanHi the blued steel of live values.
 const (
 	tokBg           = "var(--fw-bg)"
 	tokSurface      = "var(--fw-surface)"
@@ -142,8 +142,21 @@ func decl(decls string) []css.Rule {
 
 // sx builds a style sheet from a declaration list plus optional typed rules
 // (variants such as css.Hover, css.Media, css.AttrSel or other sheets).
+//
+// Other sheets passed in extra act as the base: they are applied first, so the
+// declaration list can override them.
 func sx(decls string, extra ...css.Rule) css.Sheet {
-	return css.Style(append(decl(decls), extra...)...)
+	rules := make([]css.Rule, 0, len(extra)+8)
+	var variants []css.Rule
+	for _, r := range extra {
+		if base, ok := r.(css.Sheet); ok {
+			rules = append(rules, base)
+		} else {
+			variants = append(variants, r)
+		}
+	}
+	rules = append(rules, decl(decls)...)
+	return css.Style(append(rules, variants...)...)
 }
 
 func hover(d string) css.Rule            { return css.Hover(decl(d)...) }
@@ -170,9 +183,10 @@ var (
 
 	shellWrapStyle = sx("min-height: 100vh; background: var(--fw-bg); color: var(--fw-fg); font-family: var(--fw-font-body); line-height: 1.55; display: flex; flex-direction: column; transition: background-color 240ms ease, color 240ms ease")
 	pageColumn     = sx("width: 100%; max-width: 1280px; margin-inline: auto; padding-inline: clamp(1rem, 4vw, 2.5rem)")
-	navLinksStyle  = sx("display: flex; align-items: center; gap: 0.25rem; margin-inline-start: auto", narrow("order: 3; width: 100%; margin-inline-start: -0.7rem; overflow-x: auto; padding-bottom: 0.4rem"))
+	navLinksStyle  = sx("display: flex; align-items: center; gap: 0.25rem; margin-inline-start: auto", narrow("order: 3; width: 100%; margin-inline: 0; gap: 0; overflow-x: auto; padding: 3px 3px 0.5rem"))
 	themeSlotStyle = sx("margin-inline-start: 0.5rem", narrow("margin-inline-start: auto"))
-	navLinkStyle   = sx("padding: 0.4rem 0.7rem; color: var(--fw-fg-soft); text-decoration: none; font-size: 0.9375rem; font-weight: 500; border-radius: 3px",
+	navLinkStyle   = sx("padding: 0.4rem 0.7rem; color: var(--fw-fg-soft); text-decoration: none; font-size: 0.9375rem; font-weight: 500; border-radius: 3px; white-space: nowrap",
+		css.Media("(max-width: 520px)", decl("flex: 1 0 auto; padding-inline: 0.3rem; text-align: center; font-size: 0.875rem")...),
 		hover("color: var(--fw-fg); background: var(--fw-subtle-hover)"),
 		attr(`[aria-current="page"]`, "color: var(--fw-fg); box-shadow: inset 0 -2px 0 var(--fw-red)"), focusRing)
 	iconBtnStyle = sx("display: inline-flex; align-items: center; gap: 0.45rem; height: 34px; padding-inline: 0.7rem; background: transparent; color: var(--fw-fg-soft); border: 1px solid var(--fw-border); border-radius: 3px; font-size: 0.875rem; font-weight: 500; cursor: pointer",
@@ -187,8 +201,8 @@ var (
 	)
 	specTitleStyle = sx("margin: 0; font-family: var(--fw-font-display); font-weight: 600; font-size: 1.5rem; line-height: 1.1")
 	specNoteStyle  = sx("margin: 0; padding-top: 0.5rem; font-size: 0.875rem; color: var(--fw-muted); max-width: 34ch")
-	pageTitleStyle = sx("margin: 0; font-family: var(--fw-font-display); font-weight: 600; font-size: clamp(2.25rem, 5vw, 3.5rem); line-height: 1.02; letter-spacing: -0.01em; max-width: 22ch")
-	leadStyle      = sx("margin: 0; font-size: 1.125rem; line-height: 1.55; color: var(--fw-fg-soft); max-width: 62ch")
+	pageTitleStyle = sx("margin: 0; font-family: var(--fw-font-display); font-weight: 600; font-size: clamp(2.25rem, 5vw, 3.5rem); line-height: 1.02; letter-spacing: -0.01em; max-width: 22ch; text-wrap: balance")
+	leadStyle      = sx("margin: 0; font-size: 1.125rem; line-height: 1.55; color: var(--fw-fg-soft); max-width: 62ch; text-wrap: pretty")
 	proseStyle     = sx("margin: 0; font-size: 0.9375rem; color: var(--fw-fg-soft); max-width: 64ch")
 	mutedStyle     = sx("margin: 0; font-size: 0.875rem; color: var(--fw-muted)")
 	softStyle      = sx("font-size: 0.875rem; color: var(--fw-fg-soft)")
@@ -200,8 +214,8 @@ var (
 	surfacePanelStyle = sx("background: var(--fw-surface); border: 1px solid var(--fw-border); border-radius: 4px; padding: 1rem")
 
 	// Shared spring meter: a gauge track with graduations every 10%.
-	meterTrackStyle    = sx("width: 100%; height: 10px; background-color: var(--fw-surface-alt); background-image: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--fw-steel) calc(10% - 1px) 10%); border: 1px solid var(--fw-border); border-radius: 1px; overflow: hidden")
-	meterFillBaseStyle = sx("height: 100%; background: var(--fw-fg); box-shadow: inset -2px 0 0 var(--fw-red)")
+	meterTrackStyle = sx("width: 100%; height: 10px; background-color: var(--fw-surface-alt); background-image: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--fw-steel) calc(10% - 1px) 10%); border: 1px solid var(--fw-border); border-radius: 1px; overflow: hidden")
+	meterFillStyle  = sx("width: var(--meter, 0%); height: 100%; background: var(--fw-fg); box-shadow: inset -2px 0 0 var(--fw-red)")
 
 	// Presence banners: a left index mark carries the status colour.
 	bannerBase         = "padding: 0.6rem 0.8rem; background: var(--fw-surface); border: 1px solid var(--fw-border); border-radius: 3px; font-size: 0.875rem; color: var(--fw-fg); border-inline-start: 4px solid "
@@ -212,7 +226,7 @@ var (
 
 	// Buttons: machined switches with a 3px chamfer. Primary is an inverted
 	// graphite switch; red is never spent on a primary action.
-	btnBase         = "display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; border-radius: 3px; font-family: var(--fw-font-body); font-weight: 500; line-height: 1.2; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; "
+	btnBase         = "display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; border-radius: 3px; font-family: var(--fw-font-body); font-weight: 500; line-height: 1.2; text-decoration: none; max-width: 100%; flex-shrink: 0; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; "
 	btnDisabled     = css.Disabled(css.Opacity(0.45), css.CursorNotAllowed())
 	btnPrimaryStyle = sx(btnBase+"padding: 0.62rem 1.1rem; font-size: 0.9375rem; background: var(--fw-cyan); color: var(--fw-cyan-ink); border: 1px solid var(--fw-cyan)",
 		hover("background: var(--fw-blue); border-color: var(--fw-blue)"), btnDisabled, focusRing)
@@ -220,10 +234,13 @@ var (
 		hover("background: var(--fw-subtle-hover); border-color: var(--fw-fg)"), btnDisabled, focusRing)
 	btnSmallStyle = sx(btnBase+"padding: 0.38rem 0.65rem; font-size: 0.8125rem; background: var(--fw-surface-elev); color: var(--fw-fg); border: 1px solid var(--fw-border)",
 		hover("border-color: var(--fw-border-strong); background: var(--fw-surface)"), btnDisabled, focusRing)
-	btnDangerStyle  = sx("color: var(--fw-red)", btnSmallStyle, hover("background: var(--fw-rose-tint); border-color: var(--fw-red)"))
-	btnEmeraldStyle = sx("color: var(--fw-emerald-hi)", btnSmallStyle, hover("background: var(--fw-emerald-tint); border-color: var(--fw-emerald)"))
-	pressedStyle    = attr(`[aria-pressed="true"]`, "background: var(--fw-fg); color: var(--fw-bg); border-color: var(--fw-fg)")
-	toggleBtnStyle  = sx("", btnSmallStyle, pressedStyle)
+	// The main action in a toolbar of small buttons.
+	btnPrimarySmallStyle = sx("background: var(--fw-cyan); color: var(--fw-cyan-ink); border-color: var(--fw-cyan)", btnSmallStyle,
+		hover("background: var(--fw-blue); border-color: var(--fw-blue)"))
+	// Removal stays quiet until you reach for it: lists repeat it on every row.
+	btnDangerStyle = sx("color: var(--fw-fg-soft)", btnSmallStyle, hover("color: var(--fw-rose-hi); background: var(--fw-rose-tint); border-color: var(--fw-red)"))
+	pressedStyle   = attr(`[aria-pressed="true"]`, "background: var(--fw-fg); color: var(--fw-bg); border-color: var(--fw-fg)")
+	toggleBtnStyle = sx("", btnSmallStyle, pressedStyle)
 
 	// Chips name code (package or API identifiers), so they use the code face.
 	chipStyle         = sx("display: inline-flex; align-items: center; padding: 0.08rem 0.4rem; border-radius: 2px; font-family: var(--fw-font-code); font-size: 0.75rem; background: var(--fw-surface-alt); color: var(--fw-fg-soft); border: 1px solid var(--fw-border)")
@@ -233,7 +250,7 @@ var (
 	badgeRoseStyle    = sx(badgeBase + "background: var(--fw-rose-tint); color: var(--fw-rose-hi)")
 
 	// Layout helpers shared with the demos.
-	grid3Style      = css.Style(css.DisplayGrid(), css.GridColsTracks(css.RepeatAutoFill(css.PxTrack(220), css.Fr(1))), css.Gap(css.Var("--fw-space-md")))
+	grid3Style      = css.Style(css.DisplayGrid(), css.GridColsTracks(css.RepeatAutoFit(css.PxTrack(220), css.Fr(1))), css.Gap(css.Var("--fw-space-md")))
 	grid2Style      = sx("display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--fw-space-md)", css.Media("(max-width: 780px)", css.GridCols(1)))
 	colStackStyle   = sx("display: flex; flex-direction: column; gap: var(--fw-space-md)")
 	colTightStyle   = sx("display: flex; flex-direction: column; gap: var(--fw-space-xs)")
@@ -250,4 +267,11 @@ var (
 	tableStyle     = sx("width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums")
 	thStyle        = sx("text-align: start; padding: 0.55rem 0.6rem; font-weight: 600; color: var(--fw-muted); font-size: 0.8125rem; border-bottom: 1px solid var(--fw-border-strong); white-space: nowrap")
 	tdStyle        = sx("padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--fw-border); vertical-align: top")
+	stickyThStyle  = sx("position: sticky; top: 0; background: var(--fw-bg)", thStyle)
+
+	// Stacked tables: on phones each row becomes a short record instead of a
+	// clipped strip of columns.
+	stackHead = css.Media("(max-width: 640px)", decl("display: none")...)
+	stackRow  = css.Style(css.Media("(max-width: 640px)", decl("display: block; padding-block: 0.8rem; border-bottom: 1px solid var(--fw-border)")...))
+	stackCell = css.Media("(max-width: 640px)", decl("display: block; padding: 0.1rem 0; border-bottom: none")...)
 )
