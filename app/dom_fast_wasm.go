@@ -298,6 +298,12 @@ type bridgeAttrWatcher struct {
 	isURL    bool
 }
 
+type initCSSProp struct {
+	elemIdx int32
+	varName string
+	val     string
+}
+
 type serializeState struct {
 	rt           *wasmRuntime
 	b            *htmlBuf
@@ -317,6 +323,7 @@ type serializeState struct {
 	classSlabCap int
 	attrSlab     []bridgeAttrWatcher
 	attrSlabCap  int
+	initCSSProps []initCSSProp
 	eager        []eagerItem
 	textAnchors  []textAnchor
 	postMount    []func()
@@ -725,6 +732,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 				}
 			}
 		}()
+		st.applyInitCSSProps()
 		rootEl = st.resolveEager()
 		eagerDone = true
 		if owner != nil && owner.Disposed() {
@@ -781,6 +789,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 		batch.els = frag.Call("querySelectorAll", "*")
 	}
 
+	st.applyInitCSSProps()
 	st.resolveEager()
 	if owner != nil && owner.Disposed() {
 		if batch.refs == 0 {
@@ -798,6 +807,43 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 		registerDevOwnerDOM(owner, rootEl, el.Tag)
 	}
 	return rootEl, true
+}
+
+//go:noinline
+func (st *serializeState) applyInitCSSProps() {
+	if len(st.initCSSProps) == 0 || st.batch == nil || st.batch.aborted {
+		st.initCSSProps = nil
+		return
+	}
+	if st.rt != nil && st.rt.domBridge.enabled && st.batch.id != 0 {
+		for i := range st.initCSSProps {
+			p := st.initCSSProps[i]
+			st.rt.domBridge.queueOpKV(opSetProp, st.batch.id, p.elemIdx, p.varName, p.val)
+		}
+		st.rt.flushDOMOps()
+		st.initCSSProps = nil
+		return
+	}
+	if !jsNil(st.batch.els) {
+		var lastIdx int32 = -1
+		var lastStyle js.Value
+		for i := range st.initCSSProps {
+			p := st.initCSSProps[i]
+			if p.elemIdx != lastIdx {
+				lastIdx = p.elemIdx
+				el := st.batch.els.Index(int(p.elemIdx))
+				if jsNil(el) {
+					lastStyle = js.Undefined()
+				} else {
+					lastStyle = el.Get("style")
+				}
+			}
+			if !jsNil(lastStyle) {
+				lastStyle.Call("setProperty", p.varName, p.val)
+			}
+		}
+	}
+	st.initCSSProps = nil
 }
 
 //go:noinline
@@ -974,8 +1020,6 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		hasDynClass   bool
 		firstDynAttr  view.DynamicAttr
 		dynAttrCount  int
-		staticStyle   string
-		hasStatStyle  bool
 		hasStaticSty  bool
 		hasDynStyle   bool
 		hasDynVar     bool
@@ -1030,10 +1074,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 					continue
 				}
 				if isStyleAttrFast(it.Name) {
-					if it.Set && it.Value != "" {
-						staticStyle = it.Value
-						hasStatStyle = true
-					}
+					// Strict CSP forbids inline style="..." attributes; drop raw style attrs.
 					continue
 				}
 			}
@@ -1052,7 +1093,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			}
 
 		case view.DynamicAttr:
-			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) {
 				continue
 			}
 			if isClassAttrFast(it.Name) {
@@ -1066,7 +1107,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			dynAttrCount++
 
 		case view.DynamicBoolAttr:
-			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) {
 				continue
 			}
 			hasDynBool = true
@@ -1115,10 +1156,10 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		b.writeByte('"')
 	}
 
-	if dynAttrCount == 1 && !hasDynBool && !hasStatStyle && !hasDynVar {
+	if dynAttrCount == 1 && !hasDynBool && !hasDynVar {
 		st.serializeSingleDynAttr(ctx, owner, elemIdx, firstDynAttr)
-	} else if dynAttrCount > 0 || hasDynBool || hasStatStyle || hasDynVar {
-		st.serializeElementDynamicAttrs(ctx, owner, elemIdx, el.Items, dynAttrCount > 0, hasDynBool, hasStatStyle, staticStyle, hasDynVar)
+	} else if dynAttrCount > 0 || hasDynBool || hasDynVar {
+		st.serializeElementDynamicAttrs(ctx, owner, elemIdx, el.Items, dynAttrCount > 0, hasDynBool, hasDynVar)
 	}
 
 	if hasHandler || hasBindEager {
@@ -1710,8 +1751,6 @@ func (st *serializeState) serializeElementDynamicAttrs(
 	items []view.Item,
 	hasDynAttr bool,
 	hasDynBool bool,
-	hasStatStyle bool,
-	staticStyle string,
 	hasDynVar bool,
 ) {
 	rt := st.rt
@@ -1722,7 +1761,7 @@ func (st *serializeState) serializeElementDynamicAttrs(
 	if hasDynAttr {
 		for _, item := range items {
 			da, ok := item.(view.DynamicAttr)
-			if !ok || !isValidAttrASCII(da.Name) || isClassAttrFast(da.Name) || isBlockedAttrFast(da.Name) {
+			if !ok || !isValidAttrASCII(da.Name) || isClassAttrFast(da.Name) || isStyleAttrFast(da.Name) || isBlockedAttrFast(da.Name) {
 				continue
 			}
 			st.serializeSingleDynAttr(ctx, owner, elemIdx, da)
@@ -1732,7 +1771,7 @@ func (st *serializeState) serializeElementDynamicAttrs(
 	if hasDynBool {
 		for _, item := range items {
 			db, ok := item.(view.DynamicBoolAttr)
-			if !ok || !isValidAttrASCII(db.Name) || isBlockedAttrFast(db.Name) {
+			if !ok || !isValidAttrASCII(db.Name) || isStyleAttrFast(db.Name) || isBlockedAttrFast(db.Name) {
 				continue
 			}
 			st.needEls = true
@@ -1781,18 +1820,7 @@ func (st *serializeState) serializeElementDynamicAttrs(
 		}
 	}
 
-	if hasStatStyle || hasDynVar {
-		if !hasDynVar {
-			b := st.b
-			b.writeString(` style="`)
-			writeEscapedAttr(b, staticStyle)
-			b.writeByte('"')
-			return
-		}
-		var styleParts []string
-		if hasStatStyle {
-			styleParts = append(styleParts, staticStyle)
-		}
+	if hasDynVar {
 		for _, item := range items {
 			dv, ok := item.(view.DynamicCSSVarItem)
 			if !ok {
@@ -1819,7 +1847,14 @@ func (st *serializeState) serializeElementDynamicAttrs(
 					mounted = true
 					last = next
 					if next != "" {
-						styleParts = append(styleParts, varName+":"+next)
+						// Apply via CSSOM (style.setProperty / opSetProp) after mountHTML
+						// instead of serializing an inline style="..." attribute, which
+						// Strict CSP style-src 'self' 'nonce-...' blocks.
+						st.initCSSProps = append(st.initCSSProps, initCSSProp{
+							elemIdx: elemIdx32,
+							varName: varName,
+							val:     next,
+						})
 					}
 					return
 				}
@@ -1845,12 +1880,6 @@ func (st *serializeState) serializeElementDynamicAttrs(
 					notifyDevDOMUpdate(cached, "cssvar:"+varName)
 				}
 			})
-		}
-		if len(styleParts) > 0 {
-			b := st.b
-			b.writeString(` style="`)
-			writeEscapedAttr(b, strings.Join(styleParts, ";"))
-			b.writeByte('"')
 		}
 	}
 }
@@ -2236,7 +2265,7 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 		}
 		switch it := item.(type) {
 		case view.Attr:
-			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) {
 				continue
 			}
 			if isClassAttrFast(it.Name) {
@@ -2264,7 +2293,7 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			}
 
 		case view.DynamicAttr:
-			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) {
 				continue
 			}
 			if isClassAttrFast(it.Name) {
@@ -2275,7 +2304,7 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			}
 
 		case view.DynamicBoolAttr:
-			if isValidAttrASCII(it.Name) && !isBlockedAttrFast(it.Name) {
+			if isValidAttrASCII(it.Name) && !isBlockedAttrFast(it.Name) && !isStyleAttrFast(it.Name) {
 				items.dynBools = append(items.dynBools, it)
 			}
 
@@ -3839,6 +3868,7 @@ func batchCreateForRowsRange(
 						rowSlab[i].elemEnd = int32(i + 1)
 					}
 				}
+				st.applyInitCSSProps()
 				st.resolveEager()
 				if commitToParent {
 					if !jsNil(frag) {
