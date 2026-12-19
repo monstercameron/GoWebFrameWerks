@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.10] - 2026-12-18
+
+### Fixed
+- **Fix (`router/keepalive_cache.go`, GitHub #29 H-13):** `router.WithKeepAliveCache()` with no `KeepAliveInclude` cached every route, including parameterised ones, so after `/items/1` a navigation to `/items/2` restored the cached page for item 1 when the page reads its params once per mount. With an empty Include, `KeepAliveCache.Matches` now matches static patterns only (a `{` other than the trailing `{$}` root marker makes a pattern parameterised); naming a parameterised pattern in `KeepAliveInclude` still caches it by pattern, and a route registered with per-route `KeepAlive()` keeps its documented reuse across param changes. Exclude still wins.
+- **BEHAVIOUR CHANGE:** applications that relied on parameterised pages being kept alive by a bare `WithKeepAliveCache()` must now name those patterns in `KeepAliveInclude` (or use `KeepAlive()` on the route). The exported method `KeepAliveCache.Matches` returns false for parameterised patterns when Include is empty.
+- **Alternative not taken:** keying cache entries by pattern plus decoded param values, which would cache one entry per param value.
+- **Tests (`router/bugfix_issue29_keepalive_test.go`):** three new subtests fail on the old code (`renders=1 lastID="1", want renders=2 lastID="2"`; `Matches("/items/{id}") = true, want false`). Client size +1 B; router benchmark allocations identical on every benchmark (owner's alternating runs).
+- **Still open on #29, not claimed here:** H-12 (navigation does not scroll to a `#fragment` target: a working fix exists but costs about 1.8 KB raw id-only or 3.3 KB with the `a[name]` fallback, and a deep link on first load needs a new exported hook; owner decision pending) and UI-09. New finding recorded as open: when a route loader's result fails to encode for the boot payload on the server, the router drops it silently and the loader re-runs on the client with no error surfaced.
+
 ## [1.5.9] - 2026-12-18
 
 ### Fixed

@@ -138,6 +138,8 @@ func (c *Context) ensureKAEntriesLocked() map[string]*keepAliveEntry {
 // on a Mux. Matched routes are deactivated (without disposing their *rx.Owner)
 // when navigated away from, restored without re-running their page constructor
 // when revisited, and evicted/disposed in LRU order once inactive entries exceed Max.
+// With no KeepAliveInclude, parameterised routes are cached only when registered with
+// KeepAlive(); name them in KeepAliveInclude to cache them by pattern.
 func WithKeepAliveCache(opts ...KeepAliveCacheOption) MuxOption {
 	cache := NewKeepAliveCache(opts...)
 	return muxOptionFn(func(c *muxConfig) {
@@ -455,7 +457,9 @@ func (k *KeepAliveCache) Max() int {
 
 // Matches reports whether routePattern should be cached according to Exclude and Include rules.
 // Exclude always takes precedence over Include. When Include is empty, all non-excluded
-// route patterns match.
+// static route patterns match; parameterised patterns match only when Include names them
+// (or the route is registered with KeepAlive), because their page reads params once per
+// mount and a cached page would show the first param value for every later one.
 func (k *KeepAliveCache) Matches(routePattern string) bool {
 	if k == nil || routePattern == "" {
 		return false
@@ -464,7 +468,8 @@ func (k *KeepAliveCache) Matches(routePattern string) bool {
 		return false
 	}
 	if len(k.cfg.Include) == 0 {
-		return true
+		// "{$}" marks the exact root, not a parameter.
+		return !strings.ContainsRune(strings.TrimSuffix(routePattern, "{$}"), '{')
 	}
 	for _, pat := range k.cfg.Include {
 		if matchKeepAlivePattern(pat, routePattern) {
