@@ -194,6 +194,9 @@ func parsePattern(raw string) parsedPattern {
 			continue
 		}
 
+		if part == "." || part == ".." {
+			panic(errcode.New(errcode.RouterConflict, "dot segment not allowed in route pattern: "+raw, nil))
+		}
 		segs = append(segs, segment{kind: segLiteral, val: part})
 	}
 

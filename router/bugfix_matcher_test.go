@@ -3,7 +3,11 @@
 package router
 
 import (
+	"context"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 func TestNormalizePathIdempotent(t *testing.T) {
@@ -33,6 +37,60 @@ func TestNormalizePathIdempotent(t *testing.T) {
 			twice := normalizePath(once)
 			if twice != once {
 				t.Errorf("got normalizePath(normalizePath(%q)) = %q, want %q (idempotent)", tc.in, twice, once)
+			}
+		})
+	}
+}
+
+func TestParsePatternRejectsDotSegments(t *testing.T) {
+	rejected := []string{
+		"/.",
+		"/..",
+		"/./",
+		"/../",
+		"/a/./b",
+		"/a/../b",
+		"/a/.",
+		"/a/..",
+	}
+	for _, pat := range rejected {
+		t.Run("reject/"+pat, func(t *testing.T) {
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				m := New()
+				m.Handle(pat, func(context.Context, *Context) h.Node { return h.T("dot") })
+			}()
+			if recovered == nil {
+				t.Fatalf("got no panic for pattern %q, want panic with %q", pat, errcode.RouterConflict)
+			}
+			err, ok := recovered.(error)
+			if !ok {
+				t.Fatalf("got non-error panic %T (%v) for pattern %q, want %q", recovered, recovered, pat, errcode.RouterConflict)
+			}
+			if code, ok := errcode.CodeOf(err); !ok || code != errcode.RouterConflict {
+				t.Fatalf("got panic code (%q, ok=%v) for %v, want %q", code, ok, err, errcode.RouterConflict)
+			}
+		})
+	}
+
+	accepted := []string{
+		"/...",
+		"/.well-known/security.txt",
+		"/a.b",
+		"/file..txt",
+		"/a/.hidden/b",
+	}
+	for _, pat := range accepted {
+		t.Run("accept/"+pat, func(t *testing.T) {
+			m := New()
+			m.Handle(pat, func(context.Context, *Context) h.Node { return h.T("ok") })
+			res, err := m.Resolve(context.Background(), pat)
+			if err != nil {
+				t.Fatalf("Resolve(%q) error: %v", pat, err)
+			}
+			if res.NotFound {
+				t.Errorf("got NotFound=true for %q, want match", pat)
 			}
 		})
 	}
