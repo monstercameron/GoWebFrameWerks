@@ -179,7 +179,6 @@ func TestUnitAppRuntimeScrubTelemetryEdgeCases(t *testing.T) {
 	})
 
 	t.Run("idempotence", func(t *testing.T) {
-		t.Skip("BUG: scrubTelemetryText is not idempotent; scanSecretValueEnd stops on ']' leaving trailing ']' on every repeat pass (app/telemetry_scrub.go:162)")
 		cases := []string{
 			"token=abc",
 			"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9",
@@ -195,7 +194,6 @@ func TestUnitAppRuntimeScrubTelemetryEdgeCases(t *testing.T) {
 	})
 
 	t.Run("quoted_query_param_secret_leaked", func(t *testing.T) {
-		t.Skip("BUG: scrubTelemetryText leaves quoted query param values unredacted because scanSecretValueEnd treats opening quotes as terminators (app/telemetry_scrub.go:37-48,162)")
 		for _, in := range []string{`secret='s2'`, `password="pw1"`} {
 			got := scrubTelemetryText(in)
 			if strings.Contains(got, "s2") || strings.Contains(got, "pw1") {
@@ -206,8 +204,6 @@ func TestUnitAppRuntimeScrubTelemetryEdgeCases(t *testing.T) {
 }
 
 func TestUnitAppRuntimeTelemetryIngestScrubsSecrets(t *testing.T) {
-	t.Skip("BUG: handleIngest does not run scrubTelemetryText on incoming crash/vital/log beacon fields before logging or invoking callbacks (app/telemetry_native.go:856-966)")
-
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
@@ -373,7 +369,6 @@ func TestUnitAppRuntimeTelemetryMetricsVectorsAndEscaping(t *testing.T) {
 	})
 
 	t.Run("histogram_invalid_observations_do_not_allocate_series", func(t *testing.T) {
-		t.Skip("BUG: histVec.observe creates empty series entries before filtering NaN/Inf/negative values, unlike floatSumVec.add (app/telemetry_native.go:446-448)")
 		hv := newHistVec(1)
 		hv.observe("k", math.NaN())
 		hv.observe("k", math.Inf(1))
@@ -390,8 +385,8 @@ func TestUnitAppRuntimeTelemetryMetricsVectorsAndEscaping(t *testing.T) {
 		hv.observe("k", math.Inf(1))
 		hv.observe("k", math.Inf(-1))
 		hv.observe("k", -0.1)
-		if got := hv.snapshot(); len(got) != 1 || got[0].count != 0 || got[0].sum != 0 {
-			t.Fatalf("invalid histogram observations affected counts: %+v", got)
+		if got := hv.snapshot(); len(got) != 0 {
+			t.Fatalf("invalid histogram observations should be ignored without creating series, got %+v", got)
 		}
 		hv.observe("k", 0.005) // exact first bucket boundary
 		hv.observe("k", 5.0)   // exact last bucket boundary

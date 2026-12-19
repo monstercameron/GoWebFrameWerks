@@ -424,7 +424,6 @@ func TestUnitAppRuntimeUpdatePrompt(t *testing.T) {
 	})
 
 	t.Run("jittered_reload_delay_positive_wrap_overflow", func(t *testing.T) {
-		t.Skip("BUG: jitteredReloadDelay wraps past 2^64 to a positive duration when maxSeconds=18446744074 (app/update_prompt.go:217)")
 		got := jitteredReloadDelay(18446744074)
 		if got != 0 && got < time.Second {
 			t.Errorf("jitteredReloadDelay(18446744074) wrapped to %v", got)

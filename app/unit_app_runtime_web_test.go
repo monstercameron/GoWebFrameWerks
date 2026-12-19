@@ -33,7 +33,6 @@ func TestUnitAppRuntimeRenderModeAndAutoServerEdgeCases(t *testing.T) {
 	})
 
 	t.Run("render_unknown_mode_emits_static_attr", func(t *testing.T) {
-		t.Skip("BUG: Render checks mode == ModeStaticServer instead of mode.String() == \"static\", so unknown RenderMode omits data-fw-static=\"1\" (app/render_mode.go:79)")
 		out := RenderNodeSSR(context.Background(), Render(RenderMode(99), "u", func(context.Context) h.Node {
 			return h.T("ok")
 		}), nil, nil, nil)
