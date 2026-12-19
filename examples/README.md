@@ -1,6 +1,6 @@
 # Runnable Examples
 
-Every example server (`examples/01-*` through `examples/13-*`) builds and serves its own `js/wasm` client bundle automatically through [examples/internal/assets](internal/assets/assets.go), wiring `app.WithAssets(...)`, a Strict-CSP loader (`loader.<hash>.js` with `window.__FW_LOADER__` Web Worker support), SHA-384 SRI hashes, `wasm_exec.<hash>.js`, and `fw-manifest.json` into each example's gitignored `dist/` directory.
+Every example server (`examples/01-*` through `examples/14-*`) builds and serves its own `js/wasm` client bundle automatically through [examples/internal/assets](internal/assets/assets.go), wiring `app.WithAssets(...)`, a Strict-CSP loader (`loader.<hash>.js` with `window.__FW_LOADER__` Web Worker support), SHA-384 SRI hashes, `wasm_exec.<hash>.js`, and `fw-manifest.json` into each example's gitignored `dist/` directory.
 
 ## Why `examples/internal/assets` Instead of `fw.json` + `//go:embed all:dist`
 
@@ -19,7 +19,7 @@ From the repository root:
 go run ./examples/01-counter/server
 ```
 
-Replace `01-counter` with any example directory (`01-counter` through `13-js-widget-wrappers`). On the first run (or after editing the example's Go source files), the server compiles `./examples/<dir>/client` for `GOOS=js GOARCH=wasm` into `./examples/<dir>/dist/` and starts serving on `http://localhost:8080` (`:8089` for `09-enterprise-1k-grid`).
+Replace `01-counter` with any example directory (`01-counter` through `14-islands-auto-derived`). On the first run (or after editing the example's Go source files), the server compiles `./examples/<dir>/client` for `GOOS=js GOARCH=wasm` into `./examples/<dir>/dist/` and starts serving on `http://localhost:8080` (`:8089` for `09-enterprise-1k-grid`).
 
 Examples also work from inside their directory:
 
@@ -40,11 +40,11 @@ go run ./server
 
 ## Headless Chromium Smoke Test
 
-`examples/smoke.mjs` uses zero-dependency Node.js + Chrome DevTools Protocol (`WebSocket`) to launch every example (01–13), verify the `Content-Security-Policy` header, confirm the `.wasm` client returns HTTP 200 (`application/wasm`) and hydrates, check for zero console errors and zero `securitypolicyviolation` events, and execute one real DOM interaction per example:
+`examples/smoke.mjs` uses zero-dependency Node.js + Chrome DevTools Protocol (`WebSocket`) to launch every example (01–14), verify the `Content-Security-Policy` header, confirm the `.wasm` client returns HTTP 200 (`application/wasm`) and hydrates, check for zero console errors and zero `securitypolicyviolation` events, and execute one real DOM interaction per example:
 
 ```powershell
-node examples/smoke.mjs          # run all 13 examples
-node examples/smoke.mjs 01 13    # run selected examples by prefix
+node examples/smoke.mjs          # run all 14 examples
+node examples/smoke.mjs 01 14    # run selected examples by prefix
 ```
 
 Set `FW_CHROME_BIN` if Chromium/Chrome/Edge is installed in a non-standard location.

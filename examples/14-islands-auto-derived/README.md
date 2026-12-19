@@ -38,9 +38,9 @@ Environment variables:
 
 ## Known issues at this commit
 
-Verified in headless Chromium via `node examples/smoke.mjs 14` after merging `fix/transition-lost-update`, `fix/csp-inline-style-bindings`, and `fix/auto-handoff-island-hydration`:
+None. `node examples/smoke.mjs 14` passes in headless Chromium, and that check is a hard failure.
 
-1. **The `cart-counter` island still does not mount** via `app.MountIslands` (fix still in progress on `fix/auto-handoff-island-hydration`). The `+`, `-`, and `Reset` buttons do not appear in the DOM; this check is marked as `KNOWN_FAIL` in `examples/smoke.mjs`.
+The `cart-counter` island mounts from the app's `WithOnMount` hook (`mountCartIslands` in `ui.go`). `app.Mount` blocks, so calling `app.MountIslands` after it never ran. The smoke test verifies that `+` and `-` change the count and that `Reset` restores it to `0`.
 
 Previously reported Chromium issues that are now **fixed**:
 - Auto bridge click hijacking inside `<form data-fw-action>` (search box now focuses and filters locally).
@@ -48,6 +48,7 @@ Previously reported Chromium issues that are now **fixed**:
 - CSP inline-style violation from `css.BindPx` leaving the virtual list at height `0`.
 - `rx.Transition` dropping earlier queued transitions (both `SetQuery` and `SetSort` now use `rx.Transition`).
 - `h.Static` wrapper workaround around the island placeholder (removed).
+- The `cart-counter` island never mounted because `app.MountIslands` ran after the blocking `Mount` call (fixed by mounting from `WithOnMount`).
 
 ## Verify
 
