@@ -268,3 +268,115 @@ func TestDerivedListSortKeyChangeAllocCeiling(t *testing.T) {
 	}
 	t.Logf("100k sort-key change allocs/run = %.1f (ceiling %d)", allocs, maxAllocs)
 }
+
+// TestDerivedListSortStabilityExhaustive verifies that NewDerivedList's buffered index
+// merge sort matches slices.SortStableFunc exactly across boundary lengths (odd/even
+// merge pass counts), duplicate keys, already-sorted, and reverse-sorted inputs.
+func TestDerivedListSortStabilityExhaustive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		n     int
+		score func(i int) int
+	}{
+		{name: "len0", n: 0, score: func(i int) int { return i }},
+		{name: "len1", n: 1, score: func(i int) int { return i }},
+		{name: "len23_below_block", n: 23, score: func(i int) int { return (i * 17) % 5 }},
+		{name: "len24_exact_block", n: 24, score: func(i int) int { return (i * 17) % 5 }},
+		{name: "len25_one_merge_pass", n: 25, score: func(i int) int { return (i * 17) % 5 }},
+		{name: "len48_one_merge_pass_exact", n: 48, score: func(i int) int { return 48 - i }},
+		{name: "len49_two_merge_passes", n: 49, score: func(i int) int { return (i * 31) % 7 }},
+		{name: "len100_three_merge_passes_odd", n: 100, score: func(i int) int { return (i * 7919) % 13 }},
+		{name: "len200_four_merge_passes_even", n: 200, score: func(i int) int { return (i * 7919) % 19 }},
+		{name: "len1000_all_equal", n: 1000, score: func(int) int { return 42 }},
+		{name: "len1000_already_sorted", n: 1000, score: func(i int) int { return i / 3 }},
+		{name: "len1000_reverse_sorted", n: 1000, score: func(i int) int { return 1000 - i }},
+		{name: "len4097_pseudorandom_dups", n: 4097, score: func(i int) int { return (i*48271 + 17) % 101 }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
+
+			items := make([]derivedRow, tc.n)
+			for i := range tc.n {
+				items[i] = derivedRow{ID: i + 1, Score: tc.score(i)}
+			}
+			want := slices.Clone(items)
+			slices.SortStableFunc(want, func(a, b derivedRow) int {
+				return cmp.Compare(a.Score, b.Score)
+			})
+			wantKeys := make([]int, len(want))
+			for i, r := range want {
+				wantKeys[i] = r.ID
+			}
+
+			src := rx.NewKeyedList(items, func(r derivedRow) int { return r.ID })
+			derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+				Compare: func(a, b derivedRow) int {
+					return cmp.Compare(a.Score, b.Score)
+				},
+			})
+			gotKeys := derived.Keys(rx.Untracked())
+			if !slices.Equal(gotKeys, wantKeys) {
+				t.Fatalf("got keys (len %d) != slices.SortStableFunc order (first diff)", len(gotKeys))
+			}
+		})
+	}
+}
+
+// TestDerivedListFlushFallbackSingleNotification verifies that when flush() hits the
+// shift budget mid-batch after applying earlier moves, the fallback rebuild() runs
+// inside the same Batch so OrderVersion/ContentVersion fire once (glitch-free).
+func TestDerivedListFlushFallbackSingleNotification(t *testing.T) {
+	t.Parallel()
+
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	const total = 4096
+	items := make([]derivedRow, total)
+	for i := range total {
+		items[i] = derivedRow{ID: i, Score: i}
+	}
+	src := rx.NewKeyedList(items, func(r derivedRow) int { return r.ID })
+	derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+		Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
+	})
+
+	var orderNotifies atomic.Int64
+	var contentNotifies atomic.Int64
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		_ = derived.OrderVersion(tr)
+		orderNotifies.Add(1)
+	})
+	rx.WatchSync(ctx, func(tr *rx.Track) {
+		_ = derived.ContentVersion(tr)
+		contentNotifies.Add(1)
+	})
+
+	beforeOrder := orderNotifies.Load()
+	beforeContent := contentNotifies.Load()
+
+	// Move 50 keys full-span so the first move(s) execute before the 2*N shift budget
+	// trips and switches to rebuild(). Watchers must see exactly 1 atomic update.
+	rx.Batch(ctx, func() {
+		for j := range 50 {
+			score := total + j
+			if j&1 == 1 {
+				score = -j - 1
+			}
+			src.UpdateKey(j*79, func(r *derivedRow) { r.Score = score })
+		}
+	})
+
+	if got := orderNotifies.Load() - beforeOrder; got != 1 {
+		t.Fatalf("got %d OrderVersion notifications on fallback flush, want 1", got)
+	}
+	if got := contentNotifies.Load() - beforeContent; got != 1 {
+		t.Fatalf("got %d ContentVersion notifications on fallback flush, want 1", got)
+	}
+}
