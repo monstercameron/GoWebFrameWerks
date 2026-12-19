@@ -165,30 +165,34 @@ func (cp *compiledPattern) MatchString(s string) bool {
 	visited := make([]int, len(prog))
 	gen := 0
 
-	var addState func(dst *[]int, pc, pos, curGen int)
-	addState = func(dst *[]int, pc, pos, curGen int) {
+	// addState threads dst through its return value instead of taking *[]int:
+	// a pointer to the caller's slice header forced both headers to the heap
+	// on Go 1.25 (two extra allocations per match).
+	var addState func(dst []int, pc, pos, curGen int) []int
+	addState = func(dst []int, pc, pos, curGen int) []int {
 		if pc < 0 || pc >= len(prog) || visited[pc] == curGen {
-			return
+			return dst
 		}
 		visited[pc] = curGen
 		ins := prog[pc]
 		switch ins.op {
 		case opJump:
-			addState(dst, ins.out1, pos, curGen)
+			return addState(dst, ins.out1, pos, curGen)
 		case opSplit:
-			addState(dst, ins.out1, pos, curGen)
-			addState(dst, ins.out2, pos, curGen)
+			dst = addState(dst, ins.out1, pos, curGen)
+			return addState(dst, ins.out2, pos, curGen)
 		case opStart:
 			if pos == 0 {
-				addState(dst, pc+1, pos, curGen)
+				return addState(dst, pc+1, pos, curGen)
 			}
 		case opEnd:
 			if pos == n {
-				addState(dst, pc+1, pos, curGen)
+				return addState(dst, pc+1, pos, curGen)
 			}
 		default:
-			*dst = append(*dst, pc)
+			return append(dst, pc)
 		}
+		return dst
 	}
 
 	curr := make([]int, 0, 16)
@@ -200,7 +204,7 @@ func (cp *compiledPattern) MatchString(s string) bool {
 		for _, pc := range curr {
 			visited[pc] = gen
 		}
-		addState(&curr, 0, pos, gen)
+		curr = addState(curr, 0, pos, gen)
 
 		for _, pc := range curr {
 			if prog[pc].op == opMatch {
@@ -226,7 +230,7 @@ func (cp *compiledPattern) MatchString(s string) bool {
 				matched = ins.cc.match(r)
 			}
 			if matched {
-				addState(&next, pc+1, pos+1, gen)
+				next = addState(next, pc+1, pos+1, gen)
 			}
 		}
 		curr, next = next, curr[:0]
