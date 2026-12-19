@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://monstercameron.github.io/GoWebFrameWerks/"><strong>Live Showcase &amp; 11 Interactive Demos</strong></a> &middot;
   <a href="https://monstercameron.github.io/GoWebFrameWerks/scale/"><strong>Live Scaling Workbench</strong></a> &middot;
+  <a href="https://monstercameron.github.io/GoWebFrameWerks/restaurant/"><strong>Live Restaurant App</strong></a> &middot;
   <a href="docs/README.md"><strong>Documentation Hub</strong></a> &middot;
   <a href="docs/AVERAGE_APP.md"><strong>Average App Cheat Sheet</strong></a> &middot;
   <a href="docs/00-concepts.md"><strong>Core Concepts</strong></a> &middot;
@@ -25,7 +26,7 @@
 </p>
 
 <p align="center">
-  <code>v1.6.9</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.6.10</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -62,11 +63,11 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.6.9 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.6.9
+# Add GoWebFrameWerks v1.6.10 to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@v1.6.10
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.6.9
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.6.10
 ```
 
 ### 2. Scaffold and Run a New Project
@@ -191,7 +192,7 @@ Browse the structured documentation in [docs/README.md](docs/README.md), start w
 
 ## Live Showcase, Scaling Workbench & 12 Interactive Examples
 
-Try all 11 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFrameWerks/](https://monstercameron.github.io/GoWebFrameWerks/)**, or launch the standalone **[Scaling Workbench (`scale.wasm`)](https://monstercameron.github.io/GoWebFrameWerks/scale/)** demonstrating multi-binary area splitting, off-thread 100,000-row same-binary Web Worker queries (zero `COOP`/`COEP` required), virtualized list rendering, live Go Heap & Wasm Linear Memory telemetry, and Strict-CSP JS canvas widget interop. Inspect the source directly in this repository:
+Try all 11 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFrameWerks/](https://monstercameron.github.io/GoWebFrameWerks/)**, run a whole restaurant (floor plan, ordering, kitchen display and billing, in English or Arabic) in the **[restaurant app](https://monstercameron.github.io/GoWebFrameWerks/restaurant/)**, or launch the standalone **[Scaling Workbench (`scale.wasm`)](https://monstercameron.github.io/GoWebFrameWerks/scale/)** demonstrating multi-binary area splitting, off-thread 100,000-row same-binary Web Worker queries (zero `COOP`/`COEP` required), virtualized list rendering, live Go Heap & Wasm Linear Memory telemetry, and Strict-CSP JS canvas widget interop. Inspect the source directly in this repository:
 
 1. [01 — Minimal Counter](examples/01-counter/ui.go) — zero-bloat signals, memos, typed CSS
 2. [02 — Todo List with Typed CSS](examples/02-todo-typed-css/ui.go) — `KeyedList`, O(1) `Selector`, controlled inputs, `a11y`

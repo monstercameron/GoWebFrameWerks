@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Brasa · Restaurant demo · GoWebFrameWerks</title>
+  <meta name="description" content="A restaurant floor, ordering, kitchen display and billing app written in Go and compiled to WebAssembly with GoWebFrameWerks. Simulated service, tips, split bills, two-tab sync, English and Arabic.">
+  <meta name="theme-color" content="#14171A">
+  <link rel="icon" type="image/svg+xml" href="../assets/mark.svg">
+  <link rel="alternate icon" type="image/png" href="../assets/logo.png">
+  <link rel="stylesheet" href="../boot.css">
+  <script src="./wasm_exec.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div class="fw-boot">
+      <div class="fw-boot-stage">
+        <p class="fw-boot-status" id="fw-boot-status" role="status">Loading the restaurant app (app.wasm)</p>
+        <p><a href="../">Back to the GoWebFrameWerks showcase</a></p>
+      </div>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <script src="./boot.js"></script>
+</body>
+</html>

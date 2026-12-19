@@ -322,7 +322,7 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					return "Not measured yet"
 				})),
 				h.Div(titleCellStyle, css.Style(titleWideStyle), el("span", titleLabelStyle, "Read more"), h.Span(titleValueStyle, linkRowStyle,
-					extLink(docsURL, "Docs"), extLink(repoURL, "GitHub"), scaleLink(ctx, rc, textLinkStyle, "Scaling Workbench"))),
+					extLink(docsURL, "Docs"), extLink(repoURL, "GitHub"), extLink("./restaurant/", "Restaurant app"), scaleLink(ctx, rc, textLinkStyle, "Scaling Workbench"))),
 			),
 		)),
 	)

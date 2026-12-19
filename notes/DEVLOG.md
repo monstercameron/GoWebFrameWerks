@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.10 — A Restaurant on the Project Site (`2026-12-19`)
+
+- **A large app as a test bed.** The restaurant demo was built against the framework by an agent and sent back three times by a browser quality review (clipped tiles, a bill that changed state when viewed, a language switch that left English behind, Arabic digits mixed into prices). Its gaps became v1.6.9's fixes and issues #40 to #42.
+- **Static hosting needed hash routing.** The project site is served under `/GoWebFrameWerks/`, so the demo ships a second client entry with `router.WithHashMode()`. `fw export --target github-pages` could not be used: it writes root-absolute asset paths (#46).
+- **The site budget decides placement.** One footer link costs 1,730 bytes of site Wasm on Go 1.25.0; a home-page button as well cost 4.3 KB, more than the 2.7 KB left. The demo is linked from the footer and the README.
+
+---
+
 ## v1.6.9 — Demo-Found Gaps: Silent Render Failures, Stuck Exits (`2026-12-19`)
 
 - **A large demo app found what the test suite did not.** Six reports, all reproduced before fixing. The worst was a render panic giving a blank page with nothing in the console: the router only recovered panics on routes with an error layout, the client mount discarded `Render`'s error, and with no `WithOnError` the runtime reported nothing at all.

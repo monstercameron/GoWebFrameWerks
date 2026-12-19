@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.10] - 2026-12-19
+
+### Added
+- **Restaurant demo (`examples/15-restaurant`):** Brasa, a restaurant floor, ordering, kitchen and bar display, billing and reporting app with a simulated service: table states, seat-level ordering with notes and modifiers, courses, split bills, tips, discounts, a waitlist and reservations, undo and redo, two-tab sync, live English and Arabic (right to left), light and dark themes, and an end-to-end browser test. It runs with its Go server or as static files.
+- **The demo is live on the project site** at https://monstercameron.github.io/GoWebFrameWerks/restaurant/ (hash-routed static build, linked from the site footer and the README).
+
+No framework code or exported API change.
+
 ## [1.6.9] - 2026-12-19
 
 Fixes for problems found while building a large demo application.

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.9",
+  "currentVersion": "1.6.10",
   "versions": [
     {
       "version": "1.0.0",
@@ -3678,6 +3678,16 @@
       "version": "1.6.9",
       "date": "2026-12-19",
       "summary": "router/app: render panics and errors reach WithOnError; anim exits finish when an element cannot animate; Wasm SRI moves from the preload link to fw-wasm-sri; testkit navigation keeps providers; dev warning for i18n.T on plural keys. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.10",
+      "date": "2026-12-19",
+      "summary": "examples: restaurant demo (examples/15-restaurant), hosted on the project site at /restaurant/. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],
