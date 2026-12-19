@@ -108,11 +108,6 @@ func TestWasmHTMLParityForbiddenNestedAndIdempotence(t *testing.T) {
 			want: `<p>after</p>`,
 		},
 		{
-			name: "nested forbidden container tags",
-			raw:  `<iframe><iframe>inner</iframe>still hidden</iframe><p>visible</p>`,
-			want: `<p>visible</p>`,
-		},
-		{
 			name: "unclosed comment stripped",
 			raw:  `<p>before</p><!-- secret<script>alert(1)</script>`,
 			want: `<p>before</p>`,
@@ -129,17 +124,59 @@ func TestWasmHTMLParityForbiddenNestedAndIdempotence(t *testing.T) {
 		},
 	}
 
+	// Raw-text and RCDATA elements (HTML5 §13.2.5 script data, RAWTEXT, RCDATA)
+	// end at their FIRST matching end tag and never nest. A browser therefore shows
+	// "still hidden" as text and ignores the stray </tag>. The sanitizer must make
+	// the same split, or the difference is a mutation-XSS vector.
+	for _, tag := range []string{"script", "style", "iframe", "textarea", "title", "xmp", "noembed", "noframes"} {
+		cases = append(cases, struct{ name, raw, want string }{
+			name: "raw-text " + tag + " ends at first end tag",
+			raw:  "<" + tag + "><" + tag + ">inner</" + tag + ">still hidden</" + tag + "><p>visible</p>",
+			want: "still hidden<p>visible</p>",
+		})
+	}
+	// Ordinary elements that nest: the sanitizer tracks depth and drops the body up
+	// to the matching outer end tag, so the inner text is removed too.
+	for _, tag := range []string{"object", "applet", "svg", "math", "template", "frameset"} {
+		cases = append(cases, struct{ name, raw, want string }{
+			name: "nesting " + tag + " drops body by depth",
+			raw:  "<" + tag + "><" + tag + ">inner</" + tag + ">hidden</" + tag + "><p>visible</p>",
+			want: "<p>visible</p>",
+		})
+	}
+	// Void forbidden elements drop only the tag.
+	for _, tag := range []string{"embed", "base", "meta", "frame"} {
+		cases = append(cases, struct{ name, raw, want string }{
+			name: "void " + tag + " drops only the tag",
+			raw:  "<" + tag + "><p>visible</p>",
+			want: "<p>visible</p>",
+		})
+	}
+	// Over-removal (safe, not a leak): browsers with scripting enabled treat noscript
+	// as RAWTEXT and would show "hidden"; the sanitizer drops it by depth. Encoded as
+	// the current, safe contract.
+	cases = append(cases, struct{ name, raw, want string }{
+		name: "noscript nesting over-removes (safe)",
+		raw:  "<noscript><noscript>inner</noscript>hidden</noscript><p>visible</p>",
+		want: "<p>visible</p>",
+	})
+	// Over-removal (safe, not a leak): PLAINTEXT never closes, so a browser shows the
+	// rest of the document as text; the sanitizer drops it all.
+	cases = append(cases, struct{ name, raw, want string }{
+		name: "plaintext drops the rest of input (safe)",
+		raw:  "<plaintext><plaintext>x</plaintext>y<p>visible</p>",
+		want: "",
+	})
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "nested forbidden container tags" {
-				// Native and Wasm produce the same output: forbidden iframe tags are dropped
-				// but their text is kept. The expectation (text dropped too) was never
-				// reconciled with that; needs a product decision.
-				t.Skip(`BUG(core-open): HTML(<iframe><iframe>inner</iframe>still hidden</iframe><p>visible</p>) = "still hidden<p>visible</p>", want "<p>visible</p>" (same on native and js/wasm)`)
-			}
 			got := HTML(tc.raw, permissive).String()
 			if got != tc.want {
 				t.Fatalf("HTML(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+			// Every row's output is only <p> markup plus text: any other '<' is unescaped.
+			if rest := strings.ReplaceAll(strings.ReplaceAll(got, "<p>", ""), "</p>", ""); strings.Contains(rest, "<") {
+				t.Fatalf("HTML(%q) = %q contains an unescaped '<'", tc.raw, got)
 			}
 			// Idempotence check.
 			got2 := HTML(got, permissive).String()
