@@ -176,8 +176,11 @@ func (q *afterCommitQueue) run() {
 	afterCommitMu.Unlock()
 	rt.mu.Unlock()
 
+	// The queue is already detached, so a panicking callback must not drop the
+	// callbacks behind it: every item runs and the first panic is re-raised.
+	var pg panicGuard
 	if prev != nil {
-		prev()
+		pg.call(prev)
 	}
 	for _, it := range items {
 		if it.cancelled {
@@ -189,8 +192,9 @@ func (q *afterCommitQueue) run() {
 		if it.ctx != nil && it.ctx.Err() != nil {
 			continue
 		}
-		it.fn()
+		pg.call(it.fn)
 	}
+	pg.rethrow()
 }
 
 func cancelAfterCommitOwner(rt *Runtime, q *afterCommitQueue, o *Owner) {
