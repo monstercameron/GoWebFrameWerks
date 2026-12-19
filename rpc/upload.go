@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
@@ -42,7 +43,10 @@ func SanitizeFilename(name string) string {
 	var b strings.Builder
 	b.Grow(len(name))
 	for _, r := range name {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		// Strip C0/C1 control characters, DEL, and Unicode line/paragraph
+		// separators (U+2028, U+2029) to prevent log/header line-splitting
+		// and ensure single-pass idempotent trimming.
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == '\u2028' || r == '\u2029' {
 			continue
 		}
 		switch r {
@@ -53,19 +57,25 @@ func SanitizeFilename(name string) string {
 		}
 	}
 
-	cleaned := strings.Trim(strings.TrimSpace(b.String()), ". ")
+	// Trim dots and all Unicode whitespace together in one pass so leading or
+	// trailing dots wrapping Unicode spaces cannot break idempotency.
+	cleaned := strings.TrimFunc(b.String(), isFilenameTrimRune)
 	if cleaned == "" || cleaned == "." || cleaned == ".." {
 		return defaultUploadFilename
 	}
 
 	if len(cleaned) > maxUploadFilenameBytes {
 		cleaned = truncateFilenameUTF8(cleaned, maxUploadFilenameBytes)
-		cleaned = strings.Trim(cleaned, ". ")
+		cleaned = strings.TrimFunc(cleaned, isFilenameTrimRune)
 		if cleaned == "" || cleaned == "." || cleaned == ".." {
 			return defaultUploadFilename
 		}
 	}
 	return cleaned
+}
+
+func isFilenameTrimRune(r rune) bool {
+	return r == '.' || unicode.IsSpace(r)
 }
 
 func truncateFilenameUTF8(name string, maxBytes int) string {
@@ -75,7 +85,7 @@ func truncateFilenameUTF8(name string, maxBytes int) string {
 	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
 		ext := name[dot:]
 		if len(ext) > 1 && len(ext) <= 32 && len(ext) < maxBytes {
-			stem := strings.TrimRight(truncateUTF8Bytes(name[:dot], maxBytes-len(ext)), ". ")
+			stem := strings.TrimRightFunc(truncateUTF8Bytes(name[:dot], maxBytes-len(ext)), isFilenameTrimRune)
 			if stem != "" {
 				return stem + ext
 			}
