@@ -1593,12 +1593,19 @@ func isVoidHTMLTag(tag string) bool {
 	}
 }
 
-func writeNodeHTML(n *domNode, b *strings.Builder) {
+// writeNodeHTMLRaw serialises n. Text under script and style is written raw,
+// like app/ssr.go writeSafeRAWTEXT, so HTML() matches the server bytes; rawTag
+// is the enclosing RAWTEXT element tag ("script" or "style"), or "" outside one.
+func writeNodeHTMLRaw(n *domNode, b *strings.Builder, rawTag string) {
 	if n == nil {
 		return
 	}
 	switch n.kind {
 	case kindText:
+		if rawTag != "" {
+			writeRawTextBody(b, n.text, rawTag)
+			return
+		}
 		b.WriteString(html.EscapeString(n.text))
 	case kindComment:
 		b.WriteString("<!--")
@@ -1606,7 +1613,7 @@ func writeNodeHTML(n *domNode, b *strings.Builder) {
 		b.WriteString("-->")
 	case kindRoot, kindAnchor:
 		for _, c := range n.children {
-			writeNodeHTML(c, b)
+			writeNodeHTMLRaw(c, b, rawTag)
 		}
 	case kindElement:
 		b.WriteByte('<')
@@ -1647,8 +1654,12 @@ func writeNodeHTML(n *domNode, b *strings.Builder) {
 		if isVoidHTMLTag(n.tag) {
 			return
 		}
+		childRaw := ""
+		if n.tag == "script" || n.tag == "style" {
+			childRaw = n.tag
+		}
 		for _, c := range n.children {
-			writeNodeHTML(c, b)
+			writeNodeHTMLRaw(c, b, childRaw)
 		}
 		if n.tag == "textarea" && n.hasValue && len(n.children) == 0 {
 			b.WriteString(html.EscapeString(n.value))
@@ -1659,6 +1670,21 @@ func writeNodeHTML(n *domNode, b *strings.Builder) {
 	}
 }
 
+// writeRawTextBody writes script/style text without entity escaping, turning a
+// "</tag" breakout into "<\/tag" exactly as app/ssr.go writeSafeRAWTEXT does.
+func writeRawTextBody(b *strings.Builder, s, tag string) {
+	start := 0
+	for i := 0; i+2+len(tag) <= len(s); i++ {
+		if s[i] == '<' && s[i+1] == '/' && strings.EqualFold(s[i+2:i+2+len(tag)], tag) {
+			b.WriteString(s[start : i+1])
+			b.WriteByte('\\')
+			start = i + 1
+			i += 1 + len(tag)
+		}
+	}
+	b.WriteString(s[start:])
+}
+
 // HTML returns the serialized inner HTML of the mounted headless DOM.
 func (d *TestDOM) HTML() string {
 	if d == nil {
@@ -1667,7 +1693,7 @@ func (d *TestDOM) HTML() string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	var b strings.Builder
-	writeNodeHTML(d.root, &b)
+	writeNodeHTMLRaw(d.root, &b, "")
 	return b.String()
 }
 
