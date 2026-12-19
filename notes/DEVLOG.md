@@ -35,6 +35,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.5 — app Client Runtime Bug Fixes (Telemetry Scrubbing, Ingest Redaction, Reload Delay) (`2026-12-18`)
+
+- **Telemetry (`app/telemetry_scrub.go`, `app/telemetry_native.go`):** fixed telemetry scrubbing, ingest redaction and histVec defects.
+- **Update prompt (`app/update_prompt.go`):** fixed reload delay overflow.
+- **Tests:** `app/bugfix_runtime_test.go` and `app/bugfix_runtime_fuzz_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

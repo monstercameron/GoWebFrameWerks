@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.5] - 2026-12-18
+
+### Fixed
+- **Telemetry (`app/telemetry_scrub.go`, `app/telemetry_native.go`):** fixed telemetry scrubbing, ingest redaction and histVec defects.
+- **Update prompt (`app/update_prompt.go`):** fixed reload delay overflow.
+- **Tests:** `app/bugfix_runtime_test.go` and `app/bugfix_runtime_fuzz_test.go`.
+
 ## [1.3.4] - 2026-12-18
 
 ### Fixed
