@@ -40,7 +40,7 @@ func bugfixIssue20WHATWGScheme(u string) string {
 		switch {
 		case c == ':':
 			return strings.ToLower(u[:i])
-		case isASCIIAlphaNum(c), c == '+', c == '.':
+		case isASCIILetter(c), c >= '0' && c <= '9', c == '+', c == '-', c == '.':
 			continue
 		default:
 			return ""
@@ -80,6 +80,18 @@ func TestBugfixIssue20SrcsetFragmentAndNeighbours(t *testing.T) {
 		{name: "tab inside scheme", raw: "java\tscript:x", want: ""},
 		{name: "newline inside scheme", raw: "java\nscript:x", want: ""},
 		{name: "blocked scheme as second candidate", raw: "a.png 1x, java\tscript: 2x", want: "a.png 1x"},
+		{name: "hyphenated scheme", raw: "ms-settings:x", want: ""},
+		{name: "hyphenated scheme as second candidate", raw: "a.png 1x, ms-settings:x 2x", want: "a.png 1x"},
+		{name: "hyphenated javascript-like scheme", raw: "x-javascript:x", want: ""},
+		{name: "hyphenated javascript-like scheme as second candidate", raw: "a.png 1x, x-javascript:x 2x", want: "a.png 1x"},
+		{name: "view-source scheme", raw: "view-source:http://a", want: ""},
+		{name: "view-source scheme as second candidate", raw: "a.png 1x, view-source:http://a 2x", want: "a.png 1x"},
+		{name: "scheme ending in hyphen", raw: "a-:x", want: ""},
+		{name: "scheme ending in hyphen as second candidate", raw: "a.png 1x, a-:x 2x", want: "a.png 1x"},
+		{name: "scheme starting with hyphen is not a scheme", raw: "-a:x", want: ""},
+		{name: "scheme starting with hyphen as second candidate", raw: "a.png 1x, -a:x 2x", want: "a.png 1x"},
+		{name: "space inside scheme", raw: "a b:x", want: ""},
+		{name: "space inside scheme as second candidate", raw: "a.png 1x, a b:x 2x", want: "a.png 1x"},
 		{name: "tab in fragment is dropped", raw: "#java\tscript:x", want: ""},
 		{name: "NUL in fragment is kept", raw: "#x\x00javascript:", want: "#x\x00javascript:"},
 	}
@@ -118,6 +130,12 @@ func TestBugfixIssue20URLNeighbours(t *testing.T) {
 		{name: "leading space", raw: " javascript:x", want: "about:blank", wantOK: false},
 		{name: "tab in scheme", raw: "java\tscript:x", want: "about:blank", wantOK: false},
 		{name: "mixed case", raw: "JAVASCRIPT:x", want: "about:blank", wantOK: false},
+		{name: "hyphenated scheme", raw: "ms-settings:x", want: "about:blank", wantOK: false},
+		{name: "hyphenated javascript-like scheme", raw: "x-javascript:x", want: "about:blank", wantOK: false},
+		{name: "view-source scheme", raw: "view-source:http://a", want: "about:blank", wantOK: false},
+		{name: "scheme ending in hyphen", raw: "a-:x", want: "about:blank", wantOK: false},
+		{name: "scheme starting with hyphen", raw: "-a:x", want: "about:blank", wantOK: false},
+		{name: "space inside scheme", raw: "a b:x", want: "about:blank", wantOK: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,6 +168,12 @@ func TestBugfixIssue20WHATWGScheme(t *testing.T) {
 		{name: "leading space trimmed", in: "  vbscript:x", want: "vbscript"},
 		{name: "control inside scheme is not a scheme", in: "java\x01script:x", want: ""},
 		{name: "digit first is not a scheme", in: "1javascript:x", want: ""},
+		{name: "hyphenated scheme", in: "ms-settings:x", want: "ms-settings"},
+		{name: "hyphenated javascript-like scheme", in: "x-javascript:x", want: "x-javascript"},
+		{name: "view-source scheme", in: "view-source:http://a", want: "view-source"},
+		{name: "scheme ending in hyphen", in: "a-:x", want: "a-"},
+		{name: "scheme starting with hyphen", in: "-a:x", want: ""},
+		{name: "space inside scheme", in: "a b:x", want: ""},
 		{name: "empty", in: "", want: ""},
 	}
 	for _, tc := range tests {
