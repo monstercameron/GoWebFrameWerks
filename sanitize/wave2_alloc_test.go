@@ -3,9 +3,14 @@ package sanitize
 import (
 	"strings"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 func TestWave2AllocURL(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	cases := []struct {
 		name      string
 		input     string
@@ -111,6 +116,9 @@ func TestWave2AllocURL(t *testing.T) {
 }
 
 func TestWave2AllocAttrChecks(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	urlCases := []struct {
 		name      string
 		attr      string
@@ -171,6 +179,9 @@ func TestWave2AllocAttrChecks(t *testing.T) {
 }
 
 func TestWave2AllocSrcsetAndHTML(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	t.Run("Srcset/two_safe_candidates", func(t *testing.T) {
 		in := "https://example.com/a.png 1x, https://example.com/b.png 2x"
 		want := in
@@ -251,6 +262,9 @@ func TestWave2AllocSrcsetAndHTML(t *testing.T) {
 }
 
 func TestWave2AllocHTMLScaling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	policy := DefaultPolicy()
 	sizes := []int{10, 100, 1000}
 	allocsBySize := make(map[int]float64, len(sizes))

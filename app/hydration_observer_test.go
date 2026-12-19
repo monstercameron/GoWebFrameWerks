@@ -5,9 +5,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 func TestHydrationFallbackObserverZeroAllocsWhenNil(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	restore := SetHydrationFallbackObserver(nil)
 	defer restore()
 

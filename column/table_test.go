@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -310,7 +311,7 @@ func TestFilterSortAndSum(t *testing.T) {
 			return active.Get(row)
 		})
 	})
-	if allocs != 0 {
+	if !racedetect.Enabled && allocs != 0 {
 		t.Fatalf("FilterIndices allocs = %v, want 0", allocs)
 	}
 	wantActive := []int{0, 2, 3, 4}

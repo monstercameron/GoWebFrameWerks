@@ -3,9 +3,14 @@ package css
 import (
 	"strconv"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 func TestWave2AllocValidatorsAndEscape(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	cases := []struct {
 		name      string
 		fn        func()
@@ -96,6 +101,9 @@ func TestWave2AllocValidatorsAndEscape(t *testing.T) {
 }
 
 func TestWave2AllocStyleAndMerge(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	s1 := Style(Padding(Px(8)), Bg("#ffffff"))
 	s2 := Style(Color("#111827"), Radius(Px(6)))
 	s3 := Style(Hover(Bg("#f1f5f9")), Padding(Px(12)))
@@ -228,6 +236,9 @@ func assertNonEmpty(t *testing.T, s string) {
 }
 
 func TestWave2AllocResponsiveSortScaling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	sizes := []int{4, 16, 32}
 	for _, n := range sizes {
 		rules := make([]Rule, n)

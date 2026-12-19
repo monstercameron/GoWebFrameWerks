@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 func resetWave2ClassCache(t *testing.T) {
@@ -18,6 +20,9 @@ func resetWave2ClassCache(t *testing.T) {
 }
 
 func TestWave2AllocClassCache(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	const sample = "flex items-center gap-2 p-4 bg-blue-600 text-white rounded-md"
 
 	t.Run("cache_hit", func(t *testing.T) {
@@ -83,6 +88,9 @@ func TestWave2AllocClassCache(t *testing.T) {
 }
 
 func TestWave2AllocParseAndLookup(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	cases := []struct {
 		name      string
 		fn        func()

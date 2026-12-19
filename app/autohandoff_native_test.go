@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -215,6 +216,9 @@ func TestAutoHandoffParseHydrationScopeKey(t *testing.T) {
 }
 
 func TestAutoHandoffBoundaryHelpersZeroAllocs(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	num := rx.New(1)
 	islandEl := Island("counter", IslandLoad, "n=1",
 		h.Div(

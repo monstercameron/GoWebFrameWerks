@@ -5,11 +5,15 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
 func TestWave2AllocElementsAndAttrs(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	noop := func() {}
 	sigStr := rx.New("hello")
 	sigInt := rx.New(42)
@@ -222,6 +226,9 @@ func assertNilItem(t *testing.T, it Item) {
 }
 
 func TestWave2AllocTableTreeScaling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	sizes := []int{10, 100, 1000}
 	allocsPerRow := make(map[int]float64, len(sizes))
 

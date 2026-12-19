@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 func wave2NoopPage(context.Context, *Context) h.Node { return h.None() }
@@ -50,6 +51,9 @@ func buildWave2Mux(n int) (m *Mux, staticFirst, staticLast, paramLast, wildPath,
 }
 
 func TestWave2AllocRouterHelpers(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	cases := []struct {
 		name      string
 		fn        func()
@@ -125,6 +129,9 @@ func TestWave2AllocRouterHelpers(t *testing.T) {
 }
 
 func TestWave2AllocMatchScaling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	sizes := []int{10, 100, 1000}
 
 	for _, n := range sizes {
@@ -176,6 +183,9 @@ func TestWave2AllocMatchScaling(t *testing.T) {
 }
 
 func TestWave2AllocOverlappingCatchAll(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	// Verify whether a catch-all /{rest...} registered first causes extra
 	// discarded param allocations when a more-specific static route matches.
 	m := New()
@@ -273,6 +283,9 @@ func TestWave2RouterMatchScalingRatios(t *testing.T) {
 }
 
 func TestWave2AllocResolve(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	m, _, staticLast, paramLast, wildPath, missPath := buildWave2Mux(100)
 	ctx := context.Background()
 	cases := []struct {

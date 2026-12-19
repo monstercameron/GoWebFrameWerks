@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -262,6 +263,9 @@ func TestKeyedListAppendAtomicValidation(t *testing.T) {
 }
 
 func TestKeyedListContentVersionZeroCopyTracking(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	ctx, root := rx.NewRootContext(context.Background())
 	defer root.Dispose()
 
@@ -354,6 +358,9 @@ func BenchmarkKeyedList1000SingleUpdate(b *testing.B) {
 }
 
 func TestKeyedListSetAllZeroAllocPermutationAndMapReuse(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	ctx, root := rx.NewRootContext(context.Background())
 	defer root.Dispose()
 
