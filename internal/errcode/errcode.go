@@ -22,6 +22,10 @@ const (
 	ParallelWorkerDied  Code = "FW-PARALLEL-WORKER-DIED"
 	ParallelCOIRequired Code = "FW-PARALLEL-COI-REQUIRED"
 	ParallelFallback    Code = "FW-PARALLEL-FALLBACK"
+	// ParallelFallbackAlias is the spelling the worker-pool trace marker has always
+	// emitted for ParallelFallback; it is kept as a second code string so existing
+	// trace consumers keep matching. Both names describe the same condition.
+	ParallelFallbackAlias Code = "FW-PAR-FALLBACK"
 
 	// Hydration & SSR (app)
 	HydrateMismatch    Code = "FW-HYDRATE-MISMATCH"
@@ -75,6 +79,10 @@ const (
 	AppInvalidConfig Code = "FW-APP-INVALID-CONFIG"
 	RouterNotFound   Code = "FW-ROUTER-NOT-FOUND"
 	ParallelNoCodec  Code = "FW-PARALLEL-NO-CODEC"
+	AppMaintenance   Code = "FW-APP-MAINTENANCE"
+
+	// Performance diagnostics (devtools)
+	PerfHeapBudget Code = "FW-PERF-HEAP-BUDGET"
 
 	// Validation (validate)
 	ValidatePattern Code = "FW-VALIDATE-PATTERN"
@@ -105,6 +113,7 @@ var catalog = []Spec{
 	{ParallelWorkerDied, "parallel", "Parallel worker crashed or terminated unexpectedly", "Check worker panic logs; the pool restarts crashed workers automatically.", true, "always-error"},
 	{ParallelCOIRequired, "parallel", "SharedArrayBuffer requires cross-origin isolation", "Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable).", true, "always-error"},
 	{ParallelFallback, "parallel", "Parallel pool fell back from Web Workers to main-thread goroutines", "Load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution.", true, "always-error"},
+	{ParallelFallbackAlias, "par", "Alias of FW-PARALLEL-FALLBACK emitted by the worker-pool trace marker", "Same as FW-PARALLEL-FALLBACK: load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution.", true, "always-error"},
 	{ParallelNoCodec, "parallel", "Parallel task payload requires WithCodec for wire round-trip", "Pass parallel.WithCodec(...) on Define / DefineStream for non-primitive payloads.", true, "always-error"},
 
 	{HydrateMismatch, "hydrate", "SSR DOM did not match client hydration tree", "Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount.", true, "always-error"},
@@ -151,6 +160,9 @@ var catalog = []Spec{
 
 	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true, "always-error"},
 	{TWInvalidToken, "tw", "Unknown or malformed Tailwind-style utility token", "Use a supported utility or variant, or fix the token syntax passed to tw.Parse.", true, "always-error"},
+
+	{AppMaintenance, "app", "Write rejected while the app is in read-only maintenance mode", "Retry after the Retry-After interval; maintenance ends when the WithMaintenanceMode predicate returns false.", true, "always-error"},
+	{PerfHeapBudget, "perf", "Heap high-water mark exceeded the devtools.HeapBudgetConfig threshold", "Move large datasets to IndexedDB or Web Workers, or raise HeapBudgetConfig.WarnBytes.", true, "always-error"},
 }
 
 // All returns a copy of the complete canonical error catalog.

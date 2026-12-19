@@ -6,6 +6,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | --- | --- | --- | --- | --- | --- |
 | `FW-APP-BLOCKING-HANDLER` | `app` | false | Blocking async or Promise call inside synchronous DOM event handler | Move async work or Promise awaits into app.Go(ctx, fn) or rx.Action instead of blocking inside a synchronous DOM event callback. | `dev-panic-prod-skip` |
 | `FW-APP-INVALID-CONFIG` | `app` | false | Invalid application configuration | Fix the invalid option or argument passed to app.New or runtime setup. | `always-panic` |
+| `FW-APP-MAINTENANCE` | `app` | true | Write rejected while the app is in read-only maintenance mode | Retry after the Retry-After interval; maintenance ends when the WithMaintenanceMode predicate returns false. | `always-error` |
 | `FW-BUILD-TINYGO-SCHEDULER` | `build` | false | TinyGo -scheduler=none incompatible with async packages | Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports. | `always-error` |
 | `FW-BUILD-TYPE` | `build` | true | Go type or compilation error | Inspect the reported file:line and hint. | `always-error` |
 | `FW-CONC-LEAK` | `conc` | true | Leaked reactive Owner, JS listener, worker, or goroutine detected | Ensure async resources attach to component ctx and release on disposal. | `always-error` |
@@ -17,12 +18,14 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-HYDRATE-VERSION-SKEW` | `hydrate` | true | SSR build hash differs from loaded Wasm binary | Falling back to clean CSR mount; reload page to sync client and server versions. | `always-error` |
 | `FW-MCP-AMBIGUOUS-TARGET` | `mcp` | true | Ambiguous Go AST edit target | Specify explicit file paths in fw.json targets. | `always-error` |
 | `FW-MCP-AST-VERIFY` | `mcp` | true | Generated Go AST edit failed type verification | Review the dryRun diff and fix target types. | `always-error` |
+| `FW-PAR-FALLBACK` | `par` | true | Alias of FW-PARALLEL-FALLBACK emitted by the worker-pool trace marker | Same as FW-PARALLEL-FALLBACK: load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution. | `always-error` |
 | `FW-PARALLEL-COI-REQUIRED` | `parallel` | true | SharedArrayBuffer requires cross-origin isolation | Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable). | `always-error` |
 | `FW-PARALLEL-DUP-TASK` | `parallel` | false | Duplicate or invalid parallel task name | Use a unique valid task identifier in parallel.Define / DefineStream. | `always-panic` |
 | `FW-PARALLEL-FALLBACK` | `parallel` | true | Parallel pool fell back from Web Workers to main-thread goroutines | Load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution. | `always-error` |
 | `FW-PARALLEL-NO-CODEC` | `parallel` | true | Parallel task payload requires WithCodec for wire round-trip | Pass parallel.WithCodec(...) on Define / DefineStream for non-primitive payloads. | `always-error` |
 | `FW-PARALLEL-NO-POOL` | `parallel` | false | Worker booted without an app.ParallelRunner | Register app.WithParallel(parallel.NewPool(reg)) in app.New. | `always-error` |
 | `FW-PARALLEL-WORKER-DIED` | `parallel` | true | Parallel worker crashed or terminated unexpectedly | Check worker panic logs; the pool restarts crashed workers automatically. | `always-error` |
+| `FW-PERF-HEAP-BUDGET` | `perf` | true | Heap high-water mark exceeded the devtools.HeapBudgetConfig threshold | Move large datasets to IndexedDB or Web Workers, or raise HeapBudgetConfig.WarnBytes. | `always-error` |
 | `FW-ROUTER-CONFLICT` | `router` | false | Conflicting route patterns in router.Mux | Disambiguate overlapping route patterns following Go net/http.ServeMux precedence. | `always-panic` |
 | `FW-ROUTER-HASH-WITH-SSR` | `router` | false | router.WithHashMode cannot be combined with SSR | Use History mode for SSR or set ssrMode to csr for Hash mode. | `always-error` |
 | `FW-ROUTER-NOT-FOUND` | `router` | true | No route matched request path | Register mux.NotFound(...) to customize the 404 response. | `always-error` |

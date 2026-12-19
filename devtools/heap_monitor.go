@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 const (
@@ -20,7 +21,7 @@ const (
 
 	// HeapBudgetWarningCode is the canonical diagnostic code emitted when heap
 	// growth crosses a monitored budget threshold.
-	HeapBudgetWarningCode = "FW-PERF-HEAP-BUDGET"
+	HeapBudgetWarningCode = string(errcode.PerfHeapBudget)
 
 	// HeapBudgetWarningAdvice explains why Wasm linear memory must be budgeted
 	// and how to offload large datasets.

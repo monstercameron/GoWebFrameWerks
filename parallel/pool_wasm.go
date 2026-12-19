@@ -243,7 +243,7 @@ func NewPool(reg *Registry, opts ...PoolOption) *Pool {
 
 func (p *Pool) warnFallback(reason string) {
 	if devhook.Enabled {
-		devhook.TraceMarker("Workers", "FW-PAR-FALLBACK", "error", reason)
+		devhook.TraceMarker("Workers", string(errcode.ParallelFallbackAlias), "error", reason)
 	}
 	if isProduction {
 		return
