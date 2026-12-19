@@ -998,6 +998,11 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 	if !isValidHTMLTag(el.Tag) {
 		return
 	}
+	// A nested <script>/<style> inside a script or style raw-text element would
+	// terminate the outer element at its own end tag, so it is never rendered.
+	if r.rawTextTag != "" && rawTextElementTag(el.Tag) != "" {
+		return
+	}
 	var (
 		attrs        []renderedAttr
 		classes      []string
@@ -1013,6 +1018,10 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		if !isValidHTMLAttrName(name) {
 			return
 		}
+		// Inline style attributes violate the strict CSP; styling goes through css.
+		if strings.EqualFold(name, "style") {
+			return
+		}
 		if strings.EqualFold(name, "class") {
 			if val != "" {
 				classes = append(classes, val)
@@ -1020,7 +1029,8 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			return
 		}
 		for i := range attrs {
-			if attrs[i].name == name {
+			// HTML attribute names are case-insensitive, so TITLE overrides title.
+			if strings.EqualFold(attrs[i].name, name) {
 				attrs[i].value = val
 				attrs[i].isBool = isBool
 				attrs[i].present = present
@@ -1051,6 +1061,10 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 					val, _ = sanitize.URL(val)
 				}
 			}
+			// Animation values are not URL attributes, so BypassURLSanitize never exempts them.
+			if isSVGAnimFastAttr(it.Name) {
+				val = sanitizeFastSVGAnimValue(it.Name, val)
+			}
 			appendAttr(it.Name, val, it.Bool, it.Set)
 
 		case view.DynamicAttr:
@@ -1069,6 +1083,8 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 				}
 			} else if sanitize.IsURLAttr(it.Name) {
 				val, _ = sanitize.URL(val)
+			} else if isSVGAnimFastAttr(it.Name) {
+				val = sanitizeFastSVGAnimValue(it.Name, val)
 			}
 			appendAttr(it.Name, val, false, val != "")
 
