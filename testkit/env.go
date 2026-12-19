@@ -292,9 +292,32 @@ func (e *Env) AssertNoLeaks() {
 		e.t.Fatalf("testkit: leaked %d active frame scheduler subscriber(s)", leakedFrames)
 	}
 
-	if prof := pprof.Lookup("goroutineleak"); prof != nil && prof.Count() > 0 {
+	if prof := pprof.Lookup("goroutineleak"); prof != nil {
 		var buf bytes.Buffer
-		_ = prof.WriteTo(&buf, 2)
-		e.t.Fatalf("testkit: detected %d leaked goroutine(s):\n%s", prof.Count(), buf.String())
+		// WriteTo triggers runtime_goroutineLeakGC(); prof.Count() alone does not.
+		// debug=1 writes only leaked goroutine stacks (debug=2 dumps all goroutines).
+		if err := prof.WriteTo(&buf, 1); err == nil {
+			if count := parseGoroutineLeakTotal(buf.Bytes()); count > 0 {
+				e.t.Fatalf("testkit: detected %d leaked goroutine(s):\n%s", count, buf.String())
+			}
+		}
 	}
+}
+
+func parseGoroutineLeakTotal(b []byte) int {
+	const prefix = "goroutineleak profile: total "
+	if !bytes.HasPrefix(b, []byte(prefix)) {
+		return 0
+	}
+	n := 0
+	for _, c := range b[len(prefix):] {
+		if c == '\n' || c == '\r' || c == ' ' {
+			break
+		}
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
 }
