@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.4 — Two Scheduler-Dependent Tests Made Deterministic (`2026-12-19`)
+
+- **The race job only runs on Linux, and this machine cannot run it.** `windows/arm64` has no race detector, so the local gate runs the suite without `-race`. Both failures needed the Linux runner's scheduling to show up: a lost wake-up in an `rpc` middleware test (non-blocking send, unbuffered channel, receiver not there yet) and an `rx` example whose expected output assumed the main goroutine prints before a zero-delay timer goroutine runs. Neither is a framework bug. Eleven other tests in the tree use the same "non-blocking signal" idiom; all of them already use a buffered channel.
+- **Reading CI is now part of landing a release**, not something done after the next one is under way: v1.6.1 and v1.6.2 both went out with this job red.
+
+---
+
 ## v1.6.3 — Backlog Fixes Across rpc, pwa, replay, content and the CLI (`2026-12-19`)
 
 - **One agent, two rounds, 26 commits against issues #9, #10, #13, #14 and #15.** Each fix came with a regression test in a `bugfix_issue<N>_*_test.go` file, most of them run against the old code first to see them fail. The fixes are small and local: a missing nil or type check, a comparison that `NaN` slips through, a case-sensitive trim after a case-insensitive test, an error dropped on the floor.

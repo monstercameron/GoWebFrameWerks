@@ -255,7 +255,9 @@ func TestConcurrencyLimiterLoadSheddingAndQueue(t *testing.T) {
 
 	// 3. Middleware integration.
 	reg := NewRegistry()
-	started := make(chan struct{})
+	// Buffered: the handler signals with a non-blocking send, which would be
+	// dropped (and the test would wait forever) if it ran before the receive.
+	started := make(chan struct{}, 1)
 	unblock := make(chan struct{})
 	q := Query[string, string](reg, "ls.work")
 	Handle(reg, q, func(_ context.Context, in string) (string, error) {

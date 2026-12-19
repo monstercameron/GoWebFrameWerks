@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.4] - 2026-12-19
+
+### Fixed
+- **Tests (`rpc/traffic_test.go`, `rx/wave2_example_test.go`):** two tests depended on goroutine scheduling and failed the Linux race job in CI since v1.6.1. `TestConcurrencyLimiterLoadSheddingAndQueue` signalled "handler started" with a non-blocking send on an unbuffered channel, so the signal was lost when the handler ran before the test reached its receive and the test waited until the 10 minute timeout; the channel is buffered now. `ExampleTransition` printed the "immediate" state while the transition could already be running on another goroutine; the example holds the transition back until that line has printed.
+
+No framework code changed. No exported API change.
+
 ## [1.6.3] - 2026-12-19
 
 ### Fixed

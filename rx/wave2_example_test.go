@@ -635,11 +635,17 @@ func ExampleTransition() {
 		}
 	})
 
+	// The transition runs later, on another goroutine on native builds. The
+	// gate holds it back until the line below has printed, so the output order
+	// does not depend on the scheduler.
+	gate := make(chan struct{})
 	rx.Transition(tCtx, func() {
+		<-gate
 		tab.Set("analytics")
 	})
 
 	fmt.Println("immediate:", tab.Peek(), rx.TransitionPending(tCtx)(rx.Untracked()))
+	close(gate)
 	<-done
 	// Output:
 	// immediate: overview true
