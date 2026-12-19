@@ -1508,11 +1508,22 @@ func (d *TestDOM) portalTarget(parent *domNode, selector string) *domNode {
 	if selector == "" || selector == "body" {
 		return d.root
 	}
+	d.requireSupportedPortalSelector(selector)
 	if found := d.findSelectorFrom(parent, selector); found != nil {
 		return found
 	}
 	d.t.Logf("testkit: h.Portal target %q not found; rendering into body", selector)
 	return d.root
+}
+
+// requireSupportedPortalSelector fails the test when a portal selector uses
+// syntax the testkit matcher cannot evaluate. Such a selector would match
+// nothing and the portal would render into the root without any signal.
+func (d *TestDOM) requireSupportedPortalSelector(selector string) {
+	if supportedSelector(selector) {
+		return
+	}
+	d.t.Errorf("testkit: h.Portal target %q uses a selector testkit cannot resolve; supported are tags, *, #id, .class, [attr], [attr=value], compounds of these, and descendant or child combinators", selector)
 }
 
 // findSelectorFrom returns the first element matching selector, searching d's
@@ -1975,13 +1986,13 @@ func matchSelectorOrRole(n *domNode, q string) bool {
 	}
 	if strings.ContainsRune(q, ',') {
 		for _, part := range strings.Split(q, ",") {
-			if matchSimpleCSS(n, strings.TrimSpace(part)) {
+			if matchComplexCSS(n, strings.TrimSpace(part)) {
 				return true
 			}
 		}
 		return false
 	}
-	return matchSimpleCSS(n, q)
+	return matchComplexCSS(n, q)
 }
 
 func matchSimpleCSS(n *domNode, q string) bool {

@@ -902,6 +902,7 @@ func (hy *hydrator) hydratePortal(ctx context.Context, n *view.PortalNode) {
 	}
 	target := hy.dom.root
 	if n.TargetSelector != "" && n.TargetSelector != "body" {
+		hy.dom.requireSupportedPortalSelector(n.TargetSelector)
 		if found := hy.dom.findSelectorFrom(nil, n.TargetSelector); found != nil {
 			target = found
 		} else if hy.docRoot != nil {
