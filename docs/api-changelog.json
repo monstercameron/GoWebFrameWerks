@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.2",
+  "currentVersion": "1.3.3",
   "versions": [
     {
       "version": "1.0.0",
@@ -1048,6 +1048,16 @@
       "version": "1.3.2",
       "date": "2026-12-18",
       "summary": "rx: Transition callbacks are queued in FIFO batch order so updates are no longer dropped; Transition tests moved to testing/synctest. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.3.3",
+      "date": "2026-12-18",
+      "summary": "rx: DerivedList performance and correctness fixes with stall-guard benchmarks; keyed_list.go split into focused files. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

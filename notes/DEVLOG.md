@@ -18,6 +18,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.3 — rx DerivedList Performance Fixes, Stall-Guard Benchmarks & keyed_list.go Split (`2026-12-18`)
+
+- **DerivedList fixes (`rx/derived_list.go`):** preserve values on the DerivedList fallback rebuild and bound flush shifts; eliminate the FilterChange Wasm regression, speed up ClearFilter, and guard stale row handles.
+- **Sorting (`rx/derived_sort.go`):** buffered index merge sort, pre-sized filter scratch, coalesced fallback flush, and an O(N+k log k) sorted flush merge with KeyedList row pooling.
+- **Refactor:** split `rx/keyed_list.go` into core, `rx/keyed_list_rows.go`, `rx/keyed_list_bulk.go` and `rx/keyed_list_ops.go`.
+- **Tests:** stall-guard benchmarks in `rx/derived_list_bench_test.go`, plus `rx/derived_list_merge_internal_test.go` and `rx/derived_list_regression_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

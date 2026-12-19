@@ -2,11 +2,16 @@ package rx
 
 import (
 	"context"
-	"slices"
 	"time"
 )
 
-const maxDerivedIncrementalKeys = 1024
+const (
+	maxDerivedIncrementalKeys = 1024
+	// minDerivedShiftBudgetLen is the derived length at or above which multi-key
+	// flush() bounds cumulative O(N) MoveKey/InsertAt/RemoveKey shifts before
+	// switching to the O(N + k log k) partial merge (sorted) or full rebuild (unsorted).
+	minDerivedShiftBudgetLen = 64
+)
 
 // RebuildStats reports timing and item counts for a DerivedList rebuild or incremental flush.
 type RebuildStats struct {
@@ -23,8 +28,13 @@ type DerivedListOptions[T any] struct {
 	// Less optionally defines the sort order (returning true when a precedes b).
 	// Ignored when Compare is non-nil.
 	Less func(a, b T) bool
-	// Compare optionally defines a three-way comparator (<0, 0, >0) passed directly
-	// to slices.SortStableFunc (preferred over Less for zero-overhead Wasm sorting).
+	// Compare optionally defines a three-way comparator (<0, 0, >0) for stable
+	// pointer-free index sorting (preferred over Less for zero-overhead Wasm sorting).
+	//
+	// When the sort order depends on reactive signals (for example a sort column or
+	// direction), prefer NewDerivedListWithState so the comparator is resolved once
+	// per state change: reading a signal inside Compare runs O(N log N) times per
+	// rebuild and adds roughly 45% overhead at 100k items.
 	Compare func(a, b T) int
 	// Deps optionally reads reactive filter/sort control signals (e.g. search query,
 	// sort column). Changes to Deps trigger an immediate rebuild, bypassing Throttle.
@@ -98,14 +108,6 @@ func NewDerivedList[K comparable, T any](ctx context.Context, source *KeyedList[
 		}
 	}
 
-	var filter func(T, struct{}) bool
-	if opts.Filter != nil {
-		f := opts.Filter
-		filter = func(item T, _ struct{}) bool {
-			return f(item)
-		}
-	}
-
 	var resolveCmp func(struct{}) func(a, b T) int
 	if baseCmp != nil {
 		resolveCmp = func(struct{}) func(a, b T) int {
@@ -114,13 +116,13 @@ func NewDerivedList[K comparable, T any](ctx context.Context, source *KeyedList[
 	}
 
 	return newDerivedListCore[K, T, struct{}](ctx, source, derivedCoreOptions[T, struct{}]{
-		readState:  readState,
-		filter:     filter,
-		resolveCmp: resolveCmp,
-		skipSort:   opts.SkipSort,
-		equal:      opts.Equal,
-		throttle:   opts.Throttle,
-		onRebuild:  opts.OnRebuild,
+		readState:   readState,
+		plainFilter: opts.Filter,
+		resolveCmp:  resolveCmp,
+		skipSort:    opts.SkipSort,
+		equal:       opts.Equal,
+		throttle:    opts.Throttle,
+		onRebuild:   opts.OnRebuild,
 	})
 }
 
@@ -140,70 +142,14 @@ func NewDerivedListWithState[K comparable, T any, S any](ctx context.Context, so
 }
 
 type derivedCoreOptions[T any, S any] struct {
-	readState  func(*Track) S
-	filter     func(T, S) bool
-	resolveCmp func(S) func(a, b T) int
-	skipSort   func() bool
-	equal      func(a, b T) bool
-	throttle   time.Duration
-	onRebuild  func(RebuildStats)
-}
-
-type derivedScratch[K comparable, T any] struct {
-	mu      mutex
-	srcRows []*keyedRow[K, T]
-	snapVer uint64
-	hasSnap bool
-	idx     []int
-}
-
-func (s *derivedScratch[K, T]) take() ([]*keyedRow[K, T], uint64, bool, []int) {
-	s.mu.Lock()
-	rows, ver, has, idx := s.srcRows, s.snapVer, s.hasSnap, s.idx
-	s.srcRows = nil
-	s.snapVer = 0
-	s.hasSnap = false
-	s.idx = nil
-	s.mu.Unlock()
-	return rows, ver, has, idx
-}
-
-func (s *derivedScratch[K, T]) put(rows []*keyedRow[K, T], ver uint64, has bool, idx []int, disposed bool) {
-	if disposed {
-		if len(rows) > 0 {
-			clear(rows)
-		}
-		return
-	}
-	idx = idx[:0]
-	s.mu.Lock()
-	if cap(rows) >= cap(s.srcRows) {
-		if len(s.srcRows) > 0 {
-			clear(s.srcRows)
-		}
-		s.srcRows = rows
-		s.snapVer = ver
-		s.hasSnap = has
-	} else if len(rows) > 0 {
-		clear(rows)
-	}
-	if cap(idx) > cap(s.idx) {
-		s.idx = idx
-	}
-	s.mu.Unlock()
-}
-
-func (s *derivedScratch[K, T]) dispose() {
-	s.mu.Lock()
-	rows := s.srcRows
-	s.srcRows = nil
-	s.snapVer = 0
-	s.hasSnap = false
-	s.idx = nil
-	s.mu.Unlock()
-	if len(rows) > 0 {
-		clear(rows)
-	}
+	readState   func(*Track) S
+	plainFilter func(T) bool
+	filter      func(T, S) bool
+	resolveCmp  func(S) func(a, b T) int
+	skipSort    func() bool
+	equal       func(a, b T) bool
+	throttle    time.Duration
+	onRebuild   func(RebuildStats)
 }
 
 func newDerivedListCore[K comparable, T any, S any](
@@ -284,47 +230,84 @@ func newDerivedListCore[K comparable, T any, S any](
 		myGen := rebuildGen.Add(1)
 		st, activeCmp := snapshotState()
 
-		srcRows, snapVer, hasSnap, idxScratch := scratch.take()
+		srcRows, snapVer, hasSnap, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder := scratch.take()
 		srcRows, snapVer = source.snapshotRows(srcRows, snapVer, hasSnap)
 		n := len(srcRows)
 
 		idxScratch = idxScratch[:0]
-		if opts.filter == nil {
+		hasFilter := opts.plainFilter != nil || opts.filter != nil
+		canReuseFullOrder := hasFullOrder && fullSnapVer == snapVer && len(fullOrder) == n
+		if !hasFilter {
 			if cap(idxScratch) < n {
 				idxScratch = make([]int, n)
 			} else {
 				idxScratch = idxScratch[:n]
 			}
-			for i := range idxScratch {
-				idxScratch[i] = i
-			}
-			// Pointer-free []int index sort: zero GC write barriers during concurrent marking,
-			// swapping 8-byte ints instead of full T structs, with source values frozen against
-			// concurrent writes so no per-comparison Signal mutex is needed.
-			if activeCmp != nil && len(idxScratch) > 1 {
+			if activeCmp != nil && n > 1 {
 				source.withValsFrozen(func() {
-					slices.SortStableFunc(idxScratch, func(a, b int) int {
-						return activeCmp(srcRows[a].val.val, srcRows[b].val.val)
-					})
+					if canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
+						copy(idxScratch, fullOrder)
+						return
+					}
+					for i := range idxScratch {
+						idxScratch[i] = i
+					}
+					auxScratch = sortIndicesStable(srcRows, idxScratch, auxScratch, activeCmp)
+					if cap(fullOrder) < n {
+						fullOrder = make([]int, n)
+					} else {
+						fullOrder = fullOrder[:n]
+					}
+					copy(fullOrder, idxScratch)
+					fullSnapVer = snapVer
+					hasFullOrder = true
 				})
+			} else {
+				for i := range idxScratch {
+					idxScratch[i] = i
+				}
 			}
 		} else {
+			if cap(idxScratch) < n && n > 0 {
+				idxScratch = make([]int, 0, n)
+			}
 			source.withValsFrozen(func() {
-				for i, r := range srcRows {
-					if opts.filter(r.val.val, st) {
-						idxScratch = append(idxScratch, i)
+				if opts.plainFilter != nil {
+					pf := opts.plainFilter
+					for i, r := range srcRows {
+						if pf(r.val.val) {
+							idxScratch = append(idxScratch, i)
+						}
+					}
+				} else {
+					for i, r := range srcRows {
+						if opts.filter(r.val.val, st) {
+							idxScratch = append(idxScratch, i)
+						}
 					}
 				}
 				if activeCmp != nil && len(idxScratch) > 1 {
-					slices.SortStableFunc(idxScratch, func(a, b int) int {
-						return activeCmp(srcRows[a].val.val, srcRows[b].val.val)
-					})
+					if len(idxScratch) == n && canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
+						copy(idxScratch, fullOrder)
+					} else {
+						auxScratch = sortIndicesStable(srcRows, idxScratch, auxScratch, activeCmp)
+						if len(idxScratch) == n {
+							if cap(fullOrder) < n {
+								fullOrder = make([]int, n)
+							} else {
+								fullOrder = fullOrder[:n]
+							}
+							copy(fullOrder, idxScratch)
+							fullSnapVer = snapVer
+							hasFullOrder = true
+						}
+					}
 				}
 			})
 		}
 
 		if (checkDisposed && isDisposed()) || rebuildGen.Load() != myGen {
-			scratch.put(srcRows, snapVer, true, idxScratch, checkDisposed && isDisposed())
+			scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
 			return
 		}
 
@@ -332,8 +315,8 @@ func newDerivedListCore[K comparable, T any, S any](
 		valuesUnchanged := hasBuilt.Load() && contentVer == lastBuiltVer.Load()
 		lastBuiltVer.Store(contentVer)
 		hasBuilt.Store(true)
-		derived.setAllFromIndexed(srcRows, idxScratch, valuesUnchanged)
-		scratch.put(srcRows, snapVer, true, idxScratch, checkDisposed && isDisposed())
+		derived.setAllFromIndexed(source, srcRows, idxScratch, valuesUnchanged)
+		scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
 
 		if opts.onRebuild != nil {
 			opts.onRebuild(RebuildStats{
@@ -461,13 +444,22 @@ func newDerivedListCore[K comparable, T any, S any](
 	}
 
 	rt := owner.Runtime()
-	applyOne := func(k K, op keyedListOp, st S, activeCmp func(a, b T) int) bool {
+	applyOne := func(k K, op keyedListOp, st S, activeCmp func(a, b T) int, shiftBudget *int) bool {
 		item, exists := source.PeekKey(k)
-		if !exists {
-			derived.RemoveKey(k)
-			return true
-		}
-		if opts.filter != nil && !opts.filter(item, st) {
+		if !exists ||
+			(opts.plainFilter != nil && !opts.plainFilter(item)) ||
+			(opts.filter != nil && !opts.filter(item, st)) {
+			if shiftBudget != nil {
+				if idx, inDerived, _ := derived.sortedNeighborCheck(k, item, nil); inDerived {
+					cost := derived.PeekLen() - idx
+					if cost > *shiftBudget {
+						return false
+					}
+					*shiftBudget -= cost
+					derived.RemoveKey(k)
+				}
+				return true
+			}
 			derived.RemoveKey(k)
 			return true
 		}
@@ -478,6 +470,16 @@ func newDerivedListCore[K comparable, T any, S any](
 				return true
 			}
 			target := derived.findSortedInsertPos(activeCmp, item, idx)
+			if target != idx && shiftBudget != nil {
+				cost := target - idx
+				if cost < 0 {
+					cost = -cost
+				}
+				if cost > *shiftBudget {
+					return false
+				}
+				*shiftBudget -= cost
+			}
 			updateAndMove := func() {
 				derived.Set(idx, item)
 				if target != idx {
@@ -493,6 +495,13 @@ func newDerivedListCore[K comparable, T any, S any](
 		}
 		if activeCmp != nil {
 			pos := derived.findSortedInsertPos(activeCmp, item, -1)
+			if shiftBudget != nil {
+				cost := derived.PeekLen() - pos
+				if cost > *shiftBudget {
+					return false
+				}
+				*shiftBudget -= cost
+			}
 			derived.InsertAt(pos, item)
 			return true
 		}
@@ -513,6 +522,9 @@ func newDerivedListCore[K comparable, T any, S any](
 		}
 
 		ver := source.ContentVersion(Untracked())
+		// Scrub lazily-pooled rows on the first source mutation so evicted user values
+		// never outlive a source deletion or update (O(1) no-op when poolDirty is false).
+		derived.scrubRowPool()
 
 		delta.mu.Lock()
 		full := delta.full
@@ -545,13 +557,13 @@ func newDerivedListCore[K comparable, T any, S any](
 		}
 
 		st, activeCmp := snapshotState()
-		lastBuiltVer.Store(ver)
 
 		if singleSet {
-			if !applyOne(singleKey, singleOp, st, activeCmp) {
+			if !applyOne(singleKey, singleOp, st, activeCmp, nil) {
 				rebuild()
 				return
 			}
+			lastBuiltVer.Store(ver)
 			if opts.onRebuild != nil && !isDisposed() {
 				opts.onRebuild(RebuildStats{
 					Duration:    time.Since(start),
@@ -568,16 +580,44 @@ func newDerivedListCore[K comparable, T any, S any](
 			return
 		}
 
+		var shiftBudget *int
+		if derivedLen := derived.PeekLen(); derivedLen >= minDerivedShiftBudgetLen {
+			// Half-list shift crossover: in-place batches (0 shifts) and short shifts
+			// finish in O(k) via applyOne; larger moving batches switch immediately to
+			// the O(N + k log k) partial merge (sorted) or full rebuild (unsorted).
+			budget := derivedLen / 2
+			shiftBudget = &budget
+		}
 		needRebuild := false
+		mergeFrom := -1
 		applyBatch := func() {
-			for _, k := range workOrder {
+			for idx, k := range workOrder {
 				if isDisposed() {
 					return
 				}
-				if !applyOne(k, workOps[k], st, activeCmp) {
-					needRebuild = true
-					return
+				if !applyOne(k, workOps[k], st, activeCmp, shiftBudget) {
+					if activeCmp != nil {
+						mergeFrom = idx
+					} else {
+						needRebuild = true
+					}
+					break
 				}
+			}
+			if mergeFrom >= 0 {
+				mergeDirtyFromSource(
+					derived,
+					source,
+					workOrder[mergeFrom:],
+					opts.plainFilter,
+					opts.filter,
+					st,
+					activeCmp,
+					&scratch,
+					isDisposed(),
+				)
+			} else if needRebuild {
+				rebuild()
 			}
 		}
 		if rt != nil {
@@ -597,11 +637,11 @@ func newDerivedListCore[K comparable, T any, S any](
 			delta.mu.Unlock()
 		}
 
-		if needRebuild {
-			rebuild()
+		if needRebuild || isDisposed() {
 			return
 		}
-		if opts.onRebuild != nil && !isDisposed() {
+		lastBuiltVer.Store(ver)
+		if opts.onRebuild != nil {
 			opts.onRebuild(RebuildStats{
 				Duration:    time.Since(start),
 				SourceLen:   source.PeekLen(),
@@ -618,6 +658,7 @@ func newDerivedListCore[K comparable, T any, S any](
 			unregHook()
 			clearDelta()
 			scratch.dispose()
+			derived.releasePool()
 		}
 	}
 

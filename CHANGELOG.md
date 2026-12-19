@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.3] - 2026-12-18
+
+### Fixed
+- **DerivedList fixes (`rx/derived_list.go`):** preserve values on the DerivedList fallback rebuild and bound flush shifts; eliminate the FilterChange Wasm regression, speed up ClearFilter, and guard stale row handles.
+- **Sorting (`rx/derived_sort.go`):** buffered index merge sort, pre-sized filter scratch, coalesced fallback flush, and an O(N+k log k) sorted flush merge with KeyedList row pooling.
+- **Refactor:** split `rx/keyed_list.go` into core, `rx/keyed_list_rows.go`, `rx/keyed_list_bulk.go` and `rx/keyed_list_ops.go`.
+- **Tests:** stall-guard benchmarks in `rx/derived_list_bench_test.go`, plus `rx/derived_list_merge_internal_test.go` and `rx/derived_list_regression_test.go`.
+
 ## [1.3.2] - 2026-12-18
 
 ### Fixed
