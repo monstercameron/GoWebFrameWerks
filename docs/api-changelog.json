@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.12",
+  "currentVersion": "1.3.13",
   "versions": [
     {
       "version": "1.0.0",
@@ -1148,6 +1148,16 @@
       "version": "1.3.12",
       "date": "2026-12-18",
       "summary": "rx: the flush-cycle limit no longer counts re-queues caused by other goroutines (false FW-RX-CYCLE panic under concurrent writers); real cycles still panic. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.3.13",
+      "date": "2026-12-18",
+      "summary": "app SSR: case-insensitive attribute de-duplication, raw style attribute dropped, SVG animation values sanitised, nested script/style inside raw-text elements not rendered. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

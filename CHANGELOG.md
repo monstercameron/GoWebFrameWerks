@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.13] - 2026-12-18
+
+### Fixed
+- **SSR attribute hardening (`app/ssr.go`):** case-insensitive attribute de-duplication, the raw `style` attribute is dropped, SVG animation values are sanitised, and nested `script`/`style` inside raw-text elements are not rendered (`app/bugfix_ssr2_attrs_test.go`).
+
 ## [1.3.12] - 2026-12-18
 
 ### Fixed

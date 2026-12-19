@@ -102,6 +102,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.13 — app SSR Raw Attribute and Raw-Text Hardening (`2026-12-18`)
+
+- **SSR attribute hardening (`app/ssr.go`):** case-insensitive attribute de-duplication, the raw `style` attribute is dropped, SVG animation values are sanitised, and nested `script`/`style` inside raw-text elements are not rendered (`app/bugfix_ssr2_attrs_test.go`).
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**
