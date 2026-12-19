@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.1 — Timers and Microtasks No Longer Grow the Owner Cleanup List (GitHub #27 RX-04, RX2-07) (`2026-12-19`)
+
+- **Bug:** every `rx.After`, `rx.Every` and armed `rx.NewDebouncer` appended a cancel closure to its owner's cleanup list and never removed it, and `rx.ScheduleMicrotask` and `rx.AfterCommit` re-registered a cancel on every drain or commit. A long-lived owner that polls or debounces therefore leaked one closure per timer or per turn until it was disposed.
+- **First fix and why it was replaced:** listing live timers on an intrusive list on `Owner` with one shared release cleanup worked, but that cleanup reached the microtask queue and so linked the microtask machinery into every bundle that uses a timer: the documentation site grew 18.7 KB.
+- **Shipped fix:** each live timer holds a child `Owner`, which already knows how to unlink itself from its parent, and the queue cleanups are tracked by a one-byte hook mask that fits in existing padding of `Owner`. The site bundle cost is 1,502 B (12,563,701 B against a 12,582,912 B budget).
+- **Test note:** the `AfterCommit` and `Debouncer` regression tests run sequentially; as parallel tests they changed the heap of the js/wasm test binary enough to make an unrelated disposal race test hang there.
+
+---
+
 ## v1.6.0 — One Naming Scheme for the Whole Exported Surface (BREAKING, on the v1 line) (`2026-12-19`)
 
 - **Why:** application authors and code-writing agents lost compile cycles to names that could not be predicted: `sel.Is` next to `IsSelected`, `HasUndo(t)` next to `CanUndo()(t)`, `Completed(i, t)` next to `IsOpen(t)`, `form.FieldError(name)` returning a handle next to `rc.Path(t)` returning a value. The exported surface was measured with a small `go/packages` dump before any name was chosen.

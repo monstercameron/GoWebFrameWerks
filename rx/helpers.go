@@ -110,7 +110,6 @@ type afterCommitQueue struct {
 	items      []*afterCommitItem
 	prevHook   func()
 	hasTrigger bool
-	cleanedSet map[*Owner]bool
 }
 
 var (
@@ -143,7 +142,6 @@ func (q *afterCommitQueue) run() {
 	items := q.items
 	q.items = nil
 	q.prevHook = nil
-	q.cleanedSet = nil
 	afterCommitMu.Unlock()
 	rt.mu.Unlock()
 
@@ -172,10 +170,11 @@ func (q *afterCommitQueue) run() {
 	})
 }
 
-func cancelAfterCommitOwner(rt *Runtime, q *afterCommitQueue, o *Owner) {
+func cancelAfterCommitOwner(rt *Runtime, o *Owner) {
 	rt.mu.Lock()
 	afterCommitMu.Lock()
-	if afterCommitQueues[rt] != q {
+	q := afterCommitQueues[rt]
+	if q == nil {
 		afterCommitMu.Unlock()
 		rt.mu.Unlock()
 		return
@@ -194,7 +193,6 @@ func cancelAfterCommitOwner(rt *Runtime, q *afterCommitQueue, o *Owner) {
 		rt.afterFlush = q.prevHook
 		q.items = nil
 		q.prevHook = nil
-		q.cleanedSet = nil
 	}
 	afterCommitMu.Unlock()
 	rt.mu.Unlock()
@@ -268,18 +266,10 @@ func AfterCommit(ctx context.Context, fn func()) {
 		owner: owner,
 		fn:    fn,
 	})
-	if deferMode {
-		if q.cleanedSet == nil {
-			q.cleanedSet = make(map[*Owner]bool)
-		}
-		if !q.cleanedSet[owner] {
-			q.cleanedSet[owner] = true
-			o := owner
-			thisQ := q
-			owner.cleanups = append(owner.cleanups, func() {
-				cancelAfterCommitOwner(rt, thisQ, o)
-			})
-		}
+	// One cleanup per Owner, not per queue cycle; rt.mu is the owner lock here.
+	if deferMode && owner.hooks&hookAfterCommit == 0 {
+		owner.hooks |= hookAfterCommit
+		owner.cleanups = append(owner.cleanups, func() { cancelAfterCommitOwner(rt, owner) })
 	}
 	if !q.hasTrigger && !rt.flushing {
 		q.hasTrigger = true

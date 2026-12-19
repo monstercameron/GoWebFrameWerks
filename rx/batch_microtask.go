@@ -15,16 +15,15 @@ type microtaskItem struct {
 }
 
 type microtaskQueue struct {
-	rt         *Runtime
-	mu         mutex
-	items      []*microtaskItem
-	head       int
-	scheduled  bool
-	draining   bool
-	removed    bool
-	drainDone  chan struct{}
-	timer      *time.Timer
-	cleanedSet map[*Owner]bool
+	rt        *Runtime
+	mu        mutex
+	items     []*microtaskItem
+	head      int
+	scheduled bool
+	draining  bool
+	removed   bool
+	drainDone chan struct{}
+	timer     *time.Timer
 }
 
 var (
@@ -75,13 +74,15 @@ func removeMicrotaskQueueIfIdle(rt *Runtime, q *microtaskQueue) {
 		q.removed = true
 		q.items = nil
 		q.head = 0
-		q.cleanedSet = nil
 	}
 	q.mu.Unlock()
 	microtaskMapMu.Unlock()
 }
 
 func cancelMicrotasksForOwner(q *microtaskQueue, o *Owner) {
+	if q == nil {
+		return
+	}
 	var timerToStop *time.Timer
 	empty := false
 	q.mu.Lock()
@@ -98,9 +99,6 @@ func cancelMicrotasksForOwner(q *microtaskQueue, o *Owner) {
 		if !it.cancelled {
 			alive++
 		}
-	}
-	if q.cleanedSet != nil {
-		delete(q.cleanedSet, o)
 	}
 	if alive == 0 && !q.draining {
 		q.items = nil
@@ -164,7 +162,6 @@ func (q *microtaskQueue) drain(waitIfBusy bool) {
 		if q.head >= len(q.items) {
 			q.items = nil
 			q.head = 0
-			q.cleanedSet = nil
 			q.mu.Unlock()
 			if t != nil {
 				t.Stop()
@@ -194,7 +191,6 @@ func (q *microtaskQueue) executeDrain() {
 		if !hasMore {
 			q.items = nil
 			q.head = 0
-			q.cleanedSet = nil
 		} else if !q.scheduled {
 			q.scheduled = true
 			q.timer = time.AfterFunc(microtaskAutoDelay(), func() {
@@ -218,7 +214,6 @@ func (q *microtaskQueue) executeDrain() {
 				if q.head >= len(q.items) {
 					q.items = q.items[:0]
 					q.head = 0
-					q.cleanedSet = nil
 					q.mu.Unlock()
 					return
 				}
@@ -282,7 +277,6 @@ func ScheduleMicrotask(ctx context.Context, fn func()) {
 		q.mu.Unlock()
 	}
 
-	needCleanup := false
 	if (hasOwner && owner.Disposed()) || (ctx != nil && ctx.Err() != nil) {
 		q.mu.Unlock()
 		return
@@ -292,15 +286,6 @@ func ScheduleMicrotask(ctx context.Context, fn func()) {
 		owner: owner,
 		fn:    fn,
 	})
-	if hasOwner {
-		if q.cleanedSet == nil {
-			q.cleanedSet = make(map[*Owner]bool)
-		}
-		if !q.cleanedSet[owner] {
-			q.cleanedSet[owner] = true
-			needCleanup = true
-		}
-	}
 	if !q.draining && !q.scheduled {
 		q.scheduled = true
 		q.timer = time.AfterFunc(microtaskAutoDelay(), func() {
@@ -309,11 +294,10 @@ func ScheduleMicrotask(ctx context.Context, fn func()) {
 	}
 	q.mu.Unlock()
 
-	if needCleanup {
-		o := owner
-		o.OnCleanup(func() {
-			cancelMicrotasksForOwner(q, o)
-		})
+	// One cleanup per Owner, not per drain cycle. It looks the queue up when it runs, because
+	// the queue may have been removed and recreated since the Owner first queued work.
+	if hasOwner && owner.markHooked(hookMicrotask) {
+		owner.OnCleanup(func() { cancelMicrotasksForOwner(lookupMicrotaskQueue(owner.rt), owner) })
 	}
 }
 

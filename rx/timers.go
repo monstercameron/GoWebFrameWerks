@@ -17,6 +17,17 @@ func isAncestorOwner(ancestor, o *Owner) bool {
 	return false
 }
 
+// timerScope returns a child of owner whose disposal stops a timer, or nil when ctx has no
+// owner. A timer that fires or is cancelled disposes its scope, which unlinks the scope from
+// owner, so a long-lived owner holds one cleanup entry per live timer instead of one per timer
+// it ever ran. Every use of the nil scope is a no-op.
+func timerScope(owner *Owner, hasOwner bool) *Owner {
+	if !hasOwner {
+		return nil
+	}
+	return owner.NewChild()
+}
+
 // watchContextCancel registers fn to run if ctx cancels independently of owner.
 // When ctx is an *ownerContext backed by owner (or an ancestor of owner) whose
 // parent cannot cancel, owner.OnCleanup already handles disposal synchronously —
@@ -77,6 +88,7 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		done    bool
 		timer   *time.Timer
 		stopCtx func() bool
+		scope   = timerScope(owner, hasOwner)
 	)
 
 	cancel = func() {
@@ -91,6 +103,7 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		sc := stopCtx
 		stopCtx = nil
 		mu.Unlock()
+		scope.Dispose()
 		if t != nil {
 			t.Stop()
 		}
@@ -99,9 +112,7 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		}
 	}
 
-	if hasOwner {
-		owner.OnCleanup(cancel)
-	}
+	scope.OnCleanup(cancel)
 	if sc := watchContextCancel(ctx, owner, cancel); sc != nil {
 		mu.Lock()
 		if done {
@@ -119,6 +130,7 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		sc := stopCtx
 		stopCtx = nil
 		mu.Unlock()
+		scope.Dispose()
 		if sc != nil {
 			sc()
 		}
@@ -126,26 +138,19 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	}
 	timer = time.AfterFunc(d, func() {
 		mu.Lock()
-		if done || ctx.Err() != nil || (hasOwner && owner.Disposed()) {
-			done = true
-			timer = nil
-			sc := stopCtx
-			stopCtx = nil
-			mu.Unlock()
-			if sc != nil {
-				sc()
-			}
-			return
-		}
+		run := !done && ctx.Err() == nil && !(hasOwner && owner.Disposed())
 		done = true
 		timer = nil
 		sc := stopCtx
 		stopCtx = nil
 		mu.Unlock()
+		scope.Dispose()
 		if sc != nil {
 			sc()
 		}
-		fn()
+		if run {
+			fn()
+		}
 	})
 	mu.Unlock()
 
@@ -173,6 +178,7 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		stopped bool
 		stopCh  = make(chan struct{})
 		stopCtx func() bool
+		scope   = timerScope(owner, hasOwner)
 	)
 
 	cancel = func() {
@@ -186,14 +192,13 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		sc := stopCtx
 		stopCtx = nil
 		mu.Unlock()
+		scope.Dispose()
 		if sc != nil {
 			sc()
 		}
 	}
 
-	if hasOwner {
-		owner.OnCleanup(cancel)
-	}
+	scope.OnCleanup(cancel)
 	if sc := watchContextCancel(ctx, owner, cancel); sc != nil {
 		mu.Lock()
 		if stopped {
@@ -214,6 +219,7 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 		sc := stopCtx
 		stopCtx = nil
 		mu.Unlock()
+		scope.Dispose()
 		if sc != nil {
 			sc()
 		}
@@ -259,6 +265,9 @@ type Debouncer struct {
 	gen      uint64
 	pending  bool
 	disposed bool
+	// scope is a child of owner that exists only while timer is armed, so an idle Debouncer
+	// holds nothing on its owner. It is guarded by mu.
+	scope *Owner
 }
 
 // NewDebouncer creates an Owner- and context-scoped Debouncer that invokes fn
@@ -280,9 +289,6 @@ func NewDebouncer(ctx context.Context, d time.Duration, fn func()) *Debouncer {
 	if ctx.Err() != nil || (hasOwner && owner.Disposed()) {
 		deb.disposed = true
 		return deb
-	}
-	if hasOwner {
-		owner.OnCleanup(deb.dispose)
 	}
 	if sc := watchContextCancel(ctx, owner, deb.dispose); sc != nil {
 		deb.mu.Lock()
@@ -313,12 +319,23 @@ func (d *Debouncer) dispose() {
 	d.timer = nil
 	sc := d.stopCtx
 	d.stopCtx = nil
+	scope := d.scope
+	d.scope = nil
 	d.mu.Unlock()
+	scope.Dispose()
 	if t != nil {
 		t.Stop()
 	}
 	if sc != nil {
 		sc()
+	}
+}
+
+// ownerGone runs when an armed timer's scope is disposed. The scope is also disposed by the
+// timer itself when it fires or is cancelled, and that must not dispose the Debouncer.
+func (d *Debouncer) ownerGone() {
+	if d.owner.Disposed() {
+		d.dispose()
 	}
 }
 
@@ -335,7 +352,10 @@ func (d *Debouncer) fire(gen uint64) {
 		d.timer = nil
 		sc := d.stopCtx
 		d.stopCtx = nil
+		scope := d.scope
+		d.scope = nil
 		d.mu.Unlock()
+		scope.Dispose()
 		if t != nil {
 			t.Stop()
 		}
@@ -347,7 +367,10 @@ func (d *Debouncer) fire(gen uint64) {
 	d.pending = false
 	d.timer = nil
 	fn := d.fn
+	scope := d.scope
+	d.scope = nil
 	d.mu.Unlock()
+	scope.Dispose()
 	if fn != nil {
 		fn()
 	}
@@ -372,7 +395,10 @@ func (d *Debouncer) Trigger() {
 		d.timer = nil
 		sc := d.stopCtx
 		d.stopCtx = nil
+		scope := d.scope
+		d.scope = nil
 		d.mu.Unlock()
+		scope.Dispose()
 		if old != nil {
 			old.Stop()
 		}
@@ -388,7 +414,16 @@ func (d *Debouncer) Trigger() {
 	d.timer = time.AfterFunc(d.delay, func() {
 		d.fire(myGen)
 	})
+	var armed *Owner
+	if old == nil {
+		armed = timerScope(d.owner, d.owner != nil)
+		d.scope = armed
+	}
 	d.mu.Unlock()
+	// Registered outside mu: a scope whose owner already disposed runs ownerGone at once.
+	if armed != nil {
+		armed.OnCleanup(d.ownerGone)
+	}
 	if old != nil {
 		old.Stop()
 	}
@@ -413,7 +448,10 @@ func (d *Debouncer) Flush() bool {
 		d.timer = nil
 		sc := d.stopCtx
 		d.stopCtx = nil
+		scope := d.scope
+		d.scope = nil
 		d.mu.Unlock()
+		scope.Dispose()
 		if old != nil {
 			old.Stop()
 		}
@@ -427,7 +465,10 @@ func (d *Debouncer) Flush() bool {
 	old := d.timer
 	d.timer = nil
 	fn := d.fn
+	scope := d.scope
+	d.scope = nil
 	d.mu.Unlock()
+	scope.Dispose()
 	if old != nil {
 		old.Stop()
 	}
@@ -446,7 +487,10 @@ func (d *Debouncer) Cancel() {
 	d.pending = false
 	old := d.timer
 	d.timer = nil
+	scope := d.scope
+	d.scope = nil
 	d.mu.Unlock()
+	scope.Dispose()
 	if old != nil {
 		old.Stop()
 	}

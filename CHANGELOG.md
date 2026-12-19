@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.1] - 2026-12-19
+
+### Fixed
+- **Owner cleanup growth in timers and microtasks (`rx/timers.go`, `rx/batch_microtask.go`, `rx/helpers.go`, `rx/runtime.go`, GitHub #27 RX-04, RX2-07):** `rx.After`, `rx.Every` and `rx.NewDebouncer` appended one cancel closure to the owner's cleanup list per call and nothing removed it once the timer fired or was cancelled, so an owner that ran timers in a loop grew by one cleanup per timer until it was disposed. Each live timer now holds a child `Owner` that unlinks itself when the timer fires or is cancelled. `rx.ScheduleMicrotask` and `rx.AfterCommit` register one cancel per owner instead of one per drain or commit, tracked by a one-byte hook mask in the padding of `Owner`, so `Owner` does not grow and the microtask path loses a map write per drain.
+- **Tests:** `rx/bugfix_issue27_timers_test.go`, `rx/bugfix_issue27_timers_internal_test.go`, `rx/bugfix_issue27_microtask_internal_test.go`, `rx/bugfix_issue27_aftercommit_internal_test.go`.
+
+No exported API change.
+
 ## [1.6.0] - 2026-12-19
 
 ### BREAKING: one naming scheme for the whole exported surface

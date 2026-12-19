@@ -673,9 +673,28 @@ type Owner struct {
 	mu             mutex
 	depth          uint16
 	pendingDispose bool
-	disposed       atomicBool
-	teardownDone   atomicBool
-	inlineCtxUsed  atomicBool
+	// hooks records which per-owner queue cleanups are registered (hook* bits), guarded by the
+	// owner lock. It sits in the padding after pendingDispose, so it adds no bytes to Owner.
+	hooks         uint8
+	disposed      atomicBool
+	teardownDone  atomicBool
+	inlineCtxUsed atomicBool
+}
+
+// Bits of Owner.hooks: a queue registers its one cleanup on an Owner the first time the
+// Owner queues work, and never again, so the cleanup list does not grow per queue cycle.
+const (
+	hookMicrotask uint8 = 1 << iota
+	hookAfterCommit
+)
+
+// markHooked sets bit in o.hooks and reports whether it was clear.
+func (o *Owner) markHooked(bit uint8) bool {
+	o.lock()
+	first := o.hooks&bit == 0
+	o.hooks |= bit
+	o.unlock()
+	return first
 }
 
 func (o *Owner) lock() {
