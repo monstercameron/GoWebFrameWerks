@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.6] - 2026-12-18
+
+### Fixed
+- **SSR (`app/ssr.go`, `app/stream.go`):** guarded nil SSR receivers, propagated the Pass 1 `chunkErr`, and avoided UTF-8 corruption when injecting persisted state.
+- **Tests:** `app/bugfix_ssr_test.go`.
+
 ## [1.3.5] - 2026-12-18
 
 ### Fixed

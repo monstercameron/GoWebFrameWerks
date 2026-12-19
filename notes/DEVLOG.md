@@ -43,6 +43,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.6 — app SSR and Streaming Bug Fixes (`2026-12-18`)
+
+- **SSR (`app/ssr.go`, `app/stream.go`):** guarded nil SSR receivers, propagated the Pass 1 `chunkErr`, and avoided UTF-8 corruption when injecting persisted state.
+- **Tests:** `app/bugfix_ssr_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

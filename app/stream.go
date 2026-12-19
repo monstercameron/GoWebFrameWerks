@@ -56,6 +56,11 @@ func lastIndexFoldASCII(s, lowerNeedle string) int {
 // RenderToStream executes 2-pass SSR and streams deferred Suspense chunks
 // before </body> using http.ResponseController.Flush.
 func (a *App) RenderToStream(ctx context.Context, w http.ResponseWriter, r *http.Request) error {
+	// Guard nil receiver before dereferencing a.buildHash so request paths return
+	// a coded FW-CONC-PANIC error instead of crashing with a nil-pointer panic.
+	if a == nil {
+		return errcode.New(errcode.ConcPanic, "app is nil", nil)
+	}
 	_, err := a.renderToStreamWithOpts(ctx, w, r, "", assetRefs{buildHash: a.buildHash}, defaultStreamTimeout, false)
 	return err
 }
@@ -71,6 +76,10 @@ func (a *App) renderToStreamWithOpts(
 ) (int, error) {
 	if a == nil {
 		return http.StatusInternalServerError, errcode.New(errcode.ConcPanic, "app is nil", nil)
+	}
+	// Guard nil ResponseWriter before writing headers or body in request paths.
+	if w == nil {
+		return http.StatusInternalServerError, errcode.New(errcode.ConcPanic, "response writer is nil", nil)
 	}
 	if a.mux != nil && a.mux.HashMode() {
 		return http.StatusInternalServerError, errcode.New(errcode.RouterHashWithSSR, "", nil)
@@ -138,13 +147,7 @@ func (a *App) renderToStreamWithOpts(
 	if status == 0 {
 		status = http.StatusOK
 	}
-	if renderErr != nil {
-		if hs, ok := renderErr.(interface{ HTTPStatus() int }); ok && hs.HTTPStatus() > 0 {
-			status = hs.HTTPStatus()
-		} else if status == http.StatusOK {
-			status = http.StatusInternalServerError
-		}
-	}
+	status = httpStatusForRenderErr(status, renderErr)
 
 	// Pass 1: shell render with streaming Suspense boundaries.
 	sink := css.NewSink(a.globalCSS...)
@@ -157,6 +160,9 @@ func (a *App) renderToStreamWithOpts(
 
 	var shellBuf strings.Builder
 	r1.renderNode(reqCtx, &shellBuf, shellNode)
+	// Propagate synchronous Pass 1 Await failures into HTTP and boot status
+	// before headers and __fw_boot are committed, matching RenderToString.
+	status = httpStatusForRenderErr(status, r1.chunkErr)
 
 	cssText := sink.Render()
 	initialHashes := make(map[string]struct{})
