@@ -764,6 +764,56 @@ func populatePanicContext(pe *PanicError) {
 	}
 }
 
+const (
+	wasmReadyGlobal      = "__FW_WASM_READY__"
+	wasmReadyCountGlobal = "__FW_WASM_READY_COUNT__"
+)
+
+// acquireWasmReady sets window.__FW_WASM_READY__ = true once the first active
+// Wasm mount (app.Mount or app.MountIslands) finishes hydration/mounting and
+// flushes its initial post-mount rx.Effect batch. Reference counting stored on
+// window ensures the flag is written to true exactly once even when app.Mount
+// and app.MountIslands (or multiple Mount calls) are active simultaneously, and
+// clears it to false once every active mount is disposed so a later remount can
+// hand off cleanly. No inline script or eval is used (Strict-CSP-safe).
+func acquireWasmReady(win js.Value, owner *rx.Owner) {
+	if jsNil(win) {
+		return
+	}
+	if owner != nil && owner.Disposed() {
+		return
+	}
+	count := jsInt(win.Get(wasmReadyCountGlobal))
+	if count < 0 {
+		count = 0
+	}
+	win.Set(wasmReadyCountGlobal, count+1)
+	if !win.Get(wasmReadyGlobal).Truthy() {
+		win.Set(wasmReadyGlobal, true)
+	}
+	if owner == nil {
+		return
+	}
+	var releaseOnce sync.Once
+	owner.OnCleanup(func() {
+		releaseOnce.Do(func() {
+			if jsNil(win) {
+				return
+			}
+			cur := jsInt(win.Get(wasmReadyCountGlobal))
+			next := cur - 1
+			if next <= 0 {
+				win.Set(wasmReadyCountGlobal, 0)
+				if win.Get(wasmReadyGlobal).Truthy() {
+					win.Set(wasmReadyGlobal, false)
+				}
+				return
+			}
+			win.Set(wasmReadyCountGlobal, next)
+		})
+	})
+}
+
 func isWorkerScope() bool {
 	win := js.Global().Get("window")
 	return jsNil(win)
@@ -778,12 +828,25 @@ func (a *App) Mount(selector string) error {
 
 // MountContext mounts or hydrates the application into selector bound to ctx,
 // blocking until ctx is cancelled or __FW_HOTSWAP__.teardown() executes.
+//
+// Hand-off ordering: window.__FW_WASM_READY__ is set to true once after initial
+// mount/hydration and the first synchronous rx.Effect flush (EndMount) complete,
+// in the same synchronous JS/Wasm turn and before yielding to the browser event
+// loop or running WithOnMount callbacks (such as OnMountReplayBootEvents). This
+// guarantees AutoBridgeScript and BoostScript neither drop clicks (Wasm event
+// handlers and initial effect state are already ready) nor double-handle clicks
+// (no user event can interleave before the flag flips, and replayed boot events
+// see the flag set). If mounting fails or ctx is already cancelled, the flag is
+// never set; when all active mounts dispose, the flag is cleared to false.
 func (a *App) MountContext(ctx context.Context, selector string) error {
 	if a == nil {
 		return errcode.New(errcode.ConcPanic, "app is nil", nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	// Detect Web Worker scope FIRST before touching DOM or router.
@@ -1008,6 +1071,11 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 
 	startStreamObserver(rootCtx, rt)
 	restoreHotSwapSignals(rt)
+
+	if ctx.Err() != nil || rootOwner.Disposed() {
+		return nil
+	}
+	acquireWasmReady(rt.js.win, rootOwner)
 
 	if a.onMount != nil {
 		a.onMount(rootCtx)
