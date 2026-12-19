@@ -65,11 +65,17 @@ func hasFlagLocked(n *domNode, name string) bool {
 	return ok || n.bools[name]
 }
 
-// disabledLocked reports whether a form control is disabled, directly or by a
-// disabled <fieldset> ancestor. The caller holds d.mu.
+// disabledLocked reports whether n is disabled: by its own disabled attribute,
+// or, for a form-associated element, by a disabled <fieldset> ancestor. Other
+// elements inside a disabled fieldset still receive events. The caller holds d.mu.
 func disabledLocked(n *domNode) bool {
 	if hasFlagLocked(n, "disabled") {
 		return true
+	}
+	switch n.tag {
+	case "button", "input", "select", "textarea", "fieldset":
+	default:
+		return false
 	}
 	for p := n.parent; p != nil; p = p.parent {
 		if p.kind == kindElement && p.tag == "fieldset" && hasFlagLocked(p, "disabled") {

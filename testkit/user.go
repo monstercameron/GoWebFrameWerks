@@ -197,11 +197,12 @@ func (u *UserEvent) Type(el *TestEl, text string) {
 	}
 
 	el.dom.mu.RLock()
-	disabled := el.node.bools["disabled"]
-	readonly := el.node.bools["readonly"]
+	disabled := disabledLocked(el.node)
+	readonly := hasFlagLocked(el.node, "readonly")
+	editable := textEntry(el.node)
 	el.dom.mu.RUnlock()
 
-	if disabled {
+	if disabled || !editable {
 		return
 	}
 
@@ -215,17 +216,10 @@ func (u *UserEvent) Type(el *TestEl, text string) {
 		})
 		if !prevented && !readonly {
 			el.dom.mu.Lock()
-			cur := el.node.value
-			if !el.node.hasValue {
-				cur = el.node.attrs["value"]
-			}
+			cur := controlValueLocked(el.node)
 			next := cur + key
 			el.node.value = next
 			el.node.hasValue = true
-			if el.node.attrs == nil {
-				el.node.attrs = make(map[string]string)
-			}
-			el.node.attrs["value"] = next
 			bv := el.node.bindVal
 			el.dom.mu.Unlock()
 
@@ -260,9 +254,11 @@ func (u *UserEvent) Clear(el *TestEl) {
 	}
 
 	el.dom.mu.RLock()
-	disabled := el.node.bools["disabled"]
+	disabled := disabledLocked(el.node)
+	readonly := hasFlagLocked(el.node, "readonly")
+	clearable := textEntry(el.node) || el.node.tag == "select"
 	el.dom.mu.RUnlock()
-	if disabled {
+	if disabled || readonly || !clearable {
 		return
 	}
 
@@ -271,10 +267,6 @@ func (u *UserEvent) Clear(el *TestEl) {
 	el.dom.mu.Lock()
 	el.node.value = ""
 	el.node.hasValue = true
-	if el.node.attrs == nil {
-		el.node.attrs = make(map[string]string)
-	}
-	el.node.attrs["value"] = ""
 	bv := el.node.bindVal
 	bs := el.node.bindSel
 	el.dom.mu.Unlock()
@@ -300,7 +292,14 @@ func (u *UserEvent) Press(el *TestEl, key string) {
 	if el.node == nil || el.dom == nil {
 		return
 	}
+	el.dom.mu.RLock()
+	disabled := disabledLocked(el.node)
+	el.dom.mu.RUnlock()
+	if disabled {
+		return
+	}
 
+	u.focusNode(el.dom, el.node)
 	el.dispatchEvent("keydown", view.EventData{Type: "keydown", Key: key})
 	el.dispatchEvent("keyup", view.EventData{Type: "keyup", Key: key})
 	u.flushDOM(el.dom)

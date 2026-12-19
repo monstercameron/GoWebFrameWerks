@@ -2281,49 +2281,67 @@ func (e *TestEl) DispatchEvent(name string, data view.EventData) bool {
 	return prevented
 }
 
-// Click dispatches a click event on the element (toggling checkboxes or
-// submitting enclosing forms when appropriate) and flushes reactive updates.
+// Click dispatches a click event on the element and flushes reactive updates.
+// It follows the browser's activation behaviour: a checkbox or radio changes
+// state before the handlers run (reverted if the click is prevented), a click
+// inside an enabled <label> activates its control, and a click that activates a
+// submit button submits the owning form when validation passes.
 func (e *TestEl) Click() {
 	e.t.Helper()
 	e.mustExist("Click")
 
 	e.dom.mu.RLock()
-	tag := e.node.tag
-	typ := strings.ToLower(e.node.attrs["type"])
-	disabled := e.node.bools["disabled"]
-	checked := e.node.checked
+	kind := checkableKind(e.node)
+	disabled := disabledLocked(e.node)
 	chkBind := e.node.bindChk
 	submitter := submitButtonOf(e.node)
-	var form *domNode
+	var form, labelCtrl *domNode
 	if submitter != nil && !disabledLocked(submitter) {
 		form = e.dom.ownerFormLocked(submitter)
 	}
+	labelCtrl = e.dom.labelTargetLocked(e.node)
 	e.dom.mu.RUnlock()
 
 	if disabled {
 		return
 	}
 
+	var (
+		restore func()
+		changed bool
+	)
+	if kind != "" {
+		e.dom.mu.Lock()
+		restore, changed = e.dom.preActivateLocked(e.node, kind)
+		e.dom.mu.Unlock()
+	}
+	var checkedNow bool
+	if kind != "" {
+		e.dom.mu.RLock()
+		checkedNow = isCheckedLocked(e.node)
+		e.dom.mu.RUnlock()
+	}
+
 	prevented := e.dispatchEvent("click", view.EventData{
-		Type:   "click",
-		Button: h.MouseButtonPrimary,
-		Detail: 1,
+		Type:    "click",
+		Button:  h.MouseButtonPrimary,
+		Detail:  1,
+		Checked: checkedNow,
 	})
 
-	if tag == "input" && typ == "checkbox" && !prevented {
-		next := !checked
-		e.dom.mu.Lock()
-		e.node.checked = next
-		if next {
-			e.node.bools["checked"] = true
-		} else {
-			delete(e.node.bools, "checked")
+	if kind != "" {
+		if prevented {
+			restore()
+		} else if changed {
+			if chkBind != nil && chkBind.Write != nil {
+				chkBind.Write(checkedNow)
+			}
+			e.dispatchEvent("change", view.EventData{Checked: checkedNow})
 		}
-		e.dom.mu.Unlock()
-		if chkBind != nil && chkBind.Write != nil {
-			chkBind.Write(next)
-		}
-		e.dispatchEvent("change", view.EventData{Checked: next})
+	}
+
+	if labelCtrl != nil && !prevented {
+		(&TestEl{t: e.t, dom: e.dom, node: labelCtrl, desc: "label control"}).Click()
 	}
 
 	if form != nil && !prevented {
