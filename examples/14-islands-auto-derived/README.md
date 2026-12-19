@@ -50,6 +50,15 @@ A 2,000-item product catalogue that exercises the v1.3 feature set together:
   - Changing **Sort** updates the derived list order immediately (see TODO in `catalog.go`).
   - The `cart-counter` island mounts from `app.NewIslandRegistry()` via `app.MountIslands` with working `+`, `-`, and `Reset` buttons.
 
+## Known issues at this commit
+
+Assets, loader scripts, and the CSP-nonced Auto bridge are served and unit tests pass, but in Chromium at `8213fec` the page is not yet interactive because of four upstream framework bugs being fixed on separate branches:
+
+1. The Auto bridge hijacks any click inside `<form data-fw-action>`, so the search box cannot be focused.
+2. `window.__FW_WASM_READY__` is never set after Wasm boots.
+3. The `cart-counter` island never mounts.
+4. A CSP inline-style violation from `css.BindPx` in the client mount path leaves the virtual list at height `0`.
+
 ## Current Framework Workarounds
 
 - `catalog.go` keeps `SetSort` synchronous (`TODO(rx)`) until `fix/transition-lost-update` stops `rx.Transition` from dropping an earlier queued transition in the same scope.
