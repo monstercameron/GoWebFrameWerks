@@ -326,7 +326,7 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 					h.TestID("catalog-sort"),
 					inputStyle,
 					h.OnChange(func(ev h.Event) {
-						state.SetSort(SortOption(ev.Value()))
+						state.SetSort(ctx, SortOption(ev.Value()))
 					}),
 					h.Option(h.Value(string(SortNameAsc)), h.Selected(initialSort == SortNameAsc), h.T("Name (A–Z)")),
 					h.Option(h.Value(string(SortPriceAsc)), h.Selected(initialSort == SortPriceAsc), h.T("Price (Low–High)")),
@@ -346,7 +346,7 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 					h.Data(app.RenderActionAttr, "reset"),
 					islandBtnStyle,
 					h.Click(func() {
-						state.SetSort(SortNameAsc)
+						state.SetSort(ctx, SortNameAsc)
 						state.SetQuery(ctx, "")
 					}),
 					h.T("Reset"),
@@ -368,13 +368,11 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 					)
 				}),
 			),
-			// TODO(island): remove the h.Static wrapper once fix/auto-handoff-island-hydration
-			// teaches app.Mount hydration to skip data-fw-island boundaries and sets __FW_WASM_READY__.
 			app.Island(
 				CartIslandName,
 				app.IslandLoad,
 				"initial=0",
-				h.Static(cartCounterPlaceholder(0)),
+				cartCounterPlaceholder(0),
 			),
 		),
 		virtual.List(

@@ -1,47 +1,39 @@
 //go:build !js || !wasm
 
-// Command server runs the SSR HTTP server for example 14, serving the compiled
-// Wasm client bundle (via fw-manifest.json and app.WithAssets), the ModeAuto
-// bridge script, and a real server-side Auto handler for pre-Wasm filtering.
+// Command server runs the SSR HTTP server for example 14, building and serving
+// the compiled Wasm client bundle via examples/internal/assets (or ASSETS_DIR),
+// the ModeAuto bridge script, and a real server-side Auto handler for pre-Wasm
+// filtering.
 package main
 
 import (
 	"context"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	catalog "github.com/monstercameron/GoWebFrameWerks/examples/14-islands-auto-derived"
+	"github.com/monstercameron/GoWebFrameWerks/examples/internal/assets"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
-func resolveAssetsDir() string {
-	if env := os.Getenv("ASSETS_DIR"); env != "" {
-		return env
+func openAssets() fs.FS {
+	if override := os.Getenv("ASSETS_DIR"); override != "" {
+		return os.DirFS(override)
 	}
-	for _, candidate := range []string{
-		"dist",
-		filepath.Join("examples", "14-islands-auto-derived", "dist"),
-	} {
-		if info, err := os.Stat(filepath.Join(candidate, "fw-manifest.json")); err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-	return ""
+	return assets.MustOpen("examples/14-islands-auto-derived")
 }
 
-func newServerHandler(assetsDir string) http.Handler {
+func newServerHandler(assetsFS fs.FS) http.Handler {
 	opts := []app.HandlerOption{
 		app.WithHealthChecks("/livez", "/readyz"),
 	}
-	if assetsDir != "" {
-		if info, err := os.Stat(assetsDir); err == nil && info.IsDir() {
-			opts = append(opts, app.WithAssets(os.DirFS(assetsDir)))
-		}
+	if assetsFS != nil {
+		opts = append(opts, app.WithAssets(assetsFS))
 	}
 
 	mux := http.NewServeMux()
@@ -72,19 +64,9 @@ func handleCatalogueAutoAction(ctx context.Context, req app.AutoActionRequest) (
 }
 
 func main() {
-	addr := os.Getenv("ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-
-	assetsDir := resolveAssetsDir()
-	if assetsDir == "" {
-		log.Printf("warning: no dist/fw-manifest.json found; run `fw build` in examples/14-islands-auto-derived (or set ASSETS_DIR) to serve client Wasm")
-	} else {
-		log.Printf("serving client assets from %s", assetsDir)
-	}
-
-	if err := app.ListenAndServe(addr, newServerHandler(assetsDir)); err != nil {
+	addr := assets.Addr(":8080")
+	log.Printf("listening on %s", addr)
+	if err := app.ListenAndServe(addr, newServerHandler(openAssets())); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -65,7 +65,7 @@ func extractCSPNonce(t *testing.T, csp string) string {
 
 func TestServerServesLoaderWasmAndNoncedAutoBridge(t *testing.T) {
 	distDir := writeFakeDist(t)
-	handler := newServerHandler(distDir)
+	handler := newServerHandler(os.DirFS(distDir))
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "http://app.example/", nil)
@@ -111,7 +111,7 @@ func TestServerServesLoaderWasmAndNoncedAutoBridge(t *testing.T) {
 }
 
 func TestServerAutoActionFiltersCatalogue(t *testing.T) {
-	handler := newServerHandler("")
+	handler := newServerHandler(nil)
 	items := catalog.GenerateProducts(catalog.ProductCount)
 
 	t.Run("filter_and_sort", func(t *testing.T) {

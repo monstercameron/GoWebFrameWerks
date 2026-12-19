@@ -98,8 +98,8 @@ func TestDerivedListFilterSortMatchesReference(t *testing.T) {
 			// Initial unfiltered NameAsc state must match reference.
 			assertDerivedMatchesRef(t, state.Derived, ReferenceFilterSort(items, "", SortNameAsc))
 
-			state.SetSort(tc.sortBy)
 			waitForPendingSettled(t, env.Ctx(), state.Pending, func() {
+				state.SetSort(env.Ctx(), tc.sortBy)
 				state.SetQuery(env.Ctx(), tc.query)
 			})
 			env.Flush()
@@ -119,8 +119,8 @@ func TestDerivedListReactsToSourceMutation(t *testing.T) {
 	items := GenerateProducts(ProductCount)
 	state := NewCatalogState(env.Ctx(), items)
 
-	state.SetSort(SortPriceAsc)
 	waitForPendingSettled(t, env.Ctx(), state.Pending, func() {
+		state.SetSort(env.Ctx(), SortPriceAsc)
 		state.SetQuery(env.Ctx(), "keyboards")
 	})
 	env.Flush()

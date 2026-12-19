@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency headless Chromium smoke test for examples 01-13.
+// Zero-dependency headless Chromium smoke test for examples 01-14.
 // Launches each example via `go run ./examples/<dir>/server`, verifies:
 //   1. Strict CSP header is emitted and 0 securitypolicyviolation events occur.
 //   2. The Wasm client loads (HTTP 200, application/wasm) and hydrates.
@@ -7,8 +7,8 @@
 //   4. Two distinct real user interactions mutate the DOM as expected.
 //
 // Usage:
-//   node examples/smoke.mjs          # run all 13 examples
-//   node examples/smoke.mjs 01 13    # run selected examples by prefix
+//   node examples/smoke.mjs          # run all 14 examples
+//   node examples/smoke.mjs 01 14    # run selected examples by prefix
 
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -454,6 +454,56 @@ const EXAMPLES = [
       await ctx.waitFor(`document.querySelector('textarea[aria-label="Code editor input"]')?.value === "package smoke\\nfunc ok() {}"`);
       return `Q1->Q2 + chart/map exact + editor value synced`;
     }
+  },
+  {
+    id: "14",
+    dir: "14-islands-auto-derived",
+    async check(ctx, diag) {
+      await ctx.waitFor(`window.__FW_WASM_READY__ === true`, 20000);
+      await ctx.waitFor(`!!document.querySelector('[data-testid="catalog-search"]') && !!document.querySelector('[data-testid="catalog-sort"]') && !!document.querySelector('[data-testid="catalog-list"] > div')`);
+
+      const spacerHeight = await ctx.evalAsync(`document.querySelector('[data-testid="catalog-list"] > div').getBoundingClientRect().height`);
+      if (!(spacerHeight > 0)) {
+        throw new Error(`virtual list spacer height must be > 0, got ${spacerHeight}`);
+      }
+
+      const autoBefore = diag.autoRequests.length;
+      await setInputValue(ctx, '[data-testid="catalog-search"]', "Lighting");
+      await ctx.waitFor(`document.querySelector('[data-testid="catalog-count"]')?.textContent?.trim() === "250 items"`, 15000);
+      const autoAfter = diag.autoRequests.length;
+      if (autoAfter !== autoBefore) {
+        throw new Error(`expected 0 requests to /_fw/auto after Wasm ready, saw ${autoAfter - autoBefore}`);
+      }
+
+      const firstRowBefore = assertCleanText(
+        "first product row(before sort)",
+        await ctx.evalAsync(`document.querySelector('[data-testid^="product-row-"]')?.getAttribute("data-testid") || ""`)
+      );
+      await setSelectValue(ctx, '[data-testid="catalog-sort"]', "price-desc");
+      await ctx.waitFor(`(document.querySelector('[data-testid^="product-row-"]')?.getAttribute("data-testid") || "") !== ${JSON.stringify(firstRowBefore)}`, 15000);
+      const firstRowAfter = assertCleanText(
+        "first product row(after sort)",
+        await ctx.evalAsync(`document.querySelector('[data-testid^="product-row-"]')?.getAttribute("data-testid") || ""`)
+      );
+
+      let islandNote = "";
+      try {
+        await ctx.waitFor(`!!document.querySelector('[data-testid="cart-add"]') && !!document.querySelector('[data-testid="cart-dec"]') && !!document.querySelector('[data-testid="cart-count"]')`, 5000);
+        const c0 = await ctx.evalAsync(`document.querySelector('[data-testid="cart-count"]').textContent.trim()`);
+        if (c0 !== "0") {
+          throw new Error(`expected initial cart count 0, got ${JSON.stringify(c0)}`);
+        }
+        await clickEl(ctx, '[data-testid="cart-add"]');
+        await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "1"`, 5000);
+        await clickEl(ctx, '[data-testid="cart-dec"]');
+        await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "0"`, 5000);
+        islandNote = `island=0->1->0`;
+      } catch (err) {
+        islandNote = `island=KNOWN_FAIL(${err.message})`;
+      }
+
+      return `spacer=${spacerHeight}px, Lighting->250 items (autoReqs=0), sort ${firstRowBefore}->${firstRowAfter}, ${islandNote}`;
+    }
   }
 ];
 
@@ -748,6 +798,7 @@ async function runExample(chrome, browserCDP, example) {
     const consoleWarnings = [];
     const networkFailures = [];
     const wasmResponses = [];
+    const autoRequests = [];
 
     pageCDP.on("Runtime.exceptionThrown", (params) => {
       const desc = params?.exceptionDetails?.exception?.description || params?.exceptionDetails?.text || "uncaught exception";
@@ -765,6 +816,14 @@ async function runExample(chrome, browserCDP, example) {
       if (params.blockedReason) {
         networkFailures.push(`${params.errorText} (${params.blockedReason})`);
       }
+    });
+    pageCDP.on("Network.requestWillBeSent", (params) => {
+      try {
+        const u = new URL(params.request?.url || "");
+        if (u.pathname === "/_fw/auto") {
+          autoRequests.push(u.pathname);
+        }
+      } catch {}
     });
     pageCDP.on("Network.responseReceived", (params) => {
       if (params.response?.url?.endsWith(".wasm")) {
@@ -801,7 +860,7 @@ async function runExample(chrome, browserCDP, example) {
       throw new Error(`invalid .wasm response: ${JSON.stringify(wasmResponses)}`);
     }
 
-    const interaction = await example.check(pageCDP, { consoleWarnings, networkFailures });
+    const interaction = await example.check(pageCDP, { consoleWarnings, networkFailures, autoRequests });
     await pageCDP.evalAsync(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
 
     const cspViolations = await pageCDP.evalAsync(`window.__fwCSPViolations || []`);

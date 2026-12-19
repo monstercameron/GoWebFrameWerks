@@ -289,12 +289,13 @@ func (s *CatalogState) SetQuery(ctx context.Context, q string) {
 	})
 }
 
-// SetSort updates the active sort option synchronously.
-// TODO(rx): route SetSort through rx.Transition once fix/transition-lost-update
-// stops earlier queued transitions from being dropped in the same scope.
-func (s *CatalogState) SetSort(opt SortOption) {
+// SetSort updates the active sort option inside rx.Transition.
+func (s *CatalogState) SetSort(ctx context.Context, opt SortOption) {
 	if s == nil {
 		return
 	}
-	s.SortBy.Set(ParseSortOption(string(opt)))
+	next := ParseSortOption(string(opt))
+	rx.Transition(ctx, func() {
+		s.SortBy.Set(next)
+	})
 }
