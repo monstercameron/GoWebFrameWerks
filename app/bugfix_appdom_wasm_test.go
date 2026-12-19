@@ -281,7 +281,7 @@ func TestBugfixAppDOMSVGAnimationValuesBlocked(t *testing.T) {
 		bypass          bool
 		keep            bool
 	}{
-		{"values_javascript", "values", "0;javascript:alert(1)", false, false},
+		{"values_javascript", "values", "javascript:alert(1)", false, false},
 		{"values_mixed_case_tab", "VALUES", "Java\tScript:alert(1)", false, false},
 		{"to_data", "to", "data:text/html,x", false, false},
 		{"from_vbscript", "from", "  vbscript:msgbox", false, false},
@@ -303,14 +303,20 @@ func TestBugfixAppDOMSVGAnimationValuesBlocked(t *testing.T) {
 					view.Attr{Name: tc.attr, Value: tc.val, Set: true, BypassURLSanitize: tc.bypass},
 				}}
 				bugfixAppDOMMount(t, m, rt, node)
-				var present bool
+				var got string
 				if direct {
-					present = len(bugfixAppDOMAttrLog(m, tc.attr)) > 0
+					if vals := bugfixAppDOMAttrLog(m, tc.attr); len(vals) > 0 {
+						got = vals[len(vals)-1]
+					}
 				} else {
-					present = strings.Contains(strings.ToLower(strings.Join(m.mountedHTML, "")), strings.ToLower(tc.attr)+"=")
+					got, _ = bugfixAttrParity2Extract(strings.Join(m.mountedHTML, ""), tc.attr)
 				}
-				if present != tc.keep {
-					t.Fatalf("attribute %s present got %v, want %v", tc.attr, present, tc.keep)
+				// Unsafe values are replaced by about:blank (SSR parity), never dropped.
+				if tc.keep && got != tc.val {
+					t.Fatalf("attribute %s got %q, want %q", tc.attr, got, tc.val)
+				}
+				if !tc.keep && got != "about:blank" {
+					t.Fatalf("attribute %s got %q, want about:blank", tc.attr, got)
 				}
 			})
 		}
@@ -322,10 +328,8 @@ func TestBugfixAppDOMSVGAnimationValuesBlocked(t *testing.T) {
 			view.DynamicAttr{Name: "to", Eval: func(view.TrackToken) string { return "javascript:alert(1)" }},
 		}}
 		bugfixAppDOMMount(t, m, rt, node)
-		for _, v := range bugfixAppDOMAttrLog(m, "to") {
-			if strings.Contains(v, "javascript:") {
-				t.Fatalf("dynamic animation value leaked: %q", v)
-			}
+		if got := bugfixAppDOMAttrLog(m, "to"); len(got) != 1 || got[0] != "about:blank" {
+			t.Fatalf("dynamic animation value got %v, want [about:blank]", got)
 		}
 	})
 }

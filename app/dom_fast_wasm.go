@@ -2316,7 +2316,7 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 			} else if !attrShadowed(el.Items, i, it.Name) {
 				// URL values are sanitised by the shared binder; srcset and SMIL
 				// animation values are screened here before they reach it.
-				if k := attrKindOf(it.Name); k == attrKindSrcset || k == attrKindAnim {
+				if k := attrKindOf(it.Name); k == attrKindSrcset || k == attrKindAnim || k == attrKindAnimValues {
 					it.Eval = sanitizedAttrEval(it.Eval, k)
 				}
 				items.dynAttrs = append(items.dynAttrs, it)

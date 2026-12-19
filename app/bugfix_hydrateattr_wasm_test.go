@@ -46,10 +46,10 @@ func TestBugfixHydrateAttrKindAndSanitize(t *testing.T) {
 		{"href blocks javascript", "href", "javascript:alert(1)", attrKindURL, "about:blank", true},
 		{"srcset keeps safe candidate", "srcset", "javascript:x 1x, https://e.com/a.png 2x", attrKindSrcset, "https://e.com/a.png 2x", true},
 		{"srcset empty dropped", "SRCSET", "javascript:x 1x", attrKindSrcset, "", false},
-		{"values unsafe segment dropped", "values", "0;javascript:alert(1)", attrKindAnim, "", false},
-		{"to vbscript dropped", "to", " VBScript:x", attrKindAnim, "", false},
-		{"by data dropped", "by", "data:text/html,x", attrKindAnim, "", false},
-		{"values numeric kept", "values", "0;10;20", attrKindAnim, "0;10;20", true},
+		{"values unsafe segment replaced", "values", "0;javascript:alert(1)", attrKindAnimValues, "0; about:blank", true},
+		{"to vbscript replaced", "to", " VBScript:x", attrKindAnim, "about:blank", true},
+		{"by data replaced", "by", "data:text/html,x", attrKindAnim, "about:blank", true},
+		{"values numeric kept", "values", "0;10;20", attrKindAnimValues, "0;10;20", true},
 		{"plain untouched", "title", "javascript:ok", attrKindPlain, "javascript:ok", true},
 	}
 	for _, tc := range tests {
