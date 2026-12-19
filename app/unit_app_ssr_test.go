@@ -205,7 +205,6 @@ func TestUnitAppSSRPersistScriptInjection(t *testing.T) {
 	})
 
 	t.Run("unicode_case_fold_before_body_close", func(t *testing.T) {
-		t.Skip("BUG: injectPersistScriptAtEnd uses strings.ToLower(html) byte index on original html, corrupting UTF-8 when U+0130/U+212A appear before </body> (app/ssr.go:315)")
 		bag := rx.NewPersistBag()
 		bag.SetRaw("k", `{"ok":true}`)
 		ctx := rx.WithPersistBag(context.Background(), bag)
@@ -362,7 +361,6 @@ func TestUnitAppSSRNodeAndElementEdgeCases(t *testing.T) {
 	})
 
 	t.Run("cancelled_parent_context_aborts_suspense_sync_immediately", func(t *testing.T) {
-		t.Skip("BUG: childOwnerCtx/rx.WithOwner does not close childCtx.Done() when parent context cancels, so awaitSuspenseSync hangs for 5s and returns context.DeadlineExceeded (app/ssr.go:399, rx/runtime.go:1042)")
 		// Buffered awaitSuspenseSync timeout/cancellation falls back cleanly and sets r.chunkErr.
 		cancelCtx, cancel := context.WithCancel(ctx)
 		cancel()
@@ -442,7 +440,6 @@ func TestUnitAppSSRNodeAndElementEdgeCases(t *testing.T) {
 	})
 
 	t.Run("nil_app_RenderToString_returns_error", func(t *testing.T) {
-		t.Skip("BUG: (*App).RenderToString dereferences a.buildHash before renderToStringWithOpts's nil check, panicking instead of returning FW-CONC-PANIC (app/ssr.go:1236)")
 		var nilApp *App
 		if _, err := nilApp.RenderToString(context.Background(), nil); err == nil {
 			t.Errorf("nilApp.RenderToString expected error")

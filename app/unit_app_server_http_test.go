@@ -306,7 +306,6 @@ func TestUnitAppServer_ServeAssetNonSeekableRangeAndErrors(t *testing.T) {
 	})
 
 	t.Run("non_seek_if_none_match_wildcard", func(t *testing.T) {
-		t.Skip("BUG: non-ReadSeeker asset handler uses strings.Contains(inm, etag) and ignores If-None-Match: * (app/server_native.go:697)")
 		req := httptest.NewRequest(http.MethodGet, "/_fw/assets/app.js", nil)
 		req.Header.Set("If-None-Match", "*")
 		rec := httptest.NewRecorder()
@@ -391,7 +390,6 @@ func TestUnitAppServer_ServeAssetNonSeekableRangeAndErrors(t *testing.T) {
 		}
 
 		t.Run("higher_qvalue_beats_server_order", func(t *testing.T) {
-			t.Skip("BUG: negotiateEncoding ignores relative q-values and always picks fixed zstd > br > gzip order (app/server_native.go:786)")
 			enc, p := negotiateEncoding("zstd;q=0.1, br;q=1.0", mfs, "a.wasm")
 			if enc != "br" || p != "a.wasm.br" {
 				t.Errorf("negotiateEncoding(zstd;q=0.1, br;q=1.0) got (%q, %q), want (br, a.wasm.br)", enc, p)

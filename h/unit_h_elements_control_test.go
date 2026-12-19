@@ -425,7 +425,6 @@ func TestUnitForCursorTypesSSRKeyEscapeAndZombieDisposal(t *testing.T) {
 }
 
 func TestUnitForSliceReentrancyDeadlockCheck(t *testing.T) {
-	t.Skip("BUG: ForSlice holds mu while calling sr.idx.Set/sr.val.Set so a re-entrant Rows() call from a subscriber deadlocks (h/control.go:301-318)")
 
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()

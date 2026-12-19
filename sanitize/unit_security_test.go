@@ -313,7 +313,6 @@ func TestUnitSecuritySrcsetObfuscatedDataSchemeBugs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Skip("BUG: Srcset splits obfuscated data: scheme at tab/LF/CR/FF and emits payload after comma as a candidate (sanitize/sanitize.go:118-121)")
 			if got := Srcset(tc.raw); got != tc.want {
 				t.Errorf("Srcset(%q) = %q, want %q", tc.raw, got, tc.want)
 			}
@@ -484,7 +483,6 @@ func TestUnitSecurityHTMLURLAttrsAndPolicies(t *testing.T) {
 
 func TestUnitSecurityHTMLParserDifferentialBugs(t *testing.T) {
 	t.Run("unquoted_url_trailing_slash_stripped", func(t *testing.T) {
-		t.Skip("BUG: unquoted attribute trailing '/' mistaken for self-closing tag (sanitize/sanitize.go:449-453)")
 		raw := `<a href=https://example.com/>link</a>`
 		got := HTML(raw, DefaultPolicy()).String()
 		want := `<a href="https://example.com/">link</a>`
@@ -494,7 +492,6 @@ func TestUnitSecurityHTMLParserDifferentialBugs(t *testing.T) {
 	})
 
 	t.Run("unquoted_root_slash_becomes_empty_href", func(t *testing.T) {
-		t.Skip("BUG: unquoted href=/ stripped to empty string by self-closing check (sanitize/sanitize.go:449-453)")
 		raw := `<a href=/>home</a>`
 		got := HTML(raw, DefaultPolicy()).String()
 		want := `<a href="/">home</a>`
@@ -504,7 +501,6 @@ func TestUnitSecurityHTMLParserDifferentialBugs(t *testing.T) {
 	})
 
 	t.Run("self_closing_script_not_skipped_as_raw_text", func(t *testing.T) {
-		t.Skip("BUG: <script/> treated as self-closing instead of HTML5 raw-text opener (sanitize/sanitize.go:438)")
 		raw := `<script/><a href="https://example.com">inside</a></script><p>after</p>`
 		got := HTML(raw, DefaultPolicy()).String()
 		want := `<p>after</p>`
@@ -514,7 +510,6 @@ func TestUnitSecurityHTMLParserDifferentialBugs(t *testing.T) {
 	})
 
 	t.Run("self_closing_style_not_skipped_as_raw_text", func(t *testing.T) {
-		t.Skip("BUG: <style/> treated as self-closing instead of HTML5 raw-text opener (sanitize/sanitize.go:438)")
 		raw := `<style/>body{display:none}</style><p>after</p>`
 		got := HTML(raw, DefaultPolicy()).String()
 		want := `<p>after</p>`

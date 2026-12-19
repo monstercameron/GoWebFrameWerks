@@ -214,7 +214,6 @@ func TestUnitWasmFastMountTrustedTypesAndRawHTML(t *testing.T) {
 	ctx, _, rt := newTestWasmRuntime(t, nil)
 
 	t.Run("template_innerHTML_throw_falls_back_to_direct", func(t *testing.T) {
-		t.Skip("BUG: setTemplateHTML uses js.Value.Set (syscall/js.valueSet has no try/catch in wasm_exec.js), so Trusted Types innerHTML throw crashes Wasm instead of being recovered (app/trusted_types_wasm.go:95, app/dom_fast_wasm.go:768)")
 		d.setThrowOnTemplateHTML(true)
 		parent := d.makeDiv("tt-root")
 		node := h.Div(h.ID("safe"), h.Span(h.T("fallback")))
@@ -422,7 +421,6 @@ func TestUnitWasmAtomicBindingsSingleNode(t *testing.T) {
 
 func TestUnitWasmFastMountSrcsetSanitization(t *testing.T) {
 	t.Run("static_srcset_fast_mount", func(t *testing.T) {
-		t.Skip("BUG: dom_fast_wasm.go serializeElement omits sanitize.Srcset for raw view.Attr{Name: \"srcset\"} (app/dom_fast_wasm.go:1045)")
 		d := newFakeDOM(t)
 		ctx, _, rt := newTestWasmRuntime(t, nil)
 		parent := d.makeDiv("srcset-static")
@@ -440,7 +438,6 @@ func TestUnitWasmFastMountSrcsetSanitization(t *testing.T) {
 	})
 
 	t.Run("dynamic_srcset_fast_mount", func(t *testing.T) {
-		t.Skip("BUG: dom_fast_wasm.go serializeSingleDynAttr omits sanitize.Srcset for raw view.DynamicAttr{Name: \"srcset\"} (app/dom_fast_wasm.go:1426)")
 		d := newFakeDOM(t)
 		ctx, _, rt := newTestWasmRuntime(t, nil)
 		src := rx.New("ok.png 1x, javascript:alert(1) 2x")
@@ -459,7 +456,6 @@ func TestUnitWasmFastMountSrcsetSanitization(t *testing.T) {
 	})
 
 	t.Run("static_srcset_direct_mount", func(t *testing.T) {
-		t.Skip("BUG: dom_fast_wasm.go mountElementDirect omits sanitize.Srcset for raw view.Attr{Name: \"srcset\"} (app/dom_fast_wasm.go:2260)")
 		d := newFakeDOM(t)
 		ctx, _, rt := newTestWasmRuntime(t, nil)
 		rt.js.canUseTemplateHTML = false

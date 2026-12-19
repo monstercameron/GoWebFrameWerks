@@ -160,7 +160,6 @@ func TestWasmValidateCSSSecurityParity(t *testing.T) {
 	})
 
 	t.Run("validateFontSrc rejects empty quoted local()", func(t *testing.T) {
-		t.Skip("BUG: validateFontSrc accepts empty quoted local(\"\") because arg is not unquoted before empty check (css/validate.go:343-346)")
 		if err := validateFontSrc(`local("")`); err == nil {
 			t.Fatalf("validateFontSrc(`local(\"\")`) = nil, want error")
 		}

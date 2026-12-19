@@ -205,7 +205,6 @@ func TestUnitWasmEventDelegationLifecycleAndIME(t *testing.T) {
 	})
 
 	t.Run("invokeEntry_skips_prevent_stop_on_disposed_owner", func(t *testing.T) {
-		t.Skip("BUG: events_wasm.go invokeEntry calls preventDefault/stopPropagation before checking e.owner.Disposed() (app/events_wasm.go:488-496)")
 		btn := d.doc.Call("createElement", "button")
 		d.body.Call("appendChild", btn)
 		subCtx, subOwner := rx.NewRootContext(ctx)

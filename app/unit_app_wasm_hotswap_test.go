@@ -64,7 +64,6 @@ func TestUnitWasmHotSwapInstallTeardownAndStorage(t *testing.T) {
 	}
 
 	t.Run("second_teardown_idempotent", func(t *testing.T) {
-		t.Skip("BUG: installHotSwap releases js.Func handles during rootOwner.Dispose() inside teardown() while leaving window.__FW_HOTSWAP__ attached, so a second teardown()/setRunPromise() call hits 'call to released function' (app/hotswap_wasm.go:44-46, 123-129)")
 		ret2 := hs.Call("teardown")
 		if !ret2.Equal(sentinel) || cleanupCalls != 1 {
 			t.Fatalf("second teardown not idempotent: cleanups=%d", cleanupCalls)

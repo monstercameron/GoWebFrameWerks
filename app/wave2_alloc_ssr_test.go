@@ -1167,7 +1167,6 @@ func TestWave2AllocSSRConcurrentIsolation(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				if tc.mode == SSRStream {
-					t.Skip("BUG: lost wakeup in Signal.Get/addSub hangs awaitSuspenseChunk until 15s stream timeout (rx/signal.go:456)")
 				}
 				a := newPoolIsolationApp(tc.src)
 				handler := NewGzipMiddleware(128)(a.Handler(

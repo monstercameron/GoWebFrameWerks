@@ -302,7 +302,6 @@ func TestUnitNormalizeImageFormatEdgeCases(t *testing.T) {
 	}
 
 	t.Run("BUG double-dot format is non-idempotent and emits invalid MIME", func(t *testing.T) {
-		t.Skip("BUG: normalizeImageFormat strips only one leading dot, so \"..\" -> \".\" -> \"\" (h/image.go:286)")
 		first := normalizeImageFormat("..")
 		second := normalizeImageFormat(first)
 		if first != "" || second != first {

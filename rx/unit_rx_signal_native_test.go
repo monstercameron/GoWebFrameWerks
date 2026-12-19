@@ -168,7 +168,6 @@ func TestUnitConcurrentMemoEvalWaiterEdges(t *testing.T) {
 	})
 
 	t.Run("WaiterUnblocksWhenFirstEvaluatorPanics", func(t *testing.T) {
-		t.Skip("BUG: when first memo evaluator panics, c.state was already set to stateClean so concurrent evalDone waiter silently returns zero value instead of retrying or propagating panic (rx/signal.go:786)")
 		ctx, root := rx.NewRootContext(context.Background())
 		defer root.Dispose()
 

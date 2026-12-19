@@ -102,7 +102,7 @@ func TestUnitSecurityDocsErrorCodesInSync(t *testing.T) {
 	}
 
 	t.Run("table_sorted", func(t *testing.T) {
-		t.Skip("BUG: docs/error-codes.md orders FW-RPC-* before FW-ROUTER-* (docs/error-codes.md:26-38)")
+		t.Skip("BUG(core-open): docs/error-codes.md orders FW-RPC-* before FW-ROUTER-* (docs/error-codes.md:26-38)")
 		for i := 1; i < len(rows); i++ {
 			if rows[i-1].code > rows[i].code {
 				t.Errorf("docs/error-codes.md table not sorted: %q before %q", rows[i-1].code, rows[i].code)

@@ -159,7 +159,6 @@ func TestUnitDevForSliceDuplicateKeyLeavesMapConsistent(t *testing.T) {
 	}
 
 	t.Run("no_partial_mutation_before_dup_key_panic", func(t *testing.T) {
-		t.Skip("BUG: ForSlice mutates earlier row signals (sr.idx.Set/sr.val.Set) before detecting duplicate keys later in the slice (h/control.go:305-323)")
 		sig2 := rx.NewEqual([]row{{1, "orig"}, {2, "two"}}, nil)
 		var row1Val rx.Read[row]
 		fs2 := h.ForSlice(sig2.Get, func(r row) int { return r.id }, func(a, b row) bool { return a == b },

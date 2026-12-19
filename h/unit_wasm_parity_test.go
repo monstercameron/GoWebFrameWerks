@@ -196,7 +196,6 @@ func TestWasmObserveDeferViewport(t *testing.T) {
 	})
 
 	t.Run("constructor throwing recovers cleanly", func(t *testing.T) {
-		t.Skip("BUG: observeDeferViewport returns nil cleanup func when IntersectionObserver constructor throws (h/defer_wasm.go:59-66)")
 		saveAndRestoreGlobal(t, "IntersectionObserver")
 		js.Global().Set("IntersectionObserver", js.Global().Get("Function").New(`throw new Error("no observer")`))
 
@@ -320,7 +319,6 @@ func TestWasmScheduleDeferIdle(t *testing.T) {
 	})
 
 	t.Run("requestIdleCallback throwing recovers cleanly", func(t *testing.T) {
-		t.Skip("BUG: scheduleDeferIdle returns nil cleanup func when requestIdleCallback throws (h/defer_wasm.go:99-105)")
 		saveAndRestoreGlobal(t, "requestIdleCallback")
 		js.Global().Set("requestIdleCallback", js.Global().Get("Function").New(`throw new Error("blocked")`))
 

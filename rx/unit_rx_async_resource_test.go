@@ -715,7 +715,6 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 	})
 
 	t.Run("unknown concurrency mode does not deadlock", func(t *testing.T) {
-		t.Skip("BUG: Action.Submit acquires a.mu and never unlocks when a.mode has no matching switch case, deadlocking Dispose/Reset/Submit (rx/async.go:493)")
 		synctest.Test(t, func(t *testing.T) {
 			ctx, root := rx.NewRootContext(context.Background())
 			t.Cleanup(root.Dispose)
@@ -1106,7 +1105,6 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 	})
 
 	t.Run("ActionQueue consecutive uncomparable errors panic and deadlock", func(t *testing.T) {
-		t.Skip("BUG: ActionQueue sets consecutive uncomparable errors without clearing errSig to nil; a == b panics while Signal.mu is locked and recover deadlocks on errSig.Set (rx/async.go:464, rx/async.go:679, rx/signal.go:476)")
 		synctest.Test(t, func(t *testing.T) {
 			ctx, root := rx.NewRootContext(context.Background())
 			t.Cleanup(root.Dispose)

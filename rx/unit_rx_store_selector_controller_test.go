@@ -268,7 +268,6 @@ func TestUnitUseControllerEdges(t *testing.T) {
 	})
 
 	t.Run("typed nil pointer Controller does not invoke Connect", func(t *testing.T) {
-		t.Skip("BUG: any(c) == nil is false for typed nil pointers, so Connect is invoked with nil receiver (rx/controller.go:27)")
 		ctx, owner := rx.NewRootContext(context.Background())
 		t.Cleanup(owner.Dispose)
 		var nilCtrl *connectOnlyController

@@ -30,7 +30,6 @@ func TestUnitShortcutChordAliasesAndEdgeCases(t *testing.T) {
 	for _, combo := range invalid {
 		t.Run("invalid_"+combo, func(t *testing.T) {
 			if combo == "++" {
-				t.Skip("BUG: parseShortcutChord treats malformed \"++\" as plain \"+\" because empty prefix skips parts check (h/group.go:47-52)")
 			}
 			if got := h.Shortcut(combo, noop); got != nil {
 				t.Fatalf("Shortcut(%q) got %T, want nil", combo, got)
@@ -66,7 +65,6 @@ func TestUnitShortcutChordAliasesAndEdgeCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "trailing_double_plus_with_spaces" {
-				t.Skip("BUG: parseShortcutChord only recognizes literal suffix \"++\" so \"Ctrl + +\" is rejected as empty key (h/group.go:47-64)")
 			}
 			called := 0
 			item := h.Shortcut(tc.combo, func(h.Event) { called++ }, nil, h.Passive())

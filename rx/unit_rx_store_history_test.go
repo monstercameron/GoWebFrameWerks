@@ -404,7 +404,6 @@ func TestUnitCommandHistoryBoundariesAndPanics(t *testing.T) {
 	})
 
 	t.Run("nested Batch panic recovered inside outer Batch discards inner partial commands", func(t *testing.T) {
-		t.Skip("BUG: recovered panic in nested Batch leaks inner commands into outer batchCmds (rx/command_history.go:209)")
 		ctx, owner := rx.NewRootContext(context.Background())
 		t.Cleanup(owner.Dispose)
 

@@ -360,7 +360,6 @@ func TestUnitMemoWriteGuardEdges(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "deepStackWriteOver32Frames" {
-				t.Skip("BUG: checkMemoWrite only captures 32 stack frames, missing memoEvalFrame under deep recursion (rx/signal.go:347)")
 			}
 			ctx, root := rx.NewRootContext(context.Background())
 			defer root.Dispose()
@@ -448,7 +447,6 @@ func TestUnitMemoLifecycleAndEdges(t *testing.T) {
 	})
 
 	t.Run("ZeroValueOwnerMemoNeverEvaluates", func(t *testing.T) {
-		t.Skip("BUG: NewMemoEqual accepts zero-value Owner (nil rt) but Memo.Get skips evaluation when rt == nil and always returns zero (rx/signal.go:972)")
 		owner := &rx.Owner{}
 		ctx := rx.WithOwner(context.Background(), owner)
 		m := rx.NewMemo(ctx, func(_ *rx.Track) int { return 7 })
@@ -1172,7 +1170,6 @@ func TestUnitMultiRuntimeFanoutAndEarlyCutoff(t *testing.T) {
 	})
 
 	t.Run("CrossRuntimeMemoEarlyCutoff", func(t *testing.T) {
-		t.Skip("BUG: notifySubscribersMultiRT passes stateDirty instead of stateCheck for foreign-runtime Memo dependents, breaking early cutoff (rx/signal.go:631)")
 		ctxA, rootA := rx.NewRootContext(context.Background())
 		defer rootA.Dispose()
 		ctxB, rootB := rx.NewRootContext(context.Background())

@@ -299,7 +299,6 @@ func TestUnitStoreUpdateNoOpAndPanicSafety(t *testing.T) {
 	}
 
 	t.Run("zero-value lens Set does not diverge field signal from store", func(t *testing.T) {
-		t.Skip("BUG: zero-value Lens with nil get and nil set commits v into FieldSignal and bumps Store version (rx/store.go:419)")
 		var zeroLens rx.Lens[pair, int]
 		fZero := rx.Field(s, zeroLens)
 		fZero.Set(99)

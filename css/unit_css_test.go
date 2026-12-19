@@ -214,7 +214,6 @@ func TestLayerOrderingAndSinkEdgeCases(t *testing.T) {
 }
 
 func TestSinkAddVarRuleScopeIDValidation(t *testing.T) {
-	t.Skip("BUG: Sink.AddVarRule does not validate scopeID against CSS selector breakout (css/global.go:256)")
 	sink := css.NewSink()
 	assertErrCodePanic(t, "AddVarRule hostile scopeID", errcode.SecRawCSSEscape, func() {
 		sink.AddVarRule(`1"]{body{display:none}}/*`, "--x", "1px")
@@ -505,7 +504,6 @@ func TestVariantsCascadeShorthandAndMergeSheetsEdgeCases(t *testing.T) {
 }
 
 func TestAttrSelBracketBreakout(t *testing.T) {
-	t.Skip("BUG: AttrSel does not balance square brackets, allowing descendant selector breakout (css/style.go:324)")
 	assertErrCodePanic(t, "AttrSel bracket breakout", errcode.SecRawCSSEscape, func() {
 		_ = css.AttrSel(`data-x="1"] span`, css.DisplayBlock())
 	})

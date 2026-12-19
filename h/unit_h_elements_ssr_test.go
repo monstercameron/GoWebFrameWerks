@@ -257,7 +257,6 @@ func TestUnitURLSanitizationAndUnsafeURLThroughSSR(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "svg_anim_values_leading_space_data" {
-				t.Skip("BUG: sanitizeSVGAnimValue collapses entire values list to about:blank when entry 0 is unsafe instead of sanitizing per semicolon-delimited item (h/attrs.go:126-128)")
 			}
 			got := renderSSR(t, tc.node)
 			if got != tc.want {

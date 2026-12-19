@@ -209,7 +209,6 @@ func TestUnitAppServer_MicroCacheEdgeCasesAndPoisoning(t *testing.T) {
 	})
 
 	t.Run("response_vary_header_not_in_config_causes_poisoning", func(t *testing.T) {
-		t.Skip("BUG: MicroCache caches responses with Vary: Accept-Language even when VaryHeaders does not include it, serving one variant to all clients (app/traffic_native.go:395)")
 		c := NewMicroCache(MicroCacheConfig{TTL: time.Minute})
 		hnd := c.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Vary", "Accept-Language")
@@ -297,7 +296,6 @@ func TestUnitAppServer_GzipMiddlewareEdgeCases(t *testing.T) {
 		}
 
 		t.Run("duplicate_gzip_q0_override", func(t *testing.T) {
-			t.Skip("BUG: acceptsGzip returns true on first gzip entry without checking later gzip;q=0 override (app/traffic_native.go:629)")
 			if acceptsGzip([]string{"gzip;q=1, gzip;q=0"}) {
 				t.Error("expected gzip;q=1, gzip;q=0 to return false")
 			}
@@ -468,7 +466,6 @@ func TestUnitAppServer_RouteCacheEdgeCasesAndPoisoning(t *testing.T) {
 	})
 
 	t.Run("malformed_query_collides_with_clean_path", func(t *testing.T) {
-		t.Skip("BUG: canonicalRouteURI ignores url.ParseQuery error so /?%zz=1 shares cache key with / (app/ssr_cache_native.go:624)")
 		req1 := httptest.NewRequest(http.MethodGet, "/", nil)
 		req2 := httptest.NewRequest(http.MethodGet, "/?%zz=1", nil)
 		if canonicalRouteURI(req1) == canonicalRouteURI(req2) {
@@ -477,7 +474,6 @@ func TestUnitAppServer_RouteCacheEdgeCasesAndPoisoning(t *testing.T) {
 	})
 
 	t.Run("allow_authenticated_shares_entry_across_cookies", func(t *testing.T) {
-		t.Skip("BUG: RouteCache with AllowAuthenticated=true and default KeyFunc does not vary by Cookie or Authorization (app/ssr_cache_native.go:603)")
 		c := NewRouteCache(RouteCacheConfig{AllowAuthenticated: true, DefaultTTL: time.Minute})
 		hnd := c.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
@@ -730,7 +726,6 @@ func TestUnitAppServer_HTTPTransportEdgeCases(t *testing.T) {
 
 		// Duplicate Content-Encoding header smuggling check.
 		t.Run("multiple_content_encoding_headers", func(t *testing.T) {
-			t.Skip("BUG: PayloadMiddleware uses Header.Get(\"Content-Encoding\") so \"identity\" followed by \"gzip\" bypasses decompression and limits (app/http_transport_native.go:240)")
 			var gotErr bool
 			h := PayloadMiddleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				b, _ := io.ReadAll(r.Body)

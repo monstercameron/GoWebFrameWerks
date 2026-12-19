@@ -295,7 +295,6 @@ func TestUnitAppSSRStreamOrderFlushAndTimeout(t *testing.T) {
 	})
 
 	t.Run("nil_app_RenderToStream_returns_error", func(t *testing.T) {
-		t.Skip("BUG: (*App).RenderToStream dereferences a.buildHash before renderToStreamWithOpts's nil check, panicking instead of returning FW-CONC-PANIC (app/stream.go:59)")
 		var nilApp *App
 		err := nilApp.RenderToStream(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 		if code, ok := errcode.CodeOf(err); !ok || code != errcode.ConcPanic {
@@ -373,7 +372,6 @@ func TestUnitAppSSRStreamOrderFlushAndTimeout(t *testing.T) {
 	})
 
 	t.Run("sync_await_failure_sets_500_status_in_streaming_mode", func(t *testing.T) {
-		t.Skip("BUG: renderToStreamWithOpts ignores r1.chunkErr and returns HTTP 200 when an Await fails synchronously in Pass 1 (app/stream.go:159)")
 		mux := router.New()
 		mux.Handle("/sync-fail", func(ctx context.Context, _ *router.Context) h.Node {
 			res := rx.NewResource(ctx, func(context.Context) (string, error) {

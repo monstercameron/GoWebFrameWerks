@@ -89,7 +89,6 @@ func TestWasmHistoryHeadlessParity(t *testing.T) {
 	})
 
 	t.Run("forward stack truncated when navigating after back", func(t *testing.T) {
-		t.Skip("BUG: headless fallback sets hc.idx=hc.nextIdx before pushMemoryEntryLocked, defeating forward-stack truncation (router/history_wasm.go:424-428)")
 		saveGlobal(t, "window")
 		js.Global().Set("window", js.Undefined())
 
@@ -276,7 +275,6 @@ func TestWasmDefaultDirtyConfirm(t *testing.T) {
 	})
 
 	t.Run("confirm reads window.confirm consistently with other router wasm files", func(t *testing.T) {
-		t.Skip("BUG: defaultDirtyConfirm reads js.Global().Get(\"confirm\") instead of js.Global().Get(\"window\").Get(\"confirm\"), diverging from history_wasm.go and lazy_binary_wasm.go (router/autosave_guard_wasm.go:8-16)")
 		saveGlobal(t, "window")
 		saveGlobal(t, "confirm")
 		js.Global().Set("confirm", js.Undefined())
