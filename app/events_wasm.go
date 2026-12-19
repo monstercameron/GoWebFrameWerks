@@ -486,6 +486,11 @@ func (em *eventManager) dispatchOnSlot(id uint32, domEvent, logicalEvent string,
 }
 
 func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped *bool) {
+	// A handler whose owner is already disposed must not swallow the browser
+	// default or halt propagation for handlers that are still live.
+	if e.owner != nil && e.owner.Disposed() {
+		return
+	}
 	if e.handler.Prevent {
 		ev.Call("preventDefault")
 	}

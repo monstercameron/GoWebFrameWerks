@@ -26,13 +26,14 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 	var once sync.Once
 	var runPromiseMu sync.Mutex
 	runPromise := js.Undefined()
-	var funcs []js.Func
 
-	trackFunc := func(fn func(js.Value, []js.Value) any) js.Func {
-		f := js.FuncOf(fn)
-		funcs = append(funcs, f)
-		return f
-	}
+	// The js.Func handles are deliberately never released: the dev server keeps
+	// its reference to the hot-swap object across teardown() and still calls
+	// setRunPromise()/teardown() afterwards, and releasing a handle while it is
+	// executing (teardown disposes the owner that would release it) turns the
+	// next call into "call to released function". Five small handles per dev
+	// runtime are reclaimed with the discarded Wasm instance.
+	trackFunc := js.FuncOf
 
 	teardown := func() js.Value {
 		runPromiseMu.Lock()
@@ -129,9 +130,6 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 		rootOwner.OnCleanup(func() {
 			if !jsNil(rt.js.win) && rt.js.win.Get("__FW_HOTSWAP__").Equal(hsObj) {
 				rt.js.win.Set("__FW_HOTSWAP__", js.Null())
-			}
-			for _, f := range funcs {
-				f.Release()
 			}
 		})
 	}
