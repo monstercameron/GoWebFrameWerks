@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.6] - 2026-12-18
+
+### Fixed
+- **fuzzhydrate (`tests/integration/fuzzhydrate/boot_replay_fuzz_test.go`):** removed two obsolete `ToLower` length guards, because the testkit fragment parser no longer panics on inputs whose lowercase form changes byte length; proven by new seeds with U+0130, U+212A and U+023A, a table test, and two 20 s fuzz runs with no panic.
+- **lists (`tests/integration/lists/derived_test.go`):** the two `time.Sleep` calls are documented as advancing `testing/synctest` fake time.
+
 ## [1.4.5] - 2026-12-18
 
 ### Fixed
