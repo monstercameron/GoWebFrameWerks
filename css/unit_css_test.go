@@ -628,8 +628,18 @@ func TestWhenAndBindReactiveTracking(t *testing.T) {
 		t.Fatalf("BindPx -0: got %q, want 0px", seenPx)
 	}
 	col.Set("</script>")
-	if seenProp != `<\/script>` {
-		t.Fatalf("BindProp EscapeCSS: got %q, want <\\/script>", seenProp)
+	// BindProp returns the raw validated value; escaping happens once in the sink.
+	if seenProp != "</script>" {
+		t.Fatalf("BindProp raw value: got %q, want %q", seenProp, "</script>")
+	}
+	s := css.NewSink()
+	s.AddVarRule("scope", "--fw-x", seenProp)
+	out := s.Render()
+	if !strings.Contains(out, `<\/script>`) {
+		t.Fatalf("sink render: got %q, want it to contain %q", out, `<\/script>`)
+	}
+	if strings.Contains(out, "</script") {
+		t.Fatalf("sink render: got %q, must not contain raw </script", out)
 	}
 }
 

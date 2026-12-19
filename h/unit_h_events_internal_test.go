@@ -285,7 +285,7 @@ func TestUnitNormalizeImageFormatEdgeCases(t *testing.T) {
 		{"single dot", ".", ""},
 		{"leading dot stripped", ".AVIF", "avif"},
 		{"plus hyphen allowed", "svg+xml-2", "svg+xml-2"},
-		{"double dot passes current rule", "..", "."},
+		{"double dot rejected (RFC 6838 leading alphanumeric)", "..", ""},
 		{"slash rejected", "image/webp", ""},
 		{"semicolon rejected", "webp;q=1", ""},
 		{"angle bracket rejected", "avif>", ""},
