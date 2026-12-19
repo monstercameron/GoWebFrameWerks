@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
@@ -196,6 +197,9 @@ type Sink struct {
 	byLayer  map[string][]string
 	varSeen  map[string]int
 	varRules []varRuleEntry
+	// devCSS holds the raw CSS of each accepted hash. Only development builds
+	// fill it, to detect class-name collisions; production never allocates it.
+	devCSS map[string]string
 }
 
 // NewSink creates a new per-request deduplicating CSS Sink.
@@ -224,6 +228,9 @@ func (s *Sink) AddGlobal(rules ...GlobalRule) {
 }
 
 // AddEntries deduplicates and records compiled StyleRuleEntry items by Hash.
+// The first rule seen for a hash is kept. In development builds a hash hit whose
+// CSS differs from the kept rule is a class-name collision and panics with
+// FW-CSS-CLASS-COLLISION; production builds drop the later rule silently.
 func (s *Sink) AddEntries(entries []view.StyleRuleEntry) {
 	if s == nil || len(entries) == 0 {
 		return
@@ -233,16 +240,57 @@ func (s *Sink) AddEntries(entries []view.StyleRuleEntry) {
 			continue
 		}
 		if _, exists := s.seen[e.Hash]; exists {
+			// Why: the text comparison runs only on a hash hit, never on the
+			// unique path, and only in dev builds (compiled out under production).
+			if !isProduction {
+				s.checkCollision(e)
+			}
 			continue
 		}
 		s.seen[e.Hash] = struct{}{}
 		s.hashes = append(s.hashes, e.Hash)
+		if !isProduction {
+			if s.devCSS == nil {
+				s.devCSS = make(map[string]string)
+			}
+			s.devCSS[e.Hash] = e.CSS
+		}
 		layer := e.Layer
 		if layer == "" {
 			layer = LayerBase.String()
 		}
 		s.byLayer[layer] = append(s.byLayer[layer], EscapeCSS(e.CSS))
 	}
+}
+
+// checkCollision panics with FW-CSS-CLASS-COLLISION when e reuses the hash of a
+// kept rule with different CSS text. Identical text is the normal dedupe and
+// returns silently.
+func (s *Sink) checkCollision(e view.StyleRuleEntry) {
+	kept, ok := s.devCSS[e.Hash]
+	if !ok || kept == e.CSS {
+		return
+	}
+	msg := "css class " + e.Hash + " is shared by two different rules: kept \"" +
+		collisionExcerpt(kept) + "\", incoming \"" + collisionExcerpt(e.CSS) + "\""
+	panic(errcode.New(errcode.CSSClassCollision, msg, nil))
+}
+
+// collisionExcerptMax bounds each CSS excerpt in a collision message so a huge
+// rule cannot flood the log.
+const collisionExcerptMax = 240
+
+// collisionExcerpt returns at most collisionExcerptMax bytes of css, cut on a
+// UTF-8 rune boundary and marked with "..." when truncated.
+func collisionExcerpt(css string) string {
+	if len(css) <= collisionExcerptMax {
+		return css
+	}
+	n := collisionExcerptMax
+	for n > 0 && !utf8.RuneStart(css[n]) {
+		n--
+	}
+	return css[:n] + "..."
 }
 
 // AddVarRule records an SSR initial custom-property rule `[data-fw="<scopeID>"]{<varName>:<val>}`.
