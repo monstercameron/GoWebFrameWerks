@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.13 — rx Concurrent Memo Waiter Test Made Deterministic (`2026-12-18`)
+
+- **Flaky test (`rx/unit_rx_signal_native_test.go`):** `TestUnitConcurrentMemoEvalWaiterEdges/WaiterUnblocksWhenOwnerDisposedMidEval` failed about 1 run in 3,000 to 7,000 on both toolchains ("got waiter m.Peek() = 0, want 50"). Not a product bug: the test only proved its waiter goroutine had been created, not that it was parked on the in-flight evaluation. A reader that arrives after the owner is disposed while another goroutine is still evaluating takes `Memo`'s disposed fast path and returns the cached value without waiting, which is the zero value for a memo that never completed; a reader already parked on the evaluation gets the computed value.
+- **New test shape:** the test now runs under `testing/synctest` and pins five orderings as separate subtests: blocked waiter plus dispose mid-eval (computed value); reader arriving after dispose mid-eval (non-blocking, cached zero, then the value once evaluation finishes); reader after a disposed evaluation finished; blocked waiter when the first evaluator panics; reader after the evaluator panicked. No sleeps or `Gosched` spins; shared state is channels and atomics.
+- **Open contract decision:** this `Memo` behaviour (zero for a late reader of a disposed, never-completed memo) is implemented but not documented on `Memo`'s GoDoc, and is tracked for a later revision as a contract decision.
+
+---
+
 ## v1.4.12 — h.Shortcut Debounce/Throttle Timers Tied to the Mounting Owner (`2026-12-18`)
 
 - **Fix (`h/group.go`):** `h.Shortcut` with the `Debounce` or `Throttle` modifier scheduled its delayed invocation with a bare `time.AfterFunc` not tied to any `rx.Owner`, so a pending debounced call (or a throttle's trailing call) could run the user's handler after the component that registered it was disposed (unmounted, `If` branch flipped, `For` row removed, route changed), violating the rule that every timer has an owner and a deterministic cancellation path. A delayed Shortcut now carries a mount hook that hands the mount context (which carries the Owner) to its timers: debounce goes through `rx.NewDebouncer`, the throttle trailing call through `rx.After`; both stop on Owner disposal and re-check disposal under their own mutex before calling the handler. A pending debounce scheduled before the mount context arrives is moved onto the owned debouncer at bind. Leading/trailing semantics are unchanged, and a Shortcut without Debounce/Throttle is still the same bare handler with no extra allocation.

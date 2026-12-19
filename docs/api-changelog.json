@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.12",
+  "currentVersion": "1.4.13",
   "versions": [
     {
       "version": "1.0.0",
@@ -1331,6 +1331,16 @@
       "version": "1.4.12",
       "date": "2026-12-18",
       "summary": "h: a delayed (Debounce/Throttle) Shortcut no longer runs its handler after the registering component is disposed; its timers are owned and cancelled on Owner disposal. Exported API unchanged.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.13",
+      "date": "2026-12-18",
+      "summary": "rx: tests only. TestUnitConcurrentMemoEvalWaiterEdges is rewritten on testing/synctest and pins five orderings as separate subtests; the Memo behaviour it documents is implemented but not yet in Memo's GoDoc.",
       "added": [],
       "deprecated": [],
       "renamed": [],
