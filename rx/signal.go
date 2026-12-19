@@ -205,6 +205,10 @@ func (c *compNode) findDep(src source) *depEdge {
 	return nil
 }
 
+// allocDep stays out of line so each generic Signal shape does not inline a
+// private copy of the edge allocator into its getFirstSub.
+//
+//go:noinline
 func (c *compNode) allocDep(src source) *depEdge {
 	if c.depsHead == nil && !c.inlineDepUsed {
 		c.inlineDepUsed = true
