@@ -59,8 +59,10 @@ func (m RenderMode) String() string {
 func alwaysRenderTrue(_ *rx.Track) bool { return true }
 
 // Render wraps a component in a container <div> annotated with data-fw-mode
-// and data-fw-component. For ModeStaticServer it also sets data-fw-static="1"
-// so client hydration can skip the boundary completely.
+// and data-fw-component. Whenever the resolved mode is "static" (including
+// ModeStaticServer and unknown RenderMode values that default to "static"),
+// Render also sets data-fw-static="1" so client hydration skips the boundary
+// completely.
 //
 // The render callback receives the active render/mount context so owner-scoped
 // state, cleanups, and context values propagate normally.
@@ -71,12 +73,13 @@ func Render(mode RenderMode, id string, render func(ctx context.Context) h.Node)
 	} else {
 		body = h.If(alwaysRenderTrue, render)
 	}
+	modeStr := mode.String()
 	items := make([]h.Item, 0, 4)
 	items = append(items,
-		h.Data(RenderModeAttr, mode.String()),
+		h.Data(RenderModeAttr, modeStr),
 		h.Data(RenderComponentAttr, id),
 	)
-	if mode == ModeStaticServer {
+	if modeStr == "static" {
 		items = append(items, h.Data(RenderStaticAttr, "1"))
 	}
 	items = append(items, body)

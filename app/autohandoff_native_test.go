@@ -649,3 +649,38 @@ setImmediate(() => setImmediate(() => {
 		t.Fatalf("BoostScript in-flight harness failed: %v\noutput:\n%s", err, string(out))
 	}
 }
+
+func TestAutoHandoffRenderResolvedStaticBoundary(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		mode       RenderMode
+		wantMode   string
+		wantStatic bool
+	}{
+		{name: "static_server", mode: ModeStaticServer, wantMode: "static", wantStatic: true},
+		{name: "interactive_server", mode: ModeInteractiveServer, wantMode: "server", wantStatic: false},
+		{name: "interactive_wasm", mode: ModeInteractiveWasm, wantMode: "wasm", wantStatic: false},
+		{name: "auto", mode: ModeAuto, wantMode: "auto", wantStatic: false},
+		{name: "unknown_99_defaults_static", mode: RenderMode(99), wantMode: "static", wantStatic: true},
+		{name: "unknown_255_defaults_static", mode: RenderMode(255), wantMode: "static", wantStatic: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out := RenderNodeSSR(context.Background(), Render(tc.mode, "comp", func(context.Context) h.Node {
+				return h.T("ok")
+			}), nil, nil, nil)
+			wantModeAttr := `data-fw-mode="` + tc.wantMode + `"`
+			if !strings.Contains(out, wantModeAttr) {
+				t.Errorf("got HTML %q, want substring %q", out, wantModeAttr)
+			}
+			gotStatic := strings.Contains(out, `data-fw-static="1"`)
+			if gotStatic != tc.wantStatic {
+				t.Errorf("data-fw-static present = %v, want %v (HTML: %q)", gotStatic, tc.wantStatic, out)
+			}
+		})
+	}
+}
