@@ -598,6 +598,60 @@ func (d *TestDOM) setChildren(parent *domNode, children []*domNode) {
 	d.mu.Unlock()
 }
 
+func (d *TestDOM) commitStage(target, stage *domNode) {
+	d.commitStageIf(target, stage, nil)
+}
+
+func (d *TestDOM) commitStageIf(target, stage *domNode, cond func() bool) bool {
+	if target == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if cond != nil && !cond() {
+		if stage != nil {
+			for _, c := range stage.children {
+				if c != nil {
+					c.parent = nil
+				}
+			}
+			stage.children = nil
+		}
+		return false
+	}
+	for _, old := range target.children {
+		old.parent = nil
+	}
+	if stage == nil || len(stage.children) == 0 {
+		target.children = nil
+		return true
+	}
+	target.children = make([]*domNode, 0, len(stage.children))
+	for _, c := range stage.children {
+		if c != nil {
+			c.parent = target
+			target.children = append(target.children, c)
+		}
+	}
+	stage.children = nil
+	return true
+}
+
+func (d *TestDOM) appendStage(target, stage *domNode) {
+	if target == nil || stage == nil {
+		return
+	}
+	d.mu.Lock()
+	for _, c := range stage.children {
+		if c != nil {
+			c.parent = target
+			target.children = append(target.children, c)
+		}
+	}
+	stage.children = nil
+	d.mu.Unlock()
+}
+
 func (d *TestDOM) clearChildren(parent *domNode) {
 	if parent == nil {
 		return
@@ -734,7 +788,6 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 				branchOwner.Dispose()
 				branchOwner = nil
 			}
-			d.clearChildren(anchor)
 			lastCond = cond
 			hasBranch = true
 
@@ -745,11 +798,13 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 			} else {
 				childCtx, branchOwner = rx.NewRootContext(ctx)
 			}
+			stage := newAnchorNode()
 			if cond && n.Then != nil {
-				d.mountNode(childCtx, anchor, n.Then(childCtx))
+				d.mountNode(childCtx, stage, n.Then(childCtx))
 			} else if !cond && n.Otherwise != nil {
-				d.mountNode(childCtx, anchor, n.Otherwise(childCtx))
+				d.mountNode(childCtx, stage, n.Otherwise(childCtx))
 			}
+			d.commitStage(anchor, stage)
 		})
 
 	case *view.SwitchNode:
@@ -777,10 +832,10 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 				branchOwner.Dispose()
 				branchOwner = nil
 			}
-			d.clearChildren(anchor)
 			lastIdx = idx
 			hasBranch = true
 
+			stage := newAnchorNode()
 			if renderFn != nil {
 				var childCtx context.Context
 				if parentOwner != nil {
@@ -789,8 +844,9 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 				} else {
 					childCtx, branchOwner = rx.NewRootContext(ctx)
 				}
-				d.mountNode(childCtx, anchor, renderFn(childCtx))
+				d.mountNode(childCtx, stage, renderFn(childCtx))
 			}
+			d.commitStage(anchor, stage)
 		})
 
 	case *view.ForNode:
@@ -829,8 +885,9 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 			if ready {
 				if !lastReady {
 					lastReady = true
-					d.clearChildren(anchor)
-					d.mountNode(ctx, anchor, resolved)
+					stage := newAnchorNode()
+					d.mountNode(ctx, stage, resolved)
+					d.commitStage(anchor, stage)
 				}
 				if tracker != nil {
 					tracker.setPending(awaitID, false)
@@ -892,14 +949,16 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		var target *domNode
 		if n.TargetSelector != "" {
 			id := strings.TrimPrefix(n.TargetSelector, "#")
-			target = d.findByID(id)
+			target = d.findByIDFrom(parent, id)
 		}
 		if target == nil {
 			target = newAnchorNode()
 			d.appendChild(parent, target)
 		}
 		if n.Child != nil {
-			d.mountNode(ctx, target, n.Child(ctx))
+			stage := newAnchorNode()
+			d.mountNode(ctx, stage, n.Child(ctx))
+			d.appendStage(target, stage)
 		}
 
 	case *view.PortalSlotNode:
@@ -923,55 +982,101 @@ func (d *TestDOM) mountErrorBoundary(ctx context.Context, parent *domNode, n *vi
 	d.appendChild(parent, anchor)
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
-	var childOwner *rx.Owner
+	var (
+		ownerMu     sync.Mutex
+		activeOwner *rx.Owner
+		attemptSeq  atomic.Uint64
+	)
 
 	var mountChild func()
-	showFallback := func(err error) {
-		if childOwner != nil {
-			childOwner.Dispose()
-			childOwner = nil
+	showFallback := func(seq uint64, err error) {
+		ownerMu.Lock()
+		if attemptSeq.Load() != seq {
+			ownerMu.Unlock()
+			return
 		}
-		d.clearChildren(anchor)
-		if n.Fallback != nil {
-			d.mountNode(ctx, anchor, n.Fallback(err, func() {
-				mountChild()
-			}))
+		prev := activeOwner
+		var fbCtx context.Context
+		if parentOwner != nil {
+			activeOwner = parentOwner.NewChild()
+			fbCtx = rx.WithOwner(ctx, activeOwner)
+		} else {
+			fbCtx, activeOwner = rx.NewRootContext(ctx)
 		}
+		ownerMu.Unlock()
+
+		if prev != nil {
+			prev.Dispose()
+		}
+
+		// Stage the entire fallback subtree off-tree so concurrent TestDOM
+		// readers never observe the fallback root before its children and
+		// synchronous text bindings are populated.
+		rx.Batch(fbCtx, func() {
+			stage := newAnchorNode()
+			if n.Fallback != nil {
+				d.mountNode(fbCtx, stage, n.Fallback(err, func() {
+					mountChild()
+				}))
+			}
+			d.commitStageIf(anchor, stage, func() bool {
+				return attemptSeq.Load() == seq
+			})
+		})
 	}
 
 	mountChild = func() {
-		if childOwner != nil {
-			childOwner.Dispose()
-		}
-		d.clearChildren(anchor)
+		ownerMu.Lock()
+		seq := attemptSeq.Add(1)
+		prev := activeOwner
 		var childCtx context.Context
 		if parentOwner != nil {
-			childOwner = parentOwner.NewChild()
-			childCtx = rx.WithOwner(ctx, childOwner)
+			activeOwner = parentOwner.NewChild()
+			childCtx = rx.WithOwner(ctx, activeOwner)
 		} else {
-			childCtx, childOwner = rx.NewRootContext(ctx)
+			childCtx, activeOwner = rx.NewRootContext(ctx)
 		}
-		var asyncErr error
-		childOwner.SetErrorHandler(func(err error) bool {
-			asyncErr = err
-			showFallback(err)
+		curOwner := activeOwner
+		ownerMu.Unlock()
+
+		if prev != nil {
+			prev.Dispose()
+		}
+
+		var errHandled atomic.Bool
+		curOwner.SetErrorHandler(func(err error) bool {
+			if !errHandled.CompareAndSwap(false, true) {
+				return true
+			}
+			showFallback(seq, err)
 			return true
 		})
 
+		stage := newAnchorNode()
 		var panicErr error
-		func() {
-			defer func() {
-				if rec := recover(); rec != nil {
-					panicErr = &app.PanicError{Value: rec}
+		rx.Batch(childCtx, func() {
+			func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						panicErr = &app.PanicError{Value: rec}
+					}
+				}()
+				if n.Child != nil {
+					d.mountNode(childCtx, stage, n.Child(childCtx))
 				}
 			}()
-			if n.Child != nil {
-				d.mountNode(childCtx, anchor, n.Child(childCtx))
+			if panicErr != nil {
+				if errHandled.CompareAndSwap(false, true) {
+					showFallback(seq, panicErr)
+				}
+				return
 			}
-		}()
-		if panicErr != nil && asyncErr == nil {
-			showFallback(panicErr)
-		}
+			if !errHandled.Load() {
+				d.commitStageIf(anchor, stage, func() bool {
+					return !errHandled.Load() && attemptSeq.Load() == seq
+				})
+			}
+		})
 	}
 
 	mountChild()
@@ -1363,12 +1468,31 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 }
 
 func (d *TestDOM) findByID(id string) *domNode {
+	return d.findByIDFrom(nil, id)
+}
+
+func (d *TestDOM) findByIDFrom(parent *domNode, id string) *domNode {
 	if id == "" {
 		return nil
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return findNodeDFS(d.root, func(n *domNode) bool {
+	if found := findNodeDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && n.attrs["id"] == id
+	}); found != nil {
+		return found
+	}
+	if parent == nil {
+		return nil
+	}
+	root := parent
+	for root.parent != nil {
+		root = root.parent
+	}
+	if root == d.root {
+		return nil
+	}
+	return findNodeDFS(root, func(n *domNode) bool {
 		return n.kind == kindElement && n.attrs["id"] == id
 	})
 }
