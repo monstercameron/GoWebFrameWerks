@@ -6,13 +6,13 @@ package main
 import (
 	"context"
 	"log"
-	"os"
 	"strconv"
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/examples/06-fullstack-rpc-ssr/shared"
 	"github.com/monstercameron/GoWebFrameWerks/examples/06-fullstack-rpc-ssr/ui"
+	"github.com/monstercameron/GoWebFrameWerks/examples/internal/assets"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
@@ -96,12 +96,13 @@ func main() {
 		}
 	})
 
-	addr := os.Getenv("ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
+	addr := assets.Addr(":8080")
 	log.Printf("listening on %s", addr)
-	if err := app.ListenAndServe(addr, a.Handler(app.WithPreWasmStreamSwap())); err != nil {
+	handler := a.Handler(
+		app.WithAssets(assets.MustOpen("examples/06-fullstack-rpc-ssr")),
+		app.WithPreWasmStreamSwap(),
+	)
+	if err := app.ListenAndServe(addr, handler); err != nil {
 		log.Fatal(err)
 	}
 }

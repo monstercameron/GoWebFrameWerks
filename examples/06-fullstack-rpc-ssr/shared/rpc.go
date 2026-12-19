@@ -47,7 +47,7 @@ type LiveEvent struct {
 var RPC = rpc.NewRegistry()
 
 // LoadFeed is a typed read-only RPC query supporting GET and POST.
-var LoadFeed = rpc.Query[FeedRequest, FeedResponse](RPC, "posts.feed", rpc.AllowGET())
+var LoadFeed = rpc.Query[FeedRequest, FeedResponse](RPC, "posts.feed", rpc.AllowGET(), rpc.WithTags("feed"))
 
 // CreatePost is a typed mutating RPC action.
 var CreatePost = rpc.Action[CreatePostRequest, CreatePostResponse](RPC, "posts.create")

@@ -4,123 +4,28 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
-## v1.3.1 — rx Signal Lost-Wakeup Race & Reactive Core Defect Fixes (`2026-12-18`)
+## v1.4.2 — Runnable Examples 01-14, Smoke Runner, Example 14 (Islands, Auto Mode, DerivedList) & Docs Scope Corrections (`2026-12-18`)
 
-- **Signal lost-wakeup race (`rx/signal.go`, `rx/runtime.go`, `rx/selector.go`):** eliminated the lost-wakeup race where a concurrent `Set` during a tracked `Signal.Get` subscription could be missed; covered by `rx/lost_wakeup_test.go` and the formal model test `formal/rxmodel/concurrent_subscribe_test.go`.
-- **Memo, action, batch, controller and lens defects (`rx/signal.go`, `rx/runtime.go`, `rx/async.go`, `rx/async_memo.go`, `rx/autosave.go`, `rx/command_history.go`, `rx/controller.go`, `rx/history.go`, `rx/reconcile.go`, `rx/store.go`, `rx/timers.go`, `rx/lock_native.go`, `rx/lock_wasm.go`):** fixed memo panic/depth/cutoff/owner-context handling, action error and lock handling, batch, controller and lens defects; regression tests in `rx/defects_regression_test.go`.
-
----
-
-## v1.3.2 — rx Transition Lost-Update Fix (`2026-12-18`)
-
-- **Transition lost update (`rx/transition.go`):** `rx.Transition` callbacks are now queued in FIFO batch order without dropping updates.
-- **Tests (`rx/transition_test.go`, `rx/transition_synctest_test.go`, `rx/transition_bench_test.go`):** converted the remaining sleep-based Transition tests to `testing/synctest` and added a Transition benchmark.
+- **Examples (`examples/01..14`, `examples/smoke.mjs`):** examples 01-13 serve built Wasm assets with a CDP smoke test, example 06 refetches its feed, and `examples/smoke.mjs` rejects error/fallback outputs; new example 14 (islands, Auto mode, DerivedList) wires the Wasm loader, Auto bridge and a real Auto handler, mounts its cart island from the `WithOnMount` hook, and no longer needs workarounds.
+- **Tests:** examples 08, 11 and 12 settle async work and notepad autosave on `testing/synctest` fake time instead of wall-clock polling.
+- **Docs:** corrected feature descriptions to match the implementation (docs/honest-feature-scope: `rx.Transition` semantics, `h.Static` is not Qwik-style resumability, hot-patch scope), backfilled DEVLOG entries for v1.0.0 through v1.3.0, and covered examples 01-14 in the examples README.
 
 ---
 
-## v1.3.3 — rx DerivedList Performance Fixes, Stall-Guard Benchmarks & keyed_list.go Split (`2026-12-18`)
+## v1.4.1 — Hydration and testkit Attribute Parity with SSR and Client Mount (`2026-12-18`)
 
-- **DerivedList fixes (`rx/derived_list.go`):** preserve values on the DerivedList fallback rebuild and bound flush shifts; eliminate the FilterChange Wasm regression, speed up ClearFilter, and guard stale row handles.
-- **Sorting (`rx/derived_sort.go`):** buffered index merge sort, pre-sized filter scratch, coalesced fallback flush, and an O(N+k log k) sorted flush merge with KeyedList row pooling.
-- **Refactor:** split `rx/keyed_list.go` into core, `rx/keyed_list_rows.go`, `rx/keyed_list_bulk.go` and `rx/keyed_list_ops.go`.
-- **Tests:** stall-guard benchmarks in `rx/derived_list_bench_test.go`, plus `rx/derived_list_merge_internal_test.go` and `rx/derived_list_regression_test.go`.
-
----
-
-## v1.3.4 — Strict-CSP-Safe Style Bindings & False Build-Hash Remount Fix (`2026-12-18`)
-
-- **Strict-CSP style bindings (`app/dom_fast_wasm.go`, `app/app_wasm.go`, `app/ssr.go`, `anim/presence.go`):** the initial `css.Bind*` mount is routed through CSSOM instead of inline style attributes, and a false build-hash remount is avoided.
-- **virtual (`virtual/virtual.go`):** fixed-height `offsetForIndex` returns 0 on an empty list.
-- **Tests:** `app/csp_style_native_test.go`, `app/dom_fast_csp_wasm_test.go`, `anim/presence_csp_test.go`, `virtual/empty_list_test.go` and `tests/browser/csp-virtual-list.test.mjs`.
+- **Hydrated dynamic attributes (`app/hydrate_wasm.go`, `app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** style, srcset, SVG animation and duplicate-attribute rules are now enforced on hydrated dynamic attributes; client SVG animation sanitising matches SSR byte for byte (an unsafe value becomes `about:blank` and the attribute is kept) and drop-before-shadow duplicate-name edge cases match SSR.
+- **testkit (`testkit/dom.go`, `testkit/hydrate.go`):** the harness mount and hydrate paths apply the SSR attribute rules.
+- **Tests:** `anim/bugfix_presence_style_test.go` (Presence wrapper `display:contents` through SSR), `app/bugfix_attrparity2_*_test.go`, `app/bugfix_hydrateattr_wasm_test.go`, `testkit/bugfix_hydrateattr_test.go`.
 
 ---
 
-## v1.3.5 — app Client Runtime Bug Fixes (Telemetry Scrubbing, Ingest Redaction, Reload Delay) (`2026-12-18`)
+## v1.4.0 — app.WithBootCodec & (*App).BindI18n (Opt-In Boot-Data Reuse on Hydration) (`2026-12-18`)
 
-- **Telemetry (`app/telemetry_scrub.go`, `app/telemetry_native.go`):** fixed telemetry scrubbing, ingest redaction and histVec defects.
-- **Update prompt (`app/update_prompt.go`):** fixed reload delay overflow.
-- **Tests:** `app/bugfix_runtime_test.go` and `app/bugfix_runtime_fuzz_test.go`.
-
----
-
-## v1.3.6 — app SSR and Streaming Bug Fixes (`2026-12-18`)
-
-- **SSR (`app/ssr.go`, `app/stream.go`):** guarded nil SSR receivers, propagated the Pass 1 `chunkErr`, and avoided UTF-8 corruption when injecting persisted state.
-- **Tests:** `app/bugfix_ssr_test.go`.
-
----
-
-## v1.3.7 — app HTTP Server Hardening (COEP/CORP on Assets, Stream Error Status, CSR Shell Flags/i18n, Single Cache-Control) (`2026-12-18`)
-
-- **Cross-origin isolation (`app/server_native.go`, `app/security.go`):** COEP/CORP headers on asset responses so Web Workers start under cross-origin isolation.
-- **Error and cache handling (`app/server_native.go`, `app/response_guard_native.go`, `app/ssr_cache_native.go`):** SSR/stream errors now return status 500, and responses carry a single most-restrictive `Cache-Control`.
-- **CSR shell:** flags and i18n are now included in the CSR shell.
-- **HTTP hardening (`app/http_transport_native.go`, `app/maintenance_native.go`, `app/traffic_native.go`):** hardened HTTP negotiation, conditional requests, caches and payload decoding.
-- **Tests:** `app/bugfix_server_test.go` and `app/bugfix_server2_test.go`.
-
----
-
-## v1.3.8 — Auto-Mode Wasm Hand-Off & Island Hydration (`2026-12-18`)
-
-- **Auto hand-off and islands (`app/app_wasm.go`, `app/island_wasm.go`, `app/island_native.go`, `app/hydrate_wasm.go`, `app/hydrate_scan.go`, `app/render_mode.go`, `testkit/hydrate.go`):** wired the `__FW_WASM_READY__` hand-off and static/island hydration boundaries, emit `data-fw-static` when Render resolves an unknown mode to static, prefer the loaded asset hash for the skew check, and emit island diagnostics.
-- **Hot swap (`app/hotswap_wasm.go`, `cmd/fw/internal/builder/builder.go`):** defer `__FW_HOTSWAP__` until ready and guard pre-ready forms.
-- **Trusted Types and islands:** share one Trusted Types cache slot, make `DiscoverIslands` skip raw-text bodies, and document that `Mount`/`MountIslands` block.
-- **Tests:** `app/autohandoff_native_test.go`, `app/autohandoff_wasm_test.go`, `app/bugfix_autohandoff2_native_test.go`, `cmd/fw/internal/builder/loader_preready_test.go`, `testkit/autohandoff_hydrate_test.go`.
-
----
-
-## v1.3.9 — css/validate/sanitize Security Hardening (BindProp Double-Validation, Pattern Budget, Coded tw.Parse Errors) (`2026-12-18`)
-
-- **css BindProp and selectors (`css/validate.go`, `css/style.go`, `css/global.go`):** `BindProp` values are validated once (fixing the double-validation panic); `Sink.AddVarRule` scopeID, `AttrSel` brackets and selector/query syntax are validated.
-- **validate patterns (`validate/pattern.go`):** pattern size is bounded by a compile budget and depth limit.
-- **tw.Parse (`css/tw/parser.go`, `internal/errcode/errcode.go`, `docs/error-codes.md`):** parse errors are now coded; added `FW-TW-INVALID-TOKEN` to the error-code catalog.
-- **sanitize (`sanitize/sanitize.go`):** prevent srcset data-scheme splitting, unquoted-attribute slash truncation, and the raw-text self-closing bypass.
-- **Tests:** `css/bugfix_security2_test.go`, `css/bugfix_selector_test.go`, `css/tw/bugfix_security2_test.go`, `sanitize/bugfix_security_test.go`, `validate/bugfix_security2_test.go` and fuzz tests.
-
----
-
-## v1.3.10 — h Deferred-Block Mount Fallback & Control/Attr Fixes (`2026-12-18`)
-
-- **Deferred blocks (`h/defer_wasm.go`):** deferred blocks now mount when `IntersectionObserver` or the idle scheduler throws, and the defer helpers return a non-nil cleanup after JS throw recovery.
-- **Controls and attributes (`h/control.go`, `h/attrs.go`, `h/group.go`, `h/image.go`):** fixed `ForSlice` locking/atomicity, shortcut plus-key parsing, SVG animation values and image format validation.
-- **Tests:** `h/bugfix_control_attrs_events_test.go`, `h/bugfix_internal_test.go`, `h/bugfix_defer_wasm_test.go`, `h/bugfix_h2_defer_fallback_wasm_test.go`.
-
----
-
-## v1.3.11 — css Font src Validation & BindProp Escape-Once Proofs (`2026-12-18`)
-
-- **Font src (`css/validate.go`):** reject empty quoted `local()`, `format()` and `tech()` arguments in font `src` values (`css/bugfix_fontsrc_test.go`).
-- **BindProp escaping proofs (`css/bugfix_security3_test.go`, `app/bugfix_security3_cssvar_test.go`):** tests proving hostile `css.BindProp` values are escaped exactly once on every consumer path in `<style>` output.
-- **Formatting (`css/tw/parser.go`):** gofmt-only fix of string concatenation spacing.
-
----
-
-## v1.3.12 — rx Flush-Cycle Limit No Longer Trips on Concurrent Writers (`2026-12-18`)
-
-- **False FW-RX-CYCLE (`rx/runtime.go`, `rx/signal.go`):** the flush-cycle limit no longer counts re-queues caused by other goroutines, so concurrent writers no longer trigger a false `FW-RX-CYCLE` panic; real cycles still panic (`rx/bugfix_rx3_cycle_test.go`).
-- **Tests (`rx/bugfix_rx3_regress_test.go`):** regressions for ActionQueue uncomparable errors and nested Batch panic.
-
----
-
-## v1.3.13 — app SSR Raw Attribute and Raw-Text Hardening (`2026-12-18`)
-
-- **SSR attribute hardening (`app/ssr.go`):** case-insensitive attribute de-duplication, the raw `style` attribute is dropped, SVG animation values are sanitised, and nested `script`/`style` inside raw-text elements are not rendered (`app/bugfix_ssr2_attrs_test.go`).
-
----
-
-## v1.3.14 — SSR-Resolved Resources Replayed via __fw_boot and data-fw-res (`2026-12-18`)
-
-- **SSR resource boot replay (`app/ssr.go`, `app/stream.go`, `rx/boot_record_native.go`, `rx/boot_record_wasm.go`, `rx/async.go`, `rx/runtime.go`, `internal/rxinternal/rxinternal.go`):** keyed resources resolved during SSR are recorded per request and emitted in `__fw_boot` and as `data-fw-res` for streamed chunks; recording is a no-op on the client (`app/bugfix_bootres_test.go`).
-- **Deterministic tests (`rx/solid_primitives_test.go`, `rx/transition_test.go`):** transition and microtask batching tests made deterministic.
-
----
-
-## v1.3.15 — app Client DOM Path Hardening (srcset, Trusted Types Recovery, Shared __FW_TT__ Slot) (`2026-12-18`)
-
-- **Client DOM attributes (`app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** srcset and SMIL animation values are sanitised and duplicate attributes de-duplicated on the client mount path.
-- **Trusted Types (`app/trusted_types_wasm.go`, `app/boost.go`, `cmd/fw/internal/builder/builder.go`):** a Trusted Types `innerHTML` throw is recovered with the DOM fallback, and Go, `BoostScript` and the loader share one `window.__FW_TT__` policy slot.
-- **Hot swap and events (`app/hotswap_wasm.go`, `app/events_wasm.go`):** fixed hot-swap teardown running twice and disposed-owner event ordering.
-- **Tests:** `app/bugfix_appdom_wasm_test.go`.
+- **Added `app.WithBootCodec(rx.Codec)` (`app/app.go`, `app/app_wasm.go`):** opt-in codec the client uses to decode route-loader results serialised into `__fw_boot`, so `router.Loaded` loaders are not re-run on hydration; a payload that fails to decode falls back to running the loader; no-op on the server.
+- **Added `(*App).BindI18n(ctx, bootLocale)` (`app/app.go`):** binds the `WithI18n` locale and message bundle to a context exactly as the client does on mount; used by `testkit/hydrate.go`.
+- **API snapshot and changelog:** `docs/api-v1-snapshot.json` lists both symbols; `docs/api-changelog.json` records them under 1.4.0.
+- **Tests:** `app/bugfix_hydrateboot_wasm_test.go`, `testkit/bugfix_hydrateboot_test.go`.
 
 ---
 
@@ -134,20 +39,216 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
-## v1.4.0 — app.WithBootCodec & (*App).BindI18n (Opt-In Boot-Data Reuse on Hydration) (`2026-12-18`)
+## v1.3.15 — app Client DOM Path Hardening (srcset, Trusted Types Recovery, Shared __FW_TT__ Slot) (`2026-12-18`)
 
-- **Added `app.WithBootCodec(rx.Codec)` (`app/app.go`, `app/app_wasm.go`):** opt-in codec the client uses to decode route-loader results serialised into `__fw_boot`, so `router.Loaded` loaders are not re-run on hydration; a payload that fails to decode falls back to running the loader; no-op on the server.
-- **Added `(*App).BindI18n(ctx, bootLocale)` (`app/app.go`):** binds the `WithI18n` locale and message bundle to a context exactly as the client does on mount; used by `testkit/hydrate.go`.
-- **API snapshot and changelog:** `docs/api-v1-snapshot.json` lists both symbols; `docs/api-changelog.json` records them under 1.4.0.
-- **Tests:** `app/bugfix_hydrateboot_wasm_test.go`, `testkit/bugfix_hydrateboot_test.go`.
+- **Client DOM attributes (`app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** srcset and SMIL animation values are sanitised and duplicate attributes de-duplicated on the client mount path.
+- **Trusted Types (`app/trusted_types_wasm.go`, `app/boost.go`, `cmd/fw/internal/builder/builder.go`):** a Trusted Types `innerHTML` throw is recovered with the DOM fallback, and Go, `BoostScript` and the loader share one `window.__FW_TT__` policy slot.
+- **Hot swap and events (`app/hotswap_wasm.go`, `app/events_wasm.go`):** fixed hot-swap teardown running twice and disposed-owner event ordering.
+- **Tests:** `app/bugfix_appdom_wasm_test.go`.
 
 ---
 
-## v1.4.1 — Hydration and testkit Attribute Parity with SSR and Client Mount (`2026-12-18`)
+## v1.3.14 — SSR-Resolved Resources Replayed via __fw_boot and data-fw-res (`2026-12-18`)
 
-- **Hydrated dynamic attributes (`app/hydrate_wasm.go`, `app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** style, srcset, SVG animation and duplicate-attribute rules are now enforced on hydrated dynamic attributes; client SVG animation sanitising matches SSR byte for byte (an unsafe value becomes `about:blank` and the attribute is kept) and drop-before-shadow duplicate-name edge cases match SSR.
-- **testkit (`testkit/dom.go`, `testkit/hydrate.go`):** the harness mount and hydrate paths apply the SSR attribute rules.
-- **Tests:** `anim/bugfix_presence_style_test.go` (Presence wrapper `display:contents` through SSR), `app/bugfix_attrparity2_*_test.go`, `app/bugfix_hydrateattr_wasm_test.go`, `testkit/bugfix_hydrateattr_test.go`.
+- **SSR resource boot replay (`app/ssr.go`, `app/stream.go`, `rx/boot_record_native.go`, `rx/boot_record_wasm.go`, `rx/async.go`, `rx/runtime.go`, `internal/rxinternal/rxinternal.go`):** keyed resources resolved during SSR are recorded per request and emitted in `__fw_boot` and as `data-fw-res` for streamed chunks; recording is a no-op on the client (`app/bugfix_bootres_test.go`).
+- **Deterministic tests (`rx/solid_primitives_test.go`, `rx/transition_test.go`):** transition and microtask batching tests made deterministic.
+
+---
+
+## v1.3.13 — app SSR Raw Attribute and Raw-Text Hardening (`2026-12-18`)
+
+- **SSR attribute hardening (`app/ssr.go`):** case-insensitive attribute de-duplication, the raw `style` attribute is dropped, SVG animation values are sanitised, and nested `script`/`style` inside raw-text elements are not rendered (`app/bugfix_ssr2_attrs_test.go`).
+
+---
+
+## v1.3.12 — rx Flush-Cycle Limit No Longer Trips on Concurrent Writers (`2026-12-18`)
+
+- **False FW-RX-CYCLE (`rx/runtime.go`, `rx/signal.go`):** the flush-cycle limit no longer counts re-queues caused by other goroutines, so concurrent writers no longer trigger a false `FW-RX-CYCLE` panic; real cycles still panic (`rx/bugfix_rx3_cycle_test.go`).
+- **Tests (`rx/bugfix_rx3_regress_test.go`):** regressions for ActionQueue uncomparable errors and nested Batch panic.
+
+---
+
+## v1.3.11 — css Font src Validation & BindProp Escape-Once Proofs (`2026-12-18`)
+
+- **Font src (`css/validate.go`):** reject empty quoted `local()`, `format()` and `tech()` arguments in font `src` values (`css/bugfix_fontsrc_test.go`).
+- **BindProp escaping proofs (`css/bugfix_security3_test.go`, `app/bugfix_security3_cssvar_test.go`):** tests proving hostile `css.BindProp` values are escaped exactly once on every consumer path in `<style>` output.
+- **Formatting (`css/tw/parser.go`):** gofmt-only fix of string concatenation spacing.
+
+---
+
+## v1.3.10 — h Deferred-Block Mount Fallback & Control/Attr Fixes (`2026-12-18`)
+
+- **Deferred blocks (`h/defer_wasm.go`):** deferred blocks now mount when `IntersectionObserver` or the idle scheduler throws, and the defer helpers return a non-nil cleanup after JS throw recovery.
+- **Controls and attributes (`h/control.go`, `h/attrs.go`, `h/group.go`, `h/image.go`):** fixed `ForSlice` locking/atomicity, shortcut plus-key parsing, SVG animation values and image format validation.
+- **Tests:** `h/bugfix_control_attrs_events_test.go`, `h/bugfix_internal_test.go`, `h/bugfix_defer_wasm_test.go`, `h/bugfix_h2_defer_fallback_wasm_test.go`.
+
+---
+
+## v1.3.9 — css/validate/sanitize Security Hardening (BindProp Double-Validation, Pattern Budget, Coded tw.Parse Errors) (`2026-12-18`)
+
+- **css BindProp and selectors (`css/validate.go`, `css/style.go`, `css/global.go`):** `BindProp` values are validated once (fixing the double-validation panic); `Sink.AddVarRule` scopeID, `AttrSel` brackets and selector/query syntax are validated.
+- **validate patterns (`validate/pattern.go`):** pattern size is bounded by a compile budget and depth limit.
+- **tw.Parse (`css/tw/parser.go`, `internal/errcode/errcode.go`, `docs/error-codes.md`):** parse errors are now coded; added `FW-TW-INVALID-TOKEN` to the error-code catalog.
+- **sanitize (`sanitize/sanitize.go`):** prevent srcset data-scheme splitting, unquoted-attribute slash truncation, and the raw-text self-closing bypass.
+- **Tests:** `css/bugfix_security2_test.go`, `css/bugfix_selector_test.go`, `css/tw/bugfix_security2_test.go`, `sanitize/bugfix_security_test.go`, `validate/bugfix_security2_test.go` and fuzz tests.
+
+---
+
+## v1.3.8 — Auto-Mode Wasm Hand-Off & Island Hydration (`2026-12-18`)
+
+- **Auto hand-off and islands (`app/app_wasm.go`, `app/island_wasm.go`, `app/island_native.go`, `app/hydrate_wasm.go`, `app/hydrate_scan.go`, `app/render_mode.go`, `testkit/hydrate.go`):** wired the `__FW_WASM_READY__` hand-off and static/island hydration boundaries, emit `data-fw-static` when Render resolves an unknown mode to static, prefer the loaded asset hash for the skew check, and emit island diagnostics.
+- **Hot swap (`app/hotswap_wasm.go`, `cmd/fw/internal/builder/builder.go`):** defer `__FW_HOTSWAP__` until ready and guard pre-ready forms.
+- **Trusted Types and islands:** share one Trusted Types cache slot, make `DiscoverIslands` skip raw-text bodies, and document that `Mount`/`MountIslands` block.
+- **Tests:** `app/autohandoff_native_test.go`, `app/autohandoff_wasm_test.go`, `app/bugfix_autohandoff2_native_test.go`, `cmd/fw/internal/builder/loader_preready_test.go`, `testkit/autohandoff_hydrate_test.go`.
+
+---
+
+## v1.3.7 — app HTTP Server Hardening (COEP/CORP on Assets, Stream Error Status, CSR Shell Flags/i18n, Single Cache-Control) (`2026-12-18`)
+
+- **Cross-origin isolation (`app/server_native.go`, `app/security.go`):** COEP/CORP headers on asset responses so Web Workers start under cross-origin isolation.
+- **Error and cache handling (`app/server_native.go`, `app/response_guard_native.go`, `app/ssr_cache_native.go`):** SSR/stream errors now return status 500, and responses carry a single most-restrictive `Cache-Control`.
+- **CSR shell:** flags and i18n are now included in the CSR shell.
+- **HTTP hardening (`app/http_transport_native.go`, `app/maintenance_native.go`, `app/traffic_native.go`):** hardened HTTP negotiation, conditional requests, caches and payload decoding.
+- **Tests:** `app/bugfix_server_test.go` and `app/bugfix_server2_test.go`.
+
+---
+
+## v1.3.6 — app SSR and Streaming Bug Fixes (`2026-12-18`)
+
+- **SSR (`app/ssr.go`, `app/stream.go`):** guarded nil SSR receivers, propagated the Pass 1 `chunkErr`, and avoided UTF-8 corruption when injecting persisted state.
+- **Tests:** `app/bugfix_ssr_test.go`.
+
+---
+
+## v1.3.5 — app Client Runtime Bug Fixes (Telemetry Scrubbing, Ingest Redaction, Reload Delay) (`2026-12-18`)
+
+- **Telemetry (`app/telemetry_scrub.go`, `app/telemetry_native.go`):** fixed telemetry scrubbing, ingest redaction and histVec defects.
+- **Update prompt (`app/update_prompt.go`):** fixed reload delay overflow.
+- **Tests:** `app/bugfix_runtime_test.go` and `app/bugfix_runtime_fuzz_test.go`.
+
+---
+
+## v1.3.4 — Strict-CSP-Safe Style Bindings & False Build-Hash Remount Fix (`2026-12-18`)
+
+- **Strict-CSP style bindings (`app/dom_fast_wasm.go`, `app/app_wasm.go`, `app/ssr.go`, `anim/presence.go`):** the initial `css.Bind*` mount is routed through CSSOM instead of inline style attributes, and a false build-hash remount is avoided.
+- **virtual (`virtual/virtual.go`):** fixed-height `offsetForIndex` returns 0 on an empty list.
+- **Tests:** `app/csp_style_native_test.go`, `app/dom_fast_csp_wasm_test.go`, `anim/presence_csp_test.go`, `virtual/empty_list_test.go` and `tests/browser/csp-virtual-list.test.mjs`.
+
+---
+
+## v1.3.3 — rx DerivedList Performance Fixes, Stall-Guard Benchmarks & keyed_list.go Split (`2026-12-18`)
+
+- **DerivedList fixes (`rx/derived_list.go`):** preserve values on the DerivedList fallback rebuild and bound flush shifts; eliminate the FilterChange Wasm regression, speed up ClearFilter, and guard stale row handles.
+- **Sorting (`rx/derived_sort.go`):** buffered index merge sort, pre-sized filter scratch, coalesced fallback flush, and an O(N+k log k) sorted flush merge with KeyedList row pooling.
+- **Refactor:** split `rx/keyed_list.go` into core, `rx/keyed_list_rows.go`, `rx/keyed_list_bulk.go` and `rx/keyed_list_ops.go`.
+- **Tests:** stall-guard benchmarks in `rx/derived_list_bench_test.go`, plus `rx/derived_list_merge_internal_test.go` and `rx/derived_list_regression_test.go`.
+
+---
+
+## v1.3.2 — rx Transition Lost-Update Fix (`2026-12-18`)
+
+- **Transition lost update (`rx/transition.go`):** `rx.Transition` callbacks are now queued in FIFO batch order without dropping updates.
+- **Tests (`rx/transition_test.go`, `rx/transition_synctest_test.go`, `rx/transition_bench_test.go`):** converted the remaining sleep-based Transition tests to `testing/synctest` and added a Transition benchmark.
+
+---
+
+## v1.3.1 — rx Signal Lost-Wakeup Race & Reactive Core Defect Fixes (`2026-12-18`)
+
+- **Signal lost-wakeup race (`rx/signal.go`, `rx/runtime.go`, `rx/selector.go`):** eliminated the lost-wakeup race where a concurrent `Set` during a tracked `Signal.Get` subscription could be missed; covered by `rx/lost_wakeup_test.go` and the formal model test `formal/rxmodel/concurrent_subscribe_test.go`.
+- **Memo, action, batch, controller and lens defects (`rx/signal.go`, `rx/runtime.go`, `rx/async.go`, `rx/async_memo.go`, `rx/autosave.go`, `rx/command_history.go`, `rx/controller.go`, `rx/history.go`, `rx/reconcile.go`, `rx/store.go`, `rx/timers.go`, `rx/lock_native.go`, `rx/lock_wasm.go`):** fixed memo panic/depth/cutoff/owner-context handling, action error and lock handling, batch, controller and lens defects; regression tests in `rx/defects_regression_test.go`.
+
+---
+
+## Unreleased — notes carried from cc/example-14 (largely superseded by the v1.3.1-v1.4.1 entries above)
+
+- **Islands module path fix:**
+- **Transition lost update:**
+- **Auto-mode bridge and island mounting:**
+- **CSP inline style bindings:**
+- **DerivedList sort and batch-merge performance:**
+- **Test-harness atomic commit:**
+- **Line endings:**
+- **Coverage:**
+
+---
+
+## v1.3.0 — Scaling Store & Zero-Barrier Sort, Security Boundaries, Telemetry, Ergonomics & Agent Tooling (`2026-12-18`)
+
+- **Security Hardening, Trusted Types & Caching Boundaries (`auth/`, `rpc/`, `app/`, `fwlog/`, `cmd/fw/`, commits `76d77cf`..`65651f4`):**
+  - Routed legacy 1-arg `auth.AccountLockout.Check`/`RecordFailure` through a dedicated `"__no_ip__"` saturation bucket under `LockoutFallbackIP` (`SEC-13`, failing closed when `ipLimiter == nil`) and added `FW-VET-AUTH-LEGACY-LOCKOUT`.
+  - Added structured `slog` security logging (`SEC-14`) in `rpc.WithLogger` and `auth.CookieConfig.Logger`/`LockoutConfig.Logger` with SHA-256 subject hashing.
+  - Hardened symbol isolation and supply chain (`SEC-15`/`SEC-16`/`SEC-18`/`SEC-19`/`SEC-20`): stripped/refused `*.sym.json` and `*.wasm.map` from public web roots (`fw release` stores private symbols under `.fw/symbols/`), added zero-regex secret/URL redaction in `fwlog` and Wasm telemetry beacons, added the `fw audit` 7-check security CLI, added [docs/SECURITY_SCORECARD.md](../docs/SECURITY_SCORECARD.md) (`10/10` executable test) and [docs/THREAT_MODEL.md](../docs/THREAT_MODEL.md), and wired CI `govulncheck` plus `sbom.cdx.json`, `SHA256SUMS.txt`, and SLSA provenance attestation in `release.yml`.
+  - Added singleton `"fw"` Trusted Types policy + opt-in `app.WithTrustedTypes()`, explicit user-scoped `app.CacheComponent` / `app.CacheHole` + `//fw:cache` static scanner, `app.WithProxy`, `app.ISRRegistry`, AES-256-GCM encrypted props for `h.ServerIsland`, static `//fw:server` Wasm import checks (`FW-VET-SERVER-ONLY-IN-WASM`), and compile-time `fw vet` A11y warnings.
+- **Zero-Barrier Index Sort, Columnar Storage, Hydration Skip & Linker DCE (`rx/`, `column/`, `web/storage/idb/`, `h/`, `app/`, commits `9be3197`, `c7f44a9`, `f65d5ea`, `65651f4`):**
+  - Replaced in-place struct sorting in `rx.NewDerivedListWithState` with reusable pointer-free `[]int` index sorting + double-buffered scratch rows (`BenchmarkDerivedList100kSortUnderGC`: `12.8 MB/op` -> `32 B/op`, `0% bulkBarrierPreWrite`, `76.5 ms/op`), and added zero-alloc `rx.Reconcile`/`ReconcileEqual` (`0 B/op`, `0 allocs/op` on `1,000` unchanged/reordered rows).
+  - Added Tier-2 pointer-free Struct-of-Arrays `column/` store (`2.77x` less memory at `100k` rows, `0.82 ms` / `0 allocs/op` filter+sort), unified `idb.Collection[T]` over `idb.KeyedCollection[string, T]` (`-89.1 KiB` Wasm binary on 2-collection apps), and added `idbsync.NewSyncedList`, `parallel.DeriveList`, and `rx.NewCommandHistory` (default `1,000` entries).
+  - Verified `rx.Memo` O(1) lazy dirty propagation (`55.6 ns/op`, `0 B/op`, `0 allocs/op` at depth `64`), added `h.Static` (`data-fw-static="1"`) so `hydrate_wasm.go` skips descending into static subtrees in O(1) (subtree hydration skip, not Qwik-style resumability), and trimmed `-56.97 KiB` raw / `-14.21 KiB` gzip from minimal Wasm apps via lazy `rx.Persist` DOM decoding and zero-`init()` `internal/wasmel` delegation.
+- **Queued Transitions, App Ergonomics, Operations & CLI/MCP Tooling (`rx/`, `h/`, `validate/`, `rpc/`, `router/`, `app/`, `a11y/`, `i18n/`, `anim/`, `virtual/`, `content/`, `fwerr/`, `fwlog/`, `cmd/fw/`, commits `76d77cf`..`fd8a133`):**
+  - Added `rx.Transition` / `TransitionCancellable` / `IsPending` (a newer transition supersedes an earlier queued one, while the executing callback runs synchronously in a single `rx.Batch` rather than time-sliced), `rx.Deferred`, `rx.Optimistic`, `rx.UseResource`, `rx.NewAsyncMemo` + `SuspenseBoundary`, `rx.BatchMicrotask`, `rx.Persist`, and `rx.Controller`.
+  - Shipped `validate.NewTypedForm` + `h.BindField`, `rpc.UseQuery`/`UseMutation`/`UseLiveQuery`/frame batching/`rpc.Revalidate`/`DefineForm`, `router.WithKeepAliveCache`/intercepting modal routes/route slots, `app.Render` (`ModeAuto`)/`Enhance`/`BoostScript`/`After`, `a11y` overlay positioning + 6 new headless widgets + modal `inert`/scroll-lock, full RTL + ICU `Select`/`Ordinal` in `i18n`, `anim` presets, `virtual.List` variable heights + `TableSort`/`Paginator`, zero-dep `content/`, open-tab rolling-deploy version-skew handling (`HTTP 426` + `app.EnableUpdatePrompt`), zero-dep `app.WithTelemetry` + server auto-symbolication, `fwerr` (`48` cataloged `FW-*` codes), and opt-in `fwlog`.
+  - Added `cmd/fw` commands and tooling (`new crud`, `add`, `gen-routes`, `extract-i18n`, `update`, `build --islands`, `build --element`, `release --dual-simd`, `export --ppr`, `dev --prod-parity`, `deploy`, `audit`, `soak`, `vet --perf`), in-place hot-patching in `cmd/fw/internal/devserver/hot_patch.go` for string literals in `h.T`/`h.Text`/`css.Token`/`css.Var`/`tw.Class` and `:root` CSS custom properties (other Go changes fall back to a Wasm rebuild), experimental `//fw:lazy` chunk scanner/manifest/loader builder-library code in `cmd/fw/internal/builder` (not wired into `fw build`), content-addressed `.fw/link-cache/`, opt-in Go 1.27+ `-tags fwexp` APIs (`a027edd`), live MCP inspection/profiling tools + 5 adoption skills (`skills/*/SKILL.md`), and refreshed Linux CI benchmarks (`fd8a133`).
+
+---
+
+## v1.2.1 — Event-Loop Deadlock Guard, Lockout DoS Fix, 96.7 ms Hydration & 3-Run Benchmark Spread (`2026-12-18`)
+
+- **Production Event-Loop Deadlock Guard (`PLT-17`, commit `bad0fb9`):**
+  - Added always-on `internal/jsutil` event-dispatch tracking wired into `app/events_wasm.go` and guarded every Promise/async wait across all `12` `web/*` Wasm adapters (`device`, `fs_picker`, `idb`, `storage`, `quota`, `push`, `media`, `locks`, `crypto`, `cache`, `pwa`, `scheduler`, `interop`) so synchronous calls inside DOM event handlers return an actionable Go error instead of deadlocking the Go Wasm runtime; expanded `fw vet` (`FW-VET-BLOCKING-HANDLER`).
+- **Security & Fuzz CI Hardening (`SEC-12`, `SEC-1`, commit `8dfef82`):**
+  - Added `LockoutFullTablePolicy` (`LockoutFallbackIP` default, `LockoutFailOpen`, `LockoutFailClosed`) and IP/request-aware `CheckIP`/`RecordFailureIP`/`CheckRequest`/`RecordFailureRequest` (with IPv6 `/64` grouping) in `auth.AccountLockout`, preventing `10,000`-entry floods from locking out untried users while keeping actively locked accounts unevictable (`SEC-6`).
+  - Added deterministic W3C WebAuthn Level 2 / RFC 8152 COSE ES256/RS256 test vectors, fixed a quoted-attribute false positive in `sanitize/sanitize_fuzz_test.go`, lifted `./router` AST mutation coverage to `100.0%`, and updated `govulncheck` CI to `go-version: "stable"`.
+- **Wasm Binary Size, Hydration & 3-Run Spread Gating (`PERF-8`, `PERF-12`, `PERF-18`, `PERF-19`, `PERF-20`, `A11Y-8`, commits `3c3bb81`..`f2be625`):**
+  - Decoupled `a11y`, `i18n`, and `flags` from minimal apps via unexported hooks and deduplicated `app/hydrate_wasm.go` / `app/hydrate_scan.go`, trimming `examples/01-counter` by `-150 KiB` raw / `-40 KiB` gzip (`4.05 MiB` raw / `1.12 MiB` gzip; CI ceiling tightened to `4.20 MiB / 1.16 MiB`) and cutting `1,000`-row SSR hydration to `96.7 ms` p50 (`7.07x` faster than `v1.1`).
+  - Added Wasm `runtime.ReadMemStats` GC pause telemetry to `bench/e2e/soak.mjs`, integrated `axe-core@4.14.1` across all `5` E2E routes in Chromium, Firefox, and WebKit (`0` WCAG 2.1 A/AA violations, `0` CSP violations), and wired 3-run median + spread gating into `bench-vs-react.yml` and `scripts/ci bench-gate`.
+  - **Official 3-Run Linux x86_64 `-tags production` Benchmark (`b40a574`, `23/23` DOM parity, `0` sanity warnings, `4,458,333` B):** **`2.39x`** overall GeoMean vs. fair `React.memo` React 19.2.4 (`21/23` faster-or-tied, `14/23 >= 2x`), **`3.37x`** updates GeoMean (`16/16` faster), **`1.49x`** Mount Subset vs. Vanilla JS (`3`-run spread `1.478..1.537`, `IQR 0.029`, `relSpread 3.89%`), and **`1.09x`** faster than React 19.2.4 on mount.
+- **Formal Async Model & Tier-2 Polish (`TST-3`, `API-10/11`, `DOC-3/9`, `REL-2`, commits `27523fe`, `11be254`):**
+  - Added `formal/rxmodel/RxAsync.tla` + `RxAsync.cfg` + `rxasync_test.go` (`95,990` exhaustive BFS states + `2,600+` `testing/synctest` differential traces for `rx.Resource` and `rx.Action`), renamed Tier-2 `web/storage/idb/sync` package declaration to `package idbsync` (import path unchanged), deprecated `app.OnBeforeUnload` (`0` Tier-1 API additions), added runnable `web/push`/`web/vitals` godoc examples, and enforced `llms.txt` vs `VERSION` sync in `scripts/ci hygiene`.
+
+---
+
+## v1.2.0 — Mount Gate Met (`1.38x` Vanilla), 4.64x Faster Hydration, Security Wave & 99 DOM Events (`2026-12-18`)
+
+- **Security Hardening Wave (`SEC-2`, `SEC-5`..`SEC-11`, commit `9529bd5`):**
+  - Hardened `rpc.ServerCache` to bypass caching by default on requests carrying `Cookie` or `Authorization` headers unless explicitly configured with a user-scoped `KeyFunc` and `AllowAuthenticated: true`.
+  - Partitioned `auth.AccountLockout` so actively locked entries are never evicted when full (failing closed on saturation), upgraded `auth.CookieCodec` to AES-256-GCM (`v2.` wire format, `.Strict()` base64 decoding, `WithSessionStore`/`Revoke`/`Logout`), and added pure-Go server-side WebAuthn Level 2 verification (`ParseAuthenticatorData`, `VerifyRegistration`, `VerifyAssertion`).
+  - Added per-hit CSP nonce rotation in `app.RouteCache` / `app.MicroCache`, unified `internal/ratelimit` with IPv6 `/64` grouping and `TrustedProxyKeyFunc`, added upload content sniffing (`http.DetectContentType`) + `rpc.SanitizeFilename`, and wired `bench/e2e/mxss-diff.mjs` (`101`-payload Chromium mXSS check) into `.github/workflows/security-and-fuzz.yml`.
+- **Mount / First-Paint Gate Met & 4.64x Faster SSR Hydration (`PERF-1`, `PERF-8`, `PERF-13`, `PERF-18`, `PERF-19`, commits `ef1c35b`, `8a36844`):**
+  - Added reusable `htmlBuf` pooling, contiguous slab-allocated reactive watchers, concrete `view.Node` fast paths, and zero-boxing `reconcileFor` batch appends in `app/dom_fast_wasm.go` and `rx/keyed_list.go`.
+  - **Official Linux x86_64 `-tags production` Benchmark (`d28d50d`, `23/23` DOM parity, `0` sanity warnings):** **`1.383x`** Mount Subset GeoMean vs. Vanilla JS (`6/7` within `1.50x`, meeting the `<= 1.50x` gate — down from `3.999x` in `v1.0.0` and `1.656x` in `v1.1.0`) and **`1.02x`** faster than React 19.2.4 (`5/7` faster-or-tied); **`2.20x`** overall GeoMean vs. React 19.2.4 (`21/23` faster-or-tied, `12/23 >= 2x`, **`1.38x`** vs. Vanilla); **`3.24x`** updates GeoMean (`16/16` faster; `krause-swap-rows` `12.97x`, `deep-update` `11.00x`, `enterprise-subtree-update` `6.00x`).
+  - Added O(1) static subtree skipping (`isStaticSubtree`) and HTML-scanned batch `For` hydration (`tryHydrateForBatch`) in `app/hydrate_wasm.go` + `app/hydrate_scan.go`, cutting `1,000`-row JS crossings from `~91,000` to `~38`: `100` SSR rows `107.0 ms -> 40.3 ms` (`2.66x`), `1,000` SSR rows `684.0 ms -> 147.3 ms` (`4.64x`), and 4x-CPU/Slow-4G mobile hydration `847.3 ms -> 272.3 ms` (`3.11x`) with `0.0000` CLS.
+  - Trimmed Wasm binary bloat across `app`, `css`, `router`, and `web/storage/idb/sync`, expanded `wasm-deps` to `41` packages, added hard `01-counter` production size ceilings, added `bench/vs-react/multi-run.mjs`, and wired weekly cross-browser benchmarks (`.github/workflows/bench-cross-browser.yml`).
+- **99 Typed DOM Events, Browser Platform Packages & Tooling (`commits f739186`, `b37e68f`, `d28d50d`):**
+  - Expanded `h` to `99` typed DOM event helpers (`RightClick`, `DblClick`, `OnMiddleClick`/`OnAuxClick`, `OnContextMenu`, mouse/pointer/wheel/focus/media events, `MouseEvent` coordinates, and `focus`/`blur` vs `focusin`/`focusout` separation), plus `a11y.Menu` outside-click dismissal and `12/12` WCAG 2.1 A/AA E2E checks across Chromium, Firefox, and WebKit.
+  - Added `web/media`, `web/push` (RFC 8291/8292), `web/vitals`, `web/scheduler`, `web/locks`, `web/intl` `Collator`/`ListFormat`/`Segmenter`, rich `web/device` notifications/badges/geolocation/clipboard images/pointer lock, and `examples/13-js-widget-wrappers`.
+  - Enabled pre-Wasm streaming swapper by default when CSP nonces are configured (`SSR-3`), added `fw fix` bare-string codemod, fixed the `RxInbox.tla` sentinel record, and added `--enforce-semver-patch` in `scripts/ci apidiff`.
+
+---
+
+## v1.1.0 — 59% Mount Overhead Cut, Local-First & Auth Ecosystem, Adversarial Hardening (`2026-12-18`)
+
+- **Runtime & DOM Mount Optimization (`rx/`, `app/`, commits `25eac99`, `3b59e8d`, `ec38bc7`, `5026ab3`):**
+  - Added bounded `compNode` free-list recycling (`compSlabSize = 256`), O(1) monotonic FIFO fast-path in `compHeap`, fast-pathed `OwnerFromContext`, pointer-first struct packing, non-generic `notifySingleSub`, zero-alloc `(*keyedRowIndex)` snapshots, double-buffered reusable `domBridge` byte buffers, batched multi-row removals, and pure-filter LIS skipping.
+  - **Official Linux x86_64 `-tags production` Benchmark (`ec38bc7`, `23/23` DOM parity, `0` sanity warnings):** **`2.31x`** overall GeoMean vs. fair `React.memo` React 19.2.4 (`20/23` faster-or-tied, `13/23 >= 2x`, **`1.41x`** vs. Vanilla); **`3.43x`** updates GeoMean (`16/16` faster; `krause-swap-rows` `14.28x`, `deep-update` `9.00x`, `enterprise-subtree-update` `8.00x`, `core-filter` `4.20x`, `krause-clear-1k` `3.35x`); Mount Subset improved from `3.999x` Vanilla (`0.464x` vs. React) in `v1.0.0` to **`1.66x`** Vanilla (**`0.99x`** vs. React), cutting `59%` of mount overhead (`krause-create-1k` `53.4 ms`, `krause-replace-1k` `45.9 ms` vs. `47.5 ms` React).
+- **Local-First, Auth, A11y & Companion Ecosystem (`commits 0e8bf53`, `fd65341`, `7078fc9`, `25eac99`):**
+  - Added `interop.SafeGet`/`SafeSet` via `Reflect.get` so throwing storage getters in sandboxed/privacy contexts degrade cleanly, plus `rx.Store` with lenses (`rx.Field`, `rx.KeyedField`), `rx.History`, `rx.AutoSave`, `rx.AfterCommit`, `h.Shortcut`, and single-`h.Item` composition across `a11y` widgets (`Menubar`, `Listbox`, `Toolbar`, `Accordion`, `ToastManager`, `ContextMenu`, `SortableList`, `DatePicker`).
+  - Added `css.Background`/`FontFamily`/`Tokens`, `css/tw` arbitrary values/`aria-*`/gradients, `router.TypedRoute` + `PrefetchOnIntent`, `app.Island` partial hydration, `app.RouteCache`/`MicroCache`/`ConcurrencyGate`/`HTTPRateLimiter`, zero-dep `auth/` (cookie sessions, `AccountLockout`, WebAuthn passkeys), RPC resilience (rate limiting, load shedding, circuit breaker, batching, server cache), `idb.Collection` + `web/storage/idb/sync.Collection`, `web/realtime` `TypedChannel`/`LeaderElection`/`Presence`/`TabBus`, `db/`, `sim/`, `replay.FlightRecorder`, `testkit.MultiTab`, `editors/vscode/`, `examples/12-notepad-journal`, and guides `15`–`18`.
+- **Adversarial Hardening & Release Gates (`commits 25eac99`..`5026ab3`):**
+  - Resolved all verified findings from `6` independent adversarial code reviews across core packages, `web/*`, `cmd/fw`, and `examples/12-notepad-journal`, including a real self-closing non-void tag idempotency bug in `sanitize/sanitize.go` caught by the new `101`-payload differential Chromium mXSS harness (`bench/e2e/mxss-diff.mjs`).
+  - Expanded Tier-1 `apidiff` to `11` packages (`1,586` symbols), added `formal/rxmodel/RxInbox.tla`, `verify-bench-commit`, CycloneDX SBOM + SLSA provenance in `release.yml`, and [SUPPORT.md](../SUPPORT.md), [docs/API_DESIGN_POLICY.md](../docs/API_DESIGN_POLICY.md), and [docs/COMPONENTS.md](../docs/COMPONENTS.md).
+
+---
+
+## v1.0.0 — Frozen Tier-1 Core, Formal Reactivity Model, XSS Safety Proof & Cross-Browser E2E (`2026-12-18`)
+
+- **Frozen Tier-1 API Surface & Formal Verification (`commit 45adf02`):**
+  - Froze Tier-1 exported APIs (`rx`, `h`, `css`, `router`, `app`, plus `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit`) backed by automated AST signature diffing (`scripts/ci apidiff`), [docs/v1-scope.md](../docs/v1-scope.md), and [COMPATIBILITY.md](../COMPATIBILITY.md).
+  - Added the TLA+ reactivity scheduler specification (`formal/rxmodel/RxScheduler.tla` / `RxScheduler.cfg`), pure-Go reference interpreter, and `298k+`-execution differential fuzzer (`FuzzRxAgainstFormalModel`) verifying glitch-freedom, topological order, early cutoff, and LIFO disposal against `rx`.
+  - Published [docs/XSS_SAFETY_PROOF.md](../docs/XSS_SAFETY_PROOF.md) backed by `TestXSSSinksClosedByConstruction` and `FuzzAllXSSSinks` (`235k+` multi-sink fuzz executions), plus machine-checked [docs/CLAIMS_LEDGER.md](../docs/CLAIMS_LEDGER.md) (`scripts/ci claims-check`).
+- **v1.0 Feature Additions (`a11y/`, `h/`, `css/tw/`, `web/interop/`, `router/`, `replay/`, `bench/agent-bench/`):**
+  - Shipped headless WAI-ARIA `Dialog`, `Menu`, `Combobox`, `Tabs`, and `Tooltip`; expanded `h` to `46` typed DOM event helpers; added zero-dependency `css/tw` Tailwind-compatible utilities on the 7-layer `@layer` cascade; added Strict-CSP `web/interop` script loader and `Widget` bridge; added `router.LazyBinary` route splitting and state handoff; added deterministic `replay/` (`.fwreplay.json` + Go regression test generation); and added the 10-task `bench/agent-bench/` LLM writability benchmark (`10/10` reference verification, `0` CSP violations, `0` leaks).
+- **Hydration, Keystroke & SSR Baselines, Cross-Browser CI & Governance:**
+  - Measured real-Chromium `oninput` keystroke latency (`0.300 ms` p50 / `1.200 ms` p95), `100`/`1,000`-row hydration timings with DOM identity preservation, and native SSR throughput (`94.0 MB/s` 100-row SSR, `644.3 MB/s` `EscapeBootJSON`).
+  - Wired Chromium, Firefox, and WebKit `11/11` Playwright E2E checks in `.github/workflows/ci.yml`, `5,000`-iteration randomized leak soak (`scripts/ci soak`), AST mutation testing (`scripts/ci mutate`, `92.9%` kill score on `sanitize/`), and mount regression gating (`scripts/ci bench-gate`); reconciled `spec.md` to `v1.0.0`, consolidated user guides into `docs/` and engineering logs into `notes/`, and added [CONTRIBUTING.md](../CONTRIBUTING.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), and `.github/CODEOWNERS`.
 
 ---
 

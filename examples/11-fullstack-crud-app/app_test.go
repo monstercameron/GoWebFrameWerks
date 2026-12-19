@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/examples/11-fullstack-crud-app/shared"
@@ -41,6 +42,7 @@ func startServerBinary(t *testing.T, binPath, addr, dataFile, secret string) (*e
 		"ADDR="+addr,
 		"DATA_FILE="+dataFile,
 		"SESSION_SECRET="+secret,
+		"ASSETS_DIR="+filepath.Dir(dataFile),
 	)
 	var logs bytes.Buffer
 	cmd.Stdout = &logs
@@ -414,207 +416,197 @@ func TestRouterGuardAndSSRInProcess(t *testing.T) {
 }
 
 func TestInteractiveDashboardFormDialogTabsAndNoLeaks(t *testing.T) {
-	a := ui.NewApp()
-	env := testkit.New(t, testkit.WithApp(a))
+	synctest.Test(t, func(t *testing.T) {
+		a := ui.NewApp()
+		env := testkit.New(t, testkit.WithApp(a))
 
-	testkit.MockQuery(env, shared.CurrentUser, func(_ context.Context, _ shared.CurrentUserRequest) (shared.CurrentUserResponse, error) {
-		return shared.CurrentUserResponse{
-			Authenticated: true,
-			User:          &shared.User{Username: "admin", DisplayName: "Ada Lovelace", Role: "admin"},
-		}, nil
-	})
-	testkit.MockQuery(env, shared.ListTasks, func(_ context.Context, _ shared.ListTasksRequest) (shared.ListTasksResponse, error) {
-		return shared.ListTasksResponse{
-			Tasks: []shared.Task{
-				{ID: "t-1", Title: "Audit hydration markers", Status: shared.StatusOpen, Priority: shared.PriorityHigh, Assignee: "admin"},
-				{ID: "t-2", Title: "Verify HTTP/2 transport", Status: shared.StatusOpen, Priority: shared.PriorityMedium, Assignee: "demo"},
-				{ID: "t-3", Title: "Sign session cookies", Status: shared.StatusDone, Priority: shared.PriorityLow, Assignee: "admin"},
+		testkit.MockQuery(env, shared.CurrentUser, func(_ context.Context, _ shared.CurrentUserRequest) (shared.CurrentUserResponse, error) {
+			return shared.CurrentUserResponse{
+				Authenticated: true,
+				User:          &shared.User{Username: "admin", DisplayName: "Ada Lovelace", Role: "admin"},
+			}, nil
+		})
+		testkit.MockQuery(env, shared.ListTasks, func(_ context.Context, _ shared.ListTasksRequest) (shared.ListTasksResponse, error) {
+			return shared.ListTasksResponse{
+				Tasks: []shared.Task{
+					{ID: "t-1", Title: "Audit hydration markers", Status: shared.StatusOpen, Priority: shared.PriorityHigh, Assignee: "admin"},
+					{ID: "t-2", Title: "Verify HTTP/2 transport", Status: shared.StatusOpen, Priority: shared.PriorityMedium, Assignee: "demo"},
+					{ID: "t-3", Title: "Sign session cookies", Status: shared.StatusDone, Priority: shared.PriorityLow, Assignee: "admin"},
+				},
+			}, nil
+		})
+
+		createDef := testkit.DeferredAction(env, shared.CreateTask)
+		updateDef := testkit.DeferredAction(env, shared.UpdateTask)
+		deleteDef := testkit.DeferredAction(env, shared.DeleteTask)
+
+		// Hydrate full SSR HTML into headless TestDOM with zero hydration mismatches.
+		dom := env.HydrateSSR("/")
+
+		if got := dom.ByTestID("kpi-total").Text(); got != "3" {
+			t.Fatalf("initial kpi-total = %q, want 3", got)
+		}
+		if got := dom.ByTestID("kpi-open").Text(); got != "2" {
+			t.Fatalf("initial kpi-open = %q, want 2", got)
+		}
+		if got := dom.ByTestID("kpi-done").Text(); got != "1" {
+			t.Fatalf("initial kpi-done = %q, want 1", got)
+		}
+		if got := len(dom.QueryAll("listitem")); got != 3 {
+			t.Fatalf("initial All tab listitems = %d, want 3", got)
+		}
+
+		// 1. Test a11y.Tabs click and keyboard navigation (ArrowRight, Home).
+		openTab := dom.ByRole("tab", "Open")
+		openTab.Click()
+		if sel, _ := openTab.Attr("aria-selected"); sel != "true" {
+			t.Fatalf("Open tab aria-selected = %q, want true", sel)
+		}
+		if got := len(dom.QueryAll("listitem")); got != 2 {
+			t.Fatalf("Open tab listitems = %d, want 2", got)
+		}
+
+		openTab.KeyDown("ArrowRight")
+		doneTab := dom.ByRole("tab", "Done")
+		if sel, _ := doneTab.Attr("aria-selected"); sel != "true" {
+			t.Fatalf("Done tab aria-selected after ArrowRight = %q, want true", sel)
+		}
+		if got := len(dom.QueryAll("listitem")); got != 1 {
+			t.Fatalf("Done tab listitems = %d, want 1", got)
+		}
+		if !strings.Contains(dom.Text(), "Sign session cookies") {
+			t.Fatalf("expected Done task visible in Done tab")
+		}
+
+		doneTab.KeyDown("Home")
+		allTab := dom.ByRole("tab", "All")
+		if sel, _ := allTab.Attr("aria-selected"); sel != "true" {
+			t.Fatalf("All tab aria-selected after Home = %q, want true", sel)
+		}
+		if got := len(dom.QueryAll("listitem")); got != 3 {
+			t.Fatalf("All tab listitems after Home = %d, want 3", got)
+		}
+
+		// 2. Test a11y.Dialog open, ARIA attributes, and Escape close.
+		if dom.ByRole("dialog").Exists() {
+			t.Fatalf("expected create dialog to start closed")
+		}
+		dom.ByTestID("open-create-dialog").Click()
+		dlg := dom.ByRole("dialog")
+		if !dlg.Exists() {
+			t.Fatalf("expected create dialog to open on trigger click")
+		}
+		if modal, _ := dlg.Attr("aria-modal"); modal != "true" {
+			t.Fatalf("dialog aria-modal = %q, want true", modal)
+		}
+		dlg.KeyDown("Escape")
+		if dom.ByRole("dialog").Exists() {
+			t.Fatalf("expected Escape key to close create dialog")
+		}
+
+		// 3. Reopen dialog and test validate.Form error blocking + valid RPC Create.
+		dom.ByTestID("open-create-dialog").Click()
+		dom.ByTestID("create-task-form").Submit()
+		if !dom.ByTestID("error-title").Exists() {
+			t.Fatalf("expected title validation error on empty submit")
+		}
+		if got := len(createDef.Calls()); got != 0 {
+			t.Fatalf("invalid form should not invoke CreateTask RPC, got %d calls", got)
+		}
+
+		dom.ByLabel("Title").Input("ab")
+		dom.ByTestID("create-task-form").Submit()
+		if !strings.Contains(dom.ByTestID("error-title").Text(), "at least 3 characters") {
+			t.Fatalf("expected MinLen error, got %q", dom.ByTestID("error-title").Text())
+		}
+
+		dom.ByLabel("Title").Input("Build v1.0 release checklist")
+		dom.ByLabel("Priority").Change(shared.PriorityHigh)
+		dom.ByLabel("Assignee").Input("admin")
+		dom.ByTestID("create-task-form").Submit()
+
+			settleBubble(env.Flush)
+		if got := len(createDef.Calls()); got != 1 {
+			t.Fatalf("expected 1 CreateTask RPC call, got %d", got)
+		}
+		callIn := createDef.Calls()[0]
+		if callIn.Title != "Build v1.0 release checklist" || callIn.Priority != shared.PriorityHigh {
+			t.Fatalf("unexpected CreateTask payload: %+v", callIn)
+		}
+
+		createDef.Resolve(shared.CreateTaskResponse{
+			Task: shared.Task{
+				ID:        "t-4",
+				Title:     callIn.Title,
+				Status:    shared.StatusOpen,
+				Priority:  callIn.Priority,
+				Assignee:  callIn.Assignee,
+				UpdatedAt: "2026-12-18T00:00:00Z",
 			},
-		}, nil
-	})
-
-	createDef := testkit.DeferredAction(env, shared.CreateTask)
-	updateDef := testkit.DeferredAction(env, shared.UpdateTask)
-	deleteDef := testkit.DeferredAction(env, shared.DeleteTask)
-
-	// Hydrate full SSR HTML into headless TestDOM with zero hydration mismatches.
-	dom := env.HydrateSSR("/")
-
-	if got := dom.ByTestID("kpi-total").Text(); got != "3" {
-		t.Fatalf("initial kpi-total = %q, want 3", got)
-	}
-	if got := dom.ByTestID("kpi-open").Text(); got != "2" {
-		t.Fatalf("initial kpi-open = %q, want 2", got)
-	}
-	if got := dom.ByTestID("kpi-done").Text(); got != "1" {
-		t.Fatalf("initial kpi-done = %q, want 1", got)
-	}
-	if got := len(dom.QueryAll("listitem")); got != 3 {
-		t.Fatalf("initial All tab listitems = %d, want 3", got)
-	}
-
-	// 1. Test a11y.Tabs click and keyboard navigation (ArrowRight, Home).
-	openTab := dom.ByRole("tab", "Open")
-	openTab.Click()
-	if sel, _ := openTab.Attr("aria-selected"); sel != "true" {
-		t.Fatalf("Open tab aria-selected = %q, want true", sel)
-	}
-	if got := len(dom.QueryAll("listitem")); got != 2 {
-		t.Fatalf("Open tab listitems = %d, want 2", got)
-	}
-
-	openTab.KeyDown("ArrowRight")
-	doneTab := dom.ByRole("tab", "Done")
-	if sel, _ := doneTab.Attr("aria-selected"); sel != "true" {
-		t.Fatalf("Done tab aria-selected after ArrowRight = %q, want true", sel)
-	}
-	if got := len(dom.QueryAll("listitem")); got != 1 {
-		t.Fatalf("Done tab listitems = %d, want 1", got)
-	}
-	if !strings.Contains(dom.Text(), "Sign session cookies") {
-		t.Fatalf("expected Done task visible in Done tab")
-	}
-
-	doneTab.KeyDown("Home")
-	allTab := dom.ByRole("tab", "All")
-	if sel, _ := allTab.Attr("aria-selected"); sel != "true" {
-		t.Fatalf("All tab aria-selected after Home = %q, want true", sel)
-	}
-	if got := len(dom.QueryAll("listitem")); got != 3 {
-		t.Fatalf("All tab listitems after Home = %d, want 3", got)
-	}
-
-	// 2. Test a11y.Dialog open, ARIA attributes, and Escape close.
-	if dom.ByRole("dialog").Exists() {
-		t.Fatalf("expected create dialog to start closed")
-	}
-	dom.ByTestID("open-create-dialog").Click()
-	dlg := dom.ByRole("dialog")
-	if !dlg.Exists() {
-		t.Fatalf("expected create dialog to open on trigger click")
-	}
-	if modal, _ := dlg.Attr("aria-modal"); modal != "true" {
-		t.Fatalf("dialog aria-modal = %q, want true", modal)
-	}
-	dlg.KeyDown("Escape")
-	if dom.ByRole("dialog").Exists() {
-		t.Fatalf("expected Escape key to close create dialog")
-	}
-
-	// 3. Reopen dialog and test validate.Form error blocking + valid RPC Create.
-	dom.ByTestID("open-create-dialog").Click()
-	dom.ByTestID("create-task-form").Submit()
-	if !dom.ByTestID("error-title").Exists() {
-		t.Fatalf("expected title validation error on empty submit")
-	}
-	if got := len(createDef.Calls()); got != 0 {
-		t.Fatalf("invalid form should not invoke CreateTask RPC, got %d calls", got)
-	}
-
-	dom.ByLabel("Title").Input("ab")
-	dom.ByTestID("create-task-form").Submit()
-	if !strings.Contains(dom.ByTestID("error-title").Text(), "at least 3 characters") {
-		t.Fatalf("expected MinLen error, got %q", dom.ByTestID("error-title").Text())
-	}
-
-	dom.ByLabel("Title").Input("Build v1.0 release checklist")
-	dom.ByLabel("Priority").Change(shared.PriorityHigh)
-	dom.ByLabel("Assignee").Input("admin")
-	dom.ByTestID("create-task-form").Submit()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for len(createDef.Calls()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := len(createDef.Calls()); got != 1 {
-		t.Fatalf("expected 1 CreateTask RPC call, got %d", got)
-	}
-	callIn := createDef.Calls()[0]
-	if callIn.Title != "Build v1.0 release checklist" || callIn.Priority != shared.PriorityHigh {
-		t.Fatalf("unexpected CreateTask payload: %+v", callIn)
-	}
-
-	createDef.Resolve(shared.CreateTaskResponse{
-		Task: shared.Task{
-			ID:        "t-4",
-			Title:     callIn.Title,
-			Status:    shared.StatusOpen,
-			Priority:  callIn.Priority,
-			Assignee:  callIn.Assignee,
-			UpdatedAt: "2026-12-18T00:00:00Z",
-		},
-	})
-	deadline = time.Now().Add(2 * time.Second)
-	for (dom.ByTestID("kpi-total").Text() != "4" || dom.ByRole("dialog").Exists() || !dom.ByTestID("toggle-t-4").Exists()) && time.Now().Before(deadline) {
+		})
+			settleBubble(env.Flush)
 		env.Flush()
-		time.Sleep(5 * time.Millisecond)
-	}
-	env.Flush()
 
-	if dom.ByRole("dialog").Exists() {
-		t.Fatalf("expected dialog to close after successful CreateTask")
-	}
-	if got := dom.ByTestID("kpi-total").Text(); got != "4" {
-		t.Fatalf("kpi-total after create = %q, want 4", got)
-	}
-	if !strings.Contains(dom.Text(), "Build v1.0 release checklist") {
-		t.Fatalf("expected newly created task in DOM")
-	}
+		if dom.ByRole("dialog").Exists() {
+			t.Fatalf("expected dialog to close after successful CreateTask")
+		}
+		if got := dom.ByTestID("kpi-total").Text(); got != "4" {
+			t.Fatalf("kpi-total after create = %q, want 4", got)
+		}
+		if !strings.Contains(dom.Text(), "Build v1.0 release checklist") {
+			t.Fatalf("expected newly created task in DOM")
+		}
 
-	// 4. Test UpdateTask (toggle status to done) and DeleteTask.
-	dom.ByTestID("toggle-t-4").Click()
-	deadline = time.Now().Add(2 * time.Second)
-	for len(updateDef.Calls()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := len(updateDef.Calls()); got != 1 {
-		t.Fatalf("expected 1 UpdateTask call, got %d", got)
-	}
-	updateDef.Resolve(shared.UpdateTaskResponse{
-		Task: shared.Task{
-			ID:        "t-4",
-			Title:     callIn.Title,
-			Status:    shared.StatusDone,
-			Priority:  callIn.Priority,
-			Assignee:  callIn.Assignee,
-			UpdatedAt: "2026-12-18T00:01:00Z",
-		},
+		// 4. Test UpdateTask (toggle status to done) and DeleteTask.
+		dom.ByTestID("toggle-t-4").Click()
+			settleBubble(env.Flush)
+		if got := len(updateDef.Calls()); got != 1 {
+			t.Fatalf("expected 1 UpdateTask call, got %d", got)
+		}
+		updateDef.Resolve(shared.UpdateTaskResponse{
+			Task: shared.Task{
+				ID:        "t-4",
+				Title:     callIn.Title,
+				Status:    shared.StatusDone,
+				Priority:  callIn.Priority,
+				Assignee:  callIn.Assignee,
+				UpdatedAt: "2026-12-18T00:01:00Z",
+			},
+		})
+			settleBubble(env.Flush)
+		env.Flush()
+		if got := dom.ByTestID("kpi-done").Text(); got != "2" {
+			t.Fatalf("kpi-done after toggle = %q, want 2", got)
+		}
+		if got := dom.ByTestID("kpi-open").Text(); got != "2" {
+			t.Fatalf("kpi-open after toggle = %q, want 2", got)
+		}
+
+		dom.ByTestID("delete-t-4").Click()
+			settleBubble(env.Flush)
+		if got := len(deleteDef.Calls()); got != 1 {
+			t.Fatalf("expected 1 DeleteTask call, got %d", got)
+		}
+		deleteDef.Resolve(shared.DeleteTaskResponse{DeletedID: "t-4"})
+			settleBubble(env.Flush)
+		env.Flush()
+		if got := dom.ByTestID("kpi-total").Text(); got != "3" {
+			t.Fatalf("kpi-total after delete = %q, want 3", got)
+		}
+		if strings.Contains(dom.Text(), "Build v1.0 release checklist") {
+			t.Fatalf("expected deleted task to be removed from DOM")
+		}
+
+		// 5. Verify zero leaked reactive owners, frame subscribers, or goroutines.
+		env.AssertNoLeaks()
 	})
-	deadline = time.Now().Add(2 * time.Second)
-	for dom.ByTestID("kpi-done").Text() != "2" && time.Now().Before(deadline) {
-		env.Flush()
-		time.Sleep(5 * time.Millisecond)
-	}
-	env.Flush()
-	if got := dom.ByTestID("kpi-done").Text(); got != "2" {
-		t.Fatalf("kpi-done after toggle = %q, want 2", got)
-	}
-	if got := dom.ByTestID("kpi-open").Text(); got != "2" {
-		t.Fatalf("kpi-open after toggle = %q, want 2", got)
-	}
+}
 
-	dom.ByTestID("delete-t-4").Click()
-	deadline = time.Now().Add(2 * time.Second)
-	for len(deleteDef.Calls()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := len(deleteDef.Calls()); got != 1 {
-		t.Fatalf("expected 1 DeleteTask call, got %d", got)
-	}
-	deleteDef.Resolve(shared.DeleteTaskResponse{DeletedID: "t-4"})
-	deadline = time.Now().Add(2 * time.Second)
-	for (dom.ByTestID("kpi-total").Text() != "3" || dom.ByTestID("delete-t-4").Exists()) && time.Now().Before(deadline) {
-		env.Flush()
-		time.Sleep(5 * time.Millisecond)
-	}
-	env.Flush()
-	if got := dom.ByTestID("kpi-total").Text(); got != "3" {
-		t.Fatalf("kpi-total after delete = %q, want 3", got)
-	}
-	if strings.Contains(dom.Text(), "Build v1.0 release checklist") {
-		t.Fatalf("expected deleted task to be removed from DOM")
-	}
-
-	// 5. Verify zero leaked reactive owners, frame subscribers, or goroutines.
-	env.AssertNoLeaks()
+// settleBubble runs queued reactive work and the goroutines it started (mocked
+// RPC calls, app.Go tasks) until they block durably inside the synctest bubble,
+// replacing a wall-clock polling loop.
+func settleBubble(flush func()) {
+	flush()
+	synctest.Wait()
+	flush()
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.1",
+  "currentVersion": "1.4.2",
   "versions": [
     {
       "version": "1.0.0",
@@ -1221,6 +1221,16 @@
       "version": "1.4.1",
       "date": "2026-12-18",
       "summary": "app/testkit: hydration and the testkit harness enforce the same attribute rules as SSR and the client mount path; client SVG animation sanitising is byte-identical to SSR (unsafe value becomes about:blank, attribute kept); duplicate-name edge cases match SSR. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.2",
+      "date": "2026-12-18",
+      "summary": "examples: examples 01-14 runnable with built Wasm assets, examples/smoke.mjs browser smoke runner, example 14 (islands, Auto mode, DerivedList) with the cart island mounted from WithOnMount, example tests on synctest fake time, and docs scope corrections. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

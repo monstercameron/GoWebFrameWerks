@@ -16,9 +16,9 @@ Read the full architectural breakdown in [09 — Scaling Go/Wasm & JS Interop](0
 
 ---
 
-## 12 Graduated Examples
+## 14 Graduated Examples
 
-Each example lives under `examples/` with portable shared UI, a `js/wasm` client entrypoint, a native SSR server entrypoint, and a `testkit` test suite (`example_test.go`). All 12 compile cleanly for both native Go and `GOOS=js GOARCH=wasm`.
+Each example lives under `examples/` with portable shared UI, a `js/wasm` client entrypoint (except library-only example 13), a native SSR server entrypoint, and a `testkit`/unit test suite. All 14 compile cleanly for both native Go and `GOOS=js GOARCH=wasm`.
 
 | # | Example | Source | Packages & Patterns Demonstrated |
 | --- | --- | --- | --- |
@@ -34,12 +34,26 @@ Each example lives under `examples/` with portable shared UI, a `js/wasm` client
 | 10 | **Multi-Core Parallel Web Workers** | [examples/10-parallel-workers/ui/app.go](../examples/10-parallel-workers/ui/app.go) | Same-binary `parallel.Pool`, zero-copy Transferable `parallel.Bytes`, `parallel.Map`, `parallel.SyncList` into `rx.KeyedList`, `SharedRing` under `COOP`/`COEP` |
 | 11 | **Full-Stack Auth & CRUD (TaskForge)** | [examples/11-fullstack-crud-app/ui/app.go](../examples/11-fullstack-crud-app/ui/app.go) | Shared `validate.Schema`, HMAC-SHA256 `HttpOnly` sessions + `rpc.SetCookie`, `router.WithGuard`, `a11y.NewTabs` & `a11y.NewDialog`, `testkit` hydration/leak suite, distroless Docker (see [10 — End-to-End Full-Stack Tutorial](10-end-to-end-tutorial.md)) |
 | 12 | **Classic Offline Notepad Journal** | [examples/12-notepad-journal/ui.go](../examples/12-notepad-journal/ui.go) | Local-first `idb.OpenWithFallback`, blocked-storage resilience, cross-tab `BroadcastChannel`, crash-safe draft recovery, `a11y.Menubar`/`Menu`/`Dialog`, `h.Shortcut`, `testkit.MultiTab` |
+| 13 | **Strict-CSP JS Widget Wrappers** | [examples/13-js-widget-wrappers/wrappers.go](../examples/13-js-widget-wrappers/wrappers.go) | Portable `web/interop.Widget` reference wrappers (`ChartWidget`, `CodeEditorWidget`, `MapWidget`, `DataGridWidget`) with strict SRI script policies, SSR fallbacks, and leak-free disposal |
+| 14 | **Product Catalogue (Islands, Auto Mode & DerivedList)** | [examples/14-islands-auto-derived/ui.go](../examples/14-islands-auto-derived/ui.go) | 2,000-item `rx.KeyedList`, single `rx.NewDerivedList` (`Filter` + `Compare` + `Deps`), `virtual.List`, `rx.Transition` + `rx.IsPending`, `h.Static`, `app.ModeAuto` with real `/_fw/auto` server re-render, `//fw:island` + `app.NewIslandRegistry`/`app.MountIslands` |
 
-Run all 12 example test suites locally:
+### Run Examples Locally
+
+Run any example (`01-counter` through `14-islands-auto-derived`) in a real browser with one command (the server auto-builds its `js/wasm` client bundle into its gitignored `dist/` directory on first run via `examples/internal/assets`):
 
 ```powershell
+go run ./examples/01-counter/server
+```
+
+Set `ADDR=127.0.0.1:9000` (or `PORT=9000`) to pick a custom address, or `FW_REBUILD=1` to force rebuilding `dist/` after framework changes. See [examples/README.md](../examples/README.md) for all environment variables and details.
+
+Verify all 14 examples end-to-end in headless Chromium (zero-dependency CDP), plus run unit tests and Wasm builds:
+
+```powershell
+node examples/smoke.mjs
 go test -count=1 ./examples/...
 $env:GOOS='js'; $env:GOARCH='wasm'; go build ./examples/...
+Remove-Item Env:GOOS, Env:GOARCH
 ```
 
 ---

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -262,37 +262,32 @@ func TestSSRHydrationAndThemePreference(t *testing.T) {
 }
 
 func TestDBMigrationsUseOutOfLineKeysAndSaveNoteFormIsAsync(t *testing.T) {
-	// Verify DBMigrations stores work with out-of-line TxPut keys (empty KeyPath)
-	// by inspecting schema creation and round-tripping through SaveNoteTx.
-	memMgr := idb.NewMemoryManager()
-	ctx := idb.WithManager(context.Background(), memMgr)
-	db, err := OpenNotesDB(ctx)
-	if err != nil {
-		t.Fatalf("OpenNotesDB: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-
-	// Submit a note via the hydrated UI form to ensure saveNote executes
-	// SaveNoteTx asynchronously via app.Go without blocking Submit.
-	env := testkit.New(t, testkit.WithApp(NewApp()))
-	dom := env.HydrateSSR("/")
-
-	dom.ByTestID("note-title").Input("Async Note")
-	dom.ByTestID("note-body").Input("Saved via app.Go")
-	dom.ByTestID("save-note").Click()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		env.Flush()
-		if strings.Contains(dom.Text(), "Async Note") {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		// Verify DBMigrations stores work with out-of-line TxPut keys (empty KeyPath)
+		// by inspecting schema creation and round-tripping through SaveNoteTx.
+		memMgr := idb.NewMemoryManager()
+		ctx := idb.WithManager(context.Background(), memMgr)
+		db, err := OpenNotesDB(ctx)
+		if err != nil {
+			t.Fatalf("OpenNotesDB: %v", err)
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if !strings.Contains(dom.Text(), "Async Note") {
-		t.Fatalf("expected submitted note to render in list, got text=%q", dom.Text())
-	}
-	env.AssertNoLeaks()
+		t.Cleanup(func() { _ = db.Close() })
+
+		// Submit a note via the hydrated UI form to ensure saveNote executes
+		// SaveNoteTx asynchronously via app.Go without blocking Submit.
+		env := testkit.New(t, testkit.WithApp(NewApp()))
+		dom := env.HydrateSSR("/")
+
+		dom.ByTestID("note-title").Input("Async Note")
+		dom.ByTestID("note-body").Input("Saved via app.Go")
+		dom.ByTestID("save-note").Click()
+
+		settleBubble(env.Flush)
+		if !strings.Contains(dom.Text(), "Async Note") {
+			t.Fatalf("expected submitted note to render in list, got text=%q", dom.Text())
+		}
+		env.AssertNoLeaks()
+	})
 }
 
 func BenchmarkIDBWriteTx(b *testing.B) {
@@ -320,4 +315,13 @@ func BenchmarkIDBWriteTx(b *testing.B) {
 		}
 		i++
 	}
+}
+
+// settleBubble runs queued reactive work and the goroutines it started (app.Go
+// saves) until they block durably inside the synctest bubble, replacing a
+// wall-clock polling loop.
+func settleBubble(flush func()) {
+	flush()
+	synctest.Wait()
+	flush()
 }
