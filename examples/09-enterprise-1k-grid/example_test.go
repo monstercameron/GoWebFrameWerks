@@ -101,18 +101,18 @@ func TestO1CellUpdateAndRowSelect(t *testing.T) {
 
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			row1Runs++
-			_, _ = m.Rows.GetKey(tr, 1)
+			_, _ = m.Rows.Get(tr, 1)
 		})
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			row42Runs++
-			if r, ok := m.Rows.GetKey(tr, 42); ok {
+			if r, ok := m.Rows.Get(tr, 42); ok {
 				lastPrice = r.Price
 				lastSize = r.Size
 			}
 		})
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			row999Runs++
-			_, _ = m.Rows.GetKey(tr, 999)
+			_, _ = m.Rows.Get(tr, 999)
 		})
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			orderRuns++
@@ -146,15 +146,15 @@ func TestO1CellUpdateAndRowSelect(t *testing.T) {
 
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			sel1Runs++
-			_ = m.IsSelected.Is(tr, 1)
+			_ = m.IsSelected.IsSelected(tr, 1)
 		})
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			sel42Runs++
-			sel42 = m.IsSelected.Is(tr, 42)
+			sel42 = m.IsSelected.IsSelected(tr, 42)
 		})
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			sel999Runs++
-			sel999 = m.IsSelected.Is(tr, 999)
+			sel999 = m.IsSelected.IsSelected(tr, 999)
 		})
 
 		m.SelectRow(42)
@@ -218,7 +218,7 @@ func BenchmarkGrid1kTick(b *testing.B) {
 	for i := 1; i <= DefaultRowCount; i++ {
 		id := i
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			if r, ok := m.Rows.GetKey(tr, id); ok {
+			if r, ok := m.Rows.Get(tr, id); ok {
 				_ = r.Price
 				_ = r.Size
 				_ = r.LatencyUs

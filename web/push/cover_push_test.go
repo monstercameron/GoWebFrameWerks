@@ -75,15 +75,15 @@ func TestCoverClientControllerPaths(t *testing.T) {
 		seed := &PushSubscription{Endpoint: "https://push.example/1", P256DH: "a", Auth: "b"}
 		ctrl.SetSubscription(seed)
 		seed.Endpoint = "https://mutated.example"
-		got, err := GetSubscription(ctx)
+		got, err := Subscription(ctx)
 		if err != nil {
-			t.Fatalf("GetSubscription failed: %v", err)
+			t.Fatalf("Subscription failed: %v", err)
 		}
 		if got.Endpoint != "https://push.example/1" {
 			t.Fatalf("endpoint got %q, want https://push.example/1", got.Endpoint)
 		}
 		ctrl.SetSubscription(nil)
-		if got, err := GetSubscription(ctx); err != nil || got != nil {
+		if got, err := Subscription(ctx); err != nil || got != nil {
 			t.Fatalf("after nil SetSubscription got (%v, %v), want (nil, nil)", got, err)
 		}
 		if removed, err := Unsubscribe(ctx); err != nil || removed {
@@ -95,16 +95,16 @@ func TestCoverClientControllerPaths(t *testing.T) {
 		if _, err := Subscribe(ctx, keys.PublicKey); !errors.Is(err, ErrPushUnsupported) {
 			t.Fatalf("unsupported Subscribe got %v, want %v", err, ErrPushUnsupported)
 		}
-		if _, err := GetSubscription(ctx); !errors.Is(err, ErrPushUnsupported) {
-			t.Fatalf("unsupported GetSubscription got %v, want %v", err, ErrPushUnsupported)
+		if _, err := Subscription(ctx); !errors.Is(err, ErrPushUnsupported) {
+			t.Fatalf("unsupported Subscription got %v, want %v", err, ErrPushUnsupported)
 		}
 		if _, err := Unsubscribe(ctx); !errors.Is(err, ErrPushUnsupported) {
 			t.Fatalf("unsupported Unsubscribe got %v, want %v", err, ErrPushUnsupported)
 		}
 
 		// No controller on context.
-		if _, err := GetSubscription(context.Background()); !errors.Is(err, ErrPushUnsupported) {
-			t.Fatalf("no-ctrl GetSubscription got %v, want %v", err, ErrPushUnsupported)
+		if _, err := Subscription(context.Background()); !errors.Is(err, ErrPushUnsupported) {
+			t.Fatalf("no-ctrl Subscription got %v, want %v", err, ErrPushUnsupported)
 		}
 		if _, err := Unsubscribe(context.Background()); !errors.Is(err, ErrPushUnsupported) {
 			t.Fatalf("no-ctrl Unsubscribe got %v, want %v", err, ErrPushUnsupported)
@@ -116,8 +116,8 @@ func TestCoverClientControllerPaths(t *testing.T) {
 		if _, err := Subscribe(cctx, keys.PublicKey); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled Subscribe got %v, want context.Canceled", err)
 		}
-		if _, err := GetSubscription(cctx); !errors.Is(err, context.Canceled) {
-			t.Fatalf("canceled GetSubscription got %v, want context.Canceled", err)
+		if _, err := Subscription(cctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled Subscription got %v, want context.Canceled", err)
 		}
 		if _, err := Unsubscribe(cctx); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled Unsubscribe got %v, want context.Canceled", err)

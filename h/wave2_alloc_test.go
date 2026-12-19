@@ -169,13 +169,13 @@ func TestWave2AllocElementsAndAttrs(t *testing.T) {
 		},
 		{
 			name:      "BindText",
-			fn:        func() { sinkNode = BindText(sigStr.Get) },
+			fn:        func() { sinkNode = Text(sigStr.Get) },
 			check:     func(t *testing.T) { assertNonNil(t, sinkNode) },
 			maxAllocs: 3,
 		},
 		{
 			name:      "BindInt",
-			fn:        func() { sinkNode = BindInt(sigInt.Get) },
+			fn:        func() { sinkNode = TextInt(sigInt.Get) },
 			check:     func(t *testing.T) { assertNonNil(t, sinkNode) },
 			maxAllocs: 3,
 		},

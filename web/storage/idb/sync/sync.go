@@ -289,28 +289,28 @@ func (e *Engine[T]) List() *rx.KeyedList[string, T] {
 	return e.list
 }
 
-// Status returns the reactive SyncStatus signal.
-func (e *Engine[T]) Status() *rx.Signal[SyncStatus] {
+// Status returns the current SyncStatus and subscribes t.
+func (e *Engine[T]) Status(t *rx.Track) SyncStatus {
 	if e == nil {
-		return nil
+		return StatusIdle
 	}
-	return e.statusSig
+	return e.statusSig.Get(t)
 }
 
-// PendingCount returns the reactive count of pending outbox mutations.
-func (e *Engine[T]) PendingCount() *rx.Signal[int] {
+// PendingCount returns the number of pending outbox mutations and subscribes t.
+func (e *Engine[T]) PendingCount(t *rx.Track) int {
 	if e == nil {
-		return nil
+		return 0
 	}
-	return e.pendingSig
+	return e.pendingSig.Get(t)
 }
 
-// Err returns the reactive last-error signal.
-func (e *Engine[T]) Err() *rx.Signal[error] {
+// Err returns the last error and subscribes t.
+func (e *Engine[T]) Err(t *rx.Track) error {
 	if e == nil {
 		return nil
 	}
-	return e.errSig
+	return e.errSig.Get(t)
 }
 
 // Cursor returns the last server cursor persisted from a successful Pull.
@@ -372,7 +372,7 @@ func (e *Engine[T]) Load(ctx context.Context) error {
 	var loadedOutbox []outboxEntry[T]
 
 	err := e.db.ReadTx(ctx, e.dataAndMetaStores(), func(tx *idb.Tx) error {
-		f := idb.GetAll[T](tx, e.store, e.codecs...)
+		f := idb.All[T](tx, e.store, e.codecs...)
 		idb.Then(tx, f, func(all []T) error {
 			items = all
 			return nil
@@ -380,7 +380,7 @@ func (e *Engine[T]) Load(ctx context.Context) error {
 		if e.metaStore != "" {
 			cursorK := e.cursorKey()
 			outboxPfx := e.outboxPrefix()
-			kf := idb.GetAllKeys(tx, e.metaStore)
+			kf := idb.AllKeys(tx, e.metaStore)
 			idb.Then(tx, kf, func(keys []string) error {
 				for _, k := range keys {
 					if k == cursorK {
@@ -709,7 +709,7 @@ func (e *Engine[T]) applyRemoteDeltaWithCursor(
 	var reconciles []outboxReconcile[T]
 
 	err := e.db.WriteTx(ctx, e.dataAndMetaStores(), func(tx *idb.Tx) error {
-		f := idb.GetAll[T](tx, e.store, e.codecs...)
+		f := idb.All[T](tx, e.store, e.codecs...)
 		idb.Then(tx, f, func(localAll []T) error {
 			localMap := make(map[string]T, len(localAll)+len(remoteItems))
 			for _, item := range localAll {
@@ -785,7 +785,7 @@ func (e *Engine[T]) applyRemoteDeltaWithCursor(
 					for _, rec := range reconciles {
 						byKey[e.outboxKey(rec.id)] = rec
 					}
-					kf := idb.GetAllKeys(tx, e.metaStore)
+					kf := idb.AllKeys(tx, e.metaStore)
 					idb.Then(tx, kf, func(keys []string) error {
 						for _, k := range keys {
 							rec, ok := byKey[k]
@@ -1118,7 +1118,7 @@ func (e *Engine[T]) deletePersistedOutbox(ctx context.Context, pushed []outboxEn
 		pushedByKey[e.outboxKey(entry.mut.ID)] = entry.seq
 	}
 	return e.db.WriteTx(ctx, []string{e.metaStore}, func(tx *idb.Tx) error {
-		kf := idb.GetAllKeys(tx, e.metaStore)
+		kf := idb.AllKeys(tx, e.metaStore)
 		idb.Then(tx, kf, func(keys []string) error {
 			for _, k := range keys {
 				pushedSeq, ok := pushedByKey[k]

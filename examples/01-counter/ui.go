@@ -187,12 +187,12 @@ func View(ctx context.Context, st *State) h.Node {
 				h.ID("count"),
 				css.When(func(t *rx.Track) bool { return st.Count.Get(t) < 0 }, css.Color("var(--danger)")),
 				css.When(func(t *rx.Track) bool { return st.Count.Get(t) > 0 }, css.Color("var(--accent)")),
-				h.BindInt(st.Count.Get),
+				h.TextInt(st.Count.Get),
 			),
 			h.P(
 				metaStyle,
 				h.T("Doubled: "),
-				h.Span(h.ID("doubled"), h.BindInt(st.Doubled.Get)),
+				h.Span(h.ID("doubled"), h.TextInt(st.Doubled.Get)),
 			),
 			h.Div(
 				meterTrackStyle,
@@ -219,7 +219,7 @@ func View(ctx context.Context, st *State) h.Node {
 							css.Color("var(--danger)"),
 							css.BorderColor("var(--danger-border)"),
 						),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if st.Count.Get(t) < 0 {
 								return "Negative count active"
 							}

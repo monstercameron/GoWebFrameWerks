@@ -34,7 +34,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 				return h.Main(
 					h.Static(
 						h.Div(
-							h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+							h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 							h.Button(
 								h.TestID("skipped-btn"),
 								h.Click(func() { *skippedClicks++ }),
@@ -44,7 +44,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						),
 					),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)
@@ -62,7 +62,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 					app.Render(app.ModeStaticServer, "hero", func(_ context.Context) h.Node {
 						*renderCalls++
 						return h.Div(
-							h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+							h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 							h.Button(
 								h.TestID("skipped-btn"),
 								h.Click(func() { *skippedClicks++ }),
@@ -72,7 +72,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						)
 					}),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)
@@ -90,7 +90,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 				return h.Main(
 					app.Island("counter", app.IslandLoad, "start=0",
 						h.Div(
-							h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+							h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 							h.Button(
 								h.TestID("skipped-btn"),
 								h.Click(func() { *skippedClicks++ }),
@@ -100,7 +100,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						),
 					),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)
@@ -119,7 +119,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						h.Div(
 							h.Static(
 								h.Div(
-									h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+									h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 									h.Button(
 										h.TestID("skipped-btn"),
 										h.Click(func() { *skippedClicks++ }),
@@ -132,7 +132,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						),
 					),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)
@@ -152,7 +152,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 							h.P(h.T("Static container")),
 							app.Island("widget", app.IslandInteraction, "mode=fast",
 								h.Div(
-									h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+									h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 									h.Button(
 										h.TestID("skipped-btn"),
 										h.Click(func() { *skippedClicks++ }),
@@ -164,7 +164,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						),
 					),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)
@@ -182,7 +182,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 					h.Section(
 						app.Island("wrapped", app.IslandIdle, "",
 							h.Div(
-								h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+								h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 								h.Button(
 									h.TestID("skipped-btn"),
 									h.Click(func() { *skippedClicks++ }),
@@ -193,7 +193,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						),
 					),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)
@@ -211,7 +211,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 					app.Render(app.ModeAuto, "auto-counter", func(_ context.Context) h.Node {
 						*renderCalls++
 						return h.Div(
-							h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+							h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 							h.Button(
 								h.TestID("skipped-btn"),
 								h.Click(func() { *skippedClicks++ }),
@@ -221,7 +221,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						)
 					}),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)
@@ -240,7 +240,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 					h.Div(
 						h.Attr("data-fw-static", "0"),
 						h.Attr("data-fw-island", ""),
-						h.Span(h.TestID("skipped-text"), h.BindText(skippedSig.Get)),
+						h.Span(h.TestID("skipped-text"), h.Text(skippedSig.Get)),
 						h.Button(
 							h.TestID("skipped-btn"),
 							h.Click(func() { *skippedClicks++ }),
@@ -249,7 +249,7 @@ func TestAutoHandoffHydrationBoundaries(t *testing.T) {
 						),
 					),
 					h.Div(
-						h.Span(h.TestID("live-text"), h.BindText(liveSig.Get)),
+						h.Span(h.TestID("live-text"), h.Text(liveSig.Get)),
 						h.Button(h.TestID("live-btn"), h.Click(func() { *liveClicks++ }), h.T("Live")),
 					),
 				)

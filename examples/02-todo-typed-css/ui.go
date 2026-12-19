@@ -184,13 +184,13 @@ func (s *TodoStore) ClearCompleted() {
 // MatchesFilter reports whether item is visible under the current active filter,
 // subscribing t to O(1) FilterSelector transitions.
 func (s *TodoStore) MatchesFilter(t *rx.Track, item TodoItem) bool {
-	if s.FilterSelector.Is(t, FilterAll) {
+	if s.FilterSelector.IsSelected(t, FilterAll) {
 		return true
 	}
-	if s.FilterSelector.Is(t, FilterActive) {
+	if s.FilterSelector.IsSelected(t, FilterActive) {
 		return !item.Completed
 	}
-	if s.FilterSelector.Is(t, FilterCompleted) {
+	if s.FilterSelector.IsSelected(t, FilterCompleted) {
 		return item.Completed
 	}
 	return true
@@ -446,7 +446,7 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 				h.Span(
 					statsTextStyle,
 					h.TestID("remaining-count"),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						rem := store.RemainingCount.Get(t)
 						if rem == 1 {
 							return "1 item left"
@@ -464,9 +464,9 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 					h.Aria("label", "Todo completion progress"),
 					h.Aria("valuemin", "0"),
 					h.Aria("valuemax", "100"),
-					h.BindAttr("aria-valuenow", func(t *rx.Track) string {
-						return strconv.Itoa(int(store.ProgressPct.Get(t)))
-					}),
+					h.BindAttr("aria-valuenow", rx.View(store.ProgressPct.Get, func(p float64) string {
+						return strconv.Itoa(int(p))
+					})),
 					css.When(
 						func(t *rx.Track) bool { return store.TotalCount.Get(t) > 0 && store.RemainingCount.Get(t) == 0 },
 						css.Bg("var(--success)"),
@@ -517,17 +517,16 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 						h.Role("status"),
 						h.TestID("todo-banner"),
 						css.When(
-							func(t *rx.Track) bool { return store.TotalCount.Get(t) == 0 },
+							rx.Eq(store.TotalCount.Get, 0),
 							css.Bg("var(--surface-subtle)"),
 							css.Color("var(--muted)"),
 							css.BorderColor("var(--border-strong)"),
 						),
-						h.BindText(func(t *rx.Track) string {
-							if store.TotalCount.Get(t) == 0 {
-								return "No tasks yet. Add your first todo above."
-							}
-							return "All tasks completed! Great work."
-						}),
+						h.Text(rx.Choose(
+							rx.Eq(store.TotalCount.Get, 0),
+							"No tasks yet. Add your first todo above.",
+							"All tasks completed! Great work.",
+						)),
 					)
 				},
 			),
@@ -542,9 +541,8 @@ func TodoView(ctx context.Context, store *TodoStore) h.Node {
 				footerStyle,
 				h.Span(
 					h.TestID("total-count"),
-					h.BindText(func(t *rx.Track) string {
-						return strconv.Itoa(store.TotalCount.Get(t)) + " total"
-					}),
+					h.TextInt(store.TotalCount.Get),
+					h.T(" total"),
 				),
 				h.If(
 					func(t *rx.Track) bool { return store.CompletedCount.Get(t) > 0 },
@@ -585,19 +583,15 @@ func filterTodoItems(all []TodoItem, f Filter) []TodoItem {
 
 func filterTabButton(store *TodoStore, f Filter) h.Node {
 	label := f.String()
+	active := func(t *rx.Track) bool { return store.FilterSelector.IsSelected(t, f) }
 	return h.Button(
 		filterTabStyle,
 		h.Type("button"),
 		h.Role("tab"),
 		h.TestID("filter-"+strings.ToLower(label)),
-		h.BindAttr("aria-selected", func(t *rx.Track) string {
-			if store.FilterSelector.Is(t, f) {
-				return "true"
-			}
-			return "false"
-		}),
+		h.BindAttr("aria-selected", rx.Choose(active, "true", "false")),
 		css.When(
-			func(t *rx.Track) bool { return store.FilterSelector.Is(t, f) },
+			active,
 			css.Bg("var(--accent)"),
 			css.Color("var(--accent-fg)"),
 			css.BorderColor("var(--accent)"),
@@ -609,6 +603,10 @@ func filterTabButton(store *TodoStore, f Filter) h.Node {
 	)
 }
 
+func todoCompleted(it TodoItem) bool { return it.Completed }
+
+func todoTitle(it TodoItem) string { return it.Title }
+
 func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoItem]) h.Node {
 	initial := item.Peek()
 	id := initial.ID
@@ -619,11 +617,13 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 		checked.Set(item.Get(t).Completed)
 	})
 
+	done := rx.View(item.Get, todoCompleted)
+
 	return h.Li(
 		rowStyle,
 		h.TestID("todo-item-"+strconv.Itoa(id)),
 		css.When(
-			func(t *rx.Track) bool { return item.Get(t).Completed },
+			done,
 			css.Bg("var(--surface-subtle)"),
 		),
 		h.Label(
@@ -640,13 +640,11 @@ func renderTodoRow(rowCtx context.Context, store *TodoStore, item rx.Read[TodoIt
 			h.Span(
 				rowTextStyle,
 				css.When(
-					func(t *rx.Track) bool { return item.Get(t).Completed },
+					done,
 					css.TextDecoration("line-through"),
 					css.Color("var(--muted)"),
 				),
-				h.BindText(func(t *rx.Track) string {
-					return item.Get(t).Title
-				}),
+				h.Text(rx.View(item.Get, todoTitle)),
 			),
 		),
 		h.Button(

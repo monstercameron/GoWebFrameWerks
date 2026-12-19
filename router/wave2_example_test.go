@@ -21,7 +21,7 @@ func ExampleFrom() {
 	ctx := router.WithContext(context.Background(), rc)
 
 	found := router.From(ctx)
-	fmt.Println(found != nil, found.Path(rx.Untracked()), found.PathValue("slug"))
+	fmt.Println(found != nil, found.Path(rx.Untracked()), found.PeekPathValue("slug"))
 	// Output:
 	// true /docs/intro intro
 }
@@ -47,13 +47,13 @@ func ExampleGo() {
 	// /home
 }
 
-func ExampleIsActive() {
+func ExampleActive() {
 	mux := router.New()
 	rc := router.NewContext(mux, router.Location{Path: "/docs/api"})
 	ctx := router.WithContext(context.Background(), rc)
 
-	exact := router.IsActive(ctx, "/docs", true)
-	prefix := router.IsActive(ctx, "/docs", false)
+	exact := router.Active(ctx, "/docs", true)
+	prefix := router.Active(ctx, "/docs", false)
 	t := rx.Untracked()
 	fmt.Println(exact(t), prefix(t))
 	// Output:
@@ -114,10 +114,10 @@ func ExampleLoaded() {
 	mux := router.New()
 	mux.Handle("/profile/{id}", router.Loaded(
 		func(_ context.Context, rc *router.Context) (string, error) {
-			return "Ada (#" + rc.PathValue("id") + ")", nil
+			return "Ada (#" + rc.PeekPathValue("id") + ")", nil
 		},
 		func(_ context.Context, _ *router.Context, name rx.Read[string]) h.Node {
-			return h.H1(h.TextOf(name))
+			return h.H1(h.Text(name.Get))
 		},
 	))
 
@@ -134,7 +134,7 @@ func ExampleLoaded() {
 func ExampleWithGuard() {
 	mux := router.New()
 	authGuard := func(_ context.Context, rc *router.Context) router.GuardResult {
-		if rc.Query("token") == "" {
+		if rc.PeekQuery("token") == "" {
 			return router.SafeLocalRedirect("/login", "/", 302)
 		}
 		return router.Allow()

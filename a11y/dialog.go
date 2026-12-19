@@ -100,8 +100,8 @@ func NewDialog(ctx context.Context, opts DialogOptions) *Dialog {
 	}
 }
 
-// Open returns the reactive open-state signal.
-func (d *Dialog) Open() *rx.Signal[bool] { return d.open }
+// OpenSignal returns the reactive open-state signal.
+func (d *Dialog) OpenSignal() *rx.Signal[bool] { return d.open }
 
 // ID returns the deterministic dialog element ID.
 func (d *Dialog) ID() string { return d.id }
@@ -221,11 +221,9 @@ func (d *Dialog) HandleKeyDown(key string) bool {
 	return false
 }
 
-// TriggerAttrs returns WAI-ARIA attributes and click handler for the trigger element.
-//
-// Deprecated: Use Trigger, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (d *Dialog) TriggerAttrs() []h.Item {
+// triggerItems builds the attributes and handlers that Trigger groups into one
+// item.
+func (d *Dialog) triggerItems() []h.Item {
 	return []h.Item{
 		h.Aria("haspopup", "dialog"),
 		h.BindAttr("aria-expanded", func(t *rx.Track) string {
@@ -240,15 +238,12 @@ func (d *Dialog) TriggerAttrs() []h.Item {
 
 // Trigger returns TriggerAttrs grouped into a single composable h.Item.
 func (d *Dialog) Trigger() h.Item {
-	return h.Items(d.TriggerAttrs()...)
+	return h.Items(d.triggerItems()...)
 }
 
-// DialogAttrs returns WAI-ARIA attributes, keyboard handler, and focus
-// trap/restore mount hook for the dialog surface element.
-//
-// Deprecated: Use Dialog, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (d *Dialog) DialogAttrs() []h.Item {
+// dialogItems builds the attributes and handlers that Dialog groups into one
+// item.
+func (d *Dialog) dialogItems() []h.Item {
 	return []h.Item{
 		h.ID(d.id),
 		h.Role("dialog"),
@@ -304,14 +299,12 @@ func (d *Dialog) DialogAttrs() []h.Item {
 
 // Dialog returns DialogAttrs grouped into a single composable h.Item.
 func (d *Dialog) Dialog() h.Item {
-	return h.Items(d.DialogAttrs()...)
+	return h.Items(d.dialogItems()...)
 }
 
-// TitleAttrs returns attributes linking the dialog title element via aria-labelledby.
-//
-// Deprecated: Use Title, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (d *Dialog) TitleAttrs() []h.Item {
+// titleItems builds the attributes and handlers that Title groups into one
+// item.
+func (d *Dialog) titleItems() []h.Item {
 	return []h.Item{
 		h.ID(d.titleID),
 	}
@@ -319,14 +312,12 @@ func (d *Dialog) TitleAttrs() []h.Item {
 
 // Title returns TitleAttrs grouped into a single composable h.Item.
 func (d *Dialog) Title() h.Item {
-	return h.Items(d.TitleAttrs()...)
+	return h.Items(d.titleItems()...)
 }
 
-// DescAttrs returns attributes linking the dialog description element via aria-describedby.
-//
-// Deprecated: Use Desc, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (d *Dialog) DescAttrs() []h.Item {
+// descItems builds the attributes and handlers that Desc groups into one
+// item.
+func (d *Dialog) descItems() []h.Item {
 	return []h.Item{
 		h.ID(d.descID),
 	}
@@ -334,15 +325,12 @@ func (d *Dialog) DescAttrs() []h.Item {
 
 // Desc returns DescAttrs grouped into a single composable h.Item.
 func (d *Dialog) Desc() h.Item {
-	return h.Items(d.DescAttrs()...)
+	return h.Items(d.descItems()...)
 }
 
-// BackdropAttrs returns attributes and click-to-close handler (when enabled)
-// for the dialog backdrop element.
-//
-// Deprecated: Use Backdrop, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (d *Dialog) BackdropAttrs() []h.Item {
+// backdropItems builds the attributes and handlers that Backdrop groups into one
+// item.
+func (d *Dialog) backdropItems() []h.Item {
 	if !d.closeOnBackdrop {
 		return nil
 	}
@@ -355,7 +343,7 @@ func (d *Dialog) BackdropAttrs() []h.Item {
 
 // Backdrop returns BackdropAttrs grouped into a single composable h.Item.
 func (d *Dialog) Backdrop() h.Item {
-	return h.Items(d.BackdropAttrs()...)
+	return h.Items(d.backdropItems()...)
 }
 
 // Panel renders a conditionally mounted WAI-ARIA dialog backdrop and surface

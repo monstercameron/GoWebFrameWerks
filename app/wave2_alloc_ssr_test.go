@@ -79,8 +79,8 @@ func buildAllocSSRDynamicPage(rows []allocSSRRow) h.Node {
 		head.Title("Wave2 Alloc SSR Table"),
 		head.Meta("description", "Allocation and scaling guard table"),
 		h.ID("w2-root"),
-		h.H1(h.ID("w2-title"), h.BindText(titleSig.Get)),
-		h.P(h.T("Rows: "), h.Span(h.ID("w2-row-count"), h.BindInt(totalSig.Get))),
+		h.H1(h.ID("w2-title"), h.Text(titleSig.Get)),
+		h.P(h.T("Rows: "), h.Span(h.ID("w2-row-count"), h.TextInt(totalSig.Get))),
 		h.Table(
 			h.ID("w2-table"),
 			wave2SSRTableStyle,
@@ -106,20 +106,20 @@ func buildAllocSSRDynamicPage(rows []allocSSRRow) h.Node {
 						css.When(func(t *rx.Track) bool {
 							return item.Get(t).Active
 						}, wave2SSRActiveDecl),
-						h.Td(wave2SSRCellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(wave2SSRCellStyle, h.TextInt(func(t *rx.Track) int {
 							return idx.Get(t) + 1
 						})),
 						h.Td(wave2SSRCellStyle, h.A(
 							h.Href(r.Href),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								return item.Get(t).Name
 							}),
 						)),
 						h.Td(wave2SSRCellStyle, h.T(r.Dept)),
-						h.Td(wave2SSRCellStyle, h.BindText(func(t *rx.Track) string {
+						h.Td(wave2SSRCellStyle, h.Text(func(t *rx.Track) string {
 							return item.Get(t).Status
 						})),
-						h.Td(wave2SSRCellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(wave2SSRCellStyle, h.TextInt(func(t *rx.Track) int {
 							return item.Get(t).Score
 						})),
 					)
@@ -724,11 +724,11 @@ func newPoolIsolationApp(fixtures map[string]poolIsolationFixture) *App {
 	mux := router.New()
 	mux.Handle("/doc/{id}", router.Loaded(
 		func(ctx context.Context, rc *router.Context) (string, error) {
-			id := rc.PathValue("id")
+			id := rc.PeekPathValue("id")
 			return metaQ.Call(ctx, id)
 		},
 		func(ctx context.Context, rc *router.Context, bootData rx.Read[string]) h.Node {
-			id := rc.PathValue("id")
+			id := rc.PeekPathValue("id")
 			fx, ok := fixtures[id]
 			if !ok {
 				return h.Div(h.T("unknown"))

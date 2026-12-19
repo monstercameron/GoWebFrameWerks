@@ -57,7 +57,7 @@ func ExampleMount() {
 	dom := testkit.Mount(tb, func(_ context.Context) h.Node {
 		count := rx.New(0)
 		return h.Div(
-			h.P(h.Attr("data-testid", "count"), h.BindInt(count.Get)),
+			h.P(h.Attr("data-testid", "count"), h.TextInt(count.Get)),
 			h.Button(
 				h.T("Increment"),
 				h.Click(func() {

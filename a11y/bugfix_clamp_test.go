@@ -28,7 +28,7 @@ func TestSliderClampNaNAndInf(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewSlider(ctx, SliderOptions{Min: 10, Max: 90, Step: 1, Value: tc.in})
-			got := s.Value().Peek()
+			got := s.ValueSignal().Peek()
 			if math.IsNaN(got) || math.IsInf(got, 0) || got != tc.want {
 				t.Errorf("NewSlider Value got %v, want %v", got, tc.want)
 			}
@@ -42,15 +42,15 @@ func TestSliderClampNaNAndInf(t *testing.T) {
 	t.Run("SetValue NaN and Inf", func(t *testing.T) {
 		s := NewSlider(ctx, SliderOptions{Min: 10, Max: 90, Step: 1, Value: 50})
 		s.SetValue(math.NaN())
-		if got := s.Value().Peek(); math.IsNaN(got) || got != 10 {
+		if got := s.ValueSignal().Peek(); math.IsNaN(got) || got != 10 {
 			t.Errorf("SetValue(NaN) got %v, want 10", got)
 		}
 		s.SetValue(math.Inf(1))
-		if got := s.Value().Peek(); math.IsInf(got, 0) || got != 90 {
+		if got := s.ValueSignal().Peek(); math.IsInf(got, 0) || got != 90 {
 			t.Errorf("SetValue(+Inf) got %v, want 90", got)
 		}
 		s.SetValue(math.Inf(-1))
-		if got := s.Value().Peek(); math.IsInf(got, 0) || got != 10 {
+		if got := s.ValueSignal().Peek(); math.IsInf(got, 0) || got != 10 {
 			t.Errorf("SetValue(-Inf) got %v, want 10", got)
 		}
 	})

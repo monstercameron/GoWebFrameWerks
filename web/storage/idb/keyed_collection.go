@@ -448,20 +448,20 @@ func (c *KeyedCollection[K, T]) List() *rx.KeyedList[K, T] {
 	return c.list
 }
 
-// Loading returns the reactive loading status signal.
-func (c *KeyedCollection[K, T]) Loading() *rx.Signal[bool] {
+// IsLoading reports whether the collection is loading and subscribes t.
+func (c *KeyedCollection[K, T]) IsLoading(t *rx.Track) bool {
 	if c == nil {
-		return nil
+		return false
 	}
-	return c.core.loading
+	return c.core.loading.Get(t)
 }
 
-// Err returns the reactive last-error signal.
-func (c *KeyedCollection[K, T]) Err() *rx.Signal[error] {
+// Err returns the last error and subscribes t.
+func (c *KeyedCollection[K, T]) Err(t *rx.Track) error {
 	if c == nil {
 		return nil
 	}
-	return c.core.errSig
+	return c.core.errSig.Get(t)
 }
 
 // Load reads all items from the IndexedDB store, overlays any in-flight optimistic
@@ -488,7 +488,7 @@ func (c *KeyedCollection[K, T]) Load(ctx context.Context) error {
 
 	var items []T
 	err := c.core.db.ReadTx(ctx, []string{c.core.store}, func(tx *Tx) error {
-		f := GetAll[T](tx, c.core.store, c.codecs...)
+		f := All[T](tx, c.core.store, c.codecs...)
 		Then(tx, f, func(all []T) error {
 			items = all
 			return nil
@@ -971,7 +971,7 @@ func (c *KeyedCollection[K, T]) finishBatch(puts []T, deletes []K, batchOpSeq ui
 
 func (c *KeyedCollection[K, T]) lookupStateLocked(key K) (T, bool) {
 	if !c.core.publishing {
-		return c.list.PeekKey(key)
+		return c.list.Peek(key)
 	}
 	for i := len(c.listOps) - 1; i >= 0; i-- {
 		if item, present, decided := c.listOps[i].lookup(key, c.keyFn); decided {
@@ -983,7 +983,7 @@ func (c *KeyedCollection[K, T]) lookupStateLocked(key K) (T, bool) {
 			return item, present
 		}
 	}
-	return c.list.PeekKey(key)
+	return c.list.Peek(key)
 }
 
 // enqueueRollbackLocked must be called with c.core.mu held and always releases c.core.mu.
@@ -1103,7 +1103,7 @@ func (c *KeyedCollection[K, T]) applyPutToList(key K, item T) {
 	untracked := rx.Untracked()
 	if c.less == nil {
 		if idx := c.list.IndexOf(untracked, key); idx >= 0 {
-			c.list.Set(idx, item)
+			c.list.SetAt(idx, item)
 		} else {
 			c.list.Append(item)
 		}
@@ -1123,7 +1123,7 @@ func (c *KeyedCollection[K, T]) applyPutToList(key K, item T) {
 			rightOK = !c.less(next, item)
 		}
 		if leftOK && rightOK {
-			c.list.Set(oldIdx, item)
+			c.list.SetAt(oldIdx, item)
 			return
 		}
 
@@ -1133,7 +1133,7 @@ func (c *KeyedCollection[K, T]) applyPutToList(key K, item T) {
 		} else {
 			toIdx = c.findSortedIdx(untracked, oldIdx+1, n, item, true) - 1
 		}
-		c.list.Set(oldIdx, item)
+		c.list.SetAt(oldIdx, item)
 		c.list.MoveKey(key, toIdx)
 		return
 	}

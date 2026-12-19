@@ -447,12 +447,12 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 	switchers = append(switchers, h.Span(
 		labelStyle,
 		h.Data("testid", "switcher-label"),
-		h.BindText(i18n.BindT(ctx, "nav.switcher")),
+		h.Text(i18n.BindT(ctx, "nav.switcher")),
 	))
 	for _, opt := range localeOptions {
 		code := opt.Code
 		isActive := func(t *rx.Track) bool {
-			return i18n.Locale(ctx).Get(t) == code
+			return i18n.Locale(ctx)(t) == code
 		}
 		switchers = append(switchers, h.Button(
 			btnStyle,
@@ -473,36 +473,36 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 			shellStyle,
 			h.Data("testid", "dashboard-root"),
 			h.BindAttr("dir", dirGetter),
-			h.BindAttr("lang", i18n.Locale(ctx).Get),
+			h.BindAttr("lang", i18n.Locale(ctx)),
 			head.Title("GoWebFrameWerks i18n & RTL Dashboard"),
 
 			h.Header(
 				headerStyle,
 				h.Div(
 					headerTextStyle,
-					h.H1(titleStyle, h.Data("testid", "app-title"), h.BindText(i18n.BindT(ctx, "app.title"))),
-					h.P(subtitleStyle, h.Data("testid", "app-subtitle"), h.BindText(i18n.BindT(ctx, "app.subtitle"))),
-					h.P(subtitleStyle, h.Data("testid", "welcome-msg"), h.BindText(i18n.BindT(ctx, "welcome", i18n.Str("name", "Amira")))),
+					h.H1(titleStyle, h.Data("testid", "app-title"), h.Text(i18n.BindT(ctx, "app.title"))),
+					h.P(subtitleStyle, h.Data("testid", "app-subtitle"), h.Text(i18n.BindT(ctx, "app.subtitle"))),
+					h.P(subtitleStyle, h.Data("testid", "welcome-msg"), h.Text(i18n.BindT(ctx, "welcome", i18n.Str("name", "Amira")))),
 				),
 				h.Div(
 					badgeGroupStyle,
 					h.Div(
 						badgeStyle,
-						h.Span(h.BindText(i18n.BindT(ctx, "locale.name"))),
+						h.Span(h.Text(i18n.BindT(ctx, "locale.name"))),
 						h.Span(h.T("·")),
-						h.Span(h.BindText(i18n.BindT(ctx, "dir.label"))),
-						h.Span(h.Data("testid", "dir-value"), h.BindText(dirGetter)),
+						h.Span(h.Text(i18n.BindT(ctx, "dir.label"))),
+						h.Span(h.Data("testid", "dir-value"), h.Text(dirGetter)),
 					),
 					h.Span(
 						badgeStyle,
 						h.Data("testid", "motion-pref"),
 						css.When(
-							reducedMotion.Get,
+							reducedMotion,
 							css.Bg("var(--surface-subtle)"),
 							css.Color("var(--muted)"),
 						),
-						h.BindText(func(t *rx.Track) string {
-							if reducedMotion.Get(t) {
+						h.Text(func(t *rx.Track) string {
+							if reducedMotion(t) {
 								return motionReducedT(t)
 							}
 							return motionFullT(t)
@@ -534,7 +534,7 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 							css.BorderColor("var(--danger-border)"),
 						),
 						h.Span(
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								if dirGetter(t) == "rtl" {
 									return bannerRTLT(t)
 								}
@@ -549,23 +549,23 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 				gridStyle,
 				h.Div(
 					cardStyle,
-					h.Div(labelStyle, h.BindText(i18n.BindT(ctx, "metric.revenue"))),
-					h.Div(valueStyle, h.Data("testid", "revenue-value"), h.BindText(i18n.BindCurrency(ctx, "USD", revenue.Get))),
+					h.Div(labelStyle, h.Text(i18n.BindT(ctx, "metric.revenue"))),
+					h.Div(valueStyle, h.Data("testid", "revenue-value"), h.Text(i18n.BindCurrency(ctx, "USD", revenue.Get))),
 				),
 				h.Div(
 					cardStyle,
-					h.Div(labelStyle, h.BindText(i18n.BindT(ctx, "metric.updated"))),
-					h.Div(valueStyle, h.Data("testid", "updated-value"), h.BindText(i18n.BindDateTime(ctx, updatedAt.Get, dtOpts))),
+					h.Div(labelStyle, h.Text(i18n.BindT(ctx, "metric.updated"))),
+					h.Div(valueStyle, h.Data("testid", "updated-value"), h.Text(i18n.BindDateTime(ctx, updatedAt.Get, dtOpts))),
 				),
 				h.Div(
 					cardStyle,
-					h.Div(labelStyle, h.BindText(i18n.BindT(ctx, "metric.synced"))),
-					h.Div(valueStyle, h.Data("testid", "synced-value"), h.BindText(i18n.BindRelativeTime(ctx, syncAge.Get, intl.UnitMinute))),
+					h.Div(labelStyle, h.Text(i18n.BindT(ctx, "metric.synced"))),
+					h.Div(valueStyle, h.Data("testid", "synced-value"), h.Text(i18n.BindRelativeTime(ctx, syncAge.Get, intl.UnitMinute))),
 				),
 				h.Div(
 					cardStyle,
-					h.Div(labelStyle, h.BindText(i18n.BindT(ctx, "metric.alerts"))),
-					h.Div(valueStyle, h.Data("testid", "alerts-plural"), h.BindText(i18n.BindPlural(ctx, "alerts.unread", alertCount.Get))),
+					h.Div(labelStyle, h.Text(i18n.BindT(ctx, "metric.alerts"))),
+					h.Div(valueStyle, h.Data("testid", "alerts-plural"), h.Text(i18n.BindPlural(ctx, "alerts.unread", alertCount.Get))),
 					h.Div(
 						gaugeTrackStyle,
 						h.Div(
@@ -588,7 +588,7 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 							btnStyle,
 							h.Type("button"),
 							h.Data("testid", "alerts-inc"),
-							h.BindText(i18n.BindT(ctx, "alerts.add")),
+							h.Text(i18n.BindT(ctx, "alerts.add")),
 							h.Click(func() {
 								alertCount.Update(func(n float64) float64 { return n + 1 })
 							}),
@@ -597,7 +597,7 @@ func Dashboard(ctx context.Context, _ *router.Context, bundle *i18n.Bundle) h.No
 							btnStyle,
 							h.Type("button"),
 							h.Data("testid", "alerts-dec"),
-							h.BindText(i18n.BindT(ctx, "alerts.clear")),
+							h.Text(i18n.BindT(ctx, "alerts.clear")),
 							h.Click(func() {
 								alertCount.Update(func(n float64) float64 {
 									if n <= 0 {

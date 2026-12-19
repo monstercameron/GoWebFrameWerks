@@ -99,8 +99,8 @@ type AutoSaveController[T any] struct {
 func AutoSave[T any](
 	ctx context.Context,
 	source Getter[T],
-	save func(context.Context, T) error,
 	delay time.Duration,
+	save func(context.Context, T) error,
 	opts ...AutoSaveOptions[T],
 ) *AutoSaveController[T] {
 	if ctx == nil {
@@ -190,24 +190,24 @@ func AutoSave[T any](
 }
 
 // Status returns the reactive Signal holding the current AutoSaveStatus.
-func (c *AutoSaveController[T]) Status() *Signal[AutoSaveStatus] {
-	return c.statusSig
+func (c *AutoSaveController[T]) Status(t *Track) AutoSaveStatus {
+	return c.statusSig.Get(t)
 }
 
 // SavedAt returns the reactive Signal holding the timestamp of the most recent
 // successful save (zero time.Time until a save completes).
-func (c *AutoSaveController[T]) SavedAt() *Signal[time.Time] {
-	return c.savedAtSig
+func (c *AutoSaveController[T]) SavedAt(t *Track) time.Time {
+	return c.savedAtSig.Get(t)
 }
 
 // Err returns the reactive Signal holding the error from the most recent
 // failed save, or nil when idle/saving/saved.
-func (c *AutoSaveController[T]) Err() *Signal[error] {
-	return c.errSig
+func (c *AutoSaveController[T]) Err(t *Track) error {
+	return c.errSig.Get(t)
 }
 
-// Dirty returns a reactive Getter[bool] reporting whether unsaved changes exist.
-func (c *AutoSaveController[T]) Dirty() Getter[bool] {
+// dirtyGetter returns a reactive Getter[bool] reporting whether unsaved changes exist.
+func (c *AutoSaveController[T]) dirtyGetter() Getter[bool] {
 	return c.dirtySig.Get
 }
 

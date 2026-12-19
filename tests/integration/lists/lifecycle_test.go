@@ -72,7 +72,7 @@ func TestRowOwnersDisposedOnceOnListMutations(t *testing.T) {
 				}
 				return h.Li(
 					h.OnUnmount(func(_ *h.ElRef) { tracker.markUnmount(inst) }),
-					h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+					h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 				)
 			}),
 		)
@@ -82,7 +82,7 @@ func TestRowOwnersDisposedOnceOnListMutations(t *testing.T) {
 	dom.Flush()
 	list.Append(listItem{ID: 6, Label: "six"}, listItem{ID: 7, Label: "seven"})
 	dom.Flush()
-	list.Set(0, listItem{ID: 100, Label: "replaced"})
+	list.SetAt(0, listItem{ID: 100, Label: "replaced"})
 	dom.Flush()
 	list.SetAll([]listItem{{ID: 100, Label: "keep"}, {ID: 200, Label: "new"}})
 	dom.Flush()

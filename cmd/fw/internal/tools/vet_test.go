@@ -544,7 +544,7 @@ func BadWebHandlers(ctx context.Context, rec *media.Recorder, c *cache.Cache, db
 		h.Button(h.Click(func() {
 			_ = device.ShowNotification(ctx, "Hi", "Body")
 			_, _ = push.Subscribe(ctx, "vapid")
-			_, _ = media.GetUserMedia(ctx, media.MediaConstraints{})
+			_, _ = media.UserMedia(ctx, media.MediaConstraints{})
 			_ = locks.Lock(ctx, "k", nil)
 			_ = scheduler.Yield(ctx)
 			_, _ = pwa.Register(ctx, "/sw.js")
@@ -557,7 +557,7 @@ func BadWebHandlers(ctx context.Context, rec *media.Recorder, c *cache.Cache, db
 		})),
 		h.Button(h.DblClick(func() {
 			_, _ = storage.Estimate(ctx)
-			_, _ = idb.GetAll[string](ctx, db, "items")
+			_, _ = idb.All[string](ctx, db, "items")
 		})),
 		h.Button(h.RightClick(func() {
 			_ = interop.LoadScript(ctx, interop.ScriptPolicy{Src: "/app.js"})
@@ -606,7 +606,7 @@ func GoodWebHandlers(ctx context.Context, rec *media.Recorder) h.Node {
 			app.Go(ctx, func(c context.Context) {
 				_ = device.ShowNotification(c, "Hi", "Body")
 				_, _ = push.Subscribe(c, "vapid")
-				_, _ = media.GetUserMedia(c, media.MediaConstraints{})
+				_, _ = media.UserMedia(c, media.MediaConstraints{})
 				_ = locks.Lock(c, "k", nil)
 				_ = scheduler.Yield(c)
 				_, _ = pwa.Register(c, "/sw.js")

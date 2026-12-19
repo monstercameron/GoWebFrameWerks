@@ -377,8 +377,7 @@ var buttonTextHelpers = map[string]bool{
 	"TextF":      true,
 	"Int":        true,
 	"Float":      true,
-	"BindText":   true,
-	"BindInt":    true,
+	"TextInt":    true,
 	"TextIf":     true,
 }
 

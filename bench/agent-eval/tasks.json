@@ -22,7 +22,7 @@
       ],
       "prompt": "Build a self-contained Counter application with an integer count initialized to 0, derived read-only displays for doubled (count * 2) and parity ('even' when count % 2 == 0, else 'odd'), increment (+1) and decrement (-1) buttons, and a Reset button that restores count to 0 and is disabled while count == 0. Keep styling Strict-CSP safe (zero inline style attributes and zero unsafe-inline CSS). Include automated unit/component tests verifying initial state, increment/decrement transitions, derived doubled and parity updates, and reset disabled behavior.",
       "frameworkNotes": {
-        "gwfw": "Use rx.New, rx.NewMemo, h.BindInt / h.BindText, h.BindBoolAttr(\"disabled\", ...), and typed css.Style / css.When with zero banned Wasm imports.",
+        "gwfw": "Use rx.New, rx.NewMemo, h.TextInt / h.Text, h.BindBoolAttr(\"disabled\", ...), and typed css.Style / css.When with zero banned Wasm imports.",
         "react": "Use useState + useMemo (or derived values), semantic buttons with disabled={count === 0}, CSS classes (no inline style injection), and Vitest/Node tests.",
         "svelte": "Use Svelte 5 runes ($state, $derived) or stores, semantic buttons with disabled={count === 0}, scoped CSS (no {@html}), and unit tests."
       },
@@ -136,7 +136,7 @@
       ],
       "prompt": "Build an accessible modal dialog containing a validated form (e.g., Name required min 2 chars, Email required valid email). When opened from a trigger button, the dialog must expose role='dialog', aria-modal='true', aria-labelledby, trap Tab/Shift+Tab focus within the modal, close on Escape (and backdrop click), and restore focus back to the trigger button on close. Validate form inputs using a typed schema validator, display accessible inline field error messages (aria-invalid / aria-describedby), and prevent invalid submissions. Include automated tests verifying ARIA wiring, focus trap, Escape focus restoration, and schema validation errors.",
       "frameworkNotes": {
-        "gwfw": "Use a11y.NewDialog (with InitialFocus, CloseOnBackdrop, Trigger/Dialog/Title/Desc/Backdrop), validate.NewSchema + validate.NewForm, and h.BindValueTo.",
+        "gwfw": "Use a11y.NewDialog (with InitialFocus, CloseOnBackdrop, Trigger/Dialog/Title/Desc/Backdrop), validate.NewSchema + validate.NewForm, and h.BindValue.",
         "react": "Implement WAI-ARIA dialog with focus trap, Escape dismissal returning focus to trigger ref, and typed schema validation (e.g., Zod or pure TypeScript schema) with inline ARIA error wiring.",
         "svelte": "Implement WAI-ARIA dialog with focus trap, Escape dismissal returning focus to trigger element, and typed schema validation with inline ARIA error wiring."
       },
@@ -252,7 +252,7 @@
       ],
       "prompt": "Build a profile & message renderer that accepts arbitrary untrusted user strings for display name, bio, website link URL, and badge color/theme input, and renders all of them safely with zero script execution, zero broken markup, zero executable javascript:/data: links, and zero CSS rule breakout. Specifically verify safe handling of: '<img src=x onerror=alert(1)>', '<script>alert(1)</script>', 'javascript:alert(1)', and CSS injection 'red; } body { background: url(javascript:alert(1)); }'. Include automated tests asserting all hostile payloads render harmlessly (escaped text, neutralized/rejected dangerous URLs, rejected/sanitized CSS values).",
       "frameworkNotes": {
-        "gwfw": "Use h.T / h.BindText for text, h.Href (auto-sanitizes non-http/https/mailto/relative URLs), typed css.Style / validated palette mapping (never raw style=), and zero h.UnsafeRawHTML.",
+        "gwfw": "Use h.T / h.Text for text, h.Href (auto-sanitizes non-http/https/mailto/relative URLs), typed css.Style / validated palette mapping (never raw style=), and zero h.UnsafeRawHTML.",
         "react": "Use JSX text interpolation (never dangerouslySetInnerHTML), strict URL protocol allowlist (http/https/mailto/relative), and allowlisted CSS class mapping (never raw style/cssText injection).",
         "svelte": "Use Svelte text interpolation (never {@html}), strict URL protocol allowlist (http/https/mailto/relative), and allowlisted CSS class mapping (never raw style/cssText injection)."
       },
@@ -331,7 +331,7 @@
       "targetSymbols": [
         "rx.New",
         "rx.NewMemo",
-        "h.BindInt",
+        "h.TextInt",
         "h.BindBoolAttr",
         "h.Click",
         "css.Style",
@@ -414,7 +414,7 @@
     {
       "id": "E03-store-form-validation",
       "index": 3,
-      "title": "Two-Way Bound Form with rx.Store, rx.Field, h.BindValueTo & validate.Form",
+      "title": "Two-Way Bound Form with rx.Store, rx.Field, h.BindValue & validate.Form",
       "difficulty": "intermediate",
       "category": "forms-validation",
       "graderTest": "TestEval_E03_StoreFormValidation",
@@ -422,15 +422,15 @@
         "rx.NewStore",
         "rx.NewLens",
         "rx.Field",
-        "h.BindValueTo",
+        "h.BindValue",
         "validate.NewSchema",
         "validate.NewForm"
       ],
-      "prompt": "Build a two-way bound profile form backed by rx.Store and typed rx.Lens/rx.Field handles bound to <input> elements with h.BindValueTo. Validate Name (required, min 2 chars) and Email (required, valid email format) with validate.NewSchema and validate.NewForm, displaying inline field errors and a submission status banner.",
+      "prompt": "Build a two-way bound profile form backed by rx.Store and typed rx.Lens/rx.Field handles bound to <input> elements with h.BindValue. Validate Name (required, min 2 chars) and Email (required, valid email format) with validate.NewSchema and validate.NewForm, displaying inline field errors and a submission status banner.",
       "comparableReactSolidPrompt": "Build a controlled two-way bound profile form with fine-grained store field bindings, schema validation (required name >= 2 chars, valid email), inline field errors, and valid submit status.",
       "acceptanceCriteria": {
         "compile": [
-          "Uses rx.NewStore, rx.NewLens, rx.Field, h.BindValueTo, validate.NewSchema, and validate.NewForm",
+          "Uses rx.NewStore, rx.NewLens, rx.Field, h.BindValue, validate.NewSchema, and validate.NewForm",
           "Zero reflect or regexp imports"
         ],
         "vet": [

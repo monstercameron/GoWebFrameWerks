@@ -265,7 +265,7 @@ func TestKeyedListForDOMNodeIdentity(t *testing.T) {
 				{ID: 3, Label: "c"},
 			},
 			mutate: func(l *rx.KeyedList[int, listItem]) {
-				l.Set(1, listItem{ID: 99, Label: "z"})
+				l.SetAt(1, listItem{ID: 99, Label: "z"})
 			},
 			wantKeys:      []string{"1", "99", "3"},
 			unchanged:     []string{"1", "3"},
@@ -303,9 +303,9 @@ func TestKeyedListForDOMNodeIdentity(t *testing.T) {
 							h.OnUnmount(func(_ *h.ElRef) {
 								unmounts++
 							}),
-							h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+							h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 							h.T(":"),
-							h.BindInt(idx.Get),
+							h.TextInt(idx.Get),
 						)
 					}),
 				)
@@ -358,7 +358,7 @@ func TestKeyedListInPlaceUpdateSkipsStructuralReconcile(t *testing.T) {
 		key := strconv.Itoa(item.Peek().ID)
 		return h.Li(
 			h.Data("key", key),
-			h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+			h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 		)
 	}).(*view.ForNode)
 	if !ok {
@@ -398,7 +398,7 @@ func TestKeyedListInPlaceUpdateSkipsStructuralReconcile(t *testing.T) {
 		t.Fatal("UpdateKey(2) returned false")
 	}
 	dom.Flush()
-	if !list.Set(0, listItem{ID: 1, Label: "alpha-v2"}) {
+	if !list.SetAt(0, listItem{ID: 1, Label: "alpha-v2"}) {
 		t.Fatal("Set(0) same key returned false")
 	}
 	dom.Flush()
@@ -493,7 +493,7 @@ func TestDerivedListForDOMNodeIdentity(t *testing.T) {
 						el.SetData("instance", strconv.Itoa(nextInst))
 					}),
 					h.OnUnmount(func(_ *h.ElRef) { unmounts++ }),
-					h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+					h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 				)
 			}),
 		)
@@ -564,9 +564,9 @@ func TestForSliceDOMNodeIdentity(t *testing.T) {
 							el.SetData("instance", strconv.Itoa(nextInst))
 						}),
 						h.OnUnmount(func(_ *h.ElRef) { unmounts++ }),
-						h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+						h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 						h.T("@"),
-						h.BindInt(idx.Get),
+						h.TextInt(idx.Get),
 					)
 				}),
 		)
@@ -621,7 +621,7 @@ func TestSSRHydrateForDOMNodeIdentity(t *testing.T) {
 						el.SetData("instance", strconv.Itoa(nextInst))
 					}),
 					h.OnUnmount(func(_ *h.ElRef) { unmounts++ }),
-					h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+					h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 				)
 			}),
 		)

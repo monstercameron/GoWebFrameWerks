@@ -24,7 +24,7 @@ func renderChartWidget(_ context.Context, payload rx.Getter[ChartPayload]) h.Nod
 				css.FontSizeXS(),
 				css.Color(tokMuted),
 			),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				p := payload(t)
 				return "Canvas Widget SSR Fallback · theme=" + p.Theme +
 					" · matched=" + strconv.FormatUint(uint64(p.Matched), 10) +

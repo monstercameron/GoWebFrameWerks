@@ -11,7 +11,7 @@ Use this skill when migrating string-keyed form maps or manually synchronized in
 ## When to use
 
 - Forms store field values in `map[string]string` or loosely coupled per-input `*rx.Signal[string]` variables.
-- Input wiring duplicates `BindValueTo`, `OnBlur`, `aria-invalid`, `aria-describedby`, and error-span markup on every field.
+- Input wiring duplicates `BindValue`, `OnBlur`, `aria-invalid`, `aria-describedby`, and error-span markup on every field.
 - Form submission does not guard against duplicate submits, map server field errors back to inputs, or work progressively via HTTP POST before Wasm hydrates.
 
 ## Step-by-step workflow
@@ -59,9 +59,9 @@ func formBefore(ctx context.Context, submit func(email string)) h.Node {
 		}),
 		h.Input(
 			h.Type("email"),
-			h.BindValueTo(email),
+			h.BindValue(email),
 		),
-		h.Span(h.Role("alert"), h.TextOf(emailErr)),
+		h.Span(h.Role("alert"), h.Text(emailErr.Get)),
 		h.Button(h.Type("submit"), h.DisabledWhile(busy), h.Text("Save")),
 	)
 }
@@ -116,7 +116,7 @@ func formAfter(ctx context.Context) h.Node {
 
 	remote := rpc.UseForm(ctx, SaveProfile, func() (ProfileInput, error) {
 		return form.Peek(), nil
-	}, rpc.OnFormError[ProfileResult](func(err error) {
+	}, rpc.WithFormOnError(func(err error) {
 		form.ApplyRPCError(err)
 	}))
 
@@ -126,11 +126,11 @@ func formAfter(ctx context.Context) h.Node {
 	})
 
 	pending := func(t *rx.Track) bool {
-		return form.Submitting().Get(t) || remote.Pending().Get(t)
+		return form.IsSubmitting(t) || remote.IsPending(t)
 	}
 
 	return h.Form(
-		remote.Attrs(),
+		remote.Form(),
 		h.FormSubmit(pending, onSubmit),
 		h.Label(h.Text("Email")),
 		h.Input(h.Type("email"), h.Name("email"), h.BindField(emailField)),

@@ -30,8 +30,8 @@ func TestObserveIntersectionAndResize(t *testing.T) {
 	var gotInter IntersectionEntry
 	var gotSize SizeEntry
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		gotInter = inter.Get(tr)
-		gotSize = size.Get(tr)
+		gotInter = inter(tr)
+		gotSize = size(tr)
 	})
 
 	if gotInter.IsIntersecting || gotInter.Ratio != 0 {
@@ -57,11 +57,11 @@ func TestObserveIntersectionAndResize(t *testing.T) {
 
 	// Nil element returns inert signal without panicking.
 	nilInter := ObserveIntersection(ctx, nil, IntersectionOpts{})
-	if nilInter.Peek().IsIntersecting {
+	if nilInter(rx.Untracked()).IsIntersecting {
 		t.Fatal("expected inert false for nil element")
 	}
 	nilSize := ObserveResize(ctx, nil)
-	if nilSize.Peek().Width != 0 {
+	if nilSize(rx.Untracked()).Width != 0 {
 		t.Fatal("expected inert zero size for nil element")
 	}
 
@@ -112,9 +112,9 @@ func TestMediaQueryReducedMotionAndPageVisibility(t *testing.T) {
 
 	var isWide, isReduced, isVisible bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		isWide = mq.Get(tr)
-		isReduced = rm.Get(tr)
-		isVisible = pv.Get(tr)
+		isWide = mq(tr)
+		isReduced = rm(tr)
+		isVisible = pv(tr)
 	})
 
 	if !isWasmTarget() {
@@ -157,10 +157,10 @@ func TestPrefersDarkHighContrastViewportAndWindowFocus(t *testing.T) {
 	var gotDark, gotHC, gotFocus bool
 	var gotVP SizeEntry
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		gotDark = dark.Get(tr)
-		gotHC = hc.Get(tr)
-		gotVP = vp.Get(tr)
-		gotFocus = wf.Get(tr)
+		gotDark = dark(tr)
+		gotHC = hc(tr)
+		gotVP = vp(tr)
+		gotFocus = wf(tr)
 	})
 
 	if isWasmTarget() {

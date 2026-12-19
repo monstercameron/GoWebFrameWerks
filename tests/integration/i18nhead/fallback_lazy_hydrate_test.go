@@ -117,20 +117,20 @@ func TestLazyCatalogLoadFailureAndSSRGracefulFallback(t *testing.T) {
 		if !errors.Is(err, boom) {
 			t.Fatalf("SwitchLocale error got %v, want %v", err, boom)
 		}
-		if got := lc.Locale().Peek(); got != "en" {
+		if got := lc.Locale(rx.Untracked()); got != "en" {
 			t.Errorf("active locale after failed switch got %q, want %q", got, "en")
 		}
-		if got := lc.Loading()(rx.Untracked()); got {
+		if got := lc.IsLoading(rx.Untracked()); got {
 			t.Errorf("Loading() got true after failed load, want false")
 		}
-		if got := lc.Error()(rx.Untracked()); !errors.Is(got, boom) {
+		if got := lc.Err(rx.Untracked()); !errors.Is(got, boom) {
 			t.Errorf("Error() got %v, want %v", got, boom)
 		}
 
 		// SSR wired to the lazy catalog gracefully falls back to default locale without leaking error.
 		mux := router.New()
 		mux.Handle("/{locale}/lazy", func(ctx context.Context, _ *router.Context) h.Node {
-			loc := i18n.Locale(ctx).Peek()
+			loc := i18n.Locale(ctx)(rx.Untracked())
 			_ = lc.Load(ctx, loc) // ignore transient error; bundle falls back to "en"
 			return h.Main(
 				head.Title(i18n.T(ctx, "title")),
@@ -156,10 +156,10 @@ func TestLazyCatalogLoadFailureAndSSRGracefulFallback(t *testing.T) {
 		if err := lc.SwitchLocale(env.Ctx(), "ar"); err != nil {
 			t.Fatalf("retry SwitchLocale(ar) unexpected error = %v", err)
 		}
-		if got := lc.Error()(rx.Untracked()); got != nil {
+		if got := lc.Err(rx.Untracked()); got != nil {
 			t.Errorf("Error() after recovery got %v, want nil", got)
 		}
-		if got := lc.Locale().Peek(); got != "ar" {
+		if got := lc.Locale(rx.Untracked()); got != "ar" {
 			t.Errorf("active locale after recovery got %q, want %q", got, "ar")
 		}
 
@@ -208,7 +208,7 @@ func TestLazyCatalogLoadFailureAndSSRGracefulFallback(t *testing.T) {
 			}
 			// Wait deterministically until the loader and all 6 callers are durably blocked.
 			synctest.Wait()
-			if !lc.Loading()(rx.Untracked()) {
+			if !lc.IsLoading(rx.Untracked()) {
 				t.Errorf("Loading() got false while loader is in flight, want true")
 			}
 			close(release)
@@ -222,10 +222,10 @@ func TestLazyCatalogLoadFailureAndSSRGracefulFallback(t *testing.T) {
 					t.Errorf("caller[%d] error got %v, want %v", i, err, failErr)
 				}
 			}
-			if lc.Loading()(rx.Untracked()) {
+			if lc.IsLoading(rx.Untracked()) {
 				t.Errorf("Loading() got true after coalesced failure, want false")
 			}
-			if lc.Loaded("de") {
+			if lc.IsLoaded("de") {
 				t.Errorf("Loaded(de) got true after failed load, want false")
 			}
 
@@ -249,7 +249,7 @@ func TestLazyCatalogLoadFailureAndSSRGracefulFallback(t *testing.T) {
 				t.Errorf("cancelled Load error got %v, want context.Canceled", err)
 			}
 			<-loaderObservedCancel
-			if lc.Loading()(rx.Untracked()) {
+			if lc.IsLoading(rx.Untracked()) {
 				t.Errorf("Loading() got true after cancellation, want false")
 			}
 			env.AssertNoLeaks()
@@ -276,9 +276,9 @@ func TestLazyCatalogSwitchLocalePreservesErrorAndRecoversWithEffects(t *testing.
 		lCtx := lc.Context(ctx)
 		return h.Div(
 			h.BindAttr("data-dir", i18n.BindDir(lCtx)),
-			h.Span(h.TestID("greet"), h.BindText(lc.BindT(lCtx, "greet"))),
-			h.Span(h.TestID("err"), h.BindText(func(tr *rx.Track) string {
-				if err := lc.Error()(tr); err != nil {
+			h.Span(h.TestID("greet"), h.Text(lc.BindT(lCtx, "greet"))),
+			h.Span(h.TestID("err"), h.Text(func(tr *rx.Track) string {
+				if err := lc.Err(tr); err != nil {
 					return err.Error()
 				}
 				return ""
@@ -320,7 +320,7 @@ func TestHydrationKeepsServerLocale(t *testing.T) {
 	makeApp := func(alsoProvideBundleInSetup bool) *app.App {
 		mux := router.New()
 		mux.Handle("/{locale}/welcome", func(ctx context.Context, _ *router.Context) h.Node {
-			loc := i18n.Locale(ctx).Peek()
+			loc := i18n.Locale(ctx)(rx.Untracked())
 			return h.Main(
 				head.Title(i18n.T(ctx, "page.title")),
 				h.H1(h.TestID("heading"), h.T(i18n.T(ctx, "hero.greet", i18n.Str("user", "Ada")))),

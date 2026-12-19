@@ -820,8 +820,8 @@ func TestShowNotificationWasmInEventDispatchGuard(t *testing.T) {
 		if err := device.ClearAppBadge(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
 			t.Fatalf("ClearAppBadge inside event dispatch = %v, want ErrBlockingInEventHandler", err)
 		}
-		if _, err := device.GetCurrentPosition(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
-			t.Fatalf("GetCurrentPosition inside event dispatch = %v, want ErrBlockingInEventHandler", err)
+		if _, err := device.CurrentPosition(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
+			t.Fatalf("CurrentPosition inside event dispatch = %v, want ErrBlockingInEventHandler", err)
 		}
 	}()
 

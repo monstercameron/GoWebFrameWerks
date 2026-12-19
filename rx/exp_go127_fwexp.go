@@ -4,9 +4,9 @@ package rx
 
 import "context"
 
-// Map returns a lazy reactive Getter[U] applying fn to values read from s.
+// View returns a lazy reactive Getter[U] applying fn to values read from s.
 // Reads track s when called with a tracked *Track.
-func (s *Signal[T]) Map[U any](fn func(T) U) Getter[U] {
+func (s *Signal[T]) View[U any](fn func(T) U) Getter[U] {
 	if s == nil || fn == nil {
 		return func(_ *Track) U {
 			var zero U
@@ -30,9 +30,9 @@ func (s *Signal[T]) Derive[U any](ctx context.Context, fn func(T) U) *Memo[U] {
 	})
 }
 
-// Map returns a lazy reactive Getter[U] applying fn to values read from m.
+// View returns a lazy reactive Getter[U] applying fn to values read from m.
 // Reads track m when called with a tracked *Track.
-func (m *Memo[T]) Map[U any](fn func(T) U) Getter[U] {
+func (m *Memo[T]) View[U any](fn func(T) U) Getter[U] {
 	if m == nil || fn == nil {
 		return func(_ *Track) U {
 			var zero U

@@ -148,8 +148,8 @@ func TestLeaderElectionThreeTabsAndImmediateFailover(t *testing.T) {
 		eC.OnBecomeLeader(func() { becomeC.Add(1) })
 		eC.OnLoseLeader(func() { loseC.Add(1) })
 
-		if !eC.IsLeader().Peek() || eC.LeaderID().Peek() != "tab-c" {
-			t.Fatalf("initial C leader=%v id=%q, want true, tab-c", eC.IsLeader().Peek(), eC.LeaderID().Peek())
+		if !eC.IsLeader(rx.Untracked()) || eC.LeaderID(rx.Untracked()) != "tab-c" {
+			t.Fatalf("initial C leader=%v id=%q, want true, tab-c", eC.IsLeader(rx.Untracked()), eC.LeaderID(rx.Untracked()))
 		}
 
 		eB, err := NewLeaderElection(ctx2, "app-leader", LeaderOptions{
@@ -164,8 +164,8 @@ func TestLeaderElectionThreeTabsAndImmediateFailover(t *testing.T) {
 		eB.OnBecomeLeader(func() { becomeB.Add(1) })
 		eB.OnLoseLeader(func() { loseB.Add(1) })
 
-		if !eB.IsLeader().Peek() || eC.IsLeader().Peek() {
-			t.Fatalf("after B joins: B=%v C=%v, want true, false", eB.IsLeader().Peek(), eC.IsLeader().Peek())
+		if !eB.IsLeader(rx.Untracked()) || eC.IsLeader(rx.Untracked()) {
+			t.Fatalf("after B joins: B=%v C=%v, want true, false", eB.IsLeader(rx.Untracked()), eC.IsLeader(rx.Untracked()))
 		}
 		if loseC.Load() != 1 {
 			t.Fatalf("C OnLoseLeader count = %d, want 1", loseC.Load())
@@ -188,13 +188,13 @@ func TestLeaderElectionThreeTabsAndImmediateFailover(t *testing.T) {
 			t.Helper()
 			leaders := 0
 			for _, tab := range tabs {
-				if tab.IsLeader().Peek() {
+				if tab.IsLeader(rx.Untracked()) {
 					leaders++
 					if tab.TabID() != wantID {
 						t.Fatalf("unexpected leader %q, want %q", tab.TabID(), wantID)
 					}
 				}
-				if got := tab.LeaderID().Peek(); got != wantID {
+				if got := tab.LeaderID(rx.Untracked()); got != wantID {
 					t.Fatalf("tab %q sees LeaderID=%q, want %q", tab.TabID(), got, wantID)
 				}
 			}
@@ -212,7 +212,7 @@ func TestLeaderElectionThreeTabsAndImmediateFailover(t *testing.T) {
 		if err := eA.Close(); err != nil {
 			t.Fatalf("eA.Close err = %v", err)
 		}
-		if eA.IsLeader().Peek() {
+		if eA.IsLeader(rx.Untracked()) {
 			t.Fatalf("closed A still reports IsLeader=true")
 		}
 		if loseA.Load() != 1 {
@@ -229,7 +229,7 @@ func TestLeaderElectionThreeTabsAndImmediateFailover(t *testing.T) {
 
 		// Clean resignation via Owner.Dispose on B triggers immediate failover to C.
 		owner2.Dispose()
-		if eB.IsLeader().Peek() {
+		if eB.IsLeader(rx.Untracked()) {
 			t.Fatalf("disposed B still reports IsLeader=true")
 		}
 		assertSingleLeader("tab-c", eC)
@@ -284,15 +284,15 @@ func TestLeaderElectionLeaseExpiryFailover(t *testing.T) {
 		var bBecame atomic.Int32
 		eB.OnBecomeLeader(func() { bBecame.Add(1) })
 
-		if !eA.IsLeader().Peek() || eB.IsLeader().Peek() || eB.LeaderID().Peek() != "tab-1" {
-			t.Fatalf("initial state: A=%v B=%v B.leader=%q", eA.IsLeader().Peek(), eB.IsLeader().Peek(), eB.LeaderID().Peek())
+		if !eA.IsLeader(rx.Untracked()) || eB.IsLeader(rx.Untracked()) || eB.LeaderID(rx.Untracked()) != "tab-1" {
+			t.Fatalf("initial state: A=%v B=%v B.leader=%q", eA.IsLeader(rx.Untracked()), eB.IsLeader(rx.Untracked()), eB.LeaderID(rx.Untracked()))
 		}
 
 		// Advance 250ms while A is alive: heartbeats keep A's lease fresh.
 		time.Sleep(250 * time.Millisecond)
 		synctest.Wait()
-		if !eA.IsLeader().Peek() || eB.IsLeader().Peek() {
-			t.Fatalf("while alive: A=%v B=%v, want true, false", eA.IsLeader().Peek(), eB.IsLeader().Peek())
+		if !eA.IsLeader(rx.Untracked()) || eB.IsLeader(rx.Untracked()) {
+			t.Fatalf("while alive: A=%v B=%v, want true, false", eA.IsLeader(rx.Untracked()), eB.IsLeader(rx.Untracked()))
 		}
 
 		// Simulate abrupt tab crash: close A's underlying bus directly without sending resign!
@@ -302,9 +302,9 @@ func TestLeaderElectionLeaseExpiryFailover(t *testing.T) {
 		time.Sleep(400 * time.Millisecond)
 		synctest.Wait()
 
-		if !eB.IsLeader().Peek() || eB.LeaderID().Peek() != "tab-2" {
+		if !eB.IsLeader(rx.Untracked()) || eB.LeaderID(rx.Untracked()) != "tab-2" {
 			t.Fatalf("after lease expiry: B.IsLeader=%v B.LeaderID=%q, want true, tab-2",
-				eB.IsLeader().Peek(), eB.LeaderID().Peek())
+				eB.IsLeader(rx.Untracked()), eB.LeaderID(rx.Untracked()))
 		}
 		if bBecame.Load() != 1 {
 			t.Fatalf("B OnBecomeLeader = %d, want 1", bBecame.Load())
@@ -347,7 +347,7 @@ func TestLeaderElectionConcurrentRaceFree(t *testing.T) {
 
 	leaders := 0
 	for _, e := range elections {
-		if e != nil && e.IsLeader().Peek() {
+		if e != nil && e.IsLeader(rx.Untracked()) {
 			leaders++
 		}
 	}
@@ -413,8 +413,8 @@ func TestPresenceJoinUpdateLeaveAndTTLExpiry(t *testing.T) {
 			t.Fatalf("NewPresence B err = %v", err)
 		}
 
-		peersA := pA.Peers().Peek()
-		peersB := pB.Peers().Peek()
+		peersA := pA.Peers(rx.Untracked())
+		peersB := pB.Peers(rx.Untracked())
 		if len(peersA) != 1 || peersA[0].ID != "peer-b" || peersA[0].State.User != "Bob" {
 			t.Fatalf("peersA after B join = %+v, want [peer-b/Bob]", peersA)
 		}
@@ -431,7 +431,7 @@ func TestPresenceJoinUpdateLeaveAndTTLExpiry(t *testing.T) {
 		if err := pB.SetState(wantUpdated); err != nil {
 			t.Fatalf("pB.SetState err = %v", err)
 		}
-		peersA = pA.Peers().Peek()
+		peersA = pA.Peers(rx.Untracked())
 		if len(peersA) != 1 || peersA[0].State != wantUpdated {
 			t.Fatalf("peersA after SetState = %+v, want state %+v", peersA, wantUpdated)
 		}
@@ -456,7 +456,7 @@ func TestPresenceJoinUpdateLeaveAndTTLExpiry(t *testing.T) {
 			t.Fatalf("NewPresence C err = %v", err)
 		}
 
-		peersA = pA.Peers().Peek()
+		peersA = pA.Peers(rx.Untracked())
 		if len(peersA) != 2 || peersA[0].ID != "peer-b" || peersA[1].ID != "peer-c" {
 			t.Fatalf("peersA with B and C = %+v, want sorted [peer-b, peer-c]", peersA)
 		}
@@ -466,7 +466,7 @@ func TestPresenceJoinUpdateLeaveAndTTLExpiry(t *testing.T) {
 		if err := pB.SetState(wantUpdated); !errors.Is(err, ErrClosed) {
 			t.Fatalf("SetState after Dispose err = %v, want ErrClosed", err)
 		}
-		peersA = pA.Peers().Peek()
+		peersA = pA.Peers(rx.Untracked())
 		if len(peersA) != 1 || peersA[0].ID != "peer-c" {
 			t.Fatalf("peersA after B dispose = %+v, want [peer-c]", peersA)
 		}
@@ -488,8 +488,8 @@ func TestPresenceJoinUpdateLeaveAndTTLExpiry(t *testing.T) {
 		if got := pA.Count(rx.Untracked()); got != 0 {
 			t.Fatalf("pA.Count after C TTL expiry = %d, want 0", got)
 		}
-		if len(pA.Peers().Peek()) != 0 {
-			t.Fatalf("peersA after TTL expiry = %+v, want empty", pA.Peers().Peek())
+		if len(pA.Peers(rx.Untracked())) != 0 {
+			t.Fatalf("peersA after TTL expiry = %+v, want empty", pA.Peers(rx.Untracked()))
 		}
 
 		_ = pC.Close()

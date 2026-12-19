@@ -121,14 +121,14 @@ func TestIDBMigrationsAndTransactionalWrites(t *testing.T) {
 	// Verify secondary index lookup.
 	var byTitle Note
 	if err := db.ReadTx(ctx, []string{notesStore}, func(tx *idb.Tx) error {
-		f := idb.TxGetByIndex[Note](tx, notesStore, titleIndex, want.Title, NoteIDBCodec{})
+		f := idb.TxByIndex[Note](tx, notesStore, titleIndex, want.Title, NoteIDBCodec{})
 		idb.Then(tx, f, func(n Note) error {
 			byTitle = n
 			return nil
 		})
 		return nil
 	}); err != nil {
-		t.Fatalf("TxGetByIndex got %v, want nil", err)
+		t.Fatalf("TxByIndex got %v, want nil", err)
 	}
 	if byTitle != want {
 		t.Errorf("byTitle got %+v, want %+v", byTitle, want)
@@ -162,7 +162,7 @@ func TestOfflineMutationQueueReplayAndConflict(t *testing.T) {
 
 	online := pwa.Online(ctx)
 	ctrl.SetOnline(false)
-	if online.Peek() {
+	if online(rx.Untracked()) {
 		t.Fatal("expected Online == false after SetOnline(false)")
 	}
 
@@ -210,7 +210,7 @@ func TestOfflineMutationQueueReplayAndConflict(t *testing.T) {
 
 	// Come back online and replay queued mutations.
 	ctrl.SetOnline(true)
-	if !online.Peek() {
+	if !online(rx.Untracked()) {
 		t.Fatal("expected Online == true after SetOnline(true)")
 	}
 	if err := mq.Flush(ctx); err != nil {

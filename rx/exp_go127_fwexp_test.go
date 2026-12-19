@@ -19,11 +19,11 @@ func TestSignalGenericMethods(t *testing.T) {
 
 	// Nil safety on Signal.Map and Signal.Derive.
 	var nilSig *rx.Signal[int]
-	if got := nilSig.Map(func(v int) string { return strconv.Itoa(v) })(rx.Untracked()); got != "" {
+	if got := nilSig.View(func(v int) string { return strconv.Itoa(v) })(rx.Untracked()); got != "" {
 		t.Fatalf("nil Signal.Map = %q, want empty", got)
 	}
-	if got := count.Map[string](nil)(rx.Untracked()); got != "" {
-		t.Fatalf("Signal.Map(nil) = %q, want empty", got)
+	if got := count.View[string](nil)(rx.Untracked()); got != "" {
+		t.Fatalf("Signal.View(nil) = %q, want empty", got)
 	}
 	if got := nilSig.Derive(ctx, func(v int) int { return v * 2 }).Peek(); got != 0 {
 		t.Fatalf("nil Signal.Derive = %d, want 0", got)
@@ -34,7 +34,7 @@ func TestSignalGenericMethods(t *testing.T) {
 
 	// Signal.Map is lazy and tracks reactively.
 	var mapCalls int
-	label := count.Map(func(v int) string {
+	label := count.View(func(v int) string {
 		mapCalls++
 		return "n=" + strconv.Itoa(v)
 	})
@@ -99,7 +99,7 @@ func TestMemoGenericMethodsAndGlitchFreeDiamond(t *testing.T) {
 
 	// Nil safety on Memo.Map and Memo.Derive.
 	var nilMemo *rx.Memo[int]
-	if got := nilMemo.Map(func(v int) string { return strconv.Itoa(v) })(rx.Untracked()); got != "" {
+	if got := nilMemo.View(func(v int) string { return strconv.Itoa(v) })(rx.Untracked()); got != "" {
 		t.Fatalf("nil Memo.Map = %q, want empty", got)
 	}
 	if got := nilMemo.Derive(ctx, func(v int) string { return strconv.Itoa(v) }).Peek(); got != "" {
@@ -110,11 +110,11 @@ func TestMemoGenericMethodsAndGlitchFreeDiamond(t *testing.T) {
 	left := base.Derive(ctx, func(v int) int { return v * 10 })
 	right := base.Derive(ctx, func(v int) int { return v * 100 })
 
-	if got := left.Map(func(v int) string { return "L=" + strconv.Itoa(v) })(rx.Untracked()); got != "L=10" {
+	if got := left.View(func(v int) string { return "L=" + strconv.Itoa(v) })(rx.Untracked()); got != "L=10" {
 		t.Fatalf("Memo.Map = %q, want L=10", got)
 	}
-	if got := left.Map[string](nil)(rx.Untracked()); got != "" {
-		t.Fatalf("Memo.Map(nil) = %q, want empty", got)
+	if got := left.View[string](nil)(rx.Untracked()); got != "" {
+		t.Fatalf("Memo.View(nil) = %q, want empty", got)
 	}
 	if got := left.Derive[string](ctx, nil).Peek(); got != "" {
 		t.Fatalf("Memo.Derive(nil) = %q, want empty", got)

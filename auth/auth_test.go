@@ -46,13 +46,13 @@ func TestSessionStateReactiveAndExpiry(t *testing.T) {
 	state := NewSessionState[testUser](nil)
 	state.now = func() time.Time { return now }
 
-	if state.Get() != nil || state.Peek() != nil {
+	if state.Peek() != nil || state.Peek() != nil {
 		t.Fatalf("expected nil initial session")
 	}
-	if state.Authenticated()(rx.Untracked()) {
+	if state.IsAuthenticated(rx.Untracked()) {
 		t.Fatalf("expected unauthenticated initially")
 	}
-	if state.Authenticated()(nil) {
+	if state.IsAuthenticated(nil) {
 		t.Fatalf("expected unauthenticated with nil track")
 	}
 
@@ -60,7 +60,7 @@ func TestSessionStateReactiveAndExpiry(t *testing.T) {
 	defer owner.Dispose()
 
 	var observed []bool
-	authGetter := state.Authenticated()
+	authGetter := state.IsAuthenticated
 	rx.WatchSync(ctx, func(tr *rx.Track) {
 		observed = append(observed, authGetter(tr))
 	})
@@ -77,10 +77,10 @@ func TestSessionStateReactiveAndExpiry(t *testing.T) {
 	}
 	state.Set(sess)
 
-	if state.Get() == nil || state.Get().ID != "sess-1" {
-		t.Fatalf("expected session sess-1, got %+v", state.Get())
+	if state.Peek() == nil || state.Peek().ID != "sess-1" {
+		t.Fatalf("expected session sess-1, got %+v", state.Peek())
 	}
-	if !state.Authenticated()(rx.Untracked()) {
+	if !state.IsAuthenticated(rx.Untracked()) {
 		t.Fatalf("expected authenticated after Set")
 	}
 	if len(observed) != 2 || observed[1] != true {
@@ -89,7 +89,7 @@ func TestSessionStateReactiveAndExpiry(t *testing.T) {
 
 	// Non-expiring session (zero ExpiresAt) stays authenticated.
 	state.Set(&Session[testUser]{User: testUser{ID: "u2"}, ID: "sess-noexp"})
-	if !state.Authenticated()(rx.Untracked()) {
+	if !state.IsAuthenticated(rx.Untracked()) {
 		t.Fatalf("expected session with zero ExpiresAt to be authenticated")
 	}
 
@@ -99,7 +99,7 @@ func TestSessionStateReactiveAndExpiry(t *testing.T) {
 		ID:        "sess-expired",
 		ExpiresAt: now,
 	})
-	if state.Authenticated()(rx.Untracked()) {
+	if state.IsAuthenticated(rx.Untracked()) {
 		t.Fatalf("expected session at/past ExpiresAt to be unauthenticated")
 	}
 
@@ -108,13 +108,13 @@ func TestSessionStateReactiveAndExpiry(t *testing.T) {
 	if state.Peek() != nil {
 		t.Fatalf("expected nil session after Clear")
 	}
-	if state.Authenticated()(rx.Untracked()) {
+	if state.IsAuthenticated(rx.Untracked()) {
 		t.Fatalf("expected unauthenticated after Clear")
 	}
 
 	// Nil receiver safety.
 	var nilState *SessionState[testUser]
-	if nilState.Get() != nil || nilState.Peek() != nil || nilState.Authenticated()(rx.Untracked()) {
+	if nilState.Peek() != nil || nilState.Peek() != nil || nilState.IsAuthenticated(rx.Untracked()) {
 		t.Fatalf("nil SessionState must behave safely as unauthenticated")
 	}
 	nilState.Set(sess)
@@ -239,7 +239,7 @@ func TestRequireAuthGuard(t *testing.T) {
 	if res.Location.Path != "/login" {
 		t.Fatalf("expected redirect path /login, got %q", res.Location.Path)
 	}
-	if gotNext := res.Context.Query("next"); gotNext != "/admin/users?page=2" {
+	if gotNext := res.Context.PeekQuery("next"); gotNext != "/admin/users?page=2" {
 		t.Fatalf("expected next=/admin/users?page=2, got %q", gotNext)
 	}
 

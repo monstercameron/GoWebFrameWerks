@@ -98,12 +98,12 @@ func TestCoverNilAndStaleTrackReads(t *testing.T) {
 				}
 			})
 			assertRead(t, tc.wantPanic, "hist.HasUndo", func() {
-				if got := hist.HasUndo(tc.track); got {
+				if got := hist.CanUndo(tc.track); got {
 					t.Fatalf("hist.HasUndo = %v, want false", got)
 				}
 			})
 			assertRead(t, tc.wantPanic, "hist.HasRedo", func() {
-				if got := hist.HasRedo(tc.track); got {
+				if got := hist.CanRedo(tc.track); got {
 					t.Fatalf("hist.HasRedo = %v, want false", got)
 				}
 			})
@@ -116,7 +116,7 @@ func TestCoverNilAndStaleTrackReads(t *testing.T) {
 		watchRuns++
 		if watchRuns == 1 {
 			_, _, _ = coverRecoverErrCode(func() { _ = list.All(staleTrack) })
-			_, _, _ = coverRecoverErrCode(func() { _ = hist.HasUndo(staleTrack) })
+			_, _, _ = coverRecoverErrCode(func() { _ = hist.CanUndo(staleTrack) })
 		}
 	})
 	list.Append(3)
@@ -395,7 +395,7 @@ func TestCoverCommandHistoryLimitsGroupAndEviction(t *testing.T) {
 	if nilHist.Undo() || nilHist.Redo() {
 		t.Fatal("nil history Undo/Redo returned true, want false")
 	}
-	if nilHist.HasUndo(rx.Untracked()) || nilHist.HasRedo(rx.Untracked()) || nilHist.CanUndo()(rx.Untracked()) || nilHist.CanRedo()(rx.Untracked()) {
+	if nilHist.CanUndo(rx.Untracked()) || nilHist.CanRedo(rx.Untracked()) || nilHist.CanUndo(rx.Untracked()) || nilHist.CanRedo(rx.Untracked()) {
 		t.Fatal("nil history CanUndo/CanRedo/HasUndo/HasRedo returned true, want false")
 	}
 	if nilHist.UndoLen() != 0 || nilHist.RedoLen() != 0 {
@@ -409,8 +409,8 @@ func TestCoverCommandHistoryLimitsGroupAndEviction(t *testing.T) {
 
 	// Empty Group pushes nothing.
 	hist.Group("empty", func() {})
-	if hist.UndoLen() != 0 || hist.HasUndo(rx.Untracked()) {
-		t.Fatalf("empty Group pushed entry: UndoLen=%d HasUndo=%v", hist.UndoLen(), hist.HasUndo(rx.Untracked()))
+	if hist.UndoLen() != 0 || hist.CanUndo(rx.Untracked()) {
+		t.Fatalf("empty Group pushed entry: UndoLen=%d HasUndo=%v", hist.UndoLen(), hist.CanUndo(rx.Untracked()))
 	}
 
 	var log []string
@@ -439,15 +439,15 @@ func TestCoverCommandHistoryLimitsGroupAndEviction(t *testing.T) {
 	if got, want := hist.UndoLen(), 2; got != want {
 		t.Fatalf("UndoLen() = %d, want %d", got, want)
 	}
-	if !hist.HasUndo(rx.Untracked()) || hist.HasRedo(rx.Untracked()) {
-		t.Fatalf("HasUndo=%v HasRedo=%v, want true/false", hist.HasUndo(rx.Untracked()), hist.HasRedo(rx.Untracked()))
+	if !hist.CanUndo(rx.Untracked()) || hist.CanRedo(rx.Untracked()) {
+		t.Fatalf("HasUndo=%v HasRedo=%v, want true/false", hist.CanUndo(rx.Untracked()), hist.CanRedo(rx.Untracked()))
 	}
 
-	if !hist.Undo() || !hist.HasRedo(rx.Untracked()) || hist.RedoLen() != 1 {
-		t.Fatalf("after Undo: HasRedo=%v RedoLen=%d, want true/1", hist.HasRedo(rx.Untracked()), hist.RedoLen())
+	if !hist.Undo() || !hist.CanRedo(rx.Untracked()) || hist.RedoLen() != 1 {
+		t.Fatalf("after Undo: HasRedo=%v RedoLen=%d, want true/1", hist.CanRedo(rx.Untracked()), hist.RedoLen())
 	}
-	if !hist.Redo() || hist.HasRedo(rx.Untracked()) {
-		t.Fatalf("after Redo: HasRedo=%v, want false", hist.HasRedo(rx.Untracked()))
+	if !hist.Redo() || hist.CanRedo(rx.Untracked()) {
+		t.Fatalf("after Redo: HasRedo=%v, want false", hist.CanRedo(rx.Untracked()))
 	}
 
 	// Panic inside Group must reset batchDepth so subsequent commands work.

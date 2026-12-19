@@ -81,7 +81,7 @@ func (r *KeyRange) Contains(k string) bool {
 }
 
 // PageOptions configures range filtering, ordering, and offset/limit pagination
-// for TxGetRange, GetRange, TxForEach, and ForEach.
+// for TxRange, Range, TxForEach, and ForEach.
 type PageOptions struct {
 	Range   *KeyRange
 	Offset  int
@@ -126,14 +126,14 @@ func pageWindow(total, offset, limit int) (start, end int, hasMore bool) {
 	return offset, end, end < total
 }
 
-// TxGetRange schedules a range-filtered, paginated query inside tx without
+// TxRange schedules a range-filtered, paginated query inside tx without
 // yielding to the browser event loop. The resulting PageResult is delivered to fn.
-func TxGetRange[T any](tx *Tx, store string, opts PageOptions, fn func(PageResult[T]) error, codec ...Codec[T]) {
+func TxRange[T any](tx *Tx, store string, opts PageOptions, fn func(PageResult[T]) error, codec ...Codec[T]) {
 	if tx == nil || fn == nil {
 		return
 	}
-	Then(tx, GetAllKeys(tx, store), func(keys []string) error {
-		Then(tx, GetAll[[]byte](tx, store), func(rawVals [][]byte) error {
+	Then(tx, AllKeys(tx, store), func(keys []string) error {
+		Then(tx, All[[]byte](tx, store), func(rawVals [][]byte) error {
 			n := len(keys)
 			if len(rawVals) < n {
 				n = len(rawVals)
@@ -172,7 +172,7 @@ func TxCountRange(tx *Tx, store string, kr *KeyRange, fn func(int) error) {
 		Then(tx, TxCount(tx, store), fn)
 		return
 	}
-	Then(tx, GetAllKeys(tx, store), func(keys []string) error {
+	Then(tx, AllKeys(tx, store), func(keys []string) error {
 		count := 0
 		for _, k := range keys {
 			if kr.Contains(k) {
@@ -190,8 +190,8 @@ func TxForEach[T any](tx *Tx, store string, opts PageOptions, fn func(T) bool, c
 	if tx == nil || fn == nil {
 		return
 	}
-	Then(tx, GetAllKeys(tx, store), func(keys []string) error {
-		Then(tx, GetAll[[]byte](tx, store), func(rawVals [][]byte) error {
+	Then(tx, AllKeys(tx, store), func(keys []string) error {
+		Then(tx, All[[]byte](tx, store), func(rawVals [][]byte) error {
 			n := len(keys)
 			if len(rawVals) < n {
 				n = len(rawVals)
@@ -213,15 +213,15 @@ func TxForEach[T any](tx *Tx, store string, opts PageOptions, fn func(T) bool, c
 	})
 }
 
-// GetRange executes a read transaction to fetch a range-filtered, paginated
+// Range executes a read transaction to fetch a range-filtered, paginated
 // slice of records from store.
-func GetRange[T any](ctx context.Context, db *DB, store string, opts PageOptions, codec ...Codec[T]) (PageResult[T], error) {
+func Range[T any](ctx context.Context, db *DB, store string, opts PageOptions, codec ...Codec[T]) (PageResult[T], error) {
 	var out PageResult[T]
 	if db == nil {
 		return out, ErrClosed
 	}
 	err := db.ReadTx(ctx, []string{store}, func(tx *Tx) error {
-		TxGetRange[T](tx, store, opts, func(res PageResult[T]) error {
+		TxRange[T](tx, store, opts, func(res PageResult[T]) error {
 			out = res
 			return nil
 		}, codec...)

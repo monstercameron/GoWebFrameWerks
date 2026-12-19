@@ -51,8 +51,8 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 		children = append(children, mb.Bar())
 		children = append(children, h.Span(
 			h.Attr("data-testid", "any-open"),
-			h.BindText(func(tr *rx.Track) string {
-				if mb.AnyOpen(tr) {
+			h.Text(func(tr *rx.Track) string {
+				if mb.IsAnyOpen(tr) {
 					return "open"
 				}
 				return "closed"
@@ -62,16 +62,16 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 			idx := i
 			menu := m
 			itemNodes := make([]h.Item, 0, 3)
-			itemNodes = append(itemNodes, h.Items(menu.MenuAttrs()...))
+			itemNodes = append(itemNodes, h.Items(menu.Menu()))
 			for j := 0; j < 2; j++ {
 				itemNodes = append(itemNodes, h.Button(
-					h.Items(menu.ItemAttrs(j)...),
+					h.Items(menu.Item(j)),
 					h.TestID("menu-"+string(rune('0'+idx))+"-item-"+string(rune('0'+j))),
 				))
 			}
 			children = append(children, h.Div(
 				h.Button(
-					h.Items(menu.TriggerAttrs()...),
+					h.Items(menu.Trigger()),
 					mb.TriggerWrap(idx),
 					h.T(labels[idx]),
 				),
@@ -100,14 +100,14 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 	if v, _ := trig1.Attr("tabindex"); v != "-1" {
 		t.Fatalf("trig1 initial tabindex = %q, want -1", v)
 	}
-	if mb.AnyOpen(rx.Untracked()) || dom.ByTestID("any-open").Text() != "closed" {
-		t.Fatalf("expected initially closed, AnyOpen=%v text=%q", mb.AnyOpen(rx.Untracked()), dom.ByTestID("any-open").Text())
+	if mb.IsAnyOpen(rx.Untracked()) || dom.ByTestID("any-open").Text() != "closed" {
+		t.Fatalf("expected initially closed, AnyOpen=%v text=%q", mb.IsAnyOpen(rx.Untracked()), dom.ByTestID("any-open").Text())
 	}
 
 	// Closed state: ArrowRight / ArrowLeft / Home / End move real DOM focus across triggers.
 	trig0.KeyDown("ArrowRight")
-	if dom.FocusedID() != menus[1].TriggerID() || mb.ActiveMenu().Peek() != 1 {
-		t.Fatalf("ArrowRight closed: focused=%q active=%d, want %q/1", dom.FocusedID(), mb.ActiveMenu().Peek(), menus[1].TriggerID())
+	if dom.FocusedID() != menus[1].TriggerID() || mb.ActiveIndexSignal().Peek() != 1 {
+		t.Fatalf("ArrowRight closed: focused=%q active=%d, want %q/1", dom.FocusedID(), mb.ActiveIndexSignal().Peek(), menus[1].TriggerID())
 	}
 	if v, _ := trig1.Attr("tabindex"); v != "0" {
 		t.Fatalf("trig1 tabindex after move = %q, want 0", v)
@@ -118,29 +118,29 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 
 	// Wrap forward from last trigger -> first trigger.
 	trig1.KeyDown("End")
-	if dom.FocusedID() != menus[2].TriggerID() || mb.ActiveMenu().Peek() != 2 {
-		t.Fatalf("End closed: focused=%q active=%d, want %q/2", dom.FocusedID(), mb.ActiveMenu().Peek(), menus[2].TriggerID())
+	if dom.FocusedID() != menus[2].TriggerID() || mb.ActiveIndexSignal().Peek() != 2 {
+		t.Fatalf("End closed: focused=%q active=%d, want %q/2", dom.FocusedID(), mb.ActiveIndexSignal().Peek(), menus[2].TriggerID())
 	}
 	trig2.KeyDown("ArrowRight")
-	if dom.FocusedID() != menus[0].TriggerID() || mb.ActiveMenu().Peek() != 0 {
-		t.Fatalf("ArrowRight wrap closed: focused=%q active=%d, want %q/0", dom.FocusedID(), mb.ActiveMenu().Peek(), menus[0].TriggerID())
+	if dom.FocusedID() != menus[0].TriggerID() || mb.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("ArrowRight wrap closed: focused=%q active=%d, want %q/0", dom.FocusedID(), mb.ActiveIndexSignal().Peek(), menus[0].TriggerID())
 	}
 	// Wrap backward from first trigger -> last trigger, then Home -> first.
 	trig0.KeyDown("ArrowLeft")
-	if dom.FocusedID() != menus[2].TriggerID() || mb.ActiveMenu().Peek() != 2 {
-		t.Fatalf("ArrowLeft wrap closed: focused=%q active=%d, want %q/2", dom.FocusedID(), mb.ActiveMenu().Peek(), menus[2].TriggerID())
+	if dom.FocusedID() != menus[2].TriggerID() || mb.ActiveIndexSignal().Peek() != 2 {
+		t.Fatalf("ArrowLeft wrap closed: focused=%q active=%d, want %q/2", dom.FocusedID(), mb.ActiveIndexSignal().Peek(), menus[2].TriggerID())
 	}
 	trig2.KeyDown("Home")
-	if dom.FocusedID() != menus[0].TriggerID() || mb.ActiveMenu().Peek() != 0 {
-		t.Fatalf("Home closed: focused=%q active=%d, want %q/0", dom.FocusedID(), mb.ActiveMenu().Peek(), menus[0].TriggerID())
+	if dom.FocusedID() != menus[0].TriggerID() || mb.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("Home closed: focused=%q active=%d, want %q/0", dom.FocusedID(), mb.ActiveIndexSignal().Peek(), menus[0].TriggerID())
 	}
 
 	// Click trigger 0 opens File menu; AnyOpen reacts to true.
 	trig0.Click()
-	if !menus[0].Open().Peek() || menus[1].Open().Peek() || menus[2].Open().Peek() {
-		t.Fatalf("expected only menu 0 open: [%v %v %v]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
+	if !menus[0].OpenSignal().Peek() || menus[1].OpenSignal().Peek() || menus[2].OpenSignal().Peek() {
+		t.Fatalf("expected only menu 0 open: [%v %v %v]", menus[0].OpenSignal().Peek(), menus[1].OpenSignal().Peek(), menus[2].OpenSignal().Peek())
 	}
-	if !mb.AnyOpen(rx.Untracked()) || dom.ByTestID("any-open").Text() != "open" {
+	if !mb.IsAnyOpen(rx.Untracked()) || dom.ByTestID("any-open").Text() != "open" {
 		t.Fatalf("expected AnyOpen=true, text=%q", dom.ByTestID("any-open").Text())
 	}
 
@@ -151,40 +151,40 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 		t.Fatal("expected mounted menuitem")
 	}
 	menu0Item0.KeyDown("ArrowRight")
-	if menus[0].Open().Peek() || !menus[1].Open().Peek() || menus[2].Open().Peek() {
-		t.Fatalf("ArrowRight while open: [%v %v %v], want [false true false]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
+	if menus[0].OpenSignal().Peek() || !menus[1].OpenSignal().Peek() || menus[2].OpenSignal().Peek() {
+		t.Fatalf("ArrowRight while open: [%v %v %v], want [false true false]", menus[0].OpenSignal().Peek(), menus[1].OpenSignal().Peek(), menus[2].OpenSignal().Peek())
 	}
-	if mb.ActiveMenu().Peek() != 1 {
-		t.Fatalf("ActiveMenu after ArrowRight open = %d, want 1", mb.ActiveMenu().Peek())
+	if mb.ActiveIndexSignal().Peek() != 1 {
+		t.Fatalf("ActiveMenu after ArrowRight open = %d, want 1", mb.ActiveIndexSignal().Peek())
 	}
 
 	// ArrowRight again opens menu 2, and ArrowRight wraps to menu 0.
 	bar.KeyDown("ArrowRight")
-	if !menus[2].Open().Peek() || menus[1].Open().Peek() {
-		t.Fatalf("expected menu 2 open, got [%v %v %v]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
+	if !menus[2].OpenSignal().Peek() || menus[1].OpenSignal().Peek() {
+		t.Fatalf("expected menu 2 open, got [%v %v %v]", menus[0].OpenSignal().Peek(), menus[1].OpenSignal().Peek(), menus[2].OpenSignal().Peek())
 	}
 	bar.KeyDown("ArrowRight")
-	if !menus[0].Open().Peek() || menus[2].Open().Peek() {
-		t.Fatalf("expected wrap to menu 0 open, got [%v %v %v]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
+	if !menus[0].OpenSignal().Peek() || menus[2].OpenSignal().Peek() {
+		t.Fatalf("expected wrap to menu 0 open, got [%v %v %v]", menus[0].OpenSignal().Peek(), menus[1].OpenSignal().Peek(), menus[2].OpenSignal().Peek())
 	}
 
 	// ArrowLeft while open wraps backward to menu 2.
 	bar.KeyDown("ArrowLeft")
-	if !menus[2].Open().Peek() || menus[0].Open().Peek() {
-		t.Fatalf("expected ArrowLeft wrap to menu 2 open, got [%v %v %v]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
+	if !menus[2].OpenSignal().Peek() || menus[0].OpenSignal().Peek() {
+		t.Fatalf("expected ArrowLeft wrap to menu 2 open, got [%v %v %v]", menus[0].OpenSignal().Peek(), menus[1].OpenSignal().Peek(), menus[2].OpenSignal().Peek())
 	}
 
 	// Clicking another trigger closes the previously open menu and opens the clicked one.
 	trig1.Click()
-	if !menus[1].Open().Peek() || menus[2].Open().Peek() {
-		t.Fatalf("after clicking trig1: [%v %v %v], want [false true false]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
+	if !menus[1].OpenSignal().Peek() || menus[2].OpenSignal().Peek() {
+		t.Fatalf("after clicking trig1: [%v %v %v], want [false true false]", menus[0].OpenSignal().Peek(), menus[1].OpenSignal().Peek(), menus[2].OpenSignal().Peek())
 	}
 
 	// Direct Menu.Show() on sibling menu also closes other menus via reactive coordination.
 	menus[0].Show()
 	dom.Flush()
-	if !menus[0].Open().Peek() || menus[1].Open().Peek() {
-		t.Fatalf("after direct menus[0].Show(): [%v %v %v], want [true false false]", menus[0].Open().Peek(), menus[1].Open().Peek(), menus[2].Open().Peek())
+	if !menus[0].OpenSignal().Peek() || menus[1].OpenSignal().Peek() {
+		t.Fatalf("after direct menus[0].Show(): [%v %v %v], want [true false false]", menus[0].OpenSignal().Peek(), menus[1].OpenSignal().Peek(), menus[2].OpenSignal().Peek())
 	}
 
 	// Home/End while a menu is open are not hijacked by Menubar (returns false).
@@ -196,8 +196,8 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 	menus[2].Show()
 	dom.Flush()
 	bar.KeyDown("Escape")
-	if mb.AnyOpen(rx.Untracked()) || dom.ByTestID("any-open").Text() != "closed" {
-		t.Fatalf("expected all menus closed after Escape, AnyOpen=%v", mb.AnyOpen(rx.Untracked()))
+	if mb.IsAnyOpen(rx.Untracked()) || dom.ByTestID("any-open").Text() != "closed" {
+		t.Fatalf("expected all menus closed after Escape, AnyOpen=%v", mb.IsAnyOpen(rx.Untracked()))
 	}
 	if dom.FocusedID() != menus[2].TriggerID() {
 		t.Fatalf("after Escape focused=%q, want %q", dom.FocusedID(), menus[2].TriggerID())
@@ -206,12 +206,12 @@ func TestMenubarNavigationCoordinationAndEscape(t *testing.T) {
 	// CloseAll closes any open menu programmatically.
 	mb.OpenMenu(1)
 	dom.Flush()
-	if !menus[1].Open().Peek() {
+	if !menus[1].OpenSignal().Peek() {
 		t.Fatal("expected menu 1 open after OpenMenu(1)")
 	}
 	mb.CloseAll()
 	dom.Flush()
-	if mb.AnyOpen(rx.Untracked()) {
+	if mb.IsAnyOpen(rx.Untracked()) {
 		t.Fatal("expected AnyOpen=false after CloseAll()")
 	}
 	// Escape when no menu is open must return false so enclosing widgets (e.g. Dialog) still see it.
@@ -232,28 +232,28 @@ func TestMenubarNoLoopAndEdgeCases(t *testing.T) {
 	})
 
 	mb.HandleKeyDown("ArrowLeft")
-	if mb.ActiveMenu().Peek() != 0 {
-		t.Fatalf("ArrowLeft at 0 with Loop=false: got %d, want 0", mb.ActiveMenu().Peek())
+	if mb.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("ArrowLeft at 0 with Loop=false: got %d, want 0", mb.ActiveIndexSignal().Peek())
 	}
 	mb.HandleKeyDown("ArrowRight")
-	if mb.ActiveMenu().Peek() != 1 {
-		t.Fatalf("ArrowRight to 1: got %d, want 1", mb.ActiveMenu().Peek())
+	if mb.ActiveIndexSignal().Peek() != 1 {
+		t.Fatalf("ArrowRight to 1: got %d, want 1", mb.ActiveIndexSignal().Peek())
 	}
 	mb.HandleKeyDown("ArrowRight")
-	if mb.ActiveMenu().Peek() != 1 {
-		t.Fatalf("ArrowRight at end with Loop=false: got %d, want 1", mb.ActiveMenu().Peek())
+	if mb.ActiveIndexSignal().Peek() != 1 {
+		t.Fatalf("ArrowRight at end with Loop=false: got %d, want 1", mb.ActiveIndexSignal().Peek())
 	}
 
 	// Open clamping with Loop=false.
 	m1.Show()
 	mb.HandleKeyDown("ArrowRight")
-	if !m1.Open().Peek() || m0.Open().Peek() {
+	if !m1.OpenSignal().Peek() || m0.OpenSignal().Peek() {
 		t.Fatal("ArrowRight at end while open with Loop=false should stay on m1")
 	}
 
 	// Empty menubar & out-of-range TriggerWrap do not panic.
 	empty := a11y.NewMenubar(ctx, a11y.MenubarOptions{})
-	if empty.AnyOpen(nil) {
+	if empty.IsAnyOpen(nil) {
 		t.Fatal("empty menubar should not report AnyOpen")
 	}
 	if empty.HandleKeyDown("ArrowRight") {
@@ -330,8 +330,8 @@ func TestListboxRovingFocusDisabledFnSelectionAndTypeahead(t *testing.T) {
 
 	// ArrowDown skips static disabled (1: Apricot) AND reactive disabled (2: Banana) -> lands on 3 (Cherry).
 	opts[0].KeyDown("ArrowDown")
-	if lb.FocusedIndex().Peek() != 3 || dom.FocusedID() != lb.OptionID(3) {
-		t.Fatalf("ArrowDown skip disabled: focusedIdx=%d focusedID=%q, want 3/%q", lb.FocusedIndex().Peek(), dom.FocusedID(), lb.OptionID(3))
+	if lb.FocusedIndexSignal().Peek() != 3 || dom.FocusedID() != lb.OptionID(3) {
+		t.Fatalf("ArrowDown skip disabled: focusedIdx=%d focusedID=%q, want 3/%q", lb.FocusedIndexSignal().Peek(), dom.FocusedID(), lb.OptionID(3))
 	}
 	if v, _ := opts[3].Attr("tabindex"); v != "0" {
 		t.Fatalf("option 3 tabindex = %q, want 0", v)
@@ -342,8 +342,8 @@ func TestListboxRovingFocusDisabledFnSelectionAndTypeahead(t *testing.T) {
 
 	// Enter selects focused option (Cherry).
 	opts[3].KeyDown("Enter")
-	if lb.Selected().Peek() != "cherry" {
-		t.Fatalf("Selected after Enter = %q, want cherry", lb.Selected().Peek())
+	if lb.SelectedSignal().Peek() != "cherry" {
+		t.Fatalf("Selected after Enter = %q, want cherry", lb.SelectedSignal().Peek())
 	}
 	if v, _ := opts[3].Attr("aria-selected"); v != "true" {
 		t.Fatalf("option 3 aria-selected = %q, want true", v)
@@ -356,24 +356,24 @@ func TestListboxRovingFocusDisabledFnSelectionAndTypeahead(t *testing.T) {
 		t.Fatalf("option 2 aria-disabled after enable = %q, want false", v)
 	}
 	opts[3].KeyDown("ArrowUp")
-	if lb.FocusedIndex().Peek() != 2 || dom.FocusedID() != lb.OptionID(2) {
-		t.Fatalf("ArrowUp to newly enabled option: focusedIdx=%d focusedID=%q, want 2/%q", lb.FocusedIndex().Peek(), dom.FocusedID(), lb.OptionID(2))
+	if lb.FocusedIndexSignal().Peek() != 2 || dom.FocusedID() != lb.OptionID(2) {
+		t.Fatalf("ArrowUp to newly enabled option: focusedIdx=%d focusedID=%q, want 2/%q", lb.FocusedIndexSignal().Peek(), dom.FocusedID(), lb.OptionID(2))
 	}
 
 	// Space selects Banana.
 	opts[2].KeyDown(" ")
-	if lb.Selected().Peek() != "banana" {
-		t.Fatalf("Selected after Space = %q, want banana", lb.Selected().Peek())
+	if lb.SelectedSignal().Peek() != "banana" {
+		t.Fatalf("Selected after Space = %q, want banana", lb.SelectedSignal().Peek())
 	}
 
 	// Typeahead 'c' cycles Cherry (3) -> Coconut (4) -> Cherry (3), moving real DOM focus.
 	opts[2].KeyDown("c")
-	if lb.FocusedIndex().Peek() != 3 || dom.FocusedID() != lb.OptionID(3) {
-		t.Fatalf("typeahead 'c' #1: focusedIdx=%d focusedID=%q, want 3/%q", lb.FocusedIndex().Peek(), dom.FocusedID(), lb.OptionID(3))
+	if lb.FocusedIndexSignal().Peek() != 3 || dom.FocusedID() != lb.OptionID(3) {
+		t.Fatalf("typeahead 'c' #1: focusedIdx=%d focusedID=%q, want 3/%q", lb.FocusedIndexSignal().Peek(), dom.FocusedID(), lb.OptionID(3))
 	}
 	opts[3].KeyDown("C")
-	if lb.FocusedIndex().Peek() != 4 || dom.FocusedID() != lb.OptionID(4) {
-		t.Fatalf("typeahead 'C' #2: focusedIdx=%d focusedID=%q, want 4/%q", lb.FocusedIndex().Peek(), dom.FocusedID(), lb.OptionID(4))
+	if lb.FocusedIndexSignal().Peek() != 4 || dom.FocusedID() != lb.OptionID(4) {
+		t.Fatalf("typeahead 'C' #2: focusedIdx=%d focusedID=%q, want 4/%q", lb.FocusedIndexSignal().Peek(), dom.FocusedID(), lb.OptionID(4))
 	}
 
 	// Disable Banana again -> typeahead 'b' must not match, and click / SelectValue on disabled is ignored.
@@ -384,31 +384,31 @@ func TestListboxRovingFocusDisabledFnSelectionAndTypeahead(t *testing.T) {
 	}
 	opts[2].Click()
 	lb.SelectValue("apricot")
-	if lb.Selected().Peek() != "banana" {
-		t.Fatalf("disabled click/SelectValue mutated selection to %q", lb.Selected().Peek())
+	if lb.SelectedSignal().Peek() != "banana" {
+		t.Fatalf("disabled click/SelectValue mutated selection to %q", lb.SelectedSignal().Peek())
 	}
 
 	// Home / End move real DOM focus to first / last enabled options.
 	opts[4].KeyDown("Home")
-	if lb.FocusedIndex().Peek() != 0 || dom.FocusedID() != "opt-apple" {
-		t.Fatalf("Home: focusedIdx=%d focusedID=%q, want 0/opt-apple", lb.FocusedIndex().Peek(), dom.FocusedID())
+	if lb.FocusedIndexSignal().Peek() != 0 || dom.FocusedID() != "opt-apple" {
+		t.Fatalf("Home: focusedIdx=%d focusedID=%q, want 0/opt-apple", lb.FocusedIndexSignal().Peek(), dom.FocusedID())
 	}
 	opts[0].KeyDown("End")
-	if lb.FocusedIndex().Peek() != 4 || dom.FocusedID() != lb.OptionID(4) {
-		t.Fatalf("End: focusedIdx=%d focusedID=%q, want 4/%q", lb.FocusedIndex().Peek(), dom.FocusedID(), lb.OptionID(4))
+	if lb.FocusedIndexSignal().Peek() != 4 || dom.FocusedID() != lb.OptionID(4) {
+		t.Fatalf("End: focusedIdx=%d focusedID=%q, want 4/%q", lb.FocusedIndexSignal().Peek(), dom.FocusedID(), lb.OptionID(4))
 	}
 
 	// Click enabled option selects & focuses it.
 	opts[0].Click()
-	if lb.Selected().Peek() != "apple" || dom.FocusedID() != "opt-apple" {
-		t.Fatalf("after click Apple: selected=%q focusedID=%q", lb.Selected().Peek(), dom.FocusedID())
+	if lb.SelectedSignal().Peek() != "apple" || dom.FocusedID() != "opt-apple" {
+		t.Fatalf("after click Apple: selected=%q focusedID=%q", lb.SelectedSignal().Peek(), dom.FocusedID())
 	}
 
 	// SelectValue selects enabled option programmatically.
 	lb.SelectValue("coconut")
 	dom.Flush()
-	if lb.Selected().Peek() != "coconut" || lb.FocusedIndex().Peek() != 4 {
-		t.Fatalf("after SelectValue(coconut): selected=%q focusedIdx=%d", lb.Selected().Peek(), lb.FocusedIndex().Peek())
+	if lb.SelectedSignal().Peek() != "coconut" || lb.FocusedIndexSignal().Peek() != 4 {
+		t.Fatalf("after SelectValue(coconut): selected=%q focusedIdx=%d", lb.SelectedSignal().Peek(), lb.FocusedIndexSignal().Peek())
 	}
 
 	wantChanges := []string{"cherry", "banana", "apple", "coconut"}
@@ -442,39 +442,39 @@ func TestListboxHorizontalNoLoopAndInitialValue(t *testing.T) {
 	if v, _ := box.Attr("aria-orientation"); v != "horizontal" {
 		t.Fatalf("aria-orientation = %q, want horizontal", v)
 	}
-	if lb.Selected().Peek() != "m" || lb.FocusedIndex().Peek() != 1 {
-		t.Fatalf("initial state: selected=%q focused=%d, want m/1", lb.Selected().Peek(), lb.FocusedIndex().Peek())
+	if lb.SelectedSignal().Peek() != "m" || lb.FocusedIndexSignal().Peek() != 1 {
+		t.Fatalf("initial state: selected=%q focused=%d, want m/1", lb.SelectedSignal().Peek(), lb.FocusedIndexSignal().Peek())
 	}
 
 	opts := dom.QueryAll("option")
 	opts[1].KeyDown("ArrowRight")
-	if dom.FocusedID() != "sz-l" || lb.FocusedIndex().Peek() != 2 {
-		t.Fatalf("ArrowRight: focusedID=%q idx=%d, want sz-l/2", dom.FocusedID(), lb.FocusedIndex().Peek())
+	if dom.FocusedID() != "sz-l" || lb.FocusedIndexSignal().Peek() != 2 {
+		t.Fatalf("ArrowRight: focusedID=%q idx=%d, want sz-l/2", dom.FocusedID(), lb.FocusedIndexSignal().Peek())
 	}
 	// Clamped at end when Loop=false.
 	opts[2].KeyDown("ArrowRight")
-	if dom.FocusedID() != "sz-l" || lb.FocusedIndex().Peek() != 2 {
-		t.Fatalf("ArrowRight clamp: focusedID=%q idx=%d, want sz-l/2", dom.FocusedID(), lb.FocusedIndex().Peek())
+	if dom.FocusedID() != "sz-l" || lb.FocusedIndexSignal().Peek() != 2 {
+		t.Fatalf("ArrowRight clamp: focusedID=%q idx=%d, want sz-l/2", dom.FocusedID(), lb.FocusedIndexSignal().Peek())
 	}
 	opts[2].KeyDown("ArrowLeft")
-	if dom.FocusedID() != "sz-m" || lb.FocusedIndex().Peek() != 1 {
-		t.Fatalf("ArrowLeft: focusedID=%q idx=%d, want sz-m/1", dom.FocusedID(), lb.FocusedIndex().Peek())
+	if dom.FocusedID() != "sz-m" || lb.FocusedIndexSignal().Peek() != 1 {
+		t.Fatalf("ArrowLeft: focusedID=%q idx=%d, want sz-m/1", dom.FocusedID(), lb.FocusedIndexSignal().Peek())
 	}
 	// ArrowDown/ArrowUp also work when Orientation is zero-value/horizontal.
 	opts[1].KeyDown("ArrowUp")
-	if dom.FocusedID() != "sz-s" || lb.FocusedIndex().Peek() != 0 {
-		t.Fatalf("ArrowUp: focusedID=%q idx=%d, want sz-s/0", dom.FocusedID(), lb.FocusedIndex().Peek())
+	if dom.FocusedID() != "sz-s" || lb.FocusedIndexSignal().Peek() != 0 {
+		t.Fatalf("ArrowUp: focusedID=%q idx=%d, want sz-s/0", dom.FocusedID(), lb.FocusedIndexSignal().Peek())
 	}
 
-	// Edge cases: empty listbox & out-of-range OptionAttrs.
+	// Edge cases: empty listbox & out-of-range Option.
 	ctx, root := rx.NewRootContext(context.Background())
 	defer root.Dispose()
 	empty := a11y.NewListbox(ctx, a11y.ListboxOptions{})
-	if empty.FocusedIndex().Peek() != -1 {
-		t.Fatalf("empty listbox FocusedIndex = %d, want -1", empty.FocusedIndex().Peek())
+	if empty.FocusedIndexSignal().Peek() != -1 {
+		t.Fatalf("empty listbox FocusedIndex = %d, want -1", empty.FocusedIndexSignal().Peek())
 	}
-	if empty.OptionAttrs(0) != nil || lb.OptionAttrs(-1) != nil {
-		t.Fatal("out-of-range OptionAttrs should return nil")
+	if empty.Option(0) != nil || lb.Option(-1) != nil {
+		t.Fatal("out-of-range Option should return nil")
 	}
 }
 
@@ -529,8 +529,8 @@ func TestToolbarHorizontalVerticalRovingFocusAndComposition(t *testing.T) {
 
 		// ArrowRight moves real DOM focus and updates tabindex.
 		b0.KeyDown("ArrowRight")
-		if dom.FocusedID() != "btn-italic" || tb.FocusedIndex().Peek() != 1 {
-			t.Fatalf("ArrowRight #1: focusedID=%q idx=%d, want btn-italic/1", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "btn-italic" || tb.FocusedIndexSignal().Peek() != 1 {
+			t.Fatalf("ArrowRight #1: focusedID=%q idx=%d, want btn-italic/1", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 		if v, _ := b1.Attr("tabindex"); v != "0" {
 			t.Fatalf("b1 tabindex after ArrowRight = %q, want 0", v)
@@ -541,20 +541,20 @@ func TestToolbarHorizontalVerticalRovingFocusAndComposition(t *testing.T) {
 
 		// End -> btn-underline; ArrowRight wraps -> btn-bold; ArrowLeft wraps -> btn-underline; Home -> btn-bold.
 		b1.KeyDown("End")
-		if dom.FocusedID() != "btn-underline" || tb.FocusedIndex().Peek() != 2 {
-			t.Fatalf("End: focusedID=%q idx=%d, want btn-underline/2", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "btn-underline" || tb.FocusedIndexSignal().Peek() != 2 {
+			t.Fatalf("End: focusedID=%q idx=%d, want btn-underline/2", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 		b2.KeyDown("ArrowRight")
-		if dom.FocusedID() != "btn-bold" || tb.FocusedIndex().Peek() != 0 {
-			t.Fatalf("ArrowRight wrap: focusedID=%q idx=%d, want btn-bold/0", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "btn-bold" || tb.FocusedIndexSignal().Peek() != 0 {
+			t.Fatalf("ArrowRight wrap: focusedID=%q idx=%d, want btn-bold/0", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 		b0.KeyDown("ArrowLeft")
-		if dom.FocusedID() != "btn-underline" || tb.FocusedIndex().Peek() != 2 {
-			t.Fatalf("ArrowLeft wrap: focusedID=%q idx=%d, want btn-underline/2", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "btn-underline" || tb.FocusedIndexSignal().Peek() != 2 {
+			t.Fatalf("ArrowLeft wrap: focusedID=%q idx=%d, want btn-underline/2", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 		b2.KeyDown("Home")
-		if dom.FocusedID() != "btn-bold" || tb.FocusedIndex().Peek() != 0 {
-			t.Fatalf("Home: focusedID=%q idx=%d, want btn-bold/0", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "btn-bold" || tb.FocusedIndexSignal().Peek() != 0 {
+			t.Fatalf("Home: focusedID=%q idx=%d, want btn-bold/0", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 	})
 
@@ -587,32 +587,32 @@ func TestToolbarHorizontalVerticalRovingFocusAndComposition(t *testing.T) {
 
 		// ArrowUp at 0 clamps to 0.
 		b0.KeyDown("ArrowUp")
-		if dom.FocusedID() != "v-0" || tb.FocusedIndex().Peek() != 0 {
-			t.Fatalf("ArrowUp clamp: focusedID=%q idx=%d, want v-0/0", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "v-0" || tb.FocusedIndexSignal().Peek() != 0 {
+			t.Fatalf("ArrowUp clamp: focusedID=%q idx=%d, want v-0/0", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 		// ArrowDown moves to 1, then End to 2, then ArrowDown clamps at 2.
 		b0.KeyDown("ArrowDown")
-		if dom.FocusedID() != "v-1" || tb.FocusedIndex().Peek() != 1 {
-			t.Fatalf("ArrowDown: focusedID=%q idx=%d, want v-1/1", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "v-1" || tb.FocusedIndexSignal().Peek() != 1 {
+			t.Fatalf("ArrowDown: focusedID=%q idx=%d, want v-1/1", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 		b2.KeyDown("End")
-		if dom.FocusedID() != "v-2" || tb.FocusedIndex().Peek() != 2 {
-			t.Fatalf("End: focusedID=%q idx=%d, want v-2/2", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "v-2" || tb.FocusedIndexSignal().Peek() != 2 {
+			t.Fatalf("End: focusedID=%q idx=%d, want v-2/2", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 		b2.KeyDown("ArrowDown")
-		if dom.FocusedID() != "v-2" || tb.FocusedIndex().Peek() != 2 {
-			t.Fatalf("ArrowDown clamp: focusedID=%q idx=%d, want v-2/2", dom.FocusedID(), tb.FocusedIndex().Peek())
+		if dom.FocusedID() != "v-2" || tb.FocusedIndexSignal().Peek() != 2 {
+			t.Fatalf("ArrowDown clamp: focusedID=%q idx=%d, want v-2/2", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 		}
 
-		// Empty / negative count & out-of-range ItemAttrs do not panic.
+		// Empty / negative count & out-of-range Item do not panic.
 		ctx, root := rx.NewRootContext(context.Background())
 		defer root.Dispose()
 		empty := a11y.NewToolbar(ctx, a11y.ToolbarOptions{Count: -1})
-		if empty.FocusedIndex().Peek() != -1 || empty.HandleKeyDown("ArrowRight") {
+		if empty.FocusedIndexSignal().Peek() != -1 || empty.HandleKeyDown("ArrowRight") {
 			t.Fatal("empty toolbar should have FocusedIndex=-1 and ignore keys")
 		}
-		if empty.ItemAttrs(0) != nil || tb.ItemAttrs(-1) != nil || tb.ItemAttrs(3) != nil {
-			t.Fatal("out-of-range ItemAttrs should return nil")
+		if empty.Item(0) != nil || tb.Item(-1) != nil || tb.Item(3) != nil {
+			t.Fatal("out-of-range Item should return nil")
 		}
 	})
 }
@@ -637,7 +637,7 @@ func TestMenubarNestedInDialogEscapePropagation(t *testing.T) {
 			h.Div(
 				mb.Bar(),
 				h.Button(menu.Trigger(), mb.TriggerWrap(0), h.TestID("mb-trig"), h.T("File")),
-				h.If(menu.Open().Get, func(_ context.Context) h.Node {
+				h.If(menu.IsOpen, func(_ context.Context) h.Node {
 					return h.Div(
 						menu.Menu(),
 						h.Button(menu.Item(0), h.TestID("mb-item"), h.T("Action")),
@@ -649,22 +649,22 @@ func TestMenubarNestedInDialogEscapePropagation(t *testing.T) {
 
 	// Open menu inside dialog.
 	dom.ByTestID("mb-trig").KeyDown("ArrowDown")
-	if !menu.Open().Peek() || !dlg.Open().Peek() {
-		t.Fatalf("expected menu and dialog both open: menu=%v dlg=%v", menu.Open().Peek(), dlg.Open().Peek())
+	if !menu.OpenSignal().Peek() || !dlg.OpenSignal().Peek() {
+		t.Fatalf("expected menu and dialog both open: menu=%v dlg=%v", menu.OpenSignal().Peek(), dlg.OpenSignal().Peek())
 	}
 
 	// First Escape from inside the open menu closes ONLY the menu; dialog remains open!
 	dom.ByTestID("mb-item").KeyDown("Escape")
-	if menu.Open().Peek() {
+	if menu.OpenSignal().Peek() {
 		t.Fatal("expected menu closed on first Escape")
 	}
-	if !dlg.Open().Peek() {
+	if !dlg.OpenSignal().Peek() {
 		t.Fatal("enclosing dialog must stay open when inner menu handled Escape")
 	}
 
 	// Second Escape from the closed menubar trigger is NOT swallowed by Menubar, so dialog closes!
 	dom.ByTestID("mb-trig").KeyDown("Escape")
-	if dlg.Open().Peek() {
+	if dlg.OpenSignal().Peek() {
 		t.Fatal("expected enclosing dialog to close on second Escape when no menu is open")
 	}
 }
@@ -692,8 +692,8 @@ func TestListboxRetainsTabStopWhenFocusedOptionBecomesDisabled(t *testing.T) {
 
 	opts := dom.QueryAll("option")
 	opts[0].KeyDown("ArrowDown")
-	if lb.FocusedIndex().Peek() != 1 {
-		t.Fatalf("focused = %d, want 1", lb.FocusedIndex().Peek())
+	if lb.FocusedIndexSignal().Peek() != 1 {
+		t.Fatalf("focused = %d, want 1", lb.FocusedIndexSignal().Peek())
 	}
 	if v, _ := opts[1].Attr("tabindex"); v != "0" {
 		t.Fatalf("opt 1 tabindex = %q, want 0", v)
@@ -739,8 +739,8 @@ func TestToolbarDisabledSkippingAndReactiveTabStop(t *testing.T) {
 	})
 
 	// Initial focus skips statically disabled index 0 -> starts at 1.
-	if tb.FocusedIndex().Peek() != 1 {
-		t.Fatalf("initial focused = %d, want 1", tb.FocusedIndex().Peek())
+	if tb.FocusedIndexSignal().Peek() != 1 {
+		t.Fatalf("initial focused = %d, want 1", tb.FocusedIndexSignal().Peek())
 	}
 	b0 := dom.ByRole("button", "Cut")
 	b1 := dom.ByRole("button", "Copy")
@@ -759,8 +759,8 @@ func TestToolbarDisabledSkippingAndReactiveTabStop(t *testing.T) {
 
 	// ArrowRight moves to 2 (Paste).
 	b1.KeyDown("ArrowRight")
-	if dom.FocusedID() != "tb-2" || tb.FocusedIndex().Peek() != 2 {
-		t.Fatalf("ArrowRight to 2: focused=%q idx=%d", dom.FocusedID(), tb.FocusedIndex().Peek())
+	if dom.FocusedID() != "tb-2" || tb.FocusedIndexSignal().Peek() != 2 {
+		t.Fatalf("ArrowRight to 2: focused=%q idx=%d", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 	}
 
 	// Reactively disable item 2 -> tabindex="0" falls back to first enabled item (1)!
@@ -778,12 +778,12 @@ func TestToolbarDisabledSkippingAndReactiveTabStop(t *testing.T) {
 
 	// ArrowRight from 1 skips reactively disabled 2 -> lands on 3 (Undo).
 	b1.KeyDown("ArrowRight")
-	if dom.FocusedID() != "tb-3" || tb.FocusedIndex().Peek() != 3 {
-		t.Fatalf("ArrowRight skip disabled 2: focused=%q idx=%d, want tb-3/3", dom.FocusedID(), tb.FocusedIndex().Peek())
+	if dom.FocusedID() != "tb-3" || tb.FocusedIndexSignal().Peek() != 3 {
+		t.Fatalf("ArrowRight skip disabled 2: focused=%q idx=%d, want tb-3/3", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 	}
 	// ArrowRight wraps past disabled 0 -> lands on 1 (Copy).
 	b3.KeyDown("ArrowRight")
-	if dom.FocusedID() != "tb-1" || tb.FocusedIndex().Peek() != 1 {
-		t.Fatalf("ArrowRight wrap skip disabled 0: focused=%q idx=%d, want tb-1/1", dom.FocusedID(), tb.FocusedIndex().Peek())
+	if dom.FocusedID() != "tb-1" || tb.FocusedIndexSignal().Peek() != 1 {
+		t.Fatalf("ArrowRight wrap skip disabled 0: focused=%q idx=%d, want tb-1/1", dom.FocusedID(), tb.FocusedIndexSignal().Peek())
 	}
 }

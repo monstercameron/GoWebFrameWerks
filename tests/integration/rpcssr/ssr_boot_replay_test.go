@@ -47,10 +47,10 @@ func TestSSRBootReplayQueryNotRefetchedOnHydrate(t *testing.T) {
 		mux := router.New()
 		mux.Handle("/users/{id}", router.Loaded(
 			func(ctx context.Context, rc *router.Context) (profileDTO, error) {
-				return getProfile.Call(ctx, rc.PathValue("id"))
+				return getProfile.Call(ctx, rc.PeekPathValue("id"))
 			},
 			func(_ context.Context, _ *router.Context, data rx.Read[profileDTO]) h.Node {
-				return h.Div(h.Attr("data-testid", "name"), h.BindText(func(tr *rx.Track) string {
+				return h.Div(h.Attr("data-testid", "name"), h.Text(func(tr *rx.Track) string {
 					return data.Get(tr).Name
 				}))
 			},
@@ -85,7 +85,7 @@ func TestSSRBootReplayQueryNotRefetchedOnHydrate(t *testing.T) {
 		mux := router.New()
 		mux.Handle("/users/{id}", router.Loaded(
 			func(ctx context.Context, rc *router.Context) (profileDTO, error) {
-				return getProfile.Call(ctx, rc.PathValue("id"))
+				return getProfile.Call(ctx, rc.PeekPathValue("id"))
 			},
 			func(_ context.Context, _ *router.Context, data rx.Read[profileDTO]) h.Node {
 				return h.Div(h.Attr("data-testid", "name"), h.T(data.Peek().Name))
@@ -165,7 +165,7 @@ func TestSSRBootReplayQueryNotRefetchedOnHydrate(t *testing.T) {
 
 		mux := router.New()
 		mux.Handle("/res/{id}", func(ctx context.Context, rc *router.Context) h.Node {
-			id := rc.PathValue("id")
+			id := rc.PeekPathValue("id")
 			res := getProfile.Resource(
 				ctx,
 				func(*rx.Track) string { return id },
@@ -211,7 +211,7 @@ func TestSSRBootReplayQueryNotRefetchedOnHydrate(t *testing.T) {
 
 		mux := router.New()
 		mux.Handle("/stream-res/{id}", func(ctx context.Context, rc *router.Context) h.Node {
-			id := rc.PathValue("id")
+			id := rc.PeekPathValue("id")
 			res := getProfile.Resource(
 				ctx,
 				func(*rx.Track) string { return id },

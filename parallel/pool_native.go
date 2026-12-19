@@ -138,9 +138,9 @@ func (p *Pool) WorkerCount() int {
 	return n
 }
 
-// UsingWebWorkers reports whether the pool is backed by real browser Web Workers.
+// IsUsingWebWorkers reports whether the pool is backed by real browser Web Workers.
 // On native Go builds this always returns false.
-func (p *Pool) UsingWebWorkers() bool {
+func (p *Pool) IsUsingWebWorkers() bool {
 	return false
 }
 
@@ -149,9 +149,9 @@ func (p *Pool) Size() int {
 	return p.WorkerCount()
 }
 
-// FallbackActive reports whether the pool fell back to single-threaded execution.
+// IsFallbackActive reports whether the pool fell back to single-threaded execution.
 // Native Go pools run on multi-core OS goroutines, so this returns false unless p is nil.
-func (p *Pool) FallbackActive() bool {
+func (p *Pool) IsFallbackActive() bool {
 	if p == nil {
 		return true
 	}
@@ -161,8 +161,8 @@ func (p *Pool) FallbackActive() bool {
 	return false
 }
 
-// FallbackSignal returns a reactive getter reflecting FallbackActive().
-func (p *Pool) FallbackSignal() rx.Getter[bool] {
+// fallbackSignalGetter returns a reactive getter reflecting IsFallbackActive().
+func (p *Pool) fallbackSignalGetter() rx.Getter[bool] {
 	if p == nil || p.fallbackSig == nil {
 		return func(_ *rx.Track) bool { return true }
 	}

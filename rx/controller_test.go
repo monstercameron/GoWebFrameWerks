@@ -154,15 +154,15 @@ func TestAsyncTaskControllerSuccessErrorAndCancel(t *testing.T) {
 		return "ok", nil
 	}))
 
-	if task.Loading(Untracked()) || task.Err(Untracked()) != nil || task.Value(Untracked()) != "" {
+	if task.IsLoading(Untracked()) || task.Err(Untracked()) != nil || task.Get(Untracked()) != "" {
 		t.Fatalf("expected idle initial state")
 	}
 
 	task.Run()
 	waitChan(t, done)
-	waitUntil(t, func() bool { return !task.Loading(Untracked()) })
+	waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
 
-	if got := task.Value(Untracked()); got != "ok" {
+	if got := task.Get(Untracked()); got != "ok" {
 		t.Fatalf("got value %q, want %q", got, "ok")
 	}
 	if err := task.Err(Untracked()); err != nil {
@@ -172,7 +172,7 @@ func TestAsyncTaskControllerSuccessErrorAndCancel(t *testing.T) {
 	shouldFail.Store(true)
 	task.Run()
 	waitChan(t, done)
-	waitUntil(t, func() bool { return !task.Loading(Untracked()) })
+	waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
 
 	if !errors.Is(task.Err(Untracked()), boom) {
 		t.Fatalf("expected boom error, got %v", task.Err(Untracked()))
@@ -193,17 +193,17 @@ func TestAsyncTaskControllerAutoCancelsOnDisconnect(t *testing.T) {
 
 	task.Run()
 	waitChan(t, started)
-	if !task.Loading(Untracked()) {
+	if !task.IsLoading(Untracked()) {
 		t.Fatalf("expected Loading=true while task is running")
 	}
 
 	owner.Dispose()
 	waitChan(t, cancelled)
-	if task.Loading(Untracked()) {
+	if task.IsLoading(Untracked()) {
 		t.Fatalf("expected Loading=false after Owner.Dispose")
 	}
-	if task.Value(Untracked()) != 0 {
-		t.Fatalf("expected cancelled run not to overwrite Value, got %d", task.Value(Untracked()))
+	if task.Get(Untracked()) != 0 {
+		t.Fatalf("expected cancelled run not to overwrite Value, got %d", task.Get(Untracked()))
 	}
 }
 
@@ -234,9 +234,9 @@ func TestAsyncTaskControllerManualCancelAndSupersede(t *testing.T) {
 	task.Run()
 	waitChan(t, firstCancelled)
 	waitChan(t, secondDone)
-	waitUntil(t, func() bool { return !task.Loading(Untracked()) })
+	waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
 
-	if got := task.Value(Untracked()); got != "fresh" {
+	if got := task.Get(Untracked()); got != "fresh" {
 		t.Fatalf("got %q, want %q", got, "fresh")
 	}
 }

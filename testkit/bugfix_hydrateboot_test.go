@@ -23,7 +23,7 @@ func TestBugfixHydrateBootBindsI18nBundle(t *testing.T) {
 		bundle.AddMessages("fr", map[string]string{"greet": "Bonjour"})
 		mux := router.New()
 		mux.Handle("/{locale}/p", func(ctx context.Context, _ *router.Context) h.Node {
-			return h.Span(h.TestID("greet"), h.BindText(i18n.BindT(ctx, "greet")))
+			return h.Span(h.TestID("greet"), h.Text(i18n.BindT(ctx, "greet")))
 		})
 		return app.New(mux, app.WithBuildHash("bugfix-hydrateboot-i18n"), app.WithI18n(i18n.Config{
 			DefaultLocale: "en",

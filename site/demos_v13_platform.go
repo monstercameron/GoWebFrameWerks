@@ -73,7 +73,7 @@ func renderDemo14Platform(ctx context.Context) h.Node {
 	ts := virtual.NewTableSort("due", virtual.SortAsc)
 	pager := virtual.NewPaginator(ctx, virtual.PaginatorOptions{PageSize: 8, TotalItems: func(*rx.Track) int { return len(rows) }})
 	order := rx.NewMemo(ctx, func(t *rx.Track) string {
-		st := ts.State().Get(t)
+		st := ts.State(t)
 		idx := make([]int, len(rows))
 		for i := range idx {
 			idx[i] = i
@@ -116,7 +116,7 @@ func renderDemo14Platform(ctx context.Context) h.Node {
 	cols := [][2]string{{"name", "Instrument"}, {"kind", "Kind"}, {"dev", "Deviation"}, {"due", "Due in"}}
 	head := []h.Item{}
 	for _, c := range cols {
-		head = append(head, h.Th(sortThStyle, ts.HeaderAttrs(c[0]), h.Attr("scope", "col"), h.T(c[1])))
+		head = append(head, h.Th(sortThStyle, ts.Header(c[0]), h.Attr("scope", "col"), h.T(c[1])))
 	}
 	body := []h.Item{
 		// One listener on the tbody handles every row (h.Delegate).

@@ -59,24 +59,24 @@ func (cm *ContextMenu) TriggerID() string { return cm.menu.TriggerID() }
 // ItemID returns the deterministic element ID for menuitem idx.
 func (cm *ContextMenu) ItemID(idx int) string { return cm.menu.ItemID(idx) }
 
-// Open returns a reactive getter reporting whether the context menu is open.
-func (cm *ContextMenu) Open() rx.Getter[bool] {
+// openGetter returns a reactive getter reporting whether the context menu is open.
+func (cm *ContextMenu) openGetter() rx.Getter[bool] {
 	return cm.menu.open.Get
 }
 
-// Position returns a reactive getter yielding the popup anchor coordinates.
-func (cm *ContextMenu) Position() rx.Getter[Point] {
-	return cm.position.Get
+// Position returns the popup anchor coordinates.
+func (cm *ContextMenu) Position(t *rx.Track) Point {
+	return cm.position.Get(t)
 }
 
-// ActiveIndex returns a reactive getter for the currently active menuitem index.
-func (cm *ContextMenu) ActiveIndex() rx.Getter[int] {
-	return cm.menu.activeIndex.Get
+// ActiveIndex returns the currently active menuitem index.
+func (cm *ContextMenu) ActiveIndex(t *rx.Track) int {
+	return cm.menu.activeIndex.Get(t)
 }
 
-// OpenAt records viewport coordinates (x, y), opens the context menu, and
+// ShowAt records viewport coordinates (x, y), opens the context menu, and
 // focuses the first enabled menu item after commit.
-func (cm *ContextMenu) OpenAt(x, y float64) {
+func (cm *ContextMenu) ShowAt(x, y float64) {
 	cm.position.Set(Point{X: x, Y: y})
 	cm.menu.openAt(cm.menu.firstEnabled())
 }
@@ -104,7 +104,7 @@ func (cm *ContextMenu) openAtTriggerRect() {
 		x = rect.Left
 		y = rect.Bottom
 	}
-	cm.OpenAt(x, y)
+	cm.ShowAt(x, y)
 }
 
 // HandleTriggerKey processes keyboard shortcuts on the context menu trigger
@@ -126,10 +126,10 @@ func (cm *ContextMenu) HandleTriggerKey(key string, shift bool) bool {
 	}
 }
 
-// TriggerItem returns a single composable h.Item wiring WAI-ARIA attributes,
+// Trigger returns a single composable h.Item wiring WAI-ARIA attributes,
 // trigger ElRef binding, right-click contextmenu interception, and Shift+F10 /
 // ContextMenu keyboard invocation onto the trigger surface.
-func (cm *ContextMenu) TriggerItem() h.Item {
+func (cm *ContextMenu) Trigger() h.Item {
 	return h.Group(
 		h.ID(cm.menu.triggerID),
 		h.Ref(cm.menu.triggerRef),
@@ -143,7 +143,7 @@ func (cm *ContextMenu) TriggerItem() h.Item {
 				return
 			}
 			e.PreventDefault()
-			cm.OpenAt(e.ClientX(), e.ClientY())
+			cm.ShowAt(e.ClientX(), e.ClientY())
 		}),
 		h.OnKeyDown(func(e h.Event) {
 			if e.DefaultPrevented() || hasKeyModifier(e) {
@@ -156,10 +156,10 @@ func (cm *ContextMenu) TriggerItem() h.Item {
 	)
 }
 
-// MenuItem returns a single composable h.Item wiring WAI-ARIA menu role,
+// List returns a single composable h.Item wiring WAI-ARIA menu role,
 // keyboard navigation, Escape focus restoration, and outside-click dismissal
 // onto the popup menu container.
-func (cm *ContextMenu) MenuItem() h.Item {
+func (cm *ContextMenu) List() h.Item {
 	return h.Group(
 		h.ID(cm.menu.menuID),
 		h.Role("menu"),
@@ -183,11 +183,11 @@ func (cm *ContextMenu) MenuItem() h.Item {
 	)
 }
 
-// ItemAttrs returns a single composable h.Item wiring WAI-ARIA menuitem
+// Item returns a single composable h.Item wiring WAI-ARIA menuitem
 // attributes, roving tabindex, and pointer handlers for menuitem idx.
-func (cm *ContextMenu) ItemAttrs(idx int) h.Item {
+func (cm *ContextMenu) Item(idx int) h.Item {
 	if idx < 0 || idx >= len(cm.menu.items) {
 		return nil
 	}
-	return h.Group(cm.menu.ItemAttrs(idx)...)
+	return h.Group(cm.menu.Item(idx))
 }

@@ -56,7 +56,7 @@ func buildBootFuzzApp() *app.App {
 		msg := rx.New("ok")
 		return h.Div(
 			h.Attr("data-testid", "boot-root"),
-			h.P(h.BindText(msg.Get)),
+			h.P(h.Text(msg.Get)),
 		)
 	})
 	return app.New(mux, app.WithBuildHash("boot-fuzz-1"))

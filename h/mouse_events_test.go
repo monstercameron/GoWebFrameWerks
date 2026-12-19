@@ -145,16 +145,16 @@ func TestRightClickAndDblClickHelpers(t *testing.T) {
 		t.Fatalf("RightClick called = %d, want 1", rightCalled)
 	}
 
-	rcZeroAllow := h.RightClick(func() {}, h.AllowDefault(), h.Capture()).(view.EventHandler)
+	rcZeroAllow := h.OnRightClick(func(h.Event) {}, h.AllowDefault(), h.Capture()).(view.EventHandler)
 	if rcZeroAllow.Prevent || !rcZeroAllow.Capture {
-		t.Fatalf("RightClick(AllowDefault, Capture) = %+v, want Prevent=false Capture=true", rcZeroAllow)
+		t.Fatalf("OnRightClick(AllowDefault, Capture) = %+v, want Prevent=false Capture=true", rcZeroAllow)
 	}
 
-	// DblClick zero-arg helper attaches dblclick without Prevent by default and supports options
+	// DblClick is the zero-argument helper; OnDblClick takes the event and options.
 	dblCalled := 0
-	dbl := h.DblClick(func() { dblCalled++ }, h.Stop(), h.Debounce(25*time.Millisecond)).(view.EventHandler)
+	dbl := h.OnDblClick(func(h.Event) { dblCalled++ }, h.Stop(), h.Debounce(25*time.Millisecond)).(view.EventHandler)
 	if dbl.Event != "dblclick" || dbl.Prevent || !dbl.Stop || dbl.Debounce != 25*time.Millisecond {
-		t.Fatalf("DblClick = %+v, unexpected", dbl)
+		t.Fatalf("OnDblClick = %+v, unexpected", dbl)
 	}
 	dbl.Fn(view.EventData{Type: "dblclick", Detail: 2})
 	if dblCalled != 1 {

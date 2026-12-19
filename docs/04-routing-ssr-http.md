@@ -56,11 +56,11 @@ func buildApp() *app.App {
 			"/items/{id}",
 			router.Loaded(
 				func(_ context.Context, rc *router.Context) (Item, error) {
-					return Item{ID: rc.PathValue("id"), Sort: rc.Query("sort")}, nil
+					return Item{ID: rc.PeekPathValue("id"), Sort: rc.PeekQuery("sort")}, nil
 				},
 				func(_ context.Context, _ *router.Context, data rx.Read[Item]) h.Node {
 					return h.Article(
-						h.H1(h.BindText(func(t *rx.Track) string { return "Item " + data.Get(t).ID })),
+						h.H1(h.Text(func(t *rx.Track) string { return "Item " + data.Get(t).ID })),
 					)
 				},
 			),
@@ -75,7 +75,7 @@ func buildApp() *app.App {
 					return h.H1(h.T("Admin Panel"))
 				},
 				router.WithGuard(func(_ context.Context, rc *router.Context) router.GuardResult {
-					if rc.Query("role") != "admin" {
+					if rc.PeekQuery("role") != "admin" {
 						return router.SafeLocalRedirect("/login", "/", 302)
 					}
 					return router.Allow()
@@ -103,7 +103,7 @@ func rootLayout(ctx context.Context, _ *router.Context, outlet h.Node) h.Node {
 
 - **Guard results:** `router.Allow()`, `router.Deny(err)` (if `err` implements `HTTPStatus() int`, SSR responds with that exact HTTP status), `router.SafeLocalRedirect(target, fallback, status)` (prevents open redirects), and `router.ExternalRedirect(rawURL, status)`. Cyclic redirects stop at depth 8 with `FW-ROUTER-REDIRECT-LOOP`.
 - **Unsaved changes guard:** Register `router.OnBeforeLeave(ctx, func(to router.Location) bool { ... })` inside a component to prompt before leaving.
-- **Reactive links, lookup & params:** Retrieve the active `*router.Context` anywhere in a component subtree with `router.From(ctx)`. Use `router.Link(href, items...)`, `router.IsActive(ctx, "/items", false)`, `rc.PathValueSignal("id")`, `rc.QuerySignal("sort")`, `rc.Navigate("/next", router.WithReplace())`, `rc.SetQuery("sort", "desc")`, `rc.Back()`, and `rc.Forward()`.
+- **Reactive links, lookup & params:** Retrieve the active `*router.Context` anywhere in a component subtree with `router.From(ctx)`. Use `router.Link(href, items...)`, `router.Active(ctx, "/items", false)`, `rx.At(rc.PathValue, "id")`, `rx.At(rc.Query, "sort")`, `rc.Navigate("/next", router.WithReplace())`, `rc.SetQuery("sort", "desc")`, `rc.Back()`, and `rc.Forward()`.
 - **Component lifecycle:** `router.Page` and `router.LoadedPage` wrap structs implementing `router.Component` (`Render(ctx) h.Node`), preserving component instances cleanly with `router.KeepAlive()`.
 - **Multi-binary route splitting:** Use `router.LazyBinary(cfg)`, `router.PrefetchBinary(wasmURL)`, and `router.WriteHandoff` / `router.ConsumeHandoff` (guarded by `router.ValidateLazyBinaryURL`) to transition cleanly into standalone split `.wasm` binaries while preserving session handoff state (see [13 — Performance & Scaling Playbook](13-performance-and-scaling-playbook.md)).
 

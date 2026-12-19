@@ -31,11 +31,11 @@ func TestBugfixIssue19FloatAdapterRejectsNonFinite(t *testing.T) {
 			score := validate.RegisterField(f, "score", profileScoreLens)
 			adapter := validate.FloatFieldAdapter(score)
 
-			adapter.Value().Set(tc.input)
+			adapter.Set(tc.input)
 			if got := f.Peek().Score; got != 4.5 {
 				t.Fatalf("stored Score after %q: got %v, want 4.5", tc.input, got)
 			}
-			if got := adapter.Error().Peek(); got == "" {
+			if got := adapter.Error(rx.Untracked()); got == "" {
 				t.Fatalf("adapter Error after %q: got empty, want a parse error", tc.input)
 			}
 		})

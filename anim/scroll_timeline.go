@@ -149,12 +149,12 @@ func (st *ScrollTimeline) evalProgress(pos float64) float64 {
 	return raw
 }
 
-// Progress returns a reactive getter for the eased timeline progress.
-func (st *ScrollTimeline) Progress() rx.Getter[float64] {
+// Progress returns the eased timeline progress.
+func (st *ScrollTimeline) Progress(t *rx.Track) float64 {
 	if st == nil || st.progressGet == nil {
-		return func(_ *rx.Track) float64 { return 0 }
+		return 0
 	}
-	return st.progressGet
+	return st.progressGet(t)
 }
 
 // Range returns a reactive getter interpolating linearly between from and to
@@ -163,7 +163,7 @@ func (st *ScrollTimeline) Range(ctx context.Context, from, to float64) rx.Getter
 	if st == nil || !isFinite(from) || !isFinite(to) {
 		return func(_ *rx.Track) float64 { return 0 }
 	}
-	progress := st.Progress()
+	progress := st.Progress
 	delta := to - from
 	compute := func(t *rx.Track) float64 {
 		p := progress(t)
@@ -200,7 +200,7 @@ func (st *ScrollTimeline) Keyframes(ctx context.Context, stops []ScrollStop) rx.
 		return func(_ *rx.Track) float64 { return v }
 	}
 
-	progress := st.Progress()
+	progress := st.Progress
 	compute := func(t *rx.Track) float64 {
 		p := progress(t)
 		return evalKeyframes(p, sorted)

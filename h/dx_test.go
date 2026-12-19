@@ -159,7 +159,7 @@ func TestBindFieldFieldErrorAndTypedFormEndToEnd(t *testing.T) {
 	formEl := h.Form(
 		h.Submit(tf.Submit(ctx, func(_ context.Context, v testSignup) error {
 			submitCount++
-			if !tf.Submitting().Peek() {
+			if !tf.IsSubmitting(rx.Untracked()) {
 				t.Error("expected Submitting()==true during submit callback")
 			}
 			gotSubmitted = v
@@ -252,7 +252,7 @@ func TestBindFieldFieldErrorAndTypedFormEndToEnd(t *testing.T) {
 
 	// Typing valid email via BindValueItem clears error and updates Dirty() + Store.
 	bindVal.Write("taken@example.com")
-	if !tf.Dirty().Peek() {
+	if !tf.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = false after input write, want true")
 	}
 	if got := bindVal.Read(rx.Untracked()); got != "taken@example.com" {
@@ -273,7 +273,7 @@ func TestBindFieldFieldErrorAndTypedFormEndToEnd(t *testing.T) {
 	if gotSubmitted.Email != "taken@example.com" || gotSubmitted.Age != 21 || gotSubmitted.Score != 3.5 {
 		t.Fatalf("gotSubmitted = %+v", gotSubmitted)
 	}
-	if tf.Submitting().Peek() {
+	if tf.IsSubmitting(rx.Untracked()) {
 		t.Fatal("Submitting() = true after submit returned, want false")
 	}
 	if got := errText.Eval(rx.Untracked()); got != "email taken" {
@@ -295,22 +295,16 @@ func TestDXTextFieldTextForEachAndEach(t *testing.T) {
 		t.Fatalf("Text() = %q, want %q", got, "hello")
 	}
 
-	// FieldText
+	// Text over a projection of one field
 	type user struct{ Name string }
 	u := rx.New(user{Name: "Alice"})
-	if _, ok := h.FieldText[user](nil, func(x user) string { return x.Name }).(view.NoneNode); !ok {
-		t.Fatal("FieldText(nil, ...) want view.NoneNode")
-	}
-	if _, ok := h.FieldText(u, nil).(view.NoneNode); !ok {
-		t.Fatal("FieldText(u, nil) want view.NoneNode")
-	}
-	ft := h.FieldText(u, func(x user) string { return x.Name }).(*view.BindTextNode)
+	ft := h.Text(rx.View(u.Get, func(x user) string { return x.Name })).(*view.BindTextNode)
 	if got := ft.Eval(rx.Untracked()); got != "Alice" {
-		t.Fatalf("FieldText() = %q, want %q", got, "Alice")
+		t.Fatalf("Text(View) got %q, want %q", got, "Alice")
 	}
 	u.Set(user{Name: "Bob"})
 	if got := ft.Eval(rx.Untracked()); got != "Bob" {
-		t.Fatalf("FieldText() after update = %q, want %q", got, "Bob")
+		t.Fatalf("Text(View) after update got %q, want %q", got, "Bob")
 	}
 
 	// ForEach
@@ -319,7 +313,7 @@ func TestDXTextFieldTextForEachAndEach(t *testing.T) {
 	}
 	kl := rx.NewKeyedList([]string{"one", "two"}, func(s string) string { return s })
 	fe := h.ForEach(kl, func(_ context.Context, item rx.Read[string]) h.Node {
-		return h.TextOf(item)
+		return h.Text(item.Get)
 	}).(*view.ForNode)
 	rows := fe.Rows(rx.Untracked())
 	if len(rows) != 2 || rows[0].Key != "one" || rows[1].Key != "two" {
@@ -331,11 +325,11 @@ func TestDXTextFieldTextForEachAndEach(t *testing.T) {
 	}
 
 	// Each
-	if _, ok := h.Each[string](nil, func(context.Context, string) h.Node { return h.None() }).(view.NoneNode); !ok {
-		t.Fatal("Each(nil, ...) want view.NoneNode")
+	if _, ok := h.ForValues[string](nil, func(context.Context, string) h.Node { return h.None() }).(view.NoneNode); !ok {
+		t.Fatal("ForValues(nil, ...) want view.NoneNode")
 	}
 	items := rx.NewEqual([]string{"a", "b"}, nil)
-	eachNode := h.Each(items.Get, func(_ context.Context, s string) h.Node {
+	eachNode := h.ForValues(items.Get, func(_ context.Context, s string) h.Node {
 		return h.T(s)
 	}).(*view.ForNode)
 	firstRows := eachNode.Rows(rx.Untracked())

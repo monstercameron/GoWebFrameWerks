@@ -72,7 +72,7 @@ func playable(node h.Node) h.Node {
 // anim.SpringSignal, through a CSS variable.
 func springMeter(label string, reading rx.Getter[string], pct rx.Getter[float64]) h.Node {
 	return h.Div(colTightStyle,
-		h.Div(rowBetweenStyle, el("span", softStyle, label), h.Span(mutedStyle, h.BindText(reading))),
+		h.Div(rowBetweenStyle, el("span", softStyle, label), h.Span(mutedStyle, h.Text(reading))),
 		h.Div(meterTrackStyle, h.Role("progressbar"), h.Aria("label", label),
 			h.BindAttr("aria-valuenow", func(t *rx.Track) string { return strconv.Itoa(int(pct(t))) }),
 			h.Div(meterFillStyle, css.BindPercent("--meter", pct))),

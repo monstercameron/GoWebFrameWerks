@@ -55,7 +55,7 @@ func TestNewStepperAllDisabled(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			st := NewStepper(ctx, StepperOptions{Steps: tc.steps, InitialStep: tc.initialStep})
-			if got := st.Active().Peek(); got != tc.wantActive {
+			if got := st.ActiveIndexSignal().Peek(); got != tc.wantActive {
 				t.Errorf("Active() got %d, want %d", got, tc.wantActive)
 			}
 		})

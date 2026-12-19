@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/validate"
 )
 
@@ -20,12 +21,12 @@ func bugfixIssue19Check[N validate.Ordered](t *testing.T, initial N, wantInitial
 		validate.Field("v", func(r bugfixIssue19Row[N]) N { return r.V }, validate.Range[N](0, 100, "range")),
 	)
 	form := validate.NewForm(context.Background(), bugfixIssue19Row[N]{V: initial}, schema)
-	if got := form.FieldValue("v").Peek(); got != wantInitial {
+	if got := form.FieldValue(rx.Untracked(), "v"); got != wantInitial {
 		t.Fatalf("initial string: got %q, want %q", got, wantInitial)
 	}
 	form.SetField("v", input)
 	if got := form.Validate(); got != wantValid {
-		t.Fatalf("Validate after input %q: got %v, want %v (error %q)", input, got, wantValid, form.FieldError("v").Peek())
+		t.Fatalf("Validate after input %q: got %v, want %v (error %q)", input, got, wantValid, form.FieldError(rx.Untracked(), "v"))
 	}
 }
 
@@ -95,16 +96,16 @@ func TestBugfixIssue19NumberFieldNamedTypes(t *testing.T) {
 			if got := form.Validate(); got != tc.wantValid {
 				t.Fatalf("Validate: got %v, want %v", got, tc.wantValid)
 			}
-			if got := form.FieldError(tc.field).Peek(); got != tc.wantErr {
+			if got := form.FieldError(rx.Untracked(), tc.field); got != tc.wantErr {
 				t.Fatalf("FieldError(%q): got %q, want %q", tc.field, got, tc.wantErr)
 			}
 		})
 	}
 	form := validate.NewForm(context.Background(), initial, schema)
-	if got := form.FieldValue("age").Peek(); got != "30" {
+	if got := form.FieldValue(rx.Untracked(), "age"); got != "30" {
 		t.Fatalf("initial age string: got %q, want %q", got, "30")
 	}
-	if got := form.FieldValue("ratio").Peek(); got != "0.25" {
+	if got := form.FieldValue(rx.Untracked(), "ratio"); got != "0.25" {
 		t.Fatalf("initial ratio string: got %q, want %q", got, "0.25")
 	}
 }

@@ -318,7 +318,7 @@ func buildFixtureApp(opts fixtureOptions) *app.App {
 			func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
 				return h.Main(
 					h.Data("testid", "feed-page"),
-					h.P(h.Data("testid", "feed-val"), h.BindText(data.Get)),
+					h.P(h.Data("testid", "feed-val"), h.Text(data.Get)),
 				)
 			},
 		))
@@ -398,7 +398,7 @@ func buildFixtureApp(opts fixtureOptions) *app.App {
 					return h.P(h.Data("testid", "board-banner"), h.T("Active"))
 				}),
 				h.Ul(h.For(items, func(_ context.Context, s rx.Read[string], _ rx.Read[int]) h.Node {
-					return h.Li(h.BindText(s.Get))
+					return h.Li(h.Text(s.Get))
 				})),
 			)
 		})
@@ -410,7 +410,7 @@ func buildFixtureApp(opts fixtureOptions) *app.App {
 		outer.Handle("/photo/{id}", func(_ context.Context, rc *router.Context) h.Node {
 			id := ""
 			if rc != nil {
-				id = rc.PathValue("id")
+				id = rc.PeekPathValue("id")
 			}
 			return h.Main(
 				h.Data("testid", "photo-page"),

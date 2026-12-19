@@ -85,13 +85,13 @@ func TestCoverReconcileFastPathsAndSubscribers(t *testing.T) {
 
 	// Update with zero subscribers on row 3.
 	_ = rx.ReconcileEqual(ctx, list, []row{{id: 3, val: "c2"}, {id: 1, val: "a2"}, {id: 2, val: "b2"}}, eqFn)
-	if got, ok := list.PeekKey(3); !ok || got.val != "c2" {
+	if got, ok := list.Peek(3); !ok || got.val != "c2" {
 		t.Fatalf("row 3 = (%+v, %v), want (c2, true)", got, ok)
 	}
 
 	// KeyedList Set / All / Prepend / InsertAt / MoveKey / Swap / Clear coverage.
 	list.SetAll([]row{{id: 10, val: "x"}, {id: 20, val: "y"}})
-	list.Set(1, row{id: 20, val: "y2"})
+	list.SetAt(1, row{id: 20, val: "y2"})
 	list.Prepend(row{id: 5, val: "p"})
 	list.InsertAt(2, row{id: 15, val: "m"})
 	list.MoveKey(5, 3)
@@ -108,13 +108,13 @@ func TestCoverReconcileFastPathsAndSubscribers(t *testing.T) {
 func TestCoverAsyncMemoNilAndSuspenseBoundary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var nilMemo *rx.AsyncMemo[string]
-		if v, ready, err := nilMemo.Get(rx.Untracked()); v != "" || ready || err != nil {
+		if v, ready, err := nilMemo.Result(rx.Untracked()); v != "" || ready || err != nil {
 			t.Fatalf("nilMemo.Get = (%q, %v, %v), want zero", v, ready, err)
 		}
-		if nilMemo.Value(rx.Untracked()) != "" || nilMemo.Peek() != "" {
+		if nilMemo.Get(rx.Untracked()) != "" || nilMemo.Peek() != "" {
 			t.Fatal("nilMemo.Value/Peek non-empty")
 		}
-		if nilMemo.Ready(rx.Untracked()) || nilMemo.Loading(rx.Untracked()) || nilMemo.PendingInitial(rx.Untracked()) {
+		if nilMemo.IsReady(rx.Untracked()) || nilMemo.IsLoading(rx.Untracked()) || nilMemo.IsPendingInitial(rx.Untracked()) {
 			t.Fatal("nilMemo bool states returned true")
 		}
 		if nilMemo.Err(rx.Untracked()) != nil {
@@ -145,15 +145,15 @@ func TestCoverAsyncMemoNilAndSuspenseBoundary(t *testing.T) {
 			<-gate
 			return "", wantErr
 		})
-		if !am.PendingInitial(rx.Untracked()) || !am.Loading(rx.Untracked()) || sb.PendingCount(rx.Untracked()) != 1 {
+		if !am.IsPendingInitial(rx.Untracked()) || !am.IsLoading(rx.Untracked()) || sb.PendingCount(rx.Untracked()) != 1 {
 			t.Fatalf("pending state mismatch: pendingInitial=%v loading=%v sb=%d",
-				am.PendingInitial(rx.Untracked()), am.Loading(rx.Untracked()), sb.PeekPending())
+				am.IsPendingInitial(rx.Untracked()), am.IsLoading(rx.Untracked()), sb.PeekPending())
 		}
 		close(gate)
 		synctest.Wait()
-		if !errors.Is(am.Err(rx.Untracked()), wantErr) || am.Loading(rx.Untracked()) || sb.PeekPending() != 0 {
+		if !errors.Is(am.Err(rx.Untracked()), wantErr) || am.IsLoading(rx.Untracked()) || sb.PeekPending() != 0 {
 			t.Fatalf("settled error state: err=%v loading=%v sb=%d",
-				am.Err(rx.Untracked()), am.Loading(rx.Untracked()), sb.PeekPending())
+				am.Err(rx.Untracked()), am.IsLoading(rx.Untracked()), sb.PeekPending())
 		}
 		assertNoGoroutineLeaks(t)
 	})
@@ -169,14 +169,14 @@ func TestCoverAutoSaveDebounceEqualAndErrorPaths(t *testing.T) {
 		var errSeen error
 		failNext := true
 
-		ctrl := rx.AutoSave(ctx, src.Get, func(_ context.Context, v string) error {
+		ctrl := rx.AutoSave(ctx, src.Get, 30*time.Millisecond, func(_ context.Context, v string) error {
 			saveCalls++
 			if failNext {
 				failNext = false
 				return errors.New("save failed")
 			}
 			return nil
-		}, 30*time.Millisecond, rx.AutoSaveOptions[string]{
+		}, rx.AutoSaveOptions[string]{
 			Equal:   func(a, b string) bool { return a == b },
 			OnError: func(err error) { errSeen = err },
 		})
@@ -186,29 +186,29 @@ func TestCoverAutoSaveDebounceEqualAndErrorPaths(t *testing.T) {
 		src.Set("base")
 		time.Sleep(40 * time.Millisecond)
 		synctest.Wait()
-		if saveCalls != 0 || ctrl.Status().Peek() != rx.AutoSaveIdle || ctrl.Dirty()(rx.Untracked()) {
-			t.Fatalf("equal-to-baseline: calls=%d status=%v dirty=%v", saveCalls, ctrl.Status().Peek(), ctrl.Dirty()(rx.Untracked()))
+		if saveCalls != 0 || ctrl.Status(rx.Untracked()) != rx.AutoSaveIdle || ctrl.IsDirty(rx.Untracked()) {
+			t.Fatalf("equal-to-baseline: calls=%d status=%v dirty=%v", saveCalls, ctrl.Status(rx.Untracked()), ctrl.IsDirty(rx.Untracked()))
 		}
 
 		// Real change triggers error on debounce fire, then Flush retries cleanly.
 		src.Set("dirty")
 		time.Sleep(40 * time.Millisecond)
 		synctest.Wait()
-		if saveCalls != 1 || errSeen == nil || ctrl.Status().Peek() != rx.AutoSaveError {
-			t.Fatalf("after failed save: calls=%d err=%v status=%v", saveCalls, errSeen, ctrl.Status().Peek())
+		if saveCalls != 1 || errSeen == nil || ctrl.Status(rx.Untracked()) != rx.AutoSaveError {
+			t.Fatalf("after failed save: calls=%d err=%v status=%v", saveCalls, errSeen, ctrl.Status(rx.Untracked()))
 		}
 
 		ctrl.Flush()
-		if saveCalls != 2 || ctrl.Status().Peek() != rx.AutoSaveSaved || ctrl.Dirty()(rx.Untracked()) {
-			t.Fatalf("after retry Flush: calls=%d status=%v dirty=%v", saveCalls, ctrl.Status().Peek(), ctrl.Dirty()(rx.Untracked()))
+		if saveCalls != 2 || ctrl.Status(rx.Untracked()) != rx.AutoSaveSaved || ctrl.IsDirty(rx.Untracked()) {
+			t.Fatalf("after retry Flush: calls=%d status=%v dirty=%v", saveCalls, ctrl.Status(rx.Untracked()), ctrl.IsDirty(rx.Untracked()))
 		}
 
 		// No-owner AutoSave uses explicit SaveNow without reactive watcher.
 		noOwnerCalls := 0
-		noOwner := rx.AutoSave(nil, func(*rx.Track) string { return "snap" }, func(context.Context, string) error {
+		noOwner := rx.AutoSave(nil, func(*rx.Track) string { return "snap" }, -1, func(context.Context, string) error {
 			noOwnerCalls++
 			return nil
-		}, -1)
+		})
 		noOwner.SaveNow()
 		if noOwnerCalls != 1 {
 			t.Fatalf("no-owner SaveNow calls = %d, want 1", noOwnerCalls)
@@ -299,7 +299,7 @@ func TestCoverReconcileGeneralDupKeyCompReuseAndContextGuards(t *testing.T) {
 			t.Fatalf("general dup key panic = (%v, %v, %v), want %s", raw, ok, code, errcode.RXDupKey)
 		}
 		// Existing keys and indices must remain intact after rollback.
-		if got, ok := list.PeekKey(2); !ok || got.val != "b" {
+		if got, ok := list.Peek(2); !ok || got.val != "b" {
 			t.Fatalf("key 2 after rollback = (%+v, %v), want ({2 b}, true)", got, ok)
 		}
 		if got := list.IndexOf(rx.Untracked(), 2); got != 1 {
@@ -343,7 +343,7 @@ func TestCoverReconcileGeneralDupKeyCompReuseAndContextGuards(t *testing.T) {
 		ctx, root := rx.NewRootContext(context.Background())
 		defer root.Dispose()
 		base := rx.New(10)
-		opt := rx.Optimistic(ctx, base, func(cur, delta int) int { return cur + delta })
+		opt := rx.Optimistic(ctx, base.Get, func(cur, delta int) int { return cur + delta })
 		commit, rollback := opt.Add(5)
 		if got, want := opt.Peek(), 15; got != want {
 			t.Fatalf("optimistic Peek = %d, want %d", got, want)
@@ -414,11 +414,11 @@ func TestCoverReconcileGeneralDupKeyCompReuseAndContextGuards(t *testing.T) {
 	t.Run("deferred_equal_persist_bag_and_after_commit", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			// DeferredEqual guards: nil src, ownerless ctx, disposed owner, custom eq skip.
-			if got := rx.DeferredEqual[int](context.Background(), nil, nil).Peek(); got != 0 {
+			if got := rx.DeferredEqual[int](context.Background(), nil, nil)(rx.Untracked()); got != 0 {
 				t.Fatalf("DeferredEqual(nil src) = %d, want 0", got)
 			}
 			src := rx.New(5)
-			if got := rx.DeferredEqual(context.Background(), src.Get, nil).Peek(); got != 5 {
+			if got := rx.DeferredEqual(context.Background(), src.Get, nil)(rx.Untracked()); got != 5 {
 				t.Fatalf("DeferredEqual(no owner) = %d, want 5", got)
 			}
 			ctx, root := rx.NewRootContext(context.Background())
@@ -428,20 +428,20 @@ func TestCoverReconcileGeneralDupKeyCompReuseAndContextGuards(t *testing.T) {
 				return (a % 2) == (b % 2)
 			})
 			rx.WatchSync(ctx, func(tr *rx.Track) {
-				_ = def.Get(tr)
+				_ = def(tr)
 				eqRuns++
 			})
 			// Same parity (5 -> 7) is suppressed by eq without scheduling.
 			src.Set(7)
 			synctest.Wait()
-			if eqRuns != 1 || def.Peek() != 5 {
-				t.Fatalf("DeferredEqual eq skip: runs=%d val=%d, want (1, 5)", eqRuns, def.Peek())
+			if eqRuns != 1 || def(rx.Untracked()) != 5 {
+				t.Fatalf("DeferredEqual eq skip: runs=%d val=%d, want (1, 5)", eqRuns, def(rx.Untracked()))
 			}
 			// Different parity (7 -> 8) commits on next async tick.
 			src.Set(8)
 			synctest.Wait()
-			if def.Peek() != 8 {
-				t.Fatalf("DeferredEqual committed = %d, want 8", def.Peek())
+			if def(rx.Untracked()) != 8 {
+				t.Fatalf("DeferredEqual committed = %d, want 8", def(rx.Untracked()))
 			}
 
 			// PersistBag nil/empty/WithPersistBag(nil, ...) and round-trip EncodeWire/DecodeWire.

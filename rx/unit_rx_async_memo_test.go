@@ -17,7 +17,7 @@ func TestUnitRxAsyncSuspenseBoundaryEdgeCases(t *testing.T) {
 		if got := nilSB.PendingCount(rx.Untracked()); got != 0 {
 			t.Fatalf("nil PendingCount got %d, want 0", got)
 		}
-		if got := nilSB.Pending(rx.Untracked()); got {
+		if got := nilSB.IsPending(rx.Untracked()); got {
 			t.Fatalf("nil Pending got %v, want false", got)
 		}
 		if got := nilSB.PeekPending(); got != 0 {
@@ -80,7 +80,7 @@ func TestUnitRxAsyncSuspenseBoundaryEdgeCases(t *testing.T) {
 
 			// Nil fetch does not increment boundary.
 			nilAM := rx.NewAsyncMemo[int](sbCtx, nil)
-			if nilAM.PendingInitial(rx.Untracked()) {
+			if nilAM.IsPendingInitial(rx.Untracked()) {
 				t.Fatal("nil-fetch AsyncMemo PendingInitial got true, want false")
 			}
 
@@ -107,7 +107,7 @@ func TestUnitRxAsyncSuspenseBoundaryEdgeCases(t *testing.T) {
 			if got := sb.PeekPending(); got != 0 {
 				t.Fatalf("after panic PeekPending got %d, want 0", got)
 			}
-			if sb.Pending(rx.Untracked()) {
+			if sb.IsPending(rx.Untracked()) {
 				t.Fatal("Pending got true, want false")
 			}
 		})
@@ -160,23 +160,23 @@ func TestUnitRxAsyncSuspenseBoundaryEdgeCases(t *testing.T) {
 func TestUnitRxAsyncMemoNilAndGuards(t *testing.T) {
 	t.Run("nil receiver is safe across all methods", func(t *testing.T) {
 		var am *rx.AsyncMemo[string]
-		v, ready, err := am.Get(rx.Untracked())
+		v, ready, err := am.Result(rx.Untracked())
 		if v != "" || ready || err != nil {
 			t.Fatalf("nil Get got (%q, %v, %v), want (\"\", false, nil)", v, ready, err)
 		}
-		if got := am.Value(rx.Untracked()); got != "" {
+		if got := am.Get(rx.Untracked()); got != "" {
 			t.Fatalf("nil Value got %q, want \"\"", got)
 		}
 		if got := am.Peek(); got != "" {
 			t.Fatalf("nil Peek got %q, want \"\"", got)
 		}
-		if got := am.Ready(rx.Untracked()); got {
+		if got := am.IsReady(rx.Untracked()); got {
 			t.Fatalf("nil Ready got %v, want false", got)
 		}
-		if got := am.Loading(rx.Untracked()); got {
+		if got := am.IsLoading(rx.Untracked()); got {
 			t.Fatalf("nil Loading got %v, want false", got)
 		}
-		if got := am.PendingInitial(rx.Untracked()); got {
+		if got := am.IsPendingInitial(rx.Untracked()); got {
 			t.Fatalf("nil PendingInitial got %v, want false", got)
 		}
 		if got := am.Err(rx.Untracked()); got != nil {
@@ -215,7 +215,7 @@ func TestUnitRxAsyncMemoNilAndGuards(t *testing.T) {
 			if got := sb.PeekPending(); got != 0 {
 				t.Fatalf("suspense count got %d, want 0", got)
 			}
-			if am.PendingInitial(rx.Untracked()) || am.Loading(rx.Untracked()) || am.Ready(rx.Untracked()) {
+			if am.IsPendingInitial(rx.Untracked()) || am.IsLoading(rx.Untracked()) || am.IsReady(rx.Untracked()) {
 				t.Fatal("dead AsyncMemo should have PendingInitial=false Loading=false Ready=false")
 			}
 
@@ -321,14 +321,14 @@ func TestUnitRxAsyncMemoLifecycleCancellationAndDynamicDeps(t *testing.T) {
 					id.Set(2)
 					synctest.Wait()
 
-					if val, ready, err := am.Get(rx.Untracked()); !ready || err != nil || val != "winner-2" {
+					if val, ready, err := am.Result(rx.Untracked()); !ready || err != nil || val != "winner-2" {
 						t.Fatalf("winner Get got (%q, %v, %v), want (\"winner-2\", true, nil)", val, ready, err)
 					}
 
 					close(gate1)
 					synctest.Wait()
 
-					if val, ready, err := am.Get(rx.Untracked()); !ready || err != nil || val != "winner-2" {
+					if val, ready, err := am.Result(rx.Untracked()); !ready || err != nil || val != "winner-2" {
 						t.Fatalf("after stale completion Get got (%q, %v, %v), want (\"winner-2\", true, nil)", val, ready, err)
 					}
 					if got := reported.Load(); got != 0 {
@@ -427,12 +427,12 @@ func TestUnitRxAsyncMemoLifecycleCancellationAndDynamicDeps(t *testing.T) {
 					am.Refetch()
 					synctest.Wait()
 
-					val, ready, err := am.Get(rx.Untracked())
+					val, ready, err := am.Result(rx.Untracked())
 					if ready != tc.wantReady || val != tc.wantVal || !errors.Is(err, boom) {
 						t.Fatalf("Get got (%q, %v, %v), want (%q, %v, %v)",
 							val, ready, err, tc.wantVal, tc.wantReady, boom)
 					}
-					if am.Loading(rx.Untracked()) || am.PendingInitial(rx.Untracked()) {
+					if am.IsLoading(rx.Untracked()) || am.IsPendingInitial(rx.Untracked()) {
 						t.Fatal("expected Loading=false and PendingInitial=false after error")
 					}
 				})

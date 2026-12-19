@@ -525,7 +525,7 @@ func rootLayout(_ context.Context, rc *router.Context, outlet h.Node) h.Node {
 							return "dark"
 						})
 					}),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if theme.Get(t) == "dark" {
 							return "Theme: Dark"
 						}
@@ -557,7 +557,7 @@ func loginPage(ctx context.Context, rc *router.Context) h.Node {
 			statusMsg.Set(err.Error())
 			return
 		}
-		if out, ok := loginAct.Value(t); ok && out.User.Username != "" {
+		if out, ok := loginAct.Data(t); ok && out.User.Username != "" {
 			statusMsg.Set("Signed in as " + out.User.DisplayName)
 			if rc != nil && !rpc.IsSSR(ctx) {
 				go rc.Navigate("/")
@@ -605,7 +605,7 @@ func loginPage(ctx context.Context, rc *router.Context) h.Node {
 				h.Input(
 					inputStyle,
 					css.When(
-						func(t *rx.Track) bool { return form.FieldError("username").Get(t) != "" },
+						func(t *rx.Track) bool { return form.FieldError(t, "username") != "" },
 						css.BorderColor("var(--danger)"),
 						css.Bg("var(--danger-bg)"),
 					),
@@ -616,25 +616,25 @@ func loginPage(ctx context.Context, rc *router.Context) h.Node {
 					h.BindValue(usernameSig),
 					h.Aria("describedby", userErrID),
 					h.BindAttr("aria-invalid", func(t *rx.Track) string {
-						if form.FieldError("username").Get(t) != "" {
+						if form.FieldError(t, "username") != "" {
 							return "true"
 						}
 						return "false"
 					}),
 					h.OnInput(func(_ h.Event) {
 						form.SetField("username", usernameSig.Peek())
-						if form.FieldTouched("username").Peek() {
+						if form.IsFieldTouched(rx.Untracked(), "username") {
 							form.Validate()
 						}
 					}),
 				),
-				h.If(func(t *rx.Track) bool { return form.FieldError("username").Get(t) != "" }, func(_ context.Context) h.Node {
+				h.If(func(t *rx.Track) bool { return form.FieldError(t, "username") != "" }, func(_ context.Context) h.Node {
 					return h.P(
 						fieldErrorStyle,
 						h.ID(userErrID),
 						h.Role("alert"),
 						h.TestID("login-error-username"),
-						h.BindText(func(t *rx.Track) string { return form.FieldError("username").Get(t) }),
+						h.Text(func(t *rx.Track) string { return form.FieldError(t, "username") }),
 					)
 				}),
 			),
@@ -644,7 +644,7 @@ func loginPage(ctx context.Context, rc *router.Context) h.Node {
 				h.Input(
 					inputStyle,
 					css.When(
-						func(t *rx.Track) bool { return form.FieldError("password").Get(t) != "" },
+						func(t *rx.Track) bool { return form.FieldError(t, "password") != "" },
 						css.BorderColor("var(--danger)"),
 						css.Bg("var(--danger-bg)"),
 					),
@@ -655,25 +655,25 @@ func loginPage(ctx context.Context, rc *router.Context) h.Node {
 					h.BindValue(passwordSig),
 					h.Aria("describedby", passErrID),
 					h.BindAttr("aria-invalid", func(t *rx.Track) string {
-						if form.FieldError("password").Get(t) != "" {
+						if form.FieldError(t, "password") != "" {
 							return "true"
 						}
 						return "false"
 					}),
 					h.OnInput(func(_ h.Event) {
 						form.SetField("password", passwordSig.Peek())
-						if form.FieldTouched("password").Peek() {
+						if form.IsFieldTouched(rx.Untracked(), "password") {
 							form.Validate()
 						}
 					}),
 				),
-				h.If(func(t *rx.Track) bool { return form.FieldError("password").Get(t) != "" }, func(_ context.Context) h.Node {
+				h.If(func(t *rx.Track) bool { return form.FieldError(t, "password") != "" }, func(_ context.Context) h.Node {
 					return h.P(
 						fieldErrorStyle,
 						h.ID(passErrID),
 						h.Role("alert"),
 						h.TestID("login-error-password"),
-						h.BindText(func(t *rx.Track) string { return form.FieldError("password").Get(t) }),
+						h.Text(func(t *rx.Track) string { return form.FieldError(t, "password") }),
 					)
 				}),
 			),
@@ -683,21 +683,21 @@ func loginPage(ctx context.Context, rc *router.Context) h.Node {
 					h.Role("status"),
 					h.TestID("login-status"),
 					css.When(
-						func(t *rx.Track) bool { return loginAct.Err(t) != nil || !form.Valid(t) },
+						func(t *rx.Track) bool { return loginAct.Err(t) != nil || !form.IsValid(t) },
 						css.Bg("var(--danger-bg)"),
 						css.Color("var(--danger)"),
 						css.BorderColor("var(--danger-border)"),
 					),
-					h.BindText(statusMsg.Get),
+					h.Text(statusMsg.Get),
 				)
 			}),
 			h.Button(
 				primaryBtnStyle,
 				h.Type("submit"),
 				h.TestID("login-submit"),
-				h.DisabledIf(loginAct.Pending),
-				h.BindText(func(t *rx.Track) string {
-					if loginAct.Pending(t) {
+				h.DisabledIf(loginAct.IsPending),
+				h.Text(func(t *rx.Track) string {
+					if loginAct.IsPending(t) {
 						return "Signing in..."
 					}
 					return "Sign In"
@@ -752,7 +752,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 	// Keep filteredList synchronized whenever taskList or the active filter tab changes.
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		all := taskList.All(t)
-		activeTab := tabs.Active().Get(t)
+		activeTab := tabs.ActiveIndex(t)
 		filteredList.SetAll(filterTasksByTab(all, activeTab))
 	})
 
@@ -803,9 +803,9 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 			bannerMsg.Set("Create failed: " + err.Error())
 			return
 		}
-		if out, ok := createAct.Value(t); ok && out.Task.ID != "" && out.Task.ID != lastCreatedID {
+		if out, ok := createAct.Data(t); ok && out.Task.ID != "" && out.Task.ID != lastCreatedID {
 			lastCreatedID = out.Task.ID
-			if _, exists := taskList.PeekKey(out.Task.ID); !exists {
+			if _, exists := taskList.Peek(out.Task.ID); !exists {
 				taskList.Prepend(out.Task)
 			}
 			titleSig.Set("")
@@ -826,7 +826,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 			bannerMsg.Set("Update failed: " + err.Error())
 			return
 		}
-		if out, ok := updateAct.Value(t); ok && out.Task.ID != "" {
+		if out, ok := updateAct.Data(t); ok && out.Task.ID != "" {
 			sig := out.Task.ID + "|" + out.Task.Status + "|" + out.Task.Title + "|" + out.Task.UpdatedAt
 			if sig != lastUpdatedSig {
 				lastUpdatedSig = sig
@@ -846,7 +846,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 			bannerMsg.Set("Delete failed: " + err.Error())
 			return
 		}
-		if out, ok := deleteAct.Value(t); ok && out.DeletedID != "" && out.DeletedID != lastDeletedID {
+		if out, ok := deleteAct.Data(t); ok && out.DeletedID != "" && out.DeletedID != lastDeletedID {
 			lastDeletedID = out.DeletedID
 			taskList.RemoveKey(out.DeletedID)
 			bannerIsErr.Set(false)
@@ -855,7 +855,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 	})
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		if out, ok := logoutAct.Value(t); ok && out.OK {
+		if out, ok := logoutAct.Data(t); ok && out.OK {
 			if rc != nil && !rpc.IsSSR(ctx) {
 				go rc.Navigate("/login")
 			}
@@ -903,7 +903,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 										css.TextDecoration("line-through"),
 										css.Color("var(--muted)"),
 									),
-									h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+									h.Text(func(t *rx.Track) string { return item.Get(t).Title }),
 								),
 								h.Div(
 									taskMetaStyle,
@@ -915,7 +915,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 											css.Color("var(--success)"),
 											css.BorderColor("var(--success-border)"),
 										),
-										h.BindText(func(t *rx.Track) string { return item.Get(t).Status }),
+										h.Text(func(t *rx.Track) string { return item.Get(t).Status }),
 									),
 									h.Span(
 										pillStyle,
@@ -930,9 +930,9 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 											css.Bg("var(--warn-bg)"),
 											css.Color("var(--warn)"),
 										),
-										h.BindText(func(t *rx.Track) string { return "priority: " + item.Get(t).Priority }),
+										h.Text(func(t *rx.Track) string { return "priority: " + item.Get(t).Priority }),
 									),
-									h.Span(h.BindText(func(t *rx.Track) string { return "assignee: " + item.Get(t).Assignee })),
+									h.Span(h.Text(func(t *rx.Track) string { return "assignee: " + item.Get(t).Assignee })),
 								),
 							),
 							h.Div(
@@ -955,7 +955,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 											Assignee: cur.Assignee,
 										})
 									}),
-									h.BindText(func(t *rx.Track) string {
+									h.Text(func(t *rx.Track) string {
 										if item.Get(t).Status == shared.StatusDone {
 											return "Reopen"
 										}
@@ -982,34 +982,34 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 	tabLabels := []string{"All", "Open", "Done"}
 	tabButtons := make([]h.Item, 0, len(tabLabels)+2)
 	tabButtons = append(tabButtons, tabListStyle)
-	tabButtons = append(tabButtons, tabs.ListAttrs()...)
+	tabButtons = append(tabButtons, tabs.List())
 	for i, lbl := range tabLabels {
 		idx := i
 		btnItems := make([]h.Item, 0, 12)
 		btnItems = append(btnItems, tabBtnStyle)
 		btnItems = append(btnItems, css.When(
-			func(t *rx.Track) bool { return tabs.Active().Get(t) == idx },
+			func(t *rx.Track) bool { return tabs.ActiveIndex(t) == idx },
 			css.Bg("var(--surface)"),
 			css.Color("var(--accent)"),
 			css.BorderColor("var(--border)"),
 		))
 		btnItems = append(btnItems, h.Type("button"))
-		btnItems = append(btnItems, tabs.TabAttrs(idx)...)
+		btnItems = append(btnItems, tabs.Tab(idx))
 		btnItems = append(btnItems, h.T(lbl))
 		tabButtons = append(tabButtons, h.Button(btnItems...))
 	}
 
 	triggerItems := make([]h.Item, 0, 8)
 	triggerItems = append(triggerItems, primaryBtnStyle, h.Type("button"), h.TestID("open-create-dialog"))
-	triggerItems = append(triggerItems, dialog.TriggerAttrs()...)
+	triggerItems = append(triggerItems, dialog.Trigger())
 	triggerItems = append(triggerItems, h.T("New Task"))
 
 	panels := make([]h.Item, 0, len(tabLabels))
 	for i := range tabLabels {
 		idx := i
 		pItems := make([]h.Item, 0, 8)
-		pItems = append(pItems, tabs.PanelAttrs(idx)...)
-		pItems = append(pItems, h.If(func(t *rx.Track) bool { return tabs.Active().Get(t) == idx }, renderTaskList))
+		pItems = append(pItems, tabs.Panel(idx))
+		pItems = append(pItems, h.If(func(t *rx.Track) bool { return tabs.ActiveIndex(t) == idx }, renderTaskList))
 		panels = append(panels, h.Div(pItems...))
 	}
 
@@ -1031,7 +1031,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 				h.TestID("dashboard-status"),
 				css.When(bannerIsErr.Get, css.Bg("var(--danger-bg)"), css.Color("var(--danger)"), css.BorderColor("var(--danger-border)")),
 				css.When(func(t *rx.Track) bool { return !bannerIsErr.Get(t) }, css.Bg("var(--success-bg)"), css.Color("var(--success)"), css.BorderColor("var(--success-border)")),
-				h.BindText(bannerMsg.Get),
+				h.Text(bannerMsg.Get),
 			)
 		}),
 	)
@@ -1053,7 +1053,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 					secondaryBtnStyle,
 					h.Type("button"),
 					h.TestID("logout-btn"),
-					h.DisabledIf(logoutAct.Pending),
+					h.DisabledIf(logoutAct.IsPending),
 					h.Click(func() {
 						logoutAct.Submit(shared.LogoutRequest{})
 					}),
@@ -1066,21 +1066,21 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 			h.Div(
 				kpiCardStyle,
 				h.Span(kpiLabelStyle, h.T("Total Tasks")),
-				h.Span(kpiValueStyle, h.TestID("kpi-total"), h.BindText(func(t *rx.Track) string { return strconv.Itoa(totalCount.Get(t)) })),
+				h.Span(kpiValueStyle, h.TestID("kpi-total"), h.Text(func(t *rx.Track) string { return strconv.Itoa(totalCount.Get(t)) })),
 			),
 			h.Div(
 				kpiCardStyle,
 				h.Span(kpiLabelStyle, h.T("Open")),
-				h.Span(kpiValueStyle, h.TestID("kpi-open"), h.BindText(func(t *rx.Track) string { return strconv.Itoa(openCount.Get(t)) })),
+				h.Span(kpiValueStyle, h.TestID("kpi-open"), h.Text(func(t *rx.Track) string { return strconv.Itoa(openCount.Get(t)) })),
 			),
 			h.Div(
 				kpiCardStyle,
 				h.Span(kpiLabelStyle, h.T("Completed")),
-				h.Span(kpiValueStyle, h.TestID("kpi-done"), h.BindText(func(t *rx.Track) string { return strconv.Itoa(doneCount.Get(t)) })),
+				h.Span(kpiValueStyle, h.TestID("kpi-done"), h.Text(func(t *rx.Track) string { return strconv.Itoa(doneCount.Get(t)) })),
 			),
 		),
 		h.Section(sectionItems...),
-		h.If(dialog.Open().Get, func(modalCtx context.Context) h.Node {
+		h.If(dialog.IsOpen, func(modalCtx context.Context) h.Node {
 			titleInputID := a11y.UseID(modalCtx, "task-title")
 			titleErrID := a11y.UseID(modalCtx, "task-title-err")
 			prioInputID := a11y.UseID(modalCtx, "task-priority")
@@ -1090,16 +1090,16 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 
 			backdropItems := make([]h.Item, 0, 6)
 			backdropItems = append(backdropItems, backdropStyle, h.TestID("create-dialog-backdrop"))
-			backdropItems = append(backdropItems, dialog.BackdropAttrs()...)
+			backdropItems = append(backdropItems, dialog.Backdrop())
 
 			surfaceItems := make([]h.Item, 0, 16)
 			surfaceItems = append(surfaceItems, dialogSurfaceStyle)
-			surfaceItems = append(surfaceItems, dialog.DialogAttrs()...)
+			surfaceItems = append(surfaceItems, dialog.Dialog())
 			surfaceItems = append(surfaceItems, h.On("click", func(_ h.Event) {}, h.Stop()))
 
-			titleHeadingItems := append([]h.Item{subheadingStyle}, dialog.TitleAttrs()...)
+			titleHeadingItems := append([]h.Item{subheadingStyle}, dialog.Title())
 			titleHeadingItems = append(titleHeadingItems, h.T("Create Task"))
-			descItems := append([]h.Item{mutedTextStyle}, dialog.DescAttrs()...)
+			descItems := append([]h.Item{mutedTextStyle}, dialog.Desc())
 			descItems = append(descItems, h.T("Add a validated task to the persistent workspace store."))
 
 			surfaceItems = append(surfaceItems,
@@ -1116,7 +1116,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 						h.Input(
 							inputStyle,
 							css.When(
-								func(t *rx.Track) bool { return createForm.FieldError("title").Get(t) != "" },
+								func(t *rx.Track) bool { return createForm.FieldError(t, "title") != "" },
 								css.BorderColor("var(--danger)"),
 								css.Bg("var(--danger-bg)"),
 							),
@@ -1127,25 +1127,25 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 							h.BindValue(titleSig),
 							h.Aria("describedby", titleErrID),
 							h.BindAttr("aria-invalid", func(t *rx.Track) string {
-								if createForm.FieldError("title").Get(t) != "" {
+								if createForm.FieldError(t, "title") != "" {
 									return "true"
 								}
 								return "false"
 							}),
 							h.OnInput(func(_ h.Event) {
 								createForm.SetField("title", titleSig.Peek())
-								if createForm.FieldTouched("title").Peek() {
+								if createForm.IsFieldTouched(rx.Untracked(), "title") {
 									createForm.Validate()
 								}
 							}),
 						),
-						h.If(func(t *rx.Track) bool { return createForm.FieldError("title").Get(t) != "" }, func(_ context.Context) h.Node {
+						h.If(func(t *rx.Track) bool { return createForm.FieldError(t, "title") != "" }, func(_ context.Context) h.Node {
 							return h.P(
 								fieldErrorStyle,
 								h.ID(titleErrID),
 								h.Role("alert"),
 								h.TestID("error-title"),
-								h.BindText(func(t *rx.Track) string { return createForm.FieldError("title").Get(t) }),
+								h.Text(func(t *rx.Track) string { return createForm.FieldError(t, "title") }),
 							)
 						}),
 					),
@@ -1167,13 +1167,13 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 							h.Option(h.Value(shared.PriorityMedium), h.T("Medium")),
 							h.Option(h.Value(shared.PriorityHigh), h.T("High")),
 						),
-						h.If(func(t *rx.Track) bool { return createForm.FieldError("priority").Get(t) != "" }, func(_ context.Context) h.Node {
+						h.If(func(t *rx.Track) bool { return createForm.FieldError(t, "priority") != "" }, func(_ context.Context) h.Node {
 							return h.P(
 								fieldErrorStyle,
 								h.ID(prioErrID),
 								h.Role("alert"),
 								h.TestID("error-priority"),
-								h.BindText(func(t *rx.Track) string { return createForm.FieldError("priority").Get(t) }),
+								h.Text(func(t *rx.Track) string { return createForm.FieldError(t, "priority") }),
 							)
 						}),
 					),
@@ -1183,7 +1183,7 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 						h.Input(
 							inputStyle,
 							css.When(
-								func(t *rx.Track) bool { return createForm.FieldError("assignee").Get(t) != "" },
+								func(t *rx.Track) bool { return createForm.FieldError(t, "assignee") != "" },
 								css.BorderColor("var(--danger)"),
 								css.Bg("var(--danger-bg)"),
 							),
@@ -1194,25 +1194,25 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 							h.BindValue(assigneeSig),
 							h.Aria("describedby", assigneeErrID),
 							h.BindAttr("aria-invalid", func(t *rx.Track) string {
-								if createForm.FieldError("assignee").Get(t) != "" {
+								if createForm.FieldError(t, "assignee") != "" {
 									return "true"
 								}
 								return "false"
 							}),
 							h.OnInput(func(_ h.Event) {
 								createForm.SetField("assignee", assigneeSig.Peek())
-								if createForm.FieldTouched("assignee").Peek() {
+								if createForm.IsFieldTouched(rx.Untracked(), "assignee") {
 									createForm.Validate()
 								}
 							}),
 						),
-						h.If(func(t *rx.Track) bool { return createForm.FieldError("assignee").Get(t) != "" }, func(_ context.Context) h.Node {
+						h.If(func(t *rx.Track) bool { return createForm.FieldError(t, "assignee") != "" }, func(_ context.Context) h.Node {
 							return h.P(
 								fieldErrorStyle,
 								h.ID(assigneeErrID),
 								h.Role("alert"),
 								h.TestID("error-assignee"),
-								h.BindText(func(t *rx.Track) string { return createForm.FieldError("assignee").Get(t) }),
+								h.Text(func(t *rx.Track) string { return createForm.FieldError(t, "assignee") }),
 							)
 						}),
 					),
@@ -1222,9 +1222,9 @@ func dashboardPage(ctx context.Context, rc *router.Context, data rx.Read[Dashboa
 							primaryBtnStyle,
 							h.Type("submit"),
 							h.TestID("create-task-submit"),
-							h.DisabledIf(createAct.Pending),
-							h.BindText(func(t *rx.Track) string {
-								if createAct.Pending(t) {
+							h.DisabledIf(createAct.IsPending),
+							h.Text(func(t *rx.Track) string {
+								if createAct.IsPending(t) {
 									return "Saving..."
 								}
 								return "Create Task"

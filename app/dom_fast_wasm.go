@@ -971,7 +971,7 @@ func (st *serializeState) resolveEager() js.Value {
 		return lastEl
 	}
 
-	// Pass 1: capture all childNodes anchors and BindText/BindInt open comment
+	// Pass 1: capture all childNodes anchors and Text/TextInt open comment
 	// handles BEFORE any child mutation shifts sibling indices.
 	var anchors []js.Value
 	for i := range st.eager {

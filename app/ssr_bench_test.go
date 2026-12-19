@@ -87,8 +87,8 @@ func buildBenchTableNode(rows []benchTableRow) h.Node {
 		head.Title("SSR Benchmark Table"),
 		head.Meta("description", "GoWebFrameWerks SSR throughput benchmark"),
 		h.ID("bench-root"),
-		h.H1(h.ID("bench-title"), h.BindText(titleSig.Get)),
-		h.P(h.T("Rows: "), h.Span(h.ID("row-count"), h.BindInt(totalSig.Get))),
+		h.H1(h.ID("bench-title"), h.Text(titleSig.Get)),
+		h.P(h.T("Rows: "), h.Span(h.ID("row-count"), h.TextInt(totalSig.Get))),
 		h.Table(
 			h.ID("bench-table"),
 			benchTableStyle,
@@ -114,20 +114,20 @@ func buildBenchTableNode(rows []benchTableRow) h.Node {
 						css.When(func(t *rx.Track) bool {
 							return item.Get(t).Active
 						}, benchActiveDecl),
-						h.Td(benchCellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(benchCellStyle, h.TextInt(func(t *rx.Track) int {
 							return idx.Get(t) + 1
 						})),
 						h.Td(benchCellStyle, h.A(
 							h.Href(r.Href),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								return item.Get(t).Name
 							}),
 						)),
 						h.Td(benchCellStyle, h.T(r.Dept)),
-						h.Td(benchCellStyle, h.BindText(func(t *rx.Track) string {
+						h.Td(benchCellStyle, h.Text(func(t *rx.Track) string {
 							return item.Get(t).Status
 						})),
-						h.Td(benchCellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(benchCellStyle, h.TextInt(func(t *rx.Track) int {
 							return item.Get(t).Score
 						})),
 					)

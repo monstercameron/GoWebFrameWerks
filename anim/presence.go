@@ -137,7 +137,7 @@ func Presence(when rx.Getter[bool], tr Transition, render func(ctx context.Conte
 			if o, ok := rx.OwnerFromContext(ctx); ok && !o.Disposed() {
 				pref := MotionPreference(ctx)
 				rx.WatchSync(ctx, func(t *rx.Track) {
-					r := pref.Get(t)
+					r := pref(t)
 					st.mu.Lock()
 					st.reduced = r
 					st.mu.Unlock()

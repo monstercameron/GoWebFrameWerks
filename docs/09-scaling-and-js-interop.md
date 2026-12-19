@@ -296,7 +296,7 @@ Design your UI around three rules so users never feel bulk-mount overhead:
    		},
    		func(_ context.Context, item rx.Read[Row], _ rx.Read[int]) h.Node {
    			return h.Div(
-   				h.BindText(func(t *rx.Track) string {
+   				h.Text(func(t *rx.Track) string {
    					return item.Get(t).Label
    				}),
    			)
@@ -324,11 +324,11 @@ Design your UI around three rules so users never feel bulk-mount overhead:
    		"/workspace/{id}",
    		func(ctx context.Context, _ *router.Context) h.Node {
    			rc := router.From(ctx)
-   			idSig := rc.PathValueSignal("id")
+   			idSig := rx.At(rc.PathValue, "id")
    			return h.Section(
    				h.H2(h.T("Workspace")),
-   				h.P(h.BindText(func(t *rx.Track) string {
-   					return "Active ID: " + idSig.Get(t)
+   				h.P(h.Text(func(t *rx.Track) string {
+   					return "Active ID: " + idSig(t)
    				})),
    			)
    		},
@@ -352,8 +352,8 @@ GoWebFrameWerks makes pool execution mode **explicitly observable** on `*paralle
 | Method / Signal | Purpose |
 | --- | --- |
 | `pool.WorkerCount()` | Returns the active/configured worker count for the pool. |
-| `pool.UsingWebWorkers()` | Returns `true` when `js/wasm` is dispatching onto real browser Web Workers; `false` when running in main-thread goroutine fallback mode. |
-| `pool.FallbackReason()` | Returns a human-readable explanation when `UsingWebWorkers()` is `false` (for example, missing `window.__FW_LOADER__`, unavailable `Worker` constructor, or blocked worker script), or `""` when Web Workers are active. |
+| `pool.IsUsingWebWorkers()` | Returns `true` when `js/wasm` is dispatching onto real browser Web Workers; `false` when running in main-thread goroutine fallback mode. |
+| `pool.FallbackReason()` | Returns a human-readable explanation when `IsUsingWebWorkers()` is `false` (for example, missing `window.__FW_LOADER__`, unavailable `Worker` constructor, or blocked worker script), or `""` when Web Workers are active. |
 | `FW-PARALLEL-FALLBACK` | Canonical diagnostic code registered in `internal/errcode/errcode.go` (see [error-codes.md](error-codes.md)) emitted as a dev-mode warning whenever a `js/wasm` pool falls back to main-thread goroutines. |
 
 Surface these diagnostics directly in your app's status bar or telemetry panel:
@@ -372,7 +372,7 @@ func WorkerStatusBadge(pool *parallel.Pool) h.Node {
 	if pool == nil {
 		return h.Span(h.T("Workers: unconfigured"))
 	}
-	if pool.UsingWebWorkers() {
+	if pool.IsUsingWebWorkers() {
 		return h.Span(h.T("Web Workers active: " + strconv.Itoa(pool.WorkerCount())))
 	}
 	reason := pool.FallbackReason()
@@ -472,7 +472,7 @@ func ChartWidget(ctx context.Context, props ChartProps) h.Node {
 						return cur + 1
 					})
 				}),
-				h.BindText(func(t *rx.Track) string {
+				h.Text(func(t *rx.Track) string {
 					return "Zoom: " + strconv.Itoa(zoom.Get(t)) + "x"
 				}),
 			),
@@ -485,7 +485,7 @@ func ChartWidget(ctx context.Context, props ChartProps) h.Node {
 				mountVendorChart(mCtx, el, props, zoom)
 			}),
 		),
-		h.P(h.BindText(func(t *rx.Track) string {
+		h.P(h.Text(func(t *rx.Track) string {
 			idx := props.Selected.Get(t)
 			if idx < 0 {
 				return "Click any chart point to inspect."

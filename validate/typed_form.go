@@ -100,24 +100,24 @@ func (f *TypedForm[T]) Peek() T {
 	return f.store.Peek()
 }
 
-// Dirty reports whether the form differs from its initial value.
-func (f *TypedForm[T]) Dirty() rx.Read[bool] {
+// dirtyRead reports whether the form differs from its initial value.
+func (f *TypedForm[T]) dirtyRead() rx.Read[bool] {
 	if f == nil {
 		return nil
 	}
 	return f.dirty
 }
 
-// Submitting reports whether a Submit callback is currently executing.
-func (f *TypedForm[T]) Submitting() rx.Read[bool] {
+// submittingRead reports whether a Submit callback is currently executing.
+func (f *TypedForm[T]) submittingRead() rx.Read[bool] {
 	if f == nil {
 		return nil
 	}
 	return f.submitting
 }
 
-// Valid reports whether all registered fields currently have zero errors.
-func (f *TypedForm[T]) Valid() rx.Read[bool] {
+// validRead reports whether all registered fields currently have zero errors.
+func (f *TypedForm[T]) validRead() rx.Read[bool] {
 	if f == nil {
 		return nil
 	}
@@ -125,11 +125,11 @@ func (f *TypedForm[T]) Valid() rx.Read[bool] {
 }
 
 // SubmitError reports the latest non-field error returned by Submit.
-func (f *TypedForm[T]) SubmitError() rx.Read[string] {
+func (f *TypedForm[T]) SubmitError(t *rx.Track) string {
 	if f == nil {
-		return nil
+		return ""
 	}
-	return f.submitError
+	return f.submitError.Get(t)
 }
 
 func (f *TypedForm[T]) hasAnyParseError() bool {
@@ -351,7 +351,6 @@ type TypedField[T any, V any] struct {
 	eq         func(a, b V) bool
 	initial    V
 	field      *rx.FieldSignal[V]
-	writable   *typedFieldWritable[T, V]
 	err        *rx.Signal[string]
 	touched    *rx.Signal[bool]
 	rules      []FieldRule[V]
@@ -359,37 +358,6 @@ type TypedField[T any, V any] struct {
 	parseErr   string
 	modified   bool
 	resetHooks []func()
-}
-
-type typedFieldWritable[T any, V any] struct {
-	tf *TypedField[T, V]
-}
-
-func (w *typedFieldWritable[T, V]) Get(t *rx.Track) V {
-	if w == nil || w.tf == nil {
-		var zero V
-		return zero
-	}
-	return w.tf.field.Get(t)
-}
-
-func (w *typedFieldWritable[T, V]) Peek() V {
-	if w == nil || w.tf == nil {
-		var zero V
-		return zero
-	}
-	return w.tf.field.Peek()
-}
-
-func (w *typedFieldWritable[T, V]) Set(v V) {
-	if w == nil || w.tf == nil {
-		return
-	}
-	w.tf.Set(v)
-}
-
-func (w *typedFieldWritable[T, V]) IsNil() bool {
-	return w == nil || w.tf == nil
 }
 
 // RegisterField registers a lens-backed typed field on f with optional
@@ -422,7 +390,6 @@ func RegisterFieldEqual[T any, V any](f *TypedForm[T], name string, lens rx.Lens
 		touched: rx.New(false),
 		rules:   rulesCopy,
 	}
-	tf.writable = &typedFieldWritable[T, V]{tf: tf}
 
 	f.mu.Lock()
 	f.fields = append(f.fields, tf)
@@ -488,12 +455,10 @@ func (tf *TypedField[T, V]) ErrorID() string {
 	return tf.errorID
 }
 
-// Value returns the writable reactive handle bound to this field on the store.
-func (tf *TypedField[T, V]) Value() rx.Writable[V] {
-	if tf == nil {
-		return nil
-	}
-	return tf.writable
+// IsNil reports whether tf is nil or not registered on a form. It lets
+// binders that accept an rx.Writable treat a nil field as "no binding".
+func (tf *TypedField[T, V]) IsNil() bool {
+	return tf == nil || tf.field == nil
 }
 
 // Get reads the current field value and subscribes t only to this field.
@@ -533,19 +498,19 @@ func (tf *TypedField[T, V]) Set(v V) {
 }
 
 // Error returns the reactive validation error message for this field.
-func (tf *TypedField[T, V]) Error() rx.Read[string] {
+func (tf *TypedField[T, V]) Error(t *rx.Track) string {
 	if tf == nil {
-		return nil
+		return ""
 	}
-	return tf.err
+	return tf.err.Get(t)
 }
 
-// Touched returns the reactive touched state for this field.
-func (tf *TypedField[T, V]) Touched() rx.Read[bool] {
+// IsTouched returns the reactive touched state for this field.
+func (tf *TypedField[T, V]) IsTouched(t *rx.Track) bool {
 	if tf == nil {
-		return nil
+		return false
 	}
-	return tf.touched
+	return tf.touched.Get(t)
 }
 
 // MarkTouched marks the field as touched. On the first touch, if no error is
@@ -672,42 +637,12 @@ func (tf *TypedField[T, V]) resetField() {
 // StringFieldAdapter adapts a non-string *TypedField[T, V] to satisfy
 // h.BoundField using explicit parse and format functions.
 type StringFieldAdapter[T any, V any] struct {
-	tf       *TypedField[T, V]
-	text     *rx.Signal[string]
-	parse    func(string) (V, error)
-	format   func(V) string
-	writable *adapterWritable[T, V]
-	mu       sync.Mutex
-	hasErr   bool
-}
-
-type adapterWritable[T any, V any] struct {
-	a *StringFieldAdapter[T, V]
-}
-
-func (w *adapterWritable[T, V]) Get(t *rx.Track) string {
-	if w == nil || w.a == nil {
-		return ""
-	}
-	return w.a.text.Get(t)
-}
-
-func (w *adapterWritable[T, V]) Peek() string {
-	if w == nil || w.a == nil {
-		return ""
-	}
-	return w.a.text.Peek()
-}
-
-func (w *adapterWritable[T, V]) Set(raw string) {
-	if w == nil || w.a == nil {
-		return
-	}
-	w.a.setRaw(raw)
-}
-
-func (w *adapterWritable[T, V]) IsNil() bool {
-	return w == nil || w.a == nil
+	tf     *TypedField[T, V]
+	text   *rx.Signal[string]
+	parse  func(string) (V, error)
+	format func(V) string
+	mu     sync.Mutex
+	hasErr bool
 }
 
 // StringAdapter creates a StringFieldAdapter satisfying h.BoundField for tf.
@@ -725,7 +660,6 @@ func (tf *TypedField[T, V]) StringAdapter(parse func(string) (V, error), format 
 		parse:  parse,
 		format: format,
 	}
-	a.writable = &adapterWritable[T, V]{a: a}
 
 	tf.addResetHook(func() {
 		a.mu.Lock()
@@ -785,28 +719,47 @@ func (a *StringFieldAdapter[T, V]) setRaw(raw string) {
 	a.tf.Set(val)
 }
 
-// Value returns the string rx.Writable backing the adapted input.
-func (a *StringFieldAdapter[T, V]) Value() rx.Writable[string] {
+// Get returns the text shown in the input and subscribes t to it. Together
+// with Peek and Set it makes the adapter an rx.Writable[string].
+func (a *StringFieldAdapter[T, V]) Get(t *rx.Track) string {
 	if a == nil {
-		return nil
+		return ""
 	}
-	return a.writable
+	return a.text.Get(t)
 }
 
-// Error returns the underlying field's reactive error message.
-func (a *StringFieldAdapter[T, V]) Error() rx.Read[string] {
-	if a == nil || a.tf == nil {
-		return nil
+// Peek returns the text shown in the input without subscribing.
+func (a *StringFieldAdapter[T, V]) Peek() string {
+	if a == nil {
+		return ""
 	}
-	return a.tf.Error()
+	return a.text.Peek()
 }
 
-// Touched returns the underlying field's reactive touched state.
-func (a *StringFieldAdapter[T, V]) Touched() rx.Read[bool] {
-	if a == nil || a.tf == nil {
-		return nil
+// Set stores raw as the input text, parses it and updates the typed field,
+// or records the parse error on it.
+func (a *StringFieldAdapter[T, V]) Set(raw string) {
+	if a == nil {
+		return
 	}
-	return a.tf.Touched()
+	a.setRaw(raw)
+}
+
+// Error returns the underlying field's error message and subscribes t to it.
+func (a *StringFieldAdapter[T, V]) Error(t *rx.Track) string {
+	if a == nil || a.tf == nil {
+		return ""
+	}
+	return a.tf.Error(t)
+}
+
+// IsTouched reports whether the underlying field was touched and subscribes t
+// to it.
+func (a *StringFieldAdapter[T, V]) IsTouched(t *rx.Track) bool {
+	if a == nil || a.tf == nil {
+		return false
+	}
+	return a.tf.IsTouched(t)
 }
 
 // MarkTouched delegates to the underlying typed field.

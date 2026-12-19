@@ -253,8 +253,8 @@ func NewAppWithConfig(cfg Config) *app.App {
 		r.Handle("/items/{id}",
 			router.LoadedPage(
 				func(_ context.Context, rc *router.Context) (ItemData, error) {
-					id := rc.PathValue("id")
-					sort := rc.Query("sort")
+					id := rc.PeekPathValue("id")
+					sort := rc.PeekQuery("sort")
 					if sort == "" {
 						sort = "asc"
 					}
@@ -339,7 +339,7 @@ func NewAppWithConfig(cfg Config) *app.App {
 }
 
 func adminGuard(_ context.Context, rc *router.Context) router.GuardResult {
-	switch rc.Query("role") {
+	switch rc.PeekQuery("role") {
 	case "admin":
 		return router.Allow()
 	case "guest":
@@ -372,7 +372,7 @@ func navLink(rc *router.Context, href, matchPrefix, label string) h.Node {
 
 func rootLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 	routeProgress := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
-		if rc.Navigating(t) {
+		if rc.IsNavigating(t) {
 			return 75
 		}
 		return 100
@@ -392,7 +392,7 @@ func rootLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 				h.Aria("label", "Route transition progress"),
 				h.Aria("valuemin", "0"),
 				h.Aria("valuemax", "100"),
-				css.When(rc.Navigating, css.Bg("var(--accent-hover)")),
+				css.When(rc.IsNavigating, css.Bg("var(--accent-hover)")),
 				css.BindPercent("--route-progress", routeProgress.Get),
 			),
 		),
@@ -410,7 +410,7 @@ func rootLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 			h.Div(
 				statusGroupStyle,
 				anim.Presence(
-					rc.Navigating,
+					rc.IsNavigating,
 					presenceFade,
 					func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
 						return h.Span(
@@ -424,13 +424,13 @@ func rootLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 					statusPillStyle,
 					h.Attr("data-navigating", "indicator"),
 					css.When(
-						rc.Navigating,
+						rc.IsNavigating,
 						css.Bg("var(--accent-soft)"),
 						css.Color("var(--accent)"),
 						css.BorderColor("var(--accent)"),
 					),
-					h.BindText(func(t *rx.Track) string {
-						if rc.Navigating(t) {
+					h.Text(func(t *rx.Track) string {
+						if rc.IsNavigating(t) {
 							return "Navigating..."
 						}
 						return "Ready"
@@ -512,11 +512,11 @@ type itemPage struct {
 }
 
 func (p *itemPage) View(_ context.Context) h.Node {
-	idSig := p.rc.PathValueSignal("id")
-	sortSig := p.rc.QuerySignal("sort")
+	idSig := rx.At(p.rc.PathValue, "id")
+	sortSig := rx.At(p.rc.Query, "sort")
 
 	currentID := func(t *rx.Track) string {
-		if id := idSig.Get(t); id != "" {
+		if id := idSig(t); id != "" {
 			return id
 		}
 		return p.data.Get(t).ID
@@ -530,15 +530,15 @@ func (p *itemPage) View(_ context.Context) h.Node {
 		head.BindTitle(func(t *rx.Track) string {
 			return "Item " + currentID(t)
 		}),
-		h.H1(headingStyle, h.BindText(func(t *rx.Track) string {
+		h.H1(headingStyle, h.Text(func(t *rx.Track) string {
 			return p.data.Get(t).Title
 		})),
 		h.P(
 			bodyTextStyle,
 			h.BindAttr("data-item-id", currentID),
-			h.BindText(func(t *rx.Track) string {
-				id := idSig.Get(t)
-				sort := sortSig.Get(t)
+			h.Text(func(t *rx.Track) string {
+				id := idSig(t)
+				sort := sortSig(t)
 				if sort == "" {
 					sort = p.data.Get(t).Sort
 				}
@@ -552,7 +552,7 @@ func (p *itemPage) View(_ context.Context) h.Node {
 				h.Type("button"),
 				h.Click(func() {
 					next := "desc"
-					if p.rc.Query("sort") == "desc" {
+					if p.rc.PeekQuery("sort") == "desc" {
 						next = "asc"
 					}
 					p.rc.SetQuery("sort", next, router.WithReplace(), router.WithScroll(false))
@@ -595,7 +595,7 @@ func editorPage(ctx context.Context, _ *router.Context) h.Node {
 		h.H1(headingStyle, h.T("Guarded Editor")),
 		h.P(
 			bodyTextStyle,
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				if dirty.Get(t) {
 					return "Unsaved changes (navigation blocked)"
 				}

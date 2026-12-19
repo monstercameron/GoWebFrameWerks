@@ -100,21 +100,46 @@ func NewCombobox(ctx context.Context, opts ComboboxOptions) *Combobox {
 	return c
 }
 
-// Open returns the reactive listbox open-state signal.
-func (c *Combobox) Open() *rx.Signal[bool] { return c.open }
+// OpenSignal returns the reactive listbox open-state signal.
+func (c *Combobox) OpenSignal() *rx.Signal[bool] { return c.open }
 
-// Query returns the reactive text input query signal.
-func (c *Combobox) Query() *rx.Signal[string] { return c.query }
+// Show opens the option popup.
+func (c *Combobox) Show() { c.open.Set(true) }
 
-// Selected returns the reactive selected option value signal.
-func (c *Combobox) Selected() *rx.Signal[string] { return c.selected }
+// Close closes the option popup.
+func (c *Combobox) Close() { c.open.Set(false) }
 
-// ActiveIndex returns the reactive active option index signal (index into
+// Toggle opens the option popup when it is closed and closes it when it is
+// open.
+func (c *Combobox) Toggle() { c.open.Set(!c.open.Peek()) }
+
+// QuerySignal returns the reactive text input query signal.
+func (c *Combobox) QuerySignal() *rx.Signal[string] { return c.query }
+
+// Query returns the current query and subscribes the track to its changes. QuerySignal returns the writable signal.
+func (c *Combobox) Query(t *rx.Track) string {
+	return c.QuerySignal().Get(t)
+}
+
+// SelectedSignal returns the reactive selected option value signal.
+func (c *Combobox) SelectedSignal() *rx.Signal[string] { return c.selected }
+
+// Selected returns the current selected and subscribes the track to its changes. SelectedSignal returns the writable signal.
+func (c *Combobox) Selected(t *rx.Track) string {
+	return c.SelectedSignal().Get(t)
+}
+
+// ActiveIndexSignal returns the reactive active option index signal (index into
 // Options, or -1 when no option is active).
-func (c *Combobox) ActiveIndex() *rx.Signal[int] { return c.activeIndex }
+func (c *Combobox) ActiveIndexSignal() *rx.Signal[int] { return c.activeIndex }
+
+// ActiveIndex returns the current active index and subscribes the track to its changes. ActiveIndexSignal returns the writable signal.
+func (c *Combobox) ActiveIndex(t *rx.Track) int {
+	return c.ActiveIndexSignal().Get(t)
+}
 
 // Filtered returns the reactive memo of option indices matching Query.
-func (c *Combobox) Filtered() *rx.Memo[[]int] { return c.filtered }
+func (c *Combobox) Filtered(t *rx.Track) []int { return c.filtered.Get(t) }
 
 // ListboxID returns the deterministic listbox element ID.
 func (c *Combobox) ListboxID() string { return c.listboxID }
@@ -254,11 +279,9 @@ func (c *Combobox) HandleKeyDown(key string) bool {
 	}
 }
 
-// InputAttrs returns WAI-ARIA attributes and handlers for the combobox input.
-//
-// Deprecated: Use Input, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (c *Combobox) InputAttrs() []h.Item {
+// inputItems builds the attributes and handlers that Input groups into one
+// item.
+func (c *Combobox) inputItems() []h.Item {
 	return []h.Item{
 		h.Role("combobox"),
 		h.Aria("autocomplete", "list"),
@@ -296,14 +319,12 @@ func (c *Combobox) InputAttrs() []h.Item {
 
 // Input returns InputAttrs grouped into a single composable h.Item.
 func (c *Combobox) Input() h.Item {
-	return h.Items(c.InputAttrs()...)
+	return h.Items(c.inputItems()...)
 }
 
-// ListboxAttrs returns WAI-ARIA attributes for the combobox popup listbox.
-//
-// Deprecated: Use Listbox, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (c *Combobox) ListboxAttrs() []h.Item {
+// listboxItems builds the attributes and handlers that Listbox groups into one
+// item.
+func (c *Combobox) listboxItems() []h.Item {
 	return []h.Item{
 		h.ID(c.listboxID),
 		h.Role("listbox"),
@@ -312,14 +333,12 @@ func (c *Combobox) ListboxAttrs() []h.Item {
 
 // Listbox returns ListboxAttrs grouped into a single composable h.Item.
 func (c *Combobox) Listbox() h.Item {
-	return h.Items(c.ListboxAttrs()...)
+	return h.Items(c.listboxItems()...)
 }
 
-// OptionAttrs returns WAI-ARIA attributes and click handler for option optionIdx.
-//
-// Deprecated: Use Option, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (c *Combobox) OptionAttrs(optionIdx int) []h.Item {
+// optionItems builds the attributes and handlers that Option groups into one
+// item.
+func (c *Combobox) optionItems(optionIdx int) []h.Item {
 	if optionIdx < 0 || optionIdx >= len(c.options) {
 		return nil
 	}
@@ -351,7 +370,7 @@ func (c *Combobox) OptionAttrs(optionIdx int) []h.Item {
 
 // Option returns OptionAttrs(optionIdx) grouped into a single composable h.Item.
 func (c *Combobox) Option(optionIdx int) h.Item {
-	return h.Items(c.OptionAttrs(optionIdx)...)
+	return h.Items(c.optionItems(optionIdx)...)
 }
 
 // Panel renders a conditionally mounted WAI-ARIA listbox popup (<ul>) whenever

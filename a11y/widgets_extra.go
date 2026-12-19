@@ -104,8 +104,13 @@ func (s *Slider) clamp(v float64) float64 {
 // ID returns the deterministic slider element ID.
 func (s *Slider) ID() string { return s.id }
 
-// Value returns the reactive slider value signal.
-func (s *Slider) Value() *rx.Signal[float64] { return s.value }
+// ValueSignal returns the reactive slider value signal.
+func (s *Slider) ValueSignal() *rx.Signal[float64] { return s.value }
+
+// Value returns the current value and subscribes the track to its changes. ValueSignal returns the writable signal.
+func (s *Slider) Value(t *rx.Track) float64 {
+	return s.ValueSignal().Get(t)
+}
 
 // SetValue clamps and updates the slider value.
 func (s *Slider) SetValue(v float64) {
@@ -229,11 +234,21 @@ func NewProgressBar(ctx context.Context, opts ProgressOptions) *ProgressBar {
 // ID returns the deterministic progressbar element ID.
 func (p *ProgressBar) ID() string { return p.id }
 
-// Value returns the reactive progress value signal.
-func (p *ProgressBar) Value() *rx.Signal[float64] { return p.value }
+// ValueSignal returns the reactive progress value signal.
+func (p *ProgressBar) ValueSignal() *rx.Signal[float64] { return p.value }
 
-// Indeterminate returns the reactive indeterminate-mode signal.
-func (p *ProgressBar) Indeterminate() *rx.Signal[bool] { return p.indeterminate }
+// Value returns the current value and subscribes the track to its changes. ValueSignal returns the writable signal.
+func (p *ProgressBar) Value(t *rx.Track) float64 {
+	return p.ValueSignal().Get(t)
+}
+
+// IndeterminateSignal returns the reactive indeterminate-mode signal.
+func (p *ProgressBar) IndeterminateSignal() *rx.Signal[bool] { return p.indeterminate }
+
+// IsIndeterminate reports whether indeterminate is set and subscribes the track to its changes. IndeterminateSignal returns the writable signal.
+func (p *ProgressBar) IsIndeterminate(t *rx.Track) bool {
+	return p.IndeterminateSignal().Get(t)
+}
 
 // Percent returns progress in [0, 100], or 0 when indeterminate or degenerate.
 func (p *ProgressBar) Percent(t *rx.Track) float64 {
@@ -349,8 +364,8 @@ func (dr *Drawer) DescID() string { return dr.dialog.DescID() }
 // Side returns the configured drawer edge.
 func (dr *Drawer) Side() DrawerSide { return dr.side }
 
-// Open returns the reactive open-state signal.
-func (dr *Drawer) Open() *rx.Signal[bool] { return dr.dialog.Open() }
+// OpenSignal returns the reactive open-state signal.
+func (dr *Drawer) OpenSignal() *rx.Signal[bool] { return dr.dialog.OpenSignal() }
 
 // Show opens the drawer.
 func (dr *Drawer) Show() { dr.dialog.Show() }
@@ -451,11 +466,16 @@ func (st *Stepper) PanelID(i int) string {
 	return st.baseID + "-panel-" + strconv.Itoa(i)
 }
 
-// Active returns the reactive active step index signal.
-func (st *Stepper) Active() *rx.Signal[int] { return st.active }
+// ActiveIndexSignal returns the reactive active step index signal.
+func (st *Stepper) ActiveIndexSignal() *rx.Signal[int] { return st.active }
 
-// Completed reports whether step i is marked completed.
-func (st *Stepper) Completed(i int, t *rx.Track) bool {
+// ActiveIndex returns the current active and subscribes the track to its changes. ActiveIndexSignal returns the writable signal.
+func (st *Stepper) ActiveIndex(t *rx.Track) int {
+	return st.ActiveIndexSignal().Get(t)
+}
+
+// IsCompleted reports whether step i is marked completed.
+func (st *Stepper) IsCompleted(t *rx.Track, i int) bool {
 	comp := st.completed.Get(t)
 	if i < 0 || i >= len(comp) {
 		return false
@@ -533,10 +553,10 @@ func (st *Stepper) Prev() bool {
 	return false
 }
 
-// StepItem returns a single composable h.Item for step trigger i with
+// Step returns a single composable h.Item for step trigger i with
 // reactive aria-current="step", aria-disabled, completion data attribute, and
 // click handler.
-func (st *Stepper) StepItem(i int) h.Item {
+func (st *Stepper) Step(i int) h.Item {
 	if i < 0 || i >= len(st.steps) {
 		return nil
 	}
@@ -556,7 +576,7 @@ func (st *Stepper) StepItem(i int) h.Item {
 			return ""
 		}),
 		h.BindAttr("data-fw-step-completed", func(t *rx.Track) string {
-			if st.Completed(i, t) {
+			if st.IsCompleted(t, i) {
 				return "true"
 			}
 			return ""
@@ -651,8 +671,13 @@ func containsString(list []string, target string) bool {
 // ID returns the deterministic chip list ID.
 func (c *ChipList) ID() string { return c.id }
 
-// Chips returns the reactive slice of chip values.
-func (c *ChipList) Chips() *rx.Signal[[]string] { return c.chips }
+// ChipsSignal returns the reactive slice of chip values.
+func (c *ChipList) ChipsSignal() *rx.Signal[[]string] { return c.chips }
+
+// Chips returns the current chips and subscribes the track to its changes. ChipsSignal returns the writable signal.
+func (c *ChipList) Chips(t *rx.Track) []string {
+	return c.ChipsSignal().Get(t)
+}
 
 // Add appends tag (trimmed) if non-empty, under Max, and unique (unless
 // AllowDuplicates is true). Returns true when added.
@@ -705,9 +730,9 @@ func (c *ChipList) RemoveValue(tag string) bool {
 	return false
 }
 
-// InputAttrs returns reactive value binding (when draft is non-nil) and
+// Input returns reactive value binding (when draft is non-nil) and
 // keyboard handlers for chip entry (Enter/Comma) and Backspace removal.
-func (c *ChipList) InputAttrs(draft *rx.Signal[string]) h.Item {
+func (c *ChipList) Input(draft *rx.Signal[string]) h.Item {
 	items := make([]h.Item, 0, 2)
 	if draft != nil {
 		items = append(items, h.BindValue(draft))
@@ -737,16 +762,16 @@ func (c *ChipList) InputAttrs(draft *rx.Signal[string]) h.Item {
 	return h.Items(items...)
 }
 
-// ChipAttrs returns deterministic identity attributes for chip i.
-func (c *ChipList) ChipAttrs(i int) h.Item {
+// Chip returns deterministic identity attributes for chip i.
+func (c *ChipList) Chip(i int) h.Item {
 	return h.Items(
 		h.ID(c.id+"-chip-"+strconv.Itoa(i)),
 		h.Data("fw-chip-index", strconv.Itoa(i)),
 	)
 }
 
-// RemoveBtnAttrs returns button attributes and click handler to remove chip i.
-func (c *ChipList) RemoveBtnAttrs(i int) h.Item {
+// RemoveButton returns button attributes and click handler to remove chip i.
+func (c *ChipList) RemoveButton(i int) h.Item {
 	return h.Items(
 		h.Type("button"),
 		h.BindAttr("aria-label", func(t *rx.Track) string {
@@ -887,16 +912,21 @@ func (tv *TreeView) ID() string { return tv.id }
 // NodeID returns the deterministic element ID for tree node id.
 func (tv *TreeView) NodeID(id string) string { return tv.id + "-node-" + id }
 
-// Focused returns the reactive focused node ID signal for roving tabindex.
-func (tv *TreeView) Focused() *rx.Signal[string] { return tv.focused }
+// FocusedIDSignal returns the reactive focused node ID signal for roving tabindex.
+func (tv *TreeView) FocusedIDSignal() *rx.Signal[string] { return tv.focused }
 
-// Expanded reports whether node id is currently expanded.
-func (tv *TreeView) Expanded(id string, t *rx.Track) bool {
+// FocusedID returns the current focused and subscribes the track to its changes. FocusedIDSignal returns the writable signal.
+func (tv *TreeView) FocusedID(t *rx.Track) string {
+	return tv.FocusedIDSignal().Get(t)
+}
+
+// IsExpanded reports whether node id is currently expanded.
+func (tv *TreeView) IsExpanded(t *rx.Track, id string) bool {
 	return tv.expanded.Get(t)[id]
 }
 
-// Selected reports whether node id is currently selected.
-func (tv *TreeView) Selected(id string, t *rx.Track) bool {
+// IsSelected reports whether node id is currently selected.
+func (tv *TreeView) IsSelected(t *rx.Track, id string) bool {
 	return tv.selected.Get(t)[id]
 }
 
@@ -1073,7 +1103,7 @@ func (tv *TreeView) Item(id string) h.Item {
 		h.Ref(tv.ensureRef(id)),
 		h.Aria("level", strconv.Itoa(entry.level)),
 		h.BindAttr("aria-selected", func(t *rx.Track) string {
-			return boolStr(tv.Selected(id, t))
+			return boolStr(tv.IsSelected(t, id))
 		}),
 		h.BindAttr("tabindex", func(t *rx.Track) string {
 			if tv.focused.Get(t) == id {
@@ -1104,7 +1134,7 @@ func (tv *TreeView) Item(id string) h.Item {
 	)
 	if hasChildren {
 		items = append(items, h.BindAttr("aria-expanded", func(t *rx.Track) string {
-			return boolStr(tv.Expanded(id, t))
+			return boolStr(tv.IsExpanded(t, id))
 		}))
 	}
 	if entry.node.Disabled {

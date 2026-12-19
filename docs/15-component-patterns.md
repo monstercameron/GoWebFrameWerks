@@ -14,7 +14,7 @@ Because components run **once on mount** (see [00 — Core Concepts](00-concepts
 | **Reactive read (default)** | `rx.Getter[T]` | **Default for reactive read-only props** (`title rx.Getter[string]`, `open rx.Getter[bool]`). Accepts `sig.Get`, `memo.Get`, `rx.Not(...)`, or an inline closure without coupling the child to signal storage. | Child also needs untracked `Peek()` inside event handlers. |
 | **Tracked + untracked read** | `rx.Read[T]` | Child needs **both** reactive `Get(t)` in bindings and untracked `Peek()` in handlers (e.g., `h.For` row items or reading current state on click). | Child only binds reactive DOM output (`rx.Getter[T]` is simpler). |
 | **Events / mutations** | `func()`, `func(T)` | Data-down, events-up callbacks (`onSave func()`, `onSelect func(id string)`). Parent owns mutation logic and batching. | Controlled two-way input editing where `rx.Writable[T]` is cleaner. |
-| **Two-way field binding** | `*rx.Signal[T]` or `rx.Writable[T]` | **ONLY** for controlled input/field bindings (`h.BindValue` / `h.BindValueTo`, `h.BindCheckedTo`, `h.BindSelectTo`) where the child owns editing a signal, store field, or keyed lens. | Read-only display props — accepting `*rx.Signal[T]` locks callers out of `Memo`, `rx.Not`, or derived closures. |
+| **Two-way field binding** | `*rx.Signal[T]` or `rx.Writable[T]` | **ONLY** for controlled input/field bindings (`h.BindValue` / `h.BindValue`, `h.BindChecked`, `h.BindSelect`) where the child owns editing a signal, store field, or keyed lens. | Read-only display props — accepting `*rx.Signal[T]` locks callers out of `Memo`, `rx.Not`, or derived closures. |
 
 Prefer `rx.Writable[T]` over `*rx.Signal[T]` in reusable inputs: it is satisfied automatically by `*rx.Signal[T]`, `*rx.Store[T]`, `*rx.FieldSignal[T]`, `*rx.KeyedFieldSignal[T]`, and `*storage.StoredSignal[T]`.
 
@@ -26,8 +26,8 @@ Prefer `rx.Writable[T]` over `*rx.Signal[T]` in reusable inputs: it is satisfied
 | --- | --- | --- |
 | **Single scalar** | `rx.New(v)` (`*rx.Signal[T]`) | Zero overhead for flags, active IDs, search queries, counts. |
 | **Structured record / editor form** | `rx.NewStore(initial)` + `rx.NewLens` + `rx.Field` (and `rx.ComposeLens`) | Zero-reflection fine-grained field updates: mutating one field notifies only its subscribers; whole-record `Set`/`Update` fans out atomically without glitches. |
-| **Editing the active list row** | `rx.KeyedField(ctx, list, selectedID.Get, lens)` | Binds an `<input>`/`<textarea>` via `h.BindValueTo` straight into the selected `KeyedList` row — **no hand-synced mirror signals or `WatchSync` glue**. |
-| **Keyed list + selection** | `rx.NewKeyedList` + `rx.NewSelector` | O(1) keyed DOM reconciliation in `h.For` and O(1) selection updates (`sel.Is(t, id)` updates only the 2 changing rows). |
+| **Editing the active list row** | `rx.KeyedField(ctx, list, selectedID.Get, lens)` | Binds an `<input>`/`<textarea>` via `h.BindValue` straight into the selected `KeyedList` row — **no hand-synced mirror signals or `WatchSync` glue**. |
+| **Keyed list + selection** | `rx.NewKeyedList` + `rx.NewSelector` | O(1) keyed DOM reconciliation in `h.For` and O(1) selection updates (`sel.IsSelected(t, id)` updates only the 2 changing rows). |
 | **Persisted UI preferences** | `storage.LocalSignal` | Reactive `localStorage`-backed `*storage.StoredSignal[T]` (`rx.Writable[T]`) with zero-reflection codecs and cross-tab sync. |
 | **Crash-safe unsaved draft** | `storage.NewDraft` | Synchronous `localStorage` draft buffer that survives reloads and tab crashes until committed. |
 | **Offline-first collections** | `idb.OpenWithFallback` + `idb.NewCollection` | Typed IndexedDB store with graceful in-memory fallback (private browsing / native tests), serialized write queues, and live reactive `KeyedList` projection. |
@@ -49,8 +49,8 @@ var (
 
 func ProfileForm(store *rx.Store[Profile]) h.Node {
 	return h.Form(
-		h.Input(h.Type("text"), h.BindValueTo(rx.Field(store, nameLens))),
-		h.Input(h.Type("email"), h.BindValueTo(rx.Field(store, emailLens))),
+		h.Input(h.Type("text"), h.BindValue(rx.Field(store, nameLens))),
+		h.Input(h.Type("email"), h.BindValue(rx.Field(store, emailLens))),
 	)
 }
 ```
@@ -156,13 +156,13 @@ func entryListView(entries *rx.KeyedList[string, Note], selected *rx.Selector[st
 			return h.Li(h.Button(
 				h.Type("button"),
 				h.BindAttr("aria-current", func(t *rx.Track) string {
-					if selected.Is(t, id) {
+					if selected.IsSelected(t, id) {
 						return "true"
 					}
 					return ""
 				}),
 				h.Click(func() { onSelect(id) }),
-				h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+				h.Text(func(t *rx.Track) string { return item.Get(t).Title }),
 			))
 		})),
 	)
@@ -172,16 +172,16 @@ func editorView(title, body rx.Writable[string]) h.Node {
 	return h.Main(
 		tw.Class("flex flex-1 flex-col gap-2"),
 		css.Padding(css.Px(16)),
-		h.Input(h.Type("text"), h.Placeholder("Title"), h.BindValueTo(title)),
-		h.Textarea(h.Placeholder("Write here..."), h.BindValueTo(body)),
+		h.Input(h.Type("text"), h.Placeholder("Title"), h.BindValue(title)),
+		h.Textarea(h.Placeholder("Write here..."), h.BindValue(body)),
 	)
 }
 
 func statusBarView(noteCount, charCount rx.Getter[int]) h.Node {
 	return h.Footer(
 		tw.Class("flex gap-4 text-xs"),
-		h.Span(h.T("Notes: "), h.BindInt(noteCount)),
-		h.Span(h.BindText(func(t *rx.Track) string { return "Chars: " + strconv.Itoa(charCount(t)) })),
+		h.Span(h.T("Notes: "), h.TextInt(noteCount)),
+		h.Span(h.Text(func(t *rx.Track) string { return "Chars: " + strconv.Itoa(charCount(t)) })),
 	)
 }
 ```
@@ -190,7 +190,7 @@ func statusBarView(noteCount, charCount rx.Getter[int]) h.Node {
 
 ## 5. Composition, Mount Timing & Headless Widgets
 
-- **Single-item `a11y` & `h.Group`:** Pass `d.Dialog()`, `d.Backdrop()`, `d.Title()`, `m.Trigger()`, `m.Menu()`, `m.Item(i)`, and `h.Group(...)` inline — never write slice concatenation helpers around `append(d.DialogAttrs(), ...)`.
+- **Single-item `a11y` & `h.Group`:** Pass `d.Dialog()`, `d.Backdrop()`, `d.Title()`, `m.Trigger()`, `m.Menu()`, `m.Item(i)`, and `h.Group(...)` inline — never write slice concatenation helpers around `[]h.Item` `*Attrs()` results.
 - **Mix `tw` and `css` freely:** `tw.Class(...)`, `tw.Md(...)`, `css.Style(...)`, and bare `css.Rule` (`css.Padding(...)`, `css.Bg("linear-gradient(...)")`, `css.FontFamily(...)`) all implement `h.Item` and merge last-write-wins across deterministic `@layer` buckets.
 - **Focus after conditional mount (`h.If`):** Mount dialogs and popovers conditionally with `h.If`, then focus via `h.OnMount` or `rx.AfterCommit(ctx, el.Focus)` — never keep hidden DOM trees mounted just to preserve `*h.ElRef`.
 - **Global shortcuts, autosave & cleanup:** Use `h.Shortcut("Mod+S", ...)`, `h.OnDocument`, `rx.NewDebouncer` / `rx.AutoSave`, and `app.OnBeforeUnload` — all clean up automatically when the owning `*rx.Owner` disposes. Always wrap `auto.SaveNow()` and `auto.Flush()` inside `app.Go(ctx, func(context.Context) { ... })` when called from DOM event handlers (`h.Click`, `h.Shortcut`, `h.OnDocument`) so blocking saves never deadlock the JS/Wasm event loop. Because `app.OnBeforeUnload` runs synchronously on `beforeunload`, only wire `auto.Flush` to `app.OnBeforeUnload` when `save` performs strictly synchronous writes (such as `storage.NewDraft` / `localStorage`) — never async IndexedDB or network calls.
@@ -213,7 +213,7 @@ import (
 func QuickFindAndAutoSave(ctx context.Context, draft rx.Getter[string], save func(context.Context, string) error) h.Node {
 	dlg := a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true})
 	query := rx.New("")
-	auto := rx.AutoSave(ctx, draft, save, 400*time.Millisecond)
+	auto := rx.AutoSave(ctx, draft, 400*time.Millisecond, save)
 	// OnBeforeUnload executes synchronously during beforeunload: only wire Flush
 	// here when save is strictly synchronous (e.g., storage.NewDraft / localStorage).
 	app.OnBeforeUnload(ctx, auto.Flush)
@@ -235,11 +235,11 @@ func QuickFindAndAutoSave(ctx context.Context, draft rx.Getter[string], save fun
 		}),
 		h.Button(
 			h.Type("button"),
-			h.DisabledIf(rx.Not(auto.Dirty())),
+			h.DisabledIf(rx.Not(auto.IsDirty)),
 			h.Click(func() { app.Go(ctx, func(context.Context) { auto.SaveNow() }) }),
 			h.T("Save"),
 		),
-		h.If(dlg.Open().Get, func(_ context.Context) h.Node {
+		h.If(dlg.IsOpen, func(_ context.Context) h.Node {
 			return h.Div(
 				dlg.Backdrop(),
 				h.Div(

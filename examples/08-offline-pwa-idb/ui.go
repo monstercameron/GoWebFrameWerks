@@ -451,9 +451,9 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 	reducedMotion := anim.MotionPreference(ctx)
 
 	reg, _ := pwa.Register(ctx, "/sw.js")
-	var updateAvail rx.Read[bool] = rx.Const(false)
+	updateAvail := rx.Const(false)
 	if reg != nil {
-		updateAvail = reg.UpdateAvailable()
+		updateAvail = reg.IsUpdateAvailable
 	}
 
 	db, _ := OpenNotesDB(ctx)
@@ -474,7 +474,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 		if mq != nil {
 			pending = mq.PendingCount(t)
 		}
-		if !online.Get(t) {
+		if !online(t) {
 			pct := 40.0 - float64(pending)*8.0
 			if pct < 12.0 {
 				pct = 12.0
@@ -525,7 +525,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 	}
 
 	rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) {
-		if online.Get(t) && mq != nil && mq.PendingCount(rx.Untracked()) > 0 {
+		if online(t) && mq != nil && mq.PendingCount(rx.Untracked()) > 0 {
 			app.Go(effCtx, func(bg context.Context) {
 				_ = mq.Flush(bg)
 			})
@@ -554,7 +554,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 		notesList.Append(n)
 		if mq != nil {
 			_ = mq.Enqueue(ctx, n)
-			if online.Peek() {
+			if online(rx.Untracked()) {
 				app.Go(ctx, func(bg context.Context) {
 					_ = mq.Flush(bg)
 				})
@@ -570,7 +570,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 		h.BindAttr("data-theme", theme.Get),
 		h.Div(
 			shellStyle,
-			anim.Presence(updateAvail.Get, bannerTransition, func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
+			anim.Presence(updateAvail, bannerTransition, func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
 				return h.Div(
 					h.TestID("update-banner"),
 					bannerStyle,
@@ -589,7 +589,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 				)
 			}),
 			anim.Presence(
-				func(t *rx.Track) bool { return !online.Get(t) },
+				func(t *rx.Track) bool { return !online(t) },
 				bannerTransition,
 				func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
 					return h.Div(
@@ -617,15 +617,15 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 					headerActionsStyle,
 					h.Span(
 						monoBadgeStyle,
-						h.BindText(func(t *rx.Track) string {
-							if reducedMotion.Get(t) {
+						h.Text(func(t *rx.Track) string {
+							if reducedMotion(t) {
 								return "motion: reduced"
 							}
 							return "motion: full"
 						}),
 					),
 					h.IfElse(
-						func(t *rx.Track) bool { return online.Get(t) },
+						func(t *rx.Track) bool { return online(t) },
 						func(_ context.Context) h.Node {
 							return h.Span(h.TestID("net-status"), badgeOnlineStyle, h.T("Online"))
 						},
@@ -637,7 +637,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 						h.TestID("theme-toggle"),
 						h.Type("button"),
 						buttonStyle,
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if theme.Get(t) == "dark" {
 								return "Theme: Dark"
 							}
@@ -660,14 +660,14 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 					mutedTextStyle,
 					h.TestID("queue-stats"),
 					h.T("Pending sync: "),
-					h.BindInt(func(t *rx.Track) int {
+					h.TextInt(func(t *rx.Track) int {
 						if mq == nil {
 							return 0
 						}
 						return mq.PendingCount(t)
 					}),
 					h.T(" | Dead letters: "),
-					h.BindInt(func(t *rx.Track) int {
+					h.TextInt(func(t *rx.Track) int {
 						if mq == nil {
 							return 0
 						}
@@ -679,7 +679,7 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Div(
 						meterFillStyle,
 						css.When(
-							func(t *rx.Track) bool { return !online.Get(t) },
+							func(t *rx.Track) bool { return !online(t) },
 							css.Bg("var(--warning-border)"),
 						),
 						css.BindPercent("--sync-progress", syncSpring.Get),
@@ -715,8 +715,8 @@ func notesPage(ctx context.Context, _ *router.Context) h.Node {
 				anim.ForFLIP(notesList, noteFlipOpts, func(_ context.Context, item rx.Read[Note], _ rx.Read[int]) h.Node {
 					return h.Article(
 						cardStyle,
-						h.H2(h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
-						h.P(mutedTextStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).Body })),
+						h.H2(h.Text(func(t *rx.Track) string { return item.Get(t).Title })),
+						h.P(mutedTextStyle, h.Text(func(t *rx.Track) string { return item.Get(t).Body })),
 					)
 				}),
 			),

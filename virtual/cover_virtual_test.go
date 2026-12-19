@@ -306,7 +306,7 @@ func TestCoverScrollControllerAndListLifecycle(t *testing.T) {
 			Controller:     ctrl,
 			ContainerItems: []h.Item{h.ID("vlist")},
 		}, func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
-			return h.Div(h.BindText(func(tr *rx.Track) string {
+			return h.Div(h.Text(func(tr *rx.Track) string {
 				if item.Get(tr)%2 == 0 {
 					return "even"
 				}
@@ -507,10 +507,10 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 		if got := dg.Key(item{ID: 7}); got != 0 {
 			t.Errorf("Key: got %d, want 0", got)
 		}
-		if got := dg.SortColumn()(rx.Untracked()); got != "" {
+		if got := dg.SortColumn(rx.Untracked()); got != "" {
 			t.Errorf("SortColumn: got %q, want empty", got)
 		}
-		if got := dg.SortDesc()(rx.Untracked()); got {
+		if got := dg.IsSortDesc(rx.Untracked()); got {
 			t.Errorf("SortDesc: got true, want false")
 		}
 		dg.ToggleSort("name")
@@ -518,19 +518,19 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 		dg.ClearSort()
 		dg.SetFilter(func(item) bool { return true })
 		dg.ClearFilter()
-		if got := dg.VisibleRows()(rx.Untracked()); got != nil {
+		if got := dg.VisibleRows(rx.Untracked()); got != nil {
 			t.Errorf("VisibleRows: got %v, want nil", got)
 		}
 		dg.ResizeColumn("name", 200)
-		if got := dg.ColumnWidth("name")(rx.Untracked()); got != 0 {
+		if got := dg.ColumnWidth(rx.Untracked(), "name"); got != 0 {
 			t.Errorf("ColumnWidth: got %d, want 0", got)
 		}
-		if got := dg.TotalWidth()(rx.Untracked()); got != 0 {
+		if got := dg.TotalWidth(rx.Untracked()); got != 0 {
 			t.Errorf("TotalWidth: got %d, want 0", got)
 		}
 		dg.Select(1)
 		dg.ClearSelection()
-		if got := dg.Selected()(rx.Untracked()); got != 0 {
+		if got := dg.Selected(rx.Untracked()); got != 0 {
 			t.Errorf("Selected: got %d, want 0", got)
 		}
 		if dg.HasSelection(rx.Untracked()) {
@@ -539,8 +539,8 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 		if dg.IsSelected(rx.Untracked(), 1) {
 			t.Error("IsSelected: got true, want false")
 		}
-		if got := dg.HeaderCellAttrs("name"); got == nil {
-			t.Error("HeaderCellAttrs returned nil")
+		if got := dg.HeaderCell("name"); got == nil {
+			t.Error("HeaderCell returned nil")
 		}
 	})
 
@@ -553,7 +553,7 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 			{ID: 2, Name: "Alice", Rank: 1},
 			{ID: 3, Name: "Bob", Rank: 2},
 		}, nil)
-		dg := NewDataGrid(ctx, data.Get, func(it item) int { return it.ID }, cols,
+		dg := NewDataGrid(ctx, data.Get, cols, func(it item) int { return it.ID },
 			nil,
 			WithInitialSort("name", true),
 			WithMinColumnWidth(40),
@@ -561,20 +561,20 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 		)
 
 		// Verify initial sort desc.
-		rows := dg.VisibleRows()(rx.Untracked())
+		rows := dg.VisibleRows(rx.Untracked())
 		if rows[0].Name != "Charlie" || rows[1].Name != "Bob" || rows[2].Name != "Alice" {
 			t.Fatalf("initial desc sort: got %+v", rows)
 		}
 		// Verify maxColWidth clamped to minColWidth (40).
-		if got := dg.ColumnWidth("name")(rx.Untracked()); got != 40 {
+		if got := dg.ColumnWidth(rx.Untracked(), "name"); got != 40 {
 			t.Fatalf("ColumnWidth(name): got %d, want 40", got)
 		}
-		if got := dg.ColumnWidth("missing")(rx.Untracked()); got != 0 {
+		if got := dg.ColumnWidth(rx.Untracked(), "missing"); got != 0 {
 			t.Fatalf("ColumnWidth(missing): got %d, want 0", got)
 		}
 		dg.ResizeColumn("", 100)
 		dg.ResizeColumn("missing", 100)
-		if got := dg.TotalWidth()(rx.Untracked()); got != 120 {
+		if got := dg.TotalWidth(rx.Untracked()); got != 120 {
 			t.Fatalf("TotalWidth: got %d, want 120", got)
 		}
 
@@ -593,8 +593,8 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 		}
 
 		dg.Select(1)
-		if !dg.HasSelection(rx.Untracked()) || dg.Selected()(rx.Untracked()) != 1 {
-			t.Fatalf("after Select(1): has=%v sel=%d", dg.HasSelection(rx.Untracked()), dg.Selected()(rx.Untracked()))
+		if !dg.HasSelection(rx.Untracked()) || dg.Selected(rx.Untracked()) != 1 {
+			t.Fatalf("after Select(1): has=%v sel=%d", dg.HasSelection(rx.Untracked()), dg.Selected(rx.Untracked()))
 		}
 		if !states[1] || states[2] || states[3] {
 			t.Fatalf("states after Select(1): got %v", states)
@@ -611,8 +611,8 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 		}
 
 		dg.ClearSelection()
-		if dg.HasSelection(rx.Untracked()) || dg.Selected()(rx.Untracked()) != 0 {
-			t.Fatalf("after ClearSelection: has=%v sel=%d", dg.HasSelection(rx.Untracked()), dg.Selected()(rx.Untracked()))
+		if dg.HasSelection(rx.Untracked()) || dg.Selected(rx.Untracked()) != 0 {
+			t.Fatalf("after ClearSelection: has=%v sel=%d", dg.HasSelection(rx.Untracked()), dg.Selected(rx.Untracked()))
 		}
 		if states[1] || states[2] || states[3] {
 			t.Fatalf("states after ClearSelection: got %v", states)
@@ -620,8 +620,8 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 	})
 
 	t.Run("SetSort and fallback selection without owner context", func(t *testing.T) {
-		dg := NewDataGrid[int, item](nil, nil, nil, cols)
-		if got := dg.VisibleRows()(rx.Untracked()); got != nil {
+		dg := NewDataGrid[int, item](nil, nil, cols, nil)
+		if got := dg.VisibleRows(rx.Untracked()); got != nil {
 			t.Fatalf("nil rows VisibleRows: got %v, want nil", got)
 		}
 		if got := dg.Key(item{ID: 5}); got != 0 {
@@ -630,23 +630,23 @@ func TestCoverDataGridSelectionSortAndNilSafety(t *testing.T) {
 
 		dg.SetSort("static", false) // ignored
 		dg.SetSort("missing", true) // ignored
-		if got := dg.SortColumn()(rx.Untracked()); got != "" {
+		if got := dg.SortColumn(rx.Untracked()); got != "" {
 			t.Fatalf("ignored SetSort changed sortCol to %q", got)
 		}
 
 		dg.SetSort("rank", true)
-		if dg.SortColumn()(rx.Untracked()) != "rank" || !dg.SortDesc()(rx.Untracked()) {
-			t.Fatalf("SetSort(rank, true): got col=%q desc=%v", dg.SortColumn()(rx.Untracked()), dg.SortDesc()(rx.Untracked()))
+		if dg.SortColumn(rx.Untracked()) != "rank" || !dg.IsSortDesc(rx.Untracked()) {
+			t.Fatalf("SetSort(rank, true): got col=%q desc=%v", dg.SortColumn(rx.Untracked()), dg.IsSortDesc(rx.Untracked()))
 		}
 
 		dg.SetSort("", false) // clears
-		if dg.SortColumn()(rx.Untracked()) != "" || dg.SortDesc()(rx.Untracked()) {
-			t.Fatalf("SetSort empty did not clear: col=%q desc=%v", dg.SortColumn()(rx.Untracked()), dg.SortDesc()(rx.Untracked()))
+		if dg.SortColumn(rx.Untracked()) != "" || dg.IsSortDesc(rx.Untracked()) {
+			t.Fatalf("SetSort empty did not clear: col=%q desc=%v", dg.SortColumn(rx.Untracked()), dg.IsSortDesc(rx.Untracked()))
 		}
 
 		dg.ToggleSort("name")
-		if dg.SortColumn()(rx.Untracked()) != "name" || dg.SortDesc()(rx.Untracked()) {
-			t.Fatalf("ToggleSort(name): got col=%q desc=%v", dg.SortColumn()(rx.Untracked()), dg.SortDesc()(rx.Untracked()))
+		if dg.SortColumn(rx.Untracked()) != "name" || dg.IsSortDesc(rx.Untracked()) {
+			t.Fatalf("ToggleSort(name): got col=%q desc=%v", dg.SortColumn(rx.Untracked()), dg.IsSortDesc(rx.Untracked()))
 		}
 
 		dg.Select(42)
@@ -671,7 +671,7 @@ func TestCoverGridAndPaginatorNilAndUnownedPaths(t *testing.T) {
 		nilGrid.SetScroll(10, 20)
 		nilGrid.SetViewport(100, 200)
 		nilGrid.SetCounts(5, 5)
-		if got := nilGrid.Window()(rx.Untracked()); got != (GridWindow{}) {
+		if got := nilGrid.Window(rx.Untracked()); got != (GridWindow{}) {
 			t.Errorf("nil Window: got %+v", got)
 		}
 
@@ -682,7 +682,7 @@ func TestCoverGridAndPaginatorNilAndUnownedPaths(t *testing.T) {
 		if cfg.ViewportWidth != 200 || cfg.ViewportHeight != 80 {
 			t.Fatalf("SetViewport: got %+v", cfg)
 		}
-		w := g.Window()(rx.Untracked())
+		w := g.Window(rx.Untracked())
 		if w.RowStart != 2 || w.RowEnd != 6 || w.ColStart != 1 || w.ColEnd != 5 {
 			t.Fatalf("unowned Grid Window: got %+v", w)
 		}

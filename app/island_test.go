@@ -217,7 +217,7 @@ func TestIslandFullDocumentSSRAndDiscovery(t *testing.T) {
 				h.P(h.T("Zero Wasm hydration needed for this static article.")),
 			),
 			Island("counter", IslandLoad, "start=42",
-				h.Div(cardStyle, h.Span(h.TestID("count"), h.BindInt(count.Get))),
+				h.Div(cardStyle, h.Span(h.TestID("count"), h.TextInt(count.Get))),
 			),
 			Island("analytics.chart", IslandVisible, "range=7d&tz=UTC",
 				h.Div(h.T("Chart SSR preview")),

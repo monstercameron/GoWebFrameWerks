@@ -234,15 +234,6 @@ func (tc *TransitionController) flushPending() {
 	}
 }
 
-// IsPending returns a reactive Read[bool] indicating whether any transition or
-// deferred update is currently queued or running on this controller.
-func (tc *TransitionController) IsPending() Read[bool] {
-	if tc == nil || tc.pendingSig == nil {
-		return Const(false)
-	}
-	return tc.pendingSig
-}
-
 // Transition queues fn to run as a low-priority batched update on this
 // controller. Every non-nil callback runs exactly once unless this controller's
 // owning scope is disposed before it runs. Callbacks queued before a flush
@@ -473,14 +464,14 @@ func TransitionCancellable(ctx context.Context, fn func(stale func() bool)) {
 	tc.enqueue(ctx, owner, nil, fn)
 }
 
-// IsPending returns a reactive Read[bool] reporting whether a transition or
+// TransitionPending returns a getter reporting whether a transition or
 // deferred update is currently queued or running in ctx's transition scope.
-func IsPending(ctx context.Context) Read[bool] {
+func TransitionPending(ctx context.Context) Getter[bool] {
 	tc := getOrCreateTransitionController(ctx)
 	if tc == nil {
 		return Const(false)
 	}
-	return tc.IsPending()
+	return tc.IsPending
 }
 
 // DeferredOptions configures how Deferred and DeferredEqual coalesce rapid updates.
@@ -651,16 +642,16 @@ func (d *deferredState[T]) applyValue(val T) {
 	})
 }
 
-// Deferred returns a reactive Read[T] that mirrors src immediately on initial
+// Deferred returns a getter that mirrors src immediately on initial
 // evaluation and trails subsequent changes asynchronously via the scope's
 // TransitionController so urgent updates stay responsive.
-func Deferred[T any](ctx context.Context, src Getter[T], opts ...DeferredOptions) Read[T] {
+func Deferred[T any](ctx context.Context, src Getter[T], opts ...DeferredOptions) Getter[T] {
 	return DeferredEqual(ctx, src, nil, opts...)
 }
 
 // DeferredEqual is like Deferred but uses eq to suppress redundant downstream
 // notifications when the deferred value equals the previously committed value.
-func DeferredEqual[T any](ctx context.Context, src Getter[T], eq func(a, b T) bool, opts ...DeferredOptions) Read[T] {
+func DeferredEqual[T any](ctx context.Context, src Getter[T], eq func(a, b T) bool, opts ...DeferredOptions) Getter[T] {
 	var zero T
 	if src == nil {
 		return Const(zero)
@@ -718,5 +709,5 @@ func DeferredEqual[T any](ctx context.Context, src Getter[T], eq func(a, b T) bo
 		d.schedule(next)
 	})
 
-	return out
+	return out.Get
 }

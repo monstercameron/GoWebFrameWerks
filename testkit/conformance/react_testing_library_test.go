@@ -115,8 +115,8 @@ func TestReactTestingLibraryQueriesAndEventsConformance(t *testing.T) {
 						h.T("Save Form"),
 					),
 				),
-				h.P(h.Attr("data-testid", "count"), h.BindInt(count.Get)),
-				h.P(h.Attr("data-testid", "msg"), h.BindText(msg.Get)),
+				h.P(h.Attr("data-testid", "count"), h.TextInt(count.Get)),
+				h.P(h.Attr("data-testid", "msg"), h.Text(msg.Get)),
 			),
 		)
 	})
@@ -234,7 +234,7 @@ func TestReactControlledFormsAndValidationConformance(t *testing.T) {
 			}),
 			h.Label(h.HtmlFor("email"), h.T("Email")),
 			h.Input(h.ID("email"), h.Type("email"), h.BindValue(emailSig)),
-			h.Span(h.Attr("data-testid", "email-err"), h.BindText(form.FieldError("email").Get)),
+			h.Span(h.Attr("data-testid", "email-err"), h.Text(rx.At(form.FieldError, "email"))),
 			h.Label(
 				h.T("Accept Terms"),
 				h.Input(h.Type("checkbox"), h.BindChecked(accepted)),
@@ -296,9 +296,9 @@ func TestReactSSRHydrationMismatchAndNewRootConformance(t *testing.T) {
 			}),
 			h.Attr("data-testid", "dir-box"),
 			h.BindAttr("dir", func(tr *rx.Track) string {
-				return i18n.Dir(loc.Get(tr))
+				return i18n.Dir(loc(tr))
 			}),
-			h.Span(h.Attr("data-testid", "cnt"), h.BindInt(clicks.Get)),
+			h.Span(h.Attr("data-testid", "cnt"), h.TextInt(clicks.Get)),
 			h.Button(h.T("Inc"), h.Click(func() { clicks.Update(func(v int) int { return v + 1 }) })),
 			h.Button(h.T("Arabic"), h.Click(func() { i18n.SetLocale(ctx, "ar") })),
 		)
@@ -336,7 +336,7 @@ func TestReactSSRHydrationMismatchAndNewRootConformance(t *testing.T) {
 		c := rx.New(0)
 		return h.Div(
 			h.Button(h.T("Tap"), h.Click(func() { c.Update(func(v int) int { return v + 1 }) })),
-			h.Span(h.Attr("data-testid", "val"), h.BindInt(c.Get)),
+			h.Span(h.Attr("data-testid", "val"), h.TextInt(c.Get)),
 		)
 	})
 	mApp := app.New(rMux)

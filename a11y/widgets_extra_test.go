@@ -64,8 +64,8 @@ func TestSliderWidget(t *testing.T) {
 			return h.Div(s.Thumb(), h.TestID("thumb"))
 		})
 
-		if s.Value().Peek() != 100 {
-			t.Fatalf("initial clamped Value = %v, want 100", s.Value().Peek())
+		if s.ValueSignal().Peek() != 100 {
+			t.Fatalf("initial clamped Value = %v, want 100", s.ValueSignal().Peek())
 		}
 		if got := s.Percent(rx.Untracked()); got != 100 {
 			t.Fatalf("Percent = %v, want 100", got)
@@ -108,7 +108,7 @@ func TestSliderWidget(t *testing.T) {
 			if !s.HandleKeyDown(tc.key) {
 				t.Errorf("HandleKeyDown(%q) = false, want true", tc.key)
 			}
-			if got := s.Value().Peek(); got != tc.want {
+			if got := s.ValueSignal().Peek(); got != tc.want {
 				t.Errorf("after %s: Value = %v, want %v", tc.key, got, tc.want)
 			}
 		}
@@ -131,8 +131,8 @@ func TestSliderWidget(t *testing.T) {
 			t.Errorf("Percent = %v, want 25", s.Percent(rx.Untracked()))
 		}
 		s.HandleKeyDown("ArrowRight")
-		if s.Value().Peek() != 26 {
-			t.Errorf("Value = %v, want 26", s.Value().Peek())
+		if s.ValueSignal().Peek() != 26 {
+			t.Errorf("Value = %v, want 26", s.ValueSignal().Peek())
 		}
 	})
 }
@@ -170,7 +170,7 @@ func TestProgressBarWidget(t *testing.T) {
 	}
 
 	// Indeterminate mode omits aria-valuenow and reports 0%.
-	pb.Indeterminate().Set(true)
+	pb.IndeterminateSignal().Set(true)
 	if v, ok := dom.ByTestID("bar").Attr("aria-valuenow"); ok || v != "" {
 		t.Errorf("indeterminate aria-valuenow = (%q, %v), want omitted", v, ok)
 	}
@@ -179,8 +179,8 @@ func TestProgressBarWidget(t *testing.T) {
 	}
 
 	// Switching back restores aria-valuenow.
-	pb.Value().Set(150)
-	pb.Indeterminate().Set(false)
+	pb.ValueSignal().Set(150)
+	pb.IndeterminateSignal().Set(false)
 	if v, _ := dom.ByTestID("bar").Attr("aria-valuenow"); v != "150" {
 		t.Errorf("restored aria-valuenow = %q, want 150", v)
 	}
@@ -242,7 +242,7 @@ func TestDrawerWidget(t *testing.T) {
 			if !dr.HandleKeyDown("Escape") {
 				t.Error("HandleKeyDown(Escape) = false, want true")
 			}
-			if dr.Open().Peek() || dom.ByTestID("drawer-panel").Exists() {
+			if dr.OpenSignal().Peek() || dom.ByTestID("drawer-panel").Exists() {
 				t.Fatal("expected drawer closed after Escape")
 			}
 		})
@@ -262,9 +262,9 @@ func TestStepperWidget(t *testing.T) {
 				},
 			})
 			return h.Div(
-				h.Button(st.StepItem(0), h.TestID("step-0"), h.T("Account")),
-				h.Button(st.StepItem(1), h.TestID("step-1"), h.T("Notes")),
-				h.Button(st.StepItem(2), h.TestID("step-2"), h.T("Review")),
+				h.Button(st.Step(0), h.TestID("step-0"), h.T("Account")),
+				h.Button(st.Step(1), h.TestID("step-1"), h.T("Notes")),
+				h.Button(st.Step(2), h.TestID("step-2"), h.T("Review")),
 				st.Panel(0, h.Div(h.TestID("panel-0"), h.T("Step 1"))),
 				st.Panel(1, h.Div(h.TestID("panel-1"), h.T("Step 2"))),
 				st.Panel(2, h.Div(h.TestID("panel-2"), h.T("Step 3"))),
@@ -287,7 +287,7 @@ func TestStepperWidget(t *testing.T) {
 		}
 
 		st.CompleteCurrent()
-		if !st.Completed(0, rx.Untracked()) {
+		if !st.IsCompleted(rx.Untracked(), 0) {
 			t.Fatal("expected step 0 completed")
 		}
 		// Step 1 is optional, so GoTo(2) succeeds immediately once step 0 is complete.
@@ -300,8 +300,8 @@ func TestStepperWidget(t *testing.T) {
 		if !dom.ByTestID("panel-2").Exists() || dom.ByTestID("panel-0").Exists() {
 			t.Fatal("expected only panel-2 mounted")
 		}
-		if !st.Prev() || st.Active().Peek() != 1 {
-			t.Fatalf("Prev() failed: active=%d", st.Active().Peek())
+		if !st.Prev() || st.ActiveIndexSignal().Peek() != 1 {
+			t.Fatalf("Prev() failed: active=%d", st.ActiveIndexSignal().Peek())
 		}
 	})
 
@@ -311,8 +311,8 @@ func TestStepperWidget(t *testing.T) {
 			Linear: false,
 			Steps:  []StepDef{{Label: "A"}, {Label: "B"}, {Label: "C"}},
 		})
-		if !st.GoTo(2) || st.Active().Peek() != 2 {
-			t.Fatalf("expected free jump to 2, got %d", st.Active().Peek())
+		if !st.GoTo(2) || st.ActiveIndexSignal().Peek() != 2 {
+			t.Fatalf("expected free jump to 2, got %d", st.ActiveIndexSignal().Peek())
 		}
 	})
 }
@@ -329,7 +329,7 @@ func TestChipListWidget(t *testing.T) {
 		},
 	})
 
-	if got := cl.Chips().Peek(); !slices.Equal(got, []string{"go", "wasm"}) {
+	if got := cl.ChipsSignal().Peek(); !slices.Equal(got, []string{"go", "wasm"}) {
 		t.Fatalf("initial chips = %v, want [go wasm]", got)
 	}
 	if cl.Add("go") {
@@ -347,7 +347,7 @@ func TestChipListWidget(t *testing.T) {
 
 	// Keyboard entry via InputAttrs: Enter, Comma, and Backspace on empty draft.
 	draft := rx.New("")
-	inputNode := h.Input(cl.InputAttrs(draft))
+	inputNode := h.Input(cl.Input(draft))
 	// Remove one to stay below Max, then test Enter & Comma.
 	if !cl.RemoveValue("wasm") {
 		t.Fatal("RemoveValue(wasm) = false, want true")
@@ -366,7 +366,7 @@ func TestChipListWidget(t *testing.T) {
 	if !dispatchItemKey(t, inputNode, ",") {
 		t.Error("expected Comma to preventDefault")
 	}
-	if got := cl.Chips().Peek(); !slices.Equal(got, []string{"a11y", "csp", "rx", "css"}) {
+	if got := cl.ChipsSignal().Peek(); !slices.Equal(got, []string{"a11y", "csp", "rx", "css"}) {
 		t.Fatalf("chips after Enter/Comma = %v, want [a11y csp rx css]", got)
 	}
 
@@ -374,19 +374,19 @@ func TestChipListWidget(t *testing.T) {
 	if !dispatchItemKey(t, inputNode, "Backspace") {
 		t.Error("expected Backspace on empty draft to preventDefault")
 	}
-	if got := cl.Chips().Peek(); !slices.Equal(got, []string{"a11y", "csp", "rx"}) {
+	if got := cl.ChipsSignal().Peek(); !slices.Equal(got, []string{"a11y", "csp", "rx"}) {
 		t.Fatalf("chips after Backspace = %v, want [a11y csp rx]", got)
 	}
 
 	// RemoveBtnAttrs renders aria-label and removes on click.
 	dom := testkit.Mount(t, func(_ context.Context) h.Node {
-		return h.Button(cl.RemoveBtnAttrs(1), h.TestID("rm-1"))
+		return h.Button(cl.RemoveButton(1), h.TestID("rm-1"))
 	})
 	if v, _ := dom.ByTestID("rm-1").Attr("aria-label"); v != "Remove csp" {
 		t.Errorf("remove aria-label = %q, want Remove csp", v)
 	}
 	dom.ByTestID("rm-1").Click()
-	if got := cl.Chips().Peek(); !slices.Equal(got, []string{"a11y", "rx"}) {
+	if got := cl.ChipsSignal().Peek(); !slices.Equal(got, []string{"a11y", "rx"}) {
 		t.Fatalf("chips after RemoveBtn click = %v, want [a11y rx]", got)
 	}
 	if len(observed) == 0 {
@@ -440,54 +440,54 @@ func TestTreeViewWidget(t *testing.T) {
 
 		// ArrowRight expands src; second ArrowRight moves to first child (main).
 		tv.HandleKeyDown("ArrowRight")
-		if !tv.Expanded("src", rx.Untracked()) {
+		if !tv.IsExpanded(rx.Untracked(), "src") {
 			t.Fatal("expected src expanded after ArrowRight")
 		}
 		if v, _ := dom.ByTestID("item-src").Attr("aria-expanded"); v != "true" {
 			t.Errorf("src aria-expanded = %q, want true", v)
 		}
 		tv.HandleKeyDown("ArrowRight")
-		if tv.Focused().Peek() != "main" {
-			t.Fatalf("focused = %q, want main", tv.Focused().Peek())
+		if tv.FocusedIDSignal().Peek() != "main" {
+			t.Fatalf("focused = %q, want main", tv.FocusedIDSignal().Peek())
 		}
 
 		// Enter selects focused node.
 		tv.HandleKeyDown("Enter")
-		if !tv.Selected("main", rx.Untracked()) {
+		if !tv.IsSelected(rx.Untracked(), "main") {
 			t.Fatal("expected main selected after Enter")
 		}
 
 		// ArrowDown moves to sibling app; End moves to readme.
 		tv.HandleKeyDown("ArrowDown")
-		if tv.Focused().Peek() != "app" {
-			t.Fatalf("focused = %q, want app", tv.Focused().Peek())
+		if tv.FocusedIDSignal().Peek() != "app" {
+			t.Fatalf("focused = %q, want app", tv.FocusedIDSignal().Peek())
 		}
 		tv.HandleKeyDown("End")
-		if tv.Focused().Peek() != "readme" {
-			t.Fatalf("focused = %q, want readme", tv.Focused().Peek())
+		if tv.FocusedIDSignal().Peek() != "readme" {
+			t.Fatalf("focused = %q, want readme", tv.FocusedIDSignal().Peek())
 		}
 		// Space selects readme and clears main in single-select mode.
 		tv.HandleKeyDown(" ")
-		if !tv.Selected("readme", rx.Untracked()) || tv.Selected("main", rx.Untracked()) {
+		if !tv.IsSelected(rx.Untracked(), "readme") || tv.IsSelected(rx.Untracked(), "main") {
 			t.Fatal("expected only readme selected in single-select mode")
 		}
 
 		// Home moves to src; ArrowLeft collapses src.
 		tv.HandleKeyDown("Home")
-		if tv.Focused().Peek() != "src" {
-			t.Fatalf("focused = %q, want src", tv.Focused().Peek())
+		if tv.FocusedIDSignal().Peek() != "src" {
+			t.Fatalf("focused = %q, want src", tv.FocusedIDSignal().Peek())
 		}
 		tv.HandleKeyDown("ArrowLeft")
-		if tv.Expanded("src", rx.Untracked()) {
+		if tv.IsExpanded(rx.Untracked(), "src") {
 			t.Fatal("expected src collapsed after ArrowLeft")
 		}
 
 		// Re-expand, focus child, ArrowLeft jumps to parent.
 		tv.Toggle("src")
-		tv.Focused().Set("app")
+		tv.FocusedIDSignal().Set("app")
 		tv.HandleKeyDown("ArrowLeft")
-		if tv.Focused().Peek() != "src" {
-			t.Fatalf("focused = %q, want src (parent)", tv.Focused().Peek())
+		if tv.FocusedIDSignal().Peek() != "src" {
+			t.Fatalf("focused = %q, want src (parent)", tv.FocusedIDSignal().Peek())
 		}
 	})
 
@@ -496,11 +496,11 @@ func TestTreeViewWidget(t *testing.T) {
 		tv := NewTreeView(ctx, TreeOptions{Nodes: nodes, MultiSelect: true})
 		tv.Select("src")
 		tv.Select("readme")
-		if !tv.Selected("src", rx.Untracked()) || !tv.Selected("readme", rx.Untracked()) {
+		if !tv.IsSelected(rx.Untracked(), "src") || !tv.IsSelected(rx.Untracked(), "readme") {
 			t.Fatal("expected both src and readme selected in multi-select mode")
 		}
 		tv.Select("src")
-		if tv.Selected("src", rx.Untracked()) || !tv.Selected("readme", rx.Untracked()) {
+		if tv.IsSelected(rx.Untracked(), "src") || !tv.IsSelected(rx.Untracked(), "readme") {
 			t.Fatal("expected src deselected while readme stays selected")
 		}
 	})

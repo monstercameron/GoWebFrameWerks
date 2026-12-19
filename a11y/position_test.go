@@ -228,11 +228,11 @@ func TestPositionOverlayNativeAndStrictCSPStyle(t *testing.T) {
 	popup := &h.ElRef{}
 	ov := PositionOverlay(ctx, anchor, popup, DefaultPositionOptions())
 
-	if ov.X().Peek() != 0 || ov.Y().Peek() != 6 {
-		t.Errorf("initial pos = (%v, %v), want (0, 6)", ov.X().Peek(), ov.Y().Peek())
+	if ov.X(rx.Untracked()) != 0 || ov.Y(rx.Untracked()) != 6 {
+		t.Errorf("initial pos = (%v, %v), want (0, 6)", ov.X(rx.Untracked()), ov.Y(rx.Untracked()))
 	}
-	if ov.Placement().Peek() != BottomStart {
-		t.Errorf("initial placement = %v, want BottomStart", ov.Placement().Peek())
+	if ov.Placement(rx.Untracked()) != BottomStart {
+		t.Errorf("initial placement = %v, want BottomStart", ov.Placement(rx.Untracked()))
 	}
 	ov.Update() // safe no-op on native
 

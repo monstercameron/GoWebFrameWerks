@@ -35,7 +35,7 @@ func TestModalRouteOpensOverBackgroundAndDismissesCleanly(t *testing.T) {
 		rx.OnCleanup(ctx, func() {
 			taskDisposed++
 		})
-		return h.Div(h.T("Task " + rc.PathValue("id")))
+		return h.Div(h.T("Task " + rc.PeekPathValue("id")))
 	}, router.AsModalFrom("/", "/tasks"))
 
 	ctx, owner := rx.NewRootContext(context.Background())
@@ -124,7 +124,7 @@ func TestModalRouteDirectVisitAndNonMatchingOriginRenderFullPage(t *testing.T) {
 		return h.Div(h.T("Settings"))
 	})
 	mux.Handle("/tasks/{id}", func(_ context.Context, rc *router.Context) h.Node {
-		return h.Div(h.T("Task " + rc.PathValue("id")))
+		return h.Div(h.T("Task " + rc.PeekPathValue("id")))
 	}, router.AsModalFrom("/", "/tasks"))
 
 	// 1. Direct initial load via Resolve renders as normal full page.
@@ -175,7 +175,7 @@ func TestModalRouteReplaceAndExitToFullPage(t *testing.T) {
 		return h.Div(h.T("Settings"))
 	})
 	mux.Handle("/tasks/{id}", func(ctx context.Context, rc *router.Context) h.Node {
-		id := rc.PathValue("id")
+		id := rc.PeekPathValue("id")
 		rx.OnCleanup(ctx, func() {
 			if id == "1" {
 				task1Disposed++

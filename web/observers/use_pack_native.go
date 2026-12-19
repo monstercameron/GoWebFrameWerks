@@ -16,9 +16,9 @@ func Idle(ctx context.Context, timeout time.Duration) *IdleState {
 	return newIdleState(ctx, timeout)
 }
 
-// ElementSize returns a reactive rx.Read[SizeEntry] tracking an element's content-box
+// ElementSize returns a getter tracking an element's content-box
 // dimensions. Matches ObserveResize's element ref parameter (any / *h.ElRef / js.Value)
 // to keep web/observers free of DOM builder imports.
-func ElementSize(ctx context.Context, el any) rx.Read[SizeEntry] {
+func ElementSize(ctx context.Context, el any) rx.Getter[SizeEntry] {
 	return ObserveResize(ctx, el)
 }

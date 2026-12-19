@@ -226,17 +226,17 @@ func runSoakEpoch(t *testing.T, rng *rand.Rand, epochIdx, cycles int) {
 		r.Handle("/items/{id}", func(ctx context.Context, rc *router.Context) h.Node {
 			keepAliveMounts.Add(1)
 			branchMounts.Add(1)
-			idSig := rc.PathValueSignal("id")
-			qSig := rc.QuerySignal("tab")
+			idSig := rx.At(rc.PathValue, "id")
+			qSig := rx.At(rc.Query, "tab")
 			rx.Effect(ctx, func(_ context.Context, tr *rx.Track) {
-				_ = idSig.Get(tr)
-				_ = qSig.Get(tr)
+				_ = idSig(tr)
+				_ = qSig(tr)
 			})
 			rx.OnCleanup(ctx, func() { branchCleanups.Add(1) })
 			return h.Article(
 				h.Attr("data-testid", "keepalive-item"),
-				h.BindText(func(tr *rx.Track) string {
-					return "item:" + idSig.Get(tr) + ":" + qSig.Get(tr)
+				h.Text(func(tr *rx.Track) string {
+					return "item:" + idSig(tr) + ":" + qSig(tr)
 				}),
 			)
 		}, router.KeepAlive())
@@ -295,7 +295,7 @@ func runSoakEpoch(t *testing.T, rng *rand.Rand, epochIdx, cycles int) {
 				_ = localMemo.Get(tr)
 			})
 			rx.OnCleanup(ctx, func() { branchCleanups.Add(1) })
-			return h.Div(h.Attr("data-testid", "if-panel"), h.BindInt(localMemo.Get))
+			return h.Div(h.Attr("data-testid", "if-panel"), h.TextInt(localMemo.Get))
 		}),
 		// Dynamic h.Switch child owners
 		h.Switch(switchMode.Get,
@@ -330,12 +330,12 @@ func runSoakEpoch(t *testing.T, rng *rand.Rand, epochIdx, cycles int) {
 				return h.Li(
 					h.Attr("data-row-id", strconv.Itoa(rowID)),
 					h.BindAttr("data-selected", func(tr *rx.Track) string {
-						if sel.Is(tr, rowID) {
+						if sel.IsSelected(tr, rowID) {
 							return "true"
 						}
 						return "false"
 					}),
-					h.BindText(func(tr *rx.Track) string {
+					h.Text(func(tr *rx.Track) string {
 						r := row.Get(tr)
 						return fmt.Sprintf("%d:%s:%d", idx.Get(tr), r.Label, r.Score)
 					}),
@@ -344,23 +344,23 @@ func runSoakEpoch(t *testing.T, rng *rand.Rand, epochIdx, cycles int) {
 		),
 		// Mounted a11y widgets
 		h.Div(
-			h.Button(append([]h.Item{h.T("Open Dialog")}, dialog.TriggerAttrs()...)...),
-			h.Div(append([]h.Item{h.H2(append([]h.Item{h.T("Title")}, dialog.TitleAttrs()...)...)}, dialog.DialogAttrs()...)...),
-			h.Button(append([]h.Item{h.T("Menu")}, menu.TriggerAttrs()...)...),
+			h.Button(append([]h.Item{h.T("Open Dialog")}, dialog.Trigger())...),
+			h.Div(append([]h.Item{h.H2(append([]h.Item{h.T("Title")}, dialog.Title())...)}, dialog.Dialog())...),
+			h.Button(append([]h.Item{h.T("Menu")}, menu.Trigger())...),
 			h.Div(append([]h.Item{
-				h.Button(append([]h.Item{h.T("Open")}, menu.ItemAttrs(0)...)...),
-				h.Button(append([]h.Item{h.T("Edit")}, menu.ItemAttrs(1)...)...),
-			}, menu.MenuAttrs()...)...),
+				h.Button(append([]h.Item{h.T("Open")}, menu.Item(0))...),
+				h.Button(append([]h.Item{h.T("Edit")}, menu.Item(1))...),
+			}, menu.Menu())...),
 			h.Div(append([]h.Item{
-				h.Button(append([]h.Item{h.T("Overview")}, tabs.TabAttrs(0)...)...),
-				h.Button(append([]h.Item{h.T("Metrics")}, tabs.TabAttrs(1)...)...),
-			}, tabs.ListAttrs()...)...),
-			h.Div(append([]h.Item{h.T("Panel0")}, tabs.PanelAttrs(0)...)...),
-			h.Input(combo.InputAttrs()...),
+				h.Button(append([]h.Item{h.T("Overview")}, tabs.Tab(0))...),
+				h.Button(append([]h.Item{h.T("Metrics")}, tabs.Tab(1))...),
+			}, tabs.List())...),
+			h.Div(append([]h.Item{h.T("Panel0")}, tabs.Panel(0))...),
+			h.Input(combo.Input()),
 			h.Div(append([]h.Item{
-				h.Div(append([]h.Item{h.T("Go")}, combo.OptionAttrs(0)...)...),
-				h.Div(append([]h.Item{h.T("Wasm")}, combo.OptionAttrs(1)...)...),
-			}, combo.ListboxAttrs()...)...),
+				h.Div(append([]h.Item{h.T("Go")}, combo.Option(0))...),
+				h.Div(append([]h.Item{h.T("Wasm")}, combo.Option(1))...),
+			}, combo.Listbox())...),
 		),
 	)
 	dom.mountNode(baseCtx, dom.root, rootUI)
@@ -511,7 +511,7 @@ func runSoakEpoch(t *testing.T, rng *rand.Rand, epochIdx, cycles int) {
 			case 3:
 				switch rng.IntN(3) {
 				case 0:
-					combo.Query().Set(comboQueries[rng.IntN(len(comboQueries))])
+					combo.QuerySignal().Set(comboQueries[rng.IntN(len(comboQueries))])
 				case 1:
 					combo.HandleKeyDown(comboKeys[rng.IntN(len(comboKeys))])
 				case 2:

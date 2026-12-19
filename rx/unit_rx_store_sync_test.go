@@ -83,16 +83,16 @@ func TestUnitAsyncTaskControllerSynctestAndLeaks(t *testing.T) {
 
 			task.Run()
 			synctest.Wait()
-			if !task.Loading(rx.Untracked()) {
+			if !task.IsLoading(rx.Untracked()) {
 				t.Fatal("got Loading=false while in flight, want true")
 			}
 
 			task.Cancel()
 			synctest.Wait()
-			if task.Loading(rx.Untracked()) {
+			if task.IsLoading(rx.Untracked()) {
 				t.Fatal("got Loading=true after Cancel, want false")
 			}
-			if got := task.Value(rx.Untracked()); got != "" {
+			if got := task.Get(rx.Untracked()); got != "" {
 				t.Fatalf("got Value=%q after Cancel, want empty", got)
 			}
 			if err := task.Err(rx.Untracked()); err != nil {
@@ -124,7 +124,7 @@ func TestUnitAsyncTaskControllerSynctestAndLeaks(t *testing.T) {
 
 			task.Run()
 			synctest.Wait()
-			if task.Loading(rx.Untracked()) {
+			if task.IsLoading(rx.Untracked()) {
 				t.Fatal("got Loading=true after panic, want false")
 			}
 			err1 := task.Err(rx.Untracked())
@@ -173,7 +173,7 @@ func TestUnitAsyncTaskControllerSynctestAndLeaks(t *testing.T) {
 			task.Run()
 			synctest.Wait()
 
-			if got := task.Value(rx.Untracked()); got != "fresh" {
+			if got := task.Get(rx.Untracked()); got != "fresh" {
 				t.Fatalf("got Value=%q, want %q", got, "fresh")
 			}
 			if err := task.Err(rx.Untracked()); err != nil {
@@ -201,22 +201,22 @@ func TestUnitAsyncTaskControllerSynctestAndLeaks(t *testing.T) {
 			}))
 
 			valRuns, errRuns := 0, 0
-			rx.WatchSync(ctx, func(tr *rx.Track) { _ = task.Value(tr); valRuns++ })
+			rx.WatchSync(ctx, func(tr *rx.Track) { _ = task.Get(tr); valRuns++ })
 			rx.WatchSync(ctx, func(tr *rx.Track) { _ = task.Err(tr); errRuns++ })
 
 			task.Run()
 			synctest.Wait()
 			task.Run()
 			synctest.Wait()
-			if valRuns != 3 || task.Value(rx.Untracked()) != "same-val" {
-				t.Fatalf("got valRuns=%d val=%q, want (3, \"same-val\")", valRuns, task.Value(rx.Untracked()))
+			if valRuns != 3 || task.Get(rx.Untracked()) != "same-val" {
+				t.Fatalf("got valRuns=%d val=%q, want (3, \"same-val\")", valRuns, task.Get(rx.Untracked()))
 			}
 
 			fail.Store(true)
 			task.Run()
 			synctest.Wait()
-			if task.Value(rx.Untracked()) != "same-val" {
-				t.Fatalf("error overwrote Value: got %q, want %q", task.Value(rx.Untracked()), "same-val")
+			if task.Get(rx.Untracked()) != "same-val" {
+				t.Fatalf("error overwrote Value: got %q, want %q", task.Get(rx.Untracked()), "same-val")
 			}
 			if !errors.Is(task.Err(rx.Untracked()), sameErr) {
 				t.Fatalf("got Err=%v, want sameErr", task.Err(rx.Untracked()))
@@ -240,7 +240,7 @@ func TestUnitAsyncTaskControllerSynctestAndLeaks(t *testing.T) {
 			// Ownerless Run exercises batchWithRuntime(nil, ...).
 			task.Run()
 			synctest.Wait()
-			if got := task.Value(rx.Untracked()); got != 7 {
+			if got := task.Get(rx.Untracked()); got != 7 {
 				t.Fatalf("got %d, want 7", got)
 			}
 
@@ -251,7 +251,7 @@ func TestUnitAsyncTaskControllerSynctestAndLeaks(t *testing.T) {
 			task.Connect(ctx)
 			task.Run()
 			synctest.Wait()
-			if got := task.Value(rx.Untracked()); got != 7 {
+			if got := task.Get(rx.Untracked()); got != 7 {
 				t.Fatalf("got %d after reconnect, want 7", got)
 			}
 		})

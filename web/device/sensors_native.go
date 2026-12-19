@@ -47,15 +47,15 @@ func SetMockMotion(r MotionReading) {
 	}
 }
 
-// ObserveOrientation returns a reactive signal receiving simulated orientation
+// ObserveOrientation returns a getter that yields simulated orientation
 // readings from SetMockOrientation on native builds.
-func ObserveOrientation(ctx context.Context) *rx.Signal[OrientationReading] {
+func ObserveOrientation(ctx context.Context) rx.Getter[OrientationReading] {
 	mockSensorMu.Lock()
 	initial := mockOrientation
 	sig := rx.New(initial)
 	if scopeClosed(ctx) {
 		mockSensorMu.Unlock()
-		return sig
+		return sig.Get
 	}
 	mockOrientationSigs = append(mockOrientationSigs, sig)
 	mockSensorMu.Unlock()
@@ -70,18 +70,18 @@ func ObserveOrientation(ctx context.Context) *rx.Signal[OrientationReading] {
 		}
 		mockSensorMu.Unlock()
 	})
-	return sig
+	return sig.Get
 }
 
-// ObserveMotion returns a reactive signal receiving simulated motion readings
+// ObserveMotion returns a getter that yields simulated motion readings
 // from SetMockMotion on native builds.
-func ObserveMotion(ctx context.Context) *rx.Signal[MotionReading] {
+func ObserveMotion(ctx context.Context) rx.Getter[MotionReading] {
 	mockSensorMu.Lock()
 	initial := mockMotion
 	sig := rx.New(initial)
 	if scopeClosed(ctx) {
 		mockSensorMu.Unlock()
-		return sig
+		return sig.Get
 	}
 	mockMotionSigs = append(mockMotionSigs, sig)
 	mockSensorMu.Unlock()
@@ -96,7 +96,7 @@ func ObserveMotion(ctx context.Context) *rx.Signal[MotionReading] {
 		}
 		mockSensorMu.Unlock()
 	})
-	return sig
+	return sig.Get
 }
 
 // RequestMotionPermission returns the simulated motion permission state on

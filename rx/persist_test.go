@@ -66,7 +66,7 @@ func TestPersistBagRoundTripAndEscaping(t *testing.T) {
 		t.Fatalf("dst.Len() = %d, want 4", dst.Len())
 	}
 	for k, want := range bag.Entries() {
-		got, ok := dst.GetRaw(k)
+		got, ok := dst.Raw(k)
 		if !ok || got != want {
 			t.Fatalf("key %q: got (%q, %v), want (%q, true)", k, got, ok, want)
 		}
@@ -86,10 +86,10 @@ func TestPersistBagRoundTripAndEscaping(t *testing.T) {
 	if err := surr.DecodeWire(`{"rocket":"\ud83d\ude80","slash":"a\/b"}`); err != nil {
 		t.Fatalf("DecodeWire surrogate pair failed: %v", err)
 	}
-	if v, _ := surr.GetRaw("rocket"); v != "🚀" {
+	if v, _ := surr.Raw("rocket"); v != "🚀" {
 		t.Fatalf("rocket = %q, want 🚀", v)
 	}
-	if v, _ := surr.GetRaw("slash"); v != "a/b" {
+	if v, _ := surr.Raw("slash"); v != "a/b" {
 		t.Fatalf("slash = %q, want a/b", v)
 	}
 }
@@ -125,8 +125,8 @@ func TestPersistBagDecodeWireRejectsInvalid(t *testing.T) {
 func TestPersistBagNilSafetyAndConcurrency(t *testing.T) {
 	var nilBag *PersistBag
 	nilBag.SetRaw("k", "v")
-	if v, ok := nilBag.GetRaw("k"); ok || v != "" {
-		t.Fatalf("nil GetRaw = (%q, %v), want (\"\", false)", v, ok)
+	if v, ok := nilBag.Raw("k"); ok || v != "" {
+		t.Fatalf("nil Raw = (%q, %v), want (\"\", false)", v, ok)
 	}
 	if nilBag.Len() != 0 || nilBag.Entries() != nil || nilBag.EncodeWire() != "{}" {
 		t.Fatal("nil bag methods did not return safe zero values")
@@ -144,7 +144,7 @@ func TestPersistBagNilSafetyAndConcurrency(t *testing.T) {
 			k := "k" + strconv.Itoa(id)
 			for j := 0; j < 50; j++ {
 				bag.SetRaw(k, strconv.Itoa(j))
-				_, _ = bag.GetRaw(k)
+				_, _ = bag.Raw(k)
 				_ = bag.Len()
 				_ = bag.EncodeWire()
 			}
@@ -225,7 +225,7 @@ func TestPersistHitMissAndBuiltInCodecs(t *testing.T) {
 	if !errors.Is(err, boom) || hit {
 		t.Fatalf("expected boom error with hit=false, got hit=%v err=%v", hit, err)
 	}
-	if _, exists := ssrBag.GetRaw("fail"); exists {
+	if _, exists := ssrBag.Raw("fail"); exists {
 		t.Fatal("failed load must not be persisted in bag")
 	}
 

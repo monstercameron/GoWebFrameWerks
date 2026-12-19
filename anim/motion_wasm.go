@@ -13,9 +13,9 @@ import (
 // system/browser prefers reduced motion ("(prefers-reduced-motion: reduce)").
 // When ctx carries an rx.Owner, changes to the media query update the returned
 // reader reactively and clean up the JS listener on Owner disposal.
-func MotionPreference(ctx context.Context) rx.Read[bool] {
+func MotionPreference(ctx context.Context) rx.Getter[bool] {
 	if sig, ok := reducedMotionOverride(ctx); ok {
-		return sig
+		return sig.Get
 	}
 
 	win := js.Global().Get("window")
@@ -63,5 +63,5 @@ func MotionPreference(ctx context.Context) rx.Read[bool] {
 		fn.Release()
 	})
 
-	return sig
+	return sig.Get
 }

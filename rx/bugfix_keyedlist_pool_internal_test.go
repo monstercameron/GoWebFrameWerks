@@ -25,10 +25,10 @@ type bugfixPoolItem struct {
 // then observes the recycled value, which fails the test.
 func TestBugfixKeyedListPeekSurvivesRowRecycle(t *testing.T) {
 	reads := map[string]func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool){
-		"PeekKey": func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool) { return l.PeekKey("a") },
-		"PeekAt":  func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool) { return l.PeekAt(0) },
-		"GetKey": func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool) {
-			return l.GetKey(Untracked(), "a")
+		"Peek":   func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool) { return l.Peek("a") },
+		"PeekAt": func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool) { return l.PeekAt(0) },
+		"Get": func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool) {
+			return l.Get(Untracked(), "a")
 		},
 		"At": func(l *KeyedList[string, bugfixPoolItem]) (bugfixPoolItem, bool) {
 			return l.At(Untracked(), 0)

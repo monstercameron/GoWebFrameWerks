@@ -21,11 +21,11 @@ var DefaultBreakpoints = map[string]int{
 	"2xl": 1536,
 }
 
-// MatchMedia returns a reactive rx.Read[bool] tracking the CSS media query string.
+// MatchMedia returns a getter tracking the CSS media query string.
 // On js/wasm it binds window.matchMedia(query) with a change listener and cleans up
 // automatically on owner disposal or context cancellation. On native targets it is
 // mockable via WithMocks and Mocks.SetMediaQuery.
-func MatchMedia(ctx context.Context, query string) rx.Read[bool] {
+func MatchMedia(ctx context.Context, query string) rx.Getter[bool] {
 	return MediaQuery(ctx, query)
 }
 
@@ -40,8 +40,8 @@ type BreakpointSet struct {
 	mu      sync.Mutex
 	defs    map[string]int
 	ordered []breakpointEntry // ascending by px, deterministic tie-break by name
-	atLeast map[string]rx.Read[bool]
-	below   map[string]rx.Read[bool]
+	atLeast map[string]rx.Getter[bool]
+	below   map[string]rx.Getter[bool]
 }
 
 // Breakpoints builds a reactive BreakpointSet from defs (min-width pixels per name).
@@ -67,63 +67,63 @@ func Breakpoints(ctx context.Context, defs map[string]int) *BreakpointSet {
 		ctx:     ctx,
 		defs:    cp,
 		ordered: ordered,
-		atLeast: make(map[string]rx.Read[bool], len(cp)),
-		below:   make(map[string]rx.Read[bool], len(cp)),
+		atLeast: make(map[string]rx.Getter[bool], len(cp)),
+		below:   make(map[string]rx.Getter[bool], len(cp)),
 	}
 }
 
-// AtLeast returns a reactive rx.Read[bool] for "(min-width: Npx)".
-// Returns an inert false signal when name is not defined.
-func (b *BreakpointSet) AtLeast(name string) rx.Read[bool] {
+// IsAtLeast reports whether "(min-width: Npx)" matches for the named
+// breakpoint. It reports false when name is not defined.
+func (b *BreakpointSet) IsAtLeast(t *rx.Track, name string) bool {
 	if b == nil {
-		return rx.Const(false)
+		return false
 	}
 	b.mu.Lock()
 	if sig, ok := b.atLeast[name]; ok {
 		b.mu.Unlock()
-		return sig
+		return sig(t)
 	}
 	px, ok := b.defs[name]
 	b.mu.Unlock()
 	if !ok {
-		return rx.Const(false)
+		return false
 	}
 	sig := MatchMedia(b.ctx, minWidthQuery(px))
 	b.mu.Lock()
 	if existing, exists := b.atLeast[name]; exists {
 		b.mu.Unlock()
-		return existing
+		return existing(t)
 	}
 	b.atLeast[name] = sig
 	b.mu.Unlock()
-	return sig
+	return sig(t)
 }
 
-// Below returns a reactive rx.Read[bool] for "(max-width: N-1px)".
-// Returns an inert false signal when name is not defined or its width is <= 0.
-func (b *BreakpointSet) Below(name string) rx.Read[bool] {
+// IsBelow reports whether "(max-width: N-1px)" matches for the named
+// breakpoint. It reports false when name is not defined or its width is <= 0.
+func (b *BreakpointSet) IsBelow(t *rx.Track, name string) bool {
 	if b == nil {
-		return rx.Const(false)
+		return false
 	}
 	b.mu.Lock()
 	if sig, ok := b.below[name]; ok {
 		b.mu.Unlock()
-		return sig
+		return sig(t)
 	}
 	px, ok := b.defs[name]
 	b.mu.Unlock()
 	if !ok || px <= 0 {
-		return rx.Const(false)
+		return false
 	}
 	sig := MatchMedia(b.ctx, maxWidthQuery(px-1))
 	b.mu.Lock()
 	if existing, exists := b.below[name]; exists {
 		b.mu.Unlock()
-		return existing
+		return existing(t)
 	}
 	b.below[name] = sig
 	b.mu.Unlock()
-	return sig
+	return sig(t)
 }
 
 // Active returns the name of the largest matching breakpoint (highest min-width),
@@ -134,12 +134,12 @@ func (b *BreakpointSet) Active(t *rx.Track) string {
 	}
 	active := ""
 	for _, entry := range b.ordered {
-		sig := b.AtLeast(entry.name)
+		sig := rx.At(b.IsAtLeast, entry.name)
 		var matched bool
 		if t != nil {
-			matched = sig.Get(t)
+			matched = sig(t)
 		} else {
-			matched = sig.Peek()
+			matched = sig(rx.Untracked())
 		}
 		if matched {
 			active = entry.name

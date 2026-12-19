@@ -32,7 +32,7 @@ func TestTenKVirtualListInitialAndScrollOps(t *testing.T) {
 			return h.Div(
 				h.Data("testid", "vrow"),
 				h.Data("key", strconv.Itoa(item.Peek().ID)),
-				h.BindText(func(tr *rx.Track) string {
+				h.Text(func(tr *rx.Track) string {
 					textEvalOps++
 					return item.Get(tr).Label
 				}),
@@ -158,7 +158,7 @@ func TestTenKDerivedListIncrementalOps(t *testing.T) {
 			return h.Div(
 				h.Data("testid", "vrow"),
 				h.Data("key", strconv.Itoa(item.Peek().ID)),
-				h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+				h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 			)
 		})
 	})
@@ -201,7 +201,7 @@ func TestTenKBatchMutationsOneCommit(t *testing.T) {
 	renderOps := 0
 	forNode, rowsCalls, reorders := wrapForCounter(h.For(list, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
 		renderOps++
-		return h.Div(h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }))
+		return h.Div(h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }))
 	}))
 
 	dom := testkit.Mount(t, func(_ context.Context) h.Node {

@@ -302,8 +302,8 @@ func (c *AsyncTaskController[T]) Run() {
 	}()
 }
 
-// Value returns the most recent successful task result and subscribes t.
-func (c *AsyncTaskController[T]) Value(t *Track) T {
+// Get returns the most recent successful task result and subscribes t.
+func (c *AsyncTaskController[T]) Get(t *Track) T {
 	if c == nil {
 		var zero T
 		return zero
@@ -311,8 +311,8 @@ func (c *AsyncTaskController[T]) Value(t *Track) T {
 	return c.valSig.Get(t)
 }
 
-// Loading reports whether a task execution is currently in flight and subscribes t.
-func (c *AsyncTaskController[T]) Loading(t *Track) bool {
+// IsLoading reports whether a task execution is currently in flight and subscribes t.
+func (c *AsyncTaskController[T]) IsLoading(t *Track) bool {
 	if c == nil {
 		return false
 	}

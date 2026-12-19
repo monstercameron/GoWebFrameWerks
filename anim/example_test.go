@@ -20,7 +20,7 @@ func ExampleNewSpringSignal() {
 		spring.Step(16)
 	}
 
-	fmt.Printf("value=%.0f settled=%v\n", spring.Peek(), spring.Settled(rx.Untracked()))
+	fmt.Printf("value=%.0f settled=%v\n", spring.Peek(), spring.IsSettled(rx.Untracked()))
 	// Output:
 	// value=100 settled=true
 }
@@ -38,7 +38,7 @@ func ExampleSpringConfig() {
 	spring := anim.NewSpringSignal(ctx, cfg, target.Get)
 
 	target.Set(50.0)
-	fmt.Printf("value=%.0f settled=%v\n", spring.Peek(), spring.Settled(rx.Untracked()))
+	fmt.Printf("value=%.0f settled=%v\n", spring.Peek(), spring.IsSettled(rx.Untracked()))
 	// Output:
 	// value=50 settled=true
 }

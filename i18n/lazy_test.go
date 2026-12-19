@@ -24,19 +24,19 @@ func TestLazyCatalogInitialAndGuards(t *testing.T) {
 		},
 	})
 
-	if !lc.Loaded("en") || !lc.Loaded("EN") {
+	if !lc.IsLoaded("en") || !lc.IsLoaded("EN") {
 		t.Fatalf("expected initial locale en to be loaded")
 	}
-	if lc.Loaded("fr") {
+	if lc.IsLoaded("fr") {
 		t.Fatalf("expected unregistered locale fr not to be loaded")
 	}
-	if lc.Loading()(rx.Untracked()) {
+	if lc.IsLoading(rx.Untracked()) {
 		t.Fatalf("expected initial Loading() == false")
 	}
-	if err := lc.Error()(rx.Untracked()); err != nil {
+	if err := lc.Err(rx.Untracked()); err != nil {
 		t.Fatalf("expected initial Error() == nil, got %v", err)
 	}
-	if got := lc.Locale().Peek(); got != "en" {
+	if got := lc.Locale(rx.Untracked()); got != "en" {
 		t.Fatalf("Locale().Peek() = %q, want en", got)
 	}
 
@@ -58,10 +58,10 @@ func TestLazyCatalogInitialAndGuards(t *testing.T) {
 
 	// Empty / nil guards must not panic.
 	var nilLC *i18n.LazyCatalog
-	if nilLC.Bundle() != nil || nilLC.Loaded("en") || nilLC.RouteLoaded("/a", "en") {
+	if nilLC.Bundle() != nil || nilLC.IsLoaded("en") || nilLC.IsRouteLoaded("/a", "en") {
 		t.Fatalf("nil LazyCatalog accessors returned unexpected truthy value")
 	}
-	if nilLC.Loading()(rx.Untracked()) || nilLC.Error()(rx.Untracked()) != nil {
+	if nilLC.IsLoading(rx.Untracked()) || nilLC.Err(rx.Untracked()) != nil {
 		t.Fatalf("nil LazyCatalog reactive getters returned unexpected state")
 	}
 	if err := nilLC.Load(ctx, "en"); err == nil {
@@ -97,7 +97,7 @@ func TestLazyCatalogSingleFlightDeduplication(t *testing.T) {
 	var loadingHistory []bool
 	var histMu sync.Mutex
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		v := lc.Loading()(tr)
+		v := lc.IsLoading(tr)
 		histMu.Lock()
 		loadingHistory = append(loadingHistory, v)
 		histMu.Unlock()
@@ -138,7 +138,7 @@ func TestLazyCatalogSingleFlightDeduplication(t *testing.T) {
 	}
 
 	<-started
-	if !lc.Loading()(rx.Untracked()) {
+	if !lc.IsLoading(rx.Untracked()) {
 		t.Fatalf("expected Loading() == true while single-flight load is in progress")
 	}
 	close(release)
@@ -152,13 +152,13 @@ func TestLazyCatalogSingleFlightDeduplication(t *testing.T) {
 			t.Fatalf("caller %d got unexpected error: %v", i, err)
 		}
 	}
-	if !lc.Loaded("fr") {
+	if !lc.IsLoaded("fr") {
 		t.Fatalf("expected fr to be marked loaded")
 	}
-	if lc.Loading()(rx.Untracked()) {
+	if lc.IsLoading(rx.Untracked()) {
 		t.Fatalf("expected Loading() == false after load completes")
 	}
-	if err := lc.Error()(rx.Untracked()); err != nil {
+	if err := lc.Err(rx.Untracked()); err != nil {
 		t.Fatalf("expected Error() == nil after success, got %v", err)
 	}
 
@@ -244,7 +244,7 @@ func TestLazyCatalogLoadRoute(t *testing.T) {
 	if got := dashCalls.Load(); got != 1 {
 		t.Fatalf("route loader invocations = %d, want 1", got)
 	}
-	if !lc.RouteLoaded("/dashboard", "en") || !lc.RouteLoaded("/dashboard/users", "en") {
+	if !lc.IsRouteLoaded("/dashboard", "en") || !lc.IsRouteLoaded("/dashboard/users", "en") {
 		t.Fatalf("expected /dashboard route to be marked loaded")
 	}
 	// Idempotent subsequent call on same or sub-path.
@@ -270,7 +270,7 @@ func TestLazyCatalogLoadRoute(t *testing.T) {
 	if err := lc.LoadRoute(boundCtx, "/admin", "en"); err == nil {
 		t.Fatalf("expected error for unregistered route /admin")
 	}
-	if lc.RouteLoaded("/admin", "en") {
+	if lc.IsRouteLoaded("/admin", "en") {
 		t.Fatalf("expected /admin not to be marked loaded")
 	}
 }
@@ -316,7 +316,7 @@ func TestLazyCatalogSwitchLocaleAtomicNoFlash(t *testing.T) {
 
 	<-started
 	// While es-MX is still loading, active locale must remain "en" (no missing-key flash).
-	if got := i18n.Locale(ctx).Peek(); got != "en" {
+	if got := i18n.Locale(ctx)(rx.Untracked()); got != "en" {
 		t.Fatalf("locale switched prematurely to %q while loading", got)
 	}
 	if got := i18n.T(ctx, "nav.home"); got != "Home" {
@@ -329,7 +329,7 @@ func TestLazyCatalogSwitchLocaleAtomicNoFlash(t *testing.T) {
 	}
 	rx.Flush(ctx)
 
-	if got := i18n.Locale(ctx).Peek(); got != "es-MX" {
+	if got := i18n.Locale(ctx)(rx.Untracked()); got != "es-MX" {
 		t.Fatalf("active locale = %q, want es-MX", got)
 	}
 	if got := i18n.T(ctx, "nav.docs"); got != "Documentación" {
@@ -361,7 +361,7 @@ func TestLazyCatalogErrorPropagationAndRetry(t *testing.T) {
 
 	var errHistory []error
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		errHistory = append(errHistory, lc.Error()(tr))
+		errHistory = append(errHistory, lc.Err(tr))
 	})
 
 	// First attempt fails: SwitchLocale must NOT switch locale.
@@ -369,16 +369,16 @@ func TestLazyCatalogErrorPropagationAndRetry(t *testing.T) {
 	if !errors.Is(err, transientErr) {
 		t.Fatalf("first SwitchLocale(de) error = %v, want %v", err, transientErr)
 	}
-	if lc.Loaded("de") {
+	if lc.IsLoaded("de") {
 		t.Fatalf("expected de not to be loaded after failure")
 	}
-	if lc.Loading()(rx.Untracked()) {
+	if lc.IsLoading(rx.Untracked()) {
 		t.Fatalf("expected Loading() == false after failure")
 	}
-	if got := i18n.Locale(ctx).Peek(); got != "en" {
+	if got := i18n.Locale(ctx)(rx.Untracked()); got != "en" {
 		t.Fatalf("locale changed to %q on failed SwitchLocale, want en", got)
 	}
-	if gotErr := lc.Error()(rx.Untracked()); !errors.Is(gotErr, transientErr) {
+	if gotErr := lc.Err(rx.Untracked()); !errors.Is(gotErr, transientErr) {
 		t.Fatalf("Error() = %v, want %v", gotErr, transientErr)
 	}
 
@@ -386,10 +386,10 @@ func TestLazyCatalogErrorPropagationAndRetry(t *testing.T) {
 	if err := lc.SwitchLocale(ctx, "de"); err != nil {
 		t.Fatalf("retry SwitchLocale(de) failed: %v", err)
 	}
-	if !lc.Loaded("de") {
+	if !lc.IsLoaded("de") {
 		t.Fatalf("expected de to be loaded after retry")
 	}
-	if gotErr := lc.Error()(rx.Untracked()); gotErr != nil {
+	if gotErr := lc.Err(rx.Untracked()); gotErr != nil {
 		t.Fatalf("Error() after retry = %v, want nil", gotErr)
 	}
 	if got := i18n.T(ctx, "greeting"); got != "Hallo" {
@@ -403,7 +403,7 @@ func TestLazyCatalogErrorPropagationAndRetry(t *testing.T) {
 	if err := lc.Load(ctx, "jp"); err == nil {
 		t.Fatalf("expected error for unregistered locale jp")
 	}
-	if lc.Error()(rx.Untracked()) == nil {
+	if lc.Err(rx.Untracked()) == nil {
 		t.Fatalf("expected Error() to report missing loader error")
 	}
 }
@@ -448,10 +448,10 @@ func TestLazyCatalogCancellationAndPartialCoalescing(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("loader context was not cancelled when sole caller cancelled")
 	}
-	if lc.Loaded("it") {
+	if lc.IsLoaded("it") {
 		t.Fatalf("expected cancelled locale not to be marked loaded")
 	}
-	if lc.Loading()(rx.Untracked()) {
+	if lc.IsLoading(rx.Untracked()) {
 		t.Fatalf("expected Loading() == false after cancellation")
 	}
 
@@ -475,7 +475,7 @@ func TestLazyCatalogCancellationAndPartialCoalescing(t *testing.T) {
 	if err := <-resB; err != nil {
 		t.Fatalf("caller B failed after A cancelled: %v", err)
 	}
-	if !lc.Loaded("it") {
+	if !lc.IsLoaded("it") {
 		t.Fatalf("expected it to be loaded for surviving caller B")
 	}
 	if got := attempt.Load(); got != 2 {
@@ -517,10 +517,10 @@ func TestLazyCatalogConcurrentSafety(t *testing.T) {
 				if i%3 == 0 {
 					_ = lc.SwitchLocale(boundCtx, loc)
 				}
-				_ = lc.Loaded(loc)
-				_ = lc.RouteLoaded("/settings", loc)
-				_ = lc.Loading()(rx.Untracked())
-				_ = lc.Error()(rx.Untracked())
+				_ = lc.IsLoaded(loc)
+				_ = lc.IsRouteLoaded("/settings", loc)
+				_ = lc.IsLoading(rx.Untracked())
+				_ = lc.Err(rx.Untracked())
 				_ = i18n.T(boundCtx, "base")
 				_ = lc.BindT(boundCtx, "settings.title")(rx.Untracked())
 			}
@@ -529,14 +529,14 @@ func TestLazyCatalogConcurrentSafety(t *testing.T) {
 	wg.Wait()
 
 	for _, loc := range locales {
-		if !lc.Loaded(loc) {
+		if !lc.IsLoaded(loc) {
 			t.Fatalf("expected %s to be loaded", loc)
 		}
-		if !lc.RouteLoaded("/settings", loc) {
+		if !lc.IsRouteLoaded("/settings", loc) {
 			t.Fatalf("expected /settings for %s to be loaded", loc)
 		}
 	}
-	if lc.Loading()(rx.Untracked()) {
+	if lc.IsLoading(rx.Untracked()) {
 		t.Fatalf("expected Loading() == false after all concurrent loads finish")
 	}
 }

@@ -159,7 +159,7 @@ func TestBindValueFnAndBindCheckedFnWithKeyedList(t *testing.T) {
 	if !gotDone1 || !bc1.Peek() {
 		t.Fatalf("row 1 done did not update to true")
 	}
-	if row, ok := list.PeekKey(1); !ok || !row.Done {
+	if row, ok := list.Peek(1); !ok || !row.Done {
 		t.Fatalf("KeyedList row 1 not updated: %+v", row)
 	}
 	if runsDone1 != 2 || runsDone2 != 1 {
@@ -191,14 +191,14 @@ func TestBindIntValueNilSafety(t *testing.T) {
 	if h.BindIntValue(nil) != nil || h.BindIntValue(nilSig) != nil {
 		t.Fatalf("BindIntValue(nil) must return nil")
 	}
-	if h.BindIntValueTo(nil) != nil ||
-		h.BindIntValueTo(nilSig) != nil ||
-		h.BindIntValueTo(nilFld) != nil ||
-		h.BindIntValueTo(nilKF) != nil ||
-		h.BindIntValueTo(nilStore) != nil ||
-		h.BindIntValueTo(nilCust) != nil ||
-		h.BindIntValueTo(nilCheck) != nil {
-		t.Fatalf("BindIntValueTo must return nil for untyped and typed nil writables")
+	if h.BindIntValue(nil) != nil ||
+		h.BindIntValue(nilSig) != nil ||
+		h.BindIntValue(nilFld) != nil ||
+		h.BindIntValue(nilKF) != nil ||
+		h.BindIntValue(nilStore) != nil ||
+		h.BindIntValue(nilCust) != nil ||
+		h.BindIntValue(nilCheck) != nil {
+		t.Fatalf("BindIntValue must return nil for untyped and typed nil writables")
 	}
 }
 
@@ -250,7 +250,7 @@ func TestBindIntValueSignalWritableAndFn(t *testing.T) {
 		t.Fatalf("invalid int inputs triggered reactive reruns: got %d, want %d", runs, runsBeforeBad)
 	}
 
-	// 2. rx.FieldSignal[int] via BindIntValueTo
+	// 2. rx.FieldSignal[int] via BindIntValue
 	type cfgState struct {
 		Port int
 	}
@@ -259,17 +259,17 @@ func TestBindIntValueSignalWritableAndFn(t *testing.T) {
 		func(c cfgState) int { return c.Port },
 		func(c *cfgState, v int) { c.Port = v },
 	))
-	biTo := h.BindIntValueTo(portField).(view.BindValueItem)
+	biTo := h.BindIntValue(portField).(view.BindValueItem)
 	if biTo.Read(nil) != "8080" || biTo.Peek() != "8080" {
-		t.Fatalf("BindIntValueTo initial mismatch: read=%q peek=%q", biTo.Read(nil), biTo.Peek())
+		t.Fatalf("BindIntValue initial mismatch: read=%q peek=%q", biTo.Read(nil), biTo.Peek())
 	}
 	biTo.Write("-")
 	if store.Peek().Port != 8080 {
-		t.Fatalf("BindIntValueTo clobbered port on '-': %d", store.Peek().Port)
+		t.Fatalf("BindIntValue clobbered port on '-': %d", store.Peek().Port)
 	}
 	biTo.Write("9090")
 	if store.Peek().Port != 9090 || biTo.Peek() != "9090" {
-		t.Fatalf("BindIntValueTo write failed: port=%d", store.Peek().Port)
+		t.Fatalf("BindIntValue write failed: port=%d", store.Peek().Port)
 	}
 
 	// 3. Callback getter/setter via BindIntValueFn
@@ -308,14 +308,14 @@ func TestBindFloatValueNilSafety(t *testing.T) {
 	if h.BindFloatValue(nil) != nil || h.BindFloatValue(nilSig) != nil {
 		t.Fatalf("BindFloatValue(nil) must return nil")
 	}
-	if h.BindFloatValueTo(nil) != nil ||
-		h.BindFloatValueTo(nilSig) != nil ||
-		h.BindFloatValueTo(nilFld) != nil ||
-		h.BindFloatValueTo(nilKF) != nil ||
-		h.BindFloatValueTo(nilStore) != nil ||
-		h.BindFloatValueTo(nilCust) != nil ||
-		h.BindFloatValueTo(nilCheck) != nil {
-		t.Fatalf("BindFloatValueTo must return nil for untyped and typed nil writables")
+	if h.BindFloatValue(nil) != nil ||
+		h.BindFloatValue(nilSig) != nil ||
+		h.BindFloatValue(nilFld) != nil ||
+		h.BindFloatValue(nilKF) != nil ||
+		h.BindFloatValue(nilStore) != nil ||
+		h.BindFloatValue(nilCust) != nil ||
+		h.BindFloatValue(nilCheck) != nil {
+		t.Fatalf("BindFloatValue must return nil for untyped and typed nil writables")
 	}
 }
 
@@ -378,7 +378,7 @@ func TestBindFloatValueSignalWritableAndFn(t *testing.T) {
 		t.Fatalf("invalid float inputs triggered reactive reruns: got %d, want %d", runs, runsBeforeBad)
 	}
 
-	// 2. rx.FieldSignal[float64] via BindFloatValueTo
+	// 2. rx.FieldSignal[float64] via BindFloatValue
 	type metricState struct {
 		Ratio float64
 	}
@@ -387,19 +387,19 @@ func TestBindFloatValueSignalWritableAndFn(t *testing.T) {
 		func(m metricState) float64 { return m.Ratio },
 		func(m *metricState, v float64) { m.Ratio = v },
 	))
-	bfTo := h.BindFloatValueTo(ratioField).(view.BindValueItem)
+	bfTo := h.BindFloatValue(ratioField).(view.BindValueItem)
 	if bfTo.Read(nil) != "0.75" || bfTo.Peek() != "0.75" {
-		t.Fatalf("BindFloatValueTo initial mismatch: read=%q peek=%q", bfTo.Read(nil), bfTo.Peek())
+		t.Fatalf("BindFloatValue initial mismatch: read=%q peek=%q", bfTo.Read(nil), bfTo.Peek())
 	}
 	bfTo.Write("NaN")
 	bfTo.Write("Inf")
 	bfTo.Write("-")
 	if store.Peek().Ratio != 0.75 {
-		t.Fatalf("BindFloatValueTo clobbered ratio on invalid input: %v", store.Peek().Ratio)
+		t.Fatalf("BindFloatValue clobbered ratio on invalid input: %v", store.Peek().Ratio)
 	}
 	bfTo.Write("1.25")
 	if store.Peek().Ratio != 1.25 || bfTo.Peek() != "1.25" {
-		t.Fatalf("BindFloatValueTo write failed: ratio=%v", store.Peek().Ratio)
+		t.Fatalf("BindFloatValue write failed: ratio=%v", store.Peek().Ratio)
 	}
 
 	// 3. Callback getter/setter via BindFloatValueFn

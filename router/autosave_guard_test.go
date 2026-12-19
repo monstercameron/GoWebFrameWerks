@@ -180,7 +180,7 @@ func TestGuardAutoSaveProtectsUnsavedSavingErrorAndAllowsAfterSave(t *testing.T)
 	saveStarted := make(chan struct{}, 4)
 	allowSaveFinish := make(chan struct{})
 
-	auto := rx.AutoSave(ctx, draft.Get, func(_ context.Context, _ string) error {
+	auto := rx.AutoSave(ctx, draft.Get, 20*time.Millisecond, func(_ context.Context, _ string) error {
 		select {
 		case saveStarted <- struct{}{}:
 		default:
@@ -190,7 +190,7 @@ func TestGuardAutoSaveProtectsUnsavedSavingErrorAndAllowsAfterSave(t *testing.T)
 			return errors.New("save failed")
 		}
 		return nil
-	}, 20*time.Millisecond)
+	})
 
 	unreg := router.GuardAutoSave(ctx, auto)
 	defer unreg()
@@ -228,11 +228,11 @@ func TestGuardAutoSaveProtectsUnsavedSavingErrorAndAllowsAfterSave(t *testing.T)
 	// 4. Release save with error -> AutoSaveError -> still blocked.
 	close(allowSaveFinish)
 	deadline := time.Now().Add(2 * time.Second)
-	for auto.Status().Peek() != rx.AutoSaveError && time.Now().Before(deadline) {
+	for auto.Status(rx.Untracked()) != rx.AutoSaveError && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if auto.Status().Peek() != rx.AutoSaveError {
-		t.Fatalf("status=%v, want AutoSaveError", auto.Status().Peek())
+	if auto.Status(rx.Untracked()) != rx.AutoSaveError {
+		t.Fatalf("status=%v, want AutoSaveError", auto.Status(rx.Untracked()))
 	}
 	if !hooks.TriggerBeforeUnload() {
 		t.Fatal("expected failed AutoSave to prompt beforeunload")
@@ -245,8 +245,8 @@ func TestGuardAutoSaveProtectsUnsavedSavingErrorAndAllowsAfterSave(t *testing.T)
 	// 5. Retry save successfully -> AutoSaveSaved -> navigation & unload allowed!
 	shouldFail.Store(false)
 	auto.SaveNow()
-	if auto.Status().Peek() != rx.AutoSaveSaved || auto.Dirty()(rx.Untracked()) {
-		t.Fatalf("expected clean AutoSaveSaved after SaveNow, status=%v dirty=%v", auto.Status().Peek(), auto.Dirty()(rx.Untracked()))
+	if auto.Status(rx.Untracked()) != rx.AutoSaveSaved || auto.IsDirty(rx.Untracked()) {
+		t.Fatalf("expected clean AutoSaveSaved after SaveNow, status=%v dirty=%v", auto.Status(rx.Untracked()), auto.IsDirty(rx.Untracked()))
 	}
 	if hooks.TriggerBeforeUnload() {
 		t.Fatal("expected saved AutoSave to allow beforeunload")

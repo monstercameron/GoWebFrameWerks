@@ -21,8 +21,8 @@ func TestPasskeyNativeStubs(t *testing.T) {
 	if _, err := CreatePasskey(context.Background(), PasskeyCreateOptions{}); !errors.Is(err, ErrPasskeyUnsupported) {
 		t.Fatalf("CreatePasskey native: expected ErrPasskeyUnsupported, got %v", err)
 	}
-	if _, err := GetPasskey(context.Background(), PasskeyRequestOptions{}); !errors.Is(err, ErrPasskeyUnsupported) {
-		t.Fatalf("GetPasskey native: expected ErrPasskeyUnsupported, got %v", err)
+	if _, err := RequestPasskey(context.Background(), PasskeyRequestOptions{}); !errors.Is(err, ErrPasskeyUnsupported) {
+		t.Fatalf("RequestPasskey native: expected ErrPasskeyUnsupported, got %v", err)
 	}
 }
 

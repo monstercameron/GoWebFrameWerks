@@ -197,6 +197,9 @@ func UpdateProject(projectDir string, opts UpdateOptions) (UpdateResult, error) 
 				if fi, statErr := d.Info(); statErr == nil {
 					mode = fi.Mode().Perm()
 				}
+				if bytes.Contains(src, []byte("\r\n")) {
+					formatted = bytes.ReplaceAll(formatted, []byte("\n"), []byte("\r\n"))
+				}
 				if writeErr := os.WriteFile(path, formatted, mode); writeErr != nil {
 					return fmt.Errorf("write %q: %w", path, writeErr)
 				}
@@ -312,7 +315,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 	obsAliases, _ := importIdents(f, fwObserversPkgPath, false)
 	hasA11y := hasExactImport(f, fwA11yPkgPath)
 
-	if !hasRx && len(appAliases) == 0 && !appDot && !hasA11y {
+	if !hasRx && len(appAliases) == 0 && !appDot && !hasA11y && !importsFrameworkPackage(f) {
 		return nil, nil, nil, false, nil
 	}
 
@@ -328,8 +331,9 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 		obsTargetAlias = aliasesSorted[0]
 	}
 
-	var edits []UpdateEdit
-	var hints []UpdateHint
+	// The v1.6.0 rules run first so that the older a11y *Attrs advice below
+	// does not fire for calls they already rewrote.
+	edits, hints := applyUpdateV16Names(fset, f, relFile, dryRun)
 
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -456,4 +460,15 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 		return nil, hints, nil, false, err
 	}
 	return edits, hints, formatted, true, nil
+}
+
+// importsFrameworkPackage reports whether f imports the framework module or any of its packages.
+func importsFrameworkPackage(f *ast.File) bool {
+	for _, imp := range f.Imports {
+		p := strings.Trim(imp.Path.Value, `"`)
+		if p == fwModulePath || strings.HasPrefix(p, fwModulePath+"/") {
+			return true
+		}
+	}
+	return false
 }

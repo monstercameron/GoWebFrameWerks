@@ -627,9 +627,9 @@ func (c *DictCol) Pool() *StringPool {
 	return c.pool
 }
 
-// GetID returns the interned string ID at row, or 0 if c is nil or row is out
+// ID returns the interned string ID at row, or 0 if c is nil or row is out
 // of bounds.
-func (c *DictCol) GetID(row int) uint32 {
+func (c *DictCol) ID(row int) uint32 {
 	if c == nil || row < 0 || row >= len(c.data) {
 		return 0
 	}
@@ -654,18 +654,18 @@ func (c *DictCol) SetID(row int, id uint32) {
 	}
 }
 
-// GetString resolves and returns the string at row, or "" if c is nil or row
+// Get resolves and returns the string at row, or "" if c is nil or row
 // is out of bounds.
-func (c *DictCol) GetString(row int) string {
+func (c *DictCol) Get(row int) string {
 	if c == nil || row < 0 || row >= len(c.data) {
 		return ""
 	}
 	return c.pool.String(c.data[row])
 }
 
-// SetString interns s in the backing StringPool and stores its uint32 ID at
+// Set interns s in the backing StringPool and stores its uint32 ID at
 // row. No-op if c is nil or row is out of bounds.
-func (c *DictCol) SetString(row int, s string) {
+func (c *DictCol) Set(row int, s string) {
 	if c == nil || row < 0 || row >= len(c.data) {
 		return
 	}

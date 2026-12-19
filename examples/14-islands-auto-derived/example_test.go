@@ -16,7 +16,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/testkit"
 )
 
-func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Read[bool], trigger func()) {
+func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Getter[bool], trigger func()) {
 	t.Helper()
 	var sawPending atomic.Bool
 	settled := make(chan struct{}, 1)
@@ -30,7 +30,7 @@ func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Read[bo
 	watchCtx := rx.WithOwner(ctx, watchOwner)
 
 	rx.WatchSync(watchCtx, func(tr *rx.Track) {
-		if pending.Get(tr) {
+		if pending(tr) {
 			sawPending.Store(true)
 			return
 		}
@@ -45,7 +45,7 @@ func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Read[bo
 	trigger()
 	// Check sawPending as well as pending.Peek() because time.AfterFunc(0) can
 	// complete on another goroutine before this line executes.
-	if !sawPending.Load() && !pending.Peek() {
+	if !sawPending.Load() && !pending(rx.Untracked()) {
 		t.Fatal("rx.IsPending(ctx) never transitioned to true after rx.Transition")
 	}
 
@@ -280,7 +280,7 @@ func TestHydrateSSREndToEndAndNoLeaks(t *testing.T) {
 	}
 
 	// Drive search input through the hydrated UI and wait for the transition to commit.
-	waitForPendingSettled(t, env.Ctx(), rx.IsPending(env.Ctx()), func() {
+	waitForPendingSettled(t, env.Ctx(), rx.TransitionPending(env.Ctx()), func() {
 		dom.ByTestID("catalog-search").Input("Lighting")
 	})
 	env.Flush()

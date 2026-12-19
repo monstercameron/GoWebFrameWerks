@@ -136,11 +136,11 @@ func TestWithNotFoundSlotAndTriggerNotFoundAndFallback(t *testing.T) {
 	}
 	mux.Layout(shell, func(r *router.Mux) {
 		r.Handle("/docs/{slug}", func(ctx context.Context, rc *router.Context) h.Node {
-			if rc.PathValue("slug") == "missing" {
+			if rc.PeekPathValue("slug") == "missing" {
 				router.TriggerNotFound(ctx)
 				return h.T("should not render")
 			}
-			return h.T("Doc " + rc.PathValue("slug"))
+			return h.T("Doc " + rc.PeekPathValue("slug"))
 		}, router.WithNotFoundSlot(func(_ context.Context) h.Node {
 			return h.Div(h.T("Docs 404 Slot"))
 		}))

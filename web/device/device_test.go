@@ -170,8 +170,8 @@ func TestClipboard(t *testing.T) {
 
 func TestGeolocation(t *testing.T) {
 	ctx := context.Background()
-	if _, err := device.GetCurrentPosition(ctx); !errors.Is(err, device.ErrUnavailable) {
-		t.Fatalf("GetCurrentPosition unmocked error = %v, want ErrUnavailable", err)
+	if _, err := device.CurrentPosition(ctx); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("CurrentPosition unmocked error = %v, want ErrUnavailable", err)
 	}
 	if isWasmTarget() {
 		return
@@ -186,23 +186,23 @@ func TestGeolocation(t *testing.T) {
 	}
 	mctx := device.WithMock(ctx, mock)
 
-	pos, err := device.GetCurrentPosition(mctx)
+	pos, err := device.CurrentPosition(mctx)
 	if err != nil {
-		t.Fatalf("GetCurrentPosition() error = %v", err)
+		t.Fatalf("CurrentPosition() error = %v", err)
 	}
 	if pos != mock.Position {
-		t.Fatalf("GetCurrentPosition() = %+v, want %+v", pos, mock.Position)
+		t.Fatalf("CurrentPosition() = %+v, want %+v", pos, mock.Position)
 	}
 
 	mock.PositionErr = device.ErrPermissionDenied
-	if _, err := device.GetCurrentPosition(mctx); !errors.Is(err, device.ErrPermissionDenied) {
-		t.Fatalf("GetCurrentPosition() error = %v, want ErrPermissionDenied", err)
+	if _, err := device.CurrentPosition(mctx); !errors.Is(err, device.ErrPermissionDenied) {
+		t.Fatalf("CurrentPosition() error = %v, want ErrPermissionDenied", err)
 	}
 
 	canceled, cancel := context.WithCancel(mctx)
 	cancel()
-	if _, err := device.GetCurrentPosition(canceled); !errors.Is(err, context.Canceled) {
-		t.Fatalf("GetCurrentPosition(canceled) = %v, want context.Canceled", err)
+	if _, err := device.CurrentPosition(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CurrentPosition(canceled) = %v, want context.Canceled", err)
 	}
 }
 
@@ -486,7 +486,7 @@ func TestMockConcurrency(t *testing.T) {
 				_ = s.Release(ctx)
 			}
 			_, _ = device.QueryPermission(ctx, "geolocation")
-			_, _ = device.GetNetworkInfo(ctx)
+			_, _ = device.Network(ctx)
 			_, _ = device.ScreenOrientation(ctx)
 			_ = device.HardwareConcurrency(ctx)
 			_ = device.PreferredLanguages(ctx)
@@ -505,14 +505,14 @@ func TestMockConcurrency(t *testing.T) {
 
 func TestNetworkInfo(t *testing.T) {
 	ctx := context.Background()
-	if _, err := device.GetNetworkInfo(ctx); !errors.Is(err, device.ErrUnavailable) {
-		t.Fatalf("GetNetworkInfo unmocked error = %v, want ErrUnavailable", err)
+	if _, err := device.Network(ctx); !errors.Is(err, device.ErrUnavailable) {
+		t.Fatalf("Network unmocked error = %v, want ErrUnavailable", err)
 	}
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := device.GetNetworkInfo(canceled); !errors.Is(err, context.Canceled) {
-		t.Fatalf("GetNetworkInfo(canceled) = %v, want context.Canceled", err)
+	if _, err := device.Network(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Network(canceled) = %v, want context.Canceled", err)
 	}
 	if isWasmTarget() {
 		return
@@ -527,18 +527,18 @@ func TestNetworkInfo(t *testing.T) {
 	}
 	mctx := device.WithMock(ctx, mock)
 
-	got, err := device.GetNetworkInfo(mctx)
+	got, err := device.Network(mctx)
 	if err != nil {
-		t.Fatalf("GetNetworkInfo() error = %v", err)
+		t.Fatalf("Network() error = %v", err)
 	}
 	if got != mock.Network {
-		t.Fatalf("GetNetworkInfo() = %+v, want %+v", got, mock.Network)
+		t.Fatalf("Network() = %+v, want %+v", got, mock.Network)
 	}
 
 	wantErr := errors.New("network probe failed")
 	mock.NetworkErr = wantErr
-	if _, err := device.GetNetworkInfo(mctx); !errors.Is(err, wantErr) {
-		t.Fatalf("GetNetworkInfo() error = %v, want %v", err, wantErr)
+	if _, err := device.Network(mctx); !errors.Is(err, wantErr) {
+		t.Fatalf("Network() error = %v, want %v", err, wantErr)
 	}
 }
 

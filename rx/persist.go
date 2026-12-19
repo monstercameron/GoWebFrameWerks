@@ -74,8 +74,8 @@ func (b *PersistBag) SetRaw(key, value string) {
 	b.mu.Unlock()
 }
 
-// GetRaw returns the raw string stored under key and whether it was present.
-func (b *PersistBag) GetRaw(key string) (string, bool) {
+// Raw returns the raw string stored under key and whether it was present.
+func (b *PersistBag) Raw(key string) (string, bool) {
 	if b == nil {
 		return "", false
 	}
@@ -229,7 +229,7 @@ func Persist[T any](ctx context.Context, key string, codec PersistCodec[T], load
 	var zero T
 	bag, hasBag := PersistBagFromContext(ctx)
 	if hasBag {
-		if raw, ok := bag.GetRaw(key); ok {
+		if raw, ok := bag.Raw(key); ok {
 			if codec.Decode == nil {
 				return zero, false, errPersistNilCodec
 			}

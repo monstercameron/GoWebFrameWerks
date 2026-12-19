@@ -808,13 +808,13 @@ func TestUnitAppServer_ProxyEdgeCasesAndConcurrency(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 		})
 		rec := httptest.NewRecorder()
-		NewProxyMiddleware(nil, base).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		NewProxyMiddleware(base, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 		if rec.Code != http.StatusAccepted {
 			t.Errorf("nil fn status got %v, want %v", rec.Code, http.StatusAccepted)
 		}
 
 		recNilNext := httptest.NewRecorder()
-		NewProxyMiddleware(func(*http.Request) ProxyDecision { return ProxyNext() }, nil).
+		NewProxyMiddleware(nil, func(*http.Request) ProxyDecision { return ProxyNext() }).
 			ServeHTTP(recNilNext, httptest.NewRequest(http.MethodGet, "/", nil))
 		if recNilNext.Code != http.StatusNotFound {
 			t.Errorf("nil next status got %v, want %v", recNilNext.Code, http.StatusNotFound)
@@ -837,7 +837,7 @@ func TestUnitAppServer_ProxyEdgeCasesAndConcurrency(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				rec := httptest.NewRecorder()
-				NewProxyMiddleware(func(*http.Request) ProxyDecision { return tc.decision }, nil).
+				NewProxyMiddleware(nil, func(*http.Request) ProxyDecision { return tc.decision }).
 					ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 				if rec.Code != tc.wantCode {
 					t.Errorf("status got %v, want %v", rec.Code, tc.wantCode)
@@ -880,7 +880,7 @@ func TestUnitAppServer_ProxyEdgeCasesAndConcurrency(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodGet, "/orig%2Fpath", nil)
 		rec := httptest.NewRecorder()
-		NewProxyMiddleware(func(*http.Request) ProxyDecision { return d }, next).ServeHTTP(rec, req)
+		NewProxyMiddleware(next, func(*http.Request) ProxyDecision { return d }).ServeHTTP(rec, req)
 		if gotPath != "/relative/pathX" {
 			t.Errorf("rewritten path got %q, want %q", gotPath, "/relative/pathX")
 		}
@@ -891,7 +891,7 @@ func TestUnitAppServer_ProxyEdgeCasesAndConcurrency(t *testing.T) {
 		// Empty rewrite leaves original path untouched.
 		req2 := httptest.NewRequest(http.MethodGet, "/keep", nil)
 		rec2 := httptest.NewRecorder()
-		NewProxyMiddleware(func(*http.Request) ProxyDecision { return ProxyRewrite("") }, next).ServeHTTP(rec2, req2)
+		NewProxyMiddleware(next, func(*http.Request) ProxyDecision { return ProxyRewrite("") }).ServeHTTP(rec2, req2)
 		if gotPath != "/keep" {
 			t.Errorf("empty rewrite path got %q, want /keep", gotPath)
 		}
@@ -899,11 +899,11 @@ func TestUnitAppServer_ProxyEdgeCasesAndConcurrency(t *testing.T) {
 
 	t.Run("concurrent_shared_decision_no_race", func(t *testing.T) {
 		shared := ProxyNext().WithHeader("X-Edge", "ok").WithRequestHeader("X-Tenant", "t1")
-		hnd := NewProxyMiddleware(func(*http.Request) ProxyDecision { return shared }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hnd := NewProxyMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set("X-Tenant", "mutated")
 			w.Header().Set("X-Edge", "mutated")
 			w.WriteHeader(http.StatusOK)
-		}))
+		}), func(*http.Request) ProxyDecision { return shared })
 		var wg sync.WaitGroup
 		for i := 0; i < 20; i++ {
 			wg.Add(1)

@@ -6,6 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.0] - 2026-12-19
+
+### BREAKING: one naming scheme for the whole exported surface
+
+This release renames or re-shapes about 270 exported functions and methods and removes the old spellings without a deprecation period. It ships on the v1 line by the maintainer's decision, as a one-time exception to the compatibility policy ([COMPATIBILITY.md](./COMPATIBILITY.md)); the module path is unchanged. `fw update` rewrites the unambiguous renames and lists the rest; `go build ./...` names anything that remains. Both rename tables are in [docs/api-naming.md](./docs/api-naming.md#renamed-in-v160).
+
+### Changed
+- **Naming scheme (`docs/api-naming.md`, `internal/apinames`):** fifteen rules, checked by `go test ./internal/apinames/` against the parsed exported surface of all 46 public packages (functions, methods and the methods of exported interfaces) with an empty exception list: `ctx` first, `*rx.Track` first (second after a context), `Is`/`Has`/`Can` names return `bool`, no `Get` prefix, sources accepted as `rx.Getter`, callbacks after plain values, the option parameter named `opts`, widget parts named for the part, `Bind…` in `h` returns an `h.Item`, no method returns a read-only handle, a `*rx.Signal` accessor ends in `Signal`, and a `func()` event helper takes nothing else.
+- **Read-only reactive state is always a tracked read.** Every method that returned an `rx.Getter`, `rx.Read` or `*rx.Memo` now takes the track and returns the value: `form.FieldError(t, name)`, `rc.PathValue(t, "id")`, `drag.Position(t)`, `pq.Pages(t)`, `datePicker.Selected(t)`, `grid.VisibleRows(t)`, `hist.Get(t)` (47 methods across `rx`, `rpc`, `router`, `validate`, `virtual`, `anim`, `i18n`, `a11y`). Pass the method value where a getter is needed, or `rx.At(rc.PathValue, "id")` for a read with one argument.
+- **Yes/no state:** `Loading(t)`, `Pending(t)`, `Ready(t) bool`, `Valid(t)`, `Settled(t)` and similar became `IsLoading(t)`, `IsPending(t)`, `IsReady(t)`, `IsValid(t)`, `IsSettled(t)`; the track comes first (`tree.IsExpanded(t, id)`); plain facts follow the same prefix (`pool.IsUsingWebWorkers()`, `catalog.IsLoaded(locale)`).
+- **Writable state:** a widget's signal accessor ends in `Signal` and sits next to the tracked read: `dialog.OpenSignal()` / `dialog.IsOpen(t)`, `tabs.ActiveIndexSignal()` / `tabs.ActiveIndex(t)`, `combobox.QuerySignal()` / `combobox.Query(t)` (21 accessors in `a11y`).
+- **Async values share one protocol:** `Get(t) T`, `Data(t) (T, bool)`, `Err(t)`, `IsLoading(t)`/`IsPending(t)`/`IsReady(t)`, `Peek()`, `PeekData()`; `AsyncMemo.Result(t)` returns value, readiness and error together. `rx.KeyedList` reads by key with `Get(t, k)`/`Peek(k)` and by position with `At(t, i)`/`PeekAt(i)`/`SetAt(i, v)`.
+- **`router`:** `rc.PathValue(t, k)`, `rc.Query(t, k)`, `rc.QueryAll(t, k)` are tracked reads; the untracked forms are `rc.PeekPathValue(k)` and `rc.PeekQuery(k)`; typed routes expose `BindParams(ctx)` and `BindParamsResult(ctx)`; `rc.IsNavigating(t)`, `router.Active`, `rc.NavTiming(t)`.
+- **`h`:** `BindText` → `Text`, `BindInt` → `TextInt` (any integer type), `Show` → `If`. Input binders take any `rx.Writable[T]`: `BindValue(w)`, `BindChecked(w)`, `BindSelect(w)`, `BindIntValue(w)`, `BindFloatValue(w)`, `BindNumber(w, mods...)`, `BindValueWith(w, mods...)`; the two-function forms end in `Fn` (`BindValueFnWith` replaces `BindValueToWith`). List renderers all start with `For` (`Each` → `ForValues`). `DblClick` and `RightClick` take exactly one `func()`. `h.BoundField` is an `rx.Writable[string]` with `Error(t)`, `IsTouched(t)`, `MarkTouched()` and `ErrorID()`.
+- **`validate`:** a typed field is the `rx.Writable[string]` itself (`h.BindValue(field)`); `field.Error(t)`, `field.IsTouched(t)`, `form.FieldValue(t, name)`, `form.IsFieldTouched(t, name)`.
+- **`a11y`:** widget parts are named for the part and return one `h.Item` (`acc.Trigger(i)`, `chips.RemoveButton(i)`, `dialog.Title()`, `dp.Cell(d)`); every widget that opens has `Show()`, `Close()`, `Toggle()` and `IsOpen(t)`; accordions use `Expand(i)`/`Collapse(i)`/`IsExpanded(t, i)`; `contextMenu.ShowAt(x, y)`.
+- **Function results are getters.** A function that is not a `New…` constructor no longer returns `rx.Read` or `*rx.Signal`; it returns an `rx.Getter` that is passed as it is: `h.If(observers.PrefersDark(ctx), …)`, `h.Text(i18n.Locale(ctx))`, `h.If(rx.TransitionPending(ctx), spinner)`. This covers `rx.Const`, `rx.Deferred`, `rx.DeferredEqual`, `rx.TransitionPending`, `anim.MotionPreference`, `h.ActivityVisible`, `i18n.Locale`, `app.WatchMemoryPressure`, `pwa.Online`, `device.ObserveMotion`, `device.ObserveOrientation` and the eleven `web/observers` functions. Drop `.Get`; write `g(rx.Untracked())` for `.Peek()`.
+- **Browser and data packages (`web/*`, `auth`, `column`):** the same scheme. Handles became tracked reads (`bp.IsAtLeast(t, name)`, `prompt.CanInstall(t)`, `registration.IsUpdateAvailable(t)`, `queue.IsPaused(t)`, `election.IsLeader(t)`, `presence.Peers(t)`, `coll.IsLoading(t)`, `db.IsVersionOutdated(t)`, `engine.Status(t)`, `syncedList.IsReady(t)`, `session.IsAuthenticated(t)`; `session.Get(t)` is the tracked read and `session.Peek()` the untracked one). The `Get` prefix is gone: `storage.Cookie`, `device.CurrentPosition`, `device.Network`, `media.UserMedia`, `push.Subscription`, `auth.RequestPasskey`, `idb.All`, `idb.AllKeys`, `idb.Range`, `idb.TxRange`, `idb.TxByIndex`, `dict.Get`/`dict.Set`/`dict.ID`. Two interfaces follow: `media.Provider.UserMedia` and `idbsync.LeaderElection.IsLeader(t) bool`, which `*realtime.LeaderElection` satisfies directly.
+- **Argument order:** `idb.NewVersionedCodec(currentVersion, decoders, encode, legacyDecoder)`, `rx.AutoSave(ctx, source, delay, save, opts...)`, `rpc.NewOptimisticAction(cfg, fn)`, `rpc.NewPagedQueryFunc(initialParam, fetch, nextParam)`, `rpc.NewRecordWireCodecWithLimit(maxBytes, encode, decode)`, `app.NewProxyMiddleware(next, fn)`, `virtual.NewDataGrid(ctx, rows, cols, keyFn, opts...)`. `rx.Optimistic` and `rx.OptimisticEqual` take the base as an `rx.Getter`.
+
+### Removed
+- **Aliases with a canonical twin:** `rx.MapRead`, `rx.MapGetter` (use `rx.View`), `KeyedList.Insert`/`RemoveByKey`/`UpdateByKey`/`GetKey`/`PeekKey`, `Resource.Value`, `h.TextOf`, `h.IntOf`, `h.ShowSignal`, `h.KeySignal`, `h.TextMap`, `h.FieldText`, the Signal-only and `…To` input binders, `h.Each`, `rc.PathValueSignal`/`QuerySignal`/`QueryAllSignal`.
+- **The 21 `a11y` methods that returned `[]h.Item`** (`dialog.TriggerAttrs()`, `tabs.TabAttrs(i)`, `menu.ItemAttrs(i)` and the rest): place the single-item part on the element, `h.Button(dialog.Trigger(), …)`.
+
+### Added
+- **Projections (`rx/project.go`):** `rx.View(g, fn)`, `rx.Eq(g, v)`, `rx.Choose(cond, yes, no)`, and `rx.At(read, arg)`, which binds the argument of a tracked read. With them a binding rarely needs a closure.
+- **`i18n.WithLocaleSignal(ctx, sig)`** binds a locale signal the caller keeps, for switching the locale of one subtree.
+- **`h.TextInt[T rx.Integer]`**, **`Resource.IsReady(t)`**, **`Resource.Peek()`**, **`rc.NavTiming(t)`**, `tooltip.Toggle()`, `combobox.Show()`/`Close()`/`Toggle()`, and `IsNil()` on `rx.Store`, `rx.FieldSignal` and `rx.KeyedFieldSignal`.
+- **`fw vet` (`cmd/fw`):** `FW-VET-UNTRACKED-BINDING` warns when a `func(t *rx.Track)` binding reads only untracked state and so never updates. `FW-VET-TW-CLASS` resolves same-file constants and once-assigned locals and also checks `tw.Parse` and `tw.Valid`.
+- **`fw update` (`cmd/fw`):** rule `FW-UPDATE-V16-NAMES` migrates application code to the v1.6.0 names and lists the call sites it cannot decide without type information.
+
+### Performance
+- The documentation site bundle (Go 1.25.0, production build) is 12,562,199 B, against 12,571,677 B at v1.5.20. Binders that take `rx.Writable[T]` call it only from non-generic functions; see the devlog for the 86 KB this avoids.
+
+### Known limits
+- Three symbols stay deprecated until v2 and are not checked by the naming test: `rx.NewRuntime`, `Runtime.Flush`, `app.OnBeforeUnload`. The `fwexp` experimental tier is not checked either.
+
+---
+
 ## [1.5.20] - 2026-12-19
 
 ### Fixed

@@ -107,9 +107,9 @@ func Hello(ctx context.Context) h.Node {
 
 	return h.Main(
 		shellStyle,
-		h.H1(h.BindText(greeting.Get)),
+		h.H1(h.Text(greeting.Get)),
 		h.Input(h.Type("text"), h.BindValue(name)),
-		h.P(h.T("Clicks: "), h.Span(h.BindInt(clicks.Get))),
+		h.P(h.T("Clicks: "), h.Span(h.TextInt(clicks.Get))),
 		h.Button(
 			buttonStyle,
 			h.Type("button"),
@@ -153,7 +153,7 @@ func NewApp() *app.App {
 		return h.Main(
 			head.Title("Counter | MyApp"),
 			h.H1(h.T("Full-Stack Counter")),
-			h.P(h.ID("count"), h.BindInt(count.Get)),
+			h.P(h.ID("count"), h.TextInt(count.Get)),
 			h.Button(
 				h.Type("button"),
 				h.Click(func() { count.Update(func(n int) int { return n + 1 }) }),
@@ -232,4 +232,4 @@ fw check
 
 ---
 
-**Previous:** [&larr; 00 — Core Concepts &amp; Mental Model](00-concepts.md) &middot; **Next:** [02 — Reactivity (`rx`) &rarr;](02-reactivity-rx.md) &middot; [Documentation Index](README.md)
+**Previous:** [&larr; 00 — Core Concepts &amp; Mental Model](00-concepts.md) &middot; **Next:** [02 — Reactivity (`rx`) &rarr;](02-reactivity-rx.md) &middot; **Naming:** [API naming scheme](api-naming.md) &middot; [Documentation Index](README.md)

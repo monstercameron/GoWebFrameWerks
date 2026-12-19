@@ -314,7 +314,6 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 func FilterTabsAndModal(ctx context.Context) h.Node {
@@ -330,25 +329,22 @@ func FilterTabsAndModal(ctx context.Context) h.Node {
 		AnnounceTitle:   "Create task dialog opened",
 	})
 
-	tabItems := append([]h.Item{}, tabs.ListAttrs()...)
+	tabItems := []h.Item{tabs.List()}
 	for i, lbl := range []string{"All", "Open", "Done"} {
-		btnItems := append([]h.Item{h.Type("button")}, tabs.TabAttrs(i)...)
-		btnItems = append(btnItems, h.T(lbl))
-		tabItems = append(tabItems, h.Button(btnItems...))
+		tabItems = append(tabItems, h.Button(h.Type("button"), tabs.Tab(i), h.T(lbl)))
 	}
-
-	triggerItems := append([]h.Item{h.Type("button")}, dialog.TriggerAttrs()...)
-	triggerItems = append(triggerItems, h.T("New Task"))
 
 	return h.Div(
 		h.Div(tabItems...),
-		h.Button(triggerItems...),
-		h.If(dialog.Open().Get, func(_ context.Context) h.Node {
-			dlgItems := append([]h.Item{}, dialog.DialogAttrs()...)
-			dlgItems = append(dlgItems, h.H2(append(dialog.TitleAttrs(), h.T("Create Task"))...))
-			backdropItems := append([]h.Item{}, dialog.BackdropAttrs()...)
-			backdropItems = append(backdropItems, h.Div(dlgItems...))
-			return h.Div(backdropItems...)
+		h.Button(h.Type("button"), dialog.Trigger(), h.T("New Task")),
+		h.If(dialog.IsOpen, func(_ context.Context) h.Node {
+			return h.Div(
+				dialog.Backdrop(),
+				h.Div(
+					dialog.Dialog(),
+					h.H2(dialog.Title(), h.T("Create Task")),
+				),
+			)
 		}),
 	)
 }
@@ -359,7 +355,7 @@ func FilterTabsAndModal(ctx context.Context) h.Node {
 Inside `dashboardPage`:
 
 - `taskList` holds all tasks in an `*rx.KeyedList[string, shared.Task]`.
-- `rx.WatchSync` keeps `filteredList` synchronized whenever `taskList.All(t)` or `tabs.Active().Get(t)` changes — running on **both** SSR and client so initial HTML matches hydration 1:1.
+- `rx.WatchSync` keeps `filteredList` synchronized whenever `taskList.All(t)` or `tabs.ActiveIndex(t)` changes — running on **both** SSR and client so initial HTML matches hydration 1:1.
 - Three pure `rx.NewMemo`s (`totalCount`, `openCount`, `doneCount`) drive the KPI counters.
 - `createAct := shared.CreateTask.Bind(ctx)`, `updateAct`, `deleteAct`, and `logoutAct` connect form submissions and row buttons to typed RPC mutations without ever blocking event handlers. Server-side `422` field errors map back onto form signals in one line via `createForm.ApplyRPCError(err)`.
 

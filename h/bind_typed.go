@@ -30,20 +30,6 @@ func parseFloatInput(s string) (float64, bool) {
 }
 
 // BindIntValue creates an IME-safe two-way controlled numeric binding for
-// <input> elements backed by a *rx.Signal[int].
-//
-// Values are formatted with strconv.Itoa and parsed with
-// strconv.Atoi(strings.TrimSpace(s)). Incomplete or non-numeric user input
-// (such as "" or "-") is safely ignored without panicking or clobbering the
-// bound signal. Returns nil if sig is nil.
-func BindIntValue(sig *rx.Signal[int]) Item {
-	if sig == nil {
-		return nil
-	}
-	return BindIntValueTo(sig)
-}
-
-// BindIntValueTo creates an IME-safe two-way controlled numeric binding for
 // <input> elements backed by any rx.Writable[int] (such as *rx.Signal,
 // *rx.FieldSignal, *rx.KeyedFieldSignal, or *storage.StoredSignal).
 //
@@ -51,8 +37,8 @@ func BindIntValue(sig *rx.Signal[int]) Item {
 // strconv.Atoi(strings.TrimSpace(s)). Incomplete or non-numeric user input
 // is ignored without clobbering the writable. Returns nil if w is nil or a
 // typed-nil writable.
-func BindIntValueTo(w rx.Writable[int]) Item {
-	if isNilWritable(w) {
+func BindIntValue(w rx.Writable[int]) Item {
+	if w == nil || nilWritable(w, func() { w.Peek() }) {
 		return nil
 	}
 	return view.BindValueItem{
@@ -97,29 +83,15 @@ func BindIntValueFn(get rx.Getter[int], set func(int)) Item {
 	}
 }
 
-// BindFloatValue creates an IME-safe two-way controlled floating-point binding
-// for <input> elements backed by a *rx.Signal[float64].
-//
-// Values are formatted with strconv.FormatFloat(v, 'f', -1, 64) and parsed
-// with strconv.ParseFloat(strings.TrimSpace(s), 64), rejecting NaN, ±Inf, and
-// incomplete/non-numeric user input without clobbering the bound signal.
-// Returns nil if sig is nil.
-func BindFloatValue(sig *rx.Signal[float64]) Item {
-	if sig == nil {
-		return nil
-	}
-	return BindFloatValueTo(sig)
-}
-
-// BindFloatValueTo creates an IME-safe two-way controlled floating-point
+// BindFloatValue creates an IME-safe two-way controlled floating-point
 // binding for <input> elements backed by any rx.Writable[float64].
 //
 // Values are formatted with strconv.FormatFloat(v, 'f', -1, 64) and parsed
 // with strconv.ParseFloat(strings.TrimSpace(s), 64), rejecting NaN, ±Inf, and
 // incomplete/non-numeric user input without clobbering the writable.
 // Returns nil if w is nil or a typed-nil writable.
-func BindFloatValueTo(w rx.Writable[float64]) Item {
-	if isNilWritable(w) {
+func BindFloatValue(w rx.Writable[float64]) Item {
+	if w == nil || nilWritable(w, func() { w.Peek() }) {
 		return nil
 	}
 	return view.BindValueItem{

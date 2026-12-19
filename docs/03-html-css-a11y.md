@@ -11,7 +11,7 @@ Every element constructor (`h.Div`, `h.Main`, `h.Section`, `h.Button`, `h.Input`
 ### Text, Attributes, Events & Controlled Inputs
 
 - **Static text & numbers:** `h.T("...")`, `h.Int(n)`, `h.Float(v, prec)` — zero `fmt.Sprintf`.
-- **Reactive text & attributes:** `h.BindText(fn)`, `h.BindInt(fn)`, `h.BindAttr(k, fn)`, `h.BindBoolAttr(k, fn)` mutate a single cached DOM node/attribute directly without re-rendering parent elements.
+- **Reactive text & attributes:** `h.Text(fn)`, `h.TextInt(fn)`, `h.BindAttr(k, fn)`, `h.BindBoolAttr(k, fn)` mutate a single cached DOM node/attribute directly without re-rendering parent elements.
 - **Events:** Use canonical zero-arg helpers `h.Click(func())` and `h.Submit(func())` (auto-prevents default), or `h.On("click", func(e h.Event), opts...)` / `h.On("submit", func(e h.Event), h.Prevent())` whenever you need the `h.Event` payload; typed helpers `h.OnInput`, `h.OnChange`, `h.OnKeyDown`, `h.OnFocus`, `h.OnBlur`, etc. also accept `func(h.Event)`. Event options: `h.Prevent()`, `h.Stop()`, `h.Capture()`, `h.Passive()`, `h.AllowDefault()`, `h.Debounce(d)`, `h.Throttle(d)`.
 - **IME-safe controlled bindings:** `h.BindValue(sig)` and `h.BindChecked(sig)` bind `<input>`/`<textarea>` directly to `*rx.Signal` without disrupting active CJK/mobile IME composition.
 - **Refs & Post-Mount JS Interop:** `var ref h.ElRef` passed via `h.Ref(&ref)` attaches to the live DOM element on mount; combine with `h.OnMount(func(mCtx context.Context, el *h.ElRef) { ... })`, `rx.WatchSync`, and `rx.OnCleanup` to wrap third-party JS widgets under Strict CSP (see [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md)).
@@ -43,7 +43,7 @@ func searchBox(_ context.Context) h.Node {
 			}, h.Debounce(150*time.Millisecond)),
 		),
 		h.Button(h.Type("submit"), h.T("Search")),
-		h.P(h.T("Last query: "), h.Span(h.BindText(submitted.Get))),
+		h.P(h.T("Last query: "), h.Span(h.Text(submitted.Get))),
 	)
 }
 ```
@@ -96,9 +96,9 @@ func keyedTable(rows *rx.KeyedList[int, Row], showEmpty *rx.Signal[bool]) h.Node
 					return h.Ul(
 						h.For(rows, func(_ context.Context, item rx.Read[Row], idx rx.Read[int]) h.Node {
 							return h.Li(
-								h.BindInt(idx.Get),
+								h.TextInt(idx.Get),
 								h.T(": "),
-								h.BindText(func(t *rx.Track) string { return item.Get(t).Label }),
+								h.Text(func(t *rx.Track) string { return item.Get(t).Label }),
 							)
 						}),
 					)
@@ -209,6 +209,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/validate"
 )
 
@@ -229,14 +230,14 @@ func signupField(ctx context.Context) h.Node {
 	errID := emailID + "-err"
 
 	return h.Div(
-		h.Label(h.ForAttr(emailID), h.T("Email")),
+		h.Label(h.Attr("for", emailID), h.T("Email")),
 		h.Input(
 			h.ID(emailID),
 			h.Type("email"),
 			h.Aria("describedby", errID),
 			h.OnInput(func(e h.Event) { form.SetField("email", e.Value()) }),
 		),
-		h.Span(h.ID(errID), h.BindText(form.FieldError("email").Get)),
+		h.Span(h.ID(errID), h.Text(rx.At(form.FieldError, "email"))),
 	)
 }
 ```

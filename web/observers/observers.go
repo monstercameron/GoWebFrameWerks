@@ -46,21 +46,21 @@ type MutationOpts struct {
 	AttributeFilter []string
 }
 
-// ReducedMotion returns a reactive rx.Read[bool] that is true when
+// ReducedMotion returns a getter that is true when
 // "(prefers-reduced-motion: reduce)" matches.
-func ReducedMotion(ctx context.Context) rx.Read[bool] {
+func ReducedMotion(ctx context.Context) rx.Getter[bool] {
 	return MediaQuery(ctx, reducedMotionQuery)
 }
 
-// PrefersDark returns a reactive rx.Read[bool] that is true when
+// PrefersDark returns a getter that is true when
 // "(prefers-color-scheme: dark)" matches.
-func PrefersDark(ctx context.Context) rx.Read[bool] {
+func PrefersDark(ctx context.Context) rx.Getter[bool] {
 	return MediaQuery(ctx, prefersDarkQuery)
 }
 
-// PrefersHighContrast returns a reactive rx.Read[bool] that is true when
+// PrefersHighContrast returns a getter that is true when
 // "(prefers-contrast: more)" matches.
-func PrefersHighContrast(ctx context.Context) rx.Read[bool] {
+func PrefersHighContrast(ctx context.Context) rx.Getter[bool] {
 	return MediaQuery(ctx, highContrastQuery)
 }
 

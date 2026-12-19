@@ -385,10 +385,10 @@ func (fh *FormHandle[In, Out]) batch(fn func()) {
 	fn()
 }
 
-// Attrs returns the h.Item attributes to spread onto h.Form(...) so SSR emits
+// Form returns the h.Item attributes to spread onto h.Form(...) so SSR emits
 // a real working <form method="post" action="/_rpc/form/<name>"> and hydrated
 // Wasm intercepts submit to run the typed RPC procedure.
-func (fh *FormHandle[In, Out]) Attrs() h.Item {
+func (fh *FormHandle[In, Out]) Form() h.Item {
 	if fh == nil {
 		return nil
 	}
@@ -537,8 +537,8 @@ func (fh *FormHandle[In, Out]) SubmitSync(ctx context.Context) (Out, error) {
 	return out, nil
 }
 
-// Pending reports whether a submission is currently in flight and subscribes t.
-func (fh *FormHandle[In, Out]) Pending(t *rx.Track) bool {
+// IsPending reports whether a submission is currently in flight and subscribes t.
+func (fh *FormHandle[In, Out]) IsPending(t *rx.Track) bool {
 	if fh == nil {
 		return false
 	}
@@ -564,9 +564,9 @@ func (fh *FormHandle[In, Out]) Err(t *rx.Track) error {
 	return fh.errSig.Get(t)
 }
 
-// Submitted reports whether the form has been submitted at least once since
+// IsSubmitted reports whether the form has been submitted at least once since
 // creation or the last Reset, and subscribes t.
-func (fh *FormHandle[In, Out]) Submitted(t *rx.Track) bool {
+func (fh *FormHandle[In, Out]) IsSubmitted(t *rx.Track) bool {
 	if fh == nil {
 		return false
 	}
@@ -580,11 +580,11 @@ func (fh *FormHandle[In, Out]) Result(t *rx.Track) FormResult[Out] {
 	}
 	data, hasData := fh.Data(t)
 	return FormResult[Out]{
-		Pending:   fh.Pending(t),
+		Pending:   fh.IsPending(t),
 		Data:      data,
 		HasData:   hasData,
 		Err:       fh.Err(t),
-		Submitted: fh.Submitted(t),
+		Submitted: fh.IsSubmitted(t),
 	}
 }
 

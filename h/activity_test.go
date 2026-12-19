@@ -14,10 +14,10 @@ import (
 )
 
 func TestActivityVisibleOutsideAndNil(t *testing.T) {
-	if !h.ActivityVisible(nil).Peek() {
+	if !h.ActivityVisible(nil)(rx.Untracked()) {
 		t.Fatal("ActivityVisible(nil).Peek() = false, want true")
 	}
-	if !h.ActivityVisible(context.Background()).Get(rx.Untracked()) {
+	if !h.ActivityVisible(context.Background())(rx.Untracked()) {
 		t.Fatal("ActivityVisible(bg).Get() = false, want true")
 	}
 }
@@ -45,9 +45,9 @@ func TestActivityMountsOnceKeepsStateAndTogglesHiddenInert(t *testing.T) {
 
 			vis := h.ActivityVisible(childCtx)
 			rx.WatchSync(childCtx, func(tr *rx.Track) {
-				visHistory = append(visHistory, vis.Get(tr))
+				visHistory = append(visHistory, vis(tr))
 			})
-			return h.Span(h.ID("draft"), h.BindText(draft.Get))
+			return h.Span(h.ID("draft"), h.Text(draft.Get))
 		}, h.ID("panel"), h.Role("tabpanel"))
 	})
 
@@ -138,7 +138,7 @@ func TestActivityNestedPreservesBothSubtrees(t *testing.T) {
 			}
 			outerVis := h.ActivityVisible(outerCtx)
 			rx.WatchSync(outerCtx, func(tr *rx.Track) {
-				outerSeen = append(outerSeen, outerVis.Get(tr))
+				outerSeen = append(outerSeen, outerVis(tr))
 			})
 			return h.Activity(inner.Get, func(innerCtx context.Context) h.Node {
 				innerRenders++
@@ -147,7 +147,7 @@ func TestActivityNestedPreservesBothSubtrees(t *testing.T) {
 				}
 				innerVis := h.ActivityVisible(innerCtx)
 				rx.WatchSync(innerCtx, func(tr *rx.Track) {
-					innerSeen = append(innerSeen, innerVis.Get(tr))
+					innerSeen = append(innerSeen, innerVis(tr))
 				})
 				return h.T("nested")
 			}, h.ID("inner"))
@@ -192,9 +192,9 @@ func TestActivityLazyDefersFirstMountThenStaysAlive(t *testing.T) {
 			}
 			vis := h.ActivityVisible(childCtx)
 			rx.WatchSync(childCtx, func(tr *rx.Track) {
-				visHistory = append(visHistory, vis.Get(tr))
+				visHistory = append(visHistory, vis(tr))
 			})
-			return h.Span(h.BindText(draft.Get))
+			return h.Span(h.Text(draft.Get))
 		}, h.ID("lazy-panel"))
 	})
 
@@ -265,7 +265,7 @@ func TestActivityNilHandlers(t *testing.T) {
 
 	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
 		return h.Activity(nil, func(childCtx context.Context) h.Node {
-			if !h.ActivityVisible(childCtx).Peek() {
+			if !h.ActivityVisible(childCtx)(rx.Untracked()) {
 				t.Fatal("Activity(nil, ...) should default ActivityVisible to true")
 			}
 			return h.T("always-on")

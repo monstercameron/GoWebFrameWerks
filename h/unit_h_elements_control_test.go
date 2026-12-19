@@ -52,11 +52,10 @@ func TestUnitControlFlowNilAndSSROwnerDisposal(t *testing.T) {
 		{"forslice_nil_key", h.ForSlice[int, int](func(*rx.Track) []int { return nil }, nil, nil, func(context.Context, rx.Read[int], rx.Read[int]) h.Node { return h.T("x") }), ""},
 		{"forslice_nil_render", h.ForSlice(func(*rx.Track) []int { return nil }, func(v int) int { return v }, nil, nil), ""},
 		{"foreach_nil_render", h.ForEach(rx.NewKeyedList([]int{1}, func(v int) int { return v }), nil), ""},
-		{"each_nil_render", h.Each(func(*rx.Track) []int { return nil }, nil), ""},
+		{"each_nil_render", h.ForValues(func(*rx.Track) []int { return nil }, nil), ""},
 		{"key_nil_getter", h.Key[string](nil, func(context.Context, string) h.Node { return h.T("x") }), ""},
 		{"key_nil_render", h.Key(func(*rx.Track) string { return "a" }, nil), ""},
-		{"keysignal_nil_sig", h.KeySignal[string](nil, func(context.Context, string) h.Node { return h.T("x") }), ""},
-		{"keysignal_nil_render", h.KeySignal(rx.New("a"), nil), ""},
+		{"keysignal_nil_render", h.Key(rx.New("a").Get, nil), ""},
 		{"await_nil_res", h.Await[int](nil, func(context.Context, rx.Read[int]) h.Node { return h.T("x") }), ""},
 		{"await_nil_render", h.Await(rx.NewResource(ownerCtx, nil, rx.WithInitial(1)), nil), ""},
 		{"suspense_nil_child", h.Suspense(h.T("fb"), nil), ""},
@@ -128,21 +127,21 @@ func TestUnitIfShowSwitchZombieChildDisposal(t *testing.T) {
 		)
 		dom := testkit.Mount(t, func(context.Context) h.Node {
 			return h.Fragment(
-				h.Show(show.Get, func(ctx context.Context) h.Node {
+				h.If(show.Get, func(ctx context.Context) h.Node {
 					rx.WatchSync(ctx, func(tr *rx.Track) {
 						_ = data.Get(tr)
 						childRunsA++
 					})
 					rx.OnCleanup(ctx, func() { cleanupsA++ })
-					return h.Span(h.T("A"), h.BindInt(data.Get))
+					return h.Span(h.T("A"), h.TextInt(data.Get))
 				}),
-				h.ShowSignal(sig, func(ctx context.Context) h.Node {
+				h.If(sig.Get, func(ctx context.Context) h.Node {
 					rx.WatchSync(ctx, func(tr *rx.Track) {
 						_ = data.Get(tr)
 						childRunsB++
 					})
 					rx.OnCleanup(ctx, func() { cleanupsB++ })
-					return h.Span(h.T("B"), h.BindInt(data.Get))
+					return h.Span(h.T("B"), h.TextInt(data.Get))
 				}),
 			)
 		})
@@ -248,7 +247,7 @@ func TestUnitMaybeSnapshotIsolationAndZeroFallback(t *testing.T) {
 	var captured rx.Read[string]
 	cond := h.Maybe(ptr.Get, func(_ context.Context, v rx.Read[string]) h.Node {
 		captured = v
-		return h.BindText(v.Get)
+		return h.Text(v.Get)
 	}).(*view.CondNode)
 	_ = cond.Then(context.Background())
 	if got := captured.Get(rx.Untracked()); got != "" {
@@ -276,7 +275,7 @@ func TestUnitMaybeSnapshotIsolationAndZeroFallback(t *testing.T) {
 		return h.Maybe(user.Get, func(ctx context.Context, v rx.Read[string]) h.Node {
 			mounts++
 			rx.OnCleanup(ctx, func() { cleanups++ })
-			return h.BindText(v.Get)
+			return h.Text(v.Get)
 		})
 	})
 	if mounts != 1 || dom.Text() != "one" {
@@ -524,7 +523,7 @@ func TestUnitLoadingAndRevealLifecycle(t *testing.T) {
 			return h.LoadingWithRefresh(pending.Get, h.T("spinner"), func(ctx context.Context, refreshing rx.Read[bool]) h.Node {
 				mounts++
 				rx.OnCleanup(ctx, func() { cleanups++ })
-				return h.Span(h.T("body:"), h.BindText(func(t *rx.Track) string {
+				return h.Span(h.T("body:"), h.Text(func(t *rx.Track) string {
 					if refreshing.Get(t) {
 						return "refreshing"
 					}
@@ -603,7 +602,7 @@ func TestUnitAwaitPendingAndReadFallback(t *testing.T) {
 	})
 	aw := h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
 		return h.Fragment(
-			h.BindText(v.Get),
+			h.Text(v.Get),
 			h.T("|"+v.Peek()),
 		)
 	}).(*view.AwaitNode)
@@ -615,7 +614,7 @@ func TestUnitAwaitPendingAndReadFallback(t *testing.T) {
 
 	resolved := make(chan struct{}, 1)
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		if _, ok := res.Ready(tr); ok {
+		if _, ok := res.Data(tr); ok {
 			select {
 			case resolved <- struct{}{}:
 			default:

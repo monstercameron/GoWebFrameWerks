@@ -37,7 +37,7 @@ func TestKeepAliveActivateDeactivateAndStatePreservation(t *testing.T) {
 		rx.OnCleanup(pageCtx, func() {
 			dashEvents = append(dashEvents, "cleanup")
 		})
-		n := h.Div(h.ID("dashboard"), h.BindInt(dashLocalState.Get))
+		n := h.Div(h.ID("dashboard"), h.TextInt(dashLocalState.Get))
 		dashInitialNode = n
 		return n
 	}, router.KeepAlive())

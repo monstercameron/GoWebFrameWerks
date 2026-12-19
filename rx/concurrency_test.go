@@ -277,7 +277,7 @@ func TestSelectorConcurrentIsAndDispose(t *testing.T) {
 				childCtx := rx.WithOwner(ctx, child)
 				var matched atomic.Bool
 				rx.WatchSync(childCtx, func(tr *rx.Track) {
-					matched.Store(sel.Is(tr, key))
+					matched.Store(sel.IsSelected(tr, key))
 				})
 				if i%3 == 0 {
 					selected.Set(key)
@@ -293,7 +293,7 @@ func TestSelectorConcurrentIsAndDispose(t *testing.T) {
 	selected.Set(100)
 	var active atomic.Bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		active.Store(sel.Is(tr, 42))
+		active.Store(sel.IsSelected(tr, 42))
 	})
 	if active.Load() {
 		t.Fatalf("expected active=false for key 42")

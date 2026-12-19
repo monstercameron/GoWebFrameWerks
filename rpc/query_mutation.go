@@ -265,7 +265,7 @@ func UseQuery[In, Out any](ctx context.Context, def *QueryDef[In, Out], input rx
 	// Clear optimistic patches that predate a newly resolved server response.
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		st := h.res.State(t)
-		_, ok := h.res.Ready(t)
+		_, ok := h.res.Data(t)
 		if st != rx.ResourceReady || !ok {
 			return
 		}
@@ -393,7 +393,7 @@ func (h *QueryHandle[Out]) Data(t *rx.Track) (Out, bool) {
 	if h.optActiveSig.Get(t) {
 		return h.optValSig.Get(t), true
 	}
-	return h.res.Ready(t)
+	return h.res.Data(t)
 }
 
 // Value returns the current optimistic or resolved value (or zero value if
@@ -409,12 +409,12 @@ func (h *QueryHandle[Out]) Value(t *rx.Track) Out {
 	return h.res.Get(t)
 }
 
-// Loading reports whether a fetch is currently in flight and subscribes t.
-func (h *QueryHandle[Out]) Loading(t *rx.Track) bool {
+// IsLoading reports whether a fetch is currently in flight and subscribes t.
+func (h *QueryHandle[Out]) IsLoading(t *rx.Track) bool {
 	if h == nil {
 		return false
 	}
-	return h.res.Loading(t)
+	return h.res.IsLoading(t)
 }
 
 // Err returns the last fetch error, if any, and subscribes t.
@@ -425,15 +425,15 @@ func (h *QueryHandle[Out]) Err(t *rx.Track) error {
 	return h.res.Err(t)
 }
 
-// Ready reports whether a resolved or optimistic value is available and subscribes t.
-func (h *QueryHandle[Out]) Ready(t *rx.Track) bool {
+// IsReady reports whether a resolved or optimistic value is available and subscribes t.
+func (h *QueryHandle[Out]) IsReady(t *rx.Track) bool {
 	if h == nil {
 		return false
 	}
 	if h.optActiveSig.Get(t) {
 		return true
 	}
-	_, ok := h.res.Ready(t)
+	_, ok := h.res.Data(t)
 	return ok
 }
 
@@ -456,7 +456,7 @@ func (h *QueryHandle[Out]) SetOptimistic(fn func(Out) Out) (rollback func()) {
 	if len(h.optPatches) > 0 {
 		prev = h.optPatches[len(h.optPatches)-1].val
 	} else {
-		prev, _ = h.res.Peek()
+		prev, _ = h.res.PeekData()
 	}
 	next := fn(prev)
 	h.optNextID++
@@ -703,9 +703,9 @@ func (m *MutationHandle[In, Out]) Data(t *rx.Track) (Out, bool) {
 	return m.valSig.Get(t), true
 }
 
-// Pending reports whether the mutation currently has an in-flight execution,
+// IsPending reports whether the mutation currently has an in-flight execution,
 // and subscribes t.
-func (m *MutationHandle[In, Out]) Pending(t *rx.Track) bool {
+func (m *MutationHandle[In, Out]) IsPending(t *rx.Track) bool {
 	if m == nil {
 		return false
 	}
@@ -769,7 +769,7 @@ func (m *MutationHandle[In, Out]) RunSync(ctx context.Context, in In) (Out, erro
 	})
 	m.pubMu.Unlock()
 
-	opt := NewOptimisticAction(m.def.Call, OptimisticConfig[In, Out]{
+	opt := NewOptimisticAction(OptimisticConfig[In, Out]{
 		Apply: m.optimistic,
 		OnSuccess: func(in In, out Out) {
 			m.pubMu.Lock()
@@ -808,7 +808,7 @@ func (m *MutationHandle[In, Out]) RunSync(ctx context.Context, in In) (Out, erro
 				m.onError(in, err)
 			}
 		},
-	})
+	}, m.def.Call)
 
 	return opt.Call(callCtx, in)
 }

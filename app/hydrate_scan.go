@@ -303,7 +303,7 @@ func isStaticSubtree(node view.Node, depth int) bool {
 		}
 		return true
 	default:
-		// BindText, BindInt, Cond, Switch, For, ErrorBoundary, Suspense, Await, Portal.
+		// Text, TextInt, Cond, Switch, For, ErrorBoundary, Suspense, Await, Portal.
 		return false
 	}
 }

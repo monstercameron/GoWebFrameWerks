@@ -14,8 +14,8 @@ Every normative `MUST` requirement in this specification maps to an explicit `v1
 | §2.1–2.2 | Zero external deps in root `go.mod`; zero `reflect`/`fmt`/`regexp`/`net/http` in `js/wasm` core DAG | **Stable** | [scripts/ci/main.go](./scripts/ci/main.go) (`hygiene`, `wasm-deps`, `wasm-test`), [scripts/ci/main_test.go](./scripts/ci/main_test.go) |
 | §3.1–3.5 | Glitch-free 2-phase push–pull reactivity (`rx`), `Owner` LIFO disposal, `rx.Store[T]` + lenses (`NewStore`, `NewLens`, `ComposeLens`, `Field`, `KeyedField`), `rx.History[T]`, `rx.AutoSave`, `rx.AfterCommit`, owner-scoped timers, `KeyedList`, `Selector`, `Resource`, `Action`, scoped DI | **Stable** | [formal/rxmodel/RxScheduler.tla](./formal/rxmodel/RxScheduler.tla), [formal/rxmodel/RxInbox.tla](./formal/rxmodel/RxInbox.tla), [formal/rxmodel/diff_fuzz_test.go](./formal/rxmodel/diff_fuzz_test.go), [testkit/conformance/solid_reactivity_test.go](./testkit/conformance/solid_reactivity_test.go), [rx/rx_test.go](./rx/rx_test.go), [rx/store_test.go](./rx/store_test.go), [rx/history_test.go](./rx/history_test.go) |
 | §3.6 | Same-binary multi-core Web Worker pool (`parallel`), `Transferable` `Bytes`, `SyncList`, `WithMinWorkers`, `FallbackSignal`, optional `SharedRing` | **Experimental** | [parallel/](./parallel/), [bench/e2e/run-e2e.mjs](./bench/e2e/run-e2e.mjs) (worker 0-extra-fetch & `/coi` checks), [bench/worker-bench/](./bench/worker-bench/) |
-| §4.1–4.5 | Sealed `...h.Item` HTML/SVG builders, **99 typed DOM event helpers** (complete W3C Mouse/Right-Click/Pointer/Focus/Composition/Form/Drag/Touch/Scroll/Animation/Transition/Popover/Media events + `h.On`/`OnDocument`/`OnWindow`/`Shortcut`), `h.Group`, `BindValueTo`/`BindCheckedTo`/`BindSelectTo`, control flow (`If`/`Switch`/`For`/`Await`/`Suspense`/`ErrorBoundary`/`Portal`), XSS-closed sinks | **Stable** | [h/h_test.go](./h/h_test.go), [h/events_coverage_test.go](./h/events_coverage_test.go), [h/mouse_events_test.go](./h/mouse_events_test.go), [testkit/mouse_events_test.go](./testkit/mouse_events_test.go), [testkit/conformance/solid_control_flow_test.go](./testkit/conformance/solid_control_flow_test.go), [sanitize/mxss_corpus_test.go](./sanitize/mxss_corpus_test.go), [bench/e2e/mxss-diff.mjs](./bench/e2e/mxss-diff.mjs), [docs/XSS_SAFETY_PROOF.md](./docs/XSS_SAFETY_PROOF.md) |
-| §5.1–5.3 | 7-layer `@layer` typed CSS (`css`), 64-bit hashes, bare `css.Rule` as `h.Item`, `css.Tokens`, `css.Background`, `css.FontFamily`, `[hidden]` reset, per-element `css.When`, Strict-CSP `BindPx`/`BindPercent`/`BindProp`, `ValidateCSSValue` | **Stable** | [css/css_fuzz_test.go](./css/css_fuzz_test.go), [css/reset_hidden_test.go](./css/reset_hidden_test.go), [app/xss_sink_fuzz_test.go](./app/xss_sink_fuzz_test.go) |
+| §4.1–4.5 | Sealed `...h.Item` HTML/SVG builders, **99 typed DOM event helpers** (complete W3C Mouse/Right-Click/Pointer/Focus/Composition/Form/Drag/Touch/Scroll/Animation/Transition/Popover/Media events + `h.On`/`OnDocument`/`OnWindow`/`Shortcut`), `h.Group`, `BindValue`/`BindChecked`/`BindSelect`, control flow (`If`/`Switch`/`For`/`Await`/`Suspense`/`ErrorBoundary`/`Portal`), XSS-closed sinks | **Stable** | [h/h_test.go](./h/h_test.go), [h/events_coverage_test.go](./h/events_coverage_test.go), [h/mouse_events_test.go](./h/mouse_events_test.go), [testkit/mouse_events_test.go](./testkit/mouse_events_test.go), [testkit/conformance/solid_control_flow_test.go](./testkit/conformance/solid_control_flow_test.go), [sanitize/mxss_corpus_test.go](./sanitize/mxss_corpus_test.go), [bench/e2e/mxss-diff.mjs](./bench/e2e/mxss-diff.mjs), [docs/XSS_SAFETY_PROOF.md](./docs/XSS_SAFETY_PROOF.md) |
+| §5.1–5.3 | 7-layer `@layer` typed CSS (`css`), 64-bit hashes, bare `css.Rule` as `h.Item`, `css.NewTokens`, `css.Background`, `css.FontFamily`, `[hidden]` reset, per-element `css.When`, Strict-CSP `BindPx`/`BindPercent`/`BindProp`, `ValidateCSSValue` | **Stable** | [css/css_fuzz_test.go](./css/css_fuzz_test.go), [css/reset_hidden_test.go](./css/reset_hidden_test.go), [app/xss_sink_fuzz_test.go](./app/xss_sink_fuzz_test.go) |
 | §5 (Companion) | Tailwind-compatible utility parser & typed rules (`css/tw`) with arbitrary `[...]` values, gradients (`bg-gradient-to-*`/`from-*`/`via-*`/`to-*`), and `aria-*` variants | **Experimental** | [css/tw/tw_test.go](./css/tw/tw_test.go), [css/tw/tw_variants_gradients_test.go](./css/tw/tw_variants_gradients_test.go) |
 | §6.0–6.4 | `app` SSR (`RenderToString`/`RenderToStream`), O(N) hydration with live input adoption, Pre-Boot Input Event Replay, **Partial Islands (`app.Island`, `app.MountIslands`)**, `RouteCache` (tags + SWR), `ConcurrencyGate`, `MicroCache`, `CSPReportHandler`, `SetHydrationFallbackObserver`, Strict CSP, `EscapeBootJSON`, fast-mount escaping, rolling deploys | **Stable** | [app/ssr_test.go](./app/ssr_test.go), [app/stream_test.go](./app/stream_test.go), [app/island_test.go](./app/island_test.go), [app/ssr_cache_native_test.go](./app/ssr_cache_native_test.go), [app/boot_replay_test.go](./app/boot_replay_test.go), [app/csp_report_native_test.go](./app/csp_report_native_test.go), [app/hydration_observer_test.go](./app/hydration_observer_test.go), [bench/e2e/run-e2e.mjs](./bench/e2e/run-e2e.mjs) |
 | §7 | `net/http.ServeMux`-aligned `router`, `TypedRoute[P]`, `QueryInt`/`Float`/`Bool`/`Enum`, `PrefetchOnIntent`, `GuardAutoSave`/`GuardDirty`, `LayoutWithError`, default 404, guards, `SafeLocalRedirect`, `LoadedPage`, `KeepAlive`, `LazyBinary` handoff | **Stable** (`LazyBinary`: **Experimental**) | [router/router_test.go](./router/router_test.go), [router/typed_test.go](./router/typed_test.go), [router/autosave_guard_test.go](./router/autosave_guard_test.go), [router/diff_fuzz_test.go](./router/diff_fuzz_test.go), [router/lazy_binary_test.go](./router/lazy_binary_test.go) |
@@ -93,7 +93,7 @@ github.com/monstercameron/GoWebFrameWerks/
   web/
     cache/            # Native CacheStorage (window.caches) + CacheStrategy (CacheFirst / SWR / NetworkFirst)
     storage/          # LocalSignal/SessionSignal (cross-tab, codec, versioned), OPFS, Cookie
-    storage/idb/      # Typed IndexedDB (Migration/Upgrader, sync Tx + Fut/Then, auto onversionchange, VersionOutdated signal)
+    storage/idb/      # Typed IndexedDB (Migration/Upgrader, sync Tx + Fut/Then, auto onversionchange, `IsVersionOutdated(t)`)
     pwa/              # Service Worker (UpdateAvailable, ApplyUpdate), Manifest, CachePlan, InstallPrompt, Online, MutationQueue, ClearUserCaches
     realtime/         # WebSocket, EventSource (SSE), BroadcastChannel, TypedChannel, LeaderElection, Presence (WebRTC: Planned Tier 3 / post-v1)
     observers/        # Reactive IntersectionObserver, ResizeObserver, MutationObserver, MediaQuery, ReducedMotion, PageVisibility
@@ -149,7 +149,7 @@ func Untracked() *Track // Zero-alloc read-only sentinel function (unifies SSR r
 type Track struct { /* internal */ }
 func (t *Track) OnCleanup(fn func()) // Per-run cleanup (executes before next re-run & on Owner disposal)
 
-func Const[T any](v T) Read[T]
+func Const[T any](v T) Getter[T]
 
 type Signal[T any] struct { /* internal */ }
 func New[T comparable](initial T) *Signal[T]
@@ -196,7 +196,7 @@ func NewKeyedList[K, T comparable](initial []T, keyFn func(T) K) *KeyedList[K, T
 func NewKeyedListEqual[K comparable, T any](initial []T, keyFn func(T) K, eq func(a, b T) bool) *KeyedList[K, T]
 func (l *KeyedList[K, T]) DevKey(key string) *KeyedList[K, T]
 // Separate orderVersion (for h.For) & contentVersion (for All(t) aggregate memos).
-// Reads: All(t), Len(t), GetKey(t, k), IndexOf(t, k), PeekAll(), PeekLen(), PeekKey(k)
+// Reads: All(t), Len(t), Get(t, k), IndexOf(t, k), PeekAll(), PeekLen(), Peek(k)
 // Writes: SetAll(items), Append(items...), Prepend(items...), InsertAt(idx, item),
 //         UpdateKey(k, func(*T)) bool (copies cur before fn so eq works!), RemoveKey(k) (T, bool),
 //         MoveKey(k, toIdx), Swap(i, j), Clear()
@@ -208,7 +208,7 @@ func NewResource[T any](ctx context.Context, fetch func(context.Context) (T, err
 func NewResourceSource[S comparable, T any](ctx context.Context, src Getter[S], fetch func(context.Context, S) (T, error), opts ...ResourceOption[T]) *Resource[T]
 // Options: WithKey(string), WithInitial(T), WithKeepPrevious(), WithThrowError(), WithCodec(rx.Codec)
 // Methods: Get(t) T, Ready(t) (T, bool), Peek() (T, bool), State(t) ResourceState,
-//          Loading(t) bool, Err(t) error, Mutate(T), Refetch(), Cancel()
+//          IsLoading(t) bool, IsReady(t) bool, Err(t) error, Mutate(T), Refetch(), Cancel()
 // Prior in-flight fetches auto-cancel + discard stale reqID results.
 
 type ActionConcurrency uint8 // ActionDrop (default), ActionLatest, ActionQueue
@@ -216,7 +216,7 @@ type ActionOption interface{ actionOption() }
 func WithConcurrency(mode ActionConcurrency) ActionOption
 type Action[In, Out any] struct { /* internal */ }
 func NewAction[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), opts ...ActionOption) *Action[In, Out]
-// Methods: Submit(In), Pending(t) bool, Err(t) error, Value(t) (Out, bool), Reset()
+// Methods: Submit(In), IsPending(t) bool, Err(t) error, Value(t) (Out, bool), Reset()
 
 // Context DI (distinct from rpc.WithMiddleware and ActionDef.Bind):
 type Key[T any] struct { /* internal */ }
@@ -259,7 +259,7 @@ func SyncList[In any, K comparable, T any](ctx context.Context, stream *StreamDe
 type Bytes []byte // Transferable ArrayBuffer on js/wasm (ownership transfers on send; sender slice cleared to prevent post-transfer reuse/races across !wasm & wasm)
 type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; returns FW-PARALLEL-COI-REQUIRED if !crossOriginIsolated */ }
 // Pool observability (never silently degrade to main-thread fallback without visibility):
-// pool.WorkerCount() int, pool.UsingWebWorkers() bool, pool.FallbackReason() string (emits FW-PARALLEL-FALLBACK in dev when falling back)
+// pool.WorkerCount() int, pool.IsUsingWebWorkers() bool, pool.FallbackReason() string (emits FW-PARALLEL-FALLBACK in dev when falling back)
 ```
 
 - **Same-Binary Self-Spawning Workers (0 Extra `.wasm` Downloads):**
@@ -273,7 +273,7 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
   3. Each task runs on its own goroutine inside the worker so `ctx` cancellation interrupts immediately.
   4. Works out-of-the-box on **plain static hosting (GitHub Pages, S3, Netlify) without `COOP`/`COEP`** via `window.__FW_LOADER__` + zero-copy `parallel.Bytes` (`Transferable` `ArrayBuffer`); opt-in `app.WithCrossOriginIsolation()` is **only** required for `SharedRing` (`SharedArrayBuffer` + `Atomics`).
   5. **Closed Reactive Loop:** `parallel.SyncList` and `StreamDef.Subscribe` apply worker deltas directly into main-thread `rx.KeyedList` / `rx.Signal`.
-  6. **Observable Fallback:** Automatically falls back to in-process goroutines when Web Workers or `window.__FW_LOADER__` are unavailable (restricted iframes, SSR, or native `go test`), surfaced explicitly via `pool.UsingWebWorkers()`, `pool.WorkerCount()`, `pool.FallbackReason()`, and the canonical dev warning `FW-PARALLEL-FALLBACK`. Under TinyGo `-scheduler=none`, `fw build` rejects `parallel` with `FW-BUILD-TINYGO-SCHEDULER`.
+  6. **Observable Fallback:** Automatically falls back to in-process goroutines when Web Workers or `window.__FW_LOADER__` are unavailable (restricted iframes, SSR, or native `go test`), surfaced explicitly via `pool.IsUsingWebWorkers()`, `pool.WorkerCount()`, `pool.FallbackReason()`, and the canonical dev warning `FW-PARALLEL-FALLBACK`. Under TinyGo `-scheduler=none`, `fw build` rejects `parallel` with `FW-BUILD-TINYGO-SCHEDULER`.
 
 ---
 
@@ -285,7 +285,7 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
 - **SVG Correctness:** Active XML namespace propagates top-down (`<svg>` → `http://www.w3.org/2000/svg`, `<foreignObject>` → HTML). Exact tag/attribute casing (`linearGradient`, `viewBox`, `preserveAspectRatio`) is preserved; `xlink:href` uses `setAttributeNS`; class mutations always use `setAttribute("class", ...)` / `classList.toggle`.
 
 ### 4.2 Text, Attributes, Controlled Inputs, Refs & Events
-- **Zero-Reflect Text:** `h.T(string)`, `h.Int(int)`, `h.Float(v float64, prec int)`, `h.BindText(rx.Getter[string])`, `h.BindInt(rx.Getter[int])`, `h.TextIf(rx.Getter[bool], rx.Getter[string])`. *(Callers needing arbitrary formatting use `h.T(fmt.Sprintf(...))` explicitly so `fw size` tracks `fmt` opt-in.)*
+- **Zero-Reflect Text:** `h.T(string)`, `h.Int(int)`, `h.Float(v float64, prec int)`, `h.Text(rx.Getter[string])`, `h.TextInt(rx.Getter[int])`, `h.TextIf(rx.Getter[bool], rx.Getter[string])`. *(Callers needing arbitrary formatting use `h.T(fmt.Sprintf(...))` explicitly so `fw size` tracks `fmt` opt-in.)*
 - **Attributes:** `h.ID`, `h.Type`, `h.Href`, `h.Src`, `h.Srcset`, `h.Action`, `h.FormAction`, `h.Poster`, `h.Cite`, `h.UnsafeURL(attr, raw)`, `h.Alt`, `h.Name`, `h.HtmlFor` *(avoids collision with `h.For`)*, `h.Value`, `h.Placeholder`, `h.Role`, `h.TabIndex`, `h.TestID` (`data-testid`), `h.Aria(k, v)`, `h.Data(k, v)`, `h.Attr(k, v)`, `h.BindAttr(k, rx.Getter[string])`, `h.BindBoolAttr(k, rx.Getter[bool])`.
 - **Standardized Boolean Attributes:** `Disabled(bool)` / `DisabledIf(rx.Getter[bool])`, `Checked` / `CheckedIf`, `Selected` / `SelectedIf`, `ReadOnly` / `ReadOnlyIf`, `Required` / `RequiredIf`, `Hidden` / `HiddenIf`, `Open` / `OpenIf`, `Multiple` / `MultipleIf`.
 - **Controlled Form Bindings:**
@@ -319,8 +319,8 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
 
   // Zero-arg ergonomic helpers:
   func Click(fn func()) Item                           // Left click
-  func DblClick(fn func(), opts ...EventOption) Item   // Double click
-  func RightClick(fn func(), opts ...EventOption) Item // Context menu (auto-prevents default unless h.AllowDefault())
+  func DblClick(fn func()) Item                        // Double click
+  func RightClick(fn func()) Item                      // Context menu (auto-prevents default; options go on OnRightClick)
   func Submit(fn func()) Item                          // Form submit (auto-prevents default)
 
   // Typed Event helpers (95 On* functions covering 100% of standard browser DOM events):
@@ -570,10 +570,10 @@ func WithGuard(fn GuardFunc) RouteOption; func KeepAlive() RouteOption; func Rev
 
 func From(ctx context.Context) *Context
 func Link(href string, items ...h.Item) h.Node // Auto aria-current="page", respects Ctrl/Cmd/middle-click/_blank/download
-func IsActive(ctx context.Context, path string, exact bool) rx.Getter[bool]
+func Active(ctx context.Context, path string, exact bool) rx.Getter[bool]
 func OnBeforeLeave(ctx context.Context, guard func(to Location) bool)
-// Context methods: PathValue(k), PathValueSignal(k), Path(t), Location(t), Query(k), QuerySignal(k),
-//                  QueryAllSignal(k), Navigate(to, opts...), SetQuery(k, v, opts...), Back(), Forward(), Navigating(t)
+// Context methods: PathValue(t, k), PeekPathValue(k), Path(t), Location(t), Query(t, k), PeekQuery(k),
+//                  QueryAll(t, k), Navigate(to, opts...), SetQuery(k, v, opts...), Back(), Forward(), IsNavigating(t)
 ```
 
 - **Flattened Global `ServeMux` Table & Trailing-Slash Delta:** All `Layout` and `Prefix` groups compile into **one global Go 1.22+ `ServeMux`-precedence table** attaching each leaf's `[layouts, guards]` chain—panicking on cross-layout conflicts and rejecting HTTP method/host prefixes. **Intentional `net/http.ServeMux` Delta:** unlike `net/http.ServeMux` (where `/dashboard/` registers a subtree wildcard), `router.Mux` folds trailing slashes canonically (`/dashboard/` → `/dashboard`, while `/` stays catch-all and `/{$}` is exact root) so SPA group roots never trigger trailing-slash redirect loops; covered by `FuzzParsePatternAndMatch` + `FuzzSafeLocalRedirect` and differential alignment checks against `net/http.ServeMux` for non-trailing-slash patterns.
@@ -645,7 +645,7 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
   ```go
   type Migration struct { Version int; Up func(u *Upgrader) error } // Strictly ascending 1, 2, ...
   // Upgrader: CreateStore(StoreSchema), DeleteStore(name), AddIndex(store, IndexSchema), DeleteIndex, Backfill
-  func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) // BlockedTimeout default 5s; auto onversionchange -> close + VersionOutdated signal
+  func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) // BlockedTimeout default 5s; auto onversionchange -> close + `IsVersionOutdated(t)` flag
   // Single-op async helpers: idb.Get / idb.Put / idb.Delete
   // Multi-op sync Tx (prevents Go Wasm TransactionInactiveError — chain reads/writes via Fut[T] + idb.Then inside req.onsuccess):
   func (db *DB) ReadTx(ctx context.Context, stores []string, fn func(tx *Tx) error) error
@@ -653,7 +653,7 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
   func Then[T any](tx *Tx, f *Fut[T], fn func(T) error)
   ```
 - **`web/cache`:** Typed `window.caches` (`Open`, `Match`, `Put`, `AddAll`, `Delete`, `Keys`) + strategies (`CacheFirst`, `StaleWhileRevalidate`, `NetworkFirst`).
-- **`web/pwa`:** Reactive `pwa.Register(ctx, "/sw.js")` (`UpdateAvailable`, `ApplyUpdate()`—never auto-`skipWaiting`), `pwa.Install(ctx)`, `pwa.Online(ctx)`, `pwa.ClearUserCaches(ctx)` for logout, and **durable `pwa.MutationQueue`** (persisted UUID `Idempotency-Key`, single-tab `navigator.locks` leader election + `BroadcastChannel`, pauses & preserves edits on `401`/`403`, typed `OnConflict` on `409`, dead-letter + rollback on `400`/`422`, exponential backoff + jitter on `5xx`). `a.Handler(app.WithPWA(...))` serves `/manifest.webmanifest` (`no-cache`) and a deterministic zero-`eval` `/sw.js` parameterized solely via JSON (`fw-precache-<buildHash>`, `NetworkFirst` for SSR HTML, `CacheFirst` for `/_fw/assets/*`) **only when PWA is enabled**.
+- **`web/pwa`:** Reactive `pwa.Register(ctx, "/sw.js")` (`IsUpdateAvailable(t)`, `ApplyUpdate()`—never auto-`skipWaiting`), `pwa.Install(ctx)`, `pwa.Online(ctx)`, `pwa.ClearUserCaches(ctx)` for logout, and **durable `pwa.MutationQueue`** (persisted UUID `Idempotency-Key`, single-tab `navigator.locks` leader election + `BroadcastChannel`, pauses & preserves edits on `401`/`403`, typed `OnConflict` on `409`, dead-letter + rollback on `400`/`422`, exponential backoff + jitter on `5xx`). `a.Handler(app.WithPWA(...))` serves `/manifest.webmanifest` (`no-cache`) and a deterministic zero-`eval` `/sw.js` parameterized solely via JSON (`fw-precache-<buildHash>`, `NetworkFirst` for SSR HTML, `CacheFirst` for `/_fw/assets/*`) **only when PWA is enabled**.
 
 ### 9.2 Browser Platform APIs (`web/*`) & Companions (`a11y`, `head`, `i18n`, `validate`)
 - `web/realtime`, `web/observers`, `web/device` (including `ReadClipboardImage`/`WriteClipboardImage`, `WatchPosition`, `RequestPointerLock`/`PointerLocked`, `ShowNotificationWithOptions`, `SetAppBadge`/`ClearAppBadge`, `device.BindFiles(fn) h.Item`, and zero-copy `File.JSBlob()` for `rpc.Upload`), `web/graphics`, `web/crypto`, `web/intl` (including `Collator`, `ListFormat`, `Segmenter`), `web/locks`, `web/media`, `web/push`, `web/scheduler`, `web/vitals`, `web/storage/idb/sync` *(declares `package idbsync` so callers import it alongside stdlib `"sync"` with no alias)*, `web/workers` *(low-level `Worker`/`SharedWorker`/`MessagePort` bindings for separate-artifact `worker.<hash>.wasm` engines, cross-tab `SharedWorker`, and external scripts—whereas `parallel` in §3.6 is the high-level same-binary multi-core Go compute pool)*.
@@ -664,7 +664,7 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
   - **Intentionally unwrapped (use `web/interop` + `app.Expose`):** **Payment Request API**, **Credential Management & FedCM** *(WebAuthn Passkeys are wrapped in `auth/`)*, **Compression Streams API** *(Go `compress/gzip` and `compress/flate` are available natively)*, **Browser Reporting API** *(replaced by `app.WithTelemetry` + `/_fw/telemetry` + `fwlog`)*, and Chromium-only hardware APIs (**Web Bluetooth**, **WebUSB**, **Web Serial**, **WebHID**, **Web NFC**).
 - **`a11y`:** Deterministic SSR/hydration `a11y.UseID(ctx, prefix)`, `a11y.FocusTrap(ctx, ref, FocusTrapOpts{RestoreFocus: true, OnEscape: fn, InertBackground: true})`, `a11y.Announce(ctx, msg, Polite|Assertive)`, `a11y.SkipLink`, and `router.WithA11yFocus()`.
 - **`head`:** Sole owner of document `<head>` (`head.Title`, `head.TitleTemplate`, `head.BindTitle`, `head.Meta`, `head.Property`, `head.Canonical`, `head.JSONLD` — all returning `h.Item`). Merge order: `RootLayout -> NestedLayout -> Page`, deepest wins per key; collected in SSR Pass 1 before `DocumentFunc`; post-flush streaming `head.*` logs `FW-SSR-HEAD-FLUSHED` on SSR and diffs `<meta data-fw-head>` on client.
-- **`i18n`:** SSR negotiation (`URL prefix -> fw_locale cookie -> Accept-Language -> default`), sets `<html lang dir>`, seeds `__fw_boot.locale`, exposes `i18n.Locale(ctx)` / `i18n.SetLocale(ctx, tag)`.
+- **`i18n`:** SSR negotiation (`URL prefix -> fw_locale cookie -> Accept-Language -> default`), sets `<html lang dir>`, seeds `__fw_boot.locale`, exposes `i18n.Locale(ctx)` (an `rx.Getter[string]`) / `i18n.WithLocaleSignal(ctx, sig)` / `i18n.SetLocale(ctx, tag)`.
 - **`validate`:** Shared `validate.Schema[T]` / `validate.Form[T]` with per-field reactive `Value`/`Touched`/`Error` signals and `form.ApplyRPCError(err)` (inspecting `interface{ FieldErrors() map[string]string }` without importing `rpc`).
 
 ### 9.3 Stateful Animations (`anim`)
@@ -673,7 +673,7 @@ type SpringConfig struct { Stiffness, Damping, Mass, Precision float64 }
 var SpringDefault, SpringSnappy, SpringGentle, SpringBouncy SpringConfig
 type SpringSignal struct { /* implements rx.Read[float64] */ }
 func NewSpringSignal(ctx context.Context, cfg SpringConfig, target rx.Getter[float64]) *SpringSignal
-func (s *SpringSignal) SetVelocity(v float64); func (s *SpringSignal) Snap(v float64); func (s *SpringSignal) Settled(t *rx.Track) bool
+func (s *SpringSignal) SetVelocity(v float64); func (s *SpringSignal) Snap(v float64); func (s *SpringSignal) IsSettled(t *rx.Track) bool
 
 type Keyframe map[string]string
 type Transition struct { Enter, Exit []Keyframe; Duration time.Duration; Easing string }
@@ -681,7 +681,7 @@ func Presence(when rx.Getter[bool], tr Transition, render func(ctx context.Conte
 
 type FLIPOpts struct { Duration time.Duration; Easing string; Enter, Exit *Transition; PopLayout bool }
 func ForFLIP[K comparable, T any](list *rx.KeyedList[K, T], opts FLIPOpts, render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) h.Node) h.Node
-func MotionPreference(ctx context.Context) rx.Read[bool] // true under prefers-reduced-motion: reduce
+func MotionPreference(ctx context.Context) rx.Getter[bool] // true under prefers-reduced-motion: reduce
 ```
 - **Invariants:** `SpringSignal` clamps `dt <= 50ms` (with substepping) and idles at 0% CPU when settled; `Presence` applies `inert` + `aria-hidden="true"` during `PhaseExiting`, reverses smoothly mid-exit, and cleans WAAPI `onfinish`/`oncancel`/`.cancel()`/`js.Func` synchronously via `rx.OnCleanup` (never awaiting `.finished`); `ForFLIP` runs a strict **4-phase batched FLIP loop** using `PopLayout` (`position: absolute` on exiting items + mid-exit key re-adoption) and WAAPI `composite: "add"` / independent `translate`; `router.WithViewTransition()` executes Guards + `router.Loaded` **before** `document.startViewTransition` (wrapping only synchronous DOM commit, calling `skipTransition()` on superseded clicks, swallowing `AbortError`, and stripping `view-transition-name` from exiting nodes).
 

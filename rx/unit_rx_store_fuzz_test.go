@@ -58,7 +58,7 @@ func FuzzPersistBagWireRoundTrip(f *testing.F) {
 			if wire2 != wire {
 				t.Fatalf("EncodeWire not idempotent for valid UTF-8: got %q, want %q", wire2, wire)
 			}
-			got, ok := dst.GetRaw(k)
+			got, ok := dst.Raw(k)
 			if !ok || got != v {
 				t.Fatalf("valid UTF-8 round-trip mismatch: got (%q, %v), want (%q, true)", got, ok, v)
 			}
@@ -110,7 +110,7 @@ func FuzzPersistBagDecodeWire(f *testing.F) {
 		err := bag.DecodeWire(raw)
 		if err != nil {
 			// Atomicity: failed decode must never mutate existing entries.
-			if got, ok := bag.GetRaw("sentinel"); !ok || got != "keep" || bag.Len() != 1 {
+			if got, ok := bag.Raw("sentinel"); !ok || got != "keep" || bag.Len() != 1 {
 				t.Fatalf("failed DecodeWire mutated bag: len=%d sentinel=(%q,%v)", bag.Len(), got, ok)
 			}
 			return

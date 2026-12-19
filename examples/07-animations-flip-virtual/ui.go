@@ -387,8 +387,8 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					h.Span(
 						monoBadgeStyle,
 						h.TestID("motion-pref"),
-						h.BindText(func(t *rx.Track) string {
-							if reducedMotion.Get(t) {
+						h.Text(func(t *rx.Track) string {
+							if reducedMotion(t) {
 								return "motion: reduced"
 							}
 							return "motion: full"
@@ -405,7 +405,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 								return "dark"
 							})
 						}),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if theme.Get(t) == "dark" {
 								return "Theme: Dark"
 							}
@@ -427,11 +427,11 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("spring-status"),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						x := int(springX.Get(t))
 						y := int(springY.Get(t))
 						state := "moving"
-						if springX.Settled(t) && springY.Settled(t) {
+						if springX.IsSettled(t) && springY.IsSettled(t) {
 							state = "settled"
 						}
 						return "x=" + strconv.Itoa(x) + "px y=" + strconv.Itoa(y) + "px (" + state + ")"
@@ -496,7 +496,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					h.Click(func() {
 						drawerOpen.Update(func(open bool) bool { return !open })
 					}),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if drawerOpen.Get(t) {
 							return "Close Drawer"
 						}
@@ -519,7 +519,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 							h.Span(
 								monoBadgeStyle,
 								h.TestID("presence-phase"),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									return "phase: " + phase.Get(t).String()
 								}),
 							),
@@ -549,7 +549,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("flip-count"),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return strconv.Itoa(cards.Len(t)) + " cards"
 					}),
 				),
@@ -619,13 +619,13 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 						h.TestID("flip-card"),
 						h.Span(
 							monoBadgeStyle,
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								c := item.Get(t)
 								return "#" + strconv.Itoa(idx.Get(t)+1) + " · " + c.Tag
 							}),
 						),
 						h.Span(
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								return item.Get(t).Title
 							}),
 						),
@@ -644,7 +644,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 				h.Span(
 					monoBadgeStyle,
 					h.TestID("virtual-count"),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return strconv.Itoa(vRows.Len(t)) + " rows"
 					}),
 				),
@@ -665,13 +665,13 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 							virtualRowStyle,
 							h.TestID("virtual-row"),
 							h.Span(
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									return item.Get(t).Label
 								}),
 							),
 							h.Span(
 								monoBadgeStyle,
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									return "idx=" + strconv.Itoa(idx.Get(t)) + " · " + item.Get(t).Bucket
 								}),
 							),

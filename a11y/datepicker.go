@@ -343,25 +343,23 @@ func (dp *DatePicker) CellID(d CalendarDate) string {
 	return dp.baseID + "-cell-" + d.ISO()
 }
 
-// Open returns a reactive getter reporting whether the date picker dialog is open.
-func (dp *DatePicker) Open() rx.Getter[bool] { return dp.open.Get }
+// openGetter returns a reactive getter reporting whether the date picker dialog is open.
+func (dp *DatePicker) openGetter() rx.Getter[bool] { return dp.open.Get }
 
-// Selected returns a reactive getter for the currently selected date (or nil).
-func (dp *DatePicker) Selected() rx.Getter[*CalendarDate] {
-	return func(t *rx.Track) *CalendarDate {
-		return cloneCalendarDatePtr(dp.selected.Get(t))
-	}
+// Selected returns the currently selected date (or nil).
+func (dp *DatePicker) Selected(t *rx.Track) *CalendarDate {
+	return cloneCalendarDatePtr(dp.selected.Get(t))
 }
 
-// Focused returns a reactive getter for the currently focused calendar date.
-func (dp *DatePicker) Focused() rx.Getter[CalendarDate] { return dp.focused.Get }
+// Focused returns the currently focused calendar date.
+func (dp *DatePicker) Focused(t *rx.Track) CalendarDate { return dp.focused.Get(t) }
 
-// ViewMonth returns a reactive getter for the first day of the displayed month.
-func (dp *DatePicker) ViewMonth() rx.Getter[CalendarDate] { return dp.viewMonth.Get }
+// ViewMonth returns the first day of the displayed month.
+func (dp *DatePicker) ViewMonth(t *rx.Track) CalendarDate { return dp.viewMonth.Get(t) }
 
-// MonthGrid returns a reactive getter yielding the complete 42-cell (6-week)
+// MonthGrid returns the complete 42-cell (6-week)
 // calendar grid for the currently displayed month.
-func (dp *DatePicker) MonthGrid() rx.Getter[[]CalendarCell] { return dp.monthGrid.Get }
+func (dp *DatePicker) MonthGrid(t *rx.Track) []CalendarCell { return dp.monthGrid.Get(t) }
 
 func (dp *DatePicker) hasEmptyRange() bool {
 	return dp.min != nil && dp.max != nil && dp.min.After(*dp.max)
@@ -512,9 +510,9 @@ func (dp *DatePicker) moveFocusTo(target CalendarDate, focusDOM bool) {
 	}
 }
 
-// OpenPopup opens the calendar dialog and schedules DOM focus on the selected
+// Show opens the calendar dialog and schedules DOM focus on the selected
 // date (or the current focused/today date when none is selected).
-func (dp *DatePicker) OpenPopup() {
+func (dp *DatePicker) Show() {
 	target := dp.focused.Peek()
 	if sel := dp.selected.Peek(); sel != nil && !dp.isDisabled(*sel, rx.Untracked()) {
 		target = *sel
@@ -557,7 +555,7 @@ func (dp *DatePicker) Toggle() {
 		dp.Close()
 		return
 	}
-	dp.OpenPopup()
+	dp.Show()
 }
 
 // Select selects date d if it is valid and enabled, closes the dialog, restores
@@ -745,9 +743,9 @@ func (dp *DatePicker) isTabbable(d CalendarDate, t *rx.Track) bool {
 	return false
 }
 
-// TriggerItem returns a single composable h.Item wiring WAI-ARIA attributes,
+// Trigger returns a single composable h.Item wiring WAI-ARIA attributes,
 // trigger ElRef binding, click toggle, and keyboard shortcuts onto the trigger.
-func (dp *DatePicker) TriggerItem() h.Item {
+func (dp *DatePicker) Trigger() h.Item {
 	return h.Group(
 		h.ID(dp.TriggerID()),
 		h.Ref(dp.triggerRef),
@@ -768,7 +766,7 @@ func (dp *DatePicker) TriggerItem() h.Item {
 			}
 			switch e.Key() {
 			case "ArrowDown":
-				dp.OpenPopup()
+				dp.Show()
 				e.PreventDefault()
 			case "Escape":
 				if dp.open.Peek() {
@@ -780,10 +778,10 @@ func (dp *DatePicker) TriggerItem() h.Item {
 	)
 }
 
-// DialogItem returns a single composable h.Item wiring WAI-ARIA dialog
+// Dialog returns a single composable h.Item wiring WAI-ARIA dialog
 // attributes, reactive HiddenIf visibility, outside-click dismissal, and
 // Escape handling onto the popup dialog container.
-func (dp *DatePicker) DialogItem() h.Item {
+func (dp *DatePicker) Dialog() h.Item {
 	return h.Group(
 		h.ID(dp.DialogID()),
 		h.Ref(dp.dialogRef),
@@ -813,9 +811,9 @@ func (dp *DatePicker) DialogItem() h.Item {
 	)
 }
 
-// GridItem returns a single composable h.Item wiring role="grid" and WAI-ARIA
+// Grid returns a single composable h.Item wiring role="grid" and WAI-ARIA
 // calendar keyboard navigation onto the calendar grid element.
-func (dp *DatePicker) GridItem() h.Item {
+func (dp *DatePicker) Grid() h.Item {
 	return h.Group(
 		h.ID(dp.GridID()),
 		h.Role("grid"),
@@ -830,10 +828,10 @@ func (dp *DatePicker) GridItem() h.Item {
 	)
 }
 
-// CellItem returns a single composable h.Item wiring WAI-ARIA gridcell
+// Cell returns a single composable h.Item wiring WAI-ARIA gridcell
 // attributes, roving tabindex, ElRef binding, click selection, and focus
 // synchronization for calendar date d.
-func (dp *DatePicker) CellItem(d CalendarDate) h.Item {
+func (dp *DatePicker) Cell(d CalendarDate) h.Item {
 	if !d.Valid() {
 		return nil
 	}

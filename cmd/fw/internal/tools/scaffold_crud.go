@@ -588,7 +588,7 @@ func (s *appState) putRecord(rec {{ENTITY}}, syncServer bool) {
 	if col := s.getCollection(); col != nil {
 		col.Put(rec)
 	} else if idx := s.items.IndexOf(rx.Untracked(), rec.ID); idx >= 0 {
-		s.items.Set(idx, rec)
+		s.items.SetAt(idx, rec)
 	} else {
 		s.items.Append(rec)
 	}
@@ -677,7 +677,7 @@ func (s *appState) saveDraft() {
 	}
 	candidate.UpdatedAt = time.Now().UnixMilli()
 
-	prev, existed := s.items.PeekKey(candidate.ID)
+	prev, existed := s.items.Peek(candidate.ID)
 	s.history.Execute(rx.Command{
 		Label: "Save {{LABEL}}",
 		Do: func() {
@@ -697,7 +697,7 @@ func (s *appState) saveDraft() {
 }
 
 func (s *appState) setDone(id string, done bool) {
-	prev, ok := s.items.PeekKey(id)
+	prev, ok := s.items.Peek(id)
 	if !ok || prev.Done == done {
 		return
 	}
@@ -716,7 +716,7 @@ func (s *appState) setDone(id string, done bool) {
 }
 
 func (s *appState) remove(id string) {
-	prev, ok := s.items.PeekKey(id)
+	prev, ok := s.items.Peek(id)
 	if !ok {
 		return
 	}
@@ -840,7 +840,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 				h.P(
 					h.TestID("crud-status"),
 					tw.Class("text-sm text-slate-600"),
-					h.TextOf(st.status),
+					h.Text(st.status.Get),
 				),
 			),
 			h.Div(
@@ -849,7 +849,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					h.Type("button"),
 					h.TestID("btn-undo"),
 					tw.Class("px-3 py-1.5 rounded-md border border-slate-300 text-sm cursor-pointer disabled:opacity-50"),
-					h.DisabledIf(func(t *rx.Track) bool { return !st.history.CanUndo()(t) }),
+					h.DisabledIf(func(t *rx.Track) bool { return !st.history.CanUndo(t) }),
 					h.Click(func() { st.history.Undo() }),
 					h.T("Undo"),
 				),
@@ -857,7 +857,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					h.Type("button"),
 					h.TestID("btn-redo"),
 					tw.Class("px-3 py-1.5 rounded-md border border-slate-300 text-sm cursor-pointer disabled:opacity-50"),
-					h.DisabledIf(func(t *rx.Track) bool { return !st.history.CanRedo()(t) }),
+					h.DisabledIf(func(t *rx.Track) bool { return !st.history.CanRedo(t) }),
 					h.Click(func() { st.history.Redo() }),
 					h.T("Redo"),
 				),
@@ -879,7 +879,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		),
 		h.Section(
 			tw.Class("flex flex-col gap-3"),
-			h.ShowSignal(st.degraded, func(_ context.Context) h.Node {
+			h.If(st.degraded.Get, func(_ context.Context) h.Node {
 				return h.P(
 					h.TestID("storage-degraded-banner"),
 					h.Role("status"),
@@ -942,7 +942,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 				h.Role("listitem"),
 				h.TestID("row-"+id),
 				tw.Class("h-14 px-3 border-b border-slate-100 flex items-center justify-between gap-3"),
-				tw.ClassWhen(func(t *rx.Track) bool { return st.selected.Is(t, id) }, "bg-blue-50"),
+				tw.ClassWhen(func(t *rx.Track) bool { return st.selected.IsSelected(t, id) }, "bg-blue-50"),
 				h.Div(
 					tw.Class("flex items-center gap-3 flex-1 min-w-0"),
 					h.Input(
@@ -961,11 +961,11 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 						tw.Class("flex-1 text-left truncate text-sm font-medium text-slate-900 cursor-pointer"),
 						tw.ClassWhen(func(t *rx.Track) bool { return item.Get(t).Done }, "line-through text-slate-400"),
 						h.Click(func() { st.selectedID.Set(id) }),
-						h.TextMap(item, func(rec {{ENTITY}}) string { return rec.Title }),
+						h.Text(rx.View(item.Get, func(rec {{ENTITY}}) string { return rec.Title })),
 					),
 					h.Span(
 						tw.Class("px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs font-mono"),
-						h.TextMap(item, func(rec {{ENTITY}}) string { return "P" + strconv.Itoa(rec.Priority) }),
+						h.Text(rx.View(item.Get, func(rec {{ENTITY}}) string { return "P" + strconv.Itoa(rec.Priority) })),
 					),
 				),
 				h.Div(
@@ -991,13 +991,13 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 			tw.Class("flex items-center justify-between text-xs text-slate-500"),
 			h.Span(
 				h.TestID("crud-count"),
-				h.BindText(func(t *rx.Track) string {
+				h.Text(func(t *rx.Track) string {
 					return "Showing " + strconv.Itoa(st.derived.Len(t)) + " of " + strconv.Itoa(st.items.Len(t)) + " {{LABEL_PLURAL}}"
 				}),
 			),
 			h.Span(h.T("Shortcuts: Mod+Z Undo, Mod+Shift+Z Redo")),
 		),
-		h.ShowSignal(st.editorDlg.Open(), func(_ context.Context) h.Node {
+		h.If(st.editorDlg.IsOpen, func(_ context.Context) h.Node {
 			return h.Fragment(
 				h.Div(
 					st.editorDlg.Backdrop(),
@@ -1010,7 +1010,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 					h.H2(
 						st.editorDlg.Title(),
 						tw.Class("text-lg font-semibold text-slate-900"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if st.editingNew.Get(t) {
 								return "New {{LABEL}}"
 							}
@@ -1035,10 +1035,10 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 								h.TestID("editor-title"),
 								h.Placeholder("Enter {{LABEL}} title..."),
 								tw.Class("px-3 py-2 border border-slate-300 rounded-md text-sm"),
-								h.BindValueTo(st.draftTitle),
+								h.BindValue(st.draftTitle),
 							),
-							h.Show(func(t *rx.Track) bool { return st.titleErr.Get(t) != "" }, func(_ context.Context) h.Node {
-								return h.P(h.TestID("editor-title-err"), tw.Class("text-xs text-red-600"), h.TextOf(st.titleErr))
+							h.If(func(t *rx.Track) bool { return st.titleErr.Get(t) != "" }, func(_ context.Context) h.Node {
+								return h.P(h.TestID("editor-title-err"), tw.Class("text-xs text-red-600"), h.Text(st.titleErr.Get))
 							}),
 						),
 						h.Div(
@@ -1051,10 +1051,10 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 								h.Attr("min", "1"),
 								h.Attr("max", "5"),
 								tw.Class("px-3 py-2 border border-slate-300 rounded-md text-sm"),
-								h.BindIntValueTo(st.draftPriority),
+								h.BindIntValue(st.draftPriority),
 							),
-							h.Show(func(t *rx.Track) bool { return st.priorityErr.Get(t) != "" }, func(_ context.Context) h.Node {
-								return h.P(h.TestID("editor-priority-err"), tw.Class("text-xs text-red-600"), h.TextOf(st.priorityErr))
+							h.If(func(t *rx.Track) bool { return st.priorityErr.Get(t) != "" }, func(_ context.Context) h.Node {
+								return h.P(h.TestID("editor-priority-err"), tw.Class("text-xs text-red-600"), h.Text(st.priorityErr.Get))
 							}),
 						),
 						h.Label(
@@ -1063,7 +1063,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 								h.Type("checkbox"),
 								h.ID("crud-done"),
 								h.TestID("editor-done"),
-								h.BindCheckedTo(st.draftDone),
+								h.BindChecked(st.draftDone),
 							),
 							h.T("Completed"),
 						),

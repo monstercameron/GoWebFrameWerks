@@ -86,7 +86,7 @@ var demoCatalog = []demoMeta{
 		"rx.CommandHistory rx.Reconcile rx.Deferred rx.Transition rx.Optimistic h.Reveal", "site/demos_v13_core.go", renderDemo12Core),
 	demo("13", "13-v13-a11y-widgets", "Accessible headless widgets", "Accessible widgets",
 		"Dialog, drawer, menu, accordion, stepper, chips, tree, tooltip, toast and progress: headless a11y controllers that bring the keyboard and ARIA behaviour, styled here.",
-		"a11y.Dialog a11y.Drawer a11y.Accordion a11y.TreeView a11y.Toast anim.Collapse", "site/demos_v13_widgets.go", renderDemo13Widgets),
+		"a11y.Dialog a11y.Drawer a11y.Accordion a11y.TreeView a11y.ToastManager anim.Collapse", "site/demos_v13_widgets.go", renderDemo13Widgets),
 	demo("14", "14-v13-forms-tables-locale", "Typed forms, sortable tables and locales", "Forms, tables, locales",
 		"Input modifiers that trim and parse as you type, a sortable paginated table driven by one delegated listener, and a right-to-left locale switch with ICU select and ordinals.",
 		"h.BindValueWith virtual.TableSort virtual.Paginator h.Delegate i18n.Select", "site/demos_v13_platform.go", renderDemo14Platform),
@@ -148,7 +148,7 @@ func siteTheme(ctx context.Context) (*storage.StoredSignal[string], rx.Getter[st
 		if v := stored.Get(t); v == "light" || v == "dark" {
 			return v
 		}
-		if dark.Get(t) {
+		if dark(t) {
 			return "dark"
 		}
 		return "light"
@@ -255,7 +255,7 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 	navNodes := func() h.Node {
 		out := make([]h.Item, 0, len(navItems))
 		for _, n := range navItems {
-			active := router.IsActive(ctx, n[0], n[0] == "/")
+			active := router.Active(ctx, n[0], n[0] == "/")
 			out = append(out, siteLink(rc, n[0], navLinkStyle, h.BindAttr("aria-current", func(t *rx.Track) string {
 				if active(t) {
 					return "page"
@@ -283,7 +283,7 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 			sv("svg", "viewBox=0,0,16,16 width=14 height=14 aria-hidden=true",
 				sv("circle", "cx=8 cy=8 r=6.5 fill=none stroke=currentColor stroke-width=1.5"),
 				sv("path", "d=M8,1.5a6.5,6.5,0,0,1,0,13z fill=currentColor")),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				if isDark(t) {
 					return "Light"
 				}
@@ -316,8 +316,8 @@ func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
 				cell("Revision", h.T(siteVersion)),
 				cell("Licence", h.T("MIT")),
 				cell("External Go dependencies", h.T("0")),
-				cell("Last navigation", h.BindText(func(t *rx.Track) string {
-					if nt := router.LastNavTiming(rc, t); nt.TotalMs > 0 {
+				cell("Last navigation", h.Text(func(t *rx.Track) string {
+					if nt := rc.NavTiming(t); nt.TotalMs > 0 {
 						return strconv.FormatFloat(nt.TotalMs, 'f', 1, 64) + " ms"
 					}
 					return "Not measured yet"

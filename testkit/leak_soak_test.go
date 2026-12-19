@@ -101,11 +101,11 @@ func TestLongCycleLeakCheck(t *testing.T) {
 	mux.Handle("/items/{id}", func(ctx context.Context, rc *router.Context) h.Node {
 		routeBranchMounts.Add(1)
 		rx.OnCleanup(ctx, func() { routeBranchCleanups.Add(1) })
-		idSig := rc.PathValueSignal("id")
+		idSig := rx.At(rc.PathValue, "id")
 		rx.Effect(ctx, func(_ context.Context, tr *rx.Track) {
-			_ = idSig.Get(tr)
+			_ = idSig(tr)
 		})
-		return h.Div(h.BindText(idSig.Get))
+		return h.Div(h.Text(idSig))
 	})
 	mux.Handle("/settings", func(ctx context.Context, _ *router.Context) h.Node {
 		routeBranchMounts.Add(1)
@@ -184,7 +184,7 @@ func TestLongCycleLeakCheck(t *testing.T) {
 		dialogOwnerMounts.Add(1)
 		rx.OnCleanup(childCtx, func() { dialogOwnerCleanups.Add(1) })
 		rx.Effect(childCtx, func(effCtx context.Context, tr *rx.Track) {
-			_ = dialog.Open().Get(tr)
+			_ = dialog.IsOpen(tr)
 			dialogEffectRuns.Add(1)
 			rx.OnCleanup(effCtx, func() { dialogEffectClean.Add(1) })
 		})
@@ -415,7 +415,7 @@ func TestLargeListScaleSoak(t *testing.T) {
 			targetID := ((i * 6271) % numRows) + 1
 			start := time.Now()
 			selectedID.Set(targetID)
-			isSel := sel.Is(rx.Untracked(), targetID)
+			isSel := sel.IsSelected(rx.Untracked(), targetID)
 			env.Flush()
 			singleRowDurations = append(singleRowDurations, time.Since(start))
 			if !isSel {
@@ -429,11 +429,11 @@ func TestLargeListScaleSoak(t *testing.T) {
 	if got := source.PeekLen(); got != numRows {
 		t.Fatalf("final source len=%d, want %d", got, numRows)
 	}
-	if !sel.Peek(lastSelected) {
+	if !sel.PeekSelected(lastSelected) {
 		t.Fatalf("final sel.Peek(%d) = false, want true", lastSelected)
 	}
 	otherID := (lastSelected % numRows) + 1
-	if sel.Peek(otherID) {
+	if sel.PeekSelected(otherID) {
 		t.Fatalf("final sel.Peek(%d) = true, want false", otherID)
 	}
 

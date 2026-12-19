@@ -8,9 +8,9 @@ import (
 // *validate.TypedField[T, string] and *validate.StringFieldAdapter[T, V].
 // Keeping it in package h avoids any import cycle between h and validate.
 type BoundField interface {
-	Value() rx.Writable[string]
-	Error() rx.Read[string]
-	Touched() rx.Read[bool]
+	rx.Writable[string]
+	Error(t *rx.Track) string
+	IsTouched(t *rx.Track) bool
 	MarkTouched()
 	ErrorID() string
 }
@@ -23,29 +23,19 @@ func BindField(field BoundField) Item {
 	if field == nil {
 		return nil
 	}
-	errRead := field.Error()
-	touchedRead := field.Touched()
 	errID := field.ErrorID()
 
 	return Group(
-		BindValueTo(field.Value()),
+		BindValue(field),
 		OnBlur(func(Event) { field.MarkTouched() }),
 		BindAttr("aria-invalid", func(t *rx.Track) string {
-			if touchedRead == nil || errRead == nil {
-				return ""
-			}
-			touched := touchedRead.Get(t)
-			errMsg := errRead.Get(t)
-			if touched && errMsg != "" {
+			if field.IsTouched(t) && field.Error(t) != "" {
 				return "true"
 			}
 			return ""
 		}),
 		BindAttr("aria-describedby", func(t *rx.Track) string {
-			if errRead == nil {
-				return ""
-			}
-			if errRead.Get(t) != "" {
+			if field.Error(t) != "" {
 				return errID
 			}
 			return ""
@@ -62,6 +52,6 @@ func FieldError(field BoundField, extra ...Item) Node {
 	items := make([]Item, 0, len(extra)+3)
 	items = append(items, ID(field.ErrorID()), Role("alert"))
 	items = append(items, extra...)
-	items = append(items, TextOf(field.Error()))
+	items = append(items, Text(field.Error))
 	return Span(items...)
 }

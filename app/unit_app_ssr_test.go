@@ -86,7 +86,7 @@ func TestUnitAppSSREscapeBootJSONHostileInputs(t *testing.T) {
 func TestUnitAppSSRDeterminismAndParallelIsolation(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/item/{id}", func(ctx context.Context, rc *router.Context) h.Node {
-		id := rc.PathValue("id")
+		id := rc.PeekPathValue("id")
 		s := css.Style(css.Color("navy"), css.Padding("6px"))
 		return h.Div(
 			s,

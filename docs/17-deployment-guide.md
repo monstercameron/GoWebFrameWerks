@@ -220,7 +220,7 @@ func WireLazyWorkbench(mux *router.Mux) {
 		WasmURL:    "/workbench/workbench.wasm",
 		HandoffKey: "fw:handoff:workbench",
 		OnHandoff: func(_ context.Context, rc *router.Context) map[string]string {
-			return map[string]string{"filter": rc.Query("q")}
+			return map[string]string{"filter": rc.PeekQuery("q")}
 		},
 		Loading: func(_ context.Context, _ *router.Context) h.Node {
 			return h.P(h.T("Loading workbench..."))
@@ -281,8 +281,8 @@ Enable zero-external-dependency observability on your Go server with `app.WithTe
 
 | Resource | Rule of Thumb | Configuration Lever |
 | --- | --- | --- |
-| **Per-request SSR memory** | ~1–3 MiB transient peak per concurrent SSR render | Cap inflight renders with `app.WithConcurrencyLimit(maxInflight)` (e.g. `64–128` per vCPU) |
-| **SSR / Micro-cache RAM** | `maxEntries * avgHTMLBytes` (e.g. `2,000 * 32 KiB ≈ 64 MiB`) | `app.WithSSRCache` / `app.WithMicroCache` explicit entry & byte caps |
+| **Per-request SSR memory** | ~1–3 MiB transient peak per concurrent SSR render | Cap concurrent SSR renders at the reverse proxy (the framework has no inflight-limit option; `64–128` per vCPU is a starting point) |
+| **SSR / Micro-cache RAM** | `maxEntries * avgHTMLBytes` (e.g. `2,000 * 32 KiB ≈ 64 MiB`) | `app.NewMicroCache(app.MicroCacheConfig{MaxEntries, MaxBodyBytes})` explicit entry & byte caps |
 | **Container `GOMEMLIMIT`** | Set to `80%` of container cgroup memory (e.g. `400MiB` on a `512 MiB` container) | Env var `GOMEMLIMIT=400MiB` in `Dockerfile` / `fly.toml` |
 
 ### CDN Egress Math for 4–6 MiB Wasm Binaries

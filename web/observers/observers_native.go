@@ -152,11 +152,11 @@ func (m *Mocks) SetPageVisible(visible bool) {
 	}
 }
 
-// ObserveIntersection returns a reactive IntersectionEntry signal for el.
-func ObserveIntersection(ctx context.Context, el any, _ IntersectionOpts) rx.Read[IntersectionEntry] {
+// ObserveIntersection returns a getter for the IntersectionEntry of el.
+func ObserveIntersection(ctx context.Context, el any, _ IntersectionOpts) rx.Getter[IntersectionEntry] {
 	sig := rx.New(IntersectionEntry{})
 	if el == nil {
-		return sig
+		return sig.Get
 	}
 	m := mocksFromContext(ctx)
 	m.mu.Lock()
@@ -173,14 +173,14 @@ func ObserveIntersection(ctx context.Context, el any, _ IntersectionOpts) rx.Rea
 		}
 		m.mu.Unlock()
 	})
-	return sig
+	return sig.Get
 }
 
-// ObserveResize returns a reactive SizeEntry signal for el.
-func ObserveResize(ctx context.Context, el any) rx.Read[SizeEntry] {
+// ObserveResize returns a getter for the SizeEntry of el.
+func ObserveResize(ctx context.Context, el any) rx.Getter[SizeEntry] {
 	sig := rx.New(SizeEntry{})
 	if el == nil {
-		return sig
+		return sig.Get
 	}
 	m := mocksFromContext(ctx)
 	m.mu.Lock()
@@ -197,7 +197,7 @@ func ObserveResize(ctx context.Context, el any) rx.Read[SizeEntry] {
 		}
 		m.mu.Unlock()
 	})
-	return sig
+	return sig.Get
 }
 
 // ObserveMutation registers fn to run when el mutates, returning a stop function.
@@ -232,8 +232,8 @@ func ObserveMutation(ctx context.Context, el any, _ MutationOpts, fn func()) fun
 	return stop
 }
 
-// MediaQuery returns a reactive rx.Read[bool] tracking the CSS media query.
-func MediaQuery(ctx context.Context, query string) rx.Read[bool] {
+// MediaQuery returns a getter tracking the CSS media query.
+func MediaQuery(ctx context.Context, query string) rx.Getter[bool] {
 	m := mocksFromContext(ctx)
 	m.mu.Lock()
 	initial := m.mediaState[query]
@@ -251,11 +251,11 @@ func MediaQuery(ctx context.Context, query string) rx.Read[bool] {
 		}
 		m.mu.Unlock()
 	})
-	return sig
+	return sig.Get
 }
 
-// PageVisibility returns a reactive rx.Read[bool] that is true when the page is visible.
-func PageVisibility(ctx context.Context) rx.Read[bool] {
+// PageVisibility returns a getter that is true when the page is visible.
+func PageVisibility(ctx context.Context) rx.Getter[bool] {
 	m := mocksFromContext(ctx)
 	m.mu.Lock()
 	initial := m.pageVisible
@@ -272,11 +272,11 @@ func PageVisibility(ctx context.Context) rx.Read[bool] {
 		}
 		m.mu.Unlock()
 	})
-	return sig
+	return sig.Get
 }
 
-// ViewportSize returns a reactive rx.Read[SizeEntry] tracking window viewport dimensions.
-func ViewportSize(ctx context.Context) rx.Read[SizeEntry] {
+// ViewportSize returns a getter tracking window viewport dimensions.
+func ViewportSize(ctx context.Context) rx.Getter[SizeEntry] {
 	m := mocksFromContext(ctx)
 	m.mu.Lock()
 	initial := m.viewportSize
@@ -293,11 +293,11 @@ func ViewportSize(ctx context.Context) rx.Read[SizeEntry] {
 		}
 		m.mu.Unlock()
 	})
-	return sig
+	return sig.Get
 }
 
-// WindowFocused returns a reactive rx.Read[bool] tracking whether the window has focus.
-func WindowFocused(ctx context.Context) rx.Read[bool] {
+// WindowFocused returns a getter tracking whether the window has focus.
+func WindowFocused(ctx context.Context) rx.Getter[bool] {
 	m := mocksFromContext(ctx)
 	m.mu.Lock()
 	initial := m.windowFocused
@@ -314,5 +314,5 @@ func WindowFocused(ctx context.Context) rx.Read[bool] {
 		}
 		m.mu.Unlock()
 	})
-	return sig
+	return sig.Get
 }

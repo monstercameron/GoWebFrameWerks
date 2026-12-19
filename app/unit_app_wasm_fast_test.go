@@ -281,8 +281,8 @@ func TestUnitWasmAtomicBindingsSingleNode(t *testing.T) {
 			num := rx.New(1)
 			parent := d.makeDiv("bind-text-parent")
 			_, _ = mountRootNode(ctx, rt, parent, h.Div(
-				h.Span(h.BindText(txt.Get)),
-				h.Span(h.BindInt(num.Get)),
+				h.Span(h.Text(txt.Get)),
+				h.Span(h.TextInt(num.Get)),
 			))
 			div := parent.Get("firstChild")
 			sText := div.Get("children").Index(0)
@@ -386,9 +386,9 @@ func TestUnitWasmAtomicBindingsSingleNode(t *testing.T) {
 			_, _ = mountRootNode(ctx, rt, parent, h.Div(
 				h.BindAttr("class", cls.Get),
 				h.T("pre:"),
-				h.BindText(txt.Get),
+				h.Text(txt.Get),
 				h.T(":"),
-				h.BindInt(num.Get),
+				h.TextInt(num.Get),
 			))
 			el := parent.Get("firstChild")
 			if el.Get("textContent").String() != "pre:hi:7" {

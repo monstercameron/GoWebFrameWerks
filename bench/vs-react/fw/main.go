@@ -315,7 +315,7 @@ func renderDeepTreeNode(n *deepNode) h.Node {
 	idAttr := h.Data("data-node-id", n.id)
 	lbl := h.Span(
 		itemDeepLabelClass,
-		h.BindText(n.lblGet),
+		h.Text(n.lblGet),
 	)
 	if len(n.children) == 0 {
 		return h.Div(itemDeepNodeClass, idAttr, lbl)
@@ -355,7 +355,7 @@ func renderEnterpriseView(sections []entSection) h.Node {
 				metNodes = append(metNodes, h.Span(
 					itemEntMetricClass,
 					h.Data("metric-id", m.id),
-					h.BindText(sig.Get),
+					h.Text(sig.Get),
 				))
 			}
 			recNodes = append(recNodes, h.Div(
@@ -457,7 +457,7 @@ func main() {
 								),
 								h.Span(
 									itemPrimValClass,
-									h.BindText(it.valGet),
+									h.Text(it.valGet),
 								),
 							)
 						}),
@@ -475,7 +475,7 @@ func main() {
 								h.Data("data-id", it.idStr),
 								h.Span(
 									itemCoreTextClass,
-									h.BindText(it.txtGet),
+									h.Text(it.txtGet),
 								),
 								staticCoreBadges[it.badgeIdx],
 							)
@@ -507,12 +507,12 @@ func main() {
 									h.Span(
 										itemCardStatusClass,
 										h.BindAttr("data-status", c.statusGet),
-										h.BindText(c.statusGet),
+										h.Text(c.statusGet),
 									),
 								),
 								h.P(
 									itemCardSummClass,
-									h.BindText(c.summaryGet),
+									h.Text(c.summaryGet),
 								),
 								h.Div(
 									itemCardMetaClass,
@@ -537,7 +537,7 @@ func main() {
 								rowID := r.ID
 								return h.Tr(
 									h.BindAttr("class", func(t *rx.Track) string {
-										if sel.Is(t, rowID) {
+										if sel.IsSelected(t, rowID) {
 											return "danger"
 										}
 										return ""
@@ -546,7 +546,7 @@ func main() {
 									h.Td(itemKrauseCol1Class, h.T(r.idStr)),
 									h.Td(
 										itemKrauseCol4Class,
-										h.A(h.BindText(r.lblGet)),
+										h.A(h.Text(r.lblGet)),
 									),
 									staticKrauseRemoveTd,
 									staticKrauseEmptyTd,

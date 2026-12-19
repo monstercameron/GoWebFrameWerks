@@ -332,22 +332,20 @@ func (tm *ToastManager) Clear() {
 	}
 }
 
-// Items returns a reactive getter yielding a snapshot copy of currently active toasts.
-func (tm *ToastManager) Items() rx.Getter[[]ToastItem] {
-	return func(t *rx.Track) []ToastItem {
-		cur := tm.items.Get(t)
-		if len(cur) == 0 {
-			return nil
-		}
-		out := make([]ToastItem, len(cur))
-		copy(out, cur)
-		return out
+// Items returns a snapshot copy of currently active toasts.
+func (tm *ToastManager) Items(t *rx.Track) []ToastItem {
+	cur := tm.items.Get(t)
+	if len(cur) == 0 {
+		return nil
 	}
+	out := make([]ToastItem, len(cur))
+	copy(out, cur)
+	return out
 }
 
-// RegionItem returns a single composable h.Item wiring WAI-ARIA notification
+// Region returns a single composable h.Item wiring WAI-ARIA notification
 // region semantics onto the toast viewport container.
-func (tm *ToastManager) RegionItem() h.Item {
+func (tm *ToastManager) Region() h.Item {
 	return h.Group(
 		h.ID(tm.id),
 		h.Role("region"),
@@ -356,10 +354,10 @@ func (tm *ToastManager) RegionItem() h.Item {
 	)
 }
 
-// ToastItemAttrs returns a single composable h.Item wiring WAI-ARIA role and
+// Toast returns a single composable h.Item wiring WAI-ARIA role and
 // live-region semantics for an individual toast element (role="alert" for
 // ToastError, role="status" otherwise).
-func (tm *ToastManager) ToastItemAttrs(item ToastItem) h.Item {
+func (tm *ToastManager) Toast(item ToastItem) h.Item {
 	role := "status"
 	live := "polite"
 	if item.Level == ToastError {

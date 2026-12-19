@@ -45,14 +45,14 @@ func (a activityVisibleRead) Peek() bool {
 // propagates an ancestor Activity's context.Context into a nested Activity,
 // visibility composes with the ancestor so hiding the outer activity reports
 // false to descendants. Outside any activity, it returns rx.Const(true).
-func ActivityVisible(ctx context.Context) rx.Read[bool] {
+func ActivityVisible(ctx context.Context) rx.Getter[bool] {
 	if ctx == nil {
-		return alwaysTrueRead{}
+		return alwaysTrueRead{}.Get
 	}
 	if r, ok := ctx.Value(activityVisibleKey{}).(rx.Read[bool]); ok && r != nil {
-		return r
+		return r.Get
 	}
-	return alwaysTrueRead{}
+	return alwaysTrueRead{}.Get
 }
 
 func withActivityVisible(ctx context.Context, visible rx.Getter[bool]) context.Context {

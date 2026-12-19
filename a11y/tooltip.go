@@ -31,8 +31,8 @@ func NewTooltip(ctx context.Context, opts TooltipOptions) *Tooltip {
 	}
 }
 
-// Open returns the reactive tooltip visibility signal.
-func (tp *Tooltip) Open() *rx.Signal[bool] { return tp.open }
+// OpenSignal returns the reactive tooltip visibility signal.
+func (tp *Tooltip) OpenSignal() *rx.Signal[bool] { return tp.open }
 
 // ID returns the deterministic tooltip element ID.
 func (tp *Tooltip) ID() string { return tp.id }
@@ -40,8 +40,11 @@ func (tp *Tooltip) ID() string { return tp.id }
 // Show displays the tooltip.
 func (tp *Tooltip) Show() { tp.setOpen(true) }
 
-// Hide dismisses the tooltip.
-func (tp *Tooltip) Hide() { tp.setOpen(false) }
+// Close dismisses the tooltip.
+func (tp *Tooltip) Close() { tp.setOpen(false) }
+
+// Toggle shows the tooltip when it is hidden and closes it when it is shown.
+func (tp *Tooltip) Toggle() { tp.setOpen(!tp.open.Peek()) }
 
 func (tp *Tooltip) setOpen(next bool) {
 	if tp.open.Peek() == next {
@@ -57,18 +60,15 @@ func (tp *Tooltip) setOpen(next bool) {
 // reports whether the key was handled (Escape dismisses an open tooltip).
 func (tp *Tooltip) HandleKeyDown(key string) bool {
 	if key == "Escape" && tp.open.Peek() {
-		tp.Hide()
+		tp.Close()
 		return true
 	}
 	return false
 }
 
-// TriggerAttrs returns reactive aria-describedby and pointer/focus/keyboard
-// handlers for the tooltip trigger element.
-//
-// Deprecated: Use Trigger, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (tp *Tooltip) TriggerAttrs() []h.Item {
+// triggerItems builds the attributes and handlers that Trigger groups into one
+// item.
+func (tp *Tooltip) triggerItems() []h.Item {
 	return []h.Item{
 		h.BindAttr("aria-describedby", func(t *rx.Track) string {
 			if tp.open.Get(t) {
@@ -80,13 +80,13 @@ func (tp *Tooltip) TriggerAttrs() []h.Item {
 			tp.Show()
 		}),
 		h.On("mouseleave", func(_ h.Event) {
-			tp.Hide()
+			tp.Close()
 		}),
 		h.OnFocus(func(_ h.Event) {
 			tp.Show()
 		}),
 		h.OnBlur(func(_ h.Event) {
-			tp.Hide()
+			tp.Close()
 		}),
 		h.OnKeyDown(func(e h.Event) {
 			if e.DefaultPrevented() || hasKeyModifier(e) {
@@ -101,14 +101,12 @@ func (tp *Tooltip) TriggerAttrs() []h.Item {
 
 // Trigger returns TriggerAttrs grouped into a single composable h.Item.
 func (tp *Tooltip) Trigger() h.Item {
-	return h.Items(tp.TriggerAttrs()...)
+	return h.Items(tp.triggerItems()...)
 }
 
-// TooltipAttrs returns WAI-ARIA attributes for the tooltip popup element.
-//
-// Deprecated: Use Tooltip, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (tp *Tooltip) TooltipAttrs() []h.Item {
+// tooltipItems builds the attributes and handlers that Tooltip groups into one
+// item.
+func (tp *Tooltip) tooltipItems() []h.Item {
 	return []h.Item{
 		h.ID(tp.id),
 		h.Role("tooltip"),
@@ -120,5 +118,5 @@ func (tp *Tooltip) TooltipAttrs() []h.Item {
 
 // Tooltip returns TooltipAttrs grouped into a single composable h.Item.
 func (tp *Tooltip) Tooltip() h.Item {
-	return h.Items(tp.TooltipAttrs()...)
+	return h.Items(tp.tooltipItems()...)
 }

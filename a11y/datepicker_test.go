@@ -177,7 +177,7 @@ func TestDatePickerMonthGridAndFirstDayOfWeek(t *testing.T) {
 			Initial: &initDate,
 		})
 
-		grid := dp.MonthGrid()(rx.Untracked())
+		grid := dp.MonthGrid(rx.Untracked())
 		if len(grid) != 42 {
 			t.Fatalf("MonthGrid len = %d, want 42", len(grid))
 		}
@@ -230,7 +230,7 @@ func TestDatePickerMonthGridAndFirstDayOfWeek(t *testing.T) {
 			Initial:        cdPtr(2026, time.March, 10),
 			FirstDayOfWeek: time.Monday,
 		})
-		grid := dp.MonthGrid()(rx.Untracked())
+		grid := dp.MonthGrid(rx.Untracked())
 		if len(grid) != 42 {
 			t.Fatalf("len(grid) = %d, want 42", len(grid))
 		}
@@ -245,7 +245,7 @@ func TestDatePickerMonthGridAndFirstDayOfWeek(t *testing.T) {
 	t.Run("Today cell flag is marked when current month is displayed", func(t *testing.T) {
 		today := a11y.Today()
 		dp := a11y.NewDatePicker(ctx, a11y.DatePickerOptions{})
-		grid := dp.MonthGrid()(rx.Untracked())
+		grid := dp.MonthGrid(rx.Untracked())
 		todayCount := 0
 		for _, cell := range grid {
 			if cell.Today {
@@ -271,25 +271,25 @@ func TestDatePickerMonthYearRolloverAndLeapYearNavigation(t *testing.T) {
 
 	// Jan 31, 2024 -> NextMonth -> Feb 29, 2024 (leap year day clamp).
 	dp.NextMonth()
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
 		t.Fatalf("NextMonth from 2024-01-31 focused = %v, want 2024-02-29", got.ISO())
 	}
-	if got := dp.ViewMonth()(rx.Untracked()); !got.Equal(cd(2024, time.February, 1)) {
+	if got := dp.ViewMonth(rx.Untracked()); !got.Equal(cd(2024, time.February, 1)) {
 		t.Fatalf("ViewMonth = %v, want 2024-02-01", got.ISO())
 	}
 
 	// Feb 29, 2024 -> NextYear -> Feb 28, 2025 (leap to non-leap clamp).
 	dp.NextYear()
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2025, time.February, 28)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2025, time.February, 28)) {
 		t.Fatalf("NextYear from 2024-02-29 focused = %v, want 2025-02-28", got.ISO())
 	}
-	if got := dp.ViewMonth()(rx.Untracked()); !got.Equal(cd(2025, time.February, 1)) {
+	if got := dp.ViewMonth(rx.Untracked()); !got.Equal(cd(2025, time.February, 1)) {
 		t.Fatalf("ViewMonth = %v, want 2025-02-01", got.ISO())
 	}
 
 	// PrevYear -> Feb 28, 2024.
 	dp.PrevYear()
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.February, 28)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.February, 28)) {
 		t.Fatalf("PrevYear focused = %v, want 2024-02-28", got.ISO())
 	}
 
@@ -298,12 +298,12 @@ func TestDatePickerMonthYearRolloverAndLeapYearNavigation(t *testing.T) {
 		Initial: cdPtr(2025, time.January, 15),
 	})
 	dp2.PrevMonth()
-	if got := dp2.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.December, 15)) {
+	if got := dp2.Focused(rx.Untracked()); !got.Equal(cd(2024, time.December, 15)) {
 		t.Fatalf("PrevMonth year rollover = %v, want 2024-12-15", got.ISO())
 	}
 	// Dec 15, 2024 -> NextMonth -> Jan 15, 2025 (year rollover forward).
 	dp2.NextMonth()
-	if got := dp2.Focused()(rx.Untracked()); !got.Equal(cd(2025, time.January, 15)) {
+	if got := dp2.Focused(rx.Untracked()); !got.Equal(cd(2025, time.January, 15)) {
 		t.Fatalf("NextMonth year rollover = %v, want 2025-01-15", got.ISO())
 	}
 
@@ -312,7 +312,7 @@ func TestDatePickerMonthYearRolloverAndLeapYearNavigation(t *testing.T) {
 		Initial: cdPtr(2025, time.January, 31),
 	})
 	dp3.NextMonth()
-	if got := dp3.Focused()(rx.Untracked()); !got.Equal(cd(2025, time.February, 28)) {
+	if got := dp3.Focused(rx.Untracked()); !got.Equal(cd(2025, time.February, 28)) {
 		t.Fatalf("non-leap NextMonth from 2025-01-31 = %v, want 2025-02-28", got.ISO())
 	}
 }
@@ -329,74 +329,74 @@ func TestDatePickerKeyboardNavigation(t *testing.T) {
 			picked = append(picked, d)
 		},
 	})
-	dp.OpenPopup()
+	dp.Show()
 
 	// ArrowRight: 2024-02-28 -> 2024-02-29 (leap day) -> 2024-03-01 (month rollover).
 	if !dp.HandleGridKeyDown("ArrowRight", false) {
 		t.Fatal("expected ArrowRight handled")
 	}
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
 		t.Fatalf("ArrowRight 1 = %v, want 2024-02-29", got.ISO())
 	}
 	dp.HandleGridKeyDown("ArrowRight", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.March, 1)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.March, 1)) {
 		t.Fatalf("ArrowRight 2 = %v, want 2024-03-01", got.ISO())
 	}
-	if got := dp.ViewMonth()(rx.Untracked()); !got.Equal(cd(2024, time.March, 1)) {
+	if got := dp.ViewMonth(rx.Untracked()); !got.Equal(cd(2024, time.March, 1)) {
 		t.Fatalf("ViewMonth after ArrowRight rollover = %v, want 2024-03-01", got.ISO())
 	}
 
 	// ArrowLeft: 2024-03-01 -> 2024-02-29.
 	dp.HandleGridKeyDown("ArrowLeft", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
 		t.Fatalf("ArrowLeft = %v, want 2024-02-29", got.ISO())
 	}
 
 	// ArrowDown (+7 days): 2024-02-29 -> 2024-03-07.
 	dp.HandleGridKeyDown("ArrowDown", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.March, 7)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.March, 7)) {
 		t.Fatalf("ArrowDown = %v, want 2024-03-07", got.ISO())
 	}
 
 	// ArrowUp (-7 days): 2024-03-07 -> 2024-02-29.
 	dp.HandleGridKeyDown("ArrowUp", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.February, 29)) {
 		t.Fatalf("ArrowUp = %v, want 2024-02-29", got.ISO())
 	}
 
 	// Home (start of week, Sunday): 2024-02-29 (Thu) -> 2024-02-25 (Sun).
 	dp.HandleGridKeyDown("Home", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.February, 25)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.February, 25)) {
 		t.Fatalf("Home = %v, want 2024-02-25", got.ISO())
 	}
 
 	// End (end of week, Saturday): 2024-02-25 (Sun) -> 2024-03-02 (Sat, rolls month!).
 	dp.HandleGridKeyDown("End", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.March, 2)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.March, 2)) {
 		t.Fatalf("End = %v, want 2024-03-02", got.ISO())
 	}
 
 	// PageDown (next month): 2024-03-02 -> 2024-04-02.
 	dp.HandleGridKeyDown("PageDown", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.April, 2)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.April, 2)) {
 		t.Fatalf("PageDown = %v, want 2024-04-02", got.ISO())
 	}
 
 	// PageUp (prev month): 2024-04-02 -> 2024-03-02.
 	dp.HandleGridKeyDown("PageUp", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.March, 2)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.March, 2)) {
 		t.Fatalf("PageUp = %v, want 2024-03-02", got.ISO())
 	}
 
 	// Shift+PageDown (next year): 2024-03-02 -> 2025-03-02.
 	dp.HandleGridKeyDown("PageDown", true)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2025, time.March, 2)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2025, time.March, 2)) {
 		t.Fatalf("Shift+PageDown = %v, want 2025-03-02", got.ISO())
 	}
 
 	// Shift+PageUp (prev year): 2025-03-02 -> 2024-03-02.
 	dp.HandleGridKeyDown("PageUp", true)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2024, time.March, 2)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.March, 2)) {
 		t.Fatalf("Shift+PageUp = %v, want 2024-03-02", got.ISO())
 	}
 
@@ -409,10 +409,10 @@ func TestDatePickerKeyboardNavigation(t *testing.T) {
 	if !dp.HandleGridKeyDown("Enter", false) {
 		t.Fatal("expected Enter handled")
 	}
-	if dp.Open()(rx.Untracked()) {
+	if dp.IsOpen(rx.Untracked()) {
 		t.Fatal("expected popup closed after Enter")
 	}
-	sel := dp.Selected()(rx.Untracked())
+	sel := dp.Selected(rx.Untracked())
 	if sel == nil || !sel.Equal(cd(2024, time.March, 2)) {
 		t.Fatalf("Selected after Enter = %v, want 2024-03-02", sel)
 	}
@@ -422,30 +422,30 @@ func TestDatePickerKeyboardNavigation(t *testing.T) {
 
 	// Mutating returned *CalendarDate must not mutate internal selection.
 	sel.Day = 99
-	if got := dp.Selected()(rx.Untracked()); got == nil || got.Day != 2 {
+	if got := dp.Selected(rx.Untracked()); got == nil || got.Day != 2 {
 		t.Fatalf("internal selection was mutated via returned pointer: %+v", got)
 	}
 
 	// Re-open, move with ArrowRight, then Escape closes without changing Selected.
-	dp.OpenPopup()
+	dp.Show()
 	dp.HandleGridKeyDown("ArrowRight", false)
 	if !dp.HandleGridKeyDown("Escape", false) {
 		t.Fatal("expected Escape handled")
 	}
-	if dp.Open()(rx.Untracked()) {
+	if dp.IsOpen(rx.Untracked()) {
 		t.Fatal("expected popup closed after Escape")
 	}
-	if got := dp.Selected()(rx.Untracked()); got == nil || !got.Equal(cd(2024, time.March, 2)) {
+	if got := dp.Selected(rx.Untracked()); got == nil || !got.Equal(cd(2024, time.March, 2)) {
 		t.Fatalf("Selected changed on Escape: %+v", got)
 	}
 
 	// Space selects focused date on reopen.
-	dp.OpenPopup()
+	dp.Show()
 	dp.HandleGridKeyDown("ArrowRight", false) // 2024-03-03
 	if !dp.HandleGridKeyDown(" ", false) {
 		t.Fatal("expected Space handled")
 	}
-	if got := dp.Selected()(rx.Untracked()); got == nil || !got.Equal(cd(2024, time.March, 3)) {
+	if got := dp.Selected(rx.Untracked()); got == nil || !got.Equal(cd(2024, time.March, 3)) {
 		t.Fatalf("Selected after Space = %+v, want 2024-03-03", got)
 	}
 }
@@ -460,11 +460,11 @@ func TestDatePickerHomeEndMondayWeekStart(t *testing.T) {
 		FirstDayOfWeek: time.Monday,
 	})
 	dp.HandleGridKeyDown("Home", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.March, 9)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2026, time.March, 9)) {
 		t.Fatalf("Monday-week Home = %v, want 2026-03-09", got.ISO())
 	}
 	dp.HandleGridKeyDown("End", false)
-	if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.March, 15)) {
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2026, time.March, 15)) {
 		t.Fatalf("Monday-week End = %v, want 2026-03-15", got.ISO())
 	}
 }
@@ -494,33 +494,33 @@ func TestDatePickerMinMaxClampingAndDisabledSkipping(t *testing.T) {
 
 		// ArrowUp (-7 from June 12 = June 5) clamps to Min (June 10).
 		dp.HandleGridKeyDown("ArrowUp", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(minDate) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(minDate) {
 			t.Fatalf("ArrowUp clamped = %v, want %v", got.ISO(), minDate.ISO())
 		}
 		// ArrowLeft at Min stays at Min.
 		dp.HandleGridKeyDown("ArrowLeft", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(minDate) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(minDate) {
 			t.Fatalf("ArrowLeft at Min = %v, want %v", got.ISO(), minDate.ISO())
 		}
 		// PageUp clamps to Min.
 		dp.HandleGridKeyDown("PageUp", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(minDate) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(minDate) {
 			t.Fatalf("PageUp clamped = %v, want %v", got.ISO(), minDate.ISO())
 		}
 
 		// PageDown clamps to Max (June 20).
 		dp.HandleGridKeyDown("PageDown", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(maxDate) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(maxDate) {
 			t.Fatalf("PageDown clamped = %v, want %v", got.ISO(), maxDate.ISO())
 		}
 		// Shift+PageDown clamps to Max.
 		dp.HandleGridKeyDown("PageDown", true)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(maxDate) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(maxDate) {
 			t.Fatalf("Shift+PageDown clamped = %v, want %v", got.ISO(), maxDate.ISO())
 		}
 		// ArrowRight at Max stays at Max.
 		dp.HandleGridKeyDown("ArrowRight", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(maxDate) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(maxDate) {
 			t.Fatalf("ArrowRight at Max = %v, want %v", got.ISO(), maxDate.ISO())
 		}
 
@@ -528,7 +528,7 @@ func TestDatePickerMinMaxClampingAndDisabledSkipping(t *testing.T) {
 		if !dp.Select(minDate) {
 			t.Fatal("expected Select(Min) to succeed")
 		}
-		if got := dp.Selected()(rx.Untracked()); got == nil || !got.Equal(minDate) {
+		if got := dp.Selected(rx.Untracked()); got == nil || !got.Equal(minDate) {
 			t.Fatalf("Selected = %+v, want %v", got, minDate.ISO())
 		}
 	})
@@ -552,25 +552,25 @@ func TestDatePickerMinMaxClampingAndDisabledSkipping(t *testing.T) {
 
 		// ArrowRight from Fri June 12 skips Sat 13 & Sun 14 -> lands on Mon June 15.
 		dp.HandleGridKeyDown("ArrowRight", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.June, 15)) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2026, time.June, 15)) {
 			t.Fatalf("ArrowRight skip weekend = %v, want 2026-06-15", got.ISO())
 		}
 
 		// ArrowLeft from Mon June 15 skips Sun 14 & Sat 13 -> lands on Fri June 12.
 		dp.HandleGridKeyDown("ArrowLeft", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.June, 12)) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2026, time.June, 12)) {
 			t.Fatalf("ArrowLeft skip weekend = %v, want 2026-06-12", got.ISO())
 		}
 
 		// Home on week of June 7 (Sun, disabled)..June 13 (Sat, disabled) -> Mon June 8.
 		dp.HandleGridKeyDown("Home", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.June, 8)) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2026, time.June, 8)) {
 			t.Fatalf("Home skip disabled Sunday = %v, want 2026-06-08", got.ISO())
 		}
 
 		// End on week of June 7..June 13 -> Fri June 12 (skips disabled Saturday).
 		dp.HandleGridKeyDown("End", false)
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.June, 12)) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2026, time.June, 12)) {
 			t.Fatalf("End skip disabled Saturday = %v, want 2026-06-12", got.ISO())
 		}
 
@@ -580,10 +580,10 @@ func TestDatePickerMinMaxClampingAndDisabledSkipping(t *testing.T) {
 			DisabledFn: disableWeekends,
 		})
 		dpMonth.HandleGridKeyDown("PageDown", false) // target Feb 28 (Sat, disabled) -> Feb 27 (Fri)
-		if got := dpMonth.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.February, 27)) {
+		if got := dpMonth.Focused(rx.Untracked()); !got.Equal(cd(2026, time.February, 27)) {
 			t.Fatalf("PageDown into disabled month-end = %v, want 2026-02-27", got.ISO())
 		}
-		if got := dpMonth.ViewMonth()(rx.Untracked()); !got.Equal(cd(2026, time.February, 1)) {
+		if got := dpMonth.ViewMonth(rx.Untracked()); !got.Equal(cd(2026, time.February, 1)) {
 			t.Fatalf("ViewMonth = %v, want 2026-02-01", got.ISO())
 		}
 	})
@@ -633,21 +633,21 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 				},
 			})
 			return h.Div(
-				h.Button(dp.TriggerItem(), h.TestID("dp-trigger"), h.T("Pick date")),
+				h.Button(dp.Trigger(), h.TestID("dp-trigger"), h.T("Pick date")),
 				h.Div(
-					dp.DialogItem(),
+					dp.Dialog(),
 					h.TestID("dp-dialog"),
 					h.Div(
-						dp.GridItem(),
+						dp.Grid(),
 						h.TestID("dp-grid"),
 						h.ForSlice(
-							dp.MonthGrid(),
+							dp.MonthGrid,
 							func(cell a11y.CalendarCell) string { return cell.Date.ISO() },
 							func(a, b a11y.CalendarCell) bool { return a == b },
 							func(_ context.Context, cell rx.Read[a11y.CalendarCell], _ rx.Read[int]) h.Node {
 								d := cell.Peek().Date
 								return h.Button(
-									dp.CellItem(d),
+									dp.Cell(d),
 									h.TestID("cell-"+d.ISO()),
 									h.T(d.ISO()),
 								)
@@ -669,7 +669,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 		}
 
 		// Invalid CellItem returns nil.
-		if dp.CellItem(a11y.CalendarDate{}) != nil {
+		if dp.Cell(a11y.CalendarDate{}) != nil {
 			t.Fatal("expected CellItem(zero) to return nil")
 		}
 
@@ -704,7 +704,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 
 		// Click trigger -> opens dialog and focuses selected cell (2026-06-15).
 		trigger.Click()
-		if !dp.Open()(rx.Untracked()) {
+		if !dp.IsOpen(rx.Untracked()) {
 			t.Fatal("expected dialog open after trigger click")
 		}
 		if v, _ := trigger.Attr("aria-expanded"); v != "true" {
@@ -739,7 +739,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 
 		// Clicking disabled cell16 does nothing.
 		cell16.Click()
-		if !dp.Open()(rx.Untracked()) {
+		if !dp.IsOpen(rx.Untracked()) {
 			t.Fatal("clicking disabled cell should not close dialog")
 		}
 
@@ -768,7 +768,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 
 		// PageDown crosses into July 2026 -> newly mounted July 16 cell receives DOM focus!
 		cell16.KeyDown("PageDown")
-		if got := dp.ViewMonth()(rx.Untracked()); !got.Equal(cd(2026, time.July, 1)) {
+		if got := dp.ViewMonth(rx.Untracked()); !got.Equal(cd(2026, time.July, 1)) {
 			t.Fatalf("ViewMonth after PageDown = %v, want 2026-07-01", got.ISO())
 		}
 		if got := dom.FocusedID(); got != dp.CellID(cd(2026, time.July, 16)) {
@@ -777,7 +777,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 
 		// Press Enter on July 16 -> selects it, closes dialog, restores focus to trigger!
 		dom.ByTestID("cell-2026-07-16").KeyDown("Enter")
-		if dp.Open()(rx.Untracked()) {
+		if dp.IsOpen(rx.Untracked()) {
 			t.Fatal("expected dialog closed after Enter")
 		}
 		if got := dom.FocusedID(); got != dp.TriggerID() {
@@ -789,14 +789,14 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 
 		// Re-open with ArrowDown on trigger, then press Escape -> closes & returns focus to trigger.
 		trigger.KeyDown("ArrowDown")
-		if !dp.Open()(rx.Untracked()) {
+		if !dp.IsOpen(rx.Untracked()) {
 			t.Fatal("expected ArrowDown on trigger to open popup")
 		}
 		if got := dom.FocusedID(); got != dp.CellID(cd(2026, time.July, 16)) {
 			t.Fatalf("FocusedID on reopen = %q, want selected cell %q", got, dp.CellID(cd(2026, time.July, 16)))
 		}
 		dom.ByTestID("cell-2026-07-16").KeyDown("Escape")
-		if dp.Open()(rx.Untracked()) {
+		if dp.IsOpen(rx.Untracked()) {
 			t.Fatal("expected Escape to close popup")
 		}
 		if got := dom.FocusedID(); got != dp.TriggerID() {
@@ -812,9 +812,9 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 		dom := testkit.Mount(t, func(ctx context.Context) h.Node {
 			dp = a11y.NewDatePicker(ctx, a11y.DatePickerOptions{})
 			return h.Div(
-				dp.GridItem(),
-				h.Button(dp.CellItem(today), h.TestID("today-cell"), h.T("Today")),
-				h.Button(dp.CellItem(tomorrow), h.TestID("tomorrow-cell"), h.T("Tomorrow")),
+				dp.Grid(),
+				h.Button(dp.Cell(today), h.TestID("today-cell"), h.T("Today")),
+				h.Button(dp.Cell(tomorrow), h.TestID("tomorrow-cell"), h.T("Tomorrow")),
 			)
 		})
 
@@ -835,13 +835,13 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 		dp := a11y.NewDatePicker(ctx, a11y.DatePickerOptions{
 			Initial: cdPtr(2026, time.June, 15),
 		})
-		gridH := mountHarness(t, ctx, h.Div(dp.GridItem()))
+		gridH := mountHarness(t, ctx, h.Div(dp.Grid()))
 
 		// Ctrl+ArrowRight is ignored.
 		if gridH.fire("keydown", view.EventData{Key: "ArrowRight", CtrlKey: true}) {
 			t.Fatal("Ctrl+ArrowRight should not call PreventDefault")
 		}
-		if !dp.Focused()(rx.Untracked()).Equal(cd(2026, time.June, 15)) {
+		if !dp.Focused(rx.Untracked()).Equal(cd(2026, time.June, 15)) {
 			t.Fatal("Ctrl+ArrowRight should not move focus")
 		}
 
@@ -857,7 +857,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 
 		// Pre-prevented keydown event is ignored.
 		gridH.fire("keydown", view.EventData{Key: "ArrowRight", DefaultPrevented: true})
-		if !dp.Focused()(rx.Untracked()).Equal(cd(2026, time.June, 15)) {
+		if !dp.Focused(rx.Untracked()).Equal(cd(2026, time.June, 15)) {
 			t.Fatal("DefaultPrevented keydown should be ignored")
 		}
 
@@ -865,7 +865,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 		if !gridH.fire("keydown", view.EventData{Key: "PageDown", ShiftKey: true}) {
 			t.Fatal("Shift+PageDown should call PreventDefault")
 		}
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2027, time.June, 15)) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2027, time.June, 15)) {
 			t.Fatalf("Shift+PageDown focused = %v, want 2027-06-15", got.ISO())
 		}
 
@@ -873,7 +873,7 @@ func TestDatePickerARIADOMIntegrationAndFocusRestoration(t *testing.T) {
 		if !gridH.fire("keydown", view.EventData{Key: "PageUp", ShiftKey: true}) {
 			t.Fatal("Shift+PageUp should call PreventDefault")
 		}
-		if got := dp.Focused()(rx.Untracked()); !got.Equal(cd(2026, time.June, 15)) {
+		if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2026, time.June, 15)) {
 			t.Fatalf("Shift+PageUp focused = %v, want 2026-06-15", got.ISO())
 		}
 	})

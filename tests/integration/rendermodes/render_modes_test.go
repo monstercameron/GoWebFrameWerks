@@ -478,7 +478,7 @@ func TestSSRStreamSuspenseAndPreWasmSwap(t *testing.T) {
 								return "Streamed Payload", nil
 							})
 							return h.Await(res, func(_ context.Context, val rx.Read[string]) h.Node {
-								return h.Div(chunkStyle, h.BindText(val.Get))
+								return h.Div(chunkStyle, h.Text(val.Get))
 							})
 						},
 					),

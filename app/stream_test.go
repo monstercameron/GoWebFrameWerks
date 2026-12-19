@@ -219,10 +219,10 @@ func TestStaticRCDATABindTextEmitsDataFW(t *testing.T) {
 	num := rx.New(7)
 
 	tree := h.Div(
-		h.Textarea(h.BindText(txt.Get)),
-		h.Option(h.BindInt(num.Get)),
-		h.Title(h.BindText(txt.Get)),
-		h.Style(h.BindText(txt.Get)),
+		h.Textarea(h.Text(txt.Get)),
+		h.Option(h.TextInt(num.Get)),
+		h.Title(h.Text(txt.Get)),
+		h.Style(h.Text(txt.Get)),
 	)
 
 	got := RenderNodeSSR(ctx, tree, nil, nil, nil)
@@ -248,7 +248,7 @@ func TestSSRMarkersForErrorBoundarySuspenseAndAwait(t *testing.T) {
 	// Wait briefly so resource is ready synchronously in Pass 1.
 	deadline := time.Now().Add(time.Second)
 	for {
-		if _, ok := readyRes.Ready(rx.Untracked()); ok || !time.Now().Before(deadline) {
+		if _, ok := readyRes.Data(rx.Untracked()); ok || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(time.Millisecond)

@@ -85,11 +85,16 @@ func NewMenu(ctx context.Context, opts MenuOptions) *Menu {
 	}
 }
 
-// Open returns the reactive open-state signal.
-func (m *Menu) Open() *rx.Signal[bool] { return m.open }
+// OpenSignal returns the reactive open-state signal.
+func (m *Menu) OpenSignal() *rx.Signal[bool] { return m.open }
 
-// ActiveIndex returns the reactive active menuitem index signal (-1 when none).
-func (m *Menu) ActiveIndex() *rx.Signal[int] { return m.activeIndex }
+// ActiveIndexSignal returns the reactive active menuitem index signal (-1 when none).
+func (m *Menu) ActiveIndexSignal() *rx.Signal[int] { return m.activeIndex }
+
+// ActiveIndex returns the current active index and subscribes the track to its changes. ActiveIndexSignal returns the writable signal.
+func (m *Menu) ActiveIndex(t *rx.Track) int {
+	return m.ActiveIndexSignal().Get(t)
+}
 
 // TriggerID returns the deterministic trigger element ID.
 func (m *Menu) TriggerID() string { return m.triggerID }
@@ -358,11 +363,9 @@ func (m *Menu) HandleMenuKey(key string) bool {
 	}
 }
 
-// TriggerAttrs returns WAI-ARIA attributes and event handlers for the menu trigger.
-//
-// Deprecated: Use Trigger, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (m *Menu) TriggerAttrs() []h.Item {
+// triggerItems builds the attributes and handlers that Trigger groups into one
+// item.
+func (m *Menu) triggerItems() []h.Item {
 	return []h.Item{
 		h.ID(m.triggerID),
 		h.Ref(m.triggerRef),
@@ -402,15 +405,12 @@ func (m *Menu) TriggerAttrs() []h.Item {
 
 // Trigger returns TriggerAttrs grouped into a single composable h.Item.
 func (m *Menu) Trigger() h.Item {
-	return h.Items(m.TriggerAttrs()...)
+	return h.Items(m.triggerItems()...)
 }
 
-// MenuAttrs returns WAI-ARIA attributes, keyboard handlers, and owner-scoped
-// outside-click and focus-leaving dismissal listeners for the menu container.
-//
-// Deprecated: Use Menu, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (m *Menu) MenuAttrs() []h.Item {
+// menuItems builds the attributes and handlers that Menu groups into one
+// item.
+func (m *Menu) menuItems() []h.Item {
 	return []h.Item{
 		h.ID(m.menuID),
 		h.Role("menu"),
@@ -484,15 +484,12 @@ func (m *Menu) MenuAttrs() []h.Item {
 
 // Menu returns MenuAttrs grouped into a single composable h.Item.
 func (m *Menu) Menu() h.Item {
-	return h.Items(m.MenuAttrs()...)
+	return h.Items(m.menuItems()...)
 }
 
-// ItemAttrs returns WAI-ARIA attributes, roving tabindex, and pointer handlers
-// for menuitem idx.
-//
-// Deprecated: Use Item, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (m *Menu) ItemAttrs(idx int) []h.Item {
+// itemItems builds the attributes and handlers that Item groups into one
+// item.
+func (m *Menu) itemItems(idx int) []h.Item {
 	if idx < 0 || idx >= len(m.items) {
 		return nil
 	}
@@ -545,7 +542,7 @@ func (m *Menu) ItemAttrs(idx int) []h.Item {
 
 // Item returns ItemAttrs(idx) grouped into a single composable h.Item.
 func (m *Menu) Item(idx int) h.Item {
-	return h.Items(m.ItemAttrs(idx)...)
+	return h.Items(m.itemItems(idx)...)
 }
 
 // Panel renders a conditionally mounted WAI-ARIA menu popup (<ul>) whenever

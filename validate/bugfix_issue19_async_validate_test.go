@@ -45,12 +45,12 @@ func TestBugfixIssue19ValidateKeepsAsyncErrors(t *testing.T) {
 			form := bugfixIssue19AccountForm(taken)
 			form.SetField("name", tc.input)
 			waitUntil(t, 2*time.Second, func() bool {
-				return !form.Validating("name")(rx.Untracked())
+				return !form.IsValidating(rx.Untracked(), "name")
 			}, "async check to finish")
 			if got := form.Validate(); got != tc.wantValid {
 				t.Fatalf("Validate: got %v, want %v", got, tc.wantValid)
 			}
-			if got := form.FieldError("name").Peek(); got != tc.wantErr {
+			if got := form.FieldError(rx.Untracked(), "name"); got != tc.wantErr {
 				t.Fatalf("FieldError: got %q, want %q", got, tc.wantErr)
 			}
 		})
@@ -69,7 +69,7 @@ func TestBugfixIssue19ValidateWhileAsyncPendingReturnsFalse(t *testing.T) {
 	}
 	close(release)
 	waitUntil(t, 2*time.Second, func() bool {
-		return !form.Validating("name")(rx.Untracked())
+		return !form.IsValidating(rx.Untracked(), "name")
 	}, "pending async check to finish")
 	if got := form.Validate(); !got {
 		t.Fatalf("Validate after async check passed: got %v, want true", got)
@@ -80,12 +80,12 @@ func TestBugfixIssue19SyncErrorStillReportedOverAsync(t *testing.T) {
 	form := bugfixIssue19AccountForm(func(_ context.Context, _ string) string { return "" })
 	form.SetField("name", "")
 	waitUntil(t, 2*time.Second, func() bool {
-		return !form.Validating("name")(rx.Untracked())
+		return !form.IsValidating(rx.Untracked(), "name")
 	}, "async check to finish")
 	if got := form.Validate(); got {
 		t.Fatal("Validate with empty required name: got true, want false")
 	}
-	if got := form.FieldError("name").Peek(); got != "name required" {
+	if got := form.FieldError(rx.Untracked(), "name"); got != "name required" {
 		t.Fatalf("FieldError: got %q, want %q", got, "name required")
 	}
 }

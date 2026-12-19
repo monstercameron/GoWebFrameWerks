@@ -72,9 +72,9 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 	accNodes := []h.Item{ruleTop}
 	for i, s := range accordionSections {
 		i, body := i, s[1]
-		open := acc.IsOpen(i)
+		open := rx.At(acc.IsExpanded, i)
 		accNodes = append(accNodes, h.Div(
-			h.Button(accTrigger, h.Type("button"), acc.TriggerItem(i), h.T(s[0]),
+			h.Button(accTrigger, h.Type("button"), acc.Trigger(i), h.T(s[0]),
 				h.Span(accMark, h.Aria("hidden", "true"), h.BindAttr("data-open", func(t *rx.Track) string { return strconv.FormatBool(open(t)) }), h.T("+"))),
 			// The panel keeps its region semantics; anim.Collapse animates the content.
 			h.Div(h.ID(acc.PanelID(i)), h.Role("region"), h.Aria("labelledby", acc.TriggerID(i)),
@@ -89,7 +89,7 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 	stepItems := []h.Item{stepListStyle, h.Aria("label", "Calibration steps")}
 	stepPanels := []h.Item{}
 	for i, s := range []string{"Zero the dial", "Take readings", "Sign off"} {
-		stepItems = append(stepItems, h.Li(stepStyle, steps.StepItem(i), h.T(strconv.Itoa(i+1)+". "+s)))
+		stepItems = append(stepItems, h.Li(stepStyle, steps.Step(i), h.T(strconv.Itoa(i+1)+". "+s)))
 		stepPanels = append(stepPanels, steps.Panel(i, el("p", statusStyle, stepNotes[i])))
 	}
 
@@ -114,7 +114,7 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 			n := n
 			li := []h.Item{h.Div(treeItem, tree.Item(n.ID), h.T(n.Label))}
 			if len(n.Children) > 0 {
-				li = append(li, h.If(func(t *rx.Track) bool { return tree.Expanded(n.ID, t) }, func(context.Context) h.Node {
+				li = append(li, h.If(func(t *rx.Track) bool { return tree.IsExpanded(t, n.ID) }, func(context.Context) h.Node {
 					return h.Ul(treeGroup, h.Role("group"), renderTree(n.Children))
 				}))
 			}
@@ -133,12 +133,12 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 		if stopTest != nil {
 			stopTest()
 		}
-		prog.Value().Set(0)
+		prog.ValueSignal().Set(0)
 		stopTest = rx.Every(ctx, 60*time.Millisecond, func() {
-			if v := prog.Value().Peek() + 4; v < 100 {
-				prog.Value().Set(v)
+			if v := prog.ValueSignal().Peek() + 4; v < 100 {
+				prog.ValueSignal().Set(v)
 			} else {
-				prog.Value().Set(100)
+				prog.ValueSignal().Set(100)
 				stopTest()
 				notify("Self-test passed", "All 20 points within \u00b16 \u00b5m.")
 			}
@@ -152,7 +152,7 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 				h.Button(btnSecondaryStyle, h.Type("button"), drawer.Trigger(), h.T("Open the instrument log"))),
 			h.Portal("#modal-root", func(context.Context) h.Node {
 				return h.Fragment(
-					animIf(dlg.Open().Get, siteFadeTrans, func(context.Context) h.Node {
+					animIf(dlg.IsOpen, siteFadeTrans, func(context.Context) h.Node {
 						return h.Div(scrimStyle, dlg.Backdrop(), h.Div(dialogStyle, dlg.Dialog(),
 							h.H2(specTitleStyle, dlg.Title(), h.T("Recalibrate DI-12?")),
 							h.P(proseStyle, dlg.Desc(), h.T("The indicator goes out of service for about ten minutes while you zero it and take readings.")),
@@ -165,8 +165,8 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 							h.Ul(logListStyle, el("li", softStyle, "09:12 DI-12 zeroed against the 25 mm block."), el("li", softStyle, "09:20 Ten readings recorded, largest +9.1 µm."), el("li", softStyle, "09:31 Signed off by the bench supervisor.")),
 							button(btnSmallStyle, "Close the log", drawer.Close))
 					}),
-					h.Div(toastRegion, toasts.RegionItem(), h.Each(toasts.Items(), func(_ context.Context, it a11y.ToastItem) h.Node {
-						return h.Div(toastStyle, toasts.ToastItemAttrs(it),
+					h.Div(toastRegion, toasts.Region(), h.ForValues(toasts.Items, func(_ context.Context, it a11y.ToastItem) h.Node {
+						return h.Div(toastStyle, toasts.Toast(it),
 							h.Div(colTightStyle, el("strong", strongStyle, it.Title), el("span", softStyle, it.Message)),
 							h.Button(tagXStyle, h.Type("button"), h.Aria("label", "Dismiss"), h.Click(func() { toasts.Dismiss(it.ID) }), h.T("\u00d7")))
 					})),
@@ -179,9 +179,9 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 					h.Button(btnSmallStyle, h.Type("button"), menu.Trigger(), text(func(t *rx.Track) string { return "Units: " + unit.Get(t) })),
 					menu.Panel(nil)),
 				h.Span(tipWrap,
-					h.Button(btnSmallStyle, h.Type("button"), tip.Trigger(), h.On("mouseenter", func(h.Event) { tip.Show() }), h.On("mouseleave", func(h.Event) { tip.Hide() }),
-						h.On("focus", func(h.Event) { tip.Show() }), h.On("blur", func(h.Event) { tip.Hide() }), h.T("What is \u00b5m?")),
-					h.If(tip.Open().Get, func(context.Context) h.Node {
+					h.Button(btnSmallStyle, h.Type("button"), tip.Trigger(), h.On("mouseenter", func(h.Event) { tip.Show() }), h.On("mouseleave", func(h.Event) { tip.Close() }),
+						h.On("focus", func(h.Event) { tip.Show() }), h.On("blur", func(h.Event) { tip.Close() }), h.T("What is \u00b5m?")),
+					h.If(tip.IsOpen, func(context.Context) h.Node {
 						return h.Span(tipStyle, tip.Tooltip(), h.T("A micrometre: one thousandth of a millimetre."))
 					}))),
 			el("p", mutedStyle, "a11y.ComputeOverlayPosition is the pure placement solver behind overlays. For a tooltip near the top of a 360 px viewport it returns "+
@@ -201,10 +201,10 @@ func renderDemo13Widgets(ctx context.Context) h.Node {
 				}))),
 		plate("Tags and tree", "Type a tag and press Enter or comma; Backspace removes the last one. The tree supports arrow keys, Home and End.",
 			h.Div(chipBoxStyle,
-				h.Each(func(t *rx.Track) []string { return chips.Chips().Get(t) }, func(_ context.Context, c string) h.Node {
+				h.ForValues(func(t *rx.Track) []string { return chips.Chips(t) }, func(_ context.Context, c string) h.Node {
 					return h.Span(tagStyle, h.T(c), h.Button(tagXStyle, h.Type("button"), h.Aria("label", "Remove "+c), h.Click(func() { chips.RemoveValue(c) }), h.T("\u00d7")))
 				}),
-				h.Input(chipInput, h.Type("text"), h.Aria("label", "Add a tag"), h.Attr("placeholder", "Add a tag"), h.BindValue(draft), chips.InputAttrs(draft))),
+				h.Input(chipInput, h.Type("text"), h.Aria("label", "Add a tag"), h.Attr("placeholder", "Add a tag"), h.BindValue(draft), chips.Input(draft))),
 			h.Ul(css.Style(css.Margin(css.Zero), css.Padding(css.Zero)), tree.Tree(), renderTree(treeNodes)),
 		),
 		plate("Progress and toast", "a11y.ProgressBar exposes aria-valuenow as it fills. Toasts announce politely and dismiss themselves.",

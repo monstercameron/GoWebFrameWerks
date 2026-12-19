@@ -124,7 +124,7 @@ func TestDefaultSecurityScorecard(t *testing.T) {
 		return h.Div(
 			h.P(h.T(hostileImg)),
 			h.P(h.T(hostileScript)),
-			h.P(h.BindText(sig.Get)),
+			h.P(h.Text(sig.Get)),
 			h.Div(h.RawHTML(sanitize.HTML(
 				`<p>ok</p>`+hostileImg+hostileScript+hostileSVG,
 				sanitize.DefaultPolicy(),

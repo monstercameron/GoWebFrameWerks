@@ -510,23 +510,18 @@ func View(ctx context.Context, m *GridModel) h.Node {
 				h.P(
 					subtitleStyle,
 					h.T("Rows: "),
-					h.Span(h.TestID("visible-count"), h.BindInt(m.Rows.Len)),
+					h.Span(h.TestID("visible-count"), h.TextInt(m.Rows.Len)),
 					h.T(" | Ticks: "),
-					h.Span(h.TestID("tick-count"), h.BindInt(m.TickCount.Get)),
+					h.Span(h.TestID("tick-count"), h.TextInt(m.TickCount.Get)),
 					h.T(" | Filter: "),
-					h.Span(h.TestID("active-filter"), h.BindText(m.FilterSide.Get)),
+					h.Span(h.TestID("active-filter"), h.Text(m.FilterSide.Get)),
 				),
 			),
 			h.Div(
 				headerActionsStyle,
 				h.Span(
 					badgeStyle,
-					h.BindText(func(t *rx.Track) string {
-						if reducedMotion.Get(t) {
-							return "motion: reduced"
-						}
-						return "motion: full"
-					}),
+					h.Text(rx.Choose(reducedMotion, "motion: reduced", "motion: full")),
 				),
 				h.Button(
 					btnStyle,
@@ -539,12 +534,7 @@ func View(ctx context.Context, m *GridModel) h.Node {
 							return "dark"
 						})
 					}),
-					h.BindText(func(t *rx.Track) string {
-						if theme.Get(t) == "dark" {
-							return "Theme: Dark"
-						}
-						return "Theme: Light"
-					}),
+					h.Text(rx.Choose(rx.Eq(theme.Get, "dark"), "Theme: Dark", "Theme: Light")),
 				),
 			),
 		),
@@ -565,21 +555,21 @@ func View(ctx context.Context, m *GridModel) h.Node {
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-all"),
-				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "ALL" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
+				css.When(rx.Eq(m.FilterSide.Get, "ALL"), css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
 				h.T("All"),
 				h.Click(func() { m.SetFilter("ALL") }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-bid"),
-				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "BID" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
+				css.When(rx.Eq(m.FilterSide.Get, "BID"), css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
 				h.T("BID"),
 				h.Click(func() { m.SetFilter("BID") }),
 			),
 			h.Button(
 				btnStyle,
 				h.TestID("btn-filter-ask"),
-				css.When(func(t *rx.Track) bool { return m.FilterSide.Get(t) == "ASK" }, css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
+				css.When(rx.Eq(m.FilterSide.Get, "ASK"), css.BorderColor("var(--accent)"), css.Bg("var(--accent-bg)")),
 				h.T("ASK"),
 				h.Click(func() { m.SetFilter("ASK") }),
 			),
@@ -597,9 +587,8 @@ func View(ctx context.Context, m *GridModel) h.Node {
 				h.Span(h.T("Live Throughput & Selection Load")),
 				h.Span(
 					h.TestID("throughput-pct"),
-					h.BindText(func(t *rx.Track) string {
-						return strconv.Itoa(int(throughputSpring.Get(t))) + "%"
-					}),
+					h.TextInt(rx.View(throughputSpring.Get, func(v float64) int { return int(v) })),
+					h.T("%"),
 				),
 			),
 			h.Div(
@@ -628,6 +617,12 @@ func View(ctx context.Context, m *GridModel) h.Node {
 	)
 }
 
+func gridRowPrice(r GridRow) string { return strconv.FormatFloat(r.Price, 'f', 2, 64) }
+
+func gridRowSize(r GridRow) int { return r.Size }
+
+func gridRowLatency(r GridRow) int { return r.LatencyUs }
+
 func renderGridTable(m *GridModel) h.Node {
 	return h.Div(
 		tableWrapStyle,
@@ -650,34 +645,23 @@ func renderGridTable(m *GridModel) h.Node {
 				h.For(m.Rows, func(_ context.Context, item rx.Read[GridRow], _ rx.Read[int]) h.Node {
 					initial := item.Peek()
 					rowID := initial.ID
+					row := item.Get
+					selected := func(t *rx.Track) bool { return m.IsSelected.IsSelected(t, rowID) }
 					return h.Tr(
 						rowStyle,
 						h.Data("row-id", strconv.Itoa(rowID)),
-						css.When(func(t *rx.Track) bool {
-							return m.IsSelected.Is(t, rowID)
-						}, css.Bg("var(--accent-bg)"), css.Color("var(--fg-strong)")),
-						h.BindAttr("aria-selected", func(t *rx.Track) string {
-							if m.IsSelected.Is(t, rowID) {
-								return "true"
-							}
-							return "false"
-						}),
+						css.When(selected, css.Bg("var(--accent-bg)"), css.Color("var(--fg-strong)")),
+						h.BindAttr("aria-selected", rx.Choose(selected, "true", "false")),
 						h.Click(func() {
 							m.SelectRow(rowID)
 						}),
 						h.Td(cellStyle, h.Int(rowID)),
 						h.Td(cellStyle, h.T(initial.Symbol)),
 						h.Td(cellStyle, h.T(initial.Side)),
-						h.Td(cellStyle, h.Data("cell", "price"), h.BindText(func(t *rx.Track) string {
-							return strconv.FormatFloat(item.Get(t).Price, 'f', 2, 64)
-						})),
-						h.Td(cellStyle, h.Data("cell", "size"), h.BindInt(func(t *rx.Track) int {
-							return item.Get(t).Size
-						})),
+						h.Td(cellStyle, h.Data("cell", "price"), h.Text(rx.View(row, gridRowPrice))),
+						h.Td(cellStyle, h.Data("cell", "size"), h.TextInt(rx.View(row, gridRowSize))),
 						h.Td(cellStyle, h.Float(initial.SpreadBps, 1)),
-						h.Td(cellStyle, h.Data("cell", "latency"), h.BindInt(func(t *rx.Track) int {
-							return item.Get(t).LatencyUs
-						})),
+						h.Td(cellStyle, h.Data("cell", "latency"), h.TextInt(rx.View(row, gridRowLatency))),
 						h.Td(cellStyle, h.T(initial.Status)),
 					)
 				}),
@@ -745,7 +729,7 @@ func renderIsolatedWidget(m *GridModel) h.Node {
 				),
 				h.P(
 					h.T("Batches processed: "),
-					h.BindInt(m.TickCount.Get),
+					h.TextInt(m.TickCount.Get),
 				),
 			)
 		}),
@@ -761,19 +745,18 @@ func renderInspectorDrawer(m *GridModel, phase rx.Read[anim.Phase]) h.Node {
 		h.H2(h.T("Row Inspector")),
 		h.Span(
 			badgeStyle,
-			h.BindText(func(t *rx.Track) string {
-				return "phase: " + phase.Get(t).String()
-			}),
+			h.T("phase: "),
+			h.Text(rx.View(phase.Get, anim.Phase.String)),
 		),
 		h.P(
 			h.T("Row ID: "),
-			h.BindInt(m.SelectedID.Get),
+			h.TextInt(m.SelectedID.Get),
 		),
 		h.P(
 			h.T("Details: "),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				id := m.SelectedID.Get(t)
-				row, ok := m.Rows.GetKey(t, id)
+				row, ok := m.Rows.Get(t, id)
 				if !ok {
 					return "Not in current filter"
 				}

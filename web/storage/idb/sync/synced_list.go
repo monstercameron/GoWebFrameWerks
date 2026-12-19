@@ -229,20 +229,20 @@ func (s *SyncedList[K, T]) List() *rx.KeyedList[K, T] {
 	return s.list
 }
 
-// Ready returns a reactive signal that turns true once initial IndexedDB load completes.
-func (s *SyncedList[K, T]) Ready() *rx.Signal[bool] {
+// IsReady reports whether the initial IndexedDB load has completed and subscribes t.
+func (s *SyncedList[K, T]) IsReady(t *rx.Track) bool {
 	if s == nil {
-		return nil
+		return false
 	}
-	return s.readySig
+	return s.readySig.Get(t)
 }
 
-// Err returns a reactive signal carrying the last persistence or sync error.
-func (s *SyncedList[K, T]) Err() *rx.Signal[error] {
+// Err returns the last persistence or sync error and subscribes t.
+func (s *SyncedList[K, T]) Err(t *rx.Track) error {
 	if s == nil {
 		return nil
 	}
-	return s.errSig
+	return s.errSig.Get(t)
 }
 
 // Put optimistically upserts item into List(), persists it to IndexedDB, and
@@ -709,7 +709,7 @@ func (s *SyncedList[K, T]) applyRemotePut(remote T, ts HLC, hasTS bool) {
 	}
 
 	resolved := remote
-	if local, exists := s.list.PeekKey(key); exists {
+	if local, exists := s.list.Peek(key); exists {
 		resolved = s.onConflict(local, remote)
 	}
 	s.upsertLocalList(key, resolved)
@@ -738,7 +738,7 @@ func (s *SyncedList[K, T]) applyRemotePutMany(remotes []T, ts HLC, hasTS bool) {
 	resolved := make([]T, len(allowed))
 	for i, remote := range allowed {
 		key := s.keyFn(remote)
-		if local, exists := s.list.PeekKey(key); exists {
+		if local, exists := s.list.Peek(key); exists {
 			resolved[i] = s.onConflict(local, remote)
 		} else {
 			resolved[i] = remote
@@ -840,7 +840,7 @@ func (s *SyncedList[K, T]) applyRemoteReplace(remotes []T, ts HLC, hasTS bool) {
 	resolvedRemotes := make([]T, 0, len(allowedRemotes))
 	for _, remote := range allowedRemotes {
 		key := s.keyFn(remote)
-		if local, exists := s.list.PeekKey(key); exists {
+		if local, exists := s.list.Peek(key); exists {
 			resolvedRemotes = append(resolvedRemotes, s.onConflict(local, remote))
 		} else {
 			resolvedRemotes = append(resolvedRemotes, remote)

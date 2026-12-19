@@ -69,39 +69,15 @@ func ExampleOn() {
 	// true true
 }
 
-func ExampleBindText() {
+func ExampleText() {
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()
 
 	msg := rx.New("Ready")
-	node := h.Span(h.BindText(msg.Get))
+	node := h.Span(h.Text(msg.Get))
 	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
 	// Output:
 	// <span><!--$0-->Ready<!--/0--></span>
-}
-
-func ExampleTextOf() {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
-
-	title := rx.New("Dashboard")
-	node := h.H1(h.TextOf(title))
-	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
-	// Output:
-	// <h1><!--$0-->Dashboard<!--/0--></h1>
-}
-
-func ExampleTextMap() {
-	type user struct{ Name string }
-
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
-
-	u := rx.New(user{Name: "Ada"})
-	node := h.Span(h.TextMap(u, func(v user) string { return v.Name }))
-	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
-	// Output:
-	// <span><!--$0-->Ada<!--/0--></span>
 }
 
 func ExampleBindValue() {
@@ -141,21 +117,6 @@ func ExampleIfElse() {
 	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
 	// Output:
 	// <div><!--$0--><span>Sign in</span><!--/0--></div>
-}
-
-func ExampleShow() {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
-
-	open := rx.New(true)
-	node := h.Div(
-		h.Show(open.Get, func(context.Context) h.Node {
-			return h.P(h.T("Visible"))
-		}),
-	)
-	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
-	// Output:
-	// <div><!--$0--><p>Visible</p><!--/0--></div>
 }
 
 func ExampleUnless() {
@@ -198,7 +159,7 @@ func ExampleForEach() {
 	tags := rx.NewKeyedList([]string{"go", "wasm"}, func(s string) string { return s })
 	node := h.Ul(
 		h.ForEach(tags, func(_ context.Context, item rx.Read[string]) h.Node {
-			return h.Li(h.TextOf(item))
+			return h.Li(h.Text(item.Get))
 		}),
 	)
 	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))
@@ -206,13 +167,13 @@ func ExampleForEach() {
 	// <ul><!--$0--><!--$0:K:go--><li><!--$0:K:go.0-->go<!--/0:K:go.0--></li><!--/0:K--><!--$0:K:wasm--><li><!--$0:K:wasm.0-->wasm<!--/0:K:wasm.0--></li><!--/0:K--><!--/0--></ul>
 }
 
-func ExampleEach() {
+func ExampleForValues() {
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()
 
 	items := rx.NewEqual([]string{"x", "y"}, func(a, b []string) bool { return false })
 	node := h.Ul(
-		h.Each(items.Get, func(_ context.Context, s string) h.Node {
+		h.ForValues(items.Get, func(_ context.Context, s string) h.Node {
 			return h.Li(h.T(s))
 		}),
 	)
@@ -230,7 +191,7 @@ func ExampleMaybe() {
 	current := rx.New[*user](&user{Name: "Grace"})
 	node := h.Div(
 		h.Maybe(current.Get, func(_ context.Context, u rx.Read[user]) h.Node {
-			return h.Span(h.TextMap(u, func(v user) string { return v.Name }))
+			return h.Span(h.Text(rx.View(u.Get, func(v user) string { return v.Name })))
 		}),
 	)
 	fmt.Println(app.RenderNodeSSR(ctx, node, nil, nil, nil))

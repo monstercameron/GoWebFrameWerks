@@ -158,9 +158,9 @@ func TaskBoard(ctx context.Context) h.Node {
 		tw.Class("flex flex-col gap-4 p-6 max-w-lg"),
 		h.P(
 			h.T("Count: "),
-			h.Span(h.BindInt(count.Get)),
+			h.Span(h.TextInt(count.Get)),
 			h.T(" (2x = "),
-			h.Span(h.BindInt(doubled.Get)),
+			h.Span(h.TextInt(doubled.Get)),
 			h.T(")"),
 		),
 		h.Button(
@@ -189,7 +189,7 @@ func TaskBoard(ctx context.Context) h.Node {
 				id := item.Peek().ID
 				return h.Li(
 					tw.Class("flex justify-between items-center"),
-					h.Span(h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
+					h.Span(h.Text(func(t *rx.Track) string { return item.Get(t).Title })),
 					h.Button(
 						h.Type("button"),
 						h.Click(func() { tasks.RemoveKey(id) }),

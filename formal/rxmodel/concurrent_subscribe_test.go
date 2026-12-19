@@ -82,7 +82,7 @@ func TestConcurrentSubscribeConvergenceAgainstModel(t *testing.T) {
 		})
 		rx.WatchSync(ctxB, func(tr *rx.Track) {
 			obsCrossMemo.Store(int64(memoB.Get(tr)))
-			obsSel.Store(sel.Is(tr, selTarget))
+			obsSel.Store(sel.IsSelected(tr, selTarget))
 		})
 
 		wg.Wait()

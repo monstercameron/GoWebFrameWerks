@@ -24,7 +24,7 @@ func TestHeadPerLocaleLayoutPageOverride(t *testing.T) {
 	bundle := newMultiLocaleBundle()
 	mux := router.New()
 	mux.Layout(func(ctx context.Context, _ *router.Context, outlet h.Node) h.Node {
-		loc := i18n.Locale(ctx).Peek()
+		loc := i18n.Locale(ctx)(rx.Untracked())
 		orgLD, _ := json.Marshal(map[string]string{
 			"@context": "https://schema.org",
 			"@type":    "Organization",
@@ -42,7 +42,7 @@ func TestHeadPerLocaleLayoutPageOverride(t *testing.T) {
 		)
 	}, func(r *router.Mux) {
 		r.Handle("/{locale}/guide", func(ctx context.Context, _ *router.Context) h.Node {
-			loc := i18n.Locale(ctx).Peek()
+			loc := i18n.Locale(ctx)(rx.Untracked())
 			artLD, _ := json.Marshal(map[string]string{
 				"@context": "https://schema.org",
 				"@type":    "Article",
@@ -151,7 +151,7 @@ func TestHeadEscapingPerLocaleXSSAndUnicode(t *testing.T) {
 
 	mux := router.New()
 	mux.Handle("/{locale}/xss", func(ctx context.Context, _ *router.Context) h.Node {
-		loc := i18n.Locale(ctx).Peek()
+		loc := i18n.Locale(ctx)(rx.Untracked())
 		ld, _ := json.Marshal(map[string]string{
 			"@context": "https://schema.org",
 			"name":     i18n.T(ctx, "ld"),

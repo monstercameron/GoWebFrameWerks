@@ -39,10 +39,10 @@ func TestCoverResourceThrowErrorAndTypedCodecAndPeek(t *testing.T) {
 		if fetched {
 			t.Fatal("typed codec boot hydration unexpectedly invoked fetcher")
 		}
-		if v, ok := resHydrated.Ready(rx.Untracked()); !ok || v != "hydrated" {
+		if v, ok := resHydrated.Data(rx.Untracked()); !ok || v != "hydrated" {
 			t.Fatalf("Ready() = (%q, %v), want (\"hydrated\", true)", v, ok)
 		}
-		if v, ok := resHydrated.Peek(); !ok || v != "hydrated" {
+		if v, ok := resHydrated.PeekData(); !ok || v != "hydrated" {
 			t.Fatalf("Peek() = (%q, %v), want (\"hydrated\", true)", v, ok)
 		}
 
@@ -54,10 +54,10 @@ func TestCoverResourceThrowErrorAndTypedCodecAndPeek(t *testing.T) {
 			return "", wantErr
 		}, rx.WithThrowError[string]())
 
-		if v, ok := resErr.Ready(rx.Untracked()); ok || v != "" {
+		if v, ok := resErr.Data(rx.Untracked()); ok || v != "" {
 			t.Fatalf("pending Ready() = (%q, %v), want (\"\", false)", v, ok)
 		}
-		if v, ok := resErr.Peek(); ok || v != "" {
+		if v, ok := resErr.PeekData(); ok || v != "" {
 			t.Fatalf("pending Peek() = (%q, %v), want (\"\", false)", v, ok)
 		}
 		synctest.Wait()
@@ -80,7 +80,7 @@ func TestCoverResourceThrowErrorAndTypedCodecAndPeek(t *testing.T) {
 		resCancel.Cancel()
 		close(gate)
 		synctest.Wait()
-		if v, ok := resCancel.Peek(); ok || v != "" {
+		if v, ok := resCancel.PeekData(); ok || v != "" {
 			t.Fatalf("cancelled resource Peek() = (%q, %v), want (\"\", false)", v, ok)
 		}
 		assertNoGoroutineLeaks(t)
@@ -122,7 +122,7 @@ func TestCoverActionErrorsPanicsAndQueueCancellation(t *testing.T) {
 				if got := act.Err(rx.Untracked()); !errors.Is(got, boom) {
 					t.Fatalf("act.Err() = %v, want wrapping %v", got, boom)
 				}
-				if act.Pending(rx.Untracked()) {
+				if act.IsPending(rx.Untracked()) {
 					t.Fatalf("act.Pending() = true after panic, want false")
 				}
 				assertNoGoroutineLeaks(t)
@@ -170,18 +170,15 @@ func TestCoverTimersDebouncerThrottlerAndMapHelpers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// MapRead and MapGetter including nil guards.
 		sig := rx.New(3)
-		mapped := rx.MapRead(sig, func(v int) int { return v * 5 })
+		mapped := rx.View(sig.Get, func(v int) int { return v * 5 })
 		if got, want := mapped(rx.Untracked()), 15; got != want {
 			t.Fatalf("MapRead = %d, want %d", got, want)
 		}
-		if got := rx.MapRead[int, int](nil, func(v int) int { return v })(rx.Untracked()); got != 0 {
-			t.Fatalf("MapRead(nil) = %d, want 0", got)
-		}
-		chained := rx.MapGetter(mapped, func(v int) int { return v + 1 })
+		chained := rx.View(mapped, func(v int) int { return v + 1 })
 		if got, want := chained(rx.Untracked()), 16; got != want {
 			t.Fatalf("MapGetter = %d, want %d", got, want)
 		}
-		if got := rx.MapGetter[int, int](nil, func(v int) int { return v })(rx.Untracked()); got != 0 {
+		if got := rx.View[int, int](nil, func(v int) int { return v })(rx.Untracked()); got != 0 {
 			t.Fatalf("MapGetter(nil) = %d, want 0", got)
 		}
 
@@ -316,7 +313,7 @@ func TestCoverControllersLifecycleAndPanic(t *testing.T) {
 		nilTask.Cancel()
 		nilTask.Disconnect()
 		nilTask.Run()
-		if nilTask.Value(rx.Untracked()) != "" || nilTask.Loading(rx.Untracked()) || nilTask.Err(rx.Untracked()) != nil {
+		if nilTask.Get(rx.Untracked()) != "" || nilTask.IsLoading(rx.Untracked()) || nilTask.Err(rx.Untracked()) != nil {
 			t.Fatal("nil AsyncTaskController returned non-zero state")
 		}
 
@@ -331,8 +328,8 @@ func TestCoverControllersLifecycleAndPanic(t *testing.T) {
 		if code, ok := errcode.CodeOf(reported); !ok || code != errcode.ConcPanic {
 			t.Fatalf("task panic errcode = (%s, %v), want (%s, true)", code, ok, errcode.ConcPanic)
 		}
-		if task.Loading(rx.Untracked()) || !errors.Is(task.Err(rx.Untracked()), boom) {
-			t.Fatalf("after panic: loading=%v err=%v", task.Loading(rx.Untracked()), task.Err(rx.Untracked()))
+		if task.IsLoading(rx.Untracked()) || !errors.Is(task.Err(rx.Untracked()), boom) {
+			t.Fatalf("after panic: loading=%v err=%v", task.IsLoading(rx.Untracked()), task.Err(rx.Untracked()))
 		}
 
 		// Cancel suppresses in-flight result.
@@ -349,8 +346,8 @@ func TestCoverControllersLifecycleAndPanic(t *testing.T) {
 		slow.Cancel()
 		close(gate)
 		synctest.Wait()
-		if slow.Value(rx.Untracked()) != "" || slow.Loading(rx.Untracked()) {
-			t.Fatalf("cancelled task state = (val=%q, loading=%v), want (\"\", false)", slow.Value(rx.Untracked()), slow.Loading(rx.Untracked()))
+		if slow.Get(rx.Untracked()) != "" || slow.IsLoading(rx.Untracked()) {
+			t.Fatalf("cancelled task state = (val=%q, loading=%v), want (\"\", false)", slow.Get(rx.Untracked()), slow.IsLoading(rx.Untracked()))
 		}
 
 		// UseController without Owner cancels via context.
@@ -374,7 +371,7 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		if rx.WithTransitions(nil) != nil {
 			t.Fatal("WithTransitions(nil) != nil")
 		}
-		if rx.IsPending(nil).Peek() {
+		if rx.TransitionPending(nil)(rx.Untracked()) {
 			t.Fatal("IsPending(nil) = true, want false")
 		}
 
@@ -452,10 +449,10 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 			order = append(order, "second")
 			b.Set(20)
 		})
-		if !rx.IsPending(isoCtx).Peek() {
+		if !rx.TransitionPending(isoCtx)(rx.Untracked()) {
 			t.Fatal("IsPending(isoCtx) = false with queued transitions, want true")
 		}
-		if rx.IsPending(ctx).Peek() {
+		if rx.TransitionPending(ctx)(rx.Untracked()) {
 			t.Fatal("parent IsPending(ctx) = true for isolated WithTransitions scope, want false")
 		}
 		close(gate)
@@ -466,7 +463,7 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		if len(seen) != 2 || seen[0] != 0 || seen[1] != 30 {
 			t.Fatalf("plain Transition batching observed = %v, want [0 30]", seen)
 		}
-		if rx.IsPending(isoCtx).Peek() {
+		if rx.TransitionPending(isoCtx)(rx.Untracked()) {
 			t.Fatal("IsPending(isoCtx) = true after transitions completed, want false")
 		}
 
@@ -510,7 +507,7 @@ func TestCoverTransitionSupersessionAndNoOwner(t *testing.T) {
 		dispOwner.Dispose()
 		close(gate3)
 		synctest.Wait()
-		if rx.IsPending(dispCtx).Peek() {
+		if rx.TransitionPending(dispCtx)(rx.Untracked()) {
 			t.Fatal("IsPending(dispCtx) = true after Dispose, want false")
 		}
 		assertNoGoroutineLeaks(t)
@@ -545,7 +542,7 @@ func TestCoverAutoSaveFlushSaveNowAndContextCancel(t *testing.T) {
 		release := make(chan struct{})
 		first := true
 
-		ctrl := rx.AutoSave(rootCtx, val.Get, func(sctx context.Context, v string) error {
+		ctrl := rx.AutoSave(rootCtx, val.Get, 100*time.Millisecond, func(sctx context.Context, v string) error {
 			if first {
 				first = false
 				close(entered)
@@ -557,7 +554,7 @@ func TestCoverAutoSaveFlushSaveNowAndContextCancel(t *testing.T) {
 			}
 			saved = append(saved, v)
 			return nil
-		}, 100*time.Millisecond)
+		})
 
 		// Idle Flush is a no-op.
 		ctrl.Flush()

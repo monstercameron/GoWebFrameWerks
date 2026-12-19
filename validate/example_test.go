@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/validate"
 )
 
@@ -52,10 +53,10 @@ func ExampleNewForm() {
 
 	form := validate.NewForm(context.Background(), signup{}, schema)
 	form.SetField("email", "bad")
-	fmt.Println(form.Validate(), form.FieldError("email").Peek())
+	fmt.Println(form.Validate(), form.FieldError(rx.Untracked(), "email"))
 
 	form.SetField("email", "ada@example.com")
-	fmt.Println(form.Validate(), form.FieldError("email").Peek())
+	fmt.Println(form.Validate(), form.FieldError(rx.Untracked(), "email"))
 	// Output:
 	// false invalid email
 	// true

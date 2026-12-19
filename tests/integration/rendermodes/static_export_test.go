@@ -53,7 +53,7 @@ func TestStaticPrerenderRouteTableToTempDir(t *testing.T) {
 	})
 	mux.Handle("/blog/{slug}", func(ctx context.Context, rc *router.Context) h.Node {
 		rx.OnCleanup(ctx, func() { cleanedCount.Add(1) })
-		slug := rc.PathValue("slug")
+		slug := rc.PeekPathValue("slug")
 		return h.Main(
 			head.Title("Post: "+slug),
 			h.Article(h.H1(h.T(slug))),

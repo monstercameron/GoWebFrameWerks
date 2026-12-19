@@ -7,10 +7,10 @@ type optimisticPatch[P any] struct {
 	payload P
 }
 
-// OptimisticValue projects an authoritative base Read[T] through a sequence of
+// OptimisticValue projects an authoritative base Getter[T] through a sequence of
 // in-flight optimistic patches P applied in insertion order.
 type OptimisticValue[T any, P any] struct {
-	base      Read[T]
+	base      Getter[T]
 	apply     func(current T, pending P) T
 	eq        func(a, b T) bool
 	owner     *Owner
@@ -33,14 +33,14 @@ var _ Read[int] = (*OptimisticValue[int, int])(nil)
 
 // Optimistic creates an OptimisticValue that reads base and folds active
 // pending patches P in insertion order via apply.
-func Optimistic[T any, P any](ctx context.Context, base Read[T], apply func(current T, pending P) T) *OptimisticValue[T, P] {
+func Optimistic[T any, P any](ctx context.Context, base Getter[T], apply func(current T, pending P) T) *OptimisticValue[T, P] {
 	return OptimisticEqual(ctx, base, nil, apply)
 }
 
 // OptimisticEqual creates an OptimisticValue with a custom equality predicate
 // eq used to suppress redundant downstream updates when the folded value matches
 // the previous result.
-func OptimisticEqual[T any, P any](ctx context.Context, base Read[T], eq func(a, b T) bool, apply func(current T, pending P) T) *OptimisticValue[T, P] {
+func OptimisticEqual[T any, P any](ctx context.Context, base Getter[T], eq func(a, b T) bool, apply func(current T, pending P) T) *OptimisticValue[T, P] {
 	owner, hasOwner := OwnerFromContext(ctx)
 	var rt *Runtime
 	if hasOwner && owner != nil {
@@ -70,7 +70,7 @@ func OptimisticEqual[T any, P any](ctx context.Context, base Read[T], eq func(a,
 func (o *OptimisticValue[T, P]) eval(t *Track) T {
 	var cur T
 	if o.base != nil {
-		cur = o.base.Get(t)
+		cur = o.base(t)
 	}
 	o.verSig.Get(t)
 
@@ -233,8 +233,8 @@ func (o *OptimisticValue[T, P]) Add(pending P) (commit func(), rollback func()) 
 	return remove, remove
 }
 
-// Pending reports whether any optimistic patch is currently active and tracks t.
-func (o *OptimisticValue[T, P]) Pending(t *Track) bool {
+// IsPending reports whether any optimistic patch is currently active and tracks t.
+func (o *OptimisticValue[T, P]) IsPending(t *Track) bool {
 	if o == nil {
 		return false
 	}

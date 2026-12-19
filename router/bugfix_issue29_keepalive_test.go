@@ -20,7 +20,7 @@ func bugfixIssue29ParamRenders(t *testing.T, routeOpts ...router.RouteOption) (r
 	m := router.New(router.WithKeepAliveCache())
 	m.Handle("/items/{id}", func(_ context.Context, rc *router.Context) h.Node {
 		renders++
-		lastID = rc.PathValue("id")
+		lastID = rc.PeekPathValue("id")
 		return h.Div(h.T("item " + lastID))
 	}, routeOpts...)
 	m.Handle("/other", func(context.Context, *router.Context) h.Node {

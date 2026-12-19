@@ -87,7 +87,7 @@ func homePage(ctx context.Context, _ *router.Context, bootPayload rx.Read[string
 		h.H1(h.ID("home-title"), h.T("E2E Integration Suite")),
 		h.Div(
 			h.ID("counter-section"),
-			h.Span(h.ID("count-val"), h.BindText(func(t *rx.Track) string {
+			h.Span(h.ID("count-val"), h.Text(func(t *rx.Track) string {
 				return strconv.Itoa(count.Get(t))
 			})),
 			h.Button(
@@ -111,25 +111,25 @@ func homePage(ctx context.Context, _ *router.Context, bootPayload rx.Read[string
 					inputSig.Set(ev.Value())
 				}),
 			),
-			h.Span(h.ID("input-mirror"), h.BindText(inputSig.Get)),
+			h.Span(h.ID("input-mirror"), h.Text(inputSig.Get)),
 		),
 		h.Div(
 			h.ID("security-section"),
 			h.A(h.ID("xss-link"), h.Href("javascript:alert(1)"), h.T("Blocked JS Link")),
-			h.Span(h.ID("boot-xss-echo"), h.BindText(func(t *rx.Track) string {
+			h.Span(h.ID("boot-xss-echo"), h.Text(func(t *rx.Track) string {
 				return bootPayload.Get(t)
 			})),
 		),
 		h.Div(
 			h.ID("i18n-box"),
 			h.BindAttr("dir", i18n.BindDir(ctx)),
-			h.H2(h.ID("i18n-greeting"), h.BindText(i18n.BindT(ctx, "greeting", i18n.Str("name", "World")))),
+			h.H2(h.ID("i18n-greeting"), h.Text(i18n.BindT(ctx, "greeting", i18n.Str("name", "World")))),
 			h.Button(
 				h.ID("lang-btn"),
 				h.Type("button"),
-				h.BindText(i18n.BindT(ctx, "switch_lang")),
+				h.Text(i18n.BindT(ctx, "switch_lang")),
 				h.Click(func() {
-					if i18n.Locale(ctx).Peek() == "en" {
+					if i18n.Locale(ctx)(rx.Untracked()) == "en" {
 						i18n.SetLocale(ctx, "ar")
 					} else {
 						i18n.SetLocale(ctx, "en")
@@ -157,7 +157,7 @@ func streamPage(ctx context.Context, _ *router.Context) h.Node {
 			h.Div(h.ID("stream-fallback"), h.T("Loading stream...")),
 			func(ctx context.Context) h.Node {
 				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Div(h.ID("stream-resolved"), h.BindText(v.Get))
+					return h.Div(h.ID("stream-resolved"), h.Text(v.Get))
 				})
 			},
 		),
@@ -193,8 +193,8 @@ func parallelPage(ctx context.Context, _ *router.Context) h.Node {
 				})
 			}),
 		),
-		h.Span(h.ID("worker-status"), h.BindText(status.Get)),
-		h.Span(h.ID("worker-result"), h.BindText(result.Get)),
+		h.Span(h.ID("worker-status"), h.Text(status.Get)),
+		h.Span(h.ID("worker-result"), h.Text(result.Get)),
 	)
 }
 
@@ -233,14 +233,14 @@ func stressPage(ctx context.Context, _ *router.Context) h.Node {
 				})
 			}),
 		),
-		h.Span(h.ID("stress-status"), h.BindText(status.Get)),
-		h.Span(h.ID("stress-cycles"), h.BindText(func(t *rx.Track) string {
+		h.Span(h.ID("stress-status"), h.Text(status.Get)),
+		h.Span(h.ID("stress-cycles"), h.Text(func(t *rx.Track) string {
 			return strconv.Itoa(cycles.Get(t))
 		})),
-		h.Span(h.ID("stress-mounts"), h.BindText(func(t *rx.Track) string {
+		h.Span(h.ID("stress-mounts"), h.Text(func(t *rx.Track) string {
 			return strconv.Itoa(mounts.Get(t))
 		})),
-		h.Span(h.ID("stress-cleanups"), h.BindText(func(t *rx.Track) string {
+		h.Span(h.ID("stress-cleanups"), h.Text(func(t *rx.Track) string {
 			return strconv.Itoa(cleanups.Get(t))
 		})),
 		h.If(show.Get, func(ifCtx context.Context) h.Node {
@@ -288,6 +288,6 @@ func coiPage(ctx context.Context, _ *router.Context) h.Node {
 				status.Set("sab:" + string(buf))
 			}),
 		),
-		h.Span(h.ID("coi-status"), h.BindText(status.Get)),
+		h.Span(h.ID("coi-status"), h.Text(status.Get)),
 	)
 }

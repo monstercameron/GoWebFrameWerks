@@ -16,10 +16,10 @@ func TestUnitSelectorInternalUntrackedAndMemoFresh(t *testing.T) {
 	sel := NewSelector(ctx, selected.Get)
 
 	// Untracked Is must not allocate an entry in sel.subs.
-	if !sel.Is(Untracked(), 1) {
+	if !sel.IsSelected(Untracked(), 1) {
 		t.Fatal("got false, want true")
 	}
-	if sel.Is(Untracked(), 99) {
+	if sel.IsSelected(Untracked(), 99) {
 		t.Fatal("got true, want false")
 	}
 	sel.mu.RLock()
@@ -31,7 +31,7 @@ func TestUnitSelectorInternalUntrackedAndMemoFresh(t *testing.T) {
 
 	// Selector consumed through a Memo exercises sourceVersion and ensureFreshLocked.
 	m := NewMemo(ctx, func(tr *Track) bool {
-		return sel.Is(tr, 2)
+		return sel.IsSelected(tr, 2)
 	})
 	var seen []bool
 	WatchSync(ctx, func(tr *Track) {

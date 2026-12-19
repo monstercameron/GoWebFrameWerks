@@ -858,28 +858,28 @@ func (f *Form[T]) AddAsyncRule(field string, debounce time.Duration, rule AsyncR
 	av.RegisterWithDebounce(field, debounce, rule)
 }
 
-// Validating returns a reactive Getter[bool] reporting whether field currently
+// validatingGetter returns a reactive Getter[bool] reporting whether field currently
 // has a pending or in-flight async validation check.
-func (f *Form[T]) Validating(field string) rx.Getter[bool] {
+func (f *Form[T]) validatingGetter(field string) rx.Getter[bool] {
 	if f == nil {
 		return func(*rx.Track) bool { return false }
 	}
 	f.mu.Lock()
 	av := f.ensureAsyncLocked()
 	f.mu.Unlock()
-	return av.Validating(field)
+	return rx.At(av.IsValidating, field)
 }
 
-// AnyValidating returns a reactive Getter[bool] reporting whether any field in
+// anyValidatingGetter returns a reactive Getter[bool] reporting whether any field in
 // the form currently has a pending or in-flight async validation check.
-func (f *Form[T]) AnyValidating() rx.Getter[bool] {
+func (f *Form[T]) anyValidatingGetter() rx.Getter[bool] {
 	if f == nil {
 		return func(*rx.Track) bool { return false }
 	}
 	f.mu.Lock()
 	av := f.ensureAsyncLocked()
 	f.mu.Unlock()
-	return av.AnyValidating()
+	return av.IsAnyValidating
 }
 
 // ValidateFieldAsync manually triggers async validation for field using its
@@ -937,19 +937,24 @@ func (f *Form[T]) unmappedLocked(name string) *rx.Signal[string] {
 	return sig
 }
 
-// FieldValue returns the reactive string value signal for name.
-func (f *Form[T]) FieldValue(name string) rx.Read[string] {
+// fieldValueRead returns the reactive string value signal for name.
+func (f *Form[T]) fieldValueRead(name string) rx.Read[string] {
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(name)
 	f.mu.Unlock()
 	return fs.value
 }
 
-// FieldError returns the reactive error message signal for name.
+// FieldValue returns the reactive string value signal for name.
+func (f *Form[T]) FieldValue(t *rx.Track, name string) string {
+	return f.fieldValueRead(name).Get(t)
+}
+
+// fieldErrorRead returns the reactive error message signal for name.
 //
 // For a name that is not a field, it returns the signal that ApplyRPCError
 // writes, without adding a field to the form.
-func (f *Form[T]) FieldError(name string) rx.Read[string] {
+func (f *Form[T]) fieldErrorRead(name string) rx.Read[string] {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if fs, ok := f.fields[name]; ok {
@@ -958,12 +963,25 @@ func (f *Form[T]) FieldError(name string) rx.Read[string] {
 	return f.unmappedLocked(name)
 }
 
-// FieldTouched returns the reactive touched-state signal for name.
-func (f *Form[T]) FieldTouched(name string) rx.Read[bool] {
+// FieldError returns the reactive error message signal for name.
+//
+// For a name that is not a field, it returns the signal that ApplyRPCError
+// writes, without adding a field to the form.
+func (f *Form[T]) FieldError(t *rx.Track, name string) string {
+	return f.fieldErrorRead(name).Get(t)
+}
+
+// fieldTouchedRead returns the reactive touched-state signal for name.
+func (f *Form[T]) fieldTouchedRead(name string) rx.Read[bool] {
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(name)
 	f.mu.Unlock()
 	return fs.touched
+}
+
+// IsFieldTouched returns the reactive touched-state signal for name.
+func (f *Form[T]) IsFieldTouched(t *rx.Track, name string) bool {
+	return f.fieldTouchedRead(name).Get(t)
 }
 
 // SetField updates the field's value signal and marks it as modified. If an
@@ -995,8 +1013,8 @@ func (f *Form[T]) TouchField(name string) {
 	fs.touched.Set(true)
 }
 
-// Valid returns whether the form currently has zero validation errors.
-func (f *Form[T]) Valid(t *rx.Track) bool {
+// IsValid returns whether the form currently has zero validation errors.
+func (f *Form[T]) IsValid(t *rx.Track) bool {
 	return f.valid.Get(t)
 }
 

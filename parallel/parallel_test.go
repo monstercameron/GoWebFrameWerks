@@ -408,7 +408,7 @@ func TestTaskResourceAndInterceptor(t *testing.T) {
 
 	readyCh := make(chan int, 4)
 	rx.WatchSync(rootCtx, func(tr *rx.Track) {
-		if v, ok := res.Ready(tr); ok {
+		if v, ok := res.Data(tr); ok {
 			readyCh <- v
 		}
 	})
@@ -1030,8 +1030,8 @@ func TestPoolDiagnosticsWorkerCountAndFallbackReason(t *testing.T) {
 	if nilPool.WorkerCount() != 0 {
 		t.Fatalf("nil Pool.WorkerCount() = %d, want 0", nilPool.WorkerCount())
 	}
-	if nilPool.UsingWebWorkers() {
-		t.Fatal("nil Pool.UsingWebWorkers() = true, want false")
+	if nilPool.IsUsingWebWorkers() {
+		t.Fatal("nil Pool.IsUsingWebWorkers() = true, want false")
 	}
 
 	reg := NewRegistry()
@@ -1040,8 +1040,8 @@ func TestPoolDiagnosticsWorkerCountAndFallbackReason(t *testing.T) {
 	})
 
 	warm := NewPool(reg, WithMaxWorkers(4), WithWarmWorkers(2))
-	if warm.UsingWebWorkers() {
-		t.Fatal("UsingWebWorkers() = true, want false outside browser worker loader")
+	if warm.IsUsingWebWorkers() {
+		t.Fatal("IsUsingWebWorkers() = true, want false outside browser worker loader")
 	}
 	wantReason := "native"
 	wantWarm := 2
@@ -1220,7 +1220,7 @@ func TestWithMinWorkersClampingAndSizing(t *testing.T) {
 	pool := NewPool(reg, WithMinWorkers(2))
 	defer func() { _ = pool.Close() }()
 	wantWorkers := 2
-	if runtime.GOOS == "js" && !pool.UsingWebWorkers() {
+	if runtime.GOOS == "js" && !pool.IsUsingWebWorkers() {
 		wantWorkers = 0
 	}
 	if pool.maxWorkers < 2 || pool.warmWorkers < 2 {
@@ -1239,30 +1239,30 @@ func TestWithMinWorkersClampingAndSizing(t *testing.T) {
 func TestPoolFallbackActiveSignalAndWarning(t *testing.T) {
 	// Nil pool reports fallback active both imperatively and reactively.
 	var nilPool *Pool
-	if !nilPool.FallbackActive() {
-		t.Fatal("nil Pool.FallbackActive() = false, want true")
+	if !nilPool.IsFallbackActive() {
+		t.Fatal("nil Pool.IsFallbackActive() = false, want true")
 	}
-	if !nilPool.FallbackSignal()(rx.Untracked()) {
+	if !nilPool.IsFallback(rx.Untracked()) {
 		t.Fatal("nil Pool.FallbackSignal() = false, want true")
 	}
 	if nilPool.Size() != 0 {
 		t.Fatalf("nil Pool.Size() = %d, want 0", nilPool.Size())
 	}
 
-	// Native OS-thread pool reports FallbackActive() == false with Size() == 1;
-	// js/wasm without browser Web Workers reports FallbackActive() == true with Size() == 0.
+	// Native OS-thread pool reports IsFallbackActive() == false with Size() == 1;
+	// js/wasm without browser Web Workers reports IsFallbackActive() == true with Size() == 0.
 	reg := NewRegistry()
 	pool := NewPool(reg, WithMaxWorkers(2), WithWarmWorkers(1))
 	defer func() { _ = pool.Close() }()
-	wantFallback := runtime.GOOS == "js" && !pool.UsingWebWorkers()
+	wantFallback := runtime.GOOS == "js" && !pool.IsUsingWebWorkers()
 	wantSize := 1
 	if wantFallback {
 		wantSize = 0
 	}
-	if got := pool.FallbackActive(); got != wantFallback {
-		t.Fatalf("Pool.FallbackActive() = %v, want %v", got, wantFallback)
+	if got := pool.IsFallbackActive(); got != wantFallback {
+		t.Fatalf("Pool.IsFallbackActive() = %v, want %v", got, wantFallback)
 	}
-	if got := pool.FallbackSignal()(rx.Untracked()); got != wantFallback {
+	if got := pool.IsFallback(rx.Untracked()); got != wantFallback {
 		t.Fatalf("Pool.FallbackSignal() = %v, want %v", got, wantFallback)
 	}
 	if got := pool.Size(); got != wantSize {
@@ -1274,7 +1274,7 @@ func TestPoolFallbackActiveSignalAndWarning(t *testing.T) {
 	defer owner.Dispose()
 	var observed []bool
 	rx.WatchSync(rootCtx, func(tr *rx.Track) {
-		observed = append(observed, pool.FallbackSignal()(tr))
+		observed = append(observed, pool.IsFallback(tr))
 	})
 	if len(observed) != 1 || observed[0] != wantFallback {
 		t.Fatalf("observed fallback signal = %v, want [%v]", observed, wantFallback)

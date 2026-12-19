@@ -31,7 +31,7 @@ func NewClientController() *ClientController {
 	return &ClientController{supported: true}
 }
 
-// WithClientController attaches c to ctx for native Subscribe, GetSubscription,
+// WithClientController attaches c to ctx for native Subscribe, Subscription,
 // and Unsubscribe calls.
 func WithClientController(ctx context.Context, c *ClientController) context.Context {
 	if ctx == nil {
@@ -134,9 +134,9 @@ func Subscribe(ctx context.Context, vapidPublicKeyBase64URL string) (*PushSubscr
 	return &cp, nil
 }
 
-// GetSubscription returns the active PushSubscription from the native
+// Subscription returns the active PushSubscription from the native
 // ClientController attached to ctx, or ErrPushUnsupported when unavailable.
-func GetSubscription(ctx context.Context) (*PushSubscription, error) {
+func Subscription(ctx context.Context) (*PushSubscription, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

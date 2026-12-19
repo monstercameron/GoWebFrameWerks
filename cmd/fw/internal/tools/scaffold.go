@@ -14,7 +14,7 @@ import (
 const (
 	// FrameworkModuleVersion is the pinned GoWebFrameWerks module version
 	// written into scaffolded project go.mod files.
-	FrameworkModuleVersion = "v1.5.20"
+	FrameworkModuleVersion = "v1.6.0"
 	// TemplateDefault scaffolds the minimal SSR + Wasm counter starter project.
 	TemplateDefault = "default"
 	// TemplateLocalFirst scaffolds a zero-dependency local-first CRUD app using
@@ -171,7 +171,7 @@ func HomePage(_ context.Context, _ *router.Context) h.Node {
 	count := rx.New(0)
 	return h.Main(
 		h.H1(h.T("GoWebFrameWerks")),
-		h.P(h.BindText(func(t *rx.Track) string {
+		h.P(h.Text(func(t *rx.Track) string {
 			return "Count: " + strconv.Itoa(count.Get(t))
 		})),
 		h.Button(

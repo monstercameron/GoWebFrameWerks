@@ -373,7 +373,7 @@ func (j *journal) initDB(bgCtx context.Context) {
 
 	var persisted []Note
 	readErr := db.ReadTx(bgCtx, []string{notesStore}, func(tx *idb.Tx) error {
-		idb.Then(tx, idb.GetAll[Note](tx, notesStore, noteCodec), func(all []Note) error {
+		idb.Then(tx, idb.All[Note](tx, notesStore, noteCodec), func(all []Note) error {
 			persisted = all
 			return nil
 		})

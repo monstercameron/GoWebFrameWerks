@@ -19,8 +19,8 @@ func TestCommandHistoryExecuteRecordUndoRedo(t *testing.T) {
 
 	h := rx.NewCommandHistory(ctx)
 
-	if h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("initial CanUndo=%v CanRedo=%v, want false, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("initial CanUndo=%v CanRedo=%v, want false, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 	if h.UndoLen() != 0 || h.RedoLen() != 0 || h.LastLabel() != "" {
 		t.Fatalf("initial UndoLen=%d RedoLen=%d LastLabel=%q, want 0, 0, \"\"", h.UndoLen(), h.RedoLen(), h.LastLabel())
@@ -41,8 +41,8 @@ func TestCommandHistoryExecuteRecordUndoRedo(t *testing.T) {
 	if h.UndoLen() != 1 || h.RedoLen() != 0 || h.LastLabel() != "add 5" {
 		t.Fatalf("after Execute UndoLen=%d RedoLen=%d LastLabel=%q", h.UndoLen(), h.RedoLen(), h.LastLabel())
 	}
-	if !h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("CanUndo=%v CanRedo=%v, want true, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if !h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("CanUndo=%v CanRedo=%v, want true, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 
 	// Record does NOT invoke Do, only records the already-applied edit.
@@ -70,8 +70,8 @@ func TestCommandHistoryExecuteRecordUndoRedo(t *testing.T) {
 	if val != 5 || h.UndoLen() != 1 || h.RedoLen() != 1 || h.LastLabel() != "add 5" {
 		t.Fatalf("after first Undo: val=%d UndoLen=%d RedoLen=%d LastLabel=%q", val, h.UndoLen(), h.RedoLen(), h.LastLabel())
 	}
-	if !h.CanUndo()(rx.Untracked()) || !h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("CanUndo=%v CanRedo=%v, want true, true", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if !h.CanUndo(rx.Untracked()) || !h.CanRedo(rx.Untracked()) {
+		t.Fatalf("CanUndo=%v CanRedo=%v, want true, true", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 
 	// Undo "add 5"
@@ -81,8 +81,8 @@ func TestCommandHistoryExecuteRecordUndoRedo(t *testing.T) {
 	if val != 0 || h.UndoLen() != 0 || h.RedoLen() != 2 || h.LastLabel() != "" {
 		t.Fatalf("after second Undo: val=%d UndoLen=%d RedoLen=%d LastLabel=%q", val, h.UndoLen(), h.RedoLen(), h.LastLabel())
 	}
-	if h.CanUndo()(rx.Untracked()) || !h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("CanUndo=%v CanRedo=%v, want false, true", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || !h.CanRedo(rx.Untracked()) {
+		t.Fatalf("CanUndo=%v CanRedo=%v, want false, true", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 	if h.Undo() {
 		t.Fatalf("third Undo should return false")
@@ -169,8 +169,8 @@ func TestCommandHistoryBranchTruncationAndMaxHistory(t *testing.T) {
 		t.Fatalf("RedoLen = %d, want 3", h.RedoLen())
 	}
 	h.Record(rx.Command{Label: "branch"})
-	if h.RedoLen() != 0 || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("redo stack not cleared on Record: RedoLen=%d CanRedo=%v", h.RedoLen(), h.CanRedo()(rx.Untracked()))
+	if h.RedoLen() != 0 || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("redo stack not cleared on Record: RedoLen=%d CanRedo=%v", h.RedoLen(), h.CanRedo(rx.Untracked()))
 	}
 	if h.UndoLen() != 1 || h.LastLabel() != "branch" {
 		t.Fatalf("after branch Record: UndoLen=%d LastLabel=%q", h.UndoLen(), h.LastLabel())
@@ -188,7 +188,7 @@ func TestCommandHistoryBatch(t *testing.T) {
 	var log []string
 	// Empty Batch pushes nothing.
 	h.Batch("empty", func() {})
-	if h.UndoLen() != 0 || h.CanUndo()(rx.Untracked()) || h.LastLabel() != "" {
+	if h.UndoLen() != 0 || h.CanUndo(rx.Untracked()) || h.LastLabel() != "" {
 		t.Fatalf("empty Batch pushed an entry: UndoLen=%d LastLabel=%q", h.UndoLen(), h.LastLabel())
 	}
 
@@ -285,11 +285,11 @@ func TestCommandHistoryKeyedListPatchAndGlitchFreeSignals(t *testing.T) {
 	}
 	var seen []view
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		r, _ := list.GetKey(tr, 1)
+		r, _ := list.Get(tr, 1)
 		seen = append(seen, view{
 			score:   r.Score,
-			canUndo: h.CanUndo()(tr),
-			canRedo: h.CanRedo()(tr),
+			canUndo: h.CanUndo(tr),
+			canRedo: h.CanRedo(tr),
 		})
 	})
 
@@ -332,8 +332,8 @@ func TestCommandHistoryReentrancy(t *testing.T) {
 	watcherRuns := 0
 	rx.WatchSync(ctx, func(tr *rx.Track) {
 		_ = sig.Get(tr)
-		_ = h.CanUndo()(tr)
-		_ = h.CanRedo()(tr)
+		_ = h.CanUndo(tr)
+		_ = h.CanRedo(tr)
 		// Reading CommandHistory inside reactive watcher must never deadlock.
 		_ = h.UndoLen()
 		_ = h.RedoLen()
@@ -412,8 +412,8 @@ func TestCommandHistoryClearOwnerCleanupNilAndOwnerless(t *testing.T) {
 	if h.UndoLen() != 0 || h.RedoLen() != 0 || h.LastLabel() != "" {
 		t.Fatalf("after Clear: UndoLen=%d RedoLen=%d LastLabel=%q", h.UndoLen(), h.RedoLen(), h.LastLabel())
 	}
-	if h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("after Clear: CanUndo=%v CanRedo=%v, want false, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("after Clear: CanUndo=%v CanRedo=%v, want false, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 	// Second Clear is a safe no-op.
 	h.Clear()
@@ -427,8 +427,8 @@ func TestCommandHistoryClearOwnerCleanupNilAndOwnerless(t *testing.T) {
 	if h.UndoLen() != 0 || h.RedoLen() != 0 || h.LastLabel() != "" {
 		t.Fatalf("after owner.Dispose: UndoLen=%d RedoLen=%d LastLabel=%q", h.UndoLen(), h.RedoLen(), h.LastLabel())
 	}
-	if h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("after owner.Dispose: CanUndo=%v CanRedo=%v, want false, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("after owner.Dispose: CanUndo=%v CanRedo=%v, want false, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 
 	// Ownerless contexts work safely.
@@ -460,7 +460,7 @@ func TestCommandHistoryClearOwnerCleanupNilAndOwnerless(t *testing.T) {
 	if nilH.MaxHistory() != 0 || nilH.DroppedCount() != 0 {
 		t.Fatalf("nil MaxHistory/DroppedCount should be zero")
 	}
-	if nilH.CanUndo()(rx.Untracked()) || nilH.CanRedo()(rx.Untracked()) {
+	if nilH.CanUndo(rx.Untracked()) || nilH.CanRedo(rx.Untracked()) {
 		t.Fatalf("nil CanUndo/CanRedo should return false")
 	}
 }
@@ -475,8 +475,8 @@ func TestCommandHistoryConcurrentSafety(t *testing.T) {
 
 	var watchCount atomic.Int64
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		_ = h.CanUndo()(tr)
-		_ = h.CanRedo()(tr)
+		_ = h.CanUndo(tr)
+		_ = h.CanRedo(tr)
 		watchCount.Add(1)
 	})
 
@@ -510,8 +510,8 @@ func TestCommandHistoryConcurrentSafety(t *testing.T) {
 					_ = h.UndoLen()
 					_ = h.RedoLen()
 					_ = h.LastLabel()
-					_ = h.CanUndo()(rx.Untracked())
-					_ = h.CanRedo()(rx.Untracked())
+					_ = h.CanUndo(rx.Untracked())
+					_ = h.CanRedo(rx.Untracked())
 					if i%18 == 5 {
 						h.Clear()
 					}
@@ -524,10 +524,10 @@ func TestCommandHistoryConcurrentSafety(t *testing.T) {
 	}
 	wg.Wait()
 
-	if got, want := h.CanUndo()(rx.Untracked()), h.UndoLen() > 0; got != want {
+	if got, want := h.CanUndo(rx.Untracked()), h.UndoLen() > 0; got != want {
 		t.Fatalf("converged CanUndo=%v != (UndoLen=%d > 0)", got, h.UndoLen())
 	}
-	if got, want := h.CanRedo()(rx.Untracked()), h.RedoLen() > 0; got != want {
+	if got, want := h.CanRedo(rx.Untracked()), h.RedoLen() > 0; got != want {
 		t.Fatalf("converged CanRedo=%v != (RedoLen=%d > 0)", got, h.RedoLen())
 	}
 	if watchCount.Load() == 0 {

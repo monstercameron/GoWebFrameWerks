@@ -10,16 +10,16 @@ All 18 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 
 | Package | Browser APIs Wrapped | Native / SSR & Test Parity |
 | --- | --- | --- |
-| `web/storage` | `localStorage` (`LocalSignal`), `sessionStorage` (`SessionSignal`), OPFS (`ReadFile`/`WriteFile`/`ListFiles`/`RemoveFile`), cookies (`GetCookie`/`SetCookie`/`DeleteCookie`). Zero-reflect `StorageCodec[T]` (`StringCodec`, `IntCodec`, `Float64Codec`, `BoolCodec`) + schema `WithVersion` migration. | `storage.NewMemoryStorage()` + `storage.WithStorage(ctx, s)` |
-| `web/storage/idb` | IndexedDB (`idb.Open`, versioned `Migration`s, stores/indexes, transactional `Fut[T]` + `Then` chains: `TxGet`, `TxPut`, `TxDelete`, `TxCount`, `TxGetByIndex`, `TxPutIndex`). | `idb.NewMemoryManager()` + `idb.WithManager(ctx, m)` |
+| `web/storage` | `localStorage` (`LocalSignal`), `sessionStorage` (`SessionSignal`), OPFS (`ReadFile`/`WriteFile`/`ListFiles`/`RemoveFile`), cookies (`Cookie`/`SetCookie`/`DeleteCookie`). Zero-reflect `StorageCodec[T]` (`StringCodec`, `IntCodec`, `Float64Codec`, `BoolCodec`) + schema `WithVersion` migration. | `storage.NewMemoryStorage()` + `storage.WithStorage(ctx, s)` |
+| `web/storage/idb` | IndexedDB (`idb.Open`, versioned `Migration`s, stores/indexes, transactional `Fut[T]` + `Then` chains: `TxGet`, `TxPut`, `TxDelete`, `TxCount`, `TxByIndex`, `TxPutIndex`). | `idb.NewMemoryManager()` + `idb.WithManager(ctx, m)` |
 | `web/storage/idb/sync` (`package idbsync`) | Local-first sync engine (`idbsync.New`, `idbsync.NewCollection`), durable IndexedDB outbox + pull cursor, Hybrid Logical Clocks (`NewClock`, `LastWriteWinsHLC`, `FieldMerge`), single-leader tab sharing, and peer presence. Imports directly alongside stdlib `"sync"` without an alias. | Shared `idb.NewMemoryManager()` + `realtime.NewBroadcastHub()` |
 | `web/cache` | Cache Storage API (`window.caches`: `CacheNames`, `DeleteCache`, cache strategies). | Thread-safe in-memory cache store via `cache.WithStorage` |
 | `web/pwa` | Service Worker `Register`, reactive `Online(ctx)`, `Install(ctx)` prompt, `ClearUserCaches`, durable `MutationQueue[T]` with conflict handling, and server-side `ManifestJSON`/`ServiceWorkerJS` (wired via `app.WithPWA`). | `pwa.NewController()` + `pwa.WithController(ctx, c)` |
 | `web/realtime` | `DialWebSocket` (exponential `BackoffDelay` + jitter reconnect), `OpenEventSource` (SSE with `LastEventID`), and `OpenChannel` (`BroadcastBus` cross-tab pub/sub, `TypedChannel`, `LeaderElection`, `Presence`). | `realtime.NewBroadcastHub()` + `OpenChannelWithHub` |
 | `web/observers` | Reactive `ObserveIntersection`, `ObserveResize`, `ObserveMutation`, `MediaQuery`, `ReducedMotion`, `PrefersDark`, `PrefersHighContrast`, `ViewportSize`, `WindowFocused`, `PageVisibility`, `OnBeforeUnload`, `OnPageHide`. | `observers.NewMocks()` + `observers.WithMocks(ctx, m)` |
-| `web/device` | Clipboard text & images (`ClipboardReadText`/`ClipboardWriteText`, `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`GetCurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `GetNetworkInfo`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, `OpenFile`/`SaveFile`, and `BindFiles`. | `device.NewMock()` + `device.WithMock(ctx, m)` |
-| `web/media` | Camera/microphone capture (`GetUserMedia`), chunked recording (`NewRecorder`, `IsTypeSupported`), and OS media controls (`SetMediaSession`, `SetPlaybackState`) with automatic `rx.Owner` cleanup. | `media.WithProvider(ctx, p)` / `media.SetProvider` |
-| `web/push` | Client `PushManager` subscriptions (`Subscribe`, `GetSubscription`, `Unsubscribe`, `Supported`) plus zero-dependency server-side RFC 8291 (`aes128gcm`) `EncryptPayload`, RFC 8292 `GenerateVAPIDKeys` / `BuildVAPIDHeader`, and `Send`. | `push.NewClientController()` + `push.WithClientController` & `DecryptPayloadForTest` |
+| `web/device` | Clipboard text & images (`ClipboardReadText`/`ClipboardWriteText`, `ReadClipboardImage`/`WriteClipboardImage`), Geolocation (`CurrentPosition`, `WatchPosition`), Pointer Lock (`RequestPointerLock`, `ExitPointerLock`, `PointerLocked`), rich Notifications (`ShowNotification`, `ShowNotificationWithOptions`, `RequestNotificationPermission`), App Badging (`SetAppBadge`, `ClearAppBadge`), Web Share (`Share`/`CanShare`), Fullscreen, Permissions, Wake Lock, Gamepads, `Network`, `ScreenOrientation`, `HardwareConcurrency`, `PreferredLanguages`, `Vibrate`, `DownloadBlob`, `OpenFile`/`SaveFile`, and `BindFiles`. | `device.NewMock()` + `device.WithMock(ctx, m)` |
+| `web/media` | Camera/microphone capture (`UserMedia`), chunked recording (`NewRecorder`, `IsTypeSupported`), and OS media controls (`SetMediaSession`, `SetPlaybackState`) with automatic `rx.Owner` cleanup. | `media.WithProvider(ctx, p)` / `media.SetProvider` |
+| `web/push` | Client `PushManager` subscriptions (`Subscribe`, `Subscription`, `Unsubscribe`, `Supported`) plus zero-dependency server-side RFC 8291 (`aes128gcm`) `EncryptPayload`, RFC 8292 `GenerateVAPIDKeys` / `BuildVAPIDHeader`, and `Send`. | `push.NewClientController()` + `push.WithClientController` & `DecryptPayloadForTest` |
 | `web/vitals` | Real-User Core Web Vitals (`Observe` for LCP, INP, CLS, FCP, TTFB), official Google thresholds (`Rate`), W3C session-window `CLSAccumulator`, and P98 `INPAccumulator`. | `vitals.NewReporter()` + `vitals.WithReporter(ctx, r)` |
 | `web/scheduler` | Cooperative main-thread yielding (`Yield`), Prioritized Task Scheduling (`PostTask` with `user-blocking` / `user-visible` / `background`), `RequestIdle`, and chunked slice processing (`ForEachChunked`). | Lightweight Go scheduler primitives on `!wasm` |
 | `web/locks` | Cross-tab Web Locks API (`Request`, `Query`, `Supported`, `ModeExclusive`/`ModeShared`) backed by `navigator.locks` with graceful fallback. | `locks.NewManager()` + `locks.WithManager(ctx, m)` |
@@ -31,7 +31,7 @@ All 18 `web/*` packages live under `github.com/monstercameron/GoWebFrameWerks/we
 
 ### Choosing Between `parallel` and `web/workers` on Static Hosting
 
-- **Same-binary multi-core compute (`parallel`):** Reuses your already-compiled `WebAssembly.Module` via `window.__FW_LOADER__` with **zero extra `.wasm` downloads** and **no `COOP`/`COEP` headers required** on static hosting (GitHub Pages, S3, Netlify). Check active worker state at runtime via `pool.UsingWebWorkers()`, `pool.WorkerCount()`, and `pool.FallbackReason()` (dev builds emit `FW-PARALLEL-FALLBACK` if Web Workers are unavailable). Only `parallel.SharedRing` (`SharedArrayBuffer`) requires cross-origin isolation. See [05 — RPC, gRPC-WS & Multi-Core Parallelism](05-rpc-grpcws-parallel.md).
+- **Same-binary multi-core compute (`parallel`):** Reuses your already-compiled `WebAssembly.Module` via `window.__FW_LOADER__` with **zero extra `.wasm` downloads** and **no `COOP`/`COEP` headers required** on static hosting (GitHub Pages, S3, Netlify). Check active worker state at runtime via `pool.IsUsingWebWorkers()`, `pool.WorkerCount()`, and `pool.FallbackReason()` (dev builds emit `FW-PARALLEL-FALLBACK` if Web Workers are unavailable). Only `parallel.SharedRing` (`SharedArrayBuffer`) requires cross-origin isolation. See [05 — RPC, gRPC-WS & Multi-Core Parallelism](05-rpc-grpcws-parallel.md).
 - **Separate-binary engines (`web/workers`):** Use `web/workers.Spawn` to lazy-load heavy, infrequently used engines (PDF generators, SQLite/DuckDB, media transcoders) in a separate worker binary and call `w.Terminate()` afterward to reclaim 100% of that worker's Wasm linear memory. See [09 — Scaling Go/Wasm & JS Interop](09-scaling-and-js-interop.md).
 
 ### Persistent Signals & Offline IndexedDB Example
@@ -51,11 +51,10 @@ func setupOfflineState(ctx context.Context) (*storage.StoredSignal[string], *idb
 	theme := storage.LocalSignal(ctx, "ui.theme", "light", storage.WithCodec(storage.StringCodec))
 
 	db, err := idb.Open(ctx, "notes-db", idb.OpenOpts{
-		Version: 1,
 		Migrations: []idb.Migration{
 			{
 				Version: 1,
-				Upgrade: func(u *idb.Upgrader) error {
+				Up: func(u *idb.Upgrader) error {
 					return u.CreateStore(idb.StoreSchema{Name: "notes"})
 				},
 			},
@@ -116,7 +115,7 @@ func springBox(ctx context.Context, targetX *rx.Signal[float64], visible *rx.Sig
 
 	return h.Div(
 		h.Div(sliderStyle, css.BindPx("--x", x.Get)),
-		anim.Presence(visible.Get, fade, func(_ context.Context) h.Node {
+		anim.Presence(visible.Get, fade, func(_ context.Context, _ rx.Read[anim.Phase]) h.Node {
 			return h.P(h.T("Animated panel"))
 		}),
 	)
@@ -144,7 +143,7 @@ func virtualRows(ctx context.Context, list *rx.KeyedList[int, string]) h.Node {
 		Overscan:       5,
 		ViewportHeight: 352,
 	}, func(_ context.Context, item rx.Read[string], idx rx.Read[int]) h.Node {
-		return h.Div(h.BindInt(idx.Get), h.T(" — "), h.BindText(item.Get))
+		return h.Div(h.TextInt(idx.Get), h.T(" — "), h.Text(item.Get))
 	})
 }
 ```
@@ -157,7 +156,7 @@ See [examples/07-animations-flip-virtual/ui.go](../examples/07-animations-flip-v
 
 ### Reactive CLDR `i18n` with RTL Support
 
-Package `i18n` pairs SSR locale negotiation (URL prefix, cookie, `Accept-Language` quality weights) with reactive per-request/per-app signals (`i18n.Locale`, `i18n.SetLocale`, `i18n.BindDir`), `{name}` interpolation, CLDR plural forms (`i18n.Plural` / `i18n.BindPlural`), and `web/intl` formatting (`BindNumber`, `BindCurrency`, `BindDateTime`, `BindRelativeTime`):
+Package `i18n` pairs SSR locale negotiation (URL prefix, cookie, `Accept-Language` quality weights) with reactive per-request/per-app getters (`i18n.Locale(ctx)`, `i18n.SetLocale`, `i18n.BindDir`), `{name}` interpolation, CLDR plural forms (`i18n.Plural` / `i18n.BindPlural`), and `web/intl` formatting (`BindNumber`, `BindCurrency`, `BindDateTime`, `BindRelativeTime`):
 
 ```go
 package example
@@ -185,8 +184,8 @@ func newLocalizedApp() *app.App {
 		count := rx.New(3.0)
 		return h.Main(
 			h.BindAttr("dir", i18n.BindDir(ctx)),
-			h.H1(h.BindText(i18n.BindT(ctx, "welcome", i18n.Str("name", "Gopher")))),
-			h.P(h.BindText(i18n.BindPlural(ctx, "items", count.Get))),
+			h.H1(h.Text(i18n.BindT(ctx, "welcome", i18n.Str("name", "Gopher")))),
+			h.P(h.Text(i18n.BindPlural(ctx, "items", count.Get))),
 			h.Button(h.Type("button"), h.Click(func() { i18n.SetLocale(ctx, "ar") }), h.T("Arabic (RTL)")),
 		)
 	})

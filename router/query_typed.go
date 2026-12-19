@@ -14,16 +14,16 @@ func queryStringGetter(ctx context.Context, key string) rx.Getter[string] {
 	if rc == nil || key == "" {
 		return nil
 	}
-	sig := rc.QuerySignal(key)
+	sig := rx.At(rc.Query, key)
 	return func(t *rx.Track) string {
 		if t == nil {
 			t = rx.Untracked()
 		}
 		if rc.live != nil && !rc.committed.Load() {
-			_ = sig.Get(t)
-			return rc.Query(key)
+			_ = sig(t)
+			return rc.PeekQuery(key)
 		}
-		return sig.Get(t)
+		return sig(t)
 	}
 }
 

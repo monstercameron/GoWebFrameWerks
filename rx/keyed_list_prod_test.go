@@ -52,8 +52,8 @@ func TestKeyedListSetAllProductionDuplicateKeys(t *testing.T) {
 	if watchedLen != 3 {
 		t.Fatalf("watchedLen = %d, want 3", watchedLen)
 	}
-	if it3, ok := list.PeekKey(3); !ok || it3.Label != "dup-3-win" {
-		t.Fatalf("PeekKey(3) = (%+v, %v), want dup-3-win", it3, ok)
+	if it3, ok := list.Peek(3); !ok || it3.Label != "dup-3-win" {
+		t.Fatalf("Peek(3) = (%+v, %v), want dup-3-win", it3, ok)
 	}
 
 	// Case 2: Existing key 1 already in updates (index/value changed), then duplicated again.
@@ -76,16 +76,16 @@ func TestKeyedListSetKeyChangeProductionDup(t *testing.T) {
 	}, func(it listItem) int { return it.ID })
 
 	orderBefore := list.OrderVersion(rx.Untracked())
-	if list.Set(0, listItem{ID: 2, Label: "collide"}) {
+	if list.SetAt(0, listItem{ID: 2, Label: "collide"}) {
 		t.Fatalf("Set with colliding key returned true in production, want false")
 	}
 	if got := list.OrderVersion(rx.Untracked()); got != orderBefore {
 		t.Fatalf("colliding Set bumped OrderVersion: got %d, want %d", got, orderBefore)
 	}
-	if it, ok := list.PeekKey(1); !ok || it.Label != "one" {
+	if it, ok := list.Peek(1); !ok || it.Label != "one" {
 		t.Fatalf("key 1 corrupted: (%+v, %v)", it, ok)
 	}
-	if it, ok := list.PeekKey(2); !ok || it.Label != "two" {
+	if it, ok := list.Peek(2); !ok || it.Label != "two" {
 		t.Fatalf("key 2 corrupted: (%+v, %v)", it, ok)
 	}
 }

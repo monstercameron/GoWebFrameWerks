@@ -108,11 +108,11 @@ func TestSyncedListTwoTabsSyncCRUD(t *testing.T) {
 	if tab1.List() != existing {
 		t.Fatal("expected tab1.List() to reuse ExistingList without copying")
 	}
-	if !tab1.Ready().Peek() || !tab2.Ready().Peek() {
+	if !tab1.IsReady(rx.Untracked()) || !tab2.IsReady(rx.Untracked()) {
 		t.Fatal("expected Ready() to be true after initialization")
 	}
-	if tab1.Err().Peek() != nil || tab2.Err().Peek() != nil {
-		t.Fatalf("unexpected initial errors: tab1=%v tab2=%v", tab1.Err().Peek(), tab2.Err().Peek())
+	if tab1.Err(rx.Untracked()) != nil || tab2.Err(rx.Untracked()) != nil {
+		t.Fatalf("unexpected initial errors: tab1=%v tab2=%v", tab1.Err(rx.Untracked()), tab2.Err(rx.Untracked()))
 	}
 
 	// Single Put syncs from tab1 -> tab2.
@@ -226,7 +226,7 @@ func TestSyncedListEchoSuppressionAndConflictResolution(t *testing.T) {
 	if tab1Conflicts == 0 {
 		t.Fatal("expected tab1 OnConflict to be called on conflicting remote Put")
 	}
-	if item, ok := tab1.List().PeekKey("doc1"); !ok || item.Version != 10 || item.Title != "Local V10" {
+	if item, ok := tab1.List().Peek("doc1"); !ok || item.Version != 10 || item.Title != "Local V10" {
 		t.Fatalf("tab1 after stale remote V5 = (%+v, %v), want Local V10", item, ok)
 	}
 
@@ -234,7 +234,7 @@ func TestSyncedListEchoSuppressionAndConflictResolution(t *testing.T) {
 	if err := tab2.Put(ctx2, syncedTask{ID: "doc1", Title: "Remote V20", Version: 20}); err != nil {
 		t.Fatal(err)
 	}
-	if item, ok := tab1.List().PeekKey("doc1"); !ok || item.Version != 20 || item.Title != "Remote V20" {
+	if item, ok := tab1.List().Peek("doc1"); !ok || item.Version != 20 || item.Title != "Remote V20" {
 		t.Fatalf("tab1 after newer remote V20 = (%+v, %v), want Remote V20", item, ok)
 	}
 
@@ -257,7 +257,7 @@ func TestSyncedListEchoSuppressionAndConflictResolution(t *testing.T) {
 	if tab1Conflicts != prevTab1Conflicts {
 		t.Fatal("expected self-originated echo message to be suppressed on tab1 without calling OnConflict")
 	}
-	if item, ok := tab1.List().PeekKey("doc1"); !ok || item.Version != 20 {
+	if item, ok := tab1.List().Peek("doc1"); !ok || item.Version != 20 {
 		t.Fatalf("tab1 after echoed message = (%+v, %v), want unchanged V20", item, ok)
 	}
 }

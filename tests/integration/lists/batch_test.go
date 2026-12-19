@@ -75,7 +75,7 @@ func TestBatchProducesOneDOMCommit(t *testing.T) {
 		forNode, rowsCalls, reorders := wrapForCounter(h.For(list, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
 			return h.Li(
 				h.Data("key", strconv.Itoa(item.Peek().ID)),
-				h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+				h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 			)
 		}))
 
@@ -134,7 +134,7 @@ func TestBatchProducesOneDOMCommit(t *testing.T) {
 			})
 			var fn *view.ForNode
 			fn, rowsCalls, reorders = wrapForCounter(h.For(derived, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
-				return h.Li(h.Data("key", strconv.Itoa(item.Peek().ID)), h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }))
+				return h.Li(h.Data("key", strconv.Itoa(item.Peek().ID)), h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }))
 			}))
 			return h.Ul(fn)
 		})
@@ -187,7 +187,7 @@ func TestBatchProducesOneDOMCommit(t *testing.T) {
 			})
 			var fn *view.ForNode
 			fn, rowsCalls, reorders = wrapForCounter(h.For(derived, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
-				return h.Li(h.Data("key", strconv.Itoa(item.Peek().ID)), h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }))
+				return h.Li(h.Data("key", strconv.Itoa(item.Peek().ID)), h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }))
 			}))
 			return h.Ul(fn)
 		})

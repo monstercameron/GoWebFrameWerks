@@ -19,7 +19,7 @@ func TestTransitionAndIsPendingLifecycle(t *testing.T) {
 
 		urgent := rx.New("a")
 		low := rx.New("a")
-		pending := rx.IsPending(ctx)
+		pending := rx.TransitionPending(ctx)
 
 		var (
 			mu          sync.Mutex
@@ -27,11 +27,11 @@ func TestTransitionAndIsPendingLifecycle(t *testing.T) {
 		)
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			mu.Lock()
-			pendingHist = append(pendingHist, pending.Get(tr))
+			pendingHist = append(pendingHist, pending(tr))
 			mu.Unlock()
 		})
 
-		if pending.Peek() {
+		if pending(rx.Untracked()) {
 			t.Fatalf("expected IsPending false initially")
 		}
 
@@ -49,7 +49,7 @@ func TestTransitionAndIsPendingLifecycle(t *testing.T) {
 		if got := urgent.Peek(); got != "b" {
 			t.Fatalf("urgent = %q, want %q", got, "b")
 		}
-		if !pending.Peek() {
+		if !pending(rx.Untracked()) {
 			t.Fatalf("expected IsPending true immediately after Transition")
 		}
 
@@ -61,8 +61,8 @@ func TestTransitionAndIsPendingLifecycle(t *testing.T) {
 		close(release)
 		synctest.Wait()
 
-		if pending.Peek() || low.Peek() != "final" {
-			t.Fatalf("after completion: pending=%v low=%q, want false, %q", pending.Peek(), low.Peek(), "final")
+		if pending(rx.Untracked()) || low.Peek() != "final" {
+			t.Fatalf("after completion: pending=%v low=%q, want false, %q", pending(rx.Untracked()), low.Peek(), "final")
 		}
 
 		mu.Lock()
@@ -121,7 +121,7 @@ func TestTransitionCancellableSupersedesStale(t *testing.T) {
 		if got := result.Peek(); got != 2 {
 			t.Fatalf("result = %d, want 2", got)
 		}
-		if rx.IsPending(ctx).Peek() {
+		if rx.TransitionPending(ctx)(rx.Untracked()) {
 			t.Fatalf("IsPending = true, want false after superseding transition")
 		}
 	})
@@ -143,17 +143,17 @@ func TestWithTransitionsIsolationAndDisposal(t *testing.T) {
 			<-gate
 		})
 
-		if !rx.IsPending(childCtx).Peek() {
+		if !rx.TransitionPending(childCtx)(rx.Untracked()) {
 			t.Fatalf("expected child IsPending true")
 		}
-		if rx.IsPending(rootCtx).Peek() {
+		if rx.TransitionPending(rootCtx)(rx.Untracked()) {
 			t.Fatalf("expected root IsPending false when child has isolated WithTransitions")
 		}
 
 		<-entered
 
 		childOwner.Dispose()
-		if rx.IsPending(childCtx).Peek() {
+		if rx.TransitionPending(childCtx)(rx.Untracked()) {
 			t.Fatalf("expected child IsPending false after child disposal")
 		}
 		close(gate)
@@ -179,7 +179,7 @@ func TestTransitionQueuedCancelledOnDispose(t *testing.T) {
 			ran.Store(true)
 		})
 		owner.Dispose()
-		if rx.IsPending(ctx).Peek() {
+		if rx.TransitionPending(ctx)(rx.Untracked()) {
 			t.Fatalf("IsPending = true, want false after dispose")
 		}
 
@@ -201,7 +201,7 @@ func TestDeferredCoalescesRapidUpdates(t *testing.T) {
 		src := rx.New("init")
 		def := rx.Deferred(ctx, src.Get, rx.DeferredOptions{MaxDelay: 25 * time.Millisecond})
 
-		if got := def.Peek(); got != "init" {
+		if got := def(rx.Untracked()); got != "init" {
 			t.Fatalf("initial deferred = %q, want %q", got, "init")
 		}
 
@@ -211,7 +211,7 @@ func TestDeferredCoalescesRapidUpdates(t *testing.T) {
 		)
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			mu.Lock()
-			seen = append(seen, def.Get(tr))
+			seen = append(seen, def(tr))
 			mu.Unlock()
 		})
 
@@ -222,17 +222,17 @@ func TestDeferredCoalescesRapidUpdates(t *testing.T) {
 		})
 
 		// Still trailing behind urgent source immediately after synchronous writes.
-		if got := def.Peek(); got != "init" {
+		if got := def(rx.Untracked()); got != "init" {
 			t.Fatalf("deferred updated synchronously to %q, want %q", got, "init")
 		}
 
 		<-time.After(25 * time.Millisecond)
 		synctest.Wait()
 
-		if got := def.Peek(); got != "abcde" {
+		if got := def(rx.Untracked()); got != "abcde" {
 			t.Fatalf("deferred = %q, want %q", got, "abcde")
 		}
-		if rx.IsPending(ctx).Peek() {
+		if rx.TransitionPending(ctx)(rx.Untracked()) {
 			t.Fatalf("IsPending = true, want false after deferred settles")
 		}
 
@@ -258,13 +258,13 @@ func TestDeferredMaxDelayAndDisposal(t *testing.T) {
 
 		<-time.After(5 * time.Millisecond)
 		synctest.Wait()
-		if got := def.Peek(); got != 0 {
+		if got := def(rx.Untracked()); got != 0 {
 			t.Fatalf("deferred with MaxDelay updated too early: got %d, want 0", got)
 		}
 
 		<-time.After(20 * time.Millisecond)
 		synctest.Wait()
-		if got := def.Peek(); got != 3 {
+		if got := def(rx.Untracked()); got != 3 {
 			t.Fatalf("deferred with MaxDelay = %d, want 3", got)
 		}
 
@@ -273,7 +273,7 @@ func TestDeferredMaxDelayAndDisposal(t *testing.T) {
 		owner.Dispose()
 		<-time.After(40 * time.Millisecond)
 		synctest.Wait()
-		if got := def.Peek(); got != 3 {
+		if got := def(rx.Untracked()); got != 3 {
 			t.Fatalf("deferred updated after Owner.Dispose(): got %d, want 3", got)
 		}
 	})
@@ -296,13 +296,13 @@ func TestDeferredNotDroppedByUnrelatedTransition(t *testing.T) {
 
 		synctest.Wait()
 
-		if got := defQuery.Peek(); got != "golang" {
+		if got := defQuery(rx.Untracked()); got != "golang" {
 			t.Fatalf("defQuery = %q, want %q", got, "golang")
 		}
 		if got := tab.Peek(); got != "search" {
 			t.Fatalf("tab = %q, want %q", got, "search")
 		}
-		if rx.IsPending(ctx).Peek() {
+		if rx.TransitionPending(ctx)(rx.Untracked()) {
 			t.Fatalf("IsPending = true, want false after both commit")
 		}
 	})
@@ -323,7 +323,7 @@ func TestDeferredEqualSuppressesDuplicates(t *testing.T) {
 
 		var updates atomic.Int32
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			_ = def.Get(tr)
+			_ = def(tr)
 			updates.Add(1)
 		})
 		if got := updates.Load(); got != 1 {
@@ -340,7 +340,7 @@ func TestDeferredEqualSuppressesDuplicates(t *testing.T) {
 		// Different id propagates.
 		src.Set(item{id: 2, note: "c"})
 		synctest.Wait()
-		if got := def.Peek().id; got != 2 {
+		if got := def(rx.Untracked()).id; got != 2 {
 			t.Fatalf("def.id = %d, want 2", got)
 		}
 		if got := updates.Load(); got != 2 {
@@ -355,7 +355,7 @@ func TestOptimisticStackedOutOfOrderAndIdempotent(t *testing.T) {
 	defer owner.Dispose()
 
 	base := rx.New("start")
-	opt := rx.Optimistic(ctx, base, func(cur string, patch string) string {
+	opt := rx.Optimistic(ctx, base.Get, func(cur string, patch string) string {
 		return cur + patch
 	})
 
@@ -366,7 +366,7 @@ func TestOptimisticStackedOutOfOrderAndIdempotent(t *testing.T) {
 	)
 	rx.WatchSync(ctx, func(tr *rx.Track) {
 		seenVal = opt.Get(tr)
-		seenPend = opt.Pending(tr)
+		seenPend = opt.IsPending(tr)
 		seenCount = opt.PendingCount(tr)
 	})
 
@@ -420,7 +420,7 @@ func TestOptimisticEqualAndOwnerDispose(t *testing.T) {
 	ctx, owner := rx.NewRootContext(context.Background())
 
 	base := rx.New(10)
-	opt := rx.OptimisticEqual(ctx, base, func(a, b int) bool { return a == b }, func(cur, delta int) int {
+	opt := rx.OptimisticEqual(ctx, base.Get, func(a, b int) bool { return a == b }, func(cur, delta int) int {
 		return cur + delta
 	})
 
@@ -454,7 +454,7 @@ func TestOptimisticEqualAndOwnerDispose(t *testing.T) {
 		t.Fatalf("expected pending count 1")
 	}
 	owner.Dispose()
-	if opt.Pending(rx.Untracked()) || opt.PendingCount(rx.Untracked()) != 0 {
+	if opt.IsPending(rx.Untracked()) || opt.PendingCount(rx.Untracked()) != 0 {
 		t.Fatalf("expected pending cleared after dispose")
 	}
 	// Post-dispose commit/rollback are safe no-ops.

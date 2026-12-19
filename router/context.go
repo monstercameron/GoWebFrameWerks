@@ -480,8 +480,8 @@ func (c *Context) Path(t *rx.Track) string {
 	return c.locSig.Get(t).Path
 }
 
-// Navigating reports whether an asynchronous navigation/loader is currently in flight.
-func (c *Context) Navigating(t *rx.Track) bool {
+// IsNavigating reports whether an asynchronous navigation/loader is currently in flight.
+func (c *Context) IsNavigating(t *rx.Track) bool {
 	c = c.target()
 	if c == nil {
 		return false
@@ -489,13 +489,13 @@ func (c *Context) Navigating(t *rx.Track) bool {
 	return c.navigatingSig.Get(t)
 }
 
-// PathValue returns the current value of route parameter k (untracked).
-func (c *Context) PathValue(k string) string {
+// PeekPathValue returns the current value of route parameter k (untracked).
+func (c *Context) PeekPathValue(k string) string {
 	if c == nil || k == "" {
 		return ""
 	}
 	if c.live != nil && c.committed.Load() {
-		return c.live.PathValue(k)
+		return c.live.PeekPathValue(k)
 	}
 	loc := c.locSig.Peek()
 	if loc.Params == nil {
@@ -504,11 +504,11 @@ func (c *Context) PathValue(k string) string {
 	return loc.Params[k]
 }
 
-// PathValueSignal returns a reactive read-only signal for route parameter k.
-func (c *Context) PathValueSignal(k string) rx.Read[string] {
+// pathValueRead returns a reactive read-only signal for route parameter k.
+func (c *Context) pathValueRead(k string) rx.Read[string] {
 	c = c.target()
 	if c == nil {
-		return rx.Const("")
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -525,13 +525,22 @@ func (c *Context) PathValueSignal(k string) rx.Read[string] {
 	return sig
 }
 
-// Query returns the first value for query parameter k (untracked).
-func (c *Context) Query(k string) string {
+// PathValue returns route parameter k.
+func (c *Context) PathValue(t *rx.Track, k string) string {
+	r := c.pathValueRead(k)
+	if r == nil {
+		return ""
+	}
+	return r.Get(t)
+}
+
+// PeekQuery returns the first value for query parameter k (untracked).
+func (c *Context) PeekQuery(k string) string {
 	if c == nil || k == "" {
 		return ""
 	}
 	if c.live != nil && c.committed.Load() {
-		return c.live.Query(k)
+		return c.live.PeekQuery(k)
 	}
 	vals := parseQuery(c.locSig.Peek().RawQuery)
 	if len(vals[k]) == 0 {
@@ -540,11 +549,11 @@ func (c *Context) Query(k string) string {
 	return vals[k][0]
 }
 
-// QuerySignal returns a reactive read-only signal for the first value of query parameter k.
-func (c *Context) QuerySignal(k string) rx.Read[string] {
+// queryRead returns a reactive read-only signal for the first value of query parameter k.
+func (c *Context) queryRead(k string) rx.Read[string] {
 	c = c.target()
 	if c == nil {
-		return rx.Const("")
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -565,11 +574,20 @@ func (c *Context) QuerySignal(k string) rx.Read[string] {
 	return sig
 }
 
-// QueryAllSignal returns a reactive read-only signal for all values of query parameter k.
-func (c *Context) QueryAllSignal(k string) rx.Read[[]string] {
+// Query returns the first value of query parameter k.
+func (c *Context) Query(t *rx.Track, k string) string {
+	r := c.queryRead(k)
+	if r == nil {
+		return ""
+	}
+	return r.Get(t)
+}
+
+// queryAllRead returns a reactive read-only signal for all values of query parameter k.
+func (c *Context) queryAllRead(k string) rx.Read[[]string] {
 	c = c.target()
 	if c == nil {
-		return rx.Const([]string(nil))
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -585,6 +603,15 @@ func (c *Context) QueryAllSignal(k string) rx.Read[[]string] {
 	sig := rx.NewEqual(cur, stringsEqual)
 	c.queryAllSignals[k] = sig
 	return sig
+}
+
+// QueryAll returns all values of query parameter k.
+func (c *Context) QueryAll(t *rx.Track, k string) []string {
+	r := c.queryAllRead(k)
+	if r == nil {
+		return nil
+	}
+	return r.Get(t)
 }
 
 // Navigate navigates imperatively to to using the bound Mux/history controller.
@@ -934,9 +961,9 @@ func OnDeactivate(ctx context.Context, fn func()) {
 	}
 }
 
-// IsActive returns a reactive getter reporting whether path matches the current
+// Active returns a reactive getter reporting whether path matches the current
 // router path (exact or prefix match).
-func IsActive(ctx context.Context, path string, exact bool) rx.Getter[bool] {
+func Active(ctx context.Context, path string, exact bool) rx.Getter[bool] {
 	rc := From(ctx)
 	if rc == nil {
 		return func(*rx.Track) bool { return false }

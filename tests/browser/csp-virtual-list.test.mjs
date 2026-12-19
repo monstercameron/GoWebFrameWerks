@@ -384,7 +384,7 @@ func NewApp(extraOpts ...app.Option) *app.App {
 					return h.Div(
 						rowStyle,
 						h.TestID("virt-row-"+strconv.Itoa(item.Peek())),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							return "Row " + strconv.Itoa(item.Get(t))
 						}),
 					)

@@ -244,7 +244,7 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 	createAct := shared.CreatePost.Bind(ctx)
 	var lastCreatedID string
 	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
-		out, ok := createAct.Value(t)
+		out, ok := createAct.Data(t)
 		if !ok || out.Post.ID == "" || out.Post.ID == lastCreatedID {
 			return
 		}
@@ -258,7 +258,7 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 	reducedMotion := anim.MotionPreference(ctx)
 
 	activitySpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
-		if createAct.Pending(t) {
+		if createAct.IsPending(t) {
 			return 80.0
 		}
 		pct := 25.0 + float64(submittedCount.Get(t))*15.0
@@ -282,10 +282,10 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 	}
 
 	hasStatus := func(t *rx.Track) bool {
-		if createAct.Pending(t) || createAct.Err(t) != nil {
+		if createAct.IsPending(t) || createAct.Err(t) != nil {
 			return true
 		}
-		_, ok := createAct.Value(t)
+		_, ok := createAct.Data(t)
 		return ok
 	}
 
@@ -304,8 +304,8 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 					badgeRowStyle,
 					h.Span(
 						badgeStyle,
-						h.BindText(func(t *rx.Track) string {
-							if reducedMotion.Get(t) {
+						h.Text(func(t *rx.Track) string {
+							if reducedMotion(t) {
 								return "motion: reduced"
 							}
 							return "motion: full"
@@ -322,7 +322,7 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 								return "dark"
 							})
 						}),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if theme.Get(t) == "dark" {
 								return "Theme: Dark"
 							}
@@ -363,7 +363,7 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 						primaryBtnStyle,
 						h.Type("submit"),
 						h.BindBoolAttr("disabled", func(t *rx.Track) bool {
-							return createAct.Pending(t)
+							return createAct.IsPending(t)
 						}),
 						h.T("Post"),
 					),
@@ -372,7 +372,7 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 					meterHeaderStyle,
 					h.Span(h.T("Feed Activity")),
 					h.Span(
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							return strconv.Itoa(int(activitySpring.Get(t))) + "%"
 						}),
 					),
@@ -395,24 +395,24 @@ func feedPage(ctx context.Context, _ *router.Context) h.Node {
 						),
 						css.When(
 							func(t *rx.Track) bool {
-								if createAct.Pending(t) || createAct.Err(t) != nil {
+								if createAct.IsPending(t) || createAct.Err(t) != nil {
 									return false
 								}
-								_, ok := createAct.Value(t)
+								_, ok := createAct.Data(t)
 								return ok
 							},
 							css.Bg("var(--success-bg)"),
 							css.Color("var(--success)"),
 							css.BorderColor("var(--success)"),
 						),
-						h.BindText(func(t *rx.Track) string {
-							if createAct.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if createAct.IsPending(t) {
 								return "Submitting..."
 							}
 							if err := createAct.Err(t); err != nil {
 								return "Error: " + err.Error()
 							}
-							if out, ok := createAct.Value(t); ok {
+							if out, ok := createAct.Data(t); ok {
 								return "Created post " + out.Post.ID
 							}
 							return ""

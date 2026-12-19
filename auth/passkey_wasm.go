@@ -493,9 +493,9 @@ func CreatePasskey(ctx context.Context, opts PasskeyCreateOptions) (*PasskeyAtte
 	}, nil
 }
 
-// GetPasskey starts a browser WebAuthn authentication ceremony via
+// RequestPasskey starts a browser WebAuthn authentication ceremony via
 // navigator.credentials.get and returns the resulting PasskeyAssertion.
-func GetPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAssertion, error) {
+func RequestPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAssertion, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

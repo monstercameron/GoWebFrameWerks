@@ -101,19 +101,17 @@ func NewHistoryEqual[T any](ctx context.Context, initial T, eq func(a, b T) bool
 	return h
 }
 
-// Current returns a reactive Getter[T] for the current value.
-func (h *History[T]) Current() Getter[T] {
+// Get returns the current value.
+func (h *History[T]) Get(t *Track) T {
 	if h == nil {
-		return func(_ *Track) T {
-			var zero T
-			return zero
-		}
+		var zero T
+		return zero
 	}
-	return h.currentSig.Get
+	return h.currentSig.Get(t)
 }
 
-// Get returns the current value without tracking reactive dependencies.
-func (h *History[T]) Get() T {
+// Peek returns the current value without tracking reactive dependencies.
+func (h *History[T]) Peek() T {
 	if h == nil {
 		var zero T
 		return zero
@@ -124,21 +122,16 @@ func (h *History[T]) Get() T {
 	return val
 }
 
-// Peek returns the current value without tracking reactive dependencies.
-func (h *History[T]) Peek() T {
-	return h.Get()
-}
-
-// CanUndo returns a reactive Getter[bool] reporting whether Undo has at least one entry.
-func (h *History[T]) CanUndo() Getter[bool] {
+// canUndoGetter returns a reactive Getter[bool] reporting whether Undo has at least one entry.
+func (h *History[T]) canUndoGetter() Getter[bool] {
 	if h == nil {
 		return func(_ *Track) bool { return false }
 	}
 	return h.canUndoSig.Get
 }
 
-// CanRedo returns a reactive Getter[bool] reporting whether Redo has at least one entry.
-func (h *History[T]) CanRedo() Getter[bool] {
+// canRedoGetter returns a reactive Getter[bool] reporting whether Redo has at least one entry.
+func (h *History[T]) canRedoGetter() Getter[bool] {
 	if h == nil {
 		return func(_ *Track) bool { return false }
 	}

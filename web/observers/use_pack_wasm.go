@@ -70,15 +70,15 @@ func Idle(ctx context.Context, timeout time.Duration) *IdleState {
 	return s
 }
 
-// ElementSize returns a reactive rx.Read[SizeEntry] tracking an element's content-box
+// ElementSize returns a getter tracking an element's content-box
 // dimensions. Accepts js.Value, interface{ JS() js.Value }, or interface{ JS() (js.Value, bool) }
 // (such as *h.ElRef) without importing package h.
-func ElementSize(ctx context.Context, el any) rx.Read[SizeEntry] {
+func ElementSize(ctx context.Context, el any) rx.Getter[SizeEntry] {
 	if jser, ok := el.(interface{ JS() (js.Value, bool) }); ok {
 		if v, valid := jser.JS(); valid {
 			return ObserveResize(ctx, v)
 		}
-		return rx.New(SizeEntry{})
+		return rx.New(SizeEntry{}).Get
 	}
 	return ObserveResize(ctx, el)
 }

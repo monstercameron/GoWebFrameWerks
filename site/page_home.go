@@ -91,7 +91,7 @@ var (
 
 func homePage(ctx context.Context, rc *router.Context) h.Node {
 	slider := a11y.NewSlider(ctx, a11y.SliderOptions{Min: 0, Max: 999, Step: 1, Value: 0, Label: "Signal value"})
-	count := rx.NewMemo(ctx, func(t *rx.Track) int { return int(math.Round(slider.Value().Get(t))) })
+	count := rx.NewMemo(ctx, func(t *rx.Track) int { return int(math.Round(slider.Value(t))) })
 	hundreds := rx.NewMemo(ctx, func(t *rx.Track) int { return count.Get(t) / 100 })
 	parity := rx.NewMemo(ctx, func(t *rx.Track) string {
 		if count.Get(t)%2 == 0 {
@@ -100,7 +100,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 		return "odd"
 	})
 	needle := anim.NewSpringSignal(ctx, needleSpring, func(t *rx.Track) float64 { return float64(count.Get(t)) })
-	moving := func(t *rx.Track) bool { return !needle.Settled(t) }
+	moving := func(t *rx.Track) bool { return !needle.IsSettled(t) }
 	copied := rx.New("") // "", "ok" or "failed"
 
 	steps := func(deltas ...int) h.Node {
@@ -112,7 +112,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 				label = "\u2212" + strconv.Itoa(-d)
 			}
 			items = append(items, h.Button(stepBtnStyle, h.Type("button"), h.Aria("label", "Change value by "+strconv.Itoa(d)),
-				h.Click(func() { slider.SetValue(slider.Value().Peek() + float64(d)) }), h.T(label)))
+				h.Click(func() { slider.SetValue(slider.ValueSignal().Peek() + float64(d)) }), h.T(label)))
 		}
 		return h.Div(items...)
 	}
@@ -146,7 +146,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 									rx.After(ctx, 4*time.Second, func() { copied.Set("") })
 								})
 							}),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								if copied.Get(t) == "ok" {
 									return "Copied"
 								}
@@ -155,7 +155,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 						),
 					),
 					animIf(func(t *rx.Track) bool { return copied.Get(t) != "" }, siteFadeTrans, func(context.Context) h.Node {
-						return h.P(mutedStyle, h.Role("status"), h.BindText(func(t *rx.Track) string {
+						return h.P(mutedStyle, h.Role("status"), h.Text(func(t *rx.Track) string {
 							if copied.Get(t) == "failed" {
 								return "The browser blocked the copy. Select the command and copy it yourself."
 							}
@@ -174,7 +174,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 					// The site's one unprompted motion: the needle sweeps up to its
 					// first reading, turning the dial four times like a real indicator.
 					rx.After(mctx, 450*time.Millisecond, func() {
-						if slider.Value().Peek() == 0 {
+						if slider.ValueSignal().Peek() == 0 {
 							slider.SetValue(427)
 						}
 					})
@@ -222,7 +222,7 @@ func stripCell(ctx context.Context, kind, name string, value rx.Getter[string], 
 	}
 	return h.Div(stripCellStyle,
 		h.Div(stripHeadStyle, el("code", stripKindStyle, kind), h.Span(lamp...)),
-		h.Span(stripValueStyle, h.BindText(value)),
+		h.Span(stripValueStyle, h.Text(value)),
 		el("span", softStyle, name),
 	)
 }
@@ -274,7 +274,7 @@ func dialSVG(needle *anim.SpringSignal, count *rx.Memo[int]) h.Node {
 		sv("circle", "cx=200 cy=132 r=3.5 fill=var(--fw-blue)"),
 		sv("text", "x=200 y=176 text-anchor=middle", dialSmallStyle, h.T("\u00d7100")),
 		sv("text", "x=200 y=279 text-anchor=middle dominant-baseline=central", readoutStyle, h.TestID("hero-counter-val"),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				v := strconv.Itoa(count.Get(t))
 				for len(v) < 3 {
 					v = "0" + v
@@ -337,7 +337,7 @@ anim.Fade, Slide, Scale, Collapse|Preset transitions for Presence and anim.If, u
 h.BindValueWith, h.BindNumber|Input modifiers: Trim, Lazy and number parsing that never clobbers half-typed input.|14-v13-forms-tables-locale|Forms, tables, locales
 virtual.TableSort, virtual.Paginator, h.Delegate|Sortable, paginated tables that handle every row with one listener.|14-v13-forms-tables-locale|Forms, tables, locales
 i18n.Select, i18n.Ordinal, i18n.WithLocale|ICU select and ordinal messages in a scoped locale, with Arabic and Hebrew right-to-left.|14-v13-forms-tables-locale|Forms, tables, locales
-storage.LocalSignal, observers.MatchMedia, router.LastNavTiming|This site's saved theme, its system-theme fallback and the footer's navigation timing.||This page`
+storage.LocalSignal, observers.MatchMedia, rc.NavTiming(t)|This site's saved theme, its system-theme fallback and the footer's navigation timing.||This page`
 
 func partsListSection(rc *router.Context) h.Node {
 	var rows []h.Item

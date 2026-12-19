@@ -149,7 +149,7 @@ func assertWireRecordEqual(t *testing.T, got, want wireRecord) {
 func TestRecordWireCodecRoundTripComplexStruct(t *testing.T) {
 	codec := NewRecordWireCodec(encodeWireRecord, decodeWireRecord)
 	// Also verify rx.TypedCodec[T] compatibility.
-	var typed rx.TypedCodec[wireRecord] = NewRecordWireCodecWithLimit(encodeWireRecord, decodeWireRecord, 0)
+	var typed rx.TypedCodec[wireRecord] = NewRecordWireCodecWithLimit(0, encodeWireRecord, decodeWireRecord)
 
 	in := wireRecord{
 		Signed:   math.MinInt64,
@@ -211,7 +211,7 @@ func TestRecordWireCodecRoundTripComplexStruct(t *testing.T) {
 }
 
 func TestWireReaderBoundsAndMalformedRejection(t *testing.T) {
-	codec := NewRecordWireCodecWithLimit(encodeWireRecord, decodeWireRecord, 1024)
+	codec := NewRecordWireCodecWithLimit(1024, encodeWireRecord, decodeWireRecord)
 	sample := wireRecord{
 		Signed:   -42,
 		Unsigned: 9001,
@@ -245,7 +245,7 @@ func TestWireReaderBoundsAndMalformedRejection(t *testing.T) {
 	}
 
 	// Payload exceeding MaxBytes must fail with ErrOversized.
-	smallCodec := NewRecordWireCodecWithLimit(encodeWireRecord, decodeWireRecord, 16)
+	smallCodec := NewRecordWireCodecWithLimit(16, encodeWireRecord, decodeWireRecord)
 	if _, err := smallCodec.Encode(sample); !errors.Is(err, ErrOversized) {
 		t.Fatalf("expected ErrOversized on Encode, got %v", err)
 	}

@@ -97,9 +97,9 @@ func conformanceRoot(ctx context.Context) h.Node {
 		// 1. Signal / Memo diamond
 		h.Section(
 			h.TestID("sec-diamond"),
-			h.Span(h.TestID("diamond-a"), h.BindInt(a.Get)),
-			h.Span(h.TestID("diamond-val"), h.BindInt(d.Get)),
-			h.Span(h.TestID("diamond-evals"), h.BindText(func(t *rx.Track) string {
+			h.Span(h.TestID("diamond-a"), h.TextInt(a.Get)),
+			h.Span(h.TestID("diamond-val"), h.TextInt(d.Get)),
+			h.Span(h.TestID("diamond-evals"), h.Text(func(t *rx.Track) string {
 				_ = d.Get(t)
 				return strconv.FormatInt(dEvals.Load(), 10)
 			})),
@@ -159,7 +159,7 @@ func conformanceRoot(ctx context.Context) h.Node {
 						h.TestID("list-row-"+id),
 						h.Data("row-id", id),
 						h.BindAttr("data-selected", func(t *rx.Track) string {
-							if sel.Is(t, id) {
+							if sel.IsSelected(t, id) {
 								return "true"
 							}
 							return "false"
@@ -203,8 +203,8 @@ func conformanceRoot(ctx context.Context) h.Node {
 				),
 				h.Button(h.TestID("form-submit"), h.Type("submit"), h.T("Submit Form")),
 			),
-			h.Span(h.TestID("form-output"), h.BindText(formOutput.Get)),
-			h.Span(h.TestID("form-submit-count"), h.BindInt(submitCount.Get)),
+			h.Span(h.TestID("form-output"), h.Text(formOutput.Get)),
+			h.Span(h.TestID("form-submit-count"), h.TextInt(submitCount.Get)),
 		),
 
 		// 5. h.ErrorBoundary trigger & reset
@@ -242,7 +242,7 @@ func conformanceRoot(ctx context.Context) h.Node {
 				h.Span(h.TestID("sus-fallback"), h.T("Loading async...")),
 				func(_ context.Context) h.Node {
 					return h.Await(asyncRes, func(_ context.Context, v rx.Read[string]) h.Node {
-						return h.Span(h.TestID("sus-resolved"), h.BindText(v.Get))
+						return h.Span(h.TestID("sus-resolved"), h.Text(v.Get))
 					})
 				},
 			),
@@ -293,7 +293,7 @@ func conformanceRoot(ctx context.Context) h.Node {
 			h.Button(h.TestID("dialog-open"), h.T("Open Dialog"), h.Click(func() {
 				dlgRef.ShowModal()
 			})),
-			h.Span(h.TestID("dialog-close-count"), h.BindInt(dlgCloseCount.Get)),
+			h.Span(h.TestID("dialog-close-count"), h.TextInt(dlgCloseCount.Get)),
 			h.Dialog(
 				h.TestID("test-dialog"),
 				h.Ref(&dlgRef),

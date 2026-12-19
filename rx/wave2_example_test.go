@@ -150,21 +150,9 @@ func ExampleNewMemoEqual() {
 
 func ExampleConst() {
 	version := rx.Const("1.3.0")
-	fmt.Println(version.Get(rx.Untracked()), version.Peek())
+	fmt.Println(version(rx.Untracked()), version(rx.Untracked()))
 	// Output:
 	// 1.3.0 1.3.0
-}
-
-func ExampleMapRead() {
-	count := rx.New(3)
-	doubled := rx.MapRead(count, func(n int) int { return n * 2 })
-
-	fmt.Println(doubled(rx.Untracked()))
-	count.Set(7)
-	fmt.Println(doubled(rx.Untracked()))
-	// Output:
-	// 6
-	// 14
 }
 
 func ExampleMap() {
@@ -302,7 +290,7 @@ func ExampleKeyedField() {
 	title.Set("Review")
 	selectedID.Set("2")
 	fmt.Println(title.Peek())
-	row, _ := tasks.PeekKey("1")
+	row, _ := tasks.Peek("1")
 	fmt.Println(row.Title)
 	// Output:
 	// Draft
@@ -405,7 +393,7 @@ func ExampleNewHistory() {
 	fmt.Println(hist.Peek(), hist.UndoLen(), hist.RedoLen())
 
 	hist.Undo()
-	fmt.Println(hist.Peek(), hist.CanUndo()(rx.Untracked()), hist.CanRedo()(rx.Untracked()))
+	fmt.Println(hist.Peek(), hist.CanUndo(rx.Untracked()), hist.CanRedo(rx.Untracked()))
 
 	hist.Redo()
 	fmt.Println(hist.Peek())
@@ -451,15 +439,15 @@ func ExampleOptimistic() {
 	defer owner.Dispose()
 
 	likes := rx.New(10)
-	display := rx.Optimistic(ctx, likes, func(cur int, delta int) int {
+	display := rx.Optimistic(ctx, likes.Get, func(cur int, delta int) int {
 		return cur + delta
 	})
 
 	_, rollback := display.Add(1)
-	fmt.Println(display.Peek(), display.Pending(rx.Untracked()), display.PendingCount(rx.Untracked()))
+	fmt.Println(display.Peek(), display.IsPending(rx.Untracked()), display.PendingCount(rx.Untracked()))
 
 	rollback()
-	fmt.Println(display.Peek(), display.Pending(rx.Untracked()), display.PendingCount(rx.Untracked()))
+	fmt.Println(display.Peek(), display.IsPending(rx.Untracked()), display.PendingCount(rx.Untracked()))
 	// Output:
 	// 11 true 1
 	// 10 false 0
@@ -557,7 +545,7 @@ func ExampleNewAction() {
 	done := make(chan struct{})
 	var once sync.Once
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		if v, ok := act.Value(t); ok {
+		if v, ok := act.Data(t); ok {
 			fmt.Println(v)
 			once.Do(func() { close(done) })
 		}
@@ -566,7 +554,7 @@ func ExampleNewAction() {
 	act.Submit("draft")
 	<-done
 	act.Reset()
-	_, ok := act.Value(rx.Untracked())
+	_, ok := act.Data(rx.Untracked())
 	fmt.Println("after reset:", ok)
 	// Output:
 	// saved:draft
@@ -610,7 +598,7 @@ func ExampleWithSuspenseBoundary() {
 
 	sCtx, boundary := rx.WithSuspenseBoundary(ctx)
 	found, ok := rx.SuspenseBoundaryFromContext(sCtx)
-	fmt.Println(ok && found == boundary, boundary.Pending(rx.Untracked()), boundary.PeekPending())
+	fmt.Println(ok && found == boundary, boundary.IsPending(rx.Untracked()), boundary.PeekPending())
 	// Output:
 	// true false 0
 }
@@ -640,7 +628,7 @@ func ExampleTransition() {
 
 	rx.WatchSync(tCtx, func(t *rx.Track) {
 		cur := tab.Get(t)
-		pending := rx.IsPending(tCtx).Get(t)
+		pending := rx.TransitionPending(tCtx)(t)
 		if cur == "analytics" && !pending {
 			fmt.Println("settled:", cur, pending)
 			once.Do(func() { close(done) })
@@ -651,7 +639,7 @@ func ExampleTransition() {
 		tab.Set("analytics")
 	})
 
-	fmt.Println("immediate:", tab.Peek(), rx.IsPending(tCtx).Peek())
+	fmt.Println("immediate:", tab.Peek(), rx.TransitionPending(tCtx)(rx.Untracked()))
 	<-done
 	// Output:
 	// immediate: overview true

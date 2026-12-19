@@ -523,7 +523,7 @@ func TestMountVirtualListAndForBatchCSSOM(t *testing.T) {
 				func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
 					return h.Div(
 						css.BindPx("--fw-row-pad", rowPad.Get),
-						h.BindText(func(tr *rx.Track) string {
+						h.Text(func(tr *rx.Track) string {
 							return "Row " + strconv.Itoa(item.Get(tr))
 						}),
 					)

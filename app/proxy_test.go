@@ -17,9 +17,9 @@ func TestProxyRedirectSanitizesCRLFAndSkipsNext(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	h := NewProxyMiddleware(func(_ *http.Request) ProxyDecision {
+	h := NewProxyMiddleware(next, func(_ *http.Request) ProxyDecision {
 		return ProxyRedirect("/login\r\nX-Injected: evil", 0).WithHeader("X-Proxy", "edge")
-	}, next)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
 	rec := httptest.NewRecorder()
@@ -125,9 +125,9 @@ func TestProxyNextPassthroughWithHeaderInjection(t *testing.T) {
 	})
 
 	p := ProxyNext()
-	h := NewProxyMiddleware(func(_ *http.Request) ProxyDecision {
+	h := NewProxyMiddleware(next, func(_ *http.Request) ProxyDecision {
 		return (&p).WithRequestHeader("X-Verified-User", "u-42")
-	}, next)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/hello", nil)
 	rec := httptest.NewRecorder()

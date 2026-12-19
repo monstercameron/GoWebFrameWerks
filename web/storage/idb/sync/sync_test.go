@@ -138,14 +138,14 @@ func TestOfflineLocalWritesThenReconnectSync(t *testing.T) {
 	if got := eng.List().PeekAll(); len(got) != 1 || got[0].ID != "n1" {
 		t.Fatalf("after Load got %+v, want [n1]", got)
 	}
-	if eng.PendingCount().Peek() != 0 {
-		t.Fatalf("PendingCount = %d, want 0", eng.PendingCount().Peek())
+	if eng.PendingCount(rx.Untracked()) != 0 {
+		t.Fatalf("PendingCount = %d, want 0", eng.PendingCount(rx.Untracked()))
 	}
 
 	// Track reactive status transitions.
 	var statuses []idbsync.SyncStatus
 	rx.Effect(ctx, func(_ context.Context, tr *rx.Track) {
-		statuses = append(statuses, eng.Status().Get(tr))
+		statuses = append(statuses, eng.Status(tr))
 	})
 
 	// 2. Perform offline local writes (create, update coalescing, delete).
@@ -163,7 +163,7 @@ func TestOfflineLocalWritesThenReconnectSync(t *testing.T) {
 	}
 
 	// PendingCount should reflect 2 distinct coalesced mutations (Put n2, Delete n3).
-	if got := eng.PendingCount().Peek(); got != 2 {
+	if got := eng.PendingCount(rx.Untracked()); got != 2 {
 		t.Fatalf("PendingCount after offline writes = %d, want 2", got)
 	}
 	// List updates immediately in sorted descending UpdatedAt order: [n2(30), n1(10)].
@@ -175,11 +175,11 @@ func TestOfflineLocalWritesThenReconnectSync(t *testing.T) {
 	if err := eng.SyncNow(ctx); err != nil {
 		t.Fatalf("SyncNow failed: %v", err)
 	}
-	if eng.Status().Peek() != idbsync.StatusIdle {
-		t.Fatalf("Status after SyncNow = %v, want idle", eng.Status().Peek())
+	if eng.Status(rx.Untracked()) != idbsync.StatusIdle {
+		t.Fatalf("Status after SyncNow = %v, want idle", eng.Status(rx.Untracked()))
 	}
-	if eng.PendingCount().Peek() != 0 {
-		t.Fatalf("PendingCount after SyncNow = %d, want 0", eng.PendingCount().Peek())
+	if eng.PendingCount(rx.Untracked()) != 0 {
+		t.Fatalf("PendingCount after SyncNow = %d, want 0", eng.PendingCount(rx.Untracked()))
 	}
 	if eng.Cursor() != 100 {
 		t.Fatalf("Cursor after SyncNow = %d, want 100", eng.Cursor())
@@ -211,7 +211,7 @@ func TestOfflineLocalWritesThenReconnectSync(t *testing.T) {
 	if len(pullSinces) != 2 || pullSinces[0] != 0 || pullSinces[1] != 100 {
 		t.Fatalf("pullSinces = %v, want [0 100]", pullSinces)
 	}
-	if _, exists := eng.List().PeekKey("n1"); exists {
+	if _, exists := eng.List().Peek("n1"); exists {
 		t.Fatal("expected n1 removed after remote delete pull")
 	}
 	if _, found, err := idb.Get[syncNote](ctx, db, "notes", "n1", syncNoteCodec{}); err != nil || found {
@@ -270,13 +270,13 @@ func TestConflictResolutionLastWriteWinsAndCustomThreeWay(t *testing.T) {
 			t.Fatalf("SyncNow failed: %v", err)
 		}
 
-		if got, ok := eng.List().PeekKey("remote-newer"); !ok || got.Title != "Remote New" {
+		if got, ok := eng.List().Peek("remote-newer"); !ok || got.Title != "Remote New" {
 			t.Fatalf("remote-newer = (%+v, %v), want Remote New", got, ok)
 		}
-		if got, ok := eng.List().PeekKey("local-newer"); !ok || got.Title != "Local Fresh" {
+		if got, ok := eng.List().Peek("local-newer"); !ok || got.Title != "Local Fresh" {
 			t.Fatalf("local-newer = (%+v, %v), want Local Fresh", got, ok)
 		}
-		if got, ok := eng.List().PeekKey("tie"); !ok || got.Title != "Remote Tie" {
+		if got, ok := eng.List().Peek("tie"); !ok || got.Title != "Remote Tie" {
 			t.Fatalf("tie = (%+v, %v), want Remote Tie", got, ok)
 		}
 
@@ -349,7 +349,7 @@ func TestConflictResolutionLastWriteWinsAndCustomThreeWay(t *testing.T) {
 			t.Fatalf("SyncNow failed: %v", err)
 		}
 
-		got, ok := eng.List().PeekKey("doc-1")
+		got, ok := eng.List().Peek("doc-1")
 		if !ok {
 			t.Fatal("doc-1 missing after 3-way merge")
 		}
@@ -415,14 +415,14 @@ func TestNetworkErrorPreservesOutboxAndSucceedsOnRetry(t *testing.T) {
 	if !errors.Is(err, idbsync.ErrOffline) {
 		t.Fatalf("attempt 1 err = %v, want ErrOffline", err)
 	}
-	if eng.Status().Peek() != idbsync.StatusOffline {
-		t.Fatalf("Status = %v, want StatusOffline", eng.Status().Peek())
+	if eng.Status(rx.Untracked()) != idbsync.StatusOffline {
+		t.Fatalf("Status = %v, want StatusOffline", eng.Status(rx.Untracked()))
 	}
-	if eng.PendingCount().Peek() != 2 {
-		t.Fatalf("PendingCount after offline error = %d, want 2", eng.PendingCount().Peek())
+	if eng.PendingCount(rx.Untracked()) != 2 {
+		t.Fatalf("PendingCount after offline error = %d, want 2", eng.PendingCount(rx.Untracked()))
 	}
-	if !errors.Is(eng.Err().Peek(), idbsync.ErrOffline) {
-		t.Fatalf("Err() = %v, want ErrOffline", eng.Err().Peek())
+	if !errors.Is(eng.Err(rx.Untracked()), idbsync.ErrOffline) {
+		t.Fatalf("Err() = %v, want ErrOffline", eng.Err(rx.Untracked()))
 	}
 
 	// Attempt 2: Non-offline 503 error also preserves outbox and sets StatusError.
@@ -432,11 +432,11 @@ func TestNetworkErrorPreservesOutboxAndSucceedsOnRetry(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "503") {
 		t.Fatalf("attempt 2 err = %v, want 503", err)
 	}
-	if eng.Status().Peek() != idbsync.StatusError {
-		t.Fatalf("Status = %v, want StatusError", eng.Status().Peek())
+	if eng.Status(rx.Untracked()) != idbsync.StatusError {
+		t.Fatalf("Status = %v, want StatusError", eng.Status(rx.Untracked()))
 	}
-	if eng.PendingCount().Peek() != 2 {
-		t.Fatalf("PendingCount after 503 = %d, want 2", eng.PendingCount().Peek())
+	if eng.PendingCount(rx.Untracked()) != 2 {
+		t.Fatalf("PendingCount after 503 = %d, want 2", eng.PendingCount(rx.Untracked()))
 	}
 
 	// Attempt 3: Server healthy -> retry flushes preserved outbox cleanly.
@@ -447,14 +447,14 @@ func TestNetworkErrorPreservesOutboxAndSucceedsOnRetry(t *testing.T) {
 	if pushAttempts != 3 {
 		t.Fatalf("pushAttempts = %d, want 3", pushAttempts)
 	}
-	if eng.Status().Peek() != idbsync.StatusIdle {
-		t.Fatalf("Status after retry = %v, want StatusIdle", eng.Status().Peek())
+	if eng.Status(rx.Untracked()) != idbsync.StatusIdle {
+		t.Fatalf("Status after retry = %v, want StatusIdle", eng.Status(rx.Untracked()))
 	}
-	if eng.Err().Peek() != nil {
-		t.Fatalf("Err() after retry = %v, want nil", eng.Err().Peek())
+	if eng.Err(rx.Untracked()) != nil {
+		t.Fatalf("Err() after retry = %v, want nil", eng.Err(rx.Untracked()))
 	}
-	if eng.PendingCount().Peek() != 0 {
-		t.Fatalf("PendingCount after retry = %d, want 0", eng.PendingCount().Peek())
+	if eng.PendingCount(rx.Untracked()) != 0 {
+		t.Fatalf("PendingCount after retry = %d, want 0", eng.PendingCount(rx.Untracked()))
 	}
 	if len(delivered) != 2 || delivered[0].ID != "k1" || delivered[1].ID != "k2" {
 		t.Fatalf("delivered = %+v, want [k1 k2]", delivered)
@@ -528,7 +528,7 @@ func TestTwoTabsConvergeOverSharedMemoryIDBAndBroadcastHub(t *testing.T) {
 	if err := tabA.Put(ctxA, syncNote{ID: "a1", Title: "From Tab A", UpdatedAt: 10}); err != nil {
 		t.Fatalf("tabA.Put failed: %v", err)
 	}
-	if gotB, ok := tabB.List().PeekKey("a1"); !ok || gotB.Title != "From Tab A" {
+	if gotB, ok := tabB.List().Peek("a1"); !ok || gotB.Title != "From Tab A" {
 		t.Fatalf("Tab B did not converge after Tab A Put: got (%+v, %v)", gotB, ok)
 	}
 
@@ -536,7 +536,7 @@ func TestTwoTabsConvergeOverSharedMemoryIDBAndBroadcastHub(t *testing.T) {
 	if err := tabB.Put(ctxB, syncNote{ID: "b1", Title: "From Tab B", UpdatedAt: 20}); err != nil {
 		t.Fatalf("tabB.Put failed: %v", err)
 	}
-	if gotA, ok := tabA.List().PeekKey("b1"); !ok || gotA.Title != "From Tab B" {
+	if gotA, ok := tabA.List().Peek("b1"); !ok || gotA.Title != "From Tab B" {
 		t.Fatalf("Tab A did not converge after Tab B Put: got (%+v, %v)", gotA, ok)
 	}
 
@@ -544,7 +544,7 @@ func TestTwoTabsConvergeOverSharedMemoryIDBAndBroadcastHub(t *testing.T) {
 	if err := tabA.SyncNow(ctxA); err != nil {
 		t.Fatalf("tabA.SyncNow failed: %v", err)
 	}
-	if gotB, ok := tabB.List().PeekKey("s1"); !ok || gotB.Title != "Cloud Note" {
+	if gotB, ok := tabB.List().Peek("s1"); !ok || gotB.Title != "Cloud Note" {
 		t.Fatalf("Tab B did not converge after Tab A SyncNow: got (%+v, %v)", gotB, ok)
 	}
 
@@ -552,7 +552,7 @@ func TestTwoTabsConvergeOverSharedMemoryIDBAndBroadcastHub(t *testing.T) {
 	if err := tabB.Delete(ctxB, "a1"); err != nil {
 		t.Fatalf("tabB.Delete failed: %v", err)
 	}
-	if _, ok := tabA.List().PeekKey("a1"); ok {
+	if _, ok := tabA.List().Peek("a1"); ok {
 		t.Fatal("Tab A still has a1 after Tab B Delete")
 	}
 
@@ -609,7 +609,7 @@ func TestChannelOptionStatusStringsAndEdgeCases(t *testing.T) {
 	if err := engA.Put(ctxA, syncNote{ID: "c1", Title: "Via Channel", UpdatedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := engB.List().PeekKey("c1"); !ok || got.Title != "Via Channel" {
+	if got, ok := engB.List().Peek("c1"); !ok || got.Title != "Via Channel" {
 		t.Fatalf("Channel fanout failed: got (%+v, %v)", got, ok)
 	}
 
@@ -714,8 +714,8 @@ func TestMetaStorePersistsOutboxAndCursorAcrossReload(t *testing.T) {
 	if eng2.Cursor() != 500 {
 		t.Fatalf("restored Cursor = %d, want 500", eng2.Cursor())
 	}
-	if eng2.PendingCount().Peek() != 2 {
-		t.Fatalf("restored PendingCount = %d, want 2", eng2.PendingCount().Peek())
+	if eng2.PendingCount(rx.Untracked()) != 2 {
+		t.Fatalf("restored PendingCount = %d, want 2", eng2.PendingCount(rx.Untracked()))
 	}
 
 	// Come back online and sync: restored outbox pushes in FIFO order and Pull starts at cursor 500.
@@ -729,8 +729,8 @@ func TestMetaStorePersistsOutboxAndCursorAcrossReload(t *testing.T) {
 	if len(pullSinces) != 2 || pullSinces[1] != 500 {
 		t.Fatalf("pullSinces = %v, want [0 500]", pullSinces)
 	}
-	if eng2.PendingCount().Peek() != 0 || eng2.Cursor() != 600 {
-		t.Fatalf("after sync: pending=%d cursor=%d, want 0 and 600", eng2.PendingCount().Peek(), eng2.Cursor())
+	if eng2.PendingCount(rx.Untracked()) != 0 || eng2.Cursor() != 600 {
+		t.Fatalf("after sync: pending=%d cursor=%d, want 0 and 600", eng2.PendingCount(rx.Untracked()), eng2.Cursor())
 	}
 	eng2.Close()
 
@@ -741,8 +741,8 @@ func TestMetaStorePersistsOutboxAndCursorAcrossReload(t *testing.T) {
 	if err := eng3.Load(ctx3); err != nil {
 		t.Fatalf("eng3.Load: %v", err)
 	}
-	if eng3.PendingCount().Peek() != 0 {
-		t.Fatalf("session 3 PendingCount = %d, want 0", eng3.PendingCount().Peek())
+	if eng3.PendingCount(rx.Untracked()) != 0 {
+		t.Fatalf("session 3 PendingCount = %d, want 0", eng3.PendingCount(rx.Untracked()))
 	}
 	if eng3.Cursor() != 600 {
 		t.Fatalf("session 3 Cursor = %d, want 600", eng3.Cursor())
@@ -799,17 +799,17 @@ func TestPullDoesNotResurrectPendingDelete(t *testing.T) {
 	}
 
 	// n1 must NOT be resurrected in List or IndexedDB; n2 must be present.
-	if _, exists := eng.List().PeekKey("n1"); exists {
+	if _, exists := eng.List().Peek("n1"); exists {
 		t.Fatal("Pull resurrected pending OpDelete n1 in List()")
 	}
 	if _, found, err := idb.Get[syncNote](ctx, db, "notes", "n1", syncNoteCodec{}); err != nil || found {
 		t.Fatalf("Pull resurrected n1 in IDB: found=%v err=%v", found, err)
 	}
-	if _, exists := eng.List().PeekKey("n2"); !exists {
+	if _, exists := eng.List().Peek("n2"); !exists {
 		t.Fatal("expected non-deleted remote item n2 to be merged")
 	}
-	if eng.PendingCount().Peek() != 1 {
-		t.Fatalf("PendingCount = %d, want 1 (pending OpDelete n1)", eng.PendingCount().Peek())
+	if eng.PendingCount(rx.Untracked()) != 1 {
+		t.Fatalf("PendingCount = %d, want 1 (pending OpDelete n1)", eng.PendingCount(rx.Untracked()))
 	}
 
 	// Next SyncNow must push the pending OpDelete for n1.
@@ -858,11 +858,11 @@ func TestConflictResolutionReconcilesOutbox(t *testing.T) {
 		if err := eng.SyncNow(ctx); err != nil {
 			t.Fatalf("first SyncNow: %v", err)
 		}
-		if got, ok := eng.List().PeekKey("d1"); !ok || got.Title != "Remote Winner" {
+		if got, ok := eng.List().Peek("d1"); !ok || got.Title != "Remote Winner" {
 			t.Fatalf("List d1 = (%+v, %v), want Remote Winner", got, ok)
 		}
-		if eng.PendingCount().Peek() != 0 {
-			t.Fatalf("PendingCount = %d, want 0 after remote won cleanly", eng.PendingCount().Peek())
+		if eng.PendingCount(rx.Untracked()) != 0 {
+			t.Fatalf("PendingCount = %d, want 0 after remote won cleanly", eng.PendingCount(rx.Untracked()))
 		}
 
 		// Second SyncNow must NOT push the losing local write.
@@ -877,8 +877,8 @@ func TestConflictResolutionReconcilesOutbox(t *testing.T) {
 		if err := eng.Load(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if eng.PendingCount().Peek() != 0 {
-			t.Fatalf("reloaded PendingCount = %d, want 0", eng.PendingCount().Peek())
+		if eng.PendingCount(rx.Untracked()) != 0 {
+			t.Fatalf("reloaded PendingCount = %d, want 0", eng.PendingCount(rx.Untracked()))
 		}
 	})
 
@@ -926,8 +926,8 @@ func TestConflictResolutionReconcilesOutbox(t *testing.T) {
 		if err := eng.SyncNow(ctx); err != nil {
 			t.Fatalf("first SyncNow: %v", err)
 		}
-		if eng.PendingCount().Peek() != 1 {
-			t.Fatalf("PendingCount = %d, want 1 (merged value to push)", eng.PendingCount().Peek())
+		if eng.PendingCount(rx.Untracked()) != 1 {
+			t.Fatalf("PendingCount = %d, want 1 (merged value to push)", eng.PendingCount(rx.Untracked()))
 		}
 
 		// Reload from MetaStore before pushing to confirm persisted outbox was also updated.
@@ -1005,10 +1005,10 @@ func TestPeerReloadLoopDrainsConcurrentPeerUpdate(t *testing.T) {
 	if !triggeredSecond {
 		t.Fatal("expected watcher to trigger second peer write during first Load")
 	}
-	if _, ok := tabA.List().PeekKey("item-1"); !ok {
+	if _, ok := tabA.List().Peek("item-1"); !ok {
 		t.Fatal("tabA missing item-1")
 	}
-	if got, ok := tabA.List().PeekKey("item-2"); !ok || got.Title != "Concurrent Second" {
+	if got, ok := tabA.List().Peek("item-2"); !ok || got.Title != "Concurrent Second" {
 		t.Fatalf("tabA dropped concurrent peer update item-2: got (%+v, %v)", got, ok)
 	}
 }

@@ -128,7 +128,7 @@ func TestNavTimingHistoryAndReactivity(t *testing.T) {
 
 	var seen []string
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		seen = append(seen, router.LastNavTiming(rc, tr).Path)
+		seen = append(seen, rc.NavTiming(tr).Path)
 	})
 
 	// Record 25 entries; NavHistory must keep only the last 20.
@@ -164,7 +164,7 @@ func TestNavTimingHistoryAndReactivity(t *testing.T) {
 		RenderMs:    2.0,
 		PrefetchHit: true,
 	})
-	last := router.LastNavTiming(rc, rx.Untracked())
+	last := rc.NavTiming(rx.Untracked())
 	if last.Bottleneck != "instant" || !last.PrefetchHit || last.Path != "/fast" {
 		t.Fatalf("unexpected instant NavTiming: %+v", last)
 	}
@@ -204,7 +204,7 @@ func TestNavTimingWiredIntoNavigateAndPrefetchHit(t *testing.T) {
 	router.Prefetch(ctx, "/items")
 	rc.Navigate("/items")
 
-	last := router.LastNavTiming(rc, rx.Untracked())
+	last := rc.NavTiming(rx.Untracked())
 	if last.Path != "/items" {
 		t.Fatalf("expected LastNavTiming path '/items', got %+v", last)
 	}

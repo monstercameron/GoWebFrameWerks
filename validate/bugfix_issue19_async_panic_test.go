@@ -29,9 +29,9 @@ func TestBugfixIssue19AsyncRulePanicFailsClosed(t *testing.T) {
 			form := bugfixIssue19AccountForm(tc.rule)
 			form.SetField("name", "alice")
 			waitUntil(t, 2*time.Second, func() bool {
-				return !form.Validating("name")(rx.Untracked())
+				return !form.IsValidating(rx.Untracked(), "name")
 			}, "panicking async check to finish")
-			if got := form.FieldError("name").Peek(); got == "" {
+			if got := form.FieldError(rx.Untracked(), "name"); got == "" {
 				t.Fatal("FieldError after rule panic: got empty, want a failure message")
 			}
 			if form.Validate() {
@@ -62,9 +62,9 @@ func TestBugfixIssue19AsyncNewerCheckKeepsValidating(t *testing.T) {
 		return finished.Load() == 1
 	}, "superseded check to finish")
 	waitUntil(t, 2*time.Second, func() bool {
-		return form.FieldError("name").Peek() == ""
+		return form.FieldError(rx.Untracked(), "name") == ""
 	}, "superseded check result to be ignored")
-	if !form.Validating("name")(rx.Untracked()) {
+	if !form.IsValidating(rx.Untracked(), "name") {
 		t.Fatal("Validating after superseded check finished: got false, want true while newer check runs")
 	}
 	if form.Validate() {
@@ -72,6 +72,6 @@ func TestBugfixIssue19AsyncNewerCheckKeepsValidating(t *testing.T) {
 	}
 	close(releaseNew)
 	waitUntil(t, 2*time.Second, func() bool {
-		return !form.Validating("name")(rx.Untracked())
+		return !form.IsValidating(rx.Untracked(), "name")
 	}, "newer check to finish")
 }

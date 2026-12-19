@@ -70,30 +70,30 @@ func TestMultiTabSharedIDBAndIsolation(t *testing.T) {
 	// Verify both records remain intact in the shared store.
 	var all []string
 	if err := dbA.ReadTx(ctxA, []string{"notes"}, func(tx *idb.Tx) error {
-		idb.Then(tx, idb.GetAll[string](tx, "notes"), func(vals []string) error {
+		idb.Then(tx, idb.All[string](tx, "notes"), func(vals []string) error {
 			all = vals
 			return nil
 		})
 		return nil
 	}); err != nil {
-		t.Fatalf("ReadTx GetAll err = %v", err)
+		t.Fatalf("ReadTx All err = %v", err)
 	}
 	if len(all) != 2 || all[0] != "from-tab-a" || all[1] != "from-tab-b" {
-		t.Fatalf("GetAll = %v, want [from-tab-a from-tab-b]", all)
+		t.Fatalf("All = %v, want [from-tab-a from-tab-b]", all)
 	}
 
 	// Verify reactive DOMs remain isolated per tab.
 	domA := mt.Mount(0, func(_ context.Context) h.Node {
 		sig := rx.New("A-init")
 		return h.Div(
-			h.P(h.Attr("data-testid", "label"), h.BindText(sig.Get)),
+			h.P(h.Attr("data-testid", "label"), h.Text(sig.Get)),
 			h.Button(h.T("Update"), h.Click(func() { sig.Set("A-updated") })),
 		)
 	})
 	domB := mt.Mount(1, func(_ context.Context) h.Node {
 		sig := rx.New("B-init")
 		return h.Div(
-			h.P(h.Attr("data-testid", "label"), h.BindText(sig.Get)),
+			h.P(h.Attr("data-testid", "label"), h.Text(sig.Get)),
 			h.Button(h.T("Update"), h.Click(func() { sig.Set("B-updated") })),
 		)
 	})

@@ -67,16 +67,16 @@ func TestOpenAndFallbackWhenIndexedDBGetterThrows(t *testing.T) {
 
 	var got []string
 	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
-		Then(tx, GetAll[string](tx, "notes"), func(vals []string) error {
+		Then(tx, All[string](tx, "notes"), func(vals []string) error {
 			got = vals
 			return nil
 		})
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("ReadTx GetAll error: %v", err)
+		t.Fatalf("ReadTx All error: %v", err)
 	}
 	if len(got) != 2 || got[0] != "first" || got[1] != "second" {
-		t.Fatalf("GetAll got %v, want [first second]", got)
+		t.Fatalf("All got %v, want [first second]", got)
 	}
 }

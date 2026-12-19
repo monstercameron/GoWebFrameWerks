@@ -271,7 +271,7 @@ func GoodButtons(sig *rx.Signal[string], childNode h.Node, triggerItems []h.Item
 		h.Button(h.Text("Submit")),
 		h.Button(h.TextSignal(sig)),
 		h.Button(h.TextF("Count: %d", 1)),
-		h.Button(h.BindText(sig.Get)),
+		h.Button(h.Text(sig.Get)),
 		h.Button(h.Int(42)),
 		// Accessible label attributes.
 		h.Button(h.AriaLabel("Close modal"), h.Svg(h.Path(h.D("M0 0")))),

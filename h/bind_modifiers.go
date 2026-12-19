@@ -18,7 +18,7 @@ type bindConfig struct {
 }
 
 // BindModifier customizes two-way input bindings created with BindValueWith,
-// BindValueToWith, or BindNumber.
+// BindValueFnWith, or BindNumber.
 type BindModifier func(*bindConfig)
 
 // Trim strips leading and trailing whitespace via strings.TrimSpace before
@@ -91,40 +91,41 @@ func applyBindTransforms(s string, transforms []func(string) string) string {
 	return s
 }
 
-// BindValueWith creates a two-way controlled binding for <input>/<textarea>
-// backed by sig with composable BindModifier options. When no modifiers are
-// supplied, it delegates directly to BindValue. Returns nil if sig is nil.
-func BindValueWith(sig *rx.Signal[string], mods ...BindModifier) Item {
-	if sig == nil {
+// BindValueWith is BindValue with composable BindModifier options (Lazy,
+// Debounce, Trim and custom transforms). It is a separate function so that a
+// client that uses no modifier does not link the modifier code. With no
+// modifiers it behaves exactly like BindValue. Returns nil if w is nil.
+func BindValueWith(w rx.Writable[string], mods ...BindModifier) Item {
+	if w == nil || nilWritable(w, func() { w.Peek() }) {
 		return nil
 	}
 	if len(mods) == 0 {
-		return BindValue(sig)
+		return BindValue(w)
 	}
-	return BindValueToWith(sig.Get, sig.Set, mods...)
+	return BindValueFnWith(w.Get, w.Set, mods...)
 }
 
-// BindValueToWith creates a two-way controlled binding from an explicit getter
+// BindValueFnWith creates a two-way controlled binding from an explicit getter
 // and setter with composable BindModifier options. When no modifiers take
-// effect, it delegates directly to BindValueFn. Returns nil if both getter
-// and setter are nil.
-func BindValueToWith(getter rx.Getter[string], setter func(string), mods ...BindModifier) Item {
-	if getter == nil && setter == nil {
+// effect, it delegates directly to BindValueFn. Returns nil if both get and set
+// are nil.
+func BindValueFnWith(get rx.Getter[string], set func(string), mods ...BindModifier) Item {
+	if get == nil && set == nil {
 		return nil
 	}
 	cfg := resolveBindConfig(mods)
 	if !cfg.lazy && cfg.debounce <= 0 && len(cfg.transforms) == 0 {
-		return BindValueFn(getter, setter)
+		return BindValueFn(get, set)
 	}
 
 	var read func(view.TrackToken) string
 	var peek func() string
-	if getter != nil {
-		read = func(tok view.TrackToken) string { return getter(toTrack(tok)) }
-		peek = func() string { return getter(rx.Untracked()) }
+	if get != nil {
+		read = func(tok view.TrackToken) string { return get(toTrack(tok)) }
+		peek = func() string { return get(rx.Untracked()) }
 	}
 
-	if setter == nil {
+	if set == nil {
 		return view.BindValueItem{
 			Read: read,
 			Peek: peek,
@@ -133,7 +134,7 @@ func BindValueToWith(getter rx.Getter[string], setter func(string), mods ...Bind
 
 	transforms := cfg.transforms
 	applyWrite := func(raw string) {
-		setter(applyBindTransforms(raw, transforms))
+		set(applyBindTransforms(raw, transforms))
 	}
 
 	if cfg.debounce <= 0 {
@@ -239,23 +240,23 @@ func parseNumberInput(s string) (float64, bool) {
 }
 
 // BindNumber creates a two-way controlled floating-point binding for <input>
-// backed by sig with composable BindModifier options (such as Lazy and
+// backed by w with composable BindModifier options (such as Lazy and
 // DebounceBind). Input text is trimmed and parsed cleanly so incomplete
-// mid-typing values like "-" or "1." never clobber sig, while programmatic
-// updates to sig sync back to the input value.
+// mid-typing values like "-" or "1." never clobber w, while programmatic
+// updates to w sync back to the input value.
 //
-// Returns nil if sig is nil.
-func BindNumber(sig *rx.Signal[float64], mods ...BindModifier) Item {
-	if sig == nil {
+// Returns nil if w is nil.
+func BindNumber(w rx.Writable[float64], mods ...BindModifier) Item {
+	if w == nil || nilWritable(w, func() { w.Peek() }) {
 		return nil
 	}
-	return BindValueToWith(
+	return BindValueFnWith(
 		func(t *rx.Track) string {
-			return strconv.FormatFloat(sig.Get(t), 'f', -1, 64)
+			return strconv.FormatFloat(w.Get(t), 'f', -1, 64)
 		},
 		func(s string) {
 			if v, ok := parseNumberInput(s); ok {
-				sig.Set(v)
+				w.Set(v)
 			}
 		},
 		mods...,

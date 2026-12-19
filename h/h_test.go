@@ -188,10 +188,10 @@ func TestTextBuilders(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, "3.14")
 	}
 
-	if _, ok := h.BindText(nil).(view.TextNode); !ok {
+	if _, ok := h.Text(nil).(view.TextNode); !ok {
 		t.Fatalf("BindText(nil) should return TextNode")
 	}
-	if _, ok := h.BindInt(nil).(view.TextNode); !ok {
+	if _, ok := h.TextInt[int](nil).(view.TextNode); !ok {
 		t.Fatalf("BindInt(nil) should return TextNode")
 	}
 	if _, ok := h.TextIf(nil, nil).(view.TextNode); !ok {
@@ -205,8 +205,8 @@ func TestTextBuilders(t *testing.T) {
 	count := rx.New(7)
 	show := rx.New(false)
 
-	bt := h.BindText(name.Get).(*view.BindTextNode)
-	bi := h.BindInt(count.Get).(*view.BindIntNode)
+	bt := h.Text(name.Get).(*view.BindTextNode)
+	bi := h.TextInt(count.Get).(*view.BindIntNode)
 	ti := h.TextIf(show.Get, name.Get).(*view.BindTextNode)
 
 	var gotText string
@@ -587,7 +587,7 @@ func TestControlFlow(t *testing.T) {
 	var capturedRead rx.Read[string]
 	maybeNode := h.Maybe(ptrSig.Get, func(_ context.Context, v rx.Read[string]) h.Node {
 		capturedRead = v
-		return h.BindText(v.Get)
+		return h.Text(v.Get)
 	}).(*view.CondNode)
 
 	if maybeNode.When(nil) {

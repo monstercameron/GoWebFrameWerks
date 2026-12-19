@@ -197,7 +197,7 @@ func CartCounterIsland(_ context.Context, props string) h.Node {
 		h.Strong(
 			h.TestID("cart-count"),
 			h.Aria("live", "polite"),
-			h.BindInt(count.Get),
+			h.TextInt(count.Get),
 		),
 		h.Button(
 			h.Type("button"),
@@ -364,12 +364,12 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 				h.Span(
 					h.TestID("catalog-count"),
 					badgeStyle,
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						n := state.Derived.Len(t)
 						return strconv.Itoa(n) + " items"
 					}),
 				),
-				h.If(state.Pending.Get, func(_ context.Context) h.Node {
+				h.If(state.Pending, func(_ context.Context) h.Node {
 					return h.Span(
 						h.TestID("catalog-pending"),
 						h.Aria("live", "polite"),
@@ -407,25 +407,25 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 						css.DisplayFlex(),
 						css.ItemsCenter(),
 						css.Gap(css.Px(8)),
-						h.Strong(h.BindText(func(t *rx.Track) string {
+						h.Strong(h.Text(func(t *rx.Track) string {
 							return item.Get(t).Name
 						})),
 						h.Span(
 							css.Color("#64748b"),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								return item.Get(t).Category
 							}),
 						),
 					),
 					h.Div(
 						rowMetaStyle,
-						h.Span(h.BindText(func(t *rx.Track) string {
+						h.Span(h.Text(func(t *rx.Track) string {
 							return item.Get(t).SKU
 						})),
-						h.Span(h.BindText(func(t *rx.Track) string {
+						h.Span(h.Text(func(t *rx.Track) string {
 							return FormatPrice(item.Get(t).PriceCents)
 						})),
-						h.Span(h.BindText(func(t *rx.Track) string {
+						h.Span(h.Text(func(t *rx.Track) string {
 							return FormatRating(item.Get(t).Rating) + "★"
 						})),
 					),

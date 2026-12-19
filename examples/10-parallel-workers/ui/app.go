@@ -353,13 +353,13 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 
 	computeSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
 		pct := 15.0 + float64(metricsList.Len(t))*10.0
-		if primeAction.Pending(t) || hashAction.Pending(t) {
+		if primeAction.IsPending(t) || hashAction.IsPending(t) {
 			pct = 85.0
 		} else {
-			if _, ok := primeAction.Value(t); ok {
+			if _, ok := primeAction.Data(t); ok {
 				pct += 25.0
 			}
-			if _, ok := hashAction.Value(t); ok {
+			if _, ok := hashAction.Data(t); ok {
 				pct += 20.0
 			}
 		}
@@ -383,7 +383,7 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 	}
 
 	workerBannerVisible := func(t *rx.Track) bool {
-		return primeAction.Pending(t) || hashAction.Pending(t) || streamErr.Get(t) != ""
+		return primeAction.IsPending(t) || hashAction.IsPending(t) || streamErr.Get(t) != ""
 	}
 
 	return h.Div(
@@ -403,8 +403,8 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Span(
 						monoBadgeStyle,
 						h.TestID("motion-pref"),
-						h.BindText(func(t *rx.Track) string {
-							if reducedMotion.Get(t) {
+						h.Text(func(t *rx.Track) string {
+							if reducedMotion(t) {
 								return "motion: reduced"
 							}
 							return "motion: full"
@@ -426,7 +426,7 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 								return "dark"
 							})
 						}),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if theme.Get(t) == "dark" {
 								return "Theme: Dark"
 							}
@@ -446,17 +446,17 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 						css.BorderColor("var(--danger)"),
 					),
 					h.Span(
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if errMsg := streamErr.Get(t); errMsg != "" {
 								return "Worker stream error: " + errMsg
 							}
-							if primeAction.Pending(t) && hashAction.Pending(t) {
+							if primeAction.IsPending(t) && hashAction.IsPending(t) {
 								return "Workers active: PrimeBatch fan-out + HashChunk transferable running..."
 							}
-							if primeAction.Pending(t) {
+							if primeAction.IsPending(t) {
 								return "Workers active: PrimeBatch fan-out across 4 cores..."
 							}
-							if hashAction.Pending(t) {
+							if hashAction.IsPending(t) {
 								return "Workers active: hashing zero-copy Transferable chunk..."
 							}
 							return "Workers idle"
@@ -471,7 +471,7 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Span(h.T("Compute Pool Progress")),
 					h.Span(
 						h.TestID("compute-progress-pct"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							return strconv.Itoa(int(computeSpring.Get(t))) + "%"
 						}),
 					),
@@ -481,7 +481,7 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Div(
 						gaugeFillStyle,
 						css.When(
-							func(t *rx.Track) bool { return primeAction.Pending(t) || hashAction.Pending(t) },
+							func(t *rx.Track) bool { return primeAction.IsPending(t) || hashAction.IsPending(t) },
 							css.Bg("var(--success)"),
 						),
 						css.BindPercent("--compute-progress", computeSpring.Get),
@@ -497,12 +497,12 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Button(
 						btnStyle,
 						h.TestID("btn-prime-map"),
-						h.DisabledIf(primeAction.Pending),
+						h.DisabledIf(primeAction.IsPending),
 						h.Click(func() {
 							primeAction.Submit(primeBatches)
 						}),
-						h.BindText(func(t *rx.Track) string {
-							if primeAction.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if primeAction.IsPending(t) {
 								return "Running PrimeBatch..."
 							}
 							return "Run PrimeBatch Fan-Out"
@@ -511,11 +511,11 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Div(
 						monoStyle,
 						h.TestID("prime-map-result"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if err := primeAction.Err(t); err != nil {
 								return "error: " + err.Error()
 							}
-							if val, ok := primeAction.Value(t); ok {
+							if val, ok := primeAction.Data(t); ok {
 								return val
 							}
 							return "idle (click to fan out across workers)"
@@ -529,12 +529,12 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Button(
 						btnStyle,
 						h.TestID("btn-hash-chunk"),
-						h.DisabledIf(hashAction.Pending),
+						h.DisabledIf(hashAction.IsPending),
 						h.Click(func() {
 							hashAction.Submit(4096)
 						}),
-						h.BindText(func(t *rx.Track) string {
-							if hashAction.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if hashAction.IsPending(t) {
 								return "Hashing Chunk..."
 							}
 							return "Hash Transferable Chunk"
@@ -543,11 +543,11 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Div(
 						monoStyle,
 						h.TestID("hash-chunk-result"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if err := hashAction.Err(t); err != nil {
 								return "error: " + err.Error()
 							}
-							if val, ok := hashAction.Value(t); ok {
+							if val, ok := hashAction.Data(t); ok {
 								return val
 							}
 							return "idle (click to transfer chunk)"
@@ -562,7 +562,7 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 				h.If(
 					func(t *rx.Track) bool { return streamErr.Get(t) != "" },
 					func(_ context.Context) h.Node {
-						return h.P(h.TestID("stream-error"), h.BindText(streamErr.Get))
+						return h.P(h.TestID("stream-error"), h.Text(streamErr.Get))
 					},
 				),
 				h.Table(
@@ -580,11 +580,11 @@ func WorkbenchPage(ctx context.Context, _ *router.Context) h.Node {
 					h.Tbody(
 						h.For(metricsList, func(_ context.Context, item rx.Read[shared.MetricRow], _ rx.Read[int]) h.Node {
 							return h.Tr(
-								h.Td(tdStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).WorkerID })),
-								h.Td(tdStyle, h.BindInt(func(t *rx.Track) int { return item.Get(t).JobsDone })),
-								h.Td(tdStyle, h.BindInt(func(t *rx.Track) int { return item.Get(t).Primes })),
-								h.Td(tdStyle, h.BindInt(func(t *rx.Track) int { return item.Get(t).RingLen })),
-								h.Td(tdStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).Status })),
+								h.Td(tdStyle, h.Text(func(t *rx.Track) string { return item.Get(t).WorkerID })),
+								h.Td(tdStyle, h.TextInt(func(t *rx.Track) int { return item.Get(t).JobsDone })),
+								h.Td(tdStyle, h.TextInt(func(t *rx.Track) int { return item.Get(t).Primes })),
+								h.Td(tdStyle, h.TextInt(func(t *rx.Track) int { return item.Get(t).RingLen })),
+								h.Td(tdStyle, h.Text(func(t *rx.Track) string { return item.Get(t).Status })),
 							)
 						}),
 					),

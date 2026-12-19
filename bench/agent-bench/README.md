@@ -13,7 +13,7 @@ An open, executable benchmark suite measuring how accurately LLM coding agents w
 
 | ID | Task | Difficulty | Core Capabilities Tested |
 | --- | --- | --- | --- |
-| `T01-counter-derived` | Reactive Counter + Derived Memo + Typed CSS State | Beginner | `rx.New`, `rx.NewMemo`, `css.Style`, `css.When`, `h.BindInt`, `h.BindBoolAttr` |
+| `T01-counter-derived` | Reactive Counter + Derived Memo + Typed CSS State | Beginner | `rx.New`, `rx.NewMemo`, `css.Style`, `css.When`, `h.TextInt`, `h.BindBoolAttr` |
 | `T02-todo-keyed-crud` | Keyed Todo CRUD + O(1) Filter Selector | Intermediate | `rx.NewKeyedList`, `h.For`, `rx.NewSelector`, `rx.NewMemo`, `rx.WatchSync` |
 | `T03-validated-form` | Controlled Signup Form + RPC Errors + A11y | Intermediate | `validate.NewSchema`, `validate.NewForm`, `ApplyRPCError`, `a11y.Announce` |
 | `T04-i18n-rtl-switcher` | Multi-Locale `en`/`ar` RTL + CLDR Plurals | Intermediate | `i18n.NewBundle`, `i18n.BindT`, `i18n.BindPlural`, `i18n.BindDir`, `i18n.SetLocale` |

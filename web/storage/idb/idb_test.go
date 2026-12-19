@@ -180,7 +180,7 @@ func TestUpgradeBackfillAndCRUD(t *testing.T) {
 	}
 	defer db3.Close()
 	err = db3.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
-		Then(tx, TxGetByIndex[string](tx, "notes", "by_slug", "any"), func(_ string) error { return nil })
+		Then(tx, TxByIndex[string](tx, "notes", "by_slug", "any"), func(_ string) error { return nil })
 		return nil
 	})
 	if !errors.Is(err, ErrNotFound) {
@@ -340,7 +340,7 @@ func TestTxChainingAndRollback(t *testing.T) {
 			count = n
 			return nil
 		})
-		Then(tx, TxGetByIndex[int](tx, "accounts", "email", "a@example.com"), func(v int) error {
+		Then(tx, TxByIndex[int](tx, "accounts", "email", "a@example.com"), func(v int) error {
 			byEmail = v
 			return nil
 		})
@@ -377,7 +377,7 @@ func TestVersionChangeReactive(t *testing.T) {
 
 	var outdated bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		outdated = db.VersionOutdated().Get(tr)
+		outdated = db.IsVersionOutdated(tr)
 	})
 	if outdated {
 		t.Fatal("expected VersionOutdated=false initially")
@@ -528,7 +528,7 @@ func TestErrorPaths(t *testing.T) {
 	if f := TxPutIndex(nil, "s", "i", "ik", "pk"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := TxGetByIndex[string](nil, "s", "i", "ik"); f.immediateErr() == nil {
+	if f := TxByIndex[string](nil, "s", "i", "ik"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
 	if f := TxCount(nil, "s"); f.immediateErr() == nil {
@@ -537,15 +537,15 @@ func TestErrorPaths(t *testing.T) {
 	if f := Count(nil, "s"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := GetAllKeys(nil, "s"); f.immediateErr() == nil {
+	if f := AllKeys(nil, "s"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
-	if f := GetAll[string](nil, "s"); f.immediateErr() == nil {
+	if f := All[string](nil, "s"); f.immediateErr() == nil {
 		t.Fatal("expected error for nil tx")
 	}
 }
 
-func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
+func TestAllAllKeysAndCountInTx(t *testing.T) {
 	ctx := testCtx(t)
 	dbName := "getall_test_db"
 	db, _, err := OpenWithFallback(ctx, dbName, OpenOpts{
@@ -571,11 +571,11 @@ func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
 	var emptyVals []string
 	var emptyCount int
 	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
-		Then(tx, GetAllKeys(tx, "notes"), func(keys []string) error {
+		Then(tx, AllKeys(tx, "notes"), func(keys []string) error {
 			emptyKeys = keys
 			return nil
 		})
-		Then(tx, GetAll[string](tx, "notes"), func(vals []string) error {
+		Then(tx, All[string](tx, "notes"), func(vals []string) error {
 			emptyVals = vals
 			return nil
 		})
@@ -592,7 +592,7 @@ func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
 		t.Fatalf("expected empty store, got keys=%v vals=%v count=%d", emptyKeys, emptyVals, emptyCount)
 	}
 
-	// Insert out of sorted key order and verify GetAllKeys/GetAll return sorted order + Count matches.
+	// Insert out of sorted key order and verify AllKeys/All return sorted order + Count matches.
 	if err := Put(ctx, db, "notes", "k3", "third"); err != nil {
 		t.Fatal(err)
 	}
@@ -603,7 +603,7 @@ func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Chain Count -> GetAllKeys -> GetAll -> conditional Put inside a single WriteTx without yielding!
+	// Chain Count -> AllKeys -> All -> conditional Put inside a single WriteTx without yielding!
 	var gotKeys []string
 	var gotVals []string
 	var gotCount int
@@ -611,9 +611,9 @@ func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
 	err = db.WriteTx(ctx, []string{"notes"}, func(tx *Tx) error {
 		Then(tx, Count(tx, "notes"), func(n int) error {
 			gotCount = n
-			Then(tx, GetAllKeys(tx, "notes"), func(keys []string) error {
+			Then(tx, AllKeys(tx, "notes"), func(keys []string) error {
 				gotKeys = keys
-				Then(tx, GetAll[string](tx, "notes"), func(vals []string) error {
+				Then(tx, All[string](tx, "notes"), func(vals []string) error {
 					gotVals = vals
 					Then(tx, TxPut(tx, "notes", "k4", "fourth"), func(_ struct{}) error {
 						Then(tx, Count(tx, "notes"), func(n2 int) error {
@@ -655,7 +655,7 @@ func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
 		}
 	}
 
-	// Test GetAll with custom Codec[T].
+	// Test All with custom Codec[T].
 	codec := itemCodec{}
 	if err := Put(ctx, db, "items", "b", item{ID: "b", Name: "beta"}, codec); err != nil {
 		t.Fatal(err)
@@ -665,33 +665,33 @@ func TestGetAllGetAllKeysAndCountInTx(t *testing.T) {
 	}
 	var gotItems []item
 	err = db.ReadTx(ctx, []string{"items"}, func(tx *Tx) error {
-		Then(tx, GetAll[item](tx, "items", codec), func(items []item) error {
+		Then(tx, All[item](tx, "items", codec), func(items []item) error {
 			gotItems = items
 			return nil
 		})
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("GetAll custom codec error: %v", err)
+		t.Fatalf("All custom codec error: %v", err)
 	}
 	if len(gotItems) != 2 || gotItems[0].Name != "alpha" || gotItems[1].Name != "beta" {
 		t.Fatalf("gotItems=%+v, want [alpha, beta]", gotItems)
 	}
 
-	// Missing store returns ErrNotFound for GetAllKeys/GetAll/Count.
+	// Missing store returns ErrNotFound for AllKeys/All/Count.
 	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
-		Then(tx, GetAllKeys(tx, "missing"), func(_ []string) error { return nil })
+		Then(tx, AllKeys(tx, "missing"), func(_ []string) error { return nil })
 		return nil
 	})
 	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("GetAllKeys missing store got %v, want ErrNotFound", err)
+		t.Fatalf("AllKeys missing store got %v, want ErrNotFound", err)
 	}
 	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
-		Then(tx, GetAll[string](tx, "missing"), func(_ []string) error { return nil })
+		Then(tx, All[string](tx, "missing"), func(_ []string) error { return nil })
 		return nil
 	})
 	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("GetAll missing store got %v, want ErrNotFound", err)
+		t.Fatalf("All missing store got %v, want ErrNotFound", err)
 	}
 	err = db.ReadTx(ctx, []string{"notes"}, func(tx *Tx) error {
 		Then(tx, Count(tx, "missing"), func(_ int) error { return nil })
@@ -745,7 +745,7 @@ func TestOpenWithFallbackDegradedMode(t *testing.T) {
 		t.Fatal("expected degraded=true when IndexedDB is unavailable/blocked")
 	}
 
-	// Full CRUD + GetAllKeys + GetAll + Count + Rollback in degraded mode!
+	// Full CRUD + AllKeys + All + Count + Rollback in degraded mode!
 	if err := Put(ctx, db, "drafts", "d2", "second"); err != nil {
 		t.Fatalf("Put d2 error: %v", err)
 	}
@@ -778,8 +778,8 @@ func TestOpenWithFallbackDegradedMode(t *testing.T) {
 	var vals []string
 	var cnt int
 	err = db.ReadTx(ctx, []string{"drafts"}, func(tx *Tx) error {
-		Then(tx, GetAllKeys(tx, "drafts"), func(k []string) error { keys = k; return nil })
-		Then(tx, GetAll[string](tx, "drafts"), func(v []string) error { vals = v; return nil })
+		Then(tx, AllKeys(tx, "drafts"), func(k []string) error { keys = k; return nil })
+		Then(tx, All[string](tx, "drafts"), func(v []string) error { vals = v; return nil })
 		Then(tx, Count(tx, "drafts"), func(n int) error { cnt = n; return nil })
 		return nil
 	})
@@ -1012,7 +1012,7 @@ func TestTxDeleteCleansUpIndexes(t *testing.T) {
 	}
 
 	err = db.ReadTx(ctx, []string{"users"}, func(tx *Tx) error {
-		Then(tx, TxGetByIndex[string](tx, "users", "email", "alice@example.com"), func(_ string) error { return nil })
+		Then(tx, TxByIndex[string](tx, "users", "email", "alice@example.com"), func(_ string) error { return nil })
 		return nil
 	})
 	if !errors.Is(err, ErrNotFound) {
@@ -1030,7 +1030,7 @@ func TestTxDeleteCleansUpIndexes(t *testing.T) {
 
 	var byRole string
 	err = db.ReadTx(ctx, []string{"users"}, func(tx *Tx) error {
-		Then(tx, TxGetByIndex[string](tx, "users", "role", "admin"), func(v string) error {
+		Then(tx, TxByIndex[string](tx, "users", "role", "admin"), func(v string) error {
 			byRole = v
 			return nil
 		})
@@ -1045,7 +1045,7 @@ func TestTxDeleteCleansUpIndexes(t *testing.T) {
 		t.Fatalf("Delete u2 error: %v", err)
 	}
 	err = db.ReadTx(ctx, []string{"users"}, func(tx *Tx) error {
-		Then(tx, TxGetByIndex[string](tx, "users", "role", "admin"), func(_ string) error { return nil })
+		Then(tx, TxByIndex[string](tx, "users", "role", "admin"), func(_ string) error { return nil })
 		return nil
 	})
 	if !errors.Is(err, ErrNotFound) {
@@ -1339,7 +1339,7 @@ func TestWriteQueueEnqueueDoneAndNewAction(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
-			if !act.Pending(rx.Untracked()) {
+			if !act.IsPending(rx.Untracked()) {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -1348,7 +1348,7 @@ func TestWriteQueueEnqueueDoneAndNewAction(t *testing.T) {
 	}
 
 	waitActionIdle(saveAct)
-	if v, ok := saveAct.Value(rx.Untracked()); !ok || v != "saved:second" {
+	if v, ok := saveAct.Data(rx.Untracked()); !ok || v != "saved:second" {
 		t.Fatalf("saveAct.Value got (%q, %v), want (%q, true)", v, ok, "saved:second")
 	}
 	if err := saveAct.Err(rx.Untracked()); err != nil {
@@ -1374,7 +1374,7 @@ func TestWriteQueueEnqueueDoneAndNewAction(t *testing.T) {
 	})
 	directAct.Submit("ok")
 	waitActionIdle(directAct)
-	if v, ok := directAct.Value(rx.Untracked()); !ok || v != "direct:ok" {
+	if v, ok := directAct.Data(rx.Untracked()); !ok || v != "direct:ok" {
 		t.Fatalf("directAct.Value got (%q, %v), want (%q, true)", v, ok, "direct:ok")
 	}
 

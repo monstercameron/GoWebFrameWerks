@@ -334,7 +334,7 @@ func TestWave2ScalingSelectorFanout(t *testing.T) {
 			for k := range n {
 				key := k
 				rx.WatchSync(ctx, func(tr *rx.Track) {
-					_ = sel.Is(tr, key)
+					_ = sel.IsSelected(tr, key)
 					runs[key]++
 				})
 			}

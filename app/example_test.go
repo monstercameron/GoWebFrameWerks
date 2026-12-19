@@ -20,7 +20,7 @@ import (
 func ExampleNew() {
 	mux := router.New()
 	mux.Handle("/hello/{name}", func(_ context.Context, rc *router.Context) h.Node {
-		name := rc.PathValue("name")
+		name := rc.PeekPathValue("name")
 		return h.Main(
 			head.Title("Hello "+name),
 			h.H1(h.T("Hello, "+name+"!")),

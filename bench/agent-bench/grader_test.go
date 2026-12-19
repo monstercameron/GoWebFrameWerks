@@ -215,9 +215,9 @@ func refCounterDerived(ctx context.Context) h.Node {
 		h.H1(h.T("Counter")),
 		h.P(
 			h.T("Count: "),
-			h.Span(h.TestID("count"), h.BindInt(count.Get)),
+			h.Span(h.TestID("count"), h.TextInt(count.Get)),
 			h.T(" | Doubled: "),
-			h.Span(h.TestID("doubled"), h.BindInt(doubled.Get)),
+			h.Span(h.TestID("doubled"), h.TextInt(doubled.Get)),
 		),
 		h.Button(
 			h.TestID("inc-btn"),
@@ -365,9 +365,9 @@ func refTodoKeyedCRUD(ctx context.Context) h.Node {
 			h.TestID("filter-"+key),
 			h.Type("button"),
 			t01BtnStyle,
-			css.When(func(t *rx.Track) bool { return filterSel.Is(t, key) }, css.Bg("#0f172a"), css.Color("#ffffff")),
+			css.When(func(t *rx.Track) bool { return filterSel.IsSelected(t, key) }, css.Bg("#0f172a"), css.Color("#ffffff")),
 			h.BindAttr("aria-pressed", func(t *rx.Track) string {
-				if filterSel.Is(t, key) {
+				if filterSel.IsSelected(t, key) {
 					return "true"
 				}
 				return "false"
@@ -398,7 +398,7 @@ func refTodoKeyedCRUD(ctx context.Context) h.Node {
 			filterBtn("active", "Active"),
 			filterBtn("done", "Done"),
 		),
-		h.P(h.T("Remaining: "), h.Span(h.TestID("remaining"), h.BindInt(remaining.Get))),
+		h.P(h.T("Remaining: "), h.Span(h.TestID("remaining"), h.TextInt(remaining.Get))),
 		h.Ul(
 			h.For(visible, func(_ context.Context, item rx.Read[todoItem], _ rx.Read[int]) h.Node {
 				id := item.Peek().ID
@@ -413,7 +413,7 @@ func refTodoKeyedCRUD(ctx context.Context) h.Node {
 								cur.Done = !cur.Done
 							})
 						}),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if item.Get(t).Done {
 								return "[x]"
 							}
@@ -422,7 +422,7 @@ func refTodoKeyedCRUD(ctx context.Context) h.Node {
 					),
 					h.Span(
 						h.TestID("title-"+idStr),
-						h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+						h.Text(func(t *rx.Track) string { return item.Get(t).Title }),
 					),
 					h.Button(
 						h.TestID("delete-"+idStr),
@@ -533,8 +533,8 @@ func refValidatedForm(ctx context.Context, onSubmit func(signupInput) error) h.N
 				return
 			}
 			in := signupInput{
-				Email:    form.FieldValue("email").Peek(),
-				Password: form.FieldValue("password").Peek(),
+				Email:    form.FieldValue(rx.Untracked(), "email"),
+				Password: form.FieldValue(rx.Untracked(), "password"),
 			}
 			if onSubmit != nil {
 				if err := onSubmit(in); err != nil {
@@ -552,35 +552,35 @@ func refValidatedForm(ctx context.Context, onSubmit func(signupInput) error) h.N
 			h.Input(
 				h.ID("signup-email"),
 				h.Type("email"),
-				h.BindAttr("value", form.FieldValue("email").Get),
+				h.BindAttr("value", rx.At(form.FieldValue, "email")),
 				h.BindAttr("aria-invalid", func(t *rx.Track) string {
-					if form.FieldError("email").Get(t) != "" {
+					if form.FieldError(t, "email") != "" {
 						return "true"
 					}
 					return "false"
 				}),
 				h.OnInput(func(e h.Event) { form.SetField("email", e.Value()) }),
 			),
-			h.Span(h.TestID("err-email"), h.Role("alert"), h.BindText(form.FieldError("email").Get)),
+			h.Span(h.TestID("err-email"), h.Role("alert"), h.Text(rx.At(form.FieldError, "email"))),
 		),
 		h.Div(
 			h.Label(h.HtmlFor("signup-password"), h.T("Password")),
 			h.Input(
 				h.ID("signup-password"),
 				h.Type("password"),
-				h.BindAttr("value", form.FieldValue("password").Get),
+				h.BindAttr("value", rx.At(form.FieldValue, "password")),
 				h.BindAttr("aria-invalid", func(t *rx.Track) string {
-					if form.FieldError("password").Get(t) != "" {
+					if form.FieldError(t, "password") != "" {
 						return "true"
 					}
 					return "false"
 				}),
 				h.OnInput(func(e h.Event) { form.SetField("password", e.Value()) }),
 			),
-			h.Span(h.TestID("err-password"), h.Role("alert"), h.BindText(form.FieldError("password").Get)),
+			h.Span(h.TestID("err-password"), h.Role("alert"), h.Text(rx.At(form.FieldError, "password"))),
 		),
 		h.Button(h.TestID("signup-submit"), h.Type("submit"), h.T("Sign Up")),
-		h.P(h.TestID("signup-status"), h.BindText(status.Get)),
+		h.P(h.TestID("signup-status"), h.Text(status.Get)),
 	)
 }
 
@@ -708,14 +708,14 @@ func refI18nRTLSwitcher(ctx context.Context, bundle *i18n.Bundle) h.Node {
 	return h.Section(
 		h.TestID("i18n-root"),
 		h.BindAttr("dir", i18n.BindDir(ctx)),
-		h.BindAttr("lang", i18n.Locale(ctx).Get),
+		h.BindAttr("lang", i18n.Locale(ctx)),
 		h.H1(
 			h.TestID("greeting"),
-			h.BindText(i18n.BindT(ctx, "dashboard.greeting", i18n.Str("name", "Ada"))),
+			h.Text(i18n.BindT(ctx, "dashboard.greeting", i18n.Str("name", "Ada"))),
 		),
 		h.P(
 			h.TestID("plural"),
-			h.BindText(i18n.BindPlural(ctx, "dashboard.messages", countFloat)),
+			h.Text(i18n.BindPlural(ctx, "dashboard.messages", countFloat)),
 		),
 		h.Button(h.TestID("lang-en"), h.Type("button"), h.Click(func() { i18n.SetLocale(ctx, "en") }), h.T("English")),
 		h.Button(h.TestID("lang-ar"), h.Type("button"), h.Click(func() { i18n.SetLocale(ctx, "ar") }), h.T("Arabic")),
@@ -827,10 +827,10 @@ func buildT05App() *app.App {
 			})
 			r.Handle("/items/{id}", func(ctx context.Context, _ *router.Context) h.Node {
 				rc := router.From(ctx)
-				idSig := rc.PathValueSignal("id")
+				idSig := rx.At(rc.PathValue, "id")
 				return h.Section(
-					h.H1(h.TestID("admin-item"), h.BindText(func(t *rx.Track) string {
-						return "Item #" + idSig.Get(t)
+					h.H1(h.TestID("admin-item"), h.Text(func(t *rx.Track) string {
+						return "Item #" + idSig(t)
 					})),
 				)
 			})
@@ -971,7 +971,7 @@ func TestBench_T06_RPCActionSuspense(t *testing.T) {
 						h.Span(h.TestID("loading"), h.T("Loading profile...")),
 						func(_ context.Context) h.Node {
 							return h.Await(res, func(_ context.Context, p rx.Read[profileDTO]) h.Node {
-								return h.H2(h.TestID("profile-name"), h.BindText(func(tr *rx.Track) string {
+								return h.H2(h.TestID("profile-name"), h.Text(func(tr *rx.Track) string {
 									return p.Get(tr).Name
 								}))
 							})
@@ -985,8 +985,8 @@ func TestBench_T06_RPCActionSuspense(t *testing.T) {
 						h.Input(h.TestID("rename-input"), h.Type("text"), h.BindValue(nextName)),
 						h.Button(h.Type("submit"), h.T("Rename")),
 					),
-					h.P(h.TestID("saved-name"), h.BindText(func(tr *rx.Track) string {
-						if d, ok := act.Value(tr); ok {
+					h.P(h.TestID("saved-name"), h.Text(func(tr *rx.Track) string {
+						if d, ok := act.Data(tr); ok {
 							return d.Name
 						}
 						return ""
@@ -1120,26 +1120,26 @@ func refA11yDialogTabs(ctx context.Context) h.Node {
 
 	tabButtons := make([]h.Item, 0, 3)
 	for i, label := range []string{"General", "Security", "Advanced"} {
-		btnItems := append(tabs.TabAttrs(i), h.TestID("tab-btn-"+strconv.Itoa(i)), h.T(label))
+		btnItems := append([]h.Item{tabs.Tab(i)}, h.TestID("tab-btn-"+strconv.Itoa(i)), h.T(label))
 		tabButtons = append(tabButtons, h.Button(btnItems...))
 	}
-	tabListItems := append(tabs.ListAttrs(), tabButtons...)
+	tabListItems := append([]h.Item{tabs.List()}, tabButtons...)
 
 	panelText := []string{"General settings panel", "Security settings panel", "Advanced settings panel"}
 	panels := make([]h.Item, 0, 3)
 	for i, txt := range panelText {
-		pItems := append(tabs.PanelAttrs(i), h.TestID("tab-panel-"+strconv.Itoa(i)), h.P(h.T(txt)))
+		pItems := append([]h.Item{tabs.Panel(i)}, h.TestID("tab-panel-"+strconv.Itoa(i)), h.P(h.T(txt)))
 		panels = append(panels, h.Div(pItems...))
 	}
 
-	triggerItems := append(dlg.TriggerAttrs(), h.TestID("open-dialog"), h.Type("button"), h.T("Open Settings"))
+	triggerItems := append([]h.Item{dlg.Trigger()}, h.TestID("open-dialog"), h.Type("button"), h.T("Open Settings"))
 
 	return h.Main(
 		h.Button(triggerItems...),
-		h.If(dlg.Open().Get, func(_ context.Context) h.Node {
-			titleItems := append(dlg.TitleAttrs(), h.T("Settings"))
-			descItems := append(dlg.DescAttrs(), h.T("Adjust workspace preferences"))
-			dlgItems := append(dlg.DialogAttrs(),
+		h.If(dlg.IsOpen, func(_ context.Context) h.Node {
+			titleItems := append([]h.Item{dlg.Title()}, h.T("Settings"))
+			descItems := append([]h.Item{dlg.Desc()}, h.T("Adjust workspace preferences"))
+			dlgItems := append([]h.Item{dlg.Dialog()},
 				h.TestID("settings-dialog"),
 				h.H2(titleItems...),
 				h.P(descItems...),
@@ -1253,9 +1253,9 @@ func refVirtual10kList(ctx context.Context) h.Node {
 	}, func(_ context.Context, item rx.Read[virtRow], idx rx.Read[int]) h.Node {
 		return h.Div(
 			h.TestID("virt-row"),
-			h.BindInt(idx.Get),
+			h.TextInt(idx.Get),
 			h.T(": "),
-			h.BindText(func(t *rx.Track) string { return item.Get(t).Label }),
+			h.Text(func(t *rx.Track) string { return item.Get(t).Label }),
 		)
 	})
 }
@@ -1382,12 +1382,12 @@ func TestBench_T09_StrictCSPXSSSafety(t *testing.T) {
 
 func refWorkerStatusView(pool *parallel.Pool, checksumTotal rx.Read[int]) h.Node {
 	statusText := "Fallback (" + pool.FallbackReason() + ")"
-	if pool.UsingWebWorkers() {
+	if pool.IsUsingWebWorkers() {
 		statusText = "Web Workers: " + strconv.Itoa(pool.WorkerCount())
 	}
 	return h.Section(
 		h.Span(h.TestID("pool-status"), h.T(statusText)),
-		h.Span(h.TestID("checksum-total"), h.BindInt(checksumTotal.Get)),
+		h.Span(h.TestID("checksum-total"), h.TextInt(checksumTotal.Get)),
 	)
 }
 

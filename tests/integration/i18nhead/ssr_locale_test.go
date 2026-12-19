@@ -26,7 +26,7 @@ import (
 func buildLocalizedApp(bundle *i18n.Bundle, mode app.SSRMode, opts ...app.Option) *app.App {
 	mux := router.New()
 	page := func(ctx context.Context, _ *router.Context) h.Node {
-		loc := i18n.Locale(ctx).Peek()
+		loc := i18n.Locale(ctx)(rx.Untracked())
 		dir := i18n.Dir(loc)
 		ldRaw, _ := json.Marshal(map[string]string{
 			"@context": "https://schema.org",
@@ -47,7 +47,7 @@ func buildLocalizedApp(bundle *i18n.Bundle, mode app.SSRMode, opts ...app.Option
 			h.P(
 				h.Attr("data-loc", loc),
 				h.Attr("data-dir", dir),
-				h.BindText(i18n.BindT(ctx, "site.name")),
+				h.Text(i18n.BindT(ctx, "site.name")),
 			),
 			h.Span(h.T(i18n.FormatNumber(ctx, 12345.5, intl.NumberOptions{}))),
 		)
@@ -210,7 +210,7 @@ func TestConcurrentSSRLocaleIsolationStream(t *testing.T) {
 	mux := router.New()
 
 	mux.Handle("/{locale}/stream", func(ctx context.Context, _ *router.Context) h.Node {
-		loc := i18n.Locale(ctx).Peek()
+		loc := i18n.Locale(ctx)(rx.Untracked())
 		ready := make(chan struct{})
 		close(ready)
 		res := rx.NewResource(ctx, func(context.Context) (int, error) {
@@ -226,7 +226,7 @@ func TestConcurrentSSRLocaleIsolationStream(t *testing.T) {
 					return h.Await(res, func(aCtx context.Context, count rx.Read[int]) h.Node {
 						n := float64(count.Get(rx.Untracked()))
 						return h.P(
-							h.Attr("data-chunk-locale", i18n.Locale(aCtx).Peek()),
+							h.Attr("data-chunk-locale", i18n.Locale(aCtx)(rx.Untracked())),
 							h.T(i18n.Plural(aCtx, "inbox.count", n)),
 						)
 					})
@@ -316,10 +316,10 @@ func TestPluralSelectOrdinalRenderedIntoMarkup(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/{locale}/messages", func(ctx context.Context, rc *router.Context) h.Node {
 		count := 0.0
-		if raw := rc.Query("n"); raw != "" {
+		if raw := rc.PeekQuery("n"); raw != "" {
 			_, _ = fmt.Sscanf(raw, "%f", &count)
 		}
-		role := rc.Query("role")
+		role := rc.PeekQuery("role")
 		if role == "" {
 			role = "guest"
 		}
@@ -327,9 +327,9 @@ func TestPluralSelectOrdinalRenderedIntoMarkup(t *testing.T) {
 		roleSig := rx.New(role)
 		return h.Main(
 			h.P(h.Attr("id", "plural"), h.T(i18n.Plural(ctx, "inbox.count", count))),
-			h.P(h.Attr("id", "bind-plural"), h.BindText(i18n.BindPlural(ctx, "inbox.count", countSig.Get))),
+			h.P(h.Attr("id", "bind-plural"), h.Text(i18n.BindPlural(ctx, "inbox.count", countSig.Get))),
 			h.P(h.Attr("id", "select"), h.T(i18n.Select(ctx, "badge.role", role))),
-			h.P(h.Attr("id", "bind-select"), h.BindText(i18n.BindSelect(ctx, "badge.role", roleSig.Get))),
+			h.P(h.Attr("id", "bind-select"), h.Text(i18n.BindSelect(ctx, "badge.role", roleSig.Get))),
 			h.P(h.Attr("id", "ordinal"), h.T(i18n.Ordinal(ctx, "rank.pos", count))),
 			h.P(h.Attr("id", "icu"), h.T(i18n.T(ctx, "icu.invite", i18n.Str("role", role), i18n.Float("count", count, 0)))),
 			h.P(h.Attr("id", "xss"), h.T(i18n.T(ctx, "hero.greet", i18n.Str("user", `<img src=x onerror="alert(1)">`)))),

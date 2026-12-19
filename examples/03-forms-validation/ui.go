@@ -368,13 +368,13 @@ func (f *SignupForm) Reset(ctx context.Context) {
 
 func (f *SignupForm) hasFieldError(field string) rx.Getter[bool] {
 	return func(t *rx.Track) bool {
-		return f.form.FieldError(field).Get(t) != ""
+		return f.form.FieldError(t, field) != ""
 	}
 }
 
 func (f *SignupForm) fieldInvalidAttr(field string) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		if f.form.FieldError(field).Get(t) != "" {
+		if f.form.FieldError(t, field) != "" {
 			return "true"
 		}
 		return "false"
@@ -388,8 +388,8 @@ func (f *SignupForm) renderError(field, errID string) h.Node {
 			h.Role("alert"),
 			h.TestID("error-"+field),
 			errorTextStyle,
-			h.BindText(func(t *rx.Track) string {
-				return f.form.FieldError(field).Get(t)
+			h.Text(func(t *rx.Track) string {
+				return f.form.FieldError(t, field)
 			}),
 		)
 	})
@@ -422,7 +422,7 @@ func (f *SignupForm) renderTextField(
 			h.BindAttr("aria-invalid", f.fieldInvalidAttr(field)),
 			h.OnInput(func(_ h.Event) {
 				f.form.SetField(field, sig.Peek())
-				if f.form.FieldTouched(field).Peek() {
+				if f.form.IsFieldTouched(rx.Untracked(), field) {
 					f.form.Validate()
 				}
 			}),
@@ -478,7 +478,7 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 					h.Span(h.T("Profile completion")),
 					h.Span(
 						h.TestID("form-progress-label"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							return strconv.Itoa(int(f.completionPct(t))) + "%"
 						}),
 					),
@@ -604,7 +604,7 @@ func (f *SignupForm) View(ctx context.Context) h.Node {
 								css.Color("var(--success)"),
 								css.BorderColor("var(--success-border)"),
 							),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								return f.statusMsg.Get(t)
 							}),
 						)

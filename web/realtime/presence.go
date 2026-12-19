@@ -273,9 +273,9 @@ func (p *Presence[T]) SetState(state T) error {
 	return bus.Post(encodePresenceFrameSeq(presenceMsgUpdate, p.peerID, p.epoch, seq, cp))
 }
 
-// Peers returns a reactive signal containing the sorted snapshot of active remote peers.
-func (p *Presence[T]) Peers() *rx.Signal[[]Peer[T]] {
-	return p.peersSig
+// Peers returns the sorted snapshot of active remote peers and subscribes t.
+func (p *Presence[T]) Peers(t *rx.Track) []Peer[T] {
+	return p.peersSig.Get(t)
 }
 
 // Count returns the current number of active remote peers and subscribes t to count changes.

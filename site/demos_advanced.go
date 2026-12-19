@@ -149,7 +149,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 					css.When(func(t *rx.Track) bool { return guardKind.Get(t) == "deny" },
 						css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose),
 					),
-					h.Span(h.BindText(guardVerdict.Get)),
+					h.Span(h.Text(guardVerdict.Get)),
 					h.Div(
 						rowWrapStyle,
 						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { guardVerdict.Set("") }), h.T("Hide")),
@@ -174,7 +174,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 			h.Div(
 				rowBetweenStyle,
 				h.Span(chipStyle, h.T("rootLayout")),
-				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.Text(func(t *rx.Track) string {
 					p := activeRoute.Get(t)
 					if p == "/items/42" {
 						return "/items/42?sort=" + itemSort.Get(t)
@@ -196,7 +196,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 					return h.Div(
 						surfacePanelStyle,
 						colTightStyle,
-						h.H3(plateTitleStyle, h.BindText(func(t *rx.Track) string {
+						h.H3(plateTitleStyle, h.Text(func(t *rx.Track) string {
 							return "Item 42, sorted " + itemSort.Get(t)
 						})),
 						h.P(mutedStyle, h.T("RevalidateOnQuery(\"sort\") reloads the data in place. The component tree stays mounted.")),
@@ -255,7 +255,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 						surfacePanelStyle,
 						colTightStyle,
 						h.H3(plateTitleStyle, h.T("Document editor")),
-						h.P(mutedStyle, h.BindText(func(t *rx.Track) string {
+						h.P(mutedStyle, h.Text(func(t *rx.Track) string {
 							if editorDirty.Get(t) {
 								return "There are unsaved changes. Try opening another route."
 							}
@@ -267,7 +267,7 @@ func renderDemo05Router(_ context.Context) h.Node {
 								h.Type("button"),
 								css.When(editorDirty.Get, css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber)),
 								h.Click(func() { editorDirty.Set(!editorDirty.Peek()) }),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									if editorDirty.Get(t) {
 										return "Discard changes"
 									}
@@ -410,14 +410,14 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 	createAct := demoCreateAct.Bind(rpcCtx)
 
 	rpcSpring := anim.NewSpringSignal(ctx, anim.SpringSnappy, func(t *rx.Track) float64 {
-		if inFlight.Get(t) || createAct.Pending(t) {
+		if inFlight.Get(t) || createAct.IsPending(t) {
 			return 100
 		}
 		return 0
 	})
 
 	rx.WatchSync(rpcCtx, func(t *rx.Track) {
-		if _, ok := createAct.Value(t); ok {
+		if _, ok := createAct.Data(t); ok {
 			demoFeedQuery.Invalidate(rpcCtx)
 		}
 	})
@@ -447,7 +447,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 					h.Type("button"),
 					css.When(failNext.Get, css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose)),
 					h.Click(func() { failNext.Set(!failNext.Peek()) }),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if failNext.Get(t) {
 							return "Next request will fail"
 						}
@@ -464,12 +464,12 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 					h.T("Invalidate and reload"),
 				),
 			),
-			h.Span(mutedStyle, h.BindText(func(t *rx.Track) string {
+			h.Span(mutedStyle, h.Text(func(t *rx.Track) string {
 				return "Requests sent: " + strconv.Itoa(netHitSig.Get(t))
 			})),
 		),
 		springMeter("Network activity", func(t *rx.Track) string {
-			if inFlight.Get(t) || createAct.Pending(t) {
+			if inFlight.Get(t) || createAct.IsPending(t) {
 				return "Request in flight"
 			}
 			return "Idle"
@@ -482,7 +482,7 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 					bannerInfoStyle,
 					rowBetweenStyle,
 					css.When(failNext.Get, css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose)),
-					h.Span(h.BindText(cacheNote.Get)),
+					h.Span(h.Text(cacheNote.Get)),
 					h.Div(
 						rowWrapStyle,
 						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { cacheNote.Set("") }), h.T("Hide")),
@@ -509,9 +509,9 @@ func renderDemo06RPC(ctx context.Context) h.Node {
 			h.Button(
 				btnPrimaryStyle,
 				h.Type("submit"),
-				h.DisabledIf(createAct.Pending),
-				h.BindText(func(t *rx.Track) string {
-					if createAct.Pending(t) {
+				h.DisabledIf(createAct.IsPending),
+				h.Text(func(t *rx.Track) string {
+					if createAct.IsPending(t) {
 						return "Publishing"
 					}
 					return "Publish"
@@ -699,7 +699,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 			h.Div(
 				rowBetweenStyle,
 				h.H3(plateTitleStyle, h.T("Spring")),
-				h.Span(mutedStyle, tNum, h.BindText(func(t *rx.Track) string {
+				h.Span(mutedStyle, tNum, h.Text(func(t *rx.Track) string {
 					return "x " + strconv.Itoa(int(springX.Get(t))) + ", y " + strconv.Itoa(int(springY.Get(t)))
 				})),
 			),
@@ -733,7 +733,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 					btnSmallStyle,
 					h.Type("button"),
 					h.Click(func() { panelOpen.Set(!panelOpen.Peek()) }),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if panelOpen.Get(t) {
 							return "Close the panel"
 						}
@@ -746,7 +746,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 					bannerInfoStyle,
 					rowBetweenStyle,
 					h.Span(css.Style(css.FontSans(), css.FontSizeSM(), css.Color(tokFg)), h.T("Close this and reopen it mid-way: the exit reverses instead of starting over.")),
-					h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return "Phase: " + phase.Get(t).String() })),
+					h.Span(chipStyle, h.Text(func(t *rx.Track) string { return "Phase: " + phase.Get(t).String() })),
 				)
 			}),
 		),
@@ -790,10 +790,10 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 				flipList(cards, siteFlipOpts, func(_ context.Context, item rx.Read[demoFlipCard], idx rx.Read[int]) h.Node {
 					return h.Div(
 						d7FlipCardStyle,
-						h.Span(mutedStyle, h.BindText(func(t *rx.Track) string {
+						h.Span(mutedStyle, h.Text(func(t *rx.Track) string {
 							return "Position " + strconv.Itoa(idx.Get(t)+1)
 						})),
-						h.Strong(css.Style(css.FontSizeSM(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
+						h.Strong(css.Style(css.FontSizeSM(), css.Color(tokFg)), h.Text(func(t *rx.Track) string { return item.Get(t).Title })),
 					)
 				}),
 			),
@@ -807,7 +807,7 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 				h.H3(plateTitleStyle, h.T("10,000 rows")),
 				h.Div(
 					rowWrapStyle,
-					h.Span(badgeEmeraldStyle, h.BindText(func(t *rx.Track) string {
+					h.Span(badgeEmeraldStyle, h.Text(func(t *rx.Track) string {
 						return strconv.Itoa(domRowCount.Get(t)) + " rows in the DOM"
 					})),
 				),
@@ -826,8 +826,8 @@ func renderDemo07Motion(ctx context.Context) h.Node {
 						return h.Div(
 							d7VirtRowStyle,
 							h.TestID("site-virtual-row"),
-							h.Span(css.Style(css.FontMedium(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string { return item.Get(t).Label })),
-							h.Span(mutedStyle, h.BindText(func(t *rx.Track) string {
+							h.Span(css.Style(css.FontMedium(), css.Color(tokFg)), h.Text(func(t *rx.Track) string { return item.Get(t).Label })),
+							h.Span(mutedStyle, h.Text(func(t *rx.Track) string {
 								return item.Get(t).Bucket
 							})),
 						)

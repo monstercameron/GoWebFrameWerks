@@ -190,12 +190,12 @@ func TestSyncDocumentLang(t *testing.T) {
 	i18n.SyncDocumentLang(ctx)
 	i18n.SetLocale(ctx, "he-IL")
 	rx.Flush(ctx)
-	if got := i18n.Locale(ctx).Peek(); got != "he-IL" {
+	if got := i18n.Locale(ctx)(rx.Untracked()); got != "he-IL" {
 		t.Fatalf("after SetLocale Locale(ctx) = %q, want he-IL", got)
 	}
 	i18n.SetLocale(ctx, "ku-Latn")
 	rx.Flush(ctx)
-	if got := i18n.Dir(i18n.Locale(ctx).Peek()); got != "ltr" {
+	if got := i18n.Dir(i18n.Locale(ctx)(rx.Untracked())); got != "ltr" {
 		t.Fatalf("Dir(ku-Latn) = %q, want ltr", got)
 	}
 }
@@ -367,28 +367,28 @@ func TestOrdinalAndBindOrdinal(t *testing.T) {
 
 func TestContextLocaleSignals(t *testing.T) {
 	// Default without WithLocale.
-	if got := i18n.Locale(context.Background()).Peek(); got != "en" {
+	if got := i18n.Locale(context.Background())(rx.Untracked()); got != "en" {
 		t.Fatalf("default Locale() = %q, want en", got)
 	}
 
 	ctx := i18n.WithLocale(context.Background(), "fr")
-	if got := i18n.Locale(ctx).Get(rx.Untracked()); got != "fr" {
+	if got := i18n.Locale(ctx)(rx.Untracked()); got != "fr" {
 		t.Fatalf("Locale(ctx) = %q, want fr", got)
 	}
 
 	i18n.SetLocale(ctx, "ar")
-	if got := i18n.Locale(ctx).Peek(); got != "ar" {
+	if got := i18n.Locale(ctx)(rx.Untracked()); got != "ar" {
 		t.Fatalf("after SetLocale Locale(ctx) = %q, want ar", got)
 	}
 
 	// Empty SetLocale is ignored; empty WithLocale defaults to "en".
 	i18n.SetLocale(ctx, "")
-	if got := i18n.Locale(ctx).Peek(); got != "ar" {
+	if got := i18n.Locale(ctx)(rx.Untracked()); got != "ar" {
 		t.Fatalf("SetLocale('') changed locale to %q", got)
 	}
 
 	ctx2 := i18n.WithLocale(context.Background(), "")
-	if got := i18n.Locale(ctx2).Peek(); got != "en" {
+	if got := i18n.Locale(ctx2)(rx.Untracked()); got != "en" {
 		t.Fatalf("WithLocale('') = %q, want en", got)
 	}
 }

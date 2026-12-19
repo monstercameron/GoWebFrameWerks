@@ -192,9 +192,9 @@ func Subscribe(ctx context.Context, vapidPublicKeyBase64URL string) (*PushSubscr
 	return extractSubscription(jsSub)
 }
 
-// GetSubscription returns the active PushSubscription if one exists, or (nil, nil)
+// Subscription returns the active PushSubscription if one exists, or (nil, nil)
 // if the user is not currently subscribed.
-func GetSubscription(ctx context.Context) (*PushSubscription, error) {
+func Subscription(ctx context.Context) (*PushSubscription, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

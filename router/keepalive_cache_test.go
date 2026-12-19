@@ -95,7 +95,7 @@ func TestKeepAliveCacheStatePreservationAndLifecycleCounts(t *testing.T) {
 		router.OnActivate(pageCtx, func() { boardActivates++ })
 		router.OnDeactivate(pageCtx, func() { boardDeactivates++ })
 		rx.OnCleanup(pageCtx, func() { boardCleanups++ })
-		boardNode = h.Div(h.ID("board"), h.BindInt(boardCount.Get))
+		boardNode = h.Div(h.ID("board"), h.TextInt(boardCount.Get))
 		return boardNode
 	})
 
@@ -270,14 +270,14 @@ func TestKeepAliveCacheParamSignalsUpdateOnRestore(t *testing.T) {
 	var (
 		renders   int
 		activates int
-		idSig     rx.Read[string]
+		idSig     rx.Getter[string]
 		pageRC    *router.Context
 		pathWatch string
 	)
 	m.Handle("/users/{id}", func(pageCtx context.Context, rc *router.Context) h.Node {
 		renders++
 		pageRC = rc
-		idSig = rc.PathValueSignal("id")
+		idSig = rx.At(rc.PathValue, "id")
 		router.OnActivate(pageCtx, func() { activates++ })
 		return h.Div(h.ID("user"))
 	})
@@ -290,8 +290,8 @@ func TestKeepAliveCacheParamSignalsUpdateOnRestore(t *testing.T) {
 		pathWatch = rc.Path(tr)
 	})
 	rc.Navigate("/users/alice")
-	if renders != 1 || idSig.Peek() != "alice" || pathWatch != "/users/alice" || pageRC.PathValue("id") != "alice" {
-		t.Fatalf("initial /users/alice: renders=%d id=%q pathWatch=%q pageParam=%q", renders, idSig.Peek(), pathWatch, pageRC.PathValue("id"))
+	if renders != 1 || idSig(rx.Untracked()) != "alice" || pathWatch != "/users/alice" || pageRC.PeekPathValue("id") != "alice" {
+		t.Fatalf("initial /users/alice: renders=%d id=%q pathWatch=%q pageParam=%q", renders, idSig(rx.Untracked()), pathWatch, pageRC.PeekPathValue("id"))
 	}
 
 	rc.Navigate("/other")
@@ -302,7 +302,7 @@ func TestKeepAliveCacheParamSignalsUpdateOnRestore(t *testing.T) {
 	if activates != 2 {
 		t.Fatalf("expected activates=2, got %d", activates)
 	}
-	if idSig.Peek() != "bob" || pathWatch != "/users/bob" || pageRC.PathValue("id") != "bob" {
-		t.Fatalf("expected updated location/param signals on restore, got id=%q pathWatch=%q pageParam=%q", idSig.Peek(), pathWatch, pageRC.PathValue("id"))
+	if idSig(rx.Untracked()) != "bob" || pathWatch != "/users/bob" || pageRC.PeekPathValue("id") != "bob" {
+		t.Fatalf("expected updated location/param signals on restore, got id=%q pathWatch=%q pageParam=%q", idSig(rx.Untracked()), pathWatch, pageRC.PeekPathValue("id"))
 	}
 }

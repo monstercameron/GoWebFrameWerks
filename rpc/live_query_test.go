@@ -70,7 +70,7 @@ func TestUseLiveQueryFoldsDeltasAndSyncsQueryCache(t *testing.T) {
 	gate <- 5
 	waitFor(t, "first delta folded", func() bool {
 		v, ok := live.Data(rx.Untracked())
-		return ok && v == 15 && live.Connected(rx.Untracked())
+		return ok && v == 15 && live.IsConnected(rx.Untracked())
 	})
 
 	gate <- 7
@@ -95,7 +95,7 @@ func TestUseLiveQueryFoldsDeltasAndSyncsQueryCache(t *testing.T) {
 	// Disposing the owner must close the stream and mark Connected false.
 	owner.Dispose()
 	waitFor(t, "disconnected on owner dispose", func() bool {
-		return !live.Connected(rx.Untracked())
+		return !live.IsConnected(rx.Untracked())
 	})
 }
 

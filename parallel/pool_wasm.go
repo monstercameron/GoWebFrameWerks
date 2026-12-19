@@ -266,9 +266,9 @@ func (p *Pool) Size() int {
 	return p.WorkerCount()
 }
 
-// FallbackActive reports whether the pool is running in single-threaded main-thread
+// IsFallbackActive reports whether the pool is running in single-threaded main-thread
 // fallback mode because Web Workers are unavailable or failed to spawn.
-func (p *Pool) FallbackActive() bool {
+func (p *Pool) IsFallbackActive() bool {
 	if p == nil {
 		return true
 	}
@@ -281,9 +281,9 @@ func (p *Pool) FallbackActive() bool {
 	return fallback
 }
 
-// FallbackSignal returns a reactive getter that is true when the pool is running
+// fallbackSignalGetter returns a reactive getter that is true when the pool is running
 // in single-threaded fallback mode and updates automatically if workers fail at runtime.
-func (p *Pool) FallbackSignal() rx.Getter[bool] {
+func (p *Pool) fallbackSignalGetter() rx.Getter[bool] {
 	if p == nil || p.fallbackSig == nil {
 		return func(_ *rx.Track) bool { return true }
 	}
@@ -316,9 +316,9 @@ func (p *Pool) WorkerCount() int {
 	return live
 }
 
-// UsingWebWorkers reports whether this pool is executing on real browser Web Workers.
+// IsUsingWebWorkers reports whether this pool is executing on real browser Web Workers.
 // Returns false on main-thread fallback or after Close.
-func (p *Pool) UsingWebWorkers() bool {
+func (p *Pool) IsUsingWebWorkers() bool {
 	if p == nil || p.closed.Load() {
 		return false
 	}

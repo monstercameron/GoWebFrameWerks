@@ -34,7 +34,7 @@ func TestControlFlowAtomicSubtreeCommit(t *testing.T) {
 					func(err error, _ func()) h.Node {
 						return h.Div(
 							h.TestID("eb-fallback"),
-							h.P(h.TestID("eb-msg"), h.BindText(func(_ *rx.Track) string {
+							h.P(h.TestID("eb-msg"), h.Text(func(_ *rx.Track) string {
 								close(midMount)
 								<-resumeMount
 								return "Failed: " + err.Error()
@@ -47,7 +47,7 @@ func TestControlFlowAtomicSubtreeCommit(t *testing.T) {
 							h.Span(h.TestID("loading"), h.T("Loading")),
 							func(_ context.Context) h.Node {
 								return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-									return h.Span(h.TestID("ready"), h.BindText(v.Get))
+									return h.Span(h.TestID("ready"), h.Text(v.Get))
 								})
 							},
 						)
@@ -93,7 +93,7 @@ func TestControlFlowAtomicSubtreeCommit(t *testing.T) {
 				return h.If(show.Get, func(_ context.Context) h.Node {
 					return h.Div(
 						h.TestID("cond-root"),
-						h.P(h.TestID("cond-msg"), h.BindText(func(_ *rx.Track) string {
+						h.P(h.TestID("cond-msg"), h.Text(func(_ *rx.Track) string {
 							close(midMount)
 							<-resumeMount
 							return "Conditional Ready"
@@ -136,7 +136,7 @@ func TestControlFlowAtomicSubtreeCommit(t *testing.T) {
 					h.Case("b", func(_ context.Context) h.Node {
 						return h.Div(
 							h.TestID("tab-b"),
-							h.P(h.TestID("tab-b-msg"), h.BindText(func(_ *rx.Track) string {
+							h.P(h.TestID("tab-b-msg"), h.Text(func(_ *rx.Track) string {
 								close(midMount)
 								<-resumeMount
 								return "Tab B Ready"
@@ -185,7 +185,7 @@ func TestControlFlowAtomicSubtreeCommit(t *testing.T) {
 				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
 					return h.Div(
 						h.TestID("await-root"),
-						h.P(h.TestID("await-msg"), h.BindText(func(tr *rx.Track) string {
+						h.P(h.TestID("await-msg"), h.Text(func(tr *rx.Track) string {
 							close(midMount)
 							<-resumeMount
 							return "Value: " + v.Get(tr)
@@ -224,7 +224,7 @@ func TestControlFlowAtomicSubtreeCommit(t *testing.T) {
 					func(err error, reset func()) h.Node {
 						return h.Div(
 							h.TestID("eb-fallback"),
-							h.P(h.TestID("eb-msg"), h.BindText(func(tr *rx.Track) string {
+							h.P(h.TestID("eb-msg"), h.Text(func(tr *rx.Track) string {
 								fallbackWatchRuns++
 								return err.Error() + ":" + fallbackSig.Get(tr)
 							})),
@@ -247,7 +247,7 @@ func TestControlFlowAtomicSubtreeCommit(t *testing.T) {
 							}
 						})
 						return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-							return h.Span(h.TestID("ready"), h.BindText(v.Get))
+							return h.Span(h.TestID("ready"), h.Text(v.Get))
 						})
 					},
 				)

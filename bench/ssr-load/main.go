@@ -114,8 +114,8 @@ func buildFleetTable(rows []fleetRow) h.Node {
 
 	return h.Section(
 		h.ID("fleet-table-section"),
-		h.H1(h.ID("fleet-title"), h.BindText(titleSig.Get)),
-		h.P(h.T("Rows: "), h.Span(h.ID("row-count"), h.BindInt(totalSig.Get))),
+		h.H1(h.ID("fleet-title"), h.Text(titleSig.Get)),
+		h.P(h.T("Rows: "), h.Span(h.ID("row-count"), h.TextInt(totalSig.Get))),
 		h.Table(
 			h.ID("fleet-table"),
 			tableStyle,
@@ -141,20 +141,20 @@ func buildFleetTable(rows []fleetRow) h.Node {
 						css.When(func(t *rx.Track) bool {
 							return item.Get(t).Active
 						}, activeDecl),
-						h.Td(cellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(cellStyle, h.TextInt(func(t *rx.Track) int {
 							return idx.Get(t) + 1
 						})),
 						h.Td(cellStyle, h.A(
 							h.Href(r.Href),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								return item.Get(t).Name
 							}),
 						)),
 						h.Td(cellStyle, h.T(r.Dept)),
-						h.Td(cellStyle, h.BindText(func(t *rx.Track) string {
+						h.Td(cellStyle, h.Text(func(t *rx.Track) string {
 							return item.Get(t).Status
 						})),
-						h.Td(cellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(cellStyle, h.TextInt(func(t *rx.Track) int {
 							return item.Get(t).Score
 						})),
 					)
@@ -207,9 +207,9 @@ func newHandler(rows []fleetRow, mode app.SSRMode) http.Handler {
 			kpiSection := h.Div(
 				h.ID("kpi-grid"),
 				kpiGridStyle,
-				h.Div(kpiCardStyle, h.T("Active: "), h.Span(h.ID("kpi-active"), h.BindInt(activeSig.Get))),
-				h.Div(kpiCardStyle, h.T("Score: "), h.Span(h.ID("kpi-score"), h.BindInt(scoreSig.Get))),
-				h.Div(kpiCardStyle, h.T("Region: "), h.Span(h.ID("kpi-region"), h.BindText(regionSig.Get))),
+				h.Div(kpiCardStyle, h.T("Active: "), h.Span(h.ID("kpi-active"), h.TextInt(activeSig.Get))),
+				h.Div(kpiCardStyle, h.T("Score: "), h.Span(h.ID("kpi-score"), h.TextInt(scoreSig.Get))),
+				h.Div(kpiCardStyle, h.T("Region: "), h.Span(h.ID("kpi-region"), h.Text(regionSig.Get))),
 			)
 
 			var tableBody h.Node

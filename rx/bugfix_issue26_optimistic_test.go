@@ -15,7 +15,7 @@ func TestBugfixIssue26OptimisticPendingCountRecoversAfterPanic(t *testing.T) {
 	t.Cleanup(root.Dispose)
 
 	base := rx.New(10)
-	ov := rx.Optimistic(ctx, base, func(cur, pending int) int { return cur + pending })
+	ov := rx.Optimistic(ctx, base.Get, func(cur, pending int) int { return cur + pending })
 
 	var last int
 	var panicked bool

@@ -178,7 +178,7 @@ func TestWasmFormAndAsyncValidationParity(t *testing.T) {
 	av.Check("email", "second")
 	<-cancelled
 	<-doneSecond
-	if got := av.FieldError("email").Peek(); got != "" {
+	if got := av.FieldError(rx.Untracked(), "email"); got != "" {
 		t.Fatalf("stale error survived: %q, want empty", got)
 	}
 }

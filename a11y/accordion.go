@@ -113,13 +113,13 @@ func (a *Accordion) PanelID(idx int) string {
 	return a.baseID + "-panel-" + strconv.Itoa(idx)
 }
 
-// FocusedIndex returns a reactive getter for the currently focused trigger index.
-func (a *Accordion) FocusedIndex() rx.Getter[int] {
-	return a.focusedIndex.Get
+// FocusedIndex returns the currently focused trigger index.
+func (a *Accordion) FocusedIndex(t *rx.Track) int {
+	return a.focusedIndex.Get(t)
 }
 
-// IsOpen returns a reactive getter reporting whether section idx is currently open.
-func (a *Accordion) IsOpen(idx int) rx.Getter[bool] {
+// isOpenGetter returns a reactive getter reporting whether section idx is currently open.
+func (a *Accordion) isOpenGetter(idx int) rx.Getter[bool] {
 	if idx < 0 || idx >= a.count {
 		return func(_ *rx.Track) bool { return false }
 	}
@@ -166,9 +166,9 @@ func (a *Accordion) notifyChange() {
 	}
 }
 
-// Open expands section idx. When Multiple is false, any other open sections are
+// Expand expands section idx. When Multiple is false, any other open sections are
 // closed atomically. Disabled or out-of-range indices are ignored.
-func (a *Accordion) Open(idx int) {
+func (a *Accordion) Expand(idx int) {
 	if idx < 0 || idx >= a.count || a.isDisabled(idx, rx.Untracked()) {
 		return
 	}
@@ -188,9 +188,9 @@ func (a *Accordion) Open(idx int) {
 	a.notifyChange()
 }
 
-// Close collapses section idx unless Collapsible is false and idx is the only
+// Collapse collapses section idx unless Collapsible is false and idx is the only
 // open section. Disabled or out-of-range indices are ignored.
-func (a *Accordion) Close(idx int) {
+func (a *Accordion) Collapse(idx int) {
 	if idx < 0 || idx >= a.count || a.isDisabled(idx, rx.Untracked()) {
 		return
 	}
@@ -210,10 +210,10 @@ func (a *Accordion) Toggle(idx int) {
 		return
 	}
 	if a.open[idx].Peek() {
-		a.Close(idx)
+		a.Collapse(idx)
 		return
 	}
-	a.Open(idx)
+	a.Expand(idx)
 }
 
 func (a *Accordion) firstEnabled() int {
@@ -304,9 +304,9 @@ func (a *Accordion) HandleKeyDown(idx int, key string) bool {
 	}
 }
 
-// TriggerItem returns a single composable h.Item wiring WAI-ARIA attributes,
+// Trigger returns a single composable h.Item wiring WAI-ARIA attributes,
 // ElRef binding, click toggle, and keyboard navigation for section idx's trigger.
-func (a *Accordion) TriggerItem(idx int) h.Item {
+func (a *Accordion) Trigger(idx int) h.Item {
 	if idx < 0 || idx >= a.count {
 		return nil
 	}
@@ -342,9 +342,9 @@ func (a *Accordion) TriggerItem(idx int) h.Item {
 	)
 }
 
-// PanelItem returns a single composable h.Item wiring WAI-ARIA region attributes
+// Panel returns a single composable h.Item wiring WAI-ARIA region attributes
 // and reactive HiddenIf visibility for section idx's content panel.
-func (a *Accordion) PanelItem(idx int) h.Item {
+func (a *Accordion) Panel(idx int) h.Item {
 	if idx < 0 || idx >= a.count {
 		return nil
 	}

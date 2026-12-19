@@ -278,38 +278,20 @@ func (h *CommandHistory) Batch(label string, fn func()) {
 	}
 }
 
-// CanUndo returns a reactive Getter[bool] reporting whether Undo has at least one command.
-// For direct tracked reads inside reactive closures, you can also call HasUndo(t).
-func (h *CommandHistory) CanUndo() Getter[bool] {
+// canUndoGetter returns a reactive Getter[bool] reporting whether Undo has at least one command.
+func (h *CommandHistory) canUndoGetter() Getter[bool] {
 	if h == nil {
 		return func(_ *Track) bool { return false }
 	}
 	return h.canUndoSig.Get
 }
 
-// HasUndo reads whether Undo has at least one command and subscribes t.
-func (h *CommandHistory) HasUndo(t *Track) bool {
-	if h == nil {
-		return false
-	}
-	return h.canUndoSig.Get(t)
-}
-
-// CanRedo returns a reactive Getter[bool] reporting whether Redo has at least one command.
-// For direct tracked reads inside reactive closures, you can also call HasRedo(t).
-func (h *CommandHistory) CanRedo() Getter[bool] {
+// canRedoGetter returns a reactive Getter[bool] reporting whether Redo has at least one command.
+func (h *CommandHistory) canRedoGetter() Getter[bool] {
 	if h == nil {
 		return func(_ *Track) bool { return false }
 	}
 	return h.canRedoSig.Get
-}
-
-// HasRedo reads whether Redo has at least one command and subscribes t.
-func (h *CommandHistory) HasRedo(t *Track) bool {
-	if h == nil {
-		return false
-	}
-	return h.canRedoSig.Get(t)
 }
 
 // UndoLen returns the number of commands currently in the undo stack.

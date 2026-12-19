@@ -31,11 +31,12 @@ type Delta[T any] struct {
 }
 
 // LeaderElection abstracts single-leader coordination across browser tabs.
-// External implementations satisfy this interface directly; when nil and
-// CollectionOptions.ShareConnection is true, Collection runs built-in
-// single-leader election over realtime.BroadcastBus.
+// External implementations such as *realtime.LeaderElection satisfy this
+// interface directly; when nil and CollectionOptions.ShareConnection is true,
+// Collection runs built-in single-leader election over realtime.BroadcastBus.
 type LeaderElection interface {
-	IsLeader() *rx.Signal[bool]
+	// IsLeader reports whether this tab is the leader and subscribes t.
+	IsLeader(t *rx.Track) bool
 	Close()
 }
 
@@ -223,15 +224,9 @@ func NewCollection[T any](ctx context.Context, opts CollectionOptions[T]) *Colle
 
 		if opts.ShareConnection {
 			if opts.Leader != nil {
-				initial := false
-				if sig := opts.Leader.IsLeader(); sig != nil {
-					initial = sig.Peek()
-				}
-				c.setLeadership(initial, "")
+				c.setLeadership(opts.Leader.IsLeader(rx.Untracked()), "")
 				rx.Effect(ctx, func(_ context.Context, tr *rx.Track) {
-					if sig := opts.Leader.IsLeader(); sig != nil {
-						c.setLeadership(sig.Get(tr), "")
-					}
+					c.setLeadership(opts.Leader.IsLeader(tr), "")
 				})
 			} else {
 				if opts.LeaderBus != nil && opts.LeaderBus != c.bus {
@@ -292,46 +287,46 @@ func (c *Collection[T]) List() *rx.KeyedList[string, T] {
 	return c.engine.List()
 }
 
-// Status returns the reactive SyncStatus signal.
-func (c *Collection[T]) Status() *rx.Signal[SyncStatus] {
+// Status returns the current SyncStatus and subscribes t.
+func (c *Collection[T]) Status(t *rx.Track) SyncStatus {
 	if c == nil {
-		return nil
+		return StatusIdle
 	}
-	return c.engine.Status()
+	return c.engine.Status(t)
 }
 
-// PendingCount returns the reactive count of pending outbox mutations.
-func (c *Collection[T]) PendingCount() *rx.Signal[int] {
+// PendingCount returns the number of pending outbox mutations and subscribes t.
+func (c *Collection[T]) PendingCount(t *rx.Track) int {
 	if c == nil {
-		return nil
+		return 0
 	}
-	return c.engine.PendingCount()
+	return c.engine.PendingCount(t)
 }
 
-// IsLeader returns the reactive leadership signal. When ShareConnection is
-// false, IsLeader is always true until Close.
-func (c *Collection[T]) IsLeader() *rx.Signal[bool] {
+// IsLeader reports whether this tab leads the shared connection and subscribes
+// t. When ShareConnection is false it is always true until Close.
+func (c *Collection[T]) IsLeader(t *rx.Track) bool {
 	if c == nil {
-		return nil
+		return false
 	}
-	return c.isLeaderSig
+	return c.isLeaderSig.Get(t)
 }
 
-// Err returns the reactive last-error signal.
-func (c *Collection[T]) Err() *rx.Signal[error] {
+// Err returns the last error and subscribes t.
+func (c *Collection[T]) Err(t *rx.Track) error {
 	if c == nil {
 		return nil
 	}
-	return c.engine.Err()
+	return c.engine.Err(t)
 }
 
-// Presence returns a reactive signal containing the deterministically sorted
-// list of active peer presence states across connected tabs.
-func (c *Collection[T]) Presence() *rx.Signal[[]PeerState] {
+// Presence returns the deterministically sorted list of active peer presence
+// states across connected tabs and subscribes t.
+func (c *Collection[T]) Presence(t *rx.Track) []PeerState {
 	if c == nil {
 		return nil
 	}
-	return c.presenceSig
+	return c.presenceSig.Get(t)
 }
 
 // Cursor returns the last server cursor persisted from a Pull or ApplyDelta.

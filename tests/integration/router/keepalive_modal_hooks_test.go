@@ -117,7 +117,7 @@ func TestModalRouteOverlayBackAndDismiss(t *testing.T) {
 	})
 	mux.Handle("/photo/{id}", func(ctx context.Context, rc *router.Context) h.Node {
 		rx.OnCleanup(ctx, func() { modalDisposes++ })
-		return h.Div(h.Data("testid", "modal-photo"), h.T("Photo "+rc.PathValue("id")))
+		return h.Div(h.Data("testid", "modal-photo"), h.T("Photo "+rc.PeekPathValue("id")))
 	}, router.AsModalFrom("/feed"))
 
 	var lastRes *router.MatchResult

@@ -11,7 +11,7 @@ In Virtual DOM frameworks, your component function re-executes on every state ch
 In GoWebFrameWerks, **a component function runs exactly once when it mounts**. Inside that single call you:
 
 1. Allocate reactive state (`rx.New`, `rx.NewMemo`, `rx.NewKeyedList`).
-2. Return a static `h.Node` tree containing fine-grained reactive closures (`h.BindText`, `h.BindInt`, `h.BindAttr`, `h.If`, `h.For`, `css.When`).
+2. Return a static `h.Node` tree containing fine-grained reactive closures (`h.Text`, `h.TextInt`, `h.BindAttr`, `h.If`, `h.For`, `css.When`).
 
 When a signal later changes, the component function does **not** re-run. Only the exact DOM text node, attribute, CSS class, or control-flow branch subscribed to that signal updates in place.
 
@@ -37,9 +37,9 @@ func CounterCard(ctx context.Context) h.Node {
 		h.H2(h.T("Fine-Grained Counter")),
 		h.P(
 			h.T("Count: "),
-			h.Span(h.BindInt(count.Get)),
+			h.Span(h.TextInt(count.Get)),
 			h.T(" | Doubled: "),
-			h.Span(h.BindInt(doubled.Get)),
+			h.Span(h.TextInt(doubled.Get)),
 		),
 		h.Button(
 			h.Type("button"),
@@ -62,7 +62,7 @@ GoWebFrameWerks has **no hidden global "current observer" stack**. Instead, ever
 
 | Call | Tracks Dependency? | When to Use |
 | --- | --- | --- |
-| `sig.Get(t)` | **Yes** | Inside a reactive closure (`rx.NewMemo`, `rx.WatchSync`, `rx.Effect`, `h.BindText`, `h.If`, `css.When`) using the `t` passed to that closure. |
+| `sig.Get(t)` | **Yes** | Inside a reactive closure (`rx.NewMemo`, `rx.WatchSync`, `rx.Effect`, `h.Text`, `h.If`, `css.When`) using the `t` passed to that closure. |
 | `sig.Peek()` | **No** | Outside reactive closures (event handlers, goroutines, initial setup), or inside a reactive closure when you intentionally want to read a value without subscribing to future changes. |
 | `sig.Get(rx.Untracked())` | **No** | When calling a generic `rx.Read[T]` or `rx.Getter[T]` (`func(*rx.Track) T`) outside a reactive closure where `.Peek()` is not on the interface or function type. `rx.Untracked()` is a zero-allocation sentinel function. |
 
@@ -133,7 +133,7 @@ On `js/wasm`, Go shares the browser's single main UI thread with DOM event dispa
 
 Instead, always use one of two patterns for async work triggered by user input:
 
-1. **`Action.Submit(input)`** (`rx.NewAction` or `rpc.Action.Bind(ctx)`) — managed pending/error/value state, cancellation on unmount, and concurrency policies (`rx.ActionDrop`, `rx.ActionCancelLatest`, `rx.ActionQueue`).
+1. **`Action.Submit(input)`** (`rx.NewAction` or `rpc.Action.Bind(ctx)`) — managed pending/error/value state, cancellation on unmount, and concurrency policies (`rx.ActionDrop`, `rx.ActionLatest`, `rx.ActionQueue`).
 2. **`app.Go(ctx, func(gCtx context.Context) { ... })`** — spawns an owner-scoped goroutine that cancels automatically on unmount and routes any panic into the nearest `h.ErrorBoundary` (`FW-CONC-PANIC`).
 
 ---
@@ -161,13 +161,13 @@ func WrongStaticRead(count *rx.Signal[int]) h.Node {
 	return h.Span(h.T("Count: " + strconv.Itoa(count.Peek())))
 }
 
-// RIGHT: Pass a tracked closure via h.BindInt (or h.BindText with count.Get(t)).
+// RIGHT: Pass the tracked read via h.TextInt(count.Get) (or h.Text with a closure that calls count.Get(t)).
 func RightReactiveRead(count *rx.Signal[int]) h.Node {
-	return h.Span(h.T("Count: "), h.BindInt(count.Get))
+	return h.Span(h.T("Count: "), h.TextInt(count.Get))
 }
 ```
 
-### Mistake 2: Calling `Peek()` inside a reactive closure (`NewMemo`, `WatchSync`, `BindText`)
+### Mistake 2: Calling `Peek()` inside a reactive closure (`NewMemo`, `WatchSync`, `Text`)
 
 Calling `Peek()` inside a tracked closure returns the current value **without subscribing** to future changes, leaving derived UI silently stale.
 
@@ -315,7 +315,7 @@ type Cell struct {
 func RenderCells(cells *rx.KeyedList[GoodCellKey, Cell]) h.Node {
 	return h.Ul(
 		h.For(cells, func(_ context.Context, item rx.Read[Cell], _ rx.Read[int]) h.Node {
-			return h.Li(h.BindText(func(t *rx.Track) string { return item.Get(t).Text }))
+			return h.Li(h.Text(func(t *rx.Track) string { return item.Get(t).Text }))
 		}),
 	)
 }
@@ -341,7 +341,7 @@ func WrongEffectForInitialState(ctx context.Context, first, last *rx.Signal[stri
 	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
 		fullName.Set(first.Get(t) + " " + last.Get(t))
 	})
-	return h.H1(h.BindText(fullName.Get))
+	return h.H1(h.Text(fullName.Get))
 }
 
 // RIGHT: Use rx.NewMemo for derived SSR+CSR state (or rx.WatchSync for sync side-bridging).
@@ -349,7 +349,7 @@ func RightMemoForInitialState(ctx context.Context, first, last *rx.Signal[string
 	fullName := rx.NewMemo(ctx, func(t *rx.Track) string {
 		return first.Get(t) + " " + last.Get(t)
 	})
-	return h.H1(h.BindText(fullName.Get))
+	return h.H1(h.Text(fullName.Get))
 }
 ```
 
@@ -365,4 +365,4 @@ func RightMemoForInitialState(ctx context.Context, first, last *rx.Signal[string
 
 ---
 
-**Next:** [01 — Getting Started &rarr;](01-getting-started.md) &middot; **Coming from JS?** [11 — Coming from React 19 or SolidJS](11-coming-from-react-solid.md) &middot; **Up:** [Documentation Index](README.md)
+**Next:** [01 — Getting Started &rarr;](01-getting-started.md) &middot; **Coming from JS?** [11 — Coming from React 19 or SolidJS](11-coming-from-react-solid.md) &middot; **Naming:** [API naming scheme](api-naming.md) (how to predict a name and its parameter order) &middot; **Up:** [Documentation Index](README.md)

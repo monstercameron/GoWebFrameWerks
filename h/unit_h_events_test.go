@@ -120,13 +120,17 @@ type unitBoundField struct {
 	marks   int
 }
 
-func (f *unitBoundField) Value() rx.Writable[string] { return f.val }
-func (f *unitBoundField) Error() rx.Read[string]     { return f.errSig }
-func (f *unitBoundField) Touched() rx.Read[bool] {
-	if f.touched == nil {
-		return nil
+func (f *unitBoundField) Get(t *rx.Track) string { return f.val.Get(t) }
+func (f *unitBoundField) Peek() string           { return f.val.Peek() }
+func (f *unitBoundField) Set(v string)           { f.val.Set(v) }
+func (f *unitBoundField) Error(t *rx.Track) string {
+	if f.errSig == nil {
+		return ""
 	}
-	return f.touched
+	return f.errSig.Get(t)
+}
+func (f *unitBoundField) IsTouched(t *rx.Track) bool {
+	return f.touched != nil && f.touched.Get(t)
 }
 func (f *unitBoundField) MarkTouched() {
 	f.marks++
@@ -512,10 +516,10 @@ func TestUnitBindRadioSelectAndModifiers(t *testing.T) {
 		}
 
 		// Read-only with Lazy + Trim + DebounceBind must stay plain read-only BindValueItem.
-		ro := h.BindValueToWith(sig.Get, nil, h.Lazy(), h.Trim(), h.DebounceBind(20*time.Millisecond))
+		ro := h.BindValueFnWith(sig.Get, nil, h.Lazy(), h.Trim(), h.DebounceBind(20*time.Millisecond))
 		roBV, ok := ro.(view.BindValueItem)
 		if !ok || roBV.Write != nil {
-			t.Fatalf("read-only BindValueToWith = got %#v, want BindValueItem with nil Write", ro)
+			t.Fatalf("read-only BindValueFnWith = got %#v, want BindValueItem with nil Write", ro)
 		}
 
 		// Transform order: Lowercase then Uppercase ends uppercase.
@@ -858,7 +862,7 @@ func TestUnitAttachAndActivityEdgeCases(t *testing.T) {
 
 	t.Run("ActivityLazy with nil visible mounts immediately and FormSubmit nil onSubmit", func(t *testing.T) {
 		el := h.ActivityLazy(nil, func(childCtx context.Context) h.Node {
-			if !h.ActivityVisible(childCtx).Peek() {
+			if !h.ActivityVisible(childCtx)(rx.Untracked()) {
 				t.Errorf("ActivityLazy(nil, ...) ActivityVisible = got false, want true")
 			}
 			return h.T("always")

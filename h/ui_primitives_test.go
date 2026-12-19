@@ -158,8 +158,8 @@ func TestBindValueModifiers(t *testing.T) {
 	if h.BindValueWith(nil) != nil {
 		t.Fatal("BindValueWith(nil) must return nil")
 	}
-	if h.BindValueToWith(nil, nil) != nil {
-		t.Fatal("BindValueToWith(nil, nil) must return nil")
+	if h.BindValueFnWith(nil, nil) != nil {
+		t.Fatal("BindValueFnWith(nil, nil) must return nil")
 	}
 	if h.BindNumber(nil) != nil {
 		t.Fatal("BindNumber(nil) must return nil")
@@ -176,10 +176,10 @@ func TestBindValueModifiers(t *testing.T) {
 		t.Fatalf("BindValueWith without Trim mutated value to %q", sig.Peek())
 	}
 
-	// Read-only BindValueToWith.
-	ro := h.BindValueToWith(sig.Get, nil, h.Trim()).(view.BindValueItem)
+	// Read-only BindValueFnWith.
+	ro := h.BindValueFnWith(sig.Get, nil, h.Trim()).(view.BindValueItem)
 	if ro.Write != nil || ro.Read(rx.Untracked()) != "  raw  " {
-		t.Fatal("BindValueToWith with nil setter should be read-only")
+		t.Fatal("BindValueFnWith with nil setter should be read-only")
 	}
 
 	// Trim + Lowercase.

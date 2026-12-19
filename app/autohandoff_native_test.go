@@ -111,8 +111,8 @@ func TestAutoHandoffCountSkippedScopesMatchesSSR(t *testing.T) {
 			name: "island_with_binds_and_click",
 			boundary: Island("counter", IslandLoad, "n=1",
 				h.Div(
-					h.Span(h.BindInt(num.Get)),
-					h.Span(h.BindText(txt.Get)),
+					h.Span(h.TextInt(num.Get)),
+					h.Span(h.Text(txt.Get)),
 					h.Button(h.Click(func() {}), h.T("+")),
 				),
 			),
@@ -120,14 +120,14 @@ func TestAutoHandoffCountSkippedScopesMatchesSSR(t *testing.T) {
 		{
 			name: "render_mode_static_server",
 			boundary: Render(ModeStaticServer, "hero", func(_ context.Context) h.Node {
-				return h.Div(h.Span(h.BindText(txt.Get)), h.Button(h.Click(func() {}), h.T("x")))
+				return h.Div(h.Span(h.Text(txt.Get)), h.Button(h.Click(func() {}), h.T("x")))
 			}),
 		},
 		{
 			name: "nested_static_inside_island",
 			boundary: Island("card", IslandVisible, "",
 				h.Div(
-					h.Static(h.Div(h.Span(h.BindText(txt.Get)), h.Button(h.Click(func() {}), h.T("s")))),
+					h.Static(h.Div(h.Span(h.Text(txt.Get)), h.Button(h.Click(func() {}), h.T("s")))),
 					h.Button(h.Click(func() {}), h.T("i")),
 				),
 			),
@@ -137,9 +137,9 @@ func TestAutoHandoffCountSkippedScopesMatchesSSR(t *testing.T) {
 			boundary: h.Static(
 				h.Section(
 					Island("inner", IslandIdle, "",
-						h.Div(h.Span(h.BindInt(num.Get)), h.Button(h.Click(func() {}), h.T("w"))),
+						h.Div(h.Span(h.TextInt(num.Get)), h.Button(h.Click(func() {}), h.T("w"))),
 					),
-					h.Span(h.BindText(txt.Get)),
+					h.Span(h.Text(txt.Get)),
 				),
 			),
 		},
@@ -149,9 +149,9 @@ func TestAutoHandoffCountSkippedScopesMatchesSSR(t *testing.T) {
 				h.Div(
 					h.If(flag.Get, func(context.Context) h.Node { return h.Button(h.Click(func() {}), h.T("branch")) }),
 					h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-						return h.Li(h.BindText(item.Get))
+						return h.Li(h.Text(item.Get))
 					}),
-					h.Textarea(h.BindText(txt.Get)),
+					h.Textarea(h.Text(txt.Get)),
 					h.Portal("#modal", func(context.Context) h.Node { return h.Div(h.T("p")) }),
 				),
 			),
@@ -222,7 +222,7 @@ func TestAutoHandoffBoundaryHelpersZeroAllocs(t *testing.T) {
 	num := rx.New(1)
 	islandEl := Island("counter", IslandLoad, "n=1",
 		h.Div(
-			h.Span(h.BindInt(num.Get)),
+			h.Span(h.TextInt(num.Get)),
 			h.Button(h.Click(func() {}), h.T("+")),
 		),
 	).(*view.ElementNode)

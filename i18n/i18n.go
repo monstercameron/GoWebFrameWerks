@@ -22,9 +22,16 @@ func localeSignalFrom(ctx context.Context) *rx.Signal[string] {
 	return sig
 }
 
-func withLocaleSignal(ctx context.Context, sig *rx.Signal[string]) context.Context {
+// WithLocaleSignal binds sig on ctx as the locale, so the caller keeps the
+// writable signal and Locale(ctx) reads it. A nil sig leaves ctx unchanged.
+// Use it to switch the locale of one subtree without SetLocale, which also
+// rewrites the lang and dir of the document element.
+func WithLocaleSignal(ctx context.Context, sig *rx.Signal[string]) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if sig == nil {
+		return ctx
 	}
 	return context.WithValue(ctx, localeContextKey{}, sig)
 }
@@ -127,14 +134,14 @@ func WithLocale(ctx context.Context, locale string) context.Context {
 	if locale == "" {
 		locale = "en"
 	}
-	return withLocaleSignal(ctx, rx.New(locale))
+	return WithLocaleSignal(ctx, rx.New(locale))
 }
 
-// Locale returns the reactive Read[string] for the current locale on ctx,
-// defaulting to rx.Const("en") if WithLocale was not called.
-func Locale(ctx context.Context) rx.Read[string] {
+// Locale returns a getter for the current locale on ctx. It yields "en" when
+// no locale was bound with WithLocale or WithLocaleSignal.
+func Locale(ctx context.Context) rx.Getter[string] {
 	if sig := localeSignalFrom(ctx); sig != nil {
-		return sig
+		return sig.Get
 	}
 	return rx.Const("en")
 }
@@ -162,11 +169,11 @@ func SyncDocumentLang(ctx context.Context) {
 	}
 	if owner, ok := rx.OwnerFromContext(ctx); ok && owner != nil {
 		rx.WatchSync(ctx, func(t *rx.Track) {
-			applyDocumentLangDir(Locale(ctx).Get(t))
+			applyDocumentLangDir(Locale(ctx)(t))
 		})
 		return
 	}
-	applyDocumentLangDir(Locale(ctx).Peek())
+	applyDocumentLangDir(Locale(ctx)(rx.Untracked()))
 }
 
 func firstPathSegment(p string) string {

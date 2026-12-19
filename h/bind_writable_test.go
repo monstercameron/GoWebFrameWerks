@@ -45,7 +45,7 @@ func (c *customNilCheckWritable[T]) Set(v T) {
 func TestBindWritableNilSafety(t *testing.T) {
 	t.Parallel()
 
-	if h.BindValueTo(nil) != nil || h.BindCheckedTo(nil) != nil || h.BindSelectTo(nil) != nil {
+	if h.BindValue(nil) != nil || h.BindChecked(nil) != nil || h.BindSelect(nil) != nil {
 		t.Fatalf("untyped nil writable bindings must return nil")
 	}
 
@@ -62,23 +62,23 @@ func TestBindWritableNilSafety(t *testing.T) {
 		nilCheckStr   *customNilCheckWritable[string]
 		nilCheckBool  *customNilCheckWritable[bool]
 	)
-	if h.BindValueTo(nilSigStr) != nil || h.BindValueTo(nilFldStr) != nil || h.BindValueTo(nilKFStr) != nil || h.BindValueTo(nilStore) != nil {
-		t.Fatalf("typed nil string writables must return nil from BindValueTo")
+	if h.BindValue(nilSigStr) != nil || h.BindValue(nilFldStr) != nil || h.BindValue(nilKFStr) != nil || h.BindValue(nilStore) != nil {
+		t.Fatalf("typed nil string writables must return nil from BindValue")
 	}
-	if h.BindValueTo(nilCustomStr) != nil || h.BindValueTo(nilCheckStr) != nil {
-		t.Fatalf("typed nil custom string writables must return nil from BindValueTo")
+	if h.BindValue(nilCustomStr) != nil || h.BindValue(nilCheckStr) != nil {
+		t.Fatalf("typed nil custom string writables must return nil from BindValue")
 	}
-	if h.BindCheckedTo(nilSigBool) != nil || h.BindCheckedTo(nilFldBool) != nil || h.BindCheckedTo(nilKFBool) != nil {
-		t.Fatalf("typed nil bool writables must return nil from BindCheckedTo")
+	if h.BindChecked(nilSigBool) != nil || h.BindChecked(nilFldBool) != nil || h.BindChecked(nilKFBool) != nil {
+		t.Fatalf("typed nil bool writables must return nil from BindChecked")
 	}
-	if h.BindCheckedTo(nilCustomBool) != nil || h.BindCheckedTo(nilCheckBool) != nil {
-		t.Fatalf("typed nil custom bool writables must return nil from BindCheckedTo")
+	if h.BindChecked(nilCustomBool) != nil || h.BindChecked(nilCheckBool) != nil {
+		t.Fatalf("typed nil custom bool writables must return nil from BindChecked")
 	}
-	if h.BindSelectTo(nilSigStr) != nil || h.BindSelectTo(nilFldStr) != nil || h.BindSelectTo(nilKFStr) != nil || h.BindSelectTo(nilStore) != nil {
-		t.Fatalf("typed nil string writables must return nil from BindSelectTo")
+	if h.BindSelect(nilSigStr) != nil || h.BindSelect(nilFldStr) != nil || h.BindSelect(nilKFStr) != nil || h.BindSelect(nilStore) != nil {
+		t.Fatalf("typed nil string writables must return nil from BindSelect")
 	}
-	if h.BindSelectTo(nilCustomStr) != nil || h.BindSelectTo(nilCheckStr) != nil {
-		t.Fatalf("typed nil custom string writables must return nil from BindSelectTo")
+	if h.BindSelect(nilCustomStr) != nil || h.BindSelect(nilCheckStr) != nil {
+		t.Fatalf("typed nil custom string writables must return nil from BindSelect")
 	}
 }
 
@@ -92,9 +92,9 @@ func TestBindWritableWithSignalAndCustomWritable(t *testing.T) {
 	chkSig := rx.New(true)
 	selSig := rx.New("opt1")
 
-	bv := h.BindValueTo(valSig).(view.BindValueItem)
-	bc := h.BindCheckedTo(chkSig).(view.BindCheckedItem)
-	bs := h.BindSelectTo(selSig).(view.BindSelectItem)
+	bv := h.BindValue(valSig).(view.BindValueItem)
+	bc := h.BindChecked(chkSig).(view.BindCheckedItem)
+	bs := h.BindSelect(selSig).(view.BindSelectItem)
 
 	var watchedVal, watchedSel string
 	var watchedChk bool
@@ -124,7 +124,7 @@ func TestBindWritableWithSignalAndCustomWritable(t *testing.T) {
 
 	// Custom rx.Writable implementation (e.g. *storage.StoredSignal).
 	cw := &customWritable[string]{sig: rx.New("stored")}
-	cbv := h.BindValueTo(cw).(view.BindValueItem)
+	cbv := h.BindValue(cw).(view.BindValueItem)
 	if cbv.Read(nil) != "stored" || cbv.Peek() != "stored" {
 		t.Fatalf("custom writable initial mismatch")
 	}
@@ -171,9 +171,9 @@ func TestBindWritableWithStoreFieldLenses(t *testing.T) {
 		func(f *formState, v string) { f.Category = v },
 	))
 
-	titleInput := h.Input(h.BindValueTo(title)).(*view.ElementNode)
-	pinInput := h.Input(h.BindCheckedTo(pinned)).(*view.ElementNode)
-	catSelect := h.Select(h.BindSelectTo(category)).(*view.ElementNode)
+	titleInput := h.Input(h.BindValue(title)).(*view.ElementNode)
+	pinInput := h.Input(h.BindChecked(pinned)).(*view.ElementNode)
+	catSelect := h.Select(h.BindSelect(category)).(*view.ElementNode)
 
 	bv := titleInput.Items[0].(view.BindValueItem)
 	bc := pinInput.Items[0].(view.BindCheckedItem)
@@ -190,20 +190,20 @@ func TestBindWritableWithStoreFieldLenses(t *testing.T) {
 
 	bv.Write("Updated Note")
 	if gotTitle != "Updated Note" || store.Peek().Title != "Updated Note" {
-		t.Fatalf("BindValueTo write failed: gotTitle=%q store=%+v", gotTitle, store.Peek())
+		t.Fatalf("BindValue write failed: gotTitle=%q store=%+v", gotTitle, store.Peek())
 	}
 	if titleRuns != 2 || bodyRuns != 1 || pinRuns != 1 || catRuns != 1 {
-		t.Fatalf("BindValueTo triggered unrelated fields: runs=(%d,%d,%d,%d), want (2,1,1,1)", titleRuns, bodyRuns, pinRuns, catRuns)
+		t.Fatalf("BindValue triggered unrelated fields: runs=(%d,%d,%d,%d), want (2,1,1,1)", titleRuns, bodyRuns, pinRuns, catRuns)
 	}
 
 	bc.Write(true)
 	if !gotPin || !store.Peek().Pinned || pinRuns != 2 || bodyRuns != 1 || titleRuns != 2 || catRuns != 1 {
-		t.Fatalf("BindCheckedTo mismatch: gotPin=%v runs=(%d,%d,%d,%d)", gotPin, titleRuns, bodyRuns, pinRuns, catRuns)
+		t.Fatalf("BindChecked mismatch: gotPin=%v runs=(%d,%d,%d,%d)", gotPin, titleRuns, bodyRuns, pinRuns, catRuns)
 	}
 
 	bs.Write("personal")
 	if gotCat != "personal" || store.Peek().Category != "personal" || catRuns != 2 || bodyRuns != 1 || titleRuns != 2 || pinRuns != 2 {
-		t.Fatalf("BindSelectTo mismatch: gotCat=%q runs=(%d,%d,%d,%d)", gotCat, titleRuns, bodyRuns, pinRuns, catRuns)
+		t.Fatalf("BindSelect mismatch: gotCat=%q runs=(%d,%d,%d,%d)", gotCat, titleRuns, bodyRuns, pinRuns, catRuns)
 	}
 }
 
@@ -239,9 +239,9 @@ func TestBindWritableWithKeyedField(t *testing.T) {
 		func(it *todoItem, v string) { it.Priority = v },
 	))
 
-	bv := h.BindValueTo(selTitle).(view.BindValueItem)
-	bc := h.BindCheckedTo(selDone).(view.BindCheckedItem)
-	bs := h.BindSelectTo(selPriority).(view.BindSelectItem)
+	bv := h.BindValue(selTitle).(view.BindValueItem)
+	bc := h.BindChecked(selDone).(view.BindCheckedItem)
+	bs := h.BindSelect(selPriority).(view.BindSelectItem)
 
 	titleRuns, doneRuns, prioRuns := 0, 0, 0
 	var gotTitle, gotPrio string
@@ -255,22 +255,22 @@ func TestBindWritableWithKeyedField(t *testing.T) {
 		t.Fatalf("initial keyed bindings = (%q, %v, %q)", gotTitle, gotDone, gotPrio)
 	}
 
-	// Edit title via BindValueTo -> only title watcher re-runs!
+	// Edit title via BindValue -> only title watcher re-runs!
 	bv.Write("Ship v1.1")
-	if row, ok := list.PeekKey(1); !ok || row.Title != "Ship v1.1" {
+	if row, ok := list.Peek(1); !ok || row.Title != "Ship v1.1" {
 		t.Fatalf("row 1 not updated: %+v", row)
 	}
 	if gotTitle != "Ship v1.1" || titleRuns != 2 || doneRuns != 1 || prioRuns != 1 {
 		t.Fatalf("after title edit: gotTitle=%q runs=(%d,%d,%d), want (2,1,1)", gotTitle, titleRuns, doneRuns, prioRuns)
 	}
 
-	// Toggle done via BindCheckedTo -> only done watcher re-runs!
+	// Toggle done via BindChecked -> only done watcher re-runs!
 	bc.Write(true)
 	if !gotDone || titleRuns != 2 || doneRuns != 2 || prioRuns != 1 {
 		t.Fatalf("after done toggle: gotDone=%v runs=(%d,%d,%d), want (2,2,1)", gotDone, titleRuns, doneRuns, prioRuns)
 	}
 
-	// Change priority via BindSelectTo -> only priority watcher re-runs!
+	// Change priority via BindSelect -> only priority watcher re-runs!
 	bs.Write("medium")
 	if gotPrio != "medium" || titleRuns != 2 || doneRuns != 2 || prioRuns != 2 {
 		t.Fatalf("after priority select: gotPrio=%q runs=(%d,%d,%d), want (2,2,2)", gotPrio, titleRuns, doneRuns, prioRuns)

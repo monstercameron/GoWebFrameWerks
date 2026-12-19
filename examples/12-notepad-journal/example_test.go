@@ -152,7 +152,7 @@ func TestCreateEditAutosaveReloadAndDelete(t *testing.T) {
 		defer func() { _ = db.Close() }()
 		var all []Note
 		if err := db.ReadTx(mt.Context(1), []string{notesStore}, func(tx *idb.Tx) error {
-			idb.Then(tx, idb.GetAll[Note](tx, notesStore, noteCodec), func(items []Note) error {
+			idb.Then(tx, idb.All[Note](tx, notesStore, noteCodec), func(items []Note) error {
 				all = items
 				return nil
 			})
@@ -298,7 +298,7 @@ func TestMultiTabIndependentSavesDoNotOverwriteEachOther(t *testing.T) {
 		defer func() { _ = db.Close() }()
 		var all []Note
 		if err := db.ReadTx(mt.Context(0), []string{notesStore}, func(tx *idb.Tx) error {
-			idb.Then(tx, idb.GetAll[Note](tx, notesStore, noteCodec), func(items []Note) error {
+			idb.Then(tx, idb.All[Note](tx, notesStore, noteCodec), func(items []Note) error {
 				all = items
 				return nil
 			})
@@ -528,7 +528,7 @@ func TestDeleteConfirmationTargetsCapturedNoteAfterRemoteDelete(t *testing.T) {
 		defer func() { _ = db.Close() }()
 		var all []Note
 		if err := db.ReadTx(mt.Context(0), []string{notesStore}, func(tx *idb.Tx) error {
-			idb.Then(tx, idb.GetAll[Note](tx, notesStore, noteCodec), func(items []Note) error {
+			idb.Then(tx, idb.All[Note](tx, notesStore, noteCodec), func(items []Note) error {
 				all = items
 				return nil
 			})

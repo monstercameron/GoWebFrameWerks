@@ -38,10 +38,62 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw symbolicate` | Symbolicate a Wasm stack trace (`--wasm`, `--sym`, `--stack`). |
 | `fw doctor` | Verify Go, TinyGo, `wasm-opt`, and Node toolchain dependencies (`--fix`). |
 | `fw import <file>` | Convert static HTML5 or JSX snippets into typed `h.*` + `css.Style` Go code. |
+| `fw update` | Bump the framework version in `go.mod` and run the AST migration rules over the project's `.go` files (`--to <version>`, `--dry-run`). |
 | `fw check` | Run the aggregate CI gate (`vet` + `doclint` + `unit` + `size`). |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
 
 ---
+
+## Migrating to v1.6.0
+
+v1.6.0 renamed and re-shaped about 90 exported APIs and removed the old spellings (the full before/after table is in [api-naming.md](./api-naming.md#renamed-in-v160)). Run `fw update --dry-run` to preview and `fw update` to apply. The tool works on syntax only, because the CLI cannot type-check your code, so it rewrites only what is unambiguous and reports the rest. Every edit and every piece of advice carries the rule code `FW-UPDATE-V16-NAMES`.
+
+**Rewritten automatically**
+
+- Package functions, including aliased imports, dot imports in call position, and function values: `h.BindText`, `h.BindInt`, `h.Show`, `rx.MapGetter`, `router.IsActive`, `rx.IsPending` become `h.Text`, `h.TextInt`, `h.If`, `rx.View`, `router.Active`, `rx.TransitionPending`.
+- Calls whose first argument becomes `.Get`: `h.TextOf(x)`, `h.IntOf(x)`, `h.ShowSignal(x, f)`, `h.KeySignal(x, f)`, `rx.MapRead(x, fn)`; `h.TextMap` and `h.FieldText` become `h.Text(rx.View(x.Get, fn))` when the file already imports `rx`; `router.LastNavTiming(rc, t)` becomes `rc.NavTiming(t)`.
+- Methods that are unambiguous by name and shape: `.CanUndo()(t)` and `.CanRedo()(t)`; `.HasUndo(t)` and `.HasRedo(t)` when the argument is an identifier or `rx.Untracked()`; in files that import `a11y`, `TriggerItem`, `PanelItem`, `ChipAttrs`, `RemoveBtnAttrs`, `CellItem`, `DialogItem`, `GridItem`, `RowItem`, `StepItem`, `RegionItem`, `ToastItemAttrs` and `OpenPopup`. `RemoveByKey` and `UpdateByKey` are handled by `FW-UPDATE-KEYEDLIST`.
+
+**Reported as advice, never rewritten.** Methods such as `.Is(t, k)`, `.Loading(t)`, `.Pending(t)`, `.Ready(t)`, `.Value(t)`, `.Dirty()`, `.Valid(t)`, `.Settled(t)`, `.Open()`, `.Expanded(id, t)` and `.Completed(i, t)` share their names with unrelated methods. When the call has the exact shape the table lists and the file imports the owning package, `fw update` reports the suggested spelling in `hints` and asks you to check the receiver type. Calls with a literal `nil` source, calls with an unexpected argument count or explicit type arguments, `h.TextMap` and `h.FieldText` in a file that does not import `rx`, and renamed functions used as values that also change shape are reported the same way.
+
+**Second pass.** The same release also reshaped the remaining handle-returning methods (the second table in [api-naming.md](./api-naming.md#second-pass)). `fw update` rewrites the spellings that are unambiguous in the source text and reports the rest.
+
+Rewritten automatically, in files that import the owning package:
+
+```text
+// before                                          // after
+h.BindValueTo(sig)                                 h.BindValue(sig)
+h.Each(items, render)                              h.ForValues(items, render)
+rc.PathValueSignal("id").Get(t)                    rc.PathValue(t, "id")
+rc.QuerySignal("q")                                rx.At(rc.Query, "q")
+items = append(items, dlg.TriggerAttrs()...)      items = append(items, dlg.Trigger())
+d.Open().Get(t); d.Open().Set(true)                d.IsOpen(t); d.OpenSignal().Set(true)
+rx.AutoSave(ctx, src, save, time.Second)           rx.AutoSave(ctx, src, time.Second, save)
+```
+
+The list also covers the other `h.Bind…To` binders, `ParamsSignal` and `ParamsResultSignal`, `GetKey`, `PeekKey` and `GetRaw`, `FallbackActive`, `UsingWebWorkers`, `RouteLoaded` and `OpenAt`, the DataGrid and TableSort header helpers, the spread of every `…Attrs()` slice, handle reads such as `.Pages().Get(t)`, `.FieldError("x")(t)` and `.VisibleRows().Get(t)`, and the argument order of `rx.AutoSave`, `rpc.NewOptimisticAction`, `rpc.NewPagedQueryFunc`, `rpc.NewRecordWireCodecWithLimit`, `app.NewProxyMiddleware` and `virtual.NewDataGrid`. A constructor is reordered only when its arguments show the old order (a function literal where the new order has a value, a duration where it has a function); when the order cannot be told, the call is reported instead, which keeps a second run from swapping the arguments back. `rc.PathValue(k)` and `rc.Query(k)` become `rc.PeekPathValue(k)` and `rc.PeekQuery(k)` only when the receiver is known to be a `*router.Context` (a `router.From(ctx)` call, a declaration, or the name `rc`); a `net/http` request keeps its method names and is never touched.
+
+Reported only: `.Selected()`, `.Active()`, `.Focused()`, `.Value()`, `.Items()`, `.Len()`, `.Errors()`, `.State()`, `.Error()`, `.Touched()`, `.Locale()`, `.Loaded(l)`, `.Set(i, v)` on a list, `res.Peek()` on a Resource, `asyncMemo.Get(t)`, `formHandle.Attrs()`, a removed handle used as a value, `h.DblClick` and `h.RightClick` with options, and `rx.Optimistic` with a base that is not `sig.Get`. A value that was a handle and is now an `rx.Getter` is called as `getter(t)`, not `getter.Get(t)`; the compiler points at each of them.
+
+**Third pass.** The release also removed the `Get` prefix from the web and auth functions, made the function results below return an `rx.Getter`, and turned the remaining web, auth and idb handles into tracked reads (the third table in [api-naming.md](./api-naming.md#third-pass-the-remaining-packages-and-function-results)). The same rules apply: only files that import the owning package are touched.
+
+```text
+// before                                          // after
+device.GetCurrentPosition(ctx)                     device.CurrentPosition(ctx)
+idb.GetAll[T](tx, store)                           idb.All[T](tx, store)
+h.If(observers.PrefersDark(ctx).Get, f)            h.If(observers.PrefersDark(ctx), f)
+pwa.Online(ctx).Peek()                             pwa.Online(ctx)(rx.Untracked())
+dark := observers.PrefersDark(ctx); dark.Get(t)    dark := observers.PrefersDark(ctx); dark(t)
+reg.UpdateAvailable().Get(t)                       reg.IsUpdateAvailable(t)
+bp.AtLeast("md")(t)                                bp.IsAtLeast(t, "md")
+idb.NewVersionedCodec(2, encode, decoders, nil)    idb.NewVersionedCodec(2, decoders, encode, nil)
+```
+
+Rewritten automatically: `auth.GetPasskey`, `device.GetCurrentPosition` and `GetNetworkInfo`, `media.GetUserMedia`, `push.GetSubscription`, `storage.GetCookie` and `idb.GetAll`, `GetAllKeys`, `GetRange`, `TxGetRange`, `TxGetByIndex`; the `.Get(t)`, `.Get` and `.Peek()` reads of every function that now returns a getter (`rx.Const`, `rx.Deferred`, `rx.TransitionPending`, `anim.MotionPreference`, `h.ActivityVisible`, `i18n.Locale`, `app.WatchMemoryPressure`, `device.ObserveMotion` and `ObserveOrientation`, `pwa.Online` and the `observers` queries), including a variable assigned from such a call; chained handle reads `.UpdateAvailable()`, `.CanInstall()`, `.AtLeast(n)`, `.Below(n)`, `.Loading()`, `.VersionOutdated()`, `.Ready()` on a synced list, `.Authenticated()`, `.Err()`, `.Status()`, `.PendingCount()`, `.IsLeader()`, `.LeaderID()`, `.Peers()` and `.Presence()` followed by `.Get(t)`, `(t)` or `.Peek()`; `queue.Paused(t)`; and the `DictCol` methods `GetString`, `SetString` and `GetID`. A bare `x.Err()` is never reported, because the name is too common. Where `rx` is not imported, a `.Peek()` rewrite is reported instead of applied.
+
+Reported only: `session.Get()` and `session.Track(t)` in files that import `auth`, because the two names swapped meaning (`Get()` is now `Peek()` and `Track(t)` is now `Get(t)`); `idb.NewVersionedCodec` when the argument order cannot be told from the call (a function literal second means the old order, which is swapped); hand-written implementations of `media.Provider.GetUserMedia` and of `idbsync.LeaderElection.IsLeader()`; and a type assertion on `i18n.Locale(ctx)`, which now returns a getter (bind a signal you keep with `i18n.WithLocaleSignal`).
+
+**The compiler is the final check.** `go build ./...` names every removed spelling that remains. Apply the advice by hand, then rebuild until it is clean.
 
 ## Static Analysis (`fw vet`) & 5-Pillar `fw doclint`
 
@@ -108,7 +160,7 @@ func MyApp(_ context.Context) h.Node {
 		h.Type("button"),
 		h.Click(func() { count.Update(func(n int) int { return n + 1 }) }),
 		h.T("Clicks: "),
-		h.BindInt(count.Get),
+		h.TextInt(count.Get),
 	)
 }
 
@@ -153,7 +205,7 @@ func TestCounterHydrationAndClicks(t *testing.T) {
 	mux.HandleIndex(func(_ context.Context, _ *router.Context) h.Node {
 		n := rx.New(0)
 		return h.Main(
-			h.P(h.Attr("data-testid", "val"), h.BindInt(n.Get)),
+			h.P(h.Attr("data-testid", "val"), h.TextInt(n.Get)),
 			h.Button(h.Type("button"), h.Click(func() { n.Set(n.Peek() + 1) }), h.T("Add")),
 		)
 	})

@@ -315,7 +315,7 @@ func TestWasmReactiveParityAndLifecycle(t *testing.T) {
 		key.Set("b")
 		<-done
 		<-readyB
-		if got, ok := res.Peek(); !ok || got != "ok:b" {
+		if got, ok := res.PeekData(); !ok || got != "ok:b" {
 			t.Fatalf("res.Peek() = (%q, %v), want (%q, true)", got, ok, "ok:b")
 		}
 		owner.Dispose()

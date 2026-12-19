@@ -65,7 +65,7 @@ func TestDerivedListFilterAndSortWithDeps(t *testing.T) {
 							el.SetData("instance", strconv.Itoa(nextInst))
 						}),
 						h.OnUnmount(func(_ *h.ElRef) { unmounts++ }),
-						h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+						h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 					)
 				}),
 			),
@@ -161,7 +161,7 @@ func TestDerivedListWithStateAndNilComparator(t *testing.T) {
 						nextInst++
 						el.SetData("instance", strconv.Itoa(nextInst))
 					}),
-					h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+					h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 				)
 			}),
 		)
@@ -226,7 +226,7 @@ func TestDerivedListSourceMutationEntersLeavesAndMoves(t *testing.T) {
 						nextInst++
 						el.SetData("instance", strconv.Itoa(nextInst))
 					}),
-					h.BindText(func(tr *rx.Track) string {
+					h.Text(func(tr *rx.Track) string {
 						it := item.Get(tr)
 						return it.Label + ":" + strconv.Itoa(it.Score)
 					}),
@@ -313,7 +313,7 @@ func TestChainedDerivedLists(t *testing.T) {
 						nextInst++
 						el.SetData("instance", strconv.Itoa(nextInst))
 					}),
-					h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+					h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 				)
 			}),
 		)
@@ -376,7 +376,7 @@ func TestDerivedListThrottleWithSynctest(t *testing.T) {
 				h.For(derived, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
 					return h.Li(
 						h.Data("key", strconv.Itoa(item.Peek().ID)),
-						h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+						h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 					)
 				}),
 			)

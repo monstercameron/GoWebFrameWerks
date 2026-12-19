@@ -163,9 +163,9 @@ func newRealisticSSRHandler(rows []benchTableRow, mode SSRMode) http.Handler {
 			kpiSection := h.Div(
 				h.ID("kpi-grid"),
 				loadKpiGridStyle,
-				h.Div(loadKpiCardStyle, h.T("Active: "), h.Span(h.ID("kpi-active"), h.BindInt(activeSig.Get))),
-				h.Div(loadKpiCardStyle, h.T("Score: "), h.Span(h.ID("kpi-score"), h.BindInt(scoreSig.Get))),
-				h.Div(loadKpiCardStyle, h.T("Region: "), h.Span(h.ID("kpi-region"), h.BindText(regionSig.Get))),
+				h.Div(loadKpiCardStyle, h.T("Active: "), h.Span(h.ID("kpi-active"), h.TextInt(activeSig.Get))),
+				h.Div(loadKpiCardStyle, h.T("Score: "), h.Span(h.ID("kpi-score"), h.TextInt(scoreSig.Get))),
+				h.Div(loadKpiCardStyle, h.T("Region: "), h.Span(h.ID("kpi-region"), h.Text(regionSig.Get))),
 			)
 
 			var tableBody h.Node

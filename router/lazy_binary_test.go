@@ -399,7 +399,7 @@ func TestLazyBinaryEffectHandoffAndNavigateLifecycle(t *testing.T) {
 		OnHandoff: func(_ context.Context, rc *Context) map[string]string {
 			return map[string]string{
 				"origin": rc.Path(rx.Untracked()),
-				"tab":    rc.PathValue("tab"),
+				"tab":    rc.PeekPathValue("tab"),
 			}
 		},
 		Navigate: func(_ context.Context, target string) {

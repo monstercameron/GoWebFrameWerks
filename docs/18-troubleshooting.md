@@ -102,9 +102,11 @@ Run `fw vet` (or `fw vet --json`) to check all 11 static AST rules:
 | `FW-VET-INIT-DOM` | Error | DOM/JS global access inside `init()`; move into `h.OnMount` or `app.WithOnMount`. |
 | `FW-VET-UNSAFE-URL` | Warning | Audited `h.UnsafeURL` call; prefer `sanitize.URL` or `h.Href`/`h.Src`. |
 | `FW-VET-RAW-CSS` | Warning | Audited `css.RawDecl` / `css.UnsafeExternalClass`; prefer typed `css.*` builders. |
-| `FW-VET-TW-CLASS` | Warning | Invalid or unknown utility token in `tw.Class("...")`. |
+| `FW-VET-TW-CLASS` | Error | Invalid or unknown utility token in a `tw.Class` / `tw.ClassWhen` / `tw.Parse` / `tw.ValidateClassList` argument. Checked for string literals, `+` of literals, same-file constants and once-assigned locals. |
+| `FW-VET-TW-DYNAMIC` | Info | A `tw.*` class list could not be resolved statically (parameter, reassigned variable, constant from another file); unknown utilities panic in development builds and are dropped in production. Informational only: never fails `fw vet`; not reported by `fw build`. |
 | `FW-VET-BLOCKING-HANDLER` | Warning | Potential blocking call inside synchronous DOM event handler; offload to `rx.Action` or `app.Go`. |
 | `FW-VET-GET-NIL` | Error | `sig.Get(nil)` called; pass reactive `t *rx.Track`, `rx.Untracked()`, or call `sig.Peek()`. |
+| `FW-VET-UNTRACKED-BINDING` | Warning | A `func(t *rx.Track)` binding reads only with `.Peek()`/`.Peek(k)`/`.PeekAt`/`.PeekLen`/`.PeekAll`/`.Get(rx.Untracked())` and never uses `t`, so it never updates; read with `.Get(t)`. |
 
 ---
 

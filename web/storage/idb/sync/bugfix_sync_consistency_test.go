@@ -176,7 +176,7 @@ func TestBugfixCollectionSyncNowDeleteNotResurrectedByStalePull(t *testing.T) {
 		if len(pushed) != 1 || pushed[0].Kind != OpDelete || pushed[0].ID != "victim" {
 			t.Fatalf("pushed: got %+v, want [OpDelete victim]", pushed)
 		}
-		if got, exists := col.List().PeekKey("victim"); exists {
+		if got, exists := col.List().Peek("victim"); exists {
 			t.Fatalf("List after stale pull: got (%+v, true), want absent", got)
 		}
 		if got, found, err := idb.Get[bugfixSyncNote](ctx, db, "notes", "victim", bugfixSyncNoteCodec{}); err != nil || found {
@@ -187,7 +187,7 @@ func TestBugfixCollectionSyncNowDeleteNotResurrectedByStalePull(t *testing.T) {
 		if err := col.SyncNow(ctx); err != nil {
 			t.Fatalf("SyncNow 2: got %v, want nil", err)
 		}
-		if got, exists := col.List().PeekKey("victim"); !exists || got.Title != "recreated" {
+		if got, exists := col.List().Peek("victim"); !exists || got.Title != "recreated" {
 			t.Fatalf("List after genuine recreate: got (%+v, %v), want recreated", got, exists)
 		}
 	})
@@ -220,7 +220,7 @@ func TestBugfixCollectionSyncNowDeleteNotResurrectedByStalePull(t *testing.T) {
 		if err := eng.SyncNow(ctx); err != nil {
 			t.Fatalf("SyncNow: got %v, want nil", err)
 		}
-		if got, exists := eng.List().PeekKey("k1"); exists {
+		if got, exists := eng.List().Peek("k1"); exists {
 			t.Fatalf("Engine.List after stale pull: got (%+v, true), want absent", got)
 		}
 	})
@@ -285,10 +285,10 @@ func TestBugfixSyncedListTombstonesPreventResurrectionAndConverge(t *testing.T) 
 		}
 		relay.healAndDrain()
 
-		if got, exists := slB.List().PeekKey("k1"); exists {
+		if got, exists := slB.List().Peek("k1"); exists {
 			t.Fatalf("slB resurrected k1: got %+v, want absent", got)
 		}
-		if got, exists := slA.List().PeekKey("k1"); exists {
+		if got, exists := slA.List().Peek("k1"); exists {
 			t.Fatalf("slA did not converge to deleted k1: got %+v, want absent", got)
 		}
 

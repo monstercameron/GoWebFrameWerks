@@ -94,10 +94,10 @@ func TestCollectionLoadPutDeleteSortingAndReactivity(t *testing.T) {
 	if err := col.Load(ctx); err != nil {
 		t.Fatalf("Load error: %v", err)
 	}
-	if col.Loading().Peek() {
+	if col.IsLoading(rx.Untracked()) {
 		t.Fatal("expected Loading=false after Load completes")
 	}
-	if err := col.Err().Peek(); err != nil {
+	if err := col.Err(rx.Untracked()); err != nil {
 		t.Fatalf("unexpected Err after Load: %v", err)
 	}
 
@@ -140,7 +140,7 @@ func TestCollectionLoadPutDeleteSortingAndReactivity(t *testing.T) {
 	col.Delete("n3", func(err error) {
 		delDone <- err
 	})
-	if _, exists := col.List().PeekKey("n3"); exists {
+	if _, exists := col.List().Peek("n3"); exists {
 		t.Fatal("expected n3 optimistically removed from KeyedList")
 	}
 	if err := <-delDone; err != nil {
@@ -254,7 +254,7 @@ func TestCollectionCrossTabSyncSharedMemoryDBAndBroadcastHub(t *testing.T) {
 	if err := colB.Flush(ctxB); err != nil {
 		t.Fatal(err)
 	}
-	if itemB, ok := colB.List().PeekKey("a-0"); !ok || itemB.Title != "Edited by A" {
+	if itemB, ok := colB.List().Peek("a-0"); !ok || itemB.Title != "Edited by A" {
 		t.Fatalf("Tab B did not receive Tab A update: got (%+v, %v)", itemB, ok)
 	}
 
@@ -266,7 +266,7 @@ func TestCollectionCrossTabSyncSharedMemoryDBAndBroadcastHub(t *testing.T) {
 	if err := colA.Flush(ctxA); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := colA.List().PeekKey("b-4"); ok {
+	if _, ok := colA.List().Peek("b-4"); ok {
 		t.Fatal("Tab A still contains b-4 after Tab B delete")
 	}
 	if colA.List().PeekLen() != 9 || colB.List().PeekLen() != 9 {
@@ -305,7 +305,7 @@ func TestCollectionChannelOptionAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, ok := colB.List().PeekKey("x1"); !ok || got.Title != "Via Channel" {
+	if got, ok := colB.List().Peek("x1"); !ok || got.Title != "Via Channel" {
 		t.Fatalf("Tab B via opts.Channel got (%+v, %v), want Title='Via Channel'", got, ok)
 	}
 
@@ -357,7 +357,7 @@ func TestCollectionSharedQueueUnsortedAndErrors(t *testing.T) {
 	if err := badCol.Load(ctx); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Load missing store = %v, want ErrNotFound", err)
 	}
-	if err := badCol.Err().Peek(); !errors.Is(err, ErrNotFound) {
+	if err := badCol.Err(rx.Untracked()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Err() after missing store Load = %v, want ErrNotFound", err)
 	}
 
@@ -441,7 +441,7 @@ func TestCollectionFailedPutAndDeleteRollbackList(t *testing.T) {
 	if err := <-putNewDone; !errors.Is(err, ErrClosed) {
 		t.Fatalf("failed new Put err = %v, want ErrClosed", err)
 	}
-	if _, exists := col.List().PeekKey("n2"); exists {
+	if _, exists := col.List().Peek("n2"); exists {
 		t.Fatal("failed Put left ghost item n2 in List()")
 	}
 
@@ -453,7 +453,7 @@ func TestCollectionFailedPutAndDeleteRollbackList(t *testing.T) {
 	if err := <-putUpdDone; !errors.Is(err, ErrClosed) {
 		t.Fatalf("failed update Put err = %v, want ErrClosed", err)
 	}
-	if got, ok := col.List().PeekKey("n1"); !ok || got.Title != "Original" {
+	if got, ok := col.List().Peek("n1"); !ok || got.Title != "Original" {
 		t.Fatalf("failed update Put left List() = (%+v, %v), want Original", got, ok)
 	}
 
@@ -465,7 +465,7 @@ func TestCollectionFailedPutAndDeleteRollbackList(t *testing.T) {
 	if err := <-delDone; !errors.Is(err, ErrClosed) {
 		t.Fatalf("failed Delete err = %v, want ErrClosed", err)
 	}
-	if got, ok := col.List().PeekKey("n1"); !ok || got.Title != "Original" {
+	if got, ok := col.List().Peek("n1"); !ok || got.Title != "Original" {
 		t.Fatalf("failed Delete did not restore n1 in List(): got (%+v, %v)", got, ok)
 	}
 }
@@ -531,13 +531,13 @@ func TestCollectionQueueClosedBeforeQueuedJobRuns(t *testing.T) {
 		t.Fatal("timed out waiting for unstarted Delete onDone after queue Close")
 	}
 
-	if !errors.Is(col.Err().Peek(), ErrClosed) {
-		t.Fatalf("col.Err() = %v, want ErrClosed", col.Err().Peek())
+	if !errors.Is(col.Err(rx.Untracked()), ErrClosed) {
+		t.Fatalf("col.Err() = %v, want ErrClosed", col.Err(rx.Untracked()))
 	}
-	if _, exists := col.List().PeekKey("n2"); exists {
+	if _, exists := col.List().Peek("n2"); exists {
 		t.Fatal("unstarted Put n2 was not rolled back from List()")
 	}
-	if got, ok := col.List().PeekKey("n1"); !ok || got.Title != "Keep" {
+	if got, ok := col.List().Peek("n1"); !ok || got.Title != "Keep" {
 		t.Fatalf("unstarted Delete n1 was not rolled back in List(): got (%+v, %v)", got, ok)
 	}
 }
@@ -1134,14 +1134,14 @@ func TestCollectionSingleCopyRollbackAccuracy(t *testing.T) {
 	<-ghostStarted
 	newFailDone := make(chan error, 1)
 	col1.Put(colNote{ID: "ghost", Title: "FAIL", UpdatedAt: 100}, func(err error) { newFailDone <- err })
-	if _, ok := col1.List().PeekKey("ghost"); !ok {
+	if _, ok := col1.List().Peek("ghost"); !ok {
 		t.Fatal("expected ghost optimistically present before write fails")
 	}
 	close(ghostRelease)
 	if err := <-newFailDone; !errors.Is(err, errBoom) {
 		t.Fatalf("new key failed Put err = %v, want errBoom", err)
 	}
-	if _, ok := col1.List().PeekKey("ghost"); ok {
+	if _, ok := col1.List().Peek("ghost"); ok {
 		t.Fatal("failed new key Put left ghost in List()")
 	}
 
@@ -1167,7 +1167,7 @@ func TestCollectionSingleCopyRollbackAccuracy(t *testing.T) {
 	if err := <-putFailAfterDel; !errors.Is(err, errBoom) {
 		t.Fatalf("Put(n2, FAIL) err = %v, want errBoom", err)
 	}
-	if _, ok := col1.List().PeekKey("n2"); ok {
+	if _, ok := col1.List().Peek("n2"); ok {
 		t.Fatal("n2 should remain deleted after Delete succeeded and subsequent Put failed")
 	}
 
@@ -1286,7 +1286,7 @@ func TestCollectionSingleCopyRollbackAccuracy(t *testing.T) {
 		afterRb[2].ID != "k1" || afterRb[2].Title != "RemoteV2" || afterRb[2].UpdatedAt != 15 {
 		t.Fatalf("after refreshed-base rollback list = %+v, want [k3(25) k2(20) k1(RemoteV2,15)]", afterRb)
 	}
-	if _, ok := col2.List().PeekKey("k4"); ok {
+	if _, ok := col2.List().Peek("k4"); ok {
 		t.Fatal("k4 should be absent after rollback because Load observed it deleted in DB")
 	}
 	if len(col2.pending) != 0 {
@@ -1319,8 +1319,8 @@ func intTaskCodec() Codec[intTask] {
 func TestKeyedCollectionInt64CRUDAndCrossTabSync(t *testing.T) {
 	// 1. Nil receiver edge cases.
 	var nilCol *KeyedCollection[int64, intTask]
-	if nilCol.List() != nil || nilCol.Loading() != nil || nilCol.Err() != nil {
-		t.Fatal("expected nil signals/list on nil KeyedCollection")
+	if nilCol.List() != nil || nilCol.IsLoading(rx.Untracked()) || nilCol.Err(rx.Untracked()) != nil {
+		t.Fatal("expected zero reads and a nil list on nil KeyedCollection")
 	}
 	if !errors.Is(nilCol.Load(context.Background()), ErrClosed) {
 		t.Fatal("expected ErrClosed from nil Load")
@@ -1412,7 +1412,7 @@ func TestKeyedCollectionInt64CRUDAndCrossTabSync(t *testing.T) {
 	// 3. Put inserts and propagates to Tab B via BroadcastChannel.
 	putDone := make(chan error, 1)
 	colA.Put(intTask{ID: 30, Title: "Urgent", Priority: 10}, func(err error) { putDone <- err })
-	if got, ok := colA.List().PeekKey(30); !ok || got.Title != "Urgent" {
+	if got, ok := colA.List().Peek(30); !ok || got.Title != "Urgent" {
 		t.Fatalf("optimistic Put(30) = (%+v, %v), want Urgent", got, ok)
 	}
 	if err := <-putDone; err != nil {
@@ -1421,7 +1421,7 @@ func TestKeyedCollectionInt64CRUDAndCrossTabSync(t *testing.T) {
 	if err := colB.Flush(ctxB); err != nil {
 		t.Fatalf("colB.Flush after Put: %v", err)
 	}
-	if gotB, ok := colB.List().PeekKey(30); !ok || gotB.Title != "Urgent" {
+	if gotB, ok := colB.List().Peek(30); !ok || gotB.Title != "Urgent" {
 		t.Fatalf("Tab B after Put(30) = (%+v, %v), want Urgent", gotB, ok)
 	}
 	if dbRec, found, err := Get[intTask](ctxA, dbA, "notes", "30", codec); err != nil || !found || dbRec.Title != "Urgent" {
@@ -1454,7 +1454,7 @@ func TestKeyedCollectionInt64CRUDAndCrossTabSync(t *testing.T) {
 				t.Fatalf("Tab %s[%d].ID = %d, want %d (all=%+v)", name, i, all[i].ID, wantID, all)
 			}
 		}
-		if item40, ok := col.List().PeekKey(40); !ok || item40.Title != "Forty-Win" {
+		if item40, ok := col.List().Peek(40); !ok || item40.Title != "Forty-Win" {
 			t.Fatalf("Tab %s key 40 = (%+v, %v), want Forty-Win", name, item40, ok)
 		}
 	}
@@ -1468,7 +1468,7 @@ func TestKeyedCollectionInt64CRUDAndCrossTabSync(t *testing.T) {
 	if err := colA.Flush(ctxA); err != nil {
 		t.Fatalf("colA.Flush after Delete: %v", err)
 	}
-	if _, ok := colA.List().PeekKey(50); ok {
+	if _, ok := colA.List().Peek(50); ok {
 		t.Fatal("Tab A still contains key 50 after Tab B Delete")
 	}
 
@@ -1538,7 +1538,7 @@ func TestCollectionReplaceExistingListAndCoalescedNotifications(t *testing.T) {
 		_ = col.List().OrderVersion(tr)
 		_ = col.List().ContentVersion(tr)
 		_ = col.List().All(tr)
-		_, _ = col.List().GetKey(tr, "n2")
+		_, _ = col.List().Get(tr, "n2")
 		effectRuns.Add(1)
 	})
 	if got := effectRuns.Load(); got != 1 {

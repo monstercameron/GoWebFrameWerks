@@ -156,7 +156,7 @@ func TestBugfixPresenceDelayedUpdateAfterLeave(t *testing.T) {
 
 			relay.healAndDrain()
 			if got := pA.Count(rx.Untracked()); got != 0 {
-				t.Fatalf("count after delayed update: got %d (%+v), want 0", got, pA.Peers().Peek())
+				t.Fatalf("count after delayed update: got %d (%+v), want 0", got, pA.Peers(rx.Untracked()))
 			}
 
 			_ = pB.Close()
@@ -197,7 +197,7 @@ func TestBugfixPresenceDelayedUpdateAfterLeave(t *testing.T) {
 			_ = rawBus.Post(encodePresenceFrameSeq(presenceMsgUpdate, "peer-b", 10, 3, []byte("v3")))
 			_ = rawBus.Post(encodePresenceFrameSeq(presenceMsgUpdate, "peer-b", 10, 2, []byte("v2-stale")))
 
-			peers := pA.Peers().Peek()
+			peers := pA.Peers(rx.Untracked())
 			if len(peers) != 1 || peers[0].State != "v3" {
 				t.Fatalf("peers after out-of-order update: got %+v, want [peer-b/v3]", peers)
 			}
@@ -215,7 +215,7 @@ func TestBugfixPresenceDelayedUpdateAfterLeave(t *testing.T) {
 
 			// Genuine rejoin on new epoch=11 seq=1 must succeed immediately.
 			_ = rawBus.Post(encodePresenceFrameSeq(presenceMsgJoin, "peer-b", 11, 1, []byte("rejoined")))
-			peers = pA.Peers().Peek()
+			peers = pA.Peers(rx.Untracked())
 			if len(peers) != 1 || peers[0].ID != "peer-b" || peers[0].State != "rejoined" {
 				t.Fatalf("peers after new-epoch rejoin: got %+v, want [peer-b/rejoined]", peers)
 			}
@@ -353,7 +353,7 @@ func TestBugfixBroadcastBusFIFOCausalTrampoline(t *testing.T) {
 			if err := elections[4].Close(); err != nil {
 				t.Fatalf("Close(tab-a): got %v, want nil", err)
 			}
-			if !elections[3].IsLeader().Peek() {
+			if !elections[3].IsLeader(rx.Untracked()) {
 				t.Fatalf("tab-b IsLeader: got false, want true")
 			}
 			for i := 0; i < 3; i++ {

@@ -42,7 +42,7 @@ func TestUserClickFocusesAndRespectsDisabled(t *testing.T) {
 				h.OnClick(func(h.Event) { log = append(log, "click:disabled") }),
 				h.T("Disabled"),
 			),
-			h.Span(h.TestID("count"), h.BindInt(count.Get)),
+			h.Span(h.TestID("count"), h.TextInt(count.Get)),
 		)
 	})
 
@@ -99,7 +99,7 @@ func TestUserTypeAndClear(t *testing.T) {
 					events = append(events, "change:"+e.Value())
 				}),
 			),
-			h.Span(h.TestID("mirror"), h.BindText(val.Get)),
+			h.Span(h.TestID("mirror"), h.Text(val.Get)),
 		)
 	})
 

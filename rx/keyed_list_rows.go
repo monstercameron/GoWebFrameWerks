@@ -307,7 +307,7 @@ const maxUpdatesScratchCap = 4096
 
 // recycleRowLocked returns an unexposed, subscriber-free row to l.rowPool with its
 // payload zeroed so no references leak. Any row ever exposed via RowRead, RowsSnapshot,
-// or tracked At/GetKey/IndexOf is never recycled so disposed/evicted rows can never be
+// or tracked At/Get/IndexOf is never recycled so disposed/evicted rows can never be
 // resurrected with stale owners or signal subscribers.
 //
 // The pooled path writes r.val.val without r.val.mu: it is safe only because the
@@ -319,7 +319,7 @@ func (l *KeyedList[K, T]) recycleRowLocked(r *keyedRow[K, T]) {
 	}
 	if r.exposed.Load() || r.index != nil || r.val.subsHead != nil {
 		// Never recycle an exposed row. If no direct Read handle was handed out
-		// (tracked At/GetKey/IndexOf only), clear the payload and lazy index pointer
+		// (tracked At/Get/IndexOf only), clear the payload and lazy index pointer
 		// so a shared backing slab cannot retain evicted user payloads or index signals.
 		if !r.handleExposed.Load() {
 			var zeroT T

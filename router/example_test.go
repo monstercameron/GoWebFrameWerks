@@ -15,7 +15,7 @@ func ExampleNew() {
 		return h.H1(h.T("Home"))
 	})
 	mux.Handle("/users/{id}", func(_ context.Context, rc *router.Context) h.Node {
-		return h.P(h.T("User: " + rc.PathValue("id")))
+		return h.P(h.T("User: " + rc.PeekPathValue("id")))
 	})
 
 	res, err := mux.Resolve(context.Background(), "/users/42")

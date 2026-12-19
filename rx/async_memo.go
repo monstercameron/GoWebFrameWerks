@@ -83,8 +83,8 @@ func (sb *SuspenseBoundary) PendingCount(t *Track) int {
 	return sb.countSig.Get(t)
 }
 
-// Pending reports whether any initial async operation in this boundary is still pending.
-func (sb *SuspenseBoundary) Pending(t *Track) bool {
+// IsPending reports whether any initial async operation in this boundary is still pending.
+func (sb *SuspenseBoundary) IsPending(t *Track) bool {
 	return sb.PendingCount(t) > 0
 }
 
@@ -589,9 +589,9 @@ func (am *AsyncMemo[T]) startRun(expectedRunID uint64) {
 	}()
 }
 
-// Get returns the current value, readiness flag, and last error, subscribing t
+// Result returns the current value, readiness flag, and last error, subscribing t
 // to all three signals atomically.
-func (am *AsyncMemo[T]) Get(t *Track) (val T, ready bool, err error) {
+func (am *AsyncMemo[T]) Result(t *Track) (val T, ready bool, err error) {
 	if am == nil {
 		return val, false, nil
 	}
@@ -601,9 +601,9 @@ func (am *AsyncMemo[T]) Get(t *Track) (val T, ready bool, err error) {
 	return val, ready, err
 }
 
-// Value returns the current resolved (or initial/zero) value and subscribes t
+// Get returns the current resolved (or initial/zero) value and subscribes t
 // only to value changes.
-func (am *AsyncMemo[T]) Value(t *Track) T {
+func (am *AsyncMemo[T]) Get(t *Track) T {
 	if am == nil {
 		var zero T
 		return zero
@@ -620,28 +620,28 @@ func (am *AsyncMemo[T]) Peek() T {
 	return am.valSig.Peek()
 }
 
-// Ready reports whether a resolved (or initial) value is currently available
+// IsReady reports whether a resolved (or initial) value is currently available
 // and subscribes t.
-func (am *AsyncMemo[T]) Ready(t *Track) bool {
+func (am *AsyncMemo[T]) IsReady(t *Track) bool {
 	if am == nil {
 		return false
 	}
 	return am.readySig.Get(t)
 }
 
-// Loading reports whether an initial fetch or refetch is currently in flight
+// IsLoading reports whether an initial fetch or refetch is currently in flight
 // and subscribes t.
-func (am *AsyncMemo[T]) Loading(t *Track) bool {
+func (am *AsyncMemo[T]) IsLoading(t *Track) bool {
 	if am == nil {
 		return false
 	}
 	return am.loadingSig.Get(t)
 }
 
-// PendingInitial reports whether the AsyncMemo has not yet completed its first
+// IsPendingInitial reports whether the AsyncMemo has not yet completed its first
 // resolution (success or error) and has no initial value. It remains false on
 // all subsequent refetches, powering Solid 2.0 loading boundaries.
-func (am *AsyncMemo[T]) PendingInitial(t *Track) bool {
+func (am *AsyncMemo[T]) IsPendingInitial(t *Track) bool {
 	if am == nil {
 		return false
 	}

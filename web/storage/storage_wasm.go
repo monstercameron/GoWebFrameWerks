@@ -479,8 +479,8 @@ func walkOPFS(ctx context.Context, dir js.Value, prefix string, out *[]string) e
 	}
 }
 
-// GetCookie returns the value of the named cookie from document.cookie.
-func GetCookie(ctx context.Context, name string) (string, error) {
+// Cookie returns the value of the named cookie from document.cookie.
+func Cookie(ctx context.Context, name string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

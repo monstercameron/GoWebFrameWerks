@@ -61,9 +61,9 @@ func refE01CounterDerived(ctx context.Context) h.Node {
 		h.H1(h.T("Counter")),
 		h.P(
 			h.T("Count: "),
-			h.Span(h.TestID("count"), h.BindInt(count.Get)),
+			h.Span(h.TestID("count"), h.TextInt(count.Get)),
 			h.T(" | Doubled: "),
-			h.Span(h.TestID("doubled"), h.BindInt(doubled.Get)),
+			h.Span(h.TestID("doubled"), h.TextInt(doubled.Get)),
 		),
 		h.Button(
 			h.TestID("inc-btn"),
@@ -132,9 +132,9 @@ func refE02FilterableKeyedTodos(ctx context.Context) h.Node {
 			h.TestID("filter-"+key),
 			h.Type("button"),
 			evalBtnStyle,
-			css.When(func(t *rx.Track) bool { return filterSel.Is(t, key) }, css.Bg("#0f172a"), css.Color("#ffffff")),
+			css.When(func(t *rx.Track) bool { return filterSel.IsSelected(t, key) }, css.Bg("#0f172a"), css.Color("#ffffff")),
 			h.BindAttr("aria-pressed", func(t *rx.Track) string {
-				if filterSel.Is(t, key) {
+				if filterSel.IsSelected(t, key) {
 					return "true"
 				}
 				return "false"
@@ -165,7 +165,7 @@ func refE02FilterableKeyedTodos(ctx context.Context) h.Node {
 			filterBtn("active", "Active"),
 			filterBtn("done", "Done"),
 		),
-		h.P(h.T("Remaining: "), h.Span(h.TestID("remaining"), h.BindInt(remaining.Get))),
+		h.P(h.T("Remaining: "), h.Span(h.TestID("remaining"), h.TextInt(remaining.Get))),
 		h.Ul(
 			h.For(visible, func(_ context.Context, item rx.Read[e02Todo], _ rx.Read[int]) h.Node {
 				id := item.Peek().ID
@@ -178,7 +178,7 @@ func refE02FilterableKeyedTodos(ctx context.Context) h.Node {
 						h.Click(func() {
 							list.UpdateKey(id, func(cur *e02Todo) { cur.Done = !cur.Done })
 						}),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if item.Get(t).Done {
 								return "[x]"
 							}
@@ -187,7 +187,7 @@ func refE02FilterableKeyedTodos(ctx context.Context) h.Node {
 					),
 					h.Span(
 						h.TestID("title-"+idStr),
-						h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+						h.Text(func(t *rx.Track) string { return item.Get(t).Title }),
 					),
 					h.Button(
 						h.TestID("delete-"+idStr),
@@ -201,7 +201,7 @@ func refE02FilterableKeyedTodos(ctx context.Context) h.Node {
 	)
 }
 
-// --- E03: Two-way bound form with rx.Store, rx.Field, h.BindValueTo, validate.Form ---
+// --- E03: Two-way bound form with rx.Store, rx.Field, h.BindValue, validate.Form ---
 
 type e03Profile struct {
 	Name  string
@@ -272,19 +272,19 @@ func refE03StoreForm(ctx context.Context) h.Node {
 			h.ID("e03-name"),
 			h.TestID("name-input"),
 			h.Type("text"),
-			h.BindValueTo(nameField),
+			h.BindValue(nameField),
 		),
-		h.P(h.TestID("name-error"), h.BindText(form.FieldError("name").Get)),
+		h.P(h.TestID("name-error"), h.Text(rx.At(form.FieldError, "name"))),
 		h.Label(h.Attr("for", "e03-email"), h.T("Email")),
 		h.Input(
 			h.ID("e03-email"),
 			h.TestID("email-input"),
 			h.Type("email"),
-			h.BindValueTo(emailField),
+			h.BindValue(emailField),
 		),
-		h.P(h.TestID("email-error"), h.BindText(form.FieldError("email").Get)),
+		h.P(h.TestID("email-error"), h.Text(rx.At(form.FieldError, "email"))),
 		h.Button(h.TestID("submit-btn"), h.Type("submit"), h.T("Save Profile")),
-		h.P(h.TestID("form-status"), h.Role("status"), h.BindText(status.Get)),
+		h.P(h.TestID("form-status"), h.Role("status"), h.Text(status.Get)),
 	)
 }
 
@@ -309,14 +309,14 @@ func refE04AccessibleDialog(ctx context.Context) h.Node {
 		),
 		h.Span(
 			h.TestID("confirm-state"),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				if confirmed.Get(t) {
 					return "confirmed"
 				}
 				return "pending"
 			}),
 		),
-		h.If(dlg.Open().Get, func(_ context.Context) h.Node {
+		h.If(dlg.IsOpen, func(_ context.Context) h.Node {
 			return h.Div(
 				h.TestID("dialog-backdrop"),
 				dlg.Backdrop(),
@@ -405,8 +405,8 @@ func refE05DropdownMenu(ctx context.Context) h.Node {
 			menu.Trigger(),
 			h.T("Actions"),
 		),
-		h.Span(h.TestID("menu-action"), h.BindText(lastAction.Get)),
-		h.If(menu.Open().Get, func(_ context.Context) h.Node {
+		h.Span(h.TestID("menu-action"), h.Text(lastAction.Get)),
+		h.If(menu.IsOpen, func(_ context.Context) h.Node {
 			return h.Div(
 				h.TestID("menu-popup"),
 				menu.Menu(),
@@ -430,26 +430,26 @@ func refE06UndoEditor(ctx context.Context) h.Node {
 		h.Textarea(
 			h.TestID("editor-input"),
 			h.Aria("label", "Document editor"),
-			h.BindAttr("value", hist.Current()),
+			h.BindAttr("value", hist.Get),
 			h.OnInput(func(e h.Event) { hist.Push(e.Value()) }),
 		),
 		h.Div(
 			h.Button(
 				h.TestID("undo-btn"),
 				h.Type("button"),
-				h.DisabledIf(rx.Not(hist.CanUndo())),
+				h.DisabledIf(rx.Not(hist.CanUndo)),
 				h.Click(func() { _ = hist.Undo() }),
 				h.T("Undo"),
 			),
 			h.Button(
 				h.TestID("redo-btn"),
 				h.Type("button"),
-				h.DisabledIf(rx.Not(hist.CanRedo())),
+				h.DisabledIf(rx.Not(hist.CanRedo)),
 				h.Click(func() { _ = hist.Redo() }),
 				h.T("Redo"),
 			),
 		),
-		h.P(h.TestID("editor-preview"), h.BindText(hist.Current())),
+		h.P(h.TestID("editor-preview"), h.Text(hist.Get)),
 	)
 }
 
@@ -483,8 +483,8 @@ func buildE07Mux() (*router.Mux, router.TypedRoute[e07CatalogParams]) {
 		limit := router.QueryInt(ctx, "limit", 20)
 		return h.Main(
 			h.H1(h.TestID("route-category"), h.T(p.Category)),
-			h.P(h.T("Page: "), h.Span(h.TestID("query-page"), h.BindInt(page))),
-			h.P(h.T("Limit: "), h.Span(h.TestID("query-limit"), h.BindInt(limit))),
+			h.P(h.T("Page: "), h.Span(h.TestID("query-page"), h.TextInt(page))),
+			h.P(h.T("Limit: "), h.Span(h.TestID("query-limit"), h.TextInt(limit))),
 			catalogRoute.Link(e07CatalogParams{Category: "books"}, h.TestID("books-link"), h.T("Browse Books")),
 		)
 	})
@@ -500,10 +500,10 @@ func refE08DraftComposer(ctx context.Context, onSubmit func(string)) h.Node {
 		body.Set(recovered)
 	}
 
-	auto := rx.AutoSave(ctx, body.Get, func(_ context.Context, val string) error {
+	auto := rx.AutoSave(ctx, body.Get, 15*time.Millisecond, func(_ context.Context, val string) error {
 		draft.Save(val)
 		return nil
-	}, 15*time.Millisecond)
+	})
 
 	app.OnBeforeUnload(ctx, func() {
 		auto.Flush()
@@ -524,10 +524,10 @@ func refE08DraftComposer(ctx context.Context, onSubmit func(string)) h.Node {
 			auto.ResetBaseline("")
 		}),
 		h.Textarea(h.TestID("draft-input"), h.Aria("label", "Draft body"), h.BindValue(body)),
-		h.P(h.TestID("autosave-status"), h.BindText(func(t *rx.Track) string {
-			return auto.Status().Get(t).String()
+		h.P(h.TestID("autosave-status"), h.Text(func(t *rx.Track) string {
+			return auto.Status(t).String()
 		})),
-		h.P(h.TestID("has-draft"), h.BindText(func(t *rx.Track) string {
+		h.P(h.TestID("has-draft"), h.Text(func(t *rx.Track) string {
 			if draft.HasDraft(t) {
 				return "yes"
 			}
@@ -563,7 +563,7 @@ func refE09OptimisticTasks(ctx context.Context, toggleAction *rpc.ActionDef[e09T
 
 	opt := rpc.UseOptimistic(toggleAction, rpc.OptimisticConfig[e09Task, e09Task]{
 		Apply: func(next e09Task) func() {
-			prev, ok := tasks.PeekKey(next.ID)
+			prev, ok := tasks.Peek(next.ID)
 			tasks.UpdateKey(next.ID, func(row *e09Task) { row.Done = next.Done })
 			return func() {
 				if ok {
@@ -582,7 +582,7 @@ func refE09OptimisticTasks(ctx context.Context, toggleAction *rpc.ActionDef[e09T
 	act := opt.Bind(ctx)
 
 	return h.Section(
-		h.P(h.TestID("opt-error"), h.Role("status"), h.BindText(errMsg.Get)),
+		h.P(h.TestID("opt-error"), h.Role("status"), h.Text(errMsg.Get)),
 		h.Ul(
 			h.For(tasks, func(_ context.Context, item rx.Read[e09Task], _ rx.Read[int]) h.Node {
 				id := item.Peek().ID
@@ -595,7 +595,7 @@ func refE09OptimisticTasks(ctx context.Context, toggleAction *rpc.ActionDef[e09T
 							cur.Done = !cur.Done
 							act.Submit(cur)
 						}),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							row := item.Get(t)
 							if row.Done {
 								return "[done] " + row.Title
@@ -633,10 +633,10 @@ func refE10WorkspacePrefs(ctx context.Context) h.Node {
 	}
 
 	return h.Section(
-		h.P(h.TestID("theme-val"), h.BindText(theme.Get)),
-		h.P(h.TestID("tab-note"), h.BindText(localNote.Get)),
-		h.P(h.TestID("idb-mode"), h.BindText(idbState.Get)),
-		h.P(h.TestID("storage-err"), h.BindText(func(t *rx.Track) string {
+		h.P(h.TestID("theme-val"), h.Text(theme.Get)),
+		h.P(h.TestID("tab-note"), h.Text(localNote.Get)),
+		h.P(h.TestID("idb-mode"), h.Text(idbState.Get)),
+		h.P(h.TestID("storage-err"), h.Text(func(t *rx.Track) string {
 			if stErr := theme.Err(t); stErr != nil {
 				return stErr.Error()
 			}

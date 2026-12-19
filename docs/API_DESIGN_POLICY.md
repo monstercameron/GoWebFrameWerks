@@ -47,20 +47,20 @@ Specifically:
 
 ---
 
-## 3. `Resource.Value` vs. `Action.Value` Alignment (`API-4`)
+## 3. `Resource` vs. `Action` value reads (`API-4`)
 
-In `v1.x`, `rx.Resource[T]` and `rx.Action[In, Out]` have a historical signature difference on `Value(t)` that is **frozen for `v1.x`** under SemVer 2.0.0:
+In `v1.x`, `rx.Resource[T]` and `rx.Action[In, Out]` had a historical signature difference on `Value(t)`. `v1.6.0` removed the `Resource.Value` alias, so the two types now differ only in `Action.Data(t)`, which keeps its `(Out, bool)` shape:
 
 | Type | Canonical `v1.x` Read | Presence-Checked `v1.x` Read | Notes |
 | --- | --- | --- | --- |
-| `*rx.Resource[T]` | `res.Get(t *rx.Track) T` | `res.Ready(t *rx.Track) (T, bool)` | `res.Get` satisfies `rx.Getter[T]` directly (pass to `h.BindText`, `rx.NewMemo`, etc.). `res.Value(t)` is a retained `v1.0` alias returning single `T` — **prefer `res.Get(t)`**. |
+| `*rx.Resource[T]` | `res.Get(t *rx.Track) T` | `res.Data(t *rx.Track) (T, bool)` | `res.Get` satisfies `rx.Getter[T]` directly (pass to `h.Text`, `rx.NewMemo`, etc.). The `v1.0` alias `res.Value(t)` was removed in `v1.6.0`; use `res.Get(t)`. |
 | `*rx.Action[In, Out]` | `act.Value(t *rx.Track) (Out, bool)` | `act.Value(t *rx.Track) (Out, bool)` | Returns `(Out, bool)` indicating whether a submission has completed with a result. |
 
 ### `v2.0.0` Unification Plan
 
 In `v2.0.0`, both `rx.Resource[T]` and `rx.Action[In, Out]` will converge on the exact same method pair everywhere:
 
-- `Get(t *rx.Track) T` / `Value(t *rx.Track) T` — returns `T` (zero value when unresolved), directly assignable to `rx.Getter[T]`.
+- `Get(t *rx.Track) T` — returns `T` (zero value when unresolved), directly assignable to `rx.Getter[T]`.
 - `Ready(t *rx.Track) (T, bool)` — returns `(T, bool)` when callers need to distinguish an unresolved state from a legitimate zero value.
 
 ---
@@ -87,15 +87,15 @@ In `v2.0.0`, GoWebFrameWerks plans to consolidate `*Equal` constructor variants 
 
 ## 5. Deprecated Aliases & Canonical Names (`API-3`)
 
-All deprecated `v1.0` aliases remain working throughout `v1.x` under SemVer 2.0.0 and are scheduled for removal in `v2.0.0`. All new code, documentation, examples, and LLM-generated snippets MUST use the **Canonical (`v1.1+`)** column exclusively:
+The table lists each canonical name with the `v1.0` spelling it replaced. The `v1.6.0` release removed the spellings marked "removed in `v1.6.0`"; see [Renamed in v1.6.0](api-naming.md#renamed-in-v160) for the full table. All new code, documentation, examples, and LLM-generated snippets MUST use the **Canonical (`v1.1+`)** column exclusively:
 
 | Concept | Canonical (`v1.1+`) | Deprecated / Legacy Alias (`v1.0`) | Guidance |
 | --- | --- | --- | --- |
-| KeyedList insert by index | `list.InsertAt(idx, item)` | `list.Insert(idx, item)` (`// Deprecated`) | Always use `InsertAt`. |
-| KeyedList update by key | `list.UpdateKey(k, fn)` | `list.UpdateByKey(k, fn)` (`// Deprecated`) | Always use `UpdateKey`. |
-| KeyedList remove by key | `list.RemoveKey(k)` | `list.RemoveByKey(k)` (`// Deprecated`) | Always use `RemoveKey`. |
-| Resource tracked value read | `res.Get(t)` *(or `res.Ready(t)` for `(T, bool)`)* | `res.Value(t)` | Always use `res.Get(t)`; matches `rx.Getter[T]` and avoids confusion with `Action.Value(t) (Out, bool)`. |
-| `a11y` widget bindings | Single-item `h.Item` methods: `dlg.Trigger()`, `dlg.Dialog()`, `dlg.Title()`, `dlg.Desc()`, `dlg.Backdrop()`, `tabs.List()`, `tabs.Tab(i)`, `tabs.Panel(i)`, `menu.Trigger()`, `menu.Menu()`, `menu.Item(i)`, `cb.Input()`, `cb.Listbox()`, `cb.Option(i)`, `tp.Trigger()`, `tp.Tooltip()`, plus `TriggerItem()`/`PanelItem()`/`MenuItem()` on newer widgets | Slice-returning `[]h.Item` `*Attrs()` methods (`TriggerAttrs()`, `DialogAttrs()`, `TabAttrs(i)`, `ItemAttrs(i)`, etc.) | Pass single-item methods directly inside `h.Button(dlg.Trigger(), ...)` — zero `append(...)` slice boilerplate. |
+| KeyedList insert by index | `list.InsertAt(idx, item)` | `list.Insert(idx, item)` (removed in `v1.6.0`) | Always use `InsertAt`. |
+| KeyedList update by key | `list.UpdateKey(k, fn)` | `list.UpdateByKey(k, fn)` (removed in `v1.6.0`) | Always use `UpdateKey`. |
+| KeyedList remove by key | `list.RemoveKey(k)` | `list.RemoveByKey(k)` (removed in `v1.6.0`) | Always use `RemoveKey`. |
+| Resource tracked value read | `res.Get(t)` *(or `res.Data(t)` for `(T, bool)`)* | `res.Value(t)` (removed in `v1.6.0`) | Always use `res.Get(t)`; matches `rx.Getter[T]` and avoids confusion with `Action.Data(t) (Out, bool)`. |
+| `a11y` widget bindings | Single-item `h.Item` methods: `dlg.Trigger()`, `dlg.Dialog()`, `dlg.Title()`, `dlg.Desc()`, `dlg.Backdrop()`, `tabs.List()`, `tabs.Tab(i)`, `tabs.Panel(i)`, `menu.Trigger()`, `menu.Menu()`, `menu.Item(i)`, `cb.Input()`, `cb.Listbox()`, `cb.Option(i)`, `tp.Trigger()`, `tp.Tooltip()`, plus `Trigger()`/`Panel()`/`MenuItem()` on newer widgets | Slice-returning `[]h.Item` `*Attrs()` methods (`TriggerAttrs()`, `DialogAttrs()`, `TabAttrs(i)`, `ItemAttrs(i)`, etc.) | Pass single-item methods directly inside `h.Button(dlg.Trigger(), ...)` — zero `append(...)` slice boilerplate. |
 | Grouping reusable `h.Item` bundles | `h.Group(items...)` | Manual `[]h.Item` + `append(...)` helpers | Compose reusable classes, attributes, and handlers as a single `h.Item`. |
 | CSS font-family & background | `css.FontFamily("...")`, `css.Background("...")` *(and `css.Bg("...")`)* | `css.RawDecl("font-family", ...)` / `css.RawDecl("background", ...)` | Prefer typed `css` rules over `css.RawDecl`. |
 
@@ -108,7 +108,7 @@ Roughly **20% of GoWebFrameWerks' exported API surface covers ~90% of everyday a
 | Area | Core Surface *(90% of apps — start here)* | Advanced / Power-User Sub-APIs |
 | --- | --- | --- |
 | **Reactivity (`rx`)** | `rx.New`, `rx.NewMemo`, `rx.NewStore`, `rx.NewLens`, `rx.Field`, `rx.NewKeyedList`, `rx.NewSelector`, `rx.Effect`, `rx.AfterCommit`, `rx.Batch`, `rx.OnCleanup`, `rx.NewKey` / `rx.Provide` / `rx.Use` | `rx.NewEqual`, `rx.NewMemoEqual`, `rx.NewStoreEqual`, `rx.NewKeyedListEqual`, `rx.FieldEqual`, `rx.FieldScoped`, `rx.KeyedField`, `rx.ComposeLens`, `rx.WatchSync`, `rx.Flush`, `rx.Untracked`, `rx.NewResource` / `NewResourceSource`, `rx.NewAction`, `rx.NewHistory` / `NewHistoryEqual`, `rx.AutoSave`, `rx.NewDebouncer` / `NewThrottler`, `rx.WithOwner` |
-| **HTML & Events (`h`)** | `h.Div`, `h.Main`, `h.Section`, `h.Button`, `h.Form`, `h.Input`, `h.Textarea`, `h.Select`, `h.T`, `h.BindText`, `h.BindInt`, `h.BindValue`, `h.BindValueTo`, `h.Click`, `h.Submit`, `h.If`, `h.IfElse`, `h.For`, `h.Group`, `h.Shortcut`, `h.Ref`, `h.OnMount` | `h.ForSlice`, `h.Switch`, `h.Maybe`, `h.Await`, `h.Suspense`, `h.ErrorBoundary`, `h.Portal`, `h.On`, `h.OnDocument`, `h.RawHTML`, `h.Elem`, `h.UnsafeURL`, `ElRef.JS()`, `Event.Raw()` |
+| **HTML & Events (`h`)** | `h.Div`, `h.Main`, `h.Section`, `h.Button`, `h.Form`, `h.Input`, `h.Textarea`, `h.Select`, `h.T`, `h.Text`, `h.TextInt`, `h.BindValue`, `h.Click`, `h.Submit`, `h.If`, `h.IfElse`, `h.For`, `h.Group`, `h.Shortcut`, `h.Ref`, `h.OnMount` | `h.ForSlice`, `h.Switch`, `h.Maybe`, `h.Await`, `h.Suspense`, `h.ErrorBoundary`, `h.Portal`, `h.On`, `h.OnDocument`, `h.RawHTML`, `h.Elem`, `h.UnsafeURL`, `ElRef.JS()`, `Event.Raw()` |
 | **Styling (`css`, `css/tw`)** | `tw.Class`, `tw.ClassWhen`, `tw.Md` / `tw.Dark`, `css.Style`, `css.When`, `css.FontFamily`, `css.Background` / `css.Bg`, `css.Padding` | `css.BindPx`, `css.BindPercent`, `css.BindProp`, `css.Reset`, `css.RootVars`, `css.Theme`, `css.Keyframes`, `css.FontFace`, `css.ImportLayered`, `css.RawDecl`, `css.UnsafeExternalClass`, `tw.Use`, `tw.Parse` |
 | **Accessibility (`a11y`)** | Single-item widget methods (`NewDialog`, `NewTabs`, `NewMenu`, `NewTooltip` with `.Trigger()`, `.Dialog()`, `.Title()`, `.Tab(i)`, `.Panel(i)`, `.Item(i)`), `a11y.UseID`, `a11y.Announce` | `a11y.FocusTrap`, `a11y.SkipLink`, `a11y.MoveFocusOnRoute`, `a11y.NewCombobox`, `a11y.NewAccordion`, `a11y.NewContextMenu`, `a11y.NewToastManager`, `a11y.NewSortableList`, legacy `*Attrs()` slice methods |
 | **Routing (`router`)** | `router.New`, `router.NewTypedRoute`, `TypedRoute.Handle` / `.Link` / `.Go`, `router.Link`, `router.From`, `mux.Handle`, `mux.Layout` | `router.Loaded`, `router.LoadedPage`, `router.WithGuard`, `router.SafeLocalRedirect`, `router.KeepAlive`, `router.RevalidateOnQuery`, `router.OnBeforeLeave`, `router.LazyBinary`, `router.PrefetchBinary`, `router.WriteHandoff` / `ConsumeHandoff`, `router.WithHashMode` |

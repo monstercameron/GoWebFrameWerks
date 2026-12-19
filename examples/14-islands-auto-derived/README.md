@@ -3,7 +3,7 @@
 A 2,000-item product catalogue that exercises the v1.3 feature set together:
 
 - **Derived list (`rx.NewDerivedList`)**: one derived view over a 2,000-item `rx.KeyedList` using `Filter`, `Compare`, and `Deps`.
-- **Transitions (`rx.Transition` + `rx.IsPending`)**: both search (`SetQuery`) and sort (`SetSort`) update through `rx.Transition`, keeping `InputQuery` urgent and showing an `Updating...` badge while pending.
+- **Transitions (`rx.Transition` + `rx.TransitionPending`)**: both search (`SetQuery`) and sort (`SetSort`) update through `rx.Transition`, keeping `InputQuery` urgent and showing an `Updating...` badge while pending.
 - **Virtualization (`virtual.List`)**: windows the derived list instead of rendering all 2,000 rows in SSR or the DOM.
 - **Static skipping (`h.Static`)**: header and footer carry `data-fw-static="1"` so client hydration skips them in O(1).
 - **Auto mode (`app.ModeAuto`)**: wraps the catalogue in `data-fw-mode="auto"`, emits `<script src="/_fw/auto_bridge.js" nonce="..." defer="defer">`, and backs `POST /_fw/auto` with a real server handler that re-renders the filtered/sorted catalogue markup (`catalog.RenderCatalogue`).

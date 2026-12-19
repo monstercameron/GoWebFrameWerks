@@ -24,7 +24,7 @@ func counterComponent(ctx context.Context) h.Node {
 	return h.Div(
 		head.Title("Counter App"),
 		h.H1(h.T("Counter")),
-		h.Span(h.TestID("count"), h.BindInt(count.Get)),
+		h.Span(h.TestID("count"), h.TextInt(count.Get)),
 		h.Button(btnStyle, h.Click(func() {
 			count.Update(func(v int) int { return v + 1 })
 		}), h.T("Increment")),

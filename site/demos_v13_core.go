@@ -47,7 +47,7 @@ func pressed(sig func(t *rx.Track) bool) h.Item {
 	return h.BindAttr("aria-pressed", func(t *rx.Track) string { return strconv.FormatBool(sig(t)) })
 }
 
-func text(fn func(t *rx.Track) string) h.Node { return h.BindText(fn) }
+func text(fn func(t *rx.Track) string) h.Node { return h.Text(fn) }
 
 // Readings reuse the order-book row type (ID, Symbol, Side, Price, Size,
 // LatencyUs) so the keyed-list generics are shared with demo 09 instead of
@@ -140,7 +140,7 @@ func renderDemo12Core(ctx context.Context) h.Node {
 	}
 	guard := func(fn func()) func(h.Event) {
 		return func(h.Event) {
-			if visible.Peek() {
+			if visible(rx.Untracked()) {
 				fn()
 			}
 		}
@@ -153,10 +153,10 @@ func renderDemo12Core(ctx context.Context) h.Node {
 	query := rx.New("")
 	size := rx.New(4000)
 	deferred := rx.Deferred(ctx, query.Get, rx.DeferredOptions{MaxDelay: 250 * time.Millisecond})
-	pending := rx.IsPending(ctx)
+	pending := rx.TransitionPending(ctx)
 	ready := rx.New(false)
 	results := rx.NewMemo(ctx, func(t *rx.Track) string {
-		q := strings.ToLower(strings.TrimSpace(deferred.Get(t)))
+		q := strings.ToLower(strings.TrimSpace(deferred(t)))
 		n, count := size.Get(t), 0
 		var top []string
 		for i := 0; i < n; i++ {
@@ -178,7 +178,7 @@ func renderDemo12Core(ctx context.Context) h.Node {
 
 	// ---- Optimistic approvals ------------------------------------------------
 	server := rx.New(12)
-	approvals := rx.Optimistic(ctx, server, func(c, d int) int { return c + d })
+	approvals := rx.Optimistic(ctx, server.Get, func(c, d int) int { return c + d })
 	attempts := 0
 	saveMsg := rx.New("")
 	approve := func() {
@@ -210,8 +210,8 @@ func renderDemo12Core(ctx context.Context) h.Node {
 		plate("Readings with undo", "Adding, removing and sorting are rx.CommandHistory commands, so Ctrl+Z and Ctrl+Shift+Z step through them. Sorting reorders the keyed list and FLIP glides each row to its new place.",
 			h.Div(rowWrapStyle,
 				button(btnPrimarySmallStyle, "Add reading", add, h.TestID("demo12-add")),
-				button(btnSmallStyle, "Undo", undo, h.DisabledIf(rx.Not(hist.CanUndo()))),
-				button(btnSmallStyle, "Redo", redo, h.DisabledIf(rx.Not(hist.CanRedo())))),
+				button(btnSmallStyle, "Undo", undo, h.DisabledIf(rx.Not(hist.CanUndo))),
+				button(btnSmallStyle, "Redo", redo, h.DisabledIf(rx.Not(hist.CanRedo)))),
 			h.Div(rowWrapStyle,
 				button(btnSmallStyle, "Sort by deviation", func() { sortBy(true) }),
 				button(btnSmallStyle, "Sort by number", func() { sortBy(false) }),
@@ -237,18 +237,18 @@ func renderDemo12Core(ctx context.Context) h.Node {
 			field("Search parts", h.Input(inputDarkStyle, h.Type("search"), h.Aria("label", "Search parts"), h.Attr("placeholder", "Try spindle or 42"), h.BindValueWith(query))),
 			h.Div(rowWrapStyle, sizeBtn(4000, "4,000 parts"), sizeBtn(400, "400 parts"),
 				h.Span(mutedStyle, text(func(t *rx.Track) string {
-					if pending.Get(t) {
+					if pending(t) {
 						return "Update pending"
 					}
 					return "Up to date"
 				}))),
 			h.Loading(rx.Not(ready.Get), el("p", mutedStyle, "Loading the parts catalogue\u2026"), func(context.Context) h.Node {
-				return h.P(statusStyle, fadeStyle, css.When(func(t *rx.Track) bool { return query.Get(t) != deferred.Get(t) }, staleStyle), text(results.Get))
+				return h.P(statusStyle, fadeStyle, css.When(func(t *rx.Track) bool { return query.Get(t) != deferred(t) }, staleStyle), text(results.Get))
 			}),
 		),
 		plate("Optimistic approval", "rx.Optimistic shows the new count at once. The simulated server refuses every third request, and that approval rolls back by itself.",
 			h.Div(rowWrapStyle,
-				h.Span(bigNumStyle, h.TestID("demo12-approvals"), h.BindInt(approvals.Get)),
+				h.Span(bigNumStyle, h.TestID("demo12-approvals"), h.TextInt(approvals.Get)),
 				h.Span(softStyle, text(func(t *rx.Track) string {
 					return strconv.Itoa(server.Get(t)) + " saved, " + strconv.Itoa(approvals.PendingCount(t)) + " waiting for the server"
 				}))),

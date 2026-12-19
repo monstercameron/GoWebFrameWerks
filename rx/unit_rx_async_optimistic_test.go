@@ -18,7 +18,7 @@ func TestUnitRxAsyncOptimisticNilAndNoOwnerGuards(t *testing.T) {
 		if got := opt.Peek(); got != "" {
 			t.Fatalf("nil Peek got %q, want \"\"", got)
 		}
-		if got := opt.Pending(rx.Untracked()); got {
+		if got := opt.IsPending(rx.Untracked()); got {
 			t.Fatalf("nil Pending got %v, want false", got)
 		}
 		if got := opt.PendingCount(rx.Untracked()); got != 0 {
@@ -50,7 +50,7 @@ func TestUnitRxAsyncOptimisticNilAndNoOwnerGuards(t *testing.T) {
 		}
 
 		base := rx.New("base")
-		nilApply := rx.Optimistic[string, string](ctx, base, nil)
+		nilApply := rx.Optimistic[string, string](ctx, base.Get, nil)
 		c2, r2 := nilApply.Add("ignored")
 		if got := nilApply.Get(rx.Untracked()); got != "base" {
 			t.Fatalf("nil-apply Get got %q, want %q", got, "base")
@@ -67,7 +67,7 @@ func TestUnitRxAsyncOptimisticNilAndNoOwnerGuards(t *testing.T) {
 
 	t.Run("context without owner works without memo", func(t *testing.T) {
 		base := rx.New(10)
-		opt := rx.Optimistic(context.Background(), base, func(cur, delta int) int {
+		opt := rx.Optimistic(context.Background(), base.Get, func(cur, delta int) int {
 			return cur + delta
 		})
 
@@ -86,8 +86,8 @@ func TestUnitRxAsyncOptimisticNilAndNoOwnerGuards(t *testing.T) {
 		}
 		rollback()
 		commit()
-		if got := opt.Peek(); got != 10 || opt.Pending(rx.Untracked()) {
-			t.Fatalf("after rollback got (%d, %v), want (10, false)", opt.Peek(), opt.Pending(rx.Untracked()))
+		if got := opt.Peek(); got != 10 || opt.IsPending(rx.Untracked()) {
+			t.Fatalf("after rollback got (%d, %v), want (10, false)", opt.Peek(), opt.IsPending(rx.Untracked()))
 		}
 	})
 
@@ -96,13 +96,13 @@ func TestUnitRxAsyncOptimisticNilAndNoOwnerGuards(t *testing.T) {
 		root.Dispose()
 
 		base := rx.New("orig")
-		opt := rx.Optimistic(ctx, base, func(cur, p string) string { return cur + p })
+		opt := rx.Optimistic(ctx, base.Get, func(cur, p string) string { return cur + p })
 		commit, rollback := opt.Add("+x")
 		commit()
 		rollback()
-		if opt.Pending(rx.Untracked()) || opt.PendingCount(rx.Untracked()) != 0 {
+		if opt.IsPending(rx.Untracked()) || opt.PendingCount(rx.Untracked()) != 0 {
 			t.Fatalf("disposed Optimistic pending got (%v, %d), want (false, 0)",
-				opt.Pending(rx.Untracked()), opt.PendingCount(rx.Untracked()))
+				opt.IsPending(rx.Untracked()), opt.PendingCount(rx.Untracked()))
 		}
 		if got := opt.Peek(); got != "orig" {
 			t.Fatalf("disposed Optimistic Peek got %q, want %q", got, "orig")
@@ -116,7 +116,7 @@ func TestUnitRxAsyncOptimisticHeapSnapshotBaseChangeAndReentrancy(t *testing.T) 
 		t.Cleanup(root.Dispose)
 
 		base := rx.New("")
-		opt := rx.Optimistic(ctx, base, func(cur, p string) string { return cur + p })
+		opt := rx.Optimistic(ctx, base.Get, func(cur, p string) string { return cur + p })
 
 		labels := []string{"a", "b", "c", "d", "e", "f"}
 		rollbacks := make([]func(), len(labels))
@@ -148,8 +148,8 @@ func TestUnitRxAsyncOptimisticHeapSnapshotBaseChangeAndReentrancy(t *testing.T) 
 		rollbacks[1]()
 		rollbacks[3]()
 		rollbacks[4]()
-		if got := opt.Peek(); got != "Z:" || opt.Pending(rx.Untracked()) {
-			t.Fatalf("after all rollbacks got (%q, %v), want (\"Z:\", false)", got, opt.Pending(rx.Untracked()))
+		if got := opt.Peek(); got != "Z:" || opt.IsPending(rx.Untracked()) {
+			t.Fatalf("after all rollbacks got (%q, %v), want (\"Z:\", false)", got, opt.IsPending(rx.Untracked()))
 		}
 	})
 
@@ -158,7 +158,7 @@ func TestUnitRxAsyncOptimisticHeapSnapshotBaseChangeAndReentrancy(t *testing.T) 
 		t.Cleanup(root.Dispose)
 
 		base := rx.New(0)
-		opt := rx.Optimistic(ctx, base, func(cur, d int) int { return cur + d })
+		opt := rx.Optimistic(ctx, base.Get, func(cur, d int) int { return cur + d })
 
 		addedSecond := false
 		var seenCounts []int
@@ -188,7 +188,7 @@ func TestUnitRxAsyncOptimisticHeapSnapshotBaseChangeAndReentrancy(t *testing.T) 
 		t.Cleanup(root.Dispose)
 
 		base := rx.New(100)
-		opt := rx.Optimistic(ctx, base, func(cur, d int) int { return cur + d })
+		opt := rx.Optimistic(ctx, base.Get, func(cur, d int) int { return cur + d })
 
 		var wg sync.WaitGroup
 		for g := 0; g < 6; g++ {

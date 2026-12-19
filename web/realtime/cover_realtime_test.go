@@ -306,14 +306,14 @@ func TestCoverLeaderElectionAndPresenceEdgeCases(t *testing.T) {
 
 		// Lower TabID "tab-a" takes leadership.
 		leB.handleRaw(encodeLeaderFrame(leaderMsgHeartbeat, "tab-a", ""))
-		if leB.IsLeader().Peek() || leB.LeaderID().Peek() != "tab-a" || lost != 1 {
-			t.Fatalf("after tab-a beat: isLeader=%v leader=%q lost=%d", leB.IsLeader().Peek(), leB.LeaderID().Peek(), lost)
+		if leB.IsLeader(rx.Untracked()) || leB.LeaderID(rx.Untracked()) != "tab-a" || lost != 1 {
+			t.Fatalf("after tab-a beat: isLeader=%v leader=%q lost=%d", leB.IsLeader(rx.Untracked()), leB.LeaderID(rx.Untracked()), lost)
 		}
 
 		// Resign from unrelated peer "tab-z" is ignored.
 		leB.handleRaw(encodeLeaderFrame(leaderMsgResign, "tab-z", ""))
-		if leB.LeaderID().Peek() != "tab-a" {
-			t.Fatalf("unrelated resign changed leader to %q", leB.LeaderID().Peek())
+		if leB.LeaderID(rx.Untracked()) != "tab-a" {
+			t.Fatalf("unrelated resign changed leader to %q", leB.LeaderID(rx.Untracked()))
 		}
 
 		// Malformed & self frames are ignored.
@@ -323,8 +323,8 @@ func TestCoverLeaderElectionAndPresenceEdgeCases(t *testing.T) {
 		// Lease expires: tick promotes tab-b back to leader.
 		now = now.Add(25 * time.Second)
 		leB.tick()
-		if !leB.IsLeader().Peek() || leB.LeaderID().Peek() != "tab-b" || became != 1 {
-			t.Fatalf("after expiry tick: isLeader=%v leader=%q became=%d", leB.IsLeader().Peek(), leB.LeaderID().Peek(), became)
+		if !leB.IsLeader(rx.Untracked()) || leB.LeaderID(rx.Untracked()) != "tab-b" || became != 1 {
+			t.Fatalf("after expiry tick: isLeader=%v leader=%q became=%d", leB.IsLeader(rx.Untracked()), leB.LeaderID(rx.Untracked()), became)
 		}
 
 		_ = leB.Close()

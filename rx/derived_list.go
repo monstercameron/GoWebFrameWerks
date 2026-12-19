@@ -445,7 +445,7 @@ func newDerivedListCore[K comparable, T any, S any](
 
 	rt := owner.Runtime()
 	applyOne := func(k K, op keyedListOp, st S, activeCmp func(a, b T) int, shiftBudget *int) bool {
-		item, exists := source.PeekKey(k)
+		item, exists := source.Peek(k)
 		if !exists ||
 			(opts.plainFilter != nil && !opts.plainFilter(item)) ||
 			(opts.filter != nil && !opts.filter(item, st)) {
@@ -466,7 +466,7 @@ func newDerivedListCore[K comparable, T any, S any](
 		idx, inDerived, inOrder := derived.sortedNeighborCheck(k, item, activeCmp)
 		if inDerived {
 			if inOrder {
-				derived.Set(idx, item)
+				derived.SetAt(idx, item)
 				return true
 			}
 			target := derived.findSortedInsertPos(activeCmp, item, idx)
@@ -481,7 +481,7 @@ func newDerivedListCore[K comparable, T any, S any](
 				*shiftBudget -= cost
 			}
 			updateAndMove := func() {
-				derived.Set(idx, item)
+				derived.SetAt(idx, item)
 				if target != idx {
 					derived.MoveKey(k, target)
 				}

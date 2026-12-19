@@ -81,14 +81,14 @@ func SampleMemoryPressure(opts MemoryPressureOptions) MemoryPressureStatus {
 	return computeMemoryPressure(heapAlloc, heapSys, wasmBytes, opts)
 }
 
-// WatchMemoryPressure polls memory usage on opts.Interval and exposes a reactive
-// signal updated whenever sampled bytes or High status changes. It cancels
+// WatchMemoryPressure polls memory usage on opts.Interval and returns a getter
+// updated whenever sampled bytes or High status changes. It cancels
 // automatically when ctx is done or its owning rx.Owner is disposed.
 //
 // Because WatchMemoryPressure is a standalone function, apps that do not call
 // it pay zero bytes in Wasm output.
-func WatchMemoryPressure(ctx context.Context, opts MemoryPressureOptions) *rx.Signal[MemoryPressureStatus] {
-	return watchMemoryPressureWith(ctx, opts, sampleMemoryBytes)
+func WatchMemoryPressure(ctx context.Context, opts MemoryPressureOptions) rx.Getter[MemoryPressureStatus] {
+	return watchMemoryPressureWith(ctx, opts, sampleMemoryBytes).Get
 }
 
 func watchMemoryPressureWith(

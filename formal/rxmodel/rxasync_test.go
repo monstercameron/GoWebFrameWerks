@@ -587,11 +587,11 @@ type realActSnapshot struct {
 }
 
 func captureRealRes(r *rx.Resource[int]) realResSnapshot {
-	rv, rok := r.Ready(rx.Untracked())
-	pv, pok := r.Peek()
+	rv, rok := r.Data(rx.Untracked())
+	pv, pok := r.PeekData()
 	return realResSnapshot{
 		state:    r.State(rx.Untracked()),
-		loading:  r.Loading(rx.Untracked()),
+		loading:  r.IsLoading(rx.Untracked()),
 		readyVal: rv,
 		readyOK:  rok,
 		peekVal:  pv,
@@ -601,9 +601,9 @@ func captureRealRes(r *rx.Resource[int]) realResSnapshot {
 }
 
 func captureRealAct(a *rx.Action[int, int]) realActSnapshot {
-	v, ok := a.Value(rx.Untracked())
+	v, ok := a.Data(rx.Untracked())
 	return realActSnapshot{
-		pending: a.Pending(rx.Untracked()),
+		pending: a.IsPending(rx.Untracked()),
 		val:     v,
 		hasVal:  ok,
 		errCode: errCodeOf(a.Err(rx.Untracked())),
@@ -926,19 +926,19 @@ func TestRxAsyncTargetedScenarios(t *testing.T) {
 
 				// Gen 1 (stale) tries to resolve Ready while gen 3 is still loading -> must be rejected!
 				h.stepResourceComplete(0, 0)
-				if !h.res.Loading(rx.Untracked()) {
+				if !h.res.IsLoading(rx.Untracked()) {
 					t.Fatalf("stale gen 1 cleared Loading while gen 3 is in flight")
 				}
 
 				// Gen 3 (current) resolves Ready(3).
 				h.stepResourceComplete(1, 0)
-				if v, ok := h.res.Ready(rx.Untracked()); !ok || v != 3 {
+				if v, ok := h.res.Data(rx.Untracked()); !ok || v != 3 {
 					t.Fatalf("expected Ready(3), got (%d, %v)", v, ok)
 				}
 
 				// Gen 2 (stale) arrives late with Error(1) -> must NEVER overwrite Ready(3)!
 				h.stepResourceComplete(0, 1)
-				if v, ok := h.res.Ready(rx.Untracked()); !ok || v != 3 {
+				if v, ok := h.res.Data(rx.Untracked()); !ok || v != 3 {
 					t.Fatalf("stale gen 2 error overwrote Ready(3): got (%d, %v)", v, ok)
 				}
 
@@ -948,7 +948,7 @@ func TestRxAsyncTargetedScenarios(t *testing.T) {
 					if h.res.State(rx.Untracked()) != rx.ResourceRefreshing {
 						t.Fatalf("expected ResourceRefreshing with keepPrev=true, got %v", h.res.State(rx.Untracked()))
 					}
-					if v, ok := h.res.Ready(rx.Untracked()); !ok || v != 3 {
+					if v, ok := h.res.Data(rx.Untracked()); !ok || v != 3 {
 						t.Fatalf("expected previous Ready(3) during Refreshing, got (%d, %v)", v, ok)
 					}
 				} else {
@@ -1013,19 +1013,19 @@ func TestRxAsyncTargetedScenarios(t *testing.T) {
 
 			// Gen 1 (stale) finishes while gen 3 is pending -> rejected!
 			h.stepActionComplete(0, 0)
-			if !h.act.Pending(rx.Untracked()) {
+			if !h.act.IsPending(rx.Untracked()) {
 				t.Fatalf("stale action gen 1 cleared Pending while gen 3 is in flight")
 			}
 
 			// Gen 3 (current) succeeds with 30.
 			h.stepActionComplete(1, 0)
-			if v, ok := h.act.Value(rx.Untracked()); !ok || v != 30 {
+			if v, ok := h.act.Data(rx.Untracked()); !ok || v != 30 {
 				t.Fatalf("expected Action.Value=(30, true), got (%d, %v)", v, ok)
 			}
 
 			// Gen 2 (stale) finishes late with Error(1) -> must NOT overwrite Success(30)!
 			h.stepActionComplete(0, 1)
-			if v, ok := h.act.Value(rx.Untracked()); !ok || v != 30 || h.act.Err(rx.Untracked()) != nil {
+			if v, ok := h.act.Data(rx.Untracked()); !ok || v != 30 || h.act.Err(rx.Untracked()) != nil {
 				t.Fatalf("stale action gen 2 corrupted state: val=(%d,%v) err=%v", v, ok, h.act.Err(rx.Untracked()))
 			}
 
@@ -1074,13 +1074,13 @@ func TestRxAsyncTargetedScenarios(t *testing.T) {
 			f2 := <-spawned
 			f1.gate <- asyncOutcome{val: 100}
 			synctest.Wait()
-			if !res.Loading(rx.Untracked()) {
+			if !res.IsLoading(rx.Untracked()) {
 				t.Fatalf("stale NewResource gen 1 cleared Loading")
 			}
 
 			f2.gate <- asyncOutcome{val: 200}
 			synctest.Wait()
-			if v, ok := res.Ready(rx.Untracked()); !ok || v != 200 {
+			if v, ok := res.Data(rx.Untracked()); !ok || v != 200 {
 				t.Fatalf("expected Ready(200), got (%d, %v)", v, ok)
 			}
 

@@ -26,7 +26,7 @@ Be honest about Go-on-Wasm's trade-off up front:
 | **Worker -> UI viewport transfer** | Cross-thread transfer boundary | Zero-copy `parallel.Bytes` (Transferable `ArrayBuffer`) or `parallel.SyncList` deltas | Transfers the visible window (40–80 rows) across threads without structured cloning or allocating 100k UI structs. |
 | **Heavy infrequent engines** (PDF, SQLite, codecs) | Separate worker binary via `web/workers.Spawn` | Dedicated `.wasm` / JS worker terminated after job (`w.Terminate()`) | Keeps heavy packages out of your main `.wasm` and reclaims **100%** of peak worker linear memory on termination. |
 
-Always verify real Web Worker execution at runtime with `pool.UsingWebWorkers()`, `pool.WorkerCount()`, and `pool.FallbackReason()` (dev builds warn `FW-PARALLEL-FALLBACK` if Web Workers are unavailable). Remember: plain same-binary `parallel` Web Workers require **zero** `COOP`/`COEP` headers — only `parallel.SharedRing` requires cross-origin isolation (`FW-PARALLEL-COI-REQUIRED`).
+Always verify real Web Worker execution at runtime with `pool.IsUsingWebWorkers()`, `pool.WorkerCount()`, and `pool.FallbackReason()` (dev builds warn `FW-PARALLEL-FALLBACK` if Web Workers are unavailable). Remember: plain same-binary `parallel` Web Workers require **zero** `COOP`/`COEP` headers — only `parallel.SharedRing` requires cross-origin isolation (`FW-PARALLEL-COI-REQUIRED`).
 
 ---
 
@@ -113,8 +113,8 @@ func RegisterSplitWorkbenchRoute(mux *router.Mux) {
 		HandoffKey: "fw:handoff:scale",
 		OnHandoff: func(_ context.Context, rc *router.Context) map[string]string {
 			return map[string]string{
-				"filter": rc.Query("q"),
-				"sort":   rc.Query("sort"),
+				"filter": rc.PeekQuery("q"),
+				"sort":   rc.PeekQuery("sort"),
 			}
 		},
 		Loading: func(_ context.Context, _ *router.Context) h.Node {
@@ -154,7 +154,7 @@ Apply three rules so users never hit bulk-mount latency:
 1. **Virtualize any collection over ~100–200 items with `virtual.List`:** Mount only the visible viewport window plus `Overscan` (typically 25–50 DOM rows total), positioned with Strict-CSP `css.BindPx`. Scroll recalculation runs in nanoseconds with zero allocations.
 2. **Preserve hot views with `router.KeepAlive()`:** Attach `router.KeepAlive()` (and `router.RevalidateOnQuery(...)`) to frequently toggled tabs, split-pane workspaces, and entity detail routes (`/items/{id}`). Navigating between IDs updates reactive signals in place instead of tearing down and remounting hundreds of DOM nodes.
 3. **Keep static subtrees static:** Use `h.T("...")` and package-level `var myStyle = css.Style(...)` instead of allocating closures or `css.Style(...)` calls inside `h.For` row callbacks. Static subtrees hit the bulk fast-mount serializer with zero per-node reactive owners.
-4. **Use `rx.NewSelector` for row highlights:** Avoid reading `selectedID.Get(t) == row.ID` inside every row (O(N) fan-out); `sel.Is(t, row.ID)` notifies **only** the previously selected and newly selected rows in O(1).
+4. **Use `rx.NewSelector` for row highlights:** Avoid reading `selectedID.Get(t) == row.ID` inside every row (O(N) fan-out); `sel.IsSelected(t, row.ID)` notifies **only** the previously selected and newly selected rows in O(1).
 
 ---
 
@@ -186,7 +186,7 @@ fw size --json
 
 Importing any of the following in client `js/wasm` packages immediately adds hundreds of kilobytes (and is caught automatically by `fw vet` via `FW-VET-BANNED-WASM-IMPORT` in core packages):
 
-- **`fmt` / `log/slog`:** Replace `fmt.Sprintf` with `strconv.Itoa`, `strconv.FormatFloat`, `strings.Builder`, `h.Int`, and `h.BindInt`.
+- **`fmt` / `log/slog`:** Replace `fmt.Sprintf` with `strconv.Itoa`, `strconv.FormatFloat`, `strings.Builder`, `h.Int`, and `h.TextInt`.
 - **`reflect` / `encoding/json`:** Use zero-reflection `validate.Schema[T]`, `storage.StorageCodec[T]`, `rpc/grpcws` struct/binary codecs, or `router.WriteHandoff` instead of pulling `encoding/json` into lightweight UI widgets. (Full-stack `rpc` uses `encoding/json` intentionally; keep `GOEXPERIMENT=nojsonv2` when targeting Go 1.27+ if you want to avoid linking both v1 and v2 JSON engines.)
 - **`regexp` / `net/http` / `html/template` / `database/sql`:** Isolate server packages strictly behind `//go:build !js || !wasm`.
 - **Precompressed delivery:** Always build production releases with `fw release` (which runs 2-pass `wasm-opt` and emits precompressed `.br`, `.gz`, and `.zst` variants) and serve `.wasm` with `Cache-Control: public, max-age=31536000, immutable` alongside streaming SSR (`app.SSRStream` + `app.WithPreWasmStreamSwap()`) so first paint is instant even on a cold cache.
@@ -215,7 +215,7 @@ Keep standard scalar builds as your default compatibility baseline and opt into 
 
 Stress-testing real applications from 1,000 to 4,000,000 rows under live 100–1,000 updates/sec surfaced six high-leverage rules that separate smooth 60 fps apps from main-thread stalls:
 
-1. **Subscribe with `ContentVersion(t)` instead of `All(t)`:** Calling `list.All(t)` copies the entire slice on every mutation. At 50,000 rows and 100 updates/sec, copying the list adds ~111 ms of lag per cycle. Subscribe with `list.ContentVersion(t)` (both structural and in-place row edits) or `list.OrderVersion(t)` (structural order only) and read individual rows with `list.At(rx.Untracked(), i)` or `list.PeekKey(id)`.
+1. **Subscribe with `ContentVersion(t)` instead of `All(t)`:** Calling `list.All(t)` copies the entire slice on every mutation. At 50,000 rows and 100 updates/sec, copying the list adds ~111 ms of lag per cycle. Subscribe with `list.ContentVersion(t)` (both structural and in-place row edits) or `list.OrderVersion(t)` (structural order only) and read individual rows with `list.At(rx.Untracked(), i)` or `list.Peek(id)`.
 2. **Never index with `PeekAll()[i]`:** `list.PeekAll()` allocates and copies every row in the collection. Use `list.At(rx.Untracked(), i)` (O(1), zero allocations) for random access or sampling.
 3. **Throttle data-driven derived list rebuilds, keep user controls immediate:** When a 50,000-row filtered/sorted view reacts to live row mutations at 100 updates/sec, rebuilding the derived list synchronously inside one `WatchSync` will saturate the main thread. Trigger user-initiated filter/sort/search changes immediately, and coalesce background data-change rebuilds with `rx.Throttle` (e.g. 150 ms).
 4. **Use `slices.SortStableFunc` instead of `sort.SliceStable` in Wasm:** `sort.SliceStable` uses a reflection-based `reflect.Swapper` that is ~20x slower in WebAssembly on large structs (and pulls `reflect` into your binary). Prefer generic `slices.SortStableFunc` (and for wide structs, sort a slice of indices or pointers).
@@ -319,7 +319,7 @@ func MemoryBanner(ctx context.Context) h.Node {
 	})
 
 	return h.If(func(t *rx.Track) bool {
-		return pressure.Get(t).High
+		return pressure(t).High
 	}, func(_ context.Context) h.Node {
 		return h.Div(
 			h.Attr("role", "status"),

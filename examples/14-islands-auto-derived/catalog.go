@@ -222,7 +222,7 @@ type CatalogState struct {
 	InputQuery *rx.Signal[string]
 	Query      *rx.Signal[string]
 	SortBy     *rx.Signal[SortOption]
-	Pending    rx.Read[bool]
+	Pending    rx.Getter[bool]
 }
 
 // ParseSortOption validates and normalizes a raw sort query value, defaulting to SortNameAsc.
@@ -273,7 +273,7 @@ func NewCatalogStateWithInitial(ctx context.Context, items []Product, initialQue
 		InputQuery: inputQuery,
 		Query:      query,
 		SortBy:     sortBy,
-		Pending:    rx.IsPending(ctx),
+		Pending:    rx.TransitionPending(ctx),
 	}
 }
 

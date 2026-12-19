@@ -140,7 +140,7 @@ func TestKeyMountSameKeyAndRemount(t *testing.T) {
 					connected = append(connected, el.IsConnected())
 				}),
 				h.T(k+":"),
-				h.BindInt(local.Get),
+				h.TextInt(local.Get),
 			)
 		})
 	})
@@ -205,7 +205,7 @@ func TestKeySignalAndCustomStructKeyAndSSR(t *testing.T) {
 	var renders int
 
 	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
-		return h.KeySignal(sig, func(_ context.Context, k compositeKey) h.Node {
+		return h.Key(sig.Get, func(_ context.Context, k compositeKey) h.Node {
 			renders++
 			return h.Span(h.T(k.section))
 		})

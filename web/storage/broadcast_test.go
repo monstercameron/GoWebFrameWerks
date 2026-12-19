@@ -220,7 +220,7 @@ func TestTwoTabsConcurrentIDBAndBroadcastChannelNoLostEntries(t *testing.T) {
 	readAllKeys := func(ctx context.Context, db *idb.DB) ([]string, error) {
 		var keys []string
 		err := db.ReadTx(ctx, []string{"entries"}, func(tx *idb.Tx) error {
-			idb.Then(tx, idb.GetAllKeys(tx, "entries"), func(k []string) error {
+			idb.Then(tx, idb.AllKeys(tx, "entries"), func(k []string) error {
 				keys = k
 				return nil
 			})

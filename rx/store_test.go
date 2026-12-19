@@ -317,7 +317,7 @@ func TestKeyedFieldFocusAndIsolation(t *testing.T) {
 
 	// Editing selectedTitle updates the row in KeyedList and does NOT re-trigger selectedBody!
 	selectedTitle.Set("First Edited")
-	row1, ok := list.PeekKey(1)
+	row1, ok := list.Peek(1)
 	if !ok || row1.Title != "First Edited" || row1.Body != "Body 1" {
 		t.Fatalf("list row 1 = %+v (ok=%v), want Title='First Edited' Body='Body 1'", row1, ok)
 	}

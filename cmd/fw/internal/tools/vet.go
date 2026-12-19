@@ -94,10 +94,11 @@ func RunVet(rootDir string) (VetResult, error) {
 		checkParallelClosures(fset, f, relSlash, &res)
 		checkInitDOMGlobals(fset, f, relSlash, &res)
 		checkEffectSSR(fset, f, relSlash, &res)
-		checkTWClassLiterals(fset, f, relSlash, &res)
+		checkTWClassLiterals(fset, f, relSlash, &res, true)
 		res.Diagnostics = append(res.Diagnostics, checkBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkWebBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuse(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkUntrackedBinding(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkAuthLegacyLockout(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkIDBDestructiveMigration(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)
@@ -151,7 +152,7 @@ func RunTWVet(rootDir string) (VetResult, error) {
 		if err != nil {
 			rel = path
 		}
-		checkTWClassLiterals(fset, f, filepath.ToSlash(rel), &res)
+		checkTWClassLiterals(fset, f, filepath.ToSlash(rel), &res, false)
 		return nil
 	})
 	return res, err
@@ -1168,44 +1169,67 @@ func analyzeEffectBody(effLit *ast.FuncLit, localSignals map[string]bool, rxAlia
 	return writtenSig, hasSideEffect
 }
 
-func checkTWClassLiterals(fset *token.FileSet, f *ast.File, file string, res *VetResult) {
+// checkTWClassLiterals validates the class list passed to tw.Class,
+// tw.ClassWhen, tw.Parse and tw.ValidateClassList. The list is checked when it
+// is a string literal, a "+" of literals, or an identifier that resolves to a
+// same-file constant or a once-assigned local (see twStringEnv). When
+// reportDynamic is set, a call whose list cannot be resolved gets one
+// FW-VET-TW-DYNAMIC info diagnostic; fw build and fw dev treat any RunTWVet
+// diagnostic as a failure, so they pass false.
+func checkTWClassLiterals(fset *token.FileSet, f *ast.File, file string, res *VetResult, reportDynamic bool) {
 	twAliases, twDot := importIdents(f, "css/tw", true)
 	if len(twAliases) == 0 && !twDot {
 		return
 	}
 
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		fnName, ok := matchTWClassCall(call, twAliases, twDot)
-		if !ok {
-			return true
-		}
-		var argExpr ast.Expr
-		switch fnName {
-		case "Class":
-			if len(call.Args) < 1 {
+	pkgConsts := collectTWPackageConsts(f)
+	visit := func(env *twStringEnv) func(ast.Node) bool {
+		return func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
 				return true
 			}
-			argExpr = call.Args[0]
-		case "ClassWhen":
-			if len(call.Args) < 2 {
+			fnName, ok := matchTWClassCall(call, twAliases, twDot)
+			if !ok {
 				return true
 			}
-			argExpr = call.Args[1]
-		default:
-			return true
-		}
-		classList, ok := extractStaticStringExpr(argExpr)
-		if !ok {
-			return true
-		}
-		pos := fset.Position(argExpr.Pos())
-		for _, tok := range strings.Fields(classList) {
-			reason, hint, valid := validateTWClassToken(tok)
-			if !valid {
+			var argExpr ast.Expr
+			switch fnName {
+			case "ClassWhen":
+				if len(call.Args) < 2 {
+					return true
+				}
+				argExpr = call.Args[1]
+			default:
+				if len(call.Args) < 1 {
+					return true
+				}
+				argExpr = call.Args[0]
+			}
+			pos := fset.Position(argExpr.Pos())
+			classList, ok := env.resolve(argExpr, 0)
+			if !ok {
+				if reportDynamic {
+					res.Diagnostics = append(res.Diagnostics, diag.Diagnostic{
+						Code:     "FW-VET-TW-DYNAMIC",
+						Severity: "info",
+						File:     file,
+						Line:     pos.Line,
+						Col:      pos.Column,
+						Message:  fmt.Sprintf("tw.%s class list is not statically checkable; unknown utilities panic in development builds and are dropped in production", fnName),
+						Hint:     "Pass a string literal or a same-file constant so fw vet can validate it, or keep the dynamic list limited to utilities you have verified.",
+					})
+				}
+				return true
+			}
+			// A patch edits the token on the call's own line, so it is only valid
+			// when the list is written out literally at the call site.
+			_, literal := extractStaticStringExpr(argExpr)
+			for _, tok := range strings.Fields(classList) {
+				reason, hint, valid := validateTWClassToken(tok)
+				if valid {
+					continue
+				}
 				d := diag.Diagnostic{
 					Code:     "FW-VET-TW-CLASS",
 					Severity: "error",
@@ -1215,7 +1239,7 @@ func checkTWClassLiterals(fset *token.FileSet, f *ast.File, file string, res *Ve
 					Message:  fmt.Sprintf("invalid tw.%s token %q: %s", fnName, tok, reason),
 					Hint:     hint,
 				}
-				if sugg := extractTWHintSuggestion(hint); sugg != "" {
+				if sugg := extractTWHintSuggestion(hint); sugg != "" && literal {
 					d.Patch = &diag.SuggestedPatch{
 						File:        file,
 						Line:        pos.Line,
@@ -1226,9 +1250,17 @@ func checkTWClassLiterals(fset *token.FileSet, f *ast.File, file string, res *Ve
 				}
 				res.Diagnostics = append(res.Diagnostics, d)
 			}
+			return true
 		}
-		return true
-	})
+	}
+
+	for _, decl := range f.Decls {
+		env := &twStringEnv{pkgConsts: pkgConsts}
+		if fd, ok := decl.(*ast.FuncDecl); ok && fd.Body != nil {
+			env.locals = collectTWLocals(fd)
+		}
+		ast.Inspect(decl, visit(env))
+	}
 }
 
 func importIdents(f *ast.File, pkgPath string, suffixMatch bool) (aliases map[string]bool, dot bool) {
@@ -1261,6 +1293,14 @@ func importIdents(f *ast.File, pkgPath string, suffixMatch bool) (aliases map[st
 	return aliases, dot
 }
 
+func twClassCallName(name string) bool {
+	switch name {
+	case "Class", "ClassWhen", "Parse", "ValidateClassList":
+		return true
+	}
+	return false
+}
+
 func matchTWClassCall(call *ast.CallExpr, twAliases map[string]bool, twDot bool) (string, bool) {
 	switch fn := call.Fun.(type) {
 	case *ast.SelectorExpr:
@@ -1268,11 +1308,11 @@ func matchTWClassCall(call *ast.CallExpr, twAliases map[string]bool, twDot bool)
 			return "", false
 		}
 		id, ok := fn.X.(*ast.Ident)
-		if ok && twAliases[id.Name] && (fn.Sel.Name == "Class" || fn.Sel.Name == "ClassWhen") {
+		if ok && twAliases[id.Name] && twClassCallName(fn.Sel.Name) {
 			return fn.Sel.Name, true
 		}
 	case *ast.Ident:
-		if twDot && (fn.Name == "Class" || fn.Name == "ClassWhen") {
+		if twDot && twClassCallName(fn.Name) {
 			return fn.Name, true
 		}
 	}
@@ -2565,7 +2605,7 @@ var webBlockingPkgCatalog = []blockingPkgSpec{
 			"ShowNotificationWithOptions":   true,
 			"RequestNotificationPermission": true,
 			"GetPosition":                   true,
-			"GetCurrentPosition":            true,
+			"CurrentPosition":               true,
 			"ReadText":                      true,
 			"WriteText":                     true,
 			"ReadClipboard":                 true,
@@ -2594,16 +2634,16 @@ var webBlockingPkgCatalog = []blockingPkgSpec{
 		pkgPath: "web/push",
 		label:   "push",
 		funcs: map[string]bool{
-			"Subscribe":       true,
-			"GetSubscription": true,
-			"Unsubscribe":     true,
+			"Subscribe":    true,
+			"Subscription": true,
+			"Unsubscribe":  true,
 		},
 	},
 	{
 		pkgPath: "web/media",
 		label:   "media",
 		funcs: map[string]bool{
-			"GetUserMedia":    true,
+			"UserMedia":       true,
 			"GetDisplayMedia": true,
 			"StopAndCollect":  true,
 		},
@@ -2695,8 +2735,8 @@ var webBlockingPkgCatalog = []blockingPkgSpec{
 		pkgPath: "web/storage/idb",
 		label:   "idb",
 		funcs: map[string]bool{
-			"GetAll":     true,
-			"GetAllKeys": true,
+			"All":        true,
+			"AllKeys":    true,
 			"Clear":      true,
 			"PutMany":    true,
 			"DeleteMany": true,

@@ -21,8 +21,8 @@ type VersionedCodec[T any] struct {
 // NewVersionedCodec constructs a VersionedCodec[T].
 func NewVersionedCodec[T any](
 	currentVersion uint16,
-	encode func(T) ([]byte, error),
 	decoders map[uint16]func([]byte) (T, error),
+	encode func(T) ([]byte, error),
 	legacyDecoder func([]byte) (T, error),
 ) VersionedCodec[T] {
 	return VersionedCodec[T]{

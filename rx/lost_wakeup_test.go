@@ -194,7 +194,7 @@ func TestSelectorIsConcurrentSetNoLostWakeup(t *testing.T) {
 
 		close(start)
 		rx.WatchSync(ctxB, func(tr *rx.Track) {
-			matched.Store(sel.Is(tr, 1))
+			matched.Store(sel.IsSelected(tr, 1))
 		})
 
 		wg.Wait()
@@ -269,7 +269,7 @@ func TestResourceReadyWatchSyncNoLostWakeup(t *testing.T) {
 		}()
 
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			if val, ok := res.Ready(tr); ok {
+			if val, ok := res.Data(tr); ok {
 				once.Do(func() {
 					resolved <- val
 				})
@@ -385,11 +385,11 @@ func BenchmarkSelectorIsTrackedSteady(b *testing.B) {
 	sel := rx.NewSelector(ctx, s.Get)
 	var sink bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		sink = sel.Is(tr, 1)
+		sink = sel.IsSelected(tr, 1)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			sink = sel.Is(tr, 1)
+			sink = sel.IsSelected(tr, 1)
 		}
 	})
 	_ = sink

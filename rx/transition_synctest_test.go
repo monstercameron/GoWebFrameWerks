@@ -51,7 +51,7 @@ func TestTransitionSynctestTwoTransitionsBothApplyAndPreserveOrder(t *testing.T)
 			if len(gotOrder) != 2 || gotOrder[0] != "query" || gotOrder[1] != "sort" {
 				t.Fatalf("execution order = %v, want [query sort]", gotOrder)
 			}
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false after transitions settle")
 			}
 		})
@@ -122,7 +122,7 @@ func TestTransitionSynctestTwoTransitionsBothApplyAndPreserveOrder(t *testing.T)
 			if len(gotSnaps) != 2 || gotSnaps[0] != (snapshot{0, 0}) || gotSnaps[1] != (snapshot{30, 20}) {
 				t.Fatalf("batch snapshots = %v, want [{0 0} {30 20}]", gotSnaps)
 			}
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false after batch completes")
 			}
 		})
@@ -166,7 +166,7 @@ func TestTransitionSynctestTwoTransitionsBothApplyAndPreserveOrder(t *testing.T)
 			if len(gotOrder) != 2 || gotOrder[0] != 1 || gotOrder[1] != 2 {
 				t.Fatalf("order = %v, want [1 2]", gotOrder)
 			}
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false")
 			}
 		})
@@ -192,7 +192,7 @@ func TestTransitionSynctestDisposedScopeRunsNeither(t *testing.T) {
 			rx.Transition(ctx, func() { ran2.Store(true) })
 
 			owner.Dispose()
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false immediately after Dispose")
 			}
 
@@ -237,7 +237,7 @@ func TestTransitionSynctestDisposedScopeRunsNeither(t *testing.T) {
 			if !rootRan.Load() {
 				t.Fatalf("rootRan = false, want true")
 			}
-			if rx.IsPending(rootCtx).Peek() {
+			if rx.TransitionPending(rootCtx)(rx.Untracked()) {
 				t.Fatalf("IsPending(rootCtx) = true, want false")
 			}
 		})
@@ -257,7 +257,7 @@ func TestTransitionSynctestDisposedScopeRunsNeither(t *testing.T) {
 			if ran1.Load() || ran2.Load() {
 				t.Fatalf("disposed scope ran callbacks: ran1=%v ran2=%v, want false, false", ran1.Load(), ran2.Load())
 			}
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false")
 			}
 		})
@@ -283,7 +283,7 @@ func TestTransitionSynctestDisposedScopeRunsNeither(t *testing.T) {
 
 			cancel()
 			synctest.Wait()
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false after context cancel")
 			}
 
@@ -336,7 +336,7 @@ func TestTransitionSynctestCancellableSupersession(t *testing.T) {
 			if got := result.Peek(); got != 2 {
 				t.Fatalf("result = %d, want 2", got)
 			}
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false")
 			}
 		})
@@ -441,7 +441,7 @@ func TestTransitionSynctestIsPendingTogglesOnceForBurst(t *testing.T) {
 		ctx, owner := rx.NewRootContext(context.Background())
 		defer owner.Dispose()
 
-		pending := rx.IsPending(ctx)
+		pending := rx.TransitionPending(ctx)
 		var (
 			mu          sync.Mutex
 			pendingHist []bool
@@ -450,7 +450,7 @@ func TestTransitionSynctestIsPendingTogglesOnceForBurst(t *testing.T) {
 		)
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			mu.Lock()
-			pendingHist = append(pendingHist, pending.Get(tr))
+			pendingHist = append(pendingHist, pending(tr))
 			mu.Unlock()
 		})
 
@@ -466,7 +466,7 @@ func TestTransitionSynctestIsPendingTogglesOnceForBurst(t *testing.T) {
 			idx := i
 			rx.Transition(ctx, func() {
 				mu.Lock()
-				if !pending.Peek() {
+				if !pending(rx.Untracked()) {
 					allPending = false
 				}
 				order = append(order, idx)
@@ -474,7 +474,7 @@ func TestTransitionSynctestIsPendingTogglesOnceForBurst(t *testing.T) {
 				if idx == 3 {
 					rx.Transition(ctx, func() {
 						mu.Lock()
-						if !pending.Peek() {
+						if !pending(rx.Untracked()) {
 							allPending = false
 						}
 						order = append(order, 6)
@@ -532,13 +532,13 @@ func TestTransitionSynctestNestedWithTransitionsIndependent(t *testing.T) {
 		})
 		<-childEntered
 
-		if !rx.IsPending(childCtx).Peek() {
+		if !rx.TransitionPending(childCtx)(rx.Untracked()) {
 			t.Fatalf("IsPending(childCtx) = false, want true")
 		}
-		if rx.IsPending(rootCtx).Peek() {
+		if rx.TransitionPending(rootCtx)(rx.Untracked()) {
 			t.Fatalf("IsPending(rootCtx) = true, want false")
 		}
-		if rx.IsPending(grandCtx).Peek() {
+		if rx.TransitionPending(grandCtx)(rx.Untracked()) {
 			t.Fatalf("IsPending(grandCtx) = true, want false")
 		}
 
@@ -551,12 +551,12 @@ func TestTransitionSynctestNestedWithTransitionsIndependent(t *testing.T) {
 		if !rootRan.Load() || !grandRan.Load() {
 			t.Fatalf("rootRan=%v grandRan=%v, want true, true", rootRan.Load(), grandRan.Load())
 		}
-		if !rx.IsPending(childCtx).Peek() {
+		if !rx.TransitionPending(childCtx)(rx.Untracked()) {
 			t.Fatalf("IsPending(childCtx) = false, want true while blocked")
 		}
-		if rx.IsPending(rootCtx).Peek() || rx.IsPending(grandCtx).Peek() {
+		if rx.TransitionPending(rootCtx)(rx.Untracked()) || rx.TransitionPending(grandCtx)(rx.Untracked()) {
 			t.Fatalf("unexpected pending on root/grandchild: root=%v grand=%v",
-				rx.IsPending(rootCtx).Peek(), rx.IsPending(grandCtx).Peek())
+				rx.TransitionPending(rootCtx)(rx.Untracked()), rx.TransitionPending(grandCtx)(rx.Untracked()))
 		}
 
 		// TransitionCancellable in root does not affect child and vice versa.
@@ -589,7 +589,7 @@ func TestTransitionSynctestNestedWithTransitionsIndependent(t *testing.T) {
 		if childQueuedRan.Load() {
 			t.Fatalf("childQueuedRan = true, want false after childOwner.Dispose()")
 		}
-		if rx.IsPending(childCtx).Peek() {
+		if rx.TransitionPending(childCtx)(rx.Untracked()) {
 			t.Fatalf("IsPending(childCtx) = true, want false after dispose")
 		}
 
@@ -614,7 +614,7 @@ func TestDeferredSynctestFinalValueAndPendingLifecycle(t *testing.T) {
 
 			var triggered atomic.Bool
 			rx.WatchSync(ctx, func(tr *rx.Track) {
-				if def.Get(tr) == 1 && triggered.CompareAndSwap(false, true) {
+				if def(tr) == 1 && triggered.CompareAndSwap(false, true) {
 					// Trigger a newer source value while commit(1) is actively applying.
 					src.Set(2)
 				}
@@ -623,10 +623,10 @@ func TestDeferredSynctestFinalValueAndPendingLifecycle(t *testing.T) {
 			src.Set(1)
 			synctest.Wait()
 
-			if got := def.Peek(); got != 2 {
+			if got := def(rx.Untracked()); got != 2 {
 				t.Fatalf("def = %d, want 2", got)
 			}
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false")
 			}
 		})
@@ -643,7 +643,7 @@ func TestDeferredSynctestFinalValueAndPendingLifecycle(t *testing.T) {
 
 			var reverted atomic.Bool
 			rx.WatchSync(ctx, func(tr *rx.Track) {
-				if def.Get(tr) == 2 && reverted.CompareAndSwap(false, true) {
+				if def(tr) == 2 && reverted.CompareAndSwap(false, true) {
 					src.Set(1)
 				}
 			})
@@ -651,10 +651,10 @@ func TestDeferredSynctestFinalValueAndPendingLifecycle(t *testing.T) {
 			src.Set(2)
 			synctest.Wait()
 
-			if got := def.Peek(); got != 1 {
+			if got := def(rx.Untracked()); got != 1 {
 				t.Fatalf("def = %d, want 1", got)
 			}
-			if rx.IsPending(ctx).Peek() {
+			if rx.TransitionPending(ctx)(rx.Untracked()) {
 				t.Fatalf("IsPending = true, want false")
 			}
 		})
@@ -673,17 +673,17 @@ func TestDeferredSynctestFinalValueAndPendingLifecycle(t *testing.T) {
 			def := rx.Deferred(childCtx, src.Get, rx.DeferredOptions{MaxDelay: 50 * time.Millisecond})
 
 			src.Set("pending")
-			if !rx.IsPending(rootCtx).Peek() {
+			if !rx.TransitionPending(rootCtx)(rx.Untracked()) {
 				t.Fatalf("IsPending(rootCtx) = false, want true while child Deferred is pending")
 			}
 
 			childOwner.Dispose()
 			synctest.Wait()
 
-			if rx.IsPending(rootCtx).Peek() {
+			if rx.TransitionPending(rootCtx)(rx.Untracked()) {
 				t.Fatalf("IsPending(rootCtx) = true, want false after child Deferred disposal")
 			}
-			if got := def.Peek(); got != "init" {
+			if got := def(rx.Untracked()); got != "init" {
 				t.Fatalf("def = %q, want %q after disposal", got, "init")
 			}
 		})
@@ -697,12 +697,12 @@ func TestTransitionSynctestFallbackAndGuards(t *testing.T) {
 		var nilTC *rx.TransitionController
 		nilTC.Transition(func() { t.Error("nil TransitionController ran callback") })
 		nilTC.TransitionCancellable(func(_ func() bool) { t.Error("nil TransitionController ran cancellable callback") })
-		if nilTC.IsPending().Peek() {
+		if nilTC.IsPending(rx.Untracked()) {
 			t.Fatalf("nilTC.IsPending() = true, want false")
 		}
 
 		var zeroTC rx.TransitionController
-		if zeroTC.IsPending().Peek() {
+		if zeroTC.IsPending(rx.Untracked()) {
 			t.Fatalf("zeroTC.IsPending() = true, want false")
 		}
 		var zeroRan atomic.Bool
@@ -717,7 +717,7 @@ func TestTransitionSynctestFallbackAndGuards(t *testing.T) {
 		defer owner.Dispose()
 		rx.Transition(ctx, nil)
 		rx.TransitionCancellable(ctx, nil)
-		if rx.IsPending(ctx).Peek() {
+		if rx.TransitionPending(ctx)(rx.Untracked()) {
 			t.Fatalf("IsPending = true after nil callbacks, want false")
 		}
 

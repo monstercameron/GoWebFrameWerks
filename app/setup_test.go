@@ -97,7 +97,7 @@ func TestWithProvideAndWithSetupAcrossGuardLoaderLayoutPageSSRAndStream(t *testi
 		WithProvide(cfgKey, appConfig{Env: "prod"}),
 		WithSetup(func(ctx context.Context) context.Context {
 			cfg := rx.MustUse(ctx, cfgKey)
-			locale := i18n.Locale(ctx).Peek()
+			locale := i18n.Locale(ctx)(rx.Untracked())
 			beta := flags.Enabled(ctx, "beta")
 			return rx.Provide(ctx, tagKey, cfg.Env+"-"+locale+"-"+strconv.FormatBool(beta))
 		}),
@@ -204,7 +204,7 @@ func TestWithSetupPerRequestIsolationAndCleanup(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/req/{tag}", func(ctx context.Context, rc *router.Context) h.Node {
 		st := rx.MustUse(ctx, stateKey)
-		tag := rc.PathValue("tag")
+		tag := rc.PeekPathValue("tag")
 		if tag == "a" {
 			st.count.Set(101)
 		} else {

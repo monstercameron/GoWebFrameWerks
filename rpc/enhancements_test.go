@@ -153,9 +153,7 @@ func TestOptimisticActionCommitAndRollback(t *testing.T) {
 		var rollbackCount atomic.Int32
 		var onErrCalled atomic.Bool
 
-		opt := NewOptimisticAction(func(_ context.Context, _ int) (int, error) {
-			panic("transport exploded")
-		}, OptimisticConfig[int, int]{
+		opt := NewOptimisticAction(OptimisticConfig[int, int]{
 			Apply: func(delta int) func() {
 				prev := state
 				state += delta
@@ -169,6 +167,8 @@ func TestOptimisticActionCommitAndRollback(t *testing.T) {
 					onErrCalled.Store(true)
 				}
 			},
+		}, func(_ context.Context, _ int) (int, error) {
+			panic("transport exploded")
 		})
 
 		var recovered any
@@ -196,11 +196,7 @@ func TestOptimisticActionCommitAndRollback(t *testing.T) {
 		var rollbackCount atomic.Int32
 
 		ctx, cancel := context.WithCancel(context.Background())
-		opt := NewOptimisticAction(func(c context.Context, _ string) (string, error) {
-			cancel()
-			// Even if the underlying function ignores ctx and returns nil, ctx.Err() triggers rollback!
-			return "ignored", nil
-		}, OptimisticConfig[string, string]{
+		opt := NewOptimisticAction(OptimisticConfig[string, string]{
 			Apply: func(v string) func() {
 				prev := state
 				state = v
@@ -209,6 +205,10 @@ func TestOptimisticActionCommitAndRollback(t *testing.T) {
 					state = prev
 				}
 			},
+		}, func(c context.Context, _ string) (string, error) {
+			cancel()
+			// Even if the underlying function ignores ctx and returns nil, ctx.Err() triggers rollback!
+			return "ignored", nil
 		})
 
 		_, err := opt.Call(ctx, "draft")
@@ -232,16 +232,7 @@ func TestOptimisticActionCommitAndRollback(t *testing.T) {
 		inFlightA := make(chan struct{})
 		inFlightB := make(chan struct{})
 
-		opt := NewOptimisticAction(func(_ context.Context, key string) (string, error) {
-			if key == "A" {
-				close(inFlightA)
-				<-gateA
-				return "", errors.New("A failed")
-			}
-			close(inFlightB)
-			<-gateB
-			return "ok-B", nil
-		}, OptimisticConfig[string, string]{
+		opt := NewOptimisticAction(OptimisticConfig[string, string]{
 			Apply: func(key string) func() {
 				mu.Lock()
 				items[key] = true
@@ -252,6 +243,15 @@ func TestOptimisticActionCommitAndRollback(t *testing.T) {
 					mu.Unlock()
 				}
 			},
+		}, func(_ context.Context, key string) (string, error) {
+			if key == "A" {
+				close(inFlightA)
+				<-gateA
+				return "", errors.New("A failed")
+			}
+			close(inFlightB)
+			<-gateB
+			return "ok-B", nil
 		})
 
 		var wg sync.WaitGroup
@@ -346,7 +346,7 @@ func TestTaggedQueryCacheInvalidation(t *testing.T) {
 	res := getUser.Resource(ctx, inSig.Get)
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if _, ok := res.Peek(); ok {
+		if _, ok := res.PeekData(); ok {
 			break
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -484,15 +484,15 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 			return last.NextCursor, last.NextCursor != ""
 		})
 
-		if !pq.HasMore()(rx.Untracked()) || len(pq.Pages()(rx.Untracked())) != 0 {
+		if !pq.HasMore(rx.Untracked()) || len(pq.Pages(rx.Untracked())) != 0 {
 			t.Fatalf("unexpected initial state")
 		}
 
 		if err := pq.FetchNext(rctx); err != nil {
 			t.Fatalf("page 1 error: %v", err)
 		}
-		if got := pq.Pages()(rx.Untracked()); len(got) != 1 || got[0].Items[0] != "a" || !pq.HasMore()(rx.Untracked()) {
-			t.Fatalf("after page 1: pages=%v hasMore=%v", got, pq.HasMore()(rx.Untracked()))
+		if got := pq.Pages(rx.Untracked()); len(got) != 1 || got[0].Items[0] != "a" || !pq.HasMore(rx.Untracked()) {
+			t.Fatalf("after page 1: pages=%v hasMore=%v", got, pq.HasMore(rx.Untracked()))
 		}
 
 		if err := pq.FetchNext(rctx); err != nil {
@@ -501,10 +501,10 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		if err := pq.FetchNext(rctx); err != nil {
 			t.Fatalf("page 3 error: %v", err)
 		}
-		if pq.HasMore()(rx.Untracked()) {
+		if pq.HasMore(rx.Untracked()) {
 			t.Fatalf("expected HasMore == false after final page")
 		}
-		if got := pq.Pages()(rx.Untracked()); len(got) != 3 {
+		if got := pq.Pages(rx.Untracked()); len(got) != 3 {
 			t.Fatalf("expected 3 pages, got %d", len(got))
 		}
 
@@ -522,7 +522,7 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
 
-		pq := NewPagedQueryFunc(func(_ context.Context, cursor string) (feedPage, error) {
+		pq := NewPagedQueryFunc("", func(_ context.Context, cursor string) (feedPage, error) {
 			calls.Add(1)
 			if cursor == "c2" {
 				close(started)
@@ -530,7 +530,7 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 				return feedPage{Items: []string{"p2"}, NextCursor: ""}, nil
 			}
 			return feedPage{Items: []string{"p1"}, NextCursor: "c2"}, nil
-		}, "", func(last feedPage) (string, bool) {
+		}, func(last feedPage) (string, bool) {
 			return last.NextCursor, last.NextCursor != ""
 		})
 
@@ -544,9 +544,9 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		}()
 
 		<-started
-		if !pq.LoadingMore()(rx.Untracked()) || pq.Loading()(rx.Untracked()) {
+		if !pq.IsLoadingMore(rx.Untracked()) || pq.IsLoading(rx.Untracked()) {
 			t.Fatalf("expected LoadingMore=true, Loading=false; got LoadingMore=%v Loading=%v",
-				pq.LoadingMore()(rx.Untracked()), pq.Loading()(rx.Untracked()))
+				pq.IsLoadingMore(rx.Untracked()), pq.IsLoading(rx.Untracked()))
 		}
 
 		// Duplicate concurrent FetchNext while page 2 is in flight must NOT trigger another RPC.
@@ -561,8 +561,8 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		if calls.Load() != 2 {
 			t.Fatalf("expected 2 RPC calls (no duplicate), got %d", calls.Load())
 		}
-		if len(pq.Pages()(rx.Untracked())) != 2 {
-			t.Fatalf("expected 2 pages, got %d", len(pq.Pages()(rx.Untracked())))
+		if len(pq.Pages(rx.Untracked())) != 2 {
+			t.Fatalf("expected 2 pages, got %d", len(pq.Pages(rx.Untracked())))
 		}
 	})
 
@@ -570,12 +570,12 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
 
-		pq := NewPagedQueryFunc(func(_ context.Context, _ string) (feedPage, error) {
+		pq := NewPagedQueryFunc("", func(_ context.Context, _ string) (feedPage, error) {
 			close(started)
 			<-release
 			// Intentionally ignore context cancellation to prove generation guard drops stale data!
 			return feedPage{Items: []string{"stale"}, NextCursor: "next"}, nil
-		}, "", func(last feedPage) (string, bool) {
+		}, func(last feedPage) (string, bool) {
 			return last.NextCursor, last.NextCursor != ""
 		})
 
@@ -589,10 +589,10 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		close(release)
 		<-done
 
-		if pages := pq.Pages()(rx.Untracked()); len(pages) != 0 {
+		if pages := pq.Pages(rx.Untracked()); len(pages) != 0 {
 			t.Fatalf("stale response leaked after Reset: pages=%v", pages)
 		}
-		if pq.Error()(rx.Untracked()) != nil || pq.Loading()(rx.Untracked()) || !pq.HasMore()(rx.Untracked()) {
+		if pq.Err(rx.Untracked()) != nil || pq.IsLoading(rx.Untracked()) || !pq.HasMore(rx.Untracked()) {
 			t.Fatalf("unexpected state after Reset")
 		}
 	})
@@ -603,7 +603,7 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		p2Started := make(chan struct{})
 		p2Release := make(chan struct{})
 
-		pq := NewPagedQueryFunc(func(_ context.Context, cursor string) (feedPage, error) {
+		pq := NewPagedQueryFunc("", func(_ context.Context, cursor string) (feedPage, error) {
 			if cursor == "c2" {
 				close(p2Started)
 				<-p2Release
@@ -611,7 +611,7 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 			}
 			v := version.Load()
 			return feedPage{Items: []string{"p1-v" + string(rune('0'+v))}, NextCursor: "c2"}, nil
-		}, "", func(last feedPage) (string, bool) {
+		}, func(last feedPage) (string, bool) {
 			return last.NextCursor, last.NextCursor != ""
 		})
 
@@ -635,7 +635,7 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		close(p2Release)
 		<-staleDone
 
-		pages := pq.Pages()(rx.Untracked())
+		pages := pq.Pages(rx.Untracked())
 		if len(pages) != 1 || pages[0].Items[0] != "p1-v2" {
 			t.Fatalf("expected only refreshed page p1-v2, got %v", pages)
 		}
@@ -646,7 +646,7 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		var failOnce atomic.Bool
 		failOnce.Store(true)
 
-		pq := NewPagedQueryFunc(func(_ context.Context, cursor string) (feedPage, error) {
+		pq := NewPagedQueryFunc("", func(_ context.Context, cursor string) (feedPage, error) {
 			if cursor == "c2" && failOnce.Swap(false) {
 				return feedPage{}, boom
 			}
@@ -654,7 +654,7 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 				return feedPage{Items: []string{"p2"}, NextCursor: ""}, nil
 			}
 			return feedPage{Items: []string{"p1"}, NextCursor: "c2"}, nil
-		}, "", func(last feedPage) (string, bool) {
+		}, func(last feedPage) (string, bool) {
 			return last.NextCursor, last.NextCursor != ""
 		})
 
@@ -664,19 +664,19 @@ func TestPagedQueryPaginationDedupAndStaleRejection(t *testing.T) {
 		if err := pq.FetchNext(context.Background()); !errors.Is(err, boom) {
 			t.Fatalf("expected boom on page 2, got %v", err)
 		}
-		if !errors.Is(pq.Error()(rx.Untracked()), boom) {
-			t.Fatalf("Error() getter = %v, want %v", pq.Error()(rx.Untracked()), boom)
+		if !errors.Is(pq.Err(rx.Untracked()), boom) {
+			t.Fatalf("Error() getter = %v, want %v", pq.Err(rx.Untracked()), boom)
 		}
-		if len(pq.Pages()(rx.Untracked())) != 1 {
+		if len(pq.Pages(rx.Untracked())) != 1 {
 			t.Fatalf("expected page 1 preserved after error")
 		}
 		// Retry page 2 succeeds and clears error.
 		if err := pq.FetchNext(context.Background()); err != nil {
 			t.Fatalf("retry FetchNext failed: %v", err)
 		}
-		if pq.Error()(rx.Untracked()) != nil || len(pq.Pages()(rx.Untracked())) != 2 || pq.HasMore()(rx.Untracked()) {
+		if pq.Err(rx.Untracked()) != nil || len(pq.Pages(rx.Untracked())) != 2 || pq.HasMore(rx.Untracked()) {
 			t.Fatalf("unexpected state after retry: err=%v pages=%d hasMore=%v",
-				pq.Error()(rx.Untracked()), len(pq.Pages()(rx.Untracked())), pq.HasMore()(rx.Untracked()))
+				pq.Err(rx.Untracked()), len(pq.Pages(rx.Untracked())), pq.HasMore(rx.Untracked()))
 		}
 	})
 }

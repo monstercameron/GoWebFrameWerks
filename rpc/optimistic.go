@@ -53,7 +53,7 @@ func UseOptimistic[In, Out any](action *ActionDef[In, Out], cfg OptimisticConfig
 
 // NewOptimisticAction wraps an arbitrary mutation function with optimistic
 // updates and automatic rollback.
-func NewOptimisticAction[In, Out any](fn func(context.Context, In) (Out, error), cfg OptimisticConfig[In, Out]) *OptimisticAction[In, Out] {
+func NewOptimisticAction[In, Out any](cfg OptimisticConfig[In, Out], fn func(context.Context, In) (Out, error)) *OptimisticAction[In, Out] {
 	return &OptimisticAction[In, Out]{
 		exec: fn,
 		cfg:  cfg,

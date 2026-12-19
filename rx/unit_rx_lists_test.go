@@ -53,9 +53,9 @@ func assertKeyedListInvariants[K comparable, T any](t *testing.T, l *rx.KeyedLis
 		if !ok || keyFn(itAt) != k {
 			t.Fatalf("PeekAt(%d) got (%v, %v), want key %v", i, itAt, ok, k)
 		}
-		itKey, ok := l.PeekKey(k)
+		itKey, ok := l.Peek(k)
 		if !ok || keyFn(itKey) != k {
-			t.Fatalf("PeekKey(%v) got (%v, %v), want key %v", k, itKey, ok, k)
+			t.Fatalf("Peek(%v) got (%v, %v), want key %v", k, itKey, ok, k)
 		}
 		itemR, idxR, ok := l.RowRead(k)
 		if !ok || itemR == nil || idxR == nil {
@@ -97,11 +97,11 @@ func TestKeyedListBoundariesAndMissingKeys(t *testing.T) {
 		if v, ok := l.At(rx.Untracked(), -1); ok || v != (rxListRow{}) {
 			t.Fatalf("At(-1) on empty got (%+v, %v), want (zero, false)", v, ok)
 		}
-		if v, ok := l.GetKey(rx.Untracked(), "missing"); ok || v != (rxListRow{}) {
-			t.Fatalf("GetKey(missing) got (%+v, %v), want (zero, false)", v, ok)
+		if v, ok := l.Get(rx.Untracked(), "missing"); ok || v != (rxListRow{}) {
+			t.Fatalf("Get(missing) got (%+v, %v), want (zero, false)", v, ok)
 		}
-		if v, ok := l.PeekKey("missing"); ok || v != (rxListRow{}) {
-			t.Fatalf("PeekKey(missing) got (%+v, %v), want (zero, false)", v, ok)
+		if v, ok := l.Peek("missing"); ok || v != (rxListRow{}) {
+			t.Fatalf("Peek(missing) got (%+v, %v), want (zero, false)", v, ok)
 		}
 		if got := l.IndexOf(rx.Untracked(), "missing"); got != -1 {
 			t.Fatalf("IndexOf(missing) got %d, want -1", got)
@@ -117,10 +117,10 @@ func TestKeyedListBoundariesAndMissingKeys(t *testing.T) {
 		l.Prepend()
 		l.SetAll(nil)
 		l.Clear()
-		if l.Set(0, rxListRow{Key: "a"}) {
+		if l.SetAt(0, rxListRow{Key: "a"}) {
 			t.Fatalf("Set(0) on empty got true, want false")
 		}
-		if l.Set(-1, rxListRow{Key: "a"}) {
+		if l.SetAt(-1, rxListRow{Key: "a"}) {
 			t.Fatalf("Set(-1) on empty got true, want false")
 		}
 		if l.UpdateKey("a", func(r *rxListRow) { r.Val = 1 }) {
@@ -152,10 +152,10 @@ func TestKeyedListBoundariesAndMissingKeys(t *testing.T) {
 		l := rx.NewKeyedListEqual([]rxListRow{{Key: "a", Val: 1}}, rxListRowKey, nil)
 		runs := 0
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			_, _ = l.GetKey(tr, "a")
+			_, _ = l.Get(tr, "a")
 			runs++
 		})
-		if !l.Set(0, rxListRow{Key: "a", Val: 1}) {
+		if !l.SetAt(0, rxListRow{Key: "a", Val: 1}) {
 			t.Fatalf("Set(0) got false, want true")
 		}
 		if runs != 2 {
@@ -412,15 +412,15 @@ func TestKeyedListUpdateKeyPanicReentrancyAndFanout(t *testing.T) {
 		if recovered != "updater-boom" {
 			t.Fatalf("recovered got %v, want updater-boom", recovered)
 		}
-		if got, ok := l.PeekKey("a"); !ok || got.Val != 1 {
-			t.Fatalf("PeekKey(a) after panic got (%+v, %v), want ({a 1}, true)", got, ok)
+		if got, ok := l.Peek("a"); !ok || got.Val != 1 {
+			t.Fatalf("Peek(a) after panic got (%+v, %v), want ({a 1}, true)", got, ok)
 		}
 		// Subsequent update must succeed (no stuck lock).
 		if !l.UpdateKey("a", func(r *rxListRow) { r.Val = 2 }) {
 			t.Fatalf("UpdateKey(a) after panic got false, want true")
 		}
-		if got, _ := l.PeekKey("a"); got.Val != 2 {
-			t.Fatalf("PeekKey(a).Val got %d, want 2", got.Val)
+		if got, _ := l.Peek("a"); got.Val != 2 {
+			t.Fatalf("Peek(a).Val got %d, want 2", got.Val)
 		}
 	})
 
@@ -433,8 +433,8 @@ func TestKeyedListUpdateKeyPanicReentrancyAndFanout(t *testing.T) {
 		}) {
 			t.Fatalf("UpdateKey(a) got false, want true")
 		}
-		ga, _ := l.PeekKey("a")
-		gb, _ := l.PeekKey("b")
+		ga, _ := l.Peek("a")
+		gb, _ := l.Peek("b")
 		if ga.Val != 2 || gb.Val != 20 {
 			t.Fatalf("got a=%d b=%d, want a=2 b=20", ga.Val, gb.Val)
 		}
@@ -453,7 +453,7 @@ func TestKeyedListUpdateKeyPanicReentrancyAndFanout(t *testing.T) {
 				for i := range subCount {
 					idx := i
 					rx.WatchSync(ctx, func(tr *rx.Track) {
-						row, _ := l.GetKey(tr, "a")
+						row, _ := l.Get(tr, "a")
 						counts[idx]++
 						last[idx] = row.Val
 					})
@@ -462,7 +462,7 @@ func TestKeyedListUpdateKeyPanicReentrancyAndFanout(t *testing.T) {
 				// UpdateKey
 				l.UpdateKey("a", func(r *rxListRow) { r.Val = 2 })
 				// Set (same key -> setRowVal)
-				l.Set(0, rxListRow{Key: "a", Val: 3})
+				l.SetAt(0, rxListRow{Key: "a", Val: 3})
 				// Reconcile (same key -> setRowValForce)
 				rx.Reconcile(ctx, l, []rxListRow{{Key: "a", Val: 4}})
 
@@ -535,13 +535,13 @@ func TestKeyedListStaleRowHandlesAndOwnerDisposal(t *testing.T) {
 
 		// Key-changing Set detaches the previous handle for that slot.
 		oldItemB, _, _ := l.RowRead("b")
-		if !l.Set(1, rxListRow{Key: "c", Val: 30}) {
+		if !l.SetAt(1, rxListRow{Key: "c", Val: 30}) {
 			t.Fatalf("Set(1, c) got false, want true")
 		}
 		if got := oldItemB.Peek(); got.Key != "b" || got.Val != 20 {
 			t.Fatalf("oldItemB after key-change Set got %+v, want {b 20}", got)
 		}
-		if _, ok := l.PeekKey("b"); ok {
+		if _, ok := l.Peek("b"); ok {
 			t.Fatalf("removed key b still present after key-change Set")
 		}
 
@@ -684,8 +684,8 @@ func TestKeyedListAndReconcileHostileStrings(t *testing.T) {
 
 	// MapRead / MapGetter pass hostile strings through verbatim without panicking.
 	sig := rx.New(hostile[6])
-	mr := rx.MapRead(sig, func(s string) string { return s })
-	mg := rx.MapGetter(mr, func(s string) int { return len(s) })
+	mr := rx.View(sig.Get, func(s string) string { return s })
+	mg := rx.View(mr, func(s string) int { return len(s) })
 	if got := mr(rx.Untracked()); got != hostile[6] {
 		t.Fatalf("MapRead hostile got %q, want %q", got, hostile[6])
 	}
@@ -976,16 +976,10 @@ func TestMapReadAndMapGetter(t *testing.T) {
 	t.Run("nil inputs yield zero value", func(t *testing.T) {
 		t.Parallel()
 		sig := rx.New(42)
-		if got := rx.MapRead[int, string](nil, strconv.Itoa)(rx.Untracked()); got != "" {
-			t.Fatalf("MapRead(nil src) got %q, want empty", got)
-		}
-		if got := rx.MapRead[int, string](sig, nil)(rx.Untracked()); got != "" {
-			t.Fatalf("MapRead(nil fn) got %q, want empty", got)
-		}
-		if got := rx.MapGetter[int, string](nil, strconv.Itoa)(rx.Untracked()); got != "" {
+		if got := rx.View[int, string](nil, strconv.Itoa)(rx.Untracked()); got != "" {
 			t.Fatalf("MapGetter(nil get) got %q, want empty", got)
 		}
-		if got := rx.MapGetter[int, string](sig.Get, nil)(rx.Untracked()); got != "" {
+		if got := rx.View[int, string](sig.Get, nil)(rx.Untracked()); got != "" {
 			t.Fatalf("MapGetter(nil fn) got %q, want empty", got)
 		}
 	})
@@ -995,8 +989,8 @@ func TestMapReadAndMapGetter(t *testing.T) {
 		ctx, root := rx.NewRootContext(context.Background())
 
 		src := rx.New(2)
-		doubled := rx.MapRead(src, func(v int) []int { return []int{v, v * 2} })
-		sum := rx.MapGetter(doubled, func(xs []int) int { return xs[0] + xs[1] })
+		doubled := rx.View(src.Get, func(v int) []int { return []int{v, v * 2} })
+		sum := rx.View(doubled, func(xs []int) int { return xs[0] + xs[1] })
 
 		if got := sum(rx.Untracked()); got != 6 {
 			t.Fatalf("sum(Untracked) got %d, want 6", got)

@@ -18,11 +18,11 @@ func TestBugfixIssue26TransitionRecoversAfterPendingPanic(t *testing.T) {
 		ctx, root := rx.NewRootContext(context.Background())
 		t.Cleanup(root.Dispose)
 		tctx := rx.WithTransitions(ctx)
-		pending := rx.IsPending(tctx)
+		pending := rx.TransitionPending(tctx)
 
 		var panicked bool
 		rx.WatchSync(tctx, func(tr *rx.Track) {
-			if pending.Get(tr) && !panicked {
+			if pending(tr) && !panicked {
 				panicked = true
 				panic("pending subscriber")
 			}

@@ -397,13 +397,13 @@ func (h *LiveQueryHandle[Out]) Value(t *rx.Track) Out {
 	return v
 }
 
-// Loading reports whether the underlying query currently has a fetch in flight,
+// IsLoading reports whether the underlying query currently has a fetch in flight,
 // and subscribes t.
-func (h *LiveQueryHandle[Out]) Loading(t *rx.Track) bool {
+func (h *LiveQueryHandle[Out]) IsLoading(t *rx.Track) bool {
 	if h == nil {
 		return false
 	}
-	return h.base.Loading(t)
+	return h.base.IsLoading(t)
 }
 
 // Err returns the most recent stream or query error, if any, and subscribes t.
@@ -417,9 +417,9 @@ func (h *LiveQueryHandle[Out]) Err(t *rx.Track) error {
 	return h.base.Err(t)
 }
 
-// Connected reports whether the live stream is currently active and healthy,
+// IsConnected reports whether the live stream is currently active and healthy,
 // and subscribes t.
-func (h *LiveQueryHandle[Out]) Connected(t *rx.Track) bool {
+func (h *LiveQueryHandle[Out]) IsConnected(t *rx.Track) bool {
 	if h == nil {
 		return false
 	}

@@ -70,8 +70,13 @@ func NewToolbar(ctx context.Context, opts ToolbarOptions) *Toolbar {
 // ID returns the deterministic toolbar container ID.
 func (tb *Toolbar) ID() string { return tb.id }
 
-// FocusedIndex returns the reactive focused toolbar item index signal.
-func (tb *Toolbar) FocusedIndex() *rx.Signal[int] { return tb.focusedIndex }
+// FocusedIndexSignal returns the reactive focused toolbar item index signal.
+func (tb *Toolbar) FocusedIndexSignal() *rx.Signal[int] { return tb.focusedIndex }
+
+// FocusedIndex returns the current focused index and subscribes the track to its changes. FocusedIndexSignal returns the writable signal.
+func (tb *Toolbar) FocusedIndex(t *rx.Track) int {
+	return tb.FocusedIndexSignal().Get(t)
+}
 
 func (tb *Toolbar) isDisabled(idx int, t *rx.Track) bool {
 	if idx < 0 || idx >= tb.count {
@@ -191,11 +196,9 @@ func (tb *Toolbar) HandleKeyDown(key string) bool {
 	}
 }
 
-// ToolbarAttrs returns WAI-ARIA attributes for the toolbar container.
-//
-// Deprecated: Use Toolbar, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (tb *Toolbar) ToolbarAttrs() []h.Item {
+// toolbarItems builds the attributes and handlers that Toolbar groups into one
+// item.
+func (tb *Toolbar) toolbarItems() []h.Item {
 	items := make([]h.Item, 0, 4)
 	items = append(items,
 		h.ID(tb.id),
@@ -208,17 +211,14 @@ func (tb *Toolbar) ToolbarAttrs() []h.Item {
 	return items
 }
 
-// Toolbar returns a single composable h.Item containing ToolbarAttrs().
+// Toolbar returns a single composable h.Item for the toolbar container.
 func (tb *Toolbar) Toolbar() h.Item {
-	return h.Items(tb.ToolbarAttrs()...)
+	return h.Items(tb.toolbarItems()...)
 }
 
-// ItemAttrs returns roving tabindex, ElRef binding, and focus/keyboard
-// handlers for toolbar item idx.
-//
-// Deprecated: Use Item, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (tb *Toolbar) ItemAttrs(idx int) []h.Item {
+// itemItems builds the attributes and handlers that Item groups into one
+// item.
+func (tb *Toolbar) itemItems(idx int) []h.Item {
 	if idx < 0 || idx >= tb.count {
 		return nil
 	}
@@ -254,5 +254,5 @@ func (tb *Toolbar) ItemAttrs(idx int) []h.Item {
 
 // Item returns a single composable h.Item containing ItemAttrs(idx).
 func (tb *Toolbar) Item(idx int) h.Item {
-	return h.Items(tb.ItemAttrs(idx)...)
+	return h.Items(tb.itemItems(idx)...)
 }

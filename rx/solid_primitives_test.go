@@ -62,9 +62,9 @@ func TestAsyncMemoReactiveTrackingAndCancellation(t *testing.T) {
 		})
 
 		// Initial state: PendingInitial=true, Loading=true, Ready=false.
-		if !am.PendingInitial(rx.Untracked()) || !am.Loading(rx.Untracked()) || am.Ready(rx.Untracked()) {
+		if !am.IsPendingInitial(rx.Untracked()) || !am.IsLoading(rx.Untracked()) || am.IsReady(rx.Untracked()) {
 			t.Fatalf("initial state got pendingInitial=%v loading=%v ready=%v",
-				am.PendingInitial(rx.Untracked()), am.Loading(rx.Untracked()), am.Ready(rx.Untracked()))
+				am.IsPendingInitial(rx.Untracked()), am.IsLoading(rx.Untracked()), am.IsReady(rx.Untracked()))
 		}
 
 		synctest.Wait()
@@ -87,16 +87,16 @@ func TestAsyncMemoReactiveTrackingAndCancellation(t *testing.T) {
 		close(release2)
 		synctest.Wait()
 
-		val, ready, err := am.Get(rx.Untracked())
+		val, ready, err := am.Result(rx.Untracked())
 		if !ready || err != nil || val != "user-2" {
 			t.Fatalf("after run 2: got (%q, %v, %v), want (\"user-2\", true, nil)", val, ready, err)
 		}
-		if am.PendingInitial(rx.Untracked()) || am.Loading(rx.Untracked()) {
+		if am.IsPendingInitial(rx.Untracked()) || am.IsLoading(rx.Untracked()) {
 			t.Fatalf("expected settled state: pendingInitial=%v loading=%v",
-				am.PendingInitial(rx.Untracked()), am.Loading(rx.Untracked()))
+				am.IsPendingInitial(rx.Untracked()), am.IsLoading(rx.Untracked()))
 		}
-		if am.Peek() != "user-2" || am.Value(rx.Untracked()) != "user-2" {
-			t.Fatalf("Peek/Value mismatch: peek=%q val=%q", am.Peek(), am.Value(rx.Untracked()))
+		if am.Peek() != "user-2" || am.Get(rx.Untracked()) != "user-2" {
+			t.Fatalf("Peek/Value mismatch: peek=%q val=%q", am.Peek(), am.Get(rx.Untracked()))
 		}
 
 		// Trigger refetch (default keepPrevious=true): Ready stays true and previous value stays visible!
@@ -105,14 +105,14 @@ func TestAsyncMemoReactiveTrackingAndCancellation(t *testing.T) {
 		if got := <-started; got != 1 {
 			t.Fatalf("refetch id = %d, want 1", got)
 		}
-		if !am.Loading(rx.Untracked()) {
+		if !am.IsLoading(rx.Untracked()) {
 			t.Fatalf("expected Loading=true during refetch")
 		}
-		if am.PendingInitial(rx.Untracked()) {
+		if am.IsPendingInitial(rx.Untracked()) {
 			t.Fatalf("expected PendingInitial=false during refetch")
 		}
-		if !am.Ready(rx.Untracked()) || am.Peek() != "user-2" {
-			t.Fatalf("keepPrevious default failed: ready=%v val=%q", am.Ready(rx.Untracked()), am.Peek())
+		if !am.IsReady(rx.Untracked()) || am.Peek() != "user-2" {
+			t.Fatalf("keepPrevious default failed: ready=%v val=%q", am.IsReady(rx.Untracked()), am.Peek())
 		}
 
 		// Disposing Owner cancels in-flight run #3 cleanly with zero leaked goroutines.
@@ -151,14 +151,14 @@ func TestAsyncMemoOptionsSuspenseAndMemoShortCircuit(t *testing.T) {
 			}
 		}, rx.WithAsyncEqual(func(a, b int) bool { return a == b }))
 
-		if !suspense.Pending(rx.Untracked()) || suspense.PendingCount(rx.Untracked()) != 1 || suspense.PeekPending() != 1 {
+		if !suspense.IsPending(rx.Untracked()) || suspense.PendingCount(rx.Untracked()) != 1 || suspense.PeekPending() != 1 {
 			t.Fatalf("expected suspense pending count=1, got %d", suspense.PeekPending())
 		}
 
 		close(gate)
 		synctest.Wait()
 
-		if suspense.Pending(rx.Untracked()) || suspense.PeekPending() != 0 {
+		if suspense.IsPending(rx.Untracked()) || suspense.PeekPending() != 0 {
 			t.Fatalf("expected suspense pending count=0 after settle, got %d", suspense.PeekPending())
 		}
 		if fetchCount.Load() != 1 || am.Peek() != 0 {
@@ -176,7 +176,7 @@ func TestAsyncMemoOptionsSuspenseAndMemoShortCircuit(t *testing.T) {
 		// Mutate src 4 -> 5: parity changes 0 -> 1, triggers refetch, suspense stays 0!
 		var valNotifications int
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			_ = am.Value(tr)
+			_ = am.Get(tr)
 			valNotifications++
 		})
 		src.Set(5)
@@ -212,9 +212,9 @@ func TestAsyncMemoOptionsSuspenseAndMemoShortCircuit(t *testing.T) {
 			}
 		}, rx.WithAsyncInitial("seed"))
 
-		if !amInit.Ready(rx.Untracked()) || amInit.PendingInitial(rx.Untracked()) || amInit.Peek() != "seed" {
+		if !amInit.IsReady(rx.Untracked()) || amInit.IsPendingInitial(rx.Untracked()) || amInit.Peek() != "seed" {
 			t.Fatalf("WithAsyncInitial state wrong: ready=%v pendingInitial=%v val=%q",
-				amInit.Ready(rx.Untracked()), amInit.PendingInitial(rx.Untracked()), amInit.Peek())
+				amInit.IsReady(rx.Untracked()), amInit.IsPendingInitial(rx.Untracked()), amInit.Peek())
 		}
 		if suspense.PeekPending() != 0 {
 			t.Fatalf("WithAsyncInitial must not suspend boundary, got %d", suspense.PeekPending())
@@ -241,18 +241,18 @@ func TestAsyncMemoOptionsSuspenseAndMemoShortCircuit(t *testing.T) {
 			}
 		}, rx.WithAsyncKeepPrevious[string](false))
 		synctest.Wait()
-		if !amNoKeep.Ready(rx.Untracked()) || amNoKeep.Peek() != "v1" {
-			t.Fatalf("amNoKeep initial resolve failed: ready=%v val=%q", amNoKeep.Ready(rx.Untracked()), amNoKeep.Peek())
+		if !amNoKeep.IsReady(rx.Untracked()) || amNoKeep.Peek() != "v1" {
+			t.Fatalf("amNoKeep initial resolve failed: ready=%v val=%q", amNoKeep.IsReady(rx.Untracked()), amNoKeep.Peek())
 		}
 		amNoKeep.Refetch()
-		if amNoKeep.Ready(rx.Untracked()) || amNoKeep.Peek() != "" || !amNoKeep.Loading(rx.Untracked()) || amNoKeep.PendingInitial(rx.Untracked()) {
+		if amNoKeep.IsReady(rx.Untracked()) || amNoKeep.Peek() != "" || !amNoKeep.IsLoading(rx.Untracked()) || amNoKeep.IsPendingInitial(rx.Untracked()) {
 			t.Fatalf("WithAsyncKeepPrevious(false) refetch state wrong: ready=%v val=%q loading=%v pendingInitial=%v",
-				amNoKeep.Ready(rx.Untracked()), amNoKeep.Peek(), amNoKeep.Loading(rx.Untracked()), amNoKeep.PendingInitial(rx.Untracked()))
+				amNoKeep.IsReady(rx.Untracked()), amNoKeep.Peek(), amNoKeep.IsLoading(rx.Untracked()), amNoKeep.IsPendingInitial(rx.Untracked()))
 		}
 		close(refetchGate)
 		synctest.Wait()
-		if !amNoKeep.Ready(rx.Untracked()) || amNoKeep.Peek() != "v2" {
-			t.Fatalf("amNoKeep refetch resolve failed: ready=%v val=%q", amNoKeep.Ready(rx.Untracked()), amNoKeep.Peek())
+		if !amNoKeep.IsReady(rx.Untracked()) || amNoKeep.Peek() != "v2" {
+			t.Fatalf("amNoKeep refetch resolve failed: ready=%v val=%q", amNoKeep.IsReady(rx.Untracked()), amNoKeep.Peek())
 		}
 	})
 }
@@ -285,14 +285,14 @@ func TestAsyncMemoErrorRecoveryAndPanicBoundary(t *testing.T) {
 		if !errors.Is(am.Err(rx.Untracked()), boom) {
 			t.Fatalf("expected boom error, got %v", am.Err(rx.Untracked()))
 		}
-		if am.PendingInitial(rx.Untracked()) || am.Loading(rx.Untracked()) {
+		if am.IsPendingInitial(rx.Untracked()) || am.IsLoading(rx.Untracked()) {
 			t.Fatalf("expected error to settle PendingInitial and Loading")
 		}
 
 		// Recovery when dependency changes.
 		mode.Set("ok")
 		synctest.Wait()
-		if val, ready, err := am.Get(rx.Untracked()); !ready || err != nil || val != "ok" {
+		if val, ready, err := am.Result(rx.Untracked()); !ready || err != nil || val != "ok" {
 			t.Fatalf("expected recovery to (\"ok\", true, nil), got (%q, %v, %v)", val, ready, err)
 		}
 
@@ -302,7 +302,7 @@ func TestAsyncMemoErrorRecoveryAndPanicBoundary(t *testing.T) {
 		if code, ok := errcode.CodeOf(reportedErr); !ok || code != errcode.ConcPanic {
 			t.Fatalf("expected ConcPanic reported to Owner, got %v", reportedErr)
 		}
-		if am.Err(rx.Untracked()) == nil || am.Loading(rx.Untracked()) {
+		if am.Err(rx.Untracked()) == nil || am.IsLoading(rx.Untracked()) {
 			t.Fatalf("expected panic error stored and Loading=false")
 		}
 	})
@@ -329,7 +329,7 @@ func TestAsyncMemoConcurrentStressRace(t *testing.T) {
 			for i := 1; i <= 50; i++ {
 				src.Set(base*100 + i)
 				_ = am.Peek()
-				_, _, _ = am.Get(rx.Untracked())
+				_, _, _ = am.Result(rx.Untracked())
 			}
 		}(g)
 	}
@@ -337,7 +337,7 @@ func TestAsyncMemoConcurrentStressRace(t *testing.T) {
 
 	src.Set(999)
 	waitUntilSolid(t, 2*time.Second, func() bool {
-		return am.Peek() == 9990 && !am.Loading(rx.Untracked())
+		return am.Peek() == 9990 && !am.IsLoading(rx.Untracked())
 	})
 }
 
@@ -382,7 +382,7 @@ func TestReconcileKeyedListMinimalUpdatesAndIdentity(t *testing.T) {
 	for _, id := range []int{1, 2, 3, 4} {
 		k := id
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			_, _ = list.GetKey(tr, k)
+			_, _ = list.Get(tr, k)
 			rowRuns[k]++
 		})
 	}

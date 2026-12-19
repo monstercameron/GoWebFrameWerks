@@ -44,7 +44,7 @@ func TestNavigationSlowLoaderCancelledByNewerNav(t *testing.T) {
 			}
 		},
 		func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
-			return h.Div(h.Data("testid", "page-a"), h.BindText(data.Get))
+			return h.Div(h.Data("testid", "page-a"), h.Text(data.Get))
 		},
 	))
 	mux.Handle("/fast-b", router.Loaded(
@@ -52,7 +52,7 @@ func TestNavigationSlowLoaderCancelledByNewerNav(t *testing.T) {
 			return "fresh-b", nil
 		},
 		func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
-			return h.Div(h.Data("testid", "page-b"), h.BindText(data.Get))
+			return h.Div(h.Data("testid", "page-b"), h.Text(data.Get))
 		},
 	))
 
@@ -70,7 +70,7 @@ func TestNavigationSlowLoaderCancelledByNewerNav(t *testing.T) {
 	}()
 
 	<-enteredA
-	if !rc.Navigating(rx.Untracked()) {
+	if !rc.IsNavigating(rx.Untracked()) {
 		t.Fatalf("Navigating during slow loader: got false, want true")
 	}
 
@@ -84,7 +84,7 @@ func TestNavigationSlowLoaderCancelledByNewerNav(t *testing.T) {
 	if got := rc.Path(rx.Untracked()); got != "/fast-b" {
 		t.Fatalf("active path after superseding nav: got %q, want %q", got, "/fast-b")
 	}
-	if rc.Navigating(rx.Untracked()) {
+	if rc.IsNavigating(rx.Untracked()) {
 		t.Fatalf("Navigating after fast-b commit: got true, want false")
 	}
 
@@ -109,18 +109,18 @@ func TestNavigationTypedParamsAndQueryRevalidation(t *testing.T) {
 		mounts.Add(1)
 		filterSig := router.QueryEnum(ctx, "filter", "all", "all", "open", "closed")
 		pageSig := router.QueryInt(ctx, "page", 1)
-		resSig := itemTypedRoute.ParamsResultSignal(ctx)
+		resSig := itemTypedRoute.BindParamsResult(ctx)
 		return h.Div(
 			h.Data("testid", "item-view"),
-			h.Span(h.Data("testid", "id-val"), h.BindText(func(t *rx.Track) string {
+			h.Span(h.Data("testid", "id-val"), h.Text(func(t *rx.Track) string {
 				r := resSig(t)
 				if r.Err != nil {
 					return "err"
 				}
 				return strconv.Itoa(r.Value.ID)
 			})),
-			h.Span(h.Data("testid", "filter-val"), h.BindText(filterSig)),
-			h.Span(h.Data("testid", "page-val"), h.BindInt(pageSig)),
+			h.Span(h.Data("testid", "filter-val"), h.Text(filterSig)),
+			h.Span(h.Data("testid", "page-val"), h.TextInt(pageSig)),
 			h.Span(h.Data("testid", "param-static"), h.T(strconv.Itoa(p.ID))),
 		)
 	})
@@ -129,13 +129,13 @@ func TestNavigationTypedParamsAndQueryRevalidation(t *testing.T) {
 			loads.Add(1)
 			q := ""
 			if rc != nil {
-				q = rc.Query("filter")
+				q = rc.PeekQuery("filter")
 			}
 			lastFilter.Store(q)
 			return "filter=" + q, nil
 		},
 		func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
-			return h.Div(h.Data("testid", "list-val"), h.BindText(data.Get))
+			return h.Div(h.Data("testid", "list-val"), h.Text(data.Get))
 		},
 	), router.RevalidateOnQuery("filter"))
 
@@ -163,16 +163,16 @@ func TestNavigationTypedParamsAndQueryRevalidation(t *testing.T) {
 	if committed != commitsBefore {
 		t.Fatalf("query-only change triggered full commit: got %d, want %d", committed, commitsBefore)
 	}
-	if got := rc.Query("filter"); got != "open" {
+	if got := rc.PeekQuery("filter"); got != "open" {
 		t.Fatalf("Query(filter): got %q, want %q", got, "open")
 	}
-	if got := rc.Query("page"); got != "3" {
+	if got := rc.PeekQuery("page"); got != "3" {
 		t.Fatalf("Query(page): got %q, want %q", got, "3")
 	}
 
 	// Navigate via typed helper to /items/25, then back to /items/10.
 	router.Go(router.WithContext(env.Ctx(), rc), itemTypedRoute.Path(itemParams{ID: 25}))
-	if got := rc.PathValue("id"); got != "25" {
+	if got := rc.PeekPathValue("id"); got != "25" {
 		t.Fatalf("PathValue(id): got %q, want %q", got, "25")
 	}
 	rc.Back()
@@ -217,7 +217,7 @@ func TestNavigationLoaderErrorRecoversOnNextRoute(t *testing.T) {
 					return "recovered-ok", nil
 				},
 				func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
-					return h.Div(h.Data("testid", "flaky-ok"), h.BindText(data.Get))
+					return h.Div(h.Data("testid", "flaky-ok"), h.Text(data.Get))
 				},
 			))
 			r.Handle("/home", func(_ context.Context, _ *router.Context) h.Node {
@@ -232,7 +232,7 @@ func TestNavigationLoaderErrorRecoversOnNextRoute(t *testing.T) {
 	})
 
 	rc.Navigate("/flaky")
-	if rc.Navigating(rx.Untracked()) {
+	if rc.IsNavigating(rx.Untracked()) {
 		t.Fatalf("Navigating after loader error: got true, want false")
 	}
 	if lastNode == nil {
@@ -303,7 +303,7 @@ func TestNavigationLeaveGuardsBlockAndRevertHistory(t *testing.T) {
 	if len(hist) == 0 {
 		t.Fatalf("NavHistory: got empty, want >= 1 entry")
 	}
-	if last := router.LastNavTiming(rc, rx.Untracked()); last.Path != "/" {
+	if last := rc.NavTiming(rx.Untracked()); last.Path != "/" {
 		t.Fatalf("LastNavTiming.Path: got %q, want %q", last.Path, "/")
 	}
 }

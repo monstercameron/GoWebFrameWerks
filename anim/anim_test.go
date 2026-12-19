@@ -72,13 +72,13 @@ func TestMotionPreference(t *testing.T) {
 
 	// Default on native is false.
 	pref := MotionPreference(ctx)
-	if got := pref.Peek(); got != false {
+	if got := pref(rx.Untracked()); got != false {
 		t.Fatalf("MotionPreference default: got %v, want false", got)
 	}
 
 	// Nil override is a no-op.
 	ctxNil := WithReducedMotion(ctx, nil)
-	if got := MotionPreference(ctxNil).Peek(); got != false {
+	if got := MotionPreference(ctxNil)(rx.Untracked()); got != false {
 		t.Fatalf("MotionPreference nil override: got %v, want false", got)
 	}
 
@@ -89,7 +89,7 @@ func TestMotionPreference(t *testing.T) {
 
 	var observed bool
 	rx.WatchSync(ctxReduced, func(tr *rx.Track) {
-		observed = prefReduced.Get(tr)
+		observed = prefReduced(tr)
 	})
 	if !observed {
 		t.Fatalf("MotionPreference override initial: got %v, want true", observed)
@@ -124,21 +124,21 @@ func TestSpringSignalConvergenceAndStep(t *testing.T) {
 	if trackedVal != 0 {
 		t.Fatalf("initial Get: got %v, want 0", trackedVal)
 	}
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("initial Settled: got false, want true")
 	}
 
 	// Move target to 100 and step deterministically via SpringSignal.Step.
 	target.Set(100.0)
-	if spring.Settled(rx.Untracked()) {
+	if spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("after target change Settled: got true, want false")
 	}
 
-	for i := 0; i < 300 && !spring.Settled(rx.Untracked()); i++ {
+	for i := 0; i < 300 && !spring.IsSettled(rx.Untracked()); i++ {
 		spring.Step(16.67)
 	}
 
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("spring did not settle within 300 frames (pos=%v)", spring.Peek())
 	}
 	if trackedVal != 100.0 {
@@ -147,7 +147,7 @@ func TestSpringSignalConvergenceAndStep(t *testing.T) {
 
 	// Small target change within precision settles immediately.
 	target.Set(100.001)
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("tiny target change within precision should stay settled")
 	}
 }
@@ -196,7 +196,7 @@ func TestSpringSignalSetVelocitySnapAndDispose(t *testing.T) {
 
 	// Inject velocity.
 	spring.SetVelocity(200.0)
-	if spring.Settled(rx.Untracked()) {
+	if spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("after SetVelocity Settled: got true, want false")
 	}
 	if got := sched.ActiveCount(); got != 1 {
@@ -212,7 +212,7 @@ func TestSpringSignalSetVelocitySnapAndDispose(t *testing.T) {
 	if got := spring.Peek(); got != 75.0 {
 		t.Fatalf("after Snap(75) Peek: got %v, want 75", got)
 	}
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("after Snap Settled: got false, want true")
 	}
 	if got := sched.ActiveCount(); got != 0 {
@@ -246,12 +246,12 @@ func TestSpringSignalReducedMotion(t *testing.T) {
 	// Start moving, then enable reduced motion mid-flight.
 	target.Set(100.0)
 	spring.Step(16.67)
-	if spring.Settled(rx.Untracked()) {
+	if spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("expected unsettled mid-flight")
 	}
 
 	reduced.Set(true)
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("expected immediate settle when reduced motion enabled")
 	}
 	if got := spring.Peek(); got != 100.0 {
@@ -267,7 +267,7 @@ func TestSpringSignalReducedMotion(t *testing.T) {
 		t.Fatalf("expected instant snap to 250, got %v", got)
 	}
 	spring.SetVelocity(500.0)
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("SetVelocity under reduced motion should remain settled")
 	}
 }
@@ -487,7 +487,7 @@ func TestForFLIP4PhaseAndPopLayoutReadoption(t *testing.T) {
 	}
 
 	node := ForFLIP(list, opts, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-		return h.Div(h.BindText(item.Get))
+		return h.Div(h.Text(item.Get))
 	})
 
 	fn, ok := node.(*view.ForNode)
@@ -573,7 +573,7 @@ func TestForFLIPReducedMotionSkipsAnimations(t *testing.T) {
 	node := ForFLIP(list, FLIPOpts{
 		Exit: &Transition{Exit: []Keyframe{{"opacity": "1"}, {"opacity": "0"}}, Duration: 100 * time.Millisecond},
 	}, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-		return h.Div(h.BindText(item.Get))
+		return h.Div(h.Text(item.Get))
 	})
 
 	fn := node.(*view.ForNode)
@@ -695,7 +695,7 @@ func TestForFLIPMidExitReadoptionPreservesNewRow(t *testing.T) {
 		Enter:    &Transition{Enter: []Keyframe{{"opacity": "0"}, {"opacity": "1"}}, Duration: 100 * time.Millisecond},
 		Exit:     &Transition{Exit: []Keyframe{{"opacity": "1"}, {"opacity": "0"}}, Duration: 100 * time.Millisecond},
 	}, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-		return h.Div(h.BindText(item.Get))
+		return h.Div(h.Text(item.Get))
 	})
 
 	fn := node.(*view.ForNode)
@@ -774,7 +774,7 @@ func TestSpringSignalNonFiniteGuards(t *testing.T) {
 		if got := s.Peek(); got != 0 || math.IsNaN(got) || math.IsInf(got, 0) {
 			t.Fatalf("NewSpringSignal(%v) initial = %v, want 0", nf, got)
 		}
-		if !s.Settled(rx.Untracked()) {
+		if !s.IsSettled(rx.Untracked()) {
 			t.Fatalf("NewSpringSignal(%v) should start settled", nf)
 		}
 	}
@@ -788,12 +788,12 @@ func TestSpringSignalNonFiniteGuards(t *testing.T) {
 		if got := spring.Peek(); got != 10.0 {
 			t.Fatalf("target.Set(%v) corrupted pos to %v", nf, got)
 		}
-		if !spring.Settled(rx.Untracked()) {
+		if !spring.IsSettled(rx.Untracked()) {
 			t.Fatalf("target.Set(%v) unsettled spring", nf)
 		}
 
 		spring.SetVelocity(nf)
-		if !spring.Settled(rx.Untracked()) || sched.ActiveCount() != 0 {
+		if !spring.IsSettled(rx.Untracked()) || sched.ActiveCount() != 0 {
 			t.Fatalf("SetVelocity(%v) unsettled spring or subscribed", nf)
 		}
 

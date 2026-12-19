@@ -418,8 +418,8 @@ func TxPutIndex(tx *Tx, store, indexName, indexKey, primaryKey string) *Fut[stru
 	return f
 }
 
-// TxGetByIndex looks up a record via a secondary index inside tx.
-func TxGetByIndex[T any](tx *Tx, store, indexName, indexKey string, codec ...Codec[T]) *Fut[T] {
+// TxByIndex looks up a record via a secondary index inside tx.
+func TxByIndex[T any](tx *Tx, store, indexName, indexKey string, codec ...Codec[T]) *Fut[T] {
 	f := &Fut[T]{}
 	if tx == nil {
 		f.err = ErrClosed
@@ -450,9 +450,9 @@ func TxCount(tx *Tx, store string) *Fut[int] {
 	return f
 }
 
-// GetAllKeys reads all keys from store inside tx in ascending lexicographical order
+// AllKeys reads all keys from store inside tx in ascending lexicographical order
 // without yielding to the event loop.
-func GetAllKeys(tx *Tx, store string) *Fut[[]string] {
+func AllKeys(tx *Tx, store string) *Fut[[]string] {
 	f := &Fut[[]string]{}
 	if tx == nil {
 		f.err = ErrClosed
@@ -468,9 +468,9 @@ func GetAllKeys(tx *Tx, store string) *Fut[[]string] {
 	return f
 }
 
-// GetAll reads and decodes all records from store inside tx ordered by ascending key
+// All reads and decodes all records from store inside tx ordered by ascending key
 // without yielding to the event loop.
-func GetAll[T any](tx *Tx, store string, codecs ...Codec[T]) *Fut[[]T] {
+func All[T any](tx *Tx, store string, codecs ...Codec[T]) *Fut[[]T] {
 	f := &Fut[[]T]{}
 	if tx == nil {
 		f.err = ErrClosed

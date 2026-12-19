@@ -122,7 +122,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 					btnSmallStyle,
 					h.Type("button"),
 					h.Click(func() { online.Set(!online.Peek()) }),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if online.Get(t) {
 							return "Go offline"
 						}
@@ -134,7 +134,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 					h.Type("button"),
 					css.When(conflictMode.Get, css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber)),
 					h.Click(func() { conflictMode.Set(!conflictMode.Peek()) }),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if conflictMode.Get(t) {
 							return "Server conflicts on"
 						}
@@ -150,7 +150,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 					notes.SetAll(cur)
 				}), h.T("Reverse order")),
 			),
-			h.Span(mutedStyle, tNum, h.BindText(func(t *rx.Track) string {
+			h.Span(mutedStyle, tNum, h.Text(func(t *rx.Track) string {
 				return strconv.Itoa(pendingCount.Get(t)) + " queued"
 			})),
 		),
@@ -166,7 +166,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 					css.When(func(t *rx.Track) bool { return !online.Get(t) },
 						css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose),
 					),
-					h.Span(h.BindText(func(t *rx.Track) string {
+					h.Span(h.Text(func(t *rx.Track) string {
 						if !online.Get(t) {
 							return "You are offline. New notes wait in the queue, " + strconv.Itoa(pendingCount.Get(t)) + " so far."
 						}
@@ -217,7 +217,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 			h.Input(inputDarkStyle, h.Type("text"), h.Placeholder("Write a note"), h.Aria("label", "Note"), h.BindValue(titleIn)),
 			h.Button(btnPrimaryStyle, h.Type("submit"), h.T("Save note")),
 		),
-		h.P(statusStyle, h.Role("status"), h.BindText(syncLog.Get)),
+		h.P(statusStyle, h.Role("status"), h.Text(syncLog.Get)),
 		h.Div(
 			d8NotesListStyle,
 			flipList(notes, siteFlipOpts, func(_ context.Context, item rx.Read[demoOfflineNote], _ rx.Read[int]) h.Node {
@@ -226,8 +226,8 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 					d8NoteRowStyle,
 					h.Div(
 						colTightStyle,
-						h.Div(css.Style(css.FontSemibold(), css.FontSizeSM(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string { return item.Get(t).Title })),
-						h.Div(mutedStyle, h.BindText(func(t *rx.Track) string {
+						h.Div(css.Style(css.FontSemibold(), css.FontSizeSM(), css.Color(tokFg)), h.Text(func(t *rx.Track) string { return item.Get(t).Title })),
+						h.Div(mutedStyle, h.Text(func(t *rx.Track) string {
 							n := item.Get(t)
 							return n.Body + " Version " + strconv.Itoa(n.Version) + "."
 						})),
@@ -239,7 +239,7 @@ func renderDemo08Offline(ctx context.Context) h.Node {
 							css.When(func(t *rx.Track) bool { return !item.Get(t).Synced },
 								css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
 							),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								if item.Get(t).Synced {
 									return "Synced"
 								}
@@ -387,7 +387,7 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 				h.Button(toggleBtnStyle, h.Type("button"), pressed(func(t *rx.Track) bool { return filterSide.Get(t) == "ASK" }), h.Click(func() { applyFilter("ASK") }), h.T("Asks")),
 				h.Button(btnDangerStyle, h.Type("button"), h.Click(func() { faultyWidget.Set(true) }), h.T("Crash the feed monitor")),
 			),
-			h.Span(mutedStyle, h.BindText(func(t *rx.Track) string {
+			h.Span(mutedStyle, h.Text(func(t *rx.Track) string {
 				return strconv.Itoa(rows.Len(t)) + " rows, " + strconv.Itoa(tickCount.Get(t)) + " ticks"
 			})),
 		),
@@ -426,7 +426,7 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 							rowID := initRow.ID
 							return h.Tr(
 								css.Style(css.CursorPointer(), css.Hover(css.Bg(tokSubtleHover))),
-								css.When(func(t *rx.Track) bool { return isSelected.Is(t, rowID) },
+								css.When(func(t *rx.Track) bool { return isSelected.IsSelected(t, rowID) },
 									css.Bg(tokAccentTint),
 								),
 								h.Click(func() {
@@ -439,11 +439,11 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 								h.Td(tdStyle, h.Int(rowID)),
 								h.Td(nowrapCell, h.T(initRow.Symbol)),
 								h.Td(tdStyle, h.T(initRow.Side)),
-								h.Td(tdStyle, h.BindText(func(t *rx.Track) string {
+								h.Td(tdStyle, h.Text(func(t *rx.Track) string {
 									return "$" + strconv.FormatFloat(item.Get(t).Price, 'f', 2, 64)
 								})),
-								h.Td(tdStyle, h.BindInt(func(t *rx.Track) int { return item.Get(t).Size })),
-								h.Td(tdStyle, h.BindText(func(t *rx.Track) string {
+								h.Td(tdStyle, h.TextInt(func(t *rx.Track) int { return item.Get(t).Size })),
+								h.Td(tdStyle, h.Text(func(t *rx.Track) string {
 									return strconv.Itoa(item.Get(t).LatencyUs) + " µs"
 								})),
 							)
@@ -482,7 +482,7 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 							h.Div(h.Span(badgeEmeraldStyle, h.T("Running"))),
 							h.H3(plateTitleStyle, h.T("Feed monitor")),
 							h.P(mutedStyle, h.T("Runs inside its own error boundary. Crash it and the table keeps working. Select a row to inspect it.")),
-							h.Div(mutedStyle, h.BindText(func(t *rx.Track) string {
+							h.Div(mutedStyle, h.Text(func(t *rx.Track) string {
 								return "Ticks received: " + strconv.Itoa(tickCount.Get(t))
 							})),
 						)
@@ -501,7 +501,7 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 						h.Aria("label", "Order details"),
 						h.Div(
 							rowBetweenStyle,
-							h.H2(specTitleStyle, h.BindText(func(t *rx.Track) string {
+							h.H2(specTitleStyle, h.Text(func(t *rx.Track) string {
 								return "Order " + strconv.Itoa(selectedID.Get(t))
 							})),
 							h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { selectedID.Set(-1) }), h.T("Close")),
@@ -510,17 +510,17 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 						h.Div(
 							surfacePanelStyle,
 							colTightStyle,
-							h.P(plateTitleStyle, h.BindText(func(t *rx.Track) string {
+							h.P(plateTitleStyle, h.Text(func(t *rx.Track) string {
 								id := selectedID.Get(t)
-								r, ok := rows.GetKey(t, id)
+								r, ok := rows.Get(t, id)
 								if !ok {
 									return "This order is hidden by the current filter."
 								}
 								return r.Symbol + ", " + strings.ToLower(r.Side)
 							})),
-							h.P(statusStyle, h.BindText(func(t *rx.Track) string {
+							h.P(statusStyle, h.Text(func(t *rx.Track) string {
 								id := selectedID.Get(t)
-								r, ok := rows.GetKey(t, id)
+								r, ok := rows.Get(t, id)
 								if !ok {
 									return ""
 								}
@@ -764,7 +764,7 @@ func formatSpeedupChecksum(counts []int) string {
 func renderDemo10Parallel(ctx context.Context) h.Node {
 	pool, _ := rx.Use(ctx, sitePoolKey)
 
-	usingWebWorkers := pool != nil && pool.UsingWebWorkers()
+	usingWebWorkers := pool != nil && pool.IsUsingWebWorkers()
 	workerCount := 0
 	fallbackReason := "no_pool"
 	if pool != nil {
@@ -774,13 +774,13 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 
 	var fallbackSig rx.Getter[bool]
 	if pool != nil {
-		fallbackSig = pool.FallbackSignal()
+		fallbackSig = pool.IsFallback
 	} else {
 		fallbackSig = func(_ *rx.Track) bool { return true }
 	}
 
 	formatWorkerStatus := func(t *rx.Track) string {
-		if pool != nil && !fallbackSig(t) && pool.UsingWebWorkers() {
+		if pool != nil && !fallbackSig(t) && pool.IsUsingWebWorkers() {
 			n := pool.Size()
 			if n == 1 {
 				return "Running on 1 Web Worker"
@@ -851,7 +851,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		if pool != nil {
 			if live := pool.Size(); live > 0 {
 				n = live
-			} else if pool.FallbackActive() {
+			} else if pool.IsFallbackActive() {
 				n = 1
 			}
 		}
@@ -930,7 +930,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 
 		res := demoSpeedupResult{
 			HasResult:  true,
-			UsingWW:    pool != nil && pool.UsingWebWorkers(),
+			UsingWW:    pool != nil && pool.IsUsingWebWorkers(),
 			Workers:    nConc,
 			Chunks:     len(chunks),
 			SingleMs:   singleMs,
@@ -1010,7 +1010,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 	}, rx.WithConcurrency(rx.ActionDrop))
 
 	anyPending := func(t *rx.Track) bool {
-		return speedupBenchAction.Pending(t) || primeAction.Pending(t) || hashAction.Pending(t)
+		return speedupBenchAction.IsPending(t) || primeAction.IsPending(t) || hashAction.IsPending(t)
 	}
 
 	workerSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
@@ -1050,7 +1050,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 		// Accurate Worker Pool + COI Status Strip
 		h.Div(
 			rowWrapStyle,
-			h.Span(workerStatusBadge, h.TestID("demo10-worker-status"), h.BindText(formatWorkerStatus)),
+			h.Span(workerStatusBadge, h.TestID("demo10-worker-status"), h.Text(formatWorkerStatus)),
 			h.Span(mutedStyle, h.TestID("demo10-coi-status"), h.T(coiLabel)),
 		),
 		springMeter("Worker activity", func(t *rx.Track) string {
@@ -1071,7 +1071,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 					css.When(anyPending,
 						css.Bg(tokAccentTint), css.Color(tokCyanHi), css.BorderColor(tokBorderStrong),
 					),
-					h.Span(h.BindText(workerBanner.Get)),
+					h.Span(h.Text(workerBanner.Get)),
 					h.Div(
 						rowWrapStyle,
 						h.Button(btnSmallStyle, h.Type("button"), h.Click(func() { workerBanner.Set("") }), h.T("Dismiss")),
@@ -1094,10 +1094,10 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 					btnPrimaryStyle,
 					h.Type("button"),
 					h.TestID("demo10-run-speedup"),
-					h.DisabledIf(speedupBenchAction.Pending),
+					h.DisabledIf(speedupBenchAction.IsPending),
 					h.Click(func() { speedupBenchAction.Submit(struct{}{}) }),
-					h.BindText(func(t *rx.Track) string {
-						if speedupBenchAction.Pending(t) {
+					h.Text(func(t *rx.Track) string {
+						if speedupBenchAction.IsPending(t) {
 							return "Running"
 						}
 						return "Run the comparison"
@@ -1109,7 +1109,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				h.Div(
 					metricBoxStyle,
 					h.Span(mutedStyle, h.T("One at a time")),
-					h.Span(d1StatNumStyle, h.TestID("demo10-single-ms"), h.BindText(func(t *rx.Track) string {
+					h.Span(d1StatNumStyle, h.TestID("demo10-single-ms"), h.Text(func(t *rx.Track) string {
 						r := speedupState.Get(t)
 						if !r.HasResult {
 							return "Not run"
@@ -1119,7 +1119,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				),
 				h.Div(
 					metricBoxStyle,
-					h.Span(mutedStyle, h.BindText(func(t *rx.Track) string {
+					h.Span(mutedStyle, h.Text(func(t *rx.Track) string {
 						r := speedupState.Get(t)
 						w := benchWorkers
 						if r.HasResult && r.Workers > 0 {
@@ -1127,7 +1127,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 						}
 						return "On " + workerLabel(w)
 					})),
-					h.Span(d1StatNumStyle, h.TestID("demo10-multi-ms"), h.BindText(func(t *rx.Track) string {
+					h.Span(d1StatNumStyle, h.TestID("demo10-multi-ms"), h.Text(func(t *rx.Track) string {
 						r := speedupState.Get(t)
 						if !r.HasResult {
 							return "Not run"
@@ -1138,7 +1138,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				h.Div(
 					metricBoxStyle,
 					h.Span(mutedStyle, h.T("Speed-up")),
-					h.Span(d1StatNumStyle, h.TestID("demo10-speedup"), h.BindText(func(t *rx.Track) string {
+					h.Span(d1StatNumStyle, h.TestID("demo10-speedup"), h.Text(func(t *rx.Track) string {
 						r := speedupState.Get(t)
 						if !r.HasResult {
 							return "Not run"
@@ -1149,7 +1149,7 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				h.Div(
 					metricBoxStyle,
 					h.Span(mutedStyle, h.T("Same answer")),
-					h.Span(d1StatNumStyle, h.TestID("demo10-checksum"), h.BindText(func(t *rx.Track) string {
+					h.Span(d1StatNumStyle, h.TestID("demo10-checksum"), h.Text(func(t *rx.Track) string {
 						if err := speedupBenchAction.Err(t); err != nil {
 							return "Failed: " + err.Error()
 						}
@@ -1177,10 +1177,10 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 					h.Button(
 						btnPrimaryStyle,
 						h.Type("button"),
-						h.DisabledIf(primeAction.Pending),
+						h.DisabledIf(primeAction.IsPending),
 						h.Click(func() { primeAction.Submit([]int{50000, 100000, 150000, 200000}) }),
-						h.BindText(func(t *rx.Track) string {
-							if primeAction.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if primeAction.IsPending(t) {
 								return "Counting"
 							}
 							return "Count primes"
@@ -1189,11 +1189,11 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				),
 				h.Div(
 					css.Style(css.FontMono(), css.FontSizeXS(), css.Padding(css.Rem(0.65)), css.Radius(css.Var("--fw-radius-sm")), css.Bg(tokBg), css.Border("1px solid "+tokBorder)),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if err := primeAction.Err(t); err != nil {
 							return "Failed: " + err.Error()
 						}
-						if val, ok := primeAction.Value(t); ok {
+						if val, ok := primeAction.Data(t); ok {
 							return val
 						}
 						return "No result yet."
@@ -1209,10 +1209,10 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 					h.Button(
 						btnPrimaryStyle,
 						h.Type("button"),
-						h.DisabledIf(hashAction.Pending),
+						h.DisabledIf(hashAction.IsPending),
 						h.Click(func() { hashAction.Submit(16384) }),
-						h.BindText(func(t *rx.Track) string {
-							if hashAction.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if hashAction.IsPending(t) {
 								return "Hashing"
 							}
 							return "Hash 16 KiB"
@@ -1221,11 +1221,11 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				),
 				h.Div(
 					css.Style(css.FontMono(), css.FontSizeXS(), css.Padding(css.Rem(0.65)), css.Radius(css.Var("--fw-radius-sm")), css.Bg(tokBg), css.Border("1px solid "+tokBorder), css.RawDecl("word-break", "break-all")),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						if err := hashAction.Err(t); err != nil {
 							return "Failed: " + err.Error()
 						}
-						if val, ok := hashAction.Value(t); ok {
+						if val, ok := hashAction.Data(t); ok {
 							return val
 						}
 						return "No result yet."
@@ -1248,10 +1248,10 @@ func renderDemo10Parallel(ctx context.Context) h.Node {
 				h.Tbody(
 					h.For(telemetry, func(_ context.Context, item rx.Read[demoWorkerMetric], _ rx.Read[int]) h.Node {
 						return h.Tr(
-							h.Td(tdStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).WorkerID })),
-							h.Td(tdStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).Task })),
-							h.Td(tdStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).Output })),
-							h.Td(tdStyle, h.BindText(func(t *rx.Track) string { return item.Get(t).Elapsed })),
+							h.Td(tdStyle, h.Text(func(t *rx.Track) string { return item.Get(t).WorkerID })),
+							h.Td(tdStyle, h.Text(func(t *rx.Track) string { return item.Get(t).Task })),
+							h.Td(tdStyle, h.Text(func(t *rx.Track) string { return item.Get(t).Output })),
+							h.Td(tdStyle, h.Text(func(t *rx.Track) string { return item.Get(t).Elapsed })),
 						)
 					}),
 				),

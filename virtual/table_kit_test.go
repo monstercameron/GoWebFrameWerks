@@ -44,53 +44,53 @@ func TestTableSortStateTransitionsAndHeaderAttrs(t *testing.T) {
 
 	// Empty col or SortNone normalizes to cleared state.
 	tsEmpty := NewTableSort("", SortAsc)
-	if st := tsEmpty.State().Peek(); st != (TableSortState{}) {
+	if st := tsEmpty.State(rx.Untracked()); st != (TableSortState{}) {
 		t.Fatalf("NewTableSort(\"\", SortAsc) = %+v, want zero state", st)
 	}
 	tsNone := NewTableSort("name", SortNone)
-	if st := tsNone.State().Peek(); st != (TableSortState{}) {
+	if st := tsNone.State(rx.Untracked()); st != (TableSortState{}) {
 		t.Fatalf("NewTableSort(\"name\", SortNone) = %+v, want zero state", st)
 	}
 
 	ts := NewTableSort("name", SortAsc)
 	var observed []TableSortState
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observed = append(observed, ts.State().Get(tr))
+		observed = append(observed, ts.State(tr))
 	})
 
 	// Toggle cycle: asc -> desc -> none -> asc.
 	ts.Toggle("name")
-	if st := ts.State().Peek(); st != (TableSortState{Column: "name", Dir: SortDesc}) {
+	if st := ts.State(rx.Untracked()); st != (TableSortState{Column: "name", Dir: SortDesc}) {
 		t.Fatalf("after 1st toggle = %+v", st)
 	}
 	ts.Toggle("name")
-	if st := ts.State().Peek(); st != (TableSortState{}) {
+	if st := ts.State(rx.Untracked()); st != (TableSortState{}) {
 		t.Fatalf("after 2nd toggle = %+v", st)
 	}
 	ts.Toggle("name")
-	if st := ts.State().Peek(); st != (TableSortState{Column: "name", Dir: SortAsc}) {
+	if st := ts.State(rx.Untracked()); st != (TableSortState{Column: "name", Dir: SortAsc}) {
 		t.Fatalf("after 3rd toggle = %+v", st)
 	}
 
 	// Switching columns resets direction to ascending.
 	ts.Toggle("age")
-	if st := ts.State().Peek(); st != (TableSortState{Column: "age", Dir: SortAsc}) {
+	if st := ts.State(rx.Untracked()); st != (TableSortState{Column: "age", Dir: SortAsc}) {
 		t.Fatalf("after switching to age = %+v", st)
 	}
 
 	// Set, Clear, and invalid inputs.
 	ts.Toggle("")
 	ts.Set("score", SortDesc)
-	if st := ts.State().Peek(); st != (TableSortState{Column: "score", Dir: SortDesc}) {
+	if st := ts.State(rx.Untracked()); st != (TableSortState{Column: "score", Dir: SortDesc}) {
 		t.Fatalf("after Set = %+v", st)
 	}
 	ts.Set("score", SortDirection(42))
-	if st := ts.State().Peek(); st != (TableSortState{}) {
+	if st := ts.State(rx.Untracked()); st != (TableSortState{}) {
 		t.Fatalf("invalid dir should clear, got %+v", st)
 	}
 	ts.Set("name", SortAsc)
 	ts.Clear()
-	if st := ts.State().Peek(); st != (TableSortState{}) {
+	if st := ts.State(rx.Untracked()); st != (TableSortState{}) {
 		t.Fatalf("after Clear = %+v", st)
 	}
 	if len(observed) < 5 {
@@ -98,7 +98,7 @@ func TestTableSortStateTransitionsAndHeaderAttrs(t *testing.T) {
 	}
 
 	// HeaderAttrs verification.
-	hdr := h.Div(ts.HeaderAttrs("name")).(*view.ElementNode)
+	hdr := h.Div(ts.Header("name")).(*view.ElementNode)
 	var (
 		hasRole  bool
 		hasTab0  bool
@@ -167,8 +167,8 @@ func TestTableSortStateTransitionsAndHeaderAttrs(t *testing.T) {
 	nilTS.Toggle("x")
 	nilTS.Set("x", SortAsc)
 	nilTS.Clear()
-	_ = nilTS.State()
-	_ = nilTS.HeaderAttrs("x")
+	_ = nilTS.State
+	_ = nilTS.Header("x")
 }
 
 func TestPaginatorReactivityClampingAndControls(t *testing.T) {

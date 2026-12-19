@@ -292,9 +292,9 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	}, nil
 }
 
-// UpdateAvailable reports reactively whether a waiting service worker update exists.
-func (r *Registration) UpdateAvailable() rx.Read[bool] {
-	return r.ctrl.updateSig
+// IsUpdateAvailable reports reactively whether a waiting service worker update exists.
+func (r *Registration) IsUpdateAvailable(t *rx.Track) bool {
+	return r.ctrl.updateSig.Get(t)
 }
 
 // ApplyUpdate activates the waiting service worker (simulating SKIP_WAITING).
@@ -331,8 +331,8 @@ func Install(ctx context.Context) *InstallPrompt {
 }
 
 // CanInstall reports reactively whether the app can be installed.
-func (p *InstallPrompt) CanInstall() rx.Read[bool] {
-	return p.ctrl.canInstSig
+func (p *InstallPrompt) CanInstall(t *rx.Track) bool {
+	return p.ctrl.canInstSig.Get(t)
 }
 
 // Prompt displays the simulated install prompt and returns whether it was accepted.
@@ -352,9 +352,9 @@ func (p *InstallPrompt) Prompt(ctx context.Context) (bool, error) {
 	return accepted, nil
 }
 
-// Online returns a reactive rx.Read[bool] reflecting network connectivity.
-func Online(ctx context.Context) rx.Read[bool] {
-	return controllerFromContext(ctx).onlineSig
+// Online returns a getter reflecting network connectivity.
+func Online(ctx context.Context) rx.Getter[bool] {
+	return controllerFromContext(ctx).onlineSig.Get
 }
 
 type leaderCoord interface {

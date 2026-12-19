@@ -70,7 +70,7 @@ Design component APIs around GoWebFrameWerks's two core builder interfaces (`h.N
 | Export Kind | Return Type | When to Use |
 | --- | --- | --- |
 | **Visual component** | `h.Node` | Renders concrete markup (`Card(ctx, opts, children...) h.Node`, `DatePicker(ctx, opts) h.Node`). |
-| **Behavior / style mixin** | `h.Item` | Attaches attributes, styles, or event handlers onto any caller-owned element via `h.Group(...)` (e.g., `BadgeStyle(...) h.Item`, `TooltipAttrs(...) h.Item`). |
+| **Behavior / style mixin** | `h.Item` | Attaches attributes, styles, or event handlers onto any caller-owned element via `h.Group(...)` (e.g., `BadgeStyle(...) h.Item`, `TooltipStyle(...) h.Item`). |
 | **Headless state controller** | `*Controller` | Manages ARIA state and exposes single-item `h.Item` methods (e.g. `Trigger() h.Item`, `Panel() h.Item`) following `a11y.Dialog` / `a11y.Menu`. |
 
 ### Props Contract Rules
@@ -79,7 +79,7 @@ Follow [15 — Component Patterns](15-component-patterns.md):
 - **Static configuration:** plain Go values (`string`, `int`, `bool`) or an `Options` struct for values fixed at mount.
 - **Reactive read-only inputs:** `rx.Getter[T]` (accepts `sig.Get`, `memo.Get`, `rx.Not(...)`, or derived closures).
 - **Tracked + untracked reads:** `rx.Read[T]` when the component needs both `Get(t)` and `Peek()`.
-- **Two-way controlled inputs:** `rx.Writable[T]` (satisfied by `*rx.Signal[T]`, `*rx.FieldSignal[T]`, `*rx.KeyedFieldSignal[T]`, `*rx.Store[T]`, and `*storage.StoredSignal[T]`) bound with `h.BindValueTo`, `h.BindCheckedTo`, or `h.BindSelectTo`.
+- **Two-way controlled inputs:** `rx.Writable[T]` (satisfied by `*rx.Signal[T]`, `*rx.FieldSignal[T]`, `*rx.KeyedFieldSignal[T]`, `*rx.Store[T]`, and `*storage.StoredSignal[T]`) bound with `h.BindValue`, `h.BindChecked`, or `h.BindSelect`.
 - **Caller overrides / slot items:** accept variadic `items ...h.Item` (or an `Attrs []h.Item` option) so consumers can attach `h.TestID(...)`, `tw.Class(...)`, or custom event listeners without wrapper `<div>`s.
 - **Owner cleanup:** register timers, subscriptions, or JS teardown with `rx.OnCleanup(ctx, fn)` or `t.OnCleanup(fn)` so unmounting leaves zero leaks.
 
@@ -96,6 +96,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
+
+// Tokens is the badge token set (see section 4 for the full package).
+var Tokens = css.NewTokens("gwfw-badge", css.VarDecl{Name: "accent", Value: "#2563eb"})
 
 type Options struct {
 	Label rx.Getter[string]
@@ -121,7 +124,7 @@ func Badge(ctx context.Context, opts Options) h.Node {
 	args := make([]h.Item, 0, 2+len(opts.Items))
 	args = append(args, base)
 	if opts.Label != nil {
-		args = append(args, h.BindText(opts.Label))
+		args = append(args, h.Text(opts.Label))
 	}
 	args = append(args, opts.Items...)
 	return h.Span(args...)
@@ -130,7 +133,7 @@ func Badge(ctx context.Context, opts Options) h.Node {
 
 ---
 
-## 4. Theming & Styling with `css.Tokens` and `css/tw`
+## 4. Theming & Styling with `css.NewTokens` and `css/tw`
 
 Third-party components must remain **themeable under Strict CSP** (zero inline `style="..."`). Use `css.NewTokens` to namespace CSS custom properties and expose `css.GlobalRule` helpers that applications mount via `app.WithGlobalCSS(...)`:
 
@@ -249,7 +252,7 @@ Third-party modules listed in the GoWebFrameWerks community component index use 
       "name": "gwfw-badge",
       "module": "github.com/example/gwfw-badge",
       "version": "v1.0.0",
-      "summary": "Strict-CSP reactive status badge with css.Tokens theming",
+      "summary": "Strict-CSP reactive status badge with css.NewTokens theming",
       "category": "display",
       "license": "MIT",
       "fwMinVersion": "v1.0.0",

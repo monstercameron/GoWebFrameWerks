@@ -295,7 +295,7 @@ func TestStreamReconnectAndLiveSync(t *testing.T) {
 
 		close(releaseDelta)
 		waitFor(t, "stream deltas applied", func() bool {
-			return lq.Value(rx.Untracked()) == 18 && lq.Connected(rx.Untracked())
+			return lq.Value(rx.Untracked()) == 18 && lq.IsConnected(rx.Untracked())
 		})
 
 		owner.Dispose()

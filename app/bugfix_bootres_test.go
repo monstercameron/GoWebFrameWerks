@@ -35,7 +35,7 @@ func (bugfixBootResCodec) Unmarshal(data []byte, dst any) error { return json.Un
 func bugfixBootResApp(calls *atomic.Int32, opts func(id string) []rx.ResourceOption[bugfixBootResDTO], name func(id string) (string, error)) *app.App {
 	mux := router.New()
 	mux.Handle("/r/{id}", func(ctx context.Context, rc *router.Context) h.Node {
-		id := rc.PathValue("id")
+		id := rc.PeekPathValue("id")
 		res := rx.NewResource(ctx, func(context.Context) (bugfixBootResDTO, error) {
 			calls.Add(1)
 			n, err := name(id)

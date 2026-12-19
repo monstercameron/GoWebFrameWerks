@@ -81,8 +81,8 @@ func TestSolidSignalsConformance(t *testing.T) {
 
 	// 1. Get / Set / Update / Peek + Const
 	c := rx.Const("static")
-	if c.Get(rx.Untracked()) != "static" || c.Peek() != "static" {
-		t.Fatalf("Const got (%q, %q), want static", c.Get(rx.Untracked()), c.Peek())
+	if c(rx.Untracked()) != "static" || c(rx.Untracked()) != "static" {
+		t.Fatalf("Const got (%q, %q), want static", c(rx.Untracked()), c(rx.Untracked()))
 	}
 
 	count := rx.New(1)
@@ -507,7 +507,7 @@ func TestSolidSelectorConformance(t *testing.T) {
 		owners[i] = root.NewChild()
 		rxinternal.WatchWithOwner(owners[i], func(tr *rx.Track) {
 			runs[idx]++
-			_ = sel.Is(tr, key)
+			_ = sel.IsSelected(tr, key)
 		})
 	}
 
@@ -517,8 +517,8 @@ func TestSolidSelectorConformance(t *testing.T) {
 	for i := 0; i < numKeys; i++ {
 		extra += runs[i] - 1
 	}
-	if extra != 1 || runs[9] != 2 || !sel.Peek(10) {
-		t.Fatalf("first select extra=%d runs[9]=%d peek=%v", extra, runs[9], sel.Peek(10))
+	if extra != 1 || runs[9] != 2 || !sel.PeekSelected(10) {
+		t.Fatalf("first select extra=%d runs[9]=%d peek=%v", extra, runs[9], sel.PeekSelected(10))
 	}
 
 	// Setting identical key is a no-op.
@@ -568,7 +568,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		if bootFetched {
 			t.Fatal("boot-hydrated Resource fired initial fetch")
 		}
-		if v, ok := bootRes.Ready(rx.Untracked()); !ok || v != "hydrated-user" {
+		if v, ok := bootRes.Data(rx.Untracked()); !ok || v != "hydrated-user" {
 			t.Fatalf("bootRes.Ready = (%q, %v), want (hydrated-user, true)", v, ok)
 		}
 
@@ -607,7 +607,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 
 		close(releaseReq2)
 		synctest.Wait()
-		if v, ok := res.Ready(rx.Untracked()); !ok || v != "data-2" {
+		if v, ok := res.Data(rx.Untracked()); !ok || v != "data-2" {
 			t.Fatalf("ready after req2 = (%q, %v), want (data-2, true)", v, ok)
 		}
 
@@ -627,7 +627,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 			t.Fatalf("refetch recovered got %q, want data-2", v)
 		}
 		res.Mutate("optimistic")
-		if v, ok := res.Ready(rx.Untracked()); !ok || v != "optimistic" {
+		if v, ok := res.Data(rx.Untracked()); !ok || v != "optimistic" {
 			t.Fatalf("Mutate got (%q, %v), want (optimistic, true)", v, ok)
 		}
 
@@ -653,7 +653,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		if len(dropCalls) != 1 || dropCalls[0] != 1 {
 			t.Fatalf("ActionDrop calls = %v, want [1]", dropCalls)
 		}
-		if v, ok := dropAct.Value(rx.Untracked()); !ok || v != 10 {
+		if v, ok := dropAct.Data(rx.Untracked()); !ok || v != 10 {
 			t.Fatalf("ActionDrop value = (%d, %v), want (10, true)", v, ok)
 		}
 
@@ -677,7 +677,7 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		}
 		close(latestGate2)
 		synctest.Wait()
-		if v, ok := latestAct.Value(rx.Untracked()); !ok || v != 200 {
+		if v, ok := latestAct.Data(rx.Untracked()); !ok || v != 200 {
 			t.Fatalf("ActionLatest value = (%d, %v), want (200, true)", v, ok)
 		}
 

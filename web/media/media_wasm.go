@@ -60,7 +60,7 @@ func (s *MediaStream) JSStream() (any, bool) {
 	return v, true
 }
 
-// --- GetUserMedia ---
+// --- UserMedia ---
 
 func getUserMediaPlatform(ctx context.Context, constraints MediaConstraints) (StreamBackend, error) {
 	nav, ok := getNavigatorJS()
@@ -74,7 +74,7 @@ func getUserMediaPlatform(ctx context.Context, constraints MediaConstraints) (St
 	if md.IsUndefined() || md.IsNull() || !hasJSFunction(md, "getUserMedia") {
 		return nil, ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("media.GetUserMedia")
+	devhook.AssertNotInEventDispatch("media.UserMedia")
 	if jsutil.InEventDispatch() {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}

@@ -296,7 +296,7 @@ func TestHydrateMismatchRecoveryEmitsCodedWarning(t *testing.T) {
 		count := rx.New(7)
 		return h.Div(
 			h.Attr("data-testid", "wrap"),
-			h.P(h.BindInt(count.Get)),
+			h.P(h.TextInt(count.Get)),
 			h.Button(h.Type("button"), h.T("Go"), h.Click(func() {})),
 			h.Span(h.RawHTML(sanitize.TrustedHTML("<em>ok</em>")), css.Style(css.Color("red"))),
 		)

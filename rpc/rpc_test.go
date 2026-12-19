@@ -589,12 +589,12 @@ func TestQueryResourceAndActionUse(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(time.Second)
 		for time.Now().Before(deadline) {
-			if v, ok := res.Peek(); ok && v == want {
+			if v, ok := res.PeekData(); ok && v == want {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		v, ok := res.Peek()
+		v, ok := res.PeekData()
 		t.Fatalf("Resource timed out waiting for %q, got (%q, %v)", want, v, ok)
 	}
 
@@ -610,7 +610,7 @@ func TestQueryResourceAndActionUse(t *testing.T) {
 	act.Submit("hello")
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		if v, ok := act.Value(rx.Untracked()); ok && v == "saved:hello" {
+		if v, ok := act.Data(rx.Untracked()); ok && v == "saved:hello" {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

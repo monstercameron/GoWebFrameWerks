@@ -1,6 +1,6 @@
 ---
 name: adopt-instant-nav
-description: Adopt instant navigation patterns including router.PrefetchOnIntent, router.WithKeepAliveCache, router.AsModalFrom, route loading/error/not-found slots, h.Activity, and router.LastNavTiming.
+description: Adopt instant navigation patterns including router.PrefetchOnIntent, router.WithKeepAliveCache, router.AsModalFrom, route loading/error/not-found slots, h.Activity, and (*router.Context).NavTiming.
 version: "1.3.0"
 ---
 
@@ -13,7 +13,7 @@ Use this skill when making client-side navigation feel instantaneous while prese
 - Links wait for click before fetching route data or lazy Wasm bundles.
 - Switching between tabs or workspace routes resets scroll position, filter state, or form drafts.
 - Detail views need to open as intercepted modals from a list page while remaining full pages on direct navigation.
-- Routes lack consistent loading, error, or not-found slots, or you need measured navigation latency via `router.LastNavTiming`.
+- Routes lack consistent loading, error, or not-found slots, or you need measured navigation latency via `(*router.Context).NavTiming`.
 
 ## Step-by-step workflow
 
@@ -22,7 +22,7 @@ Use this skill when making client-side navigation feel instantaneous while prese
 3. **Preserve off-screen UI state**: Wrap tabbed panels or drawers with `h.Activity` (eager mount) or `h.ActivityLazy` (mount on first show) so hidden panels toggle `hidden` and `inert` (Strict CSP safe, no inline styles) without destroying signals.
 4. **Intercept contextual modals**: Mark detail routes with `router.AsModalFrom(parentPatterns...)` so in-app navigation from the list opens a modal overlay while hard reloads render the standalone page.
 5. **Define route boundary slots**: Attach `router.WithLoadingSlot`, `router.WithErrorSlot`, and `router.WithNotFoundSlot` as `router.RouteOption`s for predictable pending, failure, and missing-resource UX.
-6. **Measure real navigation latency**: Read `router.LastNavTiming(rc, t)` (or `router.NavHistory(rc)`) in tests, telemetry, or diagnostics to inspect `TotalMs`, `CodeLoadMs`, `DataLoadMs`, `RenderMs`, `PrefetchHit`, and `Bottleneck`.
+6. **Measure real navigation latency**: Read `rc.NavTiming(t)` (or `router.NavHistory(rc)`) in tests, telemetry, or diagnostics to inspect `TotalMs`, `CodeLoadMs`, `DataLoadMs`, `RenderMs`, `PrefetchHit`, and `Bottleneck`.
 
 ## Before / after
 
@@ -36,8 +36,8 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/router"
 )
 
-func navBefore(listPage router.Handler, itemPage router.Handler) *router.Mux {
-	mux := router.NewMux()
+func navBefore(listPage router.PageFunc, itemPage router.PageFunc) *router.Mux {
+	mux := router.New()
 	mux.Handle("/items", listPage)
 	mux.Handle("/items/{id}", itemPage)
 	return mux
@@ -62,13 +62,13 @@ import (
 )
 
 func navAfter(
-	listPage router.Handler,
-	itemPage router.Handler,
+	listPage router.PageFunc,
+	itemPage router.PageFunc,
 	loadingView func(context.Context) h.Node,
 	errorView func(context.Context, error) h.Node,
 	notFoundView func(context.Context) h.Node,
 ) *router.Mux {
-	mux := router.NewMux(
+	mux := router.New(
 		router.WithKeepAliveCache(
 			router.KeepAliveInclude("/items", "/dashboard"),
 			router.KeepAliveExclude("/checkout/**"),
@@ -117,7 +117,7 @@ func tabbedWorkspace(
 }
 
 func lastNavSummary(rc *router.Context, t *rx.Track) (float64, string) {
-	timing := router.LastNavTiming(rc, t)
+	timing := rc.NavTiming(t)
 	return timing.TotalMs, timing.Bottleneck
 }
 ```

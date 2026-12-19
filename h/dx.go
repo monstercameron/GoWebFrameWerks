@@ -9,21 +9,6 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-// Text binds a reactive string getter directly to a single DOM Text node.
-// Shorthand for h.BindText(fn).
-func Text(fn func(*rx.Track) string) Node {
-	return BindText(fn)
-}
-
-// FieldText projects a field from a reactive rx.Read[T] directly into a
-// reactive text node without func(t *rx.Track) string boilerplate.
-func FieldText[T any](r rx.Read[T], get func(T) string) Node {
-	if r == nil || get == nil {
-		return None()
-	}
-	return BindText(rx.MapRead(r, get))
-}
-
 // ForEach renders a keyed list using LIS minimal DOM moves without requiring
 // an unused index rx.Read[int] parameter in the row renderer.
 func ForEach[K comparable, T any](list *rx.KeyedList[K, T], render func(ctx context.Context, item rx.Read[T]) Node) Node {
@@ -35,10 +20,10 @@ func ForEach[K comparable, T any](list *rx.KeyedList[K, T], render func(ctx cont
 	})
 }
 
-// Each renders a plain reactive slice without requiring a key function, index
+// ForValues renders a plain reactive slice without requiring a key function, index
 // parameter, or rx.Read wrapper. Generation-scoped keys ensure changed elements
 // re-render cleanly when the slice updates.
-func Each[T any](items rx.Getter[[]T], render func(ctx context.Context, item T) Node) Node {
+func ForValues[T any](items rx.Getter[[]T], render func(ctx context.Context, item T) Node) Node {
 	if items == nil || render == nil {
 		return None()
 	}
@@ -62,49 +47,6 @@ func Each[T any](items rx.Getter[[]T], render func(ctx context.Context, item T) 
 	}
 }
 
-// TextOf binds a reactive rx.Read[string] (such as *rx.Signal[string],
-// *rx.Memo[string], or a KeyedList row field reader) directly as a text node
-// without writing a manual func(t *rx.Track) string closure.
-func TextOf(src rx.Read[string]) Node {
-	if src == nil {
-		return None()
-	}
-	return BindText(src.Get)
-}
-
-// IntOf binds a reactive rx.Read[int] directly as a text node without
-// allocating a manual strconv.Itoa getter closure.
-func IntOf(src rx.Read[int]) Node {
-	if src == nil {
-		return None()
-	}
-	return BindInt(src.Get)
-}
-
-// TextMap derives a reactive text node from any rx.Read[T] via fn (for example
-// h.TextMap(taskItem, func(tk Task) string { return tk.Title })).
-func TextMap[T any](src rx.Read[T], fn func(T) string) Node {
-	if src == nil || fn == nil {
-		return None()
-	}
-	return BindText(rx.MapRead(src, fn))
-}
-
-// Show conditionally mounts then(ctx) whenever cond(t) is true. Shorthand
-// companion to h.If(cond, then).
-func Show(cond rx.Getter[bool], then func(context.Context) Node) Node {
-	return If(cond, then)
-}
-
-// ShowSignal conditionally mounts then(ctx) whenever src.Get(t) is true
-// (for example h.ShowSignal(dialog.Open(), func(ctx context.Context) h.Node { ... })).
-func ShowSignal(src rx.Read[bool], then func(context.Context) Node) Node {
-	if src == nil {
-		return None()
-	}
-	return If(src.Get, then)
-}
-
 // Zero-argument event shorthand helpers.
 //
 // Event naming convention in package h:
@@ -125,25 +67,27 @@ func Click(fn func()) Item {
 }
 
 // DblClick attaches a zero-argument dblclick event listener shorthand.
-// Use h.OnDblClick(func(Event), ...) when you need the Event.
+// Use h.OnDblClick(func(Event), opts...) when you need the Event or an
+// EventOption.
 // It returns nil if fn is nil.
-func DblClick(fn func(), opts ...EventOption) Item {
+func DblClick(fn func()) Item {
 	if fn == nil {
 		return nil
 	}
-	return buildEventHandler("dblclick", func(Event) { fn() }, false, opts)
+	return buildEventHandler("dblclick", func(Event) { fn() }, false, nil)
 }
 
 // RightClick attaches a zero-argument contextmenu event listener shorthand
 // that calls preventDefault() automatically to suppress the native browser
-// context menu unless AllowDefault() is passed.
-// Use h.OnRightClick(func(Event), ...) when you need the Event.
+// context menu.
+// Use h.OnRightClick(func(Event), opts...) when you need the Event or an
+// EventOption such as AllowDefault().
 // It returns nil if fn is nil.
-func RightClick(fn func(), opts ...EventOption) Item {
+func RightClick(fn func()) Item {
 	if fn == nil {
 		return nil
 	}
-	return buildEventHandler("contextmenu", func(Event) { fn() }, true, opts)
+	return buildEventHandler("contextmenu", func(Event) { fn() }, true, nil)
 }
 
 // Submit attaches a zero-argument form submit event listener shorthand that

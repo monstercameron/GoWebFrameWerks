@@ -109,13 +109,13 @@ func TestTypedRouteLifecycleAndNavigation(t *testing.T) {
 		t.Fatalf("got %q, want err:invalid id: abc", got)
 	}
 
-	// Bind live router and exercise Go, Replace, Link, ParseParams, ParamsSignal, ParamsResultSignal.
+	// Bind live router and exercise Go, Replace, Link, ParseParams, BindParams, BindParamsResult.
 	rc := m.Bind(ctx, "/home", nil)
 	rCtx := router.WithContext(ctx, rc)
 	rc.Navigate("/home", router.WithReplace())
 
-	paramsSig := userRoute.ParamsSignal(rCtx)
-	resSig := userRoute.ParamsResultSignal(rCtx)
+	paramsSig := userRoute.BindParams(rCtx)
+	resSig := userRoute.BindParamsResult(rCtx)
 
 	var observedIDs []int
 	rx.WatchSync(ctx, func(tr *rx.Track) {
@@ -138,7 +138,7 @@ func TestTypedRouteLifecycleAndNavigation(t *testing.T) {
 		t.Fatalf("ParseParams = (%+v, %v), want (10, nil)", parsed, err)
 	}
 	if got := observedIDs[len(observedIDs)-1]; got != 10 {
-		t.Fatalf("ParamsSignal did not update on Go: observedIDs=%v", observedIDs)
+		t.Fatalf("BindParams did not update on Go: observedIDs=%v", observedIDs)
 	}
 
 	// Replace replaces /users/10 with /users/20 so Back returns to /home.
@@ -147,7 +147,7 @@ func TestTypedRouteLifecycleAndNavigation(t *testing.T) {
 		t.Fatalf("after Replace: path=%q, want /users/20", rc.Path(rx.Untracked()))
 	}
 	if got := paramsSig(rx.Untracked()).ID; got != 20 {
-		t.Fatalf("ParamsSignal after Replace = %d, want 20", got)
+		t.Fatalf("BindParams after Replace = %d, want 20", got)
 	}
 	rc.Back()
 	if rc.Path(rx.Untracked()) != "/home" {
@@ -179,7 +179,7 @@ func TestTypedRouteLifecycleAndNavigation(t *testing.T) {
 	if _, err := userRoute.ParseParams(context.Background()); err == nil {
 		t.Fatal("expected ParseParams error without router context")
 	}
-	if got := userRoute.ParamsSignal(context.Background())(rx.Untracked()); got.ID != 0 {
+	if got := userRoute.BindParams(context.Background())(rx.Untracked()); got.ID != 0 {
 		t.Fatalf("expected zero value without context, got %+v", got)
 	}
 	bare := router.NewTypedRoute[struct{}]("/static", nil, nil)
@@ -341,11 +341,11 @@ func TestPrefetchDeduplicationCacheAndIntent(t *testing.T) {
 
 	postLoader := func(_ context.Context, rc *router.Context) (string, error) {
 		n := loaderCalls.Add(1)
-		if rc.PathValue("id") == "slow" && n == 1 {
+		if rc.PeekPathValue("id") == "slow" && n == 1 {
 			loaderEntered <- struct{}{}
 			<-releaseLoader
 		}
-		return "post-" + rc.PathValue("id") + ":" + rc.Query("v"), nil
+		return "post-" + rc.PeekPathValue("id") + ":" + rc.PeekQuery("v"), nil
 	}
 
 	m.Handle("/home", func(context.Context, *router.Context) h.Node { return h.T("home") })

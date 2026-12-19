@@ -517,22 +517,22 @@ func TestNativeClientHooks(t *testing.T) {
 	}
 	ctrl.SetDenied(false)
 
-	// Subscribe -> GetSubscription -> Unsubscribe lifecycle.
+	// Subscribe -> Subscription -> Unsubscribe lifecycle.
 	sub, err := Subscribe(ctx, keys.PublicKey)
 	if err != nil || sub == nil || sub.Endpoint == "" || sub.P256DH == "" || sub.Auth == "" {
 		t.Fatalf("Subscribe failed: sub=%+v err=%v", sub, err)
 	}
-	got, err := GetSubscription(ctx)
+	got, err := Subscription(ctx)
 	if err != nil || got == nil || got.Endpoint != sub.Endpoint {
-		t.Fatalf("GetSubscription got (%+v, %v), want %+v", got, err, sub)
+		t.Fatalf("Subscription got (%+v, %v), want %+v", got, err, sub)
 	}
 	ok, err := Unsubscribe(ctx)
 	if err != nil || !ok {
 		t.Fatalf("Unsubscribe got (%v, %v), want (true, nil)", ok, err)
 	}
-	gotAfter, err := GetSubscription(ctx)
+	gotAfter, err := Subscription(ctx)
 	if err != nil || gotAfter != nil {
-		t.Fatalf("GetSubscription after Unsubscribe got (%+v, %v), want (nil, nil)", gotAfter, err)
+		t.Fatalf("Subscription after Unsubscribe got (%+v, %v), want (nil, nil)", gotAfter, err)
 	}
 	ok2, err := Unsubscribe(ctx)
 	if err != nil || ok2 {

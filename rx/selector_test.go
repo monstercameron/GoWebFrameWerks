@@ -23,13 +23,13 @@ func TestSelectorO1Fanout(t *testing.T) {
 		idx := i
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			runs[idx]++
-			active[idx] = sel.Is(tr, id)
+			active[idx] = sel.IsSelected(tr, id)
 		})
 	}
 
 	// Selecting row 501 must re-run ONLY row 501 (1 watcher out of 1,000).
 	selected.Set(501)
-	if !active[500] || !sel.Peek(501) {
+	if !active[500] || !sel.PeekSelected(501) {
 		t.Fatal("row 501 not active after select")
 	}
 	totalExtra := 0
@@ -64,7 +64,7 @@ func BenchmarkSelector1000Mount(b *testing.B) {
 		for i := 0; i < 1000; i++ {
 			id := i + 1
 			rx.WatchSync(ctx, func(tr *rx.Track) {
-				sink = sel.Is(tr, id)
+				sink = sel.IsSelected(tr, id)
 			})
 		}
 		_ = sink

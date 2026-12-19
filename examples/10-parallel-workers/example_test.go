@@ -143,7 +143,7 @@ func TestSyncListFeedsKeyedList(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("got %d rows, want 4", len(rows))
 	}
-	if w0, ok := dst.PeekKey("worker-0"); !ok || w0.JobsDone != 2 || w0.Primes <= 0 {
+	if w0, ok := dst.Peek("worker-0"); !ok || w0.JobsDone != 2 || w0.Primes <= 0 {
 		t.Fatalf("got worker-0=%+v (ok=%v), want JobsDone=2 and Primes>0", w0, ok)
 	}
 

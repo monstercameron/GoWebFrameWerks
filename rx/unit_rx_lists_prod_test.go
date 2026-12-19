@@ -24,8 +24,8 @@ func TestReconcileProductionDuplicateKeys(t *testing.T) {
 			t.Fatalf("stats got %+v, want Inserted=2", stats)
 		}
 		assertKeyedListInvariants(t, l, rxListRowKey, []string{"a", "b"})
-		if got, _ := l.PeekKey("a"); got.Val != 99 {
-			t.Fatalf("PeekKey(a).Val got %d, want 99", got.Val)
+		if got, _ := l.Peek("a"); got.Val != 99 {
+			t.Fatalf("Peek(a).Val got %d, want 99", got.Val)
 		}
 	})
 
@@ -45,8 +45,8 @@ func TestReconcileProductionDuplicateKeys(t *testing.T) {
 			t.Fatalf("stats got %+v, want Updated=2 Removed=1 Reordered=true", stats)
 		}
 		assertKeyedListInvariants(t, l, rxListRowKey, []string{"b", "a"})
-		if got, _ := l.PeekKey("b"); got.Val != 20 {
-			t.Fatalf("PeekKey(b).Val got %d, want 20", got.Val)
+		if got, _ := l.Peek("b"); got.Val != 20 {
+			t.Fatalf("Peek(b).Val got %d, want 20", got.Val)
 		}
 	})
 
@@ -61,7 +61,7 @@ func TestReconcileProductionDuplicateKeys(t *testing.T) {
 		}, rxListRowKey)
 		aRuns := 0
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			_, _ = l.GetKey(tr, "a")
+			_, _ = l.Get(tr, "a")
 			aRuns++
 		})
 
@@ -80,11 +80,11 @@ func TestReconcileProductionDuplicateKeys(t *testing.T) {
 			t.Fatalf("reverted key a notified watcher: runs got %d, want 1", aRuns)
 		}
 		assertKeyedListInvariants(t, l, rxListRowKey, []string{"a", "c", "b"})
-		if got, _ := l.PeekKey("c"); got.Val != 30 {
-			t.Fatalf("PeekKey(c).Val got %d, want 30", got.Val)
+		if got, _ := l.Peek("c"); got.Val != 30 {
+			t.Fatalf("Peek(c).Val got %d, want 30", got.Val)
 		}
-		if got, _ := l.PeekKey("b"); got.Val != 200 {
-			t.Fatalf("PeekKey(b).Val got %d, want 200", got.Val)
+		if got, _ := l.Peek("b"); got.Val != 200 {
+			t.Fatalf("Peek(b).Val got %d, want 200", got.Val)
 		}
 	})
 }
@@ -97,7 +97,7 @@ func TestKeyedListMutationsProductionDuplicates(t *testing.T) {
 		{Key: "a", Val: 2},
 	}, rxListRowKey)
 	assertKeyedListInvariants(t, l, rxListRowKey, []string{"a"})
-	if got, _ := l.PeekKey("a"); got.Val != 2 {
+	if got, _ := l.Peek("a"); got.Val != 2 {
 		t.Fatalf("initial dup last-wins got %d, want 2", got.Val)
 	}
 
@@ -105,10 +105,10 @@ func TestKeyedListMutationsProductionDuplicates(t *testing.T) {
 	l.InsertAt(1, rxListRow{Key: "a", Val: 7})
 	l.Append(rxListRow{Key: "a", Val: 6}, rxListRow{Key: "y", Val: 5}, rxListRow{Key: "y", Val: 4})
 	assertKeyedListInvariants(t, l, rxListRowKey, []string{"z", "a", "y"})
-	if got, _ := l.PeekKey("z"); got.Val != 0 {
+	if got, _ := l.Peek("z"); got.Val != 0 {
 		t.Fatalf("Prepend dup changed z: got %d, want 0", got.Val)
 	}
-	if got, _ := l.PeekKey("y"); got.Val != 5 {
+	if got, _ := l.Peek("y"); got.Val != 5 {
 		t.Fatalf("Append dup changed y: got %d, want 5", got.Val)
 	}
 }

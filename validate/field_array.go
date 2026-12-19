@@ -30,26 +30,22 @@ func NewFieldArray[T any](initial []T, schema *Schema[T]) *FieldArray[T] {
 }
 
 // Items returns a reactive Getter[[]T] yielding the current items slice.
-func (fa *FieldArray[T]) Items() rx.Getter[[]T] {
+func (fa *FieldArray[T]) Items(t *rx.Track) []T {
 	if fa == nil {
-		return func(*rx.Track) []T { return nil }
+		return nil
 	}
-	return func(t *rx.Track) []T {
-		cur := fa.items.Get(t)
-		cp := make([]T, len(cur))
-		copy(cp, cur)
-		return cp
-	}
+	cur := fa.items.Get(t)
+	cp := make([]T, len(cur))
+	copy(cp, cur)
+	return cp
 }
 
-// Len returns a reactive Getter[int] yielding the current number of items.
-func (fa *FieldArray[T]) Len() rx.Getter[int] {
+// Len returns the current number of items.
+func (fa *FieldArray[T]) Len(t *rx.Track) int {
 	if fa == nil {
-		return func(*rx.Track) int { return 0 }
+		return 0
 	}
-	return func(t *rx.Track) int {
-		return len(fa.items.Get(t))
-	}
+	return len(fa.items.Get(t))
 }
 
 // Append adds item to the end of the array.
@@ -191,48 +187,44 @@ func (fa *FieldArray[T]) Update(idx int, fn func(*T)) {
 
 // Errors returns a reactive Getter[[]Errors] yielding per-item validation errors
 // from the most recent ValidateAll call.
-func (fa *FieldArray[T]) Errors() rx.Getter[[]Errors] {
+func (fa *FieldArray[T]) Errors(t *rx.Track) []Errors {
 	if fa == nil {
-		return func(*rx.Track) []Errors { return nil }
+		return nil
 	}
-	return func(t *rx.Track) []Errors {
-		cur := fa.errs.Get(t)
-		cp := make([]Errors, len(cur))
-		for i, e := range cur {
-			if len(e) > 0 {
-				m := make(Errors, len(e))
-				for k, v := range e {
-					m[k] = v
-				}
-				cp[i] = m
+	cur := fa.errs.Get(t)
+	cp := make([]Errors, len(cur))
+	for i, e := range cur {
+		if len(e) > 0 {
+			m := make(Errors, len(e))
+			for k, v := range e {
+				m[k] = v
 			}
+			cp[i] = m
 		}
-		return cp
 	}
+	return cp
 }
 
-// ItemError returns a reactive Getter[Errors] yielding validation errors for
+// ItemError returns validation errors for
 // the item at idx (or nil if out of bounds or valid).
-func (fa *FieldArray[T]) ItemError(idx int) rx.Getter[Errors] {
+func (fa *FieldArray[T]) ItemError(t *rx.Track, idx int) Errors {
 	if fa == nil || idx < 0 {
-		return func(*rx.Track) Errors { return nil }
+		return nil
 	}
-	return func(t *rx.Track) Errors {
-		cur := fa.errs.Get(t)
-		if idx >= len(cur) || len(cur[idx]) == 0 {
-			return nil
-		}
-		m := make(Errors, len(cur[idx]))
-		for k, v := range cur[idx] {
-			m[k] = v
-		}
-		return m
+	cur := fa.errs.Get(t)
+	if idx >= len(cur) || len(cur[idx]) == 0 {
+		return nil
 	}
+	m := make(Errors, len(cur[idx]))
+	for k, v := range cur[idx] {
+		m[k] = v
+	}
+	return m
 }
 
-// Valid returns a reactive Getter[bool] reporting whether all items passed the
+// validGetter returns a reactive Getter[bool] reporting whether all items passed the
 // most recent ValidateAll check.
-func (fa *FieldArray[T]) Valid() rx.Getter[bool] {
+func (fa *FieldArray[T]) validGetter() rx.Getter[bool] {
 	if fa == nil {
 		return func(*rx.Track) bool { return true }
 	}

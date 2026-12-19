@@ -169,7 +169,7 @@ func trySetExistingRow[K comparable, T any](list *rx.KeyedList[K, T], idx int, i
 			panic(r)
 		}
 	}()
-	return list.Set(idx, item)
+	return list.SetAt(idx, item)
 }
 
 // SyncList consumes ListDelta messages from deltas and applies them live into list

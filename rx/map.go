@@ -8,6 +8,10 @@ import "context"
 // change. If ctx has no active Owner, Map falls back to a direct reactive
 // closure calling fn(src(t)). If src or fn is nil, the returned getter yields
 // the zero value of B.
+//
+// Map is the memoised variant of View: prefer it when fn is expensive or many
+// bindings subscribe to the result. For a cheap projection (one field, a
+// comparison, a formatter) use View, which needs no context.
 func Map[A, B any](ctx context.Context, src Getter[A], fn func(A) B) Getter[B] {
 	return MapEqual(ctx, src, nil, fn)
 }

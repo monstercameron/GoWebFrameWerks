@@ -72,7 +72,7 @@ func (l *KeyedList[K, T]) OrderVersion(t *Track) uint64 {
 
 // ContentVersion reads the list's content version and subscribes t to both
 // structural changes (insert/remove/move/replace) and in-place row value updates
-// without copying the list. Prefer ContentVersion(t) + At/PeekLen/PeekKey over
+// without copying the list. Prefer ContentVersion(t) + At/PeekLen/Peek over
 // All(t) when watching large lists.
 func (l *KeyedList[K, T]) ContentVersion(t *Track) uint64 {
 	return l.contentSig.Get(t)
@@ -135,7 +135,7 @@ func (l *KeyedList[K, T]) At(t *Track, idx int) (T, bool) {
 }
 
 // PeekAt returns the item at idx without tracking dependencies (untracked
-// counterpart to At, symmetric with PeekKey/GetKey and PeekLen/Len).
+// counterpart to At, symmetric with Peek/Get and PeekLen/Len).
 func (l *KeyedList[K, T]) PeekAt(idx int) (T, bool) {
 	l.mu.RLock()
 	if idx < 0 || idx >= len(l.rows) {
@@ -148,8 +148,8 @@ func (l *KeyedList[K, T]) PeekAt(idx int) (T, bool) {
 	return v, true
 }
 
-// GetKey returns the item for key k and subscribes t to that row's value.
-func (l *KeyedList[K, T]) GetKey(t *Track, k K) (T, bool) {
+// Get returns the item for key k and subscribes t to that row's value.
+func (l *KeyedList[K, T]) Get(t *Track, k K) (T, bool) {
 	l.mu.RLock()
 	idx, ok := l.byKey[k]
 	if !ok {
@@ -175,8 +175,8 @@ func (l *KeyedList[K, T]) GetKey(t *Track, k K) (T, bool) {
 	return r.val.Get(t), true
 }
 
-// PeekKey returns the item for key k without tracking dependencies.
-func (l *KeyedList[K, T]) PeekKey(k K) (T, bool) {
+// Peek returns the item for key k without tracking dependencies.
+func (l *KeyedList[K, T]) Peek(k K) (T, bool) {
 	l.mu.RLock()
 	idx, ok := l.byKey[k]
 	if !ok {

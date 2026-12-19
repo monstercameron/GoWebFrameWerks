@@ -110,7 +110,7 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 				defer writesMu.Unlock()
 				return append([]string(nil), writesRaw...)
 			}
-			bv, ch, mh := unitExtractBindParts(t, h.BindValueToWith(
+			bv, ch, mh := unitExtractBindParts(t, h.BindValueFnWith(
 				nil,
 				func(v string) {
 					writesMu.Lock()
@@ -168,7 +168,7 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, owner := rx.NewRootContext(context.Background())
 			var calls atomic.Int32
-			bv, _, mh := unitExtractBindParts(t, h.BindValueToWith(
+			bv, _, mh := unitExtractBindParts(t, h.BindValueFnWith(
 				nil,
 				func(string) {
 					calls.Add(1)

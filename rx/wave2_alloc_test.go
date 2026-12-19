@@ -407,7 +407,7 @@ func TestWave2AllocCeilings(t *testing.T) {
 				for k := range 100 {
 					key := k
 					rx.WatchSync(ctx, func(tr *rx.Track) {
-						allocBoolSink = sel.Is(tr, key)
+						allocBoolSink = sel.IsSelected(tr, key)
 					})
 				}
 				n := 0
@@ -718,7 +718,7 @@ func BenchmarkWave2SelectorSwitch(b *testing.B) {
 	for k := range 100 {
 		key := k
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			allocBoolSink = sel.Is(tr, key)
+			allocBoolSink = sel.IsSelected(tr, key)
 		})
 	}
 	n := 0

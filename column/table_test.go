@@ -110,9 +110,9 @@ func TestColumnsAndSwapRemove(t *testing.T) {
 		scores.Set(i, float64(i)*0.5)
 		done.Set(i, i == 0 || i == 63 || i == 64 || i == 65 || i == 127 || i == 128 || i == 129)
 		if i%2 == 0 {
-			status.SetString(i, "open")
+			status.Set(i, "open")
 		} else {
-			status.SetString(i, "done")
+			status.Set(i, "done")
 		}
 	}
 
@@ -139,8 +139,8 @@ func TestColumnsAndSwapRemove(t *testing.T) {
 	if tbl.PeekLen() != n-1 {
 		t.Fatalf("PeekLen after SwapRemove(1) = %d, want %d", tbl.PeekLen(), n-1)
 	}
-	if ids.Get(1) != 1290 || scores.Get(1) != 64.5 || !done.Get(1) || status.GetString(1) != "done" {
-		t.Fatalf("row 1 after SwapRemove = (%d, %v, %v, %q)", ids.Get(1), scores.Get(1), done.Get(1), status.GetString(1))
+	if ids.Get(1) != 1290 || scores.Get(1) != 64.5 || !done.Get(1) || status.Get(1) != "done" {
+		t.Fatalf("row 1 after SwapRemove = (%d, %v, %v, %q)", ids.Get(1), scores.Get(1), done.Get(1), status.Get(1))
 	}
 
 	// SwapRemove last row.
@@ -151,8 +151,8 @@ func TestColumnsAndSwapRemove(t *testing.T) {
 
 	// Re-appending must start zero-initialized, not carrying stale swapped values.
 	r := tbl.AppendRow()
-	if ids.Get(r) != 0 || scores.Get(r) != 0 || done.Get(r) || status.GetID(r) != 0 || status.GetString(r) != "" {
-		t.Fatalf("re-appended row %d not zeroed: (%d, %v, %v, %d)", r, ids.Get(r), scores.Get(r), done.Get(r), status.GetID(r))
+	if ids.Get(r) != 0 || scores.Get(r) != 0 || done.Get(r) || status.ID(r) != 0 || status.Get(r) != "" {
+		t.Fatalf("re-appended row %d not zeroed: (%d, %v, %v, %d)", r, ids.Get(r), scores.Get(r), done.Get(r), status.ID(r))
 	}
 
 	// SetID accepts valid IDs and ignores invalid ones.
@@ -161,12 +161,12 @@ func TestColumnsAndSwapRemove(t *testing.T) {
 		t.Fatal("missing interned \"open\"")
 	}
 	status.SetID(r, openID)
-	if status.GetString(r) != "open" {
-		t.Fatalf("SetID failed: got %q, want \"open\"", status.GetString(r))
+	if status.Get(r) != "open" {
+		t.Fatalf("SetID failed: got %q, want \"open\"", status.Get(r))
 	}
 	status.SetID(r, 99999)
-	if status.GetString(r) != "open" {
-		t.Fatalf("invalid SetID overwrote value: got %q", status.GetString(r))
+	if status.Get(r) != "open" {
+		t.Fatalf("invalid SetID overwrote value: got %q", status.Get(r))
 	}
 
 	// Reserve expands capacity without changing length.
@@ -301,7 +301,7 @@ func TestFilterSortAndSum(t *testing.T) {
 		ids.Set(i, r.id)
 		scores.Set(i, r.score)
 		active.Set(i, r.active)
-		status.SetString(i, r.status)
+		status.Set(i, r.status)
 	}
 
 	// Pre-sized dst guarantees zero heap allocations during FilterIndices.
@@ -351,14 +351,14 @@ func TestFilterSortAndSum(t *testing.T) {
 	SortIndicesByDict(status, dst, true)
 	gotDictAsc := make([]string, len(dst))
 	for i, idx := range dst {
-		gotDictAsc[i] = status.GetString(idx)
+		gotDictAsc[i] = status.Get(idx)
 	}
 	wantDictAsc := []string{"alpha", "blocked", "todo", "todo"}
 	if !slices.Equal(gotDictAsc, wantDictAsc) {
 		t.Fatalf("SortIndicesByDict(asc) = %v, want %v", gotDictAsc, wantDictAsc)
 	}
 	SortIndicesByDict(status, dst, false)
-	if status.GetString(dst[0]) != "todo" || status.GetString(dst[3]) != "alpha" {
+	if status.Get(dst[0]) != "todo" || status.Get(dst[3]) != "alpha" {
 		t.Fatalf("SortIndicesByDict(desc) unexpected order: %v", dst)
 	}
 }
@@ -395,11 +395,11 @@ func TestNilAndOutOfBoundsSafety(t *testing.T) {
 		t.Fatal("nil BoolCol unsafe")
 	}
 	bc.Set(0, true)
-	if dc.Name() != "" || dc.Len() != 0 || dc.GetID(0) != 0 || dc.GetString(0) != "" || dc.Pool() != nil {
+	if dc.Name() != "" || dc.Len() != 0 || dc.ID(0) != 0 || dc.Get(0) != "" || dc.Pool() != nil {
 		t.Fatal("nil DictCol unsafe")
 	}
 	dc.SetID(0, 1)
-	dc.SetString(0, "x")
+	dc.Set(0, "x")
 
 	if got := FilterIndices(nil, []int{1, 2}, func(int) bool { return true }); len(got) != 0 {
 		t.Fatalf("FilterIndices(nil) = %v, want empty", got)
@@ -421,7 +421,7 @@ func TestNilAndOutOfBoundsSafety(t *testing.T) {
 	if ric.Get(-1) != 0 || ric.Get(1) != 0 || rfc.Get(-1) != 0 || rfc.Get(1) != 0 {
 		t.Fatal("out-of-bounds numeric Get should return 0")
 	}
-	if rbc.Get(-1) || rbc.Get(1) || rdc.GetID(-1) != 0 || rdc.GetID(1) != 0 || rdc.GetString(-1) != "" || rdc.GetString(1) != "" {
+	if rbc.Get(-1) || rbc.Get(1) || rdc.ID(-1) != 0 || rdc.ID(1) != 0 || rdc.Get(-1) != "" || rdc.Get(1) != "" {
 		t.Fatal("out-of-bounds bool/dict Get should return zero values")
 	}
 	ric.Set(-1, 9)
@@ -430,8 +430,8 @@ func TestNilAndOutOfBoundsSafety(t *testing.T) {
 	rfc.Set(1, 9)
 	rbc.Set(-1, true)
 	rbc.Set(1, true)
-	rdc.SetString(-1, "x")
-	rdc.SetString(1, "x")
+	rdc.Set(-1, "x")
+	rdc.Set(1, "x")
 	realTbl.SwapRemove(-1)
 	realTbl.SwapRemove(1)
 	if realTbl.PeekLen() != 1 {
@@ -512,9 +512,9 @@ func TestColumnTable100kMemorySavings(t *testing.T) {
 			prioCol.Set(i, int64(i%5))
 			scoreCol.Set(i, float64(i)*0.125)
 			doneCol.Set(i, i%3 == 0)
-			statusCol.SetString(i, strings.Clone(taskStatuses[i%len(taskStatuses)]))
-			catCol.SetString(i, strings.Clone(taskCategories[i%len(taskCategories)]))
-			assigneeCol.SetString(i, strings.Clone(taskAssignees[i%len(taskAssignees)]))
+			statusCol.Set(i, strings.Clone(taskStatuses[i%len(taskStatuses)]))
+			catCol.Set(i, strings.Clone(taskCategories[i%len(taskCategories)]))
+			assigneeCol.Set(i, strings.Clone(taskAssignees[i%len(taskAssignees)]))
 		}
 	})
 	afterCol := heapAlloc()
@@ -557,9 +557,9 @@ func BenchmarkColumnTable100kFilterSort(b *testing.B) {
 			prioCol.Set(i, int64((i*37)%5))
 			scoreCol.Set(i, float64((i*17)%1000)*0.25)
 			doneCol.Set(i, i%3 == 0)
-			statusCol.SetString(i, taskStatuses[i%len(taskStatuses)])
-			catCol.SetString(i, taskCategories[i%len(taskCategories)])
-			assigneeCol.SetString(i, taskAssignees[i%len(taskAssignees)])
+			statusCol.Set(i, taskStatuses[i%len(taskStatuses)])
+			catCol.Set(i, taskCategories[i%len(taskCategories)])
+			assigneeCol.Set(i, taskAssignees[i%len(taskAssignees)])
 		}
 	})
 
@@ -570,7 +570,7 @@ func BenchmarkColumnTable100kFilterSort(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		dst = FilterIndices(tbl, dst, func(row int) bool {
-			return !doneCol.Get(row) && statusCol.GetID(row) == activeID
+			return !doneCol.Get(row) && statusCol.ID(row) == activeID
 		})
 		SortIndicesByFloat(scoreCol, dst, false)
 	}

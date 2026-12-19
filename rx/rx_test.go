@@ -146,8 +146,8 @@ func TestSignalAndEquality(t *testing.T) {
 	defer root.Dispose()
 
 	c := rx.Const(42)
-	if c.Get(rx.Untracked()) != 42 || c.Peek() != 42 {
-		t.Fatalf("Const got (%d, %d), want (42, 42)", c.Get(rx.Untracked()), c.Peek())
+	if c(rx.Untracked()) != 42 || c(rx.Untracked()) != 42 {
+		t.Fatalf("Const got (%d, %d), want (42, 42)", c(rx.Untracked()), c(rx.Untracked()))
 	}
 
 	sig := rx.New(10)

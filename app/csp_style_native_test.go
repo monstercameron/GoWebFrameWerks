@@ -72,7 +72,7 @@ func TestNoInlineStyleAttrInSSRAndFastHTML(t *testing.T) {
 						Height:         css.Px(480),
 					},
 					func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
-						return h.Div(h.BindText(func(tr *rx.Track) string {
+						return h.Div(h.Text(func(tr *rx.Track) string {
 							return "Row " + strconv.Itoa(item.Get(tr))
 						}))
 					},
@@ -155,7 +155,7 @@ func TestVirtualListFullDocumentSSRNoInlineStyle(t *testing.T) {
 				Height:         css.Px(480),
 			},
 			func(_ context.Context, item rx.Read[int], _ rx.Read[int]) h.Node {
-				return h.Div(h.BindText(func(tr *rx.Track) string {
+				return h.Div(h.Text(func(tr *rx.Track) string {
 					return "Item " + strconv.Itoa(item.Get(tr))
 				}))
 			},

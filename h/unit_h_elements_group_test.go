@@ -217,7 +217,7 @@ func TestUnitDXDblClickAndRightClick(t *testing.T) {
 	}
 
 	var dblCount, rightCount int
-	dbl := h.DblClick(func() { dblCount++ }, h.Stop()).(view.EventHandler)
+	dbl := h.OnDblClick(func(h.Event) { dblCount++ }, h.Stop()).(view.EventHandler)
 	if dbl.Event != "dblclick" || dbl.Prevent || !dbl.Stop {
 		t.Fatalf("DblClick handler mismatch: %+v", dbl)
 	}
@@ -235,7 +235,7 @@ func TestUnitDXDblClickAndRightClick(t *testing.T) {
 		t.Fatalf("rightCount = %d, want 1", rightCount)
 	}
 
-	rcAllow := h.RightClick(func() { rightCount++ }, h.AllowDefault(), h.Stop()).(view.EventHandler)
+	rcAllow := h.OnRightClick(func(h.Event) { rightCount++ }, h.AllowDefault(), h.Stop()).(view.EventHandler)
 	if rcAllow.Prevent || !rcAllow.Stop {
 		t.Fatalf("RightClick with AllowDefault+Stop mismatch: %+v", rcAllow)
 	}

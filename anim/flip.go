@@ -79,7 +79,7 @@ func (st *flipState) initMotion(rowCtx context.Context) {
 		if o, ok := rx.OwnerFromContext(watchCtx); ok && !o.Disposed() {
 			pref := MotionPreference(watchCtx)
 			rx.WatchSync(watchCtx, func(t *rx.Track) {
-				reduced := pref.Get(t)
+				reduced := pref(t)
 				st.mu.Lock()
 				st.reduced = reduced
 				st.mu.Unlock()

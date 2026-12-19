@@ -50,6 +50,10 @@ GoWebFrameWerks is in its **`v1.0.x` / `v1.1.x` stabilization phase**:
    - Never be silently removed in a patch release.
 5. **Security Exception:** If an exported behavior creates an exploitable security vulnerability (such as an XSS, CSRF, or open-redirect bypass), GoWebFrameWerks reserves the right to tighten validation in a patch release and disclose the change prominently in [CHANGELOG.md](./CHANGELOG.md) and [SECURITY.md](./SECURITY.md).
 
+### `v1.6.0` Naming Exception
+
+`v1.6.0` renamed and re-shaped about 270 Tier-1 symbols and removed the old spellings without a deprecation window, on the unchanged module path. It is a one-time, deliberate exception to the two rules above ("zero breaking removals in `v1.x`" and the deprecation window), taken by the maintainer to give the surface one naming scheme ([docs/api-naming.md](docs/api-naming.md)) before more code depends on the old names. The frozen snapshot `docs/api-v1-snapshot.json` was regenerated at `v1.6.0`; from that version on the additive-only policy applies again and `apidiff` enforces it against the new baseline. `fw update` migrates application code.
+
 ### `v1.3` Additive Policy Note (`REL-4`)
 
 `v1.3.0` added backwards-compatible convenience helpers directly into existing Tier-1 packages (`rx`, `h`, `app`, `a11y`, `rpc`, `css`) as well as Tier-2 `virtual`. Starting with **`v1.4+`**, GoWebFrameWerks commits to placing **new features in Tier-2 packages or behind `-tags fwexp` (Tier 3) for at least one full minor release cycle** before any promotion into Tier 1 (aligned with PR review policy `ECO-7` in [GOVERNANCE.md](./GOVERNANCE.md)).

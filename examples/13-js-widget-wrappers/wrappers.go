@@ -208,7 +208,7 @@ func ChartWidget(ctx context.Context, cfg ChartConfig) h.Node {
 			return h.Elem("figure",
 				h.Data("fw-ssr-fallback", "chart"),
 				h.Elem("figcaption",
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						p := readProps(props, t)
 						title := p.Title
 						if title == "" {
@@ -219,7 +219,7 @@ func ChartWidget(ctx context.Context, cfg ChartConfig) h.Node {
 				),
 				h.P(
 					h.Aria("label", "Chart data summary"),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return formatChartSummary(readProps(props, t))
 					}),
 				),
@@ -329,7 +329,7 @@ func CodeEditorWidget(ctx context.Context, cfg EditorConfig) h.Node {
 					h.BindAttr("class", func(t *rx.Track) string {
 						return "language-" + editorLangOrDefault(readProps(props, t).Language)
 					}),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return readProps(props, t).Value
 					}),
 				),
@@ -413,7 +413,7 @@ func MapWidget(ctx context.Context, cfg MapConfig) h.Node {
 				h.Role("status"),
 				h.Aria("label", "Map location summary"),
 				h.P(
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return formatMapSummary(readProps(props, t))
 					}),
 				),
@@ -491,7 +491,7 @@ func DataGridWidget(ctx context.Context, cfg GridConfig) h.Node {
 				h.Role("status"),
 				h.Aria("label", "Data grid summary"),
 				h.P(
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return formatGridSummary(readProps(props, t))
 					}),
 				),

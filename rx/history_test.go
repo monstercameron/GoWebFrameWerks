@@ -18,20 +18,20 @@ func TestHistoryBasicPushUndoRedo(t *testing.T) {
 
 	h := rx.NewHistory(ctx, "v0")
 
-	if got := h.Get(); got != "v0" {
+	if got := h.Peek(); got != "v0" {
 		t.Fatalf("initial Get() = %q, want %q", got, "v0")
 	}
 	if got := h.Peek(); got != "v0" {
 		t.Fatalf("initial Peek() = %q, want %q", got, "v0")
 	}
-	if got := h.Current()(rx.Untracked()); got != "v0" {
+	if got := h.Get(rx.Untracked()); got != "v0" {
 		t.Fatalf("initial Current() = %q, want %q", got, "v0")
 	}
-	if h.CanUndo()(rx.Untracked()) || h.UndoLen() != 0 {
-		t.Fatalf("initial CanUndo=%v UndoLen=%d, want false, 0", h.CanUndo()(rx.Untracked()), h.UndoLen())
+	if h.CanUndo(rx.Untracked()) || h.UndoLen() != 0 {
+		t.Fatalf("initial CanUndo=%v UndoLen=%d, want false, 0", h.CanUndo(rx.Untracked()), h.UndoLen())
 	}
-	if h.CanRedo()(rx.Untracked()) || h.RedoLen() != 0 {
-		t.Fatalf("initial CanRedo=%v RedoLen=%d, want false, 0", h.CanRedo()(rx.Untracked()), h.RedoLen())
+	if h.CanRedo(rx.Untracked()) || h.RedoLen() != 0 {
+		t.Fatalf("initial CanRedo=%v RedoLen=%d, want false, 0", h.CanRedo(rx.Untracked()), h.RedoLen())
 	}
 	if h.Undo() {
 		t.Fatalf("Undo() on empty stack = true, want false")
@@ -42,40 +42,40 @@ func TestHistoryBasicPushUndoRedo(t *testing.T) {
 
 	h.Push("v1")
 	h.Push("v2")
-	if got := h.Get(); got != "v2" {
+	if got := h.Peek(); got != "v2" {
 		t.Fatalf("after pushes Get() = %q, want %q", got, "v2")
 	}
 	if h.UndoLen() != 2 || h.RedoLen() != 0 {
 		t.Fatalf("UndoLen=%d RedoLen=%d, want 2, 0", h.UndoLen(), h.RedoLen())
 	}
-	if !h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("CanUndo=%v CanRedo=%v, want true, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if !h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("CanUndo=%v CanRedo=%v, want true, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 
 	if !h.Undo() {
 		t.Fatalf("first Undo() = false, want true")
 	}
-	if got := h.Get(); got != "v1" {
+	if got := h.Peek(); got != "v1" {
 		t.Fatalf("after first Undo Get() = %q, want %q", got, "v1")
 	}
 	if h.UndoLen() != 1 || h.RedoLen() != 1 {
 		t.Fatalf("UndoLen=%d RedoLen=%d, want 1, 1", h.UndoLen(), h.RedoLen())
 	}
-	if !h.CanUndo()(rx.Untracked()) || !h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("CanUndo=%v CanRedo=%v, want true, true", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if !h.CanUndo(rx.Untracked()) || !h.CanRedo(rx.Untracked()) {
+		t.Fatalf("CanUndo=%v CanRedo=%v, want true, true", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 
 	if !h.Undo() {
 		t.Fatalf("second Undo() = false, want true")
 	}
-	if got := h.Get(); got != "v0" {
+	if got := h.Peek(); got != "v0" {
 		t.Fatalf("after second Undo Get() = %q, want %q", got, "v0")
 	}
 	if h.UndoLen() != 0 || h.RedoLen() != 2 {
 		t.Fatalf("UndoLen=%d RedoLen=%d, want 0, 2", h.UndoLen(), h.RedoLen())
 	}
-	if h.CanUndo()(rx.Untracked()) || !h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("CanUndo=%v CanRedo=%v, want false, true", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || !h.CanRedo(rx.Untracked()) {
+		t.Fatalf("CanUndo=%v CanRedo=%v, want false, true", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 	if h.Undo() {
 		t.Fatalf("third Undo() = true, want false")
@@ -84,13 +84,13 @@ func TestHistoryBasicPushUndoRedo(t *testing.T) {
 	if !h.Redo() {
 		t.Fatalf("first Redo() = false, want true")
 	}
-	if got := h.Get(); got != "v1" {
+	if got := h.Peek(); got != "v1" {
 		t.Fatalf("after first Redo Get() = %q, want %q", got, "v1")
 	}
 	if !h.Redo() {
 		t.Fatalf("second Redo() = false, want true")
 	}
-	if got := h.Get(); got != "v2" {
+	if got := h.Peek(); got != "v2" {
 		t.Fatalf("after second Redo Get() = %q, want %q", got, "v2")
 	}
 	if h.Redo() {
@@ -113,7 +113,7 @@ func TestHistoryBranchTruncation(t *testing.T) {
 	if !h.Undo() || !h.Undo() {
 		t.Fatalf("expected two undos to succeed")
 	}
-	if got := h.Get(); got != 2 {
+	if got := h.Peek(); got != 2 {
 		t.Fatalf("Get() = %d, want 2", got)
 	}
 	if h.RedoLen() != 2 {
@@ -122,20 +122,20 @@ func TestHistoryBranchTruncation(t *testing.T) {
 
 	// Pushing a new branch must truncate the redo stack.
 	h.Push(20)
-	if got := h.Get(); got != 20 {
+	if got := h.Peek(); got != 20 {
 		t.Fatalf("Get() = %d, want 20", got)
 	}
-	if h.RedoLen() != 0 || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("redo stack not truncated: RedoLen=%d CanRedo=%v", h.RedoLen(), h.CanRedo()(rx.Untracked()))
+	if h.RedoLen() != 0 || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("redo stack not truncated: RedoLen=%d CanRedo=%v", h.RedoLen(), h.CanRedo(rx.Untracked()))
 	}
 	if h.Redo() {
 		t.Fatalf("Redo() after branch push = true, want false")
 	}
-	if !h.Undo() || h.Get() != 2 {
-		t.Fatalf("Undo() after branch push = %d, want 2", h.Get())
+	if !h.Undo() || h.Peek() != 2 {
+		t.Fatalf("Undo() after branch push = %d, want 2", h.Peek())
 	}
-	if !h.Undo() || h.Get() != 1 {
-		t.Fatalf("second Undo() = %d, want 1", h.Get())
+	if !h.Undo() || h.Peek() != 1 {
+		t.Fatalf("second Undo() = %d, want 1", h.Peek())
 	}
 }
 
@@ -156,8 +156,8 @@ func TestHistoryMaxDepthEviction(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		h.Push(i)
 	}
-	if h.Get() != 5 {
-		t.Fatalf("Get() = %d, want 5", h.Get())
+	if h.Peek() != 5 {
+		t.Fatalf("Get() = %d, want 5", h.Peek())
 	}
 	if h.UndoLen() != 3 {
 		t.Fatalf("UndoLen() = %d, want 3", h.UndoLen())
@@ -165,7 +165,7 @@ func TestHistoryMaxDepthEviction(t *testing.T) {
 
 	var popped []int
 	for h.Undo() {
-		popped = append(popped, h.Get())
+		popped = append(popped, h.Peek())
 	}
 	want := []int{4, 3, 2}
 	if !slices.Equal(popped, want) {
@@ -189,7 +189,7 @@ func TestHistoryEqualDedup(t *testing.T) {
 
 	runs := 0
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		_ = h.Current()(tr)
+		_ = h.Get(tr)
 		runs++
 	})
 	if runs != 1 {
@@ -235,15 +235,15 @@ func TestHistoryReactiveNotificationsAndBatching(t *testing.T) {
 	var observed []snapshot
 	rx.WatchSync(ctx, func(tr *rx.Track) {
 		observed = append(observed, snapshot{
-			val:     h.Current()(tr),
-			canUndo: h.CanUndo()(tr),
-			canRedo: h.CanRedo()(tr),
+			val:     h.Get(tr),
+			canUndo: h.CanUndo(tr),
+			canRedo: h.CanRedo(tr),
 		})
 	})
 
 	curOnlyRuns := 0
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		_ = h.Current()(tr)
+		_ = h.Get(tr)
 		curOnlyRuns++
 	})
 
@@ -280,14 +280,14 @@ func TestHistoryResetAndClear(t *testing.T) {
 	h.Undo() // cur="b", undo=["a"], redo=["c"]
 
 	h.Clear()
-	if h.Get() != "b" {
-		t.Fatalf("after Clear Get() = %q, want %q", h.Get(), "b")
+	if h.Peek() != "b" {
+		t.Fatalf("after Clear Get() = %q, want %q", h.Peek(), "b")
 	}
 	if h.UndoLen() != 0 || h.RedoLen() != 0 {
 		t.Fatalf("after Clear UndoLen=%d RedoLen=%d, want 0, 0", h.UndoLen(), h.RedoLen())
 	}
-	if h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("after Clear CanUndo=%v CanRedo=%v, want false, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("after Clear CanUndo=%v CanRedo=%v, want false, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 
 	// Clearing an already empty history is a safe no-op.
@@ -297,14 +297,14 @@ func TestHistoryResetAndClear(t *testing.T) {
 	h.Push("e")
 	h.Undo()
 	h.Reset("fresh")
-	if h.Get() != "fresh" || h.Current()(rx.Untracked()) != "fresh" {
-		t.Fatalf("after Reset Get()=%q Current()=%q, want %q", h.Get(), h.Current()(rx.Untracked()), "fresh")
+	if h.Peek() != "fresh" || h.Get(rx.Untracked()) != "fresh" {
+		t.Fatalf("after Reset Get()=%q Current()=%q, want %q", h.Peek(), h.Get(rx.Untracked()), "fresh")
 	}
 	if h.UndoLen() != 0 || h.RedoLen() != 0 {
 		t.Fatalf("after Reset UndoLen=%d RedoLen=%d, want 0, 0", h.UndoLen(), h.RedoLen())
 	}
-	if h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("after Reset CanUndo=%v CanRedo=%v, want false, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("after Reset CanUndo=%v CanRedo=%v, want false, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 }
 
@@ -324,22 +324,22 @@ func TestHistoryOwnerCleanupAndOwnerless(t *testing.T) {
 	if h.UndoLen() != 0 || h.RedoLen() != 0 {
 		t.Fatalf("after owner.Dispose UndoLen=%d RedoLen=%d, want 0, 0", h.UndoLen(), h.RedoLen())
 	}
-	if h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
-		t.Fatalf("after owner.Dispose CanUndo=%v CanRedo=%v, want false, false", h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+	if h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
+		t.Fatalf("after owner.Dispose CanUndo=%v CanRedo=%v, want false, false", h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 
 	// Ownerless contexts (context.Background() and nil) must NOT panic.
 	for _, ownerlessCtx := range []context.Context{context.Background(), nil} {
 		ho := rx.NewHistory(ownerlessCtx, "start")
 		ho.Push("next")
-		if ho.Get() != "next" || ho.UndoLen() != 1 {
-			t.Fatalf("ownerless Push failed: Get=%q UndoLen=%d", ho.Get(), ho.UndoLen())
+		if ho.Peek() != "next" || ho.UndoLen() != 1 {
+			t.Fatalf("ownerless Push failed: Get=%q UndoLen=%d", ho.Peek(), ho.UndoLen())
 		}
-		if !ho.Undo() || ho.Get() != "start" {
-			t.Fatalf("ownerless Undo failed: Get=%q", ho.Get())
+		if !ho.Undo() || ho.Peek() != "start" {
+			t.Fatalf("ownerless Undo failed: Get=%q", ho.Peek())
 		}
-		if !ho.Redo() || ho.Get() != "next" {
-			t.Fatalf("ownerless Redo failed: Get=%q", ho.Get())
+		if !ho.Redo() || ho.Peek() != "next" {
+			t.Fatalf("ownerless Redo failed: Get=%q", ho.Peek())
 		}
 	}
 }
@@ -351,10 +351,10 @@ func TestHistoryReentrantWatcher(t *testing.T) {
 	h := rx.NewHistory(ctx, 0)
 	var seen []int
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		v := h.Current()(tr)
+		v := h.Get(tr)
 		seen = append(seen, v)
 		// Reading History methods inside a watcher must not deadlock.
-		_ = h.Get()
+		_ = h.Peek()
 		_ = h.UndoLen()
 		_ = h.RedoLen()
 		// Re-entrant Push inside a watcher must not deadlock.
@@ -364,8 +364,8 @@ func TestHistoryReentrantWatcher(t *testing.T) {
 	})
 
 	h.Push(1)
-	if h.Get() != 2 || h.Current()(rx.Untracked()) != 2 {
-		t.Fatalf("after re-entrant push Get()=%d Current()=%d, want 2", h.Get(), h.Current()(rx.Untracked()))
+	if h.Peek() != 2 || h.Get(rx.Untracked()) != 2 {
+		t.Fatalf("after re-entrant push Get()=%d Current()=%d, want 2", h.Peek(), h.Get(rx.Untracked()))
 	}
 	want := []int{0, 1, 2}
 	if !slices.Equal(seen, want) {
@@ -375,13 +375,13 @@ func TestHistoryReentrantWatcher(t *testing.T) {
 
 func TestHistoryNilReceiver(t *testing.T) {
 	var h *rx.History[int]
-	if h.Get() != 0 || h.Peek() != 0 {
+	if h.Peek() != 0 || h.Peek() != 0 {
 		t.Fatalf("nil Get/Peek should return 0")
 	}
-	if h.Current()(rx.Untracked()) != 0 {
+	if h.Get(rx.Untracked()) != 0 {
 		t.Fatalf("nil Current should return 0")
 	}
-	if h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
+	if h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
 		t.Fatalf("nil CanUndo/CanRedo should return false")
 	}
 	if h.UndoLen() != 0 || h.RedoLen() != 0 {
@@ -403,9 +403,9 @@ func TestHistoryConcurrentSafety(t *testing.T) {
 
 	var watchCount atomic.Int64
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		_ = h.Current()(tr)
-		_ = h.CanUndo()(tr)
-		_ = h.CanRedo()(tr)
+		_ = h.Get(tr)
+		_ = h.CanUndo(tr)
+		_ = h.CanRedo(tr)
 		watchCount.Add(1)
 	})
 
@@ -426,13 +426,13 @@ func TestHistoryConcurrentSafety(t *testing.T) {
 				case 4:
 					h.Redo()
 				case 5:
-					_ = h.Get()
+					_ = h.Peek()
 					_ = h.Peek()
 					_ = h.UndoLen()
 					_ = h.RedoLen()
-					_ = h.Current()(rx.Untracked())
-					_ = h.CanUndo()(rx.Untracked())
-					_ = h.CanRedo()(rx.Untracked())
+					_ = h.Get(rx.Untracked())
+					_ = h.CanUndo(rx.Untracked())
+					_ = h.CanRedo(rx.Untracked())
 				case 6:
 					if i%21 == 6 {
 						h.Clear()
@@ -449,13 +449,13 @@ func TestHistoryConcurrentSafety(t *testing.T) {
 	wg.Wait()
 
 	// After all concurrent mutations settle, reactive signals must match History state.
-	if got, want := h.Current()(rx.Untracked()), h.Get(); got != want {
+	if got, want := h.Get(rx.Untracked()), h.Peek(); got != want {
 		t.Fatalf("converged Current()=%d != Get()=%d", got, want)
 	}
-	if got, want := h.CanUndo()(rx.Untracked()), h.UndoLen() > 0; got != want {
+	if got, want := h.CanUndo(rx.Untracked()), h.UndoLen() > 0; got != want {
 		t.Fatalf("converged CanUndo()=%v != (UndoLen=%d > 0)", got, h.UndoLen())
 	}
-	if got, want := h.CanRedo()(rx.Untracked()), h.RedoLen() > 0; got != want {
+	if got, want := h.CanRedo(rx.Untracked()), h.RedoLen() > 0; got != want {
 		t.Fatalf("converged CanRedo()=%v != (RedoLen=%d > 0)", got, h.RedoLen())
 	}
 	if watchCount.Load() == 0 {

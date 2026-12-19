@@ -29,8 +29,8 @@ func CreatePasskey(ctx context.Context, opts PasskeyCreateOptions) (*PasskeyAtte
 	return nil, ErrPasskeyUnsupported
 }
 
-// GetPasskey returns ErrPasskeyUnsupported on native (non-js/wasm) targets.
-func GetPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAssertion, error) {
+// RequestPasskey returns ErrPasskeyUnsupported on native (non-js/wasm) targets.
+func RequestPasskey(ctx context.Context, opts PasskeyRequestOptions) (*PasskeyAssertion, error) {
 	return nil, ErrPasskeyUnsupported
 }
 

@@ -64,14 +64,6 @@ func (s *SessionState[U]) Signal() *rx.Signal[*Session[U]] {
 	return s.sig
 }
 
-// Get returns the current session value without requiring a tracking token.
-func (s *SessionState[U]) Get() *Session[U] {
-	if s == nil || s.sig == nil {
-		return nil
-	}
-	return s.sig.Peek()
-}
-
 // Peek reads the current session without subscribing to reactive dependencies.
 func (s *SessionState[U]) Peek() *Session[U] {
 	if s == nil || s.sig == nil {
@@ -80,8 +72,8 @@ func (s *SessionState[U]) Peek() *Session[U] {
 	return s.sig.Peek()
 }
 
-// Track reads the current session and subscribes t's reactive computation.
-func (s *SessionState[U]) Track(t *rx.Track) *Session[U] {
+// Get returns the current session and subscribes t's reactive computation.
+func (s *SessionState[U]) Get(t *rx.Track) *Session[U] {
 	if s == nil || s.sig == nil {
 		return nil
 	}
@@ -124,21 +116,19 @@ func (s *SessionState[U]) isAuthenticated(sess *Session[U]) bool {
 	return s.currentTime().Before(sess.ExpiresAt)
 }
 
-// Authenticated returns a reactive rx.Getter[bool] reporting whether the
+// IsAuthenticated returns a reactive rx.Getter[bool] reporting whether the
 // current session is non-nil and not expired (when ExpiresAt is non-zero).
-func (s *SessionState[U]) Authenticated() rx.Getter[bool] {
-	return func(t *rx.Track) bool {
-		if s == nil || s.sig == nil {
-			return false
-		}
-		var sess *Session[U]
-		if t == nil {
-			sess = s.sig.Peek()
-		} else {
-			sess = s.sig.Get(t)
-		}
-		return s.isAuthenticated(sess)
+func (s *SessionState[U]) IsAuthenticated(t *rx.Track) bool {
+	if s == nil || s.sig == nil {
+		return false
 	}
+	var sess *Session[U]
+	if t == nil {
+		sess = s.sig.Peek()
+	} else {
+		sess = s.sig.Get(t)
+	}
+	return s.isAuthenticated(sess)
 }
 
 type sessionTypeTag[U any] struct{}

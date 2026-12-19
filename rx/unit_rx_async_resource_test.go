@@ -117,10 +117,10 @@ func TestUnitRxAsyncResourceGuardsAndOptions(t *testing.T) {
 			if got := res.State(rx.Untracked()); got != rx.ResourceUnresolved {
 				t.Fatalf("state got %v, want %v", got, rx.ResourceUnresolved)
 			}
-			if v, ok := res.Ready(rx.Untracked()); ok || v != "" {
+			if v, ok := res.Data(rx.Untracked()); ok || v != "" {
 				t.Fatalf("Ready got (%q, %v), want (\"\", false)", v, ok)
 			}
-			if v, ok := res.Peek(); ok || v != "" {
+			if v, ok := res.PeekData(); ok || v != "" {
 				t.Fatalf("Peek got (%q, %v), want (\"\", false)", v, ok)
 			}
 			if got := res.Get(rx.Untracked()); got != "" {
@@ -164,7 +164,7 @@ func TestUnitRxAsyncResourceGuardsAndOptions(t *testing.T) {
 			if got := fetched.Load(); got != 0 {
 				t.Fatalf("initRes fetched got %d, want 0", got)
 			}
-			if v, ok := initRes.Ready(rx.Untracked()); !ok || v != "seeded" {
+			if v, ok := initRes.Data(rx.Untracked()); !ok || v != "seeded" {
 				t.Fatalf("initRes Ready got (%q, %v), want (\"seeded\", true)", v, ok)
 			}
 		})
@@ -300,7 +300,7 @@ func TestUnitRxAsyncResourceGuardsAndOptions(t *testing.T) {
 					if got := fetched.Load(); got != tc.wantFetched {
 						t.Fatalf("fetched got %v, want %v", got, tc.wantFetched)
 					}
-					if v, ok := res.Ready(rx.Untracked()); !ok || v != tc.wantVal {
+					if v, ok := res.Data(rx.Untracked()); !ok || v != tc.wantVal {
 						t.Fatalf("Ready got (%q, %v), want (%q, true)", v, ok, tc.wantVal)
 					}
 				})
@@ -349,10 +349,10 @@ func TestUnitRxAsyncResourceGuardsAndOptions(t *testing.T) {
 				t.Fatalf("reported got %v, want [%v]", reported, boom)
 			}
 			// Ready returns false while errored, even though prior value exists in Peek.
-			if v, ok := res.Ready(rx.Untracked()); ok || v != "" {
+			if v, ok := res.Data(rx.Untracked()); ok || v != "" {
 				t.Fatalf("Ready while errored got (%q, %v), want (\"\", false)", v, ok)
 			}
-			if v, ok := res.Peek(); !ok || v != "ok" {
+			if v, ok := res.PeekData(); !ok || v != "ok" {
 				t.Fatalf("Peek while errored got (%q, %v), want (\"ok\", true)", v, ok)
 			}
 
@@ -418,7 +418,7 @@ func TestUnitRxAsyncResourceStateMachineAndRefetch(t *testing.T) {
 					}, opts...)
 
 					synctest.Wait()
-					if v, ok := res.Ready(rx.Untracked()); !ok || v != "v1" {
+					if v, ok := res.Data(rx.Untracked()); !ok || v != "v1" {
 						t.Fatalf("initial Ready got (%q, %v), want (\"v1\", true)", v, ok)
 					}
 
@@ -428,16 +428,16 @@ func TestUnitRxAsyncResourceStateMachineAndRefetch(t *testing.T) {
 					if got := res.State(rx.Untracked()); got != tc.wantState {
 						t.Fatalf("refetch state got %v, want %v", got, tc.wantState)
 					}
-					if got := res.Loading(rx.Untracked()); got != tc.wantLoading {
+					if got := res.IsLoading(rx.Untracked()); got != tc.wantLoading {
 						t.Fatalf("refetch Loading got %v, want %v", got, tc.wantLoading)
 					}
-					if v, ok := res.Ready(rx.Untracked()); ok != tc.wantReady || v != tc.wantReadyV {
+					if v, ok := res.Data(rx.Untracked()); ok != tc.wantReady || v != tc.wantReadyV {
 						t.Fatalf("refetch Ready got (%q, %v), want (%q, %v)", v, ok, tc.wantReadyV, tc.wantReady)
 					}
 
 					close(gate)
 					synctest.Wait()
-					if v, ok := res.Ready(rx.Untracked()); !ok || v != "v2" {
+					if v, ok := res.Data(rx.Untracked()); !ok || v != "v2" {
 						t.Fatalf("final Ready got (%q, %v), want (\"v2\", true)", v, ok)
 					}
 				})
@@ -468,13 +468,13 @@ func TestUnitRxAsyncResourceStateMachineAndRefetch(t *testing.T) {
 
 			close(gate1)
 			synctest.Wait()
-			if v, ok := res.Peek(); ok || v != "" {
+			if v, ok := res.PeekData(); ok || v != "" {
 				t.Fatalf("cancelled fetch leaked value: got (%q, %v), want (\"\", false)", v, ok)
 			}
 
 			res.Refetch()
 			synctest.Wait()
-			if v, ok := res.Ready(rx.Untracked()); !ok || v != "fresh-2" {
+			if v, ok := res.Data(rx.Untracked()); !ok || v != "fresh-2" {
 				t.Fatalf("Ready after Refetch got (%q, %v), want (\"fresh-2\", true)", v, ok)
 			}
 		})
@@ -526,14 +526,14 @@ func TestUnitRxAsyncResourceStateMachineAndRefetch(t *testing.T) {
 					res.Refetch()
 					synctest.Wait()
 
-					if v, ok := res.Ready(rx.Untracked()); !ok || v != "winner-2" {
+					if v, ok := res.Data(rx.Untracked()); !ok || v != "winner-2" {
 						t.Fatalf("winner Ready got (%q, %v), want (\"winner-2\", true)", v, ok)
 					}
 
 					close(gate1)
 					synctest.Wait()
 
-					if v, ok := res.Ready(rx.Untracked()); !ok || v != "winner-2" {
+					if v, ok := res.Data(rx.Untracked()); !ok || v != "winner-2" {
 						t.Fatalf("after stale completion Ready got (%q, %v), want (\"winner-2\", true)", v, ok)
 					}
 					if err := res.Err(rx.Untracked()); err != nil {
@@ -636,7 +636,7 @@ func TestUnitRxAsyncResourceStateMachineAndRefetch(t *testing.T) {
 			if got := fetches.Load(); got != 0 {
 				t.Fatalf("WithInitial initial fetches got %d, want 0", got)
 			}
-			if v, ok := res.Ready(rx.Untracked()); !ok || v != 999 {
+			if v, ok := res.Data(rx.Untracked()); !ok || v != 999 {
 				t.Fatalf("Ready got (%d, %v), want (999, true)", v, ok)
 			}
 
@@ -695,7 +695,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			nilAct := rx.NewAction[int, int](ctx, nil, nil)
 			nilAct.Submit(1)
 			synctest.Wait()
-			if nilAct.Pending(rx.Untracked()) {
+			if nilAct.IsPending(rx.Untracked()) {
 				t.Fatal("nil-fn Action Pending got true, want false")
 			}
 
@@ -724,10 +724,10 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			}, rx.WithConcurrency(rx.ActionConcurrency(99)))
 			unknownAct.Submit(1)
 			synctest.Wait()
-			if unknownAct.Pending(rx.Untracked()) {
+			if unknownAct.IsPending(rx.Untracked()) {
 				t.Fatal("unknown-mode Action Pending got true, want false")
 			}
-			if _, ok := unknownAct.Value(rx.Untracked()); ok {
+			if _, ok := unknownAct.Data(rx.Untracked()); ok {
 				t.Fatal("unknown-mode Action Value ok got true, want false")
 			}
 			// Subsequent Reset/Dispose must not deadlock.
@@ -764,20 +764,20 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 
 			act.Submit("ok")
 			synctest.Wait()
-			if v, ok := act.Value(rx.Untracked()); !ok || v != "saved" {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != "saved" {
 				t.Fatalf("Value got (%q, %v), want (\"saved\", true)", v, ok)
 			}
 
 			// Error preserves prior Value and sets Err.
 			act.Submit("err")
 			synctest.Wait()
-			if act.Pending(rx.Untracked()) {
+			if act.IsPending(rx.Untracked()) {
 				t.Fatal("Pending after error got true, want false")
 			}
 			if !errors.Is(act.Err(rx.Untracked()), boom) {
 				t.Fatalf("Err got %v, want %v", act.Err(rx.Untracked()), boom)
 			}
-			if v, ok := act.Value(rx.Untracked()); !ok || v != "saved" {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != "saved" {
 				t.Fatalf("Value after error got (%q, %v), want (\"saved\", true)", v, ok)
 			}
 
@@ -790,7 +790,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			if !errors.Is(caught, panicCause) {
 				t.Fatalf("panic error got %v, want wrapped %v", caught, panicCause)
 			}
-			if act.Pending(rx.Untracked()) {
+			if act.IsPending(rx.Untracked()) {
 				t.Fatal("Pending after panic got true, want false")
 			}
 
@@ -799,7 +799,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			if act.Err(rx.Untracked()) != nil {
 				t.Fatalf("Err after recovery got %v, want nil", act.Err(rx.Untracked()))
 			}
-			if v, ok := act.Value(rx.Untracked()); !ok || v != "recovered" {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != "recovered" {
 				t.Fatalf("Value after recovery got (%q, %v), want (\"recovered\", true)", v, ok)
 			}
 		})
@@ -831,7 +831,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			act.Submit(2)
 			synctest.Wait()
 
-			if v, ok := act.Value(rx.Untracked()); !ok || v != 20 {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != 20 {
 				t.Fatalf("Value got (%d, %v), want (20, true)", v, ok)
 			}
 
@@ -840,7 +840,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			if got := reported.Load(); got != 0 {
 				t.Fatalf("stale panic reported %d times, want 0", got)
 			}
-			if v, ok := act.Value(rx.Untracked()); !ok || v != 20 {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != 20 {
 				t.Fatalf("Value after stale panic got (%d, %v), want (20, true)", v, ok)
 			}
 
@@ -859,15 +859,15 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			close(gate3)
 			synctest.Wait()
 
-			if act2.Pending(rx.Untracked()) {
+			if act2.IsPending(rx.Untracked()) {
 				t.Fatal("Pending after Reset got true, want false")
 			}
-			if _, ok := act2.Value(rx.Untracked()); ok {
+			if _, ok := act2.Data(rx.Untracked()); ok {
 				t.Fatal("Value after Reset ok got true, want false")
 			}
 			act2.Submit(4)
 			synctest.Wait()
-			if v, ok := act2.Value(rx.Untracked()); !ok || v != 40 {
+			if v, ok := act2.Data(rx.Untracked()); !ok || v != 40 {
 				t.Fatalf("Value after reuse got (%d, %v), want (40, true)", v, ok)
 			}
 		})
@@ -913,7 +913,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			if len(gotSeen) != 3 || gotSeen[0] != 1 || gotSeen[1] != 2 || gotSeen[2] != 3 {
 				t.Fatalf("queue seen got %v, want [1 2 3]", gotSeen)
 			}
-			if v, ok := act.Value(rx.Untracked()); !ok || v != 30 {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != 30 {
 				t.Fatalf("Value got (%d, %v), want (30, true)", v, ok)
 			}
 			if act.Err(rx.Untracked()) != nil {
@@ -938,13 +938,13 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			if code, ok := errcode.CodeOf(caught); !ok || code != errcode.ConcPanic {
 				t.Fatalf("queue panic code got (%v, %v), want (%s, true)", code, ok, errcode.ConcPanic)
 			}
-			if act.Pending(rx.Untracked()) {
+			if act.IsPending(rx.Untracked()) {
 				t.Fatal("Pending after queue panic got true, want false")
 			}
 
 			act.Submit(20)
 			synctest.Wait()
-			if v, ok := act.Value(rx.Untracked()); !ok || v != 200 {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != 200 {
 				t.Fatalf("Value after queue panic recovery got (%d, %v), want (200, true)", v, ok)
 			}
 		})
@@ -1058,16 +1058,16 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			if len(gotSeen) != 1 || gotSeen[0] != 1 {
 				t.Fatalf("seen after Reset got %v, want [1]", gotSeen)
 			}
-			if act.Pending(rx.Untracked()) {
+			if act.IsPending(rx.Untracked()) {
 				t.Fatal("Pending after Reset got true, want false")
 			}
-			if _, ok := act.Value(rx.Untracked()); ok {
+			if _, ok := act.Data(rx.Untracked()); ok {
 				t.Fatal("Value ok after Reset got true, want false")
 			}
 
 			act.Submit(4)
 			synctest.Wait()
-			if v, ok := act.Value(rx.Untracked()); !ok || v != 40 {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != 40 {
 				t.Fatalf("Value after reuse got (%d, %v), want (40, true)", v, ok)
 			}
 		})
@@ -1091,13 +1091,13 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			act.Submit(2)
 			synctest.Wait()
 
-			if act.Pending(rx.Untracked()) {
+			if act.IsPending(rx.Untracked()) {
 				t.Fatal("Pending got true, want false")
 			}
 			if !errors.Is(act.Err(rx.Untracked()), lastErr) {
 				t.Fatalf("Err got %v, want %v", act.Err(rx.Untracked()), lastErr)
 			}
-			if v, ok := act.Value(rx.Untracked()); !ok || v != 1 {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != 1 {
 				t.Fatalf("Value got (%d, %v), want (1, true)", v, ok)
 			}
 		})
@@ -1119,7 +1119,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			act.Submit("b")
 			act.Submit("done")
 			synctest.Wait()
-			if v, ok := act.Value(rx.Untracked()); !ok || v != "ok" {
+			if v, ok := act.Data(rx.Untracked()); !ok || v != "ok" {
 				t.Fatalf("Value got (%q, %v), want (\"ok\", true)", v, ok)
 			}
 		})

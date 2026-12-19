@@ -23,7 +23,7 @@ func TestSelectorRemoveSubZerosKeyInSlab(t *testing.T) {
 	childCtx := WithOwner(ctx, child)
 	var matched bool
 	WatchSync(childCtx, func(tr *Track) {
-		matched = sel.Is(tr, k2)
+		matched = sel.IsSelected(tr, k2)
 	})
 	if matched {
 		t.Fatalf("expected initial match=false")

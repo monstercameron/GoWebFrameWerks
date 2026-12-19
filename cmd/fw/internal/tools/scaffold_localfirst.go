@@ -101,7 +101,7 @@ func LoadTasks(ctx context.Context, db *idb.DB) ([]Task, error) {
 	}
 	var out []Task
 	err := db.ReadTx(ctx, []string{taskStoreName}, func(tx *idb.Tx) error {
-		idb.Then(tx, idb.GetAll[Task](tx, taskStoreName, defaultTaskCodec), func(items []Task) error {
+		idb.Then(tx, idb.All[Task](tx, taskStoreName, defaultTaskCodec), func(items []Task) error {
 			out = items
 			return nil
 		})
@@ -294,7 +294,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		h.Type("button"),
 		tw.Class("px-3 py-1 rounded border text-sm text-red-600"),
 		h.T("Clear completed"),
-	}, clearDlg.TriggerAttrs()...)
+	}, clearDlg.Trigger())
 
 	return h.Main(
 		tw.Class("max-w-xl mx-auto p-6 flex flex-col gap-4"),
@@ -353,7 +353,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 		h.P(
 			h.Attr("data-testid", "task-count"),
 			tw.Class("text-sm text-slate-600"),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				return "Total tasks: " + strconv.Itoa(tasks.Len(t))
 			}),
 		),
@@ -382,7 +382,7 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 							tw.Class("flex-1 text-left"),
 							tw.ClassWhen(func(t *rx.Track) bool { return item.Get(t).Done }, "line-through text-slate-400"),
 							h.Click(func() { toggleTask(id) }),
-							h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+							h.Text(func(t *rx.Track) string { return item.Get(t).Title }),
 						),
 						h.Button(
 							h.Type("button"),
@@ -394,24 +394,24 @@ func HomePage(ctx context.Context, _ *router.Context) h.Node {
 				})
 			}),
 		),
-		h.If(clearDlg.Open().Get, func(_ context.Context) h.Node {
+		h.If(clearDlg.IsOpen, func(_ context.Context) h.Node {
 			backdropItems := append([]h.Item{
 				tw.Class("fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4"),
-			}, clearDlg.BackdropAttrs()...)
+			}, clearDlg.Backdrop())
 
 			titleItems := append([]h.Item{
 				tw.Class("text-lg font-semibold"),
 				h.T("Clear completed tasks?"),
-			}, clearDlg.TitleAttrs()...)
+			}, clearDlg.Title())
 
 			descItems := append([]h.Item{
 				tw.Class("text-sm text-slate-600"),
 				h.T("This permanently removes all completed tasks from local storage."),
-			}, clearDlg.DescAttrs()...)
+			}, clearDlg.Desc())
 
 			dialogItems := append([]h.Item{
 				tw.Class("bg-white rounded p-6 max-w-sm w-full flex flex-col gap-4 shadow"),
-			}, clearDlg.DialogAttrs()...)
+			}, clearDlg.Dialog())
 			dialogItems = append(dialogItems,
 				h.H2(titleItems...),
 				h.P(descItems...),

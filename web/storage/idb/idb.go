@@ -434,10 +434,10 @@ func memDelete(stores map[string]*memStore, store, key string) error {
 	return nil
 }
 
-// VersionOutdated returns a reactive signal that flips to true when another
-// tab triggers a versionchange event on this database.
-func (db *DB) VersionOutdated() rx.Read[bool] {
-	return db.outdated
+// IsVersionOutdated reports whether another tab has triggered a versionchange
+// event on this database, and subscribes t.
+func (db *DB) IsVersionOutdated(t *rx.Track) bool {
+	return db.outdated.Get(t)
 }
 
 // Then chains fn onto f inside tx without yielding to the browser event loop,

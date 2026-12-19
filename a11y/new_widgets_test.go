@@ -113,7 +113,7 @@ func TestDialogInitialFocus(t *testing.T) {
 			})
 			return h.Div(
 				h.Button(dlg.Trigger(), h.ID("open-btn"), h.T("Open")),
-				h.If(dlg.Open().Get, func(_ context.Context) h.Node {
+				h.If(dlg.IsOpen, func(_ context.Context) h.Node {
 					return h.Div(
 						dlg.Dialog(),
 						h.H2(dlg.Title(), h.T("Confirm Delete")),
@@ -125,7 +125,7 @@ func TestDialogInitialFocus(t *testing.T) {
 		})
 
 		dom.ByRole("button", "Open").Click()
-		if !dlg.Open().Peek() {
+		if !dlg.OpenSignal().Peek() {
 			t.Fatal("expected dialog to open")
 		}
 		if got := dom.FocusedID(); got != "btn-cancel" {
@@ -207,19 +207,19 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 				},
 			})
 			return h.Div(
-				h.Button(acc.TriggerItem(0), h.T("Section 1")),
-				h.Div(acc.PanelItem(0), h.TestID("panel-0"), h.T("Body 1")),
-				h.Button(acc.TriggerItem(1), h.T("Section 2")),
-				h.Div(acc.PanelItem(1), h.TestID("panel-1"), h.T("Body 2")),
-				h.Button(acc.TriggerItem(2), h.T("Section 3")),
-				h.Div(acc.PanelItem(2), h.TestID("panel-2"), h.T("Body 3")),
+				h.Button(acc.Trigger(0), h.T("Section 1")),
+				h.Div(acc.Panel(0), h.TestID("panel-0"), h.T("Body 1")),
+				h.Button(acc.Trigger(1), h.T("Section 2")),
+				h.Div(acc.Panel(1), h.TestID("panel-1"), h.T("Body 2")),
+				h.Button(acc.Trigger(2), h.T("Section 3")),
+				h.Div(acc.Panel(2), h.TestID("panel-2"), h.T("Body 3")),
 			)
 		})
 
 		if acc.TriggerID(0) != "faq-1-trigger-0" || acc.PanelID(0) != "faq-1-panel-0" {
 			t.Fatalf("unexpected IDs: trigger=%q panel=%q", acc.TriggerID(0), acc.PanelID(0))
 		}
-		if !acc.IsOpen(0)(rx.Untracked()) || acc.IsOpen(1)(rx.Untracked()) || acc.IsOpen(2)(rx.Untracked()) {
+		if !acc.IsExpanded(rx.Untracked(), 0) || acc.IsExpanded(rx.Untracked(), 1) || acc.IsExpanded(rx.Untracked(), 2) {
 			t.Fatal("single-open accordion should only open index 0 from InitialOpen")
 		}
 
@@ -249,7 +249,7 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 
 		// Click section 2 -> closes section 1, opens section 2.
 		t1.Click()
-		if acc.IsOpen(0)(rx.Untracked()) || !acc.IsOpen(1)(rx.Untracked()) {
+		if acc.IsExpanded(rx.Untracked(), 0) || !acc.IsExpanded(rx.Untracked(), 1) {
 			t.Fatal("expected section 0 closed and section 1 open after clicking t1")
 		}
 		if _, hidden := p0.Attr("hidden"); !hidden {
@@ -261,7 +261,7 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 
 		// Click section 2 again -> collapses it (Collapsible defaults to true).
 		t1.Click()
-		if acc.IsOpen(1)(rx.Untracked()) {
+		if acc.IsExpanded(rx.Untracked(), 1) {
 			t.Fatal("expected section 1 collapsed when Collapsible defaults to true")
 		}
 		if len(changes) != 2 || !slices.Equal(changes[0], []int{1}) || len(changes[1]) != 0 {
@@ -277,16 +277,16 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 			Collapsible: ptrBool(false),
 			InitialOpen: []int{0},
 		})
-		acc.Close(0)
-		if !acc.IsOpen(0)(rx.Untracked()) {
+		acc.Collapse(0)
+		if !acc.IsExpanded(rx.Untracked(), 0) {
 			t.Fatal("expected section 0 to stay open when Collapsible=false")
 		}
 		acc.Toggle(0)
-		if !acc.IsOpen(0)(rx.Untracked()) {
+		if !acc.IsExpanded(rx.Untracked(), 0) {
 			t.Fatal("expected Toggle(0) not to close last open section when Collapsible=false")
 		}
-		acc.Open(1)
-		if acc.IsOpen(0)(rx.Untracked()) || !acc.IsOpen(1)(rx.Untracked()) {
+		acc.Expand(1)
+		if acc.IsExpanded(rx.Untracked(), 0) || !acc.IsExpanded(rx.Untracked(), 1) {
 			t.Fatal("expected switching from 0 to 1 to work when Collapsible=false")
 		}
 	})
@@ -299,15 +299,15 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 			Multiple:    true,
 			InitialOpen: []int{0, 2},
 		})
-		if !acc.IsOpen(0)(rx.Untracked()) || acc.IsOpen(1)(rx.Untracked()) || !acc.IsOpen(2)(rx.Untracked()) {
+		if !acc.IsExpanded(rx.Untracked(), 0) || acc.IsExpanded(rx.Untracked(), 1) || !acc.IsExpanded(rx.Untracked(), 2) {
 			t.Fatal("expected sections 0 and 2 open in Multiple mode")
 		}
-		acc.Open(1)
-		if !acc.IsOpen(0)(rx.Untracked()) || !acc.IsOpen(1)(rx.Untracked()) || !acc.IsOpen(2)(rx.Untracked()) {
+		acc.Expand(1)
+		if !acc.IsExpanded(rx.Untracked(), 0) || !acc.IsExpanded(rx.Untracked(), 1) || !acc.IsExpanded(rx.Untracked(), 2) {
 			t.Fatal("expected all 3 sections open in Multiple mode")
 		}
-		acc.Close(0)
-		if acc.IsOpen(0)(rx.Untracked()) || !acc.IsOpen(1)(rx.Untracked()) || !acc.IsOpen(2)(rx.Untracked()) {
+		acc.Collapse(0)
+		if acc.IsExpanded(rx.Untracked(), 0) || !acc.IsExpanded(rx.Untracked(), 1) || !acc.IsExpanded(rx.Untracked(), 2) {
 			t.Fatal("expected only 1 and 2 open after Close(0)")
 		}
 	})
@@ -329,14 +329,14 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 				},
 			})
 			return h.Div(
-				h.Button(acc.TriggerItem(0), h.T("H0")),
-				h.Div(acc.PanelItem(0), h.T("P0")),
-				h.Button(acc.TriggerItem(1), h.T("H1")),
-				h.Div(acc.PanelItem(1), h.T("P1")),
-				h.Button(acc.TriggerItem(2), h.T("H2")),
-				h.Div(acc.PanelItem(2), h.T("P2")),
-				h.Button(acc.TriggerItem(3), h.T("H3")),
-				h.Div(acc.PanelItem(3), h.T("P3")),
+				h.Button(acc.Trigger(0), h.T("H0")),
+				h.Div(acc.Panel(0), h.T("P0")),
+				h.Button(acc.Trigger(1), h.T("H1")),
+				h.Div(acc.Panel(1), h.T("P1")),
+				h.Button(acc.Trigger(2), h.T("H2")),
+				h.Div(acc.Panel(2), h.T("P2")),
+				h.Button(acc.Trigger(3), h.T("H3")),
+				h.Div(acc.Panel(3), h.T("P3")),
 			)
 		})
 
@@ -354,7 +354,7 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 
 		// Disabled trigger ignores click.
 		b1.Click()
-		if acc.IsOpen(1)(rx.Untracked()) {
+		if acc.IsExpanded(rx.Untracked(), 1) {
 			t.Fatal("disabled trigger should ignore click")
 		}
 
@@ -395,12 +395,12 @@ func TestAccordionSingleMultipleDisabledAndKeyboard(t *testing.T) {
 		}
 		// Enter toggles section 2 open.
 		b2.KeyDown("Enter")
-		if !acc.IsOpen(2)(rx.Untracked()) {
+		if !acc.IsExpanded(rx.Untracked(), 2) {
 			t.Fatal("expected Enter on enabled trigger 2 to open section 2")
 		}
 
 		// Out-of-range guards.
-		if acc.TriggerItem(-1) != nil || acc.PanelItem(99) != nil || acc.IsOpen(-1)(rx.Untracked()) {
+		if acc.Trigger(-1) != nil || acc.Panel(99) != nil || acc.IsExpanded(rx.Untracked(), -1) {
 			t.Fatal("out-of-range Accordion helpers should return nil/false")
 		}
 	})
@@ -420,15 +420,15 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 				a11y.WithDefaultDuration(-1), // disable auto-dismiss for deterministic cap test
 			)
 			return h.Div(
-				tm.RegionItem(),
+				tm.Region(),
 				h.ForSlice(
-					tm.Items(),
+					tm.Items,
 					func(it a11y.ToastItem) string { return it.ID },
 					func(a, b a11y.ToastItem) bool { return a == b },
 					func(_ context.Context, item rx.Read[a11y.ToastItem], _ rx.Read[int]) h.Node {
 						it := item.Peek()
 						return h.Div(
-							tm.ToastItemAttrs(it),
+							tm.Toast(it),
 							h.TestID("toast-"+it.ID),
 							h.T(it.Message),
 						)
@@ -449,7 +449,7 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 		id2 := tm.Push(a11y.ToastItem{Message: "Network failure", Level: a11y.ToastError})
 		dom.Flush()
 
-		items := tm.Items()(rx.Untracked())
+		items := tm.Items(rx.Untracked())
 		if len(items) != 2 || items[0].ID != id1 || items[1].ID != id2 {
 			t.Fatalf("unexpected items: %+v", items)
 		}
@@ -481,7 +481,7 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 		// Pushing a 3rd toast exceeds WithMaxToasts(2), evicting id1.
 		id3 := tm.Push(a11y.ToastItem{Message: "Heads up", Level: a11y.ToastWarning})
 		dom.Flush()
-		items = tm.Items()(rx.Untracked())
+		items = tm.Items(rx.Untracked())
 		if len(items) != 2 || items[0].ID != id2 || items[1].ID != id3 {
 			t.Fatalf("after max cap eviction: got %+v, want [%s %s]", items, id2, id3)
 		}
@@ -489,7 +489,7 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 		// Dismiss id2 removes only id2.
 		tm.Dismiss(id2)
 		dom.Flush()
-		items = tm.Items()(rx.Untracked())
+		items = tm.Items(rx.Untracked())
 		if len(items) != 1 || items[0].ID != id3 {
 			t.Fatalf("after Dismiss(%s): got %+v", id2, items)
 		}
@@ -497,7 +497,7 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 		// Clear removes all remaining toasts.
 		tm.Clear()
 		dom.Flush()
-		if got := tm.Items()(rx.Untracked()); len(got) != 0 {
+		if got := tm.Items(rx.Untracked()); len(got) != 0 {
 			t.Fatalf("after Clear: got %+v, want empty", got)
 		}
 	})
@@ -510,19 +510,19 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 		tm.Push(a11y.ToastItem{Message: "Ephemeral", Level: a11y.ToastInfo})
 		tm.Push(a11y.ToastItem{Message: "Sticky", Level: a11y.ToastWarning, Duration: -1})
 
-		if got := len(tm.Items()(rx.Untracked())); got != 2 {
+		if got := len(tm.Items(rx.Untracked())); got != 2 {
 			t.Fatalf("initial toast count = %d, want 2", got)
 		}
 
 		deadline := time.Now().Add(500 * time.Millisecond)
 		for time.Now().Before(deadline) {
-			items := tm.Items()(rx.Untracked())
+			items := tm.Items(rx.Untracked())
 			if len(items) == 1 && items[0].Message == "Sticky" {
 				break
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		items := tm.Items()(rx.Untracked())
+		items := tm.Items(rx.Untracked())
 		if len(items) != 1 || items[0].Message != "Sticky" {
 			t.Fatalf("after auto-dismiss: got %+v, want only Sticky", items)
 		}
@@ -534,7 +534,7 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 		tmChild.Push(a11y.ToastItem{Message: "Cancelled on dispose"})
 		child.Dispose()
 		time.Sleep(50 * time.Millisecond)
-		if got := len(tmChild.Items()(rx.Untracked())); got != 1 {
+		if got := len(tmChild.Items(rx.Untracked())); got != 1 {
 			t.Fatalf("disposed manager should not fire auto-dismiss; got len=%d", got)
 		}
 	})
@@ -554,8 +554,8 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 			},
 		})
 
-		trig := mountHarness(t, ctx, h.Div(cm.TriggerItem()))
-		if cm.Open()(rx.Untracked()) {
+		trig := mountHarness(t, ctx, h.Div(cm.Trigger()))
+		if cm.IsOpen(rx.Untracked()) {
 			t.Fatal("expected context menu initially closed")
 		}
 
@@ -564,10 +564,10 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 		if !prevented {
 			t.Fatal("expected contextmenu event to call PreventDefault")
 		}
-		if !cm.Open()(rx.Untracked()) {
+		if !cm.IsOpen(rx.Untracked()) {
 			t.Fatal("expected context menu open after contextmenu event")
 		}
-		pos := cm.Position()(rx.Untracked())
+		pos := cm.Position(rx.Untracked())
 		if pos != (a11y.Point{X: 145.5, Y: 280.25}) {
 			t.Fatalf("Position = %+v, want {X:145.5 Y:280.25}", pos)
 		}
@@ -575,7 +575,7 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 		// Close restores focus to trigger.
 		trig.handle.focused = false
 		cm.Close()
-		if cm.Open()(rx.Untracked()) {
+		if cm.IsOpen(rx.Untracked()) {
 			t.Fatal("expected context menu closed after Close()")
 		}
 		if !trig.handle.focused {
@@ -589,7 +589,7 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 		if trig.fire("keydown", view.EventData{Key: "F10", ShiftKey: true, CtrlKey: true}) {
 			t.Fatal("Ctrl+Shift+F10 should be ignored by modifier guard")
 		}
-		if cm.Open()(rx.Untracked()) {
+		if cm.IsOpen(rx.Untracked()) {
 			t.Fatal("context menu should still be closed")
 		}
 
@@ -597,10 +597,10 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 		if !trig.fire("keydown", view.EventData{Key: "F10", ShiftKey: true}) {
 			t.Fatal("expected Shift+F10 to call PreventDefault")
 		}
-		if !cm.Open()(rx.Untracked()) {
+		if !cm.IsOpen(rx.Untracked()) {
 			t.Fatal("expected context menu open after Shift+F10")
 		}
-		if got := cm.Position()(rx.Untracked()); got != (a11y.Point{X: 24, Y: 64}) {
+		if got := cm.Position(rx.Untracked()); got != (a11y.Point{X: 24, Y: 64}) {
 			t.Fatalf("Shift+F10 Position = %+v, want {X:24 Y:64}", got)
 		}
 	})
@@ -625,12 +625,12 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 			})
 			return h.Div(
 				dlg.Dialog(),
-				h.Div(cm.TriggerItem(), h.TestID("canvas"), h.T("Canvas")),
-				h.If(cm.Open(), func(_ context.Context) h.Node {
+				h.Div(cm.Trigger(), h.TestID("canvas"), h.T("Canvas")),
+				h.If(cm.IsOpen, func(_ context.Context) h.Node {
 					return h.Div(
-						cm.MenuItem(),
-						h.Button(cm.ItemAttrs(0), h.T("Rename")),
-						h.Button(cm.ItemAttrs(1), h.T("Delete")),
+						cm.List(),
+						h.Button(cm.Item(0), h.T("Rename")),
+						h.Button(cm.Item(1), h.T("Delete")),
 					)
 				}),
 			)
@@ -638,7 +638,7 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 
 		canvas := dom.ByTestID("canvas")
 		canvas.KeyDown("ContextMenu")
-		if !cm.Open()(rx.Untracked()) {
+		if !cm.IsOpen(rx.Untracked()) {
 			t.Fatal("expected ContextMenu key to open context menu")
 		}
 		if got := dom.FocusedID(); got != "ctx-rename" {
@@ -655,10 +655,10 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 		// Escape closes ONLY the context menu, restores focus to trigger, and keeps enclosing Dialog open!
 		item1 := dom.ByRole("menuitem", "Delete")
 		item1.KeyDown("Escape")
-		if cm.Open()(rx.Untracked()) {
+		if cm.IsOpen(rx.Untracked()) {
 			t.Fatal("expected context menu closed on Escape")
 		}
-		if !dlg.Open().Peek() {
+		if !dlg.OpenSignal().Peek() {
 			t.Fatal("enclosing dialog must remain open when ContextMenu handled Escape")
 		}
 		if got := dom.FocusedID(); got != cm.TriggerID() {
@@ -666,21 +666,21 @@ func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {
 		}
 
 		// Reopen, select item 0 via Enter -> invokes callback, closes, restores focus.
-		cm.OpenAt(50, 75)
+		cm.ShowAt(50, 75)
 		dom.Flush()
 		dom.ByRole("menuitem", "Rename").KeyDown("Enter")
-		if selected != "Rename" || cm.Open()(rx.Untracked()) {
-			t.Fatalf("after Enter: selected=%q open=%v", selected, cm.Open()(rx.Untracked()))
+		if selected != "Rename" || cm.IsOpen(rx.Untracked()) {
+			t.Fatalf("after Enter: selected=%q open=%v", selected, cm.IsOpen(rx.Untracked()))
 		}
 		if got := dom.FocusedID(); got != cm.TriggerID() {
 			t.Fatalf("after Select focus = %q, want %q", got, cm.TriggerID())
 		}
 
 		// Outside document mousedown closes open context menu.
-		cm.OpenAt(10, 20)
+		cm.ShowAt(10, 20)
 		dom.Flush()
 		dom.DispatchDocumentEvent("mousedown", view.EventData{Button: 0})
-		if cm.Open()(rx.Untracked()) {
+		if cm.IsOpen(rx.Untracked()) {
 			t.Fatal("expected outside primary mousedown to close context menu")
 		}
 	})
@@ -716,10 +716,10 @@ func TestSortableListKeyboardReorderCancelRovingAndDragDrop(t *testing.T) {
 				a11y.SortableListOptions{Label: "Tasks"},
 			)
 			return h.Ul(
-				sl.ListItem(),
-				h.Li(sl.RowItem(0), h.TestID("row-0"), h.BindText(func(tr *rx.Track) string { return itemsSig.Get(tr)[0] })),
-				h.Li(sl.RowItem(1), h.TestID("row-1"), h.BindText(func(tr *rx.Track) string { return itemsSig.Get(tr)[1] })),
-				h.Li(sl.RowItem(2), h.TestID("row-2"), h.BindText(func(tr *rx.Track) string { return itemsSig.Get(tr)[2] })),
+				sl.List(),
+				h.Li(sl.Row(0), h.TestID("row-0"), h.Text(func(tr *rx.Track) string { return itemsSig.Get(tr)[0] })),
+				h.Li(sl.Row(1), h.TestID("row-1"), h.Text(func(tr *rx.Track) string { return itemsSig.Get(tr)[1] })),
+				h.Li(sl.Row(2), h.TestID("row-2"), h.Text(func(tr *rx.Track) string { return itemsSig.Get(tr)[2] })),
 			)
 		})
 
@@ -754,19 +754,19 @@ func TestSortableListKeyboardReorderCancelRovingAndDragDrop(t *testing.T) {
 
 		// When NOT grabbed: ArrowDown/End/Home/ArrowUp move roving tabindex focus.
 		r0.KeyDown("ArrowDown")
-		if sl.FocusedIndex()(rx.Untracked()) != 1 || dom.FocusedID() != sl.RowID(1) {
-			t.Fatalf("ArrowDown roving focus: idx=%d id=%q", sl.FocusedIndex()(rx.Untracked()), dom.FocusedID())
+		if sl.FocusedIndex(rx.Untracked()) != 1 || dom.FocusedID() != sl.RowID(1) {
+			t.Fatalf("ArrowDown roving focus: idx=%d id=%q", sl.FocusedIndex(rx.Untracked()), dom.FocusedID())
 		}
 		if v, _ := r1.Attr("tabindex"); v != "0" {
 			t.Fatalf("r1 tabindex = %q, want 0", v)
 		}
 		r1.KeyDown("End")
-		if sl.FocusedIndex()(rx.Untracked()) != 2 || dom.FocusedID() != sl.RowID(2) {
-			t.Fatalf("End roving focus: idx=%d id=%q", sl.FocusedIndex()(rx.Untracked()), dom.FocusedID())
+		if sl.FocusedIndex(rx.Untracked()) != 2 || dom.FocusedID() != sl.RowID(2) {
+			t.Fatalf("End roving focus: idx=%d id=%q", sl.FocusedIndex(rx.Untracked()), dom.FocusedID())
 		}
 		r2.KeyDown("Home")
-		if sl.FocusedIndex()(rx.Untracked()) != 0 || dom.FocusedID() != sl.RowID(0) {
-			t.Fatalf("Home roving focus: idx=%d id=%q", sl.FocusedIndex()(rx.Untracked()), dom.FocusedID())
+		if sl.FocusedIndex(rx.Untracked()) != 0 || dom.FocusedID() != sl.RowID(0) {
+			t.Fatalf("Home roving focus: idx=%d id=%q", sl.FocusedIndex(rx.Untracked()), dom.FocusedID())
 		}
 		// Escape when not grabbed returns false (does not swallow enclosing widget Escape).
 		if sl.HandleKeyDown(0, "Escape") {
@@ -775,8 +775,8 @@ func TestSortableListKeyboardReorderCancelRovingAndDragDrop(t *testing.T) {
 
 		// Grab row 0 with Space -> MoveDown -> MoveDown -> MoveUp -> Drop with Enter.
 		r0.KeyDown(" ")
-		if sl.GrabbedIndex()(rx.Untracked()) != 0 {
-			t.Fatalf("GrabbedIndex after Space = %d, want 0", sl.GrabbedIndex()(rx.Untracked()))
+		if sl.GrabbedIndex(rx.Untracked()) != 0 {
+			t.Fatalf("GrabbedIndex after Space = %d, want 0", sl.GrabbedIndex(rx.Untracked()))
 		}
 		if v, _ := r0.Attr("aria-grabbed"); v != "true" {
 			t.Fatalf("r0 aria-grabbed = %q, want true", v)
@@ -789,16 +789,16 @@ func TestSortableListKeyboardReorderCancelRovingAndDragDrop(t *testing.T) {
 		if !slices.Equal(itemsSig.Peek(), []string{"Beta", "Alpha", "Gamma"}) {
 			t.Fatalf("after MoveDown #1: items = %v", itemsSig.Peek())
 		}
-		if sl.GrabbedIndex()(rx.Untracked()) != 1 || dom.FocusedID() != sl.RowID(1) {
-			t.Fatalf("after MoveDown #1: grabbed=%d focusedID=%q", sl.GrabbedIndex()(rx.Untracked()), dom.FocusedID())
+		if sl.GrabbedIndex(rx.Untracked()) != 1 || dom.FocusedID() != sl.RowID(1) {
+			t.Fatalf("after MoveDown #1: grabbed=%d focusedID=%q", sl.GrabbedIndex(rx.Untracked()), dom.FocusedID())
 		}
 
 		r1.KeyDown("ArrowDown")
 		if !slices.Equal(itemsSig.Peek(), []string{"Beta", "Gamma", "Alpha"}) {
 			t.Fatalf("after MoveDown #2: items = %v", itemsSig.Peek())
 		}
-		if sl.GrabbedIndex()(rx.Untracked()) != 2 || dom.FocusedID() != sl.RowID(2) {
-			t.Fatalf("after MoveDown #2: grabbed=%d focusedID=%q", sl.GrabbedIndex()(rx.Untracked()), dom.FocusedID())
+		if sl.GrabbedIndex(rx.Untracked()) != 2 || dom.FocusedID() != sl.RowID(2) {
+			t.Fatalf("after MoveDown #2: grabbed=%d focusedID=%q", sl.GrabbedIndex(rx.Untracked()), dom.FocusedID())
 		}
 
 		r2.KeyDown("ArrowUp")
@@ -807,8 +807,8 @@ func TestSortableListKeyboardReorderCancelRovingAndDragDrop(t *testing.T) {
 		}
 
 		r1.KeyDown("Enter")
-		if sl.GrabbedIndex()(rx.Untracked()) != -1 {
-			t.Fatalf("GrabbedIndex after Enter drop = %d, want -1", sl.GrabbedIndex()(rx.Untracked()))
+		if sl.GrabbedIndex(rx.Untracked()) != -1 {
+			t.Fatalf("GrabbedIndex after Enter drop = %d, want -1", sl.GrabbedIndex(rx.Untracked()))
 		}
 		if v, _ := r1.Attr("aria-grabbed"); v != "false" {
 			t.Fatalf("r1 aria-grabbed after drop = %q, want false", v)
@@ -833,14 +833,14 @@ func TestSortableListKeyboardReorderCancelRovingAndDragDrop(t *testing.T) {
 			t.Fatalf("before Escape cancel: items = %v", itemsSig.Peek())
 		}
 		r2.KeyDown("Escape")
-		if sl.GrabbedIndex()(rx.Untracked()) != -1 {
-			t.Fatalf("GrabbedIndex after Escape = %d, want -1", sl.GrabbedIndex()(rx.Untracked()))
+		if sl.GrabbedIndex(rx.Untracked()) != -1 {
+			t.Fatalf("GrabbedIndex after Escape = %d, want -1", sl.GrabbedIndex(rx.Untracked()))
 		}
 		if !slices.Equal(itemsSig.Peek(), []string{"Beta", "Alpha", "Gamma"}) {
 			t.Fatalf("after Escape cancel: items = %v, want [Beta Alpha Gamma]", itemsSig.Peek())
 		}
-		if sl.FocusedIndex()(rx.Untracked()) != 0 || dom.FocusedID() != sl.RowID(0) {
-			t.Fatalf("after Escape cancel: focusedIdx=%d focusedID=%q, want 0/%q", sl.FocusedIndex()(rx.Untracked()), dom.FocusedID(), sl.RowID(0))
+		if sl.FocusedIndex(rx.Untracked()) != 0 || dom.FocusedID() != sl.RowID(0) {
+			t.Fatalf("after Escape cancel: focusedIdx=%d focusedID=%q, want 0/%q", sl.FocusedIndex(rx.Untracked()), dom.FocusedID(), sl.RowID(0))
 		}
 	})
 
@@ -857,8 +857,8 @@ func TestSortableListKeyboardReorderCancelRovingAndDragDrop(t *testing.T) {
 			},
 		)
 
-		row0 := mountHarness(t, ctx, h.Li(sl.RowItem(0)))
-		row2 := mountHarness(t, ctx, h.Li(sl.RowItem(2)))
+		row0 := mountHarness(t, ctx, h.Li(sl.Row(0)))
+		row2 := mountHarness(t, ctx, h.Li(sl.Row(2)))
 
 		row2.fire("dragstart", view.EventData{})
 		if !row0.fire("dragover", view.EventData{}) {

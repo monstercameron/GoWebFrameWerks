@@ -75,7 +75,7 @@ func TestSolidControlFlowShowAndMaybeConformance(t *testing.T) {
 				maybeMounts++
 				return h.P(
 					h.Attr("data-testid", "maybe"),
-					h.BindText(func(tr *rx.Track) string { return row.Get(tr).Title }),
+					h.Text(func(tr *rx.Track) string { return row.Get(tr).Title }),
 				)
 			}),
 		)
@@ -137,7 +137,7 @@ func TestSolidControlFlowSwitchConformance(t *testing.T) {
 				rx.OnCleanup(bCtx, func() { branchCleanups++ })
 				return h.Span(
 					h.Attr("data-testid", "sw"),
-					h.BindText(func(tr *rx.Track) string { return "GroupAB:" + status.Get(tr) }),
+					h.Text(func(tr *rx.Track) string { return "GroupAB:" + status.Get(tr) }),
 				)
 			}),
 			h.Case("c", func(_ context.Context) h.Node {
@@ -198,7 +198,7 @@ func TestSolidControlFlowForAndKeyedListConformance(t *testing.T) {
 					rx.OnCleanup(rowCtx, func() { rowCleanups[id]++ })
 					return h.Li(
 						h.Attr("data-id", strconv.Itoa(id)),
-						h.BindText(func(tr *rx.Track) string {
+						h.Text(func(tr *rx.Track) string {
 							rowTextEvals[id]++
 							r := item.Get(tr)
 							return fmt.Sprintf("%d:%s@%d", r.ID, r.Title, idx.Get(tr))
@@ -380,7 +380,7 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 					func(_ context.Context) h.Node {
 						return h.Button(
 							h.Attr("data-testid", "sibling-btn"),
-							h.BindInt(siblingClicks.Get),
+							h.TextInt(siblingClicks.Get),
 							h.Click(func() { siblingClicks.Update(func(v int) int { return v + 1 }) }),
 						)
 					},
@@ -438,10 +438,10 @@ func TestSolidErrorBoundarySuspenseAndPortalConformance(t *testing.T) {
 					return h.Div(
 						h.Attr("data-testid", "sus-ok"),
 						h.Await(res1, func(_ context.Context, v rx.Read[string]) h.Node {
-							return h.Span(h.Attr("data-testid", "r1"), h.BindText(v.Get))
+							return h.Span(h.Attr("data-testid", "r1"), h.Text(v.Get))
 						}),
 						h.Await(res2, func(_ context.Context, v rx.Read[string]) h.Node {
-							return h.Span(h.Attr("data-testid", "r2"), h.BindText(v.Get))
+							return h.Span(h.Attr("data-testid", "r2"), h.Text(v.Get))
 						}),
 					)
 				},

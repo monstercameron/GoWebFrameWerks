@@ -103,7 +103,7 @@ func TestDuplicateKeyHandlingKeyedListAtomicityInDOM(t *testing.T) {
 		{
 			name: "Set key collision",
 			mutate: func(l *rx.KeyedList[int, listItem]) {
-				l.Set(0, listItem{ID: 2, Label: "collide"})
+				l.SetAt(0, listItem{ID: 2, Label: "collide"})
 			},
 		},
 	}
@@ -121,7 +121,7 @@ func TestDuplicateKeyHandlingKeyedListAtomicityInDOM(t *testing.T) {
 						key := strconv.Itoa(item.Peek().ID)
 						return h.Li(
 							h.Data("key", key),
-							h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+							h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 						)
 					}),
 				)
@@ -205,7 +205,7 @@ func TestDuplicateKeyHandlingForSlice(t *testing.T) {
 			return h.Ul(
 				h.ForSlice(items.Get, itemKey, nil, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
 					// Reactive text so a value replaced by an update is visible in the DOM.
-					return h.Li(h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }))
+					return h.Li(h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }))
 				}),
 			)
 		})

@@ -91,11 +91,21 @@ func NewTabs(ctx context.Context, opts TabsOptions) *Tabs {
 	return t
 }
 
-// Active returns the reactive active (selected) tab index signal.
-func (t *Tabs) Active() *rx.Signal[int] { return t.active }
+// ActiveIndexSignal returns the reactive active (selected) tab index signal.
+func (t *Tabs) ActiveIndexSignal() *rx.Signal[int] { return t.active }
 
-// Focused returns the reactive focused tab index signal (for roving tabindex).
-func (t *Tabs) Focused() *rx.Signal[int] { return t.focused }
+// ActiveIndex returns the current active and subscribes the track to its changes. ActiveIndexSignal returns the writable signal.
+func (t *Tabs) ActiveIndex(tk *rx.Track) int {
+	return t.ActiveIndexSignal().Get(tk)
+}
+
+// FocusedIndexSignal returns the reactive focused tab index signal (for roving tabindex).
+func (t *Tabs) FocusedIndexSignal() *rx.Signal[int] { return t.focused }
+
+// FocusedIndex returns the current focused and subscribes the track to its changes. FocusedIndexSignal returns the writable signal.
+func (t *Tabs) FocusedIndex(tk *rx.Track) int {
+	return t.FocusedIndexSignal().Get(tk)
+}
 
 // TabID returns the deterministic element ID for tab idx.
 func (t *Tabs) TabID(idx int) string {
@@ -217,11 +227,9 @@ func (t *Tabs) HandleKeyDown(key string) bool {
 	}
 }
 
-// ListAttrs returns WAI-ARIA attributes for the tablist container.
-//
-// Deprecated: Use List, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (t *Tabs) ListAttrs() []h.Item {
+// listItems builds the attributes and handlers that List groups into one
+// item.
+func (t *Tabs) listItems() []h.Item {
 	return []h.Item{
 		h.Role("tablist"),
 		h.Aria("orientation", t.orientation.String()),
@@ -230,14 +238,12 @@ func (t *Tabs) ListAttrs() []h.Item {
 
 // List returns ListAttrs grouped into a single composable h.Item.
 func (t *Tabs) List() h.Item {
-	return h.Items(t.ListAttrs()...)
+	return h.Items(t.listItems()...)
 }
 
-// TabAttrs returns WAI-ARIA attributes, roving tabindex, and event handlers for tab idx.
-//
-// Deprecated: Use Tab, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (t *Tabs) TabAttrs(idx int) []h.Item {
+// tabItems builds the attributes and handlers that Tab groups into one
+// item.
+func (t *Tabs) tabItems(idx int) []h.Item {
 	if idx < 0 || idx >= len(t.items) {
 		return nil
 	}
@@ -280,14 +286,12 @@ func (t *Tabs) TabAttrs(idx int) []h.Item {
 
 // Tab returns TabAttrs(idx) grouped into a single composable h.Item.
 func (t *Tabs) Tab(idx int) h.Item {
-	return h.Items(t.TabAttrs(idx)...)
+	return h.Items(t.tabItems(idx)...)
 }
 
-// PanelAttrs returns WAI-ARIA attributes and reactive hidden state for tabpanel idx.
-//
-// Deprecated: Use Panel, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (t *Tabs) PanelAttrs(idx int) []h.Item {
+// panelItems builds the attributes and handlers that Panel groups into one
+// item.
+func (t *Tabs) panelItems(idx int) []h.Item {
 	if idx < 0 || idx >= len(t.items) {
 		return nil
 	}
@@ -304,5 +308,5 @@ func (t *Tabs) PanelAttrs(idx int) []h.Item {
 
 // Panel returns PanelAttrs(idx) grouped into a single composable h.Item.
 func (t *Tabs) Panel(idx int) h.Item {
-	return h.Items(t.PanelAttrs(idx)...)
+	return h.Items(t.panelItems(idx)...)
 }

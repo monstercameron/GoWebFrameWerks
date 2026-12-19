@@ -158,9 +158,9 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	return r, nil
 }
 
-// UpdateAvailable reports reactively whether a waiting service worker update exists.
-func (r *Registration) UpdateAvailable() rx.Read[bool] {
-	return r.updateAvail
+// IsUpdateAvailable reports reactively whether a waiting service worker update exists.
+func (r *Registration) IsUpdateAvailable(t *rx.Track) bool {
+	return r.updateAvail.Get(t)
 }
 
 // ApplyUpdate sends a SKIP_WAITING message to the waiting service worker.
@@ -232,8 +232,8 @@ func Install(ctx context.Context) *InstallPrompt {
 }
 
 // CanInstall reports reactively whether an install prompt is available.
-func (p *InstallPrompt) CanInstall() rx.Read[bool] {
-	return p.canSig
+func (p *InstallPrompt) CanInstall(t *rx.Track) bool {
+	return p.canSig.Get(t)
 }
 
 // Prompt shows the deferred install prompt and returns whether the user accepted.
@@ -268,8 +268,8 @@ func (p *InstallPrompt) Prompt(ctx context.Context) (bool, error) {
 	return accepted, nil
 }
 
-// Online returns a reactive rx.Read[bool] tracking navigator.onLine.
-func Online(ctx context.Context) rx.Read[bool] {
+// Online returns a getter tracking navigator.onLine.
+func Online(ctx context.Context) rx.Getter[bool] {
 	initial := true
 	nav := js.Global().Get("navigator")
 	if !nav.IsUndefined() && !nav.IsNull() {
@@ -281,7 +281,7 @@ func Online(ctx context.Context) rx.Read[bool] {
 	sig := rx.New(initial)
 	win := js.Global()
 	if win.IsUndefined() || win.IsNull() {
-		return sig
+		return sig.Get
 	}
 	onOnline := js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		sig.Set(true)
@@ -299,7 +299,7 @@ func Online(ctx context.Context) rx.Read[bool] {
 		onOnline.Release()
 		onOffline.Release()
 	})
-	return sig
+	return sig.Get
 }
 
 type leaderCoord interface {

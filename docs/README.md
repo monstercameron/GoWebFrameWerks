@@ -89,6 +89,7 @@ sanitize / internal/errcode / internal/devhook / internal/simdfast / internal/vi
 
 | Document | Purpose |
 | --- | --- |
+| [api-naming.md](api-naming.md) | API naming scheme: how to predict a name and its parameter order |
 | [AVERAGE_APP.md](AVERAGE_APP.md) | One blessed API per job for everyday apps (state, forms, queries, lists, overlays, styling) |
 | [WHEN_TO_USE.md](WHEN_TO_USE.md) | Honest positioning and when to choose GoWebFrameWerks vs. Astro, Next.js, SvelteKit, or plain HTML |
 | [SECURITY_SCORECARD.md](SECURITY_SCORECARD.md) | Executable 10/10 security scorecard covering CSP, Trusted Types, CSRF, cookies, lockout, and SSR caches |

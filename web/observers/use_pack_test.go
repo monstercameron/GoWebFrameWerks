@@ -16,7 +16,7 @@ func TestMatchMedia(t *testing.T) {
 
 	var got bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		got = landscape.Get(tr)
+		got = landscape(tr)
 	})
 
 	if isWasmTarget() {
@@ -43,28 +43,28 @@ func TestBreakpointsDefaultAndCustom(t *testing.T) {
 	ctx, m, owner := testObserverCtx(t)
 
 	bp := Breakpoints(ctx, nil) // DefaultBreakpoints
-	smUp := bp.AtLeast("sm")
-	mdUp := bp.AtLeast("md")
-	lgUp := bp.AtLeast("lg")
-	belowMd := bp.Below("md")
-	unknownUp := bp.AtLeast("ultra")
-	unknownBelow := bp.Below("ultra")
+	smUp := rx.At(bp.IsAtLeast, "sm")
+	mdUp := rx.At(bp.IsAtLeast, "md")
+	lgUp := rx.At(bp.IsAtLeast, "lg")
+	belowMd := rx.At(bp.IsBelow, "md")
+	unknownUp := rx.At(bp.IsAtLeast, "ultra")
+	unknownBelow := rx.At(bp.IsBelow, "ultra")
 
-	if unknownUp.Peek() || unknownBelow.Peek() {
+	if unknownUp(rx.Untracked()) || unknownBelow(rx.Untracked()) {
 		t.Fatal("expected unknown breakpoints to return false")
 	}
-	// Repeated lookup should reuse cached signal.
-	if bp.AtLeast("md") != mdUp || bp.Below("md") != belowMd {
-		t.Fatal("expected BreakpointSet to reuse cached signals")
+	// A repeated lookup reads the cached query and so agrees with the first.
+	if bp.IsAtLeast(rx.Untracked(), "md") != mdUp(rx.Untracked()) || bp.IsBelow(rx.Untracked(), "md") != belowMd(rx.Untracked()) {
+		t.Fatal("expected a repeated BreakpointSet lookup to agree with the first")
 	}
 
 	var active string
 	var isSm, isLg, isBelowMd bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
 		active = bp.Active(tr)
-		isSm = smUp.Get(tr)
-		isLg = lgUp.Get(tr)
-		isBelowMd = belowMd.Get(tr)
+		isSm = smUp(tr)
+		isLg = lgUp(tr)
+		isBelowMd = belowMd(tr)
 	})
 
 	if isWasmTarget() {
@@ -93,7 +93,7 @@ func TestBreakpointsDefaultAndCustom(t *testing.T) {
 
 	// Custom breakpoints including 0px edge case for Below.
 	custom := Breakpoints(ctx, map[string]int{"xs": 0, "wide": 1000})
-	if custom.Below("xs").Peek() {
+	if custom.IsBelow(rx.Untracked(), "xs") {
 		t.Fatal("expected Below(0px) to return false")
 	}
 	m.SetMediaQuery("(min-width: 0px)", true)
@@ -162,7 +162,7 @@ func TestElementSize(t *testing.T) {
 	size := ElementSize(ctx, el)
 	var got SizeEntry
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		got = size.Get(tr)
+		got = size(tr)
 	})
 
 	if got != (SizeEntry{}) {
@@ -175,7 +175,7 @@ func TestElementSize(t *testing.T) {
 	}
 
 	// Nil element is safe.
-	if ElementSize(ctx, nil).Peek() != (SizeEntry{}) {
+	if ElementSize(ctx, nil)(rx.Untracked()) != (SizeEntry{}) {
 		t.Fatal("expected zero SizeEntry for nil element")
 	}
 

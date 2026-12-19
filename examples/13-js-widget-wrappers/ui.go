@@ -48,7 +48,7 @@ func NewApp() *app.App {
 			h.H1(h.T("Strict-CSP JS Widget Wrappers")),
 			h.P(
 				h.TestID("snapshot-label"),
-				h.BindText(func(t *rx.Track) string {
+				h.Text(func(t *rx.Track) string {
 					return "Snapshot: Q" + strconv.Itoa(quarter.Get(t))
 				}),
 			),

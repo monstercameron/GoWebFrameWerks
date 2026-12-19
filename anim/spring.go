@@ -71,7 +71,7 @@ type SpringSignal struct {
 	cfg         SpringConfig
 	posSig      *rx.Signal[float64]
 	settledSig  *rx.Signal[bool]
-	reducedPref rx.Read[bool]
+	reducedPref rx.Getter[bool]
 
 	sched    *graphics.FrameScheduler
 	ownSched bool
@@ -118,7 +118,7 @@ func NewSpringSignal(ctx context.Context, cfg SpringConfig, target rx.Getter[flo
 	if o, hasOwner := rx.OwnerFromContext(ctx); hasOwner && !o.Disposed() {
 		o.OnCleanup(s.dispose)
 		rx.WatchSync(ctx, func(t *rx.Track) {
-			reduced := s.reducedPref.Get(t)
+			reduced := s.reducedPref(t)
 			nextTarget := initial
 			if target != nil {
 				nextTarget = target(t)
@@ -180,14 +180,14 @@ func (s *SpringSignal) Peek() float64 {
 	return s.posSig.Peek()
 }
 
-// Settled reports whether the spring has converged to its target and subscribed t.
-func (s *SpringSignal) Settled(t *rx.Track) bool {
+// IsSettled reports whether the spring has converged to its target and subscribed t.
+func (s *SpringSignal) IsSettled(t *rx.Track) bool {
 	return s.settledSig.Get(t)
 }
 
 // SetVelocity injects an instantaneous velocity (in units/second) into the spring.
 func (s *SpringSignal) SetVelocity(v float64) {
-	if !isFinite(v) || s.reducedPref.Peek() {
+	if !isFinite(v) || s.reducedPref(rx.Untracked()) {
 		return
 	}
 

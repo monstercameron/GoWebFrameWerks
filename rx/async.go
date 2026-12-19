@@ -327,16 +327,8 @@ func (r *Resource[T]) Get(t *Track) T {
 	return r.valSig.Get(t)
 }
 
-// Value is an alias for Get(t).
-//
-// Deprecated: Use Get, which is the canonical name across all reactive types.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (r *Resource[T]) Value(t *Track) T {
-	return r.Get(t)
-}
-
-// Ready returns (value, true) when the Resource has a resolved value, and subscribes t.
-func (r *Resource[T]) Ready(t *Track) (T, bool) {
+// Data returns (value, true) when the Resource has a resolved value, and subscribes t.
+func (r *Resource[T]) Data(t *Track) (T, bool) {
 	st := r.stateSig.Get(t)
 	has := r.hasSig.Get(t)
 	if !has || (st != ResourceReady && !(st == ResourceRefreshing && r.keepPrevious)) {
@@ -346,8 +338,14 @@ func (r *Resource[T]) Ready(t *Track) (T, bool) {
 	return r.valSig.Get(t), true
 }
 
-// Peek returns (value, hasValue) without tracking dependencies.
-func (r *Resource[T]) Peek() (T, bool) {
+// Peek returns the current value (or the zero value if unresolved) without
+// tracking dependencies.
+func (r *Resource[T]) Peek() T {
+	return r.valSig.Peek()
+}
+
+// PeekData returns (value, hasValue) without tracking dependencies.
+func (r *Resource[T]) PeekData() (T, bool) {
 	if !r.hasSig.Peek() {
 		var zero T
 		return zero, false
@@ -360,8 +358,8 @@ func (r *Resource[T]) State(t *Track) ResourceState {
 	return r.stateSig.Get(t)
 }
 
-// Loading reports whether a fetch is currently in flight and subscribes t.
-func (r *Resource[T]) Loading(t *Track) bool {
+// IsLoading reports whether a fetch is currently in flight and subscribes t.
+func (r *Resource[T]) IsLoading(t *Track) bool {
 	st := r.stateSig.Get(t)
 	return st == ResourcePending || st == ResourceRefreshing
 }
@@ -725,8 +723,8 @@ func (a *Action[In, Out]) runQueue(id uint64, actCtx context.Context, cancel con
 	}()
 }
 
-// Pending reports whether the Action currently has an in-flight execution.
-func (a *Action[In, Out]) Pending(t *Track) bool {
+// IsPending reports whether the Action currently has an in-flight execution.
+func (a *Action[In, Out]) IsPending(t *Track) bool {
 	return a.pendingSig.Get(t)
 }
 
@@ -735,8 +733,8 @@ func (a *Action[In, Out]) Err(t *Track) error {
 	return a.errSig.Get(t)
 }
 
-// Value returns the most recent successful Action output and whether one exists.
-func (a *Action[In, Out]) Value(t *Track) (Out, bool) {
+// Data returns the most recent successful Action output and whether one exists.
+func (a *Action[In, Out]) Data(t *Track) (Out, bool) {
 	if !a.hasSig.Get(t) {
 		var zero Out
 		return zero, false

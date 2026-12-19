@@ -662,9 +662,9 @@ func geoOptionsToJS(opts GeoOptions) (js.Value, bool) {
 	return jsOpts, true
 }
 
-// GetCurrentPosition requests the current position via navigator.geolocation.getCurrentPosition.
-func GetCurrentPosition(ctx context.Context) (GeoPosition, error) {
-	devhook.AssertNotInEventDispatch("device.GetCurrentPosition")
+// CurrentPosition requests the current position via navigator.geolocation.getCurrentPosition.
+func CurrentPosition(ctx context.Context) (GeoPosition, error) {
+	devhook.AssertNotInEventDispatch("device.CurrentPosition")
 	if jsutil.InEventDispatch() {
 		return GeoPosition{}, jsutil.ErrBlockingInEventHandler
 	}
@@ -1499,8 +1499,8 @@ func Gamepads() []GamepadState {
 	return out
 }
 
-// GetNetworkInfo reads a snapshot from navigator.connection.
-func GetNetworkInfo(ctx context.Context) (NetworkInfo, error) {
+// Network reads a snapshot from navigator.connection.
+func Network(ctx context.Context) (NetworkInfo, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return NetworkInfo{}, err

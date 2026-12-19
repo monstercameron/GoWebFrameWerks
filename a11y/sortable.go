@@ -86,16 +86,16 @@ func (s *SortableList) RowID(idx int) string {
 	return s.id + "-item-" + strconv.Itoa(idx)
 }
 
-// GrabbedIndex returns a reactive getter for the currently grabbed item index
+// GrabbedIndex returns the currently grabbed item index
 // (-1 when no item is grabbed).
-func (s *SortableList) GrabbedIndex() rx.Getter[int] {
-	return s.grabbedIndex.Get
+func (s *SortableList) GrabbedIndex(t *rx.Track) int {
+	return s.grabbedIndex.Get(t)
 }
 
-// FocusedIndex returns a reactive getter for the currently focused row index
+// FocusedIndex returns the currently focused row index
 // (-1 when the list is empty).
-func (s *SortableList) FocusedIndex() rx.Getter[int] {
-	return s.focusedIndex.Get
+func (s *SortableList) FocusedIndex(t *rx.Track) int {
+	return s.focusedIndex.Get(t)
 }
 
 func (s *SortableList) count(t *rx.Track) int {
@@ -391,9 +391,9 @@ func (s *SortableList) HandleKeyDown(idx int, key string) bool {
 	}
 }
 
-// ListItem returns a single composable h.Item wiring WAI-ARIA sortable list
+// List returns a single composable h.Item wiring WAI-ARIA sortable list
 // semantics onto the list container element.
-func (s *SortableList) ListItem() h.Item {
+func (s *SortableList) List() h.Item {
 	items := make([]h.Item, 0, 4)
 	items = append(items,
 		h.ID(s.id),
@@ -406,10 +406,10 @@ func (s *SortableList) ListItem() h.Item {
 	return h.Group(items...)
 }
 
-// RowItem returns a single composable h.Item wiring WAI-ARIA sortable row
+// Row returns a single composable h.Item wiring WAI-ARIA sortable row
 // attributes, roving tabindex, keyboard reorder handlers, and HTML5 drag/drop
 // handlers delegating to onMove for row idx.
-func (s *SortableList) RowItem(idx int) h.Item {
+func (s *SortableList) Row(idx int) h.Item {
 	if idx < 0 {
 		return nil
 	}

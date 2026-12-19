@@ -329,9 +329,9 @@ func WriteClipboardImage(ctx context.Context, mimeType string, data []byte) erro
 	return nil
 }
 
-// GetCurrentPosition returns the current geographic position from the browser
+// CurrentPosition returns the current geographic position from the browser
 // Geolocation API (or the Mock in ctx).
-func GetCurrentPosition(ctx context.Context) (GeoPosition, error) {
+func CurrentPosition(ctx context.Context) (GeoPosition, error) {
 	if err := ctx.Err(); err != nil {
 		return GeoPosition{}, err
 	}
@@ -743,8 +743,8 @@ func Gamepads() []GamepadState {
 	return nil
 }
 
-// GetNetworkInfo returns a snapshot from the Network Information API (or the Mock in ctx).
-func GetNetworkInfo(ctx context.Context) (NetworkInfo, error) {
+// Network returns a snapshot from the Network Information API (or the Mock in ctx).
+func Network(ctx context.Context) (NetworkInfo, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return NetworkInfo{}, err

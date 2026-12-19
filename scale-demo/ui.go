@@ -171,7 +171,7 @@ func renderInteropChartWidget(ctx context.Context, payload rx.Getter[ChartPayloa
 				css.FontSizeXS(),
 				css.Color(tokMuted),
 			),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				p := payload(t)
 				return "Canvas Widget SSR Fallback · theme=" + p.Theme +
 					" · matched=" + strconv.FormatUint(uint64(p.Matched), 10) +
@@ -443,7 +443,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 
 	// Apply query results in a single glitch-free rx.Batch
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		resp, ok := queryAction.Value(t)
+		resp, ok := queryAction.Data(t)
 		if !ok {
 			return
 		}
@@ -537,7 +537,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				if wc := pool.WorkerCount(); wc > 0 {
 					workers = wc
 				}
-				usingWorkers = pool.UsingWebWorkers()
+				usingWorkers = pool.IsUsingWebWorkers()
 			}
 
 			tN := time.Now()
@@ -581,7 +581,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 	)
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		res, ok := benchAction.Value(t)
+		res, ok := benchAction.Data(t)
 		if !ok || res.RunID == 0 {
 			return
 		}
@@ -766,12 +766,12 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 	)
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		if r, ok := workerQueryLabAction.Value(t); ok && r.HasResult {
+		if r, ok := workerQueryLabAction.Data(t); ok && r.HasResult {
 			memLabReport.Set(r)
 		}
 	})
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		if r, ok := gcSpikeLabAction.Value(t); ok && r.HasResult {
+		if r, ok := gcSpikeLabAction.Data(t); ok && r.HasResult {
 			memLabReport.Set(r)
 		}
 	})
@@ -802,7 +802,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 	}
 
 	togglePin := func(r RowRecord) {
-		if _, exists := pinnedRows.PeekKey(r.ID); exists {
+		if _, exists := pinnedRows.Peek(r.ID); exists {
 			pinnedRows.RemoveKey(r.ID)
 			return
 		}
@@ -815,7 +815,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 		workerN := 1
 		reason := ""
 		if pool != nil {
-			usingWeb = pool.UsingWebWorkers()
+			usingWeb = pool.IsUsingWebWorkers()
 			workerN = pool.WorkerCount()
 			reason = pool.FallbackReason()
 		}
@@ -867,7 +867,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				h.Div(
 					rowWrapStyle,
 					h.Span(badgeCyanStyle, h.T("virtual.List + rx.KeyedList + rx.Selector")),
-					h.Span(badgeEmeraldStyle, h.BindText(func(t *rx.Track) string {
+					h.Span(badgeEmeraldStyle, h.Text(func(t *rx.Track) string {
 						q := queryMeta.Get(t)
 						return "Worker Scan: " + strconv.FormatFloat(float64(q.WorkerUs)/1000.0, 'f', 2, 64) + " ms"
 					})),
@@ -880,14 +880,14 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				h.Div(
 					subPanelStyle,
 					h.Span(kpiLabelStyle, h.T("Worker-Resident Dataset")),
-					h.Span(kpiValueStyle, h.BindText(func(t *rx.Track) string {
+					h.Span(kpiValueStyle, h.Text(func(t *rx.Track) string {
 						return formatCommaUint(queryMeta.Get(t).TotalRows) + " rows"
 					})),
 				),
 				h.Div(
 					subPanelStyle,
 					h.Span(kpiLabelStyle, h.T("Matched After Filter")),
-					h.Span(kpiValueStyle, h.BindText(func(t *rx.Track) string {
+					h.Span(kpiValueStyle, h.Text(func(t *rx.Track) string {
 						return formatCommaUint(queryMeta.Get(t).MatchedCount)
 					})),
 				),
@@ -896,8 +896,8 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					h.Span(kpiLabelStyle, h.T("Live Mounted DOM Rows")),
 					h.Div(
 						rowWrapStyle,
-						h.Span(css.Style(kpiValueStyle, css.Color(tokEmeraldHi)), h.BindInt(mountedDOMRows.Get)),
-						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+						h.Span(css.Style(kpiValueStyle, css.Color(tokEmeraldHi)), h.TextInt(mountedDOMRows.Get)),
+						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.Text(func(t *rx.Track) string {
 							return "/ " + formatCommaUint(queryMeta.Get(t).TotalRows)
 						})),
 					),
@@ -905,7 +905,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				h.Div(
 					subPanelStyle,
 					h.Span(kpiLabelStyle, h.T("P95 / Avg Latency")),
-					h.Span(kpiValueStyle, h.BindText(func(t *rx.Track) string {
+					h.Span(kpiValueStyle, h.Text(func(t *rx.Track) string {
 						q := queryMeta.Get(t)
 						return strconv.FormatUint(uint64(q.P95LatUs), 10) + " / " + strconv.FormatUint(uint64(q.AvgLatUs), 10) + " us"
 					})),
@@ -1122,7 +1122,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				rowBetweenStyle,
 				h.Span(
 					css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						q := queryMeta.Get(t)
 						if q.MatchedCount == 0 {
 							return "No rows matched the current filter."
@@ -1203,7 +1203,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 								gridRowStyle,
 								h.TestID("scale-virtual-row"),
 								css.When(
-									func(t *rx.Track) bool { return isSelected.Is(t, rowID) },
+									func(t *rx.Track) bool { return isSelected.IsSelected(t, rowID) },
 									css.Bg(tokAccentTint),
 									css.Color(tokFg),
 								),
@@ -1229,16 +1229,16 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 										openInspector(item.Peek())
 									}
 								}),
-								h.Span(css.Style(css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+								h.Span(css.Style(css.Color(tokMuted)), h.Text(func(t *rx.Track) string {
 									return "#" + strconv.FormatUint(uint64(item.Get(t).ID), 10)
 								})),
-								h.Span(css.Style(css.FontBold(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string {
+								h.Span(css.Style(css.FontBold(), css.Color(tokFg)), h.Text(func(t *rx.Track) string {
 									return safeName(symbolNames[:], item.Get(t).Symbol)
 								})),
-								h.Span(h.BindText(func(t *rx.Track) string {
+								h.Span(h.Text(func(t *rx.Track) string {
 									return safeName(sectorNames[:], item.Get(t).Sector)
 								})),
-								h.Span(css.Style(css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+								h.Span(css.Style(css.Color(tokMuted)), h.Text(func(t *rx.Track) string {
 									return safeName(regionNames[:], item.Get(t).Region)
 								})),
 								h.Span(
@@ -1249,14 +1249,14 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 									css.When(func(t *rx.Track) bool { return item.Get(t).Severity >= 2 },
 										css.Bg(tokRoseTint), css.Color(tokRoseHi), css.BorderColor(tokRose),
 									),
-									h.BindText(func(t *rx.Track) string {
+									h.Text(func(t *rx.Track) string {
 										return safeName(severityNames[:], item.Get(t).Severity)
 									}),
 								),
-								h.Span(h.BindText(func(t *rx.Track) string {
+								h.Span(h.Text(func(t *rx.Track) string {
 									return formatPrice(item.Get(t).PriceCents)
 								})),
-								h.Span(h.BindText(func(t *rx.Track) string {
+								h.Span(h.Text(func(t *rx.Track) string {
 									return formatCommaUint(item.Get(t).Volume)
 								})),
 								h.Span(
@@ -1267,7 +1267,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 									css.When(func(t *rx.Track) bool { return item.Get(t).LatencyUs >= 6600 },
 										css.Color(tokRoseHi), css.FontBold(),
 									),
-									h.BindText(func(t *rx.Track) string {
+									h.Text(func(t *rx.Track) string {
 										return strconv.FormatUint(uint64(item.Get(t).LatencyUs), 10) + " us"
 									}),
 								),
@@ -1307,10 +1307,10 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						btnPrimaryStyle,
 						h.Type("button"),
 						h.TestID("run-speedup-bench"),
-						h.DisabledIf(benchAction.Pending),
+						h.DisabledIf(benchAction.IsPending),
 						h.Click(func() { benchAction.Submit(struct{}{}) }),
-						h.BindText(func(t *rx.Track) string {
-							if benchAction.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if benchAction.IsPending(t) {
 								return "Crunching on Web Workers..."
 							}
 							return "Run 1 Worker vs N Workers Speedup Benchmark"
@@ -1320,14 +1320,14 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 
 				anim.Presence(
 					func(t *rx.Track) bool {
-						return benchAction.Pending(t) || latestBench.Get(t).RunID > 0
+						return benchAction.IsPending(t) || latestBench.Get(t).RunID > 0
 					},
 					bannerTrans,
 					func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
 						return h.Div(
 							statusBannerStyle,
-							h.Span(h.BindText(func(t *rx.Track) string {
-								if benchAction.Pending(t) {
+							h.Span(h.Text(func(t *rx.Track) string {
+								if benchAction.IsPending(t) {
 									return "Executing 16 deterministic chunks across Web Workers while UI stays at 60fps..."
 								}
 								b := latestBench.Get(t)
@@ -1339,7 +1339,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 									"x (" + strconv.Itoa(b.WorkersUsed) + " workers · " + parity + " · " +
 									strconv.FormatUint(b.TotalPrimes, 10) + " primes)"
 							})),
-							h.Span(badgeCyanStyle, h.BindText(func(t *rx.Track) string {
+							h.Span(badgeCyanStyle, h.Text(func(t *rx.Track) string {
 								return phase.Get(t).String()
 							})),
 						)
@@ -1352,7 +1352,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					h.Div(
 						rowBetweenStyle,
 						h.Span(kpiLabelStyle, h.T("1 Worker Baseline (WithConcurrency(1))")),
-						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokAmberHi)), h.BindText(func(t *rx.Track) string {
+						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokAmberHi)), h.Text(func(t *rx.Track) string {
 							b := latestBench.Get(t)
 							if b.RunID == 0 {
 								return "Not run yet"
@@ -1369,14 +1369,14 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					),
 					h.Div(
 						rowBetweenStyle,
-						h.Span(kpiLabelStyle, h.BindText(func(t *rx.Track) string {
+						h.Span(kpiLabelStyle, h.Text(func(t *rx.Track) string {
 							wc := 1
 							if pool != nil && pool.WorkerCount() > 0 {
 								wc = pool.WorkerCount()
 							}
 							return strconv.Itoa(wc) + " Workers Parallel (WithConcurrency(pool.WorkerCount()))"
 						})),
-						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokEmeraldHi)), h.BindText(func(t *rx.Track) string {
+						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokEmeraldHi)), h.Text(func(t *rx.Track) string {
 							b := latestBench.Get(t)
 							if b.RunID == 0 {
 								return "Not run yet"
@@ -1425,11 +1425,11 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 										css.FontMono(),
 										css.FontSizeXS(),
 									),
-									h.Span(h.BindText(func(t *rx.Track) string {
+									h.Span(h.Text(func(t *rx.Track) string {
 										r := item.Get(t)
 										return "Run #" + strconv.Itoa(r.RunID) + " · 1w: " + formatMs(r.SingleMs) + " → " + strconv.Itoa(r.WorkersUsed) + "w: " + formatMs(r.MultiMs)
 									})),
-									h.Span(badgeEmeraldStyle, h.BindText(func(t *rx.Track) string {
+									h.Span(badgeEmeraldStyle, h.Text(func(t *rx.Track) string {
 										r := item.Get(t)
 										return strconv.FormatFloat(r.Speedup, 'f', 2, 64) + "x · " + formatHex64(r.CombinedHash)[:10]
 									})),
@@ -1456,7 +1456,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						h.Type("button"),
 						h.TestID("toggle-chart-mount"),
 						h.Click(func() { chartMounted.Set(!chartMounted.Peek()) }),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if chartMounted.Get(t) {
 								return "Unmount Widget (Test Cleanup)"
 							}
@@ -1480,7 +1480,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				h.Div(
 					rowBetweenStyle,
 					h.Span(badgeCyanStyle, h.T("web/interop.Widget · h.OnMount + rx.WatchSync + rx.OnCleanup")),
-					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.Text(func(t *rx.Track) string {
 						tel := telemetry.Get(t)
 						return "rAF EMA: " + strconv.FormatFloat(tel.FrameDeltaMs, 'f', 1, 64) + " ms (" + strconv.FormatFloat(tel.FPS, 'f', 0, 64) + " FPS)"
 					})),
@@ -1509,10 +1509,10 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						btnEmeraldStyle,
 						h.Type("button"),
 						h.TestID("lab-worker-query"),
-						h.DisabledIf(workerQueryLabAction.Pending),
+						h.DisabledIf(workerQueryLabAction.IsPending),
 						h.Click(func() { workerQueryLabAction.Submit(struct{}{}) }),
-						h.BindText(func(t *rx.Track) string {
-							if workerQueryLabAction.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if workerQueryLabAction.IsPending(t) {
 								return "Running 100k Worker Query..."
 							}
 							return "Run 100k Query in Web Workers (Zero Main-Thread Heap Spike)"
@@ -1522,10 +1522,10 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						btnAmberStyle,
 						h.Type("button"),
 						h.TestID("lab-gc-spike"),
-						h.DisabledIf(gcSpikeLabAction.Pending),
+						h.DisabledIf(gcSpikeLabAction.IsPending),
 						h.Click(func() { gcSpikeLabAction.Submit(struct{}{}) }),
-						h.BindText(func(t *rx.Track) string {
-							if gcSpikeLabAction.Pending(t) {
+						h.Text(func(t *rx.Track) string {
+							if gcSpikeLabAction.IsPending(t) {
 								return "Allocating 200k Pointer Nodes..."
 							}
 							return "Allocate 200k Main-Thread Pointer Nodes + Force GC"
@@ -1537,7 +1537,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					h.Div(
 						rowBetweenStyle,
 						h.Span(kpiLabelStyle, h.T("Live HeapAlloc / Wasm Linear Memory Utilization")),
-						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)), h.BindText(func(t *rx.Track) string {
+						h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)), h.Text(func(t *rx.Track) string {
 							s := telemetry.Get(t)
 							return formatMB(s.HeapAllocBytes) + " / " + formatMB(s.WasmLinearBytes) +
 								" · GC CPU: " + strconv.FormatFloat(s.GCCPUPct, 'f', 1, 64) + "%"
@@ -1564,9 +1564,9 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 									css.When(func(t *rx.Track) bool { return memLabReport.Get(t).Kind == "MAIN-THREAD-GC-SPIKE" },
 										css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
 									),
-									h.BindText(func(t *rx.Track) string { return memLabReport.Get(t).Kind }),
+									h.Text(func(t *rx.Track) string { return memLabReport.Get(t).Kind }),
 								),
-								h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+								h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.Text(func(t *rx.Track) string {
 									r := memLabReport.Get(t)
 									return "Elapsed: " + formatMs(r.DurationMs) +
 										" · Main-Thread GC Wall: " + formatMs(r.GCWallMs) +
@@ -1575,7 +1575,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 							),
 							h.Div(
 								css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokFg)),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									r := memLabReport.Get(t)
 									return "Go HeapAlloc: " + strconv.FormatFloat(r.HeapBeforeMB, 'f', 2, 64) +
 										" MB → Peak " + strconv.FormatFloat(r.HeapPeakMB, 'f', 2, 64) +
@@ -1584,13 +1584,13 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 							),
 							h.Div(
 								css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									r := memLabReport.Get(t)
 									return "Wasm Linear Memory High-Water Mark: " + strconv.FormatFloat(r.LinearBeforeMB, 'f', 2, 64) +
 										" MB → " + strconv.FormatFloat(r.LinearAfterMB, 'f', 2, 64) + " MB"
 								}),
 							),
-							h.P(sectionSubStyle, h.BindText(func(t *rx.Track) string { return memLabReport.Get(t).Summary })),
+							h.P(sectionSubStyle, h.Text(func(t *rx.Track) string { return memLabReport.Get(t).Summary })),
 						)
 					},
 				),
@@ -1666,7 +1666,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 							h.P(sectionSubStyle, h.T("All signals, reactive watchers, and child effects inside this ErrorBoundary own a dedicated rx.Owner subtree. Clicking 'Inject Widget Panic' escalates cleanly to the fallback boundary and can be reset deterministically.")),
 							h.Div(
 								css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									return "Live Grid Window Rows: " + strconv.Itoa(rowsList.Len(t)) +
 										" · Pinned: " + strconv.Itoa(pinnedRows.Len(t)) +
 										" · GC Count: " + strconv.FormatUint(uint64(telemetry.Get(t).NumGC), 10)
@@ -1708,8 +1708,8 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						),
 						h.Span(
 							hudPillStyle,
-							h.BindText(func(t *rx.Track) string {
-								if reducedMotion.Get(t) {
+							h.Text(func(t *rx.Track) string {
+								if reducedMotion(t) {
 									return "Motion: Reduced"
 								}
 								return "Motion: Full"
@@ -1726,7 +1726,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 									theme.Set("dark")
 								}
 							}),
-							h.BindText(func(t *rx.Track) string {
+							h.Text(func(t *rx.Track) string {
 								if theme.Get(t) == "light" {
 									return "☾ Dark Tokens"
 								}
@@ -1744,7 +1744,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					h.Span(
 						hudPillCyanStyle,
 						h.TestID("hud-heap"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							s := telemetry.Get(t)
 							return "Go Heap: " + formatMB(s.HeapAllocBytes) +
 								" · GC #" + strconv.FormatUint(uint64(s.NumGC), 10) +
@@ -1754,14 +1754,14 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					h.Span(
 						hudPillStyle,
 						h.TestID("hud-wasm-mem"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							return "Wasm Linear HWM: " + formatMB(telemetry.Get(t).WasmLinearBytes)
 						}),
 					),
 					h.Span(
 						hudPillStyle,
 						h.TestID("hud-raf"),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							s := telemetry.Get(t)
 							return "Max Frame: " + formatMs1(s.MaxFrameMs) +
 								" · Drops (>20ms): " + strconv.FormatUint(s.DroppedFrames, 10)
@@ -1848,7 +1848,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 								h.Div(
 									colTightStyle,
 									h.Span(badgeCyanStyle, h.T("PORTAL ROW INSPECTOR")),
-									h.H3(sectionTitleStyle, h.BindText(func(t *rx.Track) string {
+									h.H3(sectionTitleStyle, h.Text(func(t *rx.Track) string {
 										r := inspectedRow.Get(t)
 										return safeName(symbolNames[:], r.Symbol) + " · Row #" + strconv.FormatUint(uint64(r.ID), 10)
 									})),
@@ -1858,19 +1858,19 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 							h.Div(
 								subPanelStyle,
 								h.Span(kpiLabelStyle, h.T("Deterministic Telemetry Record (Worker-Resident Flat SoA)")),
-								h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokFg)), h.BindText(func(t *rx.Track) string {
+								h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokFg)), h.Text(func(t *rx.Track) string {
 									r := inspectedRow.Get(t)
 									return "Sector: " + safeName(sectorNames[:], r.Sector) +
 										" · Region: " + safeName(regionNames[:], r.Region) +
 										" · Severity: " + safeName(severityNames[:], r.Severity)
 								})),
-								h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)), h.BindText(func(t *rx.Track) string {
+								h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokCyanHi)), h.Text(func(t *rx.Track) string {
 									r := inspectedRow.Get(t)
 									return "Price: " + formatPrice(r.PriceCents) +
 										" · Volume: " + formatCommaUint(r.Volume) +
 										" · Latency: " + strconv.FormatUint(uint64(r.LatencyUs), 10) + " us"
 								})),
-								h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.BindText(func(t *rx.Track) string {
+								h.Div(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.Text(func(t *rx.Track) string {
 									return "FNV-1a Checksum: " + formatHex32(inspectedRow.Get(t).Checksum)
 								})),
 							),
@@ -1880,15 +1880,15 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 									btnPrimaryStyle,
 									h.Type("button"),
 									h.Click(func() { togglePin(inspectedRow.Peek()) }),
-									h.BindText(func(t *rx.Track) string {
+									h.Text(func(t *rx.Track) string {
 										_ = pinnedRows.Len(t)
-										if _, ok := pinnedRows.PeekKey(inspectedRow.Get(t).ID); ok {
+										if _, ok := pinnedRows.Peek(inspectedRow.Get(t).ID); ok {
 											return "Unpin from Watchlist"
 										}
 										return "Pin to FLIP Watchlist"
 									}),
 								),
-								h.Span(hudPillStyle, h.BindText(func(t *rx.Track) string {
+								h.Span(hudPillStyle, h.Text(func(t *rx.Track) string {
 									return "Presence phase: " + phase.Get(t).String()
 								})),
 							),

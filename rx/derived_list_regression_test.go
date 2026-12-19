@@ -55,7 +55,7 @@ func TestDerivedListFallbackRebuildPreservesRowValues(t *testing.T) {
 	if got := derived.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 2, 3}) {
 		t.Fatalf("got keys %v, want [1 2 3]", got)
 	}
-	if got, ok := derived.GetKey(rx.Untracked(), 3); !ok || got.Name != "r3-updated" {
+	if got, ok := derived.Get(rx.Untracked(), 3); !ok || got.Name != "r3-updated" {
 		t.Fatalf("got row 3 = (%+v, %v), want Name=\"r3-updated\"", got, ok)
 	}
 	if last := stats[len(stats)-1]; last.Incremental {
@@ -143,7 +143,7 @@ func TestDerivedListFlushMoveBudgetBoundsWork(t *testing.T) {
 	}
 	for j := range 300 {
 		id := j * 61
-		row, ok := derived.GetKey(rx.Untracked(), id)
+		row, ok := derived.Get(rx.Untracked(), id)
 		if !ok || row.Name != "moved" {
 			t.Fatalf("got row %d = (%+v, %v), want Name=\"moved\"", id, row, ok)
 		}
@@ -196,7 +196,7 @@ func TestDerivedListThrottleAndDepsSynctest(t *testing.T) {
 		if got := flushes.Load(); got != 1 {
 			t.Fatalf("got leading flushes %d, want 1", got)
 		}
-		if got, _ := derived.GetKey(rx.Untracked(), 299); got.Name != "init" {
+		if got, _ := derived.Get(rx.Untracked(), 299); got.Name != "init" {
 			t.Fatalf("got key 299 Name=%q before trailing edge, want \"init\"", got.Name)
 		}
 
@@ -205,7 +205,7 @@ func TestDerivedListThrottleAndDepsSynctest(t *testing.T) {
 		if got := flushes.Load(); got != 2 {
 			t.Fatalf("got flushes after trailing edge %d, want 2", got)
 		}
-		if got, _ := derived.GetKey(rx.Untracked(), 299); got.Name != "tick" {
+		if got, _ := derived.Get(rx.Untracked(), 299); got.Name != "tick" {
 			t.Fatalf("got key 299 Name=%q after trailing edge, want \"tick\"", got.Name)
 		}
 
@@ -227,7 +227,7 @@ func TestDerivedListThrottleAndDepsSynctest(t *testing.T) {
 		if got := rebuilds.Load(); got != beforeRebuilds+1 {
 			t.Fatalf("got rebuilds after Deps %d, want %d", got, beforeRebuilds+1)
 		}
-		if got, _ := derived.GetKey(rx.Untracked(), 501); got.Name != "pending" {
+		if got, _ := derived.Get(rx.Untracked(), 501); got.Name != "pending" {
 			t.Fatalf("got key 501 Name=%q after Deps bypass, want \"pending\"", got.Name)
 		}
 		if got := derived.PeekLen(); got != 500 {
@@ -402,7 +402,7 @@ func TestDerivedListFlushFallbackSingleNotification(t *testing.T) {
 }
 
 // TestDerivedListRowPoolNoResurrectionAndNoLeak verifies that:
-//  1. Evicted rows ever observed via RowRead, RowsSnapshot, or tracked At/GetKey/IndexOf
+//  1. Evicted rows ever observed via RowRead, RowsSnapshot, or tracked At/Get/IndexOf
 //     (even after their watcher's Owner disposes) are NEVER recycled into rowPool, so
 //     stale readers/owners can never observe resurrected keys or phantom updates.
 //  2. Unexposed evicted rows ARE safely pooled with their payloads zeroed so heap objects
@@ -454,12 +454,12 @@ func TestDerivedListRowPoolNoResurrectionAndNoLeak(t *testing.T) {
 		oldItem1Fires.Add(1)
 	})
 
-	// 2. Expose row 2 via tracked GetKey under a child owner, then dispose that child owner
+	// 2. Expose row 2 via tracked Get under a child owner, then dispose that child owner
 	// BEFORE row 2 is evicted. Row 2 must still never be recycled.
 	childCtx, childOwner := rx.NewRootContext(context.Background())
 	var oldItem2Fires atomic.Int64
 	rx.WatchSync(childCtx, func(tr *rx.Track) {
-		_, _ = derived.GetKey(tr, 2)
+		_, _ = derived.Get(tr, 2)
 		oldItem2Fires.Add(1)
 	})
 	childOwner.Dispose()
@@ -552,7 +552,7 @@ func TestDerivedListClearFilterAllocCeiling(t *testing.T) {
 }
 
 // TestDerivedListStaleHandleInertAndEvictedSignalsReleased verifies that:
-//  1. Handles obtained before eviction (RowRead, RowsSnapshot, tracked GetKey/IndexOf/At)
+//  1. Handles obtained before eviction (RowRead, RowsSnapshot, tracked Get/IndexOf/At)
 //     can never observe a recycled row after eviction and re-population; reads stay
 //     frozen, writes through a type-asserted stale *Signal or UpdateKey/RemoveKey on
 //     the evicted key are inert/return false, and disposing the stale owner is inert.
@@ -597,7 +597,7 @@ func TestDerivedListStaleHandleInertAndEvictedSignalsReleased(t *testing.T) {
 
 	// Capture stale handles across RowRead (key 1), RowsSnapshot (separate derived over
 	// same source for key 2 so key 3 stays subscriber-only and key 4 stays unexposed),
-	// and tracked GetKey + IndexOf under a child owner (key 3).
+	// and tracked Get + IndexOf under a child owner (key 3).
 	staleItem1, staleIdx1, ok := derived.RowRead(1)
 	if !ok {
 		t.Fatalf("missing RowRead(1)")
@@ -620,7 +620,7 @@ func TestDerivedListStaleHandleInertAndEvictedSignalsReleased(t *testing.T) {
 		t.Fatalf("missing RowsSnapshot entry for key 2")
 	}
 
-	// Row 3: watch via tracked GetKey + IndexOf (allocating lazy r.index) under a child owner,
+	// Row 3: watch via tracked Get + IndexOf (allocating lazy r.index) under a child owner,
 	// tracking the owner via weak.Pointer to verify owners/signals of evicted rows are GC'd.
 	var stale3Fires atomic.Int64
 	var weakRow3Owner weak.Pointer[rx.Owner]
@@ -628,7 +628,7 @@ func TestDerivedListStaleHandleInertAndEvictedSignalsReleased(t *testing.T) {
 		cCtx, cOwner := rx.NewRootContext(context.Background())
 		weakRow3Owner = weak.Make(cOwner)
 		rx.WatchSync(cCtx, func(tr *rx.Track) {
-			_, _ = derived.GetKey(tr, 3)
+			_, _ = derived.Get(tr, 3)
 			_ = derived.IndexOf(tr, 3)
 			stale3Fires.Add(1)
 		})
@@ -648,8 +648,8 @@ func TestDerivedListStaleHandleInertAndEvictedSignalsReleased(t *testing.T) {
 	if _, removed := derived.RemoveKey(1); removed {
 		t.Fatalf("RemoveKey on evicted key 1 returned true, want false")
 	}
-	if _, found := derived.GetKey(rx.Untracked(), 1); found {
-		t.Fatalf("GetKey on evicted key 1 returned true, want false")
+	if _, found := derived.Get(rx.Untracked(), 1); found {
+		t.Fatalf("Get on evicted key 1 returned true, want false")
 	}
 	if idx := derived.IndexOf(rx.Untracked(), 1); idx != -1 {
 		t.Fatalf("got IndexOf on evicted key 1 = %d, want -1", idx)
@@ -707,10 +707,10 @@ func TestDerivedListStaleHandleInertAndEvictedSignalsReleased(t *testing.T) {
 	if staleSig, ok := staleItem1.(*rx.Signal[handleRow]); ok {
 		staleSig.Set(handleRow{ID: 1, Group: "corrupted", Score: 9999})
 	}
-	if live, ok := derived.GetKey(rx.Untracked(), 1); !ok || live.Score != 111 || live.Group != "drop" {
+	if live, ok := derived.Get(rx.Untracked(), 1); !ok || live.Score != 111 || live.Group != "drop" {
 		t.Fatalf("write to stale handle corrupted live derived row 1: (%+v, %v)", live, ok)
 	}
-	if live2, ok := derived.GetKey(rx.Untracked(), 2); !ok || live2.Score != 222 {
+	if live2, ok := derived.Get(rx.Untracked(), 2); !ok || live2.Score != 222 {
 		t.Fatalf("got live derived row 2 = (%+v, %v), want Score=222", live2, ok)
 	}
 }

@@ -85,7 +85,7 @@ func TestKeyRangeContains(t *testing.T) {
 	}
 }
 
-func TestTxGetRangeAndPagination(t *testing.T) {
+func TestTxRangeAndPagination(t *testing.T) {
 	if isWasmTarget() {
 		t.Skip("native MemoryManager Open test")
 	}
@@ -106,53 +106,53 @@ func TestTxGetRangeAndPagination(t *testing.T) {
 	}
 
 	// Page 1 forward over bounded range [k2, k5).
-	p1, err := GetRange[string](ctx, db, "items", PageOptions{
+	p1, err := Range[string](ctx, db, "items", PageOptions{
 		Range:  KeyRangeBound("k2", "k5", false, true),
 		Offset: 0,
 		Limit:  2,
 	})
 	if err != nil {
-		t.Fatalf("GetRange p1: %v", err)
+		t.Fatalf("Range p1: %v", err)
 	}
 	if p1.Total != 3 || !p1.HasMore || p1.NextOffset != 2 || strings.Join(p1.Items, ",") != "v2,v3" {
 		t.Fatalf("p1 mismatch: %+v", p1)
 	}
 
 	// Page 2 forward.
-	p2, err := GetRange[string](ctx, db, "items", PageOptions{
+	p2, err := Range[string](ctx, db, "items", PageOptions{
 		Range:  KeyRangeBound("k2", "k5", false, true),
 		Offset: p1.NextOffset,
 		Limit:  2,
 	})
 	if err != nil {
-		t.Fatalf("GetRange p2: %v", err)
+		t.Fatalf("Range p2: %v", err)
 	}
 	if p2.Total != 3 || p2.HasMore || p2.NextOffset != 3 || strings.Join(p2.Items, ",") != "v4" {
 		t.Fatalf("p2 mismatch: %+v", p2)
 	}
 
 	// Offset past end.
-	pEmpty, err := GetRange[string](ctx, db, "items", PageOptions{
+	pEmpty, err := Range[string](ctx, db, "items", PageOptions{
 		Range:  KeyRangeBound("k2", "k5", false, true),
 		Offset: 10,
 		Limit:  2,
 	})
 	if err != nil {
-		t.Fatalf("GetRange empty: %v", err)
+		t.Fatalf("Range empty: %v", err)
 	}
 	if pEmpty.Total != 3 || pEmpty.HasMore || len(pEmpty.Items) != 0 || pEmpty.NextOffset != 3 {
 		t.Fatalf("pEmpty mismatch: %+v", pEmpty)
 	}
 
 	// Reverse order with limit.
-	rev, err := GetRange[string](ctx, db, "items", PageOptions{
+	rev, err := Range[string](ctx, db, "items", PageOptions{
 		Range:   KeyRangeLower("k2", false),
 		Offset:  1,
 		Limit:   2,
 		Reverse: true,
 	})
 	if err != nil {
-		t.Fatalf("GetRange reverse: %v", err)
+		t.Fatalf("Range reverse: %v", err)
 	}
 	// Matching keys reversed: k5, k4, k3, k2 -> offset 1, limit 2 => v4, v3.
 	if rev.Total != 4 || !rev.HasMore || rev.NextOffset != 3 || strings.Join(rev.Items, ",") != "v4,v3" {
@@ -176,8 +176,8 @@ func TestTxGetRangeAndPagination(t *testing.T) {
 	}
 
 	// Nil DB returns ErrClosed.
-	if _, err := GetRange[string](ctx, nil, "items", PageOptions{}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("GetRange(nil DB): got %v, want ErrClosed", err)
+	if _, err := Range[string](ctx, nil, "items", PageOptions{}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Range(nil DB): got %v, want ErrClosed", err)
 	}
 }
 
@@ -235,9 +235,6 @@ func TestVersionedCodecMigrationAndLegacyFallback(t *testing.T) {
 
 	v1Codec := NewVersionedCodec[note](
 		1,
-		func(n note) ([]byte, error) {
-			return []byte(n.Title + "|" + n.Body), nil
-		},
 		map[uint16]func([]byte) (note, error){
 			1: func(b []byte) (note, error) {
 				parts := strings.SplitN(string(b), "|", 2)
@@ -247,14 +244,14 @@ func TestVersionedCodecMigrationAndLegacyFallback(t *testing.T) {
 				return note{Title: parts[0], Body: parts[1]}, nil
 			},
 		},
+		func(n note) ([]byte, error) {
+			return []byte(n.Title + "|" + n.Body), nil
+		},
 		nil,
 	)
 
 	v2Codec := NewVersionedCodec[note](
 		2,
-		func(n note) ([]byte, error) {
-			return []byte(n.Title + "|" + n.Body + "|" + n.Tag), nil
-		},
 		map[uint16]func([]byte) (note, error){
 			1: func(b []byte) (note, error) {
 				parts := strings.SplitN(string(b), "|", 2)
@@ -270,6 +267,9 @@ func TestVersionedCodecMigrationAndLegacyFallback(t *testing.T) {
 				}
 				return note{Title: parts[0], Body: parts[1], Tag: parts[2]}, nil
 			},
+		},
+		func(n note) ([]byte, error) {
+			return []byte(n.Title + "|" + n.Body + "|" + n.Tag), nil
 		},
 		func(raw []byte) (note, error) {
 			return note{Title: string(raw), Body: "", Tag: "legacy"}, nil
@@ -290,7 +290,7 @@ func TestVersionedCodecMigrationAndLegacyFallback(t *testing.T) {
 	}
 
 	// Store legacy raw record, v1 record, and v2 record in the same IDB store
-	// and verify v2Codec reads all three cleanly via GetRange!
+	// and verify v2Codec reads all three cleanly via Range!
 	ctx := testCtx(t)
 	db := openRangeTestDB(t, ctx, "versioneddb")
 
@@ -304,9 +304,9 @@ func TestVersionedCodecMigrationAndLegacyFallback(t *testing.T) {
 		t.Fatalf("Put v2: %v", err)
 	}
 
-	page, err := GetRange[note](ctx, db, "items", PageOptions{}, v2Codec)
+	page, err := Range[note](ctx, db, "items", PageOptions{}, v2Codec)
 	if err != nil {
-		t.Fatalf("GetRange with v2Codec: %v", err)
+		t.Fatalf("Range with v2Codec: %v", err)
 	}
 	if len(page.Items) != 3 {
 		t.Fatalf("expected 3 items, got %d", len(page.Items))

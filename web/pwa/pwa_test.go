@@ -44,7 +44,7 @@ func TestRegistrationLifecycle(t *testing.T) {
 
 	var updateAvail bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		updateAvail = reg.UpdateAvailable().Get(tr)
+		updateAvail = reg.IsUpdateAvailable(tr)
 	})
 	if updateAvail {
 		t.Fatal("expected UpdateAvailable=false initially")
@@ -75,7 +75,7 @@ func TestInstallPromptAndOnline(t *testing.T) {
 
 	var online bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		online = Online(ctx).Get(tr)
+		online = Online(ctx)(tr)
 	})
 	if !online {
 		t.Fatal("expected Online=true initially")
@@ -95,14 +95,14 @@ func TestInstallPromptAndOnline(t *testing.T) {
 	}
 
 	ctrl.SetInstallable(true, false)
-	if !prompt.CanInstall().Peek() {
+	if !prompt.CanInstall(rx.Untracked()) {
 		t.Fatal("expected CanInstall=true")
 	}
 	accepted, err := prompt.Prompt(ctx)
 	if err != nil || accepted {
 		t.Fatalf("got (%v, %v), want (false, nil)", accepted, err)
 	}
-	if !prompt.CanInstall().Peek() {
+	if !prompt.CanInstall(rx.Untracked()) {
 		t.Fatal("expected CanInstall still true when rejected")
 	}
 
@@ -111,7 +111,7 @@ func TestInstallPromptAndOnline(t *testing.T) {
 	if err != nil || !accepted {
 		t.Fatalf("got (%v, %v), want (true, nil)", accepted, err)
 	}
-	if prompt.CanInstall().Peek() {
+	if prompt.CanInstall(rx.Untracked()) {
 		t.Fatal("expected CanInstall=false after acceptance")
 	}
 }
@@ -222,7 +222,7 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q.Flush(ctxLocal); !errors.Is(err, ErrQueuePaused) {
 			t.Fatalf("got %v, want ErrQueuePaused", err)
 		}
-		if !q.Paused(rx.Untracked()) || q.PendingCount(rx.Untracked()) != 1 {
+		if !q.IsPaused(rx.Untracked()) || q.PendingCount(rx.Untracked()) != 1 {
 			t.Fatal("expected queue paused with 1 preserved edit")
 		}
 
@@ -230,7 +230,7 @@ func TestMutationQueuePersistenceAndOutcomes(t *testing.T) {
 		if err := q.Resume(ctxLocal); err != nil {
 			t.Fatalf("Resume error: %v", err)
 		}
-		if q.Paused(rx.Untracked()) || q.PendingCount(rx.Untracked()) != 0 {
+		if q.IsPaused(rx.Untracked()) || q.PendingCount(rx.Untracked()) != 0 {
 			t.Fatal("expected queue unpaused and drained after Resume")
 		}
 	})

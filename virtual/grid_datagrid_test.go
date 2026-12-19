@@ -28,7 +28,7 @@ func TestGridComputeAndReactivity(t *testing.T) {
 	}
 
 	g := NewGrid(ctx, cfg)
-	w0 := g.Window()(rx.Untracked())
+	w0 := g.Window(rx.Untracked())
 	want0 := GridWindow{
 		RowStart:    0,
 		RowEnd:      7, // 5 visible + 2 overscan
@@ -62,7 +62,7 @@ func TestGridComputeAndReactivity(t *testing.T) {
 	var lastWin GridWindow
 	updates := 0
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		lastWin = g.Window()(tr)
+		lastWin = g.Window(tr)
 		updates++
 	})
 
@@ -87,13 +87,13 @@ func TestGridComputeAndReactivity(t *testing.T) {
 	if comp != want0 {
 		t.Fatalf("Compute(0,0) = %+v, want %+v", comp, want0)
 	}
-	if g.Window()(rx.Untracked()) != want1 {
+	if g.Window(rx.Untracked()) != want1 {
 		t.Fatal("Compute mutated Grid scroll state")
 	}
 
 	// Clamping when counts shrink.
 	g.SetCounts(10, 5)
-	wShrunk := g.Window()(rx.Untracked())
+	wShrunk := g.Window(rx.Untracked())
 	if wShrunk.RowEnd != 10 || wShrunk.ColEnd != 5 || wShrunk.TotalHeight != 400 || wShrunk.TotalWidth != 500 {
 		t.Fatalf("shrunk Window() = %+v", wShrunk)
 	}
@@ -158,8 +158,8 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 	dg := NewDataGrid(
 		ctx,
 		rowsSig.Get,
-		func(p person) int { return p.ID },
 		cols,
+		func(p person) int { return p.ID },
 		WithMinColumnWidth(40),
 		WithMaxColumnWidth(300),
 	)
@@ -172,7 +172,7 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 	}
 
 	// Unsorted initial order.
-	got := dg.VisibleRows()(rx.Untracked())
+	got := dg.VisibleRows(rx.Untracked())
 	if len(got) != 4 || got[0].Name != "Charlie" || got[3].Name != "Diana" {
 		t.Fatalf("initial VisibleRows = %+v", got)
 	}
@@ -180,36 +180,36 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 	// Non-sortable and unknown columns ignored by ToggleSort.
 	dg.ToggleSort("actions")
 	dg.ToggleSort("unknown")
-	if dg.SortColumn()(rx.Untracked()) != "" {
-		t.Fatalf("non-sortable ToggleSort set SortColumn = %q", dg.SortColumn()(rx.Untracked()))
+	if dg.SortColumn(rx.Untracked()) != "" {
+		t.Fatalf("non-sortable ToggleSort set SortColumn = %q", dg.SortColumn(rx.Untracked()))
 	}
 
 	// Sort by age ascending (stable sort keeps Charlie(30) before Bob(30)!).
 	dg.ToggleSort("age")
-	if dg.SortColumn()(rx.Untracked()) != "age" || dg.SortDesc()(rx.Untracked()) {
-		t.Fatalf("after 1st ToggleSort(age): col=%q desc=%v", dg.SortColumn()(rx.Untracked()), dg.SortDesc()(rx.Untracked()))
+	if dg.SortColumn(rx.Untracked()) != "age" || dg.IsSortDesc(rx.Untracked()) {
+		t.Fatalf("after 1st ToggleSort(age): col=%q desc=%v", dg.SortColumn(rx.Untracked()), dg.IsSortDesc(rx.Untracked()))
 	}
-	got = dg.VisibleRows()(rx.Untracked())
+	got = dg.VisibleRows(rx.Untracked())
 	if got[0].Name != "Diana" || got[1].Name != "Alice" || got[2].Name != "Charlie" || got[3].Name != "Bob" {
 		t.Fatalf("age asc order = %+v", got)
 	}
 
 	// Toggle age -> descending (stable sort keeps Charlie(30) before Bob(30)).
 	dg.ToggleSort("age")
-	if dg.SortColumn()(rx.Untracked()) != "age" || !dg.SortDesc()(rx.Untracked()) {
-		t.Fatalf("after 2nd ToggleSort(age): col=%q desc=%v", dg.SortColumn()(rx.Untracked()), dg.SortDesc()(rx.Untracked()))
+	if dg.SortColumn(rx.Untracked()) != "age" || !dg.IsSortDesc(rx.Untracked()) {
+		t.Fatalf("after 2nd ToggleSort(age): col=%q desc=%v", dg.SortColumn(rx.Untracked()), dg.IsSortDesc(rx.Untracked()))
 	}
-	got = dg.VisibleRows()(rx.Untracked())
+	got = dg.VisibleRows(rx.Untracked())
 	if got[0].Name != "Charlie" || got[1].Name != "Bob" || got[2].Name != "Alice" || got[3].Name != "Diana" {
 		t.Fatalf("age desc order = %+v", got)
 	}
 
 	// Toggle age 3rd time -> cleared (back to original order).
 	dg.ToggleSort("age")
-	if dg.SortColumn()(rx.Untracked()) != "" || dg.SortDesc()(rx.Untracked()) {
-		t.Fatalf("after 3rd ToggleSort(age): col=%q desc=%v", dg.SortColumn()(rx.Untracked()), dg.SortDesc()(rx.Untracked()))
+	if dg.SortColumn(rx.Untracked()) != "" || dg.IsSortDesc(rx.Untracked()) {
+		t.Fatalf("after 3rd ToggleSort(age): col=%q desc=%v", dg.SortColumn(rx.Untracked()), dg.IsSortDesc(rx.Untracked()))
 	}
-	got = dg.VisibleRows()(rx.Untracked())
+	got = dg.VisibleRows(rx.Untracked())
 	if got[0].Name != "Charlie" || got[1].Name != "Alice" {
 		t.Fatalf("cleared sort order = %+v", got)
 	}
@@ -217,7 +217,7 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 	// Filter + sort combined.
 	dg.ToggleSort("name")
 	dg.SetFilter(func(p person) bool { return p.Age >= 25 })
-	got = dg.VisibleRows()(rx.Untracked())
+	got = dg.VisibleRows(rx.Untracked())
 	if len(got) != 3 || got[0].Name != "Alice" || got[1].Name != "Bob" || got[2].Name != "Charlie" {
 		t.Fatalf("filtered + sorted = %+v", got)
 	}
@@ -228,27 +228,27 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 		{ID: 6, Name: "Aaron", Age: 26},
 		{ID: 7, Name: "Young", Age: 18},
 	})
-	got = dg.VisibleRows()(rx.Untracked())
+	got = dg.VisibleRows(rx.Untracked())
 	if len(got) != 2 || got[0].Name != "Aaron" || got[1].Name != "Zoe" {
 		t.Fatalf("after source rows update VisibleRows = %+v", got)
 	}
 
 	dg.ClearFilter()
-	if len(dg.VisibleRows()(rx.Untracked())) != 3 {
-		t.Fatalf("after ClearFilter len = %d, want 3", len(dg.VisibleRows()(rx.Untracked())))
+	if len(dg.VisibleRows(rx.Untracked())) != 3 {
+		t.Fatalf("after ClearFilter len = %d, want 3", len(dg.VisibleRows(rx.Untracked())))
 	}
 
 	// Column resizing with min/max clamping and reactive tracking.
-	if dg.ColumnWidth("name")(rx.Untracked()) != 160 {
-		t.Fatalf("initial name width = %d, want 160", dg.ColumnWidth("name")(rx.Untracked()))
+	if dg.ColumnWidth(rx.Untracked(), "name") != 160 {
+		t.Fatalf("initial name width = %d, want 160", dg.ColumnWidth(rx.Untracked(), "name"))
 	}
-	if dg.TotalWidth()(rx.Untracked()) != 340 {
-		t.Fatalf("initial TotalWidth = %d, want 340", dg.TotalWidth()(rx.Untracked()))
+	if dg.TotalWidth(rx.Untracked()) != 340 {
+		t.Fatalf("initial TotalWidth = %d, want 340", dg.TotalWidth(rx.Untracked()))
 	}
 
 	observedWidth := 0
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observedWidth = dg.ColumnWidth("name")(tr)
+		observedWidth = dg.ColumnWidth(tr, "name")
 	})
 	dg.ResizeColumn("name", 220)
 	if observedWidth != 220 {
@@ -262,12 +262,12 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 	if observedWidth != 300 {
 		t.Fatalf("max clamp observedWidth = %d, want 300", observedWidth)
 	}
-	if dg.ColumnWidth("missing")(rx.Untracked()) != 0 {
+	if dg.ColumnWidth(rx.Untracked(), "missing") != 0 {
 		t.Fatal("unknown column width != 0")
 	}
 
-	// StickyHeaderAttrs produces accessible role="row" + strict-CSP sticky style (no inline style attr).
-	headerRow := h.Div(dg.StickyHeaderAttrs())
+	// StickyHeader produces accessible role="row" + strict-CSP sticky style (no inline style attr).
+	headerRow := h.Div(dg.StickyHeader())
 	el, ok := headerRow.(*view.ElementNode)
 	if !ok {
 		t.Fatalf("expected *view.ElementNode, got %T", headerRow)
@@ -278,7 +278,7 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 		switch v := it.(type) {
 		case view.Attr:
 			if v.Name == "style" {
-				t.Fatal("StickyHeaderAttrs emitted forbidden inline style attribute")
+				t.Fatal("StickyHeader emitted forbidden inline style attribute")
 			}
 			if v.Name == "role" && v.Value == "row" {
 				hasRoleRow = true
@@ -292,14 +292,14 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 		}
 	}
 	if !hasRoleRow {
-		t.Error("StickyHeaderAttrs missing role=\"row\"")
+		t.Error("StickyHeader missing role=\"row\"")
 	}
 	if !hasStickyCSS {
-		t.Error("StickyHeaderAttrs missing position:sticky CSS rule")
+		t.Error("StickyHeader missing position:sticky CSS rule")
 	}
 
-	// HeaderCellAttrs produces role="columnheader" and reactive aria-sort.
-	hdrCell := h.Div(dg.HeaderCellAttrs("name")).(*view.ElementNode)
+	// HeaderCell produces role="columnheader" and reactive aria-sort.
+	hdrCell := h.Div(dg.HeaderCell("name")).(*view.ElementNode)
 	var ariaSort view.DynamicAttr
 	hasColHeader := false
 	for _, it := range hdrCell.Items {
@@ -315,7 +315,7 @@ func TestDataGridSortFilterResizeAndStickyHeader(t *testing.T) {
 		}
 	}
 	if !hasColHeader || ariaSort.Eval == nil {
-		t.Fatal("HeaderCellAttrs missing role=\"columnheader\" or dynamic aria-sort")
+		t.Fatal("HeaderCell missing role=\"columnheader\" or dynamic aria-sort")
 	}
 	if got := ariaSort.Eval(rx.Untracked()); got != "ascending" {
 		t.Errorf("aria-sort = %q, want ascending", got)

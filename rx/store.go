@@ -167,6 +167,10 @@ func (s *Store[T]) Get(t *Track) T {
 	return s.whole.Get(t)
 }
 
+// IsNil reports whether s is a nil pointer. A binder that receives s as an
+// rx.Writable asks this so a typed nil counts as no binding.
+func (s *Store[T]) IsNil() bool { return s == nil }
+
 // Peek reads the current store record without tracking dependencies.
 func (s *Store[T]) Peek() T {
 	if s == nil {
@@ -563,6 +567,10 @@ func (f *FieldSignal[F]) Get(t *Track) F {
 	return f.sig.Get(t)
 }
 
+// IsNil reports whether f is a nil pointer. A binder that receives f as an
+// rx.Writable asks this so a typed nil counts as no binding.
+func (f *FieldSignal[F]) IsNil() bool { return f == nil }
+
 // Peek reads this field's current value without tracking dependencies.
 func (f *FieldSignal[F]) Peek() F {
 	if f == nil || f.sig == nil {
@@ -637,7 +645,7 @@ func KeyedFieldEqual[K comparable, T, F any](
 	readFn := func(t *Track) F {
 		_ = list.OrderVersion(t)
 		k := key(t)
-		row, ok := list.GetKey(t, k)
+		row, ok := list.Get(t, k)
 		if !ok {
 			var zero F
 			return zero
@@ -647,7 +655,7 @@ func KeyedFieldEqual[K comparable, T, F any](
 
 	peekFn := func() F {
 		k := key(Untracked())
-		row, ok := list.PeekKey(k)
+		row, ok := list.Peek(k)
 		if !ok {
 			var zero F
 			return zero
@@ -706,6 +714,10 @@ func (kf *KeyedFieldSignal[F]) Get(t *Track) F {
 	var zero F
 	return zero
 }
+
+// IsNil reports whether kf is a nil pointer. A binder that receives kf as an
+// rx.Writable asks this so a typed nil counts as no binding.
+func (kf *KeyedFieldSignal[F]) IsNil() bool { return kf == nil }
 
 // Peek reads the focused field of the currently selected row without tracking.
 // If the selected key is missing, it returns the zero value of F.

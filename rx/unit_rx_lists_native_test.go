@@ -64,7 +64,7 @@ func TestKeyedListConcurrentMutationsAndReconcile(t *testing.T) {
 									}
 								}
 							}()
-							l.Set(i%32, rxListRow{Key: cur.Key, Val: i})
+							l.SetAt(i%32, rxListRow{Key: cur.Key, Val: i})
 						}()
 					}
 				case 2:

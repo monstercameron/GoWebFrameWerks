@@ -143,21 +143,21 @@ func (lc *LazyCatalog) Context(ctx context.Context) context.Context {
 		return ctx
 	}
 	ctx = WithBundle(ctx, lc.bundle)
-	ctx = withLocaleSignal(ctx, lc.localeSig)
+	ctx = WithLocaleSignal(ctx, lc.localeSig)
 	return ctx
 }
 
-// Locale returns the reactive Read[string] for the active locale.
-func (lc *LazyCatalog) Locale() rx.Read[string] {
+// Locale returns the active locale.
+func (lc *LazyCatalog) Locale(t *rx.Track) string {
 	if lc == nil {
-		return rx.Const("en")
+		return "en"
 	}
-	return lc.localeSig
+	return lc.localeSig.Get(t)
 }
 
-// Loading returns a reactive getter reporting whether any locale or route
+// loadingGetter returns a reactive getter reporting whether any locale or route
 // bundle load is currently in flight.
-func (lc *LazyCatalog) Loading() rx.Getter[bool] {
+func (lc *LazyCatalog) loadingGetter() rx.Getter[bool] {
 	return func(t *rx.Track) bool {
 		if lc == nil {
 			return false
@@ -166,19 +166,17 @@ func (lc *LazyCatalog) Loading() rx.Getter[bool] {
 	}
 }
 
-// Error returns a reactive getter reporting the latest bundle loading error, or
+// Err returns the latest bundle loading error, or
 // nil when idle or after a subsequent load succeeds.
-func (lc *LazyCatalog) Error() rx.Getter[error] {
-	return func(t *rx.Track) error {
-		if lc == nil {
-			return nil
-		}
-		return lc.errSig.Get(t)
+func (lc *LazyCatalog) Err(t *rx.Track) error {
+	if lc == nil {
+		return nil
 	}
+	return lc.errSig.Get(t)
 }
 
-// Loaded reports whether the base bundle for locale has been loaded.
-func (lc *LazyCatalog) Loaded(locale string) bool {
+// IsLoaded reports whether the base bundle for locale has been loaded.
+func (lc *LazyCatalog) IsLoaded(locale string) bool {
 	if lc == nil {
 		return false
 	}
@@ -191,9 +189,9 @@ func (lc *LazyCatalog) Loaded(locale string) bool {
 	return lc.loaded[norm]
 }
 
-// RouteLoaded reports whether the route-scoped bundle for routePrefix and
+// IsRouteLoaded reports whether the route-scoped bundle for routePrefix and
 // locale has been loaded.
-func (lc *LazyCatalog) RouteLoaded(routePrefix, locale string) bool {
+func (lc *LazyCatalog) IsRouteLoaded(routePrefix, locale string) bool {
 	if lc == nil {
 		return false
 	}
@@ -346,7 +344,7 @@ func (lc *LazyCatalog) SwitchLocale(ctx context.Context, locale string) error {
 func (lc *LazyCatalog) BindT(ctx context.Context, key string, args ...Arg) rx.Getter[string] {
 	return func(t *rx.Track) string {
 		if lc == nil {
-			return resolveMessage(ctx, Locale(ctx).Get(t), key, args)
+			return resolveMessage(ctx, Locale(ctx)(t), key, args)
 		}
 		_ = lc.versionSig.Get(t)
 		loc := lc.localeSig.Get(t)

@@ -32,7 +32,7 @@ var (
 	ErrUnsupportedType = errors.New("media: MIME type is not supported")
 )
 
-// MediaConstraints configures a GetUserMedia request.
+// MediaConstraints configures a UserMedia request.
 type MediaConstraints struct {
 	Audio      bool
 	Video      bool
@@ -211,7 +211,7 @@ type RecorderBackend interface {
 // Provider supplies media API implementations for deterministic headless unit
 // tests via WithProvider or SetProvider.
 type Provider interface {
-	GetUserMedia(ctx context.Context, constraints MediaConstraints) (StreamBackend, error)
+	UserMedia(ctx context.Context, constraints MediaConstraints) (StreamBackend, error)
 	NewRecorder(ctx context.Context, stream *MediaStream, opts RecorderOptions, cb RecorderCallbacks) (RecorderBackend, error)
 	IsTypeSupported(mimeType string) bool
 	SetMediaSession(ctx context.Context, meta MediaMetadata, handlers MediaSessionHandlers) (clear func())
@@ -613,12 +613,12 @@ type MediaSessionHandlers struct {
 	NextTrack     func()
 }
 
-// GetUserMedia requests camera and/or microphone access matching constraints.
+// UserMedia requests camera and/or microphone access matching constraints.
 //
 // The returned MediaStream automatically registers stream.Stop() with ctx's
 // rx.Owner (if present) and ctx.Done() so cameras and microphones never stay
 // active after component unmount or cancellation.
-func GetUserMedia(ctx context.Context, constraints MediaConstraints) (*MediaStream, error) {
+func UserMedia(ctx context.Context, constraints MediaConstraints) (*MediaStream, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -635,7 +635,7 @@ func GetUserMedia(ctx context.Context, constraints MediaConstraints) (*MediaStre
 	var backend StreamBackend
 	var err error
 	if p := resolveProvider(ctx); p != nil {
-		backend, err = p.GetUserMedia(ctx, constraints)
+		backend, err = p.UserMedia(ctx, constraints)
 	} else {
 		backend, err = getUserMediaPlatform(ctx, constraints)
 	}

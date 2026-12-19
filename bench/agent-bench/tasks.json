@@ -135,7 +135,7 @@
       "prompt": "Build a multi-locale dashboard supporting English (en, LTR) and Arabic (ar, RTL) with a message catalog containing named interpolation ({name}) and CLDR plural forms (zero, one, two, few, many, other). Bind the root container's dir and lang attributes reactively and provide live locale and count controls.",
       "acceptanceCriteria": {
         "compile": [
-          "Uses i18n.NewBundle, i18n.BindT wrapped in h.BindText, i18n.BindPlural, i18n.BindDir, and i18n.SetLocale",
+          "Uses i18n.NewBundle, i18n.BindT wrapped in h.Text, i18n.BindPlural, i18n.BindDir, and i18n.SetLocale",
           "Zero fmt or reflect imports in UI code"
         ],
         "behavior": [
@@ -198,7 +198,7 @@
       "acceptanceCriteria": {
         "compile": [
           "Uses rpc.NewRegistry, rpc.Query, rpc.Action, rpc.Handle, ActionDef.Bind, rx.WithKey, h.Suspense, h.Await, and h.ErrorBoundary",
-          "Respects single-return res.Get(t) / res.Err(t) / res.Loading(t) semantics"
+          "Respects single-return res.Get(t) / res.Err(t) / res.IsLoading(t) semantics"
         ],
         "behavior": [
           "SSR resolves the Query in-process and serializes boot data for hydration",

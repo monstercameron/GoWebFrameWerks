@@ -254,7 +254,7 @@ func TestFieldMergeOfflineDisjointEdits(t *testing.T) {
 		t.Fatalf("SyncNow failed: %v", err)
 	}
 
-	got, ok := col.List().PeekKey("doc-1")
+	got, ok := col.List().Peek("doc-1")
 	if !ok {
 		t.Fatal("doc-1 missing after FieldMerge SyncNow")
 	}
@@ -346,9 +346,9 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 	tab3 := makeTab(2, ctx3, db3, bus3)
 
 	// 1. Exactly ONE tab (Tab 1) is elected leader.
-	if !tab1.IsLeader().Peek() || tab2.IsLeader().Peek() || tab3.IsLeader().Peek() {
+	if !tab1.IsLeader(rx.Untracked()) || tab2.IsLeader(rx.Untracked()) || tab3.IsLeader(rx.Untracked()) {
 		t.Fatalf("leader states = [%v %v %v], want [true false false]",
-			tab1.IsLeader().Peek(), tab2.IsLeader().Peek(), tab3.IsLeader().Peek())
+			tab1.IsLeader(rx.Untracked()), tab2.IsLeader(rx.Untracked()), tab3.IsLeader(rx.Untracked()))
 	}
 
 	// 2. Follower tabs (Tab 2 & Tab 3) write locally; all 3 tabs immediately see the items.
@@ -360,13 +360,13 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 	}
 
 	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if _, ok := tab.List().PeekKey("f2"); !ok {
+		if _, ok := tab.List().Peek("f2"); !ok {
 			t.Fatalf("tab %d missing f2", i+1)
 		}
-		if _, ok := tab.List().PeekKey("f3"); !ok {
+		if _, ok := tab.List().Peek("f3"); !ok {
 			t.Fatalf("tab %d missing f3", i+1)
 		}
-		if got := tab.PendingCount().Peek(); got != 2 {
+		if got := tab.PendingCount(rx.Untracked()); got != 2 {
 			t.Fatalf("tab %d PendingCount = %d, want 2", i+1, got)
 		}
 	}
@@ -397,10 +397,10 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 
 	// All 3 tabs converged on server-pulled "srv-1" AND cleared PendingCount to 0.
 	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if got, ok := tab.List().PeekKey("srv-1"); !ok || got.Title != "Initial Cloud Note" {
+		if got, ok := tab.List().Peek("srv-1"); !ok || got.Title != "Initial Cloud Note" {
 			t.Fatalf("tab %d missing srv-1 after leader SyncNow: (%+v, %v)", i+1, got, ok)
 		}
-		if got := tab.PendingCount().Peek(); got != 0 {
+		if got := tab.PendingCount(rx.Untracked()); got != 0 {
 			t.Fatalf("tab %d PendingCount after SyncNow = %d, want 0", i+1, got)
 		}
 	}
@@ -423,7 +423,7 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 		t.Fatal("expected f2 deleted on server via leader")
 	}
 	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if _, ok := tab.List().PeekKey("f2"); ok {
+		if _, ok := tab.List().Peek("f2"); ok {
 			t.Fatalf("tab %d still has deleted f2", i+1)
 		}
 	}
@@ -435,9 +435,9 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		_, ok1 := tab1.List().PeekKey("live-1")
-		_, ok2 := tab2.List().PeekKey("live-1")
-		_, ok3 := tab3.List().PeekKey("live-1")
+		_, ok1 := tab1.List().Peek("live-1")
+		_, ok2 := tab2.List().Peek("live-1")
+		_, ok3 := tab3.List().Peek("live-1")
 		if ok1 && ok2 && ok3 {
 			break
 		}
@@ -456,10 +456,10 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 		t.Fatalf("ApplyDelta failed: %v", err)
 	}
 	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if got, ok := tab.List().PeekKey("live-2"); !ok || got.Title != "Direct Delta" {
+		if got, ok := tab.List().Peek("live-2"); !ok || got.Title != "Direct Delta" {
 			t.Fatalf("tab %d missing live-2 after ApplyDelta: (%+v, %v)", i+1, got, ok)
 		}
-		if _, ok := tab.List().PeekKey("srv-1"); ok {
+		if _, ok := tab.List().Peek("srv-1"); ok {
 			t.Fatalf("tab %d still has srv-1 after ApplyDelta delete", i+1)
 		}
 		if tab.Cursor() != 51 {
@@ -470,14 +470,14 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 	// 6. Cross-tab presence propagation.
 	var observedPresence [][]idbsync.PeerState
 	rx.Effect(ctx3, func(_ context.Context, tr *rx.Track) {
-		observedPresence = append(observedPresence, tab3.Presence().Get(tr))
+		observedPresence = append(observedPresence, tab3.Presence(tr))
 	})
 
 	tab1.SetPresence("alice", "live-2", "editing")
 	tab2.SetPresence("bob", "f3", "viewing")
 
 	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		peers := tab.Presence().Peek()
+		peers := tab.Presence(rx.Untracked())
 		if len(peers) != 2 || peers[0].PeerID != "alice" || peers[0].ActiveKey != "live-2" || peers[0].Status != "editing" ||
 			peers[1].PeerID != "bob" || peers[1].ActiveKey != "f3" || peers[1].Status != "viewing" {
 			t.Fatalf("tab %d Presence = %+v, want [alice(live-2,editing), bob(f3,viewing)]", i+1, peers)
@@ -490,14 +490,14 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 	// 7. Leader failover: closing Tab 1 promotes exactly ONE survivor and removes alice's presence!
 	tab1.Close()
 
-	if tab1.IsLeader().Peek() {
+	if tab1.IsLeader(rx.Untracked()) {
 		t.Fatal("closed tab1 must not remain leader")
 	}
 	leaders := 0
 	var newLeaderIdx int
 	var survivorFollower *idbsync.Collection[syncNote]
 	for idx, tab := range []*idbsync.Collection[syncNote]{tab2, tab3} {
-		if tab.IsLeader().Peek() {
+		if tab.IsLeader(rx.Untracked()) {
 			leaders++
 			newLeaderIdx = idx + 1
 		} else {
@@ -510,7 +510,7 @@ func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
 
 	// Alice's presence is removed on surviving tabs.
 	for _, tab := range []*idbsync.Collection[syncNote]{tab2, tab3} {
-		peers := tab.Presence().Peek()
+		peers := tab.Presence(rx.Untracked())
 		if len(peers) != 1 || peers[0].PeerID != "bob" {
 			t.Fatalf("presence after tab1 Close = %+v, want [bob]", peers)
 		}
@@ -538,8 +538,8 @@ type fakeLeaderElection struct {
 	closed bool
 }
 
-func (f *fakeLeaderElection) IsLeader() *rx.Signal[bool] { return f.sig }
-func (f *fakeLeaderElection) Close()                     { f.closed = true }
+func (f *fakeLeaderElection) IsLeader(t *rx.Track) bool { return f.sig.Get(t) }
+func (f *fakeLeaderElection) Close()                    { f.closed = true }
 
 func TestCollectionExternalLeaderElectionInterface(t *testing.T) {
 	mgr := idb.NewMemoryManager()
@@ -562,7 +562,7 @@ func TestCollectionExternalLeaderElectionInterface(t *testing.T) {
 		},
 	})
 
-	if col.IsLeader().Peek() {
+	if col.IsLeader(rx.Untracked()) {
 		t.Fatal("expected IsLeader=false while external LeaderElection is false")
 	}
 	if err := col.Put(ctx, syncNote{ID: "x1", Title: "Pending", UpdatedAt: 1}); err != nil {
@@ -578,8 +578,8 @@ func TestCollectionExternalLeaderElectionInterface(t *testing.T) {
 
 	// Promote via external LeaderElection signal -> SyncNow now pushes!
 	ext.sig.Set(true)
-	if !col.IsLeader().Peek() {
-		t.Fatal("expected Collection.IsLeader() to reactively mirror external LeaderElection")
+	if !col.IsLeader(rx.Untracked()) {
+		t.Fatal("expected Collection.IsLeader to reactively mirror external LeaderElection")
 	}
 	if err := col.SyncNow(ctx); err != nil {
 		t.Fatal(err)

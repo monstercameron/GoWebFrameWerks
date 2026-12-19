@@ -215,7 +215,7 @@ func TestUseFormProgressiveEnhancementAndAttrs(t *testing.T) {
 	)
 
 	// Verify Attrs() contains method="post", action="/_rpc/form/auth.login", and submit handler.
-	attrs := fh.Attrs()
+	attrs := fh.Form()
 	grp, ok := attrs.(view.ItemGroup)
 	if !ok {
 		t.Fatalf("expected view.ItemGroup from Attrs(), got %T", attrs)
@@ -264,6 +264,6 @@ func TestUseFormProgressiveEnhancementAndAttrs(t *testing.T) {
 	}
 	waitFor(t, "form submit RPC result", func() bool {
 		out, ok := fh.Data(rx.Untracked())
-		return ok && out.Token == "tok-alice@example.com" && !fh.Pending(rx.Untracked()) && fh.Err(rx.Untracked()) == nil
+		return ok && out.Token == "tok-alice@example.com" && !fh.IsPending(rx.Untracked()) && fh.Err(rx.Untracked()) == nil
 	})
 }

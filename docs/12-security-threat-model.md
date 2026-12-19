@@ -55,7 +55,6 @@ func VerifiedChartHost(ctx context.Context) h.Node {
 package secguide
 
 import (
-	"context"
 	"net/http"
 	"time"
 

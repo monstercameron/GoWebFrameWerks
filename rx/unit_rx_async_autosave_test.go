@@ -25,12 +25,12 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var saved []string
 			var mu sync.Mutex
-			ctrl := rx.AutoSave(nil, nil, func(_ context.Context, v string) error {
+			ctrl := rx.AutoSave(nil, nil, -20*time.Millisecond, func(_ context.Context, v string) error {
 				mu.Lock()
 				saved = append(saved, v)
 				mu.Unlock()
 				return nil
-			}, -20*time.Millisecond)
+			})
 
 			ctrl.Flush() // clean -> no-op
 			mu.Lock()
@@ -50,15 +50,15 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			ctx, root := rx.NewRootContext(context.Background())
 			t.Cleanup(root.Dispose)
 			doc := rx.New("a")
-			nilSaveCtrl := rx.AutoSave[string](ctx, doc.Get, nil, 10*time.Millisecond)
+			nilSaveCtrl := rx.AutoSave[string](ctx, doc.Get, 10*time.Millisecond, nil)
 			doc.Set("b")
 			unitRxAsyncAdvance(20 * time.Millisecond)
 			nilSaveCtrl.Flush()
 			nilSaveCtrl.SaveNow()
-			if got := nilSaveCtrl.Status().Peek(); got != rx.AutoSaveUnsaved {
+			if got := nilSaveCtrl.Status(rx.Untracked()); got != rx.AutoSaveUnsaved {
 				t.Fatalf("nil-save status got %v, want %v", got, rx.AutoSaveUnsaved)
 			}
-			if !nilSaveCtrl.Dirty()(rx.Untracked()) {
+			if !nilSaveCtrl.IsDirty(rx.Untracked()) {
 				t.Fatal("nil-save Dirty got false, want true")
 			}
 		})
@@ -70,12 +70,12 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			doc := rx.New("v0")
 			var mu sync.Mutex
 			var saved []string
-			ctrl := rx.AutoSave(context.Background(), doc.Get, func(_ context.Context, v string) error {
+			ctrl := rx.AutoSave(context.Background(), doc.Get, 10*time.Millisecond, func(_ context.Context, v string) error {
 				mu.Lock()
 				saved = append(saved, v)
 				mu.Unlock()
 				return nil
-			}, 10*time.Millisecond)
+			})
 
 			doc.Set("v1")
 			unitRxAsyncAdvance(50 * time.Millisecond)
@@ -104,12 +104,12 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			var mu sync.Mutex
 			var saved []string
 			var onSavedCalls atomic.Int32
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 100*time.Millisecond, func(_ context.Context, v string) error {
 				mu.Lock()
 				saved = append(saved, v)
 				mu.Unlock()
 				return nil
-			}, 100*time.Millisecond,
+			},
 				rx.AutoSaveOptions[string]{Equal: func(a, b string) bool { return a == b }},
 				rx.AutoSaveOptions[string]{OnSaved: func(_ string, _ time.Time) { onSavedCalls.Add(1) }},
 				rx.AutoSaveOptions[string]{OnError: func(_ error) {}},
@@ -117,19 +117,19 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 
 			doc.Set("v1")
 			unitRxAsyncAdvance(99 * time.Millisecond)
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveUnsaved {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveUnsaved {
 				t.Fatalf("at 99ms status got %v, want %v", got, rx.AutoSaveUnsaved)
 			}
 
 			// Re-edit resets debounce deadline.
 			doc.Set("v2")
 			unitRxAsyncAdvance(99 * time.Millisecond)
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveUnsaved {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveUnsaved {
 				t.Fatalf("at 198ms status got %v, want %v", got, rx.AutoSaveUnsaved)
 			}
 
 			unitRxAsyncAdvance(1 * time.Millisecond)
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveSaved {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveSaved {
 				t.Fatalf("at 199ms status got %v, want %v", got, rx.AutoSaveSaved)
 			}
 			if got := onSavedCalls.Load(); got != 1 {
@@ -138,14 +138,14 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 
 			// After a successful save, edit then revert to saved baseline returns to AutoSaveSaved (not Idle).
 			doc.Set("v3")
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveUnsaved {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveUnsaved {
 				t.Fatalf("status got %v, want %v", got, rx.AutoSaveUnsaved)
 			}
 			doc.Set("v2")
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveSaved {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveSaved {
 				t.Fatalf("after revert post-save status got %v, want %v", got, rx.AutoSaveSaved)
 			}
-			if ctrl.Dirty()(rx.Untracked()) {
+			if ctrl.IsDirty(rx.Untracked()) {
 				t.Fatal("Dirty after revert got true, want false")
 			}
 			unitRxAsyncAdvance(200 * time.Millisecond)
@@ -164,10 +164,10 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			root.Dispose()
 			doc := rx.New("v0")
 			var saves atomic.Int32
-			dead := rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+			dead := rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, _ string) error {
 				saves.Add(1)
 				return nil
-			}, 10*time.Millisecond)
+			})
 			doc.Set("v1")
 			dead.Flush()
 			dead.SaveNow()
@@ -183,12 +183,12 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			doc2 := rx.New("a")
 			started := make(chan struct{})
 			cancelled := make(chan struct{})
-			ctrl := rx.AutoSave(wrapCtx, doc2.Get, func(saveCtx context.Context, _ string) error {
+			ctrl := rx.AutoSave(wrapCtx, doc2.Get, 10*time.Millisecond, func(saveCtx context.Context, _ string) error {
 				close(started)
 				<-saveCtx.Done()
 				close(cancelled)
 				return saveCtx.Err()
-			}, 10*time.Millisecond)
+			})
 
 			doc2.Set("b")
 			<-started
@@ -213,12 +213,12 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			var mu sync.Mutex
 			var saved []string
 
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 5*time.Second, func(_ context.Context, v string) error {
 				mu.Lock()
 				saved = append(saved, v)
 				mu.Unlock()
 				return nil
-			}, 5*time.Second)
+			})
 
 			doc.Set("final-draft")
 			ctrl.Flush()
@@ -237,10 +237,10 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			ctx2, root2 := rx.NewRootContext(context.Background())
 			doc2 := rx.New("v0")
 			var saved2 atomic.Int32
-			ctrl2 := rx.AutoSave(ctx2, doc2.Get, func(_ context.Context, _ string) error {
+			ctrl2 := rx.AutoSave(ctx2, doc2.Get, 5*time.Second, func(_ context.Context, _ string) error {
 				saved2.Add(1)
 				return nil
-			}, 5*time.Second)
+			})
 			root2.OnCleanup(ctrl2.Flush)
 			doc2.Set("dropped")
 			root2.Dispose()
@@ -265,12 +265,12 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			var onSaved atomic.Int32
 			var saves atomic.Int32
 
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, _ string) error {
 				saves.Add(1)
 				close(started)
 				<-release
 				return nil
-			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+			}, rx.AutoSaveOptions[string]{
 				Equal:   func(a, b string) bool { return a == b },
 				OnSaved: func(_ string, _ time.Time) { onSaved.Add(1) },
 			})
@@ -285,7 +285,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			if got := onSaved.Load(); got != 0 {
 				t.Fatalf("OnSaved after ResetBaseline got %d, want 0", got)
 			}
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveIdle {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveIdle {
 				t.Fatalf("status after ResetBaseline got %v, want %v", got, rx.AutoSaveIdle)
 			}
 			if got := saves.Load(); got != 1 {
@@ -305,13 +305,13 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			release := make(chan struct{})
 			var saves atomic.Int32
 
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, _ string) error {
 				if saves.Add(1) == 1 {
 					close(started)
 					<-release
 				}
 				return nil
-			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+			}, rx.AutoSaveOptions[string]{
 				Equal: func(a, b string) bool { return a == b },
 			})
 
@@ -326,7 +326,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			if got := saves.Load(); got != 1 {
 				t.Fatalf("saves got %d, want 1", got)
 			}
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveIdle {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveIdle {
 				t.Fatalf("status got %v, want %v", got, rx.AutoSaveIdle)
 			}
 		})
@@ -345,7 +345,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			var savedVals []string
 			var mu sync.Mutex
 
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, v string) error {
 				if saves.Add(1) == 1 {
 					close(started)
 					<-release
@@ -354,7 +354,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 				savedVals = append(savedVals, v)
 				mu.Unlock()
 				return nil
-			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+			}, rx.AutoSaveOptions[string]{
 				Equal: func(a, b string) bool { return a == b },
 			})
 
@@ -375,9 +375,9 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 				t.Fatalf("savedVals got %v, want [v1]", savedVals)
 			}
 			mu.Unlock()
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveSaved || ctrl.Dirty()(rx.Untracked()) {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveSaved || ctrl.IsDirty(rx.Untracked()) {
 				t.Fatalf("final got (status=%v, dirty=%v), want (saved, false)",
-					ctrl.Status().Peek(), ctrl.Dirty()(rx.Untracked()))
+					ctrl.Status(rx.Untracked()), ctrl.IsDirty(rx.Untracked()))
 			}
 		})
 		unitRxAsyncAssertNoLeaks(t)
@@ -394,7 +394,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			var mu sync.Mutex
 			var saved []string
 
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, v string) error {
 				if v == "v1" {
 					close(started)
 					<-release
@@ -403,7 +403,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 				saved = append(saved, v)
 				mu.Unlock()
 				return nil
-			}, 10*time.Millisecond)
+			})
 
 			doc.Set("v1")
 			<-started
@@ -469,11 +469,11 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			started := make(chan struct{})
 			release := make(chan struct{})
 
-			ctrl := rx.AutoSave(wrapCtx, doc.Get, func(_ context.Context, _ string) error {
+			ctrl := rx.AutoSave(wrapCtx, doc.Get, 10*time.Millisecond, func(_ context.Context, _ string) error {
 				close(started)
 				<-release
 				return nil
-			}, 10*time.Millisecond)
+			})
 
 			doc.Set("v1")
 			<-started
@@ -508,12 +508,12 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			boom := errors.New("transient")
 			var attempts atomic.Int32
 			var ctrl *rx.AutoSaveController[string]
-			ctrl = rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+			ctrl = rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, _ string) error {
 				if attempts.Add(1) == 1 {
 					return boom
 				}
 				return nil
-			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+			}, rx.AutoSaveOptions[string]{
 				OnError: func(_ error) {
 					ctrl.Flush()
 				},
@@ -525,7 +525,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			if got := attempts.Load(); got != 2 {
 				t.Fatalf("attempts got %d, want 2", got)
 			}
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveSaved {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveSaved {
 				t.Fatalf("status got %v, want %v", got, rx.AutoSaveSaved)
 			}
 		})
@@ -545,7 +545,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			var saved []string
 			var onErrCount atomic.Int32
 
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, v string) error {
 				if v == "v1" {
 					close(started)
 					<-release
@@ -555,7 +555,7 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 				saved = append(saved, v)
 				mu.Unlock()
 				return nil
-			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+			}, rx.AutoSaveOptions[string]{
 				OnError: func(err error) {
 					if errors.Is(err, boom) {
 						onErrCount.Add(1)
@@ -578,11 +578,11 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			if len(gotSaved) != 1 || gotSaved[0] != "v2" {
 				t.Fatalf("saved got %v, want [v2]", gotSaved)
 			}
-			if got := ctrl.Status().Peek(); got != rx.AutoSaveSaved {
+			if got := ctrl.Status(rx.Untracked()); got != rx.AutoSaveSaved {
 				t.Fatalf("status got %v, want %v", got, rx.AutoSaveSaved)
 			}
-			if ctrl.Err().Peek() != nil {
-				t.Fatalf("Err after trailing save got %v, want nil", ctrl.Err().Peek())
+			if ctrl.Err(rx.Untracked()) != nil {
+				t.Fatalf("Err after trailing save got %v, want nil", ctrl.Err(rx.Untracked()))
 			}
 		})
 		unitRxAsyncAssertNoLeaks(t)
@@ -595,16 +595,16 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 
 			doc := rx.New("v0")
 			var n atomic.Int32
-			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+			ctrl := rx.AutoSave(ctx, doc.Get, 10*time.Millisecond, func(_ context.Context, _ string) error {
 				if n.Add(1) == 1 {
 					return unitRxAsyncUncomparableErr{tags: []string{"a"}}
 				}
 				return unitRxAsyncUncomparableErr{tags: []string{"b"}}
-			}, 10*time.Millisecond)
+			})
 			doc.Set("v1")
 			ctrl.Flush()
 			ctrl.Flush()
-			if err := ctrl.Err().Peek(); err == nil || err.Error() != "b" {
+			if err := ctrl.Err(rx.Untracked()); err == nil || err.Error() != "b" {
 				t.Fatalf("Err got %v, want %q", err, "b")
 			}
 		})

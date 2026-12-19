@@ -313,27 +313,28 @@ func newPositionedOverlay(anchor, popup *h.ElRef, opts PositionOptions, initial 
 }
 
 // X returns the reactive horizontal viewport offset in pixels.
-func (o *PositionedOverlay) X() rx.Read[float64] {
+func (o *PositionedOverlay) X(t *rx.Track) float64 {
 	if o == nil {
-		return nil
+		return 0
 	}
-	return o.x
+	return o.x.Get(t)
 }
 
 // Y returns the reactive vertical viewport offset in pixels.
-func (o *PositionedOverlay) Y() rx.Read[float64] {
+func (o *PositionedOverlay) Y(t *rx.Track) float64 {
 	if o == nil {
-		return nil
+		return 0
 	}
-	return o.y
+	return o.y.Get(t)
 }
 
 // Placement returns the reactive resolved placement (reflecting any flip).
-func (o *PositionedOverlay) Placement() rx.Read[Placement] {
+func (o *PositionedOverlay) Placement(t *rx.Track) Placement {
 	if o == nil {
-		return nil
+		var zero Placement
+		return zero
 	}
-	return o.placement
+	return o.placement.Get(t)
 }
 
 // Update recomputes the overlay position from the current DOM geometry.

@@ -146,20 +146,20 @@ func TestPrevOwnerDisposeDoesNotWipeNewRevalidator(t *testing.T) {
 	m.Handle("/a", Loaded(
 		func(_ context.Context, rc *Context) (string, error) {
 			aLoads++
-			return "a:" + rc.Query("q"), nil
+			return "a:" + rc.PeekQuery("q"), nil
 		},
 		func(_ context.Context, _ *Context, data rx.Read[string]) h.Node {
-			return h.BindText(data.Get)
+			return h.Text(data.Get)
 		},
 	), RevalidateOnQuery("q"))
 
 	m.Handle("/b", Loaded(
 		func(_ context.Context, rc *Context) (string, error) {
 			bLoads++
-			return "b:" + rc.Query("q"), nil
+			return "b:" + rc.PeekQuery("q"), nil
 		},
 		func(_ context.Context, _ *Context, data rx.Read[string]) h.Node {
-			return h.BindText(data.Get)
+			return h.Text(data.Get)
 		},
 	), RevalidateOnQuery("q"))
 
@@ -218,15 +218,15 @@ func TestKeepAliveRunsGuardsAndRevalidator(t *testing.T) {
 	m.Handle("/users/{id}", Loaded(
 		func(_ context.Context, rc *Context) (string, error) {
 			loaderCalls++
-			return "user:" + rc.PathValue("id"), nil
+			return "user:" + rc.PeekPathValue("id"), nil
 		},
 		func(_ context.Context, _ *Context, data rx.Read[string]) h.Node {
 			latestData = data
-			return h.BindText(data.Get)
+			return h.Text(data.Get)
 		},
 	), KeepAlive(), WithGuard(func(_ context.Context, rc *Context) GuardResult {
 		guardCalls++
-		switch rc.PathValue("id") {
+		switch rc.PeekPathValue("id") {
 		case "banned":
 			return Deny(errors.New("banned-user"))
 		case "redir":
@@ -368,10 +368,10 @@ func TestQueryOnlyNavigationCancelsInFlightNavigation(t *testing.T) {
 
 	m.Handle("/docs", Loaded(
 		func(_ context.Context, rc *Context) (string, error) {
-			return "docs:" + rc.Query("tab"), nil
+			return "docs:" + rc.PeekQuery("tab"), nil
 		},
 		func(_ context.Context, _ *Context, data rx.Read[string]) h.Node {
-			return h.BindText(data.Get)
+			return h.Text(data.Get)
 		},
 	), RevalidateOnQuery("tab"))
 
@@ -410,7 +410,7 @@ func TestQueryOnlyNavigationCancelsInFlightNavigation(t *testing.T) {
 		t.Fatal("timed out waiting for /slow loader to start")
 	}
 
-	if !rc.Navigating(rx.Untracked()) {
+	if !rc.IsNavigating(rx.Untracked()) {
 		t.Fatal("expected Navigating=true while /slow is in flight")
 	}
 
@@ -426,7 +426,7 @@ func TestQueryOnlyNavigationCancelsInFlightNavigation(t *testing.T) {
 
 	<-doneSlow
 
-	if rc.Navigating(rx.Untracked()) {
+	if rc.IsNavigating(rx.Untracked()) {
 		t.Fatal("expected Navigating=false after query-only navigation")
 	}
 	if slowCommitted.Load() {

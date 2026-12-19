@@ -34,10 +34,10 @@ func TestUnitPersistBagEdgesAndCopies(t *testing.T) {
 		cp["k1"] = "mutated"
 		cp["k2"] = "added"
 
-		if got, ok := b.GetRaw("k1"); !ok || got != "v1" {
+		if got, ok := b.Raw("k1"); !ok || got != "v1" {
 			t.Fatalf("got (%q, %v), want (\"v1\", true)", got, ok)
 		}
-		if _, ok := b.GetRaw("k2"); ok {
+		if _, ok := b.Raw("k2"); ok {
 			t.Fatal("got k2 present in original bag, want absent")
 		}
 	})
@@ -70,7 +70,7 @@ func TestUnitPersistBagEdgesAndCopies(t *testing.T) {
 			"added":   "yes",
 		}
 		for k, w := range want {
-			if got, ok := b.GetRaw(k); !ok || got != w {
+			if got, ok := b.Raw(k); !ok || got != w {
 				t.Fatalf("key %q: got (%q, %v), want (%q, true)", k, got, ok, w)
 			}
 		}
@@ -104,7 +104,7 @@ func TestUnitPersistCodecsAndErrors(t *testing.T) {
 		if err == nil || hit || val != "loaded" {
 			t.Fatalf("got (val=%q, hit=%v, err=%v), want (\"loaded\", false, non-nil)", val, hit, err)
 		}
-		if _, ok := b.GetRaw("k"); ok {
+		if _, ok := b.Raw("k"); ok {
 			t.Fatal("key must not be stored when Encode is nil")
 		}
 	})
@@ -133,7 +133,7 @@ func TestUnitPersistCodecsAndErrors(t *testing.T) {
 		if !errors.Is(err, encBoom) || hit || val != "val" {
 			t.Fatalf("got (val=%q, hit=%v, err=%v), want (\"val\", false, encBoom)", val, hit, err)
 		}
-		if _, ok := b.GetRaw("k"); ok {
+		if _, ok := b.Raw("k"); ok {
 			t.Fatal("failed Encode must not store entry")
 		}
 	})
@@ -219,7 +219,7 @@ func TestUnitPersistHostileWirePayloads(t *testing.T) {
 				if err := dst.DecodeWire(wire); err != nil {
 					t.Fatalf("DecodeWire failed: %v (wire=%s)", err, wire)
 				}
-				got, ok := dst.GetRaw(tc.k)
+				got, ok := dst.Raw(tc.k)
 				if !ok || got != tc.v {
 					t.Fatalf("round-trip got (%q, %v), want (%q, true)", got, ok, tc.v)
 				}
@@ -238,7 +238,7 @@ func TestUnitPersistHostileWirePayloads(t *testing.T) {
 		if err := dst.DecodeWire(wire); err != nil {
 			t.Fatalf("DecodeWire failed: %v", err)
 		}
-		got, _ := dst.GetRaw("bad")
+		got, _ := dst.Raw("bad")
 		if !strings.ContainsRune(got, '\ufffd') {
 			t.Fatalf("got %q, want replacement rune", got)
 		}
@@ -265,7 +265,7 @@ func TestUnitPersistHostileWirePayloads(t *testing.T) {
 				if err := b.DecodeWire(tc.wire); err != nil {
 					t.Fatalf("DecodeWire(%s) failed: %v", tc.wire, err)
 				}
-				got, ok := b.GetRaw(tc.key)
+				got, ok := b.Raw(tc.key)
 				if !ok || got != tc.want {
 					t.Fatalf("got (%q, %v), want (%q, true)", got, ok, tc.want)
 				}
@@ -311,7 +311,7 @@ func TestUnitPersistHostileWirePayloads(t *testing.T) {
 				if err := b.DecodeWire(tc.wire); err == nil {
 					t.Fatalf("DecodeWire(%q) got nil error, want error", tc.wire)
 				}
-				if got, ok := b.GetRaw("sentinel"); !ok || got != "keep" || b.Len() != 1 {
+				if got, ok := b.Raw("sentinel"); !ok || got != "keep" || b.Len() != 1 {
 					t.Fatalf("bag mutated on error: len=%d sentinel=(%q, %v)", b.Len(), got, ok)
 				}
 			})
@@ -340,7 +340,7 @@ func TestUnitPersistHostileWirePayloads(t *testing.T) {
 		if err := dst.DecodeWire(wire); err != nil {
 			t.Fatalf("DecodeWire huge failed: %v", err)
 		}
-		if got, ok := dst.GetRaw("big"); !ok || got != big {
+		if got, ok := dst.Raw("big"); !ok || got != big {
 			t.Fatalf("big mismatch: ok=%v len=%d want=%d", ok, len(got), len(big))
 		}
 		if got := dst.Len(); got != 201 {

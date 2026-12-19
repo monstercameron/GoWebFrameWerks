@@ -119,7 +119,7 @@ type coverProvider struct {
 	playbackFn func(MediaPlaybackState)
 }
 
-func (p *coverProvider) GetUserMedia(ctx context.Context, c MediaConstraints) (StreamBackend, error) {
+func (p *coverProvider) UserMedia(ctx context.Context, c MediaConstraints) (StreamBackend, error) {
 	if p.streamFn != nil {
 		return p.streamFn(ctx, c)
 	}
@@ -201,11 +201,11 @@ func TestCoverMediaStreamAndRecorderNilAndStateGuards(t *testing.T) {
 }
 
 func TestCoverMediaAcquisitionErrorsAndLifecycle(t *testing.T) {
-	t.Run("GetUserMedia_and_NewRecorder_guards", func(t *testing.T) {
+	t.Run("UserMedia_and_NewRecorder_guards", func(t *testing.T) {
 		// Nil ctx falls back to background and hits native ErrUnavailable.
 		//nolint:staticcheck // intentionally testing nil ctx guard
-		if _, err := GetUserMedia(nil, MediaConstraints{Audio: true}); !errors.Is(err, ErrUnavailable) {
-			t.Fatalf("GetUserMedia(nil) got %v, want ErrUnavailable", err)
+		if _, err := UserMedia(nil, MediaConstraints{Audio: true}); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("UserMedia(nil) got %v, want ErrUnavailable", err)
 		}
 
 		// WithProvider(nil, p) creates background ctx.
@@ -219,18 +219,18 @@ func TestCoverMediaAcquisitionErrorsAndLifecycle(t *testing.T) {
 		}
 		//nolint:staticcheck // intentionally testing nil ctx guard
 		ctx := WithProvider(nil, p)
-		if _, err := GetUserMedia(ctx, MediaConstraints{Audio: true}); !errors.Is(err, ErrUnavailable) {
-			t.Fatalf("nil backend GetUserMedia got %v, want ErrUnavailable", err)
+		if _, err := UserMedia(ctx, MediaConstraints{Audio: true}); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("nil backend UserMedia got %v, want ErrUnavailable", err)
 		}
-		if _, err := GetUserMedia(ctx, MediaConstraints{}); !errors.Is(err, ErrInvalidConstraints) {
+		if _, err := UserMedia(ctx, MediaConstraints{}); !errors.Is(err, ErrInvalidConstraints) {
 			t.Fatalf("empty constraints got %v, want ErrInvalidConstraints", err)
 		}
 
 		// Disposed owner.
 		dctx, owner := rx.NewRootContext(ctx)
 		owner.Dispose()
-		if _, err := GetUserMedia(dctx, MediaConstraints{Video: true}); !errors.Is(err, context.Canceled) {
-			t.Fatalf("disposed GetUserMedia got %v, want context.Canceled", err)
+		if _, err := UserMedia(dctx, MediaConstraints{Video: true}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("disposed UserMedia got %v, want context.Canceled", err)
 		}
 		if _, err := NewRecorder(dctx, &MediaStream{}, RecorderOptions{}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("disposed NewRecorder got %v, want context.Canceled", err)
@@ -262,9 +262,9 @@ func TestCoverMediaAcquisitionErrorsAndLifecycle(t *testing.T) {
 			},
 		}
 		ctx, owner := rx.NewRootContext(WithProvider(context.Background(), p))
-		stream, err := GetUserMedia(ctx, MediaConstraints{Audio: true})
+		stream, err := UserMedia(ctx, MediaConstraints{Audio: true})
 		if err != nil {
-			t.Fatalf("GetUserMedia failed: %v", err)
+			t.Fatalf("UserMedia failed: %v", err)
 		}
 		if stream.getBackend() != sb || stream.Tracks() != nil {
 			t.Fatalf("unexpected stream backend/tracks: %v / %v", stream.getBackend(), stream.Tracks())

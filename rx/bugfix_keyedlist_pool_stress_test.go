@@ -48,11 +48,11 @@ func TestBugfixKeyedListReadersVsPoolChurn(t *testing.T) {
 			for i := range iters {
 				k := (i + g) % keys
 				id := "k" + strconv.Itoa(k)
-				if v, ok := l.PeekKey(id); ok && v.ID != id {
-					report("PeekKey(" + id + ") returned " + v.ID)
+				if v, ok := l.Peek(id); ok && v.ID != id {
+					report("Peek(" + id + ") returned " + v.ID)
 				}
-				if v, ok := l.GetKey(rx.Untracked(), id); ok && v.ID != id {
-					report("GetKey(" + id + ") returned " + v.ID)
+				if v, ok := l.Get(rx.Untracked(), id); ok && v.ID != id {
+					report("Get(" + id + ") returned " + v.ID)
 				}
 				if v, ok := l.PeekAt(k); ok && v.ID == "" {
 					report("PeekAt returned a zeroed row")

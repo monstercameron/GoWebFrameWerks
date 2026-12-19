@@ -88,11 +88,11 @@ func NewTableSort(initialCol string, initialDir SortDirection) *TableSort {
 }
 
 // State returns a read-only reactive signal of the current TableSortState.
-func (ts *TableSort) State() rx.Read[TableSortState] {
+func (ts *TableSort) State(t *rx.Track) TableSortState {
 	if ts == nil {
-		return rx.New(TableSortState{})
+		return TableSortState{}
 	}
-	return ts.state
+	return ts.state.Get(t)
 }
 
 // Toggle cycles sorting for col through SortNone -> SortAsc -> SortDesc -> SortNone.
@@ -142,10 +142,10 @@ func (ts *TableSort) Clear() {
 	ts.mu.Unlock()
 }
 
-// HeaderAttrs returns composable h.Item attributes for a sortable column header:
+// Header returns composable h.Item attributes for a sortable column header:
 // role="columnheader", tabindex="0", reactive aria-sort, click toggle, and
 // Enter/Space keyboard toggle.
-func (ts *TableSort) HeaderAttrs(col string) h.Item {
+func (ts *TableSort) Header(col string) h.Item {
 	if ts == nil {
 		return h.Group(
 			h.Role("columnheader"),
@@ -428,7 +428,7 @@ func (p *Paginator) Controls(extra ...h.Item) h.Node {
 		),
 		h.Span(
 			h.Aria("live", "polite"),
-			h.BindText(func(t *rx.Track) string {
+			h.Text(func(t *rx.Track) string {
 				return "Page " + strconv.Itoa(p.Page(t)+1) + " of " + strconv.Itoa(p.TotalPages(t))
 			}),
 		),

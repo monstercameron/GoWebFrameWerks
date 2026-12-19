@@ -92,8 +92,8 @@ type DataGrid[K comparable, T any] struct {
 func NewDataGrid[K comparable, T any](
 	ctx context.Context,
 	rows rx.Getter[[]T],
-	keyFn func(T) K,
 	cols []Column[T],
+	keyFn func(T) K,
 	opts ...DataGridOption,
 ) *DataGrid[K, T] {
 	cfg := dataGridConfig{
@@ -234,18 +234,18 @@ func (dg *DataGrid[K, T]) Key(row T) K {
 	return dg.keyFn(row)
 }
 
-// SortColumn returns a reactive Getter[string] yielding the active sort column
+// SortColumn returns the active sort column
 // ID, or "" when unsorted.
-func (dg *DataGrid[K, T]) SortColumn() rx.Getter[string] {
+func (dg *DataGrid[K, T]) SortColumn(t *rx.Track) string {
 	if dg == nil {
-		return func(*rx.Track) string { return "" }
+		return ""
 	}
-	return dg.sortCol.Get
+	return dg.sortCol.Get(t)
 }
 
-// SortDesc returns a reactive Getter[bool] reporting whether the active sort
+// sortDescGetter returns a reactive Getter[bool] reporting whether the active sort
 // direction is descending.
-func (dg *DataGrid[K, T]) SortDesc() rx.Getter[bool] {
+func (dg *DataGrid[K, T]) sortDescGetter() rx.Getter[bool] {
 	if dg == nil {
 		return func(*rx.Track) bool { return false }
 	}
@@ -346,11 +346,11 @@ func (dg *DataGrid[K, T]) ClearFilter() {
 
 // VisibleRows returns a reactive, memoized Getter[[]T] yielding the filtered
 // and sorted rows.
-func (dg *DataGrid[K, T]) VisibleRows() rx.Getter[[]T] {
+func (dg *DataGrid[K, T]) VisibleRows(t *rx.Track) []T {
 	if dg == nil {
-		return func(*rx.Track) []T { return nil }
+		return nil
 	}
-	return dg.visibleAt
+	return dg.visibleAt(t)
 }
 
 // ResizeColumn updates the pixel width of colID, clamped to configured
@@ -368,41 +368,39 @@ func (dg *DataGrid[K, T]) ResizeColumn(colID string, width int) {
 	sig.Set(clampWidth(width, dg.minColWidth, dg.maxColWidth))
 }
 
-// ColumnWidth returns a reactive Getter[int] yielding the current pixel width
+// ColumnWidth returns the current pixel width
 // for colID (or 0 if colID is unknown).
-func (dg *DataGrid[K, T]) ColumnWidth(colID string) rx.Getter[int] {
+func (dg *DataGrid[K, T]) ColumnWidth(t *rx.Track, colID string) int {
 	if dg == nil || colID == "" {
-		return func(*rx.Track) int { return 0 }
+		return 0
 	}
 	dg.mu.RLock()
 	sig, ok := dg.colWidths[colID]
 	dg.mu.RUnlock()
 	if !ok || sig == nil {
-		return func(*rx.Track) int { return 0 }
+		return 0
 	}
-	return sig.Get
+	return sig.Get(t)
 }
 
-// TotalWidth returns a reactive Getter[int] yielding the sum of all column widths.
-func (dg *DataGrid[K, T]) TotalWidth() rx.Getter[int] {
+// TotalWidth returns the sum of all column widths.
+func (dg *DataGrid[K, T]) TotalWidth(t *rx.Track) int {
 	if dg == nil {
-		return func(*rx.Track) int { return 0 }
+		return 0
 	}
-	return func(t *rx.Track) int {
-		total := 0
-		for _, c := range dg.cols {
-			if sig := dg.colWidths[c.ID]; sig != nil {
-				total += sig.Get(t)
-			}
+	total := 0
+	for _, c := range dg.cols {
+		if sig := dg.colWidths[c.ID]; sig != nil {
+			total += sig.Get(t)
 		}
-		return total
 	}
+	return total
 }
 
-// StickyHeaderAttrs returns a composable h.Item applying accessible role="row"
+// StickyHeader returns a composable h.Item applying accessible role="row"
 // and strict-CSP-safe sticky header positioning (position: sticky; top: 0;
 // z-index: 1).
-func (dg *DataGrid[K, T]) StickyHeaderAttrs() h.Item {
+func (dg *DataGrid[K, T]) StickyHeader() h.Item {
 	return h.Group(
 		h.Role("row"),
 		stickyHeaderStyle,
@@ -442,16 +440,14 @@ func (dg *DataGrid[K, T]) ClearSelection() {
 	dg.selectedKey.Set(zeroK)
 }
 
-// Selected returns a reactive Getter[K] yielding the currently selected row key
+// Selected returns the currently selected row key
 // (zero value when HasSelection is false).
-func (dg *DataGrid[K, T]) Selected() rx.Getter[K] {
+func (dg *DataGrid[K, T]) Selected(t *rx.Track) K {
 	if dg == nil {
-		return func(*rx.Track) K {
-			var zero K
-			return zero
-		}
+		var zero K
+		return zero
 	}
-	return dg.selectedKey.Get
+	return dg.selectedKey.Get(t)
 }
 
 // HasSelection reports whether any row is currently selected.
@@ -470,14 +466,14 @@ func (dg *DataGrid[K, T]) IsSelected(t *rx.Track, key K) bool {
 		return false
 	}
 	if dg.selector != nil {
-		return dg.selector.Is(t, key)
+		return dg.selector.IsSelected(t, key)
 	}
 	return dg.selectedKey.Get(t) == key
 }
 
-// HeaderCellAttrs returns accessible role="columnheader" and reactive aria-sort
+// HeaderCell returns accessible role="columnheader" and reactive aria-sort
 // attributes ("ascending", "descending", or "none") for colID.
-func (dg *DataGrid[K, T]) HeaderCellAttrs(colID string) h.Item {
+func (dg *DataGrid[K, T]) HeaderCell(colID string) h.Item {
 	if dg == nil {
 		return h.Role("columnheader")
 	}

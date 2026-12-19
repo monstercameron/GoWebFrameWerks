@@ -195,13 +195,13 @@ func TestLoaderRevalidateOnQueryAndKeepAlive(t *testing.T) {
 	}
 
 	// KeepAlive preserves mounted page across route param change without extra commit.
-	idSig := rc.PathValueSignal("id")
+	idSig := rx.At(rc.PathValue, "id")
 	rc.Navigate("/items/2?sort=desc")
 	if commits != 1 {
 		t.Fatalf("KeepAlive should not remount: got commits=%d, want 1", commits)
 	}
-	if got := idSig.Peek(); got != "2" {
-		t.Fatalf("PathValueSignal(id): got %q, want 2", got)
+	if got := idSig(rx.Untracked()); got != "2" {
+		t.Fatalf("PathValue(t, id): got %q, want 2", got)
 	}
 }
 

@@ -296,7 +296,7 @@ func TestBugfixLiveQueryOrderingSynctest(t *testing.T) {
 			if got := live.Value(rx.Untracked()); got != 5 {
 				t.Fatalf("live value after delta: got %d, want 5", got)
 			}
-			if !live.Connected(rx.Untracked()) {
+			if !live.IsConnected(rx.Untracked()) {
 				t.Fatal("live Connected: got false, want true")
 			}
 
@@ -304,7 +304,7 @@ func TestBugfixLiveQueryOrderingSynctest(t *testing.T) {
 			queryRelease <- 10
 			synctest.Wait()
 
-			if live.Loading(rx.Untracked()) {
+			if live.IsLoading(rx.Untracked()) {
 				t.Fatal("live Loading after initial fetch completed: got true, want false")
 			}
 			if got := live.Value(rx.Untracked()); got != 5 {

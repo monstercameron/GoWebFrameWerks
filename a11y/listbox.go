@@ -95,11 +95,21 @@ func (lb *Listbox) OptionID(idx int) string {
 	return lb.id + "-option-" + strconv.Itoa(idx)
 }
 
-// Selected returns the reactive selected option value signal.
-func (lb *Listbox) Selected() *rx.Signal[string] { return lb.selected }
+// SelectedSignal returns the reactive selected option value signal.
+func (lb *Listbox) SelectedSignal() *rx.Signal[string] { return lb.selected }
 
-// FocusedIndex returns the reactive focused option index signal (for roving tabindex).
-func (lb *Listbox) FocusedIndex() *rx.Signal[int] { return lb.focusedIndex }
+// Selected returns the current selected and subscribes the track to its changes. SelectedSignal returns the writable signal.
+func (lb *Listbox) Selected(t *rx.Track) string {
+	return lb.SelectedSignal().Get(t)
+}
+
+// FocusedIndexSignal returns the reactive focused option index signal (for roving tabindex).
+func (lb *Listbox) FocusedIndexSignal() *rx.Signal[int] { return lb.focusedIndex }
+
+// FocusedIndex returns the current focused index and subscribes the track to its changes. FocusedIndexSignal returns the writable signal.
+func (lb *Listbox) FocusedIndex(t *rx.Track) int {
+	return lb.FocusedIndexSignal().Get(t)
+}
 
 func (lb *Listbox) isDisabled(idx int, t *rx.Track) bool {
 	if idx < 0 || idx >= len(lb.options) {
@@ -287,11 +297,9 @@ func (lb *Listbox) HandleKeyDown(key string) bool {
 	}
 }
 
-// ListboxAttrs returns WAI-ARIA attributes and keydown handler for the listbox container.
-//
-// Deprecated: Use Listbox, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (lb *Listbox) ListboxAttrs() []h.Item {
+// listboxItems builds the attributes and handlers that Listbox groups into one
+// item.
+func (lb *Listbox) listboxItems() []h.Item {
 	items := make([]h.Item, 0, 5)
 	items = append(items,
 		h.ID(lb.id),
@@ -312,17 +320,14 @@ func (lb *Listbox) ListboxAttrs() []h.Item {
 	return items
 }
 
-// Listbox returns a single composable h.Item containing ListboxAttrs().
+// Listbox returns a single composable h.Item for the listbox container.
 func (lb *Listbox) Listbox() h.Item {
-	return h.Items(lb.ListboxAttrs()...)
+	return h.Items(lb.listboxItems()...)
 }
 
-// OptionAttrs returns WAI-ARIA attributes, roving tabindex, ElRef binding,
-// and click/focus handlers for option idx.
-//
-// Deprecated: Use Option, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (lb *Listbox) OptionAttrs(idx int) []h.Item {
+// optionItems builds the attributes and handlers that Option groups into one
+// item.
+func (lb *Listbox) optionItems(idx int) []h.Item {
 	if idx < 0 || idx >= len(lb.options) {
 		return nil
 	}
@@ -365,5 +370,5 @@ func (lb *Listbox) OptionAttrs(idx int) []h.Item {
 
 // Option returns a single composable h.Item containing OptionAttrs(idx).
 func (lb *Listbox) Option(idx int) h.Item {
-	return h.Items(lb.OptionAttrs(idx)...)
+	return h.Items(lb.optionItems(idx)...)
 }

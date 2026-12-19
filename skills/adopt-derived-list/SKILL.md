@@ -26,7 +26,7 @@ Use this skill when replacing manual `rx.WatchSync` loops that copy `list.All(t)
 
 ## Step-by-step workflow
 
-1. Find all `WatchSync` or `Watch` blocks that call `.All(t)` on an `*rx.KeyedList` and push results into another list or signal:
+1. Find all `WatchSync` blocks that call `.All(t)` on an `*rx.KeyedList` and push results into another list or signal:
 
    ```sh
    fw vet --perf

@@ -37,7 +37,7 @@ func TestErrorBoundaryDiscardsPartialSubtreeAndDisposesOwnerOnPanic(t *testing.T
 					return h.Div(
 						h.Attr("class", "partial-wrapper"),
 						h.P(h.T("partial-child-before-panic")),
-						h.BindText(func(_ *rx.Track) string {
+						h.Text(func(_ *rx.Track) string {
 							panic("mid-subtree tw.Class boom")
 						}),
 					)

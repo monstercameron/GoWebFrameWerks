@@ -459,14 +459,14 @@ func parentTag(tag string) string {
 
 // T resolves key for the current untracked locale on ctx and interpolates args.
 func T(ctx context.Context, key string, args ...Arg) string {
-	return resolveMessage(ctx, Locale(ctx).Peek(), key, args)
+	return resolveMessage(ctx, Locale(ctx)(rx.Untracked()), key, args)
 }
 
 // BindT returns a reactive getter that resolves key for the current locale on
 // ctx and re-evaluates whenever SetLocale updates it.
 func BindT(ctx context.Context, key string, args ...Arg) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		return resolveMessage(ctx, Locale(ctx).Get(t), key, args)
+		return resolveMessage(ctx, Locale(ctx)(t), key, args)
 	}
 }
 
@@ -485,14 +485,14 @@ func resolveMessage(ctx context.Context, locale, key string, args []Arg) string 
 // Plural resolves a CLDR pluralized message key for count using the current
 // untracked locale on ctx, auto-injecting {count} if not explicitly provided.
 func Plural(ctx context.Context, key string, count float64, args ...Arg) string {
-	return resolvePlural(ctx, Locale(ctx).Peek(), key, count, args)
+	return resolvePlural(ctx, Locale(ctx)(rx.Untracked()), key, count, args)
 }
 
 // BindPlural returns a reactive getter that resolves a CLDR pluralized message
 // key as either the locale or count getter changes.
 func BindPlural(ctx context.Context, key string, count rx.Getter[float64], args ...Arg) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		loc := Locale(ctx).Get(t)
+		loc := Locale(ctx)(t)
 		var c float64
 		if count != nil {
 			c = count(t)
@@ -527,14 +527,14 @@ func resolvePlural(ctx context.Context, locale, key string, count float64, args 
 // Select resolves a select message key for selector using the current untracked
 // locale on ctx, falling back to the "other" branch when selector is absent.
 func Select(ctx context.Context, key, selector string, args ...Arg) string {
-	return resolveSelect(ctx, Locale(ctx).Peek(), key, selector, args)
+	return resolveSelect(ctx, Locale(ctx)(rx.Untracked()), key, selector, args)
 }
 
 // BindSelect returns a reactive getter that resolves a select message key as
 // either the locale or selector getter changes.
 func BindSelect(ctx context.Context, key string, selector rx.Getter[string], args ...Arg) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		loc := Locale(ctx).Get(t)
+		loc := Locale(ctx)(t)
 		var sel string
 		if selector != nil {
 			sel = selector(t)
@@ -558,14 +558,14 @@ func resolveSelect(ctx context.Context, locale, key, selector string, args []Arg
 // Ordinal resolves a CLDR ordinal pluralized message key for n using the
 // current untracked locale on ctx, auto-injecting {n} if not explicitly provided.
 func Ordinal(ctx context.Context, key string, n float64, args ...Arg) string {
-	return resolveOrdinal(ctx, Locale(ctx).Peek(), key, n, args)
+	return resolveOrdinal(ctx, Locale(ctx)(rx.Untracked()), key, n, args)
 }
 
 // BindOrdinal returns a reactive getter that resolves a CLDR ordinal pluralized
 // message key as either the locale or n getter changes.
 func BindOrdinal(ctx context.Context, key string, n rx.Getter[float64], args ...Arg) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		loc := Locale(ctx).Get(t)
+		loc := Locale(ctx)(t)
 		var val float64
 		if n != nil {
 			val = n(t)
@@ -620,13 +620,13 @@ func findArg(args []Arg, extra Arg, hasExtra bool, key string) (string, bool) {
 
 // FormatNumber formats v for the current untracked locale on ctx.
 func FormatNumber(ctx context.Context, v float64, opts intl.NumberOptions) string {
-	return intl.FormatNumber(Locale(ctx).Peek(), v, opts)
+	return intl.FormatNumber(Locale(ctx)(rx.Untracked()), v, opts)
 }
 
 // BindNumber returns a reactive getter formatting v for the current locale on ctx.
 func BindNumber(ctx context.Context, v rx.Getter[float64], opts intl.NumberOptions) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		loc := Locale(ctx).Get(t)
+		loc := Locale(ctx)(t)
 		var val float64
 		if v != nil {
 			val = v(t)
@@ -637,14 +637,14 @@ func BindNumber(ctx context.Context, v rx.Getter[float64], opts intl.NumberOptio
 
 // FormatCurrency formats v in currency for the current untracked locale on ctx.
 func FormatCurrency(ctx context.Context, currency string, v float64) string {
-	return intl.FormatCurrency(Locale(ctx).Peek(), currency, v)
+	return intl.FormatCurrency(Locale(ctx)(rx.Untracked()), currency, v)
 }
 
 // BindCurrency returns a reactive getter formatting v in currency for the
 // current locale on ctx.
 func BindCurrency(ctx context.Context, currency string, v rx.Getter[float64]) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		loc := Locale(ctx).Get(t)
+		loc := Locale(ctx)(t)
 		var val float64
 		if v != nil {
 			val = v(t)
@@ -655,13 +655,13 @@ func BindCurrency(ctx context.Context, currency string, v rx.Getter[float64]) rx
 
 // FormatDateTime formats tm for the current untracked locale on ctx.
 func FormatDateTime(ctx context.Context, tm time.Time, opts intl.DateTimeOptions) string {
-	return intl.FormatDateTime(Locale(ctx).Peek(), tm, opts)
+	return intl.FormatDateTime(Locale(ctx)(rx.Untracked()), tm, opts)
 }
 
 // BindDateTime returns a reactive getter formatting tm for the current locale on ctx.
 func BindDateTime(ctx context.Context, tm rx.Getter[time.Time], opts intl.DateTimeOptions) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		loc := Locale(ctx).Get(t)
+		loc := Locale(ctx)(t)
 		var val time.Time
 		if tm != nil {
 			val = tm(t)
@@ -673,14 +673,14 @@ func BindDateTime(ctx context.Context, tm rx.Getter[time.Time], opts intl.DateTi
 // FormatRelativeTime formats a relative time value and unit for the current
 // untracked locale on ctx.
 func FormatRelativeTime(ctx context.Context, v float64, unit intl.RelativeTimeUnit) string {
-	return intl.FormatRelativeTime(Locale(ctx).Peek(), v, unit)
+	return intl.FormatRelativeTime(Locale(ctx)(rx.Untracked()), v, unit)
 }
 
 // BindRelativeTime returns a reactive getter formatting a relative time value
 // and unit for the current locale on ctx.
 func BindRelativeTime(ctx context.Context, v rx.Getter[float64], unit intl.RelativeTimeUnit) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		loc := Locale(ctx).Get(t)
+		loc := Locale(ctx)(t)
 		var val float64
 		if v != nil {
 			val = v(t)
@@ -693,6 +693,6 @@ func BindRelativeTime(ctx context.Context, v rx.Getter[float64], unit intl.Relat
 // ctx changes.
 func BindDir(ctx context.Context) rx.Getter[string] {
 	return func(t *rx.Track) string {
-		return Dir(Locale(ctx).Get(t))
+		return Dir(Locale(ctx)(t))
 	}
 }

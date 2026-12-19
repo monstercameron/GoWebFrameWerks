@@ -92,13 +92,13 @@ func TestDialogPanelLifecycleAndAttrs(t *testing.T) {
 
 		// Clicking inside the dialog surface must NOT close it (stopPropagation).
 		surface.Click()
-		if !d.Open().Peek() || !dom.ByTestID("dialog-surface").Exists() {
+		if !d.OpenSignal().Peek() || !dom.ByTestID("dialog-surface").Exists() {
 			t.Fatal("clicking inside dialog surface should not close dialog")
 		}
 
 		// Clicking the backdrop closes and unmounts cleanly.
 		backdrop.Click()
-		if d.Open().Peek() {
+		if d.OpenSignal().Peek() {
 			t.Fatal("expected dialog closed after clicking backdrop")
 		}
 		if dom.ByTestID("dialog-backdrop").Exists() || dom.ByTestID("dialog-surface").Exists() {

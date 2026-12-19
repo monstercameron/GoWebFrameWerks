@@ -13,7 +13,7 @@ type lowercaseNilWritable struct {
 	val     string
 }
 
-func (w *lowercaseNilWritable) isNil() bool          { return w == nil || w.nilFlag }
+func (w *lowercaseNilWritable) IsNil() bool          { return w == nil || w.nilFlag }
 func (w *lowercaseNilWritable) Get(*rx.Track) string { return w.val }
 func (w *lowercaseNilWritable) Peek() string         { return w.val }
 func (w *lowercaseNilWritable) Set(v string)         { w.val = v }
@@ -131,14 +131,14 @@ func TestUnitActivityInternalCompositionAndPeek(t *testing.T) {
 	t.Run("withActivityVisible nil visible preserves parent or sets alwaysVisible", func(t *testing.T) {
 		base := context.Background()
 		ctxNoParent := withActivityVisible(base, nil)
-		if got := ActivityVisible(ctxNoParent).Peek(); !got {
+		if got := ActivityVisible(ctxNoParent)(rx.Untracked()); !got {
 			t.Errorf("ActivityVisible(no parent, nil) = got %v, want %v", got, true)
 		}
 
 		outer := rx.New(false)
 		ctxWithParent := withActivityVisible(base, outer.Get)
 		ctxSame := withActivityVisible(ctxWithParent, nil)
-		if got := ActivityVisible(ctxSame).Peek(); got {
+		if got := ActivityVisible(ctxSame)(rx.Untracked()); got {
 			t.Errorf("ActivityVisible(parent=false, nil) = got %v, want %v", got, false)
 		}
 		if ctxSame != ctxWithParent {
@@ -156,28 +156,28 @@ func TestUnitActivityInternalCompositionAndPeek(t *testing.T) {
 		ctx = withActivityVisible(ctx, bot.Get)
 		vis := ActivityVisible(ctx)
 
-		if got := vis.Peek(); !got {
+		if got := vis(rx.Untracked()); !got {
 			t.Fatalf("all true: got %v, want true", got)
 		}
 		mid.Set(false)
-		if got := vis.Peek(); got {
+		if got := vis(rx.Untracked()); got {
 			t.Fatalf("mid false: got %v, want false", got)
 		}
 		mid.Set(true)
 		top.Set(false)
-		if got := vis.Peek(); got {
+		if got := vis(rx.Untracked()); got {
 			t.Fatalf("top false: got %v, want false", got)
 		}
 		top.Set(true)
 		bot.Set(false)
-		if got := vis.Peek(); got {
+		if got := vis(rx.Untracked()); got {
 			t.Fatalf("bot false: got %v, want false", got)
 		}
 	})
 
 	t.Run("wrong type in context falls back to alwaysVisible", func(t *testing.T) {
 		ctx := context.WithValue(context.Background(), activityVisibleKey{}, "not-a-reader")
-		if got := ActivityVisible(ctx).Peek(); !got {
+		if got := ActivityVisible(ctx)(rx.Untracked()); !got {
 			t.Errorf("wrong type ctx value: got %v, want true", got)
 		}
 	})
@@ -195,19 +195,19 @@ func TestUnitActivityInternalCompositionAndPeek(t *testing.T) {
 func TestUnitIsNilWritableInternalBranches(t *testing.T) {
 	t.Run("lowercase isNil interface", func(t *testing.T) {
 		var typedNil *lowercaseNilWritable
-		if got := isNilWritable[string](typedNil); !got {
+		if got := unitNilWritable(typedNil); !got {
 			t.Errorf("typed nil lowercaseNilWritable: got %v, want true", got)
 		}
-		if got := isNilWritable[string](&lowercaseNilWritable{nilFlag: true}); !got {
+		if got := unitNilWritable(&lowercaseNilWritable{nilFlag: true}); !got {
 			t.Errorf("flagged lowercaseNilWritable: got %v, want true", got)
 		}
-		if got := isNilWritable[string](&lowercaseNilWritable{nilFlag: false, val: "hi"}); got {
+		if got := unitNilWritable(&lowercaseNilWritable{nilFlag: false, val: "hi"}); got {
 			t.Errorf("live lowercaseNilWritable: got %v, want false", got)
 		}
 	})
 
 	t.Run("panicking Peek treated as nil", func(t *testing.T) {
-		if got := isNilWritable[string](&panickingPeekWritable{}); !got {
+		if got := unitNilWritable(&panickingPeekWritable{}); !got {
 			t.Errorf("panicking Peek writable: got %v, want true", got)
 		}
 	})
@@ -366,4 +366,9 @@ func TestUnitCleanFontControlAndDelimiterSweep(t *testing.T) {
 			t.Errorf("detectFontFormat(\"\") = got %q, want empty", got)
 		}
 	})
+}
+
+// unitNilWritable applies the nil check the string binders use.
+func unitNilWritable(w rx.Writable[string]) bool {
+	return w == nil || nilWritable(w, func() { w.Peek() })
 }

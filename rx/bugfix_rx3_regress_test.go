@@ -31,7 +31,7 @@ func TestBugfixRx3ActionQueueUncomparableErrors(t *testing.T) {
 		act.Submit("b")
 		act.Submit("done")
 		synctest.Wait()
-		if v, ok := act.Value(rx.Untracked()); !ok || v != "ok" {
+		if v, ok := act.Data(rx.Untracked()); !ok || v != "ok" {
 			t.Fatalf("Value got (%q, %v), want (\"ok\", true)", v, ok)
 		}
 	})

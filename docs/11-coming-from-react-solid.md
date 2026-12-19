@@ -18,7 +18,7 @@ If you already know React 19 or SolidJS, you can transfer almost all of your fro
 | **Sync DOM / SSR watcher** | `useLayoutEffect` (client-only) | `createRenderEffect` | `rx.WatchSync(ctx, func(t *rx.Track) { ... })` (runs on both SSR and client) |
 | **Batching** | Automatic in React 18+ | `batch(() => ...)` | `rx.Batch(ctx, func() { ... })` (automatic inside DOM event handlers) |
 | **Keyed lists** | `items.map(x => <Row key={x.id} />)` | `<For each={items()}>{...}</For>` | `rx.NewKeyedList(items, keyFn)` + `h.For(list, func(rowCtx, item, idx) h.Node)` |
-| **O(1) list selection** | Manual `React.memo` + prop drilling | `createSelector(selectedId)` | `sel := rx.NewSelector(ctx, selected.Get)` + `sel.Is(t, rowID)` |
+| **O(1) list selection** | Manual `React.memo` + prop drilling | `createSelector(selectedId)` | `sel := rx.NewSelector(ctx, selected.Get)` + `sel.IsSelected(t, rowID)` |
 | **Conditional rendering** | `{ok ? <A /> : <B />}` | `<Show when={ok()} fallback={<B />}><A /></Show>` | `h.If(cond, thenFn)` / `h.IfElse(cond, thenFn, elseFn)` / `h.Switch(...)` |
 | **Context / DI** | `createContext` + `<Ctx.Provider>` + `use(Ctx)` | `createContext` + `useContext` | `rx.NewKey[T]()` + `rx.Provide(ctx, key, val)` + `rx.Use(ctx, key)` |
 | **Refs & DOM mount** | `useRef` + `ref={r}` + `useEffect` | `let el; <div ref={el} />` + `onMount` | `var ref h.ElRef` + `h.Ref(&ref)` + `h.OnMount(func(mCtx, el) { ... })` |
@@ -26,7 +26,7 @@ If you already know React 19 or SolidJS, you can transfer almost all of your fro
 | **Routing** | React Router / Next.js App Router | `@solidjs/router` | `router.New()` (`ServeMux` precedence, `Layout`, `Prefix`, `WithGuard`, `Loaded`, `KeepAlive`, `LazyBinary`) |
 | **Forms & validation** | `useActionState` / React Hook Form + Zod | Custom / Modular Forms | `validate.NewSchema[T]` (shared client+server) + `validate.NewForm` + `form.ApplyRPCError(err)` |
 | **Data fetching & Suspense** | `use(promise)` + `<Suspense>` / TanStack Query | `createResource` + `<Suspense>` | `rpc.Query.Resource` / `rx.NewResourceSource` + `h.Suspense` + `h.Await` |
-| **Mutations** | `useActionState` / `useTransition` | `useAction` / `action` | `rx.NewAction` / `rpc.Action.Bind(ctx)` (`Submit`, `Pending`, `Value`, `Err`) |
+| **Mutations** | `useActionState` / `useTransition` | `useAction` / `action` | `rx.NewAction` / `rpc.Action.Bind(ctx)` (`Submit`, `IsPending(t)`, `Value(t)`, `Err(t)`) |
 | **Styling** | CSS Modules / Tailwind / StyleX | Tailwind / Vanilla Extract | 7-layer `css.Style` + `css.When` + `css.BindPx` or Strict-CSP `css/tw` (`tw.Use`, `tw.Class`) |
 | **Accessibility** | Radix UI / React Aria | Kobalte / Corvu | Built-in `a11y` (`UseID`, `Announce`, `FocusTrap`, `NewDialog`, `NewTabs`, `NewMenu`, `NewCombobox`, `NewTooltip`) |
 | **Testing** | Vitest + React Testing Library | Vitest + `@solidjs/testing-library` | Built-in `testkit` (`ByRole`, `ByLabel`, `ByTestID`, `HydrateSSR`, `MockQuery`, `DeferredAction`, `AssertNoLeaks`) |
@@ -111,9 +111,9 @@ func Counter(ctx context.Context) h.Node {
 	return h.Section(
 		h.P(
 			h.T("Count: "),
-			h.Span(h.BindInt(count.Get)),
+			h.Span(h.TextInt(count.Get)),
 			h.T(" (2x = "),
-			h.Span(h.BindInt(doubled.Get)),
+			h.Span(h.TextInt(doubled.Get)),
 			h.T(")"),
 		),
 		h.Button(
@@ -225,15 +225,15 @@ func FilterableList(ctx context.Context, all []ListItem) h.Node {
 			h.For(visible, func(_ context.Context, item rx.Read[ListItem], _ rx.Read[int]) h.Node {
 				id := item.Peek().ID
 				return h.Li(
-					css.When(func(t *rx.Track) bool { return isSelected.Is(t, id) }, css.Bg("#dbeafe")),
+					css.When(func(t *rx.Track) bool { return isSelected.IsSelected(t, id) }, css.Bg("#dbeafe")),
 					h.BindAttr("aria-selected", func(t *rx.Track) string {
-						if isSelected.Is(t, id) {
+						if isSelected.IsSelected(t, id) {
 							return "true"
 						}
 						return "false"
 					}),
 					h.Click(func() { selectedID.Set(id) }),
-					h.BindText(func(t *rx.Track) string { return item.Get(t).Name }),
+					h.Text(func(t *rx.Track) string { return item.Get(t).Name }),
 				)
 			}),
 		),
@@ -306,8 +306,8 @@ func ProfileCard(ctx context.Context, fetchProfile func(context.Context, string)
 				h.Suspense(
 					h.P(h.T("Loading profile...")),
 					func(_ context.Context) h.Node {
-						return h.Await(profile, func(_ context.Context, p Profile) h.Node {
-							return h.H2(h.T(p.Name))
+						return h.Await(profile, func(_ context.Context, p rx.Read[Profile]) h.Node {
+							return h.H2(h.Text(rx.View(p.Get, func(pr Profile) string { return pr.Name })))
 						})
 					},
 				),
@@ -321,4 +321,4 @@ When rendered under `app.SSRStream`, `h.Suspense` + `h.Await` automatically stre
 
 ---
 
-**Previous:** [&larr; 10 — End-to-End Full-Stack Tutorial](10-end-to-end-tutorial.md) &middot; **Next:** [12 — Security Threat Model &rarr;](12-security-threat-model.md) &middot; **Up:** [Documentation Index](README.md)
+**Previous:** [&larr; 10 — End-to-End Full-Stack Tutorial](10-end-to-end-tutorial.md) &middot; **Next:** [12 — Security Threat Model &rarr;](12-security-threat-model.md) &middot; **Naming:** [API naming scheme](api-naming.md) &middot; **Up:** [Documentation Index](README.md)

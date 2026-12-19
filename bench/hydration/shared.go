@@ -106,7 +106,7 @@ func NewApp(opts ...app.Option) *app.App {
 }
 
 func hydratePage(_ context.Context, rc *router.Context) h.Node {
-	rowCount := parseRowCount(rc.Query("rows"))
+	rowCount := parseRowCount(rc.PeekQuery("rows"))
 	rows := makeRows(rowCount)
 	list := rx.NewKeyedList(rows, func(r tableRow) string { return r.Key })
 
@@ -131,12 +131,12 @@ func hydratePage(_ context.Context, rc *router.Context) h.Node {
 					keystrokes.Set(keystrokes.Peek() + 1)
 				}),
 			),
-			h.Span(h.ID("filter-echo"), h.BindText(filterSig.Get)),
-			h.Span(h.ID("filter-len"), h.BindInt(func(t *rx.Track) int {
+			h.Span(h.ID("filter-echo"), h.Text(filterSig.Get)),
+			h.Span(h.ID("filter-len"), h.TextInt(func(t *rx.Track) int {
 				return len(filterSig.Get(t))
 			})),
-			h.Span(h.ID("keystroke-count"), h.BindInt(keystrokes.Get)),
-			h.Span(h.ID("filter-summary"), h.BindText(func(t *rx.Track) string {
+			h.Span(h.ID("keystroke-count"), h.TextInt(keystrokes.Get)),
+			h.Span(h.ID("filter-summary"), h.Text(func(t *rx.Track) string {
 				q := filterSig.Get(t)
 				k := keystrokes.Get(t)
 				hits := len(rows)
@@ -176,17 +176,17 @@ func hydratePage(_ context.Context, rc *router.Context) h.Node {
 						css.When(func(t *rx.Track) bool {
 							return item.Get(t).Active
 						}, activeRowDecl),
-						h.Td(cellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(cellStyle, h.TextInt(func(t *rx.Track) int {
 							return item.Get(t).ID
 						})),
-						h.Td(cellStyle, h.BindText(func(t *rx.Track) string {
+						h.Td(cellStyle, h.Text(func(t *rx.Track) string {
 							return item.Get(t).Name
 						})),
 						h.Td(cellStyle, h.T(r.Category)),
-						h.Td(cellStyle, h.BindText(func(t *rx.Track) string {
+						h.Td(cellStyle, h.Text(func(t *rx.Track) string {
 							return item.Get(t).Status
 						})),
-						h.Td(cellStyle, h.BindInt(func(t *rx.Track) int {
+						h.Td(cellStyle, h.TextInt(func(t *rx.Track) int {
 							return item.Get(t).Score
 						})),
 					)
@@ -211,7 +211,7 @@ func parseCycleCount(raw string) int {
 }
 
 func memoryPage(ctx context.Context, rc *router.Context) h.Node {
-	targetCycles := parseCycleCount(rc.Query("cycles"))
+	targetCycles := parseCycleCount(rc.PeekQuery("cycles"))
 	subtreeRows := makeRows(40)
 
 	show := rx.New(false)
@@ -272,16 +272,16 @@ func memoryPage(ctx context.Context, rc *router.Context) h.Node {
 					})
 				}),
 			),
-			h.Span(h.ID("mem-status"), h.BindText(status.Get)),
-			h.Span(h.ID("mem-mounted"), h.BindText(func(t *rx.Track) string {
+			h.Span(h.ID("mem-status"), h.Text(status.Get)),
+			h.Span(h.ID("mem-mounted"), h.Text(func(t *rx.Track) string {
 				if show.Get(t) {
 					return "true"
 				}
 				return "false"
 			})),
-			h.Span(h.ID("mem-cycles"), h.BindInt(cycles.Get)),
-			h.Span(h.ID("mem-mounts"), h.BindInt(mounts.Get)),
-			h.Span(h.ID("mem-cleanups"), h.BindInt(cleanups.Get)),
+			h.Span(h.ID("mem-cycles"), h.TextInt(cycles.Get)),
+			h.Span(h.ID("mem-mounts"), h.TextInt(mounts.Get)),
+			h.Span(h.ID("mem-cleanups"), h.TextInt(cleanups.Get)),
 		),
 		h.If(show.Get, func(ifCtx context.Context) h.Node {
 			list := rx.NewKeyedList(subtreeRows, func(r tableRow) string { return r.Key })
@@ -302,17 +302,17 @@ func memoryPage(ctx context.Context, rc *router.Context) h.Node {
 						localClicks.Set(localClicks.Peek() + 1)
 					}),
 				),
-				h.Span(h.ID("mem-subtree-clicks"), h.BindInt(localClicks.Get)),
+				h.Span(h.ID("mem-subtree-clicks"), h.TextInt(localClicks.Get)),
 				h.Ul(
 					h.ID("mem-subtree-list"),
 					h.For(list, func(_ context.Context, item rx.Read[tableRow], _ rx.Read[int]) h.Node {
 						r := item.Peek()
 						return h.Li(
 							h.Attr("data-item-id", r.Key),
-							h.Span(h.BindText(func(t *rx.Track) string {
+							h.Span(h.Text(func(t *rx.Track) string {
 								return item.Get(t).Name
 							})),
-							h.Span(h.BindInt(func(t *rx.Track) int {
+							h.Span(h.TextInt(func(t *rx.Track) int {
 								return item.Get(t).Score
 							})),
 						)

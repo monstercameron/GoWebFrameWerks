@@ -172,14 +172,14 @@ func NewLeaderElection(ctx context.Context, channelName string, opts ...LeaderOp
 	return e, nil
 }
 
-// IsLeader returns a reactive signal indicating whether this tab is currently the leader.
-func (e *LeaderElection) IsLeader() *rx.Signal[bool] {
-	return e.isLeader
+// IsLeader reports whether this tab is currently the leader and subscribes t.
+func (e *LeaderElection) IsLeader(t *rx.Track) bool {
+	return e.isLeader.Get(t)
 }
 
-// LeaderID returns a reactive signal holding the current elected leader's TabID.
-func (e *LeaderElection) LeaderID() *rx.Signal[string] {
-	return e.leaderID
+// LeaderID returns the TabID of the current elected leader and subscribes t.
+func (e *LeaderElection) LeaderID(t *rx.Track) string {
+	return e.leaderID.Get(t)
 }
 
 // TabID returns this tab's unique election identifier.

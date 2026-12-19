@@ -507,13 +507,13 @@ type RecordWireCodec[T any] struct {
 // NewRecordWireCodec constructs a reflect-free binary Codec for T capped at
 // DefaultMaxWireBytes.
 func NewRecordWireCodec[T any](encode func(*WireWriter, T), decode func(*WireReader) (T, error)) Codec {
-	return NewRecordWireCodecWithLimit(encode, decode, DefaultMaxWireBytes)
+	return NewRecordWireCodecWithLimit(DefaultMaxWireBytes, encode, decode)
 }
 
 // NewRecordWireCodecWithLimit constructs a reflect-free binary codec for T with
 // an explicit maximum payload size in bytes. When maxBytes <= 0,
 // DefaultMaxWireBytes is used.
-func NewRecordWireCodecWithLimit[T any](encode func(*WireWriter, T), decode func(*WireReader) (T, error), maxBytes int) *RecordWireCodec[T] {
+func NewRecordWireCodecWithLimit[T any](maxBytes int, encode func(*WireWriter, T), decode func(*WireReader) (T, error)) *RecordWireCodec[T] {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxWireBytes
 	}

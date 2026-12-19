@@ -181,13 +181,11 @@ func GuardAutoSave[T any](ctx context.Context, auto *rx.AutoSaveController[T], o
 	if auto == nil {
 		return func() {}
 	}
-	dirtyGetter := auto.Dirty()
-	statusSig := auto.Status()
 	return GuardDirty(ctx, func(t *rx.Track) bool {
-		if dirtyGetter(t) {
+		if auto.IsDirty(t) {
 			return true
 		}
-		st := statusSig.Get(t)
+		st := auto.Status(t)
 		return st == rx.AutoSaveUnsaved || st == rx.AutoSaveSaving || st == rx.AutoSaveError
 	}, opts...)
 }

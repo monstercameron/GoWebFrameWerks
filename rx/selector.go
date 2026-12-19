@@ -134,9 +134,9 @@ func NewSelector[K comparable](ctx context.Context, source Getter[K]) *Selector[
 	return s
 }
 
-// Is returns whether key equals the selector's current value and subscribes t
+// IsSelected returns whether key equals the selector's current value and subscribes t
 // ONLY to changes entering or leaving key (O(1) fanout).
-func (s *Selector[K]) Is(t *Track, key K) bool {
+func (s *Selector[K]) IsSelected(t *Track, key K) bool {
 	// Validate comparability before acquiring s.mu (constant-folded away for
 	// non-interface comparable K; avoids panicking while holding s.mu for K=any).
 	_ = key == key
@@ -178,8 +178,8 @@ func (s *Selector[K]) Is(t *Track, key K) bool {
 	return match
 }
 
-// Peek returns whether key equals the selector's current value without tracking.
-func (s *Selector[K]) Peek(key K) bool {
+// PeekSelected returns whether key equals the selector's current value without tracking.
+func (s *Selector[K]) PeekSelected(key K) bool {
 	_ = key == key
 	s.mu.RLock()
 	match := s.hasVal && s.current == key

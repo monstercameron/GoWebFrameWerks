@@ -82,12 +82,3 @@ func Key[K comparable](key rx.Getter[K], render func(ctx context.Context, k K) N
 		},
 	}
 }
-
-// KeySignal is a convenience wrapper around Key for reactive signals or
-// read-only views.
-func KeySignal[K comparable](key rx.Read[K], render func(ctx context.Context, k K) Node) Node {
-	if key == nil || render == nil {
-		return None()
-	}
-	return Key(key.Get, render)
-}

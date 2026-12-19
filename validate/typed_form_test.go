@@ -58,13 +58,13 @@ func TestTypedFormLifecycleAndLensSync(t *testing.T) {
 		}),
 	)
 
-	if f.Dirty().Peek() {
+	if f.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = true initially, want false")
 	}
-	if !f.Valid().Peek() {
+	if !f.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() = false initially, want true")
 	}
-	if f.Submitting().Peek() {
+	if f.IsSubmitting(rx.Untracked()) {
 		t.Fatal("Submitting() = true initially, want false")
 	}
 	if got := email.ErrorID(); got != "fw-err-email" {
@@ -75,57 +75,57 @@ func TestTypedFormLifecycleAndLensSync(t *testing.T) {
 	}
 
 	// Untouched edits update the typed struct and Dirty(), without premature errors.
-	email.Value().Set("bad")
+	email.Set("bad")
 	if got := f.Peek().Email; got != "bad" {
 		t.Fatalf("Store Email = %q, want %q", got, "bad")
 	}
-	if !f.Dirty().Peek() {
+	if !f.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = false after edit, want true")
 	}
-	if got := email.Error().Peek(); got != "" {
+	if got := email.Error(rx.Untracked()); got != "" {
 		t.Fatalf("Error() = %q before touch, want empty", got)
 	}
 
 	// Reverting back to initial clears Dirty().
 	email.Set("")
-	if f.Dirty().Peek() {
+	if f.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = true after reverting to initial, want false")
 	}
 
 	// First touch validates immediately on blur.
 	email.MarkTouched()
-	if !email.Touched().Peek() {
+	if !email.IsTouched(rx.Untracked()) {
 		t.Fatal("Touched() = false after MarkTouched, want true")
 	}
-	if got := email.Error().Peek(); got != "email required" {
+	if got := email.Error(rx.Untracked()); got != "email required" {
 		t.Fatalf("Error() = %q after blur, want %q", got, "email required")
 	}
-	if f.Valid().Peek() {
+	if f.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() = true with field error, want false")
 	}
 
 	// Editing a touched field re-validates automatically.
 	email.Set("not-email")
-	if got := email.Error().Peek(); got != "invalid email" {
+	if got := email.Error(rx.Untracked()); got != "invalid email" {
 		t.Fatalf("Error() = %q, want %q", got, "invalid email")
 	}
 	email.Set("alice@example.com")
-	if got := email.Error().Peek(); got != "" {
+	if got := email.Error(rx.Untracked()); got != "" {
 		t.Fatalf("Error() = %q after fix, want empty", got)
 	}
-	if !f.Valid().Peek() {
+	if !f.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() = false after fix, want true")
 	}
 
 	// Non-comparable slice field works cleanly with custom rules.
 	tags.Set(nil)
-	if !f.Dirty().Peek() {
+	if !f.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = false after slice edit, want true")
 	}
 	if f.Validate() {
 		t.Fatal("Validate() = true with empty tags, want false")
 	}
-	if got := tags.Error().Peek(); got != "at least one tag" {
+	if got := tags.Error(rx.Untracked()); got != "at least one tag" {
 		t.Fatalf("tags Error() = %q, want %q", got, "at least one tag")
 	}
 
@@ -134,7 +134,7 @@ func TestTypedFormLifecycleAndLensSync(t *testing.T) {
 	if age.Validate() {
 		t.Fatal("age.Validate() = true for 10, want false")
 	}
-	if got := age.Error().Peek(); got != "age must be 18-120" {
+	if got := age.Error(rx.Untracked()); got != "age must be 18-120" {
 		t.Fatalf("age Error() = %q, want %q", got, "age must be 18-120")
 	}
 
@@ -143,13 +143,13 @@ func TestTypedFormLifecycleAndLensSync(t *testing.T) {
 	if got := f.Peek(); got.Email != "" || got.Age != 25 || len(got.Tags) != 1 || got.Tags[0] != "go" {
 		t.Fatalf("Peek() after Reset = %+v, want initial %+v", got, initial)
 	}
-	if f.Dirty().Peek() {
+	if f.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = true after Reset, want false")
 	}
-	if !f.Valid().Peek() {
+	if !f.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() = false after Reset, want true")
 	}
-	if email.Touched().Peek() || email.Error().Peek() != "" || age.Error().Peek() != "" || tags.Error().Peek() != "" {
+	if email.IsTouched(rx.Untracked()) || email.Error(rx.Untracked()) != "" || age.Error(rx.Untracked()) != "" || tags.Error(rx.Untracked()) != "" {
 		t.Fatal("expected all errors and touched flags cleared after Reset")
 	}
 }
@@ -171,10 +171,10 @@ func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
 	if called != 0 {
 		t.Fatalf("fn called %d times on invalid form, want 0", called)
 	}
-	if !email.Touched().Peek() {
+	if !email.IsTouched(rx.Untracked()) {
 		t.Fatal("expected Submit to mark fields touched")
 	}
-	if got := email.Error().Peek(); got != "email required" {
+	if got := email.Error(rx.Untracked()); got != "email required" {
 		t.Fatalf("email Error() = %q, want %q", got, "email required")
 	}
 
@@ -183,7 +183,7 @@ func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
 	var gotVal profileForm
 	submitFieldErr := f.Submit(ctx, func(_ context.Context, v profileForm) error {
 		gotVal = v
-		if !f.Submitting().Peek() {
+		if !f.IsSubmitting(rx.Untracked()) {
 			t.Error("expected Submitting() == true inside fn")
 		}
 		return validate.Errors{"email": "email already taken"}
@@ -192,16 +192,16 @@ func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
 	if gotVal.Email != "taken@example.com" || gotVal.Age != 20 {
 		t.Fatalf("submitted value = %+v, want email=taken@example.com age=20", gotVal)
 	}
-	if f.Submitting().Peek() {
+	if f.IsSubmitting(rx.Untracked()) {
 		t.Fatal("Submitting() = true after return, want false")
 	}
-	if got := email.Error().Peek(); got != "email already taken" {
+	if got := email.Error(rx.Untracked()); got != "email already taken" {
 		t.Fatalf("email Error() = %q, want %q", got, "email already taken")
 	}
-	if f.Valid().Peek() {
+	if f.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() = true after RPC field error, want false")
 	}
-	if got := f.SubmitError().Peek(); got != "" {
+	if got := f.SubmitError(rx.Untracked()); got != "" {
 		t.Fatalf("SubmitError() = %q when field error mapped, want empty", got)
 	}
 
@@ -210,14 +210,14 @@ func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
 		return errors.New("network timeout")
 	})
 	submitGenErr()
-	if got := f.SubmitError().Peek(); got != "network timeout" {
+	if got := f.SubmitError(rx.Untracked()); got != "network timeout" {
 		t.Fatalf("SubmitError() = %q, want %q", got, "network timeout")
 	}
 
 	// Blur after RPC error must not wipe server error before user edits.
 	email.SetError("server rejected")
 	email.MarkTouched()
-	if got := email.Error().Peek(); got != "server rejected" {
+	if got := email.Error(rx.Untracked()); got != "server rejected" {
 		t.Fatalf("email Error() = %q after blur, want server error preserved", got)
 	}
 
@@ -232,7 +232,7 @@ func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
 			panic("boom")
 		})()
 	}()
-	if f.Submitting().Peek() {
+	if f.IsSubmitting(rx.Untracked()) {
 		t.Fatal("Submitting() = true after panic, want false")
 	}
 
@@ -260,7 +260,7 @@ func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
 	if got := runs.Load(); got != 1 {
 		t.Fatalf("concurrent submits executed %d times, want 1", got)
 	}
-	if f.Submitting().Peek() {
+	if f.IsSubmitting(rx.Untracked()) {
 		t.Fatal("Submitting() = true after slow submit finished, want false")
 	}
 }
@@ -278,35 +278,35 @@ func TestTypedFormNumericAdaptersAndOwnerSync(t *testing.T) {
 	ageAdapter := validate.IntFieldAdapter(age)
 	scoreAdapter := validate.FloatFieldAdapter(score)
 
-	if got := ageAdapter.Value().Peek(); got != "30" {
+	if got := ageAdapter.Peek(); got != "30" {
 		t.Fatalf("initial age adapter text = %q, want %q", got, "30")
 	}
-	if got := scoreAdapter.Value().Peek(); got != "4.5" {
+	if got := scoreAdapter.Peek(); got != "4.5" {
 		t.Fatalf("initial score adapter text = %q, want %q", got, "4.5")
 	}
 
 	// Unparseable text keeps raw input, marks dirty, and blocks validation/submit.
-	ageAdapter.Value().Set("abc")
-	if got := ageAdapter.Value().Peek(); got != "abc" {
+	ageAdapter.Set("abc")
+	if got := ageAdapter.Peek(); got != "abc" {
 		t.Fatalf("age adapter raw text = %q, want %q", got, "abc")
 	}
-	if !f.Dirty().Peek() {
+	if !f.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = false on unparseable adapter input, want true")
 	}
 	if f.Validate() {
 		t.Fatal("Validate() = true with unparseable age, want false")
 	}
-	if got := ageAdapter.Error().Peek(); got == "" {
+	if got := ageAdapter.Error(rx.Untracked()); got == "" {
 		t.Fatal("expected parse error message for invalid int")
 	}
 
 	// Fixing text parses into typed store and clears parse error.
-	ageAdapter.Value().Set("42")
+	ageAdapter.Set("42")
 	if got := f.Peek().Age; got != 42 {
 		t.Fatalf("Store Age = %d, want 42", got)
 	}
 	if !f.Validate() {
-		t.Fatalf("Validate() = false after fixing age, err=%q", age.Error().Peek())
+		t.Fatalf("Validate() = false after fixing age, err=%q", age.Error(rx.Untracked()))
 	}
 
 	// Direct store update syncs owner-scoped adapter and dirty state.
@@ -314,29 +314,29 @@ func TestTypedFormNumericAdaptersAndOwnerSync(t *testing.T) {
 		p.Age = 50
 		p.Score = 8.25
 	})
-	if got := ageAdapter.Value().Peek(); got != "50" {
+	if got := ageAdapter.Peek(); got != "50" {
 		t.Fatalf("age adapter after Store.Update = %q, want %q", got, "50")
 	}
-	if got := scoreAdapter.Value().Peek(); got != "8.25" {
+	if got := scoreAdapter.Peek(); got != "8.25" {
 		t.Fatalf("score adapter after Store.Update = %q, want %q", got, "8.25")
 	}
 
 	// Float parse error and Reset restoration.
-	scoreAdapter.Value().Set("not-a-float")
+	scoreAdapter.Set("not-a-float")
 	if f.Validate() {
 		t.Fatal("Validate() = true with invalid float, want false")
 	}
 	f.Reset()
-	if got := ageAdapter.Value().Peek(); got != "30" {
+	if got := ageAdapter.Peek(); got != "30" {
 		t.Fatalf("age adapter after Reset = %q, want %q", got, "30")
 	}
-	if got := scoreAdapter.Value().Peek(); got != "4.5" {
+	if got := scoreAdapter.Peek(); got != "4.5" {
 		t.Fatalf("score adapter after Reset = %q, want %q", got, "4.5")
 	}
-	if f.Dirty().Peek() {
+	if f.IsDirty(rx.Untracked()) {
 		t.Fatal("Dirty() = true after Reset, want false")
 	}
-	if !f.Valid().Peek() {
+	if !f.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() = false after Reset, want true")
 	}
 }

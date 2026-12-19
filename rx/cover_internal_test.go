@@ -138,7 +138,7 @@ func TestCoverInternalTrackCleanupAndOwnerDisposeCleanup(t *testing.T) {
 	active := New(7)
 	sel := NewSelector(selCtx, active.Get)
 	var sk *selectorKey[int]
-	WatchSync(selCtx, func(tr *Track) { _ = sel.Is(tr, 7) })
+	WatchSync(selCtx, func(tr *Track) { _ = sel.IsSelected(tr, 7) })
 	sel.mu.RLock()
 	sk = sel.subs[7]
 	sel.mu.RUnlock()

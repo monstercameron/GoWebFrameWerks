@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <code>v1.5.20</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.6.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -49,7 +49,7 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 | **Fine-Grained Reactivity (`rx`, `formal/rxmodel`)** | Explicit `*rx.Track` dependency reads (`rx.New`, `rx.Untracked()`), zero global mutable scheduler state, synchronous intrusive `Owner` tree, glitch-free O(1) lazy push–pull `Memo`, `NewAsyncMemo`, `Transition` (queued callbacks run in order inside one `Batch` on the next tick; only `TransitionCancellable` supersedes earlier calls via `stale()`; not time-sliced)/`Deferred`/`Optimistic`, `NewDerivedListWithState` (zero-barrier `[]int` index sort), `Reconcile`, `BatchMicrotask`, `Persist`, `Controller`, `CommandHistory`, `KeyedList`, `Selector`, `Resource`, `Action`, scoped DI — specified in TLA+ (`RxScheduler.tla`) and differentially fuzzed (`298k+` execs, `0` discrepancies). |
 | **Sealed Typed UI & Headless A11y (`h`, `a11y`, `head`, `validate`, `sanitize`)** | Compile-checked `...h.Item` HTML/SVG builders, 99 typed DOM event helpers, `h.Activity`/`Attach`/`Defer`/`Loading`/`Reveal`/`OnUnmount`/`Key`/`Delegate`/`Image`/`DefineFont`/`Static`/`ServerIsland`, unified `validate.NewTypedForm` + `h.BindField`, `v-model` modifiers (`BindValueWith`/`BindNumber`), XSS-free-by-construction defense (`235k+` fuzz execs + 101-payload Chromium mXSS diff), `head` Sitemap/Robots/OG-Image handlers, and 18 WAI-ARIA APG headless widgets (`Dialog`, `Menu`, `Menubar`, `ContextMenu`, `Combobox`, `Listbox`, `Toolbar`, `Accordion`, `Tabs`, `Tooltip`, `ToastManager`, `SortableList`, `DatePicker`, `Slider`, `ProgressBar`, `Drawer`, `Stepper`, `ChipList`, `TreeView`) + viewport-aware `PositionOverlay`. |
 | **7-Layer Typed CSS & Tailwind Utilities (`css`, `css/tw`)** | Deterministic `@layer` cascade (`fw-reset` through `fw-disabled`), 64-bit FNV-1a rule hashing, `css.Style`, typed `GridColsTracks`/`GridRowsTracks`, reactive `css.When`, strict-CSP `css.BindPx`/`BindPercent`/`BindProp`, plus pure-Go `css/tw` Tailwind-style utility classes (`tw.Class(...)`) and typed Go rules with zero Node/PostCSS. |
-| **Stdlib-Aligned Routing, Caching, SSR & Startup Modes (`router`, `app`)** | Go 1.22+ `net/http.ServeMux` precedence, `router.From(ctx)`, `WithKeepAliveCache` (LRU + `OnActivate`/`OnDeactivate`), `AsModalFrom` intercepting modal routes, `WithLoadingSlot`/`WithErrorSlot`/`WithNotFoundSlot`, `LazyBinary`, `PrefetchOnIntent`/`PrefetchOnViewport`, `LastNavTiming`, `app.Render` (`ModeAuto` server-then-Wasm), `app.Enhance`, `app.BoostScript`, explicit user-scoped `app.CacheComponent`/`CacheHole`, `app.WithProxy`, `app.ISRRegistry`, `app.After`, Trusted Types `"fw"` policy (`app.WithTrustedTypes`), O(N) hydration with O(1) `h.Static` (`data-fw-static="1"`) static-subtree skip (not Qwik-style resumability), and HTTP/2 + HTTP/3 delivery. |
+| **Stdlib-Aligned Routing, Caching, SSR & Startup Modes (`router`, `app`)** | Go 1.22+ `net/http.ServeMux` precedence, `router.From(ctx)`, `WithKeepAliveCache` (LRU + `OnActivate`/`OnDeactivate`), `AsModalFrom` intercepting modal routes, `WithLoadingSlot`/`WithErrorSlot`/`WithNotFoundSlot`, `LazyBinary`, `PrefetchOnIntent`/`PrefetchOnViewport`, `NavTiming`, `app.Render` (`ModeAuto` server-then-Wasm), `app.Enhance`, `app.BoostScript`, explicit user-scoped `app.CacheComponent`/`CacheHole`, `app.WithProxy`, `app.ISRRegistry`, `app.After`, Trusted Types `"fw"` policy (`app.WithTrustedTypes`), O(N) hydration with O(1) `h.Static` (`data-fw-static="1"`) static-subtree skip (not Qwik-style resumability), and HTTP/2 + HTTP/3 delivery. |
 | **Zero-Codegen RPC & Native gRPC-WS (`rpc`, `rpc/grpcws`)** | Typed `Query`, `Action`, `UseQuery`/`UseMutation`/`UseLiveQuery`, progressive `DefineForm`/`HandleForm`/`UseForm`, client frame batching (`WithBatching`), server-driven `rpc.Revalidate` (`X-FW-Revalidate`), client interceptors, reflect-free `RecordWireCodec`, `LazyQuery`/`LazyAction`, `Stream`, `Upload`, unified `rpc.WithMiddleware`, CSRF, `MaxBytesReader`, and SWR cache; plus native `grpc-ws.v1` multiplexed gRPC over WebSockets. |
 | **Same-Binary Multi-Core Workers & Data (`parallel`, `column`, `content`)** | Native OS-thread goroutines on `!wasm` and real self-spawning same-binary `WebAssembly.Module` Web Worker pools on `js/wasm` working on **plain static hosting without `COOP`/`COEP`**, `parallel.DeriveList`, Transferable `parallel.Bytes`, `SharedRing`, Tier-2 pointer-free `column.Table` (`2.77x` less memory at 100k rows), and zero-dep `content/` typed Markdown/JSON/`LiveCollection`. |
 | **Zero-Cost-When-Unused Browser Platform (`web/*`, `anim`, `i18n`, `virtual`, `flags`, `fwerr`, `fwlog`)** | 17 portable browser packages (`cache`, `crypto`, `device`, `graphics`, `interop` + `DefineCustomElement`, `intl`, `locks`, `media`, `observers` + `MatchMedia`/`Breakpoints`/`Idle`/`ElementSize`, `push`, `pwa`, `realtime`, `scheduler`, `storage`, `storage/idb` + `sync`, `vitals`, `workers`), `anim` presets (`Fade`/`Slide`/`Scale`/`Collapse`/`If`), full RTL/ICU `i18n`, `virtual.List` + `TableSort`/`Paginator`, `fwerr` (`CodeOf`/`Explain`), and opt-in `fwlog`. |
@@ -62,11 +62,11 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.5.20 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.5.20
+# Add GoWebFrameWerks v1.6.0 to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@v1.6.0
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.5.20
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.6.0
 ```
 
 ### 2. Scaffold and Run a New Project
@@ -123,8 +123,8 @@ func Counter(ctx context.Context) h.Node {
 	return h.Main(
 		card,
 		h.H1(h.T("GoWebFrameWerks Counter")),
-		h.P(h.T("Count: "), h.Span(h.BindInt(count.Get))),
-		h.P(h.T("Doubled: "), h.Span(h.BindInt(doubled.Get))),
+		h.P(h.T("Count: "), h.Span(h.TextInt(count.Get))),
+		h.P(h.T("Doubled: "), h.Span(h.TextInt(doubled.Get))),
 		h.Button(
 			btn,
 			h.Type("button"),
@@ -183,6 +183,7 @@ Browse the structured documentation in [docs/README.md](docs/README.md), start w
 - **Claims Ledger & XSS Safety Proof:** [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md) &middot; [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md)
 - **Formal Reactivity Model & Agent Benchmark:** [formal/rxmodel/README.md](formal/rxmodel/README.md) &middot; [bench/agent-bench/README.md](bench/agent-bench/README.md)
 - **Canonical Specification & Error Codes:** [spec.md](spec.md) &middot; [docs/error-codes.md](docs/error-codes.md) &middot; [llms.txt](llms.txt)
+- **API Naming Scheme:** [docs/api-naming.md](docs/api-naming.md) (how to predict a name and its parameter order)
 - **Engineering Notes & Audits:** [AGENTS.md](AGENTS.md) &middot; [notes/DEVLOG.md](notes/DEVLOG.md) &middot; [notes/DOGFOOD_LOG.md](notes/DOGFOOD_LOG.md) &middot; [notes/CRITICAL_PATH_AUDIT.md](notes/CRITICAL_PATH_AUDIT.md) &middot; [notes/ENGINEERING_NOTES.md](notes/ENGINEERING_NOTES.md) &middot; [notes/review-fixes.md](notes/review-fixes.md)
 - **Benchmark Governance:** [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md)
 
@@ -269,7 +270,7 @@ On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids V
 
 GoWebFrameWerks ships as **`v1.1.0`** under the [MIT License](LICENSE) with an explicit stability contract ([COMPATIBILITY.md](COMPATIBILITY.md), [SUPPORT.md](SUPPORT.md), [docs/API_DESIGN_POLICY.md](docs/API_DESIGN_POLICY.md)) and machine-checked [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md):
 
-- **v1.x API Stability Tiers:** All 11 Tier-1 Frozen Core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit` — 1,586 exported symbols) carry strict SemVer 2.0.0 backward-compatibility enforced by `scripts/ci apidiff`. Legacy `[]h.Item` `a11y` `*Attrs` methods and duplicate `rx` aliases carry `Deprecated:` comments pointing to their v1.1 single-item/canonical replacements while remaining intact through v1.x.
+- **v1.x API Stability Tiers:** All 11 Tier-1 Frozen Core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit` — 1,586 exported symbols) carry strict SemVer 2.0.0 backward-compatibility enforced by `scripts/ci apidiff`. Legacy `[]h.Item` `a11y` `*Attrs` methods and duplicate `rx` aliases carry `Deprecated:` comments pointing to their v1.1 single-item/canonical replacements. **`v1.6.0` is a one-time breaking exception:** it moved the whole surface to one naming scheme ([docs/api-naming.md](docs/api-naming.md)) and removed the old spellings; the snapshot was regenerated at that version and `fw update` migrates application code.
 - **Standard-Go Wasm Binary Size:** Minimal production Go Wasm apps are ~`3.4–4.1 MiB` raw (~`0.8–1.1 MiB` compressed), tracked on every release via `scripts/ci size-report` and per-route `fw size --route-budget`. Split large apps by area with `router.LazyBinary` and always serve precompressed `.br`/`.gz`.
 - **Optional Experimental Go 1.27+ / SIMD APIs:** Default release builds stay Go 1.25.0 compatible with portable scalar paths; opt-in `GOEXPERIMENT=simd` / `fw build --simd` and `-tags fwexp` / `fw build --experimental` APIs are documented in [docs/EXPERIMENTAL_GO_APIS.md](docs/EXPERIMENTAL_GO_APIS.md) and verified in CI.
 - **Security Policy & Threat Model:** See [SECURITY.md](SECURITY.md), [docs/12-security-threat-model.md](docs/12-security-threat-model.md), [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md), and the 101-payload differential Chromium mXSS verifier (`bench/e2e/mxss-diff.mjs`).

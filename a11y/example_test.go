@@ -16,10 +16,10 @@ func ExampleNewDialog() {
 		AnnounceTitle: "Confirm delete",
 	})
 	dlg.Show()
-	fmt.Println(dlg.ID(), dlg.TitleID(), dlg.Open().Peek())
+	fmt.Println(dlg.ID(), dlg.TitleID(), dlg.OpenSignal().Peek())
 
 	dlg.HandleKeyDown("Escape")
-	fmt.Println(dlg.Open().Peek(), len(a11y.Announcements(ctx)))
+	fmt.Println(dlg.OpenSignal().Peek(), len(a11y.Announcements(ctx)))
 	// Output:
 	// dialog-1 dialog-1-title true
 	// false 1
@@ -38,7 +38,7 @@ func ExampleNewTabs() {
 		Orientation: a11y.OrientationHorizontal,
 	})
 	tabs.HandleKeyDown("ArrowRight")
-	fmt.Println(tabs.Active().Peek(), tabs.Focused().Peek())
+	fmt.Println(tabs.ActiveIndexSignal().Peek(), tabs.FocusedIndexSignal().Peek())
 	// Output:
 	// 2 2
 }
@@ -54,12 +54,12 @@ func ExampleNewCombobox() {
 			{Value: "zig", Label: "Zig"},
 		},
 	})
-	cb.Query().Set("g")
-	fmt.Println(cb.Filtered().Peek())
+	cb.QuerySignal().Set("g")
+	fmt.Println(cb.Filtered(rx.Untracked()))
 
 	cb.HandleKeyDown("ArrowDown")
 	cb.HandleKeyDown("Enter")
-	fmt.Println(cb.Selected().Peek(), cb.Open().Peek())
+	fmt.Println(cb.SelectedSignal().Peek(), cb.OpenSignal().Peek())
 	// Output:
 	// [0 2]
 	// go false

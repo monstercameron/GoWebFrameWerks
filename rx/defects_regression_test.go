@@ -274,10 +274,10 @@ func TestActionSubmitUnknownModeDoesNotDeadlock(t *testing.T) {
 		act.Reset()
 		synctest.Wait()
 
-		if act.Pending(rx.Untracked()) {
+		if act.IsPending(rx.Untracked()) {
 			t.Fatalf("Pending got true, want false")
 		}
-		if _, ok := act.Value(rx.Untracked()); ok {
+		if _, ok := act.Data(rx.Untracked()); ok {
 			t.Fatalf("Value ok got true, want false")
 		}
 		root.Dispose()
@@ -305,14 +305,14 @@ func TestUncomparableErrorsAndPanickingEqNeverDeadlock(t *testing.T) {
 			act.Submit("done")
 			synctest.Wait()
 
-			v, ok := act.Value(rx.Untracked())
+			v, ok := act.Data(rx.Untracked())
 			if !ok || v != "ok" {
 				t.Fatalf("Value got (%q, %v), want (%q, true)", v, ok, "ok")
 			}
 			if err := act.Err(rx.Untracked()); err != nil {
 				t.Fatalf("Err got %v, want nil", err)
 			}
-			if act.Pending(rx.Untracked()) {
+			if act.IsPending(rx.Untracked()) {
 				t.Fatalf("Pending got true, want false")
 			}
 		})
@@ -352,12 +352,12 @@ func TestUncomparableErrorsAndPanickingEqNeverDeadlock(t *testing.T) {
 
 			src := rx.New("v0")
 			var n atomic.Int32
-			as := rx.AutoSave(ctx, src.Get, func(_ context.Context, v string) error {
+			as := rx.AutoSave(ctx, src.Get, 10*time.Millisecond, func(_ context.Context, v string) error {
 				if n.Add(1) <= 2 {
 					return uncomparableSliceErr{tags: []string{v}}
 				}
 				return nil
-			}, 10*time.Millisecond)
+			})
 
 			src.Set("v1")
 			time.Sleep(20 * time.Millisecond)
@@ -367,7 +367,7 @@ func TestUncomparableErrorsAndPanickingEqNeverDeadlock(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 			synctest.Wait()
 
-			if got := as.Err().Peek(); got == nil || got.Error() != "uncomparable-err:v2" {
+			if got := as.Err(rx.Untracked()); got == nil || got.Error() != "uncomparable-err:v2" {
 				t.Fatalf("AutoSave.Err got %v, want uncomparable-err:v2", got)
 			}
 
@@ -375,7 +375,7 @@ func TestUncomparableErrorsAndPanickingEqNeverDeadlock(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 			synctest.Wait()
 
-			if got := as.Err().Peek(); got != nil {
+			if got := as.Err(rx.Untracked()); got != nil {
 				t.Fatalf("AutoSave.Err after success got %v, want nil", got)
 			}
 
@@ -383,9 +383,9 @@ func TestUncomparableErrorsAndPanickingEqNeverDeadlock(t *testing.T) {
 			var boom atomic.Bool
 			boom.Store(true)
 			src2 := rx.New("init")
-			as2 := rx.AutoSave(ctx, src2.Get, func(_ context.Context, _ string) error {
+			as2 := rx.AutoSave(ctx, src2.Get, 10*time.Millisecond, func(_ context.Context, _ string) error {
 				return nil
-			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+			}, rx.AutoSaveOptions[string]{
 				Equal: func(a, b string) bool {
 					if boom.Load() {
 						panic("autosave eq boom")
@@ -444,13 +444,13 @@ func TestUncomparableErrorsAndPanickingEqNeverDeadlock(t *testing.T) {
 		sel := rx.NewSelector(ctx, src.Get)
 		func() {
 			defer func() { _ = recover() }()
-			_ = sel.Is(rx.Untracked(), []int{1})
+			_ = sel.IsSelected(rx.Untracked(), []int{1})
 		}()
 		func() {
 			defer func() { _ = recover() }()
-			_ = sel.Peek([]int{1})
+			_ = sel.PeekSelected([]int{1})
 		}()
-		if !sel.Peek(1) {
+		if !sel.PeekSelected(1) {
 			t.Fatalf("sel.Peek(1) got false, want true")
 		}
 	})
@@ -472,7 +472,7 @@ func TestUncomparableErrorsAndPanickingEqNeverDeadlock(t *testing.T) {
 		}()
 		shouldPanic = false
 		h.Push(2)
-		if got := h.Get(); got != 2 {
+		if got := h.Peek(); got != 2 {
 			t.Fatalf("h.Get() got %d, want 2", got)
 		}
 	})

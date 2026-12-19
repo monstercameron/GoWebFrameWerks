@@ -157,12 +157,12 @@ func (g *Grid) Compute(scrollTop, scrollLeft float64) GridWindow {
 	return ComputeGridWindow(g.cfg.Peek(), scrollTop, scrollLeft)
 }
 
-// Window returns a reactive Getter[GridWindow] tracking config and scroll state.
-func (g *Grid) Window() rx.Getter[GridWindow] {
+// Window returns tracking config and scroll state.
+func (g *Grid) Window(t *rx.Track) GridWindow {
 	if g == nil {
-		return func(*rx.Track) GridWindow { return GridWindow{} }
+		return GridWindow{}
 	}
-	return g.windowAt
+	return g.windowAt(t)
 }
 
 // CellTop returns the top pixel offset for row r. Negative rows or invalid row

@@ -122,13 +122,13 @@ func TestDragSpringStartMoveEndAndVelocityProjection(t *testing.T) {
 		observedVel      float64
 	)
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observedPos = ds.Position()(tr)
+		observedPos = ds.Position(tr)
 	})
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observedDragging = ds.Dragging()(tr)
+		observedDragging = ds.IsDragging(tr)
 	})
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observedVel = ds.Velocity()(tr)
+		observedVel = ds.Velocity(tr)
 	})
 
 	if observedPos != 0 || observedDragging || observedVel != 0 {
@@ -167,7 +167,7 @@ func TestDragSpringStartMoveEndAndVelocityProjection(t *testing.T) {
 	if observedDragging {
 		t.Fatalf("after End: Dragging() = true, want false")
 	}
-	if ds.Settled()(rx.Untracked()) {
+	if ds.IsSettled(rx.Untracked()) {
 		t.Fatalf("after End with flick: expected unsettled spring")
 	}
 	if got := sched.ActiveCount(); got != 1 {
@@ -181,10 +181,10 @@ func TestDragSpringStartMoveEndAndVelocityProjection(t *testing.T) {
 	}
 
 	// Step to convergence at snap point 150.
-	for i := 0; i < 400 && !ds.Settled()(rx.Untracked()); i++ {
+	for i := 0; i < 400 && !ds.IsSettled(rx.Untracked()); i++ {
 		ds.Step(16.67)
 	}
-	if !ds.Settled()(rx.Untracked()) {
+	if !ds.IsSettled(rx.Untracked()) {
 		t.Fatalf("DragSpring did not settle (pos=%v)", observedPos)
 	}
 	if !almostEqual(observedPos, 150, 1e-6) {
@@ -215,17 +215,17 @@ func TestDragSpringRubberBandAndBoundsClamping(t *testing.T) {
 	ds.Start(100, t0)
 	// Pull 100px past max=100 -> raw=200, rubber-banded=155.
 	ds.Move(200, t0.Add(50*time.Millisecond))
-	if got := ds.Position()(rx.Untracked()); !almostEqual(got, 155, 1e-9) {
+	if got := ds.Position(rx.Untracked()); !almostEqual(got, 155, 1e-9) {
 		t.Fatalf("rubber-banded max overshoot: got %v, want 155", got)
 	}
 	// Pause so release velocity decays near 0, then release.
 	ds.Move(200, t0.Add(500*time.Millisecond))
 	ds.End()
 
-	for i := 0; i < 400 && !ds.Settled()(rx.Untracked()); i++ {
+	for i := 0; i < 400 && !ds.IsSettled(rx.Untracked()); i++ {
 		ds.Step(16.67)
 	}
-	if got := ds.Position()(rx.Untracked()); !almostEqual(got, 100, 1e-6) {
+	if got := ds.Position(rx.Untracked()); !almostEqual(got, 100, 1e-6) {
 		t.Fatalf("after overscroll release: got %v, want 100", got)
 	}
 
@@ -238,11 +238,11 @@ func TestDragSpringRubberBandAndBoundsClamping(t *testing.T) {
 	})
 	hard.Start(0, t0)
 	hard.Move(-200, t0.Add(20*time.Millisecond))
-	if got := hard.Position()(rx.Untracked()); got != 0 {
+	if got := hard.Position(rx.Untracked()); got != 0 {
 		t.Fatalf("hard clamp min: got %v, want 0", got)
 	}
 	hard.Move(500, t0.Add(40*time.Millisecond))
-	if got := hard.Position()(rx.Untracked()); got != 100 {
+	if got := hard.Position(rx.Untracked()); got != 100 {
 		t.Fatalf("hard clamp max: got %v, want 100", got)
 	}
 }
@@ -265,22 +265,22 @@ func TestDragSpringSnapToInterruptReducedMotionAndNonFinite(t *testing.T) {
 	// Reject NaN and ±Inf in SnapTo, Start, Move.
 	for _, nf := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		ds.SnapTo(nf)
-		if got := ds.Position()(rx.Untracked()); got != 10 {
+		if got := ds.Position(rx.Untracked()); got != 10 {
 			t.Fatalf("SnapTo(%v) mutated position to %v", nf, got)
 		}
 		ds.Start(nf, time.Unix(100, 0))
-		if ds.Dragging()(rx.Untracked()) {
+		if ds.IsDragging(rx.Untracked()) {
 			t.Fatalf("Start(%v) should not enter dragging state", nf)
 		}
 	}
 
 	// Programmatic SnapTo clamps to bounds (500 -> 200) and smoothly animates.
 	ds.SnapTo(500)
-	if ds.Settled()(rx.Untracked()) {
+	if ds.IsSettled(rx.Untracked()) {
 		t.Fatalf("SnapTo(500) should animate")
 	}
 	ds.Step(16.67)
-	mid := ds.Position()(rx.Untracked())
+	mid := ds.Position(rx.Untracked())
 	if mid <= 10 || mid >= 200 {
 		t.Fatalf("mid-flight SnapTo position out of range: %v", mid)
 	}
@@ -288,22 +288,22 @@ func TestDragSpringSnapToInterruptReducedMotionAndNonFinite(t *testing.T) {
 	// Grabbing mid-flight via Start freezes at current position cleanly.
 	t0 := time.Unix(3000, 0)
 	ds.Start(0, t0)
-	if got := ds.Position()(rx.Untracked()); !almostEqual(got, mid, 1e-9) {
+	if got := ds.Position(rx.Untracked()); !almostEqual(got, mid, 1e-9) {
 		t.Fatalf("mid-flight Start jumped from %v to %v", mid, got)
 	}
 	// Non-finite Move during active drag is ignored.
 	ds.Move(math.NaN(), t0.Add(10*time.Millisecond))
-	if got := ds.Position()(rx.Untracked()); !almostEqual(got, mid, 1e-9) {
+	if got := ds.Position(rx.Untracked()); !almostEqual(got, mid, 1e-9) {
 		t.Fatalf("Move(NaN) corrupted position to %v", got)
 	}
 
 	// Reduced motion snaps immediately on SnapTo and End with 0 scheduler subscriptions.
 	reduced.Set(true)
 	ds.SnapTo(75)
-	if ds.Dragging()(rx.Untracked()) {
+	if ds.IsDragging(rx.Untracked()) {
 		t.Fatalf("SnapTo during drag should clear Dragging()")
 	}
-	if got := ds.Position()(rx.Untracked()); got != 75 {
+	if got := ds.Position(rx.Untracked()); got != 75 {
 		t.Fatalf("reduced motion SnapTo(75): got %v, want 75", got)
 	}
 	if got := sched.ActiveCount(); got != 0 {
@@ -327,14 +327,14 @@ func TestDragSpringWithoutOwner(t *testing.T) {
 	ds := NewDragSpring(context.Background(), math.NaN(), DragConfig{
 		SnapPoints: []float64{0, 100},
 	})
-	if got := ds.Position()(rx.Untracked()); got != 0 {
+	if got := ds.Position(rx.Untracked()); got != 0 {
 		t.Fatalf("non-finite initial should default to 0, got %v", got)
 	}
 	ds.SnapTo(100)
-	for i := 0; i < 400 && !ds.Settled()(rx.Untracked()); i++ {
+	for i := 0; i < 400 && !ds.IsSettled(rx.Untracked()); i++ {
 		ds.Step(16.67)
 	}
-	if got := ds.Position()(rx.Untracked()); !almostEqual(got, 100, 1e-6) {
+	if got := ds.Position(rx.Untracked()); !almostEqual(got, 100, 1e-6) {
 		t.Fatalf("no-owner SnapTo settled at %v, want 100", got)
 	}
 }
@@ -351,7 +351,7 @@ func TestScrollTimelineProgressClampingAndEasing(t *testing.T) {
 		watchRuns        int
 	)
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observedProgress = tl.Progress()(tr)
+		observedProgress = tl.Progress(tr)
 		watchRuns++
 	})
 
@@ -394,11 +394,11 @@ func TestScrollTimelineProgressClampingAndEasing(t *testing.T) {
 		Clamp:   false,
 	})
 	scroll.Set(0)
-	if got := unclamped.Progress()(rx.Untracked()); !almostEqual(got, -0.25, 1e-9) {
+	if got := unclamped.Progress(rx.Untracked()); !almostEqual(got, -0.25, 1e-9) {
 		t.Fatalf("unclamped at 0px: got %v, want -0.25", got)
 	}
 	scroll.Set(700)
-	if got := unclamped.Progress()(rx.Untracked()); !almostEqual(got, 1.5, 1e-9) {
+	if got := unclamped.Progress(rx.Untracked()); !almostEqual(got, 1.5, 1e-9) {
 		t.Fatalf("unclamped at 700px: got %v, want 1.5", got)
 	}
 
@@ -410,7 +410,7 @@ func TestScrollTimelineProgressClampingAndEasing(t *testing.T) {
 		Ease:    EaseInQuad,
 	})
 	scroll.Set(50)
-	if got := eased.Progress()(rx.Untracked()); !almostEqual(got, 0.25, 1e-9) {
+	if got := eased.Progress(rx.Untracked()); !almostEqual(got, 0.25, 1e-9) {
 		t.Fatalf("EaseInQuad at 0.5: got %v, want 0.25", got)
 	}
 
@@ -507,26 +507,26 @@ func TestScrollTimelineDegenerateAndNonFinite(t *testing.T) {
 	// Degenerate StartPx == EndPx: never divides by zero, always finite in [0, 1].
 	eqTL := NewScrollTimeline(ctx, scroll.Get, DefaultScrollTimelineConfig(200, 200))
 	scroll.Set(100)
-	if got := eqTL.Progress()(rx.Untracked()); got != 0 {
+	if got := eqTL.Progress(rx.Untracked()); got != 0 {
 		t.Fatalf("StartPx==EndPx before start: got %v, want 0", got)
 	}
 	scroll.Set(200)
-	if got := eqTL.Progress()(rx.Untracked()); got != 0 {
+	if got := eqTL.Progress(rx.Untracked()); got != 0 {
 		t.Fatalf("StartPx==EndPx at start: got %v, want 0", got)
 	}
 	scroll.Set(250)
-	if got := eqTL.Progress()(rx.Untracked()); got != 1 {
+	if got := eqTL.Progress(rx.Untracked()); got != 1 {
 		t.Fatalf("StartPx==EndPx past start: got %v, want 1", got)
 	}
 
 	// Inverted EndPx < StartPx: also handled cleanly without divide-by-zero or NaN.
 	invTL := NewScrollTimeline(ctx, scroll.Get, DefaultScrollTimelineConfig(500, 100))
 	scroll.Set(300)
-	if got := invTL.Progress()(rx.Untracked()); got != 0 {
+	if got := invTL.Progress(rx.Untracked()); got != 0 {
 		t.Fatalf("EndPx<StartPx before StartPx: got %v, want 0", got)
 	}
 	scroll.Set(600)
-	if got := invTL.Progress()(rx.Untracked()); got != 1 {
+	if got := invTL.Progress(rx.Untracked()); got != 1 {
 		t.Fatalf("EndPx<StartPx past StartPx: got %v, want 1", got)
 	}
 
@@ -534,7 +534,7 @@ func TestScrollTimelineDegenerateAndNonFinite(t *testing.T) {
 	normalTL := NewScrollTimeline(ctx, scroll.Get, DefaultScrollTimelineConfig(0, 100))
 	for _, nf := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		scroll.Set(nf)
-		if got := normalTL.Progress()(rx.Untracked()); got != 0 || !isFinite(got) {
+		if got := normalTL.Progress(rx.Untracked()); got != 0 || !isFinite(got) {
 			t.Fatalf("scrollPos=%v produced %v, want 0", nf, got)
 		}
 	}
@@ -547,7 +547,7 @@ func TestScrollTimelineDegenerateAndNonFinite(t *testing.T) {
 		Ease:    func(float64) float64 { return math.NaN() },
 	})
 	scroll.Set(50)
-	if got := badEaseTL.Progress()(rx.Untracked()); got != 0 {
+	if got := badEaseTL.Progress(rx.Untracked()); got != 0 {
 		t.Fatalf("NaN easing return produced %v, want 0", got)
 	}
 

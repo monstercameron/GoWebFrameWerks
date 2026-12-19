@@ -46,8 +46,8 @@ func TestBugfixIssue25InvalidUTF8KeepsLaterOps(t *testing.T) {
 			s1 := rx.New("start")
 			s2 := rx.New("start")
 			node := h.Div(
-				h.Span(h.BindText(func(t *rx.Track) string { return s1.Get(t) })),
-				h.Span(h.BindText(func(t *rx.Track) string { return s2.Get(t) })),
+				h.Span(h.Text(func(t *rx.Track) string { return s1.Get(t) })),
+				h.Span(h.Text(func(t *rx.Track) string { return s2.Get(t) })),
 			)
 			root := d.makeDiv("root")
 			if _, err := mountRootNode(ctx, rt, root, node); err != nil {

@@ -52,7 +52,7 @@ func NewMenubar(ctx context.Context, opts MenubarOptions) *Menubar {
 	}
 
 	// Keep menus mutually exclusive even when a child Menu is opened directly
-	// via Menu.Show() or Menu.TriggerAttrs().
+	// via Menu.Show() or Menu.Trigger().
 	if _, ok := rx.OwnerFromContext(ctx); ok {
 		for i, m := range mb.menus {
 			if m == nil {
@@ -62,7 +62,7 @@ func NewMenubar(ctx context.Context, opts MenubarOptions) *Menubar {
 			menu := m
 			var prev bool
 			rx.WatchSync(ctx, func(t *rx.Track) {
-				isOpen := menu.Open().Get(t)
+				isOpen := menu.IsOpen(t)
 				if isOpen && !prev {
 					mb.closeOthers(idx)
 					mb.activeMenu.Set(idx)
@@ -78,20 +78,25 @@ func NewMenubar(ctx context.Context, opts MenubarOptions) *Menubar {
 // ID returns the deterministic menubar container ID.
 func (mb *Menubar) ID() string { return mb.id }
 
-// ActiveMenu returns the reactive index signal for the currently active
+// ActiveIndexSignal returns the reactive index signal for the currently active
 // menubar trigger (used for roving tabindex).
-func (mb *Menubar) ActiveMenu() *rx.Signal[int] { return mb.activeMenu }
+func (mb *Menubar) ActiveIndexSignal() *rx.Signal[int] { return mb.activeMenu }
 
-// AnyOpen reports whether any menu in the menubar is currently open.
+// ActiveIndex returns the current active menu and subscribes the track to its changes. ActiveIndexSignal returns the writable signal.
+func (mb *Menubar) ActiveIndex(t *rx.Track) int {
+	return mb.ActiveIndexSignal().Get(t)
+}
+
+// IsAnyOpen reports whether any menu in the menubar is currently open.
 // When called inside a reactive computation with a non-nil *rx.Track, it
 // subscribes to every coordinated menu's Open() signal.
-func (mb *Menubar) AnyOpen(t *rx.Track) bool {
+func (mb *Menubar) IsAnyOpen(t *rx.Track) bool {
 	if t == nil {
 		t = rx.Untracked()
 	}
 	open := false
 	for _, m := range mb.menus {
-		if m != nil && m.Open().Get(t) {
+		if m != nil && m.IsOpen(t) {
 			open = true
 		}
 	}
@@ -127,7 +132,7 @@ func (mb *Menubar) closeOthers(keepIdx int) {
 
 func (mb *Menubar) openIndex() int {
 	for i, m := range mb.menus {
-		if m != nil && m.Open().Peek() {
+		if m != nil && m.OpenSignal().Peek() {
 			return i
 		}
 	}
@@ -260,11 +265,9 @@ func (mb *Menubar) HandleKeyDown(key string) bool {
 	}
 }
 
-// BarAttrs returns WAI-ARIA attributes and keydown handler for the menubar container.
-//
-// Deprecated: Use Bar, which returns a single h.Item for inline composition.
-// Retained for v1.x compatibility; scheduled for removal in v2.
-func (mb *Menubar) BarAttrs() []h.Item {
+// barItems builds the attributes and handlers that Bar groups into one
+// item.
+func (mb *Menubar) barItems() []h.Item {
 	items := make([]h.Item, 0, 4)
 	items = append(items,
 		h.ID(mb.id),
@@ -284,13 +287,13 @@ func (mb *Menubar) BarAttrs() []h.Item {
 	return items
 }
 
-// Bar returns a single composable h.Item containing BarAttrs().
+// Bar returns a single composable h.Item for the menubar container.
 func (mb *Menubar) Bar() h.Item {
-	return h.Items(mb.BarAttrs()...)
+	return h.Items(mb.barItems()...)
 }
 
 // TriggerWrap returns a composable h.Item to attach to menu idx's trigger
-// button alongside Menu.TriggerAttrs(). It binds the trigger's ElRef, manages
+// button alongside Menu.Trigger(). It binds the trigger's ElRef, manages
 // roving tabindex, tracks focus, and closes sibling menus on interaction.
 func (mb *Menubar) TriggerWrap(idx int) h.Item {
 	if idx < 0 || idx >= len(mb.menus) || mb.menus[idx] == nil {

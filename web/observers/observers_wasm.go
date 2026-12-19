@@ -68,15 +68,15 @@ func extractJSElement(el any) (js.Value, bool) {
 }
 
 // ObserveIntersection observes el with browser IntersectionObserver.
-func ObserveIntersection(ctx context.Context, el any, opts IntersectionOpts) rx.Read[IntersectionEntry] {
+func ObserveIntersection(ctx context.Context, el any, opts IntersectionOpts) rx.Getter[IntersectionEntry] {
 	sig := rx.New(IntersectionEntry{})
 	jsEl, ok := extractJSElement(el)
 	if !ok {
-		return sig
+		return sig.Get
 	}
 	ctor := js.Global().Get("IntersectionObserver")
 	if ctor.Type() != js.TypeFunction {
-		return sig
+		return sig.Get
 	}
 
 	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -117,19 +117,19 @@ func ObserveIntersection(ctx context.Context, el any, opts IntersectionOpts) rx.
 		obs.Call("disconnect")
 		cb.Release()
 	})
-	return sig
+	return sig.Get
 }
 
 // ObserveResize observes el with browser ResizeObserver.
-func ObserveResize(ctx context.Context, el any) rx.Read[SizeEntry] {
+func ObserveResize(ctx context.Context, el any) rx.Getter[SizeEntry] {
 	sig := rx.New(SizeEntry{})
 	jsEl, ok := extractJSElement(el)
 	if !ok {
-		return sig
+		return sig.Get
 	}
 	ctor := js.Global().Get("ResizeObserver")
 	if ctor.Type() != js.TypeFunction {
-		return sig
+		return sig.Get
 	}
 
 	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -158,7 +158,7 @@ func ObserveResize(ctx context.Context, el any) rx.Read[SizeEntry] {
 		obs.Call("disconnect")
 		cb.Release()
 	})
-	return sig
+	return sig.Get
 }
 
 // ObserveMutation observes DOM mutations on el and invokes fn on each batch.
@@ -204,15 +204,15 @@ func ObserveMutation(ctx context.Context, el any, opts MutationOpts, fn func()) 
 	return stop
 }
 
-// MediaQuery returns a reactive rx.Read[bool] backed by window.matchMedia.
-func MediaQuery(ctx context.Context, query string) rx.Read[bool] {
+// MediaQuery returns a getter backed by window.matchMedia.
+func MediaQuery(ctx context.Context, query string) rx.Getter[bool] {
 	win := js.Global()
 	if win.IsUndefined() || win.IsNull() || query == "" {
-		return rx.New(false)
+		return rx.New(false).Get
 	}
 	mm := win.Get("matchMedia")
 	if mm.Type() != js.TypeFunction {
-		return rx.New(false)
+		return rx.New(false).Get
 	}
 	mql := win.Call("matchMedia", query)
 	sig := rx.New(mql.Get("matches").Bool())
@@ -227,14 +227,14 @@ func MediaQuery(ctx context.Context, query string) rx.Read[bool] {
 		mql.Call("removeEventListener", "change", cb)
 		cb.Release()
 	})
-	return sig
+	return sig.Get
 }
 
-// PageVisibility returns a reactive rx.Read[bool] tracking document.visibilityState.
-func PageVisibility(ctx context.Context) rx.Read[bool] {
+// PageVisibility returns a getter tracking document.visibilityState.
+func PageVisibility(ctx context.Context) rx.Getter[bool] {
 	doc := js.Global().Get("document")
 	if doc.IsUndefined() || doc.IsNull() {
-		return rx.New(true)
+		return rx.New(true).Get
 	}
 	initial := doc.Get("visibilityState").String() != "hidden"
 	sig := rx.New(initial)
@@ -247,15 +247,15 @@ func PageVisibility(ctx context.Context) rx.Read[bool] {
 		doc.Call("removeEventListener", "visibilitychange", cb)
 		cb.Release()
 	})
-	return sig
+	return sig.Get
 }
 
-// ViewportSize returns a reactive rx.Read[SizeEntry] tracking window.innerWidth
+// ViewportSize returns a getter tracking window.innerWidth
 // and window.innerHeight via the window resize event.
-func ViewportSize(ctx context.Context) rx.Read[SizeEntry] {
+func ViewportSize(ctx context.Context) rx.Getter[SizeEntry] {
 	win := js.Global()
 	if win.IsUndefined() || win.IsNull() {
-		return rx.New(SizeEntry{})
+		return rx.New(SizeEntry{}).Get
 	}
 	readSize := func() SizeEntry {
 		var s SizeEntry
@@ -269,7 +269,7 @@ func ViewportSize(ctx context.Context) rx.Read[SizeEntry] {
 	}
 	sig := rx.New(readSize())
 	if win.Get("addEventListener").Type() != js.TypeFunction {
-		return sig
+		return sig.Get
 	}
 	cb := js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		sig.Set(readSize())
@@ -282,15 +282,15 @@ func ViewportSize(ctx context.Context) rx.Read[SizeEntry] {
 		}
 		cb.Release()
 	})
-	return sig
+	return sig.Get
 }
 
-// WindowFocused returns a reactive rx.Read[bool] tracking document.hasFocus()
+// WindowFocused returns a getter tracking document.hasFocus()
 // and window focus/blur events.
-func WindowFocused(ctx context.Context) rx.Read[bool] {
+func WindowFocused(ctx context.Context) rx.Getter[bool] {
 	win := js.Global()
 	if win.IsUndefined() || win.IsNull() {
-		return rx.New(true)
+		return rx.New(true).Get
 	}
 	initial := true
 	doc := win.Get("document")
@@ -299,7 +299,7 @@ func WindowFocused(ctx context.Context) rx.Read[bool] {
 	}
 	sig := rx.New(initial)
 	if win.Get("addEventListener").Type() != js.TypeFunction {
-		return sig
+		return sig.Get
 	}
 	onFocus := js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		sig.Set(true)
@@ -319,5 +319,5 @@ func WindowFocused(ctx context.Context) rx.Read[bool] {
 		onFocus.Release()
 		onBlur.Release()
 	})
-	return sig
+	return sig.Get
 }

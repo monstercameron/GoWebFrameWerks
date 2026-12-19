@@ -473,7 +473,7 @@ func TestFormProcAndUseFormEdgePaths(t *testing.T) {
 
 	t.Run("FormHandle nil receivers and options lifecycle", func(t *testing.T) {
 		var nilFH *FormHandle[string, string]
-		if nilFH.Attrs() != nil || nilFH.FormActionPath() != "" || nilFH.Pending(nil) || nilFH.Err(nil) != nil || nilFH.Submitted(nil) {
+		if nilFH.Form() != nil || nilFH.FormActionPath() != "" || nilFH.IsPending(nil) || nilFH.Err(nil) != nil || nilFH.IsSubmitted(nil) {
 			t.Fatalf("expected nil FormHandle accessors to return zero values")
 		}
 		if _, ok := nilFH.Data(nil); ok {

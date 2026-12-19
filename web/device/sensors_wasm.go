@@ -46,16 +46,16 @@ func windowSensorGlobal() (js.Value, bool) {
 }
 
 // ObserveOrientation subscribes to browser "deviceorientation" events and returns
-// a reactive signal updated on each reading. Listener and js.Func cleanup are
+// a getter updated on each reading. Listener and js.Func cleanup are
 // bound automatically to ctx.Done() and any attached rx.Owner.
-func ObserveOrientation(ctx context.Context) *rx.Signal[OrientationReading] {
+func ObserveOrientation(ctx context.Context) rx.Getter[OrientationReading] {
 	win, hasWin := windowSensorGlobal()
 	ctor, ctorErr := safeGetJS(nil, "DeviceOrientationEvent")
 	supported := hasWin && ctorErr == nil && !ctor.IsUndefined() && !ctor.IsNull()
 
 	sig := rx.New(OrientationReading{Supported: supported})
 	if !supported || scopeClosed(ctx) {
-		return sig
+		return sig.Get
 	}
 
 	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -79,27 +79,27 @@ func ObserveOrientation(ctx context.Context) *rx.Signal[OrientationReading] {
 	if _, err := safeCallDeviceJS(win, "addEventListener", "deviceorientation", cb); err != nil {
 		cb.Release()
 		sig.Set(OrientationReading{Supported: false})
-		return sig
+		return sig.Get
 	}
 
 	bindCleanup(ctx, func() {
 		_, _ = safeCallDeviceJS(win, "removeEventListener", "deviceorientation", cb)
 		cb.Release()
 	})
-	return sig
+	return sig.Get
 }
 
 // ObserveMotion subscribes to browser "devicemotion" events and returns a
-// reactive signal updated on each reading. Listener and js.Func cleanup are
+// getter updated on each reading. Listener and js.Func cleanup are
 // bound automatically to ctx.Done() and any attached rx.Owner.
-func ObserveMotion(ctx context.Context) *rx.Signal[MotionReading] {
+func ObserveMotion(ctx context.Context) rx.Getter[MotionReading] {
 	win, hasWin := windowSensorGlobal()
 	ctor, ctorErr := safeGetJS(nil, "DeviceMotionEvent")
 	supported := hasWin && ctorErr == nil && !ctor.IsUndefined() && !ctor.IsNull()
 
 	sig := rx.New(MotionReading{Supported: supported})
 	if !supported || scopeClosed(ctx) {
-		return sig
+		return sig.Get
 	}
 
 	cb := js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -135,14 +135,14 @@ func ObserveMotion(ctx context.Context) *rx.Signal[MotionReading] {
 	if _, err := safeCallDeviceJS(win, "addEventListener", "devicemotion", cb); err != nil {
 		cb.Release()
 		sig.Set(MotionReading{Supported: false})
-		return sig
+		return sig.Get
 	}
 
 	bindCleanup(ctx, func() {
 		_, _ = safeCallDeviceJS(win, "removeEventListener", "devicemotion", cb)
 		cb.Release()
 	})
-	return sig
+	return sig.Get
 }
 
 // RequestMotionPermission requests motion/orientation sensor permission on

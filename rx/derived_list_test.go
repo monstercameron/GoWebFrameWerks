@@ -107,7 +107,7 @@ func TestDerivedListReactiveSourceMutationsAndEqual(t *testing.T) {
 
 	row2Runs := 0
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		_, _ = derived.GetKey(tr, 2)
+		_, _ = derived.Get(tr, 2)
 		row2Runs++
 	})
 	if row2Runs != 1 {
@@ -450,7 +450,7 @@ func TestDerivedListIncrementalOperationsAndUnsortedOrder(t *testing.T) {
 	// 1. In-place UpdateKey (stays in sorted position): OrderVersion must NOT bump!
 	beforeOrder := orderVerChanges.Load()
 	src.UpdateKey(3, func(r *derivedRow) { r.Name = "c-updated"; r.Score = 35 })
-	if got, ok := sorted.GetKey(rx.Untracked(), 3); !ok || got.Name != "c-updated" || got.Score != 35 {
+	if got, ok := sorted.Get(rx.Untracked(), 3); !ok || got.Name != "c-updated" || got.Score != 35 {
 		t.Fatalf("in-place UpdateKey failed: (%+v, %v)", got, ok)
 	}
 	if orderVerChanges.Load() != beforeOrder {
@@ -500,7 +500,7 @@ func TestDerivedListIncrementalOperationsAndUnsortedOrder(t *testing.T) {
 
 	// 5. Same-key Set and SetAll.
 	idx2 := src.IndexOf(rx.Untracked(), 2)
-	src.Set(idx2, derivedRow{ID: 2, Name: "b2", Score: 100})
+	src.SetAt(idx2, derivedRow{ID: 2, Name: "b2", Score: 100})
 	if got := sorted.Keys(rx.Untracked()); !slices.Equal(got, []int{1, 6, 5, 2}) {
 		t.Fatalf("after Set keys = %v, want [1 6 5 2]", got)
 	}
@@ -587,7 +587,7 @@ func TestDerivedList100kIncrementalPerformance(t *testing.T) {
 	startSingle := time.Now()
 	src.UpdateKey(50_000, func(r *derivedRow) { r.Name = "edited-single" })
 	singleDur := time.Since(startSingle)
-	if got, ok := derived.GetKey(rx.Untracked(), 50_000); !ok || got.Name != "edited-single" {
+	if got, ok := derived.Get(rx.Untracked(), 50_000); !ok || got.Name != "edited-single" {
 		t.Fatalf("single edit missing from derived: (%+v, %v)", got, ok)
 	}
 
@@ -605,7 +605,7 @@ func TestDerivedList100kIncrementalPerformance(t *testing.T) {
 
 	for i := 0; i < 1000; i++ {
 		id := i * 97
-		if got, ok := derived.GetKey(rx.Untracked(), id); !ok || got.Name != "edited-batch" {
+		if got, ok := derived.Get(rx.Untracked(), id); !ok || got.Name != "edited-batch" {
 			t.Fatalf("batch edit key %d missing from derived: (%+v, %v)", id, got, ok)
 		}
 	}

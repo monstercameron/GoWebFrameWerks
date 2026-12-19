@@ -94,7 +94,7 @@ func TestActionOptimisticRollbackEndToEnd(t *testing.T) {
 
 				qh := rpc.UseQueryStatic(ctx, getTodo, "t1")
 				waitFor(t, "initial query ready", func() bool {
-					return qh.Ready(rx.Untracked())
+					return qh.IsReady(rx.Untracked())
 				})
 				if got := qh.Value(rx.Untracked()).Title; got != "Original" {
 					t.Fatalf("initial title got %q, want %q", got, "Original")
@@ -133,7 +133,7 @@ func TestActionOptimisticRollbackEndToEnd(t *testing.T) {
 				}()
 
 				waitChan(t, started, "action request reached server")
-				if !mh.Pending(rx.Untracked()) {
+				if !mh.IsPending(rx.Untracked()) {
 					t.Fatal("mutation Pending should be true while server request is in flight")
 				}
 				if got := qh.Value(rx.Untracked()).Title; got != "Optimistic" {
@@ -155,7 +155,7 @@ func TestActionOptimisticRollbackEndToEnd(t *testing.T) {
 				if got := rollbacks.Load(); got != 1 {
 					t.Fatalf("rollback count got %d, want 1", got)
 				}
-				if mh.Pending(rx.Untracked()) {
+				if mh.IsPending(rx.Untracked()) {
 					t.Fatal("mutation Pending should be false after rejection")
 				}
 				if !onErrCalled.Load() || onErrGot == nil {
@@ -226,10 +226,10 @@ func TestActionOptimisticRollbackEndToEnd(t *testing.T) {
 				}),
 			)
 			return h.Div(
-				h.Span(h.Attr("data-testid", "title"), h.BindText(func(tr *rx.Track) string {
+				h.Span(h.Attr("data-testid", "title"), h.Text(func(tr *rx.Track) string {
 					return qh.Value(tr).Title
 				})),
-				h.Span(h.Attr("data-testid", "err"), h.BindText(func(tr *rx.Track) string {
+				h.Span(h.Attr("data-testid", "err"), h.Text(func(tr *rx.Track) string {
 					if err := mh.Err(tr); err != nil {
 						return err.Error()
 					}
@@ -297,7 +297,7 @@ func TestActionOptimisticRollbackEndToEnd(t *testing.T) {
 
 		qh := rpc.UseQueryStatic(ctx, getTodo, "1")
 		waitFor(t, "initial query ready", func() bool {
-			return qh.Ready(rx.Untracked())
+			return qh.IsReady(rx.Untracked())
 		})
 
 		opt := renameTodo.Optimistic(rpc.OptimisticConfig[todoItem, todoItem]{
@@ -399,7 +399,7 @@ func TestTagInvalidationRefreshesDependentQueries(t *testing.T) {
 		qhProfile := rpc.UseQueryStatic(ctx, getProfile, "")
 
 		waitFor(t, "initial queries ready", func() bool {
-			return qhList.Ready(rx.Untracked()) && qhCount.Ready(rx.Untracked()) && qhProfile.Ready(rx.Untracked())
+			return qhList.IsReady(rx.Untracked()) && qhCount.IsReady(rx.Untracked()) && qhProfile.IsReady(rx.Untracked())
 		})
 		if got := qhList.Value(rx.Untracked()); got != "list-v1" {
 			t.Fatalf("initial list got %q, want %q", got, "list-v1")
@@ -583,12 +583,12 @@ func TestTagInvalidationRefreshesDependentQueries(t *testing.T) {
 		act := save.Bind(ctx)
 		act.Submit("ok")
 		waitFor(t, "bound action success", func() bool {
-			v, ok := act.Value(rx.Untracked())
-			return ok && v == "saved:ok" && !act.Pending(rx.Untracked())
+			v, ok := act.Data(rx.Untracked())
+			return ok && v == "saved:ok" && !act.IsPending(rx.Untracked())
 		})
 		act.Submit("bad")
 		waitFor(t, "bound action error", func() bool {
-			return act.Err(rx.Untracked()) != nil && !act.Pending(rx.Untracked())
+			return act.Err(rx.Untracked()) != nil && !act.IsPending(rx.Untracked())
 		})
 		var se *rpc.StatusError
 		if err := act.Err(rx.Untracked()); !errors.As(err, &se) || se.Status != http.StatusUnprocessableEntity {

@@ -173,10 +173,10 @@ func buildPublicTree(f *fuzzReader, depth int, budget *treeBudget) h.Node {
 		return h.Int(f.nextSignedInt())
 	case 3:
 		s := f.nextString()
-		return h.BindText(rx.New(s).Get)
+		return h.Text(rx.New(s).Get)
 	case 4:
 		v := f.nextSignedInt()
-		return h.BindInt(rx.New(v).Get)
+		return h.TextInt(rx.New(v).Get)
 	case 5:
 		cond := rx.New(f.nextBool())
 		txt := rx.New(f.nextString())
@@ -491,7 +491,7 @@ func buildTextRoundTripTree(f *fuzzReader, depth int, budget *treeBudget, want *
 	case 1:
 		s := f.nextString()
 		*want = append(*want, s)
-		return h.BindText(rx.New(s).Get)
+		return h.Text(rx.New(s).Get)
 	case 2:
 		s := f.nextString()
 		*want = append(*want, s)

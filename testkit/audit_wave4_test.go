@@ -200,7 +200,7 @@ func TestHydratePortalAndCleanup(t *testing.T) {
 		return h.Div(
 			h.If(showModal.Get, func(_ context.Context) h.Node {
 				return h.Portal("#modal-slot", func(_ context.Context) h.Node {
-					return h.Div(h.TestID("portal-body"), h.BindText(msg.Get))
+					return h.Div(h.TestID("portal-body"), h.Text(msg.Get))
 				})
 			}),
 			app.PortalSlot("modal-slot"),
@@ -301,7 +301,7 @@ func TestHydrateErrorBoundaryAndAwaitReactivity(t *testing.T) {
 			}
 			return h.Div(
 				h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Span(h.TestID("awaited"), h.BindText(func(tr *rx.Track) string {
+					return h.Span(h.TestID("awaited"), h.Text(func(tr *rx.Track) string {
 						return "Loaded: " + v.Get(tr)
 					}))
 				}),
@@ -335,9 +335,9 @@ func TestHydrateRCDATABindTextAndInt(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/", func(_ context.Context, _ *router.Context) h.Node {
 		return h.Div(
-			h.Textarea(h.TestID("ta"), h.BindText(noteSig.Get)),
+			h.Textarea(h.TestID("ta"), h.Text(noteSig.Get)),
 			h.Select(
-				h.Option(h.TestID("opt"), h.Attr("value", "n"), h.BindInt(numSig.Get)),
+				h.Option(h.TestID("opt"), h.Attr("value", "n"), h.TextInt(numSig.Get)),
 			),
 		)
 	})

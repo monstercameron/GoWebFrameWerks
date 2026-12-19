@@ -228,12 +228,12 @@ func TestEqualsFieldSchemaAndForm(t *testing.T) {
 	if form.Validate() {
 		t.Fatal("mismatched form should be invalid")
 	}
-	if got := form.FieldError("confirm").Peek(); got != "passwords must match" {
+	if got := form.FieldError(rx.Untracked(), "confirm"); got != "passwords must match" {
 		t.Fatalf("Form confirm error = %q, want %q", got, "passwords must match")
 	}
 	form.SetField("password", "different")
 	if !form.Validate() {
-		t.Fatalf("re-matched form should be valid, got confirm err %q", form.FieldError("confirm").Peek())
+		t.Fatalf("re-matched form should be valid, got confirm err %q", form.FieldError(rx.Untracked(), "confirm"))
 	}
 
 	// Dynamic Form.EqualsField method without schema cross-rule.
@@ -248,7 +248,7 @@ func TestEqualsFieldSchemaAndForm(t *testing.T) {
 	if f2.Validate() {
 		t.Fatal("Form.EqualsField should fail when values differ")
 	}
-	if got := f2.FieldError("emailConfirm").Peek(); got != "emails must match" {
+	if got := f2.FieldError(rx.Untracked(), "emailConfirm"); got != "emails must match" {
 		t.Fatalf("emailConfirm err = %q, want %q", got, "emails must match")
 	}
 	f2.SetField("emailConfirm", "a@b.com")
@@ -289,7 +289,7 @@ func TestAsyncValidatorDebounceAndStaleCancellation(t *testing.T) {
 		return ""
 	})
 
-	if av.Validating("username")(rx.Untracked()) {
+	if av.IsValidating(rx.Untracked(), "username") {
 		t.Fatal("initial Validating = true, want false")
 	}
 
@@ -299,15 +299,15 @@ func TestAsyncValidatorDebounceAndStaleCancellation(t *testing.T) {
 	av.Check("username", "tak")
 	av.Check("username", "taken")
 
-	if !av.Validating("username")(rx.Untracked()) || !av.AnyValidating()(rx.Untracked()) {
+	if !av.IsValidating(rx.Untracked(), "username") || !av.IsAnyValidating(rx.Untracked()) {
 		t.Fatal("Validating should be true while debounced check is pending")
 	}
 
 	waitUntil(t, 2*time.Second, func() bool {
-		return !av.Validating("username")(rx.Untracked())
+		return !av.IsValidating(rx.Untracked(), "username")
 	}, "debounced async validation to finish")
 
-	if got := av.FieldError("username").Peek(); got != "username already taken" {
+	if got := av.FieldError(rx.Untracked(), "username"); got != "username already taken" {
 		t.Fatalf("FieldError = %q, want %q", got, "username already taken")
 	}
 	if got := calls.Load(); got != 1 {
@@ -348,10 +348,10 @@ func TestAsyncValidatorDebounceAndStaleCancellation(t *testing.T) {
 
 	close(allowSecond)
 	waitUntil(t, 2*time.Second, func() bool {
-		return !av2.Validating("slug")(rx.Untracked())
+		return !av2.IsValidating(rx.Untracked(), "slug")
 	}, "second check to complete")
 
-	if got := av2.FieldError("slug").Peek(); got != "" {
+	if got := av2.FieldError(rx.Untracked(), "slug"); got != "" {
 		t.Fatalf("stale result leaked into FieldError: %q", got)
 	}
 }
@@ -369,7 +369,7 @@ func TestFormAsyncRuleIntegration(t *testing.T) {
 	var validatingTransitions []bool
 	var mu sync.Mutex
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		v := form.Validating("username")(tr)
+		v := form.IsValidating(tr, "username")
 		mu.Lock()
 		validatingTransitions = append(validatingTransitions, v)
 		mu.Unlock()
@@ -384,19 +384,19 @@ func TestFormAsyncRuleIntegration(t *testing.T) {
 
 	form.SetField("username", "admin")
 	waitUntil(t, 2*time.Second, func() bool {
-		return !form.Validating("username")(rx.Untracked()) && form.FieldError("username").Peek() == "reserved username"
+		return !form.IsValidating(rx.Untracked(), "username") && form.FieldError(rx.Untracked(), "username") == "reserved username"
 	}, "async form error to appear")
 
-	if form.Valid(rx.Untracked()) {
+	if form.IsValid(rx.Untracked()) {
 		t.Fatal("form.Valid = true after async error, want false")
 	}
 
 	form.SetField("username", "bob")
 	waitUntil(t, 2*time.Second, func() bool {
-		return !form.Validating("username")(rx.Untracked()) && form.FieldError("username").Peek() == ""
+		return !form.IsValidating(rx.Untracked(), "username") && form.FieldError(rx.Untracked(), "username") == ""
 	}, "async form error to clear")
 
-	if !form.Valid(rx.Untracked()) {
+	if !form.IsValid(rx.Untracked()) {
 		t.Fatal("form.Valid = false after async pass, want true")
 	}
 
@@ -410,10 +410,10 @@ func TestFormAsyncRuleIntegration(t *testing.T) {
 	// Reset cancels pending check and keeps error clear.
 	form.SetField("username", "admin")
 	form.Reset()
-	if form.Validating("username")(rx.Untracked()) {
+	if form.IsValidating(rx.Untracked(), "username") {
 		t.Fatal("Reset did not clear Validating status")
 	}
-	if got := form.FieldError("username").Peek(); got != "" {
+	if got := form.FieldError(rx.Untracked(), "username"); got != "" {
 		t.Fatalf("Reset did not clear error: %q", got)
 	}
 }
@@ -433,14 +433,14 @@ func TestFieldArray(t *testing.T) {
 	fa := validate.NewFieldArray(seed, tagSchema)
 	seed[0].Name = "mutated"
 
-	if got := fa.Items()(rx.Untracked()); len(got) != 2 || got[0].Name != "go" {
+	if got := fa.Items(rx.Untracked()); len(got) != 2 || got[0].Name != "go" {
 		t.Fatalf("initial Items = %+v, want [{go} {}]", got)
 	}
 
 	// Reactive Len watcher.
 	observedLen := 0
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observedLen = fa.Len()(tr)
+		observedLen = fa.Len(tr)
 	})
 	if observedLen != 2 {
 		t.Fatalf("initial observedLen = %d, want 2", observedLen)
@@ -454,26 +454,26 @@ func TestFieldArray(t *testing.T) {
 	if fa.ValidateAll() {
 		t.Fatal("ValidateAll() = true with empty tag, want false")
 	}
-	if fa.Valid()(rx.Untracked()) {
+	if fa.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() = true, want false")
 	}
-	if got := fa.ItemError(1)(rx.Untracked())["name"]; got != "tag required" {
+	if got := fa.ItemError(rx.Untracked(), 1)["name"]; got != "tag required" {
 		t.Fatalf("ItemError(1) = %q, want %q", got, "tag required")
 	}
 
 	// Move invalid item from index 1 to index 2 and verify error moves with it.
 	fa.Move(1, 2)
-	items := fa.Items()(rx.Untracked())
+	items := fa.Items(rx.Untracked())
 	if items[0].Name != "go" || items[1].Name != "wasm" || items[2].Name != "" {
 		t.Fatalf("after Move(1,2) items = %+v", items)
 	}
-	if got := fa.ItemError(2)(rx.Untracked())["name"]; got != "tag required" {
+	if got := fa.ItemError(rx.Untracked(), 2)["name"]; got != "tag required" {
 		t.Fatalf("after Move(1,2) ItemError(2) = %q, want %q", got, "tag required")
 	}
 
 	// Move backward from 2 to 0.
 	fa.Move(2, 0)
-	items = fa.Items()(rx.Untracked())
+	items = fa.Items(rx.Untracked())
 	if items[0].Name != "" || items[1].Name != "go" || items[2].Name != "wasm" {
 		t.Fatalf("after Move(2,0) items = %+v", items)
 	}
@@ -487,7 +487,7 @@ func TestFieldArray(t *testing.T) {
 
 	// Remove invalid item at index 0 -> remaining items valid.
 	fa.Remove(0)
-	if !fa.Valid()(rx.Untracked()) {
+	if !fa.IsValid(rx.Untracked()) {
 		t.Fatal("Valid() should become true after removing invalid item")
 	}
 	if !fa.ValidateAll() {
@@ -497,11 +497,11 @@ func TestFieldArray(t *testing.T) {
 	// Update and Set work cleanly.
 	fa.Set(0, tag{Name: "golang"})
 	fa.Update(1, func(x *tag) { x.Name = "webassembly" })
-	items = fa.Items()(rx.Untracked())
+	items = fa.Items(rx.Untracked())
 	if items[0].Name != "golang" || items[1].Name != "webassembly" {
 		t.Fatalf("after Set/Update items = %+v", items)
 	}
-	if errs := fa.Errors()(rx.Untracked()); len(errs) != 2 {
+	if errs := fa.Errors(rx.Untracked()); len(errs) != 2 {
 		t.Fatalf("len(Errors) = %d, want 2", len(errs))
 	}
 
@@ -510,7 +510,7 @@ func TestFieldArray(t *testing.T) {
 	nilFA.Append(tag{Name: "x"})
 	nilFA.Remove(0)
 	nilFA.Move(0, 1)
-	if !nilFA.ValidateAll() || !nilFA.Valid()(rx.Untracked()) || nilFA.Len()(rx.Untracked()) != 0 {
+	if !nilFA.ValidateAll() || !nilFA.IsValid(rx.Untracked()) || nilFA.Len(rx.Untracked()) != 0 {
 		t.Fatal("nil FieldArray returned unexpected state")
 	}
 }

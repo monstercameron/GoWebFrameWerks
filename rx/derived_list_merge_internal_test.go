@@ -238,7 +238,7 @@ func TestMergeDirtyFromSourceStabilityExhaustive(t *testing.T) {
 
 			// Verify every row's value and byKey/indexVal invariant match source.
 			for pos, k := range gotKeys {
-				wantRow, ok := src.PeekKey(k)
+				wantRow, ok := src.Peek(k)
 				if !ok {
 					t.Fatalf("key %d missing in source", k)
 				}

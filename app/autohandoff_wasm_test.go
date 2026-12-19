@@ -1162,7 +1162,7 @@ func TestWasmAppMountSkipsIslandAndMountIslandsHydratesOnce(t *testing.T) {
 
 	islandContent := func() h.Node {
 		return h.Div(
-			h.Span(h.BindInt(countSig.Get)),
+			h.Span(h.TextInt(countSig.Get)),
 			h.Button(h.Click(func() {
 				islandClicks++
 				countSig.Set(countSig.Peek() + 1)

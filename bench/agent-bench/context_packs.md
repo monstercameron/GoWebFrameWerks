@@ -64,7 +64,7 @@ The benchmark is not a marketing vanity metric — it is an engineering feedback
    - *Real example (`v0.2.0` -> `v0.2.2`):* Our blind 10-task LLM evaluation on `v0.2.0` achieved **7/10 0-shot compile** (**10/10** after 1 compiler diagnostic, **0** alias errors) and exposed 3 exact `llms.txt` gaps:
      1. `h.For` callback parameter types (`func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) h.Node`).
      2. Server-only build constraint for `rpc.Middleware`/`rpc.WithMiddleware` (`//go:build !js || !wasm`) and single-return `rx.Resource[T].Get(t)` (returning `T`, not `(T, bool)`).
-     3. `i18n.BindT(ctx, "key")` returning `rx.Getter[string]` (requiring `h.BindText(i18n.BindT(ctx, "key"))`).
+     3. `i18n.BindT(ctx, "key")` returning `rx.Getter[string]` (requiring `h.Text(i18n.BindT(ctx, "key"))`).
    - All 3 gaps were fixed directly in `llms.txt` in `v0.2.2` -> `v1.0.0`.
 2. **Footgun -> `fw vet` Diagnostic (`FW-VET-*`):** When agents repeatedly write compiling code that breaks SSR or leaks resources (e.g., computing initial SSR state inside `rx.Effect` instead of `rx.NewMemo`/`rx.WatchSync`), we codify a deterministic `fw vet` rule (`FW-VET-EFFECT-SSR`, `FW-VET-GLOBAL-SIGNAL`) with a single-line fix hint so 1-shot repair converges immediately.
 3. **API Friction -> Single Canonical Symbol:** Ambiguous duplicate names hurt both humans and LLMs. Whenever agents oscillate between two synonyms, we collapse to one canonical symbol per concept.

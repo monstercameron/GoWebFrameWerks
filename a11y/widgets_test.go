@@ -155,7 +155,7 @@ func TestDialogBehaviorAndARIA(t *testing.T) {
 	if d.ID() != "dialog-1" || d.TitleID() != "dialog-1-title" || d.DescID() != "dialog-1-desc" {
 		t.Fatalf("unexpected deterministic IDs: id=%q title=%q desc=%q", d.ID(), d.TitleID(), d.DescID())
 	}
-	if d.Open().Peek() {
+	if d.OpenSignal().Peek() {
 		t.Fatal("expected dialog initially closed")
 	}
 
@@ -164,11 +164,11 @@ func TestDialogBehaviorAndARIA(t *testing.T) {
 		t.Fatal("expected Escape while closed to return false")
 	}
 
-	trigger := mountElem(t, ctx, h.Button(d.TriggerAttrs()...))
-	dialogEl := mountElem(t, ctx, h.Div(d.DialogAttrs()...))
-	titleEl := mountElem(t, ctx, h.H2(d.TitleAttrs()...))
-	descEl := mountElem(t, ctx, h.P(d.DescAttrs()...))
-	backdropEl := mountElem(t, ctx, h.Div(d.BackdropAttrs()...))
+	trigger := mountElem(t, ctx, h.Button(d.Trigger()))
+	dialogEl := mountElem(t, ctx, h.Div(d.Dialog()))
+	titleEl := mountElem(t, ctx, h.H2(d.Title()))
+	descEl := mountElem(t, ctx, h.P(d.Desc()))
+	backdropEl := mountElem(t, ctx, h.Div(d.Backdrop()))
 
 	// Verify static and initial reactive ARIA attributes.
 	if v, _ := trigger.attr("aria-haspopup"); v != "dialog" {
@@ -207,7 +207,7 @@ func TestDialogBehaviorAndARIA(t *testing.T) {
 
 	// Click trigger opens dialog, updates aria-expanded, announces title, activates focus trap.
 	trigger.fire("click", view.EventData{})
-	if !d.Open().Peek() {
+	if !d.OpenSignal().Peek() {
 		t.Fatal("expected dialog open after trigger click")
 	}
 	if v, _ := trigger.attr("aria-expanded"); v != "true" {
@@ -238,7 +238,7 @@ func TestDialogBehaviorAndARIA(t *testing.T) {
 	if prevented := dialogEl.fire("keydown", view.EventData{Key: "Enter"}); prevented {
 		t.Fatal("expected Enter on dialog not to preventDefault")
 	}
-	if !d.Open().Peek() {
+	if !d.OpenSignal().Peek() {
 		t.Fatal("expected dialog still open after Enter")
 	}
 
@@ -246,7 +246,7 @@ func TestDialogBehaviorAndARIA(t *testing.T) {
 	if prevented := dialogEl.fire("keydown", view.EventData{Key: "Escape"}); !prevented {
 		t.Fatal("expected Escape on dialog to preventDefault")
 	}
-	if d.Open().Peek() {
+	if d.OpenSignal().Peek() {
 		t.Fatal("expected dialog closed after Escape")
 	}
 	if v, _ := trigger.attr("aria-expanded"); v != "false" {
@@ -264,11 +264,11 @@ func TestDialogBehaviorAndARIA(t *testing.T) {
 
 	// Backdrop click closes when CloseOnBackdrop is true.
 	d.Toggle()
-	if !d.Open().Peek() {
+	if !d.OpenSignal().Peek() {
 		t.Fatal("expected dialog open after Toggle")
 	}
 	backdropEl.fire("click", view.EventData{})
-	if d.Open().Peek() {
+	if d.OpenSignal().Peek() {
 		t.Fatal("expected dialog closed after backdrop click")
 	}
 
@@ -289,20 +289,20 @@ func TestDialogOptionsNonModalAndEscapeDisabled(t *testing.T) {
 		Modal:           boolPtr(false),
 	})
 
-	if !d.Open().Peek() {
+	if !d.OpenSignal().Peek() {
 		t.Fatal("expected InitialOpen=true")
 	}
-	dialogEl := mountElem(t, ctx, h.Div(d.DialogAttrs()...))
+	dialogEl := mountElem(t, ctx, h.Div(d.Dialog()))
 	if v, _ := dialogEl.attr("aria-modal"); v != "false" {
 		t.Fatalf("aria-modal: got %q, want false", v)
 	}
 	if d.HandleKeyDown("Escape") {
 		t.Fatal("expected Escape ignored when CloseOnEscape=false")
 	}
-	if !d.Open().Peek() {
+	if !d.OpenSignal().Peek() {
 		t.Fatal("expected dialog to remain open")
 	}
-	if got := d.BackdropAttrs(); len(got) != 0 {
+	if got := d.backdropItems(); len(got) != 0 {
 		t.Fatalf("expected empty BackdropAttrs when CloseOnBackdrop=false, got %d items", len(got))
 	}
 }
@@ -315,8 +315,8 @@ func TestDialogSurfaceClickStopsPropagationToBackdrop(t *testing.T) {
 		InitialOpen:     true,
 		CloseOnBackdrop: true,
 	})
-	dialogEl := mountElem(t, ctx, h.Div(d.DialogAttrs()...))
-	backdropEl := mountElem(t, ctx, h.Div(d.BackdropAttrs()...))
+	dialogEl := mountElem(t, ctx, h.Div(d.Dialog()))
+	backdropEl := mountElem(t, ctx, h.Div(d.Backdrop()))
 
 	// Clicking inside the dialog surface stops propagation so a wrapping backdrop does not close it.
 	_, stopped := dialogEl.fireWithStop("click", view.EventData{})
@@ -326,13 +326,13 @@ func TestDialogSurfaceClickStopsPropagationToBackdrop(t *testing.T) {
 	if !stopped {
 		backdropEl.fire("click", view.EventData{})
 	}
-	if !d.Open().Peek() {
+	if !d.OpenSignal().Peek() {
 		t.Fatal("dialog closed when clicking inside dialog surface")
 	}
 
 	// Clicking directly on the backdrop closes the dialog.
 	backdropEl.fire("click", view.EventData{})
-	if d.Open().Peek() {
+	if d.OpenSignal().Peek() {
 		t.Fatal("expected dialog closed after clicking backdrop directly")
 	}
 }
@@ -347,7 +347,7 @@ func TestDialogOwnerlessFallbackRearmsOnShow(t *testing.T) {
 	d := NewDialog(ctx, DialogOptions{
 		InitialOpen: false,
 	})
-	dialogEl := mountElem(t, ctx, h.Div(d.DialogAttrs()...))
+	dialogEl := mountElem(t, ctx, h.Div(d.Dialog()))
 
 	s := getState(ctx)
 	activeTraps := func() int {
@@ -412,11 +412,11 @@ func TestMenuKeyboardTypeaheadAndARIA(t *testing.T) {
 		},
 	})
 
-	trigger := mountElem(t, ctx, h.Button(m.TriggerAttrs()...))
-	menuEl := mountElem(t, ctx, h.Div(m.MenuAttrs()...))
+	trigger := mountElem(t, ctx, h.Button(m.Trigger()))
+	menuEl := mountElem(t, ctx, h.Div(m.Menu()))
 	itemEls := make([]*mountedEl, 6)
 	for i := range itemEls {
-		itemEls[i] = mountElem(t, ctx, h.Button(m.ItemAttrs(i)...))
+		itemEls[i] = mountElem(t, ctx, h.Button(m.Item(i)))
 	}
 
 	// Verify static ARIA relationships.
@@ -446,8 +446,8 @@ func TestMenuKeyboardTypeaheadAndARIA(t *testing.T) {
 	if !trigger.fire("keydown", view.EventData{Key: "ArrowDown"}) {
 		t.Fatal("expected ArrowDown on trigger to be handled")
 	}
-	if !m.Open().Peek() || m.ActiveIndex().Peek() != 1 {
-		t.Fatalf("after trigger ArrowDown: open=%v active=%d, want true/1", m.Open().Peek(), m.ActiveIndex().Peek())
+	if !m.OpenSignal().Peek() || m.ActiveIndexSignal().Peek() != 1 {
+		t.Fatalf("after trigger ArrowDown: open=%v active=%d, want true/1", m.OpenSignal().Peek(), m.ActiveIndexSignal().Peek())
 	}
 	if v, _ := trigger.attr("aria-expanded"); v != "true" {
 		t.Fatalf("trigger aria-expanded: got %q, want true", v)
@@ -464,33 +464,33 @@ func TestMenuKeyboardTypeaheadAndARIA(t *testing.T) {
 
 	// ArrowDown skips disabled index 2 ("Cut") and lands on index 3 ("Paste").
 	m.HandleMenuKey("ArrowDown")
-	if got := m.ActiveIndex().Peek(); got != 3 {
+	if got := m.ActiveIndexSignal().Peek(); got != 3 {
 		t.Fatalf("after ArrowDown: got %d, want 3", got)
 	}
 
 	// ArrowDown -> index 4 ("Clone"), then wraps skipping disabled 5 & 0 -> index 1 ("Copy").
 	m.HandleMenuKey("ArrowDown")
-	if got := m.ActiveIndex().Peek(); got != 4 {
+	if got := m.ActiveIndexSignal().Peek(); got != 4 {
 		t.Fatalf("after second ArrowDown: got %d, want 4", got)
 	}
 	m.HandleMenuKey("ArrowDown")
-	if got := m.ActiveIndex().Peek(); got != 1 {
+	if got := m.ActiveIndexSignal().Peek(); got != 1 {
 		t.Fatalf("after wrap ArrowDown: got %d, want 1", got)
 	}
 
 	// ArrowUp wraps backwards skipping disabled 0 & 5 -> index 4 ("Clone").
 	m.HandleMenuKey("ArrowUp")
-	if got := m.ActiveIndex().Peek(); got != 4 {
+	if got := m.ActiveIndexSignal().Peek(); got != 4 {
 		t.Fatalf("after wrap ArrowUp: got %d, want 4", got)
 	}
 
 	// Home / End move to first / last enabled.
 	m.HandleMenuKey("Home")
-	if got := m.ActiveIndex().Peek(); got != 1 {
+	if got := m.ActiveIndexSignal().Peek(); got != 1 {
 		t.Fatalf("after Home: got %d, want 1", got)
 	}
 	m.HandleMenuKey("End")
-	if got := m.ActiveIndex().Peek(); got != 4 {
+	if got := m.ActiveIndexSignal().Peek(); got != 4 {
 		t.Fatalf("after End: got %d, want 4", got)
 	}
 
@@ -499,17 +499,17 @@ func TestMenuKeyboardTypeaheadAndARIA(t *testing.T) {
 	if !m.HandleMenuKey("c") {
 		t.Fatal("expected typeahead 'c' handled")
 	}
-	if got := m.ActiveIndex().Peek(); got != 1 {
+	if got := m.ActiveIndexSignal().Peek(); got != 1 {
 		t.Fatalf("typeahead 'c' from 4: got %d, want 1", got)
 	}
 	if !m.HandleMenuKey("C") {
 		t.Fatal("expected typeahead 'C' handled")
 	}
-	if got := m.ActiveIndex().Peek(); got != 4 {
+	if got := m.ActiveIndexSignal().Peek(); got != 4 {
 		t.Fatalf("typeahead 'C' from 1: got %d, want 4", got)
 	}
-	if !m.HandleMenuKey("p") || m.ActiveIndex().Peek() != 3 {
-		t.Fatalf("typeahead 'p': active=%d, want 3", m.ActiveIndex().Peek())
+	if !m.HandleMenuKey("p") || m.ActiveIndexSignal().Peek() != 3 {
+		t.Fatalf("typeahead 'p': active=%d, want 3", m.ActiveIndexSignal().Peek())
 	}
 	// Disabled-only letter 'a' ("Archive") is not matched.
 	if m.HandleMenuKey("a") {
@@ -518,18 +518,18 @@ func TestMenuKeyboardTypeaheadAndARIA(t *testing.T) {
 
 	// Mouseenter on disabled item is ignored; on enabled item updates active index.
 	itemEls[2].fire("mouseenter", view.EventData{})
-	if got := m.ActiveIndex().Peek(); got != 3 {
+	if got := m.ActiveIndexSignal().Peek(); got != 3 {
 		t.Fatalf("mouseenter disabled should not change active: got %d, want 3", got)
 	}
 	itemEls[4].fire("mouseenter", view.EventData{})
-	if got := m.ActiveIndex().Peek(); got != 4 {
+	if got := m.ActiveIndexSignal().Peek(); got != 4 {
 		t.Fatalf("mouseenter enabled should update active: got %d, want 4", got)
 	}
 
 	// Enter selects active item, closes menu, and fires callbacks.
 	menuEl.fire("keydown", view.EventData{Key: "Enter"})
-	if m.Open().Peek() || m.ActiveIndex().Peek() != -1 {
-		t.Fatalf("after Enter select: open=%v active=%d, want false/-1", m.Open().Peek(), m.ActiveIndex().Peek())
+	if m.OpenSignal().Peek() || m.ActiveIndexSignal().Peek() != -1 {
+		t.Fatalf("after Enter select: open=%v active=%d, want false/-1", m.OpenSignal().Peek(), m.ActiveIndexSignal().Peek())
 	}
 	if !slices.Equal(itemClicks, []string{"Clone"}) || !slices.Equal(menuSelected, []int{4}) {
 		t.Fatalf("unexpected callbacks: itemClicks=%v menuSelected=%v", itemClicks, menuSelected)
@@ -537,36 +537,36 @@ func TestMenuKeyboardTypeaheadAndARIA(t *testing.T) {
 
 	// ArrowUp on trigger opens at last enabled item (index 4).
 	m.HandleTriggerKey("ArrowUp")
-	if !m.Open().Peek() || m.ActiveIndex().Peek() != 4 {
-		t.Fatalf("after trigger ArrowUp: open=%v active=%d, want true/4", m.Open().Peek(), m.ActiveIndex().Peek())
+	if !m.OpenSignal().Peek() || m.ActiveIndexSignal().Peek() != 4 {
+		t.Fatalf("after trigger ArrowUp: open=%v active=%d, want true/4", m.OpenSignal().Peek(), m.ActiveIndexSignal().Peek())
 	}
 
 	// Escape closes menu.
 	m.HandleMenuKey("Escape")
-	if m.Open().Peek() {
+	if m.OpenSignal().Peek() {
 		t.Fatal("expected closed after Escape")
 	}
 
 	// Space / Enter on trigger toggles.
 	m.HandleTriggerKey(" ")
-	if !m.Open().Peek() {
+	if !m.OpenSignal().Peek() {
 		t.Fatal("expected open after trigger Space")
 	}
 	m.HandleTriggerKey("Enter")
-	if m.Open().Peek() {
+	if m.OpenSignal().Peek() {
 		t.Fatal("expected closed after trigger Enter")
 	}
 
 	// Clicking disabled item does nothing.
 	m.Show()
 	itemEls[2].fire("click", view.EventData{})
-	if !m.Open().Peek() || len(menuSelected) != 1 {
+	if !m.OpenSignal().Peek() || len(menuSelected) != 1 {
 		t.Fatal("clicking disabled menuitem should be ignored")
 	}
 	// Clicking enabled item selects it.
 	itemEls[1].fire("click", view.EventData{})
-	if m.Open().Peek() || !slices.Equal(menuSelected, []int{4, 1}) {
-		t.Fatalf("after click Copy: open=%v selected=%v", m.Open().Peek(), menuSelected)
+	if m.OpenSignal().Peek() || !slices.Equal(menuSelected, []int{4, 1}) {
+		t.Fatalf("after click Copy: open=%v selected=%v", m.OpenSignal().Peek(), menuSelected)
 	}
 	if len(openChanges) == 0 {
 		t.Fatal("expected OnOpenChange calls")
@@ -586,22 +586,22 @@ func TestMenuNoLoop(t *testing.T) {
 		},
 	})
 	m.Show()
-	if m.ActiveIndex().Peek() != 0 {
-		t.Fatalf("initial active: got %d, want 0", m.ActiveIndex().Peek())
+	if m.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("initial active: got %d, want 0", m.ActiveIndexSignal().Peek())
 	}
 	// Up at start stays at 0 when Loop=false.
 	m.HandleMenuKey("ArrowUp")
-	if m.ActiveIndex().Peek() != 0 {
-		t.Fatalf("ArrowUp at start with Loop=false: got %d, want 0", m.ActiveIndex().Peek())
+	if m.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("ArrowUp at start with Loop=false: got %d, want 0", m.ActiveIndexSignal().Peek())
 	}
 	m.HandleMenuKey("ArrowDown")
-	if m.ActiveIndex().Peek() != 2 {
-		t.Fatalf("ArrowDown skipping disabled: got %d, want 2", m.ActiveIndex().Peek())
+	if m.ActiveIndexSignal().Peek() != 2 {
+		t.Fatalf("ArrowDown skipping disabled: got %d, want 2", m.ActiveIndexSignal().Peek())
 	}
 	// Down at end stays at 2 when Loop=false.
 	m.HandleMenuKey("ArrowDown")
-	if m.ActiveIndex().Peek() != 2 {
-		t.Fatalf("ArrowDown at end with Loop=false: got %d, want 2", m.ActiveIndex().Peek())
+	if m.ActiveIndexSignal().Peek() != 2 {
+		t.Fatalf("ArrowDown at end with Loop=false: got %d, want 2", m.ActiveIndexSignal().Peek())
 	}
 }
 
@@ -622,11 +622,11 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 		},
 	})
 
-	inputEl := mountElem(t, ctx, h.Input(cb.InputAttrs()...))
-	listboxEl := mountElem(t, ctx, h.Div(cb.ListboxAttrs()...))
+	inputEl := mountElem(t, ctx, h.Input(cb.Input()))
+	listboxEl := mountElem(t, ctx, h.Div(cb.Listbox()))
 	optEls := make([]*mountedEl, 4)
 	for i := range optEls {
-		optEls[i] = mountElem(t, ctx, h.Div(cb.OptionAttrs(i)...))
+		optEls[i] = mountElem(t, ctx, h.Div(cb.Option(i)))
 	}
 
 	if v, _ := inputEl.attr("role"); v != "combobox" {
@@ -652,7 +652,7 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 	}
 
 	// Initially all 4 options match empty query.
-	if got := cb.Filtered().Peek(); !slices.Equal(got, []int{0, 1, 2, 3}) {
+	if got := cb.Filtered(rx.Untracked()); !slices.Equal(got, []int{0, 1, 2, 3}) {
 		t.Fatalf("initial Filtered: got %v, want [0 1 2 3]", got)
 	}
 
@@ -660,8 +660,8 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 	if !inputEl.fire("keydown", view.EventData{Key: "ArrowDown"}) {
 		t.Fatal("expected ArrowDown handled")
 	}
-	if !cb.Open().Peek() || cb.ActiveIndex().Peek() != 0 {
-		t.Fatalf("after ArrowDown: open=%v active=%d, want true/0", cb.Open().Peek(), cb.ActiveIndex().Peek())
+	if !cb.OpenSignal().Peek() || cb.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("after ArrowDown: open=%v active=%d, want true/0", cb.OpenSignal().Peek(), cb.ActiveIndexSignal().Peek())
 	}
 	if v, _ := inputEl.attr("aria-expanded"); v != "true" {
 		t.Fatalf("aria-expanded: got %q, want true", v)
@@ -675,8 +675,8 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 
 	// Next ArrowDown skips disabled Apricot (1) and lands on Avocado (2).
 	cb.HandleKeyDown("ArrowDown")
-	if cb.ActiveIndex().Peek() != 2 {
-		t.Fatalf("after ArrowDown skip disabled: got %d, want 2", cb.ActiveIndex().Peek())
+	if cb.ActiveIndexSignal().Peek() != 2 {
+		t.Fatalf("after ArrowDown skip disabled: got %d, want 2", cb.ActiveIndexSignal().Peek())
 	}
 	if v, _ := inputEl.attr("aria-activedescendant"); v != cb.OptionID(2) {
 		t.Fatalf("aria-activedescendant: got %q, want %q", v, cb.OptionID(2))
@@ -684,17 +684,17 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 
 	// End -> Banana (3); Home -> Apple (0).
 	cb.HandleKeyDown("End")
-	if cb.ActiveIndex().Peek() != 3 {
-		t.Fatalf("after End: got %d, want 3", cb.ActiveIndex().Peek())
+	if cb.ActiveIndexSignal().Peek() != 3 {
+		t.Fatalf("after End: got %d, want 3", cb.ActiveIndexSignal().Peek())
 	}
 	cb.HandleKeyDown("Home")
-	if cb.ActiveIndex().Peek() != 0 {
-		t.Fatalf("after Home: got %d, want 0", cb.ActiveIndex().Peek())
+	if cb.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("after Home: got %d, want 0", cb.ActiveIndexSignal().Peek())
 	}
 
 	// Case-insensitive filtering via Query signal ("a" matches Apple, Apricot, Avocado, Banana; "ap" matches 0, 1; "av" matches 2).
-	cb.Query().Set("AV")
-	if got := cb.Filtered().Peek(); !slices.Equal(got, []int{2}) {
+	cb.QuerySignal().Set("AV")
+	if got := cb.Filtered(rx.Untracked()); !slices.Equal(got, []int{2}) {
 		t.Fatalf("Filtered('AV'): got %v, want [2]", got)
 	}
 	// ActiveIndex 0 is now filtered out, so aria-activedescendant must clear!
@@ -703,8 +703,8 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 	}
 	// ArrowDown jumps to first enabled in filtered set (2: Avocado).
 	cb.HandleKeyDown("ArrowDown")
-	if cb.ActiveIndex().Peek() != 2 {
-		t.Fatalf("after ArrowDown on filtered list: got %d, want 2", cb.ActiveIndex().Peek())
+	if cb.ActiveIndexSignal().Peek() != 2 {
+		t.Fatalf("after ArrowDown on filtered list: got %d, want 2", cb.ActiveIndexSignal().Peek())
 	}
 	if v, _ := inputEl.attr("aria-activedescendant"); v != cb.OptionID(2) {
 		t.Fatalf("aria-activedescendant: got %q, want %q", v, cb.OptionID(2))
@@ -714,11 +714,11 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 	if !cb.HandleKeyDown("Enter") {
 		t.Fatal("expected Enter handled")
 	}
-	if cb.Open().Peek() {
+	if cb.OpenSignal().Peek() {
 		t.Fatal("expected combobox closed after Enter")
 	}
-	if cb.Selected().Peek() != "avocado" || cb.Query().Peek() != "Avocado" {
-		t.Fatalf("after Enter: selected=%q query=%q, want avocado/Avocado", cb.Selected().Peek(), cb.Query().Peek())
+	if cb.SelectedSignal().Peek() != "avocado" || cb.QuerySignal().Peek() != "Avocado" {
+		t.Fatalf("after Enter: selected=%q query=%q, want avocado/Avocado", cb.SelectedSignal().Peek(), cb.QuerySignal().Peek())
 	}
 	if v, _ := optEls[2].attr("aria-selected"); v != "true" {
 		t.Fatalf("selected option aria-selected: got %q, want true", v)
@@ -731,26 +731,26 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 	}
 
 	// Escape closes open listbox.
-	cb.Query().Set("")
+	cb.QuerySignal().Set("")
 	cb.HandleKeyDown("ArrowUp") // opens at last enabled (3: Banana)
-	if !cb.Open().Peek() || cb.ActiveIndex().Peek() != 3 {
-		t.Fatalf("after ArrowUp open: open=%v active=%d, want true/3", cb.Open().Peek(), cb.ActiveIndex().Peek())
+	if !cb.OpenSignal().Peek() || cb.ActiveIndexSignal().Peek() != 3 {
+		t.Fatalf("after ArrowUp open: open=%v active=%d, want true/3", cb.OpenSignal().Peek(), cb.ActiveIndexSignal().Peek())
 	}
 	if !cb.HandleKeyDown("Escape") {
 		t.Fatal("expected Escape handled")
 	}
-	if cb.Open().Peek() || cb.ActiveIndex().Peek() != -1 {
-		t.Fatalf("after Escape: open=%v active=%d, want false/-1", cb.Open().Peek(), cb.ActiveIndex().Peek())
+	if cb.OpenSignal().Peek() || cb.ActiveIndexSignal().Peek() != -1 {
+		t.Fatalf("after Escape: open=%v active=%d, want false/-1", cb.OpenSignal().Peek(), cb.ActiveIndexSignal().Peek())
 	}
 
 	// Disabled option click is ignored; enabled option click selects.
 	optEls[1].fire("click", view.EventData{})
-	if cb.Selected().Peek() != "avocado" {
+	if cb.SelectedSignal().Peek() != "avocado" {
 		t.Fatal("disabled option click must not change selection")
 	}
 	optEls[3].fire("click", view.EventData{})
-	if cb.Selected().Peek() != "banana" {
-		t.Fatalf("enabled option click: got %q, want banana", cb.Selected().Peek())
+	if cb.SelectedSignal().Peek() != "banana" {
+		t.Fatalf("enabled option click: got %q, want banana", cb.SelectedSignal().Peek())
 	}
 
 	// Custom filter & bare context without rx.Owner works safely.
@@ -764,7 +764,7 @@ func TestComboboxFilterNavigationAndARIA(t *testing.T) {
 			return opt.Value == query
 		},
 	})
-	if got := cbCustom.Filtered().Peek(); !slices.Equal(got, []int{1}) {
+	if got := cbCustom.Filtered(rx.Untracked()); !slices.Equal(got, []int{1}) {
 		t.Fatalf("custom filter: got %v, want [1]", got)
 	}
 }
@@ -788,20 +788,20 @@ func TestTabsHorizontalVerticalAndActivationModes(t *testing.T) {
 			},
 		})
 
-		if tabs.Active().Peek() != 0 || tabs.Focused().Peek() != 0 {
-			t.Fatalf("initial state: active=%d focused=%d, want 0/0", tabs.Active().Peek(), tabs.Focused().Peek())
+		if tabs.ActiveIndexSignal().Peek() != 0 || tabs.FocusedIndexSignal().Peek() != 0 {
+			t.Fatalf("initial state: active=%d focused=%d, want 0/0", tabs.ActiveIndexSignal().Peek(), tabs.FocusedIndexSignal().Peek())
 		}
 
-		listEl := mountElem(t, ctx, h.Div(tabs.ListAttrs()...))
+		listEl := mountElem(t, ctx, h.Div(tabs.List()))
 		tabEls := []*mountedEl{
-			mountElem(t, ctx, h.Button(tabs.TabAttrs(0)...)),
-			mountElem(t, ctx, h.Button(tabs.TabAttrs(1)...)),
-			mountElem(t, ctx, h.Button(tabs.TabAttrs(2)...)),
+			mountElem(t, ctx, h.Button(tabs.Tab(0))),
+			mountElem(t, ctx, h.Button(tabs.Tab(1))),
+			mountElem(t, ctx, h.Button(tabs.Tab(2))),
 		}
 		panelEls := []*mountedEl{
-			mountElem(t, ctx, h.Div(tabs.PanelAttrs(0)...)),
-			mountElem(t, ctx, h.Div(tabs.PanelAttrs(1)...)),
-			mountElem(t, ctx, h.Div(tabs.PanelAttrs(2)...)),
+			mountElem(t, ctx, h.Div(tabs.Panel(0))),
+			mountElem(t, ctx, h.Div(tabs.Panel(1))),
+			mountElem(t, ctx, h.Div(tabs.Panel(2))),
 		}
 
 		if v, _ := listEl.attr("role"); v != "tablist" {
@@ -835,8 +835,8 @@ func TestTabsHorizontalVerticalAndActivationModes(t *testing.T) {
 		if !tabEls[0].fire("keydown", view.EventData{Key: "ArrowRight"}) {
 			t.Fatal("expected ArrowRight handled")
 		}
-		if tabs.Active().Peek() != 2 || tabs.Focused().Peek() != 2 {
-			t.Fatalf("after ArrowRight: active=%d focused=%d, want 2/2", tabs.Active().Peek(), tabs.Focused().Peek())
+		if tabs.ActiveIndexSignal().Peek() != 2 || tabs.FocusedIndexSignal().Peek() != 2 {
+			t.Fatalf("after ArrowRight: active=%d focused=%d, want 2/2", tabs.ActiveIndexSignal().Peek(), tabs.FocusedIndexSignal().Peek())
 		}
 		if v, _ := tabEls[2].attr("aria-selected"); v != "true" {
 			t.Fatalf("tab 2 aria-selected: got %q, want true", v)
@@ -853,27 +853,27 @@ func TestTabsHorizontalVerticalAndActivationModes(t *testing.T) {
 
 		// ArrowRight wraps back to 0.
 		tabs.HandleKeyDown("ArrowRight")
-		if tabs.Active().Peek() != 0 {
-			t.Fatalf("after wrap ArrowRight: got %d, want 0", tabs.Active().Peek())
+		if tabs.ActiveIndexSignal().Peek() != 0 {
+			t.Fatalf("after wrap ArrowRight: got %d, want 0", tabs.ActiveIndexSignal().Peek())
 		}
 		// ArrowLeft wraps to 2.
 		tabs.HandleKeyDown("ArrowLeft")
-		if tabs.Active().Peek() != 2 {
-			t.Fatalf("after wrap ArrowLeft: got %d, want 2", tabs.Active().Peek())
+		if tabs.ActiveIndexSignal().Peek() != 2 {
+			t.Fatalf("after wrap ArrowLeft: got %d, want 2", tabs.ActiveIndexSignal().Peek())
 		}
 		// Home / End.
 		tabs.HandleKeyDown("Home")
-		if tabs.Active().Peek() != 0 {
-			t.Fatalf("after Home: got %d, want 0", tabs.Active().Peek())
+		if tabs.ActiveIndexSignal().Peek() != 0 {
+			t.Fatalf("after Home: got %d, want 0", tabs.ActiveIndexSignal().Peek())
 		}
 		tabs.HandleKeyDown("End")
-		if tabs.Active().Peek() != 2 {
-			t.Fatalf("after End: got %d, want 2", tabs.Active().Peek())
+		if tabs.ActiveIndexSignal().Peek() != 2 {
+			t.Fatalf("after End: got %d, want 2", tabs.ActiveIndexSignal().Peek())
 		}
 
 		// Clicking disabled tab does nothing.
 		tabEls[1].fire("click", view.EventData{})
-		if tabs.Active().Peek() != 2 {
+		if tabs.ActiveIndexSignal().Peek() != 2 {
 			t.Fatal("clicking disabled tab should be ignored")
 		}
 		if !slices.Equal(changes, []int{2, 0, 2, 0, 2}) {
@@ -900,7 +900,7 @@ func TestTabsHorizontalVerticalAndActivationModes(t *testing.T) {
 			},
 		})
 
-		listEl := mountElem(t, ctx, h.Div(tabs.ListAttrs()...))
+		listEl := mountElem(t, ctx, h.Div(tabs.List()))
 		if v, _ := listEl.attr("aria-orientation"); v != "vertical" {
 			t.Fatalf("aria-orientation: got %q, want vertical", v)
 		}
@@ -912,23 +912,23 @@ func TestTabsHorizontalVerticalAndActivationModes(t *testing.T) {
 
 		// ArrowUp at 0 with Loop=false stays at 0.
 		tabs.HandleKeyDown("ArrowUp")
-		if tabs.Focused().Peek() != 0 || tabs.Active().Peek() != 0 {
-			t.Fatalf("ArrowUp at 0: active=%d focused=%d", tabs.Active().Peek(), tabs.Focused().Peek())
+		if tabs.FocusedIndexSignal().Peek() != 0 || tabs.ActiveIndexSignal().Peek() != 0 {
+			t.Fatalf("ArrowUp at 0: active=%d focused=%d", tabs.ActiveIndexSignal().Peek(), tabs.FocusedIndexSignal().Peek())
 		}
 
 		// ArrowDown moves focus ONLY in manual activation mode.
 		tabs.HandleKeyDown("ArrowDown")
-		if tabs.Focused().Peek() != 1 || tabs.Active().Peek() != 0 {
-			t.Fatalf("manual ArrowDown: active=%d focused=%d, want 0/1", tabs.Active().Peek(), tabs.Focused().Peek())
+		if tabs.FocusedIndexSignal().Peek() != 1 || tabs.ActiveIndexSignal().Peek() != 0 {
+			t.Fatalf("manual ArrowDown: active=%d focused=%d, want 0/1", tabs.ActiveIndexSignal().Peek(), tabs.FocusedIndexSignal().Peek())
 		}
 		tabs.HandleKeyDown("End")
-		if tabs.Focused().Peek() != 2 || tabs.Active().Peek() != 0 {
-			t.Fatalf("manual End: active=%d focused=%d, want 0/2", tabs.Active().Peek(), tabs.Focused().Peek())
+		if tabs.FocusedIndexSignal().Peek() != 2 || tabs.ActiveIndexSignal().Peek() != 0 {
+			t.Fatalf("manual End: active=%d focused=%d, want 0/2", tabs.ActiveIndexSignal().Peek(), tabs.FocusedIndexSignal().Peek())
 		}
 		// ArrowDown at end with Loop=false stays at 2.
 		tabs.HandleKeyDown("ArrowDown")
-		if tabs.Focused().Peek() != 2 {
-			t.Fatalf("ArrowDown at end with Loop=false: got %d, want 2", tabs.Focused().Peek())
+		if tabs.FocusedIndexSignal().Peek() != 2 {
+			t.Fatalf("ArrowDown at end with Loop=false: got %d, want 2", tabs.FocusedIndexSignal().Peek())
 		}
 		if len(changes) != 0 {
 			t.Fatalf("expected no OnChange before activation, got %v", changes)
@@ -936,18 +936,18 @@ func TestTabsHorizontalVerticalAndActivationModes(t *testing.T) {
 
 		// Space activates focused tab 2.
 		tabs.HandleKeyDown(" ")
-		if tabs.Active().Peek() != 2 || !slices.Equal(changes, []int{2}) {
-			t.Fatalf("after Space: active=%d changes=%v, want 2/[2]", tabs.Active().Peek(), changes)
+		if tabs.ActiveIndexSignal().Peek() != 2 || !slices.Equal(changes, []int{2}) {
+			t.Fatalf("after Space: active=%d changes=%v, want 2/[2]", tabs.ActiveIndexSignal().Peek(), changes)
 		}
 
 		// Home moves focus to 0, Enter activates 0.
 		tabs.HandleKeyDown("Home")
-		if tabs.Focused().Peek() != 0 || tabs.Active().Peek() != 2 {
-			t.Fatalf("manual Home: active=%d focused=%d, want 2/0", tabs.Active().Peek(), tabs.Focused().Peek())
+		if tabs.FocusedIndexSignal().Peek() != 0 || tabs.ActiveIndexSignal().Peek() != 2 {
+			t.Fatalf("manual Home: active=%d focused=%d, want 2/0", tabs.ActiveIndexSignal().Peek(), tabs.FocusedIndexSignal().Peek())
 		}
 		tabs.HandleKeyDown("Enter")
-		if tabs.Active().Peek() != 0 || !slices.Equal(changes, []int{2, 0}) {
-			t.Fatalf("after Enter: active=%d changes=%v, want 0/[2 0]", tabs.Active().Peek(), changes)
+		if tabs.ActiveIndexSignal().Peek() != 0 || !slices.Equal(changes, []int{2, 0}) {
+			t.Fatalf("after Enter: active=%d changes=%v, want 0/[2 0]", tabs.ActiveIndexSignal().Peek(), changes)
 		}
 	})
 }
@@ -970,8 +970,8 @@ func TestTooltipHoverFocusEscapeAndARIA(t *testing.T) {
 		t.Fatal("Escape while closed should return false")
 	}
 
-	triggerEl := mountElem(t, ctx, h.Button(tp.TriggerAttrs()...))
-	tipEl := mountElem(t, ctx, h.Div(tp.TooltipAttrs()...))
+	triggerEl := mountElem(t, ctx, h.Button(tp.Trigger()))
+	tipEl := mountElem(t, ctx, h.Div(tp.Tooltip()))
 
 	if _, ok := triggerEl.attr("aria-describedby"); ok {
 		t.Fatal("expected aria-describedby absent while closed")
@@ -988,7 +988,7 @@ func TestTooltipHoverFocusEscapeAndARIA(t *testing.T) {
 
 	// Hover show/hide.
 	triggerEl.fire("mouseenter", view.EventData{})
-	if !tp.Open().Peek() {
+	if !tp.OpenSignal().Peek() {
 		t.Fatal("expected tooltip open on mouseenter")
 	}
 	if v, _ := triggerEl.attr("aria-describedby"); v != tp.ID() {
@@ -999,7 +999,7 @@ func TestTooltipHoverFocusEscapeAndARIA(t *testing.T) {
 	}
 
 	triggerEl.fire("mouseleave", view.EventData{})
-	if tp.Open().Peek() {
+	if tp.OpenSignal().Peek() {
 		t.Fatal("expected tooltip closed on mouseleave")
 	}
 	if _, ok := triggerEl.attr("aria-describedby"); ok {
@@ -1008,20 +1008,20 @@ func TestTooltipHoverFocusEscapeAndARIA(t *testing.T) {
 
 	// Focus show + Escape dismiss.
 	triggerEl.fire("focus", view.EventData{})
-	if !tp.Open().Peek() {
+	if !tp.OpenSignal().Peek() {
 		t.Fatal("expected tooltip open on focus")
 	}
 	if prevented := triggerEl.fire("keydown", view.EventData{Key: "Escape"}); !prevented {
 		t.Fatal("expected Escape on open tooltip to preventDefault")
 	}
-	if tp.Open().Peek() {
+	if tp.OpenSignal().Peek() {
 		t.Fatal("expected tooltip dismissed on Escape")
 	}
 
 	// Focus + Blur dismiss.
 	triggerEl.fire("focus", view.EventData{})
 	triggerEl.fire("blur", view.EventData{})
-	if tp.Open().Peek() {
+	if tp.OpenSignal().Peek() {
 		t.Fatal("expected tooltip closed on blur")
 	}
 
@@ -1141,7 +1141,7 @@ func TestWidgetSingleItemComposition(t *testing.T) {
 		t.Fatalf("dialog desc id: got %q, want %q", v, dlg.DescID())
 	}
 	dlgTrigger.Click()
-	if !dlg.Open().Peek() {
+	if !dlg.OpenSignal().Peek() {
 		t.Fatal("expected dialog open after trigger click")
 	}
 	if v, _ := dlgTrigger.Attr("aria-expanded"); v != "true" {
@@ -1149,12 +1149,12 @@ func TestWidgetSingleItemComposition(t *testing.T) {
 	}
 	// Clicking dialog surface must not bubble to backdrop.
 	dlgSurface.Click()
-	if !dlg.Open().Peek() {
+	if !dlg.OpenSignal().Peek() {
 		t.Fatal("expected dialog still open after clicking surface")
 	}
 	// Clicking backdrop closes dialog.
 	dlgBackdrop.Click()
-	if dlg.Open().Peek() {
+	if dlg.OpenSignal().Peek() {
 		t.Fatal("expected dialog closed after clicking backdrop")
 	}
 
@@ -1170,7 +1170,7 @@ func TestWidgetSingleItemComposition(t *testing.T) {
 		t.Fatalf("menu item role: got %q, want menuitem", v)
 	}
 	menuTrigger.Click()
-	if !menu.Open().Peek() {
+	if !menu.OpenSignal().Peek() {
 		t.Fatal("expected menu open after trigger click")
 	}
 
@@ -1182,8 +1182,8 @@ func TestWidgetSingleItemComposition(t *testing.T) {
 		t.Fatalf("tab 0 aria-selected: got %q, want true", v)
 	}
 	dom.ByTestID("tab-1").Click()
-	if tabs.Active().Peek() != 1 {
-		t.Fatalf("tabs active after click: got %d, want 1", tabs.Active().Peek())
+	if tabs.ActiveIndexSignal().Peek() != 1 {
+		t.Fatalf("tabs active after click: got %d, want 1", tabs.ActiveIndexSignal().Peek())
 	}
 	if v, _ := dom.ByTestID("tab-1").Attr("aria-selected"); v != "true" {
 		t.Fatalf("tab 1 aria-selected: got %q, want true", v)
@@ -1204,8 +1204,8 @@ func TestWidgetSingleItemComposition(t *testing.T) {
 		t.Fatalf("combobox listbox role: got %q, want listbox", v)
 	}
 	dom.ByTestID("cb-opt-1").Click()
-	if picked != "rust" || cb.Selected().Peek() != "rust" {
-		t.Fatalf("combobox selected: picked=%q selected=%q, want rust", picked, cb.Selected().Peek())
+	if picked != "rust" || cb.SelectedSignal().Peek() != "rust" {
+		t.Fatalf("combobox selected: picked=%q selected=%q, want rust", picked, cb.SelectedSignal().Peek())
 	}
 
 	// Tooltip single-item verification
@@ -1254,7 +1254,7 @@ func TestMenuDOMFocusMovement(t *testing.T) {
 
 			return h.Div(
 				h.Button(m.Trigger(), h.TestID("trigger"), h.T("Menu")),
-				h.If(m.Open().Get, func(_ context.Context) h.Node {
+				h.If(m.IsOpen, func(_ context.Context) h.Node {
 					return h.Div(
 						m.Menu(),
 						h.TestID("menu"),
@@ -1278,7 +1278,7 @@ func TestMenuDOMFocusMovement(t *testing.T) {
 
 		// ArrowDown on trigger opens h.If menu and OnMount focuses first enabled item (Copy).
 		trigger.KeyDown("ArrowDown")
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("expected menu open after ArrowDown on trigger")
 		}
 		if got := dom.FocusedID(); got != "mi-copy" {
@@ -1317,7 +1317,7 @@ func TestMenuDOMFocusMovement(t *testing.T) {
 
 		// Escape from inside menu closes it and restores focus to trigger.
 		dom.ByTestID("item-3").KeyDown("Escape")
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected menu closed after Escape from menu")
 		}
 		if got := dom.FocusedID(); got != m.TriggerID() {
@@ -1326,7 +1326,7 @@ func TestMenuDOMFocusMovement(t *testing.T) {
 
 		// ArrowUp on trigger re-mounts menu via h.If and focuses last enabled item (Rename).
 		trigger.KeyDown("ArrowUp")
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("expected menu open after ArrowUp on trigger")
 		}
 		if got := dom.FocusedID(); got != "mi-rename" {
@@ -1335,7 +1335,7 @@ func TestMenuDOMFocusMovement(t *testing.T) {
 
 		// Escape from trigger while open closes menu and returns/keeps focus on trigger.
 		trigger.KeyDown("Escape")
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected menu closed after Escape on trigger")
 		}
 		if got := dom.FocusedID(); got != m.TriggerID() {
@@ -1348,7 +1348,7 @@ func TestMenuDOMFocusMovement(t *testing.T) {
 			t.Fatalf("focus before Enter Copy: got %q, want mi-copy", got)
 		}
 		dom.ByTestID("item-1").KeyDown("Enter")
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected menu closed after Enter Copy")
 		}
 		if got := dom.FocusedID(); got != m.TriggerID() {
@@ -1361,7 +1361,7 @@ func TestMenuDOMFocusMovement(t *testing.T) {
 			t.Fatalf("focus before Enter Rename: got %q, want mi-rename", got)
 		}
 		dom.ByTestID("item-4").KeyDown("Enter")
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected menu closed after Enter Rename")
 		}
 		if got := dom.FocusedID(); got != "rename-input" {
@@ -1451,7 +1451,7 @@ func TestMenuDisabledFnReactive(t *testing.T) {
 		t.Fatalf("initial focused: got %q, want dyn-copy", got)
 	}
 	dom.ByTestID("item-0").KeyDown("ArrowDown")
-	if got := m.ActiveIndex().Peek(); got != 2 {
+	if got := m.ActiveIndexSignal().Peek(); got != 2 {
 		t.Fatalf("ArrowDown skipping DisabledFn item: active=%d, want 2", got)
 	}
 	if got := dom.FocusedID(); got != "dyn-export" {
@@ -1461,8 +1461,8 @@ func TestMenuDisabledFnReactive(t *testing.T) {
 	// Clicking or programmatically selecting disabled Delete is blocked.
 	deleteBtn.Click()
 	m.Select(1)
-	if !m.Open().Peek() || len(selected) != 0 {
-		t.Fatalf("disabled item must not select: open=%v selected=%v", m.Open().Peek(), selected)
+	if !m.OpenSignal().Peek() || len(selected) != 0 {
+		t.Fatalf("disabled item must not select: open=%v selected=%v", m.OpenSignal().Peek(), selected)
 	}
 
 	// Flip signal -> Delete becomes enabled reactively.
@@ -1474,7 +1474,7 @@ func TestMenuDisabledFnReactive(t *testing.T) {
 
 	// ArrowUp from Export (2) now lands on and focuses Delete (1).
 	dom.ByTestID("item-2").KeyDown("ArrowUp")
-	if got := m.ActiveIndex().Peek(); got != 1 {
+	if got := m.ActiveIndexSignal().Peek(); got != 1 {
 		t.Fatalf("ArrowUp after re-enable: active=%d, want 1", got)
 	}
 	if got := dom.FocusedID(); got != "dyn-delete" {
@@ -1489,8 +1489,8 @@ func TestMenuDisabledFnReactive(t *testing.T) {
 
 	// Enter selects re-enabled Delete and restores trigger focus.
 	deleteBtn.KeyDown("Enter")
-	if m.Open().Peek() || !slices.Equal(selected, []string{"Delete"}) {
-		t.Fatalf("after selecting re-enabled item: open=%v selected=%v", m.Open().Peek(), selected)
+	if m.OpenSignal().Peek() || !slices.Equal(selected, []string{"Delete"}) {
+		t.Fatalf("after selecting re-enabled item: open=%v selected=%v", m.OpenSignal().Peek(), selected)
 	}
 	if got := dom.FocusedID(); got != m.TriggerID() {
 		t.Fatalf("focus after selecting re-enabled item: got %q, want %q", got, m.TriggerID())
@@ -1505,8 +1505,8 @@ func TestMenuDisabledFnReactive(t *testing.T) {
 	m.Show()
 	dom.Flush()
 	m.Select(1)
-	if !m.Open().Peek() || len(selected) != 1 {
-		t.Fatalf("re-disabled item must not select: open=%v selected=%v", m.Open().Peek(), selected)
+	if !m.OpenSignal().Peek() || len(selected) != 1 {
+		t.Fatalf("re-disabled item must not select: open=%v selected=%v", m.OpenSignal().Peek(), selected)
 	}
 }
 
@@ -1590,8 +1590,8 @@ func TestTabsDOMFocusMovement(t *testing.T) {
 		if got := dom.FocusedID(); got != "vtab-1" {
 			t.Fatalf("focus after ArrowDown: got %q, want vtab-1", got)
 		}
-		if tabs.Active().Peek() != 0 {
-			t.Fatalf("manual activation should not change active on ArrowDown: got %d, want 0", tabs.Active().Peek())
+		if tabs.ActiveIndexSignal().Peek() != 0 {
+			t.Fatalf("manual activation should not change active on ArrowDown: got %d, want 0", tabs.ActiveIndexSignal().Peek())
 		}
 
 		dom.ByTestID("vtab-1").KeyDown("End")
@@ -1611,8 +1611,8 @@ func TestTabsDOMFocusMovement(t *testing.T) {
 
 		dom.ByTestID("vtab-0").KeyDown("ArrowDown")
 		dom.ByTestID("vtab-1").KeyDown("Enter")
-		if tabs.Active().Peek() != 1 || dom.FocusedID() != "vtab-1" {
-			t.Fatalf("after Enter on vtab-1: active=%d focused=%q, want 1/vtab-1", tabs.Active().Peek(), dom.FocusedID())
+		if tabs.ActiveIndexSignal().Peek() != 1 || dom.FocusedID() != "vtab-1" {
+			t.Fatalf("after Enter on vtab-1: active=%d focused=%q, want 1/vtab-1", tabs.ActiveIndexSignal().Peek(), dom.FocusedID())
 		}
 	})
 }
@@ -1637,7 +1637,7 @@ func TestNestedEscapeInsideDialogPreservesDialog(t *testing.T) {
 			dlg.Dialog(),
 			h.TestID("dlg"),
 			h.Button(menu.Trigger(), h.TestID("m-trig"), h.T("Menu")),
-			h.If(menu.Open().Get, func(_ context.Context) h.Node {
+			h.If(menu.IsOpen, func(_ context.Context) h.Node {
 				return h.Div(
 					menu.Menu(),
 					h.Button(menu.Item(0), h.TestID("m-item"), h.T("Copy")),
@@ -1651,28 +1651,28 @@ func TestNestedEscapeInsideDialogPreservesDialog(t *testing.T) {
 	// 1. Open Menu -> Escape closes Menu only; Dialog stays open.
 	dom.ByTestID("m-trig").KeyDown("ArrowDown")
 	dom.ByTestID("m-item").KeyDown("Escape")
-	if menu.Open().Peek() || !dlg.Open().Peek() {
-		t.Fatalf("after Menu Escape: menu=%v dlg=%v, want false/true", menu.Open().Peek(), dlg.Open().Peek())
+	if menu.OpenSignal().Peek() || !dlg.OpenSignal().Peek() {
+		t.Fatalf("after Menu Escape: menu=%v dlg=%v, want false/true", menu.OpenSignal().Peek(), dlg.OpenSignal().Peek())
 	}
 
 	// 2. Open Combobox -> Escape closes Combobox only; Dialog stays open.
 	dom.ByTestID("cb-in").KeyDown("ArrowDown")
 	dom.ByTestID("cb-in").KeyDown("Escape")
-	if cb.Open().Peek() || !dlg.Open().Peek() {
-		t.Fatalf("after Combobox Escape: cb=%v dlg=%v, want false/true", cb.Open().Peek(), dlg.Open().Peek())
+	if cb.OpenSignal().Peek() || !dlg.OpenSignal().Peek() {
+		t.Fatalf("after Combobox Escape: cb=%v dlg=%v, want false/true", cb.OpenSignal().Peek(), dlg.OpenSignal().Peek())
 	}
 
 	// 3. Open Tooltip -> Escape closes Tooltip only; Dialog stays open.
 	tip.Show()
 	dom.Flush()
 	dom.ByTestID("tip-trig").KeyDown("Escape")
-	if tip.Open().Peek() || !dlg.Open().Peek() {
-		t.Fatalf("after Tooltip Escape: tip=%v dlg=%v, want false/true", tip.Open().Peek(), dlg.Open().Peek())
+	if tip.OpenSignal().Peek() || !dlg.OpenSignal().Peek() {
+		t.Fatalf("after Tooltip Escape: tip=%v dlg=%v, want false/true", tip.OpenSignal().Peek(), dlg.OpenSignal().Peek())
 	}
 
 	// 4. Escape when no inner widget is open closes Dialog.
 	dom.ByTestID("cb-in").KeyDown("Escape")
-	if dlg.Open().Peek() {
+	if dlg.OpenSignal().Peek() {
 		t.Fatal("expected Dialog to close when inner widget did not handle Escape")
 	}
 }
@@ -1684,28 +1684,28 @@ func TestMenuAndComboboxTabClosesPopupWithoutPreventDefault(t *testing.T) {
 	m := NewMenu(ctx, MenuOptions{
 		Items: []MenuItem{{Label: "Copy"}, {Label: "Paste"}},
 	})
-	menuEl := mountElem(t, ctx, h.Div(m.MenuAttrs()...))
+	menuEl := mountElem(t, ctx, h.Div(m.Menu()))
 	m.Show()
 	if prevented := menuEl.fire("keydown", view.EventData{Key: "Tab"}); prevented {
 		t.Fatal("Menu Tab must not preventDefault")
 	}
-	if m.Open().Peek() || m.ActiveIndex().Peek() != -1 {
-		t.Fatalf("Menu after Tab: open=%v active=%d, want false/-1", m.Open().Peek(), m.ActiveIndex().Peek())
+	if m.OpenSignal().Peek() || m.ActiveIndexSignal().Peek() != -1 {
+		t.Fatalf("Menu after Tab: open=%v active=%d, want false/-1", m.OpenSignal().Peek(), m.ActiveIndexSignal().Peek())
 	}
 
 	cb := NewCombobox(ctx, ComboboxOptions{
 		Options: []ComboboxOption{{Value: "a", Label: "Alpha"}, {Value: "b", Label: "Beta"}},
 	})
-	cbInput := mountElem(t, ctx, h.Input(cb.InputAttrs()...))
+	cbInput := mountElem(t, ctx, h.Input(cb.Input()))
 	cb.HandleKeyDown("ArrowDown")
-	if !cb.Open().Peek() || cb.ActiveIndex().Peek() != 0 {
-		t.Fatalf("Combobox before Tab: open=%v active=%d", cb.Open().Peek(), cb.ActiveIndex().Peek())
+	if !cb.OpenSignal().Peek() || cb.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("Combobox before Tab: open=%v active=%d", cb.OpenSignal().Peek(), cb.ActiveIndexSignal().Peek())
 	}
 	if prevented := cbInput.fire("keydown", view.EventData{Key: "Tab"}); prevented {
 		t.Fatal("Combobox Tab must not preventDefault")
 	}
-	if cb.Open().Peek() || cb.ActiveIndex().Peek() != -1 {
-		t.Fatalf("Combobox after Tab: open=%v active=%d, want false/-1", cb.Open().Peek(), cb.ActiveIndex().Peek())
+	if cb.OpenSignal().Peek() || cb.ActiveIndexSignal().Peek() != -1 {
+		t.Fatalf("Combobox after Tab: open=%v active=%d, want false/-1", cb.OpenSignal().Peek(), cb.ActiveIndexSignal().Peek())
 	}
 }
 
@@ -1766,14 +1766,14 @@ func TestMenuHoverFocusModifiersAndCheckbox(t *testing.T) {
 	m2 := NewMenu(ctx, MenuOptions{
 		Items: []MenuItem{{Label: "Save"}, {Label: "Quit"}},
 	})
-	menuEl := mountElem(t, ctx, h.Div(m2.MenuAttrs()...))
-	trigEl := mountElem(t, ctx, h.Button(m2.TriggerAttrs()...))
+	menuEl := mountElem(t, ctx, h.Div(m2.Menu()))
+	trigEl := mountElem(t, ctx, h.Button(m2.Trigger()))
 	m2.Show()
 	if prevented := menuEl.fire("keydown", view.EventData{Key: "q", CtrlKey: true}); prevented {
 		t.Fatal("Ctrl+q must not trigger menu typeahead or preventDefault")
 	}
-	if m2.ActiveIndex().Peek() != 0 {
-		t.Fatalf("Ctrl+q changed active index to %d, want 0", m2.ActiveIndex().Peek())
+	if m2.ActiveIndexSignal().Peek() != 0 {
+		t.Fatalf("Ctrl+q changed active index to %d, want 0", m2.ActiveIndexSignal().Peek())
 	}
 	if prevented := trigEl.fire("keydown", view.EventData{Key: "ArrowDown", AltKey: true}); prevented {
 		t.Fatal("Alt+ArrowDown on trigger must not be swallowed")
@@ -1781,18 +1781,18 @@ func TestMenuHoverFocusModifiersAndCheckbox(t *testing.T) {
 
 	// Modifier keys are also ignored on Tabs, Listbox, and Toolbar.
 	tabs := NewTabs(ctx, TabsOptions{Items: []TabItem{{Label: "A"}, {Label: "B"}}})
-	tab0 := mountElem(t, ctx, h.Button(tabs.TabAttrs(0)...))
-	if tab0.fire("keydown", view.EventData{Key: "ArrowRight", CtrlKey: true}) || tabs.Active().Peek() != 0 {
+	tab0 := mountElem(t, ctx, h.Button(tabs.Tab(0)))
+	if tab0.fire("keydown", view.EventData{Key: "ArrowRight", CtrlKey: true}) || tabs.ActiveIndexSignal().Peek() != 0 {
 		t.Fatal("Ctrl+ArrowRight on Tabs must be ignored")
 	}
 	lb := NewListbox(ctx, ListboxOptions{Options: []ListboxOption{{Value: "a", Label: "A"}, {Value: "b", Label: "B"}}})
-	lbEl := mountElem(t, ctx, h.Div(lb.ListboxAttrs()...))
-	if lbEl.fire("keydown", view.EventData{Key: "b", MetaKey: true}) || lb.FocusedIndex().Peek() != 0 {
+	lbEl := mountElem(t, ctx, h.Div(lb.Listbox()))
+	if lbEl.fire("keydown", view.EventData{Key: "b", MetaKey: true}) || lb.FocusedIndexSignal().Peek() != 0 {
 		t.Fatal("Meta+b on Listbox must be ignored")
 	}
 	tb := NewToolbar(ctx, ToolbarOptions{Count: 2})
-	tb0 := mountElem(t, ctx, h.Button(tb.ItemAttrs(0)...))
-	if tb0.fire("keydown", view.EventData{Key: "ArrowRight", AltKey: true}) || tb.FocusedIndex().Peek() != 0 {
+	tb0 := mountElem(t, ctx, h.Button(tb.Item(0)))
+	if tb0.fire("keydown", view.EventData{Key: "ArrowRight", AltKey: true}) || tb.FocusedIndexSignal().Peek() != 0 {
 		t.Fatal("Alt+ArrowRight on Toolbar must be ignored")
 	}
 }
@@ -1807,14 +1807,14 @@ func TestComboboxIMEComposingAndBindValue(t *testing.T) {
 			{Value: "rust", Label: "Rust"},
 		},
 	})
-	inputEl := mountElem(t, ctx, h.Input(cb.InputAttrs()...))
+	inputEl := mountElem(t, ctx, h.Input(cb.Input()))
 	cb.HandleKeyDown("ArrowDown")
 	// Enter during IME composition must be ignored (neither selects nor prevents default).
 	if prevented := inputEl.fire("keydown", view.EventData{Key: "Enter", IsComposing: true}); prevented {
 		t.Fatal("IME composing Enter must not preventDefault")
 	}
-	if cb.Selected().Peek() != "" || !cb.Open().Peek() {
-		t.Fatalf("IME composing Enter should not select: selected=%q open=%v", cb.Selected().Peek(), cb.Open().Peek())
+	if cb.SelectedSignal().Peek() != "" || !cb.OpenSignal().Peek() {
+		t.Fatalf("IME composing Enter should not select: selected=%q open=%v", cb.SelectedSignal().Peek(), cb.OpenSignal().Peek())
 	}
 
 	// Mounted via testkit: h.BindValue(c.query) keeps DOM input value synced with SelectOption!
@@ -1862,7 +1862,7 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 			})
 			return h.Div(
 				h.Button(m.Trigger(), h.TestID("trigger"), h.T("Actions")),
-				h.If(m.Open().Get, func(_ context.Context) h.Node {
+				h.If(m.IsOpen, func(_ context.Context) h.Node {
 					return h.Div(
 						m.Menu(),
 						h.TestID("menu"),
@@ -1877,11 +1877,11 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 
 		// Outside primary pointerdown closes open menu.
 		trigger.Click()
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("expected menu open after trigger click")
 		}
 		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected outside primary pointerdown to close menu")
 		}
 
@@ -1889,37 +1889,37 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 		trigger.Click()
 		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 2})
 		dom.DispatchDocumentEvent("mousedown", view.EventData{Button: 2})
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("non-primary outside click should not close menu")
 		}
 		dom.DispatchDocumentEvent("mousedown", view.EventData{Button: 0})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected outside primary mousedown to close menu")
 		}
 
 		// Focus moving to an element outside menu & trigger closes menu.
 		trigger.Click()
 		dom.DispatchDocumentEvent("focusin", view.EventData{})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected outside focusin to close menu")
 		}
 
 		// Window blur closes menu.
 		trigger.Click()
 		dom.DispatchWindowEvent("blur", view.EventData{})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected window blur to close menu")
 		}
 
 		// Clicking disabled item keeps menu open; clicking enabled item selects and closes.
 		trigger.Click()
 		dom.ByTestID("item-1").Click()
-		if !m.Open().Peek() || len(selected) != 0 {
-			t.Fatalf("disabled item click: open=%v selected=%v, want true/[]", m.Open().Peek(), selected)
+		if !m.OpenSignal().Peek() || len(selected) != 0 {
+			t.Fatalf("disabled item click: open=%v selected=%v, want true/[]", m.OpenSignal().Peek(), selected)
 		}
 		dom.ByTestID("item-0").Click()
-		if m.Open().Peek() || !slices.Equal(selected, []string{"Copy"}) {
-			t.Fatalf("enabled item click: open=%v selected=%v, want false/[Copy]", m.Open().Peek(), selected)
+		if m.OpenSignal().Peek() || !slices.Equal(selected, []string{"Copy"}) {
+			t.Fatalf("enabled item click: open=%v selected=%v, want false/[Copy]", m.OpenSignal().Peek(), selected)
 		}
 		if got := dom.FocusedID(); got != m.TriggerID() {
 			t.Fatalf("focus after item select = %q, want %q", got, m.TriggerID())
@@ -1927,11 +1927,11 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 
 		// Clicking trigger twice toggles open -> closed cleanly.
 		trigger.Click()
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("expected open on trigger click")
 		}
 		trigger.Click()
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected closed on second trigger click")
 		}
 
@@ -1999,8 +1999,8 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 			return stopped
 		}
 
-		trigEv := extract(m.TriggerAttrs())
-		menuEv := extract(m.MenuAttrs())
+		trigEv := extract(m.triggerItems())
+		menuEv := extract(m.menuItems())
 
 		// Simulate real browser dispatch on target: capture on target -> bubble on target -> document bubbling.
 		dispatchOn := func(target *eventSet, ev string, data view.EventData) (bubbleStopped bool) {
@@ -2016,7 +2016,7 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 		dispatchOn(trigEv, "pointerdown", view.EventData{Button: 0})
 		dispatchOn(trigEv, "mousedown", view.EventData{Button: 0})
 		dispatchOn(trigEv, "click", view.EventData{Button: 0})
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("expected menu open after trigger click sequence")
 		}
 
@@ -2024,23 +2024,23 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 		if stopped := dispatchOn(menuEv, "pointerdown", view.EventData{Button: 0}); !stopped {
 			t.Fatal("expected MenuAttrs bubbling pointerdown to call StopPropagation()")
 		}
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("inside-menu pointerdown must keep menu open")
 		}
 		if stopped := dispatchOn(menuEv, "mousedown", view.EventData{Button: 0}); !stopped {
 			t.Fatal("expected MenuAttrs bubbling mousedown to call StopPropagation()")
 		}
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("inside-menu mousedown must keep menu open")
 		}
 
 		// Internal focus handoff (trigger -> menuitem, menuitem -> menuitem, menuitem -> trigger) keeps menu open.
 		dispatchOn(menuEv, "focusin", view.EventData{})
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("focusin inside menu must keep menu open")
 		}
 		dispatchOn(trigEv, "focusin", view.EventData{})
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("focusin on trigger must keep menu open")
 		}
 
@@ -2048,25 +2048,25 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 		dispatchOn(trigEv, "pointerdown", view.EventData{Button: 0})
 		dispatchOn(trigEv, "mousedown", view.EventData{Button: 0})
 		dispatchOn(trigEv, "focusin", view.EventData{})
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("trigger mousedown/pointerdown must not prematurely close before click toggle")
 		}
 		dispatchOn(trigEv, "click", view.EventData{Button: 0})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("trigger click while open must toggle menu cleanly closed")
 		}
 
 		// Reopen, then click outside (nil target -> only document listeners fire) closes menu.
 		m.Show()
 		dispatchOn(nil, "pointerdown", view.EventData{Button: 0})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("outside pointerdown must close menu")
 		}
 
 		// Reopen, then focus moves outside (nil target -> only document focusin fires) closes menu.
 		m.Show()
 		dispatchOn(nil, "focusin", view.EventData{})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("outside focusin must close menu")
 		}
 
@@ -2075,8 +2075,8 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 		dispatchOn(menuEv, "pointerdown", view.EventData{Button: 0})
 		dispatchOn(menuEv, "mousedown", view.EventData{Button: 0})
 		m.Select(0)
-		if m.Open().Peek() || !slices.Equal(selected, []string{"Edit"}) {
-			t.Fatalf("after inside select: open=%v selected=%v, want false/[Edit]", m.Open().Peek(), selected)
+		if m.OpenSignal().Peek() || !slices.Equal(selected, []string{"Edit"}) {
+			t.Fatalf("after inside select: open=%v selected=%v, want false/[Edit]", m.OpenSignal().Peek(), selected)
 		}
 	})
 
@@ -2113,11 +2113,11 @@ func TestMenuOutsideClickAndFocusLeaving(t *testing.T) {
 
 		// Open and dismiss via outside pointerdown.
 		dom.ByTestID("trigger").Click()
-		if !m.Open().Peek() {
+		if !m.OpenSignal().Peek() {
 			t.Fatal("expected always-mounted menu open")
 		}
 		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected always-mounted menu closed after outside pointerdown")
 		}
 		if !slices.Equal(changes, []bool{true, false}) {
@@ -2224,13 +2224,13 @@ func TestMenuPanelDefaultCustomAndSelectionPaths(t *testing.T) {
 
 		// Disabled item click does nothing.
 		queryByID(dom, "mp-disabled").Click()
-		if !m.Open().Peek() || len(itemEvents) != 0 || len(menuEvents) != 0 {
-			t.Fatalf("disabled click should be ignored: open=%v items=%v menu=%v", m.Open().Peek(), itemEvents, menuEvents)
+		if !m.OpenSignal().Peek() || len(itemEvents) != 0 || len(menuEvents) != 0 {
+			t.Fatalf("disabled click should be ignored: open=%v items=%v menu=%v", m.OpenSignal().Peek(), itemEvents, menuEvents)
 		}
 
 		// Path 1: Click selection fires both MenuItem.OnSelect and MenuOptions.OnSelect and unmounts panel.
 		wrapEl.Click()
-		if m.Open().Peek() || dom.ByTestID("menu-panel").Exists() {
+		if m.OpenSignal().Peek() || dom.ByTestID("menu-panel").Exists() {
 			t.Fatal("expected panel closed and unmounted after item click")
 		}
 		if !checked.Peek() {
@@ -2240,7 +2240,7 @@ func TestMenuPanelDefaultCustomAndSelectionPaths(t *testing.T) {
 		// Path 2: Enter key selection fires both callbacks.
 		dom.ByTestID("trigger").Click()
 		dom.ByTestID("menu-panel").KeyDown("Enter")
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected menu closed after Enter")
 		}
 
@@ -2248,14 +2248,14 @@ func TestMenuPanelDefaultCustomAndSelectionPaths(t *testing.T) {
 		dom.ByTestID("trigger").Click()
 		dom.ByTestID("menu-panel").KeyDown("ArrowDown") // skips disabled idx 1 -> idx 2 (Save)
 		dom.ByTestID("menu-panel").KeyDown(" ")
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected menu closed after Space")
 		}
 
 		// Path 4: Direct Select(idx) fires both callbacks.
 		m.Show()
 		m.Select(0)
-		if m.Open().Peek() {
+		if m.OpenSignal().Peek() {
 			t.Fatal("expected menu closed after Select(0)")
 		}
 
@@ -2274,7 +2274,7 @@ func TestMenuPanelDefaultCustomAndSelectionPaths(t *testing.T) {
 			t.Fatal("expected panel mounted after reopen")
 		}
 		dom.DispatchDocumentEvent("pointerdown", view.EventData{Button: 0})
-		if m.Open().Peek() || dom.ByTestID("menu-panel").Exists() {
+		if m.OpenSignal().Peek() || dom.ByTestID("menu-panel").Exists() {
 			t.Fatal("expected panel dismissed and unmounted on outside pointerdown")
 		}
 	})
@@ -2317,7 +2317,7 @@ func TestMenuPanelDefaultCustomAndSelectionPaths(t *testing.T) {
 			t.Fatalf("custom item text = %q, want '* Delete'", got)
 		}
 		el.Click()
-		if m.Open().Peek() || dom.ByTestID("custom-panel").Exists() {
+		if m.OpenSignal().Peek() || dom.ByTestID("custom-panel").Exists() {
 			t.Fatal("expected custom panel closed after click")
 		}
 		if !slices.Equal(picked, []string{"Delete"}) {
@@ -2390,7 +2390,7 @@ func TestComboboxPanelFilteringSelectionAndCallbacks(t *testing.T) {
 		}
 
 		// Filtering reactively updates rendered <li> nodes inside open Panel.
-		cb.Query().Set("av")
+		cb.QuerySignal().Set("av")
 		if queryByID(dom, cb.OptionID(0)) != nil || queryByID(dom, cb.OptionID(1)) != nil || queryByID(dom, cb.OptionID(3)) != nil {
 			t.Fatal("expected non-matching options removed from Panel when filtered to 'av'")
 		}
@@ -2401,23 +2401,23 @@ func TestComboboxPanelFilteringSelectionAndCallbacks(t *testing.T) {
 
 		// Clicking filtered option invokes both per-option OnSelect and ComboboxOptions.OnSelect, closes & unmounts panel.
 		avocadoEl.Click()
-		if cb.Open().Peek() || dom.ByTestID("cb-panel").Exists() {
+		if cb.OpenSignal().Peek() || dom.ByTestID("cb-panel").Exists() {
 			t.Fatal("expected Combobox.Panel closed and unmounted after option click")
 		}
-		if cb.Selected().Peek() != "avocado" || cb.Query().Peek() != "Avocado" {
-			t.Fatalf("after click: selected=%q query=%q, want avocado/Avocado", cb.Selected().Peek(), cb.Query().Peek())
+		if cb.SelectedSignal().Peek() != "avocado" || cb.QuerySignal().Peek() != "Avocado" {
+			t.Fatalf("after click: selected=%q query=%q, want avocado/Avocado", cb.SelectedSignal().Peek(), cb.QuerySignal().Peek())
 		}
 
 		// Reopen with empty query, verify disabled option click does nothing, then select via Enter and SelectOption.
-		cb.Query().Set("")
+		cb.QuerySignal().Set("")
 		dom.ByTestID("cb-input").KeyDown("ArrowDown") // opens at idx 0 (Apple)
 		queryByID(dom, cb.OptionID(1)).Click()        // disabled Apricot -> ignored
-		if !cb.Open().Peek() || cb.Selected().Peek() != "avocado" {
+		if !cb.OpenSignal().Peek() || cb.SelectedSignal().Peek() != "avocado" {
 			t.Fatal("disabled option click must not close or change selection")
 		}
 		dom.ByTestID("cb-input").KeyDown("Enter") // selects Apple (idx 0)
-		if cb.Open().Peek() || cb.Selected().Peek() != "apple" {
-			t.Fatalf("after Enter: open=%v selected=%q, want false/apple", cb.Open().Peek(), cb.Selected().Peek())
+		if cb.OpenSignal().Peek() || cb.SelectedSignal().Peek() != "apple" {
+			t.Fatalf("after Enter: open=%v selected=%q, want false/apple", cb.OpenSignal().Peek(), cb.SelectedSignal().Peek())
 		}
 		cb.SelectOption(3) // direct SelectOption for Banana
 
@@ -2458,7 +2458,7 @@ func TestComboboxPanelFilteringSelectionAndCallbacks(t *testing.T) {
 			)
 		})
 
-		cb.Query().Set("ru")
+		cb.QuerySignal().Set("ru")
 		dom.ByTestID("cb-in").KeyDown("ArrowDown")
 
 		if dom.ByTestID("custom-opt-go").Exists() || dom.ByTestID("custom-opt-zig").Exists() {
@@ -2472,8 +2472,8 @@ func TestComboboxPanelFilteringSelectionAndCallbacks(t *testing.T) {
 			t.Fatalf("custom rust option id = %q, want %q (original index 1)", v, cb.OptionID(1))
 		}
 		rustEl.Click()
-		if cb.Selected().Peek() != "rust" || picked != "rust" || dom.ByTestID("custom-cb-panel").Exists() {
-			t.Fatalf("after custom option click: selected=%q picked=%q panelExists=%v", cb.Selected().Peek(), picked, dom.ByTestID("custom-cb-panel").Exists())
+		if cb.SelectedSignal().Peek() != "rust" || picked != "rust" || dom.ByTestID("custom-cb-panel").Exists() {
+			t.Fatalf("after custom option click: selected=%q picked=%q panelExists=%v", cb.SelectedSignal().Peek(), picked, dom.ByTestID("custom-cb-panel").Exists())
 		}
 	})
 }

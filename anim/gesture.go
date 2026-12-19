@@ -183,7 +183,7 @@ func NewDragSpring(ctx context.Context, initial float64, cfg DragConfig) *DragSp
 	if ownerActive {
 		rx.WatchSync(ctx, func(t *rx.Track) {
 			_ = d.spring.Get(t)
-			settled := d.spring.Settled(t)
+			settled := d.spring.IsSettled(t)
 			d.mu.Lock()
 			dragging := d.dragging
 			d.mu.Unlock()
@@ -201,36 +201,36 @@ func NewDragSpring(ctx context.Context, initial float64, cfg DragConfig) *DragSp
 	return d
 }
 
-// Position returns a reactive getter for the current drag/spring position.
-func (d *DragSpring) Position() rx.Getter[float64] {
+// Position returns the current drag/spring position.
+func (d *DragSpring) Position(t *rx.Track) float64 {
 	if d == nil {
-		return func(_ *rx.Track) float64 { return 0 }
+		return 0
 	}
-	return d.spring.Get
+	return d.spring.Get(t)
 }
 
-// Dragging returns a reactive getter reporting whether a drag gesture is active.
-func (d *DragSpring) Dragging() rx.Getter[bool] {
+// draggingGetter returns a reactive getter reporting whether a drag gesture is active.
+func (d *DragSpring) draggingGetter() rx.Getter[bool] {
 	if d == nil {
 		return func(_ *rx.Track) bool { return false }
 	}
 	return d.draggingSig.Get
 }
 
-// Velocity returns a reactive getter for the current velocity in px/sec.
-func (d *DragSpring) Velocity() rx.Getter[float64] {
+// Velocity returns the current velocity in px/sec.
+func (d *DragSpring) Velocity(t *rx.Track) float64 {
 	if d == nil {
-		return func(_ *rx.Track) float64 { return 0 }
+		return 0
 	}
-	return d.velSig.Get
+	return d.velSig.Get(t)
 }
 
-// Settled returns a reactive getter reporting whether the underlying spring is settled.
-func (d *DragSpring) Settled() rx.Getter[bool] {
+// settledGetter returns a reactive getter reporting whether the underlying spring is settled.
+func (d *DragSpring) settledGetter() rx.Getter[bool] {
 	if d == nil {
 		return func(_ *rx.Track) bool { return true }
 	}
-	return d.spring.Settled
+	return d.spring.IsSettled
 }
 
 // Start begins a drag gesture anchored at pointerPos and timestamp at,
@@ -352,12 +352,12 @@ func (d *DragSpring) End() {
 		target = clampFloat(curPos, d.cfg.Min, d.cfg.Max)
 	}
 
-	reduced := d.spring.reducedPref.Peek()
+	reduced := d.spring.reducedPref(rx.Untracked())
 	d.targetSig.Set(target)
 	d.spring.onTargetChange(target, reduced)
 	d.spring.SetVelocity(vel)
 
-	if reduced || d.spring.Settled(rx.Untracked()) {
+	if reduced || d.spring.IsSettled(rx.Untracked()) {
 		d.velSig.Set(0)
 	} else {
 		d.velSig.Set(vel)
@@ -384,10 +384,10 @@ func (d *DragSpring) SnapTo(target float64) {
 		d.draggingSig.Set(false)
 	}
 
-	reduced := d.spring.reducedPref.Peek()
+	reduced := d.spring.reducedPref(rx.Untracked())
 	d.targetSig.Set(target)
 	d.spring.onTargetChange(target, reduced)
-	if reduced || d.spring.Settled(rx.Untracked()) {
+	if reduced || d.spring.IsSettled(rx.Untracked()) {
 		d.velSig.Set(0)
 	}
 }

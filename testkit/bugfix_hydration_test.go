@@ -26,7 +26,7 @@ func TestBugfixHydrationReusesLoaderBootData(t *testing.T) {
 			return "boot-value", nil
 		},
 		func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
-			return h.Main(h.TestID("val"), h.BindText(data.Get))
+			return h.Main(h.TestID("val"), h.Text(data.Get))
 		},
 	))
 	a := app.New(mux, app.WithBuildHash("bugfix-hydration-loader"))
@@ -42,7 +42,7 @@ func TestBugfixHydrationReusesLoaderBootData(t *testing.T) {
 func TestBugfixHydrationUsesBootLocale(t *testing.T) {
 	mux := router.New()
 	mux.Handle("/{locale}/p", func(ctx context.Context, _ *router.Context) h.Node {
-		return h.Span(h.TestID("loc"), h.BindText(i18n.Locale(ctx).Get))
+		return h.Span(h.TestID("loc"), h.Text(i18n.Locale(ctx)))
 	})
 	a := app.New(mux, app.WithBuildHash("bugfix-hydration-locale"), app.WithI18n(i18n.Config{
 		DefaultLocale: "en",
@@ -103,7 +103,7 @@ func TestBugfixHydrationForPreservesUnchangedRows(t *testing.T) {
 					el.SetData("instance", strconv.Itoa(inst))
 				}),
 				h.OnUnmount(func(*h.ElRef) { unmounts++ }),
-				h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+				h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 			)
 		}))
 	})
@@ -241,7 +241,7 @@ func TestBugfixForKeepsRowForChangedItem(t *testing.T) {
 				return h.Ul(h.For(list, func(_ context.Context, item rx.Read[bugfixHydrationItem], _ rx.Read[int]) h.Node {
 					return h.Li(
 						h.Span(h.TestID("static"), h.T(item.Peek().Label)),
-						h.Span(h.TestID("bound"), h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label })),
+						h.Span(h.TestID("bound"), h.Text(func(tr *rx.Track) string { return item.Get(tr).Label })),
 					)
 				}))
 			}

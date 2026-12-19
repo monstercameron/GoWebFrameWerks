@@ -9,6 +9,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage/idb"
 )
@@ -226,7 +227,7 @@ func TestCoverHLCOrderingSkewAndConflictResolution(t *testing.T) {
 func TestCoverEngineGuardsCodecsAndTombstones(t *testing.T) {
 	t.Run("nil_engine_and_enum_strings", func(t *testing.T) {
 		var nilEng *Engine[string]
-		if nilEng.List() != nil || nilEng.Status() != nil || nilEng.PendingCount() != nil || nilEng.Err() != nil || nilEng.Cursor() != 0 {
+		if nilEng.List() != nil || nilEng.Status(rx.Untracked()) != StatusIdle || nilEng.PendingCount(rx.Untracked()) != 0 || nilEng.Err(rx.Untracked()) != nil || nilEng.Cursor() != 0 {
 			t.Fatal("nil Engine getters must return zero values")
 		}
 		nilEng.Close()
@@ -357,10 +358,10 @@ func TestCoverEngineGuardsCodecsAndTombstones(t *testing.T) {
 		if err := eng.SyncNow(ctx); err != nil {
 			t.Fatalf("SyncNow failed: %v", err)
 		}
-		if _, ok := eng.List().PeekKey("keep"); !ok {
+		if _, ok := eng.List().Peek("keep"); !ok {
 			t.Fatal("remote tombstone wiped pending local put")
 		}
-		if _, ok := eng.List().PeekKey("gone"); ok {
+		if _, ok := eng.List().Peek("gone"); ok {
 			t.Fatal("remote upsert resurrected pending local delete")
 		}
 		if st := eng.statusForError(errors.New("net down")); st != StatusOffline {
@@ -372,8 +373,8 @@ func TestCoverEngineGuardsCodecsAndTombstones(t *testing.T) {
 func TestCoverCollectionLeaderPresenceAndSyncedListEdges(t *testing.T) {
 	t.Run("collection_nil_and_leader_presence_helpers", func(t *testing.T) {
 		var nilCol *Collection[string]
-		if nilCol.List() != nil || nilCol.Status() != nil || nilCol.PendingCount() != nil ||
-			nilCol.IsLeader() != nil || nilCol.Err() != nil || nilCol.Presence() != nil ||
+		if nilCol.List() != nil || nilCol.Status(rx.Untracked()) != StatusIdle || nilCol.PendingCount(rx.Untracked()) != 0 ||
+			nilCol.IsLeader(rx.Untracked()) || nilCol.Err(rx.Untracked()) != nil || nilCol.Presence(rx.Untracked()) != nil ||
 			nilCol.Cursor() != 0 || nilCol.PeerID() != "" {
 			t.Fatal("nil Collection getters must return zero values")
 		}
@@ -454,10 +455,10 @@ func TestCoverCollectionLeaderPresenceAndSyncedListEdges(t *testing.T) {
 		t.Cleanup(colA.Close)
 		t.Cleanup(colB.Close)
 
-		if !colA.IsLeader().Peek() || colB.IsLeader().Peek() {
-			t.Fatalf("expected peer-a leader and peer-b follower; got %v/%v", colA.IsLeader().Peek(), colB.IsLeader().Peek())
+		if !colA.IsLeader(rx.Untracked()) || colB.IsLeader(rx.Untracked()) {
+			t.Fatalf("expected peer-a leader and peer-b follower; got %v/%v", colA.IsLeader(rx.Untracked()), colB.IsLeader(rx.Untracked()))
 		}
-		if colA.PeerID() != "peer-a" || colA.Status().Peek() != StatusIdle || colA.Err().Peek() != nil {
+		if colA.PeerID() != "peer-a" || colA.Status(rx.Untracked()) != StatusIdle || colA.Err(rx.Untracked()) != nil {
 			t.Fatal("unexpected initial colA state")
 		}
 
@@ -472,25 +473,25 @@ func TestCoverCollectionLeaderPresenceAndSyncedListEdges(t *testing.T) {
 		// Presence set, stale ignored, clear, and resign handover.
 		colA.SetPresence("", "d1", "editing")
 		colB.handlePresenceSet("peer-a", "d1", "stale", "1")
-		if ps := colB.Presence().Peek(); len(ps) != 1 || ps[0].Status != "editing" {
+		if ps := colB.Presence(rx.Untracked()); len(ps) != 1 || ps[0].Status != "editing" {
 			t.Fatalf("stale presence overwrote state: %+v", ps)
 		}
 		colA.ClearPresence("")
-		if ps := colB.Presence().Peek(); len(ps) != 0 {
+		if ps := colB.Presence(rx.Untracked()); len(ps) != 0 {
 			t.Fatalf("expected empty presence after ClearPresence, got %+v", ps)
 		}
 
 		// Closing leader hands leadership to follower.
 		colA.Close()
-		if !colB.IsLeader().Peek() {
+		if !colB.IsLeader(rx.Untracked()) {
 			t.Fatal("expected peer-b to take leadership after peer-a closed")
 		}
 	})
 
 	t.Run("synced_list_nil_guards_codecs_and_errors", func(t *testing.T) {
 		var nilSL *SyncedList[string, string]
-		if nilSL.List() != nil || nilSL.Ready() != nil || nilSL.Err() != nil {
-			t.Fatal("nil SyncedList getters must return nil")
+		if nilSL.List() != nil || nilSL.IsReady(rx.Untracked()) || nilSL.Err(rx.Untracked()) != nil {
+			t.Fatal("nil SyncedList reads must return zero values")
 		}
 		if !errors.Is(nilSL.Put(context.Background(), "x"), ErrClosed) ||
 			!errors.Is(nilSL.PutMany(context.Background(), []string{"x"}), ErrClosed) ||
@@ -687,7 +688,7 @@ func TestCoverRemainingSyncCollectionAndSyncedListPaths(t *testing.T) {
 
 		// Decode errors surface on sl.Err().
 		sl.onMessage(encodeFields("SL:put", "other", "short"))
-		if sl.Err().Peek() == nil {
+		if sl.Err(rx.Untracked()) == nil {
 			t.Fatal("expected decode error for SL:put")
 		}
 		sl.onMessage(encodeFields("SL:putm", "other", "short"))
@@ -701,7 +702,7 @@ func TestCoverRemainingSyncCollectionAndSyncedListPaths(t *testing.T) {
 			t.Fatalf("encode 10: %v", err)
 		}
 		sl.onMessage(encodeFields("SL:put", "other", string(raw10)))
-		if _, ok := sl.List().PeekKey(10); !ok {
+		if _, ok := sl.List().Peek(10); !ok {
 			t.Fatal("expected key 10 after valid SL:put")
 		}
 		// Valid remote replace swaps contents.
@@ -787,19 +788,19 @@ func TestCoverRemainingSyncCollectionAndSyncedListPaths(t *testing.T) {
 
 		// Sync error decoding (non-offline custom error).
 		col.handleSyncErr("3", "custom remote err")
-		if col.Status().Peek() != StatusError || col.Err().Peek() == nil || col.Err().Peek().Error() != "custom remote err" {
-			t.Fatalf("handleSyncErr got status=%v err=%v", col.Status().Peek(), col.Err().Peek())
+		if col.Status(rx.Untracked()) != StatusError || col.Err(rx.Untracked()) == nil || col.Err(rx.Untracked()).Error() != "custom remote err" {
+			t.Fatalf("handleSyncErr got status=%v err=%v", col.Status(rx.Untracked()), col.Err(rx.Untracked()))
 		}
 
 		// Leader tie-break: higher PeerID ("peer-z") yields to lower PeerID ("peer-a").
 		col.handleLeaderFields([]string{"L:hello", "peer-a"})
 		col.handleLeaderFields([]string{"L:leader", "peer-a"})
-		if col.IsLeader().Peek() {
+		if col.IsLeader(rx.Untracked()) {
 			t.Fatal("peer-z should have yielded leadership to peer-a")
 		}
 		// Resign from unrelated peer is ignored.
 		col.handleLeaderFields([]string{"L:resign", "peer-m"})
-		if col.IsLeader().Peek() {
+		if col.IsLeader(rx.Untracked()) {
 			t.Fatal("resign from non-leader should not promote peer-z")
 		}
 		// Peer put/delete with empty ID ignored.
@@ -850,8 +851,8 @@ func TestCoverRemainingSyncCollectionAndSyncedListPaths(t *testing.T) {
 		if err := eng.SyncNow(ctx); err == nil {
 			t.Fatal("expected push error")
 		}
-		if eng.PendingCount().Peek() != 2 || eng.Status().Peek() != StatusError {
-			t.Fatalf("expected 2 pending and StatusError, got %d / %v", eng.PendingCount().Peek(), eng.Status().Peek())
+		if eng.PendingCount(rx.Untracked()) != 2 || eng.Status(rx.Untracked()) != StatusError {
+			t.Fatalf("expected 2 pending and StatusError, got %d / %v", eng.PendingCount(rx.Untracked()), eng.Status(rx.Untracked()))
 		}
 		eng.Close()
 		eng.onPeerMessage() // closed no-op

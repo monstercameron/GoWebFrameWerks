@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.20",
+  "currentVersion": "1.6.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -1583,6 +1583,2016 @@
       "renamed": [],
       "breaking": [],
       "migrationHints": []
+    },
+    {
+      "version": "1.6.0",
+      "date": "2026-12-19",
+      "summary": "BREAKING on the v1 line: one naming scheme for the whole exported surface. About 270 functions and methods renamed or re-shaped (read-only state is a tracked read, writable state is a ...Signal accessor, Is/Has/Can return bool, sources are rx.Getter, plain values before callbacks, widget parts named for the part) and the old spellings removed. docs/api-naming.md holds the rules and both rename tables; internal/apinames enforces them with no exceptions.",
+      "added": [
+        {
+          "package": "rx",
+          "symbol": "View",
+          "kind": "func",
+          "summary": "Uncached projection of a getter: rx.View(g, fn)."
+        },
+        {
+          "package": "rx",
+          "symbol": "Eq",
+          "kind": "func",
+          "summary": "Getter[bool] that reports whether a getter equals a value."
+        },
+        {
+          "package": "rx",
+          "symbol": "Choose",
+          "kind": "func",
+          "summary": "Getter that picks one of two values by a condition getter."
+        },
+        {
+          "package": "rx",
+          "symbol": "At",
+          "kind": "func",
+          "summary": "Binds the argument of a tracked read: rx.At(rc.PathValue, \"id\")."
+        },
+        {
+          "package": "rx",
+          "symbol": "Integer",
+          "kind": "type",
+          "summary": "Constraint for every integer type, used by h.TextInt."
+        },
+        {
+          "package": "rx",
+          "symbol": "Resource.IsReady",
+          "kind": "method",
+          "summary": "Tracked read reporting whether the resource holds a value."
+        },
+        {
+          "package": "rx",
+          "symbol": "History.Get",
+          "kind": "method",
+          "summary": "Tracked read of the current value; *History[T] satisfies rx.Read[T]."
+        },
+        {
+          "package": "rx",
+          "symbol": "TransitionPending",
+          "kind": "func",
+          "summary": "Getter for the pending state of the transition scope in ctx (was rx.IsPending)."
+        },
+        {
+          "package": "rx",
+          "symbol": "Store.IsNil, FieldSignal.IsNil, KeyedFieldSignal.IsNil",
+          "kind": "method",
+          "summary": "Report a nil receiver so a binder treats a typed nil writable as no binding."
+        },
+        {
+          "package": "i18n",
+          "symbol": "WithLocaleSignal",
+          "kind": "func",
+          "summary": "Binds a caller-owned locale signal on ctx."
+        },
+        {
+          "package": "h",
+          "symbol": "TextInt",
+          "kind": "func",
+          "summary": "Reactive integer text for any integer type (was BindInt, int only)."
+        },
+        {
+          "package": "h",
+          "symbol": "ForValues",
+          "kind": "func",
+          "summary": "Renders a plain reactive slice without keys (was Each)."
+        },
+        {
+          "package": "router",
+          "symbol": "Context.NavTiming",
+          "kind": "method",
+          "summary": "Tracked read of the last navigation timing (was router.LastNavTiming)."
+        },
+        {
+          "package": "router",
+          "symbol": "Context.PeekPathValue, Context.PeekQuery",
+          "kind": "method",
+          "summary": "Untracked route parameter and query reads; PathValue(t, k) and Query(t, k) are the tracked reads."
+        },
+        {
+          "package": "a11y",
+          "symbol": "IsOpen",
+          "kind": "method",
+          "summary": "IsOpen(t) on Combobox, ContextMenu, DatePicker, Dialog, Drawer, Menu and Tooltip."
+        },
+        {
+          "package": "a11y",
+          "symbol": "Tooltip.Toggle, Combobox.Show, Combobox.Close, Combobox.Toggle",
+          "kind": "method",
+          "summary": "Every widget that opens has Show, Close and Toggle."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [
+        {
+          "package": "rx",
+          "from": "rx.(Selector).Is",
+          "to": "rx.(Selector).IsSelected",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(Selector).Peek",
+          "to": "rx.(Selector).PeekSelected",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(History).CanUndo",
+          "to": "rx.(History).CanUndo",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.CanUndo(t) instead of x.CanUndo()(t); pass the method value x.CanUndo where a getter is needed."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(History).CanRedo",
+          "to": "rx.(History).CanRedo",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.CanRedo(t) instead of x.CanRedo()(t); pass the method value x.CanRedo where a getter is needed."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(CommandHistory).CanUndo",
+          "to": "rx.(CommandHistory).CanUndo",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.CanUndo(t) instead of x.CanUndo()(t); pass the method value x.CanUndo where a getter is needed."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(CommandHistory).CanRedo",
+          "to": "rx.(CommandHistory).CanRedo",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.CanRedo(t) instead of x.CanRedo()(t); pass the method value x.CanRedo where a getter is needed."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(CommandHistory).HasUndo",
+          "to": "rx.(CommandHistory).CanUndo",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(CommandHistory).HasRedo",
+          "to": "rx.(CommandHistory).CanRedo",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(History).Get",
+          "to": "rx.(History).Peek",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(Action).Pending",
+          "to": "rx.(Action).IsPending",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AsyncMemo).Loading",
+          "to": "rx.(AsyncMemo).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AsyncMemo).PendingInitial",
+          "to": "rx.(AsyncMemo).IsPendingInitial",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AsyncMemo).Ready",
+          "to": "rx.(AsyncMemo).IsReady",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AsyncTaskController).Loading",
+          "to": "rx.(AsyncTaskController).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(OptimisticValue).Pending",
+          "to": "rx.(OptimisticValue).IsPending",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(Resource).Loading",
+          "to": "rx.(Resource).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(SuspenseBoundary).Pending",
+          "to": "rx.(SuspenseBoundary).IsPending",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AutoSaveController).Dirty",
+          "to": "rx.(AutoSaveController).IsDirty",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsDirty(t) instead of x.Dirty()(t); pass the method value x.IsDirty where a getter is needed."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(TransitionController).IsPending",
+          "to": "rx.(TransitionController).IsPending",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: x.IsPending(t) instead of x.IsPending().Get(t)."
+        },
+        {
+          "package": "rx",
+          "from": "rx.IsPending",
+          "to": "rx.TransitionPending",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(KeyedList).Insert",
+          "to": "rx.(KeyedList).InsertAt",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(KeyedList).RemoveByKey",
+          "to": "rx.(KeyedList).RemoveKey",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(KeyedList).UpdateByKey",
+          "to": "rx.(KeyedList).UpdateKey",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(Resource).Value",
+          "to": "rx.(Resource).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "rx",
+          "from": "rx.MapRead",
+          "to": "rx.View",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Pass the source as a getter: rx.View(src.Get, ...) instead of rx.MapRead(src, ...)."
+        },
+        {
+          "package": "rx",
+          "from": "rx.MapGetter",
+          "to": "rx.View",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(FormHandle).Pending",
+          "to": "rpc.(FormHandle).IsPending",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(FormHandle).Submitted",
+          "to": "rpc.(FormHandle).IsSubmitted",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(LiveQueryHandle).Connected",
+          "to": "rpc.(LiveQueryHandle).IsConnected",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(LiveQueryHandle).Loading",
+          "to": "rpc.(LiveQueryHandle).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(QueryHandle).Loading",
+          "to": "rpc.(QueryHandle).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(QueryHandle).Ready",
+          "to": "rpc.(QueryHandle).IsReady",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(MutationHandle).Pending",
+          "to": "rpc.(MutationHandle).IsPending",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(PagedQuery).HasMore",
+          "to": "rpc.(PagedQuery).HasMore",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.HasMore(t) instead of x.HasMore()(t); pass the method value x.HasMore where a getter is needed."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(PagedQuery).Loading",
+          "to": "rpc.(PagedQuery).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsLoading(t) instead of x.Loading()(t); pass the method value x.IsLoading where a getter is needed."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(PagedQuery).LoadingMore",
+          "to": "rpc.(PagedQuery).IsLoadingMore",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsLoadingMore(t) instead of x.LoadingMore()(t); pass the method value x.IsLoadingMore where a getter is needed."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(PagedQuery).Error",
+          "to": "rpc.(PagedQuery).Err",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.Err(t) instead of x.Error()(t); pass the method value x.Err where a getter is needed."
+        },
+        {
+          "package": "router",
+          "from": "router.(Context).Navigating",
+          "to": "router.(Context).IsNavigating",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "router",
+          "from": "router.IsActive",
+          "to": "router.Active",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Stepper).Completed",
+          "to": "a11y.(Stepper).IsCompleted",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The track is now the first parameter: x.IsCompleted(t, arg) instead of x.Completed(arg, t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(TreeView).Expanded",
+          "to": "a11y.(TreeView).IsExpanded",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The track is now the first parameter: x.IsExpanded(t, arg) instead of x.Expanded(arg, t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(TreeView).Selected",
+          "to": "a11y.(TreeView).IsSelected",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The track is now the first parameter: x.IsSelected(t, arg) instead of x.Selected(arg, t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menubar).AnyOpen",
+          "to": "a11y.(Menubar).IsAnyOpen",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ContextMenu).Open",
+          "to": "a11y.(ContextMenu).IsOpen",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsOpen(t) instead of x.Open()(t); pass the method value x.IsOpen where a getter is needed."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).Open",
+          "to": "a11y.(DatePicker).IsOpen",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsOpen(t) instead of x.Open()(t); pass the method value x.IsOpen where a getter is needed."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Accordion).IsOpen",
+          "to": "a11y.(Accordion).IsExpanded",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track first: x.IsExpanded(t, arg) instead of x.IsOpen(arg)(t); use rx.At(x.IsExpanded, arg) where a getter is needed."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Accordion).Open",
+          "to": "a11y.(Accordion).Expand",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Accordion).Close",
+          "to": "a11y.(Accordion).Collapse",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tooltip).Hide",
+          "to": "a11y.(Tooltip).Close",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).OpenPopup",
+          "to": "a11y.(DatePicker).Show",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Accordion).PanelItem",
+          "to": "a11y.(Accordion).Panel",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Accordion).TriggerItem",
+          "to": "a11y.(Accordion).Trigger",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ChipList).ChipAttrs",
+          "to": "a11y.(ChipList).Chip",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ChipList).InputAttrs",
+          "to": "a11y.(ChipList).Input",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ChipList).RemoveBtnAttrs",
+          "to": "a11y.(ChipList).RemoveButton",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ContextMenu).ItemAttrs",
+          "to": "a11y.(ContextMenu).Item",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ContextMenu).MenuItem",
+          "to": "a11y.(ContextMenu).List",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ContextMenu).TriggerItem",
+          "to": "a11y.(ContextMenu).Trigger",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).CellItem",
+          "to": "a11y.(DatePicker).Cell",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).DialogItem",
+          "to": "a11y.(DatePicker).Dialog",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).GridItem",
+          "to": "a11y.(DatePicker).Grid",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).TriggerItem",
+          "to": "a11y.(DatePicker).Trigger",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(SortableList).ListItem",
+          "to": "a11y.(SortableList).List",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(SortableList).RowItem",
+          "to": "a11y.(SortableList).Row",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Stepper).StepItem",
+          "to": "a11y.(Stepper).Step",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ToastManager).RegionItem",
+          "to": "a11y.(ToastManager).Region",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ToastManager).ToastItemAttrs",
+          "to": "a11y.(ToastManager).Toast",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "anim",
+          "from": "anim.(SpringSignal).Settled",
+          "to": "anim.(SpringSignal).IsSettled",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "anim",
+          "from": "anim.(DragSpring).Dragging",
+          "to": "anim.(DragSpring).IsDragging",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsDragging(t) instead of x.Dragging()(t); pass the method value x.IsDragging where a getter is needed."
+        },
+        {
+          "package": "anim",
+          "from": "anim.(DragSpring).Settled",
+          "to": "anim.(DragSpring).IsSettled",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsSettled(t) instead of x.Settled()(t); pass the method value x.IsSettled where a getter is needed."
+        },
+        {
+          "package": "i18n",
+          "from": "i18n.(LazyCatalog).Loading",
+          "to": "i18n.(LazyCatalog).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsLoading(t) instead of x.Loading()(t); pass the method value x.IsLoading where a getter is needed."
+        },
+        {
+          "package": "parallel",
+          "from": "parallel.(Pool).FallbackSignal",
+          "to": "parallel.(Pool).IsFallback",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsFallback(t) instead of x.FallbackSignal()(t); pass the method value x.IsFallback where a getter is needed."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(Form).Valid",
+          "to": "validate.(Form).IsValid",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(Form).Validating",
+          "to": "validate.(Form).IsValidating",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track first: x.IsValidating(t, arg) instead of x.Validating(arg)(t); use rx.At(x.IsValidating, arg) where a getter is needed."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(Form).AnyValidating",
+          "to": "validate.(Form).IsAnyValidating",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsAnyValidating(t) instead of x.AnyValidating()(t); pass the method value x.IsAnyValidating where a getter is needed."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(AsyncValidator).Validating",
+          "to": "validate.(AsyncValidator).IsValidating",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track first: x.IsValidating(t, arg) instead of x.Validating(arg)(t); use rx.At(x.IsValidating, arg) where a getter is needed."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(AsyncValidator).AnyValidating",
+          "to": "validate.(AsyncValidator).IsAnyValidating",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsAnyValidating(t) instead of x.AnyValidating()(t); pass the method value x.IsAnyValidating where a getter is needed."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(FieldArray).Valid",
+          "to": "validate.(FieldArray).IsValid",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsValid(t) instead of x.Valid()(t); pass the method value x.IsValid where a getter is needed."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(TypedForm).Dirty",
+          "to": "validate.(TypedForm).IsDirty",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: x.IsDirty(t) instead of x.Dirty().Get(t)."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(TypedForm).Submitting",
+          "to": "validate.(TypedForm).IsSubmitting",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: x.IsSubmitting(t) instead of x.Submitting().Get(t)."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(TypedForm).Valid",
+          "to": "validate.(TypedForm).IsValid",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: x.IsValid(t) instead of x.Valid().Get(t)."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).SortDesc",
+          "to": "virtual.(DataGrid).IsSortDesc",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method now takes the track: write x.IsSortDesc(t) instead of x.SortDesc()(t); pass the method value x.IsSortDesc where a getter is needed."
+        },
+        {
+          "package": "h",
+          "from": "h.BindText",
+          "to": "h.Text",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "h",
+          "from": "h.BindInt",
+          "to": "h.TextInt",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "h",
+          "from": "h.Show",
+          "to": "h.If",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "h",
+          "from": "h.TextOf",
+          "to": "h.Text",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Pass the source as a getter: h.Text(src.Get, ...) instead of h.TextOf(src, ...)."
+        },
+        {
+          "package": "h",
+          "from": "h.IntOf",
+          "to": "h.TextInt",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Pass the source as a getter: h.TextInt(src.Get, ...) instead of h.IntOf(src, ...)."
+        },
+        {
+          "package": "h",
+          "from": "h.ShowSignal",
+          "to": "h.If",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Pass the source as a getter: h.If(src.Get, ...) instead of h.ShowSignal(src, ...)."
+        },
+        {
+          "package": "h",
+          "from": "h.KeySignal",
+          "to": "h.Key",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Pass the source as a getter: h.Key(src.Get, ...) instead of h.KeySignal(src, ...)."
+        },
+        {
+          "package": "h",
+          "from": "h.TextMap",
+          "to": "h.Text",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Write h.Text(rx.View(src.Get, fn))."
+        },
+        {
+          "package": "h",
+          "from": "h.FieldText",
+          "to": "h.Text",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Write h.Text(rx.View(src.Get, fn))."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(History).Current",
+          "to": "rx.(History).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Get(t, args...). Pass the method value, or rx.At(x.Get, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AutoSaveController).Err",
+          "to": "rx.(AutoSaveController).Err",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Err(t, args...). Pass the method value, or rx.At(x.Err, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AutoSaveController).SavedAt",
+          "to": "rx.(AutoSaveController).SavedAt",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.SavedAt(t, args...). Pass the method value, or rx.At(x.SavedAt, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AutoSaveController).Status",
+          "to": "rx.(AutoSaveController).Status",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Status(t, args...). Pass the method value, or rx.At(x.Status, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(Resource).Ready",
+          "to": "rx.(Resource).Data",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(Resource).Peek",
+          "to": "rx.(Resource).PeekData",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AsyncMemo).Get",
+          "to": "rx.(AsyncMemo).Result",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AsyncMemo).Value",
+          "to": "rx.(AsyncMemo).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(AsyncTaskController).Value",
+          "to": "rx.(AsyncTaskController).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(Action).Value",
+          "to": "rx.(Action).Data",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(PersistBag).GetRaw",
+          "to": "rx.(PersistBag).Raw",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(KeyedList).GetKey",
+          "to": "rx.(KeyedList).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(KeyedList).PeekKey",
+          "to": "rx.(KeyedList).Peek",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rx",
+          "from": "rx.(KeyedList).Set",
+          "to": "rx.(KeyedList).SetAt",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(PagedQuery).Pages",
+          "to": "rpc.(PagedQuery).Pages",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Pages(t, args...). Pass the method value, or rx.At(x.Pages, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "router",
+          "from": "router.(Context).PathValue",
+          "to": "router.(Context).PeekPathValue",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "router",
+          "from": "router.(Context).Query",
+          "to": "router.(Context).PeekQuery",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "router",
+          "from": "router.(Context).PathValueSignal",
+          "to": "router.(Context).PathValue",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.PathValue(t, args...). Pass the method value, or rx.At(x.PathValue, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "router",
+          "from": "router.(Context).QuerySignal",
+          "to": "router.(Context).Query",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Query(t, args...). Pass the method value, or rx.At(x.Query, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "router",
+          "from": "router.(Context).QueryAllSignal",
+          "to": "router.(Context).QueryAll",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.QueryAll(t, args...). Pass the method value, or rx.At(x.QueryAll, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "i18n",
+          "from": "i18n.(LazyCatalog).Error",
+          "to": "i18n.(LazyCatalog).Err",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Err(t, args...). Pass the method value, or rx.At(x.Err, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "i18n",
+          "from": "i18n.(LazyCatalog).Locale",
+          "to": "i18n.(LazyCatalog).Locale",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Locale(t, args...). Pass the method value, or rx.At(x.Locale, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "anim",
+          "from": "anim.(DragSpring).Position",
+          "to": "anim.(DragSpring).Position",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Position(t, args...). Pass the method value, or rx.At(x.Position, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "anim",
+          "from": "anim.(DragSpring).Velocity",
+          "to": "anim.(DragSpring).Velocity",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Velocity(t, args...). Pass the method value, or rx.At(x.Velocity, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "anim",
+          "from": "anim.(ScrollTimeline).Progress",
+          "to": "anim.(ScrollTimeline).Progress",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Progress(t, args...). Pass the method value, or rx.At(x.Progress, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(StringFieldAdapter).Error",
+          "to": "validate.(StringFieldAdapter).Error",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Error(t, args...). Pass the method value, or rx.At(x.Error, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(StringFieldAdapter).Touched",
+          "to": "validate.(StringFieldAdapter).IsTouched",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsTouched(t, args...). Pass the method value, or rx.At(x.IsTouched, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(TypedField).Error",
+          "to": "validate.(TypedField).Error",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Error(t, args...). Pass the method value, or rx.At(x.Error, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(TypedField).Touched",
+          "to": "validate.(TypedField).IsTouched",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsTouched(t, args...). Pass the method value, or rx.At(x.IsTouched, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(Form).FieldError",
+          "to": "validate.(Form).FieldError",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.FieldError(t, args...). Pass the method value, or rx.At(x.FieldError, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(Form).FieldTouched",
+          "to": "validate.(Form).IsFieldTouched",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsFieldTouched(t, args...). Pass the method value, or rx.At(x.IsFieldTouched, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(Form).FieldValue",
+          "to": "validate.(Form).FieldValue",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.FieldValue(t, args...). Pass the method value, or rx.At(x.FieldValue, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(TypedForm).SubmitError",
+          "to": "validate.(TypedForm).SubmitError",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.SubmitError(t, args...). Pass the method value, or rx.At(x.SubmitError, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(FieldArray).Errors",
+          "to": "validate.(FieldArray).Errors",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Errors(t, args...). Pass the method value, or rx.At(x.Errors, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(FieldArray).ItemError",
+          "to": "validate.(FieldArray).ItemError",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.ItemError(t, args...). Pass the method value, or rx.At(x.ItemError, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(FieldArray).Items",
+          "to": "validate.(FieldArray).Items",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Items(t, args...). Pass the method value, or rx.At(x.Items, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(FieldArray).Len",
+          "to": "validate.(FieldArray).Len",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Len(t, args...). Pass the method value, or rx.At(x.Len, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(AsyncValidator).FieldError",
+          "to": "validate.(AsyncValidator).FieldError",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.FieldError(t, args...). Pass the method value, or rx.At(x.FieldError, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).ColumnWidth",
+          "to": "virtual.(DataGrid).ColumnWidth",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.ColumnWidth(t, args...). Pass the method value, or rx.At(x.ColumnWidth, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).Selected",
+          "to": "virtual.(DataGrid).Selected",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Selected(t, args...). Pass the method value, or rx.At(x.Selected, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).SortColumn",
+          "to": "virtual.(DataGrid).SortColumn",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.SortColumn(t, args...). Pass the method value, or rx.At(x.SortColumn, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).TotalWidth",
+          "to": "virtual.(DataGrid).TotalWidth",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.TotalWidth(t, args...). Pass the method value, or rx.At(x.TotalWidth, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).VisibleRows",
+          "to": "virtual.(DataGrid).VisibleRows",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.VisibleRows(t, args...). Pass the method value, or rx.At(x.VisibleRows, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(Grid).Window",
+          "to": "virtual.(Grid).Window",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Window(t, args...). Pass the method value, or rx.At(x.Window, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(TableSort).State",
+          "to": "virtual.(TableSort).State",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.State(t, args...). Pass the method value, or rx.At(x.State, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Accordion).FocusedIndex",
+          "to": "a11y.(Accordion).FocusedIndex",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.FocusedIndex(t, args...). Pass the method value, or rx.At(x.FocusedIndex, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ContextMenu).ActiveIndex",
+          "to": "a11y.(ContextMenu).ActiveIndex",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.ActiveIndex(t, args...). Pass the method value, or rx.At(x.ActiveIndex, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ContextMenu).Position",
+          "to": "a11y.(ContextMenu).Position",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Position(t, args...). Pass the method value, or rx.At(x.Position, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).Focused",
+          "to": "a11y.(DatePicker).Focused",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Focused(t, args...). Pass the method value, or rx.At(x.Focused, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).MonthGrid",
+          "to": "a11y.(DatePicker).MonthGrid",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.MonthGrid(t, args...). Pass the method value, or rx.At(x.MonthGrid, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).Selected",
+          "to": "a11y.(DatePicker).Selected",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Selected(t, args...). Pass the method value, or rx.At(x.Selected, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(DatePicker).ViewMonth",
+          "to": "a11y.(DatePicker).ViewMonth",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.ViewMonth(t, args...). Pass the method value, or rx.At(x.ViewMonth, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(PositionedOverlay).Placement",
+          "to": "a11y.(PositionedOverlay).Placement",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Placement(t, args...). Pass the method value, or rx.At(x.Placement, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(PositionedOverlay).X",
+          "to": "a11y.(PositionedOverlay).X",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.X(t, args...). Pass the method value, or rx.At(x.X, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(PositionedOverlay).Y",
+          "to": "a11y.(PositionedOverlay).Y",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Y(t, args...). Pass the method value, or rx.At(x.Y, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(SortableList).FocusedIndex",
+          "to": "a11y.(SortableList).FocusedIndex",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.FocusedIndex(t, args...). Pass the method value, or rx.At(x.FocusedIndex, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(SortableList).GrabbedIndex",
+          "to": "a11y.(SortableList).GrabbedIndex",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.GrabbedIndex(t, args...). Pass the method value, or rx.At(x.GrabbedIndex, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ToastManager).Items",
+          "to": "a11y.(ToastManager).Items",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Items(t, args...). Pass the method value, or rx.At(x.Items, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).Filtered",
+          "to": "a11y.(Combobox).Filtered",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Filtered(t, args...). Pass the method value, or rx.At(x.Filtered, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ChipList).Chips",
+          "to": "a11y.(ChipList).ChipsSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ChipsSignal(); the tracked read is x.Chips(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).ActiveIndex",
+          "to": "a11y.(Combobox).ActiveIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ActiveIndexSignal(); the tracked read is x.ActiveIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).Open",
+          "to": "a11y.(Combobox).OpenSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.OpenSignal(); the tracked read is x.IsOpen(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).Query",
+          "to": "a11y.(Combobox).QuerySignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.QuerySignal(); the tracked read is x.Query(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).Selected",
+          "to": "a11y.(Combobox).SelectedSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.SelectedSignal(); the tracked read is x.Selected(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Dialog).Open",
+          "to": "a11y.(Dialog).OpenSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.OpenSignal(); the tracked read is x.IsOpen(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Drawer).Open",
+          "to": "a11y.(Drawer).OpenSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.OpenSignal(); the tracked read is x.IsOpen(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Listbox).FocusedIndex",
+          "to": "a11y.(Listbox).FocusedIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.FocusedIndexSignal(); the tracked read is x.FocusedIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Listbox).Selected",
+          "to": "a11y.(Listbox).SelectedSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.SelectedSignal(); the tracked read is x.Selected(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menu).ActiveIndex",
+          "to": "a11y.(Menu).ActiveIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ActiveIndexSignal(); the tracked read is x.ActiveIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menu).Open",
+          "to": "a11y.(Menu).OpenSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.OpenSignal(); the tracked read is x.IsOpen(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menubar).ActiveMenu",
+          "to": "a11y.(Menubar).ActiveIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ActiveIndexSignal(); the tracked read is x.ActiveIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ProgressBar).Indeterminate",
+          "to": "a11y.(ProgressBar).IndeterminateSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.IndeterminateSignal(); the tracked read is x.IsIndeterminate(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ProgressBar).Value",
+          "to": "a11y.(ProgressBar).ValueSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ValueSignal(); the tracked read is x.Value(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Slider).Value",
+          "to": "a11y.(Slider).ValueSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ValueSignal(); the tracked read is x.Value(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Stepper).Active",
+          "to": "a11y.(Stepper).ActiveIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ActiveIndexSignal(); the tracked read is x.ActiveIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tabs).Active",
+          "to": "a11y.(Tabs).ActiveIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.ActiveIndexSignal(); the tracked read is x.ActiveIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tabs).Focused",
+          "to": "a11y.(Tabs).FocusedIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.FocusedIndexSignal(); the tracked read is x.FocusedIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Toolbar).FocusedIndex",
+          "to": "a11y.(Toolbar).FocusedIndexSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.FocusedIndexSignal(); the tracked read is x.FocusedIndex(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tooltip).Open",
+          "to": "a11y.(Tooltip).OpenSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.OpenSignal(); the tracked read is x.IsOpen(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(TreeView).Focused",
+          "to": "a11y.(TreeView).FocusedIDSignal",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The writable signal accessor is x.FocusedIDSignal(); the tracked read is x.FocusedID(t)."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(ContextMenu).OpenAt",
+          "to": "a11y.(ContextMenu).ShowAt",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).InputAttrs",
+          "to": "a11y.(Combobox).Input",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Input(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).ListboxAttrs",
+          "to": "a11y.(Combobox).Listbox",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Listbox(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Combobox).OptionAttrs",
+          "to": "a11y.(Combobox).Option",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Option(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Dialog).TriggerAttrs",
+          "to": "a11y.(Dialog).Trigger",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Trigger(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Dialog).DialogAttrs",
+          "to": "a11y.(Dialog).Dialog",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Dialog(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Dialog).TitleAttrs",
+          "to": "a11y.(Dialog).Title",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Title(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Dialog).DescAttrs",
+          "to": "a11y.(Dialog).Desc",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Desc(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Dialog).BackdropAttrs",
+          "to": "a11y.(Dialog).Backdrop",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Backdrop(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Listbox).ListboxAttrs",
+          "to": "a11y.(Listbox).Listbox",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Listbox(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Listbox).OptionAttrs",
+          "to": "a11y.(Listbox).Option",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Option(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menu).TriggerAttrs",
+          "to": "a11y.(Menu).Trigger",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Trigger(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menu).MenuAttrs",
+          "to": "a11y.(Menu).Menu",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Menu(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menu).ItemAttrs",
+          "to": "a11y.(Menu).Item",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Item(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Menubar).BarAttrs",
+          "to": "a11y.(Menubar).Bar",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Bar(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tabs).ListAttrs",
+          "to": "a11y.(Tabs).List",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.List(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tabs).TabAttrs",
+          "to": "a11y.(Tabs).Tab",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Tab(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tabs).PanelAttrs",
+          "to": "a11y.(Tabs).Panel",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Panel(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Toolbar).ToolbarAttrs",
+          "to": "a11y.(Toolbar).Toolbar",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Toolbar(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Toolbar).ItemAttrs",
+          "to": "a11y.(Toolbar).Item",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Item(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tooltip).TriggerAttrs",
+          "to": "a11y.(Tooltip).Trigger",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Trigger(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "a11y",
+          "from": "a11y.(Tooltip).TooltipAttrs",
+          "to": "a11y.(Tooltip).Tooltip",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Removed. Place the single item x.Tooltip(...) on the element instead of spreading the slice."
+        },
+        {
+          "package": "h",
+          "from": "h.Each",
+          "to": "h.ForValues",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "i18n",
+          "from": "i18n.(LazyCatalog).Loaded",
+          "to": "i18n.(LazyCatalog).IsLoaded",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "i18n",
+          "from": "i18n.(LazyCatalog).RouteLoaded",
+          "to": "i18n.(LazyCatalog).IsRouteLoaded",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "parallel",
+          "from": "parallel.(Pool).FallbackActive",
+          "to": "parallel.(Pool).IsFallbackActive",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "parallel",
+          "from": "parallel.(Pool).UsingWebWorkers",
+          "to": "parallel.(Pool).IsUsingWebWorkers",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).HeaderCellAttrs",
+          "to": "virtual.(DataGrid).HeaderCell",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(DataGrid).StickyHeaderAttrs",
+          "to": "virtual.(DataGrid).StickyHeader",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "virtual",
+          "from": "virtual.(TableSort).HeaderAttrs",
+          "to": "virtual.(TableSort).Header",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "rpc",
+          "from": "rpc.(FormHandle).Attrs",
+          "to": "rpc.(FormHandle).Form",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "auth",
+          "from": "auth.(SessionState).Get",
+          "to": "auth.(SessionState).Peek",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The duplicate was removed; call the canonical method."
+        },
+        {
+          "package": "auth",
+          "from": "auth.(SessionState).Track",
+          "to": "auth.(SessionState).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "auth",
+          "from": "auth.(SessionState).Authenticated",
+          "to": "auth.(SessionState).IsAuthenticated",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsAuthenticated(t, args...). Pass the method value, or rx.At(x.IsAuthenticated, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "auth",
+          "from": "auth.GetPasskey",
+          "to": "auth.RequestPasskey",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "column",
+          "from": "column.(DictCol).GetID",
+          "to": "column.(DictCol).ID",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "column",
+          "from": "column.(DictCol).GetString",
+          "to": "column.(DictCol).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "column",
+          "from": "column.(DictCol).SetString",
+          "to": "column.(DictCol).Set",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/device",
+          "from": "web/device.GetCurrentPosition",
+          "to": "web/device.CurrentPosition",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/device",
+          "from": "web/device.GetNetworkInfo",
+          "to": "web/device.Network",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/media",
+          "from": "web/media.GetUserMedia",
+          "to": "web/media.UserMedia",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/push",
+          "from": "web/push.GetSubscription",
+          "to": "web/push.Subscription",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/storage",
+          "from": "web/storage.GetCookie",
+          "to": "web/storage.Cookie",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.GetAll",
+          "to": "web/storage/idb.All",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.GetAllKeys",
+          "to": "web/storage/idb.AllKeys",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.GetRange",
+          "to": "web/storage/idb.Range",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.TxGetRange",
+          "to": "web/storage/idb.TxRange",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.TxGetByIndex",
+          "to": "web/storage/idb.TxByIndex",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/observers",
+          "from": "web/observers.(BreakpointSet).AtLeast",
+          "to": "web/observers.(BreakpointSet).IsAtLeast",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsAtLeast(t, args...). Pass the method value, or rx.At(x.IsAtLeast, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/observers",
+          "from": "web/observers.(BreakpointSet).Below",
+          "to": "web/observers.(BreakpointSet).IsBelow",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsBelow(t, args...). Pass the method value, or rx.At(x.IsBelow, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/pwa",
+          "from": "web/pwa.(InstallPrompt).CanInstall",
+          "to": "web/pwa.(InstallPrompt).CanInstall",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.CanInstall(t, args...). Pass the method value, or rx.At(x.CanInstall, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/pwa",
+          "from": "web/pwa.(Registration).UpdateAvailable",
+          "to": "web/pwa.(Registration).IsUpdateAvailable",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsUpdateAvailable(t, args...). Pass the method value, or rx.At(x.IsUpdateAvailable, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/pwa",
+          "from": "web/pwa.(MutationQueue).Paused",
+          "to": "web/pwa.(MutationQueue).IsPaused",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "web/realtime",
+          "from": "web/realtime.(LeaderElection).IsLeader",
+          "to": "web/realtime.(LeaderElection).IsLeader",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsLeader(t, args...). Pass the method value, or rx.At(x.IsLeader, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/realtime",
+          "from": "web/realtime.(LeaderElection).LeaderID",
+          "to": "web/realtime.(LeaderElection).LeaderID",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.LeaderID(t, args...). Pass the method value, or rx.At(x.LeaderID, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/realtime",
+          "from": "web/realtime.(Presence).Peers",
+          "to": "web/realtime.(Presence).Peers",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Peers(t, args...). Pass the method value, or rx.At(x.Peers, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.(KeyedCollection).Err",
+          "to": "web/storage/idb.(KeyedCollection).Err",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Err(t, args...). Pass the method value, or rx.At(x.Err, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.(KeyedCollection).Loading",
+          "to": "web/storage/idb.(KeyedCollection).IsLoading",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsLoading(t, args...). Pass the method value, or rx.At(x.IsLoading, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb",
+          "from": "web/storage/idb.(DB).VersionOutdated",
+          "to": "web/storage/idb.(DB).IsVersionOutdated",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsVersionOutdated(t, args...). Pass the method value, or rx.At(x.IsVersionOutdated, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Collection).Err",
+          "to": "web/storage/idb/sync.(Collection).Err",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Err(t, args...). Pass the method value, or rx.At(x.Err, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Collection).IsLeader",
+          "to": "web/storage/idb/sync.(Collection).IsLeader",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsLeader(t, args...). Pass the method value, or rx.At(x.IsLeader, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Collection).PendingCount",
+          "to": "web/storage/idb/sync.(Collection).PendingCount",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.PendingCount(t, args...). Pass the method value, or rx.At(x.PendingCount, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Collection).Presence",
+          "to": "web/storage/idb/sync.(Collection).Presence",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Presence(t, args...). Pass the method value, or rx.At(x.Presence, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Collection).Status",
+          "to": "web/storage/idb/sync.(Collection).Status",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Status(t, args...). Pass the method value, or rx.At(x.Status, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Engine).Err",
+          "to": "web/storage/idb/sync.(Engine).Err",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Err(t, args...). Pass the method value, or rx.At(x.Err, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Engine).PendingCount",
+          "to": "web/storage/idb/sync.(Engine).PendingCount",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.PendingCount(t, args...). Pass the method value, or rx.At(x.PendingCount, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(Engine).Status",
+          "to": "web/storage/idb/sync.(Engine).Status",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Status(t, args...). Pass the method value, or rx.At(x.Status, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(SyncedList).Err",
+          "to": "web/storage/idb/sync.(SyncedList).Err",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.Err(t, args...). Pass the method value, or rx.At(x.Err, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "from": "web/storage/idb/sync.(SyncedList).Ready",
+          "to": "web/storage/idb/sync.(SyncedList).IsReady",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The method no longer returns a handle. It takes the track first and returns the value: x.IsReady(t, args...). Pass the method value, or rx.At(x.IsReady, arg), where a getter is needed; pass rx.Untracked() for an untracked read."
+        },
+        {
+          "package": "router",
+          "from": "router.LastNavTiming",
+          "to": "router.(Context).NavTiming",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Write rc.NavTiming(t) instead of router.LastNavTiming(rc, t)."
+        },
+        {
+          "package": "h",
+          "from": "h.BindValueTo",
+          "to": "h.BindValue",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "h.BindValue takes any rx.Writable; the Signal-only form and the To suffix were removed."
+        },
+        {
+          "package": "h",
+          "from": "h.BindCheckedTo",
+          "to": "h.BindChecked",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "h.BindChecked takes any rx.Writable; the Signal-only form and the To suffix were removed."
+        },
+        {
+          "package": "h",
+          "from": "h.BindSelectTo",
+          "to": "h.BindSelect",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "h.BindSelect takes any rx.Writable; the Signal-only form and the To suffix were removed."
+        },
+        {
+          "package": "h",
+          "from": "h.BindIntValueTo",
+          "to": "h.BindIntValue",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "h.BindIntValue takes any rx.Writable; the Signal-only form and the To suffix were removed."
+        },
+        {
+          "package": "h",
+          "from": "h.BindFloatValueTo",
+          "to": "h.BindFloatValue",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "h.BindFloatValue takes any rx.Writable; the Signal-only form and the To suffix were removed."
+        },
+        {
+          "package": "h",
+          "from": "h.BindValueToWith",
+          "to": "h.BindValueFnWith",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "router",
+          "from": "router.(TypedRoute).ParamsSignal",
+          "to": "router.(TypedRoute).BindParams",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "router",
+          "from": "router.(TypedRoute).ParamsResultSignal",
+          "to": "router.(TypedRoute).BindParamsResult",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the call."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(TypedField).Value",
+          "to": "validate.(TypedField).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The field is the rx.Writable[string] itself: h.BindValue(field), field.Get(t), field.Set(s)."
+        },
+        {
+          "package": "validate",
+          "from": "validate.(StringFieldAdapter).Value",
+          "to": "validate.(StringFieldAdapter).Get",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "The adapter is the rx.Writable[string] itself: h.BindValue(adapter)."
+        },
+        {
+          "package": "web/media",
+          "from": "web/media.(Provider).GetUserMedia",
+          "to": "web/media.(Provider).UserMedia",
+          "reason": "API naming scheme (docs/api-naming.md).",
+          "migrationHint": "Rename the method on implementations of media.Provider."
+        }
+      ],
+      "breaking": [
+        {
+          "package": "rx",
+          "symbol": "AutoSave",
+          "kind": "func",
+          "summary": "Parameter order changed so plain values come before callbacks; see the rename tables in docs/api-naming.md for the new order."
+        },
+        {
+          "package": "rpc",
+          "symbol": "NewOptimisticAction",
+          "kind": "func",
+          "summary": "Parameter order changed so plain values come before callbacks; see the rename tables in docs/api-naming.md for the new order."
+        },
+        {
+          "package": "rpc",
+          "symbol": "NewPagedQueryFunc",
+          "kind": "func",
+          "summary": "Parameter order changed so plain values come before callbacks; see the rename tables in docs/api-naming.md for the new order."
+        },
+        {
+          "package": "rpc",
+          "symbol": "NewRecordWireCodecWithLimit",
+          "kind": "func",
+          "summary": "Parameter order changed so plain values come before callbacks; see the rename tables in docs/api-naming.md for the new order."
+        },
+        {
+          "package": "app",
+          "symbol": "NewProxyMiddleware",
+          "kind": "func",
+          "summary": "Parameter order changed so plain values come before callbacks; see the rename tables in docs/api-naming.md for the new order."
+        },
+        {
+          "package": "virtual",
+          "symbol": "NewDataGrid",
+          "kind": "func",
+          "summary": "Parameter order changed so plain values come before callbacks; see the rename tables in docs/api-naming.md for the new order."
+        },
+        {
+          "package": "web/storage/idb",
+          "symbol": "NewVersionedCodec",
+          "kind": "func",
+          "summary": "Parameter order changed so plain values come before callbacks; see the rename tables in docs/api-naming.md for the new order."
+        },
+        {
+          "package": "rx",
+          "symbol": "Const, Deferred, DeferredEqual, TransitionPending",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "anim",
+          "symbol": "MotionPreference",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "h",
+          "symbol": "ActivityVisible",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "i18n",
+          "symbol": "Locale",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "app",
+          "symbol": "WatchMemoryPressure",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "web/device",
+          "symbol": "ObserveMotion, ObserveOrientation",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "web/pwa",
+          "symbol": "Online",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "web/observers",
+          "symbol": "ElementSize, MatchMedia, MediaQuery, ObserveIntersection, ObserveResize, PageVisibility, PrefersDark, PrefersHighContrast, ReducedMotion, ViewportSize, WindowFocused",
+          "kind": "func",
+          "summary": "Returns rx.Getter[T] instead of rx.Read[T] or *rx.Signal[T]: drop .Get at the call site and write g(rx.Untracked()) for .Peek()."
+        },
+        {
+          "package": "web/storage/idb/sync",
+          "symbol": "LeaderElection",
+          "kind": "interface",
+          "summary": "IsLeader(t *rx.Track) bool replaces IsLeader() *rx.Signal[bool]; *realtime.LeaderElection satisfies it."
+        },
+        {
+          "package": "*",
+          "symbol": "naming scheme",
+          "kind": "policy",
+          "summary": "About 270 exported functions and methods renamed or re-shaped and the old spellings removed without deprecation, on the v1 module path. One-time exception recorded in COMPATIBILITY.md; see docs/api-naming.md for both rename tables."
+        },
+        {
+          "package": "h",
+          "symbol": "DblClick, RightClick",
+          "kind": "func",
+          "summary": "Take exactly one func(); pass options to h.OnDblClick / h.OnRightClick."
+        },
+        {
+          "package": "h",
+          "symbol": "BoundField",
+          "kind": "interface",
+          "summary": "Now embeds rx.Writable[string] and declares Error(t) string, IsTouched(t) bool, MarkTouched(), ErrorID() string."
+        },
+        {
+          "package": "rx",
+          "symbol": "Optimistic, OptimisticEqual",
+          "kind": "func",
+          "summary": "The base is an rx.Getter[T]; pass sig.Get."
+        },
+        {
+          "package": "rx",
+          "symbol": "Resource.Peek",
+          "kind": "method",
+          "summary": "Returns T; the (T, bool) form is PeekData."
+        }
+      ],
+      "migrationHints": [
+        {
+          "package": "*",
+          "topic": "v1.6.0-naming",
+          "hint": "Read-only reactive state is x.Name(t): no method returns a getter. Is/Has/Can return bool and take the *rx.Track first on reactive state. Get takes the track; Peek never does. Writable state is x.NameSignal(). Parameter order is ctx, t, subject or source getter, plain values, callbacks, opts. Pass tracked reads as method values (h.If(q.IsLoading, ...)) and use rx.At, rx.View, rx.Eq and rx.Choose instead of closures."
+        },
+        {
+          "package": "cmd/fw",
+          "topic": "v1.6.0-codemod",
+          "hint": "Run fw update (rule FW-UPDATE-V16-NAMES) to rewrite the unambiguous renames; it lists the call sites it cannot decide without types, and go build ./... names any that remain."
+        }
+      ]
     }
   ]
 }

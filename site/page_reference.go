@@ -71,7 +71,7 @@ func demosIndexPage(_ context.Context, rc *router.Context) h.Node {
 }
 
 func demoDetailPage(ctx context.Context, rc *router.Context) h.Node {
-	return renderPlayground(ctx, rc, rc.PathValue("id"))
+	return renderPlayground(ctx, rc, rc.PeekPathValue("id"))
 }
 
 func renderPlayground(ctx context.Context, rc *router.Context, requestedID string) h.Node {
@@ -128,7 +128,7 @@ func studioPage(ctx context.Context, rc *router.Context) h.Node {
 		list = append(list, h.Button(tabStyle, h.Type("button"), tabs.Tab(i), h.T(s.Short)))
 		// Each sheet mounts on its first visit, then stays alive while hidden.
 		panels = append(panels, h.Div(tabs.Panel(i), tabPanelStyle,
-			h.ActivityLazy(func(t *rx.Track) bool { return tabs.Active().Get(t) == i }, s.RenderFn)))
+			h.ActivityLazy(func(t *rx.Track) bool { return tabs.ActiveIndex(t) == i }, s.RenderFn)))
 	}
 	return h.Div(
 		pageHead("The 1.3.0 studio",
@@ -221,6 +221,10 @@ const archLayers = `5|Tooling and agents|cmd/fw, devtools, testkit|Dev server wi
 const archRules = `Strict CSP by construction|No eval, no new Function, per-request nonces for SSR, and reactive styles set through CSS variables rather than inline style attributes. This site's HTML has no inline script or style.
 Sanitised by default|URLs with javascript:, vbscript: or unsafe data: schemes are blocked, on* and srcdoc attributes are dropped, and raw HTML needs a typed SafeHTML value.
 Escaped boot payloads|SSR boot data escapes <, >, &, U+2028 and U+2029. CSS values reject semicolons, braces, </style and url( with byte checks, not regular expressions.
+Reads|x.Get(t) reads and subscribes; x.Peek() reads without subscribing. Is…, Has… and Can… take the track first and return bool.
+Parameter order|ctx, t, subject, values, callbacks, opts. Pass a tracked read as a method value: h.If(q.IsLoading, spinner).
+Bound arguments|Bind one argument with rx.At(tree.IsExpanded, id). Project one field with rx.View(item.Get, fn).
+Widget parts|Named for the part alone: menu.Trigger(), tabs.Panel(i).
 No global mutable state|Each app and each SSR request owns its reactive runtime, router, RPC cache and CSS sink, so concurrent renders never share state.`
 
 func architecturePage(ctx context.Context, rc *router.Context) h.Node {
@@ -239,7 +243,7 @@ func architecturePage(ctx context.Context, rc *router.Context) h.Node {
 	return h.Div(pageStackXL,
 		pageHead("Architecture", "An acyclic stack of packages with no third-party requirements in the root go.mod. Client packages avoid reflect, regexp, fmt and net/http so the WebAssembly stays lean."),
 		specSection("Package layers", "Each layer imports only the layers below it.", h.Div(layers...)),
-		specSection("Security", "Defaults you get without configuring anything.", h.Div(tableWrapStyle, h.Table(tableStyle, h.Tbody(rules...)))),
+		specSection("Rules", "Defaults you get without configuring anything, and the naming scheme for the API.", h.Div(tableWrapStyle, h.Table(tableStyle, h.Tbody(rules...)))),
 		specSection("Split binaries", "Large apps can ship features as separate WebAssembly binaries.",
 			el("p", proseStyle, "The Scaling Workbench is its own binary at ./scale/. It runs 100,000 rows through off-thread workers, shows the Go heap and Wasm memory live, and hosts a canvas widget, without adding a byte to this site. Hovering the link prefetches it."),
 			h.Div(scaleLink(ctx, rc, btnSecondaryStyle, "Open the Scaling Workbench"))),
@@ -249,6 +253,7 @@ func architecturePage(ctx context.Context, rc *router.Context) h.Node {
 				extLink(repoURL+"/blob/main/spec.md", "Specification"),
 				extLink(repoURL+"/blob/main/docs/error-codes.md", "Error codes"),
 				extLink(repoURL+"/blob/main/llms.txt", "llms.txt"),
+				extLink(repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
 				extLink(repoURL+"/blob/main/CHANGELOG.md", "Changelog"))),
 	)
 }

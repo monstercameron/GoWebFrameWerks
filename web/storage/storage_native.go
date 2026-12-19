@@ -249,8 +249,8 @@ func ListFiles(ctx context.Context) ([]string, error) {
 	return files, nil
 }
 
-// GetCookie returns the value of the named cookie, or ErrNotFound if absent.
-func GetCookie(ctx context.Context, name string) (string, error) {
+// Cookie returns the value of the named cookie, or ErrNotFound if absent.
+func Cookie(ctx context.Context, name string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

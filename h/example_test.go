@@ -34,9 +34,9 @@ func ExampleFor() {
 	node := h.Ul(
 		h.For(items, func(_ context.Context, item rx.Read[string], idx rx.Read[int]) h.Node {
 			return h.Li(
-				h.BindInt(idx.Get),
+				h.TextInt(idx.Get),
 				h.T(": "),
-				h.BindText(item.Get),
+				h.Text(item.Get),
 			)
 		}),
 	)

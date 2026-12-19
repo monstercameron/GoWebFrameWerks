@@ -94,10 +94,10 @@ func ExampleNewSelector() {
 	active := rx.New("home")
 	isSelected := rx.NewSelector(ctx, active.Get)
 
-	fmt.Println(isSelected.Peek("home"), isSelected.Peek("settings"))
+	fmt.Println(isSelected.PeekSelected("home"), isSelected.PeekSelected("settings"))
 
 	active.Set("settings")
-	fmt.Println(isSelected.Peek("home"), isSelected.Peek("settings"))
+	fmt.Println(isSelected.PeekSelected("home"), isSelected.PeekSelected("settings"))
 	// Output:
 	// true false
 	// false true

@@ -524,7 +524,7 @@ func List[K comparable, T any](
 			if mountCtx != nil {
 				if _, ok := rx.OwnerFromContext(mountCtx); ok {
 					rx.Effect(mountCtx, func(_ context.Context, t *rx.Track) {
-						sz := sizeRead.Get(t)
+						sz := sizeRead(t)
 						if sz.Height > 0 {
 							st.viewportHeight.Set(sz.Height)
 						}

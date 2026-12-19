@@ -55,7 +55,7 @@ func buildTestApp(t *testing.T) (*app.App, *rpc.QueryDef[string, itemDTO], *rpc.
 		)
 	}, func(r *router.Mux) {
 		r.Handle("/items/{id}", func(ctx context.Context, rc *router.Context) h.Node {
-			id := rc.PathValue("id")
+			id := rc.PeekPathValue("id")
 			count := rx.New(0)
 			showNote := rx.New(true)
 			items := rx.NewKeyedList([]string{"alpha", "beta"}, func(s string) string { return s })
@@ -66,7 +66,7 @@ func buildTestApp(t *testing.T) (*app.App, *rpc.QueryDef[string, itemDTO], *rpc.
 				head.Title("Item "+id),
 				head.Meta("description", "Item detail page"),
 				h.H1(h.T("Item "+id)),
-				h.P(h.Attr("data-testid", "count"), h.BindInt(count.Get)),
+				h.P(h.Attr("data-testid", "count"), h.TextInt(count.Get)),
 				h.Button(
 					h.T("Increment"),
 					h.Click(func() {
@@ -86,7 +86,7 @@ func buildTestApp(t *testing.T) (*app.App, *rpc.QueryDef[string, itemDTO], *rpc.
 				),
 				h.Label(h.Attr("for", "email-input"), h.T("Email")),
 				h.Input(h.ID("email-input"), h.Type("text"), h.BindValue(email)),
-				h.P(h.Attr("data-testid", "email-echo"), h.BindText(email.Get)),
+				h.P(h.Attr("data-testid", "email-echo"), h.Text(email.Get)),
 				h.Ul(
 					h.For(items, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
 						return h.Li(h.T(item.Peek()))
@@ -366,7 +366,7 @@ func TestControlFlowSwitchForSuspenseErrorBoundaryPortal(t *testing.T) {
 				h.Span(h.Attr("data-testid", "sus"), h.T("Loading...")),
 				func(sctx context.Context) h.Node {
 					return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-						return h.Span(h.Attr("data-testid", "sus"), h.BindText(v.Get))
+						return h.Span(h.Attr("data-testid", "sus"), h.Text(v.Get))
 					})
 				},
 			),
@@ -523,13 +523,13 @@ func TestMocksClockAndEnvFakes(t *testing.T) {
 		t.Fatalf("SpringSignal did not advance after StepFrames: %v", spring.Peek())
 	}
 	env.Clock().Advance(2 * time.Second)
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("SpringSignal did not settle after Advance(2s), pos=%v", spring.Peek())
 	}
 
 	// ReducedMotion snaps immediately
 	env.SetReducedMotion(true)
-	if !anim.MotionPreference(env.Ctx()).Peek() {
+	if !anim.MotionPreference(env.Ctx())(rx.Untracked()) {
 		t.Fatal("expected MotionPreference == true")
 	}
 	target.Set(250.0)
@@ -540,11 +540,11 @@ func TestMocksClockAndEnvFakes(t *testing.T) {
 
 	// SetOnline
 	online := pwa.Online(env.Ctx())
-	if !online.Peek() {
+	if !online(rx.Untracked()) {
 		t.Fatal("expected initial Online == true")
 	}
 	env.SetOnline(false)
-	if online.Peek() {
+	if online(rx.Untracked()) {
 		t.Fatal("expected Online == false after SetOnline(false)")
 	}
 
@@ -675,7 +675,7 @@ func TestDOMEdgeCasesAndSelectors(t *testing.T) {
 				css.UnsafeExternalClass("card"),
 				h.Attr("data-kind", "demo"),
 				h.Ref(&ref),
-				h.BindText(txt.Get),
+				h.Text(txt.Get),
 				h.Form(
 					h.Submit(func() { submitted = true }),
 					h.Textarea(h.Attr("aria-label", "Notes"), h.Value("abc")),
@@ -822,7 +822,7 @@ func TestItemsCompositionInTestDOM(t *testing.T) {
 	dom := testkit.Mount(t, func(_ context.Context) h.Node {
 		return h.Div(
 			h.Button(composedProps, h.T("Press")),
-			h.Span(h.TestID("click-count"), h.BindInt(clicks.Get)),
+			h.Span(h.TestID("click-count"), h.TextInt(clicks.Get)),
 		)
 	})
 
@@ -863,7 +863,7 @@ func TestGlobalDocumentAndWindowEventsLifecycle(t *testing.T) {
 
 	dom := testkit.Mount(t, func(_ context.Context) h.Node {
 		return h.Div(
-			h.Span(h.TestID("doc-key"), h.BindText(lastDocKey.Get)),
+			h.Span(h.TestID("doc-key"), h.Text(lastDocKey.Get)),
 			h.If(showBranch.Get, func(_ context.Context) h.Node {
 				return h.Div(
 					h.TestID("global-host"),

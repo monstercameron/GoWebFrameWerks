@@ -324,7 +324,7 @@ func TestListWindowingAndMutations(t *testing.T) {
 		// Overscan omitted -> defaults to 5
 	}, func(_ context.Context, item rx.Read[int], idx rx.Read[int]) h.Node {
 		renderCalls++
-		return h.Div(h.BindInt(item.Get), h.T(":"), h.BindInt(idx.Get))
+		return h.Div(h.TextInt(item.Get), h.T(":"), h.TextInt(idx.Get))
 	})
 
 	tree := inspectListTree(t, node)
@@ -366,7 +366,7 @@ func TestListWindowingAndMutations(t *testing.T) {
 	if !updated {
 		t.Fatal("expected UpdateKey(0) to return true")
 	}
-	item0, ok := list.PeekKey(0)
+	item0, ok := list.Peek(0)
 	if !ok || item0 != 4242 {
 		t.Fatalf("got item0=%d ok=%v, want 4242 true", item0, ok)
 	}

@@ -121,7 +121,7 @@ func OptimisticTodoList(
 
 	opt := toggleRPC.Optimistic(rpc.OptimisticConfig[Todo, Todo]{
 		Apply: func(next Todo) func() {
-			prev, ok := todos.PeekKey(next.ID)
+			prev, ok := todos.Peek(next.ID)
 			todos.UpdateKey(next.ID, func(row *Todo) { row.Done = next.Done })
 			return func() {
 				if ok {
@@ -140,7 +140,7 @@ func OptimisticTodoList(
 	act := opt.Bind(ctx)
 
 	return h.Div(
-		h.P(h.Role("status"), h.BindText(errMsg.Get)),
+		h.P(h.Role("status"), h.Text(errMsg.Get)),
 		h.Ul(
 			h.For(todos, func(_ context.Context, item rx.Read[Todo], _ rx.Read[int]) h.Node {
 				return h.Li(
@@ -151,7 +151,7 @@ func OptimisticTodoList(
 							cur.Done = !cur.Done
 							act.Submit(cur)
 						}),
-						h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+						h.Text(func(t *rx.Track) string { return item.Get(t).Title }),
 					),
 				)
 			}),
@@ -164,7 +164,7 @@ func OptimisticTodoList(
 
 ## Recipe 3: Infinite Scroll & Cursor Pagination (`rpc.UsePagedQuery` + `observers.ObserveIntersection`)
 
-`rpc.UsePagedQuery` tracks accumulated pages, `LoadingMore()`, `HasMore()`, deduplicates concurrent `FetchNext` calls, and cancels in-flight fetches on unmount. Trigger `pq.FetchNext` from `observers.ObserveIntersection`:
+`rpc.UsePagedQuery` tracks accumulated pages, `IsLoadingMore(t)`, `HasMore(t)`, deduplicates concurrent `FetchNext` calls, and cancels in-flight fetches on unmount. Trigger `pq.FetchNext` from `observers.ObserveIntersection`:
 
 ```go
 package cookbook
@@ -197,7 +197,7 @@ func InfiniteFeed(ctx context.Context, query *rpc.QueryDef[string, FeedPage]) h.
 	rows := rx.NewKeyedList(nil, func(it FeedItem) string { return it.ID })
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		pages := pq.Pages()(t)
+		pages := pq.Pages(t)
 		flat := make([]FeedItem, 0, len(pages)*20)
 		for _, p := range pages {
 			flat = append(flat, p.Items...)
@@ -208,21 +208,21 @@ func InfiniteFeed(ctx context.Context, query *rpc.QueryDef[string, FeedPage]) h.
 	return h.Section(
 		h.Ul(
 			h.For(rows, func(_ context.Context, item rx.Read[FeedItem], _ rx.Read[int]) h.Node {
-				return h.Li(h.BindText(func(t *rx.Track) string { return item.Get(t).Text }))
+				return h.Li(h.Text(func(t *rx.Track) string { return item.Get(t).Text }))
 			}),
 		),
-		h.If(pq.HasMore(), func(_ context.Context) h.Node {
+		h.If(pq.HasMore, func(_ context.Context) h.Node {
 			return h.Div(
 				h.OnMount(func(mCtx context.Context, el *h.ElRef) {
 					entry := observers.ObserveIntersection(mCtx, el, observers.IntersectionOpts{RootMargin: "200px"})
 					rx.Effect(mCtx, func(effCtx context.Context, t *rx.Track) {
-						if entry.Get(t).IsIntersecting {
+						if entry(t).IsIntersecting {
 							app.Go(effCtx, func(bg context.Context) { _ = pq.FetchNext(bg) })
 						}
 					})
 				}),
-				h.BindText(func(t *rx.Track) string {
-					if pq.LoadingMore()(t) {
+				h.Text(func(t *rx.Track) string {
+					if pq.IsLoadingMore(t) {
 						return "Loading more..."
 					}
 					return "Scroll for more"
@@ -311,8 +311,8 @@ func AvatarUploader(ctx context.Context, upload *rpc.UploadDef[UploadReceipt]) h
 				})
 			}),
 		),
-		h.P(h.BindText(status.Get)),
-		h.P(h.T("Progress: "), h.BindInt(progress.Get), h.T("%")),
+		h.P(h.Text(status.Get)),
+		h.P(h.T("Progress: "), h.TextInt(progress.Get), h.T("%")),
 	)
 }
 ```
@@ -345,10 +345,10 @@ func OfflineForm(ctx context.Context, send func(context.Context, pwa.QueuedMutat
 		body.Set(recovered)
 	}
 
-	autosave := rx.AutoSave(ctx, body.Get, func(_ context.Context, v string) error {
+	autosave := rx.AutoSave(ctx, body.Get, 400*time.Millisecond, func(_ context.Context, v string) error {
 		draft.Save(v)
 		return nil
-	}, 400*time.Millisecond)
+	})
 
 	app.OnBeforeUnload(ctx, func() {
 		autosave.Flush()
@@ -361,7 +361,7 @@ func OfflineForm(ctx context.Context, send func(context.Context, pwa.QueuedMutat
 	online := pwa.Online(ctx)
 
 	rx.Effect(ctx, func(effCtx context.Context, t *rx.Track) {
-		if online.Get(t) && mq != nil && mq.PendingCount(rx.Untracked()) > 0 {
+		if online(t) && mq != nil && mq.PendingCount(rx.Untracked()) > 0 {
 			app.Go(effCtx, func(bg context.Context) { _ = mq.Flush(bg) })
 		}
 	})
@@ -375,12 +375,12 @@ func OfflineForm(ctx context.Context, send func(context.Context, pwa.QueuedMutat
 			_ = mq.Enqueue(ctx, text)
 			draft.Clear()
 			body.Set("")
-			if online.Peek() {
+			if online(rx.Untracked()) {
 				app.Go(ctx, func(bg context.Context) { _ = mq.Flush(bg) })
 			}
 		}),
 		h.Textarea(h.BindValue(body)),
-		h.P(h.BindText(func(t *rx.Track) string { return "Draft: " + autosave.Status().Get(t).String() })),
+		h.P(h.Text(func(t *rx.Track) string { return "Draft: " + autosave.Status(t).String() })),
 		h.Button(h.Type("submit"), h.T("Queue Submit")),
 	)
 }
@@ -493,16 +493,16 @@ func MultiTabDocs(
 	col.SetPresence("", "doc-1", "editing")
 
 	return h.Section(
-		h.P(h.BindText(func(t *rx.Track) string {
-			if col.IsLeader().Get(t) {
+		h.P(h.Text(func(t *rx.Track) string {
+			if col.IsLeader(t) {
 				return "Tab role: Leader (owns server sync)"
 			}
 			return "Tab role: Follower (delegates to leader)"
 		})),
-		h.P(h.T("Active peers: "), h.BindInt(func(t *rx.Track) int { return len(col.Presence().Get(t)) })),
+		h.P(h.T("Active peers: "), h.TextInt(func(t *rx.Track) int { return len(col.Presence(t)) })),
 		h.Ul(
 			h.For(col.List(), func(_ context.Context, item rx.Read[Doc], _ rx.Read[int]) h.Node {
-				return h.Li(h.BindText(func(t *rx.Track) string { return item.Get(t).Title }))
+				return h.Li(h.Text(func(t *rx.Track) string { return item.Get(t).Title }))
 			}),
 		),
 	)
@@ -515,7 +515,7 @@ For local-only multi-tab IndexedDB sync without a remote backend, use `idb.NewCo
 
 ## Recipe 8: Undo / Redo Editor (`rx.History[T]` + `h.Shortcut("Mod+Z", ...)`)
 
-`rx.NewHistory` (and `rx.NewHistoryEqual` with `rx.WithMaxHistory`) provides an Owner-scoped undo/redo stack with reactive `Current()`, `CanUndo()`, and `CanRedo()` getters. Wire it directly to `h.Shortcut("Mod+Z", ...)` and `h.Shortcut("Mod+Shift+Z", ...)`:
+`rx.NewHistory` (and `rx.NewHistoryEqual` with `rx.WithMaxHistory`) provides an Owner-scoped undo/redo stack with tracked reads `Get(t)`, `CanUndo(t)`, and `CanRedo(t)`. Wire it directly to `h.Shortcut("Mod+Z", ...)` and `h.Shortcut("Mod+Shift+Z", ...)`:
 
 ```go
 package cookbook
@@ -534,11 +534,11 @@ func UndoableEditor(ctx context.Context) h.Node {
 		h.Shortcut("Mod+Z", func(_ h.Event) { _ = hist.Undo() }),
 		h.Shortcut("Mod+Shift+Z", func(_ h.Event) { _ = hist.Redo() }),
 		h.Textarea(
-			h.BindAttr("value", hist.Current()),
+			h.BindAttr("value", hist.Get),
 			h.OnInput(func(e h.Event) { hist.Push(e.Value()) }),
 		),
-		h.Button(h.Type("button"), h.DisabledIf(rx.Not(hist.CanUndo())), h.Click(func() { _ = hist.Undo() }), h.T("Undo")),
-		h.Button(h.Type("button"), h.DisabledIf(rx.Not(hist.CanRedo())), h.Click(func() { _ = hist.Redo() }), h.T("Redo")),
+		h.Button(h.Type("button"), h.DisabledIf(rx.Not(hist.CanUndo)), h.Click(func() { _ = hist.Undo() }), h.T("Undo")),
+		h.Button(h.Type("button"), h.DisabledIf(rx.Not(hist.CanRedo)), h.Click(func() { _ = hist.Redo() }), h.T("Redo")),
 	)
 }
 ```
@@ -658,15 +658,15 @@ func VirtualSortableGrid(ctx context.Context, initial []MetricRow) h.Node {
 			return h.Div(
 				h.Role("row"),
 				h.BindAttr("aria-selected", func(t *rx.Track) string {
-					if isSelected.Is(t, id) {
+					if isSelected.IsSelected(t, id) {
 						return "true"
 					}
 					return "false"
 				}),
-				css.When(func(t *rx.Track) bool { return isSelected.Is(t, id) }, css.Bg("#dbeafe")),
+				css.When(func(t *rx.Track) bool { return isSelected.IsSelected(t, id) }, css.Bg("#dbeafe")),
 				h.Click(func() { selectedID.Set(id) }),
-				h.Span(h.Role("gridcell"), h.BindText(func(t *rx.Track) string { return item.Get(t).Name })),
-				h.Span(h.Role("gridcell"), h.BindInt(func(t *rx.Track) int { return item.Get(t).Score })),
+				h.Span(h.Role("gridcell"), h.Text(func(t *rx.Track) string { return item.Get(t).Name })),
+				h.Span(h.Role("gridcell"), h.TextInt(func(t *rx.Track) int { return item.Get(t).Score })),
 			)
 		}),
 	)

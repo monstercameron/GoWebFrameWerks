@@ -89,7 +89,7 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 					h.P(mutedStyle, h.T("Count")),
 					h.Div(
 						rowWrapStyle,
-						h.Div(d1HeroNumStyle, h.TestID("demo01-count"), h.BindInt(count.Get)),
+						h.Div(d1HeroNumStyle, h.TestID("demo01-count"), h.TextInt(count.Get)),
 						presence(
 							func(t *rx.Track) bool { return count.Get(t) != 0 },
 							sitePillTrans,
@@ -99,7 +99,7 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 									css.When(func(t *rx.Track) bool { return count.Get(t) < 0 },
 										css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
 									),
-									h.BindText(func(t *rx.Track) string {
+									h.Text(func(t *rx.Track) string {
 										v := count.Get(t)
 										label := "Not zero"
 										if v >= 25 {
@@ -126,7 +126,7 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 							delta := step.Peek()
 							count.Update(func(n int) int { return n - delta })
 						}),
-						h.BindText(func(t *rx.Track) string { return "−" + strconv.Itoa(step.Get(t)) }),
+						h.Text(func(t *rx.Track) string { return "−" + strconv.Itoa(step.Get(t)) }),
 					),
 					h.Button(
 						btnSecondaryStyle,
@@ -143,7 +143,7 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 							delta := step.Peek()
 							count.Update(func(n int) int { return n + delta })
 						}),
-						h.BindText(func(t *rx.Track) string { return "+" + strconv.Itoa(step.Get(t)) }),
+						h.Text(func(t *rx.Track) string { return "+" + strconv.Itoa(step.Get(t)) }),
 					),
 				),
 			),
@@ -154,12 +154,12 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 			h.Div(
 				d1StatBoxStyle,
 				h.Span(mutedStyle, h.T("Doubled")),
-				h.Span(d1StatNumStyle, h.TestID("demo01-doubled"), h.BindInt(doubled.Get)),
+				h.Span(d1StatNumStyle, h.TestID("demo01-doubled"), h.TextInt(doubled.Get)),
 			),
 			h.Div(
 				d1StatBoxStyle,
 				h.Span(mutedStyle, h.T("Parity and sign")),
-				h.Span(d1StatNumStyle, h.BindText(parity.Get)),
+				h.Span(d1StatNumStyle, h.Text(parity.Get)),
 			),
 			h.Div(
 				d1StatBoxStyle,
@@ -264,8 +264,8 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		all := items.All(t)
-		fAll := filterSel.Is(t, demoFilterAll)
-		fActive := filterSel.Is(t, demoFilterActive)
+		fAll := filterSel.IsSelected(t, demoFilterAll)
+		fActive := filterSel.IsSelected(t, demoFilterActive)
 		out := make([]demoTodoItem, 0, len(all))
 		for _, it := range all {
 			if fAll || (fActive && !it.Completed) || (!fActive && !fAll && it.Completed) {
@@ -291,7 +291,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 		return h.Button(
 			toggleBtnStyle,
 			h.Type("button"),
-			pressed(func(t *rx.Track) bool { return filterSel.Is(t, f) }),
+			pressed(func(t *rx.Track) bool { return filterSel.IsSelected(t, f) }),
 			h.Click(func() { filter.Set(f) }),
 			h.T(f.String()),
 		)
@@ -301,10 +301,10 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 		colStackStyle,
 		h.Div(
 			rowBetweenStyle,
-			h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.BindText(func(t *rx.Track) string {
+			h.Span(css.Style(css.FontSizeSM(), css.Color(tokFgSoft)), h.Text(func(t *rx.Track) string {
 				return strconv.Itoa(completed.Get(t)) + " of " + strconv.Itoa(total.Get(t)) + " completed (" + strconv.Itoa(int(math.Round(progressPct.Get(t)))) + "%)"
 			})),
-			h.Span(badgeEmeraldStyle, h.BindText(func(t *rx.Track) string {
+			h.Span(badgeEmeraldStyle, h.Text(func(t *rx.Track) string {
 				rem := remaining.Get(t)
 				if rem == 1 {
 					return "1 item left"
@@ -330,7 +330,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 				return h.Div(
 					bannerEmeraldStyle,
 					rowBetweenStyle,
-					h.Span(h.BindText(func(t *rx.Track) string {
+					h.Span(h.Text(func(t *rx.Track) string {
 						if total.Get(t) == 0 {
 							return "The list is empty. Add a task below."
 						}
@@ -425,7 +425,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 								css.TextDecoration("line-through"),
 								css.Color(tokMuted),
 							),
-							h.BindText(func(t *rx.Track) string { return item.Get(t).Title }),
+							h.Text(func(t *rx.Track) string { return item.Get(t).Title }),
 						),
 					),
 					h.Button(
@@ -571,7 +571,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 	}
 
 	hasErr := func(field string) rx.Getter[bool] {
-		return func(t *rx.Track) bool { return form.FieldError(field).Get(t) != "" }
+		return func(t *rx.Track) bool { return form.FieldError(t, field) != "" }
 	}
 	renderErr := func(field, errID string) h.Node {
 		return h.If(hasErr(field), func(_ context.Context) h.Node {
@@ -579,7 +579,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 				h.ID(errID),
 				h.Role("alert"),
 				css.Style(css.Color(tokRoseHi), css.FontSizeXS(), css.Margin(css.Zero)),
-				h.BindText(func(t *rx.Track) string { return form.FieldError(field).Get(t) }),
+				h.Text(func(t *rx.Track) string { return form.FieldError(t, field) }),
 			)
 		})
 	}
@@ -600,7 +600,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 				h.Aria("describedby", errID),
 				h.OnInput(func(_ h.Event) {
 					form.SetField(field, sig.Peek())
-					if form.FieldTouched(field).Peek() {
+					if form.IsFieldTouched(rx.Untracked(), field) {
 						form.Validate()
 					}
 				}),
@@ -745,14 +745,14 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 							css.Color(tokEmeraldHi),
 							css.BorderColor(tokEmerald),
 						),
-						h.Span(h.BindText(statusMsg.Get)),
+						h.Span(h.Text(statusMsg.Get)),
 					)
 				},
 			),
 			h.Div(
 				mutedStyle,
 				h.T("Last screen-reader announcement: "),
-				h.Span(css.Style(css.Color(tokFg)), h.BindText(a11yLog.Get)),
+				h.Span(css.Style(css.Color(tokFg)), h.Text(a11yLog.Get)),
 			),
 		),
 	)
@@ -885,12 +885,9 @@ var (
 func renderDemo04I18n(ctx context.Context) h.Node {
 	// The locale is scoped to this demo. i18n.SetLocale would also rewrite the
 	// lang and dir of <html>, and the rest of the site stays in English.
-	ctx = i18n.WithLocale(i18n.WithBundle(ctx, siteI18nBundle), "en")
-	setLocale := func(code string) {
-		if loc, ok := i18n.Locale(ctx).(interface{ Set(string) }); ok {
-			loc.Set(code)
-		}
-	}
+	locale := rx.New("en")
+	ctx = i18n.WithLocaleSignal(i18n.WithBundle(ctx, siteI18nBundle), locale)
+	setLocale := locale.Set
 	alerts := rx.New(3.0)
 	revenue := rx.New(128450.75)
 	updatedAt := rx.New(time.Date(2026, 12, 18, 14, 30, 0, 0, time.UTC))
@@ -928,7 +925,7 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 	locBtns := make([]h.Item, 0, len(locales))
 	for _, opt := range locales {
 		code := opt.code
-		isActive := func(t *rx.Track) bool { return i18n.Locale(ctx).Get(t) == code }
+		isActive := func(t *rx.Track) bool { return i18n.Locale(ctx)(t) == code }
 		locBtns = append(locBtns, h.Button(
 			toggleBtnStyle,
 			h.Type("button"),
@@ -969,15 +966,15 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 		h.Div(
 			rowBetweenStyle,
 			h.Div(rowWrapStyle, h.Fragment(locBtns...)),
-			h.Span(mutedStyle, h.BindText(func(t *rx.Track) string {
-				if reducedMotion.Get(t) {
+			h.Span(mutedStyle, h.Text(func(t *rx.Track) string {
+				if reducedMotion(t) {
 					return "Reduced motion is on: springs snap"
 				}
 				return "Springs follow your motion setting"
 			})),
 		),
 		presence(
-			func(t *rx.Track) bool { return i18n.Locale(ctx).Get(t) != "en" },
+			func(t *rx.Track) bool { return i18n.Locale(ctx)(t) != "en" },
 			siteBannerTrans,
 			func(context.Context, rx.Read[anim.Phase]) h.Node {
 				return h.Div(
@@ -986,8 +983,8 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 					css.When(func(t *rx.Track) bool { return i18n.BindDir(ctx)(t) == "rtl" },
 						css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
 					),
-					h.Span(h.BindText(func(t *rx.Track) string {
-						loc := i18n.Locale(ctx).Get(t)
+					h.Span(h.Text(func(t *rx.Track) string {
+						loc := i18n.Locale(ctx)(t)
 						if i18n.BindDir(ctx)(t) == "rtl" {
 							return "The panel now reads right to left. Logical CSS properties mirror it, with no separate stylesheet."
 						}
@@ -1003,17 +1000,17 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 			surfacePanelStyle,
 			colStackStyle,
 			h.BindAttr("dir", i18n.BindDir(ctx)),
-			h.BindAttr("lang", i18n.Locale(ctx).Get),
+			h.BindAttr("lang", i18n.Locale(ctx)),
 			h.Div(
 				rowBetweenStyle,
 				h.Div(
 					colTightStyle,
-					h.H3(plateTitleStyle, h.BindText(i18n.BindT(ctx, "title"))),
-					h.P(css.Style(css.Margin(css.Zero), css.FontSizeSM(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "welcome", i18n.Str("name", "Amira")))),
+					h.H3(plateTitleStyle, h.Text(i18n.BindT(ctx, "title"))),
+					h.P(css.Style(css.Margin(css.Zero), css.FontSizeSM(), css.Color(tokMuted)), h.Text(i18n.BindT(ctx, "welcome", i18n.Str("name", "Amira")))),
 				),
 				h.Span(
 					badgeEmeraldStyle,
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return i18n.BindT(ctx, "locale")(t) + ", " + i18n.BindDir(ctx)(t)
 					}),
 				),
@@ -1022,23 +1019,23 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 				grid2Style,
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "revenue"))),
-					h.Div(d1StatNumStyle, h.BindText(i18n.BindCurrency(ctx, "USD", revenue.Get))),
+					h.Div(mutedStyle, h.Text(i18n.BindT(ctx, "revenue"))),
+					h.Div(d1StatNumStyle, h.Text(i18n.BindCurrency(ctx, "USD", revenue.Get))),
 				),
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "updated"))),
-					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.BindText(i18n.BindDateTime(ctx, updatedAt.Get, dtOpts))),
+					h.Div(mutedStyle, h.Text(i18n.BindT(ctx, "updated"))),
+					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.Text(i18n.BindDateTime(ctx, updatedAt.Get, dtOpts))),
 				),
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "synced"))),
-					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.BindText(i18n.BindRelativeTime(ctx, syncLag.Get, intl.UnitMinute))),
+					h.Div(mutedStyle, h.Text(i18n.BindT(ctx, "synced"))),
+					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.Text(i18n.BindRelativeTime(ctx, syncLag.Get, intl.UnitMinute))),
 				),
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "alerts"))),
-					h.Div(css.Style(css.FontSizeLG(), css.FontBold()), h.BindText(i18n.BindPlural(ctx, "alerts.unread", alerts.Get))),
+					h.Div(mutedStyle, h.Text(i18n.BindT(ctx, "alerts"))),
+					h.Div(css.Style(css.FontSizeLG(), css.FontBold()), h.Text(i18n.BindPlural(ctx, "alerts.unread", alerts.Get))),
 					h.Div(
 						meterTrackStyle,
 						h.Div(

@@ -199,8 +199,8 @@ func (q *MutationQueue[T]) DeadLetterCount(t *rx.Track) int {
 	return q.deadSig.Get(t)
 }
 
-// Paused reports whether the queue is paused due to a 401/403 response.
-func (q *MutationQueue[T]) Paused(t *rx.Track) bool {
+// IsPaused reports whether the queue is paused due to a 401/403 response.
+func (q *MutationQueue[T]) IsPaused(t *rx.Track) bool {
 	return q.pausedSig.Get(t)
 }
 

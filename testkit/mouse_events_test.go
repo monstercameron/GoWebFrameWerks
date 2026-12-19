@@ -289,15 +289,15 @@ func TestA11yContextMenuWithRightClickAt(t *testing.T) {
 		return h.Div(
 			h.Div(
 				h.TestID("canvas-item"),
-				cm.TriggerItem(),
+				cm.Trigger(),
 				h.T("Document.pdf"),
 			),
-			h.If(cm.Open(), func(_ context.Context) h.Node {
+			h.If(cm.IsOpen, func(_ context.Context) h.Node {
 				return h.Div(
 					h.TestID("ctx-popup"),
-					cm.MenuItem(),
-					h.Button(h.TestID("item-rename"), cm.ItemAttrs(0), h.T("Rename")),
-					h.Button(h.TestID("item-delete"), cm.ItemAttrs(1), h.T("Delete")),
+					cm.List(),
+					h.Button(h.TestID("item-rename"), cm.Item(0), h.T("Rename")),
+					h.Button(h.TestID("item-delete"), cm.Item(1), h.T("Delete")),
 				)
 			}),
 		)
@@ -314,7 +314,7 @@ func TestA11yContextMenuWithRightClickAt(t *testing.T) {
 	if !dom.ByTestID("ctx-popup").Exists() {
 		t.Fatal("expected context menu popup to render after RightClickAt")
 	}
-	pos := cm.Position()(rx.Untracked())
+	pos := cm.Position(rx.Untracked())
 	if pos.X != 180 || pos.Y != 240 {
 		t.Fatalf("ContextMenu position = (%v, %v), want (180, 240)", pos.X, pos.Y)
 	}

@@ -72,10 +72,10 @@ func TestUseQueryInitialLoadAndRefetch(t *testing.T) {
 
 	// Wait for initial fetch to enter transport.
 	<-started
-	if !q.Loading(rx.Untracked()) {
+	if !q.IsLoading(rx.Untracked()) {
 		t.Fatal("expected Loading=true during initial fetch")
 	}
-	if q.Ready(rx.Untracked()) {
+	if q.IsReady(rx.Untracked()) {
 		t.Fatal("expected Ready=false before initial fetch completes")
 	}
 	if _, ok := q.Data(rx.Untracked()); ok {
@@ -85,7 +85,7 @@ func TestUseQueryInitialLoadAndRefetch(t *testing.T) {
 	// Release initial fetch.
 	close(release)
 	waitForCondition(t, "initial query ready", func() bool {
-		return q.Ready(rx.Untracked()) && !q.Loading(rx.Untracked())
+		return q.IsReady(rx.Untracked()) && !q.IsLoading(rx.Untracked())
 	})
 
 	got, ok := q.Data(rx.Untracked())
@@ -104,7 +104,7 @@ func TestUseQueryInitialLoadAndRefetch(t *testing.T) {
 	<-started
 	waitForCondition(t, "refetched query updated", func() bool {
 		v, ok := q.Data(rx.Untracked())
-		return ok && !q.Loading(rx.Untracked()) && len(v) == 2
+		return ok && !q.IsLoading(rx.Untracked()) && len(v) == 2
 	})
 	got, ok = q.Data(rx.Untracked())
 	if !ok || !slices.Equal(got, []string{"open:one", "open:two"}) {
@@ -139,13 +139,13 @@ func TestUseQueryInitialDataAndKeepPreviousData(t *testing.T) {
 		WithInitialData(1),
 		WithKeepPreviousData(true),
 	)
-	if !q.Ready(rx.Untracked()) || q.Value(rx.Untracked()) != 1 {
-		t.Fatalf("expected seeded initial data 1, got ready=%v val=%d", q.Ready(rx.Untracked()), q.Value(rx.Untracked()))
+	if !q.IsReady(rx.Untracked()) || q.Value(rx.Untracked()) != 1 {
+		t.Fatalf("expected seeded initial data 1, got ready=%v val=%d", q.IsReady(rx.Untracked()), q.Value(rx.Untracked()))
 	}
 
 	filterSig.Set("b")
 	<-started
-	if !q.Loading(rx.Untracked()) {
+	if !q.IsLoading(rx.Untracked()) {
 		t.Fatal("expected Loading=true while refetching with keepPreviousData")
 	}
 	if v, ok := q.Data(rx.Untracked()); !ok || v != 1 {
@@ -155,7 +155,7 @@ func TestUseQueryInitialDataAndKeepPreviousData(t *testing.T) {
 	close(release)
 	waitForCondition(t, "new value 20 ready", func() bool {
 		v, ok := q.Data(rx.Untracked())
-		return ok && !q.Loading(rx.Untracked()) && v == 20
+		return ok && !q.IsLoading(rx.Untracked()) && v == 20
 	})
 }
 
@@ -187,7 +187,7 @@ func TestUseMutationInvalidatesTaggedQueries(t *testing.T) {
 
 	q := UseQueryStatic(ctx, listTasks, struct{}{}, WithQueryTags("tasks"))
 	waitForCondition(t, "initial tasks loaded", func() bool {
-		return q.Ready(rx.Untracked()) && !q.Loading(rx.Untracked())
+		return q.IsReady(rx.Untracked()) && !q.IsLoading(rx.Untracked())
 	})
 	if v := q.Value(rx.Untracked()); !slices.Equal(v, []string{"buy milk"}) {
 		t.Fatalf("initial tasks = %v, want [buy milk]", v)
@@ -212,7 +212,7 @@ func TestUseMutationInvalidatesTaggedQueries(t *testing.T) {
 	if d, ok := mut.Data(rx.Untracked()); !ok || d != "write tests" {
 		t.Fatalf("mut.Data = (%q, %v), want (write tests, true)", d, ok)
 	}
-	if mut.Pending(rx.Untracked()) {
+	if mut.IsPending(rx.Untracked()) {
 		t.Fatal("expected mut.Pending=false after completion")
 	}
 	if mut.Err(rx.Untracked()) != nil {
@@ -222,7 +222,7 @@ func TestUseMutationInvalidatesTaggedQueries(t *testing.T) {
 	// Mutation invalidation must automatically refetch the tagged UseQuery.
 	waitForCondition(t, "tagged query refetched after mutation", func() bool {
 		v, ok := q.Data(rx.Untracked())
-		return ok && !q.Loading(rx.Untracked()) && slices.Equal(v, []string{"buy milk", "write tests"})
+		return ok && !q.IsLoading(rx.Untracked()) && slices.Equal(v, []string{"buy milk", "write tests"})
 	})
 	if listCalls.Load() < 2 {
 		t.Fatalf("expected at least 2 list calls, got %d", listCalls.Load())
@@ -261,7 +261,7 @@ func TestUseMutationOptimisticRollbackOnError(t *testing.T) {
 
 	q = UseQueryStatic(ctx, listTasks, struct{}{}, WithQueryTags("tasks"))
 	waitForCondition(t, "initial list ready", func() bool {
-		return q.Ready(rx.Untracked()) && !q.Loading(rx.Untracked())
+		return q.IsReady(rx.Untracked()) && !q.IsLoading(rx.Untracked())
 	})
 
 	errCh := make(chan error, 1)
@@ -279,7 +279,7 @@ func TestUseMutationOptimisticRollbackOnError(t *testing.T) {
 
 	mut.Run("temp")
 	<-started
-	if !mut.Pending(rx.Untracked()) {
+	if !mut.IsPending(rx.Untracked()) {
 		t.Fatal("expected mut.Pending=true while RPC is in flight")
 	}
 	if !sawOptimisticDuringRPC.Load() {
@@ -288,7 +288,7 @@ func TestUseMutationOptimisticRollbackOnError(t *testing.T) {
 
 	close(release)
 	waitForCondition(t, "mutation finished with error", func() bool {
-		return !mut.Pending(rx.Untracked()) && mut.Err(rx.Untracked()) != nil
+		return !mut.IsPending(rx.Untracked()) && mut.Err(rx.Untracked()) != nil
 	})
 	select {
 	case errSeen = <-errCh:
@@ -317,7 +317,7 @@ func TestUseQuerySetOptimisticIdempotentAndNestedRollback(t *testing.T) {
 
 	q := UseQueryStatic(ctx, listTasks, struct{}{})
 	waitForCondition(t, "initial ready", func() bool {
-		return q.Ready(rx.Untracked())
+		return q.IsReady(rx.Untracked())
 	})
 
 	r1 := q.SetOptimistic(func(cur []string) []string { return append(slices.Clone(cur), "b") })
@@ -359,7 +359,7 @@ func TestUseQueryOwnerDisposeCleansUpTagListeners(t *testing.T) {
 
 	q := UseQueryStatic(ctx, listTasks, struct{}{}, WithQueryTags("tasks"))
 	waitForCondition(t, "query ready before dispose", func() bool {
-		return q.Ready(rx.Untracked())
+		return q.IsReady(rx.Untracked())
 	})
 
 	cache.mu.Lock()

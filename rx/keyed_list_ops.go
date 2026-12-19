@@ -271,17 +271,10 @@ func (l *KeyedList[K, T]) InsertAt(idx int, item T) {
 	l.contentSig.setChecked(contentV)
 }
 
-// Insert is an alias for InsertAt.
-//
-// Deprecated: Use InsertAt. Retained for v1.x compatibility; scheduled for removal in v2.
-func (l *KeyedList[K, T]) Insert(idx int, item T) {
-	l.InsertAt(idx, item)
-}
-
-// Set replaces the item at idx in O(1) without triggering order notifications if the key is unchanged.
+// SetAt replaces the item at idx in O(1) without triggering order notifications if the key is unchanged.
 // If item's key differs from the current row's key, the key index is updated atomically and both
 // OrderVersion and ContentVersion are incremented.
-func (l *KeyedList[K, T]) Set(idx int, item T) bool {
+func (l *KeyedList[K, T]) SetAt(idx int, item T) bool {
 	newKey := l.keyFn(item)
 
 	l.mu.RLock()
@@ -452,13 +445,6 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 	}
 }
 
-// UpdateByKey is an alias for UpdateKey.
-//
-// Deprecated: Use UpdateKey. Retained for v1.x compatibility; scheduled for removal in v2.
-func (l *KeyedList[K, T]) UpdateByKey(k K, fn func(*T)) bool {
-	return l.UpdateKey(k, fn)
-}
-
 // RemoveKey removes the item with key k and returns it.
 func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 	l.mu.Lock()
@@ -503,13 +489,6 @@ func (l *KeyedList[K, T]) RemoveKey(k K) (T, bool) {
 	l.orderSig.setChecked(orderV)
 	l.contentSig.setChecked(contentV)
 	return removedVal, true
-}
-
-// RemoveByKey is an alias for RemoveKey.
-//
-// Deprecated: Use RemoveKey. Retained for v1.x compatibility; scheduled for removal in v2.
-func (l *KeyedList[K, T]) RemoveByKey(k K) (T, bool) {
-	return l.RemoveKey(k)
 }
 
 // MoveKey moves the item with key k to toIdx (clamped to [0, len-1]).

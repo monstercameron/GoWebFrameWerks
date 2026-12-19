@@ -109,7 +109,7 @@ _ = count.Get(nil)
 
 ```go
 count := rx.New(0)
-label := h.BindText(func(t *rx.Track) string {
+label := h.Text(func(t *rx.Track) string {
 	return strconv.Itoa(count.Get(t))
 })
 onClick := func() {
@@ -199,7 +199,7 @@ func Status(ctx context.Context) h.Node {
 	rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
 		clock.Set(time.Now().Format(time.RFC3339))
 	})
-	return h.P(h.BindText(clock.Get))
+	return h.P(h.Text(clock.Get))
 }
 ```
 
@@ -303,7 +303,7 @@ func UserBadge(ctx context.Context) h.Node {
 	if !ok {
 		return h.Span(h.T("guest"))
 	}
-	return h.Span(h.BindText(user.Get))
+	return h.Span(h.Text(user.Get))
 }
 ```
 

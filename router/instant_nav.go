@@ -142,9 +142,9 @@ func RecordNavTiming(rc *Context, timing NavTiming) {
 	sig.Set(nextRev)
 }
 
-// LastNavTiming returns the most recently recorded NavTiming on rc, tracking
+// lastNavTiming returns the most recently recorded NavTiming on rc, tracking
 // reactive dependencies when t != nil.
-func LastNavTiming(rc *Context, t *rx.Track) NavTiming {
+func lastNavTiming(rc *Context, t *rx.Track) NavTiming {
 	if rc == nil {
 		return NavTiming{}
 	}

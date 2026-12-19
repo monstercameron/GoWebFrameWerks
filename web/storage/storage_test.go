@@ -310,15 +310,15 @@ func TestCookies(t *testing.T) {
 		t.Fatalf("SetCookie error: %v", err)
 	}
 
-	val, err := GetCookie(ctx, "session")
+	val, err := Cookie(ctx, "session")
 	if err != nil || val != "abc123" {
-		t.Fatalf("GetCookie got (%q, %v), want (%q, nil)", val, err, "abc123")
+		t.Fatalf("Cookie got (%q, %v), want (%q, nil)", val, err, "abc123")
 	}
 
 	if err := DeleteCookie(ctx, "session"); err != nil {
 		t.Fatalf("DeleteCookie error: %v", err)
 	}
-	if _, err := GetCookie(ctx, "session"); !errors.Is(err, ErrNotFound) {
+	if _, err := Cookie(ctx, "session"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("got %v, want ErrNotFound", err)
 	}
 

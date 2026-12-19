@@ -184,8 +184,8 @@ func TestUnitWasmHydrateMatchingMarkupReusesNodes(t *testing.T) {
 		return h.Div(
 			h.ID("wrap"),
 			h.BindAttr("class", cls.Get),
-			h.Span(h.BindText(label.Get)),
-			h.Span(h.BindInt(count.Get)),
+			h.Span(h.Text(label.Get)),
+			h.Span(h.TextInt(count.Get)),
 			h.Button(h.Click(func() { clicks++ }), h.T("inc")),
 		)
 	}
@@ -266,7 +266,7 @@ func TestUnitWasmHydrateMismatchRecoveryAndObserver(t *testing.T) {
 		{
 			name:     "missing_bind_text_markers",
 			ssrHTML:  `<div>plain</div>`,
-			node:     h.BindText(func(*rx.Track) string { return "hi" }),
+			node:     h.Text(func(*rx.Track) string { return "hi" }),
 			wantCode: errcode.HydrateMismatch,
 		},
 		{
@@ -361,8 +361,8 @@ func TestUnitWasmHydrateForBatchAndChunked(t *testing.T) {
 					h.Attr("data-id", item.Peek().key),
 					h.BindAttr("data-name", func(tr *rx.Track) string { return item.Get(tr).name }),
 					css.When(func(tr *rx.Track) bool { return item.Get(tr).active }, activeDecl),
-					h.Td(h.BindInt(func(tr *rx.Track) int { return item.Get(tr).id })),
-					h.Td(h.BindText(func(tr *rx.Track) string { return item.Get(tr).name })),
+					h.Td(h.TextInt(func(tr *rx.Track) int { return item.Get(tr).id })),
+					h.Td(h.Text(func(tr *rx.Track) string { return item.Get(tr).name })),
 					h.Td(h.T("static")),
 				)
 			}))
@@ -408,7 +408,7 @@ func TestUnitWasmHydrateForBatchAndChunked(t *testing.T) {
 		list := rx.NewKeyedList([]string{"a", "b"}, func(s string) string { return s })
 		build := func() h.Node {
 			return h.Ul(h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-				return h.Li(h.BindText(item.Get))
+				return h.Li(h.Text(item.Get))
 			}))
 		}
 		root := d.makeDiv("for-rollback")
@@ -434,7 +434,7 @@ func TestUnitWasmHydrateForBatchAndChunked(t *testing.T) {
 		list := rx.NewKeyedList(items, func(s string) string { return s })
 		build := func() h.Node {
 			return h.Ul(h.For(list, func(_ context.Context, item rx.Read[string], _ rx.Read[int]) h.Node {
-				return h.Li(h.BindText(item.Get))
+				return h.Li(h.Text(item.Get))
 			}))
 		}
 		var sb strings.Builder
@@ -486,7 +486,7 @@ func TestUnitWasmHydrateRawTextFormAdoptionAndStreaming(t *testing.T) {
 		msg := rx.New("init")
 		count := rx.New(3)
 		build := func() h.Node {
-			return h.Textarea(h.BindText(msg.Get), h.T("-"), h.BindInt(count.Get))
+			return h.Textarea(h.Text(msg.Get), h.T("-"), h.TextInt(count.Get))
 		}
 		ssrHTML := `<textarea data-fw="0">init-3</textarea>`
 		root := d.makeDiv("rawtext-root")

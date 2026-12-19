@@ -34,14 +34,14 @@ func TestUnitSelectorO1AndLifecycleEdges(t *testing.T) {
 		var active0, active1 bool
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			runs0++
-			active0 = sel.Is(tr, 0)
+			active0 = sel.IsSelected(tr, 0)
 		})
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			runs1++
-			active1 = sel.Is(tr, 1)
+			active1 = sel.IsSelected(tr, 1)
 		})
 
-		if !active0 || active1 || !sel.Peek(0) || sel.Peek(1) {
+		if !active0 || active1 || !sel.PeekSelected(0) || sel.PeekSelected(1) {
 			t.Fatalf("initial active=(%v,%v), want (true,false)", active0, active1)
 		}
 		selected.Set(0)
@@ -51,7 +51,7 @@ func TestUnitSelectorO1AndLifecycleEdges(t *testing.T) {
 
 		// Transition to unsubscribed key 999 notifies only old key 0.
 		selected.Set(999)
-		if runs0 != 2 || runs1 != 1 || active0 || !sel.Peek(999) {
+		if runs0 != 2 || runs1 != 1 || active0 || !sel.PeekSelected(999) {
 			t.Fatalf("to unsubscribed got runs=(%d,%d) active0=%v, want (2,1,false)", runs0, runs1, active0)
 		}
 
@@ -75,11 +75,11 @@ func TestUnitSelectorO1AndLifecycleEdges(t *testing.T) {
 		var runs1, runs2 int
 		rx.WatchSync(rx.WithOwner(ctx, child1), func(tr *rx.Track) {
 			runs1++
-			_ = sel.Is(tr, "b")
+			_ = sel.IsSelected(tr, "b")
 		})
 		rx.WatchSync(rx.WithOwner(ctx, child2), func(tr *rx.Track) {
 			runs2++
-			_ = sel.Is(tr, "b")
+			_ = sel.IsSelected(tr, "b")
 		})
 
 		// Disposing one subscriber keeps the other active.
@@ -110,13 +110,13 @@ func TestUnitSelectorO1AndLifecycleEdges(t *testing.T) {
 			k := i
 			rx.WatchSync(ctx, func(tr *rx.Track) {
 				runs[k]++
-				active[k] = sel.Is(tr, k)
+				active[k] = sel.IsSelected(tr, k)
 			})
 		}
 
 		for _, target := range []int{0, 63, 64, 65, 127, 128, 129} {
 			selected.Set(target)
-			if !active[target] || !sel.Peek(target) {
+			if !active[target] || !sel.PeekSelected(target) {
 				t.Fatalf("target %d not active", target)
 			}
 		}
@@ -137,7 +137,7 @@ func TestUnitSelectorO1AndLifecycleEdges(t *testing.T) {
 		selected := rx.New(1)
 		sel := rx.NewSelector(ctx, selected.Get)
 		assertUnitErrCode(t, func() {
-			_ = sel.Is(nil, 1)
+			_ = sel.IsSelected(nil, 1)
 		}, errcode.RXStaleTrack)
 	})
 
@@ -152,13 +152,13 @@ func TestUnitSelectorO1AndLifecycleEdges(t *testing.T) {
 		runs := 0
 		rx.WatchSync(subCtx, func(tr *rx.Track) {
 			runs++
-			_ = sel.Is(tr, 2)
+			_ = sel.IsSelected(tr, 2)
 		})
 
 		selOwner.Dispose()
 		selected.Set(2)
-		if runs != 1 || sel.Peek(2) {
-			t.Fatalf("got (runs=%d, peek2=%v), want (1, false)", runs, sel.Peek(2))
+		if runs != 1 || sel.PeekSelected(2) {
+			t.Fatalf("got (runs=%d, peek2=%v), want (1, false)", runs, sel.PeekSelected(2))
 		}
 	})
 
@@ -174,7 +174,7 @@ func TestUnitSelectorO1AndLifecycleEdges(t *testing.T) {
 		var seen []bool
 		rx.WatchSync(ctx, func(tr *rx.Track) {
 			k := watchKey.Get(tr)
-			seen = append(seen, sel.Is(tr, k))
+			seen = append(seen, sel.IsSelected(tr, k))
 		})
 
 		watchKey.Set(key{1, 2}) // switches subscription from {1,1} to {1,2} -> false
@@ -212,9 +212,9 @@ func TestUnitSelectorConcurrentAccess(t *testing.T) {
 				k := (id*17 + i) % 16
 				child := rx.NewChildOwner(root)
 				rx.WatchSync(rx.WithOwner(ctx, child), func(tr *rx.Track) {
-					_ = sel.Is(tr, k)
+					_ = sel.IsSelected(tr, k)
 				})
-				_ = sel.Peek(k)
+				_ = sel.PeekSelected(k)
 				if i%3 == 0 {
 					selected.Set(k)
 				}
@@ -226,7 +226,7 @@ func TestUnitSelectorConcurrentAccess(t *testing.T) {
 
 	finalKey := selected.Peek()
 	for k := range 16 {
-		if got, want := sel.Peek(k), k == finalKey; got != want {
+		if got, want := sel.PeekSelected(k), k == finalKey; got != want {
 			t.Fatalf("after concurrent access sel.Peek(%d) got %v, want %v (finalKey=%d)", k, got, want, finalKey)
 		}
 	}
@@ -237,11 +237,11 @@ func TestUnitSelectorConcurrentAccess(t *testing.T) {
 	var targetActive, otherActive bool
 	rx.WatchSync(ctx, func(tr *rx.Track) {
 		targetRuns++
-		targetActive = sel.Is(tr, kTarget)
+		targetActive = sel.IsSelected(tr, kTarget)
 	})
 	rx.WatchSync(ctx, func(tr *rx.Track) {
 		otherRuns++
-		otherActive = sel.Is(tr, kOther)
+		otherActive = sel.IsSelected(tr, kOther)
 	})
 
 	selected.Set(kTarget)
@@ -380,14 +380,14 @@ func TestUnitAsyncTaskControllerNilAndErrorCodes(t *testing.T) {
 	nilTask.Disconnect()
 	nilTask.Cancel()
 	nilTask.Run()
-	if nilTask.Value(rx.Untracked()) != 0 || nilTask.Loading(rx.Untracked()) || nilTask.Err(rx.Untracked()) != nil {
+	if nilTask.Get(rx.Untracked()) != 0 || nilTask.IsLoading(rx.Untracked()) || nilTask.Err(rx.Untracked()) != nil {
 		t.Fatal("nil AsyncTaskController getters returned non-zero")
 	}
 
 	// Nil runFn is a safe no-op.
 	empty := rx.NewAsyncTaskController[string](nil)
 	empty.Run()
-	if empty.Loading(rx.Untracked()) {
+	if empty.IsLoading(rx.Untracked()) {
 		t.Fatal("got Loading=true for nil runFn, want false")
 	}
 
@@ -396,7 +396,7 @@ func TestUnitAsyncTaskControllerNilAndErrorCodes(t *testing.T) {
 	idle.Connect(nil)
 	idle.Cancel()
 	idle.Cancel()
-	if idle.Loading(rx.Untracked()) {
+	if idle.IsLoading(rx.Untracked()) {
 		t.Fatal("got Loading=true after idle Cancel, want false")
 	}
 
@@ -410,8 +410,8 @@ func TestUnitAsyncTaskControllerNilAndErrorCodes(t *testing.T) {
 	})
 	cTask.Connect(cCtx)
 	cTask.Run()
-	if started || cTask.Loading(rx.Untracked()) {
-		t.Fatalf("got (started=%v, loading=%v), want (false, false)", started, cTask.Loading(rx.Untracked()))
+	if started || cTask.IsLoading(rx.Untracked()) {
+		t.Fatalf("got (started=%v, loading=%v), want (false, false)", started, cTask.IsLoading(rx.Untracked()))
 	}
 
 	// Verify errcode.ConcPanic metadata helper compiles and matches expectations.

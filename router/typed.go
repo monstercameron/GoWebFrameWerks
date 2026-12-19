@@ -109,9 +109,9 @@ func (r TypedRoute[P]) ParseParams(ctx context.Context) (P, error) {
 	return r.Parse(Params(loc.Params))
 }
 
-// ParamsResultSignal returns a reactive getter that parses the active route's
+// BindParamsResult returns a reactive getter that parses the active route's
 // parameters into ParamsResult[P] whenever the router location updates.
-func (r TypedRoute[P]) ParamsResultSignal(ctx context.Context) rx.Getter[ParamsResult[P]] {
+func (r TypedRoute[P]) BindParamsResult(ctx context.Context) rx.Getter[ParamsResult[P]] {
 	rc := From(ctx)
 	if rc == nil {
 		return func(*rx.Track) ParamsResult[P] {
@@ -146,11 +146,11 @@ func (r TypedRoute[P]) ParamsResultSignal(ctx context.Context) rx.Getter[ParamsR
 	}
 }
 
-// ParamsSignal returns a reactive getter that parses the active route's
+// BindParams returns a reactive getter that parses the active route's
 // parameters into P. When parsing fails, it falls back to the zero value of P;
-// use ParamsResultSignal when the parse error itself must be observed reactively.
-func (r TypedRoute[P]) ParamsSignal(ctx context.Context) rx.Getter[P] {
-	resSig := r.ParamsResultSignal(ctx)
+// use BindParamsResult when the parse error itself must be observed reactively.
+func (r TypedRoute[P]) BindParams(ctx context.Context) rx.Getter[P] {
+	resSig := r.BindParamsResult(ctx)
 	return func(t *rx.Track) P {
 		res := resSig(t)
 		if res.Err != nil {

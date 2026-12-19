@@ -116,13 +116,13 @@ func (d ProxyDecision) WithRequestHeader(k, v string) ProxyDecision {
 // ISR registries, or route handlers.
 func WithProxy(fn func(*http.Request) ProxyDecision) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return NewProxyMiddleware(fn, next)
+		return NewProxyMiddleware(next, fn)
 	}
 }
 
 // NewProxyMiddleware wraps next with an explicit, auditable request proxy
 // boundary running before any cache or route handler.
-func NewProxyMiddleware(fn func(*http.Request) ProxyDecision, next http.Handler) http.Handler {
+func NewProxyMiddleware(next http.Handler, fn func(*http.Request) ProxyDecision) http.Handler {
 	if next == nil {
 		next = http.NotFoundHandler()
 	}

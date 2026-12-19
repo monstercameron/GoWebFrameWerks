@@ -457,7 +457,7 @@ func %[2]sFilteredView(ctx context.Context, source *rx.KeyedList[string, %[2]sRo
 					sortByPriority.Update(func(v bool) bool { return !v })
 					controller.ScrollToIndex(0)
 				}),
-				h.BindText(func(t *rx.Track) string {
+				h.Text(func(t *rx.Track) string {
 					if sortByPriority.Get(t) {
 						return "Sort: Priority"
 					}
@@ -490,10 +490,10 @@ func %[2]sFilteredView(ctx context.Context, source *rx.KeyedList[string, %[2]sRo
 				return h.Div(
 					h.Role("listitem"),
 					tw.Class("flex items-center justify-between border-b px-3 py-2 text-sm"),
-					h.Span(h.TextMap(item, func(r %[2]sRow) string { return r.Title })),
+					h.Span(h.Text(rx.View(item.Get, func(r %[2]sRow) string { return r.Title }))),
 					h.Span(
 						tw.Class("text-xs text-slate-500"),
-						h.TextMap(item, func(r %[2]sRow) string { return r.ID }),
+						h.Text(rx.View(item.Get, func(r %[2]sRow) string { return r.ID })),
 					),
 				)
 			},
@@ -711,8 +711,8 @@ func %[2]sCRUDScreen(ctx context.Context, initial []%[2]s) h.Node {
 	grid := virtual.NewDataGrid(
 		ctx,
 		rowsSig.Get,
-		func(r %[2]s) string { return r.ID },
 		cols,
+		func(r %[2]s) string { return r.ID },
 		virtual.WithInitialSort("title", false),
 	)
 
@@ -749,14 +749,14 @@ func %[2]sCRUDScreen(ctx context.Context, initial []%[2]s) h.Node {
 				h.Button(
 					h.Type("button"),
 					tw.Class("rounded border px-3 py-1 text-sm"),
-					h.DisabledIf(func(t *rx.Track) bool { return !history.CanUndo()(t) }),
+					h.DisabledIf(func(t *rx.Track) bool { return !history.CanUndo(t) }),
 					h.Click(func() { history.Undo() }),
 					h.T("Undo"),
 				),
 				h.Button(
 					h.Type("button"),
 					tw.Class("rounded border px-3 py-1 text-sm"),
-					h.DisabledIf(func(t *rx.Track) bool { return !history.CanRedo()(t) }),
+					h.DisabledIf(func(t *rx.Track) bool { return !history.CanRedo(t) }),
 					h.Click(func() { history.Redo() }),
 					h.T("Redo"),
 				),
@@ -770,15 +770,15 @@ func %[2]sCRUDScreen(ctx context.Context, initial []%[2]s) h.Node {
 				tw.Class("w-full text-left text-sm"),
 				h.Thead(
 					h.Tr(
-						grid.StickyHeaderAttrs(),
+						grid.StickyHeader(),
 						tw.Class("border-b bg-slate-50"),
 						h.Th(
-							grid.HeaderCellAttrs("done"),
+							grid.HeaderCell("done"),
 							tw.Class("px-3 py-2 font-medium"),
 							h.T("Done"),
 						),
 						h.Th(
-							grid.HeaderCellAttrs("title"),
+							grid.HeaderCell("title"),
 							tw.Class("px-3 py-2 font-medium"),
 							h.Button(
 								h.Type("button"),
@@ -787,7 +787,7 @@ func %[2]sCRUDScreen(ctx context.Context, initial []%[2]s) h.Node {
 							),
 						),
 						h.Th(
-							grid.HeaderCellAttrs("id"),
+							grid.HeaderCell("id"),
 							tw.Class("px-3 py-2 font-medium"),
 							h.Button(
 								h.Type("button"),
@@ -799,7 +799,7 @@ func %[2]sCRUDScreen(ctx context.Context, initial []%[2]s) h.Node {
 				),
 				h.Tbody(
 					h.ForSlice(
-						grid.VisibleRows(),
+						grid.VisibleRows,
 						func(r %[2]s) string { return r.ID },
 						func(a, b %[2]s) bool { return a == b },
 						func(_ context.Context, item rx.Read[%[2]s], _ rx.Read[int]) h.Node {
@@ -831,11 +831,11 @@ func %[2]sCRUDScreen(ctx context.Context, initial []%[2]s) h.Node {
 								),
 								h.Td(
 									tw.Class("px-3 py-2"),
-									h.TextMap(item, func(r %[2]s) string { return r.Title }),
+									h.Text(rx.View(item.Get, func(r %[2]s) string { return r.Title })),
 								),
 								h.Td(
 									tw.Class("px-3 py-2 text-xs text-slate-500"),
-									h.TextMap(item, func(r %[2]s) string { return r.ID }),
+									h.Text(rx.View(item.Get, func(r %[2]s) string { return r.ID })),
 								),
 							)
 						},
@@ -883,7 +883,7 @@ func New%[2]sDraftSchema() *validate.Schema[%[2]sDraft] {
 
 // %[2]sDialogForm renders a trigger button and accessible centered modal dialog
 // backed by a11y.NewDialog (InitialFocus + Escape focus restore), rx.Store with
-// rx.Field lenses, validate.NewSchema, and h.BindValueTo/BindIntValueTo/BindCheckedTo.
+// rx.Field lenses, validate.NewSchema, and h.BindValue/BindIntValue/BindChecked.
 func %[2]sDialogForm(ctx context.Context, initial %[2]sDraft, onSave func(%[2]sDraft)) h.Node {
 	store := rx.NewStore(initial)
 	titleLens := rx.NewLens(
@@ -944,7 +944,7 @@ func %[2]sDialogForm(ctx context.Context, initial %[2]sDraft, onSave func(%[2]sD
 			tw.Class("rounded border px-3 py-1 text-sm font-medium"),
 			h.T("Edit %[2]s"),
 		),
-		h.ShowSignal(dialog.Open(), func(_ context.Context) h.Node {
+		h.If(dialog.IsOpen, func(_ context.Context) h.Node {
 			return h.Div(
 				dialog.Backdrop(),
 				tw.Class("fixed inset-0 z-40 bg-black/40"),
@@ -973,12 +973,12 @@ func %[2]sDialogForm(ctx context.Context, initial %[2]sDraft, onSave func(%[2]sD
 							h.Input(
 								h.ID(titleInputID),
 								h.Type("text"),
-								h.BindValueTo(titleField),
+								h.BindValue(titleField),
 								tw.Class("mt-1 w-full rounded border px-3 py-2 text-sm"),
 							),
 							h.P(
 								tw.Class("text-xs text-red-600"),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									return errsSig.Get(t)["title"]
 								}),
 							),
@@ -992,12 +992,12 @@ func %[2]sDialogForm(ctx context.Context, initial %[2]sDraft, onSave func(%[2]sD
 							h.Input(
 								h.ID(priorityInputID),
 								h.Type("number"),
-								h.BindIntValueTo(priorityField),
+								h.BindIntValue(priorityField),
 								tw.Class("mt-1 w-full rounded border px-3 py-2 text-sm"),
 							),
 							h.P(
 								tw.Class("text-xs text-red-600"),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									return errsSig.Get(t)["priority"]
 								}),
 							),
@@ -1007,7 +1007,7 @@ func %[2]sDialogForm(ctx context.Context, initial %[2]sDraft, onSave func(%[2]sD
 							h.Input(
 								h.ID(activeInputID),
 								h.Type("checkbox"),
-								h.BindCheckedTo(activeField),
+								h.BindChecked(activeField),
 							),
 							h.Label(
 								h.HtmlFor(activeInputID),

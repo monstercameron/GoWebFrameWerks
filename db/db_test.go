@@ -370,9 +370,9 @@ func TestSQLToRPCToDOMEndToEnd(t *testing.T) {
 				h.For(notesList, func(_ context.Context, item rx.Read[Note], _ rx.Read[int]) h.Node {
 					return h.Li(
 						h.Attr("data-note-id", item.Peek().ID),
-						h.Strong(h.BindText(func(tr *rx.Track) string { return item.Get(tr).Title })),
+						h.Strong(h.Text(func(tr *rx.Track) string { return item.Get(tr).Title })),
 						h.Span(h.T(": ")),
-						h.Span(h.BindText(func(tr *rx.Track) string { return item.Get(tr).Body })),
+						h.Span(h.Text(func(tr *rx.Track) string { return item.Get(tr).Body })),
 					)
 				}),
 			),

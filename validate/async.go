@@ -129,9 +129,9 @@ func (v *AsyncValidator) HasRule(field string) bool {
 	return has
 }
 
-// Validating returns a reactive Getter[bool] reporting whether field currently
+// validatingGetter returns a reactive Getter[bool] reporting whether field currently
 // has a pending or in-flight async validation check.
-func (v *AsyncValidator) Validating(field string) rx.Getter[bool] {
+func (v *AsyncValidator) validatingGetter(field string) rx.Getter[bool] {
 	if v == nil {
 		return func(*rx.Track) bool { return false }
 	}
@@ -142,25 +142,30 @@ func (v *AsyncValidator) Validating(field string) rx.Getter[bool] {
 	return sig.Get
 }
 
-// AnyValidating returns a reactive Getter[bool] reporting whether any field
+// anyValidatingGetter returns a reactive Getter[bool] reporting whether any field
 // currently has a pending or in-flight async validation check.
-func (v *AsyncValidator) AnyValidating() rx.Getter[bool] {
+func (v *AsyncValidator) anyValidatingGetter() rx.Getter[bool] {
 	if v == nil {
 		return func(*rx.Track) bool { return false }
 	}
 	return v.anyValidating.Get
 }
 
-// FieldError returns the reactive error signal populated by async validation for field.
-func (v *AsyncValidator) FieldError(field string) rx.Read[string] {
-	if v == nil {
-		return rx.Const("")
-	}
+// fieldErrorRead returns the reactive error signal populated by async validation for field.
+func (v *AsyncValidator) fieldErrorRead(field string) rx.Read[string] {
 	v.mu.Lock()
 	st := v.ensureFieldLocked(field)
 	sig := st.err
 	v.mu.Unlock()
 	return sig
+}
+
+// FieldError returns the error set by async validation for field and subscribes t.
+func (v *AsyncValidator) FieldError(t *rx.Track, field string) string {
+	if v == nil {
+		return ""
+	}
+	return v.fieldErrorRead(field).Get(t)
 }
 
 // Check schedules an async validation for field with value, debouncing by the

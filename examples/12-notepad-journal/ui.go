@@ -316,7 +316,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 					h.Span(
 						h.TestID("window-title"),
 						tw.Class("text-[12px] font-bold truncate"),
-						h.BindText(windowTitle),
+						h.Text(windowTitle),
 					),
 				),
 				h.Div(
@@ -353,7 +353,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 						css.Padding(css.Px(0)),
 						css.LineHeight("1"),
 						h.Click(func() { maximized.Update(func(v bool) bool { return !v }) }),
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							if maximized.Get(t) {
 								return "❐"
 							}
@@ -364,7 +364,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 			),
 
 			// Click-outside backdrop to dismiss any open dropdown menu.
-			h.If(menubar.AnyOpen, func(_ context.Context) h.Node {
+			h.If(menubar.IsAnyOpen, func(_ context.Context) h.Node {
 				return h.Div(
 					h.Aria("hidden", "true"),
 					tw.Class("fixed inset-0 z-30"),
@@ -409,7 +409,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 					tw.Class("text-[11px] px-2 py-0.5 shrink-0"),
 					css.Color("#404040"),
 					css.UserSelect("none"),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						n := j.notes.Len(t)
 						if n == 1 {
 							return "1 entry"
@@ -459,7 +459,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 									tw.Class("flex flex-col"),
 									h.For(j.notes, func(_ context.Context, item rx.Read[Note], _ rx.Read[int]) h.Node {
 										id := item.Peek().ID
-										isSel := func(t *rx.Track) bool { return sel.Is(t, id) }
+										isSel := func(t *rx.Track) bool { return sel.IsSelected(t, id) }
 										return h.Li(
 											h.Button(
 												h.Type("button"),
@@ -476,7 +476,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 												h.Click(func() { j.openNote(id) }),
 												h.Span(
 													tw.Class("text-[12px] font-bold truncate w-full"),
-													h.BindText(func(t *rx.Track) string {
+													h.Text(func(t *rx.Track) string {
 														return displayTitle(item.Get(t).Title)
 													}),
 												),
@@ -484,7 +484,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 													tw.Class("text-[10px] truncate w-full"),
 													css.Color("#606060"),
 													css.When(isSel, css.Color("#d0e4ff")),
-													h.BindText(func(t *rx.Track) string {
+													h.Text(func(t *rx.Track) string {
 														return formatTimestamp(item.Get(t).UpdatedAt)
 													}),
 												),
@@ -598,17 +598,17 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 						h.Aria("live", "polite"),
 						win95StatusCell,
 						tw.Class("flex-1 min-w-[120px] truncate"),
-						h.BindText(j.status.Get),
+						h.Text(j.status.Get),
 					),
 					h.Span(
 						h.TestID("status-created"),
 						win95StatusCell,
-						h.BindText(j.activeCreatedText),
+						h.Text(j.activeCreatedText),
 					),
 					h.Span(
 						h.TestID("status-words"),
 						win95StatusCell,
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							n := len(strings.Fields(j.body.Get(t)))
 							if n == 1 {
 								return "1 word"
@@ -619,7 +619,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 					h.Span(
 						h.TestID("status-chars"),
 						win95StatusCell,
-						h.BindText(func(t *rx.Track) string {
+						h.Text(func(t *rx.Track) string {
 							n := utf8.RuneCountInString(j.body.Get(t))
 							if n == 1 {
 								return "1 char"
@@ -630,14 +630,14 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 					h.Span(
 						h.TestID("status-storage"),
 						win95StatusCell,
-						h.BindText(j.storageMode.Get),
+						h.Text(j.storageMode.Get),
 					),
 				)
 			}),
 		),
 
 		// Delete Confirmation Dialog (headless a11y.Dialog with single-item helpers).
-		h.If(deleteDlg.Open().Get, func(_ context.Context) h.Node {
+		h.If(deleteDlg.IsOpen, func(_ context.Context) h.Node {
 			return h.Div(
 				deleteDlg.Backdrop(),
 				tw.Class("fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35"),
@@ -670,7 +670,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 							h.T("Permanently delete "),
 							h.Strong(
 								h.TestID("delete-target-title"),
-								h.BindText(func(t *rx.Track) string {
+								h.Text(func(t *rx.Track) string {
 									return displayTitle(deleteTargetTitle.Get(t))
 								}),
 							),
@@ -707,7 +707,7 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 		}),
 
 		// About Journal Dialog (headless a11y.Dialog with single-item helpers).
-		h.If(aboutDlg.Open().Get, func(_ context.Context) h.Node {
+		h.If(aboutDlg.IsOpen, func(_ context.Context) h.Node {
 			return h.Div(
 				aboutDlg.Backdrop(),
 				tw.Class("fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35"),
@@ -748,11 +748,11 @@ func renderNotepad(ctx context.Context, embedded bool) h.Node {
 							tw.Class("bg-white px-2.5 py-2 text-[11px] flex flex-col gap-1"),
 							h.Div(
 								h.T("Storage mode: "),
-								h.Strong(h.BindText(j.storageMode.Get)),
+								h.Strong(h.Text(j.storageMode.Get)),
 							),
 							h.Div(
 								h.T("Text size: "),
-								h.Strong(h.BindText(func(t *rx.Track) string {
+								h.Strong(h.Text(func(t *rx.Track) string {
 									return strconv.Itoa(j.fontSize.Get(t)) + "px"
 								})),
 							),
@@ -793,10 +793,10 @@ func menuDropdown(mb *a11y.Menubar, menu *a11y.Menu, idx int, label, testID stri
 			mb.TriggerWrap(idx),
 			win95MenuTrigger,
 			tw.Class("px-2 py-0.5"),
-			css.When(menu.Open().Get, css.Bg("#000080"), css.Color("#ffffff"), css.BorderColor("#000080")),
+			css.When(menu.IsOpen, css.Bg("#000080"), css.Color("#ffffff"), css.BorderColor("#000080")),
 			h.T(label),
 		),
-		h.If(menu.Open().Get, func(_ context.Context) h.Node {
+		h.If(menu.IsOpen, func(_ context.Context) h.Node {
 			return h.Div(menuChildren...)
 		}),
 	)
@@ -804,7 +804,7 @@ func menuDropdown(mb *a11y.Menubar, menu *a11y.Menu, idx int, label, testID stri
 
 func menuRow(menu *a11y.Menu, idx int, label, shortcut string, disabledFn rx.Getter[bool], checkedFn rx.Getter[bool]) h.Node {
 	isActive := func(t *rx.Track) bool {
-		if menu.ActiveIndex().Get(t) != idx {
+		if menu.ActiveIndex(t) != idx {
 			return false
 		}
 		if disabledFn != nil && disabledFn(t) {
@@ -827,7 +827,7 @@ func menuRow(menu *a11y.Menu, idx int, label, shortcut string, disabledFn rx.Get
 			h.Span(
 				h.Aria("hidden", "true"),
 				tw.Class("inline-block w-[12px] text-center"),
-				h.WhenItem(checkedFn != nil, h.BindText(func(t *rx.Track) string {
+				h.WhenItem(checkedFn != nil, h.Text(func(t *rx.Track) string {
 					if checkedFn(t) {
 						return "✓"
 					}

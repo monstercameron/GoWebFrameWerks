@@ -62,7 +62,7 @@ func TestVirtualListMountAndWindowing(t *testing.T) {
 			return h.Div(
 				h.Data("testid", "vrow"),
 				h.Data("key", strconv.Itoa(item.Peek().ID)),
-				h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+				h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 			)
 		})
 	})
@@ -109,7 +109,7 @@ func TestVirtualListScrollControllerIdentityAndVars(t *testing.T) {
 					el.SetData("instance", strconv.Itoa(nextInst))
 				}),
 				h.OnUnmount(func(_ *h.ElRef) { unmounts++ }),
-				h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+				h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 			)
 		})
 	})
@@ -255,7 +255,7 @@ func TestVirtualListDerivedListIntegration(t *testing.T) {
 					nextInst++
 					el.SetData("instance", strconv.Itoa(nextInst))
 				}),
-				h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+				h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 			)
 		})
 	})
@@ -363,7 +363,7 @@ func TestVirtualListSSRAndHydrateRoundTrip(t *testing.T) {
 			return h.Div(
 				h.Data("testid", "vrow"),
 				h.Data("key", strconv.Itoa(item.Peek().ID)),
-				h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }),
+				h.Text(func(tr *rx.Track) string { return item.Get(tr).Label }),
 			)
 		})
 	})

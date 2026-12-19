@@ -22,19 +22,19 @@ func TestObserveOrientationAndCleanup(t *testing.T) {
 	device.SetMockOrientation(initial)
 
 	sig := device.ObserveOrientation(ctx)
-	if got := sig.Peek(); got != initial {
+	if got := sig(rx.Untracked()); got != initial {
 		t.Fatalf("initial orientation = %+v, want %+v", got, initial)
 	}
 
 	var observed []device.OrientationReading
 	rx.Effect(ctx, func(_ context.Context, tr *rx.Track) {
-		observed = append(observed, sig.Get(tr))
+		observed = append(observed, sig(tr))
 	})
 
 	next := device.OrientationReading{Alpha: 90, Beta: -15, Gamma: 45, Absolute: false, Supported: true}
 	device.SetMockOrientation(next)
 
-	if got := sig.Peek(); got != next {
+	if got := sig(rx.Untracked()); got != next {
 		t.Fatalf("updated orientation = %+v, want %+v", got, next)
 	}
 	if len(observed) < 2 || observed[len(observed)-1] != next {
@@ -45,7 +45,7 @@ func TestObserveOrientationAndCleanup(t *testing.T) {
 	owner.Dispose()
 	afterDispose := device.OrientationReading{Alpha: 180, Beta: 0, Gamma: 0, Supported: true}
 	device.SetMockOrientation(afterDispose)
-	if got := sig.Peek(); got != next {
+	if got := sig(rx.Untracked()); got != next {
 		t.Fatalf("orientation after owner.Dispose() = %+v, want unchanged %+v", got, next)
 	}
 }
@@ -73,7 +73,7 @@ func TestObserveMotionAndContextCancel(t *testing.T) {
 	}
 	device.SetMockMotion(update)
 
-	if got := sig.Peek(); got != update {
+	if got := sig(rx.Untracked()); got != update {
 		t.Fatalf("motion reading = %+v, want %+v", got, update)
 	}
 
@@ -83,7 +83,7 @@ func TestObserveMotionAndContextCancel(t *testing.T) {
 	// canceled ctx returns no further registration.
 	canceledSig := device.ObserveMotion(ctx)
 	device.SetMockMotion(device.MotionReading{AccelX: 99, Supported: true})
-	if got := canceledSig.Peek(); got.AccelX == 99 {
+	if got := canceledSig(rx.Untracked()); got.AccelX == 99 {
 		t.Fatalf("canceled ObserveMotion still subscribed: got %+v", got)
 	}
 }

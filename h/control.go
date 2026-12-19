@@ -395,14 +395,14 @@ type awaitRead[T any] struct {
 }
 
 func (a awaitRead[T]) Get(t *rx.Track) T {
-	if v, ok := a.res.Ready(t); ok {
+	if v, ok := a.res.Data(t); ok {
 		return v
 	}
 	return a.fallback
 }
 
 func (a awaitRead[T]) Peek() T {
-	if v, ok := a.res.Peek(); ok {
+	if v, ok := a.res.PeekData(); ok {
 		return v
 	}
 	return a.fallback
@@ -420,7 +420,7 @@ func Await[T any](res *rx.Resource[T], render func(ctx context.Context, v rx.Rea
 			if err := res.Err(t); err != nil {
 				return false, err, nil
 			}
-			val, ok := res.Ready(t)
+			val, ok := res.Data(t)
 			if !ok {
 				return false, nil, nil
 			}

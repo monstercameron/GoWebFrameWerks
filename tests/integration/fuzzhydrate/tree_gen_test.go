@@ -627,9 +627,9 @@ func (s *treeSpec) buildNode(n nodeSpec) h.Node {
 	case nkRawHTML:
 		return h.RawHTML(sanitize.TrustedHTML(n.text))
 	case nkBindText:
-		return h.BindText(n.textSig.Get)
+		return h.Text(n.textSig.Get)
 	case nkBindInt:
-		return h.BindInt(n.intSig.Get)
+		return h.TextInt(n.intSig.Get)
 	case nkVoid:
 		items := s.buildAttrs(n.attrs)
 		if n.tag == "img" {
@@ -640,11 +640,11 @@ func (s *treeSpec) buildNode(n nodeSpec) h.Node {
 		return h.Elem(n.tag, items...)
 	case nkTextarea:
 		items := s.buildAttrs(n.attrs)
-		items = append(items, h.BindText(n.textSig.Get))
+		items = append(items, h.Text(n.textSig.Get))
 		return h.Elem("textarea", items...)
 	case nkAnchor:
 		items := s.buildAttrs(n.attrs)
-		items = append(items, h.BindAttr("href", n.urlSig.Get), h.BindText(n.textSig.Get))
+		items = append(items, h.BindAttr("href", n.urlSig.Get), h.Text(n.textSig.Get))
 		return h.A(items...)
 	case nkInputVal:
 		items := s.buildAttrs(n.attrs)
@@ -658,7 +658,7 @@ func (s *treeSpec) buildNode(n nodeSpec) h.Node {
 		items := []h.Item{
 			h.Type("button"),
 			h.Click(func() { s.state.clicks++ }),
-			h.BindText(n.textSig.Get),
+			h.Text(n.textSig.Get),
 		}
 		if n.hasStyle {
 			items = append(items, baseBoxStyle)
@@ -702,17 +702,17 @@ func (s *treeSpec) buildNode(n nodeSpec) h.Node {
 			// Peek read would go stale and fail the round-trip invariant (seed_16).
 			case nkText, nkBindText:
 				return h.Span(
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return item.Get(t).label
 					}),
 				)
 			default:
 				return h.Div(
 					h.Attr("data-row-key", item.Peek().key),
-					h.BindText(func(t *rx.Track) string {
+					h.Text(func(t *rx.Track) string {
 						return item.Get(t).label
 					}),
-					h.BindInt(func(t *rx.Track) int {
+					h.TextInt(func(t *rx.Track) int {
 						return idx.Get(t) + item.Get(t).count
 					}),
 				)

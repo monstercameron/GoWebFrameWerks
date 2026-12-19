@@ -24,14 +24,14 @@ func TestUnitHistoryBoundariesAndOptions(t *testing.T) {
 		if got := h.UndoLen(); got != 1 {
 			t.Fatalf("got UndoLen=%d, want 1", got)
 		}
-		if !h.Undo() || h.Get() != "s1" {
-			t.Fatalf("got (%q), want s1", h.Get())
+		if !h.Undo() || h.Peek() != "s1" {
+			t.Fatalf("got (%q), want s1", h.Peek())
 		}
 		if h.Undo() {
 			t.Fatal("got second Undo=true, want false")
 		}
-		if !h.Redo() || h.Get() != "s2" {
-			t.Fatalf("got (%q), want s2", h.Get())
+		if !h.Redo() || h.Peek() != "s2" {
+			t.Fatalf("got (%q), want s2", h.Peek())
 		}
 	})
 
@@ -66,11 +66,11 @@ func TestUnitHistoryBoundariesAndOptions(t *testing.T) {
 
 		h := rx.NewHistory(ctx, 1)
 		h.Push(2)
-		if got := h.Get(); got != 2 {
+		if got := h.Peek(); got != 2 {
 			t.Fatalf("got %d, want 2", got)
 		}
-		if !h.Undo() || h.Get() != 1 {
-			t.Fatalf("got %d, want 1", h.Get())
+		if !h.Undo() || h.Peek() != 1 {
+			t.Fatalf("got %d, want 1", h.Peek())
 		}
 	})
 
@@ -81,7 +81,7 @@ func TestUnitHistoryBoundariesAndOptions(t *testing.T) {
 
 		var vals []int
 		rx.WatchSync(wCtx, func(tr *rx.Track) {
-			vals = append(vals, h.Current()(tr))
+			vals = append(vals, h.Get(tr))
 		})
 		h.Push(1)
 		h.Undo()
@@ -109,13 +109,13 @@ func TestUnitHistoryUndoRedoProperty(t *testing.T) {
 		if got := h.UndoLen(); got > maxHist {
 			t.Fatalf("step %d: got UndoLen=%d > maxHist=%d", step, got, maxHist)
 		}
-		if got, want := h.Current()(rx.Untracked()), h.Get(); got != want {
+		if got, want := h.Get(rx.Untracked()), h.Peek(); got != want {
 			t.Fatalf("step %d: got Current=%d, want Get=%d", step, got, want)
 		}
-		if got, want := h.CanUndo()(rx.Untracked()), h.UndoLen() > 0; got != want {
+		if got, want := h.CanUndo(rx.Untracked()), h.UndoLen() > 0; got != want {
 			t.Fatalf("step %d: got CanUndo=%v, want %v", step, got, want)
 		}
-		if got, want := h.CanRedo()(rx.Untracked()), h.RedoLen() > 0; got != want {
+		if got, want := h.CanRedo(rx.Untracked()), h.RedoLen() > 0; got != want {
 			t.Fatalf("step %d: got CanRedo=%v, want %v", step, got, want)
 		}
 	}
@@ -130,14 +130,14 @@ func TestUnitHistoryUndoRedoProperty(t *testing.T) {
 				t.Fatalf("step %d: got RedoLen=%d after Push, want 0", step, got)
 			}
 		case 2: // Property: Undo then Redo is identity.
-			beforeVal := h.Get()
+			beforeVal := h.Peek()
 			beforeUndo := h.UndoLen()
 			beforeRedo := h.RedoLen()
 			if h.Undo() {
 				if !h.Redo() {
 					t.Fatalf("step %d: Redo after successful Undo returned false", step)
 				}
-				if got := h.Get(); got != beforeVal {
+				if got := h.Peek(); got != beforeVal {
 					t.Fatalf("step %d: Undo+Redo got %d, want %d", step, got, beforeVal)
 				}
 				if h.UndoLen() != beforeUndo || h.RedoLen() != beforeRedo {
@@ -151,9 +151,9 @@ func TestUnitHistoryUndoRedoProperty(t *testing.T) {
 			h.Redo()
 		case 5:
 			if step%10 == 0 {
-				cur := h.Get()
+				cur := h.Peek()
 				h.Clear()
-				if h.Get() != cur || h.UndoLen() != 0 || h.RedoLen() != 0 {
+				if h.Peek() != cur || h.UndoLen() != 0 || h.RedoLen() != 0 {
 					t.Fatalf("step %d: Clear invariant violated", step)
 				}
 			} else {
@@ -177,7 +177,7 @@ func TestUnitHistoryPublishPanicRecovery(t *testing.T) {
 	h := rx.NewHistory(ctx, 0)
 	shouldPanic := false
 	rx.WatchSync(ctx, func(tr *rx.Track) {
-		v := h.Current()(tr)
+		v := h.Get(tr)
 		if shouldPanic && v == 1 {
 			panic("watcher boom")
 		}
@@ -200,12 +200,12 @@ func TestUnitHistoryPublishPanicRecovery(t *testing.T) {
 	// Subsequent push recovers and re-syncs all reactive signals without deadlock.
 	shouldPanic = false
 	h.Push(2)
-	if got := h.Current()(rx.Untracked()); got != 2 {
+	if got := h.Get(rx.Untracked()); got != 2 {
 		t.Fatalf("got Current=%d, want 2", got)
 	}
-	if !h.CanUndo()(rx.Untracked()) || h.CanRedo()(rx.Untracked()) {
+	if !h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
 		t.Fatalf("got (CanUndo=%v, CanRedo=%v), want (true, false)",
-			h.CanUndo()(rx.Untracked()), h.CanRedo()(rx.Untracked()))
+			h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 	}
 }
 
@@ -214,7 +214,7 @@ func TestUnitCommandHistoryGroupAndHasMethods(t *testing.T) {
 
 	t.Run("nil receiver HasUndo and HasRedo", func(t *testing.T) {
 		var nilH *rx.CommandHistory
-		if nilH.HasUndo(rx.Untracked()) || nilH.HasRedo(rx.Untracked()) {
+		if nilH.CanUndo(rx.Untracked()) || nilH.CanRedo(rx.Untracked()) {
 			t.Fatal("got true on nil receiver, want false")
 		}
 		nilH.Group("ignored", func() {})
@@ -225,8 +225,8 @@ func TestUnitCommandHistoryGroupAndHasMethods(t *testing.T) {
 		t.Cleanup(owner.Dispose)
 		h := rx.NewCommandHistory(ctx)
 
-		assertUnitErrCode(t, func() { _ = h.HasUndo(nil) }, errcode.RXStaleTrack)
-		assertUnitErrCode(t, func() { _ = h.HasRedo(nil) }, errcode.RXStaleTrack)
+		assertUnitErrCode(t, func() { _ = h.CanUndo(nil) }, errcode.RXStaleTrack)
+		assertUnitErrCode(t, func() { _ = h.CanRedo(nil) }, errcode.RXStaleTrack)
 	})
 
 	t.Run("Group executes, undoes in reverse, redoes in forward, and HasUndo/HasRedo track", func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestUnitCommandHistoryGroupAndHasMethods(t *testing.T) {
 
 		var flags [][2]bool
 		rx.WatchSync(ctx, func(tr *rx.Track) {
-			flags = append(flags, [2]bool{h.HasUndo(tr), h.HasRedo(tr)})
+			flags = append(flags, [2]bool{h.CanUndo(tr), h.CanRedo(tr)})
 		})
 
 		h.Group("nil-fn", nil)
@@ -350,8 +350,8 @@ func TestUnitCommandHistoryBoundariesAndPanics(t *testing.T) {
 				Do:    func() { panic("do boom") },
 			})
 		}()
-		if h.UndoLen() != 0 || h.HasUndo(rx.Untracked()) {
-			t.Fatalf("got (UndoLen=%d, HasUndo=%v), want (0, false)", h.UndoLen(), h.HasUndo(rx.Untracked()))
+		if h.UndoLen() != 0 || h.CanUndo(rx.Untracked()) {
+			t.Fatalf("got (UndoLen=%d, HasUndo=%v), want (0, false)", h.UndoLen(), h.CanUndo(rx.Untracked()))
 		}
 	})
 
@@ -370,18 +370,18 @@ func TestUnitCommandHistoryBoundariesAndPanics(t *testing.T) {
 			defer func() { _ = recover() }()
 			h.Undo()
 		}()
-		if h.UndoLen() != 0 || h.RedoLen() != 1 || !h.HasRedo(rx.Untracked()) || h.HasUndo(rx.Untracked()) {
+		if h.UndoLen() != 0 || h.RedoLen() != 1 || !h.CanRedo(rx.Untracked()) || h.CanUndo(rx.Untracked()) {
 			t.Fatalf("after panicked Undo got undo=%d redo=%d hasUndo=%v hasRedo=%v",
-				h.UndoLen(), h.RedoLen(), h.HasUndo(rx.Untracked()), h.HasRedo(rx.Untracked()))
+				h.UndoLen(), h.RedoLen(), h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 		}
 
 		func() {
 			defer func() { _ = recover() }()
 			h.Redo()
 		}()
-		if h.UndoLen() != 1 || h.RedoLen() != 0 || !h.HasUndo(rx.Untracked()) || h.HasRedo(rx.Untracked()) {
+		if h.UndoLen() != 1 || h.RedoLen() != 0 || !h.CanUndo(rx.Untracked()) || h.CanRedo(rx.Untracked()) {
 			t.Fatalf("after panicked Redo got undo=%d redo=%d hasUndo=%v hasRedo=%v",
-				h.UndoLen(), h.RedoLen(), h.HasUndo(rx.Untracked()), h.HasRedo(rx.Untracked()))
+				h.UndoLen(), h.RedoLen(), h.CanUndo(rx.Untracked()), h.CanRedo(rx.Untracked()))
 		}
 	})
 
@@ -509,10 +509,10 @@ func TestUnitCommandHistoryUndoRedoProperty(t *testing.T) {
 		if got := h.UndoLen(); got > maxHist {
 			t.Fatalf("step %d: got UndoLen=%d > maxHist=%d", step, got, maxHist)
 		}
-		if got, want := h.HasUndo(rx.Untracked()), h.UndoLen() > 0; got != want {
+		if got, want := h.CanUndo(rx.Untracked()), h.UndoLen() > 0; got != want {
 			t.Fatalf("step %d: got HasUndo=%v, want %v", step, got, want)
 		}
-		if got, want := h.HasRedo(rx.Untracked()), h.RedoLen() > 0; got != want {
+		if got, want := h.CanRedo(rx.Untracked()), h.RedoLen() > 0; got != want {
 			t.Fatalf("step %d: got HasRedo=%v, want %v", step, got, want)
 		}
 	}

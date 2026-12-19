@@ -37,7 +37,7 @@ func buildReplayTestApp(t *testing.T) *app.App {
 
 		return h.Div(
 			h.H1(h.T("Checkout")),
-			h.P(h.TestID("count"), h.BindInt(count.Get)),
+			h.P(h.TestID("count"), h.TextInt(count.Get)),
 			h.Button(
 				h.T("Increment"),
 				h.Click(func() {
@@ -53,15 +53,15 @@ func buildReplayTestApp(t *testing.T) *app.App {
 				h.Input(h.ID("email"), h.Type("email"), h.BindValue(email)),
 				h.Button(h.Type("submit"), h.T("Submit")),
 			),
-			h.P(h.TestID("email-echo"), h.BindText(email.Get)),
-			h.P(h.TestID("submitted"), h.BindText(func(tr *rx.Track) string {
+			h.P(h.TestID("email-echo"), h.Text(email.Get)),
+			h.P(h.TestID("submitted"), h.Text(func(tr *rx.Track) string {
 				return strconv.FormatBool(submitted.Get(tr))
 			})),
-			h.P(h.TestID("online"), h.BindText(func(tr *rx.Track) string {
-				return strconv.FormatBool(online.Get(tr))
+			h.P(h.TestID("online"), h.Text(func(tr *rx.Track) string {
+				return strconv.FormatBool(online(tr))
 			})),
-			h.P(h.TestID("reduced-motion"), h.BindText(func(tr *rx.Track) string {
-				return strconv.FormatBool(reduced.Get(tr))
+			h.P(h.TestID("reduced-motion"), h.Text(func(tr *rx.Track) string {
+				return strconv.FormatBool(reduced(tr))
 			})),
 			h.Button(
 				h.TestID("panic-btn"),

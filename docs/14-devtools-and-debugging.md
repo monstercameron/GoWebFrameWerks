@@ -27,7 +27,7 @@ func CounterView(ctx context.Context) h.Node {
 	// .DevKey registers this signal in __FW_DEVTOOLS__.signals() under -tags fwdev.
 	count := rx.New(0).DevKey("counter.value")
 	return h.Main(
-		h.P(h.T("Count: "), h.Span(h.BindInt(count.Get))),
+		h.P(h.T("Count: "), h.Span(h.TextInt(count.Get))),
 		h.Button(
 			h.Type("button"),
 			h.Click(func() {

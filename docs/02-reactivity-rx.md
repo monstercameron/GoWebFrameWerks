@@ -56,7 +56,7 @@ func signalBasics(ctx context.Context) {
 
 ### Tracked vs. Untracked Reads (`FW-RX-STALE-TRACK`)
 
-- Inside a reactive closure (`rx.NewMemo`, `rx.WatchSync`, `rx.Effect`, `h.BindText`, `h.If`, `css.When`), call `sig.Get(t)` with the `t *rx.Track` passed to that closure.
+- Inside a reactive closure (`rx.NewMemo`, `rx.WatchSync`, `rx.Effect`, `h.Text`, `h.If`, `css.When`), call `sig.Get(t)` with the `t *rx.Track` passed to that closure.
 - Outside a reactive closure (event handlers, goroutines, initial setup), call `sig.Peek()` or `sig.Get(rx.Untracked())`.
 - **Never** save or pass `*rx.Track` to another goroutine or call `sig.Get(nil)`. Doing so triggers `FW-RX-STALE-TRACK`.
 
@@ -227,7 +227,7 @@ func manageTodos() *rx.KeyedList[int, Todo] {
 
 > **Unique keys (`FW-RX-DUP-KEY`):** Every element in a `KeyedList` must return a unique key from `keyFn`. Duplicate keys raise `FW-RX-DUP-KEY`.
 
-Key `KeyedList` methods: `All`, `Keys`, `Len`, `At`, `GetKey`, `IndexOf`, `Append`, `Prepend`, `InsertAt`, `Set`, `SetAll`, `UpdateKey`, `MoveKey`, `Swap`, `RemoveKey`, `Clear`, `PeekAll`, `PeekKey`, `PeekLen`, `RowRead`, `RowsSnapshot`.
+Key `KeyedList` methods: `All`, `Keys`, `Len`, `At`, `Get`, `IndexOf`, `Append`, `Prepend`, `InsertAt`, `SetAt`, `SetAll`, `UpdateKey`, `MoveKey`, `Swap`, `RemoveKey`, `Clear`, `PeekAll`, `Peek`, `PeekLen`, `RowRead`, `RowsSnapshot`.
 
 ---
 
@@ -251,7 +251,7 @@ func setupSelection(ctx context.Context) (*rx.Signal[int], *rx.Selector[int]) {
 }
 ```
 
-Inside a row view, bind `func(t *rx.Track) bool { return isSelected.Is(t, rowID) }` to `css.When(...)` or `h.BindBoolAttr(...)`.
+Inside a row view, bind `func(t *rx.Track) bool { return isSelected.IsSelected(t, rowID) }` to `css.When(...)` or `h.BindBoolAttr(...)`.
 
 ---
 
@@ -289,7 +289,7 @@ func loadUser(ctx context.Context, userID *rx.Signal[string], fetch func(context
 ```
 
 Key options: `rx.WithInitial`, `rx.WithKeepPrevious`, `rx.WithKey`, `rx.WithCodec`, `rx.WithTypedCodec`, `rx.WithThrowError`.
-Key methods: `Get(t)`, `Value(t)`, `Ready(t)`, `Loading(t)`, `Err(t)`, `State(t)`, `Peek()`, `Refetch()`, `Mutate(v)`, `Cancel()`.
+Key methods: `Get(t)`, `Ready(t)`, `IsLoading(t)`, `IsReady(t)`, `Err(t)`, `State(t)`, `Peek()`, `Refetch()`, `Mutate(v)`, `Cancel()`.
 
 ### `rx.Action[In, Out]` (Imperative Async Mutations)
 
@@ -309,7 +309,7 @@ func makeSaveAction(ctx context.Context, save func(context.Context, string) (int
 }
 ```
 
-Key methods: `Submit(in)`, `Pending(t)`, `Value(t)`, `Err(t)`, `Reset()`.
+Key methods: `Submit(in)`, `IsPending(t)`, `Value(t)`, `Err(t)`, `Reset()`.
 
 ---
 

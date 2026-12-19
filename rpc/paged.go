@@ -46,13 +46,13 @@ func NewPagedQuery[PageParam, PageData any](
 	if query != nil {
 		fetch = query.Call
 	}
-	return NewPagedQueryFunc(fetch, initialParam, nextParam)
+	return NewPagedQueryFunc(initialParam, fetch, nextParam)
 }
 
 // NewPagedQueryFunc constructs a PagedQuery backed by a custom fetch function.
 func NewPagedQueryFunc[PageParam, PageData any](
-	fetch func(context.Context, PageParam) (PageData, error),
 	initialParam PageParam,
+	fetch func(context.Context, PageParam) (PageData, error),
 	nextParam func(last PageData) (PageParam, bool),
 ) *PagedQuery[PageParam, PageData] {
 	return &PagedQuery[PageParam, PageData]{
@@ -92,30 +92,30 @@ func UsePagedQuery[PageParam, PageData any](
 	return pq
 }
 
-// Pages returns a reactive getter for the accumulated slice of loaded pages.
-func (pq *PagedQuery[PageParam, PageData]) Pages() rx.Getter[[]PageData] {
-	return pq.pagesSig.Get
+// Pages returns the accumulated slice of loaded pages.
+func (pq *PagedQuery[PageParam, PageData]) Pages(t *rx.Track) []PageData {
+	return pq.pagesSig.Get(t)
 }
 
-// Loading returns a reactive getter that is true during the initial page load
+// loadingGetter returns a reactive getter that is true during the initial page load
 // or while Refresh is in flight.
-func (pq *PagedQuery[PageParam, PageData]) Loading() rx.Getter[bool] {
+func (pq *PagedQuery[PageParam, PageData]) loadingGetter() rx.Getter[bool] {
 	return pq.loadingSig.Get
 }
 
-// LoadingMore returns a reactive getter that is true while FetchNext is loading
+// loadingMoreGetter returns a reactive getter that is true while FetchNext is loading
 // a subsequent page after at least one page has already been loaded.
-func (pq *PagedQuery[PageParam, PageData]) LoadingMore() rx.Getter[bool] {
+func (pq *PagedQuery[PageParam, PageData]) loadingMoreGetter() rx.Getter[bool] {
 	return pq.loadingMoreSig.Get
 }
 
-// Error returns a reactive getter for the last fetch error, if any.
-func (pq *PagedQuery[PageParam, PageData]) Error() rx.Getter[error] {
+// errorGetter returns a reactive getter for the last fetch error, if any.
+func (pq *PagedQuery[PageParam, PageData]) errorGetter() rx.Getter[error] {
 	return pq.errSig.Get
 }
 
-// HasMore returns a reactive getter indicating whether more pages are available.
-func (pq *PagedQuery[PageParam, PageData]) HasMore() rx.Getter[bool] {
+// hasMoreGetter returns a reactive getter indicating whether more pages are available.
+func (pq *PagedQuery[PageParam, PageData]) hasMoreGetter() rx.Getter[bool] {
 	return pq.hasMoreSig.Get
 }
 

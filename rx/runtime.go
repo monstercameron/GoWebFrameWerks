@@ -103,16 +103,9 @@ type TypedCodec[T any] interface {
 	Decode(data []byte) (T, error)
 }
 
-type constRead[T any] struct {
-	v T
-}
-
-func (c constRead[T]) Get(_ *Track) T { return c.v }
-func (c constRead[T]) Peek() T        { return c.v }
-
-// Const wraps a static value as a zero-allocation Read[T].
-func Const[T any](v T) Read[T] {
-	return constRead[T]{v: v}
+// Const returns a getter that always yields v and never subscribes.
+func Const[T any](v T) Getter[T] {
+	return func(*Track) T { return v }
 }
 
 var untrackedSentinel = Track{untracked: true}

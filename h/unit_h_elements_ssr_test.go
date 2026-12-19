@@ -166,7 +166,7 @@ func TestUnitTextAndAttributeEscapingThroughSSR(t *testing.T) {
 		},
 		{
 			name:      "bindtext_nil_and_bindint_nil_and_textif_nil",
-			node:      h.Fragment(h.BindText(nil), h.T("|"), h.BindInt(nil), h.T("|"), h.TextIf(nil, func(*rx.Track) string { return "no" }), h.T("|"), h.TextIf(func(*rx.Track) bool { return true }, nil)),
+			node:      h.Fragment(h.Text(nil), h.T("|"), h.TextInt[int](nil), h.T("|"), h.TextIf(nil, func(*rx.Track) string { return "no" }), h.T("|"), h.TextIf(func(*rx.Track) bool { return true }, nil)),
 			wantExact: "|0||",
 		},
 	}
@@ -418,7 +418,7 @@ func TestUnitToTrackFallbackAndDXTextSSR(t *testing.T) {
 	sigI := rx.New(42)
 
 	// Non-*rx.Track TrackToken and typed-nil *rx.Track must fall back to Untracked without panicking.
-	bt := h.BindText(sigS.Get).(*view.BindTextNode)
+	bt := h.Text(sigS.Get).(*view.BindTextNode)
 	if got := bt.Eval(fakeTrackToken{}); got != "hi" {
 		t.Fatalf("BindText with fakeTrackToken got %q, want %q", got, "hi")
 	}
@@ -429,27 +429,23 @@ func TestUnitToTrackFallbackAndDXTextSSR(t *testing.T) {
 
 	// DX nil handling + SSR output.
 	if got := renderSSR(t, h.Fragment(
-		h.TextOf(nil),
-		h.IntOf(nil),
-		h.TextMap[int](nil, func(int) string { return "x" }),
-		h.TextMap(sigI, nil),
-		h.Show(nil, func(context.Context) h.Node { return h.T("x") }),
-		h.ShowSignal(nil, func(context.Context) h.Node { return h.T("x") }),
+		h.Text(nil),
+		h.If(nil, func(context.Context) h.Node { return h.T("x") }),
 	)); got != "" {
 		t.Fatalf("nil DX helpers got %q, want empty", got)
 	}
 
 	got := renderSSR(t, h.Div(
-		h.TextOf(sigS),
+		h.Text(sigS.Get),
 		h.T(":"),
-		h.IntOf(sigI),
+		h.TextInt(sigI.Get),
 		h.T(":"),
-		h.TextMap(sigI, func(v int) string {
+		h.Text(rx.View(sigI.Get, func(v int) string {
 			if v == 42 {
 				return "<answer>"
 			}
 			return "other"
-		}),
+		})),
 	))
 	want := `<div><!--$0-->hi<!--/0-->:<!--$1-->42<!--/1-->:<!--$2-->&lt;answer&gt;<!--/2--></div>`
 	if got != want {

@@ -177,11 +177,11 @@ func (r *mockRecorderBackend) EmitError(err error) {
 type mockProvider struct {
 	mu sync.Mutex
 
-	// GetUserMedia
+	// UserMedia
 	getUserMediaCalls int
 	lastConstraints   media.MediaConstraints
 	getUserMediaErr   error
-	onGetUserMedia    func(ctx context.Context, c media.MediaConstraints)
+	onUserMedia       func(ctx context.Context, c media.MediaConstraints)
 	lastStream        *mockStreamBackend
 
 	// MediaRecorder
@@ -212,11 +212,11 @@ func newMockProvider() *mockProvider {
 	}
 }
 
-func (p *mockProvider) GetUserMedia(ctx context.Context, c media.MediaConstraints) (media.StreamBackend, error) {
+func (p *mockProvider) UserMedia(ctx context.Context, c media.MediaConstraints) (media.StreamBackend, error) {
 	p.mu.Lock()
 	p.getUserMediaCalls++
 	p.lastConstraints = c
-	hook := p.onGetUserMedia
+	hook := p.onUserMedia
 	err := p.getUserMediaErr
 	p.mu.Unlock()
 
@@ -332,14 +332,14 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, msg string
 func TestNativeUnavailableWithoutProvider(t *testing.T) {
 	ctx := context.Background()
 
-	if _, err := media.GetUserMedia(ctx, media.MediaConstraints{}); !errors.Is(err, media.ErrInvalidConstraints) {
-		t.Fatalf("GetUserMedia(empty) error = %v, want ErrInvalidConstraints", err)
+	if _, err := media.UserMedia(ctx, media.MediaConstraints{}); !errors.Is(err, media.ErrInvalidConstraints) {
+		t.Fatalf("UserMedia(empty) error = %v, want ErrInvalidConstraints", err)
 	}
-	if _, err := media.GetUserMedia(ctx, media.MediaConstraints{Audio: true}); !errors.Is(err, media.ErrUnavailable) {
-		t.Fatalf("GetUserMedia(unmocked) error = %v, want ErrUnavailable", err)
+	if _, err := media.UserMedia(ctx, media.MediaConstraints{Audio: true}); !errors.Is(err, media.ErrUnavailable) {
+		t.Fatalf("UserMedia(unmocked) error = %v, want ErrUnavailable", err)
 	}
-	if _, err := media.GetUserMedia(nil, media.MediaConstraints{Video: true}); !errors.Is(err, media.ErrUnavailable) {
-		t.Fatalf("GetUserMedia(nil ctx) error = %v, want ErrUnavailable", err)
+	if _, err := media.UserMedia(nil, media.MediaConstraints{Video: true}); !errors.Is(err, media.ErrUnavailable) {
+		t.Fatalf("UserMedia(nil ctx) error = %v, want ErrUnavailable", err)
 	}
 	if _, err := media.NewRecorder(ctx, nil, media.RecorderOptions{}); !errors.Is(err, media.ErrNilStream) {
 		t.Fatalf("NewRecorder(nil stream) error = %v, want ErrNilStream", err)
@@ -394,9 +394,9 @@ func TestNilReceiverSafety(t *testing.T) {
 	unsubErr()
 }
 
-// --- Deliverable 1: GetUserMedia Tests ---
+// --- Deliverable 1: UserMedia Tests ---
 
-func TestGetUserMediaConstraintsAndTrackControls(t *testing.T) {
+func TestUserMediaConstraintsAndTrackControls(t *testing.T) {
 	p := newMockProvider()
 	ctx, owner := rx.NewRootContext(media.WithProvider(context.Background(), p))
 	defer owner.Dispose()
@@ -410,9 +410,9 @@ func TestGetUserMediaConstraintsAndTrackControls(t *testing.T) {
 		FrameRate:  30,
 	}
 
-	stream, err := media.GetUserMedia(ctx, wantConstraints)
+	stream, err := media.UserMedia(ctx, wantConstraints)
 	if err != nil {
-		t.Fatalf("GetUserMedia failed: %v", err)
+		t.Fatalf("UserMedia failed: %v", err)
 	}
 	if p.lastConstraints != wantConstraints {
 		t.Fatalf("constraints = %+v, want %+v", p.lastConstraints, wantConstraints)
@@ -469,13 +469,13 @@ func TestGetUserMediaConstraintsAndTrackControls(t *testing.T) {
 	}
 }
 
-func TestGetUserMediaAutoStopOnOwnerDisposal(t *testing.T) {
+func TestUserMediaAutoStopOnOwnerDisposal(t *testing.T) {
 	p := newMockProvider()
 	ctx, owner := rx.NewRootContext(media.WithProvider(context.Background(), p))
 
-	stream, err := media.GetUserMedia(ctx, media.MediaConstraints{Audio: true, Video: true})
+	stream, err := media.UserMedia(ctx, media.MediaConstraints{Audio: true, Video: true})
 	if err != nil {
-		t.Fatalf("GetUserMedia failed: %v", err)
+		t.Fatalf("UserMedia failed: %v", err)
 	}
 	if !stream.Active() {
 		t.Fatal("stream expected active before owner disposal")
@@ -491,23 +491,23 @@ func TestGetUserMediaAutoStopOnOwnerDisposal(t *testing.T) {
 		t.Fatalf("backend Stop() calls = %d, want 1", got)
 	}
 
-	// Calling GetUserMedia on an already-disposed owner must fail without opening hardware.
+	// Calling UserMedia on an already-disposed owner must fail without opening hardware.
 	beforeCalls := p.getUserMediaCalls
-	if _, err := media.GetUserMedia(ctx, media.MediaConstraints{Video: true}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("GetUserMedia on disposed owner error = %v, want context.Canceled", err)
+	if _, err := media.UserMedia(ctx, media.MediaConstraints{Video: true}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("UserMedia on disposed owner error = %v, want context.Canceled", err)
 	}
 	if p.getUserMediaCalls != beforeCalls {
-		t.Fatal("GetUserMedia invoked provider even though owner was already disposed")
+		t.Fatal("UserMedia invoked provider even though owner was already disposed")
 	}
 }
 
-func TestGetUserMediaAutoStopOnContextCancel(t *testing.T) {
+func TestUserMediaAutoStopOnContextCancel(t *testing.T) {
 	p := newMockProvider()
 	ctx, cancel := context.WithCancel(media.WithProvider(context.Background(), p))
 
-	stream, err := media.GetUserMedia(ctx, media.MediaConstraints{Video: true, FacingMode: "user"})
+	stream, err := media.UserMedia(ctx, media.MediaConstraints{Video: true, FacingMode: "user"})
 	if err != nil {
-		t.Fatalf("GetUserMedia failed: %v", err)
+		t.Fatalf("UserMedia failed: %v", err)
 	}
 	if !stream.Active() {
 		t.Fatal("stream expected active before context cancel")
@@ -520,25 +520,25 @@ func TestGetUserMediaAutoStopOnContextCancel(t *testing.T) {
 	}, "stream was not automatically stopped after ctx.Done()")
 }
 
-func TestGetUserMediaStopsStreamIfOwnerDisposedDuringAcquisition(t *testing.T) {
+func TestUserMediaStopsStreamIfOwnerDisposedDuringAcquisition(t *testing.T) {
 	p := newMockProvider()
 	ctx, owner := rx.NewRootContext(media.WithProvider(context.Background(), p))
 
-	p.onGetUserMedia = func(_ context.Context, _ media.MediaConstraints) {
+	p.onUserMedia = func(_ context.Context, _ media.MediaConstraints) {
 		// Simulate component unmount racing with browser permission prompt.
 		owner.Dispose()
 	}
 
-	stream, err := media.GetUserMedia(ctx, media.MediaConstraints{Video: true})
+	stream, err := media.UserMedia(ctx, media.MediaConstraints{Video: true})
 	if !errors.Is(err, context.Canceled) || stream != nil {
-		t.Fatalf("GetUserMedia during owner disposal = (%v, %v), want (nil, context.Canceled)", stream, err)
+		t.Fatalf("UserMedia during owner disposal = (%v, %v), want (nil, context.Canceled)", stream, err)
 	}
 	if p.lastStream == nil || p.lastStream.StopCalls() != 1 {
 		t.Fatalf("raced stream was not immediately stopped (stopCalls=%v)", p.lastStream)
 	}
 }
 
-func TestGetUserMediaErrorMapping(t *testing.T) {
+func TestUserMediaErrorMapping(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
@@ -554,9 +554,9 @@ func TestGetUserMediaErrorMapping(t *testing.T) {
 			p := newMockProvider()
 			p.getUserMediaErr = tc.err
 			ctx := media.WithProvider(context.Background(), p)
-			_, err := media.GetUserMedia(ctx, media.MediaConstraints{Video: true})
+			_, err := media.UserMedia(ctx, media.MediaConstraints{Video: true})
 			if !errors.Is(err, tc.want) {
-				t.Fatalf("GetUserMedia error = %v, want %v", err, tc.want)
+				t.Fatalf("UserMedia error = %v, want %v", err, tc.want)
 			}
 		})
 	}
@@ -588,9 +588,9 @@ func TestRecorderLifecyclePauseResumeChunksAndCollect(t *testing.T) {
 	ctx, owner := rx.NewRootContext(media.WithProvider(context.Background(), p))
 	defer owner.Dispose()
 
-	stream, err := media.GetUserMedia(ctx, media.MediaConstraints{Audio: true, Video: true})
+	stream, err := media.UserMedia(ctx, media.MediaConstraints{Audio: true, Video: true})
 	if err != nil {
-		t.Fatalf("GetUserMedia failed: %v", err)
+		t.Fatalf("UserMedia failed: %v", err)
 	}
 
 	opts := media.RecorderOptions{
@@ -734,9 +734,9 @@ func TestRecorderOnErrorAndUnsupportedMIMEType(t *testing.T) {
 	ctx, owner := rx.NewRootContext(media.WithProvider(context.Background(), p))
 	defer owner.Dispose()
 
-	stream, err := media.GetUserMedia(ctx, media.MediaConstraints{Audio: true})
+	stream, err := media.UserMedia(ctx, media.MediaConstraints{Audio: true})
 	if err != nil {
-		t.Fatalf("GetUserMedia failed: %v", err)
+		t.Fatalf("UserMedia failed: %v", err)
 	}
 
 	if _, err := media.NewRecorder(ctx, stream, media.RecorderOptions{MIMEType: "audio/unsupported"}); !errors.Is(err, media.ErrUnsupportedType) {
@@ -779,9 +779,9 @@ func TestRecorderStopAndCollectRespectsContextAndOwnerDisposal(t *testing.T) {
 		ctx, owner := rx.NewRootContext(media.WithProvider(context.Background(), p))
 		defer owner.Dispose()
 
-		stream, err := media.GetUserMedia(ctx, media.MediaConstraints{Audio: true})
+		stream, err := media.UserMedia(ctx, media.MediaConstraints{Audio: true})
 		if err != nil {
-			t.Fatalf("GetUserMedia failed: %v", err)
+			t.Fatalf("UserMedia failed: %v", err)
 		}
 		rec, err := media.NewRecorder(ctx, stream, media.RecorderOptions{})
 		if err != nil {
@@ -802,9 +802,9 @@ func TestRecorderStopAndCollectRespectsContextAndOwnerDisposal(t *testing.T) {
 		p := newMockProvider()
 		ctx, owner := rx.NewRootContext(media.WithProvider(context.Background(), p))
 
-		stream, err := media.GetUserMedia(ctx, media.MediaConstraints{Audio: true})
+		stream, err := media.UserMedia(ctx, media.MediaConstraints{Audio: true})
 		if err != nil {
-			t.Fatalf("GetUserMedia failed: %v", err)
+			t.Fatalf("UserMedia failed: %v", err)
 		}
 		rec, err := media.NewRecorder(ctx, stream, media.RecorderOptions{})
 		if err != nil {

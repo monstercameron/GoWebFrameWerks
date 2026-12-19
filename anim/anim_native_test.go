@@ -27,7 +27,7 @@ func TestSpringSignalFrameSchedulerStepAndUnsubscribe(t *testing.T) {
 	if trackedVal != 0 {
 		t.Fatalf("initial Get: got %v, want 0", trackedVal)
 	}
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("initial Settled: got false, want true")
 	}
 	if got := sched.ActiveCount(); got != 0 {
@@ -35,18 +35,18 @@ func TestSpringSignalFrameSchedulerStepAndUnsubscribe(t *testing.T) {
 	}
 
 	target.Set(100.0)
-	if spring.Settled(rx.Untracked()) {
+	if spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("after target change Settled: got true, want false")
 	}
 	if got := sched.ActiveCount(); got != 1 {
 		t.Fatalf("active ActiveCount: got %d, want 1", got)
 	}
 
-	for i := 0; i < 300 && !spring.Settled(rx.Untracked()); i++ {
+	for i := 0; i < 300 && !spring.IsSettled(rx.Untracked()); i++ {
 		sched.Step(16.67)
 	}
 
-	if !spring.Settled(rx.Untracked()) {
+	if !spring.IsSettled(rx.Untracked()) {
 		t.Fatalf("spring did not settle within 300 frames (pos=%v)", spring.Peek())
 	}
 	if trackedVal != 100.0 {

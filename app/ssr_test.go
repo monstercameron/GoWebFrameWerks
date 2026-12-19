@@ -114,11 +114,11 @@ func TestRenderNodeSSR(t *testing.T) {
 		view.Attr{Name: "onclick", Value: "evil()", Set: true},
 		head.Title("Page Title"),
 		head.Meta("description", "SSR desc"),
-		h.Span(h.BindText(textSig.Get), h.BindInt(countSig.Get)),
+		h.Span(h.Text(textSig.Get), h.TextInt(countSig.Get)),
 		h.RawHTML(sanitize.TrustedHTML("<b>raw</b>")),
 		h.Input(h.Type("checkbox"), h.BindChecked(checkedSig)),
-		h.Textarea(h.BindValue(valSig), h.BindText(textSig.Get)),
-		h.Title(h.T("Title <escaped>"), h.BindText(textSig.Get)),
+		h.Textarea(h.BindValue(valSig), h.Text(textSig.Get)),
+		h.Title(h.T("Title <escaped>"), h.Text(textSig.Get)),
 		h.IfElse(condSig.Get, func(context.Context) h.Node {
 			return h.P(h.T("then"))
 		}, func(context.Context) h.Node {
@@ -250,7 +250,7 @@ func TestRenderToStringFullLifecycle(t *testing.T) {
 		mux := router.New()
 		mux.Handle("/users/{id}", router.Loaded(
 			func(ctx context.Context, rc *router.Context) (string, error) {
-				greeting, err := greetQ.Call(ctx, rc.PathValue("id"))
+				greeting, err := greetQ.Call(ctx, rc.PeekPathValue("id"))
 				if err != nil {
 					return "", err
 				}
@@ -531,11 +531,11 @@ func TestSSRRAWTEXTVsRCDATAEscaping(t *testing.T) {
 
 	node := h.Div(
 		h.Script(h.T(`if (x < 1 && y > 2) { console.log("</script>"); }`)),
-		h.Script(h.BindText(func(tr *rx.Track) string { return dynJS.Get(tr) })),
+		h.Script(h.Text(func(tr *rx.Track) string { return dynJS.Get(tr) })),
 		h.Style(h.T(`body > div[data-k="v"] { content: "</style>"; }`)),
-		h.Style(h.BindText(func(tr *rx.Track) string { return dynCSS.Get(tr) })),
+		h.Style(h.Text(func(tr *rx.Track) string { return dynCSS.Get(tr) })),
 		h.Textarea(h.T(`1 < 2 & "quoted"`)),
-		h.Textarea(h.BindText(func(tr *rx.Track) string { return dynTA.Get(tr) })),
+		h.Textarea(h.Text(func(tr *rx.Track) string { return dynTA.Get(tr) })),
 		h.Elem("title", h.T(`A & B < C`)),
 	)
 

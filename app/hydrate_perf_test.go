@@ -54,8 +54,8 @@ func TestIsStaticSubtree(t *testing.T) {
 		name string
 		node view.Node
 	}{
-		{"BindText", h.Div(h.BindText(sig.Get))},
-		{"BindInt", h.Div(h.BindInt(func(_ *rx.Track) int { return 1 }))},
+		{"BindText", h.Div(h.Text(sig.Get))},
+		{"BindInt", h.Div(h.TextInt(func(_ *rx.Track) int { return 1 }))},
 		{"BindAttr", h.Div(h.BindAttr("data-x", sig.Get))},
 		{"BindBool", h.Div(view.DynamicBoolAttr{Name: "disabled"})},
 		{"Click", h.Button(h.Click(func() {}))},
@@ -194,8 +194,8 @@ func TestHydrateHTMLScannerMatchesActualSSRForOutput(t *testing.T) {
 				h.Attr("data-row-id", r.Key),
 				h.BindAttr("data-name", func(tr *rx.Track) string { return item.Get(tr).Name }),
 				css.When(func(tr *rx.Track) bool { return item.Get(tr).Active }, activeDecl),
-				h.Td(cellStyle, h.BindInt(func(tr *rx.Track) int { return item.Get(tr).ID })),
-				h.Td(cellStyle, h.BindText(func(tr *rx.Track) string { return item.Get(tr).Name })),
+				h.Td(cellStyle, h.TextInt(func(tr *rx.Track) int { return item.Get(tr).ID })),
+				h.Td(cellStyle, h.Text(func(tr *rx.Track) string { return item.Get(tr).Name })),
 				h.Td(cellStyle, h.T(r.Category)),
 			)
 		}),
