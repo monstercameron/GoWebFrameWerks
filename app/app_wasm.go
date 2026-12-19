@@ -491,10 +491,17 @@ func (rt *wasmRuntime) initDOMBridge() {
 	if jsNil(b) || b.Type() != js.TypeObject {
 		return
 	}
-	mountHTML := b.Get("mountHTML")
-	flushOps := b.Get("flushOps")
-	if mountHTML.Type() != js.TypeFunction || flushOps.Type() != js.TypeFunction {
-		return
+	// Every member is checked before the first bind call: a partial loader
+	// (version skew, third-party loader) must fall back to syscall/js rather
+	// than panic on an undefined member.
+	fns := [...]js.Value{
+		b.Get("mountHTML"), b.Get("flushOps"), b.Get("getEl"), b.Get("clearParent"),
+		b.Get("freeBatch"), b.Get("removeRow"), b.Get("swapRows"),
+	}
+	for _, f := range fns {
+		if f.Type() != js.TypeFunction {
+			return
+		}
 	}
 	u8 := rt.js.global.Get("Uint8Array")
 	if u8.Type() != js.TypeFunction {
@@ -503,13 +510,13 @@ func (rt *wasmRuntime) initDOMBridge() {
 	const initCap = 4096
 	rt.domBridge = domBridge{
 		enabled:      true,
-		mountHTML:    mountHTML.Call("bind", b),
-		getEl:        b.Get("getEl").Call("bind", b),
-		clearParent:  b.Get("clearParent").Call("bind", b),
-		freeBatch:    b.Get("freeBatch").Call("bind", b),
-		removeRow:    b.Get("removeRow").Call("bind", b),
-		swapRows:     b.Get("swapRows").Call("bind", b),
-		flushOps:     flushOps.Call("bind", b),
+		mountHTML:    fns[0].Call("bind", b),
+		getEl:        fns[2].Call("bind", b),
+		clearParent:  fns[3].Call("bind", b),
+		freeBatch:    fns[4].Call("bind", b),
+		removeRow:    fns[5].Call("bind", b),
+		swapRows:     fns[6].Call("bind", b),
+		flushOps:     fns[1].Call("bind", b),
 		jsUint8Array: u8,
 		jsOpBuf:      u8.New(initCap),
 		jsOpCap:      initCap,
