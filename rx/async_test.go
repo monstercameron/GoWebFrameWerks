@@ -102,9 +102,9 @@ func TestResourceLifecycleAndBootHydration(t *testing.T) {
 		}
 
 		// WithInitial + WithKeepPrevious + Refetch
-		calls := 0
+		var calls atomic.Int32
 		initRes := rx.NewResource(ctx, func(_ context.Context) (string, error) {
-			calls++
+			calls.Add(1)
 			return "refetched", nil
 		}, rx.WithInitial("init"), rx.WithKeepPrevious[string]())
 		if v, ok := initRes.Ready(rx.Untracked()); !ok || v != "init" {
@@ -112,8 +112,8 @@ func TestResourceLifecycleAndBootHydration(t *testing.T) {
 		}
 		initRes.Refetch()
 		synctest.Wait()
-		if calls != 1 || initRes.Get(rx.Untracked()) != "refetched" {
-			t.Fatalf("after Refetch got calls=%d val=%q", calls, initRes.Get(rx.Untracked()))
+		if calls.Load() != 1 || initRes.Get(rx.Untracked()) != "refetched" {
+			t.Fatalf("after Refetch got calls=%d val=%q", calls.Load(), initRes.Get(rx.Untracked()))
 		}
 	})
 	assertNoGoroutineLeaks(t)
@@ -165,9 +165,9 @@ func TestActionConcurrencyModes(t *testing.T) {
 			defer root.Dispose()
 
 			gate := make(chan struct{})
-			calls := 0
+			var calls atomic.Int32
 			act := rx.NewAction(ctx, func(_ context.Context, in int) (int, error) {
-				calls++
+				calls.Add(1)
 				<-gate
 				return in * 10, nil
 			}, rx.WithConcurrency(rx.ActionDrop))
@@ -181,8 +181,8 @@ func TestActionConcurrencyModes(t *testing.T) {
 
 			close(gate)
 			synctest.Wait()
-			if calls != 1 {
-				t.Fatalf("ActionDrop calls got %d, want 1", calls)
+			if calls.Load() != 1 {
+				t.Fatalf("ActionDrop calls got %d, want 1", calls.Load())
 			}
 			if v, ok := act.Value(rx.Untracked()); !ok || v != 10 {
 				t.Fatalf("ActionDrop value got (%d, %v), want (10, true)", v, ok)
@@ -223,9 +223,12 @@ func TestActionConcurrencyModes(t *testing.T) {
 			ctx, root := rx.NewRootContext(context.Background())
 			defer root.Dispose()
 
-			var order []int
+			var orderMu sync.Mutex
+			var orderRaw []int
 			act := rx.NewAction(ctx, func(_ context.Context, in int) (int, error) {
-				order = append(order, in)
+				orderMu.Lock()
+				orderRaw = append(orderRaw, in)
+				orderMu.Unlock()
 				return in, nil
 			}, rx.WithConcurrency(rx.ActionQueue))
 
@@ -234,6 +237,9 @@ func TestActionConcurrencyModes(t *testing.T) {
 			act.Submit(3)
 			synctest.Wait()
 
+			orderMu.Lock()
+			order := append([]int(nil), orderRaw...)
+			orderMu.Unlock()
 			if len(order) != 3 || order[0] != 1 || order[1] != 2 || order[2] != 3 {
 				t.Fatalf("ActionQueue order got %v, want [1 2 3]", order)
 			}

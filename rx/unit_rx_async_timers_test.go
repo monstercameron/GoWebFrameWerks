@@ -92,13 +92,19 @@ func TestUnitRxAsyncAfterFakeTime(t *testing.T) {
 			ctx, root := rx.NewRootContext(context.Background())
 			t.Cleanup(root.Dispose)
 
-			var cancel func()
+			// The callback runs on a timer goroutine, so the cancel func it calls is
+			// handed over through an atomic pointer plus a gate, not a plain variable.
+			var cancel atomic.Pointer[func()]
 			var count atomic.Int32
-			cancel = rx.After(ctx, 10*time.Millisecond, func() {
+			ready := make(chan struct{})
+			c := rx.After(ctx, 10*time.Millisecond, func() {
+				<-ready
 				count.Add(1)
-				cancel()
-				cancel()
+				(*cancel.Load())()
+				(*cancel.Load())()
 			})
+			cancel.Store(&c)
+			close(ready)
 			unitRxAsyncAdvance(10 * time.Millisecond)
 			if got := count.Load(); got != 1 {
 				t.Fatalf("count got %d, want 1", got)

@@ -5,6 +5,7 @@ package rx_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -135,9 +136,12 @@ func TestCoverActionErrorsPanicsAndQueueCancellation(t *testing.T) {
 			defer root.Dispose()
 
 			wantErr := errors.New("step failed")
-			var order []int
+			var orderMu sync.Mutex
+			var orderRaw []int
 			act := rx.NewAction(ctx, func(_ context.Context, n int) (int, error) {
-				order = append(order, n)
+				orderMu.Lock()
+				orderRaw = append(orderRaw, n)
+				orderMu.Unlock()
 				if n == 2 {
 					return 0, wantErr
 				}
@@ -148,6 +152,9 @@ func TestCoverActionErrorsPanicsAndQueueCancellation(t *testing.T) {
 			act.Submit(2)
 			synctest.Wait()
 
+			orderMu.Lock()
+			order := append([]int(nil), orderRaw...)
+			orderMu.Unlock()
 			if len(order) != 2 || order[0] != 1 || order[1] != 2 {
 				t.Fatalf("queue order = %v, want [1 2]", order)
 			}

@@ -256,7 +256,10 @@ func Stop() EventOption {
 	return eventOptionFn(func(c *eventConfig) { c.stop = true })
 }
 
-// Debounce delays invoking fn until d has elapsed since the last event.
+// Debounce delays invoking fn until d has elapsed since the last event. On
+// native builds a delayed Shortcut handler runs on a timer goroutine, not the
+// goroutine that delivered the event, so state it shares must be synchronised
+// (signals already are).
 func Debounce(d time.Duration) EventOption {
 	return eventOptionFn(func(c *eventConfig) { c.debounce = d })
 }

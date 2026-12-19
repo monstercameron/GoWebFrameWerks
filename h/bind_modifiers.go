@@ -61,7 +61,9 @@ func Lazy() BindModifier {
 
 // DebounceBind coalesces rapid writes to the bound signal or setter so it is
 // updated only after d has elapsed since the last edit. Any pending write is
-// cancelled automatically when the owning rx.Owner disposes.
+// cancelled automatically when the owning rx.Owner disposes. On native builds
+// the delayed write runs on a timer goroutine (rx.Debouncer), so a custom setter
+// must be safe to call off the event goroutine; signal setters are.
 func DebounceBind(d time.Duration) BindModifier {
 	return func(c *bindConfig) {
 		if c != nil && d > 0 {

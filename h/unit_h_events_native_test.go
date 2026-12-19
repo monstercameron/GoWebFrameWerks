@@ -103,10 +103,20 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			ctx, owner := rx.NewRootContext(context.Background())
 			defer owner.Dispose()
 
-			var writes []string
+			var writesMu sync.Mutex
+			var writesRaw []string
+			snapshot := func() []string {
+				writesMu.Lock()
+				defer writesMu.Unlock()
+				return append([]string(nil), writesRaw...)
+			}
 			bv, ch, mh := unitExtractBindParts(t, h.BindValueToWith(
 				nil,
-				func(v string) { writes = append(writes, v) },
+				func(v string) {
+					writesMu.Lock()
+					writesRaw = append(writesRaw, v)
+					writesMu.Unlock()
+				},
 				h.Lazy(),
 				h.Trim(),
 				h.DebounceBind(40*time.Millisecond),
@@ -120,11 +130,11 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			mh.Fn(ctx, &unitBasicHandle{connected: true})
 			ch.Fn(view.EventData{Type: "change", Value: "  a  "})
 			ch.Fn(view.EventData{Type: "change", Value: "  b  "})
-			if len(writes) != 0 {
+			if writes := snapshot(); len(writes) != 0 {
 				t.Fatalf("writes fired immediately: got %v, want empty", writes)
 			}
 			advanceBubble(t, 40*time.Millisecond)
-			if len(writes) != 1 || writes[0] != "b" {
+			if writes := snapshot(); len(writes) != 1 || writes[0] != "b" {
 				t.Fatalf("writes = got %v, want [b]", writes)
 			}
 		})
@@ -157,11 +167,11 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 	t.Run("re-entrant dispose inside debounced setter does not deadlock", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, owner := rx.NewRootContext(context.Background())
-			var calls int
+			var calls atomic.Int32
 			bv, _, mh := unitExtractBindParts(t, h.BindValueToWith(
 				nil,
 				func(string) {
-					calls++
+					calls.Add(1)
 					owner.Dispose()
 				},
 				h.DebounceBind(10*time.Millisecond),
@@ -169,8 +179,8 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			mh.Fn(ctx, &unitBasicHandle{connected: true})
 			bv.Write("trigger")
 			advanceBubble(t, 10*time.Millisecond)
-			if calls != 1 {
-				t.Fatalf("setter calls = got %d, want 1", calls)
+			if calls.Load() != 1 {
+				t.Fatalf("setter calls = got %d, want 1", calls.Load())
 			}
 		})
 	})

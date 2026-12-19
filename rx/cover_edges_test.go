@@ -209,23 +209,23 @@ func TestCoverAfterEveryAndMicrotaskEdges(t *testing.T) {
 		cancelAfter := rx.After(ctx, 50*time.Millisecond, func() { t.Fatal("cancelled After ran") })
 		cancelAfter()
 
-		afterRan := 0
-		rx.After(ctx, -1, func() { afterRan++ })
+		var afterRan atomic.Int64
+		rx.After(ctx, -1, func() { afterRan.Add(1) })
 		synctest.Wait()
-		if afterRan != 1 {
-			t.Fatalf("After(-1) ran = %d, want 1", afterRan)
+		if afterRan.Load() != 1 {
+			t.Fatalf("After(-1) ran = %d, want 1", afterRan.Load())
 		}
 
 		// Every with nil fn, interval <= 0, and cancel.
 		rx.Every(ctx, time.Millisecond, nil)()
 		rx.Every(ctx, 0, func() { t.Fatal("Every(0) ran") })()
-		ticks := 0
-		stopEvery := rx.Every(ctx, 20*time.Millisecond, func() { ticks++ })
+		var ticks atomic.Int64
+		stopEvery := rx.Every(ctx, 20*time.Millisecond, func() { ticks.Add(1) })
 		time.Sleep(45 * time.Millisecond)
 		synctest.Wait()
 		stopEvery()
-		if ticks < 2 {
-			t.Fatalf("Every ticks = %d, want >= 2", ticks)
+		if ticks.Load() < 2 {
+			t.Fatalf("Every ticks = %d, want >= 2", ticks.Load())
 		}
 
 		// Microtask scheduling & FlushMicrotasks with disposal.
