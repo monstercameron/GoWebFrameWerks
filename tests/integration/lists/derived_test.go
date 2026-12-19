@@ -407,7 +407,7 @@ func TestDerivedListThrottleWithSynctest(t *testing.T) {
 			t.Fatalf("rows before trailing edge elapsed = %d, want 4", got)
 		}
 
-		// Wait for trailing throttle window using virtual synctest clock (no real sleep).
+		// Inside the synctest bubble this time.Sleep advances the fake clock by 100ms; no wall time passes.
 		time.Sleep(100 * time.Millisecond)
 		synctest.Wait()
 		dom.Flush()
@@ -445,7 +445,7 @@ func TestDerivedListThrottleWithSynctest(t *testing.T) {
 			t.Fatalf("rebuilds after Deps bypass = %d, want 4", got)
 		}
 
-		// Advance past throttle window to confirm cancelled timer does not trigger extra rebuild.
+		// Advances the synctest fake clock by 150ms (no wall time) past the throttle window.
 		time.Sleep(150 * time.Millisecond)
 		synctest.Wait()
 		dom.Flush()

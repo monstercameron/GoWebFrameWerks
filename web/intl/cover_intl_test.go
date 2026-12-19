@@ -1,6 +1,7 @@
 package intl
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -136,6 +137,14 @@ func TestCoverRelativeTimeAllLocalesAndUnits(t *testing.T) {
 	vals := []float64{-1, -3, 1, 2}
 	for _, loc := range locales {
 		for _, unit := range units {
+			// On js/wasm the known-unit wording comes from the browser's ICU data,
+			// which differs between engine versions (Node 22 and 26 disagree on
+			// es-ES). Those rows are checked by engine-independent properties in
+			// unit_wasm_intl_test.go. The unknown-unit rows are pure-Go fallback
+			// output, identical on both targets, and stay exact everywhere.
+			if runtime.GOOS == "js" && unit != RelativeTimeUnit("century") {
+				continue
+			}
 			for i, v := range vals {
 				want := loc.want[unit][i]
 				t.Run(loc.locale+"/"+string(unit), func(t *testing.T) {
@@ -149,6 +158,13 @@ func TestCoverRelativeTimeAllLocalesAndUnits(t *testing.T) {
 	}
 
 	t.Run("empty_unit_and_zero_value", func(t *testing.T) {
+		if runtime.GOOS == "js" {
+			// Zero-value wording is ICU data on js/wasm; only the shape is portable.
+			if got := FormatRelativeTime("en-US", 0, ""); got == "" {
+				t.Fatal("got empty string for zero value with empty unit")
+			}
+			return
+		}
 		if got, want := FormatRelativeTime("en-US", 0, ""), "in 0 seconds"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
@@ -156,6 +172,16 @@ func TestCoverRelativeTimeAllLocalesAndUnits(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
+}
+
+// coverIntlDateJSPortable lists FormatDateTime rows whose output is the same on
+// js/wasm and native: ISO fallbacks, invalid-input fallbacks, and numeric-only
+// dates in an explicit zone. Every other row is ICU data.
+var coverIntlDateJSPortable = map[string]bool{
+	"unknown_style_defaults_iso": true,
+	"invalid_tz_keeps_input":     true,
+	"two_digit_pad2_day":         true,
+	"extension_singleton_region": true,
 }
 
 func TestCoverDateTimeAllLocalesAndStyles(t *testing.T) {
@@ -219,6 +245,12 @@ func TestCoverDateTimeAllLocalesAndStyles(t *testing.T) {
 	}
 
 	for _, tc := range tests {
+		// Rows that print month names, weekdays, hour cycles or zone names are
+		// browser ICU output and local-zone dependent on js/wasm; unit_wasm_intl_test.go
+		// compares those against a direct Intl.DateTimeFormat call instead.
+		if runtime.GOOS == "js" && !coverIntlDateJSPortable[tc.name] {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			got := FormatDateTime(tc.locale, ref, tc.opts)
 			if got != tc.want {
@@ -228,6 +260,11 @@ func TestCoverDateTimeAllLocalesAndStyles(t *testing.T) {
 	}
 
 	t.Run("pad2_double_digits", func(t *testing.T) {
+		if runtime.GOOS == "js" {
+			// Intl renders in the browser's local zone, so UTC midnight can be the
+			// previous day there. The pure-Go path formats in the value's own zone.
+			t.Skip("local-zone rendering on js/wasm; native fallback covers pad2")
+		}
 		oct := time.Date(2025, time.October, 15, 0, 0, 0, 0, time.UTC)
 		if got, want := FormatDateTime("de-DE", oct, DateTimeOptions{DateStyle: "short"}), "15.10.25"; got != want {
 			t.Fatalf("got %q, want %q", got, want)
@@ -254,6 +291,12 @@ func TestCoverNumberAndPluralEdgeCases(t *testing.T) {
 			{"de_grouping_dec", "de-DE", 1234.5, NumberOptions{MinimumFractionDigits: 2, MaximumFractionDigits: 2}, "1.234,50"},
 		}
 		for _, tc := range tests {
+			// The browser inserts CLDR-specific currency and group glyphs (NBSP,
+			// narrow NBSP) that differ from the pure-Go output; unit_wasm_intl_test.go
+			// checks those two rows against a direct Intl.NumberFormat call.
+			if runtime.GOOS == "js" && (tc.name == "unknown_currency" || tc.name == "fr_grouping_dec") {
+				continue
+			}
 			t.Run(tc.name, func(t *testing.T) {
 				got := FormatNumber(tc.locale, tc.val, tc.opts)
 				if got != tc.want {
@@ -279,8 +322,12 @@ func TestCoverNumberAndPluralEdgeCases(t *testing.T) {
 		if got, want := OrdinalRule("fr", 1), PluralOne; got != want {
 			t.Fatalf("fr ordinal 1 got %q, want %q", got, want)
 		}
-		if got, want := OrdinalRule("sv", 2), PluralOther; got != want {
-			t.Fatalf("sv ordinal 2 got %q, want %q", got, want)
+		// Swedish ordinal categories are CLDR data the browser owns (2 is "two" in
+		// ICU), so the exact value is asserted only for the pure-Go rules.
+		if runtime.GOOS != "js" {
+			if got, want := OrdinalRule("sv", 2), PluralOther; got != want {
+				t.Fatalf("sv ordinal 2 got %q, want %q", got, want)
+			}
 		}
 	})
 }

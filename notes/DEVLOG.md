@@ -4,6 +4,33 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.8 — web/intl js/wasm Raw JS Exception Fixes & Engine-Independent Wasm Tests (`2026-12-18`)
+
+- **web/intl fix (`web/intl/intl_wasm.go`):** on js/wasm, `FormatRelativeTime` with a unit `Intl.RelativeTimeFormat` does not accept (for example `century`) panicked with a raw JavaScript `RangeError`; the unit is now validated against the Intl unit list and anything else uses the same pure-Go fallback the native build returns. `FormatNumber` (invalid locale, style or currency), `FormatDateTime` (invalid locale, hourCycle or timeZone) and `PluralRule` (invalid locale) had the same raw-exception panic and now recover and fall back to the native result.
+- **Shared fallbacks (`web/intl/intl_fallback.go`, `web/intl/intl_native.go`):** the pure-Go fallbacks moved from `intl_native.go` to the portable `intl_fallback.go` so both builds share them. Cost: apps that import `web/intl` carry the fallback tables in their `.wasm`; apps that do not import it are unaffected.
+- **Tests:** new `TestUnitInvalidIntlInputsNeverPanic` (14 cases, same expectations on native and js/wasm, `web/intl/unit_invalid_intl_test.go`, `web/intl/unit_wasm_intl_test.go`); `web/intl/cover_intl_test.go` no longer hard-codes strings from the JS engine's ICU/CLDR data (they differed between Node 22 in CI and newer Node) and on js/wasm compares against a direct `Intl` call and asserts engine-independent properties; `virtual/cover_virtual_test.go` `observeTarget_nil_safety` now expects nil on js/wasm for an unmounted `ElRef` (documented behaviour) and the ref itself on native.
+- **Why:** these two packages failed the CI "Wasm Unit Tests" job on v1.4.4.
+
+---
+
+## v1.4.7 — Fast-Mount Perf: Static-Subtree Cache, Inlined Sole-For Rows, Group Row Owners, Direct Watcher Bridge (`2026-12-18`)
+
+- **Performance (`app/dom_fast_wasm.go`, `app/dom_attrs_wasm.go`):** serialized HTML of side-effect-free `SafeTag` elements up to 1 KiB is cached across rows; a sole-child `h.For` is rendered inline into the parent's template HTML under one group owner with rollback to the eager path; row owners are disposed as one group on bulk clear; bridge watchers get a direct `domBridge` pointer; a dynamic class is applied on top of a static base class; short tags and `data-*` attributes skip per-tag work.
+- **Security fixes kept intact in the merge:** static attribute values still go through `sanitizeAttrValue` by attribute kind (URL, srcset, SVG animation values; empty srcset omitted); blocked `on*`/`srcdoc` attributes and raw `style` are still dropped on the dynamic path.
+- **Semantic bugs caught in the merge:** the short-tag shortcut skipped the 3-letter raw-text tag `xmp` (bound lowered to len<3, including the short `SafeTag` child shortcut in `serializeElement`); the `data-*` fast branch skipped duplicate-attribute shadowing (`attrShadowed` is now checked, so the last duplicate wins like SSR); and inline sole-`For` owners leaked when the `innerHTML` attempt aborted (`mountElementFast` now calls `disposeInlineForOwners` before falling back to `createElement`).
+- **Tests:** `app/dom_fast_merge_wasm_test.go` adds js/wasm subtests pinning all of the above, including the release security fixes on the fast mount paths.
+- **Benchmarks (`bench/vs-react/`):** the owner's harness changes (precomputed-signal benchmark rows, batched `flushOps`) and re-recorded results (`results-compare.json`, `results-fw.json`, `results-react.json`, `results-vanilla.json`) are included verbatim. No numbers are claimed here beyond what those committed results files contain.
+- **Known size regression:** the `01-counter` client grows by about 40 KB with this change (measured +40,481 B stripped, non-production flags), and the CI size gate (`scripts/ci wasm-examples`) is over budget; a separate follow-up brings it back under budget.
+
+---
+
+## v1.4.6 — fuzzhydrate Guards Removed, Case-Fold Seeds Added (`2026-12-18`)
+
+- **fuzzhydrate (`tests/integration/fuzzhydrate/boot_replay_fuzz_test.go`):** removed two obsolete `ToLower` length guards, because the testkit fragment parser no longer panics on inputs whose lowercase form changes byte length; proven by new seeds with U+0130, U+212A and U+023A, a table test, and two 20 s fuzz runs with no panic.
+- **lists (`tests/integration/lists/derived_test.go`):** the two `time.Sleep` calls are documented as advancing `testing/synctest` fake time.
+
+---
+
 ## v1.4.5 — Core Test Suites Landed, Bug Markers Un-Skipped, error-codes Sort Fix (`2026-12-18`)
 
 - **Core suites:** 25 core unit, allocation, fuzz and integration test suites brought onto the release line (rx, h, css, sanitize, app SSR/server/runtime/wasm, wasm parity, alloc guards, SSR/hydration fuzz, render modes, router, i18n/head, lists, rpc+SSR), including `tests/integration/*` and 95 runnable godoc examples.

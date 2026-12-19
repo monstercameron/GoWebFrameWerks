@@ -256,12 +256,60 @@ func FuzzReplayDecodeJSON(f *testing.F) {
 }
 
 func TestParseHTMLFragmentUnicodeLowercasePanicBug(t *testing.T) {
+	// Length-changing case folds: U+0130 (2 -> 3 bytes lowercased), U+212A Kelvin
+	// sign (3 -> 1 byte), U+023A (2 -> 3 bytes). Each must survive the boot payload.
+	cases := []struct {
+		name    string
+		payload string
+	}{
+		{name: "dotted_capital_i_run", payload: "İİİİİİİİİİ"},
+		{name: "kelvin_sign", payload: "KKK"},
+		{name: "latin_a_with_stroke", payload: "ȺȺ"},
+		{name: "mixed_folds_in_key", payload: `{"İK":"KȺ","İ":"K"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := buildBootFuzzApp()
+			_, _ = testkit.RoundTripHydrateMismatch(t, a, "/", func(docHTML string) string {
+				return replaceBootScriptPayload(docHTML, tc.payload)
+			})
+		})
+	}
+}
+
+func TestHTMLHydrateUnicodeCaseFoldNoPanic(t *testing.T) {
+	// Each body places the fold characters in a tag name, attribute name, attribute
+	// value, text, and a script/textarea/title close-tag search. The parser must
+	// not index the original HTML with offsets taken from a lowercased copy.
+	cases := []struct {
+		name string
+		body string
+	}{
+		{name: "tag_name", body: `<İ id="app" data-fw-root="app"><Ⱥ></İ></div>`},
+		{name: "attr_name", body: `<div id="app" data-fw-root="app" DATA-İ="x" İNPUT="K"></div>`},
+		{name: "attr_value", body: `<div id="app" data-fw-root="app" title="İK"><span data-x="ⱥ">K</span></div>`},
+		{name: "text", body: "<div id=\"app\" data-fw-root=\"app\"><p>İKİK</p></div>"},
+		{name: "script_close", body: `<div id="app" data-fw-root="app"><script>İ</SCRİPT><p>K</p></div>`},
+		{name: "textarea_close", body: `<div id="app" data-fw-root="app"><textarea>İ</TEXTAREA><title>İK</TİTLE></div>`},
+		{name: "comment_and_kelvin_close", body: "<div id=\"app\" data-fw-root=\"app\"><!-- İ --></K></div>"},
+	}
 	a := buildBootFuzzApp()
-	// Any expanding rune like 'İ' (U+0130, 2 bytes -> 3 bytes under strings.ToLower)
-	// or invalid UTF-8 bytes inside <script> triggers slice-bounds panic.
-	_, _ = testkit.RoundTripHydrateMismatch(t, a, "/", func(docHTML string) string {
-		return replaceBootScriptPayload(docHTML, "İİİİİİİİİİ")
-	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dom, warns := testkit.RoundTripHydrateMismatch(t, a, "/", func(_ string) string {
+				return tc.body
+			})
+			if dom == nil {
+				t.Fatal("RoundTripHydrateMismatch returned nil TestDOM")
+			}
+			wantPrefix := "[" + string(errcode.HydrateMismatch) + "]"
+			for i, w := range warns {
+				if !strings.HasPrefix(w, wantPrefix) {
+					t.Fatalf("warning[%d] got %q, want prefix %q", i, w, wantPrefix)
+				}
+			}
+		})
+	}
 }
 
 func TestBootJSONHydrateMalformedNoPanic(t *testing.T) {
@@ -308,6 +356,8 @@ func FuzzBootJSONHydrate(f *testing.F) {
 	f.Add([]byte(`{"v":1e99999}`))
 	f.Add([]byte(strings.Repeat(`[`, 200)))
 	f.Add([]byte(`{"locale":"</script><img src=x onerror=alert(1)>"}`))
+	f.Add([]byte(`{"locale":"İ","resources":{"İK":"K"}}`))
+	f.Add([]byte(`{"locale":"` + "KȺİ" + `"}`))
 	f.Add([]byte{})
 
 	a := buildBootFuzzApp()
@@ -322,13 +372,6 @@ func FuzzBootJSONHydrate(f *testing.F) {
 		}
 		if strings.Contains(escaped, "\u2028") || strings.Contains(escaped, "\u2029") {
 			t.Fatalf("app.EscapeBootJSON left raw line/paragraph separator in %q", escaped)
-		}
-
-		// Skip inputs that trigger the known strings.ToLower byte-length expansion
-		// panic in testkit/dom.go:2583 (covered by TestParseHTMLFragmentUnicodeLowercasePanicBug)
-		// so fuzzing continues exploring other paths.
-		if len(strings.ToLower(escaped)) != len(escaped) {
-			t.Skip("known testkit/dom.go:2583 strings.ToLower byte-expansion panic")
 		}
 
 		// Property 2: testkit hydration survives any escaped __fw_boot payload without panicking.
@@ -355,15 +398,19 @@ func FuzzHTMLHydrateMalformed(f *testing.F) {
 	f.Add([]byte(strings.Repeat(`<div>`, 100)))
 	f.Add([]byte(`<div a="unterminated`))
 	f.Add([]byte(`<div id="app" data-fw-root="app"><a href="javascript:alert(1)">x</a></div>`))
+	// Case folds whose lowercase form has a different byte length (U+0130 -> 3 bytes,
+	// U+212A Kelvin -> 1 byte, U+023A -> 3 bytes) in tag names, attribute names,
+	// attribute values, text, and a closing-tag/script-close search.
+	f.Add([]byte(`<İ id="app" data-fw-root="app"><Ⱥ İNPUT="K"></İ><span DATA-İ="ⱥ">İK</span></div>`))
+	f.Add([]byte(`<div id="app" data-fw-root="app"><script>İ</SCRİPT><p>K</p></div>`))
+	f.Add([]byte(`<div id="app" data-fw-root="app"><textarea>İ</TEXTAREA><title>İK</TİTLE></div>`))
+	f.Add([]byte("<div id=\"app\" data-fw-root=\"app\"><!-- İ --></K></div>"))
 	f.Add([]byte{})
 
 	a := buildBootFuzzApp()
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		if len(raw) > 16384 {
 			raw = raw[:16384]
-		}
-		if len(strings.ToLower(string(raw))) != len(raw) {
-			t.Skip("known testkit/dom.go:2583 strings.ToLower byte-expansion panic")
 		}
 		// Property: testkit's HTML parser and hydrator never panic on arbitrary HTML,
 		// and every emitted warning uses canonical FW-HYDRATE-MISMATCH code.

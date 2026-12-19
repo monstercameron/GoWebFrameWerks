@@ -3,6 +3,7 @@ package virtual
 import (
 	"context"
 	"math"
+	"runtime"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
@@ -460,8 +461,14 @@ func TestCoverScrollControllerAndListLifecycle(t *testing.T) {
 			t.Fatalf("observeTarget(nil): got %v, want nil", got)
 		}
 		var ref h.ElRef
-		if got := observeTarget(&ref); got != &ref {
-			t.Fatalf("observeTarget(&ref): got %v, want %p", got, &ref)
+		// An unmounted ElRef has no js.Value, so js/wasm yields nil; native
+		// returns the ref itself. See observeTarget in scroll_wasm.go and scroll_native.go.
+		var want any = &ref
+		if runtime.GOOS == "js" {
+			want = nil
+		}
+		if got := observeTarget(&ref); got != want {
+			t.Fatalf("observeTarget(&ref): got %v, want %v", got, want)
 		}
 		writeScrollTop(nil, 10)
 	})
