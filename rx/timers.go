@@ -27,8 +27,14 @@ func watchContextCancel(ctx context.Context, owner *Owner, fn func()) func() boo
 		return nil
 	}
 	for {
-		oc, ok := ctx.(*ownerContext)
-		if !ok {
+		var oc *ownerContext
+		switch v := ctx.(type) {
+		case *ownerContext:
+			oc = v
+		case *cancelOwnerContext:
+			oc = &v.ownerContext
+		}
+		if oc == nil {
 			break
 		}
 		if oc.owner == owner || isAncestorOwner(oc.owner, owner) {

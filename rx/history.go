@@ -176,7 +176,14 @@ func (h *History[T]) Push(next T) {
 		return
 	}
 	h.mu.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			h.mu.Unlock()
+		}
+	}()
 	if h.eq != nil && h.eq(h.cur, next) {
+		unlocked = true
 		h.mu.Unlock()
 		return
 	}
@@ -194,6 +201,7 @@ func (h *History[T]) Push(next T) {
 	h.cur = next
 	h.seq++
 	h.curSeq++
+	unlocked = true
 	h.mu.Unlock()
 
 	h.publish()

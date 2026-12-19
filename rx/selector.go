@@ -105,6 +105,9 @@ func NewSelector[K comparable](ctx context.Context, source Getter[K]) *Selector[
 	}
 	WatchSync(ctx, func(t *Track) {
 		next := source(t)
+		// Validate comparability before acquiring s.mu so an interface key
+		// carrying an uncomparable dynamic value panics without holding s.mu.
+		_ = next == next
 		s.mu.Lock()
 		if s.hasVal && s.current == next {
 			s.mu.Unlock()
@@ -134,6 +137,9 @@ func NewSelector[K comparable](ctx context.Context, source Getter[K]) *Selector[
 // Is returns whether key equals the selector's current value and subscribes t
 // ONLY to changes entering or leaving key (O(1) fanout).
 func (s *Selector[K]) Is(t *Track, key K) bool {
+	// Validate comparability before acquiring s.mu (constant-folded away for
+	// non-interface comparable K; avoids panicking while holding s.mu for K=any).
+	_ = key == key
 	if !validateTrack(t) {
 		s.mu.RLock()
 		match := s.hasVal && s.current == key
@@ -174,6 +180,7 @@ func (s *Selector[K]) Is(t *Track, key K) bool {
 
 // Peek returns whether key equals the selector's current value without tracking.
 func (s *Selector[K]) Peek(key K) bool {
+	_ = key == key
 	s.mu.RLock()
 	match := s.hasVal && s.current == key
 	s.mu.RUnlock()
