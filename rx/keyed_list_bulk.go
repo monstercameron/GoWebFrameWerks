@@ -9,26 +9,34 @@ import (
 // for unchanged keys and performs same-key-set reorders with zero heap allocations.
 // When valuesUnchanged is true, surviving existing rows skip value equality checks
 // because the source ContentVersion has not changed since the last build.
-func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices []int, valuesUnchanged bool) {
+func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*keyedRow[K, T], indices []int, valuesUnchanged bool) {
+	srcFrozen := source != nil
+	if srcFrozen {
+		source.valWriteMu.Lock()
+	}
 	l.mu.Lock()
+	unlock := func() {
+		l.mu.Unlock()
+		if srcFrozen {
+			source.valWriteMu.Unlock()
+		}
+	}
+	readSrc := func(sr *keyedRow[K, T]) T {
+		if srcFrozen {
+			return sr.val.val
+		}
+		return sr.val.Peek()
+	}
 	n := len(indices)
 	oldLen := len(l.rows)
 
 	// Fast path 0: empty target.
 	if n == 0 {
 		if oldLen == 0 {
-			l.mu.Unlock()
+			unlock()
 			return
 		}
-		if need := len(l.rowPool) + oldLen; cap(l.rowPool) < need {
-			grown := make([]*keyedRow[K, T], len(l.rowPool), need)
-			copy(grown, l.rowPool)
-			l.rowPool = grown
-		}
-		for i, r := range l.rows {
-			l.recycleRowLocked(r)
-			l.rows[i] = nil
-		}
+		l.evictSliceLocked(l.rows, oldLen, valuesUnchanged)
 		l.rows = l.rows[:0]
 		if len(l.rowsScratch) > 0 {
 			clear(l.rowsScratch)
@@ -39,7 +47,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 		orderV := l.orderVer
 		l.contentVer++
 		contentV := l.contentVer
-		l.mu.Unlock()
+		unlock()
 
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 		l.lenSig.Set(0)
@@ -62,7 +70,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 			if !valuesUnchanged {
 				for i, srcIdx := range indices {
 					r := l.rows[i]
-					item := srcRows[srcIdx].val.Peek()
+					item := readSrc(srcRows[srcIdx])
 					if !l.eq(r.val.Peek(), item) {
 						updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
 					}
@@ -70,16 +78,17 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 			}
 			orderChanged := n != oldLen
 			if orderChanged {
-				if need := len(l.rowPool) + (oldLen - n); cap(l.rowPool) < need {
-					grown := make([]*keyedRow[K, T], len(l.rowPool), need)
-					copy(grown, l.rowPool)
-					l.rowPool = grown
+				if n*2 < oldLen {
+					clear(l.byKey)
+					for i := range n {
+						l.byKey[l.rows[i].key] = i
+					}
+				} else {
+					for i := n; i < oldLen; i++ {
+						delete(l.byKey, l.rows[i].key)
+					}
 				}
-				for i := n; i < oldLen; i++ {
-					delete(l.byKey, l.rows[i].key)
-					l.recycleRowLocked(l.rows[i])
-					l.rows[i] = nil
-				}
+				l.evictSliceLocked(l.rows[n:oldLen], oldLen-n, valuesUnchanged)
 				l.rows = l.rows[:n]
 				if len(l.rowsScratch) > 0 {
 					clear(l.rowsScratch)
@@ -96,7 +105,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 				l.contentVer++
 				contentV = l.contentVer
 			}
-			l.mu.Unlock()
+			unlock()
 
 			for _, u := range updates {
 				l.setRowVal(u.row, u.val)
@@ -148,24 +157,34 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 				r = l.rowPool[poolIdx]
 				l.rowPool[poolIdx] = nil
 				poolIdx++
+				r.val.ver.Store(0)
+				r.val.devKey = ""
+				if valuesUnchanged && r.list == l && r.key == k {
+					r.indexVal.Store(int64(i))
+					newRows[i] = r
+					continue
+				}
 			} else {
 				r = &backing[backIdx]
 				backIdx++
 			}
 			r.list = l
 			r.key = k
-			r.val.val = sr.val.Peek()
+			r.val.val = readSrc(sr)
 			r.val.eq = l.eq
 			r.indexVal.Store(int64(i))
 			newRows[i] = r
 		}
 		l.rowPool = l.rowPool[:poolBase]
+		if len(l.rowPool) == 0 {
+			l.poolDirty = false
+		}
 		l.rows = newRows
 		l.orderVer++
 		orderV := l.orderVer
 		l.contentVer++
 		contentV := l.contentVer
-		l.mu.Unlock()
+		unlock()
 
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 		l.lenSig.Set(n)
@@ -215,7 +234,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 				if idxChanged {
 					r.indexVal.Store(int64(i))
 				}
-				item := srcRows[indices[i]].val.Peek()
+				item := readSrc(srcRows[indices[i]])
 				valChanged := !l.eq(r.val.Peek(), item)
 				var idxSig *Signal[int]
 				if idxChanged {
@@ -236,7 +255,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 		orderV := l.orderVer
 		l.contentVer++
 		contentV := l.contentVer
-		l.mu.Unlock()
+		unlock()
 
 		for _, u := range updates {
 			if u.idxSig != nil {
@@ -257,33 +276,25 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 	// Recycle evicted unexposed rows into l.rowPool before allocating any new backing rows
 	// so filter swaps and ClearFilter reuse existing structs with zero heap allocation.
 	oldRows := l.rows
-	surviving := 0
-	for _, r := range newRows {
-		if r != nil {
-			surviving++
-			if oldIdx := int(r.indexVal.Load()); oldIdx >= 0 && oldIdx < len(oldRows) && oldRows[oldIdx] == r {
-				oldRows[oldIdx] = nil
+	surviving := n - newCount
+	evicted := len(oldRows) - surviving
+	if evicted > 0 {
+		for _, r := range newRows {
+			if r != nil {
+				if oldIdx := int(r.indexVal.Load()); oldIdx >= 0 && oldIdx < len(oldRows) && oldRows[oldIdx] == r {
+					oldRows[oldIdx] = nil
+				}
 			}
 		}
-	}
-	if evicted := len(oldRows) - surviving; evicted > 0 {
-		if need := len(l.rowPool) + evicted; cap(l.rowPool) < need {
-			grown := make([]*keyedRow[K, T], len(l.rowPool), need)
-			copy(grown, l.rowPool)
-			l.rowPool = grown
-		}
-	}
-	for i, or := range oldRows {
-		if or != nil {
-			l.recycleRowLocked(or)
-			oldRows[i] = nil
-		}
+		l.evictSliceLocked(oldRows, evicted, valuesUnchanged)
+	} else {
+		clear(oldRows)
 	}
 
 	if l.byKey == nil || l.byKeyCap < n {
 		l.byKey = make(map[K]int, n)
 		l.byKeyCap = n
-	} else {
+	} else if evicted > 0 {
 		clear(l.byKey)
 	}
 	fromPool := min(len(l.rowPool), newCount)
@@ -310,7 +321,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 					updates = append(updates, keyedRowUpdate[K, T]{row: r, idxSig: r.index})
 				}
 			} else {
-				item := sr.val.Peek()
+				item := readSrc(sr)
 				valChanged := !l.eq(r.val.Peek(), item)
 				var idxSig *Signal[int]
 				if idxChanged {
@@ -325,19 +336,29 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 				r = l.rowPool[poolIdx]
 				l.rowPool[poolIdx] = nil
 				poolIdx++
+				r.val.ver.Store(0)
+				r.val.devKey = ""
+				if valuesUnchanged && r.list == l && r.key == k {
+					r.indexVal.Store(int64(i))
+					newRows[i] = r
+					continue
+				}
 			} else {
 				r = &backing[backIdx]
 				backIdx++
 			}
 			r.list = l
 			r.key = k
-			r.val.val = sr.val.Peek()
+			r.val.val = readSrc(sr)
 			r.val.eq = l.eq
 			r.indexVal.Store(int64(i))
 			newRows[i] = r
 		}
 	}
 	l.rowPool = l.rowPool[:poolBase]
+	if len(l.rowPool) == 0 {
+		l.poolDirty = false
+	}
 	if prevScratchLen > n {
 		clear(newRows[n:prevScratchLen])
 	}
@@ -347,7 +368,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []*keyedRow[K, T], indices [
 	orderV := l.orderVer
 	l.contentVer++
 	contentV := l.contentVer
-	l.mu.Unlock()
+	unlock()
 
 	for _, u := range updates {
 		if u.idxSig != nil {

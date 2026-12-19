@@ -315,7 +315,7 @@ func newDerivedListCore[K comparable, T any, S any](
 		valuesUnchanged := hasBuilt.Load() && contentVer == lastBuiltVer.Load()
 		lastBuiltVer.Store(contentVer)
 		hasBuilt.Store(true)
-		derived.setAllFromIndexed(srcRows, idxScratch, valuesUnchanged)
+		derived.setAllFromIndexed(source, srcRows, idxScratch, valuesUnchanged)
 		scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
 
 		if opts.onRebuild != nil {
@@ -522,6 +522,9 @@ func newDerivedListCore[K comparable, T any, S any](
 		}
 
 		ver := source.ContentVersion(Untracked())
+		// Scrub lazily-pooled rows on the first source mutation so evicted user values
+		// never outlive a source deletion or update (O(1) no-op when poolDirty is false).
+		derived.scrubRowPool()
 
 		delta.mu.Lock()
 		full := delta.full

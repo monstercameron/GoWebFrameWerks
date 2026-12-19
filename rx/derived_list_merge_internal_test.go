@@ -214,7 +214,7 @@ func TestMergeDirtyFromSourceStabilityExhaustive(t *testing.T) {
 				}
 			}
 			sortIndicesStable(srcRows, idx, nil, cmpScore)
-			derived.setAllFromIndexed(srcRows, idx, false)
+			derived.setAllFromIndexed(src, srcRows, idx, false)
 
 			// Mutate source and apply mergeDirtyFromSource directly.
 			dirty := tc.mutate(src)

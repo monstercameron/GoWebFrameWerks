@@ -14,6 +14,8 @@ type KeyedList[K comparable, T any] struct {
 	rows           []*keyedRow[K, T]
 	rowsScratch    []*keyedRow[K, T]
 	rowPool        []*keyedRow[K, T]
+	poolDirty      bool // true when rowPool holds lazily-zeroed rows (still backed by source)
+	anyExposed     atomicBool
 	updatesScratch []keyedRowUpdate[K, T]
 	updateBuf      atomicPointer[T]
 	byKey          map[K]int
@@ -117,6 +119,7 @@ func (l *KeyedList[K, T]) At(t *Track, idx int) (T, bool) {
 	r := l.rows[idx]
 	if t != nil && t != &untrackedSentinel && !t.untracked {
 		r.exposed.Store(true)
+		l.anyExposed.Store(true)
 	}
 	l.mu.RUnlock()
 	return r.val.Get(t), true
@@ -148,6 +151,7 @@ func (l *KeyedList[K, T]) GetKey(t *Track, k K) (T, bool) {
 	r := l.rows[idx]
 	if t != nil && t != &untrackedSentinel && !t.untracked {
 		r.exposed.Store(true)
+		l.anyExposed.Store(true)
 	}
 	l.mu.RUnlock()
 	return r.val.Get(t), true
@@ -178,6 +182,7 @@ func (l *KeyedList[K, T]) IndexOf(t *Track, k K) int {
 	r := l.rows[idx]
 	if t != nil && t != &untrackedSentinel && !t.untracked {
 		r.exposed.Store(true)
+		l.anyExposed.Store(true)
 	}
 	l.mu.RUnlock()
 	return (*keyedRowIndex[K, T])(r).Get(t)
@@ -193,6 +198,8 @@ func (l *KeyedList[K, T]) RowRead(k K) (Read[T], Read[int], bool) {
 	}
 	r := l.rows[idx]
 	r.exposed.Store(true)
+	r.handleExposed.Store(true)
+	l.anyExposed.Store(true)
 	l.mu.RUnlock()
 	return &r.val, (*keyedRowIndex[K, T])(r), true
 }
@@ -214,8 +221,12 @@ func (l *KeyedList[K, T]) RowsSnapshot(t *Track) []KeyedRow[K, T] {
 	l.orderSig.Get(t)
 	l.mu.RLock()
 	out := make([]KeyedRow[K, T], len(l.rows))
+	if len(l.rows) > 0 {
+		l.anyExposed.Store(true)
+	}
 	for i, r := range l.rows {
 		r.exposed.Store(true)
+		r.handleExposed.Store(true)
 		out[i] = KeyedRow[K, T]{
 			Key:   r.key,
 			Item:  &r.val,

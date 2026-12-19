@@ -543,3 +543,167 @@ func TestDerivedListClearFilterAllocCeiling(t *testing.T) {
 	}
 	t.Logf("100k Filter+Clear cycle allocs/run = %.1f (ceiling %d)", allocs, maxAllocs)
 }
+
+// TestDerivedListStaleHandleInertAndEvictedSignalsReleased verifies that:
+//  1. Handles obtained before eviction (RowRead, RowsSnapshot, tracked GetKey/IndexOf/At)
+//     can never observe a recycled row after eviction and re-population; reads stay
+//     frozen, writes through a type-asserted stale *Signal or UpdateKey/RemoveKey on
+//     the evicted key are inert/return false, and disposing the stale owner is inert.
+//  2. Owners, lazy index signals, and row signals of evicted rows are released for GC.
+func TestDerivedListStaleHandleInertAndEvictedSignalsReleased(t *testing.T) {
+	ctx, owner := rx.NewRootContext(context.Background())
+	defer owner.Dispose()
+
+	type handleRow struct {
+		ID      int
+		Group   string
+		Score   int
+		Payload *[64]byte
+	}
+
+	var weakExposedPayload weak.Pointer[[64]byte]
+	var weakPooledPayload weak.Pointer[[64]byte]
+	src := func() *rx.KeyedList[int, handleRow] {
+		pExposed := new([64]byte)
+		pExposed[0] = 11
+		weakExposedPayload = weak.Make(pExposed)
+		pPooled := new([64]byte)
+		pPooled[0] = 22
+		weakPooledPayload = weak.Make(pPooled)
+		return rx.NewKeyedListEqual([]handleRow{
+			{ID: 1, Group: "drop", Score: 10},
+			{ID: 2, Group: "drop", Score: 20},
+			{ID: 3, Group: "drop", Score: 30, Payload: pExposed},
+			{ID: 4, Group: "drop", Score: 40, Payload: pPooled},
+			{ID: 5, Group: "keep", Score: 50},
+		}, func(r handleRow) int { return r.ID }, func(a, b handleRow) bool {
+			return a.ID == b.ID && a.Group == b.Group && a.Score == b.Score && a.Payload == b.Payload
+		})
+	}()
+
+	keepOnly := rx.New(false)
+	derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[handleRow]{
+		Deps:    func(tr *rx.Track) { _ = keepOnly.Get(tr) },
+		Filter:  func(r handleRow) bool { return !keepOnly.Peek() || r.Group == "keep" },
+		Compare: func(a, b handleRow) int { return cmp.Compare(a.Score, b.Score) },
+	})
+
+	// Capture stale handles across RowRead (key 1), RowsSnapshot (separate derived over
+	// same source for key 2 so key 3 stays subscriber-only and key 4 stays unexposed),
+	// and tracked GetKey + IndexOf under a child owner (key 3).
+	staleItem1, staleIdx1, ok := derived.RowRead(1)
+	if !ok {
+		t.Fatalf("missing RowRead(1)")
+	}
+	snapDerived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[handleRow]{
+		Deps:    func(tr *rx.Track) { _ = keepOnly.Get(tr) },
+		Filter:  func(r handleRow) bool { return r.ID != 3 && r.ID != 4 && (!keepOnly.Peek() || r.Group == "keep") },
+		Compare: func(a, b handleRow) int { return cmp.Compare(a.Score, b.Score) },
+	})
+	var staleSnapItem2 rx.Read[handleRow]
+	var staleSnapIdx2 rx.Read[int]
+	for _, sr := range snapDerived.RowsSnapshot(rx.Untracked()) {
+		if sr.Key == 2 {
+			staleSnapItem2 = sr.Item
+			staleSnapIdx2 = sr.Index
+			break
+		}
+	}
+	if staleSnapItem2 == nil {
+		t.Fatalf("missing RowsSnapshot entry for key 2")
+	}
+
+	// Row 3: watch via tracked GetKey + IndexOf (allocating lazy r.index) under a child owner,
+	// tracking the owner via weak.Pointer to verify owners/signals of evicted rows are GC'd.
+	var stale3Fires atomic.Int64
+	var weakRow3Owner weak.Pointer[rx.Owner]
+	disposeRow3Watcher := func() func() {
+		cCtx, cOwner := rx.NewRootContext(context.Background())
+		weakRow3Owner = weak.Make(cOwner)
+		rx.WatchSync(cCtx, func(tr *rx.Track) {
+			_, _ = derived.GetKey(tr, 3)
+			_ = derived.IndexOf(tr, 3)
+			stale3Fires.Add(1)
+		})
+		return cOwner.Dispose
+	}()
+
+	// Evict rows 1, 2, 3, 4 via filter change (only row 5 stays).
+	keepOnly.Set(true)
+	if got := derived.PeekLen(); got != 1 {
+		t.Fatalf("got filtered len %d, want 1", got)
+	}
+
+	// Documented miss behavior on evicted keys.
+	if derived.UpdateKey(1, func(r *handleRow) { r.Score = 999 }) {
+		t.Fatalf("UpdateKey on evicted key 1 returned true, want false")
+	}
+	if _, removed := derived.RemoveKey(1); removed {
+		t.Fatalf("RemoveKey on evicted key 1 returned true, want false")
+	}
+	if _, found := derived.GetKey(rx.Untracked(), 1); found {
+		t.Fatalf("GetKey on evicted key 1 returned true, want false")
+	}
+	if idx := derived.IndexOf(rx.Untracked(), 1); idx != -1 {
+		t.Fatalf("got IndexOf on evicted key 1 = %d, want -1", idx)
+	}
+
+	// Remove rows 3 and 4 from source and dispose row 3's watcher owner; both the exposed
+	// row's signal/index/owner and the lazily-pooled row's payload must be released for GC.
+	src.RemoveKey(3)
+	src.RemoveKey(4)
+	disposeRow3Watcher()
+	// Also test disposing the stale owner a second time is inert.
+	disposeRow3Watcher()
+	disposeRow3Watcher = nil
+	// Clear snapDerived so its RowsSnapshot backing slab does not hold pExposed/pPooled.
+	snapDerived.Clear()
+
+	for range 4 {
+		runtime.GC()
+	}
+	if weakRow3Owner.Value() != nil {
+		t.Fatalf("disposed child owner for evicted row 3 was retained after GC")
+	}
+	if weakExposedPayload.Value() != nil {
+		t.Fatalf("evicted exposed row signal/owner retained payload after disposal and GC")
+	}
+	if weakPooledPayload.Value() != nil {
+		t.Fatalf("evicted lazily-pooled row retained payload after source removal and GC")
+	}
+
+	// Populate brand-new rows and re-introduce keys 1 and 2 (triggering pool reuse).
+	src.Append(
+		handleRow{ID: 100, Group: "keep", Score: 1},
+		handleRow{ID: 101, Group: "keep", Score: 2},
+		handleRow{ID: 102, Group: "keep", Score: 3},
+	)
+	keepOnly.Set(false)
+	src.UpdateKey(1, func(r *handleRow) { r.Score = 111 })
+	src.UpdateKey(2, func(r *handleRow) { r.Score = 222 })
+
+	// Stale handles from before eviction must remain frozen and never observe recycled rows.
+	if got := staleItem1.Peek().Score; got != 10 {
+		t.Fatalf("got stale RowRead(1).Peek().Score = %d, want 10", got)
+	}
+	if got := staleIdx1.Peek(); got != 0 {
+		t.Fatalf("got stale RowRead(1) index = %d, want 0", got)
+	}
+	if got := staleSnapItem2.Peek().Score; got != 20 {
+		t.Fatalf("got stale RowsSnapshot(2).Peek().Score = %d, want 20", got)
+	}
+	if got := staleSnapIdx2.Peek(); got != 1 {
+		t.Fatalf("got stale RowsSnapshot(2) index = %d, want 1", got)
+	}
+
+	// Writing directly to a type-asserted stale *Signal must not corrupt the live derived row.
+	if staleSig, ok := staleItem1.(*rx.Signal[handleRow]); ok {
+		staleSig.Set(handleRow{ID: 1, Group: "corrupted", Score: 9999})
+	}
+	if live, ok := derived.GetKey(rx.Untracked(), 1); !ok || live.Score != 111 || live.Group != "drop" {
+		t.Fatalf("write to stale handle corrupted live derived row 1: (%+v, %v)", live, ok)
+	}
+	if live2, ok := derived.GetKey(rx.Untracked(), 2); !ok || live2.Score != 222 {
+		t.Fatalf("got live derived row 2 = (%+v, %v), want Score=222", live2, ok)
+	}
+}

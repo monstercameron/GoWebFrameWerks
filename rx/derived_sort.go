@@ -646,6 +646,8 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 				r = derived.rowPool[poolIdx]
 				derived.rowPool[poolIdx] = nil
 				poolIdx++
+				r.val.ver.Store(0)
+				r.val.devKey = ""
 			} else {
 				r = &backing[backIdx]
 				backIdx++
@@ -703,6 +705,9 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 			}
 		}
 		derived.rowPool = derived.rowPool[:poolBase]
+		if len(derived.rowPool) == 0 {
+			derived.poolDirty = false
+		}
 
 		// Update byKey & indexVal only for rows whose index changed or that are new.
 		lenChanged = newLen != oldLen

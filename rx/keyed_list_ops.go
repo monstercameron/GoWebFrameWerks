@@ -629,6 +629,7 @@ func (l *KeyedList[K, T]) Clear() {
 		clear(l.rowPool)
 		l.rowPool = nil
 	}
+	l.poolDirty = false
 	if len(l.updatesScratch) > 0 {
 		clear(l.updatesScratch)
 		l.updatesScratch = nil

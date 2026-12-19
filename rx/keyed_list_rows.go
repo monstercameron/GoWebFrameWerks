@@ -5,12 +5,13 @@ import (
 )
 
 type keyedRow[K comparable, T any] struct {
-	list     *KeyedList[K, T]
-	index    *Signal[int] // allocated lazily only if Index.Get(tracked) is called
-	val      Signal[T]    // embedded inline: 0 extra heap alloc per row!
-	key      K
-	indexVal atomicInt64
-	exposed  atomicBool // true once any external reader/subscriber observed this row
+	list          *KeyedList[K, T]
+	index         *Signal[int] // allocated lazily only if Index.Get(tracked) is called
+	val           Signal[T]    // embedded inline: 0 extra heap alloc per row!
+	key           K
+	indexVal      atomicInt64
+	exposed       atomicBool // true once any tracked read or handle observed this row
+	handleExposed atomicBool // true once RowRead/RowsSnapshot handed out direct Read handles
 }
 
 // keyedRowIndex is a zero-allocation pointer-receiver Read[int] view of keyedRow.
@@ -302,17 +303,109 @@ const maxUpdatesScratchCap = 4096
 // or tracked At/GetKey/IndexOf is never recycled so disposed/evicted rows can never be
 // resurrected with stale owners or signal subscribers.
 func (l *KeyedList[K, T]) recycleRowLocked(r *keyedRow[K, T]) {
-	if r == nil || r.exposed.Load() || r.index != nil || r.val.subsHead != nil {
+	if r == nil {
+		return
+	}
+	if r.exposed.Load() || r.index != nil || r.val.subsHead != nil {
+		// Never recycle an exposed row. If no direct Read handle was handed out
+		// (tracked At/GetKey/IndexOf only), clear the payload and lazy index pointer
+		// so a shared backing slab cannot retain evicted user payloads or index signals.
+		if !r.handleExposed.Load() {
+			var zeroT T
+			r.val.mu.Lock()
+			r.val.val = zeroT
+			r.val.mu.Unlock()
+			r.index = nil
+		}
 		return
 	}
 	var zeroK K
 	var zeroT T
+	r.list = nil
 	r.key = zeroK
 	r.val.val = zeroT
 	r.val.ver.Store(0)
 	r.val.devKey = ""
 	r.indexVal.Store(0)
 	l.rowPool = append(l.rowPool, r)
+}
+
+// recycleRowLazyLocked parks an unexposed, subscriber-free row in l.rowPool without
+// eagerly zeroing r.val.val. Used only when source.ContentVersion is unchanged (so
+// every evicted value is already live in source); fields are overwritten on reuse or
+// scrubbed on the first source mutation via scrubRowPool, and dropped on releasePool.
+func (l *KeyedList[K, T]) recycleRowLazyLocked(r *keyedRow[K, T]) {
+	if r == nil {
+		return
+	}
+	if r.exposed.Load() || r.index != nil || r.val.subsHead != nil {
+		if !r.handleExposed.Load() {
+			var zeroT T
+			r.val.mu.Lock()
+			r.val.val = zeroT
+			r.val.mu.Unlock()
+			r.index = nil
+		}
+		return
+	}
+	l.rowPool = append(l.rowPool, r)
+	l.poolDirty = true
+}
+
+// evictSliceLocked recycles all non-nil rows in slice into l.rowPool and clears slice.
+// Uses bulk append without per-row zeroing when valuesUnchanged && !anyExposed.
+func (l *KeyedList[K, T]) evictSliceLocked(rows []*keyedRow[K, T], countHint int, valuesUnchanged bool) {
+	if len(rows) == 0 {
+		return
+	}
+	if need := len(l.rowPool) + countHint; cap(l.rowPool) < need {
+		grown := make([]*keyedRow[K, T], len(l.rowPool), need)
+		copy(grown, l.rowPool)
+		l.rowPool = grown
+	}
+	if valuesUnchanged && !l.anyExposed.Load() && countHint == len(rows) {
+		l.rowPool = append(l.rowPool, rows...)
+		l.poolDirty = true
+		clear(rows)
+		return
+	}
+	if valuesUnchanged {
+		for i, r := range rows {
+			if r != nil {
+				l.recycleRowLazyLocked(r)
+				rows[i] = nil
+			}
+		}
+		return
+	}
+	for i, r := range rows {
+		if r != nil {
+			l.recycleRowLocked(r)
+			rows[i] = nil
+		}
+	}
+}
+
+// scrubRowPool zeroes retained payloads on lazily-pooled rows so no evicted user
+// value can outlive a source mutation or deletion. O(1) no-op when poolDirty is false.
+func (l *KeyedList[K, T]) scrubRowPool() {
+	l.mu.Lock()
+	if !l.poolDirty {
+		l.mu.Unlock()
+		return
+	}
+	var zeroK K
+	var zeroT T
+	for _, r := range l.rowPool {
+		r.list = nil
+		r.key = zeroK
+		r.val.val = zeroT
+		r.val.ver.Store(0)
+		r.val.devKey = ""
+		r.indexVal.Store(0)
+	}
+	l.poolDirty = false
+	l.mu.Unlock()
 }
 
 func (l *KeyedList[K, T]) takeUpdatesScratchLocked() []keyedRowUpdate[K, T] {
@@ -344,6 +437,7 @@ func (l *KeyedList[K, T]) releasePool() {
 		clear(l.rowPool)
 		l.rowPool = nil
 	}
+	l.poolDirty = false
 	if len(l.updatesScratch) > 0 {
 		clear(l.updatesScratch)
 		l.updatesScratch = nil
