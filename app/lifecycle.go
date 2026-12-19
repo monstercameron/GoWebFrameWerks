@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/pagelife"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	"github.com/monstercameron/GoWebFrameWerks/web/observers"
 )
 
 type beforeUnloadEntry struct {
@@ -24,17 +24,20 @@ type beforeUnloadRegistry struct {
 
 var (
 	beforeUnloadMu         sync.Mutex
-	beforeUnloadRegistries = make(map[*rx.Runtime]*beforeUnloadRegistry)
-	defaultBeforeUnloadReg = &beforeUnloadRegistry{}
+	beforeUnloadRegistries map[*rx.Runtime]*beforeUnloadRegistry
+	defaultBeforeUnloadReg beforeUnloadRegistry
 )
 
 func getBeforeUnloadRegistry(rt *rx.Runtime, create bool) *beforeUnloadRegistry {
 	if rt == nil {
-		return defaultBeforeUnloadReg
+		return &defaultBeforeUnloadReg
 	}
 	beforeUnloadMu.Lock()
 	reg := beforeUnloadRegistries[rt]
 	if reg == nil && create {
+		if beforeUnloadRegistries == nil {
+			beforeUnloadRegistries = make(map[*rx.Runtime]*beforeUnloadRegistry)
+		}
 		reg = &beforeUnloadRegistry{}
 		beforeUnloadRegistries[rt] = reg
 	}
@@ -141,10 +144,13 @@ func OnBeforeUnload(ctx context.Context, fn func()) (cancel func()) {
 	// is appended.
 	beforeUnloadMu.Lock()
 	if rt == nil {
-		reg = defaultBeforeUnloadReg
+		reg = &defaultBeforeUnloadReg
 	} else {
 		reg = beforeUnloadRegistries[rt]
 		if reg == nil {
+			if beforeUnloadRegistries == nil {
+				beforeUnloadRegistries = make(map[*rx.Runtime]*beforeUnloadRegistry)
+			}
 			reg = &beforeUnloadRegistry{}
 			beforeUnloadRegistries[rt] = reg
 		}
@@ -168,10 +174,10 @@ func OnBeforeUnload(ctx context.Context, fn func()) (cancel func()) {
 	beforeUnloadMu.Unlock()
 
 	if shouldWire {
-		observers.OnPageHide(wireCtx, func() {
+		pagelife.OnPageHide(wireCtx, func() {
 			reg.flush()
 		})
-		observers.OnBeforeUnload(wireCtx, func() bool {
+		pagelife.OnBeforeUnload(wireCtx, func() bool {
 			reg.flush()
 			return false
 		})

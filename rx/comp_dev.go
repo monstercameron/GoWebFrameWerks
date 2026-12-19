@@ -4,5 +4,5 @@ package rx
 
 type compDevMeta struct{}
 
-func (m *compDevMeta) getDevKey() string  { return "" }
-func (m *compDevMeta) setDevKey(_ string) {}
+func compDevKey(_ *compNode) string       { return "" }
+func setCompDevKey(_ *compNode, _ string) {}

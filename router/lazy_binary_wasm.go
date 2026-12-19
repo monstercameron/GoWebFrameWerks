@@ -4,21 +4,22 @@ package router
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
-const isWasmRuntime = true
+const (
+	isWasmRuntime = true
+
+	errSessionStorageUnavailable routerConstError = "router: window.sessionStorage unavailable"
+	errSessionStorageWriteFailed routerConstError = "router: window.sessionStorage write failed"
+)
 
 var (
-	errSessionStorageUnavailable = errors.New("router: window.sessionStorage unavailable")
-	errSessionStorageWriteFailed = errors.New("router: window.sessionStorage write failed")
-
 	prefetchMu     sync.Mutex
-	prefetchedURLs = make(map[string]struct{})
+	prefetchedURLs map[string]struct{}
 )
 
 type sessionStorageHandoffStore struct{}
@@ -110,6 +111,9 @@ func prefetchBinaryPlatform(safeURL string) (err error) {
 			href := el.Call("getAttribute", "href")
 			if href.Type() == js.TypeString && href.String() == safeURL {
 				prefetchMu.Lock()
+				if prefetchedURLs == nil {
+					prefetchedURLs = make(map[string]struct{})
+				}
 				prefetchedURLs[safeURL] = struct{}{}
 				prefetchMu.Unlock()
 				return nil
@@ -126,6 +130,9 @@ func prefetchBinaryPlatform(safeURL string) (err error) {
 	head.Call("appendChild", link)
 
 	prefetchMu.Lock()
+	if prefetchedURLs == nil {
+		prefetchedURLs = make(map[string]struct{})
+	}
 	prefetchedURLs[safeURL] = struct{}{}
 	prefetchMu.Unlock()
 	return nil

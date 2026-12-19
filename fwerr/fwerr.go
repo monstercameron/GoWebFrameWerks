@@ -52,7 +52,7 @@ var (
 
 var (
 	regMu  sync.RWMutex
-	custom = make(map[string]Entry)
+	custom map[string]Entry
 )
 
 // New constructs a structured *Error for code. When detail is empty and code
@@ -225,6 +225,9 @@ func Register(entry Entry) error {
 	defer regMu.Unlock()
 	if _, exists := custom[raw]; exists {
 		return ErrDuplicateCode
+	}
+	if custom == nil {
+		custom = make(map[string]Entry)
 	}
 	custom[raw] = entry
 	return nil

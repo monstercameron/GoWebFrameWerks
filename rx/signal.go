@@ -37,7 +37,7 @@ type depEdge struct {
 }
 
 type compNode struct {
-	compDevMeta
+	devMeta       compDevMeta
 	rt            *Runtime
 	owner         *Owner
 	depsHead      *depEdge
@@ -205,6 +205,10 @@ func (c *compNode) findDep(src source) *depEdge {
 	return nil
 }
 
+// allocDep stays out of line so each generic Signal shape does not inline a
+// private copy of the edge allocator into its getFirstSub.
+//
+//go:noinline
 func (c *compNode) allocDep(src source) *depEdge {
 	if c.depsHead == nil && !c.inlineDepUsed {
 		c.inlineDepUsed = true
@@ -274,7 +278,7 @@ func (c *compNode) finishDispose() {
 	c.owner = nil
 	c.memo = nil
 	c.inlineTrack = Track{}
-	c.setDevKey("")
+	setCompDevKey(c, "")
 }
 
 func markDirtyLocked(rt *Runtime, c *compNode, target compState) {

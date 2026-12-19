@@ -16,14 +16,14 @@ type Handle struct {
 	el js.Value
 }
 
-// New wraps el in a Handle.
-func New(el js.Value) Handle {
-	return Handle{el: el}
+// New wraps el in a *Handle.
+func New(el js.Value) *Handle {
+	return &Handle{el: el}
 }
 
 var (
-	_ view.ElementHandle  = Handle{}
-	_ view.DOMQueryHandle = Handle{}
+	_ view.ElementHandle  = (*Handle)(nil)
+	_ view.DOMQueryHandle = (*Handle)(nil)
 )
 
 // DocumentDelegator returns a view.DocumentDelegator backed by the browser
@@ -35,7 +35,7 @@ func DocumentDelegator() view.DocumentDelegator {
 		if jsNil(doc) {
 			return func() {}
 		}
-		return Handle{el: doc}.AddDelegatedListener(event, selector, fn)
+		return (&Handle{el: doc}).AddDelegatedListener(event, selector, fn)
 	}
 }
 
@@ -55,47 +55,51 @@ func safeGetJS(obj js.Value, prop string) (val js.Value) {
 	return obj.Get(prop)
 }
 
-func jsString(v js.Value) string {
+// JSString returns v as a Go string when v is a JS string, or "".
+func JSString(v js.Value) string {
 	if v.Type() == js.TypeString {
 		return v.String()
 	}
 	return ""
 }
 
-func jsBool(v js.Value) bool {
+// JSBool returns v as a Go bool when v is a JS boolean, or false.
+func JSBool(v js.Value) bool {
 	if v.Type() == js.TypeBoolean {
 		return v.Bool()
 	}
 	return false
 }
 
-func jsInt(v js.Value) int {
+// JSInt returns v as a Go int when v is a JS number, or 0.
+func JSInt(v js.Value) int {
 	if v.Type() == js.TypeNumber {
 		return v.Int()
 	}
 	return 0
 }
 
-func jsFloat(v js.Value) float64 {
+// JSFloat returns v as a Go float64 when v is a JS number, or 0.
+func JSFloat(v js.Value) float64 {
 	if v.Type() == js.TypeNumber {
 		return v.Float()
 	}
 	return 0
 }
 
-func (h Handle) Focus() {
+func (h *Handle) Focus() {
 	if !jsNil(h.el) {
 		h.el.Call("focus")
 	}
 }
 
-func (h Handle) Blur() {
+func (h *Handle) Blur() {
 	if !jsNil(h.el) {
 		h.el.Call("blur")
 	}
 }
 
-func (h Handle) ScrollIntoView(opts view.ScrollOpts) {
+func (h *Handle) ScrollIntoView(opts view.ScrollOpts) {
 	if jsNil(h.el) {
 		return
 	}
@@ -116,54 +120,54 @@ func (h Handle) ScrollIntoView(opts view.ScrollOpts) {
 	h.el.Call("scrollIntoView", o)
 }
 
-func (h Handle) ShowModal() {
+func (h *Handle) ShowModal() {
 	if !jsNil(h.el) {
 		h.el.Call("showModal")
 	}
 }
 
-func (h Handle) Close() {
+func (h *Handle) Close() {
 	if !jsNil(h.el) {
 		h.el.Call("close")
 	}
 }
 
-func (h Handle) Select() {
+func (h *Handle) Select() {
 	if !jsNil(h.el) {
 		h.el.Call("select")
 	}
 }
 
-func (h Handle) BoundingRect() view.Rect {
+func (h *Handle) BoundingRect() view.Rect {
 	if jsNil(h.el) {
 		return view.Rect{}
 	}
 	r := h.el.Call("getBoundingClientRect")
 	return view.Rect{
-		Top:    jsFloat(r.Get("top")),
-		Left:   jsFloat(r.Get("left")),
-		Right:  jsFloat(r.Get("right")),
-		Bottom: jsFloat(r.Get("bottom")),
-		Width:  jsFloat(r.Get("width")),
-		Height: jsFloat(r.Get("height")),
+		Top:    JSFloat(r.Get("top")),
+		Left:   JSFloat(r.Get("left")),
+		Right:  JSFloat(r.Get("right")),
+		Bottom: JSFloat(r.Get("bottom")),
+		Width:  JSFloat(r.Get("width")),
+		Height: JSFloat(r.Get("height")),
 	}
 }
 
-func (h Handle) IsConnected() bool {
+func (h *Handle) IsConnected() bool {
 	if jsNil(h.el) {
 		return false
 	}
-	return jsBool(h.el.Get("isConnected"))
+	return JSBool(h.el.Get("isConnected"))
 }
 
-func (h Handle) RawJS() (any, bool) {
+func (h *Handle) RawJS() (any, bool) {
 	if jsNil(h.el) {
 		return nil, false
 	}
 	return h.el, true
 }
 
-func (h Handle) AddClass(classes ...string) {
+func (h *Handle) AddClass(classes ...string) {
 	if jsNil(h.el) || len(classes) == 0 {
 		return
 	}
@@ -180,7 +184,7 @@ func (h Handle) AddClass(classes ...string) {
 	}
 }
 
-func (h Handle) RemoveClass(classes ...string) {
+func (h *Handle) RemoveClass(classes ...string) {
 	if jsNil(h.el) || len(classes) == 0 {
 		return
 	}
@@ -197,7 +201,7 @@ func (h Handle) RemoveClass(classes ...string) {
 	}
 }
 
-func (h Handle) ToggleClass(class string) {
+func (h *Handle) ToggleClass(class string) {
 	if jsNil(h.el) || class == "" {
 		return
 	}
@@ -207,7 +211,7 @@ func (h Handle) ToggleClass(class string) {
 	}
 }
 
-func (h Handle) HasClass(class string) bool {
+func (h *Handle) HasClass(class string) bool {
 	if jsNil(h.el) || class == "" {
 		return false
 	}
@@ -215,32 +219,32 @@ func (h Handle) HasClass(class string) bool {
 	if jsNil(cl) {
 		return false
 	}
-	return jsBool(cl.Call("contains", class))
+	return JSBool(cl.Call("contains", class))
 }
 
-func (h Handle) GetAttr(name string) (string, bool) {
+func (h *Handle) GetAttr(name string) (string, bool) {
 	if jsNil(h.el) || name == "" {
 		return "", false
 	}
 	hasFn := safeGetJS(h.el, "hasAttribute")
-	if hasFn.Type() == js.TypeFunction && !jsBool(h.el.Call("hasAttribute", name)) {
+	if hasFn.Type() == js.TypeFunction && !JSBool(h.el.Call("hasAttribute", name)) {
 		return "", false
 	}
 	v := h.el.Call("getAttribute", name)
 	if jsNil(v) {
 		return "", false
 	}
-	return jsString(v), true
+	return JSString(v), true
 }
 
-func (h Handle) SetAttr(name, value string) {
+func (h *Handle) SetAttr(name, value string) {
 	if jsNil(h.el) || name == "" {
 		return
 	}
 	h.el.Call("setAttribute", name, value)
 }
 
-func (h Handle) Dataset() map[string]string {
+func (h *Handle) Dataset() map[string]string {
 	if jsNil(h.el) {
 		return nil
 	}
@@ -248,7 +252,7 @@ func (h Handle) Dataset() map[string]string {
 	if jsNil(attrs) {
 		return nil
 	}
-	n := jsInt(attrs.Get("length"))
+	n := JSInt(attrs.Get("length"))
 	if n == 0 {
 		return nil
 	}
@@ -258,18 +262,18 @@ func (h Handle) Dataset() map[string]string {
 		if jsNil(attr) {
 			continue
 		}
-		name := jsString(attr.Get("name"))
+		name := JSString(attr.Get("name"))
 		if strings.HasPrefix(name, "data-") {
 			if out == nil {
 				out = make(map[string]string, 4)
 			}
-			out[strings.TrimPrefix(name, "data-")] = jsString(attr.Get("value"))
+			out[strings.TrimPrefix(name, "data-")] = JSString(attr.Get("value"))
 		}
 	}
 	return out
 }
 
-func (h Handle) Closest(selector string) view.ElementHandle {
+func (h *Handle) Closest(selector string) view.ElementHandle {
 	if jsNil(h.el) || selector == "" {
 		return nil
 	}
@@ -287,10 +291,10 @@ func (h Handle) Closest(selector string) view.ElementHandle {
 	if !ok {
 		return nil
 	}
-	return Handle{el: matched}
+	return &Handle{el: matched}
 }
 
-func (h Handle) Matches(selector string) bool {
+func (h *Handle) Matches(selector string) bool {
 	if jsNil(h.el) || selector == "" {
 		return false
 	}
@@ -301,12 +305,12 @@ func (h Handle) Matches(selector string) bool {
 				res = false
 			}
 		}()
-		res = jsBool(h.el.Call("matches", selector))
+		res = JSBool(h.el.Call("matches", selector))
 	}()
 	return res
 }
 
-func (h Handle) Find(selector string) view.ElementHandle {
+func (h *Handle) Find(selector string) view.ElementHandle {
 	if jsNil(h.el) || selector == "" {
 		return nil
 	}
@@ -324,10 +328,10 @@ func (h Handle) Find(selector string) view.ElementHandle {
 	if !ok {
 		return nil
 	}
-	return Handle{el: matched}
+	return &Handle{el: matched}
 }
 
-func (h Handle) FindAll(selector string) []view.ElementHandle {
+func (h *Handle) FindAll(selector string) []view.ElementHandle {
 	if jsNil(h.el) || selector == "" {
 		return nil
 	}
@@ -345,7 +349,7 @@ func (h Handle) FindAll(selector string) []view.ElementHandle {
 	if !ok {
 		return nil
 	}
-	n := jsInt(list.Get("length"))
+	n := JSInt(list.Get("length"))
 	if n == 0 {
 		return nil
 	}
@@ -353,13 +357,13 @@ func (h Handle) FindAll(selector string) []view.ElementHandle {
 	for i := 0; i < n; i++ {
 		el := list.Index(i)
 		if !jsNil(el) {
-			out = append(out, Handle{el: el})
+			out = append(out, &Handle{el: el})
 		}
 	}
 	return out
 }
 
-func (h Handle) AddListener(event string, fn func(view.EventData), capture bool) func() {
+func (h *Handle) AddListener(event string, fn func(view.EventData), capture bool) func() {
 	if jsNil(h.el) || event == "" || fn == nil {
 		return func() {}
 	}
@@ -387,7 +391,7 @@ func (h Handle) AddListener(event string, fn func(view.EventData), capture bool)
 	}
 }
 
-func (h Handle) AddDelegatedListener(event, selector string, fn func(view.EventData, view.ElementHandle)) func() {
+func (h *Handle) AddDelegatedListener(event, selector string, fn func(view.EventData, view.ElementHandle)) func() {
 	if jsNil(h.el) || event == "" || selector == "" || fn == nil {
 		return func() {}
 	}
@@ -428,14 +432,14 @@ func (h Handle) AddDelegatedListener(event, selector string, fn func(view.EventD
 		}
 		if !container.Equal(matched) {
 			if containsFn := safeGetJS(container, "contains"); containsFn.Type() == js.TypeFunction {
-				if !jsBool(container.Call("contains", matched)) {
+				if !JSBool(container.Call("contains", matched)) {
 					return nil
 				}
 			}
 		}
 		stopped := false
 		data := SnapshotEventData(ev, matched, &stopped)
-		fn(data, Handle{el: matched})
+		fn(data, &Handle{el: matched})
 		return nil
 	})
 	container.Call("addEventListener", event, cb, false)
@@ -450,21 +454,21 @@ func (h Handle) AddDelegatedListener(event, selector string, fn func(view.EventD
 
 // SnapshotEventData captures browser DOM Event properties into view.EventData.
 func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
-	evType := jsString(ev.Get("type"))
+	evType := JSString(ev.Get("type"))
 	d := view.EventData{
 		Type:             evType,
-		Value:            jsString(target.Get("value")),
-		Checked:          jsBool(target.Get("checked")),
-		Key:              jsString(ev.Get("key")),
-		Code:             jsString(ev.Get("code")),
-		CtrlKey:          jsBool(ev.Get("ctrlKey")),
-		MetaKey:          jsBool(ev.Get("metaKey")),
-		ShiftKey:         jsBool(ev.Get("shiftKey")),
-		AltKey:           jsBool(ev.Get("altKey")),
-		Button:           jsInt(ev.Get("button")),
-		ClientX:          jsFloat(ev.Get("clientX")),
-		ClientY:          jsFloat(ev.Get("clientY")),
-		DefaultPrevented: jsBool(ev.Get("defaultPrevented")),
+		Value:            JSString(target.Get("value")),
+		Checked:          JSBool(target.Get("checked")),
+		Key:              JSString(ev.Get("key")),
+		Code:             JSString(ev.Get("code")),
+		CtrlKey:          JSBool(ev.Get("ctrlKey")),
+		MetaKey:          JSBool(ev.Get("metaKey")),
+		ShiftKey:         JSBool(ev.Get("shiftKey")),
+		AltKey:           JSBool(ev.Get("altKey")),
+		Button:           JSInt(ev.Get("button")),
+		ClientX:          JSFloat(ev.Get("clientX")),
+		ClientY:          JSFloat(ev.Get("clientY")),
+		DefaultPrevented: JSBool(ev.Get("defaultPrevented")),
 		RawVal:           ev,
 	}
 
@@ -477,30 +481,30 @@ func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 
 	case strings.HasPrefix(evType, "pointer") || evType == "gotpointercapture" || evType == "lostpointercapture":
 		snapshotMouseFields(&d, ev)
-		d.PointerID = jsInt(ev.Get("pointerId"))
-		d.PointerType = jsString(ev.Get("pointerType"))
-		d.Pressure = jsFloat(ev.Get("pressure"))
+		d.PointerID = JSInt(ev.Get("pointerId"))
+		d.PointerType = JSString(ev.Get("pointerType"))
+		d.Pressure = JSFloat(ev.Get("pressure"))
 
 	case evType == "wheel":
 		snapshotMouseFields(&d, ev)
-		d.DeltaX = jsFloat(ev.Get("deltaX"))
-		d.DeltaY = jsFloat(ev.Get("deltaY"))
-		d.DeltaZ = jsFloat(ev.Get("deltaZ"))
-		d.DeltaMode = jsInt(ev.Get("deltaMode"))
+		d.DeltaX = JSFloat(ev.Get("deltaX"))
+		d.DeltaY = JSFloat(ev.Get("deltaY"))
+		d.DeltaZ = JSFloat(ev.Get("deltaZ"))
+		d.DeltaMode = JSInt(ev.Get("deltaMode"))
 
 	case strings.HasPrefix(evType, "key"):
-		d.Repeat = jsBool(ev.Get("repeat"))
-		d.IsComposing = jsBool(ev.Get("isComposing"))
+		d.Repeat = JSBool(ev.Get("repeat"))
+		d.IsComposing = JSBool(ev.Get("isComposing"))
 
 	case evType == "input" || evType == "beforeinput" || strings.HasPrefix(evType, "composition"):
-		d.IsComposing = jsBool(ev.Get("isComposing"))
+		d.IsComposing = JSBool(ev.Get("isComposing"))
 
 	case evType == "change":
 		d.FilesCount = jsFilesCount(target.Get("files"))
 
 	case strings.HasPrefix(evType, "touch"):
 		if touches := ev.Get("touches"); !touches.IsUndefined() && !touches.IsNull() {
-			d.TouchCount = jsInt(touches.Get("length"))
+			d.TouchCount = JSInt(touches.Get("length"))
 		}
 
 	case evType == "paste" || evType == "copy" || evType == "cut":
@@ -525,14 +529,14 @@ func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 				left = se.Get("scrollLeft")
 			}
 		}
-		d.ScrollTop = jsFloat(top)
-		d.ScrollLeft = jsFloat(left)
+		d.ScrollTop = JSFloat(top)
+		d.ScrollLeft = JSFloat(left)
 
 	case strings.HasPrefix(evType, "transition"):
-		d.PropertyName = jsString(ev.Get("propertyName"))
+		d.PropertyName = JSString(ev.Get("propertyName"))
 
 	case strings.HasPrefix(evType, "animation"):
-		d.AnimationName = jsString(ev.Get("animationName"))
+		d.AnimationName = JSString(ev.Get("animationName"))
 	}
 
 	d.PreventFn = func() {
@@ -550,28 +554,28 @@ func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 }
 
 func snapshotMouseFields(d *view.EventData, ev js.Value) {
-	d.Buttons = jsInt(ev.Get("buttons"))
-	d.Detail = jsInt(ev.Get("detail"))
-	d.PageX = jsFloat(ev.Get("pageX"))
-	d.PageY = jsFloat(ev.Get("pageY"))
-	d.ScreenX = jsFloat(ev.Get("screenX"))
-	d.ScreenY = jsFloat(ev.Get("screenY"))
-	d.OffsetX = jsFloat(ev.Get("offsetX"))
-	d.OffsetY = jsFloat(ev.Get("offsetY"))
-	d.MovementX = jsFloat(ev.Get("movementX"))
-	d.MovementY = jsFloat(ev.Get("movementY"))
+	d.Buttons = JSInt(ev.Get("buttons"))
+	d.Detail = JSInt(ev.Get("detail"))
+	d.PageX = JSFloat(ev.Get("pageX"))
+	d.PageY = JSFloat(ev.Get("pageY"))
+	d.ScreenX = JSFloat(ev.Get("screenX"))
+	d.ScreenY = JSFloat(ev.Get("screenY"))
+	d.OffsetX = JSFloat(ev.Get("offsetX"))
+	d.OffsetY = JSFloat(ev.Get("offsetY"))
+	d.MovementX = JSFloat(ev.Get("movementX"))
+	d.MovementY = JSFloat(ev.Get("movementY"))
 }
 
 func jsPlainTextData(transfer js.Value) string {
 	if transfer.Get("getData").Type() != js.TypeFunction {
 		return ""
 	}
-	return jsString(transfer.Call("getData", "text/plain"))
+	return JSString(transfer.Call("getData", "text/plain"))
 }
 
 func jsFilesCount(files js.Value) int {
 	if files.IsUndefined() || files.IsNull() {
 		return 0
 	}
-	return jsInt(files.Get("length"))
+	return JSInt(files.Get("length"))
 }

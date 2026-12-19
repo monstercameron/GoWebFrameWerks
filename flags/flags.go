@@ -9,9 +9,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var (
-	providerKey = rx.NewKey[Provider]()
-	exposureKey = rx.NewKey[func(ExposureEvent)]()
+type (
+	providerContextKey struct{}
+	exposureContextKey struct{}
 )
 
 // Provider evaluates feature flags and variants for a request or app context.
@@ -73,29 +73,41 @@ func (s *StaticProvider) Snapshot(_ context.Context) map[string]bool {
 
 // WithProvider binds p to ctx.
 func WithProvider(ctx context.Context, p Provider) context.Context {
-	return rx.Provide(ctx, providerKey, p)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, providerContextKey{}, p)
 }
 
 // WithExposureHook binds an exposure callback to ctx so context-scoped
 // evaluations (Enabled, Variant, BindEnabled, BindVariant) emit ExposureEvents.
 func WithExposureHook(ctx context.Context, fn func(ExposureEvent)) context.Context {
-	return rx.Provide(ctx, exposureKey, fn)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, exposureContextKey{}, fn)
+}
+
+func contextProvider(ctx context.Context) Provider {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(providerContextKey{}).(Provider)
+	return p
 }
 
 func contextExposureHook(ctx context.Context) func(ExposureEvent) {
 	if ctx == nil {
 		return nil
 	}
-	if fn, ok := rx.Use(ctx, exposureKey); ok {
-		return fn
-	}
-	return nil
+	fn, _ := ctx.Value(exposureContextKey{}).(func(ExposureEvent))
+	return fn
 }
 
 // Enabled evaluates flag using the Provider bound to ctx, returning false if none.
 func Enabled(ctx context.Context, flag string) bool {
 	hook := contextExposureHook(ctx)
-	if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
+	if p := contextProvider(ctx); p != nil {
 		val := p.Enabled(ctx, flag)
 		if hook != nil {
 			defaulted := false
@@ -122,7 +134,7 @@ func Enabled(ctx context.Context, flag string) bool {
 // Variant evaluates flag's variant using the Provider bound to ctx, returning "" if none.
 func Variant(ctx context.Context, flag string) string {
 	hook := contextExposureHook(ctx)
-	if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
+	if p := contextProvider(ctx); p != nil {
 		val := p.Variant(ctx, flag)
 		if hook != nil {
 			defaulted := false
@@ -151,7 +163,7 @@ func Variant(ctx context.Context, flag string) string {
 // automatically re-evaluates when live flag updates arrive.
 func BindEnabled(ctx context.Context, flag string) rx.Getter[bool] {
 	if ctx != nil {
-		if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
+		if p := contextProvider(ctx); p != nil {
 			if rp, isReactive := p.(reactiveProvider); isReactive {
 				inner := rp.bindEnabled(ctx, flag)
 				hook := contextExposureHook(ctx)
@@ -182,7 +194,7 @@ func BindEnabled(ctx context.Context, flag string) rx.Getter[bool] {
 // the getter automatically re-evaluates when live flag updates arrive.
 func BindVariant(ctx context.Context, flag string) rx.Getter[string] {
 	if ctx != nil {
-		if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
+		if p := contextProvider(ctx); p != nil {
 			if rp, isReactive := p.(reactiveProvider); isReactive {
 				inner := rp.bindVariant(ctx, flag)
 				hook := contextExposureHook(ctx)
@@ -210,7 +222,7 @@ func BindVariant(ctx context.Context, flag string) rx.Getter[string] {
 
 // Snapshot returns the flag snapshot from the Provider bound to ctx, or nil if none.
 func Snapshot(ctx context.Context) map[string]bool {
-	if p, ok := rx.Use(ctx, providerKey); ok && p != nil {
+	if p := contextProvider(ctx); p != nil {
 		return p.Snapshot(ctx)
 	}
 	return nil

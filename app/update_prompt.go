@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"math"
-	"math/rand/v2"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -211,10 +210,21 @@ func saveUpdateState(ctx context.Context, storageKey string, state map[string]st
 	_ = router.WriteHandoff(ctx, storageKey, state)
 }
 
+var jitterSeq atomic.Uint64
+
 func jitteredReloadDelay(maxSeconds int) time.Duration {
 	if maxSeconds <= 0 || int64(maxSeconds) > math.MaxInt64/int64(time.Second) {
 		return 0
 	}
 	maxNS := int64(maxSeconds) * int64(time.Second)
-	return time.Duration(rand.Int64N(maxNS + 1))
+	if maxNS <= 0 {
+		return 0
+	}
+	// Mix wall-clock nanoseconds and an atomic sequence via splitmix64 to avoid
+	// importing math/rand/v2 into minimal js/wasm bundles.
+	z := uint64(time.Now().UnixNano()) + jitterSeq.Add(0x9e3779b97f4a7c15)
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	z ^= z >> 31
+	return time.Duration(z % uint64(maxNS+1))
 }

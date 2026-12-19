@@ -2,16 +2,17 @@
 
 package observers
 
-import "context"
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/pagelife"
+)
 
 // OnPageHide registers fn to execute synchronously when the page is hidden
 // (pagehide or visibilitychange -> hidden). Listener cleanup is tied to ctx's
 // rx.Owner or cancellation.
 func OnPageHide(ctx context.Context, fn func()) {
-	if fn == nil || lifecycleScopeClosed(ctx) {
-		return
-	}
-	lifecycleHooksFromContext(ctx).addPageHide(ctx, fn)
+	pagelife.OnPageHide(ctx, fn)
 }
 
 // OnBeforeUnload is the low-level browser beforeunload leave-prompt hook.
@@ -24,8 +25,5 @@ func OnPageHide(ctx context.Context, fn func()) {
 // prompts covering both SPA route navigation and browser unload, prefer
 // router.GuardDirty or router.GuardAutoSave.
 func OnBeforeUnload(ctx context.Context, fn func() (prompt bool)) {
-	if fn == nil || lifecycleScopeClosed(ctx) {
-		return
-	}
-	lifecycleHooksFromContext(ctx).addBeforeUnload(ctx, fn)
+	pagelife.OnBeforeUnload(ctx, fn)
 }

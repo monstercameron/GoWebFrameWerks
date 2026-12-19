@@ -125,8 +125,12 @@ func TestUnitSecurityRegistryUniquenessAndFamilyAlignment(t *testing.T) {
 	if len(all) == 0 {
 		t.Fatal("All() returned empty catalog")
 	}
-	if len(all) != len(byCode) {
-		t.Errorf("len(All()) = %d, len(byCode) = %d (possible duplicate code overwriting map)", len(all), len(byCode))
+	unique := make(map[Code]struct{}, len(all))
+	for _, s := range all {
+		unique[s.Code] = struct{}{}
+	}
+	if len(all) != len(unique) {
+		t.Errorf("len(All()) = %d, unique codes = %d (duplicate catalog code)", len(all), len(unique))
 	}
 	if _, ok := Lookup(Code("")); ok {
 		t.Errorf("Lookup(\"\") = true, want false")

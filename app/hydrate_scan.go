@@ -945,13 +945,13 @@ func unescapeInnerHTMLTextSlow(s string, firstAmp int) string {
 				continue
 			}
 			if len(ent) > 1 && ent[0] == '#' {
-				base := 10
+				base := uint32(10)
 				numStr := ent[1:]
 				if len(ent) > 2 && (ent[1] == 'x' || ent[1] == 'X') {
 					base = 16
 					numStr = ent[2:]
 				}
-				if code, err := strconv.ParseUint(numStr, base, 32); err == nil && code > 0 && code <= 0x10FFFF {
+				if code, ok := parseEntityCodePoint(numStr, base); ok && code > 0 && code <= 0x10FFFF {
 					buf = utf8.AppendRune(buf, rune(code))
 					i += semi + 1
 					continue
@@ -962,6 +962,40 @@ func unescapeInnerHTMLTextSlow(s string, firstAmp int) string {
 		i++
 	}
 	return string(buf)
+}
+
+// parseEntityCodePoint parses the digits of a numeric character reference in
+// base 10 or 16. It rejects empty input, signs, underscores and any value above
+// 0x10FFFF, matching strconv.ParseUint(s, base, 32) for every value the caller
+// accepts. Avoiding strconv.ParseUint keeps *strconv.NumError and its quoting
+// machinery out of minimal Wasm bundles.
+func parseEntityCodePoint(s string, base uint32) (uint32, bool) {
+	if s == "" {
+		return 0, false
+	}
+	var n uint32
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		var d uint32
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint32(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint32(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint32(c-'A') + 10
+		default:
+			return 0, false
+		}
+		if d >= base {
+			return 0, false
+		}
+		n = n*base + d
+		if n > 0x10FFFF {
+			return 0, false
+		}
+	}
+	return n, true
 }
 
 func isUnescapedQueryByte(c byte) bool {

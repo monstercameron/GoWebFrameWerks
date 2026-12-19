@@ -11,66 +11,87 @@ import (
 // ErrRouteNotFound is the canonical sentinel error that a route loader or
 // component may return (or panic with) to signal a scoped 404 handled by the
 // nearest WithNotFoundSlot (falling back to Mux.NotFound or the default 404).
-var ErrRouteNotFound = errcode.New(errcode.RouterNotFound, "route not found", nil)
-
-// WithLoadingSlot attaches a per-route loading fallback rendered while async
-// descendants (such as h.Await nodes) are pending, wrapping the route output
-// automatically in h.Suspense without requiring callers to hand-wire it.
-// Apps that never call WithLoadingSlot dead-code-eliminate h.Suspense in Wasm.
-func WithLoadingSlot(fallback func(ctx context.Context) h.Node) RouteOption {
-	return routeOptionFn(func(c *routeConfig) {
-		if fallback == nil {
-			return
-		}
-		c.loadingWrap = func(ctx context.Context, inner h.Node) h.Node {
-			fb := fallback(ctx)
-			if fb == nil {
-				fb = h.None()
-			}
-			return h.Suspense(fb, func(_ context.Context) h.Node {
-				return inner
-			})
-		}
-		c.buildWrapRender = makeRouteWrapRender
-	})
+//
+// Statically initialized as a composite literal so package router has zero
+// init-time overhead in minimal Wasm apps.
+var ErrRouteNotFound = &errcode.Error{
+	Code:    errcode.RouterNotFound,
+	Message: "route not found",
+	Hint:    "Register mux.NotFound(...) to customize the 404 response.",
 }
 
-// WithErrorSlot attaches a per-route error boundary view that catches loader
-// errors, render panics, and subtree errors in the route without replacing
-// enclosing layouts or requiring callers to hand-wire h.ErrorBoundary.
-// Apps that never call WithErrorSlot dead-code-eliminate h.ErrorBoundary in Wasm.
-func WithErrorSlot(errView func(ctx context.Context, err error) h.Node) RouteOption {
-	return routeOptionFn(func(c *routeConfig) {
-		if errView == nil {
-			return
-		}
-		c.errorSlot = errView
-		c.safeRender = renderPageSafe
-		c.errorWrap = func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node {
-			return h.ErrorBoundary(func(err error, _ func()) h.Node {
-				if errFn != nil {
-					if out := errFn(ctx, err); out != nil {
-						return out
-					}
-				}
-				return h.None()
-			}, func(_ context.Context) h.Node {
-				return inner
-			})
-		}
-		c.buildWrapRender = makeRouteWrapRender
-	})
+// routeWrapSpec decouples Mux and routeConfig from WithLoadingSlot,
+// WithErrorSlot, and WithAppShell so unused slot wrappers and their closure
+// type metadata are dead-code eliminated in minimal Wasm builds.
+type routeWrapSpec interface {
+	inherit() routeWrapSpec
+	mergeChild(child routeWrapSpec) routeWrapSpec
+	buildWrap(layoutErrors []LayoutErrorFunc) func(context.Context, *Context, h.Node) h.Node
+	shell() LayoutFunc
 }
 
-func makeRouteWrapRender(
-	loadingWrap func(ctx context.Context, inner h.Node) h.Node,
-	errorWrap func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node,
-	appShell LayoutFunc,
-	layoutErrors []LayoutErrorFunc,
-) func(ctx context.Context, rc *Context, node h.Node) h.Node {
-	if loadingWrap == nil && errorWrap == nil && appShell == nil {
+type routeWrapConfig struct {
+	loadingWrap func(ctx context.Context, inner h.Node) h.Node
+	errorWrap   func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node
+	appShell    LayoutFunc
+}
+
+func mergeWrapSpecs(base, child routeWrapSpec) routeWrapSpec {
+	if child == nil {
+		return base
+	}
+	if base == nil {
+		return child
+	}
+	return base.mergeChild(child)
+}
+
+func (w *routeWrapConfig) inherit() routeWrapSpec {
+	if w == nil || (w.loadingWrap == nil && w.appShell == nil) {
 		return nil
 	}
+	return &routeWrapConfig{
+		loadingWrap: w.loadingWrap,
+		appShell:    w.appShell,
+	}
+}
+
+func (w *routeWrapConfig) mergeChild(child routeWrapSpec) routeWrapSpec {
+	cw, ok := child.(*routeWrapConfig)
+	if !ok || cw == nil {
+		return w
+	}
+	out := &routeWrapConfig{
+		loadingWrap: w.loadingWrap,
+		errorWrap:   w.errorWrap,
+		appShell:    w.appShell,
+	}
+	if cw.loadingWrap != nil {
+		out.loadingWrap = cw.loadingWrap
+	}
+	if cw.errorWrap != nil {
+		out.errorWrap = cw.errorWrap
+	}
+	if cw.appShell != nil {
+		out.appShell = cw.appShell
+	}
+	return out
+}
+
+func (w *routeWrapConfig) shell() LayoutFunc {
+	if w == nil {
+		return nil
+	}
+	return w.appShell
+}
+
+func (w *routeWrapConfig) buildWrap(layoutErrors []LayoutErrorFunc) func(context.Context, *Context, h.Node) h.Node {
+	if w == nil || (w.loadingWrap == nil && w.errorWrap == nil && w.appShell == nil) {
+		return nil
+	}
+	loadingWrap := w.loadingWrap
+	errorWrap := w.errorWrap
+	appShell := w.appShell
 	var errFn LayoutErrorFunc
 	if errorWrap != nil {
 		for i := len(layoutErrors) - 1; i >= 0; i-- {
@@ -103,12 +124,75 @@ func makeRouteWrapRender(
 	}
 }
 
-// notFoundSlotOps decouples MatchResult.Render from errors.Is and slot
+// WithLoadingSlot attaches a per-route loading fallback rendered while async
+// descendants (such as h.Await nodes) are pending, wrapping the route output
+// automatically in h.Suspense without requiring callers to hand-wire it.
+// Apps that never call WithLoadingSlot dead-code-eliminate h.Suspense in Wasm.
+func WithLoadingSlot(fallback func(ctx context.Context) h.Node) RouteOption {
+	return routeOptionFn(func(c *routeConfig) {
+		if fallback == nil {
+			return
+		}
+		ec := ensureRouteExtCfg(c)
+		ec.wrapSpec = mergeWrapSpecs(ec.wrapSpec, &routeWrapConfig{
+			loadingWrap: func(ctx context.Context, inner h.Node) h.Node {
+				fb := fallback(ctx)
+				if fb == nil {
+					fb = h.None()
+				}
+				return h.Suspense(fb, func(_ context.Context) h.Node {
+					return inner
+				})
+			},
+		})
+	})
+}
+
+// WithErrorSlot attaches a per-route error boundary view that catches loader
+// errors, render panics, and subtree errors in the route without replacing
+// enclosing layouts or requiring callers to hand-wire h.ErrorBoundary.
+// Apps that never call WithErrorSlot dead-code-eliminate h.ErrorBoundary in Wasm.
+func WithErrorSlot(errView func(ctx context.Context, err error) h.Node) RouteOption {
+	return routeOptionFn(func(c *routeConfig) {
+		if errView == nil {
+			return
+		}
+		ec := ensureRouteExtCfg(c)
+		ec.errorSlot = errView
+		ec.safeRender = renderPageSafe
+		ec.wrapSpec = mergeWrapSpecs(ec.wrapSpec, &routeWrapConfig{
+			errorWrap: func(ctx context.Context, inner h.Node, errFn LayoutErrorFunc) h.Node {
+				return h.ErrorBoundary(func(err error, _ func()) h.Node {
+					if errFn != nil {
+						if out := errFn(ctx, err); out != nil {
+							return out
+						}
+					}
+					return h.None()
+				}, func(_ context.Context) h.Node {
+					return inner
+				})
+			},
+		})
+	})
+}
+
+// notFoundHandler decouples MatchResult.Render from errors.Is and slot
 // traversal so apps that never call WithNotFoundSlot dead-code-eliminate both
 // in Wasm builds.
-type notFoundSlotOps struct {
-	isNotFoundErr func(err error) bool
-	render        func(r *MatchResult, ctx context.Context, rc *Context) h.Node
+type notFoundHandler interface {
+	isNotFoundErr(err error) bool
+	render(r *MatchResult, ctx context.Context, rc *Context) h.Node
+}
+
+type notFoundSlotImpl struct{}
+
+func (notFoundSlotImpl) isNotFoundErr(err error) bool {
+	return isRouteNotFoundErr(err)
+}
+
+func (notFoundSlotImpl) render(r *MatchResult, ctx context.Context, rc *Context) h.Node {
+	return renderNotFoundSlot(r, ctx, rc)
 }
 
 // WithNotFoundSlot attaches a per-route (or layout-group) scoped 404 view
@@ -118,11 +202,9 @@ type notFoundSlotOps struct {
 func WithNotFoundSlot(nf func(ctx context.Context) h.Node) RouteOption {
 	return routeOptionFn(func(c *routeConfig) {
 		if nf != nil {
-			c.notFoundSlot = nf
-			c.notFoundOps = &notFoundSlotOps{
-				isNotFoundErr: isRouteNotFoundErr,
-				render:        renderNotFoundSlot,
-			}
+			ec := ensureRouteExtCfg(c)
+			ec.notFoundSlot = nf
+			ec.notFoundOps = notFoundSlotImpl{}
 		}
 	})
 }
@@ -139,23 +221,9 @@ func TriggerNotFound(ctx context.Context) {
 }
 
 func (c *Context) setNotFound() {
-	if c == nil {
-		return
+	if c != nil {
+		c.notFoundTriggered.Store(true)
 	}
-	c.mu.Lock()
-	c.notFoundTriggered = true
-	c.mu.Unlock()
-}
-
-func (c *Context) takeNotFound() bool {
-	if c == nil {
-		return false
-	}
-	c.mu.Lock()
-	v := c.notFoundTriggered
-	c.notFoundTriggered = false
-	c.mu.Unlock()
-	return v
 }
 
 func isRouteNotFoundErr(err error) bool {
@@ -171,9 +239,9 @@ func isRouteNotFoundErr(err error) bool {
 func renderNotFoundSlot(r *MatchResult, ctx context.Context, rc *Context) h.Node {
 	var notFoundSlots []func(ctx context.Context) h.Node
 	var appShell LayoutFunc
-	if r.extra != nil {
-		notFoundSlots = r.extra.notFoundSlots
-		appShell = r.extra.appShell
+	if extra, ok := r.ext.(*routeExtra); ok && extra != nil {
+		notFoundSlots = extra.notFoundSlots
+		appShell = extra.appShell
 	}
 	for i := len(notFoundSlots) - 1; i >= 0; i-- {
 		if notFoundSlots[i] != nil {

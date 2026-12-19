@@ -325,27 +325,44 @@ func DefaultPolicy() Policy {
 	}
 }
 
-var voidTags = map[string]bool{
-	"area": true, "base": true, "br": true, "col": true, "embed": true, "frame": true, "hr": true,
-	"img": true, "input": true, "link": true, "meta": true, "param": true, "source": true, "track": true, "wbr": true,
+func isVoidTag(tag string) bool {
+	switch tag {
+	case "area", "base", "br", "col", "embed", "frame", "hr",
+		"img", "input", "link", "meta", "param", "source", "track", "wbr":
+		return true
+	default:
+		return false
+	}
 }
 
-// forbiddenTags are never permitted in sanitize.HTML even if listed in a custom
-// Policy.AllowedTags. Void tags in this set drop only the tag; rawTextTags and
-// container tags drop their entire body until the matching closing tag.
-var forbiddenTags = map[string]bool{
-	"script": true, "style": true, "iframe": true, "object": true, "embed": true,
-	"applet": true, "base": true, "meta": true, "frame": true, "frameset": true,
-	"svg": true, "math": true, "template": true, "textarea": true, "title": true,
-	"noscript": true, "xmp": true, "noembed": true, "noframes": true, "plaintext": true,
+// isForbiddenTag reports tags that are never permitted in sanitize.HTML even if
+// listed in a custom Policy.AllowedTags. Void tags in this set drop only the
+// tag; raw-text and container tags drop their entire body until the matching
+// closing tag.
+func isForbiddenTag(tag string) bool {
+	switch tag {
+	case "script", "style", "iframe", "object", "embed",
+		"applet", "base", "meta", "frame", "frameset",
+		"svg", "math", "template", "textarea", "title",
+		"noscript", "xmp", "noembed", "noframes", "plaintext":
+		return true
+	default:
+		return false
+	}
 }
 
-// rawTextTags are HTML5 script-data, RAWTEXT, RCDATA, and PLAINTEXT elements
-// whose contents are parsed as raw text until their matching closing tag (or
-// EOF for plaintext), preventing nested tags/quotes from confusing sanitization.
-var rawTextTags = map[string]bool{
-	"script": true, "style": true, "textarea": true, "title": true,
-	"xmp": true, "iframe": true, "noembed": true, "noframes": true, "plaintext": true,
+// isRawTextTag reports HTML5 script-data, RAWTEXT, RCDATA, and PLAINTEXT
+// elements whose contents are parsed as raw text until their matching closing
+// tag (or EOF for plaintext), preventing nested tags/quotes from confusing
+// sanitization.
+func isRawTextTag(tag string) bool {
+	switch tag {
+	case "script", "style", "textarea", "title",
+		"xmp", "iframe", "noembed", "noframes", "plaintext":
+		return true
+	default:
+		return false
+	}
 }
 
 // HTML is a zero-dependency strict safe-subset HTML allowlist sanitizer.
@@ -372,7 +389,7 @@ func HTML(raw string, policy Policy) SafeHTML {
 	n := len(raw)
 
 	for i < n {
-		if skipTag != "" && rawTextTags[skipTag] {
+		if skipTag != "" && isRawTextTag(skipTag) {
 			if skipTag == "plaintext" {
 				// Why: HTML5 PLAINTEXT state never closes; all remaining bytes are raw text.
 				break
@@ -449,7 +466,7 @@ func HTML(raw string, policy Policy) SafeHTML {
 						skipTag = ""
 						skipDepth = 0
 					}
-				} else if !voidTags[tagName] && !isForbiddenSelfClosing(tagName, rawInside, inside[tagEnd:]) {
+				} else if !isVoidTag(tagName) && !isForbiddenSelfClosing(tagName, rawInside, inside[tagEnd:]) {
 					skipDepth++
 				}
 			}
@@ -457,7 +474,7 @@ func HTML(raw string, policy Policy) SafeHTML {
 		}
 
 		if isClosing {
-			if !forbiddenTags[tagName] && policy.AllowedTags[tagName] && !voidTags[tagName] {
+			if !isForbiddenTag(tagName) && policy.AllowedTags[tagName] && !isVoidTag(tagName) {
 				// Pop matching open tag if present.
 				for k := len(openStack) - 1; k >= 0; k-- {
 					if openStack[k] == tagName {
@@ -474,12 +491,12 @@ func HTML(raw string, policy Policy) SafeHTML {
 			continue
 		}
 
-		if forbiddenTags[tagName] {
+		if isForbiddenTag(tagName) {
 			// Why: HTML5 raw-text, RCDATA, plaintext, and HTML container elements
 			// (<script/>, <style/>, <textarea/>, <title/>, <xmp/>, <iframe/>,
 			// <noembed/>, <noframes/>, <plaintext/>, <noscript/>, etc.) are never
 			// self-closing; treating them as self-closing leaks their raw body.
-			if !voidTags[tagName] && !isForbiddenSelfClosing(tagName, rawInside, inside[tagEnd:]) {
+			if !isVoidTag(tagName) && !isForbiddenSelfClosing(tagName, rawInside, inside[tagEnd:]) {
 				skipTag = tagName
 				skipDepth = 1
 			}
@@ -501,7 +518,7 @@ func HTML(raw string, policy Policy) SafeHTML {
 		writeSanitizedAttrs(&out, attrPart, policy)
 		out.WriteByte('>')
 
-		if !voidTags[tagName] {
+		if !isVoidTag(tagName) {
 			openStack = append(openStack, tagName)
 		}
 	}

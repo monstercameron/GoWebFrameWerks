@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.8",
+  "currentVersion": "1.4.9",
   "versions": [
     {
       "version": "1.0.0",
@@ -1291,6 +1291,16 @@
       "version": "1.4.8",
       "date": "2026-12-18",
       "summary": "web/intl: js/wasm formatting no longer panics with raw JavaScript exceptions on invalid input and falls back to the native result; pure-Go fallbacks moved to a portable file; wasm-test failures in web/intl and virtual fixed. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.9",
+      "date": "2026-12-18",
+      "summary": "app/router/rx/errcode/sanitize/i18n/flags/web: size work bringing the minimal Wasm client back under the CI size gate by decoupling optional features and init hooks, removing strconv.ParseUint and path.Clean from the always-linked client path, and sharing the rx edge allocator. No exported API change; no budget constant edited, no feature or sanitising check removed.",
       "added": [],
       "deprecated": [],
       "renamed": [],

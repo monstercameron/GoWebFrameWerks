@@ -699,8 +699,8 @@ func (rt *wasmRuntime) reportError(ctx context.Context, err error) {
 		populatePanicContext(pe)
 	}
 	if rt.app != nil {
-		if rt.app.telemetry != nil && rt.app.telemetry.sendCrash != nil {
-			rt.app.telemetry.sendCrash(rt.app, err)
+		if rt.app.onClientCrash != nil {
+			rt.app.onClientCrash(err)
 		}
 		if rt.app.onError != nil {
 			rt.app.onError(ctx, err)
@@ -921,8 +921,8 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	rootOwner.SetErrorHandler(func(err error) bool {
-		if a.telemetry != nil && a.telemetry.sendCrash != nil {
-			a.telemetry.sendCrash(a, err)
+		if a.onClientCrash != nil {
+			a.onClientCrash(err)
 		}
 		if a.onError != nil {
 			a.onError(rootCtx, err)
@@ -972,9 +972,13 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		rootCtx = a.bindFlags(rootCtx, bootFlags)
 	}
 	rootCtx = withDOMPersistBag(rootCtx, rt)
-	rootCtx = a.applySetup(rootCtx)
-	if a.telemetry != nil && a.telemetry.startClient != nil {
-		a.telemetry.startClient(a, rootCtx, clientBuild)
+	if a.setupFn != nil {
+		if next := a.setupFn(rootCtx); next != nil {
+			rootCtx = next
+		}
+	}
+	if a.onClientStart != nil {
+		a.onClientStart(rootCtx, clientBuild)
 	}
 
 	rt.css.init(a.globalCSS)

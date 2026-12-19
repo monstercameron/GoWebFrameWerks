@@ -761,12 +761,24 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 
 	var inlineForOwners []*rx.Owner
 	bufReturned := false
+	needRollback := false
+	var (
+		batchID int
+		rootEl  js.Value
+	)
 	defer func() {
 		if !bufReturned {
 			putHTMLBuf(b)
 			batch.aborted = true
 			disposeInlineForOwners(inlineForOwners)
 			batch.free()
+			return
+		}
+		if needRollback {
+			removeBatchRootEl(rt, batchID, rootEl, st.needEls)
+			if batch.refs == 0 {
+				batch.free()
+			}
 		}
 	}()
 
@@ -781,7 +793,6 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	}
 
 	if rt.domBridge.enabled {
-		var batchID int
 		ok := true
 		func() {
 			defer func() {
@@ -800,19 +811,10 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 			return js.Undefined(), false
 		}
 		batch.id = int32(batchID)
-		var rootEl js.Value
-		eagerDone := false
-		defer func() {
-			if !eagerDone {
-				removeBatchRootEl(rt, batchID, rootEl, st.needEls)
-				if batch.refs == 0 {
-					batch.free()
-				}
-			}
-		}()
+		needRollback = true
 		st.applyInitCSSProps()
 		rootEl = st.resolveEager()
-		eagerDone = true
+		needRollback = false
 		if owner != nil && owner.Disposed() {
 			removeBatchRootEl(rt, batchID, rootEl, st.needEls)
 			if batch.refs == 0 {
@@ -863,7 +865,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	}
 
 	frag := tpl.Get("content")
-	rootEl := frag.Get("firstChild")
+	rootEl = frag.Get("firstChild")
 	if st.needEls {
 		batch.els = frag.Call("querySelectorAll", "*")
 	}
@@ -2778,13 +2780,7 @@ func registerUnmountHook(ctx context.Context, rt *wasmRuntime, owner *rx.Owner, 
 	owner.OnCleanup(func() {
 		defer func() {
 			if r := recover(); r != nil {
-				pe := recoverToPanicError(r)
-				if owner.ReportError(pe) {
-					return
-				}
-				if rt != nil {
-					rt.reportError(ctx, pe)
-				}
+				handleRecoveredPanic(ctx, rt, owner, r)
 			}
 		}()
 		fn(wasmel.New(elCopy))
