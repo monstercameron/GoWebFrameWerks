@@ -626,12 +626,12 @@ func (rt *Runtime) flushLocked() {
 					// Another computation crossed its budget inside a young window; keep observing.
 					c.flushRuns = 1
 				} else if rt.diagSelf >= maxFlushIterations/2 {
-					// Clear remaining queue so subsequent panics/recoveries start clean.
-					for rt.queue.len() > 0 {
-						rem := rt.queue.pop()
-						rem.inQueue = false
+					// Queued and inboxed computations are unrelated to the overrun and stay
+					// queued: they are still dirty and the next flush runs them. Only the
+					// overrunning computation is reset, so a later write can queue it again.
+					if c.state != stateDisposed {
+						c.state = stateClean
 					}
-					rt.inbox = rt.inbox[:0]
 					rt.diagActive = false
 					panic(errcode.New(errcode.RXCycle, "", nil))
 				} else {
