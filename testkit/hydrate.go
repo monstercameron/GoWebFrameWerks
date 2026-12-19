@@ -233,6 +233,11 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	case e.locale != "":
 		reqCtx = i18n.WithLocale(reqCtx, e.locale)
 	}
+	if bootLocale != "" {
+		reqCtx = e.app.BindI18n(reqCtx, bootLocale)
+	} else {
+		reqCtx = e.app.BindI18n(reqCtx, e.locale)
+	}
 	reqCtx = e.app.ApplySetup(reqCtx)
 	matchRes, err := e.app.Mux().Resolve(reqCtx, path)
 	if err != nil {

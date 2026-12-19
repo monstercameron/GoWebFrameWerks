@@ -527,6 +527,18 @@
       "summary": "Agent DX & high-level reactive ergonomics: zero-copy KeyedList.ContentVersion, DerivedList, CommandHistory, MapRead, app lifecycle/DI/exposure/invariant helpers, bulk IDB operations, variable-height & controlled virtual lists, DataGrid selection, declarative a11y panels, typed h bindings, CSS Grid helpers, and devtools.ScaleProfile.",
       "added": [
         {
+          "package": "app",
+          "symbol": "WithBootCodec",
+          "kind": "func",
+          "summary": "Option setting the rx.Codec the js/wasm client uses to decode JSON route-loader results from __fw_boot so router.Loaded loaders are not refetched on hydration."
+        },
+        {
+          "package": "app",
+          "symbol": "App.BindI18n",
+          "kind": "method",
+          "summary": "Binds the WithI18n locale and message bundle to a context exactly as the client does on mount; used by testkit hydration."
+        },
+        {
           "package": "rx",
           "symbol": "KeyedList.ContentVersion",
           "kind": "method",
