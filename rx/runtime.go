@@ -63,6 +63,14 @@ func init() {
 			r, _ := rt.(*Runtime)
 			return r.takeBootData(key)
 		},
+		EnableBootRecording: func(rt any) {
+			r, _ := rt.(*Runtime)
+			r.enableBootRecording()
+		},
+		DrainBootRecords: func(rt any) map[string][]byte {
+			r, _ := rt.(*Runtime)
+			return r.drainBootRecords()
+		},
 	})
 }
 
@@ -178,6 +186,8 @@ type Runtime struct {
 	queue          compHeap
 	foreignDirty   []*compNode
 	bootData       map[string][]byte
+	bootOut        map[string][]byte
+	bootRecord     bool
 	compSlab       []compNode
 	compFreeHead   *compNode
 	compSlabIdx    int

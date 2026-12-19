@@ -108,6 +108,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.14 — SSR-Resolved Resources Replayed via __fw_boot and data-fw-res (`2026-12-18`)
+
+- **SSR resource boot replay (`app/ssr.go`, `app/stream.go`, `rx/boot_record_native.go`, `rx/boot_record_wasm.go`, `rx/async.go`, `rx/runtime.go`, `internal/rxinternal/rxinternal.go`):** keyed resources resolved during SSR are recorded per request and emitted in `__fw_boot` and as `data-fw-res` for streamed chunks; recording is a no-op on the client (`app/bugfix_bootres_test.go`).
+- **Deterministic tests (`rx/solid_primitives_test.go`, `rx/transition_test.go`):** transition and microtask batching tests made deterministic.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

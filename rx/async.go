@@ -86,6 +86,10 @@ type Resource[T any] struct {
 	cancel  context.CancelFunc
 	reqID   atomicUint64
 	refetch func()
+
+	// bootKey and bootEnc let a Resource resolved during SSR publish its payload for client replay.
+	bootKey string
+	bootEnc func(T) ([]byte, error)
 }
 
 func publishRxBatch(ctx context.Context, pubMu *mutex, check func() bool, fn func()) {
@@ -132,6 +136,9 @@ func newBaseResource[T any](ctx context.Context, opts ...ResourceOption[T]) (*Re
 	}
 
 	o.OnCleanup(r.Cancel)
+	if enc := bootEncoder(&cfg); enc != nil {
+		r.bootKey, r.bootEnc = cfg.key, enc
+	}
 
 	// Check SSR boot hydration payload.
 	if cfg.key != "" && o.rt != nil {
@@ -247,6 +254,7 @@ func (r *Resource[T]) startFetch(fn func(context.Context) (T, error)) {
 		stillCurrent = r.reqID.Load() == id && !r.owner.Disposed()
 		return stillCurrent
 	}, func() {
+		r.forgetBoot()
 		r.errSig.Set(nil)
 		if r.hasSig.Peek() && r.keepPrevious {
 			r.stateSig.Set(ResourceRefreshing)
@@ -294,10 +302,12 @@ func (r *Resource[T]) startFetch(fn func(context.Context) (T, error)) {
 			return r.reqID.Load() == id && !r.owner.Disposed()
 		}, func() {
 			if err != nil {
+				r.forgetBoot()
 				r.errSig.Set(err)
 				r.stateSig.Set(ResourceErrored)
 				return
 			}
+			r.recordBoot(val)
 			r.valSig.Set(val)
 			r.hasSig.Set(true)
 			r.errSig.Set(nil)

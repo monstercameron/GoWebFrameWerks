@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.14] - 2026-12-18
+
+### Fixed
+- **SSR resource boot replay (`app/ssr.go`, `app/stream.go`, `rx/boot_record_native.go`, `rx/boot_record_wasm.go`, `rx/async.go`, `rx/runtime.go`, `internal/rxinternal/rxinternal.go`):** keyed resources resolved during SSR are recorded per request and emitted in `__fw_boot` and as `data-fw-res` for streamed chunks; recording is a no-op on the client (`app/bugfix_bootres_test.go`).
+- **Deterministic tests (`rx/solid_primitives_test.go`, `rx/transition_test.go`):** transition and microtask batching tests made deterministic.
+
 ## [1.3.13] - 2026-12-18
 
 ### Fixed

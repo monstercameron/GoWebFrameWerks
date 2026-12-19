@@ -513,72 +513,74 @@ func TestReconcileKeyedListMinimalUpdatesAndIdentity(t *testing.T) {
 }
 
 func TestMicrotaskBatchingFIFOCoalescingAndDisposal(t *testing.T) {
-	t.Parallel()
+	// The 1ms auto-drain timer would otherwise fire between the scheduling calls on a
+	// loaded machine and split the batch; a synctest bubble makes the clock fake.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
 
-	ctx, root := rx.NewRootContext(context.Background())
-	defer root.Dispose()
+		a := rx.New(0)
+		b := rx.New(0)
+		c := rx.New(0)
 
-	a := rx.New(0)
-	b := rx.New(0)
-	c := rx.New(0)
-
-	type frame struct{ a, b, c int }
-	var frames []frame
-	rx.WatchSync(ctx, func(tr *rx.Track) {
-		frames = append(frames, frame{a.Get(tr), b.Get(tr), c.Get(tr)})
-	})
-	frames = frames[:0]
-
-	var order []int
-	rx.ScheduleMicrotask(ctx, func() {
-		order = append(order, 1)
-		a.Set(10)
-		// Re-entrant microtask scheduled during drain must run in FIFO order inside the SAME batch!
-		rx.ScheduleMicrotask(ctx, func() {
-			order = append(order, 4)
-			c.Set(30)
+		type frame struct{ a, b, c int }
+		var frames []frame
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			frames = append(frames, frame{a.Get(tr), b.Get(tr), c.Get(tr)})
 		})
-	})
-	rx.BatchMicrotask(ctx, func() {
-		order = append(order, 2)
-		b.Set(20)
-	})
-	rx.ScheduleMicrotask(ctx, func() {
-		order = append(order, 3)
-		// Re-entrant FlushMicrotasks must not deadlock.
+		frames = frames[:0]
+
+		var order []int
+		rx.ScheduleMicrotask(ctx, func() {
+			order = append(order, 1)
+			a.Set(10)
+			// Re-entrant microtask scheduled during drain must run in FIFO order inside the SAME batch!
+			rx.ScheduleMicrotask(ctx, func() {
+				order = append(order, 4)
+				c.Set(30)
+			})
+		})
+		rx.BatchMicrotask(ctx, func() {
+			order = append(order, 2)
+			b.Set(20)
+		})
+		rx.ScheduleMicrotask(ctx, func() {
+			order = append(order, 3)
+			// Re-entrant FlushMicrotasks must not deadlock.
+			rx.FlushMicrotasks(ctx)
+		})
+
 		rx.FlushMicrotasks(ctx)
+
+		if len(order) != 4 || order[0] != 1 || order[1] != 2 || order[2] != 3 || order[3] != 4 {
+			t.Fatalf("FIFO order violated: got %v, want [1 2 3 4]", order)
+		}
+		if len(frames) != 1 || frames[0] != (frame{10, 20, 30}) {
+			t.Fatalf("expected 1 coalesced topological flush with {10 20 30}, got %v", frames)
+		}
+
+		// Owner disposal cancels ONLY pending tasks owned by the disposed child Owner.
+		childOwner := root.NewChild()
+		childCtx := rx.WithOwner(ctx, childOwner)
+
+		var childRan, parentRan bool
+		rx.ScheduleMicrotask(childCtx, func() {
+			childRan = true
+		})
+		rx.ScheduleMicrotask(ctx, func() {
+			parentRan = true
+		})
+
+		childOwner.Dispose()
+		rx.FlushMicrotasks(ctx)
+
+		if childRan {
+			t.Fatalf("disposed child Owner microtask should have been cancelled")
+		}
+		if !parentRan {
+			t.Fatalf("parent Owner microtask should still have executed")
+		}
 	})
-
-	rx.FlushMicrotasks(ctx)
-
-	if len(order) != 4 || order[0] != 1 || order[1] != 2 || order[2] != 3 || order[3] != 4 {
-		t.Fatalf("FIFO order violated: got %v, want [1 2 3 4]", order)
-	}
-	if len(frames) != 1 || frames[0] != (frame{10, 20, 30}) {
-		t.Fatalf("expected 1 coalesced topological flush with {10 20 30}, got %v", frames)
-	}
-
-	// Owner disposal cancels ONLY pending tasks owned by the disposed child Owner.
-	childOwner := root.NewChild()
-	childCtx := rx.WithOwner(ctx, childOwner)
-
-	var childRan, parentRan bool
-	rx.ScheduleMicrotask(childCtx, func() {
-		childRan = true
-	})
-	rx.ScheduleMicrotask(ctx, func() {
-		parentRan = true
-	})
-
-	childOwner.Dispose()
-	rx.FlushMicrotasks(ctx)
-
-	if childRan {
-		t.Fatalf("disposed child Owner microtask should have been cancelled")
-	}
-	if !parentRan {
-		t.Fatalf("parent Owner microtask should still have executed")
-	}
 }
 
 func TestMicrotaskAutoDrainCoalescesWithoutManualFlush(t *testing.T) {

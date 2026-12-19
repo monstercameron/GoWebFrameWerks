@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.13",
+  "currentVersion": "1.3.14",
   "versions": [
     {
       "version": "1.0.0",
@@ -1158,6 +1158,16 @@
       "version": "1.3.13",
       "date": "2026-12-18",
       "summary": "app SSR: case-insensitive attribute de-duplication, raw style attribute dropped, SVG animation values sanitised, nested script/style inside raw-text elements not rendered. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.3.14",
+      "date": "2026-12-18",
+      "summary": "rx/app: resources resolved during SSR are emitted in __fw_boot and as data-fw-res for streamed chunks (per-request recording, no-op on the client); two timing-dependent rx tests made deterministic. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],
