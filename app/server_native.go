@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
@@ -353,10 +354,13 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		}
 
 		if strings.HasPrefix(p, "/_fw/assets/") {
+			applyAssetIsolationHeaders(w.Header(), cfg.coiEnabled, cfg.coepMode)
 			serveAssetWithFallback(w, r, assetsFS, cfg.rolling.prevAssets, strings.TrimPrefix(p, "/_fw/assets/"))
 			return
 		}
 
+		cw := &cacheControlWriter{ResponseWriter: w}
+		w = cw
 		reqID := resolveRequestID(r)
 		ctx := WithRequestID(r.Context(), reqID)
 		r = r.WithContext(ctx)
@@ -434,6 +438,12 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			_ = rc.SetWriteDeadline(time.Time{})
 		}()
 		status, err := a.renderToStreamWithOpts(ctx, w, r, nonce, assets, cfg.streamTimeout, cfg.preWasmSwap && nonce != "")
+		if err != nil && !cw.wroteHeader {
+			if status < http.StatusBadRequest {
+				status = http.StatusInternalServerError
+			}
+			http.Error(w, http.StatusText(status), status)
+		}
 		if cfg.observer != nil {
 			cfg.observer.OnRenderEnd(ctx, status, time.Since(start), err)
 		}
@@ -455,6 +465,12 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string, assets assetRefs) string {
 	locale, dir := a.negotiateLocale(r)
 	reqCtx := i18n.WithLocale(ctx, locale)
+	if a.i18nCfg.Bundle != nil {
+		reqCtx = i18n.WithBundle(reqCtx, a.i18nCfg.Bundle)
+	}
+	if a.flagsProv != nil {
+		reqCtx = flags.WithProvider(reqCtx, a.flagsProv)
+	}
 	bootBytes := a.buildBootJSON(reqCtx, nil, http.StatusOK, nil, locale, assets.buildHash)
 	slots := a.buildDocumentSlots(locale, dir, nonce, nil, "", "", bootBytes, assets, "", RequestIDFromContext(reqCtx))
 	docNode := a.resolveDocumentFunc()(reqCtx, slots)
