@@ -371,9 +371,31 @@ func TestUnitMemoWriteGuardEdges(t *testing.T) {
 				tc.act(s)
 				return v
 			})
-			unitAssertPanicCode(t, func() {
+			var recovered any
+			func() {
+				defer func() {
+					recovered = recover()
+				}()
 				_ = m.Peek()
-			}, errcode.RXMemoWrite)
+			}()
+			if recovered == nil {
+				t.Fatalf("got panic nil, want code %s", errcode.RXMemoWrite)
+			}
+			err, ok := recovered.(error)
+			if !ok {
+				t.Fatalf("got panic type %T (%v), want error with code %s", recovered, recovered, errcode.RXMemoWrite)
+			}
+			if got, ok := errcode.CodeOf(err); !ok || got != errcode.RXMemoWrite {
+				t.Fatalf("got panic code %q (ok=%v, err=%v), want %q", got, ok, err, errcode.RXMemoWrite)
+			}
+			// Rejected write must leave signal unchanged and unwind activeMemoCount cleanly.
+			if got := s.Peek(); got != 1 {
+				t.Fatalf("got s.Peek() after rejected memo write = %v, want 1", got)
+			}
+			s.Set(42)
+			if got := s.Peek(); got != 42 {
+				t.Fatalf("got s.Peek() after normal Set = %v, want 42", got)
+			}
 		})
 	}
 }
