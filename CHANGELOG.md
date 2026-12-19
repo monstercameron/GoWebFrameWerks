@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.7] - 2026-12-18
+
+### Fixed
+- **Performance (`app/dom_fast_wasm.go`, `app/dom_attrs_wasm.go`):** serialized HTML of side-effect-free `SafeTag` elements up to 1 KiB is cached across rows; a sole-child `h.For` is rendered inline into the parent's template HTML under one group owner with rollback to the eager path; row owners are disposed as one group on bulk clear; bridge watchers get a direct `domBridge` pointer; a dynamic class is applied on top of a static base class; short tags and `data-*` attributes skip per-tag work.
+- **Security fixes kept intact in the merge:** static attribute values still go through `sanitizeAttrValue` by attribute kind (URL, srcset, SVG animation values; empty srcset omitted); blocked `on*`/`srcdoc` attributes and raw `style` are still dropped on the dynamic path.
+- **Semantic bugs caught in the merge:** the short-tag shortcut skipped the 3-letter raw-text tag `xmp` (bound lowered to len<3, including the short `SafeTag` child shortcut in `serializeElement`); the `data-*` fast branch skipped duplicate-attribute shadowing (`attrShadowed` is now checked, so the last duplicate wins like SSR); and inline sole-`For` owners leaked when the `innerHTML` attempt aborted (`mountElementFast` now calls `disposeInlineForOwners` before falling back to `createElement`).
+- **Tests:** `app/dom_fast_merge_wasm_test.go` adds js/wasm subtests pinning all of the above, including the release security fixes on the fast mount paths.
+- **Benchmarks (`bench/vs-react/`):** the owner's harness changes (precomputed-signal benchmark rows, batched `flushOps`) and re-recorded results (`results-compare.json`, `results-fw.json`, `results-react.json`, `results-vanilla.json`) are included verbatim. No numbers are claimed here beyond what those committed results files contain.
+- **Known size regression:** the `01-counter` client grows by about 40 KB with this change (measured +40,481 B stripped, non-production flags), and the CI size gate (`scripts/ci wasm-examples`) is over budget; a separate follow-up brings it back under budget.
+
 ## [1.4.6] - 2026-12-18
 
 ### Fixed
