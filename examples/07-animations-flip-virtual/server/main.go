@@ -8,17 +8,16 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/examples/07-animations-flip-virtual"
+	"github.com/monstercameron/GoWebFrameWerks/examples/internal/assets"
 )
 
 func main() {
-	addr := ":8080"
-	if v := os.Getenv("PORT"); v != "" {
-		addr = ":" + v
-	}
+	addr := assets.Addr(":8080")
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	a := motion.NewApp()
 	handler := a.Handler(
+		app.WithAssets(assets.MustOpen("examples/07-animations-flip-virtual")),
 		app.WithLogger(logger),
 		app.WithHealthChecks("/healthz", "/readyz"),
 	)

@@ -4,26 +4,22 @@ package main
 
 import (
 	"log"
-	"os"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/examples/10-parallel-workers/ui"
+	"github.com/monstercameron/GoWebFrameWerks/examples/internal/assets"
 )
 
 func main() {
 	a := ui.NewApp()
 	opts := []app.HandlerOption{
+		app.WithAssets(assets.MustOpen("examples/10-parallel-workers")),
 		app.WithCrossOriginIsolation(app.COEPCredentialless),
 		app.WithHealthChecks("/healthz", "/readyz"),
 	}
-	if info, err := os.Stat("dist"); err == nil && info.IsDir() {
-		opts = append(opts, app.WithAssets(os.DirFS("dist")))
-	}
 
-	addr := ":8080"
-	if envAddr := os.Getenv("ADDR"); envAddr != "" {
-		addr = envAddr
-	}
+	addr := assets.Addr(":8080")
+	log.Printf("listening on %s", addr)
 
 	hnd := a.Handler(opts...)
 	if err := app.ListenAndServe(addr, hnd); err != nil {

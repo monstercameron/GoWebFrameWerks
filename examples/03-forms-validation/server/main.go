@@ -4,20 +4,17 @@ package main
 
 import (
 	"log"
-	"os"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	forms "github.com/monstercameron/GoWebFrameWerks/examples/03-forms-validation"
+	"github.com/monstercameron/GoWebFrameWerks/examples/internal/assets"
 )
 
 func main() {
-	addr := ":8080"
-	if v := os.Getenv("PORT"); v != "" {
-		addr = ":" + v
-	}
+	addr := assets.Addr(":8080")
 	a := forms.NewApp()
 	log.Printf("listening on %s", addr)
-	if err := app.ListenAndServe(addr, a.Handler()); err != nil {
+	if err := app.ListenAndServe(addr, a.Handler(app.WithAssets(assets.MustOpen("examples/03-forms-validation")))); err != nil {
 		log.Fatal(err)
 	}
 }
