@@ -41,22 +41,20 @@ func parseShortcutChord(combo string) (shortcutChord, bool) {
 
 	var parts []string
 	var rawKey string
-	switch {
-	case s == "+":
+	if s == "+" {
 		rawKey = "+"
-	case strings.HasSuffix(s, "++"):
-		rawKey = "+"
-		prefix := strings.TrimSpace(s[:len(s)-2])
-		if prefix != "" {
-			parts = strings.Split(prefix, "+")
-		}
-	default:
+	} else {
 		split := strings.Split(s, "+")
-		if len(split) == 0 {
-			return shortcutChord{}, false
+		if len(split) >= 3 && strings.TrimSpace(split[len(split)-1]) == "" && strings.TrimSpace(split[len(split)-2]) == "" {
+			// Trailing separator "+" followed by literal "+" key (e.g. "Ctrl++" or "Ctrl + +").
+			// Keeping split[:len(split)-2] as modifier parts ensures malformed inputs
+			// such as "++" or "Ctrl+++" are still rejected by the empty-modifier check.
+			rawKey = "+"
+			parts = split[:len(split)-2]
+		} else {
+			rawKey = strings.TrimSpace(split[len(split)-1])
+			parts = split[:len(split)-1]
 		}
-		rawKey = strings.TrimSpace(split[len(split)-1])
-		parts = split[:len(split)-1]
 	}
 
 	if rawKey == "" {

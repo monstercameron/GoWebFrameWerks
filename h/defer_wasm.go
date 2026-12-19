@@ -8,7 +8,11 @@ import (
 	"syscall/js"
 )
 
-func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) func() {
+// observeDeferViewport calls onVisible once when el first intersects the
+// viewport. When IntersectionObserver is missing or throws, onVisible runs
+// immediately so the deferred content is never stuck behind its placeholder.
+// The returned cleanup is always non-nil and idempotent.
+func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) (stop func()) {
 	if el == nil || onVisible == nil {
 		return func() {}
 	}
@@ -58,7 +62,11 @@ func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) func()
 
 	defer func() {
 		if recover() != nil {
+			// The observer threw before it could report anything, so nothing
+			// else will trigger the block. Release what was created, then mount.
 			cleanup()
+			stop = func() {}
+			onVisible()
 		}
 	}()
 	obs = ctor.New(cb)
@@ -66,78 +74,71 @@ func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) func()
 	return cleanup
 }
 
-func scheduleDeferIdle(_ context.Context, onIdle func()) func() {
+// scheduleDeferIdle calls onIdle once when the browser is idle, preferring
+// requestIdleCallback and falling back to setTimeout(0). When no scheduler is
+// usable it returns a no-op cleanup and never calls onIdle, the same contract
+// as a missing scheduler. The returned cleanup is always non-nil and idempotent.
+func scheduleDeferIdle(_ context.Context, onIdle func()) (stop func()) {
 	if onIdle == nil {
 		return func() {}
 	}
 	g := js.Global()
-	if ric := g.Get("requestIdleCallback"); ric.Type() == js.TypeFunction {
-		var (
-			once  sync.Once
-			fired bool
-			id    js.Value
-			cb    js.Func
-		)
-		cleanup := func() {
-			once.Do(func() {
-				defer func() { _ = recover() }()
-				if !fired && !id.IsUndefined() && !id.IsNull() {
-					if cancel := g.Get("cancelIdleCallback"); cancel.Type() == js.TypeFunction {
-						cancel.Invoke(id)
-					}
-				}
-				cb.Release()
-			})
+	if g.Get("requestIdleCallback").Type() == js.TypeFunction {
+		if stop, ok := armDeferIdle(g, onIdle, true); ok {
+			return stop
 		}
-		cb = js.FuncOf(func(_ js.Value, _ []js.Value) any {
-			defer func() { _ = recover() }()
-			fired = true
-			cleanup()
-			onIdle()
-			return nil
-		})
-		defer func() {
-			if recover() != nil {
-				cleanup()
-			}
-		}()
-		id = ric.Invoke(cb)
-		return cleanup
 	}
-
-	if setTO := g.Get("setTimeout"); setTO.Type() == js.TypeFunction {
-		var (
-			once  sync.Once
-			fired bool
-			id    js.Value
-			cb    js.Func
-		)
-		cleanup := func() {
-			once.Do(func() {
-				defer func() { _ = recover() }()
-				if !fired && !id.IsUndefined() && !id.IsNull() {
-					if clearTO := g.Get("clearTimeout"); clearTO.Type() == js.TypeFunction {
-						clearTO.Invoke(id)
-					}
-				}
-				cb.Release()
-			})
+	if g.Get("setTimeout").Type() == js.TypeFunction {
+		if stop, ok := armDeferIdle(g, onIdle, false); ok {
+			return stop
 		}
-		cb = js.FuncOf(func(_ js.Value, _ []js.Value) any {
-			defer func() { _ = recover() }()
-			fired = true
-			cleanup()
-			onIdle()
-			return nil
-		})
-		defer func() {
-			if recover() != nil {
-				cleanup()
-			}
-		}()
-		id = setTO.Invoke(cb, 0)
-		return cleanup
 	}
-
 	return func() {}
+}
+
+// armDeferIdle schedules onIdle through requestIdleCallback when idle is true
+// and through setTimeout(0) otherwise. ok is false when the scheduler throws,
+// so the caller can fall back without leaking the js.Func it created.
+func armDeferIdle(g js.Value, onIdle func(), idle bool) (stop func(), ok bool) {
+	schedName, cancelName := "setTimeout", "clearTimeout"
+	if idle {
+		schedName, cancelName = "requestIdleCallback", "cancelIdleCallback"
+	}
+	var (
+		once  sync.Once
+		fired bool
+		id    js.Value
+		cb    js.Func
+	)
+	cleanup := func() {
+		once.Do(func() {
+			defer func() { _ = recover() }()
+			if !fired && !id.IsUndefined() && !id.IsNull() {
+				if cancel := g.Get(cancelName); cancel.Type() == js.TypeFunction {
+					cancel.Invoke(id)
+				}
+			}
+			cb.Release()
+		})
+	}
+	cb = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		defer func() { _ = recover() }()
+		fired = true
+		cleanup()
+		onIdle()
+		return nil
+	})
+	defer func() {
+		if recover() != nil {
+			cleanup()
+			stop, ok = func() {}, false
+		}
+	}()
+	sched := g.Get(schedName)
+	if idle {
+		id = sched.Invoke(cb)
+	} else {
+		id = sched.Invoke(cb, 0)
+	}
+	return cleanup, true
 }

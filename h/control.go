@@ -285,6 +285,13 @@ type sliceRow[T any] struct {
 	idx *rx.Signal[int]
 }
 
+type sliceRowPending[K comparable, T any] struct {
+	key     K
+	sr      *sliceRow[T]
+	srcIdx  int
+	existed bool
+}
+
 // ForSlice renders a keyed reactive slice using LIS minimal DOM moves and
 // per-row item/index signals.
 func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(T, T) bool, render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
@@ -298,39 +305,76 @@ func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(
 	return &view.ForNode{
 		Rows: func(tok view.TrackToken) []view.ForRow {
 			cur := items(toTrack(tok))
-			mu.Lock()
-			defer mu.Unlock()
+			if len(cur) == 0 {
+				mu.Lock()
+				clear(rowMap)
+				mu.Unlock()
+				return make([]view.ForRow, 0)
+			}
+
+			// Validate every key and reject duplicates before acquiring mu or
+			// mutating any row signal so a duplicate/unstringable key panic
+			// never leaves partial mutations and user callbacks never run under mu.
 			nextMap := make(map[K]*sliceRow[T], len(cur))
 			rows := make([]view.ForRow, 0, len(cur))
+			var stackPending [8]sliceRowPending[K, T]
+			var pending []sliceRowPending[K, T]
+			if len(cur) <= len(stackPending) {
+				pending = stackPending[:0]
+			} else {
+				pending = make([]sliceRowPending[K, T], 0, len(cur))
+			}
 			for i, item := range cur {
 				k := key(item)
-				keyStr := forKeyString(k, i)
 				if _, dup := nextMap[k]; dup {
 					if !isProduction {
 						panic(errcode.New(errcode.RXDupKey, "", nil))
 					}
 					continue
 				}
-				sr, existed := rowMap[k]
-				if existed {
-					sr.idx.Set(i)
-					sr.val.Set(item)
-				} else {
-					sr = &sliceRow[T]{
-						val: rx.NewEqual(item, eq),
-						idx: rx.New(i),
-					}
-				}
-				nextMap[k] = sr
-				rowRef := sr
-				rows = append(rows, view.ForRow{
-					Key: keyStr,
-					Render: func(rowCtx context.Context) Node {
-						return render(rowCtx, rowRef.val, rowRef.idx)
-					},
+				keyStr := forKeyString(k, i)
+				nextMap[k] = nil
+				rows = append(rows, view.ForRow{Key: keyStr})
+				pending = append(pending, sliceRowPending[K, T]{
+					key:    k,
+					srcIdx: i,
 				})
 			}
+
+			// Commit rowMap atomically under mu without calling any signal setters.
+			mu.Lock()
+			for i := range pending {
+				k := pending[i].key
+				if sr, existed := rowMap[k]; existed {
+					pending[i].sr = sr
+					pending[i].existed = true
+					nextMap[k] = sr
+				} else {
+					srcIdx := pending[i].srcIdx
+					sr = &sliceRow[T]{
+						val: rx.NewEqual(cur[srcIdx], eq),
+						idx: rx.New(srcIdx),
+					}
+					pending[i].sr = sr
+					nextMap[k] = sr
+				}
+			}
 			rowMap = nextMap
+			mu.Unlock()
+
+			// Run signal setters outside mu so re-entrant Rows() calls from
+			// synchronous subscribers cannot deadlock.
+			for i := range pending {
+				p := &pending[i]
+				sr := p.sr
+				if p.existed {
+					sr.idx.Set(p.srcIdx)
+					sr.val.Set(cur[p.srcIdx])
+				}
+				rows[i].Render = func(rowCtx context.Context) Node {
+					return render(rowCtx, sr.val, sr.idx)
+				}
+			}
 			return rows
 		},
 	}

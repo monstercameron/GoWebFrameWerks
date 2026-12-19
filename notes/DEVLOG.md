@@ -79,6 +79,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.10 — h Deferred-Block Mount Fallback & Control/Attr Fixes (`2026-12-18`)
+
+- **Deferred blocks (`h/defer_wasm.go`):** deferred blocks now mount when `IntersectionObserver` or the idle scheduler throws, and the defer helpers return a non-nil cleanup after JS throw recovery.
+- **Controls and attributes (`h/control.go`, `h/attrs.go`, `h/group.go`, `h/image.go`):** fixed `ForSlice` locking/atomicity, shortcut plus-key parsing, SVG animation values and image format validation.
+- **Tests:** `h/bugfix_control_attrs_events_test.go`, `h/bugfix_internal_test.go`, `h/bugfix_defer_wasm_test.go`, `h/bugfix_h2_defer_fallback_wasm_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <code>v1.3.9</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.3.10</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -62,11 +62,11 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.3.9 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.3.9
+# Add GoWebFrameWerks v1.3.10 to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@v1.3.10
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.3.9
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.3.10
 ```
 
 ### 2. Scaffold and Run a New Project

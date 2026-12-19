@@ -287,7 +287,14 @@ func normalizeImageFormat(raw string) string {
 	if s == "" {
 		return ""
 	}
-	for i := 0; i < len(s); i++ {
+	// RFC 6838 §4.2: media subtype names must start with an ASCII letter or digit.
+	// Requiring an alphanumeric first byte guarantees idempotency and rejects
+	// malformed dot/punctuation prefixes (such as "..", "..avif", "+xml") that
+	// would otherwise emit invalid MIME types like "image/.".
+	if c0 := s[0]; !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+		return ""
+	}
+	for i := 1; i < len(s); i++ {
 		c := s[i]
 		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
 		if !ok {
@@ -368,7 +375,12 @@ func sanitizeImageDataURL(raw string) (string, bool) {
 	if subtype == "" {
 		return "", false
 	}
-	for i := 0; i < len(subtype); i++ {
+	// RFC 6838 §4.2: media subtype names must start with an ASCII letter or digit,
+	// rejecting malformed placeholders such as "data:image/.,..." or "data:image/..,..."
+	if c0 := subtype[0]; !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || (c0 >= '0' && c0 <= '9')) {
+		return "", false
+	}
+	for i := 1; i < len(subtype); i++ {
 		c := subtype[i]
 		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
 			c == '.' || c == '+' || c == '-' || c == '_'
