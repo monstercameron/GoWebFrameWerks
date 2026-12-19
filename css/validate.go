@@ -129,8 +129,8 @@ func ValidateCSSValue(val string) error {
 				return errcode.New(errcode.SecRawCSSEscape, "css value contains newline inside quotes", nil)
 			}
 		case '/':
-			if i+1 < n && val[i+1] == '*' {
-				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed comment sequence /*", nil)
+			if (i+1 < n && val[i+1] == '*') || (i > 0 && val[i-1] == '*') {
+				return errcode.New(errcode.SecRawCSSEscape, "css value contains disallowed comment sequence", nil)
 			}
 		case '\'':
 			if !inDouble {
@@ -198,14 +198,20 @@ func validatePropName(prop string) error {
 }
 
 func validateSelectorOrQuery(s string) error {
-	if s == "" {
+	if trimASCIIWS(s) == "" {
 		return errcode.New(errcode.SecRawCSSEscape, "css selector or query must not be empty", nil)
 	}
-	if simdfast.FindCSSUnsafeByte(s) < 0 {
+	// Why: fast path must also exclude (), [], /, and newlines so unbalanced
+	// brackets/parens, CSS comments (/* and */), and newlines inside quotes
+	// (<bad-string-token> breakouts) are never bypassed.
+	if simdfast.FindCSSUnsafeByte(s) < 0 && strings.IndexAny(s, "()[]/\n\r\f") < 0 {
 		return nil
 	}
 	var inSingle, inDouble bool
-	for i := 0; i < len(s); i++ {
+	var stackBuf [16]byte
+	stack := stackBuf[:0]
+	n := len(s)
+	for i := 0; i < n; i++ {
 		b := s[i]
 		if b == 0 {
 			return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains nul byte", nil)
@@ -216,6 +222,14 @@ func validateSelectorOrQuery(s string) error {
 		switch b {
 		case ';', '{', '}':
 			return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains disallowed delimiter", nil)
+		case '\n', '\r', '\f':
+			if inSingle || inDouble {
+				return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains newline inside quotes", nil)
+			}
+		case '/':
+			if (i+1 < n && s[i+1] == '*') || (i > 0 && s[i-1] == '*') {
+				return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains disallowed comment sequence", nil)
+			}
 		case '\'':
 			if !inDouble {
 				inSingle = !inSingle
@@ -223,6 +237,21 @@ func validateSelectorOrQuery(s string) error {
 		case '"':
 			if !inSingle {
 				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				stack = append(stack, ')')
+			}
+		case '[':
+			if !inSingle && !inDouble {
+				stack = append(stack, ']')
+			}
+		case ')', ']':
+			if !inSingle && !inDouble {
+				if len(stack) == 0 || stack[len(stack)-1] != b {
+					return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains unbalanced parentheses or brackets", nil)
+				}
+				stack = stack[:len(stack)-1]
 			}
 		case '<':
 			if hasPrefixFoldASCII(s[i:], "</style") {
@@ -233,6 +262,67 @@ func validateSelectorOrQuery(s string) error {
 	if inSingle || inDouble {
 		return errcode.New(errcode.SecRawCSSEscape, "css selector or query has unbalanced quotes", nil)
 	}
+	if len(stack) != 0 {
+		return errcode.New(errcode.SecRawCSSEscape, "css selector or query contains unbalanced parentheses or brackets", nil)
+	}
+	return nil
+}
+
+// normalizeAttrSel validates and canonicalizes a single CSS attribute selector
+// (either `attr="val"` or `[attr="val"]`).
+// Why: rejecting unquoted '[', ']', and ',' inside the attribute body guarantees
+// no input can close the selector early and inject descendant/sibling/list
+// selectors or break out of the surrounding rule.
+func normalizeAttrSel(attrExpr string) (string, error) {
+	if err := validateSelectorOrQuery(attrExpr); err != nil {
+		return "", err
+	}
+	trimmed := trimASCIIWS(attrExpr)
+	inner := trimmed
+	if trimmed[0] == '[' {
+		if trimmed[len(trimmed)-1] != ']' {
+			return "", errcode.New(errcode.SecRawCSSEscape, "css attribute selector has trailing tokens after ']'", nil)
+		}
+		inner = trimmed[1 : len(trimmed)-1]
+	}
+	if trimASCIIWS(inner) == "" {
+		return "", errcode.New(errcode.SecRawCSSEscape, "css attribute selector must not be empty", nil)
+	}
+	var inSingle, inDouble bool
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case ',', '[', ']':
+			if !inSingle && !inDouble {
+				return "", errcode.New(errcode.SecRawCSSEscape, "css attribute selector must not contain unquoted ',', '[', or ']'", nil)
+			}
+		}
+	}
+	return "[" + inner + "]", nil
+}
+
+// validateScopeID validates a Sink.AddVarRule scopeID interpolated into
+// `[data-fw="<scopeID>"]`, allowing only safe ASCII identifier/scope bytes so
+// no input can close the attribute value/selector or inject rules/comments/escapes.
+func validateScopeID(scopeID string) error {
+	if scopeID == "" {
+		return errcode.New(errcode.SecRawCSSEscape, "css scopeID must not be empty", nil)
+	}
+	for i := 0; i < len(scopeID); i++ {
+		b := scopeID[i]
+		isAlpha := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+		isDigit := b >= '0' && b <= '9'
+		if !isAlpha && !isDigit && b != '-' && b != '_' && b != ':' && b != '.' {
+			return errcode.New(errcode.SecRawCSSEscape, "css scopeID contains disallowed character", nil)
+		}
+	}
 	return nil
 }
 
@@ -241,8 +331,10 @@ func validateFontSrc(src string) error {
 		return errcode.New(errcode.SecRawCSSEscape, "font src must not be empty", nil)
 	}
 	var inSingle, inDouble bool
-	parenDepth := 0
-	for i := 0; i < len(src); i++ {
+	var stackBuf [16]byte
+	stack := stackBuf[:0]
+	n := len(src)
+	for i := 0; i < n; i++ {
 		b := src[i]
 		if b == 0 {
 			return errcode.New(errcode.SecRawCSSEscape, "font src contains nul byte", nil)
@@ -254,6 +346,14 @@ func validateFontSrc(src string) error {
 			return errcode.New(errcode.SecRawCSSEscape, "font src contains disallowed brace", nil)
 		}
 		switch b {
+		case '\n', '\r', '\f':
+			if inSingle || inDouble {
+				return errcode.New(errcode.SecRawCSSEscape, "font src contains newline inside quotes", nil)
+			}
+		case '/':
+			if (i+1 < n && src[i+1] == '*') || (i > 0 && src[i-1] == '*') {
+				return errcode.New(errcode.SecRawCSSEscape, "font src contains disallowed comment sequence", nil)
+			}
 		case '\'':
 			if !inDouble {
 				inSingle = !inSingle
@@ -264,14 +364,18 @@ func validateFontSrc(src string) error {
 			}
 		case '(':
 			if !inSingle && !inDouble {
-				parenDepth++
+				stack = append(stack, ')')
 			}
-		case ')':
+		case '[':
 			if !inSingle && !inDouble {
-				parenDepth--
-				if parenDepth < 0 {
-					return errcode.New(errcode.SecRawCSSEscape, "font src contains unbalanced parenthesis", nil)
+				stack = append(stack, ']')
+			}
+		case ')', ']':
+			if !inSingle && !inDouble {
+				if len(stack) == 0 || stack[len(stack)-1] != b {
+					return errcode.New(errcode.SecRawCSSEscape, "font src contains unbalanced parenthesis or bracket", nil)
 				}
+				stack = stack[:len(stack)-1]
 			}
 		case '<':
 			if hasPrefixFoldASCII(src[i:], "</style") {
@@ -287,13 +391,13 @@ func validateFontSrc(src string) error {
 			}
 		}
 	}
-	if inSingle || inDouble || parenDepth != 0 {
-		return errcode.New(errcode.SecRawCSSEscape, "font src contains unbalanced quotes or parentheses", nil)
+	if inSingle || inDouble || len(stack) != 0 {
+		return errcode.New(errcode.SecRawCSSEscape, "font src contains unbalanced quotes, parentheses, or brackets", nil)
 	}
 
 	start := 0
 	inSingle, inDouble = false, false
-	parenDepth = 0
+	parenDepth := 0
 	for i := 0; i <= len(src); i++ {
 		if i < len(src) {
 			b := src[i]
@@ -535,6 +639,12 @@ func mustValidCSSValue(val string) {
 
 func mustValidVarName(name string) {
 	if err := ValidateVarName(name); err != nil {
+		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
+	}
+}
+
+func mustValidScopeID(scopeID string) {
+	if err := validateScopeID(scopeID); err != nil {
 		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
 	}
 }
