@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased / v1.3.1]
+
+### Fixed
+- **`rx.Transition` lost-update behaviour fix (`fix/transition-lost-update`):** Plain `rx.Transition` no longer drops an earlier queued callback (in tagged `v1.3.0`, a newer `rx.Transition` superseded and dropped earlier queued callbacks). Every queued `rx.Transition` callback now runs, in order, inside one `rx.Batch` on the next tick. Only `rx.TransitionCancellable` supersedes earlier calls (via its `stale()` function). Transitions are still not time-sliced; offload CPU-heavy work to `parallel` or chunk with `web/scheduler`.
+
+---
+
 ## [1.3.0] - 2026-12-18
 
 ### Security

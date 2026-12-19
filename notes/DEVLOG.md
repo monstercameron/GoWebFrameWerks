@@ -4,6 +4,19 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.1 — Unreleased
+
+- **Islands module path fix:**
+- **Transition lost update:**
+- **Auto-mode bridge and island mounting:**
+- **CSP inline style bindings:**
+- **DerivedList sort and batch-merge performance:**
+- **Test-harness atomic commit:**
+- **Line endings:**
+- **Coverage:**
+
+---
+
 ## v1.3.0 — Scaling Store & Zero-Barrier Sort, Security Boundaries, Telemetry, Ergonomics & Agent Tooling (`2026-12-18`)
 
 - **Security Hardening, Trusted Types & Caching Boundaries (`auth/`, `rpc/`, `app/`, `fwlog/`, `cmd/fw/`, commits `76d77cf`..`65651f4`):**
