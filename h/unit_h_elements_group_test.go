@@ -85,15 +85,25 @@ func TestUnitShortcutChordAliasesAndEdgeCases(t *testing.T) {
 	}
 }
 
+func advanceBubbleClock(t *testing.T, d time.Duration) {
+	t.Helper()
+	tm := time.NewTimer(d)
+	defer tm.Stop()
+	<-tm.C
+	synctest.Wait()
+}
+
 func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 	t.Run("debounce_resets_and_delivers_last_event", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var gotVal string
 			var calls int
 			var prevented int
+			fired := make(chan struct{}, 2)
 			gh := h.Shortcut("Mod+S", func(e h.Event) {
 				calls++
 				gotVal = e.Value()
+				fired <- struct{}{}
 			}, h.Debounce(50*time.Millisecond)).(view.GlobalEventHandler)
 
 			fire := func(val string) {
@@ -106,19 +116,17 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 			}
 
 			fire("first")
-			time.Sleep(30 * time.Millisecond)
-			synctest.Wait()
+			advanceBubbleClock(t, 30*time.Millisecond)
 			if calls != 0 {
 				t.Fatalf("debounce fired early: calls=%d", calls)
 			}
 			fire("second")
-			time.Sleep(30 * time.Millisecond)
-			synctest.Wait()
+			advanceBubbleClock(t, 30*time.Millisecond)
 			if calls != 0 {
 				t.Fatalf("debounce did not reset on second press: calls=%d", calls)
 			}
-			time.Sleep(25 * time.Millisecond)
-			synctest.Wait()
+			advanceBubbleClock(t, 25*time.Millisecond)
+			<-fired
 			if calls != 1 || gotVal != "second" || prevented != 2 {
 				t.Fatalf("got calls=%d val=%q prevented=%d, want 1, second, 2", calls, gotVal, prevented)
 			}
@@ -130,10 +138,12 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 			var vals []string
 			var mu sync.Mutex
 			var prevented int
+			fired := make(chan struct{}, 3)
 			gh := h.Shortcut("Mod+K", func(e h.Event) {
 				mu.Lock()
 				vals = append(vals, e.Value())
 				mu.Unlock()
+				fired <- struct{}{}
 			}, h.Throttle(40*time.Millisecond), h.AllowDefault()).(view.GlobalEventHandler)
 
 			fire := func(val string) {
@@ -151,14 +161,15 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 			if prevented != 0 {
 				t.Fatalf("AllowDefault prevented %d time(s), want 0", prevented)
 			}
+			<-fired
 			mu.Lock()
 			if len(vals) != 1 || vals[0] != "1" {
 				t.Fatalf("leading throttle got %v, want [1]", vals)
 			}
 			mu.Unlock()
 
-			time.Sleep(45 * time.Millisecond)
-			synctest.Wait()
+			advanceBubbleClock(t, 45*time.Millisecond)
+			<-fired
 			mu.Lock()
 			if len(vals) != 2 || vals[1] != "3" {
 				t.Fatalf("trailing throttle got %v, want [1 3]", vals)
@@ -170,8 +181,10 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 	t.Run("concurrent_debounce_calls_are_safe", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var calls atomic.Int32
+			fired := make(chan struct{}, 4)
 			gh := h.Shortcut("Escape", func(h.Event) {
 				calls.Add(1)
+				fired <- struct{}{}
 			}, h.Debounce(20*time.Millisecond)).(view.GlobalEventHandler)
 
 			var wg sync.WaitGroup
@@ -185,8 +198,8 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 				}()
 			}
 			wg.Wait()
-			time.Sleep(25 * time.Millisecond)
-			synctest.Wait()
+			advanceBubbleClock(t, 25*time.Millisecond)
+			<-fired
 			if got := calls.Load(); got != 1 {
 				t.Fatalf("concurrent debounce calls = %d, want 1", got)
 			}
