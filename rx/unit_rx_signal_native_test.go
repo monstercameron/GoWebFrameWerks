@@ -127,82 +127,131 @@ func TestUnitConcurrentSignalSetAndTrackedGet(t *testing.T) {
 	})
 }
 
-func TestUnitConcurrentMemoEvalWaiterEdges(t *testing.T) {
-	t.Run("WaiterUnblocksWhenOwnerDisposedMidEval", func(t *testing.T) {
-		ctx, root := rx.NewRootContext(context.Background())
-		src := rx.New(5)
-		entered := make(chan struct{})
-		release := make(chan struct{})
+// unitMemoEvalHarness runs one Memo evaluation on a background goroutine that
+// stays blocked inside the compute function until release is closed, so a test
+// can pin the exact interleaving of waiters, disposal and completion. It must
+// be created inside a synctest bubble: synctest.Wait then proves a waiter is
+// parked on the in-flight evaluation instead of guessing with scheduling.
+type unitMemoEvalHarness struct {
+	root    *rx.Owner
+	m       *rx.Memo[int]
+	release chan struct{}
+	evalEnd chan struct{}
+}
 
-		m := rx.NewMemo(ctx, func(tr *rx.Track) int {
-			v := src.Get(tr)
+func newUnitMemoEvalHarness(t *testing.T, panicFirst bool) *unitMemoEvalHarness {
+	t.Helper()
+	ctx, root := rx.NewRootContext(context.Background())
+	h := &unitMemoEvalHarness{
+		root:    root,
+		release: make(chan struct{}),
+		evalEnd: make(chan struct{}),
+	}
+	src := rx.New(5)
+	entered := make(chan struct{})
+	var calls atomic.Int32
+	h.m = rx.NewMemo(ctx, func(tr *rx.Track) int {
+		v := src.Get(tr)
+		if calls.Add(1) == 1 {
 			close(entered)
-			<-release
-			return v * 10
-		})
-
-		evalDone := make(chan struct{})
-		go func() {
-			_ = m.Peek()
-			close(evalDone)
-		}()
-
-		<-entered
-
-		waiterDone := make(chan int, 1)
-		waiterStarted := make(chan struct{})
-		go func() {
-			close(waiterStarted)
-			waiterDone <- m.Peek()
-		}()
-		<-waiterStarted
-
-		root.Dispose()
-		close(release)
-
-		<-evalDone
-		if got := <-waiterDone; got != 50 {
-			t.Fatalf("got waiter m.Peek() = %v, want 50", got)
-		}
-		assertNoUnitGoroutineLeaks(t)
-	})
-
-	t.Run("WaiterUnblocksWhenFirstEvaluatorPanics", func(t *testing.T) {
-		ctx, root := rx.NewRootContext(context.Background())
-		defer root.Dispose()
-
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		var calls atomic.Int32
-		m := rx.NewMemo(ctx, func(_ *rx.Track) int {
-			if calls.Add(1) == 1 {
-				close(entered)
-				<-release
+			<-h.release
+			if panicFirst {
 				panic("first eval boom")
 			}
-			return 99
-		})
-
-		evalDone := make(chan struct{})
-		go func() {
-			defer func() {
-				_ = recover()
-				close(evalDone)
-			}()
-			_ = m.Peek()
-		}()
-
-		<-entered
-		waiterDone := make(chan int, 1)
-		go func() {
-			waiterDone <- m.Peek()
-		}()
-
-		close(release)
-		<-evalDone
-		if got := <-waiterDone; got != 99 {
-			t.Fatalf("got waiter m.Peek() = %v, want 99", got)
 		}
+		return v * 10
+	})
+	go func() {
+		defer close(h.evalEnd)
+		defer func() { _ = recover() }()
+		_ = h.m.Peek()
+	}()
+	<-entered
+	return h
+}
+
+// peekAsync starts a Peek on its own goroutine and waits (via synctest) until
+// it is parked, or finished, before returning.
+func (h *unitMemoEvalHarness) peekAsync() <-chan int {
+	out := make(chan int, 1)
+	go func() { out <- h.m.Peek() }()
+	synctest.Wait()
+	return out
+}
+
+func TestUnitConcurrentMemoEvalWaiterEdges(t *testing.T) {
+	// Contract: a reader already parked on an in-flight evaluation is woken when
+	// that evaluation ends and observes the freshly computed value, even if the
+	// owner was disposed meanwhile. A reader arriving after disposal never
+	// blocks and observes the cached value (zero if the memo never completed).
+	t.Run("BlockedWaiterObservesFreshValueAfterOwnerDisposedMidEval", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newUnitMemoEvalHarness(t, false)
+			waiter := h.peekAsync()
+			select {
+			case got := <-waiter:
+				t.Fatalf("got waiter m.Peek() = %v before evaluation finished, want it blocked", got)
+			default:
+			}
+			h.root.Dispose()
+			close(h.release)
+			<-h.evalEnd
+			if got := <-waiter; got != 50 {
+				t.Fatalf("got waiter m.Peek() = %v, want 50", got)
+			}
+		})
+	})
+
+	t.Run("ReaderArrivingAfterDisposeMidEvalDoesNotBlockAndSeesCachedZero", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newUnitMemoEvalHarness(t, false)
+			h.root.Dispose()
+			if got := <-h.peekAsync(); got != 0 {
+				t.Fatalf("got late m.Peek() = %v, want cached zero value", got)
+			}
+			close(h.release)
+			<-h.evalEnd
+			if got := h.m.Peek(); got != 50 {
+				t.Fatalf("got m.Peek() after eval = %v, want 50", got)
+			}
+		})
+	})
+
+	t.Run("ReaderArrivingAfterDisposedEvalFinishedSeesFreshValue", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newUnitMemoEvalHarness(t, false)
+			h.root.Dispose()
+			close(h.release)
+			<-h.evalEnd
+			if got := <-h.peekAsync(); got != 50 {
+				t.Fatalf("got m.Peek() = %v, want 50", got)
+			}
+		})
+	})
+
+	t.Run("BlockedWaiterRecomputesWhenFirstEvaluatorPanics", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newUnitMemoEvalHarness(t, true)
+			defer h.root.Dispose()
+			waiter := h.peekAsync()
+			close(h.release)
+			<-h.evalEnd
+			if got := <-waiter; got != 50 {
+				t.Fatalf("got waiter m.Peek() = %v, want 50", got)
+			}
+		})
+	})
+
+	t.Run("ReaderArrivingAfterEvaluatorPanicRecomputes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			h := newUnitMemoEvalHarness(t, true)
+			defer h.root.Dispose()
+			close(h.release)
+			<-h.evalEnd
+			if got := <-h.peekAsync(); got != 50 {
+				t.Fatalf("got m.Peek() = %v, want 50", got)
+			}
+		})
 	})
 }
 
