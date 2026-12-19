@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.9] - 2026-12-18
+
+### Fixed
+- **Why:** the CI "Wasm Purity and Examples" size gate failed on v1.4.4: `examples/01-counter/client` was 4,453,379 B raw / 1,224,548 B gzip against budgets of 4,404,019 B (4.20 MiB) / 1,216,348 B (1.16 MiB). The fixes in v1.3.1-v1.4.1 added about 91.5 KB to the minimal client (largest: v1.3.15 +23.7 KB, v1.3.1 +22.7 KB, v1.3.8 +21.4 KB, v1.3.4 +9.9 KB) and the v1.4.7 fast-mount work another +40.5 KB.
+- **Result (CI flags `-tags production -trimpath -ldflags="-s -w"`, local Go 1.27.3):** 4,467,134 B at v1.4.8 -> 4,355,164 B raw (-111,970 B) and 1,201,185 B gzip by the gate's measure; headroom +48,855 B raw / +15,163 B gzip locally. Toolchain caveat: CI builds this gate with Go 1.25.0, which produced a binary 26,708 B larger than Go 1.27.3 for the same v1.4.4 commit (4,453,379 vs 4,426,671), so the expected CI figure is about 4,381,900 B raw, roughly 22 KB under budget; the gzip gap between toolchains was not measured.
+- **Optional features and init hooks decoupled (`app/`, `internal/pagelife/`, `internal/errcode/`, `internal/wasmel/`, `router/`, `i18n/`, `flags/`, `web/observers/`, `web/interop/`, `h/`, `fwerr/`):** unused ones are now dropped by the linker (-77 KB). The router gains `router/route_ext.go` for the optional route features.
+- **strconv removed from the client path (`app/hydrate_scan.go`):** one `strconv.ParseUint` call in the hydration text-unescape path linked `*strconv.NumError` and its quoting machinery into every client; replaced by a small numeric-character-reference parser (-26.5 KB raw, -7.8 KB gzip).
+- **router path normalisation (`router/matcher.go`):** no longer links the `path` package (-4.6 KB), with a zero-allocation fast path kept for a single trailing slash (`router/bugfix_clean_path_test.go`).
+- **rx (`rx/signal.go`, `rx/runtime.go`):** the edge allocator `compNode.allocDep` is kept out of line so generic Signal shapes share it (-4.3 KB).
+- **Verification:** the two hand-written replacements were differentially fuzzed against the standard library: `cleanAbsPath` vs `path.Clean` on slash-rooted input (19.6 M executions, no difference) and `parseEntityCodePoint` vs `strconv.ParseUint(s, base, 32)` under the caller's 1..0x10FFFF acceptance (4.3 M executions, no difference). `internal/errcode/unit_security_test.go` now counts unique catalog codes without the removed `byCode` map.
+- **Not changed:** the v1.4.7 fast-mount code is untouched. Remaining known always-linked weight: about 40 KB of time formatting kept alive by `context.Context` plus the runtime Stringer check (pre-existing), and about 6 KB of unicode tables via `strings.ToLower` in `sanitize.URL`, left alone because an ASCII-only fold would change sanitiser semantics.
+
+## [1.4.8] - 2026-12-18
+
+### Fixed
+- **web/intl fix (`web/intl/intl_wasm.go`):** on js/wasm, `FormatRelativeTime` with a unit `Intl.RelativeTimeFormat` does not accept (for example `century`) panicked with a raw JavaScript `RangeError`; the unit is now validated against the Intl unit list and anything else uses the same pure-Go fallback the native build returns. `FormatNumber` (invalid locale, style or currency), `FormatDateTime` (invalid locale, hourCycle or timeZone) and `PluralRule` (invalid locale) had the same raw-exception panic and now recover and fall back to the native result.
+- **Shared fallbacks (`web/intl/intl_fallback.go`, `web/intl/intl_native.go`):** the pure-Go fallbacks moved from `intl_native.go` to the portable `intl_fallback.go` so both builds share them. Cost: apps that import `web/intl` carry the fallback tables in their `.wasm`; apps that do not import it are unaffected.
+- **Tests:** new `TestUnitInvalidIntlInputsNeverPanic` (14 cases, same expectations on native and js/wasm, `web/intl/unit_invalid_intl_test.go`, `web/intl/unit_wasm_intl_test.go`); `web/intl/cover_intl_test.go` no longer hard-codes strings from the JS engine's ICU/CLDR data (they differed between Node 22 in CI and newer Node) and on js/wasm compares against a direct `Intl` call and asserts engine-independent properties; `virtual/cover_virtual_test.go` `observeTarget_nil_safety` now expects nil on js/wasm for an unmounted `ElRef` (documented behaviour) and the ref itself on native.
+- **Why:** these two packages failed the CI "Wasm Unit Tests" job on v1.4.4.
+
+## [1.4.7] - 2026-12-18
+
+### Fixed
+- **Performance (`app/dom_fast_wasm.go`, `app/dom_attrs_wasm.go`):** serialized HTML of side-effect-free `SafeTag` elements up to 1 KiB is cached across rows; a sole-child `h.For` is rendered inline into the parent's template HTML under one group owner with rollback to the eager path; row owners are disposed as one group on bulk clear; bridge watchers get a direct `domBridge` pointer; a dynamic class is applied on top of a static base class; short tags and `data-*` attributes skip per-tag work.
+- **Security fixes kept intact in the merge:** static attribute values still go through `sanitizeAttrValue` by attribute kind (URL, srcset, SVG animation values; empty srcset omitted); blocked `on*`/`srcdoc` attributes and raw `style` are still dropped on the dynamic path.
+- **Semantic bugs caught in the merge:** the short-tag shortcut skipped the 3-letter raw-text tag `xmp` (bound lowered to len<3, including the short `SafeTag` child shortcut in `serializeElement`); the `data-*` fast branch skipped duplicate-attribute shadowing (`attrShadowed` is now checked, so the last duplicate wins like SSR); and inline sole-`For` owners leaked when the `innerHTML` attempt aborted (`mountElementFast` now calls `disposeInlineForOwners` before falling back to `createElement`).
+- **Tests:** `app/dom_fast_merge_wasm_test.go` adds js/wasm subtests pinning all of the above, including the release security fixes on the fast mount paths.
+- **Benchmarks (`bench/vs-react/`):** the owner's harness changes (precomputed-signal benchmark rows, batched `flushOps`) and re-recorded results (`results-compare.json`, `results-fw.json`, `results-react.json`, `results-vanilla.json`) are included verbatim. No numbers are claimed here beyond what those committed results files contain.
+- **Known size regression:** the `01-counter` client grows by about 40 KB with this change (measured +40,481 B stripped, non-production flags), and the CI size gate (`scripts/ci wasm-examples`) is over budget; a separate follow-up brings it back under budget.
+
+## [1.4.6] - 2026-12-18
+
+### Fixed
+- **fuzzhydrate (`tests/integration/fuzzhydrate/boot_replay_fuzz_test.go`):** removed two obsolete `ToLower` length guards, because the testkit fragment parser no longer panics on inputs whose lowercase form changes byte length; proven by new seeds with U+0130, U+212A and U+023A, a table test, and two 20 s fuzz runs with no panic.
+- **lists (`tests/integration/lists/derived_test.go`):** the two `time.Sleep` calls are documented as advancing `testing/synctest` fake time.
+
 ## [1.4.5] - 2026-12-18
 
 ### Fixed

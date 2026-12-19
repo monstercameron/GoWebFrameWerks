@@ -6,5 +6,5 @@ type compDevMeta struct {
 	devKey string
 }
 
-func (m *compDevMeta) getDevKey() string  { return m.devKey }
-func (m *compDevMeta) setDevKey(k string) { m.devKey = k }
+func compDevKey(c *compNode) string       { return c.devMeta.devKey }
+func setCompDevKey(c *compNode, k string) { c.devMeta.devKey = k }

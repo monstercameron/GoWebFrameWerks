@@ -15,7 +15,7 @@ const customElementIDProp = "__fwCustomElementID"
 var (
 	ceIDSeq        atomic.Uint64
 	ceInstancesMu  sync.Mutex
-	ceInstances    = make(map[uint64]*customElementInstance)
+	ceInstances    map[uint64]*customElementInstance
 	ceRetainedFunc []js.Func
 	ceRetainedMu   sync.Mutex
 )
@@ -126,6 +126,9 @@ func defineCustomElementPlatform(def *customElementDef) error {
 		inst := newCustomElementInstance(def, host, initial)
 		id := ceIDSeq.Add(1)
 		ceInstancesMu.Lock()
+		if ceInstances == nil {
+			ceInstances = make(map[uint64]*customElementInstance)
+		}
 		ceInstances[id] = inst
 		ceInstancesMu.Unlock()
 		this.Set(customElementIDProp, float64(id))

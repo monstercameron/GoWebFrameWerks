@@ -1,7 +1,6 @@
 package router
 
 import (
-	"path"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -95,7 +94,7 @@ func normalizePath(p string) string {
 	if p[0] != '/' {
 		p = "/" + p
 	}
-	p = path.Clean(p)
+	p = cleanAbsPath(p)
 	const indexSeg = "/index.html"
 	for len(p) >= len(indexSeg) && strings.EqualFold(p[len(p)-len(indexSeg):], indexSeg) {
 		p = p[:len(p)-len(indexSeg)]
@@ -104,6 +103,75 @@ func normalizePath(p string) string {
 		return "/"
 	}
 	return p
+}
+
+// cleanAbsPath is path.Clean for slash-rooted inputs: it collapses repeated
+// slashes, drops "." segments, resolves ".." segments (never above the root)
+// and removes any trailing slash. It exists so minimal Wasm bundles do not link
+// the path package. The fast path returns p unchanged when it is already clean.
+func cleanAbsPath(p string) string {
+	// A single trailing slash is the common non-clean input; trimming it keeps
+	// the zero-allocation fast path (the result is a substring of p).
+	if len(p) > 1 && p[len(p)-1] == '/' {
+		if t := p[:len(p)-1]; isCleanAbsPath(t) {
+			return t
+		}
+	}
+	if isCleanAbsPath(p) {
+		return p
+	}
+	out := make([]byte, 0, len(p))
+	out = append(out, '/')
+	for i := 1; i < len(p); {
+		j := i
+		for j < len(p) && p[j] != '/' {
+			j++
+		}
+		seg := p[i:j]
+		i = j + 1
+		switch seg {
+		case "", ".":
+		case "..":
+			k := len(out) - 1
+			for k > 0 && out[k] != '/' {
+				k--
+			}
+			if k < 1 {
+				k = 1
+			}
+			out = out[:k]
+			if len(out) > 1 && out[len(out)-1] == '/' {
+				out = out[:len(out)-1]
+			}
+		default:
+			if len(out) > 1 {
+				out = append(out, '/')
+			}
+			out = append(out, seg...)
+		}
+	}
+	return string(out)
+}
+
+func isCleanAbsPath(p string) bool {
+	if p == "/" {
+		return true
+	}
+	if p == "" || p[0] != '/' || p[len(p)-1] == '/' {
+		return false
+	}
+	for i := 1; i < len(p); {
+		j := i
+		for j < len(p) && p[j] != '/' {
+			j++
+		}
+		switch p[i:j] {
+		case "", ".", "..":
+			return false
+		}
+		i = j + 1
+	}
+	return true
 }
 
 func parsePattern(raw string) parsedPattern {

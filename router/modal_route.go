@@ -7,24 +7,86 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-// modalRouteOps decouples Mux/Context from modal overlay handling via function
-// fields (mirroring keepAliveCacheOps) so apps that never call AsModalFrom
-// dead-code-eliminate modal overlay rendering, restore, and signal allocation in Wasm.
+// modalRouteHandler decouples Mux/Context from modal overlay handling via
+// unexported interfaces so apps that never call AsModalFrom dead-code-eliminate
+// all modal structs, signals, and type metadata in Wasm builds.
+type modalRouteHandler interface {
+	prepare(c *Context, cur Location, res *MatchResult) modalPendingCommit
+}
+
+type modalPendingCommit interface {
+	wrapNode(path string, modalNode h.Node) h.Node
+	commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) func()
+}
+
+type modalController interface {
+	tryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (restoredPath string, ok bool)
+	leaveLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, prevOwner *rx.Owner, prevLC lifecycleController) func()
+	disposeLocked(c *Context, activeOwner *rx.Owner, activeLC lifecycleController) func()
+}
+
 type modalRouteOps struct {
 	patterns []parsedPattern
-	prepare  func(c *Context, cur Location, res *MatchResult) *modalPending
 }
 
 type modalPending struct {
-	bgLoc            Location
-	bgURL            string
-	bgOwner          *rx.Owner
-	bgLC             *routeLifecycle
-	bgNode           h.Node
-	bgPattern        string
-	bgRoute          *compiledRoute
-	wrap             func(path string, bgNode, modalNode h.Node) h.Node
-	commitOpenLocked func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, pushedHist bool) func()
+	bgLoc     Location
+	bgURL     string
+	bgOwner   *rx.Owner
+	bgLC      lifecycleController
+	bgNode    h.Node
+	bgPattern string
+	bgRoute   *compiledRoute
+}
+
+func (p *modalPending) wrapNode(path string, modalNode h.Node) h.Node {
+	return wrapModalOverlay(path, p.bgNode, modalNode)
+}
+
+func (p *modalPending) commitOpenLocked(c *Context, pageOwner *rx.Owner, lc lifecycleController, node h.Node, pushedHist bool) func() {
+	ms := ensureModalStateLocked(c)
+	var prevModalOwn *rx.Owner
+	var prevModalLC lifecycleController
+	if ms.activeSig.Peek() {
+		prevModalOwn = ms.modalOwner
+		prevModalLC = ms.modalLC
+	}
+	ms.bgLoc = cloneLocation(p.bgLoc)
+	ms.bgURL = p.bgURL
+	ms.bgOwner = p.bgOwner
+	ms.bgLC = p.bgLC
+	ms.bgNode = p.bgNode
+	ms.bgPattern = p.bgPattern
+	ms.bgRoute = p.bgRoute
+	ms.modalOwner = pageOwner
+	ms.modalLC = lc
+	ms.pushedHist = pushedHist
+	c.activePageOwner = pageOwner
+	c.activeLifecycle = lc
+	c.activeNode = node
+	if lc != nil {
+		c.revalidator = lc.getRevalidator()
+	} else {
+		c.revalidator = nil
+	}
+	c.keepAlivePattern = ""
+	activeSig, bgPathSig := ms.activeSig, ms.bgPathSig
+	return func() {
+		// Dispose only a replaced previous modal, NEVER the preserved background route!
+		if prevModalLC != nil && prevModalLC != lc && prevModalLC != p.bgLC {
+			prevModalLC.deactivate()
+			prevModalLC.clear()
+		}
+		if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != p.bgOwner {
+			prevModalOwn.Dispose()
+		}
+		if activeSig != nil {
+			activeSig.Set(true)
+		}
+		if bgPathSig != nil {
+			bgPathSig.Set(p.bgLoc.Path)
+		}
+	}
 }
 
 type modalState struct {
@@ -33,34 +95,28 @@ type modalState struct {
 	bgURL      string
 	bgLoc      Location
 	bgOwner    *rx.Owner
-	bgLC       *routeLifecycle
+	bgLC       lifecycleController
 	bgNode     h.Node
 	bgPattern  string
 	bgRoute    *compiledRoute
 	modalOwner *rx.Owner
-	modalLC    *routeLifecycle
+	modalLC    lifecycleController
 	pushedHist bool
-
-	tryRestore    func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (restoredPath string, ok bool)
-	leaveLocked   func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, prevOwner *rx.Owner, prevLC *routeLifecycle) func()
-	disposeLocked func(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func()
 }
 
 func ensureModalStateLocked(c *Context) *modalState {
-	if c.modal == nil {
-		c.modal = &modalState{
-			activeSig:     rx.New(false),
-			bgPathSig:     rx.New(""),
-			tryRestore:    modalTryRestore,
-			leaveLocked:   modalLeaveLocked,
-			disposeLocked: modalDisposeLocked,
-		}
+	if ms, ok := c.modal.(*modalState); ok && ms != nil {
+		return ms
 	}
-	return c.modal
+	ms := &modalState{
+		activeSig: rx.New(false),
+		bgPathSig: rx.New(""),
+	}
+	c.modal = ms
+	return ms
 }
 
-func modalDisposeLocked(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func() {
-	ms := c.modal
+func (ms *modalState) disposeLocked(_ *Context, activeOwner *rx.Owner, activeLC lifecycleController) func() {
 	if ms == nil {
 		return nil
 	}
@@ -90,8 +146,7 @@ func modalDisposeLocked(c *Context, activeOwner *rx.Owner, activeLC *routeLifecy
 	}
 }
 
-func modalLeaveLocked(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, prevOwner *rx.Owner, prevLC *routeLifecycle) func() {
-	ms := c.modal
+func (ms *modalState) leaveLocked(_ *Context, pageOwner *rx.Owner, lc lifecycleController, prevOwner *rx.Owner, prevLC lifecycleController) func() {
 	if ms == nil || !ms.activeSig.Peek() {
 		return nil
 	}
@@ -132,9 +187,8 @@ func modalLeaveLocked(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, prevO
 	}
 }
 
-func modalTryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, _ *historyController) (string, bool) {
+func (ms *modalState) tryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, _ *historyController) (string, bool) {
 	c.mu.Lock()
-	ms := c.modal
 	if ms == nil || !ms.activeSig.Peek() || ms.bgLoc.Path != targetPath || ms.bgOwner == nil || ms.bgOwner.Disposed() {
 		c.mu.Unlock()
 		return "", false
@@ -167,6 +221,8 @@ func modalTryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg
 	c.keepAlivePattern = bgPattern
 	if bgLC != nil {
 		c.revalidator = bgLC.getRevalidator()
+	} else {
+		c.revalidator = nil
 	}
 	c.navCancel = nil
 	hc := c.history
@@ -206,87 +262,42 @@ func modalTryRestore(c *Context, targetPath, targetQuery, targetHash string, cfg
 	return bgLoc.Path, true
 }
 
-func modalPrepare(patterns []parsedPattern) func(c *Context, cur Location, res *MatchResult) *modalPending {
-	return func(c *Context, cur Location, res *MatchResult) *modalPending {
-		if res.Denied || res.NotFound || c.mux == nil || c.mux.root == nil {
-			return nil
-		}
-		c.mu.Lock()
-		fromLoc := cur
-		bgOwn := c.activePageOwner
-		bgLC := c.activeLifecycle
-		bgNode := c.activeNode
-		bgPat := c.keepAlivePattern
-		if c.modal != nil && c.modal.activeSig.Peek() && c.modal.bgLoc.Path != "" {
-			fromLoc = c.modal.bgLoc
-			bgOwn = c.modal.bgOwner
-			bgLC = c.modal.bgLC
-			bgNode = c.modal.bgNode
-			bgPat = c.modal.bgPattern
-		}
-		c.mu.Unlock()
+func (m *modalRouteOps) prepare(c *Context, cur Location, res *MatchResult) modalPendingCommit {
+	if res.Denied || res.NotFound || c.mux == nil || c.mux.root == nil {
+		return nil
+	}
+	c.mu.Lock()
+	fromLoc := cur
+	bgOwn := c.activePageOwner
+	bgLC := c.activeLifecycle
+	bgNode := c.activeNode
+	bgPat := c.keepAlivePattern
+	if ms, ok := c.modal.(*modalState); ok && ms != nil && ms.activeSig.Peek() && ms.bgLoc.Path != "" {
+		fromLoc = ms.bgLoc
+		bgOwn = ms.bgOwner
+		bgLC = ms.bgLC
+		bgNode = ms.bgNode
+		bgPat = ms.bgPattern
+	}
+	c.mu.Unlock()
 
-		if !matchModalFrom(patterns, fromLoc.Path) {
-			return nil
-		}
-		bgRt, _ := c.mux.root.match(fromLoc.Path)
-		res.IsModal = true
-		if res.Context != nil {
-			res.Context.reqModalActive = true
-			res.Context.reqModalBgPath = fromLoc.Path
-		}
-		pending := &modalPending{
-			bgLoc:     cloneLocation(fromLoc),
-			bgURL:     formatURL(fromLoc.Path, fromLoc.RawQuery, fromLoc.Hash),
-			bgOwner:   bgOwn,
-			bgLC:      bgLC,
-			bgNode:    bgNode,
-			bgPattern: bgPat,
-			bgRoute:   bgRt,
-			wrap:      wrapModalOverlay,
-		}
-		pending.commitOpenLocked = func(c *Context, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, pushedHist bool) func() {
-			ms := ensureModalStateLocked(c)
-			var prevModalOwn *rx.Owner
-			var prevModalLC *routeLifecycle
-			if ms.activeSig.Peek() {
-				prevModalOwn = ms.modalOwner
-				prevModalLC = ms.modalLC
-			}
-			ms.bgLoc = cloneLocation(pending.bgLoc)
-			ms.bgURL = pending.bgURL
-			ms.bgOwner = pending.bgOwner
-			ms.bgLC = pending.bgLC
-			ms.bgNode = pending.bgNode
-			ms.bgPattern = pending.bgPattern
-			ms.bgRoute = pending.bgRoute
-			ms.modalOwner = pageOwner
-			ms.modalLC = lc
-			ms.pushedHist = pushedHist
-			c.activePageOwner = pageOwner
-			c.activeLifecycle = lc
-			c.activeNode = node
-			c.revalidator = lc.getRevalidator()
-			c.keepAlivePattern = ""
-			activeSig, bgPathSig := ms.activeSig, ms.bgPathSig
-			return func() {
-				// Dispose only a replaced previous modal, NEVER the preserved background route!
-				if prevModalLC != nil && prevModalLC != lc && prevModalLC != pending.bgLC {
-					prevModalLC.deactivate()
-					prevModalLC.clear()
-				}
-				if prevModalOwn != nil && prevModalOwn != pageOwner && prevModalOwn != pending.bgOwner {
-					prevModalOwn.Dispose()
-				}
-				if activeSig != nil {
-					activeSig.Set(true)
-				}
-				if bgPathSig != nil {
-					bgPathSig.Set(pending.bgLoc.Path)
-				}
-			}
-		}
-		return pending
+	if !matchModalFrom(m.patterns, fromLoc.Path) {
+		return nil
+	}
+	bgRt, _ := c.mux.root.match(fromLoc.Path)
+	res.IsModal = true
+	if res.Context != nil {
+		res.Context.reqModalActive = true
+		res.Context.reqModalBgPath = fromLoc.Path
+	}
+	return &modalPending{
+		bgLoc:     cloneLocation(fromLoc),
+		bgURL:     formatURL(fromLoc.Path, fromLoc.RawQuery, fromLoc.Hash),
+		bgOwner:   bgOwn,
+		bgLC:      bgLC,
+		bgNode:    bgNode,
+		bgPattern: bgPat,
+		bgRoute:   bgRt,
 	}
 }
 
@@ -312,11 +323,13 @@ func AsModalFrom(fromPatterns ...string) RouteOption {
 		if len(parsed) == 0 {
 			return
 		}
-		if c.modalOps == nil {
-			c.modalOps = &modalRouteOps{}
+		ec := ensureRouteExtCfg(c)
+		ops, _ := ec.modalOps.(*modalRouteOps)
+		if ops == nil {
+			ops = &modalRouteOps{}
+			ec.modalOps = ops
 		}
-		c.modalOps.patterns = append(c.modalOps.patterns, parsed...)
-		c.modalOps.prepare = modalPrepare(c.modalOps.patterns)
+		ops.patterns = append(ops.patterns, parsed...)
 	})
 }
 
@@ -397,13 +410,14 @@ func (c *Context) DismissModal() {
 		return
 	}
 	c.mu.Lock()
-	if c.disposed || c.modal == nil || !c.modal.activeSig.Peek() {
+	ms, _ := c.modal.(*modalState)
+	if c.disposed || ms == nil || !ms.activeSig.Peek() {
 		c.mu.Unlock()
 		return
 	}
-	bgURL := c.modal.bgURL
-	bgPath := c.modal.bgLoc.Path
-	pushedHist := c.modal.pushedHist
+	bgURL := ms.bgURL
+	bgPath := ms.bgLoc.Path
+	pushedHist := ms.pushedHist
 	hc := c.history
 	c.mu.Unlock()
 

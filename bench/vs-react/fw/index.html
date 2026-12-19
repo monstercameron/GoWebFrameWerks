@@ -191,6 +191,8 @@
       const __fwBatches = new Map();
       let __fwNextBatchId = 1;
       const __fwTpl = document.createElement("template");
+      let __fwOpBufRef = null;
+      let __fwOpI32 = null;
       window.__FW_DOM__ = {
         mountHTML(parent, before, html, needEls, captureChildren) {
           __fwTpl.innerHTML = html;
@@ -245,15 +247,30 @@
         },
         flushOps(opBytes, opCount, strData) {
           if (!opCount) return;
-          const ops = new Int32Array(opBytes.buffer, opBytes.byteOffset, opCount * 5);
+          if (__fwOpBufRef !== opBytes) {
+            __fwOpBufRef = opBytes;
+            __fwOpI32 = new Int32Array(opBytes.buffer, opBytes.byteOffset, opBytes.byteLength >> 2);
+          }
+          const ops = __fwOpI32;
+          let lastBid = -1;
+          let lastArr = null;
           for (let i = 0, p = 0; i < opCount; i++, p += 5) {
             const op = ops[p];
             const bid = ops[p + 1];
             if (op === 9) {
               __fwBatches.delete(bid);
+              if (bid === lastBid) {
+                lastBid = -1;
+                lastArr = null;
+              }
               continue;
             }
-            const arr = __fwBatches.get(bid);
+            let arr = lastArr;
+            if (bid !== lastBid) {
+              arr = __fwBatches.get(bid);
+              lastBid = bid;
+              lastArr = arr;
+            }
             if (!arr) continue;
             const el = arr[ops[p + 2]];
             if (!el) continue;
@@ -290,10 +307,13 @@
                 if (sep > 0) el.style.setProperty(s.slice(0, sep), s.slice(sep + 1));
                 break;
               }
-              case 8:
+              case 8: {
                 if (el.parentNode) el.parentNode.removeChild(el);
-                arr[ops[p + 2]] = null;
+                const idx = ops[p + 2];
+                const cnt = ops[p + 3] || 1;
+                for (let k = 0; k < cnt && idx + k < arr.length; k++) arr[idx + k] = null;
                 break;
+              }
             }
           }
         }

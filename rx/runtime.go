@@ -211,7 +211,7 @@ func (rt *Runtime) allocCompLocked() *compNode {
 		c.watchDone = false
 		c.inlineDepUsed = false
 		c.disposed.Store(false)
-		c.setDevKey("")
+		setCompDevKey(c, "")
 		return c
 	}
 	if rt.compSlabIdx >= len(rt.compSlab) {
@@ -522,7 +522,7 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 		if durMs < 0 {
 			durMs = 0
 		}
-		name := c.getDevKey()
+		name := compDevKey(c)
 		if name != "" || durMs >= 0.5 {
 			if name == "" {
 				name = "comp#" + strconv.FormatUint(c.creationID, 10)

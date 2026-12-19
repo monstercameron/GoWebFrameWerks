@@ -22,7 +22,7 @@ type scriptEntry struct {
 
 var (
 	scriptMu    sync.Mutex
-	scriptCache = make(map[string]*scriptEntry)
+	scriptCache map[string]*scriptEntry
 )
 
 // IsBrowser reports whether code is executing inside a browser DOM environment
@@ -203,6 +203,9 @@ func loadScriptPlatform(ctx context.Context, policy ScriptPolicy) error {
 	if findExistingLoadedScript(doc, safeSrc) {
 		done := make(chan struct{})
 		close(done)
+		if scriptCache == nil {
+			scriptCache = make(map[string]*scriptEntry)
+		}
 		scriptCache[safeSrc] = &scriptEntry{done: done}
 		scriptMu.Unlock()
 		return nil
@@ -213,6 +216,9 @@ func loadScriptPlatform(ctx context.Context, policy ScriptPolicy) error {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	entry := &scriptEntry{done: make(chan struct{})}
+	if scriptCache == nil {
+		scriptCache = make(map[string]*scriptEntry)
+	}
 	scriptCache[safeSrc] = entry
 	scriptMu.Unlock()
 

@@ -153,14 +153,6 @@ var catalog = []Spec{
 	{TWInvalidToken, "tw", "Unknown or malformed Tailwind-style utility token", "Use a supported utility or variant, or fix the token syntax passed to tw.Parse.", true, "always-error"},
 }
 
-var byCode = func() map[Code]Spec {
-	m := make(map[Code]Spec, len(catalog))
-	for _, s := range catalog {
-		m[s.Code] = s
-	}
-	return m
-}()
-
 // All returns a copy of the complete canonical error catalog.
 func All() []Spec {
 	out := make([]Spec, len(catalog))
@@ -170,8 +162,12 @@ func All() []Spec {
 
 // Lookup returns metadata for a canonical error code.
 func Lookup(c Code) (Spec, bool) {
-	s, ok := byCode[c]
-	return s, ok
+	for _, s := range catalog {
+		if s.Code == c {
+			return s, true
+		}
+	}
+	return Spec{}, false
 }
 
 // Error is a structured GoWebFrameWerks error carrying a canonical Code and remediation hint.
@@ -184,16 +180,7 @@ type Error struct {
 
 // New constructs a structured error using default catalog metadata when Hint is omitted.
 func New(c Code, msg string, cause error) *Error {
-	spec, ok := byCode[c]
-	if msg == "" && ok {
-		msg = spec.Headline
-	}
-	return &Error{
-		Code:    c,
-		Message: msg,
-		Hint:    spec.Remediation,
-		Cause:   cause,
-	}
+	return newError(c, msg, cause)
 }
 
 func (e *Error) Error() string {

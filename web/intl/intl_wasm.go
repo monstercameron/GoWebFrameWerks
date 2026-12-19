@@ -3,16 +3,36 @@
 package intl
 
 import (
-	"strconv"
 	"syscall/js"
 	"time"
 )
 
-// FormatNumber formats v using the browser's Intl.NumberFormat.
+// tryJS runs fn and reports false when a JavaScript call threw. Intl
+// constructors and methods throw RangeError or TypeError for invalid locale
+// tags and options; the exception must not escape as a Go panic, so callers
+// fall back to the pure-Go formatter that the native build also uses.
+func tryJS(fn func() (string, bool)) (out string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			out, ok = "", false
+		}
+	}()
+	return fn()
+}
+
+// FormatNumber formats v using the browser's Intl.NumberFormat. Invalid locales
+// or options fall back to the same result the native build returns.
 func FormatNumber(locale string, v float64, opts NumberOptions) string {
+	if s, ok := tryJS(func() (string, bool) { return formatNumberJS(locale, v, opts) }); ok {
+		return s
+	}
+	return formatNumberFallback(locale, v, opts)
+}
+
+func formatNumberJS(locale string, v float64, opts NumberOptions) (string, bool) {
 	intlObj := js.Global().Get("Intl")
 	if intlObj.IsUndefined() || intlObj.IsNull() {
-		return strconv.FormatFloat(v, 'f', -1, 64)
+		return "", false
 	}
 	jsOpts := js.Global().Get("Object").New()
 	if opts.Style != "" {
@@ -33,14 +53,22 @@ func FormatNumber(locale string, v float64, opts NumberOptions) string {
 		jsOpts.Set("useGrouping", false)
 	}
 	nf := intlObj.Get("NumberFormat").New(localeArg(locale), jsOpts)
-	return nf.Call("format", v).String()
+	return nf.Call("format", v).String(), true
 }
 
-// FormatDateTime formats t using the browser's Intl.DateTimeFormat.
+// FormatDateTime formats t using the browser's Intl.DateTimeFormat. Invalid
+// locales, options, or time zones fall back to the native result.
 func FormatDateTime(locale string, t time.Time, opts DateTimeOptions) string {
+	if s, ok := tryJS(func() (string, bool) { return formatDateTimeJS(locale, t, opts) }); ok {
+		return s
+	}
+	return formatDateTimeFallback(locale, t, opts)
+}
+
+func formatDateTimeJS(locale string, t time.Time, opts DateTimeOptions) (string, bool) {
 	intlObj := js.Global().Get("Intl")
 	if intlObj.IsUndefined() || intlObj.IsNull() {
-		return t.Format(time.RFC3339)
+		return "", false
 	}
 	jsOpts := js.Global().Get("Object").New()
 	if opts.DateStyle != "" {
@@ -57,33 +85,66 @@ func FormatDateTime(locale string, t time.Time, opts DateTimeOptions) string {
 	}
 	df := intlObj.Get("DateTimeFormat").New(localeArg(locale), jsOpts)
 	jsDate := js.Global().Get("Date").New(float64(t.UnixMilli()))
-	return df.Call("format", jsDate).String()
+	return df.Call("format", jsDate).String(), true
 }
 
-// FormatRelativeTime formats value and unit using the browser's Intl.RelativeTimeFormat.
-func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit) string {
-	intlObj := js.Global().Get("Intl")
-	if intlObj.IsUndefined() || intlObj.IsNull() {
-		return strconv.FormatFloat(value, 'f', -1, 64) + " " + string(unit)
+// jsRelativeTimeUnits lists the units accepted by Intl.RelativeTimeFormat, both
+// singular and plural. Anything else would make the JavaScript call throw.
+var jsRelativeTimeUnits = [...]RelativeTimeUnit{
+	UnitSecond, UnitMinute, UnitHour, UnitDay, UnitWeek, UnitMonth, UnitQuarter, UnitYear,
+	"seconds", "minutes", "hours", "days", "weeks", "months", "quarters", "years",
+}
+
+func isJSRelativeTimeUnit(unit RelativeTimeUnit) bool {
+	for _, u := range jsRelativeTimeUnits {
+		if u == unit {
+			return true
+		}
 	}
+	return false
+}
+
+// FormatRelativeTime formats value and unit using the browser's
+// Intl.RelativeTimeFormat. Units the engine does not know, such as "century",
+// are rendered by the pure-Go fallback instead of throwing.
+func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit) string {
 	if unit == "" {
 		unit = UnitSecond
 	}
-	rtf := intlObj.Get("RelativeTimeFormat").New(localeArg(locale))
-	return rtf.Call("format", value, string(unit)).String()
+	if isJSRelativeTimeUnit(unit) {
+		if s, ok := tryJS(func() (string, bool) { return formatRelativeTimeJS(locale, value, unit) }); ok {
+			return s
+		}
+	}
+	return formatRelativeTimeFallback(locale, value, unit)
 }
 
-// PluralRule returns the CLDR plural category for n using Intl.PluralRules.
-func PluralRule(locale string, n float64) PluralCategory {
+func formatRelativeTimeJS(locale string, value float64, unit RelativeTimeUnit) (string, bool) {
 	intlObj := js.Global().Get("Intl")
 	if intlObj.IsUndefined() || intlObj.IsNull() {
-		if n == 1 {
-			return PluralOne
-		}
-		return PluralOther
+		return "", false
+	}
+	rtf := intlObj.Get("RelativeTimeFormat").New(localeArg(locale))
+	return rtf.Call("format", value, string(unit)).String(), true
+}
+
+// PluralRule returns the CLDR plural category for n using Intl.PluralRules,
+// falling back to the pure-Go rules when the engine is missing or rejects locale.
+func PluralRule(locale string, n float64) PluralCategory {
+	if s, ok := tryJS(func() (string, bool) { return pluralRuleJS(locale, n) }); ok {
+		return PluralCategory(s)
+	}
+	return pluralRuleFallback(locale, n)
+}
+
+func pluralRuleJS(locale string, n float64) (string, bool) {
+	intlObj := js.Global().Get("Intl")
+	if intlObj.IsUndefined() || intlObj.IsNull() {
+		return "", false
 	}
 	pr := intlObj.Get("PluralRules").New(localeArg(locale))
-	return PluralCategory(pr.Call("select", n).String())
+	res := pr.Call("select", n).String()
+	return res, res != ""
 }
 
 // OrdinalRule returns the CLDR ordinal plural category for n using

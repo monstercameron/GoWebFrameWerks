@@ -592,7 +592,7 @@ func assertSpecTokenizerSafe(t *testing.T, label, raw, out string, pol Policy) {
 		if tok.kind != "start" {
 			continue
 		}
-		if forbiddenTags[tok.name] || rawTextTags[tok.name] {
+		if isForbiddenTag(tok.name) || isRawTextTag(tok.name) {
 			t.Fatalf("%s: spec tokenizer found forbidden/raw-text tag <%s> in output %q (raw=%q)", label, tok.name, out, raw)
 		}
 		if !pol.AllowedTags[tok.name] {

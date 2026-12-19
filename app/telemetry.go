@@ -88,9 +88,6 @@ type telemetryConfig struct {
 	onClientCrash func(ClientCrashReport)
 	onWebVital    func(WebVitalReport)
 
-	startClient func(a *App, ctx context.Context, buildHash string)
-	sendCrash   func(a *App, err error)
-
 	runtime atomic.Pointer[telemetryRuntime]
 }
 
@@ -111,8 +108,8 @@ func WithTelemetry(endpoint string, opts ...TelemetryOption) Option {
 				fn(cfg)
 			}
 		}
-		attachClientTelemetry(cfg)
-		a.telemetry = cfg
+		attachClientTelemetry(a, cfg)
+		a.setTelemetryConfig(cfg)
 	})
 }
 

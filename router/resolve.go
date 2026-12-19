@@ -36,12 +36,12 @@ type MatchResult struct {
 	Status            int
 	Context           *Context
 	pageOwner         *rx.Owner
-	lifecycle         *routeLifecycle
+	lifecycle         lifecycleController
+	inNavigate        bool
 	node              h.Node
 	errPage           func(ctx context.Context, rc *Context, err error) h.Node
 	notFoundPage      PageFunc
-	layoutErrors      []LayoutErrorFunc
-	extra             *routeExtra
+	ext               routeMatchExt
 }
 
 // PageOwner returns the *rx.Owner created for this MatchResult's page render, if any.
@@ -83,8 +83,10 @@ func defaultNotFoundNode(path string) h.Node {
 }
 
 func (r *MatchResult) renderFallbackNotFound(ctx context.Context, rc *Context) h.Node {
-	if r.extra != nil && r.extra.notFoundOps != nil && r.extra.notFoundOps.render != nil {
-		return r.extra.notFoundOps.render(r, ctx, rc)
+	if r.ext != nil {
+		if node, ok := r.ext.renderNotFound(r, ctx, rc); ok {
+			return node
+		}
 	}
 	if r.notFoundPage != nil {
 		return r.notFoundPage(ctx, rc)
@@ -95,19 +97,14 @@ func (r *MatchResult) renderFallbackNotFound(ctx context.Context, rc *Context) h
 	return defaultNotFoundNode(r.Location.Path)
 }
 
-func (r *MatchResult) isScopedNotFoundErr(err error) bool {
-	if r.extra != nil && r.extra.notFoundOps != nil && r.extra.notFoundOps.isNotFoundErr != nil {
-		return r.extra.notFoundOps.isNotFoundErr(err)
-	}
-	if err == nil {
-		return false
-	}
-	fc, ok := err.(interface{ FWCode() string })
-	return ok && fc.FWCode() == notFoundWarnCode
-}
-
 func (r *MatchResult) handleRenderErr(ctx context.Context, rc *Context, err error) (h.Node, error) {
-	if r.isScopedNotFoundErr(err) {
+	isNF := r.ext != nil && r.ext.isNotFoundErr(err)
+	if !isNF {
+		if fc, ok := err.(interface{ FWCode() string }); ok && fc.FWCode() == notFoundWarnCode {
+			isNF = true
+		}
+	}
+	if isNF {
 		r.NotFound = true
 		r.Status = 404
 		nfNode := r.renderFallbackNotFound(ctx, rc)
@@ -120,30 +117,8 @@ func (r *MatchResult) handleRenderErr(ctx context.Context, rc *Context, err erro
 }
 
 func (r *MatchResult) renderError(ctx context.Context, rc *Context, err error) h.Node {
-	var appShell LayoutFunc
-	if r.extra != nil {
-		appShell = r.extra.appShell
-	}
-	for i := len(r.layoutErrors) - 1; i >= 0; i-- {
-		if r.layoutErrors[i] != nil {
-			node := r.layoutErrors[i](ctx, err)
-			if node == nil {
-				node = h.None()
-			}
-			if appShell != nil && i == len(r.Layouts)-1 {
-				node = appShell(ctx, rc, node)
-				if node == nil {
-					node = h.None()
-				}
-			}
-			for j := i; j >= 0; j-- {
-				if j < len(r.Layouts) && r.Layouts[j] != nil {
-					node = r.Layouts[j](ctx, rc, node)
-					if node == nil {
-						node = h.None()
-					}
-				}
-			}
+	if r.ext != nil {
+		if node, ok := r.ext.renderLayoutError(r, ctx, rc, err); ok {
 			return node
 		}
 	}
@@ -185,24 +160,42 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 	if rc != nil {
 		ctx = WithContext(ctx, rc)
 	}
-	lc := routeLifecycleFrom(ctx)
-	if lc == nil {
-		po := r.pageOwner
-		if po == nil {
-			po, _ = rx.OwnerFromContext(ctx)
-		}
-		isKA := r.KeepAlive && !r.Denied && !r.NotFound
-		lc = newRouteLifecycle(po, isKA)
-		ctx = withRouteLifecycle(ctx, lc)
-		if !isKA && po != nil {
-			po.OnCleanup(func() {
-				lc.deactivate()
-				lc.clear()
-			})
+	po := r.pageOwner
+	if po == nil {
+		po, _ = rx.OwnerFromContext(ctx)
+	}
+	isKA := r.KeepAlive && !r.Denied && !r.NotFound
+	if rc != nil {
+		rc.mu.Lock()
+		rc.rendering = true
+		rc.renderOwner = po
+		rc.renderKeepAlive = isKA
+		rc.renderLC = nil
+		rc.mu.Unlock()
+	}
+
+	node, err := r.renderBody(ctx, rc)
+	if rc != nil {
+		rc.mu.Lock()
+		lc := rc.renderLC
+		rc.rendering = false
+		rc.renderOwner = nil
+		rc.renderLC = nil
+		rc.mu.Unlock()
+		if lc != nil {
+			r.lifecycle = lc
+			if !isKA && !r.inNavigate && po != nil {
+				po.OnCleanup(func() {
+					lc.deactivate()
+					lc.clear()
+				})
+			}
 		}
 	}
-	r.lifecycle = lc
+	return node, err
+}
 
+func (r *MatchResult) renderBody(ctx context.Context, rc *Context) (h.Node, error) {
 	if r.Denied {
 		return r.renderError(ctx, rc, r.DenyErr), r.DenyErr
 	}
@@ -218,33 +211,31 @@ func (r *MatchResult) Render(ctx context.Context) (h.Node, error) {
 	}
 
 	var node h.Node
-	var panicErr error
-	if r.extra != nil && r.extra.safeRender != nil {
-		node, panicErr = r.extra.safeRender(ctx, rc, r.Page)
+	var renderErr error
+	if r.ext != nil {
+		node, renderErr = r.ext.renderPage(ctx, rc, r.Page)
 	} else {
 		node = r.Page(ctx, rc)
 	}
-	if panicErr != nil {
-		return r.handleRenderErr(ctx, rc, panicErr)
-	}
-	if rc != nil {
-		if rc.takeNotFound() {
+	if renderErr == nil && rc != nil {
+		if rc.notFoundTriggered.Swap(false) {
 			r.NotFound = true
 			r.Status = 404
 			nfNode := r.renderFallbackNotFound(ctx, rc)
 			r.node = nfNode
 			return nfNode, nil
 		}
-		if loadErr := rc.takeLoadError(); loadErr != nil {
-			return r.handleRenderErr(ctx, rc, loadErr)
-		}
+		renderErr = rc.takeLoadError()
+	}
+	if renderErr != nil {
+		return r.handleRenderErr(ctx, rc, renderErr)
 	}
 	if node == nil {
 		node = h.None()
 	}
 
-	if r.extra != nil && r.extra.wrapRender != nil {
-		node = r.extra.wrapRender(ctx, rc, node)
+	if r.ext != nil {
+		node = r.ext.wrapNode(ctx, rc, node)
 	}
 
 	for i := len(r.Layouts) - 1; i >= 0; i-- {
@@ -303,7 +294,7 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 
 		if route == nil {
 			if !timingManaged {
-				rc.recordRawNav(loc.Path, int64(time.Since(resolveStart)), 0, 0, false, true)
+				rc.recordRawNav(loc.Path, int64(time.Now().Sub(resolveStart)), 0, 0, false, true)
 			}
 			return &MatchResult{
 				Location:     loc,
@@ -317,7 +308,10 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			}, nil
 		}
 
-		extra := m.root.extraFor(route)
+		var extra routeMatchExt
+		if m.root.extraFor != nil {
+			extra = m.root.extraFor(route)
+		}
 		var nextTarget string
 		var stopResult *MatchResult
 		guardCtx := WithContext(ctx, rc)
@@ -350,28 +344,26 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 					status = 403
 				}
 				depth := len(route.layouts)
-				if extra != nil && gi < len(extra.guardDepths) && extra.guardDepths[gi] < depth {
-					depth = extra.guardDepths[gi]
+				var deniedExt routeMatchExt
+				if extra != nil {
+					depth = extra.guardDepth(gi, depth)
+					deniedExt = extra.forDeniedDepth(depth)
 				}
 				var deniedLayouts []LayoutFunc
-				var deniedLayoutErrs []LayoutErrorFunc
 				if depth > 0 {
 					deniedLayouts = route.layouts[:depth]
-					if extra != nil && len(extra.layoutErrors) >= depth {
-						deniedLayoutErrs = extra.layoutErrors[:depth]
-					}
 				}
 				stopResult = &MatchResult{
-					Location:     loc,
-					Layouts:      deniedLayouts,
-					layoutErrors: deniedLayoutErrs,
-					Denied:       true,
-					DenyStatus:   status,
-					DenyErr:      res.Err,
-					Redirected:   redirected,
-					Status:       status,
-					Context:      rc,
-					errPage:      m.root.errPage,
+					Location:   loc,
+					Layouts:    deniedLayouts,
+					ext:        deniedExt,
+					Denied:     true,
+					DenyStatus: status,
+					DenyErr:    res.Err,
+					Redirected: redirected,
+					Status:     status,
+					Context:    rc,
+					errPage:    m.root.errPage,
 				}
 			}
 			if nextTarget != "" || stopResult != nil {
@@ -391,12 +383,8 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			continue
 		}
 
-		var layoutErrs []LayoutErrorFunc
-		if extra != nil {
-			layoutErrs = extra.layoutErrors
-		}
 		if !timingManaged {
-			rc.recordRawNav(loc.Path, int64(time.Since(resolveStart)), 0, 0, false, true)
+			rc.recordRawNav(loc.Path, int64(time.Now().Sub(resolveStart)), 0, 0, false, true)
 		}
 		var keepAlive bool
 		if kaOps := m.root.keepAliveOps; kaOps != nil {
@@ -406,8 +394,7 @@ func (m *Mux) Resolve(ctx context.Context, rawURL string) (*MatchResult, error) 
 			Location:          loc,
 			Page:              route.page,
 			Layouts:           route.layouts,
-			layoutErrors:      layoutErrs,
-			extra:             extra,
+			ext:               extra,
 			notFoundPage:      m.root.notFound,
 			KeepAlive:         keepAlive,
 			RevalidateOnQuery: route.revalidateOnQuery,
@@ -453,7 +440,7 @@ func (c *Context) dispose() {
 	c.activeLifecycle = nil
 	c.activeNode = nil
 	var modalCleanup func()
-	if c.modal != nil && c.modal.disposeLocked != nil {
+	if c.modal != nil {
 		modalCleanup = c.modal.disposeLocked(c, activeOwner, activeLC)
 	}
 	var kaCleanup func()
@@ -571,7 +558,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 				}
 			}
 			dataNs := c.dataLoadNanos.Swap(0)
-			c.recordRawNav(targetPath, int64(time.Since(navStart)), dataNs, 0, false, false)
+			c.recordRawNav(targetPath, int64(time.Now().Sub(navStart)), dataNs, 0, false, false)
 			return
 		}
 	}
@@ -603,10 +590,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	navCtx, cancel := context.WithCancel(baseCtx)
 	c.navCancel = cancel
-	var tryRestoreFn func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, hc *historyController) (string, bool)
-	if c.modal != nil {
-		tryRestoreFn = c.modal.tryRestore
-	}
+	modalCtrl := c.modal
 	c.mu.Unlock()
 	if prevCancel != nil {
 		prevCancel()
@@ -615,15 +599,15 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	defer cancel()
 
 	// Check if navigating back to the preserved background route of an active modal.
-	if tryRestoreFn != nil {
-		if restoredPath, ok := tryRestoreFn(c, targetPath, targetQuery, targetHash, cfg, hc); ok {
-			c.recordRawNav(restoredPath, int64(time.Since(navStart)), 0, 0, true, true)
+	if modalCtrl != nil {
+		if restoredPath, ok := modalCtrl.tryRestore(c, targetPath, targetQuery, targetHash, cfg, hc); ok {
+			c.recordRawNav(restoredPath, int64(time.Now().Sub(navStart)), 0, 0, true, true)
 			return
 		}
 	}
 
 	// Check KeepAlive cache (same-pattern param change or returning to a cached route) before full remount.
-	var kaOps *keepAliveRuntimeOps
+	var kaOps keepAliveHandler
 	if c.mux.root != nil {
 		kaOps = c.mux.root.keepAliveOps
 	}
@@ -660,22 +644,23 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 
 	// Determine if this in-app navigation opens the target route as a modal overlay.
-	var pendingModal *modalPending
-	if !res.Denied && !res.NotFound && res.extra != nil && res.extra.modalOps != nil && res.extra.modalOps.prepare != nil {
-		pendingModal = res.extra.modalOps.prepare(c, cur, res)
+	var pendingModal modalPendingCommit
+	if !res.Denied && !res.NotFound && res.ext != nil {
+		pendingModal = res.ext.prepareModal(c, cur, res)
 	}
 
 	baseOwner, _ := rx.OwnerFromContext(baseCtx)
 	pageOwner := baseOwner.NewChild()
-	isKeepAlive := res.KeepAlive && !res.Denied && !res.NotFound && pendingModal == nil
-	lc := newRouteLifecycle(pageOwner, isKeepAlive)
-	pageCtx := withRouteLifecycle(rx.WithOwner(baseCtx, pageOwner), lc)
+	res.SetPageOwner(pageOwner)
+	res.inNavigate = true
+	pageCtx := rx.WithOwner(baseCtx, pageOwner)
 
 	renderStart := time.Now()
 	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
 	node, renderErr := res.Render(pageCtx)
 	stopAbort()
-	renderElapsed := time.Since(renderStart)
+	renderElapsed := time.Now().Sub(renderStart)
+	lc := res.lifecycle
 
 	var dataNs int64
 	var prefetchHit bool
@@ -689,7 +674,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 
 	if pendingModal != nil {
-		node = pendingModal.wrap(res.Location.Path, pendingModal.bgNode, node)
+		node = pendingModal.wrapNode(res.Location.Path, node)
 		res.node = node
 	}
 
@@ -700,26 +685,29 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	}
 	c.mu.Unlock()
 	if stale {
-		lc.clear()
+		if lc != nil {
+			lc.clear()
+		}
 		pageOwner.Dispose()
 		return
 	}
 	// LIFO: registered after res.Render so OnDeactivate runs before page-level
 	// OnCleanup hooks if the root owner disposes before rc.dispose().
-	pageOwner.OnCleanup(func() {
-		lc.deactivate()
-		lc.clear()
-	})
-	res.SetPageOwner(pageOwner)
-	res.lifecycle = lc
+	if lc != nil {
+		pageOwner.OnCleanup(func() {
+			lc.deactivate()
+			lc.clear()
+		})
+	}
 	c.navigatingSig.Set(false)
 
 	commitFn := func() {
+		activeLC := lc
 		c.mu.Lock()
 		stillValid := !c.disposed && c.navID == myID && !pageOwner.Disposed()
 		var (
 			prevOwner       *rx.Owner
-			prevLC          *routeLifecycle
+			prevLC          lifecycleController
 			prevKeepAlive   bool
 			commitHC        *historyController
 			modalPostCommit func()
@@ -729,24 +717,31 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			prevOwner = c.activePageOwner
 			prevLC = c.activeLifecycle
 			if pendingModal != nil {
-				modalPostCommit = pendingModal.commitOpenLocked(c, pageOwner, lc, node, !cfg.replace && !cfg.fromHistory)
+				modalPostCommit = pendingModal.commitOpenLocked(c, pageOwner, activeLC, node, !cfg.replace && !cfg.fromHistory)
 			} else {
-				if c.modal != nil && c.modal.leaveLocked != nil {
-					modalPostCommit = c.modal.leaveLocked(c, pageOwner, lc, prevOwner, prevLC)
+				if c.modal != nil {
+					modalPostCommit = c.modal.leaveLocked(c, pageOwner, activeLC, prevOwner, prevLC)
 				}
 				c.activePageOwner = pageOwner
-				c.activeLifecycle = lc
+				c.activeLifecycle = activeLC
 				c.activeNode = node
-				c.revalidator = lc.getRevalidator()
+				if activeLC != nil {
+					c.revalidator = activeLC.getRevalidator()
+				} else {
+					c.revalidator = nil
+				}
 				if kaOps != nil {
-					prevKeepAlive, kaEvictCleanup = kaOps.commitNavLocked(c, res, pageOwner, lc, node, renderErr, prevOwner, prevLC)
+					prevKeepAlive, kaEvictCleanup = kaOps.commitNavLocked(c, res, pageOwner, activeLC, node, renderErr, prevOwner, prevLC)
+					activeLC = res.lifecycle
 				}
 			}
 			commitHC = c.history
 		}
 		c.mu.Unlock()
 		if !stillValid {
-			lc.clear()
+			if activeLC != nil {
+				activeLC.clear()
+			}
 			pageOwner.Dispose()
 			return
 		}
@@ -758,7 +753,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 			modalPostCommit()
 		}
 		if pendingModal == nil {
-			if prevLC != nil && prevLC != lc {
+			if prevLC != nil && prevLC != activeLC {
 				prevLC.deactivate()
 				if !prevKeepAlive {
 					prevLC.clear()
@@ -775,8 +770,10 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 		if commitHC != nil {
 			commitHC.commit(res.Location, res, node, cfg)
 		}
-		lc.activate()
-		c.recordRawNav(res.Location.Path, int64(time.Since(navStart)), dataNs, renderNs, prefetchHit, false)
+		if activeLC != nil {
+			activeLC.activate()
+		}
+		c.recordRawNav(res.Location.Path, int64(time.Now().Sub(navStart)), dataNs, renderNs, prefetchHit, false)
 	}
 
 	if vt := c.mux.root.cfg.startViewTransition; vt != nil {

@@ -73,37 +73,27 @@ func StartClientTelemetry(ctx context.Context, ingestURL string, buildHash strin
 	})
 }
 
-func attachClientTelemetry(cfg *telemetryConfig) {
-	if cfg == nil {
+func attachClientTelemetry(a *App, cfg *telemetryConfig) {
+	if a == nil || cfg == nil || cfg.ingestPath == "" {
 		return
 	}
-	cfg.startClient = func(a *App, ctx context.Context, buildHash string) {
-		a.startClientTelemetry(ctx, buildHash)
+	ingestPath := cfg.ingestPath
+	a.onClientStart = func(ctx context.Context, buildHash string) {
+		if buildHash == "" {
+			buildHash = a.buildHash
+		}
+		StartClientTelemetry(ctx, ingestPath, buildHash)
 	}
-	cfg.sendCrash = func(a *App, err error) {
-		a.sendClientCrash(err)
+	a.onClientCrash = func(err error) {
+		if err == nil {
+			return
+		}
+		buildHash := a.buildHash
+		if bh := readLoaderBuildHash(js.Global().Get("window")); bh != "" {
+			buildHash = bh
+		}
+		sendCrashBeacon(ingestPath, buildHash, 1, err.Error())
 	}
-}
-
-func (a *App) startClientTelemetry(ctx context.Context, buildHash string) {
-	if a == nil || a.telemetry == nil || a.telemetry.ingestPath == "" {
-		return
-	}
-	if buildHash == "" {
-		buildHash = a.buildHash
-	}
-	StartClientTelemetry(ctx, a.telemetry.ingestPath, buildHash)
-}
-
-func (a *App) sendClientCrash(err error) {
-	if a == nil || a.telemetry == nil || a.telemetry.ingestPath == "" || err == nil {
-		return
-	}
-	buildHash := a.buildHash
-	if bh := readLoaderBuildHash(js.Global().Get("window")); bh != "" {
-		buildHash = bh
-	}
-	sendCrashBeacon(a.telemetry.ingestPath, buildHash, 1, err.Error())
 }
 
 func setWindowTelemetryEndpoint(ingestURL string) {

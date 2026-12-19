@@ -12,9 +12,9 @@ import (
 var (
 	exposeSeq         atomic.Uint64
 	exposeMu          sync.Mutex
-	exposedTokens     = make(map[string]uint64)
-	nsTokens          = make(map[string]uint64)
-	fwOwnedTopGlobals = make(map[string]uint64)
+	exposedTokens     map[string]uint64
+	nsTokens          map[string]uint64
+	fwOwnedTopGlobals map[string]uint64
 )
 
 // isReservedWindowName reports whether name collides with common built-in
@@ -250,6 +250,12 @@ func Expose(ctx context.Context, name string, fn func(args []any) any) (release 
 
 	if !collides {
 		exposeMu.Lock()
+		if fwOwnedTopGlobals == nil {
+			fwOwnedTopGlobals = make(map[string]uint64)
+		}
+		if exposedTokens == nil {
+			exposedTokens = make(map[string]uint64)
+		}
 		fwOwnedTopGlobals[name] = tok
 		exposedTokens[name] = tok
 		exposeMu.Unlock()
@@ -288,6 +294,9 @@ func Expose(ctx context.Context, name string, fn func(args []any) any) (release 
 	})
 
 	exposeMu.Lock()
+	if exposedTokens == nil {
+		exposedTokens = make(map[string]uint64)
+	}
 	exposedTokens[name] = tok
 	var exposedObj any
 	if jsRuntime {
@@ -346,6 +355,9 @@ func ExposeNamespace(ctx context.Context, namespace, name string, fn any) func()
 	nsAllowed := !isReservedWindowName(namespace)
 
 	exposeMu.Lock()
+	if exposedTokens == nil {
+		exposedTokens = make(map[string]uint64)
+	}
 	exposedTokens[mirrorKey] = tok
 	var (
 		exposedObj any
@@ -363,6 +375,9 @@ func ExposeNamespace(ctx context.Context, namespace, name string, fn any) func()
 				if err := interop.SafeSet(obj, name, val); err == nil {
 					nsObj = obj
 					nsSet = true
+					if nsTokens == nil {
+						nsTokens = make(map[string]uint64)
+					}
 					nsTokens[mirrorKey] = tok
 				}
 			}
@@ -372,6 +387,9 @@ func ExposeNamespace(ctx context.Context, namespace, name string, fn any) func()
 		if nsAllowed {
 			if setMockMapEntry(namespace, name, val) {
 				nsSet = true
+				if nsTokens == nil {
+					nsTokens = make(map[string]uint64)
+				}
 				nsTokens[mirrorKey] = tok
 			}
 		}

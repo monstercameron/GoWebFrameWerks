@@ -33,13 +33,15 @@ type navTimingState struct {
 }
 
 func (c *Context) ensureNavTimingLocked() *navTimingState {
-	if c.navTiming == nil {
-		c.navTiming = &navTimingState{
-			revSig: rx.New(0),
-		}
-		c.onNavRecord = c.flushNavTiming
+	if st, ok := c.navTiming.(*navTimingState); ok && st != nil {
+		return st
 	}
-	return c.navTiming
+	st := &navTimingState{
+		revSig: rx.New(0),
+	}
+	c.navTiming = st
+	c.onNavRecord = c.flushNavTiming
+	return st
 }
 
 func (c *Context) flushRawNavLocked(st *navTimingState) bool {
@@ -74,11 +76,11 @@ func (c *Context) flushRawNavLocked(st *navTimingState) bool {
 
 func (c *Context) flushNavTiming() {
 	c.mu.Lock()
-	if c.navTiming == nil || len(c.rawNavs) == 0 {
+	st, ok := c.navTiming.(*navTimingState)
+	if !ok || st == nil || len(c.rawNavs) == 0 {
 		c.mu.Unlock()
 		return
 	}
-	st := c.navTiming
 	changed := c.flushRawNavLocked(st)
 	nextRev := st.rev
 	sig := st.revSig
@@ -231,8 +233,8 @@ func PrefetchOnViewport(ctx context.Context, path string) h.Item {
 func WithAppShell(shell func(ctx context.Context, rc *Context, outlet h.Node) h.Node) RouteOption {
 	return routeOptionFn(func(c *routeConfig) {
 		if shell != nil {
-			c.appShell = shell
-			c.buildWrapRender = makeRouteWrapRender
+			ec := ensureRouteExtCfg(c)
+			ec.wrapSpec = mergeWrapSpecs(ec.wrapSpec, &routeWrapConfig{appShell: shell})
 		}
 	})
 }
