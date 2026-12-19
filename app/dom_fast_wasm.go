@@ -106,6 +106,20 @@ func (b *htmlBuf) writeCloseTag(tag string) {
 	b.buf = append(append(append(b.buf, '<', '/'), tag...), '>')
 }
 
+// closeElement writes the end tag of el, whose start tag ends at openEnd. The
+// HTML parser drops the one LF that directly follows <pre> or <listing>, so
+// when the first byte of content is LF an extra LF is inserted after the start
+// tag; the parsed text then matches the createElement path and SSR. Only that
+// first byte is inspected, so the common case is one comparison.
+func (b *htmlBuf) closeElement(tag string, openEnd int) {
+	if (tag == "pre" || tag == "listing") && len(b.buf) > openEnd && b.buf[openEnd] == '\n' {
+		b.buf = append(b.buf, '\n')
+		copy(b.buf[openEnd+1:], b.buf[openEnd:])
+		b.buf[openEnd] = '\n'
+	}
+	b.writeCloseTag(tag)
+}
+
 func (b *htmlBuf) unsafeString() string {
 	if len(b.buf) == 0 {
 		return ""
@@ -1321,6 +1335,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	b.writeByte('>')
+	openEnd := len(b.buf)
 	if el.SafeTag {
 		if isVoidHTMLTagLower(el.Tag) {
 			if capture && st.sideEffects == startSide {
@@ -1333,7 +1348,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	if childCount == 0 {
-		b.writeCloseTag(el.Tag)
+		b.closeElement(el.Tag, openEnd)
 		if capture && st.sideEffects == startSide {
 			st.saveStaticEl(el, startOff, elemIdx)
 		}
@@ -1395,7 +1410,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		default:
 			st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, el.Items[firstChildIdx].(view.Node))
 		}
-		b.writeCloseTag(el.Tag)
+		b.closeElement(el.Tag, openEnd)
 		if capture && st.sideEffects == startSide {
 			st.saveStaticEl(el, startOff, elemIdx)
 		}
@@ -1430,7 +1445,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 	st.hasChildMut = prevHasChildMut
 
-	b.writeCloseTag(el.Tag)
+	b.closeElement(el.Tag, openEnd)
 	if capture && st.sideEffects == startSide {
 		st.saveStaticEl(el, startOff, elemIdx)
 	}
