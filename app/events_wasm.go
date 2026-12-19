@@ -371,41 +371,44 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 		return
 	}
 
+	// A listener on document sees the shadow host as target; the composed path
+	// starts at the real origin inside the shadow tree (CL-10).
+	inShadow := !jsNil(target.Get("shadowRoot"))
+	if inShadow {
+		target = ev.Call("composedPath").Index(0)
+	}
+
+	// Snapshot the propagation path (target to root, crossing shadow roots via
+	// their host) before invoking any handlers so removing an element during
+	// dispatch does not cut off bubbling to ancestor handlers (matching the DOM
+	// Events composed path).
+	var idBuf [16]uint32
+	ids := idBuf[:0]
+	targetHasSlot := false
+	first := true
+	for cur := target; !jsNil(cur); {
+		if v := cur.Get(em.expandoProp); v.Type() == js.TypeNumber {
+			targetHasSlot = targetHasSlot || first
+			ids = append(ids, uint32(v.Int()))
+		}
+		first = false
+		next := cur.Get("parentNode")
+		if jsNil(next) && inShadow {
+			next = cur.Get("host")
+		}
+		cur = next
+	}
+	stopped := false
+
 	// Capture-phase dispatch walks from root down to target.
 	if capture {
 		nonBubbling := isNonBubblingDelegatedEvent(logicalEvent)
-		var idBuf [16]uint32
-		ids := idBuf[:0]
-		targetHasSlot := false
-		first := true
-		for cur := target; !cur.IsUndefined() && !cur.IsNull(); cur = cur.Get("parentNode") {
-			if v := cur.Get(em.expandoProp); v.Type() == js.TypeNumber {
-				if first {
-					targetHasSlot = true
-				}
-				ids = append(ids, uint32(v.Int()))
-			}
-			first = false
-		}
-		stopped := false
 		for i := len(ids) - 1; i >= 0 && !stopped; i-- {
 			isTarget := i == 0 && targetHasSlot
 			em.dispatchOnSlot(ids[i], domEvent, logicalEvent, true, nonBubbling && isTarget, ev, target, &stopped)
 		}
 		return
 	}
-
-	// Bubbling-phase dispatch snapshots the propagation path before invoking
-	// any handlers so removing an element during dispatch does not cut off
-	// bubbling to ancestor handlers (matching the DOM Events composed path).
-	var idBuf [16]uint32
-	ids := idBuf[:0]
-	for cur := target; !cur.IsUndefined() && !cur.IsNull(); cur = cur.Get("parentNode") {
-		if v := cur.Get(em.expandoProp); v.Type() == js.TypeNumber {
-			ids = append(ids, uint32(v.Int()))
-		}
-	}
-	stopped := false
 	for _, id := range ids {
 		em.dispatchOnSlot(id, domEvent, logicalEvent, false, false, ev, target, &stopped)
 		if stopped {
