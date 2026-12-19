@@ -123,13 +123,16 @@ func isMutatingMethod(method string) bool {
 }
 
 func acceptsHTML(r *http.Request) bool {
-	if r == nil {
+	// Guard nil r.URL and evaluate all Accept header lines honoring q=0 per RFC 9110 §12.5.1.
+	if r == nil || r.URL == nil {
 		return false
 	}
 	if isRPCOrAPIPath(r.URL.Path) {
 		return false
 	}
-	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+	qMap, _, _ := parseAcceptEncodingValues(r.Header.Values("Accept"))
+	q, ok := qMap["text/html"]
+	return ok && q > 0
 }
 
 // handleMaintenanceMode enforces configured maintenance/read-only mode and
