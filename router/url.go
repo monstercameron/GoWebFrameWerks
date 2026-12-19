@@ -150,6 +150,60 @@ func queryUnescape(s string) string {
 	return b.String()
 }
 
+// unescapePathSegment percent-decodes one raw path segment for matching literals
+// and binding params. Segment boundaries are fixed on the raw path before this
+// runs, so an encoded slash ("%2F") stays inside its segment. A malformed escape
+// ("%ZZ", "%4") is left as written, as queryUnescape does. It returns s without
+// allocating when s holds no '%'.
+func unescapePathSegment(s string) string {
+	if strings.IndexByte(s, '%') < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi := unhex(s[i+1])
+			lo := unhex(s[i+2])
+			if hi >= 0 && lo >= 0 {
+				b.WriteByte(byte(hi<<4 | lo))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// joinPathSegments joins the raw segments of a multi-segment wildcard, decoding
+// each one. The common no-escape case is a plain strings.Join.
+func joinPathSegments(segs []string) string {
+	if len(segs) == 1 {
+		return unescapePathSegment(segs[0])
+	}
+	size := len(segs)
+	escaped := false
+	for _, s := range segs {
+		size += len(s)
+		if strings.IndexByte(s, '%') >= 0 {
+			escaped = true
+		}
+	}
+	if !escaped {
+		return strings.Join(segs, "/")
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for i, s := range segs {
+		if i > 0 {
+			b.WriteByte('/')
+		}
+		b.WriteString(unescapePathSegment(s))
+	}
+	return b.String()
+}
+
 func queryEscape(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))

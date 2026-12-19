@@ -265,7 +265,7 @@ func parsePattern(raw string) parsedPattern {
 		if part == "." || part == ".." {
 			panic(errcode.New(errcode.RouterConflict, "dot segment not allowed in route pattern: "+raw, nil))
 		}
-		segs = append(segs, segment{kind: segLiteral, val: part})
+		segs = append(segs, segment{kind: segLiteral, val: unescapePathSegment(part)})
 	}
 
 	return parsedPattern{
@@ -361,7 +361,7 @@ func (p parsedPattern) match(pathSegs []string) (map[string]string, bool) {
 					params = make(map[string]string, 1)
 				}
 				if i < len(pathSegs) {
-					params[seg.val] = strings.Join(pathSegs[i:], "/")
+					params[seg.val] = joinPathSegments(pathSegs[i:])
 				} else {
 					params[seg.val] = ""
 				}
@@ -374,9 +374,9 @@ func (p parsedPattern) match(pathSegs []string) (map[string]string, bool) {
 			if params == nil {
 				params = make(map[string]string, 2)
 			}
-			params[seg.val] = pathSegs[i]
+			params[seg.val] = unescapePathSegment(pathSegs[i])
 		case segLiteral:
-			if i >= len(pathSegs) || pathSegs[i] != seg.val {
+			if i >= len(pathSegs) || unescapePathSegment(pathSegs[i]) != seg.val {
 				return nil, false
 			}
 		}
