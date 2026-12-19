@@ -16,7 +16,17 @@ import (
 
 func TestBugfixTelemetryIngestScrubsAllBeaconFields(t *testing.T) {
 	var logBuf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// Drop the logger's own time attribute: its nanosecond digits can contain short
+	// numeric secrets such as "999" by chance, which made this test flaky.
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 && a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
 
 	var gotCrash ClientCrashReport
 	var gotVital WebVitalReport
@@ -53,7 +63,7 @@ func TestBugfixTelemetryIngestScrubsAllBeaconFields(t *testing.T) {
 		t.Fatalf("vital beacon status = %d, want 204", vitalRec.Code)
 	}
 
-	logBody := `{"type":"log","level":"error","message":"leak sk-live-999","sessionId":"sess token=sid1","attrs":{"detail":"Bearer hdrtok","token=ksec1":"ok","nested":{"url":"/n?password='npw1'"},"arr":["ghp_arrsec1"]}}`
+	logBody := `{"type":"log","level":"error","message":"leak sk-live-999 password=48151623","sessionId":"sess token=sid1","attrs":{"detail":"Bearer hdrtok","token=ksec1":"ok","nested":{"url":"/n?password='npw1'"},"arr":["ghp_arrsec1"]}}`
 	logRec := httptest.NewRecorder()
 	handler.ServeHTTP(logRec, httptest.NewRequest(http.MethodPost, "/_fw/telemetry", strings.NewReader(logBody)))
 	if logRec.Code != http.StatusNoContent {
@@ -77,7 +87,7 @@ func TestBugfixTelemetryIngestScrubsAllBeaconFields(t *testing.T) {
 	secrets := []string{
 		"secret-jwt", "tok123", "pw1", "k999", "ridsecret", "bh1", "s1", "act1", "uatok123",
 		"vname1", "vrat1", "vbh1", "vrid1", "at123",
-		"999", "sid1", "hdrtok", "ksec1", "npw1", "arrsec1",
+		"sk-live-999", "48151623", "sid1", "hdrtok", "ksec1", "npw1", "arrsec1",
 		"bsec1", "BatchKey1",
 		"rpw1", "IOSFODNN7EXAMPLE",
 	}
