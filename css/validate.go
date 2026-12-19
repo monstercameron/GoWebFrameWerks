@@ -321,7 +321,10 @@ func validateScopeID(scopeID string) error {
 		b := scopeID[i]
 		isAlpha := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 		isDigit := b >= '0' && b <= '9'
-		if !isAlpha && !isDigit && b != '-' && b != '_' && b != ':' && b != '.' {
+		// '%', '+' and '~' come from URL-escaped keyed-row keys (app SSR scopes
+		// are "<scope>:K:<url.QueryEscape(key)>"). None of them can end the
+		// quoted [data-fw="..."] value or start a CSS escape, comment or rule.
+		if !isAlpha && !isDigit && b != '-' && b != '_' && b != ':' && b != '.' && b != '%' && b != '+' && b != '~' {
 			return errcode.New(errcode.SecRawCSSEscape, "css scopeID contains disallowed character", nil)
 		}
 	}

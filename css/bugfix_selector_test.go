@@ -79,7 +79,7 @@ func TestBugfixSinkAddVarRuleScopeIDBreakout(t *testing.T) {
 
 	sink := css.NewSink()
 	sink.AddVarRule("", "--x", "1px") // empty scopeID is skipped
-	for _, validID := range []string{"1", "scope-1", "fw_2", "island:3", "s.4"} {
+	for _, validID := range []string{"1", "scope-1", "fw_2", "island:3", "s.4", "0.2:K:with+space%2F~x"} {
 		sink.AddVarRule(validID, "--x", "10px")
 	}
 	sink.AddVarRule("scope-1", "--x", "20px") // overwrite existing key

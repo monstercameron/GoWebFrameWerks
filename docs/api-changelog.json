@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.27",
+  "currentVersion": "1.6.28",
   "versions": [
     {
       "version": "1.0.0",
@@ -3858,6 +3858,16 @@
       "version": "1.6.27",
       "date": "2026-12-19",
       "summary": "Hydration applies a bound attribute that differs from the server HTML; native-only fwlog and web/media tests move to native files so the js/wasm suites pass.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.28",
+      "date": "2026-12-19",
+      "summary": "SSR no longer panics on a bound CSS variable inside a keyed row whose key needs URL escaping.",
       "added": [],
       "deprecated": [],
       "renamed": [],

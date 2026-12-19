@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.28 — Keys With Spaces (`2026-12-19`)
+
+- **Found by a component library.** A lab listed options keyed by their labels, and one label had a space. Every test passed, but the server render panicked: the row scope became `…:K:with+space`, and the CSS-variable rule refused the `+`.
+- **The narrow fix.** Scope IDs are only ever interpolated inside a double-quoted attribute selector. `%`, `+` and `~` have no meaning there, so the validator accepts them; every breakout case in the existing hostile-input table still panics. A regression test renders rows keyed `with space`, `a/b&c`, `tilde~x` and a non-ASCII key.
+
+---
+
 ## v1.6.27 — Attributes Catch Up on Hydration (`2026-12-19`)
 
 - **A silent stale attribute.** An application rendered `data-theme="light"` on the server and computed `dark` in the browser; the text beside it updated but the attribute never did. The first hydration pass recorded the client value as current without writing it. Now the first pass compares with the server attribute and writes only on a mismatch.

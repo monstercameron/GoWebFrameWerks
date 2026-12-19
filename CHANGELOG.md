@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.28] - 2026-12-19
+
+### Fixed
+- Server rendering no longer panics with `FW-SEC-RAW-CSS-ESCAPE` when a bound CSS variable (`css.BindProp`) sits inside a keyed row whose key needs URL escaping, such as a key with a space or a slash. The row's scope ID carries the escaped key, and the scope check rejected the `%`, `+` and `~` that `url.QueryEscape` produces. The check now accepts those three characters, none of which can end the quoted `[data-fw="…"]` value or start a CSS escape, comment or rule; quotes, brackets, braces, backslashes, spaces, pipes and commas are still refused.
+
 ## [1.6.27] - 2026-12-19
 
 ### Fixed
