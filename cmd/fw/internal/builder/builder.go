@@ -810,6 +810,220 @@ func LoaderJS() string {
       if (__fwRecentActions.length > 10) __fwRecentActions.shift();
     } catch (_) {}
   }
+  // Pre-ready interaction guard: while Wasm is downloading/hydrating and
+  // window.__FW_WASM_READY__ is not yet true, prevent native GET/POST reloads
+  // on framework-managed forms and queue those submits (plus non-submit
+  // [data-fw] button/link clicks inside managed forms) for synchronous replay
+  // once Wasm dispatches "fw:ready". Users can still type into inputs freely,
+  // and ModeAuto / ModeInteractiveServer / BoostScript / plain native forms
+  // remain untouched.
+  const __fwPreReadyQueue = [];
+  let __fwPreReadyAttached = false;
+  let __fwPreReadyTimer = 0;
+  function __fwHasAttr(el, name) {
+    if (!el) return false;
+    if (typeof el.hasAttribute === "function") return el.hasAttribute(name);
+    if (typeof el.getAttribute === "function") return el.getAttribute(name) !== null;
+    return false;
+  }
+  function __fwGetAttr(el, name) {
+    if (!el || typeof el.getAttribute !== "function") return "";
+    const v = el.getAttribute(name);
+    return v === null || v === undefined ? "" : String(v);
+  }
+  function __fwClosest(el, sel) {
+    return el && typeof el.closest === "function" ? el.closest(sel) : null;
+  }
+  function __fwIsManagedForm(form) {
+    if (!form || !form.tagName || String(form.tagName).toUpperCase() !== "FORM") return false;
+    if (__fwClosest(form, '[data-fw-mode="auto"],[data-fw-mode="server"]')) return false;
+    if (__fwHasAttr(form, "data-fw-boost") || __fwClosest(form, "[data-fw-boost]")) return false;
+    if (__fwHasAttr(form, "data-fw-action")) return false;
+    const boundary = __fwClosest(form, '[data-fw-island],[data-fw-static="1"]');
+    if (boundary && __fwGetAttr(boundary, "data-fw-static") === "1" && !__fwHasAttr(boundary, "data-fw-island")) {
+      return false;
+    }
+    if (__fwHasAttr(form, "data-fw")) return true;
+    if (!__fwClosest(form, "[data-fw-root],[data-fw-island]")) return false;
+    return __fwGetAttr(form, "action").trim() === "";
+  }
+  function __fwFindFormIndex(form) {
+    const root = __fwClosest(form, "[data-fw-root]");
+    if (!root || typeof root.querySelectorAll !== "function") return -1;
+    const forms = root.querySelectorAll("form");
+    if (!forms) return -1;
+    for (let i = 0; i < forms.length; i++) {
+      if (forms[i] === form) return i;
+    }
+    return -1;
+  }
+  function __fwIsSubmitControl(el) {
+    if (!el || !el.tagName) return false;
+    const tag = String(el.tagName).toUpperCase();
+    if (tag === "BUTTON") {
+      const ty = __fwGetAttr(el, "type").toLowerCase();
+      return ty === "" || ty === "submit";
+    }
+    if (tag === "INPUT") {
+      const ty = __fwGetAttr(el, "type").toLowerCase();
+      return ty === "submit" || ty === "image";
+    }
+    return false;
+  }
+  function __fwEscapeSel(v) {
+    return String(v).replace(/["\\]/g, "\\$&");
+  }
+  function __fwResolveEl(node, fw, id, testId, formIdx) {
+    if (node && node.isConnected !== false) return node;
+    if (typeof document === "undefined") return null;
+    if (fw && typeof document.querySelector === "function") {
+      const hit = document.querySelector('[data-fw="' + __fwEscapeSel(fw) + '"]');
+      if (hit) return hit;
+    }
+    if (id && typeof document.getElementById === "function") {
+      const hit = document.getElementById(id);
+      if (hit) return hit;
+    }
+    if (testId && typeof document.querySelector === "function") {
+      const hit = document.querySelector('[data-testid="' + __fwEscapeSel(testId) + '"]');
+      if (hit) return hit;
+    }
+    if (formIdx >= 0 && typeof document.querySelector === "function") {
+      const root = document.querySelector("[data-fw-root]");
+      if (root && typeof root.querySelectorAll === "function") {
+        const forms = root.querySelectorAll("form");
+        if (forms && formIdx < forms.length) return forms[formIdx];
+      }
+    }
+    return null;
+  }
+  function __fwReplayQueuedEvent(rec) {
+    const target = __fwResolveEl(rec.target, rec.fw, rec.id, rec.testId, rec.formIdx);
+    if (!target || typeof target.dispatchEvent !== "function") return;
+    try {
+      if (rec.type === "submit") {
+        let ev = null;
+        if (typeof SubmitEvent === "function") {
+          const sub = __fwResolveEl(rec.submitter, rec.submitterFw, rec.submitterId, rec.submitterTestId, -1);
+          try {
+            ev = sub
+              ? new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: sub })
+              : new SubmitEvent("submit", { bubbles: true, cancelable: true });
+          } catch (_) {
+            ev = null;
+          }
+        }
+        if (!ev && typeof Event === "function") {
+          ev = new Event("submit", { bubbles: true, cancelable: true });
+        }
+        if (ev) target.dispatchEvent(ev);
+        return;
+      }
+      if (rec.type === "click") {
+        let ev = null;
+        if (typeof MouseEvent === "function") {
+          ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+        } else if (typeof Event === "function") {
+          ev = new Event("click", { bubbles: true, cancelable: true });
+        }
+        if (ev) target.dispatchEvent(ev);
+      }
+    } catch (_) {}
+  }
+  function __fwOnPreReadySubmit(ev) {
+    if (!ev || ev.defaultPrevented) return;
+    if (window.__FW_WASM_READY__) {
+      __fwDetachPreReady(false);
+      return;
+    }
+    if (typeof window.__FW_BOOT_DRAIN__ === "function") return;
+    const t = ev.target;
+    const form = t && t.nodeType === 1 ? t : (t && t.parentElement ? t.parentElement : null);
+    if (!__fwIsManagedForm(form)) return;
+    if (typeof ev.preventDefault === "function") ev.preventDefault();
+    if (__fwPreReadyQueue.length >= 32) return;
+    const submitter = ev.submitter && ev.submitter.nodeType === 1 ? ev.submitter : null;
+    __fwPreReadyQueue.push({
+      type: "submit",
+      target: form,
+      fw: __fwGetAttr(form, "data-fw"),
+      id: form.id ? String(form.id) : "",
+      testId: __fwGetAttr(form, "data-testid"),
+      formIdx: __fwFindFormIndex(form),
+      submitter: submitter,
+      submitterFw: submitter ? __fwGetAttr(submitter, "data-fw") : "",
+      submitterId: submitter && submitter.id ? String(submitter.id) : "",
+      submitterTestId: submitter ? __fwGetAttr(submitter, "data-testid") : ""
+    });
+  }
+  function __fwOnPreReadyClick(ev) {
+    if (!ev || ev.defaultPrevented) return;
+    if (typeof ev.button === "number" && ev.button !== 0) return;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    if (window.__FW_WASM_READY__) {
+      __fwDetachPreReady(false);
+      return;
+    }
+    if (typeof window.__FW_BOOT_DRAIN__ === "function") return;
+    const t = ev.target;
+    const el = t && t.nodeType === 1 ? t : (t && t.parentElement ? t.parentElement : null);
+    if (!el) return;
+    const form = __fwClosest(el, "form");
+    if (!__fwIsManagedForm(form)) return;
+    const ctrl = __fwClosest(el, 'button,a,[role="button"],input[type="button"],input[type="submit"],input[type="image"]');
+    if (!ctrl || (typeof form.contains === "function" && !form.contains(ctrl))) return;
+    if (__fwIsSubmitControl(ctrl)) {
+      // Allow native constraint validation and submit dispatch; __fwOnPreReadySubmit
+      // prevents the native reload and queues the submission once.
+      return;
+    }
+    if (!__fwHasAttr(ctrl, "data-fw")) return;
+    if (typeof ev.preventDefault === "function") ev.preventDefault();
+    if (__fwPreReadyQueue.length >= 32) return;
+    __fwPreReadyQueue.push({
+      type: "click",
+      target: ctrl,
+      fw: __fwGetAttr(ctrl, "data-fw"),
+      id: ctrl.id ? String(ctrl.id) : "",
+      testId: __fwGetAttr(ctrl, "data-testid"),
+      formIdx: -1
+    });
+  }
+  function __fwOnReadyFlush() {
+    __fwDetachPreReady(true);
+  }
+  function __fwDetachPreReady(replay) {
+    if (__fwPreReadyAttached) {
+      __fwPreReadyAttached = false;
+      if (__fwPreReadyTimer) {
+        if (typeof clearTimeout === "function") clearTimeout(__fwPreReadyTimer);
+        __fwPreReadyTimer = 0;
+      }
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("submit", __fwOnPreReadySubmit, true);
+        document.removeEventListener("click", __fwOnPreReadyClick, true);
+      }
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("fw:ready", __fwOnReadyFlush);
+      }
+    }
+    const items = __fwPreReadyQueue.splice(0, __fwPreReadyQueue.length);
+    if (!replay || !items.length) return;
+    for (let i = 0; i < items.length; i++) {
+      __fwReplayQueuedEvent(items[i]);
+    }
+  }
+  if (!window.__FW_WASM_READY__ && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    __fwPreReadyAttached = true;
+    document.addEventListener("submit", __fwOnPreReadySubmit, true);
+    document.addEventListener("click", __fwOnPreReadyClick, true);
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("fw:ready", __fwOnReadyFlush, { once: true });
+    }
+    if (typeof setTimeout === "function" && typeof clearTimeout === "function") {
+      __fwPreReadyTimer = setTimeout(() => { __fwDetachPreReady(false); }, 15000);
+    }
+  }
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     const __fwListenerOpts = { capture: true, passive: true };
     document.addEventListener("click", __fwRecordAction, __fwListenerOpts);
@@ -893,6 +1107,7 @@ func LoaderJS() string {
     document.body.appendChild(banner);
   }
   function handleWasmExit(code, err) {
+    __fwDetachPreReady(false);
     if (__fwExitShown || window.__FW_HOTSWAPPING__) return;
     __fwExitShown = true;
     const errStr = err ? String(err) : "";
@@ -1007,6 +1222,9 @@ func LoaderJS() string {
       wasmModule: mod,
       onExit(fn) {
         __fwExitHook = typeof fn === "function" ? fn : null;
+      },
+      flushPreReady() {
+        __fwDetachPreReady(true);
       },
       runGo: runAndWatchGo,
       spawnWorker() {

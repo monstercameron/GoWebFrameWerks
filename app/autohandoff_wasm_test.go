@@ -31,20 +31,23 @@ type fakeDocListener struct {
 }
 
 type fakeBrowserEnv struct {
-	mu            sync.Mutex
-	doc           js.Value
-	win           js.Value
-	head          *fakeDOMNode
-	body          *fakeDOMNode
-	listeners     map[string][]fakeDocListener
-	winListeners  map[string][]js.Value
-	readyVal      js.Value
-	readyWrites   []bool
-	consoleErrors []string
-	funcs         []js.Func
-	prevWin       js.Value
-	prevDoc       js.Value
-	prevConsole   js.Value
+	mu              sync.Mutex
+	doc             js.Value
+	win             js.Value
+	head            *fakeDOMNode
+	body            *fakeDOMNode
+	listeners       map[string][]fakeDocListener
+	winListeners    map[string][]js.Value
+	readyVal        js.Value
+	readyWrites     []bool
+	readyEventCount int
+	readyAtEvent    bool
+	hotswapAtEvent  bool
+	consoleErrors   []string
+	funcs           []js.Func
+	prevWin         js.Value
+	prevDoc         js.Value
+	prevConsole     js.Value
 }
 
 func installFakeBrowserDOM(t *testing.T) *fakeBrowserEnv {
@@ -98,6 +101,28 @@ func installFakeBrowserDOM(t *testing.T) *fakeBrowserEnv {
 		return nil
 	}))
 	win.Set("removeEventListener", env.trackFunc(func(_ js.Value, _ []js.Value) any { return nil }))
+	win.Set("dispatchEvent", env.trackFunc(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 || jsNil(args[0]) {
+			return true
+		}
+		ev := args[0]
+		evType := jsString(ev.Get("type"))
+		env.mu.Lock()
+		if evType == "fw:ready" {
+			env.readyEventCount++
+			env.readyAtEvent = env.readyVal.Truthy()
+			hs := win.Get("__FW_HOTSWAP__")
+			env.hotswapAtEvent = !hs.IsUndefined() && !hs.IsNull()
+		}
+		listeners := append([]js.Value(nil), env.winListeners[evType]...)
+		env.mu.Unlock()
+		for _, fn := range listeners {
+			if fn.Type() == js.TypeFunction {
+				fn.Invoke(ev)
+			}
+		}
+		return true
+	}))
 	win.Set("scrollTo", env.trackFunc(func(_ js.Value, _ []js.Value) any { return nil }))
 
 	// Spy on window.__FW_WASM_READY__ so tests can count exact writes.
@@ -308,6 +333,17 @@ func (e *fakeBrowserEnv) readyState() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.readyVal.Truthy()
+}
+
+func (e *fakeBrowserEnv) hotswapState() bool {
+	hs := e.win.Get("__FW_HOTSWAP__")
+	return !hs.IsUndefined() && !hs.IsNull()
+}
+
+func (e *fakeBrowserEnv) readyEventStats() (count int, readyAtEvent, hotswapAtEvent bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.readyEventCount, e.readyAtEvent, e.hotswapAtEvent
 }
 
 func (e *fakeBrowserEnv) newNode(nodeType int, tag, text string) *fakeDOMNode {
@@ -701,7 +737,9 @@ func TestWasmMountSetsReadyOnceAfterFirstEffectFlush(t *testing.T) {
 	var (
 		effectRan            bool
 		readyDuringEffect    bool
+		hotswapDuringEffect  bool
 		readyDuringOnMount   bool
+		hotswapDuringOnMount bool
 		effectRanBeforeMount bool
 	)
 	mountedCh := make(chan struct{})
@@ -711,6 +749,7 @@ func TestWasmMountSetsReadyOnceAfterFirstEffectFlush(t *testing.T) {
 		rx.Effect(ctx, func(_ context.Context, _ *rx.Track) {
 			effectRan = true
 			readyDuringEffect = env.readyState()
+			hotswapDuringEffect = env.hotswapState()
 		})
 		return h.Div(h.T("hello"))
 	})
@@ -718,6 +757,7 @@ func TestWasmMountSetsReadyOnceAfterFirstEffectFlush(t *testing.T) {
 	a := New(mux, WithOnMount(func(_ context.Context) {
 		effectRanBeforeMount = effectRan
 		readyDuringOnMount = env.readyState()
+		hotswapDuringOnMount = env.hotswapState()
 		close(mountedCh)
 	}))
 
@@ -735,11 +775,27 @@ func TestWasmMountSetsReadyOnceAfterFirstEffectFlush(t *testing.T) {
 	if readyDuringEffect {
 		t.Fatal("window.__FW_WASM_READY__ became true before first rx.Effect flush completed")
 	}
+	if hotswapDuringEffect {
+		t.Fatal("window.__FW_HOTSWAP__ was installed before hydration and first rx.Effect flush completed")
+	}
 	if !readyDuringOnMount {
 		t.Fatal("window.__FW_WASM_READY__ was not true when WithOnMount ran (OnMountReplayBootEvents would race)")
 	}
+	if !hotswapDuringOnMount {
+		t.Fatal("window.__FW_HOTSWAP__ was not installed when WithOnMount ran")
+	}
 	if got := env.readyTrueCount(); got != 1 {
 		t.Fatalf("ready true write count = %d, want 1", got)
+	}
+	evCount, readyAtEv, hotswapAtEv := env.readyEventStats()
+	if evCount != 1 {
+		t.Fatalf("fw:ready dispatch count = %d, want 1", evCount)
+	}
+	if !readyAtEv {
+		t.Fatal("window.__FW_WASM_READY__ was not true when fw:ready fired")
+	}
+	if !hotswapAtEv {
+		t.Fatal("window.__FW_HOTSWAP__ was not set when fw:ready fired")
 	}
 
 	cancel()
@@ -748,6 +804,9 @@ func TestWasmMountSetsReadyOnceAfterFirstEffectFlush(t *testing.T) {
 	}
 	if env.readyState() {
 		t.Fatal("window.__FW_WASM_READY__ remained true after MountContext disposed")
+	}
+	if env.hotswapState() {
+		t.Fatal("window.__FW_HOTSWAP__ remained set after MountContext disposed")
 	}
 }
 
@@ -806,6 +865,9 @@ func TestWasmMountErrorNeverSetsReady(t *testing.T) {
 			}
 			if env.readyState() {
 				t.Errorf("%s: window.__FW_WASM_READY__ = true after failed mount, want false", tc.name)
+			}
+			if env.hotswapState() {
+				t.Errorf("%s: window.__FW_HOTSWAP__ set after failed mount, want nil/undefined", tc.name)
 			}
 			if got := env.readyTrueCount(); got != 0 {
 				t.Errorf("%s: ready true write count = %d, want 0", tc.name, got)

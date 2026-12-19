@@ -790,6 +790,7 @@ func acquireWasmReady(win js.Value, owner *rx.Owner) {
 	win.Set(wasmReadyCountGlobal, count+1)
 	if !win.Get(wasmReadyGlobal).Truthy() {
 		win.Set(wasmReadyGlobal, true)
+		dispatchWasmReadyEvent(win)
 	}
 	if owner == nil {
 		return
@@ -812,6 +813,28 @@ func acquireWasmReady(win js.Value, owner *rx.Owner) {
 			win.Set(wasmReadyCountGlobal, next)
 		})
 	})
+}
+
+func dispatchWasmReadyEvent(win js.Value) {
+	defer func() { _ = recover() }()
+	if jsNil(win) {
+		return
+	}
+	dispatchFn := win.Get("dispatchEvent")
+	if dispatchFn.Type() != js.TypeFunction {
+		return
+	}
+	g := js.Global()
+	for _, name := range [...]string{"CustomEvent", "Event"} {
+		if ctor := win.Get(name); ctor.Type() == js.TypeFunction {
+			win.Call("dispatchEvent", ctor.New("fw:ready"))
+			return
+		}
+		if ctor := g.Get(name); ctor.Type() == js.TypeFunction {
+			win.Call("dispatchEvent", ctor.New("fw:ready"))
+			return
+		}
+	}
 }
 
 func isWorkerScope() bool {
@@ -950,7 +973,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		applyExistingStreamScripts(rt)
 	}
 	rt.events.install()
-	installHotSwap(rt, rootOwner, mountEl)
 
 	initialURL := currentWindowURL(rt.js.win, a.mux != nil && a.mux.HashMode())
 
@@ -1075,6 +1097,10 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	if ctx.Err() != nil || rootOwner.Disposed() {
 		return nil
 	}
+	// Expose dev hot-swap handle strictly after DOM hydration/mount, event
+	// handler attachment, and first effect flush complete — matching the exact
+	// readiness boundary of window.__FW_WASM_READY__.
+	installHotSwap(rt, rootOwner, mountEl)
 	acquireWasmReady(rt.js.win, rootOwner)
 
 	if a.onMount != nil {
