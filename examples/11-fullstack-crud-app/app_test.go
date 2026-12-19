@@ -525,7 +525,7 @@ func TestInteractiveDashboardFormDialogTabsAndNoLeaks(t *testing.T) {
 		dom.ByLabel("Assignee").Input("admin")
 		dom.ByTestID("create-task-form").Submit()
 
-			settleBubble(env.Flush)
+		settleBubble(env.Flush)
 		if got := len(createDef.Calls()); got != 1 {
 			t.Fatalf("expected 1 CreateTask RPC call, got %d", got)
 		}
@@ -544,7 +544,7 @@ func TestInteractiveDashboardFormDialogTabsAndNoLeaks(t *testing.T) {
 				UpdatedAt: "2026-12-18T00:00:00Z",
 			},
 		})
-			settleBubble(env.Flush)
+		settleBubble(env.Flush)
 		env.Flush()
 
 		if dom.ByRole("dialog").Exists() {
@@ -559,7 +559,7 @@ func TestInteractiveDashboardFormDialogTabsAndNoLeaks(t *testing.T) {
 
 		// 4. Test UpdateTask (toggle status to done) and DeleteTask.
 		dom.ByTestID("toggle-t-4").Click()
-			settleBubble(env.Flush)
+		settleBubble(env.Flush)
 		if got := len(updateDef.Calls()); got != 1 {
 			t.Fatalf("expected 1 UpdateTask call, got %d", got)
 		}
@@ -573,7 +573,7 @@ func TestInteractiveDashboardFormDialogTabsAndNoLeaks(t *testing.T) {
 				UpdatedAt: "2026-12-18T00:01:00Z",
 			},
 		})
-			settleBubble(env.Flush)
+		settleBubble(env.Flush)
 		env.Flush()
 		if got := dom.ByTestID("kpi-done").Text(); got != "2" {
 			t.Fatalf("kpi-done after toggle = %q, want 2", got)
@@ -583,12 +583,12 @@ func TestInteractiveDashboardFormDialogTabsAndNoLeaks(t *testing.T) {
 		}
 
 		dom.ByTestID("delete-t-4").Click()
-			settleBubble(env.Flush)
+		settleBubble(env.Flush)
 		if got := len(deleteDef.Calls()); got != 1 {
 			t.Fatalf("expected 1 DeleteTask call, got %d", got)
 		}
 		deleteDef.Resolve(shared.DeleteTaskResponse{DeletedID: "t-4"})
-			settleBubble(env.Flush)
+		settleBubble(env.Flush)
 		env.Flush()
 		if got := dom.ByTestID("kpi-total").Text(); got != "3" {
 			t.Fatalf("kpi-total after delete = %q, want 3", got)

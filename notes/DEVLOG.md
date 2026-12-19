@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.4 — gofmt Fix in examples/11 Test (`2026-12-18`)
+
+- **Formatting (`examples/11-fullstack-crud-app/app_test.go`):** gofmt-only indentation fix of three `settleBubble(env.Flush)` lines carried in from cc/example-14.
+
+---
+
 ## v1.4.3 — Coverage Suites for rx/css/app/rpc/web/auth/validate Reconciled with Fixes; rpc and web/* Bug Fixes (`2026-12-18`)
 
 - **Coverage suites:** new `cover_*_test.go` and security/failure-path tests raising coverage for rx, css, css/tw, app, testkit, rpc (88.7%), virtual, flags, auth, validate and six web packages, reconciled with the earlier fix internals and with helpers prefixed `cover`.

@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.4] - 2026-12-18
+
+### Fixed
+- **Formatting (`examples/11-fullstack-crud-app/app_test.go`):** gofmt-only indentation fix of three `settleBubble(env.Flush)` lines carried in from cc/example-14.
+
 ## [1.4.3] - 2026-12-18
 
 ### Fixed
