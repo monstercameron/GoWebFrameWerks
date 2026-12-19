@@ -407,7 +407,7 @@ func TestUnitStaticServerIslandAndItemsThroughSSR(t *testing.T) {
 		if got != "ab" {
 			t.Fatalf("Fragment got %q, want %q", got, "ab")
 		}
-		if !strings.Contains(hc.RenderHTML(), "<title>Page</title>") {
+		if !strings.Contains(hc.RenderHTML(), "<title data-fw-head>Page</title>") {
 			t.Fatalf("Fragment head directive missing: %q", hc.RenderHTML())
 		}
 	})

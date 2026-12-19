@@ -244,7 +244,7 @@ func TestEndToEndServerStoreAuthAndCRUD(t *testing.T) {
 		t.Fatalf("auth GET / status = %d, want 200", dashResp.StatusCode)
 	}
 	for _, want := range []string{
-		"<title>Task Dashboard | TaskForge</title>",
+		"<title data-fw-head>Task Dashboard | TaskForge</title>",
 		"Signed in as Ada Lovelace (admin)",
 		"Audit streaming SSR hydration markers",
 		`role="tablist"`,

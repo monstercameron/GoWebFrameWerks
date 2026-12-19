@@ -163,7 +163,7 @@ func TestRenderNodeSSR(t *testing.T) {
 	if !strings.Contains(htmlOut, "checked") {
 		t.Errorf("expected checked attribute, got %s", htmlOut)
 	}
-	if strings.Contains(htmlOut, "<textarea><!--$") || strings.Contains(htmlOut, "<title><!--$") {
+	if strings.Contains(htmlOut, "<textarea><!--$") || strings.Contains(htmlOut, "<title data-fw-head><!--$") {
 		t.Errorf("RCDATA element must not contain hydration comments: %s", htmlOut)
 	}
 	if !strings.Contains(htmlOut, "<!--$") || !strings.Contains(htmlOut, ":K:a%3Eb-->") {
@@ -183,7 +183,7 @@ func TestRenderNodeSSR(t *testing.T) {
 	if !strings.Contains(cssOut, "--gap:12px") {
 		t.Errorf("expected DynamicCSSVarItem rule in sink CSS, got %s", cssOut)
 	}
-	if !strings.Contains(hc.RenderHTML(), "<title>Page Title</title>") {
+	if !strings.Contains(hc.RenderHTML(), "<title data-fw-head>Page Title</title>") {
 		t.Errorf("expected head collector to capture title, got %s", hc.RenderHTML())
 	}
 

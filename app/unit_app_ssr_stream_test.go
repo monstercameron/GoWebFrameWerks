@@ -363,7 +363,7 @@ func TestUnitAppSSRStreamOrderFlushAndTimeout(t *testing.T) {
 		if err := r.renderChunkNode(context.Background(), &b, frag, rx.Untracked()); !errors.Is(err, boom) {
 			t.Fatalf("renderChunkNode got err %v, want %v", err, boom)
 		}
-		if !strings.Contains(hc.RenderHTML(), "<title>Chunk Title</title>") {
+		if !strings.Contains(hc.RenderHTML(), "<title data-fw-head>Chunk Title</title>") {
 			t.Errorf("expected head directive collected in renderChunkNode, got %q", hc.RenderHTML())
 		}
 		if strings.Contains(b.String(), "must-not-render") {

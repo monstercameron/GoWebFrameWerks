@@ -76,7 +76,7 @@ func TestNewWithRouterSSRAndHandler(t *testing.T) {
 			for _, want := range []string{
 				`lang="es"`,
 				`data-fw-root="app"`,
-				`<title>Counter App</title>`,
+				`<title data-fw-head>Counter App</title>`,
 				`Counter`,
 				`Increment`,
 				`--accent:#111`,

@@ -424,7 +424,7 @@ func main() {
 		!strings.Contains(verifyBody, `id="app-shell"`) ||
 		!strings.Contains(verifyBody, `data-rows="`+strconv.Itoa(*rowsFlag)+`"`) ||
 		!strings.Contains(verifyBody, `<style`) ||
-		!strings.Contains(verifyBody, `<title>Production Fleet | GoWebFrameWerks Fleet</title>`) {
+		!strings.Contains(verifyBody, `<title data-fw-head>Production Fleet | GoWebFrameWerks Fleet</title>`) {
 		fmt.Fprintf(os.Stderr, "SSR verification failed: status=%d len=%d\n", verifyRec.Code, len(verifyBody))
 		os.Exit(1)
 	}

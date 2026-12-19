@@ -383,7 +383,7 @@ func (c *Collector) RenderHTML() string {
 	}
 	var b strings.Builder
 	if title := c.ResolvedTitle(); title != "" {
-		b.WriteString("<title>")
+		b.WriteString("<title data-fw-head>")
 		b.WriteString(html.EscapeString(title))
 		b.WriteString("</title>")
 	}

@@ -136,11 +136,15 @@ func RoundTripHydrateMismatch(t testing.TB, a *app.App, path string, mutateHTML 
 
 func extractHTMLTitle(htmlStr string) string {
 	lower := strings.ToLower(htmlStr)
-	start := strings.Index(lower, "<title>")
+	start := strings.Index(lower, "<title")
 	if start < 0 {
 		return ""
 	}
-	start += len("<title>")
+	gt := strings.IndexByte(lower[start:], '>')
+	if gt < 0 {
+		return ""
+	}
+	start += gt + 1
 	end := strings.Index(lower[start:], "</title>")
 	if end < 0 {
 		return ""

@@ -147,7 +147,7 @@ func TestConcurrentSSRLocaleIsolationBuffered(t *testing.T) {
 					return
 				}
 
-				wantTitle := "<title>" + html.EscapeString(tc.title) + "</title>"
+				wantTitle := "<title data-fw-head>" + html.EscapeString(tc.title) + "</title>"
 				wantTokens := []string{
 					wantTitle,
 					`<meta name="description" content="` + html.EscapeString(tc.desc) + `" data-fw-head>`,

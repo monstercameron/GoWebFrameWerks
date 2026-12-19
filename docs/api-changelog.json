@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.7",
+  "currentVersion": "1.6.8",
   "versions": [
     {
       "version": "1.0.0",
@@ -3658,6 +3658,16 @@
       "version": "1.6.7",
       "date": "2026-12-19",
       "summary": "fw dev: restarts keep serving the app, the fallback page can apply styles, and hot swap cancels the old instance timers. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.8",
+      "date": "2026-12-19",
+      "summary": "app/head: the page title is restored on client navigation (server marks page titles with data-fw-head); fw soak shows the browser stderr on failure. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

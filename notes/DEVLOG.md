@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.8 — Page Titles Follow Navigation; Linux Soak Test (`2026-12-19`)
+
+- **The first title fix only covered client rendering.** It captured "the shell title" from `document.title` at startup. On a server-rendered first load that is the first page's own title, so the stale title came back exactly in the common case. The fix that matters is on the server: marking page-owned titles lets the client tell them from a document's own title, the same move v1.5.12 made for `<meta>`. The bundle cost stayed at +2,459 bytes on Go 1.25.0 by dropping client-side preload and alternate links (about +5 KB more).
+- **A Linux-only failure with no message.** The soak cleanup test failed on the Linux runner with only `exit status 1`: `RunSoak` returned the bare exit error and left the driver's stderr in the result. The likely cause is the test's long temporary path pushing Chromium's socket paths over the Unix limit, which cannot be checked on this machine. Both the test and the product now use short temp names, and the error carries the stderr tail, so a repeat will say why.
+
+---
+
 ## v1.6.7 — `fw dev` Restarts and Hot Swaps Without Losing Styles (`2026-12-19`)
 
 - **One symptom, three causes.** "The page loses its CSS after a dev reload" came from: the hot swap reading a stale boot payload (v1.6.5); a request landing in the gap between stopping the old app server and the new one listening, which served a fallback page whose CSP blocked all inline styles; and, separately, a console error from the old Go instance's timers firing after exit. A manual refresh "fixed" the second because by then the new server was up.

@@ -36,7 +36,7 @@ func TestSSRHTTPStatusAndBody(t *testing.T) {
 			name:          "root_index_with_outer_layout",
 			path:          "/",
 			wantStatus:    http.StatusOK,
-			wantContains:  []string{`data-testid="outer-layout"`, `data-testid="home-page"`, "<title>Home</title>"},
+			wantContains:  []string{`data-testid="outer-layout"`, `data-testid="home-page"`, "<title data-fw-head>Home</title>"},
 			wantBootRoute: "/{$}",
 		},
 		{

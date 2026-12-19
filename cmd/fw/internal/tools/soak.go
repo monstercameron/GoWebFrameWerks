@@ -237,7 +237,10 @@ function profileRoot() {
 function launchChromiumOnce(binaryPath, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     // A fresh profile per attempt: reusing one races the previous browser's shutdown.
-    const userDataDir = fs.mkdtempSync(path.join(profileRoot(), "fw-soak-chrome-"));
+    // Chromium puts its SingletonSocket inside this directory, and Unix socket paths
+    // are limited to 108 bytes. The prefix is kept short so a long TMPDIR (macOS and CI
+    // runners often have one) still fits: the socket path is then TMPDIR + ~45 bytes.
+    const userDataDir = fs.mkdtempSync(path.join(profileRoot(), "chr-"));
     const isHeadlessShell = binaryPath.toLowerCase().includes("headless-shell");
     const args = [
       ...(isHeadlessShell ? [] : ["--headless=new"]),
@@ -1219,7 +1222,9 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 		}, depErr
 	}
 
-	tmpDir, err := os.MkdirTemp("", "fw-soak-*")
+	// The run root is also the parent of Chromium's user-data-dir, so its name is
+	// kept short: Unix socket paths are limited to 108 bytes (see the JS driver).
+	tmpDir, err := os.MkdirTemp("", "fws-*")
 	if err != nil {
 		return SoakResult{OK: false}, fmt.Errorf("create temp dir for soak script: %w", err)
 	}
@@ -1267,9 +1272,9 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 	if res, parseErr := ParseSoakResult(stdout.Bytes()); parseErr == nil {
 		if !res.OK {
 			if len(res.InvariantFailures) > 0 {
-				return res, fmt.Errorf("soak failed with %d invariant failure(s) and %d error(s)", len(res.InvariantFailures), len(res.Errors))
+				return res, withSoakStderr(fmt.Errorf("soak failed with %d invariant failure(s) and %d error(s)", len(res.InvariantFailures), len(res.Errors)), stderr.Bytes())
 			}
-			return res, fmt.Errorf("soak failed with %d error(s)", len(res.Errors))
+			return res, withSoakStderr(fmt.Errorf("soak failed with %d error(s)", len(res.Errors)), stderr.Bytes())
 		}
 		if runErr != nil {
 			res.OK = false
@@ -1283,7 +1288,7 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 				Severity: "error",
 				Message:  msg,
 			})
-			return res, runErr
+			return res, withSoakStderr(runErr, stderr.Bytes())
 		}
 		return res, nil
 	}
@@ -1310,7 +1315,38 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 	if runErr == nil {
 		runErr = errors.New(errMsg)
 	}
-	return res, runErr
+	// The driver printed no JSON summary, so its stderr (the Node stack and any
+	// Chromium launch failure) is the only explanation the caller can get.
+	return res, withSoakStderr(runErr, stderr.Bytes())
+}
+
+// soakStderrTailBytes bounds how much of the soak driver's stderr is quoted in
+// an error. The tail holds the Node stack and Chromium's own last message.
+const soakStderrTailBytes = 2 << 10
+
+// withSoakStderr wraps err (with %w, so errors.Is and errors.As still see the
+// exec.ExitError) with the tail of the driver's stderr. It returns err unchanged
+// when stderr is empty.
+func withSoakStderr(err error, stderr []byte) error {
+	tail := soakStderrTail(stderr)
+	if tail == "" {
+		return err
+	}
+	return fmt.Errorf("%w\nsoak driver stderr (last %d bytes):\n%s", err, soakStderrTailBytes, tail)
+}
+
+// soakStderrTail returns at most the last soakStderrTailBytes of stderr, trimmed.
+// When it cuts, it drops the partial first line so the tail starts on a line.
+func soakStderrTail(stderr []byte) string {
+	s := strings.TrimSpace(string(stderr))
+	if len(s) <= soakStderrTailBytes {
+		return s
+	}
+	s = s[len(s)-soakStderrTailBytes:]
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
 }
 
 // killSoakProcessTree stops a soak Node process and the Chromium processes it

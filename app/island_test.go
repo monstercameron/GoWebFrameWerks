@@ -241,7 +241,7 @@ func TestIslandFullDocumentSSRAndDiscovery(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		`<title>Islands Demo</title>`,
+		`<title data-fw-head>Islands Demo</title>`,
 		`<h1>Static SEO Headline</h1>`,
 		`<p>Zero Wasm hydration needed for this static article.</p>`,
 		`data-fw-island="counter"`,

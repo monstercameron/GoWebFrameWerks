@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.8] - 2026-12-19
+
+### Fixed
+- **Page title after client navigation (#21 APP-04):** navigating from a page that set a title to one that sets none kept the previous page's title. Server rendering now marks the title it writes from `head.Title`/`head.BindTitle` as `<title data-fw-head>`, like the `<meta>` elements it owns. The client takes the document's own title from an unmarked `<title>` (one written by a custom document), or none, and restores it when a titled page is left. Checked in a browser: titles follow client navigation and Back. The client still does not add `head.Preload`/`head.Alternate` links on navigation; that part did not fit the bundle budget. Server-rendered HTML changes: the page `<title>` element now carries `data-fw-head`.
+- **`fw soak` (#16):** when the browser driver exits with an error, the returned error now ends with the last 2 KB of its stderr, so the browser's own message is visible. Temporary profile and run directories use short names, so a long `TMPDIR` cannot push Chromium's socket paths past the 108-byte Unix limit. The profile-cleanup test uses a short temporary root; it failed on the Linux CI runner in v1.6.6 and v1.6.7.
+
+No exported API change.
+
 ## [1.6.7] - 2026-12-19
 
 ### Fixed

@@ -68,7 +68,7 @@ func TestDirectivesAndCollectorDeepestWins(t *testing.T) {
 
 	rendered := c.RenderHTML()
 	wants := []string{
-		`<title>Pricing | MyApp</title>`,
+		`<title data-fw-head>Pricing | MyApp</title>`,
 		`<meta name="description" content="Section desc" data-fw-head>`,
 		`<meta name="robots" content="index,follow" data-fw-head>`,
 		`<meta property="og:title" content="Pricing OG" data-fw-head>`,
@@ -123,7 +123,7 @@ func TestCanonicalSanitizationAndHTMLEscaping(t *testing.T) {
 	if strings.Contains(rendered, "<script>alert") {
 		t.Fatalf("RenderHTML() leaked unescaped script tag: %s", rendered)
 	}
-	if !strings.Contains(rendered, "<title>A &amp; B &lt;script&gt;</title>") {
+	if !strings.Contains(rendered, "<title data-fw-head>A &amp; B &lt;script&gt;</title>") {
 		t.Fatalf("title not escaped: %s", rendered)
 	}
 	if !strings.Contains(rendered, `name="x&#34;y" content="1 &amp; &#34;2&#34;"`) {

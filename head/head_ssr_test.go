@@ -41,7 +41,7 @@ func TestSSRPreloadAlternateAndRobots(t *testing.T) {
 	rendered := hc.RenderHTML()
 
 	wants := []string{
-		`<title>Getting Started | Docs</title>`,
+		`<title data-fw-head>Getting Started | Docs</title>`,
 		`<meta name="robots" content="noindex, nofollow" data-fw-head>`,
 		`<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin="anonymous" fetchpriority="high" data-fw-head>`,
 		`<link rel="preload" href="/hero.webp" as="image" fetchpriority="high" data-fw-head>`,

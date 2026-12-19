@@ -96,7 +96,7 @@ func TestHeadPerLocaleLayoutPageOverride(t *testing.T) {
 				t.Errorf("html dir got %q, want %q", gotDir, tc.dir)
 			}
 			wants := []string{
-				"<title>" + html.EscapeString(tc.title) + "</title>",
+				"<title data-fw-head>" + html.EscapeString(tc.title) + "</title>",
 				`<meta name="robots" content="index, follow" data-fw-head>`,
 				`<meta name="description" content="` + html.EscapeString(tc.desc) + `" data-fw-head>`,
 				`<meta property="og:title" content="` + html.EscapeString(tc.headline) + `" data-fw-head>`,

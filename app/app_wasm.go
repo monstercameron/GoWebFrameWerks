@@ -314,15 +314,29 @@ type headManager struct {
 	js       *jsGlobals
 	title    string
 	template string
+	// baseTitle is the shell's document title; a page without one gets it back.
+	baseTitle string
 }
 
 func newHeadManager(jg *jsGlobals) *headManager {
-	return &headManager{js: jg}
+	hm := &headManager{js: jg}
+	if jg != nil && !jsNil(jg.doc) {
+		// A <title> without data-fw-head was written by the document shell, so it
+		// is the base. Page-owned titles are rendered with the marker and removed
+		// on navigation; with none, the base is "".
+		if t := jg.doc.Call("querySelector", "title:not([data-fw-head])"); !jsNil(t) {
+			hm.baseTitle = t.Get("textContent").String()
+		}
+	}
+	return hm
 }
 
 func (hm *headManager) reset() {
 	if hm == nil {
 		return
+	}
+	if hm.title != "" && hm.js != nil && !jsNil(hm.js.doc) {
+		hm.js.doc.Set("title", hm.baseTitle)
 	}
 	hm.title = ""
 	hm.template = ""

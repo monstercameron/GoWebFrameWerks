@@ -36,7 +36,7 @@ func ExampleNew() {
 
 	fmt.Println(res.Status)
 	fmt.Println(strings.Contains(res.HTML, "<h1>Hello, Gopher!</h1>"))
-	fmt.Println(strings.Contains(res.HTML, "<title>Hello Gopher</title>"))
+	fmt.Println(strings.Contains(res.HTML, "<title data-fw-head>Hello Gopher</title>"))
 	// Output:
 	// 200
 	// true

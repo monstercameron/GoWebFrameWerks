@@ -56,7 +56,7 @@ func TestMissingKeyFallbackChainInSSR(t *testing.T) {
 	}
 
 	wants := []string{
-		`<title>Tableau CA</title>`,
+		`<title data-fw-head>Tableau CA</title>`,
 		`<meta name="description" content="EN_ONLY_BASE" data-fw-head>`,
 		`<p id="exact">FRCA_ALLO Lin</p>`,
 		`<p id="region-to-lang">FR_SHARED</p>`,
@@ -148,7 +148,7 @@ func TestLazyCatalogLoadFailureAndSSRGracefulFallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RenderToString(/xx/lazy) error = %v", err)
 		}
-		if !strings.Contains(resXX.HTML, "<title>EN_HOME</title>") || !strings.Contains(resXX.HTML, "EN_WELCOME") {
+		if !strings.Contains(resXX.HTML, "<title data-fw-head>EN_HOME</title>") || !strings.Contains(resXX.HTML, "EN_WELCOME") {
 			t.Errorf("expected fallback EN content for unregistered locale, got: %s", resXX.HTML)
 		}
 
@@ -170,7 +170,7 @@ func TestLazyCatalogLoadFailureAndSSRGracefulFallback(t *testing.T) {
 		if strings.Contains(resAR.HTML, "secret-backend-boom") {
 			t.Errorf("internal loader error leaked into SSR HTML: %s", resAR.HTML)
 		}
-		if !strings.Contains(resAR.HTML, "<title>AR_HOME</title>") || !strings.Contains(resAR.HTML, "AR_WELCOME") {
+		if !strings.Contains(resAR.HTML, "<title data-fw-head>AR_HOME</title>") || !strings.Contains(resAR.HTML, "AR_WELCOME") {
 			t.Errorf("expected AR content after recovery, got: %s", resAR.HTML)
 		}
 		env.AssertNoLeaks()

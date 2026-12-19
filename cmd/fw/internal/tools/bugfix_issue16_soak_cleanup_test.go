@@ -38,7 +38,14 @@ func TestBugfixIssue16SoakLeavesNoProfiles(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			// t.TempDir() embeds the test and subtest names, which can push Chromium's
+			// SingletonSocket path past the 108-byte Unix socket limit on Linux. A short
+			// root keeps the check about leftovers, not about path length.
+			root, err := os.MkdirTemp("", "fs")
+			if err != nil {
+				t.Fatalf("create short temp root: %v", err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(root) })
 			t.Setenv("TMPDIR", root)
 			t.Setenv("TMP", root)
 			t.Setenv("TEMP", root)

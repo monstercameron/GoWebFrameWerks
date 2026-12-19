@@ -142,7 +142,7 @@ func TestUnitAppSSRDeterminismAndParallelIsolation(t *testing.T) {
 			}
 			for _, want := range []string{
 				`<html lang="` + locale + `"`,
-				`<title>Item ` + id + `</title>`,
+				`<title data-fw-head>Item ` + id + `</title>`,
 				`payload-` + id,
 				`drawer-` + id,
 				`content="rid-` + id + `"`,

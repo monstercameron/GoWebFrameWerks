@@ -205,7 +205,7 @@ func TestHeadMetadataPropertiesAndBounds(t *testing.T) {
 		c.Add(head.TitleTemplate("%s | <App>").(view.HeadDirective))
 		c.Add(head.Title("A & B").(view.HeadDirective))
 		got := c.RenderHTML()
-		want := "<title>A &amp; B | &lt;App&gt;</title>"
+		want := "<title data-fw-head>A &amp; B | &lt;App&gt;</title>"
 		if got != want {
 			t.Errorf("RenderHTML() got %q, want %q", got, want)
 		}
