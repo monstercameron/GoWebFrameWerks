@@ -383,7 +383,6 @@ func TestCoverScrollControllerAndListLifecycle(t *testing.T) {
 	})
 
 	t.Run("fixed list offsetForIndex when list is empty", func(t *testing.T) {
-		t.Skip("BUG: fixed-height offsetForIndex returns index*itemHeight instead of 0 when list is empty (virtual/virtual.go:348)")
 		list := rx.NewKeyedList([]int{}, func(v int) int { return v })
 		st := newListState(context.Background(), list, Options{
 			ItemHeight:     40,

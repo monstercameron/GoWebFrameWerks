@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.4",
+  "currentVersion": "1.4.5",
   "versions": [
     {
       "version": "1.0.0",
@@ -1251,6 +1251,16 @@
       "version": "1.4.4",
       "date": "2026-12-18",
       "summary": "Formatting-only gofmt fix in examples/11-fullstack-crud-app/app_test.go. No code change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.5",
+      "date": "2026-12-18",
+      "summary": "tests: 25 core unit, allocation, fuzz and integration suites; 78 of 89 BUG markers un-skipped now that the fixes landed in v1.3.1-v1.4.3; docs/error-codes.md FW-TW-INVALID-TOKEN row sorted. No product code change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

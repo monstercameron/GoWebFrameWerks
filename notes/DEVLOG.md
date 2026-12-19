@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.5 — Core Test Suites Landed, Bug Markers Un-Skipped, error-codes Sort Fix (`2026-12-18`)
+
+- **Core suites:** 25 core unit, allocation, fuzz and integration test suites brought onto the release line (rx, h, css, sanitize, app SSR/server/runtime/wasm, wasm parity, alloc guards, SSR/hydration fuzz, render modes, router, i18n/head, lists, rpc+SSR), including `tests/integration/*` and 95 runnable godoc examples.
+- **Bug markers:** 78 of the 89 BUG markers these suites carried are un-skipped and passing because the fixes landed in v1.3.1-v1.4.3; the remaining 11 stay skipped and are tagged with their tracking issue (`BUG(#9)` x1, `BUG(#13)` x2, `BUG(#14)` x8).
+- **sanitize tests:** forbidden-container expectations rewritten as a table matching browser raw-text parsing.
+- **Docs and test robustness:** `docs/error-codes.md` `FW-TW-INVALID-TOKEN` row moved to its sorted position; the scale-demo GC timing test retries so coarse clocks do not read 0 ms.
+- **Changelog cleanup:** removed the `Unreleased` blocks from CHANGELOG.md and notes/DEVLOG.md; the `rx.Transition` semantics note is folded into the v1.3.2 entries. The DEVLOG skeleton items for the islands module path fix and line-ending pinning describe branches (`fix/islands-module-path`, `chore/gitattributes-lf`) that are not on this release line and were dropped.
+
+---
+
 ## v1.4.4 — gofmt Fix in examples/11 Test (`2026-12-18`)
 
 - **Formatting (`examples/11-fullstack-crud-app/app_test.go`):** gofmt-only indentation fix of three `settleBubble(env.Flush)` lines carried in from cc/example-14.
@@ -165,6 +175,7 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 - **Transition lost update (`rx/transition.go`):** `rx.Transition` callbacks are now queued in FIFO batch order without dropping updates.
 - **Tests (`rx/transition_test.go`, `rx/transition_synctest_test.go`, `rx/transition_bench_test.go`):** converted the remaining sleep-based Transition tests to `testing/synctest` and added a Transition benchmark.
+- **Semantics:** every queued `rx.Transition` callback runs in order inside one `rx.Batch` on the next tick; only `rx.TransitionCancellable` supersedes earlier calls via `stale()`; transitions are not time-sliced (offload CPU-heavy work to `parallel` or `web/scheduler`).
 
 ---
 
@@ -172,19 +183,6 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 - **Signal lost-wakeup race (`rx/signal.go`, `rx/runtime.go`, `rx/selector.go`):** eliminated the lost-wakeup race where a concurrent `Set` during a tracked `Signal.Get` subscription could be missed; covered by `rx/lost_wakeup_test.go` and the formal model test `formal/rxmodel/concurrent_subscribe_test.go`.
 - **Memo, action, batch, controller and lens defects (`rx/signal.go`, `rx/runtime.go`, `rx/async.go`, `rx/async_memo.go`, `rx/autosave.go`, `rx/command_history.go`, `rx/controller.go`, `rx/history.go`, `rx/reconcile.go`, `rx/store.go`, `rx/timers.go`, `rx/lock_native.go`, `rx/lock_wasm.go`):** fixed memo panic/depth/cutoff/owner-context handling, action error and lock handling, batch, controller and lens defects; regression tests in `rx/defects_regression_test.go`.
-
----
-
-## Unreleased — notes carried from cc/example-14 (largely superseded by the v1.3.1-v1.4.1 entries above)
-
-- **Islands module path fix:**
-- **Transition lost update:**
-- **Auto-mode bridge and island mounting:**
-- **CSP inline style bindings:**
-- **DerivedList sort and batch-merge performance:**
-- **Test-harness atomic commit:**
-- **Line endings:**
-- **Coverage:**
 
 ---
 

@@ -267,16 +267,20 @@ func TestTelemetryAccumulatorTracksFrameDropsAndGCWall(t *testing.T) {
 }
 
 func TestMeasureGCWallMsReportsRealDuration(t *testing.T) {
-	// Allocate temporary heap objects so runtime.GC() performs real sweep/mark work.
-	tmp := make([][]byte, 2048)
-	for i := range tmp {
-		tmp[i] = make([]byte, 256)
+	// A single runtime.GC() can finish inside the OS clock resolution (Windows
+	// time.Now is coarse), which reads as 0 ms. Allocate fresh garbage before each
+	// collection and require at least one measurement to register a real duration.
+	var best float64
+	for attempt := 0; attempt < 10 && best <= 0; attempt++ {
+		tmp := make([][]byte, 2048)
+		for i := range tmp {
+			tmp[i] = make([]byte, 256)
+		}
+		tmp = nil
+		best = max(best, measureGCWallMs())
 	}
-	tmp = nil
-
-	ms := measureGCWallMs()
-	if ms <= 0 {
-		t.Fatalf("measureGCWallMs() = %v, want > 0", ms)
+	if best <= 0 {
+		t.Fatalf("measureGCWallMs() = %v over 10 attempts, want > 0", best)
 	}
 }
 

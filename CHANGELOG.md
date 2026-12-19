@@ -6,12 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased]
+## [1.4.5] - 2026-12-18
 
 ### Fixed
-- **`rx.Transition` lost-update behaviour fix (`fix/transition-lost-update`):** Plain `rx.Transition` no longer drops an earlier queued callback (in tagged `v1.3.0`, a newer `rx.Transition` superseded and dropped earlier queued callbacks). Every queued `rx.Transition` callback now runs, in order, inside one `rx.Batch` on the next tick. Only `rx.TransitionCancellable` supersedes earlier calls (via its `stale()` function). Transitions are still not time-sliced; offload CPU-heavy work to `parallel` or chunk with `web/scheduler`.
-
----
+- **Core suites:** 25 core unit, allocation, fuzz and integration test suites brought onto the release line (rx, h, css, sanitize, app SSR/server/runtime/wasm, wasm parity, alloc guards, SSR/hydration fuzz, render modes, router, i18n/head, lists, rpc+SSR), including `tests/integration/*` and 95 runnable godoc examples.
+- **Bug markers:** 78 of the 89 BUG markers these suites carried are un-skipped and passing because the fixes landed in v1.3.1-v1.4.3; the remaining 11 stay skipped and are tagged with their tracking issue (`BUG(#9)` x1, `BUG(#13)` x2, `BUG(#14)` x8).
+- **sanitize tests:** forbidden-container expectations rewritten as a table matching browser raw-text parsing.
+- **Docs and test robustness:** `docs/error-codes.md` `FW-TW-INVALID-TOKEN` row moved to its sorted position; the scale-demo GC timing test retries so coarse clocks do not read 0 ms.
+- **Changelog cleanup:** removed the `Unreleased` blocks from CHANGELOG.md and notes/DEVLOG.md; the `rx.Transition` semantics note is folded into the v1.3.2 entries. The DEVLOG skeleton items for the islands module path fix and line-ending pinning describe branches (`fix/islands-module-path`, `chore/gitattributes-lf`) that are not on this release line and were dropped.
 
 ## [1.4.4] - 2026-12-18
 
@@ -156,6 +158,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 - **Transition lost update (`rx/transition.go`):** `rx.Transition` callbacks are now queued in FIFO batch order without dropping updates.
 - **Tests (`rx/transition_test.go`, `rx/transition_synctest_test.go`, `rx/transition_bench_test.go`):** converted the remaining sleep-based Transition tests to `testing/synctest` and added a Transition benchmark.
+- **`rx.Transition` semantics (`rx/transition.go`):** in tagged `v1.3.0` a newer `rx.Transition` superseded and dropped earlier queued callbacks. Now every queued `rx.Transition` callback runs, in order, inside one `rx.Batch` on the next tick; only `rx.TransitionCancellable` supersedes earlier calls (via its `stale()` function). Transitions are still not time-sliced: offload CPU-heavy work to `parallel` or chunk it with `web/scheduler`.
 
 ## [1.3.1] - 2026-12-18
 

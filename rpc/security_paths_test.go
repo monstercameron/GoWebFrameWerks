@@ -895,7 +895,6 @@ func TestServerNativeMiddlewareOrderHeadersAndEdgePaths(t *testing.T) {
 		assertErrCode(t, emptySW.SendWithID("1", "x"), errcode.RPCInternal)
 
 		t.Run("nil StreamWriter.SendWithID returns coded error", func(t *testing.T) {
-			t.Skip("BUG: StreamWriter.SendWithID dereferences w.session when receiver w is nil (server_native.go:71-72)")
 			var nilSW *StreamWriter[any]
 			assertErrCode(t, nilSW.SendWithID("1", "x"), errcode.RPCInternal)
 		})
