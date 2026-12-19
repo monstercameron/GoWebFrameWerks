@@ -322,38 +322,11 @@ func ReducedMotion(rules ...Rule) Rule {
 // AttrSel applies rules when the element matches the attribute selector expr
 // (e.g. `data-state="open"` or `[aria-expanded="true"]`).
 func AttrSel(attrExpr string, rules ...Rule) Rule {
-	if err := validateSelectorOrQuery(attrExpr); err != nil {
+	sel, err := normalizeAttrSel(attrExpr)
+	if err != nil {
 		panic(errcode.New(errcode.SecRawCSSEscape, err.Error(), err))
 	}
-	if hasUnquotedComma(attrExpr) {
-		panic(errcode.New(errcode.SecRawCSSEscape, "css attribute selector must not contain ','", nil))
-	}
-	sel := attrExpr
-	if sel[0] != '[' {
-		sel = "[" + sel + "]"
-	}
 	return variantRule{suffix: sel, rules: rules}
-}
-
-func hasUnquotedComma(s string) bool {
-	var inSingle, inDouble bool
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			}
-		case ',':
-			if !inSingle && !inDouble {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // Media applies rules inside an @media query block.
