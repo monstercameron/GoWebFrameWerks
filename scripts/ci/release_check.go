@@ -25,6 +25,9 @@ var (
 	scaffoldModVerConstRE   = regexp.MustCompile(`FrameworkModuleVersion\s*=\s*"v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"`)
 	scaffoldRequireModVerRE = regexp.MustCompile(`github\.com/monstercameron/GoWebFrameWerks(?:\s+|@)v(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)`)
 	scaffoldOutdatedV0RefRE = regexp.MustCompile(`GoWebFrameWerks(?:\s+|@)v(0\.[0-9A-Za-z.-]+)`)
+	siteVersionConstRE      = regexp.MustCompile(`(?m)^\s*siteVersion\s*=\s*"([^"]*)"`)
+	siteReleaseNotesConstRE = regexp.MustCompile(`(?m)^\s*siteReleaseNotesFor\s*=\s*"([^"]*)"`)
+	siteStaticVersionRE     = regexp.MustCompile(`(?:GoWebFrameWerks |class="fw-boot-ver">|buildHash = ")(\d+\.\d+(?:\.\d+)?)`)
 )
 
 type apiChangelogDoc struct {
@@ -106,6 +109,13 @@ func runReleaseChecks(rootDir string, stdout io.Writer) []string {
 		failures = append(failures, scaffoldFailures...)
 	} else {
 		fmt.Fprintf(stdout, "scaffold: cmd/fw/internal/tools/scaffold*.go synced to v%s\n", ver)
+	}
+
+	// 7. site/ (the GitHub Pages app) must document the MAJOR.MINOR line of VERSION.
+	if siteFailures := checkSiteVersionSync(rootDir, majorMinor); len(siteFailures) > 0 {
+		failures = append(failures, siteFailures...)
+	} else {
+		fmt.Fprintf(stdout, "site: GitHub Pages app, release notes and static boot files state release line %s\n", majorMinor)
 	}
 
 	return failures
@@ -339,4 +349,66 @@ func checkScaffoldVersionSync(rootDir, version string) []string {
 		failures = append(failures, fmt.Sprintf("cmd/fw/internal/tools/scaffold*.go: missing FrameworkModuleVersion or require github.com/monstercameron/GoWebFrameWerks v%s", version))
 	}
 	return failures
+}
+
+// checkSiteVersionSync verifies that the GitHub Pages app under site/ documents
+// the MAJOR.MINOR release line of VERSION. It is what forces the site to be
+// brought up to date on every MAJOR and MINOR bump: site/release.go must name
+// the line twice (siteVersion for the displayed version, siteReleaseNotesFor
+// for the release notes written for that line), and the static boot files must
+// not state another line. A PATCH bump changes none of these.
+func checkSiteVersionSync(rootDir, majorMinor string) []string {
+	const releaseFile = "site/release.go"
+	raw, err := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(releaseFile)))
+	if err != nil {
+		return []string{fmt.Sprintf("%s: read failed: %v (the GitHub Pages site must declare siteVersion and siteReleaseNotesFor)", releaseFile, err)}
+	}
+
+	var failures []string
+	consts := []struct {
+		name string
+		re   *regexp.Regexp
+		fix  string
+	}{
+		{"siteVersion", siteVersionConstRE, "update the site for the new release line: API names in the demos and reference pages, version strings in site/static, then this constant"},
+		{"siteReleaseNotesFor", siteReleaseNotesConstRE, "rewrite releaseSummary and releaseChanges for the new release line, then this constant"},
+	}
+	for _, c := range consts {
+		m := c.re.FindSubmatch(raw)
+		if m == nil {
+			failures = append(failures, fmt.Sprintf("%s: constant %s not found", releaseFile, c.name))
+			continue
+		}
+		if got := string(m[1]); !sameReleaseLine(got, majorMinor) {
+			failures = append(failures, fmt.Sprintf("%s: %s drift (found %q, want release line %s): %s", releaseFile, c.name, got, majorMinor, c.fix))
+		}
+	}
+
+	anchors := 0
+	for _, name := range []string{"index.html", "boot.css", "boot.js"} {
+		rel := "site/static/" + name
+		static, readErr := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(rel)))
+		if readErr != nil {
+			failures = append(failures, fmt.Sprintf("%s: read failed: %v", rel, readErr))
+			continue
+		}
+		for idx, line := range strings.Split(string(static), "\n") {
+			for _, m := range siteStaticVersionRE.FindAllStringSubmatch(line, -1) {
+				anchors++
+				if !sameReleaseLine(m[1], majorMinor) {
+					failures = append(failures, fmt.Sprintf("%s:%d site version drift (found %s, want release line %s)", rel, idx+1, m[1], majorMinor))
+				}
+			}
+		}
+	}
+	if anchors == 0 && len(failures) == 0 {
+		failures = append(failures, "site/static: no version string found in index.html, boot.css or boot.js")
+	}
+	return failures
+}
+
+// sameReleaseLine reports whether got names the release line majorMinor, either
+// as MAJOR.MINOR or as a full version on that line.
+func sameReleaseLine(got, majorMinor string) bool {
+	return got == majorMinor || strings.HasPrefix(got, majorMinor+".")
 }

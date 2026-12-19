@@ -18,14 +18,13 @@ import (
 )
 
 const (
-	siteVersion     = "1.3.0"
 	repoURL         = "https://github.com/monstercameron/GoWebFrameWerks"
 	docsURL         = "https://github.com/monstercameron/GoWebFrameWerks/tree/main/docs"
 	scaleURL        = "./scale/"
 	scaleWasmURL    = "./scale/scale.wasm"
 	scaleHandoffKey = "fw:handoff:./scale/"
 	themeStorageKey = "gwf.theme"
-	installCmd      = "go get github.com/monstercameron/GoWebFrameWerks@v1.3.0"
+	installCmd      = "go get github.com/monstercameron/GoWebFrameWerks@latest"
 )
 
 var sitePoolKey = rx.NewKey[*parallel.Pool]()

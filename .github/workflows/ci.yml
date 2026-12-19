@@ -55,6 +55,9 @@ jobs:
       - name: Verify Tier-1 frozen API surface (apidiff)
         run: go run ./scripts/ci apidiff
 
+      - name: Verify release files and the GitHub Pages site match VERSION
+        run: go run ./scripts/ci release-check
+
   govulncheck:
     name: Vulnerability Check (govulncheck)
     runs-on: ubuntu-latest

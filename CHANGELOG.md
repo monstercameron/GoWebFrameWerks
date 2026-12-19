@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.2] - 2026-12-19
+
+### Fixed
+- **`fw doclint` (`cmd/fw/internal/tools/doclint.go`):** the rule ids of `fw update` (`FW-UPDATE-*`) are no longer reported as error codes missing from `internal/errcode`. They are rule ids of the CLI, like `FW-VET-*`, `FW-DOC-*` and `FW-TEST-*`, which were already skipped. The v1.6.0 changelog and migration guide name `FW-UPDATE-V16-NAMES` and `FW-UPDATE-KEYEDLIST`, which made the "Hygiene and Lint" CI job fail on v1.6.0 and v1.6.1. Regression test: `cmd/fw/internal/tools/bugfix_doclint_rule_ids_test.go`.
+- **Docs (`README.md`, `llms.txt`):** the v1.6.1 version bump also rewrote five historical mentions of v1.6.0 ("Removed in v1.6.0", the rename tables, the one-time breaking exception). They say v1.6.0 again.
+- **`llms.txt`:** the "One Canonical Name Per Concept" section no longer calls the table "canonical v1.3.0" or says that deprecated aliases keep working through v1.x; v1.6.0 removed them. The keyed-list row lists `Get(t, k)`, `Peek(k)` and `At(t, i)` and moves `GetKey` and `PeekKey` to the removed column.
+
+- **GitHub Pages site (`site/`):** the site still presented itself as 1.3.0 (title, header, boot screen, build hash) and its install command pinned `@v1.3.0`. It now names the 1.6 release line, installs `@latest`, and has a "What changed in 1.6" section on the home page with links to the naming rules, the migration guide and the changelog. The section titled "New in 1.3.0" is now "Added in 1.3.0".
+
+### Added
+- **`release-check` covers the site (`scripts/ci/release_check.go`, `AGENTS.md` section 6):** a MAJOR or MINOR bump must update the GitHub Pages site in the same commit. `site/release.go` names the release line twice (`siteVersion` for what the site shows, `siteReleaseNotesFor` for the release notes written for it), and `go run ./scripts/ci release-check` fails when either constant or a version string in `site/static` names another line. The check now runs in the CI "Hygiene and Lint" job and in the release workflow; before this it ran only by hand. PATCH bumps need no site change.
+
+No exported API change.
+
 ## [1.6.1] - 2026-12-19
 
 ### Fixed

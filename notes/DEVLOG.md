@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.2 — Docs Lint Accepts Update Rule Ids; Version Mentions and `llms.txt` Corrected (`2026-12-19`)
+
+- **CI was red on v1.6.0 and v1.6.1.** `fw doclint` checks every `FW-*` token in the Markdown files against `internal/errcode` and skips the CLI's own rule families by prefix. `FW-UPDATE-*` was missing from that skip list and had never appeared in a linted document until the v1.6.0 changelog and migration guide named two update rules. The local release gate ran `fw vet` through the test suite but never ran `fw doclint`, so nothing caught it before the push; the gate script now runs both.
+- **A release-script mistake, corrected.** The v1.6.1 bump replaced every `v1.6.0` string in `README.md` and `llms.txt`, including five that describe what v1.6.0 did. The bump now replaces only the current-version lines and asserts how many it expects to find.
+- **The GitHub Pages site had been telling visitors it was 1.3.0 for three minor releases.** Nothing tied the site to `VERSION`: the v1.6.0 documentation pass rewrote its API examples but nobody was asked to change the version, the install command (`@v1.3.0`) or the "New in" section, and `release-check` ran only by hand and never looked at `site/`. The fix is a rule plus a check. The site declares its release line in `site/release.go`, once for the displayed version and once for the release notes, and `release-check` (now in CI and in the release workflow) fails a MAJOR or MINOR bump that leaves either behind. The two constants cannot prove the prose was rewritten, so `AGENTS.md` section 6 spells out what has to be done before they may change. The new home-page section costs 9,379 B of the site bundle (12,573,080 B against a 12,582,912 B budget), which leaves under 10 KB of headroom.
+- **`llms.txt` contradicted the release.** A report from porting an application to v1.6.0 pointed out that the section agents read first still said "canonical v1.3.0" and promised that deprecated aliases keep working. Both statements are gone.
+
+---
+
 ## v1.6.1 — Timers and Microtasks No Longer Grow the Owner Cleanup List (GitHub #27 RX-04, RX2-07) (`2026-12-19`)
 
 - **Bug:** every `rx.After`, `rx.Every` and armed `rx.NewDebouncer` appended a cancel closure to its owner's cleanup list and never removed it, and `rx.ScheduleMicrotask` and `rx.AfterCommit` re-registered a cancel on every drain or commit. A long-lived owner that polls or debounces therefore leaked one closure per timer or per turn until it was disposed.

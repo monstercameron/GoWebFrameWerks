@@ -137,6 +137,7 @@ github.com/monstercameron/GoWebFrameWerks/
    - `go vet ./...`
    - `go test -count=1 ./...` (and `go test -race -count=1 ./...` on race-supported platforms; on `windows/arm64` use `-count=1` + `testing/synctest` + `pprof.Lookup("goroutineleak")`)
    - `GOOS=js GOARCH=wasm go vet ./...` and `GOOS=js GOARCH=wasm go build ./...`
+   - `go run ./scripts/ci release-check` (version strings, error-code registry, scaffolds and the GitHub Pages site against `VERSION`), plus `fw vet` and `fw doclint` built from `cmd/fw`.
    - Verify zero banned imports (`reflect`, `net/http`, `fmt`, `regexp`) in core Wasm packages.
 2. **Test Quality Standards (Google Go Testing Best Practices):**
    - Prefer **table-driven tests** with descriptive subtest names (`t.Run(tc.name, ...)`).
@@ -166,6 +167,11 @@ github.com/monstercameron/GoWebFrameWerks/
    - **Single Source of Truth:** [VERSION](./VERSION) holds the exact current SemVer string (no leading `v` in file; Git tags use `v<VERSION>`). `cmd/fw` embeds/reads this version cleanly.
 2. **Engineering Devlog ([DEVLOG.md](./notes/DEVLOG.md)):**
    - Record interesting engineering work chronologically under the active SemVer heading: architectural trade-offs, subtle bugs caught by fuzzing/Wasm tests, benchmark findings, and optimization wins with hard numbers.
+3. **Every MAJOR and MINOR Bump MUST Update the GitHub Pages Site (Mandatory Rule):**
+   - The site under `site/` (deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main`) documents exactly one `MAJOR.MINOR` release line, and that line MUST be the one in [VERSION](./VERSION). A commit that bumps `MAJOR` or `MINOR` MUST, in the same commit, bring the site up to date. `PATCH` bumps need no site change.
+   - **What "up to date" means:** (a) every demo, code sample and reference table on the site uses the API of the new release, with no removed or renamed symbol left in visible text; (b) `releaseSummary` and `releaseChanges` in `site/release.go` are rewritten to say what changed in the new line and how to move an application to it, with links to the migration guide and changelog; (c) the version strings in `site/static/index.html`, `site/static/boot.css` and `site/static/boot.js` name the new line; (d) only then are `siteVersion` and `siteReleaseNotesFor` in `site/release.go` set to the new `MAJOR.MINOR`. Never change the two constants without doing (a) to (c): they are the statement that the work was done.
+   - **Enforced:** `go run ./scripts/ci release-check` fails when either constant or any static version string names another release line. It runs in the `Hygiene and Lint` job of CI and in the release workflow, so a `MAJOR` or `MINOR` bump with a stale site turns `main` red. Never weaken or skip this check to land a release.
+   - Coding agents are otherwise forbidden from editing `site/`; the agent or person who cuts a `MAJOR` or `MINOR` release owns this update, and the site's production bundle MUST stay inside its `size-report` budget.
 
 ---
 
@@ -184,7 +190,7 @@ github.com/monstercameron/GoWebFrameWerks/
    - Strictly obey the one-way dependency DAG in [spec.md](./spec.md) §2.2. Never introduce circular dependencies or work around them with globals or `reflect`.
 4. **Dead-Code & Artifact Sync Discipline:**
    - Delete unused helpers, stale stubs, and dead branches immediately; never leave commented-out code blocks.
-   - Keep single-source artifacts synchronized: changes to `internal/errcode` MUST update `docs/error-codes.md`; public API or feature additions MUST align with `spec.md`, `VERSION`, and `DEVLOG.md`.
+   - Keep single-source artifacts synchronized: changes to `internal/errcode` MUST update `docs/error-codes.md`; public API or feature additions MUST align with `spec.md`, `VERSION`, and `DEVLOG.md`; a `MAJOR` or `MINOR` bump MUST update the GitHub Pages site (`site/`, see section 6).
    - Never commit secrets, bearer tokens, cookies, or local credentials anywhere in source, fixtures, or docs.
 5. **Pre-Handoff Verification Gate:**
    - Before marking any task complete, confirm: `gofmt -l` is empty, `go vet` passes on native and `GOOS=js GOARCH=wasm`, tests pass with target coverage (`>= 85%` core, `>= 95%` security/parsers), and `go list -deps` contains zero banned Wasm imports.

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,6 +51,122 @@ const docRef = "docs/error-codes.md#fw-build-type"
 const FrameworkModuleVersion = "v`+version+`"
 const starterGoMod = "require github.com/monstercameron/GoWebFrameWerks v`+version+`"
 `)
+	line := version[:strings.LastIndex(version, ".")]
+	seedSiteRelease(t, dir, line, line)
+}
+
+// seedSiteRelease writes the GitHub Pages site files that release-check reads.
+func seedSiteRelease(t *testing.T, dir, siteVersion, notesFor string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(dir, "site", "release.go"), `package main
+
+const (
+	siteVersion         = "`+siteVersion+`"
+	siteReleaseNotesFor = "`+notesFor+`"
+)
+`)
+	writeTestFile(t, filepath.Join(dir, "site", "static", "index.html"), `<title>GoWebFrameWerks `+siteVersion+` - web apps in pure Go</title>
+<span class="fw-boot-ver">`+siteVersion+`</span>
+`)
+	writeTestFile(t, filepath.Join(dir, "site", "static", "boot.css"), "/* GoWebFrameWerks "+siteVersion+" site */\n")
+	writeTestFile(t, filepath.Join(dir, "site", "static", "boot.js"), `const buildHash = "`+siteVersion+`";`+"\n")
+}
+
+// TestReleaseCheckSiteVersion covers the rule that the GitHub Pages site must
+// document the MAJOR.MINOR release line of VERSION.
+func TestReleaseCheckSiteVersion(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		mutate  func(t *testing.T, dir string)
+		wantErr string
+	}{
+		{name: "site on the release line", version: "1.6.2"},
+		{name: "patch bump needs no site change", version: "1.6.9"},
+		{
+			name:    "full version on the release line is accepted",
+			version: "1.6.2",
+			mutate:  func(t *testing.T, dir string) { seedSiteRelease(t, dir, "1.6.2", "1.6") },
+		},
+		{
+			name:    "minor bump with a stale site version",
+			version: "1.7.0",
+			mutate:  func(t *testing.T, dir string) { seedSiteRelease(t, dir, "1.6", "1.7") },
+			wantErr: "siteVersion drift",
+		},
+		{
+			name:    "minor bump with stale release notes",
+			version: "1.7.0",
+			mutate:  func(t *testing.T, dir string) { seedSiteRelease(t, dir, "1.7", "1.6") },
+			wantErr: "siteReleaseNotesFor drift",
+		},
+		{
+			name:    "major bump with a stale site",
+			version: "2.0.0",
+			mutate:  func(t *testing.T, dir string) { seedSiteRelease(t, dir, "1.9", "1.9") },
+			wantErr: "want release line 2.0",
+		},
+		{
+			name:    "a longer minor number is not the same line",
+			version: "1.1.0",
+			mutate:  func(t *testing.T, dir string) { seedSiteRelease(t, dir, "1.10", "1.10") },
+			wantErr: "siteVersion drift",
+		},
+		{
+			name:    "stale static title",
+			version: "1.6.2",
+			mutate: func(t *testing.T, dir string) {
+				writeTestFile(t, filepath.Join(dir, "site", "static", "index.html"), "<title>GoWebFrameWerks 1.3.0</title>\n")
+			},
+			wantErr: "site/static/index.html:1 site version drift",
+		},
+		{
+			name:    "stale boot script build hash",
+			version: "1.6.2",
+			mutate: func(t *testing.T, dir string) {
+				writeTestFile(t, filepath.Join(dir, "site", "static", "boot.js"), "const buildHash = \"1.3.0\";\n")
+			},
+			wantErr: "site/static/boot.js:1 site version drift",
+		},
+		{
+			name:    "release file missing",
+			version: "1.6.2",
+			mutate: func(t *testing.T, dir string) {
+				if err := os.Remove(filepath.Join(dir, "site", "release.go")); err != nil {
+					t.Fatalf("remove: %v", err)
+				}
+			},
+			wantErr: "site/release.go: read failed",
+		},
+		{
+			name:    "constant missing",
+			version: "1.6.2",
+			mutate: func(t *testing.T, dir string) {
+				writeTestFile(t, filepath.Join(dir, "site", "release.go"), "package main\n\nconst siteVersion = \"1.6\"\n")
+			},
+			wantErr: "constant siteReleaseNotesFor not found",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			seedValidReleaseRepo(t, dir, tc.version)
+			if tc.mutate != nil {
+				tc.mutate(t, dir)
+			}
+			var out bytes.Buffer
+			err := runReleaseCheckTo([]string{"--root=" + dir}, &out)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("release-check: got error %v, want none\n%s", err, out.String())
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("release-check: got error %v, want one containing %q", err, tc.wantErr)
+			}
+		})
+	}
 }
 
 func TestRunReleaseCheck(t *testing.T) {

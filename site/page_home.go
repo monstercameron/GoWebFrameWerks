@@ -195,6 +195,7 @@ func homePage(ctx context.Context, rc *router.Context) h.Node {
 			),
 		),
 		measuredSection(rc),
+		releaseSection(),
 		partsListSection(rc),
 		specSection("Examples", "Graduated from a forty-line counter to a multi-core workbench. Every one runs in this page.", sheetIndex(rc)),
 	)
@@ -349,7 +350,7 @@ func partsListSection(rc *router.Context) h.Node {
 		}
 		rows = append(rows, h.Tr(stackRow, el("td", itemCell, strconv.Itoa(i+1)), h.Td(partCell, el("code", codeNameStyle, f[0])), el("td", softCell, f[1]), h.Td(whereCell, where)))
 	}
-	return specSection("New in 1.3.0", "The parts list for this release. Each part has a live sheet in the studio.",
+	return specSection("Added in 1.3.0", "The parts list from that release. Each part has a live sheet in the studio.",
 		stackTable([]string{"Item", "Part", "What it gives you", "Try it"}, rows...),
 		h.Div(siteLink(rc, "/studio", btnSecondaryStyle, h.T("Open the 1.3.0 studio"))),
 	)

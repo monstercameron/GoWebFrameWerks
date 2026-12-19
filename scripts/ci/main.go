@@ -221,7 +221,7 @@ Subcommands:
   claims-check   Verify every Verified claim in docs/CLAIMS_LEDGER.md links to an existing file/test symbol
   apidiff        Extract or diff Tier-1 frozen exported Go API surfaces against docs/api-v1-snapshot.json
   soak           Run randomized multi-thousand-iteration leak & stability soak tests
-  release-check  Validate VERSION, api-changelog.json, llms.txt, README.md, and error-codes sync`)
+  release-check  Validate VERSION, api-changelog.json, llms.txt, README.md, error-codes, scaffold and GitHub Pages site sync`)
 }
 
 // --- hygiene ---

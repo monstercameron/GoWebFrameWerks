@@ -196,8 +196,11 @@ func RunDocLint(rootDir string, files []string) (DocLintResult, error) {
 		// Pillar 5: FW-* error codes.
 		if len(knownCodes) > 0 {
 			for _, code := range reFWCode.FindAllString(text, -1) {
+				// FW-DOC-*, FW-TEST-*, FW-VET-* and FW-UPDATE-* are rule ids of
+				// the CLI's own checks and codemods, not codes in internal/errcode.
 				if strings.Contains(code, "*") || strings.HasPrefix(code, "FW-DOC-") ||
-					strings.HasPrefix(code, "FW-TEST-") || strings.HasPrefix(code, "FW-VET-") {
+					strings.HasPrefix(code, "FW-TEST-") || strings.HasPrefix(code, "FW-VET-") ||
+					strings.HasPrefix(code, "FW-UPDATE-") {
 					continue
 				}
 				if !knownCodes[code] {

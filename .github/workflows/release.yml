@@ -61,6 +61,7 @@ jobs:
         run: |
           go run ./scripts/ci hygiene
           go run ./scripts/ci wasm-deps
+          go run ./scripts/ci release-check
 
       - name: Verify benchmark results commit freshness
         run: go run ./scripts/ci verify-bench-commit

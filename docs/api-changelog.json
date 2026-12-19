@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.1",
+  "currentVersion": "1.6.2",
   "versions": [
     {
       "version": "1.0.0",
@@ -3598,6 +3598,16 @@
       "version": "1.6.1",
       "date": "2026-12-19",
       "summary": "rx: After, Every, NewDebouncer, ScheduleMicrotask and AfterCommit no longer add one owner cleanup per call, drain or commit; a long-lived owner that polls or debounces stays the same size. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.2",
+      "date": "2026-12-19",
+      "summary": "cmd/fw: fw doclint no longer reports FW-UPDATE-* rule ids as unregistered error codes. Docs: README and llms.txt name v1.6.0 again where they describe that release, and llms.txt no longer claims that removed aliases keep working. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],
