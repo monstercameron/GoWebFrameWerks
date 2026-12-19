@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -188,8 +189,8 @@ func encryptPayloadDeterministic(uaPubBytes, authSecret, plaintext []byte, asPri
 	if asPriv == nil || len(salt) != saltSize {
 		return nil, ErrPushInvalidKey
 	}
-	if recordSize < aesGCMTagSize+2 {
-		return nil, errors.New("push: record size too small")
+	if recordSize < aesGCMTagSize+2 || uint64(recordSize) > uint64(math.MaxInt) {
+		return nil, errors.New("push: record size out of range")
 	}
 
 	uaPub, err := ecdh.P256().NewPublicKey(uaPubBytes)
@@ -231,11 +232,11 @@ func encryptPayloadDeterministic(uaPubBytes, authSecret, plaintext []byte, asPri
 	var seq uint64
 	offset := 0
 	for {
-		end := offset + maxChunk
-		final := false
-		if end >= len(plaintext) {
-			end = len(plaintext)
-			final = true
+		end := len(plaintext)
+		final := true
+		if maxChunk < len(plaintext)-offset {
+			end = offset + maxChunk
+			final = false
 		}
 		chunk := plaintext[offset:end]
 		recordPlain := make([]byte, len(chunk)+1)
@@ -309,19 +310,20 @@ func DecryptPayloadForTest(uaPrivKeyBase64URL, authSecretBase64URL string, encry
 	}
 
 	ciphertext := encrypted[saltSize+5+idLen:]
-	recordLen := int(rs)
-	if recordLen < aesGCMTagSize+2 {
+	if rs < aesGCMTagSize+2 || uint64(rs) > uint64(math.MaxInt) {
 		return nil, errors.New("push: invalid record size")
 	}
+	recordLen := int(rs)
 
 	var plaintext []byte
 	var seq uint64
 	for offset := 0; offset < len(ciphertext); {
-		end := offset + recordLen
-		isLast := false
-		if end >= len(ciphertext) {
-			end = len(ciphertext)
-			isLast = true
+		end := len(ciphertext)
+		isLast := true
+		// Compare against remaining bytes before adding to offset to prevent int overflow.
+		if recordLen < len(ciphertext)-offset {
+			end = offset + recordLen
+			isLast = false
 		}
 		record := ciphertext[offset:end]
 		nonce := xorNonce(baseNonce, seq)
@@ -513,14 +515,21 @@ func Send(ctx context.Context, sub PushSubscription, payload []byte, opts SendOp
 	return res, fmt.Errorf("push: push service returned HTTP %d", resp.StatusCode)
 }
 
+const maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
+
 func parseRetryAfter(raw string, now time.Time) time.Duration {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return 0
 	}
-	if secs, err := strconv.ParseInt(raw, 10, 64); err == nil {
+	if secs, err := strconv.ParseInt(raw, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
 		if secs <= 0 {
 			return 0
+		}
+		// Bound Retry-After seconds before multiplying by time.Second so attacker-controlled
+		// headers cannot overflow int64 and wrap negative.
+		if secs > maxRetryAfterSeconds {
+			return time.Duration(math.MaxInt64)
 		}
 		return time.Duration(secs) * time.Second
 	}

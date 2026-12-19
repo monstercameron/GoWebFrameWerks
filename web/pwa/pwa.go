@@ -7,6 +7,7 @@ package pwa
 import (
 	"context"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,17 +99,26 @@ type MutationQueueOpts[T any] struct {
 // single-tab leader coordination, 401/403 pause, 409 conflict resolution,
 // 400/422 dead-letter rollback, and 5xx exponential backoff with jitter.
 type MutationQueue[T any] struct {
-	mu          sync.Mutex
-	opts        MutationQueueOpts[T]
-	codec       storage.StorageCodec[T]
-	storeSig    *storage.StoredSignal[string]
-	items       []QueuedMutation[T]
-	deadLetters []QueuedMutation[T]
-	pendingSig  *rx.Signal[int]
-	deadSig     *rx.Signal[int]
-	pausedSig   *rx.Signal[bool]
-	lockName    string
-	leader      leaderCoord
+	// persistMu serializes storage writes (storeSig.Set) and reads (storeSig.Reload)
+	// with q.items mutations so concurrent Enqueue/Flush/reload calls never commit
+	// stale snapshots out of order. Lock order: persistMu -> mu (never reversed).
+	// Reactive signal notifications (pendingSig/deadSig) run outside both locks in
+	// flushSignals so re-entrant WatchSync callbacks cannot deadlock.
+	persistMu     sync.Mutex
+	mu            sync.Mutex
+	opts          MutationQueueOpts[T]
+	codec         storage.StorageCodec[T]
+	storeSig      *storage.StoredSignal[string]
+	items         []QueuedMutation[T]
+	deadLetters   []QueuedMutation[T]
+	stateVer      uint64
+	sigFlushedVer uint64
+	sigFlushing   bool
+	pendingSig    *rx.Signal[int]
+	deadSig       *rx.Signal[int]
+	pausedSig     *rx.Signal[bool]
+	lockName      string
+	leader        leaderCoord
 }
 
 // NewMutationQueue creates or restores a durable MutationQueue[T] from storage.
@@ -203,6 +213,7 @@ func (q *MutationQueue[T]) Enqueue(ctx context.Context, item T) error {
 	if err != nil {
 		return err
 	}
+	q.persistMu.Lock()
 	q.mu.Lock()
 	mut := QueuedMutation[T]{
 		ID:             uuid,
@@ -210,14 +221,19 @@ func (q *MutationQueue[T]) Enqueue(ctx context.Context, item T) error {
 		Item:           item,
 	}
 	q.items = append(q.items, mut)
-	raw, count, err := q.persistLocked()
+	raw, err := encodeQueue(q.items, q.codec)
 	if err != nil {
 		q.items = q.items[:len(q.items)-1]
 		q.mu.Unlock()
+		q.persistMu.Unlock()
 		return err
 	}
+	q.stateVer++
 	q.mu.Unlock()
-	q.commitPersist(raw, count)
+	q.storeSig.Set(raw)
+	q.persistMu.Unlock()
+
+	q.flushSignals()
 	q.leader.notify()
 	registerBackgroundSyncBestEffort(ctx, q.syncTag())
 	return nil
@@ -264,20 +280,7 @@ func (q *MutationQueue[T]) flushLocked(ctx context.Context) error {
 
 		// 2xx success: dequeue and continue.
 		if res.Err == nil && status >= 200 && status < 300 {
-			q.mu.Lock()
-			var raw string
-			var count int
-			var pErr error
-			changed := false
-			if len(q.items) > 0 && q.items[0].ID == head.ID {
-				q.items = q.items[1:]
-				raw, count, pErr = q.persistLocked()
-				changed = pErr == nil
-			}
-			q.mu.Unlock()
-			if changed {
-				q.commitPersist(raw, count)
-			}
+			q.dequeueHead(head.ID)
 			q.leader.notify()
 			continue
 		}
@@ -310,21 +313,10 @@ func (q *MutationQueue[T]) flushLocked(ctx context.Context) error {
 					q.deadLetter(head, status, dropErr)
 					continue
 				}
-				q.mu.Lock()
-				var raw string
-				var count int
-				var pErr error
-				changed := false
-				if len(q.items) > 0 && q.items[0].ID == head.ID {
-					q.items[0].Item = resolved
-					q.items[0].Attempts = head.Attempts
-					raw, count, pErr = q.persistLocked()
-					changed = pErr == nil
-				}
-				q.mu.Unlock()
-				if changed {
-					q.commitPersist(raw, count)
-				}
+				q.updateHead(head.ID, func(m *QueuedMutation[T]) {
+					m.Item = resolved
+					m.Attempts = head.Attempts
+				})
 				q.leader.notify()
 				delay := q.backoffDelay(head.Attempts)
 				if err := q.opts.Sleep(ctx, delay); err != nil {
@@ -332,20 +324,7 @@ func (q *MutationQueue[T]) flushLocked(ctx context.Context) error {
 				}
 				continue
 			}
-			q.mu.Lock()
-			var raw string
-			var count int
-			var pErr error
-			changed := false
-			if len(q.items) > 0 && q.items[0].ID == head.ID {
-				q.items = q.items[1:]
-				raw, count, pErr = q.persistLocked()
-				changed = pErr == nil
-			}
-			q.mu.Unlock()
-			if changed {
-				q.commitPersist(raw, count)
-			}
+			q.dequeueHead(head.ID)
 			q.leader.notify()
 			continue
 		}
@@ -362,20 +341,9 @@ func (q *MutationQueue[T]) flushLocked(ctx context.Context) error {
 			q.deadLetter(head, status, res.Err)
 			continue
 		}
-		q.mu.Lock()
-		var raw string
-		var count int
-		var pErr error
-		changed := false
-		if len(q.items) > 0 && q.items[0].ID == head.ID {
-			q.items[0].Attempts = head.Attempts
-			raw, count, pErr = q.persistLocked()
-			changed = pErr == nil
-		}
-		q.mu.Unlock()
-		if changed {
-			q.commitPersist(raw, count)
-		}
+		q.updateHead(head.ID, func(m *QueuedMutation[T]) {
+			m.Attempts = head.Attempts
+		})
 
 		delay := q.backoffDelay(head.Attempts)
 		if err := q.opts.Sleep(ctx, delay); err != nil {
@@ -384,25 +352,98 @@ func (q *MutationQueue[T]) flushLocked(ctx context.Context) error {
 	}
 }
 
-func (q *MutationQueue[T]) deadLetter(head QueuedMutation[T], status int, err error) {
+func (q *MutationQueue[T]) dequeueHead(id string) bool {
+	q.persistMu.Lock()
 	q.mu.Lock()
-	var raw string
-	var count int
-	var pErr error
 	changed := false
-	if len(q.items) > 0 && q.items[0].ID == head.ID {
-		q.items = q.items[1:]
-		q.deadLetters = append(q.deadLetters, head)
-		raw, count, pErr = q.persistLocked()
-		changed = pErr == nil
+	var raw string
+	if len(q.items) > 0 && q.items[0].ID == id {
+		removed := q.items[0]
+		remaining := q.items[1:]
+		if len(remaining) == 0 {
+			remaining = nil
+		}
+		var err error
+		raw, err = encodeQueue(remaining, q.codec)
+		if err == nil {
+			var zero QueuedMutation[T]
+			q.items[0] = zero
+			q.items = remaining
+			q.stateVer++
+			changed = true
+		} else {
+			q.items[0] = removed
+		}
 	}
-	deadCount := len(q.deadLetters)
 	q.mu.Unlock()
+	if changed {
+		q.storeSig.Set(raw)
+	}
+	q.persistMu.Unlock()
+	if changed {
+		q.flushSignals()
+	}
+	return changed
+}
+
+func (q *MutationQueue[T]) updateHead(id string, update func(*QueuedMutation[T])) bool {
+	q.persistMu.Lock()
+	q.mu.Lock()
+	changed := false
+	var raw string
+	if len(q.items) > 0 && q.items[0].ID == id {
+		prev := q.items[0]
+		update(&q.items[0])
+		var err error
+		raw, err = encodeQueue(q.items, q.codec)
+		if err == nil {
+			q.stateVer++
+			changed = true
+		} else {
+			q.items[0] = prev
+		}
+	}
+	q.mu.Unlock()
+	if changed {
+		q.storeSig.Set(raw)
+	}
+	q.persistMu.Unlock()
+	if changed {
+		q.flushSignals()
+	}
+	return changed
+}
+
+func (q *MutationQueue[T]) deadLetter(head QueuedMutation[T], status int, err error) {
+	q.persistMu.Lock()
+	q.mu.Lock()
+	changed := false
+	var raw string
+	if len(q.items) > 0 && q.items[0].ID == head.ID {
+		remaining := q.items[1:]
+		if len(remaining) == 0 {
+			remaining = nil
+		}
+		var pErr error
+		raw, pErr = encodeQueue(remaining, q.codec)
+		if pErr == nil {
+			var zero QueuedMutation[T]
+			q.items[0] = zero
+			q.items = remaining
+			q.deadLetters = append(q.deadLetters, head)
+			q.stateVer++
+			changed = true
+		}
+	}
+	q.mu.Unlock()
+	if changed {
+		q.storeSig.Set(raw)
+	}
+	q.persistMu.Unlock()
 
 	if changed {
-		q.commitPersist(raw, count)
+		q.flushSignals()
 	}
-	q.deadSig.Set(deadCount)
 	q.leader.notify()
 	if q.opts.OnRollback != nil {
 		q.opts.OnRollback(context.Background(), head.Item, status, err)
@@ -424,30 +465,46 @@ func (q *MutationQueue[T]) backoffDelay(attempt int) time.Duration {
 	return q.opts.Jitter(d)
 }
 
-func (q *MutationQueue[T]) persistLocked() (string, int, error) {
-	raw, err := encodeQueue(q.items, q.codec)
-	if err != nil {
-		return "", 0, err
-	}
-	return raw, len(q.items), nil
-}
+func (q *MutationQueue[T]) flushSignals() {
+	for {
+		q.mu.Lock()
+		if q.sigFlushing || q.sigFlushedVer == q.stateVer {
+			q.mu.Unlock()
+			return
+		}
+		q.sigFlushing = true
+		pending := len(q.items)
+		dead := len(q.deadLetters)
+		q.sigFlushedVer = q.stateVer
+		q.mu.Unlock()
 
-func (q *MutationQueue[T]) commitPersist(raw string, count int) {
-	q.storeSig.Set(raw)
-	q.pendingSig.Set(count)
+		q.pendingSig.Set(pending)
+		q.deadSig.Set(dead)
+
+		q.mu.Lock()
+		q.sigFlushing = false
+		done := q.sigFlushedVer == q.stateVer
+		q.mu.Unlock()
+		if done {
+			return
+		}
+	}
 }
 
 func (q *MutationQueue[T]) reloadFromStorage() {
+	q.persistMu.Lock()
 	q.storeSig.Reload()
 	restored, err := decodeQueue(q.storeSig.Peek(), q.codec)
 	if err != nil {
+		q.persistMu.Unlock()
 		return
 	}
 	q.mu.Lock()
 	q.items = restored
-	n := len(restored)
+	q.stateVer++
 	q.mu.Unlock()
-	q.pendingSig.Set(n)
+	q.persistMu.Unlock()
+	q.flushSignals()
 }
 
 func registerCleanup(ctx context.Context, fn func()) {
@@ -487,13 +544,74 @@ func defaultSleep(ctx context.Context, d time.Duration) error {
 }
 
 func defaultJitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
 	b, err := crypto.RandomBytes(1)
 	if err != nil || len(b) == 0 {
 		return d
 	}
-	// +/- 20% jitter without math/rand.
-	factor := 80 + int(b[0])%41 // [80, 120]
-	return (d * time.Duration(factor)) / 100
+	// +/- 20% jitter without math/rand, using quotient/remainder to avoid
+	// signed int64 overflow when d > math.MaxInt64/120.
+	factor := time.Duration(80 + int(b[0])%41) // [80, 120]
+	q, r := d/100, d%100
+	rem := (r * factor) / 100
+	if q > (math.MaxInt64-rem)/factor {
+		return math.MaxInt64
+	}
+	return q*factor + rem
+}
+
+// validateSWURL normalizes swURL per WHATWG URL §4.3 (trimming leading/trailing
+// C0 controls and ASCII space, stripping embedded tab/LF/CR) before rejecting
+// empty URLs or dangerous script schemes (javascript:, vbscript:, data:).
+func validateSWURL(swURL string) error {
+	start := 0
+	end := len(swURL)
+	for start < end && (swURL[start] <= 0x20 || swURL[start] == 0x7f) {
+		start++
+	}
+	for end > start && (swURL[end-1] <= 0x20 || swURL[end-1] == 0x7f) {
+		end--
+	}
+	if start >= end {
+		return ErrInvalidURL
+	}
+	var scheme [16]byte
+	schemeLen := 0
+	badSchemeChar := false
+	for i := start; i < end; i++ {
+		c := swURL[i]
+		if c == '\t' || c == '\n' || c == '\r' {
+			continue
+		}
+		if c == ':' {
+			if schemeLen == 0 || badSchemeChar {
+				return ErrInvalidURL
+			}
+			if schemeLen <= len(scheme) {
+				s := string(scheme[:schemeLen])
+				if s == "javascript" || s == "vbscript" || s == "data" {
+					return ErrInvalidURL
+				}
+			}
+			return nil
+		}
+		if c == '/' || c == '?' || c == '#' {
+			return nil
+		}
+		if c <= 0x20 || c == 0x7f {
+			badSchemeChar = true
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if schemeLen < len(scheme) {
+			scheme[schemeLen] = c
+		}
+		schemeLen++
+	}
+	return nil
 }
 
 func defaultMutationCodec[T any](zero T) storage.StorageCodec[T] {
@@ -536,7 +654,7 @@ func decodeQueue[T any](raw string, codec storage.StorageCodec[T]) ([]QueuedMuta
 		return nil, nil
 	}
 	colon := strings.IndexByte(raw, ':')
-	if colon < 0 {
+	if colon <= 0 {
 		return nil, errors.New("pwa: corrupt queue")
 	}
 	count, err := strconv.Atoi(raw[:colon])
@@ -544,6 +662,12 @@ func decodeQueue[T any](raw string, codec storage.StorageCodec[T]) ([]QueuedMuta
 		return nil, errors.New("pwa: corrupt queue count")
 	}
 	pos := colon + 1
+	// Each encoded entry requires at least four "0:" length prefixes (8 bytes);
+	// reject counts exceeding remaining input capacity before preallocating.
+	const minEncodedMutationBytes = 8
+	if count > (len(raw)-pos)/minEncodedMutationBytes {
+		return nil, errors.New("pwa: corrupt queue count")
+	}
 	out := make([]QueuedMutation[T], 0, count)
 	for i := 0; i < count; i++ {
 		var id, key, attStr, payload string
@@ -585,11 +709,11 @@ func writeLenStr(b *strings.Builder, s string) {
 }
 
 func readLenStr(s string, pos int) (string, int, bool) {
-	if pos >= len(s) {
+	if pos < 0 || pos >= len(s) {
 		return "", pos, false
 	}
 	colon := strings.IndexByte(s[pos:], ':')
-	if colon < 0 {
+	if colon <= 0 {
 		return "", pos, false
 	}
 	n, err := strconv.Atoi(s[pos : pos+colon])
@@ -597,9 +721,10 @@ func readLenStr(s string, pos int) (string, int, bool) {
 		return "", pos, false
 	}
 	start := pos + colon + 1
-	end := start + n
-	if end > len(s) {
+	// Compare against remaining bytes before adding to start to prevent int overflow.
+	if n > len(s)-start {
 		return "", pos, false
 	}
+	end := start + n
 	return s[start:end], end, true
 }

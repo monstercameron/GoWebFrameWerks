@@ -75,11 +75,14 @@ type SyncedList[K comparable, T any] struct {
 	readySig *rx.Signal[bool]
 	errSig   *rx.Signal[error]
 	bus      *realtime.BroadcastBus
+	clock    *Clock
 
-	mu        sync.Mutex
-	closed    bool
-	closeErr  error
-	stopAfter func() bool
+	mu         sync.Mutex
+	versions   map[K]HLC
+	tombstones map[K]HLC
+	closed     bool
+	closeErr   error
+	stopAfter  func() bool
 }
 
 // NewSyncedList opens DBName, wires a single-copy idb.KeyedCollection over
@@ -161,12 +164,13 @@ func NewSyncedList[K comparable, T any](ctx context.Context, opts SyncedListOpti
 		codecs = []idb.Codec[T]{opts.Codec}
 	}
 
+	senderID := nextPeerID()
 	s := &SyncedList[K, T]{
 		ctx:        ctx,
 		db:         db,
 		store:      opts.StoreName,
 		channel:    channelName,
-		senderID:   nextPeerID(),
+		senderID:   senderID,
 		codec:      opts.Codec,
 		codecs:     codecs,
 		keyFn:      opts.Key,
@@ -179,6 +183,9 @@ func NewSyncedList[K comparable, T any](ctx context.Context, opts SyncedListOpti
 		list:       col.List(),
 		readySig:   rx.New(false),
 		errSig:     rx.NewEqual[error](nil, func(a, b error) bool { return a == nil && b == nil }),
+		clock:      NewClock(senderID),
+		versions:   make(map[K]HLC),
+		tombstones: make(map[K]HLC),
 	}
 
 	if err := col.Load(ctx); err != nil {
@@ -260,8 +267,9 @@ func (s *SyncedList[K, T]) Put(ctx context.Context, item T) error {
 		s.errSig.Set(err)
 		return err
 	}
+	ts := s.recordLocalPut(s.keyFn(item))
 	s.errSig.Set(nil)
-	s.post(encodeFields("SL:put", s.senderID, string(raw)))
+	s.post(encodeFields("SL2:put", s.senderID, ts.String(), string(raw)))
 	return nil
 }
 
@@ -277,16 +285,14 @@ func (s *SyncedList[K, T]) PutMany(ctx context.Context, items []T) error {
 	if ctx == nil {
 		ctx = s.ctx
 	}
-	fields := make([]string, 2, 2+len(items))
-	fields[0] = "SL:putm"
-	fields[1] = s.senderID
+	encoded := make([]string, 0, len(items))
 	for _, item := range items {
 		raw, err := encodeSyncedItem(item, s.codec)
 		if err != nil {
 			s.errSig.Set(err)
 			return err
 		}
-		fields = append(fields, string(raw))
+		encoded = append(encoded, string(raw))
 	}
 	done := make(chan error, 1)
 	s.col.PutMany(items, func(err error) {
@@ -296,6 +302,12 @@ func (s *SyncedList[K, T]) PutMany(ctx context.Context, items []T) error {
 		s.errSig.Set(err)
 		return err
 	}
+	ts := s.recordLocalPutMany(items)
+	fields := make([]string, 3, 3+len(encoded))
+	fields[0] = "SL2:putm"
+	fields[1] = s.senderID
+	fields[2] = ts.String()
+	fields = append(fields, encoded...)
 	s.errSig.Set(nil)
 	s.post(encodeFields(fields...))
 	return nil
@@ -318,8 +330,9 @@ func (s *SyncedList[K, T]) Delete(ctx context.Context, key K) error {
 		s.errSig.Set(err)
 		return err
 	}
+	ts := s.recordLocalDelete(key)
 	s.errSig.Set(nil)
-	s.post(encodeFields("SL:del", s.senderID, s.encodeKey(key)))
+	s.post(encodeFields("SL2:del", s.senderID, ts.String(), s.encodeKey(key)))
 	return nil
 }
 
@@ -335,12 +348,6 @@ func (s *SyncedList[K, T]) DeleteMany(ctx context.Context, keys []K) error {
 	if ctx == nil {
 		ctx = s.ctx
 	}
-	fields := make([]string, 2, 2+len(keys))
-	fields[0] = "SL:delm"
-	fields[1] = s.senderID
-	for _, k := range keys {
-		fields = append(fields, s.encodeKey(k))
-	}
 	done := make(chan error, 1)
 	s.col.DeleteMany(keys, func(err error) {
 		done <- err
@@ -348,6 +355,14 @@ func (s *SyncedList[K, T]) DeleteMany(ctx context.Context, keys []K) error {
 	if err := waitOp(ctx, done); err != nil {
 		s.errSig.Set(err)
 		return err
+	}
+	ts := s.recordLocalDeleteMany(keys)
+	fields := make([]string, 3, 3+len(keys))
+	fields[0] = "SL2:delm"
+	fields[1] = s.senderID
+	fields[2] = ts.String()
+	for _, k := range keys {
+		fields = append(fields, s.encodeKey(k))
 	}
 	s.errSig.Set(nil)
 	s.post(encodeFields(fields...))
@@ -363,17 +378,16 @@ func (s *SyncedList[K, T]) Replace(ctx context.Context, items []T) error {
 	if ctx == nil {
 		ctx = s.ctx
 	}
-	fields := make([]string, 2, 2+len(items))
-	fields[0] = "SL:repl"
-	fields[1] = s.senderID
+	encoded := make([]string, 0, len(items))
 	for _, item := range items {
 		raw, err := encodeSyncedItem(item, s.codec)
 		if err != nil {
 			s.errSig.Set(err)
 			return err
 		}
-		fields = append(fields, string(raw))
+		encoded = append(encoded, string(raw))
 	}
+	prevItems := s.list.PeekAll()
 	done := make(chan error, 1)
 	s.col.Replace(items, func(err error) {
 		done <- err
@@ -382,6 +396,12 @@ func (s *SyncedList[K, T]) Replace(ctx context.Context, items []T) error {
 		s.errSig.Set(err)
 		return err
 	}
+	ts := s.recordLocalReplace(prevItems, items)
+	fields := make([]string, 3, 3+len(encoded))
+	fields[0] = "SL2:repl"
+	fields[1] = s.senderID
+	fields[2] = ts.String()
+	fields = append(fields, encoded...)
 	s.errSig.Set(nil)
 	s.post(encodeFields(fields...))
 	return nil
@@ -407,6 +427,8 @@ func (s *SyncedList[K, T]) Close() error {
 	col := s.col
 	queue := s.queue
 	db := s.db
+	clear(s.versions)
+	clear(s.tombstones)
 	s.mu.Unlock()
 
 	if stopAfter != nil {
@@ -465,6 +487,93 @@ func (s *SyncedList[K, T]) post(payload []byte) {
 	_ = bus.Post(payload)
 }
 
+// compareHLCCausal compares the causal (WallMs, Logical) components of two HLCs
+// without the NodeID tie-breaker so delete-vs-put ties break deterministically in
+// favor of delete across all peers regardless of senderID ordering.
+func compareHLCCausal(a, b HLC) int {
+	if a.WallMs < b.WallMs {
+		return -1
+	}
+	if a.WallMs > b.WallMs {
+		return 1
+	}
+	if a.Logical < b.Logical {
+		return -1
+	}
+	if a.Logical > b.Logical {
+		return 1
+	}
+	return 0
+}
+
+func (s *SyncedList[K, T]) recordLocalPut(key K) HLC {
+	ts := s.clock.Now()
+	s.mu.Lock()
+	s.versions[key] = ts
+	s.mu.Unlock()
+	return ts
+}
+
+func (s *SyncedList[K, T]) recordLocalPutMany(items []T) HLC {
+	ts := s.clock.Now()
+	s.mu.Lock()
+	for _, item := range items {
+		s.versions[s.keyFn(item)] = ts
+	}
+	s.mu.Unlock()
+	return ts
+}
+
+func (s *SyncedList[K, T]) recordLocalDelete(key K) HLC {
+	ts := s.clock.Now()
+	s.mu.Lock()
+	s.tombstones[key] = ts
+	delete(s.versions, key)
+	s.mu.Unlock()
+	return ts
+}
+
+func (s *SyncedList[K, T]) recordLocalDeleteMany(keys []K) HLC {
+	ts := s.clock.Now()
+	s.mu.Lock()
+	for _, k := range keys {
+		s.tombstones[k] = ts
+		delete(s.versions, k)
+	}
+	s.mu.Unlock()
+	return ts
+}
+
+func (s *SyncedList[K, T]) recordLocalReplace(prevItems, nextItems []T) HLC {
+	ts := s.clock.Now()
+	nextKeys := make(map[K]struct{}, len(nextItems))
+	for _, item := range nextItems {
+		nextKeys[s.keyFn(item)] = struct{}{}
+	}
+	s.mu.Lock()
+	for _, item := range prevItems {
+		k := s.keyFn(item)
+		if _, keep := nextKeys[k]; !keep {
+			s.tombstones[k] = ts
+			delete(s.versions, k)
+		}
+	}
+	for k := range s.versions {
+		if _, keep := nextKeys[k]; !keep {
+			s.tombstones[k] = ts
+			delete(s.versions, k)
+		}
+	}
+	for k := range nextKeys {
+		s.versions[k] = ts
+	}
+	s.mu.Unlock()
+	return ts
+}
+
+// Wire protocol:
+//   - Legacy v1: "SL:<op>", senderID, payloads... (accepted for backwards compatibility)
+//   - Tombstone-aware v2: "SL2:<op>", senderID, hlcString, payloads... (emitted by SyncedList)
 func (s *SyncedList[K, T]) onMessage(data []byte) {
 	s.mu.Lock()
 	closed := s.closed
@@ -481,20 +590,41 @@ func (s *SyncedList[K, T]) onMessage(data []byte) {
 		return
 	}
 
-	switch fields[0] {
-	case "SL:put":
+	op := fields[0]
+	var (
+		ts         HLC
+		hasTS      bool
+		payloadIdx = 2
+	)
+	switch op {
+	case "SL2:put", "SL2:putm", "SL2:del", "SL2:delm", "SL2:repl":
 		if len(fields) < 3 {
 			return
 		}
-		item, err := decodeSyncedItem(s.codec, []byte(fields[2]))
+		parsed, ok := ParseHLC(fields[2])
+		if !ok {
+			return
+		}
+		ts = parsed
+		hasTS = true
+		payloadIdx = 3
+		s.clock.Receive(ts)
+	}
+
+	switch op {
+	case "SL:put", "SL2:put":
+		if len(fields) <= payloadIdx {
+			return
+		}
+		item, err := decodeSyncedItem(s.codec, []byte(fields[payloadIdx]))
 		if err != nil {
 			s.errSig.Set(err)
 			return
 		}
-		s.applyRemotePut(item)
-	case "SL:putm":
-		items := make([]T, 0, len(fields)-2)
-		for _, raw := range fields[2:] {
+		s.applyRemotePut(item, ts, hasTS)
+	case "SL:putm", "SL2:putm":
+		items := make([]T, 0, len(fields)-payloadIdx)
+		for _, raw := range fields[payloadIdx:] {
 			item, err := decodeSyncedItem(s.codec, []byte(raw))
 			if err != nil {
 				s.errSig.Set(err)
@@ -502,20 +632,20 @@ func (s *SyncedList[K, T]) onMessage(data []byte) {
 			}
 			items = append(items, item)
 		}
-		s.applyRemotePutMany(items)
-	case "SL:del":
-		if len(fields) < 3 {
+		s.applyRemotePutMany(items, ts, hasTS)
+	case "SL:del", "SL2:del":
+		if len(fields) <= payloadIdx {
 			return
 		}
-		key, err := s.decodeKey(fields[2])
+		key, err := s.decodeKey(fields[payloadIdx])
 		if err != nil {
 			s.errSig.Set(err)
 			return
 		}
-		s.applyRemoteDelete(key)
-	case "SL:delm":
-		keys := make([]K, 0, len(fields)-2)
-		for _, raw := range fields[2:] {
+		s.applyRemoteDelete(key, ts, hasTS)
+	case "SL:delm", "SL2:delm":
+		keys := make([]K, 0, len(fields)-payloadIdx)
+		for _, raw := range fields[payloadIdx:] {
 			key, err := s.decodeKey(raw)
 			if err != nil {
 				s.errSig.Set(err)
@@ -523,10 +653,10 @@ func (s *SyncedList[K, T]) onMessage(data []byte) {
 			}
 			keys = append(keys, key)
 		}
-		s.applyRemoteDeleteMany(keys)
-	case "SL:repl":
-		items := make([]T, 0, len(fields)-2)
-		for _, raw := range fields[2:] {
+		s.applyRemoteDeleteMany(keys, ts, hasTS)
+	case "SL:repl", "SL2:repl":
+		items := make([]T, 0, len(fields)-payloadIdx)
+		for _, raw := range fields[payloadIdx:] {
 			item, err := decodeSyncedItem(s.codec, []byte(raw))
 			if err != nil {
 				s.errSig.Set(err)
@@ -534,12 +664,50 @@ func (s *SyncedList[K, T]) onMessage(data []byte) {
 			}
 			items = append(items, item)
 		}
-		s.applyRemoteReplace(items)
+		s.applyRemoteReplace(items, ts, hasTS)
 	}
 }
 
-func (s *SyncedList[K, T]) applyRemotePut(remote T) {
+func (s *SyncedList[K, T]) allowRemotePutLocked(key K, ts HLC, hasTS bool) bool {
+	if tomb, hasTomb := s.tombstones[key]; hasTomb {
+		if !hasTS || compareHLCCausal(ts, tomb) <= 0 {
+			return false
+		}
+	}
+	if hasTS {
+		if cur, hasVer := s.versions[key]; !hasVer || ts.After(cur) {
+			s.versions[key] = ts
+		}
+	}
+	return true
+}
+
+func (s *SyncedList[K, T]) allowRemoteDeleteLocked(key K, ts HLC, hasTS bool) bool {
+	effectiveTS := ts
+	if !hasTS {
+		effectiveTS = s.clock.Now()
+	}
+	if prev, hasTomb := s.tombstones[key]; !hasTomb || effectiveTS.After(prev) {
+		s.tombstones[key] = effectiveTS
+	}
+	if hasTS {
+		if ver, hasVer := s.versions[key]; hasVer && compareHLCCausal(ts, ver) < 0 {
+			return false
+		}
+	}
+	delete(s.versions, key)
+	return true
+}
+
+func (s *SyncedList[K, T]) applyRemotePut(remote T, ts HLC, hasTS bool) {
 	key := s.keyFn(remote)
+	s.mu.Lock()
+	allow := s.allowRemotePutLocked(key, ts, hasTS)
+	s.mu.Unlock()
+	if !allow {
+		return
+	}
+
 	resolved := remote
 	if local, exists := s.list.PeekKey(key); exists {
 		resolved = s.onConflict(local, remote)
@@ -551,12 +719,24 @@ func (s *SyncedList[K, T]) applyRemotePut(remote T) {
 	})
 }
 
-func (s *SyncedList[K, T]) applyRemotePutMany(remotes []T) {
+func (s *SyncedList[K, T]) applyRemotePutMany(remotes []T, ts HLC, hasTS bool) {
 	if len(remotes) == 0 {
 		return
 	}
-	resolved := make([]T, len(remotes))
-	for i, remote := range remotes {
+	allowed := make([]T, 0, len(remotes))
+	s.mu.Lock()
+	for _, remote := range remotes {
+		if s.allowRemotePutLocked(s.keyFn(remote), ts, hasTS) {
+			allowed = append(allowed, remote)
+		}
+	}
+	s.mu.Unlock()
+	if len(allowed) == 0 {
+		return
+	}
+
+	resolved := make([]T, len(allowed))
+	for i, remote := range allowed {
 		key := s.keyFn(remote)
 		if local, exists := s.list.PeekKey(key); exists {
 			resolved[i] = s.onConflict(local, remote)
@@ -576,7 +756,14 @@ func (s *SyncedList[K, T]) applyRemotePutMany(remotes []T) {
 	})
 }
 
-func (s *SyncedList[K, T]) applyRemoteDelete(key K) {
+func (s *SyncedList[K, T]) applyRemoteDelete(key K, ts HLC, hasTS bool) {
+	s.mu.Lock()
+	allow := s.allowRemoteDeleteLocked(key, ts, hasTS)
+	s.mu.Unlock()
+	if !allow {
+		return
+	}
+
 	s.list.RemoveKey(key)
 	storeKey := s.encodeKey(key)
 	s.queue.Enqueue(func(qctx context.Context) error {
@@ -584,12 +771,24 @@ func (s *SyncedList[K, T]) applyRemoteDelete(key K) {
 	})
 }
 
-func (s *SyncedList[K, T]) applyRemoteDeleteMany(keys []K) {
+func (s *SyncedList[K, T]) applyRemoteDeleteMany(keys []K, ts HLC, hasTS bool) {
 	if len(keys) == 0 {
 		return
 	}
-	removeSet := make(map[K]struct{}, len(keys))
+	effectiveKeys := make([]K, 0, len(keys))
+	s.mu.Lock()
 	for _, k := range keys {
+		if s.allowRemoteDeleteLocked(k, ts, hasTS) {
+			effectiveKeys = append(effectiveKeys, k)
+		}
+	}
+	s.mu.Unlock()
+	if len(effectiveKeys) == 0 {
+		return
+	}
+
+	removeSet := make(map[K]struct{}, len(effectiveKeys))
+	for _, k := range effectiveKeys {
 		removeSet[k] = struct{}{}
 	}
 	current := s.list.PeekAll()
@@ -602,7 +801,7 @@ func (s *SyncedList[K, T]) applyRemoteDeleteMany(keys []K) {
 	s.list.SetAll(next)
 	s.queue.Enqueue(func(qctx context.Context) error {
 		return s.db.WriteTx(qctx, []string{s.store}, func(tx *idb.Tx) error {
-			for _, k := range keys {
+			for _, k := range effectiveKeys {
 				f := idb.TxDelete(tx, s.store, s.encodeKey(k))
 				idb.Then(tx, f, func(_ struct{}) error { return nil })
 			}
@@ -611,26 +810,46 @@ func (s *SyncedList[K, T]) applyRemoteDeleteMany(keys []K) {
 	})
 }
 
-func (s *SyncedList[K, T]) applyRemoteReplace(remotes []T) {
-	resolved := make([]T, len(remotes))
+func (s *SyncedList[K, T]) applyRemoteReplace(remotes []T, ts HLC, hasTS bool) {
+	current := s.list.PeekAll()
 	nextKeys := make(map[K]struct{}, len(remotes))
-	for i, remote := range remotes {
+	allowedRemotes := make([]T, 0, len(remotes))
+	var removedKeys []K
+	keptLocal := make([]T, 0)
+
+	s.mu.Lock()
+	for _, remote := range remotes {
 		key := s.keyFn(remote)
 		nextKeys[key] = struct{}{}
-		if local, exists := s.list.PeekKey(key); exists {
-			resolved[i] = s.onConflict(local, remote)
-		} else {
-			resolved[i] = remote
+		if s.allowRemotePutLocked(key, ts, hasTS) {
+			allowedRemotes = append(allowedRemotes, remote)
 		}
 	}
-	current := s.list.PeekAll()
-	var removedKeys []K
 	for _, item := range current {
 		k := s.keyFn(item)
-		if _, keep := nextKeys[k]; !keep {
-			removedKeys = append(removedKeys, k)
+		if _, inRemote := nextKeys[k]; !inRemote {
+			if s.allowRemoteDeleteLocked(k, ts, hasTS) {
+				removedKeys = append(removedKeys, k)
+			} else {
+				keptLocal = append(keptLocal, item)
+			}
 		}
 	}
+	s.mu.Unlock()
+
+	resolvedRemotes := make([]T, 0, len(allowedRemotes))
+	for _, remote := range allowedRemotes {
+		key := s.keyFn(remote)
+		if local, exists := s.list.PeekKey(key); exists {
+			resolvedRemotes = append(resolvedRemotes, s.onConflict(local, remote))
+		} else {
+			resolvedRemotes = append(resolvedRemotes, remote)
+		}
+	}
+	resolved := make([]T, 0, len(resolvedRemotes)+len(keptLocal))
+	resolved = append(resolved, resolvedRemotes...)
+	resolved = append(resolved, keptLocal...)
+
 	s.sortItems(resolved)
 	s.list.SetAll(resolved)
 	s.queue.Enqueue(func(qctx context.Context) error {
@@ -639,7 +858,7 @@ func (s *SyncedList[K, T]) applyRemoteReplace(remotes []T) {
 				f := idb.TxDelete(tx, s.store, s.encodeKey(k))
 				idb.Then(tx, f, func(_ struct{}) error { return nil })
 			}
-			for _, item := range resolved {
+			for _, item := range resolvedRemotes {
 				f := idb.TxPut[T](tx, s.store, s.encodeKey(s.keyFn(item)), item, s.codecs...)
 				idb.Then(tx, f, func(_ struct{}) error { return nil })
 			}

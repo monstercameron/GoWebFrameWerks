@@ -543,6 +543,12 @@ func (b *BroadcastBus) Post(data []byte) error {
 	return nil
 }
 
+func (b *BroadcastBus) afterDrain(fn func()) {
+	if fn != nil {
+		fn()
+	}
+}
+
 // OnMessage registers fn to receive messages posted by other contexts.
 func (b *BroadcastBus) OnMessage(fn func([]byte)) {
 	b.mu.Lock()
