@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.14 — testkit Event Dispatch and Portal Selectors Match the Client (GitHub #22) (`2026-12-19`)
+
+- **BEHAVIOUR CHANGE (testkit event dispatch):** a node handler whose owner was disposed earlier in the same dispatch is now skipped, as the client does (`invokeEntry` in `app/events_wasm.go`). `TestEventBubblingAcrossElementRemoval` now expects `child>outer` where it expected `child>inner-wrap>outer`. A removed element whose owner is still alive still receives the event, and debounced or throttled handlers do not run after their owner is disposed.
+- **Fix (`testkit/selector_combinators.go`):** `h.Portal` targets and queries resolve descendant (`#a .b`) and child (`#a > .b`) combinators. An unsupported selector (pseudo-classes, `+`, `~`, attribute operators) now fails the test instead of silently mounting at the root.
+- **Radio groups, no testkit change:** testkit already matches the client. Recorded as a CLIENT finding still open: `bindCheckedDirect` in `app/dom_fast_wasm.go` writes only from its own element's change event, so after clicking radio B the signal bound to radio A stays true while A is unchecked in the DOM.
+- **Still open on #22:** `TestEl.Submit()` validation, owner-leak detection in `AssertNoLeaks`, and testkit applying `h.Prevent` for a handler whose `Fn` is nil (the client attaches nothing).
+- **Coverage:** testkit 80.8% to 81.1%. No exported API change.
+
+---
+
 ## v1.5.13 — router History Tolerates Partial Browser Hosts (GitHub #12) (`2026-12-19`)
 
 - **Fix (`router/history_wasm.go`, GitHub #12):** on the client, `commit` now checks that `window.scrollTo` is a function before calling it, and `saveCurrentScrollLocked` skips saving unless `scrollX` and `scrollY` are numbers. Before, a partial host made `syscall/js` panic with "property scrollTo is not a function" or "call of Value.Float on undefined", which end the Wasm program. Size is +509 B raw on Go 1.25.0.

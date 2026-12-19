@@ -19,16 +19,27 @@ import (
 // reported to the nearest owner error handler, so an h.ErrorBoundary renders
 // its fallback. A panic no owner handles is re-raised so the test sees it.
 // Debounce and Throttle are applied on the fake clock, mirroring
-// app/events_wasm.go:504-545. Unlike the client, a handler of an owner
-// disposed mid-dispatch still runs; that keeps the DOM bubbling-path
-// semantics asserted by TestEventBubblingAcrossElementRemoval.
+// app/events_wasm.go:504-545.
+//
+// A handler whose owner is disposed is skipped, as app/events_wasm.go
+// invokeEntry does (`if e.owner != nil && e.owner.Disposed() { return }`).
+// Like the client, the check runs when each handler is reached, so a handler
+// on an ancestor is skipped when an earlier handler in the same dispatch
+// disposed its owner. Prevent and Stop are applied only for a live handler,
+// as in invokeEntry, so a skipped handler cannot cancel the default action.
+// A debounced or throttled call that fires after the owner is disposed does
+// not run either, matching the client's stopTimer on owner cleanup.
 func (d *TestDOM) bindEventHandler(ctx context.Context, hnd view.EventHandler) view.EventHandler {
 	if hnd.Fn == nil {
 		return hnd
 	}
 	owner, _ := rx.OwnerFromContext(ctx)
+	live := func() bool { return owner == nil || !owner.Disposed() }
 	fn := hnd.Fn
 	run := func(data view.EventData) {
+		if !live() {
+			return
+		}
 		defer func() {
 			r := recover()
 			if r == nil {
@@ -51,6 +62,29 @@ func (d *TestDOM) bindEventHandler(ctx context.Context, hnd view.EventHandler) v
 		hnd.Fn = throttleEvent(clock, hnd.Throttle, run)
 	default:
 		hnd.Fn = run
+	}
+
+	// Prevent and Stop are applied by the wrapper, after the liveness check,
+	// instead of by the dispatch loop before the handler is called.
+	prevent, stop, inner := hnd.Prevent, hnd.Stop, hnd.Fn
+	hnd.Prevent, hnd.Stop = false, false
+	hnd.Fn = func(data view.EventData) {
+		if !live() {
+			return
+		}
+		// The handler's copy of data must already report DefaultPrevented, so
+		// set it here as well as calling PreventFn, which updates the
+		// dispatcher's copy only.
+		if prevent {
+			data.DefaultPrevented = true
+			if data.PreventFn != nil {
+				data.PreventFn()
+			}
+		}
+		if stop && data.StopFn != nil {
+			data.StopFn()
+		}
+		inner(data)
 	}
 	return hnd
 }
