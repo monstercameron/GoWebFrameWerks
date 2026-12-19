@@ -22,6 +22,16 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/web/observers"
 )
 
+// advanceFakeClock advances a testing/synctest bubble's fake clock by d
+// using a timer channel and waits for the bubble to settle.
+func advanceFakeClock(t *testing.T, d time.Duration) {
+	t.Helper()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	<-timer.C
+	synctest.Wait()
+}
+
 func TestUnitAppRuntimeLifecycleEdgeCases(t *testing.T) {
 	t.Run("nil_and_precancelled_and_empty_runtime", func(t *testing.T) {
 		var nilReg *beforeUnloadRegistry
@@ -216,20 +226,17 @@ func TestUnitAppRuntimeMemoryPressureEdgeCases(t *testing.T) {
 				updates.Add(1)
 			})
 
-			time.Sleep(10 * time.Millisecond)
-			synctest.Wait()
+			advanceFakeClock(t, 10*time.Millisecond)
 			if updates.Load() != 1 {
 				t.Errorf("unchanged sample triggered extra update: updates=%d, want 1", updates.Load())
 			}
 
-			time.Sleep(10 * time.Millisecond)
-			synctest.Wait()
+			advanceFakeClock(t, 10*time.Millisecond)
 			if pressureHits.Load() != 1 || !sig.Peek().High {
 				t.Errorf("expected transition to High: hits=%d high=%v", pressureHits.Load(), sig.Peek().High)
 			}
 
-			time.Sleep(30 * time.Millisecond)
-			synctest.Wait()
+			advanceFakeClock(t, 30*time.Millisecond)
 			cancel()
 			synctest.Wait()
 
@@ -372,8 +379,7 @@ func TestUnitAppRuntimeUpdatePrompt(t *testing.T) {
 
 			// Stop cancels pending timer before it fires.
 			stop()
-			time.Sleep(15 * time.Second)
-			synctest.Wait()
+			advanceFakeClock(t, 15*time.Second)
 			if saves.Load() != 1 {
 				t.Errorf("timer fired after stop: saves=%d, want 1", saves.Load())
 			}
@@ -392,8 +398,7 @@ func TestUnitAppRuntimeUpdatePrompt(t *testing.T) {
 				t.Fatalf("second save count = %d, want 2", saves.Load())
 			}
 			owner.Dispose()
-			time.Sleep(10 * time.Second)
-			synctest.Wait()
+			advanceFakeClock(t, 10*time.Second)
 			if saves.Load() != 2 {
 				t.Errorf("timer fired after owner.Dispose: saves=%d, want 2", saves.Load())
 			}
