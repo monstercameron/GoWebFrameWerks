@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.2] - 2026-12-18
+
+### Fixed
+- **Transition lost update (`rx/transition.go`):** `rx.Transition` callbacks are now queued in FIFO batch order without dropping updates.
+- **Tests (`rx/transition_test.go`, `rx/transition_synctest_test.go`, `rx/transition_bench_test.go`):** converted the remaining sleep-based Transition tests to `testing/synctest` and added a Transition benchmark.
+
 ## [1.3.1] - 2026-12-18
 
 ### Fixed

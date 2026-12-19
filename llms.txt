@@ -1,4 +1,4 @@
-# GoWebFrameWerks (`llms.txt` — `v1.3.1`)
+# GoWebFrameWerks (`llms.txt` — `v1.3.2`)
 
 > Pure-Go, CSR-first full-stack WebAssembly web framework (`Go 1.25+`, zero external core deps, zero `reflect` in Wasm core, Strict CSP) with Solid-style fine-grained reactivity (`rx`), sealed HTML/SVG builders (`h`), 7-layer typed CSS (`css`) & Tailwind-esque utilities (`css/tw`), Go 1.22+ `ServeMux`-aligned routing (`router`), zero-codegen typed RPC & native gRPC-WS (`rpc`, `rpc/grpcws`), same-binary multi-core Web Workers (`parallel`), Strict-CSP JS widget interop (`web/interop`), headless WAI-ARIA widgets (`a11y`), Chrome DevTools (`devtools`), deterministic bug replay (`replay`), and LLM-first CLI/MCP (`cmd/fw`).
 
