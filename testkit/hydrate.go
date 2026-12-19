@@ -1683,7 +1683,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 
 		case view.EventHandler:
 			ev := strings.ToLower(it.Event)
-			node.events[ev] = append(node.events[ev], bindEventHandler(ctx, it))
+			node.events[ev] = append(node.events[ev], h.dom.bindEventHandler(ctx, it))
 
 		case view.RefBinding:
 			refs = append(refs, it)

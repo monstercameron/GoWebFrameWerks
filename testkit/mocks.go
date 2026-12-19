@@ -20,10 +20,68 @@ const frameDurationMs = 1000.0 / 60.0 // 16.666666...ms per 60Hz frame
 
 // FakeClock provides deterministic time and animation frame stepping for tests.
 type FakeClock struct {
-	mu    sync.Mutex
-	now   time.Time
-	sched *graphics.FrameScheduler
-	rt    *rx.Runtime
+	mu     sync.Mutex
+	now    time.Time
+	sched  *graphics.FrameScheduler
+	rt     *rx.Runtime
+	timers []*fakeTimer
+}
+
+// fakeTimer is a callback scheduled on a FakeClock. It runs synchronously
+// inside Advance or StepFrames once the simulated clock reaches at.
+type fakeTimer struct {
+	at time.Time
+	fn func()
+}
+
+// afterFunc schedules fn to run when the simulated clock reaches Now()+d and
+// returns a function that cancels it, reporting whether it was still pending.
+func (c *FakeClock) afterFunc(d time.Duration, fn func()) func() bool {
+	t := &fakeTimer{fn: fn}
+	c.mu.Lock()
+	t.at = c.now.Add(d)
+	c.timers = append(c.timers, t)
+	c.mu.Unlock()
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i, cur := range c.timers {
+			if cur == t {
+				c.timers = append(c.timers[:i], c.timers[i+1:]...)
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// advanceTo moves the simulated clock forward to target, firing every timer due
+// at or before it in deadline order. Timers run without the clock lock held so
+// they may schedule further timers.
+func (c *FakeClock) advanceTo(target time.Time) {
+	for {
+		c.mu.Lock()
+		next := -1
+		for i, t := range c.timers {
+			if !t.at.After(target) && (next < 0 || t.at.Before(c.timers[next].at)) {
+				next = i
+			}
+		}
+		if next < 0 {
+			if target.After(c.now) {
+				c.now = target
+			}
+			c.mu.Unlock()
+			return
+		}
+		t := c.timers[next]
+		c.timers = append(c.timers[:next], c.timers[next+1:]...)
+		if t.at.After(c.now) {
+			c.now = t.at
+		}
+		c.mu.Unlock()
+		t.fn()
+	}
 }
 
 // Now returns the current simulated clock time.
@@ -39,9 +97,7 @@ func (c *FakeClock) Advance(d time.Duration) {
 	if c == nil || d <= 0 {
 		return
 	}
-	c.mu.Lock()
-	c.now = c.now.Add(d)
-	c.mu.Unlock()
+	c.advanceTo(c.Now().Add(d))
 
 	remMs := float64(d) / float64(time.Millisecond)
 	for remMs > 0 {
@@ -68,9 +124,7 @@ func (c *FakeClock) StepFrames(n int) {
 	}
 	frameDur := time.Second / 60
 	for i := 0; i < n; i++ {
-		c.mu.Lock()
-		c.now = c.now.Add(frameDur)
-		c.mu.Unlock()
+		c.advanceTo(c.Now().Add(frameDur))
 		if c.sched != nil {
 			c.sched.Step(frameDurationMs)
 		}
