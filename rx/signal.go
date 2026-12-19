@@ -609,7 +609,7 @@ func notifySingleSub(c *compNode) {
 	}
 	rt.mu.Lock()
 	if rt.flushing || rt.evaluating > 0 {
-		rt.inbox = append(rt.inbox, inboxItem{comp: c, target: stateDirty})
+		rt.postInboxLocked(c, stateDirty)
 		rt.mu.Unlock()
 		return
 	}
@@ -644,7 +644,7 @@ func notifySubscribers(subs []*compNode) {
 		firstRT.mu.Lock()
 		if firstRT.flushing || firstRT.evaluating > 0 {
 			for _, c := range subs {
-				firstRT.inbox = append(firstRT.inbox, inboxItem{comp: c, target: stateDirty})
+				firstRT.postInboxLocked(c, stateDirty)
 			}
 			firstRT.mu.Unlock()
 			return
@@ -683,7 +683,7 @@ func notifySubscribersMultiRT(subs []*compNode, target compState) {
 			}
 			rt.mu.Lock()
 			if rt.flushing || rt.evaluating > 0 {
-				rt.inbox = append(rt.inbox, inboxItem{comp: c, target: target})
+				rt.postInboxLocked(c, target)
 				rt.mu.Unlock()
 				continue
 			}

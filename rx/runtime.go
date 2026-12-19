@@ -164,6 +164,10 @@ type Runtime struct {
 	flushing       bool
 	evaluating     int
 	flushGen       uint64
+	diagGID        uint64
+	diagSelf       int
+	diagRuns       int
+	diagActive     bool
 	mounting       int
 	deferEffects   bool
 	didFlush       bool
@@ -520,6 +524,35 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 	c.runFn(t)
 }
 
+// postInboxLocked queues a notification that arrived while a flush or evaluation is active.
+// While a cycle diagnosis window is open it also attributes the write to the flushing
+// goroutine or to a foreign one, so concurrent writers are not mistaken for a reactive cycle.
+func (rt *Runtime) postInboxLocked(c *compNode, target compState) {
+	rt.inbox = append(rt.inbox, inboxItem{comp: c, target: target})
+	if rt.diagActive && currentGoroutineID() == rt.diagGID {
+		rt.diagSelf++
+	}
+}
+
+// currentGoroutineID returns the calling goroutine's ID. It is only used inside cycle
+// diagnosis windows, never on steady-state paths.
+func currentGoroutineID() uint64 {
+	var buf [32]byte
+	b := buf[:runtime.Stack(buf[:], false)]
+	const prefix = "goroutine "
+	if len(b) < len(prefix) {
+		return 0
+	}
+	var id uint64
+	for _, ch := range b[len(prefix):] {
+		if ch < '0' || ch > '9' {
+			break
+		}
+		id = id*10 + uint64(ch-'0')
+	}
+	return id
+}
+
 func (rt *Runtime) flushLocked() {
 	if rt.flushing {
 		return
@@ -532,6 +565,7 @@ func (rt *Runtime) flushLocked() {
 	}
 	defer func() {
 		rt.flushing = false
+		rt.diagActive = false
 		if devhook.Enabled && flushed > 0 {
 			rt.mu.Unlock()
 			defer rt.mu.Lock()
@@ -555,16 +589,37 @@ func (rt *Runtime) flushLocked() {
 		if c.state == stateDisposed || c.executing {
 			continue
 		}
+		if rt.diagActive {
+			rt.diagRuns++
+		}
 		if c.lastFlushGen == gen {
 			c.flushRuns++
 			if c.flushRuns > maxFlushIterations {
-				// Clear remaining queue so subsequent panics/recoveries start clean.
-				for rt.queue.len() > 0 {
-					rem := rt.queue.pop()
-					rem.inQueue = false
+				if !rt.diagActive {
+					// Reaching the budget is not proof of a cycle: other goroutines writing
+					// concurrently keep re-queueing c through the inbox. Open a second window
+					// in which only writes from this flushing goroutine count as self-triggered.
+					rt.diagActive = true
+					rt.diagGID = currentGoroutineID()
+					rt.diagSelf = 0
+					rt.diagRuns = 0
+					c.flushRuns = 1
+				} else if rt.diagRuns < maxFlushIterations {
+					// Another computation crossed its budget inside a young window; keep observing.
+					c.flushRuns = 1
+				} else if rt.diagSelf >= maxFlushIterations/2 {
+					// Clear remaining queue so subsequent panics/recoveries start clean.
+					for rt.queue.len() > 0 {
+						rem := rt.queue.pop()
+						rem.inQueue = false
+					}
+					rt.inbox = rt.inbox[:0]
+					rt.diagActive = false
+					panic(errcode.New(errcode.RXCycle, "", nil))
+				} else {
+					rt.diagActive = false
+					c.flushRuns = 1
 				}
-				rt.inbox = rt.inbox[:0]
-				panic(errcode.New(errcode.RXCycle, "", nil))
 			}
 		} else {
 			c.lastFlushGen = gen
