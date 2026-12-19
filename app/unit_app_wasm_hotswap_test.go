@@ -3,6 +3,7 @@
 package app
 
 import (
+	"strings"
 	"syscall/js"
 	"testing"
 )
@@ -35,8 +36,13 @@ func TestUnitWasmHotSwapInstallTeardownAndStorage(t *testing.T) {
 	sentinel.Set("tag", "run-promise")
 	hs.Call("setRunPromise", sentinel)
 
-	// Non-fwdev signal hooks return safe zero values.
-	if got := hs.Call("snapshotSignals").String(); got != "" {
+	// Without fwdev the signal hooks return safe zero values; with fwdev the
+	// snapshot is the JSON object of registered signals.
+	if got := hs.Call("snapshotSignals").String(); hotswapSignalHooksLive {
+		if !strings.HasPrefix(got, "{") {
+			t.Fatalf("snapshotSignals got %q, want a JSON object under fwdev", got)
+		}
+	} else if got != "" {
 		t.Fatalf("snapshotSignals got %q, want empty", got)
 	}
 	if got := hs.Call("restoreSignals", `{"a":1}`).Int(); got != 0 {
