@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.7",
+  "currentVersion": "1.4.8",
   "versions": [
     {
       "version": "1.0.0",
@@ -1281,6 +1281,16 @@
       "version": "1.4.7",
       "date": "2026-12-18",
       "summary": "app (js/wasm): fast-mount performance work: static-subtree cache, inlined sole-child h.For rows, group row owners, direct domBridge watcher pointer, dynamic class over static base, short-tag and data-* attribute shortcuts. Merged with the release-line security fixes intact; no exported API change (apidiff: 0 breaking, 0 additive). Brings the owner's bench/vs-react harness changes and re-recorded results verbatim.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.8",
+      "date": "2026-12-18",
+      "summary": "web/intl: js/wasm formatting no longer panics with raw JavaScript exceptions on invalid input and falls back to the native result; pure-Go fallbacks moved to a portable file; wasm-test failures in web/intl and virtual fixed. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

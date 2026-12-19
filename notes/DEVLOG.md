@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.8 — web/intl js/wasm Raw JS Exception Fixes & Engine-Independent Wasm Tests (`2026-12-18`)
+
+- **web/intl fix (`web/intl/intl_wasm.go`):** on js/wasm, `FormatRelativeTime` with a unit `Intl.RelativeTimeFormat` does not accept (for example `century`) panicked with a raw JavaScript `RangeError`; the unit is now validated against the Intl unit list and anything else uses the same pure-Go fallback the native build returns. `FormatNumber` (invalid locale, style or currency), `FormatDateTime` (invalid locale, hourCycle or timeZone) and `PluralRule` (invalid locale) had the same raw-exception panic and now recover and fall back to the native result.
+- **Shared fallbacks (`web/intl/intl_fallback.go`, `web/intl/intl_native.go`):** the pure-Go fallbacks moved from `intl_native.go` to the portable `intl_fallback.go` so both builds share them. Cost: apps that import `web/intl` carry the fallback tables in their `.wasm`; apps that do not import it are unaffected.
+- **Tests:** new `TestUnitInvalidIntlInputsNeverPanic` (14 cases, same expectations on native and js/wasm, `web/intl/unit_invalid_intl_test.go`, `web/intl/unit_wasm_intl_test.go`); `web/intl/cover_intl_test.go` no longer hard-codes strings from the JS engine's ICU/CLDR data (they differed between Node 22 in CI and newer Node) and on js/wasm compares against a direct `Intl` call and asserts engine-independent properties; `virtual/cover_virtual_test.go` `observeTarget_nil_safety` now expects nil on js/wasm for an unmounted `ElRef` (documented behaviour) and the ref itself on native.
+- **Why:** these two packages failed the CI "Wasm Unit Tests" job on v1.4.4.
+
+---
+
 ## v1.4.7 — Fast-Mount Perf: Static-Subtree Cache, Inlined Sole-For Rows, Group Row Owners, Direct Watcher Bridge (`2026-12-18`)
 
 - **Performance (`app/dom_fast_wasm.go`, `app/dom_attrs_wasm.go`):** serialized HTML of side-effect-free `SafeTag` elements up to 1 KiB is cached across rows; a sole-child `h.For` is rendered inline into the parent's template HTML under one group owner with rollback to the eager path; row owners are disposed as one group on bulk clear; bridge watchers get a direct `domBridge` pointer; a dynamic class is applied on top of a static base class; short tags and `data-*` attributes skip per-tag work.
