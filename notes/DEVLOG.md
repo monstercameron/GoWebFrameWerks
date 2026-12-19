@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.11 — Hash Links in the Restaurant Demo (`2026-12-19`)
+
+- **`router.Link` ignores hash mode.** It renders `href="/floor"` even when the router runs with `WithHashMode()`, so a left click works through the router while a new tab or a copied link leaves the app. The demo builds its own `#/` hrefs until the router does it.
+- **A large example cannot meet a small-app budget.** With every screen removed the demo still builds to 6.8 MB, so its 12.2 MiB (Go 1.25.0) needs code splitting with `router.LazyBinary`, not trimming.
+
+---
+
 ## v1.6.10 — A Restaurant on the Project Site (`2026-12-19`)
 
 - **A large app as a test bed.** The restaurant demo was built against the framework by an agent and sent back three times by a browser quality review (clipped tiles, a bill that changed state when viewed, a language switch that left English behind, Arabic digits mixed into prices). Its gaps became v1.6.9's fixes and issues #40 to #42.

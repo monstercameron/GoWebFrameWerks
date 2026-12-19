@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.11] - 2026-12-19
+
+### Fixed
+- **Restaurant demo:** in the hash-routed build on the project site, every in-app link now carries its `#/` route, so opening a link in a new tab or copying it lands on the right screen instead of a 404. The Arabic category chart and reconciliation line no longer clip. The end-to-end test checks links, new tabs and deep-link reloads under the site's subpath.
+
+No framework code or exported API change.
+
 ## [1.6.10] - 2026-12-19
 
 ### Added

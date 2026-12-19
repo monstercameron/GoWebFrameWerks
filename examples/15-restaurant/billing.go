@@ -73,7 +73,7 @@ func billPage(ctx context.Context, rc *router.Context) h.Node {
 		return newBillScreen(ctx, st, id).render(ctx)
 	}, func(context.Context) h.Node {
 		return h.Div(emptyBox, icon("receipt", sx("width: 40px; height: 40px")), h.H1(pageTitle, tr(ctx, "order.no_order")),
-			router.Link("/floor", btnPrimary, tr(ctx, "order.to_floor")))
+			navLink("/floor", btnPrimary, tr(ctx, "order.to_floor")))
 	})
 }
 
@@ -116,7 +116,7 @@ func (b *billScreen) render(ctx context.Context) h.Node {
 	paid := func(t *rx.Track) bool { return b.order(t).Paid }
 	billing := func(t *rx.Track) bool { return b.order(t).Billing }
 	return h.Div(h.TestID("bill-page"),
-		router.Link("/tables/"+strconv.Itoa(b.table), crumb, noPrint, backIcon(ctx), tr(ctx, "bill.back_order")),
+		navLink("/tables/"+strconv.Itoa(b.table), crumb, noPrint, backIcon(ctx), tr(ctx, "bill.back_order")),
 		h.Div(tableHead, noPrint,
 			h.H1(tableTitle, h.Text(func(t *rx.Track) string { return b.order(t).TableName })),
 			h.Span(chip, h.Text(func(t *rx.Track) string {
@@ -380,5 +380,5 @@ func (b *billScreen) requestPanel(ctx context.Context) h.Node {
 					}
 					return i18n.BindT(ctx, "bill.request")(t)
 				}), h.Click(request)),
-			router.Link("/tables/"+strconv.Itoa(b.table), btnBase, tr(ctx, "bill.back_order"))))
+			navLink("/tables/"+strconv.Itoa(b.table), btnBase, tr(ctx, "bill.back_order"))))
 }

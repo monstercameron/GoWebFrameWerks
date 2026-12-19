@@ -2,6 +2,7 @@ package restaurant
 
 import (
 	"context"
+	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
@@ -11,7 +12,10 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var storeKey = rx.NewKey[*Store]()
+var (
+	storeKey = rx.NewKey[*Store]()
+	hashKey  = rx.NewKey[bool]()
+)
 
 // useStore returns the app's state layer.
 func useStore(ctx context.Context) *Store { return rx.MustUse(ctx, storeKey) }
@@ -64,6 +68,7 @@ func NewApp(opts ...Option) *app.App {
 		app.WithDocument(document),
 		app.WithI18n(i18n.Config{DefaultLocale: "en", Supported: Locales, CookieName: "fw_locale", Bundle: NewBundle()}),
 		app.WithProvideFactory(storeKey, NewStore),
+		app.WithProvide(hashKey, cfg.hash),
 		app.WithOnError(func(_ context.Context, err error) { reportCrash(err) }),
 	)
 }
@@ -92,4 +97,33 @@ func safe(page func(context.Context, *router.Context) h.Node) func(context.Conte
 					router.Link("/floor", btnPrimary, tr(ctx, "order.to_floor"))))
 		}, func(ctx context.Context) h.Node { return page(ctx, rc) })
 	}
+}
+
+// navLink is an in-app link. With history routing it is the router's link. In
+// hash mode the router would still render href="/floor", which opens the wrong
+// page from a middle-click, "open in new tab" or a copied address, so the link
+// is built here with the fragment in its href and the same click handling.
+//
+// TODO(router): router.Link should prefix the fragment itself in hash mode.
+func navLink(path string, items ...h.Item) h.Node {
+	return h.If(func(*rx.Track) bool { return true }, func(ctx context.Context) h.Node {
+		if hash, _ := rx.Use(ctx, hashKey); !hash {
+			return router.Link(path, items...)
+		}
+		rc := router.From(ctx)
+		attrs := make([]h.Item, 0, len(items)+3)
+		attrs = append(attrs, h.Href("#"+path), h.BindAttr("aria-current", func(t *rx.Track) string {
+			if cur := rc.Path(t); cur == path || strings.HasPrefix(cur, path+"/") {
+				return "page"
+			}
+			return ""
+		}), h.On("click", func(ev h.Event) {
+			if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
+				return
+			}
+			ev.PreventDefault()
+			rc.Navigate(path)
+		}))
+		return h.A(append(attrs, items...)...)
+	})
 }

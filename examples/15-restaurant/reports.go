@@ -16,7 +16,7 @@ var (
 	repGrid   = sx("display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); margin-bottom: var(--s4)", phone("grid-template-columns: repeat(2, minmax(0, 1fr))"))
 	repCharts = sx("display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--s4); margin-bottom: var(--s4)", tablet("grid-template-columns: minmax(0, 1fr)"))
 	chartBox  = sx("padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3)", card)
-	chartSvg  = sx("width: 100%; height: auto; display: block; overflow: visible")
+	chartSvg  = sx("direction: ltr; width: 100%; height: auto; display: block; overflow: visible")
 	axisText  = sx("font-size: 11px; font-family: var(--font-ui); fill: var(--ink-2); font-weight: 600")
 	valueText = sx("font-size: 11px; font-family: var(--font-ui); fill: var(--ink); font-weight: 800")
 	recon     = sx("padding: var(--s4); display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s4)", card)
@@ -82,13 +82,14 @@ func reconciliation(ctx context.Context, st *Store, sum *rx.Memo[report.Summary]
 		line("rep.collected", func(s report.Summary) moneyAmount { return s.Collected() }, "recon-collected"),
 		line("rep.bills_tips", func(s report.Summary) moneyAmount { return s.NetExTax + s.Tax + s.Service + s.Tips }, "recon-expected"),
 		h.Div(rcRow, sx("font-weight: 800"), h.TestID("recon-diff"), tr(ctx, "rep.diff"),
-			h.Span(mono, h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { return sum.Get(t).Difference() })),
-				h.Text(func(t *rx.Track) string {
+			h.Span(sx("display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 var(--s2); min-width: 0; text-align: end"),
+				h.Span(mono, h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { return sum.Get(t).Difference() }))),
+				h.Span(h.Text(func(t *rx.Track) string {
 					if sum.Get(t).Difference() == 0 {
-						return " · " + tt(ctx, t, "rep.balanced")
+						return tt(ctx, t, "rep.balanced")
 					}
-					return " · " + tt(ctx, t, "rep.unbalanced")
-				}))))
+					return tt(ctx, t, "rep.unbalanced")
+				})))))
 }
 
 // barChart draws vertical bars for values, labelled underneath. The data is

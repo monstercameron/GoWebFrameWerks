@@ -69,7 +69,7 @@ func tablePage(ctx context.Context, rc *router.Context) h.Node {
 		return newOrderScreen(ctx, st, id).render(ctx)
 	}, func(context.Context) h.Node {
 		return h.Div(emptyBox, icon("table", sx("width: 40px; height: 40px")), h.H1(pageTitle, tr(ctx, "order.no_order")), h.P(tr(ctx, "order.no_order_help")),
-			router.Link("/floor", btnPrimary, tr(ctx, "order.to_floor")))
+			navLink("/floor", btnPrimary, tr(ctx, "order.to_floor")))
 	})
 }
 
@@ -120,7 +120,7 @@ func (o *orderScreen) render(ctx context.Context) h.Node {
 	tbl := func(t *rx.Track) TableView { v, _ := st.Tables.Get(t, o.table); return v }
 	return h.Div(pageFit,
 		h.Div(tableHead,
-			router.Link("/floor", crumb, h.TestID("back-floor"), backIcon(ctx), tr(ctx, "order.to_floor")),
+			navLink("/floor", crumb, h.TestID("back-floor"), backIcon(ctx), tr(ctx, "order.to_floor")),
 			h.H1(tableTitle, h.TestID("table-title"), h.Text(func(t *rx.Track) string { return tbl(t).Name })),
 			h.Span(chip, h.Text(func(t *rx.Track) string { return i18n.BindT(ctx, "status."+tbl(t).Status.Key())(t) })),
 			h.Span(muted, h.Text(func(t *rx.Track) string {
@@ -265,7 +265,7 @@ func (o *orderScreen) actions(ctx context.Context) h.Node {
 					}
 					return i18n.BindPlural(ctx, "send_items", func(*rx.Track) float64 { return float64(n) })(t)
 				}), h.Click(o.send)),
-			router.Link("/tables/"+strconv.Itoa(o.table)+"/bill", btnBase, h.TestID("to-bill"), icon("receipt"), tr(ctx, "order.bill"))))
+			navLink("/tables/"+strconv.Itoa(o.table)+"/bill", btnBase, h.TestID("to-bill"), icon("receipt"), tr(ctx, "order.bill"))))
 }
 
 func (o *orderScreen) send() {

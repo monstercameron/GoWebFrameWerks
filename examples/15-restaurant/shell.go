@@ -131,7 +131,7 @@ func shellLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node 
 				return h.Span(lockBadge, h.Aria("hidden", "true"), icon("lock", sx("width: 12px; height: 12px")))
 			}))
 		}
-		nav = append(nav, router.Link(n.href, items...))
+		nav = append(nav, navLink(n.href, items...))
 	}
 
 	clock := i18n.BindDateTime(ctx, func(t *rx.Track) time.Time { return time.Unix(st.Clock.Get(t), 0).UTC() },
@@ -143,7 +143,7 @@ func shellLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node 
 		h.A(skipLink, h.Href("#main"), h.OnClick(func(e h.Event) { e.PreventDefault(); mainRef.Focus() }), tr(ctx, "skip")),
 		h.Div(shellGrid,
 			h.Header(topBar,
-				router.Link("/floor", brand, h.BindAttr("aria-label", func(t *rx.Track) string { return "Brasa " + tt(ctx, t, "app.name") }),
+				navLink("/floor", brand, h.BindAttr("aria-label", func(t *rx.Track) string { return "Brasa " + tt(ctx, t, "app.name") }),
 					h.Span(brandMark, h.Aria("hidden", "true"), icon("flame")),
 					h.Span(brandWord, h.T("Brasa"), h.Span(brandSub, tr(ctx, "app.name")))),
 				h.Div(spacer),
@@ -160,7 +160,7 @@ func shellLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node 
 }
 
 func simStatus(ctx context.Context, st *Store) h.Node {
-	return router.Link("/sim", simChip, h.Aria("live", "off"),
+	return navLink("/sim", simChip, h.Aria("live", "off"),
 		h.Span(liveDot, h.Aria("hidden", "true"),
 			h.If(func(t *rx.Track) bool { return st.Running.Get(t) }, func(context.Context) h.Node {
 				return h.Span(sx("position: absolute; inset: 0; border-radius: 50%; background: var(--ok)"), pulseA)
@@ -262,7 +262,7 @@ func pageHeader(ctx context.Context, titleKey string, actions ...h.Item) h.Node 
 func notFoundPage(ctx context.Context, _ *router.Context) h.Node {
 	return shellLayout(ctx, router.From(ctx), h.Div(emptyBox, icon("alert", sx("width: 40px; height: 40px")),
 		h.H1(pageTitle, tr(ctx, "notfound.title")), h.P(sx("max-width: 46ch"), tr(ctx, "notfound.body")),
-		router.Link("/floor", btnPrimary, tr(ctx, "notfound.cta"))))
+		navLink("/floor", btnPrimary, tr(ctx, "notfound.cta"))))
 }
 
 var _ = strconv.Itoa

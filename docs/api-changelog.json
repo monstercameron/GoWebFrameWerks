@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.10",
+  "currentVersion": "1.6.11",
   "versions": [
     {
       "version": "1.0.0",
@@ -3688,6 +3688,16 @@
       "version": "1.6.10",
       "date": "2026-12-19",
       "summary": "examples: restaurant demo (examples/15-restaurant), hosted on the project site at /restaurant/. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.11",
+      "date": "2026-12-19",
+      "summary": "examples: restaurant demo hash-mode links, RTL layout fixes. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

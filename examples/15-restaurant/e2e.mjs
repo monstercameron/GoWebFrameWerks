@@ -761,6 +761,22 @@ async function staticMain(dir) {
     ok((await where()).endsWith("#/kds/kitchen"), "back goes to the kitchen");
     await page.eval("history.forward()"); await mainHas('[data-testid="table-D1"]', "forward to the floor");
 
+    // every in-app address is a fragment, so "open in new tab" and copied links work
+    await click('[data-testid="nav-floor"]');
+    await mainHas('[data-testid="table-D1"]', "the floor");
+    const hrefs = await page.eval(`[...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href"))`);
+    ok(hrefs.length > 5, "the shell has links, got " + hrefs.length);
+    const rooted = hrefs.filter((x) => x.startsWith("/"));
+    ok(rooted.length === 0, "no link keeps a path href in hash mode, got " + JSON.stringify(rooted));
+    const kitchenHref = await page.eval(`document.querySelector('[data-testid="nav-kitchen"]').getAttribute("href")`);
+    ok(kitchenHref === "#/kds/kitchen", "the kitchen link is #/kds/kitchen, got " + kitchenHref);
+    const { targetId: tabId } = await browser.send("Target.createTarget", { url: home + kitchenHref });
+    const tabTarget = (await (await fetch(`http://127.0.0.1:${chrome.port}/json/list`)).json()).find((t) => t.id === tabId);
+    const tab = new CDP(tabTarget.webSocketDebuggerUrl);
+    await tab.send("Runtime.enable");
+    await tab.waitFor("window.__FW_WASM_READY__ === true && !!document.querySelector('[data-testid=\"soldout-pick\"], article[data-testid^=\"ticket-\"]')", 30000, "a new tab opened on the kitchen link shows the kitchen");
+    await browser.send("Target.closeTarget", { targetId: tabId });
+
     // a tile, the order screen, then the bill, all through the router
     await click('[data-testid="table-D3"]');
     await mainHas('[data-testid="send"]', "the order screen for D3");
