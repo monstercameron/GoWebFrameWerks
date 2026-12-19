@@ -240,8 +240,17 @@ func NewApp() *app.App {
 func feedPage(ctx context.Context, _ *router.Context) h.Node {
 	feedRes := shared.LoadFeed.Resource(ctx, func(*rx.Track) shared.FeedRequest {
 		return shared.FeedRequest{Limit: 10}
-	})
+	}, rx.WithKeepPrevious[shared.FeedResponse]())
 	createAct := shared.CreatePost.Bind(ctx)
+	var lastCreatedID string
+	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
+		out, ok := createAct.Value(t)
+		if !ok || out.Post.ID == "" || out.Post.ID == lastCreatedID {
+			return
+		}
+		lastCreatedID = out.Post.ID
+		feedRes.Refetch()
+	})
 	author := rx.New("gopher")
 	body := rx.New("")
 	theme := rx.New("light")

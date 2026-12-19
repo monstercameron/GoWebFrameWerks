@@ -4,7 +4,7 @@
 //   1. Strict CSP header is emitted and 0 securitypolicyviolation events occur.
 //   2. The Wasm client loads (HTTP 200, application/wasm) and hydrates.
 //   3. Zero uncaught exceptions and zero console.error messages occur.
-//   4. One real user interaction (click/type/submit) mutates the DOM.
+//   4. Two distinct real user interactions mutate the DOM as expected.
 //
 // Usage:
 //   node examples/smoke.mjs          # run all 13 examples
@@ -31,6 +31,41 @@ const CSP_LISTENER_SCRIPT = `
   });
 `;
 
+// Track active child processes and temp directories so failure paths and
+// interrupts always terminate Chromium/servers and remove temporary profiles.
+const activeResources = new Set();
+
+function registerCleanup(cleanupFn) {
+  activeResources.add(cleanupFn);
+  return () => {
+    if (!activeResources.has(cleanupFn)) return;
+    activeResources.delete(cleanupFn);
+    try { cleanupFn(); } catch {}
+  };
+}
+
+function cleanupAllActive() {
+  for (const fn of [...activeResources]) {
+    activeResources.delete(fn);
+    try { fn(); } catch {}
+  }
+}
+
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    cleanupAllActive();
+    process.exit(130);
+  });
+}
+
+// Single ready-wait hook so switching to the upcoming post-hydration marker is
+// a one-line change.
+async function waitForAppReady(pageCDP) {
+  await pageCDP.waitFor(`Boolean(window.__FW_LOADER__ && window.__FW_LOADER__.module && window.__FW_HOTSWAP__)`, 20000);
+  await new Promise((r) => setTimeout(r, 750));
+  await pageCDP.evalAsync(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+}
+
 async function setInputValue(ctx, selector, value) {
   return ctx.evalAsync(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
@@ -40,6 +75,26 @@ async function setInputValue(ctx, selector, value) {
     if (setter) setter.call(el, ${JSON.stringify(value)});
     else el.value = ${JSON.stringify(value)};
     el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+}
+
+async function setSelectValue(ctx, selector, value) {
+  return ctx.evalAsync(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) throw new Error("missing select: " + ${JSON.stringify(selector)});
+    el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+}
+
+async function setChecked(ctx, selector, checked) {
+  return ctx.evalAsync(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) throw new Error("missing checkbox: " + ${JSON.stringify(selector)});
+    el.checked = ${JSON.stringify(Boolean(checked))};
     el.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   })()`);
@@ -69,16 +124,15 @@ const EXAMPLES = [
     id: "01",
     dir: "01-counter",
     async check(ctx) {
-      await ctx.waitFor(`!!document.querySelector("#inc") && !!document.querySelector("#count")`);
+      await ctx.waitFor(`!!document.querySelector("#inc") && !!document.querySelector("#reset")`);
       const before = await ctx.evalAsync(`document.querySelector("#count").textContent.trim()`);
       await clickEl(ctx, "#inc");
-      await ctx.waitFor(`document.querySelector("#count").textContent.trim() !== ${JSON.stringify(before)}`);
-      const after = await ctx.evalAsync(`document.querySelector("#count").textContent.trim()`);
+      await ctx.waitFor(`document.querySelector("#count").textContent.trim() === "1"`);
       const doubled = await ctx.evalAsync(`document.querySelector("#doubled").textContent.trim()`);
-      if (after !== "1" || doubled !== "2") {
-        throw new Error(`unexpected counter after click: count=${after}, doubled=${doubled} (before=${before})`);
-      }
-      return `count ${before}->${after}, doubled=${doubled}`;
+      if (doubled !== "2") throw new Error(`expected doubled=2 after inc, got ${doubled}`);
+      await clickEl(ctx, "#reset");
+      await ctx.waitFor(`document.querySelector("#count").textContent.trim() === "0" && document.querySelector("#doubled").textContent.trim() === "0"`);
+      return `inc ${before}->1 (doubled=2), reset->0`;
     }
   },
   {
@@ -89,9 +143,11 @@ const EXAMPLES = [
       const before = await ctx.evalAsync(`document.querySelector('[data-testid="total-count"]').textContent.trim()`);
       await setInputValue(ctx, '[data-testid="todo-form"] input', "Smoke todo");
       await submitForm(ctx, '[data-testid="todo-form"]');
-      await ctx.waitFor(`document.querySelector('[data-testid="todo-list"]').textContent.includes("Smoke todo")`);
+      await ctx.waitFor(`Boolean(document.querySelector('[data-testid="todo-list"]')?.textContent?.includes("Smoke todo"))`);
       const after = await ctx.evalAsync(`document.querySelector('[data-testid="total-count"]').textContent.trim()`);
-      return `added "Smoke todo" (total: ${before} -> ${after})`;
+      await clickEl(ctx, '[data-testid="filter-completed"]');
+      await ctx.waitFor(`!document.querySelector('[data-testid="todo-list"]')?.textContent?.includes("Smoke todo")`);
+      return `added (${before}->${after}), completed filter hid active todo`;
     }
   },
   {
@@ -100,26 +156,34 @@ const EXAMPLES = [
     async check(ctx) {
       await ctx.waitFor(`!!document.querySelector('[data-testid="submit-btn"]')`);
       await clickEl(ctx, '[data-testid="submit-btn"]');
-      await ctx.waitFor(`(() => {
-        const s = document.querySelector('[data-testid="form-status"]');
-        const e = document.querySelector('[data-testid="error-name"]');
-        return (s && s.textContent.trim().length > 0) || (e && e.textContent.trim().length > 0);
-      })()`);
-      const status = await ctx.evalAsync(`(document.querySelector('[data-testid="form-status"]') || {}).textContent?.trim() || ""`);
-      const errName = await ctx.evalAsync(`(document.querySelector('[data-testid="error-name"]') || {}).textContent?.trim() || ""`);
-      return `validation fired (${errName || status})`;
+      await ctx.waitFor(`Boolean(document.querySelector('[data-testid="error-name"]')?.textContent?.trim())`);
+      const firstErr = await ctx.evalAsync(`document.querySelector('[data-testid="error-name"]').textContent.trim()`);
+
+      await setInputValue(ctx, 'input[name="name"]', "Alice Gopher");
+      await setInputValue(ctx, 'input[name="email"]', "alice@example.com");
+      await setInputValue(ctx, 'input[name="password"]', "SuperSecret99!");
+      await setInputValue(ctx, 'input[name="age"]', "30");
+      await setSelectValue(ctx, 'select[name="role"]', "developer");
+      await setChecked(ctx, 'input[name="terms"]', true);
+      await clickEl(ctx, '[data-testid="submit-btn"]');
+      await ctx.waitFor(`!document.querySelector('[data-testid="error-name"]') && Boolean(document.querySelector('[data-testid="form-status"]')?.textContent?.trim())`);
+      const status = await ctx.evalAsync(`document.querySelector('[data-testid="form-status"]').textContent.trim()`);
+      return `error="${firstErr}", fixed submit="${status}"`;
     }
   },
   {
     id: "04",
     dir: "04-i18n-rtl-dashboard",
     async check(ctx) {
-      await ctx.waitFor(`!!document.querySelector('[data-testid="locale-ar"]')`);
-      const before = await ctx.evalAsync(`document.querySelector('[data-testid="dashboard-root"]').getAttribute("dir")`);
+      await ctx.waitFor(`!!document.querySelector('[data-testid="locale-ar"]') && !!document.querySelector('[data-testid="alerts-inc"]')`);
+      const dirBefore = await ctx.evalAsync(`document.querySelector('[data-testid="dashboard-root"]').getAttribute("dir")`);
       await clickEl(ctx, '[data-testid="locale-ar"]');
       await ctx.waitFor(`document.querySelector('[data-testid="dashboard-root"]').getAttribute("dir") === "rtl"`);
-      const after = await ctx.evalAsync(`document.querySelector('[data-testid="dir-value"]').textContent.trim()`);
-      return `dir ${before}->${after}`;
+      const alertsBefore = await ctx.evalAsync(`document.querySelector('[data-testid="alerts-plural"]').textContent.trim()`);
+      await clickEl(ctx, '[data-testid="alerts-inc"]');
+      await ctx.waitFor(`document.querySelector('[data-testid="alerts-plural"]').textContent.trim() !== ${JSON.stringify(alertsBefore)}`);
+      const alertsAfter = await ctx.evalAsync(`document.querySelector('[data-testid="alerts-plural"]').textContent.trim()`);
+      return `dir ${dirBefore}->rtl, alerts "${alertsBefore}"->"${alertsAfter}"`;
     }
   },
   {
@@ -127,12 +191,12 @@ const EXAMPLES = [
     dir: "05-router-layouts-guards",
     async check(ctx) {
       await ctx.waitFor(`!!document.querySelector('a[href="/items/42?sort=asc"]')`);
-      const before = await ctx.evalAsync(`location.pathname`);
+      const startPath = await ctx.evalAsync(`location.pathname`);
       await clickEl(ctx, 'a[href="/items/42?sort=asc"]');
-      await ctx.waitFor(`location.pathname === "/items/42"`);
-      await ctx.waitFor(`document.querySelector("main").textContent.includes("42")`);
-      const after = await ctx.evalAsync(`location.pathname + location.search`);
-      return `route ${before}->${after}`;
+      await ctx.waitFor(`location.pathname === "/items/42" && Boolean(document.querySelector("main")?.textContent?.includes("42"))`);
+      await ctx.evalAsync(`history.back()`);
+      await ctx.waitFor(`location.pathname === ${JSON.stringify(startPath)}`);
+      return `route ${startPath}->/items/42->back(${startPath})`;
     }
   },
   {
@@ -143,59 +207,103 @@ const EXAMPLES = [
       await setInputValue(ctx, 'input[placeholder="Author"]', "smoke");
       await setInputValue(ctx, 'input[placeholder="Write a post..."]', "Hello from smoke");
       await submitForm(ctx, "form");
-      await ctx.waitFor(`document.body.textContent.includes("Created post p-3")`);
-      return `RPC CreatePost -> "Created post p-3"`;
+      await ctx.waitFor(`
+        document.body.textContent.includes("Created post p-3") &&
+        Boolean(document.querySelector("ul")?.textContent?.includes("smoke: Hello from smoke"))
+      `);
+      await clickEl(ctx, 'header button[type="button"]');
+      await ctx.waitFor(`document.querySelector('header button[type="button"]')?.textContent?.includes("Dark")`);
+      return `CreatePost refetched feed ("smoke: Hello from smoke") + theme->Dark`;
     }
   },
   {
     id: "07",
     dir: "07-animations-flip-virtual",
     async check(ctx) {
-      await ctx.waitFor(`!!document.querySelector('[data-testid="toggle-drawer-btn"]')`);
+      await ctx.waitFor(`!!document.querySelector('[data-testid="toggle-drawer-btn"]') && !!document.querySelector('[data-testid="flip-add-btn"]')`);
       const existedBefore = await ctx.evalAsync(`!!document.querySelector('[data-testid="presence-drawer"]')`);
       await clickEl(ctx, '[data-testid="toggle-drawer-btn"]');
       await ctx.waitFor(`Boolean(document.querySelector('[data-testid="presence-drawer"]')) !== ${existedBefore}`);
-      const existedAfter = await ctx.evalAsync(`!!document.querySelector('[data-testid="presence-drawer"]')`);
-      return `presence-drawer ${existedBefore}->${existedAfter}`;
+      const countBefore = await ctx.evalAsync(`document.querySelector('[data-testid="flip-count"]').textContent.trim()`);
+      await clickEl(ctx, '[data-testid="flip-add-btn"]');
+      await ctx.waitFor(`document.querySelector('[data-testid="flip-count"]').textContent.trim() !== ${JSON.stringify(countBefore)}`);
+      const countAfter = await ctx.evalAsync(`document.querySelector('[data-testid="flip-count"]').textContent.trim()`);
+      return `drawer ${existedBefore}->${!existedBefore}, flip-count ${countBefore}->${countAfter}`;
     }
   },
   {
     id: "08",
     dir: "08-offline-pwa-idb",
     async check(ctx) {
-      await ctx.waitFor(`!!document.querySelector('[data-testid="save-note"]')`);
-      await setInputValue(ctx, '[data-testid="note-title"]', "Smoke note");
-      await setInputValue(ctx, '[data-testid="note-body"]', "Saved via smoke test");
-      await clickEl(ctx, '[data-testid="save-note"]');
-      await ctx.waitFor(`Boolean(document.querySelector('[data-testid="notes-list"]')?.textContent?.includes("Smoke note"))`);
-      return `note "Smoke note" saved to list`;
+      await ctx.waitFor(`!!document.querySelector('[data-testid="save-note"]') && !!document.querySelector('[data-testid="theme-toggle"]')`);
+      await ctx.send("Network.emulateNetworkConditions", {
+        offline: true,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1
+      });
+      try {
+        await setInputValue(ctx, '[data-testid="note-title"]', "Offline note");
+        await setInputValue(ctx, '[data-testid="note-body"]', "Saved while offline");
+        await clickEl(ctx, '[data-testid="save-note"]');
+        await ctx.waitFor(`Boolean(document.querySelector('[data-testid="notes-list"]')?.textContent?.includes("Offline note"))`);
+        const themeBefore = await ctx.evalAsync(`document.querySelector("main").getAttribute("data-theme")`);
+        await clickEl(ctx, '[data-testid="theme-toggle"]');
+        await ctx.waitFor(`document.querySelector("main").getAttribute("data-theme") !== ${JSON.stringify(themeBefore)}`);
+        const themeAfter = await ctx.evalAsync(`document.querySelector("main").getAttribute("data-theme")`);
+        return `offline note saved + theme ${themeBefore}->${themeAfter}`;
+      } finally {
+        await ctx.send("Network.emulateNetworkConditions", {
+          offline: false,
+          latency: 0,
+          downloadThroughput: -1,
+          uploadThroughput: -1
+        }).catch(() => {});
+      }
     }
   },
   {
     id: "09",
     dir: "09-enterprise-1k-grid",
     async check(ctx) {
-      await ctx.waitFor(`!!document.querySelector('[data-testid="btn-tick"]')`);
-      const before = await ctx.evalAsync(`document.querySelector('[data-testid="tick-count"]').textContent.trim()`);
-      await clickEl(ctx, '[data-testid="btn-tick"]');
-      await ctx.waitFor(`document.querySelector('[data-testid="tick-count"]').textContent.trim() !== ${JSON.stringify(before)}`);
-      const after = await ctx.evalAsync(`document.querySelector('[data-testid="tick-count"]').textContent.trim()`);
-      return `tick-count ${before}->${after}`;
+      await ctx.waitFor(`!!document.querySelector('[data-testid="btn-tick"]') && !!document.querySelector('[data-testid="grid-container"]')`);
+      const firstRowBefore = await ctx.evalAsync(`document.querySelector('[data-row-id]')?.getAttribute("data-row-id") || ""`);
+      await clickEl(ctx, '[data-testid="btn-swap"]');
+      await ctx.waitFor(`(document.querySelector('[data-row-id]')?.getAttribute("data-row-id") || "") !== ${JSON.stringify(firstRowBefore)}`);
+      const firstRowAfter = await ctx.evalAsync(`document.querySelector('[data-row-id]')?.getAttribute("data-row-id") || ""`);
+      const scrollAfter = await ctx.evalAsync(`(() => {
+        const el = document.querySelector('[data-testid="grid-container"]');
+        el.scrollTop = 400;
+        el.dispatchEvent(new Event("scroll"));
+        return el.scrollTop;
+      })()`);
+      if (!(scrollAfter > 0)) {
+        throw new Error(`grid-container did not scroll (scrollTop=${scrollAfter})`);
+      }
+      return `swap row ${firstRowBefore}->${firstRowAfter}, scrollTop=${scrollAfter}`;
     }
   },
   {
     id: "10",
     dir: "10-parallel-workers",
     async check(ctx) {
-      await ctx.waitFor(`!!document.querySelector('[data-testid="btn-prime-map"]')`);
-      const before = await ctx.evalAsync(`document.querySelector('[data-testid="prime-map-result"]').textContent.trim()`);
+      await ctx.waitFor(`!!document.querySelector('[data-testid="btn-prime-map"]') && !!document.querySelector('[data-testid="btn-hash-chunk"]')`);
+      const primeBefore = await ctx.evalAsync(`document.querySelector('[data-testid="prime-map-result"]').textContent.trim()`);
       await clickEl(ctx, '[data-testid="btn-prime-map"]');
       await ctx.waitFor(`(() => {
         const txt = document.querySelector('[data-testid="prime-map-result"]').textContent.trim();
-        return txt !== ${JSON.stringify(before)} && txt.length > 0 && !txt.toLowerCase().includes("running");
+        return txt !== ${JSON.stringify(primeBefore)} && txt.length > 0 && !txt.toLowerCase().includes("running");
       })()`, 25000);
-      const after = await ctx.evalAsync(`document.querySelector('[data-testid="prime-map-result"]').textContent.trim()`);
-      return `prime-map: ${after}`;
+      const primeAfter = await ctx.evalAsync(`document.querySelector('[data-testid="prime-map-result"]').textContent.trim()`);
+
+      const hashBefore = await ctx.evalAsync(`document.querySelector('[data-testid="hash-chunk-result"]').textContent.trim()`);
+      await clickEl(ctx, '[data-testid="btn-hash-chunk"]');
+      await ctx.waitFor(`(() => {
+        const txt = document.querySelector('[data-testid="hash-chunk-result"]').textContent.trim();
+        return txt !== ${JSON.stringify(hashBefore)} && txt.length > 0 && !txt.toLowerCase().includes("running");
+      })()`, 25000);
+      const hashAfter = await ctx.evalAsync(`document.querySelector('[data-testid="hash-chunk-result"]').textContent.trim()`);
+      return `prime="${primeAfter}", hash="${hashAfter}"`;
     }
   },
   {
@@ -209,9 +317,19 @@ const EXAMPLES = [
       await setInputValue(ctx, 'input[name="username"]', "admin");
       await setInputValue(ctx, 'input[name="password"]', "admin123");
       await submitForm(ctx, '[data-testid="login-form"]');
-      await ctx.waitFor(`location.pathname === "/" && !document.querySelector('[data-testid="login-form"]')`, 20000);
-      const heading = await ctx.evalAsync(`(document.querySelector("h1") || {}).textContent?.trim() || ""`);
-      return `logged in -> / (${heading || "dashboard"})`;
+      await ctx.waitFor(`location.pathname === "/" && !!document.querySelector('[data-testid="open-create-dialog"]')`, 20000);
+
+      const totalBefore = await ctx.evalAsync(`Number(document.querySelector('[data-testid="kpi-total"]')?.textContent?.trim() || "0")`);
+      await clickEl(ctx, '[data-testid="open-create-dialog"]');
+      await ctx.waitFor(`!!document.querySelector('[data-testid="create-task-form"] input[name="title"]')`);
+      await setInputValue(ctx, '[data-testid="create-task-form"] input[name="title"]', "Smoke CRUD task");
+      await setInputValue(ctx, '[data-testid="create-task-form"] input[name="assignee"]', "admin");
+      await submitForm(ctx, '[data-testid="create-task-form"]');
+      await ctx.waitFor(`
+        Number(document.querySelector('[data-testid="kpi-total"]')?.textContent?.trim() || "0") === ${totalBefore + 1} &&
+        Boolean(document.querySelector('[data-testid="task-list"]')?.textContent?.includes("Smoke CRUD task"))
+      `, 15000);
+      return `login -> /, created task (total ${totalBefore}->${totalBefore + 1})`;
     }
   },
   {
@@ -222,8 +340,12 @@ const EXAMPLES = [
       const before = await ctx.evalAsync(`document.querySelector('[data-testid="entry-count"]').textContent.trim()`);
       await clickEl(ctx, '[data-testid="sidebar-new-btn"]');
       await ctx.waitFor(`document.querySelector('[data-testid="entry-count"]').textContent.trim() !== ${JSON.stringify(before)}`);
+      await ctx.waitFor(`!!document.querySelector('[data-testid="note-body"]')`);
+      await setInputValue(ctx, '[data-testid="note-body"]', "One two three words");
+      await ctx.waitFor(`Boolean(document.querySelector('[data-testid="status-words"]')?.textContent?.includes("4"))`);
       const after = await ctx.evalAsync(`document.querySelector('[data-testid="entry-count"]').textContent.trim()`);
-      return `entry-count ${before}->${after}`;
+      const words = await ctx.evalAsync(`document.querySelector('[data-testid="status-words"]').textContent.trim()`);
+      return `entries ${before}->${after}, status="${words}"`;
     }
   },
   {
@@ -236,14 +358,14 @@ const EXAMPLES = [
         !!document.querySelector('[data-fw-widget-summary="map"]') &&
         !!document.querySelector('[data-fw-widget-summary="data-grid"]')
       `, 15000);
-      const before = await ctx.evalAsync(`document.querySelector('[data-testid="snapshot-label"]').textContent.trim()`);
       await clickEl(ctx, '[data-testid="update-widgets"]');
       await ctx.waitFor(`
         document.querySelector('[data-testid="snapshot-label"]').textContent.trim() === "Snapshot: Q2" &&
         document.querySelector('[data-fw-widget-summary="map"]').textContent.includes("New York")
       `);
-      const chart = await ctx.evalAsync(`document.querySelector('[data-fw-widget-summary="chart"]').textContent.trim()`);
-      return `${before}->Snapshot: Q2, chart="${chart}"`;
+      await setInputValue(ctx, 'textarea[aria-label="Code editor input"]', "package smoke\nfunc ok() {}");
+      await ctx.waitFor(`document.querySelector('textarea[aria-label="Code editor input"]')?.value === "package smoke\\nfunc ok() {}"`);
+      return `Q1->Q2 + map New York + editor value synced`;
     }
   }
 ];
@@ -381,14 +503,18 @@ function launchChromium(binaryPath) {
     ];
 
     const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const release = registerCleanup(() => {
+      killProcessTree(proc);
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    });
+
     let stderr = "";
     let settled = false;
     const fail = (err) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      killProcessTree(proc);
-      try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+      release();
       reject(err);
     };
     const timer = setTimeout(() => {
@@ -402,7 +528,7 @@ function launchChromium(binaryPath) {
         settled = true;
         clearTimeout(timer);
         const wsUrl = new URL(m[1]);
-        resolve({ proc, port: Number(wsUrl.port), userDataDir });
+        resolve({ proc, port: Number(wsUrl.port), userDataDir, release });
       }
     });
     proc.on("error", (err) => fail(new Error(`Chromium spawn error: ${err.message}`)));
@@ -504,6 +630,10 @@ async function runExample(chrome, browserCDP, example) {
     env,
     stdio: ["ignore", "pipe", "pipe"]
   });
+  const releaseServer = registerCleanup(() => {
+    killProcessTree(srv);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
   srv.stdout.on("data", (chunk) => { logs += chunk.toString(); });
   srv.stderr.on("data", (chunk) => { logs += chunk.toString(); });
 
@@ -511,7 +641,6 @@ async function runExample(chrome, browserCDP, example) {
   let pageCDP = null;
   try {
     await waitForHTTP(`${baseUrl}/`, 90000);
-    // Verify Strict CSP header is emitted on the entry HTML document.
     const docResp = await fetch(`${baseUrl}/`, { redirect: "follow" });
     const cspHeader = docResp.headers.get("content-security-policy") || "";
     if (!cspHeader) {
@@ -566,12 +695,7 @@ async function runExample(chrome, browserCDP, example) {
     await pageCDP.send("Page.navigate", { url: `${baseUrl}/` });
     await loadPromise;
 
-    // Wait for Wasm compilation + runtime mount hook. app/hotswap_wasm.go exposes
-    // __FW_HOTSWAP__ before hydration finishes attaching delegated handlers, so
-    // give the initial mount turn a brief settle window before submitting forms.
-    await pageCDP.waitFor(`Boolean(window.__FW_LOADER__ && window.__FW_LOADER__.module && window.__FW_HOTSWAP__)`, 20000);
-    await new Promise((r) => setTimeout(r, 350));
-    await pageCDP.evalAsync(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    await waitForAppReady(pageCDP);
 
     if (wasmResponses.length === 0) {
       throw new Error("no .wasm response observed");
@@ -612,8 +736,7 @@ async function runExample(chrome, browserCDP, example) {
     if (targetId) {
       try { await browserCDP.send("Target.closeTarget", { targetId }); } catch {}
     }
-    killProcessTree(srv);
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    releaseServer();
   }
 }
 
@@ -657,17 +780,18 @@ async function main() {
     }
   } finally {
     try { browserCDP?.close(); } catch {}
-    killProcessTree(chrome.proc);
-    try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
+    chrome.release();
+    cleanupAllActive();
   }
 
-  console.log(`\nSummary: ${selected.length - failed}/${selected.length} passed`);
+  console.log(`SMOKE: ${selected.length - failed}/${selected.length} passed`);
   if (failed > 0) {
     process.exit(1);
   }
 }
 
 main().catch((err) => {
+  cleanupAllActive();
   console.error(err);
   process.exit(1);
 });
