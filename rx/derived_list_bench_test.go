@@ -217,18 +217,26 @@ func BenchmarkDerivedList100kSingleUpdateKeyInPlace(b *testing.B) {
 // "title" sort when the sort key (Title) changes so the row moves in the derived list.
 func BenchmarkDerivedList100kSingleUpdateKeyMoving(b *testing.B) {
 	_, src, _, _, _ := newDerivedBenchFixture(b, "title", 0)
+	const titlePoolSize = 1024
+	zzzTitles := make([]string, titlePoolSize)
+	aaaTitles := make([]string, titlePoolSize)
+	for j := range titlePoolSize {
+		zzzTitles[j] = "ZZZ moved #" + pad6(j)
+		aaaTitles[j] = "AAA moved #" + pad6(j)
+	}
+	var nextTitle string
+	setTitle := func(r *benchTaskRow) { r.Title = nextTitle }
 
 	b.ReportAllocs()
 	var i int
 	for b.Loop() {
 		id := 1 + ((i * 7919) % derivedBenchTotal)
-		var nextTitle string
 		if i&1 == 0 {
-			nextTitle = "ZZZ moved #" + pad6(i%derivedBenchTotal)
+			nextTitle = zzzTitles[i%titlePoolSize]
 		} else {
-			nextTitle = "AAA moved #" + pad6(i%derivedBenchTotal)
+			nextTitle = aaaTitles[i%titlePoolSize]
 		}
-		src.UpdateKey(id, func(r *benchTaskRow) { r.Title = nextTitle })
+		src.UpdateKey(id, setTitle)
 		i++
 	}
 }
@@ -256,21 +264,42 @@ func BenchmarkDerivedList100kFlush300InPlace(b *testing.B) {
 // by one flush (same flush() path invoked by a 150ms throttled trailing edge).
 func BenchmarkDerivedList100kFlush300Moving(b *testing.B) {
 	ctx, src, _, _, _ := newDerivedBenchFixture(b, "title", 0)
+	const titlePoolSize = 1024
+	zzzTitles := make([]string, titlePoolSize)
+	aaaTitles := make([]string, titlePoolSize)
+	for j := range titlePoolSize {
+		zzzTitles[j] = "ZZZ moved #" + pad6(j)
+		aaaTitles[j] = "AAA moved #" + pad6(j)
+	}
+	var nextTitle string
+	setTitle := func(r *benchTaskRow) { r.Title = nextTitle }
+
+	// Warm up one batch so merge scratch slices are sized.
+	rx.Batch(ctx, func() {
+		for j := range 300 {
+			id := 1 + ((j * 97) % derivedBenchTotal)
+			if j&1 == 0 {
+				nextTitle = zzzTitles[j%titlePoolSize]
+			} else {
+				nextTitle = aaaTitles[j%titlePoolSize]
+			}
+			src.UpdateKey(id, setTitle)
+		}
+	})
 
 	b.ReportAllocs()
 	var i int
 	for b.Loop() {
-		base := (i * 300) % derivedBenchTotal
+		base := ((i + 1) * 300) % derivedBenchTotal
 		rx.Batch(ctx, func() {
 			for j := range 300 {
 				id := 1 + ((base + j*97) % derivedBenchTotal)
-				var nextTitle string
 				if (i+j)&1 == 0 {
-					nextTitle = "ZZZ moved #" + pad6((base+j)%derivedBenchTotal)
+					nextTitle = zzzTitles[(base+j)%titlePoolSize]
 				} else {
-					nextTitle = "AAA moved #" + pad6((base+j)%derivedBenchTotal)
+					nextTitle = aaaTitles[(base+j)%titlePoolSize]
 				}
-				src.UpdateKey(id, func(r *benchTaskRow) { r.Title = nextTitle })
+				src.UpdateKey(id, setTitle)
 			}
 		})
 		i++

@@ -9,11 +9,8 @@ const (
 	maxDerivedIncrementalKeys = 1024
 	// minDerivedShiftBudgetLen is the derived length at or above which multi-key
 	// flush() bounds cumulative O(N) MoveKey/InsertAt/RemoveKey shifts before
-	// falling back to a single O(N log N) rebuild.
-	minDerivedShiftBudgetLen = 1024
-	// derivedShiftBudgetFactor sets the cumulative shifted-element budget per
-	// multi-key flush as a multiple of the derived list length.
-	derivedShiftBudgetFactor = 2
+	// switching to the O(N + k log k) partial merge (sorted) or full rebuild (unsorted).
+	minDerivedShiftBudgetLen = 64
 )
 
 // RebuildStats reports timing and item counts for a DerivedList rebuild or incremental flush.
@@ -31,8 +28,13 @@ type DerivedListOptions[T any] struct {
 	// Less optionally defines the sort order (returning true when a precedes b).
 	// Ignored when Compare is non-nil.
 	Less func(a, b T) bool
-	// Compare optionally defines a three-way comparator (<0, 0, >0) passed directly
-	// to slices.SortStableFunc (preferred over Less for zero-overhead Wasm sorting).
+	// Compare optionally defines a three-way comparator (<0, 0, >0) for stable
+	// pointer-free index sorting (preferred over Less for zero-overhead Wasm sorting).
+	//
+	// When the sort order depends on reactive signals (for example a sort column or
+	// direction), prefer NewDerivedListWithState so the comparator is resolved once
+	// per state change: reading a signal inside Compare runs O(N log N) times per
+	// rebuild and adds roughly 45% overhead at 100k items.
 	Compare func(a, b T) int
 	// Deps optionally reads reactive filter/sort control signals (e.g. search query,
 	// sort column). Changes to Deps trigger an immediate rebuild, bypassing Throttle.
@@ -150,178 +152,6 @@ type derivedCoreOptions[T any, S any] struct {
 	onRebuild   func(RebuildStats)
 }
 
-type derivedScratch[K comparable, T any] struct {
-	mu      mutex
-	srcRows []*keyedRow[K, T]
-	snapVer uint64
-	hasSnap bool
-	idx     []int
-	aux     []int
-}
-
-func (s *derivedScratch[K, T]) take() ([]*keyedRow[K, T], uint64, bool, []int, []int) {
-	s.mu.Lock()
-	rows, ver, has, idx, aux := s.srcRows, s.snapVer, s.hasSnap, s.idx, s.aux
-	s.srcRows = nil
-	s.snapVer = 0
-	s.hasSnap = false
-	s.idx = nil
-	s.aux = nil
-	s.mu.Unlock()
-	return rows, ver, has, idx, aux
-}
-
-func (s *derivedScratch[K, T]) put(rows []*keyedRow[K, T], ver uint64, has bool, idx, aux []int, disposed bool) {
-	if disposed {
-		if len(rows) > 0 {
-			clear(rows)
-		}
-		return
-	}
-	idx = idx[:0]
-	aux = aux[:0]
-	s.mu.Lock()
-	if cap(rows) >= cap(s.srcRows) {
-		if len(s.srcRows) > 0 {
-			clear(s.srcRows)
-		}
-		s.srcRows = rows
-		s.snapVer = ver
-		s.hasSnap = has
-	} else if len(rows) > 0 {
-		clear(rows)
-	}
-	if cap(idx) > cap(s.idx) {
-		s.idx = idx
-	}
-	if cap(aux) > cap(s.aux) {
-		s.aux = aux
-	}
-	s.mu.Unlock()
-}
-
-func (s *derivedScratch[K, T]) dispose() {
-	s.mu.Lock()
-	rows := s.srcRows
-	s.srcRows = nil
-	s.snapVer = 0
-	s.hasSnap = false
-	s.idx = nil
-	s.aux = nil
-	s.mu.Unlock()
-	if len(rows) > 0 {
-		clear(rows)
-	}
-}
-
-// sortIndicesStable stably sorts idx in-place using activeCmp against srcRows[i].val.val.
-// It reuses a pointer-free aux []int merge buffer (noscan span, zero GC write barriers)
-// to achieve O(N log N) merges without slices.SortStableFunc's in-place symMerge rotations
-// or per-comparison wrapper closure overhead, and caches left/right values across merge
-// steps to halve random pointer-chased loads of T.
-func sortIndicesStable[K comparable, T any](
-	srcRows []*keyedRow[K, T],
-	idx []int,
-	aux []int,
-	activeCmp func(a, b T) int,
-) []int {
-	n := len(idx)
-	if n <= 1 {
-		return aux
-	}
-
-	const blockSize = 24
-	for lo := 0; lo < n; lo += blockSize {
-		hi := lo + blockSize
-		if hi > n {
-			hi = n
-		}
-		for i := lo + 1; i < hi; i++ {
-			key := idx[i]
-			keyVal := srcRows[key].val.val
-			j := i - 1
-			if activeCmp(srcRows[idx[j]].val.val, keyVal) <= 0 {
-				continue
-			}
-			idx[j+1] = idx[j]
-			for j--; j >= lo && activeCmp(srcRows[idx[j]].val.val, keyVal) > 0; j-- {
-				idx[j+1] = idx[j]
-			}
-			idx[j+1] = key
-		}
-	}
-	if n <= blockSize {
-		return aux
-	}
-
-	alreadySorted := true
-	for mid := blockSize; mid < n; mid += blockSize {
-		if activeCmp(srcRows[idx[mid-1]].val.val, srcRows[idx[mid]].val.val) > 0 {
-			alreadySorted = false
-			break
-		}
-	}
-	if alreadySorted {
-		return aux
-	}
-
-	if cap(aux) < n {
-		aux = make([]int, n)
-	} else {
-		aux = aux[:n]
-	}
-
-	src, dst := idx, aux
-	for width := blockSize; width < n; width <<= 1 {
-		step := width << 1
-		for lo := 0; lo < n; lo += step {
-			mid := lo + width
-			if mid >= n {
-				copy(dst[lo:n], src[lo:n])
-				break
-			}
-			hi := lo + step
-			if hi > n {
-				hi = n
-			}
-			if activeCmp(srcRows[src[mid-1]].val.val, srcRows[src[mid]].val.val) <= 0 {
-				copy(dst[lo:hi], src[lo:hi])
-				continue
-			}
-			i, j, k := lo, mid, lo
-			lVal := srcRows[src[i]].val.val
-			rVal := srcRows[src[j]].val.val
-			for {
-				if activeCmp(lVal, rVal) <= 0 {
-					dst[k] = src[i]
-					k++
-					i++
-					if i == mid {
-						copy(dst[k:hi], src[j:hi])
-						break
-					}
-					lVal = srcRows[src[i]].val.val
-				} else {
-					dst[k] = src[j]
-					k++
-					j++
-					if j == hi {
-						copy(dst[k:hi], src[i:mid])
-						break
-					}
-					rVal = srcRows[src[j]].val.val
-				}
-			}
-		}
-		src, dst = dst, src
-	}
-
-	if &src[0] != &idx[0] {
-		copy(idx, src)
-	}
-	return aux
-}
-
 func newDerivedListCore[K comparable, T any, S any](
 	ctx context.Context,
 	source *KeyedList[K, T],
@@ -400,28 +230,42 @@ func newDerivedListCore[K comparable, T any, S any](
 		myGen := rebuildGen.Add(1)
 		st, activeCmp := snapshotState()
 
-		srcRows, snapVer, hasSnap, idxScratch, auxScratch := scratch.take()
+		srcRows, snapVer, hasSnap, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder := scratch.take()
 		srcRows, snapVer = source.snapshotRows(srcRows, snapVer, hasSnap)
 		n := len(srcRows)
 
 		idxScratch = idxScratch[:0]
 		hasFilter := opts.plainFilter != nil || opts.filter != nil
+		canReuseFullOrder := hasFullOrder && fullSnapVer == snapVer && len(fullOrder) == n
 		if !hasFilter {
 			if cap(idxScratch) < n {
 				idxScratch = make([]int, n)
 			} else {
 				idxScratch = idxScratch[:n]
 			}
-			for i := range idxScratch {
-				idxScratch[i] = i
-			}
-			// Pointer-free []int index sort: zero GC write barriers during concurrent marking,
-			// swapping 8-byte ints instead of full T structs, with source values frozen against
-			// concurrent writes so no per-comparison Signal mutex is needed.
-			if activeCmp != nil && len(idxScratch) > 1 {
+			if activeCmp != nil && n > 1 {
 				source.withValsFrozen(func() {
+					if canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
+						copy(idxScratch, fullOrder)
+						return
+					}
+					for i := range idxScratch {
+						idxScratch[i] = i
+					}
 					auxScratch = sortIndicesStable(srcRows, idxScratch, auxScratch, activeCmp)
+					if cap(fullOrder) < n {
+						fullOrder = make([]int, n)
+					} else {
+						fullOrder = fullOrder[:n]
+					}
+					copy(fullOrder, idxScratch)
+					fullSnapVer = snapVer
+					hasFullOrder = true
 				})
+			} else {
+				for i := range idxScratch {
+					idxScratch[i] = i
+				}
 			}
 		} else {
 			if cap(idxScratch) < n && n > 0 {
@@ -443,13 +287,27 @@ func newDerivedListCore[K comparable, T any, S any](
 					}
 				}
 				if activeCmp != nil && len(idxScratch) > 1 {
-					auxScratch = sortIndicesStable(srcRows, idxScratch, auxScratch, activeCmp)
+					if len(idxScratch) == n && canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
+						copy(idxScratch, fullOrder)
+					} else {
+						auxScratch = sortIndicesStable(srcRows, idxScratch, auxScratch, activeCmp)
+						if len(idxScratch) == n {
+							if cap(fullOrder) < n {
+								fullOrder = make([]int, n)
+							} else {
+								fullOrder = fullOrder[:n]
+							}
+							copy(fullOrder, idxScratch)
+							fullSnapVer = snapVer
+							hasFullOrder = true
+						}
+					}
 				}
 			})
 		}
 
 		if (checkDisposed && isDisposed()) || rebuildGen.Load() != myGen {
-			scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, checkDisposed && isDisposed())
+			scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
 			return
 		}
 
@@ -458,7 +316,7 @@ func newDerivedListCore[K comparable, T any, S any](
 		lastBuiltVer.Store(contentVer)
 		hasBuilt.Store(true)
 		derived.setAllFromIndexed(srcRows, idxScratch, valuesUnchanged)
-		scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, checkDisposed && isDisposed())
+		scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
 
 		if opts.onRebuild != nil {
 			opts.onRebuild(RebuildStats{
@@ -721,21 +579,41 @@ func newDerivedListCore[K comparable, T any, S any](
 
 		var shiftBudget *int
 		if derivedLen := derived.PeekLen(); derivedLen >= minDerivedShiftBudgetLen {
-			budget := derivedLen * derivedShiftBudgetFactor
+			// Half-list shift crossover: in-place batches (0 shifts) and short shifts
+			// finish in O(k) via applyOne; larger moving batches switch immediately to
+			// the O(N + k log k) partial merge (sorted) or full rebuild (unsorted).
+			budget := derivedLen / 2
 			shiftBudget = &budget
 		}
 		needRebuild := false
+		mergeFrom := -1
 		applyBatch := func() {
-			for _, k := range workOrder {
+			for idx, k := range workOrder {
 				if isDisposed() {
 					return
 				}
 				if !applyOne(k, workOps[k], st, activeCmp, shiftBudget) {
-					needRebuild = true
+					if activeCmp != nil {
+						mergeFrom = idx
+					} else {
+						needRebuild = true
+					}
 					break
 				}
 			}
-			if needRebuild {
+			if mergeFrom >= 0 {
+				mergeDirtyFromSource(
+					derived,
+					source,
+					workOrder[mergeFrom:],
+					opts.plainFilter,
+					opts.filter,
+					st,
+					activeCmp,
+					&scratch,
+					isDisposed(),
+				)
+			} else if needRebuild {
 				rebuild()
 			}
 		}
@@ -777,6 +655,7 @@ func newDerivedListCore[K comparable, T any, S any](
 			unregHook()
 			clearDelta()
 			scratch.dispose()
+			derived.releasePool()
 		}
 	}
 
