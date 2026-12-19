@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.13 — router History Tolerates Partial Browser Hosts (GitHub #12) (`2026-12-19`)
+
+- **Fix (`router/history_wasm.go`, GitHub #12):** on the client, `commit` now checks that `window.scrollTo` is a function before calling it, and `saveCurrentScrollLocked` skips saving unless `scrollX` and `scrollY` are numbers. Before, a partial host made `syscall/js` panic with "property scrollTo is not a function" or "call of Value.Float on undefined", which end the Wasm program. Size is +509 B raw on Go 1.25.0.
+- **Rows 2 and 3 of #12 closed as works as designed:** patterns such as `/index.html`, `/a?b` and `/a#b` are not unreachable. They match the percent-encoded spelling of the URL (`/index%2Ehtml`, `/a%3Fb`, `/a%23b`), so they stay accepted, and `router/bugfix_issue12_pattern_test.go` pins that behaviour.
+- **Tests:** `router/bugfix_issue12_scroll_wasm_test.go` covers the partial host cases under js/wasm and `router/bugfix_issue12_pattern_test.go` pins the pattern behaviour.
+- **Still open on #12:** other rows unchanged.
+
+---
+
 ## v1.5.12 — Client Head Manager Leaves Shell Meta Tags Alone (GitHub #21 APP-04, APP-10) (`2026-12-18`)
 
 - **Fix (`app/app_wasm.go`, GitHub #21 APP-04, one part):** the client head manager looked up an existing `<meta>` by name or property anywhere in the document, so it adopted a hand-written meta in the application's HTML shell (for example `<meta name="description" content="...">`) and overwrote its content on every page, whereas SSR leaves the shell meta alone and emits its own managed one. The lookup is now scoped to framework-managed nodes (`[data-fw-head]`), so the shell meta is never touched, on navigation and on hydrate.

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.12",
+  "currentVersion": "1.5.13",
   "versions": [
     {
       "version": "1.0.0",
@@ -1498,6 +1498,16 @@
       "version": "1.5.12",
       "date": "2026-12-18",
       "summary": "app: the client head manager now looks up existing meta tags only among framework-managed nodes, so a hand-written meta in the HTML shell is never overwritten. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.13",
+      "date": "2026-12-19",
+      "summary": "router: the client history layer no longer panics when window.scrollTo or scroll offsets are missing. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

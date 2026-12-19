@@ -144,8 +144,13 @@ func (hc *historyController) saveCurrentScrollLocked() {
 	if hc.window.IsUndefined() || hc.window.IsNull() {
 		return
 	}
-	x := hc.window.Get("scrollX").Float()
-	y := hc.window.Get("scrollY").Float()
+	xv := hc.window.Get("scrollX")
+	yv := hc.window.Get("scrollY")
+	// A partial host may omit the offsets; Float panics on non-numbers.
+	if xv.Type() != js.TypeNumber || yv.Type() != js.TypeNumber {
+		return
+	}
+	x, y := xv.Float(), yv.Float()
 	if _, exists := hc.scrolls[hc.idx]; !exists {
 		hc.scrollOrder = append(hc.scrollOrder, hc.idx)
 		if len(hc.scrollOrder) > maxSavedScrolls {
@@ -449,7 +454,8 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 		cb(res, node)
 	}
 
-	if !win.IsUndefined() && !win.IsNull() {
+	// A partial host may lack scrollTo; calling a non-function panics.
+	if !win.IsUndefined() && !win.IsNull() && win.Get("scrollTo").Type() == js.TypeFunction {
 		if cfg.fromHistory && hasSaved {
 			win.Call("scrollTo", scrollTarget.x, scrollTarget.y)
 		} else if !cfg.hasScroll || cfg.scroll {
