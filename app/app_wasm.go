@@ -1254,18 +1254,15 @@ func currentWindowURL(win js.Value, hashMode bool) string {
 
 func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
 	if rt != nil && rt.js != nil {
-		// Match server asset precedence (app/server_native.go): when the client
-		// was loaded from a content-hashed app.<hash>.wasm bundle via
-		// app.WithAssets / fw-manifest.json, the loaded Wasm URL's hash is the
-		// authoritative build ID embedded in __fw_boot. Checking it before
-		// explicit WithBuildHash avoids false HydrateVersionSkew when an app
-		// configures both WithBuildHash and WithAssets, while still detecting
-		// real rolling-deploy skew when a stale app.<old>.wasm runs against a
-		// newer __fw_boot.
-		if h := readLoaderWasmURLHash(rt.js.win); h != "" && h != "dev" {
+		// When loaded via fw build's hashed Wasm artifact (app.<hash>[.simd].wasm),
+		// prefer the loaded artifact's hash to match the server's manifest-first
+		// precedence (assets.buildHash overrides App.WithBuildHash). Real version
+		// skew between a stale cached Wasm binary and newer SSR HTML is still
+		// detected because wasmURL reflects the binary actually instantiated.
+		if h := readLoaderWasmHash(rt.js.win); h != "" && h != "dev" {
 			return h
 		}
-		if h := readLoaderWasmURLHash(rt.js.global); h != "" && h != "dev" {
+		if h := readLoaderWasmHash(rt.js.global); h != "" && h != "dev" {
 			return h
 		}
 	}
@@ -1300,7 +1297,7 @@ func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
 	return ""
 }
 
-func readLoaderWasmURLHash(scope js.Value) string {
+func readLoaderWasmHash(scope js.Value) string {
 	if jsNil(scope) {
 		return ""
 	}
@@ -1353,5 +1350,8 @@ func extractWasmBuildHash(href string) string {
 	}
 	hash := href[len(prefix) : len(href)-len(suffix)]
 	hash = strings.TrimSuffix(hash, ".simd")
+	if hash == "" {
+		return ""
+	}
 	return hash
 }
