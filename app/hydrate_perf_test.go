@@ -12,6 +12,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/head"
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
@@ -290,6 +291,9 @@ func TestHydrateHTMLScannerMatchesActualSSRForOutput(t *testing.T) {
 }
 
 func TestHydrateScannerZeroAllocs(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	attrSpan := ` class="fw-abc" data-row-id="42" data-status="active" data-fw="5:K:42.0"`
 	if allocs := testing.AllocsPerRun(100, func() {
 		if !attrSpanHasDataFWParts(attrSpan, "5", "42", 0) {

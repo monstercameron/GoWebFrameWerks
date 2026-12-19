@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 type wave2User struct {
@@ -26,6 +28,9 @@ func wave2UserSchema() *Schema[wave2User] {
 }
 
 func TestWave2AllocFieldRules(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	req := Required("required")
 	minL := MinLen(3, "short")
 	maxL := MaxLen(32, "long")
@@ -59,8 +64,9 @@ func TestWave2AllocFieldRules(t *testing.T) {
 		{name: "OneOf/miss", fn: func() string { return oneOf("guest") }, want: "bad role", maxAllocs: 0},
 		{name: "Range/valid", fn: func() string { return rng(30) }, want: "", maxAllocs: 0},
 		{name: "Range/invalid", fn: func() string { return rng(10) }, want: "bad age", maxAllocs: 0},
-		{name: "Pattern/valid", fn: func() string { return patRule("hello_world-1") }, want: "", maxAllocs: 4},
-		{name: "Pattern/invalid", fn: func() string { return patRule("BAD!") }, want: "bad slug", maxAllocs: 4},
+		// Pattern ceiling: 3 measured on Go 1.25.0 (native and wasm), 1 on Go 1.27.3.
+		{name: "Pattern/valid", fn: func() string { return patRule("hello_world-1") }, want: "", maxAllocs: 3},
+		{name: "Pattern/invalid", fn: func() string { return patRule("BAD!") }, want: "bad slug", maxAllocs: 3},
 	}
 
 	for _, tc := range cases {
@@ -81,6 +87,9 @@ func TestWave2AllocFieldRules(t *testing.T) {
 }
 
 func TestWave2AllocSchemaAndForm(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	schema := wave2UserSchema()
 	validUser := wave2User{
 		Name:    "Alice",
@@ -209,6 +218,9 @@ func TestWave2AllocSchemaAndForm(t *testing.T) {
 }
 
 func TestWave2AllocPatternScaling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	pat, err := CompilePattern(`^(a+)+b$`)
 	if err != nil {
 		t.Fatalf("CompilePattern failed: %v", err)

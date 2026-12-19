@@ -20,6 +20,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/head"
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -342,6 +343,9 @@ func gunzipAll(t *testing.T, data []byte) string {
 }
 
 func TestWave2AllocSSRAllocsPerRunCeilings(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	rows10 := makeAllocSSRRows(10)
 	rows1k := makeAllocSSRRows(1000)
 	rows10k := makeAllocSSRRows(10000)
@@ -531,6 +535,9 @@ func TestWave2AllocSSRAllocsPerRunCeilings(t *testing.T) {
 }
 
 func TestWave2AllocSSRLinearScaling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	rows1k := makeAllocSSRRows(1000)
 	rows10k := makeAllocSSRRows(10000)
 

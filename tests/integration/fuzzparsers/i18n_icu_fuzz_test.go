@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 func FuzzI18nICUMessages(f *testing.F) {
@@ -226,7 +227,7 @@ func TestI18nICUScalingAndProperties(t *testing.T) {
 			_ = i18n.T(ctx, "large", args...)
 		})
 		// 10x larger template should not cause > 12x allocations (constant or linear).
-		if allocsSmall > 0 && allocsLarge > allocsSmall*12+20 {
+		if !racedetect.Enabled && allocsSmall > 0 && allocsLarge > allocsSmall*12+20 {
 			t.Errorf("super-linear alloc growth: small=%.1f large=%.1f", allocsSmall, allocsLarge)
 		}
 	})

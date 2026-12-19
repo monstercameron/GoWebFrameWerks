@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.10",
+  "currentVersion": "1.4.11",
   "versions": [
     {
       "version": "1.0.0",
@@ -1311,6 +1311,16 @@
       "version": "1.4.10",
       "date": "2026-12-18",
       "summary": "rx: untracked KeyedList readers copy the value under the list read lock, fixing an unsynchronised read and use-after-recycle of pooled rows (affects v1.3.3 through v1.4.9); 16 test sites that shared plain variables with timer-goroutine callbacks made race-free. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.11",
+      "date": "2026-12-18",
+      "summary": "validate pattern matching allocates less on Go 1.25.0; allocation-count tests skip under the race detector and use ceilings; app telemetry scrub test no longer matches secrets inside log timestamps; cmd/fw fixtures work on the Go 1.25.0 floor. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

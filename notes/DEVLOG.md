@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.11 — Go 1.25.0 Allocation Parity, Race-Detector Test Skips & Go 1.25 Floor Test Fixtures (`2026-12-18`)
+
+- **validate (`validate/pattern.go`):** pattern matching allocated more on Go 1.25.0 (5 allocs/op vs 1 on Go 1.27.3) because two state slices were passed by pointer into a recursive closure and escaped to the heap under the older escape analysis; `addState` now takes and returns the slice: 3 allocs/op on Go 1.25.0, 1 on Go 1.27.3, behaviour unchanged (pattern fuzz target run 20 s clean).
+- **Allocation tests (`internal/racedetect`, `*/wave2_alloc_test.go`):** new test-only package `internal/racedetect` (build-tag pair, imported only by `_test.go` files, adds nothing to client builds); every allocation-count assertion in the repository skips under the race detector, which changes allocation counts. The rx `KeyedList` exact-equality allocation check became a ceiling (Go 1.25.0 allocates 1 where Go 1.27.3 allocates 2); the validate `Pattern` ceiling is 3, with both measurements in a comment.
+- **app telemetry scrub test (`app/bugfix_runtime_fuzz_test.go`):** the test no longer searches the whole log for a 3-digit secret: CI failed when `999` appeared inside the logger's own nanosecond timestamp; the test logger drops the time field, secrets are unmistakable tokens, and a new case pins that numeric values in `password=` position are redacted. No redaction gap existed.
+- **cmd/fw tests (`cmd/fw/internal/builder/builder_test.go`, `cmd/fw/internal/mcpserver/tools_extended_test.go`):** two fixtures declared `go 1.27.0`, which the Go 1.25.0 floor rejects (now `go 1.25.0`); the dual-SIMD release test skips when the toolchain rejects `GOEXPERIMENT=simd`. Product limitation, stated plainly: `--dual-simd` / SIMD builds need a newer Go than the declared 1.25.0 floor.
+
+---
+
 ## v1.4.10 — rx KeyedList Pooled-Row Read Race Fix & Race-Free Timer-Callback Tests (`2026-12-18`)
 
 - **rx KeyedList data race and use-after-recycle (`rx/keyed_list.go`, `rx/keyed_list_rows.go`):** the row pooling introduced in v1.3.3 let untracked readers (`PeekKey`, `PeekAt`, and `GetKey`/`At`/`IndexOf` with an untracked `Track`) read a row after releasing the list lock, while a concurrent `RemoveKey` could zero and pool that row and a later insert reuse it for another key: an unsynchronised read (the data race CI reported in `web/storage/idb` `TestCollectionSingleCopyRollbackAccuracy`: write in `recycleRowLocked` at `rx/keyed_list_rows.go:326` vs read in `Signal.Peek` via `PeekKey`) and a use-after-recycle hazard (a reader could return another key's value or a zeroed value). Untracked readers now copy the value (or the atomic index) under the list read lock; tracked reads still mark the row exposed so it is never pooled, and run `Get` outside the lock so a nil/stale-`Track` panic cannot escape with the lock held. The locking protocol is documented on `keyedRow` / `recycleRowLocked`. Affected published versions: v1.3.3 through v1.4.9.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -45,6 +46,9 @@ func allocExpect(dev, prod float64) float64 {
 // TestWave2AllocCeilings verifies exact allocation counts (testing.AllocsPerRun)
 // for rx hot paths so accidental regressions are caught immediately.
 func TestWave2AllocCeilings(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	t.Cleanup(func() { assertNoGoroutineLeaks(t) })
 
 	cases := []struct {
@@ -250,7 +254,8 @@ func TestWave2AllocCeilings(t *testing.T) {
 		{
 			name: "Effect re-run",
 			runs: 100,
-			// Measured 2026-12-18 (go1.27.3 windows/arm64): dev=2, prod=1.
+			// Measured 2026-12-18 (go1.27.3 windows/arm64): dev=2, prod=1. Go 1.25.0 linux/windows: 1 (dev),
+			// so the check is a ceiling.
 			// prod: 1 fresh child *Owner per run; dev: +1 &Track{}.
 			want: func() float64 { return allocExpect(2, 1) },
 			fn: func(t *testing.T) func() {
@@ -465,8 +470,10 @@ func TestWave2AllocCeilings(t *testing.T) {
 			got := testing.AllocsPerRun(tc.runs, run)
 			want := tc.want()
 			t.Logf("measured allocs/op = %.1f (want %.1f, prod=%v)", got, want, isProductionBuild)
-			if got != want {
-				t.Fatalf("allocs/op: got %.1f, want %.1f", got, want)
+			// Ceiling, not equality: Go 1.25.0 (the go.mod floor) measures fewer allocations
+			// than the Go 1.27.3 calibration for some cases (see want comments).
+			if got > want {
+				t.Fatalf("allocs/op: got %.1f, want <= %.1f", got, want)
 			}
 		})
 	}

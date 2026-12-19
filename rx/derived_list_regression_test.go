@@ -12,6 +12,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -248,6 +249,9 @@ func TestDerivedListThrottleAndDepsSynctest(t *testing.T) {
 // TestDerivedListSortKeyChangeAllocCeiling guards against regression to O(N) heap
 // allocations when switching sort keys on a 100k-row DerivedList.
 func TestDerivedListSortKeyChangeAllocCeiling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()
 
@@ -506,6 +510,9 @@ func TestDerivedListRowPoolNoResurrectionAndNoLeak(t *testing.T) {
 // TestDerivedListClearFilterAllocCeiling guards against regression to O(N) keyedRow
 // allocations when clearing an active filter on a 100k-row DerivedList.
 func TestDerivedListClearFilterAllocCeiling(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not meaningful under the race detector")
+	}
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()
 
