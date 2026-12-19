@@ -1,6 +1,7 @@
 package router
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -392,7 +393,13 @@ func splitPathSegments(normPath string) []string {
 	if normPath == "/" || normPath == "" {
 		return nil
 	}
-	return strings.Split(normPath[1:], "/")
+	raw := strings.Split(normPath[1:], "/")
+	for i, seg := range raw {
+		if decoded, err := url.PathUnescape(seg); err == nil {
+			raw[i] = decoded
+		}
+	}
+	return raw
 }
 
 func (r *muxRoot) match(normPath string) (*compiledRoute, map[string]string) {
