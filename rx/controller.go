@@ -3,6 +3,7 @@ package rx
 import (
 	"context"
 	"time"
+	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
@@ -19,12 +20,21 @@ type DisconnectableController interface {
 	Disconnect()
 }
 
+// isNilController reports whether c is untyped nil or a typed nil pointer/ref
+// without importing reflect (keeping package rx free of reflect in Wasm core).
+func isNilController(c any) bool {
+	if c == nil {
+		return true
+	}
+	return (*[2]unsafe.Pointer)(unsafe.Pointer(&c))[1] == nil
+}
+
 // UseController attaches c to ctx's reactive Owner (inside a dedicated child
 // Owner when present), registers Disconnect automatically when implemented, and
 // invokes Connect immediately. When ctx has no Owner, context.AfterFunc is used
 // to trigger Disconnect if ctx is cancellable.
 func UseController[C Controller](ctx context.Context, c C) C {
-	if any(c) == nil {
+	if isNilController(c) {
 		return c
 	}
 	if ctx == nil {

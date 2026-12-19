@@ -132,7 +132,7 @@ func AutoSave[T any](
 		opt:        opt,
 		statusSig:  New(AutoSaveIdle),
 		savedAtSig: NewEqual(time.Time{}, func(a, b time.Time) bool { return a.Equal(b) }),
-		errSig:     NewEqual[error](nil, func(a, b error) bool { return a == b }),
+		errSig:     NewEqual[error](nil, sameNilErr),
 		dirtySig:   New(false),
 	}
 
@@ -260,6 +260,21 @@ func (c *AutoSaveController[T]) dispose() {
 	}
 }
 
+func (c *AutoSaveController[T]) equalLocked(a, b T) bool {
+	if c.opt.Equal == nil {
+		return false
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			c.mu.Unlock()
+		}
+	}()
+	eq := c.opt.Equal(a, b)
+	ok = true
+	return eq
+}
+
 func (c *AutoSaveController[T]) onSourceChange(val T) {
 	c.mu.Lock()
 	if c.disposed || c.isContextDead() {
@@ -279,7 +294,7 @@ func (c *AutoSaveController[T]) onSourceChange(val T) {
 		return
 	}
 
-	if c.hasBaseline && c.opt.Equal != nil && c.opt.Equal(c.baseline, val) {
+	if c.hasBaseline && c.equalLocked(c.baseline, val) {
 		old := c.timer
 		c.timer = nil
 		c.timerGen++
@@ -336,7 +351,7 @@ func (c *AutoSaveController[T]) onDebounceFire(gen uint64) {
 		return
 	}
 	val := c.latest
-	if c.hasBaseline && c.opt.Equal != nil && c.opt.Equal(c.baseline, val) {
+	if c.hasBaseline && c.equalLocked(c.baseline, val) {
 		nextStatus := AutoSaveIdle
 		if c.hasSaved {
 			nextStatus = AutoSaveSaved
@@ -433,7 +448,7 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 			if c.queuedSave {
 				nextVal := c.queuedVal
 				c.queuedSave = false
-				if c.hasBaseline && c.opt.Equal != nil && c.opt.Equal(c.baseline, nextVal) {
+				if c.hasBaseline && c.equalLocked(c.baseline, nextVal) {
 					nextStatus := AutoSaveIdle
 					if c.hasSaved {
 						nextStatus = AutoSaveSaved
@@ -519,7 +534,7 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 		if c.queuedSave {
 			nextVal := c.queuedVal
 			c.queuedSave = false
-			if c.opt.Equal != nil && c.opt.Equal(c.baseline, nextVal) {
+			if c.equalLocked(c.baseline, nextVal) {
 				notifyLocked(func() {
 					c.publish(func() {
 						c.errSig.Set(nil)

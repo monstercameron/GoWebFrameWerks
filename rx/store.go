@@ -74,7 +74,14 @@ func ComposeLens[A, B, C any](outer Lens[A, B], inner Lens[B, C]) Lens[A, C] {
 // sig.eq, appending sig's subscribers to subs without flushing yet.
 func commitSignal[V any](sig *Signal[V], next V, subs *[]*compNode) bool {
 	sig.mu.Lock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			sig.mu.Unlock()
+		}
+	}()
 	if sig.eq(sig.val, next) {
+		unlocked = true
 		sig.mu.Unlock()
 		return false
 	}
@@ -83,6 +90,7 @@ func commitSignal[V any](sig *Signal[V], next V, subs *[]*compNode) bool {
 	for e := sig.subsHead; e != nil; e = e.nextSub {
 		*subs = append(*subs, e.comp)
 	}
+	unlocked = true
 	sig.mu.Unlock()
 
 	if devhook.Enabled && sig.devKey != "" {
@@ -410,6 +418,9 @@ func FieldEqual[T, F any](s *Store[T], lens Lens[T, F], eq func(F, F) bool) *Fie
 	}()
 
 	applyFieldLocked := func(v F, subs []*compNode) []*compNode {
+		if lens.set == nil {
+			return subs
+		}
 		curField := sig.Peek()
 		if hasEq && eq(curField, v) {
 			return subs

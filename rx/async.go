@@ -128,7 +128,7 @@ func newBaseResource[T any](ctx context.Context, opts ...ResourceOption[T]) (*Re
 		stateSig:     New(ResourceUnresolved),
 		valSig:       NewEqual(zero, func(_, _ T) bool { return false }),
 		hasSig:       New(false),
-		errSig:       NewEqual[error](nil, func(a, b error) bool { return a == b }),
+		errSig:       NewEqual[error](nil, sameNilErr),
 	}
 
 	o.OnCleanup(r.Cancel)
@@ -461,7 +461,7 @@ func NewAction[In, Out any](ctx context.Context, fn func(context.Context, In) (O
 		pendingSig: New(false),
 		valSig:     NewEqual(zeroOut, func(_, _ Out) bool { return false }),
 		hasSig:     New(false),
-		errSig:     NewEqual[error](nil, func(a, b error) bool { return a == b }),
+		errSig:     NewEqual[error](nil, sameNilErr),
 	}
 	o.OnCleanup(a.dispose)
 	return a
@@ -535,6 +535,10 @@ func (a *Action[In, Out]) Submit(in In) {
 		a.running = true
 		a.mu.Unlock()
 		a.runQueue(id, actCtx, cancel)
+
+	default:
+		a.mu.Unlock()
+		return
 	}
 }
 

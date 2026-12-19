@@ -151,6 +151,11 @@ func (t *Track) Runtime() *Runtime {
 	return t.rt
 }
 
+type inboxItem struct {
+	comp   *compNode
+	target compState
+}
+
 // Runtime isolates all reactive queues, batching, and boot data per app mount or SSR request.
 type Runtime struct {
 	mu             mutex
@@ -164,7 +169,7 @@ type Runtime struct {
 	didFlush       bool
 	afterFlush     func()
 	deferred       []*compNode
-	inbox          []*compNode
+	inbox          []inboxItem
 	pendingDispose []*Owner
 	queue          compHeap
 	foreignDirty   []*compNode
@@ -397,7 +402,7 @@ func (rt *Runtime) unlockAndNotify() {
 	}
 	rt.mu.Unlock()
 	if len(foreign) > 0 {
-		notifySubscribersMultiRT(foreign)
+		notifySubscribersMultiRT(foreign, stateCheck)
 	}
 	if afterFlush != nil {
 		afterFlush()
@@ -408,15 +413,18 @@ func (rt *Runtime) drainInboxLocked() {
 	for len(rt.inbox) > 0 {
 		n := len(rt.inbox)
 		for i := 0; i < n; i++ {
-			c := rt.inbox[i]
-			rt.inbox[i] = nil
-			markDirtyLocked(rt, c, stateDirty)
+			item := rt.inbox[i]
+			rt.inbox[i] = inboxItem{}
+			markDirtyLocked(rt, item.comp, item.target)
 		}
 		if len(rt.inbox) == n {
 			rt.inbox = rt.inbox[:0]
 			break
 		}
 		copy(rt.inbox, rt.inbox[n:])
+		for i := len(rt.inbox) - n; i < len(rt.inbox); i++ {
+			rt.inbox[i] = inboxItem{}
+		}
 		rt.inbox = rt.inbox[:len(rt.inbox)-n]
 	}
 }
@@ -652,7 +660,12 @@ func NewRootContext(parent context.Context) (context.Context, *Owner) {
 	if devhook.Enabled {
 		devhook.RecordOwnerCreate(ownerDevID(o), 0, "root")
 	}
-	return WithOwner(parent, o), o
+	// NewRootContext already wired parent.Done() -> o.Dispose(), so use inlineCtx
+	// directly without wrapping in cancelOwnerContext; Done() waits for o.teardownDone.
+	o.inlineCtxUsed.Store(true)
+	o.inlineCtx.owner = o
+	o.inlineCtx.parent = parent
+	return &o.inlineCtx, o
 }
 
 // NewChildOwner creates a synchronous child Owner under parent without spawning any goroutines.
@@ -773,6 +786,25 @@ func (o *Owner) OnCleanup(fn func()) {
 	if devhook.Enabled {
 		devhook.RecordOwnerCleanup(ownerDevID(o), "")
 	}
+}
+
+// onTeardown registers fn to run after all other cleanups on o (at index 0 of
+// o.cleanups, since cleanups execute in LIFO order) or immediately if o is
+// already disposed.
+func (o *Owner) onTeardown(fn func()) {
+	if o == nil || fn == nil {
+		return
+	}
+	o.lock()
+	if o.disposed.Load() {
+		o.unlock()
+		fn()
+		return
+	}
+	o.cleanups = append(o.cleanups, nil)
+	copy(o.cleanups[1:], o.cleanups)
+	o.cleanups[0] = fn
+	o.unlock()
 }
 
 // SetErrorHandler attaches an error boundary handler to this Owner.
@@ -1032,6 +1064,13 @@ type ownerContext struct {
 	parent context.Context
 }
 
+type cancelOwnerContext struct {
+	ownerContext
+	mu     mutex
+	done   chan struct{}
+	closed bool
+}
+
 func (c *ownerContext) Deadline() (time.Time, bool) {
 	if c.parent != nil {
 		return c.parent.Deadline()
@@ -1066,10 +1105,94 @@ func (c *ownerContext) Value(key any) any {
 	return nil
 }
 
+func (c *cancelOwnerContext) Done() <-chan struct{} {
+	c.mu.Lock()
+	if c.done != nil {
+		ch := c.done
+		c.mu.Unlock()
+		return ch
+	}
+	if c.owner.teardownDone.Load() || c.parent.Err() != nil {
+		c.done = closedChan
+		c.closed = true
+		c.mu.Unlock()
+		return closedChan
+	}
+	ch := make(chan struct{})
+	c.done = ch
+	c.mu.Unlock()
+
+	closeOnce := func() {
+		c.mu.Lock()
+		if !c.closed {
+			c.closed = true
+			close(ch)
+		}
+		c.mu.Unlock()
+	}
+
+	cancelSrc := findUnwiredCancelParent(c.parent, c.owner)
+	if cancelSrc == nil {
+		cancelSrc = c.parent
+	}
+	stopParent := context.AfterFunc(cancelSrc, closeOnce)
+	c.owner.onTeardown(func() {
+		stopParent()
+		closeOnce()
+	})
+	if c.owner.teardownDone.Load() || c.parent.Err() != nil {
+		stopParent()
+		closeOnce()
+	}
+	return ch
+}
+
+// findUnwiredCancelParent returns the nearest parent context whose cancellation
+// is not already wired to dispose o (or an ancestor of o), or nil if no such
+// cancellable parent exists.
+func findUnwiredCancelParent(ctx context.Context, o *Owner) context.Context {
+	for cur := ctx; cur != nil; {
+		switch oc := cur.(type) {
+		case *ownerContext:
+			if oc.owner == o || isAncestorOwner(oc.owner, o) {
+				// Root owners from NewRootContext already wire oc.parent.Done() -> oc.owner.Dispose(),
+				// which cascades synchronously to o.Dispose().
+				if oc.owner != nil && oc.owner.parent == nil {
+					return nil
+				}
+				cur = oc.parent
+				continue
+			}
+			return cur
+		case *cancelOwnerContext:
+			if oc.owner == o || isAncestorOwner(oc.owner, o) {
+				return oc.parent
+			}
+			return cur
+		default:
+			if cur.Done() == nil {
+				return nil
+			}
+			return cur
+		}
+	}
+	return nil
+}
+
 // WithOwner returns a context.Context backed by o while preserving parent deadlines and values.
+// If ctx carries an independent cancellable parent not already wired to o's root Owner,
+// the returned context's Done channel closes when either that parent cancels or o disposes.
 func WithOwner(ctx context.Context, o *Owner) context.Context {
 	if o == nil {
 		return ctx
+	}
+	if findUnwiredCancelParent(ctx, o) != nil {
+		return &cancelOwnerContext{
+			ownerContext: ownerContext{
+				owner:  o,
+				parent: ctx,
+			},
+		}
 	}
 	if o.inlineCtxUsed.CompareAndSwap(false, true) {
 		o.inlineCtx.owner = o
@@ -1089,6 +1212,9 @@ func OwnerFromContext(ctx context.Context) (*Owner, bool) {
 	}
 	if oc, ok := ctx.(*ownerContext); ok {
 		return oc.owner, oc.owner != nil
+	}
+	if coc, ok := ctx.(*cancelOwnerContext); ok {
+		return coc.owner, coc.owner != nil
 	}
 	o, ok := ctx.Value(ownerContextKey{}).(*Owner)
 	return o, ok && o != nil
