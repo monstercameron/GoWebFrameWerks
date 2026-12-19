@@ -991,6 +991,14 @@ func TestValidateCSSValueBreakoutRejections(t *testing.T) {
 	if _, err := tw.Parse("bg-[red/*]"); err == nil {
 		t.Fatalf("tw.Parse(\"bg-[red/*]\") = nil, want error")
 	}
+	if twLenientClassParsing {
+		// Production builds drop the malformed token rather than panicking,
+		// so the class must carry no rules.
+		if got, want := tw.Class("bg-[red/*]").ClassName(), tw.Class("").ClassName(); got != want {
+			t.Fatalf("tw.Class(\"bg-[red/*]\").ClassName() = %q, want %q (token dropped)", got, want)
+		}
+		return
+	}
 	func() {
 		defer func() {
 			if r := recover(); r == nil {
