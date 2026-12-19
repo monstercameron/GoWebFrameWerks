@@ -486,21 +486,21 @@ const EXAMPLES = [
         await ctx.evalAsync(`document.querySelector('[data-testid^="product-row-"]')?.getAttribute("data-testid") || ""`)
       );
 
-      let islandNote = "";
-      try {
-        await ctx.waitFor(`!!document.querySelector('[data-testid="cart-add"]') && !!document.querySelector('[data-testid="cart-dec"]') && !!document.querySelector('[data-testid="cart-count"]')`, 5000);
-        const c0 = await ctx.evalAsync(`document.querySelector('[data-testid="cart-count"]').textContent.trim()`);
-        if (c0 !== "0") {
-          throw new Error(`expected initial cart count 0, got ${JSON.stringify(c0)}`);
-        }
-        await clickEl(ctx, '[data-testid="cart-add"]');
-        await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "1"`, 5000);
-        await clickEl(ctx, '[data-testid="cart-dec"]');
-        await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "0"`, 5000);
-        islandNote = `island=0->1->0`;
-      } catch (err) {
-        islandNote = `island=KNOWN_FAIL(${err.message})`;
+      await ctx.waitFor(`!!document.querySelector('[data-testid="cart-add"]') && !!document.querySelector('[data-testid="cart-dec"]') && !!document.querySelector('[data-testid="cart-reset"]') && !!document.querySelector('[data-testid="cart-count"]')`, 5000);
+      const cartCount = () => ctx.evalAsync(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() ?? null`);
+      const c0 = await cartCount();
+      if (c0 !== "0") {
+        throw new Error(`expected initial cart count 0, got ${JSON.stringify(c0)}`);
       }
+      await clickEl(ctx, '[data-testid="cart-add"]');
+      await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "1"`, 5000);
+      await clickEl(ctx, '[data-testid="cart-add"]');
+      await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "2"`, 5000);
+      await clickEl(ctx, '[data-testid="cart-dec"]');
+      await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "1"`, 5000);
+      await clickEl(ctx, '[data-testid="cart-reset"]');
+      await ctx.waitFor(`document.querySelector('[data-testid="cart-count"]')?.textContent?.trim() === "0"`, 5000);
+      const islandNote = "island=+(1,2) -(1) Reset(0)";
 
       return `spacer=${spacerHeight}px, Lighting->250 items (autoReqs=0), sort ${firstRowBefore}->${firstRowAfter}, ${islandNote}`;
     }

@@ -155,7 +155,17 @@ func NewApp() *app.App {
 		mux,
 		app.WithBuildHash("ex14-islands-auto-v1"),
 		app.WithDocument(autoDocument),
+		app.WithOnMount(mountCartIslands),
 	)
+}
+
+// mountCartIslands runs from the WithOnMount hook once the catalogue has mounted
+// or hydrated. Mount blocks, so islands must be mounted here (or before Mount)
+// rather than after it. Mounting here keeps the window.__FW_WASM_READY__ hand-off
+// ordered after the app's own mount. The islands are disposed with ctx, so the
+// returned dispose function is not needed.
+func mountCartIslands(ctx context.Context) {
+	app.MountIslands(ctx, NewRegistry())
 }
 
 func autoDocument(ctx context.Context, slots app.DocumentSlots) h.Node {
