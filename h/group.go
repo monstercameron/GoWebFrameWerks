@@ -1,11 +1,15 @@
 package h
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
 // Group bundles multiple Items (attributes, styles, event handlers, refs, or
@@ -144,59 +148,124 @@ func (c shortcutChord) matches(e Event) bool {
 	return strings.EqualFold(evKey, c.key)
 }
 
-func wrapShortcutInvoker(fn func(Event), debounce, throttle time.Duration) func(Event) {
-	if debounce > 0 {
-		var (
-			mu    sync.Mutex
-			timer *time.Timer
-		)
-		return func(e Event) {
-			mu.Lock()
-			if timer != nil {
-				timer.Stop()
-			}
-			timer = time.AfterFunc(debounce, func() {
-				fn(e)
-			})
-			mu.Unlock()
+// shortcutTimers owns the delayed invocation state of one debounced or
+// throttled Shortcut. Delayed callbacks are scheduled through rx.Debouncer and
+// rx.After, which stop on disposal of the Owner carried by the mount context
+// and re-check disposal on the timer goroutine, so a pending callback never
+// runs the user handler against a disposed component. Until bind delivers the
+// mount context (for example when the handler is driven directly in a unit
+// test) timers fall back to context.Background and are unowned.
+type shortcutTimers struct {
+	fn       func(Event)
+	debounce time.Duration
+	throttle time.Duration
+
+	mu        sync.Mutex
+	ctx       context.Context
+	deb       *rx.Debouncer
+	pending   Event
+	lastRun   time.Time
+	throttled bool
+}
+
+func (s *shortcutTimers) timerCtx() context.Context {
+	if s.ctx != nil {
+		return s.ctx
+	}
+	return context.Background()
+}
+
+// bind scopes the timers to the Owner in ctx. Work already pending on an
+// unowned debouncer is moved onto an owned one.
+func (s *shortcutTimers) bind(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	s.mu.Lock()
+	s.ctx = ctx
+	old := s.deb
+	s.deb = nil
+	var d *rx.Debouncer
+	retrigger := false
+	if old != nil {
+		retrigger = old.Pending()
+		d = rx.NewDebouncer(ctx, s.debounce, s.flushDebounce)
+		s.deb = d
+	}
+	s.mu.Unlock()
+	if old != nil {
+		old.Cancel()
+		if retrigger {
+			d.Trigger()
 		}
 	}
-	if throttle > 0 {
-		var (
-			mu        sync.Mutex
-			lastRun   time.Time
-			throttled bool
-			pending   Event
-		)
-		return func(e Event) {
-			now := time.Now()
-			mu.Lock()
-			if !throttled && (lastRun.IsZero() || now.Sub(lastRun) >= throttle) {
-				lastRun = now
-				mu.Unlock()
-				fn(e)
-				return
-			}
-			pending = e
-			if !throttled {
-				throttled = true
-				rem := throttle - now.Sub(lastRun)
-				if rem < 0 {
-					rem = throttle
-				}
-				time.AfterFunc(rem, func() {
-					mu.Lock()
-					throttled = false
-					ev := pending
-					lastRun = time.Now()
-					mu.Unlock()
-					fn(ev)
-				})
-			}
-			mu.Unlock()
-		}
+}
+
+func (s *shortcutTimers) flushDebounce() {
+	s.mu.Lock()
+	e := s.pending
+	s.pending = Event{}
+	s.mu.Unlock()
+	s.fn(e)
+}
+
+func (s *shortcutTimers) invokeDebounced(e Event) {
+	s.mu.Lock()
+	s.pending = e
+	if s.deb == nil {
+		s.deb = rx.NewDebouncer(s.timerCtx(), s.debounce, s.flushDebounce)
 	}
-	return fn
+	d := s.deb
+	s.mu.Unlock()
+	d.Trigger()
+}
+
+func (s *shortcutTimers) invokeThrottled(e Event) {
+	now := time.Now()
+	s.mu.Lock()
+	if !s.throttled && (s.lastRun.IsZero() || now.Sub(s.lastRun) >= s.throttle) {
+		s.lastRun = now
+		s.mu.Unlock()
+		s.fn(e)
+		return
+	}
+	s.pending = e
+	if s.throttled {
+		s.mu.Unlock()
+		return
+	}
+	s.throttled = true
+	rem := s.throttle - now.Sub(s.lastRun)
+	if rem < 0 {
+		rem = s.throttle
+	}
+	ctx := s.timerCtx()
+	s.mu.Unlock()
+	rx.After(ctx, rem, s.flushThrottle)
+}
+
+func (s *shortcutTimers) flushThrottle() {
+	s.mu.Lock()
+	s.throttled = false
+	ev := s.pending
+	s.pending = Event{}
+	s.lastRun = time.Now()
+	s.mu.Unlock()
+	s.fn(ev)
+}
+
+// wrapShortcutInvoker returns the invoker for fn and, when debounce or
+// throttle is set, the timers that must be bound to the mount Owner.
+func wrapShortcutInvoker(fn func(Event), debounce, throttle time.Duration) (func(Event), *shortcutTimers) {
+	switch {
+	case debounce > 0:
+		s := &shortcutTimers{fn: fn, debounce: debounce}
+		return s.invokeDebounced, s
+	case throttle > 0:
+		s := &shortcutTimers{fn: fn, throttle: throttle}
+		return s.invokeThrottled, s
+	}
+	return fn, nil
 }
 
 // Shortcut registers a document-level keyboard shortcut listener for combo
@@ -214,7 +283,10 @@ func wrapShortcutInvoker(fn func(Event), debounce, throttle time.Duration) func(
 // the event tick before invoking fn(e) unless AllowDefault() is passed in opts
 // (even when Debounce or Throttle is configured, so browser defaults like
 // Ctrl+S Save never leak). The listener is automatically removed when the
-// enclosing element's reactive Owner disposes.
+// enclosing element's reactive Owner disposes, and so does any pending
+// debounced or throttled trailing invocation: it is cancelled and never runs
+// the handler after disposal. With Debounce or Throttle the returned Item is a
+// group holding the listener and a mount hook.
 func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 	if fn == nil {
 		return nil
@@ -233,7 +305,7 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 
 	allowDefault := cfg.allowDefault
 	stopOnMatch := cfg.stop
-	invokeFn := wrapShortcutInvoker(fn, cfg.debounce, cfg.throttle)
+	invokeFn, timers := wrapShortcutInvoker(fn, cfg.debounce, cfg.throttle)
 
 	// Forward only Capture/Passive to OnDocument so Prevent, Stop, Debounce,
 	// and Throttle apply exclusively to matching shortcut keydowns and
@@ -246,7 +318,7 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 		docOpts = append(docOpts, Passive())
 	}
 
-	return OnDocument("keydown", func(e Event) {
+	listener := OnDocument("keydown", func(e Event) {
 		if e.IsComposing() {
 			return
 		}
@@ -261,4 +333,12 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 		}
 		invokeFn(e)
 	}, docOpts...)
+	if timers == nil {
+		return listener
+	}
+	// The mount hook hands the element's Owner to the timers so delayed
+	// invocations stop when the component is disposed.
+	return Group(listener, view.MountHook{
+		Fn: func(ctx context.Context, _ view.ElementHandle) { timers.bind(ctx) },
+	})
 }

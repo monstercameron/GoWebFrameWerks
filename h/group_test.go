@@ -359,7 +359,7 @@ func TestShortcutEventOptions(t *testing.T) {
 	t.Run("stop_applies_only_on_match", func(t *testing.T) {
 		var called atomic.Int32
 		item := h.Shortcut("Escape", func(h.Event) { called.Add(1) }, h.Stop(), h.Capture(), h.Throttle(25*time.Millisecond))
-		gh := item.(view.GlobalEventHandler)
+		gh, _ := bugfixShortcutTimerParts(t, item)
 
 		if gh.Handler.Stop {
 			t.Fatalf("listener-level Stop must be false so unrelated keys still propagate")
@@ -394,7 +394,7 @@ func TestShortcutEventOptions(t *testing.T) {
 	t.Run("debounce_prevents_default_synchronously_and_debounces_fn", func(t *testing.T) {
 		var called atomic.Int32
 		item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Debounce(30*time.Millisecond))
-		gh := item.(view.GlobalEventHandler)
+		gh, _ := bugfixShortcutTimerParts(t, item)
 
 		if gh.Handler.Debounce != 0 {
 			t.Fatalf("listener-level Debounce must be 0, got %v", gh.Handler.Debounce)
@@ -428,7 +428,7 @@ func TestShortcutEventOptions(t *testing.T) {
 	t.Run("throttle_prevents_default_synchronously_on_throttled_presses", func(t *testing.T) {
 		var called atomic.Int32
 		item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Throttle(40*time.Millisecond))
-		gh := item.(view.GlobalEventHandler)
+		gh, _ := bugfixShortcutTimerParts(t, item)
 
 		preventCount := 0
 		for i := 0; i < 3; i++ {
