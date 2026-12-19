@@ -23,6 +23,8 @@ func allDeclaredCodes() []Code {
 		CSSClassCollision,
 		BuildType, BuildTinyGoScheduler, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
 		ConcPanic, ConcLeak, RuntimeExit,
+		ReplayDecode,
+		ContentFrontmatter,
 		ValidatePattern,
 		TWInvalidToken,
 	}

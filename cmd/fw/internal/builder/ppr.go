@@ -282,12 +282,17 @@ func CollectExportedHTMLRoutes(outDir string) (map[string]string, error) {
 
 func htmlRelPathToRoute(relSlash string) string {
 	trimmed := strings.TrimPrefix(relSlash, "/")
+	// The file scan matches ".html" case-insensitively, so the route must strip
+	// the extension the same way; Page.HTML is the route /Page.
+	if len(trimmed) >= len(".html") && strings.EqualFold(trimmed[len(trimmed)-len(".html"):], ".html") {
+		trimmed = trimmed[:len(trimmed)-len(".html")]
+	}
 	switch {
-	case trimmed == "index.html":
+	case strings.EqualFold(trimmed, "index"):
 		return "/"
-	case strings.HasSuffix(trimmed, "/index.html"):
-		return "/" + strings.TrimSuffix(trimmed, "/index.html")
+	case len(trimmed) > len("/index") && strings.EqualFold(trimmed[len(trimmed)-len("/index"):], "/index"):
+		return "/" + trimmed[:len(trimmed)-len("/index")]
 	default:
-		return "/" + strings.TrimSuffix(trimmed, ".html")
+		return "/" + trimmed
 	}
 }

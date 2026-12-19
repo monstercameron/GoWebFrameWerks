@@ -87,6 +87,12 @@ const (
 	// Performance diagnostics (devtools)
 	PerfHeapBudget Code = "FW-PERF-HEAP-BUDGET"
 
+	// Replay JSON decoding (replay)
+	ReplayDecode Code = "FW-REPLAY-DECODE"
+
+	// Content frontmatter (content)
+	ContentFrontmatter Code = "FW-CONTENT-FRONTMATTER"
+
 	// Validation (validate)
 	ValidatePattern Code = "FW-VALIDATE-PATTERN"
 
@@ -162,6 +168,8 @@ var catalog = []Spec{
 	{ConcLeak, "conc", "Leaked reactive Owner, JS listener, worker, or goroutine detected", "Ensure async resources attach to component ctx and release on disposal.", true, "always-error"},
 	{RuntimeExit, "runtime", "Fatal Go WebAssembly runtime exit, OOM, or unrecovered raw JS callback panic", "Inspect crash beacon/console, wrap custom JS callbacks with app.Expose/interop.SafeFunc, and bound Wasm memory below 4 GiB.", false, "fatal-exit"},
 
+	{ReplayDecode, "replay", "Malformed replay session JSON", "Check the session file is complete, valid UTF-8 JSON as written by replay.EncodeJSON.", true, "always-error"},
+	{ContentFrontmatter, "content", "Malformed frontmatter in a content document", "Fix the frontmatter block (the YAML subset) at the reported line.", true, "always-error"},
 	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true, "always-error"},
 	{TWInvalidToken, "tw", "Unknown or malformed Tailwind-style utility token", "Use a supported utility or variant, or fix the token syntax passed to tw.Parse.", true, "always-error"},
 

@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.3] - 2026-12-19
+
+### Fixed
+- **rpc (#9):** headers and cookies a handler set before returning a `StatusError` are sent with the error response (also for uploads); a GET with a malformed query string is a 400 instead of reaching the handler with empty input; a buffered `Cache-Control` replaces the default instead of being added next to it; 401, 403 and 409 responses are no longer replayed under an `Idempotency-Key`; the client delivers the last SSE event when the stream ends without a blank line.
+- **web/pwa `MutationQueue` (#10):** `Enqueue` returns the storage error and drops the mutation when it could not be persisted; a flush re-checks the paused state after waiting for the leader lock. The idempotency key stays stable across a conflict retry, as documented; the stuck retry is fixed on the server side (409 is no longer replayed).
+- **replay (#14):** `DecodeJSON` rejects invalid UTF-8 inside strings, skipped numbers follow RFC 8259, and every decode error carries the new code `FW-REPLAY-DECODE`.
+- **content (#14):** frontmatter errors carry the new code `FW-CONTENT-FRONTMATTER`; `NaN`, `Inf` and `infinity` stay strings instead of becoming floats; text after a quoted list item is an error.
+- **anim, a11y, virtual on the client (#13, #14):** `anim.MotionPreference`, the route focus announcement and the virtual list scroll reads no longer panic or announce `<undefined>` when the host returns a value of an unexpected type.
+- **internal/ratelimit (#14):** a `NaN` or infinite rate falls back to the default instead of denying a key forever.
+- **`fw` CLI (#15):** `fw.json` with data after the JSON object is rejected; a trailing `--config` is a usage error; `fw check --json` includes the dev build failure; `fw doctor` loads the project-relative config path; `fw doclint` no longer reads CSS custom properties as CLI flags; the markup importer no longer panics on truncated input; an empty image manifest is `[]`, not `null`; a function with no body is not scanned for cache-directive auth access; compiler diagnostics with non-positive line or column are ignored; upper-case `.WASM` and `.HTML` paths map to the same symbol map and route; an unknown precompression algorithm produces a warning; the synced-collection recipe names its codec `<Type>RecordCodec`.
+- **dev server (#15):** an encoding listed with `q=0` is not served; `HEAD` for the HTML fallback has no body; an empty CSS variable name is not hot-patched.
+
+Two error codes were added to the registry: `FW-REPLAY-DECODE` and `FW-CONTENT-FRONTMATTER`. No exported API change.
+
 ## [1.6.2] - 2026-12-19
 
 ### Fixed

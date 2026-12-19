@@ -5,7 +5,6 @@
 package replay
 
 import (
-	"errors"
 	"hash/fnv"
 	"slices"
 	"strconv"
@@ -14,6 +13,8 @@ import (
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // Version is the current replay session wire format version.
@@ -276,7 +277,7 @@ func EncodeJSON(s Session) ([]byte, error) {
 		ver = Version
 	}
 	if ver < 1 || ver > Version {
-		return nil, errors.New("replay: unsupported formatVersion")
+		return nil, replayErr("replay: unsupported formatVersion")
 	}
 	initialURL := s.InitialURL
 	if initialURL == "" {
@@ -421,12 +422,12 @@ const (
 // DecodeJSON parses a Session from RFC 8259 JSON without using reflect or encoding/json.
 func DecodeJSON(raw []byte) (Session, error) {
 	if len(raw) > maxReplayJSONBytes {
-		return Session{}, errors.New("replay: JSON payload exceeds maximum allowed size")
+		return Session{}, replayErr("replay: JSON payload exceeds maximum allowed size")
 	}
 	p := jsonParser{data: raw}
 	p.skipWS()
 	if !p.consume('{') {
-		return Session{}, errors.New("replay: expected JSON object")
+		return Session{}, replayErr("replay: expected JSON object")
 	}
 
 	var sess Session
@@ -439,7 +440,7 @@ func DecodeJSON(raw []byte) (Session, error) {
 			}
 			p.skipWS()
 			if !p.consume(':') {
-				return Session{}, errors.New("replay: expected ':' after key")
+				return Session{}, replayErr("replay: expected ':' after key")
 			}
 			p.skipWS()
 			switch key {
@@ -505,18 +506,18 @@ func DecodeJSON(raw []byte) (Session, error) {
 		}
 	}
 	if !p.consume('}') {
-		return Session{}, errors.New("replay: expected '}' closing session object")
+		return Session{}, replayErr("replay: expected '}' closing session object")
 	}
 	p.skipWS()
 	if p.pos != len(p.data) {
-		return Session{}, errors.New("replay: unexpected trailing JSON data")
+		return Session{}, replayErr("replay: unexpected trailing JSON data")
 	}
 
 	if sess.FormatVersion == 0 {
 		sess.FormatVersion = Version
 	}
 	if sess.FormatVersion < 1 || sess.FormatVersion > Version {
-		return Session{}, errors.New("replay: unsupported formatVersion")
+		return Session{}, replayErr("replay: unsupported formatVersion")
 	}
 	if sess.InitialURL == "" {
 		sess.InitialURL = "/"
@@ -574,7 +575,7 @@ func (p *jsonParser) parseStringOrNull() (string, error) {
 
 func (p *jsonParser) parseString() (string, error) {
 	if !p.consume('"') {
-		return "", errors.New("replay: expected JSON string")
+		return "", replayErr("replay: expected JSON string")
 	}
 	start := p.pos
 	hasEscape := false
@@ -583,6 +584,11 @@ func (p *jsonParser) parseString() (string, error) {
 		if c == '"' {
 			raw := string(p.data[start:p.pos])
 			p.pos++
+			// RFC 8259 text is UTF-8; invalid bytes would not survive a round trip
+			// through EncodeJSON, which replaces them with U+FFFD.
+			if !utf8.ValidString(raw) {
+				return "", replayErr("replay: invalid UTF-8 in JSON string")
+			}
 			if !hasEscape {
 				return raw, nil
 			}
@@ -594,11 +600,11 @@ func (p *jsonParser) parseString() (string, error) {
 			continue
 		}
 		if c < 0x20 {
-			return "", errors.New("replay: unescaped control character in JSON string")
+			return "", replayErr("replay: unescaped control character in JSON string")
 		}
 		p.pos++
 	}
-	return "", errors.New("replay: unterminated JSON string")
+	return "", replayErr("replay: unterminated JSON string")
 }
 
 func unescapeJSONString(raw string) (string, error) {
@@ -613,7 +619,7 @@ func unescapeJSONString(raw string) (string, error) {
 		}
 		i++
 		if i >= len(raw) {
-			return "", errors.New("replay: incomplete JSON escape")
+			return "", replayErr("replay: incomplete JSON escape")
 		}
 		switch raw[i] {
 		case '"', '\\', '/':
@@ -637,7 +643,7 @@ func unescapeJSONString(raw string) (string, error) {
 		case 'u':
 			r1, ok := parseHex4(raw[i+1:])
 			if !ok {
-				return "", errors.New("replay: invalid \\u escape in JSON string")
+				return "", replayErr("replay: invalid \\u escape in JSON string")
 			}
 			i += 5
 			if utf16.IsSurrogate(r1) && i+6 <= len(raw) && raw[i] == '\\' && raw[i+1] == 'u' {
@@ -649,7 +655,7 @@ func unescapeJSONString(raw string) (string, error) {
 			}
 			b.WriteRune(r1)
 		default:
-			return "", errors.New("replay: invalid JSON escape sequence")
+			return "", replayErr("replay: invalid JSON escape sequence")
 		}
 	}
 	return b.String(), nil
@@ -683,14 +689,14 @@ func (p *jsonParser) parseInt64() (int64, error) {
 		p.pos++
 	}
 	if p.pos >= len(p.data) || p.data[p.pos] < '0' || p.data[p.pos] > '9' {
-		return 0, errors.New("replay: expected JSON integer")
+		return 0, replayErr("replay: expected JSON integer")
 	}
 	for p.pos < len(p.data) && p.data[p.pos] >= '0' && p.data[p.pos] <= '9' {
 		p.pos++
 	}
 	v, err := strconv.ParseInt(string(p.data[start:p.pos]), 10, 64)
 	if err != nil {
-		return 0, errors.New("replay: invalid JSON integer")
+		return 0, replayErr("replay: invalid JSON integer")
 	}
 	return v, nil
 }
@@ -700,7 +706,7 @@ func (p *jsonParser) parseSteps() ([]Step, error) {
 		return nil, nil
 	}
 	if !p.consume('[') {
-		return nil, errors.New("replay: expected JSON array for steps")
+		return nil, replayErr("replay: expected JSON array for steps")
 	}
 	p.skipWS()
 	steps := make([]Step, 0)
@@ -709,7 +715,7 @@ func (p *jsonParser) parseSteps() ([]Step, error) {
 	}
 	for {
 		if len(steps) >= maxReplaySteps {
-			return nil, errors.New("replay: step count exceeds maximum allowed")
+			return nil, replayErr("replay: step count exceeds maximum allowed")
 		}
 		st, err := p.parseStep()
 		if err != nil {
@@ -724,14 +730,14 @@ func (p *jsonParser) parseSteps() ([]Step, error) {
 		if p.consume(']') {
 			return steps, nil
 		}
-		return nil, errors.New("replay: expected ',' or ']' in steps array")
+		return nil, replayErr("replay: expected ',' or ']' in steps array")
 	}
 }
 
 func (p *jsonParser) parseStep() (Step, error) {
 	p.skipWS()
 	if !p.consume('{') {
-		return Step{}, errors.New("replay: expected JSON object for step")
+		return Step{}, replayErr("replay: expected JSON object for step")
 	}
 	var st Step
 	p.skipWS()
@@ -743,7 +749,7 @@ func (p *jsonParser) parseStep() (Step, error) {
 			}
 			p.skipWS()
 			if !p.consume(':') {
-				return Step{}, errors.New("replay: expected ':' in step")
+				return Step{}, replayErr("replay: expected ':' in step")
 			}
 			p.skipWS()
 			switch key {
@@ -803,7 +809,7 @@ func (p *jsonParser) parseStep() (Step, error) {
 		}
 	}
 	if !p.consume('}') {
-		return Step{}, errors.New("replay: expected '}' closing step object")
+		return Step{}, replayErr("replay: expected '}' closing step object")
 	}
 	return st, nil
 }
@@ -813,7 +819,7 @@ func (p *jsonParser) parseStringMap() (map[string]string, error) {
 		return nil, nil
 	}
 	if !p.consume('{') {
-		return nil, errors.New("replay: expected JSON object for meta")
+		return nil, replayErr("replay: expected JSON object for meta")
 	}
 	p.skipWS()
 	if p.consume('}') {
@@ -827,7 +833,7 @@ func (p *jsonParser) parseStringMap() (map[string]string, error) {
 		}
 		p.skipWS()
 		if !p.consume(':') {
-			return nil, errors.New("replay: expected ':' in meta object")
+			return nil, replayErr("replay: expected ':' in meta object")
 		}
 		p.skipWS()
 		v, err := p.parseStringOrNull()
@@ -843,7 +849,7 @@ func (p *jsonParser) parseStringMap() (map[string]string, error) {
 		if p.consume('}') {
 			return m, nil
 		}
-		return nil, errors.New("replay: expected ',' or '}' in meta object")
+		return nil, replayErr("replay: expected ',' or '}' in meta object")
 	}
 }
 
@@ -854,7 +860,7 @@ func (p *jsonParser) skipValue() error {
 func (p *jsonParser) skipValueDepth(depth int) error {
 	p.skipWS()
 	if p.pos >= len(p.data) {
-		return errors.New("replay: unexpected end of JSON")
+		return replayErr("replay: unexpected end of JSON")
 	}
 	switch p.data[p.pos] {
 	case '"':
@@ -862,7 +868,7 @@ func (p *jsonParser) skipValueDepth(depth int) error {
 		return err
 	case '{':
 		if depth >= maxJSONDepth {
-			return errors.New("replay: JSON nesting depth exceeds maximum allowed")
+			return replayErr("replay: JSON nesting depth exceeds maximum allowed")
 		}
 		p.pos++
 		p.skipWS()
@@ -875,7 +881,7 @@ func (p *jsonParser) skipValueDepth(depth int) error {
 			}
 			p.skipWS()
 			if !p.consume(':') {
-				return errors.New("replay: expected ':' in skipped object")
+				return replayErr("replay: expected ':' in skipped object")
 			}
 			if err := p.skipValueDepth(depth + 1); err != nil {
 				return err
@@ -888,11 +894,11 @@ func (p *jsonParser) skipValueDepth(depth int) error {
 			if p.consume('}') {
 				return nil
 			}
-			return errors.New("replay: unterminated skipped object")
+			return replayErr("replay: unterminated skipped object")
 		}
 	case '[':
 		if depth >= maxJSONDepth {
-			return errors.New("replay: JSON nesting depth exceeds maximum allowed")
+			return replayErr("replay: JSON nesting depth exceeds maximum allowed")
 		}
 		p.pos++
 		p.skipWS()
@@ -911,39 +917,72 @@ func (p *jsonParser) skipValueDepth(depth int) error {
 			if p.consume(']') {
 				return nil
 			}
-			return errors.New("replay: unterminated skipped array")
+			return replayErr("replay: unterminated skipped array")
 		}
 	case 't':
 		if p.consumeLiteral("true") {
 			return nil
 		}
-		return errors.New("replay: invalid JSON literal")
+		return replayErr("replay: invalid JSON literal")
 	case 'f':
 		if p.consumeLiteral("false") {
 			return nil
 		}
-		return errors.New("replay: invalid JSON literal")
+		return replayErr("replay: invalid JSON literal")
 	case 'n':
 		if p.consumeLiteral("null") {
 			return nil
 		}
-		return errors.New("replay: invalid JSON literal")
+		return replayErr("replay: invalid JSON literal")
 	default:
-		start := p.pos
-		if p.peek('-') {
+		return p.skipNumber()
+	}
+}
+
+// skipNumber consumes one number conforming strictly to RFC 8259 Section 6:
+//
+//	number = [ minus ] int [ frac ] [ exp ]
+//	int    = zero / ( digit1-9 *DIGIT )
+//	frac   = decimal-point 1*DIGIT
+//	exp    = e [ minus / plus ] 1*DIGIT
+func (p *jsonParser) skipNumber() error {
+	p.consume('-')
+	if p.pos >= len(p.data) {
+		return replayErr("replay: invalid JSON number")
+	}
+	if p.data[p.pos] == '0' {
+		p.pos++
+	} else if p.data[p.pos] >= '1' && p.data[p.pos] <= '9' {
+		for p.pos < len(p.data) && p.data[p.pos] >= '0' && p.data[p.pos] <= '9' {
 			p.pos++
 		}
-		for p.pos < len(p.data) {
-			c := p.data[p.pos]
-			if (c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-' {
-				p.pos++
-				continue
-			}
-			break
-		}
-		if p.pos == start {
-			return errors.New("replay: invalid JSON value")
-		}
-		return nil
+	} else {
+		return replayErr("replay: invalid JSON number")
 	}
+	if p.consume('.') {
+		if p.pos >= len(p.data) || p.data[p.pos] < '0' || p.data[p.pos] > '9' {
+			return replayErr("replay: invalid JSON number")
+		}
+		for p.pos < len(p.data) && p.data[p.pos] >= '0' && p.data[p.pos] <= '9' {
+			p.pos++
+		}
+	}
+	if p.pos < len(p.data) && (p.data[p.pos] == 'e' || p.data[p.pos] == 'E') {
+		p.pos++
+		if p.pos < len(p.data) && (p.data[p.pos] == '+' || p.data[p.pos] == '-') {
+			p.pos++
+		}
+		if p.pos >= len(p.data) || p.data[p.pos] < '0' || p.data[p.pos] > '9' {
+			return replayErr("replay: invalid JSON number")
+		}
+		for p.pos < len(p.data) && p.data[p.pos] >= '0' && p.data[p.pos] <= '9' {
+			p.pos++
+		}
+	}
+	return nil
+}
+
+// replayErr returns a decode error carrying the replay decode code.
+func replayErr(msg string) error {
+	return errcode.New(errcode.ReplayDecode, msg, nil)
 }

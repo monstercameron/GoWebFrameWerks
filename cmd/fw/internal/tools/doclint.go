@@ -128,7 +128,11 @@ func RunDocLint(rootDir string, files []string) (DocLintResult, error) {
 		}
 
 		// Pillar 2: CLI flags (only when following `fw ` commands, skipping CSS custom props `--foo`).
-		for _, flag := range reCLIFlag.FindAllString(proseNoCode, -1) {
+		for _, loc := range reCLIFlag.FindAllStringIndex(proseNoCode, -1) {
+			flag := proseNoCode[loc[0]:loc[1]]
+			if isCSSCustomPropRef(proseNoCode, loc[0], loc[1]) {
+				continue
+			}
 			if strings.HasPrefix(flag, "--enable-") || strings.HasPrefix(flag, "--strip-") || strings.HasPrefix(flag, "--symbolmap") {
 				continue
 			}
@@ -228,4 +232,14 @@ func loadKnownErrorCodes(rootDir string) map[string]bool {
 		out[code] = true
 	}
 	return out
+}
+
+// isCSSCustomPropRef reports whether the "--name" match at prose[start:end] is
+// a CSS custom property rather than a CLI flag: a declaration ("--name:") or a
+// reference inside var(). Such names are never flags.
+func isCSSCustomPropRef(prose string, start, end int) bool {
+	if end < len(prose) && prose[end] == ':' {
+		return true
+	}
+	return start > 0 && prose[start-1] == '('
 }

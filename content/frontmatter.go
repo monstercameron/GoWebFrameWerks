@@ -4,14 +4,16 @@
 package content
 
 import (
-	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 func frontmatterErr(line int, msg string) error {
-	return errors.New("content: frontmatter line " + strconv.Itoa(line) + ": " + msg)
+	return errcode.New(errcode.ContentFrontmatter, "content: frontmatter line "+strconv.Itoa(line)+": "+msg, nil)
 }
 
 // ParseFrontmatter extracts and parses a YAML-subset frontmatter block delimited
@@ -107,13 +109,25 @@ func parseListItem(raw string, lineNum int) (string, error) {
 	if raw == "" {
 		return "", frontmatterErr(lineNum, "empty list item")
 	}
-	if raw[0] == '"' {
-		s, _, err := parseDoubleQuoted(raw, lineNum)
-		return s, err
-	}
-	if raw[0] == '\'' {
-		s, _, err := parseSingleQuoted(raw, lineNum)
-		return s, err
+	if raw[0] == '"' || raw[0] == '\'' {
+		var (
+			s, rest string
+			err     error
+		)
+		if raw[0] == '"' {
+			s, rest, err = parseDoubleQuoted(raw, lineNum)
+		} else {
+			s, rest, err = parseSingleQuoted(raw, lineNum)
+		}
+		if err != nil {
+			return "", err
+		}
+		// Text after the closing quote is an error unless it is a comment, so
+		// "a" junk is rejected instead of silently read as "a".
+		if trimmed := strings.TrimSpace(rest); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			return "", frontmatterErr(lineNum, "unexpected trailing content after quoted list item")
+		}
+		return s, nil
 	}
 	return stripInlineComment(raw), nil
 }
@@ -158,7 +172,9 @@ func parseScalarOrInlineList(raw string, lineNum int) (any, error) {
 	if n, err := strconv.Atoi(clean); err == nil {
 		return n, nil
 	}
-	if f, err := strconv.ParseFloat(clean, 64); err == nil {
+	// ParseFloat also accepts "NaN", "Inf" and "infinity"; the frontmatter
+	// subset only knows finite numbers, so those stay plain strings.
+	if f, err := strconv.ParseFloat(clean, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 		return f, nil
 	}
 	return clean, nil

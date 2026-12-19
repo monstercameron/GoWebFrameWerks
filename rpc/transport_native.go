@@ -436,9 +436,15 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 				dataLines = append(dataLines, strings.TrimPrefix(after, " "))
 			}
 		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil && onErr != nil {
-			onErr(err)
+		if err := scanner.Err(); err != nil {
+			if ctx.Err() == nil && onErr != nil {
+				onErr(err)
+			}
+			return
 		}
+		// A stream may end without the blank line that terminates its last event;
+		// deliver that event rather than dropping it at EOF.
+		flush()
 	}()
 }
 

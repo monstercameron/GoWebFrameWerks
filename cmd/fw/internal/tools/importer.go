@@ -168,6 +168,11 @@ func (p *markupParser) parseNodes(closingTag string) []markupNode {
 				nodes = append(nodes, el)
 				continue
 			}
+			// A truncated '<' is consumed by parseElement even when no element
+			// results; stop here rather than index past the end of the source.
+			if p.pos >= len(p.src) {
+				break
+			}
 		}
 		if p.src[p.pos] == '{' {
 			expr := p.readBalanced('{', '}')

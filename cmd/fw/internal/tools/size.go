@@ -366,7 +366,7 @@ func analyzeRouteBudgets(projectDir string, cfg config.Config, opts SizeOptions,
 				target = confined
 			}
 			if _, err := os.Stat(target); err == nil {
-				routeName := stripRouteWasmHash(strings.TrimSuffix(filepath.Base(k), ".wasm"))
+				routeName := stripRouteWasmHash(trimWasmSuffixFold(filepath.Base(k)))
 				if err := evaluateArtifact(routeName, target, k); err != nil {
 					return err
 				}

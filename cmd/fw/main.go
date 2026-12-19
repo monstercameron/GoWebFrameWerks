@@ -65,7 +65,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	start := time.Now()
-	jsonOut, configPath, rest := extractGlobalFlags(args)
+	jsonOut, configPath, rest, flagErr := extractGlobalFlags(args)
+	if flagErr != "" {
+		fmt.Fprintln(stderr, "fw: "+flagErr)
+		return exitUsageOrConfig
+	}
 
 	if len(rest) == 0 || rest[0] == "--help" || rest[0] == "-h" || rest[0] == "help" {
 		printUsage(stderr)
@@ -602,16 +606,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		checkOpts.Experimental = checkOpts.Experimental || cfg.Build.Experimental
 		rep, code := tools.RunCheckWithOptions(ctx, wd, cfg, checkOpts)
-		var allDiags []diag.Diagnostic
-		allDiags = append(allDiags, rep.Vet.Diagnostics...)
-		allDiags = append(allDiags, rep.DocLint.Diagnostics...)
-		for _, l := range rep.Tests.Lanes {
-			allDiags = append(allDiags, l.Diagnostics...)
-		}
-		if rep.Size != nil {
-			allDiags = append(allDiags, rep.Size.Diagnostics...)
-		}
-		return emit(code, rep, allDiags, nil)
+		return emit(code, rep, checkEnvelopeDiagnostics(rep), nil)
 
 	case "dev":
 		prodParity := false
@@ -649,13 +644,17 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}
 }
 
-func extractGlobalFlags(args []string) (jsonOut bool, configPath string, rest []string) {
+// extractGlobalFlags splits the global flags from the command line. A trailing
+// --config with no value is reported in errMsg instead of reaching a command.
+func extractGlobalFlags(args []string) (jsonOut bool, configPath string, rest []string, errMsg string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "--json":
 			jsonOut = true
-		case a == "--config" && i+1 < len(args):
+		case a == "--config" && i+1 >= len(args):
+			errMsg = "--config requires a path"
+		case a == "--config":
 			i++
 			configPath = args[i]
 		case strings.HasPrefix(a, "--config="):
@@ -664,7 +663,7 @@ func extractGlobalFlags(args []string) (jsonOut bool, configPath string, rest []
 			rest = append(rest, a)
 		}
 	}
-	return jsonOut, configPath, rest
+	return jsonOut, configPath, rest, errMsg
 }
 
 func parseNewFlags(args []string) (projName string, opts tools.ScaffoldOptions, errMsg string) {
@@ -1548,4 +1547,21 @@ Commands:
   check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental]
   dev                 Start in-process dev server ([--prod-parity])
   mcp                 Start stdio MCP server (hook)`)
+}
+
+// checkEnvelopeDiagnostics gathers every diagnostic a `fw check` run produced
+// for the JSON envelope, including the development Wasm build failure that
+// the envelope would otherwise drop.
+func checkEnvelopeDiagnostics(rep tools.CheckResult) []diag.Diagnostic {
+	var all []diag.Diagnostic
+	all = append(all, rep.Vet.Diagnostics...)
+	all = append(all, rep.DocLint.Diagnostics...)
+	all = append(all, rep.DevBuildErr...)
+	for _, l := range rep.Tests.Lanes {
+		all = append(all, l.Diagnostics...)
+	}
+	if rep.Size != nil {
+		all = append(all, rep.Size.Diagnostics...)
+	}
+	return all
 }

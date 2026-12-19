@@ -138,7 +138,9 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 					applyDevCSPHeaders(w.Header(), devHost, strictCSP)
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					w.WriteHeader(http.StatusOK)
-					_, _ = w.Write(body)
+					if r.Method != http.MethodHead {
+						_, _ = w.Write(body)
+					}
 					return
 				}
 				if ct := devAssetContentType(relSlash, data); ct != "" {
@@ -297,9 +299,8 @@ func negotiateDevEncoding(acceptHeader string, root *os.Root, basePath string) (
 		{coding: "br", ext: ".br"},
 		{coding: "gzip", ext: ".gz"},
 	}
-	lower := strings.ToLower(acceptHeader)
 	for _, s := range specs {
-		if !strings.Contains(lower, s.coding) {
+		if !devEncodingAccepted(acceptHeader, s.coding) {
 			continue
 		}
 		cand := basePath + s.ext
@@ -311,6 +312,30 @@ func negotiateDevEncoding(acceptHeader string, root *os.Root, basePath string) (
 		return "", basePath
 	}
 	return "", ""
+}
+
+// devEncodingAccepted reports whether an Accept-Encoding header lists coding
+// with a non-zero quality. A coding listed as q=0 is explicitly refused
+// (RFC 9110 section 12.5.3), so it must not be served.
+func devEncodingAccepted(acceptHeader, coding string) bool {
+	for _, item := range strings.Split(acceptHeader, ",") {
+		parts := strings.Split(item, ";")
+		if !strings.EqualFold(strings.TrimSpace(parts[0]), coding) {
+			continue
+		}
+		q := 1.0
+		for _, param := range parts[1:] {
+			key, val, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(key), "q") {
+				continue
+			}
+			if parsed, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil {
+				q = parsed
+			}
+		}
+		return q > 0
+	}
+	return false
 }
 
 func devAssetContentType(name string, data []byte) string {

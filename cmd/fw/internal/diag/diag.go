@@ -142,7 +142,7 @@ func parseCompilerLine(line, workDir string) (Diagnostic, bool) {
 		return Diagnostic{}, false
 	}
 	lineNum, err := strconv.Atoi(rest[:idx2])
-	if err != nil {
+	if err != nil || lineNum <= 0 {
 		return Diagnostic{}, false
 	}
 
@@ -150,7 +150,7 @@ func parseCompilerLine(line, workDir string) (Diagnostic, bool) {
 	colNum := 0
 	msg := strings.TrimSpace(rest)
 	if idx3 := strings.IndexByte(rest, ':'); idx3 >= 0 {
-		if c, err := strconv.Atoi(rest[:idx3]); err == nil {
+		if c, err := strconv.Atoi(rest[:idx3]); err == nil && c > 0 {
 			colNum = c
 			msg = strings.TrimSpace(rest[idx3+1:])
 		}

@@ -2,7 +2,21 @@
 
 package virtual
 
-import "github.com/monstercameron/GoWebFrameWerks/h"
+import (
+	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+// scrollNumber returns v as a float, or 0 when the property is missing or not
+// a number. js.Value.Float panics on any other type, and a partial host or a
+// custom element can expose scrollTop as a string or leave it undefined.
+func scrollNumber(v js.Value) float64 {
+	if v.Type() != js.TypeNumber {
+		return 0
+	}
+	return v.Float()
+}
 
 func observeTarget(el *h.ElRef) any {
 	if el == nil {
@@ -19,16 +33,16 @@ func readScrollTop(ev h.Event, el *h.ElRef) float64 {
 	if raw, ok := ev.Raw(); ok && !raw.IsUndefined() && !raw.IsNull() {
 		ct := raw.Get("currentTarget")
 		if !ct.IsUndefined() && !ct.IsNull() {
-			return ct.Get("scrollTop").Float()
+			return scrollNumber(ct.Get("scrollTop"))
 		}
 		tgt := raw.Get("target")
 		if !tgt.IsUndefined() && !tgt.IsNull() {
-			return tgt.Get("scrollTop").Float()
+			return scrollNumber(tgt.Get("scrollTop"))
 		}
 	}
 	if el != nil {
 		if v, ok := el.JS(); ok && !v.IsUndefined() && !v.IsNull() {
-			return v.Get("scrollTop").Float()
+			return scrollNumber(v.Get("scrollTop"))
 		}
 	}
 	return 0
@@ -42,7 +56,7 @@ func readClientHeight(el *h.ElRef) float64 {
 	if !ok || v.IsUndefined() || v.IsNull() {
 		return 0
 	}
-	return v.Get("clientHeight").Float()
+	return scrollNumber(v.Get("clientHeight"))
 }
 
 func writeScrollTop(el *h.ElRef, px float64) {

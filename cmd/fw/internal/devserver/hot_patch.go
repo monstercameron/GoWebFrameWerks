@@ -402,6 +402,11 @@ func (d *astHotPatchDiffer) tryCompareHotPatchCall(p, n *ast.CallExpr) (handled 
 		if !pKeyOK || !nKeyOK || !pValOK || !nValOK {
 			return false, false
 		}
+		// An empty name normalises to a bare "--", which is not a custom
+		// property; refuse the patch so the caller rebuilds instead.
+		if normalizeCSSVarName(pKey) == "--" || normalizeCSSVarName(nKey) == "--" {
+			return false, false
+		}
 		if pKey != nKey {
 			return true, false
 		}

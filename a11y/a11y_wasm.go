@@ -592,7 +592,18 @@ func platformMoveFocusOnRoute(ctx context.Context, targetSelector string) {
 		}
 		el.Call("focus")
 	}
-	if title := doc.Get("title").String(); title != "" {
+	if title := documentTitle(doc); title != "" {
 		Announce(ctx, title, Polite)
 	}
+}
+
+// documentTitle returns document.title, or "" when it is not a string.
+// js.Value.String yields "<undefined>" for a missing title, which would be
+// announced to screen readers as text.
+func documentTitle(doc js.Value) string {
+	t := doc.Get("title")
+	if t.Type() != js.TypeString {
+		return ""
+	}
+	return t.String()
 }

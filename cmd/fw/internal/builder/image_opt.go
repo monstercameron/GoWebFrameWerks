@@ -94,7 +94,7 @@ func OptimizeImages(srcDir, outDir string, opts ImageOptOptions) ([]OptimizedIma
 	}
 	cleanOut := filepath.Clean(outDir)
 
-	var entries []OptimizedImageEntry
+	entries := []OptimizedImageEntry{} // non-nil so an empty site writes "images": [] not null
 	err := filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

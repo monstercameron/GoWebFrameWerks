@@ -90,7 +90,7 @@ func resolveSymMapPath(projectDir string, cfg config.Config, wasmOrSymPath strin
 			target = filepath.Join(projectDir, target)
 		}
 		if strings.HasSuffix(strings.ToLower(target), ".wasm") {
-			target = strings.TrimSuffix(target, ".wasm") + ".sym.json"
+			target = trimWasmSuffixFold(target) + ".sym.json"
 		}
 		return target, nil
 	}
@@ -153,4 +153,14 @@ func resolveSymMapPath(projectDir string, cfg config.Config, wasmOrSymPath strin
 		}
 	}
 	return "", fmt.Errorf("no .sym.json symbol map found in %q (pass --wasm or --sym)", outDir)
+}
+
+// trimWasmSuffixFold removes a trailing ".wasm" in any letter case. Callers
+// test the suffix with strings.ToLower, so the trim must match it the same way.
+func trimWasmSuffixFold(s string) string {
+	const suffix = ".wasm"
+	if len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix) {
+		return s[:len(s)-len(suffix)]
+	}
+	return s
 }

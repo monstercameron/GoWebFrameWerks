@@ -523,9 +523,9 @@ type %[2]sRecord struct {
 	Done      bool
 }
 
-// %[2]sCodec encodes and decodes %[2]sRecord with zero reflection and schema
+// %[2]sRecordCodec encodes and decodes %[2]sRecord with zero reflection and schema
 // version checking.
-var %[2]sCodec = idb.RecordCodec(
+var %[2]sRecordCodec = idb.RecordCodec(
 	1,
 	func(w *idb.RecordWriter, rec %[2]sRecord) {
 		w.String(rec.ID).
@@ -552,7 +552,7 @@ type %[2]sStore struct {
 }
 
 // Open%[2]sStore opens dbName using idb.OpenWithFallback and wires a synced
-// idb.Collection backed by %[2]sCodec.
+// idb.Collection backed by %[2]sRecordCodec.
 func Open%[2]sStore(ctx context.Context, dbName string) (*%[2]sStore, error) {
 	db, degraded, err := idb.OpenWithFallback(ctx, dbName, idb.OpenOpts{
 		Migrations: []idb.Migration{
@@ -570,7 +570,7 @@ func Open%[2]sStore(ctx context.Context, dbName string) (*%[2]sStore, error) {
 
 	col := idb.NewCollection(ctx, db, idb.CollectionOptions[%[2]sRecord]{
 		Store: %[3]sStoreName,
-		Codec: %[2]sCodec,
+		Codec: %[2]sRecordCodec,
 		Key: func(rec %[2]sRecord) string {
 			return rec.ID
 		},

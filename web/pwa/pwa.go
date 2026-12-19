@@ -231,6 +231,22 @@ func (q *MutationQueue[T]) Enqueue(ctx context.Context, item T) error {
 	q.stateVer++
 	q.mu.Unlock()
 	q.storeSig.Set(raw)
+	if err := q.storeSig.Err(rx.Untracked()); err != nil {
+		// The mutation is not durable, so it must not stay queued where a
+		// retry would send it twice. Drop it by ID and report the failure.
+		q.mu.Lock()
+		for i := range q.items {
+			if q.items[i].ID == uuid {
+				q.items = append(q.items[:i], q.items[i+1:]...)
+				break
+			}
+		}
+		q.stateVer++
+		q.mu.Unlock()
+		q.persistMu.Unlock()
+		q.flushSignals()
+		return err
+	}
 	q.persistMu.Unlock()
 
 	q.flushSignals()
@@ -266,6 +282,11 @@ func (q *MutationQueue[T]) flushLocked(ctx context.Context) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// A 401/403 may have paused the queue while this caller waited for
+		// the leader lock; re-check so a paused queue sends nothing.
+		if q.pausedSig.Peek() {
+			return ErrQueuePaused
 		}
 		q.mu.Lock()
 		if len(q.items) == 0 {

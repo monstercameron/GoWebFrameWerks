@@ -322,6 +322,7 @@ func serveUpload(
 				status = http.StatusBadRequest
 			}
 			logStatusError(req.Context(), logger, se, status, m.name, reqID)
+			hdrBuf.FlushTo(w.Header())
 			writeJSONError(w, status, se)
 			return
 		}

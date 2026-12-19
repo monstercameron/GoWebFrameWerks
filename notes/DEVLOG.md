@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.3 — Backlog Fixes Across rpc, pwa, replay, content and the CLI (`2026-12-19`)
+
+- **One agent, two rounds, 26 commits against issues #9, #10, #13, #14 and #15.** Each fix came with a regression test in a `bugfix_issue<N>_*_test.go` file, most of them run against the old code first to see them fail. The fixes are small and local: a missing nil or type check, a comparison that `NaN` slips through, a case-sensitive trim after a case-insensitive test, an error dropped on the floor.
+- **The gate caught what the package tests could not.** The agent also made the offline queue use a fresh idempotency key when it retries after a resolved conflict. Its own tests passed; the full suite did not, because `examples/08-offline-pwa-idb` asserts the key stays the same and the GoDoc promises "a stable Idempotency-Key". The rotation was taken out again: the server no longer replays a cached 409, which is enough to unblock the retry, and whether a changed payload deserves a new key is a decision for the owner. Agents now run the whole suite, examples included, before reporting.
+- **`StoredSignal.Err` made the queue fix possible without new API.** `Enqueue` reads the storage error right after `Set`; a successful write clears it, so a stale error from an earlier failure cannot fail a later enqueue.
+- **Still open in those issues:** the items that need an owner decision or an exported API change, the SSE resume protocol, in-flight coalescing for idempotent requests, and the Web Worker spawn races. They are listed on the issues.
+
+---
+
 ## v1.6.2 — Docs Lint Accepts Update Rule Ids; Version Mentions and `llms.txt` Corrected (`2026-12-19`)
 
 - **CI was red on v1.6.0 and v1.6.1.** `fw doclint` checks every `FW-*` token in the Markdown files against `internal/errcode` and skips the CLI's own rule families by prefix. `FW-UPDATE-*` was missing from that skip list and had never appeared in a linted document until the v1.6.0 changelog and migration guide named two update rules. The local release gate ran `fw vet` through the test suite but never ran `fw doclint`, so nothing caught it before the push; the gate script now runs both.

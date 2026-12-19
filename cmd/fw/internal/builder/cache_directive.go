@@ -266,6 +266,9 @@ func parseCacheDirective(funcName, file string, line int, rest string) (CacheDir
 // detectPublicCacheAuthAccess inspects a function body for references to auth.,
 // session, Cookie, or Authorization identifiers or header string literals.
 func detectPublicCacheAuthAccess(fset *token.FileSet, body *ast.BlockStmt) (match string, line int) {
+	if body == nil {
+		return "", 0
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if match != "" || n == nil {
 			return false

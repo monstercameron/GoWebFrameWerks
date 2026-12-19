@@ -11,6 +11,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-BUILD-TYPE` | `build` | true | Go type or compilation error | Inspect the reported file:line and hint. | `always-error` |
 | `FW-CONC-LEAK` | `conc` | true | Leaked reactive Owner, JS listener, worker, or goroutine detected | Ensure async resources attach to component ctx and release on disposal. | `always-error` |
 | `FW-CONC-PANIC` | `conc` | true | Recovered panic inside app.Go or event boundary | Fix the panic root cause; ErrorBoundary contained the crash. | `always-error` |
+| `FW-CONTENT-FRONTMATTER` | `content` | true | Malformed frontmatter in a content document | Fix the frontmatter block (the YAML subset) at the reported line. | `always-error` |
 | `FW-CSS-CLASS-COLLISION` | `css` | false | Two different CSS rules hash to the same class name | Rename one of the colliding rules or change its declarations so the 64-bit hash differs; production builds keep the first rule seen. | `dev-panic-prod-skip` |
 | `FW-FOR-UNSTRINGABLE-KEY` | `for` | false | h.For key type cannot be stringified without fmt or reflect | Use a primitive comparable key (string, int, uint, float, bool) or implement KeyString() string or String() string. | `always-panic` |
 | `FW-HYDRATE-BOOT-CORRUPT` | `hydrate` | true | Invalid __fw_boot JSON payload | Inspect server boot serialization for malformed JSON. | `always-error` |
@@ -27,6 +28,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-PARALLEL-NO-POOL` | `parallel` | false | Worker booted without an app.ParallelRunner | Register app.WithParallel(parallel.NewPool(reg)) in app.New. | `always-error` |
 | `FW-PARALLEL-WORKER-DIED` | `parallel` | true | Parallel worker crashed or terminated unexpectedly | Check worker panic logs; the pool restarts crashed workers automatically. | `always-error` |
 | `FW-PERF-HEAP-BUDGET` | `perf` | true | Heap high-water mark exceeded the devtools.HeapBudgetConfig threshold | Move large datasets to IndexedDB or Web Workers, or raise HeapBudgetConfig.WarnBytes. | `always-error` |
+| `FW-REPLAY-DECODE` | `replay` | true | Malformed replay session JSON | Check the session file is complete, valid UTF-8 JSON as written by replay.EncodeJSON. | `always-error` |
 | `FW-ROUTER-CONFLICT` | `router` | false | Conflicting route patterns in router.Mux | Disambiguate overlapping route patterns following Go net/http.ServeMux precedence. | `always-panic` |
 | `FW-ROUTER-HASH-WITH-SSR` | `router` | false | router.WithHashMode cannot be combined with SSR | Use History mode for SSR or set ssrMode to csr for Hash mode. | `always-error` |
 | `FW-ROUTER-NOT-FOUND` | `router` | true | No route matched request path | Register mux.NotFound(...) to customize the 404 response. | `always-error` |

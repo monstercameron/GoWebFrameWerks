@@ -197,6 +197,9 @@ func Load(path string) (Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("parse config %q: %w", path, err)
 	}
+	if dec.More() {
+		return Config{}, fmt.Errorf("parse config %q: unexpected data after the JSON object", path)
+	}
 	if err := Validate(cfg); err != nil {
 		return Config{}, err
 	}
@@ -263,6 +266,9 @@ func mergeJSONFile(path string, cfg *Config) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(cfg); err != nil {
 		return fmt.Errorf("parse config %q: %w", path, err)
+	}
+	if dec.More() {
+		return fmt.Errorf("parse config %q: unexpected data after the JSON object", path)
 	}
 	return nil
 }

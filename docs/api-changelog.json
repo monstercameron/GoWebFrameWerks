@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.2",
+  "currentVersion": "1.6.3",
   "versions": [
     {
       "version": "1.0.0",
@@ -3608,6 +3608,16 @@
       "version": "1.6.2",
       "date": "2026-12-19",
       "summary": "cmd/fw: fw doclint no longer reports FW-UPDATE-* rule ids as unregistered error codes. Docs: README and llms.txt name v1.6.0 again where they describe that release, and llms.txt no longer claims that removed aliases keep working. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.3",
+      "date": "2026-12-19",
+      "summary": "Bug fixes from the issue backlog in rpc, web/pwa, replay, content, anim, a11y, virtual and the fw CLI. Two error codes added to the registry (FW-REPLAY-DECODE, FW-CONTENT-FRONTMATTER). No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

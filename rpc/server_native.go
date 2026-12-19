@@ -560,7 +560,18 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 			} else {
 				w.Header().Set("Cache-Control", "private")
 			}
-			if qVal := req.URL.Query().Get("in"); qVal != "" {
+			// A malformed query (for example ?in=%ZZ) is a client error; it must
+			// not reach the handler as an empty input.
+			query, qErr := url.ParseQuery(req.URL.RawQuery)
+			if qErr != nil {
+				writeJSONError(w, http.StatusBadRequest, &StatusError{
+					Status:  http.StatusBadRequest,
+					Code:    string(errcode.RPCBadRequest),
+					Message: "malformed query string",
+				})
+				return
+			}
+			if qVal := query.Get("in"); qVal != "" {
 				rawBody = []byte(qVal)
 			}
 
@@ -621,6 +632,10 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 					status = http.StatusBadRequest
 				}
 				logStatusError(req.Context(), cfg.logger, se, status, m.name, reqID)
+				// Headers and cookies the handler set before failing still apply
+				// to the error response (for example a Retry-After or a cookie
+				// clear), so flush the buffer before writing the status.
+				hdrBuf.FlushTo(w.Header())
 				writeJSONError(w, status, se)
 				return
 			}
@@ -1074,6 +1089,11 @@ func (b *SSRHeaderBuffer) FlushTo(dst http.Header) {
 		return
 	}
 	for k, vals := range b.headers {
+		// Cache-Control is a single policy: the buffered value replaces any
+		// default already on dst instead of being appended next to it.
+		if http.CanonicalHeaderKey(k) == "Cache-Control" {
+			dst.Del(k)
+		}
 		for _, v := range vals {
 			dst.Add(k, v)
 		}
@@ -1265,6 +1285,14 @@ func (s *MemoryIdempotencyStore) Set(_ context.Context, key string, val any, err
 	return nil
 }
 
+// idempotencyNeverCached reports 4xx statuses that describe the caller's state
+// rather than the request: 401 and 403 depend on credentials that may be renewed,
+// and 409 is a conflict the client resolves and retries under the same key. The
+// retry must reach the handler again, so these responses are not replayed.
+func idempotencyNeverCached(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusConflict
+}
+
 // IdempotencyMiddleware deduplicates requests carrying an Idempotency-Key
 // header using store and ttl.
 func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware {
@@ -1286,7 +1314,7 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
 				_ = store.Set(ctx, scoped, val, nil, ttl)
 			} else {
 				var se *StatusError
-				if errors.As(err, &se) && se != nil && se.Status >= 400 && se.Status < 500 {
+				if errors.As(err, &se) && se != nil && se.Status >= 400 && se.Status < 500 && !idempotencyNeverCached(se.Status) {
 					_ = store.Set(ctx, scoped, nil, err, ttl)
 				}
 			}

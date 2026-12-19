@@ -68,7 +68,7 @@ func RunDoctorWithOptions(ctx context.Context, projectDir, configPath string, fi
 			rep.Fixes = append(rep.Fixes, "created default "+filepath.Base(cfgTarget))
 		}
 	}
-	cfg, err := config.LoadProject(projectDir, configPath)
+	cfg, err := config.LoadProject(projectDir, cfgTarget)
 	if err != nil {
 		cfg = config.Default()
 	}

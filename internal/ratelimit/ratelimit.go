@@ -51,7 +51,9 @@ type Limiter struct {
 // New constructs a bounded token-bucket Limiter with normalized defaults.
 func New(cfg Config) *Limiter {
 	rate := cfg.RatePerSec
-	if rate <= 0 {
+	// NaN fails every comparison, so it must be rejected explicitly: a NaN rate
+	// would otherwise deny a key forever. Infinity cannot size a burst.
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 {
 		rate = defaultRatePerSec
 	}
 	burst := cfg.Burst

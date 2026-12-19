@@ -700,6 +700,8 @@ func PrecompressFile(ctx context.Context, path string, algos []string) (Compress
 			if fi, err := os.Stat(outPath); err == nil {
 				stats.ZstdBytes = fi.Size()
 			}
+		default:
+			warns = append(warns, fmt.Sprintf("unknown compression algorithm %q skipped", algo))
 		}
 	}
 	return stats, warns, nil
