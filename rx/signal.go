@@ -110,23 +110,15 @@ func (m *memoCore) removeSub(e *depEdge) {
 	m.mu.Unlock()
 }
 
-// runCleanups runs c's registered cleanups in LIFO order. Every cleanup runs even if an
-// earlier one panics; the first panic is re-raised after the last cleanup.
+// runCleanups runs c's registered cleanups in LIFO order. If one panics, the rest still run
+// while the panic unwinds (see runLIFO).
 func (c *compNode) runCleanups() {
-	var pg panicGuard
-	c.runCleanupsGuarded(&pg)
-	pg.rethrow()
-}
-
-// runCleanupsGuarded is runCleanups for callers that must restore their own state before
-// the panic propagates: the first panic is recorded in pg instead of being re-raised.
-func (c *compNode) runCleanupsGuarded(pg *panicGuard) {
 	if len(c.cleanups) == 0 {
 		return
 	}
 	cleanups := c.cleanups
 	c.cleanups = nil
-	pg.runLIFO(cleanups)
+	runLIFO(cleanups)
 }
 
 func (c *compNode) unlinkAllDeps() {
@@ -276,15 +268,13 @@ func (c *compNode) disposeLocked() bool {
 }
 
 func (c *compNode) finishDispose() {
-	var pg panicGuard
-	c.finishDisposeGuarded(&pg)
-	pg.rethrow()
+	defer c.releaseDisposed()
+	c.runCleanups()
 }
 
-// finishDisposeGuarded tears c down like finishDispose, but records a cleanup panic in pg
-// so that a caller finishing many computations can still finish the rest.
-func (c *compNode) finishDisposeGuarded(pg *panicGuard) {
-	c.runCleanupsGuarded(pg)
+// releaseDisposed drops c's dependency links and references. It is deferred by
+// finishDispose so that it also runs when a cleanup panics.
+func (c *compNode) releaseDisposed() {
 	if c.depsHead != nil {
 		c.unlinkAllDeps()
 	}

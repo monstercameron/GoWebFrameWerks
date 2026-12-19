@@ -482,6 +482,21 @@ func (rt *Runtime) finishRunComp(c *compNode, hadDeps bool) {
 	}
 }
 
+// runCleanupsUnlocked runs c's cleanups with rt.mu released. If a cleanup panics, the
+// deferred call re-takes rt.mu and clears c.executing while the panic unwinds, so the
+// caller's unlock stays balanced and c keeps its previous dependencies to run again.
+func (rt *Runtime) runCleanupsUnlocked(c *compNode) {
+	finished := false
+	defer func() {
+		if !finished {
+			rt.mu.Lock()
+			c.executing = false
+		}
+	}()
+	c.runCleanups()
+	finished = true
+}
+
 func (rt *Runtime) runCompLocked(c *compNode) {
 	c.executing = true
 	rt.mu.Unlock()
@@ -491,15 +506,7 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 		return
 	}
 	if len(c.cleanups) > 0 {
-		var pg panicGuard
-		c.runCleanupsGuarded(&pg)
-		if pg.set {
-			// flushLocked and its caller expect rt.mu held while a panic unwinds, and the
-			// computation keeps its previous dependencies so it runs again on the next write.
-			rt.mu.Lock()
-			c.executing = false
-			pg.rethrow()
-		}
+		rt.runCleanupsUnlocked(c)
 	}
 	hadDeps := c.depsHead != nil
 	if hadDeps {
@@ -961,11 +968,20 @@ func disposeCompsLocked(head *compNode) *compNode {
 	return finishHead
 }
 
-func finishDisposeComps(head *compNode, pg *panicGuard) {
-	for c := head; c != nil; {
-		next := c.nextOwnerComp
+// finishDisposeComps finishes the list starting at head. Each computation is unlinked from
+// the list before its user code runs, so when one panics the deferred call continues with
+// the rest of the list while the panic unwinds.
+func finishDisposeComps(head *compNode) {
+	defer func() {
+		if head != nil {
+			finishDisposeComps(head)
+		}
+	}()
+	for head != nil {
+		c := head
+		head = c.nextOwnerComp
 		c.nextOwnerComp = nil
-		c.finishDisposeGuarded(pg)
+		c.finishDispose()
 		if runtime.GOOS == "js" && !c.isMemo && !c.inQueue {
 			if rt := c.rt; rt != nil && rt.compFreeLen < maxCompFreeList &&
 				len(rt.inbox) == 0 && len(rt.deferred) == 0 && len(rt.foreignDirty) == 0 {
@@ -974,7 +990,6 @@ func finishDisposeComps(head *compNode, pg *panicGuard) {
 				rt.compFreeLen++
 			}
 		}
-		c = next
 	}
 }
 
@@ -1092,46 +1107,54 @@ func (o *Owner) Dispose() {
 		compsToFinish := disposeCompsLocked(compsHead)
 		o.unlock()
 
-		if stop != nil {
-			stop()
-		}
-		var pg panicGuard
-		finishDisposeComps(compsToFinish, &pg)
-		pg.runLIFO(cleanups)
-		o.lock()
-		o.teardownDone.Store(true)
-		done := o.done
-		o.unlock()
-		if done != nil {
-			close(done)
-		}
-		pg.rethrow()
+		teardownOwner(o, stop, compsToFinish, cleanups)
 		return
 	}
 
 	var items []disposeItem
 	collectDisposeLocked(o, rt, &items)
 	o.unlock()
+	teardownOwners(items)
+}
 
-	// A panicking cleanup must not skip teardown of the other owners in items, so every
-	// item completes and the first panic is re-raised at the end.
-	var pg panicGuard
-	for i := range items {
-		it := &items[i]
-		if it.stopAfterFunc != nil {
-			it.stopAfterFunc()
-		}
-		finishDisposeComps(it.compsToFinish, &pg)
-		pg.runLIFO(it.cleanups)
-		it.owner.lock()
-		it.owner.teardownDone.Store(true)
-		done := it.owner.done
-		it.owner.unlock()
-		if done != nil {
-			close(done)
-		}
+// teardownOwner finishes one disposed owner: stop its context watcher, finish its
+// computations, run its cleanups, then mark it torn down. The defers run on the normal path
+// and while a panic unwinds through a cleanup or computation, so each step happens exactly
+// once and the original panic propagates.
+func teardownOwner(o *Owner, stop func() bool, comps *compNode, cleanups []func()) {
+	defer o.markTornDown()
+	defer runLIFO(cleanups)
+	if stop != nil {
+		stop()
 	}
-	pg.rethrow()
+	finishDisposeComps(comps)
+}
+
+// markTornDown sets teardownDone and closes the Done channel. It runs without o.mu held.
+func (o *Owner) markTornDown() {
+	o.lock()
+	o.teardownDone.Store(true)
+	done := o.done
+	o.unlock()
+	if done != nil {
+		close(done)
+	}
+}
+
+// teardownOwners tears down items in order. Each item is advanced before its user code
+// runs, so when one panics the deferred call continues with the items after it.
+func teardownOwners(items []disposeItem) {
+	next := 0
+	defer func() {
+		if next < len(items) {
+			teardownOwners(items[next:])
+		}
+	}()
+	for next < len(items) {
+		it := &items[next]
+		next++
+		teardownOwner(it.owner, it.stopAfterFunc, it.compsToFinish, it.cleanups)
+	}
 }
 
 type ownerContext struct {

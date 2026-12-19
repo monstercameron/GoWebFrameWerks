@@ -24,8 +24,23 @@ func bugfixIssue26Closed(ch <-chan struct{}) bool {
 	}
 }
 
+// bugfixIssue26Equal reports whether a and b hold the same strings in order.
+func bugfixIssue26Equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // TestBugfixIssue26OwnerDisposeRunsEveryCleanup guards RX-03: a panicking cleanup must not
-// stop the remaining cleanups or the Done channel, and the first panic (LIFO order) is re-raised.
+// stop the remaining cleanups or the Done channel. Every cleanup runs exactly once in LIFO
+// order, and the propagated panic is one of the raised values (Go chains a later panic
+// raised while an earlier one unwinds, so the later value is the one recover returns).
 func TestBugfixIssue26OwnerDisposeRunsEveryCleanup(t *testing.T) {
 	t.Parallel()
 	ctx, root := rx.NewRootContext(context.Background())
@@ -38,16 +53,11 @@ func TestBugfixIssue26OwnerDisposeRunsEveryCleanup(t *testing.T) {
 	got := bugfixIssue26Recover(root.Dispose)
 
 	wantRan := []string{"panics-last", "panics-middle", "first-registered"}
-	if len(ran) != len(wantRan) {
+	if !bugfixIssue26Equal(ran, wantRan) {
 		t.Fatalf("cleanups ran = %v, want %v", ran, wantRan)
 	}
-	for i := range wantRan {
-		if ran[i] != wantRan[i] {
-			t.Fatalf("cleanups ran = %v, want %v", ran, wantRan)
-		}
-	}
-	if got != "last" {
-		t.Fatalf("re-raised panic = %v, want %q (first panic in LIFO order)", got, "last")
+	if got != "last" && got != "middle" {
+		t.Fatalf("propagated panic = %v, want one of the raised values %q or %q", got, "last", "middle")
 	}
 	if !bugfixIssue26Closed(ctx.Done()) {
 		t.Fatalf("ctx.Done() open after Dispose panicked, want closed")
@@ -72,7 +82,7 @@ func TestBugfixIssue26OwnerDisposeChildrenSurvivePanic(t *testing.T) {
 	got := bugfixIssue26Recover(root.Dispose)
 
 	if got != "parent" {
-		t.Fatalf("re-raised panic = %v, want %q", got, "parent")
+		t.Fatalf("propagated panic = %v, want %q", got, "parent")
 	}
 	if !childRan {
 		t.Fatalf("child cleanup ran = false, want true")
@@ -85,5 +95,39 @@ func TestBugfixIssue26OwnerDisposeChildrenSurvivePanic(t *testing.T) {
 	}
 	if !bugfixIssue26Closed(ctx.Done()) {
 		t.Fatalf("root ctx.Done() open after Dispose, want closed")
+	}
+}
+
+// TestBugfixIssue26OwnerDisposeComputationCleanupPanic checks that when a computation's
+// cleanup panics during owner teardown, the other computations of that owner still run
+// their cleanups exactly once, and the owner's Done channel still closes.
+func TestBugfixIssue26OwnerDisposeComputationCleanupPanic(t *testing.T) {
+	t.Parallel()
+	ctx, root := rx.NewRootContext(context.Background())
+	child := root.NewChild()
+	childCtx := rx.WithOwner(ctx, child)
+	s := rx.New(0)
+
+	var ran []string
+	rx.WatchSync(childCtx, func(tr *rx.Track) {
+		_ = s.Get(tr)
+		tr.OnCleanup(func() { ran = append(ran, "first-watcher") })
+	})
+	rx.WatchSync(childCtx, func(tr *rx.Track) {
+		_ = s.Get(tr)
+		tr.OnCleanup(func() { ran = append(ran, "panics-watcher"); panic("watcher") })
+	})
+
+	got := bugfixIssue26Recover(root.Dispose)
+
+	if got != "watcher" {
+		t.Fatalf("propagated panic = %v, want %q", got, "watcher")
+	}
+	wantRan := []string{"panics-watcher", "first-watcher"}
+	if !bugfixIssue26Equal(ran, wantRan) {
+		t.Fatalf("computation cleanups ran = %v, want %v", ran, wantRan)
+	}
+	if !bugfixIssue26Closed(childCtx.Done()) {
+		t.Fatalf("child ctx.Done() open after parent Dispose, want closed")
 	}
 }

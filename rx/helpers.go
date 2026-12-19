@@ -177,12 +177,25 @@ func (q *afterCommitQueue) run() {
 	rt.mu.Unlock()
 
 	// The queue is already detached, so a panicking callback must not drop the
-	// callbacks behind it: every item runs and the first panic is re-raised.
-	var pg panicGuard
+	// callbacks behind it: the deferred continuation runs them while the panic unwinds.
+	defer runAfterCommitItems(items)
 	if prev != nil {
-		pg.call(prev)
+		prev()
 	}
-	for _, it := range items {
+}
+
+// runAfterCommitItems runs the queued callbacks in order. Each item is advanced before its
+// callback runs, so when one panics the deferred call continues with the items after it.
+func runAfterCommitItems(items []*afterCommitItem) {
+	next := 0
+	defer func() {
+		if next < len(items) {
+			runAfterCommitItems(items[next:])
+		}
+	}()
+	for next < len(items) {
+		it := items[next]
+		next++
 		if it.cancelled {
 			continue
 		}
@@ -192,9 +205,8 @@ func (q *afterCommitQueue) run() {
 		if it.ctx != nil && it.ctx.Err() != nil {
 			continue
 		}
-		pg.call(it.fn)
+		it.fn()
 	}
-	pg.rethrow()
 }
 
 func cancelAfterCommitOwner(rt *Runtime, q *afterCommitQueue, o *Owner) {
