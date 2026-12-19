@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.29 — Numbers That Agree (`2026-12-19`)
+
+- **Found by a chart library.** A pie chart's data table listed shares as percentages. The server wrote `41.0%`, the browser `41%`, and hydration reported a missing row marker.
+- **Three differences, not one.** Besides the padding, the fallback gave percentages and currencies the decimal default of three digits, and `strconv` rounds the binary value with ties to even. V8 rounds the shortest decimal that reads back as the number, with ties away from zero: `1.005` becomes `1.01` and `9.995` becomes `10`.
+- **Checked against the real thing.** The expected strings in the new parity test were produced by `Intl.NumberFormat` in Chromium, not written by hand. The site binary shrank by 101 B.
+
+---
+
 ## v1.6.28 — Keys With Spaces (`2026-12-19`)
 
 - **Found by a component library.** A lab listed options keyed by their labels, and one label had a space. Every test passed, but the server render panicked: the row scope became `…:K:with+space`, and the CSS-variable rule refused the `+`.

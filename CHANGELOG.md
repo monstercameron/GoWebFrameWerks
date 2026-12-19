@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.29] - 2026-12-19
+
+### Fixed
+- `intl.FormatNumber` on the server now prints the same text as `Intl.NumberFormat` in the browser, so a number rendered on the server no longer causes a hydration mismatch. The pure-Go formatter padded fraction digits up to `MaximumFractionDigits` (`41.0%` where the browser prints `41%`), applied the decimal default of 3 digits to percentages and currencies (the browser uses 0 for percent and the currency's minor unit, such as 2 for USD and 0 for JPY), and rounded ties to even on the binary value (`1.005` to `1.00` and `0.125` to `0.12`, where the browser prints `1.01` and `0.13`). It now resolves the fraction range per style, drops trailing zeros down to the minimum, and rounds the shortest decimal form with ties away from zero. A table of outputs taken from Chromium guards it.
+
 ## [1.6.28] - 2026-12-19
 
 ### Fixed

@@ -1,6 +1,7 @@
 package intl
 
 import (
+	"bytes"
 	"math"
 	"strconv"
 	"strings"
@@ -30,24 +31,13 @@ func formatNumberFallback(locale string, v float64, opts NumberOptions) string {
 		val = -val
 	}
 
-	minFrac := opts.MinimumFractionDigits
-	maxFrac := opts.MaximumFractionDigits
-	autoTrim := false
-	if minFrac == 0 && maxFrac == 0 {
-		maxFrac = 3
-		autoTrim = true
-	}
-	if maxFrac < minFrac {
-		maxFrac = minFrac
-	}
-
-	raw := strconv.FormatFloat(val, 'f', maxFrac, 64)
-	intPart, fracPart, hasDot := strings.Cut(raw, ".")
-	if autoTrim && hasDot {
-		fracPart = strings.TrimRight(fracPart, "0")
-	}
-	if len(fracPart) < minFrac {
-		fracPart += strings.Repeat("0", minFrac-len(fracPart))
+	minFrac, maxFrac := fractionDigits(opts)
+	intPart, fracPart := roundHalfExpand(val, maxFrac)
+	// Intl.NumberFormat shows at most maxFrac digits and drops trailing zeros
+	// down to minFrac; the server must print the same text or hydration
+	// sees a different node.
+	for len(fracPart) > minFrac && strings.HasSuffix(fracPart, "0") {
+		fracPart = fracPart[:len(fracPart)-1]
 	}
 
 	groupSep, decSep := numberSeparators(locale)
@@ -784,4 +774,82 @@ func relativeUnitAR(unit RelativeTimeUnit, cat PluralCategory) string {
 	default:
 		return sing
 	}
+}
+
+// roundHalfExpand rounds non-negative v to frac fraction digits the way V8's
+// Intl.NumberFormat does: it rounds the shortest decimal that reads back as v
+// (1.005, not the binary 1.00499...), with ties away from zero. strconv alone
+// rounds the binary value with ties to even, so 1.005 and 0.125 would print
+// 1 and 0.12 where the browser prints 1.01 and 0.13.
+func roundHalfExpand(v float64, frac int) (intPart, fracPart string) {
+	digits := []byte(strconv.FormatFloat(v, 'f', -1, 64))
+	dot := bytes.IndexByte(digits, '.')
+	if dot < 0 {
+		dot = len(digits)
+		digits = append(digits, '.')
+	}
+	for len(digits) < dot+2+frac {
+		digits = append(digits, '0')
+	}
+	keep := dot + 1 + frac
+	up := digits[keep] >= '5'
+	digits = digits[:keep]
+	if frac == 0 {
+		digits = digits[:dot]
+	}
+	if up {
+		i := len(digits) - 1
+		for ; i >= 0; i-- {
+			if digits[i] == '.' {
+				continue
+			}
+			if digits[i] < '9' {
+				digits[i]++
+				break
+			}
+			digits[i] = '0'
+		}
+		if i < 0 {
+			digits = append([]byte{'1'}, digits...)
+		}
+	}
+	whole, part, _ := strings.Cut(string(digits), ".")
+	return whole, part
+}
+
+// currencyDigits is the ISO 4217 minor unit Intl.NumberFormat uses for code:
+// two digits except for the currencies listed here.
+func currencyDigits(code string) int {
+	switch strings.ToUpper(code) {
+	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF":
+		return 0
+	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
+		return 3
+	}
+	return 2
+}
+
+// fractionDigits resolves the fraction digit range the way Intl.NumberFormat
+// does: a zero option takes the style's default (decimal 0 to 3, percent 0,
+// currency 2), and a default minimum never exceeds an explicit maximum.
+func fractionDigits(opts NumberOptions) (minFrac, maxFrac int) {
+	defMin, defMax := 0, 3
+	switch {
+	case opts.Style == "percent":
+		defMax = 0
+	case opts.Style == "currency" && opts.Currency != "":
+		d := currencyDigits(opts.Currency)
+		defMin, defMax = d, d
+	}
+	minFrac, maxFrac = opts.MinimumFractionDigits, opts.MaximumFractionDigits
+	if maxFrac == 0 {
+		maxFrac = max(defMax, minFrac)
+	}
+	if minFrac == 0 {
+		minFrac = min(defMin, maxFrac)
+	}
+	if maxFrac < minFrac {
+		maxFrac = minFrac
+	}
+	return minFrac, maxFrac
 }

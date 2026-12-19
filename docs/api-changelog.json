@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.28",
+  "currentVersion": "1.6.29",
   "versions": [
     {
       "version": "1.0.0",
@@ -3868,6 +3868,16 @@
       "version": "1.6.28",
       "date": "2026-12-19",
       "summary": "SSR no longer panics on a bound CSS variable inside a keyed row whose key needs URL escaping.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.29",
+      "date": "2026-12-19",
+      "summary": "The server's number formatter prints what the browser's Intl.NumberFormat prints, so numbers no longer cause hydration mismatches.",
       "added": [],
       "deprecated": [],
       "renamed": [],
