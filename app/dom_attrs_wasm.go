@@ -24,7 +24,7 @@ const (
 // are neither URL-bearing nor an SVG animation value take the cheap
 // length-switch exit, so plain attributes cost no more than before.
 func attrKindOf(name string) attrKind {
-	if isURLAttrFast(name) {
+	if isURLAttrFastSafe(name) {
 		return attrKindURL
 	}
 	switch len(name) {
