@@ -9,7 +9,7 @@ type Command struct {
 	Undo  func()
 }
 
-// CommandHistory manages an Owner-scoped, thread-safe command/patch-based undo/redo
+// CommandHistory manages an Owner-scoped command/patch-based undo/redo
 // stack with reactive CanUndo/CanRedo signals. Unlike History[T], it stores reversible
 // commands rather than whole-state snapshots, making it suitable for large datasets.
 type CommandHistory struct {
@@ -191,6 +191,12 @@ func (h *CommandHistory) Group(label string, fn func()) {
 // Batch groups all Execute and Record calls made inside fn into a single composite
 // Command whose Undo runs sub-commands in reverse order and Do runs them in forward
 // order. If no commands are recorded inside fn, nothing is pushed to the undo stack.
+//
+// Each call (Execute, Record, Undo, Redo) takes the history lock, so concurrent
+// calls do not corrupt the stacks. Batch itself is single-goroutine: while a Batch
+// is open, a Record or Execute from any goroutine joins that batch, not only calls
+// made inside fn. Run Batch from one goroutine, and do not record from others while
+// it is open.
 func (h *CommandHistory) Batch(label string, fn func()) {
 	if h == nil || fn == nil {
 		return

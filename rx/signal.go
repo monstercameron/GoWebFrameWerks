@@ -1033,6 +1033,10 @@ func (m *Memo[T]) evaluate() {
 }
 
 // Get returns the Memo's up-to-date value, recomputing lazily if dirty, and tracks t.
+//
+// After the Memo's owner disposes, Get returns the last value cached before
+// disposal: it does not recompute and does not track t. A source change that was
+// never read before disposal is not applied.
 func (m *Memo[T]) Get(t *Track) T {
 	tracked := validateTrack(t)
 
@@ -1191,6 +1195,7 @@ func (m *Memo[T]) Get(t *Track) T {
 }
 
 // Peek returns the Memo's up-to-date value without tracking dependencies.
+// After disposal it returns the last cached value, as Get does.
 func (m *Memo[T]) Peek() T {
 	return m.Get(Untracked())
 }

@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.18 — The Suggested Fix That Did Not Work (`2026-12-19`)
+
+- **Flush in a cleanup saves nothing.** The audit suggested flushing `AutoSave` from an `OnCleanup` registered on the same owner. A test showed it never saves: the owner cancels its context before running cleanups, and `Flush` returns early on a done context. The documentation now says to flush before the owner disposes.
+- **Calling user code outside a lock, safely.** `AutoSave` now releases its mutex around the user's `Equal` and bumps a sequence number on every state change; a comparison that raced with a change counts as not equal, so the worst case is one extra save, never a lost edit.
+- **Held for size:** registering the stream-hydrator cleanup before the early return (#25 CL-08) costs 1,060 bytes of site Wasm; it is pinned by a skipped test.
+
+---
+
 ## v1.6.17 — Documentation Coverage (`2026-12-19`)
 
 - **299 to 2.** A throwaway go/ast survey listed every exported symbol without a GoDoc comment starting with its name; two batches brought the count from 299 to 2. Every changed product file was checked to have identical code tokens before and after. The build cache grew by about 42 GB over the day's repeated test runs on two toolchains and filled the disk; clearing it is safe and Go rebuilds on demand.

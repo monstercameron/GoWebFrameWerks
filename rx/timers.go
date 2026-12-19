@@ -68,6 +68,10 @@ func watchContextCancel(ctx context.Context, owner *Owner, fn func()) func() boo
 // disposed or when ctx is done. It is safe to pass a nil fn, a ctx without
 // an Owner, or to call the returned cancel function multiple times.
 // Once cancelled or disposed, fn will not be invoked.
+//
+// Cancel prevents fn from starting after it returns, but it does not wait for
+// a call of fn that has already started. At most one call of fn is in flight
+// at a time, and the callback runs outside the timer lock.
 func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	if fn == nil {
 		return func() {}
@@ -252,7 +256,8 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 
 // Debouncer coalesces rapid Trigger calls into a single invocation of fn after
 // a quiet period of d, automatically cancelling any pending timer when its
-// Owner disposes or its context is cancelled.
+// Owner disposes or its context is cancelled. Cancel and Flush never wait for a
+// call of fn that has already started; at most one call of fn is in flight.
 type Debouncer struct {
 	ctx   context.Context
 	owner *Owner
@@ -476,7 +481,8 @@ func (d *Debouncer) Flush() bool {
 	return true
 }
 
-// Cancel cancels any pending debounce timer without invoking fn.
+// Cancel cancels any pending debounce timer without invoking fn. A call of fn
+// that has already started keeps running; Cancel does not wait for it.
 // Subsequent Trigger calls remain active until the Owner disposes or ctx is done.
 func (d *Debouncer) Cancel() {
 	if d == nil {

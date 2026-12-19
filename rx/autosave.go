@@ -86,8 +86,11 @@ type AutoSaveController[T any] struct {
 	queuedSave  bool
 	queuedVal   T
 	baselineGen uint64
-	saveCancel  context.CancelFunc
-	saveDoneCh  chan struct{}
+	// stateSeq counts changes to latest, baseline and saving. equalUnlocked uses
+	// it to detect that state moved while the user Equal ran unlocked.
+	stateSeq   uint64
+	saveCancel context.CancelFunc
+	saveDoneCh chan struct{}
 
 	stopCtx  func() bool
 	disposed bool
@@ -101,6 +104,17 @@ type AutoSaveController[T any] struct {
 // If ctx does not carry an rx.Owner, AutoSave snapshots the initial baseline
 // without registering a reactive watcher, so automatic debounced saves are
 // inactive and only explicit SaveNow() or Flush() calls trigger saves.
+//
+// A pending edit is dropped when the owner disposes: its debounce timer is
+// cancelled, and an in-flight save is aborted. Flush does nothing once the
+// context is done, and the owner cancels its context before running cleanups,
+// so a Flush registered with owner.OnCleanup saves nothing. Flush or SaveNow
+// must run before the owner disposes, for example from the component code that
+// tears the screen down:
+//
+//	doc := rx.AutoSave(ctx, source.Get, 500*time.Millisecond, save)
+//	// ... on the teardown path, before the owner is disposed:
+//	doc.Flush()
 func AutoSave[T any](
 	ctx context.Context,
 	source Getter[T],
@@ -171,9 +185,11 @@ func AutoSave[T any](
 					c.mu.Lock()
 					if !c.hasBaseline {
 						c.baseline = val
+						c.stateSeq++
 						c.hasBaseline = true
 					}
 					c.latest = val
+					c.stateSeq++
 					c.hasLatest = true
 					c.mu.Unlock()
 					return
@@ -184,8 +200,10 @@ func AutoSave[T any](
 			val := source(Untracked())
 			c.mu.Lock()
 			c.baseline = val
+			c.stateSeq++
 			c.hasBaseline = true
 			c.latest = val
+			c.stateSeq++
 			c.hasLatest = true
 			c.mu.Unlock()
 		}
@@ -265,19 +283,19 @@ func (c *AutoSaveController[T]) dispose() {
 	}
 }
 
-func (c *AutoSaveController[T]) equalLocked(a, b T) bool {
+// equalUnlocked reports whether a and b are equal under the user Equal. It is
+// called with c.mu held and releases the lock around the callback, so Equal may
+// re-enter the controller. If the state moved while the lock was released
+// (stateSeq changed), it reports false: the caller then saves rather than drop
+// an edit. If Equal panics the lock stays released, as before this helper.
+func (c *AutoSaveController[T]) equalUnlocked(a, b T, seq uint64) bool {
 	if c.opt.Equal == nil {
 		return false
 	}
-	ok := false
-	defer func() {
-		if !ok {
-			c.mu.Unlock()
-		}
-	}()
+	c.mu.Unlock()
 	eq := c.opt.Equal(a, b)
-	ok = true
-	return eq
+	c.mu.Lock()
+	return eq && c.stateSeq == seq
 }
 
 func (c *AutoSaveController[T]) onSourceChange(val T) {
@@ -287,6 +305,7 @@ func (c *AutoSaveController[T]) onSourceChange(val T) {
 		return
 	}
 	c.latest = val
+	c.stateSeq++
 	c.hasLatest = true
 
 	if c.saving {
@@ -299,7 +318,8 @@ func (c *AutoSaveController[T]) onSourceChange(val T) {
 		return
 	}
 
-	if c.hasBaseline && c.equalLocked(c.baseline, val) {
+	seq := c.stateSeq
+	if c.hasBaseline && c.equalUnlocked(c.baseline, val, seq) {
 		old := c.timer
 		c.timer = nil
 		c.timerGen++
@@ -356,7 +376,8 @@ func (c *AutoSaveController[T]) onDebounceFire(gen uint64) {
 		return
 	}
 	val := c.latest
-	if c.hasBaseline && c.equalLocked(c.baseline, val) {
+	seq := c.stateSeq
+	if c.hasBaseline && c.equalUnlocked(c.baseline, val, seq) {
 		nextStatus := AutoSaveIdle
 		if c.hasSaved {
 			nextStatus = AutoSaveSaved
@@ -381,6 +402,7 @@ func (c *AutoSaveController[T]) onDebounceFire(gen uint64) {
 // Caller must hold c.mu with c.saving == false. Returns with c.mu unlocked.
 func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 	c.saving = true
+	c.stateSeq++
 	doneCh := make(chan struct{})
 	c.saveDoneCh = doneCh
 	closed := false
@@ -388,6 +410,7 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 		if !closed {
 			c.mu.Lock()
 			c.saving = false
+			c.stateSeq++
 			if c.saveDoneCh == doneCh {
 				c.saveDoneCh = nil
 			}
@@ -398,6 +421,7 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 
 	finishLocked := func() {
 		c.saving = false
+		c.stateSeq++
 		if c.saveDoneCh == doneCh {
 			c.saveDoneCh = nil
 		}
@@ -453,7 +477,8 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 			if c.queuedSave {
 				nextVal := c.queuedVal
 				c.queuedSave = false
-				if c.hasBaseline && c.equalLocked(c.baseline, nextVal) {
+				seq := c.stateSeq
+				if c.hasBaseline && c.equalUnlocked(c.baseline, nextVal, seq) {
 					nextStatus := AutoSaveIdle
 					if c.hasSaved {
 						nextStatus = AutoSaveSaved
@@ -532,6 +557,7 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 		// Save succeeded.
 		savedVal := val
 		c.baseline = savedVal
+		c.stateSeq++
 		c.hasBaseline = true
 		c.hasSaved = true
 		onSaved := c.opt.OnSaved
@@ -539,7 +565,8 @@ func (c *AutoSaveController[T]) runSaveLoopLocked(val T) {
 		if c.queuedSave {
 			nextVal := c.queuedVal
 			c.queuedSave = false
-			if c.equalLocked(c.baseline, nextVal) {
+			seq := c.stateSeq
+			if c.equalUnlocked(c.baseline, nextVal, seq) {
 				notifyLocked(func() {
 					c.publish(func() {
 						c.errSig.Set(nil)
@@ -614,9 +641,11 @@ func (c *AutoSaveController[T]) ResetBaseline(val T) {
 	c.mu.Lock()
 	c.baselineGen++
 	c.baseline = val
+	c.stateSeq++
 	c.hasBaseline = true
 	c.hasSaved = false
 	c.latest = val
+	c.stateSeq++
 	c.hasLatest = true
 	old := c.timer
 	c.timer = nil
@@ -742,6 +771,7 @@ func (c *AutoSaveController[T]) SaveNow() {
 	c.timerGen++
 	c.pending = false
 	c.latest = val
+	c.stateSeq++
 	c.hasLatest = true
 	if c.saving {
 		c.queuedSave = true

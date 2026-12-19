@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.17",
+  "currentVersion": "1.6.18",
   "versions": [
     {
       "version": "1.0.0",
@@ -3758,6 +3758,16 @@
       "version": "1.6.17",
       "date": "2026-12-19",
       "summary": "GoDoc for the remaining exported symbols; test isolation for web/interop and web/cache. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.18",
+      "date": "2026-12-19",
+      "summary": "rx: AsyncTaskController after Disconnect, AutoSave Equal outside the lock, coded persist errors, documented Memo/timer/CommandHistory/AutoSave contracts. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

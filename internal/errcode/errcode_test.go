@@ -10,6 +10,7 @@ import (
 func allDeclaredCodes() []Code {
 	return []Code{
 		RXCycle, RXStaleTrack, RXMemoWrite, RXDupKey, RXNoOwner,
+		RXPersistNilCodec, RXPersistNilLoader, RXPersistNilBag, RXPersistWire,
 		ParallelNoPool, ParallelDupTask, ParallelWorkerDied, ParallelCOIRequired, ParallelFallback, ParallelFallbackAlias, ParallelNoCodec,
 		AppMaintenance, PerfHeapBudget, DBInvalidArgument, ColumnCapacity,
 		HydrateMismatch, HydrateVersionSkew, HydrateBootCorrupt, HydrateMissingRoot,

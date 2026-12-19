@@ -265,3 +265,30 @@ func waitUntil(t *testing.T, cond func() bool) {
 	}
 	t.Fatalf("condition not satisfied before timeout")
 }
+
+func TestAsyncTaskControllerRunAfterDisconnectDoesNotInvoke(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var calls atomic.Int32
+		atc := NewAsyncTaskController(func(context.Context) (int, error) {
+			calls.Add(1)
+			return 1, nil
+		})
+		UseController(ctx, atc)
+		cancel()
+		synctest.Wait()
+
+		atc.Run()
+		synctest.Wait()
+		if got := calls.Load(); got != 0 {
+			t.Fatalf("got %d task invocations after the owning ctx was cancelled, want 0", got)
+		}
+
+		atc.Connect(context.Background())
+		atc.Run()
+		synctest.Wait()
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("got %d task invocations after Connect, want 1", got)
+		}
+	})
+}

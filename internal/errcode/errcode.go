@@ -19,6 +19,14 @@ const (
 	RXDupKey Code = "FW-RX-DUP-KEY"
 	// RXNoOwner reports: Reactive scope requires an rx.Owner.
 	RXNoOwner Code = "FW-RX-NO-OWNER"
+	// RXPersistNilCodec reports: rx.Persist given a nil codec Encode or Decode.
+	RXPersistNilCodec Code = "FW-RX-PERSIST-NIL-CODEC"
+	// RXPersistNilLoader reports: rx.Persist given a nil loader function.
+	RXPersistNilLoader Code = "FW-RX-PERSIST-NIL-LOADER"
+	// RXPersistNilBag reports: persist operation on a nil rx.PersistBag.
+	RXPersistNilBag Code = "FW-RX-PERSIST-NIL-BAG"
+	// RXPersistWire reports: persist wire payload that does not decode.
+	RXPersistWire Code = "FW-RX-PERSIST-WIRE"
 
 	// Parallelism (parallel)
 	ParallelNoPool Code = "FW-PARALLEL-NO-POOL"
@@ -164,6 +172,10 @@ var catalog = []Spec{
 	{RXMemoWrite, "rx", "Signal.Set called inside rx.Memo computation", "Memos must be pure derived computations; move side-effect writes into rx.Effect or event handlers.", false, "always-panic"},
 	{RXDupKey, "rx", "Duplicate key in rx.KeyedList", "Ensure keyFn returns a unique key per row.", true, "always-panic"},
 	{RXNoOwner, "rx", "Reactive scope requires an rx.Owner", "Pass the component or branch ctx carrying an active rx.Owner.", false, "always-panic"},
+	{RXPersistNilCodec, "rx", "rx.Persist codec Encode or Decode is nil", "Pass a PersistCodec with both Encode and Decode set.", false, "always-error"},
+	{RXPersistNilLoader, "rx", "rx.Persist loader function is nil", "Pass a non-nil loader to rx.Persist.", false, "always-error"},
+	{RXPersistNilBag, "rx", "Persist operation on a nil rx.PersistBag", "Attach a PersistBag to the request context before rendering.", false, "always-error"},
+	{RXPersistWire, "rx", "Persist wire payload does not decode", "Discard the payload; it was not produced by a matching server render.", true, "always-error"},
 
 	{ParallelNoPool, "parallel", "Worker booted without an app.ParallelRunner", "Register app.WithParallel(parallel.NewPool(reg)) in app.New.", false, "always-error"},
 	{ParallelDupTask, "parallel", "Duplicate or invalid parallel task name", "Use a unique valid task identifier in parallel.Define / DefineStream.", false, "always-panic"},

@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.18] - 2026-12-19
+
+### Fixed
+- **`rx.AsyncTaskController.Run`** does nothing after `Disconnect` (for example when the context passed to `UseController` without an Owner is cancelled), instead of starting an unowned task (#27).
+- **`rx.AutoSave`** calls the user's `Equal` without holding its internal lock, so an `Equal` that calls back into the controller no longer deadlocks; a comparison made while the state changed counts as not equal, so the edit is saved rather than dropped (#27).
+- **`rx` persistence errors** carry canonical codes: `FW-RX-PERSIST-NIL-CODEC`, `FW-RX-PERSIST-NIL-LOADER`, `FW-RX-PERSIST-NIL-BAG` and `FW-RX-PERSIST-WIRE`; the exported error variables keep their names (#27).
+
+### Documentation
+- `AutoSave`: an edit still pending when the owner disposes is dropped; call `Flush` or `SaveNow` before the owner disposes. A cleanup registered on the same owner is too late, because the owner cancels its context first (#27).
+- `Memo.Get` and `Peek` after the owner is disposed return the last cached value without recomputing (#27).
+- `rx.After` and `Debouncer.Cancel` stop future fires but do not wait for a callback that has already started (#26).
+- `CommandHistory`: each call takes the history lock, and `Batch` is one history-wide scope, so a `Record` from another goroutine while a batch is open joins that batch (#26).
+
 ## [1.6.17] - 2026-12-19
 
 ### Documentation

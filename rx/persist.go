@@ -2,20 +2,20 @@ package rx
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 )
 
 var (
-	errPersistNilCodec   = errors.New("rx: persist codec function is nil")
-	errPersistNilLoader  = errors.New("rx: persist loader function is nil")
-	errPersistNilBag     = errors.New("rx: persist bag is nil")
-	errPersistWireFormat = errors.New("rx: invalid persist wire payload")
+	errPersistNilCodec   = errcode.New(errcode.RXPersistNilCodec, "rx: persist codec function is nil", nil)
+	errPersistNilLoader  = errcode.New(errcode.RXPersistNilLoader, "rx: persist loader function is nil", nil)
+	errPersistNilBag     = errcode.New(errcode.RXPersistNilBag, "rx: persist bag is nil", nil)
+	errPersistWireFormat = errcode.New(errcode.RXPersistWire, "rx: invalid persist wire payload", nil)
 )
 
 // PersistCodec encodes and decodes typed values as raw strings for declarative

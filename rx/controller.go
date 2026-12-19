@@ -144,6 +144,9 @@ type AsyncTaskController[T any] struct {
 	owner        *Owner
 	cancelActive context.CancelFunc
 	gen          uint64
+	// disconnected is set by Disconnect and cleared by Connect; Run is a no-op
+	// while it is set so a task cannot start on a cancelled owner.
+	disconnected bool
 
 	valSig     *Signal[T]
 	loadingSig *Signal[bool]
@@ -175,6 +178,7 @@ func (c *AsyncTaskController[T]) Connect(ctx context.Context) {
 	owner, _ := OwnerFromContext(ctx)
 	c.mu.Lock()
 	c.ctx = ctx
+	c.disconnected = false
 	c.rt = rt
 	c.owner = owner
 	c.mu.Unlock()
@@ -190,6 +194,7 @@ func (c *AsyncTaskController[T]) Disconnect() {
 	cancel := c.cancelActive
 	c.cancelActive = nil
 	c.ctx = nil
+	c.disconnected = true
 	rt := c.rt
 	c.mu.Unlock()
 
@@ -228,6 +233,10 @@ func (c *AsyncTaskController[T]) Run() {
 		return
 	}
 	c.mu.Lock()
+	if c.disconnected {
+		c.mu.Unlock()
+		return
+	}
 	baseCtx := c.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()

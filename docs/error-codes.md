@@ -52,6 +52,10 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-RX-DUP-KEY` | `rx` | true | Duplicate key in rx.KeyedList | Ensure keyFn returns a unique key per row. | `always-panic` |
 | `FW-RX-MEMO-WRITE` | `rx` | false | Signal.Set called inside rx.Memo computation | Memos must be pure derived computations; move side-effect writes into rx.Effect or event handlers. | `always-panic` |
 | `FW-RX-NO-OWNER` | `rx` | false | Reactive scope requires an rx.Owner | Pass the component or branch ctx carrying an active rx.Owner. | `always-panic` |
+| `FW-RX-PERSIST-NIL-BAG` | `rx` | false | Persist operation on a nil rx.PersistBag | Attach a PersistBag to the request context before rendering. | `always-error` |
+| `FW-RX-PERSIST-NIL-CODEC` | `rx` | false | rx.Persist codec Encode or Decode is nil | Pass a PersistCodec with both Encode and Decode set. | `always-error` |
+| `FW-RX-PERSIST-NIL-LOADER` | `rx` | false | rx.Persist loader function is nil | Pass a non-nil loader to rx.Persist. | `always-error` |
+| `FW-RX-PERSIST-WIRE` | `rx` | true | Persist wire payload does not decode | Discard the payload; it was not produced by a matching server render. | `always-error` |
 | `FW-RX-STALE-TRACK` | `rx` | false | Signal.Get called with nil or escaped *rx.Track | Use sig.Get(t) only synchronously inside the reactive closure that received t, or call sig.Peek() / sig.Get(rx.Untracked). | `always-panic` |
 | `FW-SEC-CSP-VIOLATION` | `sec` | true | Content Security Policy violation detected | Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags. | `always-error` |
 | `FW-SEC-RAW-CSS-ESCAPE` | `sec` | true | Rejected unsafe characters in CSS custom property or raw declaration | Remove ';', '{', '}', '</style', or disallowed url() values. | `always-error` |
@@ -154,6 +158,38 @@ func MyWidget(ctx context.Context) h.Node {
 ```
 
 ---
+
+### FW-RX-PERSIST-NIL-CODEC
+
+**Trigger:** `rx.Persist` or `rx.PersistString` is given a `PersistCodec` whose `Encode` or `Decode` is nil.
+
+**Why it happens:** The codec is needed to serialize the value for hydration. Without both functions the value cannot be transferred.
+
+**Fix:** Set both `Encode` and `Decode`, or use `rx.StringPersistCodec` for string values.
+
+### FW-RX-PERSIST-NIL-LOADER
+
+**Trigger:** `rx.Persist` is given a nil loader function.
+
+**Why it happens:** The loader produces the value on the server when no persisted state exists.
+
+**Fix:** Pass a non-nil loader.
+
+### FW-RX-PERSIST-NIL-BAG
+
+**Trigger:** A persist operation runs on a nil `rx.PersistBag`.
+
+**Why it happens:** The bag is created and attached to the request context by the SSR renderer. Running outside a render, with no bag, has nowhere to store the state.
+
+**Fix:** Run persist operations inside a render, or attach a bag with `rx.WithPersistBag` on the context.
+
+### FW-RX-PERSIST-WIRE
+
+**Trigger:** A persist wire payload does not decode.
+
+**Why it happens:** The payload is malformed or was produced by a different version of the server render.
+
+**Fix:** Discard the payload. The value is loaded again rather than trusted.
 
 ### FW-APP-BLOCKING-HANDLER
 
