@@ -2600,11 +2600,11 @@ func (e *TestEl) Submit() {
 	}
 	e.dom.mu.RUnlock()
 
-	if form == nil {
-		e.dispatchEvent("submit", view.EventData{})
-	} else {
-		e.dom.submitForm(form, nil)
+	target := e
+	if form != nil {
+		target = &TestEl{t: e.t, dom: e.dom, node: form, desc: "form"}
 	}
+	target.dispatchEvent("submit", view.EventData{})
 	e.dom.Flush()
 }
 
