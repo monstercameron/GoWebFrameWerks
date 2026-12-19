@@ -199,6 +199,7 @@ func (h *CommandHistory) Batch(label string, fn func()) {
 		h.mu.Lock()
 		h.batchDepth++
 		outer := h.batchDepth == 1
+		startLen := len(h.batchCmds)
 		h.mu.Unlock()
 
 		committed := false
@@ -209,6 +210,9 @@ func (h *CommandHistory) Batch(label string, fn func()) {
 				if outer {
 					clear(h.batchCmds)
 					h.batchCmds = nil
+				} else if startLen <= len(h.batchCmds) {
+					clear(h.batchCmds[startLen:])
+					h.batchCmds = h.batchCmds[:startLen]
 				}
 				h.mu.Unlock()
 			}

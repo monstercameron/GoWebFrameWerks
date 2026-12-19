@@ -222,7 +222,7 @@ func NewAsyncMemo[T any](
 		readySig:          New(cfg.hasInitial),
 		loadingSig:        New(false),
 		pendingInitialSig: New(startPendingInitial),
-		errSig:            NewEqual[error](nil, func(a, b error) bool { return a == b }),
+		errSig:            NewEqual[error](nil, sameNilErr),
 		settled:           cfg.hasInitial,
 	}
 
