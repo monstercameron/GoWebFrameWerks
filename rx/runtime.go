@@ -1087,10 +1087,9 @@ func (o *Owner) Dispose() {
 		if stop != nil {
 			stop()
 		}
-		finishDisposeComps(compsToFinish)
-		for j := len(cleanups) - 1; j >= 0; j-- {
-			cleanups[j]()
-		}
+		var pg panicGuard
+		pg.call(func() { finishDisposeComps(compsToFinish) })
+		pg.runLIFO(cleanups)
 		o.lock()
 		o.teardownDone.Store(true)
 		done := o.done
@@ -1098,6 +1097,7 @@ func (o *Owner) Dispose() {
 		if done != nil {
 			close(done)
 		}
+		pg.rethrow()
 		return
 	}
 
@@ -1105,15 +1105,16 @@ func (o *Owner) Dispose() {
 	collectDisposeLocked(o, rt, &items)
 	o.unlock()
 
+	// A panicking cleanup must not skip teardown of the other owners in items, so every
+	// item completes and the first panic is re-raised at the end.
+	var pg panicGuard
 	for i := range items {
 		it := &items[i]
 		if it.stopAfterFunc != nil {
 			it.stopAfterFunc()
 		}
-		finishDisposeComps(it.compsToFinish)
-		for j := len(it.cleanups) - 1; j >= 0; j-- {
-			it.cleanups[j]()
-		}
+		pg.call(func() { finishDisposeComps(it.compsToFinish) })
+		pg.runLIFO(it.cleanups)
 		it.owner.lock()
 		it.owner.teardownDone.Store(true)
 		done := it.owner.done
@@ -1122,6 +1123,7 @@ func (o *Owner) Dispose() {
 			close(done)
 		}
 	}
+	pg.rethrow()
 }
 
 type ownerContext struct {
