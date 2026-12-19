@@ -20,6 +20,7 @@ func allDeclaredCodes() []Code {
 		RPCUnregistered, RPCDupName, RPCInvalidName, RPCActionInSSR, RPCCSRF,
 		RPCTooLarge, RPCTimeout, RPCBadRequest, RPCInternal,
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
+		CSSClassCollision,
 		BuildType, BuildTinyGoScheduler, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
 		ConcPanic, ConcLeak, RuntimeExit,
 		ValidatePattern,
