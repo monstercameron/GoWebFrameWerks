@@ -16,8 +16,28 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
+// conformanceGuardCompiledOut reports whether the dev-only guard that reports
+// code is compiled out under -tags production (the blocked-sink guards drop
+// instead of panicking there; duplicate keys dedupe; memo writes are unchecked).
+func conformanceGuardCompiledOut(code errcode.Code) bool {
+	switch code {
+	case errcode.SecUnsafeAttr, errcode.RXDupKey, errcode.RXMemoWrite:
+		return true
+	}
+	return false
+}
+
 func assertPanicsErrCode(t *testing.T, want errcode.Code, fn func()) {
 	t.Helper()
+	if conformanceProductionBuild && conformanceGuardCompiledOut(want) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("panic %v in production build, want the %s guard compiled out", r, want)
+			}
+		}()
+		fn()
+		return
+	}
 	defer func() {
 		r := recover()
 		if r == nil {
