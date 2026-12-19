@@ -98,11 +98,12 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 			var calls atomic.Int32
 			var prevented int
 			fired := make(chan struct{}, 2)
-			gh := h.Shortcut("Mod+S", func(e h.Event) {
+			item := h.Shortcut("Mod+S", func(e h.Event) {
 				gotVal = e.Value()
 				calls.Add(1)
 				fired <- struct{}{}
-			}, h.Debounce(50*time.Millisecond)).(view.GlobalEventHandler)
+			}, h.Debounce(50*time.Millisecond))
+			gh, _ := bugfixShortcutTimerParts(t, item)
 
 			fire := func(val string) {
 				gh.Handler.Fn(view.EventData{
@@ -137,12 +138,13 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 			var mu sync.Mutex
 			var prevented int
 			fired := make(chan struct{}, 3)
-			gh := h.Shortcut("Mod+K", func(e h.Event) {
+			item := h.Shortcut("Mod+K", func(e h.Event) {
 				mu.Lock()
 				vals = append(vals, e.Value())
 				mu.Unlock()
 				fired <- struct{}{}
-			}, h.Throttle(40*time.Millisecond), h.AllowDefault()).(view.GlobalEventHandler)
+			}, h.Throttle(40*time.Millisecond), h.AllowDefault())
+			gh, _ := bugfixShortcutTimerParts(t, item)
 
 			fire := func(val string) {
 				gh.Handler.Fn(view.EventData{
@@ -180,10 +182,11 @@ func TestUnitShortcutDebounceAndThrottleSynctest(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var calls atomic.Int32
 			fired := make(chan struct{}, 4)
-			gh := h.Shortcut("Escape", func(h.Event) {
+			item := h.Shortcut("Escape", func(h.Event) {
 				calls.Add(1)
 				fired <- struct{}{}
-			}, h.Debounce(20*time.Millisecond)).(view.GlobalEventHandler)
+			}, h.Debounce(20*time.Millisecond))
+			gh, _ := bugfixShortcutTimerParts(t, item)
 
 			var wg sync.WaitGroup
 			for range 8 {

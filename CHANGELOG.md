@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.12] - 2026-12-18
+
+### Fixed
+- **Fix (`h/group.go`):** `h.Shortcut` with the `Debounce` or `Throttle` modifier scheduled its delayed invocation with a bare `time.AfterFunc` not tied to any `rx.Owner`, so a pending debounced call (or a throttle's trailing call) could run the user's handler after the component that registered it was disposed (unmounted, `If` branch flipped, `For` row removed, route changed), violating the rule that every timer has an owner and a deterministic cancellation path. A delayed Shortcut now carries a mount hook that hands the mount context (which carries the Owner) to its timers: debounce goes through `rx.NewDebouncer`, the throttle trailing call through `rx.After`; both stop on Owner disposal and re-check disposal under their own mutex before calling the handler. A pending debounce scheduled before the mount context arrives is moved onto the owned debouncer at bind. Leading/trailing semantics are unchanged, and a Shortcut without Debounce/Throttle is still the same bare handler with no extra allocation.
+- **Behaviour note:** a delayed Shortcut is now a group (listener + mount hook) internally, not a bare `view.GlobalEventHandler`; code that type-asserted the internal view type of a delayed Shortcut must unwrap the group (six assertions in h's own tests were adapted: `h/group_test.go`, `h/unit_h_elements_group_test.go`). The public `h` API is unchanged.
+- **Regression tests (`h/bugfix_shortcut_timer_owner_test.go`, `testing/synctest`, fake time, atomics):** on the old code they fail with "handler ran after owner disposal: calls got 1, want 0" (debounce), "calls got 2, want 1" (throttle trailing), and the pending-unowned-debounce case.
+- **Audit:** every other timer in `h` was checked and found owner-tied already: `DebounceBind`/`ThrottleBind` via `rx.Debouncer` created from the mount ctx, `h.Defer` timeouts and idle/visibility callbacks released by owner cleanup on both native and js/wasm; ordinary-handler Debounce/Throttle timers live in `app/events_wasm.go` and are stopped in owner cleanup.
+- **Size:** 01-counter delta is 0 bytes (the linker drops `Shortcut` when unused).
+
 ## [1.4.11] - 2026-12-18
 
 ### Fixed
