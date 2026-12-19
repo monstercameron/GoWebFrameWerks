@@ -266,6 +266,7 @@ type eagerItem struct {
 
 type bridgeTextWatcher struct {
 	batch   *domBatch
+	db      *domBridge
 	evalFn  func(view.TrackToken) string
 	initB   *htmlBuf
 	last    string
@@ -274,6 +275,7 @@ type bridgeTextWatcher struct {
 
 type bridgeIntWatcher struct {
 	batch   *domBatch
+	db      *domBridge
 	evalFn  func(view.TrackToken) int
 	initB   *htmlBuf
 	last    int
@@ -281,15 +283,18 @@ type bridgeIntWatcher struct {
 }
 
 type bridgeClassWatcher struct {
-	batch   *domBatch
-	evalFn  func(view.TrackToken) string
-	initB   *htmlBuf
-	last    string
-	elemIdx int32
+	batch     *domBatch
+	db        *domBridge
+	evalFn    func(view.TrackToken) string
+	initB     *htmlBuf
+	baseClass string
+	last      string
+	elemIdx   int32
 }
 
 type bridgeAttrWatcher struct {
 	batch    *domBatch
+	db       *domBridge
 	evalFn   func(view.TrackToken) string
 	initB    *htmlBuf
 	attrName string
@@ -298,29 +303,38 @@ type bridgeAttrWatcher struct {
 	isURL    bool
 }
 
+type staticElEntry struct {
+	html      string
+	elemDelta int
+}
+
 type serializeState struct {
-	rt           *wasmRuntime
-	b            *htmlBuf
-	batch        *domBatch
-	owner        *rx.Owner
-	batchManaged bool
-	batchOwner   *rx.Owner
-	elemCount    int
-	needEls      bool
-	hasChildMut  bool
-	slabHint     int
-	textSlab     []bridgeTextWatcher
-	textSlabCap  int
-	intSlab      []bridgeIntWatcher
-	intSlabCap   int
-	classSlab    []bridgeClassWatcher
-	classSlabCap int
-	attrSlab     []bridgeAttrWatcher
-	attrSlabCap  int
-	eager        []eagerItem
-	textAnchors  []textAnchor
-	postMount    []func()
-	batchOwners  map[*rx.Owner]struct{}
+	rt              *wasmRuntime
+	b               *htmlBuf
+	batch           *domBatch
+	owner           *rx.Owner
+	batchManaged    bool
+	captureStatic   bool
+	batchOwner      *rx.Owner
+	elemCount       int
+	sideEffects     int
+	needEls         bool
+	hasChildMut     bool
+	slabHint        int
+	textSlab        []bridgeTextWatcher
+	textSlabCap     int
+	intSlab         []bridgeIntWatcher
+	intSlabCap      int
+	classSlab       []bridgeClassWatcher
+	classSlabCap    int
+	attrSlab        []bridgeAttrWatcher
+	attrSlabCap     int
+	eager           []eagerItem
+	textAnchors     []textAnchor
+	postMount       []func()
+	inlineForOwners []*rx.Owner
+	batchOwners     map[*rx.Owner]struct{}
+	staticCache     map[*view.ElementNode]staticElEntry
 }
 
 func (st *serializeState) nextSlabSize(curCap int) int {
@@ -412,6 +426,9 @@ var htmlEscapeMask = [256]uint8{
 }
 
 func isSpecialHTMLTagLower(tag string) bool {
+	if len(tag) < 4 {
+		return false
+	}
 	switch tag {
 	case "html", "head", "body", "style", "title", "script", "template", "noscript", "textarea":
 		return true
@@ -443,6 +460,57 @@ func isSpecialHTMLTag(tag string) bool {
 	return len(tag) >= 4 && len(tag) <= 8 && isSpecialHTMLTagSlow(tag)
 }
 
+func isURLAttrFastSafe(name string) bool {
+	if len(name) < 3 || len(name) > 10 {
+		return false
+	}
+	switch name[0] {
+	case 's', 'h', 'c', 'a', 'p', 'x', 'f':
+		return isURLAttrLower(name)
+	case 'S', 'H', 'C', 'A', 'P', 'X', 'F':
+		return isURLAttrSlow(name)
+	default:
+		return false
+	}
+}
+
+func isTableWithDirectTR(el *view.ElementNode) bool {
+	if len(el.Tag) != 5 {
+		return false
+	}
+	if el.Tag != "table" && (el.SafeTag || !eqFoldASCII(el.Tag, "table")) {
+		return false
+	}
+	for _, it := range el.Items {
+		if child, ok := it.(*view.ElementNode); ok && len(child.Tag) == 2 && (child.Tag == "tr" || (!child.SafeTag && eqFoldASCII(child.Tag, "tr"))) {
+			return true
+		}
+	}
+	return false
+}
+
+func canFastMountChild(el *view.ElementNode, inSVG bool) bool {
+	if el == nil {
+		return false
+	}
+	if el.SafeTag {
+		if isSpecialHTMLTagLower(el.Tag) {
+			return false
+		}
+	} else {
+		if !isValidTagASCII(el.Tag) || isSpecialHTMLTag(el.Tag) {
+			return false
+		}
+	}
+	if inSVG && el.Tag != "svg" {
+		return false
+	}
+	if len(el.Tag) == 5 && isTableWithDirectTR(el) {
+		return false
+	}
+	return true
+}
+
 func isSVGTag(tag string) bool {
 	switch tag {
 	case "svg", "g", "path", "circle", "rect", "line", "polygon",
@@ -454,21 +522,23 @@ func isSVGTag(tag string) bool {
 }
 
 func canFastMountElement(rt *wasmRuntime, el *view.ElementNode) bool {
-	if !rt.js.canUseTemplateHTML || el == nil || (!el.SafeTag && !isValidTagASCII(el.Tag)) {
+	if !rt.js.canUseTemplateHTML || el == nil {
 		return false
 	}
-	if isSpecialHTMLTag(el.Tag) {
-		return false
+	if el.SafeTag {
+		if isSpecialHTMLTagLower(el.Tag) {
+			return false
+		}
+	} else {
+		if !isValidTagASCII(el.Tag) || isSpecialHTMLTag(el.Tag) {
+			return false
+		}
 	}
 	if rt.inSVG && el.Tag != "svg" {
 		return false
 	}
-	if len(el.Tag) == 5 && (el.Tag == "table" || ((el.Tag[0] == 't' || el.Tag[0] == 'T') && eqFoldASCII(el.Tag, "table"))) {
-		for _, it := range el.Items {
-			if child, ok := it.(*view.ElementNode); ok && len(child.Tag) == 2 && (child.Tag == "tr" || eqFoldASCII(child.Tag, "tr")) {
-				return false
-			}
-		}
+	if len(el.Tag) == 5 && isTableWithDirectTR(el) {
+		return false
 	}
 	return true
 }
@@ -672,22 +742,28 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	batch := &domBatch{rt: rt}
 	owner, _ := rx.OwnerFromContext(ctx)
 	st := &serializeState{
-		rt:    rt,
-		b:     b,
-		batch: batch,
-		owner: owner,
+		rt:       rt,
+		b:        b,
+		batch:    batch,
+		owner:    owner,
+		slabHint: 64,
 	}
 
+	var inlineForOwners []*rx.Owner
 	bufReturned := false
 	defer func() {
 		if !bufReturned {
 			putHTMLBuf(b)
 			batch.aborted = true
+			for _, fo := range inlineForOwners {
+				fo.Dispose()
+			}
 			batch.free()
 		}
 	}()
 
 	st.serializeElement(ctx, owner, el, false)
+	inlineForOwners = st.inlineForOwners
 
 	htmlStr := b.unsafeString()
 	if htmlStr == "" {
@@ -954,6 +1030,21 @@ func removeBatchRootEl(rt *wasmRuntime, batchID int, rootEl js.Value, needEls bo
 	}
 }
 
+//go:noinline
+func (st *serializeState) saveStaticEl(el *view.ElementNode, startOff, startElemIdx int) {
+	nBytes := len(st.b.buf) - startOff
+	if nBytes <= 0 || nBytes > 1024 {
+		return
+	}
+	if st.staticCache == nil {
+		st.staticCache = make(map[*view.ElementNode]staticElEntry, 8)
+	}
+	st.staticCache[el] = staticElEntry{
+		html:      string(st.b.buf[startOff:]),
+		elemDelta: st.elemCount - startElemIdx,
+	}
+}
+
 // serializeElement writes el into st.buf in exact DFS preorder matching querySelectorAll("*").
 // Kept intentionally small with cold/reactive helpers outlined so V8 TurboFan
 // keeps the hot element-serialization frame tiny and fully tier-up optimized.
@@ -961,10 +1052,25 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	if el == nil || (!el.SafeTag && !isValidTagASCII(el.Tag)) {
 		return -1
 	}
+	if !inSVG && st.staticCache != nil {
+		if entry, ok := st.staticCache[el]; ok {
+			elemIdx := st.elemCount
+			st.elemCount += entry.elemDelta
+			st.b.writeString(entry.html)
+			return elemIdx
+		}
+	}
 	elemIdx := st.elemCount
 	st.elemCount++
 
 	rt := st.rt
+	capture := st.captureStatic && !inSVG && el.SafeTag
+	startOff := 0
+	startSide := 0
+	if capture {
+		startOff = len(st.b.buf)
+		startSide = st.sideEffects
+	}
 
 	var (
 		extClassStr   string
@@ -1014,7 +1120,22 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			}
 
 		case view.Attr:
-			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
+			if !isValidAttrASCII(it.Name) {
+				continue
+			}
+			if len(it.Name) > 5 && it.Name[0] == 'd' && it.Name[:5] == "data-" {
+				if it.Set {
+					b.writeByte(' ')
+					b.writeString(it.Name)
+					if !it.Bool {
+						b.writeString(`="`)
+						writeEscapedAttr(b, it.Value)
+						b.writeByte('"')
+					}
+				}
+				continue
+			}
+			if isBlockedAttrFast(it.Name) {
 				continue
 			}
 			if len(it.Name) == 5 {
@@ -1042,7 +1163,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 				b.writeString(it.Name)
 				if !it.Bool {
 					val := it.Value
-					if !it.BypassURLSanitize && isURLAttrFast(it.Name) {
+					if !it.BypassURLSanitize && isURLAttrFastSafe(it.Name) {
 						val, _ = sanitize.URL(val)
 					}
 					b.writeString(`="`)
@@ -1052,6 +1173,11 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			}
 
 		case view.DynamicAttr:
+			if it.Name == "class" {
+				dynClassItem = it
+				hasDynClass = true
+				continue
+			}
 			if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) {
 				continue
 			}
@@ -1100,6 +1226,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		}
 	}
 
+	if hasStaticSty || hasDynClass || hasDynStyle || dynAttrCount > 0 || hasDynBool || hasDynVar || hasHandler || hasBindEager {
+		st.sideEffects++
+	}
 	baseClassStr := joinNonEmpty(extClassStr, staticClass)
 	if hasStaticSty {
 		baseClassStr = st.mergeStaticStyles(el.Items, baseClassStr)
@@ -1126,12 +1255,22 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	}
 
 	b.writeByte('>')
-	if isVoidHTMLTag(el.Tag) {
+	if el.SafeTag {
+		if isVoidHTMLTagLower(el.Tag) {
+			if capture && st.sideEffects == startSide {
+				st.saveStaticEl(el, startOff, elemIdx)
+			}
+			return elemIdx
+		}
+	} else if isVoidHTMLTag(el.Tag) {
 		return elemIdx
 	}
 
 	if childCount == 0 {
 		b.writeCloseTag(el.Tag)
+		if capture && st.sideEffects == startSide {
+			st.saveStaticEl(el, startOff, elemIdx)
+		}
 		return elemIdx
 	}
 
@@ -1152,6 +1291,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 
 		case *view.ForNode:
 			if sole != nil && !childSVG {
+				if st.trySerializeSoleFor(ctx, owner, elemIdx, sole) {
+					break
+				}
 				st.needEls = true
 				st.eager = append(st.eager, eagerItem{
 					kind:         eagerChildControl,
@@ -1176,7 +1318,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			}
 
 		case *view.ElementNode:
-			if sole != nil && canFastMountElement(rt, sole) && !(childSVG && sole.Tag != "svg") {
+			if canFastMountChild(sole, childSVG) {
 				st.serializeElement(ctx, owner, sole, childSVG)
 			} else {
 				st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, sole)
@@ -1186,6 +1328,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			st.serializeSingleFallbackChild(ctx, owner, elemIdx, childSVG, el.Items[firstChildIdx].(view.Node))
 		}
 		b.writeCloseTag(el.Tag)
+		if capture && st.sideEffects == startSide {
+			st.saveStaticEl(el, startOff, elemIdx)
+		}
 		return elemIdx
 	}
 
@@ -1201,7 +1346,7 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			if childEl == nil || (!childEl.SafeTag && !isValidTagASCII(childEl.Tag)) {
 				continue
 			}
-			if canFastMountElement(rt, childEl) && !(childSVG && childEl.Tag != "svg") {
+			if (childEl.SafeTag && !childSVG && len(childEl.Tag) < 4) || canFastMountChild(childEl, childSVG) {
 				prevWasText = false
 				childNodeIdx++
 				st.serializeElement(ctx, owner, childEl, childSVG)
@@ -1218,10 +1363,138 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 	st.hasChildMut = prevHasChildMut
 
 	b.writeCloseTag(el.Tag)
+	if capture && st.sideEffects == startSide {
+		st.saveStaticEl(el, startOff, elemIdx)
+	}
 	return elemIdx
 }
 
+func (st *serializeState) trySerializeSoleFor(ctx context.Context, parentOwner *rx.Owner, parentElemIdx int, n *view.ForNode) bool {
+	if st.batchManaged || parentOwner == nil || n == nil || (n.Rows == nil && n.RowsFast == nil) {
+		return false
+	}
+	rt := st.rt
+	batch := st.batch
+	st.sideEffects++
+	st.needEls = true
+	st.retainOwner(parentOwner)
+
+	forOwner := parentOwner.NewChild()
+	forCtx := rx.WithOwner(ctx, forOwner)
+	var rowsOwner *rx.Owner
+
+	var rows []*mountedForRow
+	var parentEl js.Value
+	mounted := false
+	inlinedOK := true
+
+	forOwner.OnCleanup(func() {
+		for _, r := range rows {
+			r.releaseBatch(false)
+		}
+		rows = nil
+		rowsOwner = nil
+	})
+
+	watchSafe(forCtx, rt, func(t *rx.Track) {
+		var next view.ForCursor
+		if n.RowsFast != nil {
+			next = n.RowsFast(t)
+		} else {
+			next = forRowSlice(n.Rows(t))
+		}
+		if !mounted {
+			mounted = true
+			nextLen := 0
+			if next != nil {
+				nextLen = next.Len()
+			}
+			if nextLen == 0 {
+				return
+			}
+			if n.BeforeReorder != nil {
+				n.BeforeReorder()
+			}
+			savedBLen := len(st.b.buf)
+			savedElemCount := st.elemCount
+			savedEagerLen := len(st.eager)
+			savedTextLen := len(st.textAnchors)
+			savedPostLen := len(st.postMount)
+
+			if st.slabHint < nextLen {
+				st.slabHint = nextLen
+			}
+			st.b.grow(nextLen * 256)
+			rowsOwner = forOwner.NewChild()
+			owners := rxinternal.NewChildOwners(rowsOwner, nextLen).([]rx.Owner)
+			rowSlab := make([]mountedForRow, nextLen)
+			candRows := make([]*mountedForRow, nextLen)
+			allOK := true
+			prevCapture := st.captureStatic
+			for i := 0; i < nextLen; i++ {
+				st.captureStatic = i < 8
+				ro := &owners[i]
+				rCtx := rx.WithOwner(forCtx, ro)
+				rNode := next.Render(i, rCtx)
+				elNode, ok := rNode.(*view.ElementNode)
+				if !ok || !canFastMountElement(rt, elNode) {
+					allOK = false
+					break
+				}
+				row := &rowSlab[i]
+				row.key = next.Key(i)
+				row.owner = ro
+				row.batch = batch
+				row.rootElemIdx = int32(st.serializeElement(rCtx, ro, elNode, false))
+				row.elemEnd = int32(st.elemCount)
+				candRows[i] = row
+			}
+			st.captureStatic = prevCapture
+			if !allOK {
+				rowsOwner.Dispose()
+				rowsOwner = nil
+				st.staticCache = nil
+				st.b.buf = st.b.buf[:savedBLen]
+				st.elemCount = savedElemCount
+				st.eager = st.eager[:savedEagerLen]
+				st.textAnchors = st.textAnchors[:savedTextLen]
+				st.postMount = st.postMount[:savedPostLen]
+				inlinedOK = false
+				return
+			}
+			batch.refs += nextLen
+			rows = candRows
+			if n.OnRowMount != nil {
+				rowsCopy := candRows
+				st.postMount = append(st.postMount, func() {
+					for _, r := range rowsCopy {
+						n.OnRowMount(r.key, r.handle())
+					}
+				})
+			}
+			if n.AfterReorder != nil {
+				st.postMount = append(st.postMount, n.AfterReorder)
+			}
+			return
+		}
+		if !inlinedOK {
+			return
+		}
+		if jsNil(parentEl) {
+			parentEl = batch.getEl(parentElemIdx)
+		}
+		rows = reconcileForWithRowsOwner(forCtx, rt, forOwner, &rowsOwner, parentEl, js.Undefined(), true, n, rows, next)
+	})
+	if !inlinedOK {
+		forOwner.Dispose()
+		return false
+	}
+	st.inlineForOwners = append(st.inlineForOwners, forOwner)
+	return true
+}
+
 func (st *serializeState) serializeSingleFallbackChild(ctx context.Context, owner *rx.Owner, elemIdx int, childSVG bool, child view.Node) {
+	st.sideEffects++
 	prevHasChildMut := st.hasChildMut
 	textStart := len(st.textAnchors)
 	st.hasChildMut = false
@@ -1294,16 +1567,20 @@ func (st *serializeState) serializeSoleBindText(ctx context.Context, owner *rx.O
 	if evalFn == nil {
 		return
 	}
+	st.sideEffects++
 	st.needEls = true
 	if !st.batchManaged {
 		st.retainOwner(owner)
 	}
 	w := st.allocTextWatcher()
 	w.batch = st.batch
+	if st.rt.domBridge.enabled {
+		w.db = &st.rt.domBridge
+	}
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.elemIdx = int32(elemIdx)
-	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+	fn := func(t *rx.Track) {
 		next := w.evalFn(t)
 		if w.initB != nil {
 			w.last = next
@@ -1315,15 +1592,20 @@ func (st *serializeState) serializeSoleBindText(ctx context.Context, owner *rx.O
 			return
 		}
 		w.last = next
-		if w.batch.rt.domBridge.enabled {
-			w.batch.rt.domBridge.queueOp(opSetText, w.batch.id, w.elemIdx, next)
+		if w.db != nil {
+			w.db.queueOp(opSetText, w.batch.id, w.elemIdx, next)
 			if devhook.Enabled {
 				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "text")
 			}
 			return
 		}
 		applyFallbackBatchText(w.batch, w.elemIdx, next, "text")
-	})
+	}
+	if owner != nil {
+		rxinternal.WatchWithOwner(owner, fn)
+	} else {
+		rx.WatchSync(ctx, fn)
+	}
 }
 
 func (st *serializeState) serializeSoleBindInt(ctx context.Context, owner *rx.Owner, elemIdx int, sole *view.BindIntNode) {
@@ -1332,16 +1614,20 @@ func (st *serializeState) serializeSoleBindInt(ctx context.Context, owner *rx.Ow
 		st.b.writeByte('0')
 		return
 	}
+	st.sideEffects++
 	st.needEls = true
 	if !st.batchManaged {
 		st.retainOwner(owner)
 	}
 	w := st.allocIntWatcher()
 	w.batch = st.batch
+	if st.rt.domBridge.enabled {
+		w.db = &st.rt.domBridge
+	}
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.elemIdx = int32(elemIdx)
-	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+	fn := func(t *rx.Track) {
 		next := w.evalFn(t)
 		if w.initB != nil {
 			w.last = next
@@ -1353,31 +1639,40 @@ func (st *serializeState) serializeSoleBindInt(ctx context.Context, owner *rx.Ow
 			return
 		}
 		w.last = next
-		if w.batch.rt.domBridge.enabled {
-			w.batch.rt.domBridge.queueOpInt(w.batch.id, w.elemIdx, next)
+		if w.db != nil {
+			w.db.queueOpInt(w.batch.id, w.elemIdx, next)
 			if devhook.Enabled {
 				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "int")
 			}
 			return
 		}
 		applyFallbackBatchText(w.batch, w.elemIdx, intToString(next), "int")
-	})
+	}
+	if owner != nil {
+		rxinternal.WatchWithOwner(owner, fn)
+	} else {
+		rx.WatchSync(ctx, fn)
+	}
 }
 
 func (st *serializeState) serializeDynClassOnly(ctx context.Context, owner *rx.Owner, elemIdx int, evalFn func(view.TrackToken) string) {
 	if evalFn == nil {
 		return
 	}
+	st.sideEffects++
 	st.needEls = true
 	if !st.batchManaged {
 		st.retainOwner(owner)
 	}
 	w := st.allocClassWatcher()
 	w.batch = st.batch
+	if st.rt.domBridge.enabled {
+		w.db = &st.rt.domBridge
+	}
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.elemIdx = int32(elemIdx)
-	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+	fn := func(t *rx.Track) {
 		next := w.evalFn(t)
 		if w.initB != nil {
 			w.last = next
@@ -1393,11 +1688,11 @@ func (st *serializeState) serializeDynClassOnly(ctx context.Context, owner *rx.O
 			return
 		}
 		w.last = next
-		if w.batch.rt.domBridge.enabled {
+		if w.db != nil {
 			if next == "" {
-				w.batch.rt.domBridge.queueOp(opRemAttr, w.batch.id, w.elemIdx, "class")
+				w.db.queueOp(opRemAttr, w.batch.id, w.elemIdx, "class")
 			} else {
-				w.batch.rt.domBridge.queueOp(opSetClass, w.batch.id, w.elemIdx, next)
+				w.db.queueOp(opSetClass, w.batch.id, w.elemIdx, next)
 			}
 			if devhook.Enabled {
 				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "class")
@@ -1405,7 +1700,75 @@ func (st *serializeState) serializeDynClassOnly(ctx context.Context, owner *rx.O
 			return
 		}
 		applyFallbackBatchClass(w.batch, w.elemIdx, next)
-	})
+	}
+	if owner != nil {
+		rxinternal.WatchWithOwner(owner, fn)
+	} else {
+		rx.WatchSync(ctx, fn)
+	}
+}
+
+func (st *serializeState) serializeDynClassWithBase(ctx context.Context, owner *rx.Owner, elemIdx int, baseClass string, evalFn func(view.TrackToken) string) {
+	if baseClass == "" {
+		st.serializeDynClassOnly(ctx, owner, elemIdx, evalFn)
+		return
+	}
+	if evalFn == nil {
+		st.b.writeString(` class="`)
+		writeEscapedAttr(st.b, baseClass)
+		st.b.writeByte('"')
+		return
+	}
+	st.sideEffects++
+	st.needEls = true
+	if !st.batchManaged {
+		st.retainOwner(owner)
+	}
+	w := st.allocClassWatcher()
+	w.batch = st.batch
+	if st.rt.domBridge.enabled {
+		w.db = &st.rt.domBridge
+	}
+	w.evalFn = evalFn
+	w.initB = st.b
+	w.baseClass = baseClass
+	w.elemIdx = int32(elemIdx)
+	fn := func(t *rx.Track) {
+		next := w.evalFn(t)
+		if w.initB != nil {
+			w.last = next
+			combined := joinNonEmpty(w.baseClass, next)
+			if combined != "" {
+				w.initB.writeString(` class="`)
+				writeEscapedAttr(w.initB, combined)
+				w.initB.writeByte('"')
+			}
+			w.initB = nil
+			return
+		}
+		if w.batch.aborted || next == w.last {
+			return
+		}
+		w.last = next
+		combined := joinNonEmpty(w.baseClass, next)
+		if w.db != nil {
+			if combined == "" {
+				w.db.queueOp(opRemAttr, w.batch.id, w.elemIdx, "class")
+			} else {
+				w.db.queueOp(opSetClass, w.batch.id, w.elemIdx, combined)
+			}
+			if devhook.Enabled {
+				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "class")
+			}
+			return
+		}
+		applyFallbackBatchClass(w.batch, w.elemIdx, combined)
+	}
+	if owner != nil {
+		rxinternal.WatchWithOwner(owner, fn)
+	} else {
+		rx.WatchSync(ctx, fn)
+	}
 }
 
 func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.Owner, elemIdx int, da view.DynamicAttr) {
@@ -1419,12 +1782,15 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 	}
 	w := st.allocAttrWatcher()
 	w.batch = st.batch
+	if st.rt.domBridge.enabled {
+		w.db = &st.rt.domBridge
+	}
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.attrName = da.Name
 	w.elemIdx = int32(elemIdx)
-	w.isURL = isURLAttrFast(da.Name)
-	watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
+	w.isURL = isURLAttrFastSafe(da.Name)
+	fn := func(t *rx.Track) {
 		next := w.evalFn(t)
 		if w.isURL && next != "" {
 			next, _ = sanitize.URL(next)
@@ -1445,11 +1811,11 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 			return
 		}
 		w.last = next
-		if w.batch.rt.domBridge.enabled {
+		if w.db != nil {
 			if next == "" {
-				w.batch.rt.domBridge.queueOp(opRemAttr, w.batch.id, w.elemIdx, w.attrName)
+				w.db.queueOp(opRemAttr, w.batch.id, w.elemIdx, w.attrName)
 			} else {
-				w.batch.rt.domBridge.queueOpKV(opSetAttr, w.batch.id, w.elemIdx, w.attrName, next)
+				w.db.queueOpKV(opSetAttr, w.batch.id, w.elemIdx, w.attrName, next)
 			}
 			if devhook.Enabled {
 				notifyDevDOMUpdate(w.batch.getEl(int(w.elemIdx)), "attr:"+w.attrName)
@@ -1457,7 +1823,12 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 			return
 		}
 		applyFallbackBatchAttr(w.batch, w.elemIdx, w.attrName, next)
-	})
+	}
+	if owner != nil {
+		rxinternal.WatchWithOwner(owner, fn)
+	} else {
+		rx.WatchSync(ctx, fn)
+	}
 }
 
 func applyBatchClass(rt *wasmRuntime, batch *domBatch, elemIdx32 int32, cached *js.Value, combined string) {
@@ -1528,8 +1899,8 @@ func (st *serializeState) serializeElementClasses(
 	elemIdx32 := int32(elemIdx)
 
 	if hasDynClass {
-		if baseClassStr == "" && !hasDynStyle {
-			st.serializeDynClassOnly(ctx, owner, elemIdx, dynClassItem.Eval)
+		if !hasDynStyle {
+			st.serializeDynClassWithBase(ctx, owner, elemIdx, baseClassStr, dynClassItem.Eval)
 			return
 		}
 		st.needEls = true
@@ -1537,38 +1908,6 @@ func (st *serializeState) serializeElementClasses(
 			st.retainOwner(owner)
 		}
 		evalFn := dynClassItem.Eval
-		if !hasDynStyle {
-			var (
-				mounted bool
-				last    string
-				cached  js.Value
-				initB   = st.b
-			)
-			rxinternal.WatchWithOwner(owner, func(t *rx.Track) {
-				next := ""
-				if evalFn != nil {
-					next = evalFn(t)
-				}
-				if !mounted {
-					mounted = true
-					last = next
-					combined := joinNonEmpty(baseClassStr, next)
-					if combined != "" {
-						initB.writeString(` class="`)
-						writeEscapedAttr(initB, combined)
-						initB.writeByte('"')
-					}
-					initB = nil
-					return
-				}
-				if batch.aborted || next == last {
-					return
-				}
-				last = next
-				applyBatchClass(rt, batch, elemIdx32, &cached, joinNonEmpty(baseClassStr, next))
-			})
-			return
-		}
 		var dynStyles []view.DynamicStyleItem
 		for _, item := range items {
 			if ds, ok := item.(view.DynamicStyleItem); ok {
@@ -2051,6 +2390,7 @@ func (st *serializeState) serializeChildNode(
 			st.serializeElement(ctx, owner, cn, childSVG)
 		} else {
 			prevWasText = false
+			st.sideEffects++
 			st.b.writeString("<!--$-->")
 			st.needEls = true
 			st.hasChildMut = true
@@ -2068,6 +2408,7 @@ func (st *serializeState) serializeChildNode(
 
 	case view.RawHTMLNode:
 		prevWasText = false
+		st.sideEffects++
 		st.b.writeString("<!--$-->")
 		st.needEls = true
 		st.hasChildMut = true
@@ -2084,6 +2425,7 @@ func (st *serializeState) serializeChildNode(
 			return childNodeIdx, prevWasText
 		}
 		prevWasText = false
+		st.sideEffects++
 		st.b.writeString("<!--$-->")
 		st.needEls = true
 		st.hasChildMut = true
@@ -2100,6 +2442,7 @@ func (st *serializeState) serializeChildNode(
 			return childNodeIdx, prevWasText
 		}
 		prevWasText = false
+		st.sideEffects++
 		openIdx := childNodeIdx
 		st.b.writeString("<!--$t-->")
 		childNodeIdx++
@@ -2149,6 +2492,7 @@ func (st *serializeState) serializeChildNode(
 			return childNodeIdx, prevWasText
 		}
 		prevWasText = false
+		st.sideEffects++
 		openIdx := childNodeIdx
 		st.b.writeString("<!--$t-->")
 		childNodeIdx++
@@ -2193,6 +2537,7 @@ func (st *serializeState) serializeChildNode(
 
 	default:
 		prevWasText = false
+		st.sideEffects++
 		st.b.writeString("<!--$-->")
 		st.needEls = true
 		st.hasChildMut = true
@@ -3214,12 +3559,13 @@ func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value,
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
+	var rowsOwner *rx.Owner
 	var rows []*mountedForRow
 
 	if parentOwner != nil {
 		parentOwner.OnCleanup(func() {
 			for _, r := range rows {
-				if r.owner != nil {
+				if rowsOwner == nil && r.owner != nil {
 					r.owner.Dispose()
 				}
 				if !soleChild {
@@ -3228,6 +3574,7 @@ func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value,
 				r.releaseBatch(false)
 			}
 			rows = nil
+			rowsOwner = nil
 		})
 	}
 
@@ -3244,7 +3591,7 @@ func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value,
 				curParent = p
 			}
 		}
-		rows = reconcileFor(ctx, rt, parentOwner, curParent, endMarker, soleChild, n, rows, next)
+		rows = reconcileForWithRowsOwner(ctx, rt, parentOwner, &rowsOwner, curParent, endMarker, soleChild, n, rows, next)
 	})
 
 	if soleChild {
@@ -3253,14 +3600,33 @@ func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value,
 	return mountedRange{nodes: []js.Value{endMarker}}
 }
 
-func bulkClearForRows(rt *wasmRuntime, parent js.Value, prev []*mountedForRow) {
+func ensureRowsOwner(parentOwner *rx.Owner, rowsOwner **rx.Owner) *rx.Owner {
+	if rowsOwner == nil {
+		return parentOwner
+	}
+	if *rowsOwner == nil && parentOwner != nil {
+		*rowsOwner = parentOwner.NewChild()
+	}
+	if *rowsOwner != nil {
+		return *rowsOwner
+	}
+	return parentOwner
+}
+
+func bulkClearForRows(rt *wasmRuntime, parent js.Value, prev []*mountedForRow, rowsOwner **rx.Owner) {
+	hasGroupOwner := rowsOwner != nil && *rowsOwner != nil
+	if hasGroupOwner {
+		(*rowsOwner).Dispose()
+		*rowsOwner = nil
+	}
 	if rt.domBridge.enabled {
 		var firstBatchID int32
+		var firstBatchFreed bool
 		if len(prev) > 0 && prev[0].batch != nil && prev[0].batch.id != 0 {
 			firstBatchID = prev[0].batch.id
 		}
 		for _, r := range prev {
-			if r.owner != nil {
+			if !hasGroupOwner && r.owner != nil {
 				r.owner.Dispose()
 			}
 			if r.batch != nil {
@@ -3268,6 +3634,7 @@ func bulkClearForRows(rt *wasmRuntime, parent js.Value, prev []*mountedForRow) {
 				if r.batch.refs <= 0 {
 					if r.batch.id != 0 && r.batch.id == firstBatchID {
 						r.batch.id = 0
+						firstBatchFreed = true
 					} else {
 						r.batch.free()
 					}
@@ -3276,11 +3643,14 @@ func bulkClearForRows(rt *wasmRuntime, parent js.Value, prev []*mountedForRow) {
 			}
 			r.rootEl = js.Undefined()
 		}
+		if !firstBatchFreed {
+			firstBatchID = 0
+		}
 		rt.domBridge.clearParent.Invoke(parent, firstBatchID)
 		return
 	}
 	for _, r := range prev {
-		if r.owner != nil {
+		if !hasGroupOwner && r.owner != nil {
 			r.owner.Dispose()
 		}
 		r.releaseBatch(false)
@@ -3292,6 +3662,21 @@ func reconcileFor(
 	ctx context.Context,
 	rt *wasmRuntime,
 	parentOwner *rx.Owner,
+	parent js.Value,
+	endMarker js.Value,
+	soleChild bool,
+	fn *view.ForNode,
+	prev []*mountedForRow,
+	next view.ForCursor,
+) []*mountedForRow {
+	return reconcileForWithRowsOwner(ctx, rt, parentOwner, nil, parent, endMarker, soleChild, fn, prev, next)
+}
+
+func reconcileForWithRowsOwner(
+	ctx context.Context,
+	rt *wasmRuntime,
+	parentOwner *rx.Owner,
+	rowsOwner **rx.Owner,
 	parent js.Value,
 	endMarker js.Value,
 	soleChild bool,
@@ -3313,7 +3698,7 @@ func reconcileFor(
 			fn.BeforeReorder()
 		}
 		if soleChild && fn.OnRowExit == nil {
-			bulkClearForRows(rt, parent, prev)
+			bulkClearForRows(rt, parent, prev, rowsOwner)
 		} else {
 			for _, r := range prev {
 				removeForRow(fn, r)
@@ -3330,7 +3715,8 @@ func reconcileFor(
 		if fn.BeforeReorder != nil {
 			fn.BeforeReorder()
 		}
-		created, postMount := batchCreateForRowsRange(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, next, 0, nextLen, nil, nil, true)
+		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
+		created, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nil, nil, true)
 		for _, pm := range postMount {
 			pm()
 		}
@@ -3361,7 +3747,8 @@ func reconcileFor(
 				out = make([]*mountedForRow, nextLen)
 				copy(out, prev)
 			}
-			_, postMount := batchCreateForRowsRange(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, next, oldLen, nextLen-oldLen, nil, out[oldLen:], true)
+			rowParent := ensureRowsOwner(parentOwner, rowsOwner)
+			_, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, oldLen, nextLen-oldLen, nil, out[oldLen:], true)
 			for _, pm := range postMount {
 				pm()
 			}
@@ -3485,7 +3872,13 @@ func reconcileFor(
 			if fn.BeforeReorder != nil {
 				fn.BeforeReorder()
 			}
-			removeForRow(fn, prev[idx])
+			if fn.OnRowExit == nil && rt.domBridge.enabled && queueRemoveForRow(rt, prev[idx]) {
+				if fn.AfterReorder != nil {
+					rt.flushDOMOps()
+				}
+			} else {
+				removeForRow(fn, prev[idx])
+			}
 			copy(prev[idx:], prev[idx+1:])
 			prev[len(prev)-1] = nil
 			if fn.AfterReorder != nil {
@@ -3513,18 +3906,25 @@ func reconcileFor(
 
 	// Fast Path 2b: Bulk Replace (0 overlapping keys).
 	if overlap == 0 && fn.OnRowExit == nil && fn.BeforeReorder == nil {
+		oldByKey = nil
 		if soleChild {
-			bulkClearForRows(rt, parent, prev)
+			bulkClearForRows(rt, parent, prev, rowsOwner)
 		} else {
+			hadGroup := rowsOwner != nil && *rowsOwner != nil
+			if hadGroup {
+				(*rowsOwner).Dispose()
+				*rowsOwner = nil
+			}
 			for _, r := range prev {
-				if r.owner != nil {
+				if !hadGroup && r.owner != nil {
 					r.owner.Dispose()
 				}
 				r.removeDOM()
 				r.releaseBatch(false)
 			}
 		}
-		created, postMount := batchCreateForRowsRange(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, next, 0, nextLen, nextKeys, nil, true)
+		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
+		created, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nextKeys, nil, true)
 		for _, pm := range postMount {
 			pm()
 		}
@@ -3595,7 +3995,8 @@ func reconcileFor(
 	if len(newIndices) > 0 {
 		sub := forCursorIndexed{base: next, indices: newIndices, keys: nextKeys}
 		var created []*mountedForRow
-		created, postMount = batchCreateForRowsRange(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, sub, 0, len(newIndices), nil, nil, false)
+		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
+		created, postMount = batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, sub, 0, len(newIndices), nil, nil, false)
 		for k, idx := range newIndices {
 			nextRows[idx] = created[k]
 		}
@@ -3648,7 +4049,11 @@ func queueRemoveForRow(rt *wasmRuntime, r *mountedForRow) bool {
 		if r.owner != nil {
 			r.owner.Dispose()
 		}
-		rt.domBridge.queueOpRaw(opRemoveEl, bid, int32(r.rootElemIdx))
+		cnt := r.elemEnd - r.rootElemIdx
+		if cnt < 1 {
+			cnt = 1
+		}
+		rt.domBridge.appendOpRecord(opRemoveEl, bid, r.rootElemIdx, cnt, 0)
 		r.rootEl = js.Undefined()
 		r.batch.refs--
 		if r.batch.refs <= 0 {
@@ -3760,6 +4165,7 @@ func batchCreateForRowsRange(
 		// Stream row-by-row: render and serialize each row immediately so temporary
 		// *view.ElementNode trees die right away instead of pinning N trees live in GC.
 		for i := 0; i < n; i++ {
+			st.captureStatic = i < 8
 			ro := &owners[i]
 			rCtx := rx.WithOwner(ctx, ro)
 			rNode := specs.Render(start+i, rCtx)
@@ -3780,12 +4186,12 @@ func batchCreateForRowsRange(
 			row.elemEnd = int32(st.elemCount)
 			out[i] = row
 		}
+		st.captureStatic = false
 
 		if allSingleElem {
 			htmlStr := b.unsafeString()
 			mountedOK := false
 			var frag js.Value
-
 			if rt.domBridge.enabled {
 				var targetParent, targetBefore js.Value
 				if commitToParent {
