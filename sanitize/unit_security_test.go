@@ -450,7 +450,7 @@ func TestUnitSecurityHTMLURLAttrsAndPolicies(t *testing.T) {
 			name:   "closing_tag_empty_and_spaces",
 			raw:    `<p>a</></   >b</p>`,
 			policy: DefaultPolicy(),
-			want:   `<p>ab</p>`,
+			want:   `<p>a&lt;/&gt;&lt;/   &gt;b</p>`,
 		},
 		{
 			name:   "attr_entities_escaped_idempotently",

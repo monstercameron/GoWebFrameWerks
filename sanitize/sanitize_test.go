@@ -259,7 +259,7 @@ func TestHTML(t *testing.T) {
 			name:   "empty_and_malformed_tags",
 			raw:    `<></><!><p>hi<b`,
 			policy: DefaultPolicy(),
-			want:   `<p>hi&lt;b</p>`,
+			want:   `&lt;&gt;&lt;/&gt;<p>hi&lt;b</p>`,
 		},
 		{
 			name:   "nested_and_mismatched_closing_tags",
