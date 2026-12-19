@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.15] - 2026-12-19
+
+### Fixed
+- **Fix (test only, GitHub #20):** `FuzzSrcsetAndSanitizeIdempotence` failed on `Srcset("#jAvAsCript:")` because its safety property searched the output for the substring `javascript:`. That input is a fragment-only reference with no scheme, the product output is safe and idempotent, and no product code changed. The property is now: every emitted candidate's scheme, extracted by the WHATWG rules, is empty or on the allowlist (http, https, mailto, tel), plus exact `Srcset` idempotence. Regression tables cover fragment, query, path and hyphenated-scheme neighbours (`sanitize/bugfix_issue20_srcset_test.go`).
+- **Correction to earlier entries:** the v1.5.2 CHANGELOG and DEVLOG lines that describe this fuzz failure as pre-existing and not fixed are superseded by this entry; the failure was a test-property defect, not a product defect, and is fixed here. The published entries are left as written.
+- **Fuzz runs:** main target 60 s (29.1M execs), four other targets 20 s each, no crashers. Coverage of sanitize was 98.2% before the branch and 98.4% measured on the merged tree.
+
 ## [1.5.14] - 2026-12-19
 
 ### Fixed
