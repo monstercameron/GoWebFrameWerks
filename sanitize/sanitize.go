@@ -420,6 +420,18 @@ func HTML(raw string, policy Policy) SafeHTML {
 			continue
 		}
 
+		// Why: HTML5 tokenizer (§13.2.5.6) only opens markup for '<' followed by
+		// an ASCII letter, '/'+letter, '!' or '?'. Any other '<' is literal text
+		// and must be escaped so the text around it survives; treating it as a
+		// tag start swallowed text up to the next '>' and invented elements.
+		if !isMarkupStart(raw, i) {
+			if skipTag == "" {
+				out.WriteString("&lt;")
+			}
+			i++
+			continue
+		}
+
 		// Comment <!-- ... -->: always strip.
 		if strings.HasPrefix(raw[i:], "<!--") {
 			end := strings.Index(raw[i+4:], "-->")
@@ -791,6 +803,27 @@ func stripASCIIControls(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// isMarkupStart reports whether the '<' at s[i] opens markup under the HTML5
+// tokenizer rules: a start tag, an end tag ('/' immediately followed by a
+// letter), a comment or doctype ('!'), or a bogus comment ('?').
+func isMarkupStart(s string, i int) bool {
+	if i+1 >= len(s) {
+		return false
+	}
+	c := s[i+1]
+	switch {
+	case isASCIILetter(c), c == '!', c == '?':
+		return true
+	case c == '/':
+		return i+2 < len(s) && isASCIILetter(s[i+2])
+	}
+	return false
+}
+
+func isASCIILetter(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 func isASCIIAlphaNum(c byte) bool {

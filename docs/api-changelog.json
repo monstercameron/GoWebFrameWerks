@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.0",
+  "currentVersion": "1.5.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -1379,6 +1379,16 @@
           "summary": "Binds FieldRules to a numeric field of any integer or float type, including defined types such as type Age int that Field cannot recognise; rejects out-of-range input."
         }
       ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.1",
+      "date": "2026-12-18",
+      "summary": "sanitize: a '<' opens markup only when followed by an ASCII letter, '/' plus a letter, '!' or '?'; any other '<' is emitted as &lt; and following text is processed normally. No exported API change.",
+      "added": [],
       "deprecated": [],
       "renamed": [],
       "breaking": [],

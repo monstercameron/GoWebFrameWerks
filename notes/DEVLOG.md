@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.1 — sanitize.HTML Treats a Literal '<' as Text (GitHub #20 UI-02) (`2026-12-18`)
+
+- **Fix (`sanitize/sanitize.go`, GitHub #20 UI-02):** `sanitize.HTML` treated every `<` as the start of a tag: text such as `1 < 2` or `x <3 y > z` lost everything up to the next `>` and could swallow a following end tag (`<p>1 < 2</p><p>next</p>` nested the paragraphs). A `<` now opens markup only when followed by an ASCII letter, `/` plus a letter, `!` or `?` (the HTML tokenizer rule); any other `<` is emitted as `&lt;` and the text after it is processed normally.
+- **Safety evidence (owner's runs):** a 34-row regression table (`sanitize/bugfix_issue20_literal_lt_test.go`, 21 rows failed before), 22 hostile inputs all safe and idempotent (for example `<3<img src=x onerror=alert(1)>` -> `&lt;3<img src="x">`, `<<a href=javascript:alert(1)>x</a>` -> `&lt;<a href="about:blank">x</a>`), eight sanitize fuzz targets 15 s each clean, coverage 98.2%.
+- **Behaviour notes:** `<b then c>` is still a `b` element (a browser parses it that way); `</>` and `</   >` now appear as escaped text where a browser would drop them (both safe); two existing test expectations that encoded the old behaviour were updated (`sanitize/sanitize_test.go`, `sanitize/unit_security_test.go`).
+- **Pre-existing, not fixed, tracked on issue #20:** fuzz target `FuzzSrcsetAndSanitizeIdempotence` fails on `Srcset("#jAvAsCript:")` on the published code too; the input is a harmless fragment and the fuzz check is over-strict. Still open on #20: UI-11 (class hash is 48-bit, docs say 64-bit), UI-12 (`css/tw` package-level caches).
+
+---
+
 ## v1.5.0 — validate.NumberField and Typed-Form Correctness Fixes (GitHub #19) (`2026-12-18`)
 
 - **Added `validate.NumberField[T any, N Ordered](name string, get func(T) N, rules ...FieldRule[N]) Rule[T]` (`validate/validate.go`, GitHub #19 UI-15):** covers DEFINED numeric types (`type Age int`), which plain `Field` cannot detect without reflection. Parsing uses the `Ordered` constraint and needs no reflect; input that does not fit the type is rejected, not truncated.
