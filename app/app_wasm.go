@@ -1106,12 +1106,107 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	if a.onMount != nil {
 		a.onMount(rootCtx)
 	}
+	if devhook.Enabled {
+		scheduleUnmountedIslandCheck(rt, rootOwner, mountEl)
+	}
 
 	select {
 	case <-rt.shutdownCh:
 		return nil
 	case <-ctx.Done():
 		return nil
+	}
+}
+
+func scheduleUnmountedIslandCheck(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
+	if rt == nil || rt.js == nil || jsNil(mountEl) || jsNil(rt.js.win) {
+		return
+	}
+	if !hasUnmountedIslandEl(mountEl) {
+		return
+	}
+	setTimeout := rt.js.win.Get("setTimeout")
+	if setTimeout.Type() != js.TypeFunction {
+		return
+	}
+	var (
+		done      atomic.Bool
+		timerID   js.Value
+		cb        js.Func
+		releaseMu sync.Mutex
+		released  bool
+	)
+	release := func() {
+		releaseMu.Lock()
+		defer releaseMu.Unlock()
+		if released {
+			return
+		}
+		released = true
+		cb.Release()
+	}
+	cb = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		defer release()
+		if done.Swap(true) || (rootOwner != nil && rootOwner.Disposed()) {
+			return nil
+		}
+		reportUnmountedIslands(rt.js.global, rootOwner, mountEl)
+		return nil
+	})
+	timerID = rt.js.win.Call("setTimeout", cb, 0)
+	if rootOwner != nil {
+		rootOwner.OnCleanup(func() {
+			if !done.Swap(true) {
+				if clearFn := rt.js.win.Get("clearTimeout"); clearFn.Type() == js.TypeFunction && !jsNil(timerID) {
+					rt.js.win.Call("clearTimeout", timerID)
+				}
+				release()
+			}
+		})
+	}
+}
+
+func hasUnmountedIslandEl(root js.Value) bool {
+	if jsNil(root) {
+		return false
+	}
+	qsa := root.Get("querySelectorAll")
+	if qsa.Type() != js.TypeFunction {
+		return false
+	}
+	list := root.Call("querySelectorAll", "["+IslandAttrName+"]")
+	if jsNil(list) {
+		return false
+	}
+	n := islandJSInt(list.Get("length"))
+	for i := 0; i < n; i++ {
+		el := list.Index(i)
+		if !jsNil(el) && !el.Get("__fwIslandMounted").Truthy() {
+			return true
+		}
+	}
+	return false
+}
+
+func reportUnmountedIslands(g js.Value, owner *rx.Owner, root js.Value) {
+	if jsNil(root) {
+		return
+	}
+	list := root.Call("querySelectorAll", "["+IslandAttrName+"]")
+	if jsNil(list) {
+		return
+	}
+	n := islandJSInt(list.Get("length"))
+	for i := 0; i < n; i++ {
+		el := list.Index(i)
+		if jsNil(el) || el.Get("__fwIslandMounted").Truthy() {
+			continue
+		}
+		name := islandJSString(el.Call("getAttribute", IslandAttrName))
+		emitIslandDiagnostic(g, owner, errcode.AppInvalidConfig,
+			`island "`+name+`" did not mount after app.Mount: app.Mount blocks until shutdown, so call app.MountIslands before app.Mount or inside app.WithOnMount`,
+			nil,
+		)
 	}
 }
 
@@ -1158,6 +1253,22 @@ func currentWindowURL(win js.Value, hashMode bool) string {
 }
 
 func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
+	if rt != nil && rt.js != nil {
+		// Match server asset precedence (app/server_native.go): when the client
+		// was loaded from a content-hashed app.<hash>.wasm bundle via
+		// app.WithAssets / fw-manifest.json, the loaded Wasm URL's hash is the
+		// authoritative build ID embedded in __fw_boot. Checking it before
+		// explicit WithBuildHash avoids false HydrateVersionSkew when an app
+		// configures both WithBuildHash and WithAssets, while still detecting
+		// real rolling-deploy skew when a stale app.<old>.wasm runs against a
+		// newer __fw_boot.
+		if h := readLoaderWasmURLHash(rt.js.win); h != "" && h != "dev" {
+			return h
+		}
+		if h := readLoaderWasmURLHash(rt.js.global); h != "" && h != "dev" {
+			return h
+		}
+	}
 	if explicit != "" && explicit != "dev" {
 		return explicit
 	}
@@ -1187,6 +1298,21 @@ func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
 		}
 	}
 	return ""
+}
+
+func readLoaderWasmURLHash(scope js.Value) string {
+	if jsNil(scope) {
+		return ""
+	}
+	loader := scope.Get("__FW_LOADER__")
+	if jsNil(loader) || loader.Type() != js.TypeObject {
+		return ""
+	}
+	u := loader.Get("wasmURL")
+	if u.Type() != js.TypeString {
+		return ""
+	}
+	return extractWasmBuildHash(strings.TrimSpace(u.String()))
 }
 
 func readLoaderBuildHash(scope js.Value) string {
@@ -1225,5 +1351,7 @@ func extractWasmBuildHash(href string) string {
 	if !strings.HasPrefix(href, prefix) || !strings.HasSuffix(href, suffix) {
 		return ""
 	}
-	return href[len(prefix) : len(href)-len(suffix)]
+	hash := href[len(prefix) : len(href)-len(suffix)]
+	hash = strings.TrimSuffix(hash, ".simd")
+	return hash
 }

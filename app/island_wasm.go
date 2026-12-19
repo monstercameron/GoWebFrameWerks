@@ -9,6 +9,7 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -97,15 +98,22 @@ func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 	attemptedLoad := 0
 	succeededLoad := 0
 	scheduledLazy := 0
+	var matchedNames map[string]struct{}
+	if devhook.Enabled {
+		matchedNames = make(map[string]struct{}, n)
+	}
 	for i := 0; i < n; i++ {
 		el := list.Index(i)
 		if el.IsUndefined() || el.IsNull() {
 			continue
 		}
+		name := islandJSString(el.Call("getAttribute", IslandAttrName))
 		if el.Get("__fwIslandMounted").Truthy() {
+			if devhook.Enabled && name != "" {
+				matchedNames[name] = struct{}{}
+			}
 			continue
 		}
-		name := islandJSString(el.Call("getAttribute", IslandAttrName))
 		if !IsValidIslandName(name) {
 			emitIslandDiagnostic(g, managerOwner, errcode.AppInvalidConfig,
 				`invalid data-fw-island name "`+name+`"`, nil)
@@ -116,6 +124,9 @@ func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 			emitIslandDiagnostic(g, managerOwner, errcode.AppInvalidConfig,
 				`unregistered island "`+name+`": register it on the IslandRegistry passed to app.MountIslands`, nil)
 			continue
+		}
+		if devhook.Enabled {
+			matchedNames[name] = struct{}{}
 		}
 		el.Set("__fwIslandMounted", true)
 		islandEl := el
@@ -166,11 +177,38 @@ func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 		}
 	}
 
+	if devhook.Enabled {
+		for _, regName := range reg.Names() {
+			if _, ok := matchedNames[regName]; !ok {
+				emitIslandDevWarn(g, errcode.AppInvalidConfig,
+					`registered island "`+regName+`" did not mount: no matching [data-fw-island="`+regName+`"] element in document`)
+			}
+		}
+	}
+
 	if !disposed.Load() && !managerOwner.Disposed() && (attemptedLoad == 0 || succeededLoad > 0 || scheduledLazy > 0) {
 		acquireWasmReady(win, managerOwner)
 	}
 
 	return dispose
+}
+
+func emitIslandDevWarn(g js.Value, code errcode.Code, msg string) {
+	if g.IsUndefined() || g.IsNull() {
+		return
+	}
+	cons := g.Get("console")
+	if cons.IsUndefined() || cons.IsNull() {
+		return
+	}
+	err := errcode.New(code, msg, nil)
+	if warnFn := cons.Get("warn"); warnFn.Type() == js.TypeFunction {
+		cons.Call("warn", err.Error())
+		return
+	}
+	if errFn := cons.Get("error"); errFn.Type() == js.TypeFunction {
+		cons.Call("error", err.Error())
+	}
 }
 
 func emitIslandDiagnostic(g js.Value, owner *rx.Owner, code errcode.Code, msg string, cause error) {
@@ -211,7 +249,10 @@ func hydrateIslandElement(
 		return false
 	}
 	if node == nil {
-		return true
+		emitIslandDiagnostic(g, islandOwner, errcode.AppInvalidConfig,
+			`registered island "`+name+`" returned nil node and did not mount`, nil)
+		islandOwner.Dispose()
+		return false
 	}
 
 	rxinternal.BeginMount(rt.rxRT)

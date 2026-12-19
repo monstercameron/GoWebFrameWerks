@@ -44,6 +44,7 @@ type fakeBrowserEnv struct {
 	readyAtEvent    bool
 	hotswapAtEvent  bool
 	consoleErrors   []string
+	consoleWarns    []string
 	funcs           []js.Func
 	prevWin         js.Value
 	prevDoc         js.Value
@@ -72,6 +73,16 @@ func installFakeBrowserDOM(t *testing.T) *fakeBrowserEnv {
 		}
 		env.mu.Lock()
 		env.consoleErrors = append(env.consoleErrors, strings.Join(parts, " "))
+		env.mu.Unlock()
+		return nil
+	}))
+	cons.Set("warn", env.trackFunc(func(_ js.Value, args []js.Value) any {
+		var parts []string
+		for _, a := range args {
+			parts = append(parts, jsString(a))
+		}
+		env.mu.Lock()
+		env.consoleWarns = append(env.consoleWarns, strings.Join(parts, " "))
 		env.mu.Unlock()
 		return nil
 	}))
@@ -327,6 +338,12 @@ func (e *fakeBrowserEnv) consoleErrorList() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]string(nil), e.consoleErrors...)
+}
+
+func (e *fakeBrowserEnv) consoleWarnList() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.consoleWarns...)
 }
 
 func (e *fakeBrowserEnv) readyState() bool {
@@ -1469,6 +1486,231 @@ func TestWasmMountIslandsDiagnosticsAndTriggersWhenDocComplete(t *testing.T) {
 		env.dispatchClick(incBtn)
 		if incClicks != 1 {
 			t.Fatalf("incClicks = %d, want 1", incClicks)
+		}
+	})
+}
+
+func TestWasmEffectiveClientBuildHashAndMountBeforeIslands(t *testing.T) {
+	t.Run("extractWasmBuildHash_handles_scalar_and_simd", func(t *testing.T) {
+		cases := []struct {
+			href string
+			want string
+		}{
+			{href: "/_fw/assets/app.1aa3ebc1ed1f.wasm", want: "1aa3ebc1ed1f"},
+			{href: "/_fw/assets/app.deadbeef0123.simd.wasm?v=1", want: "deadbeef0123"},
+			{href: "/_fw/assets/app.wasm", want: ""},
+			{href: "", want: ""},
+		}
+		for _, tc := range cases {
+			if got := extractWasmBuildHash(tc.href); got != tc.want {
+				t.Errorf("extractWasmBuildHash(%q) = %q, want %q", tc.href, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("manifest_wasm_hash_avoids_false_skew_and_preserves_mounted_island", func(t *testing.T) {
+		for _, wrapStatic := range []bool{true, false} {
+			name := "without_static_child"
+			if wrapStatic {
+				name = "with_static_child"
+			}
+			t.Run(name, func(t *testing.T) {
+				env := installFakeBrowserDOM(t)
+				objCtor := js.Global().Get("Object")
+				loader := objCtor.New()
+				loader.Set("wasmURL", "/_fw/assets/app.1aa3ebc1ed1f.wasm")
+				loader.Set("buildHash", "1aa3ebc1ed1f")
+				env.win.Set("__FW_LOADER__", loader)
+
+				bootScript := env.newNode(1, "script", "").setAttr("id", "__fw_boot")
+				bootScript.appendChild(env.newNode(3, "", `{"v":1,"build":"1aa3ebc1ed1f","route":{"pattern":"/","path":"/","status":200}}`))
+				env.body.appendChild(bootScript)
+
+				rootEl := env.newNode(1, "div", "").setAttr("id", "app").setAttr("data-fw-root", "app")
+				shell := env.newNode(1, "div", "")
+				outerBtn := env.newNode(1, "button", "").setAttr("id", "outer-btn").setAttr("data-fw", "0")
+				outerBtn.appendChild(env.newNode(3, "", "Outer"))
+				shell.appendChild(outerBtn)
+
+				islandEl := env.newNode(1, "div", "").
+					setAttr(IslandAttrName, "cart-counter").
+					setAttr(IslandAttrTrigger, string(IslandLoad)).
+					setAttr(IslandAttrProps, "initial=0")
+				ph := env.newNode(1, "div", "")
+				if wrapStatic {
+					ph.setAttr("data-fw-static", "1")
+				}
+				ph.appendChild(env.newNode(3, "", "Cart:0"))
+				islandEl.appendChild(ph)
+				shell.appendChild(islandEl)
+				rootEl.appendChild(shell)
+				env.body.appendChild(rootEl)
+
+				var outerClicks, cartClicks int
+				reg := NewIslandRegistry()
+				reg.Register("cart-counter", func(_ context.Context, _ string) h.Node {
+					return h.Div(
+						h.Button(h.ID("cart-add"), h.Click(func() { cartClicks++ }), h.T("+")),
+					)
+				})
+
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+
+				// Mount islands before Mount (valid non-blocking call order).
+				disposeIslands := MountIslands(ctx, reg)
+				defer disposeIslands()
+
+				mux := router.New()
+				mux.Handle("/", func(_ context.Context, _ *router.Context) h.Node {
+					placeholder := h.Div(h.T("Cart:0"))
+					if wrapStatic {
+						placeholder = h.Static(placeholder)
+					}
+					return h.Div(
+						h.Button(h.ID("outer-btn"), h.Click(func() { outerClicks++ }), h.T("Outer")),
+						Island("cart-counter", IslandLoad, "initial=0", placeholder),
+					)
+				})
+
+				var gotSkewErr error
+				mountedCh := make(chan struct{})
+				a := New(
+					mux,
+					WithBuildHash("ex14-islands-auto-v1"),
+					WithOnError(func(_ context.Context, err error) {
+						gotSkewErr = err
+					}),
+					WithOnMount(func(_ context.Context) {
+						close(mountedCh)
+					}),
+				)
+
+				errCh := make(chan error, 1)
+				go func() {
+					errCh <- a.MountContext(ctx, "#app")
+				}()
+				<-mountedCh
+
+				if gotSkewErr != nil {
+					t.Fatalf("unexpected version skew / mount error: %v", gotSkewErr)
+				}
+				if !islandEl.jsVal.Get("__fwIslandMounted").Truthy() {
+					t.Fatal("island element was wiped or unmounted during app.Mount hydration")
+				}
+				cartBtn := env.findFirst(func(n *fakeDOMNode) bool { return n.attrs["id"] == "cart-add" })
+				if cartBtn == nil {
+					t.Fatal("cart-add button missing after app.Mount hydration")
+				}
+				env.dispatchClick(cartBtn)
+				env.dispatchClick(outerBtn)
+				if cartClicks != 1 || outerClicks != 1 {
+					t.Fatalf("clicks = (cart=%d, outer=%d), want (1, 1)", cartClicks, outerClicks)
+				}
+
+				cancel()
+				if err := <-errCh; err != nil {
+					t.Fatalf("MountContext returned %v, want nil", err)
+				}
+			})
+		}
+	})
+
+	t.Run("real_rolling_deploy_skew_still_detected", func(t *testing.T) {
+		env := installFakeBrowserDOM(t)
+		objCtor := js.Global().Get("Object")
+		loader := objCtor.New()
+		loader.Set("wasmURL", "/_fw/assets/app.oldhash1234.wasm")
+		env.win.Set("__FW_LOADER__", loader)
+
+		bootScript := env.newNode(1, "script", "").setAttr("id", "__fw_boot")
+		bootScript.appendChild(env.newNode(3, "", `{"v":1,"build":"newhash5678","route":{"pattern":"/","path":"/","status":200}}`))
+		env.body.appendChild(bootScript)
+
+		rootEl := env.newNode(1, "div", "").setAttr("id", "app").setAttr("data-fw-root", "app")
+		env.body.appendChild(rootEl)
+
+		var gotErr error
+		mountedCh := make(chan struct{})
+		mux := router.New()
+		mux.Handle("/", func(_ context.Context, _ *router.Context) h.Node { return h.Div(h.T("ok")) })
+		a := New(
+			mux,
+			WithBuildHash("newhash5678"),
+			WithOnError(func(_ context.Context, err error) { gotErr = err }),
+			WithOnMount(func(_ context.Context) { close(mountedCh) }),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() { errCh <- a.MountContext(ctx, "#app") }()
+		<-mountedCh
+		cancel()
+		<-errCh
+
+		if gotErr == nil || !strings.Contains(gotErr.Error(), "FW-HYDRATE-VERSION-SKEW") {
+			t.Fatalf("skew error = %v, want FW-HYDRATE-VERSION-SKEW", gotErr)
+		}
+	})
+}
+
+func TestWasmIslandNilReturnAndUnmountedAfterMountDiagnostics(t *testing.T) {
+	t.Run("registered_island_returning_nil_emits_coded_diagnostic", func(t *testing.T) {
+		env := installFakeBrowserDOM(t)
+		islandEl := env.newNode(1, "div", "").
+			setAttr(IslandAttrName, "empty-island").
+			setAttr(IslandAttrTrigger, string(IslandLoad))
+		env.body.appendChild(islandEl)
+
+		reg := NewIslandRegistry()
+		reg.Register("empty-island", func(_ context.Context, _ string) h.Node { return nil })
+
+		dispose := MountIslands(context.Background(), reg)
+		defer dispose()
+
+		if islandEl.jsVal.Get("__fwIslandMounted").Truthy() {
+			t.Fatal("nil-returning island unexpectedly left __fwIslandMounted = true")
+		}
+		if env.readyState() {
+			t.Fatal("window.__FW_WASM_READY__ = true when only immediate island returned nil, want false")
+		}
+		errs := strings.Join(env.consoleErrorList(), "\n")
+		if !strings.Contains(errs, "FW-APP-INVALID-CONFIG") || !strings.Contains(errs, "empty-island") {
+			t.Errorf("console errors = %q, want FW-APP-INVALID-CONFIG for empty-island", errs)
+		}
+	})
+
+	t.Run("unmounted_island_after_mount_reports_coded_diagnostic", func(t *testing.T) {
+		env := installFakeBrowserDOM(t)
+		rootEl := env.newNode(1, "div", "").setAttr("id", "app")
+		islandEl := env.newNode(1, "div", "").
+			setAttr(IslandAttrName, "cart-counter").
+			setAttr(IslandAttrTrigger, string(IslandLoad))
+		rootEl.appendChild(islandEl)
+		env.body.appendChild(rootEl)
+
+		var pendingCB js.Value
+		env.win.Set("setTimeout", env.trackFunc(func(_ js.Value, args []js.Value) any {
+			if len(args) > 0 {
+				pendingCB = args[0]
+			}
+			return 1
+		}))
+		env.win.Set("clearTimeout", env.trackFunc(func(_ js.Value, _ []js.Value) any { return nil }))
+
+		_, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
+		rt := newWasmRuntime(nil, owner)
+
+		scheduleUnmountedIslandCheck(rt, owner, rootEl.jsVal)
+		if pendingCB.Type() != js.TypeFunction {
+			t.Fatal("scheduleUnmountedIslandCheck did not schedule timer for unmounted island")
+		}
+		pendingCB.Invoke()
+
+		errs := strings.Join(env.consoleErrorList(), "\n")
+		if !strings.Contains(errs, "FW-APP-INVALID-CONFIG") || !strings.Contains(errs, "cart-counter") {
+			t.Errorf("console errors = %q, want FW-APP-INVALID-CONFIG mentioning cart-counter", errs)
 		}
 	})
 }
