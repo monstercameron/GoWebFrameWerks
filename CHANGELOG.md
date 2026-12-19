@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.26] - 2026-12-19
+
+### Changed
+- Oversized files outside the production client build are split by responsibility: `devtools` and `internal/devhook` (dev builds only), `rpc/grpcws`, `web/media` and `web/storage/idb/sync`. Declarations are moved unchanged (846 top-level declarations compared before and after); client Wasm is the same size (#24).
+
+No behaviour or exported API change.
+
 ## [1.6.25] - 2026-12-19
 
 ### Changed

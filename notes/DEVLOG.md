@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.26 — The Rest of the Free Splits (`2026-12-19`)
+
+- **Ten more files, zero client bytes.** Dev-only and unlinked packages split cleanly; every other file over 800 lines is now compiled into the site, where each new file costs line-table bytes.
+
+---
+
 ## v1.6.25 — Splitting Where It Is Free (`2026-12-19`)
 
 - **Server code splits at no client cost.** Eight native-only or unlinked files became 41; the site Wasm stayed at exactly 12,578,257 bytes, which is the check that none of them reaches the client.
