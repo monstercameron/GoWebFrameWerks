@@ -269,9 +269,11 @@ func (e *Env) dispose() {
 // environment and verifies zero leaked owners, frame subscribers, or goroutines
 // (including pprof.Lookup("goroutineleak") when enabled).
 func (e *Env) AssertNoLeaks() {
-	e.t.Helper()
 	if e == nil {
 		return
+	}
+	if e.t != nil {
+		e.t.Helper()
 	}
 
 	e.disposeResources()
