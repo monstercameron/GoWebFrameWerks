@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.11",
+  "currentVersion": "1.5.12",
   "versions": [
     {
       "version": "1.0.0",
@@ -1488,6 +1488,16 @@
       "version": "1.5.11",
       "date": "2026-12-18",
       "summary": "h: on the client, DeferOnViewport and DeferOnIdle callbacks now report a panic through the same boundary as Options.Load instead of swallowing it. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.12",
+      "date": "2026-12-18",
+      "summary": "app: the client head manager now looks up existing meta tags only among framework-managed nodes, so a hand-written meta in the HTML shell is never overwritten. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

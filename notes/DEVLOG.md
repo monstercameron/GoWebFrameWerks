@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.12 — Client Head Manager Leaves Shell Meta Tags Alone (GitHub #21 APP-04, APP-10) (`2026-12-18`)
+
+- **Fix (`app/app_wasm.go`, GitHub #21 APP-04, one part):** the client head manager looked up an existing `<meta>` by name or property anywhere in the document, so it adopted a hand-written meta in the application's HTML shell (for example `<meta name="description" content="...">`) and overwrote its content on every page, whereas SSR leaves the shell meta alone and emits its own managed one. The lookup is now scoped to framework-managed nodes (`[data-fw-head]`), so the shell meta is never touched, on navigation and on hydrate.
+- **APP-10 (test only, not reproducible):** the boot-JSON marshal error that the server ignores cannot occur with the current inputs (loader values are pre-encoded by the router's codec, resources are validated JSON, flags are booleans). A new test (`app/bugfix_issue21_bootjson_native_test.go`) pins that `__fw_boot` stays valid JSON for a loader value that cannot encode.
+- **Tests:** three subtests in `app/bugfix_issue21_metascope_wasm_test.go` and the boot-JSON test fail on the old code or pin the invariant; size about +163 B raw on Go 1.25.0 for this change.
+- **Testing-process fix:** the local browser smoke gate now forces a client rebuild (`FW_REBUILD=1 node examples/smoke.mjs`). Each example server reuses a git-ignored `examples/<name>/dist` bundle while the example's own sources are unchanged (`isDistFresh` ignores framework packages), so earlier local smoke runs in long-lived checkouts exercised a stale client; CI end-to-end jobs build fresh and passed on v1.5.9.
+- **Still open on #21, not claimed here:** the rest of APP-04 (after a client navigation to a page with no title the previous title stays, which needs the server to send the shell's default title and awaits an owner decision; `head.Preload`, `head.Alternate` and `head.JSONLD` are not applied on the client after navigation, with implementations measured at about 1.7 KB, 2.7 KB and 2.7 KB raw and not taken), APP-02, APP-05 and APP-11.
+
+---
+
 ## v1.5.11 — h.Defer Viewport and Idle Callback Panics Are Reported (GitHub #28 UI-14) (`2026-12-18`)
 
 - **Fix (`h/defer.go`, `h/defer_wasm.go`, GitHub #28 UI-14):** on the client, `h.Defer` viewport (`DeferOnViewport`) and idle (`DeferOnIdle`) callbacks ran user code under a bare `recover()` that swallowed the panic, so a failing deferred section failed silently. Both callbacks now run through `runDeferLoad`, the single panic boundary added for `Options.Load` in v1.5.2; a panic becomes a coded `FW-CONC-PANIC` error and is reported to the `rx.Owner` of the Defer's context (`owner.ReportError`), which routes it to the nearest error boundary or runtime error hook. `Options.Load` behaviour is unchanged except for the message text, now "panic in h.Defer callback" (was "panic in h.Defer Options.Load").
