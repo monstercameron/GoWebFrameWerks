@@ -995,9 +995,12 @@ func TestEventBubblingAcrossElementRemoval(t *testing.T) {
 		if dom.ByTestID("remove-btn").Exists() || dom.ByTestID("inner-wrap").Exists() {
 			t.Fatal("expected child and inner-wrap to be unmounted during click")
 		}
+		// inner-wrap's owner (the h.If branch) was disposed by the child's
+		// handler, so its handler is skipped: app/events_wasm.go dispatchOnSlot
+		// finds no slot and invokeEntry returns on a disposed owner.
 		got := strings.Join(order, ">")
-		if got != "child>inner-wrap>outer" {
-			t.Fatalf("bubbling order = %q, want %q", got, "child>inner-wrap>outer")
+		if got != "child>outer" {
+			t.Fatalf("bubbling order = %q, want %q", got, "child>outer")
 		}
 	})
 
