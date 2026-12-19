@@ -12,7 +12,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/web/intl"
 )
 
-var bundleKey = rx.NewKey[*Bundle]()
+type bundleContextKey struct{}
 
 // Arg represents a named interpolation parameter for message templates.
 type Arg struct {
@@ -246,7 +246,10 @@ func (b *Bundle) AddCatalog(locale string, cat Catalog) {
 
 // WithBundle binds b onto ctx so translation helpers can resolve messages.
 func WithBundle(ctx context.Context, b *Bundle) context.Context {
-	return rx.Provide(ctx, bundleKey, b)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, bundleContextKey{}, b)
 }
 
 // BundleFromContext returns the Bundle bound on ctx, if any.
@@ -254,7 +257,7 @@ func BundleFromContext(ctx context.Context) (*Bundle, bool) {
 	if ctx == nil {
 		return nil, false
 	}
-	b, ok := rx.Use(ctx, bundleKey)
+	b, ok := ctx.Value(bundleContextKey{}).(*Bundle)
 	return b, ok && b != nil
 }
 

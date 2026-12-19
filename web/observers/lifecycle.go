@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/pagelife"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -34,6 +35,10 @@ type LifecycleHooks struct {
 
 var defaultLifecycleHooks = NewLifecycleHooks()
 
+func init() {
+	pagelife.SetDefaultRegistrar(defaultLifecycleHooks)
+}
+
 // NewLifecycleHooks creates an isolated LifecycleHooks controller.
 func NewLifecycleHooks() *LifecycleHooks {
 	return &LifecycleHooks{}
@@ -44,7 +49,11 @@ func WithLifecycleHooks(ctx context.Context, h *LifecycleHooks) context.Context 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, lifecycleHooksCtxKey{}, h)
+	ctx = context.WithValue(ctx, lifecycleHooksCtxKey{}, h)
+	if h != nil {
+		ctx = pagelife.WithRegistrar(ctx, h)
+	}
+	return ctx
 }
 
 func explicitLifecycleHooks(ctx context.Context) (*LifecycleHooks, bool) {
@@ -73,6 +82,16 @@ func lifecycleScopeClosed(ctx context.Context) bool {
 		return true
 	}
 	return false
+}
+
+// AddPageHide implements internal/pagelife.Registrar.
+func (h *LifecycleHooks) AddPageHide(ctx context.Context, fn func()) {
+	h.addPageHide(ctx, fn)
+}
+
+// AddBeforeUnload implements internal/pagelife.Registrar.
+func (h *LifecycleHooks) AddBeforeUnload(ctx context.Context, fn func() (prompt bool)) {
+	h.addBeforeUnload(ctx, fn)
 }
 
 func (h *LifecycleHooks) addPageHide(ctx context.Context, fn func()) {

@@ -2,7 +2,6 @@ package router
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,10 +14,13 @@ import (
 
 const defaultHandoffKeyPrefix = "fw:handoff:"
 
-var (
-	handoffStoreKey    = rx.NewKey[HandoffStore]()
-	errEmptyHandoffKey = errors.New("router: handoff key must not be empty")
-)
+type routerConstError string
+
+func (e routerConstError) Error() string { return string(e) }
+
+type handoffStoreContextKey struct{}
+
+const errEmptyHandoffKey routerConstError = "router: handoff key must not be empty"
 
 // HandoffStore persists short-lived cross-binary session handoff payloads
 // across full-document lazy binary transitions.
@@ -70,12 +72,14 @@ func WithHandoffStore(ctx context.Context, store HandoffStore) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return rx.Provide(ctx, handoffStoreKey, store)
+	return context.WithValue(ctx, handoffStoreContextKey{}, store)
 }
 
 func resolveHandoffStore(ctx context.Context) HandoffStore {
-	if store, ok := rx.Use(ctx, handoffStoreKey); ok && store != nil {
-		return store
+	if ctx != nil {
+		if store, ok := ctx.Value(handoffStoreContextKey{}).(HandoffStore); ok && store != nil {
+			return store
+		}
 	}
 	return defaultHandoffStore()
 }

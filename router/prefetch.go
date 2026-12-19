@@ -10,13 +10,29 @@ import (
 
 const maxPrefetchCacheEntries = 32
 
+type prefetchState struct {
+	inFlight map[string]struct{}
+	cache    map[string]any
+	order    []string
+}
+
+func (r *muxRoot) ensurePrefetchStateLocked() *prefetchState {
+	if ps, ok := r.prefetch.(*prefetchState); ok && ps != nil {
+		return ps
+	}
+	ps := &prefetchState{}
+	r.prefetch = ps
+	return ps
+}
+
 // WithPrefetch attaches an explicit prefetch hook to a route. When Prefetch(ctx, path)
 // matches the route (and all route guards allow access), fn is invoked once per
 // in-flight path to warm data or caches ahead of navigation.
 func WithPrefetch(fn func(ctx context.Context, rc *Context) error) RouteOption {
 	return routeOptionFn(func(c *routeConfig) {
 		if fn != nil {
-			c.prefetchHooks = append(c.prefetchHooks, fn)
+			ec := ensureRouteExtCfg(c)
+			ec.prefetchHooks = append(ec.prefetchHooks, fn)
 		}
 	})
 }
@@ -26,7 +42,8 @@ func WithPrefetch(fn func(ctx context.Context, rc *Context) error) RouteOption {
 func WithPrefetchBinary(wasmURL string) RouteOption {
 	return routeOptionFn(func(c *routeConfig) {
 		if wasmURL != "" {
-			c.prefetchBinary = wasmURL
+			ec := ensureRouteExtCfg(c)
+			ec.prefetchBinary = wasmURL
 		}
 	})
 }
@@ -38,7 +55,8 @@ func WithPrefetchBinary(wasmURL string) RouteOption {
 func WithPrefetchLoader[T any](loader func(context.Context, *Context) (T, error)) RouteOption {
 	return routeOptionFn(func(c *routeConfig) {
 		if loader != nil {
-			c.prefetchLoader = func(ctx context.Context, rc *Context) (any, error) {
+			ec := ensureRouteExtCfg(c)
+			ec.prefetchLoader = func(ctx context.Context, rc *Context) (any, error) {
 				return loader(ctx, rc)
 			}
 		}
@@ -59,9 +77,13 @@ func (r *muxRoot) hasPrefetchCached(key string) bool {
 		return false
 	}
 	r.prefetchMu.Lock()
-	_, ok := r.prefetchCache[key]
+	ps, ok := r.prefetch.(*prefetchState)
+	var found bool
+	if ok && ps != nil {
+		_, found = ps.cache[key]
+	}
 	r.prefetchMu.Unlock()
-	return ok
+	return found
 }
 
 func (r *muxRoot) putPrefetch(key string, val any) {
@@ -70,18 +92,19 @@ func (r *muxRoot) putPrefetch(key string, val any) {
 	}
 	r.prefetchMu.Lock()
 	defer r.prefetchMu.Unlock()
-	if r.prefetchCache == nil {
-		r.prefetchCache = make(map[string]any, 8)
+	ps := r.ensurePrefetchStateLocked()
+	if ps.cache == nil {
+		ps.cache = make(map[string]any, 8)
 	}
-	if _, exists := r.prefetchCache[key]; !exists {
-		if len(r.prefetchOrder) >= maxPrefetchCacheEntries {
-			oldest := r.prefetchOrder[0]
-			r.prefetchOrder = r.prefetchOrder[1:]
-			delete(r.prefetchCache, oldest)
+	if _, exists := ps.cache[key]; !exists {
+		if len(ps.order) >= maxPrefetchCacheEntries {
+			oldest := ps.order[0]
+			ps.order = ps.order[1:]
+			delete(ps.cache, oldest)
 		}
-		r.prefetchOrder = append(r.prefetchOrder, key)
+		ps.order = append(ps.order, key)
 	}
-	r.prefetchCache[key] = val
+	ps.cache[key] = val
 }
 
 func takePrefetched[T any](rc *Context) (T, bool) {
@@ -96,18 +119,23 @@ func takePrefetched[T any](rc *Context) (T, bool) {
 	root := live.mux.root
 	key := prefetchCacheKey(rc)
 	root.prefetchMu.Lock()
-	raw, ok := root.prefetchCache[key]
-	if ok {
-		delete(root.prefetchCache, key)
-		for i, k := range root.prefetchOrder {
-			if k == key {
-				root.prefetchOrder = append(root.prefetchOrder[:i], root.prefetchOrder[i+1:]...)
-				break
+	ps, ok := root.prefetch.(*prefetchState)
+	var raw any
+	var found bool
+	if ok && ps != nil {
+		raw, found = ps.cache[key]
+		if found {
+			delete(ps.cache, key)
+			for i, k := range ps.order {
+				if k == key {
+					ps.order = append(ps.order[:i], ps.order[i+1:]...)
+					break
+				}
 			}
 		}
 	}
 	root.prefetchMu.Unlock()
-	if !ok {
+	if !found {
 		return zero, false
 	}
 	val, typeOK := raw.(T)
@@ -141,26 +169,27 @@ func Prefetch(ctx context.Context, path string) {
 	if route == nil {
 		return
 	}
-	extra := root.extraFor(route)
+	extra := root.rawRouteExtra(route)
 	if extra == nil || (extra.prefetchBinary == "" && extra.prefetchLoader == nil && len(extra.prefetchHooks) == 0) {
 		return
 	}
 
 	canonical := formatURL(normPath, rawQuery, "")
 	root.prefetchMu.Lock()
-	if root.prefetchInFlight == nil {
-		root.prefetchInFlight = make(map[string]struct{}, 4)
+	ps := root.ensurePrefetchStateLocked()
+	if ps.inFlight == nil {
+		ps.inFlight = make(map[string]struct{}, 4)
 	}
-	if _, busy := root.prefetchInFlight[canonical]; busy {
+	if _, busy := ps.inFlight[canonical]; busy {
 		root.prefetchMu.Unlock()
 		return
 	}
-	root.prefetchInFlight[canonical] = struct{}{}
+	ps.inFlight[canonical] = struct{}{}
 	root.prefetchMu.Unlock()
 
 	defer func() {
 		root.prefetchMu.Lock()
-		delete(root.prefetchInFlight, canonical)
+		delete(ps.inFlight, canonical)
 		root.prefetchMu.Unlock()
 	}()
 

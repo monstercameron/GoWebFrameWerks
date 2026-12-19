@@ -83,46 +83,72 @@ func NewKeepAliveCache(opts ...KeepAliveCacheOption) *KeepAliveCache {
 	}
 }
 
+// keepAliveHandler decouples Mux/Context from KeepAliveCache, keepAliveEntry,
+// and path.Match so apps that never call KeepAlive or WithKeepAliveCache
+// dead-code-eliminate all KeepAlive code and type descriptors in Wasm builds.
+type keepAliveHandler interface {
+	shouldKeepAlive(m *Mux, route *compiledRoute) bool
+	tryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, myID uint64, activeKeepAlivePattern string, navCtx context.Context, navStart time.Time) bool
+	commitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController) (bool, func())
+	commitMatch(c *Context, res *MatchResult, po *rx.Owner, lc lifecycleController)
+	disposeLocked(c *Context, activeOwner *rx.Owner, activeLC lifecycleController) func()
+}
+
+type keepAliveRuntime struct{}
+
+func defaultKeepAliveHandler() keepAliveHandler {
+	return keepAliveRuntime{}
+}
+
+func (keepAliveRuntime) shouldKeepAlive(m *Mux, route *compiledRoute) bool {
+	return m.shouldKeepAlive(route)
+}
+
+func (keepAliveRuntime) tryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, myID uint64, activeKeepAlivePattern string, navCtx context.Context, navStart time.Time) bool {
+	return kaTryReuse(c, targetPath, targetQuery, targetHash, cfg, myID, activeKeepAlivePattern, navCtx, navStart)
+}
+
+func (keepAliveRuntime) commitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController) (bool, func()) {
+	return kaCommitNavLocked(c, res, pageOwner, lc, node, renderErr, prevOwner, prevLC)
+}
+
+func (keepAliveRuntime) commitMatch(c *Context, res *MatchResult, po *rx.Owner, lc lifecycleController) {
+	kaCommitMatch(c, res, po, lc)
+}
+
+func (keepAliveRuntime) disposeLocked(c *Context, activeOwner *rx.Owner, activeLC lifecycleController) func() {
+	return kaDisposeLocked(c, activeOwner, activeLC)
+}
+
+func (c *Context) kaEntriesLocked() map[string]*keepAliveEntry {
+	m, _ := c.keepAliveCache.(map[string]*keepAliveEntry)
+	return m
+}
+
+func (c *Context) ensureKAEntriesLocked() map[string]*keepAliveEntry {
+	m, ok := c.keepAliveCache.(map[string]*keepAliveEntry)
+	if !ok || m == nil {
+		m = make(map[string]*keepAliveEntry)
+		c.keepAliveCache = m
+	}
+	return m
+}
+
 // WithKeepAliveCache enables cross-route KeepAlive view caching with LRU eviction
 // on a Mux. Matched routes are deactivated (without disposing their *rx.Owner)
 // when navigated away from, restored without re-running their page constructor
 // when revisited, and evicted/disposed in LRU order once inactive entries exceed Max.
 func WithKeepAliveCache(opts ...KeepAliveCacheOption) MuxOption {
 	cache := NewKeepAliveCache(opts...)
-	ops := &keepAliveCacheOps{
-		matches:      cache.Matches,
-		isExcluded:   cache.isExcluded,
-		remove:       cache.remove,
-		pushInactive: cache.pushInactive,
-		clearCtx:     cache.clearCtx,
-	}
 	return muxOptionFn(func(c *muxConfig) {
-		c.keepAliveCache = ops
-		c.keepAliveOps = defaultKeepAliveRuntimeOps()
+		c.keepAliveCache = cache
+		c.keepAliveOps = defaultKeepAliveHandler()
 	})
 }
 
-type keepAliveRuntimeOps struct {
-	shouldKeepAlive func(m *Mux, route *compiledRoute) bool
-	tryReuse        func(c *Context, targetPath, targetQuery, targetHash string, cfg navConfig, myID uint64, activeKeepAlivePattern string, navCtx context.Context, navStart time.Time) bool
-	commitNavLocked func(c *Context, res *MatchResult, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC *routeLifecycle) (prevKeepAlive bool, postEvict func())
-	commitMatch     func(c *Context, res *MatchResult, po *rx.Owner, lc *routeLifecycle)
-	disposeLocked   func(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func()
-}
-
-func defaultKeepAliveRuntimeOps() *keepAliveRuntimeOps {
-	return &keepAliveRuntimeOps{
-		shouldKeepAlive: (*Mux).shouldKeepAlive,
-		tryReuse:        kaTryReuse,
-		commitNavLocked: kaCommitNavLocked,
-		commitMatch:     kaCommitMatch,
-		disposeLocked:   kaDisposeLocked,
-	}
-}
-
-func kaDisposeLocked(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle) func() {
+func kaDisposeLocked(c *Context, activeOwner *rx.Owner, activeLC lifecycleController) func() {
 	c.keepAlivePattern = ""
-	cache := c.keepAliveCache
+	cache := c.kaEntriesLocked()
 	c.keepAliveCache = nil
 	kaCache := c.mux.keepAliveCache()
 	if kaCache == nil && len(cache) == 0 {
@@ -147,15 +173,19 @@ func kaDisposeLocked(c *Context, activeOwner *rx.Owner, activeLC *routeLifecycle
 	}
 }
 
-func kaCommitMatch(c *Context, res *MatchResult, po *rx.Owner, lc *routeLifecycle) {
+func kaCommitMatch(c *Context, res *MatchResult, po *rx.Owner, lc lifecycleController) {
 	if po != nil || lc != nil {
+		if lc == nil && res.KeepAlive && !res.Denied && !res.NotFound && po != nil {
+			lc = newRouteLifecycle(po, true)
+			res.lifecycle = lc
+		}
 		c.mu.Lock()
 		prevOwner := c.activePageOwner
 		prevLC := c.activeLifecycle
 		prevPattern := c.keepAlivePattern
 		var prevKeepAlive bool
 		if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
-			if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+			if e := c.kaEntriesLocked()[prevPattern]; e != nil && e.owner == prevOwner {
 				prevKeepAlive = true
 			}
 		}
@@ -171,10 +201,7 @@ func kaCommitMatch(c *Context, res *MatchResult, po *rx.Owner, lc *routeLifecycl
 				lc.setKeepAlive(true)
 			}
 			if po != nil {
-				if c.keepAliveCache == nil {
-					c.keepAliveCache = make(map[string]*keepAliveEntry)
-				}
-				c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
+				c.ensureKAEntriesLocked()[res.Location.Pattern] = &keepAliveEntry{
 					pattern: res.Location.Pattern,
 					owner:   po,
 					lc:      lc,
@@ -207,22 +234,25 @@ func kaCommitMatch(c *Context, res *MatchResult, po *rx.Owner, lc *routeLifecycl
 	c.mu.Unlock()
 }
 
-func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc *routeLifecycle, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC *routeLifecycle) (bool, func()) {
+func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc lifecycleController, node h.Node, renderErr error, prevOwner *rx.Owner, prevLC lifecycleController) (bool, func()) {
 	kaCache := c.mux.keepAliveCache()
 	prevPattern := c.keepAlivePattern
 	var prevKeepAlive bool
 	if prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
-		if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+		if e := c.kaEntriesLocked()[prevPattern]; e != nil && e.owner == prevOwner {
 			prevKeepAlive = true
 		}
 	}
 	if res.KeepAlive && !res.Denied && !res.NotFound && renderErr == nil && res.Location.Pattern != "" {
-		lc.setKeepAlive(true)
-		c.keepAlivePattern = res.Location.Pattern
-		if c.keepAliveCache == nil {
-			c.keepAliveCache = make(map[string]*keepAliveEntry)
+		if lc == nil {
+			lc = newRouteLifecycle(pageOwner, true)
+			c.activeLifecycle = lc
+			res.lifecycle = lc
+		} else {
+			lc.setKeepAlive(true)
 		}
-		c.keepAliveCache[res.Location.Pattern] = &keepAliveEntry{
+		c.keepAlivePattern = res.Location.Pattern
+		c.ensureKAEntriesLocked()[res.Location.Pattern] = &keepAliveEntry{
 			pattern: res.Location.Pattern,
 			owner:   pageOwner,
 			node:    node,
@@ -232,15 +262,18 @@ func kaCommitNavLocked(c *Context, res *MatchResult, pageOwner *rx.Owner, lc *ro
 			kaCache.remove(c, res.Location.Pattern)
 		}
 	} else {
-		lc.setKeepAlive(false)
+		if lc != nil {
+			lc.setKeepAlive(false)
+		}
 		c.keepAlivePattern = ""
 	}
 	var evictedEntries []*keepAliveEntry
 	if kaCache != nil && prevKeepAlive && prevPattern != c.keepAlivePattern {
+		entries := c.kaEntriesLocked()
 		for _, ep := range kaCache.pushInactive(c, prevPattern) {
-			if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != pageOwner && ee.owner != prevOwner {
+			if ee := entries[ep]; ee != nil && ee.owner != pageOwner && ee.owner != prevOwner {
 				evictedEntries = append(evictedEntries, ee)
-				delete(c.keepAliveCache, ep)
+				delete(entries, ep)
 			}
 		}
 	}
@@ -266,7 +299,7 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 	var cachedEntry *keepAliveEntry
 	if route != nil && c.mux.shouldKeepAlive(route) && route.pattern.raw != "" {
 		c.mu.Lock()
-		if e := c.keepAliveCache[route.pattern.raw]; e != nil && e.owner != nil && !e.owner.Disposed() {
+		if e := c.kaEntriesLocked()[route.pattern.raw]; e != nil && e.owner != nil && !e.owner.Disposed() {
 			cachedEntry = e
 		}
 		c.mu.Unlock()
@@ -298,8 +331,9 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 	if !keepAliveAllowed {
 		var evictNow bool
 		c.mu.Lock()
-		if curCached := c.keepAliveCache[route.pattern.raw]; curCached == cachedEntry {
-			delete(c.keepAliveCache, route.pattern.raw)
+		entries := c.kaEntriesLocked()
+		if curCached := entries[route.pattern.raw]; curCached == cachedEntry {
+			delete(entries, route.pattern.raw)
 		}
 		evictNow = c.activePageOwner != cachedEntry.owner
 		c.mu.Unlock()
@@ -325,9 +359,10 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 	prevLC := c.activeLifecycle
 	prevPattern := c.keepAlivePattern
 	isSamePattern := (prevLC == cachedEntry.lc) || (activeKeepAlivePattern == route.pattern.raw && prevOwner == cachedEntry.owner)
+	entries := c.kaEntriesLocked()
 	var prevKeepAlive bool
 	if !isSamePattern && prevLC != nil && prevLC.isKeepAlive() && prevPattern != "" && prevOwner != nil && !prevOwner.Disposed() {
-		if e := c.keepAliveCache[prevPattern]; e != nil && e.owner == prevOwner {
+		if e := entries[prevPattern]; e != nil && e.owner == prevOwner {
 			prevKeepAlive = true
 		}
 	}
@@ -346,9 +381,9 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 			kaCache.remove(c, cachedEntry.pattern)
 			if prevKeepAlive && prevPattern != cachedEntry.pattern {
 				for _, ep := range kaCache.pushInactive(c, prevPattern) {
-					if ee := c.keepAliveCache[ep]; ee != nil && ee.owner != cachedEntry.owner && ee.owner != prevOwner {
+					if ee := entries[ep]; ee != nil && ee.owner != cachedEntry.owner && ee.owner != prevOwner {
 						evictedEntries = append(evictedEntries, ee)
-						delete(c.keepAliveCache, ep)
+						delete(entries, ep)
 					}
 				}
 			}
@@ -406,7 +441,7 @@ func kaTryReuse(c *Context, targetPath, targetQuery, targetHash string, cfg navC
 		c.navCancel = nil
 	}
 	c.mu.Unlock()
-	c.recordRawNav(targetPath, int64(time.Since(navStart)), 0, 0, true, true)
+	c.recordRawNav(targetPath, int64(time.Now().Sub(navStart)), 0, 0, true, true)
 	return true
 }
 
@@ -510,11 +545,12 @@ func (k *KeepAliveCache) clearCtx(ctx *Context) {
 	k.mu.Unlock()
 }
 
-func (m *Mux) keepAliveCache() *keepAliveCacheOps {
+func (m *Mux) keepAliveCache() *KeepAliveCache {
 	if m == nil || m.root == nil {
 		return nil
 	}
-	return m.root.cfg.keepAliveCache
+	kc, _ := m.root.cfg.keepAliveCache.(*KeepAliveCache)
+	return kc
 }
 
 func (m *Mux) shouldKeepAlive(route *compiledRoute) bool {
@@ -525,7 +561,7 @@ func (m *Mux) shouldKeepAlive(route *compiledRoute) bool {
 		if cache.isExcluded(route.pattern.raw) {
 			return false
 		}
-		if cache.matches(route.pattern.raw) {
+		if cache.Matches(route.pattern.raw) {
 			return true
 		}
 	}

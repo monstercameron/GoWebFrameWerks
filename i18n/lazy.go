@@ -2,19 +2,22 @@ package i18n
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var (
-	errNilLazyCatalog   = errors.New("i18n: lazy catalog is nil")
-	errEmptyLocale      = errors.New("i18n: locale must not be empty")
-	errEmptyRoutePrefix = errors.New("i18n: route prefix must not be empty")
-	errNoBundleLoader   = errors.New("i18n: no bundle loader registered for locale")
-	errNoRouteLoader    = errors.New("i18n: no route loader registered for locale")
+type lazyError string
+
+func (e lazyError) Error() string { return string(e) }
+
+const (
+	errNilLazyCatalog   lazyError = "i18n: lazy catalog is nil"
+	errEmptyLocale      lazyError = "i18n: locale must not be empty"
+	errEmptyRoutePrefix lazyError = "i18n: route prefix must not be empty"
+	errNoBundleLoader   lazyError = "i18n: no bundle loader registered for locale"
+	errNoRouteLoader    lazyError = "i18n: no route loader registered for locale"
 )
 
 // BundleLoader asynchronously loads a Catalog of message and plural templates
@@ -85,7 +88,7 @@ func NewLazyCatalog(ctx context.Context, defaultLocale string, initial map[strin
 	}
 
 	var locSig *rx.Signal[string]
-	if existing, ok := rx.Use(ctx, localeKey); ok && existing != nil {
+	if existing := localeSignalFrom(ctx); existing != nil {
 		locSig = existing
 	} else {
 		locSig = rx.New(defTag)
@@ -140,7 +143,7 @@ func (lc *LazyCatalog) Context(ctx context.Context) context.Context {
 		return ctx
 	}
 	ctx = WithBundle(ctx, lc.bundle)
-	ctx = rx.Provide(ctx, localeKey, lc.localeSig)
+	ctx = withLocaleSignal(ctx, lc.localeSig)
 	return ctx
 }
 
@@ -331,7 +334,7 @@ func (lc *LazyCatalog) SwitchLocale(ctx context.Context, locale string) error {
 
 	rx.Batch(lc.batchContext(ctx), func() {
 		lc.localeSig.Set(tag)
-		if sig, ok := rx.Use(ctx, localeKey); ok && sig != nil && sig != lc.localeSig {
+		if sig := localeSignalFrom(ctx); sig != nil && sig != lc.localeSig {
 			sig.Set(tag)
 		}
 	})

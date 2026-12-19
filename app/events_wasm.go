@@ -565,45 +565,28 @@ func (em *eventManager) execUserHandler(e *eventEntry, data view.EventData) {
 	em.rt.rxRT.Batch(func() {
 		defer func() {
 			if r := recover(); r != nil {
-				pe := recoverToPanicError(r)
-				if e.owner != nil && e.owner.ReportError(pe) {
-					return
-				}
-				em.rt.reportError(e.ctx, pe)
+				handleRecoveredPanic(e.ctx, em.rt, e.owner, r)
 			}
 		}()
 		e.handler.Fn(data)
 	})
 }
 
+func handleRecoveredPanic(ctx context.Context, rt *wasmRuntime, owner *rx.Owner, r any) {
+	pe := recoverToPanicError(r)
+	if owner != nil && owner.ReportError(pe) {
+		return
+	}
+	if rt != nil {
+		rt.reportError(ctx, pe)
+	}
+}
+
 func snapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 	return wasmel.SnapshotEventData(ev, target, stopped)
 }
 
-func jsString(v js.Value) string {
-	if v.Type() == js.TypeString {
-		return v.String()
-	}
-	return ""
-}
-
-func jsBool(v js.Value) bool {
-	if v.Type() == js.TypeBoolean {
-		return v.Bool()
-	}
-	return false
-}
-
-func jsInt(v js.Value) int {
-	if v.Type() == js.TypeNumber {
-		return v.Int()
-	}
-	return 0
-}
-
-func jsFloat(v js.Value) float64 {
-	if v.Type() == js.TypeNumber {
-		return v.Float()
-	}
-	return 0
-}
+func jsString(v js.Value) string { return wasmel.JSString(v) }
+func jsBool(v js.Value) bool     { return wasmel.JSBool(v) }
+func jsInt(v js.Value) int       { return wasmel.JSInt(v) }
+func jsFloat(v js.Value) float64 { return wasmel.JSFloat(v) }

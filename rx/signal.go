@@ -37,7 +37,7 @@ type depEdge struct {
 }
 
 type compNode struct {
-	compDevMeta
+	devMeta       compDevMeta
 	rt            *Runtime
 	owner         *Owner
 	depsHead      *depEdge
@@ -274,7 +274,7 @@ func (c *compNode) finishDispose() {
 	c.owner = nil
 	c.memo = nil
 	c.inlineTrack = Track{}
-	c.setDevKey("")
+	setCompDevKey(c, "")
 }
 
 func markDirtyLocked(rt *Runtime, c *compNode, target compState) {

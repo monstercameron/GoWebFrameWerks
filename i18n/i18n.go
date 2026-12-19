@@ -12,7 +12,22 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var localeKey = rx.NewKey[*rx.Signal[string]]()
+type localeContextKey struct{}
+
+func localeSignalFrom(ctx context.Context) *rx.Signal[string] {
+	if ctx == nil {
+		return nil
+	}
+	sig, _ := ctx.Value(localeContextKey{}).(*rx.Signal[string])
+	return sig
+}
+
+func withLocaleSignal(ctx context.Context, sig *rx.Signal[string]) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, localeContextKey{}, sig)
+}
 
 // Config configures locale negotiation and optional message bundle wiring.
 type Config struct {
@@ -112,13 +127,13 @@ func WithLocale(ctx context.Context, locale string) context.Context {
 	if locale == "" {
 		locale = "en"
 	}
-	return rx.Provide(ctx, localeKey, rx.New(locale))
+	return withLocaleSignal(ctx, rx.New(locale))
 }
 
 // Locale returns the reactive Read[string] for the current locale on ctx,
 // defaulting to rx.Const("en") if WithLocale was not called.
 func Locale(ctx context.Context) rx.Read[string] {
-	if sig, ok := rx.Use(ctx, localeKey); ok && sig != nil {
+	if sig := localeSignalFrom(ctx); sig != nil {
 		return sig
 	}
 	return rx.Const("en")
@@ -130,7 +145,7 @@ func SetLocale(ctx context.Context, tag string) {
 	if tag == "" {
 		return
 	}
-	if sig, ok := rx.Use(ctx, localeKey); ok && sig != nil {
+	if sig := localeSignalFrom(ctx); sig != nil {
 		sig.Set(tag)
 		applyDocumentLangDir(tag)
 	}

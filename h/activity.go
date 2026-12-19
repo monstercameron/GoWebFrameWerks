@@ -10,7 +10,10 @@ import (
 
 type activityVisibleKey struct{}
 
-var alwaysVisible = rx.Const(true)
+type alwaysTrueRead struct{}
+
+func (alwaysTrueRead) Get(_ *rx.Track) bool { return true }
+func (alwaysTrueRead) Peek() bool           { return true }
 
 type activityVisibleRead struct {
 	parent  rx.Read[bool]
@@ -44,12 +47,12 @@ func (a activityVisibleRead) Peek() bool {
 // false to descendants. Outside any activity, it returns rx.Const(true).
 func ActivityVisible(ctx context.Context) rx.Read[bool] {
 	if ctx == nil {
-		return alwaysVisible
+		return alwaysTrueRead{}
 	}
 	if r, ok := ctx.Value(activityVisibleKey{}).(rx.Read[bool]); ok && r != nil {
 		return r
 	}
-	return alwaysVisible
+	return alwaysTrueRead{}
 }
 
 func withActivityVisible(ctx context.Context, visible rx.Getter[bool]) context.Context {
@@ -58,7 +61,7 @@ func withActivityVisible(ctx context.Context, visible rx.Getter[bool]) context.C
 		if parent != nil {
 			return ctx
 		}
-		return context.WithValue(ctx, activityVisibleKey{}, alwaysVisible)
+		return context.WithValue(ctx, activityVisibleKey{}, alwaysTrueRead{})
 	}
 	return context.WithValue(ctx, activityVisibleKey{}, activityVisibleRead{
 		parent:  parent,

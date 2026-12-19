@@ -29,7 +29,7 @@ const (
 type Event struct {
 	data      view.EventData
 	dataset   map[string]string
-	matchedEl *ElRef
+	matchedEl any // *ElRef; stored as any so apps not using ElRef DCE *ElRef's method table
 }
 
 // Data returns the value of the data-<key> attribute on the matched delegated
@@ -43,8 +43,8 @@ func (e Event) Data(key string) string {
 			return v
 		}
 	}
-	if e.matchedEl != nil {
-		return e.matchedEl.Data(key)
+	if el := e.MatchedEl(); el != nil {
+		return el.Data(key)
 	}
 	if dp, ok := e.data.RawVal.(view.DatasetProvider); ok && dp != nil {
 		if ds := dp.EventDataset(); ds != nil {
@@ -70,7 +70,8 @@ func (e Event) DataInt(key string) (int, bool) {
 // MatchedEl returns the *ElRef matching the selector in a delegated event
 // handler (h.Delegate or h.DelegateDocument), or nil for non-delegated events.
 func (e Event) MatchedEl() *ElRef {
-	return e.matchedEl
+	el, _ := e.matchedEl.(*ElRef)
+	return el
 }
 
 // NewEvent wraps a view.EventData snapshot into a portable h.Event.

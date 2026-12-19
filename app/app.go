@@ -6,7 +6,6 @@ package app
 import (
 	"context"
 	"runtime"
-	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/flags"
@@ -100,27 +99,6 @@ func (e *PanicError) Unwrap() error {
 	return nil
 }
 
-// App is the shared CSR + SSR application instance.
-type App struct {
-	mux       *router.Mux
-	rpcMu     sync.Mutex
-	rpcProv   RPCProvider
-	parallel  ParallelRunner
-	docFn     DocumentFunc
-	globalCSS []css.GlobalRule
-	onError   func(ctx context.Context, err error)
-	onMount   func(ctx context.Context)
-	i18nCfg   i18n.Config
-	hasI18n   bool
-	flagsProv flags.Provider
-	bindI18n  func(ctx context.Context, bootLocale string) context.Context
-	bootCodec rx.Codec
-	bindFlags func(ctx context.Context, bootFlags map[string]bool) context.Context
-	setups    []func(context.Context) context.Context
-	buildHash string
-	telemetry *telemetryConfig
-}
-
 // New constructs a new GoWebFrameWerks App backed by mux.
 // If mux is nil, a router provided via WithRouter(mux) is used, or an empty
 // default router.Mux is created.
@@ -188,7 +166,7 @@ func WithParallel(p ParallelRunner) Option {
 func WithDocument(fn DocumentFunc) Option {
 	return optionFunc(func(a *App) {
 		if fn != nil {
-			a.docFn = fn
+			a.setDocFn(fn)
 		}
 	})
 }
@@ -210,8 +188,7 @@ func WithOnError(fn func(ctx context.Context, err error)) Option {
 // WithI18n enables SSR locale negotiation and reactive locale propagation.
 func WithI18n(cfg i18n.Config) Option {
 	return optionFunc(func(a *App) {
-		a.i18nCfg = cfg
-		a.hasI18n = true
+		a.setI18nConfig(cfg)
 		a.bindI18n = func(ctx context.Context, bootLocale string) context.Context {
 			locale := "en"
 			if bootLocale != "" {
@@ -253,7 +230,7 @@ func (a *App) BindI18n(ctx context.Context, bootLocale string) context.Context {
 // WithFlags attaches a feature-flag provider injected into request & client ctx.
 func WithFlags(provider flags.Provider) Option {
 	return optionFunc(func(a *App) {
-		a.flagsProv = provider
+		a.setFlagsProvider(provider)
 		a.bindFlags = func(ctx context.Context, bootFlags map[string]bool) context.Context {
 			if provider != nil {
 				return flags.WithProvider(ctx, provider)
@@ -285,8 +262,22 @@ func WithBuildHash(hash string) Option {
 // Multiple WithSetup options compose in registration order.
 func WithSetup(fn func(context.Context) context.Context) Option {
 	return optionFunc(func(a *App) {
-		if fn != nil {
-			a.setups = append(a.setups, fn)
+		if fn == nil {
+			return
+		}
+		prev := a.setupFn
+		if prev == nil {
+			a.setupFn = fn
+			return
+		}
+		a.setupFn = func(ctx context.Context) context.Context {
+			if next := prev(ctx); next != nil {
+				ctx = next
+			}
+			if next := fn(ctx); next != nil {
+				ctx = next
+			}
+			return ctx
 		}
 	})
 }
@@ -327,28 +318,13 @@ func (a *App) applySetup(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if a == nil || len(a.setups) == 0 {
+	if a == nil || a.setupFn == nil {
 		return ctx
 	}
-	for _, fn := range a.setups {
-		if fn == nil {
-			continue
-		}
-		if next := fn(ctx); next != nil {
-			ctx = next
-		}
+	if next := a.setupFn(ctx); next != nil {
+		return next
 	}
 	return ctx
-}
-
-// resolveDocumentFunc returns the configured DocumentFunc or DefaultDocument.
-// Deferring the fallback until SSR keeps DefaultDocument dead-code eliminated
-// in js/wasm client binaries that do not explicitly reference it.
-func (a *App) resolveDocumentFunc() DocumentFunc {
-	if a != nil && a.docFn != nil {
-		return a.docFn
-	}
-	return DefaultDocument
 }
 
 // DefaultDocument is the canonical Strict-CSP-safe outer HTML document shell.

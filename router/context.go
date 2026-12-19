@@ -11,10 +11,19 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-var (
-	routerContextKey  = rx.NewKey[*Context]()
-	routeLifecycleKey = rx.NewKey[*routeLifecycle]()
-)
+type routerContextKey struct{}
+
+// lifecycleController decouples Context/MatchResult from *routeLifecycle so
+// apps that never call OnActivate, OnDeactivate, Loaded, KeepAlive, or
+// WithKeepAliveCache dead-code-eliminate routeLifecycle and its methods in Wasm.
+type lifecycleController interface {
+	activate()
+	deactivate()
+	clear()
+	isKeepAlive() bool
+	setKeepAlive(bool)
+	getRevalidator() func(context.Context) error
+}
 
 type lifecycleHook struct {
 	id uint64
@@ -40,19 +49,53 @@ func newRouteLifecycle(pageOwner *rx.Owner, keepAlive bool) *routeLifecycle {
 	}
 }
 
-func withRouteLifecycle(ctx context.Context, lc *routeLifecycle) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return rx.Provide(ctx, routeLifecycleKey, lc)
-}
-
-func routeLifecycleFrom(ctx context.Context) *routeLifecycle {
-	if ctx == nil {
+func ensureRouteLifecycle(ctx context.Context) *routeLifecycle {
+	rc := From(ctx)
+	if rc == nil {
 		return nil
 	}
-	lc, _ := rx.Use(ctx, routeLifecycleKey)
-	return lc
+	// If rc is currently rendering a route (either a per-request scope or a
+	// direct Render call), attach lazily to rc.renderLC.
+	rc.mu.Lock()
+	if rc.rendering {
+		if lc, ok := rc.renderLC.(*routeLifecycle); ok && lc != nil {
+			rc.mu.Unlock()
+			return lc
+		}
+		po := rc.renderOwner
+		if po == nil {
+			po, _ = rx.OwnerFromContext(ctx)
+		}
+		lc := newRouteLifecycle(po, rc.renderKeepAlive)
+		rc.renderLC = lc
+		rc.mu.Unlock()
+		return lc
+	}
+	rc.mu.Unlock()
+
+	live := rc.target()
+	if live == nil {
+		return nil
+	}
+	live.mu.Lock()
+	if lc, ok := live.activeLifecycle.(*routeLifecycle); ok && lc != nil {
+		live.mu.Unlock()
+		return lc
+	}
+	if live.activePageOwner != nil && !live.activePageOwner.Disposed() {
+		lc := newRouteLifecycle(live.activePageOwner, live.keepAlivePattern != "")
+		lc.active = true
+		live.activeLifecycle = lc
+		po := live.activePageOwner
+		live.mu.Unlock()
+		po.OnCleanup(func() {
+			lc.deactivate()
+			lc.clear()
+		})
+		return lc
+	}
+	live.mu.Unlock()
+	return nil
 }
 
 func (lc *routeLifecycle) setKeepAlive(v bool) {
@@ -209,7 +252,7 @@ type keepAliveEntry struct {
 	pattern string
 	owner   *rx.Owner
 	node    h.Node
-	lc      *routeLifecycle
+	lc      lifecycleController
 }
 
 // NavOption configures imperative navigation via Context.Navigate or Context.SetQuery.
@@ -271,23 +314,28 @@ type Context struct {
 	navCancel         context.CancelFunc
 	disposed          bool
 	activePageOwner   *rx.Owner
-	activeLifecycle   *routeLifecycle
+	activeLifecycle   lifecycleController
 	activeNode        h.Node
 	keepAlivePattern  string
-	keepAliveCache    map[string]*keepAliveEntry
+	keepAliveCache    any
 	revalidator       func(context.Context) error
 	revalidatorID     uint64
 	loadErr           error
-	notFoundTriggered bool
+	notFoundTriggered atomic.Bool
 
-	navTiming     *navTimingState
+	rendering       bool
+	renderOwner     *rx.Owner
+	renderKeepAlive bool
+	renderLC        lifecycleController
+
+	navTiming     any
 	rawNavs       []rawNavEntry
 	onNavRecord   func()
 	dataLoadNanos atomic.Int64
 	prefetchHit   atomic.Bool
 	inNavigate    atomic.Bool
 
-	modal          *modalState
+	modal          modalController
 	reqModalActive bool
 	reqModalBgPath string
 
@@ -335,12 +383,13 @@ func (c *Context) CommitMatch(res *MatchResult) {
 	}
 	po := res.PageOwner()
 	lc := res.lifecycle
-	var kaOps *keepAliveRuntimeOps
+	var kaOps keepAliveHandler
 	if c.mux != nil && c.mux.root != nil {
 		kaOps = c.mux.root.keepAliveOps
 	}
 	if kaOps != nil {
 		kaOps.commitMatch(c, res, po, lc)
+		lc = res.lifecycle
 	} else if po != nil || lc != nil {
 		c.mu.Lock()
 		prevOwner := c.activePageOwner
@@ -391,12 +440,15 @@ func WithContext(ctx context.Context, rc *Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return rx.Provide(ctx, routerContextKey, rc)
+	return context.WithValue(ctx, routerContextKey{}, rc)
 }
 
 // From retrieves the active *router.Context from ctx, or nil if none is bound.
 func From(ctx context.Context) *Context {
-	rc, _ := rx.Use(ctx, routerContextKey)
+	if ctx == nil {
+		return nil
+	}
+	rc, _ := ctx.Value(routerContextKey{}).(*Context)
 	return rc
 }
 
@@ -705,7 +757,7 @@ func (c *Context) takeLoadError() error {
 }
 
 func (c *Context) registerRevalidator(ctx context.Context, fn func(context.Context) error) {
-	if lc := routeLifecycleFrom(ctx); lc != nil {
+	if lc := ensureRouteLifecycle(ctx); lc != nil {
 		lc.setRevalidator(fn)
 	}
 	c = c.target()
@@ -844,15 +896,7 @@ func OnActivate(ctx context.Context, fn func()) {
 	if fn == nil {
 		return
 	}
-	lc := routeLifecycleFrom(ctx)
-	if lc == nil {
-		if rc := From(ctx); rc != nil {
-			rc = rc.target()
-			rc.mu.Lock()
-			lc = rc.activeLifecycle
-			rc.mu.Unlock()
-		}
-	}
+	lc := ensureRouteLifecycle(ctx)
 	if lc == nil {
 		return
 	}
@@ -878,15 +922,7 @@ func OnDeactivate(ctx context.Context, fn func()) {
 	if fn == nil {
 		return
 	}
-	lc := routeLifecycleFrom(ctx)
-	if lc == nil {
-		if rc := From(ctx); rc != nil {
-			rc = rc.target()
-			rc.mu.Lock()
-			lc = rc.activeLifecycle
-			rc.mu.Unlock()
-		}
-	}
+	lc := ensureRouteLifecycle(ctx)
 	if lc == nil {
 		return
 	}
@@ -983,6 +1019,7 @@ func Link(href string, items ...h.Item) h.Node {
 }
 
 type rawNavEntry struct {
+	_           [0]func() // non-comparable: avoids emitting type_.eq helper in Wasm
 	path        string
 	totalNs     int64
 	dataNs      int64

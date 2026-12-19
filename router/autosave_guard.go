@@ -5,8 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/pagelife"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	"github.com/monstercameron/GoWebFrameWerks/web/observers"
 )
 
 // DefaultDirtyLeaveMessage is the default confirmation prompt shown when a
@@ -121,7 +121,7 @@ func GuardDirty(ctx context.Context, isDirty rx.Getter[bool], opts ...DirtyLeave
 	if includeBeforeUnload {
 		var buCtx context.Context
 		buCtx, buCancel = context.WithCancel(ctx)
-		observers.OnBeforeUnload(buCtx, func() bool {
+		pagelife.OnBeforeUnload(buCtx, func() bool {
 			if !isAlive() {
 				return false
 			}
