@@ -124,10 +124,10 @@ func TestUnitWasmHydrateMismatchDetailAndBootPayload(t *testing.T) {
 		}
 	})
 
-	t.Run("hasStaticResumeMarker_and_isSelectDirty", func(t *testing.T) {
-		if hasStaticResumeMarker(nil) {
-			t.Fatalf("nil el returned true")
-		}
+	t.Run("isStaticSubtree_and_isSelectDirty", func(t *testing.T) {
+		// hasStaticResumeMarker was replaced by the subtree-level isStaticSubtree
+		// (app/hydrate_scan.go): a subtree is a hydration boundary only when it has
+		// no bindings, handlers, refs or head directives anywhere below it.
 		staticEl := &view.ElementNode{
 			Tag: "section",
 			Items: []view.Item{
@@ -135,8 +135,8 @@ func TestUnitWasmHydrateMismatchDetailAndBootPayload(t *testing.T) {
 				view.TextNode{Content: "static"},
 			},
 		}
-		if !hasStaticResumeMarker(staticEl) {
-			t.Fatalf("marked static element returned false")
+		if !isStaticSubtree(staticEl, 0) {
+			t.Fatalf("static element subtree returned false")
 		}
 		dynEl := &view.ElementNode{
 			Tag: "section",
@@ -145,8 +145,8 @@ func TestUnitWasmHydrateMismatchDetailAndBootPayload(t *testing.T) {
 				view.DynamicAttr{Name: "title"},
 			},
 		}
-		if hasStaticResumeMarker(dynEl) {
-			t.Fatalf("marked dynamic element returned true")
+		if isStaticSubtree(dynEl, 0) {
+			t.Fatalf("dynamic element subtree returned true")
 		}
 
 		d := newFakeDOM(t)
