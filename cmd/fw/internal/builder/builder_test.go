@@ -476,7 +476,7 @@ function runScenario(mode) {
 
 func TestReleaseServerBinOutsideDistAndDockerForceGuard(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/reltest\n\ngo 1.27.0\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/reltest\n\ngo 1.25.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "cmd", "client"), 0o755); err != nil {
@@ -1011,8 +1011,13 @@ async function runCase(opts) {
 }
 
 func TestReleaseDualSIMDEmitsBothVariantsAndManifest(t *testing.T) {
+	probe := exec.Command("go", "env", "GOARCH")
+	probe.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm", "GOEXPERIMENT=simd")
+	if out, err := probe.CombinedOutput(); err != nil {
+		t.Skipf("toolchain rejects GOEXPERIMENT=simd for js/wasm (needs a newer Go than the 1.25.0 floor): %s", strings.TrimSpace(string(out)))
+	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/dualsimd\n\ngo 1.27.0\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/dualsimd\n\ngo 1.25.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "cmd", "client"), 0o755); err != nil {
