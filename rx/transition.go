@@ -224,14 +224,24 @@ func (tc *TransitionController) flushPending() {
 		tc.lastPublishedPending = want
 		tc.mu.Unlock()
 
-		if tc.pendingSig != nil {
-			tc.pendingSig.Set(want)
-		}
-
-		tc.mu.Lock()
-		tc.publishing = false
-		tc.mu.Unlock()
+		tc.publishPending(want)
 	}
+}
+
+// publishPending sets the pending signal for the flush loop. The publishing flag is
+// cleared on the way out even when a subscriber panics; otherwise the controller would
+// never arm its timer or publish again.
+func (tc *TransitionController) publishPending(want bool) {
+	defer tc.clearPublishing()
+	if tc.pendingSig != nil {
+		tc.pendingSig.Set(want)
+	}
+}
+
+func (tc *TransitionController) clearPublishing() {
+	tc.mu.Lock()
+	tc.publishing = false
+	tc.mu.Unlock()
 }
 
 // IsPending returns a reactive Read[bool] indicating whether any transition or
