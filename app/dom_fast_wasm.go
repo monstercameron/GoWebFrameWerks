@@ -4426,7 +4426,7 @@ func batchCreateForRowsRange(
 			targetParent = rt.js.createDocFrag.Invoke()
 		}
 		// A row that is not a single element gets a start mark, so its whole
-		// range can be moved and removed (see rowRange).
+		// range can be moved and removed (see moveRange).
 		var mark js.Value
 		if _, single := rNode.(*view.ElementNode); !single {
 			mark = rt.js.newComment("$fr")
