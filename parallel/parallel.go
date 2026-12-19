@@ -1264,7 +1264,7 @@ func decodeValue[T any](data []byte, codec rx.Codec) (T, error) {
 		}
 		return any(body[0] != 0).(T), nil
 	case struct{}:
-		if tag != wireTagUnit {
+		if tag != wireTagUnit || len(body) != 0 {
 			return zero, ErrRejected
 		}
 		return any(struct{}{}).(T), nil

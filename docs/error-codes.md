@@ -23,6 +23,10 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-PARALLEL-NO-CODEC` | `parallel` | true | Parallel task payload requires WithCodec for wire round-trip | Pass parallel.WithCodec(...) on Define / DefineStream for non-primitive payloads. | `always-error` |
 | `FW-PARALLEL-NO-POOL` | `parallel` | false | Worker booted without an app.ParallelRunner | Register app.WithParallel(parallel.NewPool(reg)) in app.New. | `always-error` |
 | `FW-PARALLEL-WORKER-DIED` | `parallel` | true | Parallel worker crashed or terminated unexpectedly | Check worker panic logs; the pool restarts crashed workers automatically. | `always-error` |
+| `FW-ROUTER-CONFLICT` | `router` | false | Conflicting route patterns in router.Mux | Disambiguate overlapping route patterns following Go net/http.ServeMux precedence. | `always-panic` |
+| `FW-ROUTER-HASH-WITH-SSR` | `router` | false | router.WithHashMode cannot be combined with SSR | Use History mode for SSR or set ssrMode to csr for Hash mode. | `always-error` |
+| `FW-ROUTER-NOT-FOUND` | `router` | true | No route matched request path | Register mux.NotFound(...) to customize the 404 response. | `always-error` |
+| `FW-ROUTER-REDIRECT-LOOP` | `router` | true | Router exceeded maximum redirect depth (8) | Check guard redirect conditions to prevent cyclic redirects. | `always-error` |
 | `FW-RPC-ACTION-IN-SSR` | `rpc` | true | rpc.Action called during SSR GET render | Only rpc.Query may run during SSR; invoke rpc.Action from client events. | `always-error` |
 | `FW-RPC-BAD-REQUEST` | `rpc` | true | Malformed RPC request payload | Verify client and server request DTO schemas match. | `always-error` |
 | `FW-RPC-CSRF` | `rpc` | true | Cross-origin RPC request blocked by CSRF protection | Ensure requests originate from a trusted origin with matching Content-Type. | `always-error` |
@@ -32,10 +36,6 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-RPC-TIMEOUT` | `rpc` | true | RPC handler exceeded execution timeout | Optimize the handler or configure rpc.WithTimeout. | `always-error` |
 | `FW-RPC-TOO-LARGE` | `rpc` | true | RPC request body exceeded MaxBodyBytes limit | Reduce payload size or configure rpc.WithMaxBodyBytes. | `always-error` |
 | `FW-RPC-UNREGISTERED` | `rpc` | false | Registered RPC contract has no server handler | Attach a server handler with rpc.Handle(app, proc, fn) before calling a.Handler(). | `always-panic` |
-| `FW-ROUTER-CONFLICT` | `router` | false | Conflicting route patterns in router.Mux | Disambiguate overlapping route patterns following Go net/http.ServeMux precedence. | `always-panic` |
-| `FW-ROUTER-HASH-WITH-SSR` | `router` | false | router.WithHashMode cannot be combined with SSR | Use History mode for SSR or set ssrMode to csr for Hash mode. | `always-error` |
-| `FW-ROUTER-NOT-FOUND` | `router` | true | No route matched request path | Register mux.NotFound(...) to customize the 404 response. | `always-error` |
-| `FW-ROUTER-REDIRECT-LOOP` | `router` | true | Router exceeded maximum redirect depth (8) | Check guard redirect conditions to prevent cyclic redirects. | `always-error` |
 | `FW-RUNTIME-EXIT` | `runtime` | false | Fatal Go WebAssembly runtime exit, OOM, or unrecovered raw JS callback panic | Inspect crash beacon/console, wrap custom JS callbacks with app.Expose/interop.SafeFunc, and bound Wasm memory below 4 GiB. | `fatal-exit` |
 | `FW-RX-CYCLE` | `rx` | false | Reactive flush cycle limit exceeded | Break the circular Signal.Set inside Effect or guard with equality checks. | `always-panic` |
 | `FW-RX-DUP-KEY` | `rx` | true | Duplicate key in rx.KeyedList | Ensure keyFn returns a unique key per row. | `always-panic` |
