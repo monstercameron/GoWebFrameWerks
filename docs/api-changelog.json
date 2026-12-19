@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.21",
+  "currentVersion": "1.6.22",
   "versions": [
     {
       "version": "1.0.0",
@@ -3798,6 +3798,16 @@
       "version": "1.6.21",
       "date": "2026-12-19",
       "summary": "Smoke runner waits for __FW_WASM_READY__ and the notepad load gate. No product code change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.22",
+      "date": "2026-12-19",
+      "summary": "css/tw palette and static utilities as static sorted tables (-8,130 B site Wasm). No exported API or output change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.22] - 2026-12-19
+
+### Performance
+- **Smaller clients that use `css/tw`:** the color palette and the static utility table are sorted static tables with a binary search instead of maps built at startup. The site bundle shrinks by 8,130 bytes on Go 1.25.0; class output is unchanged (all 296 entries compared before and after).
+
 ## [1.6.21] - 2026-12-19
 
 ### Tests

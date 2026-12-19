@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.22 — Maps Are Code (`2026-12-19`)
+
+- **A map literal is an init function.** `css/tw` built a 246-entry color map and a 50-entry utility map at startup; in Wasm every entry became init-time code. As sorted arrays of constants with a binary search, the same tables are static data: 8,130 bytes off the site, with the lookup run only when a class is compiled and cached. A throwaway test dumped both tables from the old and new code and compared them line by line.
+- **The 0.9 MB was not there.** The `anim` package is about 96 KB of code in the site build; the 0.9 MB figure in #36 could not be reproduced.
+
+---
+
 ## v1.6.21 — The Click Went to a Disabled Button (`2026-12-19`)
 
 - **Ready was right.** The notepad's missed click was not the framework losing an event: the example disables its "new entry" button until its IndexedDB load finishes, and on a slow run the smoke runner clicked during that window (reproduced 1 in 20 with a click-time probe: `disabled=true`, status "Loading..."). `__FW_WASM_READY__` means the first mount is done, not that an app's own async work is. The runner now waits for the app's own gate as a user would.

@@ -559,7 +559,7 @@ func isSafeAriaAttrValue(s string) bool {
 }
 
 func parseUtility(u string) (css.Rule, bool) {
-	if r, ok := staticUtilities[u]; ok {
+	if r, ok := lookupStaticUtility(u); ok {
 		return r, true
 	}
 
@@ -765,62 +765,41 @@ func parseNegativeUtility(u string) (css.Rule, bool) {
 	}
 }
 
-var staticUtilities = map[string]css.Rule{
-	"block":        Block,
-	"inline-block": InlineBlock,
-	"inline":       Inline,
-	"flex":         Flex,
-	"inline-flex":  InlineFlex,
-	"grid":         Grid,
-	"inline-grid":  css.RawDecl("display", "inline-grid"),
-	"hidden":       Hidden,
-	"container":    Container,
-
-	"grow":     Grow,
-	"grow-0":   css.RawDecl("flex-grow", "0"),
-	"shrink":   css.RawDecl("flex-shrink", "1"),
-	"shrink-0": Shrink0,
-
-	"static":   css.Position("static"),
-	"relative": Relative,
-	"absolute": Absolute,
-	"fixed":    Fixed,
-	"sticky":   Sticky,
-
-	"italic":       css.RawDecl("font-style", "italic"),
-	"not-italic":   css.RawDecl("font-style", "normal"),
-	"underline":    Underline,
-	"overline":     css.TextDecoration("overline"),
-	"line-through": css.TextDecoration("line-through"),
-	"no-underline": NoUnderline,
-	"uppercase":    Uppercase,
-	"lowercase":    Lowercase,
-	"capitalize":   Capitalize,
-	"normal-case":  css.RawDecl("text-transform", "none"),
-	"truncate":     Truncate,
-	"antialiased":  css.RawDecl("-webkit-font-smoothing", "antialiased"),
-
-	"border":         Border,
-	"rounded":        Rounded,
-	"shadow":         Shadow,
-	"ring":           ringRule(3),
-	"outline":        css.RawDecl("outline-style", "solid"),
-	"transition":     TransitionColors,
-	"transform":      css.RawDecl("transform", twTransformValue),
-	"transform-none": css.RawDecl("transform", "none"),
-	"transform-gpu":  css.RawDecl("transform", twTransformGPUValue),
-	"sr-only":        SrOnly,
-
-	"bg-none":           BgNone,
-	"bg-gradient-to-t":  BgGradientToT,
-	"bg-gradient-to-tr": BgGradientToTR,
-	"bg-gradient-to-r":  BgGradientToR,
-	"bg-gradient-to-br": BgGradientToBR,
-	"bg-gradient-to-b":  BgGradientToB,
-	"bg-gradient-to-bl": BgGradientToBL,
-	"bg-gradient-to-l":  BgGradientToL,
-	"bg-gradient-to-tl": BgGradientToTL,
-	"not-sr-only": css.Style(
+// staticUtilities lists the utilities that need no parsing, in name order. A
+// sorted slice avoids a map literal built at init; lookupStaticUtility binary-searches it.
+var staticUtilities = [...]staticUtility{
+	{"absolute", Absolute},
+	{"antialiased", css.RawDecl("-webkit-font-smoothing", "antialiased")},
+	{"bg-gradient-to-b", BgGradientToB},
+	{"bg-gradient-to-bl", BgGradientToBL},
+	{"bg-gradient-to-br", BgGradientToBR},
+	{"bg-gradient-to-l", BgGradientToL},
+	{"bg-gradient-to-r", BgGradientToR},
+	{"bg-gradient-to-t", BgGradientToT},
+	{"bg-gradient-to-tl", BgGradientToTL},
+	{"bg-gradient-to-tr", BgGradientToTR},
+	{"bg-none", BgNone},
+	{"block", Block},
+	{"border", Border},
+	{"capitalize", Capitalize},
+	{"container", Container},
+	{"fixed", Fixed},
+	{"flex", Flex},
+	{"grid", Grid},
+	{"grow", Grow},
+	{"grow-0", css.RawDecl("flex-grow", "0")},
+	{"hidden", Hidden},
+	{"inline", Inline},
+	{"inline-block", InlineBlock},
+	{"inline-flex", InlineFlex},
+	{"inline-grid", css.RawDecl("display", "inline-grid")},
+	{"italic", css.RawDecl("font-style", "italic")},
+	{"line-through", css.TextDecoration("line-through")},
+	{"lowercase", Lowercase},
+	{"no-underline", NoUnderline},
+	{"normal-case", css.RawDecl("text-transform", "none")},
+	{"not-italic", css.RawDecl("font-style", "normal")},
+	{"not-sr-only", css.Style(
 		css.Position("static"),
 		css.Width(css.Auto),
 		css.Height(css.Auto),
@@ -829,7 +808,47 @@ var staticUtilities = map[string]css.Rule{
 		css.Overflow("visible"),
 		css.RawDecl("clip", "auto"),
 		css.WhiteSpace("normal"),
-	),
+	)},
+	{"outline", css.RawDecl("outline-style", "solid")},
+	{"overline", css.TextDecoration("overline")},
+	{"relative", Relative},
+	{"ring", ringRule(3)},
+	{"rounded", Rounded},
+	{"shadow", Shadow},
+	{"shrink", css.RawDecl("flex-shrink", "1")},
+	{"shrink-0", Shrink0},
+	{"sr-only", SrOnly},
+	{"static", css.Position("static")},
+	{"sticky", Sticky},
+	{"transform", css.RawDecl("transform", twTransformValue)},
+	{"transform-gpu", css.RawDecl("transform", twTransformGPUValue)},
+	{"transform-none", css.RawDecl("transform", "none")},
+	{"transition", TransitionColors},
+	{"truncate", Truncate},
+	{"underline", Underline},
+	{"uppercase", Uppercase},
+}
+
+type staticUtility struct {
+	name string
+	rule css.Rule
+}
+
+// lookupStaticUtility returns the fixed rule for a utility name, if there is one.
+func lookupStaticUtility(name string) (css.Rule, bool) {
+	lo, hi := 0, len(staticUtilities)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		switch e := staticUtilities[mid].name; {
+		case e < name:
+			lo = mid + 1
+		case e > name:
+			hi = mid
+		default:
+			return staticUtilities[mid].rule, true
+		}
+	}
+	return nil, false
 }
 
 func parseSpacingRule(val string, allowAuto bool, build func(css.Length) css.Rule) (css.Rule, bool) {
