@@ -78,6 +78,9 @@ const (
 
 	// Validation (validate)
 	ValidatePattern Code = "FW-VALIDATE-PATTERN"
+
+	// Tailwind-style utilities (css/tw)
+	TWInvalidToken Code = "FW-TW-INVALID-TOKEN"
 )
 
 // Spec describes static metadata for one canonical error code.
@@ -147,6 +150,7 @@ var catalog = []Spec{
 	{RuntimeExit, "runtime", "Fatal Go WebAssembly runtime exit, OOM, or unrecovered raw JS callback panic", "Inspect crash beacon/console, wrap custom JS callbacks with app.Expose/interop.SafeFunc, and bound Wasm memory below 4 GiB.", false, "fatal-exit"},
 
 	{ValidatePattern, "validate", "Invalid regular expression pattern syntax", "Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString.", true, "always-error"},
+	{TWInvalidToken, "tw", "Unknown or malformed Tailwind-style utility token", "Use a supported utility or variant, or fix the token syntax passed to tw.Parse.", true, "always-error"},
 }
 
 var byCode = func() map[Code]Spec {

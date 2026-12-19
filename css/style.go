@@ -248,8 +248,11 @@ func BindProp(varName string, fn rx.Getter[string]) view.Item {
 			}
 			tr, _ := t.(*rx.Track)
 			val := fn(tr)
+			// Why: validate once and return the raw value. Escaping here would make
+			// Sink.AddVarRule re-validate the backslash and panic; AddVarRule escapes
+			// the whole rule itself.
 			mustValidCSSValue(val)
-			return EscapeCSS(val)
+			return val
 		},
 	}
 }
