@@ -195,8 +195,8 @@ func TestWasmHashRuleAndFormatFloatParity(t *testing.T) {
 	if h1 != h2 {
 		t.Fatalf("hashRule not deterministic: %q != %q", h1, h2)
 	}
-	if !strings.HasPrefix(h1, "fw-") || len(h1) != 15 {
-		t.Fatalf("hashRule format = %q, want fw-<12-hex>", h1)
+	if !strings.HasPrefix(h1, "fw-") || len(h1) != 19 {
+		t.Fatalf("hashRule format = %q, want fw-<16-hex>", h1)
 	}
 
 	floatCases := []struct {

@@ -204,7 +204,7 @@ func TestCoverHashStabilityAndLayerOrdering(t *testing.T) {
 		if s1.ClassName() == s3.ClassName() {
 			t.Fatalf("distinct sheets collided on %s", s1.ClassName())
 		}
-		if len(s1.ClassName()) != 15 || !strings.HasPrefix(s1.ClassName(), "fw-") {
+		if len(s1.ClassName()) != 19 || !strings.HasPrefix(s1.ClassName(), "fw-") {
 			t.Fatalf("unexpected hash format: %q", s1.ClassName())
 		}
 		if len(s1.StyleEntries()) != len(s2.StyleEntries()) {

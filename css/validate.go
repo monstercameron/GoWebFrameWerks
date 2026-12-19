@@ -13,16 +13,18 @@ import (
 const hexDigits = "0123456789abcdef"
 
 // hashRule returns a deterministic 64-bit FNV-1a class/rule identifier formatted
-// as "fw-<12-hex>" without using fmt.
+// as "fw-<16-hex>" (all 64 bits) without using fmt. The full width keeps the
+// accidental-collision probability negligible; a collision is not detected, and
+// Sink keeps the first rule seen for a hash.
 func hashRule(s string) string {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(s))
 	sum := h.Sum64()
-	var out [15]byte
+	var out [19]byte
 	out[0] = 'f'
 	out[1] = 'w'
 	out[2] = '-'
-	for i := range 12 {
+	for i := range 16 {
 		shift := uint(60 - i*4)
 		out[3+i] = hexDigits[(sum>>shift)&0xf]
 	}

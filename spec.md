@@ -378,7 +378,7 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
 @layer fw-reset, fw-tokens, fw-base, fw-base-state, fw-when, fw-when.p0, fw-when.p1, fw-when.p2, fw-when.p3, fw-when.p4, fw-when.p5, fw-when.p6, fw-when.p7, fw-when-state, fw-when-state.p0, fw-when-state.p1, fw-when-state.p2, fw-when-state.p3, fw-when-state.p4, fw-when-state.p5, fw-when-state.p6, fw-when-state.p7, fw-disabled;
 ```
 - **Single Canonical Constructor:** `css.Style(rules ...css.Rule) css.Sheet`. `css.Sheet` implements both `h.Item` and `css.Rule`.
-- **64-Bit Rule Hashes:** Deterministic 64-bit hashes (`fw-<12-hex>`) eliminate birthday collisions at scale.
+- **64-Bit Rule Hashes:** Deterministic 64-bit FNV-1a hashes (`fw-<16-hex>`, all 64 bits). Accidental collisions are negligible at scale but are not detected: `Sink` keeps the first rule seen for a hash.
 - **Collision-Free Merging & Pre-Declared Sublayers:** Multiple static `css.Style` items on one element merge declarations last-write-wins into a single class in `@layer fw-base` (pseudo states in `fw-base-state`). `css.When` emits to `@layer fw-when` (nested `Hover`/`Focus` in `fw-when-state`); >1 `css.When` on one element resolves in deterministic source order via the pre-declared priority sublayers `fw-when.p0..p7` / `fw-when-state.p0..p7` (preventing runtime `insertRule` from ever locking sublayers in reverse cascade order). `css.Disabled(...)` always emits to `@layer fw-disabled`.
 - **External CSS Safety:** Unlayered `<link rel="stylesheet">` beats all `@layer` rules in CSS; always load external resets/themes via `css.ImportLayered(url, css.LayerReset)`.
 
