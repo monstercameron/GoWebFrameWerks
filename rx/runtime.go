@@ -936,6 +936,9 @@ type disposeItem struct {
 	stopAfterFunc func() bool
 	compsToFinish *compNode
 	cleanups      []func()
+	// compPending is 1 + the number of cleanups of the computation being finished that
+	// have not run yet; 0 means that computation has not been started.
+	compPending int
 }
 
 func disposeCompsLocked(head *compNode) *compNode {
@@ -1112,10 +1115,20 @@ func (td *teardown) run() {
 				stop()
 			}
 			for c := it.compsToFinish; c != nil; c = it.compsToFinish {
-				// c stays the list head until it is released; its cleanups pop themselves.
-				for f := popLIFO(&c.cleanups); f != nil; f = popLIFO(&c.cleanups) {
-					f()
+				// c stays the list head until it is released. Only the cleanups it holds now
+				// run: compPending counts them down, so one registered on c's Track while it
+				// is torn down (the stale-Track guard is compiled out of production builds)
+				// neither runs in this pass nor extends it. Dropping the list afterwards keeps
+				// such a stale cleanup from surviving on a node that is pooled and reused.
+				if it.compPending == 0 {
+					it.compPending = len(c.cleanups) + 1
 				}
+				for it.compPending > 1 {
+					it.compPending--
+					c.cleanups[it.compPending-1]()
+				}
+				it.compPending = 0
+				c.cleanups = c.cleanups[:0]
 				c.releaseDisposed()
 				if it.owner == nil {
 					// finishDispose's single computation: it may still be on a list.
