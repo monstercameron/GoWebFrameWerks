@@ -308,16 +308,28 @@ func (c *EventSourceClient) Close() error {
 	return nil
 }
 
+type hubDelivery struct {
+	sender *BroadcastBus
+	data   []byte
+}
+
+type hubChannel struct {
+	peers    []*BroadcastBus
+	queue    []hubDelivery
+	onDrain  []func()
+	draining bool
+}
+
 // BroadcastHub isolates in-memory BroadcastBus pub/sub channels on non-Wasm targets.
 type BroadcastHub struct {
 	mu       sync.Mutex
-	channels map[string][]*BroadcastBus
+	channels map[string]*hubChannel
 }
 
 // NewBroadcastHub creates an isolated in-memory pub/sub hub for tests.
 func NewBroadcastHub() *BroadcastHub {
 	return &BroadcastHub{
-		channels: make(map[string][]*BroadcastBus),
+		channels: make(map[string]*hubChannel),
 	}
 }
 
@@ -380,7 +392,12 @@ func OpenChannelWithHub(ctx context.Context, hub *BroadcastHub, name string) (*B
 		name: name,
 	}
 	hub.mu.Lock()
-	hub.channels[name] = append(hub.channels[name], b)
+	ch := hub.channels[name]
+	if ch == nil {
+		ch = &hubChannel{}
+		hub.channels[name] = ch
+	}
+	ch.peers = append(ch.peers, b)
 	hub.mu.Unlock()
 
 	b.stopAfter = context.AfterFunc(ctx, func() {
@@ -390,6 +407,9 @@ func OpenChannelWithHub(ctx context.Context, hub *BroadcastHub, name string) (*B
 }
 
 // Post delivers data to all other open BroadcastBus instances on the same channel name.
+// Re-entrant posts triggered inside a peer's OnMessage callback are queued on a
+// per-channel FIFO trampoline so the originating message finishes delivering to every
+// peer before any causally subsequent reply is dispatched.
 func (b *BroadcastBus) Post(data []byte) error {
 	b.mu.Lock()
 	closed := b.closed
@@ -400,27 +420,108 @@ func (b *BroadcastBus) Post(data []byte) error {
 		return ErrClosed
 	}
 
+	cp := make([]byte, len(data))
+	copy(cp, data)
+
 	hub.mu.Lock()
-	peers := make([]*BroadcastBus, 0, len(hub.channels[name]))
-	for _, peer := range hub.channels[name] {
-		if peer != b {
-			peers = append(peers, peer)
-		}
+	ch := hub.channels[name]
+	if ch == nil {
+		hub.mu.Unlock()
+		return nil
 	}
+	ch.queue = append(ch.queue, hubDelivery{sender: b, data: cp})
+	if ch.draining {
+		hub.mu.Unlock()
+		return nil
+	}
+	ch.draining = true
 	hub.mu.Unlock()
 
-	for _, peer := range peers {
-		peer.mu.Lock()
-		pClosed := peer.closed
-		fn := peer.onMsg
-		peer.mu.Unlock()
-		if !pClosed && fn != nil {
-			cp := make([]byte, len(data))
-			copy(cp, data)
-			fn(cp)
+	finished := false
+	defer func() {
+		if !finished {
+			hub.mu.Lock()
+			ch.draining = false
+			ch.queue = nil
+			ch.onDrain = nil
+			if len(ch.peers) == 0 && hub.channels[name] == ch {
+				delete(hub.channels, name)
+			}
+			hub.mu.Unlock()
+		}
+	}()
+
+	for {
+		hub.mu.Lock()
+		if len(ch.queue) == 0 {
+			if len(ch.onDrain) > 0 {
+				cbs := ch.onDrain
+				ch.onDrain = nil
+				hub.mu.Unlock()
+				for _, cb := range cbs {
+					cb()
+				}
+				continue
+			}
+			ch.draining = false
+			if len(ch.peers) == 0 && hub.channels[name] == ch {
+				delete(hub.channels, name)
+			}
+			finished = true
+			hub.mu.Unlock()
+			return nil
+		}
+		item := ch.queue[0]
+		ch.queue[0] = hubDelivery{}
+		ch.queue = ch.queue[1:]
+		if len(ch.queue) == 0 {
+			ch.queue = nil
+		}
+		peers := make([]*BroadcastBus, 0, len(ch.peers))
+		for _, peer := range ch.peers {
+			if peer != item.sender {
+				peers = append(peers, peer)
+			}
+		}
+		hub.mu.Unlock()
+
+		for _, peer := range peers {
+			peer.mu.Lock()
+			pClosed := peer.closed
+			fn := peer.onMsg
+			peer.mu.Unlock()
+			if !pClosed && fn != nil {
+				msg := make([]byte, len(item.data))
+				copy(msg, item.data)
+				fn(msg)
+			}
 		}
 	}
-	return nil
+}
+
+// afterDrain runs fn once the channel's active FIFO trampoline finishes draining,
+// or immediately if no trampoline is currently active.
+func (b *BroadcastBus) afterDrain(fn func()) {
+	if fn == nil {
+		return
+	}
+	b.mu.Lock()
+	hub := b.hub
+	name := b.name
+	b.mu.Unlock()
+	if hub == nil {
+		fn()
+		return
+	}
+	hub.mu.Lock()
+	ch := hub.channels[name]
+	if ch != nil && ch.draining {
+		ch.onDrain = append(ch.onDrain, fn)
+		hub.mu.Unlock()
+		return
+	}
+	hub.mu.Unlock()
+	fn()
 }
 
 // OnMessage registers fn to receive messages posted by other BroadcastBus instances.
@@ -452,17 +553,18 @@ func (b *BroadcastBus) Close() error {
 	}
 	if hub != nil {
 		hub.mu.Lock()
-		list := hub.channels[name]
-		for i := range list {
-			if list[i] == b {
-				list = append(list[:i], list[i+1:]...)
-				break
+		if ch := hub.channels[name]; ch != nil {
+			list := ch.peers
+			for i := range list {
+				if list[i] == b {
+					list = append(list[:i], list[i+1:]...)
+					break
+				}
 			}
-		}
-		if len(list) == 0 {
-			delete(hub.channels, name)
-		} else {
-			hub.channels[name] = list
+			ch.peers = list
+			if len(list) == 0 && !ch.draining {
+				delete(hub.channels, name)
+			}
 		}
 		hub.mu.Unlock()
 	}

@@ -65,6 +65,7 @@ type LeaderElection struct {
 	flushedVer     uint64
 	flushing       bool
 	notifiedIsLead bool
+	electPending   bool
 	stopAfter      func() bool
 	doneCh         chan struct{}
 	closed         bool
@@ -335,23 +336,38 @@ func (e *LeaderElection) handleResign(senderID string) {
 	}
 	e.leader = ""
 	e.isLead = false
+	e.electPending = true
 	bus := e.bus
 	e.mu.Unlock()
 
 	if bus != nil {
 		_ = bus.Post(encodeLeaderFrame(leaderMsgElect, e.tabID, senderID))
+		// Defer claiming leadership until the current FIFO delivery wave completes
+		// so higher-TabID tabs see lower-TabID Elect frames first and avoid spurious flips.
+		bus.afterDrain(e.finishResignElection)
+		return
 	}
+	e.finishResignElection()
+}
 
+func (e *LeaderElection) finishResignElection() {
 	e.mu.Lock()
-	if !e.closed && e.leader == "" {
-		e.leader = e.tabID
-		e.isLead = true
-		e.lastHeartbeat = e.nowFn()
-		e.stateVer++
+	e.electPending = false
+	if e.closed || e.leader != "" {
+		e.mu.Unlock()
+		return
 	}
+	e.leader = e.tabID
+	e.isLead = true
+	e.lastHeartbeat = e.nowFn()
+	e.stateVer++
+	bus := e.bus
 	e.mu.Unlock()
 
 	e.flushState()
+	if bus != nil {
+		_ = bus.Post(encodeLeaderFrame(leaderMsgHeartbeat, e.tabID, ""))
+	}
 }
 
 func (e *LeaderElection) handleHeartbeatOrClaim(senderID, prevLeader string, fromResign bool) {
@@ -389,7 +405,7 @@ func (e *LeaderElection) handleHeartbeatOrClaim(senderID, prevLeader string, fro
 		// senderID > e.tabID: this tab outranks the sender.
 		if e.isLead {
 			reply = encodeLeaderFrame(leaderMsgHeartbeat, e.tabID, "")
-		} else if e.leader == "" || !leaseValid {
+		} else if !e.electPending && (e.leader == "" || !leaseValid) {
 			prev := e.leader
 			e.leader = e.tabID
 			e.isLead = true
