@@ -188,7 +188,6 @@ func TestSSRHostileStringsAndConcurrencyProperties(t *testing.T) {
 	})
 
 	t.Run("raw_ast_duplicate_attrs_case_insensitive", func(t *testing.T) {
-		t.Skip("BUG: SSR appendAttr deduplicates case-sensitively, emitting duplicate HTML attrs like title and TITLE (app/ssr.go:1016)")
 		el := &view.ElementNode{
 			Tag: "div",
 			Items: []view.Item{
@@ -203,7 +202,6 @@ func TestSSRHostileStringsAndConcurrencyProperties(t *testing.T) {
 	})
 
 	t.Run("raw_ast_style_attr_bypass", func(t *testing.T) {
-		t.Skip("BUG: SSR renderElement allows style attribute on raw view.Attr/DynamicAttr/DynamicBoolAttr, violating Strict CSP (app/ssr.go:1033)")
 		el := &view.ElementNode{
 			Tag: "div",
 			Items: []view.Item{
@@ -217,7 +215,6 @@ func TestSSRHostileStringsAndConcurrencyProperties(t *testing.T) {
 	})
 
 	t.Run("raw_ast_svg_anim_url_bypass", func(t *testing.T) {
-		t.Skip("BUG: SSR renderElement does not sanitize javascript:/vbscript:/data: in SVG animation attrs values/to/from/by on raw view.Attr (app/ssr.go:1037)")
 		el := &view.ElementNode{
 			Tag: "animate",
 			Items: []view.Item{
@@ -232,7 +229,6 @@ func TestSSRHostileStringsAndConcurrencyProperties(t *testing.T) {
 	})
 
 	t.Run("raw_ast_nested_rawtext_element", func(t *testing.T) {
-		t.Skip("BUG: SSR renderElement renders child <script>/<style> elements literally inside parent <script>/<style>, prematurely closing the outer RAWTEXT element (app/ssr.go:1220)")
 		el := &view.ElementNode{
 			Tag: "script",
 			Items: []view.Item{

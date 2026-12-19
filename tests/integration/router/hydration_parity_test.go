@@ -221,7 +221,6 @@ func TestSSRHydrationParityAllRoutes(t *testing.T) {
 }
 
 func TestHydrationReusesSSRLoaderBootData(t *testing.T) {
-	t.Skip("BUG: testkit.hydrateSSR sets SetBootData without SetCodec so router.Loaded re-runs the loader on hydration (testkit/hydrate.go:237)")
 
 	calls := 0
 	a := buildFixtureApp(fixtureOptions{loaderCalls: &calls, loaderData: "boot-only-value"})

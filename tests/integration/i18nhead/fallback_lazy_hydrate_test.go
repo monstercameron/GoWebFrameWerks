@@ -361,7 +361,6 @@ func TestHydrationKeepsServerLocale(t *testing.T) {
 	})
 
 	t.Run("URL prefix overrides default testkit locale", func(t *testing.T) {
-		t.Skip("BUG: testkit.hydrateSSR ignores bp.Locale from __fw_boot and always uses e.locale (default 'en') (testkit/hydrate.go:228)")
 		a := makeApp(true)
 		dom := testkit.RoundTripHydrate(t, a, "/ar/welcome")
 		if got := dom.ByTestID("loc").Text(); got != "ar" {
@@ -376,7 +375,6 @@ func TestHydrationKeepsServerLocale(t *testing.T) {
 	})
 
 	t.Run("URL prefix overrides conflicting WithLocale header", func(t *testing.T) {
-		t.Skip("BUG: testkit.hydrateSSR ignores bp.Locale from __fw_boot when e.locale differs from server-negotiated locale (testkit/hydrate.go:228)")
 		a := makeApp(true)
 		env := testkit.New(t, testkit.WithApp(a), testkit.WithLocale("fr"))
 		dom := env.HydrateSSR("/ar/welcome")
@@ -387,7 +385,6 @@ func TestHydrationKeepsServerLocale(t *testing.T) {
 	})
 
 	t.Run("app.WithI18n bundle bound during testkit hydration", func(t *testing.T) {
-		t.Skip("BUG: testkit.hydrateSSR calls ApplySetup without binding a.i18nCfg.Bundle (testkit/hydrate.go:231)")
 		a := makeApp(false)
 		env := testkit.New(t, testkit.WithApp(a), testkit.WithLocale("fr"))
 		dom := env.HydrateSSR("/fr/welcome")

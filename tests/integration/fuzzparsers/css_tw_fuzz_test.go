@@ -114,7 +114,6 @@ func FuzzCSSTWParser(f *testing.F) {
 
 func TestCSSTWPropertiesAndBounds(t *testing.T) {
 	t.Run("coded FW-* error on invalid tw class token", func(t *testing.T) {
-		t.Skip("BUG: tw.Parse returns uncoded errors.New instead of FW-* errorcode (css/tw/parser.go:187,191,198,229,235,239,244,249,254,259)")
 		_, err := tw.Parse("bg-[url(javascript:alert(1))]")
 		if err == nil {
 			t.Fatal("tw.Parse got nil error, want error")

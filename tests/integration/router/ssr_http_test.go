@@ -194,7 +194,6 @@ func TestSSRHTTPStatusAndBody(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					if m.mode == app.SSRStream && tc.name == "redirect_loop_returns_500" {
-						t.Skip("BUG: app.Handler ignores renderToStreamWithOpts error before WriteHeader, returning 200 with empty body (app/server_native.go:435)")
 					}
 					a := buildFixtureApp(fixtureOptions{allowAdmin: tc.allowAdmin})
 					handler := a.Handler(
@@ -325,7 +324,6 @@ func TestSSRRejectsHashMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.mode == app.SSRStream {
-				t.Skip("BUG: app.Handler ignores renderToStreamWithOpts error before WriteHeader, returning 200 with empty body (app/server_native.go:435)")
 			}
 			res := doHandlerGet(t, a.Handler(app.WithSSRMode(tc.mode)), "/")
 			if res.status != http.StatusInternalServerError {

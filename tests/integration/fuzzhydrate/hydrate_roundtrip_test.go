@@ -261,7 +261,6 @@ func TestHydrateRoundTripTextareaBindTextAfterMutation(t *testing.T) {
 }
 
 func TestSSRBindPropDoubleValidationBug(t *testing.T) {
-	t.Skip("BUG: css.BindProp escapes value with EscapeCSS before css.Sink.AddVarRule re-validates it, panicking on valid-by-ValidateCSSValue strings like \"a<b\" (css/style.go:252, css/global.go:254)")
 	// Minimal repro:
 	// "a<b" passes css.ValidateCSSValue, but css.BindProp returns css.EscapeCSS("a<b")
 	// which contains backslash escapes. SSR then passes that escaped string to
@@ -279,7 +278,6 @@ func TestSSRBindPropDoubleValidationBug(t *testing.T) {
 }
 
 func TestHydrateRawHTMLSiblingMismatchBug(t *testing.T) {
-	t.Skip("BUG: testkit hydrator does not advance childCursor past RawHTMLNode elements, causing FW-HYDRATE-MISMATCH on any following static sibling element (testkit/hydrate.go:388)")
 	mux := router.New()
 	mux.Handle("/", func(_ context.Context, _ *router.Context) h.Node {
 		return h.Div(

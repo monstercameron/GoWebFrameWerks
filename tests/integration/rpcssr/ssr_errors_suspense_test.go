@@ -415,7 +415,6 @@ func TestSSRFailingAndSlowQueries(t *testing.T) {
 	})
 
 	t.Run("streaming_ssr_sync_failed_query_returns_status_error", func(t *testing.T) {
-		t.Skip("BUG: renderToStreamWithOpts ignores r1.chunkErr and emits HTTP 200 when an Await fails synchronously in Pass 1 (app/stream.go:159)")
 
 		done := make(chan struct{})
 		reg := rpc.NewRegistry()

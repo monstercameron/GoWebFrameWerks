@@ -35,7 +35,6 @@ func (jsonCodec) Unmarshal(data []byte, dst any) error { return json.Unmarshal(d
 
 func TestSSRBootReplayQueryNotRefetchedOnHydrate(t *testing.T) {
 	t.Run("router_loaded_query_via_testkit_hydrate_no_refetch", func(t *testing.T) {
-		t.Skip("BUG: testkit.HydrateSSR and app_wasm.go call SetBootData without SetCodec so router.Loaded refetches RPC query on hydrate (testkit/hydrate.go:238)")
 
 		var serverCalls atomic.Int32
 		reg := rpc.NewRegistry()
@@ -157,7 +156,6 @@ func TestSSRBootReplayQueryNotRefetchedOnHydrate(t *testing.T) {
 	})
 
 	t.Run("ssr_resolved_resource_emitted_in_boot_json", func(t *testing.T) {
-		t.Skip("BUG: buildBootJSON hardcodes empty Resources map so rx.Resource resolved via rpc.Query during SSR is not emitted for boot replay (app/ssr.go:1429)")
 
 		reg := rpc.NewRegistry()
 		getProfile := rpc.Query[string, profileDTO](reg, "profile.get")
@@ -198,7 +196,6 @@ func TestSSRBootReplayQueryNotRefetchedOnHydrate(t *testing.T) {
 	})
 
 	t.Run("streaming_ssr_resolved_resource_emitted_as_data_fw_res", func(t *testing.T) {
-		t.Skip("BUG: awaitSuspenseChunk never populates chunkOutcome.res so streamed Suspense chunks never emit data-fw-res scripts (app/stream.go:413)")
 
 		gate := make(chan struct{})
 		reg := rpc.NewRegistry()

@@ -187,7 +187,6 @@ func TestClientIslandPlaceholdersAndPropsEncoding(t *testing.T) {
 	})
 
 	t.Run("discover_ignores_script_rawtext_spoof", func(t *testing.T) {
-		t.Skip("BUG: DiscoverIslands does not skip <script>/<style> RAWTEXT bodies, so a JSON/JS string containing <div data-fw-island=...> is reported as an island (app/island_native.go:62)")
 		raw := `<script type="application/json" id="__fw_boot">{"s":"<div data-fw-island=\"spoof\" data-fw-island-trigger=\"load\"></div>"}</script>` +
 			`<div data-fw-island="real" data-fw-island-trigger="idle"></div>`
 		got := app.DiscoverIslands(raw)
@@ -528,7 +527,6 @@ func TestServerIslandEndToEnd(t *testing.T) {
 	})
 
 	t.Run("trusted_types_policy_cache_key_shared_with_auto_bridge", func(t *testing.T) {
-		t.Skip("BUG: AutoBridgeScript caches policy \"fw\" on window.__FW_TT__ while ServerIslandScript caches it on window.__fwTT, so loading both under strict Trusted Types without allow-duplicates causes the second createPolicy(\"fw\") to throw and fall back to null (app/render_mode.go:100, app/server_island_native.go:46)")
 		if strings.Contains(app.AutoBridgeScript, "__FW_TT__") && strings.Contains(app.ServerIslandScript, "__fwTT") {
 			t.Errorf("AutoBridgeScript and ServerIslandScript use mismatched Trusted Types cache keys for policy \"fw\"")
 		}

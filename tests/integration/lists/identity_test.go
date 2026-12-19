@@ -600,7 +600,6 @@ func TestForSliceDOMNodeIdentity(t *testing.T) {
 }
 
 func TestSSRHydrateForDOMNodeIdentity(t *testing.T) {
-	t.Skip("BUG: hydrateFor disposes all active rows and remounts every row on reactive updates instead of preserving unchanged keys (testkit/hydrate.go:1144)")
 
 	list := rx.NewKeyedList([]listItem{
 		{ID: 1, Label: "alpha"},

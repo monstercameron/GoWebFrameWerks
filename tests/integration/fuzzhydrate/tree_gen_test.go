@@ -697,9 +697,10 @@ func (s *treeSpec) buildNode(n nodeSpec) h.Node {
 		tmpl := n.rowTmpl
 		return h.For(n.listSig, func(_ context.Context, item rx.Read[listRow], idx rx.Read[int]) h.Node {
 			switch tmpl {
-			case nkText:
-				return h.Span(h.T(item.Peek().label))
-			case nkBindText:
+			// nkText rows read reactively too. h.For keeps the owner of an unchanged
+			// key, and mutate() changes labels under existing keys, so a one-shot
+			// Peek read would go stale and fail the round-trip invariant (seed_16).
+			case nkText, nkBindText:
 				return h.Span(
 					h.BindText(func(t *rx.Track) string {
 						return item.Get(t).label

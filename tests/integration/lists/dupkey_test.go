@@ -177,7 +177,6 @@ func TestDuplicateKeyHandlingForSlice(t *testing.T) {
 
 func TestDuplicateKeyStringCollisionAndOwnerLeak(t *testing.T) {
 	t.Run("ForNode duplicate keys leak dropped owner on dedup", func(t *testing.T) {
-		t.Skip("BUG: mountFor overwrites oldByKey for duplicate keys, leaving the first row owner undisposed when deduplicated (testkit/dom.go:999-1088)")
 
 		type rowSpec struct {
 			key   string
@@ -234,7 +233,6 @@ func TestDuplicateKeyStringCollisionAndOwnerLeak(t *testing.T) {
 	})
 
 	t.Run("distinct KeyedList keys with colliding KeyString leak owner on shrink", func(t *testing.T) {
-		t.Skip("BUG: distinct KeyedList keys whose KeyString() collides cause mountFor to drop the overwritten owner without disposing it (testkit/dom.go:999-1088)")
 
 		type entry struct {
 			k collidingKey

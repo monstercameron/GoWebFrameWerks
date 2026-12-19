@@ -248,7 +248,7 @@ func quoteYAMLString(s string) (string, bool) {
 
 func TestContentFrontmatterRoundTripAndProperties(t *testing.T) {
 	t.Run("coded FW-* error on invalid frontmatter", func(t *testing.T) {
-		t.Skip("BUG: content.ParseFrontmatter returns uncoded errors.New instead of FW-* errorcode (content/frontmatter.go:13)")
+		t.Skip("BUG(#14): content.ParseFrontmatter returns uncoded errors.New instead of FW-* errorcode (content/frontmatter.go:13)")
 		_, _, err := content.ParseFrontmatter("---\ntitle: unterminated")
 		if err == nil {
 			t.Fatal("ParseFrontmatter got nil error, want error")
@@ -259,7 +259,7 @@ func TestContentFrontmatterRoundTripAndProperties(t *testing.T) {
 	})
 
 	t.Run("bullet list item rejects trailing garbage after quoted string", func(t *testing.T) {
-		t.Skip("BUG: parseListItem silently drops trailing content after quoted list item (content/frontmatter.go:110)")
+		t.Skip("BUG(#14): parseListItem silently drops trailing content after quoted list item (content/frontmatter.go:110)")
 		_, _, err := content.ParseFrontmatter("---\ntags:\n  - \"ok\" garbage\n---\n")
 		if err == nil {
 			t.Errorf("ParseFrontmatter accepted trailing garbage after quoted bullet item, got nil error")
@@ -267,7 +267,7 @@ func TestContentFrontmatterRoundTripAndProperties(t *testing.T) {
 	})
 
 	t.Run("non-finite float literals NaN and Inf are treated as strings not float64", func(t *testing.T) {
-		t.Skip("BUG: parseScalarOrInlineList parses NaN/Inf/-Inf via strconv.ParseFloat as float64 instead of string (content/frontmatter.go:161)")
+		t.Skip("BUG(#14): parseScalarOrInlineList parses NaN/Inf/-Inf via strconv.ParseFloat as float64 instead of string (content/frontmatter.go:161)")
 		for _, tc := range []struct {
 			name string
 			raw  string

@@ -276,7 +276,6 @@ func isPrintableASCII(s string) bool {
 
 func TestValidatePatternPropertiesAndRepro(t *testing.T) {
 	t.Run("nested repeat causes exponential NFA instruction blowup", func(t *testing.T) {
-		t.Skip("BUG: buildRepeat unrolls nested {n} repeats without a total NFA instruction budget, enabling OOM DoS on (((a{1000}){1000}){1000}) (validate/pattern.go:548)")
 		_, err := validate.CompilePattern("((a{100}){100}){100}")
 		if err == nil {
 			t.Fatal("CompilePattern accepted exponential nested repeat, want FW-VALIDATE-PATTERN error")
@@ -288,7 +287,6 @@ func TestValidatePatternPropertiesAndRepro(t *testing.T) {
 	})
 
 	t.Run("deeply nested groups lack recursion depth limit", func(t *testing.T) {
-		t.Skip("BUG: parseAtom recurses on '(' with no depth limit, risking stack overflow on deeply nested groups (validate/pattern.go:369)")
 		deep := strings.Repeat("(", 50000) + "a" + strings.Repeat(")", 50000)
 		_, err := validate.CompilePattern(deep)
 		if err == nil {

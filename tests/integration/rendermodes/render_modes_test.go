@@ -596,7 +596,6 @@ func TestSSRCSRFlagsPropagation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.mode == app.SSRCSR {
-				t.Skip("BUG: renderCSRShell does not bind a.flagsProv into reqCtx before buildBootJSON, so __fw_boot.flags is omitted in SSRCSR (app/server_native.go:454)")
 			}
 			mux := router.New()
 			mux.Handle("/", func(_ context.Context, _ *router.Context) h.Node {
@@ -680,7 +679,6 @@ func TestComponentRenderModesSSR(t *testing.T) {
 	}
 
 	t.Run("unknown_enum_value_sets_static_marker", func(t *testing.T) {
-		t.Skip("BUG: app.Render checks mode == ModeStaticServer instead of mode.String() == \"static\", so RenderMode(255) emits data-fw-mode=\"static\" without data-fw-static=\"1\" (app/render_mode.go:79)")
 		out := app.RenderNodeSSR(context.Background(), app.Render(app.RenderMode(255), "unknown", nil), nil, nil, nil)
 		if !strings.Contains(out, `data-fw-static="1"`) {
 			t.Errorf("HTML %q missing data-fw-static=\"1\" for fallback static mode", out)

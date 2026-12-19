@@ -161,7 +161,7 @@ func TestVirtualListScrollControllerIdentityAndVars(t *testing.T) {
 }
 
 func TestVirtualListDOMScrollEvent(t *testing.T) {
-	t.Skip("BUG: readScrollTop unconditionally returns 0 on native (!js||!wasm), so testkit scroll events never update virtual.List (virtual/scroll_native.go:14)")
+	t.Skip("BUG(#13): readScrollTop unconditionally returns 0 on native (!js||!wasm), so testkit scroll events never update virtual.List (virtual/scroll_native.go:14)")
 
 	list := rx.NewKeyedList(makeListItems(100), itemKey)
 	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
@@ -189,7 +189,7 @@ func TestVirtualListDOMScrollEvent(t *testing.T) {
 }
 
 func TestVirtualListResizeObserverUpdate(t *testing.T) {
-	t.Skip("BUG: virtual.List passes an internal ephemeral *h.ElRef from h.OnMount to observers.ObserveResize, so testkit TriggerResize cannot target the container (virtual/virtual.go:520)")
+	t.Skip("BUG(#13): virtual.List passes an internal ephemeral *h.ElRef from h.OnMount to observers.ObserveResize, so testkit TriggerResize cannot target the container (virtual/virtual.go:520)")
 
 	list := rx.NewKeyedList(makeListItems(100), itemKey)
 	var containerRef h.ElRef

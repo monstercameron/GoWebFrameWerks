@@ -147,7 +147,7 @@ func sessionsEquivalent(a, b replay.Session) bool {
 
 func TestReplayPropertiesAndBounds(t *testing.T) {
 	t.Run("coded FW-* error on invalid JSON recording", func(t *testing.T) {
-		t.Skip("BUG: replay.DecodeJSON returns uncoded errors.New instead of FW-* errorcode (replay/replay.go:429)")
+		t.Skip("BUG(#14): replay.DecodeJSON returns uncoded errors.New instead of FW-* errorcode (replay/replay.go:429)")
 		_, err := replay.DecodeJSON([]byte("not json"))
 		if err == nil {
 			t.Fatal("DecodeJSON got nil error, want error")
@@ -158,7 +158,7 @@ func TestReplayPropertiesAndBounds(t *testing.T) {
 	})
 
 	t.Run("DecodeJSON invalid UTF-8 breaks EncodeJSON round-trip idempotence", func(t *testing.T) {
-		t.Skip("BUG: DecodeJSON accepts raw invalid UTF-8 bytes which EncodeJSON emits as \\ufffd and re-encodes as raw U+FFFD (replay/replay.go:581,398)")
+		t.Skip("BUG(#14): DecodeJSON accepts raw invalid UTF-8 bytes which EncodeJSON emits as \\ufffd and re-encodes as raw U+FFFD (replay/replay.go:581,398)")
 		raw := []byte("{\"steps\":[{\"value\":\"\xff\"}]}")
 		s1, err := replay.DecodeJSON(raw)
 		if err != nil {

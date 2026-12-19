@@ -206,7 +206,6 @@ func TestConcurrentSSRLocaleIsolationBuffered(t *testing.T) {
 }
 
 func TestConcurrentSSRLocaleIsolationStream(t *testing.T) {
-	t.Skip("BUG: intermittent lost wakeup between rx.NewResource completion and awaitSuspenseChunk WatchSync causes 15s stream timeout -> FW-SSR-STREAM-ERR (app/stream.go:376)")
 	bundle := newMultiLocaleBundle()
 	mux := router.New()
 
@@ -532,7 +531,6 @@ func TestCSRModeCustomDocumentBundleAvailability(t *testing.T) {
 	})
 
 	t.Run("custom document resolves configured i18n bundle", func(t *testing.T) {
-		t.Skip("BUG: renderCSRShell does not bind a.i18nCfg.Bundle onto reqCtx (app/server_native.go:456)")
 		rec := serveGET(handler, "/ar/csr", nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status got %d, want 200", rec.Code)
