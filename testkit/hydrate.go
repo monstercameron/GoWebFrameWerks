@@ -266,6 +266,19 @@ type ssrIndex struct {
 	closeMarkers map[string]*domNode
 }
 
+func isSSRBoundaryElement(n *domNode) bool {
+	if n == nil || n.kind != kindElement || n.attrs["data-fw"] != "" {
+		return false
+	}
+	if n.attrs[app.RenderStaticAttr] == "1" {
+		return true
+	}
+	if name := n.attrs[app.IslandAttrName]; name != "" && app.IsValidIslandName(name) {
+		return true
+	}
+	return false
+}
+
 func buildSSRIndex(root *domNode) *ssrIndex {
 	idx := &ssrIndex{
 		elements:     make(map[string]*domNode),
@@ -275,6 +288,9 @@ func buildSSRIndex(root *domNode) *ssrIndex {
 	var walk func(n *domNode)
 	walk = func(n *domNode) {
 		if n == nil {
+			return
+		}
+		if n != root && isSSRBoundaryElement(n) {
 			return
 		}
 		if n.kind == kindElement {
@@ -1238,8 +1254,174 @@ func isDynamicElement(el *view.ElementNode) bool {
 	return false
 }
 
+func hasHydrationBoundaryMarker(el *view.ElementNode) bool {
+	if el == nil {
+		return false
+	}
+	marked := false
+	for _, item := range el.Items {
+		if item == nil {
+			continue
+		}
+		switch it := item.(type) {
+		case view.Attr:
+			if it.Set && len(it.Name) == 14 {
+				if (it.Name == app.RenderStaticAttr && it.Value == "1") ||
+					(it.Name == app.IslandAttrName && app.IsValidIslandName(it.Value)) {
+					marked = true
+				}
+			}
+		case view.StyleItem, view.ExternalClassItem, view.Node:
+			// Static metadata or child node (skipped when marked).
+		default:
+			// DynamicAttr, DynamicBoolAttr, Bind*, EventHandler,
+			// GlobalEventHandler, RefBinding, MountHook, DynamicStyleItem,
+			// DynamicCSSVarItem, HeadDirective.
+			return false
+		}
+	}
+	return marked
+}
+
+func containsBindOrControl(node view.Node) bool {
+	switch n := node.(type) {
+	case *view.BindTextNode:
+		return n != nil
+	case *view.BindIntNode:
+		return n != nil
+	case *view.CondNode:
+		return n != nil
+	case *view.SwitchNode:
+		return n != nil
+	case *view.ForNode:
+		return n != nil
+	case *view.ErrorBoundaryNode:
+		return n != nil
+	case *view.SuspenseNode:
+		return n != nil
+	case *view.AwaitNode:
+		return n != nil
+	case *view.FragmentNode:
+		if n == nil {
+			return false
+		}
+		for _, item := range n.Items {
+			if child, ok := item.(view.Node); ok && containsBindOrControl(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (hy *hydrator) advanceSkippedScopes(node view.Node) {
+	hy.advanceSkippedScopesRaw(node, hy.inRawText)
+}
+
+func (hy *hydrator) advanceSkippedScopesRaw(node view.Node, inRawText bool) {
+	if node == nil {
+		return
+	}
+	switch n := node.(type) {
+	case *view.BindTextNode:
+		if n != nil && !inRawText {
+			hy.nextChildIdx++
+		}
+	case *view.BindIntNode:
+		if n != nil && !inRawText {
+			hy.nextChildIdx++
+		}
+	case *view.CondNode:
+		if n != nil {
+			hy.nextChildIdx++
+		}
+	case *view.SwitchNode:
+		if n != nil {
+			hy.nextChildIdx++
+		}
+	case *view.ForNode:
+		if n != nil {
+			hy.nextChildIdx++
+		}
+	case *view.ErrorBoundaryNode:
+		if n != nil {
+			hy.nextChildIdx++
+		}
+	case *view.SuspenseNode:
+		if n != nil {
+			hy.nextChildIdx++
+		}
+	case *view.PortalNode:
+		if n != nil {
+			hy.nextChildIdx++
+		}
+	case *view.AwaitNode:
+		if n != nil && n.Poll != nil {
+			hy.nextAwaitIdx++
+		}
+	case *view.FragmentNode:
+		if n == nil {
+			return
+		}
+		for _, item := range n.Items {
+			if child, ok := item.(view.Node); ok {
+				hy.advanceSkippedScopesRaw(child, inRawText)
+			}
+		}
+	case *view.ElementNode:
+		if n == nil || n.Tag == "" {
+			return
+		}
+		isRaw := isRCDATAOrRAWTEXTTag(n.Tag)
+		isDynamic := false
+		for _, item := range n.Items {
+			if item == nil {
+				continue
+			}
+			switch it := item.(type) {
+			case view.DynamicAttr, view.DynamicBoolAttr,
+				view.BindValueItem, view.BindCheckedItem, view.BindSelectItem,
+				view.BindFilesItem, view.EventHandler, view.RefBinding,
+				view.MountHook, view.DynamicStyleItem, view.DynamicCSSVarItem:
+				isDynamic = true
+			case view.Node:
+				if isRaw && !isDynamic && containsBindOrControl(it) {
+					isDynamic = true
+				}
+			}
+			if isDynamic {
+				break
+			}
+		}
+		if isDynamic {
+			hy.nextChildIdx++
+		}
+		if isVoidHTMLTag(n.Tag) {
+			return
+		}
+		childRaw := inRawText || isRaw
+		for _, item := range n.Items {
+			if child, ok := item.(view.Node); ok {
+				hy.advanceSkippedScopesRaw(child, childRaw)
+			}
+		}
+	}
+}
+
 func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *childCursor, el *view.ElementNode) {
 	wantTag := strings.ToLower(el.Tag)
+	if hasHydrationBoundaryMarker(el) {
+		node := cur.nextElement(wantTag)
+		if node == nil {
+			h.mismatch(fmt.Sprintf("static element <%s> missing or mismatched", wantTag))
+			if h.recoverMismatch {
+				h.dom.mountNode(ctx, parent, el)
+			}
+			return
+		}
+		h.advanceSkippedScopes(el)
+		return
+	}
 	dynamic := isDynamicElement(el)
 
 	var node *domNode
