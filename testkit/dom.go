@@ -1430,7 +1430,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 
 		case view.EventHandler:
 			ev := strings.ToLower(it.Event)
-			node.events[ev] = append(node.events[ev], it)
+			node.events[ev] = append(node.events[ev], bindEventHandler(ctx, it))
 
 		case view.RefBinding:
 			refs = append(refs, it)
