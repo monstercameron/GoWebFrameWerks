@@ -159,49 +159,27 @@ func unescapePathSegment(s string) string {
 	if strings.IndexByte(s, '%') < 0 {
 		return s
 	}
-	var b strings.Builder
-	b.Grow(len(s))
+	buf := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		if s[i] == '%' && i+2 < len(s) {
 			hi := unhex(s[i+1])
 			lo := unhex(s[i+2])
 			if hi >= 0 && lo >= 0 {
-				b.WriteByte(byte(hi<<4 | lo))
+				buf = append(buf, byte(hi<<4|lo))
 				i += 2
 				continue
 			}
 		}
-		b.WriteByte(s[i])
+		buf = append(buf, s[i])
 	}
-	return b.String()
+	return string(buf)
 }
 
-// joinPathSegments joins the raw segments of a multi-segment wildcard, decoding
-// each one. The common no-escape case is a plain strings.Join.
+// joinPathSegments returns the decoded value of a multi-segment wildcard. It
+// joins the raw segments and decodes once: a '%' escape never spans a '/' (not a
+// hex digit), so this equals decoding each segment and joining the results.
 func joinPathSegments(segs []string) string {
-	if len(segs) == 1 {
-		return unescapePathSegment(segs[0])
-	}
-	size := len(segs)
-	escaped := false
-	for _, s := range segs {
-		size += len(s)
-		if strings.IndexByte(s, '%') >= 0 {
-			escaped = true
-		}
-	}
-	if !escaped {
-		return strings.Join(segs, "/")
-	}
-	var b strings.Builder
-	b.Grow(size)
-	for i, s := range segs {
-		if i > 0 {
-			b.WriteByte('/')
-		}
-		b.WriteString(unescapePathSegment(s))
-	}
-	return b.String()
+	return unescapePathSegment(strings.Join(segs, "/"))
 }
 
 func queryEscape(s string) string {
