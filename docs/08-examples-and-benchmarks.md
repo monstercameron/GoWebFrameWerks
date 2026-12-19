@@ -37,11 +37,23 @@ Each example lives under `examples/` with portable shared UI, a `js/wasm` client
 | 13 | **Strict-CSP JS Widget Wrappers** | [examples/13-js-widget-wrappers/wrappers.go](../examples/13-js-widget-wrappers/wrappers.go) | Portable `web/interop.Widget` reference wrappers (`ChartWidget`, `CodeEditorWidget`, `MapWidget`, `DataGridWidget`) with strict SRI script policies, SSR fallbacks, and leak-free disposal |
 | 14 | **Product Catalogue (Islands, Auto Mode & DerivedList)** | [examples/14-islands-auto-derived/ui.go](../examples/14-islands-auto-derived/ui.go) | 2,000-item `rx.KeyedList`, single `rx.NewDerivedList` (`Filter` + `Compare` + `Deps`), `virtual.List`, `rx.Transition` + `rx.IsPending`, `h.Static`, `app.ModeAuto` with real `/_fw/auto` server re-render, `//fw:island` + `app.NewIslandRegistry`/`app.MountIslands` |
 
-Run all 14 example test suites locally:
+### Run Examples Locally
+
+Run any example (`01-counter` through `13-js-widget-wrappers`) in a real browser with one command (the server auto-builds its `js/wasm` client bundle into its gitignored `dist/` directory on first run via `examples/internal/assets`):
 
 ```powershell
+go run ./examples/01-counter/server
+```
+
+Set `ADDR=127.0.0.1:9000` (or `PORT=9000`) to pick a custom address, or `FW_REBUILD=1` to force rebuilding `dist/` after framework changes. See [examples/README.md](../examples/README.md) for all environment variables and details.
+
+Verify all 14 examples end-to-end in headless Chromium (zero-dependency CDP), plus run unit tests and Wasm builds:
+
+```powershell
+node examples/smoke.mjs
 go test -count=1 ./examples/...
 $env:GOOS='js'; $env:GOARCH='wasm'; go build ./examples/...
+Remove-Item Env:GOOS, Env:GOARCH
 ```
 
 ---

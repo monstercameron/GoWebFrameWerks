@@ -41,6 +41,7 @@ func startServerBinary(t *testing.T, binPath, addr, dataFile, secret string) (*e
 		"ADDR="+addr,
 		"DATA_FILE="+dataFile,
 		"SESSION_SECRET="+secret,
+		"ASSETS_DIR="+filepath.Dir(dataFile),
 	)
 	var logs bytes.Buffer
 	cmd.Stdout = &logs

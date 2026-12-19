@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/examples/11-fullstack-crud-app/shared"
 	"github.com/monstercameron/GoWebFrameWerks/examples/11-fullstack-crud-app/ui"
+	"github.com/monstercameron/GoWebFrameWerks/examples/internal/assets"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
@@ -61,6 +63,16 @@ func isProtectedProc(name string) bool {
 }
 
 func newServerHandler(store *TaskStore, sessions *SessionManager, assetsDir string) http.Handler {
+	var assetsFS fs.FS
+	if assetsDir != "" {
+		if info, err := os.Stat(assetsDir); err == nil && info.IsDir() {
+			assetsFS = os.DirFS(assetsDir)
+		}
+	}
+	return newServerHandlerWithAssets(store, sessions, assetsFS)
+}
+
+func newServerHandlerWithAssets(store *TaskStore, sessions *SessionManager, assetsFS fs.FS) http.Handler {
 	a := ui.NewApp()
 
 	rpc.WithMiddleware(a, func(next rpc.HandlerFunc) rpc.HandlerFunc {
@@ -180,10 +192,8 @@ func newServerHandler(store *TaskStore, sessions *SessionManager, assetsDir stri
 		app.WithHealthChecks("/healthz", "/readyz"),
 		app.WithPreWasmStreamSwap(),
 	}
-	if assetsDir != "" {
-		if info, err := os.Stat(assetsDir); err == nil && info.IsDir() {
-			opts = append(opts, app.WithAssets(os.DirFS(assetsDir)))
-		}
+	if assetsFS != nil {
+		opts = append(opts, app.WithAssets(assetsFS))
 	}
 
 	core := a.Handler(opts...)
@@ -225,10 +235,7 @@ func runHealthcheck(addr string) error {
 }
 
 func main() {
-	addr := os.Getenv("ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
+	addr := assets.Addr(":8080")
 	for _, arg := range os.Args[1:] {
 		if arg == "--healthcheck" {
 			if err := runHealthcheck(addr); err != nil {
@@ -251,7 +258,15 @@ func main() {
 	secret := []byte(os.Getenv("SESSION_SECRET"))
 	sessions := NewSessionManager(secret, 24*time.Hour)
 
-	handler := newServerHandler(store, sessions, os.Getenv("ASSETS_DIR"))
+	var assetsFS fs.FS
+	if assetsDir := os.Getenv("ASSETS_DIR"); assetsDir != "" {
+		if info, err := os.Stat(assetsDir); err == nil && info.IsDir() {
+			assetsFS = os.DirFS(assetsDir)
+		}
+	} else {
+		assetsFS = assets.MustOpen("examples/11-fullstack-crud-app")
+	}
+	handler := newServerHandlerWithAssets(store, sessions, assetsFS)
 
 	log.Printf("TaskForge listening on %s (store=%s)", addr, dataFile)
 	if err := app.ListenAndServe(addr, handler, app.WithHTTP2(app.HTTP2Options{
