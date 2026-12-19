@@ -12,174 +12,154 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for: %s", msg)
-}
-
 func TestTransitionAndIsPendingLifecycle(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	urgent := rx.New("a")
-	low := rx.New("a")
-	pending := rx.IsPending(ctx)
+		urgent := rx.New("a")
+		low := rx.New("a")
+		pending := rx.IsPending(ctx)
 
-	var (
-		mu          sync.Mutex
-		pendingHist []bool
-	)
-	rx.WatchSync(ctx, func(tr *rx.Track) {
+		var (
+			mu          sync.Mutex
+			pendingHist []bool
+		)
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			mu.Lock()
+			pendingHist = append(pendingHist, pending.Get(tr))
+			mu.Unlock()
+		})
+
+		if pending.Peek() {
+			t.Fatalf("expected IsPending false initially")
+		}
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+
+		rx.Transition(ctx, func() {
+			close(started)
+			<-release
+			low.Set("final")
+		})
+
+		// Urgent update commits synchronously while transition is queued/pending.
+		urgent.Set("b")
+		if got := urgent.Peek(); got != "b" {
+			t.Fatalf("urgent = %q, want %q", got, "b")
+		}
+		if !pending.Peek() {
+			t.Fatalf("expected IsPending true immediately after Transition")
+		}
+
+		<-started
+
+		if got := low.Peek(); got != "a" {
+			t.Fatalf("low updated too early: got %q, want %q", got, "a")
+		}
+		close(release)
+		synctest.Wait()
+
+		if pending.Peek() || low.Peek() != "final" {
+			t.Fatalf("after completion: pending=%v low=%q, want false, %q", pending.Peek(), low.Peek(), "final")
+		}
+
 		mu.Lock()
-		pendingHist = append(pendingHist, pending.Get(tr))
-		mu.Unlock()
+		defer mu.Unlock()
+		if len(pendingHist) < 3 || pendingHist[0] || !pendingHist[1] || pendingHist[len(pendingHist)-1] {
+			t.Fatalf("unexpected IsPending history: %v", pendingHist)
+		}
 	})
-
-	if pending.Peek() {
-		t.Fatalf("expected IsPending false initially")
-	}
-
-	started := make(chan struct{})
-	release := make(chan struct{})
-
-	rx.Transition(ctx, func() {
-		close(started)
-		<-release
-		low.Set("final")
-	})
-
-	// Urgent update commits synchronously while transition is queued/pending.
-	urgent.Set("b")
-	if got := urgent.Peek(); got != "b" {
-		t.Fatalf("urgent = %q, want %q", got, "b")
-	}
-	if !pending.Peek() {
-		t.Fatalf("expected IsPending true immediately after Transition")
-	}
-
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("transition did not start")
-	}
-
-	if got := low.Peek(); got != "a" {
-		t.Fatalf("low updated too early: got %q, want %q", got, "a")
-	}
-	close(release)
-
-	waitUntil(t, 2*time.Second, func() bool {
-		return !pending.Peek() && low.Peek() == "final"
-	}, "transition completion and IsPending false")
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(pendingHist) < 3 || pendingHist[0] || !pendingHist[1] || pendingHist[len(pendingHist)-1] {
-		t.Fatalf("unexpected IsPending history: %v", pendingHist)
-	}
+	assertNoGoroutineLeaks(t)
 }
 
 func TestTransitionCancellableSupersedesStale(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	t1Entered := make(chan struct{})
-	t1Release := make(chan struct{})
-	t1Aborted := make(chan struct{})
-	t2Done := make(chan struct{})
-	var t1SawStale atomic.Bool
-	var t2SawStale atomic.Bool
-	result := rx.New(0)
+		t1Entered := make(chan struct{})
+		t1Release := make(chan struct{})
+		t1Aborted := make(chan struct{})
+		t2Done := make(chan struct{})
+		var t1SawStale atomic.Bool
+		var t2SawStale atomic.Bool
+		result := rx.New(0)
 
-	rx.TransitionCancellable(ctx, func(stale func() bool) {
-		close(t1Entered)
-		<-t1Release
-		if stale() {
-			t1SawStale.Store(true)
-			close(t1Aborted)
-			return
+		rx.TransitionCancellable(ctx, func(stale func() bool) {
+			close(t1Entered)
+			<-t1Release
+			if stale() {
+				t1SawStale.Store(true)
+				close(t1Aborted)
+				return
+			}
+			result.Set(1)
+		})
+
+		<-t1Entered
+
+		// Start a second transition while the first is in flight.
+		rx.TransitionCancellable(ctx, func(stale func() bool) {
+			t2SawStale.Store(stale())
+			result.Set(2)
+			close(t2Done)
+		})
+		close(t1Release)
+
+		<-t1Aborted
+		<-t2Done
+		synctest.Wait()
+
+		if !t1SawStale.Load() {
+			t.Fatalf("expected t1 stale() == true")
 		}
-		result.Set(1)
+		if t2SawStale.Load() {
+			t.Fatalf("expected t2 stale() == false")
+		}
+		if got := result.Peek(); got != 2 {
+			t.Fatalf("result = %d, want 2", got)
+		}
+		if rx.IsPending(ctx).Peek() {
+			t.Fatalf("IsPending = true, want false after superseding transition")
+		}
 	})
-
-	select {
-	case <-t1Entered:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("first transition did not start")
-	}
-
-	// Start a second transition while the first is in flight.
-	rx.TransitionCancellable(ctx, func(stale func() bool) {
-		t2SawStale.Store(stale())
-		result.Set(2)
-		close(t2Done)
-	})
-	close(t1Release)
-
-	select {
-	case <-t1Aborted:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("first transition did not observe stale() == true")
-	}
-	select {
-	case <-t2Done:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("second transition did not run")
-	}
-
-	if !t1SawStale.Load() {
-		t.Fatalf("expected t1 stale() == true")
-	}
-	if t2SawStale.Load() {
-		t.Fatalf("expected t2 stale() == false")
-	}
-	if got := result.Peek(); got != 2 {
-		t.Fatalf("result = %d, want 2", got)
-	}
-	waitUntil(t, 2*time.Second, func() bool {
-		return !rx.IsPending(ctx).Peek()
-	}, "IsPending cleared after superseding transition")
+	assertNoGoroutineLeaks(t)
 }
 
 func TestWithTransitionsIsolationAndDisposal(t *testing.T) {
-	rootCtx, rootOwner := rx.NewRootContext(context.Background())
-	defer rootOwner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		rootCtx, rootOwner := rx.NewRootContext(context.Background())
+		defer rootOwner.Dispose()
 
-	childOwner := rootOwner.NewChild()
-	childCtx := rx.WithTransitions(rx.WithOwner(rootCtx, childOwner))
+		childOwner := rootOwner.NewChild()
+		childCtx := rx.WithTransitions(rx.WithOwner(rootCtx, childOwner))
 
-	gate := make(chan struct{})
-	entered := make(chan struct{})
-	rx.Transition(childCtx, func() {
-		close(entered)
-		<-gate
+		gate := make(chan struct{})
+		entered := make(chan struct{})
+		rx.Transition(childCtx, func() {
+			close(entered)
+			<-gate
+		})
+
+		if !rx.IsPending(childCtx).Peek() {
+			t.Fatalf("expected child IsPending true")
+		}
+		if rx.IsPending(rootCtx).Peek() {
+			t.Fatalf("expected root IsPending false when child has isolated WithTransitions")
+		}
+
+		<-entered
+
+		childOwner.Dispose()
+		if rx.IsPending(childCtx).Peek() {
+			t.Fatalf("expected child IsPending false after child disposal")
+		}
+		close(gate)
+		synctest.Wait()
 	})
-
-	if !rx.IsPending(childCtx).Peek() {
-		t.Fatalf("expected child IsPending true")
-	}
-	if rx.IsPending(rootCtx).Peek() {
-		t.Fatalf("expected root IsPending false when child has isolated WithTransitions")
-	}
-
-	select {
-	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("child transition did not enter")
-	}
-
-	childOwner.Dispose()
-	if rx.IsPending(childCtx).Peek() {
-		t.Fatalf("expected child IsPending false after child disposal")
-	}
-	close(gate)
+	assertNoGoroutineLeaks(t)
 }
 
 func TestTransitionQueuedCancelledOnDispose(t *testing.T) {
@@ -214,130 +194,160 @@ func TestTransitionQueuedCancelledOnDispose(t *testing.T) {
 }
 
 func TestDeferredCoalescesRapidUpdates(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	src := rx.New("init")
-	def := rx.Deferred(ctx, src.Get, rx.DeferredOptions{MaxDelay: 25 * time.Millisecond})
+		src := rx.New("init")
+		def := rx.Deferred(ctx, src.Get, rx.DeferredOptions{MaxDelay: 25 * time.Millisecond})
 
-	if got := def.Peek(); got != "init" {
-		t.Fatalf("initial deferred = %q, want %q", got, "init")
-	}
+		if got := def.Peek(); got != "init" {
+			t.Fatalf("initial deferred = %q, want %q", got, "init")
+		}
 
-	var (
-		mu   sync.Mutex
-		seen []string
-	)
-	rx.WatchSync(ctx, func(tr *rx.Track) {
+		var (
+			mu   sync.Mutex
+			seen []string
+		)
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			mu.Lock()
+			seen = append(seen, def.Get(tr))
+			mu.Unlock()
+		})
+
+		rx.Batch(ctx, func() {
+			for _, v := range []string{"a", "ab", "abc", "abcd", "abcde"} {
+				src.Set(v)
+			}
+		})
+
+		// Still trailing behind urgent source immediately after synchronous writes.
+		if got := def.Peek(); got != "init" {
+			t.Fatalf("deferred updated synchronously to %q, want %q", got, "init")
+		}
+
+		<-time.After(25 * time.Millisecond)
+		synctest.Wait()
+
+		if got := def.Peek(); got != "abcde" {
+			t.Fatalf("deferred = %q, want %q", got, "abcde")
+		}
+		if rx.IsPending(ctx).Peek() {
+			t.Fatalf("IsPending = true, want false after deferred settles")
+		}
+
 		mu.Lock()
-		seen = append(seen, def.Get(tr))
-		mu.Unlock()
-	})
-
-	rx.Batch(ctx, func() {
-		for _, v := range []string{"a", "ab", "abc", "abcd", "abcde"} {
-			src.Set(v)
+		defer mu.Unlock()
+		if len(seen) != 2 || seen[0] != "init" || seen[1] != "abcde" {
+			t.Fatalf("expected coalesced [init abcde], got %v", seen)
 		}
 	})
-
-	// Still trailing behind urgent source immediately after synchronous writes.
-	if got := def.Peek(); got != "init" {
-		t.Fatalf("deferred updated synchronously to %q, want %q", got, "init")
-	}
-
-	waitUntil(t, 2*time.Second, func() bool {
-		return def.Peek() == "abcde"
-	}, "deferred catching up to latest value")
-
-	waitUntil(t, 2*time.Second, func() bool {
-		return !rx.IsPending(ctx).Peek()
-	}, "IsPending false after deferred settles")
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(seen) != 2 || seen[0] != "init" || seen[1] != "abcde" {
-		t.Fatalf("expected coalesced [init abcde], got %v", seen)
-	}
+	assertNoGoroutineLeaks(t)
 }
 
 func TestDeferredMaxDelayAndDisposal(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
 
-	src := rx.New(0)
-	def := rx.Deferred(ctx, src.Get, rx.DeferredOptions{MaxDelay: 25 * time.Millisecond})
+		src := rx.New(0)
+		def := rx.Deferred(ctx, src.Get, rx.DeferredOptions{MaxDelay: 25 * time.Millisecond})
 
-	src.Set(1)
-	src.Set(2)
-	src.Set(3)
+		src.Set(1)
+		src.Set(2)
+		src.Set(3)
 
-	time.Sleep(5 * time.Millisecond)
-	if got := def.Peek(); got != 0 {
-		t.Fatalf("deferred with MaxDelay updated too early: got %d, want 0", got)
-	}
+		<-time.After(5 * time.Millisecond)
+		synctest.Wait()
+		if got := def.Peek(); got != 0 {
+			t.Fatalf("deferred with MaxDelay updated too early: got %d, want 0", got)
+		}
 
-	waitUntil(t, 2*time.Second, func() bool {
-		return def.Peek() == 3
-	}, "deferred with MaxDelay committing latest value")
+		<-time.After(20 * time.Millisecond)
+		synctest.Wait()
+		if got := def.Peek(); got != 3 {
+			t.Fatalf("deferred with MaxDelay = %d, want 3", got)
+		}
 
-	// Verify cleanup on disposal stops pending update.
-	src.Set(99)
-	owner.Dispose()
-	time.Sleep(40 * time.Millisecond)
-	if got := def.Peek(); got != 3 {
-		t.Fatalf("deferred updated after Owner.Dispose(): got %d, want 3", got)
-	}
+		// Verify cleanup on disposal stops pending update.
+		src.Set(99)
+		owner.Dispose()
+		<-time.After(40 * time.Millisecond)
+		synctest.Wait()
+		if got := def.Peek(); got != 3 {
+			t.Fatalf("deferred updated after Owner.Dispose(): got %d, want 3", got)
+		}
+	})
+	assertNoGoroutineLeaks(t)
 }
 
 func TestDeferredNotDroppedByUnrelatedTransition(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	query := rx.New("")
-	defQuery := rx.Deferred(ctx, query.Get)
-	tab := rx.New("home")
+		query := rx.New("")
+		defQuery := rx.Deferred(ctx, query.Get)
+		tab := rx.New("home")
 
-	query.Set("golang")
-	rx.Transition(ctx, func() {
-		tab.Set("search")
+		query.Set("golang")
+		rx.Transition(ctx, func() {
+			tab.Set("search")
+		})
+
+		synctest.Wait()
+
+		if got := defQuery.Peek(); got != "golang" {
+			t.Fatalf("defQuery = %q, want %q", got, "golang")
+		}
+		if got := tab.Peek(); got != "search" {
+			t.Fatalf("tab = %q, want %q", got, "search")
+		}
+		if rx.IsPending(ctx).Peek() {
+			t.Fatalf("IsPending = true, want false after both commit")
+		}
 	})
-
-	waitUntil(t, 2*time.Second, func() bool {
-		return defQuery.Peek() == "golang" && tab.Peek() == "search" && !rx.IsPending(ctx).Peek()
-	}, "both deferred query and unrelated transition committing")
+	assertNoGoroutineLeaks(t)
 }
 
 func TestDeferredEqualSuppressesDuplicates(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	type item struct {
-		id   int
-		note string
-	}
-	src := rx.NewEqual(item{id: 1, note: "a"}, func(_, _ item) bool { return false })
-	def := rx.DeferredEqual(ctx, src.Get, func(a, b item) bool { return a.id == b.id })
+		type item struct {
+			id   int
+			note string
+		}
+		src := rx.NewEqual(item{id: 1, note: "a"}, func(_, _ item) bool { return false })
+		def := rx.DeferredEqual(ctx, src.Get, func(a, b item) bool { return a.id == b.id })
 
-	var updates atomic.Int32
-	rx.WatchSync(ctx, func(tr *rx.Track) {
-		_ = def.Get(tr)
-		updates.Add(1)
+		var updates atomic.Int32
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			_ = def.Get(tr)
+			updates.Add(1)
+		})
+		if got := updates.Load(); got != 1 {
+			t.Fatalf("initial updates = %d, want 1", got)
+		}
+
+		// Same id should be suppressed by eq.
+		src.Set(item{id: 1, note: "b"})
+		synctest.Wait()
+		if got := updates.Load(); got != 1 {
+			t.Fatalf("expected equal update to be suppressed, got %d updates", got)
+		}
+
+		// Different id propagates.
+		src.Set(item{id: 2, note: "c"})
+		synctest.Wait()
+		if got := def.Peek().id; got != 2 {
+			t.Fatalf("def.id = %d, want 2", got)
+		}
+		if got := updates.Load(); got != 2 {
+			t.Fatalf("updates = %d, want 2", got)
+		}
 	})
-	if got := updates.Load(); got != 1 {
-		t.Fatalf("initial updates = %d, want 1", got)
-	}
-
-	// Same id should be suppressed by eq.
-	src.Set(item{id: 1, note: "b"})
-	time.Sleep(25 * time.Millisecond)
-	if got := updates.Load(); got != 1 {
-		t.Fatalf("expected equal update to be suppressed, got %d updates", got)
-	}
-
-	// Different id propagates.
-	src.Set(item{id: 2, note: "c"})
-	waitUntil(t, 2*time.Second, func() bool {
-		return def.Peek().id == 2 && updates.Load() == 2
-	}, "deferred non-equal update propagating")
+	assertNoGoroutineLeaks(t)
 }
 
 func TestOptimisticStackedOutOfOrderAndIdempotent(t *testing.T) {
@@ -453,69 +463,78 @@ func TestOptimisticEqualAndOwnerDispose(t *testing.T) {
 }
 
 func TestUseResourceAndUseResourceTracked(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	// Nil safety.
-	if s := rx.UseResource[string](ctx, nil); s.Ready || s.Loading || s.Err != nil || s.Value != "" {
-		t.Fatalf("unexpected nil resource snapshot: %+v", s)
-	}
-
-	gate := make(chan struct{})
-	var failNext atomic.Bool
-	wantErr := errors.New("boom")
-
-	res := rx.NewResource(ctx, func(fctx context.Context) (string, error) {
-		<-gate
-		if failNext.Load() {
-			return "", wantErr
+		// Nil safety.
+		if s := rx.UseResource[string](ctx, nil); s.Ready || s.Loading || s.Err != nil || s.Value != "" {
+			t.Fatalf("unexpected nil resource snapshot: %+v", s)
 		}
-		return "hello", nil
-	}, rx.WithKeepPrevious[string]())
 
-	var (
-		mu   sync.Mutex
-		snap rx.ResourceSnapshot[string]
-	)
-	rx.WatchSync(ctx, func(tr *rx.Track) {
+		gates := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+		var attempt atomic.Int32
+		var failNext atomic.Bool
+		wantErr := errors.New("boom")
+
+		res := rx.NewResource(ctx, func(fctx context.Context) (string, error) {
+			idx := int(attempt.Add(1)) - 1
+			<-gates[idx]
+			if failNext.Load() {
+				return "", wantErr
+			}
+			return "hello", nil
+		}, rx.WithKeepPrevious[string]())
+
+		var (
+			mu   sync.Mutex
+			snap rx.ResourceSnapshot[string]
+		)
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			mu.Lock()
+			snap = rx.UseResourceTracked(tr, res)
+			mu.Unlock()
+		})
+
 		mu.Lock()
-		snap = rx.UseResourceTracked(tr, res)
+		if !snap.Loading || snap.Ready || snap.Err != nil {
+			t.Fatalf("expected loading snapshot, got %+v", snap)
+		}
+		mu.Unlock()
+
+		close(gates[0])
+		synctest.Wait()
+
+		if s := rx.UseResource(ctx, res); !s.Ready || s.Loading || s.Value != "hello" || s.Err != nil {
+			t.Fatalf("resource ready snapshot mismatch: got %+v", s)
+		}
+
+		mu.Lock()
+		if !snap.Ready || snap.Loading || snap.Value != "hello" || snap.Err != nil {
+			t.Fatalf("tracked snapshot mismatch: %+v", snap)
+		}
+		mu.Unlock()
+
+		// KeepPrevious during refresh preserves Ready + Value while Loading is true.
+		failNext.Store(true)
+		res.Refetch()
+		synctest.Wait()
+
+		mu.Lock()
+		if !snap.Loading || !snap.Ready || snap.Value != "hello" {
+			t.Fatalf("refreshing snapshot with keepPrevious mismatch: got %+v", snap)
+		}
+		mu.Unlock()
+
+		// Error state clears Ready and populates Err.
+		close(gates[1])
+		synctest.Wait()
+
+		mu.Lock()
+		if snap.Loading || snap.Ready || !errors.Is(snap.Err, wantErr) {
+			t.Fatalf("errored snapshot mismatch: got %+v", snap)
+		}
 		mu.Unlock()
 	})
-
-	mu.Lock()
-	if !snap.Loading || snap.Ready || snap.Err != nil {
-		t.Fatalf("expected loading snapshot, got %+v", snap)
-	}
-	mu.Unlock()
-
-	close(gate)
-	waitUntil(t, 2*time.Second, func() bool {
-		s := rx.UseResource(ctx, res)
-		return s.Ready && !s.Loading && s.Value == "hello" && s.Err == nil
-	}, "resource ready snapshot")
-
-	mu.Lock()
-	if !snap.Ready || snap.Loading || snap.Value != "hello" || snap.Err != nil {
-		t.Fatalf("tracked snapshot mismatch: %+v", snap)
-	}
-	mu.Unlock()
-
-	// KeepPrevious during refresh preserves Ready + Value while Loading is true.
-	gate = make(chan struct{})
-	failNext.Store(true)
-	res.Refetch()
-	waitUntil(t, 2*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return snap.Loading && snap.Ready && snap.Value == "hello"
-	}, "refreshing snapshot with keepPrevious")
-
-	// Error state clears Ready and populates Err.
-	close(gate)
-	waitUntil(t, 2*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return !snap.Loading && !snap.Ready && errors.Is(snap.Err, wantErr)
-	}, "errored snapshot")
+	assertNoGoroutineLeaks(t)
 }
