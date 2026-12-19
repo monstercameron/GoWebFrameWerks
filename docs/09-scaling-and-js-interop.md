@@ -98,7 +98,7 @@ Unlike JavaScript bundlers that emit ES module chunks for dynamic `import()`, st
    - `app.IslandLoad`: hydrates immediately once `MountIslands` runs after Wasm boots.
    - `app.IslandVisible`: hydrates lazily via `IntersectionObserver` when scrolled into view.
    - `app.IslandIdle`: hydrates during browser idle time via `requestIdleCallback` (with a timeout fallback).
-   - `app.IslandInteraction`: hydrates on the first `pointerdown`, `focusin`, or `keydown` inside the island.
+   - `app.IslandInteraction`: hydrates on the first `pointerdown`, `focusin`, `keydown`, or `click` inside the island.
 
    Static HTML outside `app.Island` boundaries incurs zero Wasm mount/hydration work, and server helpers (`app.RenderIslandSSR`, `app.DiscoverIslands`) support SSR island rendering and discovery alongside multi-binary `router.LazyBinary` splitting.
 

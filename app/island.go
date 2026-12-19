@@ -34,7 +34,7 @@ const (
 	IslandVisible IslandTrigger = "visible"
 	// IslandIdle hydrates during browser idle time via requestIdleCallback (or a short timeout fallback).
 	IslandIdle IslandTrigger = "idle"
-	// IslandInteraction hydrates on the first pointerdown, focusin, or keydown inside the island.
+	// IslandInteraction hydrates on the first pointerdown, focusin, keydown, or click inside the island.
 	IslandInteraction IslandTrigger = "interaction"
 )
 
