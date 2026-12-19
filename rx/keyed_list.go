@@ -117,13 +117,21 @@ func (l *KeyedList[K, T]) At(t *Track, idx int) (T, bool) {
 		return zero, false
 	}
 	r := l.rows[idx]
-	if t != nil && t != &untrackedSentinel && !t.untracked {
+	if t == &untrackedSentinel || (t != nil && t.untracked) {
+		// Untracked: the row is not exposed, so it may be recycled the moment
+		// l.mu is released. Copy the value first. Tracked (and nil/stale, which
+		// panic in Get) reads mark the row exposed, so it is never reused and
+		// Get may run outside l.mu without holding the lock across a panic.
+		v := r.val.Peek()
+		l.mu.RUnlock()
+		return v, true
+	}
+	if t != nil {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
 	}
-	v := r.val.Get(t)
 	l.mu.RUnlock()
-	return v, true
+	return r.val.Get(t), true
 }
 
 // PeekAt returns the item at idx without tracking dependencies (untracked
@@ -150,13 +158,21 @@ func (l *KeyedList[K, T]) GetKey(t *Track, k K) (T, bool) {
 		return zero, false
 	}
 	r := l.rows[idx]
-	if t != nil && t != &untrackedSentinel && !t.untracked {
+	if t == &untrackedSentinel || (t != nil && t.untracked) {
+		// Untracked: the row is not exposed, so it may be recycled the moment
+		// l.mu is released. Copy the value first. Tracked (and nil/stale, which
+		// panic in Get) reads mark the row exposed, so it is never reused and
+		// Get may run outside l.mu without holding the lock across a panic.
+		v := r.val.Peek()
+		l.mu.RUnlock()
+		return v, true
+	}
+	if t != nil {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
 	}
-	v := r.val.Get(t)
 	l.mu.RUnlock()
-	return v, true
+	return r.val.Get(t), true
 }
 
 // PeekKey returns the item for key k without tracking dependencies.
@@ -182,15 +198,17 @@ func (l *KeyedList[K, T]) IndexOf(t *Track, k K) int {
 		return -1
 	}
 	r := l.rows[idx]
-	if t != nil && t != &untrackedSentinel && !t.untracked {
+	if t == &untrackedSentinel || (t != nil && t.untracked) {
+		n := int(r.indexVal.Load())
+		l.mu.RUnlock()
+		return n
+	}
+	if t != nil {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
-		l.mu.RUnlock()
-		return (*keyedRowIndex[K, T])(r).Get(t)
 	}
-	n := int(r.indexVal.Load())
 	l.mu.RUnlock()
-	return n
+	return (*keyedRowIndex[K, T])(r).Get(t)
 }
 
 // RowRead returns the per-row item and index readers for key k.
