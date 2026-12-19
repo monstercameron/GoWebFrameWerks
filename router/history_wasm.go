@@ -396,6 +396,11 @@ func (hc *historyController) recordQueryOnly(loc Location, cfg navConfig) {
 		return
 	}
 	hc.saveCurrentScrollLocked()
+	if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
+		hc.pushMemoryEntryLocked(loc)
+		hc.mu.Unlock()
+		return
+	}
 	hc.idx = hc.nextIdx
 	hc.nextIdx++
 	idx := hc.idx
@@ -420,6 +425,8 @@ func (hc *historyController) commit(loc Location, res *MatchResult, node h.Node,
 			hc.mu.Unlock()
 			hc.replaceBrowserState(loc, idx)
 			hc.mu.Lock()
+		} else if hc.historyObj.IsUndefined() || hc.historyObj.IsNull() {
+			hc.pushMemoryEntryLocked(loc)
 		} else {
 			hc.idx = hc.nextIdx
 			hc.nextIdx++

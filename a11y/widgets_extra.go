@@ -72,6 +72,18 @@ func NewSlider(ctx context.Context, opts SliderOptions) *Slider {
 }
 
 func (s *Slider) clamp(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, -1) {
+		if s.min == 0 {
+			return 0
+		}
+		return s.min
+	}
+	if math.IsInf(v, 1) {
+		if s.max == 0 {
+			return 0
+		}
+		return s.max
+	}
 	if s.step > 0 && s.max > s.min {
 		snapped := math.Round((v-s.min)/s.step)*s.step + s.min
 		// Avoid tiny IEEE-754 drift (e.g. 0.30000000000000004) when snapping.
@@ -399,10 +411,8 @@ type Stepper struct {
 func NewStepper(ctx context.Context, opts StepperOptions) *Stepper {
 	steps := make([]StepDef, len(opts.Steps))
 	copy(steps, opts.Steps)
-	initial := 0
-	if len(steps) == 0 {
-		initial = -1
-	} else if opts.InitialStep >= 0 && opts.InitialStep < len(steps) && !steps[opts.InitialStep].Disabled {
+	initial := -1
+	if opts.InitialStep >= 0 && opts.InitialStep < len(steps) && !steps[opts.InitialStep].Disabled {
 		initial = opts.InitialStep
 	} else {
 		for i, st := range steps {

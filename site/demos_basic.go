@@ -23,13 +23,8 @@ import (
 // -----------------------------------------------------------------------------
 
 var (
-	d1HeroNumStyle = css.Style(
-		css.FontMono(),
-		css.FontBold(),
-		css.FontSize(css.Rem(3.5)),
-		css.Color(tokCyanHi),
-		css.LineHeight("1.1"),
-	)
+	d1HeroNumStyle = sx("font-size: 4rem; font-weight: 600; line-height: 1; min-width: 2ch", tNum)
+	d1StatNumStyle = sx("font-size: 1.5rem; font-weight: 600; line-height: 1.2", tNum)
 	d1StatBoxStyle = css.Style(
 		css.Bg(tokBg),
 		css.Border("1px solid "+tokBorder),
@@ -38,10 +33,6 @@ var (
 		css.DisplayFlex(),
 		css.FlexCol(),
 		css.Gap(css.Var("--fw-space-xs")),
-	)
-	d1MeterFillStyle = css.Style(
-		meterFillBaseStyle,
-		css.Width(css.Length("var(--site-d1-pct, 0%)")),
 	)
 )
 
@@ -60,9 +51,9 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 			sign = "negative"
 		}
 		if v%2 == 0 {
-			return "even · " + sign
+			return "even, " + sign
 		}
-		return "odd · " + sign
+		return "odd, " + sign
 	})
 
 	countSpring := anim.NewSpringSignal(ctx, anim.SpringBouncy, func(t *rx.Track) float64 {
@@ -78,11 +69,9 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 	for _, s := range steps {
 		sv := s
 		stepBtns = append(stepBtns, h.Button(
-			btnSmallStyle,
+			toggleBtnStyle,
 			h.Type("button"),
-			css.When(func(t *rx.Track) bool { return step.Get(t) == sv },
-				css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi),
-			),
+			pressed(func(t *rx.Track) bool { return step.Get(t) == sv }),
 			h.Click(func() { step.Set(sv) }),
 			h.T("±"+strconv.Itoa(sv)),
 		))
@@ -97,14 +86,14 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 				rowBetweenStyle,
 				h.Div(
 					colTightStyle,
-					h.P(css.Style(css.FontSizeXS(), css.Color(tokMuted), css.Margin(css.Zero)), h.T("rx.Signal[int]")),
+					h.P(mutedStyle, h.T("Count")),
 					h.Div(
 						rowWrapStyle,
 						h.Div(d1HeroNumStyle, h.TestID("demo01-count"), h.BindInt(count.Get)),
-						anim.Presence(
+						presence(
 							func(t *rx.Track) bool { return count.Get(t) != 0 },
 							sitePillTrans,
-							func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+							func(context.Context, rx.Read[anim.Phase]) h.Node {
 								return h.Span(
 									badgeEmeraldStyle,
 									css.When(func(t *rx.Track) bool { return count.Get(t) < 0 },
@@ -112,15 +101,15 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 									),
 									h.BindText(func(t *rx.Track) string {
 										v := count.Get(t)
-										label := "Non-Zero Active"
+										label := "Not zero"
 										if v >= 25 {
-											label = "Milestone 25+!"
+											label = "Reached 25"
 										} else if v >= 10 {
-											label = "Milestone 10+"
+											label = "Reached 10"
 										} else if v <= -10 {
-											label = "Sub-Zero -10"
+											label = "Reached −10"
 										}
-										return label + " · " + phase.Get(t).String()
+										return label
 									}),
 								)
 							},
@@ -137,7 +126,7 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 							delta := step.Peek()
 							count.Update(func(n int) int { return n - delta })
 						}),
-						h.BindText(func(t *rx.Track) string { return "-" + strconv.Itoa(step.Get(t)) }),
+						h.BindText(func(t *rx.Track) string { return "−" + strconv.Itoa(step.Get(t)) }),
 					),
 					h.Button(
 						btnSecondaryStyle,
@@ -158,41 +147,23 @@ func renderDemo01Counter(ctx context.Context) h.Node {
 					),
 				),
 			),
-			h.Div(
-				colTightStyle,
-				h.Div(
-					rowBetweenStyle,
-					h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Magnitude Meter (css.BindPercent)")),
-					h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
-						return strconv.Itoa(int(math.Round(countSpring.Get(t)))) + "%"
-					})),
-				),
-				h.Div(
-					meterTrackStyle,
-					h.Div(
-						d1MeterFillStyle,
-						h.Role("progressbar"),
-						h.Aria("label", "Counter magnitude spring meter"),
-						css.BindPercent("--site-d1-pct", countSpring.Get),
-					),
-				),
-			),
+			springMeter("Magnitude, on a spring", func(t *rx.Track) string { return strconv.Itoa(int(math.Round(countSpring.Get(t)))) + "%" }, countSpring.Get),
 		),
 		h.Div(
 			grid3Style,
 			h.Div(
 				d1StatBoxStyle,
-				h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("rx.Memo Doubled")),
-				h.Span(css.Style(css.FontMono(), css.FontSizeXL(), css.FontBold(), css.Color(tokFg)), h.TestID("demo01-doubled"), h.BindInt(doubled.Get)),
+				h.Span(mutedStyle, h.T("Doubled")),
+				h.Span(d1StatNumStyle, h.TestID("demo01-doubled"), h.BindInt(doubled.Get)),
 			),
 			h.Div(
 				d1StatBoxStyle,
-				h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("rx.Memo Parity")),
-				h.Span(css.Style(css.FontMono(), css.FontSizeBase(), css.FontSemibold(), css.Color(tokEmeraldHi)), h.BindText(parity.Get)),
+				h.Span(mutedStyle, h.T("Parity and sign")),
+				h.Span(d1StatNumStyle, h.BindText(parity.Get)),
 			),
 			h.Div(
 				d1StatBoxStyle,
-				h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Step Granularity")),
+				h.Span(mutedStyle, h.T("Step size")),
 				h.Div(rowWrapStyle, h.Fragment(stepBtns...)),
 			),
 		),
@@ -229,10 +200,6 @@ type demoTodoItem struct {
 }
 
 var (
-	d2FillStyle = css.Style(
-		meterFillBaseStyle,
-		css.Width(css.Length("var(--site-todo-pct, 0%)")),
-	)
 	d2ListStyle = css.Style(
 		css.ListStyle("none"),
 		css.Padding(css.Zero),
@@ -260,10 +227,10 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 	nextID.Store(4)
 
 	initialItems := []demoTodoItem{
-		{ID: 1, Title: "Compile GoWebFrameWerks to pure Wasm", Completed: true},
-		{ID: 2, Title: "Style with CSS design tokens & css.When", Completed: true},
-		{ID: 3, Title: "Animate reorders & removals with anim.ForFLIP", Completed: false},
-		{ID: 4, Title: "Drive progress bar via spring css.BindPercent", Completed: false},
+		{ID: 1, Title: "Zero the dial on the reference block", Completed: true},
+		{ID: 2, Title: "Check the spindle for play", Completed: true},
+		{ID: 3, Title: "Take ten readings across the travel", Completed: false},
+		{ID: 4, Title: "Sign and file the record", Completed: false},
 	}
 
 	items := rx.NewKeyedList(initialItems, func(it demoTodoItem) int { return it.ID })
@@ -322,13 +289,9 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 
 	filterTab := func(f demoTodoFilter) h.Node {
 		return h.Button(
-			btnSmallStyle,
+			toggleBtnStyle,
 			h.Type("button"),
-			h.Role("tab"),
-			css.When(
-				func(t *rx.Track) bool { return filterSel.Is(t, f) },
-				css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi),
-			),
+			pressed(func(t *rx.Track) bool { return filterSel.Is(t, f) }),
 			h.Click(func() { filter.Set(f) }),
 			h.T(f.String()),
 		)
@@ -352,29 +315,26 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 		h.Div(
 			meterTrackStyle,
 			h.Div(
-				d2FillStyle,
+				meterFillStyle,
 				h.Role("progressbar"),
 				h.Aria("label", "Todo completion progress"),
-				css.BindPercent("--site-todo-pct", progressSpring.Get),
+				css.BindPercent("--meter", progressSpring.Get),
 			),
 		),
-		anim.Presence(
+		presence(
 			func(t *rx.Track) bool {
 				return total.Get(t) == 0 || remaining.Get(t) == 0
 			},
 			siteBannerTrans,
-			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+			func(context.Context, rx.Read[anim.Phase]) h.Node {
 				return h.Div(
 					bannerEmeraldStyle,
 					rowBetweenStyle,
 					h.Span(h.BindText(func(t *rx.Track) string {
 						if total.Get(t) == 0 {
-							return "Queue empty — add a task below to animate it in via anim.ForFLIP."
+							return "The list is empty. Add a task below."
 						}
-						return "All tasks completed! 100% done."
-					})),
-					h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
-						return "presence: " + phase.Get(t).String()
+						return "Every task is done."
 					})),
 				)
 			},
@@ -387,7 +347,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 				inputDarkStyle,
 				h.ID(inputID),
 				h.Type("text"),
-				h.Placeholder("Add a task and press Enter..."),
+				h.Placeholder("Add a task"),
 				h.BindValue(draft),
 			),
 			h.Button(btnPrimaryStyle, h.Type("submit"), h.T("Add")),
@@ -396,7 +356,8 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 			rowBetweenStyle,
 			h.Div(
 				rowWrapStyle,
-				h.Role("tablist"),
+				h.Role("group"),
+				h.Aria("label", "Filter tasks"),
 				filterTab(demoFilterAll),
 				filterTab(demoFilterActive),
 				filterTab(demoFilterCompleted),
@@ -413,7 +374,7 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 						}
 						items.SetAll(cur)
 					}),
-					h.T("Reverse FLIP"),
+					h.T("Reverse order"),
 				),
 				h.If(func(t *rx.Track) bool { return completed.Get(t) > 0 }, func(_ context.Context) h.Node {
 					return h.Button(
@@ -429,14 +390,14 @@ func renderDemo02Todo(ctx context.Context) h.Node {
 							}
 							items.SetAll(keep)
 						}),
-						h.T("Clear Completed"),
+						h.T("Clear completed"),
 					)
 				}),
 			),
 		),
 		h.Ul(
 			d2ListStyle,
-			anim.ForFLIP(visibleItems, siteFlipOpts, func(rowCtx context.Context, item rx.Read[demoTodoItem], _ rx.Read[int]) h.Node {
+			flipList(visibleItems, siteFlipOpts, func(rowCtx context.Context, item rx.Read[demoTodoItem], _ rx.Read[int]) h.Node {
 				initVal := item.Peek()
 				id := initVal.ID
 				chkID := a11y.UseID(rowCtx, "todo-chk")
@@ -494,27 +455,27 @@ type demoSignupData struct {
 
 var demoSignupSchema = validate.NewSchema[demoSignupData](
 	validate.Field("name", func(d demoSignupData) string { return d.Name },
-		validate.Required("name is required"),
-		validate.MinLen(2, "name must be at least 2 characters"),
+		validate.Required("Enter your name."),
+		validate.MinLen(2, "Use at least 2 characters."),
 	),
 	validate.Field("email", func(d demoSignupData) string { return d.Email },
-		validate.Required("email is required"),
-		validate.Email("enter a valid email address"),
+		validate.Required("Enter your email address."),
+		validate.Email("Enter a full address, such as ada@example.com."),
 	),
 	validate.Field("password", func(d demoSignupData) string { return d.Password },
-		validate.Required("password is required"),
-		validate.MinLen(8, "password must be at least 8 characters"),
+		validate.Required("Enter a password."),
+		validate.MinLen(8, "Use at least 8 characters."),
 	),
 	validate.Field("age", func(d demoSignupData) int { return d.Age },
-		validate.Range(18, 120, "age must be between 18 and 120"),
+		validate.Range(18, 120, "Enter an age from 18 to 120."),
 	),
 	validate.Field("role", func(d demoSignupData) string { return d.Role },
-		validate.Required("select a role"),
+		validate.Required("Select a role."),
 	),
 	validate.Field("terms", func(d demoSignupData) bool { return d.Terms },
 		validate.Custom(func(accepted bool) string {
 			if !accepted {
-				return "you must accept the terms of service"
+				return "Accept the terms to continue."
 			}
 			return ""
 		}),
@@ -529,11 +490,6 @@ type demoServer422Error struct {
 func (e demoServer422Error) Error() string                  { return e.msg }
 func (e demoServer422Error) FieldErrors() map[string]string { return e.fields }
 
-var d3MeterFillStyle = css.Style(
-	meterFillBaseStyle,
-	css.Width(css.Length("var(--site-form-pct, 0%)")),
-)
-
 func renderDemo03Forms(ctx context.Context) h.Node {
 	initial := demoSignupData{Age: 24}
 	form := validate.NewForm(ctx, initial, demoSignupSchema)
@@ -546,7 +502,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 	termsSig := rx.New(false)
 	submitted := rx.New(false)
 	statusMsg := rx.New("")
-	a11yLog := rx.New("Screen-reader live region ready.")
+	a11yLog := rx.New("None yet.")
 
 	completionPct := rx.NewMemo(ctx, func(t *rx.Track) float64 {
 		done := 0
@@ -592,26 +548,26 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 		}
 		if !form.Validate() {
 			submitted.Set(false)
-			statusMsg.Set("Client schema rejected submission. Check highlighted fields.")
+			statusMsg.Set("Some fields need attention before this can be sent.")
 			a11y.Announce(ctx, "Validation errors present in signup form.", a11y.Assertive)
-			a11yLog.Set("[Assertive] Validation errors present in signup form.")
+			a11yLog.Set("Validation errors present in signup form. (assertive)")
 			return
 		}
 		if strings.EqualFold(strings.TrimSpace(emailSig.Peek()), "taken@example.com") {
 			form.ApplyRPCError(demoServer422Error{
 				msg:    "HTTP 422 Unprocessable Entity",
-				fields: map[string]string{"email": "server 422: taken@example.com is already registered"},
+				fields: map[string]string{"email": "taken@example.com is already registered"},
 			})
 			submitted.Set(false)
-			statusMsg.Set("Simulated 422 RPC error mapped directly onto the email field via ApplyRPCError.")
+			statusMsg.Set("The server answered 422. ApplyRPCError put its message on the email field.")
 			a11y.Announce(ctx, "Server rejected email: already registered.", a11y.Assertive)
-			a11yLog.Set("[Assertive] Server 422 applied via validate.Form.ApplyRPCError.")
+			a11yLog.Set("Server rejected email: already registered. (assertive)")
 			return
 		}
 		submitted.Set(true)
-		statusMsg.Set("Account verified for " + nameSig.Peek() + " (" + roleSig.Peek() + ").")
+		statusMsg.Set("Account created for " + nameSig.Peek() + " (" + roleSig.Peek() + ").")
 		a11y.Announce(ctx, "Account created successfully.", a11y.Polite)
-		a11yLog.Set("[Polite] Account created successfully.")
+		a11yLog.Set("Account created successfully. (polite)")
 	}
 
 	hasErr := func(field string) rx.Getter[bool] {
@@ -632,7 +588,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 		errID := a11y.UseID(ctx, "d3-"+field+"-err")
 		return h.Div(
 			colTightStyle,
-			h.Label(css.Style(css.FontSizeXS(), css.FontSemibold(), css.Color(tokFgSoft)), h.HtmlFor(id), h.T(label)),
+			h.Label(softStyle, h.HtmlFor(id), h.T(label)),
 			h.Input(
 				inputDarkStyle,
 				css.When(hasErr(field), css.BorderColor(tokRose), css.Bg(tokRoseTint)),
@@ -665,26 +621,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 
 	return h.Div(
 		colStackStyle,
-		h.Div(
-			surfacePanelStyle,
-			colTightStyle,
-			h.Div(
-				rowBetweenStyle,
-				h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("anim.NewSpringSignal Form Completion Meter")),
-				h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
-					return strconv.Itoa(int(math.Round(completionPct.Get(t)))) + "% ready"
-				})),
-			),
-			h.Div(
-				meterTrackStyle,
-				h.Div(
-					d3MeterFillStyle,
-					h.Role("progressbar"),
-					h.Aria("label", "Form completion progress"),
-					css.BindPercent("--site-form-pct", completionSpring.Get),
-				),
-			),
-		),
+		springMeter("Form completed", func(t *rx.Track) string { return strconv.Itoa(int(math.Round(completionPct.Get(t)))) + "%" }, completionSpring.Get),
 		h.Div(
 			rowWrapStyle,
 			h.Button(
@@ -699,10 +636,10 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 					termsSig.Set(true)
 					syncFields()
 				}),
-				h.T("Prefill 422 Conflict"),
+				h.T("Fill with a taken email"),
 			),
 			h.Button(
-				btnEmeraldStyle,
+				btnSmallStyle,
 				h.Type("button"),
 				h.Click(func() {
 					nameSig.Set("Grace Hopper")
@@ -713,7 +650,7 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 					termsSig.Set(true)
 					syncFields()
 				}),
-				h.T("Prefill Valid Data"),
+				h.T("Fill with valid details"),
 			),
 		),
 		h.Form(
@@ -722,16 +659,16 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 			h.Submit(submitForm),
 			h.Div(
 				grid2Style,
-				textField("name", "Full Name", "text", "Ada Lovelace", nameSig),
-				textField("email", "Email (try taken@example.com)", "email", "ada@example.com", emailSig),
-				textField("password", "Password (min 8 chars)", "password", "••••••••", passSig),
-				textField("age", "Age (18-120)", "number", "24", ageSig),
+				textField("name", "Full name", "text", "Ada Lovelace", nameSig),
+				textField("email", "Email", "email", "ada@example.com", emailSig),
+				textField("password", "Password, at least 8 characters", "password", "••••••••", passSig),
+				textField("age", "Age, 18 to 120", "number", "24", ageSig),
 			),
 			h.Div(
 				grid2Style,
 				h.Div(
 					colTightStyle,
-					h.Label(css.Style(css.FontSizeXS(), css.FontSemibold(), css.Color(tokFgSoft)), h.HtmlFor(roleID), h.T("Role")),
+					h.Label(softStyle, h.HtmlFor(roleID), h.T("Role")),
 					h.Select(
 						inputDarkStyle,
 						css.When(hasErr("role"), css.BorderColor(tokRose)),
@@ -743,10 +680,10 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 							form.TouchField("role")
 							form.Validate()
 						}),
-						h.Option(h.Value(""), h.T("Select a role...")),
-						h.Option(h.Value("engineer"), h.T("Systems Engineer")),
-						h.Option(h.Value("architect"), h.T("Platform Architect")),
-						h.Option(h.Value("designer"), h.T("Product Designer")),
+						h.Option(h.Value(""), h.T("Select a role")),
+						h.Option(h.Value("engineer"), h.T("Systems engineer")),
+						h.Option(h.Value("architect"), h.T("Platform architect")),
+						h.Option(h.Value("designer"), h.T("Product designer")),
 					),
 					renderErr("role", roleErrID),
 				),
@@ -769,14 +706,14 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 								form.Validate()
 							}),
 						),
-						h.T("Accept Terms of Service"),
+						h.T("I accept the terms of service"),
 					),
 					renderErr("terms", termsErrID),
 				),
 			),
 			h.Div(
 				rowWrapStyle,
-				h.Button(btnPrimaryStyle, h.Type("submit"), h.T("Validate & Submit")),
+				h.Button(btnPrimaryStyle, h.Type("submit"), h.T("Create account")),
 				h.Button(
 					btnSecondaryStyle,
 					h.Type("button"),
@@ -790,15 +727,15 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 						form.Reset()
 						submitted.Set(false)
 						statusMsg.Set("")
-						a11yLog.Set("[Polite] Form reset.")
+						a11yLog.Set("None yet.")
 					}),
 					h.T("Reset"),
 				),
 			),
-			anim.Presence(
+			presence(
 				func(t *rx.Track) bool { return statusMsg.Get(t) != "" },
 				siteBannerTrans,
-				func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+				func(context.Context, rx.Read[anim.Phase]) h.Node {
 					return h.Div(
 						h.Role("status"),
 						bannerRoseStyle,
@@ -809,14 +746,13 @@ func renderDemo03Forms(ctx context.Context) h.Node {
 							css.BorderColor(tokEmerald),
 						),
 						h.Span(h.BindText(statusMsg.Get)),
-						h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
 					)
 				},
 			),
 			h.Div(
-				css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)),
-				h.T("a11y.Announce live log: "),
-				h.Span(css.Style(css.Color(tokCyanHi)), h.BindText(a11yLog.Get)),
+				mutedStyle,
+				h.T("Last screen-reader announcement: "),
+				h.Span(css.Style(css.Color(tokFg)), h.BindText(a11yLog.Get)),
 			),
 		),
 	)
@@ -831,14 +767,14 @@ func newSiteI18nBundle() *i18n.Bundle {
 
 	b.AddCatalog("en", i18n.Catalog{
 		Messages: map[string]string{
-			"title":   "Global Operations Dashboard",
+			"title":   "Global operations",
 			"welcome": "Welcome back, {name}",
 			"dir":     "Direction",
 			"locale":  "English",
-			"revenue": "Monthly Revenue",
-			"updated": "Last Deployment",
-			"synced":  "Replication Lag",
-			"alerts":  "Alert Queue",
+			"revenue": "Monthly revenue",
+			"updated": "Last deployment",
+			"synced":  "Last replicated",
+			"alerts":  "Alert queue",
 		},
 		Plurals: map[string]i18n.PluralForms{
 			"alerts.unread": {
@@ -935,13 +871,11 @@ func newSiteI18nBundle() *i18n.Bundle {
 
 var (
 	siteI18nBundle    = newSiteI18nBundle()
-	d4AlertFillStyle  = css.Style(meterFillBaseStyle, css.Width(css.Length("var(--site-i18n-alert-pct, 12%)")))
 	d4MetricCardStyle = css.Style(
 		css.Bg(tokBg),
 		css.Border("1px solid "+tokBorder),
 		css.Radius(css.Var("--fw-radius-md")),
 		css.Padding(css.Rem(0.95)),
-		css.RawDecl("border-inline-start", "4px solid "+tokCyan),
 		css.DisplayFlex(),
 		css.FlexCol(),
 		css.Gap(css.Var("--fw-space-xs")),
@@ -949,7 +883,14 @@ var (
 )
 
 func renderDemo04I18n(ctx context.Context) h.Node {
-	ctx = i18n.WithBundle(ctx, siteI18nBundle)
+	// The locale is scoped to this demo. i18n.SetLocale would also rewrite the
+	// lang and dir of <html>, and the rest of the site stays in English.
+	ctx = i18n.WithLocale(i18n.WithBundle(ctx, siteI18nBundle), "en")
+	setLocale := func(code string) {
+		if loc, ok := i18n.Locale(ctx).(interface{ Set(string) }); ok {
+			loc.Set(code)
+		}
+	}
 	alerts := rx.New(3.0)
 	revenue := rx.New(128450.75)
 	updatedAt := rx.New(time.Date(2026, 12, 18, 14, 30, 0, 0, time.UTC))
@@ -977,11 +918,11 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 		code  string
 		label string
 	}{
-		{"en", "English (LTR)"},
-		{"es", "Español (LTR)"},
-		{"de", "Deutsch (LTR)"},
-		{"ar", "العربية (RTL)"},
-		{"ru", "Русский (Slavic CLDR)"},
+		{"en", "English"},
+		{"es", "Español"},
+		{"de", "Deutsch"},
+		{"ar", "العربية"},
+		{"ru", "Русский"},
 	}
 
 	locBtns := make([]h.Item, 0, len(locales))
@@ -989,10 +930,10 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 		code := opt.code
 		isActive := func(t *rx.Track) bool { return i18n.Locale(ctx).Get(t) == code }
 		locBtns = append(locBtns, h.Button(
-			btnSmallStyle,
+			toggleBtnStyle,
 			h.Type("button"),
-			css.When(isActive, css.Bg(tokCyan), css.Color(tokCyanInk), css.BorderColor(tokCyanHi)),
-			h.Click(func() { i18n.SetLocale(ctx, code) }),
+			pressed(isActive),
+			h.Click(func() { setLocale(code) }),
 			h.T(opt.label),
 		))
 	}
@@ -1002,11 +943,9 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 	for _, c := range quickCounts {
 		cv := c
 		countBtns = append(countBtns, h.Button(
-			btnSmallStyle,
+			toggleBtnStyle,
 			h.Type("button"),
-			css.When(func(t *rx.Track) bool { return alerts.Get(t) == cv },
-				css.Bg(tokCobalt), css.Color("#FFFFFF"), css.BorderColor(tokCyanHi),
-			),
+			pressed(func(t *rx.Track) bool { return alerts.Get(t) == cv }),
 			h.Click(func() { alerts.Set(cv) }),
 			h.T(strconv.Itoa(int(cv))),
 		))
@@ -1019,8 +958,8 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 				}
 				return n - 1
 			})
-		}), h.T("-1")),
-		h.Button(btnEmeraldStyle, h.Type("button"), h.Click(func() {
+		}), h.T("−1")),
+		h.Button(btnSmallStyle, h.Type("button"), h.Click(func() {
 			alerts.Update(func(n float64) float64 { return n + 1 })
 		}), h.T("+1")),
 	)
@@ -1030,17 +969,17 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 		h.Div(
 			rowBetweenStyle,
 			h.Div(rowWrapStyle, h.Fragment(locBtns...)),
-			h.Span(chipStyle, h.BindText(func(t *rx.Track) string {
+			h.Span(mutedStyle, h.BindText(func(t *rx.Track) string {
 				if reducedMotion.Get(t) {
-					return "MotionPref: Reduced (snaps)"
+					return "Reduced motion is on: springs snap"
 				}
-				return "MotionPref: Full Springs"
+				return "Springs follow your motion setting"
 			})),
 		),
-		anim.Presence(
+		presence(
 			func(t *rx.Track) bool { return i18n.Locale(ctx).Get(t) != "en" },
 			siteBannerTrans,
-			func(_ context.Context, phase rx.Read[anim.Phase]) h.Node {
+			func(context.Context, rx.Read[anim.Phase]) h.Node {
 				return h.Div(
 					bannerInfoStyle,
 					rowBetweenStyle,
@@ -1050,14 +989,13 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 					h.Span(h.BindText(func(t *rx.Track) string {
 						loc := i18n.Locale(ctx).Get(t)
 						if i18n.BindDir(ctx)(t) == "rtl" {
-							return "RTL Layout Active (dir=\"rtl\") · Logical border-inline-start flipped automatically for " + loc
+							return "The panel now reads right to left. Logical CSS properties mirror it, with no separate stylesheet."
 						}
 						if loc == "ru" {
-							return "Slavic CLDR Plural Rules Active (one / few / many / other) for Russian"
+							return "Russian changes the noun with the count. Try 1, 3 and 5 below."
 						}
-						return "Locale switched live to " + loc + " without page reload"
+						return "Locale is now " + loc + ", with no page reload."
 					})),
-					h.Span(chipStyle, h.BindText(func(t *rx.Track) string { return phase.Get(t).String() })),
 				)
 			},
 		),
@@ -1070,13 +1008,13 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 				rowBetweenStyle,
 				h.Div(
 					colTightStyle,
-					h.H3(css.Style(css.Margin(css.Zero), css.FontSizeXL(), css.FontBold()), h.BindText(i18n.BindT(ctx, "title"))),
+					h.H3(plateTitleStyle, h.BindText(i18n.BindT(ctx, "title"))),
 					h.P(css.Style(css.Margin(css.Zero), css.FontSizeSM(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "welcome", i18n.Str("name", "Amira")))),
 				),
 				h.Span(
 					badgeEmeraldStyle,
 					h.BindText(func(t *rx.Track) string {
-						return i18n.BindT(ctx, "locale")(t) + " · dir=" + i18n.BindDir(ctx)(t)
+						return i18n.BindT(ctx, "locale")(t) + ", " + i18n.BindDir(ctx)(t)
 					}),
 				),
 			),
@@ -1084,30 +1022,30 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 				grid2Style,
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "revenue"))),
-					h.Div(css.Style(css.FontSizeXL(), css.FontBold(), css.FontMono()), h.BindText(i18n.BindCurrency(ctx, "USD", revenue.Get))),
+					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "revenue"))),
+					h.Div(d1StatNumStyle, h.BindText(i18n.BindCurrency(ctx, "USD", revenue.Get))),
 				),
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "updated"))),
+					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "updated"))),
 					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.BindText(i18n.BindDateTime(ctx, updatedAt.Get, dtOpts))),
 				),
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "synced"))),
+					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "synced"))),
 					h.Div(css.Style(css.FontSizeBase(), css.FontSemibold()), h.BindText(i18n.BindRelativeTime(ctx, syncLag.Get, intl.UnitMinute))),
 				),
 				h.Div(
 					d4MetricCardStyle,
-					h.Div(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.BindText(i18n.BindT(ctx, "alerts"))),
-					h.Div(css.Style(css.FontSizeLG(), css.FontBold(), css.Color(tokCyanHi)), h.BindText(i18n.BindPlural(ctx, "alerts.unread", alerts.Get))),
+					h.Div(mutedStyle, h.BindText(i18n.BindT(ctx, "alerts"))),
+					h.Div(css.Style(css.FontSizeLG(), css.FontBold()), h.BindText(i18n.BindPlural(ctx, "alerts.unread", alerts.Get))),
 					h.Div(
 						meterTrackStyle,
 						h.Div(
-							d4AlertFillStyle,
+							meterFillStyle,
 							h.Role("progressbar"),
 							h.Aria("label", "Alert queue spring gauge"),
-							css.BindPercent("--site-i18n-alert-pct", alertSpring.Get),
+							css.BindPercent("--meter", alertSpring.Get),
 						),
 					),
 				),
@@ -1115,7 +1053,7 @@ func renderDemo04I18n(ctx context.Context) h.Node {
 		),
 		h.Div(
 			rowWrapStyle,
-			h.Span(css.Style(css.FontSizeXS(), css.Color(tokMuted)), h.T("Test CLDR plural rules & spring alert gauge (try 0, 1, 2, 3, 5, 11, 21 in AR/RU):")),
+			h.Span(mutedStyle, h.T("Unread alerts")),
 			h.Fragment(countBtns...),
 		),
 	)

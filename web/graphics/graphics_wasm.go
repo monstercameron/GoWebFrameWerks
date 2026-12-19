@@ -500,6 +500,18 @@ func unwrapJS(el any) js.Value {
 		return v
 	case interface{ JS() js.Value }:
 		return v.JS()
+	case interface{ JS() (js.Value, bool) }:
+		if val, ok := v.JS(); ok {
+			return val
+		}
+		return js.Undefined()
+	case interface{ RawJS() (any, bool) }:
+		if raw, ok := v.RawJS(); ok {
+			if val, ok := raw.(js.Value); ok {
+				return val
+			}
+		}
+		return js.Undefined()
 	default:
 		return js.Undefined()
 	}

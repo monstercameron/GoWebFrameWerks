@@ -4,26 +4,25 @@ package main
 
 import "syscall/js"
 
-func copyToClipboard(text string) {
-	defer func() { _ = recover() }()
-	nav := js.Global().Get("navigator")
-	if nav.IsUndefined() || nav.IsNull() {
-		return
-	}
-	reflectObj := js.Global().Get("Reflect")
-	var clip js.Value
-	if reflectObj.Type() == js.TypeObject {
-		clip = reflectObj.Call("get", nav, "clipboard")
-	} else {
-		clip = nav.Get("clipboard")
-	}
+// copyToClipboard writes text to the clipboard and reports whether the browser
+// allowed it. done runs exactly once.
+func copyToClipboard(text string, done func(ok bool)) {
+	clip := js.Global().Get("navigator").Get("clipboard")
 	if clip.IsUndefined() || clip.IsNull() {
+		done(false)
 		return
 	}
-	writeText := clip.Get("writeText")
-	if writeText.Type() == js.TypeFunction {
-		clip.Call("writeText", text)
+	var resolved, rejected js.Func
+	settle := func(ok bool) js.Func {
+		return js.FuncOf(func(js.Value, []js.Value) any {
+			resolved.Release()
+			rejected.Release()
+			done(ok)
+			return nil
+		})
 	}
+	resolved, rejected = settle(true), settle(false)
+	clip.Call("writeText", text).Call("then", resolved, rejected)
 }
 
 func querySelectorCount(selector string) int {

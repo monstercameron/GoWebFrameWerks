@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -19,7 +18,8 @@ import (
 // -----------------------------------------------------------------------------
 
 var (
-	studioGridStyle = css.Style(css.DisplayGrid(), css.GridColsTracks(css.RepeatAutoFit(css.PxTrack(300), css.Fr(1))), sx("gap: 1rem; align-items: start"))
+	studioGridStyle = sx("display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 1rem")
+	tallPlateStyle  = css.Style(css.Media("(min-width: 900px)", decl("grid-row: span 2")...))
 	plateTitleStyle = sx("margin: 0; font-family: var(--fw-font-display); font-weight: 600; font-size: 1.25rem; line-height: 1.15")
 	fieldLabelStyle = sx("display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.875rem; color: var(--fw-fg-soft)")
 	readingRowStyle = sx("display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center; padding-block: 0.4rem; border-bottom: 1px solid var(--fw-border); background: var(--fw-surface)")
@@ -209,14 +209,14 @@ func renderDemo12Core(ctx context.Context) h.Node {
 		}),
 		plate("Readings with undo", "Adding, removing and sorting are rx.CommandHistory commands, so Ctrl+Z and Ctrl+Shift+Z step through them. Sorting reorders the keyed list and FLIP glides each row to its new place.",
 			h.Div(rowWrapStyle,
-				button(btnPrimaryStyle, "Add reading", add, h.TestID("demo12-add")),
+				button(btnPrimarySmallStyle, "Add reading", add, h.TestID("demo12-add")),
 				button(btnSmallStyle, "Undo", undo, h.DisabledIf(rx.Not(hist.CanUndo()))),
 				button(btnSmallStyle, "Redo", redo, h.DisabledIf(rx.Not(hist.CanRedo())))),
 			h.Div(rowWrapStyle,
 				button(btnSmallStyle, "Sort by deviation", func() { sortBy(true) }),
 				button(btnSmallStyle, "Sort by number", func() { sortBy(false) }),
-				button(btnSecondaryStyle, "Sync with server", syncServer)),
-			h.Div(ruleTop, anim.ForFLIP(readings, flip, func(_ context.Context, item rx.Read[reading], _ rx.Read[int]) h.Node {
+				button(btnSmallStyle, "Sync with server", syncServer)),
+			h.Div(ruleTop, flipList(readings, flip, func(_ context.Context, item rx.Read[reading], _ rx.Read[int]) h.Node {
 				r := func(t *rx.Track) reading { return item.Get(t) }
 				return h.Div(readingRowStyle,
 					h.Span(tNum, text(func(t *rx.Track) string { return strconv.Itoa(r(t).ID) })),
@@ -253,7 +253,7 @@ func renderDemo12Core(ctx context.Context) h.Node {
 					return strconv.Itoa(server.Get(t)) + " saved, " + strconv.Itoa(approvals.PendingCount(t)) + " waiting for the server"
 				}))),
 			h.Div(button(btnPrimaryStyle, "Approve batch", approve)),
-			anim.If(func(t *rx.Track) bool { return saveMsg.Get(t) != "" }, siteBannerTrans, func(context.Context) h.Node {
+			animIf(func(t *rx.Track) bool { return saveMsg.Get(t) != "" }, siteBannerTrans, func(context.Context) h.Node {
 				return h.P(bannerInfoStyle, h.Role("status"), text(saveMsg.Get))
 			}),
 		),
@@ -269,7 +269,7 @@ func renderDemo12Core(ctx context.Context) h.Node {
 					done := rx.New(false)
 					ms, _ := strconv.Atoi(f[1])
 					rx.After(kctx, time.Duration(ms)*time.Millisecond, func() { done.Set(true) })
-					body := mk(".slot\n  strong.strong " + f[0] + "\n  span.soft " + f[2] + " Arrived after " + f[1] + " ms.")
+					body := h.Div(slotStyle, el("strong", strongStyle, f[0]), el("span", softStyle, f[2]+" Arrived after "+f[1]+" ms."))
 					slots[i] = h.RevealSlot{Ready: done.Get, Fallback: el("p", mutedStyle, "Waiting for "+f[0]+"\u2026"),
 						Render: func(context.Context) h.Node { return body }}
 				}
