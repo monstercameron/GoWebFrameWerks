@@ -1085,8 +1085,8 @@ func TestBench_T06_RPCActionSuspense(t *testing.T) {
 		clientDOM.Flush()
 		return clientDOM.ByTestID("eb-fallback").Exists()
 	})
-	if !strings.Contains(clientDOM.ByTestID("eb-msg").Text(), "backend unavailable") {
-		t.Fatalf("T06 ErrorBoundary message got %q", clientDOM.ByTestID("eb-msg").Text())
+	if got := clientDOM.ByTestID("eb-msg").Text(); !strings.Contains(got, "backend unavailable") {
+		t.Fatalf("T06 ErrorBoundary message got %q, want substring %q", got, "backend unavailable")
 	}
 
 	// Reset ErrorBoundary and resolve cleanly.

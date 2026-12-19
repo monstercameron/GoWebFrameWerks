@@ -124,6 +124,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.16 — testkit Hydration Parity with the Real Client, plus Router/a11y/parallel/rpc/auth Fixes (`2026-12-18`)
+
+- **testkit hydration parity (`testkit/hydrate.go`, `testkit/dom.go`, `testkit/env.go`):** the harness now matches the real client: boot codec, boot locale, keyed `For` reconciliation that keeps unchanged rows, duplicate keys, RawHTML cursor and case-insensitive fragment parsing; ErrorBoundary and control-flow subtrees commit atomically; `AssertNoLeaks` guards a nil `*Env` and triggers the goroutineleak GC.
+- **router (`router/matcher.go`, `router/history_wasm.go`, `router/autosave_guard_wasm.go`):** `normalizePath` is idempotent on repeated trailing `/index.html`, `.` and `..` literal segments are rejected in `parsePattern`, headless forward history is truncated on push after back, and `defaultDirtyConfirm` checks `window.confirm` before `globalThis.confirm`.
+- **rpc (`rpc/server_native.go`):** nil or zero-value `StreamWriter` and SSE sessions return `RPCInternal`, and `rpcPanicError` no longer unwraps a panicked `StatusError`.
+- **a11y, virtual, parallel, auth:** `Slider.clamp` guards NaN/Inf, Stepper initial active index is -1 when all steps are disabled (`a11y/widgets_extra.go`), `computeTotalPages` avoids signed overflow (`virtual/table_kit.go`), `decodeValue` rejects trailing bytes after `wireTagUnit` (`parallel/parallel.go`), `CookieCodec.Decode` rejects non-base64url bytes (`auth/session_native.go`).
+- **Docs:** `docs/error-codes.md` rows sorted (FW-ROUTER-* before FW-RPC-*).
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**
