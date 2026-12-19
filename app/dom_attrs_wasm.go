@@ -13,11 +13,11 @@ import (
 type attrKind uint8
 
 const (
-	attrKindPlain  attrKind = iota
-	attrKindURL             // href, src, action, ...: sanitize.URL
-	attrKindSrcset          // srcset: per-candidate sanitize.Srcset
-	attrKindAnim            // SVG animation to/from/by: unsafe scheme replaced by about:blank
-	attrKindAnimValues      // SVG animation values: per-segment about:blank replacement
+	attrKindPlain      attrKind = iota
+	attrKindURL                 // href, src, action, ...: sanitize.URL
+	attrKindSrcset              // srcset: per-candidate sanitize.Srcset
+	attrKindAnim                // SVG animation to/from/by: unsafe scheme replaced by about:blank
+	attrKindAnimValues          // SVG animation values: per-segment about:blank replacement
 )
 
 // attrKindOf returns the sanitisation class of an attribute name. Names that
