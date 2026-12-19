@@ -18,7 +18,7 @@ func TestBugfixExportPreloadHasNoIntegrity(t *testing.T) {
 		Assets: config.ManifestAssets{Wasm: wasm, WasmExec: "wasm_exec.js", Loader: "loader.js"},
 		SRI:    map[string]string{wasm: sri},
 	}
-	html := string(buildExportIndexHTML(m))
+	html := string(buildExportIndexHTML(m, "/_fw/assets/"))
 	for _, line := range strings.Split(html, "\n") {
 		if strings.Contains(line, `rel="preload"`) && strings.Contains(line, "integrity=") {
 			t.Fatalf("wasm preload carries integrity: %q", line)

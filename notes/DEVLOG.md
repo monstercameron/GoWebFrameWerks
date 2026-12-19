@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.12 — CLI Tooling Fixes (`2026-12-19`)
+
+- **Pruning keeps two builds.** A page loaded before a rebuild still fetches its own bundle, so the build keeps the previous manifest's files and deletes the rest. Verified on a scaffolded app: three rebuilds left exactly two `app.*.wasm` files. The first version deleted the `.br` sidecars of live bundles; a release test caught it.
+- **Fetching assets is not loading the app.** The subpath export test fetched every asset with status 200, but in a browser the scaffolded app then rendered its own 404: a history-mode router sees `/<repository>` as the route. #46 stays open for a base path.
+
+---
+
 ## v1.6.11 — Hash Links in the Restaurant Demo (`2026-12-19`)
 
 - **`router.Link` ignores hash mode.** It renders `href="/floor"` even when the router runs with `WithHashMode()`, so a left click works through the router while a new tab or a copied link leaves the app. The demo builds its own `#/` hrefs until the router does it.

@@ -68,6 +68,7 @@ const (
 
 	// Build, Vet & MCP (cmd/fw)
 	BuildType            Code = "FW-BUILD-TYPE"
+	BuildIslands         Code = "FW-BUILD-ISLANDS"
 	BuildTinyGoScheduler Code = "FW-BUILD-TINYGO-SCHEDULER"
 	MCPAmbiguousTarget   Code = "FW-MCP-AMBIGUOUS-TARGET"
 	MCPASTVerify         Code = "FW-MCP-AST-VERIFY"
@@ -162,6 +163,7 @@ var catalog = []Spec{
 	{CSSClassCollision, "css", "Two different CSS rules hash to the same class name", "Rename one of the colliding rules or change its declarations so the 64-bit hash differs; production builds keep the first rule seen.", false, "dev-panic-prod-skip"},
 
 	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true, "always-error"},
+	{BuildIslands, "build", "fw build --islands cannot resolve the project module path", "Run fw build --islands in a project whose go.mod has a module directive.", true, "always-error"},
 	{BuildTinyGoScheduler, "build", "TinyGo -scheduler=none incompatible with async packages", "Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports.", false, "always-error"},
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},

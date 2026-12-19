@@ -176,7 +176,7 @@ func Export(opts ExportOptions) (ExportResult, error) {
 		}
 	}
 
-	indexHTML := buildExportIndexHTML(manifest)
+	indexHTML := buildExportIndexHTML(manifest, exportAssetPrefix(opts.Target))
 	if err := writeRootFile(root, "index.html", indexHTML); err != nil {
 		return res, err
 	}
@@ -233,7 +233,20 @@ func isPrivateSymbolFile(name string) bool {
 		strings.HasSuffix(lower, ".css.map")
 }
 
-func buildExportIndexHTML(m config.Manifest) []byte {
+// exportAssetPrefix returns the URL prefix of the client assets in the exported
+// index.html. GitHub Pages project sites serve the export under /<repo>/, so
+// that target uses a prefix relative to the page; other targets keep the
+// root-absolute prefix they were built for.
+func exportAssetPrefix(target string) string {
+	if target == "github-pages" {
+		return "./_fw/assets/"
+	}
+	return "/_fw/assets/"
+}
+
+// buildExportIndexHTML renders the exported index.html; assetPrefix is the URL
+// prefix of the assets directory, ending in a slash.
+func buildExportIndexHTML(m config.Manifest, assetPrefix string) []byte {
 	wasmExec := m.Assets.WasmExec
 	if wasmExec == "" {
 		wasmExec = "wasm_exec.js"
@@ -248,7 +261,7 @@ func buildExportIndexHTML(m config.Manifest) []byte {
 		fmt.Fprintf(&headTags, `  <meta name="fw-build" content="%s">`+"\n", html.EscapeString(m.BuildHash))
 	}
 	if m.Assets.Wasm != "" {
-		wasmHref := "/_fw/assets/" + m.Assets.Wasm
+		wasmHref := assetPrefix + m.Assets.Wasm
 		// The preload carries no integrity: a preload whose integrity differs
 		// from the loader's fetch makes browsers download the module twice.
 		// The loader verifies the module against fw-wasm-sri instead.
@@ -259,7 +272,7 @@ func buildExportIndexHTML(m config.Manifest) []byte {
 		}
 	}
 	if m.Assets.WasmSIMD != "" {
-		simdHref := "/_fw/assets/" + m.Assets.WasmSIMD
+		simdHref := assetPrefix + m.Assets.WasmSIMD
 		fmt.Fprintf(&headTags, `  <meta name="fw-wasm-simd" content="%s">`+"\n", html.EscapeString(simdHref))
 		simdSRI := m.Assets.WasmSIMDIntegrity
 		if simdSRI == "" {
@@ -271,7 +284,7 @@ func buildExportIndexHTML(m config.Manifest) []byte {
 	}
 
 	scriptTag := func(assetName string) string {
-		src := "/_fw/assets/" + assetName
+		src := assetPrefix + assetName
 		if sri := m.SRI[assetName]; sri != "" {
 			return fmt.Sprintf(`  <script src="%s" integrity="%s" crossorigin="anonymous" defer></script>`,
 				html.EscapeString(src), html.EscapeString(sri))

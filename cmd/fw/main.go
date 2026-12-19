@@ -303,8 +303,12 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		buildCfg := cfg
 		if islandsOnly {
+			modPath, err := builder.ResolveModulePath(wd)
+			if err != nil {
+				return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-BUILD-ISLANDS", Severity: "error", Message: err.Error()}}, nil)
+			}
 			islandEntry := filepath.Join(wd, ".fw", "islands_gen", "main.go")
-			if _, err := builder.WriteIslandEntrypoint(wd, islandEntry, ""); err != nil {
+			if _, err := builder.WriteIslandEntrypoint(wd, islandEntry, modPath); err != nil {
 				return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-BUILD-ISLANDS", Severity: "error", Message: err.Error()}}, nil)
 			}
 			buildCfg.App.ClientPkg = "./.fw/islands_gen"

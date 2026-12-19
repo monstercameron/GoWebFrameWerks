@@ -569,9 +569,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/app"
+
 	assets "%s"
 	"%s/ui"
-	"github.com/monstercameron/GoWebFrameWerks/app"
 )
 
 func main() {

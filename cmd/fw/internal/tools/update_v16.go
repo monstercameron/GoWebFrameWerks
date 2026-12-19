@@ -382,8 +382,28 @@ func (w *v16Walker) getArgCall(x *ast.CallExpr, fun ast.Expr, oldName, newName s
 	}
 	before := formatASTExpr(w.fset, x)
 	setV16Member(fun, newName)
-	x.Args[0] = v16Get(x.Args[0])
+	if m, ok := w.trackedErrorValue(x.Args[0]); ok {
+		x.Args[0] = m
+	} else {
+		x.Args[0] = v16Get(x.Args[0])
+	}
 	w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))
+}
+
+// trackedErrorValue returns the method value X.Error for a zero-argument
+// X.Error() call in a file that imports validate. On validate fields Error(t)
+// is itself the tracked read, so the method value is the getter; appending
+// .Get would not compile.
+func (w *v16Walker) trackedErrorValue(e ast.Expr) (ast.Expr, bool) {
+	call, ok := e.(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 || call.Ellipsis.IsValid() || !w.imports[fwValidatePkgPath] {
+		return nil, false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Error" {
+		return nil, false
+	}
+	return sel, true
 }
 
 // viewCall rewrites h.TextMap / h.FieldText (src, fn) to h.Text(rx.View(src.Get, fn)).

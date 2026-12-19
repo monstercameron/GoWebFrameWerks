@@ -7,6 +7,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-APP-BLOCKING-HANDLER` | `app` | false | Blocking async or Promise call inside synchronous DOM event handler | Move async work or Promise awaits into app.Go(ctx, fn) or rx.Action instead of blocking inside a synchronous DOM event callback. | `dev-panic-prod-skip` |
 | `FW-APP-INVALID-CONFIG` | `app` | false | Invalid application configuration | Fix the invalid option or argument passed to app.New or runtime setup. | `always-panic` |
 | `FW-APP-MAINTENANCE` | `app` | true | Write rejected while the app is in read-only maintenance mode | Retry after the Retry-After interval; maintenance ends when the WithMaintenanceMode predicate returns false. | `always-error` |
+| `FW-BUILD-ISLANDS` | `build` | true | fw build --islands cannot resolve the project module path | Run fw build --islands in a project whose go.mod has a module directive. | `always-error` |
 | `FW-BUILD-TINYGO-SCHEDULER` | `build` | false | TinyGo -scheduler=none incompatible with async packages | Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports. | `always-error` |
 | `FW-BUILD-TYPE` | `build` | true | Go type or compilation error | Inspect the reported file:line and hint. | `always-error` |
 | `FW-CONC-LEAK` | `conc` | true | Leaked reactive Owner, JS listener, worker, or goroutine detected | Ensure async resources attach to component ctx and release on disposal. | `always-error` |

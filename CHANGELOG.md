@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.12] - 2026-12-19
+
+### Fixed
+- **`fw build` and `fw dev` delete old builds.** Each build removes the content-hashed `app`, `loader` and `wasm_exec` bundles (and their `.br`/`.gz` files) that neither the new nor the previous `fw-manifest.json` references, so `dist/` and the server binary that embeds it stop growing with every rebuild (#43).
+- **`fw new` output is gofmt-clean for any module name.** The project's own imports now sit in their own group after the framework's in all three templates (#44).
+- **`fw build --islands` finds the module path** from the nearest `go.mod` instead of passing an empty one; a failure reports the new code `FW-BUILD-ISLANDS` (#33).
+- **`fw update` (v1.6 migration)** rewrites `h.TextOf(f.Error())` to `h.Text(f.Error)`, which compiles (#32, first item).
+- **`fw export --target github-pages`** references its assets relative to the page, so they load when the site is served under `/<repository>/` (#46, first part; routing under a subpath is still open).
+
 ## [1.6.11] - 2026-12-19
 
 ### Fixed

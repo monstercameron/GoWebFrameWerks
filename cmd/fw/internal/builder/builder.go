@@ -277,6 +277,7 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 	if simdName != "" {
 		sriMap[simdName] = simdSRI
 	}
+	previous := readPreviousManifest(outDir)
 	manifest := config.Manifest{
 		SchemaVersion: config.SchemaVersionV1,
 		BuildHash:     buildHash,
@@ -293,6 +294,9 @@ func BuildWasm(ctx context.Context, opts BuildOptions) (BuildResult, error) {
 		SRI: sriMap,
 	}
 	if err := config.EmitManifest(outDir, manifest); err != nil {
+		return res, err
+	}
+	if err := pruneStaleBuilds(outDir, manifest, previous); err != nil {
 		return res, err
 	}
 	return res, nil

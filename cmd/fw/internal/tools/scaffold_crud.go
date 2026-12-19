@@ -1136,10 +1136,11 @@ import (
 	"syscall"
 	"time"
 
-	assets "{{MOD}}"
-	"{{MOD}}/shared"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
+
+	assets "{{MOD}}"
+	"{{MOD}}/shared"
 )
 
 // tableSchema mirrors shared.SQLSchema for SQLite/PostgreSQL persistence when

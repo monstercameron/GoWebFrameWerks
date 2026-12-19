@@ -14,7 +14,7 @@ import (
 const (
 	// FrameworkModuleVersion is the pinned GoWebFrameWerks module version
 	// written into scaffolded project go.mod files.
-	FrameworkModuleVersion = "v1.6.11"
+	FrameworkModuleVersion = "v1.6.12"
 	// TemplateDefault scaffolds the minimal SSR + Wasm counter starter project.
 	TemplateDefault = "default"
 	// TemplateLocalFirst scaffolds a zero-dependency local-first CRUD app using
@@ -160,11 +160,12 @@ import (
 	"context"
 	"strconv"
 
-	"%s/shared"
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"%s/shared"
 )
 
 func HomePage(_ context.Context, _ *router.Context) h.Node {
@@ -214,11 +215,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
+
 	assets "%s"
 	"%s/shared"
 	"%s/ui"
-	"github.com/monstercameron/GoWebFrameWerks/app"
-	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
 func main() {
