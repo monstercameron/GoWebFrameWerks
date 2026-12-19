@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -63,6 +64,10 @@ type presenceState struct {
 	animGen uint64
 	reduced bool
 }
+
+var presenceWrapperStyle = css.Style(
+	css.RawDecl("display", "contents"),
+)
 
 // Presence mounts render(ctx, phase) when when(t) is true, keeps it mounted
 // with inert and aria-hidden="true" during PhaseExiting, supports smooth
@@ -161,7 +166,7 @@ func Presence(when rx.Getter[bool], tr Transition, render func(ctx context.Conte
 			return &view.ElementNode{
 				Tag: "div",
 				Items: []view.Item{
-					view.Attr{Name: "style", Value: "display:contents", Set: true},
+					presenceWrapperStyle,
 					inertAttr,
 					ariaHiddenAttr,
 					mountHook,

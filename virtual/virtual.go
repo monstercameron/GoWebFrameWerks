@@ -345,7 +345,10 @@ func newListState[K comparable, T any](ctx context.Context, list *rx.KeyedList[K
 				return 0
 			}
 			n := list.PeekLen()
-			if index >= n && n > 0 {
+			if n <= 0 {
+				return 0
+			}
+			if index >= n {
 				index = n - 1
 			}
 			return float64(index) * st.itemHeight

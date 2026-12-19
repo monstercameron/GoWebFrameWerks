@@ -27,6 +27,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.4 — Strict-CSP-Safe Style Bindings & False Build-Hash Remount Fix (`2026-12-18`)
+
+- **Strict-CSP style bindings (`app/dom_fast_wasm.go`, `app/app_wasm.go`, `app/ssr.go`, `anim/presence.go`):** the initial `css.Bind*` mount is routed through CSSOM instead of inline style attributes, and a false build-hash remount is avoided.
+- **virtual (`virtual/virtual.go`):** fixed-height `offsetForIndex` returns 0 on an empty list.
+- **Tests:** `app/csp_style_native_test.go`, `app/dom_fast_csp_wasm_test.go`, `anim/presence_csp_test.go`, `virtual/empty_list_test.go` and `tests/browser/csp-virtual-list.test.mjs`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.4] - 2026-12-18
+
+### Fixed
+- **Strict-CSP style bindings (`app/dom_fast_wasm.go`, `app/app_wasm.go`, `app/ssr.go`, `anim/presence.go`):** the initial `css.Bind*` mount is routed through CSSOM instead of inline style attributes, and a false build-hash remount is avoided.
+- **virtual (`virtual/virtual.go`):** fixed-height `offsetForIndex` returns 0 on an empty list.
+- **Tests:** `app/csp_style_native_test.go`, `app/dom_fast_csp_wasm_test.go`, `anim/presence_csp_test.go`, `virtual/empty_list_test.go` and `tests/browser/csp-virtual-list.test.mjs`.
+
 ## [1.3.3] - 2026-12-18
 
 ### Fixed
