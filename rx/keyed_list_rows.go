@@ -1,0 +1,353 @@
+package rx
+
+import (
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+)
+
+type keyedRow[K comparable, T any] struct {
+	list     *KeyedList[K, T]
+	index    *Signal[int] // allocated lazily only if Index.Get(tracked) is called
+	val      Signal[T]    // embedded inline: 0 extra heap alloc per row!
+	key      K
+	indexVal atomicInt64
+	exposed  atomicBool // true once any external reader/subscriber observed this row
+}
+
+// keyedRowIndex is a zero-allocation pointer-receiver Read[int] view of keyedRow.
+type keyedRowIndex[K comparable, T any] keyedRow[K, T]
+
+func (r *keyedRowIndex[K, T]) Get(t *Track) int {
+	if t == nil || t == &untrackedSentinel || t.untracked {
+		validateTrack(t)
+		return int(r.indexVal.Load())
+	}
+	l := r.list
+	l.mu.Lock()
+	sig := r.index
+	if sig == nil {
+		sig = New(int(r.indexVal.Load()))
+		r.index = sig
+	}
+	l.mu.Unlock()
+	return sig.Get(t)
+}
+
+func (r *keyedRowIndex[K, T]) Peek() int {
+	return int(r.indexVal.Load())
+}
+
+type indexSync[K comparable, T any] struct {
+	row *keyedRow[K, T]
+	sig *Signal[int]
+}
+
+func syncIndexSig[K comparable, T any](r *keyedRow[K, T], sig *Signal[int]) {
+	checkMemoWrite()
+
+	sig.mu.Lock()
+	next := int(r.indexVal.Load())
+	if sig.eq(sig.val, next) {
+		sig.mu.Unlock()
+		return
+	}
+	sig.val = next
+	sig.ver.Add(1)
+
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	for e := sig.subsHead; e != nil; e = e.nextSub {
+		subs = append(subs, e.comp)
+	}
+	sig.mu.Unlock()
+
+	if devhook.Enabled && sig.devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{
+			Kind:   "signal.set",
+			Target: sig.devKey,
+		})
+	}
+
+	notifySubscribers(subs)
+}
+
+// KeyedRow is an immutable snapshot of a row's key and reactive item/index readers
+// used by list renderers such as h.For.
+type KeyedRow[K comparable, T any] struct {
+	Key   K
+	Item  Read[T]
+	Index Read[int]
+}
+
+type keyedListOp uint8
+
+const (
+	keyedListOpUpdate keyedListOp = iota + 1 // UpdateKey or same-key Set
+	keyedListOpRemove                        // RemoveKey
+	keyedListOpAppend                        // Append
+	keyedListOpReset                         // SetAll, Clear, Prepend, InsertAt, MoveKey, Swap, key-changing Set
+)
+
+type keyedListEvent[K comparable] struct {
+	op  keyedListOp
+	key K
+}
+
+type keyedListHook[K comparable] struct {
+	id uint64
+	fn func(keyedListEvent[K])
+}
+
+type keyedRowUpdate[K comparable, T any] struct {
+	row    *keyedRow[K, T]
+	val    T
+	hasVal bool
+	idxSig *Signal[int]
+}
+
+func (l *KeyedList[K, T]) addDerivedHook(fn func(keyedListEvent[K])) func() {
+	l.mu.Lock()
+	l.nextHookID++
+	id := l.nextHookID
+	l.derivedHooks = append(l.derivedHooks, keyedListHook[K]{id: id, fn: fn})
+	l.hasHooks.Store(true)
+	l.mu.Unlock()
+	return func() {
+		l.removeDerivedHook(id)
+	}
+}
+
+func (l *KeyedList[K, T]) removeDerivedHook(id uint64) {
+	l.mu.Lock()
+	for i, h := range l.derivedHooks {
+		if h.id == id {
+			copy(l.derivedHooks[i:], l.derivedHooks[i+1:])
+			l.derivedHooks[len(l.derivedHooks)-1] = keyedListHook[K]{}
+			l.derivedHooks = l.derivedHooks[:len(l.derivedHooks)-1]
+			break
+		}
+	}
+	l.hasHooks.Store(len(l.derivedHooks) > 0)
+	l.mu.Unlock()
+}
+
+func (l *KeyedList[K, T]) emitDerived(ev keyedListEvent[K]) {
+	if !l.hasHooks.Load() {
+		return
+	}
+	l.mu.RLock()
+	n := len(l.derivedHooks)
+	if n == 0 {
+		l.mu.RUnlock()
+		return
+	}
+	if n == 1 {
+		fn := l.derivedHooks[0].fn
+		l.mu.RUnlock()
+		fn(ev)
+		return
+	}
+	var stack [4]func(keyedListEvent[K])
+	fns := stack[:0]
+	for _, h := range l.derivedHooks {
+		fns = append(fns, h.fn)
+	}
+	l.mu.RUnlock()
+	for _, fn := range fns {
+		fn(ev)
+	}
+}
+
+// sortedNeighborCheck checks whether key k exists in l and whether item remains
+// in sorted order relative to its immediate neighbors according to cmp.
+// When cmp is nil, an existing key is always considered in order.
+func (l *KeyedList[K, T]) sortedNeighborCheck(k K, item T, cmp func(a, b T) int) (idx int, inList bool, inOrder bool) {
+	l.mu.RLock()
+	idx, ok := l.byKey[k]
+	if !ok {
+		l.mu.RUnlock()
+		return -1, false, false
+	}
+	if cmp == nil {
+		l.mu.RUnlock()
+		return idx, true, true
+	}
+	n := len(l.rows)
+	prevOK := idx == 0 || cmp(l.rows[idx-1].val.Peek(), item) <= 0
+	nextOK := idx == n-1 || cmp(item, l.rows[idx+1].val.Peek()) <= 0
+	l.mu.RUnlock()
+	return idx, true, prevOK && nextOK
+}
+
+// findSortedInsertPos returns the upper-bound insertion index for item in a list
+// sorted by cmp. When excludeIdx >= 0, that element is treated as logically removed,
+// returning the target index suitable for MoveKey.
+func (l *KeyedList[K, T]) findSortedInsertPos(cmp func(a, b T) int, item T, excludeIdx int) int {
+	l.mu.RLock()
+	n := len(l.rows)
+	hi := n
+	if excludeIdx >= 0 && excludeIdx < n {
+		hi = n - 1
+	}
+	lo := 0
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		phys := mid
+		if excludeIdx >= 0 && mid >= excludeIdx {
+			phys = mid + 1
+		}
+		if cmp(l.rows[phys].val.Peek(), item) <= 0 {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	l.mu.RUnlock()
+	return lo
+}
+
+// snapshotRows copies the current row pointer slice into dst (reusing dst's backing
+// array when capacity suffices) under RLock so callers can scan/sort without holding
+// l.mu and without copying T values. When hasSnap is true and l.orderVer matches
+// lastOrderVer, dst already holds the exact current row pointers and is returned in
+// O(1) with zero pointer copies and zero GC write barriers.
+func (l *KeyedList[K, T]) snapshotRows(dst []*keyedRow[K, T], lastOrderVer uint64, hasSnap bool) ([]*keyedRow[K, T], uint64) {
+	l.mu.RLock()
+	ver := l.orderVer
+	n := len(l.rows)
+	if hasSnap && ver == lastOrderVer && len(dst) == n {
+		l.mu.RUnlock()
+		return dst, ver
+	}
+	oldLen := len(dst)
+	if cap(dst) < n {
+		dst = make([]*keyedRow[K, T], n)
+		oldLen = 0
+	} else {
+		dst = dst[:n]
+	}
+	copy(dst, l.rows)
+	l.mu.RUnlock()
+	if oldLen > n {
+		clear(dst[n:oldLen])
+	}
+	return dst, ver
+}
+
+// withValsFrozen acquires an exclusive lock against in-place row value mutations
+// so NewDerivedList can filter and sort directly against srcRows[i].val.val without
+// acquiring per-row Signal mutexes millions of times during sorting.
+// On js/wasm, rwMutex compiles to a zero-size no-op.
+func (l *KeyedList[K, T]) withValsFrozen(fn func()) {
+	l.valWriteMu.Lock()
+	defer l.valWriteMu.Unlock()
+	fn()
+}
+
+func (l *KeyedList[K, T]) setRowVal(r *keyedRow[K, T], next T) {
+	checkMemoWrite()
+
+	l.valWriteMu.RLock()
+	r.val.mu.Lock()
+	if r.val.eq(r.val.val, next) {
+		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
+		return
+	}
+	r.val.val = next
+	r.val.ver.Add(1)
+	head := r.val.subsHead
+	if head == nil {
+		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
+		if devhook.Enabled && r.val.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+		}
+		return
+	}
+	if head.nextSub == nil {
+		c := head.comp
+		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
+		if devhook.Enabled && r.val.devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+		}
+		notifySingleSub(c)
+		return
+	}
+	var stackSubs [8]*compNode
+	subs := stackSubs[:0]
+	for e := head; e != nil; e = e.nextSub {
+		subs = append(subs, e.comp)
+	}
+	r.val.mu.Unlock()
+	l.valWriteMu.RUnlock()
+	if devhook.Enabled && r.val.devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
+	}
+	notifySubscribers(subs)
+}
+
+func (l *KeyedList[K, T]) bumpContent() {
+	l.mu.Lock()
+	l.contentVer++
+	v := l.contentVer
+	l.mu.Unlock()
+	l.contentSig.setChecked(v)
+}
+
+const maxUpdatesScratchCap = 4096
+
+// recycleRowLocked returns an unexposed, subscriber-free row to l.rowPool with its
+// payload zeroed so no references leak. Any row ever exposed via RowRead, RowsSnapshot,
+// or tracked At/GetKey/IndexOf is never recycled so disposed/evicted rows can never be
+// resurrected with stale owners or signal subscribers.
+func (l *KeyedList[K, T]) recycleRowLocked(r *keyedRow[K, T]) {
+	if r == nil || r.exposed.Load() || r.index != nil || r.val.subsHead != nil {
+		return
+	}
+	var zeroK K
+	var zeroT T
+	r.key = zeroK
+	r.val.val = zeroT
+	r.val.ver.Store(0)
+	r.val.devKey = ""
+	r.indexVal.Store(0)
+	l.rowPool = append(l.rowPool, r)
+}
+
+func (l *KeyedList[K, T]) takeUpdatesScratchLocked() []keyedRowUpdate[K, T] {
+	u := l.updatesScratch
+	l.updatesScratch = nil
+	return u[:0]
+}
+
+func (l *KeyedList[K, T]) putUpdatesScratch(updates []keyedRowUpdate[K, T]) {
+	if len(updates) > 0 {
+		clear(updates)
+	}
+	if cap(updates) == 0 || cap(updates) > maxUpdatesScratchCap {
+		return
+	}
+	updates = updates[:0]
+	l.mu.Lock()
+	if cap(updates) > cap(l.updatesScratch) {
+		l.updatesScratch = updates
+	}
+	l.mu.Unlock()
+}
+
+// releasePool frees pooled row structs and transient scratch buffers so disposed
+// derived lists retain zero idle memory.
+func (l *KeyedList[K, T]) releasePool() {
+	l.mu.Lock()
+	if len(l.rowPool) > 0 {
+		clear(l.rowPool)
+		l.rowPool = nil
+	}
+	if len(l.updatesScratch) > 0 {
+		clear(l.updatesScratch)
+		l.updatesScratch = nil
+	}
+	l.mu.Unlock()
+	l.updateBuf.Swap(nil)
+}
