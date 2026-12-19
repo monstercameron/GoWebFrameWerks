@@ -12,21 +12,32 @@ var (
 	rootTransitions   map[*Owner]*TransitionController
 )
 
-// TransitionController coordinates interruptible low-priority transitions and
+type transitionItem struct {
+	callCtx   context.Context
+	callOwner *Owner
+	fn        func()
+	cancelFn  func(stale func() bool)
+	cancelGen uint64
+}
+
+// TransitionController coordinates low-priority batched transitions and
 // deferred value updates within an Owner or context scope.
 type TransitionController struct {
 	ctx        context.Context
 	owner      *Owner
 	pendingSig *Signal[bool]
 
-	gen            atomicUint64
+	cancelGen      atomicUint64
 	disposedAtomic atomicBool
 
 	mu                   mutex
-	completedGen         uint64
+	queue                []transitionItem
+	runBuf               []transitionItem
 	hasMainPending       bool
+	flushing             bool
 	activeWork           int
 	timer                *time.Timer
+	flushFn              func()
 	stopCtx              func() bool
 	disposed             bool
 	publishing           bool
@@ -149,7 +160,9 @@ func (tc *TransitionController) dispose() {
 	}
 	tc.disposed = true
 	tc.disposedAtomic.Store(true)
-	tc.gen.Add(1)
+	tc.cancelGen.Add(1)
+	clear(tc.queue)
+	tc.queue = nil
 	tc.hasMainPending = false
 	tc.activeWork = 0
 	t := tc.timer
@@ -167,21 +180,31 @@ func (tc *TransitionController) dispose() {
 	tc.flushPending()
 }
 
-func (tc *TransitionController) addWork(delta int) {
+func (tc *TransitionController) adjustWork(delta int) bool {
 	if tc == nil || delta == 0 {
-		return
+		return false
 	}
 	tc.mu.Lock()
 	if tc.disposed {
 		tc.mu.Unlock()
-		return
+		return false
 	}
 	tc.activeWork += delta
 	if tc.activeWork < 0 {
 		tc.activeWork = 0
 	}
 	tc.mu.Unlock()
-	tc.flushPending()
+	return true
+}
+
+func (tc *TransitionController) armTimerLocked() {
+	if tc.disposed || tc.flushing || tc.publishing || tc.timer != nil || len(tc.queue) == 0 {
+		return
+	}
+	if tc.flushFn == nil {
+		tc.flushFn = tc.flush
+	}
+	tc.timer = time.AfterFunc(0, tc.flushFn)
 }
 
 func (tc *TransitionController) flushPending() {
@@ -193,6 +216,7 @@ func (tc *TransitionController) flushPending() {
 		}
 		want := !tc.disposed && tc.activeWork > 0
 		if want == tc.lastPublishedPending {
+			tc.armTimerLocked()
 			tc.mu.Unlock()
 			return
 		}
@@ -200,7 +224,9 @@ func (tc *TransitionController) flushPending() {
 		tc.lastPublishedPending = want
 		tc.mu.Unlock()
 
-		tc.pendingSig.Set(want)
+		if tc.pendingSig != nil {
+			tc.pendingSig.Set(want)
+		}
 
 		tc.mu.Lock()
 		tc.publishing = false
@@ -211,35 +237,39 @@ func (tc *TransitionController) flushPending() {
 // IsPending returns a reactive Read[bool] indicating whether any transition or
 // deferred update is currently queued or running on this controller.
 func (tc *TransitionController) IsPending() Read[bool] {
-	if tc == nil {
+	if tc == nil || tc.pendingSig == nil {
 		return Const(false)
 	}
 	return tc.pendingSig
 }
 
-// Transition schedules fn as a low-priority batched update on this controller,
-// superseding any earlier queued transition.
+// Transition queues fn to run as a low-priority batched update on this
+// controller. Every non-nil callback runs exactly once unless this controller's
+// owning scope is disposed before it runs. Callbacks queued before a flush
+// execute in call order inside a single reactive Batch, and IsPending stays
+// true until the last queued callback has finished.
 func (tc *TransitionController) Transition(fn func()) {
-	if fn == nil {
+	if tc == nil || fn == nil {
 		return
 	}
-	tc.transitionWithCtx(tc.ctx, tc.owner, func(_ func() bool) {
-		fn()
-	})
+	tc.enqueue(tc.ctx, tc.owner, fn, nil)
 }
 
-// TransitionCancellable schedules fn as a low-priority batched update on this
-// controller, passing a stale predicate that returns true once a newer
-// transition supersedes this one or the scope is disposed.
+// TransitionCancellable queues fn as a low-priority batched update on this
+// controller and passes a stale predicate that returns true once a newer
+// TransitionCancellable on the same controller supersedes it or the owning
+// scope is disposed. A superseded queued TransitionCancellable is skipped;
+// non-cancellable Transition callbacks queued on the same controller are never
+// cancelled by TransitionCancellable.
 func (tc *TransitionController) TransitionCancellable(fn func(stale func() bool)) {
-	if fn == nil {
+	if tc == nil || fn == nil {
 		return
 	}
-	tc.transitionWithCtx(tc.ctx, tc.owner, fn)
+	tc.enqueue(tc.ctx, tc.owner, nil, fn)
 }
 
-func (tc *TransitionController) transitionWithCtx(callCtx context.Context, callOwner *Owner, fn func(stale func() bool)) {
-	if tc == nil || fn == nil || tc.isDisposed() {
+func (tc *TransitionController) enqueue(callCtx context.Context, callOwner *Owner, fn func(), cancelFn func(stale func() bool)) {
+	if tc == nil || (fn == nil && cancelFn == nil) || tc.isDisposed() {
 		return
 	}
 	if (callOwner != nil && callOwner.Disposed()) || (callCtx != nil && callCtx.Err() != nil) {
@@ -251,70 +281,127 @@ func (tc *TransitionController) transitionWithCtx(callCtx context.Context, callO
 		tc.mu.Unlock()
 		return
 	}
-	myGen := tc.gen.Add(1)
-	old := tc.timer
+	var myCancelGen uint64
+	if cancelFn != nil {
+		myCancelGen = tc.cancelGen.Add(1)
+	}
+	tc.queue = append(tc.queue, transitionItem{
+		callCtx:   callCtx,
+		callOwner: callOwner,
+		fn:        fn,
+		cancelFn:  cancelFn,
+		cancelGen: myCancelGen,
+	})
 	if !tc.hasMainPending {
 		tc.hasMainPending = true
 		tc.activeWork++
 	}
-	tc.timer = time.AfterFunc(0, func() {
-		tc.run(myGen, callCtx, callOwner, fn)
-	})
+	if tc.lastPublishedPending && !tc.publishing && (tc.flushing || tc.timer != nil) {
+		tc.mu.Unlock()
+		return
+	}
 	tc.mu.Unlock()
 
-	if old != nil {
-		old.Stop()
-	}
 	tc.flushPending()
 }
 
-func (tc *TransitionController) run(myGen uint64, callCtx context.Context, callOwner *Owner, fn func(stale func() bool)) {
-	stale := func() bool {
-		return tc.gen.Load() != myGen ||
-			tc.disposedAtomic.Load() ||
-			(callOwner != nil && callOwner.Disposed())
+func (tc *TransitionController) batchRuntime(batch []transitionItem) *Runtime {
+	if tc.owner != nil {
+		return tc.owner.Runtime()
 	}
+	for i := range batch {
+		if batch[i].callOwner != nil {
+			if rt := batch[i].callOwner.Runtime(); rt != nil {
+				return rt
+			}
+		}
+		if batch[i].callCtx != nil {
+			if rt, ok := RuntimeFromContext(batch[i].callCtx); ok && rt != nil {
+				return rt
+			}
+		}
+	}
+	return nil
+}
 
+func (tc *TransitionController) flush() {
 	tc.mu.Lock()
-	if tc.gen.Load() == myGen {
-		tc.timer = nil
-	}
-	superseded := tc.disposed || tc.gen.Load() != myGen ||
-		(callOwner != nil && callOwner.Disposed()) ||
-		(callCtx != nil && callCtx.Err() != nil)
-	tc.mu.Unlock()
-
-	if superseded {
-		tc.completeMainIfLatest(myGen)
+	tc.timer = nil
+	if tc.disposed || tc.flushing || len(tc.queue) == 0 {
+		needPublish := false
+		if !tc.disposed && !tc.flushing && len(tc.queue) == 0 && tc.hasMainPending {
+			tc.hasMainPending = false
+			tc.activeWork--
+			if tc.activeWork < 0 {
+				tc.activeWork = 0
+			}
+			needPublish = true
+		}
+		tc.mu.Unlock()
+		if needPublish {
+			tc.flushPending()
+		}
 		return
 	}
+	tc.flushing = true
+	batch := tc.queue
+	tc.queue = tc.runBuf[:0]
+	tc.runBuf = batch
+	tc.mu.Unlock()
 
-	defer tc.completeMainIfLatest(myGen)
+	defer tc.finishFlush(batch)
 
-	batchCtx := callCtx
-	if batchCtx == nil && callOwner != nil {
-		if tc.owner != nil {
-			tc.owner.Runtime().Batch(func() {
-				if !stale() {
-					fn(stale)
-				}
-			})
-			return
-		}
-	}
-	Batch(batchCtx, func() {
-		if !stale() {
-			fn(stale)
-		}
+	rt := tc.batchRuntime(batch)
+	rt.Batch(func() {
+		tc.runItems(batch)
 	})
 }
 
-func (tc *TransitionController) completeMainIfLatest(myGen uint64) {
-	tc.mu.Lock()
-	if myGen > tc.completedGen {
-		tc.completedGen = myGen
+func (tc *TransitionController) runItems(batch []transitionItem) {
+	for i := range batch {
+		if tc.isDisposed() {
+			return
+		}
+		it := &batch[i]
+		if (it.callOwner != nil && it.callOwner.Disposed()) || (it.callCtx != nil && it.callCtx.Err() != nil) {
+			continue
+		}
+		if it.cancelFn != nil {
+			myGen := it.cancelGen
+			if tc.cancelGen.Load() != myGen {
+				continue
+			}
+			callOwner := it.callOwner
+			callCtx := it.callCtx
+			stale := func() bool {
+				return tc.cancelGen.Load() != myGen ||
+					tc.disposedAtomic.Load() ||
+					(callOwner != nil && callOwner.Disposed()) ||
+					(callCtx != nil && callCtx.Err() != nil)
+			}
+			if !stale() {
+				it.cancelFn(stale)
+			}
+			continue
+		}
+		if it.fn != nil {
+			it.fn()
+		}
 	}
-	if tc.hasMainPending && tc.completedGen >= tc.gen.Load() {
+}
+
+func (tc *TransitionController) finishFlush(batch []transitionItem) {
+	clear(batch)
+
+	tc.mu.Lock()
+	tc.runBuf = batch[:0]
+	tc.flushing = false
+	if !tc.disposed && len(tc.queue) > 0 {
+		tc.armTimerLocked()
+		tc.mu.Unlock()
+		return
+	}
+	if tc.hasMainPending {
 		tc.hasMainPending = false
 		tc.activeWork--
 		if tc.activeWork < 0 {
@@ -325,21 +412,39 @@ func (tc *TransitionController) completeMainIfLatest(myGen uint64) {
 	tc.flushPending()
 }
 
-// Transition schedules fn as a low-priority batched update in ctx's transition
-// scope, superseding any earlier queued transition so urgent input updates
-// commit immediately.
+// Transition queues fn to run as a low-priority batched update in ctx's
+// transition scope so urgent input updates commit immediately. Every non-nil
+// callback runs exactly once unless its owning scope (the transition scope or
+// ctx's Owner/context) is disposed before it runs. Callbacks queued before a
+// flush execute in call order inside a single reactive Batch, and IsPending
+// stays true until the last queued callback has finished.
 func Transition(ctx context.Context, fn func()) {
 	if fn == nil {
 		return
 	}
-	TransitionCancellable(ctx, func(_ func() bool) {
-		fn()
-	})
+	tc := getOrCreateTransitionController(ctx)
+	if tc == nil {
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		After(ctx, 0, func() {
+			if ctx != nil && ctx.Err() != nil {
+				return
+			}
+			Batch(ctx, fn)
+		})
+		return
+	}
+	owner, _ := OwnerFromContext(ctx)
+	tc.enqueue(ctx, owner, fn, nil)
 }
 
-// TransitionCancellable schedules fn as a low-priority batched update in ctx's
+// TransitionCancellable queues fn as a low-priority batched update in ctx's
 // transition scope and passes a stale() predicate that returns true as soon as
-// a newer transition supersedes it or the owning scope is disposed.
+// a newer TransitionCancellable in the same scope supersedes it or the owning
+// scope is disposed. A superseded queued TransitionCancellable is skipped;
+// non-cancellable Transition callbacks in the same scope are never cancelled
+// by TransitionCancellable.
 func TransitionCancellable(ctx context.Context, fn func(stale func() bool)) {
 	if fn == nil {
 		return
@@ -349,9 +454,8 @@ func TransitionCancellable(ctx context.Context, fn func(stale func() bool)) {
 		if ctx != nil && ctx.Err() != nil {
 			return
 		}
-		var canceled atomicBool
 		stale := func() bool {
-			return canceled.Load() || (ctx != nil && ctx.Err() != nil)
+			return ctx != nil && ctx.Err() != nil
 		}
 		After(ctx, 0, func() {
 			if stale() {
@@ -366,7 +470,7 @@ func TransitionCancellable(ctx context.Context, fn func(stale func() bool)) {
 		return
 	}
 	owner, _ := OwnerFromContext(ctx)
-	tc.transitionWithCtx(ctx, owner, fn)
+	tc.enqueue(ctx, owner, nil, fn)
 }
 
 // IsPending returns a reactive Read[bool] reporting whether a transition or
@@ -394,17 +498,21 @@ type deferredState[T any] struct {
 	out      *Signal[T]
 	maxDelay time.Duration
 
-	mu        mutex
-	latest    T
-	seq       uint64
-	timer     *time.Timer
-	stopCtx   func() bool
-	scheduled bool
-	disposed  bool
+	disposedAtomic atomicBool
+
+	mu         mutex
+	latest     T
+	timer      *time.Timer
+	commitFn   func()
+	stopCtx    func() bool
+	scheduled  bool
+	committing bool
+	workHeld   bool
+	disposed   bool
 }
 
 func (d *deferredState[T]) isDisposed() bool {
-	return d.disposed ||
+	return d.disposedAtomic.Load() ||
 		(d.owner != nil && d.owner.Disposed()) ||
 		(d.ctx != nil && d.ctx.Err() != nil)
 }
@@ -416,13 +524,17 @@ func (d *deferredState[T]) dispose() {
 		return
 	}
 	d.disposed = true
-	d.seq++
+	d.disposedAtomic.Store(true)
+	d.scheduled = false
 	t := d.timer
 	d.timer = nil
 	sc := d.stopCtx
 	d.stopCtx = nil
-	wasScheduled := d.scheduled
-	d.scheduled = false
+	releasedWork := false
+	if d.workHeld {
+		d.workHeld = false
+		releasedWork = d.tc.adjustWork(-1)
+	}
 	d.mu.Unlock()
 
 	if t != nil {
@@ -431,83 +543,96 @@ func (d *deferredState[T]) dispose() {
 	if sc != nil {
 		sc()
 	}
-	if wasScheduled && d.tc != nil {
-		d.tc.addWork(-1)
+	if releasedWork {
+		d.tc.flushPending()
 	}
 }
 
 func (d *deferredState[T]) schedule(next T) {
 	d.mu.Lock()
-	if d.isDisposed() {
+	if d.disposed || d.isDisposed() {
 		d.mu.Unlock()
 		return
 	}
 	d.latest = next
-	d.seq++
-	mySeq := d.seq
+	d.scheduled = true
 	addedWork := false
-	if !d.scheduled {
-		d.scheduled = true
-		addedWork = true
-	}
-
-	var oldTimer *time.Timer
-	if d.maxDelay <= 0 {
-		oldTimer = d.timer
-		d.timer = time.AfterFunc(0, func() {
-			d.commit(mySeq)
-		})
-	} else if d.timer == nil {
-		d.timer = time.AfterFunc(d.maxDelay, func() {
-			d.commitWindow()
-		})
+	if !d.workHeld {
+		d.workHeld = true
+		addedWork = d.tc.adjustWork(1)
 	}
 	d.mu.Unlock()
 
-	if oldTimer != nil {
-		oldTimer.Stop()
+	if addedWork {
+		d.tc.flushPending()
 	}
-	if addedWork && d.tc != nil {
-		d.tc.addWork(1)
+
+	d.mu.Lock()
+	if !d.disposed && !d.isDisposed() && d.scheduled && !d.committing && d.timer == nil {
+		if d.commitFn == nil {
+			d.commitFn = d.commit
+		}
+		delay := d.maxDelay
+		if delay < 0 {
+			delay = 0
+		}
+		d.timer = time.AfterFunc(delay, d.commitFn)
 	}
+	d.mu.Unlock()
 }
 
-func (d *deferredState[T]) commit(mySeq uint64) {
+func (d *deferredState[T]) commit() {
 	d.mu.Lock()
-	if d.isDisposed() || d.seq != mySeq {
+	d.timer = nil
+	if d.disposed || d.isDisposed() || d.committing || !d.scheduled {
+		releasedWork := false
+		if !d.committing && !d.scheduled && d.workHeld {
+			d.workHeld = false
+			releasedWork = d.tc.adjustWork(-1)
+		}
 		d.mu.Unlock()
+		if releasedWork {
+			d.tc.flushPending()
+		}
 		return
 	}
-	d.timer = nil
+	d.committing = true
 	val := d.latest
-	wasScheduled := d.scheduled
 	d.scheduled = false
 	d.mu.Unlock()
 
-	d.applyValue(val, wasScheduled)
-}
-
-func (d *deferredState[T]) commitWindow() {
-	d.mu.Lock()
-	if d.isDisposed() {
-		d.mu.Unlock()
-		return
-	}
-	d.timer = nil
-	val := d.latest
-	wasScheduled := d.scheduled
-	d.scheduled = false
-	d.mu.Unlock()
-
-	d.applyValue(val, wasScheduled)
-}
-
-func (d *deferredState[T]) applyValue(val T, wasScheduled bool) {
 	defer func() {
-		if wasScheduled && d.tc != nil {
-			d.tc.addWork(-1)
+		d.mu.Lock()
+		d.committing = false
+		if !d.disposed && !d.isDisposed() && d.scheduled {
+			if d.timer == nil {
+				if d.commitFn == nil {
+					d.commitFn = d.commit
+				}
+				delay := d.maxDelay
+				if delay < 0 {
+					delay = 0
+				}
+				d.timer = time.AfterFunc(delay, d.commitFn)
+			}
+			d.mu.Unlock()
+			return
+		}
+		releasedWork := false
+		if d.workHeld {
+			d.workHeld = false
+			releasedWork = d.tc.adjustWork(-1)
+		}
+		d.mu.Unlock()
+		if releasedWork {
+			d.tc.flushPending()
 		}
 	}()
+
+	d.applyValue(val)
+}
+
+func (d *deferredState[T]) applyValue(val T) {
 	if d.isDisposed() {
 		return
 	}
@@ -584,9 +709,9 @@ func DeferredEqual[T any](ctx context.Context, src Getter[T], eq func(a, b T) bo
 		}
 		if eq != nil {
 			d.mu.Lock()
-			pending := d.scheduled
+			inFlight := d.scheduled || d.committing
 			d.mu.Unlock()
-			if !pending && eq(out.Peek(), next) {
+			if !inFlight && eq(out.Peek(), next) {
 				return
 			}
 		}
