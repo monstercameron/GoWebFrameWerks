@@ -220,3 +220,47 @@ func TestBugfixParseHTMLFragmentNonASCIIRawText(t *testing.T) {
 		})
 	}
 }
+
+// TestBugfixForKeepsRowForChangedItem pins the real client's rule: a row whose
+// key is unchanged is reused without re-rendering, so a reactive read follows
+// the item signal while a static Peek in the row body keeps its first value.
+func TestBugfixForKeepsRowForChangedItem(t *testing.T) {
+	tests := []struct {
+		name     string
+		hydrate  bool
+		wantBind string
+	}{
+		{name: "mounted", wantBind: "new"},
+		{name: "hydrated", hydrate: true, wantBind: "new"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			list := rx.NewKeyedList([]bugfixHydrationItem{{1, "old"}},
+				func(i bugfixHydrationItem) int { return i.ID })
+			render := func(context.Context) h.Node {
+				return h.Ul(h.For(list, func(_ context.Context, item rx.Read[bugfixHydrationItem], _ rx.Read[int]) h.Node {
+					return h.Li(
+						h.Span(h.TestID("static"), h.T(item.Peek().Label)),
+						h.Span(h.TestID("bound"), h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label })),
+					)
+				}))
+			}
+			var dom *testkit.TestDOM
+			if tc.hydrate {
+				mux := router.New()
+				mux.Handle("/", func(ctx context.Context, _ *router.Context) h.Node { return render(ctx) })
+				dom = testkit.RoundTripHydrate(t, app.New(mux, app.WithBuildHash("bugfix-for-changed")), "/")
+			} else {
+				dom = testkit.Mount(t, render)
+			}
+			list.SetAll([]bugfixHydrationItem{{1, "new"}})
+			dom.Flush()
+			if got := dom.ByTestID("static").Text(); got != "old" {
+				t.Errorf("static row text got %q, want %q (row must not re-render)", got, "old")
+			}
+			if got := dom.ByTestID("bound").Text(); got != tc.wantBind {
+				t.Errorf("bound row text got %q, want %q", got, tc.wantBind)
+			}
+		})
+	}
+}
