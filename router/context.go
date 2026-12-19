@@ -1024,7 +1024,7 @@ func Link(href string, items ...h.Item) h.Node {
 		Then: func(ctx context.Context) view.Node {
 			rc := From(ctx)
 			aItems := make([]h.Item, 0, len(items)+3)
-			aItems = append(aItems, h.Href(href))
+			aItems = append(aItems, h.Href(linkHref(rc, href, external)))
 			if rc != nil && !external {
 				aItems = append(aItems, h.BindAttr("aria-current", func(t *rx.Track) string {
 					if isPathActive(rc.Path(t), targetPath, true) {
@@ -1048,6 +1048,16 @@ func Link(href string, items ...h.Item) h.Node {
 			return h.A(aItems...)
 		},
 	}
+}
+
+// linkHref returns the href a Link renders. In hash mode a root-relative path
+// is written as #/path, so that a new tab or a copied link stays in the app.
+// The click handler still navigates to the plain path.
+func linkHref(rc *Context, href string, external bool) string {
+	if rc == nil || external || !strings.HasPrefix(href, "/") || !rc.mux.HashMode() {
+		return href
+	}
+	return "#" + href
 }
 
 type rawNavEntry struct {

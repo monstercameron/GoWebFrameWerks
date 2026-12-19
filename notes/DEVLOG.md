@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.13 — Hash Links, the Client Shell, and Checked Snippets (`2026-12-19`)
+
+- **A test that only passed natively.** The new hash-mode `Link` click test checked the path right after the click. On js/wasm the router navigates in a goroutine (`dispatchNav` is `go fn()`), so the path was still `/`. The coordinator caught it by running the router tests under Wasm; the test now yields until the navigation has run.
+- **The other half of #48 costs 1.46 KB.** After a hydration mismatch the client remounts, but effects created by the first render belong to the disposed owner. Rendering the page again under the new owner fixes it (+1,460 B of site Wasm on Go 1.25.0), more than the site budget has left, so it waits for a cheaper design or a larger budget.
+- **Doc snippets compile.** A checker type-checks all 145 fenced Go snippets in the docs; none needed an allowlist entry.
+
+---
+
 ## v1.6.12 — CLI Tooling Fixes (`2026-12-19`)
 
 - **Pruning keeps two builds.** A page loaded before a rebuild still fetches its own bundle, so the build keeps the previous manifest's files and deletes the rest. Verified on a scaffolded app: three rebuilds left exactly two `app.*.wasm` files. The first version deleted the `.br` sidecars of live bundles; a release test caught it.

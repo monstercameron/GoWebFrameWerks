@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.13] - 2026-12-19
+
+### Fixed
+- **`router.Link` in hash mode** renders `href="#/path"` for root-relative links, so opening a link in a new tab or copying it stays in the app; a left click is still intercepted and navigates through the router (#47).
+- **SSRCSR client shell:** a response that sends only the client shell no longer marks the mount node `data-fw-root`, so the client renders instead of hydrating an empty tree and reporting `FW-HYDRATE-MISMATCH` (#48, first half).
+- **testkit:** an event handler without a function no longer prevents the default action or stops propagation, matching the browser, where the client attaches nothing for it (#22).
+
+### Documentation
+- `app.MountIslands` must run before `app.Mount` (scaling guide).
+
+### Tests
+- Every fenced Go snippet in the README, `docs/` and `llms.txt` is type-checked against the real API by `go test ./...` (`tests/integration/docsnippets`); all 145 pass (#17).
+
 ## [1.6.12] - 2026-12-19
 
 ### Fixed

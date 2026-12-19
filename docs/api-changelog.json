@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.12",
+  "currentVersion": "1.6.13",
   "versions": [
     {
       "version": "1.0.0",
@@ -3708,6 +3708,16 @@
       "version": "1.6.12",
       "date": "2026-12-19",
       "summary": "cmd/fw: prune stale hashed builds, gofmt-clean scaffolds, islands module path, v1.6 migration rewrite, page-relative github-pages export assets. New error code FW-BUILD-ISLANDS. No exported Go API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.13",
+      "date": "2026-12-19",
+      "summary": "router.Link renders #/ hrefs in hash mode; SSRCSR client shell not marked data-fw-root; testkit function-less handlers; doc snippet checker. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

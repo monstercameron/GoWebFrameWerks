@@ -1559,6 +1559,16 @@ func (a *App) buildBootJSON(
 	return raw
 }
 
+// documentMountNode returns the client mount node. It is marked data-fw-root only when
+// the server rendered content into it; an empty shell must be a client render,
+// or the client would hydrate an empty tree and report a mismatch.
+func documentMountNode(shellHTML string) h.Node {
+	if shellHTML == "" {
+		return h.Div(h.ID("app"), h.RawHTML(sanitize.TrustedHTML(shellHTML)))
+	}
+	return h.Div(h.ID("app"), h.Data("fw-root", "app"), h.RawHTML(sanitize.TrustedHTML(shellHTML)))
+}
+
 func (a *App) buildDocumentSlots(
 	locale, dir, nonce string,
 	hc *head.Collector,
@@ -1648,7 +1658,7 @@ func (a *App) buildDocumentSlots(
 		Head:        h.Fragment(headItems...),
 		Styles:      h.Style(styleAttrs...),
 		Preloads:    preloadNode,
-		Body:        h.Div(h.ID("app"), h.Data("fw-root", "app"), h.RawHTML(sanitize.TrustedHTML(shellHTML))),
+		Body:        documentMountNode(shellHTML),
 		BootScripts: h.Fragment(bootItems...),
 		Nonce:       nonce,
 	}

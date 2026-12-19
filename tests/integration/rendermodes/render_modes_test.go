@@ -247,8 +247,8 @@ func TestSSRModesMatrix(t *testing.T) {
 				t.Errorf("body missing %q:\n%s", tc.wantBodyText, body)
 			}
 			if tc.mode == app.SSRCSR {
-				if !strings.Contains(body, `<div id="app" data-fw-root="app"></div>`) {
-					t.Errorf("CSR shell root element not empty:\n%s", body)
+				if !strings.Contains(body, `<div id="app"></div>`) {
+					t.Errorf("CSR shell root is marked as server-rendered or not empty:\n%s", body)
 				}
 				if strings.Contains(body, "Hello Render Mode") {
 					t.Errorf("CSR shell leaked SSR route content:\n%s", body)

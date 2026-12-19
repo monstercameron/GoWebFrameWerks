@@ -2244,6 +2244,9 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 			if bubbleOnly && hnd.Capture {
 				continue
 			}
+			if hnd.Fn == nil {
+				continue // the client attaches nothing for a handler without a function
+			}
 			if hnd.Prevent {
 				prevented = true
 				data.DefaultPrevented = true
@@ -2683,6 +2686,9 @@ func (d *TestDOM) dispatchGlobalEvent(target, name string, data view.EventData) 
 	entries := append([]globalEventEntry(nil), d.globalEvents[key]...)
 	d.mu.RUnlock()
 	for _, ent := range entries {
+		if ent.handler.Fn == nil {
+			continue // the client attaches nothing for a handler without a function
+		}
 		if ent.handler.Prevent {
 			prevented = true
 			data.DefaultPrevented = true
