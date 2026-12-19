@@ -1293,10 +1293,22 @@ func idempotencyNeverCached(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusConflict
 }
 
-// IdempotencyMiddleware deduplicates requests carrying an Idempotency-Key
-// header using store and ttl.
+// idemFlight is one in-flight keyed call. Duplicates wait on done and then
+// return the leader's result, so the handler runs once per key at a time.
+type idemFlight struct {
+	done chan struct{}
+	val  any
+	err  error
+}
+
+// IdempotencyMiddleware replays the stored result of a call that carries an
+// Idempotency-Key. A duplicate that arrives while the first call is still
+// running waits for it (or for its own context) instead of running the handler
+// again; that in-flight table lives in the middleware, not in a package global.
 func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware {
 	return func(next HandlerFunc) HandlerFunc {
+		var mu sync.Mutex
+		inflight := make(map[string]*idemFlight)
 		return func(ctx context.Context, call *Call, in any) (any, error) {
 			if store == nil || call == nil || call.Headers == nil {
 				return next(ctx, call, in)
@@ -1309,6 +1321,31 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
 			if val, err, ok := store.Get(ctx, scoped); ok {
 				return val, err
 			}
+			mu.Lock()
+			if f, busy := inflight[scoped]; busy {
+				mu.Unlock()
+				select {
+				case <-f.done:
+					return f.val, f.err
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			f := &idemFlight{done: make(chan struct{})}
+			inflight[scoped] = f
+			mu.Unlock()
+
+			finished := false
+			defer func() {
+				if !finished {
+					// The handler panicked: duplicates must not see a silent success.
+					f.err = errcode.New(errcode.RPCInternal, "idempotent call did not complete", nil)
+				}
+				mu.Lock()
+				delete(inflight, scoped)
+				mu.Unlock()
+				close(f.done)
+			}()
 			val, err := next(ctx, call, in)
 			if err == nil {
 				_ = store.Set(ctx, scoped, val, nil, ttl)
@@ -1318,6 +1355,8 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
 					_ = store.Set(ctx, scoped, nil, err, ttl)
 				}
 			}
+			f.val, f.err = val, err
+			finished = true
 			return val, err
 		}
 	}

@@ -86,6 +86,8 @@ const (
 	RouterNotFound     Code = "FW-ROUTER-NOT-FOUND"
 	ParallelNoCodec    Code = "FW-PARALLEL-NO-CODEC"
 	AppMaintenance     Code = "FW-APP-MAINTENANCE"
+	DBInvalidArgument  Code = "FW-DB-INVALID-ARG"
+	ColumnCapacity     Code = "FW-COLUMN-CAPACITY"
 
 	// Performance diagnostics (devtools)
 	PerfHeapBudget Code = "FW-PERF-HEAP-BUDGET"
@@ -180,6 +182,8 @@ var catalog = []Spec{
 	{TWInvalidToken, "tw", "Unknown or malformed Tailwind-style utility token", "Use a supported utility or variant, or fix the token syntax passed to tw.Parse.", true, "always-error"},
 
 	{AppMaintenance, "app", "Write rejected while the app is in read-only maintenance mode", "Retry after the Retry-After interval; maintenance ends when the WithMaintenanceMode predicate returns false.", true, "always-error"},
+	{DBInvalidArgument, "db", "Nil or invalid argument passed to a db bind helper", "Pass a non-nil Queryer and handler function to db.BindQuery or db.BindAction.", false, "always-panic"},
+	{ColumnCapacity, "column", "String pool exceeded its uint32 ID capacity", "Reduce the number of distinct strings interned in one column table, or split the data across tables.", false, "always-panic"},
 	{PerfHeapBudget, "perf", "Heap high-water mark exceeded the devtools.HeapBudgetConfig threshold", "Move large datasets to IndexedDB or Web Workers, or raise HeapBudgetConfig.WarnBytes.", true, "always-error"},
 }
 

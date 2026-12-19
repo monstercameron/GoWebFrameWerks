@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.15 — One Handler Run per Idempotency Key (`2026-12-19`)
+
+- **A stored result is not enough.** The idempotency middleware replayed a stored result, but two copies of a request arriving together both missed the store and both ran the handler. An in-flight table inside the middleware (not a package global) now makes the second copy wait for the first. The first version of the test hung, because the duplicate blocked on the channel the test used to release the leader.
+
+---
+
 ## v1.6.14 — What the Budget Holds Back (`2026-12-19`)
 
 - **Measured, then reverted.** Scrolling to a `#fragment` after navigation costs 1,460 to 2,177 B of site Wasm on Go 1.25.0; the `css/tw` side and axis border tokens cost 5,630 to 7,397 B; one `tabular-nums` utility entry costs 449 B. The site has under 1 KB left, so each defect is pinned by a skipped test instead.

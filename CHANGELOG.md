@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.15] - 2026-12-19
+
+### Fixed
+- **`rpc.IdempotencyMiddleware`:** a duplicate call with the same Idempotency-Key that arrives while the first is still running now waits for it (or for its own context) and returns its result, instead of running the handler a second time. If the first call panics, waiting duplicates get `FW-RPC-INTERNAL` (#9).
+- **`rpc.BatchHandler`** refuses Stream and Upload procedures inside a batch with a per-item 400, instead of holding the batch open until its deadline (#9).
+- **Coded panics:** the `db` bind helpers panic with the new `FW-DB-INVALID-ARG`, and a full `column` string pool with the new `FW-COLUMN-CAPACITY` (#24).
+
 ## [1.6.14] - 2026-12-19
 
 ### Fixed

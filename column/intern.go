@@ -6,6 +6,8 @@ package column
 import (
 	"math"
 	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // StringPool deduplicates repeated string values into compact uint32 IDs.
@@ -43,7 +45,7 @@ func (p *StringPool) Intern(s string) uint32 {
 		return id
 	}
 	if uint64(len(p.values)) > math.MaxUint32 {
-		panic("column: StringPool exceeded uint32 capacity")
+		panic(errcode.New(errcode.ColumnCapacity, "column: StringPool exceeded uint32 capacity", nil))
 	}
 	cloned := strings.Clone(s)
 	id := uint32(len(p.values))

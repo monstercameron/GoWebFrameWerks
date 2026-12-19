@@ -11,7 +11,7 @@ func allDeclaredCodes() []Code {
 	return []Code{
 		RXCycle, RXStaleTrack, RXMemoWrite, RXDupKey, RXNoOwner,
 		ParallelNoPool, ParallelDupTask, ParallelWorkerDied, ParallelCOIRequired, ParallelFallback, ParallelFallbackAlias, ParallelNoCodec,
-		AppMaintenance, PerfHeapBudget,
+		AppMaintenance, PerfHeapBudget, DBInvalidArgument, ColumnCapacity,
 		HydrateMismatch, HydrateVersionSkew, HydrateBootCorrupt, HydrateMissingRoot,
 		AppBlockingHandler, AppInvalidConfig,
 		SSRHeadersFlushed, SSRHeadFlushed, SSRStreamErr,

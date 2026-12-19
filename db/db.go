@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 )
 
@@ -166,10 +167,10 @@ func BindQuery[In, Out any](
 	fn func(ctx context.Context, q Queryer, in In) (Out, error),
 ) {
 	if q == nil {
-		panic("db.BindQuery: queryer is nil")
+		panic(errcode.New(errcode.DBInvalidArgument, "db.BindQuery: queryer is nil", nil))
 	}
 	if fn == nil {
-		panic("db.BindQuery: handler func is nil")
+		panic(errcode.New(errcode.DBInvalidArgument, "db.BindQuery: handler func is nil", nil))
 	}
 	rpc.Handle(reg, def, func(ctx context.Context, in In) (Out, error) {
 		return fn(ctx, q, in)
@@ -185,10 +186,10 @@ func BindAction[In, Out any](
 	fn func(ctx context.Context, q Queryer, in In) (Out, error),
 ) {
 	if q == nil {
-		panic("db.BindAction: queryer is nil")
+		panic(errcode.New(errcode.DBInvalidArgument, "db.BindAction: queryer is nil", nil))
 	}
 	if fn == nil {
-		panic("db.BindAction: handler func is nil")
+		panic(errcode.New(errcode.DBInvalidArgument, "db.BindAction: handler func is nil", nil))
 	}
 	rpc.Handle(reg, def, func(ctx context.Context, in In) (Out, error) {
 		return fn(ctx, q, in)

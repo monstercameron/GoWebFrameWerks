@@ -182,6 +182,16 @@ func BatchHandler(reg *Registry, opts BatchOptions) http.Handler {
 				})
 				continue
 			}
+			// Streams and uploads need a live connection or a multipart body; run
+			// through the in-memory recorder they would hold the whole batch open.
+			if !batchKindAllowed(reg, item.Procedure) {
+				responses = append(responses, BatchResponse{
+					ID:     item.ID,
+					Status: http.StatusBadRequest,
+					Error:  "rpc procedure kind cannot run in a batch",
+				})
+				continue
+			}
 
 			subBody := []byte(item.Input)
 			subReq := r.Clone(r.Context())
@@ -442,4 +452,14 @@ func (c *ServerCache) Middleware() Middleware {
 			return out, err
 		}
 	}
+}
+
+// batchKindAllowed reports whether name is a registered Query or Action. Stream
+// and upload procedures are refused inside a batch; an unknown name is allowed
+// through so the inner handler reports it as before.
+func batchKindAllowed(reg *Registry, name string) bool {
+	reg.mu.RLock()
+	defer reg.mu.RUnlock()
+	m, ok := reg.procs[name]
+	return !ok || (m.kind != KindStream && m.kind != KindUpload)
 }
