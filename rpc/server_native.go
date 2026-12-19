@@ -663,10 +663,6 @@ func (e *rpcPanicError) Error() string {
 	return e.cause.Error()
 }
 
-func (e *rpcPanicError) Unwrap() error {
-	return e.cause
-}
-
 func invokeWithMiddleware(ctx context.Context, call *Call, in any, base HandlerFunc, mws []Middleware) (out any, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
