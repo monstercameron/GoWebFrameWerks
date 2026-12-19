@@ -1,5 +1,3 @@
-//go:build !js || !wasm
-
 package intl
 
 import (
@@ -9,9 +7,9 @@ import (
 	"time"
 )
 
-// FormatNumber formats v according to locale and opts using a deterministic
-// SSR/native fallback.
-func FormatNumber(locale string, v float64, opts NumberOptions) string {
+// formatNumberFallback formats v according to locale and opts using a
+// deterministic pure-Go fallback that does not depend on any JavaScript engine.
+func formatNumberFallback(locale string, v float64, opts NumberOptions) string {
 	if math.IsNaN(v) {
 		return "NaN"
 	}
@@ -75,10 +73,10 @@ func FormatNumber(locale string, v float64, opts NumberOptions) string {
 	return b.String()
 }
 
-// FormatDateTime formats t according to locale and opts using a deterministic
-// locale-aware SSR/native fallback matching browser Intl.DateTimeFormat orders
+// formatDateTimeFallback formats t according to locale and opts using a
+// deterministic locale-aware pure-Go fallback matching browser Intl.DateTimeFormat orders
 // and localized month/weekday names.
-func FormatDateTime(locale string, t time.Time, opts DateTimeOptions) string {
+func formatDateTimeFallback(locale string, t time.Time, opts DateTimeOptions) string {
 	if opts.TimeZone != "" {
 		if loc, err := time.LoadLocation(opts.TimeZone); err == nil {
 			t = t.In(loc)
@@ -105,9 +103,10 @@ func FormatDateTime(locale string, t time.Time, opts DateTimeOptions) string {
 	}
 }
 
-// FormatRelativeTime formats a relative time value and unit using a
-// deterministic locale-aware SSR/native fallback.
-func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit) string {
+// formatRelativeTimeFallback formats a relative time value and unit using a
+// deterministic locale-aware pure-Go fallback. Unknown units are rendered as the
+// raw unit string, which is the contract both platforms share.
+func formatRelativeTimeFallback(locale string, value float64, unit RelativeTimeUnit) string {
 	if unit == "" {
 		unit = UnitSecond
 	}
@@ -127,7 +126,7 @@ func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit) str
 		}
 		return "hace " + numStr + " " + u
 	case "fr":
-		u := relativeUnitFR(unit, PluralRule("fr", absVal) != PluralOne)
+		u := relativeUnitFR(unit, pluralRuleFallback("fr", absVal) != PluralOne)
 		if future {
 			return "dans " + numStr + " " + u
 		}
@@ -163,7 +162,7 @@ func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit) str
 		}
 		return numStr + u + " 전"
 	case "ar":
-		u := relativeUnitAR(unit, PluralRule("ar", absVal))
+		u := relativeUnitAR(unit, pluralRuleFallback("ar", absVal))
 		if future {
 			return "خلال " + numStr + " " + u
 		}
@@ -180,13 +179,8 @@ func FormatRelativeTime(locale string, value float64, unit RelativeTimeUnit) str
 	}
 }
 
-// OrdinalRule returns the CLDR ordinal plural category for n in the given locale.
-func OrdinalRule(locale string, n float64) PluralCategory {
-	return ordinalRuleFallback(locale, n)
-}
-
-// PluralRule returns the CLDR plural category for n in the given locale.
-func PluralRule(locale string, n float64) PluralCategory {
+// pluralRuleFallback returns the CLDR plural category for n in the given locale.
+func pluralRuleFallback(locale string, n float64) PluralCategory {
 	lang := primaryLanguage(locale)
 	absN := math.Abs(n)
 	isInt := absN == math.Trunc(absN)
