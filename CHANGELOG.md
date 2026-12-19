@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.17] - 2026-12-19
+
+### Fixed
+- **Test fix:** `TestDefaultSecurityScorecard/09_EncryptedRevocableSessionsByDefault` (`app/security_scorecard_test.go`) used a fixed clock of 2026-12-18 12:00 UTC for the cookie codec while the in-memory session store compares expiry against the real clock, so from 2026-12-19 12:00 UTC the test failed on every tree, including the published v1.5.12 to v1.5.15 trees. Those versions are unchanged in behaviour; only this test was calendar-dependent. The subtest now derives its clock from the real time; the tamper, revocation and `FromRequest` assertions are unchanged.
+- **Sweep:** about 70 fixed-date literals in test files, plus a probe run with every fixed clock moved 18 months, found no other calendar-dependent test.
+
 ## [1.5.16] - 2026-12-19
 
 ### Fixed

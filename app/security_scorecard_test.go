@@ -544,7 +544,10 @@ func TestDefaultSecurityScorecard(t *testing.T) {
 
 	// 9. Encrypted, revocable, HttpOnly+SameSite sessions by default
 	t.Run("09_EncryptedRevocableSessionsByDefault", func(t *testing.T) {
-		now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		// auth.MemorySessionStore checks expiry against the real clock and has no
+		// clock option, so the codec clock must track real time or the session
+		// expires once the calendar passes a fixed date plus its lifetime.
+		now := time.Now().UTC().Truncate(time.Second)
 		secret := bytes.Repeat([]byte{0x5a}, 32)
 
 		store := auth.NewMemorySessionStore[scorecardUser]()
