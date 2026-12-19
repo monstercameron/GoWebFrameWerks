@@ -127,9 +127,10 @@ func TestBugfixIssue29UnescapeNoPercentNoAlloc(t *testing.T) {
 	}
 }
 
-// TestBugfixIssue29JoinDecodeOnce checks that decoding the joined wildcard value
-// once equals decoding each raw segment and joining the results.
-func TestBugfixIssue29JoinDecodeOnce(t *testing.T) {
+// TestBugfixIssue29WildcardDecodedValue checks, through the public Resolve API,
+// that a multi-segment wildcard binds each raw segment decoded, joined with '/',
+// including encoded slashes, bare and truncated '%', invalid hex, and %2E%2E.
+func TestBugfixIssue29WildcardDecodedValue(t *testing.T) {
 	tests := []struct {
 		name string
 		segs []string
@@ -149,21 +150,36 @@ func TestBugfixIssue29JoinDecodeOnce(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := joinPathSegments(tc.segs)
-			if got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
+			res := bugfixIssue29Resolve(t, "/w/{rest...}", "/w/"+strings.Join(tc.segs, "/"))
+			if res.NotFound {
+				t.Fatalf("got NotFound, want match")
 			}
-			ref := ""
-			for i, s := range tc.segs {
-				if i > 0 {
-					ref += "/"
-				}
-				ref += unescapePathSegment(s)
-			}
-			if got != ref {
-				t.Fatalf("got %q, want decode-each-then-join %q", got, ref)
+			if got := res.Location.Params["rest"]; got != tc.want {
+				t.Fatalf("got rest=%q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestBugfixIssue29UnescapedMatchAllocs guards the hot matching path: matching
+// an unescaped path allocates no more than the base matcher (3 allocs for the
+// one-param route: the param map plus the split segments).
+func TestBugfixIssue29UnescapedMatchAllocs(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not comparable under -race")
+	}
+	m := New()
+	m.Handle("/static/a/b/c/d", func(context.Context, *Context) h.Node { return h.T("s") })
+	m.Handle("/users/{id}/posts/{post}", func(context.Context, *Context) h.Node { return h.T("p") })
+	const raw = "/users/alice/posts/42"
+	var route *compiledRoute
+	allocs := testing.AllocsPerRun(200, func() { route, _ = m.root.match(raw) })
+	if route == nil {
+		t.Fatalf("got no match for %q, want match", raw)
+	}
+	const wantMax = 3
+	if allocs > wantMax {
+		t.Fatalf("got %v allocs/op for unescaped match, want <= %d", allocs, wantMax)
 	}
 }
 

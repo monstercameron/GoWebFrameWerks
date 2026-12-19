@@ -175,13 +175,6 @@ func unescapePathSegment(s string) string {
 	return string(buf)
 }
 
-// joinPathSegments returns the decoded value of a multi-segment wildcard. It
-// joins the raw segments and decodes once: a '%' escape never spans a '/' (not a
-// hex digit), so this equals decoding each segment and joining the results.
-func joinPathSegments(segs []string) string {
-	return unescapePathSegment(strings.Join(segs, "/"))
-}
-
 func queryEscape(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))

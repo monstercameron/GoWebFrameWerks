@@ -361,7 +361,7 @@ func (p parsedPattern) match(pathSegs []string) (map[string]string, bool) {
 					params = make(map[string]string, 1)
 				}
 				if i < len(pathSegs) {
-					params[seg.val] = joinPathSegments(pathSegs[i:])
+					params[seg.val] = strings.Join(pathSegs[i:], "/")
 				} else {
 					params[seg.val] = ""
 				}
@@ -374,9 +374,9 @@ func (p parsedPattern) match(pathSegs []string) (map[string]string, bool) {
 			if params == nil {
 				params = make(map[string]string, 2)
 			}
-			params[seg.val] = unescapePathSegment(pathSegs[i])
+			params[seg.val] = pathSegs[i]
 		case segLiteral:
-			if i >= len(pathSegs) || unescapePathSegment(pathSegs[i]) != seg.val {
+			if i >= len(pathSegs) || pathSegs[i] != seg.val {
 				return nil, false
 			}
 		}
@@ -400,6 +400,13 @@ func (r *muxRoot) match(normPath string) (*compiledRoute, map[string]string) {
 		return nil, nil
 	}
 	segs := splitPathSegments(normPath)
+	if strings.IndexByte(normPath, '%') >= 0 {
+		decoded := make([]string, len(segs))
+		for i, s := range segs {
+			decoded[i] = unescapePathSegment(s)
+		}
+		segs = decoded
+	}
 	var best *compiledRoute
 	var bestParams map[string]string
 	for _, candidate := range r.routes {
