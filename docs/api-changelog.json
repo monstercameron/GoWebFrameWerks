@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.9",
+  "currentVersion": "1.4.10",
   "versions": [
     {
       "version": "1.0.0",
@@ -1301,6 +1301,16 @@
       "version": "1.4.9",
       "date": "2026-12-18",
       "summary": "app/router/rx/errcode/sanitize/i18n/flags/web: size work bringing the minimal Wasm client back under the CI size gate by decoupling optional features and init hooks, removing strconv.ParseUint and path.Clean from the always-linked client path, and sharing the rx edge allocator. No exported API change; no budget constant edited, no feature or sanitising check removed.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.10",
+      "date": "2026-12-18",
+      "summary": "rx: untracked KeyedList readers copy the value under the list read lock, fixing an unsynchronised read and use-after-recycle of pooled rows (affects v1.3.3 through v1.4.9); 16 test sites that shared plain variables with timer-goroutine callbacks made race-free. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

@@ -5,6 +5,7 @@ package rx_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -135,9 +136,12 @@ func TestCoverActionErrorsPanicsAndQueueCancellation(t *testing.T) {
 			defer root.Dispose()
 
 			wantErr := errors.New("step failed")
-			var order []int
+			var orderMu sync.Mutex
+			var orderRaw []int
 			act := rx.NewAction(ctx, func(_ context.Context, n int) (int, error) {
-				order = append(order, n)
+				orderMu.Lock()
+				orderRaw = append(orderRaw, n)
+				orderMu.Unlock()
 				if n == 2 {
 					return 0, wantErr
 				}
@@ -148,6 +152,9 @@ func TestCoverActionErrorsPanicsAndQueueCancellation(t *testing.T) {
 			act.Submit(2)
 			synctest.Wait()
 
+			orderMu.Lock()
+			order := append([]int(nil), orderRaw...)
+			orderMu.Unlock()
 			if len(order) != 2 || order[0] != 1 || order[1] != 2 {
 				t.Fatalf("queue order = %v, want [1 2]", order)
 			}
@@ -189,8 +196,8 @@ func TestCoverTimersDebouncerThrottlerAndMapHelpers(t *testing.T) {
 			t.Fatal("nil Debouncer reported pending/flushed")
 		}
 
-		debCalls := 0
-		deb := rx.NewDebouncer(ctx, -5*time.Millisecond, func() { debCalls++ })
+		var debCalls atomic.Int64
+		deb := rx.NewDebouncer(ctx, -5*time.Millisecond, func() { debCalls.Add(1) })
 		if deb.Flush() {
 			t.Fatal("Flush on idle Debouncer returned true")
 		}
@@ -198,27 +205,27 @@ func TestCoverTimersDebouncerThrottlerAndMapHelpers(t *testing.T) {
 		if !deb.Pending() {
 			t.Fatal("Debouncer.Pending() = false after Trigger")
 		}
-		if !deb.Flush() || debCalls != 1 || deb.Pending() {
-			t.Fatalf("Flush() = (calls=%d, pending=%v), want (1, false)", debCalls, deb.Pending())
+		if !deb.Flush() || debCalls.Load() != 1 || deb.Pending() {
+			t.Fatalf("Flush() = (calls=%d, pending=%v), want (1, false)", debCalls.Load(), deb.Pending())
 		}
 		deb.Trigger()
 		deb.Cancel()
 		time.Sleep(10 * time.Millisecond)
 		synctest.Wait()
-		if debCalls != 1 {
-			t.Fatalf("cancelled Debouncer fired: calls=%d, want 1", debCalls)
+		if debCalls.Load() != 1 {
+			t.Fatalf("cancelled Debouncer fired: calls=%d, want 1", debCalls.Load())
 		}
 
 		// Debounce helper with nil fn is safe no-op; real fn coalesces.
 		rx.Debounce(ctx, 10*time.Millisecond, nil)()
-		dbHelperCalls := 0
-		trig := rx.Debounce(ctx, 20*time.Millisecond, func() { dbHelperCalls++ })
+		var dbHelperCalls atomic.Int64
+		trig := rx.Debounce(ctx, 20*time.Millisecond, func() { dbHelperCalls.Add(1) })
 		trig()
 		trig()
 		time.Sleep(25 * time.Millisecond)
 		synctest.Wait()
-		if dbHelperCalls != 1 {
-			t.Fatalf("Debounce helper calls = %d, want 1", dbHelperCalls)
+		if dbHelperCalls.Load() != 1 {
+			t.Fatalf("Debounce helper calls = %d, want 1", dbHelperCalls.Load())
 		}
 
 		// Throttler: leading, trailing, Cancel, interval <= 0, canceled context.
@@ -226,17 +233,17 @@ func TestCoverTimersDebouncerThrottlerAndMapHelpers(t *testing.T) {
 		nilTh.Trigger()
 		nilTh.Cancel()
 
-		thCalls := 0
-		th := rx.NewThrottler(ctx, 50*time.Millisecond, func() { thCalls++ })
+		var thCalls atomic.Int64
+		th := rx.NewThrottler(ctx, 50*time.Millisecond, func() { thCalls.Add(1) })
 		th.Trigger() // leading -> 1
 		th.Trigger() // schedules trailing
-		if thCalls != 1 {
-			t.Fatalf("leading throttle calls = %d, want 1", thCalls)
+		if thCalls.Load() != 1 {
+			t.Fatalf("leading throttle calls = %d, want 1", thCalls.Load())
 		}
 		time.Sleep(60 * time.Millisecond)
 		synctest.Wait()
-		if thCalls != 2 {
-			t.Fatalf("trailing throttle calls = %d, want 2", thCalls)
+		if thCalls.Load() != 2 {
+			t.Fatalf("trailing throttle calls = %d, want 2", thCalls.Load())
 		}
 		// Let the post-trailing cooldown window expire so next Trigger fires leading.
 		time.Sleep(60 * time.Millisecond)
@@ -246,18 +253,18 @@ func TestCoverTimersDebouncerThrottlerAndMapHelpers(t *testing.T) {
 		th.Cancel()  // cancels trailing
 		time.Sleep(60 * time.Millisecond)
 		synctest.Wait()
-		if thCalls != 3 {
-			t.Fatalf("cancelled throttle calls = %d, want 3", thCalls)
+		if thCalls.Load() != 3 {
+			t.Fatalf("cancelled throttle calls = %d, want 3", thCalls.Load())
 		}
 
 		// Zero-interval throttler invokes immediately every time.
-		zeroCalls := 0
+		var zeroCalls atomic.Int64
 		rx.Throttle(ctx, 0, nil)()
-		zeroTrig := rx.Throttle(ctx, 0, func() { zeroCalls++ })
+		zeroTrig := rx.Throttle(ctx, 0, func() { zeroCalls.Add(1) })
 		zeroTrig()
 		zeroTrig()
-		if zeroCalls != 2 {
-			t.Fatalf("zero-interval throttle calls = %d, want 2", zeroCalls)
+		if zeroCalls.Load() != 2 {
+			t.Fatalf("zero-interval throttle calls = %d, want 2", zeroCalls.Load())
 		}
 
 		// Disposed owner/context skips Debouncer/Throttler.

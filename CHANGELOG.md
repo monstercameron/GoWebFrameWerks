@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.10] - 2026-12-18
+
+### Fixed
+- **rx KeyedList data race and use-after-recycle (`rx/keyed_list.go`, `rx/keyed_list_rows.go`):** the row pooling introduced in v1.3.3 let untracked readers (`PeekKey`, `PeekAt`, and `GetKey`/`At`/`IndexOf` with an untracked `Track`) read a row after releasing the list lock, while a concurrent `RemoveKey` could zero and pool that row and a later insert reuse it for another key: an unsynchronised read (the data race CI reported in `web/storage/idb` `TestCollectionSingleCopyRollbackAccuracy`: write in `recycleRowLocked` at `rx/keyed_list_rows.go:326` vs read in `Signal.Peek` via `PeekKey`) and a use-after-recycle hazard (a reader could return another key's value or a zeroed value). Untracked readers now copy the value (or the atomic index) under the list read lock; tracked reads still mark the row exposed so it is never pooled, and run `Get` outside the lock so a nil/stale-`Track` panic cannot escape with the lock held. The locking protocol is documented on `keyedRow` / `recycleRowLocked`. Affected published versions: v1.3.3 through v1.4.9.
+- **Regression tests (`rx/bugfix_keyedlist_pool_internal_test.go`, `rx/bugfix_keyedlist_pool_stress_test.go`):** a test that fails on the old code without the race detector (all four readers observed a recycled row: "observed {ID: N:0}, want {ID:a N:7}") plus a readers-vs-churn stress test. `KeyedList` benchmark allocs/op are identical before and after (owner's run: SingleUpdate 1, insert_remove_append 1, insert_remove_middle 1, move 0, move_with_index_watcher 2), ns/op within noise, and the 01-counter size delta is 0.
+- **Timer-goroutine test races (`rx/async_test.go`, `rx/cover_async_test.go`, `rx/cover_edges_test.go`, `rx/unit_rx_async_timers_test.go`, `h/unit_h_elements_group_test.go`, `h/unit_h_events_native_test.go`, `testkit/conformance/solid_reactivity_test.go`, `web/storage/idb/collection_test.go`):** 16 test sites shared plain variables between the test goroutine and callbacks the framework runs on timer goroutines (Debouncer, Throttler, `rx.After`, Shortcut debounce, `DebounceBind`, Resource/Action hooks); they are now atomics, mutex-guarded, or handed over channels. Found by an AST-scanner sweep over 23 packages (76 candidate sites reviewed).
+- **Docs (`h/events.go`, `h/bind_modifiers.go`):** the doc comments on `h.Debounce` and `h.DebounceBind` now state that on native builds the delayed callback runs on a timer goroutine.
+- **Honesty note:** the race detector is not available on the development machine (windows/arm64), so these fixes were made by reasoning from the CI race reports and are confirmed only when CI's ubuntu `-race` job runs.
+
 ## [1.4.9] - 2026-12-18
 
 ### Fixed

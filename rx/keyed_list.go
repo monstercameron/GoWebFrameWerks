@@ -117,7 +117,16 @@ func (l *KeyedList[K, T]) At(t *Track, idx int) (T, bool) {
 		return zero, false
 	}
 	r := l.rows[idx]
-	if t != nil && t != &untrackedSentinel && !t.untracked {
+	if t == &untrackedSentinel || (t != nil && t.untracked) {
+		// Untracked: the row is not exposed, so it may be recycled the moment
+		// l.mu is released. Copy the value first. Tracked (and nil/stale, which
+		// panic in Get) reads mark the row exposed, so it is never reused and
+		// Get may run outside l.mu without holding the lock across a panic.
+		v := r.val.Peek()
+		l.mu.RUnlock()
+		return v, true
+	}
+	if t != nil {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
 	}
@@ -134,9 +143,9 @@ func (l *KeyedList[K, T]) PeekAt(idx int) (T, bool) {
 		var zero T
 		return zero, false
 	}
-	r := l.rows[idx]
+	v := l.rows[idx].val.Peek()
 	l.mu.RUnlock()
-	return r.val.Peek(), true
+	return v, true
 }
 
 // GetKey returns the item for key k and subscribes t to that row's value.
@@ -149,7 +158,16 @@ func (l *KeyedList[K, T]) GetKey(t *Track, k K) (T, bool) {
 		return zero, false
 	}
 	r := l.rows[idx]
-	if t != nil && t != &untrackedSentinel && !t.untracked {
+	if t == &untrackedSentinel || (t != nil && t.untracked) {
+		// Untracked: the row is not exposed, so it may be recycled the moment
+		// l.mu is released. Copy the value first. Tracked (and nil/stale, which
+		// panic in Get) reads mark the row exposed, so it is never reused and
+		// Get may run outside l.mu without holding the lock across a panic.
+		v := r.val.Peek()
+		l.mu.RUnlock()
+		return v, true
+	}
+	if t != nil {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
 	}
@@ -166,9 +184,9 @@ func (l *KeyedList[K, T]) PeekKey(k K) (T, bool) {
 		var zero T
 		return zero, false
 	}
-	r := l.rows[idx]
+	v := l.rows[idx].val.Peek()
 	l.mu.RUnlock()
-	return r.val.Peek(), true
+	return v, true
 }
 
 // IndexOf returns the current index of key k and subscribes t to that row's index signal.
@@ -180,7 +198,12 @@ func (l *KeyedList[K, T]) IndexOf(t *Track, k K) int {
 		return -1
 	}
 	r := l.rows[idx]
-	if t != nil && t != &untrackedSentinel && !t.untracked {
+	if t == &untrackedSentinel || (t != nil && t.untracked) {
+		n := int(r.indexVal.Load())
+		l.mu.RUnlock()
+		return n
+	}
+	if t != nil {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
 	}

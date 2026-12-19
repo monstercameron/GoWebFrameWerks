@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -612,9 +613,12 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 
 		// 3. Action concurrency modes: ActionDrop vs ActionLatest vs ActionQueue
 		dropGate := make(chan struct{})
-		var dropCalls []int
+		var dropMu sync.Mutex
+		var dropRaw []int
 		dropAct := rx.NewAction(ctx, func(_ context.Context, v int) (int, error) {
-			dropCalls = append(dropCalls, v)
+			dropMu.Lock()
+			dropRaw = append(dropRaw, v)
+			dropMu.Unlock()
 			<-dropGate
 			return v * 10, nil
 		}, rx.WithConcurrency(rx.ActionDrop))
@@ -623,6 +627,9 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		dropAct.Submit(2) // dropped while 1 is pending
 		close(dropGate)
 		synctest.Wait()
+		dropMu.Lock()
+		dropCalls := append([]int(nil), dropRaw...)
+		dropMu.Unlock()
 		if len(dropCalls) != 1 || dropCalls[0] != 1 {
 			t.Fatalf("ActionDrop calls = %v, want [1]", dropCalls)
 		}
@@ -654,13 +661,16 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 			t.Fatalf("ActionLatest value = (%d, %v), want (200, true)", v, ok)
 		}
 
-		var queueOrder []int
+		var queueMu sync.Mutex
+		var queueRaw []int
 		qGate := make(chan struct{})
 		qAct := rx.NewAction(ctx, func(_ context.Context, v int) (int, error) {
 			if v == 1 {
 				<-qGate
 			}
-			queueOrder = append(queueOrder, v)
+			queueMu.Lock()
+			queueRaw = append(queueRaw, v)
+			queueMu.Unlock()
 			return v, nil
 		}, rx.WithConcurrency(rx.ActionQueue))
 		qAct.Submit(1)
@@ -669,6 +679,9 @@ func TestSolidResourceAndActionConformance(t *testing.T) {
 		qAct.Submit(3)
 		close(qGate)
 		synctest.Wait()
+		queueMu.Lock()
+		queueOrder := append([]int(nil), queueRaw...)
+		queueMu.Unlock()
 		if len(queueOrder) != 3 || queueOrder[0] != 1 || queueOrder[1] != 2 || queueOrder[2] != 3 {
 			t.Fatalf("ActionQueue order = %v, want [1 2 3]", queueOrder)
 		}

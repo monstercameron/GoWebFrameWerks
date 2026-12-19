@@ -4,6 +4,13 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 )
 
+// keyedRow locking protocol: l.mu protects row identity (key, list, index
+// pointer, pool membership) and the payload of rows that may be recycled.
+// A row that has not been exposed can be zeroed and handed to a different key as
+// soon as l.mu is write-locked, so every reader of an unexposed row MUST look it
+// up and copy its value (or index) before releasing l.mu. Rows that escaped the
+// lock (exposed/handleExposed) are never reused, so their holders may keep
+// reading through the signal's own mutex.
 type keyedRow[K comparable, T any] struct {
 	list          *KeyedList[K, T]
 	index         *Signal[int] // allocated lazily only if Index.Get(tracked) is called
@@ -302,6 +309,10 @@ const maxUpdatesScratchCap = 4096
 // payload zeroed so no references leak. Any row ever exposed via RowRead, RowsSnapshot,
 // or tracked At/GetKey/IndexOf is never recycled so disposed/evicted rows can never be
 // resurrected with stale owners or signal subscribers.
+//
+// The pooled path writes r.val.val without r.val.mu: it is safe only because the
+// caller holds l.mu for writing and no reader can hold an unexposed row past l.mu
+// (see keyedRow). Do not add lookups that read r.val after l.mu.RUnlock.
 func (l *KeyedList[K, T]) recycleRowLocked(r *keyedRow[K, T]) {
 	if r == nil {
 		return
