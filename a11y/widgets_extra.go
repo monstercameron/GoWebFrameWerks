@@ -411,10 +411,8 @@ type Stepper struct {
 func NewStepper(ctx context.Context, opts StepperOptions) *Stepper {
 	steps := make([]StepDef, len(opts.Steps))
 	copy(steps, opts.Steps)
-	initial := 0
-	if len(steps) == 0 {
-		initial = -1
-	} else if opts.InitialStep >= 0 && opts.InitialStep < len(steps) && !steps[opts.InitialStep].Disabled {
+	initial := -1
+	if opts.InitialStep >= 0 && opts.InitialStep < len(steps) && !steps[opts.InitialStep].Disabled {
 		initial = opts.InitialStep
 	} else {
 		for i, st := range steps {
