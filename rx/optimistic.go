@@ -137,15 +137,24 @@ func (o *OptimisticValue[T, P]) flushSignals() {
 		o.pubVer = wantVer
 		o.mu.Unlock()
 
-		o.rt.Batch(func() {
-			o.countSig.Set(wantCount)
-			o.verSig.Set(wantVer)
-		})
-
-		o.mu.Lock()
-		o.publishing = false
-		o.mu.Unlock()
+		o.publishSignals(wantCount, wantVer)
 	}
+}
+
+// publishSignals writes the pending count and version. The publishing flag is cleared on
+// the way out even when a subscriber panics, so later patches still publish.
+func (o *OptimisticValue[T, P]) publishSignals(count int, ver uint64) {
+	defer o.clearPublishing()
+	o.rt.Batch(func() {
+		o.countSig.Set(count)
+		o.verSig.Set(ver)
+	})
+}
+
+func (o *OptimisticValue[T, P]) clearPublishing() {
+	o.mu.Lock()
+	o.publishing = false
+	o.mu.Unlock()
 }
 
 func (o *OptimisticValue[T, P]) removePatch(id uint64) {
