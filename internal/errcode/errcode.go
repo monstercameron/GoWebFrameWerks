@@ -58,6 +58,9 @@ const (
 	SecCSPViolation Code = "FW-SEC-CSP-VIOLATION"
 	SecRawCSSEscape Code = "FW-SEC-RAW-CSS-ESCAPE"
 
+	// CSS class collisions (css)
+	CSSClassCollision Code = "FW-CSS-CLASS-COLLISION"
+
 	// Build, Vet & MCP (cmd/fw)
 	BuildType            Code = "FW-BUILD-TYPE"
 	BuildTinyGoScheduler Code = "FW-BUILD-TINYGO-SCHEDULER"
@@ -137,6 +140,7 @@ var catalog = []Spec{
 	{SecUnsafeAttr, "sec", "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.On* event builders instead of raw on* attributes.", true, "always-error"},
 	{SecCSPViolation, "sec", "Content Security Policy violation detected", "Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags.", true, "always-error"},
 	{SecRawCSSEscape, "sec", "Rejected unsafe characters in CSS custom property or raw declaration", "Remove ';', '{', '}', '</style', or disallowed url() values.", true, "always-error"},
+	{CSSClassCollision, "css", "Two different CSS rules hash to the same class name", "Rename one of the colliding rules or change its declarations so the 64-bit hash differs; production builds keep the first rule seen.", false, "dev-panic-prod-skip"},
 
 	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true, "always-error"},
 	{BuildTinyGoScheduler, "build", "TinyGo -scheduler=none incompatible with async packages", "Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports.", false, "always-error"},
