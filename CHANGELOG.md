@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.12] - 2026-12-18
+
+### Fixed
+- **False FW-RX-CYCLE (`rx/runtime.go`, `rx/signal.go`):** the flush-cycle limit no longer counts re-queues caused by other goroutines, so concurrent writers no longer trigger a false `FW-RX-CYCLE` panic; real cycles still panic (`rx/bugfix_rx3_cycle_test.go`).
+- **Tests (`rx/bugfix_rx3_regress_test.go`):** regressions for ActionQueue uncomparable errors and nested Batch panic.
+
 ## [1.3.11] - 2026-12-18
 
 ### Fixed
