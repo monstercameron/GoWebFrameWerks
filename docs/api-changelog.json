@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.16",
+  "currentVersion": "1.4.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -1189,6 +1189,29 @@
       "date": "2026-12-18",
       "summary": "testkit hydration matches the real client (boot codec, boot locale, keyed For reconciliation that keeps unchanged rows, duplicate keys, RawHTML cursor, case-insensitive fragment parsing); also lands earlier accepted fixes in router, a11y, parallel, rpc, auth, virtual and testkit AssertNoLeaks. No exported API change.",
       "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.0",
+      "date": "2026-12-18",
+      "summary": "app: new opt-in app.WithBootCodec(rx.Codec) so the js/wasm client reuses route-loader results from __fw_boot on hydration instead of refetching, and (*App).BindI18n so harnesses such as testkit hydrate with the real i18n bindings.",
+      "added": [
+        {
+          "package": "app",
+          "symbol": "WithBootCodec",
+          "kind": "func",
+          "summary": "Option setting the rx.Codec the js/wasm client uses to decode JSON route-loader results from __fw_boot so router.Loaded loaders are not refetched on hydration."
+        },
+        {
+          "package": "app",
+          "symbol": "App.BindI18n",
+          "kind": "method",
+          "summary": "Binds the WithI18n locale and message bundle to a context exactly as the client does on mount; used by testkit hydration."
+        }
+      ],
       "deprecated": [],
       "renamed": [],
       "breaking": [],

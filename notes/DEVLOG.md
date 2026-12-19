@@ -134,6 +134,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.0 — app.WithBootCodec & (*App).BindI18n (Opt-In Boot-Data Reuse on Hydration) (`2026-12-18`)
+
+- **Added `app.WithBootCodec(rx.Codec)` (`app/app.go`, `app/app_wasm.go`):** opt-in codec the client uses to decode route-loader results serialised into `__fw_boot`, so `router.Loaded` loaders are not re-run on hydration; a payload that fails to decode falls back to running the loader; no-op on the server.
+- **Added `(*App).BindI18n(ctx, bootLocale)` (`app/app.go`):** binds the `WithI18n` locale and message bundle to a context exactly as the client does on mount; used by `testkit/hydrate.go`.
+- **API snapshot and changelog:** `docs/api-v1-snapshot.json` lists both symbols; `docs/api-changelog.json` records them under 1.4.0.
+- **Tests:** `app/bugfix_hydrateboot_wasm_test.go`, `testkit/bugfix_hydrateboot_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

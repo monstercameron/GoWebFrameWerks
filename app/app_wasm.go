@@ -1062,6 +1062,9 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	if a.mux != nil {
 		rc = a.mux.Bind(rootCtx, initialURL, onCommit)
 		if hasBoot && !versionSkew && len(boot.routeLoaders) > 0 {
+			if a.bootCodec != nil {
+				rc.SetCodec(a.bootCodec)
+			}
 			rc.SetBootData(boot.routeLoaders)
 		}
 		rootCtx = router.WithContext(rootCtx, rc)

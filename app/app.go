@@ -114,6 +114,7 @@ type App struct {
 	hasI18n   bool
 	flagsProv flags.Provider
 	bindI18n  func(ctx context.Context, bootLocale string) context.Context
+	bootCodec rx.Codec
 	bindFlags func(ctx context.Context, bootFlags map[string]bool) context.Context
 	setups    []func(context.Context) context.Context
 	buildHash string
@@ -225,6 +226,28 @@ func WithI18n(cfg i18n.Config) Option {
 			return ctx
 		}
 	})
+}
+
+// WithBootCodec sets the codec the js/wasm client uses to decode route-loader
+// results that the server serialised into __fw_boot (the server always writes
+// JSON). Without it the client cannot decode them without reflection, so every
+// router.Loaded loader re-runs on hydration. Supply a codec whose Unmarshal
+// accepts JSON, for example a thin wrapper over encoding/json in client code
+// that already links it; the framework core stays reflect-free. A payload that
+// fails to decode falls back to running the loader. It is a no-op on the server.
+func WithBootCodec(codec rx.Codec) Option {
+	return optionFunc(func(a *App) { a.bootCodec = codec })
+}
+
+// BindI18n returns ctx bound to the locale and message bundle configured with
+// WithI18n, exactly as the client does on mount: bootLocale wins, then the
+// configured default, then "en". It returns ctx unchanged when WithI18n was
+// not used. Harnesses such as testkit use it to hydrate with the real bindings.
+func (a *App) BindI18n(ctx context.Context, bootLocale string) context.Context {
+	if a == nil || a.bindI18n == nil {
+		return ctx
+	}
+	return a.bindI18n(ctx, bootLocale)
 }
 
 // WithFlags attaches a feature-flag provider injected into request & client ctx.
