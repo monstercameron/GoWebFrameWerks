@@ -4,6 +4,8 @@ package rpc
 
 import (
 	"context"
+	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -72,14 +74,23 @@ func WrapTraceHTTP(next http.Handler) http.Handler {
 	})
 }
 
+const maxDeadlineBudgetMs = math.MaxInt64 / int64(time.Millisecond)
+
 func parseDeadlineBudget(headerVal string, maxTimeout time.Duration) (budget time.Duration, hasBudget bool, expired bool) {
 	raw := strings.TrimSpace(headerVal)
 	if raw != "" {
-		if ms, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		ms, err := strconv.ParseInt(raw, 10, 64)
+		if err == nil || errors.Is(err, strconv.ErrRange) {
 			if ms <= 0 {
 				return 0, true, true
 			}
-			budget = time.Duration(ms) * time.Millisecond
+			// Clamp huge millisecond values instead of overflowing into a
+			// negative or wrapped duration that would bypass maxTimeout.
+			if errors.Is(err, strconv.ErrRange) || ms > maxDeadlineBudgetMs {
+				budget = time.Duration(math.MaxInt64)
+			} else {
+				budget = time.Duration(ms) * time.Millisecond
+			}
 			hasBudget = true
 		}
 	}

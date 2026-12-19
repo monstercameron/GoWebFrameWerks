@@ -11,6 +11,7 @@ import (
 var queryCacheKey = rx.NewKey[*QueryCache]()
 
 type forceRefreshKey struct{}
+type fetchVersionKey struct{}
 
 func withForceRefresh(ctx context.Context) context.Context {
 	if ctx == nil {
@@ -25,6 +26,28 @@ func isForceRefresh(ctx context.Context) bool {
 	}
 	v, _ := ctx.Value(forceRefreshKey{}).(bool)
 	return v
+}
+
+func withFetchVersion(ctx context.Context, ver uint64) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, fetchVersionKey{}, ver)
+}
+
+func withoutFetchVersion(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, fetchVersionKey{}, uint64(0))
+}
+
+func fetchVersionFromContext(ctx context.Context) (uint64, bool) {
+	if ctx == nil {
+		return 0, false
+	}
+	v, ok := ctx.Value(fetchVersionKey{}).(uint64)
+	return v, ok && v > 0
 }
 
 type cacheKey struct {
@@ -44,15 +67,18 @@ type cacheEntry struct {
 	val       any
 	staleAt   time.Time
 	expiresAt time.Time
+	version   uint64
 }
 
 type inflightCall struct {
-	mu     sync.Mutex
-	refs   int
-	cancel context.CancelFunc
-	done   chan struct{}
-	val    any
-	err    error
+	mu         sync.Mutex
+	refs       int
+	cancel     context.CancelFunc
+	done       chan struct{}
+	val        any
+	err        error
+	version    uint64
+	superseded bool // protected by QueryCache.mu
 }
 
 type invalidationListener struct {
@@ -70,6 +96,7 @@ type QueryCache struct {
 	tagProcs   map[string]map[string]struct{}
 	nextID     uint64
 	generation uint64
+	seq        uint64
 }
 
 // NewQueryCache constructs an isolated QueryCache.
@@ -146,32 +173,78 @@ func (c *QueryCache) peek(proc, input string, now time.Time) (any, cacheEntrySta
 	return entry.val, cacheEntryStale
 }
 
-func (c *QueryCache) store(m *procMeta, input string, val any, now time.Time, gen uint64) {
+func (c *QueryCache) nextSeq() uint64 {
+	c.mu.Lock()
+	c.seq++
+	v := c.seq
+	c.mu.Unlock()
+	return v
+}
+
+func cacheEntryTiming(m *procMeta, now time.Time) (staleAt, expiresAt time.Time, ok bool) {
 	if m.staleTime <= 0 && !m.swr && m.cacheTTL <= 0 {
-		return
+		return time.Time{}, time.Time{}, false
 	}
-	var staleAt time.Time
 	if m.staleTime > 0 {
 		staleAt = now.Add(m.staleTime)
 	}
-	var expiresAt time.Time
 	if m.cacheTTL > 0 {
 		expiresAt = now.Add(m.cacheTTL)
 	} else if !staleAt.IsZero() {
 		expiresAt = staleAt
 	} else {
+		return time.Time{}, time.Time{}, false
+	}
+	return staleAt, expiresAt, true
+}
+
+func (c *QueryCache) storeVersioned(m *procMeta, input string, val any, now time.Time, gen uint64, ver uint64, fl *inflightCall) {
+	staleAt, expiresAt, ok := cacheEntryTiming(m, now)
+	if !ok {
 		return
 	}
+	key := cacheKey{proc: m.name, input: input}
 	c.mu.Lock()
-	if gen == c.generation {
-		c.entries[cacheKey{proc: m.name, input: input}] = cacheEntry{
-			val:       val,
-			staleAt:   staleAt,
-			expiresAt: expiresAt,
+	if gen == c.generation && (fl == nil || !fl.superseded) {
+		if existing, exists := c.entries[key]; !exists || existing.version <= ver {
+			c.entries[key] = cacheEntry{
+				val:       val,
+				staleAt:   staleAt,
+				expiresAt: expiresAt,
+				version:   ver,
+			}
+			c.registerProcTagsLocked(m.name, m.tags)
 		}
-		c.registerProcTagsLocked(m.name, m.tags)
 	}
 	c.mu.Unlock()
+}
+
+// storeLive atomically allocates a monotonic version for a stream delta, marks
+// any older in-flight query fetch for the same key as superseded, and updates
+// the cache entry when the procedure is cacheable.
+func (c *QueryCache) storeLive(m *procMeta, input string, val any, now time.Time) uint64 {
+	staleAt, expiresAt, cacheable := cacheEntryTiming(m, now)
+	key := cacheKey{proc: m.name, input: input}
+
+	c.mu.Lock()
+	c.seq++
+	ver := c.seq
+	if fl := c.inflight[key]; fl != nil && fl.version < ver {
+		fl.superseded = true
+	}
+	if cacheable {
+		if existing, exists := c.entries[key]; !exists || existing.version <= ver {
+			c.entries[key] = cacheEntry{
+				val:       val,
+				staleAt:   staleAt,
+				expiresAt: expiresAt,
+				version:   ver,
+			}
+			c.registerProcTagsLocked(m.name, m.tags)
+		}
+	}
+	c.mu.Unlock()
+	return ver
 }
 
 func (c *QueryCache) getOrFetch(ctx context.Context, m *procMeta, input string, fetcher func(context.Context) (any, error)) (any, error) {
@@ -192,10 +265,15 @@ func (c *QueryCache) getOrFetch(ctx context.Context, m *procMeta, input string, 
 	if m.noDedup {
 		c.mu.Lock()
 		gen := c.generation
+		ver, hasVer := fetchVersionFromContext(ctx)
+		if !hasVer {
+			c.seq++
+			ver = c.seq
+		}
 		c.mu.Unlock()
 		val, err := fetcher(ctx)
 		if err == nil {
-			c.store(m, input, val, time.Now(), gen)
+			c.storeVersioned(m, input, val, time.Now(), gen, ver, nil)
 		}
 		return val, err
 	}
@@ -204,7 +282,7 @@ func (c *QueryCache) getOrFetch(ctx context.Context, m *procMeta, input string, 
 }
 
 func (c *QueryCache) revalidateAsync(ctx context.Context, m *procMeta, input string, fetcher func(context.Context) (any, error)) {
-	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.timeout)
+	bgCtx, cancel := context.WithTimeout(withoutFetchVersion(context.WithoutCancel(ctx)), m.timeout)
 	go func() {
 		defer cancel()
 		_, _ = c.doDedup(bgCtx, m, input, fetcher)
@@ -213,20 +291,27 @@ func (c *QueryCache) revalidateAsync(ctx context.Context, m *procMeta, input str
 
 func (c *QueryCache) doDedup(ctx context.Context, m *procMeta, input string, fetcher func(context.Context) (any, error)) (any, error) {
 	key := cacheKey{proc: m.name, input: input}
+	force := isForceRefresh(ctx)
 
 	c.mu.Lock()
 	fl, exists := c.inflight[key]
-	if exists {
+	if exists && !force && !fl.superseded {
 		fl.mu.Lock()
 		fl.refs++
 		fl.mu.Unlock()
 		c.mu.Unlock()
 	} else {
 		flightCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		ver, hasVer := fetchVersionFromContext(ctx)
+		if !hasVer {
+			c.seq++
+			ver = c.seq
+		}
 		fl = &inflightCall{
-			refs:   1,
-			cancel: cancel,
-			done:   make(chan struct{}),
+			refs:    1,
+			cancel:  cancel,
+			done:    make(chan struct{}),
+			version: ver,
 		}
 		gen := c.generation
 		c.inflight[key] = fl
@@ -236,7 +321,7 @@ func (c *QueryCache) doDedup(ctx context.Context, m *procMeta, input string, fet
 			defer cancel()
 			val, err := fetcher(flightCtx)
 			if err == nil {
-				c.store(m, input, val, time.Now(), gen)
+				c.storeVersioned(m, input, val, time.Now(), gen, ver, fl)
 			}
 
 			c.mu.Lock()

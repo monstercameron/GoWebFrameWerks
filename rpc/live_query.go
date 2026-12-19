@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -102,12 +103,12 @@ type LiveQueryHandle[Out any] struct {
 	ctx  context.Context
 	base *QueryHandle[Out]
 
-	mu           sync.Mutex
-	liveVal      Out
-	hasLive      bool
-	liveSeq      uint64
-	seenBaseSeq  uint64
-	refetchEpoch uint64
+	pubMu       sync.Mutex // always locked before mu when publishing signal updates
+	mu          sync.Mutex
+	liveVal     Out
+	hasLive     bool
+	liveVer     uint64
+	seenBaseSeq uint64
 
 	dataSig      *rx.Signal[Out]
 	hasDataSig   *rx.Signal[bool]
@@ -153,7 +154,19 @@ func UseLiveQuery[In, Out, Delta any](
 		}
 	}
 
-	queryOpts := make([]UseQueryOption, 0, 5)
+	// Share a single monotonic sequence across the initial query, subsequent
+	// refetches, stream deltas, and QueryCache writes so the newest data always
+	// wins regardless of arrival order.
+	var localSeq atomic.Uint64
+	nextSeq := func() uint64 {
+		if cache != nil {
+			return cache.nextSeq()
+		}
+		return localSeq.Add(1)
+	}
+	initVer := nextSeq()
+
+	queryOpts := make([]UseQueryOption, 0, 6)
 	if cfg.client != nil {
 		queryOpts = append(queryOpts, WithQueryClient(cfg.client))
 	}
@@ -169,6 +182,7 @@ func UseLiveQuery[In, Out, Delta any](
 	if cfg.keepPreviousData {
 		queryOpts = append(queryOpts, WithKeepPreviousData(true))
 	}
+	queryOpts = append(queryOpts, withInitialFetchSeq(nextSeq, initVer))
 
 	base := UseQueryStatic(ctx, query, in, queryOpts...)
 
@@ -189,15 +203,11 @@ func UseLiveQuery[In, Out, Delta any](
 	}
 
 	var encodedIn string
-	var cacheGen uint64
 	if query != nil && query.m != nil {
 		if raw, err := query.m.codec.Marshal(in); err == nil {
 			encodedIn = string(raw)
 		}
 		if cache != nil {
-			cache.mu.Lock()
-			cacheGen = cache.generation
-			cache.mu.Unlock()
 			if len(cfg.tags) > 0 {
 				cache.registerProcTags(query.m.name, cfg.tags)
 			}
@@ -208,7 +218,7 @@ func UseLiveQuery[In, Out, Delta any](
 	}
 
 	// Sync initial / refetched query snapshots into the live signal without
-	// clobbering stream deltas that arrived during initial load.
+	// clobbering stream deltas that carry a newer version.
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		val, ok := base.Data(t)
 		if !ok {
@@ -216,18 +226,21 @@ func UseLiveQuery[In, Out, Delta any](
 		}
 		base.fetchMu.Lock()
 		doneSeq := base.fetchDoneSeq
+		doneVer := base.fetchDoneVer
 		base.fetchMu.Unlock()
 
 		h.mu.Lock()
 		shouldApply := false
+		var appliedVer uint64
 		if doneSeq > h.seenBaseSeq {
 			h.seenBaseSeq = doneSeq
-			// Always accept fresh snapshot on explicit refetch or if no delta arrived yet.
-			if h.liveSeq == 0 || h.refetchEpoch > 0 {
-				h.refetchEpoch = 0
+			if doneVer > h.liveVer {
+				h.liveVer = doneVer
+				appliedVer = doneVer
 				shouldApply = true
 			}
 		} else if !h.hasLive {
+			appliedVer = h.liveVer
 			shouldApply = true
 		}
 		if shouldApply {
@@ -237,7 +250,7 @@ func UseLiveQuery[In, Out, Delta any](
 		h.mu.Unlock()
 
 		if shouldApply {
-			h.batch(func() {
+			h.publishIfCurrent(appliedVer, func() {
 				h.dataSig.Set(val)
 				h.hasDataSig.Set(true)
 			})
@@ -245,9 +258,6 @@ func UseLiveQuery[In, Out, Delta any](
 	})
 
 	h.refetchFn = func() {
-		h.mu.Lock()
-		h.refetchEpoch++
-		h.mu.Unlock()
 		h.streamErrSig.Set(nil)
 		base.Refetch()
 	}
@@ -267,7 +277,9 @@ func UseLiveQuery[In, Out, Delta any](
 		cleanup := func() {
 			unsubOnce.Do(func() {
 				subCancel()
+				h.pubMu.Lock()
 				h.connectedSig.Set(false)
+				h.pubMu.Unlock()
 			})
 		}
 		if hasOwner && owner != nil {
@@ -292,36 +304,67 @@ func UseLiveQuery[In, Out, Delta any](
 				cur = val
 			}
 			next := apply(cur, delta)
+			var deltaVer uint64
+			if cache != nil && query != nil && query.m != nil {
+				deltaVer = cache.storeLive(query.m, encodedIn, next, time.Now())
+			} else {
+				deltaVer = nextSeq()
+			}
 			h.liveVal = next
 			h.hasLive = true
-			h.liveSeq++
+			if deltaVer > h.liveVer {
+				h.liveVer = deltaVer
+			}
 			h.mu.Unlock()
 
-			if cache != nil && query != nil && query.m != nil {
-				cache.store(query.m, encodedIn, next, time.Now(), cacheGen)
+			h.pubMu.Lock()
+			h.mu.Lock()
+			current := h.liveVer == deltaVer
+			h.mu.Unlock()
+			if subCtx.Err() == nil {
+				h.batch(func() {
+					if current {
+						h.dataSig.Set(next)
+						h.hasDataSig.Set(true)
+					}
+					h.connectedSig.Set(true)
+					h.streamErrSig.Set(nil)
+				})
 			}
-
-			h.batch(func() {
-				h.dataSig.Set(next)
-				h.hasDataSig.Set(true)
-				h.connectedSig.Set(true)
-				h.streamErrSig.Set(nil)
-			})
+			h.pubMu.Unlock()
 		}, func(err error) {
 			if subCtx.Err() != nil {
 				return
 			}
-			h.batch(func() {
-				h.connectedSig.Set(false)
-				h.streamErrSig.Set(err)
-			})
-			if cfg.onError != nil {
+			h.pubMu.Lock()
+			active := subCtx.Err() == nil
+			if active {
+				h.batch(func() {
+					h.connectedSig.Set(false)
+					h.streamErrSig.Set(err)
+				})
+			}
+			h.pubMu.Unlock()
+			if active && cfg.onError != nil {
 				cfg.onError(err)
 			}
 		})
 	}
 
 	return h
+}
+
+func (h *LiveQueryHandle[Out]) publishIfCurrent(ver uint64, fn func()) {
+	h.pubMu.Lock()
+	defer h.pubMu.Unlock()
+
+	h.mu.Lock()
+	current := h.liveVer == ver
+	h.mu.Unlock()
+	if !current {
+		return
+	}
+	h.batch(fn)
 }
 
 func (h *LiveQueryHandle[Out]) batch(fn func()) {
