@@ -9,6 +9,8 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -19,7 +21,25 @@ import (
 //
 // Each island runs under its own child rx.Owner. Calling dispose (or cancelling
 // ctx / disposing ctx's rx.Owner) tears down all island owners, observers, timers,
-// event listeners, and js.Func callbacks.
+// event listeners, and js.Func callbacks, resets each island's mounted marker so
+// a subsequent remount succeeds, and releases MountIslands' window.__FW_WASM_READY__
+// lease.
+//
+// Hand-off ordering: once the initial scan completes — including synchronous
+// hydration and first rx.Effect flush (EndMount) of all "load" islands and
+// registration of all lazy triggers — MountIslands marks window.__FW_WASM_READY__
+// true (at most once across concurrent Mount/MountIslands calls) in the same
+// synchronous JS/Wasm turn before returning to the event loop. If reg is nil,
+// ctx/owner is already done, DOM globals are missing, or every immediate "load"
+// island fails without any lazy island scheduled, the flag is not set.
+//
+// Call ordering: (*App).Mount and app.Mount BLOCK until the app is disposed,
+// so MountIslands written on the line after Mount is never reached. Call
+// MountIslands before Mount, or from a WithOnMount hook:
+//
+//	dispose := app.MountIslands(ctx, reg)
+//	defer dispose()
+//	if err := a.Mount("#app"); err != nil { panic(err) }
 func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 	noop := func() {}
 	if reg == nil {
@@ -83,97 +103,201 @@ func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 		return dispose
 	}
 	n := islandJSInt(list.Get("length"))
+	attemptedLoad := 0
+	succeededLoad := 0
+	scheduledLazy := 0
+	var matchedNames map[string]struct{}
+	if devhook.Enabled {
+		matchedNames = make(map[string]struct{}, n)
+	}
 	for i := 0; i < n; i++ {
 		el := list.Index(i)
 		if el.IsUndefined() || el.IsNull() {
 			continue
 		}
+		name := islandJSString(el.Call("getAttribute", IslandAttrName))
 		if el.Get("__fwIslandMounted").Truthy() {
+			if devhook.Enabled && name != "" {
+				matchedNames[name] = struct{}{}
+			}
 			continue
 		}
-		name := islandJSString(el.Call("getAttribute", IslandAttrName))
 		if !IsValidIslandName(name) {
+			emitIslandDiagnostic(g, managerOwner, errcode.AppInvalidConfig,
+				`invalid data-fw-island name "`+name+`"`, nil)
 			continue
 		}
 		mountFn, ok := reg.Lookup(name)
 		if !ok || mountFn == nil {
+			emitIslandDiagnostic(g, managerOwner, errcode.AppInvalidConfig,
+				`unregistered island "`+name+`": register it on the IslandRegistry passed to app.MountIslands`, nil)
 			continue
 		}
+		if devhook.Enabled {
+			matchedNames[name] = struct{}{}
+		}
 		el.Set("__fwIslandMounted", true)
+		islandEl := el
+		islandName := name
+		managerOwner.OnCleanup(func() {
+			if !islandEl.IsUndefined() && !islandEl.IsNull() {
+				islandEl.Set("__fwIslandMounted", false)
+			}
+		})
 
 		trigger := normalizeIslandTrigger(IslandTrigger(islandJSString(el.Call("getAttribute", IslandAttrTrigger))))
 		props := capIslandProps(islandJSString(el.Call("getAttribute", IslandAttrProps)))
 
 		var hydrateOnce sync.Once
-		islandEl := el
 		fn := mountFn
-		hydrate := func() {
+		hydrate := func() bool {
+			ok := false
 			hydrateOnce.Do(func() {
 				if disposed.Load() || managerOwner.Disposed() {
 					return
 				}
-				hydrateIslandElement(ctx, managerOwner, rt, islandEl, props, fn)
+				ok = hydrateIslandElement(ctx, managerOwner, rt, g, islandName, islandEl, props, fn)
+				if !ok && !islandEl.IsUndefined() && !islandEl.IsNull() {
+					islandEl.Set("__fwIslandMounted", false)
+				}
 			})
+			return ok
+		}
+		hydrateVoid := func() {
+			_ = hydrate()
 		}
 
 		switch trigger {
 		case IslandVisible:
-			scheduleIslandVisible(g, managerOwner, islandEl, &disposed, hydrate)
+			scheduledLazy++
+			scheduleIslandVisible(g, managerOwner, islandEl, &disposed, hydrateVoid)
 		case IslandIdle:
-			scheduleIslandIdle(g, win, managerOwner, &disposed, hydrate)
+			scheduledLazy++
+			scheduleIslandIdle(g, win, managerOwner, &disposed, hydrateVoid)
 		case IslandInteraction:
-			scheduleIslandInteraction(managerOwner, islandEl, &disposed, hydrate)
+			scheduledLazy++
+			scheduleIslandInteraction(managerOwner, islandEl, &disposed, hydrateVoid)
 		default:
-			hydrate()
+			attemptedLoad++
+			if hydrate() {
+				succeededLoad++
+			}
 		}
 	}
 
+	if devhook.Enabled {
+		for _, regName := range reg.Names() {
+			if _, ok := matchedNames[regName]; !ok {
+				emitIslandDevWarn(g, errcode.AppInvalidConfig,
+					`registered island "`+regName+`" did not mount: no matching [data-fw-island="`+regName+`"] element in document`)
+			}
+		}
+	}
+
+	if !disposed.Load() && !managerOwner.Disposed() && (attemptedLoad == 0 || succeededLoad > 0 || scheduledLazy > 0) {
+		acquireWasmReady(win, managerOwner)
+	}
+
 	return dispose
+}
+
+func emitIslandDevWarn(g js.Value, code errcode.Code, msg string) {
+	if g.IsUndefined() || g.IsNull() {
+		return
+	}
+	cons := g.Get("console")
+	if cons.IsUndefined() || cons.IsNull() {
+		return
+	}
+	err := errcode.New(code, msg, nil)
+	if warnFn := cons.Get("warn"); warnFn.Type() == js.TypeFunction {
+		cons.Call("warn", err.Error())
+		return
+	}
+	if errFn := cons.Get("error"); errFn.Type() == js.TypeFunction {
+		cons.Call("error", err.Error())
+	}
+}
+
+func emitIslandDiagnostic(g js.Value, owner *rx.Owner, code errcode.Code, msg string, cause error) {
+	err := errcode.New(code, msg, cause)
+	if owner != nil && !owner.Disposed() {
+		owner.ReportError(err)
+	}
+	if g.IsUndefined() || g.IsNull() {
+		return
+	}
+	cons := g.Get("console")
+	if cons.IsUndefined() || cons.IsNull() {
+		return
+	}
+	if errFn := cons.Get("error"); errFn.Type() == js.TypeFunction {
+		cons.Call("error", err.Error())
+	}
 }
 
 func hydrateIslandElement(
 	baseCtx context.Context,
 	managerOwner *rx.Owner,
 	rt *wasmRuntime,
+	g js.Value,
+	name string,
 	el js.Value,
 	props string,
 	mountFn func(ctx context.Context, props string) h.Node,
-) {
+) bool {
 	islandOwner := managerOwner.NewChild()
 	islandCtx := rx.WithOwner(baseCtx, islandOwner)
 
-	node, panicked := callIslandMountSafe(islandCtx, islandOwner, mountFn, props)
-	if panicked || node == nil {
-		if panicked {
-			islandOwner.Dispose()
-		}
-		return
+	node, panicErr := callIslandMountSafe(islandCtx, islandOwner, mountFn, props)
+	if panicErr != nil {
+		emitIslandDiagnostic(g, islandOwner, errcode.ConcPanic,
+			`island "`+name+`" failed to mount: `+panicErr.Error(), panicErr)
+		islandOwner.Dispose()
+		return false
+	}
+	if node == nil {
+		emitIslandDiagnostic(g, islandOwner, errcode.AppInvalidConfig,
+			`registered island "`+name+`" returned nil node and did not mount`, nil)
+		islandOwner.Dispose()
+		return false
 	}
 
 	rxinternal.BeginMount(rt.rxRT)
 	defer rxinternal.EndMount(rt.rxRT)
 
-	if hasIslandHydrationMarkers(rt.js, el) {
-		if err := hydrateRoot(islandCtx, rt, el, node); err == nil {
-			return
+	if prefix, startIdx, hasMarkers := detectIslandMarkerScope(rt.js, el); hasMarkers {
+		if err := hydrateRootWithScope(islandCtx, rt, el, node, prefix, startIdx); err == nil {
+			return true
 		} else {
 			rt.reportError(islandCtx, err)
+			emitIslandDiagnostic(g, islandOwner, errcode.HydrateMismatch,
+				`island "`+name+`" hydration fallback: `+err.Error(), err)
 		}
 		// Clean scoped fallback to CSR mount inside the island root.
 		islandOwner.Dispose()
 		islandOwner = managerOwner.NewChild()
 		islandCtx = rx.WithOwner(baseCtx, islandOwner)
-		node, panicked = callIslandMountSafe(islandCtx, islandOwner, mountFn, props)
-		if panicked || node == nil {
-			if panicked {
-				islandOwner.Dispose()
-			}
-			return
+		node, panicErr = callIslandMountSafe(islandCtx, islandOwner, mountFn, props)
+		if panicErr != nil {
+			emitIslandDiagnostic(g, islandOwner, errcode.ConcPanic,
+				`island "`+name+`" failed to mount: `+panicErr.Error(), panicErr)
+			islandOwner.Dispose()
+			return false
+		}
+		if node == nil {
+			return true
 		}
 	}
 
 	el.Set("textContent", "")
-	_, _ = mountRootNode(islandCtx, rt, el, node)
+	if _, err := mountRootNode(islandCtx, rt, el, node); err != nil {
+		emitIslandDiagnostic(g, islandOwner, errcode.HydrateMismatch,
+			`island "`+name+`" failed to mount: `+err.Error(), err)
+		islandOwner.Dispose()
+		return false
+	}
+	return true
 }
 
 func callIslandMountSafe(
@@ -181,19 +305,70 @@ func callIslandMountSafe(
 	owner *rx.Owner,
 	mountFn func(ctx context.Context, props string) h.Node,
 	props string,
-) (node h.Node, panicked bool) {
+) (node h.Node, panicErr *PanicError) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			panicked = true
+			panicErr = &PanicError{
+				Value: rec,
+				Stack: captureStack(),
+			}
 			if owner != nil && !owner.Disposed() {
-				owner.ReportError(&PanicError{
-					Value: rec,
-					Stack: captureStack(),
-				})
+				owner.ReportError(panicErr)
 			}
 		}
 	}()
-	return mountFn(ctx, props), false
+	return mountFn(ctx, props), nil
+}
+
+// detectIslandMarkerScope inspects el's descendants in document order to find
+// the first SSR hydration marker (data-fw attribute or <!--$...--> comment) and
+// returns its parsed (scopePrefix, startChildIdx, hasMarkers). Detecting the
+// SSR scope offset lets MountIslands hydrate islands in place even when earlier
+// siblings outside the island (skipped by app.Mount) incremented SSR's scope counter.
+func detectIslandMarkerScope(jg *jsGlobals, el js.Value) (prefix string, startIdx int, hasMarkers bool) {
+	if jg == nil || el.IsUndefined() || el.IsNull() {
+		return "", 0, false
+	}
+	sawMarker := false
+	// Iterative pre-order walk over el's descendants so we preserve exact document
+	// order without recursion depth risk or requiring createTreeWalker in minimal DOMs.
+	first := el.Get("firstChild")
+	if !first.IsUndefined() && !first.IsNull() {
+		stack := make([]js.Value, 1, 16)
+		stack[0] = first
+		for len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if cur.IsUndefined() || cur.IsNull() {
+				continue
+			}
+			if next := cur.Get("nextSibling"); !next.IsUndefined() && !next.IsNull() {
+				stack = append(stack, next)
+			}
+			nt := islandJSInt(cur.Get("nodeType"))
+			if nt == 1 {
+				if fw := islandJSString(cur.Call("getAttribute", "data-fw")); fw != "" {
+					sawMarker = true
+					if p, idx, ok := parseHydrationScopeKey(fw); ok {
+						return p, idx, true
+					}
+				}
+				if child := cur.Get("firstChild"); !child.IsUndefined() && !child.IsNull() {
+					stack = append(stack, child)
+				}
+			} else if nt == 8 {
+				val := islandJSString(cur.Get("nodeValue"))
+				if len(val) >= 2 && val[0] == '$' {
+					sawMarker = true
+					if p, idx, ok := parseHydrationScopeKey(val[1:]); ok {
+						return p, idx, true
+					}
+				}
+			}
+		}
+		return "", 0, sawMarker
+	}
+	return "", 0, hasIslandHydrationMarkers(jg, el)
 }
 
 func hasIslandHydrationMarkers(jg *jsGlobals, el js.Value) bool {

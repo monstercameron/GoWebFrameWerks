@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.8] - 2026-12-18
+
+### Fixed
+- **Auto hand-off and islands (`app/app_wasm.go`, `app/island_wasm.go`, `app/island_native.go`, `app/hydrate_wasm.go`, `app/hydrate_scan.go`, `app/render_mode.go`, `testkit/hydrate.go`):** wired the `__FW_WASM_READY__` hand-off and static/island hydration boundaries, emit `data-fw-static` when Render resolves an unknown mode to static, prefer the loaded asset hash for the skew check, and emit island diagnostics.
+- **Hot swap (`app/hotswap_wasm.go`, `cmd/fw/internal/builder/builder.go`):** defer `__FW_HOTSWAP__` until ready and guard pre-ready forms.
+- **Trusted Types and islands:** share one Trusted Types cache slot, make `DiscoverIslands` skip raw-text bodies, and document that `Mount`/`MountIslands` block.
+- **Tests:** `app/autohandoff_native_test.go`, `app/autohandoff_wasm_test.go`, `app/bugfix_autohandoff2_native_test.go`, `cmd/fw/internal/builder/loader_preready_test.go`, `testkit/autohandoff_hydrate_test.go`.
+
 ## [1.3.7] - 2026-12-18
 
 ### Fixed

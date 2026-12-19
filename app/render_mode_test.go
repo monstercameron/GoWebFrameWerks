@@ -209,6 +209,7 @@ const doc = {
 	},
 };
 
+let nextResponseHTML = "<b>ok</b>";
 const sandbox = {
 	document: doc,
 	FormData: FakeFormData,
@@ -227,7 +228,8 @@ const sandbox = {
 	},
 	fetch(url, opts) {
 		requests.push({ url, opts });
-		return Promise.resolve({ ok: true, text: () => Promise.resolve("<b>ok</b>") });
+		const html = nextResponseHTML;
+		return Promise.resolve({ ok: true, text: () => Promise.resolve(html) });
 	},
 };
 sandbox.window = sandbox;
@@ -284,23 +286,39 @@ assert.strictEqual(requests.length, 2);
 const body2 = JSON.parse(requests[1].opts.body);
 assert.deepStrictEqual(body2, { component: "profile", action: "save", formData: { name: "Ada" }, state: "v=2" });
 
-// 4. After __FW_WASM_READY__ is set, auto yields to Wasm while server keeps posting.
-sandbox.__FW_WASM_READY__ = true;
-prevented = false;
-fire("click", { type: "click", target: autoBtn, preventDefault() { prevented = true; } });
-assert.strictEqual(prevented, false);
-assert.strictEqual(requests.length, 2);
-
-const srvBtn = makeNode("button", { "data-fw-action": "refresh" }, srvRoot);
-fire("click", { type: "click", target: srvBtn, preventDefault() { prevented = true; } });
-assert.strictEqual(prevented, true);
-assert.strictEqual(requests.length, 3);
-
+// 4. Await the pre-ready auto/server swaps before Wasm becomes ready.
 setImmediate(() => {
 	assert.strictEqual(policyCalls, 1, "expected fw policy created once");
 	assert.ok(createHTMLCalls >= 1, "expected createHTML called for swap");
 	assert.strictEqual(autoRoot.children.length, 1);
 	assert.strictEqual(autoRoot.children[0].getAttribute("data-parsed"), "<b>ok</b>");
+
+	// 5. An in-flight auto response that resolves after __FW_WASM_READY__ must NOT swap DOM.
+	nextResponseHTML = "<b>stale</b>";
+	prevented = false;
+	fire("click", { type: "click", target: autoBtn, preventDefault() { prevented = true; } });
+	assert.strictEqual(prevented, true);
+	assert.strictEqual(requests.length, 3);
+	sandbox.__FW_WASM_READY__ = true;
+
+	// 6. After __FW_WASM_READY__ is set, auto yields to Wasm while server keeps posting.
+	prevented = false;
+	fire("click", { type: "click", target: autoBtn, preventDefault() { prevented = true; } });
+	assert.strictEqual(prevented, false);
+	assert.strictEqual(requests.length, 3);
+
+	nextResponseHTML = "<b>srv-ok</b>";
+	const srvBtn = makeNode("button", { "data-fw-action": "refresh" }, srvRoot);
+	fire("click", { type: "click", target: srvBtn, preventDefault() { prevented = true; } });
+	assert.strictEqual(prevented, true);
+	assert.strictEqual(requests.length, 4);
+
+	setImmediate(() => {
+		assert.strictEqual(autoRoot.children.length, 1);
+		assert.strictEqual(autoRoot.children[0].getAttribute("data-parsed"), "<b>ok</b>", "in-flight auto response must not clobber DOM after __FW_WASM_READY__");
+		assert.strictEqual(srvRoot.children.length, 1);
+		assert.strictEqual(srvRoot.children[0].getAttribute("data-parsed"), "<b>srv-ok</b>");
+	});
 });
 `
 
