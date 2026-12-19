@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -161,182 +162,186 @@ func TestRouteCacheTagAndPathInvalidation(t *testing.T) {
 }
 
 func TestRouteCacheSWRSingleFlightAndInvalidationRace(t *testing.T) {
-	var nowMu sync.Mutex
-	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time {
-		nowMu.Lock()
-		defer nowMu.Unlock()
-		return now
-	}
-	advance := func(d time.Duration) {
-		nowMu.Lock()
-		now = now.Add(d)
-		nowMu.Unlock()
-	}
-
-	cache := NewRouteCache(RouteCacheConfig{
-		DefaultTTL:           10 * time.Second,
-		StaleWhileRevalidate: 30 * time.Second,
-		Now:                  clock,
-	})
-
-	var renders atomic.Int32
-	refreshStarted := make(chan struct{}, 10)
-	allowRefreshFinish := make(chan struct{})
-	refreshDone := make(chan struct{}, 10)
-
-	h := cache.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := renders.Add(1)
-		TagRouteCache(r, "home")
-		if n >= 2 {
-			select {
-			case refreshStarted <- struct{}{}:
-			default:
-			}
-			<-allowRefreshFinish
+	synctest.Test(t, func(t *testing.T) {
+		var nowMu sync.Mutex
+		now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return now
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "<h1>v%d</h1>", n)
-		if n >= 2 {
-			select {
-			case refreshDone <- struct{}{}:
-			default:
-			}
+		advance := func(d time.Duration) {
+			nowMu.Lock()
+			now = now.Add(d)
+			nowMu.Unlock()
 		}
-	}))
 
-	// Prime cache with v1.
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Body.String() != "<h1>v1</h1>" || rec.Header().Get("X-FW-Cache") != "MISS" {
-		t.Fatalf("prime failed: cache=%q body=%q", rec.Header().Get("X-FW-Cache"), rec.Body.String())
-	}
+		cache := NewRouteCache(RouteCacheConfig{
+			DefaultTTL:           10 * time.Second,
+			StaleWhileRevalidate: 30 * time.Second,
+			Now:                  clock,
+		})
 
-	// Move into SWR window (15s > 10s TTL, < 40s TTL+SWR).
-	advance(15 * time.Second)
+		var renders atomic.Int32
+		refreshStarted := make(chan struct{}, 10)
+		allowRefreshFinish := make(chan struct{})
+		refreshDone := make(chan struct{}, 10)
 
-	// Fire 8 concurrent stale requests; all must receive STALE v1 immediately,
-	// and background refresh must be coalesced to exactly 1 handler call.
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		h := cache.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := renders.Add(1)
+			TagRouteCache(r, "home")
+			if n >= 2 {
+				select {
+				case refreshStarted <- struct{}{}:
+				default:
+				}
+				<-allowRefreshFinish
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = fmt.Fprintf(w, "<h1>v%d</h1>", n)
+			if n >= 2 {
+				select {
+				case refreshDone <- struct{}{}:
+				default:
+				}
+			}
+		}))
+
+		// Prime cache with v1.
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Body.String() != "<h1>v1</h1>" || rec.Header().Get("X-FW-Cache") != "MISS" {
+			t.Fatalf("prime failed: cache=%q body=%q", rec.Header().Get("X-FW-Cache"), rec.Body.String())
+		}
+
+		// Move into SWR window (15s > 10s TTL, < 40s TTL+SWR).
+		advance(15 * time.Second)
+
+		// Fire 8 concurrent stale requests; all must receive STALE v1 immediately,
+		// and background refresh must be coalesced to exactly 1 handler call.
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r := httptest.NewRecorder()
+				h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/", nil))
+				if r.Header().Get("X-FW-Cache") != "STALE" {
+					t.Errorf("concurrent stale X-FW-Cache=%q, want STALE", r.Header().Get("X-FW-Cache"))
+				}
+				if r.Body.String() != "<h1>v1</h1>" {
+					t.Errorf("concurrent stale body=%q, want <h1>v1</h1>", r.Body.String())
+				}
+			}()
+		}
+		wg.Wait()
+		if got := cache.Stats().StaleHits; got != 8 {
+			t.Fatalf("StaleHits right after concurrent burst=%d, want 8", got)
+		}
+
+		// Wait for background refresh to begin, confirm single-flight (renders == 2).
+		select {
+		case <-refreshStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for background SWR refresh to start")
+		}
+		if got := renders.Load(); got != 2 {
+			t.Fatalf("renders during single-flight SWR=%d, want 2", got)
+		}
+
+		// Release background refresh and wait for it to store v2.
+		close(allowRefreshFinish)
+		select {
+		case <-refreshDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for background SWR refresh to finish")
+		}
+
+		// Poll briefly for background store to commit.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
 			r := httptest.NewRecorder()
 			h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/", nil))
-			if r.Header().Get("X-FW-Cache") != "STALE" {
-				t.Errorf("concurrent stale X-FW-Cache=%q, want STALE", r.Header().Get("X-FW-Cache"))
+			if r.Header().Get("X-FW-Cache") == "HIT" && r.Body.String() == "<h1>v2</h1>" {
+				goto updatedOK
 			}
-			if r.Body.String() != "<h1>v1</h1>" {
-				t.Errorf("concurrent stale body=%q, want <h1>v1</h1>", r.Body.String())
-			}
-		}()
-	}
-	wg.Wait()
-	if got := cache.Stats().StaleHits; got != 8 {
-		t.Fatalf("StaleHits right after concurrent burst=%d, want 8", got)
-	}
-
-	// Wait for background refresh to begin, confirm single-flight (renders == 2).
-	select {
-	case <-refreshStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for background SWR refresh to start")
-	}
-	if got := renders.Load(); got != 2 {
-		t.Fatalf("renders during single-flight SWR=%d, want 2", got)
-	}
-
-	// Release background refresh and wait for it to store v2.
-	close(allowRefreshFinish)
-	select {
-	case <-refreshDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for background SWR refresh to finish")
-	}
-
-	// Poll briefly for background store to commit.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		r := httptest.NewRecorder()
-		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/", nil))
-		if r.Header().Get("X-FW-Cache") == "HIT" && r.Body.String() == "<h1>v2</h1>" {
-			goto updatedOK
+			time.Sleep(5 * time.Millisecond)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("expected cache to serve fresh HIT with v2 after background SWR refresh")
+		t.Fatal("expected cache to serve fresh HIT with v2 after background SWR refresh")
 
-updatedOK:
-	st := cache.Stats()
-	if st.StaleHits < 8 {
-		t.Fatalf("StaleHits=%d, want >= 8", st.StaleHits)
-	}
-	if st.Hits < 1 {
-		t.Fatalf("Hits=%d, want >= 1", st.Hits)
-	}
+	updatedOK:
+		st := cache.Stats()
+		if st.StaleHits < 8 {
+			t.Fatalf("StaleHits=%d, want >= 8", st.StaleHits)
+		}
+		if st.Hits < 1 {
+			t.Fatalf("Hits=%d, want >= 1", st.Hits)
+		}
 
-	// Past full TTL + SWR window -> MISS.
-	advance(50 * time.Second)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Header().Get("X-FW-Cache") != "MISS" {
-		t.Fatalf("after SWR expiry X-FW-Cache=%q, want MISS", rec.Header().Get("X-FW-Cache"))
-	}
+		// Past full TTL + SWR window -> MISS.
+		advance(50 * time.Second)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Header().Get("X-FW-Cache") != "MISS" {
+			t.Fatalf("after SWR expiry X-FW-Cache=%q, want MISS", rec.Header().Get("X-FW-Cache"))
+		}
+	})
 }
 
 func TestRouteCacheSWRDoesNotResurrectInvalidatedEntry(t *testing.T) {
-	var nowMu sync.Mutex
-	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time {
-		nowMu.Lock()
-		defer nowMu.Unlock()
-		return now
-	}
-	cache := NewRouteCache(RouteCacheConfig{
-		DefaultTTL:           5 * time.Second,
-		StaleWhileRevalidate: 30 * time.Second,
-		Now:                  clock,
-	})
-
-	var renders atomic.Int32
-	started := make(chan struct{}, 1)
-	release := make(chan struct{})
-	h := cache.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := renders.Add(1)
-		TagRouteCache(r, "item:42")
-		if n == 2 {
-			started <- struct{}{}
-			<-release
+	synctest.Test(t, func(t *testing.T) {
+		var nowMu sync.Mutex
+		now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+		clock := func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return now
 		}
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = fmt.Fprintf(w, "<div>v%d</div>", n)
-	}))
+		cache := NewRouteCache(RouteCacheConfig{
+			DefaultTTL:           5 * time.Second,
+			StaleWhileRevalidate: 30 * time.Second,
+			Now:                  clock,
+		})
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/item/42", nil))
+		var renders atomic.Int32
+		started := make(chan struct{}, 1)
+		release := make(chan struct{})
+		h := cache.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := renders.Add(1)
+			TagRouteCache(r, "item:42")
+			if n == 2 {
+				started <- struct{}{}
+				<-release
+			}
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprintf(w, "<div>v%d</div>", n)
+		}))
 
-	nowMu.Lock()
-	now = now.Add(10 * time.Second)
-	nowMu.Unlock()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/item/42", nil))
 
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/item/42", nil))
-	if rec.Header().Get("X-FW-Cache") != "STALE" {
-		t.Fatalf("want STALE, got %q", rec.Header().Get("X-FW-Cache"))
-	}
-	<-started
+		nowMu.Lock()
+		now = now.Add(10 * time.Second)
+		nowMu.Unlock()
 
-	// Invalidate tag while background refresh is in flight.
-	if removed := cache.InvalidateTag("item:42"); removed != 1 {
-		t.Fatalf("InvalidateTag=%d, want 1", removed)
-	}
-	close(release)
-	time.Sleep(25 * time.Millisecond)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/item/42", nil))
+		if rec.Header().Get("X-FW-Cache") != "STALE" {
+			t.Fatalf("want STALE, got %q", rec.Header().Get("X-FW-Cache"))
+		}
+		<-started
 
-	if got := cache.Stats().Entries; got != 0 {
-		t.Fatalf("entries=%d, want 0 (in-flight refresh must not resurrect invalidated entry)", got)
-	}
+		// Invalidate tag while background refresh is in flight.
+		if removed := cache.InvalidateTag("item:42"); removed != 1 {
+			t.Fatalf("InvalidateTag=%d, want 1", removed)
+		}
+		close(release)
+		time.Sleep(25 * time.Millisecond)
+
+		if got := cache.Stats().Entries; got != 0 {
+			t.Fatalf("entries=%d, want 0 (in-flight refresh must not resurrect invalidated entry)", got)
+		}
+	})
 }
 
 func TestRouteCacheBypassRulesAndLRUEviction(t *testing.T) {

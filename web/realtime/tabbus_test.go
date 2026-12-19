@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -197,71 +198,73 @@ func TestTabBusUnsubscribeAndCloseCleanup(t *testing.T) {
 }
 
 func TestTabBusOwnerAndContextDisposalCleanup(t *testing.T) {
-	hub := NewBroadcastHub()
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewBroadcastHub()
 
-	ctxA, ownerA := rx.NewRootContext(WithBroadcastHub(context.Background(), hub))
-	ctxB, cancelB := context.WithCancel(WithBroadcastHub(context.Background(), hub))
-	ctxC := WithBroadcastHub(context.Background(), hub)
+		ctxA, ownerA := rx.NewRootContext(WithBroadcastHub(context.Background(), hub))
+		ctxB, cancelB := context.WithCancel(WithBroadcastHub(context.Background(), hub))
+		ctxC := WithBroadcastHub(context.Background(), hub)
 
-	codec := tabEventCodec{}
-	tabA := OpenTabBus(ctxA, "lifecycle", codec)
-	tabB := OpenTabBus(ctxB, "lifecycle", codec)
-	tabC := OpenTabBus(ctxC, "lifecycle", codec)
-	defer tabC.Close()
+		codec := tabEventCodec{}
+		tabA := OpenTabBus(ctxA, "lifecycle", codec)
+		tabB := OpenTabBus(ctxB, "lifecycle", codec)
+		tabC := OpenTabBus(ctxC, "lifecycle", codec)
+		defer tabC.Close()
 
-	var gotA, gotB atomic.Int32
-	tabA.Subscribe(func(tabEvent) { gotA.Add(1) })
-	tabB.Subscribe(func(tabEvent) { gotB.Add(1) })
+		var gotA, gotB atomic.Int32
+		tabA.Subscribe(func(tabEvent) { gotA.Add(1) })
+		tabB.Subscribe(func(tabEvent) { gotB.Add(1) })
 
-	if err := tabC.Send(tabEvent{Kind: "ping", Seq: 1}); err != nil {
-		t.Fatalf("send 1 err = %v", err)
-	}
-	if gotA.Load() != 1 || gotB.Load() != 1 {
-		t.Fatalf("initial delivery gotA=%d gotB=%d, want 1, 1", gotA.Load(), gotB.Load())
-	}
-
-	// Disposing Owner A closes tabA synchronously.
-	ownerA.Dispose()
-	if err := tabA.Send(tabEvent{Kind: "after-dispose", Seq: 2}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("tabA.Send after Owner.Dispose err = %v, want ErrClosed", err)
-	}
-
-	// Canceling ctxB closes tabB via context.AfterFunc.
-	cancelB()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if err := tabB.Send(tabEvent{Kind: "after-cancel", Seq: 2}); errors.Is(err, ErrClosed) {
-			break
+		if err := tabC.Send(tabEvent{Kind: "ping", Seq: 1}); err != nil {
+			t.Fatalf("send 1 err = %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("tabB did not close after ctx cancel")
+		if gotA.Load() != 1 || gotB.Load() != 1 {
+			t.Fatalf("initial delivery gotA=%d gotB=%d, want 1, 1", gotA.Load(), gotB.Load())
 		}
-		time.Sleep(time.Millisecond)
-	}
 
-	if err := tabC.Send(tabEvent{Kind: "ping", Seq: 3}); err != nil {
-		t.Fatalf("send 3 err = %v", err)
-	}
-	if gotA.Load() != 1 || gotB.Load() != 1 {
-		t.Fatalf("closed tabs received messages: gotA=%d gotB=%d, want 1, 1", gotA.Load(), gotB.Load())
-	}
+		// Disposing Owner A closes tabA synchronously.
+		ownerA.Dispose()
+		if err := tabA.Send(tabEvent{Kind: "after-dispose", Seq: 2}); !errors.Is(err, ErrClosed) {
+			t.Fatalf("tabA.Send after Owner.Dispose err = %v, want ErrClosed", err)
+		}
 
-	// Opening on an already-disposed owner or already-canceled context yields a closed bus.
-	alreadyDisposed := OpenTabBus(ctxA, "lifecycle", codec)
-	if alreadyDisposed.Transport() != TabTransportMemory {
-		t.Fatalf("disposed owner transport = %q, want %q", alreadyDisposed.Transport(), TabTransportMemory)
-	}
-	if err := alreadyDisposed.Send(tabEvent{Kind: "x", Seq: 1}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("disposed owner Send err = %v, want ErrClosed", err)
-	}
+		// Canceling ctxB closes tabB via context.AfterFunc.
+		cancelB()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if err := tabB.Send(tabEvent{Kind: "after-cancel", Seq: 2}); errors.Is(err, ErrClosed) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("tabB did not close after ctx cancel")
+			}
+			time.Sleep(time.Millisecond)
+		}
 
-	alreadyCanceled := OpenTabBus(ctxB, "lifecycle", codec)
-	if alreadyCanceled.Transport() != TabTransportMemory {
-		t.Fatalf("canceled ctx transport = %q, want %q", alreadyCanceled.Transport(), TabTransportMemory)
-	}
-	if err := alreadyCanceled.Send(tabEvent{Kind: "x", Seq: 1}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("canceled ctx Send err = %v, want ErrClosed", err)
-	}
+		if err := tabC.Send(tabEvent{Kind: "ping", Seq: 3}); err != nil {
+			t.Fatalf("send 3 err = %v", err)
+		}
+		if gotA.Load() != 1 || gotB.Load() != 1 {
+			t.Fatalf("closed tabs received messages: gotA=%d gotB=%d, want 1, 1", gotA.Load(), gotB.Load())
+		}
+
+		// Opening on an already-disposed owner or already-canceled context yields a closed bus.
+		alreadyDisposed := OpenTabBus(ctxA, "lifecycle", codec)
+		if alreadyDisposed.Transport() != TabTransportMemory {
+			t.Fatalf("disposed owner transport = %q, want %q", alreadyDisposed.Transport(), TabTransportMemory)
+		}
+		if err := alreadyDisposed.Send(tabEvent{Kind: "x", Seq: 1}); !errors.Is(err, ErrClosed) {
+			t.Fatalf("disposed owner Send err = %v, want ErrClosed", err)
+		}
+
+		alreadyCanceled := OpenTabBus(ctxB, "lifecycle", codec)
+		if alreadyCanceled.Transport() != TabTransportMemory {
+			t.Fatalf("canceled ctx transport = %q, want %q", alreadyCanceled.Transport(), TabTransportMemory)
+		}
+		if err := alreadyCanceled.Send(tabEvent{Kind: "x", Seq: 1}); !errors.Is(err, ErrClosed) {
+			t.Fatalf("canceled ctx Send err = %v, want ErrClosed", err)
+		}
+	})
 }
 
 func TestTabBusCodecErrorHandlingAndValidation(t *testing.T) {

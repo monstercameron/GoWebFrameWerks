@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.16 — Fake Clocks and a Line Table (`2026-12-19`)
+
+- **Not every sleep can move.** Tests whose JS callbacks re-enter Go, that call `t.Parallel` or `t.Run` inside the body, or that wait on a real listener panic or deadlock inside a `synctest` bubble; those keep real time with a reason.
+- **Comments are not free in Wasm.** Adding GoDoc above one-line functions grew the site by 64 bytes although the code tokens are identical: the line-number table encodes the new line offsets. Comparing builds also needs `-buildvcs=false`, or the Git state stamped into the binary moves the size by a few hundred bytes between checkouts.
+
+---
+
 ## v1.6.15 — One Handler Run per Idempotency Key (`2026-12-19`)
 
 - **A stored result is not enough.** The idempotency middleware replayed a stored result, but two copies of a request arriving together both missed the store and both ran the handler. An in-flight table inside the middleware (not a package global) now makes the second copy wait for the first. The first version of the test hung, because the duplicate blocked on the channel the test used to release the leader.

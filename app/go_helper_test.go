@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -114,56 +115,58 @@ func TestGoPanicRecoveryToOwner(t *testing.T) {
 }
 
 func TestGoPreCancelledContextAndDisposedOwnerSkip(t *testing.T) {
-	cancelledCtx, cancel := context.WithCancel(context.Background())
-	cancel()
+	synctest.Test(t, func(t *testing.T) {
+		cancelledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
 
-	var ran atomic.Bool
-	Go(cancelledCtx, func(context.Context) {
-		ran.Store(true)
-	})
-	time.Sleep(25 * time.Millisecond)
-	if ran.Load() {
-		t.Fatal("expected Go not to execute fn when ctx is pre-cancelled")
-	}
+		var ran atomic.Bool
+		Go(cancelledCtx, func(context.Context) {
+			ran.Store(true)
+		})
+		time.Sleep(25 * time.Millisecond)
+		if ran.Load() {
+			t.Fatal("expected Go not to execute fn when ctx is pre-cancelled")
+		}
 
-	// Disposed rx.Owner must also skip execution and ignore late panics safely.
-	disposedCtx, owner := rx.NewRootContext(context.Background())
-	var errHandlerCalls atomic.Int32
-	owner.SetErrorHandler(func(error) bool {
-		errHandlerCalls.Add(1)
-		return true
-	})
-	owner.Dispose()
+		// Disposed rx.Owner must also skip execution and ignore late panics safely.
+		disposedCtx, owner := rx.NewRootContext(context.Background())
+		var errHandlerCalls atomic.Int32
+		owner.SetErrorHandler(func(error) bool {
+			errHandlerCalls.Add(1)
+			return true
+		})
+		owner.Dispose()
 
-	Go(disposedCtx, func(context.Context) {
-		ran.Store(true)
-	})
-	time.Sleep(25 * time.Millisecond)
-	if ran.Load() {
-		t.Fatal("expected Go not to execute fn when owner is already disposed")
-	}
+		Go(disposedCtx, func(context.Context) {
+			ran.Store(true)
+		})
+		time.Sleep(25 * time.Millisecond)
+		if ran.Load() {
+			t.Fatal("expected Go not to execute fn when owner is already disposed")
+		}
 
-	// If owner is disposed mid-flight before panic, ReportError must be skipped safely.
-	liveCtx, liveOwner := rx.NewRootContext(context.Background())
-	var lateCalls atomic.Int32
-	liveOwner.SetErrorHandler(func(error) bool {
-		lateCalls.Add(1)
-		return true
+		// If owner is disposed mid-flight before panic, ReportError must be skipped safely.
+		liveCtx, liveOwner := rx.NewRootContext(context.Background())
+		var lateCalls atomic.Int32
+		liveOwner.SetErrorHandler(func(error) bool {
+			lateCalls.Add(1)
+			return true
+		})
+		started := make(chan struct{})
+		proceed := make(chan struct{})
+		done := make(chan struct{})
+		Go(liveCtx, func(context.Context) {
+			defer close(done)
+			close(started)
+			<-proceed
+			panic("late panic after disposal")
+		})
+		<-started
+		liveOwner.Dispose()
+		close(proceed)
+		<-done
+		if lateCalls.Load() != 0 || errHandlerCalls.Load() != 0 {
+			t.Fatalf("expected 0 error handler calls on disposed owners, got live=%d pre=%d", lateCalls.Load(), errHandlerCalls.Load())
+		}
 	})
-	started := make(chan struct{})
-	proceed := make(chan struct{})
-	done := make(chan struct{})
-	Go(liveCtx, func(context.Context) {
-		defer close(done)
-		close(started)
-		<-proceed
-		panic("late panic after disposal")
-	})
-	<-started
-	liveOwner.Dispose()
-	close(proceed)
-	<-done
-	if lateCalls.Load() != 0 || errHandlerCalls.Load() != 0 {
-		t.Fatalf("expected 0 error handler calls on disposed owners, got live=%d pre=%d", lateCalls.Load(), errHandlerCalls.Load())
-	}
 }

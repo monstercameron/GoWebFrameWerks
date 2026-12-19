@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -341,23 +342,25 @@ func TestExposeFuncLifecyclePanicAndIsolation(t *testing.T) {
 	})
 
 	t.Run("context_cancel_deletes_global", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		const name = "__fw_test_expose_cancel__"
-		_ = interop.ExposeFunc(ctx, name, func(_ []any) any { return 7 })
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			const name = "__fw_test_expose_cancel__"
+			_ = interop.ExposeFunc(ctx, name, func(_ []any) any { return 7 })
 
-		if _, ok := interop.JSGlobal(name); !ok {
-			t.Fatalf("JSGlobal(%q) missing before cancel", name)
-		}
-		cancel()
-
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for time.Now().Before(deadline) {
 			if _, ok := interop.JSGlobal(name); !ok {
-				return
+				t.Fatalf("JSGlobal(%q) missing before cancel", name)
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		t.Fatalf("JSGlobal(%q) still present after ctx cancel", name)
+			cancel()
+
+			deadline := time.Now().Add(500 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if _, ok := interop.JSGlobal(name); !ok {
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			t.Fatalf("JSGlobal(%q) still present after ctx cancel", name)
+		})
 	})
 
 	t.Run("reexpose_same_name_does_not_clobber_newer", func(t *testing.T) {

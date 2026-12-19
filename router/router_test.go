@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -559,83 +559,82 @@ func TestNavigationKeepAliveRevalidateAndBeforeLeave(t *testing.T) {
 }
 
 func TestLinkAndIsActive(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	m := router.New()
-	m.Handle("/docs/{rest...}", func(context.Context, *router.Context) h.Node { return h.None() })
-	m.Handle("/about", func(context.Context, *router.Context) h.Node { return h.None() })
+		m := router.New()
+		m.Handle("/docs/{rest...}", func(context.Context, *router.Context) h.Node { return h.None() })
+		m.Handle("/about", func(context.Context, *router.Context) h.Node { return h.None() })
 
-	rc := m.Bind(ctx, "/docs/intro", nil)
-	rCtx := router.WithContext(ctx, rc)
+		rc := m.Bind(ctx, "/docs/intro", nil)
+		rCtx := router.WithContext(ctx, rc)
 
-	activeDocs := router.Active(rCtx, "/docs", false)
-	activeExact := router.Active(rCtx, "/docs", true)
-	if !activeDocs(rx.Untracked()) {
-		t.Fatal("expected /docs to be active on /docs/intro with exact=false")
-	}
-	if activeExact(rx.Untracked()) {
-		t.Fatal("expected /docs NOT to be active on /docs/intro with exact=true")
-	}
+		activeDocs := router.Active(rCtx, "/docs", false)
+		activeExact := router.Active(rCtx, "/docs", true)
+		if !activeDocs(rx.Untracked()) {
+			t.Fatal("expected /docs to be active on /docs/intro with exact=false")
+		}
+		if activeExact(rx.Untracked()) {
+			t.Fatal("expected /docs NOT to be active on /docs/intro with exact=true")
+		}
 
-	linkNode := router.Link("/about", h.T("About"))
-	cond, ok := linkNode.(*view.CondNode)
-	if !ok {
-		t.Fatalf("expected *view.CondNode, got %T", linkNode)
-	}
-	rendered := cond.Then(rCtx)
-	el, ok := rendered.(*view.ElementNode)
-	if !ok || el.Tag != "a" {
-		t.Fatalf("expected <a> element, got %#v", rendered)
-	}
+		linkNode := router.Link("/about", h.T("About"))
+		cond, ok := linkNode.(*view.CondNode)
+		if !ok {
+			t.Fatalf("expected *view.CondNode, got %T", linkNode)
+		}
+		rendered := cond.Then(rCtx)
+		el, ok := rendered.(*view.ElementNode)
+		if !ok || el.Tag != "a" {
+			t.Fatalf("expected <a> element, got %#v", rendered)
+		}
 
-	var ariaEval func(view.TrackToken) string
-	var clickFn func(view.EventData)
-	for _, it := range el.Items {
-		switch v := it.(type) {
-		case view.DynamicAttr:
-			if v.Name == "aria-current" {
-				ariaEval = v.Eval
-			}
-		case view.EventHandler:
-			if v.Event == "click" {
-				clickFn = v.Fn
+		var ariaEval func(view.TrackToken) string
+		var clickFn func(view.EventData)
+		for _, it := range el.Items {
+			switch v := it.(type) {
+			case view.DynamicAttr:
+				if v.Name == "aria-current" {
+					ariaEval = v.Eval
+				}
+			case view.EventHandler:
+				if v.Event == "click" {
+					clickFn = v.Fn
+				}
 			}
 		}
-	}
-	if ariaEval == nil || clickFn == nil {
-		t.Fatalf("missing aria-current or click handler on Link")
-	}
-	if got := ariaEval(rx.Untracked()); got != "" {
-		t.Fatalf("expected inactive aria-current='', got %q", got)
-	}
+		if ariaEval == nil || clickFn == nil {
+			t.Fatalf("missing aria-current or click handler on Link")
+		}
+		if got := ariaEval(rx.Untracked()); got != "" {
+			t.Fatalf("expected inactive aria-current='', got %q", got)
+		}
 
-	// Ctrl+click should NOT navigate.
-	clickFn(view.EventData{CtrlKey: true, Button: 0})
-	if rc.Path(rx.Untracked()) != "/docs/intro" {
-		t.Fatalf("Ctrl+click should not navigate, got %q", rc.Path(rx.Untracked()))
-	}
+		// Ctrl+click should NOT navigate.
+		clickFn(view.EventData{CtrlKey: true, Button: 0})
+		if rc.Path(rx.Untracked()) != "/docs/intro" {
+			t.Fatalf("Ctrl+click should not navigate, got %q", rc.Path(rx.Untracked()))
+		}
 
-	// Normal left-click should preventDefault and navigate.
-	prevented := false
-	clickFn(view.EventData{
-		Button:    0,
-		PreventFn: func() { prevented = true },
+		// Normal left-click should preventDefault and navigate.
+		prevented := false
+		clickFn(view.EventData{
+			Button:    0,
+			PreventFn: func() { prevented = true },
+		})
+		if !prevented {
+			t.Fatal("expected PreventDefault on Link click")
+		}
+		// On js/wasm Link dispatches Navigate asynchronously off the DOM event tick.
+		synctest.Wait()
+		if rc.Path(rx.Untracked()) != "/about" {
+			t.Fatalf("got path %q after Link click, want /about", rc.Path(rx.Untracked()))
+		}
+		if got := ariaEval(rx.Untracked()); got != "page" {
+			t.Fatalf("expected active aria-current='page', got %q", got)
+		}
 	})
-	if !prevented {
-		t.Fatal("expected PreventDefault on Link click")
-	}
-	// On js/wasm Link dispatches Navigate asynchronously off the DOM event tick.
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for rc.Path(rx.Untracked()) != "/about" && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if rc.Path(rx.Untracked()) != "/about" {
-		t.Fatalf("got path %q after Link click, want /about", rc.Path(rx.Untracked()))
-	}
-	if got := ariaEval(rx.Untracked()); got != "page" {
-		t.Fatalf("expected active aria-current='page', got %q", got)
-	}
 }
 
 func TestEdgeCasesAndURLHelpers(t *testing.T) {

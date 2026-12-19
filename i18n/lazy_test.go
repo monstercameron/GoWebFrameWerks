@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
@@ -409,78 +410,80 @@ func TestLazyCatalogErrorPropagationAndRetry(t *testing.T) {
 }
 
 func TestLazyCatalogCancellationAndPartialCoalescing(t *testing.T) {
-	ctx, _ := rx.NewRootContext(context.Background())
-	lc := i18n.NewLazyCatalog(ctx, "en", nil)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, _ := rx.NewRootContext(context.Background())
+		lc := i18n.NewLazyCatalog(ctx, "en", nil)
 
-	var attempt atomic.Int32
-	loaderStarted := make(chan struct{})
-	loaderCancelled := make(chan struct{})
-	releaseSecond := make(chan struct{})
+		var attempt atomic.Int32
+		loaderStarted := make(chan struct{})
+		loaderCancelled := make(chan struct{})
+		releaseSecond := make(chan struct{})
 
-	lc.RegisterLoader("it", func(loaderCtx context.Context, locale string) (i18n.Catalog, error) {
-		n := attempt.Add(1)
-		if n == 1 {
-			close(loaderStarted)
-			<-loaderCtx.Done()
-			close(loaderCancelled)
-			return i18n.Catalog{}, loaderCtx.Err()
+		lc.RegisterLoader("it", func(loaderCtx context.Context, locale string) (i18n.Catalog, error) {
+			n := attempt.Add(1)
+			if n == 1 {
+				close(loaderStarted)
+				<-loaderCtx.Done()
+				close(loaderCancelled)
+				return i18n.Catalog{}, loaderCtx.Err()
+			}
+			<-releaseSecond
+			return i18n.Catalog{
+				Messages: map[string]string{"hi": "Ciao"},
+			}, nil
+		})
+
+		// 1. Single caller cancels -> loader context is cancelled and retry works.
+		c1, cancel1 := context.WithCancel(ctx)
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- lc.Load(c1, "it")
+		}()
+		<-loaderStarted
+		cancel1()
+
+		if err := <-errCh; !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled Load error = %v, want context.Canceled", err)
 		}
-		<-releaseSecond
-		return i18n.Catalog{
-			Messages: map[string]string{"hi": "Ciao"},
-		}, nil
+		select {
+		case <-loaderCancelled:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("loader context was not cancelled when sole caller cancelled")
+		}
+		if lc.IsLoaded("it") {
+			t.Fatalf("expected cancelled locale not to be marked loaded")
+		}
+		if lc.IsLoading(rx.Untracked()) {
+			t.Fatalf("expected Loading() == false after cancellation")
+		}
+
+		// 2. Two coalesced callers: caller A cancels, caller B keeps waiting and succeeds.
+		cA, cancelA := context.WithCancel(ctx)
+		cB := ctx
+		resA := make(chan error, 1)
+		resB := make(chan error, 1)
+
+		go func() { resA <- lc.Load(cA, "it") }()
+		go func() { resB <- lc.Load(cB, "it") }()
+
+		// Give goroutines a moment to coalesce, then cancel only A.
+		time.Sleep(10 * time.Millisecond)
+		cancelA()
+
+		if err := <-resA; !errors.Is(err, context.Canceled) {
+			t.Fatalf("caller A error = %v, want context.Canceled", err)
+		}
+		close(releaseSecond)
+		if err := <-resB; err != nil {
+			t.Fatalf("caller B failed after A cancelled: %v", err)
+		}
+		if !lc.IsLoaded("it") {
+			t.Fatalf("expected it to be loaded for surviving caller B")
+		}
+		if got := attempt.Load(); got != 2 {
+			t.Fatalf("loader attempt count = %d, want 2", got)
+		}
 	})
-
-	// 1. Single caller cancels -> loader context is cancelled and retry works.
-	c1, cancel1 := context.WithCancel(ctx)
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- lc.Load(c1, "it")
-	}()
-	<-loaderStarted
-	cancel1()
-
-	if err := <-errCh; !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled Load error = %v, want context.Canceled", err)
-	}
-	select {
-	case <-loaderCancelled:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("loader context was not cancelled when sole caller cancelled")
-	}
-	if lc.IsLoaded("it") {
-		t.Fatalf("expected cancelled locale not to be marked loaded")
-	}
-	if lc.IsLoading(rx.Untracked()) {
-		t.Fatalf("expected Loading() == false after cancellation")
-	}
-
-	// 2. Two coalesced callers: caller A cancels, caller B keeps waiting and succeeds.
-	cA, cancelA := context.WithCancel(ctx)
-	cB := ctx
-	resA := make(chan error, 1)
-	resB := make(chan error, 1)
-
-	go func() { resA <- lc.Load(cA, "it") }()
-	go func() { resB <- lc.Load(cB, "it") }()
-
-	// Give goroutines a moment to coalesce, then cancel only A.
-	time.Sleep(10 * time.Millisecond)
-	cancelA()
-
-	if err := <-resA; !errors.Is(err, context.Canceled) {
-		t.Fatalf("caller A error = %v, want context.Canceled", err)
-	}
-	close(releaseSecond)
-	if err := <-resB; err != nil {
-		t.Fatalf("caller B failed after A cancelled: %v", err)
-	}
-	if !lc.IsLoaded("it") {
-		t.Fatalf("expected it to be loaded for surviving caller B")
-	}
-	if got := attempt.Load(); got != 2 {
-		t.Fatalf("loader attempt count = %d, want 2", got)
-	}
 }
 
 func TestLazyCatalogConcurrentSafety(t *testing.T) {

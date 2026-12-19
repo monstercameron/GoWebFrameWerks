@@ -3,6 +3,7 @@ package h_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -23,32 +24,34 @@ func TestIssue28DeferLoadPanicIsCodedError(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, owner := rx.NewRootContext(context.Background())
-			defer owner.Dispose()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, owner := rx.NewRootContext(context.Background())
+				defer owner.Dispose()
 
-			node := h.Defer(ctx, h.DeferOptions{
-				Trigger:     h.DeferImmediate,
-				Placeholder: h.T("placeholder"),
-				Loading:     h.T("loading"),
-				Load: func(context.Context) error {
-					panic(tc.panic)
-				},
-				Error: func(err error) h.Node {
-					code, _ := errcode.CodeOf(err)
-					return h.T("code:" + string(code))
-				},
-			}, func(context.Context) h.Node {
-				return h.T("should-not-render")
+				node := h.Defer(ctx, h.DeferOptions{
+					Trigger:     h.DeferImmediate,
+					Placeholder: h.T("placeholder"),
+					Loading:     h.T("loading"),
+					Load: func(context.Context) error {
+						panic(tc.panic)
+					},
+					Error: func(err error) h.Node {
+						code, _ := errcode.CodeOf(err)
+						return h.T("code:" + string(code))
+					},
+				}, func(context.Context) h.Node {
+					return h.T("should-not-render")
+				})
+
+				_, sw, mounts, _ := inspectDefer(t, node)
+				for _, mh := range mounts {
+					mh.Fn(ctx, nil)
+				}
+
+				waitUntil(t, 500*time.Millisecond, func() bool {
+					return evalSwitchText(t, ctx, sw) == "code:FW-CONC-PANIC"
+				}, "load panic did not reach the Error fallback as FW-CONC-PANIC")
 			})
-
-			_, sw, mounts, _ := inspectDefer(t, node)
-			for _, mh := range mounts {
-				mh.Fn(ctx, nil)
-			}
-
-			waitUntil(t, 500*time.Millisecond, func() bool {
-				return evalSwitchText(t, ctx, sw) == "code:FW-CONC-PANIC"
-			}, "load panic did not reach the Error fallback as FW-CONC-PANIC")
 		})
 	}
 }

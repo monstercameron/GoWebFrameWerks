@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
@@ -321,132 +322,136 @@ func TestRenderToStringFullLifecycle(t *testing.T) {
 }
 
 func TestRenderToStreamSuspenseAndErrors(t *testing.T) {
-	mux := router.New()
-	mux.Handle("/stream", func(ctx context.Context, _ *router.Context) h.Node {
-		slowRes := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(15 * time.Millisecond)
-			return "Resolved Data", nil
+	synctest.Test(t, func(t *testing.T) {
+		mux := router.New()
+		mux.Handle("/stream", func(ctx context.Context, _ *router.Context) h.Node {
+			slowRes := rx.NewResource(ctx, func(context.Context) (string, error) {
+				time.Sleep(15 * time.Millisecond)
+				return "Resolved Data", nil
+			})
+			errRes := rx.NewResource(ctx, func(context.Context) (string, error) {
+				time.Sleep(10 * time.Millisecond)
+				return "", errors.New("fetch failed")
+			})
+			asyncStyle := css.Style(css.Color("green"))
+			return h.Div(
+				h.Suspense(h.Span(h.T("Loading 1...")), func(context.Context) h.Node {
+					return h.Fragment(h.Await(slowRes, func(_ context.Context, v rx.Read[string]) h.Node {
+						return h.Div(asyncStyle, h.T(v.Peek()))
+					}))
+				}),
+				h.Suspense(h.Span(h.T("Loading 2...")), func(context.Context) h.Node {
+					return h.Await(errRes, func(_ context.Context, v rx.Read[string]) h.Node {
+						return h.T(v.Peek())
+					})
+				}),
+			)
 		})
-		errRes := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "", errors.New("fetch failed")
-		})
-		asyncStyle := css.Style(css.Color("green"))
-		return h.Div(
-			h.Suspense(h.Span(h.T("Loading 1...")), func(context.Context) h.Node {
-				return h.Fragment(h.Await(slowRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.Div(asyncStyle, h.T(v.Peek()))
-				}))
-			}),
-			h.Suspense(h.Span(h.T("Loading 2...")), func(context.Context) h.Node {
-				return h.Await(errRes, func(_ context.Context, v rx.Read[string]) h.Node {
-					return h.T(v.Peek())
-				})
-			}),
-		)
+
+		a := New(mux)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/stream", nil)
+		_, err := a.renderToStreamWithOpts(context.Background(), rec, req, "nonce123", assetRefs{buildHash: "b1"}, 2*time.Second, true)
+		if err != nil {
+			t.Fatalf("renderToStreamWithOpts error: %v", err)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `data-fw-suspense="1"`) || !strings.Contains(body, "Loading 1...") {
+			t.Errorf("expected suspense fallback 1 in stream, got %s", body)
+		}
+		if !strings.Contains(body, `<template data-fw-chunk="1">`) || !strings.Contains(body, "Resolved Data") {
+			t.Errorf("expected resolved chunk 1 in stream, got %s", body)
+		}
+		if !strings.Contains(body, `data-fw-css-chunk="1"`) {
+			t.Errorf("expected CSS chunk 1 in stream, got %s", body)
+		}
+		if !strings.Contains(body, `<template data-fw-err="2">`) || !strings.Contains(body, "FW-SSR-STREAM-ERR") || strings.Contains(body, "fetch failed") {
+			t.Errorf("expected sanitized error template 2 in stream (no raw error leak), got %s", body)
+		}
+		if !strings.Contains(body, `nonce="nonce123"`) || !strings.Contains(body, "data-fw-chunk") {
+			t.Errorf("expected pre-wasm swapper script with nonce, got %s", body)
+		}
+		if !strings.HasSuffix(body, "</body></html>") {
+			t.Errorf("expected stream to end with </body></html>, got %s", body)
+		}
+
+		// Verify RenderToStream wrapper compiles & works on non-suspense route.
+		mux2 := router.New()
+		mux2.Handle("/", func(context.Context, *router.Context) h.Node { return h.P(h.T("ok")) })
+		a2 := New(mux2)
+		rec2 := httptest.NewRecorder()
+		if err := a2.RenderToStream(context.Background(), rec2, httptest.NewRequest(http.MethodGet, "/", nil)); err != nil {
+			t.Fatalf("RenderToStream error: %v", err)
+		}
+		if !strings.Contains(rec2.Body.String(), "<p>ok</p>") {
+			t.Errorf("expected <p>ok</p>, got %s", rec2.Body.String())
+		}
+
+		// Verify view.NoneNode / nil edge cases in RenderNodeSSR.
+		if got := RenderNodeSSR(context.Background(), view.NoneNode{}, nil, nil, nil); got != "" {
+			t.Errorf("expected empty string for NoneNode, got %q", got)
+		}
 	})
-
-	a := New(mux)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/stream", nil)
-	_, err := a.renderToStreamWithOpts(context.Background(), rec, req, "nonce123", assetRefs{buildHash: "b1"}, 2*time.Second, true)
-	if err != nil {
-		t.Fatalf("renderToStreamWithOpts error: %v", err)
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, `data-fw-suspense="1"`) || !strings.Contains(body, "Loading 1...") {
-		t.Errorf("expected suspense fallback 1 in stream, got %s", body)
-	}
-	if !strings.Contains(body, `<template data-fw-chunk="1">`) || !strings.Contains(body, "Resolved Data") {
-		t.Errorf("expected resolved chunk 1 in stream, got %s", body)
-	}
-	if !strings.Contains(body, `data-fw-css-chunk="1"`) {
-		t.Errorf("expected CSS chunk 1 in stream, got %s", body)
-	}
-	if !strings.Contains(body, `<template data-fw-err="2">`) || !strings.Contains(body, "FW-SSR-STREAM-ERR") || strings.Contains(body, "fetch failed") {
-		t.Errorf("expected sanitized error template 2 in stream (no raw error leak), got %s", body)
-	}
-	if !strings.Contains(body, `nonce="nonce123"`) || !strings.Contains(body, "data-fw-chunk") {
-		t.Errorf("expected pre-wasm swapper script with nonce, got %s", body)
-	}
-	if !strings.HasSuffix(body, "</body></html>") {
-		t.Errorf("expected stream to end with </body></html>, got %s", body)
-	}
-
-	// Verify RenderToStream wrapper compiles & works on non-suspense route.
-	mux2 := router.New()
-	mux2.Handle("/", func(context.Context, *router.Context) h.Node { return h.P(h.T("ok")) })
-	a2 := New(mux2)
-	rec2 := httptest.NewRecorder()
-	if err := a2.RenderToStream(context.Background(), rec2, httptest.NewRequest(http.MethodGet, "/", nil)); err != nil {
-		t.Fatalf("RenderToStream error: %v", err)
-	}
-	if !strings.Contains(rec2.Body.String(), "<p>ok</p>") {
-		t.Errorf("expected <p>ok</p>, got %s", rec2.Body.String())
-	}
-
-	// Verify view.NoneNode / nil edge cases in RenderNodeSSR.
-	if got := RenderNodeSSR(context.Background(), view.NoneNode{}, nil, nil, nil); got != "" {
-		t.Errorf("expected empty string for NoneNode, got %q", got)
-	}
 }
 
 func TestBufferedSuspenseAndAppHelpers(t *testing.T) {
-	mux := router.New()
-	mux.Handle("/buf", func(ctx context.Context, _ *router.Context) h.Node {
-		res := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "Buffered Ready", nil
-		})
-		return h.Suspense(h.T("fallback"), func(context.Context) h.Node {
-			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Span(h.T(v.Peek()))
+	synctest.Test(t, func(t *testing.T) {
+		mux := router.New()
+		mux.Handle("/buf", func(ctx context.Context, _ *router.Context) h.Node {
+			res := rx.NewResource(ctx, func(context.Context) (string, error) {
+				time.Sleep(10 * time.Millisecond)
+				return "Buffered Ready", nil
+			})
+			return h.Suspense(h.T("fallback"), func(context.Context) h.Node {
+				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
+					return h.Span(h.T(v.Peek()))
+				})
 			})
 		})
-	})
 
-	a := New(
-		mux,
-		WithDocument(DefaultDocument),
-		WithGlobalCSS(css.RootVars(css.VarDecl{Name: "--k", Value: "1"})),
-		WithBuildHash("h99"),
-	)
-	if a.Mux() != mux || a.BuildHash() != "h99" {
-		t.Fatalf("unexpected Mux or BuildHash: %s", a.BuildHash())
-	}
+		a := New(
+			mux,
+			WithDocument(DefaultDocument),
+			WithGlobalCSS(css.RootVars(css.VarDecl{Name: "--k", Value: "1"})),
+			WithBuildHash("h99"),
+		)
+		if a.Mux() != mux || a.BuildHash() != "h99" {
+			t.Fatalf("unexpected Mux or BuildHash: %s", a.BuildHash())
+		}
 
-	res, err := a.RenderToString(context.Background(), httptest.NewRequest(http.MethodGet, "/buf", nil))
-	if err != nil {
-		t.Fatalf("RenderToString error: %v", err)
-	}
-	if !strings.Contains(res.HTML, "Buffered Ready") {
-		t.Errorf("expected buffered suspense to resolve, got %s", res.HTML)
-	}
+		res, err := a.RenderToString(context.Background(), httptest.NewRequest(http.MethodGet, "/buf", nil))
+		if err != nil {
+			t.Fatalf("RenderToString error: %v", err)
+		}
+		if !strings.Contains(res.HTML, "Buffered Ready") {
+			t.Errorf("expected buffered suspense to resolve, got %s", res.HTML)
+		}
 
-	// Test PanicError Unwrap and app.Go panic containment.
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
-	errCh := make(chan error, 1)
-	owner.SetErrorHandler(func(err error) bool {
-		errCh <- err
-		return true
+		// Test PanicError Unwrap and app.Go panic containment.
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
+		errCh := make(chan error, 1)
+		owner.SetErrorHandler(func(err error) bool {
+			errCh <- err
+			return true
+		})
+		cause := errors.New("inner")
+		Go(ctx, func(context.Context) {
+			panic(cause)
+		})
+		gotErr := <-errCh
+		var pe *PanicError
+		if !errors.As(gotErr, &pe) || !errors.Is(gotErr, cause) {
+			t.Fatalf("expected *PanicError wrapping cause, got %v", gotErr)
+		}
+		var nilPE *PanicError
+		if nilPE.Error() != "" || nilPE.Unwrap() != nil {
+			t.Fatalf("expected empty Error/nil Unwrap for nil *PanicError")
+		}
+		if (&PanicError{Value: 123}).Error() == "" {
+			t.Fatalf("expected non-empty Error for int PanicError")
+		}
 	})
-	cause := errors.New("inner")
-	Go(ctx, func(context.Context) {
-		panic(cause)
-	})
-	gotErr := <-errCh
-	var pe *PanicError
-	if !errors.As(gotErr, &pe) || !errors.Is(gotErr, cause) {
-		t.Fatalf("expected *PanicError wrapping cause, got %v", gotErr)
-	}
-	var nilPE *PanicError
-	if nilPE.Error() != "" || nilPE.Unwrap() != nil {
-		t.Fatalf("expected empty Error/nil Unwrap for nil *PanicError")
-	}
-	if (&PanicError{Value: 123}).Error() == "" {
-		t.Fatalf("expected non-empty Error for int PanicError")
-	}
 }
 
 func TestAppNilReceiverAndConcurrentRPCRegistry(t *testing.T) {

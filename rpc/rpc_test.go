@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -465,87 +466,91 @@ func TestQueryCacheDedupSWRAndInvalidate(t *testing.T) {
 	})
 
 	t.Run("in-flight dedup and ref-counted cancellation", func(t *testing.T) {
-		var calls atomic.Int32
-		started := make(chan struct{})
-		release := make(chan struct{})
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			started := make(chan struct{})
+			release := make(chan struct{})
 
-		ctx, owner := rx.NewRootContext(context.Background())
-		defer owner.Dispose()
-		ctx = WithQueryCache(ctx)
-		ctx = WithTransport(ctx, func(fctx context.Context, _ string, _ ProcedureKind, _ Codec, _ any, outPtr any) error {
-			calls.Add(1)
-			close(started)
-			select {
-			case <-fctx.Done():
-				return fctx.Err()
-			case <-release:
-				*outPtr.(*int) = 77
-				return nil
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
+			ctx = WithQueryCache(ctx)
+			ctx = WithTransport(ctx, func(fctx context.Context, _ string, _ ProcedureKind, _ Codec, _ any, outPtr any) error {
+				calls.Add(1)
+				close(started)
+				select {
+				case <-fctx.Done():
+					return fctx.Err()
+				case <-release:
+					*outPtr.(*int) = 77
+					return nil
+				}
+			})
+
+			c1Ctx, c1Cancel := context.WithCancel(ctx)
+			var wg sync.WaitGroup
+			var r1, r2 int
+			var e1, e2 error
+
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				r1, e1 = swrQ.Call(c1Ctx, "k")
+			}()
+			<-started
+			go func() {
+				defer wg.Done()
+				r2, e2 = swrQ.Call(ctx, "k")
+			}()
+
+			// Give caller 2 a moment to join inflight, then cancel caller 1 only.
+			time.Sleep(15 * time.Millisecond)
+			c1Cancel()
+			close(release)
+			wg.Wait()
+
+			if !errors.Is(e1, context.Canceled) {
+				t.Fatalf("caller 1 expected Canceled, got (%d, %v)", r1, e1)
+			}
+			if e2 != nil || r2 != 77 || calls.Load() != 1 {
+				t.Fatalf("caller 2 expected (77, nil) with 1 transport call, got (%d, %v, calls=%d)", r2, e2, calls.Load())
 			}
 		})
-
-		c1Ctx, c1Cancel := context.WithCancel(ctx)
-		var wg sync.WaitGroup
-		var r1, r2 int
-		var e1, e2 error
-
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			r1, e1 = swrQ.Call(c1Ctx, "k")
-		}()
-		<-started
-		go func() {
-			defer wg.Done()
-			r2, e2 = swrQ.Call(ctx, "k")
-		}()
-
-		// Give caller 2 a moment to join inflight, then cancel caller 1 only.
-		time.Sleep(15 * time.Millisecond)
-		c1Cancel()
-		close(release)
-		wg.Wait()
-
-		if !errors.Is(e1, context.Canceled) {
-			t.Fatalf("caller 1 expected Canceled, got (%d, %v)", r1, e1)
-		}
-		if e2 != nil || r2 != 77 || calls.Load() != 1 {
-			t.Fatalf("caller 2 expected (77, nil) with 1 transport call, got (%d, %v, calls=%d)", r2, e2, calls.Load())
-		}
 	})
 
 	t.Run("SWR returns stale immediately and revalidates in background", func(t *testing.T) {
-		var calls atomic.Int32
-		ctx, owner := rx.NewRootContext(context.Background())
-		defer owner.Dispose()
-		ctx = WithQueryCache(ctx)
-		ctx = WithTransport(ctx, func(_ context.Context, _ string, _ ProcedureKind, _ Codec, _ any, outPtr any) error {
-			*outPtr.(*int) = int(calls.Add(1))
-			return nil
-		})
+		synctest.Test(t, func(t *testing.T) {
+			var calls atomic.Int32
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
+			ctx = WithQueryCache(ctx)
+			ctx = WithTransport(ctx, func(_ context.Context, _ string, _ ProcedureKind, _ Codec, _ any, outPtr any) error {
+				*outPtr.(*int) = int(calls.Add(1))
+				return nil
+			})
 
-		v1, err := swrQ.Call(ctx, "swr-key")
-		if err != nil || v1 != 1 {
-			t.Fatalf("initial SWR call got (%d, %v)", v1, err)
-		}
-		time.Sleep(15 * time.Millisecond) // past 5ms staleTime
-
-		v2, err := swrQ.Call(ctx, "swr-key")
-		if err != nil || v2 != 1 {
-			t.Fatalf("stale SWR call should return 1 immediately, got (%d, %v)", v2, err)
-		}
-
-		// Wait for background revalidation
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
-			if calls.Load() >= 2 {
-				break
+			v1, err := swrQ.Call(ctx, "swr-key")
+			if err != nil || v1 != 1 {
+				t.Fatalf("initial SWR call got (%d, %v)", v1, err)
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if calls.Load() < 2 {
-			t.Fatalf("expected background revalidation, calls=%d", calls.Load())
-		}
+			time.Sleep(15 * time.Millisecond) // past 5ms staleTime
+
+			v2, err := swrQ.Call(ctx, "swr-key")
+			if err != nil || v2 != 1 {
+				t.Fatalf("stale SWR call should return 1 immediately, got (%d, %v)", v2, err)
+			}
+
+			// Wait for background revalidation
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				if calls.Load() >= 2 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if calls.Load() < 2 {
+				t.Fatalf("expected background revalidation, calls=%d", calls.Load())
+			}
+		})
 	})
 
 	t.Run("WithNoDedup runs separate flights", func(t *testing.T) {
@@ -564,58 +569,60 @@ func TestQueryCacheDedupSWRAndInvalidate(t *testing.T) {
 }
 
 func TestQueryResourceAndActionUse(t *testing.T) {
-	reg := NewRegistry()
-	q := Query[string, string](reg, "items.res", WithStaleTime(time.Minute))
-	a := Action[string, string](reg, "items.act")
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry()
+		q := Query[string, string](reg, "items.res", WithStaleTime(time.Minute))
+		a := Action[string, string](reg, "items.act")
 
-	var qCalls atomic.Int32
-	ctx, root := rx.NewRootContext(context.Background())
-	defer root.Dispose()
-	ctx = WithQueryCache(ctx)
-	ctx = WithTransport(ctx, func(_ context.Context, name string, _ ProcedureKind, _ Codec, in any, outPtr any) error {
-		if name == "items.res" {
-			n := qCalls.Add(1)
-			*outPtr.(*string) = in.(string) + ":" + string(rune('0'+n))
+		var qCalls atomic.Int32
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+		ctx = WithQueryCache(ctx)
+		ctx = WithTransport(ctx, func(_ context.Context, name string, _ ProcedureKind, _ Codec, in any, outPtr any) error {
+			if name == "items.res" {
+				n := qCalls.Add(1)
+				*outPtr.(*string) = in.(string) + ":" + string(rune('0'+n))
+				return nil
+			}
+			*outPtr.(*string) = "saved:" + in.(string)
 			return nil
+		})
+
+		idSig := rx.New("a")
+		res := q.Resource(ctx, idSig.Get)
+
+		waitReady := func(want string) {
+			t.Helper()
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				if v, ok := res.PeekData(); ok && v == want {
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			v, ok := res.PeekData()
+			t.Fatalf("Resource timed out waiting for %q, got (%q, %v)", want, v, ok)
 		}
-		*outPtr.(*string) = "saved:" + in.(string)
-		return nil
-	})
 
-	idSig := rx.New("a")
-	res := q.Resource(ctx, idSig.Get)
+		waitReady("a:1")
+		idSig.Set("b")
+		waitReady("b:2")
 
-	waitReady := func(want string) {
-		t.Helper()
+		// Invalidate triggers refetch on mounted Resource
+		q.Invalidate(ctx)
+		waitReady("b:3")
+
+		act := a.Bind(ctx)
+		act.Submit("hello")
 		deadline := time.Now().Add(time.Second)
 		for time.Now().Before(deadline) {
-			if v, ok := res.PeekData(); ok && v == want {
+			if v, ok := act.Data(rx.Untracked()); ok && v == "saved:hello" {
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		v, ok := res.PeekData()
-		t.Fatalf("Resource timed out waiting for %q, got (%q, %v)", want, v, ok)
-	}
-
-	waitReady("a:1")
-	idSig.Set("b")
-	waitReady("b:2")
-
-	// Invalidate triggers refetch on mounted Resource
-	q.Invalidate(ctx)
-	waitReady("b:3")
-
-	act := a.Bind(ctx)
-	act.Submit("hello")
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if v, ok := act.Data(rx.Untracked()); ok && v == "saved:hello" {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("Action.Bind did not resolve")
+		t.Fatal("Action.Bind did not resolve")
+	})
 }
 
 func TestWithRetry(t *testing.T) {

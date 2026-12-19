@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -14,66 +15,65 @@ import (
 )
 
 func TestPrefetchOnViewportTriggersPrefetchOnMount(t *testing.T) {
-	mux := router.New()
-	var prefetched atomic.Int32
-	mux.Handle("/reports", func(_ context.Context, _ *router.Context) h.Node {
-		return h.Div(h.T("Reports"))
-	}, router.WithPrefetch(func(_ context.Context, _ *router.Context) error {
-		prefetched.Add(1)
-		return nil
-	}))
+	synctest.Test(t, func(t *testing.T) {
+		mux := router.New()
+		var prefetched atomic.Int32
+		mux.Handle("/reports", func(_ context.Context, _ *router.Context) h.Node {
+			return h.Div(h.T("Reports"))
+		}, router.WithPrefetch(func(_ context.Context, _ *router.Context) error {
+			prefetched.Add(1)
+			return nil
+		}))
 
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
-	rc := router.NewContext(mux, router.Location{Path: "/"})
-	ctx = router.WithContext(ctx, rc)
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
+		rc := router.NewContext(mux, router.Location{Path: "/"})
+		ctx = router.WithContext(ctx, rc)
 
-	link := router.Link("/reports", router.PrefetchOnViewport(ctx, "/reports"), h.T("Reports"))
-	cond, ok := link.(*view.CondNode)
-	if !ok {
-		t.Fatalf("expected *view.CondNode from router.Link, got %T", link)
-	}
-	el, ok := cond.Then(ctx).(*view.ElementNode)
-	if !ok {
-		t.Fatalf("expected *view.ElementNode, got %T", cond.Then(ctx))
-	}
+		link := router.Link("/reports", router.PrefetchOnViewport(ctx, "/reports"), h.T("Reports"))
+		cond, ok := link.(*view.CondNode)
+		if !ok {
+			t.Fatalf("expected *view.CondNode from router.Link, got %T", link)
+		}
+		el, ok := cond.Then(ctx).(*view.ElementNode)
+		if !ok {
+			t.Fatalf("expected *view.ElementNode, got %T", cond.Then(ctx))
+		}
 
-	var mountHooks []view.MountHook
-	var collect func(items []view.Item)
-	collect = func(items []view.Item) {
-		for _, it := range items {
-			switch v := it.(type) {
-			case view.ItemGroup:
-				collect(v.Items)
-			case view.MountHook:
-				mountHooks = append(mountHooks, v)
+		var mountHooks []view.MountHook
+		var collect func(items []view.Item)
+		collect = func(items []view.Item) {
+			for _, it := range items {
+				switch v := it.(type) {
+				case view.ItemGroup:
+					collect(v.Items)
+				case view.MountHook:
+					mountHooks = append(mountHooks, v)
+				}
 			}
 		}
-	}
-	collect(el.Items)
-	if len(mountHooks) == 0 {
-		t.Fatalf("expected PrefetchOnViewport to attach a view.MountHook")
-	}
-	for _, mh := range mountHooks {
-		mh.Fn(ctx, nil)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for prefetched.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if got := prefetched.Load(); got != 1 {
-		t.Fatalf("expected prefetch hook to run once on mount, got %d", got)
-	}
+		collect(el.Items)
+		if len(mountHooks) == 0 {
+			t.Fatalf("expected PrefetchOnViewport to attach a view.MountHook")
+		}
+		for _, mh := range mountHooks {
+			mh.Fn(ctx, nil)
+		}
+		synctest.Wait()
+		if got := prefetched.Load(); got != 1 {
+			t.Fatalf("expected prefetch hook to run once on mount, got %d", got)
+		}
 
-	// Empty and external URLs should be safe no-ops when passed to h.A / router.Link.
-	emptyLink := router.Link("/", router.PrefetchOnViewport(ctx, ""), h.T("Empty"))
-	if emptyLink == nil {
-		t.Fatalf("expected valid node for empty PrefetchOnViewport")
-	}
-	extLink := router.Link("https://example.com", router.PrefetchOnViewport(ctx, "https://example.com"), h.T("Ext"))
-	if extLink == nil {
-		t.Fatalf("expected valid node for external PrefetchOnViewport")
-	}
+		// Empty and external URLs should be safe no-ops when passed to h.A / router.Link.
+		emptyLink := router.Link("/", router.PrefetchOnViewport(ctx, ""), h.T("Empty"))
+		if emptyLink == nil {
+			t.Fatalf("expected valid node for empty PrefetchOnViewport")
+		}
+		extLink := router.Link("https://example.com", router.PrefetchOnViewport(ctx, "https://example.com"), h.T("Ext"))
+		if extLink == nil {
+			t.Fatalf("expected valid node for external PrefetchOnViewport")
+		}
+	})
 }
 
 func TestWithAppShellWrapsRouteAndSlots(t *testing.T) {

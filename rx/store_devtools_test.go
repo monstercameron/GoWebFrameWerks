@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
@@ -241,39 +242,41 @@ func TestStoreDebugRingCapAndEviction(t *testing.T) {
 }
 
 func TestStoreDebugRenameAndContextCancel(t *testing.T) {
-	if !devhook.Enabled {
-		t.Skip("fwdev only")
-	}
-	t.Cleanup(devhook.ResetStoreTimelines)
-	devhook.ResetStoreTimelines()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	s := rx.NewStore(1).SetDebugName(ctx, "oldName")
-	s.SetDebugName(ctx, "newName")
-
-	tls := devhook.StoreTimelines()
-	if len(tls) != 1 || tls[0].Name != "newName" {
-		t.Fatalf("after rename, StoreTimelines() = %+v, want single store \"newName\"", tls)
-	}
-
-	cancel()
-	deadline := time.Now().Add(2 * time.Second)
-	for len(devhook.StoreTimelines()) != 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if got := devhook.StoreTimelines(); len(got) != 0 {
-		t.Fatalf("after context cancel, StoreTimelines() = %+v, want empty", got)
-	}
-
-	rootCtx, owner := rx.NewRootContext(context.Background())
-	s2 := rx.NewStore("a").SetDebugName(rootCtx, "scoped")
-	s2.Set("b")
-	owner.Dispose()
-	for _, tl := range devhook.StoreTimelines() {
-		if tl.Name == "scoped" {
-			t.Fatal("scoped store still registered after owner.Dispose()")
+	synctest.Test(t, func(t *testing.T) {
+		if !devhook.Enabled {
+			t.Skip("fwdev only")
 		}
-	}
+		t.Cleanup(devhook.ResetStoreTimelines)
+		devhook.ResetStoreTimelines()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		s := rx.NewStore(1).SetDebugName(ctx, "oldName")
+		s.SetDebugName(ctx, "newName")
+
+		tls := devhook.StoreTimelines()
+		if len(tls) != 1 || tls[0].Name != "newName" {
+			t.Fatalf("after rename, StoreTimelines() = %+v, want single store \"newName\"", tls)
+		}
+
+		cancel()
+		deadline := time.Now().Add(2 * time.Second)
+		for len(devhook.StoreTimelines()) != 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		if got := devhook.StoreTimelines(); len(got) != 0 {
+			t.Fatalf("after context cancel, StoreTimelines() = %+v, want empty", got)
+		}
+
+		rootCtx, owner := rx.NewRootContext(context.Background())
+		s2 := rx.NewStore("a").SetDebugName(rootCtx, "scoped")
+		s2.Set("b")
+		owner.Dispose()
+		for _, tl := range devhook.StoreTimelines() {
+			if tl.Name == "scoped" {
+				t.Fatal("scoped store still registered after owner.Dispose()")
+			}
+		}
+	})
 }
 
 func TestStoreDebugConcurrentAccess(t *testing.T) {

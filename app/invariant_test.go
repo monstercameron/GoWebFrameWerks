@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -117,40 +118,42 @@ func TestInvariantOwnerDisposalCleanup(t *testing.T) {
 }
 
 func TestInvariantContextCancelAndIdempotentUnregister(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
 
-	calls := 0
-	unreg := Invariant(ctx, "ctx-inv", func() error {
-		calls++
-		return errors.New("ctx failed")
-	})
+		calls := 0
+		unreg := Invariant(ctx, "ctx-inv", func() error {
+			calls++
+			return errors.New("ctx failed")
+		})
 
-	if got := CheckInvariants(); len(got) != 1 || calls != 1 {
-		t.Fatalf("expected 1 failure before cancel, got=%+v calls=%d", got, calls)
-	}
-
-	cancel()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if CheckInvariants() == nil {
-			break
+		if got := CheckInvariants(); len(got) != 1 || calls != 1 {
+			t.Fatalf("expected 1 failure before cancel, got=%+v calls=%d", got, calls)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := CheckInvariants(); got != nil {
-		t.Fatalf("expected invariant to unregister after ctx cancel, got %+v", got)
-	}
 
-	// Idempotent unregister calls must never panic.
-	unreg()
-	unreg()
+		cancel()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if CheckInvariants() == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := CheckInvariants(); got != nil {
+			t.Fatalf("expected invariant to unregister after ctx cancel, got %+v", got)
+		}
 
-	// Pre-cancelled context and nil check are safe no-ops.
-	Invariant(ctx, "already-cancelled", func() error { return errors.New("nope") })()
-	Invariant(context.Background(), "nil-check", nil)()
-	if got := CheckInvariants(); got != nil {
-		t.Fatalf("expected nil after no-op registrations, got %+v", got)
-	}
+		// Idempotent unregister calls must never panic.
+		unreg()
+		unreg()
+
+		// Pre-cancelled context and nil check are safe no-ops.
+		Invariant(ctx, "already-cancelled", func() error { return errors.New("nope") })()
+		Invariant(context.Background(), "nil-check", nil)()
+		if got := CheckInvariants(); got != nil {
+			t.Fatalf("expected nil after no-op registrations, got %+v", got)
+		}
+	})
 }
 
 func TestInvariantReentrantAndConcurrentSafety(t *testing.T) {

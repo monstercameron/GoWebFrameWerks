@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -230,45 +231,47 @@ func TestBindValueModifiers(t *testing.T) {
 }
 
 func TestBindValueDebounceAndCleanup(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	sig := rx.New("")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		sig := rx.New("")
 
-	items := extractItems(h.BindValueWith(sig, h.Trim(), h.DebounceBind(30*time.Millisecond)))
-	var bv *view.BindValueItem
-	var mh *view.MountHook
-	for _, it := range items {
-		switch v := it.(type) {
-		case view.BindValueItem:
-			cp := v
-			bv = &cp
-		case view.MountHook:
-			cp := v
-			mh = &cp
+		items := extractItems(h.BindValueWith(sig, h.Trim(), h.DebounceBind(30*time.Millisecond)))
+		var bv *view.BindValueItem
+		var mh *view.MountHook
+		for _, it := range items {
+			switch v := it.(type) {
+			case view.BindValueItem:
+				cp := v
+				bv = &cp
+			case view.MountHook:
+				cp := v
+				mh = &cp
+			}
 		}
-	}
-	if bv == nil || mh == nil {
-		t.Fatal("DebounceBind missing BindValueItem or MountHook")
-	}
+		if bv == nil || mh == nil {
+			t.Fatal("DebounceBind missing BindValueItem or MountHook")
+		}
 
-	mh.Fn(ctx, &testElHandle{})
-	bv.Write("  first ")
-	bv.Write("  second  ")
-	if sig.Peek() != "" {
-		t.Fatalf("debounced write fired immediately: %q", sig.Peek())
-	}
+		mh.Fn(ctx, &testElHandle{})
+		bv.Write("  first ")
+		bv.Write("  second  ")
+		if sig.Peek() != "" {
+			t.Fatalf("debounced write fired immediately: %q", sig.Peek())
+		}
 
-	time.Sleep(80 * time.Millisecond)
-	if sig.Peek() != "second" {
-		t.Fatalf("debounced write got %q, want second", sig.Peek())
-	}
+		time.Sleep(80 * time.Millisecond)
+		if sig.Peek() != "second" {
+			t.Fatalf("debounced write got %q, want second", sig.Peek())
+		}
 
-	// Dispose before timer fires must cancel pending write.
-	bv.Write("  cancelled  ")
-	owner.Dispose()
-	time.Sleep(80 * time.Millisecond)
-	if sig.Peek() != "second" {
-		t.Fatalf("disposed debounced write leaked: %q", sig.Peek())
-	}
+		// Dispose before timer fires must cancel pending write.
+		bv.Write("  cancelled  ")
+		owner.Dispose()
+		time.Sleep(80 * time.Millisecond)
+		if sig.Peek() != "second" {
+			t.Fatalf("disposed debounced write leaked: %q", sig.Peek())
+		}
+	})
 }
 
 func TestBindNumberWithModifiers(t *testing.T) {

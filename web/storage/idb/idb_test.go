@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -1236,172 +1237,174 @@ func TestRecordCodecRoundTripAndEdgeCases(t *testing.T) {
 }
 
 func TestWriteQueueEnqueueDoneAndNewAction(t *testing.T) {
-	ctx, owner := rx.NewRootContext(WithManager(context.Background(), NewMemoryManager()))
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(WithManager(context.Background(), NewMemoryManager()))
+		defer owner.Dispose()
 
-	db, _, err := OpenWithFallback(ctx, "queue_action_db", OpenOpts{
-		Migrations: []Migration{
-			{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "kv"}) }},
-		},
-	})
-	if err != nil {
-		t.Fatalf("OpenWithFallback error: %v", err)
-	}
-	defer db.Close()
-
-	q := NewWriteQueue(ctx)
-
-	// 1. EnqueueDone FIFO + nil onDone + error propagation.
-	var mu sync.Mutex
-	var events []string
-	done1 := make(chan error, 1)
-	done2 := make(chan error, 1)
-	sentinel := errors.New("boom-op")
-
-	q.EnqueueDone(func(wctx context.Context) error {
-		if err := Put(wctx, db, "kv", "k1", "v1"); err != nil {
-			return err
+		db, _, err := OpenWithFallback(ctx, "queue_action_db", OpenOpts{
+			Migrations: []Migration{
+				{Version: 1, Up: func(u *Upgrader) error { return u.CreateStore(StoreSchema{Name: "kv"}) }},
+			},
+		})
+		if err != nil {
+			t.Fatalf("OpenWithFallback error: %v", err)
 		}
-		mu.Lock()
-		events = append(events, "op1")
-		mu.Unlock()
-		return nil
-	}, func(err error) {
-		mu.Lock()
-		events = append(events, "done1")
-		mu.Unlock()
-		done1 <- err
-	})
+		defer db.Close()
 
-	q.EnqueueDone(func(_ context.Context) error {
-		mu.Lock()
-		events = append(events, "op-nil-cb")
-		mu.Unlock()
-		return nil
-	}, nil)
+		q := NewWriteQueue(ctx)
 
-	q.EnqueueDone(func(_ context.Context) error {
-		mu.Lock()
-		events = append(events, "op2")
-		mu.Unlock()
-		return sentinel
-	}, func(err error) {
-		mu.Lock()
-		events = append(events, "done2")
-		mu.Unlock()
-		done2 <- err
-	})
+		// 1. EnqueueDone FIFO + nil onDone + error propagation.
+		var mu sync.Mutex
+		var events []string
+		done1 := make(chan error, 1)
+		done2 := make(chan error, 1)
+		sentinel := errors.New("boom-op")
 
-	if err := <-done1; err != nil {
-		t.Fatalf("EnqueueDone #1 err=%v, want nil", err)
-	}
-	if err := <-done2; !errors.Is(err, sentinel) {
-		t.Fatalf("EnqueueDone #2 err=%v, want %v", err, sentinel)
-	}
-	if err := q.Flush(ctx); err != nil {
-		t.Fatalf("Flush err=%v", err)
-	}
+		q.EnqueueDone(func(wctx context.Context) error {
+			if err := Put(wctx, db, "kv", "k1", "v1"); err != nil {
+				return err
+			}
+			mu.Lock()
+			events = append(events, "op1")
+			mu.Unlock()
+			return nil
+		}, func(err error) {
+			mu.Lock()
+			events = append(events, "done1")
+			mu.Unlock()
+			done1 <- err
+		})
 
-	mu.Lock()
-	gotEvents := append([]string(nil), events...)
-	mu.Unlock()
-	wantEvents := []string{"op1", "done1", "op-nil-cb", "op2", "done2"}
-	if len(gotEvents) != len(wantEvents) {
-		t.Fatalf("events=%v, want %v", gotEvents, wantEvents)
-	}
-	for i := range wantEvents {
-		if gotEvents[i] != wantEvents[i] {
-			t.Fatalf("events[%d]=%q, want %q (all=%v)", i, gotEvents[i], wantEvents[i], gotEvents)
+		q.EnqueueDone(func(_ context.Context) error {
+			mu.Lock()
+			events = append(events, "op-nil-cb")
+			mu.Unlock()
+			return nil
+		}, nil)
+
+		q.EnqueueDone(func(_ context.Context) error {
+			mu.Lock()
+			events = append(events, "op2")
+			mu.Unlock()
+			return sentinel
+		}, func(err error) {
+			mu.Lock()
+			events = append(events, "done2")
+			mu.Unlock()
+			done2 <- err
+		})
+
+		if err := <-done1; err != nil {
+			t.Fatalf("EnqueueDone #1 err=%v, want nil", err)
 		}
-	}
-
-	// 2. idb.NewAction serialized through WriteQueue.
-	var actionOrder []string
-	var actionMu sync.Mutex
-	saveAct := NewAction[string, string](ctx, q, func(wctx context.Context, val string) (string, error) {
-		if val == "fail" {
-			return "", sentinel
+		if err := <-done2; !errors.Is(err, sentinel) {
+			t.Fatalf("EnqueueDone #2 err=%v, want %v", err, sentinel)
 		}
-		if err := Put(wctx, db, "kv", "latest", val); err != nil {
-			return "", err
+		if err := q.Flush(ctx); err != nil {
+			t.Fatalf("Flush err=%v", err)
+		}
+
+		mu.Lock()
+		gotEvents := append([]string(nil), events...)
+		mu.Unlock()
+		wantEvents := []string{"op1", "done1", "op-nil-cb", "op2", "done2"}
+		if len(gotEvents) != len(wantEvents) {
+			t.Fatalf("events=%v, want %v", gotEvents, wantEvents)
+		}
+		for i := range wantEvents {
+			if gotEvents[i] != wantEvents[i] {
+				t.Fatalf("events[%d]=%q, want %q (all=%v)", i, gotEvents[i], wantEvents[i], gotEvents)
+			}
+		}
+
+		// 2. idb.NewAction serialized through WriteQueue.
+		var actionOrder []string
+		var actionMu sync.Mutex
+		saveAct := NewAction[string, string](ctx, q, func(wctx context.Context, val string) (string, error) {
+			if val == "fail" {
+				return "", sentinel
+			}
+			if err := Put(wctx, db, "kv", "latest", val); err != nil {
+				return "", err
+			}
+			actionMu.Lock()
+			actionOrder = append(actionOrder, val)
+			actionMu.Unlock()
+			return "saved:" + val, nil
+		})
+
+		saveAct.Submit("first")
+		saveAct.Submit("second")
+
+		waitActionIdle := func(act *rx.Action[string, string]) {
+			t.Helper()
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if !act.IsPending(rx.Untracked()) {
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			t.Fatal("action did not become idle in time")
+		}
+
+		waitActionIdle(saveAct)
+		if v, ok := saveAct.Data(rx.Untracked()); !ok || v != "saved:second" {
+			t.Fatalf("saveAct.Value got (%q, %v), want (%q, true)", v, ok, "saved:second")
+		}
+		if err := saveAct.Err(rx.Untracked()); err != nil {
+			t.Fatalf("saveAct.Err got %v, want nil", err)
 		}
 		actionMu.Lock()
-		actionOrder = append(actionOrder, val)
+		gotActionOrder := append([]string(nil), actionOrder...)
 		actionMu.Unlock()
-		return "saved:" + val, nil
-	})
-
-	saveAct.Submit("first")
-	saveAct.Submit("second")
-
-	waitActionIdle := func(act *rx.Action[string, string]) {
-		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if !act.IsPending(rx.Untracked()) {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
+		if len(gotActionOrder) != 2 || gotActionOrder[0] != "first" || gotActionOrder[1] != "second" {
+			t.Fatalf("actionOrder=%v, want [first second]", gotActionOrder)
 		}
-		t.Fatal("action did not become idle in time")
-	}
 
-	waitActionIdle(saveAct)
-	if v, ok := saveAct.Data(rx.Untracked()); !ok || v != "saved:second" {
-		t.Fatalf("saveAct.Value got (%q, %v), want (%q, true)", v, ok, "saved:second")
-	}
-	if err := saveAct.Err(rx.Untracked()); err != nil {
-		t.Fatalf("saveAct.Err got %v, want nil", err)
-	}
-	actionMu.Lock()
-	gotActionOrder := append([]string(nil), actionOrder...)
-	actionMu.Unlock()
-	if len(gotActionOrder) != 2 || gotActionOrder[0] != "first" || gotActionOrder[1] != "second" {
-		t.Fatalf("actionOrder=%v, want [first second]", gotActionOrder)
-	}
+		// Action error propagation.
+		saveAct.Submit("fail")
+		waitActionIdle(saveAct)
+		if err := saveAct.Err(rx.Untracked()); !errors.Is(err, sentinel) {
+			t.Fatalf("saveAct.Err after fail got %v, want %v", err, sentinel)
+		}
 
-	// Action error propagation.
-	saveAct.Submit("fail")
-	waitActionIdle(saveAct)
-	if err := saveAct.Err(rx.Untracked()); !errors.Is(err, sentinel) {
-		t.Fatalf("saveAct.Err after fail got %v, want %v", err, sentinel)
-	}
+		// Direct NewAction with queue == nil.
+		directAct := NewAction[string, string](ctx, nil, func(_ context.Context, in string) (string, error) {
+			return "direct:" + in, nil
+		})
+		directAct.Submit("ok")
+		waitActionIdle(directAct)
+		if v, ok := directAct.Data(rx.Untracked()); !ok || v != "direct:ok" {
+			t.Fatalf("directAct.Value got (%q, %v), want (%q, true)", v, ok, "direct:ok")
+		}
 
-	// Direct NewAction with queue == nil.
-	directAct := NewAction[string, string](ctx, nil, func(_ context.Context, in string) (string, error) {
-		return "direct:" + in, nil
+		// 3. Closed queue delivers ErrClosed to EnqueueDone and NewAction without hanging.
+		q.Close()
+		var closedErr error
+		q.EnqueueDone(func(_ context.Context) error { return nil }, func(err error) {
+			closedErr = err
+		})
+		if !errors.Is(closedErr, ErrClosed) {
+			t.Fatalf("EnqueueDone on closed queue got %v, want ErrClosed", closedErr)
+		}
+
+		var nilQ *WriteQueue
+		var nilQErr error
+		nilQ.EnqueueDone(func(_ context.Context) error { return nil }, func(err error) {
+			nilQErr = err
+		})
+		if !errors.Is(nilQErr, ErrClosed) {
+			t.Fatalf("EnqueueDone on nil queue got %v, want ErrClosed", nilQErr)
+		}
+
+		closedAct := NewAction[string, string](ctx, q, func(_ context.Context, in string) (string, error) {
+			return in, nil
+		})
+		closedAct.Submit("after-close")
+		waitActionIdle(closedAct)
+		if err := closedAct.Err(rx.Untracked()); !errors.Is(err, ErrClosed) {
+			t.Fatalf("NewAction on closed queue Err got %v, want ErrClosed", err)
+		}
 	})
-	directAct.Submit("ok")
-	waitActionIdle(directAct)
-	if v, ok := directAct.Data(rx.Untracked()); !ok || v != "direct:ok" {
-		t.Fatalf("directAct.Value got (%q, %v), want (%q, true)", v, ok, "direct:ok")
-	}
-
-	// 3. Closed queue delivers ErrClosed to EnqueueDone and NewAction without hanging.
-	q.Close()
-	var closedErr error
-	q.EnqueueDone(func(_ context.Context) error { return nil }, func(err error) {
-		closedErr = err
-	})
-	if !errors.Is(closedErr, ErrClosed) {
-		t.Fatalf("EnqueueDone on closed queue got %v, want ErrClosed", closedErr)
-	}
-
-	var nilQ *WriteQueue
-	var nilQErr error
-	nilQ.EnqueueDone(func(_ context.Context) error { return nil }, func(err error) {
-		nilQErr = err
-	})
-	if !errors.Is(nilQErr, ErrClosed) {
-		t.Fatalf("EnqueueDone on nil queue got %v, want ErrClosed", nilQErr)
-	}
-
-	closedAct := NewAction[string, string](ctx, q, func(_ context.Context, in string) (string, error) {
-		return in, nil
-	})
-	closedAct.Submit("after-close")
-	waitActionIdle(closedAct)
-	if err := closedAct.Err(rx.Untracked()); !errors.Is(err, ErrClosed) {
-		t.Fatalf("NewAction on closed queue Err got %v, want ErrClosed", err)
-	}
 }

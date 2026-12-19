@@ -22,32 +22,76 @@ func When(cond rx.Getter[bool], rules ...css.Rule) h.Item {
 }
 
 // Responsive media-query wrappers matching standard Tailwind breakpoints.
-func Sm(rules ...css.Rule) css.Rule  { return css.Media("(min-width: 640px)", rules...) }
-func Md(rules ...css.Rule) css.Rule  { return css.Media("(min-width: 768px)", rules...) }
-func Lg(rules ...css.Rule) css.Rule  { return css.Media("(min-width: 1024px)", rules...) }
-func Xl(rules ...css.Rule) css.Rule  { return css.Media("(min-width: 1280px)", rules...) }
+
+// Sm applies rules at the Tailwind sm breakpoint (min-width 640px).
+func Sm(rules ...css.Rule) css.Rule { return css.Media("(min-width: 640px)", rules...) }
+
+// Md applies rules at the Tailwind md breakpoint (min-width 768px).
+func Md(rules ...css.Rule) css.Rule { return css.Media("(min-width: 768px)", rules...) }
+
+// Lg applies rules at the Tailwind lg breakpoint (min-width 1024px).
+func Lg(rules ...css.Rule) css.Rule { return css.Media("(min-width: 1024px)", rules...) }
+
+// Xl applies rules at the Tailwind xl breakpoint (min-width 1280px).
+func Xl(rules ...css.Rule) css.Rule { return css.Media("(min-width: 1280px)", rules...) }
+
+// Xl2 applies rules at the Tailwind 2xl breakpoint (min-width 1536px).
 func Xl2(rules ...css.Rule) css.Rule { return css.Media("(min-width: 1536px)", rules...) }
 
 // Pseudo-class and color-scheme variant wrappers re-exported from package css.
-func Hover(rules ...css.Rule) css.Rule        { return css.Hover(rules...) }
-func Focus(rules ...css.Rule) css.Rule        { return css.Focus(rules...) }
+
+// Hover applies rules while the element is hovered.
+func Hover(rules ...css.Rule) css.Rule { return css.Hover(rules...) }
+
+// Focus applies rules while the element is focused.
+func Focus(rules ...css.Rule) css.Rule { return css.Focus(rules...) }
+
+// FocusVisible applies rules while the element has keyboard focus-visible.
 func FocusVisible(rules ...css.Rule) css.Rule { return css.FocusVisible(rules...) }
-func Active(rules ...css.Rule) css.Rule       { return css.Active(rules...) }
-func Disabled(rules ...css.Rule) css.Rule     { return css.Disabled(rules...) }
-func Dark(rules ...css.Rule) css.Rule         { return css.Dark(rules...) }
+
+// Active applies rules while the element is being activated.
+func Active(rules ...css.Rule) css.Rule { return css.Active(rules...) }
+
+// Disabled applies rules while the element is disabled.
+func Disabled(rules ...css.Rule) css.Rule { return css.Disabled(rules...) }
+
+// Dark applies rules under the dark color scheme.
+func Dark(rules ...css.Rule) css.Rule { return css.Dark(rules...) }
 
 // ARIA attribute state variant wrappers built on css.AttrSel.
+
+// AriaExpanded applies rules when aria-expanded is "true".
 func AriaExpanded(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-expanded="true"`, rules...) }
+
+// AriaSelected applies rules when aria-selected is "true".
 func AriaSelected(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-selected="true"`, rules...) }
+
+// AriaDisabled applies rules when aria-disabled is "true".
 func AriaDisabled(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-disabled="true"`, rules...) }
-func AriaChecked(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-checked="true"`, rules...) }
-func AriaCurrent(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-current="page"`, rules...) }
-func AriaPressed(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-pressed="true"`, rules...) }
-func AriaBusy(rules ...css.Rule) css.Rule     { return css.AttrSel(`aria-busy="true"`, rules...) }
-func AriaHidden(rules ...css.Rule) css.Rule   { return css.AttrSel(`aria-hidden="true"`, rules...) }
+
+// AriaChecked applies rules when aria-checked is "true".
+func AriaChecked(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-checked="true"`, rules...) }
+
+// AriaCurrent applies rules when aria-current is "page".
+func AriaCurrent(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-current="page"`, rules...) }
+
+// AriaPressed applies rules when aria-pressed is "true".
+func AriaPressed(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-pressed="true"`, rules...) }
+
+// AriaBusy applies rules when aria-busy is "true".
+func AriaBusy(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-busy="true"`, rules...) }
+
+// AriaHidden applies rules when aria-hidden is "true".
+func AriaHidden(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-hidden="true"`, rules...) }
+
+// AriaReadOnly applies rules when aria-readonly is "true".
 func AriaReadOnly(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-readonly="true"`, rules...) }
+
+// AriaRequired applies rules when aria-required is "true".
 func AriaRequired(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-required="true"`, rules...) }
-func AriaInvalid(rules ...css.Rule) css.Rule  { return css.AttrSel(`aria-invalid="true"`, rules...) }
+
+// AriaInvalid applies rules when aria-invalid is "true".
+func AriaInvalid(rules ...css.Rule) css.Rule { return css.AttrSel(`aria-invalid="true"`, rules...) }
 
 // Space converts Tailwind spacing units to a css.Length on the 0.25rem scale
 // (e.g. Space(0) == "0", Space(4) == "1rem", Space(0.5) == "0.125rem").
@@ -59,25 +103,61 @@ func Space(units float64) css.Length {
 }
 
 // Spacing & sizing rule constructors on the Tailwind 0.25rem scale.
-func P(n float64) css.Rule   { return css.Padding(Space(n)) }
-func Px(n float64) css.Rule  { return css.PaddingX(Space(n)) }
-func Py(n float64) css.Rule  { return css.PaddingY(Space(n)) }
-func Pt(n float64) css.Rule  { return css.PaddingTop(Space(n)) }
-func Pr(n float64) css.Rule  { return css.PaddingRight(Space(n)) }
-func Pb(n float64) css.Rule  { return css.PaddingBottom(Space(n)) }
-func Pl(n float64) css.Rule  { return css.PaddingLeft(Space(n)) }
-func M(n float64) css.Rule   { return css.Margin(Space(n)) }
-func Mx(n float64) css.Rule  { return css.MarginX(Space(n)) }
-func My(n float64) css.Rule  { return css.MarginY(Space(n)) }
-func Mt(n float64) css.Rule  { return css.RawDecl("margin-top", string(Space(n))) }
-func Mr(n float64) css.Rule  { return css.RawDecl("margin-right", string(Space(n))) }
-func Mb(n float64) css.Rule  { return css.RawDecl("margin-bottom", string(Space(n))) }
-func Ml(n float64) css.Rule  { return css.RawDecl("margin-left", string(Space(n))) }
+
+// P sets padding on all sides to n on the spacing scale.
+func P(n float64) css.Rule { return css.Padding(Space(n)) }
+
+// Px sets left and right padding to n on the spacing scale.
+func Px(n float64) css.Rule { return css.PaddingX(Space(n)) }
+
+// Py sets top and bottom padding to n on the spacing scale.
+func Py(n float64) css.Rule { return css.PaddingY(Space(n)) }
+
+// Pt sets top padding to n on the spacing scale.
+func Pt(n float64) css.Rule { return css.PaddingTop(Space(n)) }
+
+// Pr sets right padding to n on the spacing scale.
+func Pr(n float64) css.Rule { return css.PaddingRight(Space(n)) }
+
+// Pb sets bottom padding to n on the spacing scale.
+func Pb(n float64) css.Rule { return css.PaddingBottom(Space(n)) }
+
+// Pl sets left padding to n on the spacing scale.
+func Pl(n float64) css.Rule { return css.PaddingLeft(Space(n)) }
+
+// M sets margin on all sides to n on the spacing scale.
+func M(n float64) css.Rule { return css.Margin(Space(n)) }
+
+// Mx sets left and right margin to n on the spacing scale.
+func Mx(n float64) css.Rule { return css.MarginX(Space(n)) }
+
+// My sets top and bottom margin to n on the spacing scale.
+func My(n float64) css.Rule { return css.MarginY(Space(n)) }
+
+// Mt sets top margin to n on the spacing scale.
+func Mt(n float64) css.Rule { return css.RawDecl("margin-top", string(Space(n))) }
+
+// Mr sets right margin to n on the spacing scale.
+func Mr(n float64) css.Rule { return css.RawDecl("margin-right", string(Space(n))) }
+
+// Mb sets bottom margin to n on the spacing scale.
+func Mb(n float64) css.Rule { return css.RawDecl("margin-bottom", string(Space(n))) }
+
+// Ml sets left margin to n on the spacing scale.
+func Ml(n float64) css.Rule { return css.RawDecl("margin-left", string(Space(n))) }
+
+// Gap sets the gap between grid or flex items to n on the spacing scale.
 func Gap(n float64) css.Rule { return css.Gap(Space(n)) }
-func W(n float64) css.Rule   { return css.Width(Space(n)) }
-func H(n float64) css.Rule   { return css.Height(Space(n)) }
+
+// W sets width to n on the spacing scale.
+func W(n float64) css.Rule { return css.Width(Space(n)) }
+
+// H sets height to n on the spacing scale.
+func H(n float64) css.Rule { return css.Height(Space(n)) }
 
 // Grid & stacking constructors.
+
+// GridCols sets n equal grid columns; see css.GridCols.
 func GridCols(n int) css.Rule { return css.GridCols(n) }
 
 // ColSpan sets grid-column to "span N / span N". Values below 1 clamp to 1.
@@ -102,8 +182,13 @@ func resolveColorArg(color string) string {
 	return color
 }
 
-func Bg(color string) css.Rule          { return css.Bg(resolveColorArg(color)) }
-func TextColor(color string) css.Rule   { return css.Color(resolveColorArg(color)) }
+// Bg sets the background color from a palette name or CSS color.
+func Bg(color string) css.Rule { return css.Bg(resolveColorArg(color)) }
+
+// TextColor sets the text color from a palette name or CSS color.
+func TextColor(color string) css.Rule { return css.Color(resolveColorArg(color)) }
+
+// BorderColor sets the border color from a palette name or CSS color.
 func BorderColor(color string) css.Rule { return css.BorderColor(resolveColorArg(color)) }
 
 const (
@@ -137,9 +222,15 @@ func gradientToRule(col string) css.Rule {
 // (with optional "/N" opacity suffix, e.g. "blue-500/80") or any validated CSS
 // color string. Stops compose in any order via standard --tw-gradient-* custom
 // properties.
+
+// From sets the gradient start color from a palette name or CSS color.
 func From(color string) css.Rule { return gradientFromRule(resolveColorArg(color)) }
-func Via(color string) css.Rule  { return gradientViaRule(resolveColorArg(color)) }
-func To(color string) css.Rule   { return gradientToRule(resolveColorArg(color)) }
+
+// Via sets the gradient middle color from a palette name or CSS color.
+func Via(color string) css.Rule { return gradientViaRule(resolveColorArg(color)) }
+
+// To sets the gradient end color from a palette name or CSS color.
+func To(color string) css.Rule { return gradientToRule(resolveColorArg(color)) }
 
 // Opacity sets CSS opacity from an integer percentage in [0, 100].
 func Opacity(pct int) css.Rule {

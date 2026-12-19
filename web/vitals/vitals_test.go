@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -362,34 +363,36 @@ func TestObserveWithReporterDeltaAndCleanup(t *testing.T) {
 	})
 
 	t.Run("context cancellation cleans up observer", func(t *testing.T) {
-		rep := NewReporter()
-		ctx, cancel := context.WithCancel(WithReporter(context.Background(), rep))
+		synctest.Test(t, func(t *testing.T) {
+			rep := NewReporter()
+			ctx, cancel := context.WithCancel(WithReporter(context.Background(), rep))
 
-		count := 0
-		Observe(ctx, func(Metric) { count++ })
+			count := 0
+			Observe(ctx, func(Metric) { count++ })
 
-		rep.Emit(Metric{Name: MetricFCP, Value: 500})
-		if count != 1 {
-			t.Fatalf("count = %d, want 1", count)
-		}
-
-		cancel()
-		// Wait briefly for context.AfterFunc callback to finish unregistering.
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
-			before := count
-			rep.Emit(Metric{Name: MetricFCP, Value: 600})
-			if count == before {
-				break
+			rep.Emit(Metric{Name: MetricFCP, Value: 500})
+			if count != 1 {
+				t.Fatalf("count = %d, want 1", count)
 			}
-			time.Sleep(time.Millisecond)
-		}
 
-		before := count
-		rep.Emit(Metric{Name: MetricFCP, Value: 700})
-		if count != before {
-			t.Fatal("observer still received metrics after context cancellation")
-		}
+			cancel()
+			// Wait briefly for context.AfterFunc callback to finish unregistering.
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				before := count
+				rep.Emit(Metric{Name: MetricFCP, Value: 600})
+				if count == before {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+
+			before := count
+			rep.Emit(Metric{Name: MetricFCP, Value: 700})
+			if count != before {
+				t.Fatal("observer still received metrics after context cancellation")
+			}
+		})
 	})
 
 	t.Run("rx.Owner disposal cleans up observer synchronously", func(t *testing.T) {

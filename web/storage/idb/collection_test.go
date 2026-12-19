@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -387,30 +388,32 @@ func TestCollectionSharedQueueUnsortedAndErrors(t *testing.T) {
 }
 
 func TestCollectionNoGoroutineLeakOnDispose(t *testing.T) {
-	before := runtime.NumGoroutine()
-	mgr := NewMemoryManager()
-	for i := 0; i < 10; i++ {
-		ctx, owner := rx.NewRootContext(WithManager(context.Background(), mgr))
-		db := openNoteTestDB(t, ctx, "leak_db_"+strconv.Itoa(i))
-		col := NewCollection(ctx, db, CollectionOptions[string]{
-			Store:   "notes",
-			Key:     func(s string) string { return s },
-			Channel: "leak-ch-" + strconv.Itoa(i),
-		})
-		col.Put("a")
-		_ = col.Flush(ctx)
-		owner.Dispose()
-	}
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		runtime.GC()
-		if runtime.NumGoroutine() <= before+2 {
-			return
+	synctest.Test(t, func(t *testing.T) {
+		before := runtime.NumGoroutine()
+		mgr := NewMemoryManager()
+		for i := 0; i < 10; i++ {
+			ctx, owner := rx.NewRootContext(WithManager(context.Background(), mgr))
+			db := openNoteTestDB(t, ctx, "leak_db_"+strconv.Itoa(i))
+			col := NewCollection(ctx, db, CollectionOptions[string]{
+				Store:   "notes",
+				Key:     func(s string) string { return s },
+				Channel: "leak-ch-" + strconv.Itoa(i),
+			})
+			col.Put("a")
+			_ = col.Flush(ctx)
+			owner.Dispose()
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("goroutine count grew from %d to %d after disposing 10 collections", before, runtime.NumGoroutine())
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			runtime.GC()
+			if runtime.NumGoroutine() <= before+2 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("goroutine count grew from %d to %d after disposing 10 collections", before, runtime.NumGoroutine())
+	})
 }
 
 func TestCollectionFailedPutAndDeleteRollbackList(t *testing.T) {

@@ -309,35 +309,37 @@ func TestAsyncMemoErrorRecoveryAndPanicBoundary(t *testing.T) {
 }
 
 func TestAsyncMemoConcurrentStressRace(t *testing.T) {
-	ctx, root := rx.NewRootContext(context.Background())
-	defer root.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
 
-	src := rx.New(0)
-	am := rx.NewAsyncMemo(ctx, func(tr *rx.Track, asyncCtx context.Context) (int, error) {
-		v := src.Get(tr)
-		if asyncCtx.Err() != nil {
-			return 0, asyncCtx.Err()
-		}
-		return v * 10, nil
-	})
-
-	var wg sync.WaitGroup
-	for g := 0; g < 4; g++ {
-		wg.Add(1)
-		go func(base int) {
-			defer wg.Done()
-			for i := 1; i <= 50; i++ {
-				src.Set(base*100 + i)
-				_ = am.Peek()
-				_, _, _ = am.Result(rx.Untracked())
+		src := rx.New(0)
+		am := rx.NewAsyncMemo(ctx, func(tr *rx.Track, asyncCtx context.Context) (int, error) {
+			v := src.Get(tr)
+			if asyncCtx.Err() != nil {
+				return 0, asyncCtx.Err()
 			}
-		}(g)
-	}
-	wg.Wait()
+			return v * 10, nil
+		})
 
-	src.Set(999)
-	waitUntilSolid(t, 2*time.Second, func() bool {
-		return am.Peek() == 9990 && !am.IsLoading(rx.Untracked())
+		var wg sync.WaitGroup
+		for g := 0; g < 4; g++ {
+			wg.Add(1)
+			go func(base int) {
+				defer wg.Done()
+				for i := 1; i <= 50; i++ {
+					src.Set(base*100 + i)
+					_ = am.Peek()
+					_, _, _ = am.Result(rx.Untracked())
+				}
+			}(g)
+		}
+		wg.Wait()
+
+		src.Set(999)
+		waitUntilSolid(t, 2*time.Second, func() bool {
+			return am.Peek() == 9990 && !am.IsLoading(rx.Untracked())
+		})
 	})
 }
 

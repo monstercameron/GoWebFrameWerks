@@ -914,27 +914,29 @@ func TestDerivedListWithStateAndDynamicNoSort(t *testing.T) {
 }
 
 func TestDerivedListAndTimersNoExtraGoroutines(t *testing.T) {
-	// Not parallel to keep goroutine count checks stable.
-	runtime.GC()
-	time.Sleep(10 * time.Millisecond)
-	runtime.Gosched()
-	baseline := runtime.NumGoroutine()
+	synctest.Test(t, func(t *testing.T) {
+		// Not parallel to keep goroutine count checks stable.
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+		runtime.Gosched()
+		baseline := runtime.NumGoroutine()
 
-	ctx, owner := rx.NewRootContext(context.Background())
-	src := rx.NewKeyedList([]derivedRow{{ID: 1, Score: 10}}, func(r derivedRow) int { return r.ID })
+		ctx, owner := rx.NewRootContext(context.Background())
+		src := rx.NewKeyedList([]derivedRow{{ID: 1, Score: 10}}, func(r derivedRow) int { return r.ID })
 
-	for range 20 {
-		_ = rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
-			Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
-		})
-		_ = rx.NewDebouncer(ctx, time.Second, func() {})
-		_ = rx.After(ctx, time.Hour, func() {})
-	}
+		for range 20 {
+			_ = rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+				Compare: func(a, b derivedRow) int { return cmp.Compare(a.Score, b.Score) },
+			})
+			_ = rx.NewDebouncer(ctx, time.Second, func() {})
+			_ = rx.After(ctx, time.Hour, func() {})
+		}
 
-	runtime.Gosched()
-	if got := runtime.NumGoroutine(); got > baseline+2 {
+		runtime.Gosched()
+		if got := runtime.NumGoroutine(); got > baseline+2 {
+			owner.Dispose()
+			t.Fatalf("unexpected goroutines spawned for owner-managed DerivedList/timers: baseline=%d current=%d", baseline, got)
+		}
 		owner.Dispose()
-		t.Fatalf("unexpected goroutines spawned for owner-managed DerivedList/timers: baseline=%d current=%d", baseline, got)
-	}
-	owner.Dispose()
+	})
 }

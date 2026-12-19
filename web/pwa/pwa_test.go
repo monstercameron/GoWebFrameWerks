@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -642,40 +643,42 @@ func TestNewMutationQueueOwnerlessAndLeaderClose(t *testing.T) {
 	})
 
 	t.Run("ownerless_cancel_ctx_cleans_up_bc_listener", func(t *testing.T) {
-		ctrl := NewController()
-		st := storage.NewMemoryStorage()
-		baseCtx := storage.WithStorage(WithController(context.Background(), ctrl), st)
-		ctx, cancel := context.WithCancel(baseCtx)
+		synctest.Test(t, func(t *testing.T) {
+			ctrl := NewController()
+			st := storage.NewMemoryStorage()
+			baseCtx := storage.WithStorage(WithController(context.Background(), ctrl), st)
+			ctx, cancel := context.WithCancel(baseCtx)
 
-		q, err := NewMutationQueue(ctx, MutationQueueOpts[string]{
-			Name: "ownerless_cancel",
-			Send: func(_ context.Context, _ QueuedMutation[string]) MutationSendResult {
-				return MutationSendResult{Status: 200}
-			},
-		})
-		if err != nil {
-			t.Fatalf("NewMutationQueue error: %v", err)
-		}
-
-		ctrl.mu.Lock()
-		before := len(ctrl.bcListeners[q.lockName])
-		ctrl.mu.Unlock()
-		if before != 1 {
-			t.Fatalf("bcListeners count before cancel got %d, want 1", before)
-		}
-
-		cancel()
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
-			ctrl.mu.Lock()
-			n := len(ctrl.bcListeners[q.lockName])
-			ctrl.mu.Unlock()
-			if n == 0 {
-				return
+			q, err := NewMutationQueue(ctx, MutationQueueOpts[string]{
+				Name: "ownerless_cancel",
+				Send: func(_ context.Context, _ QueuedMutation[string]) MutationSendResult {
+					return MutationSendResult{Status: 200}
+				},
+			})
+			if err != nil {
+				t.Fatalf("NewMutationQueue error: %v", err)
 			}
-			time.Sleep(2 * time.Millisecond)
-		}
-		t.Fatal("expected bcListeners to be cleaned up after ctx cancel")
+
+			ctrl.mu.Lock()
+			before := len(ctrl.bcListeners[q.lockName])
+			ctrl.mu.Unlock()
+			if before != 1 {
+				t.Fatalf("bcListeners count before cancel got %d, want 1", before)
+			}
+
+			cancel()
+			deadline := time.Now().Add(time.Second)
+			for time.Now().Before(deadline) {
+				ctrl.mu.Lock()
+				n := len(ctrl.bcListeners[q.lockName])
+				ctrl.mu.Unlock()
+				if n == 0 {
+					return
+				}
+				time.Sleep(2 * time.Millisecond)
+			}
+			t.Fatal("expected bcListeners to be cleaned up after ctx cancel")
+		})
 	})
 
 	t.Run("native_leader_close_removes_only_own_listener", func(t *testing.T) {

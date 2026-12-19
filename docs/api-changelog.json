@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.15",
+  "currentVersion": "1.6.16",
   "versions": [
     {
       "version": "1.0.0",
@@ -3738,6 +3738,16 @@
       "version": "1.6.15",
       "date": "2026-12-19",
       "summary": "rpc: idempotent duplicates wait for the in-flight call; batches refuse stream and upload items; new codes FW-DB-INVALID-ARG and FW-COLUMN-CAPACITY. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.16",
+      "date": "2026-12-19",
+      "summary": "Tests on the synctest fake clock; GoDoc for errcode, css and css/tw. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -298,87 +299,89 @@ func TestOptimisticActionCommitAndRollback(t *testing.T) {
 // ============================================================================
 
 func TestTaggedQueryCacheInvalidation(t *testing.T) {
-	reg := NewRegistry()
-	getUser := Query[string, string](reg, "users.get", WithStaleTime(time.Minute), WithTags("users", "profile"))
-	listUsers := Query[string, string](reg, "users.list", WithStaleTime(time.Minute), WithTags("users"))
-	listPosts := Query[string, string](reg, "posts.list", WithStaleTime(time.Minute), WithTags("posts"))
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry()
+		getUser := Query[string, string](reg, "users.get", WithStaleTime(time.Minute), WithTags("users", "profile"))
+		listUsers := Query[string, string](reg, "users.list", WithStaleTime(time.Minute), WithTags("users"))
+		listPosts := Query[string, string](reg, "posts.list", WithStaleTime(time.Minute), WithTags("posts"))
 
-	if got := getUser.Tags(); len(got) != 2 || got[0] != "users" || got[1] != "profile" {
-		t.Fatalf("getUser.Tags() = %v", got)
-	}
+		if got := getUser.Tags(); len(got) != 2 || got[0] != "users" || got[1] != "profile" {
+			t.Fatalf("getUser.Tags() = %v", got)
+		}
 
-	var calls sync.Map
-	bump := func(name string) int64 {
-		v, _ := calls.LoadOrStore(name, &atomic.Int64{})
-		return v.(*atomic.Int64).Add(1)
-	}
+		var calls sync.Map
+		bump := func(name string) int64 {
+			v, _ := calls.LoadOrStore(name, &atomic.Int64{})
+			return v.(*atomic.Int64).Add(1)
+		}
 
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
-	ctx = WithQueryCache(ctx)
-	ctx = WithTransport(ctx, func(_ context.Context, procName string, _ ProcedureKind, _ Codec, in any, outPtr any) error {
-		n := bump(procName)
-		*(outPtr.(*string)) = procName + ":" + in.(string) + "#" + string(rune('0'+n))
-		return nil
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
+		ctx = WithQueryCache(ctx)
+		ctx = WithTransport(ctx, func(_ context.Context, procName string, _ ProcedureKind, _ Codec, in any, outPtr any) error {
+			n := bump(procName)
+			*(outPtr.(*string)) = procName + ":" + in.(string) + "#" + string(rune('0'+n))
+			return nil
+		})
+
+		// Prime cache for all three queries.
+		v1, err := getUser.Call(ctx, "1")
+		if err != nil || v1 != "users.get:1#1" {
+			t.Fatalf("getUser initial = (%q, %v)", v1, err)
+		}
+		v2, err := listUsers.Call(ctx, "all")
+		if err != nil || v2 != "users.list:all#1" {
+			t.Fatalf("listUsers initial = (%q, %v)", v2, err)
+		}
+		v3, err := listPosts.Call(ctx, "all")
+		if err != nil || v3 != "posts.list:all#1" {
+			t.Fatalf("listPosts initial = (%q, %v)", v3, err)
+		}
+
+		// Confirm cache hits before invalidation.
+		if v, _ := getUser.Call(ctx, "1"); v != "users.get:1#1" {
+			t.Fatalf("expected cached getUser, got %q", v)
+		}
+
+		// Mount a reactive Resource for getUser and verify deduplicated refetch when both its tags are invalidated.
+		inSig := rx.New("1")
+		res := getUser.Resource(ctx, inSig.Get)
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if _, ok := res.PeekData(); ok {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+
+		beforeCalls := callsCount(&calls, "users.get")
+
+		// Package-level InvalidateTags with BOTH tags of getUser should refetch getUser only once,
+		// evict listUsers, and leave listPosts untouched.
+		InvalidateTags(ctx, "users", "profile")
+
+		deadline = time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if callsCount(&calls, "users.get") > beforeCalls {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		// Give a brief moment to ensure no duplicate refetch fires.
+		time.Sleep(20 * time.Millisecond)
+		if got := callsCount(&calls, "users.get") - beforeCalls; got != 1 {
+			t.Fatalf("expected exactly 1 deduplicated Resource refetch for getUser, got %d", got)
+		}
+
+		// listUsers was invalidated -> must hit transport again (#2).
+		if v, err := listUsers.Call(ctx, "all"); err != nil || v != "users.list:all#2" {
+			t.Fatalf("listUsers after tag invalidation = (%q, %v), want #2", v, err)
+		}
+		// listPosts has tag "posts" -> must STILL be cached (#1).
+		if v, err := listPosts.Call(ctx, "all"); err != nil || v != "posts.list:all#1" {
+			t.Fatalf("listPosts should stay cached, got (%q, %v)", v, err)
+		}
 	})
-
-	// Prime cache for all three queries.
-	v1, err := getUser.Call(ctx, "1")
-	if err != nil || v1 != "users.get:1#1" {
-		t.Fatalf("getUser initial = (%q, %v)", v1, err)
-	}
-	v2, err := listUsers.Call(ctx, "all")
-	if err != nil || v2 != "users.list:all#1" {
-		t.Fatalf("listUsers initial = (%q, %v)", v2, err)
-	}
-	v3, err := listPosts.Call(ctx, "all")
-	if err != nil || v3 != "posts.list:all#1" {
-		t.Fatalf("listPosts initial = (%q, %v)", v3, err)
-	}
-
-	// Confirm cache hits before invalidation.
-	if v, _ := getUser.Call(ctx, "1"); v != "users.get:1#1" {
-		t.Fatalf("expected cached getUser, got %q", v)
-	}
-
-	// Mount a reactive Resource for getUser and verify deduplicated refetch when both its tags are invalidated.
-	inSig := rx.New("1")
-	res := getUser.Resource(ctx, inSig.Get)
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if _, ok := res.PeekData(); ok {
-			break
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-
-	beforeCalls := callsCount(&calls, "users.get")
-
-	// Package-level InvalidateTags with BOTH tags of getUser should refetch getUser only once,
-	// evict listUsers, and leave listPosts untouched.
-	InvalidateTags(ctx, "users", "profile")
-
-	deadline = time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if callsCount(&calls, "users.get") > beforeCalls {
-			break
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	// Give a brief moment to ensure no duplicate refetch fires.
-	time.Sleep(20 * time.Millisecond)
-	if got := callsCount(&calls, "users.get") - beforeCalls; got != 1 {
-		t.Fatalf("expected exactly 1 deduplicated Resource refetch for getUser, got %d", got)
-	}
-
-	// listUsers was invalidated -> must hit transport again (#2).
-	if v, err := listUsers.Call(ctx, "all"); err != nil || v != "users.list:all#2" {
-		t.Fatalf("listUsers after tag invalidation = (%q, %v), want #2", v, err)
-	}
-	// listPosts has tag "posts" -> must STILL be cached (#1).
-	if v, err := listPosts.Call(ctx, "all"); err != nil || v != "posts.list:all#1" {
-		t.Fatalf("listPosts should stay cached, got (%q, %v)", v, err)
-	}
 }
 
 func callsCount(m *sync.Map, name string) int64 {

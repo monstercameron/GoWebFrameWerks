@@ -3,6 +3,7 @@ package observers
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -103,56 +104,58 @@ func TestBreakpointsDefaultAndCustom(t *testing.T) {
 }
 
 func TestIdleTimeoutResetAndCleanup(t *testing.T) {
-	ctx, _, owner := testObserverCtx(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, _, owner := testObserverCtx(t)
 
-	idle := Idle(ctx, 40*time.Millisecond)
-	startActive := idle.LastActive(nil)
-	if idle.IsIdle(nil) {
-		t.Fatal("expected initially not idle")
-	}
-	if startActive.IsZero() {
-		t.Fatal("expected non-zero initial LastActive")
-	}
+		idle := Idle(ctx, 40*time.Millisecond)
+		startActive := idle.LastActive(nil)
+		if idle.IsIdle(nil) {
+			t.Fatal("expected initially not idle")
+		}
+		if startActive.IsZero() {
+			t.Fatal("expected non-zero initial LastActive")
+		}
 
-	// Reset before timeout keeps user active and advances LastActive.
-	time.Sleep(15 * time.Millisecond)
-	idle.Reset()
-	afterReset := idle.LastActive(nil)
-	if afterReset.Before(startActive) {
-		t.Fatal("expected LastActive to advance on Reset")
-	}
-	if idle.IsIdle(nil) {
-		t.Fatal("expected not idle immediately after Reset")
-	}
+		// Reset before timeout keeps user active and advances LastActive.
+		time.Sleep(15 * time.Millisecond)
+		idle.Reset()
+		afterReset := idle.LastActive(nil)
+		if afterReset.Before(startActive) {
+			t.Fatal("expected LastActive to advance on Reset")
+		}
+		if idle.IsIdle(nil) {
+			t.Fatal("expected not idle immediately after Reset")
+		}
 
-	// Wait past timeout: transitions to idle.
-	time.Sleep(70 * time.Millisecond)
-	if !idle.IsIdle(nil) {
-		t.Fatal("expected IsIdle=true after timeout")
-	}
+		// Wait past timeout: transitions to idle.
+		time.Sleep(70 * time.Millisecond)
+		if !idle.IsIdle(nil) {
+			t.Fatal("expected IsIdle=true after timeout")
+		}
 
-	// Reset while idle clears idle state.
-	idle.Reset()
-	if idle.IsIdle(nil) {
-		t.Fatal("expected IsIdle=false after Reset")
-	}
+		// Reset while idle clears idle state.
+		idle.Reset()
+		if idle.IsIdle(nil) {
+			t.Fatal("expected IsIdle=false after Reset")
+		}
 
-	// Disposing owner stops timer cleanly; Reset after dispose is a no-op.
-	owner.Dispose()
-	time.Sleep(70 * time.Millisecond)
-	if idle.IsIdle(nil) {
-		t.Fatal("expected idle timer to stop after owner dispose")
-	}
-	idle.Reset()
+		// Disposing owner stops timer cleanly; Reset after dispose is a no-op.
+		owner.Dispose()
+		time.Sleep(70 * time.Millisecond)
+		if idle.IsIdle(nil) {
+			t.Fatal("expected idle timer to stop after owner dispose")
+		}
+		idle.Reset()
 
-	// Context cancellation cleanup path (without Owner).
-	cctx, cancel := context.WithCancel(context.Background())
-	cIdle := Idle(cctx, 40*time.Millisecond)
-	cancel()
-	time.Sleep(60 * time.Millisecond)
-	if cIdle.IsIdle(nil) {
-		t.Fatal("expected idle timer to stop after context cancel")
-	}
+		// Context cancellation cleanup path (without Owner).
+		cctx, cancel := context.WithCancel(context.Background())
+		cIdle := Idle(cctx, 40*time.Millisecond)
+		cancel()
+		time.Sleep(60 * time.Millisecond)
+		if cIdle.IsIdle(nil) {
+			t.Fatal("expected idle timer to stop after context cancel")
+		}
+	})
 }
 
 func TestElementSize(t *testing.T) {

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.16] - 2026-12-19
+
+### Tests
+- Timer tests in `h`, `content`, `i18n`, `a11y`, `router`, `rpc`, `parallel`, `web/*`, `rx` and `app` run on the `testing/synctest` fake clock or wait on channels instead of sleeping in real time. Tests that wait on a real network, browser or subprocess still use real time (#24).
+
+### Documentation
+- GoDoc comments for every exported symbol in `internal/errcode`, `css` (`props.go`) and `css/tw` (`rules.go`); 115 exported symbols elsewhere still lack one (#24).
+
+No exported API or behaviour change.
+
 ## [1.6.15] - 2026-12-19
 
 ### Fixed

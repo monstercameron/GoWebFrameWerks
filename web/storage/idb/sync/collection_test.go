@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -268,269 +269,271 @@ func TestFieldMergeOfflineDisjointEdits(t *testing.T) {
 }
 
 func TestCollectionThreeTabsSharedLeaderSyncDeltaAndPresence(t *testing.T) {
-	mgr := idb.NewMemoryManager()
-	hub := realtime.NewBroadcastHub()
+	synctest.Test(t, func(t *testing.T) {
+		mgr := idb.NewMemoryManager()
+		hub := realtime.NewBroadcastHub()
 
-	ctx1 := newTestContext(t, mgr)
-	ctx2 := newTestContext(t, mgr)
-	ctx3 := newTestContext(t, mgr)
+		ctx1 := newTestContext(t, mgr)
+		ctx2 := newTestContext(t, mgr)
+		ctx3 := newTestContext(t, mgr)
 
-	db1 := newTestDB(t, ctx1, "shared_leader_db")
-	db2 := newTestDB(t, ctx2, "shared_leader_db")
-	db3 := newTestDB(t, ctx3, "shared_leader_db")
+		db1 := newTestDB(t, ctx1, "shared_leader_db")
+		db2 := newTestDB(t, ctx2, "shared_leader_db")
+		db3 := newTestDB(t, ctx3, "shared_leader_db")
 
-	openBus := func(ctx context.Context) *realtime.BroadcastBus {
-		t.Helper()
-		b, err := realtime.OpenChannelWithHub(ctx, hub, "unified-notes")
-		if err != nil {
-			t.Fatalf("OpenChannelWithHub: %v", err)
+		openBus := func(ctx context.Context) *realtime.BroadcastBus {
+			t.Helper()
+			b, err := realtime.OpenChannelWithHub(ctx, hub, "unified-notes")
+			if err != nil {
+				t.Fatalf("OpenChannelWithHub: %v", err)
+			}
+			t.Cleanup(func() { _ = b.Close() })
+			return b
 		}
-		t.Cleanup(func() { _ = b.Close() })
-		return b
-	}
-	bus1 := openBus(ctx1)
-	bus2 := openBus(ctx2)
-	bus3 := openBus(ctx3)
+		bus1 := openBus(ctx1)
+		bus2 := openBus(ctx2)
+		bus3 := openBus(ctx3)
 
-	var serverMu sync.Mutex
-	serverStore := map[string]syncNote{
-		"srv-1": {ID: "srv-1", Title: "Initial Cloud Note", UpdatedAt: 100},
-	}
-	var serverCursor int64 = 10
+		var serverMu sync.Mutex
+		serverStore := map[string]syncNote{
+			"srv-1": {ID: "srv-1", Title: "Initial Cloud Note", UpdatedAt: 100},
+		}
+		var serverCursor int64 = 10
 
-	var pushCalls [3]atomic.Int32
-	var pullCalls [3]atomic.Int32
-	deltaCh := make(chan idbsync.Delta[syncNote], 4)
+		var pushCalls [3]atomic.Int32
+		var pullCalls [3]atomic.Int32
+		deltaCh := make(chan idbsync.Delta[syncNote], 4)
 
-	makeTab := func(idx int, ctx context.Context, db *idb.DB, bus *realtime.BroadcastBus) *idbsync.Collection[syncNote] {
-		return idbsync.NewCollection(ctx, idbsync.CollectionOptions[syncNote]{
-			DB:              db,
-			Store:           "notes",
-			Codec:           syncNoteCodec{},
-			Key:             func(n syncNote) string { return n.ID },
-			UpdatedAt:       func(n syncNote) int64 { return n.UpdatedAt },
-			Less:            func(a, b syncNote) bool { return a.ID < b.ID },
-			Bus:             bus,
-			ShareConnection: true,
-			PeerID:          "tab-" + strconv.Itoa(idx+1),
-			DeltaStream:     deltaCh,
-			Push: func(_ context.Context, muts []idbsync.Mutation[syncNote]) error {
-				pushCalls[idx].Add(1)
-				serverMu.Lock()
-				defer serverMu.Unlock()
-				for _, m := range muts {
-					if m.Kind == idbsync.OpDelete {
-						delete(serverStore, m.ID)
-					} else {
-						serverStore[m.ID] = m.Value
+		makeTab := func(idx int, ctx context.Context, db *idb.DB, bus *realtime.BroadcastBus) *idbsync.Collection[syncNote] {
+			return idbsync.NewCollection(ctx, idbsync.CollectionOptions[syncNote]{
+				DB:              db,
+				Store:           "notes",
+				Codec:           syncNoteCodec{},
+				Key:             func(n syncNote) string { return n.ID },
+				UpdatedAt:       func(n syncNote) int64 { return n.UpdatedAt },
+				Less:            func(a, b syncNote) bool { return a.ID < b.ID },
+				Bus:             bus,
+				ShareConnection: true,
+				PeerID:          "tab-" + strconv.Itoa(idx+1),
+				DeltaStream:     deltaCh,
+				Push: func(_ context.Context, muts []idbsync.Mutation[syncNote]) error {
+					pushCalls[idx].Add(1)
+					serverMu.Lock()
+					defer serverMu.Unlock()
+					for _, m := range muts {
+						if m.Kind == idbsync.OpDelete {
+							delete(serverStore, m.ID)
+						} else {
+							serverStore[m.ID] = m.Value
+						}
 					}
-				}
-				return nil
-			},
-			Pull: func(_ context.Context, _ int64) ([]syncNote, []string, int64, error) {
-				pullCalls[idx].Add(1)
-				serverMu.Lock()
-				defer serverMu.Unlock()
-				items := make([]syncNote, 0, len(serverStore))
-				for _, v := range serverStore {
-					items = append(items, v)
-				}
-				serverCursor++
-				return items, nil, serverCursor, nil
-			},
+					return nil
+				},
+				Pull: func(_ context.Context, _ int64) ([]syncNote, []string, int64, error) {
+					pullCalls[idx].Add(1)
+					serverMu.Lock()
+					defer serverMu.Unlock()
+					items := make([]syncNote, 0, len(serverStore))
+					for _, v := range serverStore {
+						items = append(items, v)
+					}
+					serverCursor++
+					return items, nil, serverCursor, nil
+				},
+			})
+		}
+
+		tab1 := makeTab(0, ctx1, db1, bus1)
+		tab2 := makeTab(1, ctx2, db2, bus2)
+		tab3 := makeTab(2, ctx3, db3, bus3)
+
+		// 1. Exactly ONE tab (Tab 1) is elected leader.
+		if !tab1.IsLeader(rx.Untracked()) || tab2.IsLeader(rx.Untracked()) || tab3.IsLeader(rx.Untracked()) {
+			t.Fatalf("leader states = [%v %v %v], want [true false false]",
+				tab1.IsLeader(rx.Untracked()), tab2.IsLeader(rx.Untracked()), tab3.IsLeader(rx.Untracked()))
+		}
+
+		// 2. Follower tabs (Tab 2 & Tab 3) write locally; all 3 tabs immediately see the items.
+		if err := tab2.Put(ctx2, syncNote{ID: "f2", Title: "From Follower 2", UpdatedAt: 20}); err != nil {
+			t.Fatalf("tab2.Put failed: %v", err)
+		}
+		if err := tab3.Put(ctx3, syncNote{ID: "f3", Title: "From Follower 3", UpdatedAt: 30}); err != nil {
+			t.Fatalf("tab3.Put failed: %v", err)
+		}
+
+		for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
+			if _, ok := tab.List().Peek("f2"); !ok {
+				t.Fatalf("tab %d missing f2", i+1)
+			}
+			if _, ok := tab.List().Peek("f3"); !ok {
+				t.Fatalf("tab %d missing f3", i+1)
+			}
+			if got := tab.PendingCount(rx.Untracked()); got != 2 {
+				t.Fatalf("tab %d PendingCount = %d, want 2", i+1, got)
+			}
+		}
+
+		// 3. Follower Tab 2 triggers SyncNow -> forwards to Leader Tab 1.
+		// Only Leader Tab 1 invokes server Push & Pull!
+		if err := tab2.SyncNow(ctx2); err != nil {
+			t.Fatalf("tab2.SyncNow failed: %v", err)
+		}
+
+		if pushCalls[0].Load() != 1 || pushCalls[1].Load() != 0 || pushCalls[2].Load() != 0 {
+			t.Fatalf("pushCalls = [%d %d %d], want [1 0 0]",
+				pushCalls[0].Load(), pushCalls[1].Load(), pushCalls[2].Load())
+		}
+		if pullCalls[0].Load() != 1 || pullCalls[1].Load() != 0 || pullCalls[2].Load() != 0 {
+			t.Fatalf("pullCalls = [%d %d %d], want [1 0 0]",
+				pullCalls[0].Load(), pullCalls[1].Load(), pullCalls[2].Load())
+		}
+
+		// Verify server received both follower writes via the leader.
+		serverMu.Lock()
+		_, hasF2 := serverStore["f2"]
+		_, hasF3 := serverStore["f3"]
+		serverMu.Unlock()
+		if !hasF2 || !hasF3 {
+			t.Fatalf("serverStore missing follower writes: hasF2=%v hasF3=%v", hasF2, hasF3)
+		}
+
+		// All 3 tabs converged on server-pulled "srv-1" AND cleared PendingCount to 0.
+		for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
+			if got, ok := tab.List().Peek("srv-1"); !ok || got.Title != "Initial Cloud Note" {
+				t.Fatalf("tab %d missing srv-1 after leader SyncNow: (%+v, %v)", i+1, got, ok)
+			}
+			if got := tab.PendingCount(rx.Untracked()); got != 0 {
+				t.Fatalf("tab %d PendingCount after SyncNow = %d, want 0", i+1, got)
+			}
+		}
+
+		// 4. Follower Delete syncs through the leader as well.
+		if err := tab3.Delete(ctx3, "f2"); err != nil {
+			t.Fatalf("tab3.Delete failed: %v", err)
+		}
+		if err := tab3.SyncNow(ctx3); err != nil {
+			t.Fatalf("tab3.SyncNow failed: %v", err)
+		}
+		if pushCalls[0].Load() != 2 || pushCalls[1].Load() != 0 || pushCalls[2].Load() != 0 {
+			t.Fatalf("after follower delete, pushCalls = [%d %d %d], want [2 0 0]",
+				pushCalls[0].Load(), pushCalls[1].Load(), pushCalls[2].Load())
+		}
+		serverMu.Lock()
+		_, stillHasF2 := serverStore["f2"]
+		serverMu.Unlock()
+		if stillHasF2 {
+			t.Fatal("expected f2 deleted on server via leader")
+		}
+		for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
+			if _, ok := tab.List().Peek("f2"); ok {
+				t.Fatalf("tab %d still has deleted f2", i+1)
+			}
+		}
+
+		// 5. Live DeltaStream consumed ONLY by Leader Tab 1 fans straight into all 3 tabs!
+		deltaCh <- idbsync.Delta[syncNote]{
+			Upserts: []syncNote{{ID: "live-1", Title: "Streamed Live", UpdatedAt: 500}},
+			Cursor:  50,
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			_, ok1 := tab1.List().Peek("live-1")
+			_, ok2 := tab2.List().Peek("live-1")
+			_, ok3 := tab3.List().Peek("live-1")
+			if ok1 && ok2 && ok3 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("DeltaStream did not converge across all 3 tabs: ok=[%v %v %v]", ok1, ok2, ok3)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		// Direct ApplyDelta also updates all 3 tabs immediately.
+		if err := tab1.ApplyDelta(ctx1, idbsync.Delta[syncNote]{
+			Upserts: []syncNote{{ID: "live-2", Title: "Direct Delta", UpdatedAt: 600}},
+			Deletes: []string{"srv-1"},
+			Cursor:  51,
+		}); err != nil {
+			t.Fatalf("ApplyDelta failed: %v", err)
+		}
+		for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
+			if got, ok := tab.List().Peek("live-2"); !ok || got.Title != "Direct Delta" {
+				t.Fatalf("tab %d missing live-2 after ApplyDelta: (%+v, %v)", i+1, got, ok)
+			}
+			if _, ok := tab.List().Peek("srv-1"); ok {
+				t.Fatalf("tab %d still has srv-1 after ApplyDelta delete", i+1)
+			}
+			if tab.Cursor() != 51 {
+				t.Fatalf("tab %d Cursor = %d, want 51", i+1, tab.Cursor())
+			}
+		}
+
+		// 6. Cross-tab presence propagation.
+		var observedPresence [][]idbsync.PeerState
+		rx.Effect(ctx3, func(_ context.Context, tr *rx.Track) {
+			observedPresence = append(observedPresence, tab3.Presence(tr))
 		})
-	}
 
-	tab1 := makeTab(0, ctx1, db1, bus1)
-	tab2 := makeTab(1, ctx2, db2, bus2)
-	tab3 := makeTab(2, ctx3, db3, bus3)
+		tab1.SetPresence("alice", "live-2", "editing")
+		tab2.SetPresence("bob", "f3", "viewing")
 
-	// 1. Exactly ONE tab (Tab 1) is elected leader.
-	if !tab1.IsLeader(rx.Untracked()) || tab2.IsLeader(rx.Untracked()) || tab3.IsLeader(rx.Untracked()) {
-		t.Fatalf("leader states = [%v %v %v], want [true false false]",
-			tab1.IsLeader(rx.Untracked()), tab2.IsLeader(rx.Untracked()), tab3.IsLeader(rx.Untracked()))
-	}
-
-	// 2. Follower tabs (Tab 2 & Tab 3) write locally; all 3 tabs immediately see the items.
-	if err := tab2.Put(ctx2, syncNote{ID: "f2", Title: "From Follower 2", UpdatedAt: 20}); err != nil {
-		t.Fatalf("tab2.Put failed: %v", err)
-	}
-	if err := tab3.Put(ctx3, syncNote{ID: "f3", Title: "From Follower 3", UpdatedAt: 30}); err != nil {
-		t.Fatalf("tab3.Put failed: %v", err)
-	}
-
-	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if _, ok := tab.List().Peek("f2"); !ok {
-			t.Fatalf("tab %d missing f2", i+1)
+		for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
+			peers := tab.Presence(rx.Untracked())
+			if len(peers) != 2 || peers[0].PeerID != "alice" || peers[0].ActiveKey != "live-2" || peers[0].Status != "editing" ||
+				peers[1].PeerID != "bob" || peers[1].ActiveKey != "f3" || peers[1].Status != "viewing" {
+				t.Fatalf("tab %d Presence = %+v, want [alice(live-2,editing), bob(f3,viewing)]", i+1, peers)
+			}
 		}
-		if _, ok := tab.List().Peek("f3"); !ok {
-			t.Fatalf("tab %d missing f3", i+1)
+		if len(observedPresence) < 2 {
+			t.Fatalf("expected reactive Presence signal to trigger Effect on tab3, got %d runs", len(observedPresence))
 		}
-		if got := tab.PendingCount(rx.Untracked()); got != 2 {
-			t.Fatalf("tab %d PendingCount = %d, want 2", i+1, got)
-		}
-	}
 
-	// 3. Follower Tab 2 triggers SyncNow -> forwards to Leader Tab 1.
-	// Only Leader Tab 1 invokes server Push & Pull!
-	if err := tab2.SyncNow(ctx2); err != nil {
-		t.Fatalf("tab2.SyncNow failed: %v", err)
-	}
+		// 7. Leader failover: closing Tab 1 promotes exactly ONE survivor and removes alice's presence!
+		tab1.Close()
 
-	if pushCalls[0].Load() != 1 || pushCalls[1].Load() != 0 || pushCalls[2].Load() != 0 {
-		t.Fatalf("pushCalls = [%d %d %d], want [1 0 0]",
-			pushCalls[0].Load(), pushCalls[1].Load(), pushCalls[2].Load())
-	}
-	if pullCalls[0].Load() != 1 || pullCalls[1].Load() != 0 || pullCalls[2].Load() != 0 {
-		t.Fatalf("pullCalls = [%d %d %d], want [1 0 0]",
-			pullCalls[0].Load(), pullCalls[1].Load(), pullCalls[2].Load())
-	}
+		if tab1.IsLeader(rx.Untracked()) {
+			t.Fatal("closed tab1 must not remain leader")
+		}
+		leaders := 0
+		var newLeaderIdx int
+		var survivorFollower *idbsync.Collection[syncNote]
+		for idx, tab := range []*idbsync.Collection[syncNote]{tab2, tab3} {
+			if tab.IsLeader(rx.Untracked()) {
+				leaders++
+				newLeaderIdx = idx + 1
+			} else {
+				survivorFollower = tab
+			}
+		}
+		if leaders != 1 {
+			t.Fatalf("after leader Close(), active leaders = %d, want exactly 1", leaders)
+		}
 
-	// Verify server received both follower writes via the leader.
-	serverMu.Lock()
-	_, hasF2 := serverStore["f2"]
-	_, hasF3 := serverStore["f3"]
-	serverMu.Unlock()
-	if !hasF2 || !hasF3 {
-		t.Fatalf("serverStore missing follower writes: hasF2=%v hasF3=%v", hasF2, hasF3)
-	}
+		// Alice's presence is removed on surviving tabs.
+		for _, tab := range []*idbsync.Collection[syncNote]{tab2, tab3} {
+			peers := tab.Presence(rx.Untracked())
+			if len(peers) != 1 || peers[0].PeerID != "bob" {
+				t.Fatalf("presence after tab1 Close = %+v, want [bob]", peers)
+			}
+		}
 
-	// All 3 tabs converged on server-pulled "srv-1" AND cleared PendingCount to 0.
-	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if got, ok := tab.List().Peek("srv-1"); !ok || got.Title != "Initial Cloud Note" {
-			t.Fatalf("tab %d missing srv-1 after leader SyncNow: (%+v, %v)", i+1, got, ok)
+		// Follower write + SyncNow now routes exclusively through the newly promoted leader!
+		if err := survivorFollower.Put(ctx2, syncNote{ID: "after-failover", Title: "Failover Works", UpdatedAt: 700}); err != nil {
+			t.Fatalf("survivorFollower.Put failed: %v", err)
 		}
-		if got := tab.PendingCount(rx.Untracked()); got != 0 {
-			t.Fatalf("tab %d PendingCount after SyncNow = %d, want 0", i+1, got)
+		if err := survivorFollower.SyncNow(ctx2); err != nil {
+			t.Fatalf("survivorFollower.SyncNow failed: %v", err)
 		}
-	}
-
-	// 4. Follower Delete syncs through the leader as well.
-	if err := tab3.Delete(ctx3, "f2"); err != nil {
-		t.Fatalf("tab3.Delete failed: %v", err)
-	}
-	if err := tab3.SyncNow(ctx3); err != nil {
-		t.Fatalf("tab3.SyncNow failed: %v", err)
-	}
-	if pushCalls[0].Load() != 2 || pushCalls[1].Load() != 0 || pushCalls[2].Load() != 0 {
-		t.Fatalf("after follower delete, pushCalls = [%d %d %d], want [2 0 0]",
-			pushCalls[0].Load(), pushCalls[1].Load(), pushCalls[2].Load())
-	}
-	serverMu.Lock()
-	_, stillHasF2 := serverStore["f2"]
-	serverMu.Unlock()
-	if stillHasF2 {
-		t.Fatal("expected f2 deleted on server via leader")
-	}
-	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if _, ok := tab.List().Peek("f2"); ok {
-			t.Fatalf("tab %d still has deleted f2", i+1)
+		if pushCalls[newLeaderIdx].Load() != 1 {
+			t.Fatalf("promoted leader (tab %d) pushCalls = %d, want 1", newLeaderIdx+1, pushCalls[newLeaderIdx].Load())
 		}
-	}
-
-	// 5. Live DeltaStream consumed ONLY by Leader Tab 1 fans straight into all 3 tabs!
-	deltaCh <- idbsync.Delta[syncNote]{
-		Upserts: []syncNote{{ID: "live-1", Title: "Streamed Live", UpdatedAt: 500}},
-		Cursor:  50,
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		_, ok1 := tab1.List().Peek("live-1")
-		_, ok2 := tab2.List().Peek("live-1")
-		_, ok3 := tab3.List().Peek("live-1")
-		if ok1 && ok2 && ok3 {
-			break
+		otherIdx := 3 - newLeaderIdx // if newLeaderIdx==1 -> 2, if 2 -> 1
+		if pushCalls[otherIdx].Load() != 0 || pullCalls[otherIdx].Load() != 0 {
+			t.Fatalf("remaining follower (tab %d) made server calls: push=%d pull=%d, want 0/0",
+				otherIdx+1, pushCalls[otherIdx].Load(), pullCalls[otherIdx].Load())
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("DeltaStream did not converge across all 3 tabs: ok=[%v %v %v]", ok1, ok2, ok3)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	// Direct ApplyDelta also updates all 3 tabs immediately.
-	if err := tab1.ApplyDelta(ctx1, idbsync.Delta[syncNote]{
-		Upserts: []syncNote{{ID: "live-2", Title: "Direct Delta", UpdatedAt: 600}},
-		Deletes: []string{"srv-1"},
-		Cursor:  51,
-	}); err != nil {
-		t.Fatalf("ApplyDelta failed: %v", err)
-	}
-	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		if got, ok := tab.List().Peek("live-2"); !ok || got.Title != "Direct Delta" {
-			t.Fatalf("tab %d missing live-2 after ApplyDelta: (%+v, %v)", i+1, got, ok)
-		}
-		if _, ok := tab.List().Peek("srv-1"); ok {
-			t.Fatalf("tab %d still has srv-1 after ApplyDelta delete", i+1)
-		}
-		if tab.Cursor() != 51 {
-			t.Fatalf("tab %d Cursor = %d, want 51", i+1, tab.Cursor())
-		}
-	}
-
-	// 6. Cross-tab presence propagation.
-	var observedPresence [][]idbsync.PeerState
-	rx.Effect(ctx3, func(_ context.Context, tr *rx.Track) {
-		observedPresence = append(observedPresence, tab3.Presence(tr))
 	})
-
-	tab1.SetPresence("alice", "live-2", "editing")
-	tab2.SetPresence("bob", "f3", "viewing")
-
-	for i, tab := range []*idbsync.Collection[syncNote]{tab1, tab2, tab3} {
-		peers := tab.Presence(rx.Untracked())
-		if len(peers) != 2 || peers[0].PeerID != "alice" || peers[0].ActiveKey != "live-2" || peers[0].Status != "editing" ||
-			peers[1].PeerID != "bob" || peers[1].ActiveKey != "f3" || peers[1].Status != "viewing" {
-			t.Fatalf("tab %d Presence = %+v, want [alice(live-2,editing), bob(f3,viewing)]", i+1, peers)
-		}
-	}
-	if len(observedPresence) < 2 {
-		t.Fatalf("expected reactive Presence signal to trigger Effect on tab3, got %d runs", len(observedPresence))
-	}
-
-	// 7. Leader failover: closing Tab 1 promotes exactly ONE survivor and removes alice's presence!
-	tab1.Close()
-
-	if tab1.IsLeader(rx.Untracked()) {
-		t.Fatal("closed tab1 must not remain leader")
-	}
-	leaders := 0
-	var newLeaderIdx int
-	var survivorFollower *idbsync.Collection[syncNote]
-	for idx, tab := range []*idbsync.Collection[syncNote]{tab2, tab3} {
-		if tab.IsLeader(rx.Untracked()) {
-			leaders++
-			newLeaderIdx = idx + 1
-		} else {
-			survivorFollower = tab
-		}
-	}
-	if leaders != 1 {
-		t.Fatalf("after leader Close(), active leaders = %d, want exactly 1", leaders)
-	}
-
-	// Alice's presence is removed on surviving tabs.
-	for _, tab := range []*idbsync.Collection[syncNote]{tab2, tab3} {
-		peers := tab.Presence(rx.Untracked())
-		if len(peers) != 1 || peers[0].PeerID != "bob" {
-			t.Fatalf("presence after tab1 Close = %+v, want [bob]", peers)
-		}
-	}
-
-	// Follower write + SyncNow now routes exclusively through the newly promoted leader!
-	if err := survivorFollower.Put(ctx2, syncNote{ID: "after-failover", Title: "Failover Works", UpdatedAt: 700}); err != nil {
-		t.Fatalf("survivorFollower.Put failed: %v", err)
-	}
-	if err := survivorFollower.SyncNow(ctx2); err != nil {
-		t.Fatalf("survivorFollower.SyncNow failed: %v", err)
-	}
-	if pushCalls[newLeaderIdx].Load() != 1 {
-		t.Fatalf("promoted leader (tab %d) pushCalls = %d, want 1", newLeaderIdx+1, pushCalls[newLeaderIdx].Load())
-	}
-	otherIdx := 3 - newLeaderIdx // if newLeaderIdx==1 -> 2, if 2 -> 1
-	if pushCalls[otherIdx].Load() != 0 || pullCalls[otherIdx].Load() != 0 {
-		t.Fatalf("remaining follower (tab %d) made server calls: push=%d pull=%d, want 0/0",
-			otherIdx+1, pushCalls[otherIdx].Load(), pullCalls[otherIdx].Load())
-	}
 }
 
 type fakeLeaderElection struct {

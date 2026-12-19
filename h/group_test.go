@@ -3,6 +3,7 @@ package h_test
 import (
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -392,66 +393,64 @@ func TestShortcutEventOptions(t *testing.T) {
 	})
 
 	t.Run("debounce_prevents_default_synchronously_and_debounces_fn", func(t *testing.T) {
-		var called atomic.Int32
-		item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Debounce(30*time.Millisecond))
-		gh, _ := bugfixShortcutTimerParts(t, item)
+		synctest.Test(t, func(t *testing.T) {
+			var called atomic.Int32
+			item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Debounce(30*time.Millisecond))
+			gh, _ := bugfixShortcutTimerParts(t, item)
 
-		if gh.Handler.Debounce != 0 {
-			t.Fatalf("listener-level Debounce must be 0, got %v", gh.Handler.Debounce)
-		}
+			if gh.Handler.Debounce != 0 {
+				t.Fatalf("listener-level Debounce must be 0, got %v", gh.Handler.Debounce)
+			}
 
-		preventCount := 0
-		for i := 0; i < 3; i++ {
-			gh.Handler.Fn(view.EventData{
-				Type:      "keydown",
-				Key:       "s",
-				CtrlKey:   true,
-				PreventFn: func() { preventCount++ },
-			})
-		}
-		if preventCount != 3 {
-			t.Fatalf("synchronous preventCount = %d, want 3 (Ctrl+S must never leak to browser Save dialog)", preventCount)
-		}
-		if called.Load() != 0 {
-			t.Fatalf("debounced fn ran immediately: called = %d, want 0", called.Load())
-		}
+			preventCount := 0
+			for i := 0; i < 3; i++ {
+				gh.Handler.Fn(view.EventData{
+					Type:      "keydown",
+					Key:       "s",
+					CtrlKey:   true,
+					PreventFn: func() { preventCount++ },
+				})
+			}
+			if preventCount != 3 {
+				t.Fatalf("synchronous preventCount = %d, want 3 (Ctrl+S must never leak to browser Save dialog)", preventCount)
+			}
+			if called.Load() != 0 {
+				t.Fatalf("debounced fn ran immediately: called = %d, want 0", called.Load())
+			}
 
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) && called.Load() == 0 {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if called.Load() != 1 {
-			t.Fatalf("after debounce window: called = %d, want 1", called.Load())
-		}
+			time.Sleep(time.Second)
+			if called.Load() != 1 {
+				t.Fatalf("after debounce window: called = %d, want 1", called.Load())
+			}
+		})
 	})
 
 	t.Run("throttle_prevents_default_synchronously_on_throttled_presses", func(t *testing.T) {
-		var called atomic.Int32
-		item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Throttle(40*time.Millisecond))
-		gh, _ := bugfixShortcutTimerParts(t, item)
+		synctest.Test(t, func(t *testing.T) {
+			var called atomic.Int32
+			item := h.Shortcut("Mod+S", func(h.Event) { called.Add(1) }, h.Throttle(40*time.Millisecond))
+			gh, _ := bugfixShortcutTimerParts(t, item)
 
-		preventCount := 0
-		for i := 0; i < 3; i++ {
-			gh.Handler.Fn(view.EventData{
-				Type:      "keydown",
-				Key:       "s",
-				CtrlKey:   true,
-				PreventFn: func() { preventCount++ },
-			})
-		}
-		if preventCount != 3 {
-			t.Fatalf("synchronous preventCount = %d, want 3", preventCount)
-		}
-		if called.Load() != 1 {
-			t.Fatalf("leading-edge throttle called = %d, want 1", called.Load())
-		}
+			preventCount := 0
+			for i := 0; i < 3; i++ {
+				gh.Handler.Fn(view.EventData{
+					Type:      "keydown",
+					Key:       "s",
+					CtrlKey:   true,
+					PreventFn: func() { preventCount++ },
+				})
+			}
+			if preventCount != 3 {
+				t.Fatalf("synchronous preventCount = %d, want 3", preventCount)
+			}
+			if called.Load() != 1 {
+				t.Fatalf("leading-edge throttle called = %d, want 1", called.Load())
+			}
 
-		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) && called.Load() < 2 {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if called.Load() != 2 {
-			t.Fatalf("after trailing-edge throttle: called = %d, want 2", called.Load())
-		}
+			time.Sleep(time.Second)
+			if called.Load() != 2 {
+				t.Fatalf("after trailing-edge throttle: called = %d, want 2", called.Load())
+			}
+		})
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
@@ -106,30 +107,32 @@ func TestOnBeforeUnloadChildOwnerDoesNotDetachSibling(t *testing.T) {
 }
 
 func TestOnBeforeUnloadContextCancelCleanup(t *testing.T) {
-	hooks := observers.NewLifecycleHooks()
-	baseCtx, cancel := context.WithCancel(observers.WithLifecycleHooks(context.Background(), hooks))
-	ctx, owner := rx.NewRootContext(baseCtx)
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		hooks := observers.NewLifecycleHooks()
+		baseCtx, cancel := context.WithCancel(observers.WithLifecycleHooks(context.Background(), hooks))
+		ctx, owner := rx.NewRootContext(baseCtx)
+		defer owner.Dispose()
 
-	var hits atomic.Int32
-	app.OnBeforeUnload(ctx, func() { hits.Add(1) })
+		var hits atomic.Int32
+		app.OnBeforeUnload(ctx, func() { hits.Add(1) })
 
-	app.FlushBeforeUnload(ctx)
-	if hits.Load() != 1 {
-		t.Fatalf("hits = %d, want 1", hits.Load())
-	}
-
-	cancel()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		before := hits.Load()
 		app.FlushBeforeUnload(ctx)
-		if hits.Load() == before {
-			return
+		if hits.Load() != 1 {
+			t.Fatalf("hits = %d, want 1", hits.Load())
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("callback was not unregistered after context cancellation")
+
+		cancel()
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			before := hits.Load()
+			app.FlushBeforeUnload(ctx)
+			if hits.Load() == before {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("callback was not unregistered after context cancellation")
+	})
 }
 
 func TestFlushBeforeUnloadPanicRecoveryAndIsolation(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
@@ -503,40 +504,36 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 	})
 
 	t.Run("auto-dismiss via owner-scoped rx.After and owner disposal cleanup", func(t *testing.T) {
-		ctx, root := rx.NewRootContext(context.Background())
-		defer root.Dispose()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, root := rx.NewRootContext(context.Background())
+			defer root.Dispose()
 
-		tm := a11y.NewToastManager(ctx, a11y.WithDefaultDuration(25*time.Millisecond))
-		tm.Push(a11y.ToastItem{Message: "Ephemeral", Level: a11y.ToastInfo})
-		tm.Push(a11y.ToastItem{Message: "Sticky", Level: a11y.ToastWarning, Duration: -1})
+			tm := a11y.NewToastManager(ctx, a11y.WithDefaultDuration(25*time.Millisecond))
+			tm.Push(a11y.ToastItem{Message: "Ephemeral", Level: a11y.ToastInfo})
+			tm.Push(a11y.ToastItem{Message: "Sticky", Level: a11y.ToastWarning, Duration: -1})
 
-		if got := len(tm.Items(rx.Untracked())); got != 2 {
-			t.Fatalf("initial toast count = %d, want 2", got)
-		}
-
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			items := tm.Items(rx.Untracked())
-			if len(items) == 1 && items[0].Message == "Sticky" {
-				break
+			if got := len(tm.Items(rx.Untracked())); got != 2 {
+				t.Fatalf("initial toast count = %d, want 2", got)
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		items := tm.Items(rx.Untracked())
-		if len(items) != 1 || items[0].Message != "Sticky" {
-			t.Fatalf("after auto-dismiss: got %+v, want only Sticky", items)
-		}
 
-		// Push a toast on a child owner and dispose before timer fires -> timer cancelled cleanly.
-		child := root.NewChild()
-		childCtx := rx.WithOwner(ctx, child)
-		tmChild := a11y.NewToastManager(childCtx, a11y.WithDefaultDuration(30*time.Millisecond))
-		tmChild.Push(a11y.ToastItem{Message: "Cancelled on dispose"})
-		child.Dispose()
-		time.Sleep(50 * time.Millisecond)
-		if got := len(tmChild.Items(rx.Untracked())); got != 1 {
-			t.Fatalf("disposed manager should not fire auto-dismiss; got len=%d", got)
-		}
+			// The bubble's fake clock fires the ephemeral toast's timer within this window.
+			time.Sleep(500 * time.Millisecond)
+			items := tm.Items(rx.Untracked())
+			if len(items) != 1 || items[0].Message != "Sticky" {
+				t.Fatalf("after auto-dismiss: got %+v, want only Sticky", items)
+			}
+
+			// Push a toast on a child owner and dispose before timer fires -> timer cancelled cleanly.
+			child := root.NewChild()
+			childCtx := rx.WithOwner(ctx, child)
+			tmChild := a11y.NewToastManager(childCtx, a11y.WithDefaultDuration(30*time.Millisecond))
+			tmChild.Push(a11y.ToastItem{Message: "Cancelled on dispose"})
+			child.Dispose()
+			time.Sleep(50 * time.Millisecond)
+			if got := len(tmChild.Items(rx.Untracked())); got != 1 {
+				t.Fatalf("disposed manager should not fire auto-dismiss; got len=%d", got)
+			}
+		})
 	})
 }
 

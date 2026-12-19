@@ -11,30 +11,66 @@ func propDecl(prop, val string) Rule {
 }
 
 // Display helpers.
-func DisplayFlex() Rule       { return declRule{prop: "display", val: "flex"} }
-func DisplayGrid() Rule       { return declRule{prop: "display", val: "grid"} }
-func DisplayBlock() Rule      { return declRule{prop: "display", val: "block"} }
+
+// DisplayFlex sets display to flex.
+func DisplayFlex() Rule { return declRule{prop: "display", val: "flex"} }
+
+// DisplayGrid sets display to grid.
+func DisplayGrid() Rule { return declRule{prop: "display", val: "grid"} }
+
+// DisplayBlock sets display to block.
+func DisplayBlock() Rule { return declRule{prop: "display", val: "block"} }
+
+// DisplayInlineFlex sets display to inline-flex.
 func DisplayInlineFlex() Rule { return declRule{prop: "display", val: "inline-flex"} }
-func DisplayNone() Rule       { return declRule{prop: "display", val: "none"} }
+
+// DisplayNone sets display to none.
+func DisplayNone() Rule { return declRule{prop: "display", val: "none"} }
 
 // Flexbox & Grid helpers.
-func FlexRow() Rule        { return declRule{prop: "flex-direction", val: "row"} }
-func FlexCol() Rule        { return declRule{prop: "flex-direction", val: "column"} }
-func FlexWrap() Rule       { return declRule{prop: "flex-wrap", val: "wrap"} }
-func Flex1() Rule          { return declRule{prop: "flex", val: "1 1 0%"} }
-func ItemsCenter() Rule    { return declRule{prop: "align-items", val: "center"} }
-func ItemsStart() Rule     { return declRule{prop: "align-items", val: "flex-start"} }
-func ItemsEnd() Rule       { return declRule{prop: "align-items", val: "flex-end"} }
-func JustifyCenter() Rule  { return declRule{prop: "justify-content", val: "center"} }
+
+// FlexRow sets flex-direction to row.
+func FlexRow() Rule { return declRule{prop: "flex-direction", val: "row"} }
+
+// FlexCol sets flex-direction to column.
+func FlexCol() Rule { return declRule{prop: "flex-direction", val: "column"} }
+
+// FlexWrap sets flex-wrap to wrap.
+func FlexWrap() Rule { return declRule{prop: "flex-wrap", val: "wrap"} }
+
+// Flex1 sets flex to 1 1 0%.
+func Flex1() Rule { return declRule{prop: "flex", val: "1 1 0%"} }
+
+// ItemsCenter sets align-items to center.
+func ItemsCenter() Rule { return declRule{prop: "align-items", val: "center"} }
+
+// ItemsStart sets align-items to flex-start.
+func ItemsStart() Rule { return declRule{prop: "align-items", val: "flex-start"} }
+
+// ItemsEnd sets align-items to flex-end.
+func ItemsEnd() Rule { return declRule{prop: "align-items", val: "flex-end"} }
+
+// JustifyCenter sets justify-content to center.
+func JustifyCenter() Rule { return declRule{prop: "justify-content", val: "center"} }
+
+// JustifyBetween sets justify-content to space-between.
 func JustifyBetween() Rule { return declRule{prop: "justify-content", val: "space-between"} }
-func JustifyStart() Rule   { return declRule{prop: "justify-content", val: "flex-start"} }
-func JustifyEnd() Rule     { return declRule{prop: "justify-content", val: "flex-end"} }
+
+// JustifyStart sets justify-content to flex-start.
+func JustifyStart() Rule { return declRule{prop: "justify-content", val: "flex-start"} }
+
+// JustifyEnd sets justify-content to flex-end.
+func JustifyEnd() Rule { return declRule{prop: "justify-content", val: "flex-end"} }
+
+// GridCols sets grid-template-columns to n equal columns, each at least 0 wide (n below 1 is treated as 1).
 func GridCols(n int) Rule {
 	if n < 1 {
 		n = 1
 	}
 	return declRule{prop: "grid-template-columns", val: "repeat(" + strconv.Itoa(n) + ",minmax(0,1fr))"}
 }
+
+// GridRows sets grid-template-rows to n equal rows, each at least 0 tall (n below 1 is treated as 1).
 func GridRows(n int) Rule {
 	if n < 1 {
 		n = 1
@@ -130,35 +166,83 @@ func GridRowsTracks(tracks ...GridTrack) Rule {
 	return gridTrackRule("grid-template-rows", tracks)
 }
 
-func GridTemplateCols(v string) Rule  { return propDecl("grid-template-columns", v) }
-func GridTemplateRows(v string) Rule  { return propDecl("grid-template-rows", v) }
+// GridTemplateCols sets the grid-template-columns property to its argument.
+func GridTemplateCols(v string) Rule { return propDecl("grid-template-columns", v) }
+
+// GridTemplateRows sets the grid-template-rows property to its argument.
+func GridTemplateRows(v string) Rule { return propDecl("grid-template-rows", v) }
+
+// GridTemplateAreas sets the grid-template-areas property to its argument.
 func GridTemplateAreas(v string) Rule { return propDecl("grid-template-areas", v) }
-func GridCol(v string) Rule           { return propDecl("grid-column", v) }
-func GridRow(v string) Rule           { return propDecl("grid-row", v) }
-func GridArea(v string) Rule          { return propDecl("grid-area", v) }
-func GridAutoFlow(v string) Rule      { return propDecl("grid-auto-flow", v) }
-func GridAutoCols(v string) Rule      { return propDecl("grid-auto-columns", v) }
-func GridAutoRows(v string) Rule      { return propDecl("grid-auto-rows", v) }
-func PlaceItems(v string) Rule        { return propDecl("place-items", v) }
-func PlaceContent(v string) Rule      { return propDecl("place-content", v) }
-func PlaceSelf(v string) Rule         { return propDecl("place-self", v) }
+
+// GridCol sets the grid-column property to its argument.
+func GridCol(v string) Rule { return propDecl("grid-column", v) }
+
+// GridRow sets the grid-row property to its argument.
+func GridRow(v string) Rule { return propDecl("grid-row", v) }
+
+// GridArea sets the grid-area property to its argument.
+func GridArea(v string) Rule { return propDecl("grid-area", v) }
+
+// GridAutoFlow sets the grid-auto-flow property to its argument.
+func GridAutoFlow(v string) Rule { return propDecl("grid-auto-flow", v) }
+
+// GridAutoCols sets the grid-auto-columns property to its argument.
+func GridAutoCols(v string) Rule { return propDecl("grid-auto-columns", v) }
+
+// GridAutoRows sets the grid-auto-rows property to its argument.
+func GridAutoRows(v string) Rule { return propDecl("grid-auto-rows", v) }
+
+// PlaceItems sets the place-items property to its argument.
+func PlaceItems(v string) Rule { return propDecl("place-items", v) }
+
+// PlaceContent sets the place-content property to its argument.
+func PlaceContent(v string) Rule { return propDecl("place-content", v) }
+
+// PlaceSelf sets the place-self property to its argument.
+func PlaceSelf(v string) Rule { return propDecl("place-self", v) }
 
 // Sizing helpers.
-func Width(v Length) Rule    { return propDecl("width", string(v)) }
-func WidthFull() Rule        { return declRule{prop: "width", val: "100%"} }
+
+// Width sets the width property to its argument.
+func Width(v Length) Rule { return propDecl("width", string(v)) }
+
+// WidthFull sets width to 100%.
+func WidthFull() Rule { return declRule{prop: "width", val: "100%"} }
+
+// MaxWidth sets the max-width property to its argument.
 func MaxWidth(v Length) Rule { return propDecl("max-width", string(v)) }
+
+// MinWidth sets the min-width property to its argument.
 func MinWidth(v Length) Rule { return propDecl("min-width", string(v)) }
-func Height(v Length) Rule   { return propDecl("height", string(v)) }
-func HeightFull() Rule       { return declRule{prop: "height", val: "100%"} }
-func MinHeightScreen() Rule  { return declRule{prop: "min-height", val: "100vh"} }
+
+// Height sets the height property to its argument.
+func Height(v Length) Rule { return propDecl("height", string(v)) }
+
+// HeightFull sets height to 100%.
+func HeightFull() Rule { return declRule{prop: "height", val: "100%"} }
+
+// MinHeightScreen sets min-height to 100vh.
+func MinHeightScreen() Rule { return declRule{prop: "min-height", val: "100vh"} }
 
 // Spacing helpers.
-func Padding(v Length) Rule       { return propDecl("padding", string(v)) }
-func PaddingTop(v Length) Rule    { return propDecl("padding-top", string(v)) }
-func PaddingRight(v Length) Rule  { return propDecl("padding-right", string(v)) }
-func PaddingBottom(v Length) Rule { return propDecl("padding-bottom", string(v)) }
-func PaddingLeft(v Length) Rule   { return propDecl("padding-left", string(v)) }
 
+// Padding sets the padding property to its argument.
+func Padding(v Length) Rule { return propDecl("padding", string(v)) }
+
+// PaddingTop sets the padding-top property to its argument.
+func PaddingTop(v Length) Rule { return propDecl("padding-top", string(v)) }
+
+// PaddingRight sets the padding-right property to its argument.
+func PaddingRight(v Length) Rule { return propDecl("padding-right", string(v)) }
+
+// PaddingBottom sets the padding-bottom property to its argument.
+func PaddingBottom(v Length) Rule { return propDecl("padding-bottom", string(v)) }
+
+// PaddingLeft sets the padding-left property to its argument.
+func PaddingLeft(v Length) Rule { return propDecl("padding-left", string(v)) }
+
+// PaddingX sets the left and right padding to v; v must be a valid CSS value.
 func PaddingX(v Length) Rule {
 	s := string(v)
 	mustValidCSSValue(s)
@@ -168,6 +252,7 @@ func PaddingX(v Length) Rule {
 	}}
 }
 
+// PaddingY sets the top and bottom padding to v; v must be a valid CSS value.
 func PaddingY(v Length) Rule {
 	s := string(v)
 	mustValidCSSValue(s)
@@ -177,8 +262,10 @@ func PaddingY(v Length) Rule {
 	}}
 }
 
+// Margin sets the margin property to its argument.
 func Margin(v Length) Rule { return propDecl("margin", string(v)) }
 
+// MarginX sets the left and right margin to v; v must be a valid CSS value.
 func MarginX(v Length) Rule {
 	s := string(v)
 	mustValidCSSValue(s)
@@ -188,6 +275,7 @@ func MarginX(v Length) Rule {
 	}}
 }
 
+// MarginY sets the top and bottom margin to v; v must be a valid CSS value.
 func MarginY(v Length) Rule {
 	s := string(v)
 	mustValidCSSValue(s)
@@ -197,35 +285,76 @@ func MarginY(v Length) Rule {
 	}}
 }
 
-func MarginAuto() Rule  { return declRule{prop: "margin", val: "auto"} }
+// MarginAuto sets margin to auto.
+func MarginAuto() Rule { return declRule{prop: "margin", val: "auto"} }
+
+// Gap sets the gap property to its argument.
 func Gap(v Length) Rule { return propDecl("gap", string(v)) }
 
 // Typography helpers.
+
+// FontSize sets the font-size property to its argument.
 func FontSize(v Length) Rule { return propDecl("font-size", string(v)) }
-func FontSizeXS() Rule       { return declRule{prop: "font-size", val: "0.75rem"} }
-func FontSizeSM() Rule       { return declRule{prop: "font-size", val: "0.875rem"} }
-func FontSizeBase() Rule     { return declRule{prop: "font-size", val: "1rem"} }
-func FontSizeLG() Rule       { return declRule{prop: "font-size", val: "1.125rem"} }
-func FontSizeXL() Rule       { return declRule{prop: "font-size", val: "1.25rem"} }
-func FontSize2XL() Rule      { return declRule{prop: "font-size", val: "1.5rem"} }
-func FontSize3XL() Rule      { return declRule{prop: "font-size", val: "1.875rem"} }
-func FontSize4XL() Rule      { return declRule{prop: "font-size", val: "2.25rem"} }
-func FontSize5XL() Rule      { return declRule{prop: "font-size", val: "3rem"} }
-func FontNormal() Rule       { return declRule{prop: "font-weight", val: "400"} }
-func FontMedium() Rule       { return declRule{prop: "font-weight", val: "500"} }
-func FontSemibold() Rule     { return declRule{prop: "font-weight", val: "600"} }
-func FontBold() Rule         { return declRule{prop: "font-weight", val: "700"} }
+
+// FontSizeXS sets font-size to 0.75rem.
+func FontSizeXS() Rule { return declRule{prop: "font-size", val: "0.75rem"} }
+
+// FontSizeSM sets font-size to 0.875rem.
+func FontSizeSM() Rule { return declRule{prop: "font-size", val: "0.875rem"} }
+
+// FontSizeBase sets font-size to 1rem.
+func FontSizeBase() Rule { return declRule{prop: "font-size", val: "1rem"} }
+
+// FontSizeLG sets font-size to 1.125rem.
+func FontSizeLG() Rule { return declRule{prop: "font-size", val: "1.125rem"} }
+
+// FontSizeXL sets font-size to 1.25rem.
+func FontSizeXL() Rule { return declRule{prop: "font-size", val: "1.25rem"} }
+
+// FontSize2XL sets font-size to 1.5rem.
+func FontSize2XL() Rule { return declRule{prop: "font-size", val: "1.5rem"} }
+
+// FontSize3XL sets font-size to 1.875rem.
+func FontSize3XL() Rule { return declRule{prop: "font-size", val: "1.875rem"} }
+
+// FontSize4XL sets font-size to 2.25rem.
+func FontSize4XL() Rule { return declRule{prop: "font-size", val: "2.25rem"} }
+
+// FontSize5XL sets font-size to 3rem.
+func FontSize5XL() Rule { return declRule{prop: "font-size", val: "3rem"} }
+
+// FontNormal sets font-weight to 400.
+func FontNormal() Rule { return declRule{prop: "font-weight", val: "400"} }
+
+// FontMedium sets font-weight to 500.
+func FontMedium() Rule { return declRule{prop: "font-weight", val: "500"} }
+
+// FontSemibold sets font-weight to 600.
+func FontSemibold() Rule { return declRule{prop: "font-weight", val: "600"} }
+
+// FontBold sets font-weight to 700.
+func FontBold() Rule { return declRule{prop: "font-weight", val: "700"} }
+
+// FontMono sets font-family to the system monospace stack.
 func FontMono() Rule {
 	return declRule{prop: "font-family", val: "ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace"}
 }
+
+// FontSans sets font-family to the system sans-serif stack.
 func FontSans() Rule {
 	return declRule{prop: "font-family", val: "ui-sans-serif,system-ui,-apple-system,sans-serif"}
 }
 
 // FontFamily sets the font-family CSS property (e.g. `"Inter", system-ui, sans-serif`).
-func FontFamily(v string) Rule     { return propDecl("font-family", v) }
-func LineHeight(v string) Rule     { return propDecl("line-height", v) }
-func TextAlign(v string) Rule      { return propDecl("text-align", v) }
+func FontFamily(v string) Rule { return propDecl("font-family", v) }
+
+// LineHeight sets the line-height property to its argument.
+func LineHeight(v string) Rule { return propDecl("line-height", v) }
+
+// TextAlign sets the text-align property to its argument.
+func TextAlign(v string) Rule { return propDecl("text-align", v) }
+
+// TextDecoration sets the text-decoration property to its argument.
 func TextDecoration(v string) Rule { return propDecl("text-decoration", v) }
 
 // Color, Background, Border, Radius, Shadow & Opacity helpers.
@@ -244,29 +373,67 @@ func Bg(v string) Rule {
 
 // Background sets the shorthand background CSS property directly (useful for
 // gradients, multi-layer backgrounds, or shorthand color + position values).
-func Background(v string) Rule  { return propDecl("background", v) }
-func Border(v string) Rule      { return propDecl("border", v) }
+func Background(v string) Rule { return propDecl("background", v) }
+
+// Border sets the border property to its argument.
+func Border(v string) Rule { return propDecl("border", v) }
+
+// BorderColor sets the border-color property to its argument.
 func BorderColor(v string) Rule { return propDecl("border-color", v) }
+
+// BorderWidth sets the border-width property to its argument.
 func BorderWidth(v Length) Rule { return propDecl("border-width", string(v)) }
-func Radius(v Length) Rule      { return propDecl("border-radius", string(v)) }
-func RadiusFull() Rule          { return declRule{prop: "border-radius", val: "9999px"} }
-func Shadow(v string) Rule      { return propDecl("box-shadow", v) }
-func Opacity(v float64) Rule    { return declRule{prop: "opacity", val: formatFloat(v)} }
+
+// Radius sets the border-radius property to its argument.
+func Radius(v Length) Rule { return propDecl("border-radius", string(v)) }
+
+// RadiusFull sets border-radius to 9999px.
+func RadiusFull() Rule { return declRule{prop: "border-radius", val: "9999px"} }
+
+// Shadow sets the box-shadow property to its argument.
+func Shadow(v string) Rule { return propDecl("box-shadow", v) }
+
+// Opacity sets opacity to v, formatted as a plain decimal.
+func Opacity(v float64) Rule { return declRule{prop: "opacity", val: formatFloat(v)} }
 
 // Interaction & Layout helpers.
-func CursorPointer() Rule      { return declRule{prop: "cursor", val: "pointer"} }
-func CursorNotAllowed() Rule   { return declRule{prop: "cursor", val: "not-allowed"} }
-func Position(v string) Rule   { return propDecl("position", v) }
-func Top(v Length) Rule        { return propDecl("top", string(v)) }
-func Right(v Length) Rule      { return propDecl("right", string(v)) }
-func Bottom(v Length) Rule     { return propDecl("bottom", string(v)) }
-func Left(v Length) Rule       { return propDecl("left", string(v)) }
-func ZIndex(v int) Rule        { return declRule{prop: "z-index", val: strconv.Itoa(v)} }
-func Overflow(v string) Rule   { return propDecl("overflow", v) }
+
+// CursorPointer sets cursor to pointer.
+func CursorPointer() Rule { return declRule{prop: "cursor", val: "pointer"} }
+
+// CursorNotAllowed sets cursor to not-allowed.
+func CursorNotAllowed() Rule { return declRule{prop: "cursor", val: "not-allowed"} }
+
+// Position sets the position property to its argument.
+func Position(v string) Rule { return propDecl("position", v) }
+
+// Top sets the top property to its argument.
+func Top(v Length) Rule { return propDecl("top", string(v)) }
+
+// Right sets the right property to its argument.
+func Right(v Length) Rule { return propDecl("right", string(v)) }
+
+// Bottom sets the bottom property to its argument.
+func Bottom(v Length) Rule { return propDecl("bottom", string(v)) }
+
+// Left sets the left property to its argument.
+func Left(v Length) Rule { return propDecl("left", string(v)) }
+
+// ZIndex sets z-index to v.
+func ZIndex(v int) Rule { return declRule{prop: "z-index", val: strconv.Itoa(v)} }
+
+// Overflow sets the overflow property to its argument.
+func Overflow(v string) Rule { return propDecl("overflow", v) }
+
+// Transition sets the transition property to its argument.
 func Transition(v string) Rule { return propDecl("transition", v) }
+
+// TransitionAll sets transition to all properties over 150 ms with the standard ease curve.
 func TransitionAll() Rule {
 	return declRule{prop: "transition", val: "all 150ms cubic-bezier(0.4,0,0.2,1)"}
 }
+
+// Transform sets the transform property to its argument.
 func Transform(v string) Rule { return propDecl("transform", v) }
 
 // SROnly hides an element visually while keeping it accessible to screen readers.
@@ -286,9 +453,21 @@ func SROnly() Rule {
 
 // ViewTransitionName sets the CSS view-transition-name property.
 func ViewTransitionName(name string) Rule { return propDecl("view-transition-name", name) }
-func PointerEvents(v string) Rule         { return propDecl("pointer-events", v) }
-func UserSelect(v string) Rule            { return propDecl("user-select", v) }
-func BoxSizing(v string) Rule             { return propDecl("box-sizing", v) }
-func ListStyle(v string) Rule             { return propDecl("list-style", v) }
-func Outline(v string) Rule               { return propDecl("outline", v) }
-func WhiteSpace(v string) Rule            { return propDecl("white-space", v) }
+
+// PointerEvents sets the pointer-events property to its argument.
+func PointerEvents(v string) Rule { return propDecl("pointer-events", v) }
+
+// UserSelect sets the user-select property to its argument.
+func UserSelect(v string) Rule { return propDecl("user-select", v) }
+
+// BoxSizing sets the box-sizing property to its argument.
+func BoxSizing(v string) Rule { return propDecl("box-sizing", v) }
+
+// ListStyle sets the list-style property to its argument.
+func ListStyle(v string) Rule { return propDecl("list-style", v) }
+
+// Outline sets the outline property to its argument.
+func Outline(v string) Rule { return propDecl("outline", v) }
+
+// WhiteSpace sets the white-space property to its argument.
+func WhiteSpace(v string) Rule { return propDecl("white-space", v) }

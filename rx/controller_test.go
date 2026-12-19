@@ -136,47 +136,49 @@ func TestClockControllerTicksAndStopsOnDispose(t *testing.T) {
 }
 
 func TestAsyncTaskControllerSuccessErrorAndCancel(t *testing.T) {
-	ctx, owner := NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	var shouldFail atomic.Bool
-	boom := errors.New("task failed")
-	done := make(chan struct{}, 4)
+		var shouldFail atomic.Bool
+		boom := errors.New("task failed")
+		done := make(chan struct{}, 4)
 
-	task := UseController(ctx, NewAsyncTaskController(func(tctx context.Context) (string, error) {
-		defer func() { done <- struct{}{} }()
-		if err := tctx.Err(); err != nil {
-			return "", err
+		task := UseController(ctx, NewAsyncTaskController(func(tctx context.Context) (string, error) {
+			defer func() { done <- struct{}{} }()
+			if err := tctx.Err(); err != nil {
+				return "", err
+			}
+			if shouldFail.Load() {
+				return "", boom
+			}
+			return "ok", nil
+		}))
+
+		if task.IsLoading(Untracked()) || task.Err(Untracked()) != nil || task.Get(Untracked()) != "" {
+			t.Fatalf("expected idle initial state")
 		}
-		if shouldFail.Load() {
-			return "", boom
+
+		task.Run()
+		waitChan(t, done)
+		waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
+
+		if got := task.Get(Untracked()); got != "ok" {
+			t.Fatalf("got value %q, want %q", got, "ok")
 		}
-		return "ok", nil
-	}))
+		if err := task.Err(Untracked()); err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
 
-	if task.IsLoading(Untracked()) || task.Err(Untracked()) != nil || task.Get(Untracked()) != "" {
-		t.Fatalf("expected idle initial state")
-	}
+		shouldFail.Store(true)
+		task.Run()
+		waitChan(t, done)
+		waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
 
-	task.Run()
-	waitChan(t, done)
-	waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
-
-	if got := task.Get(Untracked()); got != "ok" {
-		t.Fatalf("got value %q, want %q", got, "ok")
-	}
-	if err := task.Err(Untracked()); err != nil {
-		t.Fatalf("expected nil error, got %v", err)
-	}
-
-	shouldFail.Store(true)
-	task.Run()
-	waitChan(t, done)
-	waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
-
-	if !errors.Is(task.Err(Untracked()), boom) {
-		t.Fatalf("expected boom error, got %v", task.Err(Untracked()))
-	}
+		if !errors.Is(task.Err(Untracked()), boom) {
+			t.Fatalf("expected boom error, got %v", task.Err(Untracked()))
+		}
+	})
 }
 
 func TestAsyncTaskControllerAutoCancelsOnDisconnect(t *testing.T) {
@@ -208,37 +210,39 @@ func TestAsyncTaskControllerAutoCancelsOnDisconnect(t *testing.T) {
 }
 
 func TestAsyncTaskControllerManualCancelAndSupersede(t *testing.T) {
-	ctx, owner := NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	var attempt atomic.Int32
-	firstStarted := make(chan struct{})
-	firstCancelled := make(chan struct{})
-	secondDone := make(chan struct{})
+		var attempt atomic.Int32
+		firstStarted := make(chan struct{})
+		firstCancelled := make(chan struct{})
+		secondDone := make(chan struct{})
 
-	task := UseController(ctx, NewAsyncTaskController(func(tctx context.Context) (string, error) {
-		n := attempt.Add(1)
-		if n == 1 {
-			close(firstStarted)
-			<-tctx.Done()
-			close(firstCancelled)
-			return "stale", nil
+		task := UseController(ctx, NewAsyncTaskController(func(tctx context.Context) (string, error) {
+			n := attempt.Add(1)
+			if n == 1 {
+				close(firstStarted)
+				<-tctx.Done()
+				close(firstCancelled)
+				return "stale", nil
+			}
+			defer close(secondDone)
+			return "fresh", nil
+		}))
+
+		task.Run()
+		waitChan(t, firstStarted)
+		// Second Run cancels the first and supersedes its result.
+		task.Run()
+		waitChan(t, firstCancelled)
+		waitChan(t, secondDone)
+		waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
+
+		if got := task.Get(Untracked()); got != "fresh" {
+			t.Fatalf("got %q, want %q", got, "fresh")
 		}
-		defer close(secondDone)
-		return "fresh", nil
-	}))
-
-	task.Run()
-	waitChan(t, firstStarted)
-	// Second Run cancels the first and supersedes its result.
-	task.Run()
-	waitChan(t, firstCancelled)
-	waitChan(t, secondDone)
-	waitUntil(t, func() bool { return !task.IsLoading(Untracked()) })
-
-	if got := task.Get(Untracked()); got != "fresh" {
-		t.Fatalf("got %q, want %q", got, "fresh")
-	}
+	})
 }
 
 func waitChan(t *testing.T, ch <-chan struct{}) {

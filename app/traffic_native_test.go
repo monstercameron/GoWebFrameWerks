@@ -14,216 +14,223 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestConcurrencyGate_AllowsQueuesAndSheds(t *testing.T) {
-	gate := NewConcurrencyGate(ConcurrencyGateConfig{
-		MaxInFlight:   2,
-		MaxQueue:      1,
-		QueueTimeout:  2 * time.Second,
-		RetryAfterSec: 7,
-	})
+	synctest.Test(t, func(t *testing.T) {
+		gate := NewConcurrencyGate(ConcurrencyGateConfig{
+			MaxInFlight:   2,
+			MaxQueue:      1,
+			QueueTimeout:  2 * time.Second,
+			RetryAfterSec: 7,
+		})
 
-	started := make(chan struct{}, 4)
-	release := make(chan struct{})
-	var maxObserved atomic.Int32
-	var active atomic.Int32
+		started := make(chan struct{}, 4)
+		release := make(chan struct{})
+		var maxObserved atomic.Int32
+		var active atomic.Int32
 
-	handler := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cur := active.Add(1)
-		for {
-			prev := maxObserved.Load()
-			if cur <= prev || maxObserved.CompareAndSwap(prev, cur) {
-				break
+		handler := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cur := active.Add(1)
+			for {
+				prev := maxObserved.Load()
+				if cur <= prev || maxObserved.CompareAndSwap(prev, cur) {
+					break
+				}
 			}
-		}
-		started <- struct{}{}
-		<-release
-		active.Add(-1)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	}))
-
-	// Start 2 in-flight requests filling MaxInFlight.
-	var wg sync.WaitGroup
-	rec1 := httptest.NewRecorder()
-	rec2 := httptest.NewRecorder()
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		handler.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/ssr", nil))
-	}()
-	go func() {
-		defer wg.Done()
-		handler.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/ssr", nil))
-	}()
-
-	<-started
-	<-started
-
-	if got := gate.InFlight(); got != 2 {
-		t.Fatalf("InFlight() = %d, want 2", got)
-	}
-
-	// Start 3rd request which must enter the queue (MaxQueue = 1).
-	recQueued := httptest.NewRecorder()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		handler.ServeHTTP(recQueued, httptest.NewRequest(http.MethodGet, "/ssr", nil))
-	}()
-
-	// Wait briefly until the 3rd request is queued.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		gate.mu.Lock()
-		qLen := len(gate.waiters)
-		gate.mu.Unlock()
-		if qLen == 1 {
-			break
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-
-	// 4th request exceeds MaxInFlight + MaxQueue -> shed immediately with 503 + Retry-After.
-	recShed := httptest.NewRecorder()
-	handler.ServeHTTP(recShed, httptest.NewRequest(http.MethodGet, "/ssr", nil))
-	if recShed.Code != http.StatusServiceUnavailable {
-		t.Fatalf("shed status = %d, want %d", recShed.Code, http.StatusServiceUnavailable)
-	}
-	if got := recShed.Header().Get("Retry-After"); got != "7" {
-		t.Fatalf("shed Retry-After = %q, want %q", got, "7")
-	}
-	if got := gate.ShedCount(); got != 1 {
-		t.Fatalf("ShedCount() = %d, want 1", got)
-	}
-
-	// Release all blocked handlers; queued request should then execute and succeed.
-	close(release)
-	wg.Wait()
-
-	if rec1.Code != http.StatusOK || rec2.Code != http.StatusOK || recQueued.Code != http.StatusOK {
-		t.Fatalf("unexpected statuses: rec1=%d rec2=%d recQueued=%d", rec1.Code, rec2.Code, recQueued.Code)
-	}
-	if got := maxObserved.Load(); got > 2 {
-		t.Fatalf("max concurrent executions = %d, want <= 2", got)
-	}
-	if got := gate.InFlight(); got != 0 {
-		t.Fatalf("final InFlight() = %d, want 0", got)
-	}
-}
-
-func TestConcurrencyGate_QueueTimeoutAndClientCancel(t *testing.T) {
-	gate := NewConcurrencyGate(ConcurrencyGateConfig{
-		MaxInFlight:   1,
-		MaxQueue:      2,
-		QueueTimeout:  40 * time.Millisecond,
-		RetryAfterSec: 3,
-	})
-
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var calls atomic.Int32
-
-	handler := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
-			close(started)
+			started <- struct{}{}
 			<-release
+			active.Add(-1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		}))
+
+		// Start 2 in-flight requests filling MaxInFlight.
+		var wg sync.WaitGroup
+		rec1 := httptest.NewRecorder()
+		rec2 := httptest.NewRecorder()
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			handler.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/ssr", nil))
+		}()
+		go func() {
+			defer wg.Done()
+			handler.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/ssr", nil))
+		}()
+
+		<-started
+		<-started
+
+		if got := gate.InFlight(); got != 2 {
+			t.Fatalf("InFlight() = %d, want 2", got)
 		}
-		w.WriteHeader(http.StatusOK)
-	}))
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow", nil))
-	}()
-	<-started
-
-	// Client-cancelled queued request should unblock promptly without calling next.
-	ctx, cancel := context.WithCancel(context.Background())
-	reqCancel := httptest.NewRequest(http.MethodGet, "/cancel", nil).WithContext(ctx)
-	recCancel := httptest.NewRecorder()
-	cancelDone := make(chan struct{})
-	go func() {
-		defer close(cancelDone)
-		handler.ServeHTTP(recCancel, reqCancel)
-	}()
-
-	// Wait until queued, then cancel.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		gate.mu.Lock()
-		qLen := len(gate.waiters)
-		gate.mu.Unlock()
-		if qLen == 1 {
-			break
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	cancel()
-
-	select {
-	case <-cancelDone:
-	case <-time.After(time.Second):
-		t.Fatal("cancelled queued request did not unblock promptly")
-	}
-	if recCancel.Code != http.StatusServiceUnavailable {
-		t.Fatalf("cancelled status = %d, want %d", recCancel.Code, http.StatusServiceUnavailable)
-	}
-
-	// Queue timeout sheds with 503 + Retry-After and increments ShedCount.
-	recTimeout := httptest.NewRecorder()
-	handler.ServeHTTP(recTimeout, httptest.NewRequest(http.MethodGet, "/timeout", nil))
-	if recTimeout.Code != http.StatusServiceUnavailable {
-		t.Fatalf("timeout status = %d, want %d", recTimeout.Code, http.StatusServiceUnavailable)
-	}
-	if got := recTimeout.Header().Get("Retry-After"); got != "3" {
-		t.Fatalf("timeout Retry-After = %q, want %q", got, "3")
-	}
-	if got := gate.ShedCount(); got != 1 {
-		t.Fatalf("ShedCount() = %d, want 1", got)
-	}
-
-	close(release)
-	wg.Wait()
-
-	if calls.Load() != 1 {
-		t.Fatalf("handler calls = %d, want 1 (neither cancelled nor timed-out request should run)", calls.Load())
-	}
-	if got := gate.InFlight(); got != 0 {
-		t.Fatalf("InFlight() = %d, want 0", got)
-	}
-}
-
-func TestConcurrencyGate_ConcurrentRace(t *testing.T) {
-	gate := NewConcurrencyGate(ConcurrencyGateConfig{
-		MaxInFlight:   4,
-		MaxQueue:      4,
-		QueueTimeout:  20 * time.Millisecond,
-		RetryAfterSec: 1,
-	})
-
-	handler := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(5 * time.Millisecond)
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	var wg sync.WaitGroup
-	for i := 0; i < 32; i++ {
+		// Start 3rd request which must enter the queue (MaxQueue = 1).
+		recQueued := httptest.NewRecorder()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+			handler.ServeHTTP(recQueued, httptest.NewRequest(http.MethodGet, "/ssr", nil))
 		}()
-	}
-	wg.Wait()
 
-	if got := gate.InFlight(); got != 0 {
-		t.Fatalf("InFlight() = %d, want 0", got)
-	}
+		// Wait briefly until the 3rd request is queued.
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			gate.mu.Lock()
+			qLen := len(gate.waiters)
+			gate.mu.Unlock()
+			if qLen == 1 {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+
+		// 4th request exceeds MaxInFlight + MaxQueue -> shed immediately with 503 + Retry-After.
+		recShed := httptest.NewRecorder()
+		handler.ServeHTTP(recShed, httptest.NewRequest(http.MethodGet, "/ssr", nil))
+		if recShed.Code != http.StatusServiceUnavailable {
+			t.Fatalf("shed status = %d, want %d", recShed.Code, http.StatusServiceUnavailable)
+		}
+		if got := recShed.Header().Get("Retry-After"); got != "7" {
+			t.Fatalf("shed Retry-After = %q, want %q", got, "7")
+		}
+		if got := gate.ShedCount(); got != 1 {
+			t.Fatalf("ShedCount() = %d, want 1", got)
+		}
+
+		// Release all blocked handlers; queued request should then execute and succeed.
+		close(release)
+		wg.Wait()
+
+		if rec1.Code != http.StatusOK || rec2.Code != http.StatusOK || recQueued.Code != http.StatusOK {
+			t.Fatalf("unexpected statuses: rec1=%d rec2=%d recQueued=%d", rec1.Code, rec2.Code, recQueued.Code)
+		}
+		if got := maxObserved.Load(); got > 2 {
+			t.Fatalf("max concurrent executions = %d, want <= 2", got)
+		}
+		if got := gate.InFlight(); got != 0 {
+			t.Fatalf("final InFlight() = %d, want 0", got)
+		}
+	})
+}
+
+func TestConcurrencyGate_QueueTimeoutAndClientCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := NewConcurrencyGate(ConcurrencyGateConfig{
+			MaxInFlight:   1,
+			MaxQueue:      2,
+			QueueTimeout:  40 * time.Millisecond,
+			RetryAfterSec: 3,
+		})
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+
+		handler := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow", nil))
+		}()
+		<-started
+
+		// Client-cancelled queued request should unblock promptly without calling next.
+		ctx, cancel := context.WithCancel(context.Background())
+		reqCancel := httptest.NewRequest(http.MethodGet, "/cancel", nil).WithContext(ctx)
+		recCancel := httptest.NewRecorder()
+		cancelDone := make(chan struct{})
+		go func() {
+			defer close(cancelDone)
+			handler.ServeHTTP(recCancel, reqCancel)
+		}()
+
+		// Wait until queued, then cancel.
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			gate.mu.Lock()
+			qLen := len(gate.waiters)
+			gate.mu.Unlock()
+			if qLen == 1 {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		cancel()
+
+		select {
+		case <-cancelDone:
+		case <-time.After(time.Second):
+			t.Fatal("cancelled queued request did not unblock promptly")
+		}
+		if recCancel.Code != http.StatusServiceUnavailable {
+			t.Fatalf("cancelled status = %d, want %d", recCancel.Code, http.StatusServiceUnavailable)
+		}
+
+		// Queue timeout sheds with 503 + Retry-After and increments ShedCount.
+		recTimeout := httptest.NewRecorder()
+		handler.ServeHTTP(recTimeout, httptest.NewRequest(http.MethodGet, "/timeout", nil))
+		if recTimeout.Code != http.StatusServiceUnavailable {
+			t.Fatalf("timeout status = %d, want %d", recTimeout.Code, http.StatusServiceUnavailable)
+		}
+		if got := recTimeout.Header().Get("Retry-After"); got != "3" {
+			t.Fatalf("timeout Retry-After = %q, want %q", got, "3")
+		}
+		if got := gate.ShedCount(); got != 1 {
+			t.Fatalf("ShedCount() = %d, want 1", got)
+		}
+
+		close(release)
+		wg.Wait()
+
+		if calls.Load() != 1 {
+			t.Fatalf("handler calls = %d, want 1 (neither cancelled nor timed-out request should run)", calls.Load())
+		}
+		if got := gate.InFlight(); got != 0 {
+			t.Fatalf("InFlight() = %d, want 0", got)
+		}
+	})
+}
+
+func TestConcurrencyGate_ConcurrentRace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := NewConcurrencyGate(ConcurrencyGateConfig{
+			MaxInFlight:   4,
+			MaxQueue:      4,
+			QueueTimeout:  20 * time.Millisecond,
+			RetryAfterSec: 1,
+		})
+
+		handler := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(5 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		var wg sync.WaitGroup
+		for i := 0; i < 32; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+			}()
+		}
+		wg.Wait()
+
+		if got := gate.InFlight(); got != 0 {
+			t.Fatalf("InFlight() = %d, want 0", got)
+		}
+	})
 }
 
 func TestMicroCache_AnonymousHitMissAndBypasses(t *testing.T) {

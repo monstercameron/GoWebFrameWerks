@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -125,136 +126,134 @@ func TestGuardDirtyCustomConfirmMessageAndUnregister(t *testing.T) {
 }
 
 func TestGuardDirtyAutoCleanupOnOwnerDisposeAndCancel(t *testing.T) {
-	ctx, _, rc, hooks := newGuardTestRouter(t, "/edit")
-	dirty := rx.New(true)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, _, rc, hooks := newGuardTestRouter(t, "/edit")
+		dirty := rx.New(true)
 
-	// Nil getter returns safe no-op.
-	router.GuardDirty(ctx, nil)()
+		// Nil getter returns safe no-op.
+		router.GuardDirty(ctx, nil)()
 
-	// Owner disposal cleans up leave guard and beforeunload.
-	childCtx, childOwner := rx.NewRootContext(ctx)
-	childCtx = router.WithContext(childCtx, rc)
-	router.GuardDirty(childCtx, dirty.Get)
+		// Owner disposal cleans up leave guard and beforeunload.
+		childCtx, childOwner := rx.NewRootContext(ctx)
+		childCtx = router.WithContext(childCtx, rc)
+		router.GuardDirty(childCtx, dirty.Get)
 
-	if !hooks.TriggerBeforeUnload() {
-		t.Fatal("expected active beforeunload before owner disposal")
-	}
-	childOwner.Dispose()
-	if hooks.TriggerBeforeUnload() {
-		t.Fatal("expected beforeunload cleaned up after owner disposal")
-	}
-	rc.Navigate("/other")
-	if got := rc.Path(rx.Untracked()); got != "/other" {
-		t.Fatalf("expected navigation allowed after owner disposal, got %q", got)
-	}
+		if !hooks.TriggerBeforeUnload() {
+			t.Fatal("expected active beforeunload before owner disposal")
+		}
+		childOwner.Dispose()
+		if hooks.TriggerBeforeUnload() {
+			t.Fatal("expected beforeunload cleaned up after owner disposal")
+		}
+		rc.Navigate("/other")
+		if got := rc.Path(rx.Untracked()); got != "/other" {
+			t.Fatalf("expected navigation allowed after owner disposal, got %q", got)
+		}
 
-	// Context cancellation cleans up leave guard and beforeunload.
-	cancelCtx, cancel := context.WithCancel(ctx)
-	router.GuardDirty(cancelCtx, dirty.Get)
-	if !hooks.TriggerBeforeUnload() {
-		t.Fatal("expected active beforeunload before cancel")
-	}
-	cancel()
-	// Give context.AfterFunc goroutine a brief moment to run.
-	deadline := time.Now().Add(time.Second)
-	for hooks.TriggerBeforeUnload() && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if hooks.TriggerBeforeUnload() {
-		t.Fatal("expected beforeunload cleaned up after ctx cancel")
-	}
-	rc.Navigate("/next")
-	if got := rc.Path(rx.Untracked()); got != "/next" {
-		t.Fatalf("expected navigation allowed after ctx cancel, got %q", got)
-	}
+		// Context cancellation cleans up leave guard and beforeunload.
+		cancelCtx, cancel := context.WithCancel(ctx)
+		router.GuardDirty(cancelCtx, dirty.Get)
+		if !hooks.TriggerBeforeUnload() {
+			t.Fatal("expected active beforeunload before cancel")
+		}
+		cancel()
+		// Let the context.AfterFunc cleanup goroutine run to quiescence.
+		synctest.Wait()
+		if hooks.TriggerBeforeUnload() {
+			t.Fatal("expected beforeunload cleaned up after ctx cancel")
+		}
+		rc.Navigate("/next")
+		if got := rc.Path(rx.Untracked()); got != "/next" {
+			t.Fatalf("expected navigation allowed after ctx cancel, got %q", got)
+		}
+	})
 }
 
 func TestGuardAutoSaveProtectsUnsavedSavingErrorAndAllowsAfterSave(t *testing.T) {
-	ctx, _, rc, hooks := newGuardTestRouter(t, "/edit")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, _, rc, hooks := newGuardTestRouter(t, "/edit")
 
-	// Nil controller returns safe no-op.
-	router.GuardAutoSave[string](ctx, nil)()
+		// Nil controller returns safe no-op.
+		router.GuardAutoSave[string](ctx, nil)()
 
-	draft := rx.New("initial")
-	var shouldFail atomic.Bool
-	saveStarted := make(chan struct{}, 4)
-	allowSaveFinish := make(chan struct{})
+		draft := rx.New("initial")
+		var shouldFail atomic.Bool
+		saveStarted := make(chan struct{}, 4)
+		allowSaveFinish := make(chan struct{})
 
-	auto := rx.AutoSave(ctx, draft.Get, 20*time.Millisecond, func(_ context.Context, _ string) error {
+		auto := rx.AutoSave(ctx, draft.Get, 20*time.Millisecond, func(_ context.Context, _ string) error {
+			select {
+			case saveStarted <- struct{}{}:
+			default:
+			}
+			<-allowSaveFinish
+			if shouldFail.Load() {
+				return errors.New("save failed")
+			}
+			return nil
+		})
+
+		unreg := router.GuardAutoSave(ctx, auto)
+		defer unreg()
+
+		// 1. Clean baseline -> allowed.
+		if hooks.TriggerBeforeUnload() {
+			t.Fatal("expected clean AutoSave to allow beforeunload")
+		}
+
+		// 2. Edit -> AutoSaveUnsaved -> blocked.
+		shouldFail.Store(true)
+		draft.Set("edited-1")
+		if !hooks.TriggerBeforeUnload() {
+			t.Fatal("expected unsaved AutoSave to prompt beforeunload")
+		}
+		rc.Navigate("/other")
+		if got := rc.Path(rx.Untracked()); got != "/edit" {
+			t.Fatalf("unsaved AutoSave should block navigation, got %q", got)
+		}
+
+		// 3. Debounce fires -> AutoSaveSaving -> still blocked.
 		select {
-		case saveStarted <- struct{}{}:
-		default:
+		case <-saveStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for AutoSave to start saving")
 		}
-		<-allowSaveFinish
-		if shouldFail.Load() {
-			return errors.New("save failed")
+		if !hooks.TriggerBeforeUnload() {
+			t.Fatal("expected in-flight saving AutoSave to prompt beforeunload")
 		}
-		return nil
+		rc.Navigate("/other")
+		if got := rc.Path(rx.Untracked()); got != "/edit" {
+			t.Fatalf("saving AutoSave should block navigation, got %q", got)
+		}
+
+		// 4. Release save with error -> AutoSaveError -> still blocked.
+		close(allowSaveFinish)
+		synctest.Wait()
+		if auto.Status(rx.Untracked()) != rx.AutoSaveError {
+			t.Fatalf("status=%v, want AutoSaveError", auto.Status(rx.Untracked()))
+		}
+		if !hooks.TriggerBeforeUnload() {
+			t.Fatal("expected failed AutoSave to prompt beforeunload")
+		}
+		rc.Navigate("/other")
+		if got := rc.Path(rx.Untracked()); got != "/edit" {
+			t.Fatalf("errored AutoSave should block navigation, got %q", got)
+		}
+
+		// 5. Retry save successfully -> AutoSaveSaved -> navigation & unload allowed!
+		shouldFail.Store(false)
+		auto.SaveNow()
+		if auto.Status(rx.Untracked()) != rx.AutoSaveSaved || auto.IsDirty(rx.Untracked()) {
+			t.Fatalf("expected clean AutoSaveSaved after SaveNow, status=%v dirty=%v", auto.Status(rx.Untracked()), auto.IsDirty(rx.Untracked()))
+		}
+		if hooks.TriggerBeforeUnload() {
+			t.Fatal("expected saved AutoSave to allow beforeunload")
+		}
+		rc.Navigate("/other")
+		if got := rc.Path(rx.Untracked()); got != "/other" {
+			t.Fatalf("saved AutoSave should allow navigation to /other, got %q", got)
+		}
 	})
-
-	unreg := router.GuardAutoSave(ctx, auto)
-	defer unreg()
-
-	// 1. Clean baseline -> allowed.
-	if hooks.TriggerBeforeUnload() {
-		t.Fatal("expected clean AutoSave to allow beforeunload")
-	}
-
-	// 2. Edit -> AutoSaveUnsaved -> blocked.
-	shouldFail.Store(true)
-	draft.Set("edited-1")
-	if !hooks.TriggerBeforeUnload() {
-		t.Fatal("expected unsaved AutoSave to prompt beforeunload")
-	}
-	rc.Navigate("/other")
-	if got := rc.Path(rx.Untracked()); got != "/edit" {
-		t.Fatalf("unsaved AutoSave should block navigation, got %q", got)
-	}
-
-	// 3. Debounce fires -> AutoSaveSaving -> still blocked.
-	select {
-	case <-saveStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for AutoSave to start saving")
-	}
-	if !hooks.TriggerBeforeUnload() {
-		t.Fatal("expected in-flight saving AutoSave to prompt beforeunload")
-	}
-	rc.Navigate("/other")
-	if got := rc.Path(rx.Untracked()); got != "/edit" {
-		t.Fatalf("saving AutoSave should block navigation, got %q", got)
-	}
-
-	// 4. Release save with error -> AutoSaveError -> still blocked.
-	close(allowSaveFinish)
-	deadline := time.Now().Add(2 * time.Second)
-	for auto.Status(rx.Untracked()) != rx.AutoSaveError && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if auto.Status(rx.Untracked()) != rx.AutoSaveError {
-		t.Fatalf("status=%v, want AutoSaveError", auto.Status(rx.Untracked()))
-	}
-	if !hooks.TriggerBeforeUnload() {
-		t.Fatal("expected failed AutoSave to prompt beforeunload")
-	}
-	rc.Navigate("/other")
-	if got := rc.Path(rx.Untracked()); got != "/edit" {
-		t.Fatalf("errored AutoSave should block navigation, got %q", got)
-	}
-
-	// 5. Retry save successfully -> AutoSaveSaved -> navigation & unload allowed!
-	shouldFail.Store(false)
-	auto.SaveNow()
-	if auto.Status(rx.Untracked()) != rx.AutoSaveSaved || auto.IsDirty(rx.Untracked()) {
-		t.Fatalf("expected clean AutoSaveSaved after SaveNow, status=%v dirty=%v", auto.Status(rx.Untracked()), auto.IsDirty(rx.Untracked()))
-	}
-	if hooks.TriggerBeforeUnload() {
-		t.Fatal("expected saved AutoSave to allow beforeunload")
-	}
-	rc.Navigate("/other")
-	if got := rc.Path(rx.Untracked()); got != "/other" {
-		t.Fatalf("saved AutoSave should allow navigation to /other, got %q", got)
-	}
 }
 
 func TestDefaultDirtyLeaveOptions(t *testing.T) {

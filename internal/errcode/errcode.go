@@ -10,84 +10,127 @@ type Code string
 
 const (
 	// Reactivity (rx)
-	RXCycle      Code = "FW-RX-CYCLE"
+	RXCycle Code = "FW-RX-CYCLE"
+	// RXStaleTrack reports: Signal.Get called with nil or escaped *rx.Track.
 	RXStaleTrack Code = "FW-RX-STALE-TRACK"
-	RXMemoWrite  Code = "FW-RX-MEMO-WRITE"
-	RXDupKey     Code = "FW-RX-DUP-KEY"
-	RXNoOwner    Code = "FW-RX-NO-OWNER"
+	// RXMemoWrite reports: Signal.Set called inside rx.Memo computation.
+	RXMemoWrite Code = "FW-RX-MEMO-WRITE"
+	// RXDupKey reports: Duplicate key in rx.KeyedList.
+	RXDupKey Code = "FW-RX-DUP-KEY"
+	// RXNoOwner reports: Reactive scope requires an rx.Owner.
+	RXNoOwner Code = "FW-RX-NO-OWNER"
 
 	// Parallelism (parallel)
-	ParallelNoPool      Code = "FW-PARALLEL-NO-POOL"
-	ParallelDupTask     Code = "FW-PARALLEL-DUP-TASK"
-	ParallelWorkerDied  Code = "FW-PARALLEL-WORKER-DIED"
+	ParallelNoPool Code = "FW-PARALLEL-NO-POOL"
+	// ParallelDupTask reports: Duplicate or invalid parallel task name.
+	ParallelDupTask Code = "FW-PARALLEL-DUP-TASK"
+	// ParallelWorkerDied reports: Parallel worker crashed or terminated unexpectedly.
+	ParallelWorkerDied Code = "FW-PARALLEL-WORKER-DIED"
+	// ParallelCOIRequired reports: SharedArrayBuffer requires cross-origin isolation.
 	ParallelCOIRequired Code = "FW-PARALLEL-COI-REQUIRED"
-	ParallelFallback    Code = "FW-PARALLEL-FALLBACK"
+	// ParallelFallback reports: Parallel pool fell back from Web Workers to main-thread goroutines.
+	ParallelFallback Code = "FW-PARALLEL-FALLBACK"
 	// ParallelFallbackAlias is the spelling the worker-pool trace marker has always
 	// emitted for ParallelFallback; it is kept as a second code string so existing
 	// trace consumers keep matching. Both names describe the same condition.
 	ParallelFallbackAlias Code = "FW-PAR-FALLBACK"
 
 	// Hydration & SSR (app)
-	HydrateMismatch    Code = "FW-HYDRATE-MISMATCH"
+	HydrateMismatch Code = "FW-HYDRATE-MISMATCH"
+	// HydrateVersionSkew reports: SSR build hash differs from loaded Wasm binary.
 	HydrateVersionSkew Code = "FW-HYDRATE-VERSION-SKEW"
+	// HydrateBootCorrupt reports: Invalid __fw_boot JSON payload.
 	HydrateBootCorrupt Code = "FW-HYDRATE-BOOT-CORRUPT"
+	// HydrateMissingRoot reports: Mount target selector not found in DOM.
 	HydrateMissingRoot Code = "FW-HYDRATE-MISSING-ROOT"
+	// AppBlockingHandler reports: Blocking async or Promise call inside synchronous DOM event handler.
 	AppBlockingHandler Code = "FW-APP-BLOCKING-HANDLER"
-	SSRHeadersFlushed  Code = "FW-SSR-HEADERS-FLUSHED"
-	SSRHeadFlushed     Code = "FW-SSR-HEAD-FLUSHED"
-	SSRStreamErr       Code = "FW-SSR-STREAM-ERR"
+	// SSRHeadersFlushed reports: Attempted to write cookies or headers after streaming flush.
+	SSRHeadersFlushed Code = "FW-SSR-HEADERS-FLUSHED"
+	// SSRHeadFlushed reports: head.* invoked inside a deferred Suspense branch after flush.
+	SSRHeadFlushed Code = "FW-SSR-HEAD-FLUSHED"
+	// SSRStreamErr reports: Streaming SSR Suspense chunk failed on the server.
+	SSRStreamErr Code = "FW-SSR-STREAM-ERR"
 
 	// UI Builders & Control Flow (h)
 	ForUnstringableKey Code = "FW-FOR-UNSTRINGABLE-KEY"
 
 	// Router (router)
-	RouterConflict     Code = "FW-ROUTER-CONFLICT"
+	RouterConflict Code = "FW-ROUTER-CONFLICT"
+	// RouterRedirectLoop reports: Router exceeded maximum redirect depth (8).
 	RouterRedirectLoop Code = "FW-ROUTER-REDIRECT-LOOP"
-	RouterHashWithSSR  Code = "FW-ROUTER-HASH-WITH-SSR"
+	// RouterHashWithSSR reports: router.WithHashMode cannot be combined with SSR.
+	RouterHashWithSSR Code = "FW-ROUTER-HASH-WITH-SSR"
 
 	// RPC (rpc)
 	RPCUnregistered Code = "FW-RPC-UNREGISTERED"
-	RPCDupName      Code = "FW-RPC-DUP-NAME"
-	RPCInvalidName  Code = "FW-RPC-INVALID-NAME"
-	RPCActionInSSR  Code = "FW-RPC-ACTION-IN-SSR"
-	RPCCSRF         Code = "FW-RPC-CSRF"
-	RPCTooLarge     Code = "FW-RPC-TOO-LARGE"
-	RPCTimeout      Code = "FW-RPC-TIMEOUT"
-	RPCBadRequest   Code = "FW-RPC-BAD-REQUEST"
-	RPCInternal     Code = "FW-RPC-INTERNAL"
-	RPCFormBusy     Code = "FW-RPC-FORM-BUSY"
+	// RPCDupName reports: Duplicate RPC procedure name in registry.
+	RPCDupName Code = "FW-RPC-DUP-NAME"
+	// RPCInvalidName reports: Invalid RPC procedure name.
+	RPCInvalidName Code = "FW-RPC-INVALID-NAME"
+	// RPCActionInSSR reports: rpc.Action called during SSR GET render.
+	RPCActionInSSR Code = "FW-RPC-ACTION-IN-SSR"
+	// RPCCSRF reports: Cross-origin RPC request blocked by CSRF protection.
+	RPCCSRF Code = "FW-RPC-CSRF"
+	// RPCTooLarge reports: RPC request body exceeded MaxBodyBytes limit.
+	RPCTooLarge Code = "FW-RPC-TOO-LARGE"
+	// RPCTimeout reports: RPC handler exceeded execution timeout.
+	RPCTimeout Code = "FW-RPC-TIMEOUT"
+	// RPCBadRequest reports: Malformed RPC request payload.
+	RPCBadRequest Code = "FW-RPC-BAD-REQUEST"
+	// RPCInternal reports: Internal server error during RPC execution.
+	RPCInternal Code = "FW-RPC-INTERNAL"
+	// RPCFormBusy reports: A form submission is already in flight.
+	RPCFormBusy Code = "FW-RPC-FORM-BUSY"
 
 	// Security (h, css, sanitize)
-	SecUnsafeURL    Code = "FW-SEC-UNSAFE-URL"
-	SecUnsafeAttr   Code = "FW-SEC-UNSAFE-ATTR"
+	SecUnsafeURL Code = "FW-SEC-UNSAFE-URL"
+	// SecUnsafeAttr reports: Blocked unsafe HTML attribute (on* or srcdoc).
+	SecUnsafeAttr Code = "FW-SEC-UNSAFE-ATTR"
+	// SecCSPViolation reports: Content Security Policy violation detected.
 	SecCSPViolation Code = "FW-SEC-CSP-VIOLATION"
+	// SecRawCSSEscape reports: Rejected unsafe characters in CSS custom property or raw declaration.
 	SecRawCSSEscape Code = "FW-SEC-RAW-CSS-ESCAPE"
 
 	// CSS class collisions (css)
 	CSSClassCollision Code = "FW-CSS-CLASS-COLLISION"
 
 	// Build, Vet & MCP (cmd/fw)
-	BuildType            Code = "FW-BUILD-TYPE"
-	BuildIslands         Code = "FW-BUILD-ISLANDS"
+	BuildType Code = "FW-BUILD-TYPE"
+	// BuildIslands reports: fw build --islands cannot resolve the project module path.
+	BuildIslands Code = "FW-BUILD-ISLANDS"
+	// BuildTinyGoScheduler reports: TinyGo -scheduler=none incompatible with async packages.
 	BuildTinyGoScheduler Code = "FW-BUILD-TINYGO-SCHEDULER"
-	MCPAmbiguousTarget   Code = "FW-MCP-AMBIGUOUS-TARGET"
-	MCPASTVerify         Code = "FW-MCP-AST-VERIFY"
-	VetGlobalSignal      Code = "FW-VET-GLOBAL-SIGNAL"
-	VetEffectSSR         Code = "FW-VET-EFFECT-SSR"
+	// MCPAmbiguousTarget reports: Ambiguous Go AST edit target.
+	MCPAmbiguousTarget Code = "FW-MCP-AMBIGUOUS-TARGET"
+	// MCPASTVerify reports: Generated Go AST edit failed type verification.
+	MCPASTVerify Code = "FW-MCP-AST-VERIFY"
+	// VetGlobalSignal reports: Package-level mutable rx.Signal in shared/SSR package.
+	VetGlobalSignal Code = "FW-VET-GLOBAL-SIGNAL"
+	// VetEffectSSR reports: rx.Effect writes component state skipped during SSR initial render.
+	VetEffectSSR Code = "FW-VET-EFFECT-SSR"
 
 	// Concurrency & Runtime (app, runtime)
-	ConcPanic   Code = "FW-CONC-PANIC"
-	ConcLeak    Code = "FW-CONC-LEAK"
+	ConcPanic Code = "FW-CONC-PANIC"
+	// ConcLeak reports: Leaked reactive Owner, JS listener, worker, or goroutine detected.
+	ConcLeak Code = "FW-CONC-LEAK"
+	// RuntimeExit reports: Fatal Go WebAssembly runtime exit, OOM, or unrecovered raw JS callback panic.
 	RuntimeExit Code = "FW-RUNTIME-EXIT"
 
 	// App Config & Router/Parallel extensions
-	AppInvalidConfig   Code = "FW-APP-INVALID-CONFIG"
+	AppInvalidConfig Code = "FW-APP-INVALID-CONFIG"
+	// RouterLoaderEncode reports: Loader result could not be encoded for SSR hydration.
 	RouterLoaderEncode Code = "FW-ROUTER-LOADER-ENCODE"
-	RouterNotFound     Code = "FW-ROUTER-NOT-FOUND"
-	ParallelNoCodec    Code = "FW-PARALLEL-NO-CODEC"
-	AppMaintenance     Code = "FW-APP-MAINTENANCE"
-	DBInvalidArgument  Code = "FW-DB-INVALID-ARG"
-	ColumnCapacity     Code = "FW-COLUMN-CAPACITY"
+	// RouterNotFound reports: No route matched request path.
+	RouterNotFound Code = "FW-ROUTER-NOT-FOUND"
+	// ParallelNoCodec reports: Parallel task payload requires WithCodec for wire round-trip.
+	ParallelNoCodec Code = "FW-PARALLEL-NO-CODEC"
+	// AppMaintenance reports: Write rejected while the app is in read-only maintenance mode.
+	AppMaintenance Code = "FW-APP-MAINTENANCE"
+	// DBInvalidArgument reports: Nil or invalid argument passed to a db bind helper.
+	DBInvalidArgument Code = "FW-DB-INVALID-ARG"
+	// ColumnCapacity reports: String pool exceeded its uint32 ID capacity.
+	ColumnCapacity Code = "FW-COLUMN-CAPACITY"
 
 	// Performance diagnostics (devtools)
 	PerfHeapBudget Code = "FW-PERF-HEAP-BUDGET"
@@ -217,6 +260,7 @@ func New(c Code, msg string, cause error) *Error {
 	return newError(c, msg, cause)
 }
 
+// Error returns the code and message as "[FW-CODE] message", or just the code when there is no message.
 func (e *Error) Error() string {
 	if e == nil {
 		return ""
@@ -227,6 +271,7 @@ func (e *Error) Error() string {
 	return "[" + string(e.Code) + "] " + e.Message
 }
 
+// Unwrap returns the cause passed to New, so errors.Is and errors.As see through the code.
 func (e *Error) Unwrap() error {
 	if e == nil {
 		return nil

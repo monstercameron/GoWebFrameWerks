@@ -317,49 +317,51 @@ func TestLeaderElectionLeaseExpiryFailover(t *testing.T) {
 }
 
 func TestLeaderElectionConcurrentRaceFree(t *testing.T) {
-	hub := NewBroadcastHub()
-	opener := hubOpener(hub)
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewBroadcastHub()
+		opener := hubOpener(hub)
 
-	const n = 6
-	elections := make([]*LeaderElection, n)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			e, err := NewLeaderElection(context.Background(), "race-room", LeaderOptions{
-				TabID:             "tab-" + strconv.Itoa(idx),
-				HeartbeatInterval: 20 * time.Millisecond,
-				LeaseDuration:     80 * time.Millisecond,
-				OpenBus:           opener,
-			})
-			if err != nil {
-				t.Errorf("NewLeaderElection %d err = %v", idx, err)
-				return
+		const n = 6
+		elections := make([]*LeaderElection, n)
+		var wg sync.WaitGroup
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				e, err := NewLeaderElection(context.Background(), "race-room", LeaderOptions{
+					TabID:             "tab-" + strconv.Itoa(idx),
+					HeartbeatInterval: 20 * time.Millisecond,
+					LeaseDuration:     80 * time.Millisecond,
+					OpenBus:           opener,
+				})
+				if err != nil {
+					t.Errorf("NewLeaderElection %d err = %v", idx, err)
+					return
+				}
+				elections[idx] = e
+			}(i)
+		}
+		wg.Wait()
+
+		// Wait briefly for any concurrent startup claims to settle, then close all cleanly.
+		time.Sleep(50 * time.Millisecond)
+
+		leaders := 0
+		for _, e := range elections {
+			if e != nil && e.IsLeader(rx.Untracked()) {
+				leaders++
 			}
-			elections[idx] = e
-		}(i)
-	}
-	wg.Wait()
-
-	// Wait briefly for any concurrent startup claims to settle, then close all cleanly.
-	time.Sleep(50 * time.Millisecond)
-
-	leaders := 0
-	for _, e := range elections {
-		if e != nil && e.IsLeader(rx.Untracked()) {
-			leaders++
 		}
-	}
-	if leaders != 1 {
-		t.Fatalf("settled leader count = %d, want 1", leaders)
-	}
-
-	for _, e := range elections {
-		if e != nil {
-			_ = e.Close()
+		if leaders != 1 {
+			t.Fatalf("settled leader count = %d, want 1", leaders)
 		}
-	}
+
+		for _, e := range elections {
+			if e != nil {
+				_ = e.Close()
+			}
+		}
+	})
 }
 
 func TestPresenceJoinUpdateLeaveAndTTLExpiry(t *testing.T) {

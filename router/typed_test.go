@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -66,126 +67,125 @@ func collectEventHandlers(item h.Item, out map[string]func(view.EventData)) {
 }
 
 func TestTypedRouteLifecycleAndNavigation(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	userRoute := makeUserRoute()
-	if got := userRoute.Path(userParams{ID: 42}); got != "/users/42" {
-		t.Fatalf("Path = %q, want /users/42", got)
-	}
+		userRoute := makeUserRoute()
+		if got := userRoute.Path(userParams{ID: 42}); got != "/users/42" {
+			t.Fatalf("Path = %q, want /users/42", got)
+		}
 
-	m := router.New()
-	m.Handle("/home", func(context.Context, *router.Context) h.Node { return h.T("home") })
-	m.ErrorPage(func(_ context.Context, _ *router.Context, err error) h.Node {
-		return h.T("err:" + err.Error())
+		m := router.New()
+		m.Handle("/home", func(context.Context, *router.Context) h.Node { return h.T("home") })
+		m.ErrorPage(func(_ context.Context, _ *router.Context, err error) h.Node {
+			return h.T("err:" + err.Error())
+		})
+		userRoute.Handle(m, func(_ context.Context, p userParams) h.Node {
+			return h.Div(h.T("user#" + strconv.Itoa(p.ID)))
+		}, router.KeepAlive())
+
+		// Render via Resolve with valid typed param.
+		res, err := m.Resolve(context.Background(), "/users/7")
+		if err != nil {
+			t.Fatalf("Resolve error: %v", err)
+		}
+		node, err := res.Render(context.Background())
+		if err != nil {
+			t.Fatalf("Render error: %v", err)
+		}
+		if got := textOf(node); got != "<div>user#7</div>" {
+			t.Fatalf("got %q, want <div>user#7</div>", got)
+		}
+
+		// Render via Resolve with invalid typed param triggers ErrorPage and returns error.
+		badRes, err := m.Resolve(context.Background(), "/users/abc")
+		if err != nil {
+			t.Fatalf("Resolve bad error: %v", err)
+		}
+		badNode, badErr := badRes.Render(context.Background())
+		if badErr == nil || !strings.Contains(badErr.Error(), "invalid id: abc") {
+			t.Fatalf("expected invalid id error, got %v", badErr)
+		}
+		if got := textOf(badNode); got != "err:invalid id: abc" {
+			t.Fatalf("got %q, want err:invalid id: abc", got)
+		}
+
+		// Bind live router and exercise Go, Replace, Link, ParseParams, BindParams, BindParamsResult.
+		rc := m.Bind(ctx, "/home", nil)
+		rCtx := router.WithContext(ctx, rc)
+		rc.Navigate("/home", router.WithReplace())
+
+		paramsSig := userRoute.BindParams(rCtx)
+		resSig := userRoute.BindParamsResult(rCtx)
+
+		var observedIDs []int
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			observedIDs = append(observedIDs, paramsSig(tr).ID)
+		})
+		if len(observedIDs) != 1 || observedIDs[0] != 0 {
+			t.Fatalf("initial observedIDs=%v, want [0]", observedIDs)
+		}
+		if r := resSig(rx.Untracked()); r.Err == nil {
+			t.Fatalf("expected error on /home params, got %+v", r)
+		}
+
+		// Go navigates to /users/10.
+		userRoute.Go(rCtx, userParams{ID: 10})
+		if rc.Path(rx.Untracked()) != "/users/10" {
+			t.Fatalf("after Go: path=%q, want /users/10", rc.Path(rx.Untracked()))
+		}
+		parsed, err := userRoute.ParseParams(rCtx)
+		if err != nil || parsed.ID != 10 {
+			t.Fatalf("ParseParams = (%+v, %v), want (10, nil)", parsed, err)
+		}
+		if got := observedIDs[len(observedIDs)-1]; got != 10 {
+			t.Fatalf("BindParams did not update on Go: observedIDs=%v", observedIDs)
+		}
+
+		// Replace replaces /users/10 with /users/20 so Back returns to /home.
+		userRoute.Replace(rCtx, userParams{ID: 20})
+		if rc.Path(rx.Untracked()) != "/users/20" {
+			t.Fatalf("after Replace: path=%q, want /users/20", rc.Path(rx.Untracked()))
+		}
+		if got := paramsSig(rx.Untracked()).ID; got != 20 {
+			t.Fatalf("BindParams after Replace = %d, want 20", got)
+		}
+		rc.Back()
+		if rc.Path(rx.Untracked()) != "/home" {
+			t.Fatalf("Back after Replace went to %q, want /home", rc.Path(rx.Untracked()))
+		}
+
+		// Link renders <a> with formatted href and navigates on click.
+		linkNode := userRoute.Link(userParams{ID: 99}, h.T("User 99"))
+		cond, ok := linkNode.(*view.CondNode)
+		if !ok {
+			t.Fatalf("expected *view.CondNode, got %T", linkNode)
+		}
+		el := cond.Then(rCtx).(*view.ElementNode)
+		if href, ok := findAttr(el, "href"); !ok || href != "/users/99" {
+			t.Fatalf("Link href = (%q, %v), want (/users/99, true)", href, ok)
+		}
+		handlers := make(map[string]func(view.EventData))
+		collectEventHandlers(el, handlers)
+		handlers["click"](view.EventData{Button: 0, PreventFn: func() {}})
+		synctest.Wait()
+		if rc.Path(rx.Untracked()) != "/users/99" {
+			t.Fatalf("after TypedRoute.Link click: path=%q, want /users/99", rc.Path(rx.Untracked()))
+		}
+
+		// Nil context and nil codec safety.
+		if _, err := userRoute.ParseParams(context.Background()); err == nil {
+			t.Fatal("expected ParseParams error without router context")
+		}
+		if got := userRoute.BindParams(context.Background())(rx.Untracked()); got.ID != 0 {
+			t.Fatalf("expected zero value without context, got %+v", got)
+		}
+		bare := router.NewTypedRoute[struct{}]("/static", nil, nil)
+		if bare.Path(struct{}{}) != "/static" {
+			t.Fatalf("nil Format Path = %q, want /static", bare.Path(struct{}{}))
+		}
 	})
-	userRoute.Handle(m, func(_ context.Context, p userParams) h.Node {
-		return h.Div(h.T("user#" + strconv.Itoa(p.ID)))
-	}, router.KeepAlive())
-
-	// Render via Resolve with valid typed param.
-	res, err := m.Resolve(context.Background(), "/users/7")
-	if err != nil {
-		t.Fatalf("Resolve error: %v", err)
-	}
-	node, err := res.Render(context.Background())
-	if err != nil {
-		t.Fatalf("Render error: %v", err)
-	}
-	if got := textOf(node); got != "<div>user#7</div>" {
-		t.Fatalf("got %q, want <div>user#7</div>", got)
-	}
-
-	// Render via Resolve with invalid typed param triggers ErrorPage and returns error.
-	badRes, err := m.Resolve(context.Background(), "/users/abc")
-	if err != nil {
-		t.Fatalf("Resolve bad error: %v", err)
-	}
-	badNode, badErr := badRes.Render(context.Background())
-	if badErr == nil || !strings.Contains(badErr.Error(), "invalid id: abc") {
-		t.Fatalf("expected invalid id error, got %v", badErr)
-	}
-	if got := textOf(badNode); got != "err:invalid id: abc" {
-		t.Fatalf("got %q, want err:invalid id: abc", got)
-	}
-
-	// Bind live router and exercise Go, Replace, Link, ParseParams, BindParams, BindParamsResult.
-	rc := m.Bind(ctx, "/home", nil)
-	rCtx := router.WithContext(ctx, rc)
-	rc.Navigate("/home", router.WithReplace())
-
-	paramsSig := userRoute.BindParams(rCtx)
-	resSig := userRoute.BindParamsResult(rCtx)
-
-	var observedIDs []int
-	rx.WatchSync(ctx, func(tr *rx.Track) {
-		observedIDs = append(observedIDs, paramsSig(tr).ID)
-	})
-	if len(observedIDs) != 1 || observedIDs[0] != 0 {
-		t.Fatalf("initial observedIDs=%v, want [0]", observedIDs)
-	}
-	if r := resSig(rx.Untracked()); r.Err == nil {
-		t.Fatalf("expected error on /home params, got %+v", r)
-	}
-
-	// Go navigates to /users/10.
-	userRoute.Go(rCtx, userParams{ID: 10})
-	if rc.Path(rx.Untracked()) != "/users/10" {
-		t.Fatalf("after Go: path=%q, want /users/10", rc.Path(rx.Untracked()))
-	}
-	parsed, err := userRoute.ParseParams(rCtx)
-	if err != nil || parsed.ID != 10 {
-		t.Fatalf("ParseParams = (%+v, %v), want (10, nil)", parsed, err)
-	}
-	if got := observedIDs[len(observedIDs)-1]; got != 10 {
-		t.Fatalf("BindParams did not update on Go: observedIDs=%v", observedIDs)
-	}
-
-	// Replace replaces /users/10 with /users/20 so Back returns to /home.
-	userRoute.Replace(rCtx, userParams{ID: 20})
-	if rc.Path(rx.Untracked()) != "/users/20" {
-		t.Fatalf("after Replace: path=%q, want /users/20", rc.Path(rx.Untracked()))
-	}
-	if got := paramsSig(rx.Untracked()).ID; got != 20 {
-		t.Fatalf("BindParams after Replace = %d, want 20", got)
-	}
-	rc.Back()
-	if rc.Path(rx.Untracked()) != "/home" {
-		t.Fatalf("Back after Replace went to %q, want /home", rc.Path(rx.Untracked()))
-	}
-
-	// Link renders <a> with formatted href and navigates on click.
-	linkNode := userRoute.Link(userParams{ID: 99}, h.T("User 99"))
-	cond, ok := linkNode.(*view.CondNode)
-	if !ok {
-		t.Fatalf("expected *view.CondNode, got %T", linkNode)
-	}
-	el := cond.Then(rCtx).(*view.ElementNode)
-	if href, ok := findAttr(el, "href"); !ok || href != "/users/99" {
-		t.Fatalf("Link href = (%q, %v), want (/users/99, true)", href, ok)
-	}
-	handlers := make(map[string]func(view.EventData))
-	collectEventHandlers(el, handlers)
-	handlers["click"](view.EventData{Button: 0, PreventFn: func() {}})
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for rc.Path(rx.Untracked()) != "/users/99" && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if rc.Path(rx.Untracked()) != "/users/99" {
-		t.Fatalf("after TypedRoute.Link click: path=%q, want /users/99", rc.Path(rx.Untracked()))
-	}
-
-	// Nil context and nil codec safety.
-	if _, err := userRoute.ParseParams(context.Background()); err == nil {
-		t.Fatal("expected ParseParams error without router context")
-	}
-	if got := userRoute.BindParams(context.Background())(rx.Untracked()); got.ID != 0 {
-		t.Fatalf("expected zero value without context, got %+v", got)
-	}
-	bare := router.NewTypedRoute[struct{}]("/static", nil, nil)
-	if bare.Path(struct{}{}) != "/static" {
-		t.Fatalf("nil Format Path = %q, want /static", bare.Path(struct{}{}))
-	}
 }
 
 func TestTypedQueryDecoders(t *testing.T) {
@@ -329,149 +329,148 @@ func TestTypedQueryDecoders(t *testing.T) {
 }
 
 func TestPrefetchDeduplicationCacheAndIntent(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	m := router.New()
-	var loaderCalls atomic.Int32
-	var hookCalls atomic.Int32
-	var deniedCalls atomic.Int32
-	loaderEntered := make(chan struct{}, 2)
-	releaseLoader := make(chan struct{})
+		m := router.New()
+		var loaderCalls atomic.Int32
+		var hookCalls atomic.Int32
+		var deniedCalls atomic.Int32
+		loaderEntered := make(chan struct{}, 2)
+		releaseLoader := make(chan struct{})
 
-	postLoader := func(_ context.Context, rc *router.Context) (string, error) {
-		n := loaderCalls.Add(1)
-		if rc.PeekPathValue("id") == "slow" && n == 1 {
-			loaderEntered <- struct{}{}
-			<-releaseLoader
+		postLoader := func(_ context.Context, rc *router.Context) (string, error) {
+			n := loaderCalls.Add(1)
+			if rc.PeekPathValue("id") == "slow" && n == 1 {
+				loaderEntered <- struct{}{}
+				<-releaseLoader
+			}
+			return "post-" + rc.PeekPathValue("id") + ":" + rc.PeekQuery("v"), nil
 		}
-		return "post-" + rc.PeekPathValue("id") + ":" + rc.PeekQuery("v"), nil
-	}
 
-	m.Handle("/home", func(context.Context, *router.Context) h.Node { return h.T("home") })
-	m.Handle("/posts/{id}",
-		router.Loaded(postLoader, func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
-			return h.T(data.Peek())
-		}),
-		router.WithPrefetchLoader(postLoader),
-		router.WithPrefetchBinary("/assets/posts.wasm"),
-		router.WithPrefetch(func(_ context.Context, _ *router.Context) error {
-			hookCalls.Add(1)
-			return nil
-		}),
-	)
-	m.Handle("/secret",
-		func(context.Context, *router.Context) h.Node { return h.T("secret") },
-		router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
-			return router.Deny(errors.New("forbidden"))
-		}),
-		router.WithPrefetch(func(_ context.Context, _ *router.Context) error {
-			deniedCalls.Add(1)
-			return nil
-		}),
-	)
+		m.Handle("/home", func(context.Context, *router.Context) h.Node { return h.T("home") })
+		m.Handle("/posts/{id}",
+			router.Loaded(postLoader, func(_ context.Context, _ *router.Context, data rx.Read[string]) h.Node {
+				return h.T(data.Peek())
+			}),
+			router.WithPrefetchLoader(postLoader),
+			router.WithPrefetchBinary("/assets/posts.wasm"),
+			router.WithPrefetch(func(_ context.Context, _ *router.Context) error {
+				hookCalls.Add(1)
+				return nil
+			}),
+		)
+		m.Handle("/secret",
+			func(context.Context, *router.Context) h.Node { return h.T("secret") },
+			router.WithGuard(func(context.Context, *router.Context) router.GuardResult {
+				return router.Deny(errors.New("forbidden"))
+			}),
+			router.WithPrefetch(func(_ context.Context, _ *router.Context) error {
+				deniedCalls.Add(1)
+				return nil
+			}),
+		)
 
-	var lastNode h.Node
-	rc := m.Bind(ctx, "/home", func(_ *router.MatchResult, node h.Node) {
-		lastNode = node
-	})
-	rCtx := router.WithContext(ctx, rc)
-	rc.Navigate("/home", router.WithReplace())
+		var lastNode h.Node
+		rc := m.Bind(ctx, "/home", func(_ *router.MatchResult, node h.Node) {
+			lastNode = node
+		})
+		rCtx := router.WithContext(ctx, rc)
+		rc.Navigate("/home", router.WithReplace())
 
-	// Concurrent Prefetch for the same path deduplicates in-flight!
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+		// Concurrent Prefetch for the same path deduplicates in-flight!
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			router.Prefetch(rCtx, "/posts/slow?v=1")
+		}()
+
+		select {
+		case <-loaderEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for prefetch loader to start")
+		}
+
+		// Second concurrent call for the exact same normalized path+query must deduplicate.
 		router.Prefetch(rCtx, "/posts/slow?v=1")
-	}()
+		close(releaseLoader)
+		wg.Wait()
 
-	select {
-	case <-loaderEntered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for prefetch loader to start")
-	}
+		if got := loaderCalls.Load(); got != 1 {
+			t.Fatalf("in-flight deduplication failed: loaderCalls=%d, want 1", got)
+		}
+		if got := hookCalls.Load(); got != 1 {
+			t.Fatalf("hookCalls=%d, want 1", got)
+		}
 
-	// Second concurrent call for the exact same normalized path+query must deduplicate.
-	router.Prefetch(rCtx, "/posts/slow?v=1")
-	close(releaseLoader)
-	wg.Wait()
+		// Subsequent Navigate consumes prefetched data with 0 duplicate loader calls!
+		rc.Navigate("/posts/slow?v=1")
+		if got := loaderCalls.Load(); got != 1 {
+			t.Fatalf("Navigate refetched prefetched data: loaderCalls=%d, want 1", got)
+		}
+		if got := textOf(lastNode); got != "post-slow:1" {
+			t.Fatalf("rendered %q, want post-slow:1", got)
+		}
 
-	if got := loaderCalls.Load(); got != 1 {
-		t.Fatalf("in-flight deduplication failed: loaderCalls=%d, want 1", got)
-	}
-	if got := hookCalls.Load(); got != 1 {
-		t.Fatalf("hookCalls=%d, want 1", got)
-	}
+		// Query-string cache isolation: prefetch ?v=2 does not collide with ?v=3.
+		router.Prefetch(rCtx, "/posts/42?v=2")
+		if got := loaderCalls.Load(); got != 2 {
+			t.Fatalf("after prefetch /posts/42?v=2: loaderCalls=%d, want 2", got)
+		}
+		// Repeating prefetch while cached should not re-run loader.
+		router.Prefetch(rCtx, "/posts/42?v=2")
+		if got := loaderCalls.Load(); got != 2 {
+			t.Fatalf("cached prefetch re-ran loader: loaderCalls=%d, want 2", got)
+		}
+		// Navigating to different query ?v=3 misses cache and runs loader.
+		rc.Navigate("/posts/42?v=3")
+		if got := loaderCalls.Load(); got != 3 {
+			t.Fatalf("different query should miss cache: loaderCalls=%d, want 3", got)
+		}
+		if got := textOf(lastNode); got != "post-42:3" {
+			t.Fatalf("rendered %q, want post-42:3", got)
+		}
 
-	// Subsequent Navigate consumes prefetched data with 0 duplicate loader calls!
-	rc.Navigate("/posts/slow?v=1")
-	if got := loaderCalls.Load(); got != 1 {
-		t.Fatalf("Navigate refetched prefetched data: loaderCalls=%d, want 1", got)
-	}
-	if got := textOf(lastNode); got != "post-slow:1" {
-		t.Fatalf("rendered %q, want post-slow:1", got)
-	}
+		// Guarded route is skipped on Prefetch.
+		router.Prefetch(rCtx, "/secret")
+		if deniedCalls.Load() != 0 {
+			t.Fatalf("denied route prefetch hook ran %d times, want 0", deniedCalls.Load())
+		}
 
-	// Query-string cache isolation: prefetch ?v=2 does not collide with ?v=3.
-	router.Prefetch(rCtx, "/posts/42?v=2")
-	if got := loaderCalls.Load(); got != 2 {
-		t.Fatalf("after prefetch /posts/42?v=2: loaderCalls=%d, want 2", got)
-	}
-	// Repeating prefetch while cached should not re-run loader.
-	router.Prefetch(rCtx, "/posts/42?v=2")
-	if got := loaderCalls.Load(); got != 2 {
-		t.Fatalf("cached prefetch re-ran loader: loaderCalls=%d, want 2", got)
-	}
-	// Navigating to different query ?v=3 misses cache and runs loader.
-	rc.Navigate("/posts/42?v=3")
-	if got := loaderCalls.Load(); got != 3 {
-		t.Fatalf("different query should miss cache: loaderCalls=%d, want 3", got)
-	}
-	if got := textOf(lastNode); got != "post-42:3" {
-		t.Fatalf("rendered %q, want post-42:3", got)
-	}
+		// External URLs, unmatched paths, and nil context are safe no-ops.
+		router.Prefetch(rCtx, "https://example.com/posts/1")
+		router.Prefetch(rCtx, "/unmatched")
+		router.Prefetch(context.Background(), "/posts/1")
 
-	// Guarded route is skipped on Prefetch.
-	router.Prefetch(rCtx, "/secret")
-	if deniedCalls.Load() != 0 {
-		t.Fatalf("denied route prefetch hook ran %d times, want 0", deniedCalls.Load())
-	}
+		// PrefetchOnIntent attaches mouseenter and focus handlers that trigger Prefetch.
+		intentItem := router.PrefetchOnIntent(rCtx, "/posts/77?v=intent")
+		handlers := make(map[string]func(view.EventData))
+		collectEventHandlers(intentItem, handlers)
+		if handlers["mouseenter"] == nil || handlers["focus"] == nil {
+			t.Fatalf("PrefetchOnIntent missing handlers: mouseenter=%v focus=%v", handlers["mouseenter"] != nil, handlers["focus"] != nil)
+		}
 
-	// External URLs, unmatched paths, and nil context are safe no-ops.
-	router.Prefetch(rCtx, "https://example.com/posts/1")
-	router.Prefetch(rCtx, "/unmatched")
-	router.Prefetch(context.Background(), "/posts/1")
-
-	// PrefetchOnIntent attaches mouseenter and focus handlers that trigger Prefetch.
-	intentItem := router.PrefetchOnIntent(rCtx, "/posts/77?v=intent")
-	handlers := make(map[string]func(view.EventData))
-	collectEventHandlers(intentItem, handlers)
-	if handlers["mouseenter"] == nil || handlers["focus"] == nil {
-		t.Fatalf("PrefetchOnIntent missing handlers: mouseenter=%v focus=%v", handlers["mouseenter"] != nil, handlers["focus"] != nil)
-	}
-
-	prevCalls := loaderCalls.Load()
-	handlers["mouseenter"](view.EventData{Type: "mouseenter"})
-	deadline := time.Now().Add(200 * time.Millisecond)
-	for loaderCalls.Load() != prevCalls+1 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if loaderCalls.Load() != prevCalls+1 {
-		t.Fatalf("mouseenter did not trigger Prefetch: calls=%d, want %d", loaderCalls.Load(), prevCalls+1)
-	}
-	// Focus on same cached route should not duplicate loader execution.
-	handlers["focus"](view.EventData{Type: "focus"})
-	if loaderCalls.Load() != prevCalls+1 {
-		t.Fatalf("focus re-ran cached loader: calls=%d, want %d", loaderCalls.Load(), prevCalls+1)
-	}
-	rc.Navigate("/posts/77?v=intent")
-	if loaderCalls.Load() != prevCalls+1 {
-		t.Fatalf("Navigate after PrefetchOnIntent refetched: calls=%d, want %d", loaderCalls.Load(), prevCalls+1)
-	}
-	if got := textOf(lastNode); got != "post-77:intent" {
-		t.Fatalf("rendered %q, want post-77:intent", got)
-	}
+		prevCalls := loaderCalls.Load()
+		handlers["mouseenter"](view.EventData{Type: "mouseenter"})
+		synctest.Wait()
+		if loaderCalls.Load() != prevCalls+1 {
+			t.Fatalf("mouseenter did not trigger Prefetch: calls=%d, want %d", loaderCalls.Load(), prevCalls+1)
+		}
+		// Focus on same cached route should not duplicate loader execution.
+		handlers["focus"](view.EventData{Type: "focus"})
+		if loaderCalls.Load() != prevCalls+1 {
+			t.Fatalf("focus re-ran cached loader: calls=%d, want %d", loaderCalls.Load(), prevCalls+1)
+		}
+		rc.Navigate("/posts/77?v=intent")
+		if loaderCalls.Load() != prevCalls+1 {
+			t.Fatalf("Navigate after PrefetchOnIntent refetched: calls=%d, want %d", loaderCalls.Load(), prevCalls+1)
+		}
+		if got := textOf(lastNode); got != "post-77:intent" {
+			t.Fatalf("rendered %q, want post-77:intent", got)
+		}
+	})
 }
 
 func TestDefault404AndDevWarning(t *testing.T) {

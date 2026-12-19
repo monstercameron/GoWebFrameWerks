@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -155,142 +156,144 @@ func TestRateLimiterMaxKeysEvictionAndMiddleware(t *testing.T) {
 }
 
 func TestConcurrencyLimiterLoadSheddingAndQueue(t *testing.T) {
-	// 1. Immediate load shedding when MaxQueue == 0.
-	lim := NewConcurrencyLimiter(ConcurrencyConfig{
-		MaxInFlight:   2,
-		MaxQueue:      0,
-		RetryAfterSec: 4,
-	})
-	rel1, err := lim.Acquire(context.Background())
-	if err != nil {
-		t.Fatalf("acquire 1: %v", err)
-	}
-	rel2, err := lim.Acquire(context.Background())
-	if err != nil {
-		t.Fatalf("acquire 2: %v", err)
-	}
-	if got := lim.InFlight(); got != 2 {
-		t.Fatalf("InFlight: got %d, want 2", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// 1. Immediate load shedding when MaxQueue == 0.
+		lim := NewConcurrencyLimiter(ConcurrencyConfig{
+			MaxInFlight:   2,
+			MaxQueue:      0,
+			RetryAfterSec: 4,
+		})
+		rel1, err := lim.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("acquire 1: %v", err)
+		}
+		rel2, err := lim.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("acquire 2: %v", err)
+		}
+		if got := lim.InFlight(); got != 2 {
+			t.Fatalf("InFlight: got %d, want 2", got)
+		}
 
-	if _, err := lim.Acquire(context.Background()); err == nil {
-		t.Fatal("acquire 3: expected 503 overload error")
-	} else {
+		if _, err := lim.Acquire(context.Background()); err == nil {
+			t.Fatal("acquire 3: expected 503 overload error")
+		} else {
+			var se *StatusError
+			if !errors.As(err, &se) || se.Status != http.StatusServiceUnavailable {
+				t.Fatalf("acquire 3 err: got %v, want StatusError 503", err)
+			}
+		}
+
+		// HTTP Wrap returns 503 + Retry-After.
+		h := lim.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("Wrap overloaded status: got %d, want 503", rec.Code)
+		}
+		if got := rec.Header().Get("Retry-After"); got != "4" {
+			t.Fatalf("Wrap Retry-After: got %q, want %q", got, "4")
+		}
+
+		// Double release must be idempotent.
+		rel1()
+		rel1()
+		if got := lim.InFlight(); got != 1 {
+			t.Fatalf("InFlight after double release: got %d, want 1", got)
+		}
+		rel2()
+		if got := lim.InFlight(); got != 0 {
+			t.Fatalf("InFlight after all released: got %d, want 0", got)
+		}
+
+		// 2. Bounded queue wait + timeout.
+		qLim := NewConcurrencyLimiter(ConcurrencyConfig{
+			MaxInFlight:   1,
+			MaxQueue:      1,
+			QueueTimeout:  80 * time.Millisecond,
+			RetryAfterSec: 2,
+		})
+		hold, err := qLim.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("hold acquire: %v", err)
+		}
+
+		// Start one waiter that will wait in queue until hold releases.
+		waitDone := make(chan error, 1)
+		go func() {
+			rel, err := qLim.Acquire(context.Background())
+			if err == nil {
+				rel()
+			}
+			waitDone <- err
+		}()
+
+		// Give goroutine a brief moment to occupy the 1 queue slot, then release.
+		time.Sleep(15 * time.Millisecond)
+		hold()
+		if err := <-waitDone; err != nil {
+			t.Fatalf("queued waiter should have succeeded after release, got %v", err)
+		}
+
+		// Now test QueueTimeout expiration.
+		hold2, err := qLim.Acquire(context.Background())
+		if err != nil {
+			t.Fatalf("hold2 acquire: %v", err)
+		}
+		defer hold2()
+
+		start := time.Now()
+		_, err = qLim.Acquire(context.Background())
+		elapsed := time.Since(start)
 		var se *StatusError
 		if !errors.As(err, &se) || se.Status != http.StatusServiceUnavailable {
-			t.Fatalf("acquire 3 err: got %v, want StatusError 503", err)
+			t.Fatalf("queue timeout err: got %v, want 503 StatusError", err)
 		}
-	}
+		if elapsed < 50*time.Millisecond {
+			t.Fatalf("queue timeout returned too early: %v", elapsed)
+		}
 
-	// HTTP Wrap returns 503 + Retry-After.
-	h := lim.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("Wrap overloaded status: got %d, want 503", rec.Code)
-	}
-	if got := rec.Header().Get("Retry-After"); got != "4" {
-		t.Fatalf("Wrap Retry-After: got %q, want %q", got, "4")
-	}
+		// 3. Middleware integration.
+		reg := NewRegistry()
+		// Buffered: the handler signals with a non-blocking send, which would be
+		// dropped (and the test would wait forever) if it ran before the receive.
+		started := make(chan struct{}, 1)
+		unblock := make(chan struct{})
+		q := Query[string, string](reg, "ls.work")
+		Handle(reg, q, func(_ context.Context, in string) (string, error) {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-unblock
+			return in, nil
+		})
+		mwLim := NewConcurrencyLimiter(ConcurrencyConfig{MaxInFlight: 1, MaxQueue: 0})
+		WithMiddleware(reg, mwLim.Middleware())
+		handler := reg.HTTPHandler()
 
-	// Double release must be idempotent.
-	rel1()
-	rel1()
-	if got := lim.InFlight(); got != 1 {
-		t.Fatalf("InFlight after double release: got %d, want 1", got)
-	}
-	rel2()
-	if got := lim.InFlight(); got != 0 {
-		t.Fatalf("InFlight after all released: got %d, want 0", got)
-	}
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := httptest.NewRequest(http.MethodPost, "/_fw/rpc/ls.work", strings.NewReader(`"a"`))
+			r.Header.Set("Content-Type", "application/json")
+			handler.ServeHTTP(httptest.NewRecorder(), r)
+		}()
+		<-started
 
-	// 2. Bounded queue wait + timeout.
-	qLim := NewConcurrencyLimiter(ConcurrencyConfig{
-		MaxInFlight:   1,
-		MaxQueue:      1,
-		QueueTimeout:  80 * time.Millisecond,
-		RetryAfterSec: 2,
+		rec503 := httptest.NewRecorder()
+		r2 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/ls.work", strings.NewReader(`"b"`))
+		r2.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(rec503, r2)
+		if rec503.Code != http.StatusServiceUnavailable {
+			t.Fatalf("middleware overloaded status: got %d, want 503", rec503.Code)
+		}
+		close(unblock)
+		wg.Wait()
 	})
-	hold, err := qLim.Acquire(context.Background())
-	if err != nil {
-		t.Fatalf("hold acquire: %v", err)
-	}
-
-	// Start one waiter that will wait in queue until hold releases.
-	waitDone := make(chan error, 1)
-	go func() {
-		rel, err := qLim.Acquire(context.Background())
-		if err == nil {
-			rel()
-		}
-		waitDone <- err
-	}()
-
-	// Give goroutine a brief moment to occupy the 1 queue slot, then release.
-	time.Sleep(15 * time.Millisecond)
-	hold()
-	if err := <-waitDone; err != nil {
-		t.Fatalf("queued waiter should have succeeded after release, got %v", err)
-	}
-
-	// Now test QueueTimeout expiration.
-	hold2, err := qLim.Acquire(context.Background())
-	if err != nil {
-		t.Fatalf("hold2 acquire: %v", err)
-	}
-	defer hold2()
-
-	start := time.Now()
-	_, err = qLim.Acquire(context.Background())
-	elapsed := time.Since(start)
-	var se *StatusError
-	if !errors.As(err, &se) || se.Status != http.StatusServiceUnavailable {
-		t.Fatalf("queue timeout err: got %v, want 503 StatusError", err)
-	}
-	if elapsed < 50*time.Millisecond {
-		t.Fatalf("queue timeout returned too early: %v", elapsed)
-	}
-
-	// 3. Middleware integration.
-	reg := NewRegistry()
-	// Buffered: the handler signals with a non-blocking send, which would be
-	// dropped (and the test would wait forever) if it ran before the receive.
-	started := make(chan struct{}, 1)
-	unblock := make(chan struct{})
-	q := Query[string, string](reg, "ls.work")
-	Handle(reg, q, func(_ context.Context, in string) (string, error) {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		<-unblock
-		return in, nil
-	})
-	mwLim := NewConcurrencyLimiter(ConcurrencyConfig{MaxInFlight: 1, MaxQueue: 0})
-	WithMiddleware(reg, mwLim.Middleware())
-	handler := reg.HTTPHandler()
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		r := httptest.NewRequest(http.MethodPost, "/_fw/rpc/ls.work", strings.NewReader(`"a"`))
-		r.Header.Set("Content-Type", "application/json")
-		handler.ServeHTTP(httptest.NewRecorder(), r)
-	}()
-	<-started
-
-	rec503 := httptest.NewRecorder()
-	r2 := httptest.NewRequest(http.MethodPost, "/_fw/rpc/ls.work", strings.NewReader(`"b"`))
-	r2.Header.Set("Content-Type", "application/json")
-	handler.ServeHTTP(rec503, r2)
-	if rec503.Code != http.StatusServiceUnavailable {
-		t.Fatalf("middleware overloaded status: got %d, want 503", rec503.Code)
-	}
-	close(unblock)
-	wg.Wait()
 }
 
 func TestCircuitBreakerTransitions(t *testing.T) {
@@ -559,71 +562,73 @@ func TestTraceContextAndDeadlinePropagation(t *testing.T) {
 }
 
 func TestMetricsRegistryAndPrometheusExposition(t *testing.T) {
-	reg := NewRegistry()
-	metrics := NewMetricsRegistry()
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewRegistry()
+		metrics := NewMetricsRegistry()
 
-	okProc := Query[string, string](reg, "metrics.ok")
-	failProc := Query[string, string](reg, "metrics.fail")
-	Handle(reg, okProc, func(_ context.Context, in string) (string, error) {
-		time.Sleep(2 * time.Millisecond)
-		return in, nil
-	})
-	Handle(reg, failProc, func(_ context.Context, _ string) (string, error) {
-		return "", Error(http.StatusBadRequest, "bad_input", "nope")
-	})
+		okProc := Query[string, string](reg, "metrics.ok")
+		failProc := Query[string, string](reg, "metrics.fail")
+		Handle(reg, okProc, func(_ context.Context, in string) (string, error) {
+			time.Sleep(2 * time.Millisecond)
+			return in, nil
+		})
+		Handle(reg, failProc, func(_ context.Context, _ string) (string, error) {
+			return "", Error(http.StatusBadRequest, "bad_input", "nope")
+		})
 
-	WithMiddleware(reg, metrics.Middleware())
-	h := reg.HTTPHandler()
+		WithMiddleware(reg, metrics.Middleware())
+		h := reg.HTTPHandler()
 
-	// Run concurrent calls to exercise race-freedom.
-	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			r := httptest.NewRequest(http.MethodPost, "/_fw/rpc/metrics.ok", strings.NewReader(`"x"`))
-			r.Header.Set("Content-Type", "application/json")
-			h.ServeHTTP(httptest.NewRecorder(), r)
-		}()
-	}
-	wg.Wait()
-
-	rFail := httptest.NewRequest(http.MethodPost, "/_fw/rpc/metrics.fail", strings.NewReader(`"x"`))
-	rFail.Header.Set("Content-Type", "application/json")
-	h.ServeHTTP(httptest.NewRecorder(), rFail)
-
-	snap := metrics.Snapshot()
-	if len(snap) != 2 {
-		t.Fatalf("Snapshot len = %d, want 2", len(snap))
-	}
-	if snap[0].Procedure != "metrics.fail" || snap[0].Requests != 1 || snap[0].Errors != 1 || snap[0].InFlight != 0 {
-		t.Fatalf("metrics.fail snapshot unexpected: %+v", snap[0])
-	}
-	if snap[1].Procedure != "metrics.ok" || snap[1].Requests != 4 || snap[1].Errors != 0 || snap[1].InFlight != 0 || snap[1].TotalDurationMs <= 0 || snap[1].MaxDurationMs <= 0 {
-		t.Fatalf("metrics.ok snapshot unexpected: %+v", snap[1])
-	}
-
-	promRec := httptest.NewRecorder()
-	metrics.PrometheusHandler().ServeHTTP(promRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if promRec.Code != http.StatusOK {
-		t.Fatalf("PrometheusHandler status = %d, want 200", promRec.Code)
-	}
-	if ct := promRec.Header().Get("Content-Type"); !strings.Contains(ct, "text/plain; version=0.0.4") {
-		t.Fatalf("PrometheusHandler Content-Type = %q", ct)
-	}
-	body := promRec.Body.String()
-	for _, want := range []string{
-		"# TYPE rpc_requests_total counter",
-		`rpc_requests_total{procedure="metrics.ok"} 4`,
-		`rpc_errors_total{procedure="metrics.fail"} 1`,
-		`rpc_in_flight{procedure="metrics.ok"} 0`,
-		`rpc_duration_ms_total{procedure="metrics.ok"}`,
-		`rpc_duration_ms_max{procedure="metrics.ok"}`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("Prometheus output missing %q:\n%s", want, body)
+		// Run concurrent calls to exercise race-freedom.
+		var wg sync.WaitGroup
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r := httptest.NewRequest(http.MethodPost, "/_fw/rpc/metrics.ok", strings.NewReader(`"x"`))
+				r.Header.Set("Content-Type", "application/json")
+				h.ServeHTTP(httptest.NewRecorder(), r)
+			}()
 		}
-	}
+		wg.Wait()
+
+		rFail := httptest.NewRequest(http.MethodPost, "/_fw/rpc/metrics.fail", strings.NewReader(`"x"`))
+		rFail.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(httptest.NewRecorder(), rFail)
+
+		snap := metrics.Snapshot()
+		if len(snap) != 2 {
+			t.Fatalf("Snapshot len = %d, want 2", len(snap))
+		}
+		if snap[0].Procedure != "metrics.fail" || snap[0].Requests != 1 || snap[0].Errors != 1 || snap[0].InFlight != 0 {
+			t.Fatalf("metrics.fail snapshot unexpected: %+v", snap[0])
+		}
+		if snap[1].Procedure != "metrics.ok" || snap[1].Requests != 4 || snap[1].Errors != 0 || snap[1].InFlight != 0 || snap[1].TotalDurationMs <= 0 || snap[1].MaxDurationMs <= 0 {
+			t.Fatalf("metrics.ok snapshot unexpected: %+v", snap[1])
+		}
+
+		promRec := httptest.NewRecorder()
+		metrics.PrometheusHandler().ServeHTTP(promRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		if promRec.Code != http.StatusOK {
+			t.Fatalf("PrometheusHandler status = %d, want 200", promRec.Code)
+		}
+		if ct := promRec.Header().Get("Content-Type"); !strings.Contains(ct, "text/plain; version=0.0.4") {
+			t.Fatalf("PrometheusHandler Content-Type = %q", ct)
+		}
+		body := promRec.Body.String()
+		for _, want := range []string{
+			"# TYPE rpc_requests_total counter",
+			`rpc_requests_total{procedure="metrics.ok"} 4`,
+			`rpc_errors_total{procedure="metrics.fail"} 1`,
+			`rpc_in_flight{procedure="metrics.ok"} 0`,
+			`rpc_duration_ms_total{procedure="metrics.ok"}`,
+			`rpc_duration_ms_max{procedure="metrics.ok"}`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("Prometheus output missing %q:\n%s", want, body)
+			}
+		}
+	})
 }
 
 func TestBatchHandlerAndServerCache(t *testing.T) {

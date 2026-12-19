@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -291,49 +292,45 @@ func TestLiveCollectionReactivityAndMutations(t *testing.T) {
 }
 
 func TestLiveCollectionPollingStopsOnOwnerDispose(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	lc := NewLiveCollection[string](ctx, nil)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		lc := NewLiveCollection[string](ctx, nil)
 
-	var calls atomic.Int32
-	polled := make(chan struct{}, 1)
-	stop := lc.StartPolling(ctx, 10*time.Millisecond, func(_ context.Context) ([]Entry[string], error) {
-		n := calls.Add(1)
-		if n == 1 {
-			select {
-			case polled <- struct{}{}:
-			default:
+		var calls atomic.Int32
+		polled := make(chan struct{}, 1)
+		stop := lc.StartPolling(ctx, 10*time.Millisecond, func(_ context.Context) ([]Entry[string], error) {
+			n := calls.Add(1)
+			if n == 1 {
+				select {
+				case polled <- struct{}{}:
+				default:
+				}
 			}
+			return []Entry[string]{{Slug: "tick", Data: "ok"}}, nil
+		})
+
+		select {
+		case <-polled:
+		case <-time.After(2 * time.Second):
+			stop()
+			t.Fatalf("timed out waiting for poll tick")
 		}
-		return []Entry[string]{{Slug: "tick", Data: "ok"}}, nil
+
+		// Let Replace finish: the bubble's fake clock runs the poll goroutine to quiescence.
+		time.Sleep(time.Second)
+		if e, ok := lc.Get(rx.Untracked(), "tick"); !ok || e.Data != "ok" {
+			stop()
+			t.Fatalf("expected polled entry 'tick', got (%+v, %v)", e, ok)
+		}
+
+		// Disposing the owner must cancel polling cleanly.
+		owner.Dispose()
+		countAfterDispose := calls.Load()
+		time.Sleep(50 * time.Millisecond)
+		if got := calls.Load(); got != countAfterDispose {
+			t.Fatalf("polling continued after owner dispose: %d -> %d", countAfterDispose, got)
+		}
+		// stop() must remain idempotent.
+		stop()
 	})
-
-	select {
-	case <-polled:
-	case <-time.After(2 * time.Second):
-		stop()
-		t.Fatalf("timed out waiting for poll tick")
-	}
-
-	// Wait briefly for Replace to finish.
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if _, ok := lc.Get(rx.Untracked(), "tick"); ok {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if e, ok := lc.Get(rx.Untracked(), "tick"); !ok || e.Data != "ok" {
-		stop()
-		t.Fatalf("expected polled entry 'tick', got (%+v, %v)", e, ok)
-	}
-
-	// Disposing the owner must cancel polling cleanly.
-	owner.Dispose()
-	countAfterDispose := calls.Load()
-	time.Sleep(50 * time.Millisecond)
-	if got := calls.Load(); got != countAfterDispose {
-		t.Fatalf("polling continued after owner dispose: %d -> %d", countAfterDispose, got)
-	}
-	// stop() must remain idempotent.
-	stop()
 }

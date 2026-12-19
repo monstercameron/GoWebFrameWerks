@@ -363,51 +363,53 @@ func TestDebouncerCoalesceFlushCancelAndDispose(t *testing.T) {
 }
 
 func TestTimersConcurrentSafety(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
 
-	var debCalls atomic.Int64
-	deb := rx.NewDebouncer(ctx, 5*time.Millisecond, func() {
-		debCalls.Add(1)
+		var debCalls atomic.Int64
+		deb := rx.NewDebouncer(ctx, 5*time.Millisecond, func() {
+			debCalls.Add(1)
+		})
+
+		var afterCalls atomic.Int64
+		var wg sync.WaitGroup
+		for g := 0; g < 6; g++ {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for i := 0; i < 30; i++ {
+					switch (id + i) % 4 {
+					case 0:
+						deb.Trigger()
+					case 1:
+						_ = deb.Pending()
+					case 2:
+						deb.Flush()
+					case 3:
+						deb.Cancel()
+					}
+					c := rx.After(ctx, 2*time.Millisecond, func() {
+						afterCalls.Add(1)
+					})
+					if i%2 == 0 {
+						c()
+					}
+				}
+			}(g)
+		}
+
+		time.Sleep(15 * time.Millisecond)
+		owner.Dispose()
+		wg.Wait()
+
+		// After disposal + wg completion, timers must be quiescent.
+		time.Sleep(30 * time.Millisecond)
+		frozenDeb := debCalls.Load()
+		frozenAfter := afterCalls.Load()
+		time.Sleep(30 * time.Millisecond)
+		if debCalls.Load() != frozenDeb || afterCalls.Load() != frozenAfter {
+			t.Fatalf("callbacks continued firing after Owner.Dispose(): deb=%d->%d after=%d->%d",
+				frozenDeb, debCalls.Load(), frozenAfter, afterCalls.Load())
+		}
 	})
-
-	var afterCalls atomic.Int64
-	var wg sync.WaitGroup
-	for g := 0; g < 6; g++ {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
-			for i := 0; i < 30; i++ {
-				switch (id + i) % 4 {
-				case 0:
-					deb.Trigger()
-				case 1:
-					_ = deb.Pending()
-				case 2:
-					deb.Flush()
-				case 3:
-					deb.Cancel()
-				}
-				c := rx.After(ctx, 2*time.Millisecond, func() {
-					afterCalls.Add(1)
-				})
-				if i%2 == 0 {
-					c()
-				}
-			}
-		}(g)
-	}
-
-	time.Sleep(15 * time.Millisecond)
-	owner.Dispose()
-	wg.Wait()
-
-	// After disposal + wg completion, timers must be quiescent.
-	time.Sleep(30 * time.Millisecond)
-	frozenDeb := debCalls.Load()
-	frozenAfter := afterCalls.Load()
-	time.Sleep(30 * time.Millisecond)
-	if debCalls.Load() != frozenDeb || afterCalls.Load() != frozenAfter {
-		t.Fatalf("callbacks continued firing after Owner.Dispose(): deb=%d->%d after=%d->%d",
-			frozenDeb, debCalls.Load(), frozenAfter, afterCalls.Load())
-	}
 }

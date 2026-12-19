@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -127,50 +128,52 @@ func TestServiceWorkerJSPushClickAndSyncHandlers(t *testing.T) {
 }
 
 func TestOnLaunchQueueBufferedLiveAndCleanup(t *testing.T) {
-	ctx, ctrl, _, _ := testPWACtx(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, ctrl, _, _ := testPWACtx(t)
 
-	// Buffer a launch before registering a consumer.
-	ctrl.TriggerLaunch(LaunchParams{
-		TargetURL: "/open-file?id=1",
-		FileNames: []string{"notes.md"},
-	})
+		// Buffer a launch before registering a consumer.
+		ctrl.TriggerLaunch(LaunchParams{
+			TargetURL: "/open-file?id=1",
+			FileNames: []string{"notes.md"},
+		})
 
-	subCtx, cancel := context.WithCancel(ctx)
-	var received []LaunchParams
-	OnLaunchQueue(subCtx, func(lp LaunchParams) {
-		received = append(received, lp)
-	})
+		subCtx, cancel := context.WithCancel(ctx)
+		var received []LaunchParams
+		OnLaunchQueue(subCtx, func(lp LaunchParams) {
+			received = append(received, lp)
+		})
 
-	if len(received) != 1 || received[0].TargetURL != "/open-file?id=1" || len(received[0].FileNames) != 1 || received[0].FileNames[0] != "notes.md" {
-		t.Fatalf("buffered launch mismatch: %+v", received)
-	}
-
-	// Trigger a live launch while subscribed.
-	ctrl.TriggerLaunch(LaunchParams{
-		TargetURL: "/open-file?id=2",
-		FileNames: []string{"a.txt", "b.txt"},
-	})
-	if len(received) != 2 || received[1].TargetURL != "/open-file?id=2" || len(received[1].FileNames) != 2 {
-		t.Fatalf("live launch mismatch: %+v", received)
-	}
-
-	// Cancel context and wait for cleanup to detach consumer.
-	cancel()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		ctrl.mu.Lock()
-		n := len(ctrl.launchListeners)
-		ctrl.mu.Unlock()
-		if n == 0 {
-			break
+		if len(received) != 1 || received[0].TargetURL != "/open-file?id=1" || len(received[0].FileNames) != 1 || received[0].FileNames[0] != "notes.md" {
+			t.Fatalf("buffered launch mismatch: %+v", received)
 		}
-		time.Sleep(2 * time.Millisecond)
-	}
 
-	ctrl.TriggerLaunch(LaunchParams{TargetURL: "/after-cancel"})
-	if len(received) != 2 {
-		t.Fatalf("consumer invoked after context cancel: got %d launches", len(received))
-	}
+		// Trigger a live launch while subscribed.
+		ctrl.TriggerLaunch(LaunchParams{
+			TargetURL: "/open-file?id=2",
+			FileNames: []string{"a.txt", "b.txt"},
+		})
+		if len(received) != 2 || received[1].TargetURL != "/open-file?id=2" || len(received[1].FileNames) != 2 {
+			t.Fatalf("live launch mismatch: %+v", received)
+		}
+
+		// Cancel context and wait for cleanup to detach consumer.
+		cancel()
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			ctrl.mu.Lock()
+			n := len(ctrl.launchListeners)
+			ctrl.mu.Unlock()
+			if n == 0 {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+
+		ctrl.TriggerLaunch(LaunchParams{TargetURL: "/after-cancel"})
+		if len(received) != 2 {
+			t.Fatalf("consumer invoked after context cancel: got %d launches", len(received))
+		}
+	})
 }
 
 func TestBackgroundAndPeriodicSyncRegistration(t *testing.T) {
