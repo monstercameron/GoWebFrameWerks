@@ -110,6 +110,13 @@ func normalizePath(p string) string {
 // and removes any trailing slash. It exists so minimal Wasm bundles do not link
 // the path package. The fast path returns p unchanged when it is already clean.
 func cleanAbsPath(p string) string {
+	// A single trailing slash is the common non-clean input; trimming it keeps
+	// the zero-allocation fast path (the result is a substring of p).
+	if len(p) > 1 && p[len(p)-1] == '/' {
+		if t := p[:len(p)-1]; isCleanAbsPath(t) {
+			return t
+		}
+	}
 	if isCleanAbsPath(p) {
 		return p
 	}
