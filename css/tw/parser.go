@@ -184,18 +184,18 @@ func parseToken(tok string) (css.Rule, error) {
 		prefix := rest[:colon]
 		rest = rest[colon+1:]
 		if prefix == "" || rest == "" {
-			return nil, errcode.New(errcode.TWInvalidToken, "tw: malformed variant prefix in token \"" + tok + "\"", nil)
+			return nil, errcode.New(errcode.TWInvalidToken, "tw: malformed variant prefix in token \""+tok+"\"", nil)
 		}
 		wrap, ok := lookupVariant(prefix)
 		if !ok {
-			return nil, errcode.New(errcode.TWInvalidToken, "tw: unknown variant \"" + prefix + "\" in token \"" + tok + "\"", nil)
+			return nil, errcode.New(errcode.TWInvalidToken, "tw: unknown variant \""+prefix+"\" in token \""+tok+"\"", nil)
 		}
 		wrappers = append(wrappers, wrap)
 	}
 
 	rule, ok := parseUtility(rest)
 	if !ok {
-		return nil, errcode.New(errcode.TWInvalidToken, "tw: unknown utility token \"" + tok + "\"", nil)
+		return nil, errcode.New(errcode.TWInvalidToken, "tw: unknown utility token \""+tok+"\"", nil)
 	}
 
 	for i := len(wrappers) - 1; i >= 0; i-- {
@@ -232,31 +232,31 @@ func validateToken(tok string) error {
 	for i := 0; i < len(tok); i++ {
 		b := tok[i]
 		if b <= 0x20 || b == 0x7f {
-			return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed control character in token \"" + tok + "\"", nil)
+			return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed control character in token \""+tok+"\"", nil)
 		}
 		switch b {
 		case ';', '{', '}', '<', '>':
-			return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed CSS syntax in token \"" + tok + "\"", nil)
+			return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed CSS syntax in token \""+tok+"\"", nil)
 		case '[':
 			bracketDepth++
 		case ']':
 			if bracketDepth == 0 {
-				return errcode.New(errcode.TWInvalidToken, "tw: unmatched ']' in token \"" + tok + "\"", nil)
+				return errcode.New(errcode.TWInvalidToken, "tw: unmatched ']' in token \""+tok+"\"", nil)
 			}
 			bracketDepth--
 		case '\\':
 			if bracketDepth == 0 || i+1 >= len(tok) || tok[i+1] != '_' {
-				return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed CSS syntax in token \"" + tok + "\"", nil)
+				return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed CSS syntax in token \""+tok+"\"", nil)
 			}
 			i++ // allow Tailwind '\_' escape inside [...]
 		case '"', '\'', '(', ')':
 			if bracketDepth == 0 {
-				return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed CSS syntax in token \"" + tok + "\"", nil)
+				return errcode.New(errcode.SecRawCSSEscape, "tw: disallowed CSS syntax in token \""+tok+"\"", nil)
 			}
 		}
 	}
 	if bracketDepth != 0 {
-		return errcode.New(errcode.TWInvalidToken, "tw: unclosed '[' in token \"" + tok + "\"", nil)
+		return errcode.New(errcode.TWInvalidToken, "tw: unclosed '[' in token \""+tok+"\"", nil)
 	}
 	return nil
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.10",
+  "currentVersion": "1.3.11",
   "versions": [
     {
       "version": "1.0.0",
@@ -1128,6 +1128,16 @@
       "version": "1.3.10",
       "date": "2026-12-18",
       "summary": "h: deferred blocks mount when IntersectionObserver or the idle scheduler throws, defer wasm helpers return a non-nil cleanup after JS throw recovery, plus ForSlice, shortcut, SVG animation and image-format fixes. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.3.11",
+      "date": "2026-12-18",
+      "summary": "css: reject empty quoted font src local()/format()/tech() arguments; end-to-end tests proving css.BindProp values are escaped exactly once in style output; gofmt fix in css/tw/parser.go. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

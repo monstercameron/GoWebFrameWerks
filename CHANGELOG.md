@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.11] - 2026-12-18
+
+### Fixed
+- **Font src (`css/validate.go`):** reject empty quoted `local()`, `format()` and `tech()` arguments in font `src` values (`css/bugfix_fontsrc_test.go`).
+- **BindProp escaping proofs (`css/bugfix_security3_test.go`, `app/bugfix_security3_cssvar_test.go`):** tests proving hostile `css.BindProp` values are escaped exactly once on every consumer path in `<style>` output.
+- **Formatting (`css/tw/parser.go`):** gofmt-only fix of string concatenation spacing.
+
 ## [1.3.10] - 2026-12-18
 
 ### Fixed

@@ -87,6 +87,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.11 — css Font src Validation & BindProp Escape-Once Proofs (`2026-12-18`)
+
+- **Font src (`css/validate.go`):** reject empty quoted `local()`, `format()` and `tech()` arguments in font `src` values (`css/bugfix_fontsrc_test.go`).
+- **BindProp escaping proofs (`css/bugfix_security3_test.go`, `app/bugfix_security3_cssvar_test.go`):** tests proving hostile `css.BindProp` values are escaped exactly once on every consumer path in `<style>` output.
+- **Formatting (`css/tw/parser.go`):** gofmt-only fix of string concatenation spacing.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**
