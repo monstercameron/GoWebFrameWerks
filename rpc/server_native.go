@@ -68,8 +68,14 @@ func (w *StreamWriter[Out]) Send(v Out) error {
 
 // SendWithID writes a typed message frame with an explicit SSE event id.
 func (w *StreamWriter[Out]) SendWithID(id string, v Out) error {
-	if w == nil || w.session == nil || w.session.closed.Load() {
+	if w == nil || w.session == nil {
+		return errcode.New(errcode.RPCInternal, "stream closed", nil)
+	}
+	if w.session.closed.Load() {
 		return w.session.closeErr()
+	}
+	if w.codec == nil {
+		return errcode.New(errcode.RPCInternal, "stream codec is nil", nil)
 	}
 	payload, err := w.codec.Marshal(v)
 	if err != nil {
@@ -728,7 +734,9 @@ func (s *sseStreamSession) fail(err error) {
 	}
 	s.mu.Unlock()
 	s.closed.Store(true)
-	s.aClose.Do(func() { close(s.abortCh) })
+	if s.abortCh != nil {
+		s.aClose.Do(func() { close(s.abortCh) })
+	}
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -739,7 +747,9 @@ func (s *sseStreamSession) finish() {
 		return
 	}
 	s.closed.Store(true)
-	s.fClose.Do(func() { close(s.finishCh) })
+	if s.finishCh != nil {
+		s.fClose.Do(func() { close(s.finishCh) })
+	}
 }
 
 func (s *sseStreamSession) closeErr() error {
@@ -756,7 +766,10 @@ func (s *sseStreamSession) closeErr() error {
 }
 
 func (s *sseStreamSession) enqueue(frame []byte) error {
-	if s == nil || s.closed.Load() {
+	if s == nil {
+		return errcode.New(errcode.RPCInternal, "stream closed", nil)
+	}
+	if s.closed.Load() || s.ctx == nil || s.queue == nil || s.abortCh == nil {
 		return s.closeErr()
 	}
 	select {
@@ -794,7 +807,7 @@ func (s *sseStreamSession) enqueue(frame []byte) error {
 }
 
 func (s *sseStreamSession) enqueuePing() {
-	if s == nil || s.closed.Load() {
+	if s == nil || s.closed.Load() || s.ctx == nil || s.queue == nil {
 		return
 	}
 	select {
@@ -806,7 +819,15 @@ func (s *sseStreamSession) enqueuePing() {
 }
 
 func (s *sseStreamSession) writerLoop(w http.ResponseWriter, flusher http.Flusher) {
-	defer close(s.doneCh)
+	if s == nil {
+		return
+	}
+	if s.doneCh != nil {
+		defer close(s.doneCh)
+	}
+	if s.ctx == nil || s.queue == nil || w == nil {
+		return
+	}
 	rc := http.NewResponseController(w)
 
 	writeFrame := func(frame []byte) bool {
