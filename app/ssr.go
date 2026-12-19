@@ -1030,7 +1030,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		}
 		switch it := item.(type) {
 		case view.Attr:
-			if !isValidHTMLAttrName(it.Name) || sanitize.IsBlockedAttr(it.Name) {
+			if !isValidHTMLAttrName(it.Name) || sanitize.IsBlockedAttr(it.Name) || equalFoldASCII(it.Name, "style") {
 				continue
 			}
 			val := it.Value
@@ -1048,7 +1048,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 
 		case view.DynamicAttr:
 			isDynamic = true
-			if !isValidHTMLAttrName(it.Name) || sanitize.IsBlockedAttr(it.Name) {
+			if !isValidHTMLAttrName(it.Name) || sanitize.IsBlockedAttr(it.Name) || equalFoldASCII(it.Name, "style") {
 				continue
 			}
 			var val string
@@ -1067,7 +1067,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 
 		case view.DynamicBoolAttr:
 			isDynamic = true
-			if !isValidHTMLAttrName(it.Name) || sanitize.IsBlockedAttr(it.Name) {
+			if !isValidHTMLAttrName(it.Name) || sanitize.IsBlockedAttr(it.Name) || equalFoldASCII(it.Name, "style") {
 				continue
 			}
 			var on bool

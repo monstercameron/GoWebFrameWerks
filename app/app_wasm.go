@@ -1064,6 +1064,19 @@ func currentWindowURL(win js.Value, hashMode bool) string {
 }
 
 func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
+	if rt != nil && rt.js != nil {
+		// When loaded via fw build's hashed Wasm artifact (app.<hash>[.simd].wasm),
+		// prefer the loaded artifact's hash to match the server's manifest-first
+		// precedence (assets.buildHash overrides App.WithBuildHash). Real version
+		// skew between a stale cached Wasm binary and newer SSR HTML is still
+		// detected because wasmURL reflects the binary actually instantiated.
+		if h := readLoaderWasmHash(rt.js.win); h != "" && h != "dev" {
+			return h
+		}
+		if h := readLoaderWasmHash(rt.js.global); h != "" && h != "dev" {
+			return h
+		}
+	}
 	if explicit != "" && explicit != "dev" {
 		return explicit
 	}
@@ -1093,6 +1106,21 @@ func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
 		}
 	}
 	return ""
+}
+
+func readLoaderWasmHash(scope js.Value) string {
+	if jsNil(scope) {
+		return ""
+	}
+	loader := scope.Get("__FW_LOADER__")
+	if jsNil(loader) || loader.Type() != js.TypeObject {
+		return ""
+	}
+	u := loader.Get("wasmURL")
+	if u.Type() != js.TypeString {
+		return ""
+	}
+	return extractWasmBuildHash(strings.TrimSpace(u.String()))
 }
 
 func readLoaderBuildHash(scope js.Value) string {
@@ -1131,5 +1159,10 @@ func extractWasmBuildHash(href string) string {
 	if !strings.HasPrefix(href, prefix) || !strings.HasSuffix(href, suffix) {
 		return ""
 	}
-	return href[len(prefix) : len(href)-len(suffix)]
+	hash := href[len(prefix) : len(href)-len(suffix)]
+	hash = strings.TrimSuffix(hash, ".simd")
+	if hash == "" {
+		return ""
+	}
+	return hash
 }
