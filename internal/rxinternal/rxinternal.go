@@ -17,6 +17,9 @@ type Hooks struct {
 	DeferEffects   func(rt any, deferMode bool)
 	SetBootData    func(rt any, key string, raw []byte)
 	BootData       func(rt any, key string) ([]byte, bool)
+
+	EnableBootRecording func(rt any)
+	DrainBootRecords    func(rt any) map[string][]byte
 }
 
 var hooks Hooks
@@ -89,6 +92,23 @@ func BootData(rt any, key string) ([]byte, bool) {
 		return nil, false
 	}
 	return hooks.BootData(rt, key)
+}
+
+// EnableBootRecording makes rt collect the encoded payloads of keyed, codec-bearing
+// rx.Resource values that resolve on it, for SSR boot replay. Server-only; a no-op on js/wasm.
+func EnableBootRecording(rt any) {
+	if hooks.EnableBootRecording == nil {
+		return
+	}
+	hooks.EnableBootRecording(rt)
+}
+
+// DrainBootRecords returns and clears the payloads recorded on rt since the previous call.
+func DrainBootRecords(rt any) map[string][]byte {
+	if hooks.DrainBootRecords == nil {
+		return nil
+	}
+	return hooks.DrainBootRecords(rt)
 }
 
 type lazyPersistKey struct{}

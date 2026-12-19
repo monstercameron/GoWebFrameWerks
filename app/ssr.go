@@ -1290,6 +1290,7 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 	}
 
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
+	rxinternal.EnableBootRecording(rootOwner.Runtime())
 	defer rootOwner.Dispose()
 	rxinternal.DeferEffects(rootOwner.Runtime(), true)
 	if _, ok := rx.PersistBagFromContext(reqCtx); !ok {
@@ -1410,6 +1411,23 @@ func (a *App) negotiateLocale(r *http.Request) (locale, dir string) {
 	return i18n.Negotiate(urlPath, cookieVal, acceptLang, a.i18nCfg)
 }
 
+// bootResources drains the keyed Resource payloads that resolved on ctx's
+// per-request Runtime so the client replays them instead of refetching.
+// Payloads that are not valid JSON are skipped rather than corrupting __fw_boot.
+func bootResources(ctx context.Context) map[string]any {
+	out := map[string]any{}
+	rt, _ := rx.RuntimeFromContext(ctx)
+	if rt == nil {
+		return out
+	}
+	for k, raw := range rxinternal.DrainBootRecords(rt) {
+		if json.Valid(raw) {
+			out[k] = json.RawMessage(raw)
+		}
+	}
+	return out
+}
+
 func (a *App) buildBootJSON(
 	ctx context.Context,
 	matchRes *router.MatchResult,
@@ -1456,7 +1474,7 @@ func (a *App) buildBootJSON(
 			Params:  params,
 			Loaders: loaders,
 		},
-		Resources: map[string]any{},
+		Resources: bootResources(ctx),
 		CSS:       cssHashes,
 		Locale:    locale,
 		Flags:     flags.Snapshot(ctx),

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -93,6 +94,7 @@ func (a *App) renderToStreamWithOpts(
 
 	reqCtx, rootOwner := rx.NewRootContext(ctx)
 	defer rootOwner.Dispose()
+	rxinternal.EnableBootRecording(rootOwner.Runtime())
 	rxinternal.DeferEffects(rootOwner.Runtime(), true)
 
 	locale, dir := a.negotiateLocale(r)
@@ -279,7 +281,7 @@ func (a *App) renderToStreamWithOpts(
 				}
 				for key, rawRes := range resPayloads {
 					frame.WriteString(`<script type="application/json" data-fw-res="`)
-					frame.WriteString(key)
+					frame.WriteString(html.EscapeString(key))
 					frame.WriteString(`">`)
 					frame.WriteString(EscapeBootJSON(rawRes))
 					frame.WriteString(`</script>`)
@@ -355,6 +357,24 @@ func sanitizedStreamErrJSON(err error) []byte {
 	return raw
 }
 
+// chunkBootResources drains the keyed Resource payloads resolved since the last
+// drain on the request Runtime. Resources are created in route handlers outside
+// the Suspense closure, so attribution is by resolution order: each payload ships
+// once, with the first chunk (or the shell boot JSON) to complete after it.
+func chunkBootResources(ctx context.Context) map[string][]byte {
+	rt, _ := rx.RuntimeFromContext(ctx)
+	if rt == nil {
+		return nil
+	}
+	raw := rxinternal.DrainBootRecords(rt)
+	for k, v := range raw {
+		if !json.Valid(v) {
+			delete(raw, k)
+		}
+	}
+	return raw
+}
+
 type chunkOutcome struct {
 	html     string
 	cssRules []cssChunkRule
@@ -419,6 +439,7 @@ func (a *App) awaitSuspenseChunk(
 				done <- chunkOutcome{
 					html:     buf.String(),
 					cssRules: chunkRules,
+					res:      chunkBootResources(chunkCtx),
 				}
 			})
 		}
