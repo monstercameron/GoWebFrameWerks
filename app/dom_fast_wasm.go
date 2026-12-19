@@ -1340,7 +1340,9 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 		return elemIdx
 	}
 
-	childSVG := inSVG || el.Tag == "svg"
+	// foreignObject children are HTML (its SVG parent is an HTML integration
+	// point), so they must not inherit the SVG namespace.
+	childSVG := (inSVG || el.Tag == "svg") && el.Tag != "foreignObject"
 
 	if childCount == 1 {
 		// Fast path 1: Sole child -> zero slice/closure allocation!
@@ -2614,9 +2616,12 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 	if el == nil || (!el.SafeTag && !isValidTagASCII(el.Tag)) {
 		return js.Undefined()
 	}
-	childSVG := rt.inSVG || el.Tag == "svg" || isSVGTag(el.Tag)
+	// Same rule as serializeElement: foreignObject is created in SVG but its
+	// children are HTML.
+	elemSVG := rt.inSVG || el.Tag == "svg" || isSVGTag(el.Tag)
+	childSVG := elemSVG && el.Tag != "foreignObject"
 	var domEl js.Value
-	if childSVG {
+	if elemSVG {
 		domEl = rt.js.newElementNS(svgNamespace, el.Tag)
 	} else {
 		domEl = rt.js.newElement(el.Tag)

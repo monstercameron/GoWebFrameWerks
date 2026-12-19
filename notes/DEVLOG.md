@@ -4,6 +4,18 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.2 — h/app Fixes: SSR Select, Image srcset Encoding, foreignObject Namespace, Defer Panic Containment (GitHub #28) (`2026-12-18`)
+
+- **H-02 (`app/ssr.go`):** `h.BindSelect` / `BindSelectTo` rendered no `selected` option on SSR, so server HTML showed and submitted the first option; SSR now marks the option matching the bound value (by `value` attribute, or by text when there is none). Known edge: an explicit `Selected(false)` on the matching option is overridden. testkit parity not done (its select model differs).
+- **H-07 (`h/image.go`):** `h.Image` built a broken `srcset` for source URLs containing a comma and dropped it for URLs containing a space; candidates are now percent-encoded (`,` space tab LF FF CR) by a local zero-allocation-fast-path function. Size lesson: the first version used a package-level `strings.NewReplacer` variable, which cost +1,417 B raw / +2,222 B gzip in EVERY client because init-time variables cannot be dead-code eliminated; the hand-written function costs 0 B for clients that do not use `h.Image`.
+- **H-03 (`app/dom_fast_wasm.go`):** on the js/wasm client, children of `h.ForeignObject` were created in the SVG namespace on both the fast HTML path and the `createElement` fallback; they are now HTML (+441 B raw / +127 B gzip, the only size cost of this version). Verified on the fake DOM; not in a real browser.
+- **H-10 (`h/defer.go`):** `h.Defer` ran `Options.Load` in a goroutine with no panic containment, so a panicking loader crashed the process; the panic is now recovered, wrapped as `FW-CONC-PANIC` and sent down the existing load-error path. With no `Error` option a load panic renders nothing, the same as a returned error.
+- **Tests:** `app/bugfix_issue28_selectssr_native_test.go`, `app/bugfix_issue28_foreignobject_wasm_test.go`, `h/bugfix_issue28_image_test.go`, `h/bugfix_issue28_escape_internal_test.go`, `h/bugfix_issue28_defer_test.go`.
+- **Not fixed, still open on issue #28:** UI-01 (`For`/`ForSlice` with a defined key type such as `type UserID int`: a `comparable` type parameter's underlying kind cannot be found without reflect, so it needs an API decision), H-01 (effect panics bypass `ErrorBoundary`; needs rx work), H-06, H-08, H-09, UI-14, RX2-12.
+- **Size-gate caveat:** gzip headroom figures differ by about 1.5 KB between checkouts on the development machine. CI itself reported +10,010 B gzip headroom for v1.4.9 and a verification clone reproduces CI (about +10.0 KB at v1.5.0), so treat about 10 KB, not the 11.5 KB some local runs print, as the true gzip margin at v1.5.x.
+
+---
+
 ## v1.5.1 — sanitize.HTML Treats a Literal '<' as Text (GitHub #20 UI-02) (`2026-12-18`)
 
 - **Fix (`sanitize/sanitize.go`, GitHub #20 UI-02):** `sanitize.HTML` treated every `<` as the start of a tag: text such as `1 < 2` or `x <3 y > z` lost everything up to the next `>` and could swallow a following end tag (`<p>1 < 2</p><p>next</p>` nested the paragraphs). A `<` now opens markup only when followed by an ASCII letter, `/` plus a letter, `!` or `?` (the HTML tokenizer rule); any other `<` is emitted as `&lt;` and the text after it is processed normally.

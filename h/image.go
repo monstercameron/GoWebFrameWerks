@@ -131,6 +131,10 @@ func ImageItems(items ...Item) ImageOption {
 // ImageFormats is configured). src is sanitized via sanitize.URL, loading
 // defaults to "lazy", decoding defaults to "async", and alt is always emitted
 // (including alt="" for decorative images to satisfy FW-VET-A11Y-IMG-ALT).
+// Candidate URLs in srcset (and <source> srcset) have ',' and ASCII whitespace
+// percent-encoded so a URL containing them keeps its meaning; src is not
+// encoded. Callers that build their own URLs with ImageURLFormatter need not
+// pre-encode them.
 func Image(src, alt string, opts ...ImageOption) Node {
 	var cfg imageConfig
 	for _, opt := range opts {
@@ -204,7 +208,7 @@ func Image(src, alt string, opts ...ImageOption) Node {
 		if len(cfg.widths) > 0 {
 			rawSrcset = buildImageSrcset(safeSrc, cfg.widths, format, formatter)
 		} else {
-			rawSrcset = formatter(safeSrc, 0, format)
+			rawSrcset = escapeSrcsetURL(formatter(safeSrc, 0, format))
 		}
 		safeSrcset := sanitize.Srcset(rawSrcset)
 		if safeSrcset == "" {
@@ -228,6 +232,48 @@ func Image(src, alt string, opts ...ImageOption) Node {
 	return elem("picture", picItems...)
 }
 
+// escapeSrcsetURL percent-encodes the bytes that split a srcset candidate: ','
+// separates candidates and ASCII whitespace separates the URL from its
+// descriptor, so a candidate URL must encode them to name the same file. The
+// common case has none of them and returns s unchanged without allocating. No
+// package-level state is used, so unused client builds pay nothing for it.
+func escapeSrcsetURL(s string) string {
+	if !needsSrcsetEscape(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ',':
+			b.WriteString("%2C")
+		case ' ':
+			b.WriteString("%20")
+		case '\t':
+			b.WriteString("%09")
+		case '\n':
+			b.WriteString("%0A")
+		case '\f':
+			b.WriteString("%0C")
+		case '\r':
+			b.WriteString("%0D")
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func needsSrcsetEscape(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ',', ' ', '\t', '\n', '\f', '\r':
+			return true
+		}
+	}
+	return false
+}
+
 func buildImageSrcset(src string, widths []int, format string, formatter func(string, int, string) string) string {
 	var b strings.Builder
 	for _, w := range widths {
@@ -235,6 +281,7 @@ func buildImageSrcset(src string, widths []int, format string, formatter func(st
 		if candidate == "" {
 			continue
 		}
+		candidate = escapeSrcsetURL(candidate)
 		if b.Len() > 0 {
 			b.WriteString(", ")
 		}

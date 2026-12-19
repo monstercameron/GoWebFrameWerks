@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -216,7 +217,7 @@ func Defer(ctx context.Context, opts DeferOptions, render func(ctx context.Conte
 
 		loadFn := opts.Load
 		go func() {
-			err := loadFn(loadCtx)
+			err := runDeferLoad(loadCtx, loadFn)
 
 			finish := func() {
 				mu.Lock()
@@ -348,4 +349,22 @@ func Defer(ctx context.Context, opts DeferOptions, render func(ctx context.Conte
 
 	items = append(items, body)
 	return Div(items...)
+}
+
+// runDeferLoad calls Options.Load and converts a panic into a coded
+// FW-CONC-PANIC error. Load runs on a bare goroutine with no app.Go wrapper, so
+// without this a panic would end the Go runtime on js/wasm and crash the test
+// process natively. The error then takes the same Error-fallback path as a
+// returned load error.
+func runDeferLoad(ctx context.Context, load func(context.Context) error) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			var cause error
+			if e, ok := rec.(error); ok {
+				cause = e
+			}
+			err = errcode.New(errcode.ConcPanic, "panic in h.Defer Options.Load", cause)
+		}
+	}()
+	return load(ctx)
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.1",
+  "currentVersion": "1.5.2",
   "versions": [
     {
       "version": "1.0.0",
@@ -1388,6 +1388,16 @@
       "version": "1.5.1",
       "date": "2026-12-18",
       "summary": "sanitize: a '<' opens markup only when followed by an ASCII letter, '/' plus a letter, '!' or '?'; any other '<' is emitted as &lt; and following text is processed normally. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.2",
+      "date": "2026-12-18",
+      "summary": "h/app: SSR marks the bound select option as selected; h.Image percent-encodes srcset candidate URLs; foreignObject children are HTML on the js/wasm client; a panic in h.Defer's Load is recovered as FW-CONC-PANIC. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],
