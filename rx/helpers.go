@@ -176,37 +176,29 @@ func (q *afterCommitQueue) run() {
 	afterCommitMu.Unlock()
 	rt.mu.Unlock()
 
-	// The queue is already detached, so a panicking callback must not drop the
-	// callbacks behind it: the deferred continuation runs them while the panic unwinds.
-	defer runAfterCommitItems(items)
-	if prev != nil {
-		prev()
-	}
-}
-
-// runAfterCommitItems runs the queued callbacks in order. Each item is advanced before its
-// callback runs, so when one panics the deferred call continues with the items after it.
-func runAfterCommitItems(items []*afterCommitItem) {
-	next := 0
-	defer func() {
-		if next < len(items) {
-			runAfterCommitItems(items[next:])
+	// The queue is already detached, so a panicking callback must not drop the callbacks
+	// behind it: drain re-enters the step while the panic unwinds. The previous hook and
+	// each item are consumed before they run, so the re-entered step never repeats them.
+	drain(func() {
+		if p := prev; p != nil {
+			prev = nil
+			p()
 		}
-	}()
-	for next < len(items) {
-		it := items[next]
-		next++
-		if it.cancelled {
-			continue
+		for len(items) > 0 {
+			it := items[0]
+			items = items[1:]
+			if it.cancelled {
+				continue
+			}
+			if it.owner != nil && it.owner.Disposed() {
+				continue
+			}
+			if it.ctx != nil && it.ctx.Err() != nil {
+				continue
+			}
+			it.fn()
 		}
-		if it.owner != nil && it.owner.Disposed() {
-			continue
-		}
-		if it.ctx != nil && it.ctx.Err() != nil {
-			continue
-		}
-		it.fn()
-	}
+	})
 }
 
 func cancelAfterCommitOwner(rt *Runtime, q *afterCommitQueue, o *Owner) {

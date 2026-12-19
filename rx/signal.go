@@ -111,14 +111,29 @@ func (m *memoCore) removeSub(e *depEdge) {
 }
 
 // runCleanups runs c's registered cleanups in LIFO order. If one panics, the rest still run
-// while the panic unwinds (see runLIFO).
+// while the panic unwinds (see drain).
 func (c *compNode) runCleanups() {
 	if len(c.cleanups) == 0 {
 		return
 	}
-	cleanups := c.cleanups
+	var one [1]disposeItem
+	one[0].cleanups = c.cleanups
 	c.cleanups = nil
-	runLIFO(cleanups)
+	td := teardown{items: one[:]}
+	td.run()
+}
+
+// finishDispose runs the cleanups of the disposed computation c and then releases it, even
+// when a cleanup panics. Only c itself is finished, wherever it is linked.
+//
+// It stays out of line: inlined, the one-item setup is repeated at every call site.
+//
+//go:noinline
+func (c *compNode) finishDispose() {
+	var one [1]disposeItem
+	one[0].compsToFinish = c
+	td := teardown{items: one[:]}
+	td.run()
 }
 
 func (c *compNode) unlinkAllDeps() {
@@ -267,13 +282,7 @@ func (c *compNode) disposeLocked() bool {
 	return true
 }
 
-func (c *compNode) finishDispose() {
-	defer c.releaseDisposed()
-	c.runCleanups()
-}
-
-// releaseDisposed drops c's dependency links and references. It is deferred by
-// finishDispose so that it also runs when a cleanup panics.
+// releaseDisposed drops c's dependency links and references.
 func (c *compNode) releaseDisposed() {
 	if c.depsHead != nil {
 		c.unlinkAllDeps()

@@ -69,21 +69,9 @@ func (sb *SuspenseBoundary) flushPending() {
 		sb.lastPublished = want
 		sb.mu.Unlock()
 
-		sb.publishCount(want)
+		// The flag is cleared even when a subscriber panics, so later counts still publish.
+		guardFlag(&sb.mu, &sb.publishing, func() { sb.countSig.Set(want) })
 	}
-}
-
-// publishCount writes the pending count. The publishing flag is cleared on the way out
-// even when a subscriber panics, so later counts still publish.
-func (sb *SuspenseBoundary) publishCount(want int) {
-	defer sb.clearPublishing()
-	sb.countSig.Set(want)
-}
-
-func (sb *SuspenseBoundary) clearPublishing() {
-	sb.mu.Lock()
-	sb.publishing = false
-	sb.mu.Unlock()
 }
 
 // PendingCount returns the number of currently pending initial async operations
