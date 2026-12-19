@@ -6,7 +6,16 @@ import (
 	"time"
 )
 
-const maxDerivedIncrementalKeys = 1024
+const (
+	maxDerivedIncrementalKeys = 1024
+	// minDerivedShiftBudgetLen is the derived length at or above which multi-key
+	// flush() bounds cumulative O(N) MoveKey/InsertAt/RemoveKey shifts before
+	// falling back to a single O(N log N) rebuild.
+	minDerivedShiftBudgetLen = 1024
+	// derivedShiftBudgetFactor sets the cumulative shifted-element budget per
+	// multi-key flush as a multiple of the derived list length.
+	derivedShiftBudgetFactor = 4
+)
 
 // RebuildStats reports timing and item counts for a DerivedList rebuild or incremental flush.
 type RebuildStats struct {
@@ -461,13 +470,20 @@ func newDerivedListCore[K comparable, T any, S any](
 	}
 
 	rt := owner.Runtime()
-	applyOne := func(k K, op keyedListOp, st S, activeCmp func(a, b T) int) bool {
+	applyOne := func(k K, op keyedListOp, st S, activeCmp func(a, b T) int, shiftBudget *int) bool {
 		item, exists := source.PeekKey(k)
-		if !exists {
-			derived.RemoveKey(k)
-			return true
-		}
-		if opts.filter != nil && !opts.filter(item, st) {
+		if !exists || (opts.filter != nil && !opts.filter(item, st)) {
+			if shiftBudget != nil {
+				if idx, inDerived, _ := derived.sortedNeighborCheck(k, item, nil); inDerived {
+					cost := derived.PeekLen() - idx
+					if cost > *shiftBudget {
+						return false
+					}
+					*shiftBudget -= cost
+					derived.RemoveKey(k)
+				}
+				return true
+			}
 			derived.RemoveKey(k)
 			return true
 		}
@@ -478,6 +494,16 @@ func newDerivedListCore[K comparable, T any, S any](
 				return true
 			}
 			target := derived.findSortedInsertPos(activeCmp, item, idx)
+			if target != idx && shiftBudget != nil {
+				cost := target - idx
+				if cost < 0 {
+					cost = -cost
+				}
+				if cost > *shiftBudget {
+					return false
+				}
+				*shiftBudget -= cost
+			}
 			updateAndMove := func() {
 				derived.Set(idx, item)
 				if target != idx {
@@ -493,6 +519,13 @@ func newDerivedListCore[K comparable, T any, S any](
 		}
 		if activeCmp != nil {
 			pos := derived.findSortedInsertPos(activeCmp, item, -1)
+			if shiftBudget != nil {
+				cost := derived.PeekLen() - pos
+				if cost > *shiftBudget {
+					return false
+				}
+				*shiftBudget -= cost
+			}
 			derived.InsertAt(pos, item)
 			return true
 		}
@@ -545,13 +578,13 @@ func newDerivedListCore[K comparable, T any, S any](
 		}
 
 		st, activeCmp := snapshotState()
-		lastBuiltVer.Store(ver)
 
 		if singleSet {
-			if !applyOne(singleKey, singleOp, st, activeCmp) {
+			if !applyOne(singleKey, singleOp, st, activeCmp, nil) {
 				rebuild()
 				return
 			}
+			lastBuiltVer.Store(ver)
 			if opts.onRebuild != nil && !isDisposed() {
 				opts.onRebuild(RebuildStats{
 					Duration:    time.Since(start),
@@ -568,13 +601,18 @@ func newDerivedListCore[K comparable, T any, S any](
 			return
 		}
 
+		var shiftBudget *int
+		if derivedLen := derived.PeekLen(); derivedLen >= minDerivedShiftBudgetLen {
+			budget := derivedLen * derivedShiftBudgetFactor
+			shiftBudget = &budget
+		}
 		needRebuild := false
 		applyBatch := func() {
 			for _, k := range workOrder {
 				if isDisposed() {
 					return
 				}
-				if !applyOne(k, workOps[k], st, activeCmp) {
+				if !applyOne(k, workOps[k], st, activeCmp, shiftBudget) {
 					needRebuild = true
 					return
 				}
@@ -601,7 +639,11 @@ func newDerivedListCore[K comparable, T any, S any](
 			rebuild()
 			return
 		}
-		if opts.onRebuild != nil && !isDisposed() {
+		if isDisposed() {
+			return
+		}
+		lastBuiltVer.Store(ver)
+		if opts.onRebuild != nil {
 			opts.onRebuild(RebuildStats{
 				Duration:    time.Since(start),
 				SourceLen:   source.PeekLen(),
