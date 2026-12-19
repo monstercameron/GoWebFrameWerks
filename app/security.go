@@ -73,16 +73,42 @@ func hasCSPDirective(csp, directive string) bool {
 }
 
 func appendTrustedTypesCSP(h http.Header) {
-	csp := strings.TrimSpace(h.Get("Content-Security-Policy"))
-	if csp == "" {
+	// Preserve all Content-Security-Policy header lines (browsers enforce their
+	// intersection) instead of overwriting multiple policies via Header.Get/Set.
+	vals := h.Values("Content-Security-Policy")
+	if len(vals) == 0 {
 		return
 	}
-	csp = strings.TrimRight(csp, "; \t")
-	if !hasCSPDirective(csp, "require-trusted-types-for") {
+	targetIdx := -1
+	hasRequire := false
+	hasPolicy := false
+	for i, raw := range vals {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if targetIdx < 0 {
+			targetIdx = i
+		}
+		if hasCSPDirective(trimmed, "require-trusted-types-for") {
+			hasRequire = true
+		}
+		if hasCSPDirective(trimmed, "trusted-types") {
+			hasPolicy = true
+		}
+	}
+	if targetIdx < 0 || (hasRequire && hasPolicy) {
+		return
+	}
+	updated := make([]string, len(vals))
+	copy(updated, vals)
+	csp := strings.TrimRight(strings.TrimSpace(updated[targetIdx]), "; \t")
+	if !hasRequire {
 		csp += "; require-trusted-types-for 'script'"
 	}
-	if !hasCSPDirective(csp, "trusted-types") {
+	if !hasPolicy {
 		csp += "; trusted-types " + TrustedTypesPolicyName
 	}
-	h.Set("Content-Security-Policy", csp)
+	updated[targetIdx] = csp
+	h["Content-Security-Policy"] = updated
 }

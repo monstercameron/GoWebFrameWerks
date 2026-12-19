@@ -364,7 +364,7 @@ func (c *MicroCache) Wrap(next http.Handler) http.Handler {
 		if rec.status != http.StatusOK || rec.overflow {
 			return
 		}
-		if hasUncacheableResponseHeaders(w.Header()) {
+		if hasUncacheableResponseHeaders(w.Header()) || hasUncoveredVaryHeaders(w.Header(), c.varyHeaders) {
 			return
 		}
 
@@ -383,6 +383,9 @@ func (c *MicroCache) Wrap(next http.Handler) http.Handler {
 }
 
 func isMicroCacheableRequest(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
@@ -399,33 +402,105 @@ func hasUncacheableResponseHeaders(h http.Header) bool {
 	for _, cc := range h.Values("Cache-Control") {
 		for _, directive := range strings.Split(cc, ",") {
 			d := strings.ToLower(strings.TrimSpace(directive))
-			if d == "no-store" || d == "private" || strings.HasPrefix(d, "private=") {
+			if d == "no-store" || d == "private" {
+				return true
+			}
+			if k, _, ok := strings.Cut(d, "="); ok && strings.TrimSpace(k) == "private" {
 				return true
 			}
 		}
 	}
+	_, hasStar := parseVaryHeaders(h)
+	return hasStar
+}
+
+// parseVaryHeaders returns the deduplicated canonicalized header names listed
+// in all Vary response headers and reports whether Vary contains "*".
+func parseVaryHeaders(h http.Header) (fields []string, hasStar bool) {
+	var seen map[string]struct{}
 	for _, vary := range h.Values("Vary") {
 		for _, tok := range strings.Split(vary, ",") {
-			if strings.TrimSpace(tok) == "*" {
-				return true
+			t := strings.TrimSpace(tok)
+			if t == "" {
+				continue
 			}
+			if t == "*" {
+				hasStar = true
+				continue
+			}
+			canon := http.CanonicalHeaderKey(t)
+			if seen == nil {
+				seen = make(map[string]struct{}, 4)
+			}
+			if _, dup := seen[canon]; dup {
+				continue
+			}
+			seen[canon] = struct{}{}
+			fields = append(fields, canon)
+		}
+	}
+	return fields, hasStar
+}
+
+// hasUncoveredVaryHeaders reports whether h's Vary header depends on any
+// request header not included in MicroCacheConfig.VaryHeaders. Per RFC 9111
+// §4.1, caching such a response under an unkeyed entry would serve one variant
+// to clients with different header values (cache poisoning).
+func hasUncoveredVaryHeaders(h http.Header, covered []string) bool {
+	fields, hasStar := parseVaryHeaders(h)
+	if hasStar {
+		return true
+	}
+	for _, field := range fields {
+		found := false
+		for _, allowed := range covered {
+			if allowed == field {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return true
 		}
 	}
 	return false
 }
 
+func hasNonEmptyHeaderValue(h http.Header, name string) bool {
+	for _, v := range h.Values(name) {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func writeFramedCacheKeyPart(b *strings.Builder, s string) {
+	b.WriteString(strconv.Itoa(len(s)))
+	b.WriteByte(':')
+	b.WriteString(s)
+	b.WriteByte('|')
+}
+
 func (c *MicroCache) cacheKey(r *http.Request) string {
+	// Length-frame every key component and distinguish absent vs empty Vary
+	// headers so crafted header values cannot collide across key boundaries.
 	var b strings.Builder
-	b.WriteString(r.Method)
-	b.WriteByte('\x00')
-	b.WriteString(r.Host)
-	b.WriteByte('\x00')
-	b.WriteString(r.URL.RequestURI())
+	writeFramedCacheKeyPart(&b, r.Method)
+	writeFramedCacheKeyPart(&b, strings.ToLower(r.Host))
+	writeFramedCacheKeyPart(&b, r.URL.RequestURI())
 	for _, h := range c.varyHeaders {
-		b.WriteByte('\x00')
-		b.WriteString(h)
+		writeFramedCacheKeyPart(&b, h)
+		vals, present := r.Header[h]
+		if !present {
+			b.WriteString("-|")
+			continue
+		}
+		b.WriteString(strconv.Itoa(len(vals)))
 		b.WriteByte('=')
-		b.WriteString(strings.Join(r.Header.Values(h), ","))
+		for _, v := range vals {
+			writeFramedCacheKeyPart(&b, v)
+		}
 	}
 	return b.String()
 }
@@ -607,31 +682,23 @@ func appendVaryHeader(h http.Header, token string) {
 }
 
 func acceptsGzip(values []string) bool {
-	for _, raw := range values {
-		for _, item := range strings.Split(raw, ",") {
-			parts := strings.Split(item, ";")
-			enc := strings.ToLower(strings.TrimSpace(parts[0]))
-			if enc != "gzip" {
-				continue
-			}
-			q := 1.0
-			for _, param := range parts[1:] {
-				k, v, ok := strings.Cut(param, "=")
-				if !ok {
-					continue
-				}
-				if strings.EqualFold(strings.TrimSpace(k), "q") {
-					if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
-						q = parsed
-					}
-				}
-			}
-			if q > 0 {
-				return true
-			}
-		}
+	// RFC 9110 §12.5.3: evaluate all Accept-Encoding entries (last explicit
+	// entry wins so a later gzip;q=0 overrides an earlier gzip;q=1), honor
+	// wildcard *, and decline gzip when identity has a strictly higher q-value.
+	qMap, wildcardQ, hasWildcard := parseAcceptEncodingValues(values)
+	var gzipQ float64
+	if q, ok := qMap["gzip"]; ok {
+		gzipQ = q
+	} else if hasWildcard {
+		gzipQ = wildcardQ
 	}
-	return false
+	if gzipQ <= 0 {
+		return false
+	}
+	if idQ, ok := qMap["identity"]; ok && idQ > gzipQ {
+		return false
+	}
+	return true
 }
 
 func isEventStreamContentType(contentType string) bool {
@@ -737,7 +804,7 @@ func (gw *gzipResponseWriter) shouldSkipCompression() bool {
 		return true
 	}
 	h := gw.w.Header()
-	if h.Get("Content-Encoding") != "" {
+	if hasNonEmptyHeaderValue(h, "Content-Encoding") {
 		return true
 	}
 	if isEventStreamContentType(h.Get("Content-Type")) {
