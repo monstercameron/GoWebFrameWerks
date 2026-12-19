@@ -2,6 +2,7 @@ package a11y
 
 import (
 	"context"
+	"math"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -263,10 +264,10 @@ func mainAxisOverflow(x, y float64, popup, viewport Rect, p Placement, padding f
 }
 
 func clampFloat(v, lo, hi float64) float64 {
-	if v < lo {
+	if math.IsNaN(v) || math.IsInf(v, -1) || v < lo {
 		return lo
 	}
-	if v > hi {
+	if math.IsInf(v, 1) || v > hi {
 		return hi
 	}
 	return v

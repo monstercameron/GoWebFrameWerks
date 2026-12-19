@@ -72,6 +72,18 @@ func NewSlider(ctx context.Context, opts SliderOptions) *Slider {
 }
 
 func (s *Slider) clamp(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, -1) {
+		if s.min == 0 {
+			return 0
+		}
+		return s.min
+	}
+	if math.IsInf(v, 1) {
+		if s.max == 0 {
+			return 0
+		}
+		return s.max
+	}
 	if s.step > 0 && s.max > s.min {
 		snapped := math.Round((v-s.min)/s.step)*s.step + s.min
 		// Avoid tiny IEEE-754 drift (e.g. 0.30000000000000004) when snapping.
