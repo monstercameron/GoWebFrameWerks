@@ -764,6 +764,79 @@ func populatePanicContext(pe *PanicError) {
 	}
 }
 
+const (
+	wasmReadyGlobal      = "__FW_WASM_READY__"
+	wasmReadyCountGlobal = "__FW_WASM_READY_COUNT__"
+)
+
+// acquireWasmReady sets window.__FW_WASM_READY__ = true once the first active
+// Wasm mount (app.Mount or app.MountIslands) finishes hydration/mounting and
+// flushes its initial post-mount rx.Effect batch. Reference counting stored on
+// window ensures the flag is written to true exactly once even when app.Mount
+// and app.MountIslands (or multiple Mount calls) are active simultaneously, and
+// clears it to false once every active mount is disposed so a later remount can
+// hand off cleanly. No inline script or eval is used (Strict-CSP-safe).
+func acquireWasmReady(win js.Value, owner *rx.Owner) {
+	if jsNil(win) {
+		return
+	}
+	if owner != nil && owner.Disposed() {
+		return
+	}
+	count := jsInt(win.Get(wasmReadyCountGlobal))
+	if count < 0 {
+		count = 0
+	}
+	win.Set(wasmReadyCountGlobal, count+1)
+	if !win.Get(wasmReadyGlobal).Truthy() {
+		win.Set(wasmReadyGlobal, true)
+		dispatchWasmReadyEvent(win)
+	}
+	if owner == nil {
+		return
+	}
+	var releaseOnce sync.Once
+	owner.OnCleanup(func() {
+		releaseOnce.Do(func() {
+			if jsNil(win) {
+				return
+			}
+			cur := jsInt(win.Get(wasmReadyCountGlobal))
+			next := cur - 1
+			if next <= 0 {
+				win.Set(wasmReadyCountGlobal, 0)
+				if win.Get(wasmReadyGlobal).Truthy() {
+					win.Set(wasmReadyGlobal, false)
+				}
+				return
+			}
+			win.Set(wasmReadyCountGlobal, next)
+		})
+	})
+}
+
+func dispatchWasmReadyEvent(win js.Value) {
+	defer func() { _ = recover() }()
+	if jsNil(win) {
+		return
+	}
+	dispatchFn := win.Get("dispatchEvent")
+	if dispatchFn.Type() != js.TypeFunction {
+		return
+	}
+	g := js.Global()
+	for _, name := range [...]string{"CustomEvent", "Event"} {
+		if ctor := win.Get(name); ctor.Type() == js.TypeFunction {
+			win.Call("dispatchEvent", ctor.New("fw:ready"))
+			return
+		}
+		if ctor := g.Get(name); ctor.Type() == js.TypeFunction {
+			win.Call("dispatchEvent", ctor.New("fw:ready"))
+			return
+		}
+	}
+}
+
 func isWorkerScope() bool {
 	win := js.Global().Get("window")
 	return jsNil(win)
@@ -778,12 +851,25 @@ func (a *App) Mount(selector string) error {
 
 // MountContext mounts or hydrates the application into selector bound to ctx,
 // blocking until ctx is cancelled or __FW_HOTSWAP__.teardown() executes.
+//
+// Hand-off ordering: window.__FW_WASM_READY__ is set to true once after initial
+// mount/hydration and the first synchronous rx.Effect flush (EndMount) complete,
+// in the same synchronous JS/Wasm turn and before yielding to the browser event
+// loop or running WithOnMount callbacks (such as OnMountReplayBootEvents). This
+// guarantees AutoBridgeScript and BoostScript neither drop clicks (Wasm event
+// handlers and initial effect state are already ready) nor double-handle clicks
+// (no user event can interleave before the flag flips, and replayed boot events
+// see the flag set). If mounting fails or ctx is already cancelled, the flag is
+// never set; when all active mounts dispose, the flag is cleared to false.
 func (a *App) MountContext(ctx context.Context, selector string) error {
 	if a == nil {
 		return errcode.New(errcode.ConcPanic, "app is nil", nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	// Detect Web Worker scope FIRST before touching DOM or router.
@@ -887,7 +973,6 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		applyExistingStreamScripts(rt)
 	}
 	rt.events.install()
-	installHotSwap(rt, rootOwner, mountEl)
 
 	initialURL := currentWindowURL(rt.js.win, a.mux != nil && a.mux.HashMode())
 
@@ -1009,8 +1094,20 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	startStreamObserver(rootCtx, rt)
 	restoreHotSwapSignals(rt)
 
+	if ctx.Err() != nil || rootOwner.Disposed() {
+		return nil
+	}
+	// Expose dev hot-swap handle strictly after DOM hydration/mount, event
+	// handler attachment, and first effect flush complete — matching the exact
+	// readiness boundary of window.__FW_WASM_READY__.
+	installHotSwap(rt, rootOwner, mountEl)
+	acquireWasmReady(rt.js.win, rootOwner)
+
 	if a.onMount != nil {
 		a.onMount(rootCtx)
+	}
+	if devhook.Enabled {
+		scheduleUnmountedIslandCheck(rt, rootOwner, mountEl)
 	}
 
 	select {
@@ -1018,6 +1115,98 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		return nil
 	case <-ctx.Done():
 		return nil
+	}
+}
+
+func scheduleUnmountedIslandCheck(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
+	if rt == nil || rt.js == nil || jsNil(mountEl) || jsNil(rt.js.win) {
+		return
+	}
+	if !hasUnmountedIslandEl(mountEl) {
+		return
+	}
+	setTimeout := rt.js.win.Get("setTimeout")
+	if setTimeout.Type() != js.TypeFunction {
+		return
+	}
+	var (
+		done      atomic.Bool
+		timerID   js.Value
+		cb        js.Func
+		releaseMu sync.Mutex
+		released  bool
+	)
+	release := func() {
+		releaseMu.Lock()
+		defer releaseMu.Unlock()
+		if released {
+			return
+		}
+		released = true
+		cb.Release()
+	}
+	cb = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		defer release()
+		if done.Swap(true) || (rootOwner != nil && rootOwner.Disposed()) {
+			return nil
+		}
+		reportUnmountedIslands(rt.js.global, rootOwner, mountEl)
+		return nil
+	})
+	timerID = rt.js.win.Call("setTimeout", cb, 0)
+	if rootOwner != nil {
+		rootOwner.OnCleanup(func() {
+			if !done.Swap(true) {
+				if clearFn := rt.js.win.Get("clearTimeout"); clearFn.Type() == js.TypeFunction && !jsNil(timerID) {
+					rt.js.win.Call("clearTimeout", timerID)
+				}
+				release()
+			}
+		})
+	}
+}
+
+func hasUnmountedIslandEl(root js.Value) bool {
+	if jsNil(root) {
+		return false
+	}
+	qsa := root.Get("querySelectorAll")
+	if qsa.Type() != js.TypeFunction {
+		return false
+	}
+	list := root.Call("querySelectorAll", "["+IslandAttrName+"]")
+	if jsNil(list) {
+		return false
+	}
+	n := islandJSInt(list.Get("length"))
+	for i := 0; i < n; i++ {
+		el := list.Index(i)
+		if !jsNil(el) && !el.Get("__fwIslandMounted").Truthy() {
+			return true
+		}
+	}
+	return false
+}
+
+func reportUnmountedIslands(g js.Value, owner *rx.Owner, root js.Value) {
+	if jsNil(root) {
+		return
+	}
+	list := root.Call("querySelectorAll", "["+IslandAttrName+"]")
+	if jsNil(list) {
+		return
+	}
+	n := islandJSInt(list.Get("length"))
+	for i := 0; i < n; i++ {
+		el := list.Index(i)
+		if jsNil(el) || el.Get("__fwIslandMounted").Truthy() {
+			continue
+		}
+		name := islandJSString(el.Call("getAttribute", IslandAttrName))
+		emitIslandDiagnostic(g, owner, errcode.AppInvalidConfig,
+			`island "`+name+`" did not mount after app.Mount: app.Mount blocks until shutdown, so call app.MountIslands before app.Mount or inside app.WithOnMount`,
+			nil,
+		)
 	}
 }
 
@@ -1064,6 +1253,22 @@ func currentWindowURL(win js.Value, hashMode bool) string {
 }
 
 func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
+	if rt != nil && rt.js != nil {
+		// Match server asset precedence (app/server_native.go): when the client
+		// was loaded from a content-hashed app.<hash>.wasm bundle via
+		// app.WithAssets / fw-manifest.json, the loaded Wasm URL's hash is the
+		// authoritative build ID embedded in __fw_boot. Checking it before
+		// explicit WithBuildHash avoids false HydrateVersionSkew when an app
+		// configures both WithBuildHash and WithAssets, while still detecting
+		// real rolling-deploy skew when a stale app.<old>.wasm runs against a
+		// newer __fw_boot.
+		if h := readLoaderWasmURLHash(rt.js.win); h != "" && h != "dev" {
+			return h
+		}
+		if h := readLoaderWasmURLHash(rt.js.global); h != "" && h != "dev" {
+			return h
+		}
+	}
 	if explicit != "" && explicit != "dev" {
 		return explicit
 	}
@@ -1093,6 +1298,21 @@ func effectiveClientBuildHash(rt *wasmRuntime, explicit string) string {
 		}
 	}
 	return ""
+}
+
+func readLoaderWasmURLHash(scope js.Value) string {
+	if jsNil(scope) {
+		return ""
+	}
+	loader := scope.Get("__FW_LOADER__")
+	if jsNil(loader) || loader.Type() != js.TypeObject {
+		return ""
+	}
+	u := loader.Get("wasmURL")
+	if u.Type() != js.TypeString {
+		return ""
+	}
+	return extractWasmBuildHash(strings.TrimSpace(u.String()))
 }
 
 func readLoaderBuildHash(scope js.Value) string {
@@ -1131,5 +1351,7 @@ func extractWasmBuildHash(href string) string {
 	if !strings.HasPrefix(href, prefix) || !strings.HasSuffix(href, suffix) {
 		return ""
 	}
-	return href[len(prefix) : len(href)-len(suffix)]
+	hash := href[len(prefix) : len(href)-len(suffix)]
+	hash = strings.TrimSuffix(hash, ".simd")
+	return hash
 }

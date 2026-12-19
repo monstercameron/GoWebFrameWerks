@@ -13,6 +13,11 @@ import (
 
 const hotswapStorageKey = "__fw_hotswap_signals"
 
+// installHotSwap exposes window.__FW_HOTSWAP__ for devserver live reload.
+// Callers must invoke it strictly after initial mount/hydration and DOM event
+// handler attachment complete (matching window.__FW_WASM_READY__). Tests and
+// browser integrations should wait on window.__FW_WASM_READY__ === true (which
+// is set in both dev and production builds) rather than window.__FW_HOTSWAP__.
 func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 	if rt == nil || rt.js.win.IsUndefined() || rt.js.win.IsNull() {
 		return
@@ -122,6 +127,9 @@ func installHotSwap(rt *wasmRuntime, rootOwner *rx.Owner, mountEl js.Value) {
 
 	if rootOwner != nil {
 		rootOwner.OnCleanup(func() {
+			if !jsNil(rt.js.win) && rt.js.win.Get("__FW_HOTSWAP__").Equal(hsObj) {
+				rt.js.win.Set("__FW_HOTSWAP__", js.Null())
+			}
 			for _, f := range funcs {
 				f.Release()
 			}

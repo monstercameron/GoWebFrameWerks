@@ -550,36 +550,18 @@ func withDOMPersistBag(ctx context.Context, rt *wasmRuntime) context.Context {
 	})
 }
 
-// hasStaticResumeMarker reports whether el itself carries data-fw-static="1"
-// and has zero dynamic bindings/events attached directly to its own node.
-// Checking only el.Items is O(len(el.Items)) with zero child DOM traversal.
-func hasStaticResumeMarker(el *view.ElementNode) bool {
-	if el == nil {
-		return false
-	}
-	marked := false
-	for _, item := range el.Items {
-		if item == nil {
-			continue
-		}
-		switch it := item.(type) {
-		case view.Attr:
-			if it.Name == "data-fw-static" && it.Set && it.Value == "1" {
-				marked = true
-			}
-		case view.StyleItem, view.ExternalClassItem, view.Node:
-			// Static metadata or child node (skipped in O(1) when marked).
-		default:
-			// DynamicAttr, DynamicBoolAttr, Bind*, EventHandler,
-			// GlobalEventHandler, RefBinding, MountHook, DynamicStyleItem,
-			// DynamicCSSVarItem, HeadDirective.
-			return false
-		}
-	}
-	return marked
+func (sc *scopeCursor) advanceSkippedScopes(el *view.ElementNode) {
+	childScopes, portals, awaits := countSkippedScopes(el, sc.inRawText)
+	sc.nextChildIdx += childScopes
+	sc.nextPortalID += portals
+	sc.nextAwaitIdx += awaits
 }
 
 func hydrateRoot(ctx context.Context, rt *wasmRuntime, rootEl js.Value, node view.Node) error {
+	return hydrateRootWithScope(ctx, rt, rootEl, node, "", 0)
+}
+
+func hydrateRootWithScope(ctx context.Context, rt *wasmRuntime, rootEl js.Value, node view.Node, scopePrefix string, startChildIdx int) error {
 	ctx = withDOMPersistBag(ctx, rt)
 	sess := &hydrateSession{
 		rt:     rt,
@@ -590,11 +572,13 @@ func hydrateRoot(ctx context.Context, rt *wasmRuntime, rootEl js.Value, node vie
 		first = rootEl.Get("firstChild")
 	}
 	sc := &scopeCursor{
-		rt:          rt,
-		sess:        sess,
-		parentEl:    rootEl,
-		cur:         first,
-		cursorValid: !jsNil(first),
+		rt:           rt,
+		sess:         sess,
+		scopePrefix:  scopePrefix,
+		nextChildIdx: startChildIdx,
+		parentEl:     rootEl,
+		cur:          first,
+		cursorValid:  !jsNil(first),
 	}
 	if err := sc.hydrateNode(ctx, node, true); err != nil {
 		reportWasmHydrationFallback(ctx, rt, "", "", "", err)
@@ -1460,10 +1444,18 @@ func (sc *scopeCursor) hydrateElement(ctx context.Context, el *view.ElementNode,
 		return nil
 	}
 
-	// O(1) Qwik-style static-subtree skip: elements marked data-fw-static="1"
-	// with no dynamic bindings/events on their own node skip descending into
-	// DOM children completely (zero child walk, zero childNodes JS crossings).
-	if hasStaticResumeMarker(el) || isStaticSubtree(el, 0) {
+	// O(1) Qwik-style hydration boundary skip: elements marked data-fw-static="1"
+	// or data-fw-island="<name>" (owned by MountIslands) with no dynamic
+	// bindings/events on their own node skip descending into DOM children
+	// completely (zero DOM child walk, zero childNodes JS crossings).
+	if hasHydrationBoundaryMarker(el) {
+		if !isLast {
+			sc.skipStaticNode(el)
+		}
+		sc.advanceSkippedScopes(el)
+		return nil
+	}
+	if isStaticSubtree(el, 0) {
 		if !isLast {
 			sc.skipStaticNode(el)
 		}
@@ -2648,18 +2640,26 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 	// Pass 1: zero-allocation classification of el.Items.
 	// Concrete Node types are matched before view.Node to avoid runtime.assertI2I2 on the hot path.
 	var (
-		isDynamic     bool
-		hasDynChild   bool
-		needsFull     bool
-		childCount    int
-		firstChildIdx int
+		isDynamic       bool
+		hasDynChild     bool
+		needsFull       bool
+		hasBoundaryAttr bool
+		childCount      int
+		firstChildIdx   int
 	)
 	for i, item := range el.Items {
 		if item == nil {
 			continue
 		}
 		switch it := item.(type) {
-		case view.Attr, view.StyleItem, view.ExternalClassItem:
+		case view.Attr:
+			if it.Set && len(it.Name) == 14 {
+				if (it.Name == RenderStaticAttr && it.Value == "1") ||
+					(it.Name == IslandAttrName && IsValidIslandName(it.Value)) {
+					hasBoundaryAttr = true
+				}
+			}
+		case view.StyleItem, view.ExternalClassItem:
 			// Static metadata.
 		case *view.BindIntNode, *view.BindTextNode:
 			if childCount == 0 {
@@ -2722,6 +2722,16 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 
 	if !isDynamic && !needsFull {
 		if isVoidHTMLTag(el.Tag) {
+			return true
+		}
+		if hasBoundaryAttr {
+			afterClose := skipToClosingTag(s.html, s.pos, s.endPos, el.Tag)
+			if afterClose < 0 {
+				return false
+			}
+			s.pos = afterClose
+			childScopes, _, _ := countSkippedScopes(el, false)
+			s.nextChildIdx += int32(childScopes)
 			return true
 		}
 		if !hasDynChild {

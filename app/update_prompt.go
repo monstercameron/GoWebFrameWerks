@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"math"
 	"math/rand/v2"
 	"strings"
 	"sync"
@@ -211,12 +212,9 @@ func saveUpdateState(ctx context.Context, storageKey string, state map[string]st
 }
 
 func jitteredReloadDelay(maxSeconds int) time.Duration {
-	if maxSeconds <= 0 {
+	if maxSeconds <= 0 || int64(maxSeconds) > math.MaxInt64/int64(time.Second) {
 		return 0
 	}
 	maxNS := int64(maxSeconds) * int64(time.Second)
-	if maxNS <= 0 {
-		return 0
-	}
 	return time.Duration(rand.Int64N(maxNS + 1))
 }
