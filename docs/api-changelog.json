@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.15",
+  "currentVersion": "1.5.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -1362,6 +1362,23 @@
       "date": "2026-12-18",
       "summary": "app: streaming SSR now emits the __fw_persist__ script so rx.Persist state reaches the client, and RouteCache hits carry the current request's id instead of the first request's. No exported API change.",
       "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.0",
+      "date": "2026-12-18",
+      "summary": "validate: new validate.NumberField[T, N Ordered] for defined numeric types; Field handles every built-in integer and float kind; Form.Validate keeps async errors; unsupported regex syntax is rejected at compile time; FloatFieldAdapter rejects NaN/Inf; ApplyRPCError replaces stale server errors; AsyncValidator publishes Validating safely and recovers rule panics.",
+      "added": [
+        {
+          "package": "validate",
+          "symbol": "NumberField",
+          "kind": "func",
+          "summary": "Binds FieldRules to a numeric field of any integer or float type, including defined types such as type Age int that Field cannot recognise; rejects out-of-range input."
+        }
+      ],
       "deprecated": [],
       "renamed": [],
       "breaking": [],

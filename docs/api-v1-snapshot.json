@@ -2416,6 +2416,7 @@
       "func NewSchema": "func NewSchema[T any](...Rule[T]) *Schema[T]",
       "func NewTypedForm": "func NewTypedForm[T any](context.Context, T) *TypedForm[T]",
       "func NewTypedFormEqual": "func NewTypedFormEqual[T any](context.Context, T, func(a, b T) bool) *TypedForm[T]",
+      "func NumberField": "func NumberField[T any, N Ordered](string, func(T) N, ...FieldRule[N]) Rule[T]",
       "func OneOf": "func OneOf([]string, string) FieldRule[string]",
       "func Pattern": "func Pattern(PatternMatcher, string) FieldRule[string]",
       "func PatternString": "func PatternString(string, string) FieldRule[string]",

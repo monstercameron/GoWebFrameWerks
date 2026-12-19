@@ -4,6 +4,20 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.0 — validate.NumberField and Typed-Form Correctness Fixes (GitHub #19) (`2026-12-18`)
+
+- **Added `validate.NumberField[T any, N Ordered](name string, get func(T) N, rules ...FieldRule[N]) Rule[T]` (`validate/validate.go`, GitHub #19 UI-15):** covers DEFINED numeric types (`type Age int`), which plain `Field` cannot detect without reflection. Parsing uses the `Ordered` constraint and needs no reflect; input that does not fit the type is rejected, not truncated.
+- **`Field` numeric kinds (UI-15):** `validate.Field` could parse and format only eight exact Go types; a field of `int8/16/32`, `uint8/16/32` or `uintptr` reported "invalid value" forever once edited and had an empty initial string. `Field` now handles every built-in integer and float kind through generic helpers (no `reflect`); out-of-range integers and float overflow are rejected, not truncated. Remaining limitation: a defined numeric type passed to plain `Field` still reports "invalid value"; `Field`'s GoDoc now directs to `NumberField`.
+- **`Form.Validate` (UI-16, `validate/async.go`):** it overwrote every field error from the sync schema, wiping an async-validator error and returning true; it now tracks sync and async errors separately, keeps async errors, and returns false while any async check is pending (documented).
+- **Pattern engine (UI-03, `validate/pattern.go`):** the engine silently treated unsupported regex syntax as literal characters (`\b \B \A \z \Z \xNN \p{..} \P{..}`, backreferences, POSIX classes like `[[:alpha:]]`); these now fail at compile time with `FW-VALIDATE-PATTERN`. `\f` and `\v` are supported as literals. BEHAVIOUR CHANGE: a pattern that used such syntax compiled before (and mis-matched) and is now rejected.
+- **UI-18 (part):** `FloatFieldAdapter` rejects NaN and Inf. Not fixed here: the `h`-side Bind int/float helpers ignoring an emptied input (package `h`).
+- **UI-19:** `Form.ApplyRPCError` replaces the previous response's server errors and no longer creates phantom fields for unknown or nested names (`FieldError` on an unknown name no longer adds a field).
+- **UI-17 (`validate/async.go`):** `AsyncValidator` publishes its validating state with a version check so a stale result cannot clear `Validating` while a newer check runs (reasoned from the code; the interleaving could not be forced in a test), and a panic in an `AsyncRule` is recovered and fails closed with a coded message.
+- **Skipped as product decisions, still open on issue #19:** UI-05 (Email leniency), UI-06 (URL host rules), UI-04 (`\s` matches Unicode whitespace).
+- **Note:** `validate` now imports `unsafe` for one compile-time `unsafe.Sizeof` (float32 vs float64 formatting); no pointer use.
+
+---
+
 ## v1.4.15 — Streaming SSR Emits rx.Persist State; RouteCache No Longer Replays Request IDs (GitHub #21) (`2026-12-18`)
 
 - **Streaming SSR persist (`app/stream.go`, GitHub #21 APP-01):** streaming SSR, the default mode of `app.Handler()`, never emitted the `<script id="__fw_persist__">` that buffered rendering and `RenderToString` emit, so `rx.Persist` / `rx.PersistString` state computed on the server never reached the client and hydration re-ran the load. The streaming renderer now creates the `PersistBag` and emits the script after the Suspense chunks have finished, immediately before `</body>`, through the same `EscapeBootJSON` path.

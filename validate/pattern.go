@@ -3,6 +3,7 @@ package validate
 import (
 	"strconv"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
@@ -141,6 +142,11 @@ const maxPatternDepth = 100
 // classes ([abc], [a-z], [^...]), shorthand classes (\d, \D, \w, \W, \s, \S),
 // escapes, quantifiers (*, +, ?, {n}, {n,}, {n,m}), grouping ((...), (?:...)),
 // and alternation (|), running in linear O(N*M) time via Thompson NFA.
+//
+// Escapes are limited to \t \n \r \f \v, escaped ASCII punctuation, and the
+// shorthand classes. Any other escape (for example \b, \A, \z, \x41, \p{L},
+// \1) and POSIX classes such as [[:alpha:]] return errcode.ValidatePattern
+// instead of being matched as literal characters.
 func CompilePattern(expr string) (PatternMatcher, error) {
 	p := &patternParser{runes: []rune(expr)}
 	frag, err := p.parseAlt()
@@ -439,15 +445,40 @@ func (p *patternParser) parseEscape() ([]inst, error) {
 	switch ch {
 	case 'd', 'D', 'w', 'W', 's', 'S':
 		return []inst{{op: opClass, cc: &charClass{shorthand: []byte{byte(ch)}}}}, nil
-	case 't':
-		return []inst{{op: opLiteral, r: '\t'}}, nil
-	case 'n':
-		return []inst{{op: opLiteral, r: '\n'}}, nil
-	case 'r':
-		return []inst{{op: opLiteral, r: '\r'}}, nil
-	default:
-		return []inst{{op: opLiteral, r: ch}}, nil
 	}
+	lit, ok := simpleEscape(ch)
+	if !ok {
+		return nil, errcode.New(errcode.ValidatePattern, "validate: unsupported escape sequence in pattern", nil)
+	}
+	return []inst{{op: opLiteral, r: lit}}, nil
+}
+
+// simpleEscape maps the character after a backslash, outside or inside a
+// character class, to the rune it matches. It accepts the control escapes and
+// escaped ASCII punctuation, as Go regexp does. Any other letter, digit or
+// non-ASCII character is unsupported syntax (for example \b, \x41, \p{L}, \1),
+// and is rejected rather than silently treated as a literal.
+func simpleEscape(ch rune) (rune, bool) {
+	switch ch {
+	case 't':
+		return '\t', true
+	case 'n':
+		return '\n', true
+	case 'r':
+		return '\r', true
+	case 'f':
+		return '\f', true
+	case 'v':
+		return '\v', true
+	}
+	if ch < utf8.RuneSelf && !isASCIIAlnum(ch) {
+		return ch, true
+	}
+	return 0, false
+}
+
+func isASCIIAlnum(ch rune) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
 }
 
 func (p *patternParser) parseClass() ([]inst, error) {
@@ -465,6 +496,9 @@ func (p *patternParser) parseClass() ([]inst, error) {
 			return []inst{{op: opClass, cc: cc}}, nil
 		}
 		first = false
+		if ch == '[' && p.pos+1 < len(p.runes) && p.runes[p.pos+1] == ':' {
+			return nil, errcode.New(errcode.ValidatePattern, "validate: POSIX character classes are unsupported in pattern", nil)
+		}
 
 		lo, sh, err := p.parseClassAtom()
 		if err != nil {
@@ -511,15 +545,12 @@ func (p *patternParser) parseClassAtom() (rune, byte, error) {
 	switch esc {
 	case 'd', 'D', 'w', 'W', 's', 'S':
 		return 0, byte(esc), nil
-	case 't':
-		return '\t', 0, nil
-	case 'n':
-		return '\n', 0, nil
-	case 'r':
-		return '\r', 0, nil
-	default:
-		return esc, 0, nil
 	}
+	lit, ok := simpleEscape(esc)
+	if !ok {
+		return 0, 0, errcode.New(errcode.ValidatePattern, "validate: unsupported escape sequence in character class", nil)
+	}
+	return lit, 0, nil
 }
 
 func shiftFrag(frag []inst, offset int) []inst {

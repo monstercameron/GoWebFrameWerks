@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -37,6 +38,9 @@ type AsyncValidator struct {
 	onResult      func(field, msg string)
 	closed        bool
 	stopCtx       func() bool
+	// version is bumped under mu on every change to a field's active state, so
+	// publish can detect a change that raced with its signal writes.
+	version uint64
 }
 
 // NewAsyncValidator creates an AsyncValidator bound to ctx's lifetime with the
@@ -185,14 +189,13 @@ func (v *AsyncValidator) Check(field, value string) {
 	st.timer = nil
 	st.cancel = nil
 	st.active = true
+	v.version++
 
 	rule := st.rule
 	deb := v.debounce
 	if st.hasDeb {
 		deb = st.debounce
 	}
-	valSig := st.validating
-	anySig := v.anyValidating
 
 	var (
 		immediateCtx    context.Context
@@ -215,8 +218,7 @@ func (v *AsyncValidator) Check(field, value string) {
 		oldCancel()
 	}
 
-	valSig.Set(true)
-	anySig.Set(true)
+	v.publish(st)
 
 	if deb == 0 {
 		go v.runCheck(field, st, myGen, rule, value, immediateCtx, immediateCancel)
@@ -244,7 +246,7 @@ func (v *AsyncValidator) runCheck(
 		v.mu.Unlock()
 	}
 
-	msg := rule(checkCtx, value)
+	msg := callAsyncRule(rule, checkCtx, value)
 	ctxCancelled := checkCtx.Err() != nil
 	if cancel != nil {
 		cancel()
@@ -257,23 +259,79 @@ func (v *AsyncValidator) runCheck(
 		return
 	}
 	cancelled := v.closed || ctxCancelled
-	st.active = false
-	st.cancel = nil
-	anyActive := v.hasActiveLocked()
 	errSig := st.err
-	valSig := st.validating
-	anySig := v.anyValidating
 	onResult := v.onResult
 	v.mu.Unlock()
 
+	// Publish the result while the check still counts as active, so a
+	// Form.Validate running in between sees the field as pending, not valid.
 	if !cancelled {
 		errSig.Set(msg)
 		if onResult != nil {
 			onResult(field, msg)
 		}
 	}
-	valSig.Set(false)
-	anySig.Set(anyActive)
+
+	v.mu.Lock()
+	if st.gen != myGen {
+		// A newer Check or Cancel ran while the result was published and now
+		// owns the field's active and validating state.
+		v.mu.Unlock()
+		return
+	}
+	st.active = false
+	st.cancel = nil
+	v.version++
+	v.mu.Unlock()
+	v.publish(st)
+}
+
+// callAsyncRule runs rule and turns a panic into a failed check. Without this a
+// bug in one rule would crash the process from the goroutine or timer that runs
+// the check. The field then fails closed with a coded message.
+func callAsyncRule(rule AsyncRule, ctx context.Context, value string) (msg string) {
+	defer func() {
+		if r := recover(); r != nil {
+			msg = errcode.New(errcode.ConcPanic, "validate: async rule panicked", nil).Error()
+		}
+	}()
+	return rule(ctx, value)
+}
+
+// publish writes st's validating flag and the validator-wide flag from the
+// state it reads under mu. Signal writes run reactive effects, so they happen
+// without the lock. A state change during the writes bumps version, and publish
+// writes again until the state it read is still current, so a stale write can
+// never leave Validating false while a newer check is in flight.
+func (v *AsyncValidator) publish(st *asyncFieldState) {
+	for {
+		v.mu.Lock()
+		ver := v.version
+		active := st.active
+		anyActive := v.hasActiveLocked()
+		v.mu.Unlock()
+
+		st.validating.Set(active)
+		v.anyValidating.Set(anyActive)
+
+		v.mu.Lock()
+		current := v.version == ver
+		v.mu.Unlock()
+		if current {
+			return
+		}
+	}
+}
+
+// hasPending reports whether any field still has a check that has not finished
+// publishing its result.
+func (v *AsyncValidator) hasPending() bool {
+	if v == nil {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.hasActiveLocked()
 }
 
 // Cancel cancels any pending or in-flight async check for field.
@@ -293,9 +351,7 @@ func (v *AsyncValidator) Cancel(field string) {
 	st.timer = nil
 	st.cancel = nil
 	st.active = false
-	anyActive := v.hasActiveLocked()
-	valSig := st.validating
-	anySig := v.anyValidating
+	v.version++
 	v.mu.Unlock()
 
 	if oldTimer != nil {
@@ -304,8 +360,7 @@ func (v *AsyncValidator) Cancel(field string) {
 	if oldCancel != nil {
 		oldCancel()
 	}
-	valSig.Set(false)
-	anySig.Set(anyActive)
+	v.publish(st)
 }
 
 // CancelAll cancels all pending and in-flight async checks across all fields.
@@ -316,7 +371,7 @@ func (v *AsyncValidator) CancelAll() {
 	type cleanupItem struct {
 		timer  *time.Timer
 		cancel context.CancelFunc
-		valSig *rx.Signal[bool]
+		st     *asyncFieldState
 	}
 
 	v.mu.Lock()
@@ -326,13 +381,13 @@ func (v *AsyncValidator) CancelAll() {
 		items = append(items, cleanupItem{
 			timer:  st.timer,
 			cancel: st.cancel,
-			valSig: st.validating,
+			st:     st,
 		})
 		st.timer = nil
 		st.cancel = nil
 		st.active = false
 	}
-	anySig := v.anyValidating
+	v.version++
 	v.mu.Unlock()
 
 	for _, it := range items {
@@ -342,9 +397,10 @@ func (v *AsyncValidator) CancelAll() {
 		if it.cancel != nil {
 			it.cancel()
 		}
-		it.valSig.Set(false)
 	}
-	anySig.Set(false)
+	for _, it := range items {
+		v.publish(it.st)
+	}
 }
 
 // Close permanently stops the AsyncValidator and cancels all pending and

@@ -5,12 +5,14 @@ package validate
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -72,7 +74,31 @@ type Rule[T any] struct {
 }
 
 // Field binds one or more FieldRules to a named field extracted by get.
+//
+// F may be string, bool, or a predeclared integer or float type (int, int8,
+// int16, int32, int64, uint, uint8, uint16, uint32, uint64, uintptr, float32,
+// float64). Field cannot recognise named types such as `type Age int`; use
+// NumberField for those. For any other F the form cannot parse typed input and
+// reports "invalid value" on Form.Validate; Schema.Validate is unaffected.
 func Field[T any, F any](name string, get func(T) F, rules ...FieldRule[F]) Rule[T] {
+	return newFieldRule(name, get, rules, parseFieldString[F], formatFieldValue[F])
+}
+
+// NumberField binds one or more FieldRules to a numeric field of any integer or
+// float type, including named types such as `type Age int` that Field cannot
+// recognise. Parsing uses the Ordered constraint and needs no reflection.
+// Input is rejected (not truncated) when it does not fit the field's type.
+func NumberField[T any, N Ordered](name string, get func(T) N, rules ...FieldRule[N]) Rule[T] {
+	return newFieldRule(name, get, rules, parseNumber[N], formatNumber[N])
+}
+
+func newFieldRule[T any, F any](
+	name string,
+	get func(T) F,
+	rules []FieldRule[F],
+	parse func(string) (F, bool),
+	format func(F) string,
+) Rule[T] {
 	return Rule[T]{
 		name: name,
 		validateTyped: func(v T) string {
@@ -91,7 +117,7 @@ func Field[T any, F any](name string, get func(T) F, rules ...FieldRule[F]) Rule
 			return ""
 		},
 		validateString: func(s string) string {
-			fv, ok := parseFieldString[F](s)
+			fv, ok := parse(s)
 			if !ok {
 				return "invalid value"
 			}
@@ -109,29 +135,43 @@ func Field[T any, F any](name string, get func(T) F, rules ...FieldRule[F]) Rule
 			if get == nil {
 				return ""
 			}
-			return formatFieldValue(get(v))
+			return format(get(v))
 		},
 	}
 }
 
-func formatFieldValue(v any) string {
-	switch x := v.(type) {
+func formatFieldValue[F any](v F) string {
+	switch x := any(v).(type) {
 	case string:
 		return x
-	case int:
-		return strconv.Itoa(x)
-	case int64:
-		return strconv.FormatInt(x, 10)
-	case uint:
-		return strconv.FormatUint(uint64(x), 10)
-	case uint64:
-		return strconv.FormatUint(x, 10)
-	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64)
-	case float32:
-		return strconv.FormatFloat(float64(x), 'g', -1, 32)
 	case bool:
 		return strconv.FormatBool(x)
+	case int:
+		return formatNumber(x)
+	case int8:
+		return formatNumber(x)
+	case int16:
+		return formatNumber(x)
+	case int32:
+		return formatNumber(x)
+	case int64:
+		return formatNumber(x)
+	case uint:
+		return formatNumber(x)
+	case uint8:
+		return formatNumber(x)
+	case uint16:
+		return formatNumber(x)
+	case uint32:
+		return formatNumber(x)
+	case uint64:
+		return formatNumber(x)
+	case uintptr:
+		return formatNumber(x)
+	case float32:
+		return formatNumber(x)
+	case float64:
+		return formatNumber(x)
 	default:
 		return ""
 	}
@@ -142,51 +182,119 @@ func parseFieldString[F any](s string) (F, bool) {
 	switch any(zero).(type) {
 	case string:
 		return any(s).(F), true
-	case int:
-		n, err := strconv.Atoi(strings.TrimSpace(s))
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case int64:
-		n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case uint:
-		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(uint(n)).(F), true
-	case uint64:
-		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case float64:
-		n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case float32:
-		n, err := strconv.ParseFloat(strings.TrimSpace(s), 32)
-		if err != nil {
-			return zero, false
-		}
-		return any(float32(n)).(F), true
 	case bool:
 		b, err := strconv.ParseBool(strings.TrimSpace(s))
 		if err != nil {
 			return zero, false
 		}
 		return any(b).(F), true
+	case int:
+		return parseNumberAs[F](s, parseNumber[int])
+	case int8:
+		return parseNumberAs[F](s, parseNumber[int8])
+	case int16:
+		return parseNumberAs[F](s, parseNumber[int16])
+	case int32:
+		return parseNumberAs[F](s, parseNumber[int32])
+	case int64:
+		return parseNumberAs[F](s, parseNumber[int64])
+	case uint:
+		return parseNumberAs[F](s, parseNumber[uint])
+	case uint8:
+		return parseNumberAs[F](s, parseNumber[uint8])
+	case uint16:
+		return parseNumberAs[F](s, parseNumber[uint16])
+	case uint32:
+		return parseNumberAs[F](s, parseNumber[uint32])
+	case uint64:
+		return parseNumberAs[F](s, parseNumber[uint64])
+	case uintptr:
+		return parseNumberAs[F](s, parseNumber[uintptr])
+	case float32:
+		return parseNumberAs[F](s, parseNumber[float32])
+	case float64:
+		return parseNumberAs[F](s, parseNumber[float64])
 	default:
 		return zero, false
 	}
+}
+
+// parseNumberAs adapts a typed numeric parser to the F-typed result used by
+// parseFieldString. It is only called when F's dynamic type is N.
+func parseNumberAs[F any, N Ordered](s string, parse func(string) (N, bool)) (F, bool) {
+	var zero F
+	n, ok := parse(s)
+	if !ok {
+		return zero, false
+	}
+	return any(n).(F), true
+}
+
+// isFloatNumber reports whether N is a floating-point type. Integer division
+// truncates to zero while float division does not.
+func isFloatNumber[N Ordered](_ N) bool {
+	return N(1)/N(2) != 0
+}
+
+// isSignedNumber reports whether N is a signed integer type. Unsigned
+// subtraction wraps around to a large positive value.
+func isSignedNumber[N Ordered](_ N) bool {
+	return N(0)-N(1) < N(0)
+}
+
+// formatNumber renders n in decimal, using the shortest representation that
+// round-trips through its own bit size.
+func formatNumber[N Ordered](n N) string {
+	if isFloatNumber(n) {
+		bits := 64
+		if unsafe.Sizeof(n) == 4 {
+			bits = 32
+		}
+		return strconv.FormatFloat(float64(n), 'g', -1, bits)
+	}
+	if isSignedNumber(n) {
+		return strconv.FormatInt(int64(n), 10)
+	}
+	return strconv.FormatUint(uint64(n), 10)
+}
+
+// parseNumber parses decimal input into N. Integers are rejected when they do
+// not fit N exactly, and floats when they overflow N. NaN and Inf are parsed
+// and left to the field's rules, which reject them with their own message.
+func parseNumber[N Ordered](s string) (N, bool) {
+	var zero N
+	s = strings.TrimSpace(s)
+	if isFloatNumber(zero) {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return zero, false
+		}
+		n := N(f)
+		if math.IsInf(float64(n), 0) && !math.IsInf(f, 0) {
+			return zero, false
+		}
+		return n, true
+	}
+	if isSignedNumber(zero) {
+		v, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return zero, false
+		}
+		n := N(v)
+		if int64(n) != v {
+			return zero, false
+		}
+		return n, true
+	}
+	u, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return zero, false
+	}
+	n := N(u)
+	if uint64(n) != u {
+		return zero, false
+	}
+	return n, true
 }
 
 // Required rejects empty or whitespace-only strings.
@@ -502,6 +610,26 @@ type fieldState struct {
 	touched *rx.Signal[bool]
 	initial string
 	dirty   bool
+	// syncErr is the last schema error, serverErr the last ApplyRPCError message
+	// and asyncErr the last async-rule result. All three are written only while
+	// Form.opMu is held. err shows the first non-empty of them, so Validate never
+	// erases an async error.
+	syncErr   string
+	serverErr string
+	asyncErr  string
+}
+
+// shownErrorLocked returns the error message a field displays. Callers hold
+// Form.mu or Form.opMu.
+func shownErrorLocked(fs *fieldState) string {
+	switch {
+	case fs.syncErr != "":
+		return fs.syncErr
+	case fs.serverErr != "":
+		return fs.serverErr
+	default:
+		return fs.asyncErr
+	}
 }
 
 type crossRule struct {
@@ -521,6 +649,10 @@ type Form[T any] struct {
 	crossRules []crossRule
 	async      *AsyncValidator
 	valid      *rx.Signal[bool]
+	// unmapped holds ApplyRPCError messages for names that are not fields of
+	// the form. They live here, not in fields, so a server response cannot add
+	// fields to the form, and they are still readable through FieldError.
+	unmapped map[string]*rx.Signal[string]
 }
 
 // NewForm creates a reactive Form[T] seeded from initial and validated by schema.
@@ -574,21 +706,29 @@ func (f *Form[T]) applyAsyncResult(field, msg string) {
 
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(field)
-	allFields := make([]*fieldState, 0, len(f.fields))
-	for _, s := range f.fields {
-		allFields = append(allFields, s)
-	}
+	fs.asyncErr = msg
+	shown := shownErrorLocked(fs)
+	allValid := !f.anyErrorLocked()
 	f.mu.Unlock()
 
-	fs.err.Set(msg)
-	allValid := true
-	for _, s := range allFields {
-		if s.err.Peek() != "" {
-			allValid = false
-			break
+	fs.err.Set(shown)
+	f.valid.Set(allValid)
+}
+
+// anyErrorLocked reports whether any field or unmapped server name currently
+// holds an error. Callers hold Form.mu.
+func (f *Form[T]) anyErrorLocked() bool {
+	for _, fs := range f.fields {
+		if fs.syncErr != "" || fs.serverErr != "" || fs.asyncErr != "" {
+			return true
 		}
 	}
-	f.valid.Set(allValid)
+	for _, sig := range f.unmapped {
+		if sig.Peek() != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // AddCrossRule attaches a cross-field validator function to field. During
@@ -682,9 +822,30 @@ func (f *Form[T]) ensureFieldLocked(name string) *fieldState {
 		err:     rx.New(""),
 		touched: rx.New(false),
 	}
+	// A name read through FieldError before it became a field already has an
+	// error signal; reuse it so the earlier reader keeps receiving updates.
+	if sig, ok := f.unmapped[name]; ok {
+		fs.err = sig
+		fs.serverErr = sig.Peek()
+		delete(f.unmapped, name)
+	}
 	f.fields[name] = fs
 	f.order = append(f.order, name)
 	return fs
+}
+
+// unmappedLocked returns the error signal for a server-reported name that is
+// not a field, creating it on first use. Callers hold Form.mu.
+func (f *Form[T]) unmappedLocked(name string) *rx.Signal[string] {
+	if sig, ok := f.unmapped[name]; ok {
+		return sig
+	}
+	if f.unmapped == nil {
+		f.unmapped = make(map[string]*rx.Signal[string])
+	}
+	sig := rx.New("")
+	f.unmapped[name] = sig
+	return sig
 }
 
 // FieldValue returns the reactive string value signal for name.
@@ -696,11 +857,16 @@ func (f *Form[T]) FieldValue(name string) rx.Read[string] {
 }
 
 // FieldError returns the reactive error message signal for name.
+//
+// For a name that is not a field, it returns the signal that ApplyRPCError
+// writes, without adding a field to the form.
 func (f *Form[T]) FieldError(name string) rx.Read[string] {
 	f.mu.Lock()
-	fs := f.ensureFieldLocked(name)
-	f.mu.Unlock()
-	return fs.err
+	defer f.mu.Unlock()
+	if fs, ok := f.fields[name]; ok {
+		return fs.err
+	}
+	return f.unmappedLocked(name)
 }
 
 // FieldTouched returns the reactive touched-state signal for name.
@@ -752,6 +918,11 @@ type fieldSnapshot struct {
 
 // Validate runs all schema and cross-field rules against current field values,
 // updates all field error signals, and returns true if the form is valid.
+//
+// Async-rule results are kept: a field whose last async check failed stays
+// invalid until its value is rechecked and passes. Validate returns false while
+// any async check is still pending, because a pending check has not yet
+// vouched for the current value; the field error signals still update.
 func (f *Form[T]) Validate() bool {
 	f.opMu.Lock()
 	defer f.opMu.Unlock()
@@ -765,6 +936,11 @@ func (f *Form[T]) Validate() bool {
 	}
 	crossRules := make([]crossRule, len(f.crossRules))
 	copy(crossRules, f.crossRules)
+	av := f.async
+	unmappedSigs := make([]*rx.Signal[string], 0, len(f.unmapped))
+	for _, sig := range f.unmapped {
+		unmappedSigs = append(unmappedSigs, sig)
+	}
 	f.mu.Unlock()
 
 	lookup := func(field string) string {
@@ -807,9 +983,21 @@ func (f *Form[T]) Validate() bool {
 		}
 	}
 
-	allValid := len(errs) == 0
+	// opMu is held, so no async result can change asyncErr while this runs.
+	// A local validation pass replaces the last server response, so server
+	// errors for fields and unmapped names are cleared here.
+	allValid := len(errs) == 0 && !(av != nil && av.hasPending())
 	for name, snap := range snapshot {
-		snap.fs.err.Set(errs[name])
+		fs := snap.fs
+		fs.syncErr = errs[name]
+		fs.serverErr = ""
+		if fs.asyncErr != "" {
+			allValid = false
+		}
+		fs.err.Set(shownErrorLocked(fs))
+	}
+	for _, sig := range unmappedSigs {
+		sig.Set("")
 	}
 	f.valid.Set(allValid)
 	return allValid
@@ -825,7 +1013,14 @@ func (f *Form[T]) Reset() {
 	snapshot := make([]*fieldState, 0, len(f.fields))
 	for _, fs := range f.fields {
 		fs.dirty = false
+		fs.syncErr = ""
+		fs.serverErr = ""
+		fs.asyncErr = ""
 		snapshot = append(snapshot, fs)
+	}
+	unmappedSigs := make([]*rx.Signal[string], 0, len(f.unmapped))
+	for _, sig := range f.unmapped {
+		unmappedSigs = append(unmappedSigs, sig)
 	}
 	av := f.async
 	f.mu.Unlock()
@@ -839,11 +1034,25 @@ func (f *Form[T]) Reset() {
 		fs.err.Set("")
 		fs.touched.Set(false)
 	}
+	for _, sig := range unmappedSigs {
+		sig.Set("")
+	}
 	f.valid.Set(true)
 }
 
+// applyErrWrite is one error-signal update that ApplyRPCError performs after
+// releasing Form.mu, because signal writes can run reactive effects.
+type applyErrWrite struct {
+	sig *rx.Signal[string]
+	msg string
+}
+
 // ApplyRPCError inspects err for a structural FieldErrors() map[string]string
-// method (without importing rpc) and applies any returned field errors to the form.
+// method (without importing rpc) and applies the returned field errors to the
+// form. Each structured response replaces the previous server errors, so fields
+// and names the new response no longer reports are cleared. Empty messages are
+// ignored. A name that is not a field is not added to the form; its message is
+// readable through FieldError. Valid is false while any error is set.
 func (f *Form[T]) ApplyRPCError(err error) {
 	if err == nil {
 		return
@@ -853,30 +1062,45 @@ func (f *Form[T]) ApplyRPCError(err error) {
 		return
 	}
 	fieldErrs := provider.FieldErrors()
-	if len(fieldErrs) == 0 {
-		return
-	}
 
 	f.opMu.Lock()
 	defer f.opMu.Unlock()
 
 	f.mu.Lock()
-	targets := make(map[*fieldState]string, len(fieldErrs))
+	for _, fs := range f.fields {
+		fs.serverErr = ""
+	}
 	for name, msg := range fieldErrs {
-		if msg == "" {
+		if fs, ok := f.fields[name]; ok && msg != "" {
+			fs.serverErr = msg
+		}
+	}
+	// allValid is computed from the messages being written, not from the
+	// signals, which still hold the previous response until the writes below.
+	allValid := true
+	writes := make([]applyErrWrite, 0, len(f.fields)+len(f.unmapped)+len(fieldErrs))
+	for _, fs := range f.fields {
+		msg := shownErrorLocked(fs)
+		if fs.syncErr != "" || fs.asyncErr != "" || msg != "" {
+			allValid = false
+		}
+		writes = append(writes, applyErrWrite{sig: fs.err, msg: msg})
+	}
+	for _, sig := range f.unmapped {
+		writes = append(writes, applyErrWrite{sig: sig, msg: ""})
+	}
+	for name, msg := range fieldErrs {
+		if _, isField := f.fields[name]; isField || msg == "" {
 			continue
 		}
-		fs := f.ensureFieldLocked(name)
-		targets[fs] = msg
+		sig := f.unmappedLocked(name)
+		writes = append(writes, applyErrWrite{sig: sig, msg: msg})
+		allValid = false
 	}
 	f.mu.Unlock()
 
-	if len(targets) == 0 {
-		return
+	for _, w := range writes {
+		w.sig.Set(w.msg)
 	}
-
-	for fs, msg := range targets {
-		fs.err.Set(msg)
-	}
-	f.valid.Set(false)
+	f.valid.Set(allValid)
 }
