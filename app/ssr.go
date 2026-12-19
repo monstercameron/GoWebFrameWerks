@@ -1261,11 +1261,18 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 	if rt := rawTextElementTag(el.Tag); rt != "" {
 		r.rawTextTag = rt
 	}
-	for _, child := range children {
-		r.renderNode(ctx, b, child)
-	}
-	if hasBindVal && strings.EqualFold(el.Tag, "textarea") && len(children) == 0 {
-		writeFastEscapedAttr(b, bindVal)
+	if isLFDroppedAfterStartTag(el.Tag) {
+		// The HTML parser drops one LF right after these start tags. Content
+		// is built first so an extra LF can be written when it starts with one,
+		// which keeps the parsed text equal to the client path.
+		var inner strings.Builder
+		r.renderElementContent(ctx, &inner, el.Tag, children, hasBindVal, bindVal)
+		if s := inner.String(); s != "" && s[0] == '\n' {
+			b.WriteByte('\n')
+		}
+		b.WriteString(inner.String())
+	} else {
+		r.renderElementContent(ctx, b, el.Tag, children, hasBindVal, bindVal)
 	}
 	r.inRawText = prevRaw
 	r.rawTextTag = prevRawTag
@@ -1274,6 +1281,23 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 	b.WriteString("</")
 	b.WriteString(el.Tag)
 	b.WriteByte('>')
+}
+
+// isLFDroppedAfterStartTag reports whether the HTML parser drops a LF that
+// directly follows the start tag of tag.
+func isLFDroppedAfterStartTag(tag string) bool {
+	return strings.EqualFold(tag, "pre") || strings.EqualFold(tag, "listing") || strings.EqualFold(tag, "textarea")
+}
+
+// renderElementContent writes the content of an element: its children, then
+// the bound value of a childless textarea.
+func (r *ssrRenderer) renderElementContent(ctx context.Context, b *strings.Builder, tag string, children []view.Node, hasBindVal bool, bindVal string) {
+	for _, child := range children {
+		r.renderNode(ctx, b, child)
+	}
+	if hasBindVal && strings.EqualFold(tag, "textarea") && len(children) == 0 {
+		writeFastEscapedAttr(b, bindVal)
+	}
 }
 
 // boundOptionSelected reports whether an <option> is the one selected by a
