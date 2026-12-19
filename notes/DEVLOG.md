@@ -50,6 +50,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.7 — app HTTP Server Hardening (COEP/CORP on Assets, Stream Error Status, CSR Shell Flags/i18n, Single Cache-Control) (`2026-12-18`)
+
+- **Cross-origin isolation (`app/server_native.go`, `app/security.go`):** COEP/CORP headers on asset responses so Web Workers start under cross-origin isolation.
+- **Error and cache handling (`app/server_native.go`, `app/response_guard_native.go`, `app/ssr_cache_native.go`):** SSR/stream errors now return status 500, and responses carry a single most-restrictive `Cache-Control`.
+- **CSR shell:** flags and i18n are now included in the CSR shell.
+- **HTTP hardening (`app/http_transport_native.go`, `app/maintenance_native.go`, `app/traffic_native.go`):** hardened HTTP negotiation, conditional requests, caches and payload decoding.
+- **Tests:** `app/bugfix_server_test.go` and `app/bugfix_server2_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

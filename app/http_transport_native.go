@@ -26,6 +26,8 @@ const DefaultMaxDecompressedBytes int64 = 4 << 20
 // incoming request payloads in PayloadMiddleware.
 const DefaultMaxCompressedBytes int64 = 2 << 20
 
+const maxContentEncodingLayers = 4
+
 // HTTP2Options configures native HTTP/2 (h2 and h2c) support on *http.Server.
 type HTTP2Options struct {
 	EnableH2C            bool
@@ -147,7 +149,7 @@ func applyPriorityHint(h http.Header, r *http.Request) {
 		h.Set("Priority", "u=1")
 		return
 	}
-	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") ||
+	if headersContainSubstringFold(r.Header.Values("Accept"), "text/event-stream") ||
 		!strings.HasPrefix(p, "/_fw/assets/") {
 		h.Set("Priority", "u=0, i")
 	}
@@ -237,30 +239,50 @@ func PayloadMiddleware(cfg ...PayloadConfig) func(http.Handler) http.Handler {
 				_ = EnableFullDuplexPayload(w)
 			}
 
-			enc := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
-			if enc != "" && enc != "identity" {
-				if _, ok := allowed[enc]; !ok {
-					writeCodedError(w, http.StatusUnsupportedMediaType, errcode.RPCBadRequest, "unsupported content-encoding: "+enc)
-					return
-				}
-
-				if r.Body != nil {
-					r.Body = http.MaxBytesReader(w, r.Body, c.MaxCompressedBytes)
-				}
-				data, status, code, msg := readBoundedDecompressed(r.Body, enc, c.MaxDecompressedBytes)
-				if status != 0 {
-					if r.Body != nil {
-						_ = r.Body.Close()
+			// RFC 9110 §8.4: inspect every Content-Encoding header line and
+			// comma-separated coding token so "identity" followed by "gzip" or
+			// stacked encodings cannot bypass decompression or zip-bomb limits.
+			encodings := parseContentEncodings(r.Header.Values("Content-Encoding"))
+			if len(encodings) > 0 {
+				var layers []string
+				for _, enc := range encodings {
+					if _, ok := allowed[enc]; !ok {
+						writeCodedError(w, http.StatusUnsupportedMediaType, errcode.RPCBadRequest, "unsupported content-encoding: "+enc)
+						return
 					}
-					writeCodedError(w, status, code, msg)
+					if enc != "identity" {
+						layers = append(layers, enc)
+					}
+				}
+				if len(layers) > maxContentEncodingLayers {
+					writeCodedError(w, http.StatusUnsupportedMediaType, errcode.RPCBadRequest, "too many content-encoding layers")
 					return
 				}
-				if r.Body != nil {
-					_ = r.Body.Close()
+				if len(layers) > 0 {
+					var data []byte
+					if r.Body != nil {
+						origBody := http.MaxBytesReader(w, r.Body, c.MaxCompressedBytes)
+						r.Body = origBody
+						var src io.ReadCloser = origBody
+						// Decode in reverse order: last coding was applied outermost.
+						for i := len(layers) - 1; i >= 0; i-- {
+							var status int
+							var code errcode.Code
+							var msg string
+							data, status, code, msg = readBoundedDecompressed(src, layers[i], c.MaxDecompressedBytes)
+							if status != 0 {
+								_ = origBody.Close()
+								writeCodedError(w, status, code, msg)
+								return
+							}
+							src = io.NopCloser(bytes.NewReader(data))
+						}
+						_ = origBody.Close()
+					}
+					r.Body = io.NopCloser(bytes.NewReader(data))
+					r.ContentLength = int64(len(data))
+					r.Header.Del("Content-Encoding")
 				}
-				r.Body = io.NopCloser(bytes.NewReader(data))
-				r.ContentLength = int64(len(data))
-				r.Header.Del("Content-Encoding")
 			}
 
 			next.ServeHTTP(wrapProtoWriter(w, r), r)
@@ -389,11 +411,41 @@ func IsExtendedConnect(r *http.Request, protocol string) bool {
 	}
 
 	up := strings.TrimSpace(r.Header.Get("Upgrade"))
-	if up != "" && headerContainsToken(r.Header.Get("Connection"), "upgrade") {
+	if up != "" && headersContainToken(r.Header.Values("Connection"), "upgrade") {
 		if want == "" {
 			return true
 		}
 		return strings.EqualFold(up, want)
+	}
+	return false
+}
+
+func parseContentEncodings(values []string) []string {
+	var out []string
+	for _, raw := range values {
+		for _, part := range strings.Split(raw, ",") {
+			if tok := strings.ToLower(strings.TrimSpace(part)); tok != "" {
+				out = append(out, tok)
+			}
+		}
+	}
+	return out
+}
+
+func headersContainSubstringFold(values []string, substr string) bool {
+	for _, v := range values {
+		if strings.Contains(strings.ToLower(v), substr) {
+			return true
+		}
+	}
+	return false
+}
+
+func headersContainToken(values []string, token string) bool {
+	for _, v := range values {
+		if headerContainsToken(v, token) {
+			return true
+		}
 	}
 	return false
 }

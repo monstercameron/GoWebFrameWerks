@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.6",
+  "currentVersion": "1.3.7",
   "versions": [
     {
       "version": "1.0.0",
@@ -1088,6 +1088,16 @@
       "version": "1.3.6",
       "date": "2026-12-18",
       "summary": "app: guards nil SSR receivers, propagates the Pass 1 chunk error in streaming SSR, and avoids UTF-8 corruption in persist injection. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.3.7",
+      "date": "2026-12-18",
+      "summary": "app: HTTP server hardening. COEP/CORP headers on assets so Web Workers start under cross-origin isolation, SSR/stream error status 500, flags and i18n in the CSR shell, and a single most-restrictive Cache-Control. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

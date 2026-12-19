@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"net/http/pprof"
@@ -26,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/web/pwa"
@@ -352,10 +354,13 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		}
 
 		if strings.HasPrefix(p, "/_fw/assets/") {
+			applyAssetIsolationHeaders(w.Header(), cfg.coiEnabled, cfg.coepMode)
 			serveAssetWithFallback(w, r, assetsFS, cfg.rolling.prevAssets, strings.TrimPrefix(p, "/_fw/assets/"))
 			return
 		}
 
+		cw := &cacheControlWriter{ResponseWriter: w}
+		w = cw
 		reqID := resolveRequestID(r)
 		ctx := WithRequestID(r.Context(), reqID)
 		r = r.WithContext(ctx)
@@ -433,6 +438,12 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			_ = rc.SetWriteDeadline(time.Time{})
 		}()
 		status, err := a.renderToStreamWithOpts(ctx, w, r, nonce, assets, cfg.streamTimeout, cfg.preWasmSwap && nonce != "")
+		if err != nil && !cw.wroteHeader {
+			if status < http.StatusBadRequest {
+				status = http.StatusInternalServerError
+			}
+			http.Error(w, http.StatusText(status), status)
+		}
 		if cfg.observer != nil {
 			cfg.observer.OnRenderEnd(ctx, status, time.Since(start), err)
 		}
@@ -454,6 +465,12 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 func (a *App) renderCSRShell(ctx context.Context, r *http.Request, nonce string, assets assetRefs) string {
 	locale, dir := a.negotiateLocale(r)
 	reqCtx := i18n.WithLocale(ctx, locale)
+	if a.i18nCfg.Bundle != nil {
+		reqCtx = i18n.WithBundle(reqCtx, a.i18nCfg.Bundle)
+	}
+	if a.flagsProv != nil {
+		reqCtx = flags.WithProvider(reqCtx, a.flagsProv)
+	}
 	bootBytes := a.buildBootJSON(reqCtx, nil, http.StatusOK, nil, locale, assets.buildHash)
 	slots := a.buildDocumentSlots(locale, dir, nonce, nil, "", "", bootBytes, assets, "", RequestIDFromContext(reqCtx))
 	docNode := a.resolveDocumentFunc()(reqCtx, slots)
@@ -623,7 +640,9 @@ func serveAssetFromFS(w http.ResponseWriter, r *http.Request, fsys fs.FS, cleane
 	}
 
 	// Verify base file exists (or at least one precompressed variant).
-	enc, filePath := negotiateEncoding(r.Header.Get("Accept-Encoding"), fsys, cleaned)
+	// Combine all Accept-Encoding header lines per RFC 9110 §5.3 so a later
+	// header line (e.g. gzip;q=0) is never ignored.
+	enc, filePath := negotiateEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ", "), fsys, cleaned)
 	if filePath == "" {
 		return false
 	}
@@ -694,8 +713,7 @@ func serveAssetFromFS(w http.ResponseWriter, r *http.Request, fsys fs.FS, cleane
 	if cached && ct != "" {
 		etag := formatAssetETag(hashHex, enc)
 		setAssetCommonHeaders(w.Header(), etag, ct, enc)
-		if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, etag) {
-			w.WriteHeader(http.StatusNotModified)
+		if writeIfNoneMatchStatus(w, r, etag) {
 			return true
 		}
 		if r.Method == http.MethodHead {
@@ -723,8 +741,7 @@ func serveAssetFromFS(w http.ResponseWriter, r *http.Request, fsys fs.FS, cleane
 	etag := formatAssetETag(hashHex, enc)
 	setAssetCommonHeaders(w.Header(), etag, ct, enc)
 
-	if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, etag) {
-		w.WriteHeader(http.StatusNotModified)
+	if writeIfNoneMatchStatus(w, r, etag) {
 		return true
 	}
 
@@ -770,34 +787,155 @@ var preferredEncodings = []encodingSpec{
 	{coding: "gzip", ext: ".gz"},
 }
 
-func negotiateEncoding(acceptHeader string, fsys fs.FS, basePath string) (encoding string, filePath string) {
-	qMap, wildcardQ, hasWildcard := parseAcceptEncoding(acceptHeader)
-
-	isAllowed := func(coding string) bool {
-		if q, ok := qMap[coding]; ok {
-			return q > 0
-		}
-		if hasWildcard {
-			return wildcardQ > 0
-		}
+// writeIfNoneMatchStatus evaluates RFC 9110 §13.1.2 If-None-Match across all
+// header lines using weak comparison and '*' wildcard semantics (avoiding
+// substring false positives and missed wildcards from strings.Contains).
+func writeIfNoneMatchStatus(w http.ResponseWriter, r *http.Request, etag string) bool {
+	if !ifNoneMatchMatches(r.Header.Values("If-None-Match"), etag) {
 		return false
 	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusNotModified)
+	} else {
+		w.WriteHeader(http.StatusPreconditionFailed)
+	}
+	return true
+}
+
+func ifNoneMatchMatches(headers []string, etag string) bool {
+	if len(headers) == 0 {
+		return false
+	}
+	targetOpaque, targetOK := extractETagOpaque(etag)
+	for _, raw := range headers {
+		s := trimHTTPOWS(raw)
+		if s == "" {
+			continue
+		}
+		if s == "*" {
+			return true
+		}
+		if !targetOK {
+			continue
+		}
+		for len(s) > 0 {
+			s = trimHTTPOWS(s)
+			if s == "" {
+				break
+			}
+			if s[0] == ',' {
+				s = s[1:]
+				continue
+			}
+			candOpaque, rest, ok := scanETagOpaque(s)
+			if !ok {
+				break
+			}
+			rest = trimHTTPOWS(rest)
+			if rest != "" {
+				if rest[0] != ',' {
+					break
+				}
+				rest = rest[1:]
+			}
+			// RFC 9110 §13.1.2 mandates weak comparison: opaque-tags match
+			// byte-for-byte regardless of optional W/ weak prefix.
+			if candOpaque == targetOpaque {
+				return true
+			}
+			s = rest
+		}
+	}
+	return false
+}
+
+func trimHTTPOWS(s string) string {
+	return strings.Trim(s, " \t")
+}
+
+func extractETagOpaque(etag string) (string, bool) {
+	opaque, rest, ok := scanETagOpaque(trimHTTPOWS(etag))
+	if !ok || trimHTTPOWS(rest) != "" {
+		return "", false
+	}
+	return opaque, true
+}
+
+// scanETagOpaque scans one RFC 9110 §8.8.3 entity-tag ([ "W/" ] DQUOTE *etagc DQUOTE)
+// from the start of s and returns its quoted opaque-tag and the remaining suffix.
+func scanETagOpaque(s string) (opaque, rest string, ok bool) {
+	start := 0
+	if strings.HasPrefix(s, "W/") {
+		start = 2
+	}
+	if len(s)-start < 2 || s[start] != '"' {
+		return "", "", false
+	}
+	for i := start + 1; i < len(s); i++ {
+		c := s[i]
+		if c == '"' {
+			return s[start : i+1], s[i+1:], true
+		}
+		// RFC 9110 §8.8.3: etagc = %x21 / %x23-7E / obs-text (%x80-FF).
+		if c != 0x21 && (c < 0x23 || c > 0x7e) && c < 0x80 {
+			return "", "", false
+		}
+	}
+	return "", "", false
+}
+
+func negotiateEncoding(acceptHeader string, fsys fs.FS, basePath string) (encoding string, filePath string) {
+	// RFC 9110 §12.5.3: rank available representations by client q-value (breaking
+	// ties with server preference zstd > br > gzip > identity) and honor q=0.
+	qMap, wildcardQ, hasWildcard := parseAcceptEncoding(acceptHeader)
+
+	var bestEnc, bestPath string
+	var bestQ float64
 
 	for _, spec := range preferredEncodings {
-		if !isAllowed(spec.coding) {
+		var q float64
+		if explicitQ, ok := qMap[spec.coding]; ok {
+			q = explicitQ
+		} else if hasWildcard {
+			q = wildcardQ
+		}
+		if q <= 0 || q <= bestQ {
 			continue
 		}
 		cand := basePath + spec.ext
 		if info, err := fs.Stat(fsys, cand); err == nil && !info.IsDir() {
-			return spec.coding, cand
+			bestEnc = spec.coding
+			bestPath = cand
+			bestQ = q
 		}
 	}
 
-	// Identity fallback unless explicitly rejected with identity;q=0 (or *;q=0).
-	if q, ok := qMap["identity"]; ok && q == 0 {
+	// If the client explicitly gave identity a strictly higher q-value than the
+	// best available compressed variant, prefer identity when the base file exists.
+	if idQ, explicit := qMap["identity"]; explicit {
+		if idQ > 0 && idQ > bestQ {
+			if info, err := fs.Stat(fsys, basePath); err == nil && !info.IsDir() {
+				return "", basePath
+			}
+		}
+		if bestPath != "" {
+			return bestEnc, bestPath
+		}
+		if idQ <= 0 {
+			return "", ""
+		}
+		if info, err := fs.Stat(fsys, basePath); err == nil && !info.IsDir() {
+			return "", basePath
+		}
 		return "", ""
 	}
-	if _, ok := qMap["identity"]; !ok && hasWildcard && wildcardQ == 0 {
+
+	if bestPath != "" {
+		return bestEnc, bestPath
+	}
+
+	// Identity fallback unless explicitly rejected via *;q=0.
+	if hasWildcard && wildcardQ <= 0 {
 		return "", ""
 	}
 	if info, err := fs.Stat(fsys, basePath); err == nil && !info.IsDir() {
@@ -807,32 +945,47 @@ func negotiateEncoding(acceptHeader string, fsys fs.FS, basePath string) (encodi
 }
 
 func parseAcceptEncoding(header string) (qMap map[string]float64, wildcardQ float64, hasWildcard bool) {
-	qMap = make(map[string]float64)
 	if strings.TrimSpace(header) == "" {
-		return qMap, 0, false
+		return make(map[string]float64), 0, false
 	}
-	for _, part := range strings.Split(header, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		fields := strings.Split(part, ";")
-		coding := strings.ToLower(strings.TrimSpace(fields[0]))
-		q := 1.0
-		for _, param := range fields[1:] {
-			param = strings.TrimSpace(param)
-			if strings.HasPrefix(strings.ToLower(param), "q=") {
-				if parsed, err := strconv.ParseFloat(strings.TrimSpace(param[2:]), 64); err == nil {
-					q = parsed
+	return parseAcceptEncodingValues([]string{header})
+}
+
+func parseAcceptEncodingValues(values []string) (qMap map[string]float64, wildcardQ float64, hasWildcard bool) {
+	qMap = make(map[string]float64)
+	for _, raw := range values {
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			fields := strings.Split(part, ";")
+			coding := strings.ToLower(strings.TrimSpace(fields[0]))
+			if coding == "" {
+				continue
+			}
+			q := 1.0
+			for _, param := range fields[1:] {
+				k, v, ok := strings.Cut(param, "=")
+				if !ok {
+					continue
+				}
+				if strings.EqualFold(strings.TrimSpace(k), "q") {
+					if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
+						if parsed > 1.0 {
+							parsed = 1.0
+						}
+						q = parsed
+					}
 				}
 			}
+			if coding == "*" {
+				hasWildcard = true
+				wildcardQ = q
+				continue
+			}
+			qMap[coding] = q
 		}
-		if coding == "*" {
-			hasWildcard = true
-			wildcardQ = q
-			continue
-		}
-		qMap[coding] = q
 	}
 	return qMap, wildcardQ, hasWildcard
 }

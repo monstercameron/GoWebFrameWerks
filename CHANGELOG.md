@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.7] - 2026-12-18
+
+### Fixed
+- **Cross-origin isolation (`app/server_native.go`, `app/security.go`):** COEP/CORP headers on asset responses so Web Workers start under cross-origin isolation.
+- **Error and cache handling (`app/server_native.go`, `app/response_guard_native.go`, `app/ssr_cache_native.go`):** SSR/stream errors now return status 500, and responses carry a single most-restrictive `Cache-Control`.
+- **CSR shell:** flags and i18n are now included in the CSR shell.
+- **HTTP hardening (`app/http_transport_native.go`, `app/maintenance_native.go`, `app/traffic_native.go`):** hardened HTTP negotiation, conditional requests, caches and payload decoding.
+- **Tests:** `app/bugfix_server_test.go` and `app/bugfix_server2_test.go`.
+
 ## [1.3.6] - 2026-12-18
 
 ### Fixed
