@@ -140,8 +140,8 @@ func TestStyleDeterministicHashAndLayers(t *testing.T) {
 	if s1.ClassName() != s2.ClassName() {
 		t.Fatalf("expected deterministic identical class names: got %q vs %q", s1.ClassName(), s2.ClassName())
 	}
-	if !strings.HasPrefix(s1.ClassName(), "fw-") || len(s1.ClassName()) != 15 {
-		t.Fatalf("got invalid class name %q, want fw-<12-hex>", s1.ClassName())
+	if !strings.HasPrefix(s1.ClassName(), "fw-") || len(s1.ClassName()) != 19 {
+		t.Fatalf("got invalid class name %q, want fw-<16-hex>", s1.ClassName())
 	}
 	if s1.StyleClassName() != s1.ClassName() {
 		t.Fatalf("StyleClassName %q != ClassName %q", s1.StyleClassName(), s1.ClassName())

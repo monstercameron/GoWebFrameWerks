@@ -52,7 +52,7 @@ func assertErrCode(t *testing.T, label string, err error, want errcode.Code) {
 
 func TestHashStabilityAndCollisionResistance(t *testing.T) {
 	// Generate 256 distinct rules across base, state, and disabled variants and
-	// verify: format is "fw-<12-hex>", identical calls produce identical hashes,
+	// verify: format is "fw-<16-hex>", identical calls produce identical hashes,
 	// and zero collisions occur across distinct rules.
 	seen := make(map[string]string, 256)
 	for i := range 256 {
@@ -63,8 +63,8 @@ func TestHashStabilityAndCollisionResistance(t *testing.T) {
 		if cls != s2.ClassName() {
 			t.Fatalf("i=%d: got unstable hash %q vs %q", i, cls, s2.ClassName())
 		}
-		if len(cls) != 15 || !strings.HasPrefix(cls, "fw-") {
-			t.Fatalf("i=%d: got %q, want fw-<12-hex>", i, cls)
+		if len(cls) != 19 || !strings.HasPrefix(cls, "fw-") {
+			t.Fatalf("i=%d: got %q, want fw-<16-hex>", i, cls)
 		}
 		for _, c := range cls[3:] {
 			isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')

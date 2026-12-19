@@ -4,6 +4,17 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.8 — css Class Names Carry the Full 64-bit Rule Hash (GitHub #20 UI-11) - Generated Class Names Change (`2026-12-18`)
+
+- **BEHAVIOUR CHANGE:** every generated class name changes (15 -> 19 characters). Server and client compute names with the same function, so SSR and hydration agree as long as both are built from the same version; application snapshot tests, golden files or hand-written selectors that pin a generated `fw-...` class name must be regenerated. 4 more bytes per class in SSR HTML and per rule selector.
+- **Fix (`css/validate.go` `hashRule`, GitHub #20 UI-11):** generated class names carried only the top 48 bits of the 64-bit FNV-1a rule hash (`fw-` + 12 hex digits) while the spec says 64-bit; they now carry all 64 bits (`fw-` + 16 hex digits). `spec.md` states the width; the example in the `internal/view/view.go` `StyleRuleEntry` comment is now a 16-hex-digit name (comment only).
+- **Collision odds (birthday estimate):** at 1,000,000 distinct rules about 1 in 560 with 48 bits, about 1 in 37 million with 64 bits; at 10,000 rules about 1 in 5.6 million before, about 1 in 370 billion now.
+- **Unchanged and now stated in `spec.md`:** a hash collision is not detected; `Sink` keeps the first rule seen for a hash and silently drops the other rule's CSS. Collision detection is a possible follow-up, not claimed.
+- **Evidence (owner's runs):** both new tests (`css/bugfix_issue20_hash_test.go`) fail with the old `hashRule`; nothing outside css tests assumes the old length (repo-wide grep); `bench/vs-react` uses only external class names so its DOM checksums are unaffected; size about +165 B raw (agent's measurement); combined tree on Go 1.25.0 Raw 4,388,172 (headroom +15,847) / Gzip 1,207,341 (headroom +9,007).
+- **Still open on #20, not claimed here:** UI-12 (`css/tw` package-level caches and warning state: needs a new exported API, proposed `tw.NewCache`; owner decision pending).
+
+---
+
 ## v1.5.7 — Client Fixes: Static-Subtree Cache Keeps Head/Global Directives per Row, Interaction Islands Hydrate on Click (GitHub #25) (`2026-12-18`)
 
 - **CL-09 (`app/dom_fast_wasm.go`):** the static-subtree cache reused a cached subtree without running its per-instance head directives and global event handlers, so with four rows only the first row's `head` directive was applied; subtrees containing a `HeadDirective` or `GlobalEventHandler` are no longer cached.

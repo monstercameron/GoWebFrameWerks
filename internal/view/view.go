@@ -88,7 +88,7 @@ func (BindFilesItem) isViewItem() {}
 
 // StyleRuleEntry represents one compiled CSS rule ready for a @layer block.
 type StyleRuleEntry struct {
-	Hash  string // 64-bit hex hash (e.g. "fw-a1b2c3d4e5f6")
+	Hash  string // 64-bit hex hash (e.g. "fw-a1b2c3d4e5f60718")
 	Layer string // e.g. "fw-base", "fw-base-state", "fw-when", "fw-when-state", "fw-disabled"
 	CSS   string // Complete CSS rule text (selector + declarations)
 }
