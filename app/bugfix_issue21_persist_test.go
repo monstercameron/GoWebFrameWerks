@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -43,8 +44,14 @@ func TestBugfixIssue21StreamingEmitsPersistScript(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			started := make(chan struct{}, 1)
+			var releaseOnce sync.Once
 			release := make(chan struct{})
+			docFn := func(ctx context.Context, slots DocumentSlots) h.Node {
+				// The document callback runs after the shell pass and before the chunk
+				// goroutines are awaited, so the boundary is pending when it is released.
+				releaseOnce.Do(func() { close(release) })
+				return DefaultDocument(ctx, slots)
+			}
 			mux := router.New()
 			mux.Handle("/p", func(ctx context.Context, _ *router.Context) h.Node {
 				if _, _, err := rx.PersistString(ctx, "shell", func() (string, error) {
@@ -58,10 +65,6 @@ func TestBugfixIssue21StreamingEmitsPersistScript(t *testing.T) {
 				// The resource blocks until the test releases it, so the Suspense
 				// boundary is a real pending chunk rendered after the shell.
 				res := rx.NewResource(ctx, func(context.Context) (string, error) {
-					select {
-					case started <- struct{}{}:
-					default:
-					}
 					<-release
 					return "ready", nil
 				})
@@ -76,13 +79,7 @@ func TestBugfixIssue21StreamingEmitsPersistScript(t *testing.T) {
 					})
 				}))
 			})
-			a := New(mux)
-			if tc.withChunk {
-				go func() {
-					<-started
-					close(release)
-				}()
-			}
+			a := New(mux, WithDocument(docFn))
 
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/p", nil)
