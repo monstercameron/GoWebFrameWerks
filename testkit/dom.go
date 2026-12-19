@@ -946,15 +946,8 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		if n == nil {
 			return
 		}
-		var target *domNode
-		if n.TargetSelector != "" {
-			id := strings.TrimPrefix(n.TargetSelector, "#")
-			target = d.findByIDFrom(parent, id)
-		}
-		if target == nil {
-			target = newAnchorNode()
-			d.appendChild(parent, target)
-		}
+		target := d.portalTarget(parent, n.TargetSelector)
+		d.appendChild(parent, newAnchorNode())
 		if n.Child != nil {
 			stage := newAnchorNode()
 			d.mountNode(ctx, stage, n.Child(ctx))
@@ -1505,6 +1498,50 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 
 func (d *TestDOM) findByID(id string) *domNode {
 	return d.findByIDFrom(nil, id)
+}
+
+// portalTarget resolves an h.Portal selector the way the client does
+// (app/dom_fast_wasm.go mountPortal): the first element matching the selector,
+// searched in the mounted tree and then the tree parent belongs to. "body" and
+// a missing target fall back to the root, the testkit stand-in for body.
+func (d *TestDOM) portalTarget(parent *domNode, selector string) *domNode {
+	if selector == "" || selector == "body" {
+		return d.root
+	}
+	if found := d.findSelectorFrom(parent, selector); found != nil {
+		return found
+	}
+	d.t.Logf("testkit: h.Portal target %q not found; rendering into body", selector)
+	return d.root
+}
+
+// findSelectorFrom returns the first element matching selector, searching d's
+// tree and then the tree that parent belongs to, like findByIDFrom.
+func (d *TestDOM) findSelectorFrom(parent *domNode, selector string) *domNode {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if found := findSelectorNode(d.root, selector); found != nil {
+		return found
+	}
+	if parent == nil {
+		return nil
+	}
+	root := parent
+	for root.parent != nil {
+		root = root.parent
+	}
+	if root == d.root {
+		return nil
+	}
+	return findSelectorNode(root, selector)
+}
+
+// findSelectorNode returns the first element in document order under root
+// matching a CSS selector understood by matchSelectorOrRole.
+func findSelectorNode(root *domNode, selector string) *domNode {
+	return findNodeDFS(root, func(n *domNode) bool {
+		return n.kind == kindElement && matchSelectorOrRole(n, selector)
+	})
 }
 
 func (d *TestDOM) findByIDFrom(parent *domNode, id string) *domNode {

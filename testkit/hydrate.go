@@ -900,22 +900,17 @@ func (hy *hydrator) hydratePortal(ctx context.Context, n *view.PortalNode) {
 	if n.Child == nil {
 		return
 	}
-	var target *domNode
-	if n.TargetSelector != "" {
-		id := strings.TrimPrefix(n.TargetSelector, "#")
-		target = hy.dom.findByID(id)
-		if target == nil && hy.docRoot != nil {
-			target = findNodeDFS(hy.docRoot, func(dn *domNode) bool {
-				return dn.kind == kindElement && dn.attrs["id"] == id
-			})
-			if target != nil {
+	target := hy.dom.root
+	if n.TargetSelector != "" && n.TargetSelector != "body" {
+		if found := hy.dom.findSelectorFrom(nil, n.TargetSelector); found != nil {
+			target = found
+		} else if hy.docRoot != nil {
+			if found := findSelectorNode(hy.docRoot, n.TargetSelector); found != nil {
 				// Attach sibling portal target (e.g. DocumentShell's #modal-root) into dom.root so TestDOM queries find it too.
-				hy.dom.appendChild(hy.dom.root, target)
+				hy.dom.appendChild(hy.dom.root, found)
+				target = found
 			}
 		}
-	}
-	if target == nil {
-		target = hy.dom.root
 	}
 
 	parentOwner, _ := rx.OwnerFromContext(ctx)
