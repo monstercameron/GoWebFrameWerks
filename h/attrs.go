@@ -294,6 +294,9 @@ func Attr(k, v string) Item {
 
 // BindAttr reactively binds a string attribute, blocking on*/srcdoc/style and
 // sanitizing URL, srcset, and SVG animation value attributes automatically.
+// An empty string from fn removes the attribute on the server, in testkit and
+// on the client, so a bound attribute cannot hold an empty value (for example
+// alt="" on a decorative image). Static h.Alt("") and h.Attr keep alt="".
 func BindAttr(k string, fn rx.Getter[string]) Item {
 	if k == "class" {
 		if fn == nil {

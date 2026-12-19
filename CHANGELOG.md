@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.9] - 2026-12-18
+
+### Fixed
+- **H-06 (`h/control.go`), BEHAVIOUR CHANGE:** `h.ForSlice` with duplicate keys in a production build kept the FIRST occurrence while `spec.md` and `rx.KeyedList` say last-wins; it now keeps the first position and renders the last occurrence. Production apps with duplicate keys therefore render the last occurrence instead of the first. The dev-build panic said "Duplicate key in rx.KeyedList"; it now reads `[FW-RX-DUP-KEY] duplicate key in h.ForSlice`. The extra scan runs only when a duplicate is found.
+- **H-09 (documentation, `h/attrs.go`):** the `BindAttr` GoDoc now states that an empty bound value removes the attribute (so a bound `alt=""` cannot be expressed), with a test pinning it. Binding an empty attribute needs a new API (proposed `h.BindEmptyAttr`); owner decision pending, still open.
+- **H-08 (documentation, `h/image.go`):** the `ImageBlurPlaceholder` GoDoc promised "progressive decode"; nothing in the framework reads `data-fw-blur`. The GoDoc now says the application's own CSS or script must consume it; a test pins that the option only adds the attribute.
+- **Tests:** `h/bugfix_issue28_forslice_prod_test.go`, `h/bugfix_issue28_forslice_dev_test.go`, `h/bugfix_issue28_bindattr_test.go`, `h/bugfix_issue28_image_blur_test.go`; the production and dev ForSlice tests fail on the old `h/control.go` (`row 0: got "A1", want "A2"`). Client size is unchanged by this change; combined tree on Go 1.25.0 (owner's run): Raw 4,388,002 (headroom +16,017) / Gzip 1,208,788 (headroom +7,560).
+- **Still open on #28, not claimed here:** UI-14 (`h.Defer` viewport and idle callbacks swallow panics: a working fix exists but costs about 3.8 KB raw in apps that use `h.Defer`; owner decision pending), H-01, UI-01, RX2-12, and the API for H-09.
+
 ## [1.5.8] - 2026-12-18
 
 ### Fixed

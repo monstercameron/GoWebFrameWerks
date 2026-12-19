@@ -328,7 +328,16 @@ func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(
 				k := key(item)
 				if _, dup := nextMap[k]; dup {
 					if !isProduction {
-						panic(errcode.New(errcode.RXDupKey, "", nil))
+						panic(errcode.New(errcode.RXDupKey, "duplicate key in h.ForSlice", nil))
+					}
+					// Production dedupe is last-wins (spec.md): the first position of
+					// the key is kept and renders the last occurrence, as rx.KeyedList
+					// does. The scan runs only on duplicates, never on the unique path.
+					for j := range pending {
+						if pending[j].key == k {
+							pending[j].srcIdx = i
+							break
+						}
 					}
 					continue
 				}

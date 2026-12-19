@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.8",
+  "currentVersion": "1.5.9",
   "versions": [
     {
       "version": "1.0.0",
@@ -1458,6 +1458,16 @@
       "version": "1.5.8",
       "date": "2026-12-18",
       "summary": "css: generated class names now carry all 64 bits of the FNV-1a rule hash (fw- + 16 hex digits) instead of the top 48 bits (fw- + 12 hex digits). BEHAVIOUR CHANGE: every generated class name changes. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.9",
+      "date": "2026-12-18",
+      "summary": "h: ForSlice with duplicate keys in a production build now renders the last occurrence (as spec.md and rx.KeyedList say) and the dev panic names h.ForSlice; BindAttr and ImageBlurPlaceholder GoDoc corrected. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],
