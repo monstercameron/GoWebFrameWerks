@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Read[bool], trigger func()) {
 	t.Helper()
-	sawPending := false
+	var sawPending atomic.Bool
 	settled := make(chan struct{}, 1)
 
 	childOwner, ok := rx.OwnerFromContext(ctx)
@@ -29,12 +30,11 @@ func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Read[bo
 	watchCtx := rx.WithOwner(ctx, watchOwner)
 
 	rx.WatchSync(watchCtx, func(tr *rx.Track) {
-		p := pending.Get(tr)
-		if p {
-			sawPending = true
+		if pending.Get(tr) {
+			sawPending.Store(true)
 			return
 		}
-		if sawPending {
+		if sawPending.Load() {
 			select {
 			case settled <- struct{}{}:
 			default:
@@ -43,8 +43,10 @@ func waitForPendingSettled(t *testing.T, ctx context.Context, pending rx.Read[bo
 	})
 
 	trigger()
-	if !pending.Peek() {
-		t.Fatal("rx.IsPending(ctx) = false immediately after rx.Transition, want true")
+	// Check sawPending as well as pending.Peek() because time.AfterFunc(0) can
+	// complete on another goroutine before this line executes.
+	if !sawPending.Load() && !pending.Peek() {
+		t.Fatal("rx.IsPending(ctx) never transitioned to true after rx.Transition")
 	}
 
 	select {

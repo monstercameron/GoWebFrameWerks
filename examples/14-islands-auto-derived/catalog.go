@@ -225,13 +225,34 @@ type CatalogState struct {
 	Pending    rx.Read[bool]
 }
 
+// ParseSortOption validates and normalizes a raw sort query value, defaulting to SortNameAsc.
+func ParseSortOption(raw string) SortOption {
+	switch SortOption(strings.TrimSpace(raw)) {
+	case SortPriceAsc:
+		return SortPriceAsc
+	case SortPriceDesc:
+		return SortPriceDesc
+	case SortRatingDesc:
+		return SortRatingDesc
+	default:
+		return SortNameAsc
+	}
+}
+
 // NewCatalogState creates a CatalogState populated with items and wired to a
 // single rx.NewDerivedList using Filter, Compare, and Deps.
 func NewCatalogState(ctx context.Context, items []Product) *CatalogState {
+	return NewCatalogStateWithInitial(ctx, items, "", SortNameAsc)
+}
+
+// NewCatalogStateWithInitial creates a CatalogState initialized synchronously
+// with the given query and sort option (used for SSR and Auto-mode server renders).
+func NewCatalogStateWithInitial(ctx context.Context, items []Product, initialQuery string, initialSort SortOption) *CatalogState {
+	sortOpt := ParseSortOption(string(initialSort))
 	source := rx.NewKeyedList(items, func(p Product) int { return p.ID })
-	inputQuery := rx.New("")
-	query := rx.New("")
-	sortBy := rx.New(SortNameAsc)
+	inputQuery := rx.New(initialQuery)
+	query := rx.New(initialQuery)
+	sortBy := rx.New(sortOpt)
 
 	derived := rx.NewDerivedList(ctx, source, rx.DerivedListOptions[Product]{
 		Filter: func(p Product) bool {
@@ -269,11 +290,11 @@ func (s *CatalogState) SetQuery(ctx context.Context, q string) {
 }
 
 // SetSort updates the active sort option synchronously.
-// Note: only SetQuery uses rx.Transition because rx.Transition supersedes any
-// earlier queued transition callback in the same scope rather than merging them.
+// TODO(rx): route SetSort through rx.Transition once fix/transition-lost-update
+// stops earlier queued transitions from being dropped in the same scope.
 func (s *CatalogState) SetSort(opt SortOption) {
 	if s == nil {
 		return
 	}
-	s.SortBy.Set(opt)
+	s.SortBy.Set(ParseSortOption(string(opt)))
 }

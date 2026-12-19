@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "app": {
+    "serverPkg": "./server",
+    "clientPkg": "./client",
+    "publicDir": "./public",
+    "outDir": "./dist"
+  },
+  "targets": {
+    "routes": "ui.go",
+    "rpc": "",
+    "rpcHandlers": "server/main.go",
+    "theme": ""
+  },
+  "build": {
+    "compiler": "go",
+    "wasmOpt": "auto",
+    "compress": ["br", "gz"]
+  },
+  "features": {
+    "ssrMode": "stream",
+    "preWasmStreamSwap": true
+  },
+  "security": {
+    "strictCSP": true,
+    "crossOriginIsolation": "off"
+  },
+  "budgets": {
+    "maxWasmRawBytes": 6291456,
+    "maxWasmBrotliBytes": 1572864,
+    "maxStartupMs": 500
+  }
+}

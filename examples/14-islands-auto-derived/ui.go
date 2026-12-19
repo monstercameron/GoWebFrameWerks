@@ -144,12 +144,27 @@ var (
 )
 
 // NewApp constructs the GoWebFrameWerks App hosting the product catalogue on "/".
+// It attaches a DocumentFunc that loads app.AutoBridgePath using the per-request
+// CSP nonce so ModeAuto interactions post to POST /_fw/auto before Wasm boots.
 func NewApp() *app.App {
 	mux := router.New()
 	mux.HandleIndex(func(ctx context.Context, _ *router.Context) h.Node {
 		return CatalogPage(ctx)
 	})
-	return app.New(mux, app.WithBuildHash("ex14-islands-auto-v1"))
+	return app.New(
+		mux,
+		app.WithBuildHash("ex14-islands-auto-v1"),
+		app.WithDocument(autoDocument),
+	)
+}
+
+func autoDocument(ctx context.Context, slots app.DocumentSlots) h.Node {
+	attrs := []h.Item{h.Src(app.AutoBridgePath), h.Attr("defer", "defer")}
+	if slots.Nonce != "" {
+		attrs = append(attrs, h.Nonce(slots.Nonce))
+	}
+	slots.BootScripts = h.Fragment(slots.BootScripts, h.Script(attrs...))
+	return app.DefaultDocument(ctx, slots)
 }
 
 // NewRegistry returns an IslandRegistry populated with the example's cart counter island.
@@ -254,22 +269,35 @@ func CatalogPage(ctx context.Context) h.Node {
 		head.Title("Product Catalogue — Islands & Auto Mode"),
 		staticHeader(),
 		app.Render(app.ModeAuto, "catalogue", func(modeCtx context.Context) h.Node {
-			state := NewCatalogState(modeCtx, GenerateProducts(ProductCount))
-			return renderCatalogueBody(modeCtx, state)
+			return RenderCatalogue(modeCtx, "", SortNameAsc)
 		}),
 		staticFooter(),
 	)
 }
 
+// RenderCatalogue renders the interactive catalogue body initialized with query
+// and sortBy. Both initial SSR and the server-side ModeAuto handler call this
+// helper so pre-Wasm server updates return identical markup to the client.
+func RenderCatalogue(ctx context.Context, query string, sortBy SortOption) h.Node {
+	state := NewCatalogStateWithInitial(ctx, GenerateProducts(ProductCount), query, sortBy)
+	return renderCatalogueBody(ctx, state)
+}
+
 func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
+	initialSort := state.SortBy.Peek()
 	return h.Main(
 		css.DisplayFlex(),
 		css.FlexCol(),
 		css.Gap(css.Px(12)),
 		h.Div(
 			toolbarStyle,
-			h.Div(
+			h.Form(
 				controlsStyle,
+				h.Data(app.RenderActionAttr, "filter"),
+				h.OnSubmit(func(ev h.Event) {
+					ev.PreventDefault()
+					state.SetQuery(ctx, state.InputQuery.Peek())
+				}),
 				h.Label(
 					h.HtmlFor("catalog-search-input"),
 					css.FontSizeSM(),
@@ -277,6 +305,7 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 				),
 				h.Input(
 					h.ID("catalog-search-input"),
+					h.Name("q"),
 					h.TestID("catalog-search"),
 					h.Type("search"),
 					h.Placeholder("Filter name, category, or SKU"),
@@ -293,15 +322,34 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 				),
 				h.Select(
 					h.ID("catalog-sort-select"),
+					h.Name("sort"),
 					h.TestID("catalog-sort"),
 					inputStyle,
 					h.OnChange(func(ev h.Event) {
 						state.SetSort(SortOption(ev.Value()))
 					}),
-					h.Option(h.Value(string(SortNameAsc)), h.T("Name (A–Z)")),
-					h.Option(h.Value(string(SortPriceAsc)), h.T("Price (Low–High)")),
-					h.Option(h.Value(string(SortPriceDesc)), h.T("Price (High–Low)")),
-					h.Option(h.Value(string(SortRatingDesc)), h.T("Rating (High–Low)")),
+					h.Option(h.Value(string(SortNameAsc)), h.Selected(initialSort == SortNameAsc), h.T("Name (A–Z)")),
+					h.Option(h.Value(string(SortPriceAsc)), h.Selected(initialSort == SortPriceAsc), h.T("Price (Low–High)")),
+					h.Option(h.Value(string(SortPriceDesc)), h.Selected(initialSort == SortPriceDesc), h.T("Price (High–Low)")),
+					h.Option(h.Value(string(SortRatingDesc)), h.Selected(initialSort == SortRatingDesc), h.T("Rating (High–Low)")),
+				),
+				h.Button(
+					h.Type("submit"),
+					h.TestID("catalog-apply"),
+					h.Data(app.RenderActionAttr, "filter"),
+					islandBtnStyle,
+					h.T("Apply"),
+				),
+				h.Button(
+					h.Type("button"),
+					h.TestID("catalog-reset"),
+					h.Data(app.RenderActionAttr, "reset"),
+					islandBtnStyle,
+					h.Click(func() {
+						state.SetSort(SortNameAsc)
+						state.SetQuery(ctx, "")
+					}),
+					h.T("Reset"),
 				),
 				h.Span(
 					h.TestID("catalog-count"),
@@ -320,8 +368,8 @@ func renderCatalogueBody(ctx context.Context, state *CatalogState) h.Node {
 					)
 				}),
 			),
-			// Wrap SSR placeholder in h.Static so app.Mount skips descending into
-			// the island boundary while app.MountIslands discovers and mounts it.
+			// TODO(island): remove the h.Static wrapper once fix/auto-handoff-island-hydration
+			// teaches app.Mount hydration to skip data-fw-island boundaries and sets __FW_WASM_READY__.
 			app.Island(
 				CartIslandName,
 				app.IslandLoad,
