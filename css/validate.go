@@ -444,7 +444,7 @@ func validateFontSrcItem(item string) error {
 		if end < 0 || trimASCIIWS(item[end+1:]) != "" {
 			return errcode.New(errcode.SecRawCSSEscape, "font src local() syntax is invalid", nil)
 		}
-		arg := trimASCIIWS(item[len("local("):end])
+		arg := unwrapCSSQuotes(trimASCIIWS(item[len("local("):end]))
 		if arg == "" || strings.ContainsRune(arg, ';') || containsFoldASCII(arg, "url(") {
 			return errcode.New(errcode.SecRawCSSEscape, "font src local() argument is invalid", nil)
 		}
@@ -476,7 +476,7 @@ func validateFontSrcItem(item string) error {
 		if modEnd < 0 {
 			return errcode.New(errcode.SecRawCSSEscape, "font src modifier is unclosed", nil)
 		}
-		modArg := trimASCIIWS(rest[prefixLen:modEnd])
+		modArg := unwrapCSSQuotes(trimASCIIWS(rest[prefixLen:modEnd]))
 		if modArg == "" || strings.ContainsRune(modArg, ';') || containsFoldASCII(modArg, "url(") {
 			return errcode.New(errcode.SecRawCSSEscape, "font src modifier argument is invalid", nil)
 		}
