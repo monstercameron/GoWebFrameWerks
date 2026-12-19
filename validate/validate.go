@@ -5,12 +5,14 @@ package validate
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -72,7 +74,31 @@ type Rule[T any] struct {
 }
 
 // Field binds one or more FieldRules to a named field extracted by get.
+//
+// F may be string, bool, or a predeclared integer or float type (int, int8,
+// int16, int32, int64, uint, uint8, uint16, uint32, uint64, uintptr, float32,
+// float64). Field cannot recognise named types such as `type Age int`; use
+// NumberField for those. For any other F the form cannot parse typed input and
+// reports "invalid value" on Form.Validate; Schema.Validate is unaffected.
 func Field[T any, F any](name string, get func(T) F, rules ...FieldRule[F]) Rule[T] {
+	return newFieldRule(name, get, rules, parseFieldString[F], formatFieldValue[F])
+}
+
+// NumberField binds one or more FieldRules to a numeric field of any integer or
+// float type, including named types such as `type Age int` that Field cannot
+// recognise. Parsing uses the Ordered constraint and needs no reflection.
+// Input is rejected (not truncated) when it does not fit the field's type.
+func NumberField[T any, N Ordered](name string, get func(T) N, rules ...FieldRule[N]) Rule[T] {
+	return newFieldRule(name, get, rules, parseNumber[N], formatNumber[N])
+}
+
+func newFieldRule[T any, F any](
+	name string,
+	get func(T) F,
+	rules []FieldRule[F],
+	parse func(string) (F, bool),
+	format func(F) string,
+) Rule[T] {
 	return Rule[T]{
 		name: name,
 		validateTyped: func(v T) string {
@@ -91,7 +117,7 @@ func Field[T any, F any](name string, get func(T) F, rules ...FieldRule[F]) Rule
 			return ""
 		},
 		validateString: func(s string) string {
-			fv, ok := parseFieldString[F](s)
+			fv, ok := parse(s)
 			if !ok {
 				return "invalid value"
 			}
@@ -109,29 +135,43 @@ func Field[T any, F any](name string, get func(T) F, rules ...FieldRule[F]) Rule
 			if get == nil {
 				return ""
 			}
-			return formatFieldValue(get(v))
+			return format(get(v))
 		},
 	}
 }
 
-func formatFieldValue(v any) string {
-	switch x := v.(type) {
+func formatFieldValue[F any](v F) string {
+	switch x := any(v).(type) {
 	case string:
 		return x
-	case int:
-		return strconv.Itoa(x)
-	case int64:
-		return strconv.FormatInt(x, 10)
-	case uint:
-		return strconv.FormatUint(uint64(x), 10)
-	case uint64:
-		return strconv.FormatUint(x, 10)
-	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64)
-	case float32:
-		return strconv.FormatFloat(float64(x), 'g', -1, 32)
 	case bool:
 		return strconv.FormatBool(x)
+	case int:
+		return formatNumber(x)
+	case int8:
+		return formatNumber(x)
+	case int16:
+		return formatNumber(x)
+	case int32:
+		return formatNumber(x)
+	case int64:
+		return formatNumber(x)
+	case uint:
+		return formatNumber(x)
+	case uint8:
+		return formatNumber(x)
+	case uint16:
+		return formatNumber(x)
+	case uint32:
+		return formatNumber(x)
+	case uint64:
+		return formatNumber(x)
+	case uintptr:
+		return formatNumber(x)
+	case float32:
+		return formatNumber(x)
+	case float64:
+		return formatNumber(x)
 	default:
 		return ""
 	}
@@ -142,51 +182,118 @@ func parseFieldString[F any](s string) (F, bool) {
 	switch any(zero).(type) {
 	case string:
 		return any(s).(F), true
-	case int:
-		n, err := strconv.Atoi(strings.TrimSpace(s))
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case int64:
-		n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case uint:
-		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(uint(n)).(F), true
-	case uint64:
-		n, err := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case float64:
-		n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		if err != nil {
-			return zero, false
-		}
-		return any(n).(F), true
-	case float32:
-		n, err := strconv.ParseFloat(strings.TrimSpace(s), 32)
-		if err != nil {
-			return zero, false
-		}
-		return any(float32(n)).(F), true
 	case bool:
 		b, err := strconv.ParseBool(strings.TrimSpace(s))
 		if err != nil {
 			return zero, false
 		}
 		return any(b).(F), true
+	case int:
+		return parseNumberAs[F](s, parseNumber[int])
+	case int8:
+		return parseNumberAs[F](s, parseNumber[int8])
+	case int16:
+		return parseNumberAs[F](s, parseNumber[int16])
+	case int32:
+		return parseNumberAs[F](s, parseNumber[int32])
+	case int64:
+		return parseNumberAs[F](s, parseNumber[int64])
+	case uint:
+		return parseNumberAs[F](s, parseNumber[uint])
+	case uint8:
+		return parseNumberAs[F](s, parseNumber[uint8])
+	case uint16:
+		return parseNumberAs[F](s, parseNumber[uint16])
+	case uint32:
+		return parseNumberAs[F](s, parseNumber[uint32])
+	case uint64:
+		return parseNumberAs[F](s, parseNumber[uint64])
+	case uintptr:
+		return parseNumberAs[F](s, parseNumber[uintptr])
+	case float32:
+		return parseNumberAs[F](s, parseNumber[float32])
+	case float64:
+		return parseNumberAs[F](s, parseNumber[float64])
 	default:
 		return zero, false
 	}
+}
+
+// parseNumberAs adapts a typed numeric parser to the F-typed result used by
+// parseFieldString. It is only called when F's dynamic type is N.
+func parseNumberAs[F any, N Ordered](s string, parse func(string) (N, bool)) (F, bool) {
+	var zero F
+	n, ok := parse(s)
+	if !ok {
+		return zero, false
+	}
+	return any(n).(F), true
+}
+
+// isFloatNumber reports whether N is a floating-point type. Integer division
+// truncates to zero while float division does not.
+func isFloatNumber[N Ordered](_ N) bool {
+	return N(1)/N(2) != 0
+}
+
+// isSignedNumber reports whether N is a signed integer type. Unsigned
+// subtraction wraps around to a large positive value.
+func isSignedNumber[N Ordered](_ N) bool {
+	return N(0)-N(1) < N(0)
+}
+
+// formatNumber renders n in decimal, using the shortest representation that
+// round-trips through its own bit size.
+func formatNumber[N Ordered](n N) string {
+	if isFloatNumber(n) {
+		bits := 64
+		if unsafe.Sizeof(n) == 4 {
+			bits = 32
+		}
+		return strconv.FormatFloat(float64(n), 'g', -1, bits)
+	}
+	if isSignedNumber(n) {
+		return strconv.FormatInt(int64(n), 10)
+	}
+	return strconv.FormatUint(uint64(n), 10)
+}
+
+// parseNumber parses decimal input into N. Integers are rejected when they do
+// not fit N exactly; floats are rejected when they overflow N.
+func parseNumber[N Ordered](s string) (N, bool) {
+	var zero N
+	s = strings.TrimSpace(s)
+	if isFloatNumber(zero) {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return zero, false
+		}
+		n := N(f)
+		if math.IsInf(float64(n), 0) && !math.IsInf(f, 0) {
+			return zero, false
+		}
+		return n, true
+	}
+	if isSignedNumber(zero) {
+		v, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return zero, false
+		}
+		n := N(v)
+		if int64(n) != v {
+			return zero, false
+		}
+		return n, true
+	}
+	u, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return zero, false
+	}
+	n := N(u)
+	if uint64(n) != u {
+		return zero, false
+	}
+	return n, true
 }
 
 // Required rejects empty or whitespace-only strings.
