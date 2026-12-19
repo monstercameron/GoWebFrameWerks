@@ -242,16 +242,19 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 		reqCtx = e.app.BindI18n(reqCtx, e.locale)
 	}
 	reqCtx = e.app.ApplySetup(reqCtx)
+	// Bind the router to the app context, as app.MountContext does, so that
+	// in-app navigation renders with the app's providers (WithProvide and
+	// WithProvideFactory keys). The mounted tree is left as rendered: testkit
+	// does not swap the DOM on navigation.
+	routerCtx := e.app.Mux().Bind(reqCtx, path, nil)
+	if len(routeLoaderBoot) > 0 {
+		routerCtx.SetCodec(jsonBootCodec{})
+		routerCtx.SetBootData(routeLoaderBoot)
+	}
+	reqCtx = router.WithContext(reqCtx, routerCtx)
 	matchRes, err := e.app.Mux().Resolve(reqCtx, path)
 	if err != nil {
 		e.t.Fatalf("testkit.HydrateSSR(%q) route resolve: %v", path, err)
-	}
-	if matchRes.Context != nil {
-		if len(routeLoaderBoot) > 0 {
-			matchRes.Context.SetCodec(jsonBootCodec{})
-			matchRes.Context.SetBootData(routeLoaderBoot)
-		}
-		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 
 	rxinternal.BeginMount(e.rt)
@@ -259,6 +262,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	if renderErr != nil && clientNode == nil {
 		clientNode = h.None()
 	}
+	routerCtx.CommitMatch(matchRes)
 
 	idx := buildSSRIndex(dom.root)
 	hyd := &hydrator{

@@ -147,6 +147,9 @@ func (a *App) renderToStreamWithOpts(
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 	shellNode, renderErr := matchRes.Render(reqCtx)
+	if renderErr != nil && !matchRes.Denied {
+		a.reportError(reqCtx, renderErr)
+	}
 
 	status := matchRes.Status
 	if status == 0 {

@@ -3,6 +3,7 @@ package rx
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 )
@@ -76,7 +77,10 @@ func TestBugfixIssue27DebouncerIdleHoldsNothing(t *testing.T) {
 		return n
 	}
 
-	d := NewDebouncer(ctx, 0, func() {})
+	// The delay is long so the timer never fires during the test: with a zero
+	// delay it could fire on its own goroutine before Flush and empty the
+	// pending state, which made this test flaky under -race on Linux.
+	d := NewDebouncer(ctx, time.Hour, func() {})
 	d.Trigger()
 	if got := count(); got != 1 {
 		t.Fatalf("armed Debouncer scopes on owner = %d, want 1", got)

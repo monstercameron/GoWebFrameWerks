@@ -133,12 +133,10 @@ func renderPageSafe(ctx context.Context, rc *Context, page PageFunc) (node h.Nod
 		if rv := recover(); rv != nil {
 			if e, ok := rv.(error); ok {
 				err = e
-			} else if s, ok := rv.(string); ok {
-				err = errcode.New(errcode.ConcPanic, s, nil)
 			} else {
-				err = errcode.New(errcode.ConcPanic, "route render panic", nil)
+				msg, _ := rv.(string)
+				err = errcode.New(errcode.ConcPanic, msg, nil)
 			}
-			node = nil
 		}
 	}()
 	return page(ctx, rc), nil
@@ -215,7 +213,7 @@ func (r *MatchResult) renderBody(ctx context.Context, rc *Context) (h.Node, erro
 	if r.ext != nil {
 		node, renderErr = r.ext.renderPage(ctx, rc, r.Page)
 	} else {
-		node = r.Page(ctx, rc)
+		node, renderErr = renderPageSafe(ctx, rc, r.Page)
 	}
 	if renderErr == nil && rc != nil {
 		if rc.notFoundTriggered.Swap(false) {
@@ -658,6 +656,15 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	renderStart := time.Now()
 	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
 	node, renderErr := res.Render(pageCtx)
+	if renderErr != nil && !res.Denied {
+		// Route failures reach app.WithOnError through the root owner. The dev
+		// print is a constant-false branch in production builds.
+		if owner, _ := rx.OwnerFromContext(baseCtx); owner == nil || !owner.ReportError(renderErr) {
+			if devhook.Enabled {
+				println("[fw] unhandled navigation error: " + renderErr.Error())
+			}
+		}
+	}
 	stopAbort()
 	renderElapsed := time.Now().Sub(renderStart)
 	lc := res.lifecycle

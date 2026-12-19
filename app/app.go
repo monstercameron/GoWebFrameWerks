@@ -11,6 +11,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
@@ -368,14 +369,28 @@ func captureStack() []byte {
 }
 
 // reportError routes err to the nearest rx.Owner error handler and app.onError.
+// An error that no handler takes is printed in dev builds (see logUnhandledDev).
 func (a *App) reportError(ctx context.Context, err error) {
 	if a == nil || err == nil {
 		return
 	}
+	handled := false
 	if a.onError != nil {
 		a.onError(ctx, err)
+		handled = true
 	}
 	if owner, ok := rx.OwnerFromContext(ctx); ok && owner != nil {
-		owner.ReportError(err)
+		handled = owner.ReportError(err) || handled
+	}
+	if !handled {
+		logUnhandledDev(err)
+	}
+}
+
+// logUnhandledDev prints an error that no observer handled. It is compiled out
+// of production builds; a blank page is otherwise silent unless WithOnError is set.
+func logUnhandledDev(err error) {
+	if devhook.Enabled {
+		println("[fw] unhandled error (register app.WithOnError to handle it): " + err.Error())
 	}
 }

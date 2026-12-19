@@ -1420,6 +1420,9 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
 	shellNode, renderErr := matchRes.Render(reqCtx)
+	if renderErr != nil && !matchRes.Denied {
+		a.reportError(reqCtx, renderErr)
+	}
 
 	status := matchRes.Status
 	if status == 0 {
@@ -1577,6 +1580,14 @@ func (a *App) buildDocumentSlots(
 		}
 	}
 	headItems = append(headItems, h.Meta(h.Name("fw-build"), h.Content(buildHash)))
+	if assets.wasm != "" {
+		// The loader fetches the Wasm with this digest. It lives in a meta tag,
+		// not on the preload link: Chrome warns that integrity is ignored on an
+		// as="fetch" preload, and the loader prefers this meta over the link.
+		if sri := assets.sri[assets.wasm]; sri != "" {
+			headItems = append(headItems, h.Meta(h.Name("fw-wasm-sri"), h.Content(sri)))
+		}
+	}
 	if requestID != "" {
 		headItems = append(headItems, h.Meta(h.Name("fw-request-id"), h.Content(requestID)))
 	}
@@ -1591,9 +1602,6 @@ func (a *App) buildDocumentSlots(
 			h.As("fetch"),
 			h.Href("/_fw/assets/" + assets.wasm),
 			h.CrossOrigin("anonymous"),
-		}
-		if sri := assets.sri[assets.wasm]; sri != "" {
-			attrs = append(attrs, h.Attr("integrity", sri))
 		}
 		preloadNode = h.Elem("link", attrs...)
 	}

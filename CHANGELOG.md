@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.9] - 2026-12-19
+
+Fixes for problems found while building a large demo application.
+
+### Fixed
+- **Render failures are no longer silent.** A page that panics while rendering no longer escapes the router (server rendering, streaming, client mount and client navigation all recover it), and every route render error, on first render or on navigation, reaches `app.WithOnError`. A panic value that is an error keeps its code (so a `css.RawDecl` rejection reports `FW-SEC-RAW-CSS-ESCAPE`, not a wrapped `FW-CONC-PANIC`); a string panic keeps its text as `FW-CONC-PANIC`; any other value becomes `FW-CONC-PANIC` with no message. In dev builds (`-tags fwdev`) an error that no handler takes is printed to the console; production builds stay silent unless `WithOnError` is set.
+- **anim exits always finish.** When `graphics.Animate` could not animate an element, the handle never called `OnFinish`, so `anim.If`, `anim.Presence` and `anim.ForFLIP` exits never removed the element. The animation now runs on a detached element and finishes on schedule; `OnFinish` stays asynchronous.
+- **No more preload integrity warning.** The Wasm preload link no longer carries `integrity` (Chrome ignores it on `as="fetch"` preloads and warns on every load). The digest moves to `<meta name="fw-wasm-sri">`, which the loader already used for its integrity-checked fetch. Server rendering and `fw export` both changed. Server-rendered HTML changes accordingly.
+- **testkit:** in-app navigation in `HydrateSSR` environments renders with the app's providers (`WithProvide`, `WithProvideFactory`) instead of panicking with `FW-RX-NO-OWNER`.
+- **i18n (dev builds):** `i18n.T` on a key that holds only plural forms records a causal warning naming `i18n.Plural`. The return value is unchanged.
+
+- **Tests:** `rx`'s `TestBugfixIssue27DebouncerIdleHoldsNothing` used a zero-delay Debouncer whose timer could fire before `Flush`; it failed under `-race` on the Linux CI runner in v1.6.8. It now uses a delay that never elapses during the test.
+
+No exported API change. The site bundle grows by 2,561 bytes.
+
 ## [1.6.8] - 2026-12-19
 
 ### Fixed

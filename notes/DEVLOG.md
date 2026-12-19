@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.9 — Demo-Found Gaps: Silent Render Failures, Stuck Exits (`2026-12-19`)
+
+- **A large demo app found what the test suite did not.** Six reports, all reproduced before fixing. The worst was a render panic giving a blank page with nothing in the console: the router only recovered panics on routes with an error layout, the client mount discarded `Render`'s error, and with no `WithOnError` the runtime reported nothing at all.
+- **The budget shaped the fix.** The first version cost +8.2 KB on Go 1.25.0 against 7.6 KB of headroom. Reusing the router's existing `renderPageSafe` instead of a second recover in `app`, and dropping a default panic message, brought the route fix to +1.7 KB; running unanimatable exits on a detached element instead of a microtask path brought anim from +4.9 KB to +0.9 KB. Total +2.6 KB.
+- **The preload integrity attribute was dead weight.** Chrome ignores `integrity` on `as="fetch"` preloads; the loader already preferred the meta tag. Moving the digest removes a console warning from every page load and the risk of a double download.
+
+---
+
 ## v1.6.8 — Page Titles Follow Navigation; Linux Soak Test (`2026-12-19`)
 
 - **The first title fix only covered client rendering.** It captured "the shell title" from `document.title` at startup. On a server-rendered first load that is the first page's own title, so the stale title came back exactly in the common case. The fix that matters is on the server: marking page-owned titles lets the client tell them from a document's own title, the same move v1.5.12 made for `<meta>`. The bundle cost stayed at +2,459 bytes on Go 1.25.0 by dropping client-side preload and alternate links (about +5 KB more).

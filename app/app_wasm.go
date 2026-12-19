@@ -766,8 +766,10 @@ func (rt *wasmRuntime) reportError(ctx context.Context, err error) {
 		}
 		if rt.app.onError != nil {
 			rt.app.onError(ctx, err)
+			return
 		}
 	}
+	logUnhandledDev(err)
 }
 
 func recoverToPanicError(r any) *PanicError {
@@ -1159,7 +1161,11 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		}
 		po := rootOwner.NewChild()
 		pageCtx := rx.WithOwner(rootCtx, po)
-		initialNode, _ = res.Render(pageCtx)
+		var renderErr error
+		initialNode, renderErr = res.Render(pageCtx)
+		if renderErr != nil {
+			rt.reportError(pageCtx, renderErr)
+		}
 		res.SetPageOwner(po)
 		rc.CommitMatch(res)
 	}

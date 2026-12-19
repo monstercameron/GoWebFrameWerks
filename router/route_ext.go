@@ -243,7 +243,7 @@ func (e *routeExtra) renderPage(ctx context.Context, rc *Context, page PageFunc)
 	if e != nil && e.safeRender != nil {
 		return e.safeRender(ctx, rc, page)
 	}
-	return page(ctx, rc), nil
+	return renderPageSafe(ctx, rc, page)
 }
 
 func (e *routeExtra) wrapNode(ctx context.Context, rc *Context, node h.Node) h.Node {

@@ -301,8 +301,19 @@ func TestSSRModesMatrix(t *testing.T) {
 						href, _ := link.attr("href")
 						if href == "/_fw/assets/"+mf.wasm {
 							foundPreload = true
-							if gotSRI, _ := link.attr("integrity"); gotSRI != mf.sri[mf.wasm] {
-								t.Errorf("wasm preload integrity = %q, want %q", gotSRI, mf.sri[mf.wasm])
+							// Chrome ignores integrity on as="fetch" preloads, so the
+							// digest lives in the fw-wasm-sri meta tag instead.
+							if gotSRI, _ := link.attr("integrity"); gotSRI != "" {
+								t.Errorf("wasm preload integrity = %q, want none", gotSRI)
+							}
+							var gotMeta string
+							for _, meta := range extractTags(body, "meta") {
+								if name, _ := meta.attr("name"); name == "fw-wasm-sri" {
+									gotMeta, _ = meta.attr("content")
+								}
+							}
+							if gotMeta != mf.sri[mf.wasm] {
+								t.Errorf("fw-wasm-sri meta = %q, want %q", gotMeta, mf.sri[mf.wasm])
 							}
 						}
 					}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/intl"
 )
@@ -477,9 +478,23 @@ func resolveMessage(ctx context.Context, locale, key string, args []Arg) string 
 		if resolved, matchedLoc, found := b.lookupMessage(locale, key); found {
 			tmpl = resolved
 			ruleLocale = matchedLoc
+		} else if devhook.Enabled {
+			diagnosePluralKey(b, locale, key)
 		}
 	}
 	return formatMessage(ruleLocale, locale, tmpl, args, Arg{}, false)
+}
+
+// diagnosePluralKey reports a T call on a key that only holds a plural table.
+// T returns the key unchanged, so a dev build records a causal warning that
+// names the correct call. The check is compiled out of production builds.
+func diagnosePluralKey(b *Bundle, locale, key string) {
+	if _, _, ok := b.lookupPlural(locale, key); !ok {
+		return
+	}
+	msg := "i18n.T called on plural key " + key + "; read it with i18n.Plural(ctx, key, count)"
+	devhook.RecordCausal(devhook.CausalEvent{Kind: "warning", Target: key, Detail: msg})
+	println("[fw] " + msg)
 }
 
 // Plural resolves a CLDR pluralized message key for count using the current

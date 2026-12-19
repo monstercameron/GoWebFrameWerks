@@ -211,7 +211,13 @@ type AnimationHandle struct {
 func Animate(el any, keyframes []Keyframe, opts AnimOptions) *AnimationHandle {
 	target := unwrapJS(el)
 	if target.IsUndefined() || target.IsNull() || target.Get("animate").IsUndefined() {
-		return &AnimationHandle{closed: true}
+		// The element cannot animate, so its finish event would never arrive.
+		// Run the animation on a detached <div> instead: it completes on the
+		// next frame, like a real element, and OnFinish stays asynchronous.
+		target = detachedAnimTarget()
+		if target.IsUndefined() {
+			return &AnimationHandle{closed: true}
+		}
 	}
 
 	kfArr := js.Global().Get("Array").New(len(keyframes))
@@ -242,6 +248,16 @@ func Animate(el any, keyframes []Keyframe, opts AnimOptions) *AnimationHandle {
 
 	anim := target.Call("animate", kfArr, optObj)
 	return &AnimationHandle{anim: anim}
+}
+
+// detachedAnimTarget returns a detached <div> that supports animate, or
+// undefined when no DOM with the Web Animations API is available.
+func detachedAnimTarget() js.Value {
+	doc := js.Global().Get("document")
+	if doc.IsUndefined() {
+		return doc
+	}
+	return doc.Call("createElement", "div")
 }
 
 // OnFinish registers fn to run when the animation finishes. All underlying

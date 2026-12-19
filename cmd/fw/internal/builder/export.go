@@ -249,13 +249,13 @@ func buildExportIndexHTML(m config.Manifest) []byte {
 	}
 	if m.Assets.Wasm != "" {
 		wasmHref := "/_fw/assets/" + m.Assets.Wasm
+		// The preload carries no integrity: a preload whose integrity differs
+		// from the loader's fetch makes browsers download the module twice.
+		// The loader verifies the module against fw-wasm-sri instead.
+		fmt.Fprintf(&headTags, `  <link rel="preload" as="fetch" href="%s" crossorigin="anonymous">`+"\n",
+			html.EscapeString(wasmHref))
 		if sri := m.SRI[m.Assets.Wasm]; sri != "" {
-			fmt.Fprintf(&headTags, `  <link rel="preload" as="fetch" href="%s" integrity="%s" crossorigin="anonymous">`+"\n",
-				html.EscapeString(wasmHref), html.EscapeString(sri))
 			fmt.Fprintf(&headTags, `  <meta name="fw-wasm-sri" content="%s">`+"\n", html.EscapeString(sri))
-		} else {
-			fmt.Fprintf(&headTags, `  <link rel="preload" as="fetch" href="%s" crossorigin="anonymous">`+"\n",
-				html.EscapeString(wasmHref))
 		}
 	}
 	if m.Assets.WasmSIMD != "" {
