@@ -339,6 +339,13 @@ func matchModalFrom(patterns []parsedPattern, fromPath string) bool {
 	}
 	norm := normalizePath(fromPath)
 	segs := splitPathSegments(norm)
+	if strings.IndexByte(norm, '%') >= 0 {
+		decoded := make([]string, len(segs))
+		for i, s := range segs {
+			decoded[i] = unescapePathSegment(s)
+		}
+		segs = decoded
+	}
 	for _, pat := range patterns {
 		if _, ok := pat.match(segs); ok {
 			return true

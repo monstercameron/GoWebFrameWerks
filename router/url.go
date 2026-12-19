@@ -150,6 +150,31 @@ func queryUnescape(s string) string {
 	return b.String()
 }
 
+// unescapePathSegment percent-decodes one raw path segment for matching literals
+// and binding params. Segment boundaries are fixed on the raw path before this
+// runs, so an encoded slash ("%2F") stays inside its segment. A malformed escape
+// ("%ZZ", "%4") is left as written, as queryUnescape does. It returns s without
+// allocating when s holds no '%'.
+func unescapePathSegment(s string) string {
+	if strings.IndexByte(s, '%') < 0 {
+		return s
+	}
+	buf := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi := unhex(s[i+1])
+			lo := unhex(s[i+2])
+			if hi >= 0 && lo >= 0 {
+				buf = append(buf, byte(hi<<4|lo))
+				i += 2
+				continue
+			}
+		}
+		buf = append(buf, s[i])
+	}
+	return string(buf)
+}
+
 func queryEscape(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))

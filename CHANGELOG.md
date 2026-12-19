@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.3] - 2026-12-18
+
+### Fixed
+- **Fix (`router/matcher.go`, `router/modal_route.go`, `router/url.go`, GitHub #29 UI-07):** the router matched and bound the raw, still percent-encoded path: `/u/a%20b` gave the param `a%20b`, and a route registered as `/café` never matched its real request `/caf%C3%A9`. Path segments are now percent-decoded for literal comparison and for params (including the multi-segment wildcard); pattern literals are decoded once at registration.
+- **Properties, each covered by a test (`router/bugfix_issue29_pathdecode_test.go`):** segments are split and dot-cleaned on the RAW path before decoding, so `%2F` stays inside its segment and `/a/%2E%2E` binds the param value `..` without being cleaned into a traversal; malformed escapes (`%ZZ`, `%4`, trailing `%`) are left as written; `Location.Path` stays raw.
+- **Design history:** the first version decoded inside the per-route comparison loop; allocations were unchanged but matching benchmarked 16% to 65% slower (static route among 1,000: 6,190 ns -> 10,196 ns) because every literal segment of every candidate route paid a scan. The final version decodes once per request, before the route loop, only when the path contains `%`, and the loop is the original code; alternating before/after runs are at parity (static_first_1000 6,222 -> 6,161 ns; param_last_1000 4,787 -> 4,744; wildcard_1000 4,488 -> 4,485; miss_1000 4,180 -> 4,193; allocs/op identical). The same decode-before-match is applied in modal route matching.
+- **Evidence (owner's runs):** 31 subtests fail on the old code; a differential fuzz of the decoder against `net/url.PathUnescape` ran millions of inputs with no mismatch.
+- **Size cost:** about +3.6 KB raw / +1.2 KB gzip in the minimal client (owner's clone, Go 1.25.0: Raw 4,381,935 B, headroom +22,084; Gzip 1,207,809 B, headroom +8,539; before: +25,657 / +9,783). No new packages are linked; the cost is the decoder's code under Go's Wasm code generation. Accepted because correct URL params are core routing behaviour. The gzip margin caveat from v1.5.2 still applies to locally measured lines.
+- **Not checked:** every place that derives a keep-alive or prefetch cache key from route params (they now see decoded values, the same as `Resolve`).
+- **Not fixed, still open on issue #29:** UI-09 (navigation errors such as a redirect loop are swallowed; routing them to the error page conflicts with an existing test that says a failed navigation must not change the URL, so it needs a decision), H-12, H-13.
+
 ## [1.5.2] - 2026-12-18
 
 ### Fixed

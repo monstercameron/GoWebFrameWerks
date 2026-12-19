@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.2",
+  "currentVersion": "1.5.3",
   "versions": [
     {
       "version": "1.0.0",
@@ -1398,6 +1398,16 @@
       "version": "1.5.2",
       "date": "2026-12-18",
       "summary": "h/app: SSR marks the bound select option as selected; h.Image percent-encodes srcset candidate URLs; foreignObject children are HTML on the js/wasm client; a panic in h.Defer's Load is recovered as FW-CONC-PANIC. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.3",
+      "date": "2026-12-18",
+      "summary": "router: path segments are percent-decoded for literal comparison and for params (including the multi-segment wildcard); pattern literals are decoded once at registration. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

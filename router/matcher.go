@@ -265,7 +265,7 @@ func parsePattern(raw string) parsedPattern {
 		if part == "." || part == ".." {
 			panic(errcode.New(errcode.RouterConflict, "dot segment not allowed in route pattern: "+raw, nil))
 		}
-		segs = append(segs, segment{kind: segLiteral, val: part})
+		segs = append(segs, segment{kind: segLiteral, val: unescapePathSegment(part)})
 	}
 
 	return parsedPattern{
@@ -400,6 +400,13 @@ func (r *muxRoot) match(normPath string) (*compiledRoute, map[string]string) {
 		return nil, nil
 	}
 	segs := splitPathSegments(normPath)
+	if strings.IndexByte(normPath, '%') >= 0 {
+		decoded := make([]string, len(segs))
+		for i, s := range segs {
+			decoded[i] = unescapePathSegment(s)
+		}
+		segs = decoded
+	}
 	var best *compiledRoute
 	var bestParams map[string]string
 	for _, candidate := range r.routes {
