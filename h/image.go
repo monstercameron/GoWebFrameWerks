@@ -131,6 +131,10 @@ func ImageItems(items ...Item) ImageOption {
 // ImageFormats is configured). src is sanitized via sanitize.URL, loading
 // defaults to "lazy", decoding defaults to "async", and alt is always emitted
 // (including alt="" for decorative images to satisfy FW-VET-A11Y-IMG-ALT).
+// Candidate URLs in srcset (and <source> srcset) have ',' and ASCII whitespace
+// percent-encoded so a URL containing them keeps its meaning; src is not
+// encoded. Callers that build their own URLs with ImageURLFormatter need not
+// pre-encode them.
 func Image(src, alt string, opts ...ImageOption) Node {
 	var cfg imageConfig
 	for _, opt := range opts {
@@ -204,7 +208,7 @@ func Image(src, alt string, opts ...ImageOption) Node {
 		if len(cfg.widths) > 0 {
 			rawSrcset = buildImageSrcset(safeSrc, cfg.widths, format, formatter)
 		} else {
-			rawSrcset = formatter(safeSrc, 0, format)
+			rawSrcset = srcsetURLEscaper.Replace(formatter(safeSrc, 0, format))
 		}
 		safeSrcset := sanitize.Srcset(rawSrcset)
 		if safeSrcset == "" {
@@ -228,6 +232,19 @@ func Image(src, alt string, opts ...ImageOption) Node {
 	return elem("picture", picItems...)
 }
 
+// srcsetURLEscaper percent-encodes the bytes that split a srcset candidate: ','
+// separates candidates and ASCII whitespace separates the URL from its
+// descriptor, so a candidate URL must encode them to name the same file. The
+// Replacer is immutable after construction and safe for concurrent use.
+var srcsetURLEscaper = strings.NewReplacer(
+	",", "%2C",
+	" ", "%20",
+	"\t", "%09",
+	"\n", "%0A",
+	"\f", "%0C",
+	"\r", "%0D",
+)
+
 func buildImageSrcset(src string, widths []int, format string, formatter func(string, int, string) string) string {
 	var b strings.Builder
 	for _, w := range widths {
@@ -235,6 +252,7 @@ func buildImageSrcset(src string, widths []int, format string, formatter func(st
 		if candidate == "" {
 			continue
 		}
+		candidate = srcsetURLEscaper.Replace(candidate)
 		if b.Len() > 0 {
 			b.WriteString(", ")
 		}
