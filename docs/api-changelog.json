@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.5",
+  "currentVersion": "1.5.6",
   "versions": [
     {
       "version": "1.0.0",
@@ -1428,6 +1428,16 @@
       "version": "1.5.5",
       "date": "2026-12-18",
       "summary": "testkit: the headless harness now matches the real client for raw-text HTML, handler panics, debounce/throttle, portals, submit-button activation with constraint validation, and checkbox/radio/label/input semantics. BEHAVIOUR CHANGE in the test harness. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.6",
+      "date": "2026-12-18",
+      "summary": "rx: a panic inside a user callback no longer leaves the reactive runtime permanently broken: Owner.Dispose runs every cleanup, Track.OnCleanup panics no longer kill a computation, FW-RX-CYCLE no longer strands queued computations, and TransitionController/OptimisticValue/SuspenseBoundary/AfterCommit recover their state. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

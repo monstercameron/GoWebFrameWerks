@@ -137,14 +137,13 @@ func (o *OptimisticValue[T, P]) flushSignals() {
 		o.pubVer = wantVer
 		o.mu.Unlock()
 
-		o.rt.Batch(func() {
-			o.countSig.Set(wantCount)
-			o.verSig.Set(wantVer)
+		// The flag is cleared even when a subscriber panics, so later patches still publish.
+		guardFlag(&o.mu, &o.publishing, func() {
+			o.rt.Batch(func() {
+				o.countSig.Set(wantCount)
+				o.verSig.Set(wantVer)
+			})
 		})
-
-		o.mu.Lock()
-		o.publishing = false
-		o.mu.Unlock()
 	}
 }
 

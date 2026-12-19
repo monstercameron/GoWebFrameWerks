@@ -490,10 +490,14 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 		c.executing = false
 		return
 	}
+	hadDeps := c.depsHead != nil
+	// Registered before the cleanups run: if one of them panics, finishRunComp re-takes
+	// rt.mu and clears c.executing as the panic unwinds, so the caller's unlock stays
+	// balanced. The dependencies are not yet marked unused, so c keeps them and can run again.
+	defer rt.finishRunComp(c, hadDeps)
 	if len(c.cleanups) > 0 {
 		c.runCleanups()
 	}
-	hadDeps := c.depsHead != nil
 	if hadDeps {
 		if c.depsHead.nextDep == nil {
 			c.depsHead.used = false
@@ -514,7 +518,6 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 			gen:   c.gen,
 		}
 	}
-	defer rt.finishRunComp(c, hadDeps)
 	if devhook.Enabled {
 		startMs := devhook.NowMs()
 		c.runFn(t)
@@ -618,12 +621,12 @@ func (rt *Runtime) flushLocked() {
 					// Another computation crossed its budget inside a young window; keep observing.
 					c.flushRuns = 1
 				} else if rt.diagSelf >= maxFlushIterations/2 {
-					// Clear remaining queue so subsequent panics/recoveries start clean.
-					for rt.queue.len() > 0 {
-						rem := rt.queue.pop()
-						rem.inQueue = false
+					// Queued and inboxed computations are unrelated to the overrun and stay
+					// queued: they are still dirty and the next flush runs them. Only the
+					// overrunning computation is reset, so a later write can queue it again.
+					if c.state != stateDisposed {
+						c.state = stateClean
 					}
-					rt.inbox = rt.inbox[:0]
 					rt.diagActive = false
 					panic(errcode.New(errcode.RXCycle, "", nil))
 				} else {
@@ -933,6 +936,9 @@ type disposeItem struct {
 	stopAfterFunc func() bool
 	compsToFinish *compNode
 	cleanups      []func()
+	// compPending is 1 + the number of cleanups of the computation being finished that
+	// have not run yet; 0 means that computation has not been started.
+	compPending int
 }
 
 func disposeCompsLocked(head *compNode) *compNode {
@@ -953,31 +959,33 @@ func disposeCompsLocked(head *compNode) *compNode {
 	return finishHead
 }
 
-func finishDisposeComps(head *compNode) {
-	for c := head; c != nil; {
-		next := c.nextOwnerComp
-		c.nextOwnerComp = nil
-		c.finishDispose()
-		if runtime.GOOS == "js" && !c.isMemo && !c.inQueue {
-			if rt := c.rt; rt != nil && rt.compFreeLen < maxCompFreeList &&
-				len(rt.inbox) == 0 && len(rt.deferred) == 0 && len(rt.foreignDirty) == 0 {
-				c.nextOwnerComp = rt.compFreeHead
-				rt.compFreeHead = c
-				rt.compFreeLen++
-			}
-		}
-		c = next
+// markDisposedLocked flags o as disposed; o.mu (or the runtime lock) must be held.
+func (o *Owner) markDisposedLocked() {
+	if o.err == nil {
+		o.err = context.Canceled
 	}
+	o.disposed.Store(true)
 }
 
-func collectDisposeLocked(cur *Owner, rt *Runtime, items *[]disposeItem) {
+// takeDisposeItemLocked detaches everything o still has to tear down.
+func (o *Owner) takeDisposeItemLocked() disposeItem {
+	it := disposeItem{
+		owner:         o,
+		stopAfterFunc: o.stopAfterFunc,
+		compsToFinish: disposeCompsLocked(o.compsHead),
+		cleanups:      o.cleanups,
+	}
+	o.stopAfterFunc = nil
+	o.compsHead = nil
+	o.cleanups = nil
+	return it
+}
+
+func collectDisposeLocked(cur *Owner, rt *Runtime, td *teardown) {
 	if cur == nil || cur.disposed.Load() {
 		return
 	}
-	if cur.err == nil {
-		cur.err = context.Canceled
-	}
-	cur.disposed.Store(true)
+	cur.markDisposedLocked()
 
 	firstChild := cur.firstChild
 	cur.firstChild = nil
@@ -987,27 +995,14 @@ func collectDisposeLocked(cur *Owner, rt *Runtime, items *[]disposeItem) {
 		child.nextSibling = nil
 		if rt == nil {
 			child.mu.Lock()
-			collectDisposeLocked(child, nil, items)
+			collectDisposeLocked(child, nil, td)
 			child.mu.Unlock()
 		} else {
-			collectDisposeLocked(child, rt, items)
+			collectDisposeLocked(child, rt, td)
 		}
 		child = next
 	}
-
-	stop := cur.stopAfterFunc
-	cur.stopAfterFunc = nil
-	compsHead := cur.compsHead
-	cur.compsHead = nil
-	cleanups := cur.cleanups
-	cur.cleanups = nil
-
-	*items = append(*items, disposeItem{
-		owner:         cur,
-		stopAfterFunc: stop,
-		compsToFinish: disposeCompsLocked(compsHead),
-		cleanups:      cleanups,
-	})
+	td.items = append(td.items, cur.takeDisposeItemLocked())
 }
 
 // Dispose synchronously tears down o, all descendant Owners, reactive computations,
@@ -1068,59 +1063,108 @@ func (o *Owner) Dispose() {
 	}
 
 	if o.firstChild == nil {
-		if o.err == nil {
-			o.err = context.Canceled
-		}
-		o.disposed.Store(true)
+		// A leaf owner is the common case: its single item lives on the stack, which an
+		// append inside collectDisposeLocked would force onto the heap (td must not be
+		// shared with that call either).
+		var one [1]disposeItem
+		var td teardown
+		o.markDisposedLocked()
 		if devhook.Enabled {
 			devhook.RecordOwnerDispose(ownerDevID(o))
 		}
-		stop := o.stopAfterFunc
-		o.stopAfterFunc = nil
-		compsHead := o.compsHead
-		o.compsHead = nil
-		cleanups := o.cleanups
-		o.cleanups = nil
-		compsToFinish := disposeCompsLocked(compsHead)
+		if o.stopAfterFunc == nil && o.compsHead == nil && len(o.cleanups) == 0 {
+			// Nothing can panic: skip the drain and its defer.
+			o.unlock()
+			o.markTornDown()
+			return
+		}
+		one[0] = o.takeDisposeItemLocked()
+		td.items = one[:]
 		o.unlock()
-
-		if stop != nil {
-			stop()
-		}
-		finishDisposeComps(compsToFinish)
-		for j := len(cleanups) - 1; j >= 0; j-- {
-			cleanups[j]()
-		}
-		o.lock()
-		o.teardownDone.Store(true)
-		done := o.done
-		o.unlock()
-		if done != nil {
-			close(done)
-		}
+		td.run()
 		return
 	}
-
-	var items []disposeItem
-	collectDisposeLocked(o, rt, &items)
+	var td teardown
+	collectDisposeLocked(o, rt, &td)
 	o.unlock()
+	td.run()
+}
 
-	for i := range items {
-		it := &items[i]
-		if it.stopAfterFunc != nil {
-			it.stopAfterFunc()
+// teardown walks disposeItems: the owners collected by one Owner.Dispose call, or the single
+// pseudo-item of compNode.runCleanups and compNode.finishDispose.
+type teardown struct {
+	items []disposeItem
+}
+
+// run executes the walk. It is the only panic boundary of Owner.Dispose, however many
+// owners and cleanups the subtree holds: a panic in any callback resumes the walk after it
+// while the panic unwinds, so every cleanup of every owner runs exactly once and every
+// owner is still marked torn down.
+//
+// The walk's cursor is the data itself: a stop func is cleared, a cleanup is popped, a
+// computation is unlinked once it is released and a finished item is dropped before the walk
+// moves on, so a re-entered walk continues with the next unit of work.
+//
+//go:noinline
+func (td *teardown) run() {
+	drain(func() {
+		for len(td.items) > 0 {
+			it := &td.items[0]
+			if stop := it.stopAfterFunc; stop != nil {
+				it.stopAfterFunc = nil
+				stop()
+			}
+			for c := it.compsToFinish; c != nil; c = it.compsToFinish {
+				// c stays the list head until it is released. Only the cleanups it holds now
+				// run: compPending counts them down, so one registered on c's Track while it
+				// is torn down (the stale-Track guard is compiled out of production builds)
+				// neither runs in this pass nor extends it. Dropping the list afterwards keeps
+				// such a stale cleanup from surviving on a node that is pooled and reused.
+				if it.compPending == 0 {
+					it.compPending = len(c.cleanups) + 1
+				}
+				for it.compPending > 1 {
+					it.compPending--
+					c.cleanups[it.compPending-1]()
+				}
+				it.compPending = 0
+				c.cleanups = c.cleanups[:0]
+				c.releaseDisposed()
+				if it.owner == nil {
+					// finishDispose's single computation: it may still be on a list.
+					it.compsToFinish = nil
+					break
+				}
+				it.compsToFinish = c.nextOwnerComp
+				c.nextOwnerComp = nil
+				if runtime.GOOS == "js" && !c.isMemo && !c.inQueue {
+					if rt := c.rt; rt != nil && rt.compFreeLen < maxCompFreeList &&
+						len(rt.inbox) == 0 && len(rt.deferred) == 0 && len(rt.foreignDirty) == 0 {
+						c.nextOwnerComp = rt.compFreeHead
+						rt.compFreeHead = c
+						rt.compFreeLen++
+					}
+				}
+			}
+			for f := popLIFO(&it.cleanups); f != nil; f = popLIFO(&it.cleanups) {
+				f()
+			}
+			if it.owner != nil {
+				it.owner.markTornDown()
+			}
+			td.items = td.items[1:]
 		}
-		finishDisposeComps(it.compsToFinish)
-		for j := len(it.cleanups) - 1; j >= 0; j-- {
-			it.cleanups[j]()
-		}
-		it.owner.lock()
-		it.owner.teardownDone.Store(true)
-		done := it.owner.done
-		it.owner.unlock()
-		if done != nil {
-			close(done)
-		}
+	})
+}
+
+// markTornDown sets teardownDone and closes the Done channel. It runs without o.mu held.
+func (o *Owner) markTornDown() {
+	o.lock()
+	o.teardownDone.Store(true)
+	done := o.done
+	o.unlock()
+	if done != nil {
+		close(done)
 	}
 }
 

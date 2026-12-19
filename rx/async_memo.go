@@ -69,11 +69,8 @@ func (sb *SuspenseBoundary) flushPending() {
 		sb.lastPublished = want
 		sb.mu.Unlock()
 
-		sb.countSig.Set(want)
-
-		sb.mu.Lock()
-		sb.publishing = false
-		sb.mu.Unlock()
+		// The flag is cleared even when a subscriber panics, so later counts still publish.
+		guardFlag(&sb.mu, &sb.publishing, func() { sb.countSig.Set(want) })
 	}
 }
 

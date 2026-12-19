@@ -224,13 +224,13 @@ func (tc *TransitionController) flushPending() {
 		tc.lastPublishedPending = want
 		tc.mu.Unlock()
 
-		if tc.pendingSig != nil {
-			tc.pendingSig.Set(want)
-		}
-
-		tc.mu.Lock()
-		tc.publishing = false
-		tc.mu.Unlock()
+		// The flag is cleared even when a subscriber panics; otherwise the controller would
+		// never arm its timer or publish again.
+		guardFlag(&tc.mu, &tc.publishing, func() {
+			if tc.pendingSig != nil {
+				tc.pendingSig.Set(want)
+			}
+		})
 	}
 }
 

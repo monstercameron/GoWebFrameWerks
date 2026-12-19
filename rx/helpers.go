@@ -176,21 +176,29 @@ func (q *afterCommitQueue) run() {
 	afterCommitMu.Unlock()
 	rt.mu.Unlock()
 
-	if prev != nil {
-		prev()
-	}
-	for _, it := range items {
-		if it.cancelled {
-			continue
+	// The queue is already detached, so a panicking callback must not drop the callbacks
+	// behind it: drain re-enters the step while the panic unwinds. The previous hook and
+	// each item are consumed before they run, so the re-entered step never repeats them.
+	drain(func() {
+		if p := prev; p != nil {
+			prev = nil
+			p()
 		}
-		if it.owner != nil && it.owner.Disposed() {
-			continue
+		for len(items) > 0 {
+			it := items[0]
+			items = items[1:]
+			if it.cancelled {
+				continue
+			}
+			if it.owner != nil && it.owner.Disposed() {
+				continue
+			}
+			if it.ctx != nil && it.ctx.Err() != nil {
+				continue
+			}
+			it.fn()
 		}
-		if it.ctx != nil && it.ctx.Err() != nil {
-			continue
-		}
-		it.fn()
-	}
+	})
 }
 
 func cancelAfterCommitOwner(rt *Runtime, q *afterCommitQueue, o *Owner) {

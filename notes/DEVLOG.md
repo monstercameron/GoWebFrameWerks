@@ -4,6 +4,20 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.6 — rx Survives Panics in User Callbacks (GitHub #26) (`2026-12-18`)
+
+- **RX-03 (`rx/runtime.go`):** `Owner.Dispose` stopped at the first panicking cleanup, so later cleanups never ran and the owner's `Done` channel never closed; every cleanup now runs and the original panic then propagates.
+- **RX2-01 (`rx/runtime.go`, `rx/signal.go`):** a panic in a `Track.OnCleanup` callback killed the computation permanently (and was process-fatal on native); the remaining cleanups run, the computation stays usable, the panic propagates.
+- **RX-02 (`rx/runtime.go`):** an `FW-RX-CYCLE` panic stranded unrelated queued computations as permanently dead effects; they are re-queued.
+- **RX2-02 / RX2-03 (`rx/transition.go`, `rx/optimistic.go`, `rx/async_memo.go`):** `TransitionController` wedged for good when an `IsPending` subscriber panicked once (publishing flag stuck); the same defect existed in `OptimisticValue` and `SuspenseBoundary`.
+- **RX2-06 (`rx/helpers.go`):** an `AfterCommit` batch lost its remaining callbacks when one panicked.
+- **Also fixed, found while testing this branch:** on v1.5.4 a cleanup registered on a computation while that computation was being torn down stayed attached to the released computation node, and client builds recycle those nodes, so a stale cleanup could later run for a different computation (reachable only in production builds, where the stale-Track guard is compiled out). A disposed computation's cleanups now run exactly once and the list is dropped on release.
+- **Mechanism (`rx/unwind.go`):** no `recover` and no re-panic anywhere (the original panic value and stack propagate); one resumable `drain` helper is the only deferred panic boundary, used by a `teardown` walker (one drain per top-level `Dispose`; a leaf owner with at most one cleanup skips it), by `AfterCommit` and by the publish guards. Size lesson: the first version (a recover/re-panic per callback) cost +5.9 KB raw and a version with deferred continuations per function +9.0 KB raw with owner create/dispose 11 to 13% slower, because every Wasm function containing a `defer` costs roughly 0.7 to 1 KB; the single-drain design costs about +2.7 KB raw.
+- **Evidence (owner's runs, merged onto v1.5.4):** 15 of the new tests (`rx/bugfix_issue26_*_test.go`) fail on v1.5.4 rx code; rx coverage 88.9% / 89.0%; size on Go 1.25.0 Raw 4,387,943 (headroom +16,076) / Gzip 1,208,826 (headroom +7,522), i.e. +2,555 B raw / +426 B gzip over v1.5.4; alternating benchmarks v1.5.4 vs branch, 24 samples each: owner create/dispose child +0.2% / root -0.6% (lower quartile), Mount1000RowOwnersAndWatches +0.1%, effect rerun -4.3%, tracked signal read +1.2%, allocations identical on all eleven benchmarks. The seven rx tests that fail under `-tags production` are the same seven on v1.5.4 (pre-existing, tracked in issue #23).
+- **Still open on #26, not claimed here:** RX-01, RX2-05, RX2-04 (pooled keyed-list rows read or written after the lock is released), RX2-09, RX-05. Known open design question: a cleanup that re-registers itself on an Owner during that owner's disposal still runs without bound (unchanged from v1.5.4).
+
+---
+
 ## v1.5.5 — testkit Behaves Like the Real Client (GitHub #22) - Test-Harness Behaviour Changes (`2026-12-18`)
 
 - **BEHAVIOUR CHANGE (test harness):** an application test that clicks a submit button with invalid input and expects its submit handler to run will now see the browser behaviour (the handler does not run); debounced or throttled handlers now need the fake clock advanced; a handler panic under an `ErrorBoundary` now renders the fallback instead of failing the test. No test in this repository needed its expectations changed, and all 86 packages pass.
