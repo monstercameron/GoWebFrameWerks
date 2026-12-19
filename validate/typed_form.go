@@ -3,6 +3,7 @@ package validate
 import (
 	"context"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -851,7 +852,8 @@ func FloatFieldAdapter[T any](tf *TypedField[T, float64]) *StringFieldAdapter[T,
 	return tf.StringAdapter(
 		func(s string) (float64, error) {
 			n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-			if err != nil {
+			// Why: ParseFloat accepts "NaN" and "Inf", which would be stored in the typed value and then fail JSON encoding of the RPC payload.
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 				return 0, errInvalidFloat
 			}
 			return n, nil

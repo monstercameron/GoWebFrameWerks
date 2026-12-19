@@ -259,7 +259,8 @@ func formatNumber[N Ordered](n N) string {
 }
 
 // parseNumber parses decimal input into N. Integers are rejected when they do
-// not fit N exactly; floats are rejected when they overflow N.
+// not fit N exactly, and floats when they overflow N. NaN and Inf are parsed
+// and left to the field's rules, which reject them with their own message.
 func parseNumber[N Ordered](s string) (N, bool) {
 	var zero N
 	s = strings.TrimSpace(s)
