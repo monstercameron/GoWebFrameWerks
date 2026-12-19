@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.11 — h.Defer Viewport and Idle Callback Panics Are Reported (GitHub #28 UI-14) (`2026-12-18`)
+
+- **Fix (`h/defer.go`, `h/defer_wasm.go`, GitHub #28 UI-14):** on the client, `h.Defer` viewport (`DeferOnViewport`) and idle (`DeferOnIdle`) callbacks ran user code under a bare `recover()` that swallowed the panic, so a failing deferred section failed silently. Both callbacks now run through `runDeferLoad`, the single panic boundary added for `Options.Load` in v1.5.2; a panic becomes a coded `FW-CONC-PANIC` error and is reported to the `rx.Owner` of the Defer's context (`owner.ReportError`), which routes it to the nearest error boundary or runtime error hook. `Options.Load` behaviour is unchanged except for the message text, now "panic in h.Defer callback" (was "panic in h.Defer Options.Load").
+- **Known limit:** if the context carries no `rx.Owner` the panic is contained but not reported.
+- **Size:** the first version of this fix (two reporter helpers and a recover-defer closure per callback) cost about +2.7 KB raw in a probe app using viewport, idle and Load Defer; sharing the one existing boundary with a `report` flag costs about +0.5 KB raw (+491 B on Go 1.25.0, +527 B on Go 1.27.3). Applications that do not use `h.Defer` pay nothing: the 01-counter gate size is unchanged.
+- **Tests (`h/bugfix_issue28_defer_panic_wasm_test.go`):** both new js/wasm tests fail on the old code (`reported errors = got 0, want 1`); the v1.5.2 Defer tests pass natively and under js/wasm.
+- **Still open on #28, not claimed here:** H-01, UI-01, RX2-12, and the API side of H-09.
+
+---
+
 ## v1.5.10 — router WithKeepAliveCache Skips Parameterised Routes Unless Named (GitHub #29 H-13) (`2026-12-18`)
 
 - **Fix (`router/keepalive_cache.go`, GitHub #29 H-13):** `router.WithKeepAliveCache()` with no `KeepAliveInclude` cached every route, including parameterised ones, so after `/items/1` a navigation to `/items/2` restored the cached page for item 1 when the page reads its params once per mount. With an empty Include, `KeepAliveCache.Matches` now matches static patterns only (a `{` other than the trailing `{$}` root marker makes a pattern parameterised); naming a parameterised pattern in `KeepAliveInclude` still caches it by pattern, and a route registered with per-route `KeepAlive()` keeps its documented reuse across param changes. Exclude still wins.

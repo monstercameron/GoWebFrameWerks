@@ -217,7 +217,7 @@ func Defer(ctx context.Context, opts DeferOptions, render func(ctx context.Conte
 
 		loadFn := opts.Load
 		go func() {
-			err := runDeferLoad(loadCtx, loadFn)
+			err := runDeferLoad(loadCtx, false, loadFn)
 
 			finish := func() {
 				mu.Lock()
@@ -351,19 +351,24 @@ func Defer(ctx context.Context, opts DeferOptions, render func(ctx context.Conte
 	return Div(items...)
 }
 
-// runDeferLoad calls Options.Load and converts a panic into a coded
+// runDeferLoad calls fn, the Options.Load callback or a viewport or idle
+// callback of the browser event loop, and converts a panic into a coded
 // FW-CONC-PANIC error. Load runs on a bare goroutine with no app.Go wrapper, so
 // without this a panic would end the Go runtime on js/wasm and crash the test
 // process natively. The error then takes the same Error-fallback path as a
-// returned load error.
-func runDeferLoad(ctx context.Context, load func(context.Context) error) (err error) {
+// returned load error. When report is true the error is also sent to the
+// rx.Owner of ctx, for callbacks that have no caller to return it to.
+func runDeferLoad(ctx context.Context, report bool, load func(context.Context) error) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			var cause error
 			if e, ok := rec.(error); ok {
 				cause = e
 			}
-			err = errcode.New(errcode.ConcPanic, "panic in h.Defer Options.Load", cause)
+			err = errcode.New(errcode.ConcPanic, "panic in h.Defer callback", cause)
+			if owner, ok := rx.OwnerFromContext(ctx); ok && report && owner != nil {
+				owner.ReportError(err)
+			}
 		}
 	}()
 	return load(ctx)

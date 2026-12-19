@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.10",
+  "currentVersion": "1.5.11",
   "versions": [
     {
       "version": "1.0.0",
@@ -1478,6 +1478,16 @@
       "version": "1.5.10",
       "date": "2026-12-18",
       "summary": "router: with no KeepAliveInclude, WithKeepAliveCache now caches static patterns only, so navigating from /items/1 to /items/2 no longer restores the cached page for item 1. BEHAVIOUR CHANGE. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.11",
+      "date": "2026-12-18",
+      "summary": "h: on the client, DeferOnViewport and DeferOnIdle callbacks now report a panic through the same boundary as Options.Load instead of swallowing it. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],
