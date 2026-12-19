@@ -21,6 +21,9 @@ type DiscoveredIsland struct {
 
 // MountIslands is a no-op DOM stub on non-Wasm targets, returning a safe
 // idempotent dispose function bound cleanly to any rx.Owner in ctx.
+//
+// On js/wasm, (*App).Mount blocks, so call MountIslands before Mount or from
+// a WithOnMount hook, never on the line after Mount.
 func MountIslands(ctx context.Context, _ *IslandRegistry) (dispose func()) {
 	if ctx == nil || ctx.Err() != nil {
 		return func() {}
@@ -100,8 +103,49 @@ func DiscoverIslands(rawHTML string) []DiscoveredIsland {
 			out = append(out, island)
 		}
 		i = gt + 1
+		if raw := rawTextTagName(tagContent); raw != "" {
+			// Raw-text bodies are not markup: a JSON or JS string holding
+			// <div data-fw-island=...> must not be reported as an island.
+			i = skipRawTextBody(rawHTML, i, raw)
+		}
 	}
 	return out
+}
+
+// rawTextTagName returns the lowercase tag name when tagContent opens an
+// element whose body is raw text (script, style) or escapable raw text
+// (textarea, title); otherwise it returns "".
+func rawTextTagName(tagContent string) string {
+	n := 0
+	for n < len(tagContent) && !isHTMLSpace(tagContent[n]) && tagContent[n] != '/' {
+		n++
+	}
+	switch name := strings.ToLower(tagContent[:n]); name {
+	case "script", "style", "textarea", "title":
+		return name
+	}
+	return ""
+}
+
+// skipRawTextBody returns the index just past the matching close tag of a
+// raw-text element, or len(s) when the element is never closed.
+func skipRawTextBody(s string, from int, name string) int {
+	close := "</" + name
+	for i := from; i < len(s); {
+		j := strings.IndexByte(s[i:], '<')
+		if j < 0 {
+			return len(s)
+		}
+		pos := i + j
+		if len(s)-pos >= len(close) && strings.EqualFold(s[pos:pos+len(close)], close) && isRawTextCloseBoundary(s, pos+len(close)) {
+			if end := findTagEnd(s, pos+len(close)); end >= 0 {
+				return end + 1
+			}
+			return len(s)
+		}
+		i = pos + 1
+	}
+	return len(s)
 }
 
 func findTagEnd(s string, start int) int {
@@ -200,4 +244,10 @@ func parseIslandTagAttrs(tagContent string) (DiscoveredIsland, bool) {
 
 func isHTMLSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}
+
+// isRawTextCloseBoundary reports whether the byte at i ends a close-tag name,
+// so "</scriptx" is not mistaken for "</script".
+func isRawTextCloseBoundary(s string, i int) bool {
+	return i >= len(s) || s[i] == '>' || s[i] == '/' || isHTMLSpace(s[i])
 }

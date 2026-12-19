@@ -40,6 +40,8 @@ func (a *App) hasRPCProvider() bool {
 }
 
 // Mount is a no-op stub on non-Wasm targets so shared app code compiles cleanly.
+// On js/wasm Mount blocks until the app is disposed; see the js/wasm Mount docs
+// for the required ordering relative to MountIslands.
 func (a *App) Mount(_ string) error {
 	return nil
 }

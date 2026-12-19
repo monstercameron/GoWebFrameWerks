@@ -32,6 +32,14 @@ import (
 // synchronous JS/Wasm turn before returning to the event loop. If reg is nil,
 // ctx/owner is already done, DOM globals are missing, or every immediate "load"
 // island fails without any lazy island scheduled, the flag is not set.
+//
+// Call ordering: (*App).Mount and app.Mount BLOCK until the app is disposed,
+// so MountIslands written on the line after Mount is never reached. Call
+// MountIslands before Mount, or from a WithOnMount hook:
+//
+//	dispose := app.MountIslands(ctx, reg)
+//	defer dispose()
+//	if err := a.Mount("#app"); err != nil { panic(err) }
 func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 	noop := func() {}
 	if reg == nil {

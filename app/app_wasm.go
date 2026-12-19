@@ -844,6 +844,15 @@ func isWorkerScope() bool {
 
 // Mount mounts or hydrates the application into the DOM element matching selector
 // (e.g. "#app"), blocking until disposed by hot-swap or context cancellation.
+//
+// Mount BLOCKS: it does not return while the app is alive, so any statement
+// after it in main (including app.MountIslands) is never reached. Call
+// app.MountIslands before Mount, or from a WithOnMount hook:
+//
+//	dispose := app.MountIslands(ctx, reg) // before Mount
+//	defer dispose()
+//	if err := a.Mount("#app"); err != nil { panic(err) }
+//
 // When invoked inside a Web Worker scope, it delegates directly to ParallelRunner.ServeWorker.
 func (a *App) Mount(selector string) error {
 	return a.MountContext(context.Background(), selector)
