@@ -3,7 +3,6 @@
 package sanitize
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -34,11 +33,19 @@ func FuzzSrcsetAndSanitizeIdempotence(f *testing.F) {
 			t.Fatalf("URL not idempotent: raw=%q u1=(%q,%v) u2=(%q,%v)", raw, u1, ok1, u2, ok2)
 		}
 
-		// Srcset safety property.
+		// Srcset exact idempotence: a sanitised srcset is a fixed point.
 		ss := Srcset(raw)
-		lowSS := strings.ToLower(stripASCIIControls(ss))
-		if strings.Contains(lowSS, "javascript:") || strings.Contains(lowSS, "vbscript:") || strings.Contains(lowSS, "data:") {
-			t.Fatalf("Srcset(%q) leaked dangerous scheme in %q", raw, ss)
+		if ss2 := Srcset(ss); ss2 != ss {
+			t.Fatalf("Srcset not idempotent: raw=%q s1=%q s2=%q", raw, ss, ss2)
+		}
+
+		// Srcset safety property: no emitted candidate URL has a scheme that the
+		// WHATWG URL parser would extract outside the allowlist. A substring check
+		// is wrong here: "#jAvAsCript:" is a fragment reference with no scheme.
+		for _, cand := range bugfixIssue20Candidates(ss) {
+			if scheme := bugfixIssue20WHATWGScheme(cand); scheme != "" && !bugfixIssue20SafeScheme(scheme) {
+				t.Fatalf("Srcset(%q) emitted candidate %q with scheme %q", raw, cand, scheme)
+			}
 		}
 
 		// HTML idempotence property.
