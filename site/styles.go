@@ -1,23 +1,28 @@
 package main
 
 import (
+	"strings"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 )
 
-// Semantic CSS custom property references backed by siteThemeGlobals().
+// Design system: "Calibration bench".
+//
+// The site is drawn like a metrology instrument: cool enamel dial, gauge-steel
+// rules, graphite engraving, heat-blued steel for the secondary hand and links,
+// and a single signal-red needle. Light is the day dial; dark is the night dial
+// with lume-white engraving. Every token is a CSS custom property, so the whole
+// page re-themes by flipping one data-theme attribute.
+
+// Semantic token references. The legacy names (tokCyan, tokEmerald, ...) are
+// kept so the eleven original demos re-skin without edits.
 const (
 	tokBg           = "var(--fw-bg)"
 	tokSurface      = "var(--fw-surface)"
 	tokSurfaceAlt   = "var(--fw-surface-alt)"
 	tokSurfaceElev  = "var(--fw-surface-elev)"
-	tokSurfaceHover = "var(--fw-surface-hover)"
-	tokCodeBg       = "var(--fw-code-bg)"
-	tokCodeFg       = "var(--fw-code-fg)"
-	tokNavBg        = "var(--fw-nav-bg)"
-	tokFooterBg     = "var(--fw-footer-bg)"
 	tokBorder       = "var(--fw-border)"
 	tokBorderStrong = "var(--fw-border-strong)"
 	tokFg           = "var(--fw-fg)"
@@ -33,736 +38,216 @@ const (
 	tokAmberHi      = "var(--fw-amber-hi)"
 	tokRose         = "var(--fw-rose)"
 	tokRoseHi       = "var(--fw-rose-hi)"
-	tokShadowCard   = "var(--fw-shadow-card)"
-	tokShadowHero   = "var(--fw-shadow-hero)"
+	tokShadowHero   = "var(--fw-shadow-float)"
 	tokAccentTint   = "var(--fw-accent-tint)"
 	tokEmeraldTint  = "var(--fw-emerald-tint)"
 	tokAmberTint    = "var(--fw-amber-tint)"
 	tokRoseTint     = "var(--fw-rose-tint)"
 	tokSubtleHover  = "var(--fw-subtle-hover)"
+	tokRed          = "var(--fw-red)"
+	tokBlue         = "var(--fw-blue)"
 )
 
-// siteThemeGlobals registers the reset rule, dark midnight-slate :root design
-// tokens, and light-mode [data-theme="light"] token overrides inside @layer fw-tokens.
+// Token table: name, day-dial value, night-dial value.
+const themeTokens = `--fw-bg|#E8ECEA|#1F2427
+--fw-surface|#F2F4F3|#262C30
+--fw-surface-alt|#DDE2E0|#2C3337
+--fw-surface-elev|#F7F8F7|#30383C
+--fw-surface-hover|#D3DAD8|#384146
+--fw-code-bg|#1D2327|#171B1E
+--fw-code-fg|#DCE3DF|#DCE3DF
+--fw-steel|#C2C9CB|#3A4347
+--fw-border|#C2C9CB|#3A4347
+--fw-border-strong|#5B666C|#8A979D
+--fw-fg|#1D2327|#E2E7E1
+--fw-fg-soft|#38434A|#C4CDC8
+--fw-muted|#59656B|#98A5A9
+--fw-cyan|#1D2327|#E2E7E1
+--fw-cyan-hi|#2148A0|#8FA9F0
+--fw-cyan-ink|#F2F4F3|#1F2427
+--fw-blue|#2148A0|#8FA9F0
+--fw-cobalt|#2148A0|#8FA9F0
+--fw-red|#D2291C|#FF5B45
+--fw-emerald|#2D7A4C|#6FBF8A
+--fw-emerald-hi|#226239|#93D7AA
+--fw-amber|#A86A12|#E0A84A
+--fw-amber-hi|#84520B|#F0C27A
+--fw-rose|#D2291C|#FF5B45
+--fw-rose-hi|#A91F14|#FF8A78
+--fw-accent-tint|rgba(33, 72, 160, 0.10)|rgba(143, 169, 240, 0.14)
+--fw-emerald-tint|rgba(45, 122, 76, 0.12)|rgba(111, 191, 138, 0.14)
+--fw-amber-tint|rgba(168, 106, 18, 0.13)|rgba(224, 168, 74, 0.14)
+--fw-rose-tint|rgba(210, 41, 28, 0.10)|rgba(255, 91, 69, 0.14)
+--fw-subtle-hover|rgba(29, 35, 39, 0.06)|rgba(226, 231, 225, 0.07)
+--fw-shadow-float|0 24px 48px -20px rgba(20, 26, 30, 0.45), 0 2px 6px rgba(20, 26, 30, 0.12)|0 24px 48px -16px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3)
+--fw-dial-face|#F4F6F5|#252B2F`
+
+// Theme-independent tokens: type stacks, spacing and the radius hierarchy.
+const constTokens = `--fw-font-display|"Barlow Condensed", "Bahnschrift SemiCondensed", "Arial Narrow", sans-serif
+--fw-font-body|"Barlow", "Bahnschrift", "Segoe UI", system-ui, sans-serif
+--fw-font-code|"Cascadia Code", "JetBrains Mono", "SF Mono", ui-monospace, Consolas, monospace
+--fw-space-xs|0.375rem
+--fw-space-sm|0.625rem
+--fw-space-md|1rem
+--fw-space-lg|1.5rem
+--fw-space-xl|clamp(2.5rem, 6vw, 5rem)
+--fw-radius-sm|3px
+--fw-radius-md|4px
+--fw-radius-lg|4px`
+
+// siteThemeGlobals registers the reset, the day-dial :root tokens, the
+// night-dial [data-theme="dark"] overrides and the change-lamp keyframes.
 func siteThemeGlobals() []css.GlobalRule {
+	var day, night []css.VarDecl
+	for _, line := range strings.Split(themeTokens+"\n"+constTokens, "\n") {
+		f := strings.Split(line, "|")
+		day = append(day, css.VarDecl{Name: f[0], Value: f[1]})
+		if len(f) > 2 {
+			night = append(night, css.VarDecl{Name: f[0], Value: f[2]})
+		}
+	}
+	lamp := func(name string) css.GlobalRule {
+		return css.Keyframes(name,
+			css.KeyframeStop{Offset: "0%", Rules: []css.Rule{css.Opacity(1), css.Transform("scale(1.4)")}},
+			css.KeyframeStop{Offset: "100%", Rules: []css.Rule{css.Opacity(0.18), css.Transform("scale(1)")}},
+		)
+	}
 	return []css.GlobalRule{
-		css.Reset(
-			css.BoxSizing("border-box"),
-		),
-		css.RootVars(
-			css.VarDecl{Name: "--fw-bg", Value: "#0B1120"},
-			css.VarDecl{Name: "--fw-surface", Value: "#111827"},
-			css.VarDecl{Name: "--fw-surface-alt", Value: "#0F172A"},
-			css.VarDecl{Name: "--fw-surface-elev", Value: "#1E293B"},
-			css.VarDecl{Name: "--fw-surface-hover", Value: "#152036"},
-			css.VarDecl{Name: "--fw-code-bg", Value: "#070C18"},
-			css.VarDecl{Name: "--fw-code-fg", Value: "#E2E8F0"},
-			css.VarDecl{Name: "--fw-nav-bg", Value: "rgba(11, 17, 32, 0.86)"},
-			css.VarDecl{Name: "--fw-footer-bg", Value: "rgba(15, 23, 42, 0.78)"},
-			css.VarDecl{Name: "--fw-border", Value: "rgba(148, 163, 184, 0.18)"},
-			css.VarDecl{Name: "--fw-border-strong", Value: "rgba(0, 173, 216, 0.48)"},
-			css.VarDecl{Name: "--fw-fg", Value: "#F8FAFC"},
-			css.VarDecl{Name: "--fw-fg-soft", Value: "#CBD5E1"},
-			css.VarDecl{Name: "--fw-muted", Value: "#94A3B8"},
-			css.VarDecl{Name: "--fw-cyan", Value: "#00ADD8"},
-			css.VarDecl{Name: "--fw-cyan-hi", Value: "#38BDF8"},
-			css.VarDecl{Name: "--fw-cyan-ink", Value: "#04131C"},
-			css.VarDecl{Name: "--fw-cobalt", Value: "#3B82F6"},
-			css.VarDecl{Name: "--fw-emerald", Value: "#10B981"},
-			css.VarDecl{Name: "--fw-emerald-hi", Value: "#34D399"},
-			css.VarDecl{Name: "--fw-amber", Value: "#F59E0B"},
-			css.VarDecl{Name: "--fw-amber-hi", Value: "#FBBF24"},
-			css.VarDecl{Name: "--fw-rose", Value: "#F43F5E"},
-			css.VarDecl{Name: "--fw-rose-hi", Value: "#FB7185"},
-			css.VarDecl{Name: "--fw-shadow-card", Value: "0 12px 32px rgba(2, 6, 23, 0.32)"},
-			css.VarDecl{Name: "--fw-shadow-hero", Value: "0 20px 50px rgba(2, 6, 23, 0.55)"},
-			css.VarDecl{Name: "--fw-accent-tint", Value: "rgba(0, 173, 216, 0.14)"},
-			css.VarDecl{Name: "--fw-emerald-tint", Value: "rgba(16, 185, 129, 0.16)"},
-			css.VarDecl{Name: "--fw-amber-tint", Value: "rgba(245, 158, 11, 0.16)"},
-			css.VarDecl{Name: "--fw-rose-tint", Value: "rgba(244, 63, 94, 0.16)"},
-			css.VarDecl{Name: "--fw-subtle-hover", Value: "rgba(148, 163, 184, 0.11)"},
-			css.VarDecl{Name: "--fw-space-xs", Value: "0.35rem"},
-			css.VarDecl{Name: "--fw-space-sm", Value: "0.65rem"},
-			css.VarDecl{Name: "--fw-space-md", Value: "1rem"},
-			css.VarDecl{Name: "--fw-space-lg", Value: "1.5rem"},
-			css.VarDecl{Name: "--fw-radius-sm", Value: "8px"},
-			css.VarDecl{Name: "--fw-radius-md", Value: "12px"},
-			css.VarDecl{Name: "--fw-radius-lg", Value: "16px"},
-		),
-		css.Theme(`[data-theme="light"]`,
-			css.VarDecl{Name: "--fw-bg", Value: "#F8FAFC"},
-			css.VarDecl{Name: "--fw-surface", Value: "#FFFFFF"},
-			css.VarDecl{Name: "--fw-surface-alt", Value: "#F1F5F9"},
-			css.VarDecl{Name: "--fw-surface-elev", Value: "#E2E8F0"},
-			css.VarDecl{Name: "--fw-surface-hover", Value: "#EFF6FF"},
-			css.VarDecl{Name: "--fw-code-bg", Value: "#0F172A"},
-			css.VarDecl{Name: "--fw-code-fg", Value: "#E2E8F0"},
-			css.VarDecl{Name: "--fw-nav-bg", Value: "rgba(248, 250, 252, 0.90)"},
-			css.VarDecl{Name: "--fw-footer-bg", Value: "rgba(241, 245, 249, 0.92)"},
-			css.VarDecl{Name: "--fw-border", Value: "rgba(15, 23, 42, 0.14)"},
-			css.VarDecl{Name: "--fw-border-strong", Value: "rgba(2, 132, 199, 0.48)"},
-			css.VarDecl{Name: "--fw-fg", Value: "#0F172A"},
-			css.VarDecl{Name: "--fw-fg-soft", Value: "#334155"},
-			css.VarDecl{Name: "--fw-muted", Value: "#475569"},
-			css.VarDecl{Name: "--fw-cyan", Value: "#0284C7"},
-			css.VarDecl{Name: "--fw-cyan-hi", Value: "#0369A1"},
-			css.VarDecl{Name: "--fw-cyan-ink", Value: "#FFFFFF"},
-			css.VarDecl{Name: "--fw-cobalt", Value: "#2563EB"},
-			css.VarDecl{Name: "--fw-emerald", Value: "#059669"},
-			css.VarDecl{Name: "--fw-emerald-hi", Value: "#047857"},
-			css.VarDecl{Name: "--fw-amber", Value: "#D97706"},
-			css.VarDecl{Name: "--fw-amber-hi", Value: "#B45309"},
-			css.VarDecl{Name: "--fw-rose", Value: "#E11D48"},
-			css.VarDecl{Name: "--fw-rose-hi", Value: "#BE123C"},
-			css.VarDecl{Name: "--fw-shadow-card", Value: "0 10px 28px rgba(15, 23, 42, 0.08)"},
-			css.VarDecl{Name: "--fw-shadow-hero", Value: "0 18px 42px rgba(15, 23, 42, 0.12)"},
-			css.VarDecl{Name: "--fw-accent-tint", Value: "rgba(2, 132, 199, 0.11)"},
-			css.VarDecl{Name: "--fw-emerald-tint", Value: "rgba(5, 150, 105, 0.12)"},
-			css.VarDecl{Name: "--fw-amber-tint", Value: "rgba(217, 119, 6, 0.13)"},
-			css.VarDecl{Name: "--fw-rose-tint", Value: "rgba(225, 29, 72, 0.12)"},
-			css.VarDecl{Name: "--fw-subtle-hover", Value: "rgba(15, 23, 42, 0.06)"},
-		),
+		css.Reset(css.BoxSizing("border-box")),
+		css.RootVars(day...),
+		css.Theme(`[data-theme="dark"]`, night...),
+		// Two identical keyframes: alternating the name restarts the animation
+		// on every change without remounting the element.
+		lamp("fw-lamp-a"),
+		lamp("fw-lamp-b"),
 	}
 }
 
-// Reusable WAAPI motion presets shared across the hero and all 10 live demos.
+// decl compiles a compact declaration list ("prop: value; prop: value") into
+// typed css rules. Every declaration still passes css.RawDecl's validation,
+// so the output is the same layered, content-hashed, Strict-CSP class as a
+// hand-written css.Style call, at a fraction of the WebAssembly code size.
+func decl(decls string) []css.Rule {
+	parts := strings.Split(decls, ";")
+	out := make([]css.Rule, 0, len(parts))
+	for _, d := range parts {
+		if i := strings.IndexByte(d, ':'); i > 0 {
+			if p, v := strings.TrimSpace(d[:i]), strings.TrimSpace(d[i+1:]); p != "" && v != "" {
+				out = append(out, css.RawDecl(p, v))
+			}
+		}
+	}
+	return out
+}
+
+// sx builds a style sheet from a declaration list plus optional typed rules
+// (variants such as css.Hover, css.Media, css.AttrSel or other sheets).
+func sx(decls string, extra ...css.Rule) css.Sheet {
+	return css.Style(append(decl(decls), extra...)...)
+}
+
+func hover(d string) css.Rule            { return css.Hover(decl(d)...) }
+func narrow(d string) css.Rule           { return css.Media("(max-width: 900px)", decl(d)...) }
+func attr(sel string, d string) css.Rule { return css.AttrSel(sel, decl(d)...) }
+
+// Motion presets. Every transition answers a user action; the site has exactly
+// one unprompted motion (the hero needle sweep on load).
 var (
-	siteBannerTrans = anim.Transition{
-		Enter: []anim.Keyframe{
-			{"opacity": "0", "transform": "translateY(-6px) scale(0.99)"},
-			{"opacity": "1", "transform": "translateY(0px) scale(1)"},
-		},
-		Exit: []anim.Keyframe{
-			{"opacity": "1", "transform": "translateY(0px) scale(1)"},
-			{"opacity": "0", "transform": "translateY(-6px) scale(0.99)"},
-		},
-		Duration: 200 * time.Millisecond,
-		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
-	}
-
-	sitePillTrans = anim.Transition{
-		Enter: []anim.Keyframe{
-			{"opacity": "0", "transform": "translateY(4px) scale(0.94)"},
-			{"opacity": "1", "transform": "translateY(0px) scale(1)"},
-		},
-		Exit: []anim.Keyframe{
-			{"opacity": "1", "transform": "translateY(0px) scale(1)"},
-			{"opacity": "0", "transform": "translateY(4px) scale(0.94)"},
-		},
-		Duration: 180 * time.Millisecond,
-		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
-	}
-
-	siteDrawerTrans = anim.Transition{
-		Enter: []anim.Keyframe{
-			{"opacity": "0", "transform": "translateX(28px)"},
-			{"opacity": "1", "transform": "translateX(0px)"},
-		},
-		Exit: []anim.Keyframe{
-			{"opacity": "1", "transform": "translateX(0px)"},
-			{"opacity": "0", "transform": "translateX(28px)"},
-		},
-		Duration: 220 * time.Millisecond,
-		Easing:   "cubic-bezier(0.2, 0, 0, 1)",
-	}
-
-	siteFlipOpts = anim.FLIPOpts{
-		Duration:  240 * time.Millisecond,
-		Easing:    "cubic-bezier(0.2, 0, 0, 1)",
-		PopLayout: true,
-	}
+	siteBannerTrans = anim.Slide(anim.SlideDown, anim.WithDistance(6), anim.WithDuration(180*time.Millisecond))
+	sitePillTrans   = anim.Scale(anim.WithDuration(160 * time.Millisecond))
+	siteDrawerTrans = anim.Slide(anim.SlideLeft, anim.WithDistance(28), anim.WithDuration(220*time.Millisecond))
+	siteFadeTrans   = anim.Fade(anim.WithDuration(160 * time.Millisecond))
+	siteFlipOpts    = anim.FLIPOpts{Duration: 240 * time.Millisecond, Easing: "cubic-bezier(0.2, 0, 0, 1)", PopLayout: true}
 )
 
+// focusRing is the one keyboard focus treatment: a blued-steel ring offset
+// from the control so it reads on any fill. Written with the typed API.
+var focusRing = css.FocusVisible(css.Outline("2px solid var(--fw-blue)"), css.RawDecl("outline-offset", "2px"))
+
 var (
-	// Shell & Navigation
-	shellWrapStyle = css.Style(
-		css.MinHeightScreen(),
-		css.Bg(tokBg),
-		css.Color(tokFg),
-		css.FontSans(),
-		css.DisplayFlex(),
-		css.FlexCol(),
-		css.Transition("background-color 200ms ease, color 200ms ease"),
-	)
+	tNum  = sx("font-family: var(--fw-font-display); font-variant-numeric: tabular-nums; letter-spacing: 0.01em")
+	tCode = sx("font-family: var(--fw-font-code); font-size: 0.8125rem")
 
-	navbarStyle = css.Style(
-		css.Position("sticky"),
-		css.Top(css.Zero),
-		css.ZIndex(40),
-		css.Bg(tokNavBg),
-		css.RawDecl("backdrop-filter", "blur(14px)"),
-		css.RawDecl("-webkit-backdrop-filter", "blur(14px)"),
-		css.RawDecl("border-bottom", "1px solid "+tokBorder),
-	)
+	shellWrapStyle = sx("min-height: 100vh; background: var(--fw-bg); color: var(--fw-fg); font-family: var(--fw-font-body); line-height: 1.55; display: flex; flex-direction: column; transition: background-color 240ms ease, color 240ms ease")
+	pageColumn     = sx("width: 100%; max-width: 1280px; margin-inline: auto; padding-inline: clamp(1rem, 4vw, 2.5rem)")
+	navLinksStyle  = sx("display: flex; align-items: center; gap: 0.25rem; margin-inline-start: auto", narrow("order: 3; width: 100%; margin-inline-start: -0.7rem; overflow-x: auto; padding-bottom: 0.4rem"))
+	themeSlotStyle = sx("margin-inline-start: 0.5rem", narrow("margin-inline-start: auto"))
+	navLinkStyle   = sx("padding: 0.4rem 0.7rem; color: var(--fw-fg-soft); text-decoration: none; font-size: 0.9375rem; font-weight: 500; border-radius: 3px",
+		hover("color: var(--fw-fg); background: var(--fw-subtle-hover)"),
+		attr(`[aria-current="page"]`, "color: var(--fw-fg); box-shadow: inset 0 -2px 0 var(--fw-red)"), focusRing)
+	iconBtnStyle = sx("display: inline-flex; align-items: center; gap: 0.45rem; height: 34px; padding-inline: 0.7rem; background: transparent; color: var(--fw-fg-soft); border: 1px solid var(--fw-border); border-radius: 3px; font-size: 0.875rem; font-weight: 500; cursor: pointer",
+		hover("border-color: var(--fw-border-strong); color: var(--fw-fg)"), focusRing)
 
-	navInnerStyle = css.Style(
-		css.MaxWidth(css.Px(1240)),
-		css.MarginAuto(),
-		css.PaddingX(css.Var("--fw-space-lg")),
-		css.PaddingY(css.Rem(0.8)),
-		css.DisplayFlex(),
-		css.ItemsCenter(),
-		css.JustifyBetween(),
-		css.FlexWrap(),
-		css.Gap(css.Var("--fw-space-sm")),
-	)
-
-	brandLinkStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.Gap(css.Var("--fw-space-sm")),
-		css.Color(tokFg),
-		css.TextDecoration("none"),
-		css.FontBold(),
-		css.FontSizeLG(),
-		css.RawDecl("letter-spacing", "-0.02em"),
-	)
-
-	brandLogoStyle = css.Style(
-		css.Width(css.Px(32)),
-		css.Height(css.Px(32)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.RawDecl("object-fit", "contain"),
-	)
-
-	versionBadgeStyle = css.Style(
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.FontSemibold(),
-		css.PaddingX(css.Rem(0.45)),
-		css.PaddingY(css.Rem(0.15)),
-		css.RadiusFull(),
-		css.Bg(tokAccentTint),
-		css.Color(tokCyanHi),
-		css.Border("1px solid "+tokBorderStrong),
-	)
-
-	navLinksStyle = css.Style(
-		css.DisplayFlex(),
-		css.ItemsCenter(),
-		css.FlexWrap(),
-		css.Gap(css.Var("--fw-space-xs")),
-	)
-
-	navLinkStyle = css.Style(
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.42)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Color(tokMuted),
-		css.TextDecoration("none"),
-		css.FontSizeSM(),
-		css.FontMedium(),
-		css.TransitionAll(),
-		css.Hover(css.Color(tokFg), css.Bg(tokSubtleHover)),
-	)
-
-	navExternalStyle = css.Style(
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.42)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Color(tokFgSoft),
-		css.TextDecoration("none"),
-		css.FontSizeSM(),
-		css.FontMedium(),
-		css.Border("1px solid "+tokBorder),
-		css.Bg(tokSurface),
-		css.TransitionAll(),
-		css.Hover(css.BorderColor(tokBorderStrong), css.Color(tokFg)),
-	)
-
-	themeToggleBtnStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.Gap(css.Var("--fw-space-xs")),
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.42)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Bg(tokAccentTint),
-		css.Color(tokCyanHi),
-		css.Border("1px solid "+tokBorderStrong),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.FontSemibold(),
-		css.CursorPointer(),
-		css.TransitionAll(),
-		css.Hover(css.Bg(tokCyan), css.Color(tokCyanInk)),
-	)
-
-	mainWrapStyle = css.Style(
-		css.Flex1(),
-		css.WidthFull(),
-		css.MaxWidth(css.Px(1240)),
-		css.MarginAuto(),
-		css.PaddingX(css.Var("--fw-space-lg")),
-		css.PaddingY(css.Rem(2)),
-		css.Media("(max-width: 680px)", css.PaddingX(css.Var("--fw-space-md")), css.PaddingY(css.Rem(1.25))),
-	)
-
-	footerStyle = css.Style(
-		css.RawDecl("border-top", "1px solid "+tokBorder),
-		css.Bg(tokFooterBg),
-		css.PaddingY(css.Var("--fw-space-lg")),
-		css.PaddingX(css.Var("--fw-space-lg")),
-		css.MarginY(css.Zero),
-	)
-
-	footerInnerStyle = css.Style(
-		css.MaxWidth(css.Px(1240)),
-		css.MarginAuto(),
-		css.DisplayFlex(),
-		css.ItemsCenter(),
-		css.JustifyBetween(),
-		css.FlexWrap(),
-		css.Gap(css.Var("--fw-space-md")),
-		css.FontSizeSM(),
-		css.Color(tokMuted),
-	)
-
-	// Typography & Surfaces
-	eyebrowStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.Gap(css.Var("--fw-space-xs")),
-		css.PaddingX(css.Rem(0.75)),
-		css.PaddingY(css.Rem(0.3)),
-		css.RadiusFull(),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.FontSemibold(),
-		css.Bg(tokAccentTint),
-		css.Color(tokCyanHi),
-		css.Border("1px solid "+tokBorderStrong),
-	)
-
-	heroTitleStyle = css.Style(
-		css.FontSize(css.Rem(3.15)),
-		css.FontBold(),
-		css.LineHeight("1.08"),
-		css.RawDecl("letter-spacing", "-0.035em"),
-		css.Color(tokFg),
-		css.Margin(css.Zero),
-		css.Media("(max-width: 760px)", css.FontSize(css.Rem(2.15))),
-	)
-
-	sectionTitleStyle = css.Style(
-		css.FontSize(css.Rem(1.75)),
-		css.FontBold(),
-		css.RawDecl("letter-spacing", "-0.025em"),
-		css.Color(tokFg),
-		css.Margin(css.Zero),
-	)
-
-	subTitleStyle = css.Style(
-		css.FontSizeBase(),
-		css.LineHeight("1.6"),
-		css.Color(tokMuted),
-		css.Margin(css.Zero),
-	)
-
-	cardStyle = css.Style(
-		css.Bg(tokSurface),
-		css.Border("1px solid "+tokBorder),
-		css.Radius(css.Var("--fw-radius-lg")),
-		css.Padding(css.Rem(1.35)),
-		css.Shadow(tokShadowCard),
-	)
-
-	interactiveCardStyle = css.Style(
-		cardStyle,
-		css.TransitionAll(),
-		css.CursorPointer(),
-		css.TextDecoration("none"),
-		css.Color(tokFg),
-		css.Hover(
-			css.BorderColor(tokBorderStrong),
-			css.Bg(tokSurfaceHover),
-			css.Transform("translateY(-2px)"),
-		),
-	)
-
-	surfacePanelStyle = css.Style(
-		css.Bg(tokSurfaceAlt),
-		css.Border("1px solid "+tokBorder),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Padding(css.Rem(1.15)),
-	)
-
-	// Shared Reactive Spring Meter Bar
-	meterTrackStyle = css.Style(
-		css.WidthFull(),
-		css.Height(css.Px(10)),
-		css.Bg(tokBg),
-		css.Border("1px solid "+tokBorder),
-		css.RadiusFull(),
-		css.Overflow("hidden"),
-	)
-
-	meterFillBaseStyle = css.Style(
-		css.HeightFull(),
-		css.RawDecl("background", "linear-gradient(90deg, var(--fw-cyan), var(--fw-emerald))"),
-		css.RadiusFull(),
-	)
-
-	// Shared Presence Banners
-	bannerInfoStyle = css.Style(
-		css.Padding(css.Rem(0.75)),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Bg(tokAccentTint),
-		css.Color(tokCyanHi),
-		css.Border("1px solid "+tokBorderStrong),
-		css.FontSizeXS(),
-		css.FontMono(),
-	)
-
-	bannerEmeraldStyle = css.Style(
-		css.Padding(css.Rem(0.75)),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Bg(tokEmeraldTint),
-		css.Color(tokEmeraldHi),
-		css.Border("1px solid "+tokEmerald),
-		css.FontSizeXS(),
-		css.FontMono(),
-	)
-
-	bannerAmberStyle = css.Style(
-		css.Padding(css.Rem(0.75)),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Bg(tokAmberTint),
-		css.Color(tokAmberHi),
-		css.Border("1px solid "+tokAmber),
-		css.FontSizeXS(),
-		css.FontMono(),
-	)
-
-	bannerRoseStyle = css.Style(
-		css.Padding(css.Rem(0.75)),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Bg(tokRoseTint),
-		css.Color(tokRoseHi),
-		css.Border("1px solid "+tokRose),
-		css.FontSizeXS(),
-		css.FontMono(),
-	)
-
-	// Buttons
-	btnPrimaryStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.JustifyCenter(),
-		css.Gap(css.Var("--fw-space-xs")),
-		css.PaddingX(css.Rem(1.15)),
-		css.PaddingY(css.Var("--fw-space-sm")),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Bg(tokCyan),
-		css.Color(tokCyanInk),
-		css.Border("1px solid "+tokCyanHi),
-		css.FontSizeSM(),
-		css.FontBold(),
-		css.TextDecoration("none"),
-		css.CursorPointer(),
-		css.TransitionAll(),
-		css.Hover(css.Bg(tokCyanHi), css.Shadow("0 0 24px rgba(0, 173, 216, 0.32)")),
-		css.Disabled(css.Opacity(0.55), css.CursorNotAllowed()),
-	)
-
-	btnSecondaryStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.JustifyCenter(),
-		css.Gap(css.Var("--fw-space-xs")),
-		css.PaddingX(css.Rem(1.05)),
-		css.PaddingY(css.Rem(0.62)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Bg(tokSurfaceElev),
-		css.Color(tokFg),
-		css.Border("1px solid "+tokBorder),
-		css.FontSizeSM(),
-		css.FontSemibold(),
-		css.TextDecoration("none"),
-		css.CursorPointer(),
-		css.TransitionAll(),
-		css.Hover(css.Bg(tokSurfaceHover), css.BorderColor(tokBorderStrong)),
-		css.Disabled(css.Opacity(0.55), css.CursorNotAllowed()),
-	)
-
-	btnSmallStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.JustifyCenter(),
-		css.Gap(css.Var("--fw-space-xs")),
-		css.PaddingX(css.Rem(0.72)),
-		css.PaddingY(css.Rem(0.42)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Bg(tokSurfaceElev),
-		css.Color(tokFgSoft),
-		css.Border("1px solid "+tokBorder),
-		css.FontSizeXS(),
-		css.FontSemibold(),
-		css.CursorPointer(),
-		css.TransitionAll(),
-		css.Hover(css.Bg(tokSurfaceHover), css.Color(tokFg), css.BorderColor(tokBorderStrong)),
-		css.Disabled(css.Opacity(0.5), css.CursorNotAllowed()),
-	)
-
-	btnDangerStyle = css.Style(
-		btnSmallStyle,
-		css.Bg(tokRoseTint),
-		css.Color(tokRoseHi),
-		css.Border("1px solid "+tokRose),
-		css.Hover(css.Bg(tokRose), css.Color("#FFFFFF")),
-	)
-
-	btnEmeraldStyle = css.Style(
-		btnSmallStyle,
-		css.Bg(tokEmeraldTint),
-		css.Color(tokEmeraldHi),
-		css.Border("1px solid "+tokEmerald),
-		css.Hover(css.Bg(tokEmerald), css.Color("#FFFFFF")),
-	)
-
-	// Chips & Badges
-	chipStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.PaddingX(css.Rem(0.55)),
-		css.PaddingY(css.Rem(0.2)),
-		css.Radius(css.Px(6)),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.Bg(tokSurfaceElev),
-		css.Color(tokCyanHi),
-		css.Border("1px solid "+tokBorder),
-	)
-
-	badgeEmeraldStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.PaddingX(css.Rem(0.6)),
-		css.PaddingY(css.Rem(0.22)),
-		css.RadiusFull(),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.FontSemibold(),
-		css.Bg(tokEmeraldTint),
-		css.Color(tokEmeraldHi),
-		css.Border("1px solid "+tokEmerald),
-	)
-
-	badgeAmberStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.PaddingX(css.Rem(0.6)),
-		css.PaddingY(css.Rem(0.22)),
-		css.RadiusFull(),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.FontSemibold(),
-		css.Bg(tokAmberTint),
-		css.Color(tokAmberHi),
-		css.Border("1px solid "+tokAmber),
-	)
-
-	badgeRoseStyle = css.Style(
-		css.DisplayInlineFlex(),
-		css.ItemsCenter(),
-		css.PaddingX(css.Rem(0.6)),
-		css.PaddingY(css.Rem(0.22)),
-		css.RadiusFull(),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.FontSemibold(),
-		css.Bg(tokRoseTint),
-		css.Color(tokRoseHi),
-		css.Border("1px solid "+tokRose),
-	)
-
-	// Grids & Flex Helpers
-	heroGridStyle = css.Style(
+	// Spec-sheet section: margin column for the title, body column for content.
+	specSectionStyle = css.Style(
 		css.DisplayGrid(),
-		css.RawDecl("grid-template-columns", "minmax(0, 1.25fr) minmax(0, 0.9fr)"),
-		css.Gap(css.Rem(2)),
-		css.ItemsCenter(),
-		css.Media("(max-width: 960px)", css.GridCols(1)),
+		css.GridColsTracks(css.MinMax(css.PxTrack(0), css.Fr(3)), css.MinMax(css.PxTrack(0), css.Fr(9))),
+		sx("gap: 1rem clamp(1.5rem, 4vw, 3rem); padding-top: 1.25rem; border-top: 1px solid var(--fw-fg)"),
+		css.Media("(max-width: 900px)", css.GridCols(1)),
 	)
+	specTitleStyle = sx("margin: 0; font-family: var(--fw-font-display); font-weight: 600; font-size: 1.5rem; line-height: 1.1")
+	specNoteStyle  = sx("margin: 0; padding-top: 0.5rem; font-size: 0.875rem; color: var(--fw-muted); max-width: 34ch")
+	pageTitleStyle = sx("margin: 0; font-family: var(--fw-font-display); font-weight: 600; font-size: clamp(2.25rem, 5vw, 3.5rem); line-height: 1.02; letter-spacing: -0.01em; max-width: 22ch")
+	leadStyle      = sx("margin: 0; font-size: 1.125rem; line-height: 1.55; color: var(--fw-fg-soft); max-width: 62ch")
+	proseStyle     = sx("margin: 0; font-size: 0.9375rem; color: var(--fw-fg-soft); max-width: 64ch")
+	mutedStyle     = sx("margin: 0; font-size: 0.875rem; color: var(--fw-muted)")
+	softStyle      = sx("font-size: 0.875rem; color: var(--fw-fg-soft)")
+	textLinkStyle  = sx("color: var(--fw-fg); text-decoration-line: underline; text-decoration-color: var(--fw-steel); text-underline-offset: 0.22em; text-decoration-thickness: 1px; border-radius: 2px",
+		hover("color: var(--fw-blue); text-decoration-color: var(--fw-blue)"), focusRing)
+	codeNameStyle = sx("font-family: var(--fw-font-code); font-size: 0.8125rem")
 
-	kpiGridStyle = css.Style(
-		css.DisplayGrid(),
-		css.GridCols(5),
-		css.Gap(css.Rem(0.85)),
-		css.Media("(max-width: 960px)", css.GridCols(2)),
-	)
+	// Plates: flat steel panels with a hairline edge and no shadow.
+	surfacePanelStyle = sx("background: var(--fw-surface); border: 1px solid var(--fw-border); border-radius: 4px; padding: 1rem")
 
-	grid3Style = css.Style(
-		css.DisplayGrid(),
-		css.GridCols(3),
-		css.Gap(css.Var("--fw-space-md")),
-		css.Media("(max-width: 920px)", css.GridCols(2)),
-		css.Media("(max-width: 640px)", css.GridCols(1)),
-	)
+	// Shared spring meter: a gauge track with graduations every 10%.
+	meterTrackStyle    = sx("width: 100%; height: 10px; background-color: var(--fw-surface-alt); background-image: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), var(--fw-steel) calc(10% - 1px) 10%); border: 1px solid var(--fw-border); border-radius: 1px; overflow: hidden")
+	meterFillBaseStyle = sx("height: 100%; background: var(--fw-fg); box-shadow: inset -2px 0 0 var(--fw-red)")
 
-	grid2Style = css.Style(
-		css.DisplayGrid(),
-		css.GridCols(2),
-		css.Gap(css.Var("--fw-space-md")),
-		css.Media("(max-width: 780px)", css.GridCols(1)),
-	)
+	// Presence banners: a left index mark carries the status colour.
+	bannerBase         = "padding: 0.6rem 0.8rem; background: var(--fw-surface); border: 1px solid var(--fw-border); border-radius: 3px; font-size: 0.875rem; color: var(--fw-fg); border-inline-start: 4px solid "
+	bannerInfoStyle    = sx(bannerBase + "var(--fw-blue)")
+	bannerEmeraldStyle = sx(bannerBase + "var(--fw-emerald)")
+	bannerAmberStyle   = sx(bannerBase + "var(--fw-amber)")
+	bannerRoseStyle    = sx(bannerBase + "var(--fw-red)")
 
-	playgroundLayoutStyle = css.Style(
-		css.DisplayGrid(),
-		css.RawDecl("grid-template-columns", "280px minmax(0, 1fr)"),
-		css.Gap(css.Rem(1.25)),
-		css.ItemsStart(),
-		css.Media("(max-width: 960px)", css.GridCols(1)),
-	)
+	// Buttons: machined switches with a 3px chamfer. Primary is an inverted
+	// graphite switch; red is never spent on a primary action.
+	btnBase         = "display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; border-radius: 3px; font-family: var(--fw-font-body); font-weight: 500; line-height: 1.2; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; "
+	btnDisabled     = css.Disabled(css.Opacity(0.45), css.CursorNotAllowed())
+	btnPrimaryStyle = sx(btnBase+"padding: 0.62rem 1.1rem; font-size: 0.9375rem; background: var(--fw-cyan); color: var(--fw-cyan-ink); border: 1px solid var(--fw-cyan)",
+		hover("background: var(--fw-blue); border-color: var(--fw-blue)"), btnDisabled, focusRing)
+	btnSecondaryStyle = sx(btnBase+"padding: 0.62rem 1.05rem; font-size: 0.9375rem; background: transparent; color: var(--fw-fg); border: 1px solid var(--fw-border-strong)",
+		hover("background: var(--fw-subtle-hover); border-color: var(--fw-fg)"), btnDisabled, focusRing)
+	btnSmallStyle = sx(btnBase+"padding: 0.38rem 0.65rem; font-size: 0.8125rem; background: var(--fw-surface-elev); color: var(--fw-fg); border: 1px solid var(--fw-border)",
+		hover("border-color: var(--fw-border-strong); background: var(--fw-surface)"), btnDisabled, focusRing)
+	btnDangerStyle  = sx("color: var(--fw-red)", btnSmallStyle, hover("background: var(--fw-rose-tint); border-color: var(--fw-red)"))
+	btnEmeraldStyle = sx("color: var(--fw-emerald-hi)", btnSmallStyle, hover("background: var(--fw-emerald-tint); border-color: var(--fw-emerald)"))
+	pressedStyle    = attr(`[aria-pressed="true"]`, "background: var(--fw-fg); color: var(--fw-bg); border-color: var(--fw-fg)")
+	toggleBtnStyle  = sx("", btnSmallStyle, pressedStyle)
 
-	colStackStyle = css.Style(
-		css.DisplayFlex(),
-		css.FlexCol(),
-		css.Gap(css.Var("--fw-space-md")),
-	)
+	// Chips name code (package or API identifiers), so they use the code face.
+	chipStyle         = sx("display: inline-flex; align-items: center; padding: 0.08rem 0.4rem; border-radius: 2px; font-family: var(--fw-font-code); font-size: 0.75rem; background: var(--fw-surface-alt); color: var(--fw-fg-soft); border: 1px solid var(--fw-border)")
+	badgeBase         = "display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.1rem 0.5rem; border-radius: 2px; font-family: var(--fw-font-display); font-variant-numeric: tabular-nums; font-size: 0.875rem; font-weight: 500; "
+	badgeEmeraldStyle = sx(badgeBase + "background: var(--fw-emerald-tint); color: var(--fw-emerald-hi)")
+	badgeAmberStyle   = sx(badgeBase + "background: var(--fw-amber-tint); color: var(--fw-amber-hi)")
+	badgeRoseStyle    = sx(badgeBase + "background: var(--fw-rose-tint); color: var(--fw-rose-hi)")
 
-	colTightStyle = css.Style(
-		css.DisplayFlex(),
-		css.FlexCol(),
-		css.Gap(css.Var("--fw-space-xs")),
-	)
+	// Layout helpers shared with the demos.
+	grid3Style      = css.Style(css.DisplayGrid(), css.GridColsTracks(css.RepeatAutoFill(css.PxTrack(220), css.Fr(1))), css.Gap(css.Var("--fw-space-md")))
+	grid2Style      = sx("display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--fw-space-md)", css.Media("(max-width: 780px)", css.GridCols(1)))
+	colStackStyle   = sx("display: flex; flex-direction: column; gap: var(--fw-space-md)")
+	colTightStyle   = sx("display: flex; flex-direction: column; gap: var(--fw-space-xs)")
+	rowWrapStyle    = sx("display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-sm)")
+	rowBetweenStyle = sx("justify-content: space-between", rowWrapStyle)
 
-	rowWrapStyle = css.Style(
-		css.DisplayFlex(),
-		css.FlexWrap(),
-		css.ItemsCenter(),
-		css.Gap(css.Var("--fw-space-sm")),
-	)
+	// Inputs: recessed steel wells.
+	inputDarkStyle = sx("width: 100%; padding: 0.5rem 0.7rem; border-radius: 3px; background: var(--fw-surface-elev); color: var(--fw-fg); border: 1px solid var(--fw-border-strong); font-family: var(--fw-font-body); font-size: 0.9375rem; outline: none",
+		css.Focus(decl("border-color: var(--fw-blue); box-shadow: 0 0 0 3px var(--fw-accent-tint)")...),
+		attr(`[aria-invalid="true"]`, "border-color: var(--fw-red)"))
 
-	rowBetweenStyle = css.Style(
-		css.DisplayFlex(),
-		css.FlexWrap(),
-		css.ItemsCenter(),
-		css.JustifyBetween(),
-		css.Gap(css.Var("--fw-space-sm")),
-	)
-
-	// Inputs & Code
-	inputDarkStyle = css.Style(
-		css.WidthFull(),
-		css.PaddingX(css.Rem(0.8)),
-		css.PaddingY(css.Rem(0.55)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Bg(tokBg),
-		css.Color(tokFg),
-		css.Border("1px solid "+tokBorder),
-		css.FontSizeSM(),
-		css.Outline("none"),
-		css.Focus(css.BorderColor(tokCyan), css.Shadow("0 0 0 2px rgba(0, 173, 216, 0.22)")),
-	)
-
-	codeBlockStyle = css.Style(
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.LineHeight("1.65"),
-		css.Padding(css.Rem(1.15)),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Bg(tokCodeBg),
-		css.Color(tokCodeFg),
-		css.Border("1px solid "+tokBorder),
-		css.RawDecl("overflow-x", "auto"),
-		css.Margin(css.Zero),
-	)
-
-	installPillStyle = css.Style(
-		css.DisplayFlex(),
-		css.ItemsCenter(),
-		css.JustifyBetween(),
-		css.Gap(css.Var("--fw-space-sm")),
-		css.PaddingX(css.Rem(0.85)),
-		css.PaddingY(css.Rem(0.55)),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Bg(tokCodeBg),
-		css.Border("1px solid "+tokBorder),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.Color(tokCodeFg),
-	)
-
-	// Tables
-	tableWrapStyle = css.Style(
-		css.Bg(tokSurfaceAlt),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Border("1px solid "+tokBorder),
-		css.Overflow("auto"),
-	)
-
-	tableStyle = css.Style(
-		css.WidthFull(),
-		css.FontMono(),
-		css.FontSizeXS(),
-		css.RawDecl("border-collapse", "collapse"),
-	)
-
-	thStyle = css.Style(
-		css.Bg(tokSurface),
-		css.Color(tokMuted),
-		css.TextAlign("left"),
-		css.PaddingX(css.Rem(0.8)),
-		css.PaddingY(css.Rem(0.6)),
-		css.FontSemibold(),
-		css.RawDecl("border-bottom", "1px solid "+tokBorder),
-		css.WhiteSpace("nowrap"),
-	)
-
-	tdStyle = css.Style(
-		css.PaddingX(css.Rem(0.8)),
-		css.PaddingY(css.Rem(0.55)),
-		css.RawDecl("border-bottom", "1px solid "+tokBorder),
-		css.RawDecl("font-variant-numeric", "tabular-nums"),
-		css.WhiteSpace("nowrap"),
-	)
-
-	// Mascot Frame
-	mascotCardStyle = css.Style(
-		css.RawDecl("background", "linear-gradient(155deg, var(--fw-accent-tint), var(--fw-surface) 52%, var(--fw-surface-alt))"),
-		css.Border("1px solid "+tokBorderStrong),
-		css.Radius(css.Var("--fw-radius-lg")),
-		css.Padding(css.Rem(1.15)),
-		css.Shadow(tokShadowHero),
-		css.DisplayFlex(),
-		css.FlexCol(),
-		css.Gap(css.Var("--fw-space-md")),
-	)
-
-	mascotImgStyle = css.Style(
-		css.WidthFull(),
-		css.Radius(css.Var("--fw-radius-md")),
-		css.Border("1px solid "+tokBorder),
-		css.DisplayBlock(),
-		css.RawDecl("aspect-ratio", "16 / 10"),
-		css.RawDecl("object-fit", "cover"),
-	)
-
-	// Sidebar Items
-	sidebarCardStyle = css.Style(
-		css.Bg(tokSurface),
-		css.Border("1px solid "+tokBorder),
-		css.Radius(css.Var("--fw-radius-lg")),
-		css.Padding(css.Rem(0.75)),
-		css.DisplayFlex(),
-		css.FlexCol(),
-		css.Gap(css.Var("--fw-space-xs")),
-	)
-
-	sidebarItemStyle = css.Style(
-		css.DisplayFlex(),
-		css.ItemsCenter(),
-		css.Gap(css.Var("--fw-space-sm")),
-		css.PaddingX(css.Rem(0.7)),
-		css.PaddingY(css.Rem(0.55)),
-		css.Radius(css.Var("--fw-radius-sm")),
-		css.Color(tokFgSoft),
-		css.TextDecoration("none"),
-		css.FontSizeSM(),
-		css.FontMedium(),
-		css.Border("1px solid transparent"),
-		css.TransitionAll(),
-		css.Hover(css.Bg(tokSubtleHover), css.Color(tokFg)),
-	)
+	// Inspection-report tables: ruled, no zebra, tabular figures.
+	tableWrapStyle = sx("overflow-x: auto; border-top: 1px solid var(--fw-fg)")
+	tableStyle     = sx("width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums")
+	thStyle        = sx("text-align: start; padding: 0.55rem 0.6rem; font-weight: 600; color: var(--fw-muted); font-size: 0.8125rem; border-bottom: 1px solid var(--fw-border-strong); white-space: nowrap")
+	tdStyle        = sx("padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--fw-border); vertical-align: top")
 )

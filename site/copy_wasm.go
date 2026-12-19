@@ -38,3 +38,24 @@ func querySelectorCount(selector string) int {
 	}
 	return list.Get("length").Int()
 }
+
+// syncDocumentTheme mirrors the effective theme onto <html data-theme> (so the
+// page background, scrollbars and portal layers match) and onto the
+// theme-color meta tag used by mobile browser chrome.
+func syncDocumentTheme(theme string) {
+	defer func() { _ = recover() }()
+	doc := js.Global().Get("document")
+	if doc.IsUndefined() || doc.IsNull() {
+		return
+	}
+	doc.Get("documentElement").Call("setAttribute", "data-theme", theme)
+	meta := doc.Call("querySelector", `meta[name="theme-color"]`)
+	if meta.IsNull() || meta.IsUndefined() {
+		return
+	}
+	color := "#E8ECEA"
+	if theme == "dark" {
+		color = "#1F2427"
+	}
+	meta.Call("setAttribute", "content", color)
+}

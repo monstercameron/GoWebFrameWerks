@@ -1,25 +1,42 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GoWebFrameWerks · Pure-Go WebAssembly Framework</title>
-  <meta name="description" content="Pure-Go WebAssembly web framework with zero VDOM, 7-layer typed CSS, streaming SSR, zero-codegen RPC, multi-core Web Workers, and zero external dependencies.">
+  <title>GoWebFrameWerks 1.3.0 – web apps in pure Go</title>
+  <meta name="description" content="GoWebFrameWerks 1.3.0: a pure-Go WebAssembly web framework. Signals write straight to the DOM nodes that read them, with no virtual DOM, typed CSS, streaming SSR, typed RPC, Web Workers and zero external dependencies.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="GoWebFrameWerks — Pure-Go WebAssembly. Zero VDOM. Full-Stack Speed.">
-  <meta property="og:description" content="Interactive 10-example live playground, real headless Chromium benchmarks, and architecture overview built 100% in GoWebFrameWerks.">
+  <meta property="og:title" content="GoWebFrameWerks 1.3.0 – web apps in pure Go, updated node by node">
+  <meta property="og:description" content="Fifteen live demos, a 1.3.0 feature studio, headless Chromium benchmarks and the architecture, all running as Go compiled to WebAssembly.">
   <meta property="og:image" content="./assets/mascot.jpg">
-  <meta name="theme-color" content="#0B1120">
-  <link rel="icon" type="image/png" href="./assets/logo.png">
+  <meta name="theme-color" content="#E8ECEA">
+  <link rel="icon" type="image/svg+xml" href="./assets/mark.svg">
+  <link rel="alternate icon" type="image/png" href="./assets/logo.png">
+  <link rel="preload" href="./fonts/barlow-condensed-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./boot.css">
+  <script src="./theme.js"></script>
   <script src="./wasm_exec.js"></script>
 </head>
 <body>
   <div id="app">
     <div class="fw-boot">
-      <img class="fw-boot-logo" src="./assets/logo.png" alt="GoWebFrameWerks">
-      <h1 class="fw-boot-title">GoWebFrameWerks v1.0.0</h1>
-      <p class="fw-boot-sub" id="fw-boot-status">Booting pure-Go WebAssembly runtime...</p>
+      <div class="fw-boot-bar">
+        <span class="fw-boot-brand">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16" y1="16" x2="23" y2="7" stroke="#D2291C" stroke-width="2.5" stroke-linecap="round"/><circle cx="16" cy="16" r="2.5" fill="currentColor"/></svg>
+          GoWebFrameWerks <span class="fw-boot-ver">1.3.0</span>
+        </span>
+      </div>
+      <div class="fw-boot-stage">
+        <svg class="fw-boot-dial" viewBox="0 0 200 200" aria-hidden="true">
+          <circle class="fw-boot-face" cx="100" cy="100" r="94"/>
+          <circle class="fw-boot-minor" cx="100" cy="100" r="84" stroke-dasharray="0.9 4.378" transform="rotate(-90.3 100 100)"/>
+          <circle class="fw-boot-major" cx="100" cy="100" r="81" stroke-dasharray="1.8 49.09" transform="rotate(-90.6 100 100)"/>
+          <g class="fw-boot-sweep"><line class="fw-boot-needle" x1="100" y1="112" x2="100" y2="26"/></g>
+          <circle class="fw-boot-hub" cx="100" cy="100" r="5"/>
+        </svg>
+        <p class="fw-boot-status" id="fw-boot-status" role="status">Loading the Go runtime (app.wasm)</p>
+      </div>
     </div>
   </div>
   <div id="modal-root"></div>

@@ -175,7 +175,7 @@
   const wasmURL = new URL("./app.wasm", window.location.href).href;
   const wasmExecURL = new URL("./wasm_exec.js", window.location.href).href;
   const workerURL = new URL("./worker.js", window.location.href).href;
-  const buildHash = "1.0.0";
+  const buildHash = "1.3.0";
 
   async function compileWasmModule(url) {
     if (typeof WebAssembly.compileStreaming === "function") {
@@ -220,7 +220,7 @@
       go.run(instance);
     } catch (err) {
       const el = document.getElementById("fw-boot-status");
-      if (el) el.textContent = "Failed to load app.wasm: " + (err && err.message ? err.message : String(err));
+      if (el) el.textContent = "app.wasm didn't load (" + (err && err.message ? err.message : String(err)) + "). Reload the page, or check that the host serves .wasm files.";
     }
   })();
 })();
