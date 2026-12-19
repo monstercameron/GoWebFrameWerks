@@ -516,8 +516,10 @@ func cutLengthPrefixed(b []byte) (val, rest []byte, ok bool) {
 		return nil, nil, false
 	}
 	start := colon + 1
-	if start+n > len(b) {
+	// Compare against remaining bytes before adding to start to prevent int overflow.
+	if n > len(b)-start {
 		return nil, nil, false
 	}
-	return b[start : start+n], b[start+n:], true
+	end := start + n
+	return b[start:end], b[end:], true
 }

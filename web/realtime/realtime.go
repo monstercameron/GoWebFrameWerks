@@ -6,6 +6,7 @@ package realtime
 
 import (
 	"errors"
+	"math"
 	"time"
 )
 
@@ -109,23 +110,34 @@ func BackoffDelay(attempt int, initial, maxDelay time.Duration, jitterFactor, ra
 		delay = maxDelay
 	}
 
-	if jitterFactor <= 0 {
+	if math.IsNaN(jitterFactor) || jitterFactor <= 0 {
 		return delay
 	}
 	if jitterFactor > 1 {
 		jitterFactor = 1
 	}
-	if randUnit < 0 {
+	if math.IsNaN(randUnit) {
+		randUnit = 0.5
+	} else if randUnit < 0 {
 		randUnit = 0
 	} else if randUnit > 1 {
 		randUnit = 1
 	}
 
 	scale := 1.0 - jitterFactor + 2.0*jitterFactor*randUnit
-	jittered := time.Duration(float64(delay) * scale)
-	if jittered < 0 {
+	if scale == 1.0 {
+		return delay
+	}
+	scaled := float64(delay) * scale
+	if scaled <= 0 {
 		return 0
 	}
+	// float64(math.MaxInt64) rounds up to 2^63, which overflows int64 on conversion;
+	// clamp before converting to time.Duration so large delays never wrap negative.
+	if scaled >= float64(math.MaxInt64) {
+		return maxDelay
+	}
+	jittered := time.Duration(scaled)
 	if jittered > maxDelay {
 		return maxDelay
 	}
@@ -145,33 +157,54 @@ type EventSourceOptions struct {
 }
 
 func validateURL(raw string) error {
-	if raw == "" {
+	// Normalize per WHATWG URL §4.3 before scheme inspection: trim leading/trailing
+	// C0 controls and ASCII space, strip embedded tab/LF/CR, and reject control/space
+	// bytes in the scheme so browser-normalized dangerous schemes cannot bypass checks.
+	start := 0
+	end := len(raw)
+	for start < end && (raw[start] <= 0x20 || raw[start] == 0x7f) {
+		start++
+	}
+	for end > start && (raw[end-1] <= 0x20 || raw[end-1] == 0x7f) {
+		end--
+	}
+	if start >= end {
 		return ErrInvalidURL
 	}
-	for i := 0; i < len(raw); i++ {
+
+	var scheme [16]byte
+	schemeLen := 0
+	badSchemeChar := false
+	for i := start; i < end; i++ {
 		c := raw[i]
+		if c == '\t' || c == '\n' || c == '\r' {
+			continue
+		}
 		if c == ':' {
-			scheme := toLowerASCII(raw[:i])
-			if scheme == "javascript" || scheme == "vbscript" || scheme == "data" {
+			if schemeLen == 0 || badSchemeChar {
 				return ErrInvalidURL
 			}
-			break
+			if schemeLen <= len(scheme) {
+				s := string(scheme[:schemeLen])
+				if s == "javascript" || s == "vbscript" || s == "data" {
+					return ErrInvalidURL
+				}
+			}
+			return nil
 		}
 		if c == '/' || c == '?' || c == '#' {
-			break
+			return nil
 		}
-	}
-	return nil
-}
-
-func toLowerASCII(s string) string {
-	b := make([]byte, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+		if c <= 0x20 || c == 0x7f {
+			badSchemeChar = true
+		}
 		if c >= 'A' && c <= 'Z' {
 			c += 'a' - 'A'
 		}
-		b[i] = c
+		if schemeLen < len(scheme) {
+			scheme[schemeLen] = c
+		}
+		schemeLen++
 	}
-	return string(b)
+	return nil
 }
