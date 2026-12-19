@@ -98,7 +98,10 @@ func ImagePriority() ImageOption {
 }
 
 // ImageBlurPlaceholder attaches a validated data:image/ placeholder URI to the
-// data-fw-blur attribute for progressive decode without inline style attributes.
+// data-fw-blur attribute. The framework reads that attribute nowhere: it applies
+// no blur, no progressive decode and no inline style. Application CSS or script
+// must read data-fw-blur and draw the placeholder itself. Without that code the
+// option only adds the attribute and its bytes to the markup.
 // Non-image, javascript:, malformed, or control-character-bearing URIs are ignored.
 func ImageBlurPlaceholder(dataURL string) ImageOption {
 	return func(cfg *imageConfig) {
