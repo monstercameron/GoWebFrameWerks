@@ -96,56 +96,55 @@ func isSVGAnimAttr(normName string) bool {
 }
 
 func hasUnsafeAnimScheme(candidate string) bool {
-	var b strings.Builder
-	b.Grow(len(candidate))
-	started := false
-	for i := 0; i < len(candidate); i++ {
+	// Cap normalization to 11 bytes (len("javascript:")) on the stack so
+	// arbitrarily large untrusted attribute values cannot trigger large allocations.
+	var buf [11]byte
+	n := 0
+	for i := 0; i < len(candidate) && n < len(buf); i++ {
 		c := candidate[i]
 		if c < 0x20 || c == 0x7f {
 			continue
 		}
-		if !started && c == ' ' {
+		if n == 0 && c == ' ' {
 			continue
 		}
-		started = true
 		if c >= 'A' && c <= 'Z' {
 			c += 'a' - 'A'
 		}
-		b.WriteByte(c)
-		if b.Len() >= 11 {
-			break
-		}
+		buf[n] = c
+		n++
 	}
-	s := b.String()
+	s := string(buf[:n])
 	return strings.HasPrefix(s, "javascript:") ||
 		strings.HasPrefix(s, "vbscript:") ||
 		strings.HasPrefix(s, "data:")
 }
 
 func sanitizeSVGAnimValue(normName, val string) string {
+	// SMIL `values` lists are semicolon-delimited keyframes; sanitize each
+	// item independently so an unsafe leading entry is neutralized without
+	// discarding valid subsequent keyframes.
+	if normName == "values" && strings.ContainsRune(val, ';') {
+		parts := strings.Split(val, ";")
+		changed := false
+		for i, p := range parts {
+			if hasUnsafeAnimScheme(p) {
+				parts[i] = "about:blank"
+				changed = true
+			}
+		}
+		if !changed {
+			return val
+		}
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return strings.Join(parts, "; ")
+	}
 	if hasUnsafeAnimScheme(val) {
 		return "about:blank"
 	}
-	if normName != "values" || !strings.ContainsRune(val, ';') {
-		return val
-	}
-	parts := strings.Split(val, ";")
-	changed := false
-	for i, p := range parts {
-		if hasUnsafeAnimScheme(p) {
-			parts[i] = "about:blank"
-			changed = true
-		} else if changed {
-			parts[i] = strings.TrimSpace(p)
-		}
-	}
-	if !changed {
-		return val
-	}
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return strings.Join(parts, "; ")
+	return val
 }
 
 // ID sets the id attribute.
