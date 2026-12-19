@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.24 — File Names Cost Bytes (`2026-12-19`)
+
+- **A pure move is not free in Wasm.** Splitting `app/dom_fast_wasm.go`, `app/hydrate_wasm.go` and `css/tw/parser.go` into 39 files added 3,355 bytes to the site with no code change: each file's path goes into the binary's line table. Those three splits are held while the client budget is tight; the `testkit` and `web/device` splits, which the site does not link, are landed.
+
+---
+
 ## v1.6.23 — Spending the Saved Bytes (`2026-12-19`)
 
 - **Four held fixes, 4,607 bytes.** The remount fix cost 347 bytes, not the 1,460 first measured: rendering the page again needs only the route result already in scope. Fragment scrolling cost 2,995, twice the estimate, because a partial host may lack `getElementById` or `scrollIntoView` and calling a missing function panics.

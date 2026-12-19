@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.24] - 2026-12-19
+
+### Changed
+- `testkit/dom.go`, `testkit/hydrate.go` and `web/device/device_wasm.go` are split into files by responsibility, each under 800 lines. Declarations are moved unchanged (every top-level declaration, with its doc comment and build tag, compared before and after) (#24).
+
+No behaviour or exported API change.
+
 ## [1.6.23] - 2026-12-19
 
 ### Fixed

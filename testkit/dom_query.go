@@ -1,0 +1,356 @@
+//go:build !js || !wasm
+
+package testkit
+
+import (
+	"fmt"
+
+	"slices"
+
+	"strings"
+)
+
+func (d *TestDOM) findByID(id string) *domNode {
+	return d.findByIDFrom(nil, id)
+}
+
+// portalTarget resolves an h.Portal selector the way the client does
+// (app/dom_fast_wasm.go mountPortal): the first element matching the selector,
+// searched in the mounted tree and then the tree parent belongs to. "body" and
+// a missing target fall back to the root, the testkit stand-in for body.
+func (d *TestDOM) portalTarget(parent *domNode, selector string) *domNode {
+	if selector == "" || selector == "body" {
+		return d.root
+	}
+	d.requireSupportedPortalSelector(selector)
+	if found := d.findSelectorFrom(parent, selector); found != nil {
+		return found
+	}
+	d.t.Logf("testkit: h.Portal target %q not found; rendering into body", selector)
+	return d.root
+}
+
+// requireSupportedPortalSelector fails the test when a portal selector uses
+// syntax the testkit matcher cannot evaluate. Such a selector would match
+// nothing and the portal would render into the root without any signal.
+func (d *TestDOM) requireSupportedPortalSelector(selector string) {
+	if supportedSelector(selector) {
+		return
+	}
+	d.t.Errorf("testkit: h.Portal target %q uses a selector testkit cannot resolve; supported are tags, *, #id, .class, [attr], [attr=value], compounds of these, and descendant or child combinators", selector)
+}
+
+// findSelectorFrom returns the first element matching selector, searching d's
+// tree and then the tree that parent belongs to, like findByIDFrom.
+func (d *TestDOM) findSelectorFrom(parent *domNode, selector string) *domNode {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if found := findSelectorNode(d.root, selector); found != nil {
+		return found
+	}
+	if parent == nil {
+		return nil
+	}
+	root := parent
+	for root.parent != nil {
+		root = root.parent
+	}
+	if root == d.root {
+		return nil
+	}
+	return findSelectorNode(root, selector)
+}
+
+// findSelectorNode returns the first element in document order under root
+// matching a CSS selector understood by matchSelectorOrRole.
+func findSelectorNode(root *domNode, selector string) *domNode {
+	return findNodeDFS(root, func(n *domNode) bool {
+		return n.kind == kindElement && matchSelectorOrRole(n, selector)
+	})
+}
+
+func (d *TestDOM) findByIDFrom(parent *domNode, id string) *domNode {
+	if id == "" {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if found := findNodeDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && n.attrs["id"] == id
+	}); found != nil {
+		return found
+	}
+	if parent == nil {
+		return nil
+	}
+	root := parent
+	for root.parent != nil {
+		root = root.parent
+	}
+	if root == d.root {
+		return nil
+	}
+	return findNodeDFS(root, func(n *domNode) bool {
+		return n.kind == kindElement && n.attrs["id"] == id
+	})
+}
+
+func findNodeDFS(n *domNode, pred func(*domNode) bool) *domNode {
+	if n == nil {
+		return nil
+	}
+	if pred(n) {
+		return n
+	}
+	for _, c := range n.children {
+		if found := findNodeDFS(c, pred); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func collectNodesDFS(n *domNode, pred func(*domNode) bool, out *[]*domNode) {
+	if n == nil {
+		return
+	}
+	if pred(n) {
+		*out = append(*out, n)
+	}
+	for _, c := range n.children {
+		collectNodesDFS(c, pred, out)
+	}
+}
+
+// ByRole finds the first element matching the ARIA or semantic HTML role and
+// optional accessible name.
+func (d *TestDOM) ByRole(role string, name ...string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "role " + role}
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	wantName := ""
+	hasName := len(name) > 0 && name[0] != ""
+	if hasName {
+		wantName = name[0]
+	}
+
+	found := findNodeDFS(d.root, func(n *domNode) bool {
+		if n.kind != kindElement || implicitRole(n) != role {
+			return false
+		}
+		if !hasName {
+			return true
+		}
+		return accessibleNameLocked(d.root, n) == wantName
+	})
+
+	desc := fmt.Sprintf("role=%q", role)
+	if hasName {
+		desc = fmt.Sprintf("role=%q name=%q", role, wantName)
+	}
+	return &TestEl{t: d.t, dom: d, node: found, desc: desc}
+}
+
+// ByTestID finds the first element with data-testid equal to id.
+func (d *TestDOM) ByTestID(id string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "testid " + id}
+	}
+	d.mu.RLock()
+	found := findNodeDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && n.attrs["data-testid"] == id
+	})
+	d.mu.RUnlock()
+	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("data-testid=%q", id)}
+}
+
+// ByLabel finds the form control associated with label via <label for="id">,
+// wrapped <label><input></label>, or aria-label.
+func (d *TestDOM) ByLabel(label string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "label " + label}
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	var found *domNode
+	// 1. <label for="id"> or wrapped <label>
+	lblNode := findNodeDFS(d.root, func(n *domNode) bool {
+		return n.kind == kindElement && n.tag == "label" && strings.TrimSpace(nodeText(n)) == label
+	})
+	if lblNode != nil {
+		if forID := lblNode.attrs["for"]; forID != "" {
+			found = findNodeDFS(d.root, func(n *domNode) bool {
+				return n.kind == kindElement && n.attrs["id"] == forID
+			})
+		}
+		if found == nil {
+			found = findNodeDFS(lblNode, func(n *domNode) bool {
+				return n.kind == kindElement && (n.tag == "input" || n.tag == "textarea" || n.tag == "select" || n.tag == "button")
+			})
+		}
+	}
+	// 2. aria-label fallback
+	if found == nil {
+		found = findNodeDFS(d.root, func(n *domNode) bool {
+			return n.kind == kindElement && strings.TrimSpace(n.attrs["aria-label"]) == label
+		})
+	}
+	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("label=%q", label)}
+}
+
+// ByText finds the most specific element whose trimmed text equals text
+// (falling back to substring match if no exact match exists).
+func (d *TestDOM) ByText(text string) *TestEl {
+	d.t.Helper()
+	if d == nil {
+		return &TestEl{desc: "text " + text}
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	var exact, partial []*domNode
+	collectNodesDFS(d.root, func(n *domNode) bool {
+		if n.kind != kindElement {
+			return false
+		}
+		trimmed := strings.TrimSpace(nodeText(n))
+		if trimmed == text {
+			exact = append(exact, n)
+			return false
+		}
+		if strings.Contains(trimmed, text) {
+			partial = append(partial, n)
+		}
+		return false
+	}, &[]*domNode{})
+
+	var found *domNode
+	if len(exact) > 0 {
+		// Deepest match (last in pre-order DFS among equal-text ancestors).
+		found = exact[len(exact)-1]
+	} else if len(partial) > 0 {
+		found = partial[len(partial)-1]
+	}
+	return &TestEl{t: d.t, dom: d, node: found, desc: fmt.Sprintf("text=%q", text)}
+}
+
+// QueryAll returns all elements matching a simple selector (#id, .class,
+// [attr], [attr=val], tag) or ARIA/semantic role.
+func (d *TestDOM) QueryAll(selectorOrRole string) []*TestEl {
+	d.t.Helper()
+	if d == nil || selectorOrRole == "" {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	var matches []*domNode
+	collectNodesDFS(d.root, func(n *domNode) bool {
+		if n.kind != kindElement {
+			return false
+		}
+		return matchSelectorOrRole(n, selectorOrRole)
+	}, &matches)
+
+	out := make([]*TestEl, len(matches))
+	for i, m := range matches {
+		out[i] = &TestEl{t: d.t, dom: d, node: m, desc: selectorOrRole}
+	}
+	return out
+}
+
+func matchSelectorOrRole(n *domNode, q string) bool {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return false
+	}
+	if strings.ContainsRune(q, ',') {
+		for _, part := range strings.Split(q, ",") {
+			if matchComplexCSS(n, strings.TrimSpace(part)) {
+				return true
+			}
+		}
+		return false
+	}
+	return matchComplexCSS(n, q)
+}
+
+func matchSimpleCSS(n *domNode, q string) bool {
+	if q == "" {
+		return false
+	}
+	// Fast path for single-token selectors (no compound combinators).
+	i := 0
+	matchedAny := false
+	for i < len(q) {
+		switch q[i] {
+		case '#':
+			i++
+			start := i
+			for i < len(q) && q[i] != '.' && q[i] != '#' && q[i] != '[' {
+				i++
+			}
+			id := q[start:i]
+			if id == "" || n.attrs["id"] != id {
+				return false
+			}
+			matchedAny = true
+		case '.':
+			i++
+			start := i
+			for i < len(q) && q[i] != '.' && q[i] != '#' && q[i] != '[' {
+				i++
+			}
+			cls := q[start:i]
+			if cls == "" || !slices.Contains(n.classes, cls) {
+				return false
+			}
+			matchedAny = true
+		case '[':
+			end := strings.IndexByte(q[i:], ']')
+			if end < 0 {
+				return false
+			}
+			inner := q[i+1 : i+end]
+			i += end + 1
+			if k, v, ok := strings.Cut(inner, "="); ok {
+				k = strings.TrimSpace(k)
+				v = strings.Trim(strings.TrimSpace(v), `"'`)
+				if n.attrs[k] != v {
+					return false
+				}
+			} else {
+				k = strings.TrimSpace(inner)
+				if _, ok := n.attrs[k]; !ok && !n.bools[k] {
+					return false
+				}
+			}
+			matchedAny = true
+		default:
+			start := i
+			for i < len(q) && q[i] != '.' && q[i] != '#' && q[i] != '[' {
+				i++
+			}
+			tok := q[start:i]
+			if tok == "" {
+				return false
+			}
+			if tok == "*" {
+				matchedAny = true
+				continue
+			}
+			if n.tag != strings.ToLower(tok) && implicitRole(n) != tok {
+				return false
+			}
+			matchedAny = true
+		}
+	}
+	return matchedAny
+}
