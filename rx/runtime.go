@@ -491,7 +491,15 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 		return
 	}
 	if len(c.cleanups) > 0 {
-		c.runCleanups()
+		var pg panicGuard
+		c.runCleanupsGuarded(&pg)
+		if pg.set {
+			// flushLocked and its caller expect rt.mu held while a panic unwinds, and the
+			// computation keeps its previous dependencies so it runs again on the next write.
+			rt.mu.Lock()
+			c.executing = false
+			pg.rethrow()
+		}
 	}
 	hadDeps := c.depsHead != nil
 	if hadDeps {
@@ -953,11 +961,11 @@ func disposeCompsLocked(head *compNode) *compNode {
 	return finishHead
 }
 
-func finishDisposeComps(head *compNode) {
+func finishDisposeComps(head *compNode, pg *panicGuard) {
 	for c := head; c != nil; {
 		next := c.nextOwnerComp
 		c.nextOwnerComp = nil
-		c.finishDispose()
+		c.finishDisposeGuarded(pg)
 		if runtime.GOOS == "js" && !c.isMemo && !c.inQueue {
 			if rt := c.rt; rt != nil && rt.compFreeLen < maxCompFreeList &&
 				len(rt.inbox) == 0 && len(rt.deferred) == 0 && len(rt.foreignDirty) == 0 {
@@ -1088,7 +1096,7 @@ func (o *Owner) Dispose() {
 			stop()
 		}
 		var pg panicGuard
-		pg.call(func() { finishDisposeComps(compsToFinish) })
+		finishDisposeComps(compsToFinish, &pg)
 		pg.runLIFO(cleanups)
 		o.lock()
 		o.teardownDone.Store(true)
@@ -1113,7 +1121,7 @@ func (o *Owner) Dispose() {
 		if it.stopAfterFunc != nil {
 			it.stopAfterFunc()
 		}
-		pg.call(func() { finishDisposeComps(it.compsToFinish) })
+		finishDisposeComps(it.compsToFinish, &pg)
 		pg.runLIFO(it.cleanups)
 		it.owner.lock()
 		it.owner.teardownDone.Store(true)
