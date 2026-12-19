@@ -38,22 +38,54 @@ type Options struct {
 }
 
 func validateScriptURL(scriptURL string) error {
-	if scriptURL == "" {
+	// Normalize per WHATWG URL §4.3 before scheme inspection: trim leading/trailing
+	// C0 controls and ASCII space, strip embedded tab/LF/CR, and reject control/space
+	// bytes in the scheme so browser-normalized dangerous schemes cannot bypass checks.
+	start := 0
+	end := len(scriptURL)
+	for start < end && (scriptURL[start] <= 0x20 || scriptURL[start] == 0x7f) {
+		start++
+	}
+	for end > start && (scriptURL[end-1] <= 0x20 || scriptURL[end-1] == 0x7f) {
+		end--
+	}
+	if start >= end {
 		return ErrInvalidURL
 	}
-	// Reject javascript:, vbscript:, and data: schemes to preserve strict CSP.
-	for i := 0; i < len(scriptURL); i++ {
+
+	var scheme [16]byte
+	schemeLen := 0
+	badSchemeChar := false
+	for i := start; i < end; i++ {
 		c := scriptURL[i]
+		if c == '\t' || c == '\n' || c == '\r' {
+			continue
+		}
 		if c == ':' {
-			scheme := toLowerASCII(scriptURL[:i])
-			if scheme == "javascript" || scheme == "vbscript" || scheme == "data" {
+			if schemeLen == 0 || badSchemeChar {
 				return ErrInvalidURL
 			}
-			break
+			if schemeLen <= len(scheme) {
+				s := string(scheme[:schemeLen])
+				if s == "javascript" || s == "vbscript" || s == "data" {
+					return ErrInvalidURL
+				}
+			}
+			return nil
 		}
 		if c == '/' || c == '?' || c == '#' {
-			break
+			return nil
 		}
+		if c <= 0x20 || c == 0x7f {
+			badSchemeChar = true
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if schemeLen < len(scheme) {
+			scheme[schemeLen] = c
+		}
+		schemeLen++
 	}
 	return nil
 }
