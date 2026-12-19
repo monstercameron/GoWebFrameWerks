@@ -10,10 +10,15 @@ import (
 type ResourceState uint8
 
 const (
+	// ResourceUnresolved means the resource has not started loading.
 	ResourceUnresolved ResourceState = iota
+	// ResourcePending means the first load is in flight.
 	ResourcePending
+	// ResourceReady means the resource holds a value.
 	ResourceReady
+	// ResourceRefreshing means a reload is in flight while the previous value is kept.
 	ResourceRefreshing
+	// ResourceErrored means the last load failed.
 	ResourceErrored
 )
 

@@ -132,9 +132,13 @@ func WithVersion[T any](v int, migrate func(oldVer int, raw string) (T, error)) 
 type SameSite uint8
 
 const (
+	// SameSiteDefault leaves the SameSite attribute to the browser.
 	SameSiteDefault SameSite = iota
+	// SameSiteLax sends the cookie on same-site and top-level navigations.
 	SameSiteLax
+	// SameSiteStrict never sends the cookie on cross-site requests.
 	SameSiteStrict
+	// SameSiteNone sends the cookie on cross-site requests and requires Secure.
 	SameSiteNone
 )
 

@@ -874,10 +874,15 @@ func (s *StreamDef[In, Out]) Subscribe(ctx context.Context, in In, onMsg func(Ou
 type DeltaOp uint8
 
 const (
+	// DeltaSetAll replaces the entire collection.
 	DeltaSetAll DeltaOp = iota
+	// DeltaUpsert inserts or replaces one row.
 	DeltaUpsert
+	// DeltaRemove deletes one row.
 	DeltaRemove
+	// DeltaMove moves one row to a new position.
 	DeltaMove
+	// DeltaClear empties the collection.
 	DeltaClear
 )
 

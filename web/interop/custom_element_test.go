@@ -4,7 +4,9 @@ package interop
 
 import (
 	"context"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -64,7 +66,7 @@ func TestDefineCustomElementValidationAndDuplicate(t *testing.T) {
 		t.Fatal("expected error for invalid ShadowMode")
 	}
 
-	const tag = "fw-dup-check"
+	tag := uniqueCustomElementTag("fw-dup-check")
 	if err := DefineCustomElement(tag, CustomElementOptions{
 		ObservedAttributes: []string{"Label", "label", " ", "count"},
 		ShadowDOM:          true,
@@ -88,7 +90,7 @@ func TestDefineCustomElementValidationAndDuplicate(t *testing.T) {
 }
 
 func TestMountCustomElementReactiveAttrsAndCleanup(t *testing.T) {
-	const tag = "fw-reactive-card"
+	tag := uniqueCustomElementTag("fw-reactive-card")
 	var (
 		mu          sync.Mutex
 		seenLabels  []string
@@ -195,7 +197,7 @@ func TestMountCustomElementReactiveAttrsAndCleanup(t *testing.T) {
 }
 
 func TestCustomElementMountPanicContained(t *testing.T) {
-	const tag = "fw-panic-ce"
+	tag := uniqueCustomElementTag("fw-panic-ce")
 	if err := DefineCustomElement(tag, CustomElementOptions{}, func(context.Context, any, func(string) rx.Read[string]) func() {
 		panic("boom")
 	}); err != nil {
@@ -207,4 +209,14 @@ func TestCustomElementMountPanicContained(t *testing.T) {
 		t.Fatalf("MountCustomElementForTest panicked or errored: %v", err)
 	}
 	el.Disconnect()
+}
+
+// customElementTagSeq makes each test registration use a tag no earlier run in
+// the process has defined. The registry is process-global, so repeated runs
+// (go test -count=2) would otherwise hit "already defined".
+var customElementTagSeq atomic.Int64
+
+// uniqueCustomElementTag returns base with a per-process sequence suffix.
+func uniqueCustomElementTag(base string) string {
+	return base + "-" + strconv.FormatInt(customElementTagSeq.Add(1), 10)
 }

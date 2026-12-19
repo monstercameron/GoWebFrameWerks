@@ -106,8 +106,12 @@ type StaticStyle struct {
 	Entries   []StyleRuleEntry
 }
 
-func (StaticStyle) isViewItem()                      {}
-func (s StaticStyle) StyleClassName() string         { return s.ClassName }
+func (StaticStyle) isViewItem() {}
+
+// StyleClassName returns the generated class name for the style.
+func (s StaticStyle) StyleClassName() string { return s.ClassName }
+
+// StyleEntries returns the rule entries of the style.
 func (s StaticStyle) StyleEntries() []StyleRuleEntry { return s.Entries }
 
 // DynamicStyleItem toggles a compiled @layer fw-when class atomically.

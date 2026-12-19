@@ -20,10 +20,15 @@ import (
 type MetricName string
 
 const (
-	MetricLCP  MetricName = "LCP"
-	MetricINP  MetricName = "INP"
-	MetricCLS  MetricName = "CLS"
-	MetricFCP  MetricName = "FCP"
+	// MetricLCP is Largest Contentful Paint.
+	MetricLCP MetricName = "LCP"
+	// MetricINP is Interaction to Next Paint.
+	MetricINP MetricName = "INP"
+	// MetricCLS is Cumulative Layout Shift.
+	MetricCLS MetricName = "CLS"
+	// MetricFCP is First Contentful Paint.
+	MetricFCP MetricName = "FCP"
+	// MetricTTFB is Time to First Byte.
 	MetricTTFB MetricName = "TTFB"
 )
 
@@ -32,9 +37,12 @@ const (
 type Rating string
 
 const (
-	RatingGood             Rating = "good"
+	// RatingGood means the metric is within the good threshold.
+	RatingGood Rating = "good"
+	// RatingNeedsImprovement means the metric is between the good and poor thresholds.
 	RatingNeedsImprovement Rating = "needs-improvement"
-	RatingPoor             Rating = "poor"
+	// RatingPoor means the metric is beyond the poor threshold.
+	RatingPoor Rating = "poor"
 )
 
 const (

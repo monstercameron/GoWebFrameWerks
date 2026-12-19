@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.17] - 2026-12-19
+
+### Documentation
+- GoDoc comments for the remaining exported symbols across the root module (`internal/wasmel`, `formal/rxmodel`, `replay`, `internal/devhook`, `web/*`, `rx`, `parallel`, `rpc` and others); two in `auth` remain (#24).
+
+### Tests
+- `web/interop` custom element tests use unique tag names, so `go test -count=2` passes; `web/cache` tests skip with a reason when the Cache API is absent (Node under js/wasm) and still run natively.
+
+No exported API or behaviour change.
+
 ## [1.6.16] - 2026-12-19
 
 ### Tests

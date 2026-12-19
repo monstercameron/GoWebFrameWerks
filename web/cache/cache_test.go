@@ -15,6 +15,7 @@ func testCtx() context.Context {
 }
 
 func TestCacheLifecycle(t *testing.T) {
+	skipWithoutCacheAPI(t)
 	t.Run("open_list_delete", func(t *testing.T) {
 		ctx := testCtx()
 
@@ -72,6 +73,7 @@ func TestCacheLifecycle(t *testing.T) {
 }
 
 func TestCacheOperations(t *testing.T) {
+	skipWithoutCacheAPI(t)
 	ctx := testCtx()
 	c, err := cache.Open(ctx, "op-test")
 	if err != nil {
@@ -176,6 +178,7 @@ func TestCacheOperations(t *testing.T) {
 }
 
 func TestStrategies(t *testing.T) {
+	skipWithoutCacheAPI(t)
 	netErr := errors.New("network down")
 
 	t.Run("cache_first", func(t *testing.T) {
@@ -295,6 +298,7 @@ func TestStrategies(t *testing.T) {
 }
 
 func TestCacheConcurrency(t *testing.T) {
+	skipWithoutCacheAPI(t)
 	ctx := testCtx()
 	c, err := cache.Open(ctx, "concurrent")
 	if err != nil {
@@ -313,4 +317,14 @@ func TestCacheConcurrency(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// skipWithoutCacheAPI skips the test when the runtime has no Cache API. Under
+// js/wasm in Node there is no window.caches, so Open reports ErrUnavailable;
+// browser runs still exercise these paths.
+func skipWithoutCacheAPI(t *testing.T) {
+	t.Helper()
+	if _, err := cache.Open(testCtx(), "probe"); errors.Is(err, cache.ErrUnavailable) {
+		t.Skip("skipped: window.caches is unavailable in this runtime (Node under js/wasm); run in a browser to cover the Cache API")
+	}
 }

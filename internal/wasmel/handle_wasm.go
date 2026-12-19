@@ -87,18 +87,21 @@ func JSFloat(v js.Value) float64 {
 	return 0
 }
 
+// Focus moves keyboard focus to the element.
 func (h *Handle) Focus() {
 	if !jsNil(h.el) {
 		h.el.Call("focus")
 	}
 }
 
+// Blur removes keyboard focus from the element.
 func (h *Handle) Blur() {
 	if !jsNil(h.el) {
 		h.el.Call("blur")
 	}
 }
 
+// ScrollIntoView scrolls the element into view using opts.
 func (h *Handle) ScrollIntoView(opts view.ScrollOpts) {
 	if jsNil(h.el) {
 		return
@@ -120,24 +123,28 @@ func (h *Handle) ScrollIntoView(opts view.ScrollOpts) {
 	h.el.Call("scrollIntoView", o)
 }
 
+// ShowModal opens the element as a modal dialog.
 func (h *Handle) ShowModal() {
 	if !jsNil(h.el) {
 		h.el.Call("showModal")
 	}
 }
 
+// Close closes the element as a dialog.
 func (h *Handle) Close() {
 	if !jsNil(h.el) {
 		h.el.Call("close")
 	}
 }
 
+// Select selects the element text.
 func (h *Handle) Select() {
 	if !jsNil(h.el) {
 		h.el.Call("select")
 	}
 }
 
+// BoundingRect returns the bounding client rectangle of the element.
 func (h *Handle) BoundingRect() view.Rect {
 	if jsNil(h.el) {
 		return view.Rect{}
@@ -153,6 +160,7 @@ func (h *Handle) BoundingRect() view.Rect {
 	}
 }
 
+// IsConnected reports whether the element is attached to the document.
 func (h *Handle) IsConnected() bool {
 	if jsNil(h.el) {
 		return false
@@ -160,6 +168,7 @@ func (h *Handle) IsConnected() bool {
 	return JSBool(h.el.Get("isConnected"))
 }
 
+// RawJS returns the underlying JavaScript value and true, or nil and false when it is unavailable.
 func (h *Handle) RawJS() (any, bool) {
 	if jsNil(h.el) {
 		return nil, false
@@ -167,6 +176,7 @@ func (h *Handle) RawJS() (any, bool) {
 	return h.el, true
 }
 
+// AddClass adds the given CSS classes to the element.
 func (h *Handle) AddClass(classes ...string) {
 	if jsNil(h.el) || len(classes) == 0 {
 		return
@@ -184,6 +194,7 @@ func (h *Handle) AddClass(classes ...string) {
 	}
 }
 
+// RemoveClass removes the given CSS classes from the element.
 func (h *Handle) RemoveClass(classes ...string) {
 	if jsNil(h.el) || len(classes) == 0 {
 		return
@@ -201,6 +212,7 @@ func (h *Handle) RemoveClass(classes ...string) {
 	}
 }
 
+// ToggleClass toggles class on the element.
 func (h *Handle) ToggleClass(class string) {
 	if jsNil(h.el) || class == "" {
 		return
@@ -211,6 +223,7 @@ func (h *Handle) ToggleClass(class string) {
 	}
 }
 
+// HasClass reports whether the element has class.
 func (h *Handle) HasClass(class string) bool {
 	if jsNil(h.el) || class == "" {
 		return false
@@ -222,6 +235,7 @@ func (h *Handle) HasClass(class string) bool {
 	return JSBool(cl.Call("contains", class))
 }
 
+// GetAttr returns the value of attribute name and whether it is set.
 func (h *Handle) GetAttr(name string) (string, bool) {
 	if jsNil(h.el) || name == "" {
 		return "", false
@@ -237,6 +251,7 @@ func (h *Handle) GetAttr(name string) (string, bool) {
 	return JSString(v), true
 }
 
+// SetAttr sets attribute name to value.
 func (h *Handle) SetAttr(name, value string) {
 	if jsNil(h.el) || name == "" {
 		return
@@ -244,6 +259,7 @@ func (h *Handle) SetAttr(name, value string) {
 	h.el.Call("setAttribute", name, value)
 }
 
+// Dataset returns the element dataset as a map.
 func (h *Handle) Dataset() map[string]string {
 	if jsNil(h.el) {
 		return nil
@@ -273,6 +289,7 @@ func (h *Handle) Dataset() map[string]string {
 	return out
 }
 
+// Closest returns the nearest ancestor matching selector, or nil.
 func (h *Handle) Closest(selector string) view.ElementHandle {
 	if jsNil(h.el) || selector == "" {
 		return nil
@@ -294,6 +311,7 @@ func (h *Handle) Closest(selector string) view.ElementHandle {
 	return &Handle{el: matched}
 }
 
+// Matches reports whether the element matches selector.
 func (h *Handle) Matches(selector string) bool {
 	if jsNil(h.el) || selector == "" {
 		return false
@@ -310,6 +328,7 @@ func (h *Handle) Matches(selector string) bool {
 	return res
 }
 
+// Find returns the first descendant matching selector, or nil.
 func (h *Handle) Find(selector string) view.ElementHandle {
 	if jsNil(h.el) || selector == "" {
 		return nil
@@ -331,6 +350,7 @@ func (h *Handle) Find(selector string) view.ElementHandle {
 	return &Handle{el: matched}
 }
 
+// FindAll returns every descendant matching selector.
 func (h *Handle) FindAll(selector string) []view.ElementHandle {
 	if jsNil(h.el) || selector == "" {
 		return nil
@@ -363,6 +383,7 @@ func (h *Handle) FindAll(selector string) []view.ElementHandle {
 	return out
 }
 
+// AddListener attaches fn to event on the element and returns a func that removes it.
 func (h *Handle) AddListener(event string, fn func(view.EventData), capture bool) func() {
 	if jsNil(h.el) || event == "" || fn == nil {
 		return func() {}
@@ -391,6 +412,7 @@ func (h *Handle) AddListener(event string, fn func(view.EventData), capture bool
 	}
 }
 
+// AddDelegatedListener attaches fn to event for descendants matching selector and returns a func that removes it.
 func (h *Handle) AddDelegatedListener(event, selector string, fn func(view.EventData, view.ElementHandle)) func() {
 	if jsNil(h.el) || event == "" || selector == "" || fn == nil {
 		return func() {}

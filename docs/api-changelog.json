@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.16",
+  "currentVersion": "1.6.17",
   "versions": [
     {
       "version": "1.0.0",
@@ -3748,6 +3748,16 @@
       "version": "1.6.16",
       "date": "2026-12-19",
       "summary": "Tests on the synctest fake clock; GoDoc for errcode, css and css/tw. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.17",
+      "date": "2026-12-19",
+      "summary": "GoDoc for the remaining exported symbols; test isolation for web/interop and web/cache. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

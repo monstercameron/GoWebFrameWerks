@@ -13,9 +13,12 @@ import (
 type Priority string
 
 const (
+	// PriorityUserBlocking is for work that blocks user input.
 	PriorityUserBlocking Priority = "user-blocking"
-	PriorityUserVisible  Priority = "user-visible"
-	PriorityBackground   Priority = "background"
+	// PriorityUserVisible is for work the user is waiting on.
+	PriorityUserVisible Priority = "user-visible"
+	// PriorityBackground is for work that can wait.
+	PriorityBackground Priority = "background"
 )
 
 const defaultChunkSize = 64

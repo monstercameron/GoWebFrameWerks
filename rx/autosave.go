@@ -9,10 +9,15 @@ import (
 type AutoSaveStatus int
 
 const (
+	// AutoSaveIdle means there are no unsaved edits.
 	AutoSaveIdle AutoSaveStatus = iota
+	// AutoSaveUnsaved means there are edits waiting to be saved.
 	AutoSaveUnsaved
+	// AutoSaveSaving means a save is in flight.
 	AutoSaveSaving
+	// AutoSaveSaved means the last save succeeded.
 	AutoSaveSaved
+	// AutoSaveError means the last save failed.
 	AutoSaveError
 )
 

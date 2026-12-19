@@ -49,9 +49,13 @@ var defaultCodec Codec = jsonCodec{}
 type ProcedureKind uint8
 
 const (
+	// KindQuery is a read-only procedure.
 	KindQuery ProcedureKind = iota
+	// KindAction is a mutating procedure.
 	KindAction
+	// KindStream is a server-streaming procedure.
 	KindStream
+	// KindUpload is an upload procedure.
 	KindUpload
 )
 

@@ -14,6 +14,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
+// Enabled reports that devhook instrumentation is compiled in under the fwdev tag.
 const Enabled = true
 
 const (
@@ -138,6 +139,7 @@ var (
 	ownerLives  = make(map[uint64]*ownerLifetimeEntry)
 )
 
+// RegisterSignal records a signal under key so devtools can read and set it.
 func RegisterSignal(key string, get func() any, set func(any) bool, typeTag string) {
 	if key == "" {
 		return
@@ -147,6 +149,7 @@ func RegisterSignal(key string, get func() any, set func(any) bool, typeTag stri
 	mu.Unlock()
 }
 
+// UnregisterSignal removes the signal registered under key.
 func UnregisterSignal(key string) {
 	if key == "" {
 		return
@@ -156,6 +159,7 @@ func UnregisterSignal(key string) {
 	mu.Unlock()
 }
 
+// Signals returns a snapshot of the registered signals.
 func Signals() []SignalEntry {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -254,6 +258,7 @@ func RestoreSignalsJSON(raw []byte) int {
 	return restored
 }
 
+// RecordCausal appends ev to the causal ring buffer.
 func RecordCausal(ev CausalEvent) {
 	mu.Lock()
 	ring[ringHead] = ev
@@ -264,6 +269,7 @@ func RecordCausal(ev CausalEvent) {
 	mu.Unlock()
 }
 
+// CausalSnapshot returns a copy of the recorded causal events.
 func CausalSnapshot() []CausalEvent {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -278,6 +284,7 @@ func CausalSnapshot() []CausalEvent {
 	return out
 }
 
+// ResetCausal clears the causal ring buffer.
 func ResetCausal() {
 	mu.Lock()
 	ringHead = 0

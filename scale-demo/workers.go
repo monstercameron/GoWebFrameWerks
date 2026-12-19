@@ -65,9 +65,12 @@ var (
 )
 
 const (
-	SortByID          uint8 = 0
+	// SortByID orders workers by ID.
+	SortByID uint8 = 0
+	// SortByLatencyDesc orders workers by latency, highest first.
 	SortByLatencyDesc uint8 = 1
-	SortByVolumeDesc  uint8 = 2
+	// SortByVolumeDesc orders workers by volume, highest first.
+	SortByVolumeDesc uint8 = 2
 
 	histBucketCount = 24
 	fineBinCount    = histBucketCount * 10

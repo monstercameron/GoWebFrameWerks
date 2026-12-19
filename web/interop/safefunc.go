@@ -16,6 +16,7 @@ type PanicError struct {
 	Stack []byte
 }
 
+// Error returns the panic message prefixed with the ConcPanic code.
 func (e *PanicError) Error() string {
 	if e == nil {
 		return ""
@@ -29,6 +30,7 @@ func (e *PanicError) Error() string {
 	return "[" + string(errcode.ConcPanic) + "] panic recovered"
 }
 
+// Unwrap returns the panic value when it is an error.
 func (e *PanicError) Unwrap() error {
 	if e == nil {
 		return nil

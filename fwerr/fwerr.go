@@ -70,6 +70,7 @@ func New(code Code, detail string, cause error) *Error {
 	}
 }
 
+// Error returns the code and detail as "[FW-CODE] detail", or just the code when there is no detail.
 func (e *Error) Error() string {
 	if e == nil {
 		return ""
@@ -80,6 +81,7 @@ func (e *Error) Error() string {
 	return "[" + string(e.Code) + "] " + e.Detail
 }
 
+// Unwrap returns the wrapped cause so errors.Is and errors.As can see it.
 func (e *Error) Unwrap() error {
 	if e == nil {
 		return nil

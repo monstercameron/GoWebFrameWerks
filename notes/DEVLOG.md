@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.17 — Documentation Coverage (`2026-12-19`)
+
+- **299 to 2.** A throwaway go/ast survey listed every exported symbol without a GoDoc comment starting with its name; two batches brought the count from 299 to 2. Every changed product file was checked to have identical code tokens before and after. The build cache grew by about 42 GB over the day's repeated test runs on two toolchains and filled the disk; clearing it is safe and Go rebuilds on demand.
+
+---
+
 ## v1.6.16 — Fake Clocks and a Line Table (`2026-12-19`)
 
 - **Not every sleep can move.** Tests whose JS callbacks re-enter Go, that call `t.Parallel` or `t.Run` inside the body, or that wait on a real listener panic or deadlock inside a `synctest` bubble; those keep real time with a reason.

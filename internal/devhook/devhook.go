@@ -5,6 +5,7 @@
 // Outside -tags fwdev every function inlines to a no-op with 0 bytes overhead.
 package devhook
 
+// Enabled reports whether devhook instrumentation is compiled in; it is false without the fwdev tag.
 const Enabled = false
 
 // CausalEvent records one step in a reactive transaction chain (no-op when !fwdev).
@@ -78,14 +79,29 @@ type ScaleProfile struct {
 	Recomputes []RecomputeStat `json:"recomputes,omitempty"`
 }
 
+// RegisterSignal is a no-op without the fwdev tag.
 func RegisterSignal(key string, get func() any, set func(any) bool, typeTag string) {}
-func UnregisterSignal(key string)                                                   {}
-func Signals() []SignalEntry                                                        { return nil }
-func SnapshotSignalsJSON() []byte                                                   { return nil }
-func RestoreSignalsJSON(raw []byte) int                                             { return 0 }
-func RecordCausal(ev CausalEvent)                                                   {}
-func CausalSnapshot() []CausalEvent                                                 { return nil }
-func ResetCausal()                                                                  {}
+
+// UnregisterSignal is a no-op without the fwdev tag.
+func UnregisterSignal(key string) {}
+
+// Signals returns no entries without the fwdev tag.
+func Signals() []SignalEntry { return nil }
+
+// SnapshotSignalsJSON returns nothing without the fwdev tag.
+func SnapshotSignalsJSON() []byte { return nil }
+
+// RestoreSignalsJSON restores nothing and returns 0 without the fwdev tag.
+func RestoreSignalsJSON(raw []byte) int { return 0 }
+
+// RecordCausal discards the event without the fwdev tag.
+func RecordCausal(ev CausalEvent) {}
+
+// CausalSnapshot returns nil without the fwdev tag.
+func CausalSnapshot() []CausalEvent { return nil }
+
+// ResetCausal does nothing without the fwdev tag.
+func ResetCausal() {}
 
 // EnterEventDispatch marks entry into a synchronous DOM event handler (no-op when !fwdev).
 func EnterEventDispatch() {}

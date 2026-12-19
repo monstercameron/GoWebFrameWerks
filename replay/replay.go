@@ -24,14 +24,23 @@ const Version = 1
 type EventKind string
 
 const (
-	EventClick         EventKind = "click"
-	EventInput         EventKind = "input"
-	EventSubmit        EventKind = "submit"
-	EventNavigate      EventKind = "navigate"
-	EventTimerAdvance  EventKind = "timer_advance"
-	EventSignalSet     EventKind = "signal_set"
-	EventRPCResponse   EventKind = "rpc_response"
-	EventOnline        EventKind = "online"
+	// EventClick is a click event.
+	EventClick EventKind = "click"
+	// EventInput is an input event.
+	EventInput EventKind = "input"
+	// EventSubmit is a form submit event.
+	EventSubmit EventKind = "submit"
+	// EventNavigate is a navigation event.
+	EventNavigate EventKind = "navigate"
+	// EventTimerAdvance is a fake-clock advance.
+	EventTimerAdvance EventKind = "timer_advance"
+	// EventSignalSet is a signal write.
+	EventSignalSet EventKind = "signal_set"
+	// EventRPCResponse is an RPC response.
+	EventRPCResponse EventKind = "rpc_response"
+	// EventOnline is a connectivity change to online.
+	EventOnline EventKind = "online"
+	// EventReducedMotion is a reduced-motion preference change.
 	EventReducedMotion EventKind = "reduced_motion"
 )
 

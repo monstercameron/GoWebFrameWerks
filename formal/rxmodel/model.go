@@ -36,12 +36,17 @@ const InvalidWatchID WatchID = -1
 type CompState uint8
 
 const (
+	// StateClean means the computation value is up to date.
 	StateClean CompState = iota
+	// StateCheck means a source may have changed and the computation must verify before reuse.
 	StateCheck
+	// StateDirty means a source changed and the computation must re-run.
 	StateDirty
+	// StateDisposed means the owner was disposed and the computation will not run again.
 	StateDisposed
 )
 
+// String returns the state name.
 func (s CompState) String() string {
 	switch s {
 	case StateClean:
@@ -61,7 +66,9 @@ func (s CompState) String() string {
 type SourceKind uint8
 
 const (
+	// SourceSignal is a dependency on a Signal.
 	SourceSignal SourceKind = iota
+	// SourceMemo is a dependency on a Memo.
 	SourceMemo
 )
 
@@ -79,20 +86,34 @@ func memoRef(id MemoID) SourceRef     { return SourceRef{Kind: SourceMemo, Memo:
 type EventKind string
 
 const (
-	EventSetSignal    EventKind = "SetSignal"
-	EventBeginBatch   EventKind = "BeginBatch"
-	EventEndBatch     EventKind = "EndBatch"
-	EventFlushStart   EventKind = "FlushStart"
-	EventFlushEnd     EventKind = "FlushEnd"
-	EventInboxDrain   EventKind = "InboxDrain"
-	EventMemoEval     EventKind = "MemoEval"
-	EventMemoCutoff   EventKind = "MemoCutoff"
-	EventWatchExec    EventKind = "WatchExec"
-	EventWatchCutoff  EventKind = "WatchCutoff"
-	EventCompCleanup  EventKind = "CompCleanup"
+	// EventSetSignal is the trace event for a signal write.
+	EventSetSignal EventKind = "SetSignal"
+	// EventBeginBatch is the trace event that opens a batch.
+	EventBeginBatch EventKind = "BeginBatch"
+	// EventEndBatch is the trace event that closes a batch.
+	EventEndBatch EventKind = "EndBatch"
+	// EventFlushStart is the trace event that starts a flush.
+	EventFlushStart EventKind = "FlushStart"
+	// EventFlushEnd is the trace event that ends a flush.
+	EventFlushEnd EventKind = "FlushEnd"
+	// EventInboxDrain is the trace event for draining the update inbox.
+	EventInboxDrain EventKind = "InboxDrain"
+	// EventMemoEval is the trace event for a Memo evaluation.
+	EventMemoEval EventKind = "MemoEval"
+	// EventMemoCutoff is the trace event for a Memo whose value did not change.
+	EventMemoCutoff EventKind = "MemoCutoff"
+	// EventWatchExec is the trace event for a watcher run.
+	EventWatchExec EventKind = "WatchExec"
+	// EventWatchCutoff is the trace event for a watcher skipped because nothing changed.
+	EventWatchCutoff EventKind = "WatchCutoff"
+	// EventCompCleanup is the trace event for a computation cleanup.
+	EventCompCleanup EventKind = "CompCleanup"
+	// EventOwnerCleanup is the trace event for an owner cleaning up its children.
 	EventOwnerCleanup EventKind = "OwnerCleanup"
+	// EventOwnerDispose is the trace event for an owner being disposed.
 	EventOwnerDispose EventKind = "OwnerDispose"
-	EventCycle        EventKind = "Cycle"
+	// EventCycle is the trace event for a detected dependency cycle.
+	EventCycle EventKind = "Cycle"
 )
 
 // StepEvent captures one observable step in the formal state machine's execution trace.

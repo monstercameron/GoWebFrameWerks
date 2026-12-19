@@ -77,6 +77,7 @@ func (e *PanicError) FWCode() string {
 	return string(errcode.ConcPanic)
 }
 
+// Error returns the panic message prefixed with the ConcPanic code.
 func (e *PanicError) Error() string {
 	if e == nil {
 		return ""
@@ -90,6 +91,7 @@ func (e *PanicError) Error() string {
 	return "[" + string(errcode.ConcPanic) + "] panic recovered"
 }
 
+// Unwrap returns the panic value when it is an error, so errors.Is and errors.As can see it.
 func (e *PanicError) Unwrap() error {
 	if e == nil {
 		return nil
