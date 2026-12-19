@@ -31,12 +31,14 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-REPLAY-DECODE` | `replay` | true | Malformed replay session JSON | Check the session file is complete, valid UTF-8 JSON as written by replay.EncodeJSON. | `always-error` |
 | `FW-ROUTER-CONFLICT` | `router` | false | Conflicting route patterns in router.Mux | Disambiguate overlapping route patterns following Go net/http.ServeMux precedence. | `always-panic` |
 | `FW-ROUTER-HASH-WITH-SSR` | `router` | false | router.WithHashMode cannot be combined with SSR | Use History mode for SSR or set ssrMode to csr for Hash mode. | `always-error` |
+| `FW-ROUTER-LOADER-ENCODE` | `router` | false | Loader result could not be encoded for SSR hydration | Make the loader result type encodable by its route codec, or remove the codec. | `always-error` |
 | `FW-ROUTER-NOT-FOUND` | `router` | true | No route matched request path | Register mux.NotFound(...) to customize the 404 response. | `always-error` |
 | `FW-ROUTER-REDIRECT-LOOP` | `router` | true | Router exceeded maximum redirect depth (8) | Check guard redirect conditions to prevent cyclic redirects. | `always-error` |
 | `FW-RPC-ACTION-IN-SSR` | `rpc` | true | rpc.Action called during SSR GET render | Only rpc.Query may run during SSR; invoke rpc.Action from client events. | `always-error` |
 | `FW-RPC-BAD-REQUEST` | `rpc` | true | Malformed RPC request payload | Verify client and server request DTO schemas match. | `always-error` |
 | `FW-RPC-CSRF` | `rpc` | true | Cross-origin RPC request blocked by CSRF protection | Ensure requests originate from a trusted origin with matching Content-Type. | `always-error` |
 | `FW-RPC-DUP-NAME` | `rpc` | false | Duplicate RPC procedure name in registry | Assign a unique name to each rpc.Query, rpc.Action, or rpc.Stream. | `always-panic` |
+| `FW-RPC-FORM-BUSY` | `rpc` | true | A form submission is already in flight | Wait for the pending submission to settle (IsPending) before submitting again. | `always-error` |
 | `FW-RPC-INTERNAL` | `rpc` | true | Internal server error during RPC execution | Inspect server logs using the returned request_id. | `always-error` |
 | `FW-RPC-INVALID-NAME` | `rpc` | false | Invalid RPC procedure name | Names must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$. | `always-panic` |
 | `FW-RPC-TIMEOUT` | `rpc` | true | RPC handler exceeded execution timeout | Optimize the handler or configure rpc.WithTimeout. | `always-error` |
@@ -155,6 +157,9 @@ func MyWidget(ctx context.Context) h.Node {
 **Trigger:**
 
 ```go
+type reportReq struct{ Period string }
+reg := rpc.NewRegistry()
+loadReport := rpc.Query[reportReq, string](reg, "reports.load")
 h.Button(
 	h.Click(func() {
 		// Synchronous blocking RPC or wait inside a DOM event callback.
@@ -169,6 +174,9 @@ h.Button(
 **Fix:** Move async work into `rx.Action.Bind(ctx)` or `app.Go(ctx, fn)`:
 
 ```go
+type reportReq struct{ Period string }
+reg := rpc.NewRegistry()
+loadReportAction := rpc.Action[reportReq, string](reg, "reports.load")
 load := loadReportAction.Bind(ctx)
 h.Button(
 	h.Click(func() {
@@ -244,7 +252,8 @@ js.Global().Set("myHook", js.FuncOf(func(_ js.Value, args []js.Value) any {
 
 ```go
 app.Expose(ctx, "myHook", func(args []any) any {
-	return interop.ArgString(args, 0)
+	s, _ := interop.ArgString(args, 0)
+	return s
 })
 ```
 

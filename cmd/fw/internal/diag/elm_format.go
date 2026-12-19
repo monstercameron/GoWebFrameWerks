@@ -232,7 +232,12 @@ func displayColFromByteCol(rawLine string, col int, tabWidth int) int {
 		limit = len(rawLine)
 	}
 	disp := 0
-	for _, r := range rawLine[:limit] {
+	// Range over the whole string and stop at rune start offsets: slicing at a
+	// byte limit can split a multi-byte rune, which would count its bytes twice.
+	for i, r := range rawLine {
+		if i >= limit {
+			break
+		}
 		if r == '\t' {
 			disp += tabWidth - (disp % tabWidth)
 		} else {

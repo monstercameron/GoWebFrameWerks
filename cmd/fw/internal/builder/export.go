@@ -331,15 +331,19 @@ func writeRootFile(root *os.Root, relPath string, data []byte) error {
 
 func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 	files := make(map[string][]byte)
+	coep := crossOriginIsolationCOEP(opts.Config.Security.CrossOriginIsolation)
 	switch opts.Target {
 	case "nginx":
-		files["nginx.conf"] = []byte(`location /_fw/assets/ {
+		// nginx replaces inherited add_header directives inside a location, so the
+		// isolation lines are repeated in the asset location.
+		iso := nginxIsolationLines(coep)
+		files["nginx.conf"] = []byte(iso + `location /_fw/assets/ {
   types { application/wasm wasm; application/javascript js; text/css css; }
   brotli_static on;
   gzip_static on;
   add_header Cache-Control "public, max-age=31536000, immutable";
   add_header Vary "Accept-Encoding";
-}
+` + iso + `}
 `)
 	case "caddy":
 		files["Caddyfile"] = []byte(`:8080 {
@@ -350,11 +354,11 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
   @assets path /_fw/assets/*
   header @assets Cache-Control "public, max-age=31536000, immutable"
   header @assets Vary "Accept-Encoding"
-}
+` + caddyIsolationLines(coep) + `}
 `)
 	case "cloudflare", "netlify":
 		// Never emit Content-Encoding in _headers for raw .wasm.
-		files["_headers"] = []byte(`/_fw/assets/*.wasm
+		files["_headers"] = []byte(headersIsolationBlock(coep) + `/_fw/assets/*.wasm
   Content-Type: application/wasm
   Cache-Control: public, max-age=31536000, immutable
 
@@ -383,7 +387,7 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 		}
 	case "vercel":
 		files["vercel.json"] = []byte(`{
-  "headers": [
+  "headers": [` + vercelIsolationEntry(coep) + `
     {
       "source": "/_fw/assets/(.*)\\.wasm",
       "headers": [
@@ -400,6 +404,10 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 			"wasmContentType":       "application/wasm",
 			"apiOrigin":             opts.APIOrigin,
 		}
+		if coep != "" {
+			// S3 has no per-response header config; the uploader must set these on the objects.
+			plan["crossOriginHeaders"] = crossOriginIsolationHeaders(coep)
+		}
 		raw, err := json.MarshalIndent(plan, "", "  ")
 		if err != nil {
 			return nil, err
@@ -411,4 +419,71 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 `)
 	}
 	return files, nil
+}
+
+// crossOriginIsolationCOEP returns the Cross-Origin-Embedder-Policy value for a
+// security.crossOriginIsolation mode, or "" when isolation is off. It matches the
+// dev server and app.WithCrossOriginIsolation.
+func crossOriginIsolationCOEP(mode string) string {
+	switch mode {
+	case "credentialless", "require-corp":
+		return mode
+	}
+	return ""
+}
+
+// crossOriginIsolationHeaders returns the COOP, COEP and CORP values that
+// isolated HTML routes and their assets must send.
+func crossOriginIsolationHeaders(coep string) map[string]string {
+	return map[string]string{
+		"Cross-Origin-Opener-Policy":   "same-origin",
+		"Cross-Origin-Embedder-Policy": coep,
+		"Cross-Origin-Resource-Policy": "same-origin",
+	}
+}
+
+// nginxIsolationLines emits server-scope add_header directives; nginx drops
+// inherited add_header lines inside a location that sets its own, so the asset
+// location repeats them.
+func nginxIsolationLines(coep string) string {
+	if coep == "" {
+		return ""
+	}
+	return fmt.Sprintf("add_header Cross-Origin-Opener-Policy \"same-origin\" always;\n"+
+		"add_header Cross-Origin-Embedder-Policy \"%s\" always;\n"+
+		"add_header Cross-Origin-Resource-Policy \"same-origin\" always;\n", coep)
+}
+
+// caddyIsolationLines emits site-scope header directives that apply to every route.
+func caddyIsolationLines(coep string) string {
+	if coep == "" {
+		return ""
+	}
+	return fmt.Sprintf("  header Cross-Origin-Opener-Policy \"same-origin\"\n"+
+		"  header Cross-Origin-Embedder-Policy \"%s\"\n"+
+		"  header Cross-Origin-Resource-Policy \"same-origin\"\n", coep)
+}
+
+// headersIsolationBlock emits a Cloudflare/Netlify _headers rule for every path.
+// Worker scripts under /_fw/assets/ get COEP from it, which require-corp needs.
+func headersIsolationBlock(coep string) string {
+	if coep == "" {
+		return ""
+	}
+	return fmt.Sprintf("/*\n  Cross-Origin-Opener-Policy: same-origin\n"+
+		"  Cross-Origin-Embedder-Policy: %s\n"+
+		"  Cross-Origin-Resource-Policy: same-origin\n\n", coep)
+}
+
+// vercelIsolationEntry emits a vercel.json headers entry for every path. It
+// ends with a comma so it can be placed before the existing asset entry.
+func vercelIsolationEntry(coep string) string {
+	if coep == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n    {\n      \"source\": \"/(.*)\",\n      \"headers\": [\n"+
+		"        { \"key\": \"Cross-Origin-Opener-Policy\", \"value\": \"same-origin\" },\n"+
+		"        { \"key\": \"Cross-Origin-Embedder-Policy\", \"value\": \"%s\" },\n"+
+		"        { \"key\": \"Cross-Origin-Resource-Policy\", \"value\": \"same-origin\" }\n"+
+		"      ]\n    },", coep)
 }

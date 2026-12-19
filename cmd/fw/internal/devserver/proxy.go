@@ -20,7 +20,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
-func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool) http.Handler {
+func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamURL := ""
 		if upstreamURLFn != nil {
@@ -30,7 +30,7 @@ func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, dist
 			if target, err := url.Parse(upstreamURL); err == nil {
 				proxy := httputil.NewSingleHostReverseProxy(target)
 				proxy.ModifyResponse = func(resp *http.Response) error {
-					return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot)
+					return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 				}
 				proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 					// Brief retry window during managed server restarts.
@@ -58,7 +58,7 @@ func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, dist
 						resp, reqErr := http.DefaultTransport.RoundTrip(retryReq)
 						if reqErr == nil {
 							defer resp.Body.Close()
-							_ = rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot)
+							_ = rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 							copyHeaders(w.Header(), resp.Header)
 							w.WriteHeader(resp.StatusCode)
 							_, _ = io.Copy(w, resp.Body)
@@ -72,7 +72,7 @@ func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, dist
 			}
 		}
 		// Fallback static / dev shell handler when no upstream server is running.
-		serveLocalDevFallback(w, r, projectDir, publicDir, distDir, browserToken, devHost, strictCSP, stateSnapshot)
+		serveLocalDevFallback(w, r, projectDir, publicDir, distDir, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 	})
 }
 
@@ -110,7 +110,7 @@ func readDevManifest(projectDir, distDir string) (config.Manifest, bool) {
 	return config.Manifest{}, false
 }
 
-func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool) {
+func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) {
 	cleanPath := filepath.Clean(r.URL.Path)
 	if cleanPath == "/" || cleanPath == "." || cleanPath == string(filepath.Separator) {
 		cleanPath = "index.html"
@@ -136,6 +136,7 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 				if strings.HasSuffix(strings.ToLower(relSlash), ".html") {
 					body := injectDevMeta(data, browserToken, stateSnapshot)
 					applyDevCSPHeaders(w.Header(), devHost, strictCSP)
+					applyDevIsolationHeaders(w.Header(), isolation)
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					w.WriteHeader(http.StatusOK)
 					if r.Method != http.MethodHead {
@@ -147,6 +148,7 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 					w.Header().Set("Content-Type", ct)
 				}
 				w.Header().Set("X-Content-Type-Options", "nosniff")
+				applyDevIsolationHeaders(w.Header(), isolation)
 				w.WriteHeader(http.StatusOK)
 				if r.Method != http.MethodHead {
 					_, _ = w.Write(data)
@@ -162,6 +164,7 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 	shell := buildDevFallbackHTML(projectDir, distDir)
 	body := injectDevMeta(shell, browserToken, stateSnapshot)
 	applyDevCSPHeaders(w.Header(), devHost, strictCSP)
+	applyDevIsolationHeaders(w.Header(), isolation)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
@@ -211,7 +214,7 @@ func buildDevFallbackHTML(projectDir, distDir string) []byte {
 `, headExtra.String(), html.EscapeString(wasmExec), html.EscapeString(loader)))
 }
 
-func serveDistAsset(w http.ResponseWriter, r *http.Request, projectDir, distDir, rawRel string) {
+func serveDistAsset(w http.ResponseWriter, r *http.Request, projectDir, distDir, rawRel, isolation string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -269,6 +272,7 @@ func serveDistAsset(w http.ResponseWriter, r *http.Request, projectDir, distDir,
 	w.Header().Set("Vary", "Accept-Encoding")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	applyDevIsolationHeaders(w.Header(), isolation)
 	if enc != "" {
 		w.Header().Set("Content-Encoding", enc)
 	}
@@ -363,7 +367,10 @@ func devAssetContentType(name string, data []byte) string {
 	return "application/octet-stream"
 }
 
-func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP, stateSnapshot bool) error {
+func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) error {
+	// Isolation headers apply to every upstream response, not only HTML: a
+	// worker script must carry COEP itself to load under require-corp.
+	applyDevIsolationHeaders(resp.Header, isolation)
 	ct := resp.Header.Get("Content-Type")
 	if !strings.Contains(strings.ToLower(ct), "text/html") {
 		return nil
@@ -411,6 +418,21 @@ func injectDevMeta(htmlBytes []byte, browserToken string, stateSnapshot bool) []
 		return out
 	}
 	return append([]byte(metaTags), htmlBytes...)
+}
+
+// applyDevIsolationHeaders sets the headers for security.crossOriginIsolation,
+// mirroring app.WithCrossOriginIsolation: COOP same-origin, COEP set to the
+// configured mode, and CORP same-origin so same-origin assets load under COEP.
+// Mode "off" or any unrecognised value sets nothing.
+func applyDevIsolationHeaders(h http.Header, isolation string) {
+	switch isolation {
+	case "credentialless", "require-corp":
+	default:
+		return
+	}
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Embedder-Policy", isolation)
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 }
 
 func applyDevCSPHeaders(h http.Header, devHost string, strictCSP bool) {

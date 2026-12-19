@@ -176,8 +176,10 @@ func (cm *ContextMenu) List() h.Item {
 			}
 		}),
 		h.OnDocument("mousedown", func(e h.Event) {
+			// The pointer moved focus to whatever was clicked, so dismiss without
+			// restoring focus to the trigger, which would steal it back.
 			if e.Button() == 0 && cm.menu.open.Peek() {
-				cm.Close()
+				cm.menu.Close()
 			}
 		}),
 	)

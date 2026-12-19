@@ -62,7 +62,7 @@ func formBefore(ctx context.Context, submit func(email string)) h.Node {
 			h.BindValue(email),
 		),
 		h.Span(h.Role("alert"), h.Text(emailErr.Get)),
-		h.Button(h.Type("submit"), h.DisabledWhile(busy), h.Text("Save")),
+		h.Button(h.Type("submit"), h.DisabledWhile(busy.Get), h.T("Save")),
 	)
 }
 ```
@@ -132,13 +132,13 @@ func formAfter(ctx context.Context) h.Node {
 	return h.Form(
 		remote.Form(),
 		h.FormSubmit(pending, onSubmit),
-		h.Label(h.Text("Email")),
+		h.Label(h.T("Email")),
 		h.Input(h.Type("email"), h.Name("email"), h.BindField(emailField)),
 		h.FieldError(emailField),
-		h.Label(h.Text("Name")),
+		h.Label(h.T("Name")),
 		h.Input(h.Type("text"), h.Name("name"), h.BindField(nameField)),
 		h.FieldError(nameField),
-		h.Button(h.Type("submit"), h.DisabledWhile(pending), h.Text("Save")),
+		h.Button(h.Type("submit"), h.DisabledWhile(pending), h.T("Save")),
 	)
 }
 ```

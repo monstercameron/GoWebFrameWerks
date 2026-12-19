@@ -151,7 +151,7 @@ func (s *Server) registerRoutes() {
 		if outDir == "" {
 			outDir = "./dist"
 		}
-		serveDistAsset(w, r, s.opts.ProjectDir, outDir, strings.TrimPrefix(r.URL.Path, "/_fw/assets/"))
+		serveDistAsset(w, r, s.opts.ProjectDir, outDir, strings.TrimPrefix(r.URL.Path, "/_fw/assets/"), s.opts.Config.Security.CrossOriginIsolation)
 	})
 	s.mux.HandleFunc("/_fw/dev/events", s.hub.HandleSSE)
 	s.mux.HandleFunc("/_fw/agent-ws", s.hub.HandleAgentWS)
@@ -179,6 +179,7 @@ func (s *Server) registerRoutes() {
 		s.addr,
 		s.opts.Config.Security.StrictCSP,
 		s.opts.Config.Dev.StateSnapshot,
+		s.opts.Config.Security.CrossOriginIsolation,
 	)
 	s.mux.Handle("/", proxyHandler)
 }
@@ -207,10 +208,10 @@ func isAllowedLoopbackHost(host string) bool {
 	if strings.Contains(h, ":") {
 		parsedHost, _, err := net.SplitHostPort(h)
 		if err != nil {
-			if strings.EqualFold(h, "[::1]") {
-				return true
-			}
-			return false
+			// A bare IPv6 literal such as "::1" has colons but no port; SplitHostPort
+			// rejects it, so accept it directly when it parses as an IP.
+			ip := net.ParseIP(strings.Trim(h, "[]"))
+			return ip != nil && ip.IsLoopback()
 		}
 		h = parsedHost
 	}

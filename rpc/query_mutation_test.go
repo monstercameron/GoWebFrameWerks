@@ -329,8 +329,8 @@ func TestUseQuerySetOptimisticIdempotentAndNestedRollback(t *testing.T) {
 
 	r1()
 	r1() // idempotent
-	if got := q.Value(rx.Untracked()); !slices.Equal(got, []string{"a", "b", "c"}) {
-		t.Fatalf("after non-top rollback = %v, want [a b c]", got)
+	if got := q.Value(rx.Untracked()); !slices.Equal(got, []string{"a", "c"}) {
+		t.Fatalf("after non-top rollback = %v, want [a c] (b removed, c rebased)", got)
 	}
 
 	r2()

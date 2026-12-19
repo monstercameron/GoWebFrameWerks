@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.6] - 2026-12-19
+
+### Fixed
+- **router (#29):** when a loader result cannot be encoded for the hydration boot payload, the render now fails with `FW-ROUTER-LOADER-ENCODE` instead of silently dropping the record (the client then re-ran the loader).
+- **rpc (#9):** a second `Submit`/`SubmitSync` on a form while one is in flight is refused with `FW-RPC-FORM-BUSY` instead of sending the form twice. Rolling back an optimistic patch that is not the newest now re-applies the newer patches on top of the remaining state, so the rolled-back change disappears (for patches a, b, c, rolling back b now shows a and c; before, b's effect stayed visible). Optimistic update functions may therefore run more than once and must be pure.
+- **a11y (#13):** dismissing a menu by clicking outside keeps focus where the user put it; a disabled active item keeps a tab stop.
+- **cmd/fw:** the dev server sends COOP, COEP and CORP when `security.crossOriginIsolation` is set, and `fw export` writes them into the nginx, Caddy, `_headers`, `vercel.json` and S3 host configs (#11); the dev server accepts a bare IPv6 loopback host; XLIFF output rejects duplicate keys and keys that are not valid XML 1.0; error columns count a rune split by a byte column once (#15); `fw soak` waits for a usable page socket and removes its browser profiles (#16).
+- **tools/gowasmexec (#15):** a blank `GOROOT` is ignored when asking the go command.
+- **Tests:** the dev-server watcher test and the IndexedDB write-queue FIFO test no longer depend on wall-clock waits (#16, #23).
+- **Docs (#17):** Go snippets in the guides and skills that no longer compiled against the current API are fixed.
+
+### Added
+- Error codes `FW-RPC-FORM-BUSY` and `FW-ROUTER-LOADER-ENCODE` (`docs/error-codes.md`).
+
+No exported API change.
+
 ## [1.6.5] - 2026-12-19
 
 ### Fixed

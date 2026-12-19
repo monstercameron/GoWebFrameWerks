@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -743,17 +744,20 @@ func (c *Context) takeLoaderBoot(key string) ([]byte, rx.Codec, bool) {
 	return raw, c.bootCodec, ok
 }
 
-func (c *Context) recordLoaderResult(key string, val any) {
+// recordLoaderResult stores a loader result for SSR hydration. A codec failure is
+// returned, not dropped: hydration needs the record, and without it the client
+// re-runs the loader and can disagree with the server markup.
+func (c *Context) recordLoaderResult(key string, val any) error {
 	c = c.target()
 	c.mu.Lock()
 	codec := c.bootCodec
 	c.mu.Unlock()
 	if codec == nil {
-		return
+		return nil
 	}
 	raw, err := codec.Marshal(val)
 	if err != nil {
-		return
+		return errcode.New(errcode.RouterLoaderEncode, "encode loader result "+key, err)
 	}
 	c.mu.Lock()
 	if c.recordedBoot == nil {
@@ -761,6 +765,7 @@ func (c *Context) recordLoaderResult(key string, val any) {
 	}
 	c.recordedBoot[key] = raw
 	c.mu.Unlock()
+	return nil
 }
 
 func (c *Context) setLoadError(err error) {

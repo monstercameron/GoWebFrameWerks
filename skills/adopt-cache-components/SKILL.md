@@ -123,7 +123,7 @@ func dashboardAfter(
 
 	cart := app.CacheHole(
 		"live-cart",
-		h.Div(h.Text("Loading cart...")),
+		h.Div(h.T("Loading cart...")),
 		renderCart,
 	)
 

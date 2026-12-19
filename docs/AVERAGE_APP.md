@@ -104,6 +104,8 @@ func ProfileForm(ctx context.Context, onSave func(context.Context, ProfileInput)
 
 Provide a request- or app-scoped query cache with `rpc.ProvideQueryCache`, fetch data with `rpc.UseQuery`, and mutate server state with `rpc.UseMutation` using `rpc.WithInvalidates` and `rpc.WithOptimistic` so dependent queries refresh cleanly without manual refetch boilerplate.
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 var (
 	TasksQuery = rpc.Query[struct{}, []Task](api, "tasks.list", rpc.WithTags("tasks"))
@@ -150,6 +152,8 @@ Pick the single right primitive for each scale tier:
 - **1,000+ rows:** `virtual.List` with `Height: css.Px(...)` (pixel `Height` also initializes the initial viewport range when `ViewportHeight` is `0`)
 - **100k–1M compact tabular datasets:** `column.NewTable` (`*column.Table` Struct-of-Arrays flat pointer-free slices for zero per-row GC scanning)
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 // Conditions, keyed lists, derived views, and plain slices.
 func TaskListView(ctx context.Context, all *rx.KeyedList[int, Task], query *rx.Signal[string], tags []string) h.Node {
@@ -178,6 +182,8 @@ func TaskListView(ctx context.Context, all *rx.KeyedList[int, Task], query *rx.S
 ```
 
 For **1,000+ rows**, drop the list into `virtual.List` with a pixel `Height`:
+
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
 
 ```go
 func VirtualTasks(ctx context.Context, rows *rx.KeyedList[int, Task]) h.Node {
@@ -211,6 +217,8 @@ Use the shortest reactive text helper that matches your source:
 - `h.TextInt(g)` binds any `rx.Getter` of an integer type, formatted without `fmt`
 - `rx.View(g, fn)` derives a getter from another getter, for one field of a row, a formatter, or a method expression
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 func Header(name *rx.Signal[string], count *rx.Signal[int], item rx.Read[Task]) h.Node {
 	return h.Header(
@@ -227,6 +235,8 @@ Components run once, so every live binding is a `func(t *rx.Track) T` closure. M
 
 Before:
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 h.Li(
 	h.Span(h.Text(func(t *rx.Track) string { return item.Get(t).Author })),
@@ -241,6 +251,8 @@ h.Li(
 ```
 
 After:
+
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
 
 ```go
 fav := rx.View(item.Get, Book.IsFav)
@@ -350,6 +362,8 @@ func EditorToolbar(ctx context.Context, title *rx.Signal[string]) h.Node {
 
 Use `idbsync.NewSyncedList` (import `"github.com/monstercameron/GoWebFrameWerks/web/storage/idb/sync"` — package `idbsync`, no alias needed alongside stdlib `sync`) for one-call IndexedDB persistence + `BroadcastChannel` cross-tab sync with automatic `Owner` cleanup.
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 tasks, err := idbsync.NewSyncedList(ctx, idbsync.SyncedListOptions[int, Task]{
 	DBName:    "myapp",
@@ -360,6 +374,8 @@ tasks, err := idbsync.NewSyncedList(ctx, idbsync.SyncedListOptions[int, Task]{
 ```
 
 If you already manage an `*idb.DB` or an existing `*rx.KeyedList`, attach `idb.NewKeyedCollection` in place with `ExistingList` and batch writes with `PutMany` / `Replace`:
+
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
 
 ```go
 col := idb.NewKeyedCollection(ctx, db, idb.KeyedCollectionOptions[int, Task]{

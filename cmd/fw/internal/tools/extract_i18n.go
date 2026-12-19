@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const fwI18nPkgPath = "github.com/monstercameron/GoWebFrameWerks/i18n"
@@ -322,9 +323,22 @@ func matchI18nHelperCall(call *ast.CallExpr, aliases map[string]bool, dot bool) 
 
 func renderXLIFF12(locale string, entries []ExtractedMessage) ([]byte, error) {
 	units := make([]xliffTransUnit, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
 	for _, e := range entries {
+		// Duplicate trans-unit ids are invalid XLIFF, and the XML encoder silently
+		// rewrites characters outside XML 1.0 to U+FFFD, which would change the key.
+		if _, dup := seen[e.Key]; dup {
+			return nil, fmt.Errorf("xliff: duplicate message key %q", e.Key)
+		}
+		seen[e.Key] = struct{}{}
+		if !isXMLText(e.Key) {
+			return nil, fmt.Errorf("xliff: message key %q has a character XML 1.0 does not allow", e.Key)
+		}
 		kindLabel := strings.Join(e.Kinds, ", ")
 		noteText := fmt.Sprintf("kind: %s; locations: %s", kindLabel, strings.Join(e.Locations, ", "))
+		if !isXMLText(noteText) {
+			return nil, fmt.Errorf("xliff: note for key %q has a character XML 1.0 does not allow", e.Key)
+		}
 		units = append(units, xliffTransUnit{
 			ID:     e.Key,
 			Source: e.Key,
@@ -389,4 +403,23 @@ func renderI18nJSON(locale string, entries []ExtractedMessage) ([]byte, error) {
 		return nil, fmt.Errorf("marshal i18n json catalog: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// isXMLText reports whether s is valid UTF-8 made only of characters XML 1.0
+// allows, so encoding/xml will emit it unchanged.
+func isXMLText(s string) bool {
+	for _, r := range s {
+		if r == utf8.RuneError {
+			return false
+		}
+		switch {
+		case r == '\t', r == '\n', r == '\r':
+		case r >= 0x20 && r <= 0xD7FF:
+		case r >= 0xE000 && r <= 0xFFFD:
+		case r >= 0x10000 && r <= 0x10FFFF:
+		default:
+			return false
+		}
+	}
+	return true
 }

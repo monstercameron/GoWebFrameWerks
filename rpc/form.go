@@ -306,6 +306,7 @@ type FormHandle[In, Out any] struct {
 
 	mu           sync.Mutex
 	inFlight     int
+	submitting   bool
 	pendingSig   *rx.Signal[bool]
 	dataSig      *rx.Signal[Out]
 	hasDataSig   *rx.Signal[bool]
@@ -446,6 +447,25 @@ func (fh *FormHandle[In, Out]) Submit() {
 	}()
 }
 
+// claimSubmit marks a submission as running and reports false when another one
+// already holds the form.
+func (fh *FormHandle[In, Out]) claimSubmit() bool {
+	fh.mu.Lock()
+	defer fh.mu.Unlock()
+	if fh.submitting {
+		return false
+	}
+	fh.submitting = true
+	return true
+}
+
+// releaseSubmit clears the mark set by claimSubmit once a submission returns.
+func (fh *FormHandle[In, Out]) releaseSubmit() {
+	fh.mu.Lock()
+	fh.submitting = false
+	fh.mu.Unlock()
+}
+
 // SubmitSync builds input, runs any configured client validator, calls the
 // form's typed RPC endpoint, updates reactive state, and invalidates any
 // configured QueryCache tags on success.
@@ -457,6 +477,13 @@ func (fh *FormHandle[In, Out]) SubmitSync(ctx context.Context) (Out, error) {
 	if ctx == nil {
 		ctx = fh.scopeCtx
 	}
+
+	// One submission at a time: a second call while the first is in flight would
+	// send the same form twice, so it is refused before any input is built.
+	if !fh.claimSubmit() {
+		return zero, errcode.New(errcode.RPCFormBusy, "rpc form submission already in flight", nil)
+	}
+	defer fh.releaseSubmit()
 
 	var in In
 	if fh.buildInput != nil {

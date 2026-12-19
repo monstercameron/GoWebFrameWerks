@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -227,9 +228,16 @@ function findChromiumBinary() {
   throw new Error("Could not find a local Chromium/Chrome/Edge executable (set CHROME_BIN to override).");
 }
 
+// profileRoot is the per-run directory Go creates and removes after the run, so
+// profiles left by a killed Node process are still cleaned up.
+function profileRoot() {
+  return process.env.FW_SOAK_PROFILE_ROOT || os.tmpdir();
+}
+
 function launchChromiumOnce(binaryPath, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-soak-chrome-"));
+    // A fresh profile per attempt: reusing one races the previous browser's shutdown.
+    const userDataDir = fs.mkdtempSync(path.join(profileRoot(), "fw-soak-chrome-"));
     const isHeadlessShell = binaryPath.toLowerCase().includes("headless-shell");
     const args = [
       ...(isHeadlessShell ? [] : ["--headless=new"]),
@@ -247,7 +255,10 @@ function launchChromiumOnce(binaryPath, timeoutMs = 30000) {
       "about:blank"
     ];
 
-    const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    // Chromium writes its own temp files under TEMP; point it at the run root so
+    // they are removed with the profile instead of accumulating in the system temp.
+    const tempEnv = { ...process.env, TEMP: profileRoot(), TMP: profileRoot(), TMPDIR: profileRoot() };
+    const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"], env: tempEnv });
     let stderr = "";
     let settled = false;
 
@@ -293,6 +304,22 @@ function launchChromiumOnce(binaryPath, timeoutMs = 30000) {
       }
     });
   });
+}
+
+// stopChromium kills the browser, waits for it to exit so its files are released,
+// and then removes the profile. Only the browser is killed here; Go kills the
+// whole process tree if this script is cut short.
+async function stopChromium(chrome) {
+  const exited = new Promise((resolve) => {
+    if (chrome.proc.exitCode !== null || chrome.proc.signalCode !== null) {
+      resolve();
+      return;
+    }
+    chrome.proc.once("exit", () => resolve());
+  });
+  try { chrome.proc.kill(); } catch {}
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+  try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
 }
 
 async function launchChromiumWithRetry(binaryPath, maxAttempts = 2) {
@@ -379,29 +406,41 @@ class CDPClient {
   }
 }
 
+// connectPageCDP attaches to a page target. /json/list can report a page before
+// its WebSocket accepts connections, so the socket must open before the target
+// is used; a socket that fails during the handshake is closed and the target is
+// listed again, within one bounded deadline.
 async function connectPageCDP(debugPort) {
-  let pageTarget = null;
+  let lastErr = null;
   for (let i = 0; i < 30; i++) {
+    let pageTarget = null;
     try {
       const res = await fetch("http://127.0.0.1:" + debugPort + "/json/list");
       const targets = await res.json();
       pageTarget = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-      if (pageTarget) break;
-    } catch {}
+      if (!pageTarget) {
+        const created = await fetch("http://127.0.0.1:" + debugPort + "/json/new?about:blank", { method: "PUT" });
+        if (created.ok) pageTarget = await created.json();
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+    if (pageTarget && pageTarget.webSocketDebuggerUrl) {
+      const client = new CDPClient(pageTarget.webSocketDebuggerUrl);
+      try {
+        await client.ready;
+        await client.send("Page.enable");
+        await client.send("Runtime.enable");
+        await client.send("Performance.enable").catch(() => {});
+        return client;
+      } catch (err) {
+        lastErr = err;
+        client.close();
+      }
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
-  if (!pageTarget) {
-    const res = await fetch("http://127.0.0.1:" + debugPort + "/json/new?about:blank", { method: "PUT" });
-    if (res.ok) pageTarget = await res.json();
-  }
-  if (!pageTarget || !pageTarget.webSocketDebuggerUrl) {
-    throw new Error("No page target found on CDP port " + debugPort);
-  }
-  const client = new CDPClient(pageTarget.webSocketDebuggerUrl);
-  await client.send("Page.enable");
-  await client.send("Runtime.enable");
-  await client.send("Performance.enable").catch(() => {});
-  return client;
+  throw new Error("No attachable page target on CDP port " + debugPort + (lastErr ? ": " + lastErr.message : ""));
 }
 
 function readPageMetricsInBrowser() {
@@ -838,8 +877,7 @@ async function main() {
       try { cdp.close(); } catch {}
     }
     if (chrome) {
-      try { chrome.proc.kill(); } catch {}
-      try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
+      await stopChromium(chrome);
     }
   }
 }
@@ -1185,7 +1223,7 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 	if err != nil {
 		return SoakResult{OK: false}, fmt.Errorf("create temp dir for soak script: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer removeSoakTempDir(tmpDir)
 
 	scriptPath := filepath.Join(tmpDir, "soak.mjs")
 	if err := os.WriteFile(scriptPath, []byte(SoakScriptJS()), 0o600); err != nil {
@@ -1215,7 +1253,12 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 		"--interval-ms", strconv.Itoa(validated.IntervalMs),
 	}
 	cmd := exec.CommandContext(runCtx, nodeBin, args...)
-	cmd.Env = append(os.Environ(), "CHROME_BIN="+chromiumBin)
+	// Chromium outlives a killed Node process, so cancellation kills the whole
+	// tree. Profiles live under tmpDir, which the deferred RemoveAll clears on
+	// every exit path.
+	cmd.Cancel = func() error { return killSoakProcessTree(cmd.Process) }
+	cmd.WaitDelay = 10 * time.Second
+	cmd.Env = append(os.Environ(), "CHROME_BIN="+chromiumBin, "FW_SOAK_PROFILE_ROOT="+tmpDir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -1268,4 +1311,28 @@ func RunSoak(ctx context.Context, opts SoakOptions) (SoakResult, error) {
 		runErr = errors.New(errMsg)
 	}
 	return res, runErr
+}
+
+// killSoakProcessTree stops a soak Node process and the Chromium processes it
+// started. Windows has no process groups here, so taskkill /T walks the tree;
+// elsewhere only the direct process is killed.
+func killSoakProcessTree(p *os.Process) error {
+	if p == nil {
+		return nil
+	}
+	if runtime.GOOS == "windows" {
+		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run()
+	}
+	return p.Kill()
+}
+
+// removeSoakTempDir deletes a run's temp directory. Windows keeps browser files
+// open briefly after the process is killed, so a failed removal is retried.
+func removeSoakTempDir(dir string) {
+	for i := 0; i < 100; i++ {
+		if err := os.RemoveAll(dir); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

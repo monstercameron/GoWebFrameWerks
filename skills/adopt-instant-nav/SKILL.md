@@ -44,7 +44,7 @@ func navBefore(listPage router.PageFunc, itemPage router.PageFunc) *router.Mux {
 }
 
 func linkBefore(href string, label string) h.Node {
-	return h.A(h.Href(href), h.Text(label))
+	return h.A(h.Href(href), h.T(label))
 }
 ```
 
@@ -97,7 +97,7 @@ func linkAfter(ctx context.Context, href string, label string) h.Node {
 	return h.A(
 		h.Href(href),
 		router.PrefetchOnIntent(ctx, href),
-		h.Text(label),
+		h.T(label),
 	)
 }
 

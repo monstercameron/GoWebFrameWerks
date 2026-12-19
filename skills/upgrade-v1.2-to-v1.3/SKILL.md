@@ -108,7 +108,7 @@ type AppState struct {
 	Filter *rx.Signal[string]
 }
 
-var appStateKey = rx.NewKey[*AppState]("app.state")
+var appStateKey = rx.NewKey[*AppState]()
 
 func optionBefore() app.Option {
 	return app.WithSetup(func(ctx context.Context) context.Context {
@@ -135,7 +135,7 @@ type AppState struct {
 	Filter *rx.Signal[string]
 }
 
-var appStateKey = rx.NewKey[*AppState]("app.state")
+var appStateKey = rx.NewKey[*AppState]()
 
 func optionAfter() app.Option {
 	return app.WithProvideFactory(appStateKey, func(ctx context.Context) *AppState {
@@ -160,7 +160,10 @@ import (
 )
 
 func exposeBefore(ctx context.Context, onSync func()) func() {
-	return app.Expose(ctx, "editorSync", onSync)
+	return app.Expose(ctx, "editorSync", func(args []any) any {
+		onSync()
+		return nil
+	})
 }
 ```
 

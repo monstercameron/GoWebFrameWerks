@@ -202,7 +202,11 @@ func getGoRoot() (string, error) {
 	if v := strings.TrimSpace(os.Getenv("GOROOT")); v != "" {
 		return v, nil
 	}
-	out, err := exec.Command("go", "env", "GOROOT").Output()
+	cmd := exec.Command("go", "env", "GOROOT")
+	// A blank GOROOT is skipped above, but the go command would still read the
+	// variable and exit 2, so hide it from the child process.
+	cmd.Env = withoutEnvVar(os.Environ(), "GOROOT")
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("go env GOROOT: %w", err)
 	}
@@ -241,4 +245,18 @@ func findWasmExecNode(goRoot string) (string, error) {
 		return "", fmt.Errorf("locate wasm_exec_node.js alongside %q", wasmExecJS)
 	}
 	return nodeScript, nil
+}
+
+// withoutEnvVar returns env with every entry for key removed. Keys compare
+// case-insensitively, matching how Windows treats environment names.
+func withoutEnvVar(env []string, key string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, key) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }

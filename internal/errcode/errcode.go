@@ -55,6 +55,7 @@ const (
 	RPCTimeout      Code = "FW-RPC-TIMEOUT"
 	RPCBadRequest   Code = "FW-RPC-BAD-REQUEST"
 	RPCInternal     Code = "FW-RPC-INTERNAL"
+	RPCFormBusy     Code = "FW-RPC-FORM-BUSY"
 
 	// Security (h, css, sanitize)
 	SecUnsafeURL    Code = "FW-SEC-UNSAFE-URL"
@@ -79,10 +80,11 @@ const (
 	RuntimeExit Code = "FW-RUNTIME-EXIT"
 
 	// App Config & Router/Parallel extensions
-	AppInvalidConfig Code = "FW-APP-INVALID-CONFIG"
-	RouterNotFound   Code = "FW-ROUTER-NOT-FOUND"
-	ParallelNoCodec  Code = "FW-PARALLEL-NO-CODEC"
-	AppMaintenance   Code = "FW-APP-MAINTENANCE"
+	AppInvalidConfig   Code = "FW-APP-INVALID-CONFIG"
+	RouterLoaderEncode Code = "FW-ROUTER-LOADER-ENCODE"
+	RouterNotFound     Code = "FW-ROUTER-NOT-FOUND"
+	ParallelNoCodec    Code = "FW-PARALLEL-NO-CODEC"
+	AppMaintenance     Code = "FW-APP-MAINTENANCE"
 
 	// Performance diagnostics (devtools)
 	PerfHeapBudget Code = "FW-PERF-HEAP-BUDGET"
@@ -139,6 +141,7 @@ var catalog = []Spec{
 	{RouterConflict, "router", "Conflicting route patterns in router.Mux", "Disambiguate overlapping route patterns following Go net/http.ServeMux precedence.", false, "always-panic"},
 	{RouterRedirectLoop, "router", "Router exceeded maximum redirect depth (8)", "Check guard redirect conditions to prevent cyclic redirects.", true, "always-error"},
 	{RouterHashWithSSR, "router", "router.WithHashMode cannot be combined with SSR", "Use History mode for SSR or set ssrMode to csr for Hash mode.", false, "always-error"},
+	{RouterLoaderEncode, "router", "Loader result could not be encoded for SSR hydration", "Make the loader result type encodable by its route codec, or remove the codec.", false, "always-error"},
 	{RouterNotFound, "router", "No route matched request path", "Register mux.NotFound(...) to customize the 404 response.", true, "always-error"},
 
 	{RPCUnregistered, "rpc", "Registered RPC contract has no server handler", "Attach a server handler with rpc.Handle(app, proc, fn) before calling a.Handler().", false, "always-panic"},
@@ -150,6 +153,7 @@ var catalog = []Spec{
 	{RPCTimeout, "rpc", "RPC handler exceeded execution timeout", "Optimize the handler or configure rpc.WithTimeout.", true, "always-error"},
 	{RPCBadRequest, "rpc", "Malformed RPC request payload", "Verify client and server request DTO schemas match.", true, "always-error"},
 	{RPCInternal, "rpc", "Internal server error during RPC execution", "Inspect server logs using the returned request_id.", true, "always-error"},
+	{RPCFormBusy, "rpc", "A form submission is already in flight", "Wait for the pending submission to settle (IsPending) before submitting again.", true, "always-error"},
 
 	{SecUnsafeURL, "sec", "Blocked disallowed URL protocol", "Use http, https, mailto, tel, or relative URLs (or explicit h.UnsafeURL if audited).", true, "always-error"},
 	{SecUnsafeAttr, "sec", "Blocked unsafe HTML attribute (on* or srcdoc)", "Use typed h.On* event builders instead of raw on* attributes.", true, "always-error"},

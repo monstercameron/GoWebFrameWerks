@@ -95,6 +95,7 @@ func withInitialFetchSeq(next func() uint64, initVer uint64) UseQueryOption {
 type optimisticPatch[Out any] struct {
 	id    uint64
 	epoch uint64
+	fn    func(Out) Out
 	val   Out
 }
 
@@ -444,8 +445,20 @@ func (h *QueryHandle[Out]) Refetch() {
 	}
 }
 
+// optBaseLocked returns the value the patch at idx is applied to: the patch below
+// it, or the resolved query data. The caller holds optMu.
+func (h *QueryHandle[Out]) optBaseLocked(idx int) Out {
+	if idx > 0 {
+		return h.optPatches[idx-1].val
+	}
+	v, _ := h.res.PeekData()
+	return v
+}
+
 // SetOptimistic synchronously applies fn to the live query value and returns an
-// idempotent rollback closure that restores the prior state.
+// idempotent rollback closure that restores the prior state. Rolling back a
+// patch that is not the newest re-applies the newer patches' functions to the
+// remaining state, so fn must be pure: it may run more than once.
 func (h *QueryHandle[Out]) SetOptimistic(fn func(Out) Out) (rollback func()) {
 	if h == nil || fn == nil {
 		return func() {}
@@ -466,6 +479,7 @@ func (h *QueryHandle[Out]) SetOptimistic(fn func(Out) Out) (rollback func()) {
 	h.optPatches = append(h.optPatches, optimisticPatch[Out]{
 		id:    id,
 		epoch: epoch,
+		fn:    fn,
 		val:   next,
 	})
 	h.optMu.Unlock()
@@ -495,7 +509,20 @@ func (h *QueryHandle[Out]) SetOptimistic(fn func(Out) Out) (rollback func()) {
 			h.optPatches = append(h.optPatches[:idx], h.optPatches[idx+1:]...)
 
 			if !isTop {
+				// Later patches were computed from the patch just removed. Re-apply
+				// them on the patch below it, so the visible value drops the
+				// rolled-back change instead of still showing its effect.
+				base := h.optBaseLocked(idx)
+				for i := idx; i < len(h.optPatches); i++ {
+					h.optPatches[i].val = h.optPatches[i].fn(base)
+					base = h.optPatches[i].val
+				}
+				top := h.optPatches[len(h.optPatches)-1].val
 				h.optMu.Unlock()
+				h.batch(func() {
+					h.optValSig.Set(top)
+					h.optActiveSig.Set(true)
+				})
 				return
 			}
 			var active bool

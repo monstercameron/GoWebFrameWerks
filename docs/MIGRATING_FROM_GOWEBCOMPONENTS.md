@@ -51,6 +51,8 @@ The **Before** snippet illustrates the typical GoWebComponents v8 hook style (re
 
 ### Before (GoWebComponents v8 — illustrative hook style)
 
+<!-- docsnippets:skip illustrative code from another framework (GoWebComponents v8), not this API -->
+
 ```go
 package before
 

@@ -65,6 +65,8 @@ Procedure names must match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$` (`FW-RPC-INVALID
 
 Middleware registered with `rpc.WithMiddleware(a, ...)` runs identically for both HTTP RPC calls **and** in-process SSR `rpc.Query` dispatches:
 
+<!-- docsnippets:skip placeholder module path for a multi-package sample, not compiled -->
+
 ```go
 package main
 

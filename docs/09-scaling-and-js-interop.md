@@ -418,6 +418,8 @@ GoWebFrameWerks integrates these libraries cleanly **without weakening Strict CS
 
 #### 1. Portable Component Shell (`chart_widget.go`)
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 package chartwidget
 
@@ -498,6 +500,8 @@ func ChartWidget(ctx context.Context, props ChartProps) h.Node {
 
 #### 2. Native / SSR No-Op Adapter (`chart_widget_native.go`, `//go:build !js || !wasm`)
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 package chartwidget
 
@@ -514,6 +518,8 @@ func mountVendorChart(_ context.Context, _ *h.ElRef, _ ChartProps, _ *rx.Signal[
 ```
 
 #### 3. Strict-CSP Browser Adapter (`chart_widget_wasm.go`, `//go:build js && wasm`)
+
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
 
 ```go
 package chartwidget
@@ -589,6 +595,8 @@ func mountVendorChart(mCtx context.Context, el *h.ElRef, props ChartProps, zoom 
 #### Wiring a Standalone Client App (`cmd/chartdemo/main_wasm.go`, `//go:build js && wasm`)
 
 For standalone widget showcases or micro-apps, `app.Mount` boots the component directly without manual router boilerplate:
+
+<!-- docsnippets:skip placeholder module path for a multi-package sample, not compiled -->
 
 ```go
 package main

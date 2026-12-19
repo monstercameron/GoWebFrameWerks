@@ -27,6 +27,8 @@ the value. No method returns a getter, a `rx.Read` or a memo for you to call.
 
 A tracked read is itself an `rx.Getter`: pass the method value to a binder.
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 h.If(query.IsLoading, spinner)                       // no closure
 h.DisabledIf(rx.Not(history.CanUndo))

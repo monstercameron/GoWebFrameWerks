@@ -22,6 +22,10 @@ type watchCoordinator struct {
 	coalesceTo    time.Time
 	coalesceTimer *time.Timer
 	wg            sync.WaitGroup
+	// ready closes once Run has registered its directory watches. Edits made
+	// before that point are never seen, so tests wait on it instead of sleeping.
+	ready     chan struct{}
+	readyOnce sync.Once
 }
 
 func newWatchCoordinator(rootDir string, debounceMs int, onTrigger func(ctx context.Context)) *watchCoordinator {
@@ -32,7 +36,16 @@ func newWatchCoordinator(rootDir string, debounceMs int, onTrigger func(ctx cont
 		rootDir:   rootDir,
 		debounce:  time.Duration(debounceMs) * time.Millisecond,
 		onTrigger: onTrigger,
+		ready:     make(chan struct{}),
 	}
+}
+
+// markReady closes the ready channel exactly once.
+func (w *watchCoordinator) markReady() {
+	if w.ready == nil {
+		return
+	}
+	w.readyOnce.Do(func() { close(w.ready) })
 }
 
 // SetCSSReloadHandler registers a fast-path callback invoked when a watcher
@@ -113,6 +126,7 @@ func (w *watchCoordinator) Run(ctx context.Context) error {
 	w.mu.Unlock()
 
 	if w.rootDir == "" {
+		w.markReady()
 		<-ctx.Done()
 		w.CancelBuild()
 		w.wg.Wait()
@@ -127,6 +141,7 @@ func (w *watchCoordinator) Run(ctx context.Context) error {
 	if err := addWatchDirs(fsw, w.rootDir); err != nil {
 		return err
 	}
+	w.markReady()
 
 	var timer *time.Timer
 	var timerCh <-chan time.Time

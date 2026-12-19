@@ -667,7 +667,10 @@ func loadWithBoot[T any](ctx context.Context, rc *Context, loader func(context.C
 		return zero, err
 	}
 	if rc != nil {
-		rc.recordLoaderResult(rc.loaderKey(), val)
+		if err := rc.recordLoaderResult(rc.loaderKey(), val); err != nil {
+			var zero T
+			return zero, err
+		}
 	}
 	return val, nil
 }

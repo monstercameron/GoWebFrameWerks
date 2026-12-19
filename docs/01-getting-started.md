@@ -167,6 +167,8 @@ func NewApp() *app.App {
 
 ### 2. WebAssembly Client Entrypoint (`client/main.go`, `//go:build js && wasm`)
 
+<!-- docsnippets:skip placeholder module path for a multi-package sample, not compiled -->
+
 ```go
 package main
 
@@ -178,6 +180,8 @@ func main() {
 ```
 
 ### 3. Native Go SSR Server (`server/main.go`, `//go:build !js || !wasm`)
+
+<!-- docsnippets:skip placeholder module path for a multi-package sample, not compiled -->
 
 ```go
 package main

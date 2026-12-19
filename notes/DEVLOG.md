@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.6 — Backlog Round Three (`2026-12-19`)
+
+- **Where the agent stopped and why.** Fifteen fixes landed. Eleven items came back as decisions rather than code: an emptied numeric input (#19 UI-18), radio siblings in the client fast path (#22), re-rendered rows after a rolled-back single-child serialization (#25), and four reactive-core contracts (#26 RX-01, RX-05, RX2-09; #27 RX-06, RX2-10). In each, every fix would break a rule in AGENTS.md (zero allocation on the hot path, no user callback under a lock) or change a contract. #20's border-side utilities worked but cost 8,091 bytes of site bundle against a 2,000-byte allowance, so they were reverted.
+- **The optimistic rollback fix changes what users see.** The test that pinned the old behaviour expected a rolled-back middle patch to stay visible; the corrected expectation is the one the GoDoc always described. It also means optimistic update functions are re-run on rollback, which the changelog now says.
+- **The size gate held one fix back.** Restoring the shell title and emitting preload and alternate links on client navigation (#21 APP-04) worked, but put the site bundle 3,709 bytes over its budget on Go 1.25.0 (12,586,621 of 12,582,912) and the counter example 538 bytes over its ceiling. It was reverted from this release and sent back for a smaller implementation. It passed on Go 1.27.3, which builds a smaller binary, and failed on Go 1.25.0, the toolchain CI uses; the gate runs both.
+
+---
+
 ## v1.6.5 — Dev Hot Swap Keeps Its CSS (`2026-12-19`)
 
 - **Reported by the user with a screenshot: after a dev reload the page lost all styling until a manual refresh.** Reproduced in a scratch project under `fw dev` with a styled `<main>`: before the change, background and padding computed; after one edit, the heading text updated in the same document but `main` had a transparent background and 0px padding, with only the layer prelude left in the style sheet.

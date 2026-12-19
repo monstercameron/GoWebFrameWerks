@@ -110,6 +110,8 @@ var CreateTaskSchema = validate.NewSchema[CreateTaskInput](
 
 Declare every read (`rpc.Query`) and mutation (`rpc.Action`) against one explicit `*rpc.Registry` in [shared/rpc.go](../examples/11-fullstack-crud-app/shared/rpc.go). No OpenAPI specs, code generators, or manual `fetch()` strings are required:
 
+<!-- docsnippets:skip fragment continues from the previous section (types and values declared there) -->
+
 ```go
 package tutorial
 

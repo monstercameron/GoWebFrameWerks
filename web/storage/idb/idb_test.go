@@ -849,8 +849,8 @@ func TestWriteQueueStrictFIFOOrdering(t *testing.T) {
 	}
 	defer db.Close()
 
-	// Warm up Go runtime timer/js goroutines and settle scheduler before taking WriteQueue baseline.
-	time.Sleep(1 * time.Millisecond)
+	// Let runtime helper goroutines from OpenWithFallback settle before taking the
+	// WriteQueue baseline. Yielding is enough; no wall-clock wait is needed.
 	runtime.Gosched()
 	baseline := runtime.NumGoroutine()
 
@@ -867,7 +867,6 @@ func TestWriteQueueStrictFIFOOrdering(t *testing.T) {
 	ch1 := q.Enqueue(func(wctx context.Context) error {
 		close(v1Started)
 		<-releaseV1
-		time.Sleep(25 * time.Millisecond)
 		if err := Put(wctx, db, "doc", "active", "v1"); err != nil {
 			return err
 		}
@@ -956,14 +955,14 @@ func TestWriteQueueStrictFIFOOrdering(t *testing.T) {
 		t.Fatalf("Enqueue after Close got %v, want ErrClosed", err)
 	}
 
-	// Verify zero goroutine leaks after worker exit.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		runtime.Gosched()
+	// Verify zero goroutine leaks after worker exit. The worker has already
+	// signalled stopped, so only its final scheduling step can remain; yield a
+	// bounded number of times rather than polling on a wall clock.
+	for i := 0; i < 10000; i++ {
 		if runtime.NumGoroutine() <= baseline {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		runtime.Gosched()
 	}
 	t.Fatalf("goroutine leak detected: before=%d after=%d", baseline, runtime.NumGoroutine())
 }

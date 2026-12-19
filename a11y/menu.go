@@ -125,6 +125,26 @@ func (m *Menu) isDisabled(idx int, t *rx.Track) bool {
 	return item.Disabled || (item.DisabledFn != nil && item.DisabledFn(t))
 }
 
+// tabStopIndex returns the item holding the roving tab stop. That is the active
+// item while it is enabled. When the active item becomes disabled, the first
+// enabled item takes the stop so the open menu stays reachable. A closed menu
+// (no active item) has no tab stop.
+func (m *Menu) tabStopIndex(t *rx.Track) int {
+	active := m.activeIndex.Get(t)
+	if active < 0 {
+		return -1
+	}
+	if !m.isDisabled(active, t) {
+		return active
+	}
+	for i := range m.items {
+		if !m.isDisabled(i, t) {
+			return i
+		}
+	}
+	return -1
+}
+
 func (m *Menu) focusTrigger() {
 	if m.triggerRef != nil && m.triggerRef.IsConnected() {
 		m.triggerRef.Focus()
@@ -508,7 +528,7 @@ func (m *Menu) itemItems(idx int) []h.Item {
 			}
 		}),
 		h.BindAttr("tabindex", func(t *rx.Track) string {
-			if !m.isDisabled(idx, t) && m.activeIndex.Get(t) == idx {
+			if m.tabStopIndex(t) == idx {
 				return "0"
 			}
 			return "-1"

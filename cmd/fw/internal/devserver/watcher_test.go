@@ -62,7 +62,12 @@ func TestWatchCoordinatorCSSOnlySkipsBuild(t *testing.T) {
 	go func() {
 		errCh <- wc.Run(ctx)
 	}()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-wc.ready:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatal("watcher did not register its directories")
+	}
 
 	// 1. CSS-only edit must trigger css-reload WITHOUT invoking the Go builder.
 	start := time.Now()
@@ -84,8 +89,8 @@ func TestWatchCoordinatorCSSOnlySkipsBuild(t *testing.T) {
 		t.Fatal("timed out waiting for css-reload")
 	}
 
-	// Confirm Go builder was NOT triggered.
-	time.Sleep(100 * time.Millisecond)
+	// The CSS-only batch returns before startBuild is reachable, and no other
+	// batch has been dispatched yet, so the builder count is final here.
 	if got := builds.Load(); got != 0 {
 		cancel()
 		t.Fatalf("Go builder invoked %d times on CSS-only edit, want 0", got)

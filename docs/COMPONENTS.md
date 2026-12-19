@@ -177,6 +177,8 @@ Every published component package must ship deterministic `testkit` unit tests c
 4. **Multi-Tab & Blocked-Storage Resilience (for stateful/storage components):** Verify with `testkit.NewMultiTab` and `testkit.BlockStorage`.
 5. **Leak-Free Disposal:** Always end tests with `env.AssertNoLeaks()`.
 
+<!-- docsnippets:skip placeholder module path for a multi-package sample, not compiled -->
+
 ```go
 package badge_test
 

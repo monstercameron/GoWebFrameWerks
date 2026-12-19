@@ -48,7 +48,7 @@ func TestBugfixIssue15HeadHasNoBody(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodHead, "/page.html", nil)
 	rec := httptest.NewRecorder()
-	serveLocalDevFallback(rec, req, projectDir, "", "dist", "tok", "localhost", false, false)
+	serveLocalDevFallback(rec, req, projectDir, "", "dist", "tok", "localhost", false, false, "off")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
