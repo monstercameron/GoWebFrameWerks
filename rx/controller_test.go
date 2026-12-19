@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -49,26 +50,28 @@ func TestUseControllerWithOwner(t *testing.T) {
 }
 
 func TestUseControllerWithoutOwnerUsesContextCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
 
-	ctrl := &callbackController{
-		onConnect: func(context.Context) {},
-		onDisconnect: func() {
-			close(done)
-		},
-	}
-	ret := UseController(ctx, ctrl)
-	if ret != ctrl {
-		t.Fatalf("UseController must return the controller instance")
-	}
+		ctrl := &callbackController{
+			onConnect: func(context.Context) {},
+			onDisconnect: func() {
+				close(done)
+			},
+		}
+		ret := UseController(ctx, ctrl)
+		if ret != ctrl {
+			t.Fatalf("UseController must return the controller instance")
+		}
 
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for Disconnect via context.AfterFunc")
-	}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for Disconnect via context.AfterFunc")
+		}
+	})
 }
 
 type callbackController struct {
@@ -89,45 +92,47 @@ func (c *callbackController) Disconnect() {
 }
 
 func TestClockControllerTicksAndStopsOnDispose(t *testing.T) {
-	ctx, owner := NewRootContext(context.Background())
-	clock := UseController(ctx, NewClockController(10*time.Millisecond))
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := NewRootContext(context.Background())
+		clock := UseController(ctx, NewClockController(10*time.Millisecond))
 
-	ticks := make(chan time.Time, 8)
-	WatchSync(ctx, func(tr *Track) {
-		now := clock.Now(tr)
+		ticks := make(chan time.Time, 8)
+		WatchSync(ctx, func(tr *Track) {
+			now := clock.Now(tr)
+			select {
+			case ticks <- now:
+			default:
+			}
+		})
+
+		// Drain initial synchronous watch value.
+		initial := <-ticks
 		select {
-		case ticks <- now:
+		case next := <-ticks:
+			if next.Before(initial) {
+				t.Fatalf("clock moved backwards: %v < %v", next, initial)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for ClockController tick")
+		}
+
+		owner.Dispose()
+		// Drain any tick queued right before disposal.
+		for {
+			select {
+			case <-ticks:
+			default:
+				goto drained
+			}
+		}
+	drained:
+		time.Sleep(40 * time.Millisecond)
+		select {
+		case unexpected := <-ticks:
+			t.Fatalf("expected no ticks after Dispose, got %v", unexpected)
 		default:
 		}
 	})
-
-	// Drain initial synchronous watch value.
-	initial := <-ticks
-	select {
-	case next := <-ticks:
-		if next.Before(initial) {
-			t.Fatalf("clock moved backwards: %v < %v", next, initial)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("timed out waiting for ClockController tick")
-	}
-
-	owner.Dispose()
-	// Drain any tick queued right before disposal.
-	for {
-		select {
-		case <-ticks:
-		default:
-			goto drained
-		}
-	}
-drained:
-	time.Sleep(40 * time.Millisecond)
-	select {
-	case unexpected := <-ticks:
-		t.Fatalf("expected no ticks after Dispose, got %v", unexpected)
-	default:
-	}
 }
 
 func TestAsyncTaskControllerSuccessErrorAndCancel(t *testing.T) {

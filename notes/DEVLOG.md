@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.14 — rx Timer and Async Tests Moved to Fake Time (No Product Change) (`2026-12-18`)
+
+- **Flaky tests fixed (`rx/cover_async_test.go`, `rx/timers_test.go`, `rx/helpers_test.go`, `rx/controller_test.go`, `rx/derived_list_test.go`, `rx/solid_primitives_test.go`, `rx/store_test.go`):** measured before the change at -count=1500 -cpu 1,2,8 (4,500 runs each, Go 1.27.3 and Go 1.25.0): `TestCoverTimersDebouncerThrottlerAndMapHelpers` "cancelled Debouncer fired" 2 / 10; `TestCoverTransitionSupersessionAndNoOwner` at five assertion sites 0-3 each; plus `TestMicrotaskAutoDrainCoalescesWithoutManualFlush` ("expected 1 coalesced auto-drain flush, got 2": a real 1 ms auto-drain timer firing between two scheduling calls). All were test bugs: a negative `Debouncer` delay clamps to a zero-delay timer that legitimately fires before the test's `Cancel`, and `Transition`'s flush timer is `AfterFunc(0)` and raced the test.
+- **Approach:** the tests now run on fake time inside `testing/synctest` bubbles and assert settled outcomes or the documented guarantee; Transition tests hold a gate transition on a channel so the flush timer cannot pick queued callbacks early. About 45 real sleeps and 10 polling loops were converted; a handful were left on purpose (real-goroutine stress tests, goroutine-count tests, a `time.Now` performance test).
+- **KeyedList regression test (`rx/bugfix_keyedlist_pool_internal_test.go`):** the v1.4.10 pooled-row regression test no longer ends in `t.Skip` when it misses its timing window; it forces the interleaving (waits until the reader provably holds the list lock) and was confirmed to fail with "observed {ID: N:0}" when the fix is temporarily reverted.
+- **Measured after (owner's runs):** 25 full rx runs per toolchain, 4,500 runs of the rewritten tests per toolchain, and rx under js/wasm twice per toolchain: zero failures; coverage 88.8% (was 88.9%).
+- **Honesty note:** two small product windows remain in the code and are tracked in GitHub issue #26 (a `Debouncer`/`After` callback can start just after `Cancel` returned; a `Transition` can run just after disposal); no test asserts on them any more.
+
+---
+
 ## v1.4.13 — rx Concurrent Memo Waiter Test Made Deterministic (`2026-12-18`)
 
 - **Flaky test (`rx/unit_rx_signal_native_test.go`):** `TestUnitConcurrentMemoEvalWaiterEdges/WaiterUnblocksWhenOwnerDisposedMidEval` failed about 1 run in 3,000 to 7,000 on both toolchains ("got waiter m.Peek() = 0, want 50"). Not a product bug: the test only proved its waiter goroutine had been created, not that it was parked on the in-flight evaluation. A reader that arrives after the owner is disposed while another goroutine is still evaluating takes `Memo`'s disposed fast path and returns the cached value without waiting, which is the zero value for a memo that never completed; a reader already parked on the evaluation gets the computed value.

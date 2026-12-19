@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -620,50 +620,45 @@ func TestStoreFieldScopedAndDispose(t *testing.T) {
 	})
 
 	t.Run("FieldEqualScoped detaches on context cancel and handles already-dead ctx", func(t *testing.T) {
-		store := rx.NewStore(noteRecord{ID: 1, Title: "init"})
-		var lensGets atomic.Int32
-		countedLens := rx.NewLens(
-			func(n noteRecord) string {
-				lensGets.Add(1)
-				return n.Title
-			},
-			func(n *noteRecord, v string) { n.Title = v },
-		)
+		synctest.Test(t, func(t *testing.T) {
+			store := rx.NewStore(noteRecord{ID: 1, Title: "init"})
+			var lensGets atomic.Int32
+			countedLens := rx.NewLens(
+				func(n noteRecord) string {
+					lensGets.Add(1)
+					return n.Title
+				},
+				func(n *noteRecord, v string) { n.Title = v },
+			)
 
-		ctx, cancel := context.WithCancel(context.Background())
-		_ = rx.FieldEqualScoped(ctx, store, countedLens, func(a, b string) bool { return a == b })
-		cancel()
+			ctx, cancel := context.WithCancel(context.Background())
+			_ = rx.FieldEqualScoped(ctx, store, countedLens, func(a, b string) bool { return a == b })
+			cancel()
 
-		// Poll briefly until context.AfterFunc runs and detaches the hook on its own.
-		deadline := time.Now().Add(time.Second)
-		detached := false
-		for time.Now().Before(deadline) {
+			// context.AfterFunc detaches the hook on its own goroutine; the bubble's
+			// Wait returns once that goroutine has finished.
+			synctest.Wait()
 			before := lensGets.Load()
 			store.Set(noteRecord{ID: 1, Title: "updated"})
-			if lensGets.Load() == before {
-				detached = true
-				break
+			if lensGets.Load() != before {
+				t.Fatal("cancelled FieldEqualScoped hook was not detached by context.AfterFunc")
 			}
-			time.Sleep(2 * time.Millisecond)
-		}
-		if !detached {
-			t.Fatal("cancelled FieldEqualScoped hook was not detached by context.AfterFunc")
-		}
 
-		// Already-cancelled ctx snapshots value without attaching any hook.
-		beforeDead := lensGets.Load()
-		deadField := rx.FieldScoped(ctx, store, countedLens)
-		if deadField.Peek() != "updated" {
-			t.Fatalf("deadField.Peek() = %q, want updated", deadField.Peek())
-		}
-		afterInit := lensGets.Load()
-		if afterInit != beforeDead+1 {
-			t.Fatalf("deadField init lensGets delta = %d, want 1", afterInit-beforeDead)
-		}
-		store.Set(noteRecord{ID: 1, Title: "later"})
-		if lensGets.Load() != afterInit {
-			t.Fatalf("deadField attached a hook to store")
-		}
+			// Already-cancelled ctx snapshots value without attaching any hook.
+			beforeDead := lensGets.Load()
+			deadField := rx.FieldScoped(ctx, store, countedLens)
+			if deadField.Peek() != "updated" {
+				t.Fatalf("deadField.Peek() = %q, want updated", deadField.Peek())
+			}
+			afterInit := lensGets.Load()
+			if afterInit != beforeDead+1 {
+				t.Fatalf("deadField init lensGets delta = %d, want 1", afterInit-beforeDead)
+			}
+			store.Set(noteRecord{ID: 1, Title: "later"})
+			if lensGets.Load() != afterInit {
+				t.Fatalf("deadField attached a hook to store")
+			}
+		})
 	})
 
 	t.Run("explicit Field.Dispose detaches unscoped hook", func(t *testing.T) {

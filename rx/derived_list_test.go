@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -209,87 +210,87 @@ func TestDerivedListDepsImmediateAndBatchCoalescing(t *testing.T) {
 }
 
 func TestDerivedListThrottleAndDepsBypass(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+		src := rx.NewKeyedList([]derivedRow{
+			{ID: 1, Name: "item-1", Score: 1},
+		}, func(r derivedRow) int { return r.ID })
 
-	src := rx.NewKeyedList([]derivedRow{
-		{ID: 1, Name: "item-1", Score: 1},
-	}, func(r derivedRow) int { return r.ID })
+		minScore := rx.New(0)
+		var rebuilds atomic.Int64
 
-	minScore := rx.New(0)
-	var rebuilds atomic.Int64
+		derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+			Throttle: 80 * time.Millisecond,
+			Deps: func(tr *rx.Track) {
+				_ = minScore.Get(tr)
+			},
+			Filter: func(r derivedRow) bool {
+				return r.Score >= minScore.Peek()
+			},
+			Compare: func(a, b derivedRow) int {
+				return cmp.Compare(a.Score, b.Score)
+			},
+		})
 
-	derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
-		Throttle: 80 * time.Millisecond,
-		Deps: func(tr *rx.Track) {
-			_ = minScore.Get(tr)
-		},
-		Filter: func(r derivedRow) bool {
-			return r.Score >= minScore.Peek()
-		},
-		Compare: func(a, b derivedRow) int {
-			return cmp.Compare(a.Score, b.Score)
-		},
+		rx.WatchSync(ctx, func(tr *rx.Track) {
+			_ = derived.ContentVersion(tr)
+			rebuilds.Add(1)
+		})
+		if rebuilds.Load() != 1 {
+			t.Fatalf("initial watch runs = %d, want 1", rebuilds.Load())
+		}
+
+		// Burst 20 rapid appends: leading edge fires once, remaining 19 coalesce into trailing edge.
+		for i := 2; i <= 21; i++ {
+			src.Append(derivedRow{ID: i, Name: "item", Score: i})
+		}
+
+		// Immediately after the burst, throttled rebuilds should be far fewer than 20.
+		if got := rebuilds.Load(); got > 3 {
+			t.Fatalf("expected throttled watch runs <= 3 right after burst, got %d", got)
+		}
+
+		// Wait for trailing edge to deliver all 21 items.
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for derived.PeekLen() != 21 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := derived.PeekLen(); got != 21 {
+			t.Fatalf("after throttle trailing edge PeekLen = %d, want 21", got)
+		}
+
+		// Wait for cooldown to settle before testing Deps bypass.
+		time.Sleep(100 * time.Millisecond)
+
+		// Trigger leading edge + pending trailing mutation.
+		src.Append(derivedRow{ID: 22, Name: "item", Score: 22})
+		src.Append(derivedRow{ID: 23, Name: "item", Score: 23})
+		// Row 23 is still pending in the throttle window.
+		if derived.PeekLen() == 23 {
+			t.Fatalf("expected row 23 to be throttled before Deps change")
+		}
+
+		// Changing Deps must bypass Throttle and rebuild synchronously with row 23 included!
+		beforeDeps := rebuilds.Load()
+		minScore.Set(20)
+		gotKeys := derived.Keys(rx.Untracked())
+		wantKeys := []int{20, 21, 22, 23}
+		if !slices.Equal(gotKeys, wantKeys) {
+			t.Fatalf("immediately after Deps change keys = %v, want %v", gotKeys, wantKeys)
+		}
+		afterDeps := rebuilds.Load()
+		if afterDeps != beforeDeps+1 {
+			t.Fatalf("Deps change watch runs = %d, want %d", afterDeps, beforeDeps+1)
+		}
+
+		// Waiting past the old throttle interval must NOT trigger a redundant trailing rebuild.
+		time.Sleep(120 * time.Millisecond)
+		if got := rebuilds.Load(); got != afterDeps {
+			t.Fatalf("stale trailing throttle fired after Deps rebuild: runs = %d, want %d", got, afterDeps)
+		}
 	})
-
-	rx.WatchSync(ctx, func(tr *rx.Track) {
-		_ = derived.ContentVersion(tr)
-		rebuilds.Add(1)
-	})
-	if rebuilds.Load() != 1 {
-		t.Fatalf("initial watch runs = %d, want 1", rebuilds.Load())
-	}
-
-	// Burst 20 rapid appends: leading edge fires once, remaining 19 coalesce into trailing edge.
-	for i := 2; i <= 21; i++ {
-		src.Append(derivedRow{ID: i, Name: "item", Score: i})
-	}
-
-	// Immediately after the burst, throttled rebuilds should be far fewer than 20.
-	if got := rebuilds.Load(); got > 3 {
-		t.Fatalf("expected throttled watch runs <= 3 right after burst, got %d", got)
-	}
-
-	// Wait for trailing edge to deliver all 21 items.
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for derived.PeekLen() != 21 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := derived.PeekLen(); got != 21 {
-		t.Fatalf("after throttle trailing edge PeekLen = %d, want 21", got)
-	}
-
-	// Wait for cooldown to settle before testing Deps bypass.
-	time.Sleep(100 * time.Millisecond)
-
-	// Trigger leading edge + pending trailing mutation.
-	src.Append(derivedRow{ID: 22, Name: "item", Score: 22})
-	src.Append(derivedRow{ID: 23, Name: "item", Score: 23})
-	// Row 23 is still pending in the throttle window.
-	if derived.PeekLen() == 23 {
-		t.Fatalf("expected row 23 to be throttled before Deps change")
-	}
-
-	// Changing Deps must bypass Throttle and rebuild synchronously with row 23 included!
-	beforeDeps := rebuilds.Load()
-	minScore.Set(20)
-	gotKeys := derived.Keys(rx.Untracked())
-	wantKeys := []int{20, 21, 22, 23}
-	if !slices.Equal(gotKeys, wantKeys) {
-		t.Fatalf("immediately after Deps change keys = %v, want %v", gotKeys, wantKeys)
-	}
-	afterDeps := rebuilds.Load()
-	if afterDeps != beforeDeps+1 {
-		t.Fatalf("Deps change watch runs = %d, want %d", afterDeps, beforeDeps+1)
-	}
-
-	// Waiting past the old throttle interval must NOT trigger a redundant trailing rebuild.
-	time.Sleep(120 * time.Millisecond)
-	if got := rebuilds.Load(); got != afterDeps {
-		t.Fatalf("stale trailing throttle fired after Deps rebuild: runs = %d, want %d", got, afterDeps)
-	}
 }
 
 func TestDerivedListNilSourceAndOwnerless(t *testing.T) {
@@ -333,58 +334,58 @@ func TestDerivedListNilSourceAndOwnerless(t *testing.T) {
 }
 
 func TestDerivedListOwnerCleanupAndContextCancel(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		// 1. Owner disposal stops reactive updates and cancels pending throttle timers.
+		ctx, owner := rx.NewRootContext(context.Background())
+		src := rx.NewKeyedList([]derivedRow{
+			{ID: 1, Score: 10},
+		}, func(r derivedRow) int { return r.ID })
+		depSig := rx.New(1)
 
-	// 1. Owner disposal stops reactive updates and cancels pending throttle timers.
-	ctx, owner := rx.NewRootContext(context.Background())
-	src := rx.NewKeyedList([]derivedRow{
-		{ID: 1, Score: 10},
-	}, func(r derivedRow) int { return r.ID })
-	depSig := rx.New(1)
+		derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
+			Throttle: 60 * time.Millisecond,
+			Deps: func(tr *rx.Track) {
+				_ = depSig.Get(tr)
+			},
+		})
 
-	derived := rx.NewDerivedList(ctx, src, rx.DerivedListOptions[derivedRow]{
-		Throttle: 60 * time.Millisecond,
-		Deps: func(tr *rx.Track) {
-			_ = depSig.Get(tr)
-		},
+		// Leading edge + pending trailing mutation.
+		src.Append(derivedRow{ID: 2, Score: 20})
+		src.Append(derivedRow{ID: 3, Score: 30})
+		lenBeforeDispose := derived.PeekLen()
+
+		owner.Dispose()
+
+		// Further mutations and waiting past throttle window must not update derived.
+		src.Append(derivedRow{ID: 4, Score: 40})
+		depSig.Set(2)
+		time.Sleep(100 * time.Millisecond)
+
+		if got := derived.PeekLen(); got != lenBeforeDispose {
+			t.Fatalf("after owner.Dispose PeekLen = %d, want %d", got, lenBeforeDispose)
+		}
+
+		// 2. Context cancellation before owner disposal also stops updates.
+		rootCtx, rootOwner := rx.NewRootContext(context.Background())
+		defer rootOwner.Dispose()
+		cancelCtx, cancel := context.WithCancel(rootCtx)
+
+		src2 := rx.NewKeyedList([]derivedRow{{ID: 1, Score: 10}}, func(r derivedRow) int { return r.ID })
+		derived2 := rx.NewDerivedList(cancelCtx, src2, rx.DerivedListOptions[derivedRow]{
+			Throttle: 60 * time.Millisecond,
+		})
+		src2.Append(derivedRow{ID: 2, Score: 20})
+		src2.Append(derivedRow{ID: 3, Score: 30})
+		lenBeforeCancel := derived2.PeekLen()
+
+		cancel()
+		src2.Append(derivedRow{ID: 4, Score: 40})
+		time.Sleep(100 * time.Millisecond)
+
+		if got := derived2.PeekLen(); got != lenBeforeCancel {
+			t.Fatalf("after ctx cancel PeekLen = %d, want %d", got, lenBeforeCancel)
+		}
 	})
-
-	// Leading edge + pending trailing mutation.
-	src.Append(derivedRow{ID: 2, Score: 20})
-	src.Append(derivedRow{ID: 3, Score: 30})
-	lenBeforeDispose := derived.PeekLen()
-
-	owner.Dispose()
-
-	// Further mutations and waiting past throttle window must not update derived.
-	src.Append(derivedRow{ID: 4, Score: 40})
-	depSig.Set(2)
-	time.Sleep(100 * time.Millisecond)
-
-	if got := derived.PeekLen(); got != lenBeforeDispose {
-		t.Fatalf("after owner.Dispose PeekLen = %d, want %d", got, lenBeforeDispose)
-	}
-
-	// 2. Context cancellation before owner disposal also stops updates.
-	rootCtx, rootOwner := rx.NewRootContext(context.Background())
-	defer rootOwner.Dispose()
-	cancelCtx, cancel := context.WithCancel(rootCtx)
-
-	src2 := rx.NewKeyedList([]derivedRow{{ID: 1, Score: 10}}, func(r derivedRow) int { return r.ID })
-	derived2 := rx.NewDerivedList(cancelCtx, src2, rx.DerivedListOptions[derivedRow]{
-		Throttle: 60 * time.Millisecond,
-	})
-	src2.Append(derivedRow{ID: 2, Score: 20})
-	src2.Append(derivedRow{ID: 3, Score: 30})
-	lenBeforeCancel := derived2.PeekLen()
-
-	cancel()
-	src2.Append(derivedRow{ID: 4, Score: 40})
-	time.Sleep(100 * time.Millisecond)
-
-	if got := derived2.PeekLen(); got != lenBeforeCancel {
-		t.Fatalf("after ctx cancel PeekLen = %d, want %d", got, lenBeforeCancel)
-	}
 }
 
 func TestDerivedListLargeScaleFilterAndSort(t *testing.T) {

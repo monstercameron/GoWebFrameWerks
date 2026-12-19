@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.13",
+  "currentVersion": "1.4.14",
   "versions": [
     {
       "version": "1.0.0",
@@ -1341,6 +1341,16 @@
       "version": "1.4.13",
       "date": "2026-12-18",
       "summary": "rx: tests only. TestUnitConcurrentMemoEvalWaiterEdges is rewritten on testing/synctest and pins five orderings as separate subtests; the Memo behaviour it documents is implemented but not yet in Memo's GoDoc.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.14",
+      "date": "2026-12-18",
+      "summary": "rx: tests only (8 rx test files, no product file). A family of rx tests that depended on real-time goroutine scheduling and failed at low rates now run on fake time inside testing/synctest bubbles.",
       "added": [],
       "deprecated": [],
       "renamed": [],
