@@ -183,6 +183,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 
 	// Seed boot data into runtime if present.
 	var routeLoaderBoot map[string][]byte
+	bootLocale := ""
 	if bootEl := findNodeDFS(docRoot, func(n *domNode) bool {
 		return n.kind == kindElement && n.attrs["id"] == "__fw_boot"
 	}); bootEl != nil {
@@ -190,6 +191,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 		if rawBoot != "" {
 			var bp bootJSONPayload
 			if err := json.Unmarshal([]byte(rawBoot), &bp); err == nil {
+				bootLocale = bp.Locale
 				for k, v := range bp.Resources {
 					rxinternal.SetBootData(e.rt, k, v)
 				}
@@ -225,7 +227,10 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 
 	// Resolve route and build client view tree.
 	reqCtx := e.ctx
-	if e.locale != "" {
+	switch {
+	case bootLocale != "":
+		reqCtx = i18n.WithLocale(reqCtx, bootLocale)
+	case e.locale != "":
 		reqCtx = i18n.WithLocale(reqCtx, e.locale)
 	}
 	reqCtx = e.app.ApplySetup(reqCtx)
@@ -235,6 +240,7 @@ func (e *Env) hydrateSSR(path string, mutateHTML func(string) string, recoverMis
 	}
 	if matchRes.Context != nil {
 		if len(routeLoaderBoot) > 0 {
+			matchRes.Context.SetCodec(jsonBootCodec{})
 			matchRes.Context.SetBootData(routeLoaderBoot)
 		}
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
@@ -334,6 +340,26 @@ func (c *childCursor) advancePast(target *domNode) {
 	}
 }
 
+// skipRawHTML advances the cursor past the top-level elements that a
+// RawHTMLNode produced in the SSR output, so the next static sibling is
+// matched against its own element instead of the raw markup's first one.
+func (c *childCursor) skipRawHTML(raw string) {
+	if c == nil || c.parent == nil {
+		return
+	}
+	want := 0
+	for _, n := range parseHTMLFragment(raw) {
+		if n.kind == kindElement {
+			want++
+		}
+	}
+	for ; want > 0 && c.pos < len(c.parent.children); c.pos++ {
+		if c.parent.children[c.pos].kind == kindElement {
+			want--
+		}
+	}
+}
+
 type hydrator struct {
 	dom             *TestDOM
 	docRoot         *domNode
@@ -385,8 +411,18 @@ func (hy *hydrator) hydrateNode(ctx context.Context, parent *domNode, cur *child
 	case view.NoneNode, *view.NoneNode:
 		return
 
-	case view.TextNode, *view.TextNode, view.RawHTMLNode, *view.RawHTMLNode:
-		// Static text/HTML already rendered in SSR.
+	case view.TextNode, *view.TextNode:
+		// Static text already rendered in SSR.
+		return
+
+	case view.RawHTMLNode:
+		cur.skipRawHTML(n.HTML)
+		return
+
+	case *view.RawHTMLNode:
+		if n != nil {
+			cur.skipRawHTML(n.HTML)
+		}
 		return
 
 	case *view.BindTextNode:
@@ -1094,14 +1130,14 @@ func (h *hydrator) hydrateSwitch(ctx context.Context, scope string, openM, close
 		h.replaceRange(openM, closeM, anchor)
 	})
 }
-
 func (h *hydrator) hydrateFor(ctx context.Context, scope string, openM, closeM *domNode, n *view.ForNode) {
 	if n.Rows == nil {
 		return
 	}
 	parentOwner, _ := rx.OwnerFromContext(ctx)
 	rows := n.Rows(rx.Untracked())
-	var active []*forRowState
+	rec := newForReconciler(h.dom, ctx, n)
+	rowOpens := make([]*domNode, 0, len(rows))
 
 	for _, row := range rows {
 		escKey := url.QueryEscape(row.Key)
@@ -1124,46 +1160,96 @@ func (h *hydrator) hydrateFor(ctx context.Context, scope string, openM, closeM *
 		} else {
 			rowCtx, rowOwner = rx.NewRootContext(ctx)
 		}
-		rowAnchor := newAnchorNode()
 		sub := h.fork(rowScope)
 		if row.Render != nil {
 			sub.hydrateNode(rowCtx, rOpen.parent, newCursorAfter(rOpen), row.Render(rowCtx))
 		}
 		h.mergeWarns(sub)
-		active = append(active, &forRowState{key: row.Key, owner: rowOwner, anchor: rowAnchor})
+		rec.active = append(rec.active, &forRowState{key: row.Key, owner: rowOwner, anchor: newAnchorNode()})
+		rowOpens = append(rowOpens, rOpen)
 	}
 
-	// Watch for subsequent reactive list updates.
-	var initialized bool
+	// Watch for subsequent reactive list updates. The server-rendered row
+	// nodes are adopted into per-row anchors on the first update so unchanged
+	// keys keep both their owner and their DOM nodes, like the real client.
+	var (
+		initialized bool
+		container   *domNode
+	)
+	rowEnd := "/" + scope + ":K"
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		curRows := n.Rows(t)
 		if !initialized {
 			initialized = true
 			return
 		}
-		for _, r := range active {
-			r.owner.Dispose()
+		if container == nil {
+			container = h.adoptForRows(openM, closeM, rowEnd, rowOpens, rec.active)
 		}
-		active = nil
-		anchor := newAnchorNode()
-		for _, row := range curRows {
-			var rowOwner *rx.Owner
-			var rowCtx context.Context
-			if parentOwner != nil {
-				rowOwner = parentOwner.NewChild()
-				rowCtx = rx.WithOwner(ctx, rowOwner)
-			} else {
-				rowCtx, rowOwner = rx.NewRootContext(ctx)
-			}
-			rowAnchor := newAnchorNode()
-			if row.Render != nil {
-				h.dom.mountNode(rowCtx, rowAnchor, row.Render(rowCtx))
-			}
-			active = append(active, &forRowState{key: row.Key, owner: rowOwner, anchor: rowAnchor})
-			h.dom.appendChild(anchor, rowAnchor)
-		}
-		h.replaceRange(openM, closeM, anchor)
+		rec.reconcile(curRows, func(children []*domNode) {
+			h.dom.setChildren(container, children)
+		})
 	})
+}
+
+// adoptForRows moves the server-rendered nodes of each hydrated row into its
+// row anchor and replaces the region between openM and closeM (row markers
+// included) with one container anchor holding those row anchors in order.
+func (h *hydrator) adoptForRows(openM, closeM *domNode, rowEnd string, rowOpens []*domNode, active []*forRowState) *domNode {
+	container := newAnchorNode()
+	p := openM.parent
+	if p == nil {
+		return container
+	}
+	h.dom.mu.Lock()
+	defer h.dom.mu.Unlock()
+	for i, rOpen := range rowOpens {
+		start := -1
+		for j, c := range p.children {
+			if c == rOpen {
+				start = j + 1
+				break
+			}
+		}
+		if start < 0 {
+			continue
+		}
+		anchor := active[i].anchor
+		for j := start; j < len(p.children); j++ {
+			c := p.children[j]
+			if c.kind == kindComment && c.text == rowEnd {
+				break
+			}
+			c.parent = anchor
+			anchor.children = append(anchor.children, c)
+		}
+		anchor.parent = container
+		container.children = append(container.children, anchor)
+	}
+	oi, ci := -1, -1
+	for i, c := range p.children {
+		if c == openM {
+			oi = i
+		} else if c == closeM {
+			ci = i
+			break
+		}
+	}
+	if oi < 0 || ci <= oi {
+		return container
+	}
+	for i := oi + 1; i < ci; i++ {
+		if p.children[i].parent == p {
+			p.children[i].parent = nil
+		}
+	}
+	container.parent = p
+	next := make([]*domNode, 0, len(p.children)-(ci-oi-1)+1)
+	next = append(next, p.children[:oi+1]...)
+	next = append(next, container)
+	next = append(next, p.children[ci:]...)
+	p.children = next
+	return container
 }
 
 func newCursorBetween(openM, closeM *domNode) *childCursor {
@@ -1503,3 +1589,10 @@ func removeStr(s []string, target string) []string {
 	}
 	return out
 }
+
+// jsonBootCodec decodes route-loader boot payloads the way the server encodes
+// them (JSON), so router.Loaded consumes seeded data instead of refetching.
+type jsonBootCodec struct{}
+
+func (jsonBootCodec) Marshal(v any) ([]byte, error)        { return json.Marshal(v) }
+func (jsonBootCodec) Unmarshal(data []byte, dst any) error { return json.Unmarshal(data, dst) }
