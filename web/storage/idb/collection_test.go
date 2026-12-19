@@ -1122,11 +1122,22 @@ func TestCollectionSingleCopyRollbackAccuracy(t *testing.T) {
 	}
 
 	// 2. Put of a new key that fails removes it cleanly.
+	// Hold the queue so the optimistic row is observable before the failing write
+	// rolls it back on the worker goroutine.
+	ghostStarted := make(chan struct{})
+	ghostRelease := make(chan struct{})
+	q1.Enqueue(func(_ context.Context) error {
+		close(ghostStarted)
+		<-ghostRelease
+		return nil
+	})
+	<-ghostStarted
 	newFailDone := make(chan error, 1)
 	col1.Put(colNote{ID: "ghost", Title: "FAIL", UpdatedAt: 100}, func(err error) { newFailDone <- err })
 	if _, ok := col1.List().PeekKey("ghost"); !ok {
 		t.Fatal("expected ghost optimistically present before write fails")
 	}
+	close(ghostRelease)
 	if err := <-newFailDone; !errors.Is(err, errBoom) {
 		t.Fatalf("new key failed Put err = %v, want errBoom", err)
 	}

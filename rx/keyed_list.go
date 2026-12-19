@@ -121,8 +121,9 @@ func (l *KeyedList[K, T]) At(t *Track, idx int) (T, bool) {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
 	}
+	v := r.val.Get(t)
 	l.mu.RUnlock()
-	return r.val.Get(t), true
+	return v, true
 }
 
 // PeekAt returns the item at idx without tracking dependencies (untracked
@@ -134,9 +135,9 @@ func (l *KeyedList[K, T]) PeekAt(idx int) (T, bool) {
 		var zero T
 		return zero, false
 	}
-	r := l.rows[idx]
+	v := l.rows[idx].val.Peek()
 	l.mu.RUnlock()
-	return r.val.Peek(), true
+	return v, true
 }
 
 // GetKey returns the item for key k and subscribes t to that row's value.
@@ -153,8 +154,9 @@ func (l *KeyedList[K, T]) GetKey(t *Track, k K) (T, bool) {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
 	}
+	v := r.val.Get(t)
 	l.mu.RUnlock()
-	return r.val.Get(t), true
+	return v, true
 }
 
 // PeekKey returns the item for key k without tracking dependencies.
@@ -166,9 +168,9 @@ func (l *KeyedList[K, T]) PeekKey(k K) (T, bool) {
 		var zero T
 		return zero, false
 	}
-	r := l.rows[idx]
+	v := l.rows[idx].val.Peek()
 	l.mu.RUnlock()
-	return r.val.Peek(), true
+	return v, true
 }
 
 // IndexOf returns the current index of key k and subscribes t to that row's index signal.
@@ -183,9 +185,12 @@ func (l *KeyedList[K, T]) IndexOf(t *Track, k K) int {
 	if t != nil && t != &untrackedSentinel && !t.untracked {
 		r.exposed.Store(true)
 		l.anyExposed.Store(true)
+		l.mu.RUnlock()
+		return (*keyedRowIndex[K, T])(r).Get(t)
 	}
+	n := int(r.indexVal.Load())
 	l.mu.RUnlock()
-	return (*keyedRowIndex[K, T])(r).Get(t)
+	return n
 }
 
 // RowRead returns the per-row item and index readers for key k.

@@ -5,6 +5,7 @@ package rx_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -355,14 +356,14 @@ func TestCoverReconcileGeneralDupKeyCompReuseAndContextGuards(t *testing.T) {
 			deb.Trigger()
 
 			ctx2, cancel2 := context.WithCancel(context.Background())
-			thCalls := 0
-			th := rx.NewThrottler(ctx2, 50*time.Millisecond, func() { thCalls++ })
+			var thCalls atomic.Int64
+			th := rx.NewThrottler(ctx2, 50*time.Millisecond, func() { thCalls.Add(1) })
 			th.Trigger()
 			cancel2()
 			th.Trigger()
 			synctest.Wait()
-			if thCalls != 1 {
-				t.Fatalf("throttler calls after cancel = %d, want 1", thCalls)
+			if thCalls.Load() != 1 {
+				t.Fatalf("throttler calls after cancel = %d, want 1", thCalls.Load())
 			}
 
 			// ActionDrop returns error and ignores disposed submit.
