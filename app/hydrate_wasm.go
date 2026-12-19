@@ -3337,6 +3337,7 @@ func scanForRowMarkerPairs(openC, closeC js.Value, scope string) map[string]forR
 }
 
 type forChunkState struct {
+	rt          *wasmRuntime
 	mu          sync.Mutex
 	disposed    bool
 	done        bool
@@ -3378,6 +3379,13 @@ func (cs *forChunkState) cancel() {
 	if hasCB {
 		cb.Release()
 	}
+	rt := cs.rt
+	rt.hydrateChunks--
+	if rt.hydrateChunks == 0 && rt.readyOwner != nil {
+		owner := rt.readyOwner
+		rt.readyOwner = nil
+		acquireWasmReady(rt, owner)
+	}
 }
 
 func (cs *forChunkState) flush() ([]*mountedForRow, bool) {
@@ -3385,35 +3393,15 @@ func (cs *forChunkState) flush() ([]*mountedForRow, bool) {
 		return nil, false
 	}
 	cs.mu.Lock()
-	if cs.disposed || cs.done {
-		cs.mu.Unlock()
+	fn := cs.flushFn
+	finished := cs.disposed || cs.done
+	cs.mu.Unlock()
+	if finished || fn == nil {
 		return nil, false
 	}
-	cs.done = true
-	hasTimer := cs.hasTimer
-	timerHandle := cs.timerHandle
-	cs.hasTimer = false
-	stScope := cs.stScope
-	hasCB := cs.hasCB
-	cb := cs.cb
-	cs.hasCB = false
-	fn := cs.flushFn
-	cs.flushFn = nil
-	cs.mu.Unlock()
-
-	if hasTimer && !jsNil(stScope) {
-		g := js.Global()
-		if clearScope, ok := resolveJSMethodScope(stScope, g, "clearTimeout"); ok && !jsNil(timerHandle) {
-			clearScope.Call("clearTimeout", timerHandle)
-		}
-	}
-	if hasCB {
-		cb.Release()
-	}
-	if fn != nil {
-		return fn()
-	}
-	return nil, false
+	rows, replaced := fn()
+	cs.cancel()
+	return rows, replaced
 }
 
 //go:noinline
@@ -3589,7 +3577,9 @@ func hydrateForInitialRowsChunked(
 		return res, nil
 	}
 
+	sc.rt.hydrateChunks++
 	cs := &forChunkState{
+		rt:      sc.rt,
 		stScope: stScope,
 		flushFn: func() ([]*mountedForRow, bool) {
 			if nextIdx >= rowCount {
