@@ -72,8 +72,14 @@ func (d *TestDOM) bindEventHandler(ctx context.Context, hnd view.EventHandler) v
 		if !live() {
 			return
 		}
-		if prevent && data.PreventFn != nil {
-			data.PreventFn()
+		// The handler's copy of data must already report DefaultPrevented, so
+		// set it here as well as calling PreventFn, which updates the
+		// dispatcher's copy only.
+		if prevent {
+			data.DefaultPrevented = true
+			if data.PreventFn != nil {
+				data.PreventFn()
+			}
 		}
 		if stop && data.StopFn != nil {
 			data.StopFn()
