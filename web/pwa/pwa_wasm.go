@@ -44,8 +44,8 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if swURL == "" {
-		return nil, ErrInvalidURL
+	if err := validateSWURL(swURL); err != nil {
+		return nil, err
 	}
 	nav, ok := safeGetJS(nil, "navigator")
 	if !ok {
