@@ -2293,14 +2293,10 @@ func (e *TestEl) Click() {
 	disabled := e.node.bools["disabled"]
 	checked := e.node.checked
 	chkBind := e.node.bindChk
-	var formNode *domNode
-	if tag == "button" && (typ == "" || typ == "submit") {
-		for p := e.node.parent; p != nil; p = p.parent {
-			if p.kind == kindElement && p.tag == "form" {
-				formNode = p
-				break
-			}
-		}
+	submitter := submitButtonOf(e.node)
+	var form *domNode
+	if submitter != nil && !disabledLocked(submitter) {
+		form = e.dom.ownerFormLocked(submitter)
 	}
 	e.dom.mu.RUnlock()
 
@@ -2330,9 +2326,8 @@ func (e *TestEl) Click() {
 		e.dispatchEvent("change", view.EventData{Checked: next})
 	}
 
-	if formNode != nil && !prevented {
-		formEl := &TestEl{t: e.t, dom: e.dom, node: formNode, desc: "form"}
-		formEl.dispatchEvent("submit", view.EventData{})
+	if form != nil && !prevented {
+		e.dom.submitForm(form, submitter)
 	}
 
 	e.dom.Flush()
@@ -2577,19 +2572,21 @@ func (e *TestEl) Submit() {
 	e.t.Helper()
 	e.mustExist("Submit")
 
-	target := e
+	var form *domNode
 	e.dom.mu.RLock()
-	if e.node.tag != "form" {
-		for p := e.node.parent; p != nil; p = p.parent {
-			if p.kind == kindElement && p.tag == "form" {
-				target = &TestEl{t: e.t, dom: e.dom, node: p, desc: "form"}
-				break
-			}
+	for p := e.node; p != nil; p = p.parent {
+		if p.kind == kindElement && p.tag == "form" {
+			form = p
+			break
 		}
 	}
 	e.dom.mu.RUnlock()
 
-	target.dispatchEvent("submit", view.EventData{})
+	if form == nil {
+		e.dispatchEvent("submit", view.EventData{})
+	} else {
+		e.dom.submitForm(form, nil)
+	}
 	e.dom.Flush()
 }
 
