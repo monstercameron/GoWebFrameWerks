@@ -42,6 +42,18 @@ func expectCodedPanic(t *testing.T, wantCode errcode.Code, fn func()) {
 	}
 }
 
+// expectNoCodedPanic asserts fn completes without panicking; production builds
+// use it where dev builds expect a coded panic.
+func expectNoCodedPanic(t *testing.T, fn func()) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("unexpected panic in production build: %v", r)
+		}
+	}()
+	fn()
+}
+
 func toPanicString(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -115,6 +127,20 @@ func TestDuplicateKeyHandlingKeyedListAtomicityInDOM(t *testing.T) {
 				)
 			})
 
+			if !dupKeyPanics {
+				// Production dedupes instead of panicking, so the DOM must mirror
+				// whatever rows the list kept and the rows must stay unique.
+				expectNoCodedPanic(t, func() {
+					tc.mutate(list)
+				})
+				dom.Flush()
+				if got, want := len(dom.QueryAll("li")), list.PeekLen(); got != want {
+					t.Fatalf("DOM row count after deduped dup = %d, want %d (list rows)", got, want)
+				}
+				dom.Env().AssertNoLeaks()
+				return
+			}
+
 			expectCodedPanic(t, errcode.RXDupKey, func() {
 				tc.mutate(list)
 			})
@@ -141,6 +167,24 @@ func TestDuplicateKeyHandlingForSlice(t *testing.T) {
 			{ID: 1, Label: "a"},
 			{ID: 1, Label: "b"},
 		}, slices.Equal)
+		if !dupKeyPanics {
+			// Production: first position kept, last occurrence rendered (spec.md).
+			dom := testkit.Mount(t, func(_ context.Context) h.Node {
+				return h.Ul(
+					h.ForSlice(items.Get, itemKey, nil, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
+						return h.Li(h.T(item.Peek().Label))
+					}),
+				)
+			})
+			els := dom.QueryAll("li")
+			if len(els) != 1 {
+				t.Fatalf("production ForSlice rows = %d, want 1", len(els))
+			}
+			if got := els[0].Text(); got != "b" {
+				t.Fatalf("production ForSlice row text = %q, want %q (last occurrence wins)", got, "b")
+			}
+			return
+		}
 		expectCodedPanic(t, errcode.RXDupKey, func() {
 			testkit.Mount(t, func(_ context.Context) h.Node {
 				return h.Ul(
@@ -160,10 +204,28 @@ func TestDuplicateKeyHandlingForSlice(t *testing.T) {
 		dom := testkit.Mount(t, func(_ context.Context) h.Node {
 			return h.Ul(
 				h.ForSlice(items.Get, itemKey, nil, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
-					return h.Li(h.T(item.Peek().Label))
+					// Reactive text so a value replaced by an update is visible in the DOM.
+					return h.Li(h.BindText(func(tr *rx.Track) string { return item.Get(tr).Label }))
 				}),
 			)
 		})
+		if !dupKeyPanics {
+			// Production: the update dedupes to one row whose value is the last occurrence.
+			items.Set([]listItem{
+				{ID: 1, Label: "a"},
+				{ID: 1, Label: "dup"},
+			})
+			dom.Flush()
+			els := dom.QueryAll("li")
+			if len(els) != 1 {
+				t.Fatalf("production ForSlice rows after deduped update = %d, want 1", len(els))
+			}
+			if got := els[0].Text(); got != "dup" {
+				t.Fatalf("production ForSlice row text = %q, want %q (last occurrence wins)", got, "dup")
+			}
+			dom.Env().AssertNoLeaks()
+			return
+		}
 		expectCodedPanic(t, errcode.RXDupKey, func() {
 			items.Set([]listItem{
 				{ID: 1, Label: "a"},
@@ -265,6 +327,20 @@ func TestDuplicateKeyStringCollisionAndOwnerLeak(t *testing.T) {
 
 	t.Run("unstringable key panics with FW-FOR-UNSTRINGABLE-KEY", func(t *testing.T) {
 		list := rx.NewKeyedList([]unstringableKey{{a: 1, b: 2}}, func(k unstringableKey) unstringableKey { return k })
+		if !dupKeyPanics {
+			// Production falls back to index keys instead of panicking (h/control.go forKeyString).
+			dom := testkit.Mount(t, func(_ context.Context) h.Node {
+				return h.Ul(
+					h.For(list, func(_ context.Context, _ rx.Read[unstringableKey], _ rx.Read[int]) h.Node {
+						return h.Li(h.T("bad"))
+					}),
+				)
+			})
+			if got := len(dom.QueryAll("li")); got != 1 {
+				t.Fatalf("production unstringable-key rows = %d, want 1", got)
+			}
+			return
+		}
 		expectCodedPanic(t, errcode.ForUnstringableKey, func() {
 			testkit.Mount(t, func(_ context.Context) h.Node {
 				return h.Ul(
