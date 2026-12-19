@@ -250,6 +250,9 @@ func (s *Sink) AddVarRule(scopeID, varName, val string) {
 	if s == nil || scopeID == "" {
 		return
 	}
+	// Why: scopeID is interpolated into [data-fw="<scopeID>"]; validate it against
+	// CSS selector, rule, comment, escape, and </style breakouts.
+	mustValidScopeID(scopeID)
 	mustValidVarName(varName)
 	mustValidCSSValue(val)
 	key := scopeID + "|" + varName

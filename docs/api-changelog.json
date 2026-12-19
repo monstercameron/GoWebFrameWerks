@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.8",
+  "currentVersion": "1.3.9",
   "versions": [
     {
       "version": "1.0.0",
@@ -1108,6 +1108,16 @@
       "version": "1.3.8",
       "date": "2026-12-18",
       "summary": "app/testkit/cmd-fw builder: Auto-mode Wasm hand-off and static/island hydration boundaries, __FW_WASM_READY__ wiring, hot-swap deferral until ready, shared Trusted Types policy slot, DiscoverIslands skips raw-text bodies, Mount/MountIslands docs. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.3.9",
+      "date": "2026-12-18",
+      "summary": "css/validate/sanitize: BindProp double-validation panic fixed, pattern compile budget and depth limit, coded tw.Parse errors (new code FW-TW-INVALID-TOKEN), selector/AddVarRule validation, and sanitize srcset/unquoted-attribute/raw-text bypass fixes.",
       "added": [],
       "deprecated": [],
       "renamed": [],

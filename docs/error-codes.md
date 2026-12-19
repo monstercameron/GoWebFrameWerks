@@ -50,6 +50,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-SSR-HEADERS-FLUSHED` | `ssr` | true | Attempted to write cookies or headers after streaming flush | Move rpc.SetCookie / rpc.ResponseHeader into a blocking router.Loaded loader or guard. | `always-error` |
 | `FW-SSR-STREAM-ERR` | `ssr` | false | Streaming SSR Suspense chunk failed on the server | Inspect server error handler logs (app.WithErrorHandler) for full cause. | `always-error` |
 | `FW-VALIDATE-PATTERN` | `validate` | true | Invalid regular expression pattern syntax | Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString. | `always-error` |
+| `FW-TW-INVALID-TOKEN` | `tw` | true | Unknown or malformed Tailwind-style utility token | Use a supported utility or variant, or fix the token syntax passed to tw.Parse. | `always-error` |
 | `FW-VET-EFFECT-SSR` | `vet` | true | rx.Effect writes component state skipped during SSR initial render | Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects. | `always-error` |
 | `FW-VET-GLOBAL-SIGNAL` | `vet` | true | Package-level mutable rx.Signal in shared/SSR package | Move signal into a component struct or request-scoped rx.Provide. | `always-error` |
 

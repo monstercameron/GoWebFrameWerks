@@ -69,6 +69,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.3.9 — css/validate/sanitize Security Hardening (BindProp Double-Validation, Pattern Budget, Coded tw.Parse Errors) (`2026-12-18`)
+
+- **css BindProp and selectors (`css/validate.go`, `css/style.go`, `css/global.go`):** `BindProp` values are validated once (fixing the double-validation panic); `Sink.AddVarRule` scopeID, `AttrSel` brackets and selector/query syntax are validated.
+- **validate patterns (`validate/pattern.go`):** pattern size is bounded by a compile budget and depth limit.
+- **tw.Parse (`css/tw/parser.go`, `internal/errcode/errcode.go`, `docs/error-codes.md`):** parse errors are now coded; added `FW-TW-INVALID-TOKEN` to the error-code catalog.
+- **sanitize (`sanitize/sanitize.go`):** prevent srcset data-scheme splitting, unquoted-attribute slash truncation, and the raw-text self-closing bypass.
+- **Tests:** `css/bugfix_security2_test.go`, `css/bugfix_selector_test.go`, `css/tw/bugfix_security2_test.go`, `sanitize/bugfix_security_test.go`, `validate/bugfix_security2_test.go` and fuzz tests.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

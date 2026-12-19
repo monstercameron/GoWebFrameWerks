@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.9] - 2026-12-18
+
+### Fixed
+- **css BindProp and selectors (`css/validate.go`, `css/style.go`, `css/global.go`):** `BindProp` values are validated once (fixing the double-validation panic); `Sink.AddVarRule` scopeID, `AttrSel` brackets and selector/query syntax are validated.
+- **validate patterns (`validate/pattern.go`):** pattern size is bounded by a compile budget and depth limit.
+- **tw.Parse (`css/tw/parser.go`, `internal/errcode/errcode.go`, `docs/error-codes.md`):** parse errors are now coded; added `FW-TW-INVALID-TOKEN` to the error-code catalog.
+- **sanitize (`sanitize/sanitize.go`):** prevent srcset data-scheme splitting, unquoted-attribute slash truncation, and the raw-text self-closing bypass.
+- **Tests:** `css/bugfix_security2_test.go`, `css/bugfix_selector_test.go`, `css/tw/bugfix_security2_test.go`, `sanitize/bugfix_security_test.go`, `validate/bugfix_security2_test.go` and fuzz tests.
+
 ## [1.3.8] - 2026-12-18
 
 ### Fixed

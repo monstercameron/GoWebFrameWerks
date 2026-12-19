@@ -22,6 +22,7 @@ func allDeclaredCodes() []Code {
 		BuildType, BuildTinyGoScheduler, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
 		ConcPanic, ConcLeak, RuntimeExit,
 		ValidatePattern,
+		TWInvalidToken,
 	}
 }
 

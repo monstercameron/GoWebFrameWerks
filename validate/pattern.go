@@ -125,6 +125,17 @@ type compiledPattern struct {
 
 const maxRepeatCount = 1000
 
+// maxPatternInsts bounds the compiled NFA program length. Counted repeats
+// are unrolled, so nested quantifiers such as (((a{1000}){1000}){1000}) would
+// otherwise multiply into billions of instructions; CompilePattern rejects
+// such patterns with errcode.ValidatePattern instead of exhausting memory.
+const maxPatternInsts = 1 << 16
+
+// maxPatternDepth bounds group nesting so the recursive-descent parser cannot
+// overflow the goroutine stack on adversarial input such as "((((...".
+// CompilePattern rejects deeper patterns with errcode.ValidatePattern.
+const maxPatternDepth = 100
+
 // CompilePattern compiles a regular expression subset into a PatternMatcher
 // without importing regexp. It supports literals, '.', '^', '$', character
 // classes ([abc], [a-z], [^...]), shorthand classes (\d, \D, \w, \W, \s, \S),
@@ -226,6 +237,16 @@ func (cp *compiledPattern) MatchString(s string) bool {
 type patternParser struct {
 	runes []rune
 	pos   int
+	depth int
+}
+
+// checkBudget rejects fragments whose projected instruction count exceeds
+// maxPatternInsts.
+func checkBudget(n int) error {
+	if n > maxPatternInsts {
+		return errcode.New(errcode.ValidatePattern, "validate: pattern exceeds maximum compiled size", nil)
+	}
+	return nil
 }
 
 func (p *patternParser) parseAlt() ([]inst, error) {
@@ -240,6 +261,9 @@ func (p *patternParser) parseAlt() ([]inst, error) {
 			return nil, err
 		}
 		left = buildAlt(left, right)
+		if err := checkBudget(len(left)); err != nil {
+			return nil, err
+		}
 	}
 	return left, nil
 }
@@ -256,6 +280,9 @@ func (p *patternParser) parseConcat() ([]inst, error) {
 			return nil, err
 		}
 		out = appendFrag(out, piece)
+		if err := checkBudget(len(out)); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -288,6 +315,14 @@ func (p *patternParser) parseQuant() ([]inst, error) {
 		}
 		if ok {
 			p.consumeLazy()
+			reps := maxN
+			if maxN < 0 {
+				reps = minN + 1
+			}
+			// Why: check the projected size before unrolling so the allocation never happens.
+			if err := checkBudget((len(atom) + 2) * (reps + 1)); err != nil {
+				return nil, err
+			}
 			return buildRepeat(atom, minN, maxN), nil
 		}
 	}
@@ -366,7 +401,12 @@ func (p *patternParser) parseAtom() ([]inst, error) {
 		if p.pos+1 < len(p.runes) && p.runes[p.pos] == '?' && p.runes[p.pos+1] == ':' {
 			p.pos += 2
 		}
+		if p.depth >= maxPatternDepth {
+			return nil, errcode.New(errcode.ValidatePattern, "validate: pattern groups nested too deeply", nil)
+		}
+		p.depth++
 		inner, err := p.parseAlt()
+		p.depth--
 		if err != nil {
 			return nil, err
 		}
