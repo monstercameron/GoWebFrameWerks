@@ -449,6 +449,11 @@ type wasmRuntime struct {
 	shutdownOnce sync.Once
 	pendingScope *scopeCursor
 	inSVG        bool
+	// hydrateChunks counts chunked For lists that still have unbound rows;
+	// while it is non-zero acquireWasmReady parks its owner in readyOwner and
+	// the last list to settle replays the call (CL-06).
+	hydrateChunks int
+	readyOwner    *rx.Owner
 }
 
 const (
@@ -816,7 +821,16 @@ const (
 // and app.MountIslands (or multiple Mount calls) are active simultaneously, and
 // clears it to false once every active mount is disposed so a later remount can
 // hand off cleanly. No inline script or eval is used (Strict-CSP-safe).
-func acquireWasmReady(win js.Value, owner *rx.Owner) {
+//
+// While chunked For hydration still has unbound rows the call is parked in
+// rt.readyOwner and replayed by the last list to settle, so a ready page never
+// has rows without handlers.
+func acquireWasmReady(rt *wasmRuntime, owner *rx.Owner) {
+	if rt.hydrateChunks > 0 {
+		rt.readyOwner = owner
+		return
+	}
+	win := rt.js.win
 	if jsNil(win) {
 		return
 	}
@@ -1157,7 +1171,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	// handler attachment, and first effect flush complete — matching the exact
 	// readiness boundary of window.__FW_WASM_READY__.
 	installHotSwap(rt, rootOwner, mountEl)
-	acquireWasmReady(rt.js.win, rootOwner)
+	acquireWasmReady(rt, rootOwner)
 
 	if a.onMount != nil {
 		a.onMount(rootCtx)

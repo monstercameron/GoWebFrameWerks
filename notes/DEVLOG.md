@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.18 — Shadow-Root Delegated Events and Chunked-Hydration Ready Flag (GitHub #25 CL-10, CL-06) (`2026-12-19`)
+
+- **CL-10 (`app/events_wasm.go`, `app/island_wasm.go`):** events inside an open shadow root now reach delegated handlers.
+- **CL-06 (`app/hydrate_wasm.go`):** the hydration-ready flag is set only after chunked list hydration finishes.
+- **Tests:** `app/bugfix_issue25_shadowroot_wasm_test.go` and `app/bugfix_issue25_chunkready_wasm_test.go` (js/wasm). The 01-counter client shrinks by 1,069 B raw on Go 1.25.0.
+
+---
+
 ## v1.5.17 — Scorecard Session Test No Longer Depends on the Calendar (`2026-12-19`)
 
 - **Test fix:** `TestDefaultSecurityScorecard/09_EncryptedRevocableSessionsByDefault` (`app/security_scorecard_test.go`) used a fixed clock of 2026-12-18 12:00 UTC for the cookie codec while the in-memory session store compares expiry against the real clock, so from 2026-12-19 12:00 UTC the test failed on every tree, including the published v1.5.12 to v1.5.15 trees. Those versions are unchanged in behaviour; only this test was calendar-dependent. The subtest now derives its clock from the real time; the tamper, revocation and `FromRequest` assertions are unchanged.

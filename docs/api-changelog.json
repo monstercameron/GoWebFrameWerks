@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.17",
+  "currentVersion": "1.5.18",
   "versions": [
     {
       "version": "1.0.0",
@@ -1548,6 +1548,16 @@
       "version": "1.5.17",
       "date": "2026-12-19",
       "summary": "app: test-only fix. TestDefaultSecurityScorecard/09_EncryptedRevocableSessionsByDefault derives its clock from real time. No product change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.18",
+      "date": "2026-12-19",
+      "summary": "app: events inside an open shadow root now reach delegated handlers, and the hydration-ready flag is set only after chunked list hydration finishes. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.18] - 2026-12-19
+
+### Fixed
+- **CL-10 (`app/events_wasm.go`, `app/island_wasm.go`):** events inside an open shadow root now reach delegated handlers.
+- **CL-06 (`app/hydrate_wasm.go`):** the hydration-ready flag is set only after chunked list hydration finishes.
+- **Tests:** `app/bugfix_issue25_shadowroot_wasm_test.go` and `app/bugfix_issue25_chunkready_wasm_test.go` (js/wasm). The 01-counter client shrinks by 1,069 B raw on Go 1.25.0.
+
 ## [1.5.17] - 2026-12-19
 
 ### Fixed

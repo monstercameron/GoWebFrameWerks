@@ -195,7 +195,7 @@ func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 	}
 
 	if !disposed.Load() && !managerOwner.Disposed() && (attemptedLoad == 0 || succeededLoad > 0 || scheduledLazy > 0) {
-		acquireWasmReady(win, managerOwner)
+		acquireWasmReady(rt, managerOwner)
 	}
 
 	return dispose
