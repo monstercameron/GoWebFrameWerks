@@ -535,6 +535,7 @@ func scheduleIslandInteraction(
 				el.Call("removeEventListener", "pointerdown", cb)
 				el.Call("removeEventListener", "focusin", cb)
 				el.Call("removeEventListener", "keydown", cb)
+				el.Call("removeEventListener", "click", cb)
 			}
 			cb.Release()
 		})
@@ -552,6 +553,10 @@ func scheduleIslandInteraction(
 	el.Call("addEventListener", "pointerdown", cb)
 	el.Call("addEventListener", "focusin", cb)
 	el.Call("addEventListener", "keydown", cb)
+	// click covers activation without pointer events (assistive tech, el.click()).
+	// This listener runs before the click bubbles to the delegated document handler,
+	// so the hydrated slot still handles that same click.
+	el.Call("addEventListener", "click", cb)
 	owner.OnCleanup(cleanup)
 }
 

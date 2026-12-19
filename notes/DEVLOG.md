@@ -4,6 +4,17 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.7 — Client Fixes: Static-Subtree Cache Keeps Head/Global Directives per Row, Interaction Islands Hydrate on Click (GitHub #25) (`2026-12-18`)
+
+- **CL-09 (`app/dom_fast_wasm.go`):** the static-subtree cache reused a cached subtree without running its per-instance head directives and global event handlers, so with four rows only the first row's `head` directive was applied; subtrees containing a `HeadDirective` or `GlobalEventHandler` are no longer cached.
+- **CL-07 (`app/island_wasm.go`, `app/island.go`, `docs/09-scaling-and-js-interop.md`):** an interaction-triggered island (`IslandInteraction`) hydrated on pointerdown, focusin or keydown only, so a click with no pointer events (assistive technology, `el.click()`) never hydrated it; click is now a trigger too, and because the island's listener runs before the click bubbles to the delegated document handler, the hydrated content handles that same click. The `IslandInteraction` doc comment and the scaling docs list click among the triggers.
+- **APP-12 (test only, `app/bugfix_issue25_solefor_wasm_test.go`):** a regression test pins that the sole-child `For` rollback disposes its speculative row owners; the reported owner leak is not reproducible on current code. The other half of that finding (row `Render` called more than once on rollback) is real and still open.
+- **Tests:** `app/bugfix_issue25_staticside_wasm_test.go`, `app/bugfix_issue25_islandclick_wasm_test.go`; both new product tests fail on the old app code (`hydrate calls after click: got 0, want 1`; `head directive evaluations: got 1, want 4`).
+- **Size (owner's runs):** combined tree on Go 1.25.0: Raw 4,388,159 (headroom +15,860) / Gzip 1,207,372 (headroom +8,976); this version alone adds about +46 B raw.
+- **Still open on #25, not claimed here:** CL-06 (ready flag set before chunked hydration has attached handlers; a fix exists but costs about 2.2 KB raw of client size, owner decision pending), CL-10 (delegated events inside a shadow root; fix costs about 1.7 KB raw, owner decision pending), CL-03, CL-08, APP-12 double render.
+
+---
+
 ## v1.5.6 — rx Survives Panics in User Callbacks (GitHub #26) (`2026-12-18`)
 
 - **RX-03 (`rx/runtime.go`):** `Owner.Dispose` stopped at the first panicking cleanup, so later cleanups never ran and the owner's `Done` channel never closed; every cleanup now runs and the original panic then propagates.

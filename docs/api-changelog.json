@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.6",
+  "currentVersion": "1.5.7",
   "versions": [
     {
       "version": "1.0.0",
@@ -1438,6 +1438,16 @@
       "version": "1.5.6",
       "date": "2026-12-18",
       "summary": "rx: a panic inside a user callback no longer leaves the reactive runtime permanently broken: Owner.Dispose runs every cleanup, Track.OnCleanup panics no longer kill a computation, FW-RX-CYCLE no longer strands queued computations, and TransitionController/OptimisticValue/SuspenseBoundary/AfterCommit recover their state. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.7",
+      "date": "2026-12-18",
+      "summary": "app: the static-subtree cache no longer reuses subtrees containing head directives or global event handlers; interaction-triggered islands now also hydrate on click. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

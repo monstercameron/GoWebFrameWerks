@@ -1290,9 +1290,11 @@ func (st *serializeState) serializeElement(ctx context.Context, owner *rx.Owner,
 			hasBindEager = true
 
 		case view.HeadDirective:
+			st.sideEffects++
 			rt.head.apply(ctx, it)
 
 		case view.GlobalEventHandler:
+			st.sideEffects++
 			rt.events.attachGlobal(ctx, it)
 
 		case view.StyleItem:
