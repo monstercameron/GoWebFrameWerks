@@ -202,10 +202,10 @@ func (h *headlessHandle) GetAttr(name string) (string, bool) {
 		}
 		return strings.Join(h.el.classes, " "), true
 	}
-	if v, ok := h.el.attrs[name]; ok {
-		return v, true
+	if k, ok := foldKey(h.el.attrs, name); ok {
+		return h.el.attrs[k], true
 	}
-	if h.el.bools[name] {
+	if _, ok := foldKey(h.el.bools, name); ok {
 		return "", true
 	}
 	return "", false
@@ -227,7 +227,7 @@ func (h *headlessHandle) SetAttr(name, value string) {
 			}
 		}
 	} else {
-		h.el.attrs[name] = value
+		h.el.putAttr(name, value)
 		if name == "value" {
 			h.el.value = value
 			h.el.hasValue = true
@@ -1235,6 +1235,9 @@ func (d *TestDOM) mountFor(ctx context.Context, parent *domNode, n *view.ForNode
 }
 
 func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.ElementNode) {
+	if isScriptOrStyleTag(el.Tag) && insideRawTextScript(parent) {
+		return
+	}
 	node := &domNode{
 		kind:    kindElement,
 		tag:     strings.ToLower(el.Tag),
@@ -1266,18 +1269,21 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 		}
 	}
 
-	for _, item := range el.Items {
+	for i, item := range el.Items {
 		if item == nil {
 			continue
 		}
 		switch it := item.(type) {
 		case view.Attr:
-			if sanitize.IsBlockedAttr(it.Name) {
+			if isBlockedHarnessAttr(it.Name) {
 				continue
 			}
 			val := it.Value
-			if !it.BypassURLSanitize && sanitize.IsURLAttr(it.Name) {
-				val, _ = sanitize.URL(val)
+			if kind := attrKindOf(it.Name); kind != attrKindPlain {
+				var keep bool
+				if val, keep = sanitizeAttrValue(kind, it.Name, val, it.BypassURLSanitize); !keep {
+					continue
+				}
 			}
 			if strings.EqualFold(it.Name, "class") {
 				addClass(val)
@@ -1285,12 +1291,12 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			}
 			if it.Bool {
 				if it.Set {
-					node.bools[it.Name] = true
+					node.putBool(it.Name, true)
 				}
 				continue
 			}
 			if it.Set {
-				node.attrs[it.Name] = val
+				node.putAttr(it.Name, val)
 				if it.Name == "value" {
 					node.value = val
 					node.hasValue = true
@@ -1298,24 +1304,25 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			}
 
 		case view.DynamicAttr:
-			if sanitize.IsBlockedAttr(it.Name) || it.Eval == nil {
+			if isBlockedHarnessAttr(it.Name) || it.Eval == nil || laterAttrShadows(el.Items, i, it.Name) {
 				continue
 			}
 			name := it.Name
 			eval := it.Eval
+			kind := attrKindOf(name)
 			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := eval(t)
-				if sanitize.IsURLAttr(name) {
-					val, _ = sanitize.URL(val)
+				if kind != attrKindPlain {
+					val, _ = sanitizeAttrValue(kind, name, val, false)
 				}
 				d.mu.Lock()
 				if strings.EqualFold(name, "class") {
 					node.classes = nil
 					addClass(val)
 				} else if val == "" {
-					delete(node.attrs, name)
+					node.dropAttr(name)
 				} else {
-					node.attrs[name] = val
+					node.putAttr(name, val)
 					if name == "value" {
 						node.value = val
 						node.hasValue = true
@@ -1325,7 +1332,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			})
 
 		case view.DynamicBoolAttr:
-			if sanitize.IsBlockedAttr(it.Name) || it.Eval == nil {
+			if isBlockedHarnessAttr(it.Name) || it.Eval == nil || laterAttrShadows(el.Items, i, it.Name) {
 				continue
 			}
 			name := it.Name
@@ -1333,11 +1340,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 			rx.WatchSync(ctx, func(t *rx.Track) {
 				on := eval(t)
 				d.mu.Lock()
-				if on {
-					node.bools[name] = true
-				} else {
-					delete(node.bools, name)
-				}
+				node.putBool(name, on)
 				d.mu.Unlock()
 			})
 
@@ -2036,10 +2039,10 @@ func (e *TestEl) Attr(name string) (string, bool) {
 		}
 		return strings.Join(e.node.classes, " "), true
 	}
-	if v, ok := e.node.attrs[name]; ok {
-		return v, true
+	if k, ok := foldKey(e.node.attrs, name); ok {
+		return e.node.attrs[k], true
 	}
-	if e.node.bools[name] {
+	if k, ok := foldKey(e.node.bools, name); ok && e.node.bools[k] {
 		return "", true
 	}
 	return "", false
@@ -2888,4 +2891,213 @@ func parseTagAndAttrs(src string) (tag string, attrs map[string]string, bools ma
 
 func isSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}
+
+// attrKind classifies attributes whose values the SSR renderer sanitises, so
+// the harness DOM carries exactly the attribute values a server render emits.
+type attrKind uint8
+
+const (
+	attrKindPlain  attrKind = iota
+	attrKindURL             // href, src, action, ...: sanitize.URL
+	attrKindSrcset          // srcset: sanitize.Srcset, dropped when empty
+	attrKindAnim            // SVG animation values/to/from/by: unsafe scheme neutralised
+)
+
+// attrKindOf returns the sanitisation class of an attribute name.
+func attrKindOf(name string) attrKind {
+	switch len(name) {
+	case 2:
+		if strings.EqualFold(name, "to") || strings.EqualFold(name, "by") {
+			return attrKindAnim
+		}
+	case 4:
+		if strings.EqualFold(name, "from") {
+			return attrKindAnim
+		}
+	case 6:
+		if strings.EqualFold(name, "srcset") {
+			return attrKindSrcset
+		}
+		if strings.EqualFold(name, "values") {
+			return attrKindAnim
+		}
+	}
+	if sanitize.IsURLAttr(name) {
+		return attrKindURL
+	}
+	return attrKindPlain
+}
+
+// sanitizeAttrValue applies the SSR sanitiser for kind to val. keep is false
+// when the attribute must be omitted (an empty sanitised srcset). bypass is
+// view.Attr.BypassURLSanitize, which never exempts srcset or animation values.
+func sanitizeAttrValue(kind attrKind, name, val string, bypass bool) (out string, keep bool) {
+	switch kind {
+	case attrKindURL:
+		if bypass {
+			return val, true
+		}
+		out, _ = sanitize.URL(val)
+		return out, true
+	case attrKindSrcset:
+		out = sanitize.Srcset(val)
+		return out, out != ""
+	case attrKindAnim:
+		return sanitizeAnimValue(name, val), true
+	}
+	return val, true
+}
+
+// hasUnsafeAnimScheme reports whether candidate starts (ignoring control
+// characters and leading spaces, ASCII case-insensitively) with a
+// javascript:, vbscript: or data: scheme.
+func hasUnsafeAnimScheme(candidate string) bool {
+	var buf [11]byte
+	n := 0
+	started := false
+	for i := 0; i < len(candidate) && n < len(buf); i++ {
+		c := candidate[i]
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		if !started && c == ' ' {
+			continue
+		}
+		started = true
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[n] = c
+		n++
+	}
+	s := string(buf[:n])
+	return strings.HasPrefix(s, "javascript:") || strings.HasPrefix(s, "vbscript:") || strings.HasPrefix(s, "data:")
+}
+
+// sanitizeAnimValue mirrors the SSR renderer: an unsafe animation value, or an
+// unsafe ';'-separated segment of values, becomes about:blank.
+func sanitizeAnimValue(name, val string) string {
+	if hasUnsafeAnimScheme(val) {
+		return "about:blank"
+	}
+	if !strings.EqualFold(name, "values") || !strings.ContainsRune(val, ';') {
+		return val
+	}
+	parts := strings.Split(val, ";")
+	changed := false
+	for i, p := range parts {
+		if hasUnsafeAnimScheme(p) {
+			parts[i] = "about:blank"
+			changed = true
+		}
+	}
+	if !changed {
+		return val
+	}
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return strings.Join(parts, "; ")
+}
+
+// isStyleAttrName reports whether name is the inline style attribute, which
+// the strict CSP forbids; the framework styles through css instead.
+func isStyleAttrName(name string) bool { return strings.EqualFold(name, "style") }
+
+// isBlockedHarnessAttr reports whether a view attribute is never rendered.
+func isBlockedHarnessAttr(name string) bool {
+	return sanitize.IsBlockedAttr(name) || isStyleAttrName(name)
+}
+
+// foldKey returns the key in m equal to name ignoring ASCII case, so HTML
+// attribute names that differ only by case address one entry like in a browser.
+func foldKey[V any](m map[string]V, name string) (string, bool) {
+	if _, ok := m[name]; ok {
+		return name, true
+	}
+	for k := range m {
+		if strings.EqualFold(k, name) {
+			return k, true
+		}
+	}
+	return name, false
+}
+
+// putAttr stores a value attribute case-insensitively (last writer wins, first
+// spelling kept like SSR) and clears a same-named boolean attribute.
+func (n *domNode) putAttr(name, val string) {
+	if k, ok := foldKey(n.bools, name); ok {
+		delete(n.bools, k)
+	}
+	k, _ := foldKey(n.attrs, name)
+	n.attrs[k] = val
+}
+
+// putBool sets or clears a boolean attribute case-insensitively and clears a
+// same-named value attribute when it turns on.
+func (n *domNode) putBool(name string, on bool) {
+	if on {
+		if k, ok := foldKey(n.attrs, name); ok {
+			delete(n.attrs, k)
+		}
+	}
+	k, ok := foldKey(n.bools, name)
+	if !on {
+		if ok {
+			delete(n.bools, k)
+		}
+		return
+	}
+	n.bools[k] = true
+}
+
+// dropAttr removes a value attribute case-insensitively.
+func (n *domNode) dropAttr(name string) {
+	if k, ok := foldKey(n.attrs, name); ok {
+		delete(n.attrs, k)
+	}
+}
+
+// laterAttrShadows reports whether a later attribute item in items (after
+// index i) has the same name ignoring case, in which case the earlier item is
+// skipped so only the last writer reaches the DOM. class merges instead.
+func laterAttrShadows(items []view.Item, i int, name string) bool {
+	if strings.EqualFold(name, "class") {
+		return false
+	}
+	for j := i + 1; j < len(items); j++ {
+		var other string
+		switch it := items[j].(type) {
+		case view.Attr:
+			other = it.Name
+		case view.DynamicAttr:
+			other = it.Name
+		case view.DynamicBoolAttr:
+			other = it.Name
+		default:
+			continue
+		}
+		if strings.EqualFold(other, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// isScriptOrStyleTag reports whether tag is script or style, ASCII case-insensitively.
+func isScriptOrStyleTag(tag string) bool {
+	return strings.EqualFold(tag, "script") || strings.EqualFold(tag, "style")
+}
+
+// insideRawTextScript reports whether n or an ancestor is a script or style
+// element. SSR never renders a script/style nested in one, because it would end
+// the outer raw-text element.
+func insideRawTextScript(n *domNode) bool {
+	for ; n != nil; n = n.parent {
+		if n.kind == kindElement && (n.tag == "script" || n.tag == "style") {
+			return true
+		}
+	}
+	return false
 }
