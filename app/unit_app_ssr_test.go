@@ -426,7 +426,7 @@ func TestUnitAppSSRNodeAndElementEdgeCases(t *testing.T) {
 			{Hash: "", CSS: ".a{}"},
 			{Hash: "h1", CSS: ""},
 			{Hash: "h2", Layer: "", CSS: ".b{content:\"</style>\"}"},
-			{Hash: "h2", Layer: "other", CSS: ".dup{}"},
+			{Hash: "h2", Layer: "other", CSS: ".b{content:\"</style>\"}"}, // same hash, same CSS: deduped silently
 		})
 		if len(rules) != 1 {
 			t.Fatalf("got %d rules, want 1: %+v", len(rules), rules)

@@ -10,13 +10,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 const (
 	headerFWMaintenance           = "X-FW-Maintenance"
 	defaultMaintenanceMessage     = "Scheduled maintenance in progress. Writes are temporarily disabled."
 	defaultMaintenanceRetryAfter  = 5 * time.Minute
-	maintenanceErrorCode          = "FW-APP-MAINTENANCE"
+	maintenanceErrorCode          = string(errcode.AppMaintenance)
 	readOnlyMaintenanceJSONErrMsg = "service in read-only maintenance mode"
 )
 

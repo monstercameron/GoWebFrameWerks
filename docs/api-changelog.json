@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.19",
+  "currentVersion": "1.5.20",
   "versions": [
     {
       "version": "1.0.0",
@@ -1568,6 +1568,16 @@
       "version": "1.5.19",
       "date": "2026-12-19",
       "summary": "tests: tests that failed under -tags production or -tags fwdev now select the right expectations per build. Test-only; no product change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.20",
+      "date": "2026-12-19",
+      "summary": "css, errcode: development builds panic with the new coded error FW-CSS-CLASS-COLLISION when two different rule sets hash to one class name; production builds do no check. Three missing codes are registered and a registry/docs sync test is added. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

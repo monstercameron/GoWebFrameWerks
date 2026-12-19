@@ -245,7 +245,7 @@ func TestCoverHashStabilityAndLayerOrdering(t *testing.T) {
 			{Hash: "h-w", Layer: "fw-when", CSS: ".w{color:lime}"},
 			{Hash: "h-bs", Layer: "fw-base-state", CSS: ".bs:hover{color:red}"},
 			{Hash: "h-default-layer", Layer: "", CSS: ".b{color:blue}"},
-			{Hash: "h-default-layer", Layer: "", CSS: ".b-dup{color:green}"}, // duplicate hash ignored
+			{Hash: "h-default-layer", Layer: "", CSS: ".b{color:blue}"}, // identical duplicate hash is deduped silently
 			{Hash: "h-tok", Layer: "fw-tokens", CSS: ":root{--t:1}"},
 			{Hash: "h-rst", Layer: "fw-reset", CSS: "*{margin:0}"},
 		})
@@ -278,8 +278,8 @@ func TestCoverHashStabilityAndLayerOrdering(t *testing.T) {
 			}
 			last = idx
 		}
-		if strings.Contains(rendered, ".b-dup") {
-			t.Error("duplicate hash rule was emitted")
+		if n := strings.Count(rendered, ".b{color:blue}"); n != 1 {
+			t.Errorf("identical duplicate hash rule emitted %d times, want 1", n)
 		}
 		if !strings.Contains(rendered, `[data-fw="sc1"]{--v:20px}`) || strings.Contains(rendered, "10px") {
 			t.Errorf("AddVarRule overwrite failed: %s", rendered)

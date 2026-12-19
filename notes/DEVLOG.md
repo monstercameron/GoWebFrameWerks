@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.20 — CSS Class-Name Collision Check in Development Builds and Error-Code Registry Sync (GitHub #20 UI-11, #24 REPO-07) (`2026-12-19`)
+
+- **New coded error (`css/global.go`, `css/build_dev.go`, `css/build_prod.go`, GitHub #20 UI-11):** `FW-CSS-CLASS-COLLISION` is raised (as a coded panic) in development builds when two different rule sets hash to one class name. Production builds (`-tags production`) perform no check and keep the first rule seen for a hash, as before; the comparison runs only on a hash hit and the dev-only text map is never allocated in production.
+- **Error-code registry (`internal/errcode`, GitHub #24 REPO-07):** registers `FW-APP-MAINTENANCE` (AppMaintenance), `FW-PERF-HEAP-BUDGET` (PerfHeapBudget) and `FW-PAR-FALLBACK` (ParallelFallbackAlias), and adds a registry/docs sync test (`internal/errcode/registry_sync_test.go`) that scans `FW-*` literals with `go/scanner` and compares them with `docs/error-codes.md`. `devtools.HeapBudgetWarningCode` stays an untyped constant. `docs/error-codes.md` was updated in the branch and matches the registry.
+- **Docs:** `spec.md` §5 (64-bit rule hashes) now describes the development-build collision check.
+- **Tests:** `css/bugfix_issue20_collision_test.go` (development) and `css/bugfix_issue20_collision_prod_test.go` (`-tags production`).
+
+---
+
 ## v1.5.19 — Tests Select Expectations Per Build Tag (GitHub #23) (`2026-12-19`)
 
 - **Test-only (GitHub #23):** seven commits make tests that failed under `-tags production` or `-tags fwdev` select the right expectations per build, using new `tagaware_*_test.go` files with matching build constraints in `app`, `css`, `internal/errcode`, `rx`, `testkit/conformance` and `tests/integration/lists`, and adjusting existing tests in `app` and `h`. No product code changed.

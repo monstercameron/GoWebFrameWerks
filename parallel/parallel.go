@@ -203,7 +203,7 @@ func resolvePoolSizing(cfg poolConfig, defaultMax int, defaultWarmAll bool) (max
 }
 
 func formatFallbackWarning(reason string) string {
-	msg := "FW-PAR-FALLBACK: Web Workers unavailable; falling back to single-threaded execution"
+	msg := string(errcode.ParallelFallbackAlias) + ": Web Workers unavailable; falling back to single-threaded execution"
 	if reason != "" {
 		msg += " (reason=" + reason + ")"
 	}
