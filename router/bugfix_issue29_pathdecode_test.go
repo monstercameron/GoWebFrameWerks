@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
 // bugfixIssue29Resolve registers pattern with a no-op page and resolves rawURL
@@ -103,5 +104,90 @@ func TestBugfixIssue29ReservedRoundTrip(t *testing.T) {
 				t.Fatalf("got id %q, want %q (from %q)", got, v, raw)
 			}
 		})
+	}
+}
+
+// TestBugfixIssue29UnescapeNoPercentNoAlloc checks that a segment without '%'
+// is returned unchanged and costs no allocation on the matching path.
+func TestBugfixIssue29UnescapeNoPercentNoAlloc(t *testing.T) {
+	const seg = "plain-segment_value.1"
+	var got string
+	if out := unescapePathSegment(seg); out != seg {
+		t.Fatalf("got %q, want %q", out, seg)
+	}
+	allocs := testing.AllocsPerRun(100, func() { got = unescapePathSegment(seg) })
+	if got != seg {
+		t.Fatalf("got %q, want %q", got, seg)
+	}
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not comparable under -race")
+	}
+	if allocs != 0 {
+		t.Fatalf("got %v allocs/op, want 0", allocs)
+	}
+}
+
+// TestBugfixIssue29JoinDecodeOnce checks that decoding the joined wildcard value
+// once equals decoding each raw segment and joining the results.
+func TestBugfixIssue29JoinDecodeOnce(t *testing.T) {
+	tests := []struct {
+		name string
+		segs []string
+		want string
+	}{
+		{name: "encoded_slash", segs: []string{"a%2Fb"}, want: "a/b"},
+		{name: "encoded_percent", segs: []string{"a%25b"}, want: "a%b"},
+		{name: "trailing_percent", segs: []string{"100%"}, want: "100%"},
+		{name: "truncated_escape", segs: []string{"x%4"}, want: "x%4"},
+		{name: "invalid_hex", segs: []string{"%ZZ"}, want: "%ZZ"},
+		{name: "lower_and_upper_slash", segs: []string{"%2f%2F"}, want: "//"},
+		{name: "percent_then_segment", segs: []string{"a%", "b"}, want: "a%/b"},
+		{name: "truncated_then_segment", segs: []string{"%4", "1"}, want: "%4/1"},
+		{name: "encoded_slash_between_segments", segs: []string{"x", "%2F", "y"}, want: "x///y"},
+		{name: "encoded_dot_dot_is_text", segs: []string{"%2E%2E"}, want: ".."},
+		{name: "encoded_dot_dot_then_segment", segs: []string{"%2E%2E", "b"}, want: "../b"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := joinPathSegments(tc.segs)
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			ref := ""
+			for i, s := range tc.segs {
+				if i > 0 {
+					ref += "/"
+				}
+				ref += unescapePathSegment(s)
+			}
+			if got != ref {
+				t.Fatalf("got %q, want decode-each-then-join %q", got, ref)
+			}
+		})
+	}
+}
+
+// TestBugfixIssue29EncodedDotDotNotTraversal checks that %2E%2E is matched as a
+// literal segment value and never cleaned into a parent-directory step.
+func TestBugfixIssue29EncodedDotDotNotTraversal(t *testing.T) {
+	m := New()
+	m.Handle("/a", func(context.Context, *Context) h.Node { return h.T("a") })
+	m.Handle("/a/{x}", func(context.Context, *Context) h.Node { return h.T("param") })
+
+	res, err := m.Resolve(context.Background(), "/a/%2E%2E")
+	if err != nil {
+		t.Fatalf("got error %v, want nil", err)
+	}
+	if res.NotFound {
+		t.Fatalf("got NotFound, want match of /a/{x}")
+	}
+	if got := res.Location.Pattern; got != "/a/{x}" {
+		t.Fatalf("got pattern %q, want %q", got, "/a/{x}")
+	}
+	if got := res.Location.Params["x"]; got != ".." {
+		t.Fatalf("got x=%q, want %q", got, "..")
+	}
+	if got := res.Location.Path; got != "/a/%2E%2E" {
+		t.Fatalf("got path %q, want %q (not cleaned)", got, "/a/%2E%2E")
 	}
 }
