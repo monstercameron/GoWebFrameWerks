@@ -181,6 +181,11 @@ type ssrRenderer struct {
 	chunkErr      error
 	chunkCSS      *[]cssChunkRule
 	chunkCSSSeen  map[string]struct{}
+
+	// inBoundSelect and boundSelectVal describe the <select> whose children are
+	// being rendered: the option matching boundSelectVal gets selected.
+	inBoundSelect  bool
+	boundSelectVal string
 }
 
 func newSSRRenderer(
@@ -1012,6 +1017,8 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		isDynamic    bool
 		bindVal      string
 		hasBindVal   bool
+		bindSel      string
+		hasBindSel   bool
 	)
 
 	appendAttr := func(name, val string, isBool, present bool) {
@@ -1117,6 +1124,10 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 
 		case view.BindSelectItem:
 			isDynamic = true
+			if it.Peek != nil {
+				bindSel = it.Peek()
+				hasBindSel = true
+			}
 
 		case view.BindFilesItem, view.EventHandler, view.RefBinding, view.MountHook:
 			isDynamic = true
@@ -1197,6 +1208,16 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 		}
 	}
 
+	// Only a BindSelect-bound <select> (or a <select> nested in one) selects an
+	// option; a plain nested <select> must not inherit the outer binding.
+	prevBoundSel, prevBoundSelVal := r.inBoundSelect, r.boundSelectVal
+	if strings.EqualFold(el.Tag, "select") {
+		r.inBoundSelect, r.boundSelectVal = hasBindSel, bindSel
+	} else if r.inBoundSelect && strings.EqualFold(el.Tag, "option") &&
+		boundOptionSelected(attrs, children, r.boundSelectVal) {
+		appendAttr("selected", "", true, true)
+	}
+
 	b.WriteByte('<')
 	b.WriteString(el.Tag)
 	if len(classes) > 0 {
@@ -1248,10 +1269,38 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 	}
 	r.inRawText = prevRaw
 	r.rawTextTag = prevRawTag
+	r.inBoundSelect, r.boundSelectVal = prevBoundSel, prevBoundSelVal
 
 	b.WriteString("</")
 	b.WriteString(el.Tag)
 	b.WriteByte('>')
+}
+
+// boundOptionSelected reports whether an <option> is the one selected by a
+// BindSelect value. The option value is its value attribute, or otherwise its
+// static text with whitespace collapsed, as the browser computes it. Options
+// with dynamic children are left unmarked because their text is not known here.
+func boundOptionSelected(attrs []renderedAttr, children []view.Node, bound string) bool {
+	for i := range attrs {
+		if strings.EqualFold(attrs[i].name, "value") {
+			return attrs[i].present && attrs[i].value == bound
+		}
+	}
+	var text strings.Builder
+	for _, c := range children {
+		switch t := c.(type) {
+		case view.TextNode:
+			text.WriteString(t.Content)
+		case *view.TextNode:
+			if t == nil {
+				continue
+			}
+			text.WriteString(t.Content)
+		default:
+			return false
+		}
+	}
+	return strings.Join(strings.Fields(text.String()), " ") == bound
 }
 
 func httpStatusForRenderErr(current int, err error) int {
