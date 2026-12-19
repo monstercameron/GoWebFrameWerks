@@ -52,8 +52,7 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			doc := rx.New("a")
 			nilSaveCtrl := rx.AutoSave[string](ctx, doc.Get, nil, 10*time.Millisecond)
 			doc.Set("b")
-			time.Sleep(20 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(20 * time.Millisecond)
 			nilSaveCtrl.Flush()
 			nilSaveCtrl.SaveNow()
 			if got := nilSaveCtrl.Status().Peek(); got != rx.AutoSaveUnsaved {
@@ -79,8 +78,7 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			}, 10*time.Millisecond)
 
 			doc.Set("v1")
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(50 * time.Millisecond)
 			mu.Lock()
 			if len(saved) != 0 {
 				t.Fatalf("owner-less auto-saved %v, want empty", saved)
@@ -118,22 +116,19 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			)
 
 			doc.Set("v1")
-			time.Sleep(99 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(99 * time.Millisecond)
 			if got := ctrl.Status().Peek(); got != rx.AutoSaveUnsaved {
 				t.Fatalf("at 99ms status got %v, want %v", got, rx.AutoSaveUnsaved)
 			}
 
 			// Re-edit resets debounce deadline.
 			doc.Set("v2")
-			time.Sleep(99 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(99 * time.Millisecond)
 			if got := ctrl.Status().Peek(); got != rx.AutoSaveUnsaved {
 				t.Fatalf("at 198ms status got %v, want %v", got, rx.AutoSaveUnsaved)
 			}
 
-			time.Sleep(1 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(1 * time.Millisecond)
 			if got := ctrl.Status().Peek(); got != rx.AutoSaveSaved {
 				t.Fatalf("at 199ms status got %v, want %v", got, rx.AutoSaveSaved)
 			}
@@ -153,8 +148,7 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			if ctrl.Dirty()(rx.Untracked()) {
 				t.Fatal("Dirty after revert got true, want false")
 			}
-			time.Sleep(200 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(200 * time.Millisecond)
 			mu.Lock()
 			if len(saved) != 1 || saved[0] != "v2" {
 				t.Fatalf("saved got %v, want [v2]", saved)
@@ -177,8 +171,7 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			doc.Set("v1")
 			dead.Flush()
 			dead.SaveNow()
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(50 * time.Millisecond)
 			if got := saves.Load(); got != 0 {
 				t.Fatalf("dead AutoSave saves got %d, want 0", got)
 			}
@@ -198,7 +191,6 @@ func TestUnitRxAsyncAutoSaveDebounceAndGuards(t *testing.T) {
 			}, 10*time.Millisecond)
 
 			doc2.Set("b")
-			time.Sleep(10 * time.Millisecond)
 			<-started
 			wrapCancel()
 			synctest.Wait()
@@ -284,7 +276,6 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			})
 
 			doc.Set("r1-v1")
-			time.Sleep(10 * time.Millisecond)
 			<-started
 
 			ctrl.ResetBaseline("r2-v0")
@@ -325,7 +316,6 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			})
 
 			doc.Set("v1")
-			time.Sleep(10 * time.Millisecond)
 			<-started
 
 			ctrl.ResetBaseline("target")
@@ -369,7 +359,6 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			})
 
 			doc.Set("v1")
-			time.Sleep(10 * time.Millisecond)
 			<-started
 
 			// Edit away then revert back to v1 before save #1 finishes.
@@ -417,7 +406,6 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			}, 10*time.Millisecond)
 
 			doc.Set("v1")
-			time.Sleep(10 * time.Millisecond)
 			<-started
 
 			flushDone := make(chan struct{})
@@ -488,7 +476,6 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			}, 10*time.Millisecond)
 
 			doc.Set("v1")
-			time.Sleep(10 * time.Millisecond)
 			<-started
 
 			flushDone := make(chan struct{})
@@ -577,7 +564,6 @@ func TestUnitRxAsyncAutoSaveResetBaselineWaitDoneAndCoalescing(t *testing.T) {
 			})
 
 			doc.Set("v1")
-			time.Sleep(10 * time.Millisecond)
 			<-started
 			doc.Set("v2")
 			close(release)

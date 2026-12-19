@@ -21,14 +21,12 @@ func TestUnitRxAsyncAfterFakeTime(t *testing.T) {
 				fired.Add(1)
 			})
 
-			time.Sleep(99 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(99 * time.Millisecond)
 			if got := fired.Load(); got != 0 {
 				t.Fatalf("at 99ms fired got %d, want 0", got)
 			}
 
-			time.Sleep(1 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(1 * time.Millisecond)
 			if got := fired.Load(); got != 1 {
 				t.Fatalf("at 100ms fired got %d, want 1", got)
 			}
@@ -59,8 +57,7 @@ func TestUnitRxAsyncAfterFakeTime(t *testing.T) {
 			})
 			// Disposing ancestor cancels leaf's timer.
 			root.Dispose()
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(100 * time.Millisecond)
 			if got := fired.Load(); got != 0 {
 				t.Fatalf("after ancestor dispose fired got %d, want 0", got)
 			}
@@ -73,8 +70,7 @@ func TestUnitRxAsyncAfterFakeTime(t *testing.T) {
 				fired.Add(1)
 			})
 			wrapCancel()
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(100 * time.Millisecond)
 			if got := fired.Load(); got != 0 {
 				t.Fatalf("after wrapping ctx cancel fired got %d, want 0", got)
 			}
@@ -83,8 +79,7 @@ func TestUnitRxAsyncAfterFakeTime(t *testing.T) {
 			_ = rx.After(wrapCtx, 10*time.Millisecond, func() {
 				fired.Add(1)
 			})
-			time.Sleep(20 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(20 * time.Millisecond)
 			if got := fired.Load(); got != 0 {
 				t.Fatalf("pre-cancelled ctx fired got %d, want 0", got)
 			}
@@ -104,8 +99,7 @@ func TestUnitRxAsyncAfterFakeTime(t *testing.T) {
 				cancel()
 				cancel()
 			})
-			time.Sleep(10 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(10 * time.Millisecond)
 			if got := count.Load(); got != 1 {
 				t.Fatalf("count got %d, want 1", got)
 			}
@@ -125,28 +119,24 @@ func TestUnitRxAsyncEveryFakeTime(t *testing.T) {
 				ticks.Add(1)
 			})
 
-			time.Sleep(24 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(24 * time.Millisecond)
 			if got := ticks.Load(); got != 0 {
 				t.Fatalf("at 24ms ticks got %d, want 0", got)
 			}
 
-			time.Sleep(1 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(1 * time.Millisecond)
 			if got := ticks.Load(); got != 1 {
 				t.Fatalf("at 25ms ticks got %d, want 1", got)
 			}
 
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(50 * time.Millisecond)
 			if got := ticks.Load(); got != 3 {
 				t.Fatalf("at 75ms ticks got %d, want 3", got)
 			}
 
 			cancel()
 			cancel()
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(100 * time.Millisecond)
 			if got := ticks.Load(); got != 3 {
 				t.Fatalf("after cancel ticks got %d, want 3", got)
 			}
@@ -162,8 +152,7 @@ func TestUnitRxAsyncEveryFakeTime(t *testing.T) {
 			rx.Every(cancelledCtx, 10*time.Millisecond, func() {
 				ticks.Add(1)
 			})()
-			time.Sleep(30 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(30 * time.Millisecond)
 			if got := ticks.Load(); got != 0 {
 				t.Fatalf("pre-cancelled Every ticks got %d, want 0", got)
 			}
@@ -177,15 +166,13 @@ func TestUnitRxAsyncEveryFakeTime(t *testing.T) {
 			_ = rx.Every(wrapCtx, 20*time.Millisecond, func() {
 				ticks.Add(1)
 			})
-			time.Sleep(20 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(20 * time.Millisecond)
 			if got := ticks.Load(); got != 1 {
 				t.Fatalf("before dispose ticks got %d, want 1", got)
 			}
 
 			root.Dispose()
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(100 * time.Millisecond)
 			if got := ticks.Load(); got != 1 {
 				t.Fatalf("after ancestor dispose ticks got %d, want 1", got)
 			}
@@ -206,22 +193,19 @@ func TestUnitRxAsyncDebouncerFakeTime(t *testing.T) {
 			})
 
 			deb.Trigger()
-			time.Sleep(99 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(99 * time.Millisecond)
 			if got := calls.Load(); got != 0 || !deb.Pending() {
 				t.Fatalf("at 99ms got (calls=%d, pending=%v), want (0, true)", got, deb.Pending())
 			}
 
 			// Re-trigger pushes deadline to 199ms.
 			deb.Trigger()
-			time.Sleep(99 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(99 * time.Millisecond)
 			if got := calls.Load(); got != 0 || !deb.Pending() {
 				t.Fatalf("at 198ms got (calls=%d, pending=%v), want (0, true)", got, deb.Pending())
 			}
 
-			time.Sleep(1 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(1 * time.Millisecond)
 			if got := calls.Load(); got != 1 || deb.Pending() {
 				t.Fatalf("at 199ms got (calls=%d, pending=%v), want (1, false)", got, deb.Pending())
 			}
@@ -270,8 +254,7 @@ func TestUnitRxAsyncDebouncerFakeTime(t *testing.T) {
 			if deb.Flush() {
 				t.Fatal("Flush after wrapCancel got true, want false")
 			}
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(100 * time.Millisecond)
 			if got := calls.Load(); got != 0 {
 				t.Fatalf("calls after wrapCancel got %d, want 0", got)
 			}
@@ -296,8 +279,7 @@ func TestUnitRxAsyncDebouncerFakeTime(t *testing.T) {
 			})
 
 			deb.Trigger()
-			time.Sleep(20 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(20 * time.Millisecond)
 			if flushInside {
 				t.Fatal("re-entrant Flush inside callback got true, want false")
 			}
@@ -305,8 +287,7 @@ func TestUnitRxAsyncDebouncerFakeTime(t *testing.T) {
 				t.Fatalf("after first fire got (calls=%d, pending=%v), want (1, true)", got, deb.Pending())
 			}
 
-			time.Sleep(20 * time.Millisecond)
-			synctest.Wait()
+			unitRxAsyncAdvance(20 * time.Millisecond)
 			if got := calls.Load(); got != 2 || deb.Pending() {
 				t.Fatalf("after re-triggered fire got (calls=%d, pending=%v), want (2, false)", got, deb.Pending())
 			}

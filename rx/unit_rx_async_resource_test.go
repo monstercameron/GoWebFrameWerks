@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
@@ -53,6 +54,13 @@ type unitRxAsyncUncomparableErr struct {
 
 func (e unitRxAsyncUncomparableErr) Error() string {
 	return strings.Join(e.tags, ",")
+}
+
+func unitRxAsyncAdvance(d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	<-timer.C
+	synctest.Wait()
 }
 
 func unitRxAsyncAssertNoLeaks(t *testing.T) {
