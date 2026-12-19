@@ -972,18 +972,28 @@ func (sc *scopeCursor) hydrateBindInt(ctx context.Context, n *view.BindIntNode, 
 	return nil
 }
 
+// isBlockedAttrHydrate reports whether a dynamic attribute is never applied
+// during hydration: event handlers, srcdoc, and style (inline styles violate the
+// strict CSP and SSR omits them). The style check is one length compare for
+// every other name.
 func isBlockedAttrHydrate(name string) bool {
 	if isValidAttrASCII(name) {
-		return isBlockedAttrFast(name)
+		return isBlockedAttrFast(name) || isStyleAttrFast(name)
 	}
-	return sanitize.IsBlockedAttr(name)
+	return sanitize.IsBlockedAttr(name) || strings.EqualFold(name, "style")
 }
 
-func isURLAttrHydrate(name string) bool {
+// attrKindHydrate classifies a dynamic attribute for value sanitisation,
+// matching the SSR and client-mount classification. Names that fail the ASCII
+// precheck fall back to the general sanitize.IsURLAttr.
+func attrKindHydrate(name string) attrKind {
 	if isValidAttrASCII(name) {
-		return isURLAttrFast(name)
+		return attrKindOf(name)
 	}
-	return sanitize.IsURLAttr(name)
+	if sanitize.IsURLAttr(name) {
+		return attrKindURL
+	}
+	return attrKindPlain
 }
 
 func watchWithOwnerOrCtx(ctx context.Context, owner *rx.Owner, fn func(*rx.Track)) {
@@ -1050,7 +1060,7 @@ func collectHydrateElemItems(el *view.ElementNode, isRawTag bool, scanChildren b
 			}
 		case view.DynamicAttr:
 			isDynamic = true
-			if isBlockedAttrHydrate(it.Name) {
+			if isBlockedAttrHydrate(it.Name) || attrShadowed(el.Items, i, it.Name) {
 				continue
 			}
 			if isClassAttrFast(it.Name) {
@@ -1061,7 +1071,7 @@ func collectHydrateElemItems(el *view.ElementNode, isRawTag bool, scanChildren b
 			}
 		case view.DynamicBoolAttr:
 			isDynamic = true
-			if !isBlockedAttrHydrate(it.Name) {
+			if !isBlockedAttrHydrate(it.Name) && !attrShadowed(el.Items, i, it.Name) {
 				items.dynBools = append(items.dynBools, it)
 			}
 		case view.BindValueItem:
@@ -1260,7 +1270,7 @@ func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime
 	for _, da := range items.dynAttrs {
 		attrName := da.Name
 		evalFn := da.Eval
-		isURL := isURLAttrHydrate(attrName)
+		kind := attrKindHydrate(attrName)
 		first := true
 		last := ""
 		watchWithOwnerOrCtx(ctx, owner, func(t *rx.Track) {
@@ -1268,8 +1278,8 @@ func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime
 			if evalFn != nil {
 				next = evalFn(t)
 			}
-			if isURL && next != "" {
-				next, _ = sanitize.URL(next)
+			if kind != attrKindPlain && next != "" {
+				next, _ = sanitizeAttrValue(kind, next, false)
 			}
 			wasFirst := first
 			if first {
@@ -2341,7 +2351,7 @@ type batchAttrWatcher struct {
 	rowIdx    int32
 	child0    int32
 	depth     uint8
-	isURL     bool
+	kind      attrKind
 	doneFirst bool
 }
 
@@ -2350,8 +2360,8 @@ func (w *batchAttrWatcher) run(t *rx.Track) {
 	if w.evalFn != nil {
 		next = w.evalFn(t)
 	}
-	if w.isURL && next != "" {
-		next, _ = sanitize.URL(next)
+	if w.kind != attrKindPlain && next != "" {
+		next, _ = sanitizeAttrValue(w.kind, next, false)
 	}
 	if !w.doneFirst {
 		w.doneFirst = true
@@ -2788,7 +2798,7 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 		// Ultra-fast zero-slice dynamic path (BindAttr / BindBoolAttr / css.When without BindClass/events/refs).
 		depth, child0, path := s.currentPath()
 		whenIdx := 0
-		for _, item := range el.Items {
+		for i, item := range el.Items {
 			if item == nil {
 				continue
 			}
@@ -2816,7 +2826,7 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 				w.path = path
 				rxinternal.WatchWithOwner(s.rowOwner, w.run)
 			case view.DynamicAttr:
-				if isBlockedAttrHydrate(it.Name) {
+				if isBlockedAttrHydrate(it.Name) || attrShadowed(el.Items, i, it.Name) {
 					continue
 				}
 				w := s.allocAttrWatcher()
@@ -2827,10 +2837,10 @@ func (s *htmlRowScanner) scanElement(ctx context.Context, el *view.ElementNode) 
 				w.depth = depth
 				w.child0 = child0
 				w.path = path
-				w.isURL = isURLAttrHydrate(it.Name)
+				w.kind = attrKindHydrate(it.Name)
 				rxinternal.WatchWithOwner(s.rowOwner, w.run)
 			case view.DynamicBoolAttr:
-				if isBlockedAttrHydrate(it.Name) {
+				if isBlockedAttrHydrate(it.Name) || attrShadowed(el.Items, i, it.Name) {
 					continue
 				}
 				w := s.allocBoolWatcher()

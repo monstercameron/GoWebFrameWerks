@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.1] - 2026-12-18
+
+### Fixed
+- **Hydrated dynamic attributes (`app/hydrate_wasm.go`, `app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** style, srcset, SVG animation and duplicate-attribute rules are now enforced on hydrated dynamic attributes; client SVG animation sanitising matches SSR byte for byte (an unsafe value becomes `about:blank` and the attribute is kept) and drop-before-shadow duplicate-name edge cases match SSR.
+- **testkit (`testkit/dom.go`, `testkit/hydrate.go`):** the harness mount and hydrate paths apply the SSR attribute rules.
+- **Tests:** `anim/bugfix_presence_style_test.go` (Presence wrapper `display:contents` through SSR), `app/bugfix_attrparity2_*_test.go`, `app/bugfix_hydrateattr_wasm_test.go`, `testkit/bugfix_hydrateattr_test.go`.
+
 ## [1.4.0] - 2026-12-18
 
 ### Fixed

@@ -143,6 +143,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.1 — Hydration and testkit Attribute Parity with SSR and Client Mount (`2026-12-18`)
+
+- **Hydrated dynamic attributes (`app/hydrate_wasm.go`, `app/dom_attrs_wasm.go`, `app/dom_fast_wasm.go`):** style, srcset, SVG animation and duplicate-attribute rules are now enforced on hydrated dynamic attributes; client SVG animation sanitising matches SSR byte for byte (an unsafe value becomes `about:blank` and the attribute is kept) and drop-before-shadow duplicate-name edge cases match SSR.
+- **testkit (`testkit/dom.go`, `testkit/hydrate.go`):** the harness mount and hydrate paths apply the SSR attribute rules.
+- **Tests:** `anim/bugfix_presence_style_test.go` (Presence wrapper `display:contents` through SSR), `app/bugfix_attrparity2_*_test.go`, `app/bugfix_hydrateattr_wasm_test.go`, `testkit/bugfix_hydrateattr_test.go`.
+
+---
+
 ## v0.2.2 — V8 Flamegraph Mount Recovery, Pure-Go `sanitize/`, CI SIMD Gate, Honest Wasm GC Telemetry & UI Polish (`2026-12-18`)
 
 - **Mount Regression Bisect & V8 Flamegraph Recovery (`app/`, `rx/`, `h/`):**

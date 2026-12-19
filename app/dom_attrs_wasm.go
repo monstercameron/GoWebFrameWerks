@@ -3,9 +3,8 @@
 package app
 
 import (
-	"strings"
-
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
@@ -14,10 +13,11 @@ import (
 type attrKind uint8
 
 const (
-	attrKindPlain  attrKind = iota
-	attrKindURL             // href, src, action, ...: sanitize.URL
-	attrKindSrcset          // srcset: per-candidate sanitize.Srcset
-	attrKindAnim            // SVG animation values/to/from/by: scheme block
+	attrKindPlain      attrKind = iota
+	attrKindURL                 // href, src, action, ...: sanitize.URL
+	attrKindSrcset              // srcset: per-candidate sanitize.Srcset
+	attrKindAnim                // SVG animation to/from/by: unsafe scheme replaced by about:blank
+	attrKindAnimValues          // SVG animation values: per-segment about:blank replacement
 )
 
 // attrKindOf returns the sanitisation class of an attribute name. Names that
@@ -41,17 +41,18 @@ func attrKindOf(name string) attrKind {
 			return attrKindSrcset
 		}
 		if eqFoldASCII(name, "values") {
-			return attrKindAnim
+			return attrKindAnimValues
 		}
 	}
 	return attrKindPlain
 }
 
-// sanitizeAttrValue applies the sanitiser for kind to val. keep is false when
-// the attribute must be omitted entirely (an empty sanitised srcset, or an
-// animation value with a script-capable scheme). bypass is the
-// view.Attr.BypassURLSanitize opt-out, which never applies to animation
-// attributes because their values are not URLs the author vouches for.
+// sanitizeAttrValue applies the sanitiser for kind to val. keep is false only
+// for an empty sanitised srcset, which SSR omits. SVG animation values are
+// never dropped: sanitizeFastSVGAnimValue, shared with the SSR renderer,
+// replaces unsafe values or segments with about:blank, so client and SSR
+// output are byte-identical. bypass is the view.Attr.BypassURLSanitize opt-out,
+// which never applies to animation attributes.
 func sanitizeAttrValue(kind attrKind, val string, bypass bool) (out string, keep bool) {
 	switch kind {
 	case attrKindURL:
@@ -67,59 +68,15 @@ func sanitizeAttrValue(kind attrKind, val string, bypass bool) (out string, keep
 		out = sanitize.Srcset(val)
 		return out, out != ""
 	case attrKindAnim:
-		if animValueSafe(val) {
-			return val, true
-		}
-		return "", false
+		return sanitizeFastSVGAnimValue("to", val), true
+	case attrKindAnimValues:
+		return sanitizeFastSVGAnimValue("values", val), true
 	}
 	return val, true
 }
 
-// animValueSafe reports whether every ';'-separated SMIL value is free of a
-// javascript:, vbscript: or data: scheme. An animate/set element targeting
-// href could otherwise inject such a URL after the href attribute was
-// sanitised. Values without ':' (the numeric common case) return immediately.
-func animValueSafe(val string) bool {
-	if strings.IndexByte(val, ':') < 0 {
-		return true
-	}
-	for len(val) > 0 {
-		seg := val
-		if i := strings.IndexByte(val, ';'); i >= 0 {
-			seg, val = val[:i], val[i+1:]
-		} else {
-			val = ""
-		}
-		if unsafeSchemeSegment(seg) {
-			return false
-		}
-	}
-	return true
-}
-
-func unsafeSchemeSegment(seg string) bool {
-	var buf [12]byte
-	n := 0
-	for i := 0; i < len(seg) && n < len(buf); i++ {
-		c := seg[i]
-		if c == '\t' || c == '\n' || c == '\r' {
-			continue
-		}
-		if n == 0 && c <= ' ' {
-			continue
-		}
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		buf[n] = c
-		n++
-	}
-	s := string(buf[:n])
-	return strings.HasPrefix(s, "javascript:") || strings.HasPrefix(s, "vbscript:") || strings.HasPrefix(s, "data:")
-}
-
 // sanitizedAttrEval wraps a dynamic attribute evaluator so each produced value
-// passes through the sanitiser for kind; a dropped value becomes "" (attribute
+// passes through the sanitiser for kind; an omitted value becomes "" (attribute
 // removed). Only used for srcset/animation names on the direct-mount path.
 func sanitizedAttrEval(eval func(view.TrackToken) string, kind attrKind) func(view.TrackToken) string {
 	if eval == nil {
@@ -144,17 +101,47 @@ func attrItemName(item view.Item) (string, bool) {
 	return "", false
 }
 
+// attrRenders reports whether SSR's appendAttr would be reached for item, i.e.
+// the item is not dropped before it can override an earlier same-name attribute
+// (blocked name, raw style, or a srcset that sanitises to empty). Dynamic
+// srcset is evaluated untracked, like the SSR snapshot.
+func attrRenders(item view.Item) bool {
+	switch it := item.(type) {
+	case view.Attr:
+		if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) {
+			return false
+		}
+		if !it.BypassURLSanitize && attrKindOf(it.Name) == attrKindSrcset {
+			return sanitize.Srcset(it.Value) != ""
+		}
+		return true
+	case view.DynamicAttr:
+		if !isValidAttrASCII(it.Name) || isBlockedAttrFast(it.Name) || isStyleAttrFast(it.Name) {
+			return false
+		}
+		if attrKindOf(it.Name) == attrKindSrcset {
+			return it.Eval != nil && sanitize.Srcset(it.Eval(rx.Untracked())) != ""
+		}
+		return true
+	case view.DynamicBoolAttr:
+		return isValidAttrASCII(it.Name) && !isBlockedAttrFast(it.Name) && !isStyleAttrFast(it.Name)
+	}
+	return false
+}
+
 // attrShadowed reports whether a later attribute item in items (after index i)
-// has the same name ignoring ASCII case. The SSR renderer keeps the last
-// writer; the HTML parser keeps the first duplicate, so the earlier item must
-// be skipped. class merges instead of overriding and is never shadowed.
+// has the same name ignoring ASCII case and would itself be rendered. The SSR
+// renderer keeps the last rendered writer; the HTML parser keeps the first
+// duplicate, so the earlier item must be skipped. A later item that SSR drops
+// (blocked, raw style, empty srcset) does not shadow. class merges instead of
+// overriding and is never shadowed. Only a same-name match pays for attrRenders.
 func attrShadowed(items []view.Item, i int, name string) bool {
 	if isClassAttrFast(name) {
 		return false
 	}
 	for j := i + 1; j < len(items); j++ {
 		other, ok := attrItemName(items[j])
-		if ok && len(other) == len(name) && hydrateEqualFoldASCII(other, name) {
+		if ok && len(other) == len(name) && hydrateEqualFoldASCII(other, name) && attrRenders(items[j]) {
 			return true
 		}
 	}

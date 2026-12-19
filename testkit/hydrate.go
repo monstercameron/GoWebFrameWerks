@@ -23,7 +23,6 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 )
 
 // SSRResponse holds the result of rendering a route via App.RenderToString.
@@ -1501,6 +1500,11 @@ func (hy *hydrator) advanceSkippedScopesRaw(node view.Node, inRawText bool) {
 
 func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *childCursor, el *view.ElementNode) {
 	wantTag := strings.ToLower(el.Tag)
+	// SSR omits a script/style nested in a script/style, so there is no DOM
+	// node to adopt; skipping it keeps the cursor aligned with the server HTML.
+	if isScriptOrStyleTag(wantTag) && insideRawTextScript(parent) {
+		return
+	}
 	if hasHydrationBoundaryMarker(el) {
 		node := cur.nextElement(wantTag)
 		if node == nil {
@@ -1545,21 +1549,22 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 		mountHooks []view.MountHook
 	)
 
-	for _, item := range el.Items {
+	for i, item := range el.Items {
 		if item == nil {
 			continue
 		}
 		switch it := item.(type) {
 		case view.DynamicAttr:
-			if sanitize.IsBlockedAttr(it.Name) || it.Eval == nil {
+			if isBlockedHarnessAttr(it.Name) || it.Eval == nil || laterAttrShadows(el.Items, i, it.Name) {
 				continue
 			}
 			name := it.Name
 			eval := it.Eval
+			kind := attrKindOf(name)
 			rx.WatchSync(ctx, func(t *rx.Track) {
 				val := eval(t)
-				if sanitize.IsURLAttr(name) {
-					val, _ = sanitize.URL(val)
+				if kind != attrKindPlain {
+					val, _ = sanitizeAttrValue(kind, name, val, false)
 				}
 				h.dom.mu.Lock()
 				if strings.EqualFold(name, "class") {
@@ -1570,13 +1575,13 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 						}
 					}
 				} else if val == "" {
-					delete(node.attrs, name)
+					node.dropAttr(name)
 					if name == "value" {
 						node.value = ""
 						node.hasValue = false
 					}
 				} else {
-					node.attrs[name] = val
+					node.putAttr(name, val)
 					if name == "value" {
 						node.value = val
 						node.hasValue = true
@@ -1586,7 +1591,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			})
 
 		case view.DynamicBoolAttr:
-			if sanitize.IsBlockedAttr(it.Name) || it.Eval == nil {
+			if isBlockedHarnessAttr(it.Name) || it.Eval == nil || laterAttrShadows(el.Items, i, it.Name) {
 				continue
 			}
 			name := it.Name
@@ -1594,11 +1599,7 @@ func (h *hydrator) hydrateElement(ctx context.Context, parent *domNode, cur *chi
 			rx.WatchSync(ctx, func(t *rx.Track) {
 				on := eval(t)
 				h.dom.mu.Lock()
-				if on {
-					node.bools[name] = true
-				} else {
-					delete(node.bools, name)
-				}
+				node.putBool(name, on)
 				h.dom.mu.Unlock()
 			})
 

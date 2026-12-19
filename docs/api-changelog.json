@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.0",
+  "currentVersion": "1.4.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -1212,6 +1212,16 @@
           "summary": "Binds the WithI18n locale and message bundle to a context exactly as the client does on mount; used by testkit hydration."
         }
       ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.1",
+      "date": "2026-12-18",
+      "summary": "app/testkit: hydration and the testkit harness enforce the same attribute rules as SSR and the client mount path; client SVG animation sanitising is byte-identical to SSR (unsafe value becomes about:blank, attribute kept); duplicate-name edge cases match SSR. No exported API change.",
+      "added": [],
       "deprecated": [],
       "renamed": [],
       "breaking": [],
