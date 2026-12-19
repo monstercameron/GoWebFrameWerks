@@ -115,9 +115,37 @@ func Srcset(raw string) string {
 		// Collect URL token up to ASCII whitespace or ',' (unless it is a data: URI,
 		// whose payload comma precedes whitespace).
 		urlStart := i
-		isData := startsWithDataScheme(raw[urlStart:])
-		for i < n && !isSpace(raw[i]) && (isData || raw[i] != ',') {
-			i++
+		if dataEnd, isData := dataSchemeEnd(raw[urlStart:]); isData {
+			// Why: browsers strip ASCII tab/LF/CR inside URLs, and startsWith-style
+			// detection ignores control bytes. Advance past the obfuscated "data:"
+			// scheme and its header/payload comma so embedded \t/\n/\r/\f cannot
+			// split the rejected data: URI and emit its payload as a new candidate.
+			i = urlStart + dataEnd
+			seenComma := false
+			payloadSeen := false
+			for i < n {
+				c := raw[i]
+				if c == ' ' {
+					break
+				}
+				if isSpace(c) {
+					if seenComma && payloadSeen {
+						break
+					}
+					i++
+					continue
+				}
+				if !seenComma && c == ',' {
+					seenComma = true
+				} else if seenComma {
+					payloadSeen = true
+				}
+				i++
+			}
+		} else {
+			for i < n && !isSpace(raw[i]) && raw[i] != ',' {
+				i++
+			}
 		}
 		url := raw[urlStart:i]
 
@@ -173,10 +201,10 @@ func Srcset(raw string) string {
 	return strings.Join(out, ", ")
 }
 
-func startsWithDataScheme(s string) bool {
+func dataSchemeEnd(s string) (int, bool) {
 	var buf [5]byte
 	n := 0
-	for i := 0; i < len(s) && n < 5; i++ {
+	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c < 0x20 || c == 0x7f {
 			continue
@@ -186,8 +214,11 @@ func startsWithDataScheme(s string) bool {
 		}
 		buf[n] = c
 		n++
+		if n == 5 {
+			return i + 1, string(buf[:]) == "data:"
+		}
 	}
-	return n == 5 && string(buf[:]) == "data:"
+	return 0, false
 }
 
 func isValidSrcsetDesc(desc string) bool {
@@ -306,23 +337,27 @@ var forbiddenTags = map[string]bool{
 	"script": true, "style": true, "iframe": true, "object": true, "embed": true,
 	"applet": true, "base": true, "meta": true, "frame": true, "frameset": true,
 	"svg": true, "math": true, "template": true, "textarea": true, "title": true,
-	"noscript": true,
+	"noscript": true, "xmp": true, "noembed": true, "noframes": true, "plaintext": true,
 }
 
+// rawTextTags are HTML5 script-data, RAWTEXT, RCDATA, and PLAINTEXT elements
+// whose contents are parsed as raw text until their matching closing tag (or
+// EOF for plaintext), preventing nested tags/quotes from confusing sanitization.
 var rawTextTags = map[string]bool{
 	"script": true, "style": true, "textarea": true, "title": true,
+	"xmp": true, "iframe": true, "noembed": true, "noframes": true, "plaintext": true,
 }
 
 // HTML is a zero-dependency strict safe-subset HTML allowlist sanitizer.
 //
 // Security boundary: HTML intentionally excludes <svg> and <math> foreign-content
-// namespaces—as well as raw-text and dangerous tags (script, style, iframe,
-// object, embed, applet, base, meta, frame, frameset, template, textarea, title,
-// noscript) and inline style attributes—to prevent mutation XSS (mXSS) and
-// strict-CSP violations without external HTML5 tree-parser dependencies.
-// Applications that need arbitrary full HTML5 sanitization can compose
-// golang.org/x/net/html or the browser Sanitizer API and wrap audited output
-// with TrustedHTML.
+// namespaces—as well as raw-text, RCDATA, plaintext, and dangerous tags (script,
+// style, iframe, object, embed, applet, base, meta, frame, frameset, template,
+// textarea, title, noscript, xmp, noembed, noframes, plaintext) and inline style
+// attributes—to prevent mutation XSS (mXSS) and strict-CSP violations without
+// external HTML5 tree-parser dependencies. Applications that need arbitrary full
+// HTML5 sanitization can compose golang.org/x/net/html or the browser Sanitizer
+// API and wrap audited output with TrustedHTML.
 func HTML(raw string, policy Policy) SafeHTML {
 	if policy.AllowedTags == nil {
 		policy = DefaultPolicy()
@@ -338,6 +373,10 @@ func HTML(raw string, policy Policy) SafeHTML {
 
 	for i < n {
 		if skipTag != "" && rawTextTags[skipTag] {
+			if skipTag == "plaintext" {
+				// Why: HTML5 PLAINTEXT state never closes; all remaining bytes are raw text.
+				break
+			}
 			end := findRawTextEnd(raw, i, skipTag)
 			if end < 0 {
 				break
@@ -382,7 +421,8 @@ func HTML(raw string, policy Policy) SafeHTML {
 			}
 			break
 		}
-		inside := strings.TrimSpace(raw[i+1 : end])
+		rawInside := raw[i+1 : end]
+		inside := strings.TrimSpace(rawInside)
 		i = end + 1
 		if inside == "" {
 			continue
@@ -409,7 +449,7 @@ func HTML(raw string, policy Policy) SafeHTML {
 						skipTag = ""
 						skipDepth = 0
 					}
-				} else if !voidTags[tagName] && !strings.HasSuffix(inside, "/") {
+				} else if !voidTags[tagName] && !isForbiddenSelfClosing(tagName, rawInside, inside[tagEnd:]) {
 					skipDepth++
 				}
 			}
@@ -435,7 +475,11 @@ func HTML(raw string, policy Policy) SafeHTML {
 		}
 
 		if forbiddenTags[tagName] {
-			if !voidTags[tagName] && !strings.HasSuffix(inside, "/") {
+			// Why: HTML5 raw-text, RCDATA, plaintext, and HTML container elements
+			// (<script/>, <style/>, <textarea/>, <title/>, <xmp/>, <iframe/>,
+			// <noembed/>, <noframes/>, <plaintext/>, <noscript/>, etc.) are never
+			// self-closing; treating them as self-closing leaks their raw body.
+			if !voidTags[tagName] && !isForbiddenSelfClosing(tagName, rawInside, inside[tagEnd:]) {
 				skipTag = tagName
 				skipDepth = 1
 			}
@@ -446,11 +490,11 @@ func HTML(raw string, policy Policy) SafeHTML {
 			continue
 		}
 
-		selfClosing := strings.HasSuffix(inside, "/")
+		// Why: per HTML5 §13.2.5.38, '/' inside an unquoted attribute value (e.g.
+		// <a href=https://example.com/> or <a href=/>) is part of the value, not
+		// a self-closing tag marker. writeSanitizedAttrs already skips stray '/'
+		// outside attribute values, so pass attrPart intact.
 		attrPart := inside[tagEnd:]
-		if selfClosing && len(attrPart) > 0 {
-			attrPart = attrPart[:len(attrPart)-1]
-		}
 
 		out.WriteByte('<')
 		out.WriteString(tagName)
@@ -512,6 +556,63 @@ func findTagEnd(s string, start int) int {
 		}
 	}
 	return -1
+}
+
+// isForbiddenSelfClosing reports whether a forbidden start tag closes itself
+// with XML-style '/>'. Only foreign-content root tags (svg, math) honor '/>';
+// HTML raw-text, RCDATA, plaintext, and HTML container elements never do.
+func isForbiddenSelfClosing(tagName, rawInside, attrPart string) bool {
+	if tagName != "svg" && tagName != "math" {
+		return false
+	}
+	if len(rawInside) == 0 || rawInside[len(rawInside)-1] != '/' {
+		return false
+	}
+	return hasSelfClosingSlash(attrPart)
+}
+
+// hasSelfClosingSlash reports whether attrPart ends with a '/' outside any
+// quoted or unquoted attribute value (matching HTML5 §13.2.5.40).
+func hasSelfClosingSlash(attrPart string) bool {
+	i := 0
+	n := len(attrPart)
+	for i < n {
+		sawTrailingSlash := false
+		for i < n && (isSpace(attrPart[i]) || attrPart[i] == '/') {
+			sawTrailingSlash = attrPart[i] == '/'
+			i++
+		}
+		if i >= n {
+			return sawTrailingSlash
+		}
+		for i < n && !isSpace(attrPart[i]) && attrPart[i] != '=' && attrPart[i] != '/' {
+			i++
+		}
+		for i < n && isSpace(attrPart[i]) {
+			i++
+		}
+		if i < n && attrPart[i] == '=' {
+			i++
+			for i < n && isSpace(attrPart[i]) {
+				i++
+			}
+			if i < n && (attrPart[i] == '"' || attrPart[i] == '\'') {
+				q := attrPart[i]
+				i++
+				for i < n && attrPart[i] != q {
+					i++
+				}
+				if i < n {
+					i++
+				}
+			} else {
+				for i < n && !isSpace(attrPart[i]) {
+					i++
+				}
+			}
+		}
+	}
+	return false
 }
 
 func writeSanitizedAttrs(out *strings.Builder, s string, policy Policy) {
