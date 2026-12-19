@@ -257,23 +257,45 @@ func (v *AsyncValidator) runCheck(
 		return
 	}
 	cancelled := v.closed || ctxCancelled
-	st.active = false
-	st.cancel = nil
-	anyActive := v.hasActiveLocked()
 	errSig := st.err
-	valSig := st.validating
-	anySig := v.anyValidating
 	onResult := v.onResult
 	v.mu.Unlock()
 
+	// Publish the result while the check still counts as active, so a
+	// Form.Validate running in between sees the field as pending, not valid.
 	if !cancelled {
 		errSig.Set(msg)
 		if onResult != nil {
 			onResult(field, msg)
 		}
 	}
+
+	v.mu.Lock()
+	if st.gen != myGen {
+		// A newer Check or Cancel ran while the result was published and now
+		// owns the field's active and validating state.
+		v.mu.Unlock()
+		return
+	}
+	st.active = false
+	st.cancel = nil
+	anyActive := v.hasActiveLocked()
+	valSig := st.validating
+	anySig := v.anyValidating
+	v.mu.Unlock()
 	valSig.Set(false)
 	anySig.Set(anyActive)
+}
+
+// hasPending reports whether any field still has a check that has not finished
+// publishing its result.
+func (v *AsyncValidator) hasPending() bool {
+	if v == nil {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.hasActiveLocked()
 }
 
 // Cancel cancels any pending or in-flight async check for field.

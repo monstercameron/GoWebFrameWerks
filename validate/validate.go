@@ -609,6 +609,12 @@ type fieldState struct {
 	touched *rx.Signal[bool]
 	initial string
 	dirty   bool
+	// syncErr is the last schema or server error for the field; asyncErr is the
+	// last async-rule result. Both are written only while Form.opMu is held.
+	// err shows syncErr when set, otherwise asyncErr, so Validate never erases
+	// an async error.
+	syncErr  string
+	asyncErr string
 }
 
 type crossRule struct {
@@ -681,20 +687,21 @@ func (f *Form[T]) applyAsyncResult(field, msg string) {
 
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(field)
-	allFields := make([]*fieldState, 0, len(f.fields))
-	for _, s := range f.fields {
-		allFields = append(allFields, s)
+	fs.asyncErr = msg
+	shown := fs.syncErr
+	if shown == "" {
+		shown = msg
 	}
-	f.mu.Unlock()
-
-	fs.err.Set(msg)
 	allValid := true
-	for _, s := range allFields {
-		if s.err.Peek() != "" {
+	for _, s := range f.fields {
+		if s.syncErr != "" || s.asyncErr != "" {
 			allValid = false
 			break
 		}
 	}
+	f.mu.Unlock()
+
+	fs.err.Set(shown)
 	f.valid.Set(allValid)
 }
 
@@ -859,6 +866,11 @@ type fieldSnapshot struct {
 
 // Validate runs all schema and cross-field rules against current field values,
 // updates all field error signals, and returns true if the form is valid.
+//
+// Async-rule results are kept: a field whose last async check failed stays
+// invalid until its value is rechecked and passes. Validate returns false while
+// any async check is still pending, because a pending check has not yet
+// vouched for the current value; the field error signals still update.
 func (f *Form[T]) Validate() bool {
 	f.opMu.Lock()
 	defer f.opMu.Unlock()
@@ -872,6 +884,7 @@ func (f *Form[T]) Validate() bool {
 	}
 	crossRules := make([]crossRule, len(f.crossRules))
 	copy(crossRules, f.crossRules)
+	av := f.async
 	f.mu.Unlock()
 
 	lookup := func(field string) string {
@@ -914,9 +927,19 @@ func (f *Form[T]) Validate() bool {
 		}
 	}
 
-	allValid := len(errs) == 0
+	// opMu is held, so no async result can change asyncErr while this runs.
+	allValid := len(errs) == 0 && !(av != nil && av.hasPending())
 	for name, snap := range snapshot {
-		snap.fs.err.Set(errs[name])
+		fs := snap.fs
+		fs.syncErr = errs[name]
+		if fs.asyncErr != "" {
+			allValid = false
+		}
+		msg := fs.syncErr
+		if msg == "" {
+			msg = fs.asyncErr
+		}
+		fs.err.Set(msg)
 	}
 	f.valid.Set(allValid)
 	return allValid
@@ -932,6 +955,8 @@ func (f *Form[T]) Reset() {
 	snapshot := make([]*fieldState, 0, len(f.fields))
 	for _, fs := range f.fields {
 		fs.dirty = false
+		fs.syncErr = ""
+		fs.asyncErr = ""
 		snapshot = append(snapshot, fs)
 	}
 	av := f.async
@@ -974,6 +999,7 @@ func (f *Form[T]) ApplyRPCError(err error) {
 			continue
 		}
 		fs := f.ensureFieldLocked(name)
+		fs.syncErr = msg
 		targets[fs] = msg
 	}
 	f.mu.Unlock()
