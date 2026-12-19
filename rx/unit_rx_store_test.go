@@ -14,8 +14,30 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
+// unitGuardCompiledOutInProduction reports whether the dev-only guard that
+// reports code is compiled out under -tags production. Other codes (for
+// example FW-RX-NO-OWNER from MustUse) still panic in production builds.
+func unitGuardCompiledOutInProduction(code errcode.Code) bool {
+	switch code {
+	case errcode.RXStaleTrack, errcode.RXMemoWrite, errcode.RXDupKey:
+		return true
+	}
+	return false
+}
+
 func assertUnitErrCode(t *testing.T, fn func(), want errcode.Code) {
 	t.Helper()
+	if isProductionBuild && unitGuardCompiledOutInProduction(want) {
+		// Production builds compile this dev guard out: the call must complete
+		// without panicking (see validateTrack, checkMemoWrite, RXDupKey sites).
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("panic %v in production build, want the %s guard compiled out", r, want)
+			}
+		}()
+		fn()
+		return
+	}
 	defer func() {
 		r := recover()
 		if r == nil {

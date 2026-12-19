@@ -27,10 +27,17 @@ func TestCoverReconcileFastPathsAndSubscribers(t *testing.T) {
 
 	// Fast path B: empty -> populated, plus duplicate key panic in empty -> populated.
 	list := rx.NewKeyedList([]row{}, keyFn)
+	// The duplicate reconcile runs on a throwaway list so that production, which
+	// dedupes instead of panicking, leaves list empty as the dev build does.
+	dupTarget := rx.NewKeyedList([]row{}, keyFn)
 	code, ok, raw := coverRecoverErrCode(func() {
-		rx.ReconcileEqual(ctx, list, []row{{id: 1, val: "a"}, {id: 1, val: "b"}}, eqFn)
+		rx.ReconcileEqual(ctx, dupTarget, []row{{id: 1, val: "a"}, {id: 1, val: "b"}}, eqFn)
 	})
-	if !ok || code != errcode.RXDupKey {
+	if isProductionBuild {
+		if ok || raw != nil {
+			t.Fatalf("empty->populated dup key panic = (%v, %v, %v) in production build, want no panic", raw, ok, code)
+		}
+	} else if !ok || code != errcode.RXDupKey {
 		t.Fatalf("empty->populated dup key panic = (%v, %v, %v), want %s", raw, ok, code, errcode.RXDupKey)
 	}
 	popStats := rx.ReconcileEqual(ctx, list, []row{{id: 1, val: "a"}, {id: 2, val: "b"}, {id: 3, val: "c"}}, eqFn)
@@ -59,11 +66,21 @@ func TestCoverReconcileFastPathsAndSubscribers(t *testing.T) {
 	code, ok, raw = coverRecoverErrCode(func() {
 		rx.ReconcileEqual(ctx, list, []row{{id: 3, val: "c"}, {id: 3, val: "dup"}, {id: 1, val: "a2"}}, eqFn)
 	})
-	if !ok || code != errcode.RXDupKey {
-		t.Fatalf("perm dup key panic = (%v, %v, %v), want %s", raw, ok, code, errcode.RXDupKey)
-	}
-	if got := list.PeekLen(); got != 3 {
-		t.Fatalf("list len after dup panic = %d, want 3", got)
+	if isProductionBuild {
+		// Production dedupes: the reconcile keeps keys {3, 1} and drops key 2.
+		if ok || raw != nil {
+			t.Fatalf("perm dup key panic = (%v, %v, %v) in production build, want no panic", raw, ok, code)
+		}
+		if got := list.PeekLen(); got != 2 {
+			t.Fatalf("list len after production dedupe = %d, want 2", got)
+		}
+	} else {
+		if !ok || code != errcode.RXDupKey {
+			t.Fatalf("perm dup key panic = (%v, %v, %v), want %s", raw, ok, code, errcode.RXDupKey)
+		}
+		if got := list.PeekLen(); got != 3 {
+			t.Fatalf("list len after dup panic = %d, want 3", got)
+		}
 	}
 
 	// Update with zero subscribers on row 3.
@@ -268,6 +285,16 @@ func TestCoverReconcileGeneralDupKeyCompReuseAndContextGuards(t *testing.T) {
 		code, ok, raw := coverRecoverErrCode(func() {
 			rx.ReconcileEqual(ctx, list, []item{{id: 1, val: "a"}, {id: 3, val: "c"}, {id: 3, val: "dup"}}, eqFn)
 		})
+		if isProductionBuild {
+			// Production dedupes and applies the reconcile: keys {1, 3} remain.
+			if ok || raw != nil {
+				t.Fatalf("general dup key panic = (%v, %v, %v) in production build, want no panic", raw, ok, code)
+			}
+			if got := list.PeekLen(); got != 2 {
+				t.Fatalf("list len after production dedupe = %d, want 2", got)
+			}
+			return
+		}
 		if !ok || code != errcode.RXDupKey {
 			t.Fatalf("general dup key panic = (%v, %v, %v), want %s", raw, ok, code, errcode.RXDupKey)
 		}

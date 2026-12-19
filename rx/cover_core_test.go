@@ -57,7 +57,9 @@ func TestCoverNilAndStaleTrackReads(t *testing.T) {
 	assertRead := func(t *testing.T, wantPanic bool, label string, fn func()) {
 		t.Helper()
 		code, ok, raw := coverRecoverErrCode(fn)
-		if wantPanic {
+		// Production builds compile the stale-track guard out: the read must
+		// complete (the value checks in fn still run) without panicking.
+		if wantPanic && !isProductionBuild {
 			if !ok || code != errcode.RXStaleTrack {
 				t.Fatalf("%s panic = (%v, %v, %v), want code %s", label, raw, ok, code, errcode.RXStaleTrack)
 			}
@@ -301,6 +303,13 @@ func TestCoverKeyedListDuplicateKeysAndEdgeOps(t *testing.T) {
 				code, ok, raw := coverRecoverErrCode(func() {
 					tc.op(list)
 				})
+				if isProductionBuild {
+					// Production dedupes instead of panicking (spec.md: duplicate keys dedupe in prod).
+					if ok || raw != nil {
+						t.Fatalf("panic = (%v, %v, %v) in production build, want no panic", raw, ok, code)
+					}
+					return
+				}
 				if !ok || code != errcode.RXDupKey {
 					t.Fatalf("panic = (%v, %v, %v), want code %s", raw, ok, code, errcode.RXDupKey)
 				}

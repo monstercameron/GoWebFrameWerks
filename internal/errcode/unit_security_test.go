@@ -63,8 +63,12 @@ func TestUnitSecurityFWCodeAndZeroValue(t *testing.T) {
 		if !ok {
 			t.Fatalf("Lookup(%q) = false, want true", RXNoOwner)
 		}
-		if err.Hint != spec.Remediation {
-			t.Errorf("Hint = %q, want %q", err.Hint, spec.Remediation)
+		wantHint := spec.Remediation
+		if errcodeCatalogStripped {
+			wantHint = "" // js/wasm production omits the remediation catalog
+		}
+		if err.Hint != wantHint {
+			t.Errorf("Hint = %q, want %q", err.Hint, wantHint)
 		}
 	})
 }

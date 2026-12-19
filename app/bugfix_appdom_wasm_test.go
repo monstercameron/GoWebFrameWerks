@@ -361,6 +361,14 @@ func TestBugfixAppDOMHotSwapSurvivesTeardown(t *testing.T) {
 	owner.OnCleanup(func() { cleanups++ })
 	installHotSwap(rt, owner, m.rootEl.jsVal)
 	hs := js.Global().Get("window").Get("__FW_HOTSWAP__")
+	if !hotswapHookInstalled {
+		// Production builds never expose the hot-swap hook, so installHotSwap
+		// must leave the window untouched.
+		if !jsNil(hs) {
+			t.Fatalf("__FW_HOTSWAP__ installed in production build")
+		}
+		return
+	}
 	if jsNil(hs) {
 		t.Fatalf("__FW_HOTSWAP__ not installed")
 	}

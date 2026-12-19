@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.19] - 2026-12-19
+
+### Fixed
+- **Test-only (GitHub #23):** seven commits make tests that failed under `-tags production` or `-tags fwdev` select the right expectations per build, using new `tagaware_*_test.go` files with matching build constraints in `app`, `css`, `internal/errcode`, `rx`, `testkit/conformance` and `tests/integration/lists`, and adjusting existing tests in `app` and `h`. No product code changed.
+- **Verification:** the default, `-tags production` and `-tags fwdev` runs pass across the touched packages.
+
 ## [1.5.18] - 2026-12-19
 
 ### Fixed

@@ -117,6 +117,14 @@ func TestXSSSinksClosedByConstruction(t *testing.T) {
 			"base", "meta", "applet", "frame", "frameset",
 			"div><script>", "div onclick=alert(1)", "",
 		}
+		blockedAttrs := []string{
+			"onclick", "onerror", "onload", "OnMouseOver", "style", "STYLE",
+			"srcdoc", "SRCDOC", `id="x" onclick="1"`, "a>b",
+		}
+		if !xssBlockedSinksPanic {
+			assertBlockedSinksDroppedInProduction(t, blockedTags, blockedAttrs, []string{`x" onclick="1`, `a>b`, ""})
+			return
+		}
 		for _, tag := range blockedTags {
 			panicked := callPanics(func() {
 				_ = h.Elem(tag, h.T("x"))
@@ -124,11 +132,6 @@ func TestXSSSinksClosedByConstruction(t *testing.T) {
 			if !panicked {
 				t.Errorf("h.Elem(%q) did not panic in dev build", tag)
 			}
-		}
-
-		blockedAttrs := []string{
-			"onclick", "onerror", "onload", "OnMouseOver", "style", "STYLE",
-			"srcdoc", "SRCDOC", `id="x" onclick="1"`, "a>b",
 		}
 		for _, attr := range blockedAttrs {
 			panicked := callPanics(func() {
@@ -369,6 +372,46 @@ func callPanics(fn func()) (panicked bool) {
 	}()
 	fn()
 	return false
+}
+
+// assertBlockedSinksDroppedInProduction asserts the production contract for
+// blocked sinks: the constructor neither panics nor emits the sink (h.None for
+// tags, nil for attributes and data/aria keys).
+func assertBlockedSinksDroppedInProduction(t *testing.T, tags, attrs, keys []string) {
+	t.Helper()
+	for _, tag := range tags {
+		var got h.Node
+		if callPanics(func() { got = h.Elem(tag, h.T("x")) }) {
+			t.Errorf("h.Elem(%q) panicked in production build, want dropped", tag)
+			continue
+		}
+		if got != h.None() {
+			t.Errorf("h.Elem(%q) = %#v, want h.None() in production", tag, got)
+		}
+	}
+	for _, attr := range attrs {
+		var got h.Item
+		if callPanics(func() { got = h.Attr(attr, "alert(1)") }) {
+			t.Errorf("h.Attr(%q) panicked in production build, want dropped", attr)
+			continue
+		}
+		if got != nil {
+			t.Errorf("h.Attr(%q) = %#v, want nil in production", attr, got)
+		}
+	}
+	for _, key := range keys {
+		var dataItem, ariaItem h.Item
+		if callPanics(func() {
+			dataItem = h.Data(key, "v")
+			ariaItem = h.Aria(key, "v")
+		}) {
+			t.Errorf("h.Data/h.Aria(%q) panicked in production build, want dropped", key)
+			continue
+		}
+		if dataItem != nil || ariaItem != nil {
+			t.Errorf("h.Data(%q) = %#v, h.Aria(%q) = %#v, want nil in production", key, dataItem, key, ariaItem)
+		}
+	}
 }
 
 func assertScriptContextClosed(t *testing.T, sink, payload, out string) {

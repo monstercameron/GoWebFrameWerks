@@ -468,7 +468,7 @@ func TestWave2AllocCeilings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run := tc.fn(t)
 			got := testing.AllocsPerRun(tc.runs, run)
-			want := tc.want()
+			want := tc.want() + allocFwdevExtra(tc.name)
 			t.Logf("measured allocs/op = %.1f (want %.1f, prod=%v)", got, want, isProductionBuild)
 			// Ceiling, not equality: Go 1.25.0 (the go.mod floor) measures fewer allocations
 			// than the Go 1.27.3 calibration for some cases (see want comments).

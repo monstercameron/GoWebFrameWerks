@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.19 — Tests Select Expectations Per Build Tag (GitHub #23) (`2026-12-19`)
+
+- **Test-only (GitHub #23):** seven commits make tests that failed under `-tags production` or `-tags fwdev` select the right expectations per build, using new `tagaware_*_test.go` files with matching build constraints in `app`, `css`, `internal/errcode`, `rx`, `testkit/conformance` and `tests/integration/lists`, and adjusting existing tests in `app` and `h`. No product code changed.
+- **Verification:** the default, `-tags production` and `-tags fwdev` runs pass across the touched packages.
+
+---
+
 ## v1.5.18 — Shadow-Root Delegated Events and Chunked-Hydration Ready Flag (GitHub #25 CL-10, CL-06) (`2026-12-19`)
 
 - **CL-10 (`app/events_wasm.go`, `app/island_wasm.go`):** events inside an open shadow root now reach delegated handlers.

@@ -458,6 +458,14 @@ func TestWasmHTMLBuilderSecurityParity(t *testing.T) {
 	}
 	for _, tc := range blockedCases {
 		t.Run(tc.name, func(t *testing.T) {
+			if isProduction {
+				// Production builds drop blocked attributes silently instead of
+				// panicking (see rejectBlockedAttr), so assert the drop.
+				if got := Attr(tc.attr, "alert(1)"); got != nil {
+					t.Fatalf("Attr(%q) = %#v, want nil (dropped) in production", tc.attr, got)
+				}
+				return
+			}
 			defer func() {
 				r := recover()
 				if r == nil {

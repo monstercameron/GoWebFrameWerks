@@ -120,11 +120,17 @@ func TestErrorMethodsAndCodeOf(t *testing.T) {
 		err := New(SecUnsafeURL, "", nil)
 		spec, _ := Lookup(SecUnsafeURL)
 		want := "[FW-SEC-UNSAFE-URL] " + spec.Headline
+		wantHint := spec.Remediation
+		if errcodeCatalogStripped {
+			// js/wasm production: New keeps the empty message and no hint.
+			want = "[FW-SEC-UNSAFE-URL]"
+			wantHint = ""
+		}
 		if got := err.Error(); got != want {
 			t.Errorf("Error() = %q, want %q", got, want)
 		}
-		if err.Hint != spec.Remediation {
-			t.Errorf("Hint = %q, want %q", err.Hint, spec.Remediation)
+		if err.Hint != wantHint {
+			t.Errorf("Hint = %q, want %q", err.Hint, wantHint)
 		}
 	})
 

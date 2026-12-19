@@ -798,8 +798,8 @@ func TestWasmMountSetsReadyOnceAfterFirstEffectFlush(t *testing.T) {
 	if !readyDuringOnMount {
 		t.Fatal("window.__FW_WASM_READY__ was not true when WithOnMount ran (OnMountReplayBootEvents would race)")
 	}
-	if !hotswapDuringOnMount {
-		t.Fatal("window.__FW_HOTSWAP__ was not installed when WithOnMount ran")
+	if hotswapDuringOnMount != hotswapHookInstalled {
+		t.Fatalf("window.__FW_HOTSWAP__ installed when WithOnMount ran = %v, want %v", hotswapDuringOnMount, hotswapHookInstalled)
 	}
 	if got := env.readyTrueCount(); got != 1 {
 		t.Fatalf("ready true write count = %d, want 1", got)
@@ -811,8 +811,8 @@ func TestWasmMountSetsReadyOnceAfterFirstEffectFlush(t *testing.T) {
 	if !readyAtEv {
 		t.Fatal("window.__FW_WASM_READY__ was not true when fw:ready fired")
 	}
-	if !hotswapAtEv {
-		t.Fatal("window.__FW_HOTSWAP__ was not set when fw:ready fired")
+	if hotswapAtEv != hotswapHookInstalled {
+		t.Fatalf("window.__FW_HOTSWAP__ set when fw:ready fired = %v, want %v", hotswapAtEv, hotswapHookInstalled)
 	}
 
 	cancel()
