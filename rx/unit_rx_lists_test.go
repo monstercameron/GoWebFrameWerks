@@ -1170,6 +1170,14 @@ func TestThrottlerEdgesAndSynctest(t *testing.T) {
 		}
 	})
 
+	advanceSynctest := func(t *testing.T, d time.Duration) {
+		t.Helper()
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		<-timer.C
+		synctest.Wait()
+	}
+
 	t.Run("deterministic leading trailing cancel and ctx cancel via synctest", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -1187,23 +1195,19 @@ func TestThrottlerEdgesAndSynctest(t *testing.T) {
 			}
 			th.Trigger()
 			th.Trigger()
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
+			advanceSynctest(t, 50*time.Millisecond)
 			if got := count.Load(); got != 1 {
 				t.Fatalf("mid-cooldown count got %d, want 1", got)
 			}
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
+			advanceSynctest(t, 50*time.Millisecond)
 			if got := count.Load(); got != 2 {
 				t.Fatalf("trailing count got %d, want 2", got)
 			}
 
 			// Trigger during post-trailing cooldown schedules another trailing edge.
-			time.Sleep(20 * time.Millisecond)
-			synctest.Wait()
+			advanceSynctest(t, 20*time.Millisecond)
 			th.Trigger()
-			time.Sleep(80 * time.Millisecond)
-			synctest.Wait()
+			advanceSynctest(t, 80*time.Millisecond)
 			if got := count.Load(); got != 3 {
 				t.Fatalf("second trailing count got %d, want 3", got)
 			}
@@ -1212,8 +1216,7 @@ func TestThrottlerEdgesAndSynctest(t *testing.T) {
 			th.Trigger()
 			th.Cancel()
 			th.Cancel()
-			time.Sleep(200 * time.Millisecond)
-			synctest.Wait()
+			advanceSynctest(t, 200*time.Millisecond)
 			if got := count.Load(); got != 3 {
 				t.Fatalf("post-Cancel count got %d, want 3", got)
 			}
@@ -1222,8 +1225,7 @@ func TestThrottlerEdgesAndSynctest(t *testing.T) {
 			th.Trigger() // leading -> 4
 			th.Trigger() // schedules trailing
 			cancel()
-			time.Sleep(200 * time.Millisecond)
-			synctest.Wait()
+			advanceSynctest(t, 200*time.Millisecond)
 			th.Trigger()
 			if got := count.Load(); got != 4 {
 				t.Fatalf("post-ctx-cancel count got %d, want 4", got)
@@ -1243,8 +1245,7 @@ func TestThrottlerEdgesAndSynctest(t *testing.T) {
 			th.Trigger() // schedules trailing
 			root.Dispose()
 			root.Dispose()
-			time.Sleep(200 * time.Millisecond)
-			synctest.Wait()
+			advanceSynctest(t, 200*time.Millisecond)
 			th.Trigger()
 			if got := count.Load(); got != 1 {
 				t.Fatalf("post-dispose count got %d, want 1", got)

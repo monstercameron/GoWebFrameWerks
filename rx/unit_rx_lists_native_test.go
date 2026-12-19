@@ -122,7 +122,7 @@ func TestThrottlerConcurrentTriggerCancelAndDisposeNoLeak(t *testing.T) {
 	th.Trigger()
 
 	assertNoGoroutineLeak(t, base)
-	if fires.Load() < 0 {
-		t.Fatalf("impossible negative fire count: %d", fires.Load())
+	if got := fires.Load(); got < 1 {
+		t.Fatalf("fire count got %d, want >= 1", got)
 	}
 }
