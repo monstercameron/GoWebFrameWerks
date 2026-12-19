@@ -4,6 +4,21 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.5.5 — testkit Behaves Like the Real Client (GitHub #22) - Test-Harness Behaviour Changes (`2026-12-18`)
+
+- **BEHAVIOUR CHANGE (test harness):** an application test that clicks a submit button with invalid input and expects its submit handler to run will now see the browser behaviour (the handler does not run); debounced or throttled handlers now need the fake clock advanced; a handler panic under an `ErrorBoundary` now renders the fallback instead of failing the test. No test in this repository needed its expectations changed, and all 86 packages pass.
+- **H-14 (`testkit/dom.go`):** `TestDOM.HTML()` entity-escaped `<script>`/`<style>` text that SSR emits raw; it now serialises raw-text elements as SSR does (matching `app/ssr.go` `writeSafeRAWTEXT`).
+- **H-05 (`testkit/event_handler.go`):** an event-handler panic escaped the test instead of reaching `h.ErrorBoundary` as on the client (matching `app/events_wasm.go` `execUserHandler`); an unhandled panic is still re-raised to the test.
+- **H-04 (`testkit/mocks.go`):** `h.Debounce` / `h.Throttle` event options were ignored; they now run on the `FakeClock` (`Advance` and `StepFrames` fire them in deadline order; no real timers).
+- **H-11 (`testkit/dom.go`):** `h.Portal` only understood `#id` targets; simple selectors and `body` now work, and a missing target falls back to the root with a log line. Not supported: descendant and child combinators.
+- **APP-07 (`testkit/form_submit.go`, `testkit/input_activation.go`):** clicking a submit button now behaves like a browser: activation through a child of the button, `form=`, `input type=submit`, and constraint validation (required, pattern, email, url, number min/max, minlength/maxlength, novalidate, formnovalidate, disabled, readonly), with `invalid` fired on each invalid control.
+- **APP-08 (`testkit/user.go`, `testkit/input_activation.go`):** checkbox and radio state is set before the handler runs and the click carries `Checked`, radio groups uncheck siblings, a label click activates its control, typing no longer mirrors into the `value` attribute, `Clear` respects readonly, `Press` focuses and ignores disabled controls, and a disabled fieldset blocks clicks.
+- **APP-06, goroutine half only (`testkit/env.go`):** `Env.AssertNoLeaks` now logs when the goroutine check could not run instead of skipping silently.
+- **Deliberately unchanged, open on issue #22:** `TestEl.Submit()` does NOT validate (making it follow `requestSubmit` broke two `bench/` tests that submit invalid input on purpose; owner decision pending); the owner-leak half of APP-06 needs a new exported API (proposed `(*rx.Runtime).LiveOwnerCount() int`, a MINOR change; owner decision pending); a handler of an owner disposed mid-dispatch still runs (the client skips it); radio siblings' bound writes are not modelled.
+- **Evidence (owner's runs):** ten of the new tests fail on the v1.5.4 testkit code (one by an escaping panic); testkit x15; consumers (validate, h, app, a11y, examples) x3; testkit coverage 80.5% on Go 1.25.0 and 80.7% on Go 1.27.3 (from 79.8% / 80.1%); client size unchanged (testkit is native-only).
+
+---
+
 ## v1.5.4 — Client DOM Fixes: Multi-Node Keyed For Rows, Hydration Row Pairing, UTF-8 Bridge Offsets, Partial Bridge, pre/textarea Leading LF (GitHub #25) (`2026-12-18`)
 
 - **CL-01 (high, `app/dom_fast_wasm.go`, `app/app_wasm.go`):** a keyed `h.For` row that is not a single element (a Fragment, `h.If`, nested `h.For`, anything spanning several sibling nodes) was moved by its end marker only: a row inserted before an existing one lost its conditional content, and on reorder the content stayed under the wrong row (before the fix: `[row c row a detail a]`, want `[row c detail c row a detail a]`). Such rows now carry a start mark and their whole DOM range moves and is removed as a unit; single-element rows take the old path with no extra DOM calls.

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.5.4",
+  "currentVersion": "1.5.5",
   "versions": [
     {
       "version": "1.0.0",
@@ -1418,6 +1418,16 @@
       "version": "1.5.4",
       "date": "2026-12-18",
       "summary": "app: multi-node keyed h.For rows move and are removed as a unit on the client and when hydrated; the hydration scanner no longer mispairs rows containing conditionals; bridge text offsets match the JS decoder for invalid UTF-8; a partial window.__FW_DOM__ falls back to syscall/js; the leading LF of pre/listing/textarea text is kept. No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.5.5",
+      "date": "2026-12-18",
+      "summary": "testkit: the headless harness now matches the real client for raw-text HTML, handler panics, debounce/throttle, portals, submit-button activation with constraint validation, and checkbox/radio/label/input semantics. BEHAVIOUR CHANGE in the test harness. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

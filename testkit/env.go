@@ -292,14 +292,19 @@ func (e *Env) AssertNoLeaks() {
 		e.t.Fatalf("testkit: leaked %d active frame scheduler subscriber(s)", leakedFrames)
 	}
 
-	if prof := pprof.Lookup("goroutineleak"); prof != nil {
-		var buf bytes.Buffer
-		// WriteTo triggers runtime_goroutineLeakGC(); prof.Count() alone does not.
-		// debug=1 writes only leaked goroutine stacks (debug=2 dumps all goroutines).
-		if err := prof.WriteTo(&buf, 1); err == nil {
-			if count := parseGoroutineLeakTotal(buf.Bytes()); count > 0 {
-				e.t.Fatalf("testkit: detected %d leaked goroutine(s):\n%s", count, buf.String())
-			}
+	prof := pprof.Lookup("goroutineleak")
+	if prof == nil {
+		// The profile arrived in Go 1.27; on older toolchains (the go 1.25.0
+		// floor) goroutine leaks cannot be checked, so say so instead of passing.
+		e.t.Logf("testkit: goroutine leak check skipped: the goroutineleak profile is unavailable in %s; only frame subscribers were checked", runtime.Version())
+		return
+	}
+	var buf bytes.Buffer
+	// WriteTo triggers runtime_goroutineLeakGC(); prof.Count() alone does not.
+	// debug=1 writes only leaked goroutine stacks (debug=2 dumps all goroutines).
+	if err := prof.WriteTo(&buf, 1); err == nil {
+		if count := parseGoroutineLeakTotal(buf.Bytes()); count > 0 {
+			e.t.Fatalf("testkit: detected %d leaked goroutine(s):\n%s", count, buf.String())
 		}
 	}
 }

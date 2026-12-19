@@ -946,15 +946,8 @@ func (d *TestDOM) mountNode(ctx context.Context, parent *domNode, node h.Node) {
 		if n == nil {
 			return
 		}
-		var target *domNode
-		if n.TargetSelector != "" {
-			id := strings.TrimPrefix(n.TargetSelector, "#")
-			target = d.findByIDFrom(parent, id)
-		}
-		if target == nil {
-			target = newAnchorNode()
-			d.appendChild(parent, target)
-		}
+		target := d.portalTarget(parent, n.TargetSelector)
+		d.appendChild(parent, newAnchorNode())
 		if n.Child != nil {
 			stage := newAnchorNode()
 			d.mountNode(ctx, stage, n.Child(ctx))
@@ -1430,7 +1423,7 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 
 		case view.EventHandler:
 			ev := strings.ToLower(it.Event)
-			node.events[ev] = append(node.events[ev], it)
+			node.events[ev] = append(node.events[ev], d.bindEventHandler(ctx, it))
 
 		case view.RefBinding:
 			refs = append(refs, it)
@@ -1505,6 +1498,50 @@ func (d *TestDOM) mountElement(ctx context.Context, parent *domNode, el *view.El
 
 func (d *TestDOM) findByID(id string) *domNode {
 	return d.findByIDFrom(nil, id)
+}
+
+// portalTarget resolves an h.Portal selector the way the client does
+// (app/dom_fast_wasm.go mountPortal): the first element matching the selector,
+// searched in the mounted tree and then the tree parent belongs to. "body" and
+// a missing target fall back to the root, the testkit stand-in for body.
+func (d *TestDOM) portalTarget(parent *domNode, selector string) *domNode {
+	if selector == "" || selector == "body" {
+		return d.root
+	}
+	if found := d.findSelectorFrom(parent, selector); found != nil {
+		return found
+	}
+	d.t.Logf("testkit: h.Portal target %q not found; rendering into body", selector)
+	return d.root
+}
+
+// findSelectorFrom returns the first element matching selector, searching d's
+// tree and then the tree that parent belongs to, like findByIDFrom.
+func (d *TestDOM) findSelectorFrom(parent *domNode, selector string) *domNode {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if found := findSelectorNode(d.root, selector); found != nil {
+		return found
+	}
+	if parent == nil {
+		return nil
+	}
+	root := parent
+	for root.parent != nil {
+		root = root.parent
+	}
+	if root == d.root {
+		return nil
+	}
+	return findSelectorNode(root, selector)
+}
+
+// findSelectorNode returns the first element in document order under root
+// matching a CSS selector understood by matchSelectorOrRole.
+func findSelectorNode(root *domNode, selector string) *domNode {
+	return findNodeDFS(root, func(n *domNode) bool {
+		return n.kind == kindElement && matchSelectorOrRole(n, selector)
+	})
 }
 
 func (d *TestDOM) findByIDFrom(parent *domNode, id string) *domNode {
@@ -1593,12 +1630,19 @@ func isVoidHTMLTag(tag string) bool {
 	}
 }
 
-func writeNodeHTML(n *domNode, b *strings.Builder) {
+// writeNodeHTMLRaw serialises n. Text under script and style is written raw,
+// like app/ssr.go writeSafeRAWTEXT, so HTML() matches the server bytes; rawTag
+// is the enclosing RAWTEXT element tag ("script" or "style"), or "" outside one.
+func writeNodeHTMLRaw(n *domNode, b *strings.Builder, rawTag string) {
 	if n == nil {
 		return
 	}
 	switch n.kind {
 	case kindText:
+		if rawTag != "" {
+			writeRawTextBody(b, n.text, rawTag)
+			return
+		}
 		b.WriteString(html.EscapeString(n.text))
 	case kindComment:
 		b.WriteString("<!--")
@@ -1606,7 +1650,7 @@ func writeNodeHTML(n *domNode, b *strings.Builder) {
 		b.WriteString("-->")
 	case kindRoot, kindAnchor:
 		for _, c := range n.children {
-			writeNodeHTML(c, b)
+			writeNodeHTMLRaw(c, b, rawTag)
 		}
 	case kindElement:
 		b.WriteByte('<')
@@ -1647,8 +1691,12 @@ func writeNodeHTML(n *domNode, b *strings.Builder) {
 		if isVoidHTMLTag(n.tag) {
 			return
 		}
+		childRaw := ""
+		if n.tag == "script" || n.tag == "style" {
+			childRaw = n.tag
+		}
 		for _, c := range n.children {
-			writeNodeHTML(c, b)
+			writeNodeHTMLRaw(c, b, childRaw)
 		}
 		if n.tag == "textarea" && n.hasValue && len(n.children) == 0 {
 			b.WriteString(html.EscapeString(n.value))
@@ -1659,6 +1707,21 @@ func writeNodeHTML(n *domNode, b *strings.Builder) {
 	}
 }
 
+// writeRawTextBody writes script/style text without entity escaping, turning a
+// "</tag" breakout into "<\/tag" exactly as app/ssr.go writeSafeRAWTEXT does.
+func writeRawTextBody(b *strings.Builder, s, tag string) {
+	start := 0
+	for i := 0; i+2+len(tag) <= len(s); i++ {
+		if s[i] == '<' && s[i+1] == '/' && strings.EqualFold(s[i+2:i+2+len(tag)], tag) {
+			b.WriteString(s[start : i+1])
+			b.WriteByte('\\')
+			start = i + 1
+			i += 1 + len(tag)
+		}
+	}
+	b.WriteString(s[start:])
+}
+
 // HTML returns the serialized inner HTML of the mounted headless DOM.
 func (d *TestDOM) HTML() string {
 	if d == nil {
@@ -1667,7 +1730,7 @@ func (d *TestDOM) HTML() string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	var b strings.Builder
-	writeNodeHTML(d.root, &b)
+	writeNodeHTMLRaw(d.root, &b, "")
 	return b.String()
 }
 
@@ -2218,58 +2281,71 @@ func (e *TestEl) DispatchEvent(name string, data view.EventData) bool {
 	return prevented
 }
 
-// Click dispatches a click event on the element (toggling checkboxes or
-// submitting enclosing forms when appropriate) and flushes reactive updates.
+// Click dispatches a click event on the element and flushes reactive updates.
+// It follows the browser's activation behaviour: a checkbox or radio changes
+// state before the handlers run (reverted if the click is prevented), a click
+// inside an enabled <label> activates its control, and a click that activates a
+// submit button submits the owning form when validation passes.
 func (e *TestEl) Click() {
 	e.t.Helper()
 	e.mustExist("Click")
 
 	e.dom.mu.RLock()
-	tag := e.node.tag
-	typ := strings.ToLower(e.node.attrs["type"])
-	disabled := e.node.bools["disabled"]
-	checked := e.node.checked
+	kind := checkableKind(e.node)
+	disabled := disabledLocked(e.node)
 	chkBind := e.node.bindChk
-	var formNode *domNode
-	if tag == "button" && (typ == "" || typ == "submit") {
-		for p := e.node.parent; p != nil; p = p.parent {
-			if p.kind == kindElement && p.tag == "form" {
-				formNode = p
-				break
-			}
-		}
+	submitter := submitButtonOf(e.node)
+	var form, labelCtrl *domNode
+	if submitter != nil && !disabledLocked(submitter) {
+		form = e.dom.ownerFormLocked(submitter)
 	}
+	labelCtrl = e.dom.labelTargetLocked(e.node)
 	e.dom.mu.RUnlock()
 
 	if disabled {
 		return
 	}
 
-	prevented := e.dispatchEvent("click", view.EventData{
-		Type:   "click",
-		Button: h.MouseButtonPrimary,
-		Detail: 1,
-	})
-
-	if tag == "input" && typ == "checkbox" && !prevented {
-		next := !checked
+	var (
+		restore func()
+		changed bool
+	)
+	if kind != "" {
 		e.dom.mu.Lock()
-		e.node.checked = next
-		if next {
-			e.node.bools["checked"] = true
-		} else {
-			delete(e.node.bools, "checked")
-		}
+		restore, changed = e.dom.preActivateLocked(e.node, kind)
 		e.dom.mu.Unlock()
-		if chkBind != nil && chkBind.Write != nil {
-			chkBind.Write(next)
-		}
-		e.dispatchEvent("change", view.EventData{Checked: next})
+	}
+	var checkedNow bool
+	if kind != "" {
+		e.dom.mu.RLock()
+		checkedNow = isCheckedLocked(e.node)
+		e.dom.mu.RUnlock()
 	}
 
-	if formNode != nil && !prevented {
-		formEl := &TestEl{t: e.t, dom: e.dom, node: formNode, desc: "form"}
-		formEl.dispatchEvent("submit", view.EventData{})
+	prevented := e.dispatchEvent("click", view.EventData{
+		Type:    "click",
+		Button:  h.MouseButtonPrimary,
+		Detail:  1,
+		Checked: checkedNow,
+	})
+
+	if kind != "" {
+		if prevented {
+			restore()
+		} else if changed {
+			if chkBind != nil && chkBind.Write != nil {
+				chkBind.Write(checkedNow)
+			}
+			e.dispatchEvent("change", view.EventData{Checked: checkedNow})
+		}
+	}
+
+	if labelCtrl != nil && !prevented {
+		(&TestEl{t: e.t, dom: e.dom, node: labelCtrl, desc: "label control"}).Click()
+	}
+
+	if form != nil && !prevented {
+		e.dom.submitForm(form, submitter)
 	}
 
 	e.dom.Flush()
@@ -2514,18 +2590,20 @@ func (e *TestEl) Submit() {
 	e.t.Helper()
 	e.mustExist("Submit")
 
-	target := e
+	var form *domNode
 	e.dom.mu.RLock()
-	if e.node.tag != "form" {
-		for p := e.node.parent; p != nil; p = p.parent {
-			if p.kind == kindElement && p.tag == "form" {
-				target = &TestEl{t: e.t, dom: e.dom, node: p, desc: "form"}
-				break
-			}
+	for p := e.node; p != nil; p = p.parent {
+		if p.kind == kindElement && p.tag == "form" {
+			form = p
+			break
 		}
 	}
 	e.dom.mu.RUnlock()
 
+	target := e
+	if form != nil {
+		target = &TestEl{t: e.t, dom: e.dom, node: form, desc: "form"}
+	}
 	target.dispatchEvent("submit", view.EventData{})
 	e.dom.Flush()
 }
