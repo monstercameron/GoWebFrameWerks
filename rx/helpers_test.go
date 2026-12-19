@@ -3,10 +3,10 @@ package rx_test
 import (
 	"context"
 	"errors"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
@@ -370,214 +370,219 @@ func TestAfterCommitOrderingAndDisposal(t *testing.T) {
 
 func TestTimeoutHelper(t *testing.T) {
 	t.Run("fires once", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		defer owner.Dispose()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
 
-		var count atomic.Int32
+			var count atomic.Int32
+			done := make(chan struct{})
+			rx.Timeout(ctx, 15*time.Millisecond, func() {
+				count.Add(1)
+				close(done)
+			})
+
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatalf("Timeout did not fire")
+			}
+			if count.Load() != 1 {
+				t.Fatalf("count = %d, want 1", count.Load())
+			}
+		})
+	})
+
+	t.Run("cancelled by owner dispose and explicit cancel", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			var fired atomic.Int32
+			cancel := rx.Timeout(ctx, 30*time.Millisecond, func() { fired.Add(1) })
+			cancel()
+			cancel() // idempotent
+
+			rx.Timeout(ctx, 30*time.Millisecond, func() { fired.Add(1) })
+			owner.Dispose()
+
+			time.Sleep(60 * time.Millisecond)
+			if fired.Load() != 0 {
+				t.Fatalf("Timeout fired after cancel/dispose: %d", fired.Load())
+			}
+		})
+	})
+}
+
+func TestIntervalHelper(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+
+		var ticks atomic.Int32
 		done := make(chan struct{})
-		rx.Timeout(ctx, 15*time.Millisecond, func() {
-			count.Add(1)
-			close(done)
+		var once sync.Once
+		rx.Interval(ctx, 10*time.Millisecond, func() {
+			if ticks.Add(1) >= 3 {
+				once.Do(func() { close(done) })
+			}
 		})
 
 		select {
 		case <-done:
 		case <-time.After(time.Second):
-			t.Fatalf("Timeout did not fire")
+			t.Fatalf("Interval did not tick 3 times (got %d)", ticks.Load())
 		}
-		if count.Load() != 1 {
-			t.Fatalf("count = %d, want 1", count.Load())
-		}
-	})
 
-	t.Run("cancelled by owner dispose and explicit cancel", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		var fired atomic.Int32
-		cancel := rx.Timeout(ctx, 30*time.Millisecond, func() { fired.Add(1) })
-		cancel()
-		cancel() // idempotent
-
-		rx.Timeout(ctx, 30*time.Millisecond, func() { fired.Add(1) })
 		owner.Dispose()
-
-		time.Sleep(60 * time.Millisecond)
-		if fired.Load() != 0 {
-			t.Fatalf("Timeout fired after cancel/dispose: %d", fired.Load())
+		afterDispose := ticks.Load()
+		time.Sleep(50 * time.Millisecond)
+		if got := ticks.Load(); got > afterDispose+1 {
+			t.Fatalf("Interval kept ticking after dispose: before=%d after=%d", afterDispose, got)
 		}
+
+		// The bubble only returns once the Interval goroutine has exited.
+		synctest.Wait()
 	})
-}
-
-func TestIntervalHelper(t *testing.T) {
-	baseGoroutines := runtime.NumGoroutine()
-	ctx, owner := rx.NewRootContext(context.Background())
-
-	var ticks atomic.Int32
-	done := make(chan struct{})
-	var once sync.Once
-	rx.Interval(ctx, 10*time.Millisecond, func() {
-		if ticks.Add(1) >= 3 {
-			once.Do(func() { close(done) })
-		}
-	})
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatalf("Interval did not tick 3 times (got %d)", ticks.Load())
-	}
-
-	owner.Dispose()
-	afterDispose := ticks.Load()
-	time.Sleep(50 * time.Millisecond)
-	if got := ticks.Load(); got > afterDispose+1 {
-		t.Fatalf("Interval kept ticking after dispose: before=%d after=%d", afterDispose, got)
-	}
-
-	// Verify goroutine exits cleanly.
-	deadline := time.Now().Add(time.Second)
-	for runtime.NumGoroutine() > baseGoroutines+2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if cur := runtime.NumGoroutine(); cur > baseGoroutines+2 {
-		t.Fatalf("potential goroutine leak: base=%d cur=%d", baseGoroutines, cur)
-	}
 }
 
 func TestThrottlerAndThrottle(t *testing.T) {
 	t.Run("leading and trailing edge", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		defer owner.Dispose()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
 
-		var count atomic.Int32
-		trailingCh := make(chan struct{}, 4)
-		th := rx.NewThrottler(ctx, 40*time.Millisecond, func() {
-			n := count.Add(1)
-			if n >= 2 {
-				select {
-				case trailingCh <- struct{}{}:
-				default:
+			var count atomic.Int32
+			trailingCh := make(chan struct{}, 4)
+			th := rx.NewThrottler(ctx, 40*time.Millisecond, func() {
+				n := count.Add(1)
+				if n >= 2 {
+					select {
+					case trailingCh <- struct{}{}:
+					default:
+					}
 				}
+			})
+
+			// Leading edge fires immediately.
+			th.Trigger()
+			if got := count.Load(); got != 1 {
+				t.Fatalf("leading edge count = %d, want 1", got)
+			}
+
+			// Rapid calls during cooldown coalesce into one trailing call.
+			th.Trigger()
+			th.Trigger()
+			th.Trigger()
+			if got := count.Load(); got != 1 {
+				t.Fatalf("during cooldown count = %d, want 1", got)
+			}
+
+			select {
+			case <-trailingCh:
+			case <-time.After(time.Second):
+				t.Fatalf("trailing edge did not fire")
+			}
+			if got := count.Load(); got != 2 {
+				t.Fatalf("after trailing edge count = %d, want 2", got)
+			}
+
+			// Wait for post-trailing cooldown to expire, then verify next call is leading again.
+			// Use a generous margin for Windows 15.625ms OS timer granularity.
+			time.Sleep(150 * time.Millisecond)
+			if got := count.Load(); got != 2 {
+				t.Fatalf("unexpected extra invocation: count = %d, want 2", got)
+			}
+			th.Trigger()
+			if got := count.Load(); got != 3 {
+				t.Fatalf("post-cooldown leading edge count = %d, want 3", got)
 			}
 		})
-
-		// Leading edge fires immediately.
-		th.Trigger()
-		if got := count.Load(); got != 1 {
-			t.Fatalf("leading edge count = %d, want 1", got)
-		}
-
-		// Rapid calls during cooldown coalesce into one trailing call.
-		th.Trigger()
-		th.Trigger()
-		th.Trigger()
-		if got := count.Load(); got != 1 {
-			t.Fatalf("during cooldown count = %d, want 1", got)
-		}
-
-		select {
-		case <-trailingCh:
-		case <-time.After(time.Second):
-			t.Fatalf("trailing edge did not fire")
-		}
-		if got := count.Load(); got != 2 {
-			t.Fatalf("after trailing edge count = %d, want 2", got)
-		}
-
-		// Wait for post-trailing cooldown to expire, then verify next call is leading again.
-		// Use a generous margin for Windows 15.625ms OS timer granularity.
-		time.Sleep(150 * time.Millisecond)
-		if got := count.Load(); got != 2 {
-			t.Fatalf("unexpected extra invocation: count = %d, want 2", got)
-		}
-		th.Trigger()
-		if got := count.Load(); got != 3 {
-			t.Fatalf("post-cooldown leading edge count = %d, want 3", got)
-		}
 	})
 
 	t.Run("cancel and owner dispose", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		var count atomic.Int32
-		th := rx.NewThrottler(ctx, 40*time.Millisecond, func() {
-			count.Add(1)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			var count atomic.Int32
+			th := rx.NewThrottler(ctx, 40*time.Millisecond, func() {
+				count.Add(1)
+			})
+
+			th.Trigger() // leading -> 1
+			th.Trigger() // schedules trailing
+			th.Cancel()  // cancels trailing and clears cooldown
+			time.Sleep(100 * time.Millisecond)
+			if got := count.Load(); got != 1 {
+				t.Fatalf("cancelled trailing edge still fired: count = %d, want 1", got)
+			}
+
+			// Still usable after Cancel until Owner.Dispose.
+			th.Trigger() // leading -> 2
+			th.Trigger() // schedules trailing
+			owner.Dispose()
+			time.Sleep(60 * time.Millisecond)
+			if got := count.Load(); got != 2 {
+				t.Fatalf("trailing edge fired after Owner.Dispose: count = %d, want 2", got)
+			}
+			th.Trigger() // no-op after dispose
+			if got := count.Load(); got != 2 {
+				t.Fatalf("Trigger fired after Owner.Dispose: count = %d, want 2", got)
+			}
 		})
-
-		th.Trigger() // leading -> 1
-		th.Trigger() // schedules trailing
-		th.Cancel()  // cancels trailing and clears cooldown
-		time.Sleep(100 * time.Millisecond)
-		if got := count.Load(); got != 1 {
-			t.Fatalf("cancelled trailing edge still fired: count = %d, want 1", got)
-		}
-
-		// Still usable after Cancel until Owner.Dispose.
-		th.Trigger() // leading -> 2
-		th.Trigger() // schedules trailing
-		owner.Dispose()
-		time.Sleep(60 * time.Millisecond)
-		if got := count.Load(); got != 2 {
-			t.Fatalf("trailing edge fired after Owner.Dispose: count = %d, want 2", got)
-		}
-		th.Trigger() // no-op after dispose
-		if got := count.Load(); got != 2 {
-			t.Fatalf("Trigger fired after Owner.Dispose: count = %d, want 2", got)
-		}
 	})
 
 	t.Run("Throttle convenience wrapper", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		defer owner.Dispose()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
 
-		var count atomic.Int32
-		fn := rx.Throttle(ctx, 30*time.Millisecond, func() { count.Add(1) })
-		fn()
-		fn()
-		if got := count.Load(); got != 1 {
-			t.Fatalf("Throttle leading count = %d, want 1", got)
-		}
-		deadline := time.Now().Add(time.Second)
-		for count.Load() < 2 && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if got := count.Load(); got != 2 {
-			t.Fatalf("Throttle trailing count = %d, want 2", got)
-		}
+			var count atomic.Int32
+			fn := rx.Throttle(ctx, 30*time.Millisecond, func() { count.Add(1) })
+			fn()
+			fn()
+			if got := count.Load(); got != 1 {
+				t.Fatalf("Throttle leading count = %d, want 1", got)
+			}
+			time.Sleep(30 * time.Millisecond)
+			synctest.Wait()
+			if got := count.Load(); got != 2 {
+				t.Fatalf("Throttle trailing count = %d, want 2", got)
+			}
+		})
 	})
 }
 
 func TestDebounceHelper(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	var count atomic.Int32
-	done := make(chan struct{}, 4)
-	// Use generous spacing relative to Windows 15.625ms timer tick granularity
-	// so rapid trigger bursts deterministically coalesce into a single execution.
-	trigger := rx.Debounce(ctx, 120*time.Millisecond, func() {
-		count.Add(1)
-		done <- struct{}{}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		var count atomic.Int32
+		done := make(chan struct{}, 4)
+		// Use generous spacing relative to Windows 15.625ms timer tick granularity
+		// so rapid trigger bursts deterministically coalesce into a single execution.
+		trigger := rx.Debounce(ctx, 120*time.Millisecond, func() {
+			count.Add(1)
+			done <- struct{}{}
+		})
+
+		trigger()
+		time.Sleep(15 * time.Millisecond)
+		trigger()
+		time.Sleep(15 * time.Millisecond)
+		trigger()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("Debounce did not fire")
+		}
+		if got := count.Load(); got != 1 {
+			t.Fatalf("Debounce count = %d, want 1", got)
+		}
+
+		// Disposal cancels pending debounce.
+		trigger()
+		owner.Dispose()
+		time.Sleep(180 * time.Millisecond)
+		if got := count.Load(); got != 1 {
+			t.Fatalf("Debounce fired after Owner.Dispose: count = %d, want 1", got)
+		}
 	})
-
-	trigger()
-	time.Sleep(15 * time.Millisecond)
-	trigger()
-	time.Sleep(15 * time.Millisecond)
-	trigger()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("Debounce did not fire")
-	}
-	if got := count.Load(); got != 1 {
-		t.Fatalf("Debounce count = %d, want 1", got)
-	}
-
-	// Disposal cancels pending debounce.
-	trigger()
-	owner.Dispose()
-	time.Sleep(180 * time.Millisecond)
-	if got := count.Load(); got != 1 {
-		t.Fatalf("Debounce fired after Owner.Dispose: count = %d, want 1", got)
-	}
 }
 
 func TestAutoSaveStatusString(t *testing.T) {
@@ -600,214 +605,220 @@ func TestAutoSaveStatusString(t *testing.T) {
 }
 
 func TestAutoSaveLifecycle(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	doc := rx.New("initial")
-	var (
-		mu       sync.Mutex
-		saved    []string
-		onSavedV string
-		onSavedT time.Time
-		savedCh  = make(chan string, 4)
-	)
-	saveStarted := make(chan struct{}, 1)
-	releaseSave := make(chan struct{})
+		doc := rx.New("initial")
+		var (
+			mu       sync.Mutex
+			saved    []string
+			onSavedV string
+			onSavedT time.Time
+			savedCh  = make(chan string, 4)
+		)
+		saveStarted := make(chan struct{}, 1)
+		releaseSave := make(chan struct{})
 
-	ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, val string) error {
-		select {
-		case saveStarted <- struct{}{}:
-		default:
-		}
-		<-releaseSave
-		mu.Lock()
-		saved = append(saved, val)
-		mu.Unlock()
-		return nil
-	}, 25*time.Millisecond, rx.AutoSaveOptions[string]{
-		Equal: func(a, b string) bool { return a == b },
-		OnSaved: func(val string, at time.Time) {
+		ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, val string) error {
+			select {
+			case saveStarted <- struct{}{}:
+			default:
+			}
+			<-releaseSave
 			mu.Lock()
-			onSavedV = val
-			onSavedT = at
+			saved = append(saved, val)
 			mu.Unlock()
-			savedCh <- val
-		},
-	})
+			return nil
+		}, 25*time.Millisecond, rx.AutoSaveOptions[string]{
+			Equal: func(a, b string) bool { return a == b },
+			OnSaved: func(val string, at time.Time) {
+				mu.Lock()
+				onSavedV = val
+				onSavedT = at
+				mu.Unlock()
+				savedCh <- val
+			},
+		})
 
-	// Initial state must be Idle without triggering a save.
-	if ctrl.Status().Peek() != rx.AutoSaveIdle {
-		t.Fatalf("initial status = %v, want idle", ctrl.Status().Peek())
-	}
-	if ctrl.Dirty()(rx.Untracked()) {
-		t.Fatalf("initial Dirty = true, want false")
-	}
-
-	// Edit -> Unsaved + Dirty.
-	doc.Set("draft 1")
-	if ctrl.Status().Peek() != rx.AutoSaveUnsaved {
-		t.Fatalf("after edit status = %v, want unsaved", ctrl.Status().Peek())
-	}
-	if !ctrl.Dirty()(rx.Untracked()) {
-		t.Fatalf("after edit Dirty = false, want true")
-	}
-
-	// Coalesce another edit before debounce fires.
-	doc.Set("draft 2")
-
-	// Wait for debounce to trigger save -> Saving.
-	select {
-	case <-saveStarted:
-	case <-time.After(time.Second):
-		t.Fatalf("save did not start after debounce")
-	}
-	if ctrl.Status().Peek() != rx.AutoSaveSaving {
-		t.Fatalf("during save status = %v, want saving", ctrl.Status().Peek())
-	}
-
-	// Release save -> Saved.
-	close(releaseSave)
-	select {
-	case v := <-savedCh:
-		if v != "draft 2" {
-			t.Fatalf("OnSaved val = %q, want %q", v, "draft 2")
+		// Initial state must be Idle without triggering a save.
+		if ctrl.Status().Peek() != rx.AutoSaveIdle {
+			t.Fatalf("initial status = %v, want idle", ctrl.Status().Peek())
 		}
-	case <-time.After(time.Second):
-		t.Fatalf("OnSaved did not fire")
-	}
+		if ctrl.Dirty()(rx.Untracked()) {
+			t.Fatalf("initial Dirty = true, want false")
+		}
 
-	if ctrl.Status().Peek() != rx.AutoSaveSaved {
-		t.Fatalf("after save status = %v, want saved", ctrl.Status().Peek())
-	}
-	if ctrl.Dirty()(rx.Untracked()) {
-		t.Fatalf("after save Dirty = true, want false")
-	}
-	if ctrl.SavedAt().Peek().IsZero() {
-		t.Fatalf("SavedAt is zero after save")
-	}
-	if ctrl.Err().Peek() != nil {
-		t.Fatalf("Err = %v, want nil", ctrl.Err().Peek())
-	}
-	mu.Lock()
-	if len(saved) != 1 || saved[0] != "draft 2" || onSavedV != "draft 2" || onSavedT.IsZero() {
-		t.Fatalf("saved=%v onSavedV=%q onSavedT=%v", saved, onSavedV, onSavedT)
-	}
-	mu.Unlock()
+		// Edit -> Unsaved + Dirty.
+		doc.Set("draft 1")
+		if ctrl.Status().Peek() != rx.AutoSaveUnsaved {
+			t.Fatalf("after edit status = %v, want unsaved", ctrl.Status().Peek())
+		}
+		if !ctrl.Dirty()(rx.Untracked()) {
+			t.Fatalf("after edit Dirty = false, want true")
+		}
+
+		// Coalesce another edit before debounce fires.
+		doc.Set("draft 2")
+
+		// Wait for debounce to trigger save -> Saving.
+		select {
+		case <-saveStarted:
+		case <-time.After(time.Second):
+			t.Fatalf("save did not start after debounce")
+		}
+		if ctrl.Status().Peek() != rx.AutoSaveSaving {
+			t.Fatalf("during save status = %v, want saving", ctrl.Status().Peek())
+		}
+
+		// Release save -> Saved.
+		close(releaseSave)
+		select {
+		case v := <-savedCh:
+			if v != "draft 2" {
+				t.Fatalf("OnSaved val = %q, want %q", v, "draft 2")
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("OnSaved did not fire")
+		}
+
+		if ctrl.Status().Peek() != rx.AutoSaveSaved {
+			t.Fatalf("after save status = %v, want saved", ctrl.Status().Peek())
+		}
+		if ctrl.Dirty()(rx.Untracked()) {
+			t.Fatalf("after save Dirty = true, want false")
+		}
+		if ctrl.SavedAt().Peek().IsZero() {
+			t.Fatalf("SavedAt is zero after save")
+		}
+		if ctrl.Err().Peek() != nil {
+			t.Fatalf("Err = %v, want nil", ctrl.Err().Peek())
+		}
+		mu.Lock()
+		if len(saved) != 1 || saved[0] != "draft 2" || onSavedV != "draft 2" || onSavedT.IsZero() {
+			t.Fatalf("saved=%v onSavedV=%q onSavedT=%v", saved, onSavedV, onSavedT)
+		}
+		mu.Unlock()
+	})
 }
 
 func TestAutoSaveSkipUnchangedAndResetBaseline(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	type note struct {
-		ID   int
-		Body string
-	}
-	doc := rx.NewEqual(note{ID: 1, Body: "hello"}, func(a, b note) bool { return a == b })
-	var saves atomic.Int32
+		type note struct {
+			ID   int
+			Body string
+		}
+		doc := rx.NewEqual(note{ID: 1, Body: "hello"}, func(a, b note) bool { return a == b })
+		var saves atomic.Int32
 
-	ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ note) error {
-		saves.Add(1)
-		return nil
-	}, 25*time.Millisecond, rx.AutoSaveOptions[note]{
-		Equal: func(a, b note) bool { return a == b },
+		ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ note) error {
+			saves.Add(1)
+			return nil
+		}, 25*time.Millisecond, rx.AutoSaveOptions[note]{
+			Equal: func(a, b note) bool { return a == b },
+		})
+
+		// Edit away and revert to baseline before debounce fires -> skipped!
+		doc.Set(note{ID: 1, Body: "changed"})
+		if ctrl.Status().Peek() != rx.AutoSaveUnsaved {
+			t.Fatalf("status = %v, want unsaved", ctrl.Status().Peek())
+		}
+		doc.Set(note{ID: 1, Body: "hello"})
+		if ctrl.Status().Peek() != rx.AutoSaveIdle {
+			t.Fatalf("status after revert = %v, want idle", ctrl.Status().Peek())
+		}
+		if ctrl.Dirty()(rx.Untracked()) {
+			t.Fatalf("Dirty after revert = true, want false")
+		}
+		time.Sleep(60 * time.Millisecond)
+		if saves.Load() != 0 {
+			t.Fatalf("saves = %d, want 0 after revert to baseline", saves.Load())
+		}
+
+		// Switch to a different record using ResetBaseline -> no save, status Idle.
+		next := note{ID: 2, Body: "second record"}
+		ctrl.ResetBaseline(next)
+		doc.Set(next)
+		if ctrl.Status().Peek() != rx.AutoSaveIdle {
+			t.Fatalf("status after ResetBaseline = %v, want idle", ctrl.Status().Peek())
+		}
+		if ctrl.Dirty()(rx.Untracked()) {
+			t.Fatalf("Dirty after ResetBaseline = true, want false")
+		}
+		time.Sleep(60 * time.Millisecond)
+		if saves.Load() != 0 {
+			t.Fatalf("saves = %d, want 0 after ResetBaseline", saves.Load())
+		}
 	})
-
-	// Edit away and revert to baseline before debounce fires -> skipped!
-	doc.Set(note{ID: 1, Body: "changed"})
-	if ctrl.Status().Peek() != rx.AutoSaveUnsaved {
-		t.Fatalf("status = %v, want unsaved", ctrl.Status().Peek())
-	}
-	doc.Set(note{ID: 1, Body: "hello"})
-	if ctrl.Status().Peek() != rx.AutoSaveIdle {
-		t.Fatalf("status after revert = %v, want idle", ctrl.Status().Peek())
-	}
-	if ctrl.Dirty()(rx.Untracked()) {
-		t.Fatalf("Dirty after revert = true, want false")
-	}
-	time.Sleep(60 * time.Millisecond)
-	if saves.Load() != 0 {
-		t.Fatalf("saves = %d, want 0 after revert to baseline", saves.Load())
-	}
-
-	// Switch to a different record using ResetBaseline -> no save, status Idle.
-	next := note{ID: 2, Body: "second record"}
-	ctrl.ResetBaseline(next)
-	doc.Set(next)
-	if ctrl.Status().Peek() != rx.AutoSaveIdle {
-		t.Fatalf("status after ResetBaseline = %v, want idle", ctrl.Status().Peek())
-	}
-	if ctrl.Dirty()(rx.Untracked()) {
-		t.Fatalf("Dirty after ResetBaseline = true, want false")
-	}
-	time.Sleep(60 * time.Millisecond)
-	if saves.Load() != 0 {
-		t.Fatalf("saves = %d, want 0 after ResetBaseline", saves.Load())
-	}
 }
 
 func TestAutoSaveFlushSaveNowAndCancel(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, owner := rx.NewRootContext(context.Background())
+		defer owner.Dispose()
 
-	doc := rx.New("v0")
-	var mu sync.Mutex
-	var saved []string
+		doc := rx.New("v0")
+		var mu sync.Mutex
+		var saved []string
 
-	ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+		ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+			mu.Lock()
+			saved = append(saved, v)
+			mu.Unlock()
+			return nil
+		}, 500*time.Millisecond, rx.AutoSaveOptions[string]{
+			Equal: func(a, b string) bool { return a == b },
+		})
+
+		// Flush on clean idle state is a no-op.
+		ctrl.Flush()
 		mu.Lock()
-		saved = append(saved, v)
+		if len(saved) != 0 {
+			t.Fatalf("Flush on idle saved %v, want empty", saved)
+		}
 		mu.Unlock()
-		return nil
-	}, 500*time.Millisecond, rx.AutoSaveOptions[string]{
-		Equal: func(a, b string) bool { return a == b },
+
+		// Edit + Cancel prevents debounce timer from firing.
+		doc.Set("v1")
+		ctrl.Cancel()
+		time.Sleep(40 * time.Millisecond)
+		mu.Lock()
+		if len(saved) != 0 {
+			t.Fatalf("Cancel did not prevent save: %v", saved)
+		}
+		mu.Unlock()
+
+		// Flush saves the unsaved change immediately.
+		ctrl.Flush()
+		if ctrl.Status().Peek() != rx.AutoSaveSaved {
+			t.Fatalf("status after Flush = %v, want saved", ctrl.Status().Peek())
+		}
+		mu.Lock()
+		if len(saved) != 1 || saved[0] != "v1" {
+			t.Fatalf("saved after Flush = %v, want [v1]", saved)
+		}
+		mu.Unlock()
+
+		// Edit with long delay + Flush saves immediately and cancels debounce.
+		doc.Set("v2")
+		ctrl.Flush()
+		mu.Lock()
+		if len(saved) != 2 || saved[1] != "v2" {
+			t.Fatalf("saved after second Flush = %v, want [v1 v2]", saved)
+		}
+		mu.Unlock()
+
+		// SaveNow forces save even when clean.
+		ctrl.SaveNow()
+		mu.Lock()
+		if len(saved) != 3 || saved[2] != "v2" {
+			t.Fatalf("saved after SaveNow = %v, want [v1 v2 v2]", saved)
+		}
+		mu.Unlock()
 	})
-
-	// Flush on clean idle state is a no-op.
-	ctrl.Flush()
-	mu.Lock()
-	if len(saved) != 0 {
-		t.Fatalf("Flush on idle saved %v, want empty", saved)
-	}
-	mu.Unlock()
-
-	// Edit + Cancel prevents debounce timer from firing.
-	doc.Set("v1")
-	ctrl.Cancel()
-	time.Sleep(40 * time.Millisecond)
-	mu.Lock()
-	if len(saved) != 0 {
-		t.Fatalf("Cancel did not prevent save: %v", saved)
-	}
-	mu.Unlock()
-
-	// Flush saves the unsaved change immediately.
-	ctrl.Flush()
-	if ctrl.Status().Peek() != rx.AutoSaveSaved {
-		t.Fatalf("status after Flush = %v, want saved", ctrl.Status().Peek())
-	}
-	mu.Lock()
-	if len(saved) != 1 || saved[0] != "v1" {
-		t.Fatalf("saved after Flush = %v, want [v1]", saved)
-	}
-	mu.Unlock()
-
-	// Edit with long delay + Flush saves immediately and cancels debounce.
-	doc.Set("v2")
-	ctrl.Flush()
-	mu.Lock()
-	if len(saved) != 2 || saved[1] != "v2" {
-		t.Fatalf("saved after second Flush = %v, want [v1 v2]", saved)
-	}
-	mu.Unlock()
-
-	// SaveNow forces save even when clean.
-	ctrl.SaveNow()
-	mu.Lock()
-	if len(saved) != 3 || saved[2] != "v2" {
-		t.Fatalf("saved after SaveNow = %v, want [v1 v2 v2]", saved)
-	}
-	mu.Unlock()
 }
 
 func TestAutoSaveErrorAndRecovery(t *testing.T) {
@@ -864,305 +875,311 @@ func TestAutoSaveErrorAndRecovery(t *testing.T) {
 }
 
 func TestAutoSaveSerializesConcurrentEdits(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
-	defer owner.Dispose()
-
-	doc := rx.New("v0")
-	var (
-		inFlight    atomic.Int32
-		maxInFlight atomic.Int32
-		mu          sync.Mutex
-		saved       []string
-	)
-	firstStarted := make(chan struct{})
-	releaseFirst := make(chan struct{})
-	allDone := make(chan struct{})
-
-	ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, val string) error {
-		cur := inFlight.Add(1)
-		for {
-			prev := maxInFlight.Load()
-			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
-				break
-			}
-		}
-		defer inFlight.Add(-1)
-
-		if val == "v1" {
-			close(firstStarted)
-			<-releaseFirst
-		}
-		mu.Lock()
-		saved = append(saved, val)
-		n := len(saved)
-		mu.Unlock()
-		if n == 2 {
-			close(allDone)
-		}
-		return nil
-	}, 15*time.Millisecond, rx.AutoSaveOptions[string]{
-		Equal: func(a, b string) bool { return a == b },
-	})
-
-	doc.Set("v1")
-	select {
-	case <-firstStarted:
-	case <-time.After(time.Second):
-		t.Fatalf("first save did not start")
-	}
-
-	// Emit multiple edits while save #1 is in flight -> must coalesce into ONE trailing save with "v4".
-	doc.Set("v2")
-	doc.Set("v3")
-	doc.Set("v4")
-
-	close(releaseFirst)
-
-	select {
-	case <-allDone:
-	case <-time.After(time.Second):
-		t.Fatalf("trailing save did not complete")
-	}
-
-	// Wait for status publication to complete.
-	deadline := time.Now().Add(time.Second)
-	for ctrl.Status().Peek() != rx.AutoSaveSaved && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	if maxInFlight.Load() != 1 {
-		t.Fatalf("max concurrent saves = %d, want 1", maxInFlight.Load())
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(saved) != 2 || saved[0] != "v1" || saved[1] != "v4" {
-		t.Fatalf("saved = %v, want [v1 v4]", saved)
-	}
-	if ctrl.Status().Peek() != rx.AutoSaveSaved {
-		t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
-	}
-	if ctrl.Dirty()(rx.Untracked()) {
-		t.Fatalf("final Dirty = true, want false")
-	}
-}
-
-func TestAutoSaveDisposeCleanup(t *testing.T) {
-	t.Run("cancels pending debounce on dispose", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		doc := rx.New("v0")
-		var saves atomic.Int32
-
-		_ = rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
-			saves.Add(1)
-			return nil
-		}, 35*time.Millisecond)
-
-		doc.Set("v1")
-		owner.Dispose()
-		time.Sleep(70 * time.Millisecond)
-		if saves.Load() != 0 {
-			t.Fatalf("save ran after Owner.Dispose: %d", saves.Load())
-		}
-	})
-
-	t.Run("cancels in-flight save context on dispose", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		doc := rx.New("v0")
-		started := make(chan struct{})
-		saveCtxCancelled := make(chan struct{})
-		var onSavedOrErr atomic.Int32
-
-		_ = rx.AutoSave(ctx, doc.Get, func(saveCtx context.Context, _ string) error {
-			close(started)
-			<-saveCtx.Done()
-			close(saveCtxCancelled)
-			return saveCtx.Err()
-		}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
-			OnSaved: func(_ string, _ time.Time) { onSavedOrErr.Add(1) },
-			OnError: func(_ error) { onSavedOrErr.Add(1) },
-		})
-
-		doc.Set("v1")
-		select {
-		case <-started:
-		case <-time.After(time.Second):
-			t.Fatalf("save did not start")
-		}
-
-		owner.Dispose()
-		select {
-		case <-saveCtxCancelled:
-		case <-time.After(time.Second):
-			t.Fatalf("in-flight save context was not cancelled on Owner.Dispose")
-		}
-		time.Sleep(30 * time.Millisecond)
-		if onSavedOrErr.Load() != 0 {
-			t.Fatalf("callbacks fired after Owner.Dispose: %d", onSavedOrErr.Load())
-		}
-	})
-}
-
-func TestAutoSaveReentrantSaveNowAndFlush(t *testing.T) {
-	t.Run("SaveNow inside OnError does not deadlock and retries cleanly", func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		ctx, owner := rx.NewRootContext(context.Background())
 		defer owner.Dispose()
 
 		doc := rx.New("v0")
-		boom := errors.New("transient failure")
-		var attempts atomic.Int32
-		var onErrCalls atomic.Int32
-		var ctrl *rx.AutoSaveController[string]
-
-		ctrl = rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
-			if attempts.Add(1) == 1 {
-				return boom
-			}
-			return nil
-		}, 50*time.Millisecond, rx.AutoSaveOptions[string]{
-			OnError: func(_ error) {
-				if onErrCalls.Add(1) == 1 {
-					ctrl.SaveNow()
-				}
-			},
-		})
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			doc.Set("v1")
-			ctrl.Flush()
-		}()
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("deadlock calling SaveNow() inside OnError")
-		}
-
-		if attempts.Load() != 2 {
-			t.Fatalf("save attempts = %d, want 2", attempts.Load())
-		}
-		if ctrl.Status().Peek() != rx.AutoSaveSaved {
-			t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
-		}
-		if ctrl.Dirty()(rx.Untracked()) {
-			t.Fatal("final Dirty = true, want false")
-		}
-	})
-
-	t.Run("SaveNow inside OnError with queued save does not deadlock", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		defer owner.Dispose()
-
-		doc := rx.New("v0")
-		boom := errors.New("transient failure")
+		var (
+			inFlight    atomic.Int32
+			maxInFlight atomic.Int32
+			mu          sync.Mutex
+			saved       []string
+		)
 		firstStarted := make(chan struct{})
 		releaseFirst := make(chan struct{})
-		var (
-			mu       sync.Mutex
-			saved    []string
-			attempts atomic.Int32
-			ctrl     *rx.AutoSaveController[string]
-		)
+		allDone := make(chan struct{})
 
-		ctrl = rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
-			n := attempts.Add(1)
-			if n == 1 {
+		ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, val string) error {
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+
+			if val == "v1" {
 				close(firstStarted)
 				<-releaseFirst
-				return boom
 			}
 			mu.Lock()
-			saved = append(saved, v)
+			saved = append(saved, val)
+			n := len(saved)
 			mu.Unlock()
+			if n == 2 {
+				close(allDone)
+			}
 			return nil
-		}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
-			OnError: func(_ error) {
-				doc.Set("v3-retry")
-				ctrl.SaveNow()
-			},
+		}, 15*time.Millisecond, rx.AutoSaveOptions[string]{
+			Equal: func(a, b string) bool { return a == b },
 		})
 
 		doc.Set("v1")
 		select {
 		case <-firstStarted:
-		case <-time.After(2 * time.Second):
-			t.Fatal("first save did not start")
+		case <-time.After(time.Second):
+			t.Fatalf("first save did not start")
 		}
-		// Queue a trailing edit while save #1 is in flight, then let save #1 fail.
+
+		// Emit multiple edits while save #1 is in flight -> must coalesce into ONE trailing save with "v4".
 		doc.Set("v2")
+		doc.Set("v3")
+		doc.Set("v4")
+
 		close(releaseFirst)
 
-		deadline := time.Now().Add(2 * time.Second)
-		for ctrl.Status().Peek() != rx.AutoSaveSaved && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
+		select {
+		case <-allDone:
+		case <-time.After(time.Second):
+			t.Fatalf("trailing save did not complete")
+		}
+
+		// Wait for status publication to complete.
+		synctest.Wait()
+
+		if maxInFlight.Load() != 1 {
+			t.Fatalf("max concurrent saves = %d, want 1", maxInFlight.Load())
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(saved) != 2 || saved[0] != "v1" || saved[1] != "v4" {
+			t.Fatalf("saved = %v, want [v1 v4]", saved)
 		}
 		if ctrl.Status().Peek() != rx.AutoSaveSaved {
 			t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
 		}
-		mu.Lock()
-		gotSaved := append([]string(nil), saved...)
-		mu.Unlock()
-		if len(gotSaved) == 0 || gotSaved[len(gotSaved)-1] != "v3-retry" {
-			t.Fatalf("saved = %v, want final save v3-retry", gotSaved)
+		if ctrl.Dirty()(rx.Untracked()) {
+			t.Fatalf("final Dirty = true, want false")
 		}
+	})
+}
+
+func TestAutoSaveDisposeCleanup(t *testing.T) {
+	t.Run("cancels pending debounce on dispose", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			doc := rx.New("v0")
+			var saves atomic.Int32
+
+			_ = rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+				saves.Add(1)
+				return nil
+			}, 35*time.Millisecond)
+
+			doc.Set("v1")
+			owner.Dispose()
+			time.Sleep(70 * time.Millisecond)
+			if saves.Load() != 0 {
+				t.Fatalf("save ran after Owner.Dispose: %d", saves.Load())
+			}
+		})
+	})
+
+	t.Run("cancels in-flight save context on dispose", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			doc := rx.New("v0")
+			started := make(chan struct{})
+			saveCtxCancelled := make(chan struct{})
+			var onSavedOrErr atomic.Int32
+
+			_ = rx.AutoSave(ctx, doc.Get, func(saveCtx context.Context, _ string) error {
+				close(started)
+				<-saveCtx.Done()
+				close(saveCtxCancelled)
+				return saveCtx.Err()
+			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+				OnSaved: func(_ string, _ time.Time) { onSavedOrErr.Add(1) },
+				OnError: func(_ error) { onSavedOrErr.Add(1) },
+			})
+
+			doc.Set("v1")
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatalf("save did not start")
+			}
+
+			owner.Dispose()
+			select {
+			case <-saveCtxCancelled:
+			case <-time.After(time.Second):
+				t.Fatalf("in-flight save context was not cancelled on Owner.Dispose")
+			}
+			time.Sleep(30 * time.Millisecond)
+			if onSavedOrErr.Load() != 0 {
+				t.Fatalf("callbacks fired after Owner.Dispose: %d", onSavedOrErr.Load())
+			}
+		})
+	})
+}
+
+func TestAutoSaveReentrantSaveNowAndFlush(t *testing.T) {
+	t.Run("SaveNow inside OnError does not deadlock and retries cleanly", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
+
+			doc := rx.New("v0")
+			boom := errors.New("transient failure")
+			var attempts atomic.Int32
+			var onErrCalls atomic.Int32
+			var ctrl *rx.AutoSaveController[string]
+
+			ctrl = rx.AutoSave(ctx, doc.Get, func(_ context.Context, _ string) error {
+				if attempts.Add(1) == 1 {
+					return boom
+				}
+				return nil
+			}, 50*time.Millisecond, rx.AutoSaveOptions[string]{
+				OnError: func(_ error) {
+					if onErrCalls.Add(1) == 1 {
+						ctrl.SaveNow()
+					}
+				},
+			})
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				doc.Set("v1")
+				ctrl.Flush()
+			}()
+
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("deadlock calling SaveNow() inside OnError")
+			}
+
+			if attempts.Load() != 2 {
+				t.Fatalf("save attempts = %d, want 2", attempts.Load())
+			}
+			if ctrl.Status().Peek() != rx.AutoSaveSaved {
+				t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
+			}
+			if ctrl.Dirty()(rx.Untracked()) {
+				t.Fatal("final Dirty = true, want false")
+			}
+		})
+	})
+
+	t.Run("SaveNow inside OnError with queued save does not deadlock", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
+
+			doc := rx.New("v0")
+			boom := errors.New("transient failure")
+			firstStarted := make(chan struct{})
+			releaseFirst := make(chan struct{})
+			var (
+				mu       sync.Mutex
+				saved    []string
+				attempts atomic.Int32
+				ctrl     *rx.AutoSaveController[string]
+			)
+
+			ctrl = rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+				n := attempts.Add(1)
+				if n == 1 {
+					close(firstStarted)
+					<-releaseFirst
+					return boom
+				}
+				mu.Lock()
+				saved = append(saved, v)
+				mu.Unlock()
+				return nil
+			}, 10*time.Millisecond, rx.AutoSaveOptions[string]{
+				OnError: func(_ error) {
+					doc.Set("v3-retry")
+					ctrl.SaveNow()
+				},
+			})
+
+			doc.Set("v1")
+			select {
+			case <-firstStarted:
+			case <-time.After(2 * time.Second):
+				t.Fatal("first save did not start")
+			}
+			// Queue a trailing edit while save #1 is in flight, then let save #1 fail.
+			doc.Set("v2")
+			close(releaseFirst)
+
+			synctest.Wait()
+			if ctrl.Status().Peek() != rx.AutoSaveSaved {
+				t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
+			}
+			mu.Lock()
+			gotSaved := append([]string(nil), saved...)
+			mu.Unlock()
+			if len(gotSaved) == 0 || gotSaved[len(gotSaved)-1] != "v3-retry" {
+				t.Fatalf("saved = %v, want final save v3-retry", gotSaved)
+			}
+		})
 	})
 
 	t.Run("Flush inside WatchSync on AutoSaveSaved does not deadlock", func(t *testing.T) {
-		ctx, owner := rx.NewRootContext(context.Background())
-		defer owner.Dispose()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, owner := rx.NewRootContext(context.Background())
+			defer owner.Dispose()
 
-		doc := rx.New("v0")
-		var (
-			mu    sync.Mutex
-			saved []string
-		)
-		ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
-			mu.Lock()
-			saved = append(saved, v)
-			mu.Unlock()
-			return nil
-		}, 50*time.Millisecond, rx.AutoSaveOptions[string]{
-			Equal: func(a, b string) bool { return a == b },
-		})
+			doc := rx.New("v0")
+			var (
+				mu    sync.Mutex
+				saved []string
+			)
+			ctrl := rx.AutoSave(ctx, doc.Get, func(_ context.Context, v string) error {
+				mu.Lock()
+				saved = append(saved, v)
+				mu.Unlock()
+				return nil
+			}, 50*time.Millisecond, rx.AutoSaveOptions[string]{
+				Equal: func(a, b string) bool { return a == b },
+			})
 
-		var savedCount atomic.Int32
-		rx.WatchSync(ctx, func(tr *rx.Track) {
-			st := ctrl.Status().Get(tr)
-			if st == rx.AutoSaveSaved {
-				n := savedCount.Add(1)
-				if n == 1 {
-					// Mutate + Flush re-entrantly from AutoSaveSaved watcher.
-					doc.Set("v2")
-					ctrl.Flush()
-				} else {
-					// Clean re-entrant Flush on AutoSaveSaved must also not deadlock or extra-save.
-					ctrl.Flush()
+			var savedCount atomic.Int32
+			rx.WatchSync(ctx, func(tr *rx.Track) {
+				st := ctrl.Status().Get(tr)
+				if st == rx.AutoSaveSaved {
+					n := savedCount.Add(1)
+					if n == 1 {
+						// Mutate + Flush re-entrantly from AutoSaveSaved watcher.
+						doc.Set("v2")
+						ctrl.Flush()
+					} else {
+						// Clean re-entrant Flush on AutoSaveSaved must also not deadlock or extra-save.
+						ctrl.Flush()
+					}
 				}
+			})
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				doc.Set("v1")
+				ctrl.Flush()
+			}()
+
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("deadlock calling Flush() inside WatchSync on AutoSaveSaved")
+			}
+
+			mu.Lock()
+			gotSaved := append([]string(nil), saved...)
+			mu.Unlock()
+			if len(gotSaved) != 2 || gotSaved[0] != "v1" || gotSaved[1] != "v2" {
+				t.Fatalf("saved = %v, want [v1 v2]", gotSaved)
+			}
+			if ctrl.Status().Peek() != rx.AutoSaveSaved {
+				t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
 			}
 		})
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			doc.Set("v1")
-			ctrl.Flush()
-		}()
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("deadlock calling Flush() inside WatchSync on AutoSaveSaved")
-		}
-
-		mu.Lock()
-		gotSaved := append([]string(nil), saved...)
-		mu.Unlock()
-		if len(gotSaved) != 2 || gotSaved[0] != "v1" || gotSaved[1] != "v2" {
-			t.Fatalf("saved = %v, want [v1 v2]", gotSaved)
-		}
-		if ctrl.Status().Peek() != rx.AutoSaveSaved {
-			t.Fatalf("final status = %v, want saved", ctrl.Status().Peek())
-		}
 	})
 }
