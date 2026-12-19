@@ -599,6 +599,7 @@ func (e *Engine[T]) SyncNow(ctx context.Context) error {
 
 	// Step 1: Push pending outbox mutations.
 	snapEntries := e.snapshotOutbox()
+	var pushedDeletes map[string]struct{}
 	if len(snapEntries) > 0 && e.push != nil {
 		muts := make([]Mutation[T], len(snapEntries))
 		for i, entry := range snapEntries {
@@ -616,6 +617,7 @@ func (e *Engine[T]) SyncNow(ctx context.Context) error {
 				return err
 			}
 		}
+		pushedDeletes = pushedDeleteIDs(snapEntries)
 		remaining := e.clearPushed(snapEntries)
 		e.pendingSig.Set(remaining)
 	}
@@ -638,7 +640,7 @@ func (e *Engine[T]) SyncNow(ctx context.Context) error {
 			nextCursor = serverCursor
 		}
 
-		merged, err := e.applyRemoteDeltaWithCursor(ctx, remoteItems, deletedIDs, since, nextCursor)
+		merged, err := e.applyRemoteDeltaWithCursor(ctx, remoteItems, deletedIDs, since, nextCursor, pushedDeletes)
 		if err != nil {
 			e.errSig.Set(err)
 			e.statusSig.Set(StatusError)
@@ -669,8 +671,30 @@ type outboxReconcile[T any] struct {
 	updatedAt int64
 }
 
+func pushedDeleteIDs[T any](entries []outboxEntry[T]) map[string]struct{} {
+	var ids map[string]struct{}
+	for _, entry := range entries {
+		if entry.mut.Kind == OpDelete && entry.mut.ID != "" {
+			if ids == nil {
+				ids = make(map[string]struct{})
+			}
+			ids[entry.mut.ID] = struct{}{}
+		}
+	}
+	return ids
+}
+
 func (e *Engine[T]) applyRemoteDelta(ctx context.Context, remoteItems []T, deletedIDs []string) ([]T, error) {
-	return e.applyRemoteDeltaWithCursor(ctx, remoteItems, deletedIDs, 0, 0)
+	return e.applyRemoteDeltaWithCursor(ctx, remoteItems, deletedIDs, 0, 0, nil)
+}
+
+func (e *Engine[T]) applyRemoteDeltaProtected(
+	ctx context.Context,
+	remoteItems []T,
+	deletedIDs []string,
+	pushedDeletes map[string]struct{},
+) ([]T, error) {
+	return e.applyRemoteDeltaWithCursor(ctx, remoteItems, deletedIDs, 0, 0, pushedDeletes)
 }
 
 func (e *Engine[T]) applyRemoteDeltaWithCursor(
@@ -679,6 +703,7 @@ func (e *Engine[T]) applyRemoteDeltaWithCursor(
 	deletedIDs []string,
 	prevCursor int64,
 	nextCursor int64,
+	pushedDeletes map[string]struct{},
 ) ([]T, error) {
 	var finalItems []T
 	var reconciles []outboxReconcile[T]
@@ -702,6 +727,14 @@ func (e *Engine[T]) applyRemoteDeltaWithCursor(
 				}
 				if _, isDirtyDel := dirtyDeletes[id]; isDirtyDel {
 					continue
+				}
+				// Guard against stale read-replica pulls in the same SyncNow cycle
+				// resurrecting a delete that was just pushed in Step 1 (unless a newer
+				// local Put has already been queued for id).
+				if _, wasPushedDel := pushedDeletes[id]; wasPushedDel {
+					if _, hasNewerPut := dirtyPuts[id]; !hasNewerPut {
+						continue
+					}
 				}
 				resolved := remote
 				if local, exists := localMap[id]; exists {
@@ -1017,7 +1050,8 @@ func (e *Engine[T]) decodeOutboxEntry(raw []byte) (outboxEntry[T], error) {
 	seq := getBEUint64(raw[2:10])
 	updatedAt := int64(getBEUint64(raw[10:18]))
 	idLen := int(getBEUint32(raw[18:22]))
-	if len(raw) < outboxHeaderSize+idLen {
+	// Guard against int overflow on 32-bit targets and untrusted header lengths.
+	if idLen < 0 || idLen > len(raw)-outboxHeaderSize {
 		return zero, errors.New("idb/sync: truncated outbox entry")
 	}
 	id := string(raw[22 : 22+idLen])

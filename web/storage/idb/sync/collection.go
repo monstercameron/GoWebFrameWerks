@@ -492,6 +492,7 @@ func (c *Collection[T]) syncAsLeader(ctx context.Context) error {
 
 	snapEntries := c.engine.snapshotOutbox()
 	pushedPairs := make([]string, 0, len(snapEntries)*2)
+	var pushedDeletes map[string]struct{}
 
 	// Step 1: Push pending outbox mutations.
 	if len(snapEntries) > 0 && c.engine.push != nil {
@@ -512,6 +513,7 @@ func (c *Collection[T]) syncAsLeader(ctx context.Context) error {
 			return err
 		}
 
+		pushedDeletes = pushedDeleteIDs(snapEntries)
 		remaining := c.engine.clearPushed(snapEntries)
 		c.clearMatchingMutTokens(pushedPairs)
 		c.engine.pendingSig.Set(remaining)
@@ -530,7 +532,7 @@ func (c *Collection[T]) syncAsLeader(ctx context.Context) error {
 			return err
 		}
 
-		merged, err := c.engine.applyRemoteDelta(ctx, remoteItems, deletedIDs)
+		merged, err := c.engine.applyRemoteDeltaProtected(ctx, remoteItems, deletedIDs, pushedDeletes)
 		if err != nil {
 			c.engine.errSig.Set(err)
 			c.engine.statusSig.Set(StatusError)
@@ -1224,10 +1226,11 @@ func decodeFields(data []byte) ([]string, bool) {
 			return nil, false
 		}
 		start := colon + 1
-		end := start + n
-		if end > len(data) {
+		// Compare against remaining bytes before adding to start to prevent int overflow.
+		if n > len(data)-start {
 			return nil, false
 		}
+		end := start + n
 		out = append(out, string(data[start:end]))
 		pos = end
 	}
