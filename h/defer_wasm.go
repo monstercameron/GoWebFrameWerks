@@ -8,7 +8,7 @@ import (
 	"syscall/js"
 )
 
-func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) func() {
+func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) (stop func()) {
 	if el == nil || onVisible == nil {
 		return func() {}
 	}
@@ -59,6 +59,7 @@ func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) func()
 	defer func() {
 		if recover() != nil {
 			cleanup()
+			stop = cleanup
 		}
 	}()
 	obs = ctor.New(cb)
@@ -66,7 +67,7 @@ func observeDeferViewport(_ context.Context, el *ElRef, onVisible func()) func()
 	return cleanup
 }
 
-func scheduleDeferIdle(_ context.Context, onIdle func()) func() {
+func scheduleDeferIdle(_ context.Context, onIdle func()) (stop func()) {
 	if onIdle == nil {
 		return func() {}
 	}
@@ -99,6 +100,7 @@ func scheduleDeferIdle(_ context.Context, onIdle func()) func() {
 		defer func() {
 			if recover() != nil {
 				cleanup()
+				stop = cleanup
 			}
 		}()
 		id = ric.Invoke(cb)
@@ -133,6 +135,7 @@ func scheduleDeferIdle(_ context.Context, onIdle func()) func() {
 		defer func() {
 			if recover() != nil {
 				cleanup()
+				stop = cleanup
 			}
 		}()
 		id = setTO.Invoke(cb, 0)
