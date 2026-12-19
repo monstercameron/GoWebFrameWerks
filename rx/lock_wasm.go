@@ -3,6 +3,8 @@
 package rx
 
 // On single-threaded js/wasm, mutexes compile to zero-size no-ops.
+const noLock = true
+
 type rwMutex struct{}
 
 func (rwMutex) Lock()    {}
