@@ -610,12 +610,26 @@ type fieldState struct {
 	touched *rx.Signal[bool]
 	initial string
 	dirty   bool
-	// syncErr is the last schema or server error for the field; asyncErr is the
-	// last async-rule result. Both are written only while Form.opMu is held.
-	// err shows syncErr when set, otherwise asyncErr, so Validate never erases
-	// an async error.
-	syncErr  string
-	asyncErr string
+	// syncErr is the last schema error, serverErr the last ApplyRPCError message
+	// and asyncErr the last async-rule result. All three are written only while
+	// Form.opMu is held. err shows the first non-empty of them, so Validate never
+	// erases an async error.
+	syncErr   string
+	serverErr string
+	asyncErr  string
+}
+
+// shownErrorLocked returns the error message a field displays. Callers hold
+// Form.mu or Form.opMu.
+func shownErrorLocked(fs *fieldState) string {
+	switch {
+	case fs.syncErr != "":
+		return fs.syncErr
+	case fs.serverErr != "":
+		return fs.serverErr
+	default:
+		return fs.asyncErr
+	}
 }
 
 type crossRule struct {
@@ -635,6 +649,10 @@ type Form[T any] struct {
 	crossRules []crossRule
 	async      *AsyncValidator
 	valid      *rx.Signal[bool]
+	// unmapped holds ApplyRPCError messages for names that are not fields of
+	// the form. They live here, not in fields, so a server response cannot add
+	// fields to the form, and they are still readable through FieldError.
+	unmapped map[string]*rx.Signal[string]
 }
 
 // NewForm creates a reactive Form[T] seeded from initial and validated by schema.
@@ -689,21 +707,28 @@ func (f *Form[T]) applyAsyncResult(field, msg string) {
 	f.mu.Lock()
 	fs := f.ensureFieldLocked(field)
 	fs.asyncErr = msg
-	shown := fs.syncErr
-	if shown == "" {
-		shown = msg
-	}
-	allValid := true
-	for _, s := range f.fields {
-		if s.syncErr != "" || s.asyncErr != "" {
-			allValid = false
-			break
-		}
-	}
+	shown := shownErrorLocked(fs)
+	allValid := !f.anyErrorLocked()
 	f.mu.Unlock()
 
 	fs.err.Set(shown)
 	f.valid.Set(allValid)
+}
+
+// anyErrorLocked reports whether any field or unmapped server name currently
+// holds an error. Callers hold Form.mu.
+func (f *Form[T]) anyErrorLocked() bool {
+	for _, fs := range f.fields {
+		if fs.syncErr != "" || fs.serverErr != "" || fs.asyncErr != "" {
+			return true
+		}
+	}
+	for _, sig := range f.unmapped {
+		if sig.Peek() != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // AddCrossRule attaches a cross-field validator function to field. During
@@ -797,9 +822,30 @@ func (f *Form[T]) ensureFieldLocked(name string) *fieldState {
 		err:     rx.New(""),
 		touched: rx.New(false),
 	}
+	// A name read through FieldError before it became a field already has an
+	// error signal; reuse it so the earlier reader keeps receiving updates.
+	if sig, ok := f.unmapped[name]; ok {
+		fs.err = sig
+		fs.serverErr = sig.Peek()
+		delete(f.unmapped, name)
+	}
 	f.fields[name] = fs
 	f.order = append(f.order, name)
 	return fs
+}
+
+// unmappedLocked returns the error signal for a server-reported name that is
+// not a field, creating it on first use. Callers hold Form.mu.
+func (f *Form[T]) unmappedLocked(name string) *rx.Signal[string] {
+	if sig, ok := f.unmapped[name]; ok {
+		return sig
+	}
+	if f.unmapped == nil {
+		f.unmapped = make(map[string]*rx.Signal[string])
+	}
+	sig := rx.New("")
+	f.unmapped[name] = sig
+	return sig
 }
 
 // FieldValue returns the reactive string value signal for name.
@@ -811,11 +857,16 @@ func (f *Form[T]) FieldValue(name string) rx.Read[string] {
 }
 
 // FieldError returns the reactive error message signal for name.
+//
+// For a name that is not a field, it returns the signal that ApplyRPCError
+// writes, without adding a field to the form.
 func (f *Form[T]) FieldError(name string) rx.Read[string] {
 	f.mu.Lock()
-	fs := f.ensureFieldLocked(name)
-	f.mu.Unlock()
-	return fs.err
+	defer f.mu.Unlock()
+	if fs, ok := f.fields[name]; ok {
+		return fs.err
+	}
+	return f.unmappedLocked(name)
 }
 
 // FieldTouched returns the reactive touched-state signal for name.
@@ -886,6 +937,10 @@ func (f *Form[T]) Validate() bool {
 	crossRules := make([]crossRule, len(f.crossRules))
 	copy(crossRules, f.crossRules)
 	av := f.async
+	unmappedSigs := make([]*rx.Signal[string], 0, len(f.unmapped))
+	for _, sig := range f.unmapped {
+		unmappedSigs = append(unmappedSigs, sig)
+	}
 	f.mu.Unlock()
 
 	lookup := func(field string) string {
@@ -929,18 +984,20 @@ func (f *Form[T]) Validate() bool {
 	}
 
 	// opMu is held, so no async result can change asyncErr while this runs.
+	// A local validation pass replaces the last server response, so server
+	// errors for fields and unmapped names are cleared here.
 	allValid := len(errs) == 0 && !(av != nil && av.hasPending())
 	for name, snap := range snapshot {
 		fs := snap.fs
 		fs.syncErr = errs[name]
+		fs.serverErr = ""
 		if fs.asyncErr != "" {
 			allValid = false
 		}
-		msg := fs.syncErr
-		if msg == "" {
-			msg = fs.asyncErr
-		}
-		fs.err.Set(msg)
+		fs.err.Set(shownErrorLocked(fs))
+	}
+	for _, sig := range unmappedSigs {
+		sig.Set("")
 	}
 	f.valid.Set(allValid)
 	return allValid
@@ -957,8 +1014,13 @@ func (f *Form[T]) Reset() {
 	for _, fs := range f.fields {
 		fs.dirty = false
 		fs.syncErr = ""
+		fs.serverErr = ""
 		fs.asyncErr = ""
 		snapshot = append(snapshot, fs)
+	}
+	unmappedSigs := make([]*rx.Signal[string], 0, len(f.unmapped))
+	for _, sig := range f.unmapped {
+		unmappedSigs = append(unmappedSigs, sig)
 	}
 	av := f.async
 	f.mu.Unlock()
@@ -972,11 +1034,25 @@ func (f *Form[T]) Reset() {
 		fs.err.Set("")
 		fs.touched.Set(false)
 	}
+	for _, sig := range unmappedSigs {
+		sig.Set("")
+	}
 	f.valid.Set(true)
 }
 
+// applyErrWrite is one error-signal update that ApplyRPCError performs after
+// releasing Form.mu, because signal writes can run reactive effects.
+type applyErrWrite struct {
+	sig *rx.Signal[string]
+	msg string
+}
+
 // ApplyRPCError inspects err for a structural FieldErrors() map[string]string
-// method (without importing rpc) and applies any returned field errors to the form.
+// method (without importing rpc) and applies the returned field errors to the
+// form. Each structured response replaces the previous server errors, so fields
+// and names the new response no longer reports are cleared. Empty messages are
+// ignored. A name that is not a field is not added to the form; its message is
+// readable through FieldError. Valid is false while any error is set.
 func (f *Form[T]) ApplyRPCError(err error) {
 	if err == nil {
 		return
@@ -986,31 +1062,45 @@ func (f *Form[T]) ApplyRPCError(err error) {
 		return
 	}
 	fieldErrs := provider.FieldErrors()
-	if len(fieldErrs) == 0 {
-		return
-	}
 
 	f.opMu.Lock()
 	defer f.opMu.Unlock()
 
 	f.mu.Lock()
-	targets := make(map[*fieldState]string, len(fieldErrs))
+	for _, fs := range f.fields {
+		fs.serverErr = ""
+	}
 	for name, msg := range fieldErrs {
-		if msg == "" {
+		if fs, ok := f.fields[name]; ok && msg != "" {
+			fs.serverErr = msg
+		}
+	}
+	// allValid is computed from the messages being written, not from the
+	// signals, which still hold the previous response until the writes below.
+	allValid := true
+	writes := make([]applyErrWrite, 0, len(f.fields)+len(f.unmapped)+len(fieldErrs))
+	for _, fs := range f.fields {
+		msg := shownErrorLocked(fs)
+		if fs.syncErr != "" || fs.asyncErr != "" || msg != "" {
+			allValid = false
+		}
+		writes = append(writes, applyErrWrite{sig: fs.err, msg: msg})
+	}
+	for _, sig := range f.unmapped {
+		writes = append(writes, applyErrWrite{sig: sig, msg: ""})
+	}
+	for name, msg := range fieldErrs {
+		if _, isField := f.fields[name]; isField || msg == "" {
 			continue
 		}
-		fs := f.ensureFieldLocked(name)
-		fs.syncErr = msg
-		targets[fs] = msg
+		sig := f.unmappedLocked(name)
+		writes = append(writes, applyErrWrite{sig: sig, msg: msg})
+		allValid = false
 	}
 	f.mu.Unlock()
 
-	if len(targets) == 0 {
-		return
+	for _, w := range writes {
+		w.sig.Set(w.msg)
 	}
-
-	for fs, msg := range targets {
-		fs.err.Set(msg)
-	}
-	f.valid.Set(false)
+	f.valid.Set(allValid)
 }
