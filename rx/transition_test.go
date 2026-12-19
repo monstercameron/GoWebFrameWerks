@@ -31,14 +31,25 @@ func TestTransitionAndIsPendingLifecycle(t *testing.T) {
 	low := rx.New("a")
 	pending := rx.IsPending(ctx)
 
+	// Peek can observe the settled value before the watcher's own flush has run,
+	// so completion is signalled from the watcher itself rather than polled.
 	var (
 		mu          sync.Mutex
 		pendingHist []bool
+		sawTrue     bool
+		settled     = make(chan struct{})
+		settleOnce  sync.Once
 	)
 	rx.WatchSync(ctx, func(tr *rx.Track) {
+		p := pending.Get(tr)
 		mu.Lock()
-		pendingHist = append(pendingHist, pending.Get(tr))
+		pendingHist = append(pendingHist, p)
+		done := !p && sawTrue
+		sawTrue = sawTrue || p
 		mu.Unlock()
+		if done {
+			settleOnce.Do(func() { close(settled) })
+		}
 	})
 
 	if pending.Peek() {
@@ -74,9 +85,14 @@ func TestTransitionAndIsPendingLifecycle(t *testing.T) {
 	}
 	close(release)
 
-	waitUntil(t, 2*time.Second, func() bool {
-		return !pending.Peek() && low.Peek() == "final"
-	}, "transition completion and IsPending false")
+	select {
+	case <-settled:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for IsPending to settle false")
+	}
+	if got := low.Peek(); got != "final" {
+		t.Fatalf("low = %q, want %q", got, "final")
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
