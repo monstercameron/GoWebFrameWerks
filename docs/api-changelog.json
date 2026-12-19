@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.3.0",
+  "currentVersion": "1.3.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -1033,6 +1033,16 @@
           "hint": "Use Combobox.SelectOption(optionIdx int) when selecting an option by filtered index; verify exact signatures via fw_api."
         }
       ]
+    },
+    {
+      "version": "1.3.1",
+      "date": "2026-12-18",
+      "summary": "rx: fixes a Signal.Get lost-wakeup race on concurrent Set during tracked subscription plus nine other rx defects (memo, action, batch, controller, lens). No exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
     }
   ]
 }

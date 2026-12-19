@@ -97,6 +97,16 @@ func reconcileKeyedList[K comparable, T any](
 	eq func(a, b T) bool,
 ) ReconcileStats {
 	l.mu.Lock()
+	muHeld := true
+	unlock := func() {
+		muHeld = false
+		l.mu.Unlock()
+	}
+	defer func() {
+		if muHeld {
+			l.mu.Unlock()
+		}
+	}()
 	n := len(fresh)
 	oldLen := len(l.rows)
 	var stats ReconcileStats
@@ -104,7 +114,7 @@ func reconcileKeyedList[K comparable, T any](
 	// Fast path 0: empty target.
 	if n == 0 {
 		if oldLen == 0 {
-			l.mu.Unlock()
+			unlock()
 			return stats
 		}
 		clear(l.rows)
@@ -118,7 +128,7 @@ func reconcileKeyedList[K comparable, T any](
 		orderV := l.orderVer
 		l.contentVer++
 		contentV := l.contentVer
-		l.mu.Unlock()
+		unlock()
 
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 		l.lenSig.Set(0)
@@ -171,7 +181,7 @@ func reconcileKeyedList[K comparable, T any](
 				l.contentVer++
 				contentV = l.contentVer
 			}
-			l.mu.Unlock()
+			unlock()
 
 			for _, u := range updates {
 				l.setRowValForce(u.row, u.val)
@@ -212,7 +222,7 @@ func reconcileKeyedList[K comparable, T any](
 				if !isProduction {
 					clear(l.byKey)
 					clear(newRows)
-					l.mu.Unlock()
+					unlock()
 					panic(errcode.New(errcode.RXDupKey, "", nil))
 				}
 				newRows[dupIdx].val.val = item
@@ -235,7 +245,7 @@ func reconcileKeyedList[K comparable, T any](
 		orderV := l.orderVer
 		l.contentVer++
 		contentV := l.contentVer
-		l.mu.Unlock()
+		unlock()
 
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
 		l.lenSig.Set(newLen)
@@ -315,7 +325,7 @@ func reconcileKeyedList[K comparable, T any](
 			orderV := l.orderVer
 			l.contentVer++
 			contentV := l.contentVer
-			l.mu.Unlock()
+			unlock()
 
 			for _, u := range updates {
 				if u.idxSig != nil {
@@ -341,7 +351,7 @@ func reconcileKeyedList[K comparable, T any](
 		clear(newRows[:clearEnd])
 		l.rowsScratch = newRows[:0]
 		if dupFound && !isProduction {
-			l.mu.Unlock()
+			unlock()
 			panic(errcode.New(errcode.RXDupKey, "", nil))
 		}
 	}
@@ -398,7 +408,7 @@ func reconcileKeyedList[K comparable, T any](
 				}
 				clear(stagedRows[:clearEnd])
 				l.rowsScratch = stagedRows[:0]
-				l.mu.Unlock()
+				unlock()
 				panic(errcode.New(errcode.RXDupKey, "", nil))
 			}
 			// Production: dedupe last-wins without mutating surviving signals under l.mu.
@@ -506,7 +516,7 @@ func reconcileKeyedList[K comparable, T any](
 		l.contentVer++
 		contentV = l.contentVer
 	}
-	l.mu.Unlock()
+	unlock()
 
 	for _, u := range updates {
 		if u.idxSig != nil {

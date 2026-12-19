@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.1] - 2026-12-18
+
+### Fixed
+- **Signal lost-wakeup race (`rx/signal.go`, `rx/runtime.go`, `rx/selector.go`):** eliminated the lost-wakeup race where a concurrent `Set` during a tracked `Signal.Get` subscription could be missed; covered by `rx/lost_wakeup_test.go` and the formal model test `formal/rxmodel/concurrent_subscribe_test.go`.
+- **Memo, action, batch, controller and lens defects (`rx/signal.go`, `rx/runtime.go`, `rx/async.go`, `rx/async_memo.go`, `rx/autosave.go`, `rx/command_history.go`, `rx/controller.go`, `rx/history.go`, `rx/reconcile.go`, `rx/store.go`, `rx/timers.go`, `rx/lock_native.go`, `rx/lock_wasm.go`):** fixed memo panic/depth/cutoff/owner-context handling, action error and lock handling, batch, controller and lens defects; regression tests in `rx/defects_regression_test.go`.
+
 ## [1.3.0] - 2026-12-18
 
 ### Security

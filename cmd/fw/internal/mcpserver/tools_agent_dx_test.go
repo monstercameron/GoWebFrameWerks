@@ -237,8 +237,13 @@ func TestFWChangelogRangeAndPackageFilter(t *testing.T) {
 		t.Fatalf("fw_changelog failed: %+v", env)
 	}
 	data := env["data"].(map[string]any)
-	if data["currentVersion"] != "1.3.0" {
-		t.Fatalf("currentVersion = %v, want 1.3.0", data["currentVersion"])
+	verRaw, err := os.ReadFile(filepath.Join(repoRootFromMCPTest(t), "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantVersion := strings.TrimSpace(string(verRaw))
+	if data["currentVersion"] != wantVersion {
+		t.Fatalf("currentVersion = %v, want %s", data["currentVersion"], wantVersion)
 	}
 	versions := data["versions"].([]any)
 	if len(versions) != 5 {

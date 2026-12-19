@@ -191,43 +191,52 @@ func (c *compNode) markDepsUnused() {
 	}
 }
 
-func (c *compNode) trackSource(src source, ver uint64) {
+func (c *compNode) findDep(src source) *depEdge {
 	if d := c.depsHead; d != nil {
 		if d.src == src {
-			d.used = true
-			d.seenVersion = ver
-			return
+			return d
 		}
 		for e := d.nextDep; e != nil; e = e.nextDep {
 			if e.src == src {
-				e.used = true
-				e.seenVersion = ver
-				return
+				return e
 			}
 		}
-	} else if !c.inlineDepUsed {
+	}
+	return nil
+}
+
+func (c *compNode) allocDep(src source) *depEdge {
+	if c.depsHead == nil && !c.inlineDepUsed {
 		c.inlineDepUsed = true
 		c.inlineDep = depEdge{
-			comp:        c,
-			src:         src,
-			seenVersion: ver,
-			used:        true,
+			comp: c,
+			src:  src,
+			used: true,
 		}
 		c.depsHead = &c.inlineDep
-		src.addSub(&c.inlineDep)
-		return
+		return &c.inlineDep
 	}
 	e := &depEdge{
-		comp:        c,
-		src:         src,
-		seenVersion: ver,
-		used:        true,
-		nextDep:     c.depsHead,
+		comp:    c,
+		src:     src,
+		used:    true,
+		nextDep: c.depsHead,
 	}
 	if c.depsHead != nil {
 		c.depsHead.prevDep = e
 	}
 	c.depsHead = e
+	return e
+}
+
+func (c *compNode) trackSource(src source, ver uint64) {
+	if e := c.findDep(src); e != nil {
+		e.used = true
+		e.seenVersion = ver
+		return
+	}
+	e := c.allocDep(src)
+	e.seenVersion = ver
 	src.addSub(e)
 }
 
@@ -345,15 +354,23 @@ func checkMemoWrite() {
 		return
 	}
 	var pcs [32]uintptr
-	n := runtime.Callers(2, pcs[:])
-	frames := runtime.CallersFrames(pcs[:n])
-	for {
-		fr, more := frames.Next()
-		if strings.HasSuffix(fr.Function, ".memoEvalFrame") {
-			panic(errcode.New(errcode.RXMemoWrite, "", nil))
+	for skip := 2; ; skip += len(pcs) {
+		n := runtime.Callers(skip, pcs[:])
+		if n == 0 {
+			return
 		}
-		if !more {
-			break
+		frames := runtime.CallersFrames(pcs[:n])
+		for {
+			fr, more := frames.Next()
+			if strings.HasSuffix(fr.Function, ".memoEvalFrame") {
+				panic(errcode.New(errcode.RXMemoWrite, "", nil))
+			}
+			if !more {
+				break
+			}
+		}
+		if n < len(pcs) {
+			return
 		}
 	}
 }
@@ -417,8 +434,7 @@ func (s *Signal[T]) ensureFreshLocked(_ *Runtime, _ *compNode) uint64 {
 	return s.ver.Load()
 }
 
-func (s *Signal[T]) addSub(e *depEdge) {
-	s.mu.Lock()
+func (s *Signal[T]) addSubLocked(e *depEdge) {
 	e.prevSub = s.subsTail
 	e.nextSub = nil
 	if s.subsTail != nil {
@@ -427,6 +443,11 @@ func (s *Signal[T]) addSub(e *depEdge) {
 		s.subsHead = e
 	}
 	s.subsTail = e
+}
+
+func (s *Signal[T]) addSub(e *depEdge) {
+	s.mu.Lock()
+	s.addSubLocked(e)
 	s.mu.Unlock()
 }
 
@@ -449,14 +470,39 @@ func (s *Signal[T]) removeSub(e *depEdge) {
 
 // Get reads the Signal's current value and subscribes t's computation if t is tracked.
 func (s *Signal[T]) Get(t *Track) T {
-	tracked := validateTrack(t)
+	if !validateTrack(t) {
+		s.mu.RLock()
+		val := s.val
+		s.mu.RUnlock()
+		return val
+	}
 	s.mu.RLock()
 	val := s.val
 	ver := s.ver.Load()
 	s.mu.RUnlock()
-	if tracked {
-		t.node.trackSource(s, ver)
+	c := t.node
+	if e := c.findDep(s); e != nil {
+		// Already linked in s.subsHead before RLock: any concurrent Set after
+		// RUnlock will observe e and notify c.
+		e.used = true
+		e.seenVersion = ver
+		return val
 	}
+	return s.getFirstSub(c)
+}
+
+//go:noinline
+func (s *Signal[T]) getFirstSub(c *compNode) T {
+	// First-time subscription: link into s.subsHead and snapshot val/ver under
+	// a single write lock so a concurrent Set cannot slip between read and
+	// subscribe and miss notifying c.
+	e := c.allocDep(s)
+	s.mu.Lock()
+	s.addSubLocked(e)
+	val := s.val
+	ver := s.ver.Load()
+	e.seenVersion = ver
+	s.mu.Unlock()
 	return val
 }
 
@@ -473,7 +519,16 @@ func (s *Signal[T]) Set(next T) {
 	checkMemoWrite()
 
 	s.mu.Lock()
+	unlocked := false
+	if !noLock {
+		defer func() {
+			if !unlocked {
+				s.mu.Unlock()
+			}
+		}()
+	}
 	if s.eq(s.val, next) {
+		unlocked = true
 		s.mu.Unlock()
 		return
 	}
@@ -481,6 +536,7 @@ func (s *Signal[T]) Set(next T) {
 	s.ver.Add(1)
 	head := s.subsHead
 	if head == nil {
+		unlocked = true
 		s.mu.Unlock()
 		if devhook.Enabled && s.devKey != "" {
 			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
@@ -489,6 +545,7 @@ func (s *Signal[T]) Set(next T) {
 	}
 	if head.nextSub == nil {
 		c := head.comp
+		unlocked = true
 		s.mu.Unlock()
 		if devhook.Enabled && s.devKey != "" {
 			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
@@ -501,6 +558,7 @@ func (s *Signal[T]) Set(next T) {
 	for e := head; e != nil; e = e.nextSub {
 		subs = append(subs, e.comp)
 	}
+	unlocked = true
 	s.mu.Unlock()
 	if devhook.Enabled && s.devKey != "" {
 		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
@@ -551,7 +609,7 @@ func notifySingleSub(c *compNode) {
 	}
 	rt.mu.Lock()
 	if rt.flushing || rt.evaluating > 0 {
-		rt.inbox = append(rt.inbox, c)
+		rt.inbox = append(rt.inbox, inboxItem{comp: c, target: stateDirty})
 		rt.mu.Unlock()
 		return
 	}
@@ -586,7 +644,7 @@ func notifySubscribers(subs []*compNode) {
 		firstRT.mu.Lock()
 		if firstRT.flushing || firstRT.evaluating > 0 {
 			for _, c := range subs {
-				firstRT.inbox = append(firstRT.inbox, c)
+				firstRT.inbox = append(firstRT.inbox, inboxItem{comp: c, target: stateDirty})
 			}
 			firstRT.mu.Unlock()
 			return
@@ -606,13 +664,14 @@ func notifySubscribers(subs []*compNode) {
 		firstRT.flushLocked()
 		return
 	}
-	notifySubscribersMultiRT(subs)
+	notifySubscribersMultiRT(subs, stateDirty)
 }
 
-func notifySubscribersMultiRT(subs []*compNode) {
+func notifySubscribersMultiRT(subs []*compNode, target compState) {
 	// Multi-runtime fallback: post to inbox when target runtime is active, else mark
-	// dirty per runtime and flush each unique idle/unbatched runtime. Also loop to
-	// dispatch any foreign-runtime subscribers discovered on Memo chains.
+	// dirty/check per runtime and flush each unique idle/unbatched runtime. Also loop
+	// to dispatch any foreign-runtime subscribers discovered on Memo chains with
+	// stateCheck so cross-runtime early cutoff is preserved.
 	for len(subs) > 0 {
 		var seenRTs [4]*Runtime
 		rts := seenRTs[:0]
@@ -624,11 +683,11 @@ func notifySubscribersMultiRT(subs []*compNode) {
 			}
 			rt.mu.Lock()
 			if rt.flushing || rt.evaluating > 0 {
-				rt.inbox = append(rt.inbox, c)
+				rt.inbox = append(rt.inbox, inboxItem{comp: c, target: target})
 				rt.mu.Unlock()
 				continue
 			}
-			markDirtyLocked(rt, c, stateDirty)
+			markDirtyLocked(rt, c, target)
 			if len(rt.foreignDirty) > 0 {
 				extra = append(extra, rt.foreignDirty...)
 				rt.foreignDirty = nil
@@ -669,6 +728,7 @@ func notifySubscribersMultiRT(subs []*compNode) {
 			}
 		}
 		subs = extra
+		target = stateCheck
 	}
 }
 
@@ -798,6 +858,9 @@ func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *T
 					}
 					rt.mu.Lock()
 					rt.evaluating--
+					if panicked && c.state != stateDisposed {
+						c.state = stateDirty
+					}
 					c.executing = false
 					done := c.evalDone
 					c.evalDone = nil
@@ -968,6 +1031,8 @@ func (m *Memo[T]) Get(t *Track) T {
 		caller = t.node
 	}
 
+	var val T
+	var ver uint64
 	rt := m.comp.rt
 	if rt != nil {
 		crossRTCaller := caller != nil && caller.rt != nil && caller.rt != rt
@@ -996,8 +1061,18 @@ func (m *Memo[T]) Get(t *Track) T {
 			if len(rt.inbox) > 0 {
 				rt.drainInboxLocked()
 			}
-			if m.comp.state != stateDisposed && (m.comp.state != stateClean || m.comp.executing) {
+			for m.comp.state != stateDisposed && (m.comp.state != stateClean || m.comp.executing) {
 				m.core.ensureFreshLocked(rt, caller)
+			}
+			// Snapshot value/version and subscribe while holding rt.mu (obeying
+			// rt.mu -> m.mu and rt.mu -> m.core.mu) so concurrent dirtying cannot
+			// scan m.core.subsHead before caller is subscribed.
+			m.mu.RLock()
+			val = m.val
+			ver = m.core.ver.Load()
+			m.mu.RUnlock()
+			if tracked && m.comp.state != stateDisposed {
+				caller.trackSource(m.core, ver)
 			}
 			if !crossRTCaller && rt.evaluating == 0 && rt.batchDepth == 0 && !rt.flushing && (rt.queue.len() > 0 || len(rt.inbox) > 0) {
 				rt.flushLocked()
@@ -1011,15 +1086,89 @@ func (m *Memo[T]) Get(t *Track) T {
 		if afterFlush != nil {
 			afterFlush()
 		}
+		return val
+	}
+
+	if owner := m.comp.owner; owner != nil {
+		for {
+			owner.mu.Lock()
+			if m.comp.state == stateDisposed {
+				owner.mu.Unlock()
+				break
+			}
+			if m.comp.executing {
+				if isEvalCycle(caller, m.comp) {
+					owner.mu.Unlock()
+					panic(errcode.New(errcode.RXCycle, "", nil))
+				}
+				done := m.comp.evalDone
+				if done == nil {
+					done = make(chan struct{})
+					m.comp.evalDone = done
+				}
+				owner.mu.Unlock()
+				<-done
+				continue
+			}
+			needEval := m.comp.state != stateClean
+			if !needEval {
+				for e := m.comp.depsHead; e != nil; e = e.nextDep {
+					if e.src.sourceVersion() != e.seenVersion {
+						needEval = true
+						break
+					}
+				}
+			}
+			if !needEval {
+				m.mu.RLock()
+				val = m.val
+				ver = m.core.ver.Load()
+				m.mu.RUnlock()
+				if tracked {
+					caller.trackSource(m.core, ver)
+				}
+				owner.mu.Unlock()
+				return val
+			}
+			m.comp.state = stateClean
+			m.comp.executing = true
+			owner.mu.Unlock()
+
+			panicked := true
+			func() {
+				defer func() {
+					owner.mu.Lock()
+					if panicked && m.comp.state != stateDisposed {
+						m.comp.state = stateDirty
+					}
+					m.comp.executing = false
+					done := m.comp.evalDone
+					m.comp.evalDone = nil
+					if done != nil {
+						close(done)
+					}
+					disposed := m.comp.state == stateDisposed
+					if disposed {
+						m.comp.gen++
+					}
+					owner.mu.Unlock()
+					if disposed {
+						m.comp.finishDispose()
+					}
+				}()
+				m.evaluate()
+				panicked = false
+			}()
+		}
 	}
 
 	m.mu.RLock()
-	val := m.val
-	ver := m.core.ver.Load()
+	val = m.val
+	ver = m.core.ver.Load()
 	m.mu.RUnlock()
 
 	if tracked && !m.comp.disposed.Load() {
-		t.node.trackSource(m.core, ver)
+		caller.trackSource(m.core, ver)
 	}
 	return val
 }
