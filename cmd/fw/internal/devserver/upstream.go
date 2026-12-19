@@ -17,17 +17,43 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
+// upstreamReadyTimeout bounds how long a freshly started server may take to
+// accept connections before it is treated as failed.
+const upstreamReadyTimeout = 3 * time.Second
+
 type upstreamManager struct {
 	projectDir string
 	serverPkg  string
 	configPath string
 
 	mu         sync.Mutex
-	cmd        *exec.Cmd
-	addr       string
-	binPath    string
+	cur        upstreamProc
 	seq        int
 	restarting bool
+	stopped    bool
+}
+
+// upstreamProc is one server process: its listen address, the binary it runs,
+// and how to tear it down. A zero value is a no-op to kill.
+type upstreamProc struct {
+	cmd  *exec.Cmd
+	addr string
+	bin  string
+	// stop is an optional extra teardown hook used by tests in place of a process.
+	stop func()
+}
+
+func (p upstreamProc) kill() {
+	if p.cmd != nil && p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+		_, _ = p.cmd.Process.Wait()
+	}
+	if p.stop != nil {
+		p.stop()
+	}
+	if p.bin != "" {
+		_ = os.Remove(p.bin)
+	}
 }
 
 func newUpstreamManager(projectDir, serverPkg string) *upstreamManager {
@@ -51,10 +77,23 @@ func (u *upstreamManager) TargetURL() string {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.addr == "" {
+	if u.cur.addr == "" {
 		return ""
 	}
-	return "http://" + u.addr
+	return "http://" + u.cur.addr
+}
+
+// Starting reports whether a start or restart is in flight and no upstream is
+// serving yet. The proxy waits for such an upstream instead of serving the
+// fallback shell. During a restart of a running upstream it reports false,
+// because the old process keeps serving until the new one is ready.
+func (u *upstreamManager) Starting() bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.restarting && u.cur.addr == ""
 }
 
 func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
@@ -105,8 +144,6 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
-	u.Stop()
-
 	runCmd := exec.Command(nextBin)
 	runCmd.Dir = u.projectDir
 	env := append(os.Environ(),
@@ -123,35 +160,50 @@ func (u *upstreamManager) StartOrRestart(ctx context.Context) error {
 		return fmt.Errorf("start upstream server: %w", err)
 	}
 
+	next := upstreamProc{cmd: runCmd, addr: addr, bin: nextBin}
+	return u.activate(ctx, next, dialUpstreamReady)
+}
+
+// activate makes next the serving upstream once ready reports that it accepts
+// connections. The previous process keeps serving until the swap, so there is
+// never a moment without a working upstream. If next never becomes ready, next
+// is torn down and the previous process is left running. The previous process
+// is stopped only after the swap.
+func (u *upstreamManager) activate(ctx context.Context, next upstreamProc, ready func(context.Context, string) bool) error {
+	if !ready(ctx, next.addr) {
+		next.kill()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("upstream server %s did not accept connections within %s", next.addr, upstreamReadyTimeout)
+	}
+
 	u.mu.Lock()
-	u.cmd = runCmd
-	u.addr = addr
-	u.binPath = nextBin
+	if u.stopped {
+		u.mu.Unlock()
+		next.kill()
+		return errors.New("upstream manager stopped")
+	}
+	old := u.cur
+	u.cur = next
 	u.mu.Unlock()
 
-	waitForPort(ctx, addr, 3*time.Second)
+	old.kill()
 	return nil
 }
 
+// Stop shuts the managed upstream down for good; later restarts are refused.
 func (u *upstreamManager) Stop() {
 	if u == nil {
 		return
 	}
 	u.mu.Lock()
-	cmd := u.cmd
-	bin := u.binPath
-	u.cmd = nil
-	u.addr = ""
-	u.binPath = ""
+	cur := u.cur
+	u.stopped = true
+	u.cur = upstreamProc{}
 	u.mu.Unlock()
 
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	}
-	if bin != "" {
-		_ = os.Remove(bin)
-	}
+	cur.kill()
 }
 
 func reserveLoopbackPort() (int, error) {
@@ -167,23 +219,29 @@ func reserveLoopbackPort() (int, error) {
 	return ta.Port, nil
 }
 
-func waitForPort(ctx context.Context, addr string, timeout time.Duration) {
+func dialUpstreamReady(ctx context.Context, addr string) bool {
+	return waitForPort(ctx, addr, upstreamReadyTimeout)
+}
+
+// waitForPort polls addr until it accepts a TCP connection, reporting whether it did before timeout or ctx end.
+func waitForPort(ctx context.Context, addr string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
 		if err == nil {
 			_ = conn.Close()
-			return
+			return true
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+	return false
 }
 
 func hasGoPackageFiles(projectDir, pkgPath string) bool {

@@ -2,6 +2,9 @@ package devserver
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -20,52 +23,38 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
-func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) http.Handler {
+// devUpstreamWaitTimeout bounds how long a request waits for a managed upstream
+// that is starting or restarting. It covers a normal server start (the readiness
+// wait is upstreamReadyTimeout) before the request fails with 502.
+const devUpstreamWaitTimeout = 3 * time.Second
+
+// devUpstreamPollInterval is how often a waiting request re-reads the upstream address.
+const devUpstreamPollInterval = 50 * time.Millisecond
+
+func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() bool, projectDir, publicDir, distDir, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) http.Handler {
+	rewrite := func(resp *http.Response) error {
+		return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamURL := ""
 		if upstreamURLFn != nil {
 			upstreamURL = upstreamURLFn()
 		}
+		if upstreamURL == "" && upstreamStartingFn != nil && upstreamStartingFn() {
+			// A managed upstream exists but is not ready yet: wait for it rather
+			// than serving the fallback shell.
+			upstreamURL = waitForUpstreamURL(r.Context(), upstreamURLFn, devUpstreamWaitTimeout)
+			if upstreamURL == "" {
+				http.Error(w, "upstream dev server starting", http.StatusBadGateway)
+				return
+			}
+		}
 		if upstreamURL != "" {
 			if target, err := url.Parse(upstreamURL); err == nil {
 				proxy := httputil.NewSingleHostReverseProxy(target)
-				proxy.ModifyResponse = func(resp *http.Response) error {
-					return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
-				}
+				proxy.ModifyResponse = rewrite
 				proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-					// Brief retry window during managed server restarts.
-					for i := 0; i < 4; i++ {
-						select {
-						case <-r.Context().Done():
-							return
-						case <-time.After(100 * time.Millisecond):
-						}
-						curURL := upstreamURL
-						if upstreamURLFn != nil {
-							if next := upstreamURLFn(); next != "" {
-								curURL = next
-							}
-						}
-						t2, parseErr := url.Parse(curURL)
-						if parseErr != nil {
-							continue
-						}
-						retryReq := r.Clone(r.Context())
-						retryReq.URL.Scheme = t2.Scheme
-						retryReq.URL.Host = t2.Host
-						retryReq.Host = t2.Host
-						retryReq.RequestURI = ""
-						resp, reqErr := http.DefaultTransport.RoundTrip(retryReq)
-						if reqErr == nil {
-							defer resp.Body.Close()
-							_ = rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
-							copyHeaders(w.Header(), resp.Header)
-							w.WriteHeader(resp.StatusCode)
-							_, _ = io.Copy(w, resp.Body)
-							return
-						}
-					}
-					http.Error(w, "upstream dev server restarting", http.StatusBadGateway)
+					retryUpstreamAfterRestart(w, r, upstreamURLFn, upstreamURL, rewrite)
 				}
 				proxy.ServeHTTP(w, r)
 				return
@@ -74,6 +63,75 @@ func newAppProxyHandler(upstreamURLFn func() string, projectDir, publicDir, dist
 		// Fallback static / dev shell handler when no upstream server is running.
 		serveLocalDevFallback(w, r, projectDir, publicDir, distDir, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 	})
+}
+
+// waitForUpstreamURL returns the first non-empty upstream address that fn reports
+// before timeout or ctx ends, or "" if neither happens first.
+func waitForUpstreamURL(ctx context.Context, fn func() string, timeout time.Duration) string {
+	if fn == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(devUpstreamPollInterval)
+	defer ticker.Stop()
+	for {
+		if next := fn(); next != "" {
+			return next
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-ticker.C:
+		}
+	}
+}
+
+// retryUpstreamAfterRestart re-sends a request whose upstream connection failed,
+// as happens when a restart stops the old process. It retries against the current
+// upstream address until devUpstreamWaitTimeout passes or the request context ends,
+// then answers 502.
+func retryUpstreamAfterRestart(w http.ResponseWriter, r *http.Request, upstreamURLFn func() string, lastURL string, rewrite func(*http.Response) error) {
+	ctx, cancel := context.WithTimeout(r.Context(), devUpstreamWaitTimeout)
+	defer cancel()
+	ticker := time.NewTicker(devUpstreamPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			http.Error(w, "upstream dev server restarting", http.StatusBadGateway)
+			return
+		case <-ticker.C:
+		}
+		curURL := lastURL
+		if upstreamURLFn != nil {
+			if next := upstreamURLFn(); next != "" {
+				curURL = next
+			}
+		}
+		if curURL == "" {
+			continue
+		}
+		t2, err := url.Parse(curURL)
+		if err != nil {
+			continue
+		}
+		retryReq := r.Clone(ctx)
+		retryReq.URL.Scheme = t2.Scheme
+		retryReq.URL.Host = t2.Host
+		retryReq.Host = t2.Host
+		retryReq.RequestURI = ""
+		resp, err := http.DefaultTransport.RoundTrip(retryReq)
+		if err != nil {
+			continue
+		}
+		defer resp.Body.Close()
+		_ = rewrite(resp)
+		copyHeaders(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+		return
+	}
 }
 
 func resolveProjectDir(projectDir, sub string) string {
@@ -134,14 +192,7 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 			_ = root.Close()
 			if readErr == nil {
 				if strings.HasSuffix(strings.ToLower(relSlash), ".html") {
-					body := injectDevMeta(data, browserToken, stateSnapshot)
-					applyDevCSPHeaders(w.Header(), devHost, strictCSP)
-					applyDevIsolationHeaders(w.Header(), isolation)
-					w.Header().Set("Content-Type", "text/html; charset=utf-8")
-					w.WriteHeader(http.StatusOK)
-					if r.Method != http.MethodHead {
-						_, _ = w.Write(body)
-					}
+					serveFallbackHTML(w, r, data, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 					return
 				}
 				if ct := devAssetContentType(relSlash, data); ct != "" {
@@ -161,15 +212,37 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 	}
 
 	// Default dev HTML shell referencing wasm_exec.js, built loader from manifest, and /_fw/dev/client.js.
-	shell := buildDevFallbackHTML(projectDir, distDir)
-	body := injectDevMeta(shell, browserToken, stateSnapshot)
-	applyDevCSPHeaders(w.Header(), devHost, strictCSP)
+	serveFallbackHTML(w, r, buildDevFallbackHTML(projectDir, distDir), browserToken, devHost, strictCSP, stateSnapshot, isolation)
+}
+
+// serveFallbackHTML writes an HTML page served by the dev fallback. Each response
+// gets a fresh style nonce. The client framework takes its nonce from an existing
+// style[nonce] or script[nonce] element, so the page carries an empty
+// <style data-fw-css> with that nonce, and the CSP allows exactly that nonce.
+func serveFallbackHTML(w http.ResponseWriter, r *http.Request, page []byte, browserToken, devHost string, strictCSP, stateSnapshot bool, isolation string) {
+	nonce, err := newCSPNonce()
+	if err != nil {
+		http.Error(w, "generate CSP nonce", http.StatusInternalServerError)
+		return
+	}
+	body := injectDevMeta(page, browserToken, stateSnapshot)
+	body = insertIntoHead(body, `<style data-fw-css nonce="`+html.EscapeString(nonce)+`"></style>`)
+	applyDevFallbackCSPHeaders(w.Header(), devHost, strictCSP, nonce)
 	applyDevIsolationHeaders(w.Header(), isolation)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
 	}
+}
+
+// newCSPNonce returns 128 bits of crypto/rand entropy, base64 encoded.
+func newCSPNonce() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return base64.RawStdEncoding.EncodeToString(b[:]), nil
 }
 
 func buildDevFallbackHTML(projectDir, distDir string) []byte {
@@ -401,23 +474,27 @@ func injectDevMeta(htmlBytes []byte, browserToken string, stateSnapshot bool) []
 		browserToken,
 		snapVal,
 	)
+	return insertIntoHead(htmlBytes, metaTags)
+}
+
+// insertIntoHead places tags just before </head>, else just after <head>, else at the start.
+func insertIntoHead(htmlBytes []byte, tags string) []byte {
 	lower := bytes.ToLower(htmlBytes)
 	if idx := bytes.Index(lower, []byte("</head>")); idx >= 0 {
-		out := make([]byte, 0, len(htmlBytes)+len(metaTags))
-		out = append(out, htmlBytes[:idx]...)
-		out = append(out, []byte(metaTags)...)
-		out = append(out, htmlBytes[idx:]...)
-		return out
+		return spliceAt(htmlBytes, idx, tags)
 	}
 	if idx := bytes.Index(lower, []byte("<head>")); idx >= 0 {
-		pos := idx + len("<head>")
-		out := make([]byte, 0, len(htmlBytes)+len(metaTags))
-		out = append(out, htmlBytes[:pos]...)
-		out = append(out, []byte(metaTags)...)
-		out = append(out, htmlBytes[pos:]...)
-		return out
+		return spliceAt(htmlBytes, idx+len("<head>"), tags)
 	}
-	return append([]byte(metaTags), htmlBytes...)
+	return append([]byte(tags), htmlBytes...)
+}
+
+func spliceAt(htmlBytes []byte, pos int, tags string) []byte {
+	out := make([]byte, 0, len(htmlBytes)+len(tags))
+	out = append(out, htmlBytes[:pos]...)
+	out = append(out, tags...)
+	out = append(out, htmlBytes[pos:]...)
+	return out
 }
 
 // applyDevIsolationHeaders sets the headers for security.crossOriginIsolation,
@@ -435,7 +512,23 @@ func applyDevIsolationHeaders(h http.Header, isolation string) {
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 }
 
+// applyDevCSPHeaders sets the dev CSP on responses proxied from the app server or
+// served from dist. When a policy already exists, only connect-src is relaxed.
 func applyDevCSPHeaders(h http.Header, devHost string, strictCSP bool) {
+	applyDevCSPWithStyleNonce(h, devHost, strictCSP, "")
+}
+
+// applyDevFallbackCSPHeaders is applyDevCSPHeaders for HTML served by the dev
+// fallback, whose style-src also allows the response's style nonce.
+func applyDevFallbackCSPHeaders(h http.Header, devHost string, strictCSP bool, nonce string) {
+	applyDevCSPWithStyleNonce(h, devHost, strictCSP, nonce)
+}
+
+// applyDevCSPWithStyleNonce builds the default dev policy. A non-empty styleNonce
+// adds 'nonce-<styleNonce>' to style-src. Fallback responses never carry an
+// upstream policy, so the nonce only reaches the built-in branch; a policy that
+// already exists is relaxed for connect-src alone.
+func applyDevCSPWithStyleNonce(h http.Header, devHost string, strictCSP bool, styleNonce string) {
 	if !strictCSP && h.Get("Content-Security-Policy") == "" {
 		return
 	}
@@ -445,8 +538,12 @@ func applyDevCSPHeaders(h http.Header, devHost string, strictCSP bool) {
 	}
 	existing := h.Get("Content-Security-Policy")
 	if existing == "" {
+		styleSrc := "'self'"
+		if styleNonce != "" {
+			styleSrc += " 'nonce-" + styleNonce + "'"
+		}
 		h.Set("Content-Security-Policy",
-			"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src "+connectExtra+"; worker-src 'self'; object-src 'none'; base-uri 'self'")
+			"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src "+styleSrc+"; connect-src "+connectExtra+"; worker-src 'self'; object-src 'none'; base-uri 'self'")
 		return
 	}
 	// Relax ONLY connect-src in existing CSP without touching script-src or style-src.

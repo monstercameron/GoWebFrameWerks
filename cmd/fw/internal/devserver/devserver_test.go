@@ -95,7 +95,7 @@ func TestDevServerStrictCSPAndAssets(t *testing.T) {
 		t.Errorf("client.js status = %d, want 200", jsResp.StatusCode)
 	}
 	js := string(jsBytes)
-	for _, want := range []string{"__FW_HOTSWAP__", "instantiateStreaming", `role", "alertdialog"`, "Copy LLM Debug JSON"} {
+	for _, want := range []string{"__FW_HOTSWAP__", "instantiateStreaming", `role", "alertdialog"`, "Copy LLM Debug JSON", "cancelGoTimers(oldGo)", "_scheduledTimeouts"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("client.js missing %q", want)
 		}

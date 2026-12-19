@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.7] - 2026-12-19
+
+### Fixed
+- **`fw dev`: a page load during an app-server restart no longer gets an unstyled page.** The dev server stopped the old app server before the new one was listening, and requests in that gap got the dev server's fallback page. The fallback page was served with `style-src 'self'` and no nonce, so the browser blocked every style the client inserted. A restart now starts the new server, waits until it accepts connections, switches over and only then stops the old one; if the new one never becomes ready, the old one keeps serving. While a server is starting, requests wait for it (up to 3 s) instead of getting the fallback. The fallback page and dist HTML now carry a per-response nonce in `style-src` and on an empty `<style data-fw-css>`, and send the cross-origin isolation headers when isolation is on. Responses proxied from the app server keep their own policy.
+- **`fw dev`: hot swap no longer logs "Go program has already exited".** `wasm_exec.js` does not cancel the timers it scheduled when a Go program exits, so one fired after the old instance was torn down. The dev client now waits for the old instance to exit (also for the instance the page booted with, which had no run promise registered) and cancels its pending timers. The loader exposes `currentGo()` and `currentRun()` for this.
+
+Together with v1.6.5 this closes the report that a dev reload lost its CSS until a manual refresh. All three paths were checked in a browser.
+
+No exported API change.
+
 ## [1.6.6] - 2026-12-19
 
 ### Fixed

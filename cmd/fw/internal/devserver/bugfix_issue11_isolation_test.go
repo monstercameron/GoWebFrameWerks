@@ -145,7 +145,7 @@ func TestBugfixIssue11UpstreamIsolation(t *testing.T) {
 
 	for _, path := range []string{"/worker.js", "/"} {
 		t.Run(path, func(t *testing.T) {
-			h := newAppProxyHandler(func() string { return upstream.URL }, t.TempDir(), "", "dist", "tok", "localhost", false, false, "require-corp")
+			h := newAppProxyHandler(func() string { return upstream.URL }, nil, t.TempDir(), "", "dist", "tok", "localhost", false, false, "require-corp")
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 			if rec.Code != http.StatusOK {

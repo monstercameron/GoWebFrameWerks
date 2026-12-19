@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.7 — `fw dev` Restarts and Hot Swaps Without Losing Styles (`2026-12-19`)
+
+- **One symptom, three causes.** "The page loses its CSS after a dev reload" came from: the hot swap reading a stale boot payload (v1.6.5); a request landing in the gap between stopping the old app server and the new one listening, which served a fallback page whose CSP blocked all inline styles; and, separately, a console error from the old Go instance's timers firing after exit. A manual refresh "fixed" the second because by then the new server was up.
+- **Measured.** Polling `/` from four loops while making six edits: before, 2 of about 137 responses were the fallback page; after, 0 of 196.
+- **The node tests passed before the browser did.** The first version of the timer fix passed its node harness and a mutation check, yet the first swap after a page load still threw in Chromium: the instance the page booted with never registers its run promise with the hot-swap object, so the cleanup path was skipped. The harness now models the boot instance. Real-browser checks stay part of the gate for dev-client changes.
+
+---
+
 ## v1.6.6 — Backlog Round Three (`2026-12-19`)
 
 - **Where the agent stopped and why.** Fifteen fixes landed. Eleven items came back as decisions rather than code: an emptied numeric input (#19 UI-18), radio siblings in the client fast path (#22), re-rendered rows after a rolled-back single-child serialization (#25), and four reactive-core contracts (#26 RX-01, RX-05, RX2-09; #27 RX-06, RX2-10). In each, every fix would break a rule in AGENTS.md (zero allocation on the hot path, no user callback under a lock) or change a contract. #20's border-side utilities worked but cost 8,091 bytes of site bundle against a 2,000-byte allowance, so they were reverted.

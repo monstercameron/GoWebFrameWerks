@@ -170,8 +170,13 @@ func (s *Server) registerRoutes() {
 		return ""
 	}
 
+	upstreamStartingFn := func() bool {
+		return s.upstream != nil && s.upstream.Starting()
+	}
+
 	proxyHandler := newAppProxyHandler(
 		upstreamURLFn,
+		upstreamStartingFn,
 		s.opts.ProjectDir,
 		s.opts.Config.App.PublicDir,
 		s.opts.Config.App.OutDir,

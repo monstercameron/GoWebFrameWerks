@@ -785,6 +785,10 @@ func LoaderJS() string {
     document.head.appendChild(s);
   }
   let __fwExitShown = false;
+  // __fwCurrentGo is the Go instance most recently run by runAndWatchGo.
+  let __fwCurrentGo = null;
+  // __fwCurrentRun is the promise runAndWatchGo returned for that instance; it settles when the program exits.
+  let __fwCurrentRun = null;
   let __fwExitHook = null;
   const __fwRecentActions = [];
   function __fwDescribeTarget(el) {
@@ -1161,6 +1165,8 @@ func LoaderJS() string {
   }
   function runAndWatchGo(go, inst) {
     __fwExitShown = false;
+    // Dev hot swap reads this to clean up the old instance's timers after it exits.
+    if (go) __fwCurrentGo = go;
     let capturedCode = null;
     if (go && typeof go.exit === "function") {
       const origExit = go.exit.bind(go);
@@ -1173,21 +1179,23 @@ func LoaderJS() string {
         }
       };
     }
-    let runPromise;
+    let run;
     try {
-      runPromise = go.run(inst);
+      run = Promise.resolve(go.run(inst)).then(
+        () => {
+          handleWasmExit(capturedCode === null ? 0 : capturedCode, null);
+        },
+        (err) => {
+          handleWasmExit(capturedCode === null ? 1 : capturedCode, err);
+        }
+      );
     } catch (err) {
       handleWasmExit(capturedCode === null ? 1 : capturedCode, err);
-      return Promise.reject(err);
+      run = Promise.reject(err);
     }
-    return Promise.resolve(runPromise).then(
-      () => {
-        handleWasmExit(capturedCode === null ? 0 : capturedCode, null);
-      },
-      (err) => {
-        handleWasmExit(capturedCode === null ? 1 : capturedCode, err);
-      }
-    );
+    // The settled-on-exit promise lets a hot swap wait for this program to exit.
+    __fwCurrentRun = run;
+    return run;
   }
   async function bootWasm(url, sri) {
     const go = new Go();
@@ -1229,6 +1237,12 @@ func LoaderJS() string {
         __fwDetachPreReady(true);
       },
       runGo: runAndWatchGo,
+      currentRun() {
+        return __fwCurrentRun;
+      },
+      currentGo() {
+        return __fwCurrentGo;
+      },
       spawnWorker() {
         if (!resolvedWorkerURL) throw new Error("Web Worker loader URL unavailable");
         const worker = new Worker(resolvedWorkerURL);

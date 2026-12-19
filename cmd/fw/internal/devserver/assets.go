@@ -1098,6 +1098,33 @@ const ClientJS = `(() => {
     agentWS = ws;
   }
 
+  // activeGo is the Go instance this page last hot-swapped in. The loader's
+  // currentGo() is preferred when it exists.
+  let activeGo = null;
+  function currentGoInstance() {
+    const loader = window.__FW_LOADER__;
+    if (loader && typeof loader.currentGo === "function") {
+      const g = loader.currentGo();
+      if (g) return g;
+    }
+    return activeGo;
+  }
+  // currentRunPromise is the loader's run promise for the instance it last ran, or null.
+  function currentRunPromise() {
+    const loader = window.__FW_LOADER__;
+    if (loader && typeof loader.currentRun === "function") return loader.currentRun() || null;
+    return null;
+  }
+  // cancelGoTimers clears the timers wasm_exec.js scheduled for a Go instance. An
+  // exited program leaves them pending, and when one fires its _resume throws
+  // "Go program has already exited". It does nothing when the field is absent
+  // (other wasm_exec versions).
+  function cancelGoTimers(g) {
+    if (!g || !g._scheduledTimeouts || typeof g._scheduledTimeouts.forEach !== "function") return;
+    g._scheduledTimeouts.forEach((handle) => clearTimeout(handle));
+    g._scheduledTimeouts.clear();
+  }
+
   async function hotSwapWasm(wasmURL, preserveState) {
     clearErrorOverlay();
     const shouldPreserve = preserveState !== false && stateSnapshotEnabled;
@@ -1112,7 +1139,9 @@ const ClientJS = `(() => {
     window.__FW_HOTSWAPPING__ = true;
     try {
       // Step 1: Deterministic teardown (snapshot signals, dispose owners/workers, close WS 4000).
-      const oldRunPromise = hs.teardown();
+      const oldGo = currentGoInstance();
+      // A teardown that returns no promise (the boot instance) falls back to the loader's run promise.
+      const oldRunPromise = hs.teardown() || currentRunPromise();
       if (agentWS && agentWS.readyState === WebSocket.OPEN) {
         agentWS.close(4000, "hot-swap");
       }
@@ -1126,6 +1155,8 @@ const ClientJS = `(() => {
           location.reload();
           return;
         }
+        // The old program has exited: cancel the timers it left pending.
+        cancelGoTimers(oldGo);
       }
       // Clear stale hotswap reference so state restoration waits for the fresh Wasm instance.
       if (window.__FW_HOTSWAP__ === hs) {
@@ -1149,6 +1180,7 @@ const ClientJS = `(() => {
       const nextRunPromise = (window.__FW_LOADER__ && typeof window.__FW_LOADER__.runGo === "function")
         ? window.__FW_LOADER__.runGo(go, inst)
         : go.run(inst);
+      activeGo = go;
       if (window.__FW_HOTSWAP__ && window.__FW_HOTSWAP__.setRunPromise) {
         window.__FW_HOTSWAP__.setRunPromise(nextRunPromise);
       }
