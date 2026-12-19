@@ -39,6 +39,16 @@ func unitExtractBindParts(t *testing.T, item h.Item) (*view.BindValueItem, *view
 	return bv, ch, mh
 }
 
+// advanceBubble advances the enclosing synctest.Test virtual clock by d and
+// waits until all goroutines in the bubble settle.
+func advanceBubble(t *testing.T, d time.Duration) {
+	t.Helper()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	<-timer.C
+	synctest.Wait()
+}
+
 func TestUnitDebounceBindDeterministic(t *testing.T) {
 	t.Run("coalescing, exact delay boundary, and disposal", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -58,16 +68,14 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 
 			mh.Fn(ctx, &unitBasicHandle{connected: true})
 			bv.Write("  one  ")
-			time.Sleep(30 * time.Millisecond)
+			advanceBubble(t, 30*time.Millisecond)
 			bv.Write("  two  ")
-			time.Sleep(49 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 49*time.Millisecond)
 			if got := sig.Peek(); got != "pre" {
 				t.Fatalf("before debounce elapsed: got %q, want %q", got, "pre")
 			}
 
-			time.Sleep(1 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 1*time.Millisecond)
 			if got := sig.Peek(); got != "two" {
 				t.Fatalf("at debounce deadline: got %q, want %q", got, "two")
 			}
@@ -76,16 +84,14 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			bv.Write("  cancelled  ")
 			owner.Dispose()
 			owner.Dispose() // double dispose safe
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 100*time.Millisecond)
 			if got := sig.Peek(); got != "two" {
 				t.Fatalf("after dispose timer fired: got %q, want %q", got, "two")
 			}
 
 			// Write AFTER dispose is ignored.
 			bv.Write("  after  ")
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 100*time.Millisecond)
 			if got := sig.Peek(); got != "two" {
 				t.Fatalf("write after dispose mutated signal: got %q, want %q", got, "two")
 			}
@@ -117,8 +123,7 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			if len(writes) != 0 {
 				t.Fatalf("writes fired immediately: got %v, want empty", writes)
 			}
-			time.Sleep(40 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 40*time.Millisecond)
 			if len(writes) != 1 || writes[0] != "b" {
 				t.Fatalf("writes = got %v, want [b]", writes)
 			}
@@ -131,8 +136,7 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			bv, _, mh := unitExtractBindParts(t, h.BindValueWith(sig, h.DebounceBind(20*time.Millisecond)))
 			mh.Fn(nil, &unitBasicHandle{connected: true})
 			bv.Write("ok")
-			time.Sleep(20 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 20*time.Millisecond)
 			if got := sig.Peek(); got != "ok" {
 				t.Fatalf("nil-ctx debounced write = got %q, want %q", got, "ok")
 			}
@@ -143,8 +147,7 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			bv2, _, mh2 := unitExtractBindParts(t, h.BindValueWith(sig2, h.DebounceBind(20*time.Millisecond)))
 			mh2.Fn(deadCtx, &unitBasicHandle{connected: true})
 			bv2.Write("dropped")
-			time.Sleep(50 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 50*time.Millisecond)
 			if got := sig2.Peek(); got != "stay" {
 				t.Fatalf("already-disposed owner accepted write: got %q, want %q", got, "stay")
 			}
@@ -165,8 +168,7 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			))
 			mh.Fn(ctx, &unitBasicHandle{connected: true})
 			bv.Write("trigger")
-			time.Sleep(10 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 10*time.Millisecond)
 			if calls != 1 {
 				t.Fatalf("setter calls = got %d, want 1", calls)
 			}
@@ -183,14 +185,12 @@ func TestUnitDebounceBindDeterministic(t *testing.T) {
 			mh.Fn(ctx, &unitBasicHandle{connected: true})
 			bv.Write("42")
 			bv.Write("1.") // overwrites pending with incomplete mid-typing input
-			time.Sleep(25 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 25*time.Millisecond)
 			if got := num.Peek(); got != 3.5 {
 				t.Fatalf("incomplete coalesced BindNumber clobbered signal: got %v, want 3.5", got)
 			}
 			bv.Write("9.25")
-			time.Sleep(25 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 25*time.Millisecond)
 			if got := num.Peek(); got != 9.25 {
 				t.Fatalf("valid coalesced BindNumber = got %v, want 9.25", got)
 			}
@@ -331,13 +331,11 @@ func TestUnitDeferTriggersAndLifecycleDeterministic(t *testing.T) {
 			for _, mh := range mounts {
 				mh.Fn(ctx, nil)
 			}
-			time.Sleep(49 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 49*time.Millisecond)
 			if got := evalSwitchText(t, ctx, sw); got != "before" {
 				t.Fatalf("at delay-1ms: got %q, want %q", got, "before")
 			}
-			time.Sleep(1 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 1*time.Millisecond)
 			if got := evalSwitchText(t, ctx, sw); got != "after" {
 				t.Fatalf("at exact delay: got %q, want %q", got, "after")
 			}
@@ -362,13 +360,11 @@ func TestUnitDeferTriggersAndLifecycleDeterministic(t *testing.T) {
 				mh.Fn(ctx, nil)
 			}
 			synctest.Wait()
-			time.Sleep(59 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 59*time.Millisecond)
 			if got := evalSwitchText(t, ctx, sw); got != "loading" {
 				t.Fatalf("fast success before MinLoading: got %q, want %q", got, "loading")
 			}
-			time.Sleep(1 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 1*time.Millisecond)
 			if got := evalSwitchText(t, ctx, sw); got != "done" {
 				t.Fatalf("fast success at MinLoading: got %q, want %q", got, "done")
 			}
@@ -394,24 +390,24 @@ func TestUnitDeferTriggersAndLifecycleDeterministic(t *testing.T) {
 			if got := evalSwitchText(t, ctx, sw); got != "loading" {
 				t.Fatalf("fast error immediately: got %q, want %q", got, "loading")
 			}
-			time.Sleep(40 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 40*time.Millisecond)
 			if got := evalSwitchText(t, ctx, sw); got != "err:boom" {
 				t.Fatalf("fast error after MinLoading: got %q, want %q", got, "err:boom")
 			}
 		})
 
-		// Slow load (> MinLoading) transitions immediately without extra sleep.
+		// Slow load (> MinLoading) transitions immediately without extra wait.
 		synctest.Test(t, func(t *testing.T) {
 			ctx, owner := rx.NewRootContext(context.Background())
 			defer owner.Dispose()
 
+			release := make(chan struct{})
 			node := h.Defer(ctx, h.DeferOptions{
 				Trigger:    h.DeferImmediate,
 				Loading:    h.T("loading"),
 				MinLoading: 20 * time.Millisecond,
 				Load: func(context.Context) error {
-					time.Sleep(50 * time.Millisecond)
+					<-release
 					return nil
 				},
 			}, func(context.Context) h.Node { return h.T("done") })
@@ -419,7 +415,11 @@ func TestUnitDeferTriggersAndLifecycleDeterministic(t *testing.T) {
 			for _, mh := range mounts {
 				mh.Fn(ctx, nil)
 			}
-			time.Sleep(50 * time.Millisecond)
+			advanceBubble(t, 50*time.Millisecond)
+			if got := evalSwitchText(t, ctx, sw); got != "loading" {
+				t.Fatalf("slow load still blocked: got %q, want %q", got, "loading")
+			}
+			close(release)
 			synctest.Wait()
 			if got := evalSwitchText(t, ctx, sw); got != "done" {
 				t.Fatalf("slow load immediately on return: got %q, want %q", got, "done")
@@ -442,8 +442,7 @@ func TestUnitDeferTriggersAndLifecycleDeterministic(t *testing.T) {
 			synctest.Wait()
 			owner.Dispose()
 			owner.Dispose()
-			time.Sleep(100 * time.Millisecond)
-			synctest.Wait()
+			advanceBubble(t, 100*time.Millisecond)
 			if got := evalSwitchText(t, ctx, sw); got != "loading" {
 				t.Fatalf("dispose during MinLoading transitioned to %q, want loading", got)
 			}
