@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.24",
+  "currentVersion": "1.6.25",
   "versions": [
     {
       "version": "1.0.0",
@@ -3828,6 +3828,16 @@
       "version": "1.6.24",
       "date": "2026-12-19",
       "summary": "testkit and web/device oversized files split by responsibility (pure moves). No behaviour or exported API change.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.6.25",
+      "date": "2026-12-19",
+      "summary": "Server-side oversized files split by responsibility (pure moves). No behaviour or exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

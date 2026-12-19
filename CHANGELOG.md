@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.25] - 2026-12-19
+
+### Changed
+- Server-side files over 800 lines are split by responsibility: the app server, SSR cache, telemetry and traffic code, `web/device`'s native implementation, `formal/rxmodel` and `replay`. Declarations are moved unchanged (1,673 top-level declarations compared before and after); client Wasm is byte-for-byte the same size (#24).
+
+No behaviour or exported API change.
+
 ## [1.6.24] - 2026-12-19
 
 ### Changed

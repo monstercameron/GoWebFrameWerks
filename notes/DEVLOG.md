@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.6.25 — Splitting Where It Is Free (`2026-12-19`)
+
+- **Server code splits at no client cost.** Eight native-only or unlinked files became 41; the site Wasm stayed at exactly 12,578,257 bytes, which is the check that none of them reaches the client.
+- **Pruned imports leave holes.** Removing unused imports per file left blank lines inside 31 import blocks, and gofmt flagged two; the blocks are now one sorted standard-library group and one module group, the project's import rule.
+
+---
+
 ## v1.6.24 — File Names Cost Bytes (`2026-12-19`)
 
 - **A pure move is not free in Wasm.** Splitting `app/dom_fast_wasm.go`, `app/hydrate_wasm.go` and `css/tw/parser.go` into 39 files added 3,355 bytes to the site with no code change: each file's path goes into the binary's line table. Those three splits are held while the client budget is tight; the `testkit` and `web/device` splits, which the site does not link, are landed.
