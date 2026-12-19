@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.4.14",
+  "currentVersion": "1.4.15",
   "versions": [
     {
       "version": "1.0.0",
@@ -1351,6 +1351,16 @@
       "version": "1.4.14",
       "date": "2026-12-18",
       "summary": "rx: tests only (8 rx test files, no product file). A family of rx tests that depended on real-time goroutine scheduling and failed at low rates now run on fake time inside testing/synctest bubbles.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.4.15",
+      "date": "2026-12-18",
+      "summary": "app: streaming SSR now emits the __fw_persist__ script so rx.Persist state reaches the client, and RouteCache hits carry the current request's id instead of the first request's. No exported API change.",
       "added": [],
       "deprecated": [],
       "renamed": [],

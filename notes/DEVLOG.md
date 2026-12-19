@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.4.15 — Streaming SSR Emits rx.Persist State; RouteCache No Longer Replays Request IDs (GitHub #21) (`2026-12-18`)
+
+- **Streaming SSR persist (`app/stream.go`, GitHub #21 APP-01):** streaming SSR, the default mode of `app.Handler()`, never emitted the `<script id="__fw_persist__">` that buffered rendering and `RenderToString` emit, so `rx.Persist` / `rx.PersistString` state computed on the server never reached the client and hydration re-ran the load. The streaming renderer now creates the `PersistBag` and emits the script after the Suspense chunks have finished, immediately before `</body>`, through the same `EscapeBootJSON` path.
+- **RouteCache request id (`app/ssr_cache_native.go`, GitHub #21 APP-03):** `RouteCache` replayed the first request's `X-FW-Request-ID` header and `fw-request-id` meta tag to every later client on a cache hit; cached entries now store neither, and HIT/STALE responses carry the current request's id (`Content-Length` kept in sync).
+- **Tests:** `app/bugfix_issue21_persist_test.go` and `app/bugfix_issue21_cache_reqid_test.go`; both were confirmed to fail on the old code.
+- **Not fixed, and why:** APP-02 (boost frames and server islands render without their CSS rules) needs a decision on how partial CSS is delivered under strict CSP, since neither function receives the request nonce; APP-10 (ignored boot JSON marshal error) is not reachable through any public path because every input is already validated JSON.
+- **Not verified:** the persist fix was verified by tests and by reading the hydrator, not in a real browser, because no example uses `rx.Persist`; `app/traffic_native.go` `MicroCache` has a similar store/replay path that was not checked for the same request-id replay.
+
+---
+
 ## v1.4.14 — rx Timer and Async Tests Moved to Fake Time (No Product Change) (`2026-12-18`)
 
 - **Flaky tests fixed (`rx/cover_async_test.go`, `rx/timers_test.go`, `rx/helpers_test.go`, `rx/controller_test.go`, `rx/derived_list_test.go`, `rx/solid_primitives_test.go`, `rx/store_test.go`):** measured before the change at -count=1500 -cpu 1,2,8 (4,500 runs each, Go 1.27.3 and Go 1.25.0): `TestCoverTimersDebouncerThrottlerAndMapHelpers` "cancelled Debouncer fired" 2 / 10; `TestCoverTransitionSupersessionAndNoOwner` at five assertion sites 0-3 each; plus `TestMicrotaskAutoDrainCoalescesWithoutManualFlush` ("expected 1 coalesced auto-drain flush, got 2": a real 1 ms auto-drain timer firing between two scheduling calls). All were test bugs: a negative `Debouncer` delay clamps to a zero-delay timer that legitimately fires before the test's `Cancel`, and `Transition`'s flush timer is `AfterFunc(0)` and raced the test.

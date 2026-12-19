@@ -96,6 +96,9 @@ func (a *App) renderToStreamWithOpts(
 	defer rootOwner.Dispose()
 	rxinternal.EnableBootRecording(rootOwner.Runtime())
 	rxinternal.DeferEffects(rootOwner.Runtime(), true)
+	if _, ok := rx.PersistBagFromContext(reqCtx); !ok {
+		reqCtx = rx.WithPersistBag(reqCtx, rx.NewPersistBag())
+	}
 
 	locale, dir := a.negotiateLocale(r)
 	reqCtx = i18n.WithLocale(reqCtx, locale)
@@ -197,7 +200,7 @@ func (a *App) renderToStreamWithOpts(
 	rc := http.NewResponseController(w)
 	if len(pending) == 0 {
 		_ = rc.SetWriteDeadline(time.Now().Add(streamWriteDeadline))
-		_, writeErr := w.Write([]byte(docHTML))
+		_, writeErr := w.Write([]byte(injectPersistScriptAtEnd(docHTML, reqCtx)))
 		return status, writeErr
 	}
 
@@ -308,11 +311,15 @@ func (a *App) renderToStreamWithOpts(
 
 	wg.Wait()
 
-	if suffix != "" {
+	// Chunks may Persist state, so the bag is final only now. The script goes
+	// immediately before </body>, matching injectPersistScriptAtEnd; without
+	// </body> it is appended after the document.
+	tail := formatPersistScript(reqCtx) + suffix
+	if tail != "" {
 		writeMu.Lock()
 		if streamWriteErr == nil {
 			_ = rc.SetWriteDeadline(time.Now().Add(streamWriteDeadline))
-			_, streamWriteErr = w.Write([]byte(suffix))
+			_, streamWriteErr = w.Write([]byte(tail))
 			if streamWriteErr == nil {
 				if fErr := rc.Flush(); fErr != nil && !errors.Is(fErr, http.ErrNotSupported) {
 					streamWriteErr = fErr

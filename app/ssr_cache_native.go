@@ -226,14 +226,14 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 		entry, state, shouldRefresh := c.lookup(key, r.Method == http.MethodHead, r.Header)
 		switch state {
 		case routeCacheHit:
-			hdr, body := materializeCachedCSPNonces(entry.header, entry.body, entry.hasBody, entry.noncePlaceholders)
+			hdr, body := materializeRouteCacheEntry(r, entry)
 			writeRouteCacheResponse(w, r.Method == http.MethodHead, hdr, body, "HIT")
 			return
 		case routeCacheStale:
 			if shouldRefresh {
 				c.startBackgroundRefresh(next, r, key, entry)
 			}
-			hdr, body := materializeCachedCSPNonces(entry.header, entry.body, entry.hasBody, entry.noncePlaceholders)
+			hdr, body := materializeRouteCacheEntry(r, entry)
 			writeRouteCacheResponse(w, r.Method == http.MethodHead, hdr, body, "STALE")
 			return
 		}
@@ -261,6 +261,7 @@ func (c *RouteCache) Middleware(next http.Handler) http.Handler {
 		if !isCacheableHTMLResponse(clonedHeaders, body) {
 			return
 		}
+		body = stripCacheableRequestID(clonedHeaders, body)
 		placeholders, preparedBody, ok := prepareCacheableCSPNonces(clonedHeaders, body)
 		if !ok {
 			return
@@ -370,6 +371,7 @@ func (c *RouteCache) startBackgroundRefresh(next http.Handler, origReq *http.Req
 		if !isCacheableHTMLResponse(clonedHeaders, body) {
 			return
 		}
+		body = stripCacheableRequestID(clonedHeaders, body)
 		placeholders, preparedBody, ok := prepareCacheableCSPNonces(clonedHeaders, body)
 		if !ok {
 			return
@@ -950,6 +952,48 @@ func materializeCachedCSPNonces(header http.Header, body []byte, hasBody bool, p
 		}
 	}
 	return outHeader, outBody
+}
+
+// routeCacheRequestIDSentinel stands in for the stored request's correlation id
+// inside cached bodies, so each HIT or STALE response can carry its own id.
+const routeCacheRequestIDSentinel = "__fw_cache_request_id__"
+
+// stripCacheableRequestID removes the correlation id of the request that produced
+// a response before it is cached: the X-FW-Request-ID header is dropped and the
+// fw-request-id meta content is replaced with a sentinel. Only the exact meta
+// tag is rewritten, so short ids cannot match unrelated body text.
+func stripCacheableRequestID(header http.Header, body []byte) []byte {
+	id := header.Get(HeaderFWRequestID)
+	header.Del(HeaderFWRequestID)
+	if id == "" {
+		return body
+	}
+	from := []byte(`<meta name="fw-request-id" content="` + id + `">`)
+	to := []byte(`<meta name="fw-request-id" content="` + routeCacheRequestIDSentinel + `">`)
+	out := bytes.ReplaceAll(body, from, to)
+	if header.Get("Content-Length") != "" {
+		header.Set("Content-Length", strconv.Itoa(len(out)))
+	}
+	return out
+}
+
+// materializeRouteCacheEntry returns the headers and body to replay for a cached
+// entry. Each replay carries the id of the current request (or a fresh one when
+// the client sent none) instead of the id of the request that filled the cache.
+func materializeRouteCacheEntry(r *http.Request, entry *routeCacheEntry) (http.Header, []byte) {
+	hdr, body := materializeCachedCSPNonces(entry.header, entry.body, entry.hasBody, entry.noncePlaceholders)
+	reqID := resolveRequestID(r)
+	hdr = hdr.Clone()
+	hdr.Set(HeaderFWRequestID, reqID)
+	if entry.hasBody {
+		from := []byte(`<meta name="fw-request-id" content="` + routeCacheRequestIDSentinel + `">`)
+		to := []byte(`<meta name="fw-request-id" content="` + reqID + `">`)
+		body = bytes.ReplaceAll(body, from, to)
+		if hdr.Get("Content-Length") != "" {
+			hdr.Set("Content-Length", strconv.Itoa(len(body)))
+		}
+	}
+	return hdr, body
 }
 
 type routeCacheCaptureWriter struct {
