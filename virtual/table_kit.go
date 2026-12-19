@@ -247,7 +247,7 @@ func computeTotalPages(total, size int) int {
 	if total <= 0 {
 		return 1
 	}
-	return (total + size - 1) / size
+	return (total-1)/size + 1
 }
 
 func clampPage(page, totalPages int) int {

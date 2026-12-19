@@ -5,13 +5,18 @@ package router
 import "syscall/js"
 
 func defaultDirtyConfirm(msg string) bool {
-	win := js.Global()
-	if win.IsUndefined() || win.IsNull() {
+	g := js.Global()
+	if g.IsUndefined() || g.IsNull() {
 		return false
 	}
-	fn := win.Get("confirm")
+	if win := g.Get("window"); !win.IsUndefined() && !win.IsNull() {
+		if fn := win.Get("confirm"); fn.Type() == js.TypeFunction {
+			return win.Call("confirm", msg).Bool()
+		}
+	}
+	fn := g.Get("confirm")
 	if fn.Type() != js.TypeFunction {
 		return false
 	}
-	return win.Call("confirm", msg).Bool()
+	return g.Call("confirm", msg).Bool()
 }

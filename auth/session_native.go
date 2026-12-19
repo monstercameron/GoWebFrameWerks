@@ -327,6 +327,22 @@ func (c *CookieCodec[U]) Encode(s Session[U]) (string, error) {
 // Secret and then PreviousSecrets), rejects oversized, malformed, truncated,
 // plaintext/unencrypted, tampered, or expired tokens, and returns the decoded
 // Session[U].
+// isBase64URLToken checks that s is non-empty and contains only raw base64url
+// alphabet bytes. Go's encoding/base64 ignores embedded CR/LF even in Strict mode.
+func isBase64URLToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (c *CookieCodec[U]) Decode(val string) (Session[U], error) {
 	sess, err := c.decode(val)
 	if err != nil {
@@ -352,6 +368,9 @@ func (c *CookieCodec[U]) decode(val string) (Session[U], error) {
 		return zero, ErrInvalidToken
 	}
 
+	if !isBase64URLToken(bodyB64) {
+		return zero, ErrInvalidToken
+	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(bodyB64)
 	if err != nil || len(raw) < c.aead.NonceSize()+c.aead.Overhead() {
 		return zero, ErrInvalidToken
