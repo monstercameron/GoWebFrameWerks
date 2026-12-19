@@ -1245,14 +1245,16 @@ func LoaderJS() string {
   function __fwSetTplHTML(tpl, html) {
     if (!__fwHTMLPolicyInit) {
       __fwHTMLPolicyInit = true;
+      // Share the page-wide "fw" policy slot so the policy is created at most once.
+      __fwHTMLPolicy = window.__FW_TT__;
       try {
-        if (window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
-          __fwHTMLPolicy = window.trustedTypes.createPolicy("fw", {
+        if (!__fwHTMLPolicy && window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
+          __fwHTMLPolicy = window.__FW_TT__ = window.trustedTypes.createPolicy("fw", {
             createHTML: function(s) { return s; }
           });
         }
       } catch (_) {
-        __fwHTMLPolicy = undefined;
+        __fwHTMLPolicy = window.__FW_TT__ || undefined;
       }
     }
     tpl.innerHTML = __fwHTMLPolicy ? __fwHTMLPolicy.createHTML(html) : html;
