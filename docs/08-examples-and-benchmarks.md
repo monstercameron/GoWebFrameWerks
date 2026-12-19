@@ -39,7 +39,7 @@ Each example lives under `examples/` with portable shared UI, a `js/wasm` client
 
 ### Run Examples Locally
 
-Run any example (`01-counter` through `13-js-widget-wrappers`) in a real browser with one command (the server auto-builds its `js/wasm` client bundle into its gitignored `dist/` directory on first run via `examples/internal/assets`):
+Run any example (`01-counter` through `14-islands-auto-derived`) in a real browser with one command (the server auto-builds its `js/wasm` client bundle into its gitignored `dist/` directory on first run via `examples/internal/assets`):
 
 ```powershell
 go run ./examples/01-counter/server
