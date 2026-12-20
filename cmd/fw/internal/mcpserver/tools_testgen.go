@@ -17,6 +17,10 @@ type testGen struct {
 	needsTime   bool
 	needsHash   bool
 	needsStr    bool
+
+	needsQueryMock bool
+	needsTaskMock  bool
+	mocks          []string
 }
 
 // appFactoryArg reads the shared appFactory tool input: a Go expression that
@@ -47,6 +51,9 @@ func (g *testGen) newEnv(initialURL string, opts ...string) {
 		fmt.Fprintf(&g.body, ", testkit.WithApp(%s)", g.factory)
 	}
 	g.body.WriteString(")\n")
+	for _, m := range g.mocks {
+		g.body.WriteString("\t" + m + "\n")
+	}
 	fmt.Fprintf(&g.body, "\tdom := env.HydrateSSR(%q)\n\n", initialURL)
 }
 
@@ -125,17 +132,27 @@ func (g *testGen) header() string {
 func (g *testGen) imports() string {
 	var b strings.Builder
 	b.WriteString("import (\n")
+	if g.needsQueryMock || g.needsTaskMock {
+		b.WriteString("\t\"context\"\n\t\"encoding/json\"\n")
+	}
 	if g.needsHash {
 		b.WriteString("\t\"fmt\"\n\t\"hash/fnv\"\n")
 	}
-	if g.needsStr {
+	if g.needsStr || g.needsQueryMock || g.needsTaskMock {
 		b.WriteString("\t\"strings\"\n")
 	}
 	b.WriteString("\t\"testing\"\n")
 	if g.needsTime {
 		b.WriteString("\t\"time\"\n")
 	}
-	b.WriteString("\n\t\"github.com/monstercameron/GoWebFrameWerks/testkit\"\n)\n\n")
+	b.WriteString("\n")
+	if g.needsTaskMock {
+		b.WriteString("\t\"github.com/monstercameron/GoWebFrameWerks/parallel\"\n")
+	}
+	if g.needsQueryMock {
+		b.WriteString("\t\"github.com/monstercameron/GoWebFrameWerks/rpc\"\n")
+	}
+	b.WriteString("\t\"github.com/monstercameron/GoWebFrameWerks/testkit\"\n)\n\n")
 	return b.String()
 }
 
@@ -145,6 +162,7 @@ func (g *testGen) file(pkg, doc, fnName string) string {
 	b.WriteString(g.header())
 	fmt.Fprintf(&b, "package %s\n\n", pkg)
 	b.WriteString(g.imports())
+	b.WriteString(g.mockHelpers())
 	b.WriteString(doc)
 	fmt.Fprintf(&b, "func %s(t *testing.T) {\n", fnName)
 	b.WriteString(g.body.String())

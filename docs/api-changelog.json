@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.12.0",
+  "currentVersion": "1.13.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -3968,6 +3968,16 @@
       "version": "1.12.0",
       "date": "2026-12-20",
       "summary": "per-server rpc bindings, form and stream admission before parsing or commitment, build retirement over open gRPC sockets, transactional replay, trusted peer resolution, fragment rendering, container scrolling on ElRef, and context menu trigger IDs",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.13.0",
+      "date": "2026-12-20",
+      "summary": "testkit stream fixtures, stream resume without duplicates, typed RPC mocks in generated replay tests, the delivery check in the gRPC proxy, and two queue budget leaks fixed",
       "added": [],
       "deprecated": [],
       "renamed": [],

@@ -30,7 +30,9 @@ type deliveryConfig struct {
 // messages and release their QueueBudget credits. Other streams and the
 // connection are unaffected. An application that rotates or expires sessions
 // can deny the streams of the ended session through this check. UpstreamProxy
-// ignores it.
+// consults it as well: before each request message is read toward upstream and
+// before each response message is sent to the client. A denial there also
+// cancels the upstream request.
 func WithDeliveryCheck(fn DeliveryCheckFunc, bound time.Duration) ServerOption {
 	return func(c *serverConfig) {
 		c.delivery = deliveryConfig{check: fn, bound: bound}

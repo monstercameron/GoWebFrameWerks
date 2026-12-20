@@ -518,7 +518,7 @@ func streamSSEAttempt(
 	scanner := bufio.NewScanner(streamBody)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
-	var eventName string
+	var eventName, eventID string
 	var dataLines []string
 	ended := false
 
@@ -529,12 +529,13 @@ func streamSSEAttempt(
 		cur.delivered = true
 		payload := strings.Join(dataLines, "\n")
 		ev := eventName
-		eventName = ""
+		id := eventID
+		eventName, eventID = "", ""
 		dataLines = dataLines[:0]
 
 		switch ev {
 		case "", "data":
-			if payload != "" && onRawMsg != nil {
+			if payload != "" && onRawMsg != nil && !cur.st.duplicate(id) {
 				onRawMsg([]byte(payload))
 			}
 		case "error":
@@ -573,6 +574,7 @@ func streamSSEAttempt(
 			// Why: an id containing NUL is ignored, as EventSource ignores it.
 			if !strings.ContainsRune(value, 0) {
 				cur.lastID = value
+				eventID = value
 			}
 		case "retry":
 			if ms, ok := parseSSERetry(value); ok {

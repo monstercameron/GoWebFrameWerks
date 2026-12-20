@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.13.0] - 2026-12-20
+
+### Added
+
+- `testkit.DeferredStream` and `testkit.MockStream` script a stream's messages and its final outcome (completed, failed, truncated, canceled, deadline) for one `rpc.StreamDef`, delivered through `SubscribeWith` exactly as a server would, with `OnDone` firing once (#86).
+- `rpc.ResumeFromCursor()` drops events a reconnected stream has already delivered (by event ID, in a bounded window), so a server that replays from the start causes no duplicates. Reconnects already send `Last-Event-ID`, and `rpc.SingleAttempt()` still wins (#86).
+- `fw mcp`'s generated replay tests mock recorded `rpc_response` steps with `testkit.MockQuery` and `testkit.MockTask` (decoded into the procedure's type; steps that cannot be mocked stay listed with the reason) and check the recorded DOM hash in a consumer module (#85).
+
+### Changed
+
+- `rpc.WithTransport` now also serves stream subscriptions: a custom `TransportFunc` receives `KindStream` calls with a `*rpc.StreamFeed` as the output. Before, streams bypassed it and opened a connection (#86).
+- The native `rpc/grpcws` client rejects a server that does not select the `grpc-ws.v1` subprotocol, as the Wasm client already did (#94).
+- `grpcws.WithDeliveryCheck` also applies in `UpstreamProxy`, before each request message goes upstream and each response message goes to the client (#109).
+
+### Fixed
+
+- `rpc/grpcws`: a stream rejected for queue overflow returned its unread bytes to a shared `QueueBudget` neither on the typed server nor in `UpstreamProxy`, so the budget shrank for the life of the application; and a proxied stream stalled on HTTP/2 flow control could ignore cancellation and never end (#90).
+
 ## [1.12.0] - 2026-12-20
 
 ### Added

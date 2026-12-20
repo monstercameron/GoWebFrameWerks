@@ -44,7 +44,15 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.12.0
+## Migrating to v1.13.0
+
+v1.13.0 removes and renames nothing, so an application builds unchanged. Two behaviours changed.
+
+**A custom `rpc.WithTransport` function also receives streams.** `StreamDef.Subscribe` and `SubscribeWith` used to bypass a `TransportFunc` on the context and open a connection. They now call it with `rpc.KindStream`, passing a `*rpc.StreamFeed` as the output: send messages with `feed.Message`, and end the stream with `End`, `Fail`, `Truncate`, `Cancel` or `DeadlineExceeded`. A transport that only handles queries and actions should return an error for `KindStream`; the subscription then ends as failed. Tests that use `testkit` need no change.
+
+**The native gRPC client requires the `grpc-ws.v1` subprotocol.** A server that answers the WebSocket upgrade without selecting `grpc-ws.v1`, or selects another protocol, is now refused with `FW-RPC-BAD-REQUEST`, as the Wasm client already did. `grpcws.Server` and `UpstreamProxy` always select it; a proxy in between must pass `Sec-WebSocket-Protocol` through.
+
+## Migrating to v1.12.0 <!-- fw:history -->
 
 v1.12.0 removes and renames nothing, and every new API is opt-in, so an application builds and behaves unchanged. One tool behaviour changed.
 

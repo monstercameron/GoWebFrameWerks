@@ -372,6 +372,8 @@ func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFra
 			return
 		}
 	}
+	ps.delivery = p.cfg.delivery.guard(StreamInfo{FullMethod: open.Method})
+	ps.md = call.Metadata
 	targetURL := targetBase + open.Method
 	req, err := http.NewRequestWithContext(ps.ctx, http.MethodPost, targetURL, ps)
 	if err != nil {
@@ -440,6 +442,12 @@ func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFra
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// The HTTP/2 transport does not notice a canceled context while the request
+	// body is blocked on flow control after the response started, so a stalled
+	// stream rejected by its queue budget would never unwind. Closing the body
+	// resets the upstream stream and wakes the reads below.
+	stopClose := context.AfterFunc(ps.ctx, func() { _ = resp.Body.Close() })
+	defer stopClose()
 
 	if resp.StatusCode != http.StatusOK && !strings.HasPrefix(toLowerASCII(resp.Header.Get("Content-Type")), "application/grpc") {
 		if !ps.resetByPeer.Load() {
@@ -518,6 +526,13 @@ func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFra
 				}
 				return
 			}
+		}
+		if err := ps.checkDelivery(); err != nil {
+			if !ps.resetByPeer.Load() {
+				st, _ := FromError(err)
+				_ = sendTrailersFrame(sendFrame, ps.id, TrailersPayload{Code: st.Code, Message: st.Message})
+			}
+			return
 		}
 		if err := sendFrame(Frame{
 			StreamID: ps.id,
@@ -621,6 +636,8 @@ type proxyStream struct {
 	termErr     error
 	abortErr    *Status
 	notifyCh    chan struct{}
+	delivery    *deliveryGuard
+	md          Metadata
 }
 
 func (s *proxyStream) notify() {
@@ -694,6 +711,14 @@ func (s *proxyStream) releaseQueue() {
 func (s *proxyStream) Read(p []byte) (int, error) {
 	for {
 		s.mu.Lock()
+		pending := len(s.cur) == 0 && len(s.chunks) > 0
+		s.mu.Unlock()
+		if pending {
+			if err := s.checkDelivery(); err != nil {
+				return 0, err
+			}
+		}
+		s.mu.Lock()
 		if len(s.cur) == 0 && len(s.chunks) > 0 {
 			s.cur = s.chunks[0]
 			s.chunks[0] = nil
@@ -731,6 +756,9 @@ func (s *proxyStream) Read(p []byte) (int, error) {
 }
 
 func (s *proxyStream) Close() error {
+	// A rejected stream keeps its retained chunks until now; return them so a
+	// shared QueueBudget does not shrink for the life of the application.
+	s.releaseQueue()
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()

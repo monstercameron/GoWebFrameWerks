@@ -810,7 +810,7 @@ func (s *StreamDef[In, Out]) SubscribeWith(ctx context.Context, in In, onMsg fun
 		}
 	}
 	subCtx, subCancel := context.WithCancel(ctx)
-	st := &streamState{single: cfg.single, onDone: cfg.onDone, cancel: subCancel}
+	st := &streamState{single: cfg.single, resume: cfg.resume && !cfg.single, onDone: cfg.onDone, cancel: subCancel}
 	rawIn, err := s.m.codec.Marshal(in)
 	if err != nil {
 		berr := errcode.New(errcode.RPCBadRequest, "failed to encode stream input", err)
@@ -822,7 +822,7 @@ func (s *StreamDef[In, Out]) SubscribeWith(ctx context.Context, in In, onMsg fun
 		return subCancel
 	}
 	context.AfterFunc(subCtx, func() { st.finish(subCtx, StreamCanceled, subCtx.Err()) })
-	subscribeTransport(subCtx, s.m, rawIn, st, func(raw []byte) {
+	onRaw := func(raw []byte) {
 		if st.finished() {
 			return
 		}
@@ -836,11 +836,21 @@ func (s *StreamDef[In, Out]) SubscribeWith(ctx context.Context, in In, onMsg fun
 		if onMsg != nil {
 			onMsg(out)
 		}
-	}, func(err error) {
+	}
+	onError := func(err error) {
 		if onErr != nil && !st.finished() {
 			onErr(err)
 		}
-	})
+	}
+	if fn, ok := transportFromContext(subCtx); ok {
+		// Why: a test transport serves the stream, so no connection is opened.
+		feed := &StreamFeed{ctx: subCtx, codec: s.m.codec, st: st, onMsg: onRaw, onErr: onError}
+		if err := fn(subCtx, s.m.name, KindStream, s.m.codec, in, feed); err != nil {
+			feed.Fail(err)
+		}
+		return subCancel
+	}
+	subscribeTransport(subCtx, s.m, rawIn, st, onRaw, onError)
 	return subCancel
 }
 

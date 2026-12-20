@@ -123,8 +123,11 @@ func dialWS(ctx context.Context, rawURL string, opts dialOptions) (wsConn, error
 		_ = conn.Close()
 		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: invalid websocket 101 handshake response", nil)
 	}
-	if proto := strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Protocol")); proto != "" && proto != Subprotocol {
+	if proto := strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Protocol")); proto != Subprotocol {
 		_ = conn.Close()
+		if proto == "" {
+			return nil, errcode.New(errcode.RPCBadRequest, "grpcws: websocket subprotocol was not negotiated", nil)
+		}
 		return nil, errcode.New(errcode.RPCBadRequest, "grpcws: unexpected websocket subprotocol "+proto, nil)
 	}
 

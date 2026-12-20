@@ -581,6 +581,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				defer wg.Done()
 				defer s.drain.endStream(dc)
 				defer st.cancel()
+				// Messages the handler never read (a rejected or abandoned stream) still
+				// hold shared QueueBudget bytes; return them when the stream ends.
+				defer st.releaseQueue()
 				defer func() {
 					streamsMu.Lock()
 					delete(streams, id)

@@ -183,6 +183,23 @@ func renderReplayRegressionTest(packageName, testName string, sess replaySession
 	if sess.InitialLocale != "" {
 		opts = append(opts, fmt.Sprintf("testkit.WithLocale(%q)", sess.InitialLocale))
 	}
+	plans := make(map[int]mockPlan)
+	hoisted := make(map[string]bool)
+	for _, st := range sess.Steps {
+		if st.Kind != "rpc_response" {
+			continue
+		}
+		p := g.planRPCMock(st)
+		plans[st.Seq] = p
+		// The first mock per procedure is registered before hydration so
+		// mount-time calls see it; later ones replace it in step order.
+		if p.reason == "" && !hoisted[p.proc] {
+			hoisted[p.proc] = true
+			g.mocks = append(g.mocks, p.line)
+			p.line = ""
+			plans[st.Seq] = p
+		}
+	}
 	g.newEnv(initialURL, opts...)
 
 	for _, st := range sess.Steps {
@@ -228,7 +245,13 @@ func renderReplayRegressionTest(packageName, testName string, sess replaySession
 				g.unsupport("step %d signal_set %s = %s: testkit cannot force internal signal values; name a bound element as testid:<id> to observe it", st.Seq, st.Target, st.Value)
 			}
 		case "rpc_response":
-			g.unsupport("step %d rpc_response %s: needs a typed mock bound in the fixture app", st.Seq, st.Target)
+			p := plans[st.Seq]
+			switch {
+			case p.reason != "":
+				g.unsupport("%s", p.reason)
+			case p.line != "":
+				g.line("%s", p.line)
+			}
 		default:
 			g.unsupport("step %d kind %q is not a known replay step", st.Seq, st.Kind)
 		}

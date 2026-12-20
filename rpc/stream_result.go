@@ -54,6 +54,7 @@ type SubscribeOption func(*subscribeConfig)
 
 type subscribeConfig struct {
 	single bool
+	resume bool
 	onDone func(StreamResult)
 }
 
@@ -64,6 +65,19 @@ type subscribeConfig struct {
 // there.
 func SingleAttempt() SubscribeOption {
 	return func(c *subscribeConfig) { c.single = true }
+}
+
+// ResumeFromCursor opts a native subscription into cursor-based resumption.
+// The client remembers the last id: field it received and sends it as
+// Last-Event-ID when it reconnects, and the procedure reads it with
+// LastEventID to continue after that event. A server that replays events from
+// before the cursor (at-least-once delivery) causes no duplicates: an event
+// whose id the subscription already delivered is dropped. The last
+// maxResumeIDs ids are remembered. Events without an id are always delivered.
+// SingleAttempt wins over this option: it never reconnects. js/wasm never
+// reconnects, so the option changes nothing there.
+func ResumeFromCursor() SubscribeOption {
+	return func(c *subscribeConfig) { c.resume = true }
 }
 
 // OnDone registers fn to receive the subscription's one StreamResult. It runs
@@ -79,6 +93,10 @@ func OnDone(fn func(StreamResult)) SubscribeOption {
 // transport code and tests that bypass StreamDef.SubscribeWith need no checks.
 type streamState struct {
 	single bool
+	resume bool
+	// seen and order hold the recent event ids for ResumeFromCursor.
+	seen   map[string]struct{}
+	order  []string
 	once   sync.Once
 	onDone func(StreamResult)
 	cancel context.CancelFunc
@@ -158,7 +176,37 @@ func (st *streamState) truncated(ctx context.Context, err error) {
 		return
 	}
 	if err == nil {
-		err = errcode.New(errcode.RPCInternal, "rpc stream closed before the end event", nil)
+		err = closedBeforeEnd()
 	}
 	st.finish(ctx, StreamTruncated, err)
+}
+
+// maxResumeIDs bounds the delivered ids ResumeFromCursor remembers.
+const maxResumeIDs = 1024
+
+// duplicate reports whether an event with id was already delivered under
+// ResumeFromCursor, and remembers it otherwise.
+func (st *streamState) duplicate(id string) bool {
+	if st == nil || !st.resume || id == "" {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.seen[id]; ok {
+		return true
+	}
+	if st.seen == nil {
+		st.seen = make(map[string]struct{}, 16)
+	}
+	if len(st.order) >= maxResumeIDs {
+		delete(st.seen, st.order[0])
+		st.order = append(st.order[:0], st.order[1:]...)
+	}
+	st.seen[id] = struct{}{}
+	st.order = append(st.order, id)
+	return false
+}
+
+func closedBeforeEnd() error {
+	return errcode.New(errcode.RPCInternal, "rpc stream closed before the end event", nil)
 }

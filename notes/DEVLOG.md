@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.13.0 — Tests That Found Leaks (`2026-12-20`)
+
+- End-to-end tests asked for in #89, #90 and #94 found three bugs the unit tests had missed. A shared `QueueBudget` leaked the bytes of every stream rejected for overflow, 21 bytes per stream on the typed server and 98,319 through the proxy, so a long-running server would slowly lose its budget. And about 1 run in 30 hung: when the request body was blocked on HTTP/2 flow control after the response had started, the transport did not notice a cancelled context, so the stalled stream never sent its trailers. Closing the response body when the stream's context ends fixed it; 300 consecutive runs passed.
+- A brief for the stream fixture said a reconnect starts fresh by default. It does not: native reconnects have sent `Last-Event-ID` since #9. The agent kept the existing behaviour and built `ResumeFromCursor` as client-side de-duplication on top, and said so.
+
+---
+
 ## v1.12.0 — Ten Issues, One Disk (`2026-12-20`)
 
 - Ten agents started at once filled the build disk within minutes: each Go build and test run of a large module writes its own cache entries, and the first round mostly reported failures that were only "no space left". Running them in batches of four, with a rule against clearing caches mid-run, kept the disk steady at about 33 GB free.

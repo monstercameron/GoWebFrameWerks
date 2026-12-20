@@ -39,11 +39,9 @@ all remaining streams. A transport failure may prevent delivery of trailers.
 The native client offers exactly `grpc-ws.v1`. A server accepts that token,
 selects it in the 101 response, rejects a nonempty offer without that token,
 and currently accepts an omitted offer but omits the response selection. The
-native client tolerates an omitted response selection for compatibility, but
-rejects a different selected token. The browser client requires the browser's
-selected protocol to equal `grpc-ws.v1`; therefore an omitted offer is not a
-supported browser negotiation. New clients should offer the token and require
-the matching selection.
+native and browser clients both require the response to select `grpc-ws.v1`
+and reject an omitted or different selection, so an omitted offer is a
+server-side compatibility path only, not a supported client negotiation.
 
 The handshake is HTTP/1.1 GET + Upgrade + 101. RFC 8441 Extended CONNECT is a
 separate transport. Go's current standard library does not provide a portable

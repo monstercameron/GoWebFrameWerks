@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -37,16 +38,36 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rpc"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-// New returns a counter app: a button increments the number shown at testid "count".
+// Result is the output of the Load query.
+type Result struct {
+	Title string ` + "`json:\"title\"`" + `
+}
+
+// Load is the query the "Load" button calls.
+var Load = rpc.Query[string, Result](rpc.NewRegistry(), "fixture.load")
+
+// New returns a counter app: a button increments the number shown at testid
+// "count", and a second button loads a title through the Load query.
 func New() *app.App {
 	mux := router.New()
 	mux.Handle("/", func(ctx context.Context, _ *router.Context) h.Node {
 		count := rx.New(0)
+		title := rx.New("none")
 		return h.Div(
 			h.P(h.TestID("count"), h.TextInt(count.Get)),
+			h.P(h.TestID("title"), h.Text(func(tr *rx.Track) string { return title.Get(tr) })),
+			h.Button(h.T("Load"), h.Click(func() {
+				res, err := Load.Call(ctx, "x")
+				if err != nil {
+					title.Set("error: " + err.Error())
+					return
+				}
+				title.Set(res.Title)
+			})),
 			h.Button(h.T("Increment"), h.Click(func() {
 				count.Update(func(v int) int { return v + 1 })
 			})),
@@ -157,6 +178,131 @@ func TestGeneratedTestsRunInConsumerModule(t *testing.T) {
 			}
 			if !strings.Contains(out, tc.wantOut) {
 				t.Errorf("output missing %q\n%s", tc.wantOut, out)
+			}
+		})
+	}
+}
+
+// mockReplay builds a replay whose recorded rpc_response is mocked and whose
+// outcome is observed at testid "title".
+func mockReplay(t *testing.T, meta map[string]string, payload, wantTitle, wantHash string) string {
+	t.Helper()
+	sess := replaySession{
+		FormatVersion: 1,
+		InitialURL:    "/",
+		Steps: []replayStep{
+			{Seq: 1, Kind: "rpc_response", Target: "fixture.load", Value: payload, Meta: meta},
+			{Seq: 2, Kind: "click", Selector: "role:button:Load"},
+			{Seq: 3, Kind: "signal_set", Target: "testid:title", Value: wantTitle},
+		},
+		ExpectedDOMHash: wantHash,
+	}
+	code, err := renderReplayRegressionTest("fixture_test", "TestReplayMock", sess, "fixture.New()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Replace(code, "import (\n", "import (\n\t\"example.com/consumer/fixture\"\n", 1)
+}
+
+func TestGeneratedRPCMocksRunInConsumerModule(t *testing.T) {
+	if testing.Short() {
+		t.Skip("consumer module build is slow")
+	}
+	meta := map[string]string{"proc": "fixture.Load"}
+	tests := []struct {
+		name     string
+		code     string
+		wantPass bool
+		wantOut  string
+	}{
+		{name: "mocked response reaches the app", code: mockReplay(t, meta, `{"title":"hello"}`, "hello", ""), wantPass: true},
+		{name: "wrong observation fails", code: mockReplay(t, meta, `{"title":"hello"}`, "other", ""), wantOut: "signal observation"},
+		{name: "payload of the wrong shape fails to decode", code: mockReplay(t, meta, `{"nope":1}`, "hello", ""), wantOut: "does not decode"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runConsumerTest(t, tc.code, "-v")
+			if tc.wantPass && err != nil {
+				t.Fatalf("go test failed: %v\n%s\n--- generated ---\n%s", err, out, tc.code)
+			}
+			if !tc.wantPass && err == nil {
+				t.Fatalf("go test passed, want failure\n%s\n--- generated ---\n%s", out, tc.code)
+			}
+			if !strings.Contains(out, tc.wantOut) {
+				t.Errorf("output missing %q\n%s", tc.wantOut, out)
+			}
+		})
+	}
+}
+
+func TestGeneratedRPCMockPlanning(t *testing.T) {
+	tests := []struct {
+		name       string
+		step       replayStep
+		wantReason string
+	}{
+		{name: "no proc binding", step: replayStep{Seq: 1, Target: "A", Value: `{}`}, wantReason: "no Meta proc"},
+		{name: "proc is not an expression", step: replayStep{Seq: 1, Target: "A", Value: `{}`, Meta: map[string]string{"proc": "a b"}}, wantReason: "not a Go expression"},
+		{name: "invalid JSON", step: replayStep{Seq: 1, Target: "A", Value: `{`, Meta: map[string]string{"proc": "p.A"}}, wantReason: "not valid JSON"},
+		{name: "payload does not fit type", step: replayStep{Seq: 1, Target: "A", Value: `"x"`, Meta: map[string]string{"proc": "p.A", "outType": "int"}}, wantReason: "cannot be decoded into int"},
+		{name: "action has no mock", step: replayStep{Seq: 1, Target: "A", Value: `{}`, Meta: map[string]string{"proc": "p.A", "kind": "action"}}, wantReason: "no testkit mock"},
+		{name: "query is planned", step: replayStep{Seq: 1, Target: "A", Value: `{}`, Meta: map[string]string{"proc": "p.A"}}},
+		{name: "task is planned", step: replayStep{Seq: 1, Target: "A", Value: `1`, Meta: map[string]string{"proc": "p.A", "kind": "task", "outType": "int"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTestGen(nil).planRPCMock(tc.step)
+			if tc.wantReason == "" {
+				if p.reason != "" || p.line == "" {
+					t.Fatalf("got reason %q line %q, want a planned mock", p.reason, p.line)
+				}
+				return
+			}
+			if !strings.Contains(p.reason, tc.wantReason) {
+				t.Errorf("got reason %q, want it to contain %q", p.reason, tc.wantReason)
+			}
+		})
+	}
+}
+
+func TestGeneratedDOMHashAssertionRunsInConsumerModule(t *testing.T) {
+	if testing.Short() {
+		t.Skip("consumer module build is slow")
+	}
+	meta := map[string]string{"proc": "fixture.Load"}
+	const payload = `{"title":"hello"}`
+	// A first run with a hash that cannot match reports the real final DOM
+	// hash; that value is then recorded as the matching expectation.
+	probe, err := runConsumerTest(t, mockReplay(t, meta, payload, "hello", strings.Repeat("0", 16)), "-v")
+	if err == nil {
+		t.Fatalf("zero hash passed, want failure\n%s", probe)
+	}
+	m := regexp.MustCompile(`final DOM hash: got ([0-9a-f]{16}), want`).FindStringSubmatch(probe)
+	if m == nil {
+		t.Fatalf("no final DOM hash in output\n%s", probe)
+	}
+	tests := []struct {
+		name     string
+		hash     string
+		wantPass bool
+	}{
+		{name: "recorded hash matches", hash: "fnv1a64:" + m[1], wantPass: true},
+		{name: "recorded hash differs", hash: "fnv1a64:" + strings.Repeat("a", 16)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code := mockReplay(t, meta, payload, "hello", tc.hash)
+			out, err := runConsumerTest(t, code, "-v")
+			if tc.wantPass && err != nil {
+				t.Fatalf("go test failed: %v\n%s\n--- generated ---\n%s", err, out, code)
+			}
+			if !tc.wantPass {
+				if err == nil {
+					t.Fatalf("go test passed, want failure\n%s", out)
+				}
+				if !strings.Contains(out, "final DOM hash") {
+					t.Errorf("output missing the DOM hash failure\n%s", out)
+				}
 			}
 		})
 	}
