@@ -117,6 +117,8 @@ const (
 	MCPAmbiguousTarget Code = "FW-MCP-AMBIGUOUS-TARGET"
 	// MCPASTVerify reports: Generated Go AST edit failed type verification.
 	MCPASTVerify Code = "FW-MCP-AST-VERIFY"
+	// MCPScreenshotUnsupported reports: fw_snapshot includeScreenshot=true returned no screenshot.
+	MCPScreenshotUnsupported Code = "FW-MCP-SCREENSHOT-UNSUPPORTED"
 	// VetGlobalSignal reports: Package-level mutable rx.Signal in shared/SSR package.
 	VetGlobalSignal Code = "FW-VET-GLOBAL-SIGNAL"
 	// VetEffectSSR reports: rx.Effect writes component state skipped during SSR initial render.
@@ -236,6 +238,7 @@ var catalog = []Spec{
 	{ExportCollision, "export", "fw export would overwrite a public file with a generated file of the same name", "Rename or remove the public file named in the error; the export owns that path.", true, "always-error"},
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
+	{MCPScreenshotUnsupported, "mcp", "fw_snapshot was asked for a screenshot but the runtime returned none", "Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots.", false, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
 

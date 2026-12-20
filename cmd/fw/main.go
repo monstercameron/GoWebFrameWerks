@@ -1655,7 +1655,7 @@ Usage:
 Commands:
   new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] [--experimental] | new crud --table <name>)
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
-  build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental] [--islands] [--element <tag>])
+  build               Build client Wasm bundle (--profile release|dev|tinygo [--fast-no-dwarf] [--simd] [--experimental] [--islands] [--element <tag>]; --fast-no-dwarf adds -ldflags=-w to dev builds, which does not strip the Wasm name section)
   release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
   export              Export static/CDN bundle (--out <dir> --target <host> [--ppr])
   deploy              Deploy to fly, cloudflare, github-pages, k8s, or systemd (--target <host> [--app <name>] [--dry-run])
