@@ -788,8 +788,11 @@ func singleRouteApp(page router.PageFunc, opts ...app.Option) *app.App {
 
 func waitUntil(t *testing.T, env *testkit.Env, desc string, pred func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
 		if env != nil {
 			env.Flush()
 		}
@@ -797,9 +800,12 @@ func waitUntil(t *testing.T, env *testkit.Env, desc string, pred func() bool) {
 			return
 		}
 		runtime.Gosched()
-		time.Sleep(time.Millisecond)
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for: %s", desc)
+		case <-tick.C:
+		}
 	}
-	t.Fatalf("timed out waiting for: %s", desc)
 }
 
 func TestEval_E01_CounterDerived(t *testing.T) {

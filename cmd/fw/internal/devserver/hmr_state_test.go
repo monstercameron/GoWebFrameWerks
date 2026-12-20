@@ -125,11 +125,17 @@ func TestDevServerReloadCoordinatorSSEAndWS(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
-	// Trigger build asynchronously once SSE is connected.
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		srv.TriggerBuild(context.Background())
-	}()
+	// The response headers arrive before HandleSSE registers its client, so wait
+	// for the registration, then trigger the build asynchronously.
+	hub := srv.Hub()
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.sseClients) > 0
+	}) {
+		t.Fatal("timed out waiting for the SSE client registration")
+	}
+	go srv.TriggerBuild(context.Background())
 
 	reader := bufio.NewReader(resp.Body)
 	var eventName, dataLine string
@@ -166,12 +172,8 @@ func TestDevServerReloadCoordinatorSSEAndWS(t *testing.T) {
 	conn, br := dialAgentWS(t, addr, srv.BrowserSessionToken(), "tab-hmr")
 	defer conn.Close()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for len(srv.Hub().Sessions()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for WS session registration")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool { return len(srv.Hub().Sessions()) > 0 }) {
+		t.Fatal("timed out waiting for WS session registration")
 	}
 
 	if err := srv.Hub().Reload(context.Background(), "tab-hmr", false); err != nil {
