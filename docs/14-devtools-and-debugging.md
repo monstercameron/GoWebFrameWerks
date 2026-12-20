@@ -104,7 +104,7 @@ Run these helpers directly in the Chrome DevTools Console while running `fw dev`
 
 ## 5. Symbolicating Stripped Production Wasm Panics (`fw symbolicate`)
 
-Production Wasm binaries built with `-ldflags="-s -w"` and `wasm-opt` strip DWARF debug info to save hundreds of kilobytes, turning browser panic traces into raw Wasm function indices (`wasm-function[1482]:0x4a2f1`).
+Production Wasm binaries built with `-ldflags="-s -w"` (and `wasm-opt`) lose the `name` section that holds Go function names (about 35 KB on a small probe module), turning browser panic traces into raw Wasm function indices (`wasm-function[1482]:0x4a2f1`).
 
 Keep the unstripped binary or symbol map emitted by `fw release` in your CI artifact store (never deploy the symbol map publicly), and translate any user crash stack back to exact Go `package.Func` and `file.go:line` frames with `fw symbolicate`:
 
@@ -121,7 +121,7 @@ cat crash.txt | fw symbolicate --sym dist/app.wasm.sym
 
 ---
 
-## 6. Scale Profile Overlay, `fw soak` & Chrome DevTools DWARF Stepping (`DX-2`)
+## 6. Scale Profile Overlay, `fw soak` & Chrome DevTools Wasm Debugging Limits (`DX-2`)
 
 ### Scale Profile (`devtools.ScaleProfile()` & Overlay **Scale** Tab)
 
@@ -142,21 +142,24 @@ window.__FW_DEVTOOLS__.resetScaleProfile();
 - **`fw test --browser --url http://127.0.0.1:8080 --script tests/browser/app.test.mjs`**: preloads the bundled browser harness (`seed`, `waitForStable`, `createErrorCollector`, `collectMetrics`) so browser tests invoke `app.Expose(...)` hooks safely without writing raw `syscall/js` boilerplate.
 - **`fw soak --url http://127.0.0.1:8080 --duration 30s --seed 1 --json`**: drives deterministic randomized clicks, text input, keyboard navigation, and scrolling in headless Chromium while reporting JS heap, Go heap/goroutines, DOM node count, and zero-error assertions (catching `pageerror`, `console.error`, and fatal `fw:exit` Wasm crashes).
 
-### Chrome DevTools Wasm DWARF Source Stepping
+### Chrome DevTools Wasm Debugging Limits
 
-`fw dev` preserves DWARF custom sections by default (pass `fw dev --fast-no-dwarf` only when you want faster stripped rebuilds). To set source-level breakpoints inside `.go` files directly in Chrome DevTools **Sources**:
+Standard Go (`GOOS=js GOARCH=wasm`) writes **no DWARF** debug sections, with or without `-tags fwdev`. The C/C++ DevTools Support (DWARF) extension therefore has nothing to read, and Chrome **cannot** set breakpoints on `.go` lines or show Go local variables in the Scope pane. We checked this on 2026-12-20 with Go 1.27.3: `GOOS=js GOARCH=wasm go build -tags fwdev ./examples/01-counter/client` (no `-s -w`) produces a module whose only custom sections are `go:buildid`, `producers` and `name`. The regression test `TestWasmCustomSectionsMatchDebugDocs` (`cmd/fw/internal/builder`) keeps that fact checked.
 
-1. **Run `fw dev` (or build unstripped dev Wasm)** — omit `-ldflags="-s -w"` and do **not** run `wasm-opt --strip-debug` (or `--fast-no-dwarf`):
-   ```bash
-   GOOS=js GOARCH=wasm go build -tags fwdev -o dist/app.wasm ./client
-   ```
-2. **Install the Chrome extension:** Install **C/C++ DevTools Support (DWARF)** from the Chrome Web Store, and ensure DevTools **Settings -> Experiments -> WebAssembly Debugging: Enable DWARF support** is enabled if required by your Chrome build.
-3. **Know the current Go `js/wasm` DWARF caveats:**
-   - Go's Wasm compiler optimizes locals and register/stack slots aggressively, so local variables often appear as `<optimized out>`, and Go interfaces/slices do not always render cleanly in the Scope pane.
-   - Go's cooperative goroutine scheduler and relocatable/segmented stacks can confuse DWARF stack unwinding and step-over across goroutine switches or `syscall/js` trampolines.
-   - Unstripped DWARF Wasm binaries are tens of megabytes larger; never ship DWARF sections to production.
+What Chrome does give you on a dev build:
 
-Because of these upstream Go DWARF-in-Wasm limitations, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay` + Scale tab, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, `fw soak`, and headless `testkit` + `go test -race` remain the primary debugging workflow.**
+- **Go function names in Wasm frames and stacks.** The `name` section lets DevTools show names such as `main.main` instead of raw `wasm-function[N]` indices.
+- **Pausing on Wasm instructions.** You can pause at the Wasm instruction level in DevTools. That is compiler output, not Go source, so it is for low-level inspection only.
+- **The `fwdev` tools:** `devtools.Install`, `devtools.MountOverlay` with the Scale tab, the Performance `GoWebFrameWerks` tracks, and `window.__FW_DEVTOOLS__`.
+
+For Go source-level stepping, use **native** Delve on a reproduction. Native builds have full debug info:
+
+1. Reproduce the bug in a `testkit` test, or replay a recorded `.fwreplay.json` session as a test (`replay` / `fw_replay_to_test`).
+2. Step through it natively: `dlv test ./path/to/pkg -- -run TestName`.
+
+`fw build --fast-no-dwarf` adds `-ldflags=-w` and does **not** remove the `name` section on `js/wasm`, so it does not cost you function names. Production `-ldflags="-s -w"` does remove the `name` section, which is why production panics show `wasm-function[N]` indices; translate them with `fw symbolicate`.
+
+Because Go locals and source breakpoints are not available in Chrome, **`-tags fwdev` (`devtools.Install`, `devtools.MountOverlay` + Scale tab, Performance `GoWebFrameWerks` tracks, `window.__FW_DEVTOOLS__`), `replay.FlightRecorder`, `fw symbolicate`, `fw soak`, and headless `testkit` + `go test -race` with Delve remain the primary debugging workflow.**
 
 ---
 
