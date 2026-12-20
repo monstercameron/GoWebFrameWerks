@@ -27,12 +27,8 @@ func TestAgentHubObserveRPCRoundTripAndError(t *testing.T) {
 	conn, br := dialAgentWS(t, ts.Listener.Addr().String(), srv.BrowserSessionToken(), "tab-obs")
 	defer conn.Close()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for len(srv.Hub().Sessions()) == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for WS session registration")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool { return len(srv.Hub().Sessions()) > 0 }) {
+		t.Fatal("timed out waiting for WS session registration")
 	}
 
 	// Mock browser responder echoing correlated rpc:response frames.

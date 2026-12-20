@@ -13,6 +13,45 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
+// pollUntil reports whether cond became true within d, checking every tick. The
+// mock browser reports events through goroutines on the real js/wasm scheduler,
+// so the tests poll under a deadline instead of sleeping.
+func pollUntil(d, every time.Duration, cond func() bool) bool {
+	deadline := time.NewTimer(d)
+	defer deadline.Stop()
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		if cond() {
+			return true
+		}
+		select {
+		case <-deadline.C:
+			return cond()
+		case <-tick.C:
+		}
+	}
+}
+
+// holdsFor reports whether cond stays true for the whole window d, returning
+// false at the first violation.
+func holdsFor(d, every time.Duration, cond func() bool) bool {
+	deadline := time.NewTimer(d)
+	defer deadline.Stop()
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		if !cond() {
+			return false
+		}
+		select {
+		case <-deadline.C:
+			return cond()
+		case <-tick.C:
+		}
+	}
+}
+
 type mockBrowserEnv struct {
 	mu           sync.Mutex
 	listeners    map[string]js.Value
@@ -212,20 +251,18 @@ func TestWasmHashModePopStateDedupsHashChangeAndRestoresScroll(t *testing.T) {
 	env.firePopState(0)
 	env.fireHashChange()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if rc.Path(rx.Untracked()) == "/a" {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	pollUntil(2*time.Second, time.Millisecond, func() bool { return rc.Path(rx.Untracked()) == "/a" })
+	// Give any duplicate goroutine a moment to settle if buggy: nothing marks the
+	// end of a navigation that must not happen, so hold the count for a window.
+	commitsOnce := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return aCommits == 1
 	}
-	// Give any duplicate goroutine a moment to settle if buggy.
-	time.Sleep(20 * time.Millisecond)
-
-	mu.Lock()
-	gotA := aCommits
-	mu.Unlock()
-	if gotA != 1 {
+	if !holdsFor(20*time.Millisecond, time.Millisecond, commitsOnce) {
+		mu.Lock()
+		gotA := aCommits
+		mu.Unlock()
 		t.Fatalf("duplicate hashchange caused double navigation: aCommits=%d, want 1", gotA)
 	}
 
@@ -263,16 +300,11 @@ func TestWasmPopStateBlockedByLeaveGuardPreservesIdx(t *testing.T) {
 	env.setHash("#/a")
 	env.firePopState(0)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	pollUntil(2*time.Second, time.Millisecond, func() bool {
 		env.mu.Lock()
-		n := len(env.replaceCalls)
-		env.mu.Unlock()
-		if n > prevReplaces {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer env.mu.Unlock()
+		return len(env.replaceCalls) > prevReplaces
+	})
 
 	env.mu.Lock()
 	if len(env.replaceCalls) <= prevReplaces {

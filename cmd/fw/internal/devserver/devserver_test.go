@@ -136,15 +136,11 @@ func TestDevServerLockAndDevJSONLifecycle(t *testing.T) {
 	}()
 
 	devJSONPath := filepath.Join(fwDir, "dev.json")
-	deadline := time.Now().Add(3 * time.Second)
 	var raw []byte
-	for time.Now().Before(deadline) {
+	pollUntil(3*time.Second, 20*time.Millisecond, func() bool {
 		raw, err = os.ReadFile(devJSONPath)
-		if err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return err == nil
+	})
 	if err != nil {
 		cancel()
 		t.Fatalf("dev.json was not created: %v", err)
@@ -492,15 +488,10 @@ func TestDevServerInitialBuildAndMCPOnMutateRebuild(t *testing.T) {
 	// 2. MCP mutation via HTTP /_fw/mcp triggers OnMutate -> coalesced rebuild (NOT suppressed!).
 	// Wait for dev.json so we know server is listening.
 	var devInfo DevRuntimeInfo
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if raw, rerr := os.ReadFile(filepath.Join(dir, ".fw", "dev.json")); rerr == nil {
-			if json.Unmarshal(raw, &devInfo) == nil && devInfo.Addr != "" {
-				break
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	pollUntil(3*time.Second, 10*time.Millisecond, func() bool {
+		raw, rerr := os.ReadFile(filepath.Join(dir, ".fw", "dev.json"))
+		return rerr == nil && json.Unmarshal(raw, &devInfo) == nil && devInfo.Addr != ""
+	})
 	if devInfo.Addr == "" {
 		t.Fatal("dev.json not ready")
 	}
@@ -552,10 +543,10 @@ func TestDevServerInitialBuildAndMCPOnMutateRebuild(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for MCP OnMutate rebuild")
 	}
-	// Allow brief settle window to verify the two rapid edits coalesced into 1 rebuild (total 2).
-	time.Sleep(100 * time.Millisecond)
-	if got := builds.Load(); got != 2 {
-		t.Fatalf("builds after coalesced MCP edits = %d, want 2 (1 startup + 1 coalesced)", got)
+	// A settle window verifies the two rapid edits coalesced into 1 rebuild (total 2):
+	// a stray third build would show up as soon as it starts.
+	if !holdsFor(100*time.Millisecond, 5*time.Millisecond, func() bool { return builds.Load() == 2 }) {
+		t.Fatalf("builds after coalesced MCP edits = %d, want 2 (1 startup + 1 coalesced)", builds.Load())
 	}
 
 	cancel()
@@ -582,8 +573,13 @@ func TestWatchCoordinatorMultiRebuild(t *testing.T) {
 	go func() {
 		errCh <- wc.Run(ctx)
 	}()
-	// Give fsnotify watcher a brief moment to register rootDir.
-	time.Sleep(50 * time.Millisecond)
+	// Edits made before the watcher registers rootDir are never seen.
+	select {
+	case <-wc.ready:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("watcher never registered its directories")
+	}
 
 	for i := 1; i <= 3; i++ {
 		if err := os.WriteFile(target, []byte(fmt.Sprintf("package main\n// v%d\n", i)), 0o644); err != nil {
@@ -600,8 +596,6 @@ func TestWatchCoordinatorMultiRebuild(t *testing.T) {
 			cancel()
 			t.Fatalf("timed out waiting for file-triggered rebuild #%d (timerCh not reset?)", i)
 		}
-		// Small gap so next write is a distinct debounced event.
-		time.Sleep(40 * time.Millisecond)
 	}
 
 	cancel()
@@ -693,13 +687,9 @@ func TestAgentHubWSConcurrentWritesAndDisconnectCleanup(t *testing.T) {
 	addr := ts.Listener.Addr().String()
 
 	conn, br := dialAgentWS(t, addr, "ws-tok", "tab-race")
-	deadline := time.Now().Add(2 * time.Second)
-	for len(hub.Sessions()) == 0 {
-		if time.Now().After(deadline) {
-			conn.Close()
-			t.Fatal("timed out waiting for WS session registration")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool { return len(hub.Sessions()) > 0 }) {
+		conn.Close()
+		t.Fatal("timed out waiting for WS session registration")
 	}
 
 	const pingCount = 40
@@ -751,12 +741,8 @@ func TestAgentHubWSConcurrentWritesAndDisconnectCleanup(t *testing.T) {
 
 	// Closing the connection must clean up h.sessions["tab-race"].
 	_ = conn.Close()
-	deadline = time.Now().Add(2 * time.Second)
-	for len(hub.Sessions()) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("expected disconnected session cleanup, still have %+v", hub.Sessions())
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool { return len(hub.Sessions()) == 0 }) {
+		t.Fatalf("expected disconnected session cleanup, still have %+v", hub.Sessions())
 	}
 	if _, err := hub.Signals(""); err == nil || !strings.Contains(err.Error(), "no active browser sessions") {
 		t.Fatalf("expected no active browser sessions error after disconnect, got %v", err)
@@ -764,13 +750,9 @@ func TestAgentHubWSConcurrentWritesAndDisconnectCleanup(t *testing.T) {
 
 	// Reconnecting with the same sessionId must NOT be deleted when the older connection closes.
 	conn1, _ := dialAgentWS(t, addr, "ws-tok", "tab-reuse")
-	deadline = time.Now().Add(2 * time.Second)
-	for len(hub.Sessions()) == 0 {
-		if time.Now().After(deadline) {
-			conn1.Close()
-			t.Fatal("timed out waiting for conn1")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool { return len(hub.Sessions()) > 0 }) {
+		conn1.Close()
+		t.Fatal("timed out waiting for conn1")
 	}
 	conn2, _ := dialAgentWS(t, addr, "ws-tok", "tab-reuse")
 	// Send a snapshot from conn2 so we know conn2 completed registration and replaced st.conn.
@@ -783,31 +765,24 @@ func TestAgentHubWSConcurrentWritesAndDisconnectCleanup(t *testing.T) {
 		conn2.Close()
 		t.Fatal(err)
 	}
-	deadline = time.Now().Add(2 * time.Second)
-	for {
-		if sig, err := hub.GetSignal("tab-reuse", "from"); err == nil && sig.Value == "conn2" {
-			break
-		}
-		if time.Now().After(deadline) {
-			conn1.Close()
-			conn2.Close()
-			t.Fatal("timed out waiting for conn2 snapshot")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool {
+		sig, err := hub.GetSignal("tab-reuse", "from")
+		return err == nil && sig.Value == "conn2"
+	}) {
+		conn1.Close()
+		conn2.Close()
+		t.Fatal("timed out waiting for conn2 snapshot")
 	}
 
 	_ = conn1.Close()
-	time.Sleep(50 * time.Millisecond)
-	if len(hub.Sessions()) != 1 {
+	// Closing the replaced conn1 has no observable completion, so the session
+	// must stay registered for a short window; a wrong cleanup shows up at once.
+	if !holdsFor(50*time.Millisecond, 5*time.Millisecond, func() bool { return len(hub.Sessions()) == 1 }) {
 		conn2.Close()
 		t.Fatalf("closing replaced conn1 deleted active conn2 session: %+v", hub.Sessions())
 	}
 	_ = conn2.Close()
-	deadline = time.Now().Add(2 * time.Second)
-	for len(hub.Sessions()) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("expected session cleanup after conn2 close, got %+v", hub.Sessions())
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !pollUntil(2*time.Second, 5*time.Millisecond, func() bool { return len(hub.Sessions()) == 0 }) {
+		t.Fatalf("expected session cleanup after conn2 close, got %+v", hub.Sessions())
 	}
 }

@@ -68,6 +68,9 @@ jobs:
       - name: Verify release files and the GitHub Pages site match VERSION
         run: go run ./scripts/ci release-check
 
+      - name: Verify no test sleeps outside testing/synctest
+        run: go run ./scripts/ci no-sleep
+
   govulncheck:
     name: Vulnerability Check (govulncheck)
     runs-on: ubuntu-latest
@@ -156,10 +159,11 @@ jobs:
             TMPDIR="$RUNNER_TEMP" \
             go test -race -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./...
           go test -race -tags fwdev -count=1 ./devtools ./internal/devhook
-          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=80 --exclude=examples/,site,scale-demo,scripts/ci,bench/,tools/
-          # Per-package floors (AGENTS.md 7.5) are report-only until the listed
-          # packages reach 85% (core) and 95% (security); see issue #23.
-          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=0 --core-min=85 --security-min=95 --exclude=examples/,site,scale-demo,scripts/ci,bench/,tools/ || echo "::warning::per-package coverage floors not met (report only)"
+          # The 80% total is a hard gate. The ratchet fails when a package drops
+          # more than 0.5 points below scripts/ci/ratchet-baseline.json, or below
+          # its floor (85% core, 95% security) once its baseline had reached it.
+          # After a coverage gain, lock it in with the same command plus --update-baseline.
+          go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=80 --core-min=85 --security-min=95 --ratchet=scripts/ci/ratchet-baseline.json --exclude=examples/,site,scale-demo,scripts/ci,bench/,tools/
           go test -tags production -count=1 ./...
           go test -C cmd/fw -race -count=1 ./...
           go test -C site -race -count=1 ./...
@@ -376,6 +380,55 @@ jobs:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: node bench/e2e/run-e2e.mjs --browser=${{ matrix.browser }}
 
+  examples-smoke:
+    name: Examples Smoke (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}
+
+      - name: Locate Chromium for examples/smoke.mjs
+        run: |
+          CHROME_BIN=""
+          for p in /usr/bin/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do
+            if [ -x "$p" ]; then
+              CHROME_BIN="$p"
+              break
+            fi
+          done
+          if [ -z "$CHROME_BIN" ]; then
+            npx --yes playwright@1.52.0 install chromium
+            CHROME_BIN="$(find "$HOME/.cache/ms-playwright" -type f -name chrome | head -n 1)"
+          fi
+          if [ -z "$CHROME_BIN" ] || [ ! -x "$CHROME_BIN" ]; then
+            echo "No Chromium binary found"
+            exit 1
+          fi
+          echo "FW_CHROME_BIN=$CHROME_BIN" >> "$GITHUB_ENV"
+
+      - name: Run every example in headless Chromium (strict CSP, hydration, interactions)
+        env:
+          FW_REBUILD: "1"
+        run: node examples/smoke.mjs
+
   ci-pass:
     name: CI Gate
     if: always()
@@ -389,6 +442,7 @@ jobs:
       - experimental-go-apis
       - e2e-chromium
       - cross-browser-e2e
+      - examples-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -403,7 +457,8 @@ jobs:
             "${{ needs.simd-differential.result }}" \
             "${{ needs.experimental-go-apis.result }}" \
             "${{ needs.e2e-chromium.result }}" \
-            "${{ needs.cross-browser-e2e.result }}"; do
+            "${{ needs.cross-browser-e2e.result }}" \
+            "${{ needs.examples-smoke.result }}"; do
             if [ "$result" != "success" ]; then
               echo "Upstream CI job failed or was cancelled (result=$result)"
               exit 1

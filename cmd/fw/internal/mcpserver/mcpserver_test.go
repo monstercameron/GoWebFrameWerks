@@ -676,8 +676,11 @@ func TestStdioLeasePeriodicRenewalAndDispatchRefresh(t *testing.T) {
 		done <- srv.ServeStdio(ctx)
 	}()
 
-	// Wait for ServeStdio to acquire its initial lease.
+	// Wait for ServeStdio to acquire its initial lease. The renewal goroutine runs
+	// on a real ticker, so these waits poll under a deadline instead of sleeping.
 	deadline := time.Now().Add(2 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	var firstExp time.Time
 	for {
 		srv.leases.mu.Lock()
@@ -692,7 +695,7 @@ func TestStdioLeasePeriodicRenewalAndDispatchRefresh(t *testing.T) {
 			cancel()
 			t.Fatal("timed out waiting for stdio lease acquisition")
 		}
-		time.Sleep(5 * time.Millisecond)
+		<-tick.C
 	}
 
 	// Verify periodic background renewal advances expiresAt.
@@ -708,7 +711,7 @@ func TestStdioLeasePeriodicRenewalAndDispatchRefresh(t *testing.T) {
 			cancel()
 			t.Fatalf("stdio lease was not periodically renewed (firstExp=%v curExp=%v)", firstExp, curExp)
 		}
-		time.Sleep(10 * time.Millisecond)
+		<-tick.C
 	}
 
 	// Simulate an expired stdio lease (e.g. >300s idle/sleep) and verify dispatch refreshes it.
