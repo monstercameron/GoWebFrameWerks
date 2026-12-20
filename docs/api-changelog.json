@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.13.0",
+  "currentVersion": "1.13.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -3978,6 +3978,16 @@
       "version": "1.13.0",
       "date": "2026-12-20",
       "summary": "testkit stream fixtures, stream resume without duplicates, typed RPC mocks in generated replay tests, the delivery check in the gRPC proxy, and two queue budget leaks fixed",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.13.1",
+      "date": "2026-12-20",
+      "summary": "the rx ActionQueue panic test no longer races its own submissions",
       "added": [],
       "deprecated": [],
       "renamed": [],

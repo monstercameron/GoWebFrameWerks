@@ -887,6 +887,9 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 
 			var seen []int
 			var mu sync.Mutex
+			// panicGate holds item 10 until 11 and 12 are queued, so the panic
+			// always finds them pending instead of racing their Submit calls.
+			panicGate := make(chan struct{})
 			itemErr := errors.New("item 2 failed")
 			act := rx.NewAction(ctx, func(_ context.Context, in int) (int, error) {
 				mu.Lock()
@@ -896,6 +899,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 					return 0, itemErr
 				}
 				if in == 10 {
+					<-panicGate
 					panic("queue boom")
 				}
 				return in * 10, nil
@@ -927,6 +931,7 @@ func TestUnitRxAsyncActionEdgeCases(t *testing.T) {
 			act.Submit(10)
 			act.Submit(11)
 			act.Submit(12)
+			close(panicGate)
 			synctest.Wait()
 
 			mu.Lock()

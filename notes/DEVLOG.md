@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.13.1 — A Test That Raced Itself (`2026-12-20`)
+
+- v1.13.0's CI failed on an rx test that no change had touched. `Submit` under `ActionQueue` starts the worker at once, so an item that panics can clear the queue before the next `Submit` call arrives, and items submitted after that are new work that should run. The test assumed all three submissions were queued first. A channel gate makes that true; the other `ActionQueue` tests were read for the same pattern and none had it.
+
+---
+
 ## v1.13.0 — Tests That Found Leaks (`2026-12-20`)
 
 - End-to-end tests asked for in #89, #90 and #94 found three bugs the unit tests had missed. A shared `QueueBudget` leaked the bytes of every stream rejected for overflow, 21 bytes per stream on the typed server and 98,319 through the proxy, so a long-running server would slowly lose its budget. And about 1 run in 30 hung: when the request body was blocked on HTTP/2 flow control after the response had started, the transport did not notice a cancelled context, so the stalled stream never sent its trailers. Closing the response body when the stream's context ends fixed it; 300 consecutive runs passed.

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.13.1] - 2026-12-20
+
+### Fixed
+
+- Tests: the rx `ActionQueue` panic test held item 10 only by luck while items 11 and 12 were submitted; on Linux CI the worker sometimes ran and cleared the queue first, so the later items ran (correctly) and the test failed. Item 10 now waits until both are queued.
+
 ## [1.13.0] - 2026-12-20
 
 ### Added
