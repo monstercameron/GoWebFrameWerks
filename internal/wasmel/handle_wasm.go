@@ -124,6 +124,22 @@ func (h *Handle) ScrollIntoView(opts view.ScrollOpts) {
 	h.el.Call("scrollIntoView", o)
 }
 
+// ScrollTop returns the element's own vertical scroll offset.
+func (h *Handle) ScrollTop() float64 { return JSFloat(safeGetJS(h.el, "scrollTop")) }
+
+// ClientHeight returns the element's visible content height.
+func (h *Handle) ClientHeight() float64 { return JSFloat(safeGetJS(h.el, "clientHeight")) }
+
+// ScrollHeight returns the element's total scrollable content height.
+func (h *Handle) ScrollHeight() float64 { return JSFloat(safeGetJS(h.el, "scrollHeight")) }
+
+// SetScrollTop changes only this element's vertical scroll offset.
+func (h *Handle) SetScrollTop(top float64) {
+	if !jsNil(h.el) {
+		h.el.Set("scrollTop", top)
+	}
+}
+
 // ShowModal opens the element as a modal dialog.
 func (h *Handle) ShowModal() {
 	if !jsNil(h.el) {

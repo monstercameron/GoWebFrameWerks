@@ -253,6 +253,15 @@ type ElementHandle interface {
 	RawJS() (any, bool)
 }
 
+// ScrollHandle exposes metrics and position for an element's own scroll box.
+// It is optional so existing ElementHandle implementations remain compatible.
+type ScrollHandle interface {
+	ScrollTop() float64
+	ClientHeight() float64
+	ScrollHeight() float64
+	SetScrollTop(float64)
+}
+
 // RefBinding binds a mounted DOM element into an *ElRef target.
 type RefBinding struct {
 	Bind func(ElementHandle)

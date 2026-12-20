@@ -63,7 +63,7 @@ func (c *Client) readLoop() {
 			_ = conn.Close()
 			c.failAllStreams(NewStatus(Unavailable, "transport closed: "+err.Error()))
 
-			if !c.cfg.reconnect || c.isClosed() {
+			if !c.cfg.reconnect || c.isClosed() || c.retiredErr() != nil {
 				c.markClosedOnDrop()
 				return
 			}

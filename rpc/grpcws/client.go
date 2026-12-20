@@ -16,6 +16,14 @@ type clientConfig struct {
 	maxRetries      int
 	pingInterval    time.Duration
 	origin          string
+	buildVersion    string
+}
+
+// WithBuildVersion adds the client build identifier to every OPEN frame so a
+// server can retire calls carried by an already upgraded WebSocket. On js/wasm
+// the default comes from the page's build hash.
+func WithBuildVersion(version string) ClientOption {
+	return func(c *clientConfig) { c.buildVersion = version }
 }
 
 // ClientOption configures a Client created by Dial.
@@ -84,6 +92,8 @@ type Client struct {
 	reconnecting bool
 	closed       bool
 	streams      map[uint32]*clientStream
+	retired      *ReloadRequiredError
+	prompted     map[string]struct{}
 
 	sendMu  sync.Mutex
 	closeCh chan struct{}

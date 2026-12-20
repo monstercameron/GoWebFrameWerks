@@ -160,27 +160,28 @@ type ssrPendingSuspense struct {
 }
 
 type ssrRenderer struct {
-	app           *App
-	sink          *css.Sink
-	hc            *head.Collector
-	portalSlots   map[string]*strings.Builder
-	scopePrefix   string
-	nextChildIdx  int
-	whenPriority  int
-	nextPortalID  int
-	nextAwaitIdx  int
-	inRawText     bool
-	rawTextTag    string
-	streaming     bool
-	suspenseMu    *sync.Mutex
-	nextSuspense  *int
-	pendingChunks *[]ssrPendingSuspense
-	inSuspense    bool
-	suspenseHit   *bool
-	track         *rx.Track
-	chunkErr      error
-	chunkCSS      *[]cssChunkRule
-	chunkCSSSeen  map[string]struct{}
+	app                 *App
+	sink                *css.Sink
+	hc                  *head.Collector
+	portalSlots         map[string]*strings.Builder
+	scopePrefix         string
+	nextChildIdx        int
+	whenPriority        int
+	nextPortalID        int
+	nextAwaitIdx        int
+	inRawText           bool
+	rawTextTag          string
+	streaming           bool
+	suspenseMu          *sync.Mutex
+	nextSuspense        *int
+	pendingChunks       *[]ssrPendingSuspense
+	inSuspense          bool
+	suspenseHit         *bool
+	track               *rx.Track
+	chunkErr            error
+	rejectDocumentNodes bool
+	chunkCSS            *[]cssChunkRule
+	chunkCSSSeen        map[string]struct{}
 
 	// inBoundSelect and boundSelectVal describe the <select> whose children are
 	// being rendered: the option matching boundSelectVal gets selected.
@@ -494,6 +495,10 @@ func (r *ssrRenderer) renderNode(ctx context.Context, b *strings.Builder, node h
 				continue
 			}
 			if hd, ok := item.(view.HeadDirective); ok {
+				if r.rejectDocumentNodes {
+					r.chunkErr = errcode.New(errcode.AppInvalidConfig, "document-only node is unsupported in fragment rendering", nil)
+					return
+				}
 				if r.hc != nil {
 					r.hc.Add(hd)
 				}
@@ -1158,6 +1163,10 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			}
 
 		case view.HeadDirective:
+			if r.rejectDocumentNodes {
+				r.chunkErr = errcode.New(errcode.AppInvalidConfig, "document-only node is unsupported in fragment rendering", nil)
+				continue
+			}
 			if r.hc != nil {
 				r.hc.Add(it)
 			}

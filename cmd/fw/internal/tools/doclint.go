@@ -72,6 +72,9 @@ func RunDocLint(rootDir string, files []string) (DocLintResult, error) {
 				return walkErr
 			}
 			if d.IsDir() {
+				if path != rootDir && isNestedCheckout(rootDir, path) {
+					return filepath.SkipDir
+				}
 				name := d.Name()
 				if name == ".git" || name == "node_modules" || name == "dist" || name == "site-dist" || name == "research" {
 					return filepath.SkipDir

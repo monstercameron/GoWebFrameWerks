@@ -77,6 +77,9 @@ func (c *Client) openStream(ctx context.Context, fullMethod string) (*clientStre
 	if !isValidFullMethod(fullMethod) {
 		return nil, NewStatus(InvalidArgument, "invalid gRPC method name: "+fullMethod)
 	}
+	if e := c.retiredErr(); e != nil {
+		return nil, e
+	}
 	if err := c.waitConn(ctx); err != nil {
 		return nil, err
 	}
@@ -90,6 +93,13 @@ func (c *Client) openStream(ctx context.Context, fullMethod string) (*clientStre
 		deadlineMs = rem
 	}
 	outMD, _ := OutgoingMetadata(ctx)
+	if build := c.buildVersion(); build != "" {
+		outMD = outMD.Clone()
+		if outMD == nil {
+			outMD = make(Metadata)
+		}
+		outMD.Set(MetadataFWBuild, build)
+	}
 	openBytes, err := EncodeOpenPayload(OpenPayload{
 		Method:     fullMethod,
 		DeadlineMs: deadlineMs,

@@ -38,6 +38,46 @@ func (h *headlessHandle) Blur() {
 
 func (h *headlessHandle) ScrollIntoView(_ view.ScrollOpts) {}
 
+// ScrollTop returns the element's configured vertical scroll offset.
+func (h *headlessHandle) ScrollTop() float64 {
+	if h == nil || h.dom == nil || h.el == nil {
+		return 0
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	return h.el.scrollTop
+}
+
+// ClientHeight returns the element's configured visible height.
+func (h *headlessHandle) ClientHeight() float64 {
+	if h == nil || h.dom == nil || h.el == nil {
+		return 0
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	return h.el.clientHeight
+}
+
+// ScrollHeight returns the element's configured total content height.
+func (h *headlessHandle) ScrollHeight() float64 {
+	if h == nil || h.dom == nil || h.el == nil {
+		return 0
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	return h.el.scrollHeight
+}
+
+// SetScrollTop changes only the element's configured vertical scroll offset.
+func (h *headlessHandle) SetScrollTop(top float64) {
+	if h == nil || h.dom == nil || h.el == nil {
+		return
+	}
+	h.dom.mu.Lock()
+	h.el.scrollTop = top
+	h.dom.mu.Unlock()
+}
+
 func (h *headlessHandle) ShowModal() {
 	if h == nil || h.dom == nil || h.el == nil {
 		return
@@ -119,6 +159,7 @@ func (h *headlessHandle) HasPointerCapture(pointerID int) bool {
 var (
 	_ view.DOMQueryHandle       = (*headlessHandle)(nil)
 	_ view.PointerCaptureHandle = (*headlessHandle)(nil)
+	_ view.ScrollHandle         = (*headlessHandle)(nil)
 )
 
 func nodeHandle(d *TestDOM, n *domNode) view.ElementHandle {

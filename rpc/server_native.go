@@ -82,6 +82,11 @@ func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Procedure[In, 
 	}
 	r := reg.RPCRegistry()
 	m := proc.meta()
+	if binding, ok := reg.(*Binding); ok {
+		if m = binding.resolve(m); m == nil {
+			return zero, errcode.New(errcode.RPCUnregistered, "rpc procedure is not active in binding: "+proc.Name(), nil)
+		}
+	}
 	r.mu.RLock()
 	registered := r.procs[m.name]
 	if registered != m || m.handler == nil || m.kind > KindAction {
@@ -173,6 +178,10 @@ func WithMiddleware(r Registrar, mw ...Middleware) {
 	if r == nil {
 		panic(errcode.New(errcode.RPCUnregistered, "rpc registrar is nil", nil))
 	}
+	if b, ok := r.(*Binding); ok {
+		b.use(mw)
+		return
+	}
 	reg := r.RPCRegistry()
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
@@ -183,16 +192,25 @@ func WithMiddleware(r Registrar, mw ...Middleware) {
 	}
 }
 
-// Handle registers a server-side handler for a QueryDef or ActionDef.
+// Handle registers a server-side handler for a QueryDef or ActionDef. On a
+// *Binding the handler is staged on the binding's own copy of the procedure and
+// the shared declaration is not written.
 func Handle[In, Out any](r Registrar, proc Procedure[In, Out], fn func(context.Context, In) (Out, error)) {
 	if r == nil || proc == nil || fn == nil {
 		panic(errcode.New(errcode.RPCUnregistered, "invalid rpc.Handle arguments", nil))
 	}
 	m := proc.meta()
+	if b, ok := r.(*Binding); ok {
+		b.bind(m, proc.Name(), func(t *procMeta) { attachHandler(t, fn) })
+		return
+	}
 	if m == nil || m.reg != r.RPCRegistry() {
 		panic(errcode.New(errcode.RPCUnregistered, "procedure does not belong to target registry: "+proc.Name(), nil))
 	}
+	attachHandler(m, fn)
+}
 
+func attachHandler[In, Out any](m *procMeta, fn func(context.Context, In) (Out, error)) {
 	m.decode = func(raw []byte) (any, error) {
 		var in In
 		if len(bytes.TrimSpace(raw)) == 0 {
@@ -219,16 +237,24 @@ func Handle[In, Out any](r Registrar, proc Procedure[In, Out], fn func(context.C
 	})
 }
 
-// HandleStream registers a server-side SSE handler for a StreamDef.
+// HandleStream registers a server-side SSE handler for a StreamDef. On a
+// *Binding it is staged like Handle.
 func HandleStream[In, Out any](r Registrar, proc *StreamDef[In, Out], fn func(context.Context, In, *StreamWriter[Out]) error) {
 	if r == nil || proc == nil || fn == nil {
 		panic(errcode.New(errcode.RPCUnregistered, "invalid rpc.HandleStream arguments", nil))
 	}
 	m := proc.meta()
+	if b, ok := r.(*Binding); ok {
+		b.bind(m, proc.Name(), func(t *procMeta) { attachStream(t, fn) })
+		return
+	}
 	if m == nil || m.reg != r.RPCRegistry() {
 		panic(errcode.New(errcode.RPCUnregistered, "stream does not belong to target registry: "+proc.Name(), nil))
 	}
+	attachStream(m, fn)
+}
 
+func attachStream[In, Out any](m *procMeta, fn func(context.Context, In, *StreamWriter[Out]) error) {
 	m.decode = func(raw []byte) (any, error) {
 		var in In
 		if len(bytes.TrimSpace(raw)) == 0 {
@@ -284,10 +310,19 @@ type httpHandlerConfig struct {
 	pingInterval       time.Duration
 	streamWriteTimeout time.Duration
 	streamMaxBuffer    int
+	uploadAdmission    func(context.Context, *http.Request) error
+	streamGuard        streamGuardConfig
 }
 
 // HTTPHandlerOption configures Registry.HTTPHandler.
 type HTTPHandlerOption func(*httpHandlerConfig)
+
+// WithUploadAdmission adds a request-level authorization check before upload
+// bodies are read. It runs after the existing method and cross-origin checks;
+// decoded resource authorization remains the responsibility of RPC middleware.
+func WithUploadAdmission(fn func(context.Context, *http.Request) error) HTTPHandlerOption {
+	return func(c *httpHandlerConfig) { c.uploadAdmission = fn }
+}
 
 // WithTrustedOrigins adds trusted cross-origin origins to http.CrossOriginProtection.
 func WithTrustedOrigins(origins ...string) HTTPHandlerOption {
@@ -520,7 +555,7 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 
 		reqID := requestIDFromRequest(req)
 		if m.kind == KindUpload {
-			serveUpload(w, req, m, mws, reqID, cfg.errorLogger, cfg.logger)
+			serveUpload(w, req, m, mws, reqID, cfg.errorLogger, cfg.logger, cfg.uploadAdmission)
 			return
 		}
 		var rawBody []byte
@@ -672,7 +707,10 @@ func (r *Registry) HTTPHandler(opts ...HTTPHandlerOption) http.Handler {
 		}
 
 		if m.kind == KindStream {
-			serveStream(w, req, m, mws, call, decodedIn, cfg.pingInterval, cfg.streamWriteTimeout, cfg.streamMaxBuffer, cfg.errorLogger, cfg.logger)
+			if !admitStream(w, req, m, call, &cfg) {
+				return
+			}
+			serveStream(w, req, m, mws, call, decodedIn, cfg.pingInterval, cfg.streamWriteTimeout, cfg.streamMaxBuffer, cfg.errorLogger, cfg.logger, cfg.streamGuard.delivery(call))
 			return
 		}
 
@@ -764,6 +802,7 @@ type sseStreamSession struct {
 	finishCh chan struct{}
 	doneCh   chan struct{}
 
+	guard  *streamGuard
 	closed atomic.Bool
 	mu     sync.Mutex
 	err    error
@@ -918,6 +957,14 @@ func (s *sseStreamSession) writerLoop(w http.ResponseWriter, flusher http.Flushe
 		return true
 	}
 
+	deliver := func(frame []byte) bool {
+		if !s.guard.allow(s.ctx) {
+			s.denyDelivery(writeFrame)
+			return false
+		}
+		return writeFrame(frame)
+	}
+
 	for {
 		select {
 		case <-s.abortCh:
@@ -926,7 +973,7 @@ func (s *sseStreamSession) writerLoop(w http.ResponseWriter, flusher http.Flushe
 			s.fail(s.ctx.Err())
 			return
 		case frame := <-s.queue:
-			if !writeFrame(frame) {
+			if !deliver(frame) {
 				return
 			}
 		case <-s.finishCh:
@@ -935,7 +982,7 @@ func (s *sseStreamSession) writerLoop(w http.ResponseWriter, flusher http.Flushe
 				case <-s.abortCh:
 					return
 				case frame := <-s.queue:
-					if !writeFrame(frame) {
+					if !deliver(frame) {
 						return
 					}
 				default:
@@ -958,6 +1005,7 @@ func serveStream(
 	maxBuffer int,
 	errorLogger func(string, error),
 	logger *slog.Logger,
+	guard *streamGuard,
 ) {
 	ctx := req.Context()
 	if lastID := req.Header.Get("Last-Event-ID"); lastID != "" {
@@ -985,6 +1033,7 @@ func serveStream(
 	}
 
 	session := newSSEStreamSession(streamCtx, cancelStream, maxBuffer, writeTimeout)
+	session.guard = guard
 	go session.writerLoop(w, flusher)
 
 	factory := m.streamFactory.(func(*sseStreamSession, Codec) any)
@@ -1263,6 +1312,11 @@ func WithSSRDispatch(ctx context.Context, reg Registrar, req *http.Request) cont
 
 	dispatch := ssrDispatchFunc(func(dctx context.Context, m *procMeta, in any) (any, error) {
 		registry := reg.RPCRegistry()
+		if b, ok := reg.(*Binding); ok {
+			if m = b.resolve(m); m == nil {
+				return nil, errcode.New(errcode.RPCUnregistered, "rpc procedure is not active in binding", nil)
+			}
+		}
 		if registry == nil || m.handler == nil {
 			return nil, errcode.New(errcode.RPCUnregistered, "missing server handler for rpc procedure: "+m.name, nil)
 		}

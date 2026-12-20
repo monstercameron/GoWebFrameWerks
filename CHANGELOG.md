@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.12.0] - 2026-12-20
+
+### Added
+
+- `rpc.NewBinding(contract)` binds one shared set of procedure declarations to a server's own handlers, middleware and forms (`BindForm`) without writing to the shared declarations. `Activate` validates and publishes the binding atomically; HTTP, batch, SSE, form, `rpc.Invoke` and SSR dispatch through each binding's own snapshot, and any change after activation panics with a coded error (#107).
+- `rpc.WithFormAdmission` and `rpc.WithUploadAdmission` reject a form or upload after the origin and CSRF checks and before any body is read or spooled; `Registry.Descriptor(name)` returns a read-only `ProcedureDescriptor` with the limits and content types of form and upload procedures (#108).
+- `rpc.WithStreamAdmission` rejects an SSE stream with a real HTTP status before the 200 is written; `rpc.WithStreamDeliveryCheck` and `grpcws.WithDeliveryCheck` consult the application before each queued message, so one call can be ended (its queue dropped and its credits released) while others continue (#109).
+- `grpcws` clients send `fw-build` on every OPEN, and `grpcws.WithBuildPolicy(grpcws.NewBuildPolicy(current, tolerated...))` ends a retired build's calls over an already open socket with a terminal `FailedPrecondition` carrying `fw-reload-required`. Wasm shows the update prompt once per target build; native callers get `*grpcws.ReloadRequiredError` (#110).
+- `rpc.ReplayStore` with transaction-bound `Claim`, `Complete`, `Commit` and `Rollback`, scoped `ReplayKey`s, versioned `ReplayResult`s bound to a grant and approval, a `MemoryReplayStore`, an opt-in `rpc.ReplayMiddleware`, and `rpc/replaytest.Conformance` for database providers. `IdempotencyMiddleware` is unchanged (#111).
+- `app.ResolvePeer(trustedCIDRs...)` resolves the client address, host and scheme once per request, trusting forwarding headers only from configured proxies, and stores an `app.Peer` that `app.PeerFrom(ctx)` returns (#106).
+- `(*app.App).RenderFragment(ctx, node)` renders a server-owned node to escaped HTML and its CSS, with its own ID scope and no document, boot state or hydration markers; head directives are rejected (#112).
+- `h.ElRef` gains `ScrollTop`, `ClientHeight`, `ScrollHeight` and `SetScrollTop`, so a transcript can follow new content inside its own scroll container without moving the page (#100).
+- `a11y.ContextMenuOptions.TriggerID` sets a stable trigger ID, as `MenuOptions.TriggerID` already does (#99).
+
+### Fixed
+
+- `fw vet` and `fw doclint` no longer descend into nested checkouts (a directory with its own `.git`), so worktrees under a project stop adding their diagnostics to the parent's (#98).
+
 ## [1.11.1] - 2026-12-20
 
 ### Fixed

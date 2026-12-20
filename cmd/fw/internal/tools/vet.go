@@ -46,6 +46,9 @@ func RunVet(rootDir string) (VetResult, error) {
 			return walkErr
 		}
 		if d.IsDir() {
+			if path != rootDir && isNestedCheckout(rootDir, path) {
+				return filepath.SkipDir
+			}
 			name := d.Name()
 			if name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw" {
 				return filepath.SkipDir
@@ -132,6 +135,9 @@ func applyVetIgnores(rootDir string, diags []diag.Diagnostic) []diag.Diagnostic 
 			return nil
 		}
 		if ent.IsDir() {
+			if path != rootDir && isNestedCheckout(rootDir, path) {
+				return fs.SkipDir
+			}
 			name := ent.Name()
 			if path != rootDir && (name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw") {
 				return fs.SkipDir
@@ -219,6 +225,9 @@ func RunTWVet(rootDir string) (VetResult, error) {
 			return walkErr
 		}
 		if d.IsDir() {
+			if path != rootDir && isNestedCheckout(rootDir, path) {
+				return filepath.SkipDir
+			}
 			name := d.Name()
 			if name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw" {
 				return filepath.SkipDir
@@ -249,6 +258,16 @@ func RunTWVet(rootDir string) (VetResult, error) {
 		return nil
 	})
 	return res, err
+}
+
+// isNestedCheckout reports whether path starts a separate checkout below root.
+// The selected root itself remains scannable when it is a worktree.
+func isNestedCheckout(root, path string) bool {
+	if path == root {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(path, ".git"))
+	return err == nil
 }
 
 func isGoVersionLessThan(wantMajor, wantMinor int) bool {

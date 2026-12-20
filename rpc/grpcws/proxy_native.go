@@ -218,6 +218,11 @@ func (p *UpstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			if tp, retired := p.cfg.retireTrailers(connCtx, open); retired {
+				_ = sendTrailersFrame(sendFrame, frame.StreamID, tp)
+				continue
+			}
+
 			streamCtx := connCtx
 			var cancel context.CancelFunc
 			if open.DeadlineMs > 0 {

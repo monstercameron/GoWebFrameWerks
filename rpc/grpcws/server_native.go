@@ -57,8 +57,10 @@ type serverConfig struct {
 	maxStreamQueueBytes  int
 	maxSocketQueueBytes  int
 	queueBudget          *QueueBudget
+	delivery             deliveryConfig
 	compress             bool
 	errorLogger          func(method string, err error)
+	buildPolicy          BuildPolicy
 }
 
 // ServerOption configures a Server or UpstreamProxy.
@@ -495,6 +497,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			if tp, retired := s.cfg.retireTrailers(connCtx, open); retired {
+				_ = sendTrailersFrame(sendFrame, frame.StreamID, tp)
+				continue
+			}
+
 			s.mu.RLock()
 			mh := s.handlers[open.Method]
 			interceptors := make([]Interceptor, len(s.interceptors))
@@ -531,6 +538,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				budget:          s.cfg.queueBudget,
 				socketBudget:    socketBudget,
 				allowMultiple:   mh.info.IsClientStream,
+				delivery:        s.cfg.delivery.guard(mh.info),
 				compress:        s.cfg.compress,
 				sendFrame:       sendFrame,
 				notifyCh:        make(chan struct{}, 1),
@@ -690,6 +698,7 @@ type serverStream struct {
 	budget          *QueueBudget
 	socketBudget    *QueueBudget
 	allowMultiple   bool
+	delivery        *deliveryGuard
 	compress        bool
 	sendFrame       func(Frame) error
 	resetByPeer     atomic.Bool
@@ -779,6 +788,14 @@ func (s *serverStream) releaseQueue() {
 func (s *serverStream) recvRaw() ([]byte, error) {
 	for {
 		s.mu.Lock()
+		pending := len(s.queue) > 0
+		s.mu.Unlock()
+		if pending {
+			if err := s.checkDelivery(); err != nil {
+				return nil, err
+			}
+		}
+		s.mu.Lock()
 		if len(s.queue) > 0 {
 			raw := s.queue[0]
 			s.queue[0] = nil
@@ -817,6 +834,9 @@ func (s *serverStream) sendRaw(msg []byte) error {
 	if err := s.ctx.Err(); err != nil {
 		st, _ := FromError(err)
 		return st
+	}
+	if err := s.checkDelivery(); err != nil {
+		return err
 	}
 	lpm, err := EncodeLPM(msg, s.compress)
 	if err != nil {

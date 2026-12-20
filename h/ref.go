@@ -57,6 +57,43 @@ func (r *ElRef) ScrollIntoView(opts ScrollOpts) {
 	}
 }
 
+// ScrollTop returns the element's own vertical scroll offset, or zero when unavailable.
+func (r *ElRef) ScrollTop() float64 {
+	if h := r.scrollHandle(); h != nil {
+		return h.ScrollTop()
+	}
+	return 0
+}
+
+// ClientHeight returns the element's visible content height, or zero when unavailable.
+func (r *ElRef) ClientHeight() float64 {
+	if h := r.scrollHandle(); h != nil {
+		return h.ClientHeight()
+	}
+	return 0
+}
+
+// ScrollHeight returns the element's total scrollable content height, or zero when unavailable.
+func (r *ElRef) ScrollHeight() float64 {
+	if h := r.scrollHandle(); h != nil {
+		return h.ScrollHeight()
+	}
+	return 0
+}
+
+// SetScrollTop sets this element's own vertical scroll offset without scrolling ancestors.
+func (r *ElRef) SetScrollTop(top float64) {
+	if h := r.scrollHandle(); h != nil {
+		h.SetScrollTop(top)
+	}
+}
+
+func (r *ElRef) scrollHandle() view.ScrollHandle {
+	h := r.getHandle()
+	sh, _ := h.(view.ScrollHandle)
+	return sh
+}
+
 // ShowModal opens a <dialog> element as a modal if mounted.
 func (r *ElRef) ShowModal() {
 	if h := r.getHandle(); h != nil {

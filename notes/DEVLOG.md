@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.12.0 — Ten Issues, One Disk (`2026-12-20`)
+
+- Ten agents started at once filled the build disk within minutes: each Go build and test run of a large module writes its own cache entries, and the first round mostly reported failures that were only "no space left". Running them in batches of four, with a rule against clearing caches mid-run, kept the disk steady at about 33 GB free.
+- Review caught a replay middleware that silently ran every call unprotected when one of its required functions was missing, and a Wasm build lookup that sent the string "<null>" as the client's build when a meta tag had no content, which a build policy would have retired.
+- Three agents changed rpc's request path at once (bindings, form admission, stream admission). They were asked to put new code in new files; the merge needed one hand resolution, two fields added to the same struct, and the form admission landed in the handler that both `HandleForm` and the new `BindForm` share.
+
+---
+
 ## v1.11.1 — Two Toolchains, One Gate (`2026-12-20`)
 
 - v1.10.0 and v1.11.0 shipped with CI red in the same three `cmd/fw` tests. The local gate ran that module on Go 1.27.3 only, while CI runs the go.mod floor, Go 1.25.0, where the parser rejects the generic methods in `rx/exp_go127_fwexp.go`. The gate now runs `cmd/fw` on both. The fourth failure, a drive-letter check that relied on `filepath.VolumeName`, only ever worked on Windows.

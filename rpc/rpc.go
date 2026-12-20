@@ -100,6 +100,10 @@ type procMeta struct {
 	allowedContentTypes []string
 	maxUploadMemory     int64
 
+	// Form descriptor state, set by HandleForm under reg.mu.
+	form          bool
+	formMultipart int64
+
 	// Server-side handler state (populated by server_native.go).
 	handler       any
 	decode        func([]byte) (any, error)

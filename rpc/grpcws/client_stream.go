@@ -46,6 +46,7 @@ func (s *clientStream) enqueueData(payload []byte) {
 
 func (s *clientStream) finishRemote(tp TrailersPayload) {
 	s.finished.Store(true)
+	var rr *ReloadRequiredError
 
 	s.mu.Lock()
 	stop := s.stopWatch
@@ -54,16 +55,23 @@ func (s *clientStream) finishRemote(tp TrailersPayload) {
 		s.remoteDone = true
 		s.trailers = tp.Trailers
 		if tp.Code != OK {
-			s.termErr = &Status{
-				Code:     tp.Code,
-				Message:  tp.Message,
-				Trailers: tp.Trailers,
+			if rr = reloadRequiredFrom(tp, s.client.buildVersion()); rr != nil {
+				s.termErr = rr
+			} else {
+				s.termErr = &Status{
+					Code:     tp.Code,
+					Message:  tp.Message,
+					Trailers: tp.Trailers,
+				}
 			}
 		}
 	}
 	s.mu.Unlock()
 	if stop != nil {
 		stop()
+	}
+	if rr != nil {
+		s.client.noteReloadRequired(s, rr)
 	}
 	s.notify()
 }

@@ -16,22 +16,23 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.11"
+	siteVersion = "1.12"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.11"
+	siteReleaseNotesFor = "1.12"
 )
 
-const releaseSummary = "A compatible release: nothing was removed or renamed, so an application built on 1.10 builds unchanged. The gRPC tunnel gains typed method descriptors, per-method routing, byte budgets and a drain step; RPC procedures can be called in-process through their middleware; streams report one final outcome; health endpoints report readiness; FieldGroup takes number fields; and fw update keeps its correct edits. Read the migration notes for the four behaviour changes."
+const releaseSummary = "A compatible release: nothing was removed or renamed, so an application built on 1.11 builds unchanged, and every addition is opt-in. Servers can bind one shared RPC contract to their own handlers, turn away forms, uploads and streams before reading a body or committing a 200, retire an old client build over an open gRPC socket, and replay operations transactionally. Fragments render without a document, and an ElRef can scroll its own container."
 
 // What changed in this release line: topic | what to write now.
-const releaseChanges = `Forms|h.FieldGroupOf and h.FieldErrorOf take any field, including h.BindIntField and h.BindFloatField fields, through h.FieldState. A corrected value clears its parse error at once.
-Lists|rx.RowOf(item.Get) gives a list row the same View method signals and memos have.
-RPC|rpc.Invoke calls a procedure in-process through its middleware. SubscribeWith with rpc.OnDone reports one final outcome per stream; rpc.SingleAttempt stops a reconnect. IdempotencyMiddleware now coalesces duplicate actions.
-gRPC tunnel|grpcws.NewMethod binds a method once for server and client. NewRoutedUpstreamProxy routes methods to approved targets, NewQueueBudget bounds queued bytes, and Drain empties a server before shutdown. A missing grpc-status is now an error.
-Server|app.WithReadinessChecks and app.WithDraining make the health endpoints report dependencies; app.WithSSRAdmission can turn away SSR work after guards and before loaders.
-fw update and vet|fw update keeps every edit that does not add errors, type-checks _wasm.go files and rewrites the removed TitleAttrs-style accessors. fw vet finds nil tracks in files that do not import rx.
-Moving an app|Update the module version and rebuild. Check upstreams that end without grpc-status and code that passes nil to a tracked read.`
+const releaseChanges = `RPC servers|rpc.NewBinding binds a shared contract to one server's handlers, middleware and forms, and Activate publishes them at once. Two servers can share one set of declarations.
+Admission|rpc.WithFormAdmission and rpc.WithUploadAdmission reject before the body is read; rpc.WithStreamAdmission rejects an SSE stream with a real status before the 200.
+Delivery checks|rpc.WithStreamDeliveryCheck and grpcws.WithDeliveryCheck ask before each queued message, so one call can be ended while others continue.
+gRPC builds|grpcws.WithBuildPolicy ends a retired client build's calls on an open socket with a reload-required status; the page prompts once per build.
+Replay|rpc.ReplayStore claims an operation in a transaction and replays its stored result only to the same subject and grant. rpc/replaytest checks a database provider.
+Server and rendering|app.ResolvePeer resolves the client address, host and scheme from trusted proxies only; app.RenderFragment renders a node without a document or hydration state.
+UI|h.ElRef reads and sets its own scroll position; a11y.ContextMenuOptions takes a TriggerID.
+Moving an app|Update the module version and rebuild. Nothing else changes unless you opt in.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -41,7 +42,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1110", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1120", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

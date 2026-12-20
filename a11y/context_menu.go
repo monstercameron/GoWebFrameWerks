@@ -17,7 +17,10 @@ type Point struct {
 // ContextMenuOptions configures a headless WAI-ARIA ContextMenu controller
 // built on top of Menu.
 type ContextMenuOptions struct {
-	Items        []MenuItem
+	Items []MenuItem
+	// TriggerID overrides the generated trigger element id. Set it when the
+	// application already gives the trigger an id; aria-labelledby follows it.
+	TriggerID    string
 	Loop         *bool // default true
 	OnSelect     func(idx int, item MenuItem)
 	OnOpenChange func(open bool)
@@ -35,6 +38,7 @@ type ContextMenu struct {
 // NewContextMenu creates a new headless ContextMenu controller backed by Menu.
 func NewContextMenu(ctx context.Context, opts ContextMenuOptions) *ContextMenu {
 	menu := NewMenu(ctx, MenuOptions{
+		TriggerID:    opts.TriggerID,
 		Items:        opts.Items,
 		Loop:         opts.Loop,
 		OnSelect:     opts.OnSelect,

@@ -80,6 +80,44 @@ func countCode(res VetResult, code string) int {
 	return n
 }
 
+func TestScansSkipNestedCheckouts(t *testing.T) {
+	root := t.TempDir()
+	writeTempGoFile(t, root, "main.go", "package sample\n// TODO(#98): selected diagnostic\nfunc main() {}\n")
+	writeTempGoFile(t, root, "ordinary/sub.go", "package ordinary\nfunc f() {}\n")
+	writeTempGoFile(t, root, "module/go.mod", "module example.com/nested\n")
+	writeTempGoFile(t, root, "module/lib.go", "package module\nfunc f() {}\n")
+	writeTempGoFile(t, root, "README.md", "# selected\n")
+	writeTempGoFile(t, root, "worktree/README.md", "# nested\n")
+	writeTempGoFile(t, root, "worktree/.git", "gitdir: ../.git/worktrees/nested\n")
+	writeTempGoFile(t, root, "worktree/bad.go", "package bad\n// TODO(#98): nested diagnostic\nfunc f() {}\n")
+	if err := os.MkdirAll(filepath.Join(root, "repo", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTempGoFile(t, root, "repo/bad.go", "package bad\n// TODO(#98): nested repo\nfunc f() {}\n")
+	base, err := RunVet(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base.FilesScanned != 3 {
+		t.Fatalf("got %v scanned files, want 3", base.FilesScanned)
+	}
+	docs, err := RunDocLint(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if docs.FilesChecked != 1 {
+		t.Fatalf("got %v docs, want 1", docs.FilesChecked)
+	}
+	// Selecting a checkout as the root remains intentional and scans its files.
+	selected, err := RunVet(filepath.Join(root, "worktree"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.FilesScanned != 1 {
+		t.Fatalf("got %v files, want 1", selected.FilesScanned)
+	}
+}
+
 func TestVetParallelClosure(t *testing.T) {
 	t.Run("true_positives", func(t *testing.T) {
 		dir := t.TempDir()

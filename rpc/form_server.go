@@ -20,6 +20,16 @@ type formHandlerConfig struct {
 	redirectURL    string
 	errorLogger    func(requestID string, err error)
 	logger         *slog.Logger
+	admission      func(context.Context, *http.Request) error
+}
+
+// WithFormAdmission adds an authorization check before form bodies are read.
+// The callback runs once per HTTP form request after the existing method and
+// cross-origin checks; returning an error rejects the request without parsing
+// or spooling its body. Resource authorization based on decoded fields belongs
+// in the action handler middleware, which runs after decoding.
+func WithFormAdmission(fn func(context.Context, *http.Request) error) FormHandlerOption {
+	return func(c *formHandlerConfig) { c.admission = fn }
 }
 
 // FormHandlerOption configures the plain HTML POST http.Handler returned by HandleForm.
@@ -185,6 +195,13 @@ func HandleForm[In, Out any](
 		panic(errcode.New(errcode.RPCInvalidName, "invalid rpc form name: "+proc.Name, nil))
 	}
 
+	// Register the typed JSON RPC Action procedure on reg.
+	action := Action[In, Out](reg, proc.Name, formActionOptions(proc)...)
+	Handle(reg, action, fn)
+	return newFormHandler(reg, action.meta(), proc, decode, opts)
+}
+
+func formActionOptions[In, Out any](proc FormProc[In, Out]) []ActionOption {
 	var actionOpts []ActionOption
 	if proc.codec != nil {
 		actionOpts = append(actionOpts, WithCodec(proc.codec))
@@ -195,12 +212,18 @@ func HandleForm[In, Out any](
 	if proc.maxBodyBytes > 0 {
 		actionOpts = append(actionOpts, WithMaxBodyBytes(proc.maxBodyBytes))
 	}
+	return actionOpts
+}
 
-	// Register the typed JSON RPC Action procedure on reg.
-	action := Action[In, Out](reg, proc.Name, actionOpts...)
-	Handle(reg, action, fn)
-	m := action.meta()
-
+// newFormHandler builds the progressive form endpoint for the action m that is
+// served from reg's middleware chain.
+func newFormHandler[In, Out any](
+	reg *Registry,
+	m *procMeta,
+	proc FormProc[In, Out],
+	decode func(values map[string][]string) (In, error),
+	opts []FormHandlerOption,
+) http.Handler {
 	cfg := formHandlerConfig{
 		redirectURL: proc.redirectURL,
 		errorLogger: func(requestID string, err error) {
@@ -250,6 +273,16 @@ func HandleForm[In, Out any](
 		maxMem = defaultMaxUploadMemory
 	}
 
+	multipartLimit := maxBody
+	if proc.maxBodyBytes <= 0 {
+		multipartLimit = defaultMaxUploadBytes
+	}
+	reg.mu.Lock()
+	m.form = true
+	m.formMultipart = multipartLimit
+	m.maxUploadMemory = maxMem
+	reg.mu.Unlock()
+
 	core := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		reqID := requestIDFromRequest(req)
 		wantJSON := acceptsJSON(req)
@@ -269,6 +302,13 @@ func HandleForm[In, Out any](
 				Message: "method not allowed",
 			})
 			return
+		}
+		if cfg.admission != nil {
+			if err := cfg.admission(req.Context(), req); err != nil {
+				status := admissionStatus(err)
+				writeErr(status, &StatusError{Status: status, Code: "forbidden", Message: "form request denied"})
+				return
+			}
 		}
 
 		w.Header().Set("Cache-Control", "no-store")

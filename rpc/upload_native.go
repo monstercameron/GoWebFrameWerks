@@ -25,6 +25,10 @@ func HandleUpload[Out any](r Registrar, proc *UploadDef[Out], handler func(ctx c
 		panic(errcode.New(errcode.RPCUnregistered, "invalid rpc.HandleUpload arguments", nil))
 	}
 	m := proc.meta()
+	if b, ok := r.(*Binding); ok {
+		b.bind(m, proc.Name(), func(t *procMeta) { attachUploadHandler(t, handler) })
+		return
+	}
 	if m == nil || m.reg != r.RPCRegistry() {
 		panic(errcode.New(errcode.RPCUnregistered, "upload procedure does not belong to target registry: "+proc.Name(), nil))
 	}
@@ -123,6 +127,7 @@ func serveUpload(
 	reqID string,
 	errorLogger func(string, error),
 	logger *slog.Logger,
+	admission func(context.Context, *http.Request) error,
 ) {
 	if req.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, &StatusError{
@@ -131,6 +136,13 @@ func serveUpload(
 			Message: "method not allowed",
 		})
 		return
+	}
+	if admission != nil {
+		if err := admission(req.Context(), req); err != nil {
+			status := admissionStatus(err)
+			writeJSONError(w, status, &StatusError{Status: status, Code: "forbidden", Message: "upload request denied"})
+			return
+		}
 	}
 
 	w.Header().Set("Cache-Control", "no-store")

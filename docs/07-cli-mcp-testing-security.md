@@ -44,7 +44,13 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.11.0
+## Migrating to v1.12.0
+
+v1.12.0 removes and renames nothing, and every new API is opt-in, so an application builds and behaves unchanged. One tool behaviour changed.
+
+**`fw vet` and `fw doclint` skip nested checkouts.** A directory below the project root that has its own `.git` (a git worktree or a cloned repository) is no longer scanned, so another branch's files stop adding findings to this project's. To check such a checkout, run the command in it.
+
+## Migrating to v1.11.0 <!-- fw:history -->
 
 v1.11.0 removes and renames nothing, so an application builds unchanged. Four behaviours changed.
 

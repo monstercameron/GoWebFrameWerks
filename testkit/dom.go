@@ -25,26 +25,27 @@ const (
 )
 
 type domNode struct {
-	kind     nodeKind
-	tag      string
-	text     string
-	scope    string // data-fw scope if any
-	attrs    map[string]string
-	bools    map[string]bool
-	classes  []string
-	cssVars  map[string]string
-	value    string
-	hasValue bool
-	selStart int  // UTF-16 selection start; valid when selSet
-	selEnd   int  // UTF-16 selection end; valid when selSet
-	selSet   bool // false means a collapsed caret at the end of value
-	checked  bool
-	events   map[string][]view.EventHandler
-	bindVal  *view.BindValueItem
-	bindChk  *view.BindCheckedItem
-	bindSel  *view.BindSelectItem
-	bindFile *view.BindFilesItem
-	handle   *headlessHandle
+	kind                                  nodeKind
+	tag                                   string
+	text                                  string
+	scope                                 string // data-fw scope if any
+	attrs                                 map[string]string
+	bools                                 map[string]bool
+	classes                               []string
+	cssVars                               map[string]string
+	value                                 string
+	hasValue                              bool
+	selStart                              int  // UTF-16 selection start; valid when selSet
+	selEnd                                int  // UTF-16 selection end; valid when selSet
+	selSet                                bool // false means a collapsed caret at the end of value
+	checked                               bool
+	scrollTop, clientHeight, scrollHeight float64
+	events                                map[string][]view.EventHandler
+	bindVal                               *view.BindValueItem
+	bindChk                               *view.BindCheckedItem
+	bindSel                               *view.BindSelectItem
+	bindFile                              *view.BindFilesItem
+	handle                                *headlessHandle
 
 	parent   *domNode
 	children []*domNode
