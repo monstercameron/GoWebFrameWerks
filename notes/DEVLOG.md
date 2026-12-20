@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.15.0 — Wire operations from fw (`2026-12-20`)
+
+- A versioned subprocess keeps Wire's Go 1.28 toolchain and SQL drivers outside the Go 1.25 CLI. The operator selects the executable. Check and serve pass one bounded document to the same validator. Serve passes the original bytes to the app to avoid reopening a changed file.
+- An embedded `bytes.Buffer` would promote `ReadFrom` and allow `io.Copy` to bypass the response cap. A named field and a valid envelope padded to the limit and one byte beyond protect that boundary.
+- The real SQLite integration exercises offline planning and two applies. The provider requires a file path and rejects a URI. The Pages measurements come from CI run 50646072405, including two refresh medians below timer resolution.
+
+---
+
 ## v1.14.2 — Counting Is Not Naming (`2026-12-20`)
 
 - A testkit test that checks the leak detector itself failed once on Linux CI and once in 200 local runs. Its goroutine was counted the moment it was started, so the usual suspect, a goroutine that has not run yet, was not it: the check compared counts, and the previous test's goroutine, still alive when the environment was created and gone a moment later, cancelled the new one out. A goroutine that exits on purpose after the snapshot reproduces it every time; comparing goroutine IDs instead of counts removes the blind spot for real tests as well as for this one.

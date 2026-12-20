@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.14.2",
+  "currentVersion": "1.15.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -4023,6 +4023,53 @@
       "renamed": [],
       "breaking": [],
       "migrationHints": []
+    },
+    {
+      "version": "1.15.0",
+      "date": "2026-12-20",
+      "summary": "Opt-in Wire application validation, serving, protected status and explicit SQL migrations in fw",
+      "added": [
+        {
+          "package": "cmd/fw",
+          "symbol": "fw check --wire",
+          "kind": "command",
+          "summary": "Add static Wire validation to the project checks."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw serve",
+          "kind": "command",
+          "summary": "Launch a compiled application after validating its settings."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw status",
+          "kind": "command",
+          "summary": "Read an authenticated HTTPS snapshot for one application."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw migrate plan",
+          "kind": "command",
+          "summary": "Inspect migration checksums offline."
+        },
+        {
+          "package": "cmd/fw",
+          "symbol": "fw migrate apply",
+          "kind": "command",
+          "summary": "Apply a reviewed SQL history explicitly."
+        }
+      ],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": [
+        {
+          "package": "cmd/fw",
+          "topic": "Wire setup",
+          "hint": "Install the optional fw-wire adapter and set FW_WIRE_ADAPTER to its absolute path."
+        }
+      ]
     }
   ]
 }

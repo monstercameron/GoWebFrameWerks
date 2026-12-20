@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.15.0] - 2026-12-20
+
+### Added
+
+- Extend `fw check` with optional Wire validation. Use `fw serve` to start a compiled app with the validated bytes, `fw status` for a protected snapshot and `fw migrate plan` or `apply` for reviewed SQL history. See the [setup and migration guide](docs/07-cli-mcp-testing-security.md#migrating-to-v1150).
+
+---
+
 ## [1.14.2] - 2026-12-20
 
 ### Fixed

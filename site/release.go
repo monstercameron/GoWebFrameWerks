@@ -16,22 +16,20 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.14"
+	siteVersion = "1.15"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.14"
+	siteReleaseNotesFor = "1.15"
 )
 
-const releaseSummary = "A compatible release: nothing was removed or renamed, so an application built on 1.13 builds unchanged. Elements can replay an effect without remounting, presence transitions get their own exit timing, a list can turn off FLIP movement, and the slide and scale presets keep an overlay's placement. Menubars skip disabled triggers and take stable IDs, events carry typed files, and fw warns when it is older than the project's framework. Read the migration notes for the five behaviour changes."
+const releaseSummary = "The fw CLI can validate and start a Wire application, read protected status and run reviewed SQL migrations. Existing applications keep their build commands. Install the optional Wire adapter to use the new commands."
 
-// What changed in this release line: topic | what to write now.
-const releaseChanges = `Replaying effects|anim.Replay(trigger, effect) plays an effect on a mounted element each time the trigger changes, keeping its value, caret and focus.
-Exit timing|anim.WithExitDuration and anim.WithExitEasing give the exit its own timing; IfInOut keeps each direction's.
-Overlay motion|anim.Slide and anim.Scale animate translate and scale, so a popup placed with a11y.PositionOverlay keeps its position; a finished entrance is released.
-FLIP lists|anim.FLIPOpts{DisableMove: true} keeps enter and exit transitions with no movement of surviving rows.
-Menubars|MenubarOptions.Disabled and DisabledFn keep the tab stop on an enabled trigger; MenubarOptions.ID and ToolbarOptions.ID set the container ID.
-Files|h.Event.Files reads the files of a drop, paste or file input; device.FilesFromDropWith caps their number and size.
-Moving an app|Update the module version and rebuild. fw export now refuses to overwrite a public file, and IfInOut exits use the exit effect's timing.`
+// Each row pairs a task with its command or migration step.
+const releaseChanges = `Setup|Set FW_WIRE_ADAPTER to the absolute path of a trusted fw-wire executable. The Go 1.25 CLI stays independent of Wire's Go 1.28 toolchain and SQL drivers.
+Project checks|fw check --wire wire.json --json adds a redacted Wire report to the existing checks.
+Application startup|fw serve --wire wire.json --app /opt/feed/bin/server sends the validated settings to your compiled server on stdin.
+Operator status|fw status --url https://admin.example.org/status --app feed-a uses WIRE_STATUS_TOKEN to request a scoped snapshot.
+SQL migrations|fw migrate plan migrations.json works offline. Only fw migrate apply migrations.json opens the database using WIRE_MIGRATION_DSN.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -41,7 +39,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1140", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1150", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }
