@@ -181,3 +181,59 @@ func ScaleProfile() ScaleProfileReport { return ScaleProfileReport{} }
 
 // ResetScaleProfile is a no-op outside -tags fwdev builds.
 func ResetScaleProfile() {}
+
+// Field is one named value passed to Break or Probe. Outside -tags fwdev it is an empty
+// struct, so building one and passing it costs nothing.
+type Field struct{}
+
+// Int builds an integer Field; it compiles to nothing outside -tags fwdev.
+func Int(_ string, _ int) Field { return Field{} }
+
+// Str builds a string Field; it compiles to nothing outside -tags fwdev.
+func Str(_, _ string) Field { return Field{} }
+
+// Bool builds a boolean Field; it compiles to nothing outside -tags fwdev.
+func Bool(_ string, _ bool) Field { return Field{} }
+
+// Float builds a floating-point Field; it compiles to nothing outside -tags fwdev.
+func Float(_ string, _ float64) Field { return Field{} }
+
+// Any builds a Field from a value of any type; it compiles to nothing outside -tags fwdev.
+// Under -tags fwdev it formats only the types listed in the fwdev documentation of Any.
+func Any(_ string, _ any) Field { return Field{} }
+
+// Break is a no-op outside -tags fwdev builds.
+func Break(_ string, _ ...Field) {}
+
+// Probe is a no-op outside -tags fwdev builds.
+func Probe(_ string, _ ...Field) {}
+
+// Breaks returns nil outside -tags fwdev builds.
+func Breaks() []BreakSnapshot { return nil }
+
+// BreakPoints returns nil outside -tags fwdev builds.
+func BreakPoints() []BreakPoint { return nil }
+
+// ConfigureBreak does nothing outside -tags fwdev builds and returns an error saying so.
+func ConfigureBreak(_ BreakConfig) (BreakPoint, error) { return BreakPoint{}, errNeedsFWDev }
+
+// ResetBreaks is a no-op outside -tags fwdev builds.
+func ResetBreaks() {}
+
+// EnableProbes is a no-op outside -tags fwdev builds.
+func EnableProbes(_ string) {}
+
+// DisableProbes is a no-op outside -tags fwdev builds.
+func DisableProbes(_ string) {}
+
+// ProbePatterns returns nil outside -tags fwdev builds.
+func ProbePatterns() []string { return nil }
+
+// Probes returns nil outside -tags fwdev builds.
+func Probes(_ string, _ uint64) []ProbeRecord { return nil }
+
+// ResetProbes is a no-op outside -tags fwdev builds.
+func ResetProbes() {}
+
+// Stacks returns an empty StackDump outside -tags fwdev builds.
+func Stacks() StackDump { return StackDump{} }

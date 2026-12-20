@@ -394,6 +394,10 @@ func (s *wasmSession) installConsoleAPI() {
 			"  __FW_DEVTOOLS__.inspect($0)                       - inspect reactive owner for element\n" +
 			"  __FW_DEVTOOLS__.highlight($0 | null)              - highlight or clear element overlay\n" +
 			"  __FW_DEVTOOLS__.lastError()                       - last structured framework error\n" +
+			"  __FW_DEVTOOLS__.breaks() / breakPoints()          - stored Break snapshots and break point settings\n" +
+			"  __FW_DEVTOOLS__.configureBreak({label,mode,condition,hitLimit}) - set a break point off|record|pause\n" +
+			"  __FW_DEVTOOLS__.probes.enable(\"cart.*\") / disable() / read(label,since) - logpoints\n" +
+			"  __FW_DEVTOOLS__.stack()                           - all goroutine stacks\n" +
 			"  __FW_DEVTOOLS__.traceSpan(track,label,ms,detail)  - emit test perf span\n" +
 			"  __FW_DEVTOOLS__.traceMarker(track,label,clr,det)  - emit test perf marker"
 		if cons := global.Get("console"); isJSObject(cons) {
@@ -405,6 +409,8 @@ func (s *wasmSession) installConsoleAPI() {
 		}
 		return helpText
 	}))
+
+	s.installBreakAPI(obj)
 
 	s.mu.Lock()
 	s.devtoolsObj = obj
