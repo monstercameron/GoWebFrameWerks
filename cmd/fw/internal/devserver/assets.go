@@ -1000,6 +1000,103 @@ const ClientJS = `(() => {
     return report;
   }
 
+  // The only debugger statement the dev tools use. It sits here, in a static script the
+  // page's CSP already allows, so Go never needs eval or new Function to stop Chrome.
+  // devtools.Break calls it for a break point in "pause" mode: it stops when DevTools is
+  // open and is a no-op otherwise, and the Go call chain is visible in the call stack.
+  window.__FW_BREAK__ = function fwBreak(label, fields) {
+    debugger;
+    return label;
+  };
+
+  function requireDT(fn) {
+    const dt = getDT();
+    if (!dt || typeof dt[fn] !== "function") {
+      throw new Error("devtools." + fn + " is unavailable: build the app with -tags fwdev (fw dev does this)");
+    }
+    return dt;
+  }
+
+  function handleBreaksRPC(params) {
+    const dt = requireDT("breaks");
+    const label = typeof params.label === "string" ? params.label : "";
+    const since = Number(params.since) || 0;
+    let list = Array.isArray(dt.breaks()) ? dt.breaks() : [];
+    list = list.filter((b) => b && Number(b.seq) > since && (!label || b.label === label));
+    const limit = Number(params.limit) > 0 ? Math.floor(Number(params.limit)) : 0;
+    if (limit > 0 && list.length > limit) list = list.slice(list.length - limit);
+    return {
+      route: getRoute(),
+      breaks: list,
+      breakPoints: typeof dt.breakPoints === "function" ? (dt.breakPoints() || []) : [],
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function handleBreakConfigRPC(params) {
+    const dt = requireDT("configureBreak");
+    const res = dt.configureBreak({
+      label: typeof params.label === "string" ? params.label : "",
+      mode: typeof params.mode === "string" ? params.mode : "",
+      condition: typeof params.condition === "string" ? params.condition : "",
+      hitLimit: Number(params.hitLimit) > 0 ? Math.floor(Number(params.hitLimit)) : 0
+    });
+    if (!res || res.ok !== true) {
+      throw new Error(res && res.error ? String(res.error) : "configureBreak failed");
+    }
+    return {
+      breakPoint: res.breakPoint,
+      breakPoints: typeof dt.breakPoints === "function" ? (dt.breakPoints() || []) : [],
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function stringList(v) {
+    if (typeof v === "string") return v ? [v] : [];
+    if (Array.isArray(v)) return v.filter((x) => typeof x === "string" && x);
+    return [];
+  }
+
+  function handleProbesRPC(params) {
+    const dt = getDT();
+    const probes = dt && dt.probes;
+    if (!probes || typeof probes.read !== "function") {
+      throw new Error("devtools.probes is unavailable: build the app with -tags fwdev (fw dev does this)");
+    }
+    if (params.reset === true) probes.reset();
+    if (params.disableAll === true) probes.disable("");
+    const on = stringList(params.enable);
+    for (let i = 0; i < on.length; i++) probes.enable(on[i]);
+    const off = stringList(params.disable);
+    for (let i = 0; i < off.length; i++) probes.disable(off[i]);
+    const label = typeof params.label === "string" ? params.label : "";
+    const since = Number(params.since) || 0;
+    const records = probes.read(label, since) || [];
+    let lastSeq = since;
+    for (let i = 0; i < records.length; i++) {
+      if (Number(records[i].seq) > lastSeq) lastSeq = Number(records[i].seq);
+    }
+    return {
+      route: getRoute(),
+      patterns: probes.patterns() || [],
+      records: records,
+      lastSeq: lastSeq,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function handleStackRPC() {
+    const dt = requireDT("stack");
+    const dump = dt.stack() || {};
+    return {
+      route: getRoute(),
+      text: typeof dump.text === "string" ? dump.text : "",
+      goroutines: Array.isArray(dump.goroutines) ? dump.goroutines : [],
+      truncated: dump.truncated === true,
+      timestamp: new Date().toISOString()
+    };
+  }
+
   async function dispatchRPC(method, params) {
     switch (method) {
       case "inspect": return handleInspectRPC();
@@ -1007,6 +1104,10 @@ const ClientJS = `(() => {
       case "why": return handleWhyRPC(params || {});
       case "drive": return handleDriveRPC(params || {});
       case "profile": return handleProfileRPC(params || {});
+      case "breaks": return handleBreaksRPC(params || {});
+      case "breakConfig": return handleBreakConfigRPC(params || {});
+      case "probes": return handleProbesRPC(params || {});
+      case "stack": return handleStackRPC();
       default: throw new Error("unknown RPC method: " + method);
     }
   }

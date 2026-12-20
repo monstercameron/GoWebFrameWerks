@@ -96,6 +96,7 @@ func New(opts Options) *Server {
 	s.registerReplayTools()
 	s.registerHeadlessTools()
 	s.registerAgentObserveTools()
+	s.registerAgentDebugTools()
 	s.registerAgentDXTools()
 	s.registerSkillTools()
 	return s
