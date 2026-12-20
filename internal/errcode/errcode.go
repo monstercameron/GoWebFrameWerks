@@ -163,7 +163,7 @@ const (
 	CDPProtocol Code = "FW-CDP-PROTOCOL"
 	// CDPTooLarge reports: A Chrome DevTools Protocol message exceeded the size limit.
 	CDPTooLarge Code = "FW-CDP-TOO-LARGE"
-	// CDPUnsupported reports: The browser does not implement a Chrome DevTools Protocol method fw needs.
+	// CDPUnsupported reports: The browser does not implement a Chrome DevTools Protocol method the framework tooling needs.
 	CDPUnsupported Code = "FW-CDP-UNSUPPORTED"
 
 	// Managed browsers (cmd/fw dev server)
@@ -283,12 +283,12 @@ var catalog = []Spec{
 	{WorkersUnsupported, "workers", "Worker primitive unavailable in the current environment", "Check the environment before creating a worker, or run the work on the main thread.", true, "always-error"},
 	{WorkersInvalidURL, "workers", "Worker script URL is empty or uses a disallowed scheme", "Pass a same-origin http, https or relative script URL; javascript:, vbscript: and data: URLs are refused.", false, "always-error"},
 	{WorkersError, "workers", "Worker reported a runtime error", "Inspect the message reported by the worker; the worker script threw or posted an error.", true, "always-error"},
-	{CDPConnect, "cdp", "Could not connect to the browser's Chrome DevTools Protocol endpoint", "Check that the browser started with a loopback debugging endpoint and was not closed; fw only connects to browsers it launched.", true, "always-error"},
+	{CDPConnect, "cdp", "Could not connect to the browser's Chrome DevTools Protocol endpoint", "Check that the browser started with a loopback debugging endpoint and was not closed; the CLI connects only to browsers it launched.", true, "always-error"},
 	{CDPTimeout, "cdp", "A Chrome DevTools Protocol command received no reply before its deadline", "Retry with a longer timeout, or check that the page is not blocked in a dialog or a long-running script.", true, "always-error"},
 	{CDPClosed, "cdp", "The Chrome DevTools Protocol connection closed while a command was pending or before it was sent", "The browser exited or was closed; open a new managed browser session.", true, "always-error"},
 	{CDPProtocol, "cdp", "The browser answered a Chrome DevTools Protocol command with an error", "Read the protocol error message and code in the details; the arguments or the page state were rejected by the browser.", true, "always-error"},
 	{CDPTooLarge, "cdp", "A Chrome DevTools Protocol message exceeded the size limit", "Ask for less data (a smaller clip or a lower image quality) or raise the client's message limit.", true, "always-error"},
-	{CDPUnsupported, "cdp", "The browser does not implement a Chrome DevTools Protocol method fw needs", "Update Chrome or Edge, or set FW_CHROME to a newer browser; the version is reported in the details.", false, "always-error"},
+	{CDPUnsupported, "cdp", "The browser does not implement a Chrome DevTools Protocol method the framework tooling needs", "Update Chrome or Edge, or set FW_CHROME to a newer browser; the version is reported in the details.", false, "always-error"},
 	{BrowserNotFound, "browser", "No Chrome, Chromium or Edge executable was found", "Install Chrome, Chromium or Edge, or set FW_CHROME to the browser executable path.", false, "always-error"},
 	{BrowserLaunch, "browser", "A managed headless browser failed to start or to report its DevTools endpoint", "Check the browser's stderr tail in the message and that the profile directory is writable.", true, "always-error"},
 	{BrowserLimit, "browser", "The dev server already owns the maximum number of managed browsers", "Close a session with fw_browser_close, or raise dev.maxBrowsers in fw.json.", true, "always-error"},
