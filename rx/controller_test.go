@@ -254,16 +254,14 @@ func waitChan(t *testing.T, ch <-chan struct{}) {
 	}
 }
 
+// waitUntil lets every goroutine in the synctest bubble run until it is durably
+// blocked, then requires cond to hold. It must be called inside synctest.Test.
 func waitUntil(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
+	synctest.Wait()
+	if !cond() {
+		t.Fatalf("condition not satisfied once the bubble is idle")
 	}
-	t.Fatalf("condition not satisfied before timeout")
 }
 
 func TestAsyncTaskControllerRunAfterDisconnectDoesNotInvoke(t *testing.T) {

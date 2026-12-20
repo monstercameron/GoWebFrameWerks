@@ -383,6 +383,7 @@ type deadlineTrackingWriter struct {
 	*httptest.ResponseRecorder
 	deadlines []time.Time
 	flushes   int
+	onFlush   func()
 }
 
 func (d *deadlineTrackingWriter) SetWriteDeadline(t time.Time) error {
@@ -393,15 +394,16 @@ func (d *deadlineTrackingWriter) SetWriteDeadline(t time.Time) error {
 func (d *deadlineTrackingWriter) Flush() {
 	d.flushes++
 	d.ResponseRecorder.Flush()
+	if d.onFlush != nil {
+		d.onFlush()
+	}
 }
 
 func TestRenderToStreamSetsPerFlushWriteDeadline(t *testing.T) {
+	gate := newFlushGate()
 	mux := router.New()
 	mux.Handle("/stream", func(ctx context.Context, _ *router.Context) h.Node {
-		res := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "chunk-ok", nil
-		})
+		res := rx.NewResource(ctx, gatedFetch(gate, "chunk-ok", nil))
 		return h.Div(
 			h.Suspense(h.Span(h.T("loading")), func(context.Context) h.Node {
 				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
@@ -412,7 +414,7 @@ func TestRenderToStreamSetsPerFlushWriteDeadline(t *testing.T) {
 	})
 
 	a := New(mux)
-	dtw := &deadlineTrackingWriter{ResponseRecorder: httptest.NewRecorder()}
+	dtw := &deadlineTrackingWriter{ResponseRecorder: httptest.NewRecorder(), onFlush: gate.release}
 	req := httptest.NewRequest(http.MethodGet, "/stream", nil)
 	if err := a.RenderToStream(context.Background(), dtw, req); err != nil {
 		t.Fatalf("RenderToStream error: %v", err)

@@ -17,6 +17,10 @@ type ToolbarOptions struct {
 	Disabled []bool
 	// DisabledFn dynamically evaluates whether item idx is disabled.
 	DisabledFn func(idx int, t *rx.Track) bool
+	// ID overrides the generated toolbar container id. Set it when the
+	// application gives the container a stable id, so the two do not conflict;
+	// ID() and the emitted id attribute use it. Empty means generated.
+	ID string
 }
 
 // Toolbar manages headless WAI-ARIA APG toolbar roving tabindex and real DOM
@@ -37,6 +41,9 @@ type Toolbar struct {
 // derived from ctx via UseID.
 func NewToolbar(ctx context.Context, opts ToolbarOptions) *Toolbar {
 	id := UseID(ctx, "toolbar")
+	if opts.ID != "" {
+		id = opts.ID
+	}
 	count := opts.Count
 	if count < 0 {
 		count = 0
@@ -67,7 +74,8 @@ func NewToolbar(ctx context.Context, opts ToolbarOptions) *Toolbar {
 	return tb
 }
 
-// ID returns the deterministic toolbar container ID.
+// ID returns the toolbar container ID: ToolbarOptions.ID when set, otherwise
+// the deterministic generated one.
 func (tb *Toolbar) ID() string { return tb.id }
 
 // FocusedIndexSignal returns the reactive focused toolbar item index signal.

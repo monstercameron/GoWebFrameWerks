@@ -32,14 +32,18 @@ func newQueryMutationTestCtx(t *testing.T, cache *QueryCache, transport Transpor
 
 func waitForCondition(t *testing.T, msg string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
+	// Completion happens on resource goroutines that expose no signal, so poll
+	// on a ticker with a deadline (fake time inside a synctest bubble).
+	tick := time.NewTicker(2 * time.Millisecond)
+	defer tick.Stop()
+	timeout := time.After(2 * time.Second)
+	for !cond() {
+		select {
+		case <-tick.C:
+		case <-timeout:
+			t.Fatalf("timed out waiting for: %s", msg)
 		}
-		time.Sleep(2 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for: %s", msg)
 }
 
 func TestUseQueryInitialLoadAndRefetch(t *testing.T) {

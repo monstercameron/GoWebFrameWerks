@@ -204,6 +204,7 @@ type AnimationHandle struct {
 	cancelFunc js.Func
 	hasFinish  bool
 	closed     bool
+	canceled   bool
 }
 
 // Animate starts a WAAPI animation on el (a js.Value or an object implementing
@@ -301,12 +302,15 @@ func (h *AnimationHandle) Cancel() {
 	}
 	h.mu.Lock()
 	anim := h.anim
-	closed := h.closed
+	canceled := h.canceled
+	h.canceled = true
 	h.closed = true
 	h.mu.Unlock()
 
 	h.releaseCallbacks(false)
-	if !closed && !anim.IsUndefined() && !anim.IsNull() && !anim.Get("cancel").IsUndefined() {
+	// A finished animation is closed but still applied when its fill holds the
+	// end state, so Cancel must reach the JS animation after a finish too.
+	if !canceled && !anim.IsUndefined() && !anim.IsNull() && !anim.Get("cancel").IsUndefined() {
 		anim.Call("cancel")
 	}
 }

@@ -3,12 +3,14 @@
 package testkit
 
 import (
+	"context"
 	"slices"
 
 	"strings"
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
 )
 
 type headlessHandle struct {
@@ -360,6 +362,23 @@ func (h *headlessHandle) FindAll(selector string) []view.ElementHandle {
 type testkitEventTarget struct {
 	dom *TestDOM
 	el  *domNode
+	// files is the drop or paste payload, read by device.FilesFromDrop.
+	files []device.File
+}
+
+// EventFileList reports the files a DropFiles, PasteFiles or SelectFiles event
+// carries, in order, for h.Event.Files.
+func (t testkitEventTarget) EventFileList() []view.EventFileData {
+	if len(t.files) == 0 {
+		return nil
+	}
+	out := make([]view.EventFileData, len(t.files))
+	for i, f := range t.files {
+		// Native memory files never fail to read.
+		data, _ := f.Bytes(context.Background())
+		out[i] = view.EventFileData{Name: f.Name, Type: f.Type, Size: f.Size, LastModified: f.LastModified, Data: data}
+	}
+	return out
 }
 
 func (t testkitEventTarget) EventDataset() map[string]string {
@@ -371,7 +390,10 @@ func (t testkitEventTarget) EventDataset() map[string]string {
 	return nodeDatasetLocked(t.el)
 }
 
-var _ view.DatasetProvider = testkitEventTarget{}
+var (
+	_ view.DatasetProvider    = testkitEventTarget{}
+	_ view.EventFilesProvider = testkitEventTarget{}
+)
 
 func (h *headlessHandle) AddListener(event string, fn func(view.EventData), capture bool) func() {
 	if h == nil || h.dom == nil || h.el == nil || event == "" || fn == nil {

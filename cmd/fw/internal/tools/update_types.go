@@ -354,6 +354,17 @@ func (w *v16Walker) selectorRecv(sel *ast.SelectorExpr) (pkgPath, typeName strin
 	return pkgPath, n.Obj().Name(), true
 }
 
+// newReceiverResolver returns a walker that only resolves receivers for f, for
+// the rules outside the v1.6.0 walk. It shares frameworkCall, receiverIn and the
+// untyped fallback with the v1.6.0 rules, so there is one resolution path.
+func newReceiverResolver(f *ast.File, relFile string, ut *updateTypes) *v16Walker {
+	w := &v16Walker{ut: ut, relFile: relFile, imports: make(map[string]bool, len(f.Imports))}
+	for _, imp := range f.Imports {
+		w.imports[strings.Trim(imp.Path.Value, `"`)] = true
+	}
+	return w
+}
+
 // namedType returns the named type of t, looking through one pointer.
 func namedType(t types.Type) *types.Named {
 	if p, ok := t.(*types.Pointer); ok {
@@ -367,12 +378,69 @@ func namedType(t types.Type) *types.Named {
 // of pkgs. Without type information it matches the file's imports instead and
 // marks the file as untyped.
 func (w *v16Walker) frameworkCall(sel *ast.SelectorExpr, pkgs []string) bool {
-	pkg, _, known := w.selectorRecv(sel)
+	in, known := w.receiverIn(sel, pkgs)
 	if known {
-		return slices.Contains(pkgs, pkg)
+		return in
 	}
-	w.ut.markUntyped(w.relFile)
 	return w.importsAny(pkgs)
+}
+
+// receiverIn reports whether the method selected by sel is declared by one of
+// pkgs. known is false when the receiver has no usable type; the file is then
+// recorded as untyped and the caller keeps its name-based behavior.
+func (w *v16Walker) receiverIn(sel *ast.SelectorExpr, pkgs []string) (in, known bool) {
+	pkg, _, known := w.selectorRecv(sel)
+	if !known {
+		w.ut.markUntyped(w.relFile)
+		return false, false
+	}
+	return slices.Contains(pkgs, pkg), true
+}
+
+// untypedOrIn is receiverIn for rules that always matched by name: a receiver
+// without type information is accepted, a typed one must be declared by pkg.
+func (w *v16Walker) untypedOrIn(sel *ast.SelectorExpr, pkg string) bool {
+	in, known := w.receiverIn(sel, []string{pkg})
+	return in || !known
+}
+
+// qualifierPkg reports the import path of the package that the identifier id
+// names, as the type checker resolved it. known is false when id was not
+// resolved; path is empty when id resolved to something that is not a package.
+func (ut *updateTypes) qualifierPkg(id *ast.Ident) (path string, known bool) {
+	if ut == nil || ut.info == nil {
+		return "", false
+	}
+	obj := ut.info.Uses[id]
+	if obj == nil {
+		return "", false
+	}
+	if pn, ok := obj.(*types.PkgName); ok {
+		return pn.Imported().Path(), true
+	}
+	return "", true
+}
+
+// pkgFuncOK reports whether fun, a package-qualified (or dot-imported) function
+// reference, resolves to a function of the package at path. Without type
+// information for fun it returns true, so the import-alias match decides.
+func (ut *updateTypes) pkgFuncOK(fun ast.Expr, path string) bool {
+	if ut == nil || ut.info == nil {
+		return true
+	}
+	switch f := unwrapGenericFun(fun).(type) {
+	case *ast.SelectorExpr:
+		if id, ok := f.X.(*ast.Ident); ok {
+			if got, known := ut.qualifierPkg(id); known {
+				return got == path
+			}
+		}
+	case *ast.Ident:
+		if obj := ut.info.Uses[f]; obj != nil {
+			return obj.Pkg() != nil && obj.Pkg().Path() == path
+		}
+	}
+	return true
 }
 
 // hasGetter reports whether the type of e has a Get method. known is false

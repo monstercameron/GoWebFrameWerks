@@ -44,7 +44,21 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.13.0
+## Migrating to v1.14.0
+
+v1.14.0 removes and renames nothing, so an application builds unchanged. Five behaviours changed.
+
+**`anim.Slide` and `anim.Scale` animate `translate` and `scale`, not `transform`.** They now compose with a transform the element already has, such as the placement from `a11y.PositionOverlay`, and a finished entrance no longer stays applied. An element that sets its own CSS `translate` or `scale` property is overridden while the effect runs. A custom `Transition` whose keyframes set `transform` still replaces the element's transform while it runs; write those keyframes with `translate`, `scale` or `rotate` to compose instead.
+
+**`fw export` refuses to overwrite a public file.** When a file the export generates (`404.html`, `upload-plan.json`, `functions/_middleware.js`) has the same path as a file in the public folder, the export now fails with `FW-EXPORT-COLLISION` and names both paths. Before, the public file was silently replaced. Rename or remove the public file. A host config file in the public folder (`_headers`, `vercel.json`, `nginx.conf`, `Caddyfile`) is different: it is kept as it is, and `fw export` skips the one it would have generated and prints a warning, so its cache and isolation rules are then yours to write.
+
+**`anim.IfInOut` keeps each direction's timing.** The exit animation used to borrow the enter effect's duration and easing. It now uses the exit effect's own. A transition that relied on the old behaviour can set the exit timing on the exit effect, or pass the same options to both. When only one of the two effects sets timing, it still applies to both directions.
+
+**Menubar triggers can be disabled.** Code that disabled a menubar trigger with `h.DisabledIf` on the button should also pass `MenubarOptions.Disabled` or `DisabledFn`, so arrow keys skip the trigger and the tab stop never lands on it. Without them the controller cannot know the trigger is disabled.
+
+**Native lifecycle hooks need a registrar on the context.** On native builds, `observers.OnPageHide` and `observers.OnBeforeUnload` now go only to the registrar carried by the context (`observers.WithLifecycleHooks`). There is no longer a process-wide default to fall back on. Browser builds are unchanged.
+
+## Migrating to v1.13.0 <!-- fw:history -->
 
 v1.13.0 removes and renames nothing, so an application builds unchanged. Two behaviours changed.
 

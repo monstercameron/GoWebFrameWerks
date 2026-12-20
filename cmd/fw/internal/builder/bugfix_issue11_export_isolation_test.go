@@ -74,7 +74,7 @@ func TestBugfixIssue11ExportVercelStaysValidJSON(t *testing.T) {
 	if err := json.Unmarshal(files["vercel.json"], &doc); err != nil {
 		t.Fatalf("vercel.json is not valid JSON: %v", err)
 	}
-	if len(doc.Headers) != 2 || doc.Headers[0].Source != "/(.*)" {
+	if len(doc.Headers) < 2 || doc.Headers[0].Source != "/(.*)" || doc.Headers[1].Source != "/_fw/assets/(.*)\\.wasm" {
 		t.Fatalf("vercel headers = %+v, want the isolation entry before the asset entry", doc.Headers)
 	}
 }

@@ -21,11 +21,18 @@ const (
 
 // FLIPOpts configures 4-phase batched FLIP animations for ForFLIP.
 type FLIPOpts struct {
+	// Duration is the move, and default Enter and Exit, duration. A
+	// non-positive value selects 250 ms, so Duration: 0 does not turn
+	// movement off; set DisableMove for that.
 	Duration  time.Duration
 	Easing    string
 	Enter     *Transition
 	Exit      *Transition
 	PopLayout bool
+	// DisableMove turns off the move phase only: surviving rows jump to their
+	// new position without rectangle reads or animation handles. Enter and
+	// Exit transitions still run. The context motion preference still applies.
+	DisableMove bool
 }
 
 type exitingRow struct {
@@ -153,7 +160,7 @@ func ForFLIP[K comparable, T any](list *rx.KeyedList[K, T], opts FLIPOpts, rende
 func (st *flipState) beforeReorder() {
 	st.mu.Lock()
 	reduced := st.reduced
-	if reduced {
+	if reduced || st.opts.DisableMove {
 		clear(st.firstRects)
 		st.mu.Unlock()
 		return
@@ -183,7 +190,7 @@ func (st *flipState) afterReorder() {
 	reduced := st.reduced
 	firstRects := st.firstRects
 	st.firstRects = make(map[string]view.Rect)
-	if reduced || len(firstRects) == 0 {
+	if reduced || st.opts.DisableMove || len(firstRects) == 0 {
 		st.mu.Unlock()
 		return
 	}

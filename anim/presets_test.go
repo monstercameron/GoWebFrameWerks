@@ -37,17 +37,17 @@ func TestPresetsKeyframesAndOptions(t *testing.T) {
 		wantFrom string
 		wantTo   string
 	}{
-		{SlideUp, "translateY(24px)", "translateY(0px)"},
-		{SlideDown, "translateY(-24px)", "translateY(0px)"},
-		{SlideLeft, "translateX(24px)", "translateX(0px)"},
-		{SlideRight, "translateX(-24px)", "translateX(0px)"},
+		{SlideUp, "0px 24px", "0px 0px"},
+		{SlideDown, "0px -24px", "0px 0px"},
+		{SlideLeft, "24px 0px", "0px 0px"},
+		{SlideRight, "-24px 0px", "0px 0px"},
 	}
 	for _, tc := range cases {
 		tr := Slide(tc.dir, WithDistance(24))
-		if tr.Enter[0]["transform"] != tc.wantFrom || tr.Enter[1]["transform"] != tc.wantTo {
+		if tr.Enter[0]["translate"] != tc.wantFrom || tr.Enter[1]["translate"] != tc.wantTo {
 			t.Fatalf("Slide(%d) enter=%+v, want %q -> %q", tc.dir, tr.Enter, tc.wantFrom, tc.wantTo)
 		}
-		if tr.Exit[0]["transform"] != tc.wantTo || tr.Exit[1]["transform"] != tc.wantFrom {
+		if tr.Exit[0]["translate"] != tc.wantTo || tr.Exit[1]["translate"] != tc.wantFrom {
 			t.Fatalf("Slide(%d) exit=%+v, want %q -> %q", tc.dir, tr.Exit, tc.wantTo, tc.wantFrom)
 		}
 	}
@@ -56,7 +56,7 @@ func TestPresetsKeyframesAndOptions(t *testing.T) {
 	if sc.Duration != 120*time.Millisecond {
 		t.Fatalf("Scale duration=%v, want 120ms", sc.Duration)
 	}
-	if sc.Enter[0]["transform"] != "scale(0.95)" || sc.Enter[1]["transform"] != "scale(1)" {
+	if sc.Enter[0]["scale"] != "0.95" || sc.Enter[1]["scale"] != "1" {
 		t.Fatalf("Scale.Enter mismatch: %+v", sc.Enter)
 	}
 

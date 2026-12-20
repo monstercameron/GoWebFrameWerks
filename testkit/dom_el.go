@@ -180,8 +180,11 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 	if len(chain) == 0 {
 		return false
 	}
-	if data.RawVal == nil {
+	switch raw := data.RawVal.(type) {
+	case nil:
 		data.RawVal = testkitEventTarget{dom: e.dom, el: chain[0]}
+	case transferFiles:
+		data.RawVal = testkitEventTarget{dom: e.dom, el: chain[0], files: raw}
 	}
 
 	invokeNode := func(target *domNode, captureOnly, bubbleOnly bool) {
@@ -559,7 +562,7 @@ func (e *TestEl) SelectFiles(files ...device.File) {
 	if bf != nil && bf.OnFiles != nil {
 		bf.OnFiles(selection)
 	}
-	e.dispatchEvent("change", view.EventData{FilesCount: len(selection)})
+	e.dispatchEvent("change", view.EventData{FilesCount: len(selection), RawVal: transferFiles(selection)})
 	e.dom.Flush()
 }
 

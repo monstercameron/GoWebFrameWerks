@@ -593,29 +593,32 @@ func TestSSRSuspenseAndErrorBoundaryOwnerDisposal(t *testing.T) {
 	})
 
 	t.Run("suspense_buffered_sync_wait_disposes_owner", func(t *testing.T) {
-		ctx, root := rx.NewRootContext(context.Background())
-		defer root.Dispose()
-		var disposed atomic.Bool
+		// The fake clock inside the bubble keeps the fetch pending without a real sleep.
+		synctest.Test(t, func(t *testing.T) {
+			ctx, root := rx.NewRootContext(context.Background())
+			defer root.Dispose()
+			var disposed atomic.Bool
 
-		node := h.Suspense(h.T("loading"), func(childCtx context.Context) h.Node {
-			rx.OnCleanup(childCtx, func() {
-				disposed.Store(true)
+			node := h.Suspense(h.T("loading"), func(childCtx context.Context) h.Node {
+				rx.OnCleanup(childCtx, func() {
+					disposed.Store(true)
+				})
+				res := rx.NewResource(childCtx, func(context.Context) (string, error) {
+					time.Sleep(10 * time.Millisecond)
+					return "done", nil
+				})
+				return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
+					return h.Span(h.T(v.Peek()))
+				})
 			})
-			res := rx.NewResource(childCtx, func(context.Context) (string, error) {
-				time.Sleep(10 * time.Millisecond)
-				return "done", nil
-			})
-			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
-				return h.Span(h.T(v.Peek()))
-			})
+			out := RenderNodeSSR(ctx, node, nil, nil, nil)
+			if !strings.Contains(out, "done") {
+				t.Fatalf("unexpected output: %s", out)
+			}
+			if !disposed.Load() {
+				t.Fatalf("expected renderSuspense to dispose childOwner after buffered sync await")
+			}
 		})
-		out := RenderNodeSSR(ctx, node, nil, nil, nil)
-		if !strings.Contains(out, "done") {
-			t.Fatalf("unexpected output: %s", out)
-		}
-		if !disposed.Load() {
-			t.Fatalf("expected renderSuspense to dispose childOwner after buffered sync await")
-		}
 	})
 
 	t.Run("error_boundary_inside_suspense_disposes_owner_on_error", func(t *testing.T) {

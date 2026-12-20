@@ -484,6 +484,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 	}
 
 	pkgAliases := collectNonDotImportAliases(f)
+	resolve := newReceiverResolver(f, relFile, ut)
 	obsTargetAlias := "observers"
 	hasObsImport := len(obsAliases) > 0
 	if hasObsImport {
@@ -510,7 +511,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 		if hasRx {
 			if sel, ok := unwrapGenericFun(call.Fun).(*ast.SelectorExpr); ok {
 				if spec, match := updateKeyedListAliases[sel.Sel.Name]; match {
-					if len(call.Args) == spec.argCount && !call.Ellipsis.IsValid() && !isImportedPkgSelector(sel.X, pkgAliases) {
+					if len(call.Args) == spec.argCount && !call.Ellipsis.IsValid() && !isImportedPkgSelector(sel.X, pkgAliases) && resolve.frameworkCall(sel, []string{fwRxPkgPath}) {
 						before := formatASTExpr(fset, call)
 						sel.Sel.Name = spec.replacement
 						after := formatASTExpr(fset, call)
@@ -528,7 +529,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 		}
 
 		// 2. app.OnBeforeUnload( -> observers.OnBeforeUnload(
-		if (len(appAliases) > 0 || appDot) && matchPkgCall(call, appAliases, appDot, "OnBeforeUnload") {
+		if (len(appAliases) > 0 || appDot) && matchPkgCall(call, appAliases, appDot, "OnBeforeUnload") && ut.pkgFuncOK(call.Fun, fwAppPkgPath) {
 			before := formatASTExpr(fset, call)
 			switch fn := unwrapGenericFun(call.Fun).(type) {
 			case *ast.SelectorExpr:
@@ -572,7 +573,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 		// 3. a11y.*Attrs( slice-returning methods -> single-item h.Item helpers
 		if hasA11y {
 			if sel, ok := unwrapGenericFun(call.Fun).(*ast.SelectorExpr); ok {
-				if repl, match := deprecatedA11yAttrsReplacements[sel.Sel.Name]; match && !isImportedPkgSelector(sel.X, pkgAliases) {
+				if repl, match := deprecatedA11yAttrsReplacements[sel.Sel.Name]; match && !isImportedPkgSelector(sel.X, pkgAliases) && resolve.frameworkCall(sel, []string{fwA11yPkgPath}) {
 					hints = append(hints, UpdateHint{
 						File:        relFile,
 						Line:        pos.Line,
@@ -587,7 +588,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 
 		// 4. rx.NewRuntime( / rx.Flush( deprecated scheduler hooks
 		if len(rxAliases) > 0 || rxDot {
-			if matchPkgCall(call, rxAliases, rxDot, "NewRuntime") {
+			if matchPkgCall(call, rxAliases, rxDot, "NewRuntime") && ut.pkgFuncOK(call.Fun, fwRxPkgPath) {
 				hints = append(hints, UpdateHint{
 					File:        relFile,
 					Line:        pos.Line,
@@ -596,7 +597,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 					Replacement: "rx.NewRootContext",
 					Message:     "rx.NewRuntime is deprecated internal scheduler constructor; use rx.NewRootContext for isolated reactive roots.",
 				})
-			} else if matchPkgCall(call, rxAliases, rxDot, "Flush") {
+			} else if matchPkgCall(call, rxAliases, rxDot, "Flush") && ut.pkgFuncOK(call.Fun, fwRxPkgPath) {
 				hints = append(hints, UpdateHint{
 					File:        relFile,
 					Line:        pos.Line,

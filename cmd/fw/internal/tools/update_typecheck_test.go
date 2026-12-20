@@ -8,12 +8,11 @@ import (
 	"testing"
 )
 
+// keyedListBreaker is a framework call whose rewrite is wrong for its argument
+// types: Insert(1.5, 2) on a KeyedList of strings becomes InsertAt(1.5, 2), which
+// does not compile.
 const keyedListBreaker = `
-type store struct{}
-
-func (store) Insert(a, b int) {}
-
-func fill(s store) { s.Insert(1, 2) }
+func fill(l *rx.KeyedList[int, string]) { l.Insert(1.5, 2) }
 `
 
 // TestUpdateMidMigrationKeepsCorrectRewrites covers a package that already has
@@ -43,7 +42,7 @@ func view(f *validate.TypedField[string, string]) h.Node { return h.TextOf(f.Err
 		wantHintFor string // text of the reverted call, "" when nothing is reverted
 	}{
 		{name: "correct rewrite is kept next to an unrelated error", wantKept: "h.Text(f.Error)", wantAbsent: "h.TextOf"},
-		{name: "breaking rewrite is reverted alone", extra: keyedListBreaker, wantKept: "h.Text(f.Error)", wantAbsent: "s.InsertAt", wantHintFor: "InsertAt"},
+		{name: "breaking rewrite is reverted alone", extra: keyedListBreaker, wantKept: "h.Text(f.Error)", wantAbsent: "l.InsertAt", wantHintFor: "InsertAt"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,7 +75,7 @@ func view(f *validate.TypedField[string, string]) h.Node { return h.TextOf(f.Err
 			}
 			line := 0
 			for i, l := range strings.Split(string(got), "\n") {
-				if strings.Contains(l, "s.Insert(1, 2)") {
+				if strings.Contains(l, "l.Insert(1.5, 2)") {
 					line = i + 1
 				}
 			}

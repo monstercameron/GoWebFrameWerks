@@ -8,6 +8,14 @@ import (
 )
 
 // Hooks holds the internal plumbing callbacks registered by package rx during init.
+//
+// The table is immutable wiring, not runtime state: it holds only stateless
+// function values that take their *rx.Runtime or *rx.Owner as an argument, so
+// every Runtime and App in the process shares it safely. It is written exactly
+// once, by Register from package rx's init function, which the Go runtime
+// completes before any importer's init or main starts; after that it is only
+// read, so no lock is needed. Never call Register from anywhere else, and
+// never store per-Runtime or per-App state in a hook's closure.
 type Hooks struct {
 	NewChildOwners func(parent any, n int) any
 	WatchWithOwner func(owner any, fn any)
@@ -24,7 +32,9 @@ type Hooks struct {
 
 var hooks Hooks
 
-// Register installs package rx's internal runtime hooks.
+// Register installs package rx's internal runtime hooks. It must be called only
+// from package rx's init function; see Hooks for why that makes the table safe
+// to read without synchronisation.
 func Register(h Hooks) {
 	hooks = h
 }

@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.14.0] - 2026-12-20
+
+### Added
+
+- `h.Event.Files()` returns the files of a drop, a paste or a file input's change as `h.EventFile` values (name, type, size, last modified) in order, without reading their contents; in the browser it reads `dataTransfer.files`, `clipboardData.files` or `target.files` (#61).
+- `device.FilesFromDropWith(ev, device.FileLimits{...})` caps the number of files and the size of each file and of all files together, returning the accepted files and a `*device.FileLimitError` that lists every rejected file and why (`errors.Is(err, device.ErrFileLimit)`) (#61).
+- `testkit.TestEl.DropFiles` and `PasteFiles` dispatch a drop or paste carrying test files, and `SelectFiles` now attaches its files to the change event, so `Event.Files` and `device.FilesFromDrop` work in native tests (#61).
+- `a11y.MenubarOptions.LabelFn` and `a11y.ListboxOptions.LabelFn` give the menubar and listbox an accessible name that follows a locale switch, like the `LabelFn` on their items (#40).
+- `anim.Replay(trigger, effect, opts...)` plays an effect's entrance on an element that is already mounted each time the trigger changes (and at mount with `anim.ReplayOnMount()`), cancelling a run still playing, without remounting, moving focus or touching the element's value. Reduced motion skips it (#117).
+- `anim.Transition.ExitDuration` and `ExitEasing`, set with `anim.WithExitDuration` and `anim.WithExitEasing`, give a presence transition's exit its own timing; unset, the exit uses `Duration` and `Easing` as before (#115).
+- `anim.FLIPOpts.DisableMove` turns off the movement of surviving rows for one list while its enter and exit transitions still run (#116).
+- `a11y.MenubarOptions.ID` and `a11y.ToolbarOptions.ID` set the container's ID, so an application no longer adds a conflicting `h.ID`; the development diagnostic for a duplicate ID names the option for the widget it found (#113).
+- `a11y.MenubarOptions.Disabled` and `DisabledFn`, the same fields `ToolbarOptions` has, mark menubar triggers disabled (#114).
+- `fw dev`, `fw build`, `fw check` and `fw vet` warn once when the project requires a framework MINOR or MAJOR newer than the CLI, with the `go install` command for the matching CLI. The check reads `go.mod` and `go.work` only, never the network; local `replace` and `use` directives and patch differences are silent, and `FW_SKIP_VERSION_CHECK=1` turns it off (#34).
+- `fw export` writes cache rules for each target that supports them (nginx, Caddy, Cloudflare and Netlify `_headers`, `vercel.json`, the S3 upload plan): fingerprinted assets immutable for a year, public files revalidated after an hour, the entry page `no-cache` (#58).
+
+### Changed
+
+- `anim.IfInOut` keeps each effect's own timing: the enter uses the enter effect's duration and easing and the exit the exit effect's. Before, the enter effect's timing was used for both. When only one effect sets timing it still applies to both directions (#115).
+- `fw export` keeps a host config file the application put in its public folder (`_headers`, `vercel.json`, `nginx.conf`, `Caddyfile`) as it is and skips the one it would have generated, with a warning (#58).
+- `fw export` fails with `FW-EXPORT-COLLISION` when a generated file would overwrite a public file of the same name, naming both paths. Before, the public file was silently replaced (#58).
+- Combobox filtering matches an option's `LabelFn` text in the current locale, and a locale switch filters again even when the query has not changed (#40).
+- The older `fw update` rules (KeyedList renames, `CanUndo` chained reads, a11y writable chains, router peek, the a11y attrs hint, `rx.NewRuntime`, `rx.Flush` and `app.OnBeforeUnload`) resolve receivers and package qualifiers with the type checker, so an application type or variable with the same name is left alone. Files that cannot be type-checked keep the name-based rules and are listed as before (#32).
+- Native `observers.OnPageHide` and `observers.OnBeforeUnload` hooks go only to the registrar carried by the context (`observers.WithLifecycleHooks`); the unused process-wide default registrar is gone (#27).
+
+### Fixed
+
+- `rx`: the incremental sort of a derived list ran the application's `Filter`, `Compare` and `Equal` while holding the source and derived locks, and read source rows directly, so a callback that wrote to the source deadlocked and a row removed meanwhile could be read. It now works on copies taken under the locks, runs callbacks with no lock held, and rebuilds when the list changed in between (#26).
+- `a11y.Menubar` arrow, Home and End keys could move the roving focus onto a disabled trigger, leaving every enabled trigger at `tabindex="-1"` so Tab could no longer reach the bar, and could open a disabled trigger's menu. Navigation now skips disabled triggers, exactly one enabled trigger keeps the tab stop (moving to the nearest enabled one when the active trigger is disabled), and a disabled trigger's menu does not open and closes if it was open (#114).
+- `anim.Slide` and `anim.Scale` animated `transform`, replacing the placement `a11y.PositionOverlay` writes there, so a positioned popup jumped to the corner while it entered; and a finished entrance stayed applied with forwards fill, keeping the wrong transform and a containing block for fixed descendants. The presets now animate the individual `translate` and `scale` properties, which compose with the element's transform, and a finished entrance is cancelled so nothing stays applied. `graphics.AnimationHandle.Cancel` now also cancels an animation that has finished (#118).
+- `testkit.DeferredCall`: a `Resolve` could be handed to a caller whose context had just ended, so the value was lost and the next caller waited forever. Cancelled waiters are now skipped.
+- `fw.json` route budgets accepted a padded `" *"` or `"* "` as the wildcard key; only `*` itself is the wildcard now (#15).
+- `scripts/ci` read a negative statement or hit count in a coverage profile as zero; it now rejects the profile (#15).
+
 ## [1.13.1] - 2026-12-20
 
 ### Fixed

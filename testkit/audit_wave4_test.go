@@ -5,9 +5,11 @@ package testkit_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/anim"
@@ -97,58 +99,58 @@ func TestEnvCtxHasRPCTransportBeforeMockQueryAndRaceFree(t *testing.T) {
 }
 
 func TestDeferredCallCanceledWaiterDoesNotDropResolution(t *testing.T) {
-	env := testkit.New(t)
-	reg := rpc.NewRegistry()
-	q := rpc.Query[string, string](reg, "wave4.deferred")
-	dq := testkit.DeferredQuery(env, q)
+	synctest.Test(t, func(t *testing.T) {
+		env := testkit.New(t)
+		reg := rpc.NewRegistry()
+		q := rpc.Query[string, string](reg, "wave4.deferred")
+		dq := testkit.DeferredQuery(env, q)
 
-	// 1. Start a call with a cancelable context and cancel it before Resolve.
-	ctx1, cancel1 := context.WithCancel(env.Ctx())
-	errCh1 := make(chan error, 1)
-	go func() {
-		_, err := q.Call(ctx1, "first")
-		errCh1 <- err
-	}()
+		// 1. Start a call with a cancelable context and cancel it before Resolve.
+		ctx1, cancel1 := context.WithCancel(env.Ctx())
+		errCh1 := make(chan error, 1)
+		go func() {
+			_, err := q.Call(ctx1, "first")
+			errCh1 <- err
+		}()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for len(dq.Calls()) < 1 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	cancel1()
-	if err := <-errCh1; !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled call got err=%v, want context.Canceled", err)
-	}
-
-	// 2. Start a second call and Resolve — it must receive the resolution, not
-	// lose it to the already-canceled first waiter.
-	resCh2 := make(chan string, 1)
-	errCh2 := make(chan error, 1)
-	go func() {
-		v, err := q.Call(env.Ctx(), "second")
-		if err != nil {
-			errCh2 <- err
-			return
+		// Idle bubble: the first call is parked on its waiter.
+		synctest.Wait()
+		cancel1()
+		if err := <-errCh1; !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled call got err=%v, want context.Canceled", err)
 		}
-		resCh2 <- v
-	}()
+		// Idle bubble: the canceled call has unregistered its waiter.
+		synctest.Wait()
 
-	deadline = time.Now().Add(2 * time.Second)
-	for len(dq.Calls()) < 2 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	dq.Resolve("second-ok")
+		// 2. Start a second call and Resolve — it must receive the resolution, not
+		// lose it to the already-canceled first waiter.
+		resCh2 := make(chan string, 1)
+		errCh2 := make(chan error, 1)
+		go func() {
+			v, err := q.Call(env.Ctx(), "second")
+			if err != nil {
+				errCh2 <- err
+				return
+			}
+			resCh2 <- v
+		}()
 
-	select {
-	case err := <-errCh2:
-		t.Fatalf("second call failed: %v", err)
-	case got := <-resCh2:
-		if got != "second-ok" {
-			t.Fatalf("second call got %q, want %q", got, "second-ok")
+		// Idle bubble: the second call is parked on its waiter.
+		synctest.Wait()
+		dq.Resolve("second-ok")
+
+		select {
+		case err := <-errCh2:
+			t.Fatalf("second call failed: %v", err)
+		case got := <-resCh2:
+			if got != "second-ok" {
+				t.Fatalf("second call got %q, want %q", got, "second-ok")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for second DeferredCall resolution (dropped by canceled waiter)")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for second DeferredCall resolution (dropped by canceled waiter)")
-	}
-	env.AssertNoLeaks()
+		env.AssertNoLeaks()
+	})
 }
 
 func TestHydrateDynamicClassAndValueAttrs(t *testing.T) {
@@ -319,7 +321,7 @@ func TestHydrateErrorBoundaryAndAwaitReactivity(t *testing.T) {
 			if dom.ByTestID("awaited").Exists() && dom.ByTestID("awaited").Text() == "Loaded: async-v2" {
 				break
 			}
-			time.Sleep(time.Millisecond)
+			runtime.Gosched()
 		}
 		if got := dom.ByTestID("awaited").Text(); got != "Loaded: async-v2" {
 			t.Fatalf("reactive awaited got %q, want %q", got, "Loaded: async-v2")

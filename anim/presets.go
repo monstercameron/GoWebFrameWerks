@@ -35,6 +35,8 @@ type presetConfig struct {
 	easing      string
 	distance    int
 	distanceSet bool
+	exitDur     time.Duration
+	exitEasing  string
 }
 
 // PresetOption configures Fade, Slide, Scale, and Collapse presets.
@@ -45,6 +47,28 @@ func WithDuration(d time.Duration) PresetOption {
 	return func(c *presetConfig) {
 		if c != nil && d > 0 {
 			c.duration = d
+		}
+	}
+}
+
+// WithExitDuration sets the exit animation duration of a transition preset,
+// leaving the enter duration to WithDuration. A non-positive d is ignored, and
+// the exit then uses the enter duration.
+func WithExitDuration(d time.Duration) PresetOption {
+	return func(c *presetConfig) {
+		if c != nil && d > 0 {
+			c.exitDur = d
+		}
+	}
+}
+
+// WithExitEasing sets the CSS easing curve of the exit animation of a
+// transition preset, leaving the enter easing to WithEasing. An empty e is
+// ignored, and the exit then uses the enter easing.
+func WithExitEasing(e string) PresetOption {
+	return func(c *presetConfig) {
+		if c != nil && e != "" {
+			c.exitEasing = e
 		}
 	}
 }
@@ -95,13 +119,17 @@ func Fade(opts ...PresetOption) Transition {
 			{"opacity": "1"},
 			{"opacity": "0"},
 		},
-		Duration: cfg.duration,
-		Easing:   cfg.easing,
+		Duration:     cfg.duration,
+		Easing:       cfg.easing,
+		ExitDuration: cfg.exitDur,
+		ExitEasing:   cfg.exitEasing,
 	}
 }
 
 // Slide returns a Strict-CSP WAAPI opacity + translate transition preset moving
-// in dir.
+// in dir. It animates the CSS translate property, which composes with an
+// existing transform (for example a PositionOverlay placement) instead of
+// replacing it.
 func Slide(dir SlideDirection, opts ...PresetOption) Transition {
 	cfg := resolvePresetConfig(opts)
 	dist := strconv.Itoa(cfg.distance)
@@ -109,47 +137,53 @@ func Slide(dir SlideDirection, opts ...PresetOption) Transition {
 	var fromTransform, toTransform string
 	switch dir {
 	case SlideDown:
-		fromTransform = "translateY(-" + dist + "px)"
-		toTransform = "translateY(0px)"
+		fromTransform = "0px -" + dist + "px"
+		toTransform = "0px 0px"
 	case SlideLeft:
-		fromTransform = "translateX(" + dist + "px)"
-		toTransform = "translateX(0px)"
+		fromTransform = dist + "px 0px"
+		toTransform = "0px 0px"
 	case SlideRight:
-		fromTransform = "translateX(-" + dist + "px)"
-		toTransform = "translateX(0px)"
+		fromTransform = "-" + dist + "px 0px"
+		toTransform = "0px 0px"
 	default: // SlideUp
-		fromTransform = "translateY(" + dist + "px)"
-		toTransform = "translateY(0px)"
+		fromTransform = "0px " + dist + "px"
+		toTransform = "0px 0px"
 	}
 
 	return Transition{
 		Enter: []Keyframe{
-			{"opacity": "0", "transform": fromTransform},
-			{"opacity": "1", "transform": toTransform},
+			{"opacity": "0", "translate": fromTransform},
+			{"opacity": "1", "translate": toTransform},
 		},
 		Exit: []Keyframe{
-			{"opacity": "1", "transform": toTransform},
-			{"opacity": "0", "transform": fromTransform},
+			{"opacity": "1", "translate": toTransform},
+			{"opacity": "0", "translate": fromTransform},
 		},
-		Duration: cfg.duration,
-		Easing:   cfg.easing,
+		Duration:     cfg.duration,
+		Easing:       cfg.easing,
+		ExitDuration: cfg.exitDur,
+		ExitEasing:   cfg.exitEasing,
 	}
 }
 
-// Scale returns a Strict-CSP WAAPI opacity + subtle scale transition preset.
+// Scale returns a Strict-CSP WAAPI opacity + subtle scale transition preset. It
+// animates the CSS scale property, which composes with an existing transform
+// (for example a PositionOverlay placement) instead of replacing it.
 func Scale(opts ...PresetOption) Transition {
 	cfg := resolvePresetConfig(opts)
 	return Transition{
 		Enter: []Keyframe{
-			{"opacity": "0", "transform": "scale(0.95)"},
-			{"opacity": "1", "transform": "scale(1)"},
+			{"opacity": "0", "scale": "0.95"},
+			{"opacity": "1", "scale": "1"},
 		},
 		Exit: []Keyframe{
-			{"opacity": "1", "transform": "scale(1)"},
-			{"opacity": "0", "transform": "scale(0.95)"},
+			{"opacity": "1", "scale": "1"},
+			{"opacity": "0", "scale": "0.95"},
 		},
-		Duration: cfg.duration,
-		Easing:   cfg.easing,
+		Duration:     cfg.duration,
+		Easing:       cfg.easing,
+		ExitDuration: cfg.exitDur,
+		ExitEasing:   cfg.exitEasing,
 	}
 }
 
@@ -171,14 +205,18 @@ func Collapse(opts ...PresetOption) Transition {
 			{"opacity": "1", "maxHeight": maxH, "overflow": "hidden"},
 			{"opacity": "0", "maxHeight": "0px", "overflow": "hidden"},
 		},
-		Duration: cfg.duration,
-		Easing:   cfg.easing,
+		Duration:     cfg.duration,
+		Easing:       cfg.easing,
+		ExitDuration: cfg.exitDur,
+		ExitEasing:   cfg.exitEasing,
 	}
 }
 
 // If declaratively mounts render(ctx) with enter/exit transition tr whenever
 // when(t) is true, built directly on top of Presence so mid-exit reversal,
 // inert/aria-hidden exit semantics, and ReducedMotion are handled automatically.
+// The Slide and Scale presets compose with the element's own transform, and a
+// finished enter animation is released; see Presence.
 func If(when rx.Getter[bool], tr Transition, render func(ctx context.Context) h.Node) h.Node {
 	if when == nil || render == nil {
 		return h.None()
@@ -189,27 +227,46 @@ func If(when rx.Getter[bool], tr Transition, render func(ctx context.Context) h.
 }
 
 // IfInOut declaratively mounts render(ctx) using enter.Enter for mounting and
-// exit.Exit for unmounting in a single Presence call. Duration and Easing are
-// taken from enter when set, falling back to exit.
+// exit.Exit for unmounting in a single Presence call.
+//
+// Each direction keeps its own timing. The enter animation uses enter's
+// Duration and Easing, falling back to exit's when enter sets none. The exit
+// animation uses exit's exit timing (ExitDuration and ExitEasing, else
+// Duration and Easing), falling back to enter's exit timing and then to
+// enter's enter timing when exit sets none. A transition that sets only one
+// timing therefore applies it to both directions, as before.
 func IfInOut(when rx.Getter[bool], enter Transition, exit Transition, render func(ctx context.Context) h.Node) h.Node {
 	if when == nil || render == nil {
 		return h.None()
 	}
-	dur := enter.Duration
-	if dur <= 0 {
-		dur = exit.Duration
-	}
-	easing := enter.Easing
-	if easing == "" {
-		easing = exit.Easing
-	}
-	combined := Transition{
-		Enter:    enter.Enter,
-		Exit:     exit.Exit,
-		Duration: dur,
-		Easing:   easing,
-	}
+	combined := combineInOut(enter, exit)
 	return Presence(when, combined, func(ctx context.Context, _ rx.Read[Phase]) h.Node {
 		return render(ctx)
 	})
+}
+
+// combineInOut builds the single Transition IfInOut hands to Presence.
+func combineInOut(enter, exit Transition) Transition {
+	in := enter.enterTiming()
+	if in.duration <= 0 {
+		in.duration = exit.enterTiming().duration
+	}
+	if in.easing == "" {
+		in.easing = exit.enterTiming().easing
+	}
+	out := exit.exitTiming()
+	if out.duration <= 0 {
+		out.duration = enter.exitTiming().duration
+	}
+	if out.easing == "" {
+		out.easing = enter.exitTiming().easing
+	}
+	return Transition{
+		Enter:        enter.Enter,
+		Exit:         exit.Exit,
+		Duration:     in.duration,
+		Easing:       in.easing,
+		ExitDuration: out.duration,
+		ExitEasing:   out.easing,
+	}
 }

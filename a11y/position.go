@@ -366,6 +366,13 @@ func (o *PositionedOverlay) Update() {
 // Style returns a Strict-CSP composable h.Item positioning the overlay via a
 // compiled stylesheet class and reactive CSS custom properties (--fw-ov-x,
 // --fw-ov-y) with zero inline style attributes.
+//
+// The placement is the element's transform. The anim Slide and Scale presets
+// (anim.If, anim.Presence) animate the individual CSS translate and scale
+// properties, which compose with transform, so the popup keeps its placement
+// and follows coordinate updates during enter, exit and reversal. A custom
+// anim.Transition that sets "transform" keyframes replaces this placement for
+// the animation's duration; use "translate" or "scale" keyframes instead.
 func (o *PositionedOverlay) Style() h.Item {
 	if o == nil {
 		return nil

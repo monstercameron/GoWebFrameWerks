@@ -20,6 +20,8 @@ func TestWarnDuplicateIDs(t *testing.T) {
 		{name: "no id", items: []Item{Attr("data-x", "y")}},
 		{name: "single id", items: []Item{ID("one")}},
 		{name: "two ids", items: []Item{ID("menu-4-trigger"), ID("actions")}, want: []string{"menu-4-trigger", "actions", "MenuOptions.TriggerID"}},
+		{name: "menubar", items: []Item{Role("menubar"), ID("menubar-1"), ID("mine")}, want: []string{"MenubarOptions.ID"}},
+		{name: "toolbar", items: []Item{Role("toolbar"), ID("toolbar-1"), ID("mine")}, want: []string{"ToolbarOptions.ID"}},
 		{name: "id inside group", items: []Item{Items(ID("a"), Attr("data-c", "c")), ID("b")}, want: []string{`"a"`, `"b"`}},
 	}
 	for _, tc := range cases {

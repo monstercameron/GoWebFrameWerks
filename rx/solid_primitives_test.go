@@ -13,16 +13,14 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-func waitUntilSolid(t *testing.T, timeout time.Duration, cond func() bool) {
+// waitUntilSolid lets every goroutine in the synctest bubble run until it is
+// durably blocked, then requires cond to hold. It must be called inside synctest.Test.
+func waitUntilSolid(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
+	synctest.Wait()
+	if !cond() {
+		t.Fatal("condition not met once the bubble is idle")
 	}
-	t.Fatalf("condition not met within %v", timeout)
 }
 
 func TestAsyncMemoReactiveTrackingAndCancellation(t *testing.T) {
@@ -337,7 +335,7 @@ func TestAsyncMemoConcurrentStressRace(t *testing.T) {
 		wg.Wait()
 
 		src.Set(999)
-		waitUntilSolid(t, 2*time.Second, func() bool {
+		waitUntilSolid(t, func() bool {
 			return am.Peek() == 9990 && !am.IsLoading(rx.Untracked())
 		})
 	})

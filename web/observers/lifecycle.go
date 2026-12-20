@@ -33,12 +33,6 @@ type LifecycleHooks struct {
 	beforeUnload []beforeUnloadEntry
 }
 
-var defaultLifecycleHooks = NewLifecycleHooks()
-
-func init() {
-	pagelife.SetDefaultRegistrar(defaultLifecycleHooks)
-}
-
 // NewLifecycleHooks creates an isolated LifecycleHooks controller.
 func NewLifecycleHooks() *LifecycleHooks {
 	return &LifecycleHooks{}
@@ -54,21 +48,6 @@ func WithLifecycleHooks(ctx context.Context, h *LifecycleHooks) context.Context 
 		ctx = pagelife.WithRegistrar(ctx, h)
 	}
 	return ctx
-}
-
-func explicitLifecycleHooks(ctx context.Context) (*LifecycleHooks, bool) {
-	if ctx == nil {
-		return nil, false
-	}
-	h, ok := ctx.Value(lifecycleHooksCtxKey{}).(*LifecycleHooks)
-	return h, ok && h != nil
-}
-
-func lifecycleHooksFromContext(ctx context.Context) *LifecycleHooks {
-	if h, ok := explicitLifecycleHooks(ctx); ok {
-		return h
-	}
-	return defaultLifecycleHooks
 }
 
 func lifecycleScopeClosed(ctx context.Context) bool {

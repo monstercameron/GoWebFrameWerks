@@ -52,6 +52,22 @@ type TextSelectionHandle interface {
 	ReplaceTextSelection(text string) bool
 }
 
+// EventFileData describes one file carried by a drop, paste or file-input
+// change event, as a test harness reports it on non-Wasm hosts.
+type EventFileData struct {
+	Name         string
+	Type         string
+	Size         int64
+	LastModified int64
+	Data         []byte
+}
+
+// EventFilesProvider may be implemented by EventData.RawVal on non-Wasm hosts
+// (such as testkit) so h.Event.Files can read the files the event carries.
+type EventFilesProvider interface {
+	EventFileList() []EventFileData
+}
+
 // DatasetProvider may be implemented by EventData.RawVal on non-Wasm hosts
 // (such as testkit) so h.Event.Data can read data-* attributes of the target element.
 type DatasetProvider interface {

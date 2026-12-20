@@ -1,9 +1,17 @@
 package rx
 
+// dirtyEntry is one dirty source key. It holds a private copy of the source value taken
+// under the source lock, never the source's *keyedRow: a removed source row can be
+// zeroed and pooled for another key as soon as that lock is released, and Filter,
+// Compare and Equal run after it is.
 type dirtyEntry[K comparable, T any] struct {
-	srcRow     *keyedRow[K, T]
+	key        K
+	val        T
 	derivedRow *keyedRow[K, T]
 	srcIdx     int
+	inSource   bool
+	keep       bool
+	changed    bool
 }
 
 type derivedScratch[K comparable, T any] struct {
@@ -22,6 +30,7 @@ type derivedScratch[K comparable, T any] struct {
 	dirtyList    []dirtyEntry[K, T]
 	dirtyAux     []dirtyEntry[K, T]
 	remRows      []*keyedRow[K, T]
+	splits       []int
 }
 
 func (s *derivedScratch[K, T]) take() (
@@ -98,6 +107,7 @@ func (s *derivedScratch[K, T]) takeMerge() (
 	dirtyList []dirtyEntry[K, T],
 	dirtyAux []dirtyEntry[K, T],
 	remRows []*keyedRow[K, T],
+	splits []int,
 ) {
 	s.mu.Lock()
 	dirtyBits = s.dirtyBits
@@ -105,13 +115,15 @@ func (s *derivedScratch[K, T]) takeMerge() (
 	dirtyList = s.dirtyList
 	dirtyAux = s.dirtyAux
 	remRows = s.remRows
+	splits = s.splits
 	s.dirtyBits = nil
 	s.dirtyOldIdxs = nil
 	s.dirtyList = nil
 	s.dirtyAux = nil
 	s.remRows = nil
+	s.splits = nil
 	s.mu.Unlock()
-	return dirtyBits, dirtyOldIdxs, dirtyList, dirtyAux, remRows
+	return dirtyBits, dirtyOldIdxs, dirtyList, dirtyAux, remRows, splits
 }
 
 func (s *derivedScratch[K, T]) putMerge(
@@ -120,6 +132,7 @@ func (s *derivedScratch[K, T]) putMerge(
 	dirtyList []dirtyEntry[K, T],
 	dirtyAux []dirtyEntry[K, T],
 	remRows []*keyedRow[K, T],
+	splits []int,
 	disposed bool,
 ) {
 	if len(dirtyList) > 0 {
@@ -138,6 +151,7 @@ func (s *derivedScratch[K, T]) putMerge(
 	dirtyList = dirtyList[:0]
 	dirtyAux = dirtyAux[:0]
 	remRows = remRows[:0]
+	splits = splits[:0]
 	s.mu.Lock()
 	if cap(dirtyBits) > cap(s.dirtyBits) {
 		s.dirtyBits = dirtyBits
@@ -153,6 +167,9 @@ func (s *derivedScratch[K, T]) putMerge(
 	}
 	if cap(remRows) > cap(s.remRows) {
 		s.remRows = remRows
+	}
+	if cap(splits) > cap(s.splits) {
+		s.splits = splits
 	}
 	s.mu.Unlock()
 }
@@ -175,6 +192,7 @@ func (s *derivedScratch[K, T]) dispose() {
 	s.dirtyList = nil
 	s.dirtyAux = nil
 	s.remRows = nil
+	s.splits = nil
 	s.mu.Unlock()
 	if len(rows) > 0 {
 		clear(rows)
@@ -330,7 +348,7 @@ func sortIndicesStable[K comparable, T any](
 
 // dirtyEntryLess reports whether a strictly precedes b under (activeCmp, srcIdx).
 func dirtyEntryLess[K comparable, T any](a, b dirtyEntry[K, T], activeCmp func(x, y T) int) bool {
-	c := activeCmp(a.srcRow.val.val, b.srcRow.val.val)
+	c := activeCmp(a.val, b.val)
 	if c != 0 {
 		return c < 0
 	}
@@ -436,19 +454,32 @@ func sortDirtyEntries[K comparable, T any](
 	return aux
 }
 
+// sourceIndexOf returns the position of k in l, or -1 when k is absent. It takes l.mu
+// shared only for the map lookup so user comparators can call it lock-free around it.
+func (l *KeyedList[K, T]) sourceIndexOf(k K) int {
+	l.mu.RLock()
+	i, ok := l.byKey[k]
+	l.mu.RUnlock()
+	if !ok {
+		return -1
+	}
+	return i
+}
+
 // remPrecedesDirty reports whether an untouched derived row precedes dirty entry d
 // under (activeCmp, source index), preserving exact slices.SortStableFunc stability.
+// The source index of remRow is looked up only on ties, under a short shared lock.
 func remPrecedesDirty[K comparable, T any](
 	remRow *keyedRow[K, T],
 	d dirtyEntry[K, T],
-	srcByKey map[K]int,
+	source *KeyedList[K, T],
 	activeCmp func(a, b T) int,
 ) bool {
-	c := activeCmp(remRow.val.val, d.srcRow.val.val)
+	c := activeCmp(remRow.val.val, d.val)
 	if c != 0 {
 		return c < 0
 	}
-	return srcByKey[remRow.key] < d.srcIdx
+	return source.sourceIndexOf(remRow.key) < d.srcIdx
 }
 
 // gallopSplitPoint returns the first index in remRows[lo:hi] that does NOT precede d,
@@ -457,16 +488,16 @@ func gallopSplitPoint[K comparable, T any](
 	remRows []*keyedRow[K, T],
 	lo, hi int,
 	d dirtyEntry[K, T],
-	srcByKey map[K]int,
+	source *KeyedList[K, T],
 	activeCmp func(a, b T) int,
 ) int {
-	if lo >= hi || !remPrecedesDirty(remRows[lo], d, srcByKey, activeCmp) {
+	if lo >= hi || !remPrecedesDirty(remRows[lo], d, source, activeCmp) {
 		return lo
 	}
 	step := 1
 	prev := lo
 	cur := lo + step
-	for cur < hi && remPrecedesDirty(remRows[cur], d, srcByKey, activeCmp) {
+	for cur < hi && remPrecedesDirty(remRows[cur], d, source, activeCmp) {
 		prev = cur
 		step <<= 1
 		cur = lo + step
@@ -477,7 +508,7 @@ func gallopSplitPoint[K comparable, T any](
 	l, r := prev+1, cur
 	for l < r {
 		mid := int(uint(l+r) >> 1)
-		if remPrecedesDirty(remRows[mid], d, srcByKey, activeCmp) {
+		if remPrecedesDirty(remRows[mid], d, source, activeCmp) {
 			l = mid + 1
 		} else {
 			r = mid
@@ -490,6 +521,14 @@ func gallopSplitPoint[K comparable, T any](
 // sorted derived KeyedList in O(N + k log k) time (with galloping O(k log(N/k))
 // comparisons when k << N), preserving exact slices.SortStableFunc stability over
 // source order and reusing scratch/rowPool buffers for near-zero heap allocation.
+//
+// It runs in three phases so that no user callback (Filter, Compare, Equal) ever runs
+// under a list lock, and so that nothing reads a source *keyedRow after the source lock
+// is released. Phase 1 copies the dirty keys' values and positions under the source and
+// derived locks. Phase 2 filters, sorts and merges the copies with no lock held. Phase 3
+// applies the result under the derived lock. Phase 3 is skipped, and false returned, if
+// the derived list was restructured between phases (the caller then rebuilds). A source
+// change between phases is not lost: it queues its own flush.
 func mergeDirtyFromSource[K comparable, T any, S any](
 	derived *KeyedList[K, T],
 	source *KeyedList[K, T],
@@ -500,12 +539,12 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 	activeCmp func(a, b T) int,
 	scratch *derivedScratch[K, T],
 	disposed bool,
-) {
+) bool {
 	if len(dirtyKeys) == 0 {
-		return
+		return true
 	}
 
-	dirtyBits, dirtyOldIdxs, dirtyList, dirtyAux, remRows := scratch.takeMerge()
+	dirtyBits, dirtyOldIdxs, dirtyList, dirtyAux, remRows, splits := scratch.takeMerge()
 	var (
 		updates        []keyedRowUpdate[K, T]
 		orderChanged   bool
@@ -514,19 +553,21 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 		newLen         int
 		orderV         uint64
 		contentV       uint64
+		oldLen         int
+		oldOrderVer    uint64
 	)
 
+	// Phase 1: private copies under the source and derived read locks.
 	func() {
 		source.valWriteMu.Lock()
 		defer source.valWriteMu.Unlock()
 		source.mu.RLock()
 		defer source.mu.RUnlock()
-		derived.valWriteMu.Lock()
-		defer derived.valWriteMu.Unlock()
-		derived.mu.Lock()
-		defer derived.mu.Unlock()
+		derived.mu.RLock()
+		defer derived.mu.RUnlock()
 
-		oldLen := len(derived.rows)
+		oldLen = len(derived.rows)
+		oldOrderVer = derived.orderVer
 		wordCount := (oldLen + 63) >> 6
 		if cap(dirtyBits) < wordCount {
 			dirtyBits = make([]uint64, wordCount)
@@ -536,46 +577,20 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 		dirtyOldIdxs = dirtyOldIdxs[:0]
 		dirtyList = dirtyList[:0]
 
-		newCount := 0
-		removedCount := 0
 		for _, k := range dirtyKeys {
-			oldIdx, wasInDerived := derived.byKey[k]
-			if wasInDerived {
+			e := dirtyEntry[K, T]{key: k}
+			if oldIdx, ok := derived.byKey[k]; ok {
 				dirtyBits[oldIdx>>6] |= 1 << (uint(oldIdx) & 63)
 				dirtyOldIdxs = append(dirtyOldIdxs, oldIdx)
+				e.derivedRow = derived.rows[oldIdx]
 			}
-			srcIdx, inSource := source.byKey[k]
-			keep := inSource
-			var sr *keyedRow[K, T]
-			if keep {
-				sr = source.rows[srcIdx]
-				if plainFilter != nil {
-					keep = plainFilter(sr.val.val)
-				} else if filter != nil {
-					keep = filter(sr.val.val, st)
-				}
+			if srcIdx, ok := source.byKey[k]; ok {
+				e.inSource = true
+				e.srcIdx = srcIdx
+				e.val = source.rows[srcIdx].val.val
 			}
-			if keep {
-				var dr *keyedRow[K, T]
-				if wasInDerived {
-					dr = derived.rows[oldIdx]
-				} else {
-					newCount++
-				}
-				dirtyList = append(dirtyList, dirtyEntry[K, T]{
-					srcRow:     sr,
-					derivedRow: dr,
-					srcIdx:     srcIdx,
-				})
-			} else if wasInDerived {
-				delete(derived.byKey, k)
-				derived.recycleRowLocked(derived.rows[oldIdx])
-				removedCount++
-			}
+			dirtyList = append(dirtyList, e)
 		}
-
-		// Sort only the surviving dirty entries in O(k log k) under (activeCmp, srcIdx).
-		dirtyAux = sortDirtyEntries(dirtyList, dirtyAux, activeCmp)
 
 		// Compact untouched derived rows into remRows using word-wise bitset scan.
 		// Pre-size to oldLen so subsequent batches with fewer dirty keys never regrow remRows.
@@ -605,8 +620,90 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 		for _, oldIdx := range dirtyOldIdxs {
 			dirtyBits[oldIdx>>6] = 0
 		}
+	}()
 
-		newLen = len(remRows) + len(dirtyList)
+	// Phase 2: user callbacks and sorting on the copies, with no lock held. Untouched
+	// derived rows are owned by this derived list, which only its own serialized flush
+	// restructures; phase 3 verifies that.
+	nk := 0
+	for i := range dirtyList {
+		e := &dirtyList[i]
+		keep := e.inSource
+		if keep {
+			if plainFilter != nil {
+				keep = plainFilter(e.val)
+			} else if filter != nil {
+				keep = filter(e.val, st)
+			}
+		}
+		e.keep = keep
+		if keep {
+			dirtyList[nk], dirtyList[i] = dirtyList[i], dirtyList[nk]
+			nk++
+		}
+	}
+	kept := dirtyList[:nk]
+	dropped := dirtyList[nk:]
+
+	// Sort only the surviving dirty entries in O(k log k) under (activeCmp, srcIdx).
+	dirtyAux = sortDirtyEntries(kept, dirtyAux, activeCmp)
+
+	newCount := 0
+	for i := range kept {
+		e := &kept[i]
+		if e.derivedRow == nil {
+			newCount++
+			continue
+		}
+		e.changed = !derived.eq(e.derivedRow.val.val, e.val)
+	}
+
+	// splits[j] is the number of untouched rows preceding kept[j]. Use galloping binary
+	// search when k << R, a linear walk otherwise.
+	if cap(splits) < nk {
+		splits = make([]int, nk)
+	} else {
+		splits = splits[:nk]
+	}
+	if nk*16 < len(remRows) {
+		i := 0
+		for j := range kept {
+			i = gallopSplitPoint(remRows, i, len(remRows), kept[j], source, activeCmp)
+			splits[j] = i
+		}
+	} else {
+		i := 0
+		for j := range kept {
+			for i < len(remRows) && remPrecedesDirty(remRows[i], kept[j], source, activeCmp) {
+				i++
+			}
+			splits[j] = i
+		}
+	}
+
+	// Phase 3: apply under the derived lock.
+	applied := func() bool {
+		derived.valWriteMu.Lock()
+		defer derived.valWriteMu.Unlock()
+		derived.mu.Lock()
+		defer derived.mu.Unlock()
+
+		if derived.orderVer != oldOrderVer || len(derived.rows) != oldLen {
+			return false
+		}
+
+		removedCount := 0
+		for i := range dropped {
+			e := &dropped[i]
+			if e.derivedRow == nil {
+				continue
+			}
+			delete(derived.byKey, e.key)
+			derived.recycleRowLocked(e.derivedRow)
+			removedCount++
+		}
+
+		newLen = len(remRows) + nk
 		prevScratchLen := len(derived.rowsScratch)
 		newRows := derived.rowsScratch
 		if cap(newRows) < newLen {
@@ -627,12 +724,11 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 		backIdx := 0
 
 		updates = derived.takeUpdatesScratchLocked()
-		materializeDirty := func(e dirtyEntry[K, T]) *keyedRow[K, T] {
+		materializeDirty := func(e *dirtyEntry[K, T]) *keyedRow[K, T] {
 			r := e.derivedRow
 			if r != nil {
-				item := e.srcRow.val.val
-				if !derived.eq(r.val.val, item) {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: true})
+				if e.changed {
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: e.val, hasVal: true})
 				}
 				return r
 			}
@@ -647,56 +743,26 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 				backIdx++
 			}
 			r.list = derived
-			r.key = e.srcRow.key
-			r.val.val = e.srcRow.val.val
+			r.key = e.key
+			r.val.val = e.val
 			r.val.eq = derived.eq
 			r.indexVal.Store(-1) // forces byKey insert & indexVal store below
 			return r
 		}
 
-		// Merge untouched remRows and sorted dirtyList into newRows.
-		// Use galloping binary search when k << R, linear merge otherwise.
-		if len(dirtyList) == 0 {
-			copy(newRows, remRows)
-		} else if len(remRows) == 0 {
-			for j, e := range dirtyList {
-				newRows[j] = materializeDirty(e)
+		// Interleave untouched rows and sorted dirty entries at the precomputed splits.
+		i, out := 0, 0
+		for j := range kept {
+			if s := splits[j]; s > i {
+				copy(newRows[out:], remRows[i:s])
+				out += s - i
+				i = s
 			}
-		} else if len(dirtyList)*16 < len(remRows) {
-			i, out := 0, 0
-			for _, e := range dirtyList {
-				split := gallopSplitPoint(remRows, i, len(remRows), e, source.byKey, activeCmp)
-				if split > i {
-					copy(newRows[out:], remRows[i:split])
-					out += split - i
-					i = split
-				}
-				newRows[out] = materializeDirty(e)
-				out++
-			}
-			if i < len(remRows) {
-				copy(newRows[out:], remRows[i:])
-			}
-		} else {
-			i, j, out := 0, 0, 0
-			for i < len(remRows) && j < len(dirtyList) {
-				if remPrecedesDirty(remRows[i], dirtyList[j], source.byKey, activeCmp) {
-					newRows[out] = remRows[i]
-					i++
-				} else {
-					newRows[out] = materializeDirty(dirtyList[j])
-					j++
-				}
-				out++
-			}
-			if i < len(remRows) {
-				copy(newRows[out:], remRows[i:])
-			}
-			for j < len(dirtyList) {
-				newRows[out] = materializeDirty(dirtyList[j])
-				j++
-				out++
-			}
+			newRows[out] = materializeDirty(&kept[j])
+			out++
+		}
+		if i < len(remRows) {
+			copy(newRows[out:], remRows[i:])
 		}
 		derived.rowPool = derived.rowPool[:poolBase]
 		if len(derived.rowPool) == 0 {
@@ -743,9 +809,13 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 			derived.contentVer++
 			contentV = derived.contentVer
 		}
+		return true
 	}()
 
-	scratch.putMerge(dirtyBits, dirtyOldIdxs, dirtyList, dirtyAux, remRows, disposed)
+	scratch.putMerge(dirtyBits, dirtyOldIdxs, dirtyList, dirtyAux, remRows, splits, disposed)
+	if !applied {
+		return false
+	}
 
 	for _, u := range updates {
 		if u.idxSig != nil {
@@ -768,4 +838,5 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 	if contentChanged {
 		derived.contentSig.setChecked(contentV)
 	}
+	return true
 }

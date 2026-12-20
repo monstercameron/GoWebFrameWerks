@@ -211,6 +211,14 @@ func MockTask[In, Out any](env *Env, task *parallel.TaskDef[In, Out], fn func(co
 type deferredResult[Out any] struct {
 	val Out
 	err error
+	// skipped marks a waiter whose context ended before a result was
+	// delivered; deliver hands the result to the next live waiter instead.
+	skipped bool
+}
+
+type deferredWaiter[Out any] struct {
+	ctx context.Context
+	ch  chan deferredResult[Out]
 }
 
 // DeferredCall controls a pending or future mocked RPC or parallel task call.
@@ -218,7 +226,7 @@ type DeferredCall[In, Out any] struct {
 	env      *Env
 	mu       sync.Mutex
 	calls    []In
-	waiters  []chan deferredResult[Out]
+	waiters  []deferredWaiter[Out]
 	outcomes []deferredResult[Out]
 }
 
@@ -237,17 +245,20 @@ func (d *DeferredCall[In, Out]) invoke(ctx context.Context, in In) (Out, error) 
 		return res.val, res.err
 	}
 	ch := make(chan deferredResult[Out], 1)
-	d.waiters = append(d.waiters, ch)
+	d.waiters = append(d.waiters, deferredWaiter[Out]{ctx: ctx, ch: ch})
 	d.mu.Unlock()
 
 	select {
 	case res := <-ch:
+		if res.skipped {
+			return zero, ctx.Err()
+		}
 		return res.val, res.err
 	case <-ctx.Done():
 		d.mu.Lock()
 		removed := false
 		for i, w := range d.waiters {
-			if w == ch {
+			if w.ch == ch {
 				d.waiters = append(d.waiters[:i], d.waiters[i+1:]...)
 				removed = true
 				break
@@ -257,6 +268,9 @@ func (d *DeferredCall[In, Out]) invoke(ctx context.Context, in In) (Out, error) 
 		if !removed {
 			// deliver already popped ch from waiters and will send on ch.
 			res := <-ch
+			if res.skipped {
+				return zero, ctx.Err()
+			}
 			return res.val, res.err
 		}
 		return zero, ctx.Err()
@@ -277,12 +291,21 @@ func (d *DeferredCall[In, Out]) Reject(err error) {
 
 func (d *DeferredCall[In, Out]) deliver(res deferredResult[Out]) {
 	d.mu.Lock()
-	hadWaiter := len(d.waiters) > 0
-	if hadWaiter {
-		ch := d.waiters[0]
+	// A caller whose context ended may not have removed its waiter yet; handing
+	// it the result would lose the result for the next live caller.
+	var dead []chan deferredResult[Out]
+	for len(d.waiters) > 0 {
+		w := d.waiters[0]
 		d.waiters = d.waiters[1:]
+		if w.ctx.Err() != nil {
+			dead = append(dead, w.ch)
+			continue
+		}
 		d.mu.Unlock()
-		ch <- res
+		for _, ch := range dead {
+			ch <- deferredResult[Out]{skipped: true}
+		}
+		w.ch <- res
 		if d.env != nil {
 			runtime.Gosched()
 			d.env.Flush()
@@ -291,6 +314,9 @@ func (d *DeferredCall[In, Out]) deliver(res deferredResult[Out]) {
 	}
 	d.outcomes = append(d.outcomes, res)
 	d.mu.Unlock()
+	for _, ch := range dead {
+		ch <- deferredResult[Out]{skipped: true}
+	}
 }
 
 // Calls returns a snapshot of all inputs received by this deferred mock so far.

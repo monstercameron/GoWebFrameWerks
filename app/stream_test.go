@@ -21,13 +21,11 @@ import (
 )
 
 func TestRenderToStreamPanicInChunkGoroutineRecovered(t *testing.T) {
+	gate := newFlushGate()
 	var onErrCalled atomic.Bool
 	mux := router.New()
 	mux.Handle("/panic-chunk", func(ctx context.Context, _ *router.Context) h.Node {
-		slowRes := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(15 * time.Millisecond)
-			return "ok", nil
-		})
+		slowRes := rx.NewResource(ctx, gatedFetch(gate, "ok", nil))
 		return h.Div(
 			h.Suspense(h.Span(h.T("Loading...")), func(childCtx context.Context) h.Node {
 				// First pass returns pending AwaitNode; once resource resolves in chunk
@@ -45,7 +43,7 @@ func TestRenderToStreamPanicInChunkGoroutineRecovered(t *testing.T) {
 		}
 	}))
 
-	rec := httptest.NewRecorder()
+	rec := gate
 	req := httptest.NewRequest(http.MethodGet, "/panic-chunk", nil)
 	if err := a.RenderToStream(context.Background(), rec, req); err != nil {
 		t.Fatalf("RenderToStream returned unexpected error: %v", err)
@@ -70,12 +68,10 @@ func TestRenderToStreamPanicInChunkGoroutineRecovered(t *testing.T) {
 }
 
 func TestRenderToStreamPanicSyncInChunkChildRecovered(t *testing.T) {
+	gate := newFlushGate()
 	mux := router.New()
 	mux.Handle("/panic-sync", func(ctx context.Context, _ *router.Context) h.Node {
-		slowRes := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "ready", nil
-		})
+		slowRes := rx.NewResource(ctx, gatedFetch(gate, "ready", nil))
 		var calls atomic.Int32
 		return h.Suspense(h.Span(h.T("Loading...")), func(context.Context) h.Node {
 			// Pass 1 (shell): calls == 1 -> returns pending Await so chunk is deferred.
@@ -90,7 +86,7 @@ func TestRenderToStreamPanicSyncInChunkChildRecovered(t *testing.T) {
 	})
 
 	a := New(mux)
-	rec := httptest.NewRecorder()
+	rec := gate
 	req := httptest.NewRequest(http.MethodGet, "/panic-sync", nil)
 	if err := a.RenderToStream(context.Background(), rec, req); err != nil {
 		t.Fatalf("RenderToStream returned unexpected error: %v", err)
@@ -105,12 +101,10 @@ func TestRenderToStreamPanicSyncInChunkChildRecovered(t *testing.T) {
 }
 
 func TestRenderToStreamNestedAwaitThreeLevelsDeep(t *testing.T) {
+	gate := newFlushGate()
 	mux := router.New()
 	mux.Handle("/nested-await", func(ctx context.Context, _ *router.Context) h.Node {
-		res := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(20 * time.Millisecond)
-			return "Deep Resolved Value", nil
-		})
+		res := rx.NewResource(ctx, gatedFetch(gate, "Deep Resolved Value", nil))
 		return h.Div(
 			h.Suspense(h.Span(h.T("Loading nested...")), func(context.Context) h.Node {
 				return h.Div(
@@ -127,7 +121,7 @@ func TestRenderToStreamNestedAwaitThreeLevelsDeep(t *testing.T) {
 	})
 
 	a := New(mux)
-	rec := httptest.NewRecorder()
+	rec := gate
 	req := httptest.NewRequest(http.MethodGet, "/nested-await", nil)
 	_, err := a.renderToStreamWithOpts(context.Background(), rec, req, "", assetRefs{buildHash: "b1"}, 2*time.Second, false)
 	if err != nil {
@@ -147,15 +141,13 @@ func TestRenderToStreamNestedAwaitThreeLevelsDeep(t *testing.T) {
 }
 
 func TestRenderToStreamPerRuleCSSChunkEmission(t *testing.T) {
+	gate := newFlushGate()
 	baseAndHover := css.Style(css.Color("green"), css.Hover(css.Color("lime")))
 	secondStyle := css.Style(css.Padding("12px"))
 
 	mux := router.New()
 	mux.Handle("/css-chunk", func(ctx context.Context, _ *router.Context) h.Node {
-		res := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(15 * time.Millisecond)
-			return "Styled Chunk", nil
-		})
+		res := rx.NewResource(ctx, gatedFetch(gate, "Styled Chunk", nil))
 		return h.Suspense(h.Span(h.T("Waiting...")), func(context.Context) h.Node {
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
 				return h.Div(baseAndHover, h.Span(secondStyle, h.T(v.Peek())))
@@ -164,7 +156,7 @@ func TestRenderToStreamPerRuleCSSChunkEmission(t *testing.T) {
 	})
 
 	a := New(mux)
-	rec := httptest.NewRecorder()
+	rec := gate
 	req := httptest.NewRequest(http.MethodGet, "/css-chunk", nil)
 	_, err := a.renderToStreamWithOpts(context.Background(), rec, req, "", assetRefs{buildHash: "b1"}, 2*time.Second, false)
 	if err != nil {
@@ -245,14 +237,8 @@ func TestSSRMarkersForErrorBoundarySuspenseAndAwait(t *testing.T) {
 	readyRes := rx.NewResource(ctx, func(context.Context) (string, error) {
 		return "done", nil
 	})
-	// Wait briefly so resource is ready synchronously in Pass 1.
-	deadline := time.Now().Add(time.Second)
-	for {
-		if _, ok := readyRes.Data(rx.Untracked()); ok || !time.Now().Before(deadline) {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// The resource must be ready synchronously in Pass 1.
+	waitUntil(t, func() bool { _, ok := readyRes.Data(rx.Untracked()); return ok })
 
 	tree := h.Div(
 		h.ErrorBoundary(
@@ -291,13 +277,14 @@ func (e publicTestErr) Error() string         { return e.internal }
 func (e publicTestErr) PublicMessage() string { return e.public }
 
 func TestRenderToStreamResourceInsideSuspenseResolvesOnce(t *testing.T) {
+	gate := newFlushGate()
 	var fetches atomic.Int32
 	mux := router.New()
 	mux.Handle("/inner-resource", func(_ context.Context, _ *router.Context) h.Node {
 		return h.Suspense(h.Span(h.T("Loading inner...")), func(childCtx context.Context) h.Node {
-			res := rx.NewResource(childCtx, func(context.Context) (string, error) {
+			res := rx.NewResource(childCtx, func(ctx context.Context) (string, error) {
 				fetches.Add(1)
-				time.Sleep(15 * time.Millisecond)
+				gate.wait(ctx)
 				return "inner-resolved", nil
 			})
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
@@ -307,7 +294,7 @@ func TestRenderToStreamResourceInsideSuspenseResolvesOnce(t *testing.T) {
 	})
 
 	a := New(mux)
-	rec := httptest.NewRecorder()
+	rec := gate
 	req := httptest.NewRequest(http.MethodGet, "/inner-resource", nil)
 	_, err := a.renderToStreamWithOpts(context.Background(), rec, req, "", assetRefs{buildHash: "b1"}, 500*time.Millisecond, false)
 	if err != nil {
@@ -327,17 +314,12 @@ func TestRenderToStreamResourceInsideSuspenseResolvesOnce(t *testing.T) {
 }
 
 func TestRenderToStreamSanitizesAwaitErrorAndReportsFullError(t *testing.T) {
+	gate := newFlushGate()
 	var reported atomic.Value
 	mux := router.New()
 	mux.Handle("/secret-err", func(ctx context.Context, _ *router.Context) h.Node {
-		errRes := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "", errors.New("secret db password leaked")
-		})
-		pubRes := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "", publicTestErr{internal: "secret sql trace", public: "item unavailable"}
-		})
+		errRes := rx.NewResource(ctx, gatedFetch(gate, "", errors.New("secret db password leaked")))
+		pubRes := rx.NewResource(ctx, gatedFetch(gate, "", publicTestErr{internal: "secret sql trace", public: "item unavailable"}))
 		return h.Div(
 			h.Suspense(h.T("wait1"), func(context.Context) h.Node {
 				return h.Await(errRes, func(_ context.Context, v rx.Read[string]) h.Node {
@@ -357,7 +339,7 @@ func TestRenderToStreamSanitizesAwaitErrorAndReportsFullError(t *testing.T) {
 			reported.Store(err.Error())
 		}
 	}))
-	rec := httptest.NewRecorder()
+	rec := gate
 	req := httptest.NewRequest(http.MethodGet, "/secret-err", nil)
 	if err := a.RenderToStream(context.Background(), rec, req); err != nil {
 		t.Fatalf("RenderToStream error: %v", err)
@@ -392,7 +374,6 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 				func(ebCtx context.Context) h.Node {
 					return h.Suspense(h.T("Loading..."), func(suspCtx context.Context) h.Node {
 						res := rx.NewResource(suspCtx, func(context.Context) (string, error) {
-							time.Sleep(10 * time.Millisecond)
 							return "", errors.New("await boom")
 						})
 						return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
@@ -431,10 +412,7 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 				return "", errors.New("unhandled await fail")
 			})
 			// Wait for resource failure to settle before Pass 1.
-			deadline := time.Now().Add(time.Second)
-			for res.Err(rx.Untracked()) == nil && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
+			waitUntil(t, func() bool { return res.Err(rx.Untracked()) != nil })
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
 				return h.T(v.Peek())
 			})
@@ -459,12 +437,10 @@ func TestBufferedSSRFailedAwaitRoutesToErrorBoundaryAndOnError(t *testing.T) {
 }
 
 func TestRenderToStreamUnicodeCaseFoldBodySplit(t *testing.T) {
+	gate := newFlushGate()
 	mux := router.New()
 	mux.Handle("/unicode", func(ctx context.Context, _ *router.Context) h.Node {
-		res := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "streamed-ok", nil
-		})
+		res := rx.NewResource(ctx, gatedFetch(gate, "streamed-ok", nil))
 		// Turkish dotted capital I (İ, expands on strings.ToLower) and Kelvin sign (K, shrinks on strings.ToLower)
 		return h.Div(
 			h.P(h.T("İstanbul 300K İİİİ KK")),
@@ -484,7 +460,7 @@ func TestRenderToStreamUnicodeCaseFoldBodySplit(t *testing.T) {
 		)
 	}
 	a := New(mux, WithDocument(upperDoc))
-	rec := httptest.NewRecorder()
+	rec := gate
 	req := httptest.NewRequest(http.MethodGet, "/unicode", nil)
 	if err := a.RenderToStream(context.Background(), rec, req); err != nil {
 		t.Fatalf("RenderToStream error: %v", err)
@@ -513,12 +489,10 @@ func TestPreWasmStreamSwapScriptExposesDisconnectHook(t *testing.T) {
 }
 
 func TestStreamingPreWasmSwapperDefaultsWithCSPNonce(t *testing.T) {
+	gate := newFlushGate()
 	mux := router.New()
 	mux.Handle("/stream", func(ctx context.Context, _ *router.Context) h.Node {
-		res := rx.NewResource(ctx, func(context.Context) (string, error) {
-			time.Sleep(10 * time.Millisecond)
-			return "loaded-chunk", nil
-		})
+		res := rx.NewResource(ctx, gatedFetch(gate, "loaded-chunk", nil))
 		return h.Suspense(h.Span(h.T("loading")), func(context.Context) h.Node {
 			return h.Await(res, func(_ context.Context, v rx.Read[string]) h.Node {
 				return h.Span(h.T(v.Peek()))
@@ -532,7 +506,8 @@ func TestStreamingPreWasmSwapperDefaultsWithCSPNonce(t *testing.T) {
 
 	t.Run("default_handler_with_csp_nonce_emits_nonced_swapper", func(t *testing.T) {
 		hnd := a.Handler()
-		rec := httptest.NewRecorder()
+		gate.reset()
+		rec := gate
 		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
@@ -558,7 +533,8 @@ func TestStreamingPreWasmSwapperDefaultsWithCSPNonce(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				hnd := a.Handler(tc.opts...)
-				rec := httptest.NewRecorder()
+				gate.reset()
+				rec := gate
 				hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
 				if rec.Code != http.StatusOK {
 					t.Fatalf("status = %d, want 200", rec.Code)
@@ -580,7 +556,8 @@ func TestStreamingPreWasmSwapperDefaultsWithCSPNonce(t *testing.T) {
 
 	t.Run("explicit_opt_out_omits_swapper_even_with_csp_nonce", func(t *testing.T) {
 		hnd := a.Handler(WithoutPreWasmStreamSwap())
-		rec := httptest.NewRecorder()
+		gate.reset()
+		rec := gate
 		hnd.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/stream", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)

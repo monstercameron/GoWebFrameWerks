@@ -298,6 +298,20 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}
 
 	switch cmdName {
+	case "dev", "build", "check", "vet":
+		if w := staleCLIWarning(wd); w != "" {
+			if jsonOut {
+				inner := emit
+				emit = func(code int, data any, diags []diag.Diagnostic, warns []string) int {
+					return inner(code, data, diags, append([]string{w}, warns...))
+				}
+			} else {
+				fmt.Fprintf(stderr, "warning: %s\n", w)
+			}
+		}
+	}
+
+	switch cmdName {
 	case "build":
 		profileStr, fastNoDwarf, simd, experimental, islandsOnly, elementTag, outDir, ok := parseBuildCommandFlags(cmdArgs)
 		if !ok {
@@ -389,7 +403,11 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		res, err := builder.Export(opts)
 		if err != nil {
-			return emit(exitFailure, res, []diag.Diagnostic{{Code: "FW-EXPORT", Severity: "error", Message: err.Error()}}, nil)
+			code := "FW-EXPORT"
+			if strings.HasPrefix(err.Error(), "FW-EXPORT-COLLISION") {
+				code = "FW-EXPORT-COLLISION"
+			}
+			return emit(exitFailure, res, []diag.Diagnostic{{Code: code, Severity: "error", Message: err.Error()}}, res.Warnings)
 		}
 		if pprOpts.Enabled {
 			routes, collectErr := builder.CollectExportedHTMLRoutes(res.OutDir)
@@ -1696,4 +1714,13 @@ func vetTargetDir(wd, pattern string) (string, error) {
 		return "", fmt.Errorf("fw vet: %q is not a directory", pattern)
 	}
 	return dir, nil
+}
+
+// staleCLIWarning returns the stale-CLI warning for the project at wd, or ""
+// when the check is disabled or nothing is stale.
+func staleCLIWarning(wd string) string {
+	if tools.VersionCheckSkipped() {
+		return ""
+	}
+	return tools.StaleCLIWarning(wd, tools.FrameworkModuleVersion)
 }

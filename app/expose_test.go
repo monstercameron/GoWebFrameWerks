@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/interop"
@@ -288,14 +287,11 @@ func TestExposeNamespace(t *testing.T) {
 		}
 
 		cancel()
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for time.Now().Before(deadline) {
-			if _, exists := exposedEntry(t, "location.status"); !exists {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		t.Fatal("expected __FW_EXPOSED__[\"location.status\"] removed on ctx cancel")
+		// Removal runs on a context-cancellation goroutine that exposes no signal.
+		waitUntil(t, func() bool {
+			_, exists := exposedEntry(t, "location.status")
+			return !exists
+		})
 	})
 
 	t.Run("non_map_namespace_not_clobbered", func(t *testing.T) {

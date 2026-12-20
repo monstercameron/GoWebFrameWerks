@@ -605,7 +605,7 @@ func newDerivedListCore[K comparable, T any, S any](
 				}
 			}
 			if mergeFrom >= 0 {
-				mergeDirtyFromSource(
+				merged := mergeDirtyFromSource(
 					derived,
 					source,
 					workOrder[mergeFrom:],
@@ -616,6 +616,11 @@ func newDerivedListCore[K comparable, T any, S any](
 					&scratch,
 					isDisposed(),
 				)
+				if !merged {
+					// The derived list was restructured while the merge ran lock-free.
+					needRebuild = true
+					rebuild()
+				}
 			} else if needRebuild {
 				rebuild()
 			}

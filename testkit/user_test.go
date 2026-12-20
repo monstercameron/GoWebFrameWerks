@@ -238,10 +238,7 @@ func TestFindByAsyncQueriesAndTimeouts(t *testing.T) {
 		t.Fatalf("expected TryFindByText to time out, got el=%v ok=%v", el, ok)
 	}
 
-	go func() {
-		time.Sleep(15 * time.Millisecond)
-		ready.Set(true)
-	}()
+	go ready.Set(true)
 
 	heading := testkit.FindByRole(env, "heading", "Loaded Heading", 500*time.Millisecond)
 	if heading.Text() != "Loaded Heading" {

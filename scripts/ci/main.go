@@ -1279,6 +1279,9 @@ func parseCoverProfile(content string) ([]pkgCoverage, pkgCoverage, error) {
 		if err != nil {
 			return nil, pkgCoverage{}, fmt.Errorf("parse hit count in %q: %w", line, err)
 		}
+		if stmts < 0 || count < 0 {
+			return nil, pkgCoverage{}, fmt.Errorf("negative count in coverage line %q", line)
+		}
 		key := blockKey{file: file, span: span}
 		prev := blocks[key]
 		if stmts > prev.stmts {

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -31,6 +30,7 @@ func TestWithProvideAndWithSetupAcrossGuardLoaderLayoutPageSSRAndStream(t *testi
 	var loaderSeen atomic.Value
 	var layoutSeen atomic.Value
 	var pageSeen atomic.Value
+	gate := newFlushGate()
 
 	mux := router.New()
 	mux.Layout(
@@ -59,10 +59,7 @@ func TestWithProvideAndWithSetupAcrossGuardLoaderLayoutPageSSRAndStream(t *testi
 						tag := rx.MustUse(ctx, tagKey)
 						pageSeen.Store(cfg.Env + ":" + tag)
 
-						slow := rx.NewResource(ctx, func(context.Context) (string, error) {
-							time.Sleep(15 * time.Millisecond)
-							return "ready", nil
-						})
+						slow := rx.NewResource(ctx, gatedFetch(gate, "ready", nil))
 
 						return h.Main(
 							h.P(h.T(data.Peek())),
@@ -107,6 +104,7 @@ func TestWithProvideAndWithSetupAcrossGuardLoaderLayoutPageSSRAndStream(t *testi
 	wantPair := "prod:" + wantTag
 
 	t.Run("buffered_ssr", func(t *testing.T) {
+		gate.release() // buffered SSR never flushes, so the fetch must not wait for it
 		req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
 		req.Header.Set("Accept-Language", "fr")
 		res, err := a.RenderToString(context.Background(), req)
@@ -147,7 +145,8 @@ func TestWithProvideAndWithSetupAcrossGuardLoaderLayoutPageSSRAndStream(t *testi
 		layoutSeen.Store("")
 		pageSeen.Store("")
 
-		rec := httptest.NewRecorder()
+		gate.reset()
+		rec := gate
 		req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
 		req.Header.Set("Accept-Language", "fr")
 		if err := a.RenderToStream(context.Background(), rec, req); err != nil {

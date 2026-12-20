@@ -13,25 +13,15 @@ import (
 
 // Registrar receives pagehide and beforeunload callback registrations from
 // context-injected lifecycle hook controllers (such as web/observers.LifecycleHooks).
+//
+// A Registrar is always carried by a context (WithRegistrar), so the hooks of
+// one App or test never leak into another: there is no process-wide default.
 type Registrar interface {
 	AddPageHide(ctx context.Context, fn func())
 	AddBeforeUnload(ctx context.Context, fn func() (prompt bool))
 }
 
 type registrarCtxKey struct{}
-
-var (
-	defaultMu        sync.RWMutex
-	defaultRegistrar Registrar
-)
-
-// SetDefaultRegistrar sets the process-default Registrar used on native targets
-// when ctx does not carry an explicit Registrar via WithRegistrar.
-func SetDefaultRegistrar(r Registrar) {
-	defaultMu.Lock()
-	defaultRegistrar = r
-	defaultMu.Unlock()
-}
 
 // WithRegistrar binds r to ctx so OnPageHide and OnBeforeUnload forward
 // registrations to r.
@@ -48,16 +38,6 @@ func explicitRegistrar(ctx context.Context) (Registrar, bool) {
 	}
 	r, ok := ctx.Value(registrarCtxKey{}).(Registrar)
 	return r, ok && r != nil
-}
-
-func registrarFromContext(ctx context.Context) Registrar {
-	if r, ok := explicitRegistrar(ctx); ok {
-		return r
-	}
-	defaultMu.RLock()
-	r := defaultRegistrar
-	defaultMu.RUnlock()
-	return r
 }
 
 func scopeClosed(ctx context.Context) bool {

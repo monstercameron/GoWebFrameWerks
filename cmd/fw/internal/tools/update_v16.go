@@ -163,19 +163,38 @@ var updateV16Advisories = []v16Advisory{
 type v16Pkg struct {
 	aliases map[string]bool
 	dot     bool
+	path    string       // import path of the package; empty when not tracked
+	ut      *updateTypes // resolves qualifiers when the file has type information
 }
 
 // member reports the package member that e names: pkg.Name through an import
-// alias, or a bare Name through a dot import. Locals shadowing the package
-// name (Obj != nil) are not package references.
+// alias, or a bare Name through a dot import. With type information the
+// qualifier must resolve to the package itself, so a package-level variable of
+// another file that shares the alias name is not taken for it. Without it,
+// locals shadowing the package name (Obj != nil) are not package references.
 func (p v16Pkg) member(e ast.Expr) (string, bool) {
 	switch x := e.(type) {
 	case *ast.SelectorExpr:
-		if id, ok := x.X.(*ast.Ident); ok && id.Obj == nil && p.aliases[id.Name] {
+		id, ok := x.X.(*ast.Ident)
+		if !ok || !p.aliases[id.Name] {
+			return "", false
+		}
+		if got, known := p.ut.qualifierPkg(id); known && p.path != "" {
+			return x.Sel.Name, got == p.path
+		}
+		if id.Obj == nil {
 			return x.Sel.Name, true
 		}
 	case *ast.Ident:
-		if p.dot && x.Obj == nil {
+		if !p.dot {
+			return "", false
+		}
+		if p.ut != nil && p.ut.info != nil && p.path != "" {
+			if obj := p.ut.info.Uses[x]; obj != nil {
+				return x.Name, obj.Pkg() != nil && obj.Pkg().Path() == p.path
+			}
+		}
+		if x.Obj == nil {
 			return x.Name, true
 		}
 	}
@@ -235,7 +254,7 @@ func applyUpdateV16Names(fset *token.FileSet, f *ast.File, relFile string, dryRu
 	}
 	for _, p := range paths {
 		aliases, dot := importIdents(f, p, false)
-		w.pkgs[p] = v16Pkg{aliases: aliases, dot: dot}
+		w.pkgs[p] = v16Pkg{aliases: aliases, dot: dot, path: p, ut: ut}
 	}
 	for _, imp := range f.Imports {
 		w.imports[strings.Trim(imp.Path.Value, `"`)] = true
@@ -467,7 +486,7 @@ func (w *v16Walker) methodCall(x *ast.CallExpr, fun ast.Expr) {
 	}
 	if inner, ok := x.Fun.(*ast.CallExpr); ok && len(inner.Args) == 0 && len(x.Args) == 1 && !x.Ellipsis.IsValid() {
 		// hist.CanUndo()(t) -> hist.CanUndo(t)
-		if sel, ok := inner.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "CanUndo" || sel.Sel.Name == "CanRedo") && !isImportedPkgSelector(sel.X, w.nonPkg) {
+		if sel, ok := inner.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "CanUndo" || sel.Sel.Name == "CanRedo") && !isImportedPkgSelector(sel.X, w.nonPkg) && w.untypedOrIn(sel, fwRxPkgPath) {
 			before := formatASTExpr(w.fset, x)
 			x.Fun = sel
 			w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))

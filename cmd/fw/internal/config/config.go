@@ -555,7 +555,7 @@ func ValidateRouteBudgetKey(route string) error {
 	if trimmed == "" {
 		return errors.New("route budget key cannot be empty")
 	}
-	if trimmed == "*" {
+	if route == "*" {
 		return nil
 	}
 	if strings.HasPrefix(trimmed, "-") {

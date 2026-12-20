@@ -350,7 +350,7 @@ func (w *v16Walker) chainedRead(x *ast.CallExpr, fun ast.Expr) bool {
 			w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))
 			return true
 		}
-		if len(inner.Args) == 0 && updateV16SignalWriters[name] && w.imports[fwA11yPkgPath] {
+		if len(inner.Args) == 0 && updateV16SignalWriters[name] && w.frameworkCall(isel, []string{fwA11yPkgPath}) {
 			before := formatASTExpr(w.fset, x)
 			isel.Sel.Name = name + "Signal"
 			w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))
@@ -413,6 +413,15 @@ func (w *v16Walker) routerCtx(e ast.Expr) (isCtx, known bool) {
 	return id.Name == "rc", false
 }
 
+// routerRecv decides whether the receiver of sel is a *router.Context. The type
+// checker answers when it can; otherwise routerCtx guesses from the file.
+func (w *v16Walker) routerRecv(sel *ast.SelectorExpr) (isCtx, known bool) {
+	if in, typed := w.receiverIn(sel, []string{fwRouterPkgPath}); typed {
+		return in, true
+	}
+	return w.routerCtx(sel.X)
+}
+
 func httpReceiverName(e ast.Expr) bool {
 	switch v16RecvName(e) {
 	case "r", "req", "request":
@@ -428,7 +437,7 @@ func (w *v16Walker) routerPeek(x *ast.CallExpr, sel *ast.SelectorExpr) bool {
 	if (name != "PathValue" && name != "Query") || len(x.Args) != 1 || !w.imports[fwRouterPkgPath] {
 		return false
 	}
-	isCtx, known := w.routerCtx(sel.X)
+	isCtx, known := w.routerRecv(sel)
 	switch {
 	case isCtx:
 		before := formatASTExpr(w.fset, x)

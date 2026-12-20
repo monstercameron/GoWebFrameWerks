@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.14.0 — Copies, Not Pointers (`2026-12-20`)
+
+- The incremental derived-list sort held three locks while calling the application's comparator. The regression test parks the filter mid-merge on a channel and writes to the source from another goroutine: before the fix the writer blocked on the source lock and the test hung, after it the write lands and the merge either applies cleanly or falls back to a rebuild. A second test removes a derived row while the merge is parked; with the invalidation check disabled it produced a zeroed row, which is how we know the check is doing work.
+- Review sent the file-drop work back once: the first version added `Event.Payload() any` to every event so a native test fixture could be read, an untyped escape hatch AGENTS.md rules out. The replacement is a typed `Event.Files()` that applications can use too, read natively through an internal interface on the event data, the same way `Data()` reads the dataset.
+- The cross-platform API parity test compares `go doc` output, comments included, so two differently worded doc comments for one method on native and Wasm failed the merged tree. Defining the method once in an untagged file with an unexported per-platform helper keeps one comment.
+- The type-aware `fw update` rules were measured before and after on the restaurant example: 25.7 s and 26.9 s warm, the type-check of the example itself dominating both.
+
+---
+
 ## v1.13.1 — A Test That Raced Itself (`2026-12-20`)
 
 - v1.13.0's CI failed on an rx test that no change had touched. `Submit` under `ActionQueue` starts the worker at once, so an item that panics can clear the queue before the next `Submit` call arrives, and items submitted after that are new work that should run. The test assumed all three submissions were queued first. A channel gate makes that true; the other `ActionQueue` tests were read for the same pattern and none had it.

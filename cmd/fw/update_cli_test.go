@@ -28,7 +28,7 @@ type store struct{}
 
 func (store) Insert(a, b int) {}
 
-func fill(s store) { s.Insert(1, 2) }
+func fill(l *rx.KeyedList[int, string], s store) { l.Insert(1.5, 2); s.Insert(1, 2) }
 `
 	tests := []struct {
 		name string

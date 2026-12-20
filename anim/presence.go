@@ -46,11 +46,19 @@ func (p Phase) String() string {
 type Keyframe = graphics.Keyframe
 
 // Transition configures enter and exit WAAPI keyframe animations.
+//
+// Duration and Easing time the enter animation, and the exit animation too
+// unless ExitDuration or ExitEasing is set. ExitDuration and ExitEasing time
+// the exit animation alone; a zero value falls back to Duration or Easing.
 type Transition struct {
 	Enter    []Keyframe
 	Exit     []Keyframe
 	Duration time.Duration
 	Easing   string
+	// ExitDuration, when positive, is the exit animation length.
+	ExitDuration time.Duration
+	// ExitEasing, when not empty, is the exit animation CSS easing.
+	ExitEasing string
 }
 
 type presenceState struct {
@@ -73,6 +81,20 @@ var presenceWrapperStyle = css.Style(
 // with inert and aria-hidden="true" during PhaseExiting, supports smooth
 // mid-exit reversal back to PhaseEntering without unmounting, and cleans up
 // WAAPI animations synchronously via rx.OnCleanup.
+//
+// The enter animation uses fill "none" and is cancelled when it finishes, so no
+// finished effect stays applied: later CSS, positioning and fixed descendants
+// are unaffected. The exit animation holds its end state (fill "forwards")
+// until the element is removed, and a reversal releases it once it is back at
+// the natural state.
+//
+// The Slide and Scale presets animate the individual CSS translate and scale
+// properties, which compose with the element's own transform instead of
+// replacing it. A popup placed with a11y.PositionOverlay(...).Style() (an inline
+// translate in transform) therefore keeps its placement, and follows coordinate
+// updates, during enter, exit and reversal. A custom Transition whose keyframes
+// set "transform" replaces the element's transform for the animation's
+// duration; use "translate", "scale" or "rotate" keyframes to compose.
 func Presence(when rx.Getter[bool], tr Transition, render func(ctx context.Context, phase rx.Read[Phase]) h.Node) h.Node {
 	if when == nil || render == nil {
 		return h.None()
@@ -200,15 +222,15 @@ func (st *presenceState) startEnter() {
 	if prev != nil {
 		prev.Cancel()
 	}
-	if reduced || len(st.tr.Enter) == 0 || st.tr.Duration <= 0 || el == nil {
+	if reduced || len(st.tr.Enter) == 0 || st.tr.enterTiming().duration <= 0 || el == nil {
 		st.phaseSig.Set(PhaseEntered)
 		return
 	}
 
 	anim := graphics.Animate(el, st.tr.Enter, graphics.AnimOptions{
-		Duration: st.tr.Duration,
-		Easing:   st.tr.Easing,
-		Fill:     "forwards",
+		Duration: st.tr.enterTiming().duration,
+		Easing:   st.tr.enterTiming().easing,
+		Fill:     "none",
 	})
 
 	st.mu.Lock()
@@ -228,6 +250,8 @@ func (st *presenceState) startEnter() {
 		}
 		st.mu.Unlock()
 		if match {
+			// Release the finished effect so nothing stays applied to the element.
+			anim.Cancel()
 			st.phaseSig.Set(PhaseEntered)
 		}
 	})
@@ -246,14 +270,14 @@ func (st *presenceState) startExit() bool {
 	if prev != nil {
 		prev.Cancel()
 	}
-	if reduced || len(st.tr.Exit) == 0 || st.tr.Duration <= 0 || el == nil {
+	if reduced || len(st.tr.Exit) == 0 || st.tr.exitTiming().duration <= 0 || el == nil {
 		return false
 	}
 
 	st.phaseSig.Set(PhaseExiting)
 	anim := graphics.Animate(el, st.tr.Exit, graphics.AnimOptions{
-		Duration: st.tr.Duration,
-		Easing:   st.tr.Easing,
+		Duration: st.tr.exitTiming().duration,
+		Easing:   st.tr.exitTiming().easing,
 		Fill:     "forwards",
 	})
 
@@ -304,6 +328,9 @@ func (st *presenceState) reverseToEnter() {
 		}
 		st.mu.Unlock()
 		if match {
+			// The reversed exit ends at its natural state; its forwards fill
+			// would otherwise stay applied, so release it.
+			anim.Cancel()
 			st.phaseSig.Set(PhaseEntered)
 		}
 	})

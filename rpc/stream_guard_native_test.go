@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -182,59 +183,64 @@ func TestStreamDeliveryCheckDeniesOneSession(t *testing.T) {
 }
 
 func TestStreamDeliveryRevokesFullQueue(t *testing.T) {
-	const buffer = 3
-	release := make(chan struct{})
-	entered := make(chan struct{}, 1)
-	g := newTestGuard(func(ctx context.Context, _ *Call) error {
-		select {
-		case entered <- struct{}{}:
-		default:
-		}
-		select {
-		case <-release:
-			return errors.New("revoked")
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}, time.Minute)
-	s, cancel := newGuardSession(t, context.Background(), buffer, g)
-	defer cancel()
-	rec := httptest.NewRecorder()
-	go s.writerLoop(rec, nil)
+	synctest.Test(t, func(t *testing.T) {
+		const buffer = 3
+		release := make(chan struct{})
+		entered := make(chan struct{}, 1)
+		g := newTestGuard(func(ctx context.Context, _ *Call) error {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+				return errors.New("revoked")
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}, time.Minute)
+		s, cancel := newGuardSession(t, context.Background(), buffer, g)
+		defer cancel()
+		rec := httptest.NewRecorder()
+		go s.writerLoop(rec, nil)
 
-	if err := s.enqueue([]byte("data: secret-0\n\n")); err != nil {
-		t.Fatalf("enqueue: %v", err)
-	}
-	<-entered // frame 0 is held by the check; the queue is now empty.
-	for i := 0; i < buffer; i++ {
-		if err := s.enqueue([]byte("data: secret-queued\n\n")); err != nil {
-			t.Fatalf("enqueue %d: %v", i, err)
+		if err := s.enqueue([]byte("data: secret-0\n\n")); err != nil {
+			t.Fatalf("enqueue: %v", err)
 		}
-	}
-	if got := len(s.queue); got != buffer {
-		t.Fatalf("queued frames = %d, want a full queue of %d", got, buffer)
-	}
-	blocked := make(chan error, 1)
-	go func() { blocked <- s.enqueue([]byte("data: secret-blocked\n\n")) }()
+		<-entered // frame 0 is held by the check; the queue is now empty.
+		for i := 0; i < buffer; i++ {
+			if err := s.enqueue([]byte("data: secret-queued\n\n")); err != nil {
+				t.Fatalf("enqueue %d: %v", i, err)
+			}
+		}
+		if got := len(s.queue); got != buffer {
+			t.Fatalf("queued frames = %d, want a full queue of %d", got, buffer)
+		}
+		blocked := make(chan error, 1)
+		go func() { blocked <- s.enqueue([]byte("data: secret-blocked\n\n")) }()
+		// Revoke only once the producer is parked on the full queue; revoking
+		// earlier lets it enqueue into the space the denial drain frees.
+		synctest.Wait()
 
-	close(release)
-	<-s.doneCh
-	if err := <-blocked; err == nil {
-		t.Fatalf("blocked producer got nil error after revocation")
-	}
-	if got := len(s.queue); got != 0 {
-		t.Fatalf("queued frames after revocation = %d, want 0 (credits released)", got)
-	}
-	body := rec.Body.String()
-	if strings.Contains(body, "secret") || !strings.Contains(body, `"code":"stream_denied"`) {
-		t.Fatalf("body = %q, want only the terminal denial", body)
-	}
-	if !errors.Is(s.closeErr(), ErrStreamDenied) {
-		t.Fatalf("closeErr = %v, want ErrStreamDenied", s.closeErr())
-	}
-	if err := s.enqueue([]byte("data: late\n\n")); err == nil {
-		t.Fatalf("enqueue after revocation succeeded")
-	}
+		close(release)
+		<-s.doneCh
+		if err := <-blocked; err == nil {
+			t.Fatalf("blocked producer got nil error after revocation")
+		}
+		if got := len(s.queue); got != 0 {
+			t.Fatalf("queued frames after revocation = %d, want 0 (credits released)", got)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, "secret") || !strings.Contains(body, `"code":"stream_denied"`) {
+			t.Fatalf("body = %q, want only the terminal denial", body)
+		}
+		if !errors.Is(s.closeErr(), ErrStreamDenied) {
+			t.Fatalf("closeErr = %v, want ErrStreamDenied", s.closeErr())
+		}
+		if err := s.enqueue([]byte("data: late\n\n")); err == nil {
+			t.Fatalf("enqueue after revocation succeeded")
+		}
+	})
 }
 
 func TestStreamDeliveryDeadline(t *testing.T) {

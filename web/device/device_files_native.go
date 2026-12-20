@@ -51,10 +51,21 @@ func filesFromRaw(raw any) []File {
 	}
 }
 
-// filesFromDropEvent returns nil on native builds: a native event carries no
-// browser payload, so there is no DataTransfer to read.
-func filesFromDropEvent(_ h.Event) []File {
-	return nil
+// filesFromDropEvent builds File values from ev.Files, which on native builds
+// reads the fixture a test harness attached; a native event otherwise carries
+// no browser DataTransfer.
+func filesFromDropEvent(ev h.Event) []File {
+	list := ev.Files()
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]File, len(list))
+	for i, ef := range list {
+		// Memory-backed event files never fail to read.
+		data, _ := ef.Bytes(context.Background())
+		out[i] = File{Name: ef.Name, Type: ef.Type, Size: ef.Size, LastModified: ef.LastModified, data: data}
+	}
+	return out
 }
 
 // DownloadBlob triggers a Strict-CSP-safe browser file download (or records a sanitized

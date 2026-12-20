@@ -111,6 +111,8 @@ const (
 	BuildIslands Code = "FW-BUILD-ISLANDS"
 	// BuildTinyGoScheduler reports: TinyGo -scheduler=none incompatible with async packages.
 	BuildTinyGoScheduler Code = "FW-BUILD-TINYGO-SCHEDULER"
+	// ExportCollision reports: fw export would overwrite a public file with a generated file of the same name.
+	ExportCollision Code = "FW-EXPORT-COLLISION"
 	// MCPAmbiguousTarget reports: Ambiguous Go AST edit target.
 	MCPAmbiguousTarget Code = "FW-MCP-AMBIGUOUS-TARGET"
 	// MCPASTVerify reports: Generated Go AST edit failed type verification.
@@ -231,6 +233,7 @@ var catalog = []Spec{
 	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true, "always-error"},
 	{BuildIslands, "build", "fw build --islands cannot resolve the project module path", "Run fw build --islands in a project whose go.mod has a module directive.", true, "always-error"},
 	{BuildTinyGoScheduler, "build", "TinyGo -scheduler=none incompatible with async packages", "Use -scheduler=asyncify or remove goroutine/RPC/Resource/parallel imports.", false, "always-error"},
+	{ExportCollision, "export", "fw export would overwrite a public file with a generated file of the same name", "Rename or remove the public file named in the error; the export owns that path.", true, "always-error"},
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},

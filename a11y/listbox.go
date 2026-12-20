@@ -38,9 +38,13 @@ type ListboxOptions struct {
 	Options      []ListboxOption
 	InitialValue string
 	Label        string
-	Orientation  Orientation
-	Loop         *bool // default true
-	OnChange     func(value string, idx int)
+	// LabelFn, when non-nil, supplies the listbox's accessible name reactively
+	// and takes precedence over Label, so a locale switch updates aria-label in
+	// place. A nil LabelFn falls back to Label.
+	LabelFn     func(*rx.Track) string
+	Orientation Orientation
+	Loop        *bool // default true
+	OnChange    func(value string, idx int)
 }
 
 // Listbox manages headless WAI-ARIA APG listbox state, roving tabindex,
@@ -49,6 +53,7 @@ type Listbox struct {
 	id           string
 	options      []ListboxOption
 	label        string
+	labelFn      func(*rx.Track) string
 	orientation  Orientation
 	loop         bool
 	selected     *rx.Signal[string]
@@ -73,6 +78,7 @@ func NewListbox(ctx context.Context, opts ListboxOptions) *Listbox {
 		id:          id,
 		options:     options,
 		label:       opts.Label,
+		labelFn:     opts.LabelFn,
 		orientation: opts.Orientation,
 		loop:        boolOrDefault(opts.Loop, true),
 		optionRefs:  refs,
@@ -319,7 +325,9 @@ func (lb *Listbox) listboxItems() []h.Item {
 		h.Role("listbox"),
 		h.Aria("orientation", lb.orientation.String()),
 	)
-	if lb.label != "" {
+	if lb.labelFn != nil {
+		items = append(items, h.BindAttr("aria-label", lb.labelFn))
+	} else if lb.label != "" {
 		items = append(items, h.Aria("label", lb.label))
 	}
 	items = append(items, h.OnKeyDown(func(e h.Event) {

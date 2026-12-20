@@ -29,6 +29,8 @@ type ComboboxOptions struct {
 	InitialValue string
 	// Filter controls which options match the current query.
 	// Defaults to a case-insensitive substring match on Label without regexp.
+	// When an option has a LabelFn, opt.Label holds its current text, so the
+	// filter matches what is displayed and re-runs when the locale changes.
 	Filter     func(opt ComboboxOption, query string) bool
 	PanelAttrs []h.Item
 	OnSelect   func(opt ComboboxOption)
@@ -104,6 +106,11 @@ func NewCombobox(ctx context.Context, opts ComboboxOptions) *Combobox {
 		q := c.query.Get(t)
 		out := make([]int, 0, len(c.options))
 		for i, opt := range c.options {
+			// Resolve LabelFn here so the filter sees the displayed text and the
+			// memo re-runs when the signals LabelFn reads change.
+			if opt.LabelFn != nil {
+				opt.Label = opt.LabelFn(t)
+			}
 			if c.filter(opt, q) {
 				out = append(out, i)
 			}

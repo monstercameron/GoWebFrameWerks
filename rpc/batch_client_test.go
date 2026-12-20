@@ -3,6 +3,7 @@
 package rpc_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rpc"
@@ -70,61 +72,75 @@ func TestBatchClientCoalescesFiveConcurrentCallsIntoOneHTTPRequest(t *testing.T)
 	}
 }
 
+// inProcessBatchPoster delivers batch POST bodies straight to a handler, with
+// no socket, so a test can run inside a synctest bubble and drive the batch
+// window with the fake clock.
+type inProcessBatchPoster struct {
+	handler http.Handler
+	calls   atomic.Int32
+}
+
+func (p *inProcessBatchPoster) Call(context.Context, string, rpc.ProcedureKind, rpc.Codec, any, any) error {
+	return errors.New("inProcessBatchPoster only carries batch posts")
+}
+
+func (p *inProcessBatchPoster) PostBatch(ctx context.Context, endpoint string, body []byte) ([]byte, error) {
+	p.calls.Add(1)
+	req := httptest.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	p.handler.ServeHTTP(rec, req)
+	return rec.Body.Bytes(), nil
+}
+
 func TestBatchTransportPerCallCancelDoesNotCancelSiblings(t *testing.T) {
-	reg := rpc.NewRegistry()
-	slow := rpc.Query[string, string](reg, "echo.slow")
-	rpc.Handle(reg, slow, func(_ context.Context, s string) (string, error) {
-		time.Sleep(15 * time.Millisecond)
-		return "ok:" + s, nil
+	synctest.Test(t, func(t *testing.T) {
+		reg := rpc.NewRegistry()
+		slow := rpc.Query[string, string](reg, "echo.slow")
+		rpc.Handle(reg, slow, func(_ context.Context, s string) (string, error) {
+			time.Sleep(15 * time.Millisecond)
+			return "ok:" + s, nil
+		})
+
+		poster := &inProcessBatchPoster{handler: rpc.BatchHandler(reg, rpc.BatchOptions{})}
+		bt := rpc.NewBatchTransport(poster, rpc.BatchClientOptions{
+			Endpoint:     "/_rpc/batch",
+			Window:       20 * time.Millisecond,
+			MaxBatchSize: 20,
+		})
+		baseCtx := rpc.WithTransport(context.Background(), bt.Call)
+
+		cancelCtx, cancel := context.WithCancel(baseCtx)
+		var wg sync.WaitGroup
+		var cancelledErr error
+		var okVal string
+		var okErr error
+
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, cancelledErr = slow.Call(cancelCtx, "first")
+		}()
+		go func() {
+			defer wg.Done()
+			okVal, okErr = slow.Call(baseCtx, "second")
+		}()
+
+		// Both callers are parked in the open batch window once the bubble is idle.
+		synctest.Wait()
+		cancel()
+		wg.Wait()
+
+		if !errors.Is(cancelledErr, context.Canceled) {
+			t.Fatalf("expected cancelled caller to get context.Canceled, got %v", cancelledErr)
+		}
+		if okErr != nil || okVal != "ok:second" {
+			t.Fatalf("expected sibling call to succeed with ok:second, got %q / %v", okVal, okErr)
+		}
+		if got := poster.calls.Load(); got != 1 {
+			t.Fatalf("expected 1 batch HTTP request, got %d", got)
+		}
 	})
-
-	var httpCalls atomic.Int32
-	batchHandler := rpc.BatchHandler(reg, rpc.BatchOptions{})
-	mux := http.NewServeMux()
-	mux.Handle("/_rpc/batch", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpCalls.Add(1)
-		batchHandler.ServeHTTP(w, r)
-	}))
-
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	bt := rpc.NewBatchTransport(nil, rpc.BatchClientOptions{
-		Endpoint:     "/_rpc/batch",
-		Window:       20 * time.Millisecond,
-		MaxBatchSize: 20,
-	})
-	baseCtx := rpc.WithTransport(rpc.WithBaseURL(context.Background(), srv.URL), bt.Call)
-
-	cancelCtx, cancel := context.WithCancel(baseCtx)
-	var wg sync.WaitGroup
-	var cancelledErr error
-	var okVal string
-	var okErr error
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, cancelledErr = slow.Call(cancelCtx, "first")
-	}()
-	go func() {
-		defer wg.Done()
-		okVal, okErr = slow.Call(baseCtx, "second")
-	}()
-
-	time.Sleep(5 * time.Millisecond)
-	cancel()
-	wg.Wait()
-
-	if !errors.Is(cancelledErr, context.Canceled) {
-		t.Fatalf("expected cancelled caller to get context.Canceled, got %v", cancelledErr)
-	}
-	if okErr != nil || okVal != "ok:second" {
-		t.Fatalf("expected sibling call to succeed with ok:second, got %q / %v", okVal, okErr)
-	}
-	if got := httpCalls.Load(); got != 1 {
-		t.Fatalf("expected 1 batch HTTP request, got %d", got)
-	}
 }
 
 func TestBatchTransportMaxBatchSizeFlushesImmediately(t *testing.T) {

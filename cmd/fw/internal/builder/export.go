@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
@@ -27,6 +28,10 @@ type ExportOptions struct {
 	// BasePath is the URL path the export is served under, such as "/repo/"
 	// for a GitHub Pages project site. Empty or "/" means the domain root.
 	BasePath string
+
+	// publicFiles lists the public files copied into the export, set by Export
+	// so host config files can carry per-file cache rules.
+	publicFiles []string
 }
 
 // ExportResult summarizes files written by `fw export`.
@@ -74,6 +79,23 @@ func Export(opts ExportOptions) (ExportResult, error) {
 	}
 	res.Files = append(res.Files, publicFiles...)
 	res.Warnings = append(res.Warnings, publicWarnings...)
+	opts.publicFiles = publicFiles
+	if exportTargetHasCacheRules(opts.Target) {
+		_, skipped := publicCacheRules(publicFiles)
+		for _, name := range skipped {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("public path %q has characters a host config cannot express safely: no cache rule was generated for it", name))
+		}
+	}
+
+	extraFiles, err := hostConfigFiles(opts)
+	if err != nil {
+		return res, err
+	}
+	collisionWarnings, err := resolveGeneratedCollisions(opts, publicFiles, extraFiles)
+	if err != nil {
+		return res, err
+	}
+	res.Warnings = append(res.Warnings, collisionWarnings...)
 
 	includeSidecars := opts.Target == "nginx" || opts.Target == "caddy" || opts.PrecompressedEdge
 
@@ -207,11 +229,13 @@ func Export(opts ExportOptions) (ExportResult, error) {
 	}
 	res.Files = append(res.Files, "index.html")
 
-	extraFiles, err := hostConfigFiles(opts)
-	if err != nil {
-		return res, err
+	extraNames := make([]string, 0, len(extraFiles))
+	for name := range extraFiles {
+		extraNames = append(extraNames, name)
 	}
-	for name, content := range extraFiles {
+	sort.Strings(extraNames)
+	for _, name := range extraNames {
+		content := extraFiles[name]
 		if err := writeRootFile(root, name, content); err != nil {
 			return res, err
 		}
@@ -459,6 +483,7 @@ func writeRootFile(root *os.Root, relPath string, data []byte) error {
 func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 	files := make(map[string][]byte)
 	coep := crossOriginIsolationCOEP(opts.Config.Security.CrossOriginIsolation)
+	rules, _ := publicCacheRules(opts.publicFiles)
 	switch opts.Target {
 	case "nginx":
 		// nginx replaces inherited add_header directives inside a location, so the
@@ -471,7 +496,7 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
   add_header Cache-Control "public, max-age=31536000, immutable";
   add_header Vary "Accept-Encoding";
 ` + iso + `}
-`)
+` + nginxCacheLocations(rules, iso))
 	case "caddy":
 		files["Caddyfile"] = []byte(`:8080 {
   root * .
@@ -481,7 +506,7 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
   @assets path /_fw/assets/*
   header @assets Cache-Control "public, max-age=31536000, immutable"
   header @assets Vary "Accept-Encoding"
-` + caddyIsolationLines(coep) + `}
+` + caddyIsolationLines(coep) + caddyCacheLines(rules) + `}
 `)
 	case "cloudflare", "netlify":
 		// Never emit Content-Encoding in _headers for raw .wasm.
@@ -492,7 +517,7 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 /_fw/assets/*.js
   Content-Type: application/javascript; charset=utf-8
   Cache-Control: public, max-age=31536000, immutable
-`)
+` + headersCacheBlocks(rules))
 		if opts.PrecompressedEdge {
 			files["functions/_middleware.js"] = []byte(`export async function onRequest(context) {
   const url = new URL(context.request.url);
@@ -521,13 +546,15 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
         { "key": "Content-Type", "value": "application/wasm" },
         { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
       ]
-    }
+    }` + vercelCacheEntries(rules) + `
   ]
 }
 `)
 	case "s3":
 		plan := map[string]any{
 			"cacheControlImmutable": "public, max-age=31536000, immutable",
+			"cacheControlPublic":    exportPublicCacheControl,
+			"cacheControlEntry":     exportEntryCacheControl,
 			"wasmContentType":       "application/wasm",
 			"apiOrigin":             opts.APIOrigin,
 		}

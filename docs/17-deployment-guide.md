@@ -188,6 +188,22 @@ app.example.com {
 }
 ```
 
+#### Public files, cache rules and host config
+
+`fw export` copies the public folder (`app.publicDir`) to the export root. The generated host config for nginx, caddy, cloudflare, netlify and vercel also carries cache rules, and the s3 `upload-plan.json` records the same values:
+
+| Content | `Cache-Control` |
+| --- | --- |
+| Fingerprinted framework assets under `/_fw/assets/` | `public, max-age=31536000, immutable` |
+| Public files (root files one by one, each top-level folder as one rule) | `public, max-age=3600, must-revalidate` |
+| `/` and `/index.html` | `no-cache` |
+
+A public path with characters outside `A-Z a-z 0-9 . _ -` gets no rule, and the export warns about it.
+
+A host config file in the public folder (`_headers`, `vercel.json`, `nginx.conf`, `Caddyfile`) is yours: it wins, fw does not merge into it, skips the file it would have generated for that target and prints a warning. Copy the asset, isolation and cache rules you need into your file. `_redirects` and other files fw never generates are copied as they are.
+
+Any other generated file (`404.html`, `upload-plan.json`, `functions/_middleware.js`) that shares a path with a public file fails the export with `FW-EXPORT-COLLISION`, naming both paths. Rename or remove the public file.
+
 #### GitHub Pages
 
 Run `fw export --target github-pages --out docs` (or deploy to `gh-pages`). GitHub Pages automatically serves `.wasm` as `application/wasm` and Brotli/Gzip transparently, and `fw export` generates a `404.html` redirect (or pair with `router.WithHashMode()` for deep links). Because GitHub Pages cannot emit custom `COOP`/`COEP` response headers, `parallel.Pool` + `parallel.Bytes` run normally in Web Workers while `parallel.SharedRing` returns `FW-PARALLEL-COI-REQUIRED` cleanly.

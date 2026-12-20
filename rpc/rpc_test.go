@@ -1045,52 +1045,58 @@ func TestAdditionalCoverageEdgeCases(t *testing.T) {
 	})
 
 	t.Run("Resource SWR initial refreshing and Retry non-retryable", func(t *testing.T) {
-		reg := NewRegistry()
-		q := Query[string, string](reg, "swr.res", WithSWR(5*time.Millisecond, time.Minute))
-		noRetryQ := Query[string, string](reg, "noretry.q", WithRetry(3, time.Millisecond))
+		// The fake clock ages the cache entry past its stale time without a real sleep.
+		synctest.Test(t, func(t *testing.T) {
+			reg := NewRegistry()
+			q := Query[string, string](reg, "swr.res", WithSWR(5*time.Millisecond, time.Minute))
+			noRetryQ := Query[string, string](reg, "noretry.q", WithRetry(3, time.Millisecond))
 
-		ctx, root := rx.NewRootContext(context.Background())
-		defer root.Dispose()
-		ctx = WithQueryCache(ctx)
+			ctx, root := rx.NewRootContext(context.Background())
+			defer root.Dispose()
+			ctx = WithQueryCache(ctx)
 
-		var calls atomic.Int32
-		ctx = WithTransport(ctx, func(_ context.Context, name string, _ ProcedureKind, _ Codec, _ any, outPtr any) error {
-			if name == "noretry.q" {
-				calls.Add(1)
-				return Error(http.StatusBadRequest, "bad", "no retry")
+			var calls atomic.Int32
+			ctx = WithTransport(ctx, func(_ context.Context, name string, _ ProcedureKind, _ Codec, _ any, outPtr any) error {
+				if name == "noretry.q" {
+					calls.Add(1)
+					return Error(http.StatusBadRequest, "bad", "no retry")
+				}
+				n := calls.Add(1)
+				*outPtr.(*string) = "v" + string(rune('0'+n))
+				return nil
+			})
+
+			_, err := noRetryQ.Call(ctx, "x")
+			if err == nil || calls.Load() != 1 {
+				t.Fatalf("expected 1 attempt on 400, got calls=%d err=%v", calls.Load(), err)
 			}
-			n := calls.Add(1)
-			*outPtr.(*string) = "v" + string(rune('0'+n))
-			return nil
+
+			calls.Store(0)
+			_, _ = q.Call(ctx, "k")
+			time.Sleep(10 * time.Millisecond) // now stale-while-revalidate
+
+			res := q.Resource(ctx, func(_ *rx.Track) string { return "k" })
+			if st := res.State(rx.Untracked()); st != rx.ResourceRefreshing && st != rx.ResourceReady {
+				t.Fatalf("expected ResourceRefreshing or ResourceReady, got %v", st)
+			}
 		})
-
-		_, err := noRetryQ.Call(ctx, "x")
-		if err == nil || calls.Load() != 1 {
-			t.Fatalf("expected 1 attempt on 400, got calls=%d err=%v", calls.Load(), err)
-		}
-
-		calls.Store(0)
-		_, _ = q.Call(ctx, "k")
-		time.Sleep(10 * time.Millisecond) // now stale-while-revalidate
-
-		res := q.Resource(ctx, func(_ *rx.Track) string { return "k" })
-		if st := res.State(rx.Untracked()); st != rx.ResourceRefreshing && st != rx.ResourceReady {
-			t.Fatalf("expected ResourceRefreshing or ResourceReady, got %v", st)
-		}
 	})
 
 	t.Run("IdempotencyStore TTL expiry and MultipartFile Blob", func(t *testing.T) {
-		store := NewMemoryIdempotencyStore()
-		_ = store.Set(context.Background(), "k", "v", nil, 5*time.Millisecond)
-		time.Sleep(10 * time.Millisecond)
-		if _, _, ok := store.Get(context.Background(), "k"); ok {
-			t.Fatal("expected expired idempotency entry")
-		}
+		// The fake clock expires the entry without a real sleep.
+		synctest.Test(t, func(t *testing.T) {
+			store := NewMemoryIdempotencyStore()
+			_ = store.Set(context.Background(), "k", "v", nil, 5*time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
+			if _, _, ok := store.Get(context.Background(), "k"); ok {
+				t.Fatal("expected expired idempotency entry")
+			}
 
-		mf := MultipartFile{Field: "f", Blob: "direct-blob"}
-		if b, ok := mf.JSBlob(); !ok || b != "direct-blob" {
-			t.Fatalf("JSBlob got (%v, %v)", b, ok)
-		}
+			mf := MultipartFile{Field: "f", Blob: "direct-blob"}
+			if b, ok := mf.JSBlob(); !ok || b != "direct-blob" {
+				t.Fatalf("JSBlob got (%v, %v)", b, ok)
+			}
+		})
 	})
 
 	t.Run("Idempotency 4xx StatusError, decodeNativeHTTPError, and LastEventID", func(t *testing.T) {

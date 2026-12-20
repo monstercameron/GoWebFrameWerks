@@ -365,7 +365,9 @@ type QueryDef[In, Out any] struct {
 	m *procMeta
 }
 
-func (q *QueryDef[In, Out]) procedure()      {}
+func (q *QueryDef[In, Out]) procedure() {}
+
+// Name returns the query procedure name.
 func (q *QueryDef[In, Out]) Name() string    { return q.m.name }
 func (q *QueryDef[In, Out]) meta() *procMeta { return q.m }
 
@@ -386,7 +388,9 @@ type ActionDef[In, Out any] struct {
 	m *procMeta
 }
 
-func (a *ActionDef[In, Out]) procedure()      {}
+func (a *ActionDef[In, Out]) procedure() {}
+
+// Name returns the action procedure name.
 func (a *ActionDef[In, Out]) Name() string    { return a.m.name }
 func (a *ActionDef[In, Out]) meta() *procMeta { return a.m }
 

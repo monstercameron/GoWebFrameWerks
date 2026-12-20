@@ -259,14 +259,18 @@ func TestEqualsFieldSchemaAndForm(t *testing.T) {
 
 func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, desc string) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
+	// The condition is driven by real debounce timers inside the validator, so
+	// poll on a ticker with a deadline.
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(timeout)
+	for !cond() {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", desc)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", desc)
 }
 
 func TestAsyncValidatorDebounceAndStaleCancellation(t *testing.T) {
