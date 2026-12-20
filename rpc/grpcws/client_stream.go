@@ -22,6 +22,7 @@ type clientStream struct {
 	trailers    Metadata
 	termErr     error
 	ctxErr      error
+	trailersIn  bool // the server ended the stream with a trailers frame
 
 	notifyCh  chan struct{}
 	finished  atomic.Bool
@@ -53,6 +54,7 @@ func (s *clientStream) finishRemote(tp TrailersPayload) {
 	s.stopWatch = nil
 	if !s.remoteDone {
 		s.remoteDone = true
+		s.trailersIn = true
 		s.trailers = tp.Trailers
 		if tp.Code != OK {
 			if rr = reloadRequiredFrom(tp, s.client.buildVersion()); rr != nil {
@@ -215,6 +217,32 @@ func (s *clientStream) halfClose() error {
 		StreamID: s.id,
 		Type:     FrameHalfClose,
 	})
+}
+
+// sendRequest sends the single request message and half-closes the stream.
+// A server may answer, and even finish, before it has read the request. The
+// messages and status it sent are already queued and Recv delivers them in
+// order, so a stream the server ended with trailers is not a send failure.
+// Failing here would surface the terminal status ahead of queued messages.
+func (s *clientStream) sendRequest(msg []byte) error {
+	if err := s.sendRaw(msg); err != nil {
+		if s.endedByServer() {
+			return nil
+		}
+		return err
+	}
+	if err := s.halfClose(); err != nil && !s.endedByServer() {
+		return err
+	}
+	return nil
+}
+
+// endedByServer reports whether the server finished the stream with trailers
+// and the caller has not closed it.
+func (s *clientStream) endedByServer() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.trailersIn && !s.localClosed && s.ctxErr == nil
 }
 
 func (s *clientStream) recvRaw() ([]byte, error) {

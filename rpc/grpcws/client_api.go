@@ -29,11 +29,7 @@ func Unary[Req, Resp any](
 	if err != nil {
 		return zero, err
 	}
-	if err := cs.sendRaw(rawReq); err != nil {
-		_ = cs.closeLocal()
-		return zero, err
-	}
-	if err := cs.halfClose(); err != nil {
+	if err := cs.sendRequest(rawReq); err != nil {
 		_ = cs.closeLocal()
 		return zero, err
 	}
@@ -88,11 +84,7 @@ func OpenServerStream[Req, Resp any](
 	if err != nil {
 		return nil, err
 	}
-	if err := cs.sendRaw(rawReq); err != nil {
-		_ = cs.closeLocal()
-		return nil, err
-	}
-	if err := cs.halfClose(); err != nil {
+	if err := cs.sendRequest(rawReq); err != nil {
 		_ = cs.closeLocal()
 		return nil, err
 	}

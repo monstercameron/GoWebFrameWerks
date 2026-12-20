@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.14.0",
+  "currentVersion": "1.14.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -3998,6 +3998,16 @@
       "version": "1.14.0",
       "date": "2026-12-20",
       "summary": "effect replay on mounted elements, separate exit timing, a per-list FLIP movement switch and presets that keep an overlay's placement in anim, menubars that skip disabled triggers and take stable IDs, typed files on drop, paste and file input events with limits and test fixtures, locale-aware menubar and listbox names, an out-of-date CLI warning, export cache rules and collision checks, type-aware fw update rules, and a derived-list sort that runs no callback under a lock",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.14.1",
+      "date": "2026-12-20",
+      "summary": "a gRPC client that keeps the messages of a server that replies before the request is sent, and a js/wasm vet fix for scripts/ci",
       "added": [],
       "deprecated": [],
       "renamed": [],

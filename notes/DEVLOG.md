@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.14.1 — The Reply That Came First (`2026-12-20`)
+
+- A gRPC proxy test failed once on Linux CI with `-race` and never in 300 local runs. The proxy writes frames in order from one goroutine, so it was not the proxy: the client sent its request only after opening the stream, and when the whole reply, data and trailers, had already arrived, that send returned the terminal status and the open failed with the data still queued. A test that waits for the trailers before sending reproduces it every time.
+- v1.14.0 tagged with CI red on js/wasm vet. The local gate printed the vet error, but the log was being watched for FAIL and panic, and a vet error line has neither word. The gate now marks any vet output as a failure.
+
+---
+
 ## v1.14.0 — Copies, Not Pointers (`2026-12-20`)
 
 - The incremental derived-list sort held three locks while calling the application's comparator. The regression test parks the filter mid-merge on a channel and writes to the source from another goroutine: before the fix the writer blocked on the source lock and the test hung, after it the write lands and the merge either applies cleanly or falls back to a rebuild. A second test removes a derived row while the merge is parked; with the invalidation check disabled it produced a zeroed row, which is how we know the check is doing work.

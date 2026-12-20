@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.14.1] - 2026-12-20
+
+### Fixed
+
+- `rpc/grpcws`: when a server answered and ended a call before the client had sent its request and half-close (an upstream that replies without reading the body), the client's late send returned the server's terminal status, so `OpenServerStream` failed and the messages already received were lost, and `Unary` reported `Canceled` instead of the response. The request send is now a no-op once the server has ended the stream, and messages and the final status come out of `Recv` in order. Transport failures, a local close and context errors still fail the call.
+- `scripts/ci`: the coverage profile test added in v1.14.0 is now native-only, as the code it tests is, so `GOOS=js GOARCH=wasm go vet ./...` passes again.
+
 ## [1.14.0] - 2026-12-20
 
 ### Added
