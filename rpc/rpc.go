@@ -788,19 +788,40 @@ func (a *ActionDef[In, Out]) Bind(ctx context.Context, opts ...rx.ActionOption) 
 // Last-Event-ID header, so the procedure should resume from LastEventID rather
 // than replay from the start.
 func (s *StreamDef[In, Out]) Subscribe(ctx context.Context, in In, onMsg func(Out), onErr func(error)) (cancel func()) {
+	return s.SubscribeWith(ctx, in, onMsg, onErr)
+}
+
+// SubscribeWith is Subscribe with options. With OnDone the subscription
+// reports exactly one StreamResult (completed, failed, truncated, canceled or
+// deadline exceeded) after its last callback; SingleAttempt stops native
+// reconnects for work that cannot resume.
+func (s *StreamDef[In, Out]) SubscribeWith(ctx context.Context, in In, onMsg func(Out), onErr func(error), opts ...SubscribeOption) (cancel func()) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	var cfg subscribeConfig
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
 	subCtx, subCancel := context.WithCancel(ctx)
+	st := &streamState{single: cfg.single, onDone: cfg.onDone, cancel: subCancel}
 	rawIn, err := s.m.codec.Marshal(in)
 	if err != nil {
+		berr := errcode.New(errcode.RPCBadRequest, "failed to encode stream input", err)
 		if onErr != nil {
-			onErr(errcode.New(errcode.RPCBadRequest, "failed to encode stream input", err))
+			onErr(berr)
 		}
+		st.finish(subCtx, StreamFailed, berr)
 		subCancel()
 		return subCancel
 	}
-	subscribeTransport(subCtx, s.m, rawIn, func(raw []byte) {
+	context.AfterFunc(subCtx, func() { st.finish(subCtx, StreamCanceled, subCtx.Err()) })
+	subscribeTransport(subCtx, s.m, rawIn, st, func(raw []byte) {
+		if st.finished() {
+			return
+		}
 		var out Out
 		if err := s.m.codec.Unmarshal(raw, &out); err != nil {
 			if onErr != nil {
@@ -811,7 +832,11 @@ func (s *StreamDef[In, Out]) Subscribe(ctx context.Context, in In, onMsg func(Ou
 		if onMsg != nil {
 			onMsg(out)
 		}
-	}, onErr)
+	}, func(err error) {
+		if onErr != nil && !st.finished() {
+			onErr(err)
+		}
+	})
 	return subCancel
 }
 

@@ -91,6 +91,35 @@ type Read[T any] interface {
 	Peek() T
 }
 
+// Row is a concrete read-only wrapper around a reactive getter.
+type Row[T any] struct {
+	source Getter[T]
+}
+
+// RowOf returns a concrete row wrapper for src. Pass a read value's Get method
+// to preserve tracking. A nil getter reads as the zero value.
+func RowOf[T any](src Getter[T]) *Row[T] {
+	return &Row[T]{source: src}
+}
+
+// Get reads r and subscribes t when the source is reactive.
+func (r *Row[T]) Get(t *Track) T {
+	if r == nil || r.source == nil {
+		var zero T
+		return zero
+	}
+	return r.source(t)
+}
+
+// Peek reads r without subscribing.
+func (r *Row[T]) Peek() T {
+	if r == nil || r.source == nil {
+		var zero T
+		return zero
+	}
+	return r.source(Untracked())
+}
+
 // Codec is the minimal zero-reflection serialization interface shared across rx, rpc, and parallel.
 type Codec interface {
 	Marshal(v any) ([]byte, error)

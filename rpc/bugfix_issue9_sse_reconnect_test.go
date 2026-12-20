@@ -35,7 +35,7 @@ func TestBugfixIssue9SSEReconnectWithLastEventID(t *testing.T) {
 	t.Cleanup(cancel)
 	msgs := make(chan string, 4)
 	m := &procMeta{name: "bugfix.sse.reconnect", kind: KindStream, codec: defaultCodec}
-	subscribeTransport(ctx, m, []byte("null"), func(raw []byte) { msgs <- string(raw) }, func(err error) {
+	subscribeTransport(ctx, m, []byte("null"), nil, func(raw []byte) { msgs <- string(raw) }, func(err error) {
 		t.Errorf("unexpected stream error: %v", err)
 	})
 

@@ -150,6 +150,12 @@ func TestRevertIntroducedErrors(t *testing.T) {
 			after:    "package main\n\nfunc f() int { return missing + 0 }\n",
 			reverted: false,
 		},
+		{
+			name:     "migration reducing total errors is kept",
+			before:   "package main\n\nfunc f() int { return missing + 1 }\nfunc g() { gone(); vanished() }\n",
+			after:    "package main\n\nfunc f() int { return missing + 1 }\nfunc g() { newName() }\n",
+			reverted: false,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

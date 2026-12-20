@@ -431,10 +431,17 @@ func callTransport(ctx context.Context, m *procMeta, rawIn []byte, outPtr any) e
 	return nil
 }
 
-func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg func([]byte), onErr func(error)) {
+func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *streamState, onRawMsg func([]byte), onErr func(error)) {
 	interceptors := clientFromCtx(ctx).clientInterceptors()
 
 	go func() {
+		// fail reports a failure that ends the subscription.
+		fail := func(err error) {
+			if ctx.Err() == nil && onErr != nil {
+				onErr(err)
+			}
+			st.finish(ctx, StreamFailed, err)
+		}
 		ac := js.Global().Get("AbortController").New()
 		stop := context.AfterFunc(ctx, func() {
 			ac.Call("abort")
@@ -462,9 +469,7 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 			var err error
 			resp, err = awaitPromise(ctx, js.Global().Call("fetch", "/_fw/rpc/"+m.name, opts))
 			if err != nil {
-				if ctx.Err() == nil && onErr != nil {
-					onErr(err)
-				}
+				fail(err)
 				return
 			}
 
@@ -528,15 +533,11 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 			}
 			cresp, err := runClientInterceptors(ctx, interceptors, creq, invoke)
 			if err != nil {
-				if ctx.Err() == nil && onErr != nil {
-					onErr(err)
-				}
+				fail(err)
 				return
 			}
 			if cresp == nil {
-				if ctx.Err() == nil && onErr != nil {
-					onErr(errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil))
-				}
+				fail(errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil))
 				return
 			}
 			resp = lastResp
@@ -555,9 +556,7 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 			if len(body) == 0 && !resp.IsUndefined() && !resp.IsNull() {
 				body, _ = readResponseBytes(ctx, resp)
 			}
-			if ctx.Err() == nil && onErr != nil {
-				onErr(decodeHTTPError(tr.StatusCode, body))
-			}
+			fail(decodeHTTPError(tr.StatusCode, body))
 			return
 		}
 		if resp.IsUndefined() || resp.IsNull() {
@@ -578,10 +577,13 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 						onRawMsg([]byte(payload))
 					}
 				case "error":
+					rerr := decodeHTTPError(500, []byte(payload))
+					st.setRemote(rerr)
 					if onErr != nil {
-						onErr(decodeHTTPError(500, []byte(payload)))
+						onErr(rerr)
 					}
 				case "end":
+					st.finish(ctx, StreamCompleted, nil)
 					return true
 				}
 				return false
@@ -604,14 +606,13 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 				}
 			}
 			flush()
+			st.truncated(ctx, nil)
 			return
 		}
 
 		bodyStream := resp.Get("body")
 		if bodyStream.IsUndefined() || bodyStream.IsNull() {
-			if ctx.Err() == nil && onErr != nil {
-				onErr(errcode.New(errcode.RPCInternal, "stream response body missing", nil))
-			}
+			fail(errcode.New(errcode.RPCInternal, "stream response body missing", nil))
 			return
 		}
 
@@ -639,10 +640,13 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 					onRawMsg([]byte(payload))
 				}
 			case "error":
+				rerr := decodeHTTPError(500, []byte(payload))
+				st.setRemote(rerr)
 				if onErr != nil {
-					onErr(decodeHTTPError(500, []byte(payload)))
+					onErr(rerr)
 				}
 			case "end":
+				st.finish(ctx, StreamCompleted, nil)
 				return true
 			}
 			return false
@@ -654,10 +658,18 @@ func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg
 				if ctx.Err() == nil && onErr != nil {
 					onErr(err)
 				}
+				st.truncated(ctx, err)
 				return
 			}
 			if chunkObj.Get("done").Bool() {
-				flushFrame()
+				if flushFrame() {
+					return
+				}
+				// The body ended before the end event: an unexpected EOF.
+				if rerr := st.remoteErr(); rerr == nil && ctx.Err() == nil && onErr != nil {
+					onErr(errcode.New(errcode.RPCInternal, "rpc stream closed before the end event", nil))
+				}
+				st.truncated(ctx, nil)
 				return
 			}
 			u8 := chunkObj.Get("value")

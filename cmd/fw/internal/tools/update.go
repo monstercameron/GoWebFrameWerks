@@ -279,16 +279,10 @@ func revertIntroducedErrors(srcs []*updateSource, before updateCheck, tags []str
 			c.src = s.out
 			if err := parseUpdateSource(fset, c, c.src); err != nil {
 				// The rewrite produced Go that does not parse: revert it.
+				s.hints = append(s.hints, revertHints(s.rel, s.edits, []string{fmt.Sprintf("the result does not parse: %v", err)})...)
 				s.reverted = true
 				s.changed = false
 				s.edits = nil
-				s.hints = append(s.hints, UpdateHint{
-					File:    s.rel,
-					Line:    1,
-					Rule:    updateTypeCheckRule,
-					Symbol:  "rewrite",
-					Message: fmt.Sprintf("fw update reverted its rewrite of this file because the result does not parse: %v", err),
-				})
 				c.src = s.src
 				c.changed = false
 			}
@@ -302,7 +296,7 @@ func revertIntroducedErrors(srcs []*updateSource, before updateCheck, tags []str
 	}
 	after := checkUpdateSources(fset, candidates, tags)
 
-	for _, s := range srcs {
+	for i, s := range srcs {
 		if !s.changed {
 			continue
 		}
@@ -310,30 +304,98 @@ func revertIntroducedErrors(srcs []*updateSource, before updateCheck, tags []str
 			ut.markUntyped(s.rel)
 			continue
 		}
-		var introduced []string
-		for msg, n := range after.errors[s.rel] {
-			if n > before.errors[s.rel][msg] && !isMissingFrameworkImport(msg) {
-				introduced = append(introduced, msg)
-			}
-		}
-		if len(introduced) == 0 {
+		beforeCount := updateErrorCount(before.errors[s.rel])
+		afterCount := updateErrorCount(after.errors[s.rel])
+		if afterCount <= beforeCount && len(newErrorMessages(before.errors[s.rel], after.errors[s.rel])) == 0 {
 			continue
 		}
-		sort.Strings(introduced)
+		// The file has an error it did not have before, or its total rose. Keep
+		// the part of the rewrite that does not add errors, and drop only the
+		// hunks that do.
+		if keepSafeHunks(srcs, candidates, i, after, beforeCount, tags) {
+			continue
+		}
+		msgs := introducedMessages(before.errors[s.rel], after.errors[s.rel])
+		s.hints = append(s.hints, revertHints(s.rel, s.edits, msgs)...)
 		s.reverted = true
 		s.changed = false
 		s.edits = nil
-		for _, msg := range introduced {
-			s.hints = append(s.hints, UpdateHint{
-				File:    s.rel,
-				Line:    1,
-				Rule:    updateTypeCheckRule,
-				Symbol:  "rewrite",
-				Message: fmt.Sprintf("fw update reverted its rewrite of this file because it introduced a compile error: %s", msg),
-			})
-		}
 	}
 	return nil
+}
+
+// newErrorMessages lists the messages that are more frequent in after than in
+// before, without the missing-framework-import errors the codemods cause.
+func newErrorMessages(before, after map[string]int) []string {
+	var out []string
+	for msg, n := range after {
+		if n > before[msg] && !isMissingFrameworkImport(msg) {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
+// introducedMessages lists the error messages of after that are more frequent
+// than in before, without the missing-framework-import errors the codemods
+// are expected to cause. When every message already existed (the total rose
+// through a different wording), all messages of after are listed.
+func introducedMessages(before, after map[string]int) []string {
+	var out, all []string
+	for msg, n := range after {
+		if n <= 0 || isMissingFrameworkImport(msg) {
+			continue
+		}
+		all = append(all, msg)
+		if n > before[msg] {
+			out = append(out, msg)
+		}
+	}
+	if len(out) == 0 {
+		out = all
+	}
+	sort.Strings(out)
+	return out
+}
+
+// revertHints builds one FW-UPDATE-TYPECHECK hint per reverted edit, each
+// carrying the edit's line and the errors the rewrite would have added.
+func revertHints(rel string, edits []UpdateEdit, msgs []string) []UpdateHint {
+	lines := make([]int, 0, len(edits))
+	seen := make(map[int]bool, len(edits))
+	for _, e := range edits {
+		if e.Line > 0 && !seen[e.Line] {
+			seen[e.Line] = true
+			lines = append(lines, e.Line)
+		}
+	}
+	if len(lines) == 0 {
+		lines = append(lines, 1)
+	}
+	sort.Ints(lines)
+	detail := strings.Join(msgs, "; ")
+	if detail == "" {
+		detail = "the total error count of the file rose"
+	}
+	out := make([]UpdateHint, 0, len(lines))
+	for _, line := range lines {
+		out = append(out, UpdateHint{
+			File:    rel,
+			Line:    line,
+			Rule:    updateTypeCheckRule,
+			Symbol:  "rewrite",
+			Message: fmt.Sprintf("fw update reverted its rewrite at line %d of this file because it introduced a compile error: %s", line, detail),
+		})
+	}
+	return out
+}
+
+func updateErrorCount(errors map[string]int) int {
+	total := 0
+	for _, count := range errors {
+		total += count
+	}
+	return total
 }
 
 func upgradeGoModContent(raw []byte, toVersion string, dryRun bool) (fromVersion string, updated []byte, edits []UpdateEdit, changed bool) {

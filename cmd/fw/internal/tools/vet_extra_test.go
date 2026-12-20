@@ -310,8 +310,21 @@ func Read(c *Store) any {
 `
 		fset, f := parseVetSnippet(t, "cache/store.go", src)
 		diags := checkGetNilMisuse(fset, f, "cache/store.go")
-		if len(diags) != 0 {
-			t.Fatalf("expected 0 FW-VET-GET-NIL diagnostics in non-rx file, got %d: %+v", len(diags), diags)
+		if len(diags) != 1 || diags[0].Severity != "warning" {
+			t.Fatalf("got %+v, want one name-match warning", diags)
+		}
+	})
+
+	t.Run("non_rx_file_name_match_warns", func(t *testing.T) {
+		src := `package ui
+type view struct{}
+func (v *view) At(track any, i int) any { return nil }
+func Read(v *view) { _ = v.At(nil, 0) }
+`
+		fset, f := parseVetSnippet(t, "ui/view.go", src)
+		diags := checkGetNilMisuse(fset, f, "ui/view.go")
+		if len(diags) != 1 || diags[0].Severity != "warning" {
+			t.Fatalf("got %+v, want one name-match warning", diags)
 		}
 	})
 

@@ -1,0 +1,164 @@
+package rpc
+
+import (
+	"context"
+	"sync"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+)
+
+// StreamOutcome says how one subscription ended.
+type StreamOutcome uint8
+
+const (
+	// StreamCompleted means the server sent its end event and no error event.
+	StreamCompleted StreamOutcome = iota + 1
+	// StreamFailed means the server reported an error, either as an error event
+	// or as a failed response or request.
+	StreamFailed
+	// StreamTruncated means the body ended or broke before the end event (an
+	// unexpected EOF), or native reconnects were exhausted.
+	StreamTruncated
+	// StreamCanceled means the subscription's context was canceled.
+	StreamCanceled
+	// StreamDeadlineExceeded means the subscription's context deadline passed.
+	StreamDeadlineExceeded
+)
+
+// String returns the lower-case outcome name.
+func (o StreamOutcome) String() string {
+	switch o {
+	case StreamCompleted:
+		return "completed"
+	case StreamFailed:
+		return "failed"
+	case StreamTruncated:
+		return "truncated"
+	case StreamCanceled:
+		return "canceled"
+	case StreamDeadlineExceeded:
+		return "deadline-exceeded"
+	}
+	return "unknown"
+}
+
+// StreamResult is the single terminal outcome of one subscription. Err is nil
+// for StreamCompleted and carries the cause otherwise.
+type StreamResult struct {
+	Outcome StreamOutcome
+	Err     error
+}
+
+// SubscribeOption configures StreamDef.SubscribeWith.
+type SubscribeOption func(*subscribeConfig)
+
+type subscribeConfig struct {
+	single bool
+	onDone func(StreamResult)
+}
+
+// SingleAttempt makes the subscription open exactly one connection. A
+// connection that drops before the end event finishes the subscription as
+// StreamTruncated instead of reconnecting with Last-Event-ID, which suits work
+// that cannot resume. js/wasm never reconnects, so the option changes nothing
+// there.
+func SingleAttempt() SubscribeOption {
+	return func(c *subscribeConfig) { c.single = true }
+}
+
+// OnDone registers fn to receive the subscription's one StreamResult. It runs
+// exactly once, after the last onMsg and onErr callback, and no callback runs
+// after it. fn runs on the goroutine that finished the stream and must not
+// block.
+func OnDone(fn func(StreamResult)) SubscribeOption {
+	return func(c *subscribeConfig) { c.onDone = fn }
+}
+
+// streamState is the per-subscription terminal bookkeeping shared by the
+// native and js/wasm transports. A nil *streamState is valid and inert, so
+// transport code and tests that bypass StreamDef.SubscribeWith need no checks.
+type streamState struct {
+	single bool
+	once   sync.Once
+	onDone func(StreamResult)
+	cancel context.CancelFunc
+	// mu guards done so callbacks can be dropped after the terminal outcome.
+	mu     sync.Mutex
+	done   bool
+	remote error
+}
+
+func (st *streamState) singleAttempt() bool { return st != nil && st.single }
+
+// finished reports whether the terminal outcome was already delivered.
+func (st *streamState) finished() bool {
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.done
+}
+
+// setRemote records an error event so the stream ends as StreamFailed.
+func (st *streamState) setRemote(err error) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	st.remote = err
+	st.mu.Unlock()
+}
+
+func (st *streamState) remoteErr() error {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.remote
+}
+
+// finish delivers the terminal outcome once. A canceled or expired ctx wins
+// over any transport outcome, because the read error it causes is a symptom.
+// A recorded error event turns StreamCompleted into StreamFailed.
+func (st *streamState) finish(ctx context.Context, outcome StreamOutcome, err error) {
+	if st == nil {
+		return
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		err = cerr
+		outcome = StreamCanceled
+		if cerr == context.DeadlineExceeded {
+			outcome = StreamDeadlineExceeded
+		}
+	} else if outcome == StreamCompleted {
+		if rerr := st.remoteErr(); rerr != nil {
+			outcome, err = StreamFailed, rerr
+		}
+	}
+	st.once.Do(func() {
+		st.mu.Lock()
+		st.done = true
+		st.mu.Unlock()
+		if st.cancel != nil {
+			st.cancel()
+		}
+		if st.onDone != nil {
+			st.onDone(StreamResult{Outcome: outcome, Err: err})
+		}
+	})
+}
+
+// truncated finishes a connection that ended before the end event. An earlier
+// error event makes it StreamFailed.
+func (st *streamState) truncated(ctx context.Context, err error) {
+	if rerr := st.remoteErr(); rerr != nil {
+		st.finish(ctx, StreamFailed, rerr)
+		return
+	}
+	if err == nil {
+		err = errcode.New(errcode.RPCInternal, "rpc stream closed before the end event", nil)
+	}
+	st.finish(ctx, StreamTruncated, err)
+}

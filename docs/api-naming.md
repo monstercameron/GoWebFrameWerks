@@ -68,21 +68,22 @@ compiler and usable anywhere a `func(T) U` is accepted.
 
 `h.For` passes each row as `rx.Read[T]`. Generic `.View` methods available on
 concrete reactive handles under the `fwexp` build tag cannot be called through
-that interface. Inside a row renderer, pass the row's `Get` method value to
-`rx.View`, which accepts any `rx.Getter`:
+that interface. Pass the row's `Get` method to `rx.RowOf` to get a concrete
+`*rx.Row[T]` with `Get`, `Peek`, and the `fwexp` generic `.View` method.
+`RowOf` accepts an `rx.Getter[T]`; it does not accept an `rx.Read[T]` directly.
+A nil getter or nil wrapper reads as the zero value:
 
 <!-- docsnippets:skip fragment continues from the previous section (Book is declared there) -->
 
 ```go
-func bookRow(ctx context.Context, row rx.Read[Book], _ rx.Read[int]) h.Node {
-    return h.Text(rx.View(row.Get, Book.TitleText))
+func bookRow(ctx context.Context, read rx.Read[Book], _ rx.Read[int]) h.Node {
+    row := rx.RowOf(read.Get)
+    return h.Text(row.View(Book.TitleText))
 }
 ```
 
-When the projection is expensive or several bindings share it, wrap it with
-`rx.NewMemo(ctx, func(t *rx.Track) string { return row.Get(t).TitleText() })`
-and bind the memo's `Get`. `rx.View` works the same in ordinary builds, so row
-renderers do not change between `fwexp` and non-`fwexp` builds.
+`rx.RowOf` works in ordinary builds too; `.View` is available under
+`fwexp && go1.27`. Without that build tag, use `rx.View(row.Get, fn)`.
 
 ### Writable state
 

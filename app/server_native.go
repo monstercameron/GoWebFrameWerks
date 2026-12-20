@@ -38,25 +38,65 @@ type serverOptFn func(*serverConfig)
 func (f serverOptFn) serverOption() {}
 
 type handlerConfig struct {
-	assets         fs.FS
-	publicFiles    fs.FS
-	ssrMode        SSRMode
-	hasSSRMode     bool
-	nonceFn        func(*http.Request) string
-	coiEnabled     bool
-	coepMode       COEPMode
-	trustedOrigins []string
-	streamTimeout  time.Duration
-	preWasmSwap    bool
-	hasPreWasmSwap bool
-	pwaCfg         *pwa.ServerConfig
-	logger         *slog.Logger
-	livePath       string
-	readyPath      string
-	observer       Observer
-	middlewares    []func(http.Handler) http.Handler
-	rolling        rollingDeployConfig
-	maintenance    maintenanceConfig
+	assets            fs.FS
+	publicFiles       fs.FS
+	ssrMode           SSRMode
+	hasSSRMode        bool
+	nonceFn           func(*http.Request) string
+	coiEnabled        bool
+	coepMode          COEPMode
+	trustedOrigins    []string
+	streamTimeout     time.Duration
+	preWasmSwap       bool
+	hasPreWasmSwap    bool
+	pwaCfg            *pwa.ServerConfig
+	logger            *slog.Logger
+	livePath          string
+	readyPath         string
+	readinessChecks   []ReadinessCheck
+	draining          func() bool
+	readinessObserver func(ReadinessSnapshot)
+	observer          Observer
+	middlewares       []func(http.Handler) http.Handler
+	rolling           rollingDeployConfig
+	maintenance       maintenanceConfig
+}
+
+// ReadinessCheck describes a dependency probe. Optional failures are reported
+// to snapshots but do not make the application unready.
+type ReadinessCheck struct {
+	Name     string
+	Required bool
+	Check    func(context.Context) error
+}
+
+// ReadinessResult is a credential-free observation of one dependency check.
+type ReadinessResult struct {
+	Name      string
+	Required  bool
+	Ready     bool
+	CheckedAt time.Time
+}
+
+// ReadinessSnapshot reports cached dependency observations and drain state.
+type ReadinessSnapshot struct {
+	Results  []ReadinessResult
+	Draining bool
+}
+
+// WithDraining reports the process as unready while the supplied function returns true.
+func WithDraining(draining func() bool) HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) { c.draining = draining })
+}
+
+// WithReadinessObserver receives safe snapshots after readiness probes.
+func WithReadinessObserver(observer func(ReadinessSnapshot)) HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) { c.readinessObserver = observer })
+}
+
+// WithReadinessChecks adds dependency probes to the configured readiness path.
+func WithReadinessChecks(checks ...ReadinessCheck) HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) { c.readinessChecks = append(c.readinessChecks, checks...) })
 }
 
 type manifestFile struct {

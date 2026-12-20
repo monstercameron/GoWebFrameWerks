@@ -297,30 +297,6 @@ func intIn(n int, set []int) bool {
 	return false
 }
 
-// spreadAttrs rewrites append(items, x.TriggerAttrs()...) to
-// append(items, x.Trigger()) for the a11y methods that returned []h.Item.
-func (w *v16Walker) spreadAttrs(x *ast.CallExpr) {
-	if !x.Ellipsis.IsValid() || len(x.Args) == 0 || !w.imports[fwA11yPkgPath] {
-		return
-	}
-	last, ok := x.Args[len(x.Args)-1].(*ast.CallExpr)
-	if !ok || last.Ellipsis.IsValid() {
-		return
-	}
-	sel, ok := last.Fun.(*ast.SelectorExpr)
-	if !ok || isImportedPkgSelector(sel.X, w.nonPkg) {
-		return
-	}
-	spec, hit := updateV16SpreadAttrs[sel.Sel.Name]
-	if !hit || !intIn(len(last.Args), spec.argcs) {
-		return
-	}
-	before := formatASTExpr(w.fset, x)
-	sel.Sel.Name = spec.to
-	x.Ellipsis = token.NoPos
-	w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))
-}
-
 // chainedRead rewrites x.name(args).Get(t), x.name(args)(t), x.name(args).Peek()
 // and the writable ...Signal uses of a11y handles.
 func (w *v16Walker) chainedRead(x *ast.CallExpr, fun ast.Expr) bool {
@@ -571,7 +547,6 @@ func (w *v16Walker) dropGetterGets() {
 
 // pass2Method applies the second-pass method rules and reports whether the call is done.
 func (w *v16Walker) pass2Method(x *ast.CallExpr, fun ast.Expr) bool {
-	w.spreadAttrs(x)
 	if w.chainedRead(x, fun) {
 		return true
 	}

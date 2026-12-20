@@ -44,6 +44,7 @@ type Call struct {
 	Name       string
 	Kind       ProcedureKind
 	IsSSR      bool
+	IsLocal    bool
 	RequestID  string
 	Headers    http.Header
 	RemoteAddr string
@@ -54,6 +55,62 @@ type HandlerFunc func(ctx context.Context, call *Call, in any) (any, error)
 
 // Middleware wraps a HandlerFunc for both HTTP and SSR in-process dispatch.
 type Middleware func(next HandlerFunc) HandlerFunc
+
+type requestIDKey struct{}
+
+// WithRequestID attaches an application request ID to a context for Invoke.
+// This keeps local identity and tracing metadata in context without relying on
+// caller-controlled transport headers.
+func WithRequestID(ctx context.Context, requestID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestIDKey{}, sanitizeRequestID(requestID))
+}
+
+// Invoke runs a registered query or action through its registry middleware and
+// server handler without crossing an HTTP or client transport boundary.
+// The procedure must be the exact definition registered in reg. SSR contexts
+// retain their read-only action restrictions through the normal Call path.
+func Invoke[In, Out any](ctx context.Context, reg Registrar, proc Procedure[In, Out], in In) (Out, error) {
+	var zero Out
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if reg == nil || reg.RPCRegistry() == nil || proc == nil || proc.meta() == nil {
+		return zero, errcode.New(errcode.RPCUnregistered, "invalid local rpc invocation", nil)
+	}
+	r := reg.RPCRegistry()
+	m := proc.meta()
+	r.mu.RLock()
+	registered := r.procs[m.name]
+	if registered != m || m.handler == nil || m.kind > KindAction {
+		r.mu.RUnlock()
+		return zero, errcode.New(errcode.RPCUnregistered, "rpc procedure is not registered for local invocation: "+m.name, nil)
+	}
+	mws := make([]Middleware, 0, len(r.middlewares))
+	for _, raw := range r.middlewares {
+		if mw, ok := raw.(Middleware); ok {
+			mws = append(mws, mw)
+		}
+	}
+	handler := m.handler.(HandlerFunc)
+	r.mu.RUnlock()
+	requestID, _ := ctx.Value(requestIDKey{}).(string)
+	if IsSSR(ctx) && m.kind == KindAction {
+		return zero, errcode.New(errcode.RPCActionInSSR, "actions cannot be invoked during SSR", nil)
+	}
+	call := &Call{Name: m.name, Kind: m.kind, IsLocal: true, RequestID: requestID}
+	out, err := invokeWithMiddleware(ctx, call, in, handler, mws)
+	if err != nil {
+		return zero, err
+	}
+	result, ok := out.(Out)
+	if !ok {
+		return zero, errcode.New(errcode.RPCInternal, "local rpc handler returned an unexpected type", nil)
+	}
+	return result, nil
+}
 
 // StreamWriter writes typed Server-Sent Events frames to an open stream.
 type StreamWriter[Out any] struct {
@@ -1309,9 +1366,9 @@ type idemFlight struct {
 // running waits for it (or for its own context) instead of running the handler
 // again; that in-flight table lives in the middleware, not in a package global.
 func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware {
+	var mu sync.Mutex
+	inflight := make(map[string]*idemFlight)
 	return func(next HandlerFunc) HandlerFunc {
-		var mu sync.Mutex
-		inflight := make(map[string]*idemFlight)
 		return func(ctx context.Context, call *Call, in any) (any, error) {
 			if store == nil || call == nil || call.Headers == nil {
 				return next(ctx, call, in)

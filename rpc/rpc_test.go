@@ -738,6 +738,143 @@ func TestIdempotencyMiddleware(t *testing.T) {
 	}
 }
 
+func TestIdempotencyMiddlewareCoalescesHTTPDispatch(t *testing.T) {
+	reg := NewRegistry()
+	WithMiddleware(reg, IdempotencyMiddleware(NewMemoryIdempotencyStore(), time.Minute))
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	create := Action[string, int](reg, "orders.coalesce")
+	Handle(reg, create, func(_ context.Context, _ string) (int, error) {
+		calls.Add(1)
+		close(started)
+		<-release
+		return 42, nil
+	})
+	srv := httptest.NewServer(reg.HTTPHandler())
+	defer srv.Close()
+	doReq := func() int {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/_fw/rpc/orders.coalesce", strings.NewReader(`"order"`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "same-key")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out int
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	first := make(chan int, 1)
+	go func() { first <- doReq() }()
+	<-started
+	second := make(chan int, 1)
+	go func() { second <- doReq() }()
+	close(release)
+	if got := <-first; got != 42 {
+		t.Fatalf("first result got %d, want 42", got)
+	}
+	if got := <-second; got != 42 {
+		t.Fatalf("coalesced result got %d, want 42", got)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("handler calls got %d, want 1", got)
+	}
+}
+
+func TestIdempotencyMiddlewareHTTPWaiterCanCancel(t *testing.T) {
+	reg := NewRegistry()
+	WithMiddleware(reg, IdempotencyMiddleware(NewMemoryIdempotencyStore(), time.Minute))
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	act := Action[string, int](reg, "orders.cancel_waiter")
+	Handle(reg, act, func(_ context.Context, _ string) (int, error) {
+		calls.Add(1)
+		close(started)
+		<-release
+		return 7, nil
+	})
+	srv := httptest.NewServer(reg.HTTPHandler())
+	defer srv.Close()
+	request := func(ctx context.Context) (int, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/_fw/rpc/orders.cancel_waiter", strings.NewReader(`"order"`))
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "shared")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		var out int
+		err = json.NewDecoder(resp.Body).Decode(&out)
+		return out, err
+	}
+	first := make(chan error, 1)
+	go func() { _, err := request(context.Background()); first <- err }()
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	waiter := make(chan error, 1)
+	go func() { _, err := request(ctx); waiter <- err }()
+	cancel()
+	if err := <-waiter; err == nil {
+		t.Fatal("canceled waiter returned nil error")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("leader request error = %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("handler calls got %d, want 1", got)
+	}
+}
+
+func TestIdempotencyMiddlewareHTTPFailureClearsFlight(t *testing.T) {
+	reg := NewRegistry()
+	WithMiddleware(reg, IdempotencyMiddleware(NewMemoryIdempotencyStore(), time.Minute))
+	var calls atomic.Int32
+	act := Action[string, int](reg, "orders.retry_failure")
+	Handle(reg, act, func(_ context.Context, _ string) (int, error) {
+		if calls.Add(1) == 1 {
+			return 0, errors.New("temporary failure")
+		}
+		return 9, nil
+	})
+	srv := httptest.NewServer(reg.HTTPHandler())
+	defer srv.Close()
+	request := func() (int, int) {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/_fw/rpc/orders.retry_failure", strings.NewReader(`"order"`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "retry")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out int
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	if status, _ := request(); status != http.StatusInternalServerError {
+		t.Fatalf("first status got %d, want %d", status, http.StatusInternalServerError)
+	}
+	if status, got := request(); status != http.StatusOK || got != 9 {
+		t.Fatalf("retry got (%d, %d), want (%d, 9)", status, got, http.StatusOK)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("handler calls got %d, want 2", got)
+	}
+}
+
 type stubBlobReader struct {
 	io.Reader
 	blob any

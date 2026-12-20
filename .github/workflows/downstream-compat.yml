@@ -1,0 +1,156 @@
+name: Downstream Compatibility
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      werks_ref:
+        description: "Werks tag, branch, or commit (defaults to this workflow's commit)"
+        required: false
+        type: string
+        default: ""
+      widgets_ref:
+        description: "Widgets tag, branch, or commit (defaults to latest release)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  widgets:
+    name: Widgets against exact Werks commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve Werks commit
+        id: werks
+        env:
+          INPUT_REF: ${{ inputs.werks_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_REF" ]; then
+            REF="$INPUT_REF"
+            if [[ "$REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              SHA="$REF"
+            else
+              SHA="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/heads/$REF" "refs/tags/$REF" "refs/tags/$REF^{}" | awk 'END {print $1}')"
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            REF="$REF_NAME"
+            SHA="$EVENT_SHA"
+          else
+            REF="$EVENT_SHA"
+            SHA="$EVENT_SHA"
+          fi
+          if [ -z "$SHA" ]; then
+            echo "Could not resolve Werks ref: $REF" >&2
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Werks requested ref: $REF"
+          echo "Werks expected commit: $SHA"
+
+      - name: Checkout Werks under test
+        uses: actions/checkout@v4
+        with:
+          path: workspace/werks
+          ref: ${{ steps.werks.outputs.sha }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: workspace/werks/go.mod
+          check-latest: true
+
+      - name: Resolve Widgets release
+        id: widgets
+        env:
+          INPUT_REF: ${{ inputs.widgets_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$INPUT_REF" ]; then
+            REF="$INPUT_REF"
+          else
+            REF="$(gh release view --repo monstercameron/GoWebFrameWidgets --json tagName --jq .tagName)"
+          fi
+          if [ -z "$REF" ]; then
+            echo "No Widgets ref or latest release was found" >&2
+            exit 1
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Widgets requested ref: $REF"
+
+      - name: Checkout Widgets into isolated workspace
+        uses: actions/checkout@v4
+        with:
+          repository: monstercameron/GoWebFrameWidgets
+          ref: ${{ steps.widgets.outputs.ref }}
+          path: workspace/widgets
+
+      - name: Pin workspace and log resolved versions
+        working-directory: workspace
+        env:
+          EXPECTED_WERKS: ${{ steps.werks.outputs.sha }}
+          WERKS_REF: ${{ steps.werks.outputs.ref }}
+          WIDGETS_REF: ${{ steps.widgets.outputs.ref }}
+        run: |
+          ACTUAL_WERKS="$(git -C werks rev-parse HEAD)"
+          WIDGETS_SHA="$(git -C widgets rev-parse HEAD)"
+          test "$ACTUAL_WERKS" = "$EXPECTED_WERKS" || { echo "Werks checkout mismatch: got $ACTUAL_WERKS, want $EXPECTED_WERKS" >&2; exit 1; }
+          cat > go.work <<'EOF'
+          go 1.25.0
+
+          use (
+            ./werks
+            ./werks/cmd/fw
+            ./widgets
+          )
+          EOF
+          echo "Werks ref: $WERKS_REF"
+          echo "Werks commit: $ACTUAL_WERKS"
+          echo "Widgets ref: $WIDGETS_REF"
+          echo "Widgets commit: $WIDGETS_SHA"
+          echo "Resolved module versions and directories:"
+          go list -m -f '{{.Path}} {{.Version}} {{.Dir}}' all
+          echo "Resolved modules:"
+          go list -m -json all
+          echo "Workspace replacements:"
+          go work edit -json
+          RESOLVED="$(go list -m -f '{{if eq .Path "github.com/monstercameron/GoWebFrameWerks"}}{{.Dir}}{{end}}' all)"
+          test "$RESOLVED" = "$GITHUB_WORKSPACE/workspace/werks" || { echo "Resolved Werks directory mismatch: $RESOLVED" >&2; exit 1; }
+
+      - name: Run Widgets native tests
+        working-directory: workspace/widgets
+        run: go test -count=1 ./...
+
+      - name: Build Widgets packages for js/wasm
+        working-directory: workspace/widgets
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: go build ./...
+
+      - name: Record unavailable checks
+        env:
+          WERKS_SHA: ${{ steps.werks.outputs.sha }}
+          WIDGETS_REF: ${{ steps.widgets.outputs.ref }}
+        run: |
+          cat <<'EOF' | tee "$GITHUB_STEP_SUMMARY"
+          ## NOT_DONE
+          - Wire runtime/feed-driven runtime checks: unavailable; Wire runtime does not exist yet and the generated feed from issue #95 is not available here.
+          - Wire site build, browser form interaction, SSR-to-hydration, and cancelled stream: not run because this workflow is scoped to the requested Widgets compatibility lane; these checks remain required before claiming full downstream compatibility.
+          - Widgets development revision: not run automatically; dispatch this workflow with `widgets_ref` set to the development commit to replay that lane.
+
+          EOF
+          printf 'Tested tuple: Werks `%s` + Widgets `%s`.\n' "$WERKS_SHA" "$WIDGETS_REF" | tee -a "$GITHUB_STEP_SUMMARY"

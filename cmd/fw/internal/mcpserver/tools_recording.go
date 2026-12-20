@@ -276,6 +276,7 @@ func (s *Server) registerRecordingTools() {
 			"recordingId": strProp("Recording ID to export"),
 			"testName":    strProp("Exported Go test function name (e.g. TestCheckoutFlow)"),
 			"packageName": strProp("Go package name for generated test file (default app_test)"),
+			"appFactory":  strProp("Go expression that returns the fixture *app.App for testkit.WithApp"),
 			"outPath":     strProp("Relative output file path inside project directory"),
 			"dryRun":      boolProp("Return generated code and diff without writing to disk"),
 		}, "recordingId"),
@@ -291,10 +292,11 @@ func (s *Server) registerRecordingTools() {
 
 			testName, _ := args["testName"].(string)
 			packageName, _ := args["packageName"].(string)
+			appFactory := appFactoryArg(args)
 			outPath, _ := args["outPath"].(string)
 			dryRun, _ := args["dryRun"].(bool)
 
-			code, err := renderTestkitFile(rec, testName, packageName)
+			code, err := renderTestkitFile(rec, testName, packageName, appFactory)
 			if err != nil {
 				return toolErr("FW-MCP-EXPORT-FORMAT", err.Error(), "", false, nil), nil
 			}
@@ -365,7 +367,7 @@ func validateRelativeOutPath(outPath string) (string, error) {
 	return slash, nil
 }
 
-func renderTestkitFile(rec recordingSession, testName, packageName string) (string, error) {
+func renderTestkitFile(rec recordingSession, testName, packageName string, appFactory ...string) (string, error) {
 	pkg := sanitizePackageName(packageName)
 	fnName := sanitizeTestName(testName, rec.Label)
 
@@ -381,63 +383,58 @@ func renderTestkitFile(rec recordingSession, testName, packageName string) (stri
 		startIdx = 1
 	}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "package %s\n\n", pkg)
-	b.WriteString("import (\n")
-	b.WriteString("\t\"testing\"\n\n")
-	b.WriteString("\t\"github.com/monstercameron/GoWebFrameWerks/testkit\"\n")
-	b.WriteString(")\n\n")
+	g := newTestGen(appFactory)
+	g.newEnv(initialURL)
 
-	if rec.Label != "" {
-		fmt.Fprintf(&b, "// %s reproduces recorded session %q (%s).\n", fnName, rec.Label, sanitizeReplayComment(rec.ID))
-	} else {
-		fmt.Fprintf(&b, "// %s reproduces recorded session %s.\n", fnName, sanitizeReplayComment(rec.ID))
-	}
-	fmt.Fprintf(&b, "func %s(t *testing.T) {\n", fnName)
-	fmt.Fprintf(&b, "\tenv := testkit.New(t, testkit.InitialURL(%q))\n", initialURL)
-	fmt.Fprintf(&b, "\tdom := env.HydrateSSR(%q)\n\n", initialURL)
-
-	for _, step := range steps[startIdx:] {
+	for i, step := range steps[startIdx:] {
 		switch step.Kind {
 		case "navigate":
 			target := step.Target
 			if target == "" {
 				target = "/"
 			}
-			fmt.Fprintf(&b, "\tdom = env.HydrateSSR(%q)\n", target)
-			b.WriteString("\tenv.Flush()\n")
+			g.line("dom = env.HydrateSSR(%q)", target)
+			g.flush()
 		case "click":
-			fmt.Fprintf(&b, "\t%s.Click()\n", renderSelectorExpr(step))
-			b.WriteString("\tenv.Flush()\n")
+			g.line("%s.Click()", renderSelectorExpr(step))
+			g.flush()
 		case "input":
 			val := fmt.Sprint(step.Value)
 			if step.Value == nil {
 				val = ""
 			}
-			fmt.Fprintf(&b, "\t%s.Input(%q)\n", renderSelectorExpr(step), val)
-			b.WriteString("\tenv.Flush()\n")
+			g.line("%s.Input(%q)", renderSelectorExpr(step), val)
+			g.flush()
 		case "signal_set":
 			key := step.Target
 			if key == "" {
 				key = step.Name
 			}
-			fmt.Fprintf(&b, "\t// Signal update: %s = %s\n", sanitizeReplayComment(key), sanitizeReplayComment(fmt.Sprint(step.Value)))
-			b.WriteString("\tenv.Flush()\n")
+			g.flush()
+			if !g.observeSignal(key, step.Value) {
+				g.unsupport("step %d signal_set %s = %v: testkit cannot force internal signal values; name a bound element as testid:<id> to observe it", i+1, key, step.Value)
+			}
+		default:
+			g.unsupport("step %d kind %q is not replayed", i+1, step.Kind)
 		}
 	}
 
-	if len(rec.Signals) > 0 {
-		b.WriteString("\n\t// Captured live signals:\n")
-		for _, sig := range rec.Signals {
-			fmt.Fprintf(&b, "\t// - %s = %s\n", sanitizeReplayComment(sig.Key), sanitizeReplayComment(fmt.Sprint(sig.Value)))
+	g.body.WriteString("\n")
+	g.flush()
+	for _, sig := range rec.Signals {
+		if !g.observeSignal(sig.Key, sig.Value) {
+			g.unsupport("captured signal %s = %v: not bound to a testid element", sig.Key, sig.Value)
 		}
 	}
+	g.line("env.AssertNoLeaks()")
 
-	b.WriteString("\n\tenv.Flush()\n")
-	b.WriteString("\tenv.AssertNoLeaks()\n")
-	b.WriteString("}\n")
-
-	formatted, err := format.Source([]byte(b.String()))
+	var doc string
+	if rec.Label != "" {
+		doc = fmt.Sprintf("// %s reproduces recorded session %q (%s).\n", fnName, rec.Label, sanitizeReplayComment(rec.ID))
+	} else {
+		doc = fmt.Sprintf("// %s reproduces recorded session %s.\n", fnName, sanitizeReplayComment(rec.ID))
+	}
+	formatted, err := format.Source([]byte(g.file(pkg, doc, fnName)))
 	if err != nil {
 		return "", fmt.Errorf("format generated test: %w", err)
 	}

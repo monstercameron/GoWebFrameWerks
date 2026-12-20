@@ -11,12 +11,22 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
-type upstreamProxy struct {
+// UpstreamProxy is the http.Handler built by NewUpstreamProxy. It also
+// implements Drainer; see NewDrainableUpstreamProxy.
+type UpstreamProxy struct {
 	targetBase string
+	routes     map[string]string
+	strict     bool
+	admit      ProxyAdmission
+	complete   ProxyCompletion
 	httpClient *http.Client
 	cfg        serverConfig
+	drain      drainState
 }
 
 // NewUpstreamProxy returns an http.Handler that accepts grpc-ws.v1 WebSocket
@@ -47,18 +57,94 @@ func NewUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts ...Ser
 			},
 		}
 	}
-	return &upstreamProxy{
+	return &UpstreamProxy{
 		targetBase: strings.TrimRight(targetBaseURL, "/"),
 		httpClient: httpClient,
 		cfg:        cfg,
 	}
 }
 
-func (p *upstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// ProxyCall describes one logical upstream call. Metadata is copied from the
+// OPEN frame; callbacks run outside the stream registry lock.
+type ProxyCall struct {
+	FullMethod string
+	Metadata   Metadata
+	Deadline   time.Time
+}
+
+// ProxyResult is the single terminal observation for an admitted or rejected call.
+type ProxyResult struct {
+	Code Code
+}
+
+// ProxyAdmission decides whether a logical call may start upstream work.
+type ProxyAdmission func(context.Context, ProxyCall) error
+
+// ProxyCompletion observes the single terminal result of a logical call.
+type ProxyCompletion func(context.Context, ProxyCall, ProxyResult)
+
+// ProxyOption configures routed and instrumented upstream proxies.
+type ProxyOption func(*proxyConfig)
+
+type proxyConfig struct {
+	routes   map[string]string
+	strict   bool
+	admit    ProxyAdmission
+	complete ProxyCompletion
+}
+
+// WithProxyRoutes maps full RPC method names to startup-approved base URLs.
+// In strict mode, methods absent from routes are rejected before dialing.
+func WithProxyRoutes(routes map[string]string, strict bool) ProxyOption {
+	return func(c *proxyConfig) {
+		c.routes = make(map[string]string, len(routes))
+		for method, target := range routes {
+			c.routes[method] = strings.TrimRight(target, "/")
+		}
+		c.strict = strict
+	}
+}
+
+// WithProxyAdmission installs per-call admission and terminal callbacks. The
+// completion callback runs once after admission, including local rejection.
+func WithProxyAdmission(admit ProxyAdmission, complete ProxyCompletion) ProxyOption {
+	return func(c *proxyConfig) { c.admit, c.complete = admit, complete }
+}
+
+// NewRoutedUpstreamProxy constructs a proxy with method routing and per-call hooks.
+func NewRoutedUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts ...ProxyOption) http.Handler {
+	cfg := proxyConfig{}
+	for _, option := range opts {
+		if option != nil {
+			option(&cfg)
+		}
+	}
+	p := newUpstreamProxy(targetBaseURL, httpClient)
+	p.routes, p.strict, p.admit, p.complete = cfg.routes, cfg.strict, cfg.admit, cfg.complete
+	return p
+}
+
+func newUpstreamProxy(targetBaseURL string, httpClient *http.Client) *UpstreamProxy {
+	return NewUpstreamProxy(targetBaseURL, httpClient).(*UpstreamProxy)
+}
+
+// ServeHTTP upgrades a grpc-ws.v1 tunnel and proxies its streams upstream until
+// the connection closes or the proxy is drained.
+func (p *UpstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if p.drain.isDraining() {
+		http.Error(w, "server draining", http.StatusServiceUnavailable)
+		return
+	}
 	ws, err := acceptWebSocket(w, r, p.cfg.allowedOrigins, p.cfg.requireOrigin, p.cfg.maxMessageBytes+64*1024)
 	if err != nil {
 		return
 	}
+	dc, ok := p.drain.admit(ws)
+	if !ok {
+		_ = ws.Close()
+		return
+	}
+	defer p.drain.release(dc)
 	defer func() { _ = ws.Close() }()
 
 	connCtx, connCancel := context.WithCancel(r.Context())
@@ -70,6 +156,7 @@ func (p *upstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		streams   = make(map[uint32]*proxyStream)
 		wg        sync.WaitGroup
 	)
+	socketBudget := NewQueueBudget(p.cfg.maxSocketQueueBytes)
 
 	sendFrame := func(f Frame) error {
 		raw, err := EncodeFrame(f)
@@ -144,6 +231,9 @@ func (p *upstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ctx:           streamCtx,
 				cancel:        cancel,
 				maxQueueBytes: p.cfg.maxStreamQueueBytes,
+				socketLimit:   p.cfg.maxSocketQueueBytes,
+				budget:        p.cfg.queueBudget,
+				socketBudget:  socketBudget,
 				notifyCh:      make(chan struct{}, 1),
 			}
 
@@ -167,12 +257,22 @@ func (p *upstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				})
 				continue
 			}
+			if !p.drain.beginStream(dc) {
+				streamsMu.Unlock()
+				cancel()
+				_ = sendTrailersFrame(sendFrame, frame.StreamID, TrailersPayload{
+					Code:    Unavailable,
+					Message: "server draining",
+				})
+				continue
+			}
 			streams[frame.StreamID] = ps
 			streamsMu.Unlock()
 
 			wg.Add(1)
 			go func(id uint32, op OpenPayload, st *proxyStream) {
 				defer wg.Done()
+				defer p.drain.endStream(dc)
 				defer st.cancel()
 				defer func() { _ = st.Close() }()
 				defer func() {
@@ -212,24 +312,69 @@ func (p *upstreamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *upstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFrame func(Frame) error) {
+func (p *UpstreamProxy) forwardStream(ps *proxyStream, open OpenPayload, sendFrame func(Frame) error) {
+	call := ProxyCall{FullMethod: open.Method, Metadata: open.Metadata.Clone()}
+	if open.DeadlineMs > 0 {
+		call.Deadline = time.Now().Add(clampTimeoutMs(open.DeadlineMs))
+	}
+	result := ProxyResult{Code: Unknown}
+	rawSend := sendFrame
+	defer func() {
+		if p.complete != nil {
+			p.complete(ps.ctx, call, result)
+		}
+	}()
+	terminalSend := func(f Frame) error {
+		if f.Type == FrameTrailers {
+			if tp, err := DecodeTrailersPayload(f.Payload); err == nil {
+				result.Code = tp.Code
+			}
+		}
+		return rawSend(f)
+	}
+	sendFrame = terminalSend
 	if !isValidFullMethod(open.Method) {
 		if !ps.resetByPeer.Load() {
-			_ = sendTrailersFrame(sendFrame, ps.id, TrailersPayload{
+			result.Code = InvalidArgument
+			_ = sendTrailersFrame(terminalSend, ps.id, TrailersPayload{
 				Code:    InvalidArgument,
 				Message: "invalid gRPC method name",
 			})
 		}
 		return
 	}
-	targetURL := p.targetBase + open.Method
+	targetBase, ok := p.routes[open.Method]
+	if !ok {
+		if p.strict {
+			result.Code = Unimplemented
+			if !ps.resetByPeer.Load() {
+				_ = sendTrailersFrame(terminalSend, ps.id, TrailersPayload{Code: Unimplemented, Message: "unimplemented method"})
+			}
+			return
+		}
+		targetBase = p.targetBase
+	}
+	if p.admit != nil {
+		if err := p.admit(ps.ctx, call); err != nil {
+			st, valid := FromError(err)
+			if !valid || st.Code == OK {
+				st = NewStatus(PermissionDenied, "call rejected")
+			}
+			result.Code = st.Code
+			if !ps.resetByPeer.Load() {
+				_ = sendTrailersFrame(terminalSend, ps.id, TrailersPayload{Code: st.Code, Message: st.Message})
+			}
+			return
+		}
+	}
+	targetURL := targetBase + open.Method
 	req, err := http.NewRequestWithContext(ps.ctx, http.MethodPost, targetURL, ps)
 	if err != nil {
 		if p.cfg.errorLogger != nil {
 			p.cfg.errorLogger(open.Method, err)
 		}
 		if !ps.resetByPeer.Load() {
-			_ = sendTrailersFrame(sendFrame, ps.id, TrailersPayload{
+			_ = sendTrailersFrame(terminalSend, ps.id, TrailersPayload{
 				Code:    InvalidArgument,
 				Message: "invalid request",
 			})
@@ -420,6 +565,9 @@ func extractUpstreamTrailers(resp *http.Response) TrailersPayload {
 		if msgStr == "" {
 			msgStr = http.StatusText(resp.StatusCode)
 		}
+	} else {
+		code = Internal
+		msgStr = errcode.New(errcode.RPCInternal, "grpcws: upstream response ended without grpc-status", nil).Error()
 	}
 
 	var trailers Metadata
@@ -454,6 +602,9 @@ type proxyStream struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	maxQueueBytes int
+	socketLimit   int
+	budget        *QueueBudget
+	socketBudget  *QueueBudget
 	resetByPeer   atomic.Bool
 
 	mu          sync.Mutex
@@ -490,7 +641,7 @@ func (s *proxyStream) enqueue(chunk []byte) {
 		s.mu.Unlock()
 		return
 	}
-	if s.maxQueueBytes > 0 && s.queuedBytes+len(chunk) > s.maxQueueBytes {
+	if (s.maxQueueBytes > 0 && s.queuedBytes+len(chunk) > s.maxQueueBytes) || !reserveBudgets(len(chunk), s.socketBudget, s.budget) {
 		st := NewStatus(ResourceExhausted, "stream receive queue exceeded limit")
 		s.termErr = st
 		s.abortErr = st
@@ -514,6 +665,7 @@ func (s *proxyStream) markHalfClosed() {
 }
 
 func (s *proxyStream) cancelAndClose(err error) {
+	s.releaseQueue()
 	s.mu.Lock()
 	if s.termErr == nil {
 		s.termErr = err
@@ -522,6 +674,16 @@ func (s *proxyStream) cancelAndClose(err error) {
 	s.mu.Unlock()
 	s.cancel()
 	s.notify()
+}
+
+func (s *proxyStream) releaseQueue() {
+	s.mu.Lock()
+	n := s.queuedBytes
+	s.chunks = nil
+	s.cur = nil
+	s.queuedBytes = 0
+	s.mu.Unlock()
+	releaseBudgets(n, s.socketBudget, s.budget)
 }
 
 func (s *proxyStream) Read(p []byte) (int, error) {
@@ -536,6 +698,7 @@ func (s *proxyStream) Read(p []byte) (int, error) {
 			n := copy(p, s.cur)
 			s.cur = s.cur[n:]
 			s.queuedBytes -= n
+			releaseBudgets(n, s.socketBudget, s.budget)
 			s.mu.Unlock()
 			return n, nil
 		}

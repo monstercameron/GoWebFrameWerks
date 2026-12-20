@@ -106,6 +106,10 @@ func dialWS(ctx context.Context, wsURL string, _ dialOptions) (wsConn, error) {
 
 	select {
 	case <-openCh:
+		if ws.Get("protocol").String() != Subprotocol {
+			_ = c.Close()
+			return nil, errcode.New(errcode.RPCBadRequest, "grpcws: websocket subprotocol was not negotiated", nil)
+		}
 		return c, nil
 	case <-failCh:
 		_ = c.Close()

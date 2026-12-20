@@ -93,6 +93,17 @@ func TestSignalGenericMethods(t *testing.T) {
 	}
 }
 
+func TestRowViewInsideList(t *testing.T) {
+	type item struct{ label string }
+	list := rx.NewKeyedList([]item{{label: "first"}}, func(v item) string { return v.label })
+	got := ""
+	rows := list.RowsSnapshot(rx.Untracked())
+	got = rx.RowOf(rows[0].Item.Get).View(func(v item) string { return v.label })(rx.Untracked())
+	if got != "first" {
+		t.Fatalf("got %q, want %q", got, "first")
+	}
+}
+
 func TestMemoGenericMethodsAndGlitchFreeDiamond(t *testing.T) {
 	ctx, owner := rx.NewRootContext(context.Background())
 	defer owner.Dispose()

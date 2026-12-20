@@ -31,8 +31,16 @@ type BoundFloatField interface {
 	fieldState
 }
 
-// fieldState is the validation state shared by every bound field kind. It is
-// unexported so the three exported field interfaces stay in step.
+// FieldState is the validation state shared by string, int, and float fields.
+// Embedding it keeps field helpers consistent across value types.
+type FieldState interface {
+	Error(t *rx.Track) string
+	IsTouched(t *rx.Track) bool
+	MarkTouched()
+	ErrorID() string
+}
+
+// fieldState keeps the existing bound-field interfaces structurally aligned.
 type fieldState interface {
 	Error(t *rx.Track) string
 	IsTouched(t *rx.Track) bool
@@ -76,7 +84,7 @@ func BindFloatField(field BoundFloatField) Item {
 
 // bindFieldState adds the touch, invalid and error-description wiring shared by
 // every Bind*Field helper to an already-built input binding.
-func bindFieldState(field fieldState, input Item) Item {
+func bindFieldState(field FieldState, input Item) Item {
 	errID := field.ErrorID()
 	return Group(
 		input,
@@ -99,6 +107,12 @@ func bindFieldState(field fieldState, input Item) Item {
 // FieldError renders a live-region validation error message bound to field's
 // error signal with id set to field.ErrorID() and role="alert".
 func FieldError(field BoundField, extra ...Item) Node {
+	return FieldErrorOf(field, extra...)
+}
+
+// FieldErrorOf renders a live-region validation error message bound to any
+// field's error signal with id set to field.ErrorID() and role="alert".
+func FieldErrorOf(field FieldState, extra ...Item) Node {
 	if field == nil {
 		return None()
 	}
@@ -117,6 +131,12 @@ func FieldError(field BoundField, extra ...Item) Node {
 // inputID + "-description" but is not referenced by aria-describedby, because
 // the bind helpers own that attribute.
 func FieldGroup(field BoundField, inputID, label string, control Node, description string) Node {
+	return FieldGroupOf(field, inputID, label, control, description)
+}
+
+// FieldGroupOf renders the standard form-field wrapper for any field state,
+// including int and float fields.
+func FieldGroupOf(field FieldState, inputID, label string, control Node, description string) Node {
 	if field == nil {
 		return None()
 	}
@@ -128,6 +148,6 @@ func FieldGroup(field BoundField, inputID, label string, control Node, descripti
 		Label(Attr("for", inputID), T(label)),
 		control,
 		desc,
-		FieldError(field),
+		FieldErrorOf(field),
 	)
 }

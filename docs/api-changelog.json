@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.10.1",
+  "currentVersion": "1.11.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -3938,6 +3938,16 @@
       "version": "1.10.1",
       "date": "2026-12-20",
       "summary": "the README reports current benchmarks, examples and v1.10 features",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.11.0",
+      "date": "2026-12-20",
+      "summary": "gRPC tunnel descriptors, routing, budgets and drain, in-process RPC calls, stream outcomes, readiness and SSR admission, number fields in FieldGroup, list rows with View, and an fw update that keeps its edits",
       "added": [],
       "deprecated": [],
       "renamed": [],

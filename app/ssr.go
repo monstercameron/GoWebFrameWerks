@@ -1419,6 +1419,15 @@ func (a *App) renderToStringWithOpts(ctx context.Context, r *http.Request, nonce
 		matchRes.Context.SetCodec(jsonCodec{})
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
+	if a.ssrAdmission != nil && !matchRes.Denied && !matchRes.NotFound {
+		release, admitErr := a.ssrAdmission.Acquire(reqCtx, matchRes.Location.Pattern)
+		if admitErr != nil {
+			return RenderResult{}, &ssrOverloadError{cause: admitErr}
+		}
+		if release != nil {
+			defer release()
+		}
+	}
 	shellNode, renderErr := matchRes.Render(reqCtx)
 	if renderErr != nil && !matchRes.Denied {
 		a.reportError(reqCtx, renderErr)
@@ -1706,3 +1715,12 @@ func (a *App) portalSlotNodes() h.Node {
 	}
 	return h.Fragment(items...)
 }
+
+// ssrOverloadError marks an SSR admission rejection so the HTTP handler can
+// answer with a bounded 503 instead of a generic 500. The cause is kept for
+// logs and the Observer but never reaches the response body.
+type ssrOverloadError struct{ cause error }
+
+func (e *ssrOverloadError) Error() string { return "ssr admission rejected: " + e.cause.Error() }
+
+func (e *ssrOverloadError) Unwrap() error { return e.cause }

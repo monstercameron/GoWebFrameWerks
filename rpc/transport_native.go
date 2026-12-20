@@ -270,6 +270,8 @@ type sseCursor struct {
 	// lastErr is why the current connection ended without an end event.
 	delivered bool
 	lastErr   error
+	// st reports the subscription's terminal outcome; nil in tests.
+	st *streamState
 }
 
 // sseReconnectDelay returns how long to wait before reconnecting after a
@@ -297,6 +299,14 @@ func runSSE(ctx context.Context, cur *sseCursor, attempt func() bool, sleep func
 		if !attempt() {
 			return
 		}
+		if cur.st.singleAttempt() {
+			// Why: non-resumable work must not start a second generation.
+			if ctx.Err() == nil && onErr != nil && cur.st.remoteErr() == nil {
+				onErr(cur.lastErrOrClosed())
+			}
+			cur.st.truncated(ctx, cur.lastErr)
+			return
+		}
 		if cur.delivered {
 			empty = 0
 		} else {
@@ -309,6 +319,7 @@ func runSSE(ctx context.Context, cur *sseCursor, attempt func() bool, sleep func
 					}
 					onErr(err)
 				}
+				cur.st.truncated(ctx, cur.lastErrOrClosed())
 				return
 			}
 		}
@@ -318,17 +329,19 @@ func runSSE(ctx context.Context, cur *sseCursor, attempt func() bool, sleep func
 	}
 }
 
-func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, onRawMsg func([]byte), onErr func(error)) {
+func subscribeTransport(ctx context.Context, m *procMeta, rawIn []byte, st *streamState, onRawMsg func([]byte), onErr func(error)) {
 	base, ok := baseURLFromContext(ctx)
 	if !ok {
+		err := errcode.New(errcode.RPCBadRequest, "no rpc base URL in context for stream", nil)
 		if onErr != nil {
-			onErr(errcode.New(errcode.RPCBadRequest, "no rpc base URL in context for stream", nil))
+			onErr(err)
 		}
+		st.finish(ctx, StreamFailed, err)
 		return
 	}
 
 	interceptors := clientFromCtx(ctx).clientInterceptors()
-	cur := &sseCursor{retry: defaultSSERetry}
+	cur := &sseCursor{retry: defaultSSERetry, st: st}
 
 	go func() {
 		runSSE(ctx, cur, func() bool {
@@ -364,6 +377,13 @@ func streamSSEAttempt(
 	onRawMsg func([]byte),
 	onErr func(error),
 ) (reconnect bool) {
+	// fail reports a failure that ends the subscription without reconnecting.
+	fail := func(err error) {
+		if ctx.Err() == nil && onErr != nil {
+			onErr(err)
+		}
+		cur.st.finish(ctx, StreamFailed, err)
+	}
 	var (
 		streamBody io.ReadCloser
 		tr         transportResponse
@@ -372,9 +392,7 @@ func streamSSEAttempt(
 	if len(interceptors) == 0 {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/_fw/rpc/"+m.name, bytes.NewReader(rawIn))
 		if err != nil {
-			if ctx.Err() == nil && onErr != nil {
-				onErr(err)
-			}
+			fail(err)
 			return false
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -388,9 +406,7 @@ func streamSSEAttempt(
 
 		resp, err := clientFromContext(ctx).Do(req)
 		if err != nil {
-			if ctx.Err() == nil && onErr != nil {
-				onErr(err)
-			}
+			fail(err)
 			return false
 		}
 		streamBody = resp.Body
@@ -461,18 +477,14 @@ func streamSSEAttempt(
 			if lastResp != nil {
 				_ = lastResp.Body.Close()
 			}
-			if ctx.Err() == nil && onErr != nil {
-				onErr(err)
-			}
+			fail(err)
 			return false
 		}
 		if cresp == nil {
 			if lastResp != nil {
 				_ = lastResp.Body.Close()
 			}
-			if ctx.Err() == nil && onErr != nil {
-				onErr(errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil))
-			}
+			fail(errcode.New(errcode.RPCInternal, "rpc interceptor returned nil response", nil))
 			return false
 		}
 		tr = transportResponse{
@@ -499,9 +511,7 @@ func streamSSEAttempt(
 		if len(body) == 0 {
 			body, _ = io.ReadAll(streamBody)
 		}
-		if ctx.Err() == nil && onErr != nil {
-			onErr(decodeNativeHTTPError(tr.StatusCode, body))
-		}
+		fail(decodeNativeHTTPError(tr.StatusCode, body))
 		return false
 	}
 
@@ -528,11 +538,14 @@ func streamSSEAttempt(
 				onRawMsg([]byte(payload))
 			}
 		case "error":
+			rerr := decodeNativeHTTPError(http.StatusInternalServerError, []byte(payload))
+			cur.st.setRemote(rerr)
 			if onErr != nil {
-				onErr(decodeNativeHTTPError(http.StatusInternalServerError, []byte(payload)))
+				onErr(rerr)
 			}
 		case "end":
 			ended = true
+			cur.st.finish(ctx, StreamCompleted, nil)
 			return true
 		}
 		return false
@@ -761,4 +774,13 @@ func readSSRRevalidateTags(ctx context.Context) []string {
 	raw := buf.headers.Get(HeaderRevalidateTags)
 	buf.mu.Unlock()
 	return parseRevalidateTagsHeader(raw)
+}
+
+// lastErrOrClosed returns why the connection ended, or a generic closed error
+// when it ended cleanly at the transport level but without an end event.
+func (c *sseCursor) lastErrOrClosed() error {
+	if c.lastErr != nil {
+		return c.lastErr
+	}
+	return errcode.New(errcode.RPCInternal, "rpc stream closed before the end event", nil)
 }

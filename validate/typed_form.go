@@ -792,7 +792,14 @@ func (a *StringFieldAdapter[T, V]) setRaw(raw string) {
 	a.mu.Lock()
 	a.hasErr = false
 	a.mu.Unlock()
+	hadParseError := a.tf.hasParseError()
 	a.tf.Set(val)
+	if hadParseError && !a.tf.IsTouched(rx.Untracked()) {
+		// A parse error is shown immediately even before blur, so clear that
+		// message on correction without running ordinary field validation.
+		a.tf.setError("")
+		a.tf.form.recomputeValid()
+	}
 }
 
 // Get returns the text shown in the input and subscribes t to it. Together

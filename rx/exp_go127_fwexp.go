@@ -4,6 +4,18 @@ package rx
 
 import "context"
 
+// View returns a lazy reactive Getter[U] applying fn to values read from r.
+// Reads track r's source when called with a tracked *Track.
+func (r *Row[T]) View[U any](fn func(T) U) Getter[U] {
+	if r == nil || fn == nil {
+		return func(_ *Track) U {
+			var zero U
+			return zero
+		}
+	}
+	return func(t *Track) U { return fn(r.Get(t)) }
+}
+
 // View returns a lazy reactive Getter[U] applying fn to values read from s.
 // Reads track s when called with a tracked *Track.
 func (s *Signal[T]) View[U any](fn func(T) U) Getter[U] {

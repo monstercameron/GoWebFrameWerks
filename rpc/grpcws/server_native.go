@@ -55,6 +55,8 @@ type serverConfig struct {
 	maxMessageBytes      int
 	maxConcurrentStreams int
 	maxStreamQueueBytes  int
+	maxSocketQueueBytes  int
+	queueBudget          *QueueBudget
 	compress             bool
 	errorLogger          func(method string, err error)
 }
@@ -114,6 +116,19 @@ func WithMaxStreamQueueBytes(n int) ServerOption {
 	}
 }
 
+// WithMaxSocketQueueBytes sets a per-WebSocket inbound retained-payload cap.
+func WithMaxSocketQueueBytes(n int) ServerOption {
+	return func(c *serverConfig) {
+		if n > 0 {
+			c.maxSocketQueueBytes = n
+		}
+	}
+}
+
+// WithQueueBudget shares inbound retained-payload capacity across explicitly
+// attached servers or proxies. Use one owner per application to isolate apps.
+func WithQueueBudget(b *QueueBudget) ServerOption { return func(c *serverConfig) { c.queueBudget = b } }
+
 // WithErrorLogger configures a server-side callback for internal errors and
 // recovered panics instead of exposing raw error details to clients.
 func WithErrorLogger(fn func(method string, err error)) ServerOption {
@@ -147,6 +162,7 @@ type Server struct {
 	mu           sync.RWMutex
 	handlers     map[string]*methodEntry
 	interceptors []Interceptor
+	drain        drainState
 }
 
 // NewServer constructs a Server with the given options.
@@ -392,10 +408,20 @@ func RegisterBidiStream[Req, Resp any](
 // ServeHTTP upgrades an incoming WebSocket request to grpc-ws.v1 and serves
 // multiplexed RPC streams until the connection closes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.drain.isDraining() {
+		http.Error(w, "server draining", http.StatusServiceUnavailable)
+		return
+	}
 	ws, err := acceptWebSocket(w, r, s.cfg.allowedOrigins, s.cfg.requireOrigin, s.cfg.maxMessageBytes+64*1024)
 	if err != nil {
 		return
 	}
+	dc, ok := s.drain.admit(ws)
+	if !ok {
+		_ = ws.Close()
+		return
+	}
+	defer s.drain.release(dc)
 	defer func() { _ = ws.Close() }()
 
 	connCtx, connCancel := context.WithCancel(r.Context())
@@ -407,6 +433,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		streams   = make(map[uint32]*serverStream)
 		wg        sync.WaitGroup
 	)
+	socketBudget := NewQueueBudget(s.cfg.maxSocketQueueBytes)
 
 	sendFrame := func(f Frame) error {
 		raw, err := EncodeFrame(f)
@@ -501,6 +528,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				trailers:        trailerH,
 				maxMessageBytes: s.cfg.maxMessageBytes,
 				maxQueueBytes:   s.cfg.maxStreamQueueBytes,
+				budget:          s.cfg.queueBudget,
+				socketBudget:    socketBudget,
 				allowMultiple:   mh.info.IsClientStream,
 				compress:        s.cfg.compress,
 				sendFrame:       sendFrame,
@@ -527,12 +556,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				})
 				continue
 			}
+			if !s.drain.beginStream(dc) {
+				streamsMu.Unlock()
+				cancel()
+				_ = sendTrailersFrame(sendFrame, frame.StreamID, TrailersPayload{
+					Code:    Unavailable,
+					Message: "server draining",
+				})
+				continue
+			}
 			streams[frame.StreamID] = ss
 			streamsMu.Unlock()
 
 			wg.Add(1)
 			go func(id uint32, entry *methodEntry, st *serverStream, ics []Interceptor) {
 				defer wg.Done()
+				defer s.drain.endStream(dc)
 				defer st.cancel()
 				defer func() {
 					streamsMu.Lock()
@@ -647,6 +686,9 @@ type serverStream struct {
 	trailers        *trailerHolder
 	maxMessageBytes int
 	maxQueueBytes   int
+	socketLimit     int
+	budget          *QueueBudget
+	socketBudget    *QueueBudget
 	allowMultiple   bool
 	compress        bool
 	sendFrame       func(Frame) error
@@ -691,7 +733,7 @@ func (s *serverStream) enqueueData(payload []byte) {
 		s.notify()
 		return
 	}
-	if s.maxQueueBytes > 0 && s.queuedBytes+len(payload) > s.maxQueueBytes {
+	if (s.maxQueueBytes > 0 && s.queuedBytes+len(payload) > s.maxQueueBytes) || !reserveBudgets(len(payload), s.socketBudget, s.budget) {
 		st := NewStatus(ResourceExhausted, "stream receive queue exceeded limit")
 		s.termErr = st
 		s.abortErr = st
@@ -715,6 +757,7 @@ func (s *serverStream) markHalfClosed() {
 }
 
 func (s *serverStream) cancelAndFail(err error) {
+	s.releaseQueue()
 	s.mu.Lock()
 	if s.termErr == nil {
 		s.termErr = err
@@ -722,6 +765,15 @@ func (s *serverStream) cancelAndFail(err error) {
 	s.mu.Unlock()
 	s.cancel()
 	s.notify()
+}
+
+func (s *serverStream) releaseQueue() {
+	s.mu.Lock()
+	n := s.queuedBytes
+	s.queue = nil
+	s.queuedBytes = 0
+	s.mu.Unlock()
+	releaseBudgets(n, s.socketBudget, s.budget)
 }
 
 func (s *serverStream) recvRaw() ([]byte, error) {
@@ -732,6 +784,7 @@ func (s *serverStream) recvRaw() ([]byte, error) {
 			s.queue[0] = nil
 			s.queue = s.queue[1:]
 			s.queuedBytes -= len(raw)
+			releaseBudgets(len(raw), s.socketBudget, s.budget)
 			s.mu.Unlock()
 
 			payload, _, _, err := DecodeLPM(raw, s.maxMessageBytes)

@@ -33,12 +33,20 @@ type TestRunResult struct {
 // CheckResult aggregates `fw check` CI gates.
 type CheckResult struct {
 	OK          bool              `json:"ok"`
+	Framework   FrameworkCheck    `json:"framework"`
 	Vet         VetResult         `json:"vet"`
 	DevBuildOK  *bool             `json:"devBuildOk,omitempty"`
 	DevBuildErr []diag.Diagnostic `json:"devBuildDiagnostics,omitempty"`
 	DocLint     DocLintResult     `json:"doclint"`
 	Tests       TestRunResult     `json:"tests"`
 	Size        *SizeReport       `json:"size,omitempty"`
+}
+
+// FrameworkCheck reports the selected framework module requirement and
+// statically registered typed RPC procedure names for project review.
+type FrameworkCheck struct {
+	Version    string   `json:"version,omitempty"`
+	Procedures []string `json:"procedures,omitempty"`
 }
 
 // TestOptions configures `fw test` lane execution and optional browser/soak runner flags.
@@ -269,6 +277,7 @@ func RunCheck(ctx context.Context, projectDir string, cfg config.Config, wasmPat
 func RunCheckWithOptions(ctx context.Context, projectDir string, cfg config.Config, opts CheckOptions) (CheckResult, int) {
 	var out CheckResult
 	out.OK = true
+	out.Framework = inspectFramework(projectDir)
 	expEnabled := opts.Experimental || cfg.Build.Experimental
 
 	vetRes, err := RunVet(projectDir)

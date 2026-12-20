@@ -36,6 +36,19 @@ type ParallelRunner interface {
 	Close() error
 }
 
+// SSRAdmission bounds admitted SSR renders by resolved route pattern. Acquire
+// is called once per request, after guards resolve to a rendered route (never
+// for redirects, denied routes or 404s) and before loaders run. It waits
+// within the request context and returns a release function, which the
+// framework calls exactly once when the render ends (success, error, panic or
+// disconnect); a nil release is allowed. Any Acquire error rejects the request
+// with a 503 and Retry-After header and a fixed body. No data-free shell
+// fallback is offered. A small adapter can delegate to
+// rpc.ConcurrencyLimiter.Acquire.
+type SSRAdmission interface {
+	Acquire(context.Context, string) (func(), error)
+}
+
 // Option configures an App created with New.
 type Option interface {
 	appOption()
@@ -209,6 +222,12 @@ func WithOnMount(fn func(ctx context.Context)) Option {
 // WithRPC attaches a shared *rpc.Registry (or RPCProvider) to the application.
 func WithRPC(reg RPCProvider) Option {
 	return optionFunc(func(a *App) { a.rpcProv = reg })
+}
+
+// WithSSRAdmission enables route-pattern keyed admission after guards resolve
+// and before route loaders run. A nil admission leaves the existing behavior.
+func WithSSRAdmission(admission SSRAdmission) Option {
+	return optionFunc(func(a *App) { a.ssrAdmission = admission })
 }
 
 // WithParallel attaches a ParallelRunner (e.g. parallel.NewPool(reg)) to the application.

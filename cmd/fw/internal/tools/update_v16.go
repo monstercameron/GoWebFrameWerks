@@ -241,6 +241,7 @@ func applyUpdateV16Names(fset *token.FileSet, f *ast.File, relFile string, dryRu
 		w.imports[strings.Trim(imp.Path.Value, `"`)] = true
 	}
 	w.atValues()
+	w.a11yAttrs()
 	w.getterValues()
 	w.findGetterVars()
 	ast.Inspect(f, func(n ast.Node) bool {

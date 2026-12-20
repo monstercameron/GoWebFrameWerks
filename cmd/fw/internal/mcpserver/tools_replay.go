@@ -84,6 +84,7 @@ func (s *Server) registerReplayTools() {
 			"sessionJson": strProp("Inline .fwreplay.json session JSON payload (optional if path is set)"),
 			"packageName": strProp("Go package name for the generated regression test (default app_test)"),
 			"testName":    strProp("Go test function name (default TestReplayRegression)"),
+			"appFactory":  strProp("Optional Go expression that returns the fixture *app.App for testkit.WithApp"),
 		}),
 		Handler: func(_ context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
 			rawPath, _ := args["path"].(string)
@@ -110,7 +111,8 @@ func (s *Server) registerReplayTools() {
 				return toolErr("FW-MCP-REPLAY-DECODE", err.Error(), "Ensure the session payload is valid .fwreplay.json.", false, nil), nil
 			}
 
-			code, err := renderReplayRegressionTest(packageName, testName, sess)
+			appFactory := appFactoryArg(args)
+			code, err := renderReplayRegressionTest(packageName, testName, sess, appFactory)
 			if err != nil {
 				return toolErr("FW-MCP-REPLAY-FORMAT", err.Error(), "", false, nil), nil
 			}
@@ -167,7 +169,7 @@ func decodeReplaySession(raw []byte) (replaySession, error) {
 	return sess, nil
 }
 
-func renderReplayRegressionTest(packageName, testName string, sess replaySession) (string, error) {
+func renderReplayRegressionTest(packageName, testName string, sess replaySession, appFactory ...string) (string, error) {
 	pkg := sanitizePackageName(packageName)
 	fnName := sanitizeTestName(testName, "ReplayRegression")
 
@@ -176,52 +178,32 @@ func renderReplayRegressionTest(packageName, testName string, sess replaySession
 		initialURL = "/"
 	}
 
-	needsTime := false
-	for _, st := range sess.Steps {
-		if st.Kind == "timer_advance" {
-			needsTime = true
-			break
-		}
-	}
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "package %s\n\n", pkg)
-	b.WriteString("import (\n")
-	b.WriteString("\t\"testing\"\n")
-	if needsTime {
-		b.WriteString("\t\"time\"\n")
-	}
-	b.WriteString("\n\t\"github.com/monstercameron/GoWebFrameWerks/testkit\"\n")
-	b.WriteString(")\n\n")
-
-	fmt.Fprintf(&b, "// %s reproduces a recorded replay session (format v%d).\n", fnName, sess.FormatVersion)
-	fmt.Fprintf(&b, "func %s(t *testing.T) {\n", fnName)
+	g := newTestGen(appFactory)
+	var opts []string
 	if sess.InitialLocale != "" {
-		fmt.Fprintf(&b, "\tenv := testkit.New(t, testkit.InitialURL(%q), testkit.WithLocale(%q))\n", initialURL, sess.InitialLocale)
-	} else {
-		fmt.Fprintf(&b, "\tenv := testkit.New(t, testkit.InitialURL(%q))\n", initialURL)
+		opts = append(opts, fmt.Sprintf("testkit.WithLocale(%q)", sess.InitialLocale))
 	}
-	fmt.Fprintf(&b, "\tdom := env.HydrateSSR(%q)\n\n", initialURL)
+	g.newEnv(initialURL, opts...)
 
 	for _, st := range sess.Steps {
 		switch st.Kind {
 		case "click":
-			fmt.Fprintf(&b, "\t%s.Click()\n", renderReplaySelector(st.Selector, st.Target))
-			b.WriteString("\tenv.Flush()\n")
+			g.line("%s.Click()", renderReplaySelector(st.Selector, st.Target))
+			g.flush()
 		case "input":
-			fmt.Fprintf(&b, "\t%s.Input(%q)\n", renderReplaySelector(st.Selector, st.Target), st.Value)
-			b.WriteString("\tenv.Flush()\n")
+			g.line("%s.Input(%q)", renderReplaySelector(st.Selector, st.Target), st.Value)
+			g.flush()
 		case "submit":
 			sel := st.Selector
 			if sel == "" {
 				sel = st.Target
 			}
 			if sel == "" {
-				b.WriteString("\tdom.ByRole(\"form\").Submit()\n")
+				g.line("dom.ByRole(\"form\").Submit()")
 			} else {
-				fmt.Fprintf(&b, "\t%s.Submit()\n", renderReplaySelector(st.Selector, st.Target))
+				g.line("%s.Submit()", renderReplaySelector(st.Selector, st.Target))
 			}
-			b.WriteString("\tenv.Flush()\n")
+			g.flush()
 		case "navigate":
 			target := st.Target
 			if target == "" {
@@ -230,38 +212,38 @@ func renderReplayRegressionTest(packageName, testName string, sess replaySession
 			if target == "" {
 				target = "/"
 			}
-			fmt.Fprintf(&b, "\tdom = env.HydrateSSR(%q)\n", target)
-			b.WriteString("\tenv.Flush()\n")
+			g.line("dom = env.HydrateSSR(%q)", target)
+			g.flush()
 		case "timer_advance":
-			ms := parseReplayDurationMs(st.Value, st.OffsetMs)
-			fmt.Fprintf(&b, "\tenv.Clock().Advance(%d * time.Millisecond)\n", ms)
-			b.WriteString("\tenv.Flush()\n")
+			g.needsTime = true
+			g.line("env.Clock().Advance(%d * time.Millisecond)", parseReplayDurationMs(st.Value, st.OffsetMs))
+			g.flush()
 		case "online":
-			fmt.Fprintf(&b, "\tenv.SetOnline(%t)\n", parseReplayBool(st.Value, true))
+			g.line("env.SetOnline(%t)", parseReplayBool(st.Value, true))
 		case "reduced_motion":
-			fmt.Fprintf(&b, "\tenv.SetReducedMotion(%t)\n", parseReplayBool(st.Value, false))
+			g.line("env.SetReducedMotion(%t)", parseReplayBool(st.Value, false))
 		case "signal_set":
-			fmt.Fprintf(&b, "\t// Signal update: %s = %s\n", sanitizeReplayComment(st.Target), sanitizeReplayComment(st.Value))
-			b.WriteString("\tenv.Flush()\n")
+			g.flush()
+			if !g.observeSignal(st.Target, st.Value) {
+				g.unsupport("step %d signal_set %s = %s: testkit cannot force internal signal values; name a bound element as testid:<id> to observe it", st.Seq, st.Target, st.Value)
+			}
 		case "rpc_response":
-			fmt.Fprintf(&b, "\t// RPC response: %s -> %s\n", sanitizeReplayComment(st.Target), sanitizeReplayComment(st.Value))
-			b.WriteString("\tenv.Flush()\n")
+			g.unsupport("step %d rpc_response %s: needs a typed mock bound in the fixture app", st.Seq, st.Target)
+		default:
+			g.unsupport("step %d kind %q is not a known replay step", st.Seq, st.Kind)
 		}
 	}
 
+	g.expectError(sess.ExpectedError)
 	if sess.ExpectedDOMHash != "" {
-		fmt.Fprintf(&b, "\n\t// Expected final DOM hash: %s\n", sanitizeReplayComment(sess.ExpectedDOMHash))
+		g.expectDOMHash(sess.ExpectedDOMHash)
 	}
-	if sess.ExpectedError != "" {
-		fmt.Fprintf(&b, "\t// Expected error: %s\n", sanitizeReplayComment(sess.ExpectedError))
-	}
+	g.body.WriteString("\n")
+	g.flush()
+	g.line("env.AssertNoLeaks()")
 
-	b.WriteString("\n\t_ = dom.HTML()\n")
-	b.WriteString("\tenv.Flush()\n")
-	b.WriteString("\tenv.AssertNoLeaks()\n")
-	b.WriteString("}\n")
-
-	formatted, err := format.Source([]byte(b.String()))
+	doc := fmt.Sprintf("// %s reproduces a recorded replay session (format v%d).\n", fnName, sess.FormatVersion)
+	formatted, err := format.Source([]byte(g.file(pkg, doc, fnName)))
 	if err != nil {
 		return "", fmt.Errorf("format generated replay test: %w", err)
 	}

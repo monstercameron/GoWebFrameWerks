@@ -547,13 +547,18 @@ func takesTrackFirst(name string) bool {
 // silently stops updating. Calls whose receiver cannot be syntactically proven
 // to be an rx type are reported as warnings.
 func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.Diagnostic {
+	return checkGetNilMisuseTyped(fset, f, relPath, nil)
+}
+
+// checkGetNilMisuseTyped is checkGetNilMisuse with type information: a call
+// whose target the type checker resolves is an error when it belongs to the rx
+// package and is ignored otherwise, whether or not the file imports rx. Calls
+// vt does not cover keep the syntactic check.
+func checkGetNilMisuseTyped(fset *token.FileSet, f *ast.File, relPath string, vt *vetTypes) []diag.Diagnostic {
 	if f == nil {
 		return nil
 	}
 	rxAlias, rxDot, rxFound := importIdent(f, "github.com/monstercameron/GoWebFrameWerks/rx", false)
-	if !rxFound {
-		return nil
-	}
 	rxVars, rxFields := collectRxReceiverNames(f, rxAlias, rxDot)
 
 	var diags []diag.Diagnostic
@@ -571,7 +576,12 @@ func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.
 			return true
 		}
 		severity := "warning"
-		if isProvenRxReceiver(sel.X, rxAlias, rxDot, rxVars, rxFields) || isRxPkgRef(sel.X, rxAlias) {
+		if isRx, known := vt.rxCall(sel); known {
+			if !isRx {
+				return true
+			}
+			severity = "error"
+		} else if rxFound && (isProvenRxReceiver(sel.X, rxAlias, rxDot, rxVars, rxFields) || isRxPkgRef(sel.X, rxAlias)) {
 			severity = "error"
 		}
 		pos := fset.Position(call.Pos())

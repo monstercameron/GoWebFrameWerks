@@ -146,6 +146,15 @@ func (a *App) renderToStreamWithOpts(
 		matchRes.Context.SetCodec(jsonCodec{})
 		reqCtx = router.WithContext(reqCtx, matchRes.Context)
 	}
+	if a.ssrAdmission != nil && !matchRes.Denied && !matchRes.NotFound {
+		release, admitErr := a.ssrAdmission.Acquire(reqCtx, matchRes.Location.Pattern)
+		if admitErr != nil {
+			return http.StatusServiceUnavailable, &ssrOverloadError{cause: admitErr}
+		}
+		if release != nil {
+			defer release()
+		}
+	}
 	shellNode, renderErr := matchRes.Render(reqCtx)
 	if renderErr != nil && !matchRes.Denied {
 		a.reportError(reqCtx, renderErr)

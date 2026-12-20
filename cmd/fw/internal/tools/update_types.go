@@ -8,8 +8,10 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -116,6 +118,12 @@ func parseUpdateSource(fset *token.FileSet, s *updateSource, src []byte) error {
 // checkUpdateSources type-checks the parsed sources package by package, using
 // the build tags of the project. Type errors are collected, not returned: a
 // project being migrated usually does not compile yet.
+//
+// Files that only build for GOOS=js GOARCH=wasm (*_wasm.go and
+// //go:build js && wasm) are invisible to the host configuration, so a second
+// pass type-checks them together with their portable siblings. It shares one
+// types.Info, and counts errors only for the files the host pass skipped, so
+// a portable file is never counted twice.
 func checkUpdateSources(fset *token.FileSet, srcs []*updateSource, tags []string) updateCheck {
 	out := updateCheck{
 		info: &types.Info{
@@ -125,6 +133,49 @@ func checkUpdateSources(fset *token.FileSet, srcs []*updateSource, tags []string
 		},
 		errors: make(map[string]map[string]int),
 	}
+	host := build.Default
+	host.BuildTags = tags
+	hostImp := &updateImporter{
+		ctx:  host,
+		fset: fset,
+		std:  importer.ForCompiler(fset, "gc", nil),
+		pkgs: make(map[string]*types.Package),
+		busy: make(map[string]bool),
+	}
+	checkUpdateConfig(fset, srcs, host, hostImp, nil, &out)
+
+	wasm := host
+	wasm.GOOS, wasm.GOARCH, wasm.CgoEnabled = "js", "wasm", false
+	hostOnly := make(map[string]bool)
+	for _, s := range srcs {
+		if s.f == nil {
+			continue
+		}
+		name := filepath.Base(s.abs)
+		hostOK, _ := host.MatchFile(s.dir, name)
+		wasmOK, _ := wasm.MatchFile(s.dir, name)
+		if wasmOK && !hostOK {
+			hostOnly[s.abs] = true
+		}
+	}
+	if len(hostOnly) == 0 {
+		return out
+	}
+	wasmImp := &updateImporter{
+		ctx:  wasm,
+		fset: fset,
+		std:  importer.ForCompiler(fset, "gc", exportLookup("js", "wasm")),
+		pkgs: make(map[string]*types.Package),
+		busy: make(map[string]bool),
+	}
+	checkUpdateConfig(fset, srcs, wasm, wasmImp, hostOnly, &out)
+	return out
+}
+
+// checkUpdateConfig type-checks the packages of srcs that build under ctx and
+// merges the result into out. When countOnly is not nil, errors are recorded
+// only for the files it names.
+func checkUpdateConfig(fset *token.FileSet, srcs []*updateSource, ctx build.Context, imp *updateImporter, countOnly map[string]bool, out *updateCheck) {
 	rels := make(map[string]string, len(srcs))
 	byDir := make(map[string][]*updateSource)
 	for _, s := range srcs {
@@ -133,16 +184,6 @@ func checkUpdateSources(fset *token.FileSet, srcs []*updateSource, tags []string
 			byDir[s.dir] = append(byDir[s.dir], s)
 		}
 	}
-	ctx := build.Default
-	ctx.BuildTags = tags
-	imp := &updateImporter{
-		ctx:  ctx,
-		fset: fset,
-		std:  importer.ForCompiler(fset, "gc", nil),
-		pkgs: make(map[string]*types.Package),
-		busy: make(map[string]bool),
-	}
-
 	dirs := make([]string, 0, len(byDir))
 	for dir := range byDir {
 		dirs = append(dirs, dir)
@@ -150,12 +191,19 @@ func checkUpdateSources(fset *token.FileSet, srcs []*updateSource, tags []string
 	sort.Strings(dirs)
 	for _, dir := range dirs {
 		groups := make(map[string][]*updateSource)
+		wanted := countOnly == nil
 		for _, s := range byDir[dir] {
 			ok, err := ctx.MatchFile(dir, filepath.Base(s.abs))
 			if err != nil || !ok {
 				continue
 			}
+			if countOnly[s.abs] {
+				wanted = true
+			}
 			groups[s.f.Name.Name] = append(groups[s.f.Name.Name], s)
+		}
+		if !wanted {
+			continue
 		}
 		names := make([]string, 0, len(groups))
 		for name := range groups {
@@ -175,7 +223,11 @@ func checkUpdateSources(fset *token.FileSet, srcs []*updateSource, tags []string
 					if !ok {
 						return
 					}
-					file := rels[fset.Position(te.Pos).Filename]
+					abs := fset.Position(te.Pos).Filename
+					if countOnly != nil && !countOnly[abs] {
+						return
+					}
+					file := rels[abs]
 					if file == "" {
 						return
 					}
@@ -185,11 +237,28 @@ func checkUpdateSources(fset *token.FileSet, srcs []*updateSource, tags []string
 					out.errors[file][te.Msg]++
 				},
 			}
-			path := "fwupdate/" + filepath.ToSlash(dir) + "#" + name
+			path := "fwupdate/" + ctx.GOOS + "/" + filepath.ToSlash(dir) + "#" + name
 			_, _ = conf.Check(path, fset, files, out.info)
 		}
 	}
-	return out
+}
+
+// exportLookup finds compiler export data for standard library packages of a
+// target other than the host, such as syscall/js, which has no host export data.
+func exportLookup(goos, goarch string) importer.Lookup {
+	return func(path string) (io.ReadCloser, error) {
+		cmd := exec.Command("go", "list", "-export", "-f", "{{.Export}}", "--", path)
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+		raw, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("go list -export %s (GOOS=%s GOARCH=%s): %w", path, goos, goarch, err)
+		}
+		file := strings.TrimSpace(string(raw))
+		if file == "" {
+			return nil, fmt.Errorf("no export data for %q (GOOS=%s GOARCH=%s)", path, goos, goarch)
+		}
+		return os.Open(file)
+	}
 }
 
 // updateImporter resolves imports for fw update. The standard library comes

@@ -38,6 +38,7 @@ func RunVet(rootDir string) (VetResult, error) {
 	var res VetResult
 	var serverOnlyDecls []ServerOnlyDecl
 	var serverOnlyWasmFiles []serverOnlyWasmFile
+	var scanned []vetFile
 	fset := token.NewFileSet()
 
 	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
@@ -67,6 +68,7 @@ func RunVet(rootDir string) (VetResult, error) {
 			return err
 		}
 		res.FilesScanned++
+		scanned = append(scanned, vetFile{abs: path, rel: filepath.ToSlash(relOrPath(rootDir, path)), f: f})
 		rel, err := filepath.Rel(rootDir, path)
 		if err != nil {
 			rel = path
@@ -97,7 +99,6 @@ func RunVet(rootDir string) (VetResult, error) {
 		checkTWClassLiterals(fset, f, relSlash, &res, true)
 		res.Diagnostics = append(res.Diagnostics, checkBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkWebBlockingInHandlers(fset, f, relSlash)...)
-		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuse(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkUntrackedBinding(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkMenuTriggerID(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkAuthLegacyLockout(fset, f, relSlash)...)
@@ -110,6 +111,11 @@ func RunVet(rootDir string) (VetResult, error) {
 	})
 	if err != nil {
 		return res, err
+	}
+	// Type information is loaded once for the whole run, package by package.
+	vt := loadVetTypes(fset, scanned)
+	for _, vf := range scanned {
+		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuseTyped(fset, vf.f, vf.rel, vt)...)
 	}
 	res.Diagnostics = append(res.Diagnostics, checkServerOnlyDirectives(rootDir, serverOnlyDecls, serverOnlyWasmFiles)...)
 	res.Diagnostics = applyVetIgnores(rootDir, res.Diagnostics)
@@ -3277,4 +3283,12 @@ func checkIDBDestructiveMigration(fset *token.FileSet, f *ast.File, relPath stri
 		return true
 	})
 	return diags
+}
+
+// relOrPath returns path relative to root, or path when that is not possible.
+func relOrPath(root, path string) string {
+	if rel, err := filepath.Rel(root, path); err == nil {
+		return rel
+	}
+	return path
 }

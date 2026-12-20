@@ -283,7 +283,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			fmt.Fprintf(stderr, "fw update (%s): %s -> %s, %d edit(s) across %d file(s), %d hint(s)\n",
 				mode, res.FromVersion, res.ToVersion, len(res.Edits), res.FilesModified, len(res.Hints))
 			for _, h := range res.Hints {
-				fmt.Fprintf(stderr, "hint: %s:%d [%s] %s\n", h.File, h.Line, h.Symbol, h.Message)
+				fmt.Fprintf(stderr, "hint: %s:%d %s [%s] %s\n", h.File, h.Line, h.Rule, h.Symbol, h.Message)
 			}
 			if len(res.UntypedFiles) > 0 {
 				fmt.Fprintf(stderr, "fw update: type information was unavailable for %d file(s); their rules matched by name: %s\n", len(res.UntypedFiles), strings.Join(res.UntypedFiles, ", "))

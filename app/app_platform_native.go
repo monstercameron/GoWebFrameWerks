@@ -18,6 +18,7 @@ type App struct {
 	mux           *router.Mux
 	rpcMu         sync.Mutex
 	rpcProv       RPCProvider
+	ssrAdmission  SSRAdmission
 	parallel      ParallelRunner
 	docFn         DocumentFunc
 	portalSlots   []string

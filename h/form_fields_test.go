@@ -202,3 +202,42 @@ func TestFieldGroupWiresLabelControlDescriptionAndError(t *testing.T) {
 		})
 	}
 }
+
+func TestFieldGroupAcceptsNumericFields(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tf := validate.NewTypedForm(context.Background(), fieldsForm{})
+		age := validate.RegisterField(tf, "age", rx.NewLens(
+			func(s fieldsForm) int { return s.Age },
+			func(s *fieldsForm, v int) { s.Age = v },
+		), validate.Range(18, 120, "invalid age"))
+		score := validate.RegisterField(tf, "score", rx.NewLens(
+			func(s fieldsForm) float64 { return s.Score },
+			func(s *fieldsForm, v float64) { s.Score = v },
+		), validate.Range(0.0, 10.0, "invalid score"))
+		cases := []struct {
+			name  string
+			id    string
+			field h.FieldState
+			input h.Node
+		}{
+			{"int", "age-input", age, h.Input(h.ID("age-input"), h.BindIntField(age))},
+			{"float", "score-input", score, h.Input(h.ID("score-input"), h.BindFloatField(score))},
+		}
+		for _, tc := range cases {
+			id := tc.id
+			group := elementOf(t, h.FieldGroupOf(tc.field, id, "Label", tc.input, "Description"))
+			label := elementOf(t, group.Items[0].(h.Node))
+			if got := attrValues(label, "for"); len(got) != 1 || got[0] != id {
+				t.Fatalf("label for got %q, want [%s]", got, id)
+			}
+			desc := elementOf(t, group.Items[2].(h.Node))
+			if got := attrValues(desc, "id"); len(got) != 1 || got[0] != id+"-description" {
+				t.Fatalf("description id got %q, want [%s-description]", got, id)
+			}
+			errEl := elementOf(t, group.Items[3].(h.Node))
+			if got := attrValues(errEl, "id"); len(got) != 1 || got[0] != tc.field.ErrorID() {
+				t.Fatalf("error id got %q, want [%s]", got, tc.field.ErrorID())
+			}
+		}
+	})
+}

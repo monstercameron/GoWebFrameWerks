@@ -5,9 +5,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/flags"
@@ -38,6 +40,54 @@ func normalizeAssetsFS(fsys fs.FS) (fs.FS, assetRefs, *manifestFile) {
 	return fsys, refs, &mf
 }
 
+type readinessState struct {
+	mu      sync.Mutex
+	refresh sync.Mutex
+	results []ReadinessResult
+	checked time.Time
+}
+
+func (s *readinessState) snapshot(cfg handlerConfig, parent context.Context) ReadinessSnapshot {
+	s.mu.Lock()
+	stale := time.Since(s.checked) >= time.Second
+	s.mu.Unlock()
+	if stale {
+		s.refresh.Lock()
+		s.mu.Lock()
+		stale = time.Since(s.checked) >= time.Second
+		s.mu.Unlock()
+		if stale {
+			results := make([]ReadinessResult, 0, len(cfg.readinessChecks))
+			for _, check := range cfg.readinessChecks {
+				ready := false
+				if check.Check != nil {
+					ctx, cancel := context.WithTimeout(parent, 250*time.Millisecond)
+					done := make(chan error, 1)
+					go func() { done <- check.Check(ctx) }()
+					select {
+					case err := <-done:
+						ready = err == nil
+					case <-ctx.Done():
+					}
+					cancel()
+				}
+				results = append(results, ReadinessResult{Name: check.Name, Required: check.Required, Ready: ready, CheckedAt: time.Now()})
+			}
+			s.mu.Lock()
+			s.results, s.checked = results, time.Now()
+			s.mu.Unlock()
+		}
+		s.refresh.Unlock()
+	}
+	s.mu.Lock()
+	out := ReadinessSnapshot{Results: append([]ReadinessResult(nil), s.results...)}
+	s.mu.Unlock()
+	if cfg.draining != nil {
+		out.Draining = cfg.draining()
+	}
+	return out
+}
+
 // Handler builds the production-hardened http.Handler serving SSR/CSR HTML,
 // precompressed /_fw/assets/*, /_fw/rpc/*, health checks, and optional PWA routes.
 func (a *App) Handler(opts ...HandlerOption) http.Handler {
@@ -60,6 +110,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 	if cfg.nonceFn == nil {
 		cfg.nonceFn = defaultCSPNonce
 	}
+	readiness := &readinessState{}
 
 	assetsFS, assets, mf := normalizeAssetsFS(cfg.assets)
 	if assets.buildHash == "" {
@@ -134,8 +185,26 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 		if cfg.readyPath != "" && p == cfg.readyPath {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"status":"ready"}`))
+			snapshot := readiness.snapshot(cfg, r.Context())
+			status := http.StatusOK
+			for _, result := range snapshot.Results {
+				if result.Required && !result.Ready {
+					status = http.StatusServiceUnavailable
+				}
+			}
+			if snapshot.Draining {
+				status = http.StatusServiceUnavailable
+			}
+			if cfg.readinessObserver != nil {
+				cfg.readinessObserver(snapshot)
+			}
+			if status == http.StatusServiceUnavailable {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"status":"not_ready"}`))
+			} else {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"status":"ready"}`))
+			}
 			return
 		}
 
@@ -232,6 +301,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 				if cfg.logger != nil {
 					cfg.logger.Error("ssr render error", "request_id", reqID, "path", p, "err", err)
 				}
+				if writeSSROverload(w, err) {
+					return
+				}
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
 			}
@@ -262,7 +334,7 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			_ = rc.SetWriteDeadline(time.Time{})
 		}()
 		status, err := a.renderToStreamWithOpts(ctx, w, r, nonce, assets, cfg.streamTimeout, cfg.preWasmSwap && nonce != "")
-		if err != nil && !cw.wroteHeader {
+		if err != nil && !cw.wroteHeader && !writeSSROverload(w, err) {
 			if status < http.StatusBadRequest {
 				status = http.StatusInternalServerError
 			}
@@ -333,4 +405,18 @@ func applySecurityHeaders(h http.Header, nonce string, coi bool, coep COEPMode) 
 			h.Set("Cross-Origin-Embedder-Policy", "credentialless")
 		}
 	}
+}
+
+// writeSSROverload answers an SSR admission rejection with a bounded 503 and
+// Retry-After, and reports whether err was such a rejection. The body is fixed
+// text so limiter details never leak to clients. No data-free shell fallback
+// is offered: the route outcome (guards, loaders) is unknown at rejection time.
+func writeSSROverload(w http.ResponseWriter, err error) bool {
+	var oe *ssrOverloadError
+	if !errors.As(err, &oe) {
+		return false
+	}
+	w.Header().Set("Retry-After", "1")
+	http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+	return true
 }

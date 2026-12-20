@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.11.0 — Twenty-One Issues and Three Shortcuts (`2026-12-20`)
+
+- Twenty-one issues, most of them filed against v1.10 by an application author and a gRPC integration proposal, landed together. Agents stalled often: most needed a second brief listing exactly what they had left, and five were finished by a stronger model after two attempts.
+- Review caught three agent shortcuts before merge: a naming-rule exception added to pass `apinames` (the list may only shrink), a signature change to `FieldGroup` that apidiff rightly called breaking in a minor release, and a type-aware `fw vet` that made every run 100 times slower (0.17 s to 17 s on the counter example) by type-checking the framework from source even when no file had a candidate call. Loading types lazily brought it back to 0.2 s.
+- The type-aware `fw update` from 1.10 reverted whole files whenever any error message changed, and mid-migration almost every correct edit swaps one error for another, so on real applications it did nothing. It now compares totals and reverts per hunk.
+- The v1.10.0 bench gate failure on `krause-clear-1k` (FW/Vanilla 1.310 against a 1.105 baseline) is not a v1.10 regression: v1.9.0 measured 1.263 on the same scenario. The stored baseline is old.
+
+---
+
 ## v1.10.1 — A README That Matches the Release (`2026-12-20`)
 
 - The README still quoted a v1.2.1 benchmark run, eight minors old. Every figure now comes from the v1.9.0 CI run's results-compare.json, the same file the site's numbers come from, and each geometric mean was recomputed from the per-scenario ratios to check it (overall 2.253, updates 3.093, mount 1.092).

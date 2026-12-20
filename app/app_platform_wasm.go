@@ -21,6 +21,7 @@ type App struct {
 	mux           *router.Mux
 	rpcMu         sync.Mutex
 	rpcProv       RPCProvider
+	ssrAdmission  SSRAdmission
 	parallel      ParallelRunner
 	portalSlots   []string
 	globalCSS     []css.GlobalRule

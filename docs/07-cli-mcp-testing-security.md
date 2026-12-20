@@ -38,13 +38,25 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw symbolicate` | Symbolicate a Wasm stack trace (`--wasm`, `--sym`, `--stack`). |
 | `fw doctor` | Verify Go, TinyGo, `wasm-opt`, and Node toolchain dependencies (`--fix`). |
 | `fw import <file>` | Convert static HTML5 or JSX snippets into typed `h.*` + `css.Style` Go code. |
-| `fw update` | Bump the framework version in `go.mod` and run the AST migration rules over the project's `.go` files (`--to <version>`, `--dry-run`, `--tags <tag,...>` for the build tags the project builds with, such as `fwexp`). The rules type-check the project with `go/types` first, so a method on your own type that shares a framework method's name is left alone; a file whose types cannot be resolved falls back to name matching and is listed in `untypedFiles`. A rewrite that introduces a compile error is reverted and reported as a hint. |
+| `fw update` | Bump the framework version in `go.mod` and run the AST migration rules over the project's `.go` files (`--to <version>`, `--dry-run`, `--tags <tag,...>` for the build tags the project builds with, such as `fwexp`). The rules type-check the project with `go/types` first, so a method on your own type that shares a framework method's name is left alone; a file whose types cannot be resolved falls back to name matching and is listed in `untypedFiles`. `_wasm.go` files are type-checked for `GOOS=js GOARCH=wasm`. An edit is kept unless it raises the file's type-error count, so a project that does not compile yet mid-migration keeps its correct rewrites; an edit that would add errors is reverted on its own and reported with `FW-UPDATE-TYPECHECK`, its line and the error. |
 | `fw check` | Run the aggregate CI gate (`vet` + `doclint` + `unit` + `size`). |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
 
 ---
 
-## Migrating to v1.10.0
+## Migrating to v1.11.0
+
+v1.11.0 removes and renames nothing, so an application builds unchanged. Four behaviours changed.
+
+**A gRPC upstream that ends without `grpc-status` is an error.** The `rpc/grpcws` bridge used to report such a call as OK; it now ends it as `Internal`. An upstream that relied on an implicit OK must send `grpc-status: 0`. The Wasm client also refuses a connection whose server did not select the `grpc-ws.v1` subprotocol, so a proxy in between must pass `Sec-WebSocket-Protocol` through.
+
+**`rpc.IdempotencyMiddleware` coalesces across dispatches.** Its in-flight table used to be created per wrapped handler, so two identical concurrent actions with the same `Idempotency-Key` both ran. They now share one execution per middleware instance (keys are scoped by procedure), which is what the middleware always promised. If you built one middleware value and relied on separate procedures never sharing a table, nothing changes: keys include the procedure name.
+
+**`fw vet` checks nil tracks in more files.** The nil-track check now resolves receivers by type, so `list.At(nil, i)` and the other tracked reads are errors even in a file that does not import `rx`. Pass the real `*rx.Track`, or `rx.Untracked()` for an untracked read.
+
+**Generated replay tests need an app.** `fw_replay_to_test` and `fw_export_test` in `fw mcp` take an `appFactory` and emit `testkit.WithApp`. Without one, the generated file says it is an incomplete scaffold and calls `t.Skip`, instead of passing on comments that looked like assertions.
+
+## Migrating to v1.10.0 <!-- fw:history -->
 
 v1.10.0 removes and renames nothing, so an application builds unchanged. Three behaviours changed.
 

@@ -373,7 +373,7 @@ func TestTransportTraceMetricsAndInterceptorEdgePaths(t *testing.T) {
 
 		// subscribeTransport missing baseURL
 		errCh := make(chan error, 1)
-		subscribeTransport(context.Background(), m, []byte("null"), nil, func(err error) { errCh <- err })
+		subscribeTransport(context.Background(), m, []byte("null"), nil, nil, func(err error) { errCh <- err })
 		assertErrCode(t, <-errCh, errcode.RPCBadRequest)
 
 		// subscribeTransport interceptor returning nil response and error
@@ -385,9 +385,9 @@ func TestTransportTraceMetricsAndInterceptorEdgePaths(t *testing.T) {
 			return nil, icErr
 		}))
 		sCtx := WithClient(WithBaseURL(context.Background(), "http://example.com"), cStreamErr)
-		subscribeTransport(sCtx, &procMeta{name: "nil_resp", kind: KindStream, codec: defaultCodec}, []byte("null"), nil, func(err error) { errCh <- err })
+		subscribeTransport(sCtx, &procMeta{name: "nil_resp", kind: KindStream, codec: defaultCodec}, []byte("null"), nil, nil, func(err error) { errCh <- err })
 		assertErrCode(t, <-errCh, errcode.RPCInternal)
-		subscribeTransport(sCtx, &procMeta{name: "err_resp", kind: KindStream, codec: defaultCodec}, []byte("null"), nil, func(err error) { errCh <- err })
+		subscribeTransport(sCtx, &procMeta{name: "err_resp", kind: KindStream, codec: defaultCodec}, []byte("null"), nil, nil, func(err error) { errCh <- err })
 		if err := <-errCh; !errors.Is(err, icErr) {
 			t.Fatalf("subscribeTransport interceptor err: got %v, want %v", err, icErr)
 		}

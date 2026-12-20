@@ -1041,6 +1041,19 @@ func TestUpstreamHTTP2Proxy(t *testing.T) {
 			w.Header().Set("Grpc-Status", strconv.Itoa(int(PermissionDenied)))
 			w.Header().Set("Grpc-Message", url.PathEscape("forbidden%resource"))
 
+		case "/pkg.Native/MissingStatusEmpty":
+			w.WriteHeader(http.StatusOK)
+
+		case "/pkg.Native/MissingStatusMessage":
+			w.WriteHeader(http.StatusOK)
+			out, _ := EncodeLPM([]byte("incomplete"), false)
+			_, _ = w.Write(out)
+
+		case "/pkg.Native/MissingStatusStream":
+			w.WriteHeader(http.StatusOK)
+			out, _ := EncodeLPM([]byte("partial"), false)
+			_, _ = w.Write(out)
+
 		case "/pkg.Native/Stream":
 			body, _ := io.ReadAll(r.Body)
 			msg, _, _, _ := DecodeLPM(body, DefaultMaxMessageBytes)
@@ -1114,6 +1127,28 @@ func TestUpstreamHTTP2Proxy(t *testing.T) {
 		t.Fatalf("proxy Error = (%+v, %v), want PermissionDenied forbidden%%resource", st, err)
 	}
 
+	// Missing final statuses must fail even when the HTTP/2 body ends cleanly.
+	for _, method := range []string{"/pkg.Native/MissingStatusEmpty", "/pkg.Native/MissingStatusMessage"} {
+		_, err := Unary(ctx, client, method, "x", StringCodec{}, StringCodec{})
+		if !errors.As(err, &st) || st.Code != Internal {
+			t.Errorf("proxy %s = (%+v, %v), want Internal terminal status error", method, st, err)
+		}
+	}
+	missing, err := OpenServerStream(ctx, client, "/pkg.Native/MissingStatusStream", "x", StringCodec{}, StringCodec{})
+	if err != nil {
+		t.Fatalf("OpenServerStream missing status err = %v", err)
+	}
+	if item, err := missing.Recv(); err != nil || item != "partial" {
+		t.Fatalf("missing status first Recv = (%q, %v), want partial", item, err)
+	}
+	if _, err := missing.Recv(); !errors.As(err, &st) || st.Code != Internal {
+		t.Fatalf("missing status terminal Recv = (%+v, %v), want Internal", st, err)
+	}
+	if _, err := missing.Recv(); !errors.As(err, &st) || st.Code != Internal {
+		t.Fatalf("missing status repeated terminal Recv = %v, want same Internal terminal result", err)
+	}
+	_ = missing.Close()
+
 	// 3. Server-streaming via HTTP/2 proxy
 	ss, err := OpenServerStream(ctx, client, "/pkg.Native/Stream", "ev", StringCodec{}, StringCodec{})
 	if err != nil {
@@ -1159,6 +1194,33 @@ func TestUpstreamHTTP2Proxy(t *testing.T) {
 	}
 	if !canceledOnUpstream.Load() {
 		t.Fatalf("expected upstream HTTP/2 request context cancellation")
+	}
+}
+
+func TestExtractUpstreamTrailersRequiresStatus(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		header     http.Header
+		trailer    http.Header
+		want       Code
+	}{
+		{name: "explicit ok", statusCode: http.StatusOK, trailer: http.Header{"Grpc-Status": []string{"0"}}, want: OK},
+		{name: "trailers only nonzero in headers", statusCode: http.StatusOK, header: http.Header{"Grpc-Status": []string{"7"}, "Grpc-Message": []string{"denied"}}, want: PermissionDenied},
+		{name: "malformed", statusCode: http.StatusOK, trailer: http.Header{"Grpc-Status": []string{"bad"}}, want: Unknown},
+		{name: "non-200 fallback", statusCode: http.StatusBadGateway, want: CodeFromHTTPStatus(http.StatusBadGateway)},
+		{name: "missing status", statusCode: http.StatusOK, want: Internal},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := extractUpstreamTrailers(&http.Response{StatusCode: tc.statusCode, Header: tc.header, Trailer: tc.trailer})
+			if got.Code != tc.want {
+				t.Fatalf("got code %v, want %v", got.Code, tc.want)
+			}
+			if tc.name == "missing status" && !strings.Contains(got.Message, "FW-RPC-") {
+				t.Fatalf("got missing-status message %q, want coded FW-RPC error", got.Message)
+			}
+		})
 	}
 }
 

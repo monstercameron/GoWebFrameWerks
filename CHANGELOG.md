@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.11.0] - 2026-12-20
+
+### Added
+
+- `rpc.Invoke(ctx, reg, proc, in)` runs a registered query or action in-process through the full middleware chain exactly once, carrying identity, request ID (`rpc.WithRequestID`), cancellation and deadline; `rpc.Call.IsLocal` marks such calls. Actions are refused during SSR (#88).
+- `(*rpc.StreamDef).SubscribeWith` with `rpc.OnDone(func(rpc.StreamResult))` reports exactly one terminal outcome per subscription (`StreamCompleted`, `StreamFailed`, `StreamTruncated`, `StreamCanceled`, `StreamDeadlineExceeded`) on native and js/wasm; `rpc.SingleAttempt()` stops a non-resumable stream from reconnecting. `Subscribe` is unchanged (#86).
+- `rpc/grpcws`: typed method descriptors (`NewMethod`, `Method[Req, Resp]`, `RegisterUnaryMethod` and the three stream variants, `UnaryMethod`, `Open*StreamMethod`) bind the path, mode and codecs once for registration and client calls (#87); `NewRoutedUpstreamProxy` with `WithProxyRoutes` and `WithProxyAdmission` routes full method names to startup-approved targets, rejects unknown methods before dialing in strict mode, and reports one terminal result per call (#89); `NewQueueBudget`, `WithQueueBudget` and `WithMaxSocketQueueBytes` bound queued bytes per socket and across sockets (#90); `Server.Drain`, `UpstreamProxy.Drain` and `NewDrainableUpstreamProxy` drain a tunnel host before shutdown (#91).
+- `app.WithReadinessChecks`, `app.WithDraining` and `app.WithReadinessObserver` let the existing health endpoints report required and optional dependencies (cached, time-bounded) and draining; liveness stays 200 during a dependency outage (#92).
+- `app.WithSSRAdmission` admits SSR work after guards resolve and before loaders, in buffered and streamed rendering; a rejection is a 503 with `Retry-After` and no internal detail (#93).
+- `h.FieldState`, `h.FieldGroupOf` and `h.FieldErrorOf` accept int and float fields bound with `h.BindIntField` / `h.BindFloatField`; `FieldGroup` and `FieldError` are unchanged and delegate to them (#101).
+- `rx.RowOf(src rx.Getter[T])` returns a concrete `*rx.Row[T]` with `Get`, `Peek` and, under `fwexp`, the generic `View` method, so list rows can use the method form (#105).
+- `fw check` reports the framework module version and the registered RPC procedures (#95).
+- `docs/grpc-ws-v1.md` specifies the grpc-ws v1 tunnel (#94); `docs/feed-integration.md` describes the feed integration across Werks, Widgets and Wire (#97). A `Downstream Compatibility` workflow builds and tests GoWebFrameWidgets against the exact Werks commit on each release tag (#96).
+
+### Changed
+
+- `rpc/grpcws`: an upstream response that ends without `grpc-status` now ends the call as `Internal` instead of OK (#83). The Wasm client rejects a connection whose server did not select the `grpc-ws.v1` subprotocol (#94).
+- `rpc.IdempotencyMiddleware` keeps its in-flight table per middleware instance, so identical concurrent actions with the same `Idempotency-Key` now run the handler once across dispatches; keys are scoped by procedure (#84).
+- `fw update` keeps an edit unless it raises the file's type-error count, reverts per hunk instead of per file, type-checks `_wasm.go` files for `GOOS=js GOARCH=wasm`, and reports every revert with `FW-UPDATE-TYPECHECK` and its line (#103). It rewrites the removed a11y `[]h.Item` accessors (`dialog.TitleAttrs()` and the other 20) in every call shape, with a hint where no safe rewrite exists (#104).
+- `fw vet`'s nil-track check resolves receivers by type, so `At(nil, i)` and the other tracked reads are reported in files that use `rx` values without importing `rx`. Types are loaded only when a candidate call exists (#102).
+- `fw mcp`'s `fw_replay_to_test` and `fw_export_test` take an `appFactory`, emit `testkit.WithApp`, assert DOM observations, expected errors and DOM hashes, and mark a file as an incomplete scaffold (with `t.Skip`) when a binding or expectation is missing (#85).
+
+### Fixed
+
+- `validate`: a corrected value typed into an adapter clears its parse error before the field is touched (#82).
+
 ## [1.10.1] - 2026-12-20
 
 ### Changed
