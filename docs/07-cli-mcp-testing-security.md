@@ -39,12 +39,36 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw doctor` | Verify Go, TinyGo, `wasm-opt`, and Node toolchain dependencies (`--fix`). |
 | `fw import <file>` | Convert static HTML5 or JSX snippets into typed `h.*` + `css.Style` Go code. |
 | `fw update` | Bump the framework version in `go.mod` and run the AST migration rules over the project's `.go` files (`--to <version>`, `--dry-run`, `--tags <tag,...>` for the build tags the project builds with, such as `fwexp`). The rules type-check the project with `go/types` first, so a method on your own type that shares a framework method's name is left alone; a file whose types cannot be resolved falls back to name matching and is listed in `untypedFiles`. `_wasm.go` files are type-checked for `GOOS=js GOARCH=wasm`. An edit is kept unless it raises the file's type-error count, so a project that does not compile yet mid-migration keeps its correct rewrites; an edit that would add errors is reverted on its own and reported with `FW-UPDATE-TYPECHECK`, its line and the error. |
-| `fw check` | Run the aggregate CI gate (`vet` + `doclint` + `unit` + `size`). |
+| `fw check` | Check the project with vet, doclint, the dev Wasm build when available, unit tests and optional size checks. Add `--wire <file>` to validate a Wire application first. |
+| `fw serve` | Validate a Wire document and start an explicitly chosen application. |
+| `fw status` | Fetch the protected snapshot for one application over HTTPS. |
+| `fw migrate` | Review an offline plan or explicitly apply a migration history. |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
 
 ---
 
-## Migrating to v1.14.0
+## Migrating to v1.15.0
+
+Existing applications can keep their current build and check commands. Only the optional Wire operations need the [Wire adapter](https://github.com/monstercameron/GoWebFrameWire/blob/89a29001e99fb430ac3405b982ae642b0c7ffe7a/docs/fw-adapter.md). Install the reviewed adapter with Go 1.28rc1 and set `FW_WIRE_ADAPTER` to the absolute path of the installed binary in a trusted directory. Werks and its CLI keep their Go 1.25 minimum.
+
+```sh
+GOWORK=off GOTOOLCHAIN=go1.28rc1 go install github.com/monstercameron/GoWebFrameWire/providers/sql/cmd/fw-wire@v0.0.0-20261220211843-89a29001e99f
+export FW_WIRE_ADAPTER="$(go env GOPATH)/bin/fw-wire"  # adjust if GOBIN is set
+fw check --wire wire.json --json
+fw migrate plan migrations.json --json
+fw migrate apply migrations.json --json
+fw serve --wire wire.json --app /opt/feed/bin/server
+fw status --url https://admin.example.org/status --app feed-a --json
+```
+
+- **Check.** Start with `{"drainDelay":"3s","secrets":{"db":"env:APP_DB"}}` in `wire.json`. The static validator reports the effective delay, its source and the number of unresolved secrets in `data.wire`. It rejects gateway routes, developer MCP mounts, unknown or duplicate fields and documents over 1 MiB. It opens no listeners and reads no secrets. A valid document proceeds to the usual project checks, which execute project tests. Run them only in a trusted checkout, without operator credentials.
+- **Migrate.** Use the [reviewed SQL format](https://github.com/monstercameron/GoWebFrameWire/blob/89a29001e99fb430ac3405b982ae642b0c7ffe7a/providers/sql/README.md#explicit-migrations). Plan assumes an empty ledger and never opens the database. Only apply reads `WIRE_MIGRATION_DSN`. For SQLite supply a file path. For MySQL or PostgreSQL supply the appropriate driver DSN. Review the ledger after any interruption.
+- **Serve.** The application executable receives the same validated JSON on stdin, inherits application settings and writes directly to stdout and stderr. Serve strips both operator credentials and the adapter path. It accepts no `--json`. The compiled app must consume stdin, check runtime policies and registrations, and handle shutdown. Static validation cannot inspect routes compiled into an arbitrary binary. Never mount development tools in that binary.
+- **Status.** Supply `WIRE_STATUS_TOKEN` through the environment for this operation only. Choose a trusted HTTPS URL without user info, query or fragment. Redirects are disabled. The snapshot must match `--app`. Check the returned readiness field even on success.
+
+Serve, status and migrate operate independently of `fw.json`. The new finite commands print JSON data by default and the usual envelope with `--json`. Use an absolute helper path. An unset or relative path exits 4, invalid requests exit 2, and runtime failures exit 1. The helper receives a minimal environment with only the credential needed by its operation. Keep credentials out of arguments, SQL and migration names.
+
+## Migrating to v1.14.0 <!-- fw:history -->
 
 v1.14.0 removes and renames nothing, so an application builds unchanged. Five behaviours changed.
 

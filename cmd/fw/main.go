@@ -128,6 +128,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 
 	// Commands that don't require an existing fw.json.
 	switch cmdName {
+	case "serve", "migrate", "status":
+		return runWireCommand(ctx, cmdName, cmdArgs, jsonOut, configPath, stdout, stderr, emit)
 	case "version":
 		if len(cmdArgs) != 0 {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "version takes no arguments"}}, nil)
@@ -646,9 +648,20 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
+		var report json.RawMessage
+		if checkOpts.wirePath != "" {
+			_, result, err := inspectWire(ctx, checkOpts.wirePath)
+			if err != nil {
+				return wireFailure(ctx, err, emit)
+			}
+			report = result
+			if !jsonOut {
+				fmt.Fprintln(stdout, string(report))
+			}
+		}
 		checkOpts.Experimental = checkOpts.Experimental || cfg.Build.Experimental
-		rep, code := tools.RunCheckWithOptions(ctx, wd, cfg, checkOpts)
-		return emit(code, rep, checkEnvelopeDiagnostics(rep), nil)
+		rep, code := tools.RunCheckWithOptions(ctx, wd, cfg, checkOpts.CheckOptions)
+		return emit(code, wireCheckResult{CheckResult: rep, Wire: report}, checkEnvelopeDiagnostics(rep), nil)
 
 	case "dev":
 		devOpts, errMsg := parseDevFlags(cmdArgs)
@@ -1222,20 +1235,40 @@ func parseSizeFlags(args []string) (tools.SizeOptions, string) {
 	return opts, ""
 }
 
-func parseCheckFlags(args []string) (tools.CheckOptions, string) {
-	var opts tools.CheckOptions
+type checkFlags struct {
+	tools.CheckOptions
+	wirePath string
+}
+
+func parseCheckFlags(args []string) (checkFlags, string) {
+	var opts checkFlags
+	const usage = "usage: fw check [--experimental] [--wasm <file>] [--wire <file>]"
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--experimental":
+		name, value, inline := strings.Cut(args[i], "=")
+		if name == "--experimental" && !inline && !opts.Experimental {
 			opts.Experimental = true
-		case a == "--wasm" && i+1 < len(args):
+			continue
+		}
+		if name != "--wasm" && name != "--wire" {
+			return opts, usage
+		}
+		if !inline {
 			i++
-			opts.WasmPath = args[i]
-		case strings.HasPrefix(a, "--wasm="):
-			opts.WasmPath = strings.TrimPrefix(a, "--wasm=")
+			if i >= len(args) {
+				return opts, usage
+			}
+			value = args[i]
+		}
+		if value == "" || strings.HasPrefix(value, "-") {
+			return opts, usage
+		}
+		switch {
+		case name == "--wire" && opts.wirePath == "":
+			opts.wirePath = value
+		case name == "--wasm" && opts.WasmPath == "":
+			opts.WasmPath = value
 		default:
-			return opts, fmt.Sprintf("unsupported flag or argument %q for fw check", a)
+			return opts, usage
 		}
 	}
 	return opts, ""
@@ -1643,7 +1676,10 @@ Commands:
   gen-routes          Generate compile-time type-checked route constructors (--out routes_gen.go --package routes)
   update              Upgrade go.mod version and run AST migrations (--to <version> [--dry-run], default the version this fw pins)
   version             Print the fw CLI version and the framework version the project requires (also --version)
-  check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental]
+  check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental] [--wire <file>]
+  serve               Validate Wire settings and start an app (--wire <file> --app <absolute executable>)
+  status              Read protected Wire status (--url <https-url> --app <application-id>)
+  migrate             Plan or apply a reviewed Wire SQL history (plan|apply <file>)
   dev                 Start in-process dev server ([--prod-parity] [--preview <addr>] for an opt-in LAN preview of app pages)
   mcp                 Start stdio MCP server (hook)`)
 }

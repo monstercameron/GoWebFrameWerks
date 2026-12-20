@@ -15,6 +15,7 @@ import (
 
 // KnownCLICommands lists the finite set of valid `fw` subcommands.
 var KnownCLICommands = map[string]bool{
+	"serve": true, "status": true, "migrate": true,
 	"new": true, "dev": true, "mcp": true, "build": true, "release": true,
 	"export": true, "test": true, "vet": true, "size": true, "buildreport": true,
 	"reprobuild": true, "doctor": true, "import": true, "doclint": true, "check": true,
@@ -24,6 +25,7 @@ var KnownCLICommands = map[string]bool{
 
 // KnownCLIFlags lists valid POSIX --long flags accepted by `fw`.
 var KnownCLIFlags = map[string]bool{
+	"--wire": true,
 	"--json": true, "--watch": true, "--lane": true, "--profile": true,
 	"--out": true, "--target": true, "--fix": true, "--docker": true,
 	"--dry-run": true, "--fast-no-dwarf": true, "--config": true,

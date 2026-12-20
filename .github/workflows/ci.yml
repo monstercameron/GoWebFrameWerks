@@ -165,6 +165,14 @@ jobs:
           go test -C site -race -count=1 ./...
           go test -C examples/15-restaurant -race -count=1 ./...
 
+      - name: Exercise the installed Wire adapter with the existing CLI toolchain
+        if: runner.os == 'Linux'
+        env:
+          GOWORK: 'off'
+        run: |
+          GOTOOLCHAIN=go1.28rc1 GOBIN="$RUNNER_TEMP" go install github.com/monstercameron/GoWebFrameWire/providers/sql/cmd/fw-wire@v0.0.0-20261220211843-89a29001e99f
+          FW_TEST_WIRE_ADAPTER="$RUNNER_TEMP/fw-wire" go test -C cmd/fw -count=1 -run '^TestWire(Adapter|Application)Integration$' .
+
       - name: Run root, fwdev, and cmd/fw tests (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

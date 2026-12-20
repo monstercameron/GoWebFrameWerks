@@ -186,8 +186,8 @@ func col(id, title string, field int, c widgets.Column[[]string]) widgets.Column
 	return c
 }
 
-const measured = `Fine-grained updates, 16 scenarios|3.27× React|Geometric mean. Swapping two rows in 1,000 is 13.19× faster because only two rows move.
-Mount and first paint, 7 scenarios|1.05× React|Geometric mean, level with React on first render: ahead in four scenarios and behind in three. Use virtual.List for lists above 1,000 rows.
+const measured = `Fine-grained updates, 16 scenarios|1.7 ms to swap two rows|The median for swapping two rows in a 1,000-row list was 1.7 ms in Werks and 25.9 ms in React.
+Mount and first paint, 7 scenarios|1.05× React|Geometric mean across four wins, two losses and one tie. Use virtual.List for lists above 1,000 rows.
 DOM parity|23 of 23|A TreeWalker checksum of tags, classes, data attributes and text matches across all three.`
 
 func textRows(data string) [][]string {
