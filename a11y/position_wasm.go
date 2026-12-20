@@ -4,6 +4,8 @@ package a11y
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall/js"
 
@@ -49,16 +51,89 @@ func readViewportRect(win js.Value) Rect {
 	return Rect{X: 0, Y: 0, Width: w, Height: h}
 }
 
+// formsContainingBlock reports whether a computed style makes its element the
+// containing block of position:fixed descendants.
+func formsContainingBlock(cs js.Value) bool {
+	none := func(prop string) bool {
+		v := cs.Get(prop)
+		return v.Type() != js.TypeString || v.String() == "" || v.String() == "none"
+	}
+	if !none("transform") || !none("perspective") || !none("filter") || !none("backdropFilter") {
+		return true
+	}
+	for _, prop := range []string{"contain", "willChange"} {
+		v := cs.Get(prop)
+		if v.Type() != js.TypeString {
+			continue
+		}
+		for _, word := range []string{"layout", "paint", "strict", "content", "transform", "perspective", "filter"} {
+			if strings.Contains(v.String(), word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parsePx returns the number in a computed length such as "16px", or 0.
+func parsePx(v js.Value) float64 {
+	if v.Type() != js.TypeString {
+		return 0
+	}
+	f, err := strconv.ParseFloat(strings.TrimSuffix(v.String(), "px"), 64)
+	if err != nil {
+		return 0
+	}
+	return f
+}
+
+// measurePopup returns the popup's containing block in viewport pixels and its
+// layout size in viewport pixels. The size comes from offsetWidth and
+// offsetHeight, not from the bounding rect, so an entrance animation's scale
+// does not change where the popup is placed. ok is false when popup has no
+// layout yet.
+func measurePopup(popup *h.ElRef) (cb containingBlock, size Rect, ok bool) {
+	cb.Scale = 1
+	if popup == nil {
+		return cb, size, false
+	}
+	el, bound := popup.JS()
+	if !bound || el.IsUndefined() || el.IsNull() || el.Get("offsetWidth").Type() != js.TypeNumber {
+		return cb, size, false
+	}
+	win := js.Global()
+	scale := 1.0
+	style := win.Call("getComputedStyle", el)
+	cb.MarginLeft = parsePx(style.Get("marginLeft"))
+	cb.MarginTop = parsePx(style.Get("marginTop"))
+	for anc := el.Get("parentElement"); !anc.IsNull() && !anc.IsUndefined(); anc = anc.Get("parentElement") {
+		if !formsContainingBlock(win.Call("getComputedStyle", anc)) {
+			continue
+		}
+		r := anc.Call("getBoundingClientRect")
+		if w := anc.Get("offsetWidth").Float(); w > 0 {
+			scale = r.Get("width").Float() / w
+		}
+		cb.X = r.Get("left").Float() + scale*anc.Get("clientLeft").Float()
+		cb.Y = r.Get("top").Float() + scale*anc.Get("clientTop").Float()
+		cb.Scale = scale
+		break
+	}
+	size = Rect{Width: el.Get("offsetWidth").Float() * scale, Height: el.Get("offsetHeight").Float() * scale}
+	return cb, size, size.Width > 0 || size.Height > 0
+}
+
 func platformPositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts PositionOptions) *PositionedOverlay {
 	win := js.Global()
 	anchorRect, _ := readDOMRect(anchor)
 	popupRect, _ := readDOMRect(popup)
 	initial := ComputeOverlayPosition(anchorRect, popupRect, readViewportRect(win), opts)
 	ov := newPositionedOverlay(anchor, popup, opts, initial)
-	// A popup that has no layout yet reports a zero rect; converting against it
+	// A popup that has no layout yet reports no size; converting against it
 	// would invent a containing-block offset, so conversion is skipped for it.
-	if popupRect.Width > 0 || popupRect.Height > 0 {
-		initial = toContainingBlockCoords(initial, popupRect, 0, 0)
+	if cb, size, ok := measurePopup(popup); ok {
+		initial = ComputeOverlayPosition(anchorRect, size, readViewportRect(win), opts)
+		initial = cb.toLocal(initial)
 		ov.x.Set(initial.X)
 		ov.y.Set(initial.Y)
 	}
@@ -70,10 +145,13 @@ func platformPositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts P
 		}
 		pRect, _ := readDOMRect(popup)
 		vp := readViewportRect(win)
+		cb, size, sized := measurePopup(popup)
+		if sized {
+			pRect = size
+		}
 		pos := ComputeOverlayPosition(aRect, pRect, vp, opts)
-		if pRect.Width > 0 || pRect.Height > 0 {
-			// Measured while translated by the values currently applied.
-			pos = toContainingBlockCoords(pos, pRect, ov.x.Peek(), ov.y.Peek())
+		if sized {
+			pos = cb.toLocal(pos)
 		}
 		if ov.x.Peek() != pos.X {
 			ov.x.Set(pos.X)

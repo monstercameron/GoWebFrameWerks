@@ -127,9 +127,9 @@ func Fade(opts ...PresetOption) Transition {
 }
 
 // Slide returns a Strict-CSP WAAPI opacity + translate transition preset moving
-// in dir. It animates the CSS translate property, which composes with an
-// existing transform (for example a PositionOverlay placement) instead of
-// replacing it.
+// in dir. It animates the CSS translate property, which composes with the
+// element's transform and its left/top placement (for example a
+// PositionOverlay popup) instead of replacing them.
 func Slide(dir SlideDirection, opts ...PresetOption) Transition {
 	cfg := resolvePresetConfig(opts)
 	dist := strconv.Itoa(cfg.distance)
@@ -167,8 +167,9 @@ func Slide(dir SlideDirection, opts ...PresetOption) Transition {
 }
 
 // Scale returns a Strict-CSP WAAPI opacity + subtle scale transition preset. It
-// animates the CSS scale property, which composes with an existing transform
-// (for example a PositionOverlay placement) instead of replacing it.
+// animates the CSS scale property, which composes with the element's transform
+// and its left/top placement (for example a PositionOverlay popup) instead of
+// replacing them.
 func Scale(opts ...PresetOption) Transition {
 	cfg := resolvePresetConfig(opts)
 	return Transition{

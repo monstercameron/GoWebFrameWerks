@@ -8,6 +8,11 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 )
 
+// iconStroke keeps every icon's line at 2 CSS pixels whatever size the icon is
+// drawn at, so 12, 16 and 24 px icons share one weight and the line lands on
+// whole device pixels at 1x and 2x alike.
+var iconStroke = css.Style(css.Decls("vector-effect: non-scaling-stroke"))
+
 // iconPaths are 24x24 stroke icons drawn for this app. They are inline SVG
 // built with the h package, so they need no font, no file and no CDN.
 var iconPaths = map[string]string{
@@ -25,8 +30,8 @@ var iconPaths = map[string]string{
 	"plus":      "M12 5v14M5 12h14",
 	"minus":     "M5 12h14",
 	"trash":     "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
-	"undo":      "M9 8L4 13l5 5M4 13h10a6 6 0 0 1 0 12h-3",
-	"redo":      "M15 8l5 5-5 5M20 13H10a6 6 0 0 0 0 12h3",
+	"undo":      "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-4",
+	"redo":      "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h4",
 	"search":    "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
 	"receipt":   "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
 	"card":      "M3 6h18v12H3zM3 10h18M7 15h3",
@@ -52,6 +57,7 @@ var iconPaths = map[string]string{
 	"fire":      "M12 3c1 3 4 4 4 8a4 4 0 0 1-8 0c0-1.5.5-2.5 1.5-3.5C10 9 11 10 11 11c0-3-1-5 1-8z",
 	"hourglass": "M6 3h12M6 21h12M7 3c0 6 5 6 5 9s-5 3-5 9M17 3c0 6-5 6-5 9s5 3 5 9",
 	"sparkles":  "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z",
+	"keyboard":  "M3 6h18v12H3zM7 10h0M11 10h0M15 10h0M18 10h0M7 14h10",
 	"list":      "M8 6h13M8 12h13M8 18h13M3 6h0M3 12h0M3 18h0",
 	"star":      "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
 }
@@ -60,7 +66,7 @@ var iconPaths = map[string]string{
 func icon(name string, extra ...h.Item) h.Node {
 	items := []h.Item{h.ViewBox("0 0 24 24"), h.Fill("none"), h.Stroke("currentColor"), h.StrokeWidth("2"),
 		h.Attr("stroke-linecap", "round"), h.Attr("stroke-linejoin", "round"), h.Aria("hidden", "true"),
-		iconBase, h.Path(h.D(iconPaths[name]))}
+		iconBase, h.Path(iconStroke, h.D(iconPaths[name]))}
 	return h.Svg(append(items, extra...)...)
 }
 

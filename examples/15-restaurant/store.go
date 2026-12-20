@@ -64,6 +64,19 @@ type Store struct {
 	HistLoad *rx.Signal[int]
 	Perf     *Perf
 
+	// Hidden is true while the browser tab is in the background, which holds
+	// the restaurant clock and the simulation.
+	Hidden *rx.Signal[bool]
+	// Intent is a request made from anywhere in the app that a screen acts on
+	// when it is showing: "walkin" opens the seat dialog on the floor.
+	Intent *rx.Signal[string]
+	// Shortcuts is the keyboard shortcut sheet.
+	Shortcuts *dialogState
+	photoRev  uint64
+	// Photos are the dish photos dropped on a card, by item ID. They live for
+	// the page; they are not part of the saved service.
+	Photos *rx.Signal[map[string]mosaic]
+
 	// SaveErr is empty while saving works, "full" when the browser's storage
 	// is out of space and "blocked" when it refuses writes. The service goes on
 	// in memory either way.
@@ -122,6 +135,10 @@ func NewStore(ctx context.Context) *Store {
 	s.HistLoad = rx.New(0)
 	s.Perf = newPerf(ctx)
 	s.SaveErr = rx.New("")
+	s.Hidden = rx.New(false)
+	s.Intent = rx.New("")
+	s.Shortcuts = newDialog()
+	s.Photos = newValue(map[string]mosaic{})
 	s.undoOrders = map[int]struct{}{}
 	s.restore()
 	// What restore loaded is already in storage, so rebuilding the lists from

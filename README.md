@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://monstercameron.github.io/GoWebFrameWerks/"><strong>Live Showcase &amp; 14 Interactive Demos</strong></a> &middot;
+  <a href="https://monstercameron.github.io/GoWebFrameWerks/"><strong>Live Showcase &amp; 15 Interactive Demos</strong></a> &middot;
   <a href="https://monstercameron.github.io/GoWebFrameWerks/scale/"><strong>Live Scaling Workbench</strong></a> &middot;
   <a href="https://monstercameron.github.io/GoWebFrameWerks/restaurant/"><strong>Live Restaurant App</strong></a> &middot;
   <a href="docs/README.md"><strong>Documentation Hub</strong></a> &middot;
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <code>v1.15.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.15.1</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -193,7 +193,7 @@ Browse the structured documentation in [docs/README.md](docs/README.md), start w
 
 ## Live Showcase, Scaling Workbench & 15 Runnable Examples
 
-Try all 14 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFrameWerks/](https://monstercameron.github.io/GoWebFrameWerks/)**, run a whole restaurant (floor plan, ordering, kitchen display and billing, in English or Arabic) in the **[restaurant app](https://monstercameron.github.io/GoWebFrameWerks/restaurant/)**, or launch the standalone **[Scaling Workbench (`scale.wasm`)](https://monstercameron.github.io/GoWebFrameWerks/scale/)** demonstrating multi-binary area splitting, off-thread 100,000-row same-binary Web Worker queries (zero `COOP`/`COEP` required), virtualized list rendering, live Go Heap & Wasm Linear Memory telemetry, and Strict-CSP JS canvas widget interop. Inspect the source directly in this repository (run any of them with `go run ./examples/<dir>/server`, see [examples/README.md](examples/README.md)):
+Try all 15 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFrameWerks/](https://monstercameron.github.io/GoWebFrameWerks/)**, run a whole restaurant (floor plan, ordering, kitchen display and billing, in English or Arabic) in the **[restaurant app](https://monstercameron.github.io/GoWebFrameWerks/restaurant/)**, or launch the standalone **[Scaling Workbench (`scale.wasm`)](https://monstercameron.github.io/GoWebFrameWerks/scale/)** demonstrating multi-binary area splitting, off-thread 100,000-row same-binary Web Worker queries (zero `COOP`/`COEP` required), virtualized list rendering, live Go Heap & Wasm Linear Memory telemetry, and Strict-CSP JS canvas widget interop. Inspect the source directly in this repository (run any of them with `go run ./examples/<dir>/server`, see [examples/README.md](examples/README.md)):
 
 1. [01 — Minimal Counter](examples/01-counter/ui.go) — zero-bloat signals, memos, typed CSS
 2. [02 — Todo List with Typed CSS](examples/02-todo-typed-css/ui.go) — `KeyedList`, O(1) `Selector`, controlled inputs, `a11y`

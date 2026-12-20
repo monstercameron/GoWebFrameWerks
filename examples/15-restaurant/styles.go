@@ -1,9 +1,6 @@
 package restaurant
 
 import (
-	"time"
-
-	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/money"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
@@ -53,15 +50,6 @@ var (
 	// at an edge only while more of it is hidden past that edge.
 	themedScroll = css.Style(css.Decls("overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; overscroll-behavior: contain"))
 	scrollFade   = css.Style(themedScroll, css.Decls("background: linear-gradient(var(--fade-bg), var(--fade-bg)) center top / 100% 8px local no-repeat, linear-gradient(var(--fade-bg), var(--fade-bg)) center bottom / 100% 8px local no-repeat, linear-gradient(to bottom, var(--line-strong), transparent) center top / 100% 8px scroll no-repeat, linear-gradient(to top, var(--line-strong), transparent) center bottom / 100% 8px scroll no-repeat"))
-)
-
-// Motion presets: every transition answers a user action.
-var (
-	fadeTrans   = anim.Fade(anim.WithDuration(160 * time.Millisecond))
-	popTrans    = anim.Scale(anim.WithDuration(180 * time.Millisecond))
-	drawerTrans = anim.Slide(anim.SlideLeft, anim.WithDistance(32), anim.WithDuration(220*time.Millisecond))
-	toastTrans  = anim.Slide(anim.SlideUp, anim.WithDistance(12), anim.WithDuration(200*time.Millisecond))
-	flipOpts    = anim.FLIPOpts{Duration: 260 * time.Millisecond, Easing: "cubic-bezier(0.2, 0, 0, 1)", PopLayout: true}
 )
 
 // Aliases keep signatures short.

@@ -43,7 +43,7 @@ func demo(num, id, title, short, summary, apis, src string, fn func(context.Cont
 }
 
 // demoCatalog lists every live example in graduated order. 01–11 port the
-// examples/ directory; 12–14 are the feature studio.
+// examples/ directory; 12–14 are the feature studio; 15 covers input and gestures.
 var demoCatalog = []demoMeta{
 	demo("01", "01-counter", "Reactive counter", "Counter",
 		"A signal, two memos, a spring-driven meter and a milestone pill that enters and leaves with Presence.",
@@ -80,13 +80,16 @@ var demoCatalog = []demoMeta{
 		"idb.OpenWithFallback storage.Draft a11y.Menubar h.Shortcut", "examples/12-notepad-journal", renderDemo11Notepad),
 	demo("12", "12-v13-reactive-core", "Undo history, deferred search and optimistic saves", "Reactive core",
 		"Readings you can undo with Ctrl+Z and re-sort with FLIP, a server merge with rx.Reconcile, a 4,000-part search that never blocks typing, optimistic saves that roll back, and a report revealed in order.",
-		"rx.CommandHistory rx.Reconcile rx.Deferred rx.Transition rx.Optimistic h.Reveal", "site/demos_v13_core.go", renderDemo12Core),
+		"rx.CommandHistory rx.Reconcile rx.Deferred rx.Optimistic h.OnRightClick h.LongPress a11y.ContextMenu h.OnDblClick h.OnKeyDown h.Shortcut anim.ForFLIP anim.Replay h.OnTransitionEnd", "site/demos_v13_core.go", renderDemo12Core),
 	demo("13", "13-v13-a11y-widgets", "Accessible headless widgets", "Accessible widgets",
 		"Dialog, drawer, menu, accordion, stepper, chips, tree, tooltip, toast and progress: headless a11y controllers that bring the keyboard and ARIA behaviour, styled here.",
-		"a11y.Dialog a11y.Drawer a11y.Accordion a11y.TreeView a11y.ToastManager anim.Collapse", "site/demos_v13_widgets.go", renderDemo13Widgets),
+		"a11y.Dialog a11y.Drawer a11y.ToastManager a11y.ChipList h.OnScroll ElRef.SetScrollTop h.OnDragStart h.OnDrop h.OnPaste h.OnCopy anim.Collapse h.OnTransitionEnd", "site/demos_v13_widgets.go", renderDemo13Widgets),
 	demo("14", "14-v13-forms-tables-locale", "Typed forms, sortable tables and locales", "Forms, tables, locales",
 		"Input modifiers that trim and parse as you type, a sortable paginated table driven by one delegated listener, and a right-to-left locale switch with ICU select and ordinals.",
-		"h.BindValueWith virtual.TableSort virtual.Paginator h.Delegate i18n.Select", "site/demos_v13_platform.go", renderDemo14Platform),
+		"h.BindValueWith h.OnBeforeInput h.OnPaste h.OnKeyDown virtual.TableSort virtual.Paginator h.Delegate h.Shortcut i18n.Select kit.Segmented", "site/demos_v13_platform.go", renderDemo14Platform),
+	demo("15", "15-input-and-gestures", "Input and gestures", "Input and gestures",
+		"A slider you throw with a drag spring, a grid you zoom with the wheel, files you drop or paste, a text field that survives an IME, and the window and tab events that need no element.",
+		"ElRef.SetPointerCapture anim.NewDragSpring h.OnWheel h.OnDrop Event.Files device.FilesFromDropWith h.OnBeforeInput h.OnWindow h.OnDocument", "site/demo_gestures.go", renderDemo15Gestures),
 }
 
 func findDemo(id string) (demoMeta, int) {
@@ -114,15 +117,15 @@ func newSiteAppWithPool(pool *parallel.Pool) *app.App {
 		}
 	}
 	mux.NotFound(withPool(func(ctx context.Context, rc *router.Context) h.Node {
-		return siteLayout(ctx, rc, notFoundPage(ctx))
+		return siteLayout(ctx, rc, pageEnter(notFoundPage(ctx)))
 	}))
 	mux.Layout(siteLayout, func(r *router.Mux) {
-		r.HandleIndex(withPool(homePage))
-		r.Handle("/demos", withPool(demosIndexPage))
-		r.Handle("/demos/{id}", withPool(demoDetailPage))
-		r.Handle("/studio", withPool(studioPage))
-		r.Handle("/benchmarks", withPool(benchmarksPage))
-		r.Handle("/architecture", withPool(architecturePage))
+		r.HandleIndex(withPool(entering(homePage)))
+		r.Handle("/demos", withPool(entering(demosIndexPage)))
+		r.Handle("/demos/{id}", withPool(entering(demoDetailPage)))
+		r.Handle("/studio", withPool(entering(studioPage)))
+		r.Handle("/benchmarks", withPool(entering(benchmarksPage)))
+		r.Handle("/architecture", withPool(entering(architecturePage)))
 	})
 	opts := []app.Option{
 		app.WithBuildHash("v" + siteVersion + "-site"),

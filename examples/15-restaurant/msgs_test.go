@@ -23,6 +23,9 @@ func TestEveryReferencedMessageExists(t *testing.T) {
 	for k := range pluralMsgs {
 		have[k] = true
 	}
+	for k := range pluralInteract {
+		have[k] = true
+	}
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") || strings.HasPrefix(f, "msgs") {

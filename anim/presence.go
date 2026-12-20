@@ -90,8 +90,8 @@ var presenceWrapperStyle = css.Style(
 //
 // The Slide and Scale presets animate the individual CSS translate and scale
 // properties, which compose with the element's own transform instead of
-// replacing it. A popup placed with a11y.PositionOverlay(...).Style() (an inline
-// translate in transform) therefore keeps its placement, and follows coordinate
+// replacing it. A popup placed with a11y.PositionOverlay(...).Style() (left and
+// top, not a transform) therefore keeps its placement, and follows coordinate
 // updates, during enter, exit and reversal. A custom Transition whose keyframes
 // set "transform" replaces the element's transform for the animation's
 // duration; use "translate", "scale" or "rotate" keyframes to compose.
@@ -157,13 +157,7 @@ func Presence(when rx.Getter[bool], tr Transition, render func(ctx context.Conte
 		},
 		Then: func(ctx context.Context) view.Node {
 			if o, ok := rx.OwnerFromContext(ctx); ok && !o.Disposed() {
-				pref := MotionPreference(ctx)
-				rx.WatchSync(ctx, func(t *rx.Track) {
-					r := pref(t)
-					st.mu.Lock()
-					st.reduced = r
-					st.mu.Unlock()
-				})
+				st.watchMotion(ctx)
 				o.OnCleanup(st.cleanup)
 			}
 
@@ -196,6 +190,47 @@ func Presence(when rx.Getter[bool], tr Transition, render func(ctx context.Conte
 				},
 			}
 		},
+	}
+}
+
+// watchMotion follows the reduced-motion preference of ctx until its owner is
+// disposed.
+func (st *presenceState) watchMotion(ctx context.Context) {
+	pref := MotionPreference(ctx)
+	rx.WatchSync(ctx, func(t *rx.Track) {
+		st.setReduced(pref(t))
+	})
+}
+
+// setReduced records the reduced-motion preference. When it turns on while an
+// animation runs, the animation is cancelled and the phase settles at once:
+// entering content ends visible and exiting content unmounts. Bumping animGen
+// first makes any finish callback that is already queued a no-op, so a late
+// finish cannot restore stale state. Turning motion back on replays nothing.
+func (st *presenceState) setReduced(r bool) {
+	st.mu.Lock()
+	was := st.reduced
+	st.reduced = r
+	var anim *graphics.AnimationHandle
+	if r && !was {
+		anim = st.anim
+		st.anim = nil
+		st.animGen++
+	}
+	st.mu.Unlock()
+	if !r || was {
+		return
+	}
+
+	if anim != nil {
+		anim.Cancel()
+	}
+	switch st.phaseSig.Peek() {
+	case PhaseEntering:
+		st.phaseSig.Set(PhaseEntered)
+	case PhaseExiting:
+		st.phaseSig.Set(PhaseExited)
+		st.mountedSig.Set(false)
 	}
 }
 

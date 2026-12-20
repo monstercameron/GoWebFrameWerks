@@ -19,6 +19,7 @@ import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
+import zlib from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -255,9 +256,23 @@ async function main() {
     };
     const active = () => page.eval(`(() => { const a = document.activeElement; return { testid: a?.dataset?.testid || "", id: a?.id || "", href: a?.getAttribute?.("href") || "", inDialog: !!a?.closest?.('[role="dialog"]') }; })()`);
     const tableIdOf = (name) => page.eval(`(() => { const o = [...document.querySelectorAll('select option')].find((x) => x.textContent.trim().startsWith(${q(name)} + " ")); return o ? o.value : ""; })()`);
+    // watch() records, every frame for ms milliseconds, the animated properties of each running animation, by the test id of its target.
+    const watch = (ms) => page.eval(`new Promise((resolve) => {
+      const seen = {}; const t0 = performance.now();
+      const tick = () => {
+        for (const a of document.getAnimations()) {
+          const el = a.effect?.target; const host = el?.closest?.("[data-testid],[role=dialog]") || el;
+          const id = host?.getAttribute?.("data-testid") || host?.getAttribute?.("role") || host?.tagName || "?";
+          for (const k of Object.keys(a.effect?.getKeyframes?.()[0] || {})) if (!["offset", "easing", "composite", "computedOffset"].includes(k)) (seen[id] ||= new Set()).add(k);
+        }
+        if (performance.now() - t0 < ${ms}) requestAnimationFrame(tick); else resolve(Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, [...v].join(",")])));
+      };
+      tick();
+    })`);
+    const settled = () => page.waitFor(`document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity).length === 0`, 5000, "animations to settle");
     const status = (name) => page.eval(`document.querySelector('[data-testid="table-${name}"]')?.dataset.status`);
     
-    const ALLOWED = new Set(["Brasa", "Alice", "Ben", "Carmen", "Dev", "Elena", "Moreno", "USD", "EUR", "GBP", "AED", "English", "Español", "SIM", "DOM", "FPS", "fps"]);
+    const ALLOWED = new Set(["Brasa", "Alice", "Ben", "Carmen", "Dev", "Elena", "Moreno", "USD", "EUR", "GBP", "AED", "English", "Español", "PNG", "JPEG", "GIF", "SIM", "DOM", "FPS", "fps"]);
     // Every visible string (and every aria-label or title) that still holds an English word.
     const englishLeft = () => page.eval(`(() => {
       const bad = [], LATIN = /[A-Za-z][A-Za-z'-]{2,}/g, allowed = new Set(${JSON.stringify([...ALLOWED])});
@@ -308,8 +323,12 @@ async function main() {
     await gone('[data-testid="move-form"]');
     await page.waitFor(`document.querySelector('[data-testid="table-D6"]').dataset.status !== "free" && document.querySelector('[data-testid="table-D3"]').dataset.status === "cleaning"`, 5000, "party moved to D6, D3 needs cleaning");
     ok(/\$/.test(await text('[data-testid="table-D6"]')), "the order and its total moved with the party");
+    const pulseWatch = watch(900);
     await click('[data-testid="table-D3"]');
     await page.waitFor(`document.querySelector('[data-testid="table-D3"]').dataset.status === "free"`, 5000, "D3 cleaned");
+    const pulseSeen = await pulseWatch;
+    ok(/boxShadow/.test(pulseSeen["table-D3"] || ""), "a table whose status changes plays a pulse, saw " + JSON.stringify(pulseSeen));
+    await settled();
     await click('[data-testid="move-open"]');
     await has('[data-testid="move-form"]');
     await choose('[data-testid="floor.move_from"]', await tableIdOf("D6"));
@@ -339,6 +358,390 @@ async function main() {
       metrics.dialogExitMs = Date.now() - closeStart;
       const a = await active();
       ok(a.testid === opener, opener + ": focus returns to the control that opened the dialog, got " + JSON.stringify(a));
+    }
+
+
+    // ---- hands-on interactions: real mouse, touch, keyboard, wheel, clipboard and file input over CDP ----
+    const ISHOTS = process.env.E2E_ISHOTS || "";
+    const ishot = async (name) => {
+      if (!ISHOTS) return;
+      fs.mkdirSync(ISHOTS, { recursive: true });
+      const r = await page.send("Page.captureScreenshot", { format: "png" });
+      fs.writeFileSync(path.join(ISHOTS, name + ".png"), Buffer.from(r.data, "base64"));
+    };
+    const runInteractions = async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fw-rest-files-"));
+      onExit(() => fs.rmSync(tmp, { recursive: true, force: true }));
+      const solidPng = (w, h, rgba) => {
+        const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+        const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+        const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+        const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+        const row = Buffer.concat([Buffer.from([0]), Buffer.concat(Array.from({ length: w }, () => Buffer.from(rgba)))]);
+        const raw = Buffer.concat(Array.from({ length: h }, () => row));
+        return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+      };
+      const redPng = path.join(tmp, "red.png"), bluePng = path.join(tmp, "blue.png"), noteTxt = path.join(tmp, "notes.txt"), hugePng = path.join(tmp, "huge.png");
+      fs.writeFileSync(redPng, solidPng(28, 28, [255, 0, 0, 255]));
+      fs.writeFileSync(bluePng, solidPng(28, 28, [0, 0, 255, 255]));
+      fs.writeFileSync(noteTxt, "not an image");
+      fs.writeFileSync(hugePng, Buffer.alloc(2 * 1024 * 1024 + 1024, 1));
+
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+      await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      await browser.send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"], origin: new URL(base).origin }).catch(() => {});
+      let dragData = null;
+      page.on("Input.dragIntercepted", (e) => { dragData = e.data; });
+
+      const mouse = (type, x, y, o = {}) => page.send("Input.dispatchMouseEvent", { type, x, y, button: o.button ?? (o.buttons ? "left" : "none"), buttons: o.buttons ?? 0, clickCount: o.clickCount ?? 0, modifiers: o.modifiers ?? 0, deltaX: 0, deltaY: o.deltaY ?? 0, pointerType: "mouse" });
+      const centre = (sel) => page.eval(`(() => { const e = document.querySelector(${q(sel)}); if (!e) throw new Error("missing " + ${q(sel)}); e.scrollIntoView({ block: "nearest" }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+      const clickAt = async (x, y, o = {}) => { await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y, { button: o.button ?? "left", buttons: o.button === "right" ? 2 : 1, clickCount: 1 }); await mouse("mouseReleased", x, y, { button: o.button ?? "left", clickCount: 1 }); };
+      const touch = (type, pts) => page.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+      const key = async (k, code, vk, o = {}) => {
+        await ready();
+        await page.send("Input.dispatchKeyEvent", { type: o.text ? "keyDown" : "rawKeyDown", key: k, code, windowsVirtualKeyCode: vk, modifiers: o.modifiers ?? 0, ...(o.text ? { text: o.text } : {}), ...(o.commands ? { commands: o.commands } : {}) });
+        await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk, modifiers: o.modifiers ?? 0 });
+      };
+      const letter = (c) => key(c, "Key" + c.toUpperCase(), c.toUpperCase().charCodeAt(0), { text: c });
+      const esc = () => key("Escape", "Escape", 27);
+      const route = () => page.eval("location.pathname");
+      const dialogUp = () => page.eval(`!!document.querySelector('[role="dialog"], dialog[open]')`);
+      const live = () => page.eval(`[...document.querySelectorAll("[aria-live]")].map((e) => e.textContent).join(" | ")`);
+      const toFloor = async () => { await page.send("Page.navigate", { url: base + "/floor" }); await has('[data-testid="table-D1"]'); await ready(); await settle(300); };
+      const sel = (id) => `[data-testid="${id}"]`;
+      const tileState = (id) => page.eval(`document.querySelector(${q(sel(id))})?.dataset.status`);
+      const freeTiles = () => page.eval(`[...document.querySelectorAll('[data-testid^="table-"][data-status="free"]')].map((t) => ({ id: t.dataset.testid, seats: Number((t.textContent.match(/(\\d+)\\s*(seat|asiento|مقاعد|مقعد)/) || [0, 0])[1]) }))`);
+      const addParty = async (name, size) => {
+        await click(sel("wait-add")); await has(sel("wait-form"));
+        await type(sel("f-wait.name"), name); await type(sel("f-wait.size"), String(size));
+        await submit(sel("wait-form")); await gone(sel("wait-form"));
+      };
+      const rowOf = (name) => page.eval(`(() => { const r = [...document.querySelectorAll('[data-testid^="wait-row-"]')].find((x) => x.textContent.includes(${q(name)})); return r ? r.dataset.testid : ""; })()`);
+      const dragTo = async (fromSel, toSel, o = {}) => {
+        await page.send("Input.setInterceptDrags", { enabled: true });
+        dragData = null;
+        const a = await centre(fromSel.replace("wait-row-", "wait-grip-")), b = await centre(toSel);
+        await page.send("Page.bringToFront");
+        await mouse("mouseMoved", a.x, a.y); await mouse("mousePressed", a.x, a.y, { button: "left", buttons: 1, clickCount: 1 });
+        for (let i = 1; i <= 10 && !dragData; i++) { await mouse("mouseMoved", a.x + i * 6, a.y + i * 2, { buttons: 1 }); await settle(40); }
+        ok(dragData, "the browser starts a drag when a waiting party is pulled with the mouse");
+        await page.send("Input.dispatchDragEvent", { type: "dragEnter", x: b.x, y: b.y, data: dragData });
+        await page.send("Input.dispatchDragEvent", { type: "dragOver", x: b.x, y: b.y, data: dragData });
+        await settle(150);
+        if (o.during) await o.during();
+        await page.send("Input.dispatchDragEvent", { type: "drop", x: b.x, y: b.y, data: dragData });
+        await mouse("mouseReleased", b.x, b.y, { button: "left", clickCount: 1 });
+        await page.send("Input.setInterceptDrags", { enabled: false });
+        await settle(250);
+      };
+      metrics.interactions = {};
+
+      // ---- floor: start from a clean evening with two parties waiting ----
+      await toFloor();
+      await click(sel("nav-settings")); await has(sel("reset"));
+      await click(sel("reset"));
+      await toFloor();
+      await addParty("Okafor", 3);
+      await addParty("Pike", 2);
+      const free = await freeTiles();
+      const small = free.find((t) => t.seats > 0 && t.seats < 3), big = free.find((t) => t.seats >= 4);
+      const busy = await page.eval(`[...document.querySelectorAll('[data-testid^="table-"]')].find((t) => t.dataset.status !== "free" && t.dataset.status !== "reserved")?.dataset.testid`);
+      ok(small && big && busy, "the opening floor has a two-seat table, a four-seat table and an occupied one: " + JSON.stringify({ small, big, busy, free }));
+      const okafor = await rowOf("Okafor"), pike = await rowOf("Pike");
+      ok(okafor && pike, "both parties are waiting");
+
+      // 1. drag a party onto tables: highlight, refusal with a shake, then a seat
+      await dragTo(sel(okafor), sel(small.id), { during: async () => {
+        ok(/too small|pequeña|صغيرة/i.test(await live()), "a table that is too small is announced as such: " + await live());
+        await ishot("drag-in-progress");
+      } });
+      ok(!!(await rowOf("Okafor")) && (await tileState(small.id)) === "free", "a party refused by a too-small table stays on the waitlist");
+      const shaken = watch(900);
+      await dragTo(sel(okafor), sel(busy));
+      const sh = await shaken;
+      ok(/translate/.test(sh[busy] || ""), "a refused drop shakes the tile: " + JSON.stringify(sh));
+      ok(!!(await rowOf("Okafor")), "a party refused by an occupied table stays on the waitlist");
+      await dragTo(sel(okafor), sel(big.id));
+      await page.waitFor(`document.querySelector(${q(sel(big.id))}).dataset.status !== "free"`, 5000, "the dropped party is seated");
+      await page.waitFor(`![...document.querySelectorAll('[data-testid^="wait-row-"]')].some((x) => x.textContent.includes("Okafor"))`, 5000, "a seated party leaves the waitlist");
+      ok(/3/.test(await text(sel(big.id))), "the table shows the party of three: " + await text(sel(big.id)));
+      await page.waitFor(`!document.querySelector(${q(sel(big.id))}).className.includes("landed") && document.getAnimations().every((a) => a.animationName !== "rest-landed")`, 5000, "the landing highlight clears when its animation ends");
+      metrics.interactions.dragSeat = true;
+
+      // 2. the same by touch with a drag spring: cancel snaps back, a drop seats
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      const grip = sel("wait-grip-" + pike.split("-").pop());
+      const g = await centre(grip), tb = await centre(sel(busy));
+      await touch("touchStart", [[g.x, g.y]]);
+      for (let i = 1; i <= 10; i++) { await touch("touchMove", [[g.x + (tb.x - g.x) * i / 10, g.y + (tb.y - g.y) * i / 10]]); await settle(30); }
+      await ishot("touch-drag-in-progress");
+      const moved = await page.eval(`(() => { const t = getComputedStyle(document.querySelector(${q(sel(pike))})).translate; return t; })()`);
+      ok(moved && moved !== "none" && !/^0(px)?( 0(px)?)?$/.test(moved), "a touch drag moves the party's row on a spring, translate is " + moved);
+      await touch("touchCancel", []);
+      await page.waitFor(`(() => { const t = getComputedStyle(document.querySelector(${q(sel(pike))})).translate; return t === "none" || /^0(px)?( 0(px)?)?$/.test(t); })()`, 5000, "a cancelled touch drag springs back");
+      ok(!!(await rowOf("Pike")), "a cancelled touch drag seats no one");
+      const g2 = await centre(grip), t2 = await centre(sel(small.id));
+      await touch("touchStart", [[g2.x, g2.y]]);
+      for (let i = 1; i <= 10; i++) { await touch("touchMove", [[g2.x + (t2.x - g2.x) * i / 10, g2.y + (t2.y - g2.y) * i / 10]]); await settle(30); }
+      await touch("touchEnd", []);
+      await page.waitFor(`document.querySelector(${q(sel(small.id))}).dataset.status !== "free"`, 5000, "a touch drop seats the party");
+      await page.waitFor(`![...document.querySelectorAll('[data-testid^="wait-row-"]')].some((x) => x.textContent.includes("Pike"))`, 5000, "the touch-seated party leaves the waitlist");
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      metrics.interactions.touchDrag = true;
+
+      // 3. context menu by right click, long press and keyboard
+      const target = (await freeTiles())[0].id;
+      const tc = await centre(sel(target));
+      await clickAt(tc.x, tc.y, { button: "right" });
+      await has(sel("table-menu"));
+      ok((await page.eval(`document.querySelector('[data-testid="table-menu"]').getAttribute("role")`)) === "menu", "the table menu has the menu role");
+      ok((await page.eval(`document.querySelectorAll('[data-testid="table-menu"] [role="menuitem"]').length`)) === 5, "the table menu offers five actions");
+      await ishot("context-menu");
+      await esc(); await gone(sel("table-menu"));
+      ok((await active()).testid === target, "closing the table menu returns focus to the tile: " + JSON.stringify(await active()));
+      await mouse("mouseMoved", tc.x, tc.y); await mouse("mousePressed", tc.x, tc.y, { button: "left", buttons: 1, clickCount: 1 });
+      await settle(750);
+      await mouse("mouseReleased", tc.x, tc.y, { button: "left", clickCount: 1 });
+      await has(sel("table-menu"));
+      await settle(500);
+      ok(!(await dialogUp()), "a long press opens the menu and not the seat dialog");
+      await esc(); await gone(sel("table-menu"));
+      await page.eval(`window.__printed = 0; window.print = () => { window.__printed++; }`);
+      await page.eval(`document.querySelector(${q(sel(busy))}).focus()`);
+      await key("F10", "F10", 121, { modifiers: 8 });
+      await has(sel("table-menu"));
+      await click(sel("ctx-bill"));
+      await page.waitFor(`/^\\/tables\\/\\d+\\/bill$/.test(location.pathname)`, 8000, "Print bill opens the bill");
+      await page.waitFor(`window.__printed === 1`, 5000, "Print bill asks for the print dialog");
+      metrics.interactions.contextMenu = true;
+
+      // 4. double click seats a walk-in
+      await toFloor();
+      const f3 = (await freeTiles()).find((t) => t.seats >= 2);
+      const dc = await centre(sel(f3.id));
+      await mouse("mouseMoved", dc.x, dc.y);
+      await mouse("mousePressed", dc.x, dc.y, { button: "left", buttons: 1, clickCount: 1 }); await mouse("mouseReleased", dc.x, dc.y, { button: "left", clickCount: 1 });
+      await mouse("mousePressed", dc.x, dc.y, { button: "left", buttons: 1, clickCount: 2 }); await mouse("mouseReleased", dc.x, dc.y, { button: "left", clickCount: 2 });
+      await page.waitFor(`document.querySelector(${q(sel(f3.id))}).dataset.status !== "free"`, 5000, "a double click seats a walk-in");
+      await settle(600);
+      ok(!(await dialogUp()) && (await route()) === "/floor", "a double click seats at once, with no dialog");
+      metrics.interactions.dblclick = true;
+
+      // 5. arrow keys on a roving tabindex; Enter opens the table
+      await page.eval(`document.querySelector('[data-testid="table-D1"]').focus()`);
+      await settle(100);
+      ok((await page.eval(`document.querySelectorAll('[data-testid^="table-"][tabindex="0"]').length`)) === 1, "exactly one tile is in the tab order");
+      await key("ArrowRight", "ArrowRight", 39);
+      const afterRight = (await active()).testid;
+      ok(afterRight && afterRight !== "table-D1", "ArrowRight moves focus to another tile, got " + afterRight);
+      ok((await page.eval(`document.querySelector(${q(sel(afterRight))}).getAttribute("tabindex")`)) === "0", "the tab stop follows focus");
+      await key("ArrowLeft", "ArrowLeft", 37);
+      ok((await active()).testid === "table-D1", "ArrowLeft moves back");
+      await key("ArrowDown", "ArrowDown", 40);
+      const afterDown = (await active()).testid;
+      ok(afterDown && afterDown !== "table-D1", "ArrowDown moves to a tile below, got " + afterDown);
+      await key("ArrowUp", "ArrowUp", 38);
+      ok((await active()).testid === "table-D1", "ArrowUp moves back up");
+      await page.eval(`document.querySelector(${q(sel(busy))}).focus()`);
+      await key("Enter", "Enter", 13, { text: "\r" });
+      await page.waitFor(`/^\\/tables\\/\\d+$/.test(location.pathname)`, 8000, "Enter on an occupied tile opens its order");
+      metrics.interactions.arrows = true;
+
+      // 6. shortcuts, never while typing
+      await letter("k");
+      await page.waitFor(`location.pathname === "/kds/kitchen"`, 5000, "k goes to the kitchen");
+      await letter("f");
+      await page.waitFor(`location.pathname === "/floor"`, 5000, "f goes to the floor");
+      await has(sel("table-D1"));
+      await letter("n");
+      await has(sel("seat-form"));
+      await esc(); await gone(sel("seat-form"));
+      await key("?", "Slash", 191, { modifiers: 8, text: "?" });
+      await has(sel("shortcuts-list"));
+      ok((await page.eval(`document.querySelectorAll('[data-testid="shortcuts-list"] kbd').length`)) >= 10, "the sheet lists the shortcuts");
+      await ishot("shortcuts-sheet");
+      await esc(); await gone(sel("shortcuts-list"));
+      await page.eval(`document.querySelector(${q(sel(busy))}).click()`);
+      await page.waitFor(`/^\\/tables\\/\\d+$/.test(location.pathname)`, 8000, "an order screen");
+      const orderUrl = await route();
+      await key("/", "Slash", 191, { text: "/" });
+      await page.waitFor(`document.activeElement?.tagName === "INPUT" && !!document.activeElement.closest('[data-testid="menu-search"], [data-testid="menu-search"] *') || document.activeElement?.dataset?.testid === "menu-search"`, 3000, "/ focuses the menu search");
+      for (const c of ["n", "k", "f"]) await letter(c);
+      const typed = await page.eval(`document.activeElement.value`);
+      ok(typed === "nkf", "keys typed in a field go to the field, got " + typed);
+      ok((await route()) === orderUrl && !(await dialogUp()), "no shortcut fires while typing in a field");
+      await page.eval(`document.activeElement.blur()`);
+      metrics.interactions.shortcuts = true;
+
+      // 7. wheel on the stepper, paste into the note
+      await type('[data-testid="menu-search"] input, input[data-testid="menu-search"]', "");
+      await page.eval(`document.querySelector('[data-testid="item-burger"]').click()`);
+      await has(sel("qty-inc"));
+      await settle(400);
+      const qtyOf = () => page.eval(`Number(document.querySelector('[data-testid="qty-inc"]').parentElement.textContent.replace(/[^0-9]/g, "")) || 0`);
+      const q0 = await qtyOf();
+      const sc = await centre(sel("qty-inc"));
+      await mouse("mouseWheel", sc.x, sc.y, { deltaY: -100 });
+      await page.waitFor(`Number(document.querySelector('[data-testid="qty-inc"]').parentElement.textContent.replace(/[^0-9]/g, "")) === ${q0 + 1}`, 4000, "wheel up adds one");
+      await settle(200);
+      await mouse("mouseWheel", sc.x, sc.y, { deltaY: 100 });
+      await page.waitFor(`Number(document.querySelector('[data-testid="qty-inc"]').parentElement.textContent.replace(/[^0-9]/g, "")) === ${q0}`, 4000, "wheel down takes one off");
+      metrics.interactions.wheel = true;
+      await esc(); await gone('[role="dialog"]');
+      await page.eval(`navigator.clipboard.writeText("- no nuts\\n- extra napkins\\n2) high chair")`);
+      const noteIn = `${sel("order-note")} input, input${sel("order-note")}, #order-note`;
+      await page.eval(`document.querySelector(${q(noteIn)}).focus()`);
+      await key("v", "KeyV", 86, { modifiers: 2, commands: ["paste"] });
+      await page.waitFor(`(document.querySelector(${q(noteIn)})?.value || "").includes("high chair")`, 5000, "pasting a list fills the note");
+      const noteValue = await page.eval(`document.querySelector(${q(noteIn)}).value`);
+      ok(noteValue === "no nuts, extra napkins, high chair", "pasted lines become one entry each, got " + noteValue);
+      metrics.interactions.paste = true;
+
+      // 8. copy the bill as plain text
+      await click(sel("to-bill"));
+      await has(sel("receipt"));
+      await page.eval(`navigator.clipboard.writeText("old"); getSelection().selectAllChildren(document.querySelector('[data-testid="receipt"]'))`);
+      await key("c", "KeyC", 67, { modifiers: 2, commands: ["copy"] });
+      await page.waitFor(`navigator.clipboard.readText().then((t) => t.startsWith("Brasa")).catch(() => false)`, 5000, "copying the receipt copies the summary");
+      const summary = await page.eval(`navigator.clipboard.readText()`);
+      ok(/Total/.test(summary) && !summary.includes("⁦"), "the summary is plain text with a total: " + summary);
+      await page.eval(`navigator.clipboard.writeText("old")`);
+      await click(sel("copy-summary"));
+      await page.waitFor(`navigator.clipboard.readText().then((t) => t.startsWith("Brasa")).catch(() => false)`, 5000, "the Copy summary button copies it too");
+      metrics.interactions.copy = true;
+
+      // 9. drop an image on a dish card
+      await click(sel("nav-settings")); await has(sel("photo-card-burger"));
+      const dropFile = async (card, file) => {
+        const c = await centre(card);
+        const data = { items: [], files: [file], dragOperationsMask: 1 };
+        await page.send("Input.dispatchDragEvent", { type: "dragEnter", x: c.x, y: c.y, data });
+        await page.send("Input.dispatchDragEvent", { type: "dragOver", x: c.x, y: c.y, data });
+        await page.send("Input.dispatchDragEvent", { type: "drop", x: c.x, y: c.y, data });
+        await settle(500);
+      };
+      const reds = (id, hex) => page.eval(`document.querySelectorAll('[data-testid="photo-preview-${id}"] rect[fill="${hex}"]').length`);
+      await dropFile(sel("photo-card-burger"), noteTxt);
+      ok(/PNG/.test(await text(sel("photo-msg-burger"))), "a text file is refused with a visible message: " + await text(sel("photo-msg-burger")));
+      await dropFile(sel("photo-card-burger"), hugePng);
+      ok(/MB|ميغا/.test(await text(sel("photo-msg-burger"))), "an oversize image is refused with a visible message: " + await text(sel("photo-msg-burger")));
+      ok((await reds("burger", "#ff0000")) === 0, "a refused file changes nothing");
+      await dropFile(sel("photo-card-burger"), redPng);
+      await page.waitFor(`document.querySelectorAll('[data-testid="photo-preview-burger"] rect[fill="#ff0000"]').length > 100`, 6000, "a dropped PNG becomes the preview");
+      await ishot("photo-dropped");
+      const other = await page.eval(`[...document.querySelectorAll('[data-testid^="photo-card-"]')].map((c) => c.dataset.testid.slice(11)).find((x) => x !== "burger")`);
+      await page.send("DOM.enable");
+      const doc = await page.send("DOM.getDocument", { depth: 0 });
+      const { nodeId } = await page.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector: `[data-testid="photo-file-${other}"]` });
+      await page.send("DOM.setFileInputFiles", { nodeId, files: [bluePng] });
+      await page.waitFor(`document.querySelectorAll('[data-testid="photo-preview-${other}"] rect[fill="#0000ff"]').length > 100`, 6000, "the file input takes a photo too").catch(async (e) => { throw new Error(e.message + " | msg=" + await text(sel("photo-msg-" + other)) + " | files=" + await page.eval(`document.querySelector('[data-testid="photo-file-${other}"]').files.length`) + " | other=" + other + " | rects=" + await page.eval(`document.querySelectorAll('[data-testid="photo-preview-${other}"] rect').length`)); });
+      await click(sel("photo-reset-" + other));
+      await page.waitFor(`document.querySelectorAll('[data-testid="photo-preview-${other}"] rect[fill="#0000ff"]').length === 0`, 4000, "Remove photo restores the art");
+      await click(sel("nav-floor")); await has(sel("table-D1"));
+      await page.eval(`document.querySelector(${q(sel(busy))}).click()`);
+      await page.waitFor(`/^\\/tables\\/\\d+$/.test(location.pathname)`, 8000, "an order screen");
+      await page.waitFor(`document.querySelectorAll('[data-testid="item-burger"] rect[fill="#ff0000"]').length > 100`, 6000, "the menu card shows the dropped photo");
+      metrics.interactions.photoDrop = true;
+
+      // 10. the panel with focus is highlighted
+      await toFloor();
+      await page.eval(`document.querySelector('[data-testid="wait-add"]').focus()`);
+      await page.waitFor(`document.querySelector('[data-panel="waitlist"]')?.dataset.active === "true" && document.querySelector('[data-panel="plan"]')?.dataset.active === "false"`, 3000, "focus in the waitlist highlights it");
+      await page.eval(`document.querySelector('[data-testid="table-D1"]').focus()`);
+      await page.waitFor(`document.querySelector('[data-panel="plan"]')?.dataset.active === "true" && document.querySelector('[data-panel="waitlist"]')?.dataset.active === "false"`, 3000, "focus in the plan highlights it");
+      await page.eval(`document.activeElement.blur()`);
+      await page.waitFor(`document.querySelector('[data-panel="plan"]')?.dataset.active === "false"`, 3000, "leaving focus clears the highlight");
+      metrics.interactions.panels = true;
+
+      // 11. a hidden tab holds the sim clock
+      await click(sel("nav-sim")); await has(sel("sim-page"));
+      await click(sel("speed-50")); await click(sel("sim-start"));
+      await page.eval(`Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }); Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange"))`);
+      await settle(400);
+      const c1 = await text(sel("clock"));
+      await settle(3500);
+      const c2 = await text(sel("clock"));
+      ok(c1 === c2, `the clock holds while the tab is hidden (${c1} then ${c2})`);
+      await page.eval(`delete document.visibilityState; delete document.hidden; document.dispatchEvent(new Event("visibilitychange"))`);
+      await page.waitFor(`document.querySelector('[data-testid="clock"]').textContent.trim() !== ${q(c2)}`, 15000, "the clock runs again once the tab is shown");
+      await click(sel("sim-pause"));
+      metrics.interactions.hiddenTab = true;
+
+      // 12. the kitchen: swipe to bump, rubber band, follow new tickets
+      await click(sel("nav-kitchen")); await has(sel("ticket-grid"));
+      const tickets = () => page.eval(`[...document.querySelectorAll('[data-testid^="ticket-"]')].map((t) => t.dataset.testid).filter((t) => /^ticket-\\d+$/.test(t))`);
+      let tk = await tickets();
+      ok(tk.length >= 2, "the kitchen has tickets to swipe, got " + tk.length);
+      const shiftOf = (id) => page.eval(`parseFloat(getComputedStyle(document.querySelector(${q(sel(id))})).translate) || 0`);
+      const head = async (id) => page.eval(`(() => { const r = document.querySelector(${q(sel(id))}).getBoundingClientRect(); return { x: Math.round(r.left + 60), y: Math.round(r.top + 28) }; })()`);
+      let p0 = await head(tk[0]);
+      await mouse("mouseMoved", p0.x, p0.y); await mouse("mousePressed", p0.x, p0.y, { button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 6; i++) { await mouse("mouseMoved", p0.x + i * 10, p0.y, { buttons: 1 }); await settle(40); }
+      ok((await shiftOf(tk[0])) > 30, "a ticket follows the pointer as it is pulled right");
+      await mouse("mouseReleased", p0.x + 60, p0.y, { button: "left", clickCount: 1 });
+      await page.waitFor(`Math.abs(parseFloat(getComputedStyle(document.querySelector(${q(sel(tk[0]))})).translate) || 0) < 1`, 5000, "a short pull springs back");
+      ok((await tickets()).includes(tk[0]), "a short pull does not bump");
+      p0 = await head(tk[0]);
+      await mouse("mouseMoved", p0.x, p0.y); await mouse("mousePressed", p0.x, p0.y, { button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 20; i++) { await mouse("mouseMoved", p0.x + i * 20, p0.y, { buttons: 1 }); await settle(30); }
+      const pulled = await shiftOf(tk[0]);
+      ok(pulled > 140 && pulled < 400, "past the limit the pull is rubber banded (400px of travel moved the ticket " + Math.round(pulled) + "px)");
+      await ishot("kds-swipe");
+      await mouse("mouseReleased", p0.x + 400, p0.y, { button: "left", clickCount: 1 });
+      await page.waitFor(`!document.querySelector(${q(sel(tk[0]))})`, 6000, "a long pull bumps the ticket");
+      tk = await tickets();
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      const pt = await head(tk[0]);
+      await page.eval(`window.__pe = []; for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) document.addEventListener(t, (e) => window.__pe.push(t + ":" + e.pointerType), true)`);
+      await touch("touchStart", [[pt.x, pt.y]]);
+      for (let i = 1; i <= 12; i++) { await touch("touchMove", [[pt.x + i * 20, pt.y]]); await settle(30); }
+      await touch("touchEnd", []);
+      await page.waitFor(`!document.querySelector(${q(sel(tk[0]))})`, 6000, "a touch swipe bumps the ticket").catch(async (e) => { throw new Error(e.message + " | events=" + JSON.stringify((await page.eval("window.__pe")).filter((v, i, a) => a.indexOf(v) === i || i > a.length - 3)) + " shift=" + await shiftOf(tk[0])); });
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+      tk = await tickets();
+      if (tk.length) {
+        await page.eval(`document.querySelector(${q(sel(tk[0]))}).focus()`);
+        await key("ArrowRight", "ArrowRight", 39);
+        await page.waitFor(`!document.querySelector(${q(sel(tk[0]))})`, 5000, "the right arrow bumps the focused ticket");
+      }
+      metrics.interactions.swipe = true;
+
+      // follow new tickets unless the cook has scrolled up
+      await setSize(1280, 520);
+      await click(sel("nav-sim")); await has(sel("sim-page"));
+      await click(sel("speed-50")); await click(sel("sim-rush")); await click(sel("sim-start"));
+      await click(sel("nav-kitchen")); await has(sel("ticket-scroll"));
+      await page.waitFor(`(() => { const s = document.querySelector('[data-testid="ticket-scroll"]'); return s.scrollHeight > s.clientHeight + 60; })()`, 90000, "enough tickets to scroll");
+      const atEnd = () => page.eval(`(() => { const s = document.querySelector('[data-testid="ticket-scroll"]'); return s.scrollHeight - s.scrollTop - s.clientHeight <= 40; })()`);
+      const count = () => page.eval(`[...document.querySelectorAll('[data-testid^="ticket-"]')].filter((t) => /^ticket-\\d+$/.test(t.dataset.testid)).length`);
+      const n0 = await count();
+      await page.waitFor(`[...document.querySelectorAll('[data-testid^="ticket-"]')].filter((t) => /^ticket-\\d+$/.test(t.dataset.testid)).length > ${n0}`, 60000, "a new ticket arrives");
+      await page.waitFor(`(() => { const s = document.querySelector('[data-testid="ticket-scroll"]'); return s.scrollHeight - s.scrollTop - s.clientHeight <= 40; })()`, 5000, "the list follows a new ticket to the bottom");
+      const sp = await centre(sel("ticket-scroll"));
+      await mouse("mouseWheel", sp.x, sp.y, { deltaY: -4000 });
+      await page.waitFor(`document.querySelector('[data-testid="ticket-scroll"]').scrollTop < 40`, 5000, "the cook scrolls up");
+      await page.waitFor(`!!document.querySelector('[data-testid="new-tickets"]')`, 90000, "a new ticket arrives while the cook reads higher up and shows the pill");
+      ok(!(await atEnd()), "the list does not jump while the cook is reading");
+      await ishot("kds-new-tickets-pill");
+      await click(sel("new-tickets"));
+      await page.waitFor(`(() => { const s = document.querySelector('[data-testid="ticket-scroll"]'); return s.scrollHeight - s.scrollTop - s.clientHeight <= 40; })()`, 6000, "the pill jumps to the newest tickets");
+      await gone(sel("new-tickets"));
+      await click(sel("nav-sim")); await has(sel("sim-pause")); await click(sel("sim-pause"));
+      await setSize(1280, 900);
+      metrics.interactions.follow = true;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    };
+    if (process.env.E2E_FOCUS === "interact") {
+      await page.send("Page.navigate", { url: base + "/floor" });
+      await has('[data-testid="table-D1"]');
+      await menuPick("role-menu", "Manager");
+      await runInteractions();
+      metrics.consoleProblems = problems.length;
+      console.log(JSON.stringify(metrics, null, 2));
+      ok(problems.length === 0, "no console problems: " + problems.join("\n"));
+      ok((await page.eval("window.__csp")).length === 0, "zero CSP violations");
+      console.log("PASS: interactions only");
+      return;
     }
 
     // ---- seat a table ----
@@ -518,7 +921,7 @@ async function main() {
       }
       await click('[data-testid="section-dining"]');
       for (const route of ROUTES) {
-        await go(route);
+        await go(route); await settle(450); await settled();
         const ox = await overflowX();
         if (ox > 1) problems.push(`${w}px ${route} scrolls sideways by ${ox}px`);
         if (w <= 760) {
@@ -526,7 +929,7 @@ async function main() {
             window.scrollTo(0, document.documentElement.scrollHeight);
             const nav = document.querySelector("nav").getBoundingClientRect();
             const main = document.querySelector("main");
-            const focusable = [...main.querySelectorAll("a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter((e) => e.getClientRects().length > 0 && !e.disabled);
+            const focusable = [...main.querySelectorAll("a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter((e) => e.getClientRects().length > 0 && !e.disabled && !e.parentElement.closest('[data-testid="ticket-scroll"]'));
             const lastBottom = Math.max(0, ...focusable.map((e) => e.getBoundingClientRect().bottom));
             const contentBottom = parseFloat(getComputedStyle(main).paddingBottom) >= nav.height ? 0 : 1e9;
             return nav.top > 0 ? { nav: nav.top, lastBottom, contentBottom, pad: getComputedStyle(main).paddingBottom, navH: nav.height } : null;
@@ -579,6 +982,30 @@ async function main() {
     ok(/transform|translate/.test(flip), "reordering plays a FLIP transform, saw keyframe properties: " + flip);
     await page.waitFor(`document.querySelectorAll('article[data-testid^="ticket-"]').length === ${tickets0 - 1}`, 5000, "bumped ticket leaves the DOM");
     metrics.motion = { toastEnter: toastAnim, flipProps: flip };
+
+    // ---- motion: a dialog enters and settles, and reduced motion plays none of it ----
+    await go("/floor");
+    await settle(500);
+    const dialogP = watch(700);
+    await page.eval(`document.querySelector('[data-testid="walkin"]').click()`);
+    const dialogAnims = await dialogP;
+    ok(/scale|opacity/.test(Object.entries(dialogAnims).filter(([k]) => /dialog|seat-form/.test(k)).map(([, v]) => v).join(",")), "a dialog plays an entry animation, saw " + JSON.stringify(dialogAnims));
+    await settled();
+    await keyPress("Escape", "Escape", 27);
+    await page.waitFor(`!document.querySelector('[role="dialog"]')`, 3000, "dialog leaves after its exit");
+    metrics.motion.dialog = dialogAnims;
+    metrics.motion.pulse = pulseSeen;
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await go("/floor");
+    await settle(500);
+    const reducedP = watch(900);
+    await page.eval(`document.querySelector('[data-testid="walkin"]').click()`);
+    const reducedAnims = await reducedP;
+    ok(!Object.values(reducedAnims).some((v) => /scale|translate|boxShadow|opacity/.test(v)), "reduced motion plays no entrance, saw " + JSON.stringify(reducedAnims));
+    await keyPress("Escape", "Escape", 27);
+    await page.waitFor(`!document.querySelector('[role="dialog"]')`, 3000, "dialog gone at once under reduced motion");
+    metrics.motion.reduced = reducedAnims;
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
 
     // ---- sold-out items vanish everywhere at once, and a second tab stays in sync ----
     const tabB = await browser.send("Target.createTarget", { url: "about:blank" });
@@ -680,6 +1107,9 @@ async function main() {
       await setLang("English");
       await setSize(1280, 800);
     }
+
+    // ---- hands-on interactions ----
+    await runInteractions();
 
     // ---- simulation at top speed ----
     await page.send("Page.navigate", { url: base + "/sim" });

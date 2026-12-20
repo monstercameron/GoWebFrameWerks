@@ -3,6 +3,7 @@ package restaurant
 import (
 	"context"
 	"strconv"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/menu"
@@ -19,7 +20,9 @@ var (
 	menuPane   = css.Style(css.Decls("display: flex; flex-direction: column; height: 100%; min-height: 0"))
 	menuScroll = css.Style(scrollFade, css.Decls("--fade-bg: var(--bg); flex: 1; min-height: 0; padding: 8px 0; padding-inline-end: var(--s1)"))
 	menuGrid   = css.Style(css.Decls("display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--s3)"))
-	itemCard   = css.Style(css.Decls("display: flex; flex-direction: column; gap: var(--s2); text-align: start; padding: var(--s3) var(--s4); min-height: 112px; border-radius: var(--r3); border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer"), focusRing, css.Hover(css.Decls("border-color: var(--accent); box-shadow: var(--shadow-1)")), css.Active(css.Decls("transform: scale(0.985)")))
+	itemCard   = css.Style(appear, liftOnHover, css.Decls("display: flex; flex-direction: column; gap: var(--s2); text-align: start; padding: var(--s3) var(--s4); min-height: 112px; border-radius: var(--r3); border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer"), focusRing, css.Hover(css.Decls("border-color: var(--accent)")))
+	itemTop    = css.Style(css.Decls("display: flex; align-items: flex-start; gap: var(--s3)"))
+	modArt     = css.Style(css.Decls("display: flex; align-items: center; gap: var(--s3)"))
 	itemName   = css.Style(css.Decls("font-weight: 800; font-size: 15.5px; line-height: 1.25"))
 	itemDesc   = css.Style(css.Decls("font-size: 13px; line-height: 1.35; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"))
 	itemFoot   = css.Style(css.Decls("display: flex; align-items: center; gap: 6px; margin-top: auto; flex-wrap: wrap"))
@@ -73,9 +76,11 @@ func (m *menuBrowser) render(ctx context.Context) h.Node {
 		}
 		m.cat.Set(v)
 	})
-	options := []kit.Option{{Value: "all", Label: msg("menu.all"), Attrs: testID("cat-all")}}
+	options := []kit.Option{{Value: "all", Label: msg("menu.all"), Leading: glyph("list"), Attrs: testID("cat-all")}}
 	for _, c := range menu.Categories {
-		options = append(options, kit.Option{Value: string(c), Label: msg("cat." + string(c)), Attrs: testID("cat-" + string(c))})
+		c := c
+		options = append(options, kit.Option{Value: string(c), Label: msg("cat." + string(c)), Attrs: testID("cat-" + string(c)),
+			Leading: func(context.Context) h.Node { return categoryArt(c, art22) }})
 	}
 	search := kit.SearchField(ctx, kit.SearchFieldOpts{Common: kit.Common{AriaLabel: msg("menu.search"), Attrs: testID("menu-search")},
 		Value: m.query, Placeholder: msg("menu.search_ph"), Clearable: true})
@@ -86,7 +91,14 @@ func (m *menuBrowser) render(ctx context.Context) h.Node {
 			h.If(func(t *rx.Track) bool { return len(m.visible(t)) == 0 }, func(ctx context.Context) h.Node {
 				return widgets.EmptyState(ctx, widgets.EmptyOpts{Leading: glyph("search"), Title: msg("menu.none"), Compact: true, Bordered: true})
 			}),
-			h.Div(menuGrid, h.TestID("menu-grid"), h.ForValues(m.visible, func(ctx context.Context, it menu.Item) h.Node { return m.card(ctx, it) }))))
+			h.Div(menuGrid, h.TestID("menu-grid"),
+				// One listener serves every card of the long grid: the card is found from the click.
+				h.Delegate("click", "[data-item]", func(e h.Event) {
+					if it, ok := m.st.Menu.Item(e.Data("item")); ok {
+						m.onPick(it)
+					}
+				}),
+				h.ForValues(m.visible, func(ctx context.Context, it menu.Item) h.Node { return m.card(ctx, it) }))))
 }
 
 // boolStr renders a boolean as the "true"/"false" string ARIA state attributes expect.
@@ -103,11 +115,12 @@ func (m *menuBrowser) card(ctx context.Context, it menu.Item) h.Node {
 	}
 	tags = append(tags, h.Span(itemPrice, h.Text(m.st.MoneyFn(func(*rx.Track) moneyAmount { return it.Price }))))
 	loc := i18n.Locale(ctx)
-	return h.Button(itemCard, h.Type("button"), h.TestID("item-"+it.ID), h.Click(func() { m.onPick(it) }),
+	return h.Button(itemCard, h.Type("button"), h.TestID("item-"+it.ID), h.Attr("data-item", it.ID),
 		h.BindAttr("aria-label", func(t *rx.Track) string {
 			return it.Name.In(loc(t)) + ", " + m.st.MoneyAt(t, it.Price)
 		}),
-		h.Div(itemName, h.Text(func(t *rx.Track) string { return it.Name.In(loc(t)) })),
+		h.Div(itemTop, dishPicture(m.st, it, art56, artTile5),
+			h.Div(itemName, h.Text(func(t *rx.Track) string { return it.Name.In(loc(t)) }))),
 		h.Div(itemDesc, h.Text(func(t *rx.Track) string { return it.Desc.In(loc(t)) })),
 		h.Div(tags...))
 }
@@ -205,7 +218,9 @@ func (d *modifierDialog) render(ctx context.Context) h.Node {
 			return out
 		}
 		return h.Div(colFlex, h.TestID("modifier-form"),
-			h.Div(muted, h.Text(func(t *rx.Track) string { return d.item.Get(t).Desc.In(loc(t)) })),
+			h.Div(modArt,
+				h.Key(func(t *rx.Track) string { return d.item.Get(t).ID }, func(context.Context, string) h.Node { return dishArt(d.item.Peek(), art56, artTile5) }),
+				h.Div(muted, h.Text(func(t *rx.Track) string { return d.item.Get(t).Desc.In(loc(t)) }))),
 			h.ForValues(groups, func(ctx context.Context, g menu.Group) h.Node {
 				kind := "radio"
 				if g.Max > 1 {
@@ -268,7 +283,16 @@ func qtyControl(ctx context.Context, get rx.Getter[int], set func(int)) h.Node {
 		return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{AriaLabel: msg(nameKey), Attrs: testID(id)}, Variant: kit.Secondary, IconOnly: true,
 			Leading: glyph(iconName), OnClick: func() { set(get(rx.Untracked()) + delta) }})
 	}
-	return h.Div(stepper, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.qty")),
+	// The wheel steps the count while the pointer is over the stepper.
+	wheel := h.OnWheel(func(e h.Event) {
+		switch {
+		case e.DeltaY() < 0:
+			set(get(rx.Untracked()) + 1)
+		case e.DeltaY() > 0:
+			set(get(rx.Untracked()) - 1)
+		}
+	}, h.ThrottleLeadingOnly(90*time.Millisecond))
+	return h.Div(stepper, wheel, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.qty")),
 		step("qty-dec", "minus", "order.less", -1),
 		h.Span(stepperNum, h.Aria("live", "polite"), h.Text(rx.View(get, strconv.Itoa))),
 		step("qty-inc", "plus", "order.more", 1))

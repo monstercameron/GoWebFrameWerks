@@ -151,6 +151,30 @@ func isDirectOnlyEvent(name string) bool {
 	}
 }
 
+// isInterventionEvent reports whether Chrome treats listeners for name on
+// document, window or body as passive by default (the "intervention"), so a
+// preventDefault call from the root delegate is ignored.
+func isInterventionEvent(name string) bool {
+	switch name {
+	case "wheel", "mousewheel", "touchstart", "touchmove":
+		return true
+	default:
+		return false
+	}
+}
+
+// needsNonPassiveDirect reports whether h must bypass root delegation. The
+// root delegate for an intervention event is passive, so a handler that asks
+// to prevent default there could not cancel scrolling. Such handlers get one
+// non-passive listener on their own element instead of making the shared
+// document listener non-passive, which would make every wheel and touch
+// gesture on the page wait for Go before scrolling. Handlers without Prevent
+// keep the passive delegate. This is the one exception to the rule of at most
+// one js.FuncOf per event type, and only handlers that request Prevent pay it.
+func needsNonPassiveDirect(h view.EventHandler) bool {
+	return h.Prevent && !h.Passive && isInterventionEvent(h.Event)
+}
+
 func isNonBubblingDelegatedEvent(name string) bool {
 	switch name {
 	case "focus", "blur",
@@ -244,10 +268,10 @@ func (em *eventManager) attachHandler(ctx context.Context, el js.Value, h view.E
 	}
 	owner, _ := rx.OwnerFromContext(ctx)
 
-	// Direct listeners are used only for passive listeners and enter/leave events
+	// Direct listeners are used for passive listeners, Prevent on intervention events, and enter/leave events
 	// whose semantics differ from capture delegation. Non-bubbling events use
 	// capture-phase delegation on document matching only at target.
-	if isDirectOnlyEvent(h.Event) || h.Passive {
+	if isDirectOnlyEvent(h.Event) || h.Passive || needsNonPassiveDirect(h) {
 		em.attachDirect(ctx, owner, el, h)
 		return
 	}

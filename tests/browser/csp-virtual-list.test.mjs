@@ -10,6 +10,54 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const BUILD_HASH = "deadbeef1234";
 
+// Chromium and temp-dir cleanup. The registry lives on globalThis because
+// run-jest.mjs imports each test file as a fresh module: the exit and signal
+// handlers are installed once per process, and they kill any browser still
+// running (by PID, never by image name) and delete its profile directory.
+const chromiumRegistry = (globalThis.__fwChromiumRegistry ??= (() => {
+  const live = new Set();
+  const killTree = (proc) => {
+    if (!proc || !proc.pid || proc.exitCode !== null || proc.signalCode !== null) return;
+    try {
+      if (process.platform === "win32") {
+        execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+      } else {
+        process.kill(-proc.pid, "SIGKILL");
+      }
+    } catch {
+      try { proc.kill("SIGKILL"); } catch {}
+    }
+  };
+  // Windows keeps the profile locked until the whole browser tree has exited.
+  const removeDir = (dir) => {
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {}
+  };
+  process.on("exit", () => {
+    for (const e of live) { killTree(e.proc); removeDir(e.dir); }
+    live.clear();
+  });
+  for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => process.exit(130));
+  return { live, killTree, removeDir };
+})());
+
+// spawnTracked starts a child that closeChild later kills as a tree. On POSIX the
+// child leads its own process group so the group kill reaches its helpers.
+function spawnTracked(binary, args, dir, stdio) {
+  const proc = spawn(binary, args, { stdio, detached: process.platform !== "win32" });
+  const entry = { proc, dir, closed: new Promise((resolve) => { proc.once("close", resolve); proc.once("error", resolve); }) };
+  chromiumRegistry.live.add(entry);
+  return proc;
+}
+
+// closeChild kills proc's whole tree, waits for it to exit, then deletes dir.
+async function closeChild(proc, dir) {
+  const entry = [...chromiumRegistry.live].find((e) => e.proc === proc);
+  chromiumRegistry.killTree(proc);
+  if (entry) await Promise.race([entry.closed, new Promise((r) => setTimeout(r, 10000).unref())]);
+  if (dir) chromiumRegistry.removeDir(dir);
+  if (entry) chromiumRegistry.live.delete(entry);
+}
+
 function findChromiumBinary() {
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
   const candidates = [
@@ -49,13 +97,13 @@ function launchChromium(binaryPath) {
       "about:blank"
     ];
 
-    const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawnTracked(binaryPath, args, userDataDir, ["ignore", "pipe", "pipe"]);
     let stderr = "";
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        reject(new Error(`Timed out waiting for Chromium DevTools port. stderr:\n${stderr}`));
+        closeChild(proc, userDataDir).then(() => reject(new Error(`Timed out waiting for Chromium DevTools port. stderr:\n${stderr}`)));
       }
     }, 15000);
 
@@ -69,11 +117,20 @@ function launchChromium(binaryPath) {
         resolve({ proc, port: Number(wsUrl.port), userDataDir });
       }
     });
-    proc.on("exit", (code) => {
+    const lastStderr = () => stderr.split(/\r?\n/).filter(Boolean).slice(-20).join("\n");
+    proc.on("error", (err) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
-        reject(new Error(`Chromium exited early with code ${code}. stderr:\n${stderr}`));
+        closeChild(proc, userDataDir).then(() => reject(new Error(`Chromium failed to start (${binaryPath}): ${err.message}`)));
+      }
+    });
+    // "close" fires after stderr is drained, so the last lines are complete.
+    proc.on("close", (code, signal) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        closeChild(proc, userDataDir).then(() => reject(new Error(`Chromium exited before DevTools was ready (code ${code}, signal ${signal}). Last stderr lines:\n${lastStderr()}`)));
       }
     });
   });
@@ -84,10 +141,13 @@ class CDPClient {
     this.ws = new WebSocket(wsUrl);
     this.nextId = 1;
     this.pending = new Map();
+    this.crashed = false;
     this.events = new Map();
     this.ready = new Promise((resolve, reject) => {
-      this.ws.addEventListener("open", () => resolve());
-      this.ws.addEventListener("error", (err) => reject(err));
+      const timer = setTimeout(() => reject(new Error("CDP websocket did not open within 15s")), 15000);
+      this.ws.addEventListener("open", () => { clearTimeout(timer); resolve(); });
+      this.ws.addEventListener("error", (err) => { clearTimeout(timer); reject(err); });
+      this.ws.addEventListener("close", () => { clearTimeout(timer); reject(new Error("CDP websocket closed before it opened")); });
     });
     this.ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
@@ -98,6 +158,8 @@ class CDPClient {
           if (msg.error) entry.reject(new Error(`CDP error ${msg.error.code}: ${msg.error.message}`));
           else entry.resolve(msg.result);
         }
+      } else if (msg.method === "Inspector.targetCrashed") {
+        this.failAll(new Error("renderer crashed"));
       } else if (msg.method) {
         const listeners = this.events.get(msg.method);
         if (listeners) {
@@ -107,8 +169,18 @@ class CDPClient {
     });
   }
 
+  // failAll marks the renderer as crashed and rejects every pending CDP call at
+  // once; later calls fail the same way instead of waiting out their deadline.
+  failAll(err) {
+    this.crashed = true;
+    const entries = [...this.pending.values()];
+    this.pending.clear();
+    for (const entry of entries) entry.reject(err);
+  }
+
   async send(method, params = {}) {
     await this.ready;
+    if (this.crashed) throw new Error("renderer crashed");
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -152,14 +224,14 @@ class CDPClient {
 async function connectPageCDP(debugPort) {
   let pageTarget = null;
   for (let i = 0; i < 20; i++) {
-    const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
+    const res = await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(10000) });
     const targets = await res.json();
     pageTarget = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
     if (pageTarget) break;
     await new Promise((r) => setTimeout(r, 100));
   }
   if (!pageTarget) {
-    const res = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" });
+    const res = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT", signal: AbortSignal.timeout(10000) });
     if (res.ok) pageTarget = await res.json();
   }
   if (!pageTarget || !pageTarget.webSocketDebuggerUrl) {
@@ -168,6 +240,7 @@ async function connectPageCDP(debugPort) {
   const client = new CDPClient(pageTarget.webSocketDebuggerUrl);
   await client.send("Page.enable");
   await client.send("Runtime.enable");
+  await client.send("Inspector.enable");
   await client.send("Log.enable");
   return client;
 }
@@ -175,7 +248,7 @@ async function connectPageCDP(debugPort) {
 function locateWasmExecJS() {
   const localCopy = path.join(__dirname, "wasm_exec.js");
   if (fs.existsSync(localCopy)) return localCopy;
-  const goRoot = execFileSync("go", ["env", "GOROOT"], { encoding: "utf8" }).trim();
+  const goRoot = execFileSync("go", ["env", "GOROOT"], { encoding: "utf8", timeout: 60000 }).trim();
   const candidates = [
     path.join(goRoot, "lib", "wasm", "wasm_exec.js"),
     path.join(goRoot, "misc", "wasm", "wasm_exec.js")
@@ -291,6 +364,16 @@ const FW_DOM_BRIDGE_JS = `(function() {
 
 function buildTempFixture() {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-csp-virt-app-"));
+  chromiumRegistry.live.add({ proc: null, dir: workDir });
+  try {
+    return buildTempFixtureIn(workDir);
+  } catch (err) {
+    chromiumRegistry.removeDir(workDir);
+    throw err;
+  }
+}
+
+function buildTempFixtureIn(workDir) {
   const repoPosix = REPO_ROOT.replace(/\\/g, "/");
 
   fs.writeFileSync(
@@ -474,7 +557,8 @@ func main() {
     {
       cwd: workDir,
       env: { ...process.env, GOOS: "js", GOARCH: "wasm" },
-      stdio: "inherit"
+      stdio: "inherit",
+      timeout: 170000
     }
   );
 
@@ -484,7 +568,8 @@ func main() {
     ["run", "./ssrgen", ssrNonce, BUILD_HASH],
     {
       cwd: workDir,
-      encoding: "utf8"
+      encoding: "utf8",
+      timeout: 170000
     }
   );
   const sepIdx = ssrGenOut.indexOf("\n---HTML---\n");
@@ -638,30 +723,10 @@ describe("Strict CSP virtual.List & css.Bind* (real Chromium)", () => {
   afterAll(async () => {
     if (cdp) cdp.close();
     if (serverInfo?.server) serverInfo.server.close();
-    if (browser?.proc) {
-      await new Promise((resolve) => {
-        if (browser.proc.exitCode !== null) {
-          resolve();
-          return;
-        }
-        const timer = setTimeout(resolve, 2000);
-        browser.proc.once("exit", () => {
-          clearTimeout(timer);
-          resolve();
-        });
-        try {
-          browser.proc.kill();
-        } catch {}
-      });
-    }
-    if (browser?.userDataDir) {
-      try {
-        fs.rmSync(browser.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-      } catch {}
-    }
+    if (browser?.proc) await closeChild(browser.proc, browser.userDataDir);
     if (fixture?.workDir) {
       try {
-        fs.rmSync(fixture.workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        chromiumRegistry.removeDir(fixture.workDir);
       } catch {}
     }
   });

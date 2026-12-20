@@ -39,5 +39,5 @@ var (
 	icon12       = css.Style(css.Decls("width: 12px; height: 12px"))
 	icon15       = css.Style(css.Decls("width: 15px; height: 15px"))
 	icon16       = css.Style(css.Decls("width: 16px; height: 16px"))
-	iconBase     = css.Style(css.Decls("width: 20px; height: 20px; flex: none; display: block"))
+	iconBase     = css.Style(css.Decls("width: 24px; height: 24px; flex: none; display: block"))
 )

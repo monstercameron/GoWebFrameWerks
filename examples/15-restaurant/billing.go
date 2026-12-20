@@ -3,14 +3,17 @@ package restaurant
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/a11y"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
 	"github.com/monstercameron/GoWebFrameWerks/web/intl"
 
 	"github.com/monstercameron/GoWebFrameWidgets/kit"
@@ -90,6 +93,13 @@ func newBillScreen(ctx context.Context, st *Store, table int) *billScreen {
 		return st.W.Bill(o.ID)
 	})
 	b.initTerminal(ctx)
+	// "Print bill" in a table's menu lands here and asks for the print dialog.
+	rx.Effect(ctx, func(_ context.Context, t *rx.Track) {
+		if st.Intent.Get(t) == "print" {
+			st.Intent.Set("")
+			printPage()
+		}
+	})
 	return b
 }
 
@@ -158,6 +168,8 @@ func (b *billScreen) receipt(ctx context.Context) h.Node {
 		})
 	}
 	return h.Section(receipt, h.TestID("receipt"), h.BindAttr("aria-label", i18n.BindT(ctx, "bill.receipt")),
+		// Copying anywhere in the receipt puts the plain-text summary on the clipboard.
+		h.OnCopy(func(h.Event) { b.copySummary() }, h.Prevent()),
 		h.Div(rcHead, h.Div(rcBrand, tr(ctx, "app.restaurant")),
 			h.Div(h.Text(func(t *rx.Track) string {
 				o := b.order(t)
@@ -193,6 +205,7 @@ func (b *billScreen) receipt(ctx context.Context) h.Node {
 			h.Div(rcTotal, tr(ctx, "bill.total"), h.Span(h.TestID("bill-total"), h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { return tot(t).Total })))),
 			h.Div(thanksLine, tr(ctx, "bill.thanks"))),
 		h.Div(noPrint, wrapRow, centerRow,
+			button(ctx, "copy-summary", kit.Secondary, msg("bill.copy"), "note", b.copySummary),
 			button(ctx, "print", kit.Secondary, msg("bill.print"), "print", printPage)))
 }
 
@@ -392,4 +405,63 @@ func (b *billScreen) requestPanel(ctx context.Context) h.Node {
 					return i18n.BindT(ctx, "bill.request")(t)
 				})}),
 			linkButton(ctx, "", kit.Secondary, msg("bill.back_order"), "", "/tables/"+strconv.Itoa(b.table))))
+}
+
+// summaryText is the bill as plain text, for the clipboard: the restaurant,
+// the table, one line per item and the totals.
+func (b *billScreen) summaryText() string {
+	st := b.st
+	loc := st.Locale()
+	o := b.order(rx.Untracked())
+	var sb strings.Builder
+	sb.WriteString(i18n.T(b.ctx, "app.restaurant") + "\n")
+	sb.WriteString(i18n.T(b.ctx, "bill.summary_for", i18n.Str("table", o.TableName), i18n.Str("server", st.StaffName(o.Server))) + "\n\n")
+	for _, l := range o.Lines {
+		if l.State == pos.LineVoid {
+			continue
+		}
+		it, _ := st.Menu.Item(l.Item)
+		sb.WriteString(strconv.Itoa(l.Qty) + "x " + it.Name.In(loc))
+		if mods := st.Menu.Label(l.Sel, loc); mods != "" {
+			sb.WriteString(" (" + mods + ")")
+		}
+		if l.Comp {
+			sb.WriteString("  " + i18n.T(b.ctx, "order.comped") + "\n")
+			continue
+		}
+		sb.WriteString("  " + st.Money(l.Unit*moneyAmount(l.Qty)) + "\n")
+	}
+	tot := b.bill.Peek().Totals
+	sb.WriteString("\n" + i18n.T(b.ctx, "bill.items") + ": " + st.Money(tot.Items) + "\n")
+	if tot.Discount != 0 {
+		sb.WriteString(i18n.T(b.ctx, "bill.discount") + ": " + st.Money(-tot.Discount) + "\n")
+	}
+	if tot.Service != 0 {
+		sb.WriteString(i18n.T(b.ctx, "bill.service") + ": " + st.Money(tot.Service) + "\n")
+	}
+	taxKey := "bill.tax"
+	if st.Settings.Peek().TaxInclusive {
+		taxKey = "bill.tax_incl"
+	}
+	sb.WriteString(i18n.T(b.ctx, taxKey) + ": " + st.Money(tot.Tax) + "\n")
+	sb.WriteString(i18n.T(b.ctx, "bill.total") + ": " + st.Money(tot.Total) + "\n")
+	return stripIsolates(sb.String())
+}
+
+// stripIsolates removes the bidirectional isolate marks the on-screen amounts
+// carry, which have no place in plain text.
+func stripIsolates(s string) string {
+	return strings.NewReplacer("\u2066", "", "\u2069", "").Replace(s)
+}
+
+// copySummary writes the plain-text summary to the clipboard and says whether it worked.
+func (b *billScreen) copySummary() {
+	device.ClipboardWriteTextAsync(b.ctx, b.summaryText(), func(err error) {
+		if err != nil {
+			b.st.Notify("bill.copy_failed", "")
+			return
+		}
+		b.st.Notify("bill.copied", "")
+		a11y.Announce(b.ctx, i18n.T(b.ctx, "bill.copied"), a11y.Polite)
+	})
 }

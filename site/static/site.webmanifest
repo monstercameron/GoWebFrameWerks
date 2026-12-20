@@ -1,0 +1,15 @@
+{
+  "name": "GoWebFrameWerks",
+  "short_name": "GoWebFrameWerks",
+  "description": "A pure-Go WebAssembly web framework: live demos, a feature studio, benchmarks and the architecture.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "browser",
+  "background_color": "#E8ECEA",
+  "theme_color": "#E8ECEA",
+  "icons": [
+    {"src": "./assets/mark.svg", "sizes": "any", "type": "image/svg+xml"},
+    {"src": "./assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

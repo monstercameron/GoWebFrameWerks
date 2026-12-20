@@ -65,6 +65,50 @@ function expect(actual) {
   return api;
 }
 
+// Hook deadlines. beforeAll builds Go to Wasm, so it gets a generous bound;
+// everything else only starts or stops a process.
+const HOOK_DEADLINES_MS = { beforeAll: 180000, afterAll: 30000, beforeEach: 60000, afterEach: 60000 };
+// The run fails if nothing is printed for this long.
+const IDLE_LIMIT_MS = Number(process.env.FW_BROWSER_IDLE_MS) || 5 * 60 * 1000;
+
+let lastOutputAt = Date.now();
+const where = { file: "", test: "" };
+for (const name of ["log", "error"]) {
+  const orig = console[name].bind(console);
+  console[name] = (...args) => { lastOutputAt = Date.now(); orig(...args); };
+}
+
+// runHook runs one hook and rejects when it does not settle by its deadline, so a
+// launch or build that never finishes fails the run instead of hanging it.
+function runHook(kind, label, fn) {
+  const ms = HOOK_DEADLINES_MS[kind];
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${kind} hook of "${label || where.file}" did not finish within ${ms / 1000}s`)), ms);
+  });
+  return Promise.race([Promise.resolve().then(fn), deadline]).finally(() => clearTimeout(timer));
+}
+
+// A run whose event loop drains before main() finishes would otherwise exit 0
+// without a summary.
+let finished = false;
+process.on("exit", () => {
+  if (!finished) {
+    console.error(`Runner exited before finishing (file "${where.file}", test "${where.test}").`);
+    process.exitCode = 1;
+  }
+});
+
+function startWatchdog() {
+  const timer = setInterval(() => {
+    const idle = Date.now() - lastOutputAt;
+    if (idle < IDLE_LIMIT_MS) return;
+    console.error(`WATCHDOG: no output for ${Math.round(idle / 1000)}s while running file "${where.file}", test "${where.test || "(hook)"}"`);
+    process.exit(1);
+  }, 5000);
+  return () => clearInterval(timer);
+}
+
 function createHarness() {
   const rootSuite = {
     name: "",
@@ -111,20 +155,31 @@ function createHarness() {
 
 async function runSuiteTree(suite, prefix = "", inheritedBefore = [], inheritedAfter = [], stats = { passed: 0, failed: 0 }) {
   const fullPrefix = prefix ? (suite.name ? `${prefix} > ${suite.name}` : prefix) : suite.name;
-  for (const fn of suite.beforeAll) {
-    await fn();
-  }
-
   const befores = [...inheritedBefore, ...suite.beforeEach];
   const afters = [...suite.afterEach, ...inheritedAfter];
 
   try {
+    let setupFailed = false;
+    where.test = `beforeAll ${fullPrefix}`;
+    for (const fn of suite.beforeAll) {
+      try {
+        await runHook("beforeAll", fullPrefix, fn);
+      } catch (err) {
+        setupFailed = true;
+        stats.failed++;
+        console.error(`FAIL (beforeAll ${fullPrefix}): ${err?.stack || err?.message || err}`);
+        break;
+      }
+    }
+    if (setupFailed) return stats;
+
     for (const t of suite.tests) {
       const label = fullPrefix ? `${fullPrefix} > ${t.name}` : t.name;
+      where.test = label;
       try {
-        for (const fn of befores) await fn();
+        for (const fn of befores) await runHook("beforeEach", label, fn);
         await t.fn();
-        for (const fn of afters) await fn();
+        for (const fn of afters) await runHook("afterEach", label, fn);
         stats.passed++;
         console.log(`PASS: ${label}`);
       } catch (err) {
@@ -136,9 +191,10 @@ async function runSuiteTree(suite, prefix = "", inheritedBefore = [], inheritedA
       await runSuiteTree(child, fullPrefix, befores, afters, stats);
     }
   } finally {
+    where.test = `afterAll ${fullPrefix}`;
     for (const fn of suite.afterAll) {
       try {
-        await fn();
+        await runHook("afterAll", fullPrefix, fn);
       } catch (err) {
         stats.failed++;
         console.error(`FAIL (afterAll ${fullPrefix}): ${err?.stack || err?.message || err}`);
@@ -162,6 +218,7 @@ async function main() {
 
   let totalPassed = 0;
   let totalFailed = 0;
+  const stopWatchdog = startWatchdog();
 
   for (const file of entries) {
     const harness = createHarness();
@@ -174,6 +231,8 @@ async function main() {
     globalThis.afterEach = harness.afterEach;
     globalThis.expect = expect;
 
+    where.file = file;
+    where.test = "";
     console.log(`\nRunning ${file}...`);
     const fileUrl = `${pathToFileURL(path.join(__dirname, file)).href}?t=${Date.now()}`;
     await import(fileUrl);
@@ -182,10 +241,11 @@ async function main() {
     totalFailed += stats.failed;
   }
 
+  stopWatchdog();
+  finished = true;
   console.log(`\n=== Browser Conformance Summary: ${totalPassed}/${totalPassed + totalFailed} PASSED ===`);
-  if (totalFailed > 0) {
-    process.exitCode = 1;
-  }
+  // Exit explicitly: a leaked server or child handle must not keep the run alive.
+  process.exit(totalFailed > 0 ? 1 : 0);
 }
 
 main().catch((err) => {

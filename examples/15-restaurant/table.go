@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/menu"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
@@ -35,6 +36,7 @@ var (
 	paneHide    = css.Style(css.Decls("--pane: 0"), css.Media(phoneQuery, css.Decls("display: none")))
 	paneSwitch  = css.Style(css.Decls("display: none; margin-bottom: var(--s3)"), css.Media(phoneQuery, css.Decls("display: flex")))
 	courseHead  = css.Style(css.Decls("scroll-snap-align: start; display: flex; align-items: center; gap: var(--s2); font-weight: 800; font-size: 13px; color: var(--ink-2); padding-bottom: 4px; border-bottom: 1px solid var(--line)"))
+	lineHead    = css.Style(css.Decls("display: flex; align-items: center; gap: var(--s2); min-width: 0"))
 	lineRow     = css.Style(css.Decls("scroll-snap-align: start; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px var(--s3); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--line)"))
 	lineVoid    = css.Style(css.Decls("opacity: 0.6"))
 	lineName    = css.Style(css.Decls("font-weight: 700; line-height: 1.25"))
@@ -145,7 +147,6 @@ func (o *orderScreen) repeat() {
 }
 
 func (o *orderScreen) sidebar(ctx context.Context) h.Node {
-	st := o.st
 	seatOptions := func() []kit.Option {
 		n := o.order(rx.Untracked()).Covers
 		out := make([]kit.Option, 0, n+1)
@@ -172,7 +173,7 @@ func (o *orderScreen) sidebar(ctx context.Context) h.Node {
 			slices.SortStableFunc(out, func(a, b pos.Line) int { return cmp.Compare(a.ID, b.ID) })
 			return out
 		}
-		courses = append(courses, h.If(func(t *rx.Track) bool { return len(lines(t)) > 0 }, func(ctx context.Context) h.Node {
+		courses = append(courses, anim.If(func(t *rx.Track) bool { return len(lines(t)) > 0 }, riseTrans, func(ctx context.Context) h.Node {
 			held := func(t *rx.Track) bool {
 				for _, l := range lines(t) {
 					if l.State == pos.LineHeld {
@@ -183,7 +184,7 @@ func (o *orderScreen) sidebar(ctx context.Context) h.Node {
 			}
 			return h.Div(h.TestID("course-"+strconv.Itoa(c)),
 				h.Div(courseHead, tr(ctx, "course."+strconv.Itoa(c)), h.Div(spacer),
-					h.If(held, func(context.Context) h.Node {
+					anim.If(held, popTrans, func(context.Context) h.Node {
 						return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("fire-" + strconv.Itoa(c))}, Label: msg("order.fire"), Variant: kit.Primary, Leading: glyph("fire"), OnClick: func() {
 							oid := o.orderID()
 							o.st.Undoable(oid, "fire", func(w *pos.World) error { return w.Fire(oid, c) })
@@ -198,15 +199,11 @@ func (o *orderScreen) sidebar(ctx context.Context) h.Node {
 			h.Div(paneLabel, tr(ctx, "order.ordering_for")),
 			kit.Segmented(ctx, kit.SegmentedOpts{Label: msg("order.seat_pick"), Value: seatSel, Options: seatOptions(), Wrap: true})),
 		h.Div(orderScroll, h.TestID("order-lines"),
-			h.If(func(t *rx.Track) bool { return len(o.order(t).Lines) == 0 }, func(context.Context) h.Node {
+			anim.If(func(t *rx.Track) bool { return len(o.order(t).Lines) == 0 }, fadeTrans, func(context.Context) h.Node {
 				return h.Div(emptyNote, icon("note", emptyGlyph), tr(ctx, "order.empty"))
 			}),
 			h.Fragment(courses...),
-			kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "order-note", Attrs: testID("order-note")}, Label: msg("order.table_note"), MaxLength: 120, Autocomplete: "off",
-				Value: mirror(ctx, func(t *rx.Track) string { return o.order(t).Note }, func(v string) {
-					oid := o.orderID()
-					st.Do(func(w *pos.World) error { return w.SetNote(oid, v) })
-				})})),
+			o.noteField(ctx)),
 		h.Div(orderFoot, o.totals(ctx), o.actions(ctx)))
 }
 
@@ -214,7 +211,7 @@ func (o *orderScreen) totals(ctx context.Context) h.Node {
 	st := o.st
 	tot := rx.NewMemoEqual(ctx, func(a, b pos.Totals) bool { return a == b }, func(t *rx.Track) pos.Totals { return st.Totals(o.order(t)) })
 	row := func(key string, f func(pos.Totals) moneyAmount, show func(pos.Totals) bool) h.Node {
-		return h.If(func(t *rx.Track) bool { return show(tot.Get(t)) }, func(context.Context) h.Node {
+		return anim.If(func(t *rx.Track) bool { return show(tot.Get(t)) }, collapseTrans, func(context.Context) h.Node {
 			return h.Div(totalRow, tr(ctx, key), h.Span(mono, h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { return f(tot.Get(t)) }))))
 		})
 	}
@@ -281,6 +278,7 @@ func (o *orderScreen) lineRow(ctx context.Context, row rx.Read[pos.Line]) h.Node
 	draft := func(t *rx.Track) bool { return row.Get(t).State == pos.LineDraft }
 	oid := o.orderID()
 	return h.Div(lineRow, h.Role("listitem"), h.TestID("line-"+strconv.Itoa(l.ID)),
+		appear, anim.Replay(func(t *rx.Track) pos.LineState { return row.Get(t).State }, flashLine),
 		css1(func(t *rx.Track) bool { return row.Get(t).State == pos.LineVoid }, lineVoid),
 		h.Div(h.IfElse(draft, func(context.Context) h.Node {
 			return qtyControl(ctx, func(t *rx.Track) int { return row.Get(t).Qty }, func(n int) {
@@ -289,7 +287,7 @@ func (o *orderScreen) lineRow(ctx context.Context, row rx.Read[pos.Line]) h.Node
 		}, func(context.Context) h.Node {
 			return h.Span(qtyCell, h.Text(func(t *rx.Track) string { return strconv.Itoa(row.Get(t).Qty) + "×" }))
 		})),
-		h.Div(
+		h.Div(lineHead, dishThumb(st, l.Item, art30, artTile3), h.Div(
 			h.Div(lineName, h.Text(func(t *rx.Track) string { return st.ItemName(t, l.Item) })),
 			h.Div(lineSub, h.Text(func(t *rx.Track) string {
 				v := row.Get(t)
@@ -310,7 +308,7 @@ func (o *orderScreen) lineRow(ctx context.Context, row rx.Read[pos.Line]) h.Node
 				return s
 			})),
 			widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("state-" + strconv.Itoa(l.ID))},
-				Label: live(func(t *rx.Track) string { return i18n.BindT(ctx, "line."+lineStateKey[row.Get(t).State])(t) })})),
+				Label: live(func(t *rx.Track) string { return i18n.BindT(ctx, "line."+lineStateKey[row.Get(t).State])(t) })}))),
 		h.Div(endColumn,
 			h.Span(mono, weight800, h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { return row.Get(t).Unit * moneyAmount(row.Get(t).Qty) }))),
 			kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, AriaLabel: msg("order.edit_line"), Attrs: testID("edit-" + strconv.Itoa(l.ID))}, Label: msg("action.edit"), Variant: kit.Ghost,
@@ -322,4 +320,24 @@ func join(a, b string) string {
 		return b
 	}
 	return a + " · " + b
+}
+
+// noteField is the table note. Pasting a list into it adds one entry per line,
+// so a typed-up allergy list or a chat message becomes a tidy note; the paste
+// is taken over because a text field would flatten the lines into one run.
+func (o *orderScreen) noteField(ctx context.Context) h.Node {
+	note := mirror(ctx, func(t *rx.Track) string { return o.order(t).Note }, func(v string) {
+		oid := o.orderID()
+		o.st.Do(func(w *pos.World) error { return w.SetNote(oid, v) })
+	})
+	paste := h.OnPaste(func(e h.Event) {
+		items := parsePastedList(e.DataText())
+		if len(items) == 0 {
+			return
+		}
+		note.Set(appendNote(note.Peek(), items, 120))
+		a11y.Announce(ctx, i18n.T(ctx, "order.paste_done", i18n.Int("n", len(items))), a11y.Polite)
+	}, h.Prevent())
+	return h.Div(paste,
+		kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "order-note", Attrs: testID("order-note"), Description: msg("order.paste_hint")}, Label: msg("order.table_note"), MaxLength: 120, Autocomplete: "off", Value: note}))
 }

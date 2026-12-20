@@ -84,8 +84,8 @@ func titleBlock(ctx context.Context, rc *router.Context) h.Node {
 // specSection lays out one spec-sheet row: title and note in the margin
 // column, content in the body column.
 func specSection(ctx context.Context, title, note string, body ...h.Node) h.Node {
-	return widgets.SpecSection(ctx, widgets.SpecSectionOpts{Title: kit.Lit(title), Note: kit.Lit(note),
-		Body: func(context.Context) h.Node { return h.Fragment(nodeItems(body)...) }})
+	return reveal(widgets.SpecSection(ctx, widgets.SpecSectionOpts{Title: kit.Lit(title), Note: kit.Lit(note),
+		Body: func(context.Context) h.Node { return h.Fragment(nodeItems(body)...) }}))
 }
 
 func nodeItems(nodes []h.Node) []h.Item {

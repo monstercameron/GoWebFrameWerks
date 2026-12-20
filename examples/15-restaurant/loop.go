@@ -34,6 +34,12 @@ func (s *Store) Start() {
 	// goroutine owns the Perf counters on native builds as well as in the browser.
 	rx.Every(s.ctx, tickEvery, func() {
 		now := time.Now()
+		if s.Hidden.Peek() {
+			// A tab in the background holds the evening where it was: the time
+			// away is dropped, not caught up on when the tab returns.
+			last = now
+			return
+		}
 		if now.Sub(lastFlush) >= time.Second {
 			lastFlush = now
 			s.Perf.flush(domNodes(), ownerCount())

@@ -73,3 +73,28 @@ func reportCrash(err error) {
 func markReturning() {
 	js.Global().Get("document").Set("cookie", ReturningCookie+"=1; path=/; max-age=31536000; SameSite=Lax")
 }
+
+// docHidden reports whether the browser tab is in the background.
+func docHidden() bool {
+	return js.Global().Get("document").Get("visibilityState").String() == "hidden"
+}
+
+// dialogOpen reports whether a modal dialog is showing, so single-key
+// shortcuts leave the dialog's own keys alone.
+func dialogOpen() bool {
+	return !js.Global().Get("document").Call("querySelector", `dialog[open], [role="dialog"]`).IsNull()
+}
+
+// focusByTestID moves focus to the input marked with the test id, or to the
+// control itself when it is not a wrapper. It reports whether anything took focus.
+func focusByTestID(id string) bool {
+	el := js.Global().Get("document").Call("querySelector", `[data-testid="`+id+`"]`)
+	if el.IsNull() {
+		return false
+	}
+	if in := el.Call("querySelector", "input, textarea"); !in.IsNull() {
+		el = in
+	}
+	el.Call("focus")
+	return true
+}

@@ -23,6 +23,9 @@ type listItem struct {
 var portalThemeKey = rx.NewKey[string]()
 
 func main() {
+	if mountScenario() {
+		return
+	}
 	_ = app.Mount("#app", conformanceRoot)
 }
 
@@ -93,6 +96,7 @@ func conformanceRoot(ctx context.Context) h.Node {
 	return h.Div(
 		h.ID("conformance-root"),
 		h.H1(h.T("GoWebFrameWerks Conformance App")),
+		motionSection(ctx),
 
 		// 1. Signal / Memo diamond
 		h.Section(
@@ -306,5 +310,8 @@ func conformanceRoot(ctx context.Context) h.Node {
 				})),
 			),
 		),
+
+		scrollSection(ctx),
+		streamSection(ctx),
 	)
 }

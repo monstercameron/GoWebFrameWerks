@@ -265,7 +265,7 @@ func TestPositionOverlayNativeAndStrictCSPStyle(t *testing.T) {
 			case view.StyleItem:
 				hasStaticStyle = true
 				for _, entry := range it.StyleEntries() {
-					if strings.Contains(entry.CSS, "translate3d(var(--fw-ov-x), var(--fw-ov-y), 0)") {
+					if strings.Contains(entry.CSS, "left:var(--fw-ov-x)") && strings.Contains(entry.CSS, "top:var(--fw-ov-y)") && !strings.Contains(entry.CSS, "transform") {
 						foundTransform = true
 					}
 				}
@@ -288,7 +288,7 @@ func TestPositionOverlayNativeAndStrictCSPStyle(t *testing.T) {
 		t.Error("expected compiled static CSS style item")
 	}
 	if !foundTransform {
-		t.Error("expected compiled CSS rule with translate3d(var(--fw-ov-x), var(--fw-ov-y), 0)")
+		t.Error("expected a compiled rule placing the popup with left and top from --fw-ov-x/--fw-ov-y and no transform, which would be scaled by an anim.Scale entrance")
 	}
 	if !hasVarX || !hasVarY {
 		t.Errorf("expected reactive CSS vars --fw-ov-x=0px and --fw-ov-y=6px (got x=%v y=%v)", hasVarX, hasVarY)
@@ -308,38 +308,52 @@ func TestComboboxPanelPortalUsesExternalTarget(t *testing.T) {
 	}
 }
 
-func TestOverlayToContainingBlockCoords(t *testing.T) {
+func TestContainingBlockToLocal(t *testing.T) {
 	tests := []struct {
-		name      string
-		pos       OverlayPosition
-		popupRect Rect
-		appliedX  float64
-		appliedY  float64
-		wantX     float64
-		wantY     float64
+		name  string
+		cb    containingBlock
+		pos   OverlayPosition
+		wantX float64
+		wantY float64
 	}{
 		{
-			name:      "no transformed ancestor keeps viewport coords",
-			pos:       OverlayPosition{X: 200, Y: 150},
-			popupRect: Rect{X: 0, Y: 0, Width: 100, Height: 40},
-			appliedX:  0,
-			appliedY:  0,
-			wantX:     200,
-			wantY:     150,
+			name:  "zero value keeps viewport coords",
+			pos:   OverlayPosition{X: 200, Y: 150},
+			wantX: 200,
+			wantY: 150,
 		},
 		{
-			name:      "transformed ancestor offsets the fixed origin",
-			pos:       OverlayPosition{X: 300, Y: 200},
-			popupRect: Rect{X: 120, Y: 80, Width: 100, Height: 40},
-			appliedX:  20,
-			appliedY:  30,
-			wantX:     200,
-			wantY:     150,
+			name:  "translated ancestor offsets the fixed origin",
+			cb:    containingBlock{X: 100, Y: 50, Scale: 1},
+			pos:   OverlayPosition{X: 300, Y: 200},
+			wantX: 200,
+			wantY: 150,
+		},
+		{
+			name:  "scaled ancestor divides viewport distances by its scale",
+			cb:    containingBlock{X: 100, Y: 50, Scale: 0.5},
+			pos:   OverlayPosition{X: 300, Y: 150},
+			wantX: 400,
+			wantY: 200,
+		},
+		{
+			name:  "popup margins are taken off",
+			cb:    containingBlock{X: 100, Y: 50, Scale: 0.5, MarginLeft: 4, MarginTop: 16},
+			pos:   OverlayPosition{X: 300, Y: 150},
+			wantX: 396,
+			wantY: 184,
+		},
+		{
+			name:  "negative scale is treated as no scale",
+			cb:    containingBlock{X: 10, Y: 10, Scale: -1},
+			pos:   OverlayPosition{X: 30, Y: 40},
+			wantX: 20,
+			wantY: 30,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := toContainingBlockCoords(tc.pos, tc.popupRect, tc.appliedX, tc.appliedY)
+			got := tc.cb.toLocal(tc.pos)
 			if got.X != tc.wantX || got.Y != tc.wantY {
 				t.Errorf("got (%v, %v), want (%v, %v)", got.X, got.Y, tc.wantX, tc.wantY)
 			}

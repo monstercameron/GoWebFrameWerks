@@ -25,6 +25,13 @@ func (d *floorDialogs) openMove() {
 	d.moveDlg.Show()
 }
 
+// openMoveFrom opens the move dialog with the party to move already chosen.
+func (d *floorDialogs) openMoveFrom(from int) {
+	d.moveFrom.Set(strconv.Itoa(from))
+	d.moveTo.Set("")
+	d.moveDlg.Show()
+}
+
 // renderMove is the dialog that moves a seated party, with its order, its
 // tickets and its server, to a free table.
 func (d *floorDialogs) renderMove(ctx context.Context) h.Node {

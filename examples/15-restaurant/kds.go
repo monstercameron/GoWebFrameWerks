@@ -34,11 +34,11 @@ var (
 	ticketName = css.Style(css.Decls("font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1"))
 	ticketTime = css.Style(css.Decls("white-space: nowrap; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 5px; font-weight: 800; font-size: 14px; padding: 2px 9px; border-radius: 999px; background: var(--urg); color: var(--paper)"))
 	ticketBody = css.Style(css.Decls("padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s2)"))
-	tLine      = css.Style(css.Decls("display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 var(--s2); align-items: baseline; font-size: 16px; font-weight: 700; line-height: 1.25"))
+	tLine      = css.Style(css.Decls("display: grid; grid-template-columns: 34px 30px minmax(0, 1fr); gap: 0 var(--s2); align-items: baseline; font-size: 16px; font-weight: 700; line-height: 1.25"))
 	tLineVoid  = css.Style(css.Decls("text-decoration: line-through; opacity: 0.55"))
-	tSub       = css.Style(css.Decls("grid-column: 2; font-size: 13.5px; font-weight: 600; opacity: 0.8"))
+	tSub       = css.Style(css.Decls("grid-column: 3; font-size: 13.5px; font-weight: 600; opacity: 0.8"))
 	allDay     = css.Style(css.Decls("display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r3); align-items: center"))
-	allDayItem = css.Style(css.Decls("display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 var(--s3); border-radius: 8px; background: var(--surface-3); font-weight: 700; font-size: 14px"))
+	allDayItem = css.Style(appear, css.Decls("display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 var(--s3); border-radius: 8px; background: var(--surface-3); font-weight: 700; font-size: 14px"))
 	allDayNum  = css.Style(css.Decls("font-family: var(--font-display); font-size: 22px; font-weight: 700; color: var(--accent)"))
 	bumpRow    = css.Style(css.Decls("display: flex; padding: var(--s2)"))
 	doneRow    = css.Style(css.Decls("display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface)"))
@@ -71,28 +71,30 @@ func kdsPage(ctx context.Context, rc *router.Context) h.Node {
 		Filter:  func(t pos.Ticket) bool { return t.Station == station && t.Done },
 		Compare: func(a, b pos.Ticket) int { return cmp.Compare(b.DoneAt, a.DoneAt) },
 	})
+	follow := newTicketFollow(ctx, open.Len)
 	title := "kds.kitchen"
 	if station == menu.Bar {
 		title = "kds.bar"
 	}
 	return h.Div(h.TestID("kds-"+string(station)),
-		pageHeader(ctx, title, widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Attrs: testID("kds-open")},
+		pageHeader(ctx, title, widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Attrs: append(testID("kds-open"), anim.Replay(open.Len, popTrans))},
 			Label: live(i18n.BindPlural(ctx, "tickets_open", func(t *rx.Track) float64 { return float64(open.Len(t)) }))})),
 		allDayStrip(ctx, st, open),
-		h.If(rx.Eq(open.Len, 0), func(ctx context.Context) h.Node {
+		anim.If(rx.Eq(open.Len, 0), riseTrans, func(ctx context.Context) h.Node {
 			return h.Div(h.TestID("kds-empty"), emptyState(ctx, "check", "kds.clear", "kds.clear_help"))
 		}),
-		h.Div(ticketGrid, h.TestID("ticket-grid"), anim.ForFLIP(open, flipOpts, func(ctx context.Context, row rx.Read[pos.Ticket], _ rx.Read[int]) h.Node {
+		h.P(muted, tr(ctx, "kds.swipe_hint")),
+		follow.scroller(ctx, h.Div(ticketGrid, h.TestID("ticket-grid"), anim.ForFLIP(open, flipOpts, func(ctx context.Context, row rx.Read[pos.Ticket], _ rx.Read[int]) h.Node {
 			return ticketView(ctx, st, row)
-		})),
-		h.If(func(t *rx.Track) bool { return done.Len(t) > 0 }, func(context.Context) h.Node {
+		}))),
+		anim.If(func(t *rx.Track) bool { return done.Len(t) > 0 }, riseTrans, func(context.Context) h.Node {
 			return h.Section(h.H2(sectionH, tr(ctx, "kds.recent")),
 				// Keyed by ticket: a bump adds one row at the top and drops one at the bottom,
 				// and the other rows, with their buttons, stay as they are.
 				h.Div(colFlex, gapS2, h.ForSlice(func(t *rx.Track) []pos.Ticket { return firstN(done.All(t), 6) }, func(tk pos.Ticket) int { return tk.ID }, eqTicket,
 					func(ctx context.Context, row rx.Read[pos.Ticket], _ rx.Read[int]) h.Node {
 						tk := row.Peek()
-						return h.Div(doneRow, h.TestID("done-"+strconv.Itoa(tk.ID)),
+						return h.Div(doneRow, appear, h.TestID("done-"+strconv.Itoa(tk.ID)),
 							h.Span(strong, h.T(tk.TableName)), h.Span(muted, tr(ctx, "course."+strconv.Itoa(tk.Course))), h.Div(spacer),
 							kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("recall-" + strconv.Itoa(tk.ID))}, Label: msg("kds.recall"), Variant: kit.Secondary, Leading: glyph("undo"),
 								OnClick: func() { st.Do(func(w *pos.World) error { return w.Recall(tk.ID) }) }}))
@@ -162,7 +164,7 @@ func ticketView(ctx context.Context, st *Store, row rx.Read[pos.Ticket]) h.Node 
 	mins := func(t *rx.Track) int64 { return max(st.ClockMin.Get(t)-row.Get(t).Fired/60, 0) }
 	level := func(t *rx.Track) int { return urgency(mins(t)) }
 	loc := i18n.Locale(ctx)
-	return h.Article(ticketCard, h.TestID("ticket-"+strconv.Itoa(tk.ID)), h.Role("group"),
+	return h.Article(ticketCard, appear, h.TestID("ticket-"+strconv.Itoa(tk.ID)), h.Role("group"), anim.Replay(level, pulseUrgency), swipeItems(ctx, st, tk),
 		h.BindAttr("aria-label", func(t *rx.Track) string {
 			return tk.TableName + ", " + tt(ctx, t, "course."+strconv.Itoa(tk.Course)) + ", " + tt(ctx, t, "urgency."+strconv.Itoa(level(t)))
 		}),
@@ -200,6 +202,7 @@ func ticketView(ctx context.Context, st *Store, row rx.Read[pos.Ticket]) h.Node 
 				}
 				return h.Div(tLine, css1(func(t *rx.Track) bool { return lr.Get(t).Void }, tLineVoid),
 					h.Span(mono, h.Text(func(t *rx.Track) string { return strconv.Itoa(lr.Get(t).Qty) + "×" })),
+					dishThumb(st, l.Item, art22, artTile4),
 					h.Span(h.Text(func(t *rx.Track) string { _ = loc(t); return st.ItemName(t, l.Item) })),
 					h.If(rx.Not(rx.Eq(sub, "")), func(context.Context) h.Node { return h.Span(tSub, h.Text(sub)) }))
 			})),

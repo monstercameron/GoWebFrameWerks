@@ -59,7 +59,7 @@ var (
 
 func demosIndexPage(ctx context.Context, _ *router.Context) h.Node {
 	return h.Div(
-		pageHead(ctx, "Demos", "Fourteen live examples in graduated order. 01 to 11 port the examples directory; 12 to 14 are the studio. Each is ordinary Go running in this tab."),
+		pageHead(ctx, "Demos", "Fifteen live examples in graduated order. 01 to 11 port the examples directory; 12 to 14 are the studio and 15 is the input and gesture sheet. Each is ordinary Go running in this tab."),
 		sheetIndex(ctx),
 	)
 }

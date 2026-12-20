@@ -39,7 +39,7 @@ func modal(ctx context.Context, dlg *dialogState, title rx.Getter[string], wide 
 		w = widgets.WidthLg
 	}
 	return widgets.Dialog(ctx, widgets.DialogOpts{SurfaceOpts: widgets.SurfaceOpts{
-		Title: kit.Fn(title), Open: dlg.Open, Width: w, CloseOnOutside: true, Dismissible: true,
+		Common: kit.Common{Motion: dialogMotion}, Title: kit.Fn(title), Open: dlg.Open, Width: w, CloseOnOutside: true, Dismissible: true,
 		Body: body, Actions: actions}})
 }
 

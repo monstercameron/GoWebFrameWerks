@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.15.1 — Passive by Default (`2026-12-20`)
+
+- Chrome makes wheel and touch listeners on `document` passive, so the one delegated listener per event type that the framework relies on could never cancel a scroll. Only handlers that ask for `Prevent` now get a listener of their own; the shared one stays passive, so scrolling never waits for Go.
+- Mount hooks on a first render ran while the subtree was still detached, so WAAPI enter animations started on elements that were not in the page. A per-runtime gate now queues hooks until the outermost build has attached its subtree.
+- An overlay placed with `transform` fights every animation that also uses `transform`. Placing it with `left`/`top` lets Slide and Scale compose with the placement, and dividing by the container's scale keeps it on its anchor inside a zoomed panel.
+- Test browsers left about 870 profiles of roughly 0.3 GB each in one day; the harnesses now stop their browser by process ID and delete its profile on every exit path.
+
+---
+
 ## v1.15.0 — Wire operations from fw (`2026-12-20`)
 
 - A versioned subprocess keeps Wire's Go 1.28 toolchain and SQL drivers outside the Go 1.25 CLI. The operator selects the executable. Check and serve pass one bounded document to the same validator. Serve passes the original bytes to the app to avoid reopening a changed file.

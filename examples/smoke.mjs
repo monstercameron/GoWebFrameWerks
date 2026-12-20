@@ -57,6 +57,15 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
     process.exit(130);
   });
 }
+// Every exit path (a watchdog or an uncaught error included) kills what is still
+// running and deletes its profile and temp directories.
+process.on("exit", cleanupAllActive);
+
+// removeDir deletes dir after its owner has been killed. Windows keeps a browser
+// profile locked until the whole process tree is gone, hence the retries.
+function removeDir(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch {}
+}
 
 // Single ready-wait hook so switching to the upcoming post-hydration marker is
 // a one-line change.
@@ -588,16 +597,17 @@ function findChromiumBinary() {
 }
 
 function killProcessTree(proc) {
-  if (!proc || proc.killed || !proc.pid) return;
+  if (!proc || !proc.pid || proc.exitCode !== null || proc.signalCode !== null) return;
   try {
     if (process.platform === "win32") {
       execFileSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
     } else {
-      proc.kill("SIGTERM");
+      // The child leads its own process group (spawned detached).
+      process.kill(-proc.pid, "SIGKILL");
     }
   } catch {
     try {
-      proc.kill();
+      proc.kill("SIGKILL");
     } catch {}
   }
 }
@@ -651,10 +661,10 @@ function launchChromium(binaryPath) {
       "about:blank"
     ];
 
-    const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
     const release = registerCleanup(() => {
       killProcessTree(proc);
-      fs.rmSync(userDataDir, { recursive: true, force: true });
+      removeDir(userDataDir);
     });
 
     let stderr = "";
@@ -754,7 +764,15 @@ class CDPClient {
       if (val) return val;
       await new Promise((r) => setTimeout(r, 40));
     }
-    throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${fnExpr}`);
+    // Multi-line expressions start with a newline, which cut the message to nothing.
+    const what = String(fnExpr).replace(/\s+/g, " ").trim().slice(0, 300);
+    // Name the page state too, so a flaky wait can be told apart from a wrong page.
+    let state = "";
+    try {
+      const snap = await this.evalAsync(`(document.location.pathname + " | " + (document.body?.innerText || "")).replace(/\\s+/g, " ").slice(0, 300)`);
+      state = `; page: ${snap}`;
+    } catch {}
+    throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${what}${state}`);
   }
 
   close() {
@@ -777,11 +795,12 @@ async function runExample(chrome, browserCDP, example) {
   const srv = spawn("go", ["run", `./examples/${example.dir}/server`], {
     cwd: REPO_ROOT,
     env,
-    stdio: ["ignore", "pipe", "pipe"]
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32"
   });
   const releaseServer = registerCleanup(() => {
     killProcessTree(srv);
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    removeDir(tmpDir);
   });
   srv.stdout.on("data", (chunk) => { logs += chunk.toString(); });
   srv.stderr.on("data", (chunk) => { logs += chunk.toString(); });

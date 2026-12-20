@@ -513,6 +513,8 @@ type wasmRuntime struct {
 	htmlBufMu     sync.Mutex
 	htmlBufFree   [4]*htmlBuf
 	htmlBufN      int
+	// attach holds the mount hooks of a tree that is still being built.
+	attach attachGate
 }
 
 const (

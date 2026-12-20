@@ -30,7 +30,7 @@ var (
 	rateMinCovers = rx.NewLens(func(s rateInput) string { return s.MinCovers }, func(s *rateInput, v string) { s.MinCovers = v })
 	rateTips      = rx.NewLens(func(s rateInput) string { return s.Tips }, func(s *rateInput, v string) { s.Tips = v })
 
-	setSection = css.Style(css.Decls("margin-bottom: var(--s4); max-width: 760px"))
+	setSection = css.Style(css.Decls("margin-bottom: var(--s4); max-width: 1000px"))
 )
 
 // parsePercent reads "8", "8.25" or "8,25" as basis points, from 0 to 50%.
@@ -148,6 +148,7 @@ func settingsPage(ctx context.Context, _ *router.Context) h.Node {
 		section("set-look", "set.look",
 			pick("theme", "theme.label", []string{"light", "dark", "contrast", "system"}, st.ThemePref.Get, st.ThemePref.Set, func(o string) kit.Text { return msg("theme." + o) }),
 			pick("lang", "lang.label", Locales, i18n.Locale(ctx), st.LocaleSig.Set, func(l string) kit.Text { return kit.Lit(LocaleNames[l]) })),
+		section("set-photos", "set.photos", photoSection(ctx, st)),
 		section("set-data", "set.data",
 			h.P(muted, tr(ctx, "set.data_help")),
 			button(ctx, "reset", kit.Danger, msg("set.reset"), "undo", func() { st.Reset(seed); st.Notify("set.reset_done", "") })))

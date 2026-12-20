@@ -905,6 +905,15 @@ func mountRawHTML(rt *wasmRuntime, parent, beforeNode js.Value, raw string) moun
 }
 
 func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, el *view.ElementNode) (js.Value, bool) {
+	rt.beginBuild()
+	ok := false
+	defer func() { rt.endBuild(ok) }()
+	v, fast := mountElementFastBuild(ctx, rt, parent, beforeNode, el)
+	ok = true
+	return v, fast
+}
+
+func mountElementFastBuild(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, el *view.ElementNode) (js.Value, bool) {
 	var startMs float64
 	if devhook.Enabled {
 		startMs = devhook.NowMs()
@@ -984,7 +993,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 			}
 			return js.Undefined(), true
 		}
-		st.runPostMount()
+		rt.afterAttach(st.runPostMount)
 		if (jsNil(rootEl)) && st.needEls && batchID != 0 {
 			rootEl = rt.domBridge.getEl.Invoke(batchID, 0)
 		}
@@ -1041,7 +1050,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 		return js.Undefined(), true
 	}
 	insertBeforeOrAppend(parent, frag, beforeNode)
-	st.runPostMount()
+	rt.afterAttach(st.runPostMount)
 
 	if devhook.Enabled {
 		if st.elemCount >= 50 || len(el.Items) >= 50 {
@@ -2783,6 +2792,15 @@ func (st *serializeState) serializeChildNode(
 
 //go:noinline
 func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, el *view.ElementNode) js.Value {
+	rt.beginBuild()
+	ok := false
+	defer func() { rt.endBuild(ok) }()
+	v := mountElementDirectBuild(ctx, rt, parent, beforeNode, el)
+	ok = true
+	return v
+}
+
+func mountElementDirectBuild(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, el *view.ElementNode) js.Value {
 	if el == nil || (!el.SafeTag && !isValidTagASCII(el.Tag)) {
 		return js.Undefined()
 	}
@@ -2939,7 +2957,8 @@ func mountElementDirect(ctx context.Context, rt *wasmRuntime, parent, beforeNode
 	}
 
 	insertBeforeOrAppend(parent, domEl, beforeNode)
-	attachRefsAndMounts(ctx, owner, domEl, el.Tag, items.refs, items.mounts)
+	attachRefsAndMounts(ctx, owner, domEl, el.Tag, items.refs, nil)
+	rt.afterAttachMounts(ctx, owner, items.mounts, func(c context.Context, mh view.MountHook) { mh.Fn(c, wasmel.New(domEl)) })
 	for _, uh := range unmounts {
 		registerUnmountHook(ctx, rt, owner, domEl, uh)
 	}
@@ -3829,6 +3848,15 @@ func (s forCursorIndexed) Render(i int, rowCtx context.Context) view.Node {
 }
 
 func mountFor(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.ForNode, soleChild bool) mountedRange {
+	rt.beginBuild()
+	ok := false
+	defer func() { rt.endBuild(ok) }()
+	r := mountForBuild(ctx, rt, parent, beforeNode, n, soleChild)
+	ok = true
+	return r
+}
+
+func mountForBuild(ctx context.Context, rt *wasmRuntime, parent, beforeNode js.Value, n *view.ForNode, soleChild bool) mountedRange {
 	if n == nil || (n.Rows == nil && n.RowsFast == nil) {
 		return mountedRange{}
 	}
@@ -3998,7 +4026,7 @@ func reconcileForWithRowsOwner(
 		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
 		created, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nil, nil, true)
 		for _, pm := range postMount {
-			pm()
+			rt.afterAttach(pm)
 		}
 		if fn.AfterReorder != nil {
 			fn.AfterReorder()
@@ -4030,7 +4058,7 @@ func reconcileForWithRowsOwner(
 			rowParent := ensureRowsOwner(parentOwner, rowsOwner)
 			_, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, oldLen, nextLen-oldLen, nil, out[oldLen:], true)
 			for _, pm := range postMount {
-				pm()
+				rt.afterAttach(pm)
 			}
 			if fn.AfterReorder != nil {
 				fn.AfterReorder()
@@ -4206,7 +4234,7 @@ func reconcileForWithRowsOwner(
 		rowParent := ensureRowsOwner(parentOwner, rowsOwner)
 		created, postMount := batchCreateForRowsRange(ctx, rt, rowParent, parent, endMarker, soleChild, fn, next, 0, nextLen, nextKeys, nil, true)
 		for _, pm := range postMount {
-			pm()
+			rt.afterAttach(pm)
 		}
 		if fn.AfterReorder != nil {
 			fn.AfterReorder()
@@ -4295,7 +4323,7 @@ func reconcileForWithRowsOwner(
 		if oldIdxPerNext[i] == -1 {
 			r.insertBefore(parent, nextSibling)
 			if fn.OnRowMount != nil {
-				fn.OnRowMount(r.key, r.handle())
+				rt.afterAttach(func() { fn.OnRowMount(r.key, r.handle()) })
 			}
 			if first := r.firstNode(); !jsNil(first) {
 				nextSibling = first
@@ -4311,7 +4339,7 @@ func reconcileForWithRowsOwner(
 	}
 
 	for _, pm := range postMount {
-		pm()
+		rt.afterAttach(pm)
 	}
 
 	if fn.AfterReorder != nil {
@@ -4392,7 +4420,7 @@ func batchCreateForRows(
 	}
 	rows, postMount := batchCreateForRowsRange(ctx, rt, parentOwner, parent, endMarker, soleChild, fn, specs, 0, n, nil, nil, commitToParent)
 	for _, pm := range postMount {
-		pm()
+		rt.afterAttach(pm)
 	}
 	return rows
 }
@@ -4535,12 +4563,14 @@ func batchCreateForRowsRange(
 							insertBeforeOrAppend(parent, frag, endMarker)
 						}
 					}
-					st.runPostMount()
-					if fn.OnRowMount != nil {
-						for _, r := range out {
-							fn.OnRowMount(r.key, r.handle())
+					rt.afterAttach(func() {
+						st.runPostMount()
+						if fn.OnRowMount != nil {
+							for _, r := range out {
+								fn.OnRowMount(r.key, r.handle())
+							}
 						}
-					}
+					})
 					return out, nil
 				}
 				for _, r := range out {
@@ -4602,7 +4632,7 @@ func batchCreateForRowsRange(
 		}
 		r := &rowSlab[i]
 		if commitToParent && fn.OnRowMount != nil {
-			fn.OnRowMount(r.key, r.handle())
+			rt.afterAttach(func() { fn.OnRowMount(r.key, r.handle()) })
 		}
 		out[i] = r
 	}

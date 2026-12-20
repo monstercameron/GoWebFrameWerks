@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/anim"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -32,7 +33,7 @@ var (
 	brandSub      = css.Style(css.Decls("font-family: var(--font-ui); font-size: 12px; font-weight: 600; color: var(--ink-3); letter-spacing: 0; display: block; margin-top: -4px"), css.Media(phoneQuery, css.Decls("display: none")))
 	clockBox      = css.Style(css.Decls("white-space: nowrap; font-family: var(--font-display); font-size: 22px; font-weight: 600; padding: 0 var(--s3); min-width: 76px; text-align: center"), css.Media(phoneQuery, css.Decls("font-size: 18px; padding: 0 var(--s1); min-width: 0")))
 	railNav       = css.Style(css.Decls("grid-area: rail; display: flex; flex-direction: column; gap: var(--s1); padding: var(--s2); background: var(--surface); border-inline-end: 1px solid var(--line); position: sticky; top: 68px; height: calc(100vh - 68px); overflow-y: auto"), css.Media(phoneQuery, css.Decls("flex-direction: row; position: fixed; inset-inline: 0; bottom: 0; top: auto; height: calc(64px + env(safe-area-inset-bottom)); z-index: 20; border-inline-end: 0; border-block-start: 1px solid var(--line); justify-content: space-around; padding: 4px; padding-bottom: env(safe-area-inset-bottom)")), noPrint)
-	railLink      = css.Style(css.Decls("position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 58px; border-radius: var(--r2); color: var(--ink-2); font-size: 11.5px; font-weight: 600; text-decoration: none; text-align: center"), css.Hover(css.Decls("background: var(--surface-3); color: var(--ink)")), focusRing, css.AttrSel(selCurrent, css.Decls("background: var(--accent-tint); color: var(--accent)")), css.Media(phoneQuery, css.Decls("flex: 1; min-height: 52px")))
+	railLink      = css.Style(tintOnHover, css.Decls("position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 58px; border-radius: var(--r2); color: var(--ink-2); font-size: 11.5px; font-weight: 600; text-decoration: none; text-align: center"), css.Hover(css.Decls("background: var(--surface-3); color: var(--ink)")), focusRing, css.AttrSel(selCurrent, css.Decls("background: var(--accent-tint); color: var(--accent)")), css.Media(phoneQuery, css.Decls("flex: 1; min-height: 52px")))
 	railHidePhone = css.Style(css.Media(phoneQuery, css.Decls("display: none")))
 	lockBadge     = css.Style(css.Decls("position: absolute; top: 4px; inset-inline-end: 8px; color: var(--ink-3)"))
 	mainArea      = css.Style(css.Decls("grid-area: main; min-width: 0; padding: var(--s4) var(--s5) var(--s6); outline: none"), css.Media(phoneQuery, css.Decls("padding: var(--s3) var(--s3) calc(64px + env(safe-area-inset-bottom) + var(--s5))")))
@@ -127,8 +128,10 @@ func shellLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node 
 		intl.DateTimeOptions{TimeStyle: "short", TimeZone: "UTC"})
 	return h.Div(pageReset, h.TestID("app"),
 		head.BindTitle(i18n.BindT(ctx, "app.title")),
-		h.Shortcut("Mod+Z", func(h.Event) { st.Undo() }),
-		h.Shortcut("Mod+Shift+Z", func(h.Event) { st.Redo() }),
+		shellShortcuts(ctx, st, rc),
+		// A tab in the background pauses the evening: the clock and the
+		// simulation hold until it is shown again.
+		h.OnDocument("visibilitychange", func(h.Event) { st.Hidden.Set(docHidden()) }),
 		h.A(skipLink, h.Href("#main"), h.OnClick(func(e h.Event) { e.PreventDefault(); mainRef.Focus() }), tr(ctx, "skip")),
 		h.Div(shellGrid,
 			h.Header(topBar,
@@ -139,12 +142,13 @@ func shellLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node 
 				simStatus(ctx, st),
 				h.Div(clockBox, h.TestID("clock"), h.BindAttr("aria-label", i18n.BindT(ctx, "clock.sim")), h.BindAttr("title", i18n.BindT(ctx, "clock.sim")), h.Role("timer"), h.TestID("clock"), h.Text(clock)),
 				undoRedo(ctx, st),
+				iconButton(ctx, "shortcuts-top", "keyboard", msg("shortcuts.open"), st.Shortcuts.Show, nil),
 				roleMenu(ctx, st), themeMenu(ctx, st), langMenu(ctx, st),
 			),
 			h.Nav(railNav, h.BindAttr("aria-label", i18n.BindT(ctx, "nav.main")), h.Fragment(nav...)),
-			h.Main(mainArea, h.ID("main"), h.TabIndex(-1), h.Ref(mainRef), outlet),
+			h.Main(mainArea, h.ID("main"), h.TabIndex(-1), h.Ref(mainRef), anim.Replay(rc.Path, enterPage), outlet),
 		),
-		toaster.Node(ctx),
+		toaster.Node(ctx), shortcutSheet(ctx, st),
 	)
 }
 

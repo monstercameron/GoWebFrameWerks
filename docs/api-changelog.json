@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.15.0",
+  "currentVersion": "1.15.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -4070,6 +4070,16 @@
           "hint": "Install the optional fw-wire adapter and set FW_WIRE_ADAPTER to its absolute path."
         }
       ]
+    },
+    {
+      "version": "1.15.1",
+      "date": "2026-12-20",
+      "summary": "overlays that stay on their anchor while they animate, live reduced motion, enter animations on a first render, wheel and touch handlers that can stop scrolling, and a richer restaurant example and Pages site on GoWebFrameWidgets v0.15.1",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
     }
   ]
 }

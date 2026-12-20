@@ -21,7 +21,7 @@ var Locales = []string{"en", "es", "ar"}
 var LocaleNames = map[string]string{"en": "English", "es": "Español", "ar": "العربية"}
 
 // allMsgs lists every message table.
-var allMsgs = []map[string]triple{msgsShell, msgsErrors, msgsFloor, msgsOrder, msgsKitchen, msgsBill, msgsReports, msgsSim, msgsMore}
+var allMsgs = []map[string]triple{msgsShell, msgsErrors, msgsFloor, msgsOrder, msgsKitchen, msgsBill, msgsReports, msgsSim, msgsMore, msgsInteract}
 
 // NewBundle assembles the message catalogs for every supported language.
 func NewBundle() *i18n.Bundle {
@@ -37,7 +37,7 @@ func NewBundle() *i18n.Bundle {
 			}
 		}
 	}
-	for _, table := range [](map[string]plural){pluralMsgs} {
+	for _, table := range [](map[string]plural){pluralMsgs, pluralInteract} {
 		for k, v := range table {
 			for i := range cats {
 				cats[i].Plurals[k] = v[i]

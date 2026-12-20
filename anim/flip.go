@@ -86,13 +86,48 @@ func (st *flipState) initMotion(rowCtx context.Context) {
 		if o, ok := rx.OwnerFromContext(watchCtx); ok && !o.Disposed() {
 			pref := MotionPreference(watchCtx)
 			rx.WatchSync(watchCtx, func(t *rx.Track) {
-				reduced := pref(t)
-				st.mu.Lock()
-				st.reduced = reduced
-				st.mu.Unlock()
+				st.setReduced(pref(t))
 			})
 		}
 	})
+}
+
+// setReduced records the reduced-motion preference. When it turns on, every
+// move, enter and exit animation in flight is cancelled and each leaving row
+// is released once. Cancelling drops the finish callbacks, and the exiting map
+// is emptied first, so a late finish cannot release a row twice.
+func (st *flipState) setReduced(r bool) {
+	st.mu.Lock()
+	was := st.reduced
+	st.reduced = r
+	if !r || was {
+		st.mu.Unlock()
+		return
+	}
+	active := make([]*graphics.AnimationHandle, 0, len(st.activeAnims))
+	for k, a := range st.activeAnims {
+		active = append(active, a)
+		delete(st.activeAnims, k)
+	}
+	leaving := make([]*exitingRow, 0, len(st.exiting))
+	for k, ex := range st.exiting {
+		leaving = append(leaving, ex)
+		delete(st.exiting, k)
+	}
+	clear(st.firstRects)
+	st.mu.Unlock()
+
+	for _, a := range active {
+		a.Cancel()
+	}
+	for _, ex := range leaving {
+		if ex.anim != nil {
+			ex.anim.Cancel()
+		}
+		if ex.done != nil {
+			ex.done()
+		}
+	}
 }
 
 func (st *flipState) allocRowToken(key string) uint64 {

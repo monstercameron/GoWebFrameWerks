@@ -165,16 +165,29 @@ func ComputeOverlayPosition(anchor, popup, viewport Rect, opts PositionOptions) 
 	}
 }
 
-// toContainingBlockCoords converts pos, computed in viewport coordinates, into
-// the coordinate space of the popup's containing block. A position:fixed popup
-// is positioned against the viewport only when no ancestor has a transform,
-// filter, perspective or contain; otherwise the ancestor is its containing
-// block and fixed offsets are relative to it. popupRect is the popup's measured
-// viewport rect while translated by appliedX/appliedY, so the difference between
-// its left/top and the applied offset is the containing block origin.
-func toContainingBlockCoords(pos OverlayPosition, popupRect Rect, appliedX, appliedY float64) OverlayPosition {
-	pos.X -= popupRect.X - appliedX
-	pos.Y -= popupRect.Y - appliedY
+// containingBlock describes the coordinate space of a position:fixed popup, in
+// viewport pixels. A fixed popup is placed against the viewport only when no
+// ancestor has a transform, filter, perspective or contain; otherwise that
+// ancestor's padding box is its containing block, positioned at (X, Y) and
+// scaled by Scale. MarginLeft and MarginTop are the popup's own margins in the
+// block's pixels: left and top place the margin box, so they are taken off to
+// put the border box on the target. The zero value is the viewport.
+type containingBlock struct {
+	X, Y                  float64
+	Scale                 float64
+	MarginLeft, MarginTop float64
+}
+
+// toLocal converts pos, computed in viewport pixels, into left and top offsets
+// in the containing block's own (unscaled) pixels. A scale of zero or less is
+// treated as 1.
+func (cb containingBlock) toLocal(pos OverlayPosition) OverlayPosition {
+	scale := cb.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	pos.X = (pos.X-cb.X)/scale - cb.MarginLeft
+	pos.Y = (pos.Y-cb.Y)/scale - cb.MarginTop
 	return pos
 }
 
@@ -288,9 +301,8 @@ func clampFloat(v, lo, hi float64) float64 {
 
 var overlayBaseStyle = css.Style(
 	css.Position("fixed"),
-	css.Top(css.Px(0)),
-	css.Left(css.Px(0)),
-	css.Transform("translate3d(var(--fw-ov-x), var(--fw-ov-y), 0)"),
+	css.Top(css.Length("var(--fw-ov-y)")),
+	css.Left(css.Length("var(--fw-ov-x)")),
 )
 
 // PositionedOverlay holds reactive viewport-aware coordinates and placement
@@ -367,12 +379,14 @@ func (o *PositionedOverlay) Update() {
 // compiled stylesheet class and reactive CSS custom properties (--fw-ov-x,
 // --fw-ov-y) with zero inline style attributes.
 //
-// The placement is the element's transform. The anim Slide and Scale presets
-// (anim.If, anim.Presence) animate the individual CSS translate and scale
-// properties, which compose with transform, so the popup keeps its placement
-// and follows coordinate updates during enter, exit and reversal. A custom
-// anim.Transition that sets "transform" keyframes replaces this placement for
-// the animation's duration; use "translate" or "scale" keyframes instead.
+// The placement is the element's left and top, not a transform. The anim Slide
+// and Scale presets (anim.If, anim.Presence) animate the individual CSS
+// translate and scale properties, which act on the popup where it is placed:
+// a transform would be scaled about the popup's centre together with the
+// popup, drifting it away from its anchor for the length of an entrance. The
+// popup therefore keeps its placement, and follows coordinate updates, during
+// enter, exit and reversal, and a custom anim.Transition may animate
+// "transform" without losing it.
 func (o *PositionedOverlay) Style() h.Item {
 	if o == nil {
 		return nil

@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.15.1] - 2026-12-20
+
+### Fixed
+
+- `a11y`: anchored overlays are placed with `left`/`top` instead of `transform`, so a Slide or Scale animation no longer moves them off their anchor, and an overlay inside a translated or scaled container lines up with its anchor (#118, #56).
+- `anim`: `Presence` and `ForFLIP` follow a change to the reduced-motion setting while the page is open, not only the value read at mount (#119).
+- `app`: mount hooks run once the element is in the page. On a first render they used to run while the subtree was still being built, so an enter animation started on a detached element and the element stayed invisible.
+- `app`: a wheel, touchstart or touchmove handler with `h.Prevent()` gets its own non-passive listener on the element, so it can stop the page from scrolling. Chrome treats these listeners on `document` as passive and ignored the call. Handlers without `Prevent` keep the shared passive listener.
+
+### Tests
+
+- Real-Chromium tests for overlay placement, pointer capture, reduced motion, scroll and stream resume (#100, #86), first-render enter animations and wheel `Prevent`.
+- The browser tests and `examples/smoke.mjs` stop the Chromium they start by process ID and delete its profile on every exit path, including failures, and report a renderer crash at once instead of a 20 second timeout.
+
+### Examples and site
+
+- `examples/15-restaurant` moves to GoWebFrameWidgets v0.15.1, with drawn dish and table art, motion that follows reduced motion, and the framework's event APIs throughout: dragging a party onto a table (mouse and touch, with a drag spring), table context menus with long press, keyboard shortcuts, swipe to bump in the kitchen, follow-to-bottom with a new-tickets pill, dish photos by drop or file input, and paste and copy.
+- The GitHub Pages site moves to GoWebFrameWidgets v0.15.1, with sized icons and a social card in place of the full-size logo, route and scroll motion, richer event handling in demos 12 to 14, and a new demo 15, "Input and gestures".
+
 ## [1.15.0] - 2026-12-20
 
 ### Added

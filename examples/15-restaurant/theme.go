@@ -75,7 +75,21 @@ const domainTokens = `--surface-2|#F2F5F7|#1A222A|#0B0B0B
 --st-paid|#3C5B4A|#A3CBB3|#B5E0C5
 --st-cleaning|#566370|#A0ACB6|#D9D9D9
 --paper|#FBFAF4|#F4F1E4|#FFFFFF
---paper-ink|#1D1A12|#1D1A12|#000000`
+--paper-ink|#1D1A12|#1D1A12|#000000
+--art-plate|#FFFFFF|#33414D|#000000
+--art-rim|#CBD4DB|#52626F|#FFFFFF
+--art-ink|#4A5661|#B4C1CC|#FFFFFF
+--art-dark|#5A3B27|#8A5E42|#C98F63
+--art-bg|#EEF2F5|#1E2831|#000000
+--art-red|#D0513A|#F0765E|#FF8A75
+--art-brown|#A06A45|#C98F63|#E3A778
+--art-gold|#E0A93F|#F2C060|#FFD60A
+--art-green|#4F9455|#77C27B|#6BFF9A
+--art-cream|#F6E8C8|#EBDDB6|#FFF2C8
+--art-pink|#EE8CA0|#FF9FB2|#FFA6C0
+--art-plum|#7A3350|#B35C7E|#E58AB0
+--art-ice|#CBE7F0|#6FB0C4|#BFE9FF
+--art-orange|#EB8F34|#F4A04A|#FFB347`
 
 // aliases name the library's tokens the way the screens' own sheets read them.
 // A token that is only a name for a library token is declared once, on the
@@ -134,7 +148,12 @@ func themeGlobals() []css.GlobalRule {
 		css.Theme(`[data-theme="dark"]`, dark...),
 		css.Theme(`[data-theme="contrast"]`, high...),
 		css.Keyframes("rest-pulse-a", stop("0%", css.Opacity(1), css.Transform("scale(1.7)")), stop("100%", css.Opacity(0.25), css.Transform("scale(1)"))),
-		css.Keyframes("rest-shimmer", stop("0%", shimmerFrom), stop("100%", shimmerTo)))
+		css.Keyframes("rest-shimmer", stop("0%", shimmerFrom), stop("100%", shimmerTo)),
+		css.Keyframes("rest-landed", stop("0%", css.Decls("box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 70%, transparent)")), stop("100%", css.Decls("box-shadow: 0 0 0 18px color-mix(in srgb, var(--ok) 0%, transparent)"))),
+		css.Keyframes("rest-appear", stop("0%", css.Opacity(0), css.Transform("translateY(6px) scale(0.98)")), stop("100%", css.Opacity(1), css.Transform("none"))),
+		// Reduced motion: whatever the app or the library still moves by CSS finishes at once.
+		css.GlobalMedia(css.LayerDisabled, reducedQuery, "*, *::before, *::after",
+			css.Decls("animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important")))
 }
 
 // The shimmer keyframes move a gradient across a skeleton.

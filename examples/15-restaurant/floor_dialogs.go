@@ -159,6 +159,13 @@ func (d *floorDialogs) openMerge() {
 	d.mergeDlg.Show()
 }
 
+// openMergeWith opens the merge dialog with the main table already chosen.
+func (d *floorDialogs) openMergeWith(a int) {
+	d.mergeA.Set(strconv.Itoa(a))
+	d.mergeB.Set("")
+	d.mergeDlg.Show()
+}
+
 func (d *floorDialogs) render(ctx context.Context) h.Node {
 	return h.Fragment(d.renderSeat(ctx), d.renderWait(ctx), d.renderRes(ctx), d.renderMerge(ctx), d.renderMove(ctx))
 }

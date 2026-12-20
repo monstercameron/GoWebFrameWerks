@@ -28,3 +28,12 @@ func reportCrash(err error) { log.Printf("restaurant: screen failed: %v", err) }
 
 // markReturning has no cookie jar outside a browser.
 func markReturning() {}
+
+// docHidden reports whether the browser tab is in the background; there is no tab here.
+func docHidden() bool { return false }
+
+// dialogOpen reports whether a modal dialog is showing; there is no page here.
+func dialogOpen() bool { return false }
+
+// focusByTestID has no page to focus a control on.
+func focusByTestID(string) bool { return false }

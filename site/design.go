@@ -28,7 +28,7 @@ var siteDesign = ds.Config{Tokens: []ds.Token{
 
 // siteGlobals registers the design tokens, the base styles and the keyframes
 // of the widget library.
-func siteGlobals() []css.GlobalRule { return siteDesign.Globals() }
+func siteGlobals() []css.GlobalRule { return append(siteDesign.Globals(), motionGlobals()...) }
 
 // mergeWidgetCatalogues adds the English strings of the controls, widgets and
 // charts to the site's bundle, beside its own messages. The site reads in

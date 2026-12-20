@@ -3,7 +3,12 @@
 package main
 
 import (
+	"context"
 	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/observers"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
@@ -28,4 +33,14 @@ func animHandle(el view.ElementHandle) view.ElementHandle {
 		return nil
 	}
 	return jsHandle{el}
+}
+
+// observeSeen reports the intersection of el with the viewport. ObserveIntersection
+// takes a js.Value, which ElRef exposes through JS.
+func observeSeen(ctx context.Context, el *h.ElRef) rx.Getter[observers.IntersectionEntry] {
+	v, ok := el.JS()
+	if !ok {
+		return rx.New(observers.IntersectionEntry{}).Get
+	}
+	return observers.ObserveIntersection(ctx, v, revealOpts)
 }

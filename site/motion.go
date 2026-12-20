@@ -8,7 +8,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/observers"
 )
 
 // Motion adapters.
@@ -77,4 +79,44 @@ func springMeter(label string, reading rx.Getter[string], pct rx.Getter[float64]
 			h.BindAttr("aria-valuenow", func(t *rx.Track) string { return strconv.Itoa(int(pct(t))) }),
 			h.Div(meterFillStyle, css.BindPercent("--meter", pct))),
 	)
+}
+
+// pageEnterStyle plays the route-change entrance: the page content fades up a
+// few pixels. A route's page function runs anew on every navigation, so the
+// wrapper element it returns is new and its CSS animation starts. Reduced
+// motion removes it.
+var pageEnterStyle = sx("animation: fw-page-in 240ms cubic-bezier(0.2, 0, 0, 1) backwards", css.ReducedMotion(css.Animation("none")))
+
+// pageEnter wraps a page so it enters with pageEnterStyle.
+func pageEnter(page h.Node) h.Node { return h.Div(pageEnterStyle, page) }
+
+// revealOpts start a reveal a little before the section's edge reaches the
+// bottom of the viewport.
+var revealOpts = observers.IntersectionOpts{RootMargin: "0px 0px -6% 0px", Thresholds: []float64{0.04}}
+
+// reveal fades and lifts body in the first time it scrolls into view, using the
+// browser's IntersectionObserver through web/observers. The hidden start state
+// is written only under prefers-reduced-motion: no-preference (see
+// motionGlobals), so reduced motion and a missing observer leave the content
+// visible. The element is observed until it is seen once.
+func reveal(body h.Node) h.Node {
+	seen := rx.New(false)
+	return h.Div(
+		h.Attr("data-reveal", ""),
+		h.BindBoolAttr("data-seen", seen.Get),
+		h.OnMount(func(ctx context.Context, el *h.ElRef) {
+			in := observeSeen(ctx, el)
+			rx.WatchSync(ctx, func(t *rx.Track) {
+				if in(t).IsIntersecting {
+					seen.Set(true)
+				}
+			})
+		}),
+		body,
+	)
+}
+
+// entering wraps a route's page function so its page enters with pageEnter.
+func entering(fn router.PageFunc) router.PageFunc {
+	return func(ctx context.Context, rc *router.Context) h.Node { return pageEnter(fn(ctx, rc)) }
 }
