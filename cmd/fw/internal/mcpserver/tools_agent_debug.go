@@ -50,7 +50,9 @@ func (s *Server) registerAgentDebugTools() {
 	s.registerTool(toolDef{
 		Name:        "fw_break_config",
 		Description: "Turn one devtools.Break label off, record or pause in a live page without a rebuild. Optional condition is 'field op literal' (==, !=, <, >, <=, >=) over a field passed to the Break call; hitLimit stops recording after N snapshots. Pause stops Chrome only when DevTools is open",
-		Mutates:     true,
+		// Not Mutates: that flag schedules a source rebuild and page reload after the call
+		// (OnMutate), which would wipe the page state this tool configures. The handler
+		// asks for the write lease itself.
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),
 			"sessionId": strProp("Browser session ID (optional if 1 active)"),
@@ -70,6 +72,9 @@ func (s *Server) registerAgentDebugTools() {
 			hub, ok := s.opts.Runtime.(AgentBreakConfigHub)
 			if !ok {
 				return toolErr("FW-MCP-UNSUPPORTED", "runtime hub does not support fw_break_config", "", false, nil), nil
+			}
+			if rpcErr := s.requireWriteLease(args); rpcErr != nil {
+				return mcpToolCallResult{}, rpcErr
 			}
 			label, _ := args["label"].(string)
 			mode, _ := args["mode"].(string)
@@ -144,9 +149,6 @@ func (s *Server) registerAgentDebugTools() {
 			}
 			if rep.Records == nil {
 				rep.Records = []ProbeRecord{}
-			}
-			if req.Mutates() && s.opts.OnMutate != nil {
-				s.opts.OnMutate()
 			}
 			return toolOK("", rep), nil
 		},

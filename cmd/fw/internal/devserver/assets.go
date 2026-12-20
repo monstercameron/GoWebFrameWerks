@@ -1003,8 +1003,9 @@ const ClientJS = `(() => {
   // The only debugger statement the dev tools use. It sits here, in a static script the
   // page's CSP already allows, so Go never has to build code at run time to stop Chrome.
   // devtools.Break calls it for a break point in "pause" mode: it stops when DevTools is
-  // open and is a no-op otherwise, and the Go call chain is visible in the call stack.
-  window.__FW_BREAK__ = function fwBreak(label, fields) {
+  // open and is a no-op otherwise. The label, the fields and the Go call chain (goStack)
+  // are in scope for DevTools; the Wasm frames below show the innermost Go functions.
+  window.__FW_BREAK__ = function fwBreak(label, fields, goStack) {
     debugger;
     return label;
   };

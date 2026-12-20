@@ -37,7 +37,7 @@ var (
 	breakHead   int
 	breakLen    int
 	breakSeq    uint64
-	breakPaused func(label string, fields []FieldValue)
+	breakPaused func(label string, fields []FieldValue, stack []StackFrame)
 
 	probesOn       atomic.Bool
 	probePatternsP atomic.Pointer[[]string]
@@ -50,7 +50,7 @@ var (
 
 // setBreakPauseHook registers the platform call that stops the page for BreakPause; the
 // js/wasm build points it at the dev script's debugger statement.
-func setBreakPauseHook(fn func(label string, fields []FieldValue)) {
+func setBreakPauseHook(fn func(label string, fields []FieldValue, stack []StackFrame)) {
 	breakMu.Lock()
 	breakPaused = fn
 	breakMu.Unlock()
@@ -122,7 +122,7 @@ func Break(label string, kv ...Field) {
 	breakMu.Unlock()
 
 	if mode == BreakPause && pause != nil {
-		pause(label, snap.Fields)
+		pause(label, snap.Fields, snap.Stack)
 	}
 }
 

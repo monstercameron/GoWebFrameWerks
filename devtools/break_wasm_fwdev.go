@@ -18,13 +18,13 @@ func init() {
 // pauseInBrowser calls the dev script's pause function. Without DevTools attached its
 // debugger statement does nothing, and without the dev script (a build served by
 // something other than fw dev) there is nothing to call, so the break stays a record.
-func pauseInBrowser(label string, fields []FieldValue) {
+func pauseInBrowser(label string, fields []FieldValue, stack []StackFrame) {
 	defer func() { _ = recover() }()
 	fn := js.Global().Get(pauseGlobal)
 	if fn.Type() != js.TypeFunction {
 		return
 	}
-	fn.Invoke(label, jsonToJS(js.Global(), fields, "[]"))
+	fn.Invoke(label, jsonToJS(js.Global(), fields, "[]"), jsonToJS(js.Global(), stack, "[]"))
 }
 
 // jsonToJS converts v to a plain JS value through JSON, using fallback JSON text when v

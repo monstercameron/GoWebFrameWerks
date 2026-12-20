@@ -225,7 +225,7 @@ async function sendRPC(id, method, params) {
 
 (async () => {
   assert.strictEqual(typeof sandbox.__FW_BREAK__, "function", "dev client must define the static debugger hook");
-  assert.strictEqual(sandbox.__FW_BREAK__("x", []), "x");
+  assert.strictEqual(sandbox.__FW_BREAK__("x", [], []), "x");
   assert.ok(/debugger\s*;/.test(sandbox.__FW_BREAK__.toString()), "hook body contains the debugger statement");
 
   const all = await sendRPC("b1", "breaks", {});

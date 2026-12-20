@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
 )
 
 type mockDebugHub struct {
@@ -247,5 +249,38 @@ func TestStringListArg(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestAgentDebugToolsNeverScheduleRebuild pins that changing a break point or a probe does
+// not run OnMutate: the dev server answers OnMutate with a rebuild and a page reload,
+// which would wipe the page state these tools configure.
+func TestAgentDebugToolsNeverScheduleRebuild(t *testing.T) {
+	mutated := 0
+	srv := New(Options{
+		ProjectDir: t.TempDir(),
+		Config:     config.Default(),
+		MCPToken:   "obs-test-token",
+		Runtime:    &mockDebugHub{},
+		OnMutate:   func() { mutated++ },
+	})
+	h := srv.HTTPHandler()
+	lease := acquireObserveTestLease(t, h)
+	calls := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"fw_break_config", map[string]any{"leaseId": lease, "label": "a", "mode": "pause"}},
+		{"fw_probes", map[string]any{"leaseId": lease, "enable": "a.*", "reset": true}},
+		{"fw_breaks", map[string]any{}},
+		{"fw_stack", map[string]any{}},
+	}
+	for i, c := range calls {
+		if _, _, env := callObserveTool(t, h, 40+i, c.tool, c.args); env["ok"] != true {
+			t.Fatalf("%s failed: %+v", c.tool, env)
+		}
+	}
+	if mutated != 0 {
+		t.Errorf("OnMutate ran %d times, want 0", mutated)
 	}
 }

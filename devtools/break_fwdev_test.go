@@ -300,10 +300,16 @@ func TestBreakConfigBeforeFirstHit(t *testing.T) {
 	}
 	var pausedLabel string
 	var pausedFields []FieldValue
-	setBreakPauseHook(func(label string, fields []FieldValue) { pausedLabel, pausedFields = label, fields })
+	var pausedStack []StackFrame
+	setBreakPauseHook(func(label string, fields []FieldValue, stack []StackFrame) {
+		pausedLabel, pausedFields, pausedStack = label, fields, stack
+	})
 	Break("later", Str("who", "ada"))
 	if pausedLabel != "later" || len(pausedFields) != 1 || pausedFields[0].Value != "ada" {
 		t.Errorf("pause hook got (%q, %+v), want (later, who=ada)", pausedLabel, pausedFields)
+	}
+	if len(pausedStack) == 0 || !strings.HasSuffix(pausedStack[0].Function, "TestBreakConfigBeforeFirstHit") {
+		t.Errorf("pause hook stack = %+v, want the Go call chain starting at the test", pausedStack)
 	}
 	if s := Breaks(); len(s) != 1 || !s[0].Paused || s[0].Mode != BreakPause {
 		t.Errorf("Breaks() = %+v, want one paused snapshot", s)
@@ -313,7 +319,7 @@ func TestBreakConfigBeforeFirstHit(t *testing.T) {
 func TestBreakRecordModeNeverCallsPauseHook(t *testing.T) {
 	resetBreakState(t)
 	calls := 0
-	setBreakPauseHook(func(string, []FieldValue) { calls++ })
+	setBreakPauseHook(func(string, []FieldValue, []StackFrame) { calls++ })
 	Break("quiet")
 	if calls != 0 {
 		t.Errorf("pause hook calls in record mode = %d, want 0", calls)
