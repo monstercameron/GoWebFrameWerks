@@ -22,7 +22,7 @@ func allDeclaredCodes() []Code {
 		RPCTooLarge, RPCTimeout, RPCBadRequest, RPCInternal, RPCFormBusy,
 		SecUnsafeURL, SecUnsafeAttr, SecCSPViolation, SecRawCSSEscape,
 		CSSClassCollision, CSSBadDecl,
-		BuildType, BuildIslands, BuildTinyGoScheduler, ExportCollision, MCPAmbiguousTarget, MCPASTVerify, VetGlobalSignal, VetEffectSSR,
+		BuildType, BuildIslands, BuildTinyGoScheduler, ExportCollision, MCPAmbiguousTarget, MCPASTVerify, MCPScreenshotUnsupported, VetGlobalSignal, VetEffectSSR,
 		ConcPanic, ConcLeak, RuntimeExit,
 		ReplayDecode,
 		ContentFrontmatter,

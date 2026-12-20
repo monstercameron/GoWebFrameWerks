@@ -25,6 +25,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-HYDRATE-VERSION-SKEW` | `hydrate` | true | SSR build hash differs from loaded Wasm binary | Falling back to clean CSR mount; reload page to sync client and server versions. | `always-error` |
 | `FW-MCP-AMBIGUOUS-TARGET` | `mcp` | true | Ambiguous Go AST edit target | Specify explicit file paths in fw.json targets. | `always-error` |
 | `FW-MCP-AST-VERIFY` | `mcp` | true | Generated Go AST edit failed type verification | Review the dryRun diff and fix target types. | `always-error` |
+| `FW-MCP-SCREENSHOT-UNSUPPORTED` | `mcp` | false | fw_snapshot was asked for a screenshot but the runtime returned none | Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots. | `always-error` |
 | `FW-PAR-FALLBACK` | `par` | true | Alias of FW-PARALLEL-FALLBACK emitted by the worker-pool trace marker | Same as FW-PARALLEL-FALLBACK: load the app via the GoWebFrameWerks loader (window.__FW_LOADER__) in a Web Worker-capable browser to enable multi-core execution. | `always-error` |
 | `FW-PARALLEL-COI-REQUIRED` | `parallel` | true | SharedArrayBuffer requires cross-origin isolation | Enable app.WithCrossOriginIsolation() or use parallel.Bytes (Transferable). | `always-error` |
 | `FW-PARALLEL-DUP-TASK` | `parallel` | false | Duplicate or invalid parallel task name | Use a unique valid task identifier in parallel.Define / DefineStream. | `always-panic` |

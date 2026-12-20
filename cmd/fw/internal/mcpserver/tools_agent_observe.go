@@ -36,7 +36,7 @@ func (s *Server) registerAgentObserveTools() {
 		Description: "Capture a compact accessibility tree with stable ref IDs (stored in window.__FW_REFS__) for subsequent fw_why and fw_drive calls",
 		InputSchema: objSchema(map[string]any{
 			"sessionId":         strProp("Browser session ID (optional if 1 active)"),
-			"includeScreenshot": boolProp("Include screenshot data when supported by the runtime"),
+			"includeScreenshot": boolProp("Ask for screenshot data; fails with FW-MCP-SCREENSHOT-UNSUPPORTED when the runtime returns none"),
 		}),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
 			if s.opts.Runtime == nil {
@@ -51,6 +51,9 @@ func (s *Server) registerAgentObserveTools() {
 			snap, err := hub.Snapshot(ctx, sid, includeScreenshot)
 			if err != nil {
 				return toolErr("FW-MCP-SNAPSHOT", err.Error(), "", false, nil), nil
+			}
+			if includeScreenshot && snap.Screenshot == "" {
+				return toolErr("FW-MCP-SCREENSHOT-UNSUPPORTED", "fw_snapshot was asked for includeScreenshot=true but the runtime returned no screenshot", "Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots.", false, nil), nil
 			}
 			return toolOK("", snap), nil
 		},
