@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
@@ -60,6 +61,8 @@ type AgentHub struct {
 	sessions     map[string]*sessionState
 	sseClients   map[chan sseEvent]struct{}
 	rpcSeq       atomic.Uint64
+	// browsers owns the headless browsers behind fw_browser_open; nil on a bare hub.
+	browsers *BrowserManager
 }
 
 type sseEvent struct {
@@ -470,8 +473,18 @@ func (h *AgentHub) Inspect(ctx context.Context, sessionID string) (mcpserver.Ins
 	return snap, nil
 }
 
-// Snapshot implements mcpserver.AgentSnapshotHub.
+// Snapshot implements mcpserver.AgentSnapshotHub. includeScreenshot works only
+// for browsers the dev server started, because the pixels come from the
+// DevTools protocol (page JavaScript cannot capture them). For a tab a person
+// opened it is an FW-BROWSER-NOT-MANAGED error, never silently ignored.
 func (h *AgentHub) Snapshot(ctx context.Context, sessionID string, includeScreenshot bool) (mcpserver.DOMSnapshot, error) {
+	var shooter *ManagedBrowser
+	if includeScreenshot {
+		var err error
+		if shooter, err = h.managedFor(sessionID); err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+	}
 	var snap mcpserver.DOMSnapshot
 	sid, err := h.callSessionRPC(ctx, sessionID, "snapshot", map[string]any{
 		"includeScreenshot": includeScreenshot,
@@ -483,7 +496,44 @@ func (h *AgentHub) Snapshot(ctx context.Context, sessionID string, includeScreen
 	if snap.Nodes == nil {
 		snap.Nodes = []mcpserver.DOMSnapshotNode{}
 	}
+	if shooter != nil {
+		shot, err := shooter.page.CaptureScreenshot(ctx, cdp.ScreenshotOptions{})
+		if err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+		snap.Screenshot = shot
+	}
 	return snap, nil
+}
+
+// managedFor resolves a session ID (empty means the only session) to the
+// browser the dev server started for it.
+func (h *AgentHub) managedFor(sessionID string) (*ManagedBrowser, error) {
+	h.mu.RLock()
+	st, err := h.resolveSessionLocked(sessionID)
+	var sid string
+	if err == nil {
+		sid = st.info.ID
+	}
+	h.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	if h.browsers != nil {
+		if mb, ok := h.browsers.BySession(sid); ok {
+			return mb, nil
+		}
+	}
+	return nil, newBrowserError(codeBrowserNotManaged,
+		"session "+sid+" is a tab a person opened, so a screenshot is not available; open a managed browser with fw_browser_open and use its sessionId", nil)
+}
+
+// sessionConnected reports whether the hub holds a live agent socket for sessionID.
+func (h *AgentHub) sessionConnected(sessionID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	st, ok := h.sessions[sessionID]
+	return ok && st.conn != nil
 }
 
 // Why implements mcpserver.AgentWhyHub.

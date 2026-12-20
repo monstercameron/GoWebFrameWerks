@@ -237,6 +237,16 @@ func (s *Session) Emulate(ctx context.Context, opts EmulationOptions) error {
 	return nil
 }
 
+// Focus brings the page to the front and makes it behave as focused. A
+// headless page that nobody focused can stall Page.captureScreenshot until it
+// next produces a frame, so managed browsers call this before they are used.
+func (s *Session) Focus(ctx context.Context) error {
+	if err := s.Call(ctx, "Page.bringToFront", nil, nil); err != nil {
+		return err
+	}
+	return s.Call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil)
+}
+
 // MouseEvent is the parameter of Input.dispatchMouseEvent.
 type MouseEvent struct {
 	Type       string  `json:"type"` // mousePressed, mouseReleased, mouseMoved

@@ -50,7 +50,8 @@ func (s *Server) registerAgentObserveTools() {
 			includeScreenshot, _ := args["includeScreenshot"].(bool)
 			snap, err := hub.Snapshot(ctx, sid, includeScreenshot)
 			if err != nil {
-				return toolErr("FW-MCP-SNAPSHOT", err.Error(), "", false, nil), nil
+				// A coded error such as FW-BROWSER-NOT-MANAGED keeps its own code.
+				return browserToolErr("FW-MCP-SNAPSHOT", err), nil
 			}
 			return toolOK("", snap), nil
 		},
