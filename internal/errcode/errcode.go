@@ -145,6 +145,12 @@ const (
 	// Performance diagnostics (devtools)
 	PerfHeapBudget Code = "FW-PERF-HEAP-BUDGET"
 
+	// Web workers (web/workers)
+	WorkersClosed      Code = "FW-WORKERS-CLOSED"
+	WorkersUnsupported Code = "FW-WORKERS-UNSUPPORTED"
+	WorkersInvalidURL  Code = "FW-WORKERS-INVALID-URL"
+	WorkersError       Code = "FW-WORKERS-ERROR"
+
 	// Replay JSON decoding (replay)
 	ReplayDecode Code = "FW-REPLAY-DECODE"
 
@@ -196,7 +202,7 @@ var catalog = []Spec{
 	{SSRHeadersFlushed, "ssr", "Attempted to write cookies or headers after streaming flush", "Move rpc.SetCookie / rpc.ResponseHeader into a blocking router.Loaded loader or guard.", true, "always-error"},
 	{SSRHeadFlushed, "ssr", "head.* invoked inside a deferred Suspense branch after flush", "Place SEO head.* tags outside deferred h.Suspense boundaries.", true, "always-error"},
 	{SSRStreamErr, "ssr", "Streaming SSR Suspense chunk failed on the server", "Inspect server error handler logs (app.WithErrorHandler) for full cause.", false, "always-error"},
-	{ForUnstringableKey, "for", "h.For key type cannot be stringified without fmt or reflect", "Use a primitive comparable key (string, int, uint, float, bool) or implement KeyString() string or String() string.", false, "always-panic"},
+	{ForUnstringableKey, "for", "No longer raised by h.For/h.ForSlice since v1.8.0: keys of any comparable type are interned", "No action needed; any comparable key works. Implement KeyString() string or String() string only to control the SSR hydration marker text.", false, "always-panic"},
 
 	{RouterConflict, "router", "Conflicting route patterns in router.Mux", "Disambiguate overlapping route patterns following Go net/http.ServeMux precedence.", false, "always-panic"},
 	{RouterRedirectLoop, "router", "Router exceeded maximum redirect depth (8)", "Check guard redirect conditions to prevent cyclic redirects.", true, "always-error"},
@@ -243,6 +249,11 @@ var catalog = []Spec{
 	{DBInvalidArgument, "db", "Nil or invalid argument passed to a db bind helper", "Pass a non-nil Queryer and handler function to db.BindQuery or db.BindAction.", false, "always-panic"},
 	{ColumnCapacity, "column", "String pool exceeded its uint32 ID capacity", "Reduce the number of distinct strings interned in one column table, or split the data across tables.", false, "always-panic"},
 	{PerfHeapBudget, "perf", "Heap high-water mark exceeded the devtools.HeapBudgetConfig threshold", "Move large datasets to IndexedDB or Web Workers, or raise HeapBudgetConfig.WarnBytes.", true, "always-error"},
+
+	{WorkersClosed, "workers", "Worker or MessagePort used after it was closed", "Create a new worker or port; a terminated worker or closed port cannot be reused.", false, "always-error"},
+	{WorkersUnsupported, "workers", "Worker primitive unavailable in the current environment", "Check the environment before creating a worker, or run the work on the main thread.", true, "always-error"},
+	{WorkersInvalidURL, "workers", "Worker script URL is empty or uses a disallowed scheme", "Pass a same-origin http, https or relative script URL; javascript:, vbscript: and data: URLs are refused.", false, "always-error"},
+	{WorkersError, "workers", "Worker reported a runtime error", "Inspect the message reported by the worker; the worker script threw or posted an error.", true, "always-error"},
 }
 
 // All returns a copy of the complete canonical error catalog.

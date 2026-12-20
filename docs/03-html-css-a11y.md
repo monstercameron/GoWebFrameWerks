@@ -60,7 +60,7 @@ Every control-flow primitive creates a child `*rx.Owner` scope that mounts lazil
 | --- | --- |
 | `h.If(when, then)` / `h.IfElse(when, then, otherwise)` | Lazily mounts and disposes conditional subtrees. |
 | `h.Switch(target, h.Case(...), h.CaseAny(...), h.Default(...))` | Mounts the first matching comparable branch. |
-| `h.For(list, render)` | Keyed list bound to `*rx.KeyedList[K, T]` using O(N log N) Longest Increasing Subsequence (LIS) minimal `insertBefore` DOM moves. Key type `K` must be primitive comparable or implement `KeyString() string` / `String() string` (`FW-FOR-UNSTRINGABLE-KEY`). |
+| `h.For(list, render)` | Keyed list bound to `*rx.KeyedList[K, T]` using O(N log N) Longest Increasing Subsequence (LIS) minimal `insertBefore` DOM moves. Key type `K` may be any comparable type; keys without a `KeyString() string` / `String() string` method are interned (since v1.8.0). |
 | `h.Suspense(fallback, child)` & `h.Await(res, render)` | Renders `fallback` while descendant `Await` resources are pending; streams chunks automatically during `app.SSRStream`. |
 | `h.ErrorBoundary(fallback, child)` | Catches panics (`FW-CONC-PANIC`) and escalated `Owner` errors and renders `fallback(err, reset)`. |
 | `h.Portal(targetSelector, child)` | Renders modals/drawers into `targetSelector` on CSR or matching `app.PortalSlot(id)` on SSR. |

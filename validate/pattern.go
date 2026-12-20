@@ -2,7 +2,6 @@ package validate
 
 import (
 	"strconv"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -104,9 +103,9 @@ func matchShorthand(sh byte, r rune) bool {
 	case 'W':
 		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_')
 	case 's':
-		return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v' || unicode.IsSpace(r)
+		return isJSSpace(r)
 	case 'S':
-		return !(r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v' || unicode.IsSpace(r))
+		return !isJSSpace(r)
 	default:
 		return false
 	}
@@ -633,4 +632,17 @@ func buildRepeat(a []inst, minN, maxN int) []inst {
 		out = appendFrag(out, buildQuest(a))
 	}
 	return out
+}
+
+// isJSSpace reports whether r is in the set JavaScript's \s matches, which is
+// also the set browsers use for the HTML pattern attribute. It is not
+// unicode.IsSpace: that includes U+0085 and omits U+FEFF.
+func isJSSpace(r rune) bool {
+	switch {
+	case r >= 0x09 && r <= 0x0d, r == ' ', r == 0xa0, r == 0x1680,
+		r >= 0x2000 && r <= 0x200a, r == 0x2028, r == 0x2029,
+		r == 0x202f, r == 0x205f, r == 0x3000, r == 0xfeff:
+		return true
+	}
+	return false
 }

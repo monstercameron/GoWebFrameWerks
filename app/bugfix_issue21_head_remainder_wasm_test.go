@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 )
 
@@ -13,7 +14,6 @@ import (
 // JSON-LD part of #21 APP-04: the client head manager must emit these as
 // data-fw-head elements, as SSR does, and reset must remove them on navigation.
 func TestBugfixIssue21HeadDirectivesApplied(t *testing.T) {
-	t.Skip("BUG(#21 APP-04 remainder): client headManager ignores preload, alternate and jsonld; the fix costs +5,813 B of site Wasm, over the 2,500 B target and the batch ceiling")
 	cases := []struct {
 		name     string
 		dir      view.HeadDirective
@@ -78,5 +78,50 @@ func TestBugfixIssue21HeadDirectivesApplied(t *testing.T) {
 				t.Fatalf("head children after reset got %d, want 0", n)
 			}
 		})
+	}
+}
+
+// TestBugfixIssue21PreloadCodecMatchesHead pins the client decoder to the
+// encoding head.Preload produces, so the two sides cannot drift apart.
+func TestBugfixIssue21PreloadCodecMatchesHead(t *testing.T) {
+	d, ok := head.Preload("/a.css", "style", head.WithCrossOrigin("anonymous"),
+		head.WithPreloadType("text/css"), head.WithFetchPriority("high")).(view.HeadDirective)
+	if !ok {
+		t.Fatal("head.Preload did not return a view.HeadDirective")
+	}
+	as, co, mt, fp := decodeHeadPreloadValue(d.Value)
+	if as != "style" || co != "anonymous" || mt != "text/css" || fp != "high" {
+		t.Fatalf("decoded got (%q,%q,%q,%q), want (style,anonymous,text/css,high)", as, co, mt, fp)
+	}
+}
+
+// TestJSONLDAfterHydrationIsNotDuplicated covers server-rendered JSON-LD: it
+// already carries data-fw-head and hydration does not reset the head, so the
+// client applying the same directive must reuse it. A different value is still
+// appended, and a navigation reset still clears them.
+func TestJSONLDAfterHydrationIsNotDuplicated(t *testing.T) {
+	const ld = `{"@type":"Thing"}`
+	d := bugfixIssue21NewDOM(t)
+	server := d.newEl("script")
+	server.setAttr("type", "application/ld+json")
+	server.setAttr("data-fw-head", "")
+	server.js.Set("textContent", ld)
+	d.appendKid(d.head, server)
+
+	hm := newHeadManager(&jsGlobals{doc: d.doc})
+	dir := view.HeadDirective{Kind: "jsonld", Value: ld}
+	hm.apply(context.Background(), dir)
+	hm.apply(context.Background(), dir)
+	if n := len(d.head.kids); n != 1 {
+		t.Fatalf("JSON-LD scripts after hydration = %d, want 1", n)
+	}
+
+	hm.apply(context.Background(), view.HeadDirective{Kind: "jsonld", Value: `{"@type":"Other"}`})
+	if n := len(d.head.kids); n != 2 {
+		t.Fatalf("JSON-LD scripts after a different value = %d, want 2", n)
+	}
+	hm.reset()
+	if n := len(d.head.kids); n != 0 {
+		t.Fatalf("head children after reset = %d, want 0", n)
 	}
 }

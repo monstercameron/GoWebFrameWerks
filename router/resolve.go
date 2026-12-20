@@ -628,6 +628,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 
 	if err != nil {
 		c.navigatingSig.Set(false)
+		reportNavigationError(baseCtx, err)
 		return
 	}
 	if res.Redirect != nil && res.Redirect.External {
@@ -657,13 +658,7 @@ func (c *Context) navigateWithConfig(to string, cfg navConfig) {
 	stopAbort := context.AfterFunc(navCtx, pageOwner.Dispose)
 	node, renderErr := res.Render(pageCtx)
 	if renderErr != nil && !res.Denied {
-		// Route failures reach app.WithOnError through the root owner. The dev
-		// print is a constant-false branch in production builds.
-		if owner, _ := rx.OwnerFromContext(baseCtx); owner == nil || !owner.ReportError(renderErr) {
-			if devhook.Enabled {
-				println("[fw] unhandled navigation error: " + renderErr.Error())
-			}
-		}
+		reportNavigationError(baseCtx, renderErr)
 	}
 	stopAbort()
 	renderElapsed := time.Now().Sub(renderStart)
@@ -824,4 +819,17 @@ func hasAnyKey(changed map[string]struct{}, watch []string) bool {
 		}
 	}
 	return false
+}
+
+// reportNavigationError sends a failed client navigation to the root owner's
+// error handler (app.WithOnError), the same place render errors go. The URL and
+// the current page are left as they were. The dev print is a constant-false
+// branch in production builds.
+func reportNavigationError(ctx context.Context, err error) {
+	if owner, _ := rx.OwnerFromContext(ctx); owner != nil && owner.ReportError(err) {
+		return
+	}
+	if devhook.Enabled {
+		println("[fw] unhandled navigation error: " + err.Error())
+	}
 }

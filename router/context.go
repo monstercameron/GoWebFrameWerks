@@ -1010,46 +1010,6 @@ func scanLinkAttrs(items []h.Item, hasBlankTarget, hasDownload *bool) {
 	}
 }
 
-// Link renders an <a> element that automatically sets aria-current="page"
-// when active and intercepts local left-clicks (without Ctrl/Cmd/Shift/Alt,
-// target="_blank", or download) to call rc.Navigate(href).
-func Link(href string, items ...h.Item) h.Node {
-	var hasBlankTarget, hasDownload bool
-	scanLinkAttrs(items, &hasBlankTarget, &hasDownload)
-	targetPath, _, _ := parseRawURL(href)
-	external := isExternalHref(href)
-
-	return &view.CondNode{
-		When: func(view.TrackToken) bool { return true },
-		Then: func(ctx context.Context) view.Node {
-			rc := From(ctx)
-			aItems := make([]h.Item, 0, len(items)+3)
-			aItems = append(aItems, h.Href(linkHref(rc, href, external)))
-			if rc != nil && !external {
-				aItems = append(aItems, h.BindAttr("aria-current", func(t *rx.Track) string {
-					if isPathActive(rc.Path(t), targetPath, true) {
-						return "page"
-					}
-					return ""
-				}))
-				if !hasBlankTarget && !hasDownload {
-					aItems = append(aItems, h.On("click", func(ev h.Event) {
-						if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
-							return
-						}
-						ev.PreventDefault()
-						dispatchNav(func() {
-							rc.Navigate(href)
-						})
-					}))
-				}
-			}
-			aItems = append(aItems, items...)
-			return h.A(aItems...)
-		},
-	}
-}
-
 // linkHref returns the href a Link renders. In hash mode a root-relative path
 // is written as #/path, so that a new tab or a copied link stays in the app.
 // The click handler still navigates to the plain path.

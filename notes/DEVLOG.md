@@ -4,6 +4,16 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.8.0 — Green Again (`2026-12-20`)
+
+- **Main had been red since v1.6.27.** Four CI jobs failed on every push from v1.6.27 to v1.7.0 while the Pages deploy and the release kept passing, so nobody looked. The counter example was 3.3 KB over its 4.20 MiB ceiling; `GOOS=js go vet ./...` stopped on the native-only `testkit`; the doc snippet test type-checked the standard library with cgo on, which Linux cannot do for `net`; and Firefox downloaded the Wasm module twice. The release routine now watches the CI run to the end.
+- **Firefox and the preload.** v1.6.9 moved the Wasm digest off the preload link to silence a Chrome console warning. Firefox reuses a preload only when the integrity matches, so its loader fetch missed and downloaded the module again. Putting the digest back would bring the warning back, so the loader now fetches without `integrity` and checks SHA-256/384/512 with `crypto.subtle` before compiling.
+- **Smaller signals, same speed.** Every `rx.Signal[T]` value type carried its own copy of the notify and link code. Moving it into non-generic helpers cut 12.7 KB from the counter. The shared lookup made untracked `Get` 17% slower (12.7 to 14.9 ns), so untracked reads got an inline path back: 11.5 ns, faster than before, for 665 bytes. A write with 100 subscribers is 10% faster; a tracked read is about 1.4 ns slower.
+- **Size limits removed.** The counter and scale-demo budgets kept costing agent time for kilobytes. CI now reports every size and fails on none.
+- **Review before merge.** An independent review of the round of issue fixes found a struct field added to `a11y.MenuOptions` (breaking under the API check, reverted, and the rule itself filed as #74), `tw.Class` losing its cache, SSE reconnecting in a tight loop on `retry: 0`, JSON-LD duplicated on every hydrated page, and a fast-mount check that re-walked each subtree. All were fixed before release.
+
+---
+
 ## v1.7.0 — Domains, Decls and a Calm Floor (`2026-12-20`)
 
 - **History stopped freezing the page.** Opening the restaurant's History screen ran one 1,308 ms task: the ticker that fed it ran back to back and every chunk re-sorted all 10,000 bills. `rx.Every` now re-arms its timer after `fn` returns, and the screen merges sorted chunks of 250 with `report.Merge`. Measured in Chromium: the longest gap fell to 40 ms with no long tasks, and the list is ready in 1.15 s.

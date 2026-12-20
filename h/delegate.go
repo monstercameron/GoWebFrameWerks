@@ -3,9 +3,55 @@ package h
 import (
 	"context"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
+
+// runDelegated runs one dispatch of a delegated listener registered under ctx.
+// Writes made by fn flush once, as they do inside app event handlers. A panic
+// goes to the owner's error boundary when one handles it, so it does not escape
+// the JavaScript callback or stop other listeners. A panic that no boundary
+// handles is re-raised after the batch ends, so it is never dropped silently.
+func runDelegated(ctx context.Context, fn func()) {
+	owner, _ := rx.OwnerFromContext(ctx)
+	var unhandled any
+	rx.Batch(ctx, func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			if owner != nil && owner.ReportError(delegatedPanicError(r)) {
+				return
+			}
+			unhandled = r
+		}()
+		fn()
+	})
+	if unhandled != nil {
+		panic(errcode.New(errcode.ConcPanic, "delegated event handler panicked", delegatedPanicCause(unhandled)))
+	}
+}
+
+// delegatedPanicError wraps a recovered delegated-handler panic as a coded error.
+func delegatedPanicError(r any) error {
+	return errcode.New(errcode.ConcPanic, "delegated event handler panicked", delegatedPanicCause(r))
+}
+
+// delegatedPanicCause keeps the panic value's message: an error is the cause
+// itself and a string becomes a coded error carrying it. Any other type gets a
+// fixed message, because naming it would need fmt or reflect, which the wasm
+// core avoids.
+func delegatedPanicCause(r any) error {
+	switch v := r.(type) {
+	case error:
+		return v
+	case string:
+		return errcode.New(errcode.ConcPanic, v, nil)
+	}
+	return errcode.New(errcode.ConcPanic, "non-error panic value", nil)
+}
 
 func buildDelegatedEvent(d view.EventData, matched view.ElementHandle) Event {
 	var (
@@ -42,7 +88,7 @@ func Delegate(eventType, selector string, fn func(e Event)) Item {
 				return
 			}
 			remove := qh.AddDelegatedListener(eventType, selector, func(d view.EventData, matched view.ElementHandle) {
-				fn(buildDelegatedEvent(d, matched))
+				runDelegated(ctx, func() { fn(buildDelegatedEvent(d, matched)) })
 			})
 			if remove != nil {
 				if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
@@ -70,7 +116,7 @@ func DelegateDocument(ctx context.Context, eventType, selector string, fn func(e
 		return
 	}
 	remove := delegator(eventType, selector, func(d view.EventData, matched view.ElementHandle) {
-		fn(buildDelegatedEvent(d, matched))
+		runDelegated(ctx, func() { fn(buildDelegatedEvent(d, matched)) })
 	})
 	if remove != nil {
 		if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {

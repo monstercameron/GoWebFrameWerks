@@ -351,7 +351,7 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
 - `h.If(when rx.Getter[bool], then func(ctx context.Context) h.Node) h.Node` · `h.IfElse` · `h.Unless`
 - `h.Maybe[T any](val rx.Getter[*T], render func(ctx context.Context, v rx.Read[T]) h.Node) h.Node` *(only `nil <-> non-nil` mounts/unmounts; value updates preserve DOM focus)*
 - `h.Switch[T comparable](target rx.Getter[T], branches ...h.CaseBranch[T]) h.Node` with `h.Case[T](val T, render)`, `h.CaseAny[T](vals []T, render)`, `h.Default[T](render)`
-- `h.For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) h.Node) h.Node` *(LIS minimal DOM moves; hydration keys derive from zero-`reflect` `h.KeyString` supporting primitives and `interface{ String() string }`—composite struct keys without `String() string` resolve to `""` and are flagged by `FW-VET-FOR-UNSTRINGABLE-KEY` checks)*
+- `h.For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) h.Node) h.Node` *(LIS minimal DOM moves; hydration keys derive from zero-`reflect` `h.KeyString` supporting primitives and `interface{ KeyString() string }` / `interface{ String() string }`; since v1.8.0 any other comparable key, such as a struct, is interned, so `FW-FOR-UNSTRINGABLE-KEY` is no longer raised)*
 - `h.ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(T, T) bool, render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) h.Node) h.Node`
 - `h.Await[T any](res *rx.Resource[T], render func(ctx context.Context, v rx.Read[T]) h.Node) h.Node` *(Suspense boundary coordinator: executes `render` only once resolved; never passes zero-value `*T`)*
 - `h.Suspense(fallback h.Node, child func(ctx context.Context) h.Node) h.Node`
@@ -412,6 +412,8 @@ func Theme(selector string, vars ...VarDecl) GlobalRule
 func FontFace(ff FontFaceDef) GlobalRule
 func ImportLayered(url string, layer Layer) GlobalRule
 func Keyframes(name string, stops ...KeyframeStop) GlobalRule
+func Global(layer Layer, selector string, rules ...Rule) GlobalRule // selector rules in a cascade layer (#41)
+func GlobalMedia(layer Layer, query, selector string, rules ...Rule) GlobalRule
 ```
 
 ---
@@ -571,6 +573,7 @@ func WithGuard(fn GuardFunc) RouteOption; func KeepAlive() RouteOption; func Rev
 
 func From(ctx context.Context) *Context
 func Link(href string, items ...h.Item) h.Node // Auto aria-current="page", respects Ctrl/Cmd/middle-click/_blank/download
+func LinkWith(href string, opts LinkOptions, items ...h.Item) h.Node // LinkOptions{ActiveClass, MatchPrefix}; zero value is Link (#29)
 func Active(ctx context.Context, path string, exact bool) rx.Getter[bool]
 func OnBeforeLeave(ctx context.Context, guard func(to Location) bool)
 // Context methods: PathValue(t, k), PeekPathValue(k), Path(t), Location(t), Query(t, k), PeekQuery(k),

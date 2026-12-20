@@ -4,9 +4,10 @@ package workers
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"syscall/js"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // MessagePort wraps a browser MessagePort (or worker global scope) for
@@ -525,8 +526,8 @@ func extractError(args []js.Value) error {
 	if len(args) > 0 && !args[0].IsUndefined() && !args[0].IsNull() {
 		msg := args[0].Get("message")
 		if msg.Type() == js.TypeString && msg.String() != "" {
-			return errors.New("workers: " + msg.String())
+			return errcode.New(errcode.WorkersError, "workers: "+msg.String(), nil)
 		}
 	}
-	return errors.New("workers: worker error")
+	return errcode.New(errcode.WorkersError, "workers: worker error", nil)
 }

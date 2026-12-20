@@ -276,43 +276,32 @@ func RightPureMemos(ctx context.Context, count *rx.Signal[int]) (*rx.Memo[int], 
 }
 ```
 
-### Mistake 5: Passing an unstringable struct key to `h.For` (triggers `FW-FOR-UNSTRINGABLE-KEY`)
+### Mistake 5: Believing `h.For` needs a stringable key (`FW-FOR-UNSTRINGABLE-KEY`, retired)
 
-Because core Wasm packages link zero `fmt` or `reflect`, `h.For` needs a reflection-free way to encode SSR hydration markers for list keys. Primitive comparable keys (`string`, `int`, `int64`, `uint`, `float64`, `bool`) work automatically. Custom struct keys **must** implement `KeyString() string` (or `String() string`), otherwise `h.For` panics with `FW-FOR-UNSTRINGABLE-KEY`.
+Since v1.8.0 `h.For` and `h.ForSlice` accept a key of any comparable type. Primitive keys and keys that implement `KeyString() string` or `String() string` keep their own text in SSR hydration markers; any other comparable key, such as a plain struct, is interned and given a stable marker for the life of the list. `FW-FOR-UNSTRINGABLE-KEY` stays registered but these helpers no longer raise it, so you do not need to add a `KeyString` method just to use a struct key.
 
 ```go
 package concepts
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-// WRONG: Composite struct key has neither KeyString() nor String() -> FW-FOR-UNSTRINGABLE-KEY.
-type BadCellKey struct {
+// CellKey is a composite key with no KeyString or String method.
+type CellKey struct {
 	Row int
 	Col int
-}
-
-// RIGHT: Implement KeyString() string without fmt or reflect.
-type GoodCellKey struct {
-	Row int
-	Col int
-}
-
-func (k GoodCellKey) KeyString() string {
-	return strconv.Itoa(k.Row) + ":" + strconv.Itoa(k.Col)
 }
 
 type Cell struct {
-	Key  GoodCellKey
+	Key  CellKey
 	Text string
 }
 
-func RenderCells(cells *rx.KeyedList[GoodCellKey, Cell]) h.Node {
+func RenderCells(cells *rx.KeyedList[CellKey, Cell]) h.Node {
 	return h.Ul(
 		h.For(cells, func(_ context.Context, item rx.Read[Cell], _ rx.Read[int]) h.Node {
 			return h.Li(h.Text(func(t *rx.Track) string { return item.Get(t).Text }))

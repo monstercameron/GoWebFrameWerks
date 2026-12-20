@@ -423,6 +423,12 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 			return
 		}
 		hm.upsertMeta("property", d.Key, d.Value)
+	case "preload":
+		hm.applyPreload(d.Key, d.Value)
+	case "alternate":
+		hm.applyAlternate(d.Key, d.Value)
+	case "jsonld":
+		hm.appendJSONLD(d.Value)
 	case "canonical":
 		safe, _ := sanitize.URL(d.Value)
 		if safe == "" {
@@ -477,19 +483,22 @@ func escapeAttrSelector(s string) string {
 
 // wasmRuntime holds all per-mount browser state with zero package-level globals.
 type wasmRuntime struct {
-	app          *App
-	js           *jsGlobals
-	rxRT         *rx.Runtime
-	rootOwner    *rx.Owner
-	css          *cssManager
-	events       *eventManager
-	head         *headManager
-	domBridge    domBridge
-	whenPriority atomic.Int32
-	shutdownCh   chan struct{}
-	shutdownOnce sync.Once
-	pendingScope *scopeCursor
-	inSVG        bool
+	app       *App
+	js        *jsGlobals
+	rxRT      *rx.Runtime
+	rootOwner *rx.Owner
+	css       *cssManager
+	events    *eventManager
+	// chunkHydrators maps a deferred Suspense chunk id to the hydrator that runs
+	// when its template arrives. Released by cleanupStreamHydrators.
+	chunkHydrators map[string]func()
+	head           *headManager
+	domBridge      domBridge
+	whenPriority   atomic.Int32
+	shutdownCh     chan struct{}
+	shutdownOnce   sync.Once
+	pendingScope   *scopeCursor
+	inSVG          bool
 	// hydrateChunks counts chunked For lists that still have unbound rows;
 	// while it is non-zero acquireWasmReady parks its owner in readyOwner and
 	// the last list to settle replays the call (CL-06).

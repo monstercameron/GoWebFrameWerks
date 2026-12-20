@@ -45,6 +45,23 @@ function loaderJS() {
   const wasmURL = meta("fw-wasm") || (preload ? preload.getAttribute("href") : "");
   const wasmSRI = meta("fw-wasm-sri");
 
+  const sriAlgs = { sha256: "SHA-256", sha384: "SHA-384", sha512: "SHA-512" };
+  async function verifySRI(buf, sri) {
+    const toks = [];
+    String(sri).split(/\\s+/).forEach((t) => {
+      const m = /^(sha256|sha384|sha512)-([^?\\s]+)/.exec(t);
+      if (m) toks.push({ alg: m[1], b64: m[2].replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "") });
+    });
+    if (!toks.length) return true;
+    let best = toks[0].alg;
+    toks.forEach((t) => { if (t.alg > best) best = t.alg; });
+    const d = new Uint8Array(await crypto.subtle.digest(sriAlgs[best], buf));
+    let s = "";
+    for (let i = 0; i < d.length; i++) s += String.fromCharCode(d[i]);
+    const got = btoa(s).replace(/=+$/, "");
+    return toks.some((t) => t.alg === best && t.b64 === got);
+  }
+
   async function boot() {
     if (!wasmURL) return;
     window.__FW_WASM_BOOT_START_MS__ = performance.now();
@@ -58,13 +75,20 @@ function loaderJS() {
     };
 
     const go = new Go();
-    const fetchOpts = wasmSRI ? { integrity: wasmSRI, credentials: "same-origin" } : { credentials: "same-origin" };
+    // Mirrors the framework loader: fetch without integrity so Firefox reuses
+    // the preload, then verify the digest here.
+    const canVerify = wasmSRI && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function";
+    const fetchOpts = wasmSRI && !canVerify ? { integrity: wasmSRI, credentials: "same-origin" } : { credentials: "same-origin" };
     let mod;
     if (WebAssembly.compileStreaming && !wasmSRI) {
       mod = await WebAssembly.compileStreaming(fetch(wasmURL, fetchOpts));
     } else {
       const resp = await fetch(wasmURL, fetchOpts);
-      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      const buf = await resp.arrayBuffer();
+      if (canVerify && !(await verifySRI(buf, wasmSRI))) {
+        throw new TypeError("Failed to find a valid digest in the 'integrity' attribute for resource '" + wasmURL + "' with computed SHA digest");
+      }
+      mod = await WebAssembly.compile(buf);
     }
     const inst = await WebAssembly.instantiate(mod, go.importObject);
     window.__FW_WASM_RUN_START_MS__ = performance.now();

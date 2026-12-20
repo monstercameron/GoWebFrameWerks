@@ -3,20 +3,14 @@ package tw
 import (
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/racedetect"
 )
 
-func resetWave2ClassCache(t *testing.T) {
+func resetWave2ClassCache(t *testing.T) *Cache {
 	t.Helper()
-	classCache = sync.Map{}
-	classCacheCount.Store(0)
-	t.Cleanup(func() {
-		classCache = sync.Map{}
-		classCacheCount.Store(0)
-	})
+	return NewCache()
 }
 
 func TestWave2AllocClassCache(t *testing.T) {
@@ -26,14 +20,14 @@ func TestWave2AllocClassCache(t *testing.T) {
 	const sample = "flex items-center gap-2 p-4 bg-blue-600 text-white rounded-md"
 
 	t.Run("cache_hit", func(t *testing.T) {
-		resetWave2ClassCache(t)
-		want := Class(sample).ClassName()
+		c := resetWave2ClassCache(t)
+		want := c.Class(sample).ClassName()
 		if want == "" {
 			t.Fatal("expected non-empty class name")
 		}
 		var got string
 		allocs := testing.AllocsPerRun(200, func() {
-			got = Class(sample).ClassName()
+			got = c.Class(sample).ClassName()
 		})
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
@@ -45,10 +39,10 @@ func TestWave2AllocClassCache(t *testing.T) {
 	})
 
 	t.Run("cache_miss_vs_hit", func(t *testing.T) {
-		resetWave2ClassCache(t)
-		hitWant := Class(sample).ClassName()
+		c := resetWave2ClassCache(t)
+		hitWant := c.Class(sample).ClassName()
 		hitAllocs := testing.AllocsPerRun(200, func() {
-			_ = Class(sample)
+			_ = c.Class(sample)
 		})
 
 		i := 0
@@ -57,13 +51,13 @@ func TestWave2AllocClassCache(t *testing.T) {
 			keys[k] = "p-" + strconv.Itoa(k%10) + " m-" + strconv.Itoa((k/10)%10) + " gap-" + strconv.Itoa(k%6) + " text-sm flex"
 		}
 		missAllocs := testing.AllocsPerRun(50, func() {
-			s := Class(keys[i%len(keys)])
+			s := c.Class(keys[i%len(keys)])
 			i++
 			if s.ClassName() == "" {
 				t.Fatal("empty class name on miss")
 			}
 		})
-		if Class(sample).ClassName() != hitWant {
+		if c.Class(sample).ClassName() != hitWant {
 			t.Fatal("cached entry changed")
 		}
 		t.Logf("tw.Class hit=%.2f allocs/op vs miss=%.2f allocs/op", hitAllocs, missAllocs)
@@ -73,14 +67,14 @@ func TestWave2AllocClassCache(t *testing.T) {
 	})
 
 	t.Run("long_uncached_skipped", func(t *testing.T) {
-		resetWave2ClassCache(t)
+		c := resetWave2ClassCache(t)
 		longClass := strings.Repeat("flex ", (maxCachedClassLen/5)+5)
 		allocs := testing.AllocsPerRun(20, func() {
-			if Class(longClass).ClassName() == "" {
+			if c.Class(longClass).ClassName() == "" {
 				t.Fatal("empty class name")
 			}
 		})
-		if got := classCacheCount.Load(); got != 0 {
+		if got := c.classCount.Load(); got != 0 {
 			t.Fatalf("classCacheCount = %d, want 0", got)
 		}
 		t.Logf("tw.Class(long uncached): %.2f allocs/op", allocs)
@@ -167,13 +161,14 @@ func TestWave2AllocParseAndLookup(t *testing.T) {
 }
 
 func BenchmarkWave2TW(b *testing.B) {
+	c := NewCache()
 	const sample = "flex items-center gap-2 p-4 bg-blue-600 text-white rounded-md"
 
 	b.Run("Class/hit", func(b *testing.B) {
-		_ = Class(sample)
+		_ = c.Class(sample)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = Class(sample)
+			_ = c.Class(sample)
 		}
 	})
 	b.Run("Class/miss", func(b *testing.B) {
@@ -185,9 +180,9 @@ func BenchmarkWave2TW(b *testing.B) {
 		i := 0
 		for b.Loop() {
 			k := keys[i%len(keys)]
-			classCache.Delete(k)
-			classCacheCount.Add(-1)
-			_ = Class(k)
+			c.classes.Delete(k)
+			c.classCount.Add(-1)
+			_ = c.Class(k)
 			i++
 		}
 	})
@@ -195,7 +190,7 @@ func BenchmarkWave2TW(b *testing.B) {
 		longClass := strings.Repeat("flex ", (maxCachedClassLen/5)+5)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = Class(longClass)
+			_ = c.Class(longClass)
 		}
 	})
 	b.Run("Parse/simple_3", func(b *testing.B) {
@@ -234,4 +229,22 @@ func BenchmarkWave2TW(b *testing.B) {
 			_, _ = LookupColor("blue-600/80")
 		}
 	})
+}
+
+func TestWave2AllocPackageClassCached(t *testing.T) {
+	if racedetect.Enabled {
+		t.Skip("allocation counts are not stable under the race detector")
+	}
+	const sample = "flex items-center gap-2 p-4 bg-blue-600 text-white rounded-md"
+	defaultCache = Cache{}
+	t.Cleanup(func() { defaultCache = Cache{} })
+	want := Class(sample).ClassName()
+	var got string
+	allocs := testing.AllocsPerRun(200, func() { got = Class(sample).ClassName() })
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if allocs != 0 {
+		t.Fatalf("repeated tw.Class allocs/op = %.2f, want 0", allocs)
+	}
 }

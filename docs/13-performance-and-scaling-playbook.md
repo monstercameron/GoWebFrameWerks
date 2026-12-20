@@ -162,15 +162,15 @@ Apply three rules so users never hit bulk-mount latency:
 
 Every `js/wasm` binary starts with the Go runtime baseline (~3.5–3.8 MiB raw, ~1.0 MiB gzipped before `wasm-opt`/Brotli). Keep your app lean by enforcing automated size gates in CI.
 
-### Reference Production Size Ceilings (`scripts/ci size-report`)
+### Reference Production Sizes (`scripts/ci size-report`)
 
-The repository CI enforces raw production ceilings (`GOOS=js GOARCH=wasm GOEXPERIMENT=nojsonv2 -tags production -trimpath -ldflags='-s -w'`) across three reference targets:
+CI measures raw production sizes (`GOOS=js GOARCH=wasm GOEXPERIMENT=nojsonv2 -tags production -trimpath -ldflags='-s -w'`) of three reference targets and reports them on every run. No size fails the build: `size-report` and `wasm-examples` are report-only, and the figures below are for comparison.
 
-| Target | Purpose | CI Raw Ceiling | Typical Transferred Size (`.gz` / `.br`) |
-| --- | --- | ---: | --- |
-| `examples/01-counter/client` | Minimal core (`rx`, `h`, `css`, `router`, `app`) | `<= 4.50 MiB` | `~1.05 MiB` gzip (smaller with `wasm-opt` + Brotli q11) |
-| `scale-demo` | Standalone 100k-row workbench (`parallel`, `virtual`, `web/*`) | `<= 6.50 MiB` | `~1.5–1.8 MiB` gzip |
-| `site` | Full multi-demo showcase (all 10 interactive demos + docs UI) | `<= 10.50 MiB` | `~2.3–2.8 MiB` gzip |
+| Target | Purpose | Typical Transferred Size (`.gz` / `.br`) |
+| --- | --- | --- |
+| `examples/01-counter/client` | Minimal core (`rx`, `h`, `css`, `router`, `app`) | `~1.1 MiB` gzip (smaller with `wasm-opt` + Brotli q11) |
+| `scale-demo` | Standalone 100k-row workbench (`parallel`, `virtual`, `web/*`) | `~1.5–1.8 MiB` gzip |
+| `site` | Full multi-demo showcase (all interactive demos + docs UI) | `~3 MiB` gzip |
 
 Run the exact CI size and per-package symbol attribution report locally:
 

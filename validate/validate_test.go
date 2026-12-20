@@ -131,7 +131,12 @@ func TestEmailRuleEdgeCases(t *testing.T) {
 		{"alice@.example.com", "bad"},
 		{"alice@example.com.", "bad"},
 		{"alice@ex..ample.com", "bad"},
-		{"alice@localhost", "bad"},
+		{"alice@localhost", ""},
+		{"a@!!.com", "bad"},
+		{"a@-x.com", "bad"},
+		{"<b>@x.com", "bad"},
+		{"a@x.-", "bad"},
+		{"a@xn--mnchen-3ya.de", ""},
 		{"alice @example.com", "bad"},
 		{strings.Repeat("a", 250) + "@b.com", "bad"},
 	}

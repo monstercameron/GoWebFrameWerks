@@ -454,14 +454,40 @@ func (s *Signal[T]) ensureFreshLocked(_ *Runtime, _ *compNode) uint64 {
 }
 
 func (s *Signal[T]) addSubLocked(e *depEdge) {
-	e.prevSub = s.subsTail
+	linkSub(&s.subsHead, &s.subsTail, e)
+}
+
+// linkSub appends e to the subscriber list delimited by head and tail. It is
+// kept out of line and non-generic so every Signal value type shares one copy.
+//
+//go:noinline
+func linkSub(head, tail **depEdge, e *depEdge) {
+	e.prevSub = *tail
 	e.nextSub = nil
-	if s.subsTail != nil {
-		s.subsTail.nextSub = e
+	if *tail != nil {
+		(*tail).nextSub = e
 	} else {
-		s.subsHead = e
+		*head = e
 	}
-	s.subsTail = e
+	*tail = e
+}
+
+// unlinkSub removes e from the subscriber list delimited by head and tail.
+//
+//go:noinline
+func unlinkSub(head, tail **depEdge, e *depEdge) {
+	if e.prevSub != nil {
+		e.prevSub.nextSub = e.nextSub
+	} else if *head == e {
+		*head = e.nextSub
+	}
+	if e.nextSub != nil {
+		e.nextSub.prevSub = e.prevSub
+	} else if *tail == e {
+		*tail = e.prevSub
+	}
+	e.prevSub = nil
+	e.nextSub = nil
 }
 
 func (s *Signal[T]) addSub(e *depEdge) {
@@ -472,42 +498,50 @@ func (s *Signal[T]) addSub(e *depEdge) {
 
 func (s *Signal[T]) removeSub(e *depEdge) {
 	s.mu.Lock()
-	if e.prevSub != nil {
-		e.prevSub.nextSub = e.nextSub
-	} else if s.subsHead == e {
-		s.subsHead = e.nextSub
-	}
-	if e.nextSub != nil {
-		e.nextSub.prevSub = e.prevSub
-	} else if s.subsTail == e {
-		s.subsTail = e.prevSub
-	}
-	e.prevSub = nil
-	e.nextSub = nil
+	unlinkSub(&s.subsHead, &s.subsTail, e)
 	s.mu.Unlock()
 }
 
 // Get reads the Signal's current value and subscribes t's computation if t is tracked.
 func (s *Signal[T]) Get(t *Track) T {
-	if !validateTrack(t) {
+	if t == &untrackedSentinel {
+		// Untracked reads are the hottest path; keep them inline instead of
+		// paying for the shared out-of-line lookup below.
 		s.mu.RLock()
 		val := s.val
 		s.mu.RUnlock()
 		return val
 	}
+	c, e := trackedDep(t, s)
 	s.mu.RLock()
 	val := s.val
 	ver := s.ver.Load()
 	s.mu.RUnlock()
-	c := t.node
-	if e := c.findDep(s); e != nil {
-		// Already linked in s.subsHead before RLock: any concurrent Set after
-		// RUnlock will observe e and notify c.
+	if c == nil {
+		return val
+	}
+	if e != nil {
+		// Already linked in s.subsHead before the read above: any concurrent
+		// Set after RUnlock will observe e and notify c.
 		e.used = true
 		e.seenVersion = ver
 		return val
 	}
 	return s.getFirstSub(c)
+}
+
+// trackedDep validates t and, when it tracks a live computation, returns that
+// computation and its existing dependency edge on src (nil on first read). It
+// returns a nil computation for untracked reads. It is out of line and
+// non-generic so every Signal value type shares one copy of the lookup.
+//
+//go:noinline
+func trackedDep(t *Track, src source) (*compNode, *depEdge) {
+	if !validateTrack(t) {
+		return nil, nil
+	}
+	c := t.node
+	return c, c.findDep(src)
 }
 
 //go:noinline
@@ -553,36 +587,8 @@ func (s *Signal[T]) Set(next T) {
 	}
 	s.val = next
 	s.ver.Add(1)
-	head := s.subsHead
-	if head == nil {
-		unlocked = true
-		s.mu.Unlock()
-		if devhook.Enabled && s.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
-		}
-		return
-	}
-	if head.nextSub == nil {
-		c := head.comp
-		unlocked = true
-		s.mu.Unlock()
-		if devhook.Enabled && s.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
-		}
-		notifySingleSub(c)
-		return
-	}
-	var stackSubs [8]*compNode
-	subs := stackSubs[:0]
-	for e := head; e != nil; e = e.nextSub {
-		subs = append(subs, e.comp)
-	}
 	unlocked = true
-	s.mu.Unlock()
-	if devhook.Enabled && s.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
-	}
-	notifySubscribers(subs)
+	notifyAfterSet(&s.mu, s.subsHead, s.devKey)
 }
 
 // setChecked updates the Signal's value assuming the caller already verified inequality.
@@ -592,19 +598,26 @@ func (s *Signal[T]) setChecked(next T) {
 	s.mu.Lock()
 	s.val = next
 	s.ver.Add(1)
-	head := s.subsHead
+	notifyAfterSet(&s.mu, s.subsHead, s.devKey)
+}
+
+// notifyAfterSet releases mu, which the caller holds with the new value
+// already stored, and wakes the subscribers linked from head. It is not
+// generic so that the notification path is compiled once rather than once per
+// Signal value type, which saves about 700 bytes of client Wasm per type.
+func notifyAfterSet(mu *rwMutex, head *depEdge, devKey string) {
 	if head == nil {
-		s.mu.Unlock()
-		if devhook.Enabled && s.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		mu.Unlock()
+		if devhook.Enabled && devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: devKey})
 		}
 		return
 	}
 	if head.nextSub == nil {
 		c := head.comp
-		s.mu.Unlock()
-		if devhook.Enabled && s.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+		mu.Unlock()
+		if devhook.Enabled && devKey != "" {
+			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: devKey})
 		}
 		notifySingleSub(c)
 		return
@@ -614,9 +627,9 @@ func (s *Signal[T]) setChecked(next T) {
 	for e := head; e != nil; e = e.nextSub {
 		subs = append(subs, e.comp)
 	}
-	s.mu.Unlock()
-	if devhook.Enabled && s.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: s.devKey})
+	mu.Unlock()
+	if devhook.Enabled && devKey != "" {
+		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: devKey})
 	}
 	notifySubscribers(subs)
 }

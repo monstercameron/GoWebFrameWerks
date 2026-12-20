@@ -3950,59 +3950,46 @@ func (sc *scopeCursor) hydrateAwait(ctx context.Context, n *view.AwaitNode, isLa
 	return initialErr
 }
 
-var (
-	streamHydratorsMu sync.Mutex
-	streamHydrators   = make(map[*wasmRuntime]map[string]func())
-)
+// The chunk hydrators of a stream live on the runtime (wasmRuntime.chunkHydrators),
+// not in a package-level map, so two apps on one page never share them. The
+// runtime runs on the single Wasm goroutine, so no lock is needed.
 
 func registerChunkHydrator(rt *wasmRuntime, id string, fn func()) {
 	if rt == nil || id == "" || fn == nil {
 		return
 	}
-	streamHydratorsMu.Lock()
-	m := streamHydrators[rt]
-	if m == nil {
-		m = make(map[string]func(), 4)
-		streamHydrators[rt] = m
+	if rt.chunkHydrators == nil {
+		rt.chunkHydrators = make(map[string]func(), 4)
 	}
-	m[id] = fn
-	streamHydratorsMu.Unlock()
+	rt.chunkHydrators[id] = fn
 }
 
 func unregisterChunkHydrator(rt *wasmRuntime, id string) {
 	if rt == nil || id == "" {
 		return
 	}
-	streamHydratorsMu.Lock()
-	if m := streamHydrators[rt]; m != nil {
-		delete(m, id)
-	}
-	streamHydratorsMu.Unlock()
+	delete(rt.chunkHydrators, id)
 }
 
 func invokeChunkHydrator(rt *wasmRuntime, id string) {
 	if rt == nil || id == "" {
 		return
 	}
-	streamHydratorsMu.Lock()
-	var fn func()
-	if m := streamHydrators[rt]; m != nil {
-		fn = m[id]
-		delete(m, id)
-	}
-	streamHydratorsMu.Unlock()
+	fn := rt.chunkHydrators[id]
+	delete(rt.chunkHydrators, id)
 	if fn != nil {
 		fn()
 	}
 }
 
+// cleanupStreamHydrators drops every chunk hydrator of rt. Hydrators whose
+// template never arrived can no longer run once the owner is disposed or the
+// stream has ended.
 func cleanupStreamHydrators(rt *wasmRuntime) {
 	if rt == nil {
 		return
 	}
-	streamHydratorsMu.Lock()
-	delete(streamHydrators, rt)
-	streamHydratorsMu.Unlock()
+	rt.chunkHydrators = nil
 }
 
 //go:noinline
@@ -4256,7 +4243,10 @@ func startStreamObserver(ctx context.Context, rt *wasmRuntime) {
 			}
 		}
 		if !isStillLoading() && !hasPendingSuspense() {
+			// The stream has ended and no suspense placeholder is left, so a
+			// hydrator still registered can never be invoked. Release it now.
 			disconnect()
+			cleanupStreamHydrators(rt)
 		}
 		return nil
 	})

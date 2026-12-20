@@ -8,7 +8,6 @@ import (
 // TestBugfixIssue20SideBorders pins the per-side and axis border tokens from
 // #20 that were rejected before the generated side parser.
 func TestBugfixIssue20SideBorders(t *testing.T) {
-	t.Skip("BUG(#20 tw borders): per-side and axis widths are rejected; the generated fix adds about 5.6 KB to the site wasm, over the batch budget (css/tw/parser.go)")
 	cases := []struct {
 		name  string
 		class string

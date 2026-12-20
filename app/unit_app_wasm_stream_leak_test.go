@@ -9,7 +9,7 @@ import (
 
 // startStreamObserver with no document body returns early. Its owner cleanup
 // must still be registered, or a chunk hydrator registered before it stays in
-// streamHydrators after the owner disposes.
+// the runtime after the owner disposes.
 func TestStreamObserverWithoutBodyReleasesHydratorsOnDispose(t *testing.T) {
 	d := newFakeDOM(t)
 	ctx, owner, rt := newTestWasmRuntime(t, nil)
@@ -22,10 +22,7 @@ func TestStreamObserverWithoutBodyReleasesHydratorsOnDispose(t *testing.T) {
 	startStreamObserver(ctx, rt)
 	owner.Dispose()
 
-	streamHydratorsMu.Lock()
-	_, leaked := streamHydrators[rt]
-	streamHydratorsMu.Unlock()
-	if leaked {
-		t.Fatalf("got a streamHydrators entry for the disposed runtime, want none")
+	if len(rt.chunkHydrators) != 0 {
+		t.Fatalf("got %d chunk hydrators for the disposed runtime, want none", len(rt.chunkHydrators))
 	}
 }

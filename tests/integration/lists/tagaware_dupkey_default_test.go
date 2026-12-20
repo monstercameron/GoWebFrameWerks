@@ -2,6 +2,6 @@
 
 package lists_test
 
-// dupKeyPanics is true in dev builds: duplicate and unstringable keys panic
+// dupKeyPanics is true in dev builds: duplicate keys panic
 // with their FW-* code.
 const dupKeyPanics = true

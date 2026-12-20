@@ -14,6 +14,9 @@ import (
 // When ctx carries an rx.Owner, changes to the media query update the returned
 // reader reactively and clean up the JS listener on Owner disposal.
 func MotionPreference(ctx context.Context) rx.Getter[bool] {
+	if fixed, ok := reducedMotionFixed(ctx); ok {
+		return fixed
+	}
 	if sig, ok := reducedMotionOverride(ctx); ok {
 		return sig.Get
 	}

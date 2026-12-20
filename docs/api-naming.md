@@ -114,6 +114,30 @@ Sources are accepted as `rx.Getter[T]`, never `rx.Read[T]`: pass `sig.Get`,
 | Event handler without the event | `h.Click(func())`, `h.DblClick(func())`, `h.RightClick(func())`, `h.Submit(func())`: exactly one `func()` |
 | Event handler with the event and options | `h.OnClick(func(h.Event), opts...)`, `h.OnDblClick(…)`, `h.On("name", …)` |
 
+## Row accessors
+
+A keyed list hands each row to your code as a plain value. Read a field of a
+row through an accessor method on the list, not through a generated view and
+not by reaching into the row:
+
+- The method is named after the field and takes the track first, then the row:
+  `rows.Title(t, row)`.
+- The untracked twin is `Peek` plus the field name, and takes no track:
+  `rows.PeekTitle(row)`.
+- A row accessor returns the field value only. It never returns a getter, so
+  the same call works in a binder through `rx.At`.
+
+<!-- docsnippets:skip fragment: BookRows and Book are the application's own types -->
+
+```go
+// Title reads the title of row and subscribes t to it.
+func (rows *BookRows) Title(t *rx.Track, row Book) string {
+	return rows.titles.Get(t)[row.ID]
+}
+```
+
+The convention needs no generator. `fw gen view` is not part of it.
+
 ## Vocabulary
 
 | Word | Meaning | Examples |

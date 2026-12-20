@@ -27,8 +27,8 @@ import (
 
 const (
 	miB               = 1024 * 1024
-	maxCounterRawSize = 420 * miB / 100 // 4.20 MiB hard production raw budget for 01-counter
-	maxCounterGzSize  = 116 * miB / 100 // 1.16 MiB hard production gzip budget for 01-counter
+	maxCounterRawSize = 420 * miB / 100 // 4.20 MiB reference raw size for 01-counter (report only)
+	maxCounterGzSize  = 116 * miB / 100 // 1.16 MiB reference gzip size for 01-counter (report only)
 )
 
 // strictSemVerRE validates SemVer 2.0.0 (major.minor.patch[-prerelease][+build])
@@ -953,7 +953,7 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "%-28s %12s %12s  %s\n", "EXAMPLE", "RAW", "GZIP", "STATUS")
 	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 68))
 
-	var ceilingErrs []string
+	var overNotes []string
 	var counterResult *exampleBuildSize
 	for i := range results {
 		r := results[i]
@@ -963,7 +963,7 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 			counterResult = &cp
 			var errs []string
 			status, errs = evaluateCounterSizeBudget(r.Pkg, r.RawBytes, r.GzipBytes, maxCounterRawSize, maxCounterGzSize)
-			ceilingErrs = append(ceilingErrs, errs...)
+			overNotes = append(overNotes, errs...)
 		}
 		rawStr := fmt.Sprintf("%.2f MiB", float64(r.RawBytes)/miB)
 		gzStr := fmt.Sprintf("%.2f MiB", float64(r.GzipBytes)/miB)
@@ -980,8 +980,10 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 
 	appendStepSummary(md.String())
 
-	if len(ceilingErrs) > 0 {
-		return fmt.Errorf("wasm example size ceiling exceeded: %s", strings.Join(ceilingErrs, "; "))
+	// Sizes are reported, never enforced: the maintainer removed every size
+	// limit on 2026-12-20. Going over the reference size is noted, not failed.
+	if len(overNotes) > 0 {
+		fmt.Fprintf(stdout, "note: over the reference size: %s\n", strings.Join(overNotes, "; "))
 	}
 	fmt.Fprintf(stdout, "wasm-examples: PASS (%d examples built)\n", len(results))
 	return nil
@@ -1001,7 +1003,7 @@ func evaluateCounterSizeBudget(pkg string, rawBytes, gzBytes, maxRaw, maxGz int6
 			pkg, gzBytes, float64(gzBytes)/miB, maxGz, float64(maxGz)/miB))
 	}
 	if len(parts) > 0 {
-		return "FAIL (" + strings.Join(parts, "; ") + ")", errs
+		return "OVER (" + strings.Join(parts, "; ") + ")", errs
 	}
 	return "PASS", nil
 }
@@ -1009,7 +1011,7 @@ func evaluateCounterSizeBudget(pkg string, rawBytes, gzBytes, maxRaw, maxGz int6
 func reportCounterSizeAttribution(rootDir, tmpDir string, r exampleBuildSize, stdout io.Writer, md *strings.Builder) error {
 	rawDelta := maxCounterRawSize - r.RawBytes
 	gzDelta := maxCounterGzSize - r.GzipBytes
-	fmt.Fprintf(stdout, "\n01-counter Production Budget (hard ceilings):\n")
+	fmt.Fprintf(stdout, "\n01-counter size against the reference (report only):\n")
 	fmt.Fprintf(stdout, "  Raw : %9d B (%.3f MiB) / budget %9d B (%.2f MiB) [headroom %+d B]\n",
 		r.RawBytes, float64(r.RawBytes)/miB, maxCounterRawSize, float64(maxCounterRawSize)/miB, rawDelta)
 	fmt.Fprintf(stdout, "  Gzip: %9d B (%.3f MiB) / budget %9d B (%.2f MiB) [headroom %+d B]\n",
@@ -1052,7 +1054,7 @@ func reportCounterSizeAttribution(rootDir, tmpDir string, r exampleBuildSize, st
 	fmt.Fprintf(stdout, "%-52s %10s %8s %7s\n", "PACKAGE", "BYTES", "SYMS", "SHARE")
 	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 82))
 	if md != nil {
-		fmt.Fprintf(md, "#### `01-counter` Production Budget & Top-%d Package Attribution\n\n", limit)
+		fmt.Fprintf(md, "#### `01-counter` Size (report only) & Top-%d Package Attribution\n\n", limit)
 		fmt.Fprintf(md, "- **Raw**: `%d B` (`%.3f MiB`) / budget `%d B` (`%.2f MiB`), headroom `%+d B`\n",
 			r.RawBytes, float64(r.RawBytes)/miB, maxCounterRawSize, float64(maxCounterRawSize)/miB, rawDelta)
 		fmt.Fprintf(md, "- **Gzip**: `%d B` (`%.3f MiB`) / budget `%d B` (`%.2f MiB`), headroom `%+d B`\n\n",

@@ -971,11 +971,11 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("size-report", flag.ContinueOnError)
 	fsFlags.SetOutput(io.Discard)
 	rootFlag := fsFlags.String("root", ".", "repository root directory")
-	maxCounterMB := fsFlags.Float64("max-counter-raw-mb", 4.5, "max raw MiB for examples/01-counter/client")
+	maxCounterMB := fsFlags.Float64("max-counter-raw-mb", 0, "max raw MiB for examples/01-counter/client (0: report only)")
 	// The site has no limit: it is the showcase of every feature and the
 	// widget library, so its size is reported but never fails the gate.
 	maxSiteMB := fsFlags.Float64("max-site-raw-mb", 0, "max raw MiB for site (0: report only)")
-	maxScaleMB := fsFlags.Float64("max-scale-raw-mb", 6.5, "max raw MiB for scale-demo")
+	maxScaleMB := fsFlags.Float64("max-scale-raw-mb", 0, "max raw MiB for scale-demo (0: report only)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ import (
 const (
 	// FrameworkModuleVersion is the pinned GoWebFrameWerks module version
 	// written into scaffolded project go.mod files.
-	FrameworkModuleVersion = "v1.7.0"
+	FrameworkModuleVersion = "v1.8.0"
 	// TemplateDefault scaffolds the minimal SSR + Wasm counter starter project.
 	TemplateDefault = "default"
 	// TemplateLocalFirst scaffolds a zero-dependency local-first CRUD app using
@@ -52,6 +52,15 @@ func ScaffoldProject(baseDir, name string) (ScaffoldResult, error) {
 	return ScaffoldProjectWithOptions(baseDir, name, ScaffoldOptions{})
 }
 
+// scaffoldWasmRawBudget and scaffoldWasmBrotliBudget are the 01-counter hard
+// ceilings enforced by scripts/ci (4.20 MiB raw, 1.16 MiB gzip; the gzip
+// ceiling is reused for brotli). New projects inherit them so they are
+// size-gated from the first build instead of the looser config default.
+const (
+	scaffoldWasmRawBudget    int64 = 420 * (1 << 20) / 100
+	scaffoldWasmBrotliBudget int64 = 116 * (1 << 20) / 100
+)
+
 // ScaffoldProjectWithOptions creates a GoWebFrameWerks starter project using
 // the template configured in opts (default, local-first, or crud).
 func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (ScaffoldResult, error) {
@@ -65,6 +74,8 @@ func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (Sca
 
 	modName := strings.ToLower(strings.ReplaceAll(name, " ", "-"))
 	cfg := config.Default()
+	cfg.Budgets.MaxWasmRawBytes = scaffoldWasmRawBudget
+	cfg.Budgets.MaxWasmBrotliBytes = scaffoldWasmBrotliBudget
 
 	var (
 		templateName string

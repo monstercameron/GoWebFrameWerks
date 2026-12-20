@@ -28,6 +28,10 @@ func allDeclaredCodes() []Code {
 		ContentFrontmatter,
 		ValidatePattern,
 		TWInvalidToken,
+		WorkersClosed,
+		WorkersUnsupported,
+		WorkersInvalidURL,
+		WorkersError,
 	}
 }
 

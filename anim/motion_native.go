@@ -12,6 +12,9 @@ import (
 // prefers reduced motion. On non-Wasm targets it reads any signal bound via
 // WithReducedMotion and reports false otherwise.
 func MotionPreference(ctx context.Context) rx.Getter[bool] {
+	if fixed, ok := reducedMotionFixed(ctx); ok {
+		return fixed
+	}
 	if sig, ok := reducedMotionOverride(ctx); ok {
 		return sig.Get
 	}

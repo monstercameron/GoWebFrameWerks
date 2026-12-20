@@ -430,30 +430,6 @@ func Email(msg string) FieldRule[string] {
 	}
 }
 
-func isValidEmail(s string) bool {
-	if len(s) > 254 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] <= ' ' || s[i] == 0x7f {
-			return false
-		}
-	}
-	at := strings.IndexByte(s, '@')
-	if at <= 0 || at != strings.LastIndexByte(s, '@') {
-		return false
-	}
-	local := s[:at]
-	domain := s[at+1:]
-	if len(local) == 0 || len(local) > 64 || len(domain) < 3 {
-		return false
-	}
-	if domain[0] == '.' || domain[len(domain)-1] == '.' || strings.Contains(domain, "..") {
-		return false
-	}
-	return strings.IndexByte(domain, '.') > 0
-}
-
 // URL validates non-empty http:// or https:// URLs with a non-empty host
 // without importing net/url or regexp. Pair with Required to disallow empty
 // strings.
@@ -549,41 +525,6 @@ func isValidPort(p string) bool {
 		n = n*10 + int(p[i]-'0')
 	}
 	return n >= 1 && n <= 65535
-}
-
-func isValidHost(host string) bool {
-	if len(host) == 0 || len(host) > 253 {
-		return false
-	}
-	if host[0] == '.' || host[len(host)-1] == '.' || strings.Contains(host, "..") {
-		return false
-	}
-	start := 0
-	for start < len(host) {
-		end := strings.IndexByte(host[start:], '.')
-		var label string
-		if end < 0 {
-			label = host[start:]
-			start = len(host)
-		} else {
-			label = host[start : start+end]
-			start += end + 1
-		}
-		if len(label) == 0 || len(label) > 63 {
-			return false
-		}
-		if label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for i := 0; i < len(label); i++ {
-			c := label[i]
-			ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
-			if !ok {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // OneOf validates that a string value is equal to one of the allowed values.

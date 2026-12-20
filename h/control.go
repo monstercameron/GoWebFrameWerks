@@ -209,19 +209,61 @@ func formatKey[K comparable](k K) (string, bool) {
 	}
 }
 
-func forKeyString[K comparable](k K, idx int) string {
+// keyInterner gives keys that formatKey cannot print (defined types such as
+// `type UserID int`, or structs) a stable string id for one h.For or h.ForSlice
+// call. Ids are keyed by the key value itself, so no reflection or fmt is
+// needed and row identity follows the key, not the position.
+//
+// The table is owned by a single list and guarded by mu; it is never shared
+// across lists, so it adds no package-level state.
+type keyInterner[K comparable] struct {
+	mu   sync.Mutex
+	ids  map[K]string
+	next int
+}
+
+// keyFor returns the DOM key string for k, interning it when formatKey cannot
+// format it.
+func (ki *keyInterner[K]) keyFor(k K) string {
 	if s, ok := formatKey(k); ok {
 		return s
 	}
-	if !isProduction {
-		panic(errcode.New(errcode.ForUnstringableKey, "h.For key type must be a primitive or implement KeyString() string", nil))
+	ki.mu.Lock()
+	defer ki.mu.Unlock()
+	if s, ok := ki.ids[k]; ok {
+		return s
 	}
-	return "__fw_idx_" + strconv.Itoa(idx)
+	if ki.ids == nil {
+		ki.ids = make(map[K]string)
+	}
+	ki.next++
+	s := "__fw_k_" + strconv.Itoa(ki.next)
+	ki.ids[k] = s
+	return s
+}
+
+// trim drops ids of keys that are no longer live once the table has grown well
+// past the live set. live yields every key of the current snapshot; ids of those
+// keys are kept, so the identity of rows that stay on screen is unchanged.
+func (ki *keyInterner[K]) trim(n int, live func(yield func(K))) {
+	ki.mu.Lock()
+	defer ki.mu.Unlock()
+	if len(ki.ids) <= 2*n+64 {
+		return
+	}
+	kept := make(map[K]string, n)
+	live(func(k K) {
+		if s, ok := ki.ids[k]; ok {
+			kept[k] = s
+		}
+	})
+	ki.ids = kept
 }
 
 type forKeyedCursor[K comparable, T any] struct {
 	snap   []rx.KeyedRow[K, T]
 	render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node
+	keys   *keyInterner[K]
 }
 
 func (c *forKeyedCursor[K, T]) Len() int {
@@ -241,7 +283,7 @@ func (c *forKeyedCursor[K, T]) Key(i int) string {
 	case *uint64:
 		return strconv.FormatUint(*s, 10)
 	}
-	return forKeyString(c.snap[i].Key, i)
+	return c.keys.keyFor(c.snap[i].Key)
 }
 
 func (c *forKeyedCursor[K, T]) Render(i int, rowCtx context.Context) Node {
@@ -255,10 +297,15 @@ func (c *forKeyedCursor[K, T]) Render(i int, rowCtx context.Context) Node {
 //
 // Render may run more than once for a row while the list first mounts; keep side
 // effects owner-scoped (they are disposed with the discarded attempt).
+//
+// K may be any comparable type. Keys with a printable form (primitives and
+// types with KeyString or String) use that text; any other key, such as a
+// struct, is interned to a stable per-list marker, so no key method is needed.
 func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
 	if list == nil || render == nil {
 		return None()
 	}
+	keys := &keyInterner[K]{}
 	return &view.ForNode{
 		Rows: func(tok view.TrackToken) []view.ForRow {
 			snap := list.RowsSnapshot(toTrack(tok))
@@ -266,18 +313,30 @@ func For[K comparable, T any](list *rx.KeyedList[K, T], render func(rowCtx conte
 			for i := range snap {
 				r := snap[i]
 				rows[i] = view.ForRow{
-					Key: forKeyString(r.Key, i),
+					Key: keys.keyFor(r.Key),
 					Render: func(rowCtx context.Context) Node {
 						return render(rowCtx, r.Item, r.Index)
 					},
 				}
 			}
+			keys.trim(len(snap), func(yield func(K)) {
+				for i := range snap {
+					yield(snap[i].Key)
+				}
+			})
 			return rows
 		},
 		RowsFast: func(tok view.TrackToken) view.ForCursor {
+			snap := list.RowsSnapshot(toTrack(tok))
+			keys.trim(len(snap), func(yield func(K)) {
+				for i := range snap {
+					yield(snap[i].Key)
+				}
+			})
 			return &forKeyedCursor[K, T]{
-				snap:   list.RowsSnapshot(toTrack(tok)),
+				snap:   snap,
 				render: render,
+				keys:   keys,
 			}
 		},
 	}
@@ -300,6 +359,9 @@ type sliceRowPending[K comparable, T any] struct {
 //
 // Render may run more than once for a row while the list first mounts; keep side
 // effects owner-scoped (they are disposed with the discarded attempt).
+//
+// K may be any comparable type; keys without a printable form are interned as
+// described on For.
 func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(T, T) bool, render func(rowCtx context.Context, item rx.Read[T], idx rx.Read[int]) Node) Node {
 	if items == nil || key == nil || render == nil {
 		return None()
@@ -307,6 +369,7 @@ func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(
 	var (
 		mu     sync.Mutex
 		rowMap = make(map[K]*sliceRow[T])
+		keys   keyInterner[K]
 	)
 	return &view.ForNode{
 		Rows: func(tok view.TrackToken) []view.ForRow {
@@ -347,7 +410,7 @@ func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(
 					}
 					continue
 				}
-				keyStr := forKeyString(k, i)
+				keyStr := keys.keyFor(k)
 				nextMap[k] = nil
 				rows = append(rows, view.ForRow{Key: keyStr})
 				pending = append(pending, sliceRowPending[K, T]{
@@ -376,6 +439,11 @@ func ForSlice[K comparable, T any](items rx.Getter[[]T], key func(T) K, eq func(
 			}
 			rowMap = nextMap
 			mu.Unlock()
+			keys.trim(len(nextMap), func(yield func(K)) {
+				for k := range nextMap {
+					yield(k)
+				}
+			})
 
 			// Run signal setters outside mu so re-entrant Rows() calls from
 			// synchronous subscribers cannot deadlock.

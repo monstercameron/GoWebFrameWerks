@@ -483,17 +483,17 @@ func TestEvaluateCounterSizeBudget(t *testing.T) {
 	}
 
 	status, errs = evaluateCounterSizeBudget("./examples/01-counter/client", maxCounterRawSize+1, maxCounterGzSize-1, maxCounterRawSize, maxCounterGzSize)
-	if !strings.HasPrefix(status, "FAIL") || len(errs) != 1 || !strings.Contains(errs[0], "raw=") {
+	if !strings.HasPrefix(status, "OVER") || len(errs) != 1 || !strings.Contains(errs[0], "raw=") {
 		t.Fatalf("raw exceeded: got status=%q errs=%v", status, errs)
 	}
 
 	status, errs = evaluateCounterSizeBudget("./examples/01-counter/client", maxCounterRawSize-1, maxCounterGzSize+1, maxCounterRawSize, maxCounterGzSize)
-	if !strings.HasPrefix(status, "FAIL") || len(errs) != 1 || !strings.Contains(errs[0], "gzip=") {
+	if !strings.HasPrefix(status, "OVER") || len(errs) != 1 || !strings.Contains(errs[0], "gzip=") {
 		t.Fatalf("gzip exceeded: got status=%q errs=%v", status, errs)
 	}
 
 	status, errs = evaluateCounterSizeBudget("./examples/01-counter/client", maxCounterRawSize+10, maxCounterGzSize+10, maxCounterRawSize, maxCounterGzSize)
-	if !strings.HasPrefix(status, "FAIL") || len(errs) != 2 {
+	if !strings.HasPrefix(status, "OVER") || len(errs) != 2 {
 		t.Fatalf("both exceeded: got status=%q errs=%v, want 2 errors", status, errs)
 	}
 }

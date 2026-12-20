@@ -201,7 +201,7 @@ func benchmarksPage(ctx context.Context, _ *router.Context) h.Node {
 	return widgets.Stack(ctx, widgets.StackOpts{Gap: widgets.GapXL, Items: []func(context.Context) h.Node{
 		func(ctx context.Context) h.Node {
 			return pageHead(ctx, "Benchmarks",
-				"Twenty-three scenarios in headless Chromium against vanilla JS, the physical ceiling, and React 19.2.4 with React.memo. Every scenario checks that all three produce the same DOM. We lead with first paint, where we are about level with React: ahead in four of seven scenarios, behind in two.",
+				"Twenty-three scenarios in headless Chromium against vanilla JS, the physical ceiling, and React 19.2.4 with React.memo. Every scenario checks that all three produce the same DOM. We lead with first paint, where we are about level with React: ahead in five of seven scenarios, behind in one.",
 				el("p", mutedStyle, benchRun))
 		},
 		func(ctx context.Context) h.Node {

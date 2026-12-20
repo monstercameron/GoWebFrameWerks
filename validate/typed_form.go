@@ -344,19 +344,23 @@ func (f *TypedForm[T]) Submit(ctx context.Context, fn func(context.Context, T) e
 // TypedForm[T]. When V is string, *TypedField[T, string] directly satisfies
 // h.BoundField with no adapter needed.
 type TypedField[T any, V any] struct {
-	form       *TypedForm[T]
-	name       string
-	errorID    string
-	lens       rx.Lens[T, V]
-	eq         func(a, b V) bool
-	initial    V
-	field      *rx.FieldSignal[V]
-	err        *rx.Signal[string]
-	touched    *rx.Signal[bool]
-	rules      []FieldRule[V]
-	mu         sync.Mutex
-	parseErr   string
-	modified   bool
+	form     *TypedForm[T]
+	name     string
+	errorID  string
+	lens     rx.Lens[T, V]
+	eq       func(a, b V) bool
+	initial  V
+	field    *rx.FieldSignal[V]
+	err      *rx.Signal[string]
+	touched  *rx.Signal[bool]
+	rules    []FieldRule[V]
+	mu       sync.Mutex
+	parseErr string
+	modified bool
+	// manualErr marks an error set with SetError. manualVal is the value it was
+	// set against; validation keeps the error until the value changes.
+	manualErr  bool
+	manualVal  V
 	resetHooks []func()
 }
 
@@ -488,7 +492,13 @@ func (tf *TypedField[T, V]) Set(v V) {
 	tf.mu.Lock()
 	tf.modified = true
 	tf.parseErr = ""
+	dropManual := tf.manualErr
+	tf.manualErr = false
 	tf.mu.Unlock()
+	if dropManual {
+		// The value is changing, so the hand-set error no longer describes it.
+		tf.err.Set("")
+	}
 
 	tf.field.Set(v)
 	tf.form.recomputeDirty()
@@ -531,6 +541,12 @@ func (tf *TypedField[T, V]) SetError(msg string) {
 	if tf == nil {
 		return
 	}
+	tf.mu.Lock()
+	tf.manualErr = msg != ""
+	if tf.field != nil {
+		tf.manualVal = tf.field.Peek()
+	}
+	tf.mu.Unlock()
 	tf.err.Set(msg)
 	tf.form.recomputeValid()
 }
@@ -551,10 +567,22 @@ func (tf *TypedField[T, V]) fieldName() string { return tf.name }
 func (tf *TypedField[T, V]) validateField() bool {
 	tf.mu.Lock()
 	pe := tf.parseErr
+	manual := tf.manualErr
+	manualVal := tf.manualVal
 	tf.mu.Unlock()
 	if pe != "" {
 		tf.err.Set(pe)
 		return false
+	}
+	if manual && tf.field != nil {
+		// Why: a server or application error set by hand is not re-derived from
+		// the rules, so a Validate call cannot silently clear it.
+		if tf.eq != nil && tf.eq(tf.field.Peek(), manualVal) {
+			return false
+		}
+		tf.mu.Lock()
+		tf.manualErr = false
+		tf.mu.Unlock()
 	}
 	val := tf.field.Peek()
 	for _, r := range tf.rules {
@@ -621,6 +649,7 @@ func (tf *TypedField[T, V]) resetField() {
 	tf.mu.Lock()
 	tf.parseErr = ""
 	tf.modified = false
+	tf.manualErr = false
 	hooks := make([]func(), len(tf.resetHooks))
 	copy(hooks, tf.resetHooks)
 	tf.mu.Unlock()

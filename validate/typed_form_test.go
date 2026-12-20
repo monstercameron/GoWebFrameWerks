@@ -220,6 +220,9 @@ func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
 	if got := email.Error(rx.Untracked()); got != "server rejected" {
 		t.Fatalf("email Error() = %q after blur, want server error preserved", got)
 	}
+	// A hand-set error holds the form invalid until the field changes, so the
+	// next Submit runs fn only after the user edits the email.
+	email.Set("retry@example.com")
 
 	// Panic safety: Submitting() resets to false and subsequent submits work.
 	func() {

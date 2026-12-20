@@ -6,16 +6,16 @@
 // (NewMockWorkerPair) for deterministic unit testing with zero goroutine leaks.
 package workers
 
-import "errors"
+import "github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 
 // ErrClosed indicates an operation was attempted on a terminated Worker or closed MessagePort.
-var ErrClosed = errors.New("workers: worker or port is closed")
+var ErrClosed error = errcode.New(errcode.WorkersClosed, "worker or port is closed", nil)
 
 // ErrUnsupported indicates the requested worker primitive is unavailable in the current environment.
-var ErrUnsupported = errors.New("workers: unsupported in current environment")
+var ErrUnsupported error = errcode.New(errcode.WorkersUnsupported, "unsupported in current environment", nil)
 
 // ErrInvalidURL indicates an empty or disallowed worker script URL.
-var ErrInvalidURL = errors.New("workers: invalid script URL")
+var ErrInvalidURL error = errcode.New(errcode.WorkersInvalidURL, "invalid script URL", nil)
 
 // Type specifies the execution mode of a browser Worker.
 type Type string

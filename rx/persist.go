@@ -221,6 +221,11 @@ func PersistBagFromContext(ctx context.Context) (*PersistBag, bool) {
 // returned value into the bag (when present and err == nil), and returns
 // (val, false, err).
 //
+// An entry that is present but cannot be decoded is not repaired: Persist returns the
+// decode error and does not call load. This is deliberate, so a corrupt payload is
+// reported instead of being silently replaced by a fresh fetch. A caller that wants the
+// fallback must check the error and call its own loader.
+//
 // SECURITY WARNING: NEVER store secrets, credentials, session tokens, API keys,
 // private PII, or authorization decisions via Persist. Everything stored in the
 // PersistBag is serialized into the public HTML document and must be treated as

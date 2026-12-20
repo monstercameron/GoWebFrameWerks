@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.7.0",
+  "currentVersion": "1.8.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -3888,6 +3888,16 @@
       "version": "1.7.0",
       "date": "2026-12-20",
       "summary": "css.Decls for typed declaration lists, rx.Peek, 32 more HTML element builders, rx.Every that leaves the browser a turn, the GitHub Pages site rebuilt on GoWebFrameWidgets, a restaurant demo on the widget library, and a CI check that stops docs and the site from naming an old release.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.8.0",
+      "date": "2026-12-20",
+      "summary": "Global CSS rules for any selector, router.LinkWith, translatable locale persistence, a non-overshooting spring, h.For with any comparable key, a loader that downloads the Wasm module once in every browser, steadier SSE reconnects, and CI that reports bundle sizes instead of failing on them.",
       "added": [],
       "deprecated": [],
       "renamed": [],

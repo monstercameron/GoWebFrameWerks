@@ -513,6 +513,156 @@ func isTableWithDirectTR(el *view.ElementNode) bool {
 	return false
 }
 
+// parserOpen records which parser-sensitive elements are open around a node
+// while a subtree is serialised. The HTML parser closes an open p when it meets a
+// block start tag, and it closes an open a, button, form or li when it meets the
+// same tag again, even through inline elements in between.
+type parserOpen struct {
+	p, a, button, form, li bool
+}
+
+// enter returns the open set for the children of an element named tag.
+func (o parserOpen) enter(tag string) parserOpen {
+	switch {
+	case eqFoldASCII(tag, "p"):
+		o.p = true
+	case eqFoldASCII(tag, "a"):
+		o.a = true
+	case eqFoldASCII(tag, "button"):
+		o.button = true
+	case eqFoldASCII(tag, "form"):
+		o.form = true
+	case eqFoldASCII(tag, "li"):
+		o.li = true
+	}
+	return o
+}
+
+// parserRestructures reports whether a child element named child, placed
+// directly under parent, would be moved or dropped by the HTML parser when the
+// subtree is serialised into one markup string. It covers the table insertion
+// rules (foster parenting, implied tbody, dropped table parts) and select.
+func parserRestructures(parent, child string) bool {
+	switch {
+	case eqFoldASCII(parent, "select"):
+		return !(eqFoldASCII(child, "option") || eqFoldASCII(child, "optgroup") ||
+			eqFoldASCII(child, "script") || eqFoldASCII(child, "template"))
+	case eqFoldASCII(parent, "table"):
+		return !(eqFoldASCII(child, "caption") || eqFoldASCII(child, "colgroup") ||
+			eqFoldASCII(child, "tbody") || eqFoldASCII(child, "thead") ||
+			eqFoldASCII(child, "tfoot") || eqFoldASCII(child, "script") ||
+			eqFoldASCII(child, "template") || eqFoldASCII(child, "style"))
+	case eqFoldASCII(parent, "tbody"), eqFoldASCII(parent, "thead"), eqFoldASCII(parent, "tfoot"):
+		return !(eqFoldASCII(child, "tr") || eqFoldASCII(child, "script") ||
+			eqFoldASCII(child, "template") || eqFoldASCII(child, "style"))
+	case eqFoldASCII(parent, "tr"):
+		return !(eqFoldASCII(child, "td") || eqFoldASCII(child, "th") ||
+			eqFoldASCII(child, "script") || eqFoldASCII(child, "template") || eqFoldASCII(child, "style"))
+	case eqFoldASCII(parent, "colgroup"):
+		return !(eqFoldASCII(child, "col") || eqFoldASCII(child, "template"))
+	}
+	// Table parts outside a table context are dropped or foster-parented.
+	switch strings.ToLower(child) {
+	case "tr", "tbody", "thead", "tfoot", "caption", "colgroup", "col", "td", "th":
+		return true
+	}
+	return false
+}
+
+// parserClosesOpen reports whether child, nested under open, makes the HTML
+// parser close or rebuild an element that is still open.
+func parserClosesOpen(open parserOpen, child string) bool {
+	switch strings.ToLower(child) {
+	case "address", "article", "aside", "blockquote", "details", "dialog", "dd", "div",
+		"dl", "dt", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4",
+		"h5", "h6", "header", "hgroup", "hr", "li", "main", "menu", "nav", "ol", "p",
+		"pre", "section", "table", "ul":
+		if open.p {
+			return true
+		}
+	}
+	switch {
+	case open.a && eqFoldASCII(child, "a"):
+		return true
+	case open.button && eqFoldASCII(child, "button"):
+		return true
+	case open.form && eqFoldASCII(child, "form"):
+		return true
+	case open.li && eqFoldASCII(child, "li"):
+		return true
+	}
+	return false
+}
+
+// parserFostersText reports whether the HTML parser moves non-whitespace text
+// placed directly under an element named tag out in front of the table.
+func parserFostersText(tag string) bool {
+	return eqFoldASCII(tag, "table") || eqFoldASCII(tag, "tbody") || eqFoldASCII(tag, "thead") ||
+		eqFoldASCII(tag, "tfoot") || eqFoldASCII(tag, "tr")
+}
+
+// hasNonSpace reports whether s holds a character other than the five ASCII
+// whitespace characters the parser keeps in place inside table contexts.
+func hasNonSpace(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\n', '\f', '\r':
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// parserSafeItems reports whether the children items of an element named
+// parentTag, with the parser-sensitive elements in open already open, survive
+// the HTML parser unchanged. Fragments are looked through because their children
+// are serialised inline under parentTag.
+func parserSafeItems(parentTag string, open parserOpen, items []view.Item) bool {
+	for _, it := range items {
+		switch c := it.(type) {
+		case *view.ElementNode:
+			if c == nil || c.Tag == "" {
+				continue
+			}
+			if parserRestructures(parentTag, c.Tag) || parserClosesOpen(open, c.Tag) {
+				return false
+			}
+			if !parserSafeItems(c.Tag, open.enter(c.Tag), c.Items) {
+				return false
+			}
+		case *view.FragmentNode:
+			if c == nil {
+				continue
+			}
+			if !parserSafeItems(parentTag, open, c.Items) {
+				return false
+			}
+		case view.TextNode:
+			if parserFostersText(parentTag) && hasNonSpace(c.Content) {
+				return false
+			}
+		case *view.TextNode:
+			if c != nil && parserFostersText(parentTag) && hasNonSpace(c.Content) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// parserSafeSubtree reports whether serialising el into markup keeps every
+// element where it was built. Callers use it before the string-based mount path.
+func parserSafeSubtree(el *view.ElementNode) bool {
+	var open parserOpen
+	return parserSafeItems(el.Tag, open.enter(el.Tag), el.Items)
+}
+
+// canFastMountChild reports whether el, a child inside a subtree that
+// canFastMountElement already accepted, can be serialised into the markup. The
+// parser check is not repeated here: the root's walk covered every descendant
+// with the right ancestor context, so repeating it per child would cost
+// O(n*depth).
 func canFastMountChild(el *view.ElementNode, inSVG bool) bool {
 	if el == nil {
 		return false
@@ -547,6 +697,9 @@ func isSVGTag(tag string) bool {
 
 func canFastMountElement(rt *wasmRuntime, el *view.ElementNode) bool {
 	if !rt.js.canUseTemplateHTML || el == nil {
+		return false
+	}
+	if !parserSafeSubtree(el) {
 		return false
 	}
 	if el.SafeTag {

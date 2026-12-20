@@ -325,30 +325,49 @@ func TestDuplicateKeyStringCollisionAndOwnerLeak(t *testing.T) {
 		dom.Env().AssertNoLeaks()
 	})
 
-	t.Run("unstringable key panics with FW-FOR-UNSTRINGABLE-KEY", func(t *testing.T) {
-		list := rx.NewKeyedList([]unstringableKey{{a: 1, b: 2}}, func(k unstringableKey) unstringableKey { return k })
-		if !dupKeyPanics {
-			// Production falls back to index keys instead of panicking (h/control.go forKeyString).
-			dom := testkit.Mount(t, func(_ context.Context) h.Node {
-				return h.Ul(
-					h.For(list, func(_ context.Context, _ rx.Read[unstringableKey], _ rx.Read[int]) h.Node {
-						return h.Li(h.T("bad"))
-					}),
-				)
-			})
-			if got := len(dom.QueryAll("li")); got != 1 {
-				t.Fatalf("production unstringable-key rows = %d, want 1", got)
-			}
-			return
-		}
-		expectCodedPanic(t, errcode.ForUnstringableKey, func() {
-			testkit.Mount(t, func(_ context.Context) h.Node {
-				return h.Ul(
-					h.For(list, func(_ context.Context, _ rx.Read[unstringableKey], _ rx.Read[int]) h.Node {
-						return h.Li(h.T("bad"))
-					}),
-				)
-			})
+	t.Run("struct key without KeyString renders, keeps identity and disposes", func(t *testing.T) {
+		keyOf := func(k unstringableKey) unstringableKey { return k }
+		list := rx.NewKeyedList([]unstringableKey{{a: 1, b: 2}, {a: 3, b: 4}, {a: 5, b: 6}}, keyOf)
+
+		var created int
+		disposed := map[string]int{}
+		dom := testkit.Mount(t, func(_ context.Context) h.Node {
+			return h.Ul(
+				h.For(list, func(rowCtx context.Context, item rx.Read[unstringableKey], _ rx.Read[int]) h.Node {
+					k := item.Peek()
+					name := strconv.Itoa(k.a) + "-" + strconv.Itoa(k.b)
+					created++
+					if o, ok := rx.OwnerFromContext(rowCtx); ok && o != nil {
+						o.OnCleanup(func() { disposed[name]++ })
+					}
+					return h.Li(h.Attr("data-key", name), h.Attr("data-instance", strconv.Itoa(created)), h.T(name))
+				}),
+			)
 		})
+
+		keys, before := readRowInstances(t, dom, "li")
+		if want := []string{"1-2", "3-4", "5-6"}; !slices.Equal(keys, want) {
+			t.Fatalf("rows = %v, want %v", keys, want)
+		}
+
+		list.MoveKey(unstringableKey{a: 5, b: 6}, 0)
+		dom.Flush()
+		keys, after := readRowInstances(t, dom, "li")
+		if want := []string{"5-6", "1-2", "3-4"}; !slices.Equal(keys, want) {
+			t.Fatalf("rows after reorder = %v, want %v", keys, want)
+		}
+		assertUnchangedNodeIdentity(t, before, after, []string{"1-2", "3-4", "5-6"})
+
+		list.RemoveKey(unstringableKey{a: 1, b: 2})
+		dom.Flush()
+		keys, after = readRowInstances(t, dom, "li")
+		if want := []string{"5-6", "3-4"}; !slices.Equal(keys, want) {
+			t.Fatalf("rows after remove = %v, want %v", keys, want)
+		}
+		assertUnchangedNodeIdentity(t, before, after, []string{"3-4", "5-6"})
+		if disposed["1-2"] != 1 || disposed["3-4"] != 0 || disposed["5-6"] != 0 {
+			t.Fatalf("disposed after remove = %v, want only 1-2 once", disposed)
+		}
+		dom.Env().AssertNoLeaks()
 	})
 }

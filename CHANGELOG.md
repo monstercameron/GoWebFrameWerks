@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.8.0] - 2026-12-20
+
+### Added
+
+- `css.Global(layer, selector, rules...)` and `css.GlobalMedia(layer, query, selector, rules...)` write typed rules for any selector into a cascade layer, such as `body`, `html` or a print rule (#41).
+- `router.LinkWith(href, router.LinkOptions{ActiveClass, MatchPrefix}, children...)` adds a class while the link is current, optionally for every path below it (#29).
+- `tw.NewCache()` returns a `*tw.Cache` with its own class cache and warnings; `tw.Class` and `tw.ClassWhen` keep their shared bounded cache. New border utilities: `border-{t,r,b,l,x,y,s,e}` widths and side colours (#20).
+- `anim.SpringSmooth`, a critically damped preset that never overshoots, and `anim.WithReducedMotionPolicy(ctx, p)` with `ReducedMotionFollowOS`, `ReducedMotionAlways` and `ReducedMotionNever` (#36).
+- `i18n.WithLocalePersistence(ctx, i18n.Persistence{CookieName, LocalStorageKey})` makes `SetLocale` remember the choice; the server reads the cookie before `Accept-Language` (#40).
+- `devtools.NewDuplicateIDWarner()` (development builds with `-tags fwdev` only) reports each repeated DOM id once (#51).
+- `fw export --base /<repo>/` builds a static export for a project path, with a `404.html` that keeps the path (#46).
+- js/wasm builds of `app.CacheComponent`, `CacheHole`, `After` and `ComponentCache`, so code that uses them compiles for the browser (#21).
+- Error codes `FW-WORKERS-CLOSED`, `FW-WORKERS-UNSUPPORTED`, `FW-WORKERS-INVALID-URL` and `FW-WORKERS-ERROR` for `web/workers` (#24).
+
+### Changed
+
+- `h.For` and `h.ForSlice` accept any comparable key. Keys that cannot be printed (a defined type such as `type UserID int`, or a struct) get a stable id per list, so rows keep their identity. `FW-FOR-UNSTRINGABLE-KEY` stays registered but is no longer raised (#28).
+- A delegated event handler runs in one `rx.Batch`, and a panic in it goes to the nearest error boundary. An unhandled one is re-raised as a coded error that keeps the panic's message (#28).
+- `validate`: `\s` matches the whitespace JavaScript matches, email and URL host rules follow the HTML and WHATWG grammars, and an error set by hand with `SetError` stays until the value changes (#19).
+- `web/workers` errors carry codes, so their `Error()` text changed; `errors.Is` with the sentinels works as before (#24).
+- The Wasm loader downloads the module without the `integrity` option and checks the digest itself, so Firefox reuses the preload and fetches the module once. A mismatch fails as an integrity failure did. Without `crypto.subtle` it falls back to `fetch(..., {integrity})`.
+- Native `rpc` stream subscriptions record `id:`, honour `retry:` (at least 100 ms), back off after connections that deliver nothing, give up after 8 of them with an error, and reconnect with `Last-Event-ID`. A reconnect sends the original request again, so a procedure should resume from `LastEventID` (#9).
+- CI reports bundle sizes and no longer fails on them: `size-report` and `wasm-examples` have no limits.
+
+### Fixed
+
+- Server-rendered JSON-LD is no longer added a second time when the page hydrates; the client head also applies preload, alternate and JSON-LD directives (#21).
+- The fast mount path leaves markup the HTML parser would restructure (for example a `div` in a `table`, or text directly in a `tr`) to `createElement`, checks each subtree once, and keeps `<col>` in `<colgroup>` on the fast path (#25).
+- Streaming chunk hydrators that never receive their chunk are released when the stream ends (#25).
+- A failed client navigation reaches the root error handler (#29).
+- The `fw mcp` event stream resumes from `Last-Event-ID` (#15).
+- `Signal` shares its notify and dependency code across value types: the counter example is 12.7 KB smaller and untracked `Get` is faster.
+- CI: `GOOS=js GOARCH=wasm go vet ./...` passes (testkit builds on js/wasm), and the doc snippet test type-checks without cgo on Linux.
+
 ## [1.7.0] - 2026-12-20
 
 ### Added

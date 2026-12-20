@@ -27,7 +27,7 @@ var KnownCLIFlags = map[string]bool{
 	"--json": true, "--watch": true, "--lane": true, "--profile": true,
 	"--out": true, "--target": true, "--fix": true, "--docker": true,
 	"--dry-run": true, "--fast-no-dwarf": true, "--config": true,
-	"--precompressed-edge": true, "--allow-csr-fallback": true, "--api-origin": true,
+	"--precompressed-edge": true, "--allow-csr-fallback": true, "--api-origin": true, "--base": true,
 	"--wasm": true, "--sym": true, "--stack": true, "--force": true, "--help": true, "--version": true,
 	"--simd": true, "--dual-simd": true, "--experimental": true, "--browser": true, "--results": true, "--baseline": true, "--max-regression": true,
 	"--pkg": true, "--max-mutants": true, "--min-score": true, "--ledger": true, "--packages": true,

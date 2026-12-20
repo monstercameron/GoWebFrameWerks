@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -110,7 +109,10 @@ func TestControlKeyStringAndStringer(t *testing.T) {
 	}
 }
 
-func TestForUnstringableKeyDevPanicAndProdFallback(t *testing.T) {
+// TestForInternsUnstringableKeys checks that keys formatKey cannot print (a
+// struct key, a defined string type) get distinct, stable row keys in every
+// build instead of panicking or falling back to positional keys.
+func TestForInternsUnstringableKeys(t *testing.T) {
 	structList := rx.NewKeyedList(
 		[]unstringableStructKey{{ID: 1}, {ID: 2}},
 		func(k unstringableStructKey) unstringableStructKey { return k },
@@ -125,22 +127,14 @@ func TestForUnstringableKeyDevPanicAndProdFallback(t *testing.T) {
 			return h.T("row")
 		}).(*view.ForNode)
 
-	if !isProdBuild() {
-		assertPanicsCode(t, errcode.ForUnstringableKey, func() {
-			forNode.Rows(nil)
-		})
-		assertPanicsCode(t, errcode.ForUnstringableKey, func() {
-			sliceNode.Rows(nil)
-		})
-		return
-	}
-
-	rows := forNode.Rows(nil)
-	if len(rows) != 2 || rows[0].Key == "" || rows[1].Key == "" || rows[0].Key == rows[1].Key {
-		t.Fatalf("production For fallback should emit non-empty distinct keys, got: %+v", rows)
-	}
-	sRows := sliceNode.Rows(nil)
-	if len(sRows) != 2 || sRows[0].Key == "" || sRows[1].Key == "" || sRows[0].Key == sRows[1].Key {
-		t.Fatalf("production ForSlice fallback should emit non-empty distinct keys, got: %+v", sRows)
+	for name, node := range map[string]*view.ForNode{"For": forNode, "ForSlice": sliceNode} {
+		rows := node.Rows(nil)
+		if len(rows) != 2 || rows[0].Key == "" || rows[1].Key == "" || rows[0].Key == rows[1].Key {
+			t.Fatalf("%s: keys should be non-empty and distinct, got: %+v", name, rows)
+		}
+		again := node.Rows(nil)
+		if again[0].Key != rows[0].Key || again[1].Key != rows[1].Key {
+			t.Fatalf("%s: keys changed between renders: %q,%q then %q,%q", name, rows[0].Key, rows[1].Key, again[0].Key, again[1].Key)
+		}
 	}
 }

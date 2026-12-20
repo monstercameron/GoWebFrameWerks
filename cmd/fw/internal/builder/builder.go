@@ -1201,10 +1201,39 @@ func LoaderJS() string {
     __fwCurrentRun = run;
     return run;
   }
+  // Firefox reuses a preload only when the request's integrity matches the
+  // preload's, and Chrome ignores integrity on as="fetch" preloads, so the
+  // module is fetched without it and the digest is checked here instead.
+  const __fwSRIAlgs = { sha256: "SHA-256", sha384: "SHA-384", sha512: "SHA-512" };
+  function __fwB64(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/=+$/, "");
+  }
+  async function __fwVerifySRI(buf, sri) {
+    const toks = [];
+    String(sri).split(/\s+/).forEach((t) => {
+      const m = /^(sha256|sha384|sha512)-([^?\s]+)/.exec(t);
+      if (m) toks.push({ alg: m[1], b64: m[2].replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "") });
+    });
+    if (!toks.length) return true;
+    let best = toks[0].alg;
+    toks.forEach((t) => { if (t.alg > best) best = t.alg; });
+    const got = __fwB64(new Uint8Array(await crypto.subtle.digest(__fwSRIAlgs[best], buf)));
+    return toks.some((t) => t.alg === best && t.b64 === got);
+  }
   async function bootWasm(url, sri) {
     const go = new Go();
     let mod, inst;
-    if (sri) {
+    if (sri && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
+      const resp = await fetch(url, { credentials: "same-origin" });
+      const buf = await resp.arrayBuffer();
+      if (!(await __fwVerifySRI(buf, sri))) {
+        throw new TypeError("Failed to find a valid digest in the 'integrity' attribute for resource '" + url + "' with computed SHA digest");
+      }
+      mod = await WebAssembly.compile(buf);
+      inst = await WebAssembly.instantiate(mod, go.importObject);
+    } else if (sri) {
       const resp = await fetch(url, { integrity: sri, credentials: "same-origin" });
       mod = await WebAssembly.compile(await resp.arrayBuffer());
       inst = await WebAssembly.instantiate(mod, go.importObject);

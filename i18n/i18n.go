@@ -148,6 +148,8 @@ func Locale(ctx context.Context) rx.Getter[string] {
 
 // SetLocale updates the reactive locale signal bound on ctx and, on js/wasm,
 // synchronizes document.documentElement's lang and dir attributes (WCAG 3.1.1).
+// It stores the locale only when WithLocalePersistence bound a Persistence on ctx; by
+// default nothing is persisted.
 func SetLocale(ctx context.Context, tag string) {
 	if tag == "" {
 		return
@@ -155,6 +157,7 @@ func SetLocale(ctx context.Context, tag string) {
 	if sig := localeSignalFrom(ctx); sig != nil {
 		sig.Set(tag)
 		applyDocumentLangDir(tag)
+		applyLocaleWrites(tag, planLocaleWrites(ctx, tag))
 	}
 }
 

@@ -357,14 +357,13 @@ func TestCoverRemainingUtilityFamiliesAndPalette(t *testing.T) {
 
 	// Verify lenient parser and warning dedup sink.
 	var warnings []string
-	prevSink := warnSink
-	warnSink = func(msg string) { warnings = append(warnings, msg) }
-	t.Cleanup(func() { warnSink = prevSink })
+	c := NewCache()
+	c.warn = func(msg string) { warnings = append(warnings, msg) }
 
-	if got := parseLenient("   "); got != nil {
+	if got := c.parseLenient("   "); got != nil {
 		t.Fatalf("parseLenient empty: got %v, want nil", got)
 	}
-	lenientRules := parseLenient("flex cover-bad-tok-xyz p-4 cover-bad-tok-xyz")
+	lenientRules := c.parseLenient("flex cover-bad-tok-xyz p-4 cover-bad-tok-xyz")
 	if len(lenientRules) != 2 {
 		t.Fatalf("parseLenient: got %d rules, want 2", len(lenientRules))
 	}

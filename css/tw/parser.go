@@ -21,13 +21,24 @@ const (
 	twTransformGPUValue = "translate3d(var(--tw-translate-x,0),var(--tw-translate-y,0),0) rotate(var(--tw-rotate,0)) skewX(var(--tw-skew-x,0)) skewY(var(--tw-skew-y,0)) scaleX(var(--tw-scale-x,1)) scaleY(var(--tw-scale-y,1))"
 )
 
-var (
-	classCache                sync.Map // map[string]css.Sheet
-	classCacheCount           atomic.Int64
-	droppedTokenWarnings      sync.Map // map[string]struct{}
-	droppedTokenWarningsCount atomic.Int64
-	warnSink                  = defaultWarnDroppedToken
-)
+// Cache holds the compiled-class cache and the dropped-token warning state for
+// one scope, such as an application or a render tree. Two Caches never share
+// entries or warnings. A Cache is
+// safe for concurrent use. The zero value is ready to use; a nil *Cache is also
+// valid and compiles without caching.
+type Cache struct {
+	classes      sync.Map // map[string]css.Sheet
+	classCount   atomic.Int64
+	dropped      sync.Map // map[string]struct{}
+	droppedCount atomic.Int64
+	// warn receives one message per distinct dropped token. Nil selects the
+	// platform console.
+	warn func(msg string)
+}
+
+// NewCache returns an empty Cache. Hold one per application or render scope and
+// call its Class and ClassWhen methods so repeated class lists compile once.
+func NewCache() *Cache { return &Cache{} }
 
 // Parse converts a whitespace-separated Tailwind utility class string into
 // strict-CSP css.Rule values.
@@ -66,41 +77,57 @@ func ValidateClassList(classList string) []string {
 	return bad
 }
 
+// defaultCache backs the package-level Class and ClassWhen. It holds only
+// immutable compiled sheets and once-per-token warning markers, both bounded, so
+// it is a cache of pure output rather than runtime state: every caller gets the
+// same value for the same input regardless of render or application scope (the
+// same reasoning as the web/intl formatter cache). Use NewCache for an isolated
+// scope.
+var defaultCache Cache
+
 // Class parses a Tailwind utility class list and compiles it into a cached,
 // content-hashed css.Sheet backed by css.Style. Because css.Sheet implements
 // both h.Item (view.StyleItem) and css.Rule, tw.Class(...) can be passed
 // directly to any h.* element builder OR composed inside css.Style(...),
-// css.When(...), css.Hover(...), tw.Md(...), etc., merging last-write-wins
-// with standard css rules on the same 7-layer @layer cascade.
+// css.When(...), css.Hover(...), tw.Md(...), etc.
 //
-// In development builds (!production), invalid or unknown tokens panic with a
-// descriptive error. In production builds (-tags production), invalid or
-// unknown tokens are safely skipped and logged once per unique token (bounded).
+// Results are cached by class string in a bounded package cache; lists longer
+// than maxCachedClassLen bypass it. In development builds (!production),
+// invalid or unknown tokens panic with a descriptive error. In production builds
+// (-tags production), invalid or unknown tokens are skipped and logged once per
+// unique token (bounded).
 func Class(classList string) css.Sheet {
-	return compileClassSheet(classList)
+	return compileClassSheet(&defaultCache, classList)
 }
 
 // ClassWhen creates a reactive conditional style item from a Tailwind utility
-// class list wired directly into css.When.
-//
-// In development builds (!production), invalid or unknown tokens panic; in
-// production builds (-tags production), invalid tokens are safely skipped and
-// logged once per unique token (bounded).
+// class list wired directly into css.When. It uses the same cache and
+// dropped-token behaviour as Class.
 func ClassWhen(cond rx.Getter[bool], classList string) h.Item {
-	sheet := compileClassSheet(classList)
-	return css.When(cond, sheet)
+	return css.When(cond, compileClassSheet(&defaultCache, classList))
 }
 
-func compileClassSheet(classList string) css.Sheet {
-	cacheable := len(classList) <= maxCachedClassLen
+// Class compiles classList through the cache, returning the stored sheet for a
+// repeated list. Lists longer than maxCachedClassLen bypass the cache.
+func (c *Cache) Class(classList string) css.Sheet {
+	return compileClassSheet(c, classList)
+}
+
+// ClassWhen is the cached form of the package-level ClassWhen.
+func (c *Cache) ClassWhen(cond rx.Getter[bool], classList string) h.Item {
+	return css.When(cond, compileClassSheet(c, classList))
+}
+
+func compileClassSheet(c *Cache, classList string) css.Sheet {
+	cacheable := c != nil && len(classList) <= maxCachedClassLen
 	if cacheable {
-		if cached, ok := classCache.Load(classList); ok {
+		if cached, ok := c.classes.Load(classList); ok {
 			return cached.(css.Sheet)
 		}
 	}
 	var rules []css.Rule
 	if isProduction {
-		rules = parseLenient(classList)
+		rules = c.parseLenient(classList)
 	} else {
 		var err error
 		rules, err = Parse(classList)
@@ -113,22 +140,24 @@ func compileClassSheet(classList string) css.Sheet {
 		return sheet
 	}
 	for {
-		cur := classCacheCount.Load()
+		cur := c.classCount.Load()
 		if cur >= maxClassCacheEntries {
 			return sheet
 		}
-		if classCacheCount.CompareAndSwap(cur, cur+1) {
+		if c.classCount.CompareAndSwap(cur, cur+1) {
 			break
 		}
 	}
-	actual, loaded := classCache.LoadOrStore(classList, sheet)
+	actual, loaded := c.classes.LoadOrStore(classList, sheet)
 	if loaded {
-		classCacheCount.Add(-1)
+		c.classCount.Add(-1)
 	}
 	return actual.(css.Sheet)
 }
 
-func parseLenient(classList string) []css.Rule {
+// parseLenient drops unknown tokens, reporting each once through the cache. A
+// nil receiver reports every drop without deduplication.
+func (c *Cache) parseLenient(classList string) []css.Rule {
 	tokens := strings.Fields(classList)
 	if len(tokens) == 0 {
 		return nil
@@ -137,7 +166,7 @@ func parseLenient(classList string) []css.Rule {
 	for _, tok := range tokens {
 		r, err := parseToken(tok)
 		if err != nil {
-			warnDroppedTokenOnce(tok)
+			c.warnDroppedTokenOnce(tok)
 			continue
 		}
 		rules = append(rules, r)
@@ -145,26 +174,33 @@ func parseLenient(classList string) []css.Rule {
 	return rules
 }
 
-func warnDroppedTokenOnce(tok string) {
-	if _, seen := droppedTokenWarnings.Load(tok); seen {
+func (c *Cache) warnDroppedTokenOnce(tok string) {
+	msg := "fw/tw: dropped unknown utility token: " + tok
+	if c == nil {
+		defaultWarnDroppedToken(msg)
+		return
+	}
+	if _, seen := c.dropped.Load(tok); seen {
 		return
 	}
 	for {
-		cur := droppedTokenWarningsCount.Load()
+		cur := c.droppedCount.Load()
 		if cur >= maxDroppedTokenWarnings {
 			return
 		}
-		if droppedTokenWarningsCount.CompareAndSwap(cur, cur+1) {
+		if c.droppedCount.CompareAndSwap(cur, cur+1) {
 			break
 		}
 	}
-	if _, loaded := droppedTokenWarnings.LoadOrStore(tok, struct{}{}); loaded {
-		droppedTokenWarningsCount.Add(-1)
+	if _, loaded := c.dropped.LoadOrStore(tok, struct{}{}); loaded {
+		c.droppedCount.Add(-1)
 		return
 	}
-	if sink := warnSink; sink != nil {
-		sink("fw/tw: dropped unknown utility token: " + tok)
+	sink := c.warn
+	if sink == nil {
+		sink = defaultWarnDroppedToken
 	}
+	sink(msg)
 }
 
 type variantWrapper func(...css.Rule) css.Rule
@@ -1322,7 +1358,89 @@ func parseBorder(val string) (css.Rule, bool) {
 	if col, ok := LookupColor(val); ok {
 		return css.BorderColor(col), true
 	}
-	return nil, false
+	return parseSideBorder(val)
+}
+
+// parseSideBorder handles the per-side, axis and logical border utilities:
+// border-{t,r,b,l,x,y,s,e} with an optional width of 0, 2, 4 or 8, and
+// border-{side}-{color}. Widths map to the same 1px/2px/4px/8px steps as the
+// base border utilities. Unknown sides, widths and empty suffixes are rejected.
+func parseSideBorder(val string) (css.Rule, bool) {
+	if len(val) == 0 {
+		return nil, false
+	}
+	props := borderSideProps(val[0])
+	if props == nil {
+		return nil, false
+	}
+	switch {
+	case len(val) == 1:
+		return borderSideWidthRule(props, "1px"), true
+	case val[1] != '-' || len(val) == 2:
+		return nil, false
+	}
+	rest := val[2:]
+	if width, ok := borderSideWidth(rest); ok {
+		return borderSideWidthRule(props, width), true
+	}
+	col, ok := LookupColor(rest)
+	if !ok {
+		return nil, false
+	}
+	decls := make([]css.Rule, 0, len(props))
+	for _, p := range props {
+		decls = append(decls, css.RawDecl("border-"+p+"-color", col))
+	}
+	return css.Style(decls...), true
+}
+
+// borderSideProps returns the physical or logical edges a side letter covers,
+// or nil for an unknown letter.
+func borderSideProps(c byte) []string {
+	switch c {
+	case 't':
+		return []string{"top"}
+	case 'r':
+		return []string{"right"}
+	case 'b':
+		return []string{"bottom"}
+	case 'l':
+		return []string{"left"}
+	case 'x':
+		return []string{"left", "right"}
+	case 'y':
+		return []string{"top", "bottom"}
+	case 's':
+		return []string{"inline-start"}
+	case 'e':
+		return []string{"inline-end"}
+	}
+	return nil
+}
+
+func borderSideWidth(s string) (string, bool) {
+	switch s {
+	case "0":
+		return "0px", true
+	case "2":
+		return "2px", true
+	case "4":
+		return "4px", true
+	case "8":
+		return "8px", true
+	}
+	return "", false
+}
+
+func borderSideWidthRule(props []string, width string) css.Rule {
+	decls := make([]css.Rule, 0, 2*len(props))
+	for _, p := range props {
+		decls = append(decls, css.RawDecl("border-"+p+"-width", width))
+		if width != "0px" {
+			decls = append(decls, css.RawDecl("border-"+p+"-style", "solid"))
+		}
+	}
+	return css.Style(decls...)
 }
 
 func parseRounded(val string) (css.Rule, bool) {

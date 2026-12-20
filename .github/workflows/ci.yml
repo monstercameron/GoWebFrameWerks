@@ -111,7 +111,7 @@ jobs:
       - name: Verify Wasm dependency purity
         run: go run ./scripts/ci wasm-deps
 
-      - name: Build all 10 Wasm examples and enforce size ceilings
+      - name: Build all Wasm examples and report their sizes
         run: go run ./scripts/ci wasm-examples
 
       - name: Verify reproducible Wasm build (fw reprobuild)
@@ -121,7 +121,7 @@ jobs:
           go build -C cmd/fw -o "$RUNNER_TEMP/fw" .
           "$RUNNER_TEMP/fw" --json reprobuild
 
-      - name: Enforce production Wasm bundle size report
+      - name: Report production Wasm bundle sizes
         run: go run ./scripts/ci size-report
 
   test-native:

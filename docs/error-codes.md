@@ -17,7 +17,7 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-CSS-BAD-DECL` | `css` | false | css.Decls got a malformed declaration list or an unknown property | Write 'property: value' pairs separated by ';' and spell each property as a known CSS property or a custom property (a name that starts with two hyphens). | `always-panic` |
 | `FW-CSS-CLASS-COLLISION` | `css` | false | Two different CSS rules hash to the same class name | Rename one of the colliding rules or change its declarations so the 64-bit hash differs; production builds keep the first rule seen. | `dev-panic-prod-skip` |
 | `FW-DB-INVALID-ARG` | `db` | false | Nil or invalid argument passed to a db bind helper | Pass a non-nil Queryer and handler function to db.BindQuery or db.BindAction. | `always-panic` |
-| `FW-FOR-UNSTRINGABLE-KEY` | `for` | false | h.For key type cannot be stringified without fmt or reflect | Use a primitive comparable key (string, int, uint, float, bool) or implement KeyString() string or String() string. | `always-panic` |
+| `FW-FOR-UNSTRINGABLE-KEY` | `for` | false | No longer raised by h.For/h.ForSlice since v1.8.0: keys of any comparable type are interned | No action needed; any comparable key works. Implement KeyString() string or String() string only to control the SSR hydration marker text. | `always-panic` |
 | `FW-HYDRATE-BOOT-CORRUPT` | `hydrate` | true | Invalid __fw_boot JSON payload | Inspect server boot serialization for malformed JSON. | `always-error` |
 | `FW-HYDRATE-MISMATCH` | `hydrate` | true | SSR DOM did not match client hydration tree | Ensure SSR and initial client render produce identical markup and avoid browser-only branches during initial mount. | `always-error` |
 | `FW-HYDRATE-MISSING-ROOT` | `hydrate` | false | Mount target selector not found in DOM | Ensure the document contains the target mount element (e.g. #app). | `always-error` |
@@ -69,6 +69,10 @@ Generated from `internal/errcode/errcode.go` and registered `fwerr` application 
 | `FW-VALIDATE-PATTERN` | `validate` | true | Invalid regular expression pattern syntax | Fix the pattern syntax passed to validate.CompilePattern or validate.PatternString. | `always-error` |
 | `FW-VET-EFFECT-SSR` | `vet` | true | rx.Effect writes component state skipped during SSR initial render | Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects. | `always-error` |
 | `FW-VET-GLOBAL-SIGNAL` | `vet` | true | Package-level mutable rx.Signal in shared/SSR package | Move signal into a component struct or request-scoped rx.Provide. | `always-error` |
+| `FW-WORKERS-CLOSED` | `workers` | false | Worker or MessagePort used after it was closed | Create a new worker or port; a terminated worker or closed port cannot be reused. | `always-error` |
+| `FW-WORKERS-ERROR` | `workers` | true | Worker reported a runtime error | Inspect the message reported by the worker; the worker script threw or posted an error. | `always-error` |
+| `FW-WORKERS-INVALID-URL` | `workers` | false | Worker script URL is empty or uses a disallowed scheme | Pass a same-origin http, https or relative script URL; javascript:, vbscript: and data: URLs are refused. | `always-error` |
+| `FW-WORKERS-UNSUPPORTED` | `workers` | true | Worker primitive unavailable in the current environment | Check the environment before creating a worker, or run the work on the main thread. | `always-error` |
 
 ---
 

@@ -22,6 +22,9 @@ type ExportOptions struct {
 	PrecompressedEdge bool
 	AllowCSRFallback  bool
 	APIOrigin         string
+	// BasePath is the URL path the export is served under, such as "/repo/"
+	// for a GitHub Pages project site. Empty or "/" means the domain root.
+	BasePath string
 }
 
 // ExportResult summarizes files written by `fw export`.
@@ -41,6 +44,14 @@ func Export(opts ExportOptions) (ExportResult, error) {
 
 	if opts.Config.Features.SSRMode != "csr" && !opts.AllowCSRFallback {
 		return res, fmt.Errorf("fw export requires features.ssrMode=\"csr\" or --allow-csr-fallback (current ssrMode=%q)", opts.Config.Features.SSRMode)
+	}
+	base, err := normalizeBasePath(opts.BasePath)
+	if err != nil {
+		return res, err
+	}
+	opts.BasePath = base
+	if opts.Target == "github-pages" && !opts.Config.Features.HashMode {
+		res.Warnings = append(res.Warnings, "github-pages cannot serve history-mode routes: deep links redirect to the base path. Use features.hashMode or host the export on a server with an SPA fallback.")
 	}
 	if !isSupportedExportTarget(opts.Target) {
 		return res, fmt.Errorf("unsupported export target %q (want nginx, caddy, cloudflare, netlify, vercel, s3, or github-pages)", opts.Target)
@@ -176,7 +187,12 @@ func Export(opts ExportOptions) (ExportResult, error) {
 		}
 	}
 
-	indexHTML := buildExportIndexHTML(manifest, exportAssetPrefix(opts.Target))
+	assetPrefix := exportAssetPrefix(opts.Target)
+	if opts.BasePath != "/" {
+		// The base href written into index.html resolves these relative URLs under the project path.
+		assetPrefix = "./_fw/assets/"
+	}
+	indexHTML := buildExportIndexHTMLAt(manifest, assetPrefix, opts.BasePath)
 	if err := writeRootFile(root, "index.html", indexHTML); err != nil {
 		return res, err
 	}
@@ -247,6 +263,13 @@ func exportAssetPrefix(target string) string {
 // buildExportIndexHTML renders the exported index.html; assetPrefix is the URL
 // prefix of the assets directory, ending in a slash.
 func buildExportIndexHTML(m config.Manifest, assetPrefix string) []byte {
+	return buildExportIndexHTMLAt(m, assetPrefix, "/")
+}
+
+// buildExportIndexHTMLAt renders index.html for an export served under basePath
+// (normalized, with leading and trailing slash). A base other than "/" adds a
+// base href so relative asset URLs resolve under the project path.
+func buildExportIndexHTMLAt(m config.Manifest, assetPrefix, basePath string) []byte {
 	wasmExec := m.Assets.WasmExec
 	if wasmExec == "" {
 		wasmExec = "wasm_exec.js"
@@ -257,6 +280,9 @@ func buildExportIndexHTML(m config.Manifest, assetPrefix string) []byte {
 	}
 
 	var headTags strings.Builder
+	if basePath != "/" {
+		fmt.Fprintf(&headTags, `  <base href="%s">`+"\n", html.EscapeString(basePath))
+	}
 	if m.BuildHash != "" {
 		fmt.Fprintf(&headTags, `  <meta name="fw-build" content="%s">`+"\n", html.EscapeString(m.BuildHash))
 	}
@@ -428,8 +454,7 @@ func hostConfigFiles(opts ExportOptions) (map[string][]byte, error) {
 		files["upload-plan.json"] = append(raw, '\n')
 	case "github-pages":
 		files[".nojekyll"] = []byte{}
-		files["404.html"] = []byte(`<!doctype html><html><head><meta charset="utf-8"><title>Redirecting</title></head><body><script>location.replace("/");</script></body></html>
-`)
+		files["404.html"] = github404HTML(opts.BasePath)
 	}
 	return files, nil
 }

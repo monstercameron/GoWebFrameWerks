@@ -41,19 +41,15 @@ func newModuleEnv(root string) (*moduleEnv, error) {
 	}
 
 	nativeFset := token.NewFileSet()
-	nativeCtx := build.Default
-	nativeCtx.Dir = root
-	nativeCtx.UseAllFiles = false
+	nativeCtx := newSourceContext(build.Default, root)
 
 	wasmFset := token.NewFileSet()
-	wasmCtx := build.Default
+	wasmCtx := newSourceContext(build.Default, root)
 	wasmCtx.GOOS = "js"
 	wasmCtx.GOARCH = "wasm"
 	// Clear host ToolTags (e.g. goexperiment.regabiargs from windows/arm64) so
 	// js/wasm selects generic stdlib ABI files such as internal/abi/abi_generic.go.
 	wasmCtx.ToolTags = nil
-	wasmCtx.Dir = root
-	wasmCtx.UseAllFiles = false
 
 	env := &moduleEnv{
 		root:       root,
@@ -67,9 +63,22 @@ func newModuleEnv(root string) (*moduleEnv, error) {
 	// *types.Package instances for stdlib packages imported via GOROOT/src/vendor (e.g.
 	// crypto/hpke -> golang.org/x/crypto/chacha20poly1305 -> crypto/cipher) and parses full
 	// stdlib function bodies. Snippets themselves are always checked with IgnoreFuncBodies: false.
-	env.nativeImp = newModuleImporter(nativeFset, &nativeCtx, modPath, pkgDirs)
-	env.wasmImp = newModuleImporter(wasmFset, &wasmCtx, modPath, pkgDirs)
+	env.nativeImp = newModuleImporter(nativeFset, nativeCtx, modPath, pkgDirs)
+	env.wasmImp = newModuleImporter(wasmFset, wasmCtx, modPath, pkgDirs)
 	return env, nil
+}
+
+// newSourceContext derives the build context used to type-check packages from
+// source. cgo is always off: go/types cannot analyze the cgo-preprocessed files
+// that GOROOT packages such as net select when CgoEnabled is true (the Linux
+// default), whereas the pure-Go fallbacks type-check cleanly and expose the
+// same API, matching how go vet analyzes a cgo-less build.
+func newSourceContext(base build.Context, dir string) *build.Context {
+	ctx := base
+	ctx.Dir = dir
+	ctx.UseAllFiles = false
+	ctx.CgoEnabled = false
+	return &ctx
 }
 
 func readModulePath(goModPath string) (string, error) {

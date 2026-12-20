@@ -1463,6 +1463,11 @@ func parseExportFlagsWithPPR(args []string, wd string, cfg config.Config) (build
 			opts.AllowCSRFallback = true
 		case a == "--ppr":
 			pprOpts.Enabled = true
+		case a == "--base" && i+1 < len(args):
+			i++
+			opts.BasePath = args[i]
+		case strings.HasPrefix(a, "--base="):
+			opts.BasePath = strings.TrimPrefix(a, "--base=")
 		case a == "--api-origin" && i+1 < len(args):
 			i++
 			opts.APIOrigin = args[i]
