@@ -311,3 +311,8 @@ func bindCleanup(ctx context.Context, fn func()) func() {
 	}
 	return cleanup
 }
+
+// PreviewURL creates a short-lived preview URL of the file, owned by the
+// rx.Owner in ctx and revoked when it is disposed. It is the zero value on
+// native targets and for a file with no browser Blob. See h.PreviewURL.
+func (f File) PreviewURL(ctx context.Context) h.PreviewURL { return h.NewPreviewURL(ctx, f) }

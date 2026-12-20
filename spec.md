@@ -312,6 +312,7 @@ type SharedRing struct { /* optional SharedArrayBuffer + Atomics ring buffer; re
   //   Mouse/Pointer: Button(), Buttons(), Detail(), ClientX/Y(), PageX/Y(), ScreenX/Y(), OffsetX/Y(), MovementX/Y(),
   //                  IsPrimaryButton(), IsMiddleButton(), IsRightButton(), HasButton(mask), PointerID(), PointerType(), Pressure()
   //   Wheel/Touch/Transfer/Scroll/Motion: DeltaX/Y/Z(), DeltaMode(), TouchCount(), DataText(), FilesCount(), ScrollTop/Left(), PropertyName(), AnimationName()
+  //   Input/beforeinput: InputData(), InputType(), IsComposing() (read from the browser event on demand; testkit.EventData.InputData/InputType set them natively)
   // W3C Mouse Button Constants:
   //   MouseButtonPrimary (0), MouseButtonAuxiliary (1), MouseButtonSecondary (2), MouseButtonBack (3), MouseButtonForward (4)
   //   MouseButtonsPrimary (1), MouseButtonsSecondary (2), MouseButtonsAuxiliary (4), MouseButtonsBack (8), MouseButtonsForward (16)
@@ -489,6 +490,16 @@ func WithAssets(fsys fs.FS) HandlerOption                   // Auto-strips singl
 func WithSSRMode(mode SSRMode) HandlerOption                // Overrides fw.json features.ssrMode
 func WithCSPNonce(fn func(*http.Request) string) HandlerOption
 func WithCrossOriginIsolation(mode ...COEPMode) HandlerOption // Emits COOP: same-origin + COEP: credentialless (or require-corp) for SharedArrayBuffer
+func WithImagePreviews() HandlerOption                      // Adds img-src 'self' blob: to the CSP so h.ImagePreview can show a dropped or pasted image; the default policy has no img-src
+
+// h (previews of dropped or pasted files; sanitize.URL still rejects string blob:/data: URLs)
+type PreviewURL struct{ /* unexported */ }                   // Sealed: only created from a file the framework holds; zero value (always on native) renders no src
+type PreviewSource interface{ JSBlob() (any, bool) }         // Satisfied by h.EventFile and device.File
+func NewPreviewURL(ctx context.Context, src PreviewSource) PreviewURL // createObjectURL once; revokeObjectURL when the rx.Owner in ctx is disposed; zero without an owner
+func (f EventFile) PreviewURL(ctx context.Context) PreviewURL        // = NewPreviewURL(ctx, f); device.File has the same method
+func (p PreviewURL) IsZero() bool
+func SrcPreview(p PreviewURL) Item                                    // src attribute; nil for the zero value
+func ImagePreview(p PreviewURL, alt string, opts ...ImageOption) Node // <img> showing p
 func WithTrustedOrigins(origins ...string) HandlerOption
 func WithStreamTimeout(d time.Duration) HandlerOption       // Default 15s
 func WithPreWasmStreamSwap() HandlerOption

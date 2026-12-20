@@ -261,6 +261,9 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 
 		nonce := cfg.nonceFn(r)
 		applySecurityHeaders(w.Header(), nonce, cfg.coiEnabled, cfg.coepMode)
+		if cfg.imagePreviews {
+			allowBlobImages(w.Header())
+		}
 		w.Header().Set("Cache-Control", "no-cache")
 
 		start := time.Now()
@@ -419,4 +422,11 @@ func writeSSROverload(w http.ResponseWriter, err error) bool {
 	w.Header().Set("Retry-After", "1")
 	http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 	return true
+}
+
+// allowBlobImages adds img-src 'self' blob: to the Content-Security-Policy.
+func allowBlobImages(h http.Header) {
+	if csp := h.Get("Content-Security-Policy"); csp != "" && !hasCSPDirective(csp, "img-src") {
+		h.Set("Content-Security-Policy", csp+"; img-src 'self' blob:")
+	}
 }

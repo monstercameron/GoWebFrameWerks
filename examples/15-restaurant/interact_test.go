@@ -5,7 +5,6 @@ package restaurant
 import (
 	"bytes"
 	"image"
-	"image/color"
 	"image/png"
 	"testing"
 
@@ -146,31 +145,15 @@ func TestPickPhoto(t *testing.T) {
 	}
 }
 
-func TestDecodeMosaic(t *testing.T) {
-	img := image.NewNRGBA(image.Rect(0, 0, 28, 28))
-	for y := 0; y < 28; y++ {
-		for x := 0; x < 28; x++ {
-			img.Set(x, y, color.NRGBA{R: 255, A: 255})
-			if x >= 14 {
-				img.Set(x, y, color.NRGBA{B: 255, A: 255})
-			}
-		}
-	}
+func TestCheckPhoto(t *testing.T) {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 28, 14))); err != nil {
 		t.Fatal(err)
 	}
-	m, err := decodeMosaic(buf.Bytes(), "split.png")
-	if err != nil {
-		t.Fatal(err)
+	if err := checkPhoto(buf.Bytes()); err != nil {
+		t.Errorf("a PNG: got %v, want nil", err)
 	}
-	if got := m.Cells[0]; got != "#ff0000" {
-		t.Errorf("left cell: got %s, want #ff0000", got)
-	}
-	if got := m.Cells[mosaicSide-1]; got != "#0000ff" {
-		t.Errorf("right cell: got %s, want #0000ff", got)
-	}
-	if _, err := decodeMosaic([]byte("not an image"), "x"); err == nil {
+	if err := checkPhoto([]byte("not an image")); err == nil {
 		t.Error("got no error for bytes that are not an image, want one")
 	}
 }

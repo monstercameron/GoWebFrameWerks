@@ -91,6 +91,7 @@ type proxyConfig struct {
 	strict   bool
 	admit    ProxyAdmission
 	complete ProxyCompletion
+	server   []ServerOption
 }
 
 // WithProxyRoutes maps full RPC method names to startup-approved base URLs.
@@ -111,6 +112,21 @@ func WithProxyAdmission(admit ProxyAdmission, complete ProxyCompletion) ProxyOpt
 	return func(c *proxyConfig) { c.admit, c.complete = admit, complete }
 }
 
+// WithProxyServerOptions passes server options to a routed proxy, so strict
+// routes, per-OPEN admission and completion compose with the settings
+// NewUpstreamProxy takes. Options from several calls apply in order.
+//
+// These options take effect on the routed proxy: WithAllowedOrigins,
+// WithRequireOrigin, WithServerMaxMessageBytes, WithMaxConcurrentStreams,
+// WithMaxStreamQueueBytes, WithMaxSocketQueueBytes, WithQueueBudget,
+// WithErrorLogger, WithDeliveryCheck and WithBuildPolicy. WithServerCompression
+// has no effect because the proxy forwards each length-prefixed message as it
+// received it. The options only add limits or checks: a denied OPEN still makes
+// no upstream dial, and the delivery check runs after admission.
+func WithProxyServerOptions(opts ...ServerOption) ProxyOption {
+	return func(c *proxyConfig) { c.server = append(c.server, opts...) }
+}
+
 // NewRoutedUpstreamProxy constructs a proxy with method routing and per-call hooks.
 func NewRoutedUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts ...ProxyOption) http.Handler {
 	cfg := proxyConfig{}
@@ -119,13 +135,13 @@ func NewRoutedUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts 
 			option(&cfg)
 		}
 	}
-	p := newUpstreamProxy(targetBaseURL, httpClient)
+	p := newUpstreamProxy(targetBaseURL, httpClient, cfg.server...)
 	p.routes, p.strict, p.admit, p.complete = cfg.routes, cfg.strict, cfg.admit, cfg.complete
 	return p
 }
 
-func newUpstreamProxy(targetBaseURL string, httpClient *http.Client) *UpstreamProxy {
-	return NewUpstreamProxy(targetBaseURL, httpClient).(*UpstreamProxy)
+func newUpstreamProxy(targetBaseURL string, httpClient *http.Client, opts ...ServerOption) *UpstreamProxy {
+	return NewUpstreamProxy(targetBaseURL, httpClient, opts...).(*UpstreamProxy)
 }
 
 // ServeHTTP upgrades a grpc-ws.v1 tunnel and proxies its streams upstream until

@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.16.0 — A URL Nobody Typed (`2026-12-20`)
+
+- Previews of dropped images were blocked because `sanitize.URL` rejects `blob:` strings, and it should keep doing so: a string can come from anywhere. The answer was a URL that is never a string to the caller. `PreviewURL` has one unexported field, only the framework fills it, and only from an object that is an instance of the browser's `Blob`; the owner that created it revokes it. The strict CSP still blocks `blob:` images, so the opt-in is explicit in `app.WithImagePreviews()`.
+- An agent reported that an `rx.Effect` created in a mount hook stopped after a not-found round trip. A real mount and real router navigation in both a client-rendered and a hydrated start never lost an update, and the site contained no such workaround, so the report was not confirmed; the test stays as a guard.
+- The smoke flake on example 06 failed twice in 40 runs and then not once in about 770. The new post never reached the feed list within 15 seconds; the test now waits for the feed before posting and prints every list item if it times out again, so the next failure will say why.
+
+---
+
 ## v1.15.1 — Passive by Default (`2026-12-20`)
 
 - Chrome makes wheel and touch listeners on `document` passive, so the one delegated listener per event type that the framework relies on could never cancel a scroll. Only handlers that ask for `Prevent` now get a listener of their own; the shared one stays passive, so scrolling never waits for Go.

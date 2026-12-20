@@ -16,20 +16,20 @@ import (
 const (
 	// siteVersion is the release line shown in the header, the footer and the
 	// build hash.
-	siteVersion = "1.15"
+	siteVersion = "1.16"
 	// siteReleaseNotesFor names the release line that releaseSummary and
 	// releaseChanges were written for.
-	siteReleaseNotesFor = "1.15"
+	siteReleaseNotesFor = "1.16"
 )
 
-const releaseSummary = "The fw CLI can validate and start a Wire application, read protected status and run reviewed SQL migrations. Existing applications keep their build commands. Install the optional Wire adapter to use the new commands."
+const releaseSummary = "Applications can preview a dropped or pasted image safely, read what a keystroke or IME composition is about to insert, copy to the clipboard from portable code, and give a routed gRPC-WebSocket proxy delivery checks and budgets. Nothing to change when upgrading: every addition is opt-in."
 
 // Each row pairs a task with its command or migration step.
-const releaseChanges = `Setup|Set FW_WIRE_ADAPTER to the absolute path of a trusted fw-wire executable. The Go 1.25 CLI stays independent of Wire's Go 1.28 toolchain and SQL drivers.
-Project checks|fw check --wire wire.json --json adds a redacted Wire report to the existing checks.
-Application startup|fw serve --wire wire.json --app /opt/feed/bin/server sends the validated settings to your compiled server on stdin.
-Operator status|fw status --url https://admin.example.org/status --app feed-a uses WIRE_STATUS_TOKEN to request a scoped snapshot.
-SQL migrations|fw migrate plan migrations.json works offline. Only fw migrate apply migrations.json opens the database using WIRE_MIGRATION_DSN.`
+const releaseChanges = `Image previews|file.PreviewURL(ctx) with h.ImagePreview shows a dropped, pasted or chosen file. Add app.WithImagePreviews() so the strict CSP allows blob: images.
+Typing and IME|h.Event.InputData() and InputType() read beforeinput and input events; IsComposing() marks an IME composition.
+Clipboard|device.ClipboardWriteTextAsync copies text and reports a denied or missing clipboard to its callback.
+gRPC-WebSocket proxy|grpcws.WithProxyServerOptions passes WithDeliveryCheck, WithBuildPolicy, WithQueueBudget and limits to NewRoutedUpstreamProxy.
+Restaurant and demo 15|Both now show real photo previews in place of a colour mosaic.`
 
 func releaseSection(ctx context.Context) h.Node {
 	return specSection(ctx, "What changed in "+siteReleaseNotesFor, releaseSummary,
@@ -39,7 +39,7 @@ func releaseSection(ctx context.Context) h.Node {
 		}, textRows(releaseChanges)),
 		linkRow(ctx,
 			extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1150", "Migration guide"),
+			extLink(ctx, repoURL+"/blob/main/docs/07-cli-mcp-testing-security.md#migrating-to-v1160", "Migration guide"),
 			extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")),
 	)
 }

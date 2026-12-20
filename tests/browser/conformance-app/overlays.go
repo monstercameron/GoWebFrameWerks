@@ -37,6 +37,10 @@ func mountScenario() bool {
 		})
 	case "pointer":
 		_ = app.Mount("#app", pointerScenario)
+	case "input":
+		mountInput()
+	case "preview":
+		mountPreview()
 	case "wheel":
 		mountWheel()
 	case "first-render":

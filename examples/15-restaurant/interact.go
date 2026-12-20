@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"image"
-	"image/color"
 	_ "image/gif"  // register the GIF decoder for dish photos
 	_ "image/jpeg" // register the JPEG decoder for dish photos
 	_ "image/png"  // register the PNG decoder for dish photos
@@ -115,7 +114,7 @@ func neighbour(rects []tileRect, cur int, key string) int {
 // photoLimits caps a dropped dish photo: one file of at most 2 MiB.
 var photoLimits = device.FileLimits{MaxFiles: 1, MaxFileSize: 2 << 20}
 
-// photoTypes are the image types the terminal can draw.
+// photoTypes are the image types the terminal accepts.
 var photoTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true}
 
 // Photo refusal reasons, which double as message-key suffixes (photo.no_type ...).
@@ -176,50 +175,18 @@ func pickInputFile(files []device.File) (device.File, string) {
 	return f, photoNone
 }
 
-// mosaicSide is the number of cells along each side of a photo preview.
-const mosaicSide = 14
-
-// mosaic is a photo reduced to a grid of flat colours. The page's content
-// security policy allows no data: or blob: image, so a picked photo is drawn
-// as vector cells instead of an <img>.
-type mosaic struct {
-	Cells [mosaicSide * mosaicSide]string // "#rrggbb", row by row
-	Name  string
-	Rev   uint64 // set by Store.SetPhoto, so a redraw can tell one photo from the next
-}
-
-// decodeMosaic reads a PNG, JPEG or GIF and averages it down to a mosaic.
-func decodeMosaic(data []byte, name string) (mosaic, error) {
-	img, _, err := image.Decode(bytes.NewReader(data))
+// checkPhoto reports whether data is a PNG, JPEG or GIF with pixels. It reads
+// only the header: the browser decodes and draws the picture itself, through a
+// preview URL, so a file it cannot show is refused before it replaces a dish's art.
+func checkPhoto(data []byte) error {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return mosaic{}, err
+		return err
 	}
-	b := img.Bounds()
-	if b.Dx() < 1 || b.Dy() < 1 {
-		return mosaic{}, errors.New("empty image")
+	if cfg.Width < 1 || cfg.Height < 1 {
+		return errors.New("empty image")
 	}
-	m := mosaic{Name: name}
-	for cy := 0; cy < mosaicSide; cy++ {
-		for cx := 0; cx < mosaicSide; cx++ {
-			x0, x1 := b.Min.X+cx*b.Dx()/mosaicSide, b.Min.X+(cx+1)*b.Dx()/mosaicSide
-			y0, y1 := b.Min.Y+cy*b.Dy()/mosaicSide, b.Min.Y+(cy+1)*b.Dy()/mosaicSide
-			x1, y1 = max(x1, x0+1), max(y1, y0+1)
-			var r, g, bl, n uint64
-			for y := y0; y < y1; y++ {
-				for x := x0; x < x1; x++ {
-					c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-					r, g, bl, n = r+uint64(c.R), g+uint64(c.G), bl+uint64(c.B), n+1
-				}
-			}
-			m.Cells[cy*mosaicSide+cx] = hexColour(uint8(r/n), uint8(g/n), uint8(bl/n))
-		}
-	}
-	return m, nil
-}
-
-func hexColour(r, g, b uint8) string {
-	const digits = "0123456789abcdef"
-	return string([]byte{'#', digits[r>>4], digits[r&15], digits[g>>4], digits[g&15], digits[b>>4], digits[b&15]})
+	return nil
 }
 
 // ---- pasted lists and the plain-text bill ----

@@ -261,8 +261,7 @@ func renderDemo14Platform(ctx context.Context) h.Node {
 			field("Plunger depth in mm", h.Input(inputDarkStyle, h.TestID("d14-depth"), h.Aria("label", "Plunger depth in mm"), h.Attr("inputmode", "decimal"), h.BindNumber(depth),
 				// Letters never reach the field: the browser is told before it inserts them.
 				h.OnBeforeInput(func(e h.Event) {
-					data, _ := beforeInputData(e)
-					for _, r := range data {
+					for _, r := range e.InputData() {
 						if !(r >= '0' && r <= '9' || r == '.' || r == '-') {
 							e.PreventDefault()
 							depthNote.Set("Blocked \u201c" + string(r) + "\u201d: depth is a number.")

@@ -26,59 +26,82 @@ var (
 		css.FocusWithin(css.Decls("outline: 3px solid var(--accent); outline-offset: 2px")))
 	photoMsg = css.Style(css.Decls("font-size: 12.5px; font-weight: 600; min-height: 18px; color: var(--ink-2)"))
 	photoErr = css.Style(css.Decls("color: var(--danger)"))
+	photoImg = css.Style(css.Decls("display: block; object-fit: cover"))
 	artBig   = css.Style(css.Decls("width: 96px; height: 96px"))
 	tileBig  = css.Style(css.Decls("width: 96px; height: 96px"))
 )
 
-// SetPhoto gives a dish a custom photo, replacing any earlier one.
-func (s *Store) SetPhoto(id string, m mosaic) {
+// dishPhoto is a dish's custom photo: a preview URL of the dropped file, and
+// the owner that revokes it when the photo is replaced or removed.
+type dishPhoto struct {
+	URL   h.PreviewURL
+	Name  string
+	Rev   uint64 // set by Store.SetPhoto, so a redraw can tell one photo from the next
+	owner *rx.Owner
+}
+
+// newDishPhoto makes the preview URL of f under its own owner, a child scope of
+// the store's context, so the URL outlives the Settings card that took the drop
+// and is revoked when the photo goes away or the app does.
+func newDishPhoto(ctx context.Context, f device.File) dishPhoto {
+	pctx, owner := rx.NewRootContext(ctx)
+	return dishPhoto{URL: f.PreviewURL(pctx), Name: f.Name, owner: owner}
+}
+
+// SetPhoto gives a dish a custom photo, replacing and revoking any earlier one.
+func (s *Store) SetPhoto(id string, p dishPhoto) {
 	s.photoRev++
-	m.Rev = s.photoRev
-	next := make(map[string]mosaic, len(s.Photos.Peek())+1)
+	p.Rev = s.photoRev
+	next := make(map[string]dishPhoto, len(s.Photos.Peek())+1)
 	for k, v := range s.Photos.Peek() {
 		next[k] = v
 	}
-	next[id] = m
+	old, had := next[id]
+	next[id] = p
 	s.Photos.Set(next)
+	if had && old.owner != nil {
+		old.owner.Dispose()
+	}
 }
 
-// ClearPhoto takes a dish's custom photo away.
+// ClearPhoto takes a dish's custom photo away and revokes its preview URL.
 func (s *Store) ClearPhoto(id string) {
-	next := make(map[string]mosaic, len(s.Photos.Peek()))
+	next := make(map[string]dishPhoto, len(s.Photos.Peek()))
 	for k, v := range s.Photos.Peek() {
 		if k != id {
 			next[k] = v
 		}
 	}
+	old, had := s.Photos.Peek()[id]
 	s.Photos.Set(next)
+	if had && old.owner != nil {
+		old.owner.Dispose()
+	}
 }
 
 // photoKey changes whenever the picture of a dish does, so a keyed region
 // redraws exactly then.
 func (s *Store) photoKey(id string) func(*rx.Track) string {
 	return func(t *rx.Track) string {
-		if m, ok := s.Photos.Get(t)[id]; ok {
-			return id + "#" + strconv.FormatUint(m.Rev, 10)
+		if p, ok := s.Photos.Get(t)[id]; ok {
+			return id + "#" + strconv.FormatUint(p.Rev, 10)
 		}
 		return id
 	}
 }
 
-// photoArt draws a photo's mosaic on a tile.
-func photoArt(m mosaic, size, tile cssSheet) h.Node {
-	items := make([]h.Item, 0, len(m.Cells)+4)
-	items = append(items, h.ViewBox("0 0 "+n(mosaicSide)+" "+n(mosaicSide)), h.Attr("shape-rendering", "crispEdges"), artSvg, size)
-	for i, c := range m.Cells {
-		items = append(items, h.SVGRect(h.Attr("x", n(i%mosaicSide)), h.Attr("y", n(i/mosaicSide)), h.Width("1"), h.Height("1"), h.Attr("fill", c)))
-	}
-	return h.Span(artTile, tile, photoClip, h.Aria("hidden", "true"), h.Svg(items...))
+// photoArt shows a dish's photo on a tile, through the preview URL of the
+// dropped file. It is decoration: the tile's parent names it.
+func photoArt(p dishPhoto, size, tile cssSheet) h.Node {
+	return h.Span(artTile, tile, photoClip, h.Aria("hidden", "true"),
+		h.ImagePreview(p.URL, "", h.ImageSize(96, 96), h.ImageItems(photoImg, size)))
 }
 
 // dishPicture is a dish's art, or its custom photo once it has one.
 func dishPicture(st *Store, it menu.Item, size, tile cssSheet) h.Node {
 	return h.Key(st.photoKey(it.ID), func(context.Context, string) h.Node {
-		if m, ok := st.Photos.Peek()[it.ID]; ok {
-			return photoArt(m, size, tile)
+		if p, ok := st.Photos.Peek()[it.ID]; ok {
+			return photoArt(p, size, tile)
 		}
 		return dishArt(it, size, tile)
 	})
@@ -108,20 +131,18 @@ func photoCardFor(ctx context.Context, st *Store, it menu.Item, loc func(*rx.Tra
 		a11y.Announce(ctx, i18n.T(ctx, "set.photo_"+reason), a11y.Assertive)
 	}
 	use := func(f device.File) {
-		name := f.Name
 		// File contents are read after the handler returns, off the event.
 		app.Go(ctx, func(c context.Context) {
 			data, rerr := f.Bytes(c)
-			var m mosaic
 			if rerr == nil {
-				m, rerr = decodeMosaic(data, name)
+				rerr = checkPhoto(data)
 			}
 			if rerr != nil {
 				say("set.photo_unreadable", true)
 				a11y.Announce(ctx, i18n.T(ctx, "set.photo_unreadable"), a11y.Assertive)
 				return
 			}
-			st.SetPhoto(it.ID, m)
+			st.SetPhoto(it.ID, newDishPhoto(st.ctx, f))
 			say("set.photo_ok", false)
 			a11y.Announce(ctx, i18n.T(ctx, "set.photo_ok", i18n.Str("dish", it.Name.In(st.Locale()))), a11y.Polite)
 		})
@@ -144,8 +165,8 @@ func photoCardFor(ctx context.Context, st *Store, it menu.Item, loc func(*rx.Tra
 		h.Div(rowFlex,
 			h.Div(h.TestID("photo-preview-"+it.ID), h.Role("img"), h.BindAttr("aria-label", i18n.BindT(ctx, "set.photo_preview")),
 				h.Key(st.photoKey(it.ID), func(context.Context, string) h.Node {
-					if m, ok := st.Photos.Peek()[it.ID]; ok {
-						return photoArt(m, artBig, tileBig)
+					if p, ok := st.Photos.Peek()[it.ID]; ok {
+						return photoArt(p, artBig, tileBig)
 					}
 					return dishArt(it, artBig, tileBig)
 				})),

@@ -204,6 +204,8 @@ func callEcho(ctx context.Context, wsURL string) (string, error) {
 
 Already running standard HTTP/2 gRPC microservices? Bridge browser WebSockets directly to them without Envoy or `grpc-web` proxies using `grpcws.NewUpstreamProxy(targetBaseURL, httpClient, opts...)` — it translates `grpc-ws.v1` frames and trailers directly onto native HTTP/2 `application/grpc` requests and responses.
 
+`grpcws.NewRoutedUpstreamProxy(base, httpClient, opts...)` adds strict per-method routes (`WithProxyRoutes`) and per-OPEN admission and completion (`WithProxyAdmission`). It takes `ProxyOption`s only; `grpcws.WithProxyServerOptions(...)` carries the `ServerOption`s such as `WithDeliveryCheck`, `WithBuildPolicy`, `WithQueueBudget`, `WithMaxSocketQueueBytes` and the origin and size limits onto the same instance. `WithServerCompression` has no effect on a proxy.
+
 ---
 
 ## True Multi-Core Browser Parallelism (`parallel`)

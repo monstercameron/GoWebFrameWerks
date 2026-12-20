@@ -228,9 +228,10 @@ func (u *UserEvent) Type(el *TestEl, text string) {
 				bv.Write(next)
 			}
 			el.dispatchEvent("input", view.EventData{
-				Type:     "input",
-				Value:    next,
-				DataText: key,
+				Type:      "input",
+				Value:     next,
+				DataText:  key,
+				InputData: key, InputType: "insertText",
 			})
 		}
 		el.dispatchEvent("keyup", view.EventData{

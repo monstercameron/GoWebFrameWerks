@@ -47,7 +47,16 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.15.0
+## Migrating to v1.16.0
+
+Nothing to change: every addition is opt-in and existing code builds and behaves as before.
+
+- **Image previews.** Show a dropped, pasted or chosen file before upload with `file.PreviewURL(ctx)` (an `h.EventFile` or `device.File`) and `h.ImagePreview(p, alt)` or `h.SrcPreview(p)`. The URL is revoked when the owner of `ctx` is disposed. Browsers block `blob:` images under the default strict CSP, so add `app.WithImagePreviews()` to the handler options, or add `img-src 'self' blob:` to a CSP you write yourself. String `blob:` and `data:` URLs are still rejected by `sanitize.URL`.
+- **Typing and composition.** `h.Event.InputData()` and `h.Event.InputType()` read a `beforeinput` or `input` event's text and kind, and `IsComposing()` tells an IME composition apart. A filter that refuses characters should skip composing events. In tests, set them with `testkit.EventData{InputData: ..., InputType: ...}`.
+- **Clipboard.** `device.ClipboardWriteTextAsync` is the portable way to copy text; its callback receives `device.ErrPermissionDenied` or `device.ErrUnavailable`, and `device.Mock` records writes in tests.
+- **Routed gRPC-WebSocket proxy.** Pass server options such as `WithDeliveryCheck`, `WithBuildPolicy`, `WithQueueBudget` and the queue and message limits to `NewRoutedUpstreamProxy` with `grpcws.WithProxyServerOptions(...)`. Routes, admission and completion work as before.
+
+## Migrating to v1.15.0 <!-- fw:history -->
 
 Existing applications can keep their current build and check commands. Only the optional Wire operations need the [Wire adapter](https://github.com/monstercameron/GoWebFrameWire/blob/89a29001e99fb430ac3405b982ae642b0c7ffe7a/docs/fw-adapter.md). Install the reviewed adapter with Go 1.28rc1 and set `FW_WIRE_ADAPTER` to the absolute path of the installed binary in a trusted directory. Werks and its CLI keep their Go 1.25 minimum.
 

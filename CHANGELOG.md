@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.16.0] - 2026-12-20
+
+### Added
+
+- `h`: `PreviewURL`, a sealed URL for previewing a dropped, pasted or chosen file before upload. Only `h.NewPreviewURL`, `(h.EventFile).PreviewURL` and `(device.File).PreviewURL` create one, from a real browser `Blob`, and the object URL is revoked when the owner of the context is disposed. `h.ImagePreview` and `h.SrcPreview` render it. `sanitize.URL` still rejects string `blob:` and `data:` URLs (#122).
+- `app`: `WithImagePreviews()` adds `img-src 'self' blob:` to the strict CSP for applications that show previews; the default policy is unchanged (#122).
+- `h`: `Event.InputData()` and `Event.InputType()` read the text and kind of a `beforeinput` or `input` event on js/wasm, and what a test set on native; `testkit.EventData` gained matching fields, and `UserEvent.Type` fills them (#121).
+- `rpc/grpcws`: `WithProxyServerOptions` passes server options such as `WithDeliveryCheck`, `WithBuildPolicy`, `WithQueueBudget` and the queue and message limits to `NewRoutedUpstreamProxy`, so routes, admission, delivery checks and budgets work on one routed instance (#120).
+
+### Tests
+
+- Real-Chromium tests for image previews under the opt-in and the default CSP, IME composition and clipboard writes.
+- Routed-proxy tests: a denied OPEN makes no upstream dial, a revoked stream drops its next queued message while an unrelated stream completes, a retired build gets a typed reload error, and a shared budget is released on close and disconnect.
+- A regression test that an `rx.Effect` created in a mount hook keeps running after navigating to the not-found route and back.
+- The smoke test for example 06 waits for the feed before posting and prints the feed on timeout; the restaurant e2e stops its browser and server by process ID and removes their directories on every exit path.
+
+### Examples and site
+
+- The restaurant example and site demo 15 show real photo previews in place of a colour mosaic, and demo 15 drops its wasm-only input and clipboard helpers.
+- The GitHub Pages site and the migration guide describe the 1.16 line.
+
 ## [1.15.1] - 2026-12-20
 
 ### Fixed

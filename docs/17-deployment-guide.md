@@ -86,6 +86,20 @@ func ServeProduction(ctx context.Context, a *app.App, distFS fs.FS) {
 }
 ```
 
+### Previewing a dropped or pasted image
+
+`h.Image` and `h.Src` reject `blob:` and `data:` strings, and that does not change. To show an image the user dropped or pasted, turn the file into a sealed `h.PreviewURL` and render it with `h.ImagePreview`:
+
+<!-- docsnippets:skip fragment: file is a signal declared by the application -->
+
+```go
+h.OnDrop(func(ev h.Event) { file.Set(&ev.Files()[0]) }, h.Prevent())
+// in a scope that owns the preview (an h.If branch, a component):
+h.ImagePreview(file.Peek().PreviewURL(ctx), "Your photo")
+```
+
+The URL is made once with `URL.createObjectURL` and revoked when the `rx.Owner` of `ctx` is disposed. On native targets, and without an owner, it is the zero value and no `src` is rendered. A page with the framework's default Content-Security-Policy blocks the image, because that policy has no `img-src`. Add `app.WithImagePreviews()` to `a.Handler(...)`, which appends `img-src 'self' blob:`. If your server or proxy writes its own policy, add the same `img-src 'self' blob:` directive there.
+
 ### Static & Edge Hosts (`fw export --target <host>`)
 
 Generate ready-to-deploy static bundles and host config files with `fw export`:

@@ -4,27 +4,6 @@ package main
 
 import "syscall/js"
 
-// copyToClipboard writes text to the clipboard and reports whether the browser
-// allowed it. done runs exactly once.
-func copyToClipboard(text string, done func(ok bool)) {
-	clip := js.Global().Get("navigator").Get("clipboard")
-	if clip.IsUndefined() || clip.IsNull() {
-		done(false)
-		return
-	}
-	var resolved, rejected js.Func
-	settle := func(ok bool) js.Func {
-		return js.FuncOf(func(js.Value, []js.Value) any {
-			resolved.Release()
-			rejected.Release()
-			done(ok)
-			return nil
-		})
-	}
-	resolved, rejected = settle(true), settle(false)
-	clip.Call("writeText", text).Call("then", resolved, rejected)
-}
-
 func querySelectorCount(selector string) int {
 	defer func() { _ = recover() }()
 	doc := js.Global().Get("document")
