@@ -10,6 +10,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/fwlog"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // maxBreakPoints bounds the label table so labels built from user data cannot grow it
@@ -174,15 +175,15 @@ func (bp *breakPoint) info(label string) BreakPoint {
 // not "field op literal". The snapshot count against HitLimit restarts at zero.
 func ConfigureBreak(cfg BreakConfig) (BreakPoint, error) {
 	if cfg.Label == "" {
-		return BreakPoint{}, devtoolsError("devtools: break config needs a label")
+		return BreakPoint{}, errcode.New(errcode.DevtoolsBreakConfig, "break config needs a label", nil)
 	}
 	switch cfg.Mode {
 	case "", BreakOff, BreakRecord, BreakPause:
 	default:
-		return BreakPoint{}, devtoolsError("devtools: break mode must be off, record or pause")
+		return BreakPoint{}, errcode.New(errcode.DevtoolsBreakConfig, "break mode must be off, record or pause", nil)
 	}
 	if cfg.HitLimit < 0 {
-		return BreakPoint{}, devtoolsError("devtools: break hitLimit must not be negative")
+		return BreakPoint{}, errcode.New(errcode.DevtoolsBreakConfig, "break hitLimit must not be negative", nil)
 	}
 	cond, err := parseCondition(cfg.Condition)
 	if err != nil {
@@ -193,7 +194,7 @@ func ConfigureBreak(cfg BreakConfig) (BreakPoint, error) {
 	bp := breakTable[cfg.Label]
 	if bp == nil {
 		if len(breakTable) >= maxBreakPoints {
-			return BreakPoint{}, devtoolsError("devtools: too many break points; call ResetBreaks first")
+			return BreakPoint{}, errcode.New(errcode.DevtoolsBreakConfig, "too many break points; call ResetBreaks first", nil)
 		}
 		bp = &breakPoint{mode: BreakRecord}
 		breakTable[cfg.Label] = bp

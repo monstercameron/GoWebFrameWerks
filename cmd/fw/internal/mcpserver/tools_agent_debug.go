@@ -12,6 +12,35 @@ const maxStringListArgs = 16
 // Break modes accepted by fw_break_config; they match the devtools package.
 var breakModes = map[string]bool{"off": true, "record": true, "pause": true}
 
+// debugErrCode picks the code for a failed debug tool call. The dev client forwards the
+// page's own error text, and a devtools error there starts with its canonical code in
+// brackets, such as "[FW-DEVTOOLS-BREAK-CONDITION] condition has no value after ==".
+// That code is used when it is well formed (FW- then upper-case letters, digits and
+// hyphens), so a caller sees the devtools code and not a generic FW-MCP one; any other
+// failure keeps the tool's fallback code. The cmd/fw module does not import the root
+// module's registry, so the shape is all it can check.
+func debugErrCode(err error, fallback string) string {
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "[FW-") {
+		return fallback
+	}
+	end := strings.IndexByte(msg, ']')
+	if end < 0 {
+		return fallback
+	}
+	code := msg[1:end]
+	if len(code) <= len("FW-") {
+		return fallback
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+			return fallback
+		}
+	}
+	return code
+}
+
 func (s *Server) registerAgentDebugTools() {
 	s.registerTool(toolDef{
 		Name:        "fw_breaks",
@@ -35,7 +64,7 @@ func (s *Server) registerAgentDebugTools() {
 			req := BreaksRequest{Label: label, Since: uint64Arg(args, "since"), Limit: intArg(args, "limit", 0)}
 			rep, err := hub.Breaks(ctx, sid, req)
 			if err != nil {
-				return toolErr("FW-MCP-BREAKS", err.Error(), "Build the app with -tags fwdev (fw dev does) and add devtools.Break calls.", false, nil), nil
+				return toolErr(debugErrCode(err, "FW-MCP-BREAKS"), err.Error(), "Build the app with -tags fwdev (fw dev does) and add devtools.Break calls.", false, nil), nil
 			}
 			if rep.Breaks == nil {
 				rep.Breaks = []BreakSnapshot{}
@@ -92,7 +121,7 @@ func (s *Server) registerAgentDebugTools() {
 			sid, _ := args["sessionId"].(string)
 			res, err := hub.ConfigureBreak(ctx, sid, BreakConfigRequest{Label: label, Mode: mode, Condition: condition, HitLimit: hitLimit})
 			if err != nil {
-				return toolErr("FW-MCP-BREAK-CONFIG", err.Error(), "Conditions look like 'qty > 2': one field name, one operator, one literal.", false, nil), nil
+				return toolErr(debugErrCode(err, "FW-MCP-BREAK-CONFIG"), err.Error(), "Conditions look like 'qty > 2': one field name, one operator, one literal.", false, nil), nil
 			}
 			if res.BreakPoints == nil {
 				res.BreakPoints = []BreakPointInfo{}
@@ -142,7 +171,7 @@ func (s *Server) registerAgentDebugTools() {
 			sid, _ := args["sessionId"].(string)
 			rep, err := hub.Probes(ctx, sid, req)
 			if err != nil {
-				return toolErr("FW-MCP-PROBES", err.Error(), "Build the app with -tags fwdev (fw dev does) and add devtools.Probe calls.", false, nil), nil
+				return toolErr(debugErrCode(err, "FW-MCP-PROBES"), err.Error(), "Build the app with -tags fwdev (fw dev does) and add devtools.Probe calls.", false, nil), nil
 			}
 			if rep.Patterns == nil {
 				rep.Patterns = []string{}
@@ -171,7 +200,7 @@ func (s *Server) registerAgentDebugTools() {
 			sid, _ := args["sessionId"].(string)
 			rep, err := hub.Stack(ctx, sid)
 			if err != nil {
-				return toolErr("FW-MCP-STACK", err.Error(), "Build the app with -tags fwdev (fw dev does).", false, nil), nil
+				return toolErr(debugErrCode(err, "FW-MCP-STACK"), err.Error(), "Build the app with -tags fwdev (fw dev does).", false, nil), nil
 			}
 			if rep.Goroutines == nil {
 				rep.Goroutines = []GoroutineStack{}

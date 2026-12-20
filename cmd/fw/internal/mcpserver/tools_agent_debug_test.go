@@ -166,7 +166,7 @@ func TestAgentDebugMutationsNeedLease(t *testing.T) {
 }
 
 func TestAgentDebugToolsRejectBadInput(t *testing.T) {
-	hub := &mockDebugHub{configErr: errors.New("devtools: condition has no value after ==")}
+	hub := &mockDebugHub{configErr: errors.New("[FW-DEVTOOLS-BREAK-CONDITION] condition has no value after ==")}
 	_, h := newDebugTestServer(t, hub)
 	lease := acquireObserveTestLease(t, h)
 
@@ -180,7 +180,7 @@ func TestAgentDebugToolsRejectBadInput(t *testing.T) {
 		{"unknown mode", "fw_break_config", map[string]any{"leaseId": lease, "label": "a", "mode": "freeze"}, "FW-MCP-INVALID-PARAMS"},
 		{"missing mode", "fw_break_config", map[string]any{"leaseId": lease, "label": "a"}, "FW-MCP-INVALID-PARAMS"},
 		{"negative limit", "fw_break_config", map[string]any{"leaseId": lease, "label": "a", "mode": "off", "hitLimit": -2}, "FW-MCP-INVALID-PARAMS"},
-		{"browser rejects condition", "fw_break_config", map[string]any{"leaseId": lease, "label": "a", "mode": "off", "condition": "qty =="}, "FW-MCP-BREAK-CONFIG"},
+		{"browser rejects condition", "fw_break_config", map[string]any{"leaseId": lease, "label": "a", "mode": "off", "condition": "qty =="}, "FW-DEVTOOLS-BREAK-CONDITION"},
 		{"probe enable not strings", "fw_probes", map[string]any{"leaseId": lease, "enable": []any{1}}, "FW-MCP-INVALID-PARAMS"},
 		{"probe enable wrong type", "fw_probes", map[string]any{"leaseId": lease, "enable": 5}, "FW-MCP-INVALID-PARAMS"},
 	}
@@ -196,10 +196,39 @@ func TestAgentDebugToolsRejectBadInput(t *testing.T) {
 		t.Errorf("hub saw unexpected config %+v", hub.lastConfig)
 	}
 
-	hub.stackErr = errors.New("devtools.stack is unavailable: build the app with -tags fwdev")
+	hub.stackErr = errors.New("[FW-DEVTOOLS-UNAVAILABLE] devtools.stack is unavailable: build the app with -tags fwdev (fw dev does this)")
 	_, _, env := callObserveTool(t, h, 21, "fw_stack", map[string]any{})
-	if env["ok"] != false || env["code"] != "FW-MCP-STACK" || !strings.Contains(env["message"].(string), "-tags fwdev") {
-		t.Errorf("fw_stack error env = %+v, want FW-MCP-STACK carrying the browser message", env)
+	if env["ok"] != false || env["code"] != "FW-DEVTOOLS-UNAVAILABLE" || !strings.Contains(env["message"].(string), "-tags fwdev") {
+		t.Errorf("fw_stack error env = %+v, want FW-DEVTOOLS-UNAVAILABLE carrying the browser message", env)
+	}
+
+	hub.stackErr = errors.New("session \"s1\" has no active WebSocket connection")
+	_, _, env = callObserveTool(t, h, 22, "fw_stack", map[string]any{})
+	if env["ok"] != false || env["code"] != "FW-MCP-STACK" {
+		t.Errorf("fw_stack transport error env = %+v, want the FW-MCP-STACK fallback code", env)
+	}
+}
+
+func TestDebugErrCode(t *testing.T) {
+	tests := []struct {
+		name string
+		err  string
+		want string
+	}{
+		{"devtools code", "[FW-DEVTOOLS-BREAK-CONFIG] break mode must be off, record or pause", "FW-DEVTOOLS-BREAK-CONFIG"},
+		{"no code", "session has no active WebSocket connection", "FALLBACK"},
+		{"unclosed bracket", "[FW-DEVTOOLS-BREAK-CONFIG no close", "FALLBACK"},
+		{"lowercase code", "[FW-devtools] text", "FALLBACK"},
+		{"bare prefix", "[FW-] text", "FALLBACK"},
+		{"not leading", "failed: [FW-DEVTOOLS-UNAVAILABLE] x", "FALLBACK"},
+		{"other bracket", "[warn] text", "FALLBACK"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := debugErrCode(errors.New(tc.err), "FALLBACK"); got != tc.want {
+				t.Errorf("debugErrCode(%q) = %q, want %q", tc.err, got, tc.want)
+			}
+		})
 	}
 }
 

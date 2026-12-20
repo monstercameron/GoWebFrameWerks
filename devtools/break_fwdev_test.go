@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // resetBreakState empties every break and probe buffer and removes the platform pause
@@ -158,8 +159,9 @@ func TestParseConditionAndMatch(t *testing.T) {
 		t.Errorf("blank condition = (%v, %v), want (nil, nil)", c, err)
 	}
 	for _, bad := range []string{"qty", "qty = 3", "== 3", "qty ==", "bad key == 1", "qty == a b", `qty == "unterminated`, "a(b) == 1", "x == $(y)"} {
-		if _, err := parseCondition(bad); err == nil {
-			t.Errorf("parseCondition(%q) = nil error, want rejection", bad)
+		_, err := parseCondition(bad)
+		if got, _ := errcode.CodeOf(err); got != errcode.DevtoolsBreakCondition {
+			t.Errorf("parseCondition(%q) code = %q (err %v), want %q", bad, got, err, errcode.DevtoolsBreakCondition)
 		}
 	}
 }
@@ -281,16 +283,24 @@ func TestBreakConfigRejectsBadInput(t *testing.T) {
 	tests := []struct {
 		name string
 		cfg  BreakConfig
+		want errcode.Code
 	}{
-		{"empty label", BreakConfig{Mode: BreakOff}},
-		{"unknown mode", BreakConfig{Label: "a", Mode: "freeze"}},
-		{"negative limit", BreakConfig{Label: "a", HitLimit: -1}},
-		{"bad condition", BreakConfig{Label: "a", Condition: "n === 3"}},
+		{"empty label", BreakConfig{Mode: BreakOff}, errcode.DevtoolsBreakConfig},
+		{"unknown mode", BreakConfig{Label: "a", Mode: "freeze"}, errcode.DevtoolsBreakConfig},
+		{"negative limit", BreakConfig{Label: "a", HitLimit: -1}, errcode.DevtoolsBreakConfig},
+		{"bad condition", BreakConfig{Label: "a", Condition: "n === 3"}, errcode.DevtoolsBreakCondition},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ConfigureBreak(tc.cfg); err == nil {
-				t.Errorf("ConfigureBreak(%+v) = nil error, want rejection", tc.cfg)
+			_, err := ConfigureBreak(tc.cfg)
+			if err == nil {
+				t.Fatalf("ConfigureBreak(%+v) = nil error, want rejection", tc.cfg)
+			}
+			if got, _ := errcode.CodeOf(err); got != tc.want {
+				t.Errorf("ConfigureBreak(%+v) code = %q, want %q (err %v)", tc.cfg, got, tc.want, err)
+			}
+			if msg := err.Error(); !strings.HasPrefix(msg, "["+string(tc.want)+"] ") || strings.HasSuffix(msg, ".") {
+				t.Errorf("ConfigureBreak(%+v) error = %q, want [%s] prefix and no trailing period", tc.cfg, msg, tc.want)
 			}
 		})
 	}

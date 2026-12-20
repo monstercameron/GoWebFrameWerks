@@ -4,7 +4,11 @@
 // and structured reactive/error/performance inspection hooks when built with -tags fwdev.
 package devtools
 
-import "context"
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+)
 
 // TrackGroup is the Chrome DevTools Performance panel track group name.
 const TrackGroup = "GoWebFrameWerks"
@@ -215,7 +219,9 @@ func Breaks() []BreakSnapshot { return nil }
 func BreakPoints() []BreakPoint { return nil }
 
 // ConfigureBreak does nothing outside -tags fwdev builds and returns an error saying so.
-func ConfigureBreak(_ BreakConfig) (BreakPoint, error) { return BreakPoint{}, errNeedsFWDev }
+func ConfigureBreak(_ BreakConfig) (BreakPoint, error) {
+	return BreakPoint{}, errcode.New(errcode.DevtoolsUnavailable, "break points and probes need a build with -tags fwdev", nil)
+}
 
 // ResetBreaks is a no-op outside -tags fwdev builds.
 func ResetBreaks() {}

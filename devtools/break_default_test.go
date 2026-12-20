@@ -3,9 +3,11 @@
 package devtools_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/devtools"
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // TestBreakProbeDoNothingWithoutFWDev pins the default and production build contract:
@@ -38,6 +40,8 @@ func TestBreakProbeDoNothingWithoutFWDev(t *testing.T) {
 	}
 	if bp, err := devtools.ConfigureBreak(devtools.BreakConfig{Label: "cart.add", Mode: devtools.BreakPause}); err == nil || bp != (devtools.BreakPoint{}) {
 		t.Errorf("ConfigureBreak() = (%+v, %v), want a zero BreakPoint and an error", bp, err)
+	} else if got, _ := errcode.CodeOf(err); got != errcode.DevtoolsUnavailable || !strings.Contains(err.Error(), "-tags fwdev") {
+		t.Errorf("ConfigureBreak() error = %v (code %q), want code %q naming -tags fwdev", err, got, errcode.DevtoolsUnavailable)
 	}
 	if got := devtools.Stacks(); got.Text != "" || got.Goroutines != nil {
 		t.Errorf("Stacks() = %+v, want the zero StackDump", got)

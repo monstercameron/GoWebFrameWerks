@@ -70,7 +70,7 @@ func TestAgentHubDebugRPCRoundTrip(t *testing.T) {
 				}
 			case "breakConfig":
 				if req.Params["label"] == "bad" {
-					resp = map[string]any{"type": "rpc:response", "id": req.ID, "ok": false, "error": "devtools: condition has no value after =="}
+					resp = map[string]any{"type": "rpc:response", "id": req.ID, "ok": false, "error": "[FW-DEVTOOLS-BREAK-CONDITION] condition has no value after =="}
 					break
 				}
 				resp["result"] = map[string]any{
@@ -116,7 +116,7 @@ func TestAgentHubDebugRPCRoundTrip(t *testing.T) {
 	if p := <-gotParams; p["method"] != "breakConfig" || p["condition"] != "qty > 1" || p["hitLimit"] != float64(2) {
 		t.Errorf("breakConfig params = %v, want condition and hitLimit forwarded", p)
 	}
-	if _, err := hub.ConfigureBreak(ctx, "tab-dbg", mcpserver.BreakConfigRequest{Label: "bad", Mode: "off"}); err == nil || !strings.Contains(err.Error(), "condition has no value") {
+	if _, err := hub.ConfigureBreak(ctx, "tab-dbg", mcpserver.BreakConfigRequest{Label: "bad", Mode: "off"}); err == nil || !strings.HasPrefix(err.Error(), "[FW-DEVTOOLS-BREAK-CONDITION] ") || !strings.Contains(err.Error(), "condition has no value") {
 		t.Errorf("ConfigureBreak bad error = %v, want the browser's message", err)
 	}
 	<-gotParams
@@ -194,7 +194,7 @@ const sandbox = {
     breakPoints() { return [{ label: "a", mode: "record", hits: 3, recorded: 3 }]; },
     configureBreak(cfg) {
       configured = cfg;
-      if (cfg.condition === "bad") return { ok: false, error: "devtools: condition needs one of ==" };
+      if (cfg.condition === "bad") return { ok: false, error: "[FW-DEVTOOLS-BREAK-CONDITION] condition needs one of ==" };
       return { ok: true, breakPoint: { label: cfg.label, mode: cfg.mode } };
     },
     probes: {
@@ -240,7 +240,7 @@ async function sendRPC(id, method, params) {
   same(configured, { label: "a", mode: "pause", condition: "qty > 1", hitLimit: 2 });
   const bad = await sendRPC("c2", "breakConfig", { label: "a", mode: "off", condition: "bad" });
   assert.strictEqual(bad.ok, false);
-  assert.ok(bad.error.includes("condition needs"));
+  assert.ok(bad.error.startsWith("[FW-DEVTOOLS-BREAK-CONDITION] "));
 
   const pr = await sendRPC("p1", "probes", { enable: ["cart.*", "x.*"], disable: "x.*", since: 1 });
   assert.strictEqual(pr.ok, true);
@@ -258,7 +258,12 @@ async function sendRPC(id, method, params) {
   delete sandbox.__FW_DEVTOOLS__.stack;
   const missing = await sendRPC("s2", "stack", {});
   assert.strictEqual(missing.ok, false);
+  assert.ok(missing.error.startsWith("[FW-DEVTOOLS-UNAVAILABLE] "));
   assert.ok(missing.error.includes("-tags fwdev"));
+  delete sandbox.__FW_DEVTOOLS__.probes;
+  const noProbes = await sendRPC("s3", "probes", {});
+  assert.strictEqual(noProbes.ok, false);
+  assert.ok(noProbes.error.startsWith("[FW-DEVTOOLS-UNAVAILABLE] "));
 })().catch((err) => { console.error(err); process.exit(1); });
 `
 	harnessPath := filepath.Join(dir, "harness.js")

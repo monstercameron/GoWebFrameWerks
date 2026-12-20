@@ -1013,7 +1013,7 @@ const ClientJS = `(() => {
   function requireDT(fn) {
     const dt = getDT();
     if (!dt || typeof dt[fn] !== "function") {
-      throw new Error("devtools." + fn + " is unavailable: build the app with -tags fwdev (fw dev does this)");
+      throw new Error("[FW-DEVTOOLS-UNAVAILABLE] devtools." + fn + " is unavailable: build the app with -tags fwdev (fw dev does this)");
     }
     return dt;
   }
@@ -1062,7 +1062,7 @@ const ClientJS = `(() => {
     const dt = getDT();
     const probes = dt && dt.probes;
     if (!probes || typeof probes.read !== "function") {
-      throw new Error("devtools.probes is unavailable: build the app with -tags fwdev (fw dev does this)");
+      throw new Error("[FW-DEVTOOLS-UNAVAILABLE] devtools.probes is unavailable: build the app with -tags fwdev (fw dev does this)");
     }
     if (params.reset === true) probes.reset();
     if (params.disableAll === true) probes.disable("");

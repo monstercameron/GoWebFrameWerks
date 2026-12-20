@@ -5,6 +5,8 @@ package devtools
 import (
 	"strconv"
 	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
 // breakCond is a parsed "field op literal" condition. It is deliberately not an
@@ -42,22 +44,22 @@ func parseCondition(text string) (*breakCond, error) {
 		}
 	}
 	if pos < 0 {
-		return nil, devtoolsError("devtools: condition needs one of ==, !=, <, >, <=, >=")
+		return nil, errcode.New(errcode.DevtoolsBreakCondition, "condition needs one of ==, !=, <, >, <=, >=", nil)
 	}
 	key := strings.TrimSpace(text[:pos])
 	rhs := strings.TrimSpace(text[pos+len(op):])
 	if !validCondKey(key) {
-		return nil, devtoolsError("devtools: condition field name must be letters, digits and . _ - : / only")
+		return nil, errcode.New(errcode.DevtoolsBreakCondition, "condition field name must be letters, digits and . _ - : / only", nil)
 	}
 	if rhs == "" {
-		return nil, devtoolsError("devtools: condition has no value after " + op)
+		return nil, errcode.New(errcode.DevtoolsBreakCondition, "condition has no value after "+op, nil)
 	}
 	c := &breakCond{key: key, op: op, raw: rhs}
 	switch {
 	case rhs[0] == '"':
 		s, err := strconv.Unquote(rhs)
 		if err != nil {
-			return nil, devtoolsError("devtools: condition string value is not a valid quoted string")
+			return nil, errcode.New(errcode.DevtoolsBreakCondition, "condition string value is not a valid quoted string", nil)
 		}
 		c.raw = s
 		return c, nil
@@ -67,7 +69,7 @@ func parseCondition(text string) (*breakCond, error) {
 	if n, err := strconv.ParseFloat(rhs, 64); err == nil {
 		c.isNum, c.num = true, n
 	} else if !c.isBool && !validCondKey(rhs) {
-		return nil, devtoolsError("devtools: condition value must be a number, true, false, a quoted string or a bare word")
+		return nil, errcode.New(errcode.DevtoolsBreakCondition, "condition value must be a number, true, false, a quoted string or a bare word", nil)
 	}
 	return c, nil
 }

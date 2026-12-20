@@ -122,6 +122,14 @@ const (
 	// VetEffectSSR reports: rx.Effect writes component state skipped during SSR initial render.
 	VetEffectSSR Code = "FW-VET-EFFECT-SSR"
 
+	// Dev tools (devtools)
+	// DevtoolsUnavailable reports: a devtools break point or probe was used in a build without -tags fwdev.
+	DevtoolsUnavailable Code = "FW-DEVTOOLS-UNAVAILABLE"
+	// DevtoolsBreakConfig reports: devtools.ConfigureBreak got a bad label, mode or hit limit, or the break table is full.
+	DevtoolsBreakConfig Code = "FW-DEVTOOLS-BREAK-CONFIG"
+	// DevtoolsBreakCondition reports: a devtools break condition is not of the form field op value.
+	DevtoolsBreakCondition Code = "FW-DEVTOOLS-BREAK-CONDITION"
+
 	// Concurrency & Runtime (app, runtime)
 	ConcPanic Code = "FW-CONC-PANIC"
 	// ConcLeak reports: Leaked reactive Owner, JS listener, worker, or goroutine detected.
@@ -238,6 +246,10 @@ var catalog = []Spec{
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
+
+	{DevtoolsUnavailable, "devtools", "A devtools break point or probe was used in a build without -tags fwdev", "Build the app with -tags fwdev (fw dev does this); a default or production build compiles Break and Probe to nothing.", false, "always-error"},
+	{DevtoolsBreakConfig, "devtools", "devtools.ConfigureBreak got a bad label, mode or hit limit, or the break table is full", "Pass a non-empty label, a mode of off, record or pause, a hit limit of zero or more, and call devtools.ResetBreaks when too many break points exist.", true, "always-error"},
+	{DevtoolsBreakCondition, "devtools", "A devtools break condition is not of the form field op value", "Write the condition as a field name, one of == != < > <= >=, and a number, true, false, a quoted string or a bare word, for example n > 4.", true, "always-error"},
 
 	{ConcPanic, "conc", "Recovered panic inside app.Go or event boundary", "Fix the panic root cause; ErrorBoundary contained the crash.", true, "always-error"},
 	{ConcLeak, "conc", "Leaked reactive Owner, JS listener, worker, or goroutine detected", "Ensure async resources attach to component ctx and release on disposal.", true, "always-error"},

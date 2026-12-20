@@ -120,13 +120,3 @@ type StackDump struct {
 	Goroutines []GoroutineStack `json:"goroutines"`
 	Truncated  bool             `json:"truncated,omitempty"`
 }
-
-// devtoolsError is a constant-friendly error: a string type needs no package
-// initializer, so default builds that never reach it carry no code for it.
-type devtoolsError string
-
-// Error implements error.
-func (e devtoolsError) Error() string { return string(e) }
-
-// errNeedsFWDev is returned by the control calls in a build without -tags fwdev.
-const errNeedsFWDev = devtoolsError("devtools: break points and probes need a build with -tags fwdev")

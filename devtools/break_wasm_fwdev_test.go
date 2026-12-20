@@ -79,8 +79,8 @@ func TestBreakProbeStackThroughConsoleAPI(t *testing.T) {
 	bad := js.Global().Get("Object").New()
 	bad.Set("label", "wasm.break")
 	bad.Set("mode", "freeze")
-	if res := dt.Call("configureBreak", bad); res.Get("ok").Bool() || res.Get("error").String() == "" {
-		t.Errorf("configureBreak with a bad mode = %s, want ok=false and an error", jsJSON(t, res))
+	if res := dt.Call("configureBreak", bad); res.Get("ok").Bool() || !strings.HasPrefix(res.Get("error").String(), "[FW-DEVTOOLS-BREAK-CONFIG] ") {
+		t.Errorf("configureBreak with a bad mode = %s, want ok=false and an [FW-DEVTOOLS-BREAK-CONFIG] error", jsJSON(t, res))
 	}
 
 	probes := dt.Get("probes")
