@@ -2,8 +2,10 @@ package tools
 
 import (
 	"go/token"
+	"go/version"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -82,6 +84,9 @@ func TestUpdateTypedFwexpMapRename(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.tags) > 0 && version.Compare(version.Lang(runtime.Version()), "go1.27") < 0 && !strings.Contains(runtime.Version(), "devel") {
+				t.Skipf("View needs generic methods in rx (Go 1.27+); running %s", runtime.Version())
+			}
 			src := `package main
 
 import (

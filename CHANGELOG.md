@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.11.1] - 2026-12-20
+
+### Fixed
+
+- `fw.json` validation rejects a route budget key that starts with a drive letter (`C:/admin`) on every OS, not only on Windows.
+- The `Downstream Compatibility` workflow falls back to GoWebFrameWidgets' newest version tag when the repository has no GitHub release.
+- Tests: the `rx` signature check skips files whose build constraints the running toolchain does not satisfy, and the fwexp `Map` to `View` rewrite test needs Go 1.27, so `cmd/fw` tests pass on the Go 1.25 floor CI uses; a readiness test no longer races with its own check goroutine; the loader digest test waits for boot to finish instead of a fixed 30 ms.
+
 ## [1.11.0] - 2026-12-20
 
 ### Added

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.11.0",
+  "currentVersion": "1.11.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -3948,6 +3948,16 @@
       "version": "1.11.0",
       "date": "2026-12-20",
       "summary": "gRPC tunnel descriptors, routing, budgets and drain, in-process RPC calls, stream outcomes, readiness and SSR admission, number fields in FieldGroup, list rows with View, and an fw update that keeps its edits",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.11.1",
+      "date": "2026-12-20",
+      "summary": "cmd/fw tests pass on Go 1.25, drive-letter route budgets are rejected on every OS, and the downstream check finds Widgets by tag",
       "added": [],
       "deprecated": [],
       "renamed": [],

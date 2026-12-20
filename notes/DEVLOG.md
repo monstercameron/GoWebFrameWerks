@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.11.1 — Two Toolchains, One Gate (`2026-12-20`)
+
+- v1.10.0 and v1.11.0 shipped with CI red in the same three `cmd/fw` tests. The local gate ran that module on Go 1.27.3 only, while CI runs the go.mod floor, Go 1.25.0, where the parser rejects the generic methods in `rx/exp_go127_fwexp.go`. The gate now runs `cmd/fw` on both. The fourth failure, a drive-letter check that relied on `filepath.VolumeName`, only ever worked on Windows.
+- The loader digest test waited a fixed 30 ms for an asynchronous boot that includes `crypto.subtle.digest`; a slow Windows runner outlasted it. It now polls until the module loads or an error is logged.
+
+---
+
 ## v1.11.0 — Twenty-One Issues and Three Shortcuts (`2026-12-20`)
 
 - Twenty-one issues, most of them filed against v1.10 by an application author and a gRPC integration proposal, landed together. Agents stalled often: most needed a second brief listing exactly what they had left, and five were finished by a stronger model after two attempts.

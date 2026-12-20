@@ -569,7 +569,7 @@ func ValidateRouteBudgetKey(route string) error {
 			return fmt.Errorf("route budget key %q contains forbidden whitespace", route)
 		}
 	}
-	if filepath.VolumeName(route) != "" || strings.ContainsRune(route, '\\') {
+	if hasDriveLetter(route) || filepath.VolumeName(route) != "" || strings.ContainsRune(route, '\\') {
 		return fmt.Errorf("route budget key %q must not contain drive letters or backslashes", route)
 	}
 	if strings.ContainsAny(route, ";&|`$()<>'\"?!{}[]~#") {
@@ -740,4 +740,15 @@ func decodeSingleJSONObject(data []byte, v any) error {
 		return errors.New("unexpected data after the JSON object")
 	}
 	return nil
+}
+
+// hasDriveLetter reports whether s starts with an ASCII letter and a colon.
+// It is OS independent so a config written on Windows fails the same way on
+// Linux, where filepath.VolumeName finds no volume.
+func hasDriveLetter(s string) bool {
+	if len(s) < 2 || s[1] != ':' {
+		return false
+	}
+	c := s[0] | 0x20
+	return c >= 'a' && c <= 'z'
 }

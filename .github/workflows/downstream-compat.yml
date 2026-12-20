@@ -82,7 +82,14 @@ jobs:
           if [ -n "$INPUT_REF" ]; then
             REF="$INPUT_REF"
           else
-            REF="$(gh release view --repo monstercameron/GoWebFrameWidgets --json tagName --jq .tagName)"
+            REF="$(gh release view --repo monstercameron/GoWebFrameWidgets --json tagName --jq .tagName 2>/dev/null || true)"
+            if [ -z "$REF" ]; then
+              # The repository publishes version tags but no GitHub releases.
+              REF="$(git ls-remote --tags --refs https://github.com/monstercameron/GoWebFrameWidgets.git \
+                | sed 's|.*refs/tags/||' \
+                | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+                | sort -V | tail -n 1)"
+            fi
           fi
           if [ -z "$REF" ]; then
             echo "No Widgets ref or latest release was found" >&2

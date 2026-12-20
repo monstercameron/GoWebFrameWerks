@@ -100,7 +100,13 @@ async function run(sri, withCrypto) {
   sandbox.window = sandbox;
   sandbox.self = sandbox;
   vm.runInNewContext(code, sandbox);
-  await new Promise((r) => setTimeout(r, 30));
+  // Boot is asynchronous (fetch, then crypto.subtle.digest on a worker
+  // thread), so wait for its outcome instead of a fixed delay that a slow
+  // runner can outlast. A boot ends by loading the module or logging an error.
+  const deadline = Date.now() + 10000;
+  while (!(sandbox.__FW_LOADER__ && sandbox.__FW_LOADER__.module) && exits.length === 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
   return { fetches, loaded: !!sandbox.__FW_LOADER__ && !!sandbox.__FW_LOADER__.module, log: exits.join("\n") };
 }
 

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"path/filepath"
@@ -203,8 +204,16 @@ func TestTakesTrackFirstMatchesRx(t *testing.T) {
 		t.Skip("rx sources not found relative to cmd/fw/internal/tools")
 	}
 	fset := token.NewFileSet()
+	ctxt := build.Default
 	for _, path := range files {
 		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		// Files whose build constraints fail here (for example fwexp && go1.27
+		// generic methods) are not part of the default build and may not parse.
+		if ok, err := ctxt.MatchFile(filepath.Dir(path), filepath.Base(path)); err != nil {
+			t.Fatalf("match %s: %v", path, err)
+		} else if !ok {
 			continue
 		}
 		f, err := parser.ParseFile(fset, path, nil, 0)

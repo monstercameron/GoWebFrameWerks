@@ -83,9 +83,11 @@ func TestReadinessTimeoutCancellationRecoveryAndStaleCache(t *testing.T) {
 	state.checked = time.Time{}
 	state.mu.Unlock()
 	started := time.Now()
-	entered = make(chan struct{}, 1)
+	// The first check may still be running after snapshot returns, so the
+	// second one signals on its own channel instead of reassigning entered.
+	entered2 := make(chan struct{}, 1)
 	state.snapshot(handlerConfig{readinessChecks: []ReadinessCheck{{Name: "db", Required: true, Check: func(ctx context.Context) error {
-		entered <- struct{}{}
+		entered2 <- struct{}{}
 		<-ctx.Done()
 		return ctx.Err()
 	}}}}, context.Background())
@@ -93,7 +95,7 @@ func TestReadinessTimeoutCancellationRecoveryAndStaleCache(t *testing.T) {
 		t.Fatalf("timed-out probe took %v, want <= 1s", elapsed)
 	}
 	select {
-	case <-entered:
+	case <-entered2:
 	default:
 		t.Fatal("timed-out check was not invoked")
 	}
