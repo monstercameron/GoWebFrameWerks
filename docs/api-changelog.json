@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.14.1",
+  "currentVersion": "1.14.2",
   "versions": [
     {
       "version": "1.0.0",
@@ -4008,6 +4008,16 @@
       "version": "1.14.1",
       "date": "2026-12-20",
       "summary": "a gRPC client that keeps the messages of a server that replies before the request is sent, and a js/wasm vet fix for scripts/ci",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.14.2",
+      "date": "2026-12-20",
+      "summary": "a testkit goroutine leak check that one exiting goroutine can no longer fool, and a rule to close GitHub issues with the fixing release",
       "added": [],
       "deprecated": [],
       "renamed": [],

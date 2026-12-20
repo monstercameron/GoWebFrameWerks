@@ -149,6 +149,10 @@ github.com/monstercameron/GoWebFrameWerks/
    - **Strict file ownership:** Never modify files outside your assigned package(s) without explicit coordinator approval.
    - **Follow `spec.md` exact signatures:** Check `spec.md` and `internal/view/view.go` before defining exported symbols so sibling packages integrate cleanly without glue hacks.
    - **Leave the tree greener than you found it:** Every task ends with all relevant native + `js/wasm` builds and tests passing with zero warnings.
+4. **GitHub Issue Follow-Through (Mandatory Rule):**
+   - When a fix for a GitHub issue lands on `main`, add a comment to that issue naming the pull request or commit and the release that contains it, with the tests that prove the fix.
+   - Close the issue in the same step when nothing in it is left. When part of it is still open, leave it open and say in the comment exactly what remains.
+   - Do this once the release's CI is green, never before the fix is on `main`. Security findings stay in private advisories and get no public comment.
 
 ---
 

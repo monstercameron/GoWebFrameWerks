@@ -96,7 +96,8 @@ type Env struct {
 	doms            []*TestDOM
 	disposed        bool
 	leakAssert      bool
-	startGoroutines int
+	startGoroutines map[uint64]struct{}
+	settleTimeout   time.Duration
 }
 
 // New creates an isolated test Env and registers automatic cleanup via t.Cleanup.
@@ -135,7 +136,7 @@ func New(t testing.TB, opts ...Option) *Env {
 		locale:          cfg.locale,
 		headers:         cfg.headers,
 		rootOwner:       rootOwner,
-		startGoroutines: runtime.NumGoroutine(),
+		startGoroutines: snapshotGoroutineIDs(),
 		rt:              rt,
 		storage:         st,
 		pwaCtrl:         pwaCtrl,
@@ -328,32 +329,13 @@ func (e *Env) checkGoroutineBaseline() {
 	if e.t != nil {
 		e.t.Helper()
 	}
-	extra, stacks := awaitGoroutineBaseline(e.startGoroutines, goroutineSettleTimeout)
-	if extra > 0 {
-		e.t.Fatalf("testkit: detected %d additional goroutine(s) still running %v after disposal (goroutineleak profile unavailable in %s):\n%s", extra, goroutineSettleTimeout, runtime.Version(), stacks)
+	timeout := goroutineSettleTimeout
+	if e.settleTimeout > 0 {
+		timeout = e.settleTimeout
 	}
-}
-
-// awaitGoroutineBaseline polls runtime.NumGoroutine until it is at or below
-// baseline or timeout elapses. It yields with runtime.Gosched between checks
-// and never sleeps. It returns the number of goroutines above baseline and,
-// when that is positive, a trimmed dump of all goroutine stacks.
-func awaitGoroutineBaseline(baseline int, timeout time.Duration) (int, string) {
-	deadline := time.Now().Add(timeout)
-	for {
-		extra := runtime.NumGoroutine() - baseline
-		if extra <= 0 {
-			return 0, ""
-		}
-		if !time.Now().Before(deadline) {
-			buf := make([]byte, 64<<10)
-			n := runtime.Stack(buf, true)
-			if n > maxLeakStackBytes {
-				n = maxLeakStackBytes
-			}
-			return extra, string(buf[:n])
-		}
-		runtime.Gosched()
+	extra, stacks := awaitNewGoroutinesExit(e.startGoroutines, timeout)
+	if extra > 0 {
+		e.t.Fatalf("testkit: detected %d additional goroutine(s) still running %v after disposal (goroutineleak profile unavailable in %s):\n%s", extra, timeout, runtime.Version(), stacks)
 	}
 }
 

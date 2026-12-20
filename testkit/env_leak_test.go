@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 type leakFatalSentinel struct{}
@@ -68,6 +69,9 @@ func TestCheckGoroutineBaselineReportsBlockedGoroutine(t *testing.T) {
 	spy := &leakFatalTB{TB: t}
 	env := New(spy)
 
+	// The goroutine must be parked before the check, and the check must not
+	// need the full production grace period to give up on it.
+	env.settleTimeout = 50 * time.Millisecond
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
 	go func() {
@@ -91,5 +95,41 @@ func TestCheckGoroutineBaselineReportsBlockedGoroutine(t *testing.T) {
 	}
 	if !strings.Contains(spy.message, "TestCheckGoroutineBaselineReportsBlockedGoroutine.func") {
 		t.Fatalf("message lacks the blocked goroutine's stack; got %q", spy.message)
+	}
+}
+
+// TestCheckGoroutineBaselineNotMaskedByExitingGoroutine covers a goroutine that
+// was alive when the baseline was taken and exits afterwards: it must not hide
+// a new goroutine that is blocked forever.
+func TestCheckGoroutineBaselineNotMaskedByExitingGoroutine(t *testing.T) {
+	spy := &leakFatalTB{TB: t}
+	gate := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		<-gate
+		close(done)
+	}()
+	env := New(spy)
+	env.settleTimeout = 50 * time.Millisecond
+	close(gate)
+	<-done
+
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	go func() {
+		<-block
+	}()
+
+	var caught bool
+	func() {
+		defer func() {
+			if _, ok := recover().(leakFatalSentinel); ok {
+				caught = true
+			}
+		}()
+		env.checkGoroutineBaseline()
+	}()
+	if !caught {
+		t.Fatalf("checkGoroutineBaseline missed a blocked goroutine while a baseline goroutine was exiting")
 	}
 }

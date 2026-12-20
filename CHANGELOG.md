@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.14.2] - 2026-12-20
+
+### Fixed
+
+- `testkit`: the goroutine leak check compared goroutine counts with the count taken when the test environment was created, so a goroutine that was alive then and exited during the test hid a new goroutine blocked forever, and the leak went unreported. The check now records goroutine IDs and reports every goroutine started after the environment was created that is still running once the grace period ends (`TestCheckGoroutineBaselineNotMaskedByExitingGoroutine`).
+
+### Changed
+
+- `AGENTS.md`: when a fix for a GitHub issue lands on `main`, the issue gets a comment naming the commit or pull request and the release that contains it, with the tests that prove it, and is closed when nothing in it is left.
+
 ## [1.14.1] - 2026-12-20
 
 ### Fixed

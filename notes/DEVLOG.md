@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.14.2 — Counting Is Not Naming (`2026-12-20`)
+
+- A testkit test that checks the leak detector itself failed once on Linux CI and once in 200 local runs. Its goroutine was counted the moment it was started, so the usual suspect, a goroutine that has not run yet, was not it: the check compared counts, and the previous test's goroutine, still alive when the environment was created and gone a moment later, cancelled the new one out. A goroutine that exits on purpose after the snapshot reproduces it every time; comparing goroutine IDs instead of counts removes the blind spot for real tests as well as for this one.
+
+---
+
 ## v1.14.1 — The Reply That Came First (`2026-12-20`)
 
 - A gRPC proxy test failed once on Linux CI with `-race` and never in 300 local runs. The proxy writes frames in order from one goroutine, so it was not the proxy: the client sent its request only after opening the stream, and when the whole reply, data and trailers, had already arrived, that send returned the terminal status and the open failed with the data still queued. A test that waits for the trailers before sending reproduces it every time.
