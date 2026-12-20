@@ -201,6 +201,13 @@ func newestSourceTime(exampleDir string) (time.Time, error) {
 
 func buildClientBundle(root, rel, distDir string) error {
 	clientPkg := "./" + rel + "/client"
+	buildDir := root
+	// An example with its own go.mod (the restaurant, which depends on the
+	// widget library) is built inside that module, not the root one.
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel), "go.mod")); err == nil {
+		clientPkg = "./client"
+		buildDir = filepath.Join(root, filepath.FromSlash(rel))
+	}
 	log.Printf("building Wasm client %s -> %s", clientPkg, filepath.Join(rel, "dist"))
 
 	tmpFile, err := os.CreateTemp("", "fw-example-*.wasm")
@@ -212,7 +219,7 @@ func buildClientBundle(root, rel, distDir string) error {
 	defer func() { _ = os.Remove(tmpPath) }()
 
 	cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", tmpPath, clientPkg)
-	cmd.Dir = root
+	cmd.Dir = buildDir
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go build %s (js/wasm): %w\n%s", clientPkg, err, strings.TrimSpace(string(out)))

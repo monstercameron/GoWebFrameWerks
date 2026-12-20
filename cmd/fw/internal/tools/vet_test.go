@@ -1011,3 +1011,27 @@ func GoodTables(items []h.Item, list *rx.KeyedList[string, string]) h.Node {
 		}
 	})
 }
+
+func TestVetRawCSSFlagsRawDeclNotDecls(t *testing.T) {
+	dir := t.TempDir()
+	writeTempGoFile(t, dir, "ui/styles.go", `package ui
+
+import "github.com/monstercameron/GoWebFrameWerks/css"
+
+var checked = css.Style(css.Decls("display: grid; gap: var(--s3)"))
+
+var raw = css.Style(css.RawDecl("display", "grid"))
+`)
+	res, err := RunVet(dir)
+	if err != nil {
+		t.Fatalf("RunVet() err = %v", err)
+	}
+	if got := countCode(res, "FW-VET-RAW-CSS"); got != 1 {
+		t.Fatalf("FW-VET-RAW-CSS count got %d, want 1 (css.RawDecl only): %+v", got, res.Diagnostics)
+	}
+	for _, d := range res.Diagnostics {
+		if d.Code == "FW-VET-RAW-CSS" && d.Line != 7 {
+			t.Fatalf("RAW-CSS flagged line %d, want 7 (the RawDecl)", d.Line)
+		}
+	}
+}

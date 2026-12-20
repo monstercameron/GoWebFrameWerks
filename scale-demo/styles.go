@@ -211,6 +211,7 @@ var (
 	)
 
 	brandTitleStyle = css.Style(
+		css.Margin(css.Px(0)),
 		css.FontBold(),
 		css.FontSizeLG(),
 		css.Color(tokFg),
@@ -583,6 +584,7 @@ var (
 		css.CursorPointer(),
 		css.RawDecl("font-variant-numeric", "tabular-nums"),
 		css.Hover(css.Bg(tokSurfaceHover)),
+		css.FocusVisible(css.Outline("2px solid "+tokCyan), css.RawDecl("outline-offset", "-2px")),
 	)
 
 	// Chart widget host

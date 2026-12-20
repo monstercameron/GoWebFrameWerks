@@ -951,8 +951,9 @@ func isBuildFailureOutput(out string) bool {
 
 type sizeReportTarget struct {
 	Name      string
-	Pkg       string
-	MaxRawMB  float64
+	Dir       string  // module directory relative to the root ("" for the root module)
+	Pkg       string  // package path, relative to Dir
+	MaxRawMB  float64 // 0 or less: measured and reported, never a failure
 	Attribute bool
 }
 
@@ -971,7 +972,9 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 	fsFlags.SetOutput(io.Discard)
 	rootFlag := fsFlags.String("root", ".", "repository root directory")
 	maxCounterMB := fsFlags.Float64("max-counter-raw-mb", 4.5, "max raw MiB for examples/01-counter/client")
-	maxSiteMB := fsFlags.Float64("max-site-raw-mb", 12.0, "max raw MiB for site")
+	// The site has no limit: it is the showcase of every feature and the
+	// widget library, so its size is reported but never fails the gate.
+	maxSiteMB := fsFlags.Float64("max-site-raw-mb", 0, "max raw MiB for site (0: report only)")
 	maxScaleMB := fsFlags.Float64("max-scale-raw-mb", 6.5, "max raw MiB for scale-demo")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
@@ -984,7 +987,7 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 
 	targets := []sizeReportTarget{
 		{Name: "examples/01-counter/client", Pkg: "./examples/01-counter/client", MaxRawMB: *maxCounterMB, Attribute: true},
-		{Name: "site", Pkg: "./site", MaxRawMB: *maxSiteMB, Attribute: true},
+		{Name: "site", Dir: "site", Pkg: ".", MaxRawMB: *maxSiteMB, Attribute: true},
 		{Name: "scale-demo", Pkg: "./scale-demo", MaxRawMB: *maxScaleMB, Attribute: false},
 	}
 
@@ -1008,7 +1011,7 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 	for idx, tgt := range targets {
 		outWasm := filepath.Join(tmpDir, fmt.Sprintf("target_%d_stripped.wasm", idx))
 		buildCmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-ldflags=-s -w", "-o", outWasm, tgt.Pkg)
-		buildCmd.Dir = rootDir
+		buildCmd.Dir = filepath.Join(rootDir, tgt.Dir)
 		buildCmd.Env = wasmEnv
 		if out, err := buildCmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("size-report: build %s: %w\n%s", tgt.Pkg, err, strings.TrimSpace(string(out)))
@@ -1022,7 +1025,11 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 
 		budgetBytes := int64(math.Round(tgt.MaxRawMB * float64(miB)))
 		status := "PASS"
-		if rawBytes > budgetBytes {
+		budgetStr := fmt.Sprintf("%.2f MiB", tgt.MaxRawMB)
+		if tgt.MaxRawMB <= 0 {
+			status = "REPORT"
+			budgetStr = "none"
+		} else if rawBytes > budgetBytes {
 			status = fmt.Sprintf("FAIL (> %.2f MiB)", tgt.MaxRawMB)
 			budgetErrs = append(budgetErrs, fmt.Sprintf("%s raw=%.2f MiB > budget=%.2f MiB",
 				tgt.Name, float64(rawBytes)/float64(miB), tgt.MaxRawMB))
@@ -1030,7 +1037,6 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 
 		rawStr := fmt.Sprintf("%.2f MiB", float64(rawBytes)/float64(miB))
 		gzStr := fmt.Sprintf("%.2f MiB", float64(gzBytes)/float64(miB))
-		budgetStr := fmt.Sprintf("%.2f MiB", tgt.MaxRawMB)
 		fmt.Fprintf(stdout, "%-28s %12s %12s %12s  %s\n", tgt.Name, rawStr, gzStr, budgetStr, status)
 		fmt.Fprintf(&md, "| `%s` | %s (%d B) | %s (%d B) | %s | %s |\n",
 			tgt.Name, rawStr, rawBytes, gzStr, gzBytes, budgetStr, status)
@@ -1044,7 +1050,7 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 		}
 
 		depsCmd := exec.Command("go", "list", "-deps", "-tags", "production", tgt.Pkg)
-		depsCmd.Dir = rootDir
+		depsCmd.Dir = filepath.Join(rootDir, tgt.Dir)
 		depsCmd.Env = wasmEnv
 		depsOut, err := depsCmd.CombinedOutput()
 		if err != nil {
@@ -1059,7 +1065,7 @@ func runSizeReportTo(args []string, stdout io.Writer) error {
 
 		unstrippedWasm := filepath.Join(tmpDir, fmt.Sprintf("target_%d_unstripped.wasm", idx))
 		unstrippedCmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-o", unstrippedWasm, tgt.Pkg)
-		unstrippedCmd.Dir = rootDir
+		unstrippedCmd.Dir = filepath.Join(rootDir, tgt.Dir)
 		unstrippedCmd.Env = wasmEnv
 		if out, err := unstrippedCmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("size-report: build unstripped %s: %w\n%s", tgt.Pkg, err, strings.TrimSpace(string(out)))

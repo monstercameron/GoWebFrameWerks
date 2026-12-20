@@ -80,6 +80,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}
 
 	cmdName := rest[0]
+	if cmdName == "--version" {
+		cmdName = "version"
+	}
 	cmdArgs := rest[1:]
 	wd, _ := os.Getwd()
 
@@ -125,6 +128,12 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 
 	// Commands that don't require an existing fw.json.
 	switch cmdName {
+	case "version":
+		if len(cmdArgs) != 0 {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "version takes no arguments"}}, nil)
+		}
+		return runVersion(wd, stdout, jsonOut, emit)
+
 	case "new":
 		projName, opts, errMsg := parseNewFlags(cmdArgs)
 		if errMsg != "" {
@@ -513,21 +522,29 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 
 	case "vet":
 		perfOnly := false
+		var pattern string
 		for _, a := range cmdArgs {
-			if a == "--perf" {
+			switch {
+			case a == "--perf":
 				perfOnly = true
-			} else {
-				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "fw vet only accepts --perf"}}, nil)
+			case strings.HasPrefix(a, "-") || pattern != "":
+				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "fw vet accepts --perf and at most one package pattern or directory"}}, nil)
+			default:
+				pattern = a
 			}
+		}
+		vetRoot, targetErr := vetTargetDir(wd, pattern)
+		if targetErr != nil {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: targetErr.Error()}}, nil)
 		}
 		var (
 			rep tools.VetResult
 			err error
 		)
 		if perfOnly {
-			rep, err = tools.RunPerfVet(wd)
+			rep, err = tools.RunPerfVet(vetRoot)
 		} else {
-			rep, err = tools.RunVet(wd)
+			rep, err = tools.RunVet(vetRoot)
 		}
 		if err != nil {
 			return emit(exitFailure, rep, []diag.Diagnostic{{Code: "FW-VET", Severity: "error", Message: err.Error()}}, nil)
@@ -1535,7 +1552,7 @@ Commands:
   audit               Run security scorecard audit (--json)
   test                Run test lanes (--lane unit,race,wasm,tinygo,hydration,browser,soak,perf [--experimental] | --browser [--url <url>] [--script <file.mjs>] [--timeout 60s] | --soak <dur> [--seed 1] --url <url>)
   soak                Run headless Chromium randomized UI soak test (--url <url> [--duration 30s] [--actions 0] [--seed 1] [--interval-ms 25])
-  vet                 Run GoWebFrameWerks static AST checks (--perf for scaling trap audit)
+  vet                 Run GoWebFrameWerks static AST checks ([dir|./...] [--perf for scaling trap audit])
   fix                 Run automated AST codemods (--dry-run | --write)
   workbench           Start isolated component story workbench (--addr :3030 | --list)
   doclint             Run 5-pillar documentation linter
@@ -1547,7 +1564,8 @@ Commands:
   import <file>       Convert static HTML5/JSX to Go h.* + css.Style
   extract-i18n        Extract i18n translation keys (--format xliff|json --out <path> --locale en)
   gen-routes          Generate compile-time type-checked route constructors (--out routes_gen.go --package routes)
-  update              Upgrade go.mod version and run AST migrations (--to v1.3.0 [--dry-run])
+  update              Upgrade go.mod version and run AST migrations (--to <version> [--dry-run], default the version this fw pins)
+  version             Print the fw CLI version and the framework version the project requires (also --version)
   check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental]
   dev                 Start in-process dev server ([--prod-parity])
   mcp                 Start stdio MCP server (hook)`)
@@ -1568,4 +1586,55 @@ func checkEnvelopeDiagnostics(rep tools.CheckResult) []diag.Diagnostic {
 		all = append(all, rep.Size.Diagnostics...)
 	}
 	return all
+}
+
+// versionReport is the data payload of fw version.
+type versionReport struct {
+	CLI     string `json:"cli"`
+	Project string `json:"project,omitempty"`
+}
+
+// runVersion prints the CLI version and, when a go.mod above wd requires the
+// framework, that version. A mismatch is a warning, not a failure, so fw
+// version stays usable for diagnosing a stale install.
+func runVersion(wd string, stdout io.Writer, jsonOut bool, emit func(int, any, []diag.Diagnostic, []string) int) int {
+	rep := versionReport{CLI: tools.FrameworkModuleVersion}
+	var warns []string
+	projVersion, found, err := tools.ProjectFrameworkVersion(wd)
+	switch {
+	case err != nil:
+		warns = append(warns, err.Error())
+	case found:
+		rep.Project = projVersion
+		if projVersion != rep.CLI {
+			warns = append(warns, fmt.Sprintf("project requires GoWebFrameWerks %s but this fw is %s; run fw update or install the matching fw", projVersion, rep.CLI))
+		}
+	}
+	if !jsonOut {
+		fmt.Fprintf(stdout, "fw %s\n", rep.CLI)
+		if found {
+			fmt.Fprintf(stdout, "project framework %s\n", rep.Project)
+		}
+	}
+	return emit(exitOK, rep, nil, warns)
+}
+
+// vetTargetDir maps a fw vet package pattern to the directory tree it scans.
+// An empty pattern, "." and "./..." mean the working directory; a trailing
+// "/..." is accepted and dropped, so "./sub/..." and "sub" both scan sub.
+func vetTargetDir(wd, pattern string) (string, error) {
+	p := strings.TrimSuffix(strings.TrimSuffix(pattern, "..."), "/")
+	p = filepath.Clean(p)
+	if p == "" || p == "." {
+		return wd, nil
+	}
+	dir := p
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(wd, p)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("fw vet: %q is not a directory", pattern)
+	}
+	return dir, nil
 }

@@ -19,6 +19,10 @@ type keyedRow[K comparable, T any] struct {
 	indexVal      atomicInt64
 	exposed       atomicBool // true once any tracked read or handle observed this row
 	handleExposed atomicBool // true once RowRead/RowsSnapshot handed out direct Read handles
+	// generation counts removals of this row. UpdateKey captures it under l.mu and
+	// rechecks it before writing, so a row removed (and maybe pooled and reused) while
+	// the user callback ran is never written again. Bumped only by recycleRowLocked.
+	generation atomicUint64
 }
 
 // keyedRowIndex is a zero-allocation pointer-receiver Read[int] view of keyedRow.
@@ -317,6 +321,7 @@ func (l *KeyedList[K, T]) recycleRowLocked(r *keyedRow[K, T]) {
 	if r == nil {
 		return
 	}
+	r.generation.Add(1)
 	if r.exposed.Load() || r.index != nil || r.val.subsHead != nil {
 		// Never recycle an exposed row. If no direct Read handle was handed out
 		// (tracked At/Get/IndexOf only), clear the payload and lazy index pointer

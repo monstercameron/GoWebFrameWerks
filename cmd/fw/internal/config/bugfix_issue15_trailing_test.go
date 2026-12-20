@@ -29,6 +29,8 @@ func TestBugfixIssue15TrailingTokensRejected(t *testing.T) {
 		{name: "trailing whitespace", content: "{}\n\n  ", wantErr: false},
 		{name: "second object", content: `{} {"junk":1}`, wantErr: true},
 		{name: "garbage word", content: `{} garbage`, wantErr: true},
+		{name: "closing brace", content: `{} }`, wantErr: true},
+		{name: "closing bracket", content: `{} ]`, wantErr: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -106,3 +106,41 @@ func TestUnitWasmIntlNativeFallbackRowsMatchEngine(t *testing.T) {
 		}
 	})
 }
+
+// TestUnitWasmIntlCachedFormattersKeepTheirOptions checks that the formatters
+// the package keeps for reuse are keyed by locale and options: the same call
+// gives the same text again, and a call that differs in either gets its own
+// formatter, never another one's.
+func TestUnitWasmIntlCachedFormattersKeepTheirOptions(t *testing.T) {
+	usd := NumberOptions{Style: "currency", Currency: "USD"}
+	eur := NumberOptions{Style: "currency", Currency: "EUR"}
+	first := FormatNumber("en", 1234.5, usd)
+	for i := 0; i < 3; i++ {
+		if got := FormatNumber("en", 1234.5, usd); got != first {
+			t.Fatalf("repeat %d got %q, want %q", i, got, first)
+		}
+	}
+	if got := FormatNumber("en", 1234.5, eur); got == first {
+		t.Errorf("got %q for EUR, the same as USD %q: the formatter was shared across options", got, first)
+	}
+	if got := FormatNumber("de", 1234.5, usd); got == first {
+		t.Errorf("got %q for de, the same as en %q: the formatter was shared across locales", got, first)
+	}
+	if got, want := PluralRule("en", 1), PluralCategory("one"); got != want {
+		t.Errorf("PluralRule(en, 1) got %q, want %q", got, want)
+	}
+	if got, want := PluralRule("en", 2), PluralCategory("other"); got != want {
+		t.Errorf("PluralRule(en, 2) got %q, want %q after the rule for 1", got, want)
+	}
+	opts := DateTimeOptions{TimeStyle: "short", TimeZone: "UTC"}
+	at := time.Date(2026, 12, 19, 14, 5, 0, 0, time.UTC)
+	if a, b := FormatDateTime("en", at, opts), FormatDateTime("en", at.Add(time.Hour), opts); a == b {
+		t.Errorf("got %q for two different hours, want them to differ", a)
+	}
+	// An invalid locale throws in the constructor: it must fall back every time and never be cached.
+	for i := 0; i < 2; i++ {
+		if got := FormatNumber("not a locale!", 1.5, NumberOptions{}); got == "" {
+			t.Errorf("repeat %d: got an empty result for an invalid locale, want the fallback's", i)
+		}
+	}
+}

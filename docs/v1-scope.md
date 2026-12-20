@@ -1,4 +1,4 @@
-# GoWebFrameWerks `v1.0.0` Scope Statement
+# GoWebFrameWerks `v1.0.0` Scope Statement <!-- fw:history -->
 
 This document defines the exact API freeze boundary, stability tiers, non-goals, and automated compatibility enforcement for **GoWebFrameWerks `v1.0.0`**. See [COMPATIBILITY.md](../COMPATIBILITY.md) for SemVer deprecation rules, Go toolchain floors, and browser support, and [spec.md](../spec.md) for normative specifications.
 

@@ -1,6 +1,12 @@
 package restaurant
 
-import "github.com/monstercameron/GoWebFrameWerks/i18n"
+import (
+	"github.com/monstercameron/GoWebFrameWerks/i18n"
+
+	"github.com/monstercameron/GoWebFrameWidgets/charts"
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
+)
 
 // triple is one message in English, Spanish and Arabic, in that order.
 type triple [3]string
@@ -38,7 +44,17 @@ func NewBundle() *i18n.Bundle {
 			}
 		}
 	}
+	// The widget library's own strings (dismiss, search, no matches, chart data
+	// table ...) join the app's, so every control is named in all three languages.
 	for i, l := range Locales {
+		for _, lib := range []func(string) map[string]string{kit.Catalog, widgets.Catalog, charts.Catalog} {
+			for k, v := range lib(l) {
+				cats[i].Messages[k] = v
+			}
+		}
+		for k, v := range kit.Plurals(l) {
+			cats[i].Plurals[k] = v
+		}
 		b.AddCatalog(l, cats[i])
 	}
 	return b
@@ -66,6 +82,7 @@ var msgsShell = map[string]triple{
 	"theme.light":     {"Light", "Claro", "فاتح"},
 	"theme.dark":      {"Dark", "Oscuro", "داكن"},
 	"theme.system":    {"System", "Sistema", "النظام"},
+	"theme.contrast":  {"High contrast", "Alto contraste", "تباين عالٍ"},
 	"lang.label":      {"Language", "Idioma", "اللغة"},
 	"action.cancel":   {"Cancel", "Cancelar", "إلغاء"},
 	"action.close":    {"Close", "Cerrar", "إغلاق"},

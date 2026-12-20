@@ -11,6 +11,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/validate"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // seatInput, waitInput and resInput are the typed form values.
@@ -83,8 +86,8 @@ func parseClock(s string) (int64, bool) {
 type floorDialogs struct {
 	ctx                                context.Context
 	st                                 *Store
-	seatDlg, waitDlg, resDlg, mergeDlg *a11y.Dialog
-	moveDlg                            *a11y.Dialog
+	seatDlg, waitDlg, resDlg, mergeDlg *dialogState
+	moveDlg                            *dialogState
 	moveFrom, moveTo                   *rx.Signal[string]
 	seat                               *validate.TypedForm[seatInput]
 	wait                               *validate.TypedForm[waitInput]
@@ -96,11 +99,11 @@ type floorDialogs struct {
 
 func newFloorDialogs(ctx context.Context, st *Store) *floorDialogs {
 	d := &floorDialogs{ctx: ctx, st: st,
-		seatDlg:  a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}),
-		waitDlg:  a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}),
-		resDlg:   a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}),
-		mergeDlg: a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}),
-		moveDlg:  a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}), moveFrom: rx.New(""), moveTo: rx.New(""),
+		seatDlg:  newDialog(),
+		waitDlg:  newDialog(),
+		resDlg:   newDialog(),
+		mergeDlg: newDialog(),
+		moveDlg:  newDialog(), moveFrom: rx.New(""), moveTo: rx.New(""),
 		seatWait: rx.New(0), seatRes: rx.New(0), mergeA: rx.New(""), mergeB: rx.New("")}
 	d.seat = validate.NewTypedForm(ctx, seatInput{Covers: 2, Server: "s1"})
 	d.wait = validate.NewTypedForm(ctx, waitInput{Size: 2, Quote: 15})
@@ -199,28 +202,26 @@ func (d *floorDialogs) renderSeat(ctx context.Context) h.Node {
 		}
 		return nil
 	})
-	return modal(ctx, d.seatDlg, i18n.BindT(ctx, "seat.title"), false, func(ctx context.Context) h.Node {
-		return h.Form(colFlex, h.TestID("seat-form"), h.Attr("novalidate", "novalidate"), h.Submit(submit),
-			h.Div(formGrid,
-				fieldRow(ctx, "seat.table", tableAd, func(extra ...h.Item) h.Node {
-					return h.Select(append(append([]h.Item{input, h.TestID("seat-table")}, extra...),
-						h.ForValues(d.freeTables(), func(_ context.Context, tb TableView) h.Node {
-							return h.Option(h.Value(strconv.Itoa(tb.ID)), h.T(tb.Name+" · "+strconv.Itoa(tb.Seats)))
-						}))...)
-				}, ""),
-				fieldRow(ctx, "seat.covers", coversAd, inputControl("number", h.Attr("inputmode", "numeric"), h.Attr("min", "1"), h.Attr("max", "20")), "seat.covers_hint"),
-				fieldRow(ctx, "seat.guest", guest, inputControl("text", h.Attr("autocomplete", "off")), ""),
-				fieldRow(ctx, "seat.server", server, func(extra ...h.Item) h.Node {
-					opts := make([]h.Item, 0, 3)
-					for _, s := range d.st.W.Staff {
-						if s.Role != pos.Manager {
-							opts = append(opts, h.Option(h.Value(s.ID), h.T(s.Name)))
-						}
-					}
-					return h.Select(append(append([]h.Item{input}, extra...), opts...)...)
-				}, "")),
-			dialogButtons(ctx, d.seatDlg, "floor.seat", f.IsSubmitting))
-	})
+	return modal(ctx, d.seatDlg, i18n.BindT(ctx, "seat.title"), false,
+		[]widgets.Action{cancelAction(d.seatDlg), confirmAction("dialog-confirm", msg("floor.seat"), kit.Primary, "seat-form", f.IsSubmitting, nil)},
+		func(ctx context.Context) h.Node {
+			tables := make([]kit.Option, 0, 8)
+			for _, tb := range d.freeTables()(rx.Untracked()) {
+				tables = append(tables, kit.Option{Value: strconv.Itoa(tb.ID), Label: kit.Lit(tb.Name + " · " + strconv.Itoa(tb.Seats))})
+			}
+			servers := make([]kit.Option, 0, 4)
+			for _, s := range d.st.W.Staff {
+				if s.Role != pos.Manager {
+					servers = append(servers, kit.Option{Value: s.ID, Label: kit.Lit(s.Name)})
+				}
+			}
+			return h.Form(colFlex, h.ID("seat-form"), h.TestID("seat-form"), h.Attr("novalidate", "novalidate"), h.Submit(submit),
+				h.Div(formGrid,
+					selectField(ctx, "seat.table", tableAd, kit.SelectOpts{Options: tables}),
+					textField(ctx, "seat.covers", "seat.covers_hint", coversAd, kit.TextFieldOpts{Kind: kit.KindNumber, InputMode: "numeric"}),
+					textField(ctx, "seat.guest", "", guest, kit.TextFieldOpts{Autocomplete: "off"}),
+					selectField(ctx, "seat.server", server, kit.SelectOpts{Options: servers})))
+		})
 }
 
 func (d *floorDialogs) renderWait(ctx context.Context) h.Node {
@@ -236,14 +237,15 @@ func (d *floorDialogs) renderWait(ctx context.Context) h.Node {
 		}
 		return nil
 	})
-	return modal(ctx, d.waitDlg, i18n.BindT(ctx, "wait.add_title"), false, func(ctx context.Context) h.Node {
-		return h.Form(colFlex, h.TestID("wait-form"), h.Attr("novalidate", "novalidate"), h.Submit(submit),
-			h.Div(formGrid,
-				h.Div(spanAll, fieldRow(ctx, "wait.name", name, inputControl("text", h.Attr("autocomplete", "off")), "")),
-				fieldRow(ctx, "wait.size", sizeAd, inputControl("number", h.Attr("inputmode", "numeric"), h.Attr("min", "1")), ""),
-				fieldRow(ctx, "wait.quote", quoteAd, inputControl("number", h.Attr("inputmode", "numeric"), h.Attr("min", "0")), "wait.quote_hint")),
-			dialogButtons(ctx, d.waitDlg, "wait.add", f.IsSubmitting))
-	})
+	return modal(ctx, d.waitDlg, i18n.BindT(ctx, "wait.add_title"), false,
+		[]widgets.Action{cancelAction(d.waitDlg), confirmAction("dialog-confirm", msg("wait.add"), kit.Primary, "wait-form", f.IsSubmitting, nil)},
+		func(ctx context.Context) h.Node {
+			return h.Form(colFlex, h.ID("wait-form"), h.TestID("wait-form"), h.Attr("novalidate", "novalidate"), h.Submit(submit),
+				h.Div(formGrid,
+					h.Div(spanAll, textField(ctx, "wait.name", "", name, kit.TextFieldOpts{Autocomplete: "off"})),
+					textField(ctx, "wait.size", "", sizeAd, kit.TextFieldOpts{Kind: kit.KindNumber, InputMode: "numeric"}),
+					textField(ctx, "wait.quote", "wait.quote_hint", quoteAd, kit.TextFieldOpts{Kind: kit.KindNumber, InputMode: "numeric"})))
+		})
 }
 
 func (d *floorDialogs) renderRes(ctx context.Context) h.Node {
@@ -275,36 +277,20 @@ func (d *floorDialogs) renderRes(ctx context.Context) h.Node {
 		}
 		return nil
 	})
-	return modal(ctx, d.resDlg, i18n.BindT(ctx, "res.add_title"), false, func(ctx context.Context) h.Node {
-		return h.Form(colFlex, h.TestID("res-form"), h.Attr("novalidate", "novalidate"), h.Submit(submit),
-			h.Div(formGrid,
-				h.Div(spanAll, fieldRow(ctx, "res.name", name, inputControl("text", h.Attr("autocomplete", "off")), "")),
-				fieldRow(ctx, "res.size", sizeAd, inputControl("number", h.Attr("inputmode", "numeric"), h.Attr("min", "1")), ""),
-				fieldRow(ctx, "res.time", when, inputControl("time"), "res.time_hint"),
-				fieldRow(ctx, "res.phone", phone, inputControl("tel", h.Attr("autocomplete", "off")), ""),
-				fieldRow(ctx, "res.note", note, inputControl("text"), "")),
-			dialogButtons(ctx, d.resDlg, "res.add", f.IsSubmitting))
-	})
+	return modal(ctx, d.resDlg, i18n.BindT(ctx, "res.add_title"), false,
+		[]widgets.Action{cancelAction(d.resDlg), confirmAction("dialog-confirm", msg("res.add"), kit.Primary, "res-form", f.IsSubmitting, nil)},
+		func(ctx context.Context) h.Node {
+			return h.Form(colFlex, h.ID("res-form"), h.TestID("res-form"), h.Attr("novalidate", "novalidate"), h.Submit(submit),
+				h.Div(formGrid,
+					h.Div(spanAll, textField(ctx, "res.name", "", name, kit.TextFieldOpts{Autocomplete: "off"})),
+					textField(ctx, "res.size", "", sizeAd, kit.TextFieldOpts{Kind: kit.KindNumber, InputMode: "numeric"}),
+					timeField(ctx, "res.time", "res.time_hint", when),
+					textField(ctx, "res.phone", "", phone, kit.TextFieldOpts{Kind: kit.KindTel, Autocomplete: "off"}),
+					textField(ctx, "res.note", "", note, kit.TextFieldOpts{})))
+		})
 }
 
 func (d *floorDialogs) renderMerge(ctx context.Context) h.Node {
-	pick := func(sig *rx.Signal[string], labelKey string, ok func(TableView) bool) h.Node {
-		id := a11y.UseID(ctx, "m")
-		return h.Div(field, h.Label(h.HtmlFor(id), tr(ctx, labelKey)),
-			h.Select(input, h.ID(id), h.BindSelect(sig),
-				h.Option(h.Value(""), tr(ctx, "floor.pick_table")),
-				h.ForValues(func(t *rx.Track) []TableView {
-					var out []TableView
-					for _, tb := range d.st.Tables.All(t) {
-						if ok(tb) {
-							out = append(out, tb)
-						}
-					}
-					return out
-				}, func(_ context.Context, tb TableView) h.Node {
-					return h.Option(h.Value(strconv.Itoa(tb.ID)), h.T(tb.Name+" · "+strconv.Itoa(tb.Seats)))
-				})))
-	}
 	merge := func() {
 		a, _ := strconv.Atoi(d.mergeA.Peek())
 		b, _ := strconv.Atoi(d.mergeB.Peek())
@@ -320,15 +306,28 @@ func (d *floorDialogs) renderMerge(ctx context.Context) h.Node {
 			a11y.Announce(ctx, i18n.T(ctx, "floor.split_done"), a11y.Polite)
 		}
 	}
-	return modal(ctx, d.mergeDlg, i18n.BindT(ctx, "floor.merge_title"), false, func(ctx context.Context) h.Node {
-		return h.Div(colFlex, h.TestID("merge-form"),
-			h.P(muted, tr(ctx, "floor.merge_help")),
-			h.Div(formGrid, pick(d.mergeA, "floor.merge_a", func(tb TableView) bool {
-				return tb.MergedInto == 0 && (tb.Seats > tb.BaseSeats || tb.Status == pos.Free || tb.Status == pos.Seated || tb.Status == pos.Ordering)
-			}), pick(d.mergeB, "floor.merge_b", func(tb TableView) bool { return tb.MergedInto == 0 && tb.Status == pos.Free })),
-			h.Div(dialogFoot,
-				h.Button(btnBase, h.Type("button"), h.Click(d.mergeDlg.Close), tr(ctx, "action.cancel")),
-				h.Button(btnBase, h.Type("button"), h.TestID("split-confirm"), h.Click(split), tr(ctx, "floor.split")),
-				h.Button(btnPrimary, h.Type("button"), h.TestID("merge-confirm"), h.Click(merge), tr(ctx, "floor.merge"))))
-	})
+	return modal(ctx, d.mergeDlg, i18n.BindT(ctx, "floor.merge_title"), false,
+		[]widgets.Action{cancelAction(d.mergeDlg),
+			confirmAction("split-confirm", msg("floor.split"), kit.Secondary, "", nil, split),
+			confirmAction("merge-confirm", msg("floor.merge"), kit.Primary, "", nil, merge)},
+		func(ctx context.Context) h.Node {
+			return h.Div(colFlex, h.TestID("merge-form"),
+				h.P(muted, tr(ctx, "floor.merge_help")),
+				h.Div(formGrid,
+					d.tablePick(ctx, "merge-a", msg("floor.merge_a"), d.mergeA, func(tb TableView) bool {
+						return tb.MergedInto == 0 && (tb.Seats > tb.BaseSeats || tb.Status == pos.Free || tb.Status == pos.Seated || tb.Status == pos.Ordering)
+					}),
+					d.tablePick(ctx, "merge-b", msg("floor.merge_b"), d.mergeB, func(tb TableView) bool { return tb.MergedInto == 0 && tb.Status == pos.Free })))
+		})
+}
+
+// tablePick is a select over the tables that pass ok, read as the dialog opens.
+func (d *floorDialogs) tablePick(ctx context.Context, id string, label kit.Text, sig *rx.Signal[string], ok func(TableView) bool) h.Node {
+	opts := []kit.Option{{Value: "", Label: msg("floor.pick_table")}}
+	for _, tb := range d.st.Tables.All(rx.Untracked()) {
+		if ok(tb) {
+			opts = append(opts, kit.Option{Value: strconv.Itoa(tb.ID), Label: kit.Lit(tb.Name + " · " + strconv.Itoa(tb.Seats))})
+		}
+	}
+	return pickField(ctx, id, label, sig, opts)
 }

@@ -1,6 +1,7 @@
 package restaurant
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -63,9 +64,22 @@ type Store struct {
 	HistLoad *rx.Signal[int]
 	Perf     *Perf
 
+	// SaveErr is empty while saving works, "full" when the browser's storage
+	// is out of space and "blocked" when it refuses writes. The service goes on
+	// in memory either way.
+	SaveErr *rx.Signal[string]
+
 	tab       string
+	started   bool
 	saveSoon  func()
 	broadcast func(string)
+	persist   persistState
+	// touched is set by sync when it consumed marks, so the caller knows a save
+	// is worth scheduling.
+	touched bool
+	// undoOrders are the orders that recorded undo commands touch. A change
+	// from another tab that reaches one of them makes the history unsafe.
+	undoOrders map[int]struct{}
 }
 
 // eqRev compares rows by their revision.
@@ -107,8 +121,12 @@ func NewStore(ctx context.Context) *Store {
 	s.HistAll = rx.NewKeyedList(nil, func(r pos.Record) int { return r.ID })
 	s.HistLoad = rx.New(0)
 	s.Perf = newPerf(ctx)
+	s.SaveErr = rx.New("")
+	s.undoOrders = map[int]struct{}{}
 	s.restore()
-	s.sync()
+	// What restore loaded is already in storage, so rebuilding the lists from
+	// it must not count as a change to save.
+	s.reconcileQuiet()
 	return s
 }
 
@@ -125,7 +143,7 @@ func freshService(m *menu.Catalog, sd uint64) (*pos.World, *sim.Sim) {
 // Reset restarts the evening with a new seed.
 func (s *Store) Reset(sd uint64) {
 	s.W, s.Sim = freshService(s.Menu, sd)
-	s.History.Clear()
+	s.clearHistory()
 	s.Sim.Rush = s.Rush.Peek()
 	s.Running.Set(false)
 	s.syncAll()
@@ -141,6 +159,12 @@ func (s *Store) Do(fn func(w *pos.World) error) bool {
 	}
 	s.syncAll()
 	return true
+}
+
+// clearHistory forgets every undoable command.
+func (s *Store) clearHistory() {
+	s.History.Clear()
+	clear(s.undoOrders)
 }
 
 // Fail shows a domain error to the user.
@@ -178,10 +202,11 @@ func (s *Store) Undoable(orderID int, label string, fn func(w *pos.World) error)
 		return false
 	}
 	after := s.W.SnapshotOrder(orderID)
+	s.undoOrders[orderID] = struct{}{}
 	s.History.Record(rx.Command{
 		Label: label,
-		Do:    func() { s.W.RestoreOrder(after); s.syncAll() },
-		Undo:  func() { s.W.RestoreOrder(before); s.syncAll() },
+		Do:    func() { s.W.RestoreOrder(after); s.syncEverything() },
+		Undo:  func() { s.W.RestoreOrder(before); s.syncEverything() },
 	})
 	return true
 }
@@ -200,47 +225,51 @@ func (s *Store) Redo() {
 	}
 }
 
-// syncAll reconciles the world into the reactive lists and schedules a save.
+// syncAll reconciles what the last mutation touched into the reactive lists
+// and schedules a save.
 func (s *Store) syncAll() {
 	s.sync()
+	s.touched = false
+	s.persist.meta = true
 	if s.saveSoon != nil {
 		s.saveSoon()
 	}
 }
 
-// sync reconciles every projection and returns the number of rows that
-// changed, which the performance panel reports.
+// syncEverything rebuilds every projection from the world, for undo and redo,
+// and schedules a save. It marks the whole world rather than trusting the
+// marks, so it is also the check that the incremental path can be compared to.
+func (s *Store) syncEverything() {
+	s.W.Changes.All = true
+	s.syncAll()
+}
+
+// sync reconciles the rows the world marked as changed and returns the number
+// of rows that changed, which the performance panel reports. A world that is
+// new, loaded or cloned marks everything, which rebuilds every projection.
 func (s *Store) sync() int {
+	s.persist.note(&s.W.Changes)
+	return s.reconcile()
+}
+
+// reconcileQuiet rebuilds the projections from marks that came from storage
+// or another tab, which are already saved and must not schedule a save.
+func (s *Store) reconcileQuiet() {
+	s.reconcile()
+	s.touched = false
+}
+
+// reconcile rebuilds the marked projections and clears the marks.
+func (s *Store) reconcile() int {
+	d := &s.W.Changes
+	if !d.Empty() {
+		s.touched = true
+	}
 	var changed int
 	rx.Batch(s.ctx, func() {
-		add := func(st rx.ReconcileStats) { changed += st.Updated + st.Inserted + st.Removed }
-		views := make([]TableView, len(s.W.Tables))
-		for i, t := range s.W.Tables {
-			views[i] = TableView{Table: t}
-			if o := s.W.Orders[t.Order]; o != nil {
-				views[i].Total, views[i].Lines, views[i].Pending = orderSummary(o)
-			}
+		if d.All || !s.syncMarked(&changed) {
+			changed = s.syncFull()
 		}
-		add(rx.Reconcile(s.ctx, s.Tables, views))
-		ids := make([]int, 0, len(s.W.Orders))
-		for id := range s.W.Orders {
-			ids = append(ids, id)
-		}
-		sort.Ints(ids)
-		orders := make([]pos.Order, len(ids))
-		for i, id := range ids {
-			orders[i] = *s.W.Orders[id]
-		}
-		add(rx.ReconcileEqual(s.ctx, s.Orders, orders, eqOrder))
-		add(rx.ReconcileEqual(s.ctx, s.Tickets, s.W.Tickets, eqTicket))
-		add(rx.Reconcile(s.ctx, s.Wait, s.W.Wait))
-		var res []pos.Reservation
-		for _, r := range s.W.Res {
-			if !r.Done {
-				res = append(res, r)
-			}
-		}
-		add(rx.Reconcile(s.ctx, s.Res, res))
 		s.Clock.Set(s.W.Now)
 		s.ClockMin.Set(s.W.Now / 60)
 		s.Settings.Set(s.W.Settings)
@@ -252,7 +281,152 @@ func (s *Store) sync() int {
 		}
 		s.SoldOutRev.Set(so<<8 | uint64(len(s.W.SoldOut)))
 	})
+	d.Reset()
 	return changed
+}
+
+// views builds every projection of the world, in list order.
+func (s *Store) views() (tables []TableView, orders []pos.Order, tickets []pos.Ticket, res []pos.Reservation) {
+	tables = make([]TableView, len(s.W.Tables))
+	for i := range s.W.Tables {
+		tables[i] = s.tableView(i)
+	}
+	ids := make([]int, 0, len(s.W.Orders))
+	for id := range s.W.Orders {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	orders = make([]pos.Order, len(ids))
+	for i, id := range ids {
+		orders[i] = *s.W.Orders[id]
+	}
+	return tables, orders, s.W.Tickets, s.openReservations()
+}
+
+// tableView builds the row of the table at index i.
+func (s *Store) tableView(i int) TableView {
+	t := s.W.Tables[i]
+	v := TableView{Table: t}
+	if o := s.W.Orders[t.Order]; o != nil {
+		v.Total, v.Lines, v.Pending = orderSummary(o)
+	}
+	return v
+}
+
+func (s *Store) openReservations() []pos.Reservation {
+	var res []pos.Reservation
+	for _, r := range s.W.Res {
+		if !r.Done {
+			res = append(res, r)
+		}
+	}
+	return res
+}
+
+// syncFull walks the whole world and reconciles every list against it.
+func (s *Store) syncFull() int {
+	var changed int
+	add := func(st rx.ReconcileStats) { changed += st.Updated + st.Inserted + st.Removed }
+	tables, orders, tickets, res := s.views()
+	add(rx.Reconcile(s.ctx, s.Tables, tables))
+	add(rx.ReconcileEqual(s.ctx, s.Orders, orders, eqOrder))
+	add(rx.ReconcileEqual(s.ctx, s.Tickets, tickets, eqTicket))
+	add(rx.Reconcile(s.ctx, s.Wait, s.W.Wait))
+	add(rx.Reconcile(s.ctx, s.Res, res))
+	return changed
+}
+
+// syncMarked reconciles only the tables, orders, tickets and lists the world
+// marked. It reports false, having changed nothing, when the lists do not line
+// up with the world and a full rebuild is needed.
+func (s *Store) syncMarked(changed *int) bool {
+	d := &s.W.Changes
+	if s.Tables.PeekLen() != len(s.W.Tables) {
+		return false
+	}
+	for i := range d.Tables {
+		if i < 0 || i >= len(s.W.Tables) {
+			return false
+		}
+	}
+	for i := range d.Tables {
+		v := s.tableView(i)
+		if old, ok := s.Tables.PeekAt(i); !ok || old != v {
+			s.Tables.SetAt(i, v)
+			*changed++
+		}
+	}
+	for id := range d.Orders {
+		o := s.W.Orders[id]
+		cur, listed := s.Orders.Peek(id)
+		switch {
+		case o == nil && listed:
+			s.Orders.RemoveKey(id)
+			*changed++
+		case o == nil:
+		case !listed:
+			insertByID(s.Orders, *o, func(o pos.Order) int { return o.ID })
+			*changed++
+		case !eqOrder(cur, *o):
+			s.Orders.UpdateKey(id, func(p *pos.Order) { *p = *o })
+			*changed++
+		}
+	}
+	for id := range d.Tickets {
+		k, cur, listed := s.ticket(id)
+		switch {
+		case k < 0 && listed:
+			s.Tickets.RemoveKey(id)
+			*changed++
+		case k < 0:
+		case !listed:
+			insertByID(s.Tickets, s.W.Tickets[k], func(t pos.Ticket) int { return t.ID })
+			*changed++
+		case !eqTicket(cur, s.W.Tickets[k]):
+			t := s.W.Tickets[k]
+			s.Tickets.UpdateKey(id, func(p *pos.Ticket) { *p = t })
+			*changed++
+		}
+	}
+	if d.Wait {
+		st := rx.Reconcile(s.ctx, s.Wait, s.W.Wait)
+		*changed += st.Updated + st.Inserted + st.Removed
+	}
+	if d.Res {
+		st := rx.Reconcile(s.ctx, s.Res, s.openReservations())
+		*changed += st.Updated + st.Inserted + st.Removed
+	}
+	return true
+}
+
+// ticket finds the world's ticket with the given ID, which is its index or -1,
+// together with the row the list holds for it.
+func (s *Store) ticket(id int) (idx int, cur pos.Ticket, listed bool) {
+	idx = -1
+	if k, ok := slices.BinarySearchFunc(s.W.Tickets, id, func(t pos.Ticket, id int) int { return cmp.Compare(t.ID, id) }); ok {
+		idx = k
+	}
+	cur, listed = s.Tickets.Peek(id)
+	return idx, cur, listed
+}
+
+// insertByID puts v into a list that is kept in ID order.
+func insertByID[T any](l *rx.KeyedList[int, T], v T, id func(T) int) {
+	n := l.PeekLen()
+	lo, hi := 0, n
+	for lo < hi {
+		m := (lo + hi) / 2
+		if x, _ := l.PeekAt(m); id(x) < id(v) {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	if lo == n {
+		l.Append(v)
+		return
+	}
+	l.InsertAt(lo, v)
 }
 
 // CurrentRole is the signed-in role, tracked.

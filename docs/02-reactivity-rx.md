@@ -217,7 +217,7 @@ func manageTodos() *rx.KeyedList[int, Todo] {
 	})
 
 	// Structural operations (minimal LIS DOM moves when bound to h.For):
-	todos.Append(Todo{ID: 3, Title: "Ship v0.2.0"})
+	todos.Append(Todo{ID: 3, Title: "Ship the release"})
 	todos.Swap(0, 2)
 	todos.MoveKey(2, 0)
 	todos.RemoveKey(3)
@@ -310,6 +310,38 @@ func makeSaveAction(ctx context.Context, save func(context.Context, string) (int
 ```
 
 Key methods: `Submit(in)`, `IsPending(t)`, `Value(t)`, `Err(t)`, `Reset()`.
+
+---
+
+## Timers and Chunked Work (`rx.After` / `rx.Every`)
+
+`rx.Every(ctx, d, fn)` waits `d` after each call of `fn` returns before the next call, so calls never overlap and a slow `fn` stretches the period instead of making the next call due at once. In the browser the goroutine sleeps on a timer between calls, which hands control back to the event loop: the page paints and handles input between calls. Use it to split a long job into chunks, doing a bounded amount of work per call:
+
+```go
+package example
+
+import (
+	"context"
+	"time"
+
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+)
+
+func loadInChunks(ctx context.Context, total, chunk int, load func(from, to int)) {
+	var cancel func()
+	done := 0
+	cancel = rx.Every(ctx, 20*time.Millisecond, func() {
+		to := min(done+chunk, total)
+		load(done, to)
+		done = to
+		if done >= total {
+			cancel()
+		}
+	})
+}
+```
+
+Keep each call short (well under 50 ms) and do not re-derive everything loaded so far after every chunk; merge the new chunk into the result instead. A callback that needs elapsed time must read the clock itself, because the period is `d` plus the time `fn` took.
 
 ---
 

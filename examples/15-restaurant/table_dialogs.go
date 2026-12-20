@@ -4,18 +4,18 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/monstercameron/GoWebFrameWerks/a11y"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/money"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // reasonIDs are the reasons a manager can record for a void, comp or discount.
 var reasonIDs = []string{"wrong_order", "changed_mind", "quality", "late", "staff_error", "goodwill", "promo"}
-
-var btnToggle = sx("", btnBase, ariaPressed("background: var(--ink); color: var(--bg); border-color: var(--ink)"))
 
 // reasonLabel translates a stored reason id; free text passes through.
 func reasonLabel(ctx context.Context, t *rx.Track, id string) string {
@@ -34,8 +34,8 @@ type lineDialog struct {
 	ctx     context.Context
 	st      *Store
 	orderID func() int
-	dlg     *a11y.Dialog
-	disc    *a11y.Dialog
+	dlg     *dialogState
+	disc    *dialogState
 	line    *rx.Signal[int]
 	seat    *rx.Signal[string]
 	course  *rx.Signal[string]
@@ -47,8 +47,8 @@ type lineDialog struct {
 
 func newLineDialog(ctx context.Context, st *Store, orderID func() int) *lineDialog {
 	return &lineDialog{ctx: ctx, st: st, orderID: orderID,
-		dlg:  a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}),
-		disc: a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}),
+		dlg:  newDialog(),
+		disc: newDialog(),
 		line: rx.New(0), seat: rx.New("0"), course: rx.New("1"), note: rx.New(""), reason: rx.New(""), pct: rx.New(0), fixed: rx.New("")}
 }
 
@@ -90,12 +90,12 @@ func (d *lineDialog) openDiscount() {
 func (d *lineDialog) role() pos.Role { return d.st.CurrentRole(rx.Untracked()) }
 
 func reasonSelect(ctx context.Context, sig *rx.Signal[string], id string) h.Node {
-	return h.Div(field, h.Label(h.HtmlFor(id), tr(ctx, "reason.label")),
-		h.Select(input, h.ID(id), h.TestID(id), h.BindSelect(sig),
-			h.Option(h.Value(""), tr(ctx, "reason.choose")),
-			h.ForValues(func(*rx.Track) []string { return reasonIDs }, func(ctx context.Context, r string) h.Node {
-				return h.Option(h.Value(r), tr(ctx, "reason."+r))
-			})))
+	opts := make([]kit.Option, 0, len(reasonIDs)+1)
+	opts = append(opts, kit.Option{Value: "", Label: msg("reason.choose")})
+	for _, r := range reasonIDs {
+		opts = append(opts, kit.Option{Value: r, Label: msg("reason." + r)})
+	}
+	return pickField(ctx, id, msg("reason.label"), sig, opts)
 }
 
 func (d *lineDialog) render(ctx context.Context) h.Node {
@@ -139,19 +139,22 @@ func (d *lineDialog) renderLine(ctx context.Context) h.Node {
 			d.dlg.Close()
 		}
 	}
-	seats := func(*rx.Track) []int {
-		o := st.W.OrderByID(d.orderID())
-		if o == nil {
-			return nil
-		}
-		out := make([]int, 0, o.Covers+1)
-		for i := 0; i <= o.Covers; i++ {
-			out = append(out, i)
-		}
-		return out
-	}
 	notManager := func(t *rx.Track) bool { return !st.Can(t, pos.Manager) }
-	return modal(ctx, d.dlg, i18n.BindT(ctx, "order.edit_line"), false, func(ctx context.Context) h.Node {
+	return modal(ctx, d.dlg, i18n.BindT(ctx, "order.edit_line"), false, []widgets.Action{{ID: "close", Label: msg("action.close"), Variant: kit.Ghost, OnClick: d.dlg.Close}}, func(ctx context.Context) h.Node {
+		seats := make([]kit.Option, 0, 8)
+		if o := st.W.OrderByID(d.orderID()); o != nil {
+			for i := 0; i <= o.Covers; i++ {
+				label := msg("order.shared")
+				if i > 0 {
+					label = msg("order.seat_n", i18n.Int("n", i))
+				}
+				seats = append(seats, kit.Option{Value: strconv.Itoa(i), Label: label})
+			}
+		}
+		courses := make([]kit.Option, 0, 4)
+		for c := 0; c <= 3; c++ {
+			courses = append(courses, kit.Option{Value: strconv.Itoa(c), Label: msg("course." + strconv.Itoa(c))})
+		}
 		return h.Div(colFlex, h.TestID("line-dialog"),
 			h.Div(strong, h.Text(func(t *rx.Track) string {
 				l, _ := d.current()
@@ -160,24 +163,12 @@ func (d *lineDialog) renderLine(ctx context.Context) h.Node {
 			h.IfElse(isDraft, func(ctx context.Context) h.Node {
 				return h.Div(colFlex,
 					h.Div(formGrid,
-						h.Div(field, h.Label(h.HtmlFor("e-seat"), tr(ctx, "order.seat")),
-							h.Select(input, h.ID("e-seat"), h.BindSelect(d.seat), h.ForValues(seats, func(ctx context.Context, i int) h.Node {
-								return h.Option(h.Value(strconv.Itoa(i)), h.Text(func(t *rx.Track) string {
-									if i == 0 {
-										return tt(ctx, t, "order.shared")
-									}
-									return tt(ctx, t, "order.seat_n", i18n.Int("n", i))
-								}))
-							}))),
-						h.Div(field, h.Label(h.HtmlFor("e-course"), tr(ctx, "order.course")),
-							h.Select(input, h.ID("e-course"), h.BindSelect(d.course), h.ForValues(func(*rx.Track) []int { return []int{0, 1, 2, 3} }, func(ctx context.Context, c int) h.Node {
-								return h.Option(h.Value(strconv.Itoa(c)), tr(ctx, "course."+strconv.Itoa(c)))
-							}))),
-						h.Div(field, spanAll, h.Label(h.HtmlFor("e-note"), tr(ctx, "order.note")),
-							h.Input(input, h.ID("e-note"), h.Type("text"), h.TestID("e-note"), h.Attr("maxlength", "80"), h.Attr("autocomplete", "off"), h.BindValue(d.note)))),
+						kit.Select(ctx, kit.SelectOpts{Common: kit.Common{ID: "e-seat"}, Label: msg("order.seat"), Value: d.seat, Options: seats}),
+						kit.Select(ctx, kit.SelectOpts{Common: kit.Common{ID: "e-course"}, Label: msg("order.course"), Value: d.course, Options: courses}),
+						h.Div(spanAll, kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "e-note", Attrs: testID("e-note")}, Label: msg("order.note"), Value: d.note, MaxLength: 80, Autocomplete: "off"}))),
 					h.Div(dialogFoot,
-						h.Button(btnDanger, h.Type("button"), h.TestID("line-remove"), icon("trash"), tr(ctx, "action.remove"), h.Click(remove)),
-						h.Button(btnPrimary, h.Type("button"), h.TestID("line-save"), h.Click(save), tr(ctx, "action.save"))))
+						button(ctx, "line-remove", kit.Danger, msg("action.remove"), "trash", remove),
+						button(ctx, "line-save", kit.Primary, msg("action.save"), "", save)))
 			}, func(ctx context.Context) h.Node {
 				return h.Div(colFlex,
 					h.P(muted, tr(ctx, "order.sent_help")),
@@ -189,10 +180,11 @@ func (d *lineDialog) renderLine(ctx context.Context) h.Node {
 						return ""
 					})),
 					h.Div(dialogFoot,
-						h.Button(btnBase, h.Type("button"), h.TestID("line-comp"), h.DisabledIf(func(t *rx.Track) bool { return notManager(t) || d.reason.Get(t) == "" }), h.Click(comp), icon("star"), tr(ctx, "order.comp")),
-						h.Button(btnDanger, h.Type("button"), h.TestID("line-void"), h.DisabledIf(func(t *rx.Track) bool { return notManager(t) || d.reason.Get(t) == "" }), h.Click(void), icon("x"), tr(ctx, "order.void"))))
-			}),
-			h.Div(dialogFoot, h.Button(btnGhost, h.Type("button"), h.Click(d.dlg.Close), tr(ctx, "action.close"))))
+						kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Disabled: func(t *rx.Track) bool { return notManager(t) || d.reason.Get(t) == "" }, Attrs: testID("line-comp")},
+							Label: msg("order.comp"), Variant: kit.Secondary, Leading: glyph("star"), OnClick: comp}),
+						kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Disabled: func(t *rx.Track) bool { return notManager(t) || d.reason.Get(t) == "" }, Attrs: testID("line-void")},
+							Label: msg("order.void"), Variant: kit.Danger, Leading: glyph("x"), OnClick: void})))
+			}))
 	})
 }
 
@@ -216,23 +208,24 @@ func (d *lineDialog) renderDiscount(ctx context.Context) h.Node {
 		}
 		apply(pos.Discount{})
 	}
-	return modal(ctx, d.disc, i18n.BindT(ctx, "order.discount"), false, func(ctx context.Context) h.Node {
-		presets := []int{0, 5, 10, 15, 20, 50, 100}
-		buttons := []h.Item{wrapRow, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "discount.percent"))}
-		for _, p := range presets {
-			p := p
-			buttons = append(buttons, h.Button(btnToggle, h.Type("button"), h.TestID("disc-"+strconv.Itoa(p)), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return d.pct.Get(t) == p })),
-				h.Click(func() { d.pct.Set(p); d.fixed.Set("") }), h.T(strconv.Itoa(p)+"%")))
-		}
-		return h.Div(colFlex, h.TestID("discount-dialog"),
-			h.P(muted, tr(ctx, "discount.help")),
-			h.Div(buttons...),
-			h.Div(field, h.Label(h.HtmlFor("disc-fixed"), tr(ctx, "discount.fixed")),
-				h.Input(input, h.ID("disc-fixed"), h.Type("text"), h.Attr("inputmode", "decimal"), h.Attr("autocomplete", "off"), h.BindValue(d.fixed),
-					h.On("input", func(h.Event) { d.pct.Set(0) }))),
-			reasonSelect(ctx, d.reason, "disc-reason"),
-			h.Div(dialogFoot,
-				h.Button(btnBase, h.Type("button"), h.Click(d.disc.Close), tr(ctx, "action.cancel")),
-				h.Button(btnPrimary, h.Type("button"), h.TestID("disc-apply"), h.Click(submit), tr(ctx, "action.confirm"))))
-	})
+	return modal(ctx, d.disc, i18n.BindT(ctx, "order.discount"), false,
+		[]widgets.Action{cancelAction(d.disc), confirmAction("disc-apply", msg("action.confirm"), kit.Primary, "", nil, submit)},
+		func(ctx context.Context) h.Node {
+			presets := []int{0, 5, 10, 15, 20, 50, 100}
+			pct := mirror(ctx, func(t *rx.Track) string { return strconv.Itoa(d.pct.Get(t)) }, func(v string) {
+				n, _ := strconv.Atoi(v)
+				d.pct.Set(n)
+				d.fixed.Set("")
+			})
+			options := make([]kit.Option, 0, len(presets))
+			for _, p := range presets {
+				options = append(options, kit.Option{Value: strconv.Itoa(p), Label: kit.Lit(strconv.Itoa(p) + "%"), Attrs: testID("disc-" + strconv.Itoa(p))})
+			}
+			return h.Div(colFlex, h.TestID("discount-dialog"),
+				h.P(muted, tr(ctx, "discount.help")),
+				kit.Segmented(ctx, kit.SegmentedOpts{Label: msg("discount.percent"), Value: pct, Options: options, Wrap: true}),
+				kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "disc-fixed"}, Label: msg("discount.fixed"), Value: d.fixed, InputMode: "decimal", Autocomplete: "off",
+					OnInput: func(string) { d.pct.Set(0) }}),
+				reasonSelect(ctx, d.reason, "disc-reason"))
+		})
 }

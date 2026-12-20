@@ -39,6 +39,8 @@ func TestSaveRoundTrip(t *testing.T) {
 				t.Fatalf("sim.Decode: %v", err)
 			}
 			w2.Menu = w.Menu
+			// Dirty marks describe a consumer, not the service.
+			w.Changes, w2.Changes = pos.Changes{}, pos.Changes{}
 			if w.Digest() != w2.Digest() {
 				t.Errorf("world digest: got %x, want %x", w2.Digest(), w.Digest())
 			}

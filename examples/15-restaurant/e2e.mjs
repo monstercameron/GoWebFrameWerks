@@ -24,6 +24,8 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
+// The demo is its own Go module (it depends on the widget library), so its builds run inside it.
+const DEMO_DIR = path.join(REPO_ROOT, "examples", "15-restaurant");
 const SIM_SECONDS = Number(process.env.E2E_SIM_SECONDS || 60);
 const SHOTS = process.env.E2E_SHOTS || "";
 
@@ -123,7 +125,7 @@ const STATIC_FILES = new Set(["index.html", "app.wasm", "wasm_exec.js", "boot.js
 function buildStatic(dir) {
   fs.mkdirSync(dir, { recursive: true });
   const env = { ...process.env, GOOS: "js", GOARCH: "wasm" };
-  execFileSync("go", ["build", "-tags", "production", "-trimpath", "-ldflags=-s -w", "-o", path.join(dir, "app.wasm"), "./examples/15-restaurant/static"], { cwd: REPO_ROOT, env, stdio: "inherit" });
+  execFileSync("go", ["build", "-C", DEMO_DIR, "-tags", "production", "-trimpath", "-ldflags=-s -w", "-o", path.resolve(dir, "app.wasm"), "./static"], { cwd: REPO_ROOT, env, stdio: "inherit" });
   const goroot = execFileSync("go", ["env", "GOROOT"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
   const shim = [path.join(goroot, "lib", "wasm", "wasm_exec.js"), path.join(goroot, "misc", "wasm", "wasm_exec.js")].find((p) => fs.existsSync(p));
   if (!shim) throw new Error("wasm_exec.js not found under GOROOT " + goroot);
@@ -164,7 +166,7 @@ async function main() {
   if (!base) {
     const port = await reservePort();
     base = `http://127.0.0.1:${port}`;
-    srv = spawn("go", ["run", "./examples/15-restaurant/server"], { cwd: REPO_ROOT, env: { ...process.env, ADDR: `127.0.0.1:${port}`, FW_REBUILD: process.env.FW_REBUILD ?? "1" }, stdio: ["ignore", "pipe", "pipe"] });
+    srv = spawn("go", ["run", "-C", DEMO_DIR, "./server"], { cwd: REPO_ROOT, env: { ...process.env, ADDR: `127.0.0.1:${port}`, FW_REBUILD: process.env.FW_REBUILD ?? "1" }, stdio: ["ignore", "pipe", "pipe"] });
     onExit(() => killTree(srv));
     srv.stderr.on("data", () => {}); srv.stdout.on("data", () => {});
   }
@@ -689,7 +691,7 @@ async function main() {
     const simStart = Date.now();
     while (Date.now() - simStart < SIM_SECONDS * 1000) {
       await settle(2000);
-      samples.push(await page.eval(`(() => { const t = (id) => parseFloat(document.querySelector('[data-testid="perf-' + id + '"] div:nth-child(2)')?.textContent || "0"); return { ticks: t("ticks"), rows: t("rows"), events: t("events"), tick: t("tick"), frame: t("frame"), worst: t("worst"), nodes: t("nodes") }; })()`));
+      samples.push(await page.eval(`(() => { const t = (id) => parseFloat(document.querySelector('[data-testid="perf-' + id + '"] dd')?.textContent || "0"); return { ticks: t("ticks"), rows: t("rows"), events: t("events"), tick: t("tick"), frame: t("frame"), worst: t("worst"), nodes: t("nodes") }; })()`));
     }
     const avg = (k) => Math.round((samples.reduce((a, s) => a + s[k], 0) / samples.length) * 10) / 10;
     metrics.sim = { seconds: SIM_SECONDS, samples: samples.length, avgFrameMs: avg("frame"), worstFrameMs: Math.max(...samples.map((s) => s.worst)), avgTickMs: avg("tick"), avgRowsPerSec: avg("rows"), avgEventsPerSec: avg("events"), avgTicksPerSec: avg("ticks"), domNodes: samples.at(-1).nodes };

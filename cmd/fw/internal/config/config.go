@@ -3,11 +3,13 @@
 package config
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -192,13 +194,8 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
 	}
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
+	if err := decodeSingleJSONObject(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("parse config %q: %w", path, err)
-	}
-	if dec.More() {
-		return Config{}, fmt.Errorf("parse config %q: unexpected data after the JSON object", path)
 	}
 	if err := Validate(cfg); err != nil {
 		return Config{}, err
@@ -262,13 +259,8 @@ func mergeJSONFile(path string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("read config %q: %w", path, err)
 	}
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
+	if err := decodeSingleJSONObject(data, cfg); err != nil {
 		return fmt.Errorf("parse config %q: %w", path, err)
-	}
-	if dec.More() {
-		return fmt.Errorf("parse config %q: unexpected data after the JSON object", path)
 	}
 	return nil
 }
@@ -732,5 +724,20 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	cleanup = false
+	return nil
+}
+
+// decodeSingleJSONObject decodes data into v, rejecting unknown fields and any
+// non-whitespace content after the first JSON value. json.Decoder.More is not
+// used for the trailing check: it reports false for a stray closing bracket.
+func decodeSingleJSONObject(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("unexpected data after the JSON object")
+	}
 	return nil
 }

@@ -360,6 +360,7 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 		return false
 	}
 	r := l.rows[idx]
+	gen := r.generation.Load()
 	l.mu.RUnlock()
 
 	checkMemoWrite()
@@ -381,6 +382,16 @@ func (l *KeyedList[K, T]) UpdateKey(k K, fn func(*T)) bool {
 
 		l.valWriteMu.RLock()
 		r.val.mu.Lock()
+		if r.generation.Load() != gen {
+			// The row was removed while fn ran; its key is gone, so report that
+			// instead of writing into a row that may already be pooled for reuse.
+			r.val.mu.Unlock()
+			l.valWriteMu.RUnlock()
+			var zero T
+			*buf = zero
+			l.updateBuf.Store(buf)
+			return false
+		}
 		if r.val.ver.Load() != ver {
 			r.val.mu.Unlock()
 			l.valWriteMu.RUnlock()

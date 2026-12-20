@@ -24,7 +24,10 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
-          cache-dependency-path: go.mod
+          cache-dependency-path: |
+            go.mod
+            site/go.sum
+            examples/15-restaurant/go.sum
 
       - name: Assemble site-dist static assets
         run: |
@@ -34,9 +37,9 @@ jobs:
 
       - name: Build production showcase, scale and restaurant Wasm
         run: |
-          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags="-s -w" -o site-dist/app.wasm ./site
+          GOOS=js GOARCH=wasm go build -C site -tags production -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/site-dist/app.wasm" .
           GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags="-s -w" -o site-dist/scale/scale.wasm ./scale-demo
-          GOOS=js GOARCH=wasm go build -tags production -trimpath -ldflags="-s -w" -o site-dist/restaurant/app.wasm ./examples/15-restaurant/static
+          GOOS=js GOARCH=wasm go build -C examples/15-restaurant -tags production -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/site-dist/restaurant/app.wasm" ./static
           cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" site-dist/wasm_exec.js
           cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" site-dist/scale/wasm_exec.js
           cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" site-dist/restaurant/wasm_exec.js

@@ -161,10 +161,16 @@ func After(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	return cancel
 }
 
-// Every invokes fn periodically every d (d > 0) until the returned cancel
-// function is called, the Owner attached to ctx is disposed, or ctx is done.
+// Every invokes fn repeatedly, waiting d (d > 0) after each call of fn returns before the next
+// call, until the returned cancel function is called, the Owner attached to ctx is disposed, or ctx is done.
 // Disposing the Owner or cancelling ctx stops the ticker and exits the worker
 // goroutine cleanly with zero leaks.
+//
+// The delay is measured from the end of fn, so calls never overlap or run back to back: a slow fn
+// stretches the period instead of making the next call due immediately. Between calls the
+// goroutine sleeps on a timer, which on js/wasm returns control to the browser's event loop, so
+// chunked work driven by Every lets the page paint and handle input between chunks. A callback
+// that needs wall-clock time must read it itself rather than count calls.
 func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	if fn == nil || d <= 0 {
 		return func() {}
@@ -231,15 +237,18 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 	}
 	mu.Unlock()
 
-	ticker := time.NewTicker(d)
+	// A timer re-armed after fn returns, not a Ticker: a Ticker whose period is shorter than fn's
+	// run time is already due when fn returns, so on js/wasm the scheduler would run the next call
+	// at once and never hand control back to the browser's event loop.
+	timer := time.NewTimer(d)
 	go func() {
-		defer ticker.Stop()
+		defer timer.Stop()
 		defer cancel()
 		for {
 			select {
 			case <-stopCh:
 				return
-			case <-ticker.C:
+			case <-timer.C:
 				mu.Lock()
 				isStopped := stopped || ctx.Err() != nil || (hasOwner && owner.Disposed())
 				mu.Unlock()
@@ -247,6 +256,7 @@ func Every(ctx context.Context, d time.Duration, fn func()) (cancel func()) {
 					return
 				}
 				fn()
+				timer.Reset(d)
 			}
 		}
 	}()

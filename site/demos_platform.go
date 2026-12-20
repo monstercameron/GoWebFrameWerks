@@ -15,6 +15,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/parallel"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/virtual"
 	"github.com/monstercameron/GoWebFrameWerks/web/storage"
 )
 
@@ -296,6 +297,21 @@ func pad4Digits(n int) string {
 	return s
 }
 
+// The order book is a div grid of fixed-height rows so virtual.List can window
+// it: about a dozen rows are mounted, not 1,000.
+const (
+	gridRowHeight  = 38  // matches height in gridRowStyle
+	gridViewHeight = 360 // includes the header row and the 1px top rule
+)
+
+var (
+	gridMinWidthStyle = sx("min-width: 24.75rem")
+	gridCellStyle     = sx("padding-inline: 0.6rem; overflow: hidden")
+	gridRowStyle      = sx("display: grid; grid-template-columns: minmax(0, 54fr) minmax(0, 99fr) minmax(0, 49fr) minmax(0, 75fr) minmax(0, 48fr) minmax(0, 72fr); align-items: center; box-sizing: border-box; height: 38px; white-space: nowrap")
+	gridHeadStyle     = sx("font-weight: 600; color: var(--fw-muted); font-size: 0.8125rem; border-bottom: 1px solid var(--fw-border-strong)")
+	gridBodyRowStyle  = sx("border-bottom: 1px solid var(--fw-border); cursor: pointer; font-size: 0.875rem; font-variant-numeric: tabular-nums", css.Hover(css.Bg(tokSubtleHover)))
+)
+
 func renderDemo09Grid(ctx context.Context) h.Node {
 	rt, _ := rx.RuntimeFromContext(ctx)
 	allRows := buildDemo1kRows()
@@ -407,25 +423,26 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 			css.Style(css.DisplayGrid(), css.RawDecl("grid-template-columns", "minmax(0, 1fr) 240px"), css.Gap(css.Rem(0.9)), css.ItemsStart(), css.Media("(max-width: 820px)", css.GridCols(1))),
 			h.Div(
 				tableWrapStyle,
-				css.Style(css.Height(css.Px(360))),
-				h.Table(
-					tableStyle,
-					h.Thead(
-						h.Tr(
-							h.Th(stickyThStyle, h.Attr("scope", "col"), h.T("ID")),
-							h.Th(stickyThStyle, h.Attr("scope", "col"), h.T("Symbol")),
-							h.Th(stickyThStyle, h.Attr("scope", "col"), h.T("Side")),
-							h.Th(stickyThStyle, h.Attr("scope", "col"), h.T("Price")),
-							h.Th(stickyThStyle, h.Attr("scope", "col"), h.T("Size")),
-							h.Th(stickyThStyle, h.Attr("scope", "col"), h.T("Latency")),
-						),
+				h.Role("table"),
+				h.Aria("label", "Order book"),
+				h.Div(
+					gridMinWidthStyle,
+					h.Div(
+						gridRowStyle, gridHeadStyle, h.Role("row"),
+						h.Div(gridCellStyle, h.Role("columnheader"), h.T("ID")),
+						h.Div(gridCellStyle, h.Role("columnheader"), h.T("Symbol")),
+						h.Div(gridCellStyle, h.Role("columnheader"), h.T("Side")),
+						h.Div(gridCellStyle, h.Role("columnheader"), h.T("Price")),
+						h.Div(gridCellStyle, h.Role("columnheader"), h.T("Size")),
+						h.Div(gridCellStyle, h.Role("columnheader"), h.T("Latency")),
 					),
-					h.Tbody(
-						h.For(rows, func(_ context.Context, item rx.Read[demoGridRow], _ rx.Read[int]) h.Node {
+					// Only the rows in view (plus a small overscan) are in the DOM.
+					virtual.List(ctx, rows, virtual.Options{ItemHeight: gridRowHeight, Height: css.Px(gridViewHeight - gridRowHeight - 1)},
+						func(_ context.Context, item rx.Read[demoGridRow], _ rx.Read[int]) h.Node {
 							initRow := item.Peek()
 							rowID := initRow.ID
-							return h.Tr(
-								css.Style(css.CursorPointer(), css.Hover(css.Bg(tokSubtleHover))),
+							return h.Div(
+								gridRowStyle, gridBodyRowStyle, h.Role("row"),
 								css.When(func(t *rx.Track) bool { return isSelected.IsSelected(t, rowID) },
 									css.Bg(tokAccentTint),
 								),
@@ -436,19 +453,18 @@ func renderDemo09Grid(ctx context.Context) h.Node {
 										selectedID.Set(rowID)
 									}
 								}),
-								h.Td(tdStyle, h.Int(rowID)),
-								h.Td(nowrapCell, h.T(initRow.Symbol)),
-								h.Td(tdStyle, h.T(initRow.Side)),
-								h.Td(tdStyle, h.Text(func(t *rx.Track) string {
+								h.Div(gridCellStyle, h.Role("cell"), h.Int(rowID)),
+								h.Div(gridCellStyle, h.Role("cell"), h.T(initRow.Symbol)),
+								h.Div(gridCellStyle, h.Role("cell"), h.T(initRow.Side)),
+								h.Div(gridCellStyle, h.Role("cell"), h.Text(func(t *rx.Track) string {
 									return "$" + strconv.FormatFloat(item.Get(t).Price, 'f', 2, 64)
 								})),
-								h.Td(tdStyle, h.TextInt(func(t *rx.Track) int { return item.Get(t).Size })),
-								h.Td(tdStyle, h.Text(func(t *rx.Track) string {
+								h.Div(gridCellStyle, h.Role("cell"), h.TextInt(func(t *rx.Track) int { return item.Get(t).Size })),
+								h.Div(gridCellStyle, h.Role("cell"), h.Text(func(t *rx.Track) string {
 									return strconv.Itoa(item.Get(t).LatencyUs) + " µs"
 								})),
 							)
 						}),
-					),
 				),
 			),
 			h.Aside(

@@ -50,6 +50,10 @@ jobs:
         working-directory: cmd/fw
         run: '"$(go env GOPATH)/bin/govulncheck" ./...'
 
+      - name: Scan restaurant example module
+        working-directory: examples/15-restaurant
+        run: '"$(go env GOPATH)/bin/govulncheck" ./...'
+
   fuzz:
     name: Bounded Fuzzing
     runs-on: ubuntu-latest

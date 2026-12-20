@@ -15,24 +15,27 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/virtual"
 	"github.com/monstercameron/GoWebFrameWerks/web/intl"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // historySize is how many past bills the history screen holds.
 const historySize = 10000
 
-// historyChunk is how many bills are generated per timer tick, so loading
-// never blocks the page for more than a few milliseconds.
-const historyChunk = 500
+// historyChunk is how many bills are generated per timer tick. rx.Every waits after each chunk
+// returns, so the browser paints and handles input between chunks.
+const historyChunk = 250
 
 var (
-	histBar   = sx("display: flex; flex-wrap: wrap; gap: var(--s3); align-items: end; margin-bottom: var(--s3)")
-	histGrid  = sx("display: grid; grid-template-columns: 84px 150px 64px minmax(110px, 1fr) 64px 84px 100px 90px; align-items: center; column-gap: var(--s3); min-width: 800px; padding: 0 var(--s3)")
-	histHead  = sx("min-height: 44px; border-bottom: 2px solid var(--line-strong); background: var(--surface-2); font-size: 12.5px; font-weight: 800; color: var(--ink-2)", histGrid)
-	histRow   = sx("height: 44px; border-bottom: 1px solid var(--line); font-size: 14px; font-variant-numeric: tabular-nums", histGrid)
-	sortBtn   = sx("display: inline-flex; align-items: center; gap: 4px; min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0", focusRing)
-	histFrame = sx("border: 1px solid var(--line); border-radius: var(--r3); background: var(--surface); overflow-x: auto")
-	progress  = sx("height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; width: 220px")
-	progBar   = sx("height: 100%; background: var(--accent); width: var(--p)")
+	histBar    = css.Style(css.Decls("display: flex; flex-wrap: wrap; gap: var(--s3); align-items: end; margin-bottom: var(--s3)"))
+	histGrid   = css.Style(css.Decls("display: grid; grid-template-columns: 84px 150px 64px minmax(110px, 1fr) 64px 84px 100px 90px; align-items: center; column-gap: var(--s3); min-width: 800px; padding: 0 var(--s3)"))
+	histHead   = css.Style(histGrid, css.Decls("min-height: 44px; border-bottom: 2px solid var(--line-strong); background: var(--surface-2); font-size: 12.5px; font-weight: 800; color: var(--ink-2)"))
+	histRow    = css.Style(histGrid, css.Decls("height: 44px; border-bottom: 1px solid var(--line); font-size: 14px; font-variant-numeric: tabular-nums"))
+	sortBtn    = css.Style(css.Decls("display: inline-flex; align-items: center; gap: 4px; min-height: 44px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0"), focusRing)
+	histSearch = css.Style(css.Decls("min-width: 260px; flex: 1"))
+	histLoad   = css.Style(css.Decls("min-width: 220px"))
+	histFrame  = css.Style(css.Decls("border: 1px solid var(--line); border-radius: var(--r3); background: var(--surface); overflow-x: auto"))
 )
 
 // loadHistory generates the 10,000 past bills the first time they are needed.
@@ -63,11 +66,33 @@ func historyPage(ctx context.Context, _ *router.Context) h.Node {
 	col, desc := rx.New(string(report.ByTime)), rx.New(true)
 	typed := rx.Deferred(ctx, text.Get)
 	rows := rx.NewKeyedList(nil, func(r pos.Record) int { return r.ID })
+	var (
+		shown   []pos.Record
+		applied report.Query
+		done    int
+	)
 	rx.WatchSync(ctx, func(t *rx.Track) {
-		all := st.HistAll.All(t)
+		// HistLoad is set after each chunk is appended, so it alone wakes this watch. Reading the
+		// list tracked would wake it a second time per chunk and redo the filter and sort twice.
 		st.HistLoad.Get(t)
+		n := st.HistAll.PeekLen()
 		q := report.Query{Text: typed(t), Server: server.Get(t), Tender: tender.Get(t), Sort: report.Column(col.Get(t)), Desc: desc.Get(t)}
-		rows.SetAll(report.Apply(all, q))
+		// Sorting every bill loaded so far after each chunk made the load quadratic. While the
+		// query is unchanged the rows shown are already ordered, so each chunk is ordered alone
+		// and merged in; the result equals ordering all the bills at once.
+		switch {
+		case q != applied || n < done:
+			shown, applied = report.Apply(st.HistAll.PeekAll(), q), q
+		case n > done:
+			chunk := make([]pos.Record, 0, n-done)
+			for i := done; i < n; i++ {
+				r, _ := st.HistAll.PeekAt(i)
+				chunk = append(chunk, r)
+			}
+			shown = report.Merge(shown, report.Apply(chunk, q), q)
+		}
+		done = n
+		rows.SetAll(shown)
 	})
 	dateOpts := intl.DateTimeOptions{DateStyle: "short", TimeStyle: "short", TimeZone: "UTC"}
 	sortHead := func(c report.Column, key string) h.Node {
@@ -86,7 +111,7 @@ func historyPage(ctx context.Context, _ *router.Context) h.Node {
 			}
 			col.Set(string(c))
 			desc.Set(c == report.ByTime || c == report.ByTotal || c == report.ByTip)
-		}), tr(ctx, key), h.Span(sx("display: inline-flex"), h.Text(func(t *rx.Track) string {
+		}), tr(ctx, key), h.Span(inlineBox, h.Text(func(t *rx.Track) string {
 			if col.Get(t) != string(c) {
 				return ""
 			}
@@ -97,21 +122,24 @@ func historyPage(ctx context.Context, _ *router.Context) h.Node {
 		}))))
 	}
 	loading := func(t *rx.Track) bool { return st.HistLoad.Get(t) < historySize }
+	servers := make([]kit.Option, 0, len(st.W.Staff)+1)
+	servers = append(servers, kit.Option{Value: "", Label: msg("hist.all_servers")})
+	for _, m := range st.W.Staff {
+		servers = append(servers, kit.Option{Value: m.ID, Label: kit.Lit(m.Name)})
+	}
 	return h.Div(h.TestID("history"),
-		pageHeader(ctx, "hist.title", h.Span(chip, h.TestID("hist-count"), h.Text(i18n.BindPlural(ctx, "bills", func(t *rx.Track) float64 { return float64(rows.Len(t)) })))),
+		pageHeader(ctx, "hist.title", widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Attrs: testID("hist-count")},
+			Label: live(i18n.BindPlural(ctx, "bills", func(t *rx.Track) float64 { return float64(rows.Len(t)) }))})),
 		h.Div(histBar,
-			h.Div(field, sx("min-width: 260px; flex: 1"), h.Label(h.HtmlFor("hist-q"), tr(ctx, "hist.search")),
-				h.Input(input, h.ID("hist-q"), h.Type("search"), h.TestID("hist-search"), h.Attr("autocomplete", "off"), h.BindAttr("placeholder", i18n.BindT(ctx, "hist.search_ph")), h.BindValue(text))),
-			h.Div(field, h.Label(h.HtmlFor("hist-server"), tr(ctx, "hist.server")),
-				h.Select(input, h.ID("hist-server"), h.TestID("hist-server"), h.BindSelect(server), h.Option(h.Value(""), tr(ctx, "hist.all_servers")),
-					h.ForValues(func(*rx.Track) []pos.Staff { return st.W.Staff }, func(_ context.Context, s pos.Staff) h.Node { return h.Option(h.Value(s.ID), h.T(s.Name)) }))),
-			h.Div(field, h.Label(h.HtmlFor("hist-tender"), tr(ctx, "hist.tender")),
-				h.Select(input, h.ID("hist-tender"), h.TestID("hist-tender"), h.BindSelect(tender), h.Option(h.Value(""), tr(ctx, "hist.all_tenders")),
-					h.Option(h.Value("cash"), tr(ctx, "tender.cash")), h.Option(h.Value("card"), tr(ctx, "tender.card")))),
-			h.If(loading, func(context.Context) h.Node {
-				return h.Div(colFlex, sx("gap: var(--s1)"), h.Div(muted, h.Text(func(t *rx.Track) string {
+			h.Div(histSearch, kit.SearchField(ctx, kit.SearchFieldOpts{Common: kit.Common{ID: "hist-q", Attrs: testID("hist-search")}, Label: msg("hist.search"), Value: text,
+				Placeholder: msg("hist.search_ph"), Clearable: true})),
+			kit.Select(ctx, kit.SelectOpts{Common: kit.Common{ID: "hist-server", Attrs: testID("hist-server")}, Label: msg("hist.server"), Value: server, Options: servers}),
+			kit.Select(ctx, kit.SelectOpts{Common: kit.Common{ID: "hist-tender", Attrs: testID("hist-tender")}, Label: msg("hist.tender"), Value: tender, Options: []kit.Option{
+				{Value: "", Label: msg("hist.all_tenders")}, {Value: "cash", Label: msg("tender.cash")}, {Value: "card", Label: msg("tender.card")}}}),
+			h.If(loading, func(ctx context.Context) h.Node {
+				return h.Div(histLoad, kit.Progress(ctx, kit.ProgressOpts{Label: live(func(t *rx.Track) string {
 					return tt(ctx, t, "hist.loading", i18n.Int("done", st.HistLoad.Get(t)), i18n.Int("total", historySize))
-				})), h.Div(progress, h.Role("progressbar"), h.Div(progBar, css.BindPercent("--p", func(t *rx.Track) float64 { return float64(st.HistLoad.Get(t)) * 100 / historySize }))))
+				}), Value: func(t *rx.Track) float64 { return float64(st.HistLoad.Get(t)) }, Max: historySize}))
 			})),
 		h.Div(histFrame, h.Role("table"), h.BindAttr("aria-label", i18n.BindT(ctx, "hist.title")), h.Aria("rowcount", strconv.Itoa(historySize)),
 			h.Div(histHead, h.Role("row"),
@@ -134,7 +162,7 @@ func historyPage(ctx context.Context, _ *router.Context) h.Node {
 						h.Span(h.Role("cell"), h.T(st.StaffName(r.Server))),
 						h.Span(h.Role("cell"), h.T(strconv.Itoa(r.Covers))),
 						h.Span(h.Role("cell"), tr(ctx, tenderKey)),
-						h.Span(h.Role("cell"), sx("font-weight: 800"), h.Text(st.MoneyFn(func(*rx.Track) moneyAmount { return r.Total }))),
+						h.Span(h.Role("cell"), weight800, h.Text(st.MoneyFn(func(*rx.Track) moneyAmount { return r.Total }))),
 						h.Span(h.Role("cell"), h.Text(st.MoneyFn(func(*rx.Track) moneyAmount { return r.Tip }))))
 				})))
 }

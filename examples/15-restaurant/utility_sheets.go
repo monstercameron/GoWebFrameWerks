@@ -1,0 +1,43 @@
+package restaurant
+
+import "github.com/monstercameron/GoWebFrameWerks/css"
+
+// Small one-off layout sheets shared across screens. Each is built once at
+// start-up, not on every render.
+var (
+	okText       = css.Style(css.Decls("color: var(--ok)"))
+	statusGlyph  = css.Style(css.Decls("color: var(--st); display: inline-flex"))
+	endColumn    = css.Style(css.Decls("display: flex; flex-direction: column; align-items: flex-end; gap: 4px"))
+	inlineBox    = css.Style(css.Decls("display: inline-flex"))
+	grow1        = css.Style(css.Decls("flex: 1"))
+	totalFigure  = css.Style(css.Decls("font-family: var(--font-display); font-size: 26px; font-weight: 700"))
+	smallNote    = css.Style(css.Decls("font-size: 12.5px; color: var(--ink-3)"))
+	liveNote     = css.Style(css.Decls("font-size: 13px; color: var(--ink-2); font-weight: 600"))
+	courseLabel  = css.Style(css.Decls("font-size: 13px; font-weight: 800"))
+	panelTitle   = css.Style(css.Decls("font-size: 18px; font-weight: 800"))
+	quietNote    = css.Style(css.Decls("font-weight: 600; font-size: 12.5px; color: var(--ink-3)"))
+	weight700    = css.Style(css.Decls("font-weight: 700"))
+	weight800    = css.Style(css.Decls("font-weight: 800"))
+	paneLabel    = css.Style(css.Decls("font-weight: 800; font-size: 13px; color: var(--ink-2)"))
+	qtyCell      = css.Style(css.Decls("font-weight: 800; min-width: 32px; display: inline-block; text-align: center"))
+	dueCell      = css.Style(css.Decls("font-weight: 800; min-width: 84px; text-align: end"))
+	gapTight     = css.Style(css.Decls("gap: 2px"))
+	gapS1        = css.Style(css.Decls("gap: var(--s1)"))
+	gapS2        = css.Style(css.Decls("gap: var(--s2)"))
+	centerRow    = css.Style(css.Decls("justify-content: center"))
+	spreadRow    = css.Style(css.Decls("justify-content: space-between"))
+	spreadGapRow = css.Style(css.Decls("justify-content: space-between; gap: var(--s2)"))
+	emptyGlyph   = css.Style(css.Decls("margin: 0 auto var(--s2); width: 28px; height: 28px"))
+	topGapS5     = css.Style(css.Decls("margin-top: var(--s5)"))
+	shrinkable   = css.Style(css.Decls("min-height: 0"))
+	wideSelect   = css.Style(css.Decls("min-width: 240px"))
+	paneHead     = css.Style(css.Decls("padding: var(--s3) var(--s4) 0; display: flex; flex-direction: column; gap: var(--s2)"))
+	pulseDot     = css.Style(css.Decls("position: absolute; inset: 0; border-radius: 50%; background: var(--ok)"))
+	emptyNote    = css.Style(css.Decls("text-align: center; color: var(--ink-3); padding: var(--s5) 0"))
+	thanksLine   = css.Style(css.Decls("text-align: center; margin-top: var(--s3); font-size: 12px; opacity: 0.75"))
+	elapsedLabel = css.Style(css.Decls("white-space: nowrap; font-size: 12.5px; color: var(--ink-2); font-weight: 700"))
+	icon12       = css.Style(css.Decls("width: 12px; height: 12px"))
+	icon15       = css.Style(css.Decls("width: 15px; height: 15px"))
+	icon16       = css.Style(css.Decls("width: 16px; height: 16px"))
+	iconBase     = css.Style(css.Decls("width: 20px; height: 20px; flex: none; display: block"))
+)

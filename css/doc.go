@@ -3,6 +3,12 @@
 // collision-free sheet merging, strict-CSP reactive CSS custom properties,
 // and a per-request deduplicating SSR stylesheet sink.
 //
+// Write a sheet as the CSS it produces with Decls, which takes a declaration
+// list, checks every property name against a table and every value against the
+// injection rules, and panics with a FW-* code on a mistake:
+//
+//	var card = css.Style(css.Decls("display: grid; gap: var(--s3)"), css.Hover(css.Decls("opacity: .8")))
+//
 // It uses only the Go standard library with zero reflection, fmt, regexp,
 // or net/http imports so it stays minimal in both native and js/wasm builds.
 package css

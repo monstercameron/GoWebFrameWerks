@@ -13,6 +13,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // Terminal timings of the simulated card terminal. They are variables so tests
@@ -186,45 +189,59 @@ func (b *billScreen) payment(ctx context.Context) h.Node {
 
 func (b *billScreen) tipBox(ctx context.Context) h.Node {
 	st := b.st
-	presets := func(t *rx.Track) []int { return st.Settings.Get(t).TipPresets }
 	basis := func(t *rx.Track) string {
 		if st.Settings.Get(t).TipOnTotal {
 			return i18n.BindT(ctx, "tip.on_total")(t)
 		}
 		return i18n.BindT(ctx, "tip.on_subtotal")(t)
 	}
+	// One segmented value stands for the preset in use: "none", a percentage,
+	// or nothing while a custom amount is typed.
+	choice := mirror(ctx, func(t *rx.Track) string {
+		switch p := b.tipPct.Get(t); {
+		case p >= 0:
+			return strconv.Itoa(p)
+		case b.tipOther.Get(t) == "":
+			return "none"
+		}
+		return ""
+	}, func(v string) {
+		if v == "" {
+			return
+		}
+		b.tipOther.Set("")
+		if v == "none" {
+			b.tipPct.Set(-1)
+			return
+		}
+		p, _ := strconv.Atoi(v)
+		b.tipPct.Set(p)
+	})
+	options := []kit.Option{{Value: "none", Label: msg("tip.none"), Attrs: testID("tip-none")}}
+	for _, p := range st.Settings.Peek().TipPresets {
+		options = append(options, kit.Option{Value: strconv.Itoa(p), Label: kit.Lit(strconv.Itoa(p) + "%"), Attrs: testID("tip-" + strconv.Itoa(p))})
+	}
+	tipProblem := kit.Fn(func(t *rx.Track) string {
+		if _, k := b.tipAmount(t); k != "" {
+			return i18n.BindT(ctx, k)(t)
+		}
+		return ""
+	})
 	return h.Div(panelBox, h.TestID("tip-box"),
 		h.Div(boxTitle, tr(ctx, "tip.title")),
-		h.Div(h.Aria("live", "polite"), sx("font-size: 13px; color: var(--ink-2); font-weight: 600"), h.Text(func(t *rx.Track) string {
+		h.Div(h.Aria("live", "polite"), liveNote, h.Text(func(t *rx.Track) string {
 			return basis(t) + " " + st.MoneyAt(t, b.bill.Get(t).TipBase)
 		})),
-		h.Div(wrapRow, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "tip.title")),
-			h.Button(btnToggle, h.Type("button"), h.TestID("tip-none"), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return b.tipPct.Get(t) < 0 && b.tipOther.Get(t) == "" })),
-				h.Click(func() { b.tipPct.Set(-1); b.tipOther.Set("") }), tr(ctx, "tip.none")),
-			h.ForValues(presets, func(ctx context.Context, p int) h.Node {
-				return h.Button(btnToggle, h.Type("button"), h.TestID("tip-"+strconv.Itoa(p)), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return b.tipPct.Get(t) == p })),
-					h.Click(func() { b.tipPct.Set(p); b.tipOther.Set("") }), h.T(strconv.Itoa(p)+"%"))
-			})),
-		h.Div(field, h.Label(h.HtmlFor("tip-custom"), tr(ctx, "tip.custom")),
-			h.Input(input, h.ID("tip-custom"), h.Type("text"), h.TestID("tip-custom"), h.Attr("inputmode", "decimal"), h.Attr("autocomplete", "off"),
-				h.BindAttr("aria-invalid", boolStr(func(t *rx.Track) bool { _, k := b.tipAmount(t); return k != "" })),
-				h.BindValue(b.tipOther), h.On("input", func(h.Event) { b.tipPct.Set(-1) }))),
-		h.Div(fieldError, h.Role("alert"), h.Text(func(t *rx.Track) string {
-			if _, k := b.tipAmount(t); k != "" {
-				return i18n.BindT(ctx, k)(t)
-			}
-			return ""
-		})),
-		h.Div(rcRow, sx("font-weight: 700"), tr(ctx, "tip.amount"), h.Span(h.TestID("tip-amount"), h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { a, _ := b.tipAmount(t); return a })))))
+		kit.Segmented(ctx, kit.SegmentedOpts{Label: msg("tip.title"), Value: choice, Options: options, Wrap: true}),
+		kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "tip-custom", Attrs: testID("tip-custom")}, Label: msg("tip.custom"), Value: b.tipOther,
+			InputMode: "decimal", Autocomplete: "off", Error: tipProblem,
+			Invalid: func(t *rx.Track) bool { _, k := b.tipAmount(t); return k != "" },
+			OnInput: func(string) { b.tipPct.Set(-1) }}),
+		h.Div(rcRow, weight700, tr(ctx, "tip.amount"), h.Span(h.TestID("tip-amount"), h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { a, _ := b.tipAmount(t); return a })))))
 }
 
 func (b *billScreen) tenderBox(ctx context.Context) h.Node {
 	st := b.st
-	tab := func(id string) h.Node {
-		return h.Button(btnSegment, h.Type("button"), h.TestID("tender-"+id), h.Role("tab"), h.BindAttr("aria-selected", boolStr(func(t *rx.Track) bool { return b.tender.Get(t) == id })),
-			h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return b.tender.Get(t) == id })),
-			h.Click(func() { b.tender.Set(id) }), icon(id), tr(ctx, "tender."+id))
-	}
 	due := func(t *rx.Track) moneyAmount {
 		a, _ := b.appliedAmount(t)
 		tip, _ := b.tipAmount(t)
@@ -255,32 +272,34 @@ func (b *billScreen) tenderBox(ctx context.Context) h.Node {
 		}
 		return got - due(t)
 	}
+	appliedProblem := kit.Fn(func(t *rx.Track) string {
+		if _, k := b.appliedAmount(t); k != "" {
+			return i18n.BindT(ctx, k)(t)
+		}
+		return ""
+	})
 	return h.Div(panelBox, h.TestID("tender-box"),
 		h.Div(boxTitle, tr(ctx, "tender.title")),
-		h.Div(sx("display: flex; border: 1px solid var(--line-strong); border-radius: var(--r2); overflow: hidden"), h.Role("tablist"), tab("cash"), tab("card")),
-		h.Div(field, h.Label(h.HtmlFor("apply-amt"), tr(ctx, "pay.apply")),
-			h.Input(input, h.ID("apply-amt"), h.Type("text"), h.TestID("apply-amt"), h.Attr("inputmode", "decimal"), h.Attr("autocomplete", "off"),
-				h.BindAttr("placeholder", func(t *rx.Track) string { c, _ := b.check(t); return st.MoneyAt(t, c.Left()) }), h.BindValue(b.applied)),
-			h.Div(sx("font-size: 12.5px; color: var(--ink-3); font-weight: 500"), tr(ctx, "pay.apply_hint"))),
-		h.Div(fieldError, h.Role("alert"), h.Text(func(t *rx.Track) string {
-			if _, k := b.appliedAmount(t); k != "" {
-				return i18n.BindT(ctx, k)(t)
-			}
-			return ""
-		})),
+		kit.Segmented(ctx, kit.SegmentedOpts{Label: msg("tender.title"), Value: b.tender, Options: []kit.Option{
+			{Value: "cash", Label: msg("tender.cash"), Attrs: testID("tender-cash")},
+			{Value: "card", Label: msg("tender.card"), Attrs: testID("tender-card")}}}),
+		kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "apply-amt", Attrs: testID("apply-amt"), Description: msg("pay.apply_hint")}, Label: msg("pay.apply"), Value: b.applied,
+			InputMode: "decimal", Autocomplete: "off", Error: appliedProblem,
+			Placeholder: live(func(t *rx.Track) string { c, _ := b.check(t); return st.MoneyAt(t, c.Left()) }),
+			Invalid:     func(t *rx.Track) bool { _, k := b.appliedAmount(t); return k != "" }}),
 		h.Div(rcRow, h.Span(strong, tr(ctx, "pay.due")), h.Span(bigFigure, h.TestID("pay-due"), h.Text(st.MoneyFn(due)))),
-		h.IfElse(func(t *rx.Track) bool { return b.tender.Get(t) == "cash" }, func(ctx context.Context) h.Node {
+		h.IfElse(rx.Eq(b.tender.Get, "cash"), func(ctx context.Context) h.Node {
 			return h.Div(colFlex,
-				h.Div(field, h.Label(h.HtmlFor("tendered"), tr(ctx, "pay.tendered")),
-					h.Input(input, h.ID("tendered"), h.Type("text"), h.TestID("tendered"), h.Attr("inputmode", "decimal"), h.Attr("autocomplete", "off"), h.BindValue(b.tendered))),
+				kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "tendered", Attrs: testID("tendered")}, Label: msg("pay.tendered"), Value: b.tendered, InputMode: "decimal", Autocomplete: "off"}),
 				h.Div(wrapRow, h.ForValues(quick, func(ctx context.Context, v moneyAmount) h.Node {
-					return h.Button(btnSmall, h.Type("button"), h.TestID("cash-"+strconv.FormatInt(int64(v), 10)), h.Text(st.MoneyFn(func(*rx.Track) moneyAmount { return v })),
-						h.Click(func() {
+					return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("cash-" + strconv.FormatInt(int64(v), 10))},
+						Label: live(st.MoneyFn(func(*rx.Track) moneyAmount { return v })), Variant: kit.Secondary,
+						OnClick: func() {
 							cur := b.currency(rx.Untracked())
 							b.tendered.Set(strconv.FormatFloat(cur.Major(v), 'f', cur.Digits, 64))
-						}))
+						}})
 				})),
-				h.Div(rcRow, h.Span(strong, tr(ctx, "pay.change")), h.Span(bigFigure, sx("color: var(--ok)"), h.TestID("change-due"), h.Text(st.MoneyFn(change)))))
+				h.Div(rcRow, h.Span(strong, tr(ctx, "pay.change")), h.Span(bigFigure, okText, h.TestID("change-due"), h.Text(st.MoneyFn(change)))))
 		}, func(ctx context.Context) h.Node { return b.terminalPanel(ctx) }),
 		h.Div(fieldError, h.Role("alert"), h.TestID("pay-problem"), h.Text(func(t *rx.Track) string {
 			if k := b.problem(t); k != "" && b.tender.Get(t) == "cash" && b.tendered.Get(t) != "" {
@@ -288,14 +307,13 @@ func (b *billScreen) tenderBox(ctx context.Context) h.Node {
 			}
 			return ""
 		})),
-		h.Button(btnPrimary, sx("min-height: 56px; font-size: 17px"), h.Type("button"), h.TestID("pay"),
-			h.DisabledIf(func(t *rx.Track) bool { return b.problem(t) != "" || b.term.IsPending(t) }),
-			h.Click(b.pay), icon("check"), h.Text(func(t *rx.Track) string {
+		kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeLg, Disabled: func(t *rx.Track) bool { return b.problem(t) != "" || b.term.IsPending(t) }, Attrs: testID("pay")},
+			Label: live(func(t *rx.Track) string {
 				if b.tender.Get(t) == "card" {
 					return tt(ctx, t, "pay.charge", i18n.Str("amount", st.MoneyAt(t, due(t))))
 				}
 				return tt(ctx, t, "pay.take_cash", i18n.Str("amount", st.MoneyAt(t, due(t))))
-			})))
+			}), Variant: kit.Primary, Block: true, Leading: glyph("check"), OnClick: b.pay}))
 }
 
 // terminalPanel is the simulated card terminal. It is labelled as a simulation
@@ -312,21 +330,21 @@ func (b *billScreen) terminalPanel(ctx context.Context) h.Node {
 		}
 		return "idle"
 	}
-	box := func(kind string, sheet cssSheet, ic, key string) h.Node {
-		return h.If(func(t *rx.Track) bool { return state(t) == kind }, func(ctx context.Context) h.Node {
-			return h.Div(statusBox, sheet, h.TestID("term-"+kind), h.Role("status"), icon(ic), tr(ctx, key))
+	box := func(kind string, tone widgets.Tone, key string) h.Node {
+		return h.If(rx.Eq(state, kind), func(ctx context.Context) h.Node {
+			return widgets.Alert(ctx, widgets.AlertOpts{Common: kit.Common{Attrs: testID("term-" + kind)}, Tone: tone, Text: msg(key), Live: true})
 		})
 	}
+	outcomes := make([]kit.Option, 0, 4)
+	for _, o := range []string{"auto", "approve", "decline", "timeout"} {
+		outcomes = append(outcomes, kit.Option{Value: o, Label: msg("term.o_" + o)})
+	}
 	return h.Div(colFlex, h.TestID("terminal"),
-		h.Div(statusBox, h.Span(tag, tr(ctx, "term.sim")), tr(ctx, "term.label")),
-		box("wait", statusBox, "pulse", "term.waiting"),
-		box("declined", statusBad, "alert", "term.declined"),
-		box("timeout", statusBad, "clock", "term.timeout"),
-		h.Div(field, h.Label(h.HtmlFor("term-outcome"), tr(ctx, "term.outcome")),
-			h.Select(input, h.ID("term-outcome"), h.TestID("term-outcome"), h.BindSelect(b.outcome),
-				h.ForValues(func(*rx.Track) []string { return []string{"auto", "approve", "decline", "timeout"} }, func(ctx context.Context, o string) h.Node {
-					return h.Option(h.Value(o), tr(ctx, "term.o_"+o))
-				}))))
+		h.Div(rowFlex, widgets.Badge(ctx, widgets.BadgeOpts{Label: msg("term.sim"), Tone: widgets.ToneWarning}), h.Span(tr(ctx, "term.label"))),
+		box("wait", widgets.ToneInfo, "term.waiting"),
+		box("declined", widgets.ToneDanger, "term.declined"),
+		box("timeout", widgets.ToneDanger, "term.timeout"),
+		pickField(ctx, "term-outcome", msg("term.outcome"), b.outcome, outcomes))
 }
 
 // ---- after payment ----
@@ -335,8 +353,8 @@ func (b *billScreen) settled(ctx context.Context) h.Node {
 	st := b.st
 	return h.Div(payPanel, h.TestID("settled"),
 		h.Div(panelBox,
-			h.Div(statusBox, statusOK, icon("check"), h.Span(h.TestID("paid-banner"), tr(ctx, "pay.paid"))),
-			h.Div(colFlex, sx("gap: var(--s1)"), h.ForSlice(func(t *rx.Track) []pos.Payment { return b.order(t).Payments }, func(p pos.Payment) int { return p.ID },
+			widgets.Alert(ctx, widgets.AlertOpts{Common: kit.Common{Attrs: testID("paid-banner")}, Tone: widgets.ToneSuccess, Text: msg("pay.paid"), Live: true}),
+			h.Div(colFlex, gapS1, h.ForSlice(func(t *rx.Track) []pos.Payment { return b.order(t).Payments }, func(p pos.Payment) int { return p.ID },
 				func(a, c pos.Payment) bool { return a == c },
 				func(ctx context.Context, row rx.Read[pos.Payment], _ rx.Read[int]) h.Node {
 					p := row.Peek()
@@ -357,15 +375,15 @@ func (b *billScreen) settled(ctx context.Context) h.Node {
 						})))
 				})),
 			h.Div(wrapRow,
-				h.Button(btnPrimary, h.Type("button"), h.TestID("release"), icon("sparkles"), tr(ctx, "pay.release"), h.Click(func() {
+				button(ctx, "release", kit.Primary, msg("pay.release"), "sparkles", func() {
 					if st.Do(func(w *pos.World) error { return w.Release(b.table) }) {
 						router.Go(b.ctx, "/floor")
 					}
-				})),
-				h.Button(btnDanger, h.Type("button"), h.TestID("reopen"), h.DisabledIf(func(t *rx.Track) bool { return !st.Can(t, pos.Manager) }), icon("undo"), tr(ctx, "pay.reopen"),
-					h.Click(func() { b.reason.Set(""); b.reopenDlg.Show() }))),
+				}),
+				kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Disabled: func(t *rx.Track) bool { return !st.Can(t, pos.Manager) }, Attrs: testID("reopen")},
+					Label: msg("pay.reopen"), Variant: kit.Danger, Leading: glyph("undo"), OnClick: func() { b.reason.Set(""); b.reopenDlg.Show() }})),
 			h.If(func(t *rx.Track) bool { return !st.Can(t, pos.Manager) }, func(context.Context) h.Node {
-				return h.Div(sx("font-size: 12.5px; color: var(--ink-3)"), tr(ctx, "pay.reopen_manager"))
+				return h.Div(smallNote, tr(ctx, "pay.reopen_manager"))
 			})))
 }
 
@@ -378,10 +396,9 @@ func (b *billScreen) reopenDialog(ctx context.Context) h.Node {
 			st.Notify("pay.reopened", "")
 		}
 	}
-	return modal(ctx, b.reopenDlg, i18n.BindT(ctx, "pay.reopen"), false, func(ctx context.Context) h.Node {
-		return h.Div(colFlex, h.TestID("reopen-dialog"), h.P(muted, tr(ctx, "pay.reopen_help")), reasonSelect(ctx, b.reason, "reopen-reason"),
-			h.Div(dialogFoot,
-				h.Button(btnBase, h.Type("button"), h.Click(b.reopenDlg.Close), tr(ctx, "action.cancel")),
-				h.Button(btnDanger, h.Type("button"), h.TestID("reopen-confirm"), h.DisabledIf(func(t *rx.Track) bool { return b.reason.Get(t) == "" }), h.Click(confirm), tr(ctx, "pay.reopen"))))
-	})
+	return modal(ctx, b.reopenDlg, i18n.BindT(ctx, "pay.reopen"), false,
+		[]widgets.Action{cancelAction(b.reopenDlg), confirmAction("reopen-confirm", msg("pay.reopen"), kit.Danger, "", rx.Eq(b.reason.Get, ""), confirm)},
+		func(ctx context.Context) h.Node {
+			return h.Div(colFlex, h.TestID("reopen-dialog"), h.P(muted, tr(ctx, "pay.reopen_help")), reasonSelect(ctx, b.reason, "reopen-reason"))
+		})
 }

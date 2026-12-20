@@ -49,7 +49,7 @@ type DocumentSlots struct {
 	Head        h.Node // Merged head.* tags + <meta name="fw-build">
 	Styles      h.Node // Nonced <style data-fw-css nonce="..."> + css.ImportLayered
 	Preloads    h.Node // <link rel="preload" as="fetch" crossorigin> for app.<hash>.wasm
-	Body        h.Node // <div id="<rootID>" data-fw-root="<rootID>">...SSR shell...</div>
+	Body        h.Node // <div id="<rootID>" data-fw-root="<rootID>">...SSR shell...</div>, then any WithPortalSlots targets
 	BootScripts h.Node // <script id="__fw_boot"> + external wasm_exec + loader
 	Nonce       string // Per-request 128-bit CSP nonce (empty on CSR)
 }
@@ -172,6 +172,24 @@ func WithDocument(fn DocumentFunc) Option {
 			a.setDocFn(fn)
 		}
 	})
+}
+
+// WithPortalSlots declares portal targets, <div id="ID" data-fw-portal-slot="ID">,
+// that SSR appends to DocumentSlots.Body, as siblings after the app root and
+// before the boot scripts. DefaultDocument and any DocumentFunc that renders
+// slots.Body therefore get them. An h.Portal naming one of
+// the IDs mounts there, so an app does not have to replace the whole document
+// with WithDocument just to add a dialog or toast slot. Empty IDs are skipped.
+// On the client, an h.Portal whose target is missing from the document mounts
+// into document.body instead; it does not fail.
+func WithPortalSlots(ids ...string) Option {
+	kept := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			kept = append(kept, id)
+		}
+	}
+	return optionFunc(func(a *App) { a.portalSlots = kept })
 }
 
 // WithGlobalCSS attaches global CSS rules (Reset, RootVars, Theme, FontFace,

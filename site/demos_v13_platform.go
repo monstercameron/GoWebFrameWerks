@@ -13,7 +13,7 @@ import (
 )
 
 // -----------------------------------------------------------------------------
-// 1.3.0 studio, sheet 14: input modifiers, a sortable paginated table with one
+// Studio, sheet 14: input modifiers, a sortable paginated table with one
 // delegated listener, and locale-scoped ICU select and ordinals with RTL.
 // -----------------------------------------------------------------------------
 

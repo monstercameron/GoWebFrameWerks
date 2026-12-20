@@ -242,7 +242,7 @@ fw vet
 
 Third-party modules listed in the GoWebFrameWerks community component index use a structured JSON manifest (`components-index.json`) so tools, registries, and LLMs can discover verified packages deterministically.
 
-### Manifest Schema
+### Manifest Schema <!-- fw:history -->
 
 ```json
 {

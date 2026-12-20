@@ -3,10 +3,18 @@
 package restaurant
 
 import (
+	"runtime/debug"
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/devtools"
 )
+
+// init lets the heap grow to nine times what is live before a collection runs.
+// A Go wasm collection is one pause on the only thread: about 150 ms for a heap
+// of a few megabytes in Chromium, and the evening simulation allocates enough
+// to trigger one every second at x50, each a long task. The live heap stays
+// under 25 MB, so the extra room is small, and the pause comes about a tenth as often.
+func init() { debug.SetGCPercent(800) }
 
 // domNodes counts the elements in the document.
 func domNodes() int {
@@ -20,7 +28,11 @@ func ownerCount() int { return devtools.ActiveOwnerCount() }
 func setDocTheme(theme string) {
 	root := js.Global().Get("document").Get("documentElement")
 	root.Call("setAttribute", "data-theme", theme)
-	root.Get("style").Set("colorScheme", theme)
+	scheme := theme
+	if theme == "contrast" {
+		scheme = "dark"
+	}
+	root.Get("style").Set("colorScheme", scheme)
 }
 
 // printPage opens the browser print dialog.

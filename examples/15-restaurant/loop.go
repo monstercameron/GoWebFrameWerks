@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/web/graphics"
 )
 
 // baseRate is how many restaurant seconds pass per real second at 1x.
@@ -15,7 +16,17 @@ const tickEvery = 100 * time.Millisecond
 // Start runs the service loop for the life of the owner: it advances the
 // restaurant clock and, while the simulation runs, plays the guests and the
 // kitchen. It must be called on the client only.
+//
+// The shell calls Start every time it renders, which is every navigation, so
+// only the first call starts the loop: a second loop would run the same
+// evening twice as fast and double the work of every tick.
 func (s *Store) Start() {
+	if s.started {
+		return
+	}
+	s.started = true
+	raf := graphics.NewRAF()
+	raf.Subscribe(func(dt float64) bool { s.Perf.frame(dt); return true })
 	last := time.Now()
 	carry := 0.0
 	rx.Every(s.ctx, tickEvery, func() {
@@ -45,7 +56,9 @@ func (s *Store) Start() {
 		changed := s.sync()
 		s.Perf.rows += changed
 		s.Perf.events += s.W.Next.Order - before.Order + s.W.Next.Ticket - before.Ticket + s.W.Next.Payment - before.Payment
-		if changed > 0 && s.saveSoon != nil {
+		// A tick that touched nothing saves nothing, however many seconds passed.
+		if s.touched && s.saveSoon != nil {
+			s.touched = false
 			s.saveSoon()
 		}
 		s.Perf.TickMs.Set(int(time.Since(now).Microseconds() / 100))

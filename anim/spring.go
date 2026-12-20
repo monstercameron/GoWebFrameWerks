@@ -22,7 +22,10 @@ type SpringConfig struct {
 var (
 	// SpringDefault is a balanced spring suitable for general UI transitions.
 	SpringDefault = SpringConfig{Stiffness: 170, Damping: 26, Mass: 1, Precision: 0.01}
-	// SpringSnappy is a fast, responsive spring for micro-interactions.
+	// SpringSnappy is a fast, responsive spring for micro-interactions. It is
+	// under-damped (damping ratio about 0.81) and overshoots its target before
+	// settling, so do not drive numeric values shown to the user (counters,
+	// progress) with it; the value dips below and above the target on the way.
 	SpringSnappy = SpringConfig{Stiffness: 300, Damping: 28, Mass: 1, Precision: 0.01}
 	// SpringGentle is a slower, softer spring for large layout transitions.
 	SpringGentle = SpringConfig{Stiffness: 120, Damping: 20, Mass: 1, Precision: 0.01}

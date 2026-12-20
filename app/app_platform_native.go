@@ -20,6 +20,7 @@ type App struct {
 	rpcProv       RPCProvider
 	parallel      ParallelRunner
 	docFn         DocumentFunc
+	portalSlots   []string
 	globalCSS     []css.GlobalRule
 	onError       func(ctx context.Context, err error)
 	onMount       func(ctx context.Context)

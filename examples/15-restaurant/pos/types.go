@@ -325,6 +325,10 @@ type World struct {
 	Next     Counters
 	Rev      uint64
 
+	// Changes records what mutations touched since the last consumer reset.
+	// It is not persisted.
+	Changes Changes
+
 	// Menu is not persisted; set it after loading a snapshot.
 	Menu *menu.Catalog `json:"-"`
 }
@@ -334,6 +338,11 @@ type Counters struct{ Order, Ticket, Payment, Wait, Res, Record int }
 
 // Table returns the index of a table by ID, or -1.
 func (w *World) tableIdx(id int) int {
+	// Table IDs are their position plus one on every floor this app builds, so
+	// the common lookup is one comparison.
+	if i := id - 1; i >= 0 && i < len(w.Tables) && w.Tables[i].ID == id {
+		return i
+	}
 	for i := range w.Tables {
 		if w.Tables[i].ID == id {
 			return i
@@ -360,11 +369,12 @@ func (w *World) StaffByID(id string) Staff {
 	return Staff{ID: id, Name: id}
 }
 
-func (w *World) touchTable(i int)    { w.Tables[i].Rev++; w.Rev++ }
-func (w *World) touchOrder(o *Order) { o.Rev++; w.Rev++ }
-
 // IsCode reports whether err is a domain error with the given code.
 func IsCode(err error, code string) bool {
 	e, ok := err.(*Error)
 	return ok && e.Code == code
 }
+
+// TableIndex returns the position of the table with the given ID in
+// World.Tables, or -1.
+func (w *World) TableIndex(id int) int { return w.tableIdx(id) }

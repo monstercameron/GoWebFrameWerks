@@ -404,6 +404,8 @@ type Signal[T any] struct {
 }
 
 // New creates a new Signal for a comparable type using == equality.
+// Slices, maps, funcs and structs that contain them are not comparable; use
+// NewEqual with an explicit equality predicate for those types.
 func New[T comparable](initial T) *Signal[T] {
 	return &Signal[T]{
 		val: initial,

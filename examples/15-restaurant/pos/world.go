@@ -38,7 +38,7 @@ var floorPlan = []tableSpec{
 // an empty floor, the team, a few reservations and a short waitlist.
 func NewWorld(m *menu.Catalog) *World {
 	w := &World{Now: ServiceStart, Settings: DefaultSettings(), Menu: m,
-		Orders: map[int]*Order{}, SoldOut: map[string]bool{}}
+		Orders: map[int]*Order{}, SoldOut: map[string]bool{}, Changes: Changes{All: true}}
 	w.Staff = []Staff{
 		{"s1", "Alice", Server}, {"s2", "Ben", Server}, {"s3", "Carmen", Server},
 		{"b1", "Dev", Bartender}, {"m1", "Elena", Manager},
@@ -83,6 +83,7 @@ func (w *World) Clone() *World {
 	c.Closed = append([]Record(nil), w.Closed...)
 	c.Refunds = append([]Refund(nil), w.Refunds...)
 	c.Settings.TipPresets = append([]int(nil), w.Settings.TipPresets...)
+	c.Changes = Changes{All: true}
 	return &c
 }
 
@@ -147,6 +148,7 @@ func (w *World) closeReservation(id int) {
 		if w.Res[i].ID == id {
 			w.Res[i].Done = true
 			w.Res[i].Rev++
+			w.Changes.Res = true
 		}
 	}
 }
@@ -171,6 +173,7 @@ func (w *World) Move(from, to int) error {
 		if w.Tickets[k].Order == o.ID {
 			w.Tickets[k].Table, w.Tickets[k].TableName = t.ID, t.Name
 			w.Tickets[k].Rev++
+			w.touchTicket(&w.Tickets[k])
 		}
 	}
 	f.Status, f.Covers, f.Server, f.Guest, f.SeatedAt, f.Order = NeedsCleaning, 0, "", "", 0, 0
@@ -255,11 +258,14 @@ func (w *World) Release(tableID int) error {
 // dropOrder forgets an order and its kitchen tickets.
 func (w *World) dropOrder(id int) {
 	delete(w.Orders, id)
+	markSet(&w.Changes.Orders, id)
 	kept := w.Tickets[:0:0]
 	for _, t := range w.Tickets {
 		if t.Order != id {
 			kept = append(kept, t)
+			continue
 		}
+		markSet(&w.Changes.Tickets, t.ID)
 	}
 	w.Tickets = kept
 }
@@ -272,7 +278,7 @@ func (w *World) AddWait(name string, size, quote int) (WaitEntry, error) {
 	w.Next.Wait++
 	e := WaitEntry{ID: w.Next.Wait, Name: name, Size: size, Since: w.Now, Quote: quote, Rev: 1}
 	w.Wait = append(w.Wait, e)
-	w.Rev++
+	w.touchWait()
 	return e, nil
 }
 
@@ -287,7 +293,7 @@ func (w *World) SeatWait(waitID, tableID int, server string) (*Order, error) {
 			return nil, err
 		}
 		w.Wait = append(w.Wait[:k:k], w.Wait[k+1:]...)
-		w.Rev++
+		w.touchWait()
 		return o, nil
 	}
 	return nil, fail("no_party")
@@ -298,7 +304,7 @@ func (w *World) RemoveWait(waitID int) {
 	for k, e := range w.Wait {
 		if e.ID == waitID {
 			w.Wait = append(w.Wait[:k:k], w.Wait[k+1:]...)
-			w.Rev++
+			w.touchWait()
 			return
 		}
 	}
@@ -316,7 +322,7 @@ func (w *World) AddReservation(name string, size int, at int64, phone, note stri
 	r := Reservation{ID: w.Next.Res, Name: name, Size: size, At: at, Phone: phone, Note: note, Rev: 1}
 	w.Res = append(w.Res, r)
 	slices.SortStableFunc(w.Res, func(a, b Reservation) int { return cmp.Compare(a.At, b.At) })
-	w.Rev++
+	w.touchRes()
 	return r, nil
 }
 
@@ -334,6 +340,7 @@ func (w *World) HoldTable(resID, tableID int) error {
 		if w.Res[k].ID == resID {
 			w.Res[k].Table = tableID
 			w.Res[k].Rev++
+			w.Changes.Res = true
 		}
 	}
 	w.touchTable(i)
@@ -346,13 +353,14 @@ func (w *World) CancelReservation(resID int) {
 		if w.Res[k].ID == resID && !w.Res[k].Done {
 			w.Res[k].Done = true
 			w.Res[k].Rev++
+			w.Changes.Res = true
 			if i := w.tableIdx(w.Res[k].Table); i >= 0 && w.Tables[i].Reservation == resID {
 				w.Tables[i].Status, w.Tables[i].Reservation = Free, 0
 				w.touchTable(i)
 			}
 		}
 	}
-	w.Rev++
+	w.touchRes()
 }
 
 // SetSoldOut marks an item unavailable everywhere at once.

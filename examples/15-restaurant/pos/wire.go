@@ -19,29 +19,48 @@ func (w *World) Encode(out *wire.Writer) {
 	out.Int(wireVersion)
 	out.Int(w.Now)
 	encSettings(out, w.Settings)
-	out.Len(len(w.Staff))
-	for _, s := range w.Staff {
+	encStaff(out, w.Staff)
+	out.Len(len(w.Tables))
+	for _, t := range w.Tables {
+		encTable(out, t)
+	}
+	encWaitRes(out, w)
+	ids := slices.Sorted(maps.Keys(w.Orders))
+	out.Len(len(ids))
+	for _, id := range ids {
+		out.Int(int64(id))
+		encOrder(out, w.Orders[id])
+	}
+	out.Len(len(w.Tickets))
+	for _, t := range w.Tickets {
+		encTicket(out, t)
+	}
+	encSoldOut(out, w.SoldOut)
+	EncodeRecords(out, w.Closed)
+	encRefunds(out, w.Refunds)
+	encNext(out, w.Next)
+	out.Uint(w.Rev)
+}
+
+func encStaff(out *wire.Writer, staff []Staff) {
+	out.Len(len(staff))
+	for _, s := range staff {
 		out.Str(s.ID)
 		out.Str(s.Name)
 		out.Str(string(s.Role))
 	}
-	out.Len(len(w.Tables))
-	for _, t := range w.Tables {
-		out.Int(int64(t.ID))
-		out.Str(t.Name)
-		out.Str(string(t.Section))
-		out.Str(string(t.Shape))
-		for _, v := range []int{t.BaseSeats, t.Seats, t.X, t.Y, t.W, t.H, int(t.Status), t.Covers} {
-			out.Int(int64(v))
-		}
-		out.Str(t.Server)
-		out.Str(t.Guest)
-		out.Int(t.SeatedAt)
-		for _, v := range []int{t.Order, t.MergedInto, t.Reservation} {
-			out.Int(int64(v))
-		}
-		out.Uint(t.Rev)
+}
+
+func decStaff(in *wire.Reader) []Staff {
+	n := in.Len()
+	staff := alloc[Staff](n)
+	for i := 0; i < n; i++ {
+		staff = append(staff, Staff{ID: in.Str(), Name: in.Str(), Role: Role(in.Str())})
 	}
+	return staff
+}
+
+func encWaitRes(out *wire.Writer, w *World) {
 	out.Len(len(w.Wait))
 	for _, e := range w.Wait {
 		out.Int(int64(e.ID))
@@ -63,63 +82,10 @@ func (w *World) Encode(out *wire.Writer) {
 		out.Bool(r.Done)
 		out.Uint(r.Rev)
 	}
-	ids := slices.Sorted(maps.Keys(w.Orders))
-	out.Len(len(ids))
-	for _, id := range ids {
-		out.Int(int64(id))
-		encOrder(out, w.Orders[id])
-	}
-	out.Len(len(w.Tickets))
-	for _, t := range w.Tickets {
-		encTicket(out, t)
-	}
-	sold := slices.Sorted(maps.Keys(w.SoldOut))
-	out.Len(len(sold))
-	for _, k := range sold {
-		out.Str(k)
-		out.Bool(w.SoldOut[k])
-	}
-	out.Len(len(w.Closed))
-	for _, r := range w.Closed {
-		encRecord(out, r)
-	}
-	out.Len(len(w.Refunds))
-	for _, r := range w.Refunds {
-		encRecord(out, r.Record)
-		out.Str(r.Reason)
-		out.Int(r.At)
-	}
-	for _, v := range []int{w.Next.Order, w.Next.Ticket, w.Next.Payment, w.Next.Wait, w.Next.Res, w.Next.Record} {
-		out.Int(int64(v))
-	}
-	out.Uint(w.Rev)
 }
 
-// Decode reads a world written by Encode. The caller sets Menu afterwards.
-func Decode(in *wire.Reader) (*World, error) {
-	if in.Int() != wireVersion {
-		return nil, wire.ErrCorrupt
-	}
-	w := &World{Orders: map[int]*Order{}, SoldOut: map[string]bool{}}
-	w.Now = in.Int()
-	w.Settings = decSettings(in)
+func decWaitRes(in *wire.Reader, w *World) {
 	n := in.Len()
-	w.Staff = alloc[Staff](n)
-	for i := 0; i < n; i++ {
-		w.Staff = append(w.Staff, Staff{ID: in.Str(), Name: in.Str(), Role: Role(in.Str())})
-	}
-	n = in.Len()
-	w.Tables = alloc[Table](n)
-	for i := 0; i < n; i++ {
-		var t Table
-		t.ID, t.Name, t.Section, t.Shape = int(in.Int()), in.Str(), Section(in.Str()), Shape(in.Str())
-		t.BaseSeats, t.Seats, t.X, t.Y, t.W, t.H = int(in.Int()), int(in.Int()), int(in.Int()), int(in.Int()), int(in.Int()), int(in.Int())
-		t.Status, t.Covers = Status(in.Int()), int(in.Int())
-		t.Server, t.Guest, t.SeatedAt = in.Str(), in.Str(), in.Int()
-		t.Order, t.MergedInto, t.Reservation, t.Rev = int(in.Int()), int(in.Int()), int(in.Int()), in.Uint()
-		w.Tables = append(w.Tables, t)
-	}
-	n = in.Len()
 	w.Wait = alloc[WaitEntry](n)
 	for i := 0; i < n; i++ {
 		w.Wait = append(w.Wait, WaitEntry{ID: int(in.Int()), Name: in.Str(), Size: int(in.Int()), Since: in.Int(), Quote: int(in.Int()), Rev: in.Uint()})
@@ -129,6 +95,88 @@ func Decode(in *wire.Reader) (*World, error) {
 	for i := 0; i < n; i++ {
 		w.Res = append(w.Res, Reservation{ID: int(in.Int()), Name: in.Str(), Size: int(in.Int()), At: in.Int(), Phone: in.Str(), Note: in.Str(), Table: int(in.Int()), Done: in.Bool(), Rev: in.Uint()})
 	}
+}
+
+func encSoldOut(out *wire.Writer, m map[string]bool) {
+	sold := slices.Sorted(maps.Keys(m))
+	out.Len(len(sold))
+	for _, k := range sold {
+		out.Str(k)
+		out.Bool(m[k])
+	}
+}
+
+func decSoldOut(in *wire.Reader) map[string]bool {
+	m := map[string]bool{}
+	n := in.Len()
+	for i := 0; i < n; i++ {
+		k := in.Str()
+		m[k] = in.Bool()
+	}
+	return m
+}
+
+func encRefunds(out *wire.Writer, refunds []Refund) {
+	out.Len(len(refunds))
+	for _, r := range refunds {
+		encRecord(out, r.Record)
+		out.Str(r.Reason)
+		out.Int(r.At)
+	}
+}
+
+func decRefunds(in *wire.Reader) []Refund {
+	n := in.Len()
+	refunds := alloc[Refund](n)
+	for i := 0; i < n; i++ {
+		refunds = append(refunds, Refund{Record: decRecord(in), Reason: in.Str(), At: in.Int()})
+	}
+	return refunds
+}
+
+func encNext(out *wire.Writer, c Counters) {
+	for _, v := range [...]int{c.Order, c.Ticket, c.Payment, c.Wait, c.Res, c.Record} {
+		out.Int(int64(v))
+	}
+}
+
+func decNext(in *wire.Reader) Counters {
+	return Counters{Order: int(in.Int()), Ticket: int(in.Int()), Payment: int(in.Int()), Wait: int(in.Int()), Res: int(in.Int()), Record: int(in.Int())}
+}
+
+// EncodeRecords writes closed-bill records.
+func EncodeRecords(out *wire.Writer, recs []Record) {
+	out.Len(len(recs))
+	for _, r := range recs {
+		encRecord(out, r)
+	}
+}
+
+// DecodeRecords reads records written by EncodeRecords.
+func DecodeRecords(in *wire.Reader) []Record {
+	n := in.Len()
+	recs := alloc[Record](n)
+	for i := 0; i < n; i++ {
+		recs = append(recs, decRecord(in))
+	}
+	return recs
+}
+
+// Decode reads a world written by Encode. The caller sets Menu afterwards.
+func Decode(in *wire.Reader) (*World, error) {
+	if in.Int() != wireVersion {
+		return nil, wire.ErrCorrupt
+	}
+	w := &World{Orders: map[int]*Order{}, SoldOut: map[string]bool{}, Changes: Changes{All: true}}
+	w.Now = in.Int()
+	w.Settings = decSettings(in)
+	w.Staff = decStaff(in)
+	n := in.Len()
+	w.Tables = alloc[Table](n)
+	for i := 0; i < n; i++ {
+		w.Tables = append(w.Tables, decTable(in))
+	}
+	decWaitRes(in, w)
 	n = in.Len()
 	for i := 0; i < n; i++ {
 		id := int(in.Int())
@@ -139,24 +187,39 @@ func Decode(in *wire.Reader) (*World, error) {
 	for i := 0; i < n; i++ {
 		w.Tickets = append(w.Tickets, decTicket(in))
 	}
-	n = in.Len()
-	for i := 0; i < n; i++ {
-		k := in.Str()
-		w.SoldOut[k] = in.Bool()
-	}
-	n = in.Len()
-	w.Closed = alloc[Record](n)
-	for i := 0; i < n; i++ {
-		w.Closed = append(w.Closed, decRecord(in))
-	}
-	n = in.Len()
-	w.Refunds = alloc[Refund](n)
-	for i := 0; i < n; i++ {
-		w.Refunds = append(w.Refunds, Refund{Record: decRecord(in), Reason: in.Str(), At: in.Int()})
-	}
-	w.Next = Counters{Order: int(in.Int()), Ticket: int(in.Int()), Payment: int(in.Int()), Wait: int(in.Int()), Res: int(in.Int()), Record: int(in.Int())}
+	w.SoldOut = decSoldOut(in)
+	w.Closed = DecodeRecords(in)
+	w.Refunds = decRefunds(in)
+	w.Next = decNext(in)
 	w.Rev = in.Uint()
 	return w, in.Err()
+}
+
+func encTable(out *wire.Writer, t Table) {
+	out.Int(int64(t.ID))
+	out.Str(t.Name)
+	out.Str(string(t.Section))
+	out.Str(string(t.Shape))
+	for _, v := range [...]int{t.BaseSeats, t.Seats, t.X, t.Y, t.W, t.H, int(t.Status), t.Covers} {
+		out.Int(int64(v))
+	}
+	out.Str(t.Server)
+	out.Str(t.Guest)
+	out.Int(t.SeatedAt)
+	for _, v := range [...]int{t.Order, t.MergedInto, t.Reservation} {
+		out.Int(int64(v))
+	}
+	out.Uint(t.Rev)
+}
+
+func decTable(in *wire.Reader) Table {
+	var t Table
+	t.ID, t.Name, t.Section, t.Shape = int(in.Int()), in.Str(), Section(in.Str()), Shape(in.Str())
+	t.BaseSeats, t.Seats, t.X, t.Y, t.W, t.H = int(in.Int()), int(in.Int()), int(in.Int()), int(in.Int()), int(in.Int()), int(in.Int())
+	t.Status, t.Covers = Status(in.Int()), int(in.Int())
+	t.Server, t.Guest, t.SeatedAt = in.Str(), in.Str(), in.Int()
+	t.Order, t.MergedInto, t.Reservation, t.Rev = int(in.Int()), int(in.Int()), int(in.Int()), in.Uint()
+	return t
 }
 
 func encSettings(out *wire.Writer, s Settings) {

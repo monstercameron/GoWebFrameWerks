@@ -48,6 +48,13 @@ type jsGlobals struct {
 	querySelector   js.Value
 
 	canUseTemplateHTML bool
+
+	// ttPolicy and ttHTMLSetter cache this runtime's Trusted Types state: the
+	// shared "fw" policy and the native innerHTML setter. They live on the
+	// runtime, not in package variables, so runtimes on one page never reuse
+	// each other's resolved setter.
+	ttPolicy     js.Value
+	ttHTMLSetter js.Value
 }
 
 func newJSGlobals() *jsGlobals {
@@ -67,7 +74,7 @@ func newJSGlobals() *jsGlobals {
 	if !jsNil(doc) {
 		jg.createDocFrag = bindDocMethod(doc, "createDocumentFragment")
 		jg.querySelector = bindDocMethod(doc, "querySelector")
-		jg.canUseTemplateHTML = probeTemplateHTML(doc)
+		jg.canUseTemplateHTML = probeTemplateHTML(jg, doc)
 	}
 	return jg
 }
@@ -80,7 +87,7 @@ func bindDocMethod(doc js.Value, name string) js.Value {
 	return js.Undefined()
 }
 
-func probeTemplateHTML(doc js.Value) bool {
+func probeTemplateHTML(jg *jsGlobals, doc js.Value) bool {
 	tpl := doc.Call("createElement", "template")
 	if jsNil(tpl) {
 		return false
@@ -92,7 +99,7 @@ func probeTemplateHTML(doc js.Value) bool {
 				ok = false
 			}
 		}()
-		setTemplateHTML(tpl, "<span></span>")
+		setTemplateHTML(jg, tpl, "<span></span>")
 		content := tpl.Get("content")
 		if !jsNil(content) {
 			first := content.Get("firstChild")
@@ -316,6 +323,9 @@ type headManager struct {
 	template string
 	// baseTitle is the shell's document title; a page without one gets it back.
 	baseTitle string
+	// titled records that applyTitle wrote document.title, so restoring the base
+	// is needed. A title bound to "" after a value must be restored too.
+	titled bool
 }
 
 func newHeadManager(jg *jsGlobals) *headManager {
@@ -335,9 +345,7 @@ func (hm *headManager) reset() {
 	if hm == nil {
 		return
 	}
-	if hm.title != "" && hm.js != nil && !jsNil(hm.js.doc) {
-		hm.js.doc.Set("title", hm.baseTitle)
-	}
+	hm.restoreBaseTitle()
 	hm.title = ""
 	hm.template = ""
 	if hm.js == nil || jsNil(hm.js.doc) {
@@ -360,7 +368,11 @@ func (hm *headManager) reset() {
 }
 
 func (hm *headManager) applyTitle() {
-	if jsNil(hm.js.doc) || hm.title == "" {
+	if jsNil(hm.js.doc) {
+		return
+	}
+	if hm.title == "" {
+		hm.restoreBaseTitle()
 		return
 	}
 	resolved := hm.title
@@ -368,6 +380,18 @@ func (hm *headManager) applyTitle() {
 		resolved = strings.ReplaceAll(hm.template, "%s", hm.title)
 	}
 	hm.js.doc.Set("title", resolved)
+	hm.titled = true
+}
+
+// restoreBaseTitle puts back the shell title once the manager has written one.
+// It does nothing before the first write, so a document without a title is not
+// given an empty <title> element.
+func (hm *headManager) restoreBaseTitle() {
+	if !hm.titled || hm.js == nil || jsNil(hm.js.doc) {
+		return
+	}
+	hm.js.doc.Set("title", hm.baseTitle)
+	hm.titled = false
 }
 
 func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {

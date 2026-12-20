@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/parallel"
 	"github.com/monstercameron/GoWebFrameWerks/router"
@@ -45,7 +43,7 @@ func demo(num, id, title, short, summary, apis, src string, fn func(context.Cont
 }
 
 // demoCatalog lists every live example in graduated order. 01–11 port the
-// examples/ directory; 12–14 are the 1.3.0 feature studio.
+// examples/ directory; 12–14 are the feature studio.
 var demoCatalog = []demoMeta{
 	demo("01", "01-counter", "Reactive counter", "Counter",
 		"A signal, two memos, a spring-driven meter and a milestone pill that enters and leaves with Presence.",
@@ -72,8 +70,8 @@ var demoCatalog = []demoMeta{
 		"State that survives reloads, an offline write queue and a 409 version conflict you can resolve.",
 		"storage.LocalSignal anim.ForFLIP OnConflict", "", renderDemo08Offline),
 	demo("09", "09-enterprise-1k-grid", "1,000-row order book", "1,000-row grid",
-		"A live order book updating single cells, an isolated error boundary and a portal inspector.",
-		"rx.KeyedList h.ErrorBoundary h.Portal", "", renderDemo09Grid),
+		"A live order book of 1,000 rows with only the visible ones in the DOM, updating single cells, with an isolated error boundary and a portal inspector.",
+		"rx.KeyedList virtual.List h.ErrorBoundary h.Portal", "", renderDemo09Grid),
 	demo("10", "10-parallel-workers", "Parallel compute on Web Workers", "Web Workers",
 		"The same Go binary fans SHA-256 and prime sieves out across workers and compares one worker against N.",
 		"parallel.Map parallel.Bytes parallel.Pool", "", renderDemo10Parallel),
@@ -116,7 +114,7 @@ func newSiteAppWithPool(pool *parallel.Pool) *app.App {
 		}
 	}
 	mux.NotFound(withPool(func(ctx context.Context, rc *router.Context) h.Node {
-		return siteLayout(ctx, rc, notFoundPage(rc))
+		return siteLayout(ctx, rc, notFoundPage(ctx))
 	}))
 	mux.Layout(siteLayout, func(r *router.Mux) {
 		r.HandleIndex(withPool(homePage))
@@ -129,7 +127,7 @@ func newSiteAppWithPool(pool *parallel.Pool) *app.App {
 	opts := []app.Option{
 		app.WithBuildHash("v" + siteVersion + "-site"),
 		app.WithI18n(i18n.Config{DefaultLocale: "en", Supported: []string{"en", "es", "de", "ar", "ru", "he"}, Bundle: siteI18nBundle}),
-		app.WithGlobalCSS(siteThemeGlobals()...),
+		app.WithGlobalCSS(siteGlobals()...),
 	}
 	if pool != nil {
 		opts = append(opts, app.WithParallel(pool))
@@ -155,23 +153,6 @@ func siteTheme(ctx context.Context) (*storage.StoredSignal[string], rx.Getter[st
 }
 
 // ---- small builders -------------------------------------------------------
-
-// siteLink renders a hash-mode link that navigates through the router.
-func siteLink(rc *router.Context, path string, items ...h.Item) h.Node {
-	return h.A(append([]h.Item{h.Href("#" + path), h.On("click", func(ev h.Event) {
-		if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
-			return
-		}
-		ev.PreventDefault()
-		if rc != nil {
-			rc.Navigate(path)
-		}
-	})}, items...)...)
-}
-
-func extLink(href, label string) h.Node {
-	return h.A(textLinkStyle, h.Href(href), h.Target("_blank"), h.Rel("noopener noreferrer"), h.T(label))
-}
 
 // el is a one-call element builder for text-only nodes.
 func el(tag string, cls css.Sheet, text string) h.Node { return h.Elem(tag, cls, h.T(text)) }
@@ -202,148 +183,4 @@ func svgDraw(lines string) []h.Item {
 		}
 	}
 	return out
-}
-
-// scaleLink links to the standalone Scaling Workbench binary. It prefetches
-// ./scale/scale.wasm on hover or focus and hands the origin and theme over.
-func scaleLink(ctx context.Context, rc *router.Context, cls css.Sheet, label string) h.Node {
-	_, theme := siteTheme(ctx)
-	record := func(h.Event) {
-		origin := "/"
-		if rc != nil {
-			if p := rc.Path(rx.Untracked()); p != "" {
-				origin = p
-			}
-		}
-		_ = router.WriteHandoff(ctx, scaleHandoffKey, map[string]string{"origin": origin, "theme": theme(rx.Untracked())})
-	}
-	prepare := func(e h.Event) {
-		_ = router.PrefetchBinary(scaleWasmURL)
-		record(e)
-	}
-	return h.A(cls, h.Href(scaleURL), h.On("mouseenter", prepare), h.On("focus", prepare), h.On("click", record), h.T(label))
-}
-
-const markSVG = `circle cx=16 cy=16 r=14 fill=none stroke=currentColor stroke-width=2
-line x1=16 y1=16 x2=23 y2=7 stroke=var(--fw-red) stroke-width=2.5 stroke-linecap=round
-circle cx=16 cy=16 r=2.5 fill=currentColor`
-
-var (
-	headerStyle      = sx("position: sticky; top: 0; z-index: 40; background: var(--fw-bg); border-bottom: 1px solid var(--fw-border)")
-	headerInnerStyle = sx("display: flex; flex-wrap: wrap; align-items: center; column-gap: 1.5rem; min-height: 60px", narrow("padding-top: 0.6rem"))
-	brandLinkStyle   = sx("display: inline-flex; align-items: center; gap: 0.6rem; color: var(--fw-fg); text-decoration: none; font-family: var(--fw-font-display); font-weight: 600; font-size: 1.3125rem; border-radius: 3px", focusRing)
-	versionTagStyle  = sx("font-family: var(--fw-font-display); font-size: 0.9375rem; font-weight: 500; color: var(--fw-muted)")
-	skipLinkStyle    = sx("position: absolute; left: 1rem; top: -80px; z-index: 70", btnPrimaryStyle, css.Focus(css.Top(css.Rem(0.75))))
-	titleBlockStyle  = css.Style(css.DisplayGrid(), css.GridColsTracks(css.RepeatAutoFit(css.PxTrack(150), css.Fr(1))),
-		sx("gap: 1px; background: var(--fw-border); border: 1px solid var(--fw-fg); margin-block: 2.5rem"))
-	titleCellStyle  = sx("background: var(--fw-bg); padding: 0.6rem 0.75rem; display: flex; flex-direction: column; gap: 0.15rem")
-	titleWideStyle  = css.Media("(min-width: 1100px)", decl("grid-column: span 2")...)
-	titleLabelStyle = sx("font-size: 0.75rem; color: var(--fw-muted)")
-	titleValueStyle = sx("font-size: 1.0625rem; font-weight: 500", tNum)
-	mainStyle       = sx("flex: 1; padding-block: clamp(1.5rem, 4vw, 3rem); outline: none")
-)
-
-var navItems = [][2]string{{"/", "Overview"}, {"/demos", "Demos"}, {"/studio", "Studio"}, {"/benchmarks", "Benchmarks"}, {"/architecture", "Architecture"}}
-
-func siteLayout(ctx context.Context, rc *router.Context, outlet h.Node) h.Node {
-	stored, theme := siteTheme(ctx)
-	rx.Effect(ctx, func(_ context.Context, t *rx.Track) { syncDocumentTheme(theme(t)) })
-	isDark := func(t *rx.Track) bool { return theme(t) == "dark" }
-	var mainRef h.ElRef
-
-	navNodes := func() h.Node {
-		out := make([]h.Item, 0, len(navItems))
-		for _, n := range navItems {
-			active := router.Active(ctx, n[0], n[0] == "/")
-			out = append(out, siteLink(rc, n[0], navLinkStyle, h.BindAttr("aria-current", func(t *rx.Track) string {
-				if active(t) {
-					return "page"
-				}
-				return ""
-			}), h.T(n[1])))
-		}
-		return h.Fragment(out...)
-	}
-	themeBtn := func() h.Node {
-		return h.Button(iconBtnStyle, themeSlotStyle, h.Type("button"), h.TestID("site-theme-toggle"),
-			h.BindAttr("aria-label", func(t *rx.Track) string {
-				if isDark(t) {
-					return "Switch to the light theme"
-				}
-				return "Switch to the dark theme"
-			}),
-			h.Click(func() {
-				if isDark(rx.Untracked()) {
-					stored.Set("light")
-				} else {
-					stored.Set("dark")
-				}
-			}),
-			sv("svg", "viewBox=0,0,16,16 width=14 height=14 aria-hidden=true",
-				sv("circle", "cx=8 cy=8 r=6.5 fill=none stroke=currentColor stroke-width=1.5"),
-				sv("path", "d=M8,1.5a6.5,6.5,0,0,1,0,13z fill=currentColor")),
-			h.Text(func(t *rx.Track) string {
-				if isDark(t) {
-					return "Light"
-				}
-				return "Dark"
-			}),
-		)
-	}
-	cell := func(label string, value h.Node) h.Node {
-		return h.Div(titleCellStyle, el("span", titleLabelStyle, label), h.Span(titleValueStyle, value))
-	}
-
-	return h.Div(
-		shellWrapStyle,
-		h.BindAttr("data-theme", theme),
-		head.TitleTemplate("%s – GoWebFrameWerks"),
-		h.Button(skipLinkStyle, h.Type("button"), h.Click(func() { mainRef.Focus() }), h.T("Skip to content")),
-		h.Header(headerStyle,
-			h.Div(pageColumn, headerInnerStyle,
-				siteLink(rc, "/", brandLinkStyle, h.Aria("label", "GoWebFrameWerks home"),
-					sv("svg", "viewBox=0,0,32,32 width=28 height=28 aria-hidden=true", svgDraw(markSVG)...),
-					h.T("GoWebFrameWerks"), el("span", versionTagStyle, siteVersion)),
-				h.Nav(navLinksStyle, h.Aria("label", "Primary"), navNodes()),
-				themeBtn(),
-			),
-		),
-		h.Main(mainStyle, h.ID("main"), h.TabIndex(-1), h.Ref(&mainRef), h.Div(pageColumn, outlet)),
-		h.Footer(h.Div(pageColumn,
-			h.Div(titleBlockStyle, h.Aria("label", "Title block"),
-				cell("Project", h.T("GoWebFrameWerks")),
-				cell("Revision", h.T(siteVersion)),
-				cell("Licence", h.T("MIT")),
-				cell("External Go dependencies", h.T("0")),
-				cell("Last navigation", h.Text(func(t *rx.Track) string {
-					if nt := rc.NavTiming(t); nt.TotalMs > 0 {
-						return strconv.FormatFloat(nt.TotalMs, 'f', 1, 64) + " ms"
-					}
-					return "Not measured yet"
-				})),
-				h.Div(titleCellStyle, css.Style(titleWideStyle), el("span", titleLabelStyle, "Read more"), h.Span(titleValueStyle, linkRowStyle,
-					extLink(docsURL, "Docs"), extLink(repoURL, "GitHub"), extLink("./restaurant/", "Restaurant app"), scaleLink(ctx, rc, textLinkStyle, "Scaling Workbench"))),
-			),
-		)),
-	)
-}
-
-// specSection lays out one spec-sheet row: title and note in the margin
-// column, content in the body column.
-func specSection(title, note string, body ...h.Item) h.Node {
-	return h.Section(specSectionStyle,
-		h.Div(el("h2", specTitleStyle, title), el("p", specNoteStyle, note)),
-		h.Div(append([]h.Item{colStackStyle, css.Style(css.MinWidth(css.Zero))}, body...)...),
-	)
-}
-
-func notFoundPage(rc *router.Context) h.Node {
-	return h.Div(colStackStyle,
-		head.Title("Page not found"),
-		el("h1", pageTitleStyle, "There's no page at this address"),
-		el("p", leadStyle, "The link may come from an older version of the site. Start from the overview or open the demos."),
-		h.Div(rowWrapStyle,
-			siteLink(rc, "/", btnPrimaryStyle, h.T("Go to the overview")),
-			siteLink(rc, "/demos", btnSecondaryStyle, h.T("Open the demos"))),
-	)
 }

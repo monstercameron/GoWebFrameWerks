@@ -125,13 +125,12 @@ func TestBugfixAppDOMTrustedTypesPolicyShared(t *testing.T) {
 	}))
 	win.Set("trustedTypes", tt)
 	t.Cleanup(func() {
-		fwTTPolicy = js.Undefined()
 		win.Set("trustedTypes", js.Undefined())
 		win.Set(fwTTSlot, js.Undefined())
 	})
 
-	fwTTPolicy = js.Undefined()
-	if got := fwTrustedHTMLPolicy(); !got.Equal(policy) {
+	jg := &jsGlobals{}
+	if got := fwTrustedHTMLPolicy(jg); !got.Equal(policy) {
 		t.Fatalf("first policy got %v, want created policy", got)
 	}
 	if !win.Get(fwTTSlot).Equal(policy) {
@@ -142,8 +141,8 @@ func TestBugfixAppDOMTrustedTypesPolicyShared(t *testing.T) {
 	}
 	// A second creator (no Go-side cache, e.g. after a runtime restart) must
 	// reuse the slot instead of calling createPolicy("fw") again.
-	fwTTPolicy = js.Undefined()
-	if got := fwTrustedHTMLPolicy(); !got.Equal(policy) {
+	jg.ttPolicy = js.Undefined()
+	if got := fwTrustedHTMLPolicy(jg); !got.Equal(policy) {
 		t.Fatalf("second policy got %v, want shared policy", got)
 	}
 	if creates != 1 {
@@ -153,8 +152,8 @@ func TestBugfixAppDOMTrustedTypesPolicyShared(t *testing.T) {
 	// A slot populated by a script creator (AutoBridge, Boost, loader) wins.
 	other := g.Get("Object").New()
 	win.Set(fwTTSlot, other)
-	fwTTPolicy = js.Undefined()
-	if got := fwTrustedHTMLPolicy(); !got.Equal(other) || creates != 1 {
+	jg.ttPolicy = js.Undefined()
+	if got := fwTrustedHTMLPolicy(jg); !got.Equal(other) || creates != 1 {
 		t.Fatalf("pre-populated slot not reused (creates=%d)", creates)
 	}
 }

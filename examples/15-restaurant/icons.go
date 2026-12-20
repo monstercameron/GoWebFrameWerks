@@ -60,7 +60,7 @@ var iconPaths = map[string]string{
 func icon(name string, extra ...h.Item) h.Node {
 	items := []h.Item{h.ViewBox("0 0 24 24"), h.Fill("none"), h.Stroke("currentColor"), h.StrokeWidth("2"),
 		h.Attr("stroke-linecap", "round"), h.Attr("stroke-linejoin", "round"), h.Aria("hidden", "true"),
-		sx("width: 20px; height: 20px; flex: none; display: block"), h.Path(h.D(iconPaths[name]))}
+		iconBase, h.Path(h.D(iconPaths[name]))}
 	return h.Svg(append(items, extra...)...)
 }
 

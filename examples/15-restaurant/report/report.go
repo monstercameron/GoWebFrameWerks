@@ -151,14 +151,36 @@ func Apply(recs []pos.Record, q Query) []pos.Record {
 		}
 		out = append(out, r)
 	}
-	slices.SortStableFunc(out, func(a, b pos.Record) int {
-		c := compare(a, b, q.Sort)
-		if q.Desc {
-			return -c
-		}
-		return c
-	})
+	slices.SortStableFunc(out, q.order)
 	return out
+}
+
+// order compares two records the way the query sorts them.
+func (q Query) order(a, b pos.Record) int {
+	c := compare(a, b, q.Sort)
+	if q.Desc {
+		return -c
+	}
+	return c
+}
+
+// Merge joins two lists that Apply already ordered by q into one ordered list, in time linear in
+// their length. Records that compare equal keep a before b, so merging Apply(x, q) with
+// Apply(y, q) gives the same list as Apply(append(x, y...), q). Merge does not filter.
+func Merge(a, b []pos.Record, q Query) []pos.Record {
+	out := make([]pos.Record, 0, len(a)+len(b))
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if q.order(b[j], a[i]) < 0 {
+			out = append(out, b[j])
+			j++
+			continue
+		}
+		out = append(out, a[i])
+		i++
+	}
+	out = append(out, a[i:]...)
+	return append(out, b[j:]...)
 }
 
 func abs(n int) int {

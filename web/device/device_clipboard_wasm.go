@@ -4,8 +4,8 @@ package device
 
 import (
 	"context"
-
 	"strings"
+	"sync"
 
 	"syscall/js"
 
@@ -42,6 +42,94 @@ func ClipboardWriteText(ctx context.Context, text string) error {
 	}
 	_, err = awaitPromise(ctx, p)
 	return err
+}
+
+// ClipboardWriteTextAsync starts navigator.clipboard.writeText synchronously,
+// so a trusted user-activation handler can call it. It does not wait for the
+// promise, and it may run inside event dispatch, where ClipboardWriteText
+// refuses to run.
+//
+// done is called exactly once. It runs before this function returns when the
+// write cannot start (no clipboard, unsupported, a synchronous throw, or ctx
+// already done). Otherwise it runs later, when the promise settles or ctx is
+// done first. A denied permission reports ErrPermissionDenied. Cancelling ctx
+// only stops the wait; the browser write may still complete. done may be nil.
+func ClipboardWriteTextAsync(ctx context.Context, text string, done func(error)) {
+	if done == nil {
+		done = func(error) {}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		done(err)
+		return
+	}
+	nav, err := navigatorGlobalSafe()
+	if err != nil {
+		done(err)
+		return
+	}
+	cb, err := safeGetJS(nav, "clipboard")
+	if err != nil {
+		done(err)
+		return
+	}
+	if cb.IsUndefined() || cb.IsNull() {
+		done(ErrUnavailable)
+		return
+	}
+	p, err := safeCallDeviceJS(cb, "writeText", text)
+	if err != nil {
+		done(err)
+		return
+	}
+	if p.IsUndefined() || p.IsNull() || !hasJSFunction(p, "then") {
+		done(ErrUnavailable)
+		return
+	}
+	awaitClipboardPromise(ctx, p, done)
+}
+
+// awaitClipboardPromise calls done once with the outcome of p, or with ctx's
+// error if ctx ends first. The JS callbacks are released only after p settles,
+// so a cancelled wait does not free a callback the browser can still call.
+// The goroutine lives until p settles, the same bound awaitPromise has.
+func awaitClipboardPromise(ctx context.Context, p js.Value, done func(error)) {
+	ch := make(chan promiseResult, 1)
+	var sendOnce sync.Once
+	send := func(res promiseResult) {
+		sendOnce.Do(func() { ch <- res })
+	}
+	thenFn := js.FuncOf(func(js.Value, []js.Value) any {
+		send(promiseResult{})
+		return nil
+	})
+	catchFn := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		var reason js.Value
+		if len(args) > 0 {
+			reason = args[0]
+		}
+		send(promiseResult{err: jsValueError(reason)})
+		return nil
+	})
+	if _, err := safeCallDeviceJS(p, "then", thenFn, catchFn); err != nil {
+		thenFn.Release()
+		catchFn.Release()
+		done(err)
+		return
+	}
+	go func() {
+		select {
+		case res := <-ch:
+			done(res.err)
+		case <-ctx.Done():
+			done(ctx.Err())
+			<-ch
+		}
+		thenFn.Release()
+		catchFn.Release()
+	}()
 }
 
 // ClipboardReadText reads text from the browser clipboard via navigator.clipboard.readText.

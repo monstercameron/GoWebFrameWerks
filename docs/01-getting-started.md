@@ -1,6 +1,6 @@
 # 01 — Getting Started
 
-GoWebFrameWerks `v0.2.0` targets **Go 1.25+** and compiles your shared UI code to both native Go (for SSR, streaming HTTP delivery, and headless unit tests) and `GOOS=js GOARCH=wasm` (for pure-Go browser execution). The root module `github.com/monstercameron/GoWebFrameWerks` has **zero external dependencies**.
+GoWebFrameWerks targets **Go 1.25+** and compiles your shared UI code to both native Go (for SSR, streaming HTTP delivery, and headless unit tests) and `GOOS=js GOARCH=wasm` (for pure-Go browser execution). The root module `github.com/monstercameron/GoWebFrameWerks` has **zero external dependencies**.
 
 ---
 
@@ -23,7 +23,7 @@ fw doctor
 ### Add the Framework Module
 
 ```powershell
-go get github.com/monstercameron/GoWebFrameWerks@v0.2.0
+go get github.com/monstercameron/GoWebFrameWerks@latest
 ```
 
 ### Install the `fw` CLI
@@ -31,7 +31,7 @@ go get github.com/monstercameron/GoWebFrameWerks@v0.2.0
 The CLI lives in its own isolated module (`cmd/fw/go.mod`) so CLI dependencies like `fsnotify` and pure-Go Brotli never pollute your application's `go.mod`:
 
 ```powershell
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v0.2.0
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@latest
 ```
 
 ---

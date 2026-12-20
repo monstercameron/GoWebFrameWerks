@@ -18,14 +18,16 @@ type derivedRow struct {
 	Score int
 }
 
-func waitForDerived(t *testing.T, timeout time.Duration, cond func() bool) {
+// waitForDerived runs the bubble until cond holds. It must be called inside a
+// synctest bubble: synctest.Wait returns once every bubble goroutine is durably
+// blocked, so each round sees all work that can finish without advancing time.
+func waitForDerived(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	for range 100 {
 		if cond() {
 			return
 		}
-		time.Sleep(2 * time.Millisecond)
+		synctest.Wait()
 	}
 	t.Fatal("timed out waiting for derived list condition")
 }
@@ -58,7 +60,7 @@ func TestDeriveListFilterSortAndDepsFallback(t *testing.T) {
 		})
 
 		// Wait for initial async derivation: [delta(70), beta(50), gamma(30)].
-		waitForDerived(t, 2*time.Second, func() bool {
+		waitForDerived(t, func() bool {
 			return !pending.Peek() && derived.PeekLen() == 3
 		})
 		got := derived.PeekAll()
@@ -68,7 +70,7 @@ func TestDeriveListFilterSortAndDepsFallback(t *testing.T) {
 
 		// Update Dep signal -> triggers immediate rebuild with minScore=60: [delta(70)].
 		minScore.Set(60)
-		waitForDerived(t, 2*time.Second, func() bool {
+		waitForDerived(t, func() bool {
 			return !pending.Peek() && derived.PeekLen() == 1
 		})
 		if got := derived.PeekAll(); got[0].ID != 4 {
@@ -77,7 +79,7 @@ func TestDeriveListFilterSortAndDepsFallback(t *testing.T) {
 
 		// Mutate source -> ContentVersion triggers rebuild: [epsilon(90), delta(70)].
 		src.Append(derivedRow{ID: 5, Label: "epsilon", Score: 90})
-		waitForDerived(t, 2*time.Second, func() bool {
+		waitForDerived(t, func() bool {
 			return !pending.Peek() && derived.PeekLen() == 2
 		})
 		got = derived.PeekAll()
@@ -141,7 +143,7 @@ func TestDeriveListPoolStaleResultCancellation(t *testing.T) {
 			{ID: 3, Label: "fresh-a", Score: 10},
 		})
 
-		waitForDerived(t, 2*time.Second, func() bool {
+		waitForDerived(t, func() bool {
 			return !pending.Peek() && derived.PeekLen() == 2
 		})
 		got := derived.PeekAll()
@@ -151,7 +153,7 @@ func TestDeriveListPoolStaleResultCancellation(t *testing.T) {
 
 		// Now unblock stale run #1 — it MUST NOT overwrite run #2's result.
 		close(releaseFirst)
-		time.Sleep(25 * time.Millisecond)
+		synctest.Wait()
 
 		got = derived.PeekAll()
 		if len(got) != 2 || got[0].ID != 3 || got[1].ID != 2 {
@@ -172,7 +174,7 @@ func TestDeriveListOwnerCleanupStopsUpdates(t *testing.T) {
 			Key: func(r derivedRow) int { return r.ID },
 		})
 
-		waitForDerived(t, 2*time.Second, func() bool {
+		waitForDerived(t, func() bool {
 			return !pending.Peek() && derived.PeekLen() == 1
 		})
 
@@ -183,7 +185,7 @@ func TestDeriveListOwnerCleanupStopsUpdates(t *testing.T) {
 
 		// Mutating src after disposal must not update derived.
 		src.Append(derivedRow{ID: 2, Label: "after-dispose", Score: 20})
-		time.Sleep(25 * time.Millisecond)
+		synctest.Wait()
 		if derived.PeekLen() != 1 {
 			t.Fatalf("derived updated after owner.Dispose(): len = %d, want 1", derived.PeekLen())
 		}

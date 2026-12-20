@@ -14,7 +14,7 @@ import (
 )
 
 // -----------------------------------------------------------------------------
-// 1.3.0 studio, sheet 12: the reactive core.
+// Studio, sheet 12: the reactive core.
 // -----------------------------------------------------------------------------
 
 var (
@@ -25,7 +25,6 @@ var (
 	readingRowStyle = sx("display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto; gap: 0.6rem; align-items: center; padding-block: 0.4rem; border-bottom: 1px solid var(--fw-border); background: var(--fw-surface)")
 	statusStyle     = sx("margin: 0; font-size: 0.875rem; color: var(--fw-fg-soft); min-height: 1.4rem")
 	bigNumStyle     = sx("font-size: 2.5rem; font-weight: 600; line-height: 1", tNum)
-	countStyle      = sx("font-size: 1.5rem; font-weight: 600", tNum)
 	staleStyle      = sx("opacity: 0.5")
 	fadeStyle       = sx("transition: opacity 150ms ease", colTightStyle)
 	slotStyle       = sx("padding-block: 0.4rem; border-bottom: 1px solid var(--fw-border)", colTightStyle)

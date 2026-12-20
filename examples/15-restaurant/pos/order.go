@@ -250,6 +250,7 @@ func (w *World) fire(o *Order, ids []int) {
 	}
 	for _, k := range order {
 		w.Tickets = append(w.Tickets, *tickets[k])
+		w.touchTicket(&w.Tickets[len(w.Tickets)-1])
 	}
 	w.touchOrder(o)
 	w.refresh(o)
@@ -317,6 +318,7 @@ func (w *World) Void(orderID, lineID int, reason string, by Role) error {
 				}
 			}
 			w.Tickets[k].Rev++
+			w.touchTicket(&w.Tickets[k])
 		}
 	}
 	w.touchOrder(o)
@@ -383,6 +385,7 @@ func (w *World) Bump(ticketID int) error {
 		}
 		t.Done, t.DoneAt = true, w.Now
 		t.Rev++
+		w.touchTicket(t)
 		if o := w.Orders[t.Order]; o != nil {
 			for _, tl := range t.Lines {
 				if i := o.line(tl.Line); i >= 0 && o.Lines[i].State == LineFired {
@@ -407,6 +410,7 @@ func (w *World) Recall(ticketID int) error {
 		}
 		t.Done, t.DoneAt = false, 0
 		t.Rev++
+		w.touchTicket(t)
 		if o := w.Orders[t.Order]; o != nil {
 			for _, tl := range t.Lines {
 				if i := o.line(tl.Line); i >= 0 && o.Lines[i].State == LineReady {

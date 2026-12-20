@@ -11,15 +11,17 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // -----------------------------------------------------------------------------
-// Demos (#/demos, #/demos/{id}), the 1.3.0 studio (#/studio), benchmarks and
+// Demos (#/demos, #/demos/{id}), the studio (#/studio), benchmarks and
 // architecture.
 // -----------------------------------------------------------------------------
 
 var (
-	pageHeadStyle   = sx("display: flex; flex-direction: column; gap: 1rem; padding-bottom: 2rem")
 	playgroundStyle = css.Style(css.DisplayGrid(), css.GridColsTracks(css.PxTrack(232), css.MinMax(css.PxTrack(0), css.Fr(1))),
 		sx("gap: 1.5rem clamp(1.5rem, 3vw, 2.5rem); align-items: start"), narrow("grid-template-columns: minmax(0, 1fr)"))
 	sheetNavStyle = sx("position: sticky; top: 76px; display: flex; flex-direction: column; border-top: 1px solid var(--fw-fg)",
@@ -49,24 +51,16 @@ var (
 	strongStyle     = sx("font-weight: 600")
 	exampleNavStyle = sx("", rowBetweenStyle, narrow("flex-direction: column; align-items: flex-start"))
 	idCodeStyle     = sx("font-family: var(--fw-font-code); font-size: 0.75rem; color: var(--fw-muted)")
-	numCell         = sx("white-space: nowrap", tdStyle, tNum)
-	numCellStrong   = sx("white-space: nowrap; font-weight: 600", tdStyle, tNum)
 	layerStyle      = sx("display: grid; grid-template-columns: 56px minmax(0, 1fr) minmax(0, 1.4fr); gap: 0.25rem 1.25rem; padding: 0.9rem; background: var(--fw-surface); border: 1px solid var(--fw-border); border-top-width: 0",
 		css.Media("(max-width: 760px)", decl("grid-template-columns: 44px minmax(0, 1fr)")...))
 	layerNumStyle  = sx("font-size: 1.75rem; font-weight: 600; line-height: 1; color: var(--fw-muted)", tNum)
 	layerNoteStyle = sx("margin: 0; font-size: 0.9063rem; color: var(--fw-fg-soft)", css.Media("(max-width: 760px)", decl("grid-column: 2")...))
-	ruleHeadCell   = sx("font-weight: 600; text-align: start; width: 30%", tdStyle, stackCell, narrow("width: auto"))
-	linkRowStyle   = sx("gap: 1.25rem", rowWrapStyle)
 )
 
-func pageHead(title, lead string, extra ...h.Item) h.Node {
-	return h.Div(append([]h.Item{pageHeadStyle, head.Title(title), el("h1", pageTitleStyle, title), el("p", leadStyle, lead)}, extra...)...)
-}
-
-func demosIndexPage(_ context.Context, rc *router.Context) h.Node {
+func demosIndexPage(ctx context.Context, _ *router.Context) h.Node {
 	return h.Div(
-		pageHead("Demos", "Fourteen live examples in graduated order. 01 to 11 port the examples directory; 12 to 14 are the 1.3.0 studio. Each is ordinary Go running in this tab."),
-		sheetIndex(rc),
+		pageHead(ctx, "Demos", "Fourteen live examples in graduated order. 01 to 11 port the examples directory; 12 to 14 are the studio. Each is ordinary Go running in this tab."),
+		sheetIndex(ctx),
 	)
 }
 
@@ -82,7 +76,7 @@ func renderPlayground(ctx context.Context, rc *router.Context, requestedID strin
 		if it.ID == dm.ID {
 			cur = "page"
 		}
-		nav = append(nav, siteLink(rc, "/demos/"+it.ID, sheetNavLink, h.Attr("aria-current", cur), el("span", sheetNavNum, it.Num), h.T(it.Short)))
+		nav = append(nav, router.Link("/demos/"+it.ID, sheetNavLink, h.Attr("aria-current", cur), el("span", sheetNavNum, it.Num), h.T(it.Short)))
 	}
 	chips := []h.Item{rowWrapStyle}
 	for _, api := range dm.APIs {
@@ -106,9 +100,9 @@ func renderPlayground(ctx context.Context, rc *router.Context, requestedID strin
 			),
 			h.Div(demoStageStyle, dm.RenderFn(ctx)),
 			h.Div(exampleNavStyle,
-				siteLink(rc, "/demos/"+prev.ID, textLinkStyle, h.T("Previous: "+prev.Num+" "+prev.Short)),
-				extLink(repoURL+"/tree/main/"+src, "Source on GitHub"),
-				siteLink(rc, "/demos/"+next.ID, textLinkStyle, h.T("Next: "+next.Num+" "+next.Short)),
+				textLink(ctx, "/demos/"+prev.ID, "Previous: "+prev.Num+" "+prev.Short),
+				extLink(ctx, repoURL+"/tree/main/"+src, "Source on GitHub"),
+				textLink(ctx, "/demos/"+next.ID, "Next: "+next.Num+" "+next.Short),
 			),
 		),
 	)
@@ -131,9 +125,9 @@ func studioPage(ctx context.Context, rc *router.Context) h.Node {
 			h.ActivityLazy(func(t *rx.Track) bool { return tabs.ActiveIndex(t) == i }, s.RenderFn)))
 	}
 	return h.Div(
-		pageHead("The 1.3.0 studio",
+		pageHead(ctx, "The studio",
 			"Three sheets, one for each area of the release. A sheet mounts the first time you open it and then stays alive, so undo history, form input and table pages are still there when you switch back. That keep-alive is h.Activity.",
-			h.Div(siteLink(rc, "/demos/12-v13-reactive-core", textLinkStyle, h.T("Open the sheets one at a time in the demos instead")))),
+			h.Div(textLink(ctx, "/demos/12-v13-reactive-core", "Open the sheets one at a time in the demos instead"))),
 		h.Div(list...),
 		h.Div(panels...),
 	)
@@ -157,14 +151,15 @@ func benchGroup(id string) string {
 
 var benchFilters = [][2]string{{"mount", "Mount and first paint"}, {"update", "Fine-grained updates"}, {"krause", "1,000-row suite"}, {"primitive", "Primitive DOM"}, {"all", "All 23"}}
 
-func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
+func benchmarksPage(ctx context.Context, _ *router.Context) h.Node {
 	filter := rx.New("mount")
-	btns := []h.Item{rowWrapStyle, h.Role("group"), h.Aria("label", "Filter scenarios")}
-	for _, f := range benchFilters {
-		id := f[0]
-		btns = append(btns, h.Button(toggleBtnStyle, h.Type("button"),
-			h.BindAttr("aria-pressed", func(t *rx.Track) string { return strconv.FormatBool(filter.Get(t) == id) }),
-			h.Click(func() { filter.Set(id) }), h.T(f[1])))
+	filters := make([]func(context.Context) h.Node, len(benchFilters))
+	for i, f := range benchFilters {
+		id, label := f[0], f[1]
+		filters[i] = func(ctx context.Context) h.Node {
+			return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm}, Label: kit.Lit(label), Variant: kit.Secondary, Flat: true,
+				Pressed: func(t *rx.Track) bool { return filter.Get(t) == id }, OnClick: func() { filter.Set(id) }})
+		}
 	}
 	bar := func(label, color string, ms, max float64) h.Node {
 		p := ms / max * 100
@@ -173,7 +168,7 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 			el("span", barValueStyle, fmtMs(ms)))
 	}
 	scen := []h.Item{ruleTop}
-	matrix := make([]h.Item, 0, len(benchResults))
+	matrix := make([][]string, 0, len(benchResults))
 	for _, r := range benchResults {
 		r := r
 		group := r.Category
@@ -191,24 +186,46 @@ func benchmarksPage(_ context.Context, _ *router.Context) h.Node {
 			h.Div(colTightStyle, el("span", strongStyle, r.Label), el("code", idCodeStyle, r.ID), el("span", ratioStyle, fmtRatio(r)+" vs React")),
 			h.Div(colTightStyle, bar("Vanilla JS", tokMuted, r.VanillaMs, max), bar("React 19", tokBlue, r.ReactMs, max), bar("GoWebFrameWerks", tokRed, r.FWMs, max)),
 		))
-		matrix = append(matrix, h.Tr(el("td", nowrapCell, r.Label), el("td", nowrapCell, benchGroup(group)), el("td", numCell, fmtMs(r.VanillaMs)), el("td", numCell, fmtMs(r.ReactMs)),
-			el("td", numCellStrong, fmtMs(r.FWMs)), el("td", numCell, fmtMs(r.FWP95Ms)), el("td", numCell, fmtRatio(r)), el("td", numCell, strconv.Itoa(r.DomNodes))))
+		matrix = append(matrix, []string{r.Label, benchGroup(group), fmtMs(r.VanillaMs), fmtMs(r.ReactMs), fmtMs(r.FWMs), fmtMs(r.FWP95Ms), fmtRatio(r), strconv.Itoa(r.DomNodes)})
 	}
-	simd := make([]h.Item, 0, len(simdBenchResults))
-	for _, s := range simdBenchResults {
-		simd = append(simd, h.Tr(h.Td(tdStyle, el("code", codeNameStyle, s.Kernel)), el("td", numCell, s.InputSize), el("td", numCell, s.ScalarNs),
-			el("td", numCell, s.NeonNs), el("td", numCell, s.Throughput), el("td", numCellStrong, s.Speedup)))
+	simd := make([][]string, len(simdBenchResults))
+	for i, s := range simdBenchResults {
+		simd[i] = []string{s.Kernel, s.InputSize, s.ScalarNs, s.NeonNs, s.Throughput, s.Speedup}
 	}
-	return h.Div(pageStackXL,
-		pageHead("Benchmarks",
-			"Twenty-three scenarios in headless Chromium against vanilla JS, the physical ceiling, and React 19.2.4 with React.memo. Every scenario checks that all three produce the same DOM. We lead with first paint, where we are level with React rather than ahead.",
-			el("p", mutedStyle, benchRun)),
-		specSection("By scenario", "Lines are drawn to scale within each scenario. Shorter is faster.", h.Div(btns...), h.Div(scen...)),
-		specSection("Full matrix", "All 23 scenarios: median of 15 iterations after 5 warm-ups, plus our p95.",
-			table([]string{"Scenario", "Group", "Vanilla", "React 19", "GoWebFrameWerks", "Ours p95", "vs React", "DOM nodes"}, matrix...)),
-		specSection("Native SIMD", "Measured natively on go1.27.3 windows/arm64 and kept apart from the browser numbers. Zero allocations per operation.",
-			table([]string{"Kernel", "Input", "Scalar", "ARM64 NEON", "Throughput", "Speed-up"}, simd...)),
-	)
+	nowrap := func(id, title string, field int) widgets.Column[[]string] {
+		return col(id, title, field, widgets.Column[[]string]{NoWrap: true})
+	}
+	number := func(id, title string, field int) widgets.Column[[]string] {
+		return col(id, title, field, widgets.Column[[]string]{NoWrap: true, Look: widgets.LookNumber})
+	}
+	return widgets.Stack(ctx, widgets.StackOpts{Gap: widgets.GapXL, Items: []func(context.Context) h.Node{
+		func(ctx context.Context) h.Node {
+			return pageHead(ctx, "Benchmarks",
+				"Twenty-three scenarios in headless Chromium against vanilla JS, the physical ceiling, and React 19.2.4 with React.memo. Every scenario checks that all three produce the same DOM. We lead with first paint, where we are about level with React: ahead in four of seven scenarios, behind in two.",
+				el("p", mutedStyle, benchRun))
+		},
+		func(ctx context.Context) h.Node {
+			return specSection(ctx, "By scenario", "Lines are drawn to scale within each scenario. Shorter is faster.",
+				widgets.Stack(ctx, widgets.StackOpts{Common: kit.Common{Attrs: []h.Item{h.Role("group"), h.Aria("label", "Filter scenarios")}}, Row: true, Wrap: true, Gap: widgets.GapSM, Items: filters}),
+				h.Div(scen...))
+		},
+		func(ctx context.Context) h.Node {
+			return specSection(ctx, "Full matrix", "All 23 scenarios: median of five runs, each of 15 iterations after 5 warm-ups, plus our p95.",
+				ruledTable(ctx, "Full matrix", false, []widgets.Column[[]string]{
+					nowrap("scenario", "Scenario", 0), nowrap("group", "Group", 1), number("vanilla", "Vanilla", 2), number("react", "React 19", 3),
+					col("fw", "GoWebFrameWerks", 4, widgets.Column[[]string]{NoWrap: true, Look: widgets.LookStrong}),
+					number("p95", "Ours p95", 5), number("ratio", "vs React", 6), number("nodes", "DOM nodes", 7),
+				}, matrix))
+		},
+		func(ctx context.Context) h.Node {
+			return specSection(ctx, "Native SIMD", "Measured natively on go1.27.3 windows/arm64 and kept apart from the browser numbers. Zero allocations per operation.",
+				ruledTable(ctx, "Native SIMD", false, []widgets.Column[[]string]{
+					col("kernel", "Kernel", 0, widgets.Column[[]string]{Look: widgets.LookCode}),
+					number("input", "Input", 1), number("scalar", "Scalar", 2), number("neon", "ARM64 NEON", 3), number("through", "Throughput", 4),
+					col("speedup", "Speed-up", 5, widgets.Column[[]string]{NoWrap: true, Look: widgets.LookStrong}),
+				}, simd))
+		},
+	}})
 }
 
 const archLayers = `5|Tooling and agents|cmd/fw, devtools, testkit|Dev server with hot reload, MCP server, size budgets, a headless full-stack test harness and leak checks.
@@ -235,25 +252,35 @@ func architecturePage(ctx context.Context, rc *router.Context) h.Node {
 			h.Div(colTightStyle, el("strong", strongStyle, f[1]), el("code", idCodeStyle, f[2])),
 			el("p", layerNoteStyle, f[3])))
 	}
-	var rules []h.Item
-	for _, ln := range splitLines(archRules) {
-		f := splitBar(ln)
-		rules = append(rules, h.Tr(stackRow, h.Th(ruleHeadCell, h.Attr("scope", "row"), h.T(f[0])), el("td", softCell, f[1])))
-	}
-	return h.Div(pageStackXL,
-		pageHead("Architecture", "An acyclic stack of packages with no third-party requirements in the root go.mod. Client packages avoid reflect, regexp, fmt and net/http so the WebAssembly stays lean."),
-		specSection("Package layers", "Each layer imports only the layers below it.", h.Div(layers...)),
-		specSection("Rules", "Defaults you get without configuring anything, and the naming scheme for the API.", h.Div(tableWrapStyle, h.Table(tableStyle, h.Tbody(rules...)))),
-		specSection("Split binaries", "Large apps can ship features as separate WebAssembly binaries.",
-			el("p", proseStyle, "The Scaling Workbench is its own binary at ./scale/. It runs 100,000 rows through off-thread workers, shows the Go heap and Wasm memory live, and hosts a canvas widget, without adding a byte to this site. Hovering the link prefetches it."),
-			h.Div(scaleLink(ctx, rc, btnSecondaryStyle, "Open the Scaling Workbench"))),
-		specSection("Documentation", "Guides, the specification and the error code registry.",
-			h.Div(linkRowStyle,
-				extLink(docsURL, "Documentation"),
-				extLink(repoURL+"/blob/main/spec.md", "Specification"),
-				extLink(repoURL+"/blob/main/docs/error-codes.md", "Error codes"),
-				extLink(repoURL+"/blob/main/llms.txt", "llms.txt"),
-				extLink(repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
-				extLink(repoURL+"/blob/main/CHANGELOG.md", "Changelog"))),
-	)
+	return widgets.Stack(ctx, widgets.StackOpts{Gap: widgets.GapXL, Items: []func(context.Context) h.Node{
+		func(ctx context.Context) h.Node {
+			return pageHead(ctx, "Architecture", "An acyclic stack of packages with no third-party requirements in the root go.mod. Client packages avoid reflect, regexp, fmt and net/http so the WebAssembly stays lean.")
+		},
+		func(ctx context.Context) h.Node {
+			return specSection(ctx, "Package layers", "Each layer imports only the layers below it.", h.Div(layers...))
+		},
+		func(ctx context.Context) h.Node {
+			return specSection(ctx, "Rules", "Defaults you get without configuring anything, and the naming scheme for the API.",
+				widgets.Table(ctx, widgets.TableOpts[[]string]{Common: kit.Common{AriaLabel: kit.Lit("Rules")}, Ruled: true, Stack: true, NoHead: true, Rows: staticRows(textRows(archRules)),
+					Columns: []widgets.Column[[]string]{
+						col("rule", "Rule", 0, widgets.Column[[]string]{RowHeader: true, Look: widgets.LookKey}),
+						col("what", "What it means", 1, widgets.Column[[]string]{Look: widgets.LookSoft}),
+					}}))
+		},
+		func(ctx context.Context) h.Node {
+			return specSection(ctx, "Split binaries", "Large apps can ship features as separate WebAssembly binaries.",
+				el("p", proseStyle, "The Scaling Workbench is its own binary at ./scale/. It runs 100,000 rows through off-thread workers, shows the Go heap and Wasm memory live, and hosts a canvas widget, without adding a byte to this site. Hovering the link prefetches it."),
+				h.Div(kit.Button(ctx, kit.ButtonOpts{Label: kit.Lit("Open the Scaling Workbench"), Common: kit.Common{Attrs: scaleAttrs(ctx, rc)}, Href: scaleURL, Variant: kit.Outline, Flat: true})))
+		},
+		func(ctx context.Context) h.Node {
+			return specSection(ctx, "Documentation", "Guides, the specification and the error code registry.",
+				linkRow(ctx,
+					extLink(ctx, docsURL, "Documentation"),
+					extLink(ctx, repoURL+"/blob/main/spec.md", "Specification"),
+					extLink(ctx, repoURL+"/blob/main/docs/error-codes.md", "Error codes"),
+					extLink(ctx, repoURL+"/blob/main/llms.txt", "llms.txt"),
+					extLink(ctx, repoURL+"/blob/main/docs/api-naming.md", "Naming rules"),
+					extLink(ctx, repoURL+"/blob/main/CHANGELOG.md", "Changelog")))
+		},
+	}})
 }

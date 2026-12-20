@@ -102,6 +102,8 @@ const (
 
 	// CSS class collisions (css)
 	CSSClassCollision Code = "FW-CSS-CLASS-COLLISION"
+	// CSSBadDecl reports: css.Decls got a malformed declaration list or an unknown property.
+	CSSBadDecl Code = "FW-CSS-BAD-DECL"
 
 	// Build, Vet & MCP (cmd/fw)
 	BuildType Code = "FW-BUILD-TYPE"
@@ -218,6 +220,7 @@ var catalog = []Spec{
 	{SecCSPViolation, "sec", "Content Security Policy violation detected", "Avoid inline scripts/styles; use css.Style/Bind* and nonce-bearing tags.", true, "always-error"},
 	{SecRawCSSEscape, "sec", "Rejected unsafe characters in CSS custom property or raw declaration", "Remove ';', '{', '}', '</style', or disallowed url() values.", true, "always-error"},
 	{CSSClassCollision, "css", "Two different CSS rules hash to the same class name", "Rename one of the colliding rules or change its declarations so the 64-bit hash differs; production builds keep the first rule seen.", false, "dev-panic-prod-skip"},
+	{CSSBadDecl, "css", "css.Decls got a malformed declaration list or an unknown property", "Write 'property: value' pairs separated by ';' and spell each property as a known CSS property or a custom property (a name that starts with two hyphens).", false, "always-panic"},
 
 	{BuildType, "build", "Go type or compilation error", "Inspect the reported file:line and hint.", true, "always-error"},
 	{BuildIslands, "build", "fw build --islands cannot resolve the project module path", "Run fw build --islands in a project whose go.mod has a module directive.", true, "always-error"},

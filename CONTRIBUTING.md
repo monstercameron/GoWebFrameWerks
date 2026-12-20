@@ -32,6 +32,7 @@ Every commit landing on `main` follows **Semantic Versioning 2.0.0**:
 - Prefix the commit subject with the exact version (for example, `v1.0.1: fix hydration edge case` or `v1.1.0: add ...`).
 - Keep [CHANGELOG.md](./CHANGELOG.md) and [notes/DEVLOG.md](./notes/DEVLOG.md) updated for notable user-facing changes, bug fixes, and verified benchmark wins.
 - Keep Git tags `v<VERSION>` and `cmd/fw/v<VERSION>` synchronized on release pushes (verified by `go run ./scripts/ci verify-tag`).
+- Do not leave an older release named as current in `README.md`, `llms.txt`, `docs/` or `site/`: update it, or mark a deliberately historical mention `fw:history` on the same line (`<!-- fw:history -->` in Markdown). `go run ./scripts/ci freshness` (part of `release-check`) fails on the rest, and on site benchmarks recorded on a build older than the previous minor. See [AGENTS.md](./AGENTS.md) section 6.
 
 ---
 

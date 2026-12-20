@@ -351,12 +351,13 @@ func TestBindFloatValueSignalWritableAndFn(t *testing.T) {
 	}
 
 	// Valid parses (trimmed, negative, decimal, scientific notation input)
+	// Typed text that still parses to the bound value is kept as typed.
 	bf.Write(" -3.125 ")
-	if price.Peek() != -3.125 || watched != "-3.125" {
+	if price.Peek() != -3.125 || watched != " -3.125 " {
 		t.Fatalf("after ' -3.125 ': sig=%v watched=%q", price.Peek(), watched)
 	}
 	bf.Write("1.5e2")
-	if price.Peek() != 150 || watched != "150" {
+	if price.Peek() != 150 || watched != "1.5e2" {
 		t.Fatalf("after '1.5e2': sig=%v watched=%q", price.Peek(), watched)
 	}
 

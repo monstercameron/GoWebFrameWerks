@@ -89,20 +89,16 @@ func BindIntValueFn(get rx.Getter[int], set func(int)) Item {
 // Values are formatted with strconv.FormatFloat(v, 'f', -1, 64) and parsed
 // with strconv.ParseFloat(strings.TrimSpace(s), 64), rejecting NaN, ±Inf, and
 // incomplete/non-numeric user input without clobbering the writable.
-// Returns nil if w is nil or a typed-nil writable.
+//
+// While the text the user typed still parses to the bound value, the input
+// keeps that text: "1.0" stays "1.0" instead of becoming "1" under the caret.
+// A value changed from outside to a different number replaces the text with
+// the canonical form. Returns nil if w is nil or a typed-nil writable.
 func BindFloatValue(w rx.Writable[float64]) Item {
 	if w == nil || nilWritable(w, func() { w.Peek() }) {
 		return nil
 	}
-	return view.BindValueItem{
-		Read: func(tok view.TrackToken) string { return strconv.FormatFloat(w.Get(toTrack(tok)), 'f', -1, 64) },
-		Write: func(s string) {
-			if v, ok := parseFloatInput(s); ok {
-				w.Set(v)
-			}
-		},
-		Peek: func() string { return strconv.FormatFloat(w.Peek(), 'f', -1, 64) },
-	}
+	return floatInputBinding(w.Get, w.Set, func() float64 { return w.Peek() })
 }
 
 // BindFloatValueFn creates an IME-safe two-way controlled floating-point
@@ -111,24 +107,49 @@ func BindFloatValue(w rx.Writable[float64]) Item {
 //
 // Values are formatted with strconv.FormatFloat(v, 'f', -1, 64) and parsed
 // with strconv.ParseFloat(strings.TrimSpace(s), 64), rejecting NaN, ±Inf, and
-// incomplete/non-numeric user input without calling set.
+// incomplete/non-numeric user input without calling set. Equivalent typed
+// text is kept as described on BindFloatValue.
 // Returns nil if both get and set are nil.
 func BindFloatValueFn(get rx.Getter[float64], set func(float64)) Item {
 	if get == nil && set == nil {
 		return nil
 	}
+	return floatInputBinding(get, set, func() float64 { return get(rx.Untracked()) })
+}
+
+// floatInputBinding builds the BindValueItem shared by BindFloatValue and
+// BindFloatValueFn. It remembers the last text Write accepted. Read returns
+// that text while it still parses to the current value, so each keystroke
+// leaves the input's text alone; an intermediate "1.0" would otherwise be
+// reformatted to "1" and lose the caret. The memory is per binding and is only
+// touched from the element's event and update path, never from SSR.
+func floatInputBinding(get rx.Getter[float64], set func(float64), peekValue func() float64) Item {
+	var typed string
 	var read func(view.TrackToken) string
 	var peek func() string
 	if get != nil {
-		read = func(tok view.TrackToken) string { return strconv.FormatFloat(get(toTrack(tok)), 'f', -1, 64) }
-		peek = func() string { return strconv.FormatFloat(get(rx.Untracked()), 'f', -1, 64) }
+		read = func(tok view.TrackToken) string {
+			v := get(toTrack(tok))
+			if typed != "" {
+				if p, ok := parseFloatInput(typed); ok && p == v {
+					return typed
+				}
+				typed = ""
+			}
+			return strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		peek = func() string { return strconv.FormatFloat(peekValue(), 'f', -1, 64) }
 	}
 	var write func(string)
 	if set != nil {
 		write = func(s string) {
-			if v, ok := parseFloatInput(s); ok {
-				set(v)
+			v, ok := parseFloatInput(s)
+			if !ok {
+				typed = ""
+				return
 			}
+			typed = s
+			set(v)
 		}
 	}
 	return view.BindValueItem{

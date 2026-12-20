@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <code>v1.6.29</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
+  <code>v1.7.0</code> &middot; <code>Go 1.25+</code> &middot; <code>MIT License</code> &middot; <code>Zero External Core Deps</code> &middot; <code>Zero reflect in Wasm Core</code> &middot; <code>Strict CSP (0 Violations)</code> &middot; <code>TLA+ Formal Model</code>
 </p>
 
 ---
@@ -63,11 +63,11 @@ GoWebFrameWerks brings idiomatic Go discipline to the entire web stack — witho
 ### 1. Install the Library and CLI
 
 ```bash
-# Add GoWebFrameWerks v1.6.29 to your Go 1.25+ module (zero external dependencies)
-go get github.com/monstercameron/GoWebFrameWerks@v1.6.29
+# Add GoWebFrameWerks to your Go 1.25+ module (zero external dependencies)
+go get github.com/monstercameron/GoWebFrameWerks@latest
 
 # Install the fw CLI (lives in its own nested cmd/fw/go.mod)
-go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@v1.6.29
+go install github.com/monstercameron/GoWebFrameWerks/cmd/fw@latest
 ```
 
 ### 2. Scaffold and Run a New Project
@@ -180,7 +180,7 @@ Browse the structured documentation in [docs/README.md](docs/README.md), start w
 
 ### Verification, Formal Guarantees & Governance
 
-- **v1.0 Scope & Compatibility:** [docs/v1-scope.md](docs/v1-scope.md) &middot; [COMPATIBILITY.md](COMPATIBILITY.md) &middot; [GOVERNANCE.md](GOVERNANCE.md) &middot; [CHANGELOG.md](CHANGELOG.md) &middot; [CONTRIBUTING.md](CONTRIBUTING.md)
+- **v1.0 Scope & Compatibility:** [docs/v1-scope.md](docs/v1-scope.md) &middot; [COMPATIBILITY.md](COMPATIBILITY.md) &middot; [GOVERNANCE.md](GOVERNANCE.md) &middot; [CHANGELOG.md](CHANGELOG.md) &middot; [CONTRIBUTING.md](CONTRIBUTING.md) <!-- fw:history -->
 - **Claims Ledger & XSS Safety Proof:** [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md) &middot; [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md)
 - **Formal Reactivity Model & Agent Benchmark:** [formal/rxmodel/README.md](formal/rxmodel/README.md) &middot; [bench/agent-bench/README.md](bench/agent-bench/README.md)
 - **Canonical Specification & Error Codes:** [spec.md](spec.md) &middot; [docs/error-codes.md](docs/error-codes.md) &middot; [llms.txt](llms.txt)
@@ -209,7 +209,7 @@ Try all 11 live WebAssembly demos at **[https://monstercameron.github.io/GoWebFr
 
 ---
 
-## Real Chromium Benchmarks (`v1.2.1` Linux x86_64 CI 3-Run Release Snapshot)
+## Real Chromium Benchmarks (`v1.2.1` Linux x86_64 CI 3-Run Release Snapshot) <!-- fw:history -->
 
 Measured directly on the released `v1.2.1` code commit (`b40a5745aa73`, `2026-12-18T19:52Z`, `fwWasmSha256: 1fc294eeb97d`, `4,458,333` bytes) in GitHub Actions Linux x86_64 Playwright Chromium (`node bench/vs-react/multi-run.mjs --runs=3 --target=all`) against a **Vanilla JS (ES2022) reference ceiling** and **fair `React.memo` React 19.2.4** (`3` full runs × `3` warm-ups + `15` iterations, synchronous `t0` to `offsetHeight` layout boundary, **23/23 100% bit-for-bit FNV-1a DOM checksum parity**, **0 sanity warnings**, standard `-tags production -trimpath -ldflags='-s -w'` Wasm build). Verified automatically by `scripts/ci verify-bench-commit`. Full 23-scenario data, spread metrics, and governance live in [08 — Examples & Benchmarks](docs/08-examples-and-benchmarks.md), [bench/vs-react/results-compare.json](bench/vs-react/results-compare.json), and [bench/vs-react/BENCHMARK_GOVERNANCE.md](bench/vs-react/BENCHMARK_GOVERNANCE.md).
 
@@ -267,11 +267,11 @@ On fine-grained state updates and keyed list mutations, GoWebFrameWerks avoids V
 
 ---
 
-## Honest Limitations & `v1.1.0` Scope
+## Honest Limitations & Scope
 
-GoWebFrameWerks ships as **`v1.1.0`** under the [MIT License](LICENSE) with an explicit stability contract ([COMPATIBILITY.md](COMPATIBILITY.md), [SUPPORT.md](SUPPORT.md), [docs/API_DESIGN_POLICY.md](docs/API_DESIGN_POLICY.md)) and machine-checked [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md):
+GoWebFrameWerks ships under the [MIT License](LICENSE) with an explicit stability contract ([COMPATIBILITY.md](COMPATIBILITY.md), [SUPPORT.md](SUPPORT.md), [docs/API_DESIGN_POLICY.md](docs/API_DESIGN_POLICY.md)) and machine-checked [docs/CLAIMS_LEDGER.md](docs/CLAIMS_LEDGER.md):
 
-- **v1.x API Stability Tiers:** All 11 Tier-1 Frozen Core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit` — 1,586 exported symbols) carry strict SemVer 2.0.0 backward-compatibility enforced by `scripts/ci apidiff`. Legacy `[]h.Item` `a11y` `*Attrs` methods and duplicate `rx` aliases carry `Deprecated:` comments pointing to their v1.1 single-item/canonical replacements. **`v1.6.0` is a one-time breaking exception:** it moved the whole surface to one naming scheme ([docs/api-naming.md](docs/api-naming.md)) and removed the old spellings; the snapshot was regenerated at that version and `fw update` migrates application code.
+- **v1.x API Stability Tiers:** All 11 Tier-1 Frozen Core packages (`rx`, `h`, `css`, `router`, `app`, `rpc`, `sanitize`, `validate`, `head`, `a11y`, `testkit` — 1,586 exported symbols) carry strict SemVer 2.0.0 backward-compatibility enforced by `scripts/ci apidiff`. Legacy `[]h.Item` `a11y` `*Attrs` methods and duplicate `rx` aliases carry `Deprecated:` comments pointing to their v1.1 single-item/canonical replacements. **`v1.6.0` is a one-time breaking exception:** it moved the whole surface to one naming scheme ([docs/api-naming.md](docs/api-naming.md)) and removed the old spellings; the snapshot was regenerated at that version and `fw update` migrates application code. <!-- fw:history -->
 - **Standard-Go Wasm Binary Size:** Minimal production Go Wasm apps are ~`3.4–4.1 MiB` raw (~`0.8–1.1 MiB` compressed), tracked on every release via `scripts/ci size-report` and per-route `fw size --route-budget`. Split large apps by area with `router.LazyBinary` and always serve precompressed `.br`/`.gz`.
 - **Optional Experimental Go 1.27+ / SIMD APIs:** Default release builds stay Go 1.25.0 compatible with portable scalar paths; opt-in `GOEXPERIMENT=simd` / `fw build --simd` and `-tags fwexp` / `fw build --experimental` APIs are documented in [docs/EXPERIMENTAL_GO_APIS.md](docs/EXPERIMENTAL_GO_APIS.md) and verified in CI.
 - **Security Policy & Threat Model:** See [SECURITY.md](SECURITY.md), [docs/12-security-threat-model.md](docs/12-security-threat-model.md), [docs/XSS_SAFETY_PROOF.md](docs/XSS_SAFETY_PROOF.md), and the 101-payload differential Chromium mXSS verifier (`bench/e2e/mxss-diff.mjs`).

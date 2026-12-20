@@ -441,6 +441,10 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 		rx.WithConcurrency(rx.ActionLatest),
 	)
 
+	// queryLoaded flips once the first worker response lands, so the empty
+	// state never claims "No rows matched" before a query has returned.
+	queryLoaded := rx.New(false)
+
 	// Apply query results in a single glitch-free rx.Batch
 	rx.WatchSync(ctx, func(t *rx.Track) {
 		resp, ok := queryAction.Data(t)
@@ -448,6 +452,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 			return
 		}
 		rx.Batch(ctx, func() {
+			queryLoaded.Set(true)
 			queryMeta.Set(resp)
 			if resp.WindowOffset != windowOffset.Peek() {
 				windowOffset.Set(resp.WindowOffset)
@@ -842,6 +847,12 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 		return h.Button(
 			chipBtnStyle,
 			h.Type("button"),
+			h.BindAttr("aria-pressed", func(t *rx.Track) string {
+				if activeSection.Get(t) == secID {
+					return "true"
+				}
+				return "false"
+			}),
 			css.When(func(t *rx.Track) bool { return activeSection.Get(t) == secID },
 				css.Bg(tokAccentTint),
 				css.Color(tokCyanHi),
@@ -888,6 +899,9 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					subPanelStyle,
 					h.Span(kpiLabelStyle, h.T("Matched After Filter")),
 					h.Span(kpiValueStyle, h.Text(func(t *rx.Track) string {
+						if !queryLoaded.Get(t) {
+							return "..."
+						}
 						return formatCommaUint(queryMeta.Get(t).MatchedCount)
 					})),
 				),
@@ -930,6 +944,12 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 									chipBtnStyle,
 									h.Type("button"),
 									h.TestID("size-"+strconv.FormatUint(uint64(sizeVal), 10)),
+									h.BindAttr("aria-pressed", func(t *rx.Track) string {
+										if datasetSize.Get(t) == sizeVal {
+											return "true"
+										}
+										return "false"
+									}),
 									css.When(func(t *rx.Track) bool { return datasetSize.Get(t) == sizeVal },
 										css.Bg(tokCyan),
 										css.Color(tokCyanInk),
@@ -951,6 +971,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						h.Input(
 							inputStyle,
 							h.Type("search"),
+							h.Aria("label", "Search the 100,000-row dataset"),
 							h.TestID("scale-search-input"),
 							h.Placeholder("Search symbol, sector, region, or ID..."),
 							h.BindValue(searchInput),
@@ -977,10 +998,18 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					rowBetweenStyle,
 					h.Div(
 						rowWrapStyle,
+						h.Role("group"),
+						h.Aria("label", "Sector"),
 						h.Span(kpiLabelStyle, h.T("Sector:")),
 						h.Button(
 							chipBtnStyle,
 							h.Type("button"),
+							h.BindAttr("aria-pressed", func(t *rx.Track) string {
+								if sectorFilter.Get(t) == -1 {
+									return "true"
+								}
+								return "false"
+							}),
 							css.When(func(t *rx.Track) bool { return sectorFilter.Get(t) == -1 },
 								css.Bg(tokAccentTint), css.Color(tokCyanHi), css.BorderColor(tokBorderStrong),
 							),
@@ -999,6 +1028,12 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 								items = append(items, h.Button(
 									chipBtnStyle,
 									h.Type("button"),
+									h.BindAttr("aria-pressed", func(t *rx.Track) string {
+										if sectorFilter.Get(t) == secIdx {
+											return "true"
+										}
+										return "false"
+									}),
 									css.When(func(t *rx.Track) bool { return sectorFilter.Get(t) == secIdx },
 										css.Bg(tokAccentTint), css.Color(tokCyanHi), css.BorderColor(tokBorderStrong),
 									),
@@ -1014,10 +1049,18 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					),
 					h.Div(
 						rowWrapStyle,
+						h.Role("group"),
+						h.Aria("label", "Severity"),
 						h.Span(kpiLabelStyle, h.T("Severity:")),
 						h.Button(
 							chipBtnStyle,
 							h.Type("button"),
+							h.BindAttr("aria-pressed", func(t *rx.Track) string {
+								if severityFilter.Get(t) == -1 {
+									return "true"
+								}
+								return "false"
+							}),
 							css.When(func(t *rx.Track) bool { return severityFilter.Get(t) == -1 },
 								css.Bg(tokAccentTint), css.Color(tokCyanHi), css.BorderColor(tokBorderStrong),
 							),
@@ -1036,6 +1079,12 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 								items = append(items, h.Button(
 									chipBtnStyle,
 									h.Type("button"),
+									h.BindAttr("aria-pressed", func(t *rx.Track) string {
+										if severityFilter.Get(t) == sevIdx {
+											return "true"
+										}
+										return "false"
+									}),
 									css.When(func(t *rx.Track) bool { return severityFilter.Get(t) == sevIdx },
 										css.Bg(tokAmberTint), css.Color(tokAmberHi), css.BorderColor(tokAmber),
 									),
@@ -1051,6 +1100,8 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 					),
 					h.Div(
 						rowWrapStyle,
+						h.Role("group"),
+						h.Aria("label", "Sort"),
 						h.Span(kpiLabelStyle, h.T("Sort:")),
 						func() h.Node {
 							items := make([]h.Item, 0, len(sortModeLabels)+1)
@@ -1061,6 +1112,12 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 								items = append(items, h.Button(
 									chipBtnStyle,
 									h.Type("button"),
+									h.BindAttr("aria-pressed", func(t *rx.Track) string {
+										if sortMode.Get(t) == modeVal {
+											return "true"
+										}
+										return "false"
+									}),
 									css.When(func(t *rx.Track) bool { return sortMode.Get(t) == modeVal },
 										css.Bg(tokEmeraldTint), css.Color(tokEmeraldHi), css.BorderColor(tokEmerald),
 									),
@@ -1122,7 +1179,14 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 				rowBetweenStyle,
 				h.Span(
 					css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)),
+					h.Role("status"),
 					h.Text(func(t *rx.Track) string {
+						if !queryLoaded.Get(t) {
+							if err := queryAction.Err(t); err != nil {
+								return "The worker query failed: " + err.Error()
+							}
+							return "Loading 100,000 rows from the Web Workers..."
+						}
 						q := queryMeta.Get(t)
 						if q.MatchedCount == 0 {
 							return "No rows matched the current filter."
@@ -1695,7 +1759,7 @@ func renderScaleWorkbench(ctx context.Context, pool *parallel.Pool) h.Node {
 						h.Img(brandLogoStyle, h.Src("../assets/logo.png"), h.Alt("GoWebFrameWerks logo")),
 						h.Div(
 							colTightStyle,
-							h.Span(brandTitleStyle, h.T("GoWebFrameWerks · Scaling Workbench (Standalone Wasm Bundle)")),
+							h.H1(brandTitleStyle, h.T("GoWebFrameWerks · Scaling Workbench (Standalone Wasm Bundle)")),
 							h.Span(css.Style(css.FontMono(), css.FontSizeXS(), css.Color(tokMuted)), h.T("site-dist/scale/scale.wasm · Zero VDOM · Zero encoding/json · Zero rpc · Same-Binary Web Workers")),
 						),
 					),

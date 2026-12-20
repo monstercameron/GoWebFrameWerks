@@ -6,8 +6,8 @@ by `internal/apinames` (`go test ./internal/apinames/`), which parses the
 exported surface and fails on any symbol that breaks a rule. The exception list
 in that test is empty.
 
-v1.6.0 applied the scheme to the whole surface in two passes. The renames are
-listed in [Renamed in v1.6.0](#renamed-in-v160), and `fw update` rewrites
+v1.6.0 applied the scheme to the whole surface in two passes. The renames are <!-- fw:history -->
+listed in [Renamed in v1.6.0](#renamed-in-v160), and `fw update` rewrites <!-- fw:history -->
 most of them.
 
 ## Reading reactive state
@@ -185,7 +185,7 @@ to the documentation site. Binders therefore take `rx.Writable[T]` only in
 non-generic functions, and helpers that probe a writable are not generic.
 `scripts/ci size-report` guards the budget.
 
-## Renamed in v1.6.0
+## Renamed in v1.6.0 <!-- fw:history -->
 
 This release changed exported names and signatures. The old spellings were
 removed, not deprecated. The first table is the first pass; the second table

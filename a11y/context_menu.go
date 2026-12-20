@@ -164,6 +164,14 @@ func (cm *ContextMenu) List() h.Item {
 		h.ID(cm.menu.menuID),
 		h.Role("menu"),
 		h.Aria("labelledby", cm.menu.triggerID),
+		// Why: the capture flag runs before the document-level listener below, so
+		// an inside press is recorded first. Delegated stopPropagation does not
+		// stop other listeners on the document, which is why it is not relied on.
+		h.On("mousedown", func(e h.Event) {
+			if e.Button() == 0 && cm.menu.open.Peek() {
+				cm.menu.insideMouseDown.Store(true)
+			}
+		}, h.Capture()),
 		h.On("mousedown", func(e h.Event) {
 			e.StopPropagation()
 		}),
@@ -176,9 +184,15 @@ func (cm *ContextMenu) List() h.Item {
 			}
 		}),
 		h.OnDocument("mousedown", func(e h.Event) {
+			if e.Button() != 0 {
+				return
+			}
+			if cm.menu.insideMouseDown.Swap(false) {
+				return
+			}
 			// The pointer moved focus to whatever was clicked, so dismiss without
 			// restoring focus to the trigger, which would steal it back.
-			if e.Button() == 0 && cm.menu.open.Peek() {
+			if cm.menu.open.Peek() {
 				cm.menu.Close()
 			}
 		}),

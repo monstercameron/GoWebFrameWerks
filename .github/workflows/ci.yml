@@ -43,6 +43,16 @@ jobs:
       - name: Run native go vet (cmd/fw)
         run: go vet -C cmd/fw ./...
 
+      - name: Run go vet (site module, native and js/wasm)
+        run: |
+          go vet -C site ./...
+          GOOS=js GOARCH=wasm go vet -C site ./...
+
+      - name: Run go vet (restaurant example module, native and js/wasm)
+        run: |
+          go vet -C examples/15-restaurant ./...
+          GOOS=js GOARCH=wasm go vet -C examples/15-restaurant ./...
+
       - name: Build fw CLI and run fw vet / fw doclint
         run: |
           go build -C cmd/fw -o "$RUNNER_TEMP/fw" .
@@ -80,6 +90,9 @@ jobs:
 
       - name: Scan cmd/fw module
         run: govulncheck -C cmd/fw ./...
+
+      - name: Scan restaurant example module
+        run: govulncheck -C examples/15-restaurant ./...
 
   wasm-purity-and-examples:
     name: Wasm Purity and Examples
@@ -145,6 +158,8 @@ jobs:
           go test -race -tags fwdev -count=1 ./devtools ./internal/devhook
           go run ./scripts/ci coverage --profile="$RUNNER_TEMP/coverage.out" --min=80 --exclude=examples/,site,scale-demo,scripts/ci,bench/,tools/
           go test -C cmd/fw -race -count=1 ./...
+          go test -C site -race -count=1 ./...
+          go test -C examples/15-restaurant -race -count=1 ./...
 
       - name: Run root, fwdev, and cmd/fw tests (Windows)
         if: runner.os == 'Windows'
@@ -168,6 +183,10 @@ jobs:
             go test -tags fwdev -count=1 ./devtools ./internal/devhook
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             go test -C cmd/fw -count=1 ./...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            go test -C site -count=1 ./...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            go test -C examples/15-restaurant -count=1 ./...
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             foreach ($k in $orig.Keys) {

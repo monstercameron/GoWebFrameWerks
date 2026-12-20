@@ -6,7 +6,7 @@ If you already know React 19 or SolidJS, you can transfer almost all of your fro
 
 ## Complete Concept Mapping Table
 
-| Concept | React 19 | SolidJS | GoWebFrameWerks (`v1.1.0`) |
+| Concept | React 19 | SolidJS | GoWebFrameWerks |
 | --- | --- | --- | --- |
 | **Component execution** | Re-runs on every state change (VDOM diff) | Runs once on mount | Runs once on mount (`func(context.Context) h.Node`) |
 | **State** | `useState(init)` | `createSignal(init)` | `rx.New(init)` / `rx.NewEqual(init, eq)` |

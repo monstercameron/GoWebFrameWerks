@@ -49,11 +49,11 @@ Specifically:
 
 ## 3. `Resource` vs. `Action` value reads (`API-4`)
 
-In `v1.x`, `rx.Resource[T]` and `rx.Action[In, Out]` had a historical signature difference on `Value(t)`. `v1.6.0` removed the `Resource.Value` alias, so the two types now differ only in `Action.Data(t)`, which keeps its `(Out, bool)` shape:
+In `v1.x`, `rx.Resource[T]` and `rx.Action[In, Out]` had a historical signature difference on `Value(t)`. `v1.6.0` removed the `Resource.Value` alias, so the two types now differ only in `Action.Data(t)`, which keeps its `(Out, bool)` shape: <!-- fw:history -->
 
 | Type | Canonical `v1.x` Read | Presence-Checked `v1.x` Read | Notes |
 | --- | --- | --- | --- |
-| `*rx.Resource[T]` | `res.Get(t *rx.Track) T` | `res.Data(t *rx.Track) (T, bool)` | `res.Get` satisfies `rx.Getter[T]` directly (pass to `h.Text`, `rx.NewMemo`, etc.). The `v1.0` alias `res.Value(t)` was removed in `v1.6.0`; use `res.Get(t)`. |
+| `*rx.Resource[T]` | `res.Get(t *rx.Track) T` | `res.Data(t *rx.Track) (T, bool)` | `res.Get` satisfies `rx.Getter[T]` directly (pass to `h.Text`, `rx.NewMemo`, etc.). The `v1.0` alias `res.Value(t)` was removed in `v1.6.0`; use `res.Get(t)`. | <!-- fw:history -->
 | `*rx.Action[In, Out]` | `act.Value(t *rx.Track) (Out, bool)` | `act.Value(t *rx.Track) (Out, bool)` | Returns `(Out, bool)` indicating whether a submission has completed with a result. |
 
 ### `v2.0.0` Unification Plan
@@ -87,14 +87,14 @@ In `v2.0.0`, GoWebFrameWerks plans to consolidate `*Equal` constructor variants 
 
 ## 5. Deprecated Aliases & Canonical Names (`API-3`)
 
-The table lists each canonical name with the `v1.0` spelling it replaced. The `v1.6.0` release removed the spellings marked "removed in `v1.6.0`"; see [Renamed in v1.6.0](api-naming.md#renamed-in-v160) for the full table. All new code, documentation, examples, and LLM-generated snippets MUST use the **Canonical (`v1.1+`)** column exclusively:
+The table lists each canonical name with the `v1.0` spelling it replaced. The `v1.6.0` release removed the spellings marked "removed in `v1.6.0`"; see [Renamed in v1.6.0](api-naming.md#renamed-in-v160) for the full table. All new code, documentation, examples, and LLM-generated snippets MUST use the **Canonical (`v1.1+`)** column exclusively: <!-- fw:history -->
 
-| Concept | Canonical (`v1.1+`) | Deprecated / Legacy Alias (`v1.0`) | Guidance |
+| Concept | Canonical (`v1.1+`) | Deprecated / Legacy Alias (`v1.0`) | Guidance | <!-- fw:history -->
 | --- | --- | --- | --- |
-| KeyedList insert by index | `list.InsertAt(idx, item)` | `list.Insert(idx, item)` (removed in `v1.6.0`) | Always use `InsertAt`. |
-| KeyedList update by key | `list.UpdateKey(k, fn)` | `list.UpdateByKey(k, fn)` (removed in `v1.6.0`) | Always use `UpdateKey`. |
-| KeyedList remove by key | `list.RemoveKey(k)` | `list.RemoveByKey(k)` (removed in `v1.6.0`) | Always use `RemoveKey`. |
-| Resource tracked value read | `res.Get(t)` *(or `res.Data(t)` for `(T, bool)`)* | `res.Value(t)` (removed in `v1.6.0`) | Always use `res.Get(t)`; matches `rx.Getter[T]` and avoids confusion with `Action.Data(t) (Out, bool)`. |
+| KeyedList insert by index | `list.InsertAt(idx, item)` | `list.Insert(idx, item)` (removed in `v1.6.0`) | Always use `InsertAt`. | <!-- fw:history -->
+| KeyedList update by key | `list.UpdateKey(k, fn)` | `list.UpdateByKey(k, fn)` (removed in `v1.6.0`) | Always use `UpdateKey`. | <!-- fw:history -->
+| KeyedList remove by key | `list.RemoveKey(k)` | `list.RemoveByKey(k)` (removed in `v1.6.0`) | Always use `RemoveKey`. | <!-- fw:history -->
+| Resource tracked value read | `res.Get(t)` *(or `res.Data(t)` for `(T, bool)`)* | `res.Value(t)` (removed in `v1.6.0`) | Always use `res.Get(t)`; matches `rx.Getter[T]` and avoids confusion with `Action.Data(t) (Out, bool)`. | <!-- fw:history -->
 | `a11y` widget bindings | Single-item `h.Item` methods: `dlg.Trigger()`, `dlg.Dialog()`, `dlg.Title()`, `dlg.Desc()`, `dlg.Backdrop()`, `tabs.List()`, `tabs.Tab(i)`, `tabs.Panel(i)`, `menu.Trigger()`, `menu.Menu()`, `menu.Item(i)`, `cb.Input()`, `cb.Listbox()`, `cb.Option(i)`, `tp.Trigger()`, `tp.Tooltip()`, plus `Trigger()`/`Panel()`/`MenuItem()` on newer widgets | Slice-returning `[]h.Item` `*Attrs()` methods (`TriggerAttrs()`, `DialogAttrs()`, `TabAttrs(i)`, `ItemAttrs(i)`, etc.) | Pass single-item methods directly inside `h.Button(dlg.Trigger(), ...)` — zero `append(...)` slice boilerplate. |
 | Grouping reusable `h.Item` bundles | `h.Group(items...)` | Manual `[]h.Item` + `append(...)` helpers | Compose reusable classes, attributes, and handlers as a single `h.Item`. |
 | CSS font-family & background | `css.FontFamily("...")`, `css.Background("...")` *(and `css.Bg("...")`)* | `css.RawDecl("font-family", ...)` / `css.RawDecl("background", ...)` | Prefer typed `css` rules over `css.RawDecl`. |

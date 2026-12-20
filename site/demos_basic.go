@@ -866,6 +866,7 @@ func newSiteI18nBundle() *i18n.Bundle {
 		},
 	})
 
+	mergeWidgetCatalogues(b)
 	return b
 }
 

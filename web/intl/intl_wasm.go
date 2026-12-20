@@ -20,6 +20,32 @@ func tryJS(fn func() (string, bool)) (out string, ok bool) {
 	return fn()
 }
 
+// maxCachedFormatters bounds each formatter cache. An application uses a
+// handful of locales and option sets, so the bound is only a safety net.
+const maxCachedFormatters = 64
+
+// Constructing an Intl formatter costs far more than calling one, and a screen
+// that shows live figures formats many times a second, so each formatter is
+// built once for its locale and options and reused. A constructor that throws
+// is never stored: the call falls back to the pure-Go result every time. The
+// maps are only touched from the single wasm thread.
+type (
+	numberKey struct {
+		locale string
+		opts   NumberOptions
+	}
+	dateKey struct {
+		locale string
+		opts   DateTimeOptions
+	}
+)
+
+var (
+	numberFormats = map[numberKey]js.Value{}
+	dateFormats   = map[dateKey]js.Value{}
+	pluralRules   = map[string]js.Value{}
+)
+
 // FormatNumber formats v using the browser's Intl.NumberFormat. Invalid locales
 // or options fall back to the same result the native build returns.
 func FormatNumber(locale string, v float64, opts NumberOptions) string {
@@ -34,25 +60,33 @@ func formatNumberJS(locale string, v float64, opts NumberOptions) (string, bool)
 	if intlObj.IsUndefined() || intlObj.IsNull() {
 		return "", false
 	}
-	jsOpts := js.Global().Get("Object").New()
-	if opts.Style != "" {
-		jsOpts.Set("style", opts.Style)
-	}
-	if opts.Currency != "" {
-		jsOpts.Set("currency", opts.Currency)
-	}
-	if opts.MinimumFractionDigits > 0 || opts.MaximumFractionDigits > 0 {
-		if opts.MinimumFractionDigits > 0 {
-			jsOpts.Set("minimumFractionDigits", opts.MinimumFractionDigits)
+	key := numberKey{locale, opts}
+	nf, hit := numberFormats[key]
+	if !hit {
+		jsOpts := js.Global().Get("Object").New()
+		if opts.Style != "" {
+			jsOpts.Set("style", opts.Style)
 		}
-		if opts.MaximumFractionDigits > 0 {
-			jsOpts.Set("maximumFractionDigits", opts.MaximumFractionDigits)
+		if opts.Currency != "" {
+			jsOpts.Set("currency", opts.Currency)
 		}
+		if opts.MinimumFractionDigits > 0 || opts.MaximumFractionDigits > 0 {
+			if opts.MinimumFractionDigits > 0 {
+				jsOpts.Set("minimumFractionDigits", opts.MinimumFractionDigits)
+			}
+			if opts.MaximumFractionDigits > 0 {
+				jsOpts.Set("maximumFractionDigits", opts.MaximumFractionDigits)
+			}
+		}
+		if opts.DisableGrouping {
+			jsOpts.Set("useGrouping", false)
+		}
+		nf = intlObj.Get("NumberFormat").New(localeArg(locale), jsOpts)
+		if len(numberFormats) >= maxCachedFormatters {
+			clear(numberFormats)
+		}
+		numberFormats[key] = nf
 	}
-	if opts.DisableGrouping {
-		jsOpts.Set("useGrouping", false)
-	}
-	nf := intlObj.Get("NumberFormat").New(localeArg(locale), jsOpts)
 	return nf.Call("format", v).String(), true
 }
 
@@ -70,20 +104,28 @@ func formatDateTimeJS(locale string, t time.Time, opts DateTimeOptions) (string,
 	if intlObj.IsUndefined() || intlObj.IsNull() {
 		return "", false
 	}
-	jsOpts := js.Global().Get("Object").New()
-	if opts.DateStyle != "" {
-		jsOpts.Set("dateStyle", opts.DateStyle)
+	key := dateKey{locale, opts}
+	df, hit := dateFormats[key]
+	if !hit {
+		jsOpts := js.Global().Get("Object").New()
+		if opts.DateStyle != "" {
+			jsOpts.Set("dateStyle", opts.DateStyle)
+		}
+		if opts.TimeStyle != "" {
+			jsOpts.Set("timeStyle", opts.TimeStyle)
+		}
+		if opts.TimeZone != "" {
+			jsOpts.Set("timeZone", opts.TimeZone)
+		}
+		if opts.HourCycle != "" {
+			jsOpts.Set("hourCycle", opts.HourCycle)
+		}
+		df = intlObj.Get("DateTimeFormat").New(localeArg(locale), jsOpts)
+		if len(dateFormats) >= maxCachedFormatters {
+			clear(dateFormats)
+		}
+		dateFormats[key] = df
 	}
-	if opts.TimeStyle != "" {
-		jsOpts.Set("timeStyle", opts.TimeStyle)
-	}
-	if opts.TimeZone != "" {
-		jsOpts.Set("timeZone", opts.TimeZone)
-	}
-	if opts.HourCycle != "" {
-		jsOpts.Set("hourCycle", opts.HourCycle)
-	}
-	df := intlObj.Get("DateTimeFormat").New(localeArg(locale), jsOpts)
 	jsDate := js.Global().Get("Date").New(float64(t.UnixMilli()))
 	return df.Call("format", jsDate).String(), true
 }
@@ -142,7 +184,14 @@ func pluralRuleJS(locale string, n float64) (string, bool) {
 	if intlObj.IsUndefined() || intlObj.IsNull() {
 		return "", false
 	}
-	pr := intlObj.Get("PluralRules").New(localeArg(locale))
+	pr, hit := pluralRules[locale]
+	if !hit {
+		pr = intlObj.Get("PluralRules").New(localeArg(locale))
+		if len(pluralRules) >= maxCachedFormatters {
+			clear(pluralRules)
+		}
+		pluralRules[locale] = pr
+	}
 	res := pr.Call("select", n).String()
 	return res, res != ""
 }

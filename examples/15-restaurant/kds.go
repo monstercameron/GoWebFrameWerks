@@ -7,12 +7,16 @@ import (
 	"strconv"
 
 	"github.com/monstercameron/GoWebFrameWerks/anim"
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/menu"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // Escalation thresholds in minutes since a ticket was fired.
@@ -22,23 +26,23 @@ const (
 )
 
 var (
-	ticketGrid = sx("display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s3); align-items: start")
-	ticketCard = sx("display: flex; flex-direction: column; background: var(--paper); color: var(--paper-ink); border-radius: var(--r2); border: 1px solid var(--line-strong); border-top: 8px solid var(--urg); box-shadow: var(--shadow-1); overflow: hidden; --urg: var(--ok)")
-	urgWarn    = sx("--urg: var(--warn)")
-	urgLate    = sx("--urg: var(--danger)")
-	ticketHead = sx("display: flex; flex-wrap: wrap; row-gap: 4px; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px dashed rgba(0,0,0,0.35)")
-	ticketName = sx("font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1")
-	ticketTime = sx("white-space: nowrap; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 5px; font-weight: 800; font-size: 14px; padding: 2px 9px; border-radius: 999px; background: var(--urg); color: var(--paper)")
-	ticketBody = sx("padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s2)")
-	tLine      = sx("display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 var(--s2); align-items: baseline; font-size: 16px; font-weight: 700; line-height: 1.25")
-	tLineVoid  = sx("text-decoration: line-through; opacity: 0.55")
-	tSub       = sx("grid-column: 2; font-size: 13.5px; font-weight: 600; opacity: 0.8")
-	allDay     = sx("display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r3); align-items: center")
-	allDayItem = sx("display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 var(--s3); border-radius: 8px; background: var(--surface-3); font-weight: 700; font-size: 14px")
-	allDayNum  = sx("font-family: var(--font-display); font-size: 22px; font-weight: 700; color: var(--accent)")
-	bumpBtn    = sx("margin: 0; border-radius: 0; min-height: 52px; font-size: 16px", btnPrimary)
-	doneRow    = sx("display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface)")
-	sectionH   = sx("font-size: 14px; font-weight: 800; color: var(--ink-2); margin: var(--s5) 0 var(--s2)")
+	ticketGrid = css.Style(css.Decls("display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s3); align-items: start"))
+	ticketCard = css.Style(css.Decls("display: flex; flex-direction: column; background: var(--paper); color: var(--paper-ink); border-radius: var(--r2); border: 1px solid var(--line-strong); border-top: 8px solid var(--urg); box-shadow: var(--shadow-1); overflow: hidden; --urg: var(--ok)"))
+	urgWarn    = css.Style(css.Decls("--urg: var(--warn)"))
+	urgLate    = css.Style(css.Decls("--urg: var(--danger)"))
+	ticketHead = css.Style(css.Decls("display: flex; flex-wrap: wrap; row-gap: 4px; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px dashed rgba(0,0,0,0.35)"))
+	ticketName = css.Style(css.Decls("font-family: var(--font-display); font-size: 30px; font-weight: 700; line-height: 1"))
+	ticketTime = css.Style(css.Decls("white-space: nowrap; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 5px; font-weight: 800; font-size: 14px; padding: 2px 9px; border-radius: 999px; background: var(--urg); color: var(--paper)"))
+	ticketBody = css.Style(css.Decls("padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s2)"))
+	tLine      = css.Style(css.Decls("display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 var(--s2); align-items: baseline; font-size: 16px; font-weight: 700; line-height: 1.25"))
+	tLineVoid  = css.Style(css.Decls("text-decoration: line-through; opacity: 0.55"))
+	tSub       = css.Style(css.Decls("grid-column: 2; font-size: 13.5px; font-weight: 600; opacity: 0.8"))
+	allDay     = css.Style(css.Decls("display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r3); align-items: center"))
+	allDayItem = css.Style(css.Decls("display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 var(--s3); border-radius: 8px; background: var(--surface-3); font-weight: 700; font-size: 14px"))
+	allDayNum  = css.Style(css.Decls("font-family: var(--font-display); font-size: 22px; font-weight: 700; color: var(--accent)"))
+	bumpRow    = css.Style(css.Decls("display: flex; padding: var(--s2)"))
+	doneRow    = css.Style(css.Decls("display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface)"))
+	sectionH   = css.Style(css.Decls("font-size: 14px; font-weight: 800; color: var(--ink-2); margin: var(--s5) 0 var(--s2)"))
 )
 
 func urgency(mins int64) int {
@@ -72,22 +76,27 @@ func kdsPage(ctx context.Context, rc *router.Context) h.Node {
 		title = "kds.bar"
 	}
 	return h.Div(h.TestID("kds-"+string(station)),
-		pageHeader(ctx, title, h.Span(chip, h.TestID("kds-open"), h.Text(i18n.BindPlural(ctx, "tickets_open", func(t *rx.Track) float64 { return float64(open.Len(t)) })))),
+		pageHeader(ctx, title, widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Attrs: testID("kds-open")},
+			Label: live(i18n.BindPlural(ctx, "tickets_open", func(t *rx.Track) float64 { return float64(open.Len(t)) }))})),
 		allDayStrip(ctx, st, open),
-		h.If(func(t *rx.Track) bool { return open.Len(t) == 0 }, func(context.Context) h.Node {
-			return h.Div(emptyBox, icon("check", sx("width: 40px; height: 40px")), h.H2(sx("font-size: 20px"), tr(ctx, "kds.clear")), h.P(tr(ctx, "kds.clear_help")))
+		h.If(rx.Eq(open.Len, 0), func(ctx context.Context) h.Node {
+			return h.Div(h.TestID("kds-empty"), emptyState(ctx, "check", "kds.clear", "kds.clear_help"))
 		}),
 		h.Div(ticketGrid, h.TestID("ticket-grid"), anim.ForFLIP(open, flipOpts, func(ctx context.Context, row rx.Read[pos.Ticket], _ rx.Read[int]) h.Node {
 			return ticketView(ctx, st, row)
 		})),
 		h.If(func(t *rx.Track) bool { return done.Len(t) > 0 }, func(context.Context) h.Node {
 			return h.Section(h.H2(sectionH, tr(ctx, "kds.recent")),
-				h.Div(colFlex, sx("gap: var(--s2)"), h.ForValues(func(t *rx.Track) []pos.Ticket { return firstN(done.All(t), 6) }, func(ctx context.Context, tk pos.Ticket) h.Node {
-					return h.Div(doneRow, h.TestID("done-"+strconv.Itoa(tk.ID)),
-						h.Span(strong, h.T(tk.TableName)), h.Span(muted, tr(ctx, "course."+strconv.Itoa(tk.Course))), h.Div(spacer),
-						h.Button(btnSmall, h.Type("button"), h.TestID("recall-"+strconv.Itoa(tk.ID)), icon("undo"), tr(ctx, "kds.recall"),
-							h.Click(func() { st.Do(func(w *pos.World) error { return w.Recall(tk.ID) }) })))
-				})))
+				// Keyed by ticket: a bump adds one row at the top and drops one at the bottom,
+				// and the other rows, with their buttons, stay as they are.
+				h.Div(colFlex, gapS2, h.ForSlice(func(t *rx.Track) []pos.Ticket { return firstN(done.All(t), 6) }, func(tk pos.Ticket) int { return tk.ID }, eqTicket,
+					func(ctx context.Context, row rx.Read[pos.Ticket], _ rx.Read[int]) h.Node {
+						tk := row.Peek()
+						return h.Div(doneRow, h.TestID("done-"+strconv.Itoa(tk.ID)),
+							h.Span(strong, h.T(tk.TableName)), h.Span(muted, tr(ctx, "course."+strconv.Itoa(tk.Course))), h.Div(spacer),
+							kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("recall-" + strconv.Itoa(tk.ID))}, Label: msg("kds.recall"), Variant: kit.Secondary, Leading: glyph("undo"),
+								OnClick: func() { st.Do(func(w *pos.World) error { return w.Recall(tk.ID) }) }}))
+					})))
 		}),
 		soldOutPanel(ctx, st))
 }
@@ -157,13 +166,13 @@ func ticketView(ctx context.Context, st *Store, row rx.Read[pos.Ticket]) h.Node 
 		h.BindAttr("aria-label", func(t *rx.Track) string {
 			return tk.TableName + ", " + tt(ctx, t, "course."+strconv.Itoa(tk.Course)) + ", " + tt(ctx, t, "urgency."+strconv.Itoa(level(t)))
 		}),
-		css1(func(t *rx.Track) bool { return level(t) == 1 }, urgWarn), css1(func(t *rx.Track) bool { return level(t) == 2 }, urgLate),
+		css1(rx.Eq(level, 1), urgWarn), css1(rx.Eq(level, 2), urgLate),
 		h.Div(ticketHead,
 			h.Span(ticketName, h.T(tk.TableName)),
-			h.Span(sx("font-size: 13px; font-weight: 800"), tr(ctx, "course."+strconv.Itoa(tk.Course))),
+			h.Span(courseLabel, tr(ctx, "course."+strconv.Itoa(tk.Course))),
 			h.Span(ticketTime, h.TestID("elapsed-"+strconv.Itoa(tk.ID)),
-				h.Span(sx("display: inline-flex"), h.Key(level, func(_ context.Context, l int) h.Node {
-					return icon([]string{"clock", "hourglass", "alert"}[l], sx("width: 15px; height: 15px"))
+				h.Span(inlineBox, h.Key(level, func(_ context.Context, l int) h.Node {
+					return icon([]string{"clock", "hourglass", "alert"}[l], icon15)
 				})),
 				h.Text(func(t *rx.Track) string {
 					m := mins(t)
@@ -192,10 +201,10 @@ func ticketView(ctx context.Context, st *Store, row rx.Read[pos.Ticket]) h.Node 
 				return h.Div(tLine, css1(func(t *rx.Track) bool { return lr.Get(t).Void }, tLineVoid),
 					h.Span(mono, h.Text(func(t *rx.Track) string { return strconv.Itoa(lr.Get(t).Qty) + "×" })),
 					h.Span(h.Text(func(t *rx.Track) string { _ = loc(t); return st.ItemName(t, l.Item) })),
-					h.If(func(t *rx.Track) bool { return sub(t) != "" }, func(context.Context) h.Node { return h.Span(tSub, h.Text(sub)) }))
+					h.If(rx.Not(rx.Eq(sub, "")), func(context.Context) h.Node { return h.Span(tSub, h.Text(sub)) }))
 			})),
-		h.Button(bumpBtn, h.Type("button"), h.TestID("bump-"+strconv.Itoa(tk.ID)), icon("check"), tr(ctx, "kds.bump"),
-			h.Click(func() { st.Do(func(w *pos.World) error { return w.Bump(tk.ID) }) })))
+		h.Div(bumpRow, kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeLg, Attrs: testID("bump-" + strconv.Itoa(tk.ID))}, Label: msg("kds.bump"), Variant: kit.Primary, Block: true, Shape: kit.ShapeSquare, Leading: glyph("check"),
+			OnClick: func() { st.Do(func(w *pos.World) error { return w.Bump(tk.ID) }) }})))
 }
 
 // soldOutPanel lists the items marked sold out, with a control to restore each
@@ -224,24 +233,31 @@ func soldOutPanel(ctx context.Context, st *Store) h.Node {
 		return items
 	}
 	loc := i18n.Locale(ctx)
-	return h.Section(card, h.TestID("soldout"), sx("margin-top: var(--s5); padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3)"),
-		h.H2(sx("font-size: 15px; font-weight: 800"), tr(ctx, "kds.soldout")),
-		h.P(muted, tr(ctx, "kds.soldout_help")),
-		h.Div(wrapRow,
-			h.Select(input, sx("min-width: 240px"), h.TestID("soldout-pick"), h.BindAttr("aria-label", i18n.BindT(ctx, "kds.soldout_pick")), h.BindSelect(pick),
-				h.Option(h.Value(""), tr(ctx, "kds.soldout_choose")),
-				h.ForValues(avail, func(_ context.Context, it menu.Item) h.Node {
-					return h.Option(h.Value(it.ID), h.Text(func(t *rx.Track) string { return it.Name.In(loc(t)) }))
-				})),
-			h.Button(btnBase, h.Type("button"), h.TestID("soldout-add"), h.DisabledIf(func(t *rx.Track) bool { return pick.Get(t) == "" }), icon("x"), tr(ctx, "kds.mark_out"),
-				h.Click(func() {
-					id := pick.Peek()
-					st.Do(func(w *pos.World) error { w.SetSoldOut(id, true); return nil })
-					pick.Set("")
-				}))),
-		h.Div(wrapRow, h.ForValues(out, func(ctx context.Context, it menu.Item) h.Node {
-			return h.Button(btnSmall, h.Type("button"), h.TestID("restore-"+it.ID), icon("undo"),
-				h.Text(func(t *rx.Track) string { return it.Name.In(loc(t)) + " · " + tt(ctx, t, "kds.restore") }),
-				h.Click(func() { st.Do(func(w *pos.World) error { w.SetSoldOut(it.ID, false); return nil }) }))
-		})))
+	options := func(t *rx.Track) []kit.Option {
+		items := avail(t)
+		out := make([]kit.Option, 0, len(items)+1)
+		out = append(out, kit.Option{Value: "", Label: msg("kds.soldout_choose")})
+		for _, it := range items {
+			out = append(out, kit.Option{Value: it.ID, Label: kit.Lit(it.Name.In(loc(t)))})
+		}
+		return out
+	}
+	return widgets.Card(ctx, widgets.CardOpts{Common: kit.Common{Attrs: append(testID("soldout"), topGapS5)},
+		Title: msg("kds.soldout"), Text: msg("kds.soldout_help"), HeadingLevel: 2,
+		Body: func(ctx context.Context) h.Node {
+			return h.Div(colFlex,
+				h.Div(wrapRow,
+					kit.Select(ctx, kit.SelectOpts{Common: kit.Common{AriaLabel: msg("kds.soldout_pick"), Attrs: append(testID("soldout-pick"), wideSelect)}, Value: pick, OptionsFn: options}),
+					kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Disabled: rx.Eq(pick.Get, ""), Attrs: testID("soldout-add")}, Label: msg("kds.mark_out"), Variant: kit.Secondary, Leading: glyph("x"),
+						OnClick: func() {
+							id := pick.Peek()
+							st.Do(func(w *pos.World) error { w.SetSoldOut(id, true); return nil })
+							pick.Set("")
+						}})),
+				h.Div(wrapRow, h.ForValues(out, func(ctx context.Context, it menu.Item) h.Node {
+					return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("restore-" + it.ID)}, Variant: kit.Secondary, Leading: glyph("undo"),
+						Label:   live(func(t *rx.Track) string { return it.Name.In(loc(t)) + " · " + tt(ctx, t, "kds.restore") }),
+						OnClick: func() { st.Do(func(w *pos.World) error { w.SetSoldOut(it.ID, false); return nil }) }})
+				})))
+		}})
 }

@@ -4,36 +4,31 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/menu"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 var (
-	menuHead   = sx("display: flex; flex: none; flex-direction: column; gap: var(--s3); padding-bottom: var(--s3)")
-	menuPane   = sx("display: flex; flex-direction: column; height: 100%; min-height: 0")
-	menuScroll = sx("--fade-bg: var(--bg); flex: 1; min-height: 0; padding: 8px 0; padding-inline-end: var(--s1)", scrollFade)
-	catRow     = sx("display: flex; flex-wrap: wrap; gap: var(--s2)")
-	catBtn     = sx("flex: none; min-height: var(--tap); padding: 0 var(--s4); border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); font: inherit; font-weight: 700; cursor: pointer", focusRing,
-		ariaPressed("background: var(--ink); color: var(--bg); border-color: var(--ink)"))
-	menuGrid = sx("display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--s3)")
-	itemCard = sx("display: flex; flex-direction: column; gap: var(--s2); text-align: start; padding: var(--s3) var(--s4); min-height: 112px; border-radius: var(--r3); border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer", focusRing,
-		hover("border-color: var(--accent); box-shadow: var(--shadow-1)"), active("transform: scale(0.985)"))
-	itemName  = sx("font-weight: 800; font-size: 15.5px; line-height: 1.25")
-	itemDesc  = sx("font-size: 13px; line-height: 1.35; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden")
-	itemFoot  = sx("display: flex; align-items: center; gap: 6px; margin-top: auto; flex-wrap: wrap")
-	itemPrice = sx("font-weight: 800; margin-inline-start: auto; font-variant-numeric: tabular-nums")
-	tag       = sx("display: inline-flex; align-items: center; min-height: 22px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 700; background: var(--surface-3); color: var(--ink-2)")
-	tagDiet   = sx("background: var(--ok-tint); color: var(--ok)", tag)
-	modGroup  = sx("display: flex; flex-direction: column; gap: var(--s2); border: 0; padding: 0; margin: 0")
-	modLegend = sx("font-weight: 800; font-size: 14px; display: flex; gap: var(--s2); align-items: baseline; padding: 0")
-	modOpts   = sx("display: flex; flex-wrap: wrap; gap: var(--s2)")
-	modOpt    = sx("display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--tap); padding: 0 var(--s4); border-radius: var(--r2); border: 1.5px solid var(--line-strong); background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer", focusRing,
-		ariaChecked("border-color: var(--accent); background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--accent)"))
-	stepper    = sx("display: inline-flex; align-items: center; gap: var(--s2)")
-	stepperNum = sx("min-width: 28px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums")
+	menuHead   = css.Style(css.Decls("display: flex; flex: none; flex-direction: column; gap: var(--s3); padding-bottom: var(--s3)"))
+	menuPane   = css.Style(css.Decls("display: flex; flex-direction: column; height: 100%; min-height: 0"))
+	menuScroll = css.Style(scrollFade, css.Decls("--fade-bg: var(--bg); flex: 1; min-height: 0; padding: 8px 0; padding-inline-end: var(--s1)"))
+	menuGrid   = css.Style(css.Decls("display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--s3)"))
+	itemCard   = css.Style(css.Decls("display: flex; flex-direction: column; gap: var(--s2); text-align: start; padding: var(--s3) var(--s4); min-height: 112px; border-radius: var(--r3); border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer"), focusRing, css.Hover(css.Decls("border-color: var(--accent); box-shadow: var(--shadow-1)")), css.Active(css.Decls("transform: scale(0.985)")))
+	itemName   = css.Style(css.Decls("font-weight: 800; font-size: 15.5px; line-height: 1.25"))
+	itemDesc   = css.Style(css.Decls("font-size: 13px; line-height: 1.35; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden"))
+	itemFoot   = css.Style(css.Decls("display: flex; align-items: center; gap: 6px; margin-top: auto; flex-wrap: wrap"))
+	itemPrice  = css.Style(css.Decls("font-weight: 800; margin-inline-start: auto; font-variant-numeric: tabular-nums"))
+	modGroup   = css.Style(css.Decls("display: flex; flex-direction: column; gap: var(--s2); border: 0; padding: 0; margin: 0"))
+	modLegend  = css.Style(css.Decls("font-weight: 800; font-size: 14px; display: flex; gap: var(--s2); align-items: baseline; padding: 0"))
+	stepper    = css.Style(css.Decls("display: inline-flex; align-items: center; gap: var(--s2)"))
+	modOpts    = css.Style(css.Decls("display: flex; flex-wrap: wrap; gap: var(--s2)"))
+	stepperNum = css.Style(css.Decls("min-width: 28px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums"))
 )
 
 // menuBrowser is the browsable menu: category chips, a search box and the item
@@ -67,47 +62,44 @@ func newMenuBrowser(ctx context.Context, st *Store, onPick func(menu.Item)) *men
 }
 
 func (m *menuBrowser) render(ctx context.Context) h.Node {
-	chips := []h.Item{catRow, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "menu.categories"))}
-	chips = append(chips, h.Button(catBtn, h.Type("button"), h.TestID("cat-all"), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return m.cat.Get(t) == "" })),
-		h.Click(func() { m.cat.Set("") }), tr(ctx, "menu.all")))
+	cat := mirror(ctx, func(t *rx.Track) string {
+		if c := m.cat.Get(t); c != "" {
+			return c
+		}
+		return "all"
+	}, func(v string) {
+		if v == "all" {
+			v = ""
+		}
+		m.cat.Set(v)
+	})
+	options := []kit.Option{{Value: "all", Label: msg("menu.all"), Attrs: testID("cat-all")}}
 	for _, c := range menu.Categories {
-		c := string(c)
-		chips = append(chips, h.Button(catBtn, h.Type("button"), h.TestID("cat-"+c), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return m.cat.Get(t) == c })),
-			h.Click(func() { m.cat.Set(c) }), tr(ctx, "cat."+c)))
+		options = append(options, kit.Option{Value: string(c), Label: msg("cat." + string(c)), Attrs: testID("cat-" + string(c))})
 	}
-	id := a11y.UseID(ctx, "q")
-	search := h.Div(sx("position: relative"),
-		h.Label(h.HtmlFor(id), srOnly, tr(ctx, "menu.search")),
-		h.Span(sx("position: absolute; inset-inline-start: 14px; top: 50%; translate: 0 -50%; color: var(--ink-3); pointer-events: none; display: flex"), icon("search")),
-		h.Input(input, sx("width: 100%; padding-inline-start: 44px"), h.ID(id), h.Type("search"), h.TestID("menu-search"), h.Attr("autocomplete", "off"),
-			h.BindAttr("placeholder", i18n.BindT(ctx, "menu.search_ph")), h.BindValue(m.query)))
+	search := kit.SearchField(ctx, kit.SearchFieldOpts{Common: kit.Common{AriaLabel: msg("menu.search"), Attrs: testID("menu-search")},
+		Value: m.query, Placeholder: msg("menu.search_ph"), Clearable: true})
 	return h.Section(menuPane, h.BindAttr("aria-label", i18n.BindT(ctx, "menu.title")),
-		h.Div(menuHead, search, h.Div(chips...)),
+		h.Div(menuHead, search, kit.Segmented(ctx, kit.SegmentedOpts{Label: msg("menu.categories"), Value: cat, Options: options})),
 		h.Div(h.Role("status"), srOnly, h.Text(i18n.BindPlural(ctx, "results", func(t *rx.Track) float64 { return float64(len(m.visible(t))) }))),
 		h.Div(menuScroll, h.TestID("menu-scroll"),
-			h.If(func(t *rx.Track) bool { return len(m.visible(t)) == 0 }, func(context.Context) h.Node {
-				return h.Div(emptyBox, icon("search", sx("width: 32px; height: 32px")), h.P(tr(ctx, "menu.none")))
+			h.If(func(t *rx.Track) bool { return len(m.visible(t)) == 0 }, func(ctx context.Context) h.Node {
+				return widgets.EmptyState(ctx, widgets.EmptyOpts{Leading: glyph("search"), Title: msg("menu.none"), Compact: true, Bordered: true})
 			}),
 			h.Div(menuGrid, h.TestID("menu-grid"), h.ForValues(m.visible, func(ctx context.Context, it menu.Item) h.Node { return m.card(ctx, it) }))))
 }
 
-func boolStr(f rx.Getter[bool]) rx.Getter[string] {
-	return func(t *rx.Track) string {
-		if f(t) {
-			return "true"
-		}
-		return "false"
-	}
-}
+// boolStr renders a boolean as the "true"/"false" string ARIA state attributes expect.
+func boolStr(f rx.Getter[bool]) rx.Getter[string] { return rx.Choose(f, "true", "false") }
 
 func (m *menuBrowser) card(ctx context.Context, it menu.Item) h.Node {
 	tags := make([]h.Item, 0, len(it.Allergens)+len(it.Diets)+4)
 	tags = append(tags, itemFoot)
 	for _, d := range it.Diets {
-		tags = append(tags, h.Span(tagDiet, h.Attr("title", ""), h.BindAttr("title", i18n.BindT(ctx, "diet."+d+"_long")), tr(ctx, "diet."+d)))
+		tags = append(tags, widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: []h.Item{h.BindAttr("title", i18n.BindT(ctx, "diet."+d+"_long"))}}, Label: msg("diet." + d), Tone: widgets.ToneSuccess}))
 	}
 	for _, a := range it.Allergens {
-		tags = append(tags, h.Span(tag, tr(ctx, "allergen."+a)))
+		tags = append(tags, widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Size: kit.SizeSm}, Label: msg("allergen." + a)}))
 	}
 	tags = append(tags, h.Span(itemPrice, h.Text(m.st.MoneyFn(func(*rx.Track) moneyAmount { return it.Price }))))
 	loc := i18n.Locale(ctx)
@@ -126,7 +118,7 @@ func (m *menuBrowser) card(ctx context.Context, it menu.Item) h.Node {
 // the min and max rules of each group, a quantity and a note.
 type modifierDialog struct {
 	st   *Store
-	dlg  *a11y.Dialog
+	dlg  *dialogState
 	item *rx.Signal[menu.Item]
 	sel  *rx.Signal[[]menu.Sel]
 	qty  *rx.Signal[int]
@@ -135,7 +127,7 @@ type modifierDialog struct {
 }
 
 func newModifierDialog(ctx context.Context, st *Store, done func(menu.Item, []menu.Sel, int, string)) *modifierDialog {
-	return &modifierDialog{st: st, dlg: a11y.NewDialog(ctx, a11y.DialogOptions{CloseOnBackdrop: true}),
+	return &modifierDialog{st: st, dlg: newDialog(),
 		item: newValue(menu.Item{}), sel: newValue([]menu.Sel(nil)), qty: rx.New(1), note: rx.New(""), done: done}
 }
 
@@ -198,7 +190,13 @@ func (d *modifierDialog) render(ctx context.Context) h.Node {
 	loc := i18n.Locale(ctx)
 	valid := func(t *rx.Track) string { return d.st.Menu.Validate(d.item.Get(t), d.sel.Get(t)) }
 	title := func(t *rx.Track) string { return d.item.Get(t).Name.In(loc(t)) }
-	return modal(ctx, d.dlg, title, false, func(ctx context.Context) h.Node {
+	add := func() {
+		d.done(d.item.Peek(), d.sel.Peek(), d.qty.Peek(), d.note.Peek())
+		d.dlg.Close()
+	}
+	actions := []widgets.Action{cancelAction(d.dlg), {ID: "mod-add", Label: msg("order.add"), Leading: glyph("plus"), Keep: true, Attrs: testID("mod-add"),
+		Disabled: rx.Not(rx.Eq(valid, "")), OnClick: add}}
+	return modal(ctx, d.dlg, title, false, actions, func(ctx context.Context) h.Node {
 		groups := func(t *rx.Track) []menu.Group {
 			var out []menu.Group
 			for _, id := range d.item.Get(t).Groups {
@@ -217,30 +215,27 @@ func (d *modifierDialog) render(ctx context.Context) h.Node {
 				opts = append(opts, modOpts, h.Role(map[string]string{"radio": "radiogroup", "checkbox": "group"}[kind]))
 				for _, o := range g.Options {
 					o := o
-					opts = append(opts, h.Button(modOpt, h.Type("button"), h.TestID("mod-"+g.ID+"-"+o.ID), h.Role(kind),
-						h.BindAttr("aria-checked", boolStr(func(t *rx.Track) bool { return d.selected(t, g.ID, o.ID) })),
-						h.Click(func() { d.toggle(g, o.ID) }),
-						h.Text(func(t *rx.Track) string {
+					opts = append(opts, kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Attrs: testID("mod-" + g.ID + "-" + o.ID)},
+						Variant: kit.Secondary, Pressed: func(t *rx.Track) bool { return d.selected(t, g.ID, o.ID) }, OnClick: func() { d.toggle(g, o.ID) },
+						Label: live(func(t *rx.Track) string {
 							s := o.Name.In(loc(t))
 							if o.Delta != 0 {
 								s += " +" + d.st.MoneyAt(t, o.Delta)
 							}
 							return s
-						})))
+						})}))
 				}
 				return h.Div(modGroup,
 					h.Div(modLegend, h.Text(func(t *rx.Track) string { return g.Name.In(loc(t)) }),
-						h.Span(sx("font-weight: 600; font-size: 12.5px; color: var(--ink-3)"), h.Text(func(t *rx.Track) string {
+						h.Span(quietNote, h.Text(func(t *rx.Track) string {
 							return tt(ctx, t, ruleKey(g), i18n.Int("min", g.Min), i18n.Int("max", g.Max))
 						}))),
 					h.Div(opts...))
 			}),
-			h.Div(field, h.Label(h.HtmlFor("mod-note"), tr(ctx, "order.note")),
-				h.Input(input, h.ID("mod-note"), h.Type("text"), h.TestID("mod-note"), h.Attr("maxlength", "80"), h.Attr("autocomplete", "off"),
-					h.BindAttr("placeholder", i18n.BindT(ctx, "order.note_ph")), h.BindValue(d.note))),
-			h.Div(rowFlex, sx("justify-content: space-between"),
+			kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "mod-note", Attrs: testID("mod-note")}, Label: msg("order.note"), Value: d.note, MaxLength: 80, Autocomplete: "off", Placeholder: msg("order.note_ph")}),
+			h.Div(rowFlex, spreadRow,
 				d.qtyStepper(ctx),
-				h.Div(sx("font-family: var(--font-display); font-size: 26px; font-weight: 700"), h.Text(func(t *rx.Track) string {
+				h.Div(totalFigure, h.Text(func(t *rx.Track) string {
 					it := d.item.Get(t)
 					return d.st.MoneyAt(t, d.st.Menu.Price(it, d.sel.Get(t))*moneyAmount(d.qty.Get(t)))
 				}))),
@@ -249,14 +244,7 @@ func (d *modifierDialog) render(ctx context.Context) h.Node {
 					return tt(ctx, t, "err.modifier", i18n.Str("what", d.st.groupName(c)))
 				}
 				return ""
-			})),
-			h.Div(dialogFoot,
-				h.Button(btnBase, h.Type("button"), h.Click(d.dlg.Close), tr(ctx, "action.cancel")),
-				h.Button(btnPrimary, h.Type("button"), h.TestID("mod-add"), h.DisabledIf(func(t *rx.Track) bool { return valid(t) != "" }),
-					h.Click(func() {
-						d.done(d.item.Peek(), d.sel.Peek(), d.qty.Peek(), d.note.Peek())
-						d.dlg.Close()
-					}), icon("plus"), tr(ctx, "order.add"))))
+			})))
 	})
 }
 
@@ -276,8 +264,12 @@ func (d *modifierDialog) qtyStepper(ctx context.Context) h.Node {
 
 // qtyControl is a minus/number/plus stepper with 44px targets.
 func qtyControl(ctx context.Context, get rx.Getter[int], set func(int)) h.Node {
+	step := func(id, iconName, nameKey string, delta int) h.Node {
+		return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{AriaLabel: msg(nameKey), Attrs: testID(id)}, Variant: kit.Secondary, IconOnly: true,
+			Leading: glyph(iconName), OnClick: func() { set(get(rx.Untracked()) + delta) }})
+	}
 	return h.Div(stepper, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.qty")),
-		h.Button(btnBase, btnIcon, h.Type("button"), h.TestID("qty-dec"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.less")), h.Click(func() { set(get(rx.Untracked()) - 1) }), icon("minus")),
-		h.Span(stepperNum, h.Aria("live", "polite"), h.Text(func(t *rx.Track) string { return strconv.Itoa(get(t)) })),
-		h.Button(btnBase, btnIcon, h.Type("button"), h.TestID("qty-inc"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.more")), h.Click(func() { set(get(rx.Untracked()) + 1) }), icon("plus")))
+		step("qty-dec", "minus", "order.less", -1),
+		h.Span(stepperNum, h.Aria("live", "polite"), h.Text(rx.View(get, strconv.Itoa))),
+		step("qty-inc", "plus", "order.more", 1))
 }

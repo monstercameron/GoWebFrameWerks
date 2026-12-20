@@ -83,3 +83,46 @@ func TestCorrupt(t *testing.T) {
 		})
 	}
 }
+
+func TestRawCarriesAValueInsideAnother(t *testing.T) {
+	var inner Writer
+	inner.Str("table 4")
+	inner.Int(-7)
+	var outer Writer
+	outer.Int(3)
+	outer.Raw(inner.Bytes())
+	outer.Raw(nil)
+	outer.Bool(true)
+	inner.Reset()
+	if inner.Size() != 0 {
+		t.Errorf("Size after Reset got %d, want 0", inner.Size())
+	}
+
+	r := NewReaderBytes(NewReader(outer.Text()).b)
+	if got := r.Int(); got != 3 {
+		t.Errorf("Int got %d, want 3", got)
+	}
+	in := NewReaderBytes(r.Raw())
+	if got := in.Str(); got != "table 4" {
+		t.Errorf("Str got %q, want %q", got, "table 4")
+	}
+	if got := in.Int(); got != -7 {
+		t.Errorf("Int got %d, want -7", got)
+	}
+	if got := r.Raw(); len(got) != 0 {
+		t.Errorf("empty Raw got %d bytes, want 0", len(got))
+	}
+	if !r.Bool() || r.Err() != nil || in.Err() != nil {
+		t.Errorf("Bool/Err: err=%v inner=%v", r.Err(), in.Err())
+	}
+}
+
+func TestRawRejectsALengthPastTheBuffer(t *testing.T) {
+	var w Writer
+	w.Uint(50)
+	w.Bool(true)
+	r := NewReaderBytes(w.Bytes())
+	if r.Raw() != nil || r.Err() == nil {
+		t.Errorf("got err=%v, want ErrCorrupt", r.Err())
+	}
+}

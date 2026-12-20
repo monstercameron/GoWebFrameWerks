@@ -4,6 +4,17 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.7.0 — Domains, Decls and a Calm Floor (`2026-12-20`)
+
+- **History stopped freezing the page.** Opening the restaurant's History screen ran one 1,308 ms task: the ticker that fed it ran back to back and every chunk re-sorted all 10,000 bills. `rx.Every` now re-arms its timer after `fn` returns, and the screen merges sorted chunks of 250 with `report.Merge`. Measured in Chromium: the longest gap fell to 40 ms with no long tasks, and the list is ready in 1.15 s.
+- **The restaurant ran its evening many times over.** The shell started the service loop on every navigation and `Store.Start` was not idempotent, so after three screen changes there were four loops: four simulation steps, syncs and saves per tick, and a clock running four times faster than the speed chosen. It was in the old demo too. With `Start` made idempotent, a cached `Intl` formatter per locale and options (one tile update made about ten formatter constructions), fewer allocations in the simulation, and a less eager GC in the demo, Floor, Kitchen, Bar, Reports, History and the order screen show no long tasks at x50 in rush hour with every table full.
+- **`css.Decls`.** The demo's own `sx` helper became framework API: a sorted table of about 430 properties with binary search and the `BindProp` value checks. The demo's CSS came out byte-identical (354 rules) and nine routes render the same SSR HTML. The site and the counter grew by 0 and 6 bytes.
+- **Freshness check.** The site said "Try the 1.3.0 studio" for three minor releases because `release-check` only compared two constants. The new check reads the text itself; run against v1.6.29 as if it were 1.7.0 it reported 95 stale mentions.
+- **Benchmarks from CI, not a laptop.** A local run on a shared Windows ARM64 machine put first paint at 0.77x React with two of seven runs hung. The CI run on Linux for v1.6.29 gives 1.11x React on first paint and 3.00x on fine-grained updates (median of five runs, 23/23 DOM parity); the site shows that run and records the build it came from.
+- **Issue triage.** Every item of the 36 open issues was checked against the code. #10 was fully fixed and is closed; 16 items in other issues were fixed in this release with a test that failed first.
+
+---
+
 ## v1.6.29 — Numbers That Agree (`2026-12-19`)
 
 - **Found by a chart library.** A pie chart's data table listed shares as percentages. The server wrote `41.0%`, the browser `41%`, and hydration reported a missing row marker.

@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.7.0] - 2026-12-20
+
+### Added
+- `css.Decls(list)` builds a rule from a plain `property: value; ...` list. Each property is checked against a table of about 430 known CSS properties (custom properties are accepted) and each value goes through the same validation as `css.BindProp`. A malformed list or an unknown property panics with the new code `FW-CSS-BAD-DECL`.
+- `rx.Peek(g)` reads a getter without subscribing the current computation, the getter form of `Signal.Peek` (#37).
+- `h` builders for 32 elements that had none: `Caption`, `Colgroup`, `Col`, `Figure`, `Figcaption`, `Output`, `Progress`, `Meter`, `Dl`, `Dt`, `Dd`, `Abbr`, `Kbd`, `Sup`, `Sub`, `S`, `U`, `Q`, `Dfn`, `Var`, `Samp`, `Address`, `Datalist`, `Video`, `Audio`, `Picture`, `Source`, `Track`, `Wbr`, `Search`, `Menu` and `Hgroup` (#42).
+- `app.WithPortalSlots(ids...)` adds portal targets to the default document (#42).
+- `device.ClipboardWriteTextAsync(ctx, text, done)` starts a clipboard write inside the user gesture and reports the result later, for handlers that must not block (#54).
+- `fw version` and `fw --version` print the CLI version and the framework version the project requires (#45). `fw vet` accepts one package pattern or directory (#34).
+- `docs/19-domain-first-apps.md`: how to structure an application around its domain, with the restaurant demo as the worked example.
+- CI: `release-check` runs a new `freshness` check. README, `llms.txt`, docs, example READMEs and the site fail the check when they name an older release line, unless the mention is marked `fw:history`. The site's benchmark figures must come from the current or the previous minor release.
+
+### Changed
+- `rx.Every` waits its interval after `fn` returns, re-arming a timer, so a slow `fn` no longer runs back to back and the browser gets a turn between runs.
+- `web/intl` on js/wasm keeps the `Intl.NumberFormat`, `Intl.DateTimeFormat` and `Intl.PluralRules` objects it creates, up to 64 per kind keyed by locale and options, instead of building one per call.
+- The GitHub Pages site is built with GoWebFrameWidgets and looks the same. It is a nested module (`site/go.mod`), so the root module stays free of dependencies. Its size is reported, not limited; the counter and scale budgets are unchanged.
+- The restaurant demo (`examples/15-restaurant`) is built with GoWebFrameWidgets and is a nested module. Its History screen merges 10,000 bills in chunks of 250 and no longer blocks the page; saving writes only what changed, in slots and segments, and migrates the old save; its styles use `css.Decls`.
+- The site's home page and benchmark page show the Linux CI run on v1.6.29 (median of five runs, identical DOM in 23 of 23 scenarios), and demo 09 renders its grid with `virtual.List`.
+- `/scale/` shows a loading state and labels its search, filters and pager.
+
+### Fixed
+- `KeyedList.UpdateKey` no longer writes into a row that its callback removed, which could land in a pooled row reused by another key (#26).
+- `BindFloatValue` and `BindFloatValueFn` keep what the user typed when it means the same number (`1.50` stays `1.50` while editing) (#49).
+- The page title comes back to the shell title when a bound `head` title becomes empty (#21).
+- The Trusted Types policy and the native `innerHTML` setter are kept per runtime instead of in package variables (#25).
+- `a11y.ContextMenu` lists no longer close on a press inside the menu before the item's click runs (#57).
+- `fw.json` with text after the closing brace is rejected (#15).
+- The restaurant demo started another service loop on each navigation, so the evening ran several times faster than chosen and every tick did its work several times; `Start` now runs once.
+- Several `parallel` tests used `time.Sleep`; they use `testing/synctest` (#24).
+
 ## [1.6.29] - 2026-12-19
 
 ### Fixed

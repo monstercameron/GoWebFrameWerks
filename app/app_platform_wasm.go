@@ -22,6 +22,7 @@ type App struct {
 	rpcMu         sync.Mutex
 	rpcProv       RPCProvider
 	parallel      ParallelRunner
+	portalSlots   []string
 	globalCSS     []css.GlobalRule
 	onError       func(ctx context.Context, err error)
 	onMount       func(ctx context.Context)

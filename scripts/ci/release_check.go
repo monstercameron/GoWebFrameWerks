@@ -118,6 +118,14 @@ func runReleaseChecks(rootDir string, stdout io.Writer) []string {
 		fmt.Fprintf(stdout, "site: GitHub Pages app, release notes and static boot files state release line %s\n", majorMinor)
 	}
 
+	// 8. Docs and site text must not name an old release as current, and the
+	// site benchmarks must come from a recent build (see freshness.go).
+	if freshFailures, scanned := checkFreshness(rootDir, ver); len(freshFailures) > 0 {
+		failures = append(failures, freshFailures...)
+	} else {
+		fmt.Fprintf(stdout, "freshness: %d docs and site files name no release older than %s without fw:history; benchmarks are recent\n", scanned, majorMinor)
+	}
+
 	return failures
 }
 

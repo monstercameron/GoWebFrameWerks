@@ -24,6 +24,21 @@ func ClipboardWriteText(ctx context.Context, text string) error {
 	return nil
 }
 
+// ClipboardWriteTextAsync writes text like ClipboardWriteText and reports the
+// outcome through done. The mock completes synchronously, so done runs before
+// this call returns. done may be nil. On js/wasm, writeText is started in the
+// calling task, so a trusted user-activation handler can use it, and done runs
+// later from the promise settlement; see the js/wasm build for details.
+func ClipboardWriteTextAsync(ctx context.Context, text string, done func(error)) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	err := ClipboardWriteText(ctx, text)
+	if done != nil {
+		done(err)
+	}
+}
+
 // ClipboardReadText reads text from the system clipboard (or the Mock in ctx).
 func ClipboardReadText(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {

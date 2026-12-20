@@ -44,7 +44,7 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.6.0
+## Migrating to v1.6.0 <!-- fw:history -->
 
 v1.6.0 renamed and re-shaped about 90 exported APIs and removed the old spellings (the full before/after table is in [api-naming.md](./api-naming.md#renamed-in-v160)). Run `fw update --dry-run` to preview and `fw update` to apply. The tool works on syntax only, because the CLI cannot type-check your code, so it rewrites only what is unambiguous and reports the rest. Every edit and every piece of advice carries the rule code `FW-UPDATE-V16-NAMES`.
 

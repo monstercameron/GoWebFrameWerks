@@ -17,15 +17,6 @@ const TrustedTypesPolicyName = "fw"
 // createPolicy("fw").
 const fwTTSlot = "__FW_TT__"
 
-var (
-	fwTTPolicy js.Value
-	// fwTplHTMLSetter is the native Element.prototype.innerHTML setter. It is
-	// invoked through Function.prototype.call so that a Trusted Types
-	// TypeError is delivered as a recoverable js.Error: syscall/js valueSet has
-	// no try/catch in wasm_exec.js, so js.Value.Set would crash the runtime.
-	fwTplHTMLSetter js.Value
-)
-
 func safeGetJS(obj js.Value, prop string) (val js.Value) {
 	defer func() {
 		if recover() != nil {
@@ -46,14 +37,14 @@ func safeGetJS(obj js.Value, prop string) (val js.Value) {
 //
 // The createHTML rule is the built-in String function: an identity transform
 // for HTML strings that needs no js.Func, so no Wasm re-entry per mount.
-func fwTrustedHTMLPolicy() js.Value {
-	if !fwTTPolicy.IsUndefined() && !fwTTPolicy.IsNull() {
-		return fwTTPolicy
+func fwTrustedHTMLPolicy(jg *jsGlobals) js.Value {
+	if !jg.ttPolicy.IsUndefined() && !jg.ttPolicy.IsNull() {
+		return jg.ttPolicy
 	}
 	win := safeGetJS(js.Global(), "window")
 	if shared := safeGetJS(win, fwTTSlot); !jsNil(shared) {
-		fwTTPolicy = shared
-		return fwTTPolicy
+		jg.ttPolicy = shared
+		return jg.ttPolicy
 	}
 	tt := safeGetJS(win, "trustedTypes")
 	if jsNil(tt) {
@@ -71,7 +62,7 @@ func fwTrustedHTMLPolicy() js.Value {
 	func() {
 		defer func() {
 			if recover() != nil {
-				fwTTPolicy = js.Undefined()
+				jg.ttPolicy = js.Undefined()
 			}
 		}()
 		rules := objCtor.New()
@@ -80,21 +71,21 @@ func fwTrustedHTMLPolicy() js.Value {
 		if jsNil(policy) {
 			return
 		}
-		fwTTPolicy = policy
+		jg.ttPolicy = policy
 		win.Set(fwTTSlot, policy)
 	}()
-	if jsNil(fwTTPolicy) {
+	if jsNil(jg.ttPolicy) {
 		// Another creator may have won the race and published the slot.
-		fwTTPolicy = safeGetJS(win, fwTTSlot)
+		jg.ttPolicy = safeGetJS(win, fwTTSlot)
 	}
-	return fwTTPolicy
+	return jg.ttPolicy
 }
 
 // resolveTemplateHTMLSetter locates the innerHTML accessor setter by walking
-// tpl's prototype chain, and caches it for setTemplateHTMLCached. It returns
-// false when innerHTML is a plain data property or an instance-level accessor
-// (no shareable accessor to guard).
-func resolveTemplateHTMLSetter(tpl js.Value) (ok bool) {
+// tpl's prototype chain, and caches it on jg for setTemplateHTMLCached. It
+// returns false when innerHTML is a plain data property or an instance-level
+// accessor (no shareable accessor to guard).
+func resolveTemplateHTMLSetter(jg *jsGlobals, tpl js.Value) (ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
@@ -109,14 +100,14 @@ func resolveTemplateHTMLSetter(tpl js.Value) (ok bool) {
 			// per-element state, so it is only safe to share when it lives on a
 			// prototype, as every real browser's innerHTML accessor does.
 			if depth > 0 && setter.Type() == js.TypeFunction {
-				fwTplHTMLSetter = setter
+				jg.ttHTMLSetter = setter
 				return true
 			}
 			break
 		}
 		o = objCtor.Call("getPrototypeOf", o)
 	}
-	fwTplHTMLSetter = js.Undefined()
+	jg.ttHTMLSetter = js.Undefined()
 	return false
 }
 
@@ -125,29 +116,29 @@ func resolveTemplateHTMLSetter(tpl js.Value) (ok bool) {
 // setter, so call it once per runtime (the capability probe); hot paths use
 // setTemplateHTMLCached. A Trusted Types rejection panics with a recoverable
 // js.Error instead of crashing the Wasm runtime.
-func setTemplateHTML(tpl js.Value, html string) {
+func setTemplateHTML(jg *jsGlobals, tpl js.Value, html string) {
 	if jsNil(tpl) {
 		return
 	}
-	fwTTPolicy = js.Undefined()
-	resolveTemplateHTMLSetter(tpl)
-	setTemplateHTMLCached(tpl, html)
+	jg.ttPolicy = js.Undefined()
+	resolveTemplateHTMLSetter(jg, tpl)
+	setTemplateHTMLCached(jg, tpl, html)
 }
 
 // setTemplateHTMLCached is the hot-path variant of setTemplateHTML. It costs
 // one JS boundary crossing (the guarded setter call), the same as the former
 // direct property set, plus the policy createHTML call when Trusted Types are
 // enforced.
-func setTemplateHTMLCached(tpl js.Value, html string) {
+func setTemplateHTMLCached(jg *jsGlobals, tpl js.Value, html string) {
 	if jsNil(tpl) {
 		return
 	}
 	var arg any = html
-	if policy := fwTrustedHTMLPolicy(); !jsNil(policy) {
+	if policy := fwTrustedHTMLPolicy(jg); !jsNil(policy) {
 		arg = policy.Call("createHTML", html)
 	}
-	if fwTplHTMLSetter.Type() == js.TypeFunction {
-		fwTplHTMLSetter.Call("call", tpl, arg)
+	if jg.ttHTMLSetter.Type() == js.TypeFunction {
+		jg.ttHTMLSetter.Call("call", tpl, arg)
 		return
 	}
 	tpl.Set("innerHTML", arg)

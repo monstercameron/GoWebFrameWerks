@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/money"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -12,6 +13,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/validate"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // rateInput holds the money rules exactly as typed.
@@ -26,9 +30,7 @@ var (
 	rateMinCovers = rx.NewLens(func(s rateInput) string { return s.MinCovers }, func(s *rateInput, v string) { s.MinCovers = v })
 	rateTips      = rx.NewLens(func(s rateInput) string { return s.Tips }, func(s *rateInput, v string) { s.Tips = v })
 
-	setSection = sx("padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); margin-bottom: var(--s4); max-width: 760px", card)
-	setTitle   = sx("font-size: 17px; font-weight: 800")
-	setRow     = sx("display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center")
+	setSection = css.Style(css.Decls("margin-bottom: var(--s4); max-width: 760px"))
 )
 
 // parsePercent reads "8", "8.25" or "8,25" as basis points, from 0 to 50%.
@@ -101,45 +103,63 @@ func settingsPage(ctx context.Context, _ *router.Context) h.Node {
 		}
 		return nil
 	})
+	// toggle is an on/off pair of segments over a boolean setting.
 	toggle := func(id string, get func(pos.Settings) bool, set func(*pos.Settings, bool), keyOn, keyOff string) h.Node {
-		return h.Div(setRow, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "set."+id)),
-			h.Button(btnToggle, h.Type("button"), h.TestID(id+"-on"), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return get(st.Settings.Get(t)) })),
-				h.Click(func() { apply(st, func(s *pos.Settings) { set(s, true) }) }), tr(ctx, keyOn)),
-			h.Button(btnToggle, h.Type("button"), h.TestID(id+"-off"), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return !get(st.Settings.Get(t)) })),
-				h.Click(func() { apply(st, func(s *pos.Settings) { set(s, false) }) }), tr(ctx, keyOff)))
+		value := mirror(ctx, func(t *rx.Track) string {
+			if get(st.Settings.Get(t)) {
+				return "on"
+			}
+			return "off"
+		}, func(v string) { apply(st, func(s *pos.Settings) { set(s, v == "on") }) })
+		return kit.Segmented(ctx, kit.SegmentedOpts{Label: msg("set." + id), Value: value, Options: []kit.Option{
+			{Value: "on", Label: msg(keyOn), Attrs: testID(id + "-on")},
+			{Value: "off", Label: msg(keyOff), Attrs: testID(id + "-off")}}})
 	}
-	pick := func(testID, labelKey string, options []string, current func(*rx.Track) string, set func(string), name func(string) rx.Getter[string]) h.Node {
-		return h.Div(colFlex, sx("gap: var(--s2)"), h.Div(boxTitle, tr(ctx, labelKey)),
-			h.Div(setRow, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, labelKey)), h.ForValues(func(*rx.Track) []string { return options }, func(_ context.Context, o string) h.Node {
-				return h.Button(btnToggle, h.Type("button"), h.TestID(testID+"-"+o), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return current(t) == o })),
-					h.Click(func() { set(o) }), h.Text(name(o)))
-			})))
+	pick := func(prefix, labelKey string, options []string, current func(*rx.Track) string, set func(string), name func(string) kit.Text) h.Node {
+		opts := make([]kit.Option, 0, len(options))
+		for _, o := range options {
+			opts = append(opts, kit.Option{Value: o, Label: name(o), Attrs: testID(prefix + "-" + o)})
+		}
+		return kit.Segmented(ctx, kit.SegmentedOpts{Label: msg(labelKey), Value: mirror(ctx, current, set), Options: opts, Wrap: true})
 	}
 	currencies := make([]string, len(money.Currencies))
 	for i, c := range money.Currencies {
 		currencies[i] = c.Code
 	}
+	section := func(id, titleKey string, body ...h.Node) h.Node {
+		return widgets.Card(ctx, widgets.CardOpts{Common: kit.Common{Attrs: []h.Item{h.TestID(id), setSection}}, Title: msg(titleKey), HeadingLevel: 2,
+			Body: func(context.Context) h.Node { return h.Div(append([]h.Item{colFlex}, nodes(body)...)...) }})
+	}
 	return h.Div(h.TestID("settings"),
 		pageHeader(ctx, "set.title"),
-		h.Section(setSection, h.TestID("set-money"), h.H2(setTitle, tr(ctx, "set.money")),
+		section("set-money", "set.money",
 			toggle("tax-mode", func(s pos.Settings) bool { return s.TaxInclusive }, func(s *pos.Settings, v bool) { s.TaxInclusive = v }, "set.tax_incl", "set.tax_excl"),
 			toggle("tip-base", func(s pos.Settings) bool { return s.TipOnTotal }, func(s *pos.Settings, v bool) { s.TipOnTotal = v }, "set.base_total", "set.base_sub"),
 			pick("currency", "set.currency", currencies, func(t *rx.Track) string { return st.Settings.Get(t).Currency },
-				func(c string) { apply(st, func(s *pos.Settings) { s.Currency = c }) }, func(c string) rx.Getter[string] { return func(*rx.Track) string { return c } }),
+				func(c string) { apply(st, func(s *pos.Settings) { s.Currency = c }) }, kit.Lit),
 			h.Form(colFlex, h.TestID("rates-form"), h.Attr("novalidate", "novalidate"), h.Submit(submit),
 				h.Div(formGrid,
-					fieldRow(ctx, "set.food", food, inputControl("text", h.Attr("inputmode", "decimal")), "set.percent_hint"),
-					fieldRow(ctx, "set.alcohol", alcohol, inputControl("text", h.Attr("inputmode", "decimal")), "set.percent_hint"),
-					fieldRow(ctx, "set.service", service, inputControl("text", h.Attr("inputmode", "decimal")), "set.percent_hint"),
-					fieldRow(ctx, "set.min_covers", minCovers, inputControl("text", h.Attr("inputmode", "numeric")), "set.min_covers_hint"),
-					h.Div(spanAll, fieldRow(ctx, "set.tips", tips, inputControl("text"), "set.tips_hint"))),
-				h.Div(dialogFoot, h.Button(btnPrimary, h.Type("submit"), h.TestID("rates-save"), tr(ctx, "action.save"))))),
-		h.Section(setSection, h.TestID("set-look"), h.H2(setTitle, tr(ctx, "set.look")),
-			pick("theme", "theme.label", []string{"light", "dark", "system"}, st.ThemePref.Get, st.ThemePref.Set, func(o string) rx.Getter[string] { return i18n.BindT(ctx, "theme."+o) }),
-			pick("lang", "lang.label", Locales, func(t *rx.Track) string { return i18n.Locale(ctx)(t) }, st.LocaleSig.Set,
-				func(l string) rx.Getter[string] { return func(*rx.Track) string { return LocaleNames[l] } })),
-		h.Section(setSection, h.TestID("set-data"), h.H2(setTitle, tr(ctx, "set.data")), h.P(muted, tr(ctx, "set.data_help")),
-			h.Div(setRow, h.Button(btnDanger, h.Type("button"), h.TestID("reset"), icon("undo"), tr(ctx, "set.reset"), h.Click(func() { st.Reset(seed); st.Notify("set.reset_done", "") })))))
+					textField(ctx, "set.food", "set.percent_hint", food, kit.TextFieldOpts{InputMode: "decimal"}),
+					textField(ctx, "set.alcohol", "set.percent_hint", alcohol, kit.TextFieldOpts{InputMode: "decimal"}),
+					textField(ctx, "set.service", "set.percent_hint", service, kit.TextFieldOpts{InputMode: "decimal"}),
+					textField(ctx, "set.min_covers", "set.min_covers_hint", minCovers, kit.TextFieldOpts{InputMode: "numeric"}),
+					h.Div(spanAll, textField(ctx, "set.tips", "set.tips_hint", tips, kit.TextFieldOpts{}))),
+				h.Div(dialogFoot, kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Attrs: testID("rates-save")}, Label: msg("action.save"), Variant: kit.Primary, Type: kit.TypeSubmit})))),
+		section("set-look", "set.look",
+			pick("theme", "theme.label", []string{"light", "dark", "contrast", "system"}, st.ThemePref.Get, st.ThemePref.Set, func(o string) kit.Text { return msg("theme." + o) }),
+			pick("lang", "lang.label", Locales, i18n.Locale(ctx), st.LocaleSig.Set, func(l string) kit.Text { return kit.Lit(LocaleNames[l]) })),
+		section("set-data", "set.data",
+			h.P(muted, tr(ctx, "set.data_help")),
+			button(ctx, "reset", kit.Danger, msg("set.reset"), "undo", func() { st.Reset(seed); st.Notify("set.reset_done", "") })))
+}
+
+// nodes turns a list of nodes into the items a container takes.
+func nodes(list []h.Node) []h.Item {
+	out := make([]h.Item, len(list))
+	for i, n := range list {
+		out[i] = n
+	}
+	return out
 }
 
 // apply changes one setting and records it.

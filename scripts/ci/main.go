@@ -192,6 +192,8 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 		return runSoakTo(rest, stdout, stderr)
 	case "release-check":
 		return runReleaseCheckTo(rest, stdout)
+	case "freshness":
+		return runFreshnessTo(rest, stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -221,7 +223,8 @@ Subcommands:
   claims-check   Verify every Verified claim in docs/CLAIMS_LEDGER.md links to an existing file/test symbol
   apidiff        Extract or diff Tier-1 frozen exported Go API surfaces against docs/api-v1-snapshot.json
   soak           Run randomized multi-thousand-iteration leak & stability soak tests
-  release-check  Validate VERSION, api-changelog.json, llms.txt, README.md, error-codes, scaffold and GitHub Pages site sync`)
+  release-check  Validate VERSION, api-changelog.json, llms.txt, README.md, error-codes, scaffold and GitHub Pages site sync
+  freshness      Fail on docs and site text that names an old release without fw:history, and on stale benchmark provenance`)
 }
 
 // --- hygiene ---
@@ -912,8 +915,17 @@ func cmdWasmExamples(args []string, stdout io.Writer) error {
 		exName := filepath.Base(filepath.Dir(dir))
 		pkg := "./examples/" + exName + "/client"
 		outWasm := filepath.Join(tmpDir, exName+".wasm")
+		buildTarget := pkg
 
-		cmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-ldflags=-s -w", "-o", outWasm, pkg)
+		buildArgs := []string{"build"}
+		// An example with its own go.mod is a nested module outside the root
+		// module's package graph, so it must be built from its own directory.
+		if _, statErr := os.Stat(filepath.Join(filepath.Dir(dir), "go.mod")); statErr == nil {
+			buildArgs = append(buildArgs, "-C", filepath.Dir(dir))
+			buildTarget = "./client"
+		}
+		buildArgs = append(buildArgs, "-tags", "production", "-trimpath", "-ldflags=-s -w", "-o", outWasm, buildTarget)
+		cmd := exec.Command("go", buildArgs...)
 		cmd.Dir = rootDir
 		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 		if out, err := cmd.CombinedOutput(); err != nil {

@@ -179,11 +179,11 @@ import (
 func RecordBugSession() ([]byte, error) {
 	rec := replay.NewRecorder(
 		"/",
-		replay.WithAppVersion("1.0.0"),
+		replay.WithAppVersion("2.4.0"),
 		replay.WithLocale("en"),
 		replay.WithSeed(42),
 	)
-	rec.RecordInput("testid:title-input", "Ship v1.0")
+	rec.RecordInput("testid:title-input", "Ship the release")
 	rec.RecordClick("testid:save-btn")
 	rec.RecordTimerAdvance(250)
 	return replay.EncodeJSON(rec.Snapshot())

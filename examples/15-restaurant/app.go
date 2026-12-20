@@ -2,7 +2,6 @@ package restaurant
 
 import (
 	"context"
-	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
@@ -10,12 +9,12 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
-var (
-	storeKey = rx.NewKey[*Store]()
-	hashKey  = rx.NewKey[bool]()
-)
+var storeKey = rx.NewKey[*Store]()
 
 // useStore returns the app's state layer.
 func useStore(ctx context.Context) *Store { return rx.MustUse(ctx, storeKey) }
@@ -68,7 +67,6 @@ func NewApp(opts ...Option) *app.App {
 		app.WithDocument(document),
 		app.WithI18n(i18n.Config{DefaultLocale: "en", Supported: Locales, CookieName: "fw_locale", Bundle: NewBundle()}),
 		app.WithProvideFactory(storeKey, NewStore),
-		app.WithProvide(hashKey, cfg.hash),
 		app.WithOnError(func(_ context.Context, err error) { reportCrash(err) }),
 	)
 }
@@ -90,40 +88,10 @@ func document(_ context.Context, s app.DocumentSlots) h.Node {
 func safe(page func(context.Context, *router.Context) h.Node) func(context.Context, *router.Context) h.Node {
 	return func(ctx context.Context, rc *router.Context) h.Node {
 		return h.ErrorBoundary(func(_ error, reset func()) h.Node {
-			return h.Div(emptyBox, h.TestID("crash"), h.Role("alert"), icon("alert", sx("width: 40px; height: 40px")),
-				h.H1(pageTitle, tr(ctx, "crash.title")), h.P(sx("max-width: 46ch"), tr(ctx, "crash.body")),
-				h.Div(wrapRow, sx("justify-content: center"),
-					h.Button(btnBase, h.Type("button"), h.TestID("crash-retry"), tr(ctx, "crash.retry"), h.Click(reset)),
-					router.Link("/floor", btnPrimary, tr(ctx, "order.to_floor"))))
+			return h.Div(h.TestID("crash"), h.Role("alert"),
+				emptyState(ctx, "alert", "crash.title", "crash.body",
+					widgets.Action{ID: "retry", Label: msg("crash.retry"), Variant: kit.Secondary, Keep: true, OnClick: reset, Attrs: testID("crash-retry")},
+					widgets.Action{ID: "to-floor", Label: msg("order.to_floor"), Href: "/floor"}))
 		}, func(ctx context.Context) h.Node { return page(ctx, rc) })
 	}
-}
-
-// navLink is an in-app link. With history routing it is the router's link. In
-// hash mode the router would still render href="/floor", which opens the wrong
-// page from a middle-click, "open in new tab" or a copied address, so the link
-// is built here with the fragment in its href and the same click handling.
-//
-// TODO(router): router.Link should prefix the fragment itself in hash mode.
-func navLink(path string, items ...h.Item) h.Node {
-	return h.If(func(*rx.Track) bool { return true }, func(ctx context.Context) h.Node {
-		if hash, _ := rx.Use(ctx, hashKey); !hash {
-			return router.Link(path, items...)
-		}
-		rc := router.From(ctx)
-		attrs := make([]h.Item, 0, len(items)+3)
-		attrs = append(attrs, h.Href("#"+path), h.BindAttr("aria-current", func(t *rx.Track) string {
-			if cur := rc.Path(t); cur == path || strings.HasPrefix(cur, path+"/") {
-				return "page"
-			}
-			return ""
-		}), h.On("click", func(ev h.Event) {
-			if ev.DefaultPrevented() || ev.CtrlKey() || ev.MetaKey() || ev.ShiftKey() || ev.AltKey() || ev.Button() != 0 {
-				return
-			}
-			ev.PreventDefault()
-			rc.Navigate(path)
-		}))
-		return h.A(append(attrs, items...)...)
-	})
 }

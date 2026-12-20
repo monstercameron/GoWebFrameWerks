@@ -1658,8 +1658,30 @@ func (a *App) buildDocumentSlots(
 		Head:        h.Fragment(headItems...),
 		Styles:      h.Style(styleAttrs...),
 		Preloads:    preloadNode,
-		Body:        documentMountNode(shellHTML),
+		Body:        documentBody(documentMountNode(shellHTML), a.portalSlotNodes()),
 		BootScripts: h.Fragment(bootItems...),
 		Nonce:       nonce,
 	}
+}
+
+// documentBody appends the portal targets after the app root, or returns the
+// root alone when there are none so the document is unchanged.
+func documentBody(root, portals h.Node) h.Node {
+	if portals == nil {
+		return root
+	}
+	return h.Fragment(root, portals)
+}
+
+// portalSlotNodes returns the PortalSlot nodes declared by WithPortalSlots, or
+// nil when none are declared so the default document renders no extra markup.
+func (a *App) portalSlotNodes() h.Node {
+	if a == nil || len(a.portalSlots) == 0 {
+		return nil
+	}
+	items := make([]h.Item, 0, len(a.portalSlots))
+	for _, id := range a.portalSlots {
+		items = append(items, PortalSlot(id))
+	}
+	return h.Fragment(items...)
 }

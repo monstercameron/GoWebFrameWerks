@@ -37,6 +37,10 @@ Each example lives under `examples/` with portable shared UI, a `js/wasm` client
 | 13 | **Strict-CSP JS Widget Wrappers** | [examples/13-js-widget-wrappers/wrappers.go](../examples/13-js-widget-wrappers/wrappers.go) | Portable `web/interop.Widget` reference wrappers (`ChartWidget`, `CodeEditorWidget`, `MapWidget`, `DataGridWidget`) with strict SRI script policies, SSR fallbacks, and leak-free disposal |
 | 14 | **Product Catalogue (Islands, Auto Mode & DerivedList)** | [examples/14-islands-auto-derived/ui.go](../examples/14-islands-auto-derived/ui.go) | 2,000-item `rx.KeyedList`, single `rx.NewDerivedList` (`Filter` + `Compare` + `Deps`), `virtual.List`, `rx.Transition` + `rx.IsPending`, `h.Static`, `app.ModeAuto` with real `/_fw/auto` server re-render, `//fw:island` + `app.NewIslandRegistry`/`app.MountIslands` |
 
+### Beyond the Graduated Set: Restaurant Terminal (Example 15)
+
+[`examples/15-restaurant`](../examples/15-restaurant) is a complete table-management, ordering, kitchen and billing app in six languages: plain-Go domain packages (`money`, `menu`, `pos`, `sim`, `report`) that never import the framework, one `Store.Do` entry point, keyed reconciliation with per-row revisions, undo, tab sync, and a deterministic simulator. [19 — Domain-First Apps](19-domain-first-apps.md) walks through its architecture.
+
 ### Run Examples Locally
 
 Run any example (`01-counter` through `14-islands-auto-derived`) in a real browser with one command (the server auto-builds its `js/wasm` client bundle into its gitignored `dist/` directory on first run via `examples/internal/assets`):
@@ -65,7 +69,7 @@ All browser timings below come directly from [../bench/vs-react/results-compare.
 - **Targets tested in the same Chromium session (`node bench/vs-react/multi-run.mjs --runs=3 --target=all`):**
   - **Vanilla JS (ES2022):** Direct DOM + `cloneNode(true)` + `DocumentFragment` ceiling (0 framework or Wasm cost).
   - **React 19.2.4 (Fair `React.memo`):** Production React 19.2.4 with fair `React.memo` row memoization.
-  - **GoWebFrameWerks (`v1.2.1` default production build):** Pure-Go `app.wasm` + strict-CSP loader.
+  - **GoWebFrameWerks (`v1.2.1` default production build):** Pure-Go `app.wasm` + strict-CSP loader. <!-- fw:history -->
 - **Measurement boundary:** `3` full runs × (`3` warm-up runs + `15` measured iterations); timer starts at `t0 = performance.now()`, runs the state update + DOM mutation synchronously, forces synchronous layout via `void benchRoot.offsetHeight`, and stops immediately after.
 - **Integrity verification:** **23 / 23 scenarios** achieve 100% bit-for-bit identical `domNodes` and FNV-1a DOM `checksum` across Vanilla JS, React 19.2.4, and GoWebFrameWerks (**`0`** sanity warnings).
 - **Headline Summary:** Overall **`2.39x`** GeoMean vs. React 19.2.4 (**`21/23`** faster-or-tied, **`14/23`** `>= 2x`) &middot; **`1.46x`** GeoMean vs. Vanilla JS &middot; Updates subset (16) **`3.37x`** GeoMean vs. React 19.2.4.
@@ -151,7 +155,7 @@ Run native Go benchmarks on your machine with:
 go test -bench=. -benchmem ./rx ./css ./router ./h ./app ./examples/...
 ```
 
-Representative native Go throughput recorded on `go1.27.3 windows/arm64` (`v0.2.1`, see [DEVLOG.md](../notes/DEVLOG.md)):
+Representative native Go throughput recorded on `go1.27.3 windows/arm64` (`v0.2.1`, see [DEVLOG.md](../notes/DEVLOG.md)): <!-- fw:history -->
 
 - `rx` `BenchmarkKeyedList1000SingleUpdate`: **`263.2 ns/op`**, `56 B/op`, `2 allocs/op`
 - `rx` `BenchmarkSignalMemoEffect`: **`460.5 ns/op`**, `240 B/op`, `3 allocs/op`

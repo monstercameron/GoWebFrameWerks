@@ -13,7 +13,7 @@ import (
 )
 
 // -----------------------------------------------------------------------------
-// 1.3.0 studio, sheet 13: headless a11y widgets. Each controller supplies the
+// Studio, sheet 13: headless a11y widgets. Each controller supplies the
 // keyboard handling, focus management and ARIA wiring; this file only styles.
 // -----------------------------------------------------------------------------
 

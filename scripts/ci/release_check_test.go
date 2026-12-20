@@ -70,6 +70,7 @@ const (
 `)
 	writeTestFile(t, filepath.Join(dir, "site", "static", "boot.css"), "/* GoWebFrameWerks "+siteVersion+" site */\n")
 	writeTestFile(t, filepath.Join(dir, "site", "static", "boot.js"), `const buildHash = "`+siteVersion+`";`+"\n")
+	writeTestFile(t, filepath.Join(dir, "site", "bench_data.go"), "package main\n\nconst benchBuild = \""+siteVersion+"\"\n")
 }
 
 // TestReleaseCheckSiteVersion covers the rule that the GitHub Pages site must

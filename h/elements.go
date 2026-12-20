@@ -287,6 +287,103 @@ func Time(items ...Item) Node { return elem("time", items...) }
 // Mark creates a <mark> element.
 func Mark(items ...Item) Node { return elem("mark", items...) }
 
+// Caption creates a <caption> element. It is the table's caption and must be
+// the first child of a Table; use Figcaption for a figure's caption.
+func Caption(items ...Item) Node { return elem("caption", items...) }
+
+// Colgroup creates a <colgroup> element.
+func Colgroup(items ...Item) Node { return elem("colgroup", items...) }
+
+// Col creates a <col> void element. Children are ignored.
+func Col(items ...Item) Node { return elem("col", items...) }
+
+// Figure creates a <figure> element.
+func Figure(items ...Item) Node { return elem("figure", items...) }
+
+// Figcaption creates a <figcaption> element. It labels its enclosing Figure.
+func Figcaption(items ...Item) Node { return elem("figcaption", items...) }
+
+// Output creates an <output> element.
+func Output(items ...Item) Node { return elem("output", items...) }
+
+// Progress creates a <progress> element.
+func Progress(items ...Item) Node { return elem("progress", items...) }
+
+// Meter creates a <meter> element.
+func Meter(items ...Item) Node { return elem("meter", items...) }
+
+// Dl creates a <dl> description list element.
+func Dl(items ...Item) Node { return elem("dl", items...) }
+
+// Dt creates a <dt> description term element.
+func Dt(items ...Item) Node { return elem("dt", items...) }
+
+// Dd creates a <dd> description details element.
+func Dd(items ...Item) Node { return elem("dd", items...) }
+
+// Abbr creates an <abbr> element.
+func Abbr(items ...Item) Node { return elem("abbr", items...) }
+
+// Kbd creates a <kbd> keyboard input element. Nest Kbd for key chords.
+func Kbd(items ...Item) Node { return elem("kbd", items...) }
+
+// Sup creates a <sup> superscript element.
+func Sup(items ...Item) Node { return elem("sup", items...) }
+
+// Sub creates a <sub> subscript element.
+func Sub(items ...Item) Node { return elem("sub", items...) }
+
+// S creates an <s> element for text that is no longer accurate.
+func S(items ...Item) Node { return elem("s", items...) }
+
+// U creates a <u> element for unarticulated annotation text.
+func U(items ...Item) Node { return elem("u", items...) }
+
+// Q creates a <q> inline quotation element.
+func Q(items ...Item) Node { return elem("q", items...) }
+
+// Dfn creates a <dfn> element marking the defining instance of a term.
+func Dfn(items ...Item) Node { return elem("dfn", items...) }
+
+// Var creates a <var> variable element.
+func Var(items ...Item) Node { return elem("var", items...) }
+
+// Samp creates a <samp> sample output element.
+func Samp(items ...Item) Node { return elem("samp", items...) }
+
+// Address creates an <address> contact information element.
+func Address(items ...Item) Node { return elem("address", items...) }
+
+// Datalist creates a <datalist> element of predefined input options.
+func Datalist(items ...Item) Node { return elem("datalist", items...) }
+
+// Video creates a <video> element.
+func Video(items ...Item) Node { return elem("video", items...) }
+
+// Audio creates an <audio> element.
+func Audio(items ...Item) Node { return elem("audio", items...) }
+
+// Picture creates a <picture> element. Pair it with Source children.
+func Picture(items ...Item) Node { return elem("picture", items...) }
+
+// Source creates a <source> void element for Video, Audio or Picture.
+func Source(items ...Item) Node { return elem("source", items...) }
+
+// Track creates a <track> void element for Video or Audio text tracks.
+func Track(items ...Item) Node { return elem("track", items...) }
+
+// Wbr creates a <wbr> void element marking an optional line break.
+func Wbr(items ...Item) Node { return elem("wbr", items...) }
+
+// Search creates a <search> element grouping search controls.
+func Search(items ...Item) Node { return elem("search", items...) }
+
+// Menu creates a <menu> element.
+func Menu(items ...Item) Node { return elem("menu", items...) }
+
+// Hgroup creates an <hgroup> heading group element.
+func Hgroup(items ...Item) Node { return elem("hgroup", items...) }
+
 // Html creates an <html> element.
 func Html(items ...Item) Node { return elem("html", items...) }
 

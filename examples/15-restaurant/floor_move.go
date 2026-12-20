@@ -8,7 +8,9 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
-	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // movable reports whether a table holds a party that can be moved.
@@ -26,23 +28,6 @@ func (d *floorDialogs) openMove() {
 // renderMove is the dialog that moves a seated party, with its order, its
 // tickets and its server, to a free table.
 func (d *floorDialogs) renderMove(ctx context.Context) h.Node {
-	pick := func(sig *rx.Signal[string], labelKey string, ok func(TableView) bool) h.Node {
-		id := a11y.UseID(ctx, "mv")
-		return h.Div(field, h.Label(h.HtmlFor(id), tr(ctx, labelKey)),
-			h.Select(input, h.ID(id), h.TestID(labelKey), h.BindSelect(sig),
-				h.Option(h.Value(""), tr(ctx, "floor.pick_table")),
-				h.ForValues(func(t *rx.Track) []TableView {
-					var out []TableView
-					for _, tb := range d.st.Tables.All(t) {
-						if ok(tb) {
-							out = append(out, tb)
-						}
-					}
-					return out
-				}, func(_ context.Context, tb TableView) h.Node {
-					return h.Option(h.Value(strconv.Itoa(tb.ID)), h.T(tb.Name+" · "+strconv.Itoa(tb.Seats)))
-				})))
-	}
 	move := func() {
 		from, _ := strconv.Atoi(d.moveFrom.Peek())
 		to, _ := strconv.Atoi(d.moveTo.Peek())
@@ -52,14 +37,13 @@ func (d *floorDialogs) renderMove(ctx context.Context) h.Node {
 			d.st.Notify("floor.moved", "")
 		}
 	}
-	return modal(ctx, d.moveDlg, i18n.BindT(ctx, "floor.move_title"), false, func(ctx context.Context) h.Node {
-		return h.Div(colFlex, h.TestID("move-form"),
-			h.P(muted, tr(ctx, "floor.move_help")),
-			h.Div(formGrid,
-				pick(d.moveFrom, "floor.move_from", movable),
-				pick(d.moveTo, "floor.move_to", func(tb TableView) bool { return tb.Status == pos.Free && tb.MergedInto == 0 })),
-			h.Div(dialogFoot,
-				h.Button(btnBase, h.Type("button"), h.Click(d.moveDlg.Close), tr(ctx, "action.cancel")),
-				h.Button(btnPrimary, h.Type("button"), h.TestID("move-confirm"), h.Click(move), tr(ctx, "floor.move"))))
-	})
+	return modal(ctx, d.moveDlg, i18n.BindT(ctx, "floor.move_title"), false,
+		[]widgets.Action{cancelAction(d.moveDlg), confirmAction("move-confirm", msg("floor.move"), kit.Primary, "", nil, move)},
+		func(ctx context.Context) h.Node {
+			return h.Div(colFlex, h.TestID("move-form"),
+				h.P(muted, tr(ctx, "floor.move_help")),
+				h.Div(formGrid,
+					d.tablePick(ctx, "floor.move_from", msg("floor.move_from"), d.moveFrom, movable),
+					d.tablePick(ctx, "floor.move_to", msg("floor.move_to"), d.moveTo, func(tb TableView) bool { return tb.Status == pos.Free && tb.MergedInto == 0 })))
+		})
 }

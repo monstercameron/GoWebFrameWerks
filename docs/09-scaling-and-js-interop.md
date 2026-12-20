@@ -2,7 +2,7 @@
 
 Building a production browser application in Go WebAssembly requires understanding where Go's Wasm runtime excels, where the WebAssembly platform imposes hard physical constraints, and how to architect large datasets and third-party JavaScript widgets without giving up Strict CSP or 60 fps responsiveness.
 
-This guide gives an honest engineering analysis of Go WebAssembly limits at scale, concrete mitigation patterns backed by GoWebFrameWerks `v1.1.0` primitives, the canonical Strict-CSP wrapper pattern for third-party JS widgets, and our `v1.x` API stability tiers.
+This guide gives an honest engineering analysis of Go WebAssembly limits at scale, concrete mitigation patterns backed by GoWebFrameWerks primitives, the canonical Strict-CSP wrapper pattern for third-party JS widgets, and our `v1.x` API stability tiers.
 
 ---
 
@@ -91,10 +91,10 @@ Unlike JavaScript bundlers that emit ES module chunks for dynamic `import()`, st
    }
    ```
 
-3. **Server-First Rendering & Partial Islands (`app.Island` — Shipped in `v1.1`):**
+3. **Server-First Rendering & Partial Islands (`app.Island` — Shipped in `v1.1`):** <!-- fw:history -->
    Pair `app.New` with streaming SSR (`app.SSRStream`) and `app.WithPreWasmStreamSwap()` (see [04 — Routing, SSR & HTTP](04-routing-ssr-http.md)) so users receive semantic, styled HTML immediately on first byte while `app.wasm` downloads and compiles via `WebAssembly.instantiateStreaming` in the background. Serve precompressed `.br`/`.gz`/`.zst` binaries with immutable cache headers (`Cache-Control: public, max-age=31536000, immutable`) so repeat visits pay zero network download cost.
 
-   For mostly static SSR pages that only need interactive client hydration in bounded regions, **Partial Islands (`app.Island`)** shipped in `v1.1`: wrap SSR content with `app.Island(name, trigger, props, ssrContent)`, register client mounts in `*app.IslandRegistry`, and call `app.MountIslands(ctx, reg)` instead of mounting the entire document. `app.Mount` blocks until the app is disposed, so call `app.MountIslands` before `app.Mount` (or from a `WithOnMount` hook), never on the line after it. Four built-in triggers control when each island hydrates:
+   For mostly static SSR pages that only need interactive client hydration in bounded regions, **Partial Islands (`app.Island`)** shipped in `v1.1`: wrap SSR content with `app.Island(name, trigger, props, ssrContent)`, register client mounts in `*app.IslandRegistry`, and call `app.MountIslands(ctx, reg)` instead of mounting the entire document. `app.Mount` blocks until the app is disposed, so call `app.MountIslands` before `app.Mount` (or from a `WithOnMount` hook), never on the line after it. Four built-in triggers control when each island hydrates: <!-- fw:history -->
    - `app.IslandLoad`: hydrates immediately once `MountIslands` runs after Wasm boots.
    - `app.IslandVisible`: hydrates lazily via `IntersectionObserver` when scrolled into view.
    - `app.IslandIdle`: hydrates during browser idle time via `requestIdleCallback` (with a timeout fallback).
@@ -650,12 +650,12 @@ func NewServerApp(mux *router.Mux, reg *rpc.Registry, mw rpc.Middleware) *app.Ap
 
 ---
 
-## 3. API Evolution & `v1.1.0` (`v1.x`) Stability Tiers
+## 3. API Evolution & `v1.x` Stability Tiers
 
 GoWebFrameWerks follows strict **Semantic Versioning 2.0.0** (see [AGENTS.md](../AGENTS.md) §6, [COMPATIBILITY.md](../COMPATIBILITY.md), and [VERSION](../VERSION)):
 
-- **During `v1.x` (`v1.1.0` series):** Frozen Tier-1 exported APIs maintain strict backwards compatibility across `MINOR` releases (`v1.0.0` -> `v1.1.0`), verified automatically by `scripts/ci apidiff` (11 packages / 1,586 symbols). Additive `MINOR` features ship cleanly while `PATCH` releases remain strictly backwards-compatible bug fixes, security hardening, and performance optimizations.
-- **Canonical single-name API surface:** Canonical short names (`rx.New`, `rx.Untracked()`, `rx.WatchSync`, `rx.Effect`, `h.T`, `h.Click`, `h.Submit`, `router.From(ctx)`, `rpc.WithMiddleware`, `app.Mount`, `app.New`) are the standard surface across all documentation and examples; deprecated `v1.0` aliases remain working through `v1.x`.
+- **During `v1.x`:** Frozen Tier-1 exported APIs maintain strict backwards compatibility across `MINOR` releases, verified automatically by `scripts/ci apidiff` (11 packages / 1,586 symbols). Additive `MINOR` features ship cleanly while `PATCH` releases remain strictly backwards-compatible bug fixes, security hardening, and performance optimizations.
+- **Canonical single-name API surface:** Canonical short names (`rx.New`, `rx.Untracked()`, `rx.WatchSync`, `rx.Effect`, `h.T`, `h.Click`, `h.Submit`, `router.From(ctx)`, `rpc.WithMiddleware`, `app.Mount`, `app.New`) are the standard surface across all documentation and examples; the old `v1.0` spellings were removed in `v1.6.0` (see [api-naming.md](./api-naming.md)). <!-- fw:history -->
 
 ### Package Stability Tiers
 
@@ -668,15 +668,15 @@ Not every subsystem matures at the same speed. Use this matrix when planning upg
 
 ### Auditing Upgrades with `apidiff`
 
-Before bumping GoWebFrameWerks across `v1.x` minor tags (for example, `v1.0.0` -> `v1.1.0`), run Go's official **`apidiff`** tool (or `go run ./scripts/ci apidiff`) to list every incompatible and compatible exported symbol change across the packages your module imports:
+Before bumping GoWebFrameWerks across `v1.x` minor tags, run Go's official **`apidiff`** tool (or `go run ./scripts/ci apidiff`) to list every incompatible and compatible exported symbol change across the packages your module imports:
 
 ```bash
 # Install Go's official apidiff tool
 go install golang.org/x/exp/cmd/apidiff@latest
 
 # Export the public API snapshot at your current tag and target tag
-git worktree add ../fw-old v1.0.0
-git worktree add ../fw-new v1.1.0
+git worktree add ../fw-old <old-tag>
+git worktree add ../fw-new <new-tag>
 
 (cd ../fw-old && apidiff -w ../old.api ./rx ./h ./css ./router ./app ./rpc ./sanitize ./validate ./head ./a11y ./testkit)
 (cd ../fw-new && apidiff -w ../new.api ./rx ./h ./css ./router ./app ./rpc ./sanitize ./validate ./head ./a11y ./testkit)

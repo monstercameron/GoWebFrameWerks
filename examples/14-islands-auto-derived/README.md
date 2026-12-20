@@ -1,6 +1,6 @@
 # Example 14: Islands, `ModeAuto`, `rx.NewDerivedList`, `rx.Transition`, `h.Static`, and `virtual.List`
 
-A 2,000-item product catalogue that exercises the v1.3 feature set together:
+A 2,000-item product catalogue that exercises the v1.3 feature set together: <!-- fw:history -->
 
 - **Derived list (`rx.NewDerivedList`)**: one derived view over a 2,000-item `rx.KeyedList` using `Filter`, `Compare`, and `Deps`.
 - **Transitions (`rx.Transition` + `rx.TransitionPending`)**: both search (`SetQuery`) and sort (`SetSort`) update through `rx.Transition`, keeping `InputQuery` urgent and showing an `Updating...` badge while pending.

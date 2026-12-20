@@ -735,7 +735,7 @@ func mountRawHTML(rt *wasmRuntime, parent, beforeNode js.Value, raw string) moun
 				}
 			}()
 			tpl := rt.js.newElement("template")
-			setTemplateHTMLCached(tpl, raw)
+			setTemplateHTMLCached(rt.js, tpl, raw)
 			frag := tpl.Get("content")
 			children := frag.Get("childNodes")
 			n := children.Get("length").Int()
@@ -867,7 +867,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 				ok = false
 			}
 		}()
-		setTemplateHTMLCached(tpl, htmlStr)
+		setTemplateHTMLCached(rt.js, tpl, htmlStr)
 	}()
 	bufReturned = true
 	putHTMLBuf(b)
@@ -4351,7 +4351,7 @@ func batchCreateForRowsRange(
 							ok = false
 						}
 					}()
-					setTemplateHTMLCached(tpl, htmlStr)
+					setTemplateHTMLCached(rt.js, tpl, htmlStr)
 				}()
 				putHTMLBuf(b)
 				if ok {

@@ -46,6 +46,23 @@ func (w *Writer) Str(s string) {
 // Len writes a collection length.
 func (w *Writer) Len(n int) { w.Uint(uint64(n)) }
 
+// Raw writes a length-prefixed byte string, so one encoded value can carry
+// another. The slice is copied.
+func (w *Writer) Raw(b []byte) {
+	w.Uint(uint64(len(b)))
+	w.b = append(w.b, b...)
+}
+
+// Bytes returns the bytes written so far. The slice is valid until the next
+// write or Reset.
+func (w *Writer) Bytes() []byte { return w.b }
+
+// Size is the number of bytes written so far.
+func (w *Writer) Size() int { return len(w.b) }
+
+// Reset empties the writer and keeps its buffer for reuse.
+func (w *Writer) Reset() { w.b = w.b[:0] }
+
 // Text returns the written values as URL-safe base64 without padding.
 func (w *Writer) Text() string {
 	out := make([]byte, 0, (len(w.b)*4+2)/3)
@@ -107,6 +124,10 @@ func NewReader(text string) *Reader {
 	return r
 }
 
+// NewReaderBytes reads values from raw bytes, such as a value carried by
+// Writer.Raw. The slice is not copied and must not change while it is read.
+func NewReaderBytes(b []byte) *Reader { return &Reader{b: b} }
+
 // Err reports the first decoding failure, or nil.
 func (r *Reader) Err() error { return r.err }
 
@@ -158,6 +179,19 @@ func (r *Reader) Str() string {
 	s := string(r.b[r.i : r.i+int(n)])
 	r.i += int(n)
 	return s
+}
+
+// Raw reads a byte string written by Writer.Raw. The result aliases the
+// reader's buffer.
+func (r *Reader) Raw() []byte {
+	n := r.Uint()
+	if r.err != nil || n > uint64(len(r.b)-r.i) {
+		r.fail()
+		return nil
+	}
+	b := r.b[r.i : r.i+int(n) : r.i+int(n)]
+	r.i += int(n)
+	return b
 }
 
 // Len reads a collection length. A length larger than the bytes left is

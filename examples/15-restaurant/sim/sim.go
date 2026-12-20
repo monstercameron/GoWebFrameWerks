@@ -42,9 +42,12 @@ type Sim struct {
 	Acc        int64
 	NextArrive int64
 	Rush       bool
-	Plans      []Plan
-	Due        map[int]int64
-	Served     int
+	// Pace multiplies the arrival rate. Zero and one mean the normal rate; it
+	// lets tests and benchmarks keep a large floor busy. It is not saved.
+	Pace   int
+	Plans  []Plan
+	Due    map[int]int64
+	Served int
 }
 
 // New returns a simulation with the given seed.
@@ -63,6 +66,7 @@ var notes = []string{"no onions", "allergy: tree nuts", "extra crispy", "sauce o
 func (s *Sim) Step(w *pos.World, dt int64) {
 	if len(s.Plans) != len(w.Tables) {
 		s.Plans = make([]Plan, len(w.Tables))
+		w.Changes.All = true
 	}
 	if s.Due == nil {
 		s.Due = map[int]int64{}
@@ -87,12 +91,13 @@ func (s *Sim) tick(w *pos.World) {
 
 func (s *Sim) kitchen(w *pos.World) {
 	queued := 0
-	for _, t := range w.Tickets {
-		if !t.Done && t.Station == menu.Kitchen {
+	for i := range w.Tickets {
+		if t := &w.Tickets[i]; !t.Done && t.Station == menu.Kitchen {
 			queued++
 		}
 	}
-	for _, t := range w.Tickets {
+	for i := range w.Tickets {
+		t := &w.Tickets[i]
 		if t.Done {
 			continue
 		}
@@ -111,10 +116,12 @@ func (s *Sim) kitchen(w *pos.World) {
 			}
 			due = t.Fired + d
 			s.Due[t.ID] = due
+			w.MarkTable(t.Table) // the due time is saved with the table
 		}
 		if w.Now >= due {
-			_ = w.Bump(t.ID)
-			delete(s.Due, t.ID)
+			id := t.ID
+			_ = w.Bump(id)
+			delete(s.Due, id)
 		}
 	}
 }
@@ -130,6 +137,9 @@ func (s *Sim) arrivals(w *pos.World) {
 	if s.Rush {
 		gap = 45
 	}
+	if s.Pace > 1 {
+		gap = max(gap/s.Pace, 1)
+	}
 	s.NextArrive = w.Now + int64(gap*s.Rng.Range(40, 160)/100)
 	size := [...]int{1, 2, 3, 4, 5, 6, 8}[s.Rng.Weighted(5, 40, 12, 28, 5, 6, 4)]
 	name := surnames[s.Rng.Intn(len(surnames))]
@@ -139,7 +149,10 @@ func (s *Sim) arrivals(w *pos.World) {
 }
 
 func (s *Sim) waitlist(w *pos.World) {
-	for _, e := range append([]pos.WaitEntry(nil), w.Wait...) {
+	// RemoveWait builds a new slice rather than editing this one, so ranging over
+	// the current slice is safe while entries are removed and costs no copy: the
+	// loop runs every simulated second.
+	for _, e := range w.Wait {
 		if w.Now-e.Since > int64(30*60) {
 			w.RemoveWait(e.ID)
 			continue
@@ -205,12 +218,15 @@ func (s *Sim) seat(w *pos.World, size int, name string, waitID int) bool {
 }
 
 func (s *Sim) mergeFor(w *pos.World, size int) int {
-	for i, a := range w.Tables {
+	// Tables are large, so they are read through pointers: this runs every
+	// simulated second while a big party waits.
+	for i := range w.Tables {
+		a := &w.Tables[i]
 		if a.Section != pos.Dining || a.Status != pos.Free || a.MergedInto != 0 || a.Seats != a.BaseSeats {
 			continue
 		}
 		for j := i + 1; j < len(w.Tables); j++ {
-			b := w.Tables[j]
+			b := &w.Tables[j]
 			if b.Section == a.Section && b.Status == pos.Free && b.MergedInto == 0 && a.Seats+b.Seats >= size && a.Seats+b.Seats <= size+3 {
 				if w.Merge(a.ID, b.ID) == nil {
 					return i
@@ -245,19 +261,28 @@ func (s *Sim) plan(w *pos.World, tableID int) {
 	i := tableIndex(w, tableID)
 	o := w.OrderOf(tableID)
 	s.Plans[i] = Plan{Order: o.ID, Stage: stDrinks, At: w.Now + int64(s.Rng.Range(40, 120))}
+	w.MarkTableAt(i)
 }
 
 func tableIndex(w *pos.World, id int) int {
-	for i := range w.Tables {
-		if w.Tables[i].ID == id {
-			return i
-		}
-	}
-	return 0
+	return max(w.TableIndex(id), 0)
 }
 
+// table advances the party at table index i. A plan that changed is marked on
+// the world, because plans are saved with their table.
 func (s *Sim) table(w *pos.World, i int) {
 	p := &s.Plans[i]
+	if p.Stage == stNone && w.Tables[i].Status != pos.NeedsCleaning {
+		return // nothing to do for an idle, clean table
+	}
+	before := *p
+	s.advance(w, i, p)
+	if *p != before {
+		w.MarkTableAt(i)
+	}
+}
+
+func (s *Sim) advance(w *pos.World, i int, p *Plan) {
 	t := w.Tables[i]
 	if p.Stage == stNone {
 		if t.Status == pos.NeedsCleaning {
@@ -381,16 +406,28 @@ func (s *Sim) maybeIncident(w *pos.World, o *pos.Order) {
 }
 
 func (s *Sim) pick(w *pos.World, cat menu.Category) (menu.Item, bool) {
-	var avail []menu.Item
-	for _, it := range w.Menu.InCategory(cat) {
-		if !w.SoldOut[it.ID] {
-			avail = append(avail, it)
+	// Two passes over the menu, counting and then choosing, so nothing is
+	// allocated: the choice is the same one a slice of the available items gives.
+	n := 0
+	for _, it := range w.Menu.Items {
+		if it.Cat == cat && !w.SoldOut[it.ID] {
+			n++
 		}
 	}
-	if len(avail) == 0 {
+	if n == 0 {
 		return menu.Item{}, false
 	}
-	return avail[s.Rng.Intn(len(avail))], true
+	k := s.Rng.Intn(n)
+	for _, it := range w.Menu.Items {
+		if it.Cat != cat || w.SoldOut[it.ID] {
+			continue
+		}
+		if k == 0 {
+			return it, true
+		}
+		k--
+	}
+	return menu.Item{}, false
 }
 
 // add puts one random choice of a category on the order, picking valid

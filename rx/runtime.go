@@ -115,6 +115,13 @@ func Untracked() *Track {
 	return &untrackedSentinel
 }
 
+// Peek reads g without subscribing the current computation, the Getter form of
+// Signal.Peek. It is equivalent to g(Untracked()) and exists so callers do not
+// spell out the sentinel track at every untracked read.
+func Peek[T any](g Getter[T]) T {
+	return g(Untracked())
+}
+
 // Track is a generation-stamped dependency tracking token passed into reactive closures.
 type Track struct {
 	node      *compNode

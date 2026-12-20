@@ -7,38 +7,42 @@ import (
 	"strconv"
 
 	"github.com/monstercameron/GoWebFrameWerks/a11y"
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/menu"
 	"github.com/monstercameron/GoWebFrameWerks/examples/15-restaurant/pos"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
+)
+
+var (
+	blockWide = css.Style(css.Decls("width: 100%"))
+	growItem  = css.Style(css.Decls("flex: 1"))
 )
 
 var (
 	// pageFit makes the order screen one POS surface that fits the viewport: only the menu and the ticket scroll.
-	pageFit     = sx("display: flex; flex-direction: column; height: calc(100dvh - 60px - var(--s4) - var(--s6)); min-height: 560px", phone("height: auto; min-height: 0"))
-	tableCols   = sx("display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: minmax(0, 1fr); gap: var(--s4); flex: 1; min-height: 0", css1100("grid-template-columns: minmax(0, 1fr) 360px"), phone("grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; min-height: 0"))
-	colScroll   = sx("min-height: 0")
-	orderCol    = sx("display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r3); box-shadow: var(--shadow-1); overflow: hidden", phone("height: auto"))
-	orderScroll = sx("--fade-bg: var(--surface); flex: 1; min-height: 140px; padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s3); scroll-snap-type: y proximity; scroll-padding-block: var(--s3)", scrollFade, phone("overflow: visible; background: none"))
-	orderFoot   = sx("border-top: 1px solid var(--line); padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s2); background: var(--surface-2)")
-	paneHide    = sx("--pane: 0", phone("display: none"))
-	paneSwitch  = sx("display: none; margin-bottom: var(--s3)", phone("display: flex"))
-	seatRow     = sx("display: flex; gap: var(--s1); flex-wrap: wrap")
-	seatBtn     = sx("min-width: var(--tap); min-height: 40px; padding: 0 var(--s3); border-radius: var(--r2); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer", focusRing,
-		ariaPressed("background: var(--accent); color: var(--accent-ink); border-color: var(--accent)"))
-	courseHead = sx("scroll-snap-align: start; display: flex; align-items: center; gap: var(--s2); font-weight: 800; font-size: 13px; color: var(--ink-2); padding-bottom: 4px; border-bottom: 1px solid var(--line)")
-	lineRow    = sx("scroll-snap-align: start; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px var(--s3); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--line)")
-	lineVoid   = sx("opacity: 0.6")
-	lineName   = sx("font-weight: 700; line-height: 1.25")
-	lineSub    = sx("font-size: 12.5px; color: var(--ink-2); font-weight: 500; line-height: 1.3")
-	lineState  = sx("display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 800; padding: 1px 8px; border-radius: 999px; background: var(--surface-3); color: var(--ink-2)")
-	totalRow   = sx("display: flex; justify-content: space-between; font-size: 13.5px; color: var(--ink-2); font-weight: 600")
-	totalBig   = sx("display: flex; justify-content: space-between; align-items: baseline; font-family: var(--font-display); font-size: 30px; font-weight: 700; color: var(--ink)")
-	crumb      = sx("display: inline-flex; align-items: center; gap: var(--s2); color: var(--ink-2); font-weight: 700; text-decoration: none; min-height: var(--tap)", focusRing)
-	tableHead  = sx("display: flex; flex: none; align-items: center; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s3)")
-	tableTitle = sx("font-family: var(--font-display); font-size: 34px; font-weight: 700; line-height: 1")
+	pageFit     = css.Style(css.Decls("display: flex; flex-direction: column; height: calc(100dvh - 68px - var(--s4) - var(--s6)); min-height: 560px"), css.Media(phoneQuery, css.Decls("height: auto; min-height: 0")))
+	tableCols   = css.Style(css.Decls("display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: minmax(0, 1fr); gap: var(--s4); flex: 1; min-height: 0"), css.Media(narrowDesktopQuery, css.Decls("grid-template-columns: minmax(0, 1fr) 360px")), css.Media(phoneQuery, css.Decls("grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; min-height: 0")))
+	colScroll   = css.Style(css.Decls("min-height: 0"))
+	orderCol    = css.Style(css.Decls("display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r3); box-shadow: var(--shadow-1); overflow: hidden"), css.Media(phoneQuery, css.Decls("height: auto")))
+	orderScroll = css.Style(scrollFade, css.Decls("--fade-bg: var(--surface); flex: 1; min-height: 140px; padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s3); scroll-snap-type: y proximity; scroll-padding-block: var(--s3)"), css.Media(phoneQuery, css.Decls("overflow: visible; background: none")))
+	orderFoot   = css.Style(css.Decls("border-top: 1px solid var(--line); padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s2); background: var(--surface-2)"))
+	paneHide    = css.Style(css.Decls("--pane: 0"), css.Media(phoneQuery, css.Decls("display: none")))
+	paneSwitch  = css.Style(css.Decls("display: none; margin-bottom: var(--s3)"), css.Media(phoneQuery, css.Decls("display: flex")))
+	courseHead  = css.Style(css.Decls("scroll-snap-align: start; display: flex; align-items: center; gap: var(--s2); font-weight: 800; font-size: 13px; color: var(--ink-2); padding-bottom: 4px; border-bottom: 1px solid var(--line)"))
+	lineRow     = css.Style(css.Decls("scroll-snap-align: start; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px var(--s3); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--line)"))
+	lineVoid    = css.Style(css.Decls("opacity: 0.6"))
+	lineName    = css.Style(css.Decls("font-weight: 700; line-height: 1.25"))
+	lineSub     = css.Style(css.Decls("font-size: 12.5px; color: var(--ink-2); font-weight: 500; line-height: 1.3"))
+	totalRow    = css.Style(css.Decls("display: flex; justify-content: space-between; font-size: 13.5px; color: var(--ink-2); font-weight: 600"))
+	totalBig    = css.Style(css.Decls("display: flex; justify-content: space-between; align-items: baseline; font-family: var(--font-display); font-size: 30px; font-weight: 700; color: var(--ink)"))
+	tableHead   = css.Style(css.Decls("display: flex; flex: none; align-items: center; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s3)"))
+	tableTitle  = css.Style(css.Decls("font-family: var(--font-display); font-size: 34px; font-weight: 700; line-height: 1"))
 )
 
 var lineStateIcon = map[pos.LineState]string{pos.LineDraft: "note", pos.LineHeld: "pause", pos.LineFired: "flame", pos.LineReady: "check", pos.LineVoid: "x"}
@@ -68,8 +72,7 @@ func tablePage(ctx context.Context, rc *router.Context) h.Node {
 	return h.IfElse(func(t *rx.Track) bool { _, ok := st.OrderOf(t, id); return ok }, func(ctx context.Context) h.Node {
 		return newOrderScreen(ctx, st, id).render(ctx)
 	}, func(context.Context) h.Node {
-		return h.Div(emptyBox, icon("table", sx("width: 40px; height: 40px")), h.H1(pageTitle, tr(ctx, "order.no_order")), h.P(tr(ctx, "order.no_order_help")),
-			navLink("/floor", btnPrimary, tr(ctx, "order.to_floor")))
+		return emptyState(ctx, "table", "order.no_order", "order.no_order_help", widgets.Action{ID: "to-floor", Label: msg("order.to_floor"), Href: "/floor"})
 	})
 }
 
@@ -110,29 +113,27 @@ func (o *orderScreen) order(t *rx.Track) pos.Order {
 
 func (o *orderScreen) render(ctx context.Context) h.Node {
 	st := o.st
-	paneBtn := func(id, key string) h.Node {
-		return h.Button(btnSegment, h.Type("button"), h.TestID("pane-"+id), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return o.pane.Get(t) == id })),
-			h.Click(func() { o.pane.Set(id) }), tr(ctx, key))
-	}
 	onPane := func(id string) h.Item {
-		return css1(func(t *rx.Track) bool { return o.pane.Get(t) != id }, paneHide)
+		return css1(rx.Not(rx.Eq(o.pane.Get, id)), paneHide)
 	}
 	tbl := func(t *rx.Track) TableView { v, _ := st.Tables.Get(t, o.table); return v }
 	return h.Div(pageFit,
 		h.Div(tableHead,
-			navLink("/floor", crumb, h.TestID("back-floor"), backIcon(ctx), tr(ctx, "order.to_floor")),
+			kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Attrs: testID("back-floor")}, Label: msg("order.to_floor"), Variant: kit.Ghost, Href: "/floor", Leading: func(ctx context.Context) h.Node { return backIcon(ctx) }}),
 			h.H1(tableTitle, h.TestID("table-title"), h.Text(func(t *rx.Track) string { return tbl(t).Name })),
-			h.Span(chip, h.Text(func(t *rx.Track) string { return i18n.BindT(ctx, "status."+tbl(t).Status.Key())(t) })),
+			widgets.Badge(ctx, widgets.BadgeOpts{Label: live(func(t *rx.Track) string { return i18n.BindT(ctx, "status."+tbl(t).Status.Key())(t) })}),
 			h.Span(muted, h.Text(func(t *rx.Track) string {
 				v := tbl(t)
 				return i18n.BindPlural(ctx, "covers", func(*rx.Track) float64 { return float64(v.Covers) })(t) + " · " + st.StaffName(v.Server)
 			})),
 			h.Div(spacer),
-			h.Button(btnBase, h.Type("button"), h.TestID("repeat-round"), icon("redo"), tr(ctx, "order.repeat"), h.Click(o.repeat))),
-		h.Div(paneSwitch, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.panes")), paneBtn("menu", "menu.title"), paneBtn("order", "order.title")),
+			button(ctx, "repeat-round", kit.Secondary, msg("order.repeat"), "redo", o.repeat)),
+		h.Div(paneSwitch, kit.Segmented(ctx, kit.SegmentedOpts{Common: kit.Common{Attrs: []h.Item{blockWide}}, Label: msg("order.panes"), Value: o.pane, Options: []kit.Option{
+			{Value: "menu", Label: msg("menu.title"), Attrs: testID("pane-menu")},
+			{Value: "order", Label: msg("order.title"), Attrs: testID("pane-order")}}})),
 		h.Div(tableCols,
 			h.Div(colScroll, onPane("menu"), o.menu.render(ctx)),
-			h.Div(sx("min-height: 0"), onPane("order"), o.sidebar(ctx))),
+			h.Div(shrinkable, onPane("order"), o.sidebar(ctx))),
 		o.mods.render(ctx), o.edit.render(ctx))
 }
 
@@ -145,20 +146,19 @@ func (o *orderScreen) repeat() {
 
 func (o *orderScreen) sidebar(ctx context.Context) h.Node {
 	st := o.st
-	seats := func(t *rx.Track) []int {
-		n := o.order(t).Covers
-		out := make([]int, 0, n+1)
+	seatOptions := func() []kit.Option {
+		n := o.order(rx.Untracked()).Covers
+		out := make([]kit.Option, 0, n+1)
 		for i := 0; i <= n; i++ {
-			out = append(out, i)
+			label := msg("order.shared")
+			if i > 0 {
+				label = kit.Lit(strconv.Itoa(i))
+			}
+			out = append(out, kit.Option{Value: strconv.Itoa(i), Label: label, Attrs: testID("seat-" + strconv.Itoa(i))})
 		}
 		return out
 	}
-	seatLabel := func(i int) rx.Getter[string] {
-		if i == 0 {
-			return i18n.BindT(ctx, "order.shared")
-		}
-		return func(*rx.Track) string { return strconv.Itoa(i) }
-	}
+	seatSel := mirror(ctx, func(t *rx.Track) string { return strconv.Itoa(o.seat.Get(t)) }, func(v string) { n, _ := strconv.Atoi(v); o.seat.Set(n) })
 	var courses []h.Item
 	for c := 0; c <= 3; c++ {
 		c := c
@@ -184,34 +184,29 @@ func (o *orderScreen) sidebar(ctx context.Context) h.Node {
 			return h.Div(h.TestID("course-"+strconv.Itoa(c)),
 				h.Div(courseHead, tr(ctx, "course."+strconv.Itoa(c)), h.Div(spacer),
 					h.If(held, func(context.Context) h.Node {
-						return h.Button(btnSmall, btnPrimary, h.Type("button"), h.TestID("fire-"+strconv.Itoa(c)), icon("fire"), tr(ctx, "order.fire"), h.Click(func() {
+						return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("fire-" + strconv.Itoa(c))}, Label: msg("order.fire"), Variant: kit.Primary, Leading: glyph("fire"), OnClick: func() {
 							oid := o.orderID()
 							o.st.Undoable(oid, "fire", func(w *pos.World) error { return w.Fire(oid, c) })
-						}))
+						}})
 					})),
 				h.Div(h.Role("list"), h.ForSlice(lines, func(l pos.Line) int { return l.ID }, eqLine,
 					func(ctx context.Context, row rx.Read[pos.Line], _ rx.Read[int]) h.Node { return o.lineRow(ctx, row) })))
 		}))
 	}
 	return h.Section(orderCol, h.TestID("order-panel"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.title")),
-		h.Div(sx("padding: var(--s3) var(--s4) 0; display: flex; flex-direction: column; gap: var(--s2)"),
-			h.Div(sx("font-weight: 800; font-size: 13px; color: var(--ink-2)"), tr(ctx, "order.ordering_for")),
-			h.Div(seatRow, h.Role("group"), h.BindAttr("aria-label", i18n.BindT(ctx, "order.seat_pick")),
-				h.ForValues(seats, func(ctx context.Context, i int) h.Node {
-					return h.Button(seatBtn, h.Type("button"), h.TestID("seat-"+strconv.Itoa(i)), h.BindAttr("aria-pressed", boolStr(func(t *rx.Track) bool { return o.seat.Get(t) == i })),
-						h.Click(func() { o.seat.Set(i) }), h.Text(seatLabel(i)))
-				}))),
+		h.Div(paneHead,
+			h.Div(paneLabel, tr(ctx, "order.ordering_for")),
+			kit.Segmented(ctx, kit.SegmentedOpts{Label: msg("order.seat_pick"), Value: seatSel, Options: seatOptions(), Wrap: true})),
 		h.Div(orderScroll, h.TestID("order-lines"),
 			h.If(func(t *rx.Track) bool { return len(o.order(t).Lines) == 0 }, func(context.Context) h.Node {
-				return h.Div(sx("text-align: center; color: var(--ink-3); padding: var(--s5) 0"), icon("note", sx("margin: 0 auto var(--s2); width: 28px; height: 28px")), tr(ctx, "order.empty"))
+				return h.Div(emptyNote, icon("note", emptyGlyph), tr(ctx, "order.empty"))
 			}),
 			h.Fragment(courses...),
-			h.Div(field, h.Label(h.HtmlFor("order-note"), tr(ctx, "order.table_note")),
-				h.Input(input, h.ID("order-note"), h.Type("text"), h.TestID("order-note"), h.Attr("maxlength", "120"), h.Attr("autocomplete", "off"),
-					h.BindValueFn(func(t *rx.Track) string { return o.order(t).Note }, func(v string) {
-						oid := o.orderID()
-						st.Do(func(w *pos.World) error { return w.SetNote(oid, v) })
-					})))),
+			kit.TextField(ctx, kit.TextFieldOpts{Common: kit.Common{ID: "order-note", Attrs: testID("order-note")}, Label: msg("order.table_note"), MaxLength: 120, Autocomplete: "off",
+				Value: mirror(ctx, func(t *rx.Track) string { return o.order(t).Note }, func(v string) {
+					oid := o.orderID()
+					st.Do(func(w *pos.World) error { return w.SetNote(oid, v) })
+				})})),
 		h.Div(orderFoot, o.totals(ctx), o.actions(ctx)))
 }
 
@@ -249,23 +244,25 @@ func (o *orderScreen) actions(ctx context.Context) h.Node {
 		return n
 	}
 	held := func(t *rx.Track) bool { return o.order(t).Hold }
-	return h.Div(colFlex, sx("gap: var(--s2)"),
-		h.Div(rowFlex, sx("gap: var(--s2); flex-wrap: wrap"),
-			h.Button(btnToggle, h.Type("button"), h.TestID("hold-toggle"), h.BindAttr("aria-pressed", boolStr(held)), icon("pause"), tr(ctx, "order.hold"), h.Click(func() {
-				oid, cur := o.orderID(), o.order(rx.Untracked()).Hold
-				st.Undoable(oid, "hold", func(w *pos.World) error { return w.HoldCourses(oid, !cur) })
-			})),
-			h.Button(btnBase, h.Type("button"), h.TestID("discount-open"), h.DisabledIf(func(t *rx.Track) bool { return !st.Can(t, pos.Manager) }), icon("star"), tr(ctx, "order.discount"), h.Click(o.edit.openDiscount))),
-		h.Div(rowFlex, sx("gap: var(--s2)"),
-			h.Button(btnPrimary, sx("flex: 1"), h.Type("button"), h.TestID("send"), h.DisabledIf(func(t *rx.Track) bool { return pending(t) == 0 }), icon("flame"),
-				h.Text(func(t *rx.Track) string {
+	return h.Div(colFlex,
+		h.Div(wrapRow,
+			kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Attrs: testID("hold-toggle")}, Label: msg("order.hold"), Variant: kit.Secondary, Leading: glyph("pause"), Pressed: held,
+				OnClick: func() {
+					oid, cur := o.orderID(), o.order(rx.Untracked()).Hold
+					st.Undoable(oid, "hold", func(w *pos.World) error { return w.HoldCourses(oid, !cur) })
+				}}),
+			kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Disabled: func(t *rx.Track) bool { return !st.Can(t, pos.Manager) }, Attrs: testID("discount-open")},
+				Label: msg("order.discount"), Variant: kit.Secondary, Leading: glyph("star"), OnClick: o.edit.openDiscount})),
+		h.Div(rowFlex,
+			kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeLg, Disabled: rx.Eq(pending, 0), Attrs: append(testID("send"), growItem)}, Variant: kit.Primary, Leading: glyph("flame"), OnClick: o.send,
+				Label: live(func(t *rx.Track) string {
 					n := pending(t)
 					if n == 0 {
 						return tt(ctx, t, "order.nothing_to_send")
 					}
 					return i18n.BindPlural(ctx, "send_items", func(*rx.Track) float64 { return float64(n) })(t)
-				}), h.Click(o.send)),
-			navLink("/tables/"+strconv.Itoa(o.table)+"/bill", btnBase, h.TestID("to-bill"), icon("receipt"), tr(ctx, "order.bill"))))
+				})}),
+			kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeLg, Attrs: testID("to-bill")}, Label: msg("order.bill"), Variant: kit.Secondary, Leading: glyph("receipt"), Href: "/tables/" + strconv.Itoa(o.table) + "/bill"})))
 }
 
 func (o *orderScreen) send() {
@@ -290,7 +287,7 @@ func (o *orderScreen) lineRow(ctx context.Context, row rx.Read[pos.Line]) h.Node
 				st.Undoable(oid, "qty", func(w *pos.World) error { return w.SetQty(oid, l.ID, n) })
 			})
 		}, func(context.Context) h.Node {
-			return h.Span(sx("font-weight: 800; min-width: 32px; display: inline-block; text-align: center"), h.Text(func(t *rx.Track) string { return strconv.Itoa(row.Get(t).Qty) + "×" }))
+			return h.Span(qtyCell, h.Text(func(t *rx.Track) string { return strconv.Itoa(row.Get(t).Qty) + "×" }))
 		})),
 		h.Div(
 			h.Div(lineName, h.Text(func(t *rx.Track) string { return st.ItemName(t, l.Item) })),
@@ -312,15 +309,12 @@ func (o *orderScreen) lineRow(ctx context.Context, row rx.Read[pos.Line]) h.Node
 				_ = loc(t)
 				return s
 			})),
-			h.Span(lineState, h.TestID("state-"+strconv.Itoa(l.ID)),
-				h.Span(sx("display: inline-flex"), h.Key(func(t *rx.Track) pos.LineState { return row.Get(t).State }, func(_ context.Context, s pos.LineState) h.Node {
-					return icon(lineStateIcon[s], sx("width: 13px; height: 13px"))
-				})),
-				h.Text(func(t *rx.Track) string { return i18n.BindT(ctx, "line."+lineStateKey[row.Get(t).State])(t) }))),
-		h.Div(sx("display: flex; flex-direction: column; align-items: flex-end; gap: 4px"),
-			h.Span(mono, sx("font-weight: 800"), h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { return row.Get(t).Unit * moneyAmount(row.Get(t).Qty) }))),
-			h.Button(btnSmall, btnGhost, h.Type("button"), h.TestID("edit-"+strconv.Itoa(l.ID)), h.BindAttr("aria-label", i18n.BindT(ctx, "order.edit_line")),
-				h.Click(func() { o.edit.open(l.ID) }), icon("note"), tr(ctx, "action.edit"))))
+			widgets.Badge(ctx, widgets.BadgeOpts{Common: kit.Common{Size: kit.SizeSm, Attrs: testID("state-" + strconv.Itoa(l.ID))},
+				Label: live(func(t *rx.Track) string { return i18n.BindT(ctx, "line."+lineStateKey[row.Get(t).State])(t) })})),
+		h.Div(endColumn,
+			h.Span(mono, weight800, h.Text(st.MoneyFn(func(t *rx.Track) moneyAmount { return row.Get(t).Unit * moneyAmount(row.Get(t).Qty) }))),
+			kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{Size: kit.SizeSm, AriaLabel: msg("order.edit_line"), Attrs: testID("edit-" + strconv.Itoa(l.ID))}, Label: msg("action.edit"), Variant: kit.Ghost,
+				Leading: glyph("note"), OnClick: func() { o.edit.open(l.ID) }})))
 }
 
 func join(a, b string) string {

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.6.29",
+  "currentVersion": "1.7.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -3878,6 +3878,16 @@
       "version": "1.6.29",
       "date": "2026-12-19",
       "summary": "The server's number formatter prints what the browser's Intl.NumberFormat prints, so numbers no longer cause hydration mismatches.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.7.0",
+      "date": "2026-12-20",
+      "summary": "css.Decls for typed declaration lists, rx.Peek, 32 more HTML element builders, rx.Every that leaves the browser a turn, the GitHub Pages site rebuilt on GoWebFrameWidgets, a restaurant demo on the widget library, and a CI check that stops docs and the site from naming an old release.",
       "added": [],
       "deprecated": [],
       "renamed": [],

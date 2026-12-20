@@ -1,6 +1,6 @@
 # 16 — GoWebFrameWerks Cookbook
 
-Task-shaped recipes built directly from GoWebFrameWerks `v1.1.0` APIs across `auth`, `rx`, `h`, `router`, `rpc`, `virtual`, `sim`, `testkit`, and `web/*`.
+Task-shaped recipes built directly from GoWebFrameWerks APIs across `auth`, `rx`, `h`, `router`, `rpc`, `virtual`, `sim`, `testkit`, and `web/*`.
 
 ---
 
