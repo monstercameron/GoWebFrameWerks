@@ -155,6 +155,32 @@ const (
 	WorkersInvalidURL  Code = "FW-WORKERS-INVALID-URL"
 	WorkersError       Code = "FW-WORKERS-ERROR"
 
+	// Chrome DevTools Protocol client (cmd/fw/internal/cdp)
+	CDPConnect Code = "FW-CDP-CONNECT"
+	// CDPTimeout reports: A Chrome DevTools Protocol command received no reply before its deadline.
+	CDPTimeout Code = "FW-CDP-TIMEOUT"
+	// CDPClosed reports: The Chrome DevTools Protocol connection closed while a command was pending or before it was sent.
+	CDPClosed Code = "FW-CDP-CLOSED"
+	// CDPProtocol reports: The browser answered a Chrome DevTools Protocol command with an error.
+	CDPProtocol Code = "FW-CDP-PROTOCOL"
+	// CDPTooLarge reports: A Chrome DevTools Protocol message exceeded the size limit.
+	CDPTooLarge Code = "FW-CDP-TOO-LARGE"
+	// CDPUnsupported reports: The browser does not implement a Chrome DevTools Protocol method the framework tooling needs.
+	CDPUnsupported Code = "FW-CDP-UNSUPPORTED"
+
+	// Managed browsers (cmd/fw dev server)
+	BrowserNotFound Code = "FW-BROWSER-NOT-FOUND"
+	// BrowserLaunch reports: A managed headless browser failed to start or to report its DevTools endpoint.
+	BrowserLaunch Code = "FW-BROWSER-LAUNCH"
+	// BrowserLimit reports: The dev server already owns the maximum number of managed browsers.
+	BrowserLimit Code = "FW-BROWSER-LIMIT"
+	// BrowserConnectTimeout reports: A managed browser opened its page but the page never connected to the agent hub.
+	BrowserConnectTimeout Code = "FW-BROWSER-CONNECT-TIMEOUT"
+	// BrowserUnknown reports: No managed browser has the requested id.
+	BrowserUnknown Code = "FW-BROWSER-UNKNOWN"
+	// BrowserNotManaged reports: The operation needs a browser the dev server started, and the session is a manual tab.
+	BrowserNotManaged Code = "FW-BROWSER-NOT-MANAGED"
+
 	// Replay JSON decoding (replay)
 	ReplayDecode Code = "FW-REPLAY-DECODE"
 
@@ -260,6 +286,18 @@ var catalog = []Spec{
 	{WorkersUnsupported, "workers", "Worker primitive unavailable in the current environment", "Check the environment before creating a worker, or run the work on the main thread.", true, "always-error"},
 	{WorkersInvalidURL, "workers", "Worker script URL is empty or uses a disallowed scheme", "Pass a same-origin http, https or relative script URL; javascript:, vbscript: and data: URLs are refused.", false, "always-error"},
 	{WorkersError, "workers", "Worker reported a runtime error", "Inspect the message reported by the worker; the worker script threw or posted an error.", true, "always-error"},
+	{CDPConnect, "cdp", "Could not connect to the browser's Chrome DevTools Protocol endpoint", "Check that the browser started with a loopback debugging endpoint and was not closed; the CLI connects only to browsers it launched.", true, "always-error"},
+	{CDPTimeout, "cdp", "A Chrome DevTools Protocol command received no reply before its deadline", "Retry with a longer timeout, or check that the page is not blocked in a dialog or a long-running script.", true, "always-error"},
+	{CDPClosed, "cdp", "The Chrome DevTools Protocol connection closed while a command was pending or before it was sent", "The browser exited or was closed; open a new managed browser session.", true, "always-error"},
+	{CDPProtocol, "cdp", "The browser answered a Chrome DevTools Protocol command with an error", "Read the protocol error message and code in the details; the arguments or the page state were rejected by the browser.", true, "always-error"},
+	{CDPTooLarge, "cdp", "A Chrome DevTools Protocol message exceeded the size limit", "Ask for less data (a smaller clip or a lower image quality) or raise the client's message limit.", true, "always-error"},
+	{CDPUnsupported, "cdp", "The browser does not implement a Chrome DevTools Protocol method the framework tooling needs", "Update Chrome or Edge, or set FW_CHROME to a newer browser; the version is reported in the details.", false, "always-error"},
+	{BrowserNotFound, "browser", "No Chrome, Chromium or Edge executable was found", "Install Chrome, Chromium or Edge, or set FW_CHROME to the browser executable path.", false, "always-error"},
+	{BrowserLaunch, "browser", "A managed headless browser failed to start or to report its DevTools endpoint", "Check the browser's stderr tail in the message and that the profile directory is writable.", true, "always-error"},
+	{BrowserLimit, "browser", "The dev server already owns the maximum number of managed browsers", "Close a session with fw_browser_close, or raise dev.maxBrowsers in fw.json.", true, "always-error"},
+	{BrowserConnectTimeout, "browser", "A managed browser opened its page but the page never connected to the agent hub", "Check that the URL is served by this dev server with the dev client injected and that the page loads without errors.", true, "always-error"},
+	{BrowserUnknown, "browser", "No managed browser has the requested id", "List the sessions with fw_browser_list; a closed browser's id is not reused.", true, "always-error"},
+	{BrowserNotManaged, "browser", "The operation needs a browser the dev server started, and the session is a manual tab", "Open a session with fw_browser_open; screenshots and other protocol features work only in browsers fw dev owns.", true, "always-error"},
 }
 
 // All returns a copy of the complete canonical error catalog.

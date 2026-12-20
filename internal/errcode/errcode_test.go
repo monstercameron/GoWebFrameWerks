@@ -32,6 +32,8 @@ func allDeclaredCodes() []Code {
 		WorkersUnsupported,
 		WorkersInvalidURL,
 		WorkersError,
+		CDPConnect, CDPTimeout, CDPClosed, CDPProtocol, CDPTooLarge, CDPUnsupported,
+		BrowserNotFound, BrowserLaunch, BrowserLimit, BrowserConnectTimeout, BrowserUnknown, BrowserNotManaged,
 	}
 }
 

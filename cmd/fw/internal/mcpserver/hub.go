@@ -144,12 +144,14 @@ type DOMSnapshotNode struct {
 
 // DOMSnapshot is the compact accessibility tree returned by fw_snapshot.
 type DOMSnapshot struct {
-	SessionID  string            `json:"sessionId,omitempty"`
-	Route      string            `json:"route"`
-	RefCount   int               `json:"refCount"`
-	Nodes      []DOMSnapshotNode `json:"nodes"`
-	Screenshot string            `json:"screenshot,omitempty"`
-	Timestamp  string            `json:"timestamp,omitempty"`
+	SessionID string            `json:"sessionId,omitempty"`
+	Route     string            `json:"route"`
+	RefCount  int               `json:"refCount"`
+	Nodes     []DOMSnapshotNode `json:"nodes"`
+	// Screenshot is a base64-encoded PNG (no data: prefix). It is set only when
+	// fw_snapshot is called with includeScreenshot for a browser the dev server owns.
+	Screenshot string `json:"screenshot,omitempty"`
+	Timestamp  string `json:"timestamp,omitempty"`
 }
 
 // OwnerMeta summarizes the reactive owner metadata attached to a DOM node.

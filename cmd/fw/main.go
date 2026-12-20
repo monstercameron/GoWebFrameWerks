@@ -214,6 +214,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		return emit(code, rep, rep.Diagnostics, nil)
 
+	case "browser":
+		return runBrowserCommand(ctx, wd, cmdArgs, jsonOut, stderr, emit)
+
 	case "soak":
 		opts, errMsg := parseSoakFlags(cmdArgs)
 		if errMsg != "" {
@@ -668,7 +671,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if errMsg != "" {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: devOpts.prodParity, PreviewAddr: devOpts.previewAddr})
+		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: devOpts.prodParity, PreviewAddr: devOpts.previewAddr, OpenBrowser: devOpts.browser})
 		if errors.Is(err, devserver.ErrPortOrLockConflict) {
 			return emit(exitConflict, nil, []diag.Diagnostic{{Code: "FW-DEV-CONFLICT", Severity: "error", Message: err.Error()}}, nil)
 		}
@@ -906,6 +909,7 @@ func parseWorkbenchFlags(args []string, wd string) (addr string, listOnly bool, 
 type devFlags struct {
 	prodParity  bool
 	previewAddr string
+	browser     bool
 }
 
 // parseDevFlags parses `fw dev` arguments: --prod-parity, and --preview <addr>
@@ -919,6 +923,8 @@ func parseDevFlags(args []string) (devFlags, string) {
 		switch {
 		case a == "--prod-parity":
 			f.prodParity = true
+		case a == "--browser":
+			f.browser = true
 		case a == "--preview":
 			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
 				return devFlags{}, "--preview needs an address, for example --preview 0.0.0.0:3001"
@@ -1680,7 +1686,8 @@ Commands:
   serve               Validate Wire settings and start an app (--wire <file> --app <absolute executable>)
   status              Read protected Wire status (--url <https-url> --app <application-id>)
   migrate             Plan or apply a reviewed Wire SQL history (plan|apply <file>)
-  dev                 Start in-process dev server ([--prod-parity] [--preview <addr>] for an opt-in LAN preview of app pages)
+  dev                 Start in-process dev server ([--prod-parity] [--preview <addr>] for an opt-in LAN preview of app pages, [--browser] to open a managed headless browser)
+  browser             Open, close or list the dev server's managed headless browsers (open [--url <path>] [--viewport <W>x<H>] | close <sessionId> | list)
   mcp                 Start stdio MCP server (hook)`)
 }
 
