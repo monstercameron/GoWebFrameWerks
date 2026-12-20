@@ -179,6 +179,10 @@ func (a *App) Handler(opts ...HandlerOption) http.Handler {
 			return
 		}
 
+		if servePublicFile(w, r, cfg.publicFiles, p, cfg.coiEnabled, cfg.coepMode) {
+			return
+		}
+
 		cw := &cacheControlWriter{ResponseWriter: w}
 		w = cw
 		reqID := resolveRequestID(r)

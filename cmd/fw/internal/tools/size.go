@@ -108,22 +108,30 @@ func AnalyzeSizeWithOptions(ctx context.Context, projectDir string, cfg config.C
 		}
 	}
 
-	// Check heavy imports via `go list -deps`.
+	// Check both graphs because development-only imports can disappear from the
+	// production Wasm binary while still mattering to developers.
 	if cfg.App.ClientPkg != "" && projectDir != "" {
 		if err := config.ValidatePackagePath(cfg.App.ClientPkg); err != nil {
 			return rep, fmt.Errorf("invalid clientPkg: %w", err)
 		}
-		cmd := exec.CommandContext(ctx, "go", "list", "-deps", cfg.App.ClientPkg)
-		cmd.Dir = projectDir
-		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-		if out, err := cmd.Output(); err == nil {
-			deps := string(out)
-			for _, h := range heavyWasmImports {
-				for _, line := range strings.Split(deps, "\n") {
-					if strings.TrimSpace(line) == h {
-						rep.HeavyImports = append(rep.HeavyImports, h)
-						rep.Warnings = append(rep.Warnings, fmt.Sprintf("heavy import %q present in %s Wasm dependency graph", h, cfg.App.ClientPkg))
-						break
+		for _, graph := range []struct {
+			name string
+			args []string
+		}{{name: "untagged"}, {name: "production", args: []string{"-tags", "production"}}} {
+			args := append([]string{"list", "-deps"}, graph.args...)
+			args = append(args, cfg.App.ClientPkg)
+			cmd := exec.CommandContext(ctx, "go", args...)
+			cmd.Dir = projectDir
+			cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+			if out, err := cmd.Output(); err == nil {
+				deps := string(out)
+				for _, h := range heavyWasmImports {
+					for _, line := range strings.Split(deps, "\n") {
+						if strings.TrimSpace(line) == h {
+							rep.HeavyImports = append(rep.HeavyImports, h)
+							rep.Warnings = append(rep.Warnings, fmt.Sprintf("heavy import %q present in %s Wasm dependency graph (%s)", h, cfg.App.ClientPkg, graph.name))
+							break
+						}
 					}
 				}
 			}

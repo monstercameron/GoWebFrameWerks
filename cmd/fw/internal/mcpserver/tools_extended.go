@@ -79,8 +79,17 @@ func (s *Server) registerExtendedTools() {
 			allowCSRFallback, _ := args["allowCSRFallback"].(bool)
 			apiOrigin, _ := args["apiOrigin"].(string)
 
+			publicAbs := ""
+			if cfg.App.PublicDir != "" {
+				publicAbs, _, err = s.resolveProjectPath(cfg.App.PublicDir)
+				if err != nil {
+					return toolErr("FW-MCP-PATH-ESCAPE", err.Error(), "Configure app.publicDir inside the project directory.", false, nil), nil
+				}
+			}
+
 			res, err := builder.Export(builder.ExportOptions{
 				DistDir:           distAbs,
+				PublicDir:         publicAbs,
 				OutDir:            outAbs,
 				Target:            target,
 				Config:            cfg,

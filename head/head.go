@@ -271,6 +271,15 @@ type Collector struct {
 	alternates    map[string]string
 	altOrder      []string
 	jsonld        []string
+	htmlAttrs     []Attr
+	bodyAttrs     []Attr
+}
+
+// Attr is one resolved attribute of the html or body element, as collected
+// from h.HTMLAttr, h.BindHTMLAttr, h.BodyAttr or h.BindBodyAttr during SSR.
+type Attr struct {
+	Name  string
+	Value string
 }
 
 // NewCollector creates a new empty Collector.
@@ -362,7 +371,55 @@ func (c *Collector) Add(d view.HeadDirective) {
 		if d.Value != "" {
 			c.jsonld = append(c.jsonld, escapeJSONLD(d.Value))
 		}
+	case view.HTMLAttrKind:
+		c.htmlAttrs = mergeAttr(c.htmlAttrs, d)
+	case view.BodyAttrKind:
+		c.bodyAttrs = mergeAttr(c.bodyAttrs, d)
 	}
+}
+
+// mergeAttr applies a document attribute directive with last-wins precedence.
+// A bound directive that evaluates to "" removes the attribute, matching
+// h.BindAttr. Static values are kept, including "".
+func mergeAttr(attrs []Attr, d view.HeadDirective) []Attr {
+	if d.Key == "" {
+		return attrs
+	}
+	value := d.Value
+	if d.Eval != nil {
+		value = d.Eval(rx.Untracked())
+	}
+	for i := range attrs {
+		if attrs[i].Name == d.Key {
+			if d.Eval != nil && value == "" {
+				return append(attrs[:i], attrs[i+1:]...)
+			}
+			attrs[i].Value = value
+			return attrs
+		}
+	}
+	if d.Eval != nil && value == "" {
+		return attrs
+	}
+	return append(attrs, Attr{Name: d.Key, Value: value})
+}
+
+// HTMLAttrs returns the html element attributes in collection order.
+// DocumentSlots.HTMLAttrs carries them to a DocumentFunc.
+func (c *Collector) HTMLAttrs() []Attr {
+	if c == nil {
+		return nil
+	}
+	return append([]Attr(nil), c.htmlAttrs...)
+}
+
+// BodyAttrs returns the body element attributes in collection order.
+// DocumentSlots.BodyAttrs carries them to a DocumentFunc.
+func (c *Collector) BodyAttrs() []Attr {
+	if c == nil {
+		return nil
+	}
+	return append([]Attr(nil), c.bodyAttrs...)
 }
 
 // ResolvedTitle returns the final <title> string with TitleTemplate applied.

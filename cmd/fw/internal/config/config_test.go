@@ -162,6 +162,41 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: "cannot start with '-'",
 		},
+		{
+			name: "routeBudget backslash rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{`admin\x`: 1024}
+			},
+			wantErr: "backslashes",
+		},
+		{
+			name: "routeBudget drive letter rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{"C:/admin": 1024}
+			},
+			wantErr: "drive letters",
+		},
+		{
+			name: "routeBudget whitespace rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{"ad min": 1024}
+			},
+			wantErr: "forbidden whitespace",
+		},
+		{
+			name: "routeBudget shell metacharacter rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{"admin;rm": 1024}
+			},
+			wantErr: "forbidden characters",
+		},
+		{
+			name: "routeBudget control byte rejected",
+			mutate: func(c *Config) {
+				c.Budgets.RouteBudgets = map[string]int64{"ad\x01min": 1024}
+			},
+			wantErr: "control bytes",
+		},
 	}
 
 	for _, tc := range tests {

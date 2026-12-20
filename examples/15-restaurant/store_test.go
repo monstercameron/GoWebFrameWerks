@@ -6,6 +6,7 @@ import (
 	"context"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -99,6 +100,8 @@ func userOp(s *Store, rng *rand.Rand) {
 	for id := range w.Orders {
 		orderIDs = append(orderIDs, id)
 	}
+	// Map order is random; sorting keeps the seeded run reproducible.
+	slices.Sort(orderIDs)
 	pickOrder := func() *pos.Order {
 		if len(orderIDs) == 0 {
 			return nil
@@ -273,4 +276,39 @@ func diffServices(a, b *Store) string {
 		return "encoded text (orders, tickets, bills or settings)"
 	}
 	return ""
+}
+
+// TestUndoAfterMoveKeepsTableView checks that undoing an ordering change made
+// before a Move leaves the order at its new table, so the next change to the
+// order repaints the table that holds it.
+func TestUndoAfterMoveKeepsTableView(t *testing.T) {
+	s := testStore(t, storage.NewMemoryStorage(), realtime.NewBroadcastHub())
+	var from, to pos.Table
+	for _, tb := range s.W.Tables {
+		if tb.Order != 0 && from.ID == 0 {
+			from = tb
+		}
+	}
+	for _, tb := range s.W.Tables {
+		if tb.Status == pos.Free && tb.MergedInto == 0 && to.ID == 0 {
+			to = tb
+		}
+	}
+	if from.ID == 0 || to.ID == 0 {
+		t.Fatal("the demo floor has no seated table or no free table")
+	}
+	oid, it := from.Order, s.Menu.Items[0]
+	add := func(w *pos.World) error { _, err := w.AddLine(oid, it.ID, 1, 0, nil, ""); return err }
+	if !s.Undoable(oid, "add", add) {
+		t.Fatal("add refused")
+	}
+	if !s.Do(func(w *pos.World) error { return w.Move(from.ID, to.ID) }) {
+		t.Fatal("move refused")
+	}
+	s.Undo()
+	assertViewsMatch(t, s, "after undo")
+	if !s.Do(add) {
+		t.Fatal("second add refused")
+	}
+	assertViewsMatch(t, s, "after a change following the undo")
 }

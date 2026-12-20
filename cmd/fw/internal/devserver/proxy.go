@@ -36,6 +36,11 @@ func newAppProxyHandler(upstreamURLFn func() string, upstreamStartingFn func() b
 		return rewriteDevHTMLResponse(resp, browserToken, devHost, strictCSP, stateSnapshot, isolation)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Public files win over the app server, as in app.WithPublicFiles,
+		// so a stylesheet's relative font URL resolves the same way in dev.
+		if serveDevPublicFile(w, r, projectDir, publicDir, isolation) {
+			return
+		}
 		upstreamURL := ""
 		if upstreamURLFn != nil {
 			upstreamURL = upstreamURLFn()
@@ -186,6 +191,10 @@ func serveLocalDevFallback(w http.ResponseWriter, r *http.Request, projectDir, p
 			continue
 		}
 		relSlash := filepath.ToSlash(cleanPath)
+		if dir == publicDir && !isDevPublicPath(relSlash) {
+			_ = root.Close()
+			continue
+		}
 		info, statErr := root.Stat(relSlash)
 		if statErr == nil && !info.IsDir() {
 			data, readErr := root.ReadFile(relSlash)
@@ -464,7 +473,12 @@ func rewriteDevHTMLResponse(resp *http.Response, browserToken, devHost string, s
 // injectDevMeta injects ONLY <meta name="fw-dev" content="1">,
 // <meta name="fw-dev-session" content="<token>">, and
 // <meta name="fw-dev-state-snapshot" content="1|0"> — zero inline <script> or <style>.
+// An empty browserToken means there is no dev session (the preview listener),
+// so the HTML is returned unchanged.
 func injectDevMeta(htmlBytes []byte, browserToken string, stateSnapshot bool) []byte {
+	if browserToken == "" {
+		return htmlBytes
+	}
 	snapVal := "0"
 	if stateSnapshot {
 		snapVal = "1"
@@ -569,4 +583,67 @@ func copyHeaders(dst, src http.Header) {
 			dst.Add(k, v)
 		}
 	}
+}
+
+// serveDevPublicFile serves an application public file (app.publicDir) for a GET
+// or HEAD request, matching app.WithPublicFiles and the static export. It reports
+// false without writing when the request is not a public file.
+func serveDevPublicFile(w http.ResponseWriter, r *http.Request, projectDir, publicDir, isolation string) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	rel := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	if !isDevPublicPath(rel) {
+		return false
+	}
+	absDir := resolveProjectDir(projectDir, publicDir)
+	if absDir == "" {
+		return false
+	}
+	root, err := os.OpenRoot(absDir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	info, err := root.Stat(rel)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	data, err := root.ReadFile(rel)
+	if err != nil {
+		return false
+	}
+	if ct := devAssetContentType(rel, data); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+	applyDevIsolationHeaders(w.Header(), isolation)
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+	return true
+}
+
+// isDevPublicPath reports whether rel (slash-separated, no leading slash) may be
+// served from app.publicDir. The rule mirrors app.WithPublicFiles and the
+// export: the root document, the reserved /_fw/ namespace, hidden files and
+// debug or symbol artifacts are never public.
+func isDevPublicPath(rel string) bool {
+	if rel == "" || rel == "." || rel == "index.html" || strings.HasPrefix(rel, "_fw/") {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == ".." || strings.HasPrefix(seg, ".") {
+			return false
+		}
+	}
+	lower := strings.ToLower(rel)
+	for _, suffix := range []string{".map", ".sym", ".sym.json", ".debug.wasm"} {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
+	}
+	return true
 }

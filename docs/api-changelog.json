@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.9.0",
+  "currentVersion": "1.10.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -3918,6 +3918,16 @@
       "version": "1.9.0",
       "date": "2026-12-20",
       "summary": "Form submissions run off the event handler, fw dev no longer crashes on work started from a handler, effect panics reach the nearest ErrorBoundary, a NewEqual comparator may read its own value, and fw vet agrees with css/tw. Two behaviour changes; see Migrating to v1.9.0.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.10.0",
+      "date": "2026-12-20",
+      "summary": "Forty-two issues in one release: typed form fields without adapters, long press, pointer capture, text selection, html and body attributes, a LAN preview for fw dev, a public folder in export and serving, type-aware fw update, and stricter leak checks. Three behaviour changes; see Migrating to v1.10.0.",
       "added": [],
       "deprecated": [],
       "renamed": [],

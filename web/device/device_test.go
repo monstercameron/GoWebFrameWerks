@@ -123,6 +123,14 @@ func TestBindFiles(t *testing.T) {
 	}
 }
 
+func TestFilesFromDropNoPayload(t *testing.T) {
+	// Native events carry no browser DataTransfer, so every event yields no files.
+	// The ordered, metadata, and cancellation cases run in TestFilesFromDropWasm.
+	if got := device.FilesFromDrop(h.NewEvent(view.EventData{})); got != nil {
+		t.Fatalf("FilesFromDrop(no payload) = %v, want nil", got)
+	}
+}
+
 func TestClipboard(t *testing.T) {
 	ctx := context.Background()
 	if err := device.ClipboardWriteText(ctx, "x"); !errors.Is(err, device.ErrUnavailable) {

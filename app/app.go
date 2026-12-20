@@ -5,11 +5,14 @@ package app
 
 import (
 	"context"
+	"html"
 	"runtime"
+	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/flags"
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/head"
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -52,6 +55,54 @@ type DocumentSlots struct {
 	Body        h.Node // <div id="<rootID>" data-fw-root="<rootID>">...SSR shell...</div>, then any WithPortalSlots targets
 	BootScripts h.Node // <script id="__fw_boot"> + external wasm_exec + loader
 	Nonce       string // Per-request 128-bit CSP nonce (empty on CSR)
+	// HTMLAttrs and BodyAttrs are the attributes bound with h.HTMLAttr,
+	// h.BindHTMLAttr, h.BodyAttr and h.BindBodyAttr, resolved for this request
+	// and pre-rendered as escaped attribute text with a leading space, such as
+	// ` data-theme="dark"`. They are empty when no binding resolved. DefaultDocument
+	// renders them. A custom DocumentFunc should render them too, or the SSR
+	// document lacks them until the client mounts.
+	HTMLAttrs string
+	BodyAttrs string
+	// attrs is the structured form DefaultDocument renders from. A pointer keeps
+	// DocumentSlots comparable, as the exported fields above require.
+	attrs *documentAttrs
+}
+
+// documentAttrs holds the resolved html and body attributes for one request.
+type documentAttrs struct {
+	html []head.Attr
+	body []head.Attr
+}
+
+func (d *documentAttrs) htmlAttrs() []head.Attr {
+	if d == nil {
+		return nil
+	}
+	return d.html
+}
+
+func (d *documentAttrs) bodyAttrs() []head.Attr {
+	if d == nil {
+		return nil
+	}
+	return d.body
+}
+
+// attrText pre-renders attrs as escaped attribute text. Names were validated by
+// h when the directive was built, so only values need escaping.
+func attrText(attrs []head.Attr) string {
+	if len(attrs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, a := range attrs {
+		b.WriteByte(' ')
+		b.WriteString(a.Name)
+		b.WriteString(`="`)
+		b.WriteString(html.EscapeString(a.Value))
+		b.WriteByte('"')
+	}
+	return b.String()
 }
 
 // DocumentFunc renders the outer HTML document shell around resolved SSR slots.
@@ -358,20 +409,28 @@ func DefaultDocument(_ context.Context, s DocumentSlots) h.Node {
 	if dir == "" {
 		dir = "ltr"
 	}
+	var htmlAttrs, bodyAttrs []head.Attr
+	if s.attrs != nil {
+		htmlAttrs, bodyAttrs = s.attrs.html, s.attrs.body
+	}
+	htmlItems := make([]h.Item, 0, 2+len(htmlAttrs))
+	htmlItems = append(htmlItems, h.Lang(lang), h.Dir(dir))
+	for _, a := range htmlAttrs {
+		htmlItems = append(htmlItems, h.Attr(a.Name, a.Value))
+	}
+	bodyItems := make([]h.Item, 0, 2+len(bodyAttrs))
+	for _, a := range bodyAttrs {
+		bodyItems = append(bodyItems, h.Attr(a.Name, a.Value))
+	}
+	bodyItems = append(bodyItems, s.Body, s.BootScripts)
 	return h.Html(
-		h.Lang(lang),
-		h.Dir(dir),
-		h.Head(
+		append(htmlItems, h.Head(
 			h.Meta(h.Charset("utf-8")),
 			h.Meta(h.Name("viewport"), h.Content("width=device-width, initial-scale=1")),
 			s.Head,
 			s.Preloads,
 			s.Styles,
-		),
-		h.Body(
-			s.Body,
-			s.BootScripts,
-		),
+		), h.Body(bodyItems...))...,
 	)
 }
 

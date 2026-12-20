@@ -112,17 +112,10 @@ type afterCommitQueue struct {
 	hasTrigger bool
 }
 
-var (
-	afterCommitMu     mutex
-	afterCommitQueues map[*Runtime]*afterCommitQueue
-)
-
 func (q *afterCommitQueue) run() {
 	rt := q.rt
 	rt.mu.Lock()
-	afterCommitMu.Lock()
-	if afterCommitQueues[rt] != q {
-		afterCommitMu.Unlock()
+	if rt.afterCommit != q {
 		rt.mu.Unlock()
 		return
 	}
@@ -130,19 +123,17 @@ func (q *afterCommitQueue) run() {
 	if rt.mounting > 0 || rt.deferEffects {
 		// Mount / effect-deferral is still in progress: preserve queued
 		// AfterCommit callbacks until EndMount completes.
-		afterCommitMu.Unlock()
 		rt.mu.Unlock()
 		if prev != nil {
 			prev()
 		}
 		return
 	}
-	delete(afterCommitQueues, rt)
+	rt.afterCommit = nil
 	rt.afterFlush = q.prevHook
 	items := q.items
 	q.items = nil
 	q.prevHook = nil
-	afterCommitMu.Unlock()
 	rt.mu.Unlock()
 
 	// The queue is already detached, so a panicking callback must not drop the callbacks
@@ -172,10 +163,8 @@ func (q *afterCommitQueue) run() {
 
 func cancelAfterCommitOwner(rt *Runtime, o *Owner) {
 	rt.mu.Lock()
-	afterCommitMu.Lock()
-	q := afterCommitQueues[rt]
+	q := rt.afterCommit
 	if q == nil {
-		afterCommitMu.Unlock()
 		rt.mu.Unlock()
 		return
 	}
@@ -189,12 +178,11 @@ func cancelAfterCommitOwner(rt *Runtime, o *Owner) {
 		}
 	}
 	if alive == 0 {
-		delete(afterCommitQueues, rt)
+		rt.afterCommit = nil
 		rt.afterFlush = q.prevHook
 		q.items = nil
 		q.prevHook = nil
 	}
-	afterCommitMu.Unlock()
 	rt.mu.Unlock()
 }
 
@@ -248,17 +236,13 @@ func AfterCommit(ctx context.Context, fn func()) {
 		return
 	}
 
-	afterCommitMu.Lock()
-	if afterCommitQueues == nil {
-		afterCommitQueues = make(map[*Runtime]*afterCommitQueue)
-	}
-	q := afterCommitQueues[rt]
+	q := rt.afterCommit
 	if q == nil {
 		q = &afterCommitQueue{
 			rt:       rt,
 			prevHook: rt.afterFlush,
 		}
-		afterCommitQueues[rt] = q
+		rt.afterCommit = q
 		rt.afterFlush = q.run
 	}
 	q.items = append(q.items, &afterCommitItem{
@@ -287,7 +271,6 @@ func AfterCommit(ctx context.Context, fn func()) {
 			rt.queue.push(c)
 		}
 	}
-	afterCommitMu.Unlock()
 
 	if !inProgress && hasWork {
 		defer rt.unlockAndNotify()

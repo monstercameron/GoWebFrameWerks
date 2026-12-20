@@ -277,6 +277,26 @@ func Hover(rules ...Rule) Rule {
 	return variantRule{suffix: ":hover", rules: rules}
 }
 
+// RangeThumbWebKit applies rules to the WebKit/Blink range input thumb.
+func RangeThumbWebKit(rules ...Rule) Rule {
+	return variantRule{suffix: "::-webkit-slider-thumb", rules: rules}
+}
+
+// RangeTrackWebKit applies rules to the WebKit/Blink range input track.
+func RangeTrackWebKit(rules ...Rule) Rule {
+	return variantRule{suffix: "::-webkit-slider-runnable-track", rules: rules}
+}
+
+// RangeThumbGecko applies rules to the Gecko range input thumb.
+func RangeThumbGecko(rules ...Rule) Rule {
+	return variantRule{suffix: "::-moz-range-thumb", rules: rules}
+}
+
+// RangeTrackGecko applies rules to the Gecko range input track.
+func RangeTrackGecko(rules ...Rule) Rule {
+	return variantRule{suffix: "::-moz-range-track", rules: rules}
+}
+
 // Active applies rules on :active in @layer fw-base-state (or fw-when-state).
 func Active(rules ...Rule) Rule {
 	return variantRule{suffix: ":active", rules: rules}
@@ -324,6 +344,10 @@ func ReducedMotion(rules ...Rule) Rule {
 
 // AttrSel applies rules when the element matches the attribute selector expr
 // (e.g. `data-state="open"` or `[aria-expanded="true"]`).
+// Nest AttrSel calls to require multiple attribute tests on the same element;
+// for example, AttrSel(`[data-size=sm]`, AttrSel(`[aria-pressed=true]`, r))
+// compiles both tests as one selector. Each call still accepts one attribute
+// selector, not a comma-separated selector list.
 func AttrSel(attrExpr string, rules ...Rule) Rule {
 	sel, err := normalizeAttrSel(attrExpr)
 	if err != nil {

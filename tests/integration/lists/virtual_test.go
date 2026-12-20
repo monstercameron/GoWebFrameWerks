@@ -189,8 +189,6 @@ func TestVirtualListDOMScrollEvent(t *testing.T) {
 }
 
 func TestVirtualListResizeObserverUpdate(t *testing.T) {
-	t.Skip("BUG(#13): the list observes the ElRef from its own h.OnMount (virtual/virtual.go:520, a live ref cleared on owner dispose), but this test triggers on the user ref from ContainerItems, a different pointer. The mock keys are that pointer, and no API lets a test reach the observed key yet")
-
 	list := rx.NewKeyedList(makeListItems(100), itemKey)
 	var containerRef h.ElRef
 
@@ -199,7 +197,7 @@ func TestVirtualListResizeObserverUpdate(t *testing.T) {
 			ItemHeight:     50,
 			ViewportHeight: 100, // 2 visible + 1 overscan = 3 rows
 			Overscan:       1,
-			ContainerItems: []h.Item{h.Ref(&containerRef)},
+			ContainerRef:   &containerRef,
 		}, func(_ context.Context, item rx.Read[listItem], _ rx.Read[int]) h.Node {
 			return h.Div(h.Data("testid", "vrow"), h.Data("key", strconv.Itoa(item.Peek().ID)), h.T(item.Peek().Label))
 		})

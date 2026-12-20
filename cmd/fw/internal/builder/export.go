@@ -15,7 +15,9 @@ import (
 
 // ExportOptions configures `fw export --out <dir> --target <host>`.
 type ExportOptions struct {
-	DistDir           string
+	DistDir string
+	// PublicDir is the explicitly configured application asset directory copied to the export root.
+	PublicDir         string
 	OutDir            string
 	Target            string
 	Config            config.Config
@@ -65,6 +67,13 @@ func Export(opts ExportOptions) (ExportResult, error) {
 		return res, fmt.Errorf("open export root: %w", err)
 	}
 	defer root.Close()
+
+	publicFiles, publicWarnings, err := copyPublicAssets(root, opts.PublicDir)
+	if err != nil {
+		return res, err
+	}
+	res.Files = append(res.Files, publicFiles...)
+	res.Warnings = append(res.Warnings, publicWarnings...)
 
 	includeSidecars := opts.Target == "nginx" || opts.Target == "caddy" || opts.PrecompressedEdge
 
@@ -209,6 +218,85 @@ func Export(opts ExportOptions) (ExportResult, error) {
 		res.Files = append(res.Files, name)
 	}
 	return res, nil
+}
+
+// copyPublicAssets copies the application public directory into the export
+// root at the same relative paths, so CSS url() references and nested fonts
+// keep resolving. The contract matches the production handler's
+// app.WithPublicFiles and the dev server: hidden files, private symbol/debug
+// files and symlinks are never exported, "_fw/" is reserved for framework
+// assets, and a root index.html is replaced by the generated document.
+// A missing directory exports nothing, because app.publicDir defaults to
+// "./public" whether or not a project has one.
+func copyPublicAssets(root *os.Root, publicDir string) ([]string, []string, error) {
+	if publicDir == "" {
+		return nil, nil, nil
+	}
+	info, err := os.Stat(publicDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("stat public directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, nil, fmt.Errorf("public directory %q is not a directory", publicDir)
+	}
+	publicRoot, err := os.OpenRoot(publicDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open public directory: %w", err)
+	}
+	var files, warnings []string
+	walkErr := fs.WalkDir(publicRoot.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name == "." {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink %q not allowed in public directory", name)
+		}
+		if strings.HasPrefix(entry.Name(), ".") {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			if name == "_fw" {
+				return fmt.Errorf("public asset path %q is reserved for framework assets", name)
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, "_fw/") {
+			return fmt.Errorf("public asset path %q is reserved for framework assets", name)
+		}
+		if isPrivateSymbolFile(entry.Name()) {
+			return nil
+		}
+		if name == "index.html" {
+			warnings = append(warnings, "public index.html was not exported: the generated index.html owns the document root")
+			return nil
+		}
+		data, readErr := publicRoot.ReadFile(name)
+		if readErr != nil {
+			return readErr
+		}
+		if writeErr := writeRootFile(root, name, data); writeErr != nil {
+			return writeErr
+		}
+		files = append(files, name)
+		return nil
+	})
+	closeErr := publicRoot.Close()
+	if walkErr != nil {
+		return nil, nil, walkErr
+	}
+	if closeErr != nil {
+		return nil, nil, closeErr
+	}
+	return files, warnings, nil
 }
 
 func readExportManifest(distRoot *os.Root) (config.Manifest, error) {

@@ -14,6 +14,18 @@ type listItem struct {
 	Label string
 }
 
+func TestRowsRangeSnapshotBoundsAndTracking(t *testing.T) {
+	list := rx.NewKeyedList([]listItem{{ID: 0}, {ID: 1}, {ID: 2}}, func(it listItem) int { return it.ID })
+	rows := list.RowsRangeSnapshot(rx.Untracked(), 1, 3)
+	if len(rows) != 2 || rows[0].Key != 1 || rows[1].Key != 2 {
+		t.Fatalf("got keys %v, want [1 2]", []int{rows[0].Key, rows[1].Key})
+	}
+	rows = list.RowsRangeSnapshot(rx.Untracked(), -2, 99)
+	if len(rows) != 3 || rows[2].Key != 2 {
+		t.Fatalf("got %d rows ending in %d, want 3 rows ending in 2", len(rows), rows[len(rows)-1].Key)
+	}
+}
+
 func TestKeyedListO1RowUpdate(t *testing.T) {
 	t.Parallel()
 

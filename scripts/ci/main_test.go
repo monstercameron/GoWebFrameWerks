@@ -321,6 +321,53 @@ github.com/monstercameron/GoWebFrameWerks/h/elem.go:5.1,12.2 5 3
 	}
 }
 
+func TestPackageCoverageFloor(t *testing.T) {
+	const mod = "github.com/monstercameron/GoWebFrameWerks/"
+	cases := []struct {
+		name    string
+		pkg     string
+		wantMin float64
+	}{
+		{name: "security package uses security floor", pkg: mod + "validate", wantMin: 95},
+		{name: "security nested package uses security floor", pkg: mod + "css/tw", wantMin: 95},
+		{name: "core package uses core floor", pkg: mod + "rx", wantMin: 85},
+		{name: "unlisted package has no floor", pkg: mod + "sim", wantMin: 0},
+		{name: "internal package has no floor", pkg: mod + "internal/pagelife", wantMin: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := packageCoverageFloor(tc.pkg, 85, 95)
+			if got != tc.wantMin {
+				t.Fatalf("packageCoverageFloor(%q): got %v, want %v", tc.pkg, got, tc.wantMin)
+			}
+		})
+	}
+}
+
+func TestCmdCoveragePerPackageFloor(t *testing.T) {
+	const mod = "github.com/monstercameron/GoWebFrameWerks/"
+	profile := "mode: set\n" +
+		mod + "validate/v.go:1.1,10.2 10 0\n" +
+		mod + "rx/signal.go:1.1,10.2 10 1\n"
+	dir := t.TempDir()
+	profPath := filepath.Join(dir, "cov.out")
+	writeTestFile(t, profPath, profile)
+	t.Setenv("GITHUB_STEP_SUMMARY", filepath.Join(dir, "summary.md"))
+
+	var out bytes.Buffer
+	if err := cmdCoverage([]string{"--profile=" + profPath, "--min=40"}, &out); err != nil {
+		t.Fatalf("no floors: got err %v, want nil", err)
+	}
+	out.Reset()
+	err := cmdCoverage([]string{"--profile=" + profPath, "--min=40", "--core-min=85", "--security-min=95"}, &out)
+	if err == nil || !strings.Contains(err.Error(), mod+"validate 0.0% < 95.0%") {
+		t.Fatalf("security floor: got err %v, want validate floor failure", err)
+	}
+	if strings.Contains(err.Error(), mod+"rx") {
+		t.Fatalf("core floor: got err %v, want rx (100%%) to pass", err)
+	}
+}
+
 func TestCmdVerifyTag(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "VERSION"), "0.1.0\n")

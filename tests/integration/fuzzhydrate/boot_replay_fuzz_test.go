@@ -101,7 +101,6 @@ func TestReplayDecodeJSONMalformedReturnsError(t *testing.T) {
 }
 
 func TestReplayDecodeJSONReturnsCodedFWError(t *testing.T) {
-	t.Skip("BUG(#14): replay.DecodeJSON returns uncoded errors.New strings instead of coded FW-* errors (replay/replay.go:424)")
 	_, err := replay.DecodeJSON([]byte(`{`))
 	if err == nil {
 		t.Fatal("got nil error, want coded FW-* error")
@@ -112,7 +111,6 @@ func TestReplayDecodeJSONReturnsCodedFWError(t *testing.T) {
 }
 
 func TestReplayDecodeJSONSkipValueRejectsInvalidNumbers(t *testing.T) {
-	t.Skip("BUG(#14): replay.DecodeJSON skipValueDepth accepts malformed JSON numbers like '---' and '1..2' (replay/replay.go:932)")
 	for _, raw := range []string{`{"x":---}`, `{"x":1..2}`, `{"x":++1}`, `{"x":-}`} {
 		if _, err := replay.DecodeJSON([]byte(raw)); err == nil {
 			t.Errorf("replay.DecodeJSON(%q) got nil error, want error", raw)
@@ -121,7 +119,6 @@ func TestReplayDecodeJSONSkipValueRejectsInvalidNumbers(t *testing.T) {
 }
 
 func TestReplayDecodeJSONRejectsInvalidUTF8(t *testing.T) {
-	t.Skip("BUG(#14): replay.DecodeJSON accepts raw invalid UTF-8 byte 0x82 inside JSON strings while EncodeJSON replaces it with U+FFFD, breaking round-trip (replay/replay.go:599)")
 	raw := []byte("{\"initialURL\":\"\x82\"}")
 	sess, err := replay.DecodeJSON(raw)
 	if err == nil {

@@ -4,6 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -189,6 +191,45 @@ func GoodComponent(ctx context.Context, db *idb.DB, ch chan int) h.Node {
 	})
 }
 
+// TestTakesTrackFirstMatchesRx guards the method set used by checkGetNilMisuse:
+// every exported rx function or method whose first parameter is *Track must be
+// listed by takesTrackFirst, or a nil track passed to it goes unreported.
+func TestTakesTrackFirstMatchesRx(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "rx", "*.go"))
+	if err != nil {
+		t.Fatalf("glob rx sources: %v", err)
+	}
+	if len(files) == 0 {
+		t.Skip("rx sources not found relative to cmd/fw/internal/tools")
+	}
+	fset := token.NewFileSet()
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || !fn.Name.IsExported() || fn.Type.Params == nil || len(fn.Type.Params.List) == 0 {
+				continue
+			}
+			star, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+			if !ok {
+				continue
+			}
+			if id, ok := star.X.(*ast.Ident); !ok || id.Name != "Track" {
+				continue
+			}
+			if !takesTrackFirst(fn.Name.Name) {
+				t.Errorf("%s: %s takes *Track first but takesTrackFirst does not list it", filepath.Base(path), fn.Name.Name)
+			}
+		}
+	}
+}
+
 func TestCheckGetNilMisuse(t *testing.T) {
 	t.Run("true_positives", func(t *testing.T) {
 		src := `package ui
@@ -202,13 +243,17 @@ type state struct {
 func BadReads(st *state) string {
 	count := rx.New(0)
 	_ = count.Get(nil)
+	list := rx.NewKeyedList[string, int](nil, func(v int) string { return "" })
+	_, _ = list.At(nil, 0)
+	_ = list.Len(nil)
+	_ = rx.UseResourceTracked(nil, res)
 	return st.name.Get(nil)
 }
 `
 		fset, f := parseVetSnippet(t, "ui/bad_get_nil.go", src)
 		diags := checkGetNilMisuse(fset, f, "ui/bad_get_nil.go")
-		if len(diags) != 2 {
-			t.Fatalf("got %d FW-VET-GET-NIL diagnostics, want 2: %+v", len(diags), diags)
+		if len(diags) != 5 {
+			t.Fatalf("got %d FW-VET-GET-NIL diagnostics, want 5: %+v", len(diags), diags)
 		}
 		for _, d := range diags {
 			if d.Code != "FW-VET-GET-NIL" {

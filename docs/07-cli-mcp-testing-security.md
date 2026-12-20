@@ -38,13 +38,23 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 | `fw symbolicate` | Symbolicate a Wasm stack trace (`--wasm`, `--sym`, `--stack`). |
 | `fw doctor` | Verify Go, TinyGo, `wasm-opt`, and Node toolchain dependencies (`--fix`). |
 | `fw import <file>` | Convert static HTML5 or JSX snippets into typed `h.*` + `css.Style` Go code. |
-| `fw update` | Bump the framework version in `go.mod` and run the AST migration rules over the project's `.go` files (`--to <version>`, `--dry-run`). |
+| `fw update` | Bump the framework version in `go.mod` and run the AST migration rules over the project's `.go` files (`--to <version>`, `--dry-run`, `--tags <tag,...>` for the build tags the project builds with, such as `fwexp`). The rules type-check the project with `go/types` first, so a method on your own type that shares a framework method's name is left alone; a file whose types cannot be resolved falls back to name matching and is listed in `untypedFiles`. A rewrite that introduces a compile error is reverted and reported as a hint. |
 | `fw check` | Run the aggregate CI gate (`vet` + `doclint` + `unit` + `size`). |
 | `fw mcp` | Start the hardened stdio / loopback MCP server for AI coding agents. |
 
 ---
 
-## Migrating to v1.9.0
+## Migrating to v1.10.0
+
+v1.10.0 removes and renames nothing, so an application builds unchanged. Three behaviours changed.
+
+**Clearing a bound number input sets the value to 0.** `h.BindIntValue`, `h.BindIntValueFn`, `h.BindFloatValue` and `h.BindFloatValueFn` used to keep the last number when the user emptied the box, so the form saved a value the user had deleted. An empty box now writes 0 and stays empty while the user types. If your form must tell "empty" apart from 0, bind a string field and parse it yourself, or validate the field as required.
+
+**`testkit.Env.AssertNoLeaks` reports owners left on the test environment.** It used to dispose the environment's root before looking, so it could never find a leak. It now counts the `rx.Owner`s still attached to `env.Ctx()` after the DOMs are disposed, and on Go 1.25, where the goroutine leak profile is missing, it compares goroutine counts. A test that binds a router or starts work directly on `env.Ctx()` and never disposes it now fails. Give that work its own scope: `ctx, owner := rx.NewRootContext(env.Ctx())`, use `ctx`, and call `t.Cleanup(owner.Dispose)`.
+
+**`FlushMicrotasks(nil)` no longer runs microtasks scheduled without a runtime.** Microtask queues now belong to an `rx.Runtime` instead of a package global, so work queued with a context that has no runtime has no queue to flush and runs on the automatic timer. Flush with the context the work was scheduled on.
+
+## Migrating to v1.9.0 <!-- fw:history -->
 
 v1.9.0 removes and renames nothing, so an application builds unchanged. Two behaviours changed.
 
@@ -54,7 +64,7 @@ v1.9.0 removes and renames nothing, so an application builds unchanged. Two beha
 
 ## Migrating to v1.6.0 <!-- fw:history -->
 
-v1.6.0 renamed and re-shaped about 90 exported APIs and removed the old spellings (the full before/after table is in [api-naming.md](./api-naming.md#renamed-in-v160)). Run `fw update --dry-run` to preview and `fw update` to apply. The tool works on syntax only, because the CLI cannot type-check your code, so it rewrites only what is unambiguous and reports the rest. Every edit and every piece of advice carries the rule code `FW-UPDATE-V16-NAMES`.
+v1.6.0 renamed and re-shaped about 90 exported APIs and removed the old spellings (the full before/after table is in [api-naming.md](./api-naming.md#renamed-in-v160)). Run `fw update --dry-run` to preview and `fw update` to apply. The tool type-checks your code with `go/types` before and after rewriting, so it rewrites only the calls whose receiver resolves to a framework type, and it reports the rest. Every edit and every piece of advice carries the rule code `FW-UPDATE-V16-NAMES`.
 
 **Rewritten automatically**
 
@@ -255,7 +265,7 @@ script-src 'self' 'wasm-unsafe-eval' 'nonce-<n>';
 style-src 'self' 'nonce-<n>';
 worker-src 'self';
 object-src 'none';
-base-uri 'self'
+base-uri 'none'
 ```
 
 - **Zero `eval`, zero `new Function`, zero nonceless inline `<script>` or `<style>`.**

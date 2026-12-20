@@ -1,0 +1,68 @@
+//go:build !js || !wasm
+
+package testkit
+
+import "github.com/monstercameron/GoWebFrameWerks/internal/view"
+
+// EventData is the public event snapshot for dispatching events in a TestDOM.
+// It mirrors the browser event fields that framework handlers read (pointer
+// coordinates, pointer type, buttons, keys, wheel deltas) so that callers
+// outside GoWebFrameWerks can build a snapshot without importing internal/view.
+// Unset fields keep their zero value, as they would for a browser event.
+type EventData struct {
+	Value                                                                                    string
+	Checked                                                                                  bool
+	Key, Code                                                                                string
+	Repeat, IsComposing                                                                      bool
+	CtrlKey, MetaKey, ShiftKey, AltKey                                                       bool
+	Button, Buttons, Detail                                                                  int
+	ClientX, ClientY, PageX, PageY, ScreenX, ScreenY, OffsetX, OffsetY, MovementX, MovementY float64
+	PointerID                                                                                int
+	PointerType                                                                              string
+	Pressure                                                                                 float64
+	DeltaX, DeltaY, DeltaZ                                                                   float64
+	DeltaMode, TouchCount, FilesCount                                                        int
+	DataText                                                                                 string
+	ScrollTop, ScrollLeft                                                                    float64
+	PropertyName, AnimationName                                                              string
+}
+
+// viewData converts the public snapshot to the framework's internal event value.
+// Every exported field is copied; the dispatch path fills Type and the
+// prevent and stop hooks itself.
+func (d EventData) viewData() view.EventData {
+	return view.EventData{
+		Value: d.Value, Checked: d.Checked, Key: d.Key, Code: d.Code, Repeat: d.Repeat,
+		IsComposing: d.IsComposing, CtrlKey: d.CtrlKey, MetaKey: d.MetaKey, ShiftKey: d.ShiftKey, AltKey: d.AltKey,
+		Button: d.Button, Buttons: d.Buttons, Detail: d.Detail, ClientX: d.ClientX, ClientY: d.ClientY,
+		PageX: d.PageX, PageY: d.PageY, ScreenX: d.ScreenX, ScreenY: d.ScreenY, OffsetX: d.OffsetX, OffsetY: d.OffsetY,
+		MovementX: d.MovementX, MovementY: d.MovementY, PointerID: d.PointerID, PointerType: d.PointerType,
+		Pressure: d.Pressure, DeltaX: d.DeltaX, DeltaY: d.DeltaY, DeltaZ: d.DeltaZ, DeltaMode: d.DeltaMode,
+		TouchCount: d.TouchCount, DataText: d.DataText, FilesCount: d.FilesCount, ScrollTop: d.ScrollTop,
+		ScrollLeft: d.ScrollLeft, PropertyName: d.PropertyName, AnimationName: d.AnimationName,
+	}
+}
+
+// DispatchEventData dispatches an arbitrary DOM event on the element using the
+// public EventData snapshot, flushes reactive updates, and reports whether
+// PreventDefault was invoked. It is the external-package form of DispatchEvent.
+func (e *TestEl) DispatchEventData(name string, data EventData) bool {
+	e.t.Helper()
+	e.mustExist("DispatchEventData")
+
+	prevented := e.dispatchEvent(name, data.viewData())
+	e.dom.Flush()
+	return prevented
+}
+
+// DispatchDocumentEventData dispatches a document-level event registered via
+// h.OnDocument using the public EventData snapshot and flushes reactive updates.
+func (d *TestDOM) DispatchDocumentEventData(name string, data EventData) bool {
+	return d.dispatchGlobalEvent("document", name, data.viewData())
+}
+
+// DispatchWindowEventData dispatches a window-level event registered via
+// h.OnWindow using the public EventData snapshot and flushes reactive updates.
+func (d *TestDOM) DispatchWindowEventData(name string, data EventData) bool {
+	return d.dispatchGlobalEvent("window", name, data.viewData())
+}

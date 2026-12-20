@@ -57,6 +57,7 @@ func Items(items ...Item) Item {
 }
 
 func elem(tag string, items ...Item) Node {
+	warnDuplicateIDs(tag, items)
 	return &view.ElementNode{
 		Tag:     tag,
 		Items:   compactItems(items),
@@ -203,8 +204,27 @@ func A(items ...Item) Node { return elem("a", items...) }
 // Img creates an <img> element.
 func Img(items ...Item) Node { return elem("img", items...) }
 
-// Button creates a <button> element.
+// Button creates a <button> element. It sets no type attribute, so inside a
+// form it submits the form, as in HTML. Use SubmitButton to make submission
+// explicit, or h.Type("button") for a button that must not submit.
 func Button(items ...Item) Node { return elem("button", items...) }
+
+// SubmitButton creates a <button type="submit"> element that submits the
+// enclosing form, unless items set a type explicitly.
+func SubmitButton(items ...Item) Node { return elem("button", submitItems(items)...) }
+
+// submitItems appends type="submit" unless a direct h.Type item in items already
+// sets the type, so the explicit choice is never emitted twice.
+func submitItems(items []Item) []Item {
+	for _, it := range items {
+		if a, ok := it.(view.Attr); ok && a.Name == "type" {
+			return items
+		}
+	}
+	out := make([]Item, 0, len(items)+1)
+	out = append(out, items...)
+	return append(out, Type("submit"))
+}
 
 // Form creates a <form> element.
 func Form(items ...Item) Node { return elem("form", items...) }

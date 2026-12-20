@@ -195,6 +195,12 @@ type Runtime struct {
 	compFreeHead   *compNode
 	compSlabIdx    int
 	compFreeLen    int
+	// afterCommit is the pending AfterCommit queue for this Runtime. It is guarded by mu,
+	// so the queue lives with the Runtime it belongs to and is released with it.
+	afterCommit *afterCommitQueue
+	// microtask is the pending microtask queue for this Runtime, guarded by microtaskMu.
+	microtask   *microtaskQueue
+	microtaskMu mutex
 }
 
 func (rt *Runtime) allocCompLocked() *compNode {
@@ -884,6 +890,21 @@ func (o *Owner) Runtime() *Runtime {
 // Disposed reports whether this Owner has been disposed.
 func (o *Owner) Disposed() bool {
 	return o == nil || o.disposed.Load()
+}
+
+// LiveChildCount reports the number of currently attached child Owners.
+// The count is taken under the Runtime lock so leak checks see a consistent tree.
+func (o *Owner) LiveChildCount() int {
+	if o == nil {
+		return 0
+	}
+	o.lock()
+	defer o.unlock()
+	n := 0
+	for child := o.firstChild; child != nil; child = child.nextSibling {
+		n++
+	}
+	return n
 }
 
 // OnCleanup registers fn to run synchronously in LIFO order when o is disposed.

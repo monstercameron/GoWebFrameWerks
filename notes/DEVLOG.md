@@ -4,6 +4,15 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.10.0 — Forty-Two Branches (`2026-12-20`)
+
+- **Forty agents at once filled the disk.** One Codex agent per open issue, all started together, left 882 `go-build` temp directories and a 31.7 GB build cache, and the Windows sandbox stalled on its first shell command once more than about four ran at once. Every issue went to a Haiku agent instead, one worktree each.
+- **Review caught what the tests did not.** Every branch passed its own tests. Review still sent back six: `app` linked `devtools` into production clients; `h.Event` grew a public `RawValue() any`; `h.Button` defaulted to `type="button"`, which would have silently stopped forms that rely on a button submitting; the `fw dev` LAN preview 404ed the application's own `/_fw/` routes such as RPC; a long press released outside the element swallowed the next keyboard click; and a retry loop guarded a race the runtime already serialises.
+- **The merge found seven more.** Forty-one branches merged with two textual conflicts, both adjacent struct fields. The combined tests then failed seven ways no single branch could see: a new `rx.Project` broke the enforced naming rules (`rx.View(row.Get, fn)` already did the job), a new panic lacked an `FW-*` code, the new `fw vet` menu rule fired on a dialog trigger in the agent-eval bench, the stricter leak check failed seven router tests that bind on the test environment's root, and `fw vet`'s tracked-read list missed the new `RowsRangeSnapshot` — caught by the guard test another branch had just added.
+- **Load looked like regressions.** Three agents reported the same two `fw` soak tests failing. They pass on main and on the changed branches once the machine is quiet; the failures came from forty builds at once.
+
+---
+
 ## v1.9.0 — Sixty-Four Agents and a Stale Backlog (`2026-12-20`)
 
 - **The backlog was mostly done.** 64 narrow tasks went to Codex agents (gpt-6-luna, high effort), one issue item each. 49 came back "already fixed": the umbrella issues' checklists had not been ticked for several releases. Every such claim was checked against the code and an existing regression test before the item was closed. 10 were real fixes.

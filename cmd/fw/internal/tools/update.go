@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/format"
-	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
@@ -56,8 +55,9 @@ var deprecatedA11yAttrsReplacements = map[string]string{
 
 // UpdateOptions configures `fw update`.
 type UpdateOptions struct {
-	TargetVersion string `json:"targetVersion,omitempty"` // defaults to FrameworkModuleVersion
-	DryRun        bool   `json:"dryRun"`
+	TargetVersion string   `json:"targetVersion,omitempty"` // defaults to FrameworkModuleVersion
+	DryRun        bool     `json:"dryRun"`
+	BuildTags     []string `json:"buildTags,omitempty"` // build tags the project builds with, for example fwexp
 }
 
 // UpdateEdit describes a single automated modification performed (or previewed) by `fw update`.
@@ -89,10 +89,18 @@ type UpdateResult struct {
 	FilesModified int          `json:"filesModified"`
 	Edits         []UpdateEdit `json:"edits"`
 	Hints         []UpdateHint `json:"hints"`
+	// UntypedFiles lists the files whose rules fell back to name matching
+	// because the type checker could not resolve their receivers.
+	UntypedFiles []string `json:"untypedFiles,omitempty"`
 }
 
 // UpdateProject upgrades the GoWebFrameWerks dependency version in go.mod and
 // runs AST migration codemods and deprecation checks across project .go files.
+//
+// Every file is type-checked before it is rewritten, and the rewritten sources
+// are type-checked again before anything is written. A rewrite that introduces
+// a compile error is dropped and reported as a hint, so a bad rule cannot leave
+// the project broken.
 func UpdateProject(projectDir string, opts UpdateOptions) (UpdateResult, error) {
 	res := UpdateResult{
 		DryRun: opts.DryRun,
@@ -125,8 +133,12 @@ func UpdateProject(projectDir string, opts UpdateOptions) (UpdateResult, error) 
 
 	modifiedFiles := make(map[string]bool)
 
-	// Step 1: upgrade github.com/monstercameron/GoWebFrameWerks in go.mod.
+	// Step 1: compute the go.mod upgrade. It is written only after the sources
+	// are checked, because the type checker resolves the framework through the
+	// go.mod that is on disk.
 	goModPath := filepath.Join(absRoot, "go.mod")
+	var goModOut []byte
+	goModMode := fs.FileMode(0o644)
 	if rawGoMod, readErr := os.ReadFile(goModPath); readErr == nil {
 		fromVer, updatedGoMod, edits, changed := upgradeGoModContent(rawGoMod, toVersion, opts.DryRun)
 		res.FromVersion = fromVer
@@ -134,82 +146,91 @@ func UpdateProject(projectDir string, opts UpdateOptions) (UpdateResult, error) 
 			res.GoModUpdated = true
 			res.Edits = append(res.Edits, edits...)
 			modifiedFiles["go.mod"] = true
-			if !opts.DryRun {
-				mode := fs.FileMode(0o644)
-				if fi, statErr := os.Stat(goModPath); statErr == nil {
-					mode = fi.Mode().Perm()
-				}
-				if writeErr := os.WriteFile(goModPath, updatedGoMod, mode); writeErr != nil {
-					return res, fmt.Errorf("write %q: %w", goModPath, writeErr)
-				}
+			goModOut = updatedGoMod
+			if fi, statErr := os.Stat(goModPath); statErr == nil {
+				goModMode = fi.Mode().Perm()
 			}
 		}
 	} else if !os.IsNotExist(readErr) {
 		return res, fmt.Errorf("read %q: %w", goModPath, readErr)
 	}
 
-	// Step 2: run AST codemods and deprecation hints across .go files.
-	fset := token.NewFileSet()
-	err = filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if name == ".git" || name == "vendor" || name == "node_modules" || name == "dist" || name == "site-dist" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(d.Name(), ".go") {
-			return nil
-		}
-
-		src, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return fmt.Errorf("read %q: %w", path, readErr)
-		}
-		if shouldSkipBuildTagSource(src) {
-			return nil
-		}
-
-		f, parseErr := parser.ParseFile(fset, path, src, parser.ParseComments)
-		if parseErr != nil {
-			return fmt.Errorf("parse %q: %w", path, parseErr)
-		}
-
-		rel, relErr := filepath.Rel(absRoot, path)
-		if relErr != nil {
-			rel = path
-		}
-		relSlash := filepath.ToSlash(rel)
-
-		edits, hints, formatted, changed, applyErr := applyUpdateRulesToFile(fset, f, relSlash, opts.DryRun)
-		if applyErr != nil {
-			return fmt.Errorf("format %q: %w", path, applyErr)
-		}
-		res.Edits = append(res.Edits, edits...)
-		res.Hints = append(res.Hints, hints...)
-		if changed {
-			modifiedFiles[relSlash] = true
-			if !opts.DryRun {
-				mode := fs.FileMode(0o644)
-				if fi, statErr := d.Info(); statErr == nil {
-					mode = fi.Mode().Perm()
-				}
-				if bytes.Contains(src, []byte("\r\n")) {
-					formatted = bytes.ReplaceAll(formatted, []byte("\n"), []byte("\r\n"))
-				}
-				if writeErr := os.WriteFile(path, formatted, mode); writeErr != nil {
-					return fmt.Errorf("write %q: %w", path, writeErr)
-				}
-			}
-		}
-		return nil
-	})
+	// Step 2: type-check the project, then run the AST codemods over every
+	// non-skipped file.
+	srcs, err := readUpdateSources(absRoot)
 	if err != nil {
 		return res, err
 	}
+	fset := token.NewFileSet()
+	for _, s := range srcs {
+		if err := parseUpdateSource(fset, s, s.src); err != nil {
+			return res, err
+		}
+	}
+	before := checkUpdateSources(fset, srcs, opts.BuildTags)
+	ut := &updateTypes{
+		info:    before.info,
+		tags:    make(map[string]bool),
+		untyped: make(map[string]bool),
+	}
+	for _, t := range opts.BuildTags {
+		ut.tags[t] = true
+	}
+	for _, s := range srcs {
+		if s.skip || s.f == nil {
+			continue
+		}
+		edits, hints, formatted, changed, applyErr := applyUpdateRulesToFile(fset, s.f, s.rel, opts.DryRun, ut)
+		if applyErr != nil {
+			return res, fmt.Errorf("format %q: %w", s.abs, applyErr)
+		}
+		s.edits = edits
+		s.hints = hints
+		if changed {
+			s.changed = true
+			s.out = formatted
+		}
+	}
+
+	// Step 3: type-check the rewritten sources. A file whose rewrite adds a
+	// compile error (one the original did not have) is reverted.
+	if err := revertIntroducedErrors(srcs, before, opts.BuildTags, ut); err != nil {
+		return res, err
+	}
+
+	// Step 4: write the results.
+	for _, s := range srcs {
+		res.Edits = append(res.Edits, s.edits...)
+		res.Hints = append(res.Hints, s.hints...)
+		if !s.changed || s.reverted {
+			continue
+		}
+		modifiedFiles[s.rel] = true
+		if opts.DryRun {
+			continue
+		}
+		mode := fs.FileMode(0o644)
+		if fi, statErr := os.Stat(s.abs); statErr == nil {
+			mode = fi.Mode().Perm()
+		}
+		out := s.out
+		if bytes.Contains(s.src, []byte("\r\n")) {
+			out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
+		}
+		if writeErr := os.WriteFile(s.abs, out, mode); writeErr != nil {
+			return res, fmt.Errorf("write %q: %w", s.abs, writeErr)
+		}
+	}
+	if goModOut != nil && !opts.DryRun {
+		if writeErr := os.WriteFile(goModPath, goModOut, goModMode); writeErr != nil {
+			return res, fmt.Errorf("write %q: %w", goModPath, writeErr)
+		}
+	}
+
+	for rel := range ut.untyped {
+		res.UntypedFiles = append(res.UntypedFiles, rel)
+	}
+	sort.Strings(res.UntypedFiles)
 
 	sort.Slice(res.Edits, func(i, j int) bool {
 		if res.Edits[i].File != res.Edits[j].File {
@@ -232,6 +253,87 @@ func UpdateProject(projectDir string, opts UpdateOptions) (UpdateResult, error) 
 
 	res.FilesModified = len(modifiedFiles)
 	return res, nil
+}
+
+// revertIntroducedErrors type-checks the rewritten sources and reverts every
+// changed file whose rewrite added a compile error that was not in before.
+// Errors that were already present, and errors in files nobody rewrote, are
+// reported as hints only. A file whose imports did not load cannot be checked
+// reliably, so it is kept and recorded as untyped.
+func revertIntroducedErrors(srcs []*updateSource, before updateCheck, tags []string, ut *updateTypes) error {
+	anyChanged := false
+	for _, s := range srcs {
+		if s.changed {
+			anyChanged = true
+			break
+		}
+	}
+	if !anyChanged {
+		return nil
+	}
+	candidates := make([]*updateSource, 0, len(srcs))
+	fset := token.NewFileSet()
+	for _, s := range srcs {
+		c := &updateSource{abs: s.abs, rel: s.rel, dir: s.dir, skip: s.skip, src: s.src}
+		if s.changed {
+			c.src = s.out
+			if err := parseUpdateSource(fset, c, c.src); err != nil {
+				// The rewrite produced Go that does not parse: revert it.
+				s.reverted = true
+				s.changed = false
+				s.edits = nil
+				s.hints = append(s.hints, UpdateHint{
+					File:    s.rel,
+					Line:    1,
+					Rule:    updateTypeCheckRule,
+					Symbol:  "rewrite",
+					Message: fmt.Sprintf("fw update reverted its rewrite of this file because the result does not parse: %v", err),
+				})
+				c.src = s.src
+				c.changed = false
+			}
+		}
+		if c.f == nil {
+			if err := parseUpdateSource(fset, c, c.src); err != nil {
+				return err
+			}
+		}
+		candidates = append(candidates, c)
+	}
+	after := checkUpdateSources(fset, candidates, tags)
+
+	for _, s := range srcs {
+		if !s.changed {
+			continue
+		}
+		if hasImportFailure(before.errors[s.rel]) || hasImportFailure(after.errors[s.rel]) {
+			ut.markUntyped(s.rel)
+			continue
+		}
+		var introduced []string
+		for msg, n := range after.errors[s.rel] {
+			if n > before.errors[s.rel][msg] && !isMissingFrameworkImport(msg) {
+				introduced = append(introduced, msg)
+			}
+		}
+		if len(introduced) == 0 {
+			continue
+		}
+		sort.Strings(introduced)
+		s.reverted = true
+		s.changed = false
+		s.edits = nil
+		for _, msg := range introduced {
+			s.hints = append(s.hints, UpdateHint{
+				File:    s.rel,
+				Line:    1,
+				Rule:    updateTypeCheckRule,
+				Symbol:  "rewrite",
+				Message: fmt.Sprintf("fw update reverted its rewrite of this file because it introduced a compile error: %s", msg),
+			})
+		}
+	}
+	return nil
 }
 
 func upgradeGoModContent(raw []byte, toVersion string, dryRun bool) (fromVersion string, updated []byte, edits []UpdateEdit, changed bool) {
@@ -304,7 +406,7 @@ func upgradeGoModContent(raw []byte, toVersion string, dryRun bool) (fromVersion
 	return fromVersion, []byte(out), edits, true
 }
 
-func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dryRun bool) ([]UpdateEdit, []UpdateHint, []byte, bool, error) {
+func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dryRun bool, ut *updateTypes) ([]UpdateEdit, []UpdateHint, []byte, bool, error) {
 	if f == nil {
 		return nil, nil, nil, false, nil
 	}
@@ -333,7 +435,7 @@ func applyUpdateRulesToFile(fset *token.FileSet, f *ast.File, relFile string, dr
 
 	// The v1.6.0 rules run first so that the older a11y *Attrs advice below
 	// does not fire for calls they already rewrote.
-	edits, hints := applyUpdateV16Names(fset, f, relFile, dryRun)
+	edits, hints := applyUpdateV16Names(fset, f, relFile, dryRun, ut)
 
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -469,6 +571,32 @@ func importsFrameworkPackage(f *ast.File) bool {
 		if p == fwModulePath || strings.HasPrefix(p, fwModulePath+"/") {
 			return true
 		}
+	}
+	return false
+}
+
+// hasImportFailure reports whether a file's type errors include an import that
+// could not be loaded, which leaves its types unreliable.
+func hasImportFailure(errs map[string]int) bool {
+	for msg := range errs {
+		if strings.HasPrefix(msg, "could not import ") {
+			return true
+		}
+	}
+	return false
+}
+
+// isMissingFrameworkImport reports whether msg is an undefined framework
+// package name. The codemod reports such a rewrite with an "Add import" hint,
+// so the missing import is the author's step, not a broken rewrite.
+func isMissingFrameworkImport(msg string) bool {
+	name, ok := strings.CutPrefix(msg, "undefined: ")
+	if !ok {
+		return false
+	}
+	switch name {
+	case "a11y", "anim", "app", "h", "head", "i18n", "observers", "parallel", "router", "rpc", "rx", "sanitize", "validate", "virtual", "css", "testkit", "flags", "idb", "pwa", "device":
+		return true
 	}
 	return false
 }

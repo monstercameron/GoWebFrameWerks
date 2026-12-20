@@ -279,9 +279,9 @@ func recvHintOK(recv ast.Expr, hints []string) bool {
 	return false
 }
 
-func (w *v16Walker) handleEntry(name string, argc int, recv ast.Expr) (v16HandleRead, bool) {
+func (w *v16Walker) handleEntry(name string, argc int, sel *ast.SelectorExpr) (v16HandleRead, bool) {
 	for _, e := range updateV16HandleReads {
-		if e.name == name && e.argc == argc && w.importsAny(e.pkgs) && recvHintOK(recv, e.recvHints) {
+		if e.name == name && e.argc == argc && recvHintOK(sel.X, e.recvHints) && w.frameworkCall(sel, e.pkgs) {
 			return e, true
 		}
 	}
@@ -344,7 +344,7 @@ func (w *v16Walker) chainedRead(x *ast.CallExpr, fun ast.Expr) bool {
 		return false
 	}
 	name := isel.Sel.Name
-	ent, hasEnt := w.handleEntry(name, len(inner.Args), isel.X)
+	ent, hasEnt := w.handleEntry(name, len(inner.Args), isel)
 	switch suffix {
 	case "", "Get":
 		if !hasEnt || len(x.Args) != 1 {
@@ -496,7 +496,7 @@ func (w *v16Walker) isAtHandle(e ast.Expr) (*ast.CallExpr, bool) {
 	if !ok || isImportedPkgSelector(sel.X, w.nonPkg) {
 		return nil, false
 	}
-	ent, ok := w.handleEntry(sel.Sel.Name, 1, sel.X)
+	ent, ok := w.handleEntry(sel.Sel.Name, 1, sel)
 	if !ok || (ent.peek == "" && ent.name != "QueryAllSignal") {
 		return nil, false
 	}
@@ -583,13 +583,13 @@ func (w *v16Walker) pass2Method(x *ast.CallExpr, fun ast.Expr) bool {
 	if w.routerPeek(x, sel) {
 		return true
 	}
-	if spec, hit := updateV16Methods[name]; hit && w.importsAny(spec.pkgs) && intIn(len(x.Args), spec.argcs) {
+	if spec, hit := updateV16Methods[name]; hit && intIn(len(x.Args), spec.argcs) && w.frameworkCall(sel, spec.pkgs) {
 		before := formatASTExpr(w.fset, x)
 		sel.Sel.Name = spec.to
 		w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))
 		return true
 	}
-	if ent, ok := w.handleEntry(name, len(x.Args), sel.X); ok {
+	if ent, ok := w.handleEntry(name, len(x.Args), sel); ok {
 		if ent.peek != "" || ent.name == "QueryAllSignal" {
 			w.signalValue(x, sel, ent)
 			return true
@@ -621,7 +621,7 @@ func (w *v16Walker) getValue(s *ast.SelectorExpr) {
 	if !ok || isImportedPkgSelector(isel.X, w.nonPkg) {
 		return
 	}
-	ent, ok := w.handleEntry(isel.Sel.Name, len(inner.Args), isel.X)
+	ent, ok := w.handleEntry(isel.Sel.Name, len(inner.Args), isel)
 	if !ok {
 		return
 	}
@@ -732,7 +732,7 @@ func (w *v16Walker) atValues() {
 		if !ok || isImportedPkgSelector(isel.X, w.nonPkg) {
 			return e
 		}
-		ent, ok := w.handleEntry(isel.Sel.Name, 1, isel.X)
+		ent, ok := w.handleEntry(isel.Sel.Name, 1, isel)
 		if !ok {
 			return e
 		}

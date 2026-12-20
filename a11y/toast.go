@@ -53,6 +53,7 @@ type ToastItem struct {
 type toastConfig struct {
 	maxToasts       int
 	defaultDuration time.Duration
+	regionLabel     string
 }
 
 const defaultToastDuration = 5 * time.Second
@@ -77,6 +78,13 @@ func WithDefaultDuration(d time.Duration) ToastOption {
 	}
 }
 
+// WithRegionLabel sets the accessible label for the toast live region.
+func WithRegionLabel(label string) ToastOption {
+	return func(c *toastConfig) {
+		c.regionLabel = label
+	}
+}
+
 // ToastManager coordinates reactive toast notifications with owner-scoped
 // auto-dismiss timers and screen-reader live-region announcements via Announce.
 type ToastManager struct {
@@ -84,7 +92,9 @@ type ToastManager struct {
 	id              string
 	maxToasts       int
 	defaultDuration time.Duration
+	regionLabel     string
 	items           *rx.Signal[[]ToastItem]
+	keyedItems      *rx.KeyedList[string, ToastItem]
 
 	mu         sync.Mutex
 	list       []ToastItem
@@ -99,6 +109,7 @@ type ToastManager struct {
 func NewToastManager(ctx context.Context, opts ...ToastOption) *ToastManager {
 	cfg := toastConfig{
 		defaultDuration: defaultToastDuration,
+		regionLabel:     "Notifications",
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -111,7 +122,9 @@ func NewToastManager(ctx context.Context, opts ...ToastOption) *ToastManager {
 		id:              UseID(ctx, "toast-region"),
 		maxToasts:       cfg.maxToasts,
 		defaultDuration: cfg.defaultDuration,
+		regionLabel:     cfg.regionLabel,
 		items:           rx.NewEqual[[]ToastItem](nil, slices.Equal[[]ToastItem]),
+		keyedItems:      rx.NewKeyedListEqual[string](nil, func(item ToastItem) string { return item.ID }, func(a, b ToastItem) bool { return a == b }),
 		timers:          make(map[string]func()),
 	}
 
@@ -163,6 +176,7 @@ func (tm *ToastManager) publish() {
 		tm.mu.Unlock()
 
 		tm.items.Set(snap)
+		tm.keyedItems.SetAll(snap)
 
 		tm.mu.Lock()
 		if !tm.dirty {
@@ -173,6 +187,12 @@ func (tm *ToastManager) publish() {
 		tm.publishing = false
 		tm.mu.Unlock()
 	}
+}
+
+// KeyedItems returns the manager's reactive keyed toast collection. Its stable
+// IDs let list renderers retain row state and animate insertions and removals.
+func (tm *ToastManager) KeyedItems() *rx.KeyedList[string, ToastItem] {
+	return tm.keyedItems
 }
 
 func toastAnnouncementText(item ToastItem) string {
@@ -349,7 +369,7 @@ func (tm *ToastManager) Region() h.Item {
 	return h.Group(
 		h.ID(tm.id),
 		h.Role("region"),
-		h.Aria("label", "Notifications"),
+		h.Aria("label", tm.regionLabel),
 		h.Aria("live", "polite"),
 	)
 }

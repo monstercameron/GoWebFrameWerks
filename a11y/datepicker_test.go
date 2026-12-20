@@ -317,6 +317,81 @@ func TestDatePickerMonthYearRolloverAndLeapYearNavigation(t *testing.T) {
 	}
 }
 
+func TestDatePickerSetViewMonth(t *testing.T) {
+	ctx, root := rx.NewRootContext(context.Background())
+	defer root.Dispose()
+	var selected []a11y.CalendarDate
+	dp := a11y.NewDatePicker(ctx, a11y.DatePickerOptions{
+		Initial: cdPtr(2024, time.January, 31),
+		Min:     cdPtr(2024, time.February, 10),
+		Max:     cdPtr(2025, time.December, 20),
+		DisabledFn: func(d a11y.CalendarDate, _ *rx.Track) bool {
+			return d.Equal(cd(2024, time.February, 29))
+		},
+		OnSelect: func(d a11y.CalendarDate) { selected = append(selected, d) },
+	})
+
+	if !dp.SetViewMonth(cd(2024, time.February, 1)) {
+		t.Fatal("SetViewMonth should accept a month with enabled dates")
+	}
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2024, time.February, 10)) {
+		t.Fatalf("focused = %v, want 2024-02-10 (clamped to Min)", got.ISO())
+	}
+	if got := dp.ViewMonth(rx.Untracked()); !got.Equal(cd(2024, time.February, 1)) {
+		t.Fatalf("view month = %v, want 2024-02-01", got.ISO())
+	}
+	if got := dp.Selected(rx.Untracked()); got == nil || !got.Equal(cd(2024, time.January, 31)) {
+		t.Fatalf("selected = %v, want preserved 2024-01-31", got)
+	}
+	if len(selected) != 0 {
+		t.Fatalf("selection callbacks = %d, want 0", len(selected))
+	}
+	if !dp.SetViewMonth(cd(2025, time.January, 1)) {
+		t.Fatal("SetViewMonth should jump across years")
+	}
+	dp.HandleGridKeyDown("ArrowRight", false)
+	if got := dp.Focused(rx.Untracked()); !got.Equal(cd(2025, time.January, 2)) {
+		t.Fatalf("keyboard focus after jump = %v, want 2025-01-02", got.ISO())
+	}
+	if !dp.SetViewMonth(cd(2025, time.January, 31)) || !dp.Focused(rx.Untracked()).Equal(cd(2025, time.January, 2)) {
+		t.Fatal("setting unchanged month should preserve valid focus")
+	}
+	if dp.SetViewMonth(cd(2023, time.December, 1)) {
+		t.Fatal("out-of-bounds month should be rejected")
+	}
+}
+
+func TestDatePickerSetViewMonthFocusResolution(t *testing.T) {
+	tests := []struct {
+		name     string
+		target   a11y.CalendarDate
+		disabled a11y.CalendarDate
+		want     a11y.CalendarDate
+	}{
+		{name: "leap-year February skips a disabled first day", target: cd(2024, time.February, 1), disabled: cd(2024, time.February, 1), want: cd(2024, time.February, 2)},
+		{name: "non-leap February focuses its first day", target: cd(2025, time.February, 20), want: cd(2025, time.February, 1)},
+		{name: "disabled first day moves to next enabled day", target: cd(2025, time.March, 15), disabled: cd(2025, time.March, 1), want: cd(2025, time.March, 2)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, root := rx.NewRootContext(context.Background())
+			defer root.Dispose()
+			dp := a11y.NewDatePicker(ctx, a11y.DatePickerOptions{
+				Initial: cdPtr(2020, time.January, 1),
+				DisabledFn: func(d a11y.CalendarDate, _ *rx.Track) bool {
+					return tc.disabled.Valid() && d.Equal(tc.disabled)
+				},
+			})
+			if !dp.SetViewMonth(tc.target) {
+				t.Fatalf("SetViewMonth(%s) = false, want true", tc.target.ISO())
+			}
+			if got := dp.Focused(rx.Untracked()); !got.Equal(tc.want) {
+				t.Fatalf("focused = %s, want %s", got.ISO(), tc.want.ISO())
+			}
+		})
+	}
+}
+
 func TestDatePickerKeyboardNavigation(t *testing.T) {
 	ctx, root := rx.NewRootContext(context.Background())
 	defer root.Dispose()

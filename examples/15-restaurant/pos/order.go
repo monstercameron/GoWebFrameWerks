@@ -440,7 +440,12 @@ func (w *World) RestoreOrder(s *Order) {
 		return
 	}
 	c := s.Clone()
-	c.Rev = w.Orders[s.ID].Rev
+	cur := w.Orders[s.ID]
+	c.Rev = cur.Rev
+	// A snapshot may predate a Move. Undo takes back the ordering change, not
+	// the move, so the order stays at the table that now holds it; otherwise
+	// later changes would mark the old table and leave the real one stale.
+	c.Table, c.TableName = cur.Table, cur.TableName
 	w.Orders[s.ID] = c
 	w.touchOrder(c)
 	w.refresh(c)

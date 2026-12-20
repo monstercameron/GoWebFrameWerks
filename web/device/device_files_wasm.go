@@ -10,6 +10,7 @@ import (
 
 	"syscall/js"
 
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
@@ -119,6 +120,26 @@ func filesFromRaw(raw any) []File {
 	default:
 		return nil
 	}
+}
+
+// filesFromDropEvent reads dataTransfer.files from a drop event, falling back to
+// clipboardData.files for paste events.
+func filesFromDropEvent(ev h.Event) []File {
+	event, ok := ev.Raw()
+	if !ok {
+		return nil
+	}
+	if event.Type() != js.TypeObject {
+		return nil
+	}
+	transfer := event.Get("dataTransfer")
+	if transfer.IsUndefined() || transfer.IsNull() {
+		transfer = event.Get("clipboardData")
+	}
+	if transfer.IsUndefined() || transfer.IsNull() {
+		return nil
+	}
+	return filesFromRaw(transfer.Get("files"))
 }
 
 // DownloadBlob initiates a Strict-CSP-safe browser file download using Blob,

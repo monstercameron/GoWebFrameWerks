@@ -144,7 +144,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			return emit(exitFailure, nil, []diag.Diagnostic{{Code: "FW-CLI-NEW", Severity: "error", Message: err.Error()}}, nil)
 		}
 		if !jsonOut {
-			fmt.Fprintf(stderr, "created GoWebFrameWerks project %s (%d files)\n", res.ProjectDir, len(res.Files))
+			fmt.Fprintf(stderr, "created GoWebFrameWerks project %s (%d files; framework %s)\n", res.ProjectDir, len(res.Files), tools.PinnedFrameworkVersion())
 		}
 		return emit(exitOK, res, nil, nil)
 
@@ -284,6 +284,9 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 				mode, res.FromVersion, res.ToVersion, len(res.Edits), res.FilesModified, len(res.Hints))
 			for _, h := range res.Hints {
 				fmt.Fprintf(stderr, "hint: %s:%d [%s] %s\n", h.File, h.Line, h.Symbol, h.Message)
+			}
+			if len(res.UntypedFiles) > 0 {
+				fmt.Fprintf(stderr, "fw update: type information was unavailable for %d file(s); their rules matched by name: %s\n", len(res.UntypedFiles), strings.Join(res.UntypedFiles, ", "))
 			}
 		}
 		return emit(exitOK, res, nil, nil)
@@ -630,15 +633,11 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return emit(code, rep, checkEnvelopeDiagnostics(rep), nil)
 
 	case "dev":
-		prodParity := false
-		for _, a := range cmdArgs {
-			if a == "--prod-parity" {
-				prodParity = true
-			} else {
-				return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "invalid flags for fw dev"}}, nil)
-			}
+		devOpts, errMsg := parseDevFlags(cmdArgs)
+		if errMsg != "" {
+			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: errMsg}}, nil)
 		}
-		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: prodParity})
+		err := devserver.Run(ctx, devserver.Options{ProjectDir: wd, Config: cfg, JSONStream: jsonOut, ProdParity: devOpts.prodParity, PreviewAddr: devOpts.previewAddr})
 		if errors.Is(err, devserver.ErrPortOrLockConflict) {
 			return emit(exitConflict, nil, []diag.Diagnostic{{Code: "FW-DEV-CONFLICT", Severity: "error", Message: err.Error()}}, nil)
 		}
@@ -688,17 +687,20 @@ func extractGlobalFlags(args []string) (jsonOut bool, configPath string, rest []
 }
 
 func parseNewFlags(args []string) (projName string, opts tools.ScaffoldOptions, errMsg string) {
-	const usage = "usage: fw new [--template=default|local-first|crud] [--table=<name>] [--dir=<name>] <name> | fw new crud --table <name>"
+	const usage = "usage: fw new [--template=default|local-first|crud] [--table=<name>] [--dir=<name>] [--experimental] <name> | fw new crud --table <name>"
 	var (
-		tmpl     string
-		table    string
-		dirFlag  string
-		nameFlag string
-		posName  string
+		tmpl         string
+		table        string
+		dirFlag      string
+		nameFlag     string
+		posName      string
+		experimental bool
 	)
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case a == "--experimental":
+			experimental = true
 		case strings.HasPrefix(a, "--template="):
 			tmpl = strings.TrimPrefix(a, "--template=")
 		case a == "--template" || a == "-t":
@@ -773,8 +775,9 @@ func parseNewFlags(args []string) (projName string, opts tools.ScaffoldOptions, 
 			projName = sanitized
 		}
 		opts = tools.ScaffoldOptions{
-			Template: tools.TemplateCRUD,
-			Table:    table,
+			Template:     tools.TemplateCRUD,
+			Table:        table,
+			Experimental: experimental,
 		}
 		return projName, opts, ""
 	}
@@ -787,7 +790,8 @@ func parseNewFlags(args []string) (projName string, opts tools.ScaffoldOptions, 
 		return "", opts, usage
 	}
 	opts = tools.ScaffoldOptions{
-		Template: tmpl,
+		Template:     tmpl,
+		Experimental: experimental,
 	}
 	return projName, opts, ""
 }
@@ -865,6 +869,42 @@ func parseWorkbenchFlags(args []string, wd string) (addr string, listOnly bool, 
 		}
 	}
 	return addr, listOnly, targetDir, ""
+}
+
+// devFlags holds the parsed options of `fw dev`.
+type devFlags struct {
+	prodParity  bool
+	previewAddr string
+}
+
+// parseDevFlags parses `fw dev` arguments: --prod-parity, and --preview <addr>
+// or --preview=<addr> to start the opt-in preview listener. It returns a usage
+// message when a flag is unknown or --preview has no address.
+func parseDevFlags(args []string) (devFlags, string) {
+	const usage = "invalid flags for fw dev"
+	var f devFlags
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--prod-parity":
+			f.prodParity = true
+		case a == "--preview":
+			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
+				return devFlags{}, "--preview needs an address, for example --preview 0.0.0.0:3001"
+			}
+			i++
+			f.previewAddr = args[i]
+		case strings.HasPrefix(a, "--preview="):
+			addr := strings.TrimPrefix(a, "--preview=")
+			if addr == "" {
+				return devFlags{}, "--preview needs an address, for example --preview=0.0.0.0:3001"
+			}
+			f.previewAddr = addr
+		default:
+			return devFlags{}, usage
+		}
+	}
+	return f, ""
 }
 
 func parseTestFlags(args []string) (tools.TestOptions, string) {
@@ -1334,8 +1374,13 @@ func parseGenRoutesFlags(args []string, wd string) (outFile, pkgName, errMsg str
 	return outFile, pkgName, ""
 }
 
+// splitBuildTags splits a comma- or space-separated list of build tags.
+func splitBuildTags(list string) []string {
+	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' })
+}
+
 func parseUpdateFlags(args []string) (tools.UpdateOptions, string) {
-	const usage = "usage: fw update [--to <version>] [--dry-run]"
+	const usage = "usage: fw update [--to <version>] [--dry-run] [--tags <tag,...>]"
 	var opts tools.UpdateOptions
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -1350,6 +1395,14 @@ func parseUpdateFlags(args []string) (tools.UpdateOptions, string) {
 			opts.TargetVersion = strings.TrimPrefix(a, "--to=")
 		case a == "--dry-run":
 			opts.DryRun = true
+		case a == "--tags":
+			if i+1 >= len(args) {
+				return opts, usage
+			}
+			i++
+			opts.BuildTags = splitBuildTags(args[i])
+		case strings.HasPrefix(a, "--tags="):
+			opts.BuildTags = splitBuildTags(strings.TrimPrefix(a, "--tags="))
 		default:
 			return opts, usage
 		}
@@ -1437,8 +1490,9 @@ func parseExportFlags(args []string, wd string, cfg config.Config) (builder.Expo
 
 func parseExportFlagsWithPPR(args []string, wd string, cfg config.Config) (builder.ExportOptions, builder.PPROptions, bool) {
 	opts := builder.ExportOptions{
-		DistDir: cfg.App.OutDir,
-		Config:  cfg,
+		DistDir:   cfg.App.OutDir,
+		PublicDir: cfg.App.PublicDir,
+		Config:    cfg,
 	}
 	var pprOpts builder.PPROptions
 	if opts.DistDir == "" {
@@ -1548,7 +1602,7 @@ Usage:
   fw <command> [--json] [--config <path>] [options]
 
 Commands:
-  new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] | new crud --table <name>)
+  new <name>          Scaffold a new GoWebFrameWerks project (--template=default|local-first|crud [--table=<name>] [--experimental] | new crud --table <name>)
   add <recipe>        Scaffold a proven pattern into an existing project (filtered-view|synced-collection|crud-screen|dialog-form)
   build               Build client Wasm bundle (--profile release|dev|tinygo [--simd] [--experimental] [--islands] [--element <tag>])
   release             Build production Wasm + static server binary (--docker [--force] [--dual-simd] [--experimental])
@@ -1572,7 +1626,7 @@ Commands:
   update              Upgrade go.mod version and run AST migrations (--to <version> [--dry-run], default the version this fw pins)
   version             Print the fw CLI version and the framework version the project requires (also --version)
   check               Run aggregate CI gate (vet + dev Wasm check + doclint + unit + size) [--experimental]
-  dev                 Start in-process dev server ([--prod-parity])
+  dev                 Start in-process dev server ([--prod-parity] [--preview <addr>] for an opt-in LAN preview of app pages)
   mcp                 Start stdio MCP server (hook)`)
 }
 

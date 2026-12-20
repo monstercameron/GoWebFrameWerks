@@ -108,7 +108,6 @@ func TestStreamReconnectAndLiveSync(t *testing.T) {
 	})
 
 	t.Run("subscribe_auto_reconnects_with_last_event_id_after_drop", func(t *testing.T) {
-		t.Skip("BUG(#9): subscribeTransport ignores SSE id: frames and exits on EOF without reconnecting or sending Last-Event-ID (rpc/transport_native.go:422)")
 
 		var connCount atomic.Int32
 		reg := rpc.NewRegistry()

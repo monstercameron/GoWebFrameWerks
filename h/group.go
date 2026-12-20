@@ -285,7 +285,9 @@ func wrapShortcutInvoker(fn func(Event), debounce, throttle time.Duration) (func
 // Ctrl+S Save never leak). The listener is automatically removed when the
 // enclosing element's reactive Owner disposes, and so does any pending
 // debounced or throttled trailing invocation: it is cancelled and never runs
-// the handler after disposal. With Debounce or Throttle the returned Item is a
+// the handler after disposal. With SkipEditable, a match whose target is an
+// input, textarea, select or contenteditable node is ignored before any of
+// that happens. With Debounce or Throttle the returned Item is a
 // group holding the listener and a mount hook.
 func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 	if fn == nil {
@@ -305,6 +307,7 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 
 	allowDefault := cfg.allowDefault
 	stopOnMatch := cfg.stop
+	skipEditable := cfg.skipEditable
 	invokeFn, timers := wrapShortcutInvoker(fn, cfg.debounce, cfg.throttle)
 
 	// Forward only Capture/Passive to OnDocument so Prevent, Stop, Debounce,
@@ -323,6 +326,9 @@ func Shortcut(combo string, fn func(Event), opts ...EventOption) Item {
 			return
 		}
 		if !chord.matches(e) {
+			return
+		}
+		if skipEditable && e.TargetEditable() {
 			return
 		}
 		if !allowDefault {

@@ -99,6 +99,7 @@ func RunVet(rootDir string) (VetResult, error) {
 		res.Diagnostics = append(res.Diagnostics, checkWebBlockingInHandlers(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkGetNilMisuse(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkUntrackedBinding(fset, f, relSlash)...)
+		res.Diagnostics = append(res.Diagnostics, checkMenuTriggerID(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkAuthLegacyLockout(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkIDBDestructiveMigration(fset, f, relSlash)...)
 		res.Diagnostics = append(res.Diagnostics, checkA11Y(fset, f, relSlash)...)
@@ -111,7 +112,93 @@ func RunVet(rootDir string) (VetResult, error) {
 		return res, err
 	}
 	res.Diagnostics = append(res.Diagnostics, checkServerOnlyDirectives(rootDir, serverOnlyDecls, serverOnlyWasmFiles)...)
+	res.Diagnostics = applyVetIgnores(rootDir, res.Diagnostics)
 	return res, nil
+}
+
+// applyVetIgnores removes diagnostics targeted by a reasoned //fw:ignore comment
+// on the immediately preceding source line and reports stale directives.
+func applyVetIgnores(rootDir string, diags []diag.Diagnostic) []diag.Diagnostic {
+	// directives maps file -> target line (the line after the comment) -> directive.
+	directives := make(map[string]map[int]vetIgnore)
+	_ = filepath.WalkDir(rootDir, func(path string, ent fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if ent.IsDir() {
+			name := ent.Name()
+			if path != rootDir && (name == ".git" || name == "dist" || name == "node_modules" || name == "vendor" || name == ".fw") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(rootDir, path)
+		if err != nil {
+			return nil
+		}
+		key := filepath.ToSlash(rel)
+		for i, line := range strings.Split(string(raw), "\n") {
+			body, ok := strings.CutPrefix(strings.TrimSpace(line), "//fw:ignore ")
+			if !ok {
+				continue
+			}
+			if directives[key] == nil {
+				directives[key] = make(map[int]vetIgnore)
+			}
+			parts := strings.Fields(body)
+			ig := vetIgnore{directiveLine: i + 1}
+			if len(parts) > 0 {
+				ig.rule = parts[0]
+			}
+			if len(parts) > 1 {
+				ig.reason = strings.Join(parts[1:], " ")
+			}
+			directives[key][i+2] = ig
+		}
+		return nil
+	})
+
+	used := make(map[string]map[int]bool)
+	out := make([]diag.Diagnostic, 0, len(diags))
+	for _, d := range diags {
+		ig, ok := directives[d.File][d.Line]
+		if ok && ig.rule == d.Code && ig.reason != "" {
+			if used[d.File] == nil {
+				used[d.File] = make(map[int]bool)
+			}
+			used[d.File][d.Line] = true
+			continue
+		}
+		out = append(out, d)
+	}
+	for file, byTarget := range directives {
+		for target, ig := range byTarget {
+			if used[file][target] {
+				continue
+			}
+			out = append(out, diag.Diagnostic{
+				Code:     "FW-VET-IGNORE",
+				Severity: "warning",
+				File:     file,
+				Line:     ig.directiveLine,
+				Message:  "fw:ignore directive did not suppress a finding; use //fw:ignore <RULE> <reason> on the line before the finding, with a matching rule and a non-empty reason",
+			})
+		}
+	}
+	return out
+}
+
+// vetIgnore is one parsed //fw:ignore directive that applies to the line after it.
+type vetIgnore struct {
+	rule, reason  string
+	directiveLine int
 }
 
 // RunTWVet runs only the FW-VET-TW-CLASS static Tailwind utility check across

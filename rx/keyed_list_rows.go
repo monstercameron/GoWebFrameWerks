@@ -110,7 +110,10 @@ type keyedListHook[K comparable] struct {
 }
 
 type keyedRowUpdate[K comparable, T any] struct {
-	row    *keyedRow[K, T]
+	row *keyedRow[K, T]
+	// gen is row.generation captured under l.mu when the update was collected. The
+	// apply phase runs after l.mu is released, so it writes only if the row is still live.
+	gen    uint64
 	val    T
 	hasVal bool
 	idxSig *Signal[int]
@@ -217,53 +220,82 @@ func (l *KeyedList[K, T]) findSortedInsertPos(cmp func(a, b T) int, item T, excl
 	return lo
 }
 
-// snapshotRows copies the current row pointer slice into dst (reusing dst's backing
-// array when capacity suffices) under RLock so callers can scan/sort without holding
-// l.mu and without copying T values. When hasSnap is true and l.orderVer matches
-// lastOrderVer, dst already holds the exact current row pointers and is returned in
-// O(1) with zero pointer copies and zero GC write barriers.
-func (l *KeyedList[K, T]) snapshotRows(dst []*keyedRow[K, T], lastOrderVer uint64, hasSnap bool) ([]*keyedRow[K, T], uint64) {
+// srcSnapRow is a private copy of one row's key and value taken by snapshotRows.
+// Derived rebuilds filter, sort and copy from these copies and never from *keyedRow:
+// a row that leaves the source list can be zeroed and pooled for another key as soon
+// as the source lock is released, so a pointer read after that point races with reuse.
+type srcSnapRow[K comparable, T any] struct {
+	key K
+	val T
+}
+
+// snapshotRows copies every row's key and value into dst (reusing dst's backing array
+// when capacity suffices). It holds valWriteMu exclusively, which excludes setRowVal
+// and UpdateKey writers, and l.mu shared, which excludes recycling and reuse of rows
+// (both happen under l.mu for writing). Filter, Compare and other user code run only
+// after the locks are released, against the copies. The copy is O(N) per rebuild.
+func (l *KeyedList[K, T]) snapshotRows(dst []srcSnapRow[K, T]) ([]srcSnapRow[K, T], uint64) {
+	l.valWriteMu.Lock()
 	l.mu.RLock()
 	ver := l.orderVer
 	n := len(l.rows)
-	if hasSnap && ver == lastOrderVer && len(dst) == n {
-		l.mu.RUnlock()
-		return dst, ver
-	}
 	oldLen := len(dst)
 	if cap(dst) < n {
-		dst = make([]*keyedRow[K, T], n)
+		dst = make([]srcSnapRow[K, T], n)
 		oldLen = 0
 	} else {
 		dst = dst[:n]
 	}
-	copy(dst, l.rows)
+	for i, r := range l.rows {
+		dst[i] = srcSnapRow[K, T]{key: r.key, val: r.val.val}
+	}
 	l.mu.RUnlock()
+	l.valWriteMu.Unlock()
 	if oldLen > n {
 		clear(dst[n:oldLen])
 	}
 	return dst, ver
 }
 
-// withValsFrozen acquires an exclusive lock against in-place row value mutations
-// so NewDerivedList can filter and sort directly against srcRows[i].val.val without
-// acquiring per-row Signal mutexes millions of times during sorting.
-// On js/wasm, rwMutex compiles to a zero-size no-op.
-func (l *KeyedList[K, T]) withValsFrozen(fn func()) {
-	l.valWriteMu.Lock()
-	defer l.valWriteMu.Unlock()
-	fn()
+// setRowValIfGen writes next into r only while r is still the row generation gen
+// was captured from under l.mu. A caller that releases l.mu between looking up r and
+// writing it must use this form: a concurrent removal may already have pooled r for a
+// different key. It reports false, and writes nothing, when r was removed.
+func (l *KeyedList[K, T]) setRowValIfGen(r *keyedRow[K, T], gen uint64, next T) bool {
+	return l.storeRowVal(r, gen, false, next)
 }
 
-func (l *KeyedList[K, T]) setRowVal(r *keyedRow[K, T], next T) {
+// applyRowVal and applyRowValForce write an update collected under l.mu by a bulk or
+// reconcile operation. They run after l.mu is released, so a row removed in between is
+// skipped: its removal already settled the key, and the row may be pooled for reuse.
+// applyRowVal skips the write when next equals the stored value; applyRowValForce
+// always writes and notifies, as reconcile needs when its own predicate found a change.
+func (l *KeyedList[K, T]) applyRowVal(u keyedRowUpdate[K, T]) {
+	_ = l.storeRowVal(u.row, u.gen, false, u.val)
+}
+
+func (l *KeyedList[K, T]) applyRowValForce(u keyedRowUpdate[K, T]) {
+	_ = l.storeRowVal(u.row, u.gen, true, u.val)
+}
+
+// storeRowVal is the shared writer. It verifies the generation under r.val.mu, the same
+// protocol UpdateKey uses, and reports false without writing when r was removed. When
+// skipEq is set the value is written even if it equals the stored one. Subscribers are
+// notified after every lock is released.
+func (l *KeyedList[K, T]) storeRowVal(r *keyedRow[K, T], gen uint64, skipEq bool, next T) bool {
 	checkMemoWrite()
 
 	l.valWriteMu.RLock()
 	r.val.mu.Lock()
-	if r.val.eq(r.val.val, next) {
+	if r.generation.Load() != gen {
 		r.val.mu.Unlock()
 		l.valWriteMu.RUnlock()
-		return
+		return false
+	}
+	if !skipEq && r.val.eq(r.val.val, next) {
+		r.val.mu.Unlock()
+		l.valWriteMu.RUnlock()
+		return true
 	}
 	r.val.val = next
 	r.val.ver.Add(1)
@@ -274,7 +306,7 @@ func (l *KeyedList[K, T]) setRowVal(r *keyedRow[K, T], next T) {
 		if devhook.Enabled && r.val.devKey != "" {
 			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 		}
-		return
+		return true
 	}
 	if head.nextSub == nil {
 		c := head.comp
@@ -284,7 +316,7 @@ func (l *KeyedList[K, T]) setRowVal(r *keyedRow[K, T], next T) {
 			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 		}
 		notifySingleSub(c)
-		return
+		return true
 	}
 	var stackSubs [8]*compNode
 	subs := stackSubs[:0]
@@ -297,6 +329,7 @@ func (l *KeyedList[K, T]) setRowVal(r *keyedRow[K, T], next T) {
 		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
 	}
 	notifySubscribers(subs)
+	return true
 }
 
 func (l *KeyedList[K, T]) bumpContent() {

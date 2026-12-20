@@ -5,27 +5,18 @@ import (
 )
 
 // setAllFromIndexed replaces the list contents directly from a snapshot of source rows
-// and an index slice (zero intermediate []T allocation). It preserves per-row signals
+// (keys and values copied by snapshotRows) and an index slice (zero intermediate []T allocation). It preserves per-row signals
 // for unchanged keys and performs same-key-set reorders with zero heap allocations.
 // When valuesUnchanged is true, surviving existing rows skip value equality checks
 // because the source ContentVersion has not changed since the last build.
-func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*keyedRow[K, T], indices []int, valuesUnchanged bool) {
-	srcFrozen := source != nil
-	if srcFrozen {
-		source.valWriteMu.Lock()
-	}
+func (l *KeyedList[K, T]) setAllFromIndexed(srcRows []srcSnapRow[K, T], indices []int, valuesUnchanged bool) {
 	l.mu.Lock()
 	unlock := func() {
 		l.mu.Unlock()
-		if srcFrozen {
-			source.valWriteMu.Unlock()
-		}
 	}
-	readSrc := func(sr *keyedRow[K, T]) T {
-		if srcFrozen {
-			return sr.val.val
-		}
-		return sr.val.Peek()
+	// srcRows holds copies taken by snapshotRows, so no source lock is needed here.
+	readSrc := func(sr srcSnapRow[K, T]) T {
+		return sr.val
 	}
 	n := len(indices)
 	oldLen := len(l.rows)
@@ -72,7 +63,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 					r := l.rows[i]
 					item := readSrc(srcRows[srcIdx])
 					if !l.eq(r.val.Peek(), item) {
-						updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+						updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: true})
 					}
 				}
 			}
@@ -108,7 +99,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 			unlock()
 
 			for _, u := range updates {
-				l.setRowVal(u.row, u.val)
+				l.applyRowVal(u)
 			}
 			l.putUpdatesScratch(updates)
 			if contentChanged {
@@ -223,7 +214,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 				if int(r.indexVal.Load()) != i {
 					r.indexVal.Store(int64(i))
 					if r.index != nil {
-						updates = append(updates, keyedRowUpdate[K, T]{row: r, idxSig: r.index})
+						updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), idxSig: r.index})
 					}
 				}
 			}
@@ -241,7 +232,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 					idxSig = r.index
 				}
 				if valChanged || idxSig != nil {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: valChanged, idxSig: idxSig})
 				}
 			}
 		}
@@ -262,7 +253,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 				syncIndexSig(u.row, u.idxSig)
 			}
 			if u.hasVal {
-				l.setRowVal(u.row, u.val)
+				l.applyRowVal(u)
 			}
 		}
 		l.putUpdatesScratch(updates)
@@ -318,7 +309,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 			}
 			if valuesUnchanged {
 				if idxChanged && r.index != nil {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, idxSig: r.index})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), idxSig: r.index})
 				}
 			} else {
 				item := readSrc(sr)
@@ -328,7 +319,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 					idxSig = r.index
 				}
 				if valChanged || idxSig != nil {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: valChanged, idxSig: idxSig})
 				}
 			}
 		} else {
@@ -375,7 +366,7 @@ func (l *KeyedList[K, T]) setAllFromIndexed(source *KeyedList[K, T], srcRows []*
 			syncIndexSig(u.row, u.idxSig)
 		}
 		if u.hasVal {
-			l.setRowVal(u.row, u.val)
+			l.applyRowVal(u)
 		}
 	}
 	l.putUpdatesScratch(updates)
@@ -431,7 +422,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			for i, item := range items {
 				r := l.rows[i]
 				if !l.eq(r.val.Peek(), item) {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: true})
 				}
 			}
 			orderChanged := n != oldLen
@@ -459,7 +450,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 			l.mu.Unlock()
 
 			for _, u := range updates {
-				l.setRowVal(u.row, u.val)
+				l.applyRowVal(u)
 			}
 			if contentChanged {
 				l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
@@ -571,7 +562,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 					idxSig = r.index
 				}
 				if valChanged || idxSig != nil {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: valChanged, idxSig: idxSig})
 				}
 			}
 			if prevScratchLen > n {
@@ -683,7 +674,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 				}
 			}
 			if !found && !l.eq(r.val.Peek(), item) {
-				updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+				updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: true})
 			}
 			continue
 		}
@@ -702,7 +693,7 @@ func (l *KeyedList[K, T]) SetAll(items []T) {
 				idxSig = staged.index
 			}
 			if valChanged || idxSig != nil {
-				updates = append(updates, keyedRowUpdate[K, T]{row: staged, val: item, hasVal: valChanged, idxSig: idxSig})
+				updates = append(updates, keyedRowUpdate[K, T]{row: staged, gen: staged.generation.Load(), val: item, hasVal: valChanged, idxSig: idxSig})
 			}
 		} else {
 			r := &backing[backIdx]

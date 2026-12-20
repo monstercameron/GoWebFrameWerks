@@ -623,7 +623,7 @@ func parseStrictRootCSSVars(src string) (map[string]string, []string, bool) {
 			return nil, nil, false
 		}
 		i += brace + 1
-		closeBrace := strings.IndexByte(cleaned[i:], '}')
+		closeBrace := indexUnquotedChar(cleaned[i:], '}')
 		if closeBrace < 0 {
 			return nil, nil, false
 		}

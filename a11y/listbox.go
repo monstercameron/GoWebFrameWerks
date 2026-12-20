@@ -13,11 +13,24 @@ import (
 
 // ListboxOption describes a selectable option in a headless WAI-ARIA APG Listbox.
 type ListboxOption struct {
-	ID         string
-	Value      string
-	Label      string
+	ID    string
+	Value string
+	Label string
+	// LabelFn, when non-nil, supplies the option's current label reactively
+	// and takes precedence over Label for typeahead matching. Rendering stays
+	// the caller's job (see Listbox.Option), so read LabelFn in the row content.
+	LabelFn    func(*rx.Track) string
 	Disabled   bool
 	DisabledFn func(*rx.Track) bool
+}
+
+// listboxOptionLabel returns the option's current label, reading LabelFn
+// through t when it is set and Label otherwise.
+func listboxOptionLabel(opt ListboxOption, t *rx.Track) string {
+	if opt.LabelFn != nil {
+		return opt.LabelFn(t)
+	}
+	return opt.Label
 }
 
 // ListboxOptions configures a headless WAI-ARIA APG Listbox controller.
@@ -242,7 +255,7 @@ func (lb *Listbox) typeahead(key string) bool {
 		if lb.isDisabled(idx, rx.Untracked()) {
 			continue
 		}
-		label := strings.TrimSpace(lb.options[idx].Label)
+		label := strings.TrimSpace(listboxOptionLabel(lb.options[idx], rx.Untracked()))
 		if label == "" {
 			label = strings.TrimSpace(lb.options[idx].Value)
 		}

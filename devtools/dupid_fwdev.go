@@ -2,6 +2,11 @@
 
 package devtools
 
+import (
+	"strconv"
+	"strings"
+)
+
 // DuplicateIDWarner reports each DOM id that occurs more than once, once per warner. It is
 // dev-only: it compiles to nothing without -tags fwdev. Its state lives in the value, not in
 // a package variable, so each dev session or test keeps its own record.
@@ -44,4 +49,15 @@ func (w *DuplicateIDWarner) Check(ids []string) []string {
 		}
 	}
 	return dups
+}
+
+// duplicateIDMessage formats the console warning for id, given the tag name of each element
+// that carries it, for example `on <div>, <span>`. The id is quoted so whitespace or quotes in
+// it stay visible.
+func duplicateIDMessage(id string, tags []string) string {
+	named := make([]string, len(tags))
+	for i, tag := range tags {
+		named[i] = "<" + strings.ToLower(tag) + ">"
+	}
+	return "[GoWebFrameWerks] duplicate DOM id " + strconv.Quote(id) + " on " + strings.Join(named, ", ")
 }

@@ -294,3 +294,55 @@ func TestPositionOverlayNativeAndStrictCSPStyle(t *testing.T) {
 		t.Errorf("expected reactive CSS vars --fw-ov-x=0px and --fw-ov-y=6px (got x=%v y=%v)", hasVarX, hasVarY)
 	}
 }
+
+func TestComboboxPanelPortalUsesExternalTarget(t *testing.T) {
+	ctx := WithContext(context.Background())
+	c := NewCombobox(ctx, ComboboxOptions{Options: []ComboboxOption{{Label: "alpha"}}})
+	node := c.PanelPortal("#overlay-root", nil)
+	portal, ok := node.(*view.PortalNode)
+	if !ok {
+		t.Fatalf("got %T, want *view.PortalNode", node)
+	}
+	if portal.TargetSelector != "#overlay-root" {
+		t.Errorf("target = %q, want %q", portal.TargetSelector, "#overlay-root")
+	}
+}
+
+func TestOverlayToContainingBlockCoords(t *testing.T) {
+	tests := []struct {
+		name      string
+		pos       OverlayPosition
+		popupRect Rect
+		appliedX  float64
+		appliedY  float64
+		wantX     float64
+		wantY     float64
+	}{
+		{
+			name:      "no transformed ancestor keeps viewport coords",
+			pos:       OverlayPosition{X: 200, Y: 150},
+			popupRect: Rect{X: 0, Y: 0, Width: 100, Height: 40},
+			appliedX:  0,
+			appliedY:  0,
+			wantX:     200,
+			wantY:     150,
+		},
+		{
+			name:      "transformed ancestor offsets the fixed origin",
+			pos:       OverlayPosition{X: 300, Y: 200},
+			popupRect: Rect{X: 120, Y: 80, Width: 100, Height: 40},
+			appliedX:  20,
+			appliedY:  30,
+			wantX:     200,
+			wantY:     150,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toContainingBlockCoords(tc.pos, tc.popupRect, tc.appliedX, tc.appliedY)
+			if got.X != tc.wantX || got.Y != tc.wantY {
+				t.Errorf("got (%v, %v), want (%v, %v)", got.X, got.Y, tc.wantX, tc.wantY)
+			}
+		})
+	}
+}

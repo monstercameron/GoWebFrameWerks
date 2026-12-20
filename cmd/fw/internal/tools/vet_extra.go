@@ -434,6 +434,7 @@ func isRxValueExpr(expr ast.Expr, rxAlias string, rxDot bool) bool {
 			"NewMemo", "NewMemoEqual",
 			"NewResource", "NewResourceSource",
 			"NewStore", "NewStoreEqual",
+			"NewKeyedList", "NewKeyedListEqual",
 			"Const",
 		)
 		return ok
@@ -514,10 +515,37 @@ func isProvenRxReceiver(recv ast.Expr, rxAlias string, rxDot bool, rxVars, rxFie
 	}
 }
 
-// checkGetNilMisuse detects `.Get(nil)` calls in files importing
-// github.com/monstercameron/GoWebFrameWerks/rx where a nil *rx.Track is passed
-// instead of calling `.Peek()` or `.Get(rx.Untracked())`. Calls whose receiver
-// cannot be syntactically proven to be an rx type are reported as warnings.
+// isRxPkgRef reports whether expr is the rx package identifier itself, which
+// makes a call such as rx.UseResourceTracked(nil, r) a provable rx call.
+func isRxPkgRef(expr ast.Expr, rxAlias string) bool {
+	id, ok := expr.(*ast.Ident)
+	return ok && rxAlias != "" && id.Name == rxAlias
+}
+
+// takesTrackFirst reports whether an rx method or function named name takes a
+// *rx.Track as its first parameter. The set mirrors the rx read API; a test in
+// vet_extra_test.go re-derives it from the rx sources so a new tracked read
+// cannot silently fall out of the check.
+func takesTrackFirst(name string) bool {
+	switch name {
+	case "Get", "Data", "State", "IsLoading", "Err", "IsPending", "PendingCount",
+		"IsReady", "Result", "IsPendingInitial", "Status", "SavedAt", "Now",
+		"OrderVersion", "ContentVersion", "All", "Len", "At", "IndexOf", "Keys",
+		"RowsSnapshot", "RowsRangeSnapshot", "CanRedo", "CanUndo", "IsDirty", "IsSelected",
+		"UseResourceTracked":
+		return true
+	default:
+		return false
+	}
+}
+
+// checkGetNilMisuse detects calls that pass a nil *rx.Track as the first
+// argument of a tracked rx read, such as `.Get(nil)`, `list.At(nil, i)` or
+// `list.Len(nil)`, in files importing
+// github.com/monstercameron/GoWebFrameWerks/rx. A nil track panics in
+// development builds and reads without tracking in production, so the view
+// silently stops updating. Calls whose receiver cannot be syntactically proven
+// to be an rx type are reported as warnings.
 func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.Diagnostic {
 	if f == nil {
 		return nil
@@ -531,7 +559,7 @@ func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.
 	var diags []diag.Diagnostic
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
+		if !ok || len(call.Args) < 1 {
 			return true
 		}
 		arg0, ok := call.Args[0].(*ast.Ident)
@@ -539,11 +567,11 @@ func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.
 			return true
 		}
 		sel, ok := unwrapGenericFun(call.Fun).(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Get" {
+		if !ok || !takesTrackFirst(sel.Sel.Name) {
 			return true
 		}
 		severity := "warning"
-		if isProvenRxReceiver(sel.X, rxAlias, rxDot, rxVars, rxFields) {
+		if isProvenRxReceiver(sel.X, rxAlias, rxDot, rxVars, rxFields) || isRxPkgRef(sel.X, rxAlias) {
 			severity = "error"
 		}
 		pos := fset.Position(call.Pos())
@@ -553,7 +581,7 @@ func checkGetNilMisuse(fset *token.FileSet, f *ast.File, relPath string) []diag.
 			File:     relPath,
 			Line:     pos.Line,
 			Col:      pos.Column,
-			Message:  "calling .Get(nil) passes a nil *rx.Track; use .Peek() or .Get(rx.Untracked()) instead",
+			Message:  "calling ." + sel.Sel.Name + "(nil) passes a nil *rx.Track; use .Peek() or .Get(rx.Untracked()) instead",
 			Hint:     "Replace .Get(nil) with .Peek() for untracked reads, or pass a valid *rx.Track / rx.Untracked().",
 			Docs:     "docs/error-codes.md#fw-vet-get-nil",
 		})

@@ -258,8 +258,55 @@ func Aria(k, v string) Item {
 	return strAttr(k, v)
 }
 
+// dataValue lists the exact (not ~-approximated) scalar types DataValue accepts.
+// Exact types keep the type switch in DataValue total over the constraint.
+type dataValue interface {
+	string | bool | int | int8 | int16 | int32 | int64 |
+		uint | uint8 | uint16 | uint32 | uint64 | float32 | float64
+}
+
 // Data sets a data-<k> attribute.
-func Data(k, v string) Item {
+func Data(k, v string) Item { return dataString(k, v) }
+
+// DataValue sets a data-<k> attribute to the textual form of v: strings are
+// used as-is, booleans as "true"/"false", integers in decimal, and floats in
+// the shortest 'g' form that round-trips. It accepts the same key rules as Data.
+func DataValue[T dataValue](k string, v T) Item {
+	var value string
+	switch n := any(v).(type) {
+	case string:
+		value = n
+	case bool:
+		value = strconv.FormatBool(n)
+	case int:
+		value = strconv.Itoa(n)
+	case int8:
+		value = strconv.FormatInt(int64(n), 10)
+	case int16:
+		value = strconv.FormatInt(int64(n), 10)
+	case int32:
+		value = strconv.FormatInt(int64(n), 10)
+	case int64:
+		value = strconv.FormatInt(n, 10)
+	case uint:
+		value = strconv.FormatUint(uint64(n), 10)
+	case uint8:
+		value = strconv.FormatUint(uint64(n), 10)
+	case uint16:
+		value = strconv.FormatUint(uint64(n), 10)
+	case uint32:
+		value = strconv.FormatUint(uint64(n), 10)
+	case uint64:
+		value = strconv.FormatUint(n, 10)
+	case float32:
+		value = strconv.FormatFloat(float64(n), 'g', -1, 32)
+	case float64:
+		value = strconv.FormatFloat(n, 'g', -1, 64)
+	}
+	return dataString(k, value)
+}
+
+func dataString(k, v string) Item {
 	suffix := strings.TrimPrefix(k, "data-")
 	if !isValidAttrSuffix(suffix) {
 		if !isProduction {
@@ -298,12 +345,23 @@ func Attr(k, v string) Item {
 // on the client, so a bound attribute cannot hold an empty value (for example
 // alt="" on a decorative image). Static h.Alt("") and h.Attr keep alt="".
 func BindAttr(k string, fn rx.Getter[string]) Item {
+	return bindAttr(k, fn, false)
+}
+
+// BindEmptyAttr reactively binds a string attribute and preserves it when the
+// bound value is empty. Attribute blocking and sanitization match BindAttr.
+func BindEmptyAttr(k string, fn rx.Getter[string]) Item {
+	return bindAttr(k, fn, true)
+}
+
+func bindAttr(k string, fn rx.Getter[string], keepEmpty bool) Item {
 	if k == "class" {
 		if fn == nil {
 			return nil
 		}
 		return view.DynamicAttr{
-			Name: "class",
+			Name:      "class",
+			KeepEmpty: keepEmpty,
 			Eval: func(tok view.TrackToken) string {
 				return fn(toTrack(tok))
 			},
@@ -318,7 +376,8 @@ func BindAttr(k string, fn rx.Getter[string]) Item {
 	norm := normalizeAttrName(k)
 	if norm == "srcset" {
 		return view.DynamicAttr{
-			Name: k,
+			Name:      k,
+			KeepEmpty: keepEmpty,
 			Eval: func(tok view.TrackToken) string {
 				return sanitize.Srcset(fn(toTrack(tok)))
 			},
@@ -326,7 +385,8 @@ func BindAttr(k string, fn rx.Getter[string]) Item {
 	}
 	if sanitize.IsURLAttr(norm) {
 		return view.DynamicAttr{
-			Name: k,
+			Name:      k,
+			KeepEmpty: keepEmpty,
 			Eval: func(tok view.TrackToken) string {
 				safe, _ := sanitize.URL(fn(toTrack(tok)))
 				return safe
@@ -335,14 +395,16 @@ func BindAttr(k string, fn rx.Getter[string]) Item {
 	}
 	if isSVGAnimAttr(norm) {
 		return view.DynamicAttr{
-			Name: k,
+			Name:      k,
+			KeepEmpty: keepEmpty,
 			Eval: func(tok view.TrackToken) string {
 				return sanitizeSVGAnimValue(norm, fn(toTrack(tok)))
 			},
 		}
 	}
 	return view.DynamicAttr{
-		Name: k,
+		Name:      k,
+		KeepEmpty: keepEmpty,
 		Eval: func(tok view.TrackToken) string {
 			return fn(toTrack(tok))
 		},

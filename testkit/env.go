@@ -90,12 +90,13 @@ type Env struct {
 	frameSched *graphics.FrameScheduler
 	clock      *FakeClock
 
-	mu         sync.Mutex
-	rpcMocks   map[string]rpcMockHandler
-	taskMocks  map[string]taskMockHandler
-	doms       []*TestDOM
-	disposed   bool
-	leakAssert bool
+	mu              sync.Mutex
+	rpcMocks        map[string]rpcMockHandler
+	taskMocks       map[string]taskMockHandler
+	doms            []*TestDOM
+	disposed        bool
+	leakAssert      bool
+	startGoroutines int
 }
 
 // New creates an isolated test Env and registers automatic cleanup via t.Cleanup.
@@ -128,20 +129,21 @@ func New(t testing.TB, opts ...Option) *Env {
 	frameSched := graphics.NewFrameScheduler()
 
 	e := &Env{
-		t:          t,
-		app:        cfg.app,
-		initialURL: cfg.initialURL,
-		locale:     cfg.locale,
-		headers:    cfg.headers,
-		rootOwner:  rootOwner,
-		rt:         rt,
-		storage:    st,
-		pwaCtrl:    pwaCtrl,
-		obsMocks:   obsMocks,
-		reducedSig: reducedSig,
-		frameSched: frameSched,
-		rpcMocks:   make(map[string]rpcMockHandler),
-		taskMocks:  make(map[string]taskMockHandler),
+		t:               t,
+		app:             cfg.app,
+		initialURL:      cfg.initialURL,
+		locale:          cfg.locale,
+		headers:         cfg.headers,
+		rootOwner:       rootOwner,
+		startGoroutines: runtime.NumGoroutine(),
+		rt:              rt,
+		storage:         st,
+		pwaCtrl:         pwaCtrl,
+		obsMocks:        obsMocks,
+		reducedSig:      reducedSig,
+		frameSched:      frameSched,
+		rpcMocks:        make(map[string]rpcMockHandler),
+		taskMocks:       make(map[string]taskMockHandler),
 	}
 	e.clock = &FakeClock{
 		now:   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -235,11 +237,14 @@ func (e *Env) registerDOM(dom *TestDOM) {
 	e.mu.Unlock()
 }
 
-func (e *Env) disposeResources() {
+// disposeResources tears down the DOMs and the root owner. It returns the number
+// of rx.Owner children still attached to the root after the DOMs are gone, which
+// is zero unless user code created an owner it never disposed.
+func (e *Env) disposeResources() (liveOwners int) {
 	e.mu.Lock()
 	if e.disposed {
 		e.mu.Unlock()
-		return
+		return 0
 	}
 	e.disposed = true
 	doms := append([]*TestDOM(nil), e.doms...)
@@ -249,9 +254,12 @@ func (e *Env) disposeResources() {
 	for _, dom := range doms {
 		dom.dispose()
 	}
-	if e.rootOwner != nil {
-		e.rootOwner.Dispose()
+	if e.rootOwner == nil {
+		return 0
 	}
+	liveOwners = e.rootOwner.LiveChildCount()
+	e.rootOwner.Dispose()
+	return liveOwners
 }
 
 func (e *Env) dispose() {
@@ -272,7 +280,7 @@ func (e *Env) AssertNoLeaks() {
 		e.t.Helper()
 	}
 
-	e.disposeResources()
+	liveOwners := e.disposeResources()
 	runtime.Gosched()
 
 	var leakedFrames int
@@ -281,8 +289,8 @@ func (e *Env) AssertNoLeaks() {
 		e.frameSched.Close()
 	}
 
-	if e.rootOwner != nil && !e.rootOwner.Disposed() {
-		e.t.Fatalf("testkit: root rx.Owner was not disposed")
+	if liveOwners != 0 {
+		e.t.Fatalf("testkit: leaked %d live rx.Owner(s)", liveOwners)
 	}
 	if leakedFrames != 0 {
 		e.t.Fatalf("testkit: leaked %d active frame scheduler subscriber(s)", leakedFrames)
@@ -290,9 +298,8 @@ func (e *Env) AssertNoLeaks() {
 
 	prof := pprof.Lookup("goroutineleak")
 	if prof == nil {
-		// The profile arrived in Go 1.27; on older toolchains (the go 1.25.0
-		// floor) goroutine leaks cannot be checked, so say so instead of passing.
-		e.t.Logf("testkit: goroutine leak check skipped: the goroutineleak profile is unavailable in %s; only frame subscribers were checked", runtime.Version())
+		e.t.Logf("testkit: goroutineleak profile unavailable in %s; goroutine leak check uses a settled runtime.NumGoroutine comparison", runtime.Version())
+		e.checkGoroutineBaseline()
 		return
 	}
 	var buf bytes.Buffer
@@ -302,6 +309,51 @@ func (e *Env) AssertNoLeaks() {
 		if count := parseGoroutineLeakTotal(buf.Bytes()); count > 0 {
 			e.t.Fatalf("testkit: detected %d leaked goroutine(s):\n%s", count, buf.String())
 		}
+	}
+}
+
+// goroutineSettleTimeout bounds how long AssertNoLeaks waits for goroutines
+// that are exiting after disposal before it reports them as leaked.
+const goroutineSettleTimeout = 2 * time.Second
+
+// maxLeakStackBytes caps the stack dump included in a goroutine leak failure.
+const maxLeakStackBytes = 16 << 10
+
+// checkGoroutineBaseline is the fallback goroutine check used when the
+// goroutineleak profile is unavailable (Go 1.25). Goroutines that are still
+// winding down after disposal are given goroutineSettleTimeout to exit; only
+// goroutines still above the baseline recorded in New are reported, with their
+// stacks.
+func (e *Env) checkGoroutineBaseline() {
+	if e.t != nil {
+		e.t.Helper()
+	}
+	extra, stacks := awaitGoroutineBaseline(e.startGoroutines, goroutineSettleTimeout)
+	if extra > 0 {
+		e.t.Fatalf("testkit: detected %d additional goroutine(s) still running %v after disposal (goroutineleak profile unavailable in %s):\n%s", extra, goroutineSettleTimeout, runtime.Version(), stacks)
+	}
+}
+
+// awaitGoroutineBaseline polls runtime.NumGoroutine until it is at or below
+// baseline or timeout elapses. It yields with runtime.Gosched between checks
+// and never sleeps. It returns the number of goroutines above baseline and,
+// when that is positive, a trimmed dump of all goroutine stacks.
+func awaitGoroutineBaseline(baseline int, timeout time.Duration) (int, string) {
+	deadline := time.Now().Add(timeout)
+	for {
+		extra := runtime.NumGoroutine() - baseline
+		if extra <= 0 {
+			return 0, ""
+		}
+		if !time.Now().Before(deadline) {
+			buf := make([]byte, 64<<10)
+			n := runtime.Stack(buf, true)
+			if n > maxLeakStackBytes {
+				n = maxLeakStackBytes
+			}
+			return extra, string(buf[:n])
+		}
+		runtime.Gosched()
 	}
 }
 

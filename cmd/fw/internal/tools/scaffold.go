@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/config"
@@ -14,7 +15,7 @@ import (
 const (
 	// FrameworkModuleVersion is the pinned GoWebFrameWerks module version
 	// written into scaffolded project go.mod files.
-	FrameworkModuleVersion = "v1.9.0"
+	FrameworkModuleVersion = "v1.10.0"
 	// TemplateDefault scaffolds the minimal SSR + Wasm counter starter project.
 	TemplateDefault = "default"
 	// TemplateLocalFirst scaffolds a zero-dependency local-first CRUD app using
@@ -30,6 +31,34 @@ const (
 type ScaffoldOptions struct {
 	Template string `json:"template,omitempty"`
 	Table    string `json:"table,omitempty"`
+	// Experimental scaffolds a Go 1.27 project: the go directive is raised and
+	// build.experimental is set so fw adds the fwexp build tag.
+	Experimental bool `json:"experimental,omitempty"`
+}
+
+// PinnedFrameworkVersion returns the framework version that `fw new` pins. A
+// fw binary installed with `go install .../cmd/fw@vX` reports its own tag in
+// build info, so the pin cannot drift from the binary; local builds without a
+// tagged module version fall back to FrameworkModuleVersion.
+func PinnedFrameworkVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		const cliModule = "github.com/monstercameron/GoWebFrameWerks/cmd/fw"
+		if info.Main.Path == cliModule && isReleaseVersion(info.Main.Version) {
+			return info.Main.Version
+		}
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/monstercameron/GoWebFrameWerks" && dep.Version != "" {
+				return dep.Version
+			}
+		}
+	}
+	return FrameworkModuleVersion
+}
+
+// isReleaseVersion reports whether a build-info module version names a real
+// version rather than the "(devel)" placeholder of a source-tree build.
+func isReleaseVersion(v string) bool {
+	return v != "" && v != "(devel)"
 }
 
 // ScaffoldResult lists files created by `fw new <name>`.
@@ -74,6 +103,7 @@ func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (Sca
 
 	modName := strings.ToLower(strings.ReplaceAll(name, " ", "-"))
 	cfg := config.Default()
+	cfg.Build.Experimental = opts.Experimental
 	cfg.Budgets.MaxWasmRawBytes = scaffoldWasmRawBudget
 	cfg.Budgets.MaxWasmBrotliBytes = scaffoldWasmBrotliBudget
 
@@ -106,6 +136,11 @@ func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (Sca
 	default:
 		return ScaffoldResult{}, fmt.Errorf("unknown scaffold template %q (supported: %s, %s, %s)", opts.Template, TemplateDefault, TemplateLocalFirst, TemplateCRUD)
 	}
+	if opts.Experimental {
+		// fwexp APIs need the Go 1.27 toolchain; fw.json build.experimental adds the
+		// fwexp tag to every fw build, test and release command for this project.
+		files["go.mod"] = strings.Replace(files["go.mod"], "\ngo 1.25.0\n", "\ngo 1.27.0\n", 1)
+	}
 
 	res := ScaffoldResult{
 		ProjectDir: projectDir,
@@ -133,7 +168,7 @@ func ScaffoldProjectWithOptions(baseDir, name string, opts ScaffoldOptions) (Sca
 
 func defaultTemplateFiles(modName string) map[string]string {
 	return map[string]string{
-		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, FrameworkModuleVersion),
+		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, PinnedFrameworkVersion()),
 		"assets.go": `package assets
 
 import (

@@ -854,3 +854,73 @@ func TestShowNotificationWasmInEventDispatchGuard(t *testing.T) {
 		t.Fatalf("showNotification calls after goroutine = %d, want 2", env.Get("calls").Length())
 	}
 }
+
+func TestFilesFromDropWasm(t *testing.T) {
+	ctx := context.Background()
+	events := evalJS(`(() => {
+		const files = [
+			new File(["hello"], "a.txt", { type: "text/plain" }),
+			new File([], "empty.bin"),
+			new File(["x"], "résumé 日本.pdf"),
+			new File(["y"], "a.txt", { type: "text/plain" }),
+		];
+		return {
+			drop: { dataTransfer: { files } },
+			paste: { clipboardData: { files: [files[0]] } },
+			none: { dataTransfer: { files: [] } },
+			bare: {},
+		};
+	})()`)
+
+	t.Run("drop_order_and_metadata", func(t *testing.T) {
+		got := device.FilesFromDrop(h.NewEvent(view.EventData{RawVal: events.Get("drop")}))
+		wantNames := []string{"a.txt", "empty.bin", "résumé 日本.pdf", "a.txt"}
+		wantSizes := []int64{5, 0, 1, 1}
+		if len(got) != len(wantNames) {
+			t.Fatalf("len(got) = %d, want %d", len(got), len(wantNames))
+		}
+		for i := range wantNames {
+			if got[i].Name != wantNames[i] || got[i].Size != wantSizes[i] {
+				t.Fatalf("got[%d] = (%q, %d), want (%q, %d)", i, got[i].Name, got[i].Size, wantNames[i], wantSizes[i])
+			}
+		}
+		if got[1].Type != "" {
+			t.Fatalf("missing MIME type = %q, want empty", got[1].Type)
+		}
+		data, err := got[0].Bytes(ctx)
+		if err != nil || string(data) != "hello" {
+			t.Fatalf("got[0].Bytes() = (%q, %v), want (%q, nil)", data, err, "hello")
+		}
+		empty, err := got[1].Bytes(ctx)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("got[1].Bytes() = (%q, %v), want empty and nil", empty, err)
+		}
+	})
+
+	t.Run("paste_falls_back_to_clipboard", func(t *testing.T) {
+		got := device.FilesFromDrop(h.NewEvent(view.EventData{RawVal: events.Get("paste")}))
+		if len(got) != 1 || got[0].Name != "a.txt" {
+			t.Fatalf("paste files = %+v, want one a.txt", got)
+		}
+	})
+
+	t.Run("empty_or_missing_transfer", func(t *testing.T) {
+		for _, key := range []string{"none", "bare"} {
+			if got := device.FilesFromDrop(h.NewEvent(view.EventData{RawVal: events.Get(key)})); len(got) != 0 {
+				t.Fatalf("%s files = %d, want 0", key, len(got))
+			}
+		}
+		if got := device.FilesFromDrop(h.NewEvent(view.EventData{})); got != nil {
+			t.Fatalf("nil payload files = %v, want nil", got)
+		}
+	})
+
+	t.Run("canceled_read_returns_error", func(t *testing.T) {
+		got := device.FilesFromDrop(h.NewEvent(view.EventData{RawVal: events.Get("drop")}))
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := got[0].Bytes(canceled); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Bytes(canceled) error = %v, want context.Canceled", err)
+		}
+	})
+}

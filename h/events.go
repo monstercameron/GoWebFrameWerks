@@ -88,6 +88,17 @@ func (e Event) Value() string { return e.data.Value }
 // Checked returns the target element's .checked state at event time.
 func (e Event) Checked() bool { return e.data.Checked }
 
+// Open returns the target's open state at event time for toggle events
+// (<details> and <dialog>). It is false when HasOpen reports false. The value
+// is read when the event is dispatched, so a handler that runs after several
+// rapid changes sees the final state, matching the DOM property.
+func (e Event) Open() bool { return e.data.Open }
+
+// HasOpen reports whether the target exposes a boolean open property, so Open
+// is meaningful. It is false for unrelated events, which lets a handler tell
+// a closed disclosure apart from an event that carries no state.
+func (e Event) HasOpen() bool { return e.data.HasOpen }
+
 // Key returns the keyboard event's key string.
 func (e Event) Key() string { return e.data.Key }
 
@@ -99,6 +110,12 @@ func (e Event) Repeat() bool { return e.data.Repeat }
 
 // IsComposing reports whether the event fired during an active IME composition session.
 func (e Event) IsComposing() bool { return e.data.IsComposing }
+
+// TargetEditable reports whether the event target is an input, textarea or
+// select, or a node inside a contenteditable host. It is true only for
+// keyboard events on js/wasm; native builds and testkit report it from the
+// fixture data they dispatch.
+func (e Event) TargetEditable() bool { return e.data.TargetEditable }
 
 // CtrlKey reports whether the Control key was pressed.
 func (e Event) CtrlKey() bool { return e.data.CtrlKey }
@@ -239,6 +256,8 @@ type eventConfig struct {
 	capture      bool
 	debounce     time.Duration
 	throttle     time.Duration
+	leadingOnly  bool
+	skipEditable bool
 }
 
 // Prevent calls preventDefault() synchronously in the native event tick.
@@ -256,6 +275,14 @@ func Stop() EventOption {
 	return eventOptionFn(func(c *eventConfig) { c.stop = true })
 }
 
+// SkipEditable makes Shortcut ignore keydown events whose target is editable
+// (an input, textarea, select, or a node inside a contenteditable host). An
+// ignored event is neither prevented, nor stopped, nor passed to the handler,
+// so the key still reaches the field. It has no effect on other handlers.
+func SkipEditable() EventOption {
+	return eventOptionFn(func(c *eventConfig) { c.skipEditable = true })
+}
+
 // Debounce delays invoking fn until d has elapsed since the last event. On
 // native builds a delayed Shortcut handler runs on a timer goroutine, not the
 // goroutine that delivered the event, so state it shares must be synchronised
@@ -267,6 +294,15 @@ func Debounce(d time.Duration) EventOption {
 // Throttle limits invoking fn to at most once per d interval.
 func Throttle(d time.Duration) EventOption {
 	return eventOptionFn(func(c *eventConfig) { c.throttle = d })
+}
+
+// ThrottleLeadingOnly invokes the handler immediately, then drops activations
+// until d has elapsed. Unlike Throttle, it never schedules a trailing call.
+func ThrottleLeadingOnly(d time.Duration) EventOption {
+	return eventOptionFn(func(c *eventConfig) {
+		c.throttle = d
+		c.leadingOnly = true
+	})
 }
 
 // Passive marks the event listener as passive.
@@ -294,12 +330,13 @@ func buildEventHandler(name string, fn func(Event), defaultPrevent bool, opts []
 		Fn: func(d view.EventData) {
 			fn(Event{data: d})
 		},
-		Prevent:  cfg.prevent && !cfg.allowDefault,
-		Stop:     cfg.stop,
-		Passive:  cfg.passive,
-		Capture:  cfg.capture,
-		Debounce: cfg.debounce,
-		Throttle: cfg.throttle,
+		Prevent:     cfg.prevent && !cfg.allowDefault,
+		Stop:        cfg.stop,
+		Passive:     cfg.passive,
+		Capture:     cfg.capture,
+		Debounce:    cfg.debounce,
+		Throttle:    cfg.throttle,
+		LeadingOnly: cfg.leadingOnly,
 	}
 }
 

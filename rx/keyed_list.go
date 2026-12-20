@@ -259,3 +259,23 @@ func (l *KeyedList[K, T]) RowsSnapshot(t *Track) []KeyedRow[K, T] {
 	l.mu.RUnlock()
 	return out
 }
+
+// RowsRangeSnapshot returns rows in the clamped half-open range [start, end).
+// The order dependency and selected row handles are captured under the list lock.
+func (l *KeyedList[K, T]) RowsRangeSnapshot(t *Track, start, end int) []KeyedRow[K, T] {
+	l.orderSig.Get(t)
+	l.mu.RLock()
+	start = min(max(start, 0), len(l.rows))
+	end = min(max(end, start), len(l.rows))
+	out := make([]KeyedRow[K, T], end-start)
+	for i, r := range l.rows[start:end] {
+		r.exposed.Store(true)
+		r.handleExposed.Store(true)
+		out[i] = KeyedRow[K, T]{Key: r.key, Item: &r.val, Index: (*keyedRowIndex[K, T])(r)}
+	}
+	if len(out) > 0 {
+		l.anyExposed.Store(true)
+	}
+	l.mu.RUnlock()
+	return out
+}

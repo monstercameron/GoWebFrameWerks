@@ -165,6 +165,19 @@ func ComputeOverlayPosition(anchor, popup, viewport Rect, opts PositionOptions) 
 	}
 }
 
+// toContainingBlockCoords converts pos, computed in viewport coordinates, into
+// the coordinate space of the popup's containing block. A position:fixed popup
+// is positioned against the viewport only when no ancestor has a transform,
+// filter, perspective or contain; otherwise the ancestor is its containing
+// block and fixed offsets are relative to it. popupRect is the popup's measured
+// viewport rect while translated by appliedX/appliedY, so the difference between
+// its left/top and the applied offset is the containing block origin.
+func toContainingBlockCoords(pos OverlayPosition, popupRect Rect, appliedX, appliedY float64) OverlayPosition {
+	pos.X -= popupRect.X - appliedX
+	pos.Y -= popupRect.Y - appliedY
+	return pos
+}
+
 func normalizePlacement(p Placement) Placement {
 	if p > LeftEnd {
 		return BottomStart
@@ -312,7 +325,10 @@ func newPositionedOverlay(anchor, popup *h.ElRef, opts PositionOptions, initial 
 	}
 }
 
-// X returns the reactive horizontal viewport offset in pixels.
+// X returns the reactive horizontal offset in pixels, measured from the popup's
+// containing block. It equals the viewport offset unless an ancestor of the popup
+// has a transform, filter, perspective or contain, which makes that ancestor the
+// containing block of the fixed popup.
 func (o *PositionedOverlay) X(t *rx.Track) float64 {
 	if o == nil {
 		return 0
@@ -320,7 +336,8 @@ func (o *PositionedOverlay) X(t *rx.Track) float64 {
 	return o.x.Get(t)
 }
 
-// Y returns the reactive vertical viewport offset in pixels.
+// Y returns the reactive vertical offset in pixels, measured from the popup's
+// containing block (see X).
 func (o *PositionedOverlay) Y(t *rx.Track) float64 {
 	if o == nil {
 		return 0

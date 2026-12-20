@@ -208,15 +208,17 @@ type v16Walker struct {
 	edits     []UpdateEdit
 	hints     []UpdateHint
 	prunePath bool
+	ut        *updateTypes
 }
 
 // applyUpdateV16Names rewrites or reports the exported names renamed in v1.6.0.
-func applyUpdateV16Names(fset *token.FileSet, f *ast.File, relFile string, dryRun bool) ([]UpdateEdit, []UpdateHint) {
+func applyUpdateV16Names(fset *token.FileSet, f *ast.File, relFile string, dryRun bool, ut *updateTypes) ([]UpdateEdit, []UpdateHint) {
 	w := &v16Walker{
 		fset:    fset,
 		file:    f,
 		relFile: relFile,
 		dryRun:  dryRun,
+		ut:      ut,
 		pkgs:    make(map[string]v16Pkg),
 		imports: make(map[string]bool),
 		nonPkg:  collectNonDotImportAliases(f),
@@ -380,12 +382,22 @@ func (w *v16Walker) getArgCall(x *ast.CallExpr, fun ast.Expr, oldName, newName s
 	if !w.shapeOK(x, fun, argc, oldName, newName) {
 		return
 	}
+	arg := x.Args[0]
+	m, tracked := w.trackedErrorValue(arg)
+	if !tracked {
+		// Appending .Get is only right when the argument has one; otherwise
+		// the rewrite would not compile, so leave the call for the author.
+		if has, known := w.hasGetter(arg); known && !has {
+			w.addHint(x.Pos(), oldName, newName, fmt.Sprintf("%s passes a value with no Get method; %s takes a signal or a getter, so rewrite the argument by hand.", formatASTExpr(w.fset, x), newName))
+			return
+		}
+	}
 	before := formatASTExpr(w.fset, x)
 	setV16Member(fun, newName)
-	if m, ok := w.trackedErrorValue(x.Args[0]); ok {
+	if tracked {
 		x.Args[0] = m
 	} else {
-		x.Args[0] = v16Get(x.Args[0])
+		x.Args[0] = v16Get(arg)
 	}
 	w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))
 }
@@ -396,11 +408,11 @@ func (w *v16Walker) getArgCall(x *ast.CallExpr, fun ast.Expr, oldName, newName s
 // .Get would not compile.
 func (w *v16Walker) trackedErrorValue(e ast.Expr) (ast.Expr, bool) {
 	call, ok := e.(*ast.CallExpr)
-	if !ok || len(call.Args) != 0 || call.Ellipsis.IsValid() || !w.imports[fwValidatePkgPath] {
+	if !ok || len(call.Args) != 0 || call.Ellipsis.IsValid() {
 		return nil, false
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Error" {
+	if !ok || sel.Sel.Name != "Error" || !w.frameworkCall(sel, []string{fwValidatePkgPath}) {
 		return nil, false
 	}
 	return sel, true
@@ -449,7 +461,7 @@ func (w *v16Walker) navTimingCall(x *ast.CallExpr, fun ast.Expr) {
 // methodCall rewrites methods that are unambiguous by name and shape, and
 // reports the ambiguous ones without changing them.
 func (w *v16Walker) methodCall(x *ast.CallExpr, fun ast.Expr) {
-	if w.pass2Method(x, fun) {
+	if w.fwexpMap(x, fun) || w.pass2Method(x, fun) {
 		return
 	}
 	if inner, ok := x.Fun.(*ast.CallExpr); ok && len(inner.Args) == 0 && len(x.Args) == 1 && !x.Ellipsis.IsValid() {
@@ -467,7 +479,7 @@ func (w *v16Walker) methodCall(x *ast.CallExpr, fun ast.Expr) {
 	}
 	name := sel.Sel.Name
 
-	if (name == "HasUndo" || name == "HasRedo") && len(x.Args) == 1 && w.trackArg(x.Args[0]) {
+	if (name == "HasUndo" || name == "HasRedo") && len(x.Args) == 1 && w.trackArg(x.Args[0]) && w.frameworkCall(sel, []string{fwRxPkgPath}) {
 		before := formatASTExpr(w.fset, x)
 		sel.Sel.Name = "CanUndo"
 		if name == "HasRedo" {
@@ -477,7 +489,7 @@ func (w *v16Walker) methodCall(x *ast.CallExpr, fun ast.Expr) {
 		return
 	}
 
-	if spec, hit := updateV16A11yMethods[name]; hit && w.imports[fwA11yPkgPath] {
+	if spec, hit := updateV16A11yMethods[name]; hit && w.frameworkCall(sel, []string{fwA11yPkgPath}) {
 		for _, n := range spec.argcs {
 			if len(x.Args) == n {
 				before := formatASTExpr(w.fset, x)
@@ -520,14 +532,7 @@ func (w *v16Walker) trackArg(e ast.Expr) bool {
 }
 
 func (w *v16Walker) advisoryApplies(adv v16Advisory, sel *ast.SelectorExpr, args []ast.Expr) bool {
-	imported := false
-	for _, p := range adv.pkgs {
-		if w.imports[p] {
-			imported = true
-			break
-		}
-	}
-	if !imported {
+	if !w.frameworkCall(sel, adv.pkgs) {
 		return false
 	}
 	if len(adv.recvHints) > 0 {

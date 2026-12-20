@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,16 @@ type Options struct {
 	UpstreamAddr string
 	BuildFunc    func(context.Context) (builder.BuildResult, error)
 	OnEvent      func(Event)
+
+	// PreviewAddr, when non-empty, starts a second listener (for example
+	// "0.0.0.0:3001") for testing on other devices. It serves only application
+	// pages and their built assets: MCP, dev events, the agent socket, the dev
+	// client, the session token, and state snapshots are never served on it,
+	// and it does not check the Host header, so a phone on the local network
+	// can reach it. Empty (the default) keeps the server loopback-only.
+	// Preview pages are plain HTTP on a LAN address, so browsers treat them as
+	// insecure contexts: service workers and crypto.subtle are unavailable.
+	PreviewAddr string
 }
 
 // Server is the in-process GoWebFrameWerks dev server.
@@ -59,6 +70,7 @@ type Server struct {
 
 	mu          sync.Mutex
 	httpSrv     *http.Server
+	previewSrv  *http.Server
 	releaseLock func()
 	addr        string
 	port        int
@@ -146,13 +158,7 @@ func (s *Server) registerRoutes() {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(OverlayCSS))
 	})
-	s.mux.HandleFunc("/_fw/assets/", func(w http.ResponseWriter, r *http.Request) {
-		outDir := s.opts.Config.App.OutDir
-		if outDir == "" {
-			outDir = "./dist"
-		}
-		serveDistAsset(w, r, s.opts.ProjectDir, outDir, strings.TrimPrefix(r.URL.Path, "/_fw/assets/"), s.opts.Config.Security.CrossOriginIsolation)
-	})
+	s.mux.HandleFunc("/_fw/assets/", s.serveAssets)
 	s.mux.HandleFunc("/_fw/dev/events", s.hub.HandleSSE)
 	s.mux.HandleFunc("/_fw/agent-ws", s.hub.HandleAgentWS)
 
@@ -160,33 +166,91 @@ func (s *Server) registerRoutes() {
 		s.mux.Handle("/_fw/mcp", s.mcpSrv.HTTPHandler())
 	}
 
-	upstreamURLFn := func() string {
-		if s.opts.UpstreamAddr != "" {
-			return s.opts.UpstreamAddr
-		}
-		if s.upstream != nil {
-			return s.upstream.TargetURL()
-		}
-		return ""
-	}
+	s.mux.Handle("/", s.appProxy(s.browserToken, s.addr, s.opts.Config.Dev.StateSnapshot))
+}
 
-	upstreamStartingFn := func() bool {
-		return s.upstream != nil && s.upstream.Starting()
+// serveAssets serves files from the build output directory under /_fw/assets/.
+func (s *Server) serveAssets(w http.ResponseWriter, r *http.Request) {
+	outDir := s.opts.Config.App.OutDir
+	if outDir == "" {
+		outDir = "./dist"
 	}
+	serveDistAsset(w, r, s.opts.ProjectDir, outDir, strings.TrimPrefix(r.URL.Path, "/_fw/assets/"), s.opts.Config.Security.CrossOriginIsolation)
+}
 
-	proxyHandler := newAppProxyHandler(
-		upstreamURLFn,
-		upstreamStartingFn,
+// upstreamURL returns the address of the application server, or "" when none is known.
+func (s *Server) upstreamURL() string {
+	if s.opts.UpstreamAddr != "" {
+		return s.opts.UpstreamAddr
+	}
+	if s.upstream != nil {
+		return s.upstream.TargetURL()
+	}
+	return ""
+}
+
+// upstreamStarting reports whether a managed application server is starting or restarting.
+func (s *Server) upstreamStarting() bool {
+	return s.upstream != nil && s.upstream.Starting()
+}
+
+// appProxy returns the handler for application pages. devHost and browserToken
+// feed the dev CSP and the dev meta tags; an empty browserToken emits no dev markers.
+func (s *Server) appProxy(browserToken, devHost string, stateSnapshot bool) http.Handler {
+	return newAppProxyHandler(
+		s.upstreamURL,
+		s.upstreamStarting,
 		s.opts.ProjectDir,
 		s.opts.Config.App.PublicDir,
 		s.opts.Config.App.OutDir,
-		s.browserToken,
-		s.addr,
+		browserToken,
+		devHost,
 		s.opts.Config.Security.StrictCSP,
-		s.opts.Config.Dev.StateSnapshot,
+		stateSnapshot,
 		s.opts.Config.Security.CrossOriginIsolation,
 	)
-	s.mux.Handle("/", proxyHandler)
+}
+
+// devOnlyRoutes lists the roots the dev mux registers that the preview
+// listener must never serve: the dev client, overlay and event stream under
+// /_fw/dev, the agent socket, and MCP. A request matches a root when its
+// cleaned path equals the root or lies below it.
+func devOnlyRoutes() []string {
+	return []string{"/_fw/dev", "/_fw/agent-ws", "/_fw/mcp"}
+}
+
+// isDevOnlyPath reports whether the cleaned request path is one of devOnlyRoutes
+// or lies below one.
+func isDevOnlyPath(cleaned string) bool {
+	for _, root := range devOnlyRoutes() {
+		if cleaned == root || strings.HasPrefix(cleaned, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// previewHandler is the handler for the preview listener. Built assets under
+// /_fw/assets/ are served locally. Dev-only routes (devOnlyRoutes) are 404.
+// Every other request, including application routes such as /_fw/rpc/, goes
+// to the application server. The application proxy gets no session token and
+// no state snapshot flag, so nothing from the dev session reaches preview clients.
+// Matching uses the decoded, cleaned path, so percent-encoded or
+// doubled-slash spellings of a dev route are refused too.
+func (s *Server) previewHandler(devHost string) http.Handler {
+	app := s.appProxy("", devHost, false)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cleaned := path.Clean("/" + r.URL.Path)
+		if isDevOnlyPath(cleaned) {
+			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(cleaned, "/_fw/assets/") {
+			s.serveAssets(w, r)
+			return
+		}
+		app.ServeHTTP(w, r)
+	})
 }
 
 // Handler returns the root http.Handler for the dev server, wrapped with
@@ -386,6 +450,22 @@ func (s *Server) Start(ctx context.Context) error {
 		return err
 	}
 
+	var previewLn net.Listener
+	var previewSrv *http.Server
+	if s.opts.PreviewAddr != "" {
+		previewLn, err = net.Listen("tcp", s.opts.PreviewAddr)
+		if err != nil {
+			releaseLock()
+			_ = ln.Close()
+			removeDevJSON(s.opts.ProjectDir)
+			return fmt.Errorf("%w: preview listen %s: %v", ErrPortOrLockConflict, s.opts.PreviewAddr, err)
+		}
+		previewSrv = &http.Server{
+			Handler:           s.previewHandler(previewLn.Addr().String()),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+	}
+
 	httpSrv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -393,8 +473,18 @@ func (s *Server) Start(ctx context.Context) error {
 
 	s.mu.Lock()
 	s.httpSrv = httpSrv
+	s.previewSrv = previewSrv
 	s.releaseLock = releaseLock
 	s.mu.Unlock()
+
+	if previewSrv != nil {
+		s.emitEvent(Event{Type: "preview-ready", Message: previewLn.Addr().String()})
+		go func() {
+			if err := previewSrv.Serve(previewLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				s.emitEvent(Event{Type: "preview-error", Message: err.Error()})
+			}
+		}()
+	}
 
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	defer cancelWatch()
@@ -444,14 +534,23 @@ func (s *Server) Close() error {
 	s.mu.Lock()
 	httpSrv := s.httpSrv
 	s.httpSrv = nil
+	previewSrv := s.previewSrv
+	s.previewSrv = nil
 	release := s.releaseLock
 	s.releaseLock = nil
 	s.mu.Unlock()
 
 	var err error
-	if httpSrv != nil {
+	if httpSrv != nil || previewSrv != nil {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err = httpSrv.Shutdown(shutCtx)
+		if httpSrv != nil {
+			err = httpSrv.Shutdown(shutCtx)
+		}
+		if previewSrv != nil {
+			if perr := previewSrv.Shutdown(shutCtx); err == nil {
+				err = perr
+			}
+		}
 		cancel()
 	}
 	removeDevJSON(s.opts.ProjectDir)

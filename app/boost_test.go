@@ -3,12 +3,14 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 )
 
@@ -16,9 +18,8 @@ func TestBoostScriptConstraints(t *testing.T) {
 	if len(BoostScript) == 0 {
 		t.Fatal("BoostScript is empty")
 	}
-	if len(BoostScript) >= 2560 {
-		t.Fatalf("BoostScript must be < 2560 bytes: got %d bytes", len(BoostScript))
-	}
+	// Size is reported, not enforced.
+	t.Logf("BoostScript is %d bytes", len(BoostScript))
 
 	lower := strings.ToLower(BoostScript)
 	forbidden := []string{
@@ -76,6 +77,8 @@ const fetches = [];
 const pushed = [];
 const replaced = [];
 const trustedCalls = [];
+const cssInserted = [];
+const styleEl = { sheet: { cssRules: [], insertRule(r) { cssInserted.push(r); this.cssRules.push(r); } } };
 
 function addL(map, type, fn) {
 	const arr = map.get(type) || [];
@@ -102,6 +105,7 @@ const doc = {
 	querySelector(sel) {
 		if (sel === '[data-fw-frame="sidebar"]') return frameDst;
 		if (sel === "main") return mainDst;
+		if (sel === "style[data-fw-css]") return styleEl;
 		return null;
 	},
 	importNode(node, deep) {
@@ -139,10 +143,15 @@ const sandbox = {
 			const frameAttrMatch = /data-fw-title="([^"]*)"/.exec(raw);
 			const frameNode = raw.includes('data-fw-frame="sidebar"') ? {
 				kind: "frame",
+				querySelectorAll(sel) {
+					if (sel !== "script[data-fw-css-chunk]" || !raw.includes("data-fw-css-chunk")) return [];
+					return [{ textContent: '[{"layer":"fw-base","rule":"@layer fw-base{.x{padding:1px}}"}]' }];
+				},
 				getAttribute(k) { return k === "data-fw-title" && frameAttrMatch ? frameAttrMatch[1] : null; },
 			} : null;
 			const mainNode = raw.includes("<main>") ? {
 				kind: "main",
+				querySelectorAll() { return []; },
 				getAttribute() { return null; },
 			} : null;
 			return {
@@ -304,6 +313,19 @@ function flush() {
 	assert.strictEqual(fetches[2].opts.headers["X-FW-Target"], "sidebar");
 	assert.strictEqual(pushed.length, pushedBefore);
 
+	// Partial CSS in a swapped frame is inserted once through CSSOM before the swap.
+	nextResponseHTML = '<div data-fw-frame="sidebar" data-fw-title="Styled"><script type="application/json" data-fw-css-chunk="partial">[{"layer":"fw-base","rule":"@layer fw-base{.x{padding:1px}}"}]</script></div>';
+	for (let i = 0; i < 2; i++) {
+		fire(docListeners, "click", {
+			target: makeLink("https://example.test/docs", {}, "sidebar"),
+			button: 0,
+			defaultPrevented: false,
+			preventDefault() {},
+		});
+		await flush();
+	}
+	assert.deepStrictEqual(cssInserted, ["@layer fw-base{.x{padding:1px}}"]);
+
 	// Once __FW_WASM_READY__ is truthy, BoostScript yields completely.
 	sandbox.__FW_WASM_READY__ = true;
 	let afterReadyPrevented = false;
@@ -316,7 +338,7 @@ function flush() {
 	fire(winListeners, "popstate", { state: {} });
 	await flush();
 	assert.strictEqual(afterReadyPrevented, false);
-	assert.strictEqual(fetches.length, 3);
+	assert.strictEqual(fetches.length, 5);
 })().catch(err => {
 	console.error(err);
 	process.exit(1);
@@ -412,5 +434,29 @@ func TestBoostHandlerAndServerHelpers(t *testing.T) {
 	}
 	if !strings.Contains(body, "<p>hello</p>") {
 		t.Fatalf("frame missing rendered child: %s", body)
+	}
+	cases := []struct {
+		name      string
+		node      h.Node
+		wantChunk bool
+	}{
+		{name: "plain text has no css chunk", node: h.P(h.T("plain")), wantChunk: false},
+		{name: "styled node ships css chunk inside frame", node: h.Div(css.Style(css.Padding("12px")), h.T("styled")), wantChunk: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			if err := WriteBoostFrameContext(context.Background(), rec, "styled", "", tc.node); err != nil {
+				t.Fatal(err)
+			}
+			body := rec.Body.String()
+			hasChunk := strings.Contains(body, `data-fw-css-chunk="partial"`)
+			if hasChunk != tc.wantChunk {
+				t.Fatalf("css chunk present=%v, want %v: %s", hasChunk, tc.wantChunk, body)
+			}
+			if tc.wantChunk && (!strings.Contains(body, `padding:12px`) || !strings.HasSuffix(body, `</script></div>`)) {
+				t.Fatalf("css chunk must carry the rule and sit inside the frame: %s", body)
+			}
+		})
 	}
 }

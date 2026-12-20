@@ -107,6 +107,7 @@ Run `fw vet` (or `fw vet --json`) to check all 11 static AST rules:
 | `FW-VET-BLOCKING-HANDLER` | Warning | Potential blocking call inside synchronous DOM event handler; offload to `rx.Action` or `app.Go`. |
 | `FW-VET-GET-NIL` | Error | `sig.Get(nil)` called; pass reactive `t *rx.Track`, `rx.Untracked()`, or call `sig.Peek()`. |
 | `FW-VET-UNTRACKED-BINDING` | Warning | A `func(t *rx.Track)` binding reads only with `.Peek()`/`.Peek(k)`/`.PeekAt`/`.PeekLen`/`.PeekAll`/`.Get(rx.Untracked())` and never uses `t`, so it never updates; read with `.Get(t)`. |
+| `FW-VET-MENU-TRIGGER-ID` | Warning | An `h.ID` is set on the same element as a menu `Trigger()`; the trigger sets its own id, so the application id is dropped and `aria-labelledby` points at a missing element. Pass the id as `a11y.MenuOptions.TriggerID` instead. |
 
 ---
 

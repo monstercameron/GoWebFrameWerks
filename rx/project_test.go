@@ -47,6 +47,28 @@ func TestView(t *testing.T) {
 	}
 }
 
+func TestViewReadsKeyedListRowThroughReadInterface(t *testing.T) {
+	type rowValue struct {
+		ID    int
+		Title string
+	}
+	list := rx.NewKeyedListEqual([]rowValue{{ID: 1, Title: "first"}}, func(r rowValue) int { return r.ID }, func(a, b rowValue) bool { return a == b })
+	row, _, ok := list.RowRead(1)
+	if !ok {
+		t.Fatal("got no row for key 1, want a row")
+	}
+	title := rx.View(row.Get, func(r rowValue) string { return r.Title })
+	if got := title(rx.Untracked()); got != "first" {
+		t.Fatalf("View() got %q, want %q", got, "first")
+	}
+	if !list.UpdateKey(1, func(r *rowValue) { r.Title = "second" }) {
+		t.Fatal("UpdateKey(1) reported no row, want an update")
+	}
+	if got := title(rx.Untracked()); got != "second" {
+		t.Fatalf("View() after update got %q, want %q", got, "second")
+	}
+}
+
 func TestEq(t *testing.T) {
 	tr := rx.Untracked()
 	state := rx.New(projectBusy)

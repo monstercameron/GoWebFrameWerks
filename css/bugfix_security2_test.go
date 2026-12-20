@@ -28,7 +28,7 @@ func TestBugfixSec2BindPropValidateOnceEscapeOnce(t *testing.T) {
 	for _, val := range []string{"a<b", "</x", "a</b>c", "10px", "calc(1px + 2px)"} {
 		t.Run(val, func(t *testing.T) {
 			if err := ValidateCSSValue(val); err != nil {
-				t.Skipf("validator rejects %q: %v", val, err)
+				t.Fatalf("validator rejects %q: %v", val, err)
 			}
 			bugfixSec2BindAndSink(t, val)
 		})

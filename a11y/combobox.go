@@ -12,8 +12,12 @@ import (
 
 // ComboboxOption describes a selectable option in a headless WAI-ARIA APG Combobox.
 type ComboboxOption struct {
-	Value    string
-	Label    string
+	Value string
+	Label string
+	// LabelFn, when non-nil, supplies the rendered label reactively and takes
+	// precedence over Label. Label stays the static fallback and is still used
+	// for the query text after a selection, which reads the label untracked.
+	LabelFn  func(*rx.Track) string
 	Disabled bool
 	OnSelect func()
 }
@@ -44,6 +48,15 @@ type Combobox struct {
 	activeIndex *rx.Signal[int]
 	filtered    *rx.Memo[[]int]
 	onSelect    func(opt ComboboxOption)
+}
+
+// comboboxOptionLabel returns the option's current label, reading LabelFn
+// through t when it is set and Label otherwise.
+func comboboxOptionLabel(opt ComboboxOption, t *rx.Track) string {
+	if opt.LabelFn != nil {
+		return opt.LabelFn(t)
+	}
+	return opt.Label
 }
 
 func defaultComboboxFilter(opt ComboboxOption, query string) bool {
@@ -164,7 +177,7 @@ func (c *Combobox) SelectOption(optionIdx int) {
 	}
 	opt := c.options[optionIdx]
 	c.selected.Set(opt.Value)
-	c.query.Set(opt.Label)
+	c.query.Set(comboboxOptionLabel(opt, rx.Untracked()))
 	c.open.Set(false)
 	c.activeIndex.Set(-1)
 	if opt.OnSelect != nil {
@@ -402,10 +415,30 @@ func (c *Combobox) Panel(renderOption func(idx int, opt ComboboxOption) h.Node, 
 					}
 					return h.None()
 				}
+				if opt.LabelFn != nil {
+					return h.Li(c.Option(optIdx), h.Text(opt.LabelFn))
+				}
 				return h.Li(c.Option(optIdx), h.T(opt.Label))
 			},
 		))
 		return h.Ul(ulItems...)
+	})
+}
+
+// PanelPortal renders the filtered listbox in targetSelector, allowing callers
+// to place it outside transformed or clipping ancestors while retaining its
+// stable ID and the input's ARIA relationships. The target must exist when the
+// portal mounts (or be provided by an app.PortalSlot during SSR).
+//
+// Occlusion is a stacking problem, separate from geometry: a listbox inside an
+// independent stacking context (any element with z-index and position, opacity
+// below 1, or a filter) can be covered by later siblings in that context. Point
+// targetSelector at a root-level overlay element that is a later sibling of the
+// app root and has its own z-index, so the listbox sits above the field's
+// stacking context.
+func (c *Combobox) PanelPortal(targetSelector string, renderOption func(idx int, opt ComboboxOption) h.Node, panelAttrs ...h.Item) h.Node {
+	return h.Portal(targetSelector, func(context.Context) h.Node {
+		return c.Panel(renderOption, panelAttrs...)
 	})
 }
 

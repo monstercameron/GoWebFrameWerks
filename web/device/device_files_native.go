@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
 )
 
 type filePlatform struct{}
@@ -47,6 +49,12 @@ func filesFromRaw(raw any) []File {
 	default:
 		return nil
 	}
+}
+
+// filesFromDropEvent returns nil on native builds: a native event carries no
+// browser payload, so there is no DataTransfer to read.
+func filesFromDropEvent(_ h.Event) []File {
+	return nil
 }
 
 // DownloadBlob triggers a Strict-CSP-safe browser file download (or records a sanitized

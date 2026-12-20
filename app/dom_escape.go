@@ -397,7 +397,7 @@ func writeFastElement(b *strings.Builder, el *view.ElementNode) {
 				val = it.Eval(rx.Untracked())
 			}
 			val, ok := sanitizeFastAttrValue(it.Name, val, false)
-			if !ok || val == "" {
+			if !ok || (val == "" && !it.KeepEmpty) {
 				continue
 			}
 			b.WriteByte(' ')

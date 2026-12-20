@@ -22,8 +22,9 @@ func New(el js.Value) *Handle {
 }
 
 var (
-	_ view.ElementHandle  = (*Handle)(nil)
-	_ view.DOMQueryHandle = (*Handle)(nil)
+	_ view.ElementHandle        = (*Handle)(nil)
+	_ view.DOMQueryHandle       = (*Handle)(nil)
+	_ view.PointerCaptureHandle = (*Handle)(nil)
 )
 
 // DocumentDelegator returns a view.DocumentDelegator backed by the browser
@@ -174,6 +175,44 @@ func (h *Handle) RawJS() (any, bool) {
 		return nil, false
 	}
 	return h.el, true
+}
+
+// SetPointerCapture calls setPointerCapture on a connected element. The browser
+// throws when pointerID is not an active pointer; that is reported as false.
+func (h *Handle) SetPointerCapture(pointerID int) (ok bool) {
+	if !h.capturable() {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	h.el.Call("setPointerCapture", pointerID)
+	return true
+}
+
+// ReleasePointerCapture releases capture only when this element holds it, because
+// the browser throws for a pointer that is not captured by the element.
+func (h *Handle) ReleasePointerCapture(pointerID int) {
+	if !h.HasPointerCapture(pointerID) {
+		return
+	}
+	defer func() { _ = recover() }() // Pointer may end between the check and the call.
+	h.el.Call("releasePointerCapture", pointerID)
+}
+
+// HasPointerCapture reports whether this element captures pointerID.
+func (h *Handle) HasPointerCapture(pointerID int) bool {
+	if !h.capturable() {
+		return false
+	}
+	return JSBool(h.el.Call("hasPointerCapture", pointerID))
+}
+
+// capturable reports whether h wraps a connected element that can take capture.
+func (h *Handle) capturable() bool {
+	return !jsNil(h.el) && JSBool(h.el.Get("isConnected"))
 }
 
 // AddClass adds the given CSS classes to the element.
@@ -474,6 +513,25 @@ func (h *Handle) AddDelegatedListener(event, selector string, fn func(view.Event
 	}
 }
 
+// editableEventTarget reports whether the event's own target is editable. The
+// real target is read from ev so document-level listeners, whose target
+// argument is the document, still see the focused field. isContentEditable is
+// the browser's effective value, so descendants of a contenteditable host count.
+func editableEventTarget(ev, fallback js.Value) bool {
+	t := safeGetJS(ev, "target")
+	if jsNil(t) {
+		t = fallback
+	}
+	if jsNil(t) {
+		return false
+	}
+	switch strings.ToUpper(JSString(safeGetJS(t, "tagName"))) {
+	case "INPUT", "TEXTAREA", "SELECT":
+		return true
+	}
+	return JSBool(safeGetJS(t, "isContentEditable"))
+}
+
 // SnapshotEventData captures browser DOM Event properties into view.EventData.
 func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 	evType := JSString(ev.Get("type"))
@@ -517,6 +575,7 @@ func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 	case strings.HasPrefix(evType, "key"):
 		d.Repeat = JSBool(ev.Get("repeat"))
 		d.IsComposing = JSBool(ev.Get("isComposing"))
+		d.TargetEditable = editableEventTarget(ev, target)
 
 	case evType == "input" || evType == "beforeinput" || strings.HasPrefix(evType, "composition"):
 		d.IsComposing = JSBool(ev.Get("isComposing"))
@@ -553,6 +612,14 @@ func SnapshotEventData(ev, target js.Value, stopped *bool) view.EventData {
 		}
 		d.ScrollTop = JSFloat(top)
 		d.ScrollLeft = JSFloat(left)
+
+	case evType == "toggle":
+		// <details> and <dialog> expose a boolean open property; reading it at
+		// dispatch time gives the final state even after rapid changes.
+		if open := target.Get("open"); open.Type() == js.TypeBoolean {
+			d.HasOpen = true
+			d.Open = open.Bool()
+		}
 
 	case strings.HasPrefix(evType, "transition"):
 		d.PropertyName = JSString(ev.Get("propertyName"))

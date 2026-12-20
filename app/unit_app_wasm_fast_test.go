@@ -24,7 +24,7 @@ func TestUnitWasmHTMLBufAndRangeAndBatch(t *testing.T) {
 	_ = ctx
 
 	t.Run("htmlBuf_grow_tags_and_pool", func(t *testing.T) {
-		b := getHTMLBuf()
+		b := rt.getHTMLBuf()
 		if got := b.unsafeString(); got != "" {
 			t.Fatalf("empty unsafeString got %q, want %q", got, "")
 		}
@@ -36,12 +36,12 @@ func TestUnitWasmHTMLBufAndRangeAndBatch(t *testing.T) {
 		if !strings.HasPrefix(s, "<div>") || !strings.HasSuffix(s, "</div>") || len(s) != 5000+11 {
 			t.Fatalf("htmlBuf output len=%d prefix=%q suffix=%q", len(s), s[:min(10, len(s))], s[max(0, len(s)-10):])
 		}
-		putHTMLBuf(b)
+		rt.putHTMLBuf(b)
 
 		// Oversized buffer (> 1 MiB) is discarded safely.
-		putHTMLBuf(nil)
+		rt.putHTMLBuf(nil)
 		big := &htmlBuf{buf: make([]byte, 0, (1<<20)+16)}
-		putHTMLBuf(big)
+		rt.putHTMLBuf(big)
 	})
 
 	t.Run("mountedRange_nil_and_removeAll", func(t *testing.T) {
@@ -889,18 +889,18 @@ func TestUnitWasmControlFlowAndLifecycle(t *testing.T) {
 			{strings.Repeat("z", 20) + `<&>"'` + strings.Repeat("y", 20), strings.Repeat("z", 20) + `&lt;&amp;&gt;"'` + strings.Repeat("y", 20), strings.Repeat("z", 20) + `&lt;&amp;&gt;&#34;&#39;` + strings.Repeat("y", 20)},
 			{"héllo\u2028\u2029", "héllo\u2028\u2029", "héllo\u2028\u2029"},
 		} {
-			bt := getHTMLBuf()
+			bt := rt.getHTMLBuf()
 			writeEscapedText(bt, tc.in)
 			if got := bt.unsafeString(); got != tc.wantText {
 				t.Errorf("writeEscapedText(%q) got %q, want %q", tc.in, got, tc.wantText)
 			}
-			putHTMLBuf(bt)
-			ba := getHTMLBuf()
+			rt.putHTMLBuf(bt)
+			ba := rt.getHTMLBuf()
 			writeEscapedAttr(ba, tc.in)
 			if got := ba.unsafeString(); got != tc.wantAttr {
 				t.Errorf("writeEscapedAttr(%q) got %q, want %q", tc.in, got, tc.wantAttr)
 			}
-			putHTMLBuf(ba)
+			rt.putHTMLBuf(ba)
 		}
 
 		svgEl := rt.js.newElementNS(svgNamespace, "path")

@@ -92,6 +92,42 @@ func TestBindFnNilAndPartialSafety(t *testing.T) {
 	}
 }
 
+func TestBindNumberValueEmptyClearsBoundValue(t *testing.T) {
+	t.Parallel()
+
+	intSig := rx.New(5)
+	intBinding := h.BindIntValue(intSig).(view.BindValueItem)
+	intBinding.Write("")
+	if got, want := intSig.Peek(), 0; got != want {
+		t.Errorf("empty integer input = got %d, want %d", got, want)
+	}
+	intBinding.Write("-")
+	if got, want := intSig.Peek(), 0; got != want {
+		t.Errorf("incomplete integer input = got %d, want %d", got, want)
+	}
+	if got, want := intBinding.Read(nil), ""; got != want {
+		t.Errorf("cleared integer box text = got %q, want %q", got, want)
+	}
+	intBinding.Write("7")
+	if got, want := intBinding.Read(nil), "7"; got != want {
+		t.Errorf("integer text after typing = got %q, want %q", got, want)
+	}
+
+	floatSig := rx.New(5.5)
+	floatBinding := h.BindFloatValue(floatSig).(view.BindValueItem)
+	floatBinding.Write("")
+	if got, want := floatSig.Peek(), float64(0); got != want {
+		t.Errorf("empty float input = got %v, want %v", got, want)
+	}
+	if got, want := floatBinding.Read(nil), ""; got != want {
+		t.Errorf("cleared float box text = got %q, want %q", got, want)
+	}
+	floatBinding.Write("-")
+	if got, want := floatSig.Peek(), float64(0); got != want {
+		t.Errorf("incomplete float input = got %v, want %v", got, want)
+	}
+}
+
 func TestBindValueFnAndBindCheckedFnWithKeyedList(t *testing.T) {
 	t.Parallel()
 
@@ -240,7 +276,7 @@ func TestBindIntValueSignalWritableAndFn(t *testing.T) {
 	// Incomplete, non-numeric, or overflowing inputs must be ignored without clobbering or panicking
 	qty.Set(99)
 	runsBeforeBad := runs
-	for _, bad := range []string{"", "   ", "-", "+", "abc", "12.5", "12px", "99999999999999999999999999999"} {
+	for _, bad := range []string{"-", "+", "abc", "12.5", "12px", "99999999999999999999999999999"} {
 		bi.Write(bad)
 		if qty.Peek() != 99 {
 			t.Fatalf("invalid int input %q clobbered signal to %d", bad, qty.Peek())
@@ -283,12 +319,15 @@ func TestBindIntValueSignalWritableAndFn(t *testing.T) {
 		t.Fatalf("BindIntValueFn initial mismatch")
 	}
 	biFn.Write("")
+	if setCalls != 1 || count.Peek() != 0 {
+		t.Fatalf("BindIntValueFn empty input = calls %d, value %d; want 1, 0", setCalls, count.Peek())
+	}
 	biFn.Write("-")
-	if setCalls != 0 || count.Peek() != 5 {
+	if setCalls != 1 || count.Peek() != 0 {
 		t.Fatalf("BindIntValueFn invoked setter on invalid input: calls=%d val=%d", setCalls, count.Peek())
 	}
 	biFn.Write("  -3  ")
-	if setCalls != 1 || count.Peek() != -3 || biFn.Peek() != "-3" {
+	if setCalls != 2 || count.Peek() != -3 || biFn.Peek() != "-3" {
 		t.Fatalf("BindIntValueFn valid write failed: calls=%d val=%d", setCalls, count.Peek())
 	}
 }
@@ -365,7 +404,7 @@ func TestBindFloatValueSignalWritableAndFn(t *testing.T) {
 	price.Set(42.5)
 	runsBeforeBad := runs
 	for _, bad := range []string{
-		"", "   ", "-", "+", ".", "-.", "abc", "12.3.4",
+		"-", "+", ".", "-.", "abc", "12.3.4",
 		"NaN", "nan", "-NaN", "+NaN",
 		"Inf", "+Inf", "-Inf", "inf", "Infinity", "-Infinity", "+Infinity",
 		"1e999", "-1e999",
@@ -416,11 +455,11 @@ func TestBindFloatValueSignalWritableAndFn(t *testing.T) {
 	for _, bad := range []string{"", "-", ".", "NaN", "Inf", "-Infinity"} {
 		bfFn.Write(bad)
 	}
-	if setCalls != 0 || temp.Peek() != 22.5 {
+	if setCalls != 1 || temp.Peek() != 0 {
 		t.Fatalf("BindFloatValueFn called setter on invalid input: calls=%d val=%v", setCalls, temp.Peek())
 	}
 	bfFn.Write("  -4.5  ")
-	if setCalls != 1 || temp.Peek() != -4.5 || bfFn.Peek() != "-4.5" {
+	if setCalls != 2 || temp.Peek() != -4.5 || bfFn.Peek() != "-4.5" {
 		t.Fatalf("BindFloatValueFn valid write failed: calls=%d val=%v", setCalls, temp.Peek())
 	}
 }

@@ -230,8 +230,12 @@ func newDerivedListCore[K comparable, T any, S any](
 		myGen := rebuildGen.Add(1)
 		st, activeCmp := snapshotState()
 
-		srcRows, snapVer, hasSnap, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder := scratch.take()
-		srcRows, snapVer = source.snapshotRows(srcRows, snapVer, hasSnap)
+		// srcRows is a private copy taken under the source locks. Everything below
+		// (filter, sort, setAllFromIndexed) reads the copy with no source lock held, so
+		// user callbacks never run under a lock and a concurrent recycle of a source
+		// row cannot race with these reads.
+		srcRows, snapVer, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder := scratch.take()
+		srcRows, snapVer = source.snapshotRows(srcRows)
 		n := len(srcRows)
 
 		idxScratch = idxScratch[:0]
@@ -244,11 +248,9 @@ func newDerivedListCore[K comparable, T any, S any](
 				idxScratch = idxScratch[:n]
 			}
 			if activeCmp != nil && n > 1 {
-				source.withValsFrozen(func() {
-					if canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
-						copy(idxScratch, fullOrder)
-						return
-					}
+				if canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
+					copy(idxScratch, fullOrder)
+				} else {
 					for i := range idxScratch {
 						idxScratch[i] = i
 					}
@@ -261,7 +263,7 @@ func newDerivedListCore[K comparable, T any, S any](
 					copy(fullOrder, idxScratch)
 					fullSnapVer = snapVer
 					hasFullOrder = true
-				})
+				}
 			} else {
 				for i := range idxScratch {
 					idxScratch[i] = i
@@ -271,43 +273,41 @@ func newDerivedListCore[K comparable, T any, S any](
 			if cap(idxScratch) < n && n > 0 {
 				idxScratch = make([]int, 0, n)
 			}
-			source.withValsFrozen(func() {
-				if opts.plainFilter != nil {
-					pf := opts.plainFilter
-					for i, r := range srcRows {
-						if pf(r.val.val) {
-							idxScratch = append(idxScratch, i)
-						}
+			if opts.plainFilter != nil {
+				pf := opts.plainFilter
+				for i, r := range srcRows {
+					if pf(r.val) {
+						idxScratch = append(idxScratch, i)
 					}
+				}
+			} else {
+				for i, r := range srcRows {
+					if opts.filter(r.val, st) {
+						idxScratch = append(idxScratch, i)
+					}
+				}
+			}
+			if activeCmp != nil && len(idxScratch) > 1 {
+				if len(idxScratch) == n && canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
+					copy(idxScratch, fullOrder)
 				} else {
-					for i, r := range srcRows {
-						if opts.filter(r.val.val, st) {
-							idxScratch = append(idxScratch, i)
+					auxScratch = sortIndicesStable(srcRows, idxScratch, auxScratch, activeCmp)
+					if len(idxScratch) == n {
+						if cap(fullOrder) < n {
+							fullOrder = make([]int, n)
+						} else {
+							fullOrder = fullOrder[:n]
 						}
+						copy(fullOrder, idxScratch)
+						fullSnapVer = snapVer
+						hasFullOrder = true
 					}
 				}
-				if activeCmp != nil && len(idxScratch) > 1 {
-					if len(idxScratch) == n && canReuseFullOrder && isStableSortedOrder(srcRows, fullOrder, activeCmp) {
-						copy(idxScratch, fullOrder)
-					} else {
-						auxScratch = sortIndicesStable(srcRows, idxScratch, auxScratch, activeCmp)
-						if len(idxScratch) == n {
-							if cap(fullOrder) < n {
-								fullOrder = make([]int, n)
-							} else {
-								fullOrder = fullOrder[:n]
-							}
-							copy(fullOrder, idxScratch)
-							fullSnapVer = snapVer
-							hasFullOrder = true
-						}
-					}
-				}
-			})
+			}
 		}
 
 		if (checkDisposed && isDisposed()) || rebuildGen.Load() != myGen {
-			scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
+			scratch.put(srcRows, snapVer, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
 			return
 		}
 
@@ -315,8 +315,8 @@ func newDerivedListCore[K comparable, T any, S any](
 		valuesUnchanged := hasBuilt.Load() && contentVer == lastBuiltVer.Load()
 		lastBuiltVer.Store(contentVer)
 		hasBuilt.Store(true)
-		derived.setAllFromIndexed(source, srcRows, idxScratch, valuesUnchanged)
-		scratch.put(srcRows, snapVer, true, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
+		derived.setAllFromIndexed(srcRows, idxScratch, valuesUnchanged)
+		scratch.put(srcRows, snapVer, idxScratch, auxScratch, fullOrder, fullSnapVer, hasFullOrder, checkDisposed && isDisposed())
 
 		if opts.onRebuild != nil {
 			opts.onRebuild(RebuildStats{

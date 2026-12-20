@@ -1093,7 +1093,7 @@ func (r *ssrRenderer) renderElement(ctx context.Context, b *strings.Builder, el 
 			} else if isSVGAnimFastAttr(it.Name) {
 				val = sanitizeFastSVGAnimValue(it.Name, val)
 			}
-			appendAttr(it.Name, val, false, val != "")
+			appendAttr(it.Name, val, false, it.KeepEmpty || val != "")
 
 		case view.DynamicBoolAttr:
 			isDynamic = true
@@ -1660,6 +1660,7 @@ func (a *App) buildDocumentSlots(
 		bootItems = append(bootItems, h.Script(attrs...))
 	}
 
+	attrs := documentAttrsOf(hc)
 	return DocumentSlots{
 		Lang:        locale,
 		Dir:         dir,
@@ -1669,7 +1670,19 @@ func (a *App) buildDocumentSlots(
 		Body:        documentBody(documentMountNode(shellHTML), a.portalSlotNodes()),
 		BootScripts: h.Fragment(bootItems...),
 		Nonce:       nonce,
+		HTMLAttrs:   attrText(attrs.htmlAttrs()),
+		BodyAttrs:   attrText(attrs.bodyAttrs()),
+		attrs:       attrs,
 	}
+}
+
+// attrsOf returns the collected html (html true) or body attributes, or nil
+// when no Collector ran.
+func documentAttrsOf(hc *head.Collector) *documentAttrs {
+	if hc == nil {
+		return nil
+	}
+	return &documentAttrs{html: hc.HTMLAttrs(), body: hc.BodyAttrs()}
 }
 
 // documentBody appends the portal targets after the app root, or returns the

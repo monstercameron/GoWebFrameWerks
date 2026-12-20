@@ -1,0 +1,342 @@
+package tools
+
+import (
+	"fmt"
+	"go/ast"
+	"go/build"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// updateTypeCheckRule is the rule code for diagnostics about the type checking
+// that fw update runs around its rewrites.
+const updateTypeCheckRule = "FW-UPDATE-TYPECHECK"
+
+// updateSource is one .go file of a project as fw update reads it.
+type updateSource struct {
+	abs, rel string
+	dir      string
+	src      []byte
+	skip     bool      // gated by a build tag that fw update never rewrites; still type-checked
+	f        *ast.File // parsed from src; nil when parsing failed for a skipped file
+
+	edits    []UpdateEdit
+	hints    []UpdateHint
+	out      []byte // rewritten source, when changed
+	changed  bool
+	reverted bool // the rewrite introduced a compile error and was dropped
+}
+
+// updateTypes is the type information for one fw update run. Expressions the
+// type checker could not resolve have no entry in info; the codemods then fall
+// back to name matching and record the file in untyped.
+type updateTypes struct {
+	info    *types.Info
+	tags    map[string]bool
+	untyped map[string]bool
+}
+
+// hasTag reports whether the project builds with the build tag t.
+func (ut *updateTypes) hasTag(t string) bool {
+	return ut != nil && ut.tags[t]
+}
+
+func (ut *updateTypes) markUntyped(rel string) {
+	if ut != nil && ut.untyped != nil {
+		ut.untyped[rel] = true
+	}
+}
+
+// updateCheck is the outcome of type-checking a set of sources.
+type updateCheck struct {
+	info   *types.Info
+	errors map[string]map[string]int // rel file -> error message -> count
+}
+
+// readUpdateSources reads every .go file under root that fw update considers.
+func readUpdateSources(root string) ([]*updateSource, error) {
+	var out []*updateSource
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "vendor", "node_modules", "dist", "site-dist":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		src, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return fmt.Errorf("read %q: %w", path, readErr)
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			rel = path
+		}
+		out = append(out, &updateSource{
+			abs:  path,
+			rel:  filepath.ToSlash(rel),
+			dir:  filepath.Dir(path),
+			src:  src,
+			skip: shouldSkipBuildTagSource(src),
+		})
+		return nil
+	})
+	return out, err
+}
+
+// parseUpdateSource parses s.src into s.f. Skipped files are parsed on a
+// best-effort basis because they may still declare symbols other files use.
+func parseUpdateSource(fset *token.FileSet, s *updateSource, src []byte) error {
+	f, err := parser.ParseFile(fset, s.abs, src, parser.ParseComments)
+	if err != nil {
+		if s.skip {
+			s.f = nil
+			return nil
+		}
+		return fmt.Errorf("parse %q: %w", s.abs, err)
+	}
+	s.f = f
+	return nil
+}
+
+// checkUpdateSources type-checks the parsed sources package by package, using
+// the build tags of the project. Type errors are collected, not returned: a
+// project being migrated usually does not compile yet.
+func checkUpdateSources(fset *token.FileSet, srcs []*updateSource, tags []string) updateCheck {
+	out := updateCheck{
+		info: &types.Info{
+			Types:      make(map[ast.Expr]types.TypeAndValue),
+			Uses:       make(map[*ast.Ident]types.Object),
+			Selections: make(map[*ast.SelectorExpr]*types.Selection),
+		},
+		errors: make(map[string]map[string]int),
+	}
+	rels := make(map[string]string, len(srcs))
+	byDir := make(map[string][]*updateSource)
+	for _, s := range srcs {
+		rels[s.abs] = s.rel
+		if s.f != nil {
+			byDir[s.dir] = append(byDir[s.dir], s)
+		}
+	}
+	ctx := build.Default
+	ctx.BuildTags = tags
+	imp := &updateImporter{
+		ctx:  ctx,
+		fset: fset,
+		std:  importer.ForCompiler(fset, "gc", nil),
+		pkgs: make(map[string]*types.Package),
+		busy: make(map[string]bool),
+	}
+
+	dirs := make([]string, 0, len(byDir))
+	for dir := range byDir {
+		dirs = append(dirs, dir)
+	}
+	sort.Strings(dirs)
+	for _, dir := range dirs {
+		groups := make(map[string][]*updateSource)
+		for _, s := range byDir[dir] {
+			ok, err := ctx.MatchFile(dir, filepath.Base(s.abs))
+			if err != nil || !ok {
+				continue
+			}
+			groups[s.f.Name.Name] = append(groups[s.f.Name.Name], s)
+		}
+		names := make([]string, 0, len(groups))
+		for name := range groups {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			files := make([]*ast.File, 0, len(groups[name]))
+			for _, s := range groups[name] {
+				files = append(files, s.f)
+			}
+			conf := types.Config{
+				Importer:    imp,
+				FakeImportC: true,
+				Error: func(err error) {
+					te, ok := err.(types.Error)
+					if !ok {
+						return
+					}
+					file := rels[fset.Position(te.Pos).Filename]
+					if file == "" {
+						return
+					}
+					if out.errors[file] == nil {
+						out.errors[file] = make(map[string]int)
+					}
+					out.errors[file][te.Msg]++
+				},
+			}
+			path := "fwupdate/" + filepath.ToSlash(dir) + "#" + name
+			_, _ = conf.Check(path, fset, files, out.info)
+		}
+	}
+	return out
+}
+
+// updateImporter resolves imports for fw update. The standard library comes
+// from compiler export data; every other package is type-checked from source
+// with the project's build tags, so framework packages match the project's
+// build (for example -tags fwexp).
+type updateImporter struct {
+	ctx  build.Context
+	fset *token.FileSet
+	std  types.Importer
+	pkgs map[string]*types.Package
+	busy map[string]bool
+}
+
+// Import implements types.Importer.
+func (im *updateImporter) Import(path string) (*types.Package, error) {
+	return im.ImportFrom(path, "", 0)
+}
+
+// ImportFrom implements types.ImporterFrom.
+func (im *updateImporter) ImportFrom(path, srcDir string, _ types.ImportMode) (*types.Package, error) {
+	if path == "unsafe" {
+		return types.Unsafe, nil
+	}
+	if p := im.pkgs[path]; p != nil {
+		return p, nil
+	}
+	if im.busy[path] {
+		return nil, fmt.Errorf("import cycle through %q", path)
+	}
+	// go/build runs `go list` in ctx.Dir, not in srcDir, so the importing
+	// package's directory must be set on the context for module lookups.
+	ctx := im.ctx
+	if srcDir != "" {
+		ctx.Dir = srcDir
+	}
+	bp, err := ctx.Import(path, srcDir, 0)
+	if err != nil {
+		return nil, err
+	}
+	if bp.Goroot {
+		p, err := im.std.Import(path)
+		if err != nil {
+			return nil, err
+		}
+		im.pkgs[path] = p
+		return p, nil
+	}
+	im.busy[path] = true
+	defer delete(im.busy, path)
+	files := make([]*ast.File, 0, len(bp.GoFiles))
+	for _, name := range bp.GoFiles {
+		f, err := parser.ParseFile(im.fset, filepath.Join(bp.Dir, name), nil, parser.SkipObjectResolution)
+		if err != nil {
+			continue
+		}
+		files = append(files, f)
+	}
+	conf := types.Config{Importer: im, FakeImportC: true, Error: func(error) {}}
+	p, _ := conf.Check(path, im.fset, files, nil)
+	im.pkgs[path] = p
+	return p, nil
+}
+
+// selectorRecv reports the declaring package and the type name of what sel
+// selects from, as the type checker resolved them. known is false when the
+// receiver has no usable type; the caller then matches by name instead.
+func (w *v16Walker) selectorRecv(sel *ast.SelectorExpr) (pkgPath, typeName string, known bool) {
+	if w.ut == nil || w.ut.info == nil {
+		return "", "", false
+	}
+	info := w.ut.info
+	if s := info.Selections[sel]; s != nil && s.Obj() != nil {
+		if pkg := s.Obj().Pkg(); pkg != nil {
+			pkgPath = pkg.Path()
+		}
+		if n := namedType(s.Recv()); n != nil {
+			typeName = n.Obj().Name()
+		}
+		return pkgPath, typeName, true
+	}
+	t := info.TypeOf(sel.X)
+	if t == nil || t == types.Typ[types.Invalid] {
+		return "", "", false
+	}
+	n := namedType(t)
+	if n == nil {
+		return "", "", true
+	}
+	if pkg := n.Obj().Pkg(); pkg != nil {
+		pkgPath = pkg.Path()
+	}
+	return pkgPath, n.Obj().Name(), true
+}
+
+// namedType returns the named type of t, looking through one pointer.
+func namedType(t types.Type) *types.Named {
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, _ := t.(*types.Named)
+	return n
+}
+
+// frameworkCall reports whether the method selected by sel is declared by one
+// of pkgs. Without type information it matches the file's imports instead and
+// marks the file as untyped.
+func (w *v16Walker) frameworkCall(sel *ast.SelectorExpr, pkgs []string) bool {
+	pkg, _, known := w.selectorRecv(sel)
+	if known {
+		return slices.Contains(pkgs, pkg)
+	}
+	w.ut.markUntyped(w.relFile)
+	return w.importsAny(pkgs)
+}
+
+// hasGetter reports whether the type of e has a Get method. known is false
+// when e has no usable type; callers keep the name-based rewrite then.
+func (w *v16Walker) hasGetter(e ast.Expr) (has, known bool) {
+	if w.ut == nil || w.ut.info == nil {
+		w.ut.markUntyped(w.relFile)
+		return false, false
+	}
+	t := w.ut.info.TypeOf(e)
+	if t == nil || t == types.Typ[types.Invalid] {
+		w.ut.markUntyped(w.relFile)
+		return false, false
+	}
+	obj, _, _ := types.LookupFieldOrMethod(t, true, nil, "Get")
+	_, isFunc := obj.(*types.Func)
+	return isFunc, true
+}
+
+// fwexpMap renames Signal.Map and Memo.Map to View when the project builds with
+// the fwexp tag: rx/exp_go127_fwexp.go provides the generic View methods in
+// their place. Only receivers whose type is rx.Signal or rx.Memo match.
+func (w *v16Walker) fwexpMap(x *ast.CallExpr, fun ast.Expr) bool {
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Map" || len(x.Args) != 1 || x.Ellipsis.IsValid() || !w.ut.hasTag("fwexp") {
+		return false
+	}
+	pkg, typeName, known := w.selectorRecv(sel)
+	if !known || pkg != fwRxPkgPath || (typeName != "Signal" && typeName != "Memo") {
+		return false
+	}
+	before := formatASTExpr(w.fset, x)
+	sel.Sel.Name = "View"
+	w.addEdit(x.Pos(), before, formatASTExpr(w.fset, x))
+	return true
+}

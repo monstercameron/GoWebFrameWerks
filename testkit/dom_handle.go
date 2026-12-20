@@ -79,7 +79,47 @@ func (h *headlessHandle) IsConnected() bool {
 
 func (h *headlessHandle) RawJS() (any, bool) { return nil, false }
 
-var _ view.DOMQueryHandle = (*headlessHandle)(nil)
+// SetPointerCapture records pointerID as captured by a connected element. Like
+// the browser, a detached element cannot take capture.
+func (h *headlessHandle) SetPointerCapture(pointerID int) bool {
+	if !h.IsConnected() {
+		return false
+	}
+	h.dom.mu.Lock()
+	defer h.dom.mu.Unlock()
+	if h.dom.captures == nil {
+		h.dom.captures = make(map[int]*domNode)
+	}
+	h.dom.captures[pointerID] = h.el
+	return true
+}
+
+// ReleasePointerCapture drops capture for pointerID if this element holds it.
+func (h *headlessHandle) ReleasePointerCapture(pointerID int) {
+	if h == nil || h.dom == nil || h.el == nil {
+		return
+	}
+	h.dom.mu.Lock()
+	defer h.dom.mu.Unlock()
+	if h.dom.captures[pointerID] == h.el {
+		delete(h.dom.captures, pointerID)
+	}
+}
+
+// HasPointerCapture reports whether this connected element holds capture for pointerID.
+func (h *headlessHandle) HasPointerCapture(pointerID int) bool {
+	if !h.IsConnected() {
+		return false
+	}
+	h.dom.mu.RLock()
+	defer h.dom.mu.RUnlock()
+	return h.dom.captures[pointerID] == h.el
+}
+
+var (
+	_ view.DOMQueryHandle       = (*headlessHandle)(nil)
+	_ view.PointerCaptureHandle = (*headlessHandle)(nil)
+)
 
 func nodeHandle(d *TestDOM, n *domNode) view.ElementHandle {
 	if n == nil {
@@ -184,6 +224,7 @@ func (h *headlessHandle) SetAttr(name, value string) {
 		if name == "value" {
 			h.el.value = value
 			h.el.hasValue = true
+			h.el.selSet = false
 		}
 	}
 	h.dom.mu.Unlock()

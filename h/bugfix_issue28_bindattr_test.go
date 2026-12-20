@@ -37,3 +37,17 @@ func TestBugfixIssue28BindAttrEmptyValueContract(t *testing.T) {
 		})
 	}
 }
+
+func TestBindEmptyAttrKeepsEmptyAttribute(t *testing.T) {
+	item := h.BindEmptyAttr("alt", func(*rx.Track) string { return "" })
+	dyn, ok := item.(view.DynamicAttr)
+	if !ok {
+		t.Fatalf("got %T, want view.DynamicAttr", item)
+	}
+	if got := dyn.Eval(rx.Untracked()); got != "" {
+		t.Fatalf("got %q, want empty string", got)
+	}
+	if !dyn.KeepEmpty {
+		t.Fatal("got KeepEmpty false, want true")
+	}
+}

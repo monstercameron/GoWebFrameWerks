@@ -58,7 +58,7 @@ func TestNavigationSlowLoaderCancelledByNewerNav(t *testing.T) {
 
 	var mu sync.Mutex
 	var commits []string
-	rc := mux.Bind(env.Ctx(), "/", func(res *router.MatchResult, _ h.Node) {
+	rc := mux.Bind(bindScope(t, env.Ctx()), "/", func(res *router.MatchResult, _ h.Node) {
 		mu.Lock()
 		commits = append(commits, res.Location.Path)
 		mu.Unlock()
@@ -140,7 +140,7 @@ func TestNavigationTypedParamsAndQueryRevalidation(t *testing.T) {
 	), router.RevalidateOnQuery("filter"))
 
 	var committed int
-	rc := mux.Bind(env.Ctx(), "/items/10", func(_ *router.MatchResult, _ h.Node) {
+	rc := mux.Bind(bindScope(t, env.Ctx()), "/items/10", func(_ *router.MatchResult, _ h.Node) {
 		committed++
 	})
 
@@ -227,7 +227,7 @@ func TestNavigationLoaderErrorRecoversOnNextRoute(t *testing.T) {
 	)
 
 	var lastNode h.Node
-	rc := mux.Bind(env.Ctx(), "/home", func(_ *router.MatchResult, node h.Node) {
+	rc := mux.Bind(bindScope(t, env.Ctx()), "/home", func(_ *router.MatchResult, node h.Node) {
 		lastNode = node
 	})
 
@@ -273,7 +273,7 @@ func TestNavigationLeaveGuardsBlockAndRevertHistory(t *testing.T) {
 		return h.Div(h.T("other"))
 	})
 
-	rc := mux.Bind(env.Ctx(), "/", nil)
+	rc := mux.Bind(bindScope(t, env.Ctx()), "/", nil)
 	rc.Navigate("/editor")
 	if got := rc.Path(rx.Untracked()); got != "/editor" {
 		t.Fatalf("initial path: got %q, want %q", got, "/editor")

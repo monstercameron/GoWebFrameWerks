@@ -35,6 +35,9 @@ type domNode struct {
 	cssVars  map[string]string
 	value    string
 	hasValue bool
+	selStart int  // UTF-16 selection start; valid when selSet
+	selEnd   int  // UTF-16 selection end; valid when selSet
+	selSet   bool // false means a collapsed caret at the end of value
 	checked  bool
 	events   map[string][]view.EventHandler
 	bindVal  *view.BindValueItem
@@ -61,6 +64,7 @@ type TestDOM struct {
 	mu                 sync.RWMutex
 	root               *domNode
 	focused            *domNode
+	captures           map[int]*domNode // pointerID -> element holding pointer capture
 	title              string
 	titleTmpl          string
 	meta               map[string]string

@@ -439,3 +439,16 @@ func newTestEnv(t *testing.T, opts ...testkit.Option) *testkit.Env {
 	})
 	return env
 }
+
+// bindScope returns a context whose rx.Owner stands in for the mount owner of an
+// application: router state bound to it (page owners, the keep-alive cache, modal
+// state) lives exactly as long as the scope, as it does under app.Mount. The scope
+// is disposed when the test ends, before newTestEnv's leak check, so that check
+// stays strict: anything still attached to the Env's root owner after that point
+// was created outside the scope and never disposed.
+func bindScope(t *testing.T, parent context.Context) context.Context {
+	t.Helper()
+	ctx, owner := rx.NewRootContext(parent)
+	t.Cleanup(owner.Dispose)
+	return ctx
+}

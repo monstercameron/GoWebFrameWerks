@@ -55,6 +55,13 @@ func platformPositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts P
 	popupRect, _ := readDOMRect(popup)
 	initial := ComputeOverlayPosition(anchorRect, popupRect, readViewportRect(win), opts)
 	ov := newPositionedOverlay(anchor, popup, opts, initial)
+	// A popup that has no layout yet reports a zero rect; converting against it
+	// would invent a containing-block offset, so conversion is skipped for it.
+	if popupRect.Width > 0 || popupRect.Height > 0 {
+		initial = toContainingBlockCoords(initial, popupRect, 0, 0)
+		ov.x.Set(initial.X)
+		ov.y.Set(initial.Y)
+	}
 
 	update := func() {
 		aRect, aOK := readDOMRect(anchor)
@@ -64,6 +71,10 @@ func platformPositionOverlay(ctx context.Context, anchor, popup *h.ElRef, opts P
 		pRect, _ := readDOMRect(popup)
 		vp := readViewportRect(win)
 		pos := ComputeOverlayPosition(aRect, pRect, vp, opts)
+		if pRect.Width > 0 || pRect.Height > 0 {
+			// Measured while translated by the values currently applied.
+			pos = toContainingBlockCoords(pos, pRect, ov.x.Peek(), ov.y.Peek())
+		}
 		if ov.x.Peek() != pos.X {
 			ov.x.Set(pos.X)
 		}

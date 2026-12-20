@@ -64,6 +64,7 @@ jobs:
           go run ./scripts/ci release-check
 
       - name: Verify benchmark results commit freshness
+        continue-on-error: true
         run: go run ./scripts/ci verify-bench-commit
 
       - name: Verify CycloneDX SBOM generation

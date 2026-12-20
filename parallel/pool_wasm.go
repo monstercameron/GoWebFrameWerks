@@ -155,6 +155,7 @@ type wasmWorker struct {
 	mu         sync.Mutex
 	jsWorker   js.Value
 	ready      bool
+	everReady  bool
 	restarting bool
 	readyCh    chan struct{}
 	readyErr   error
@@ -522,9 +523,17 @@ func (w *wasmWorker) handleMessage(data js.Value) {
 		w.mu.Lock()
 		if readyVal.Bool() {
 			w.ready = true
+			w.everReady = true
 			w.restarting = false
 			w.restarts = 0
 		} else {
+			if !w.everReady {
+				// The worker's own init failed before it ever became ready: a
+				// spawn failure, handled like onerror before ready.
+				w.mu.Unlock()
+				w.spawnFailed()
+				return
+			}
 			w.restarting = false
 			codeStr := data.Get("code").String()
 			w.readyErr = errcode.New(errcode.ParallelNoPool, codeStr, ErrWorkerDied)
@@ -591,7 +600,18 @@ func workerRestartBackoff(restarts int) time.Duration {
 	return backoff
 }
 
+// handleCrash is the Worker onerror handler. A worker that never reported ready
+// (everReady is false) is a spawn failure and falls back; one that died after
+// ready is replaced with backoff and its in-flight task fails with
+// FW-PARALLEL-WORKER-DIED.
 func (w *wasmWorker) handleCrash() {
+	w.mu.Lock()
+	neverReady := !w.everReady
+	w.mu.Unlock()
+	if neverReady {
+		w.spawnFailed()
+		return
+	}
 	scheduled, exhausted, backoff := w.terminatePendingAndRelease(ErrWorkerDied, true)
 	if exhausted {
 		w.pool.removeWorker(w)
@@ -601,6 +621,19 @@ func (w *wasmWorker) handleCrash() {
 		return
 	}
 	w.scheduleRestart(backoff)
+}
+
+// spawnFailed retires a worker that never reached ready. Its queued waiters
+// receive errFallbackToMain, so each caller re-runs its own task on the
+// main thread exactly once. The pool drops to fallback mode only when its last
+// worker is gone (removeWorker), which emits FW-PARALLEL-FALLBACK once. Safe to
+// call repeatedly: a second onerror for the same worker finds nothing to do.
+func (w *wasmWorker) spawnFailed() {
+	w.mu.Lock()
+	w.readyErr = errFallbackToMain
+	w.mu.Unlock()
+	w.terminatePendingAndRelease(errFallbackToMain, false)
+	w.pool.removeWorker(w)
 }
 
 func (w *wasmWorker) scheduleRestart(backoff time.Duration) {
@@ -922,6 +955,17 @@ func (p *Pool) execTask(ctx context.Context, name string, r taskRunner, in any) 
 
 	select {
 	case res := <-pend.done:
+		if errors.Is(res.err, errFallbackToMain) {
+			// The worker failed before it could run this task; run it here once.
+			if devhook.Enabled {
+				devMode = "fallback"
+			}
+			rtIn, rtOut, rerr := p.resolveRoundTrip(r.supportsWire())
+			if rerr != nil {
+				return nil, rerr
+			}
+			return runFallbackTaskRT(ctx, p.quit, r, in, rtIn, rtOut)
+		}
 		if res.err != nil {
 			return nil, res.err
 		}
@@ -1064,6 +1108,10 @@ func (p *Pool) execStream(ctx context.Context, name string, r streamRunner, in a
 
 		select {
 		case err := <-endCh:
+			if errors.Is(err, errFallbackToMain) {
+				p.execStreamFallback(ctx, r, in, onMsg, onErr)
+				return
+			}
 			if err != nil {
 				onErr(err)
 			}

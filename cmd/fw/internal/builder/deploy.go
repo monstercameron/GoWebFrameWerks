@@ -137,6 +137,14 @@ func deployFly(ctx context.Context, opts DeployOptions, res DeployResult) (Deplo
 	return res, nil
 }
 
+// resolvePublicDir anchors a relative app.publicDir at the project directory.
+func resolvePublicDir(projectDir, publicDir string) string {
+	if publicDir == "" || filepath.IsAbs(publicDir) || projectDir == "" {
+		return publicDir
+	}
+	return filepath.Join(projectDir, publicDir)
+}
+
 func deployCloudflare(ctx context.Context, opts DeployOptions, res DeployResult) (DeployResult, error) {
 	distDir := resolveDeployDistDir(opts)
 	outDir := opts.OutDir
@@ -147,6 +155,7 @@ func deployCloudflare(ctx context.Context, opts DeployOptions, res DeployResult)
 
 	expRes, err := Export(ExportOptions{
 		DistDir:          distDir,
+		PublicDir:        resolvePublicDir(opts.ProjectDir, opts.Config.App.PublicDir),
 		OutDir:           outDir,
 		Target:           "cloudflare",
 		Config:           opts.Config,
@@ -195,6 +204,7 @@ func deployGitHubPages(ctx context.Context, opts DeployOptions, res DeployResult
 
 	expRes, err := Export(ExportOptions{
 		DistDir:          distDir,
+		PublicDir:        resolvePublicDir(opts.ProjectDir, opts.Config.App.PublicDir),
 		OutDir:           outDir,
 		Target:           "github-pages",
 		Config:           opts.Config,

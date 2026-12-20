@@ -284,6 +284,9 @@ func (l *KeyedList[K, T]) SetAt(idx int, item T) bool {
 	}
 	r := l.rows[idx]
 	sameKey := r.key == newKey
+	// The generation is captured under l.mu so the write below can reject a row that
+	// was removed (and possibly pooled for another key) after l.mu is released.
+	gen := r.generation.Load()
 	l.mu.RUnlock()
 
 	if sameKey {
@@ -291,7 +294,9 @@ func (l *KeyedList[K, T]) SetAt(idx int, item T) bool {
 		if l.eq(old, item) {
 			return true
 		}
-		l.setRowVal(r, item)
+		if !l.setRowValIfGen(r, gen, item) {
+			return false
+		}
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: newKey})
 		l.bumpContent()
 		return true
@@ -304,12 +309,15 @@ func (l *KeyedList[K, T]) SetAt(idx int, item T) bool {
 	}
 	r = l.rows[idx]
 	if r.key == newKey {
+		gen = r.generation.Load()
 		l.mu.Unlock()
 		old := r.val.Peek()
 		if l.eq(old, item) {
 			return true
 		}
-		l.setRowVal(r, item)
+		if !l.setRowValIfGen(r, gen, item) {
+			return false
+		}
 		l.emitDerived(keyedListEvent[K]{op: keyedListOpUpdate, key: newKey})
 		l.bumpContent()
 		return true

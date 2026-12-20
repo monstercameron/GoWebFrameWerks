@@ -7,7 +7,7 @@ import "fmt"
 // storage.LocalSignal, a11y.NewDialog, css/tw, and testkit tests.
 func localFirstTemplateFiles(modName string) map[string]string {
 	return map[string]string{
-		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, FrameworkModuleVersion),
+		"go.mod": fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, PinnedFrameworkVersion()),
 		"assets.go": `package assets
 
 import (

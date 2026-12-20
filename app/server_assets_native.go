@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -205,4 +206,79 @@ func assetContentType(name string, data []byte) string {
 		return ct
 	}
 	return http.DetectContentType(data)
+}
+
+// isPublicFileExcluded reports whether a public-directory path must never be
+// served: hidden files and directories, and debug or symbol artifacts. The
+// export (fw export) applies the same rule, so both delivery paths agree.
+func isPublicFileExcluded(rel string) bool {
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	lower := strings.ToLower(rel)
+	return strings.HasSuffix(lower, ".map") ||
+		strings.HasSuffix(lower, ".sym") ||
+		strings.HasSuffix(lower, ".sym.json") ||
+		strings.HasSuffix(lower, ".debug.wasm")
+}
+
+// servePublicFile serves a GET or HEAD request for an application public file
+// at its URL path, preserving relative paths so CSS url() references resolve.
+// It reports false, without writing, when the request is not a public file, so
+// the caller falls through to the application. The root document and the
+// reserved /_fw/ namespace are never public. Public files revalidate on every
+// request because they are not content-hashed.
+func servePublicFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, p string, coiEnabled bool, coepMode COEPMode) bool {
+	if fsys == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return false
+	}
+	if p == "/" || strings.HasPrefix(p, "/_fw/") {
+		return false
+	}
+	rel, ok := cleanAssetRelPath(strings.TrimPrefix(p, "/"))
+	if !ok || rel == "index.html" || isPublicFileExcluded(rel) {
+		return false
+	}
+	f, err := fsys.Open(rel)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return false
+	}
+
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		data, readErr := io.ReadAll(f)
+		if readErr != nil {
+			http.Error(w, "failed to read asset", http.StatusInternalServerError)
+			return true
+		}
+		rs = bytes.NewReader(data)
+	}
+	ct := assetContentTypeByExt(rel)
+	if ct == "" {
+		var sniff [512]byte
+		n, readErr := io.ReadFull(rs, sniff[:])
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			http.Error(w, "failed to read asset", http.StatusInternalServerError)
+			return true
+		}
+		ct = http.DetectContentType(sniff[:n])
+		if _, seekErr := rs.Seek(0, io.SeekStart); seekErr != nil {
+			http.Error(w, "failed to read asset", http.StatusInternalServerError)
+			return true
+		}
+	}
+
+	applyAssetIsolationHeaders(w.Header(), coiEnabled, coepMode)
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, rel, info.ModTime(), rs)
+	return true
 }

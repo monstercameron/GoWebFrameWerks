@@ -127,37 +127,31 @@ func (b *htmlBuf) unsafeString() string {
 	return unsafe.String(unsafe.SliceData(b.buf), len(b.buf))
 }
 
-var (
-	htmlBufMu   sync.Mutex
-	htmlBufFree [4]*htmlBuf
-	htmlBufN    int
-)
-
-func getHTMLBuf() *htmlBuf {
-	htmlBufMu.Lock()
-	if htmlBufN > 0 {
-		htmlBufN--
-		b := htmlBufFree[htmlBufN]
-		htmlBufFree[htmlBufN] = nil
-		htmlBufMu.Unlock()
+func (rt *wasmRuntime) getHTMLBuf() *htmlBuf {
+	rt.htmlBufMu.Lock()
+	if rt.htmlBufN > 0 {
+		rt.htmlBufN--
+		b := rt.htmlBufFree[rt.htmlBufN]
+		rt.htmlBufFree[rt.htmlBufN] = nil
+		rt.htmlBufMu.Unlock()
 		b.buf = b.buf[:0]
 		return b
 	}
-	htmlBufMu.Unlock()
+	rt.htmlBufMu.Unlock()
 	return &htmlBuf{buf: make([]byte, 0, 4096)}
 }
 
-func putHTMLBuf(b *htmlBuf) {
+func (rt *wasmRuntime) putHTMLBuf(b *htmlBuf) {
 	if b == nil || cap(b.buf) > 1<<20 {
 		return
 	}
 	b.buf = b.buf[:0]
-	htmlBufMu.Lock()
-	if htmlBufN < len(htmlBufFree) {
-		htmlBufFree[htmlBufN] = b
-		htmlBufN++
+	rt.htmlBufMu.Lock()
+	if rt.htmlBufN < len(rt.htmlBufFree) {
+		rt.htmlBufFree[rt.htmlBufN] = b
+		rt.htmlBufN++
 	}
-	htmlBufMu.Unlock()
+	rt.htmlBufMu.Unlock()
 }
 
 // mountedRange tracks the live DOM nodes produced by a control-flow branch or node.
@@ -306,14 +300,15 @@ type bridgeClassWatcher struct {
 }
 
 type bridgeAttrWatcher struct {
-	batch    *domBatch
-	db       *domBridge
-	evalFn   func(view.TrackToken) string
-	initB    *htmlBuf
-	attrName string
-	last     string
-	elemIdx  int32
-	kind     attrKind
+	batch     *domBatch
+	db        *domBridge
+	evalFn    func(view.TrackToken) string
+	initB     *htmlBuf
+	attrName  string
+	keepEmpty bool
+	last      string
+	elemIdx   int32
+	kind      attrKind
 }
 
 type initCSSProp struct {
@@ -914,7 +909,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	if devhook.Enabled {
 		startMs = devhook.NowMs()
 	}
-	b := getHTMLBuf()
+	b := rt.getHTMLBuf()
 
 	batch := &domBatch{rt: rt}
 	owner, _ := rx.OwnerFromContext(ctx)
@@ -935,7 +930,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	)
 	defer func() {
 		if !bufReturned {
-			putHTMLBuf(b)
+			rt.putHTMLBuf(b)
 			batch.aborted = true
 			disposeInlineForOwners(inlineForOwners)
 			batch.free()
@@ -955,7 +950,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 	htmlStr := b.unsafeString()
 	if htmlStr == "" {
 		bufReturned = true
-		putHTMLBuf(b)
+		rt.putHTMLBuf(b)
 		return js.Undefined(), true
 	}
 
@@ -970,7 +965,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 			batchID = rt.domBridge.mountHTML.Invoke(parent, beforeNode, htmlStr, st.needEls, false).Int()
 		}()
 		bufReturned = true
-		putHTMLBuf(b)
+		rt.putHTMLBuf(b)
 		if !ok {
 			batch.aborted = true
 			disposeInlineForOwners(inlineForOwners)
@@ -1023,7 +1018,7 @@ func mountElementFast(ctx context.Context, rt *wasmRuntime, parent, beforeNode j
 		setTemplateHTMLCached(rt.js, tpl, htmlStr)
 	}()
 	bufReturned = true
-	putHTMLBuf(b)
+	rt.putHTMLBuf(b)
 	if !ok {
 		batch.aborted = true
 		disposeInlineForOwners(inlineForOwners)
@@ -1784,13 +1779,17 @@ func applyFallbackBatchClass(b *domBatch, elemIdx int32, cls string) {
 	}
 }
 
+// applyFallbackBatchAttr writes or removes an attribute on the batch's element
+// when no bridge is available. An empty value removes the attribute unless
+// keepEmpty is set, which mirrors h.BindEmptyAttr.
+//
 //go:noinline
-func applyFallbackBatchAttr(b *domBatch, elemIdx int32, name, val string) {
+func applyFallbackBatchAttr(b *domBatch, elemIdx int32, name, val string, keepEmpty bool) {
 	if jsNil(b.els) {
 		return
 	}
 	el := b.els.Index(int(elemIdx))
-	if val == "" {
+	if val == "" && !keepEmpty {
 		el.Call("removeAttribute", name)
 	} else {
 		el.Call("setAttribute", name, val)
@@ -2026,6 +2025,7 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 	w.evalFn = evalFn
 	w.initB = st.b
 	w.attrName = da.Name
+	w.keepEmpty = da.KeepEmpty
 	w.elemIdx = int32(elemIdx)
 	w.kind = attrKindOf(da.Name)
 	fn := func(t *rx.Track) {
@@ -2035,7 +2035,7 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 		}
 		if w.initB != nil {
 			w.last = next
-			if next != "" {
+			if next != "" || w.keepEmpty {
 				w.initB.writeByte(' ')
 				w.initB.writeString(w.attrName)
 				w.initB.writeString(`="`)
@@ -2050,7 +2050,7 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 		}
 		w.last = next
 		if w.db != nil {
-			if next == "" {
+			if next == "" && !w.keepEmpty {
 				w.db.queueOp(opRemAttr, w.batch.id, w.elemIdx, w.attrName)
 			} else {
 				w.db.queueOpKV(opSetAttr, w.batch.id, w.elemIdx, w.attrName, next)
@@ -2060,7 +2060,7 @@ func (st *serializeState) serializeSingleDynAttr(ctx context.Context, owner *rx.
 			}
 			return
 		}
-		applyFallbackBatchAttr(w.batch, w.elemIdx, w.attrName, next)
+		applyFallbackBatchAttr(w.batch, w.elemIdx, w.attrName, next, w.keepEmpty)
 	}
 	if owner != nil {
 		rxinternal.WatchWithOwner(owner, fn)
@@ -4428,7 +4428,7 @@ func batchCreateForRowsRange(
 	rowSlab := make([]mountedForRow, n)
 
 	if rt.js.canUseTemplateHTML && !rt.inSVG {
-		b := getHTMLBuf()
+		b := rt.getHTMLBuf()
 		b.grow(n * 256)
 		batch := &domBatch{rt: rt, refs: n}
 		st := &serializeState{
@@ -4490,7 +4490,7 @@ func batchCreateForRowsRange(
 					}()
 					batchID = rt.domBridge.mountHTML.Invoke(targetParent, targetBefore, htmlStr, st.needEls, !st.needEls).Int()
 				}()
-				putHTMLBuf(b)
+				rt.putHTMLBuf(b)
 				if ok {
 					batch.id = int32(batchID)
 					mountedOK = true
@@ -4506,7 +4506,7 @@ func batchCreateForRowsRange(
 					}()
 					setTemplateHTMLCached(rt.js, tpl, htmlStr)
 				}()
-				putHTMLBuf(b)
+				rt.putHTMLBuf(b)
 				if ok {
 					frag = tpl.Get("content")
 					if st.needEls {
@@ -4553,7 +4553,7 @@ func batchCreateForRowsRange(
 			batch.aborted = true
 			rt.js.canUseTemplateHTML = false
 		} else {
-			putHTMLBuf(b)
+			rt.putHTMLBuf(b)
 		}
 
 		// Partial owners created before fallback must be cleaned up.

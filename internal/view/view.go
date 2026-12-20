@@ -38,8 +38,9 @@ func (Attr) isViewItem() {}
 
 // DynamicAttr updates a single string attribute atomically.
 type DynamicAttr struct {
-	Name string
-	Eval func(t TrackToken) string
+	Name      string
+	Eval      func(t TrackToken) string
+	KeepEmpty bool
 }
 
 func (DynamicAttr) isViewItem() {}
@@ -141,13 +142,23 @@ func (ExternalClassItem) isViewItem() {}
 
 // EventData holds a synchronous snapshot of a browser DOM event.
 type EventData struct {
-	Type             string
-	Value            string
-	Checked          bool
-	Key              string
-	Code             string
-	Repeat           bool
-	IsComposing      bool
+	Type    string
+	Value   string
+	Checked bool
+	// Open is the target's open state for toggle events (<details>, <dialog>).
+	// It is meaningful only when HasOpen is set.
+	Open bool
+	// HasOpen reports that the target exposes a boolean open property, which
+	// separates a closed disclosure from an event that carries no open state.
+	HasOpen     bool
+	Key         string
+	Code        string
+	Repeat      bool
+	IsComposing bool
+	// TargetEditable reports whether the event target is a text-entry control
+	// (input, textarea, select) or lies inside a contenteditable host. Only set
+	// on keyboard events by the js/wasm snapshot.
+	TargetEditable   bool
 	CtrlKey          bool
 	MetaKey          bool
 	ShiftKey         bool
@@ -187,14 +198,15 @@ type EventData struct {
 
 // EventHandler attaches a DOM event listener with synchronous options.
 type EventHandler struct {
-	Event    string
-	Fn       func(EventData)
-	Prevent  bool
-	Stop     bool
-	Passive  bool
-	Capture  bool
-	Debounce time.Duration
-	Throttle time.Duration
+	Event       string
+	Fn          func(EventData)
+	Prevent     bool
+	Stop        bool
+	Passive     bool
+	Capture     bool
+	Debounce    time.Duration
+	Throttle    time.Duration
+	LeadingOnly bool
 }
 
 func (EventHandler) isViewItem() {}
@@ -255,9 +267,16 @@ type MountHook struct {
 
 func (MountHook) isViewItem() {}
 
+// Document attribute directive kinds carried by HeadDirective. They target the
+// html and body elements rather than <head>.
+const (
+	HTMLAttrKind = "htmlAttr"
+	BodyAttrKind = "bodyAttr"
+)
+
 // HeadDirective carries a <head> tag collected during SSR Pass 1 and synced on CSR.
 type HeadDirective struct {
-	Kind  string // "title", "titleTemplate", "bindTitle", "meta", "property", "canonical", "jsonld"
+	Kind  string // "title", "titleTemplate", "bindTitle", "meta", "property", "canonical", "jsonld", HTMLAttrKind, BodyAttrKind
 	Key   string
 	Value string
 	Eval  func(t TrackToken) string

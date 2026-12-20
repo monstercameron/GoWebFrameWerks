@@ -94,6 +94,46 @@ func (r *ElRef) IsConnected() bool {
 	return false
 }
 
+// SetPointerCapture asks the browser to route later pointer events for pointerID
+// to the referenced element, so a drag keeps reporting after the pointer leaves
+// it. It reports whether capture was granted. It returns false when r is nil or
+// unbound, the element is detached, the platform has no pointer capture, or
+// pointerID is not an active pointer. Capture is also lost when the element is
+// removed; OnLostPointerCapture reports that loss.
+func (r *ElRef) SetPointerCapture(pointerID int) bool {
+	if pc := r.pointerCaptureHandle(); pc != nil {
+		return pc.SetPointerCapture(pointerID)
+	}
+	return false
+}
+
+// ReleasePointerCapture releases capture for pointerID if the referenced element
+// holds it. It is nil-safe and unmounted-safe; releasing capture that is not held
+// is a no-op.
+func (r *ElRef) ReleasePointerCapture(pointerID int) {
+	if pc := r.pointerCaptureHandle(); pc != nil {
+		pc.ReleasePointerCapture(pointerID)
+	}
+}
+
+// HasPointerCapture reports whether the referenced element currently captures
+// pointerID. It returns false when r is nil, unbound or detached.
+func (r *ElRef) HasPointerCapture(pointerID int) bool {
+	if pc := r.pointerCaptureHandle(); pc != nil {
+		return pc.HasPointerCapture(pointerID)
+	}
+	return false
+}
+
+func (r *ElRef) pointerCaptureHandle() view.PointerCaptureHandle {
+	h := r.getHandle()
+	if h == nil {
+		return nil
+	}
+	pc, _ := h.(view.PointerCaptureHandle)
+	return pc
+}
+
 func (r *ElRef) queryHandle() view.DOMQueryHandle {
 	h := r.getHandle()
 	if h == nil {

@@ -26,11 +26,6 @@ type microtaskQueue struct {
 	timer     *time.Timer
 }
 
-var (
-	microtaskMapMu  mutex
-	microtaskQueues map[*Runtime]*microtaskQueue
-)
-
 // microtaskAutoDelay returns the timer delay for automatic microtask draining.
 // On single-threaded js/wasm, 0 yields to the next event-loop turn without
 // interrupting the current synchronous call stack. On native multi-threaded Go,
@@ -43,40 +38,50 @@ func microtaskAutoDelay() time.Duration {
 	return time.Millisecond
 }
 
+// getOrCreateMicrotaskQueue returns rt's microtask queue, creating it on first use.
+// A nil rt has no Runtime to own a queue, so it gets a private queue that drains on
+// its own timer and is never shared.
 func getOrCreateMicrotaskQueue(rt *Runtime) *microtaskQueue {
-	microtaskMapMu.Lock()
-	if microtaskQueues == nil {
-		microtaskQueues = make(map[*Runtime]*microtaskQueue)
+	if rt == nil {
+		return &microtaskQueue{}
 	}
-	q := microtaskQueues[rt]
+	rt.microtaskMu.Lock()
+	q := rt.microtask
 	if q == nil {
 		q = &microtaskQueue{rt: rt}
-		microtaskQueues[rt] = q
+		rt.microtask = q
 	}
-	microtaskMapMu.Unlock()
+	rt.microtaskMu.Unlock()
 	return q
 }
 
 func lookupMicrotaskQueue(rt *Runtime) *microtaskQueue {
-	microtaskMapMu.Lock()
-	q := microtaskQueues[rt]
-	microtaskMapMu.Unlock()
+	if rt == nil {
+		return nil
+	}
+	rt.microtaskMu.Lock()
+	q := rt.microtask
+	rt.microtaskMu.Unlock()
 	return q
 }
 
 func removeMicrotaskQueueIfIdle(rt *Runtime, q *microtaskQueue) {
-	microtaskMapMu.Lock()
+	if rt != nil {
+		rt.microtaskMu.Lock()
+	}
 	q.mu.Lock()
 	if !q.draining && !q.scheduled && q.head >= len(q.items) {
-		if microtaskQueues[rt] == q {
-			delete(microtaskQueues, rt)
+		if rt != nil && rt.microtask == q {
+			rt.microtask = nil
 		}
 		q.removed = true
 		q.items = nil
 		q.head = 0
 	}
 	q.mu.Unlock()
-	microtaskMapMu.Unlock()
+	if rt != nil {
+		rt.microtaskMu.Unlock()
+	}
 }
 
 func cancelMicrotasksForOwner(q *microtaskQueue, o *Owner) {
@@ -251,6 +256,8 @@ func (q *microtaskQueue) executeDrain() {
 // Queued tasks drain automatically in deterministic FIFO order inside a single
 // rx.Batch so multiple writes in the same turn coalesce into one topological
 // flush. Pending tasks bound to an Owner are cancelled if that Owner disposes.
+// A nil ctx or one without a Runtime has no queue to flush, so its tasks run only on
+// the automatic drain timer; FlushMicrotasks cannot reach them.
 func ScheduleMicrotask(ctx context.Context, fn func()) {
 	if fn == nil {
 		return

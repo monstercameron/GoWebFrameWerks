@@ -206,15 +206,15 @@ func TestMergeDirtyFromSourceStabilityExhaustive(t *testing.T) {
 			var scratch derivedScratch[int, mergeTestRow]
 			defer scratch.dispose()
 
-			srcRows, _ := src.snapshotRows(nil, 0, false)
+			srcRows, _ := src.snapshotRows(nil)
 			var idx []int
 			for i, r := range srcRows {
-				if tc.filter == nil || tc.filter(r.val.Peek()) {
+				if tc.filter == nil || tc.filter(r.val) {
 					idx = append(idx, i)
 				}
 			}
 			sortIndicesStable(srcRows, idx, nil, cmpScore)
-			derived.setAllFromIndexed(src, srcRows, idx, false)
+			derived.setAllFromIndexed(srcRows, idx, false)
 
 			// Mutate source and apply mergeDirtyFromSource directly.
 			dirty := tc.mutate(src)

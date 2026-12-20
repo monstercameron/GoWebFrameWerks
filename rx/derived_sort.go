@@ -8,9 +8,8 @@ type dirtyEntry[K comparable, T any] struct {
 
 type derivedScratch[K comparable, T any] struct {
 	mu           mutex
-	srcRows      []*keyedRow[K, T]
+	srcRows      []srcSnapRow[K, T]
 	snapVer      uint64
-	hasSnap      bool
 	idx          []int
 	aux          []int
 	fullOrder    []int
@@ -26,9 +25,8 @@ type derivedScratch[K comparable, T any] struct {
 }
 
 func (s *derivedScratch[K, T]) take() (
-	rows []*keyedRow[K, T],
+	rows []srcSnapRow[K, T],
 	ver uint64,
-	has bool,
 	idx []int,
 	aux []int,
 	fullOrder []int,
@@ -36,25 +34,23 @@ func (s *derivedScratch[K, T]) take() (
 	hasFullOrder bool,
 ) {
 	s.mu.Lock()
-	rows, ver, has = s.srcRows, s.snapVer, s.hasSnap
+	rows, ver = s.srcRows, s.snapVer
 	idx, aux = s.idx, s.aux
 	fullOrder, fullSnapVer, hasFullOrder = s.fullOrder, s.fullSnapVer, s.hasFullOrder
 	s.srcRows = nil
 	s.snapVer = 0
-	s.hasSnap = false
 	s.idx = nil
 	s.aux = nil
 	s.fullOrder = nil
 	s.fullSnapVer = 0
 	s.hasFullOrder = false
 	s.mu.Unlock()
-	return rows, ver, has, idx, aux, fullOrder, fullSnapVer, hasFullOrder
+	return rows, ver, idx, aux, fullOrder, fullSnapVer, hasFullOrder
 }
 
 func (s *derivedScratch[K, T]) put(
-	rows []*keyedRow[K, T],
+	rows []srcSnapRow[K, T],
 	ver uint64,
-	has bool,
 	idx, aux, fullOrder []int,
 	fullSnapVer uint64,
 	hasFullOrder bool,
@@ -68,16 +64,15 @@ func (s *derivedScratch[K, T]) put(
 	}
 	idx = idx[:0]
 	aux = aux[:0]
+	// Snapshot values are cleared before the buffer is parked so the scratch never keeps
+	// a removed payload reachable. The next snapshot overwrites the whole buffer anyway.
+	if len(rows) > 0 {
+		clear(rows)
+	}
 	s.mu.Lock()
 	if cap(rows) >= cap(s.srcRows) {
-		if len(s.srcRows) > 0 {
-			clear(s.srcRows)
-		}
 		s.srcRows = rows
 		s.snapVer = ver
-		s.hasSnap = has
-	} else if len(rows) > 0 {
-		clear(rows)
 	}
 	if cap(idx) > cap(s.idx) {
 		s.idx = idx
@@ -170,7 +165,6 @@ func (s *derivedScratch[K, T]) dispose() {
 	dirtyAux := s.dirtyAux
 	s.srcRows = nil
 	s.snapVer = 0
-	s.hasSnap = false
 	s.idx = nil
 	s.aux = nil
 	s.fullOrder = nil
@@ -200,7 +194,7 @@ func (s *derivedScratch[K, T]) dispose() {
 // permutation of [0..len(srcRows)-1] under activeCmp (breaking ties by ascending source
 // index). When this returns true, order is guaranteed identical to slices.SortStableFunc.
 func isStableSortedOrder[K comparable, T any](
-	srcRows []*keyedRow[K, T],
+	srcRows []srcSnapRow[K, T],
 	order []int,
 	activeCmp func(a, b T) int,
 ) bool {
@@ -212,10 +206,10 @@ func isStableSortedOrder[K comparable, T any](
 		return true
 	}
 	prevIdx := order[0]
-	prevVal := srcRows[prevIdx].val.val
+	prevVal := srcRows[prevIdx].val
 	for i := 1; i < n; i++ {
 		curIdx := order[i]
-		curVal := srcRows[curIdx].val.val
+		curVal := srcRows[curIdx].val
 		c := activeCmp(prevVal, curVal)
 		if c > 0 || (c == 0 && prevIdx > curIdx) {
 			return false
@@ -226,13 +220,13 @@ func isStableSortedOrder[K comparable, T any](
 	return true
 }
 
-// sortIndicesStable stably sorts idx in-place using activeCmp against srcRows[i].val.val.
+// sortIndicesStable stably sorts idx in-place using activeCmp against srcRows[i].val.
 // It reuses a pointer-free aux []int merge buffer (noscan span, zero GC write barriers)
 // to achieve O(N log N) merges without slices.SortStableFunc's in-place symMerge rotations
 // or per-comparison wrapper closure overhead, and caches left/right values across merge
 // steps to halve random pointer-chased loads of T.
 func sortIndicesStable[K comparable, T any](
-	srcRows []*keyedRow[K, T],
+	srcRows []srcSnapRow[K, T],
 	idx []int,
 	aux []int,
 	activeCmp func(a, b T) int,
@@ -250,13 +244,13 @@ func sortIndicesStable[K comparable, T any](
 		}
 		for i := lo + 1; i < hi; i++ {
 			key := idx[i]
-			keyVal := srcRows[key].val.val
+			keyVal := srcRows[key].val
 			j := i - 1
-			if activeCmp(srcRows[idx[j]].val.val, keyVal) <= 0 {
+			if activeCmp(srcRows[idx[j]].val, keyVal) <= 0 {
 				continue
 			}
 			idx[j+1] = idx[j]
-			for j--; j >= lo && activeCmp(srcRows[idx[j]].val.val, keyVal) > 0; j-- {
+			for j--; j >= lo && activeCmp(srcRows[idx[j]].val, keyVal) > 0; j-- {
 				idx[j+1] = idx[j]
 			}
 			idx[j+1] = key
@@ -268,7 +262,7 @@ func sortIndicesStable[K comparable, T any](
 
 	alreadySorted := true
 	for mid := blockSize; mid < n; mid += blockSize {
-		if activeCmp(srcRows[idx[mid-1]].val.val, srcRows[idx[mid]].val.val) > 0 {
+		if activeCmp(srcRows[idx[mid-1]].val, srcRows[idx[mid]].val) > 0 {
 			alreadySorted = false
 			break
 		}
@@ -296,13 +290,13 @@ func sortIndicesStable[K comparable, T any](
 			if hi > n {
 				hi = n
 			}
-			if activeCmp(srcRows[src[mid-1]].val.val, srcRows[src[mid]].val.val) <= 0 {
+			if activeCmp(srcRows[src[mid-1]].val, srcRows[src[mid]].val) <= 0 {
 				copy(dst[lo:hi], src[lo:hi])
 				continue
 			}
 			i, j, k := lo, mid, lo
-			lVal := srcRows[src[i]].val.val
-			rVal := srcRows[src[j]].val.val
+			lVal := srcRows[src[i]].val
+			rVal := srcRows[src[j]].val
 			for {
 				if activeCmp(lVal, rVal) <= 0 {
 					dst[k] = src[i]
@@ -312,7 +306,7 @@ func sortIndicesStable[K comparable, T any](
 						copy(dst[k:hi], src[j:hi])
 						break
 					}
-					lVal = srcRows[src[i]].val.val
+					lVal = srcRows[src[i]].val
 				} else {
 					dst[k] = src[j]
 					k++
@@ -321,7 +315,7 @@ func sortIndicesStable[K comparable, T any](
 						copy(dst[k:hi], src[i:mid])
 						break
 					}
-					rVal = srcRows[src[j]].val.val
+					rVal = srcRows[src[j]].val
 				}
 			}
 		}
@@ -638,7 +632,7 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 			if r != nil {
 				item := e.srcRow.val.val
 				if !derived.eq(r.val.val, item) {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: true})
 				}
 				return r
 			}
@@ -721,7 +715,7 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 				r.indexVal.Store(int64(pos))
 				derived.byKey[r.key] = pos
 				if r.index != nil {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, idxSig: r.index})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), idxSig: r.index})
 				}
 			}
 		}
@@ -758,7 +752,7 @@ func mergeDirtyFromSource[K comparable, T any, S any](
 			syncIndexSig(u.row, u.idxSig)
 		}
 		if u.hasVal {
-			derived.setRowVal(u.row, u.val)
+			derived.applyRowVal(u)
 		}
 	}
 	derived.putUpdatesScratch(updates)

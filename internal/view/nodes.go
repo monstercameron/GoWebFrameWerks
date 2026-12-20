@@ -32,6 +32,26 @@ type DOMQueryHandle interface {
 	AddDelegatedListener(event, selector string, fn func(EventData, ElementHandle)) (remove func())
 }
 
+// PointerCaptureHandle is an optional extension interface implemented by platform
+// element handles that support Pointer Events capture (Wasm and testkit). Handles
+// that do not implement it report capture as unavailable.
+type PointerCaptureHandle interface {
+	SetPointerCapture(pointerID int) bool
+	ReleasePointerCapture(pointerID int)
+	HasPointerCapture(pointerID int) bool
+}
+
+// TextSelectionHandle is an optional extension interface implemented by platform
+// element handles (Wasm and testkit) that can read and write the selection of a
+// text control. Offsets are UTF-16 code units, as in HTMLInputElement.selectionStart.
+// Implementations must return ok == false, and must not panic, for controls that
+// have no selection (non-text input types, non-form elements) and for detached elements.
+type TextSelectionHandle interface {
+	TextSelection() (start, end int, ok bool)
+	SetTextSelection(start, end int) bool
+	ReplaceTextSelection(text string) bool
+}
+
 // DatasetProvider may be implemented by EventData.RawVal on non-Wasm hosts
 // (such as testkit) so h.Event.Data can read data-* attributes of the target element.
 type DatasetProvider interface {

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 )
 
@@ -42,8 +43,10 @@ type ServerIslandFunc func(ctx context.Context, encryptedProps string) (h.Node, 
 // that discovers all [data-fw-server-island] elements on DOMContentLoaded,
 // fetches their endpoints in parallel with X-FW-Island-Props, and replaces
 // their fallback HTML using the "fw" Trusted Types policy when available.
-// It contains zero eval or new Function calls.
-const ServerIslandScript = `(function(){"use strict";var p=null,w=window,d=document;if(w.trustedTypes&&w.trustedTypes.createPolicy){try{p=w.__FW_TT__||(w.__FW_TT__=w.trustedTypes.createPolicy("fw",{createHTML:function(s){return s;}}));}catch(_){}}function safe(u){return u&&(u[0]==="/"||/^https?:\/\//i.test(u));}function load(el){var u=el.getAttribute("data-fw-server-island");if(!safe(u))return;var pr=el.getAttribute("data-fw-props"),hd={};if(pr)hd["X-FW-Island-Props"]=pr;fetch(u,{headers:hd,credentials:"same-origin"}).then(function(r){return r.ok?r.text():null;}).then(function(t){if(t==null)return;var tpl=d.createElement("template");tpl.innerHTML=p?p.createHTML(t):t;el.replaceChildren(tpl.content);el.removeAttribute("data-fw-server-island");}).catch(function(){});}function run(){var els=d.querySelectorAll("[data-fw-server-island]");for(var i=0;i<els.length;i++)load(els[i]);}if(d.readyState==="loading"){d.addEventListener("DOMContentLoaded",run,{once:true});}else{run();}})();`
+// It contains zero eval or new Function calls. Partial CSS delivered in an
+// island response (script[data-fw-css-chunk]) is inserted through CSSOM into
+// the page's nonced <style data-fw-css> sheet before the island is swapped in.
+const ServerIslandScript = `(function(){"use strict";var p=null,w=window,d=document;if(w.trustedTypes&&w.trustedTypes.createPolicy){try{p=w.__FW_TT__||(w.__FW_TT__=w.trustedTypes.createPolicy("fw",{createHTML:function(s){return s;}}));}catch(_){}}function safe(u){return u&&(u[0]==="/"||/^https?:\/\//i.test(u));}function ca(s){try{var c=w.__FW_CSS_SEEN__||(w.__FW_CSS_SEEN__={}),st=d.querySelector("style[data-fw-css]"),sh=st&&st.sheet;if(sh)JSON.parse(s).forEach(function(r){if(!c[r.rule]){c[r.rule]=1;try{sh.insertRule(r.rule,sh.cssRules.length);}catch(_){}}});}catch(_){}}function load(el){var u=el.getAttribute("data-fw-server-island");if(!safe(u))return;var pr=el.getAttribute("data-fw-props"),hd={};if(pr)hd["X-FW-Island-Props"]=pr;fetch(u,{headers:hd,credentials:"same-origin"}).then(function(r){return r.ok?r.text():null;}).then(function(t){if(t==null)return;var tpl=d.createElement("template");tpl.innerHTML=p?p.createHTML(t):t;tpl.content.querySelectorAll("script[data-fw-css-chunk]").forEach(function(n){ca(n.textContent);n.remove();});el.replaceChildren(tpl.content);el.removeAttribute("data-fw-server-island");}).catch(function(){});}function run(){var els=d.querySelectorAll("[data-fw-server-island]");for(var i=0;i<els.length;i++)load(els[i]);}if(d.readyState==="loading"){d.addEventListener("DOMContentLoaded",run,{once:true});}else{run();}})();`
 
 // EncryptIslandProps JSON-encodes props and seals them with AES-256-GCM using a
 // random 12-byte nonce, returning a base64url-encoded (unpadded) token suitable
@@ -206,7 +209,14 @@ func ServerIslandHandler(key []byte, islands map[string]ServerIslandFunc) http.H
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		htmlOut := RenderNodeSSR(r.Context(), node, nil, nil, nil)
+		sink := css.NewSink()
+		htmlOut := RenderNodeSSR(r.Context(), node, sink, nil, nil)
+		cssScript, err := renderCSSChunkScript(sink)
+		if err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		htmlOut += cssScript
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, htmlOut)

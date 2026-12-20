@@ -25,19 +25,25 @@ type PersistCodec[T any] struct {
 	Decode func(string) (T, error)
 }
 
-// StringPersistCodec persists string values verbatim.
+// StringPersistCodec persists string values verbatim. Treat this package-level
+// value as read-only: reassigning it changes process-wide persistence behavior
+// and can race with callers using the default codec.
 var StringPersistCodec = PersistCodec[string]{
 	Encode: func(v string) (string, error) { return v, nil },
 	Decode: func(s string) (string, error) { return s, nil },
 }
 
-// IntPersistCodec persists base-10 integer values.
+// IntPersistCodec persists base-10 integer values. Treat this package-level
+// value as read-only: reassigning it changes process-wide persistence behavior
+// and can race with callers using the default codec.
 var IntPersistCodec = PersistCodec[int]{
 	Encode: func(v int) (string, error) { return strconv.Itoa(v), nil },
 	Decode: strconv.Atoi,
 }
 
-// BoolPersistCodec persists boolean values ("true" / "false").
+// BoolPersistCodec persists boolean values ("true" / "false"). Treat this
+// package-level value as read-only: reassigning it changes process-wide
+// persistence behavior and can race with callers using the default codec.
 var BoolPersistCodec = PersistCodec[bool]{
 	Encode: func(v bool) (string, error) { return strconv.FormatBool(v), nil },
 	Decode: strconv.ParseBool,

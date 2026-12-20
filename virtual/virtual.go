@@ -142,6 +142,11 @@ type Options struct {
 	// Controller optionally binds a ScrollController for imperative
 	// ScrollToIndex / ScrollToTop / ScrollToOffset calls.
 	Controller *ScrollController
+	// ContainerRef optionally receives the scroll container element. List
+	// observes the element through this ref, so a caller that passes the same
+	// ref to a testkit or observer can target the container it resizes. When
+	// nil, List uses an internal ref.
+	ContainerRef *h.ElRef
 }
 
 // Range describes the half-open visible slice [Start:End] and pixel offsets
@@ -453,14 +458,17 @@ func List[K comparable, T any](
 	}
 
 	st := newListState(ctx, list, opts)
-	var containerRef h.ElRef
+	containerRef := opts.ContainerRef
+	if containerRef == nil {
+		containerRef = new(h.ElRef)
+	}
 	if opts.Controller != nil {
 		opts.Controller.bind(func(px float64) {
 			if px < 0 || math.IsNaN(px) || math.IsInf(px, 0) {
 				px = 0
 			}
 			st.scrollTop.Set(px)
-			writeScrollTop(&containerRef, px)
+			writeScrollTop(containerRef, px)
 		}, st.offsetForIndex)
 		if ctx != nil {
 			if o, ok := rx.OwnerFromContext(ctx); ok && o != nil {
@@ -485,13 +493,8 @@ func List[K comparable, T any](
 			if !ok || tr == nil {
 				tr = rx.Untracked()
 			}
-			snap := list.RowsSnapshot(tr)
 			r := st.rangeAt(tr)
-
-			start := min(max(r.Start, 0), len(snap))
-			end := min(max(r.End, start), len(snap))
-
-			visible := snap[start:end]
+			visible := list.RowsRangeSnapshot(tr, r.Start, r.End)
 			rows := make([]view.ForRow, len(visible))
 			for i := range visible {
 				row := visible[i]
@@ -512,15 +515,15 @@ func List[K comparable, T any](
 		containerItems = append(containerItems, css.Height(opts.Height))
 	}
 	containerItems = append(containerItems,
-		h.Ref(&containerRef),
+		h.Ref(containerRef),
 		h.On("scroll", func(ev h.Event) {
-			st.scrollTop.Set(readScrollTop(ev, &containerRef))
+			st.scrollTop.Set(readScrollTop(ev, containerRef))
 		}, h.Passive()),
-		h.OnMount(func(mountCtx context.Context, el *h.ElRef) {
-			if ch := readClientHeight(el); ch > 0 {
+		h.OnMount(func(mountCtx context.Context, _ *h.ElRef) {
+			if ch := readClientHeight(containerRef); ch > 0 {
 				st.viewportHeight.Set(ch)
 			}
-			sizeRead := observers.ObserveResize(mountCtx, observeTarget(el))
+			sizeRead := observers.ObserveResize(mountCtx, observeTarget(containerRef))
 			if mountCtx != nil {
 				if _, ok := rx.OwnerFromContext(mountCtx); ok {
 					rx.Effect(mountCtx, func(_ context.Context, t *rx.Track) {

@@ -40,6 +40,50 @@ h.Text(rx.View(item.Get, Book.Title))                // one field: project it wi
 Write a `func(t *rx.Track)` closure only when the binding combines several
 sources or holds real logic.
 
+### Projecting struct fields
+
+Go does not have field expressions, so a reusable projection needs a function.
+For row types, define small value-receiver accessors for fields that are used
+as reactive projections. Value receivers also work when the row value is copied
+into a list or read through an interface:
+
+```go
+type Book struct {
+    Title string
+}
+
+func (b Book) TitleText() string { return b.Title }
+
+func bookTitle(book *rx.Signal[Book]) rx.Getter[string] {
+    return rx.View(book.Get, Book.TitleText)
+}
+```
+
+Use `rx.View(source.Get, func(v T) U { ... })` directly when the projection is
+local or needs more than returning one field. A generator is unnecessary for
+this convention: the accessor is an ordinary method expression, checked by the
+compiler and usable anywhere a `func(T) U` is accepted.
+
+### Rows in `h.For` with `fwexp`
+
+`h.For` passes each row as `rx.Read[T]`. Generic `.View` methods available on
+concrete reactive handles under the `fwexp` build tag cannot be called through
+that interface. Inside a row renderer, pass the row's `Get` method value to
+`rx.View`, which accepts any `rx.Getter`:
+
+<!-- docsnippets:skip fragment continues from the previous section (Book is declared there) -->
+
+```go
+func bookRow(ctx context.Context, row rx.Read[Book], _ rx.Read[int]) h.Node {
+    return h.Text(rx.View(row.Get, Book.TitleText))
+}
+```
+
+When the projection is expensive or several bindings share it, wrap it with
+`rx.NewMemo(ctx, func(t *rx.Track) string { return row.Get(t).TitleText() })`
+and bind the memo's `Get`. `rx.View` works the same in ordinary builds, so row
+renderers do not change between `fwexp` and non-`fwexp` builds.
+
 ### Writable state
 
 State you can set is a `*rx.Signal`. A type that owns one exposes it through an

@@ -27,6 +27,7 @@ var (
 	bootTime = time.Now()
 
 	mu       sync.RWMutex
+	warnHook func(string)
 	signals  = make(map[string]SignalEntry)
 	ring     [causalRingSize]CausalEvent
 	ringHead int

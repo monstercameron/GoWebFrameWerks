@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -211,7 +212,7 @@ Subcommands:
   wasm-deps      Verify GOOS=js GOARCH=wasm dependency purity across core/web/rpc packages
   wasm-test      Build tools/gowasmexec and run portable Wasm unit tests
   simd-test      Run GOEXPERIMENT=simd host differential tests, 3-arch builds, Node Wasm simd128 tests, and wasm-deps purity
-  wasm-examples  Build all 10 examples/*/client for js/wasm and enforce size ceilings
+  wasm-examples  Build all examples/*/client for js/wasm and report their sizes
   coverage       Parse a Go coverprofile and enforce minimum statement coverage
   verify-tag          Verify a release tag matches v<VERSION> and strict SemVer 2.0.0
   verify-bench-commit Verify bench/vs-react/results-compare.json gitCommit is an ancestor of HEAD with no code drift
@@ -219,7 +220,7 @@ Subcommands:
   bench-report        Summarize bench/vs-react/results-compare.json and enforce parity/speedup gates
   bench-gate          Enforce DOM parity, per-scenario (<=10%) and geomean (<=10%) regression gates vs baseline.json
   mutate         Run AST-level -overlay mutation testing across critical-path packages
-  size-report    Build production Wasm bundles, enforce size ceilings, and print per-package byte attribution
+  size-report    Build production Wasm bundles, report their sizes, and print per-package byte attribution
   claims-check   Verify every Verified claim in docs/CLAIMS_LEDGER.md links to an existing file/test symbol
   apidiff        Extract or diff Tier-1 frozen exported Go API surfaces against docs/api-v1-snapshot.json
   soak           Run randomized multi-thousand-iteration leak & stability soak tests
@@ -1116,6 +1117,8 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	fsFlags := flag.NewFlagSet("coverage", flag.ContinueOnError)
 	profilePath := fsFlags.String("profile", "", "path to go test -coverprofile output")
 	minPct := fsFlags.Float64("min", 80.0, "minimum required total statement coverage percentage")
+	coreMin := fsFlags.Float64("core-min", 0, "per-package minimum for the coreFloorPkgs list (0: not enforced)")
+	securityMin := fsFlags.Float64("security-min", 0, "per-package minimum for the securityFloorPkgs list (0: not enforced)")
 	excludeFlag := fsFlags.String("exclude", "", "comma-separated relative package path prefixes to exclude from the coverage gate (e.g. examples/,site,scale-demo)")
 	if err := fsFlags.Parse(args); err != nil {
 		return err
@@ -1171,6 +1174,13 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "%-48s %8d %8d %8.1f%%\n", r.Pkg, r.Stmts, r.Covered, r.Pct())
 		fmt.Fprintf(&md, "| `%s` | %d | %d | %.1f%% |\n", r.Pkg, r.Stmts, r.Covered, r.Pct())
 	}
+	var floorFailures []string
+	for _, r := range rows {
+		floor := packageCoverageFloor(r.Pkg, *coreMin, *securityMin)
+		if floor > 0 && r.Pct() < floor {
+			floorFailures = append(floorFailures, fmt.Sprintf("%s %.1f%% < %.1f%%", r.Pkg, r.Pct(), floor))
+		}
+	}
 	fmt.Fprintf(stdout, "%s\n", strings.Repeat("-", 78))
 	fmt.Fprintf(stdout, "%-48s %8d %8d %8.1f%% (min %.1f%%)\n", "TOTAL", total.Stmts, total.Covered, total.Pct(), *minPct)
 	fmt.Fprintf(&md, "| **TOTAL** | **%d** | **%d** | **%.1f%%** |\n\n", total.Stmts, total.Covered, total.Pct())
@@ -1179,8 +1189,34 @@ func cmdCoverage(args []string, stdout io.Writer) error {
 	if total.Pct() < *minPct {
 		return fmt.Errorf("total statement coverage %.2f%% is below minimum %.2f%%", total.Pct(), *minPct)
 	}
+	if len(floorFailures) > 0 {
+		return fmt.Errorf("per-package coverage below floor: %s", strings.Join(floorFailures, "; "))
+	}
 	fmt.Fprintf(stdout, "coverage: PASS (%.1f%% >= %.1f%%)\n", total.Pct(), *minPct)
 	return nil
+}
+
+// coreFloorPkgs lists the core framework packages held to the per-package
+// core floor (AGENTS.md section 7.5). Paths are relative to the module root.
+var coreFloorPkgs = []string{"a11y", "anim", "app", "column", "db", "flags", "h", "head", "i18n", "parallel", "router", "rpc", "rx", "testkit", "virtual"}
+
+// securityFloorPkgs lists the parser and security packages held to the
+// per-package security floor (AGENTS.md section 7.5). Paths are relative to
+// the module root.
+var securityFloorPkgs = []string{"auth", "content", "css", "css/tw", "fwerr", "replay", "sanitize", "validate"}
+
+// packageCoverageFloor returns the per-package minimum for pkg, or 0 when the
+// package is on neither list or its floor is disabled. Security packages take
+// precedence over core packages.
+func packageCoverageFloor(pkg string, coreMin, securityMin float64) float64 {
+	rel := strings.TrimPrefix(pkg, "github.com/monstercameron/GoWebFrameWerks/")
+	if slices.Contains(securityFloorPkgs, rel) {
+		return securityMin
+	}
+	if slices.Contains(coreFloorPkgs, rel) {
+		return coreMin
+	}
+	return 0
 }
 
 func matchesCoverageExclude(pkg string, excludes []string) bool {

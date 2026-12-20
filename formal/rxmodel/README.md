@@ -42,7 +42,7 @@ This package provides a formal specification, an executable zero-dependency refe
 
 ## Verified TLC Model-Checking Results
 
-Latest verified exhaustive breadth-first search run for `RxScheduler.tla` recorded in [`tlc-output.txt`](./tlc-output.txt) (`TLC2 Version 2026.12.16.022133`, 4 workers):
+Latest verified exhaustive breadth-first search run for `RxScheduler.tla` (TLC2 Version 2026.12.16.022133, 4 workers):`TLC2 Version 2026.12.16.022133`, 4 workers):
 
 - **States generated:** `884,834`
 - **Distinct states found:** `96,057` (`0` states left on queue)
@@ -51,7 +51,7 @@ Latest verified exhaustive breadth-first search run for `RxScheduler.tla` record
 
 ## Running TLC Model Checking
 
-TLC model checking is verified **locally / on-demand** rather than in GitHub Actions (keeping CI lightweight without a JVM/TLA+ state-space job), with the verified `RxScheduler.tla` transcript committed in [`tlc-output.txt`](./tlc-output.txt) (`884,834` states generated, `0` errors). Meanwhile, Go's executable reference interpreter and differential fuzz suite (`./formal/rxmodel`, including the `FuzzRxAgainstFormalModel` seed corpus) run automatically on every CI push and pull request via `go test ./...` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+TLC model checking is verified **locally / on-demand** rather than in GitHub Actions (keeping CI lightweight without a JVM/TLA+ state-space job), with the verified `RxScheduler.tla` result (`884,834` states generated, `0` errors) recorded in the run log, not committed to the repository. Meanwhile, Go's executable reference interpreter and differential fuzz suite (`./formal/rxmodel`, including the `FuzzRxAgainstFormalModel` seed corpus) run automatically on every CI push and pull request via `go test ./...` in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 
 To run TLC locally for all three specifications, install TLA+ Tools (`tla2tools.jar` or `tlc` CLI) and run:
 

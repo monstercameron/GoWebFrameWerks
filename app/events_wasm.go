@@ -57,6 +57,9 @@ type eventManager struct {
 	delegated    map[delegatedKey]js.Func
 	direct       map[uint64]directListener
 	installed    bool
+	// clock supplies the time for leading-only throttles. Nil means time.Now;
+	// tests set it to drive the interval boundary deterministically.
+	clock func() time.Time
 }
 
 type directListener struct {
@@ -513,6 +516,22 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 
 	if e.handler.Throttle > 0 {
 		interval := e.handler.Throttle
+		if e.handler.LeadingOnly {
+			// Leading-only mode never schedules a trailing call, so it needs no
+			// timer: the first activation runs and later ones are dropped until
+			// the interval has elapsed since the last accepted activation.
+			now := em.currentTime()
+			e.mu.Lock()
+			allowed := leadingThrottleAllows(e.lastRun, now, interval)
+			if allowed {
+				e.lastRun = now
+			}
+			e.mu.Unlock()
+			if allowed {
+				em.execUserHandlerSync(e, data)
+			}
+			return
+		}
 		now := time.Now()
 		e.mu.Lock()
 		if !e.throttled && (e.lastRun.IsZero() || now.Sub(e.lastRun) >= interval) {
@@ -548,6 +567,20 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 func (em *eventManager) execUserHandlerSync(e *eventEntry, data view.EventData) {
 	defer jsutil.EnterEventDispatch(e.ctx)()
 	em.execUserHandler(e, data)
+}
+
+// currentTime returns the event manager's clock, defaulting to time.Now.
+func (em *eventManager) currentTime() time.Time {
+	if em.clock != nil {
+		return em.clock()
+	}
+	return time.Now()
+}
+
+// leadingThrottleAllows centralizes the inclusive interval boundary used by
+// leading-only throttles. A zero lastRun represents the first activation.
+func leadingThrottleAllows(lastRun, now time.Time, interval time.Duration) bool {
+	return lastRun.IsZero() || now.Sub(lastRun) >= interval
 }
 
 func (em *eventManager) execUserHandler(e *eventEntry, data view.EventData) {

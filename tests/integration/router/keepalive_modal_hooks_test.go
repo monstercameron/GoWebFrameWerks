@@ -56,7 +56,7 @@ func TestKeepAliveCacheLifecycleAndLRUEviction(t *testing.T) {
 	makeTab("d")
 	makeTab("excluded", router.KeepAlive())
 
-	rc := mux.Bind(env.Ctx(), "/tab/a", nil)
+	rc := mux.Bind(bindScope(t, env.Ctx()), "/tab/a", nil)
 
 	rc.Navigate("/tab/a")
 	rc.Navigate("/tab/b")
@@ -121,7 +121,7 @@ func TestModalRouteOverlayBackAndDismiss(t *testing.T) {
 	}, router.AsModalFrom("/feed"))
 
 	var lastRes *router.MatchResult
-	rc := mux.Bind(env.Ctx(), "/feed", func(res *router.MatchResult, _ h.Node) {
+	rc := mux.Bind(bindScope(t, env.Ctx()), "/feed", func(res *router.MatchResult, _ h.Node) {
 		lastRes = res
 	})
 
@@ -213,7 +213,7 @@ func TestScrollAndA11yFocusHooksIntegration(t *testing.T) {
 		return h.Main(h.ID("main-settings"), h.T("Settings"))
 	})
 
-	a11yCtx := a11y.WithContext(env.Ctx())
+	a11yCtx := a11y.WithContext(bindScope(t, env.Ctx()))
 	var focusEvents int
 	rc := mux.Bind(a11yCtx, "/", func(res *router.MatchResult, _ h.Node) {
 		if mux.A11yFocus() {

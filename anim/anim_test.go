@@ -21,6 +21,7 @@ type mockElHandle struct {
 	popped    bool
 	popRect   view.Rect
 	rectReads int
+	attrs     map[string]string
 }
 
 func newMockElHandle(rect view.Rect) *mockElHandle {
@@ -57,6 +58,22 @@ func (m *mockElHandle) SetRect(r view.Rect) {
 	m.mu.Lock()
 	m.rect = r
 	m.mu.Unlock()
+}
+
+func (m *mockElHandle) SetAttr(name, value string) {
+	m.mu.Lock()
+	if m.attrs == nil {
+		m.attrs = make(map[string]string)
+	}
+	m.attrs[name] = value
+	m.mu.Unlock()
+}
+
+func (m *mockElHandle) attr(name string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.attrs[name]
+	return v, ok
 }
 
 func (m *mockElHandle) SetPopLayout(r view.Rect) {

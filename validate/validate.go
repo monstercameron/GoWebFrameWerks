@@ -912,6 +912,21 @@ func (f *Form[T]) FieldError(t *rx.Track, name string) string {
 	return f.fieldErrorRead(name).Get(t)
 }
 
+// FieldErrorWith returns a field's stored validation message resolved at
+// display time. Rules store message keys (for example Required("form.required")),
+// and resolve maps each key to text for the current locale. resolve receives
+// the same tracked read t, so a locale signal it reads (for example through
+// i18n.BindT or i18n.Locale) updates the message in place after a language
+// switch, without validating the field again. A nil resolve returns the stored
+// message unchanged.
+func (f *Form[T]) FieldErrorWith(t *rx.Track, name string, resolve func(t *rx.Track, msg string) string) string {
+	msg := f.FieldError(t, name)
+	if msg == "" || resolve == nil {
+		return msg
+	}
+	return resolve(t, msg)
+}
+
 // fieldTouchedRead returns the reactive touched-state signal for name.
 func (f *Form[T]) fieldTouchedRead(name string) rx.Read[bool] {
 	f.mu.Lock()

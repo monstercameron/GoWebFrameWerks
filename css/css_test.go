@@ -217,6 +217,18 @@ func TestStyleNestedSheetAndVariants(t *testing.T) {
 	}
 }
 
+func TestAttrSelNestedConjoinsInOrder(t *testing.T) {
+	s := css.Style(css.AttrSel(`[data-size=sm]`, css.AttrSel(`[aria-pressed=true]`, css.RawDecl("display", "block"))))
+	entries := s.StyleEntries()
+	if len(entries) != 1 {
+		t.Fatalf("got %d entries, want 1", len(entries))
+	}
+	want := `[data-size=sm][aria-pressed=true]{display:block}`
+	if !strings.Contains(entries[0].CSS, want) {
+		t.Errorf("got %q, want selector suffix %q", entries[0].CSS, want)
+	}
+}
+
 func TestMergeSheets(t *testing.T) {
 	cls, entries := css.MergeSheets()
 	if cls != "" || len(entries) != 0 {
@@ -479,6 +491,50 @@ func TestRawDeclAndEscapeCSS(t *testing.T) {
 			_ = css.RawDecl(tc.prop, tc.val)
 		})
 	}
+}
+
+func TestTypedWidgetDeclarationHelpers(t *testing.T) {
+	tests := []struct {
+		name string
+		rule css.Rule
+		want string
+	}{
+		{"animation", css.Animation("pulse 1s ease-in-out"), "animation:pulse 1s ease-in-out"},
+		{"inset inline start", css.InsetInlineStart(css.Px(4)), "inset-inline-start:4px"},
+		{"inset inline end", css.InsetInlineEnd(css.Zero), "inset-inline-end:0"},
+		{"inset block start", css.InsetBlockStart(css.Auto), "inset-block-start:auto"},
+		{"inset block end", css.InsetBlockEnd(css.Var("--offset")), "inset-block-end:var(--offset)"},
+		{"outline offset", css.OutlineOffset(css.Px(2)), "outline-offset:2px"},
+		{"custom property", css.CustomProp("--card-gap", "8px"), "--card-gap:8px"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := css.Style(tt.rule).StyleEntries()[0].CSS
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("got %q, want declaration %q", got, tt.want)
+			}
+		})
+	}
+	t.Run("invalid animation is rejected", func(t *testing.T) {
+		assertPanicsCode(t, errcode.SecRawCSSEscape, func() {
+			_ = css.Animation("pulse; color: red")
+		})
+	})
+	t.Run("invalid custom property is rejected", func(t *testing.T) {
+		tests := []struct {
+			name string
+			fn   func()
+		}{
+			{"name without dashes", func() { _ = css.CustomProp("gap", "8px") }},
+			{"name with semicolon", func() { _ = css.CustomProp("--gap;x", "8px") }},
+			{"value with brace", func() { _ = css.CustomProp("--gap", "8px}") }},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				assertPanicsCode(t, errcode.SecRawCSSEscape, tt.fn)
+			})
+		}
+	})
 }
 
 func TestGlobalRulesAndSink(t *testing.T) {

@@ -39,6 +39,7 @@ func (f serverOptFn) serverOption() {}
 
 type handlerConfig struct {
 	assets         fs.FS
+	publicFiles    fs.FS
 	ssrMode        SSRMode
 	hasSSRMode     bool
 	nonceFn        func(*http.Request) string
@@ -79,6 +80,21 @@ type manifestFile struct {
 func WithAssets(fsys fs.FS) HandlerOption {
 	return handlerOptFn(func(c *handlerConfig) {
 		c.assets = fsys
+	})
+}
+
+// WithPublicFiles serves application public files from fsys at their URL
+// paths, so a stylesheet's url("fonts/x.woff2") resolves as it does in dev and
+// in the static export (fw export copies the same app.publicDir). Relative
+// paths are preserved. Only GET and HEAD requests for existing regular files
+// are served; hidden files, debug/symbol artifacts, "/", "/index.html" and
+// anything under the reserved /_fw/ namespace fall through to the application.
+// A public file takes precedence over an application route with the same path,
+// so keep public names distinct from routes. Responses revalidate on every
+// request because these files are not content-hashed.
+func WithPublicFiles(fsys fs.FS) HandlerOption {
+	return handlerOptFn(func(c *handlerConfig) {
+		c.publicFiles = fsys
 	})
 }
 

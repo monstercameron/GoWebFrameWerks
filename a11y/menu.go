@@ -14,8 +14,11 @@ import (
 
 // MenuItem describes an item within a headless WAI-ARIA APG Menu.
 type MenuItem struct {
-	ID         string
-	Label      string
+	ID    string
+	Label string
+	// LabelFn supplies a current localized label when non-nil. Label remains
+	// the fallback for callers that use static text.
+	LabelFn    func(*rx.Track) string
 	Disabled   bool
 	DisabledFn func(*rx.Track) bool
 	// CheckedFn, when non-nil, renders the item with role="menuitemcheckbox"
@@ -308,7 +311,7 @@ func (m *Menu) typeahead(key string) bool {
 		if m.isDisabled(idx, rx.Untracked()) {
 			continue
 		}
-		label := strings.TrimSpace(m.items[idx].Label)
+		label := strings.TrimSpace(m.itemLabel(m.items[idx], rx.Untracked()))
 		if label == "" {
 			continue
 		}
@@ -320,6 +323,13 @@ func (m *Menu) typeahead(key string) bool {
 		}
 	}
 	return false
+}
+
+func (m *Menu) itemLabel(item MenuItem, t *rx.Track) string {
+	if item.LabelFn != nil {
+		return item.LabelFn(t)
+	}
+	return item.Label
 }
 
 // HandleTriggerKey handles keyboard input on the menu trigger button.
@@ -439,7 +449,11 @@ func (m *Menu) triggerItems() []h.Item {
 	}
 }
 
-// Trigger returns TriggerAttrs grouped into a single composable h.Item.
+// Trigger returns the trigger attributes grouped into a single composable h.Item.
+// It sets the generated trigger id. An application h.ID on the same element
+// replaces it in the DOM (the later id wins), which leaves aria-labelledby
+// pointing at a missing element. Set MenuOptions.TriggerID to the application
+// id instead; development builds (-tags fwdev) report the conflict.
 func (m *Menu) Trigger() h.Item {
 	return h.Items(m.triggerItems()...)
 }
@@ -601,7 +615,11 @@ func (m *Menu) Panel(renderItem func(idx int, item MenuItem) h.Node, panelAttrs 
 			if renderItem != nil {
 				node = renderItem(i, item)
 			} else {
-				node = h.Li(m.Item(i), h.T(item.Label))
+				if item.LabelFn != nil {
+					node = h.Li(m.Item(i), h.Text(item.LabelFn))
+				} else {
+					node = h.Li(m.Item(i), h.T(item.Label))
+				}
 			}
 			if node != nil {
 				ulItems = append(ulItems, node)

@@ -24,6 +24,60 @@ var (
 	activeSession *wasmSession
 )
 
+// CheckDuplicateIDs schedules a document-wide duplicate-id scan for the next animation frame,
+// so removals made by the same DOM turn settle before anything is reported. It reports each
+// duplicate id once per dev session and names the conflicting elements.
+func CheckDuplicateIDs(doc js.Value) {
+	wasmMu.Lock()
+	sess := activeSession
+	if sess == nil {
+		wasmMu.Unlock()
+		return
+	}
+	if sess.idWarner == nil {
+		sess.idWarner = NewDuplicateIDWarner()
+	}
+	warner := sess.idWarner
+	wasmMu.Unlock()
+	if !isJSObject(doc) {
+		return
+	}
+	win := doc.Get("defaultView")
+	if !isJSObject(win) {
+		return
+	}
+	var frame js.Func
+	frame = js.FuncOf(func(js.Value, []js.Value) any {
+		defer frame.Release()
+		scanDuplicateIDs(doc, warner)
+		return nil
+	})
+	if raf := win.Get("requestAnimationFrame"); raf.Type() == js.TypeFunction {
+		win.Call("requestAnimationFrame", frame)
+		return
+	}
+	frame.Invoke()
+}
+
+// scanDuplicateIDs reads every [id] element in doc and logs one warning per new duplicate.
+func scanDuplicateIDs(doc js.Value, warner *DuplicateIDWarner) {
+	els := doc.Call("querySelectorAll", "[id]")
+	n := els.Length()
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = els.Index(i).Get("id").String()
+	}
+	for _, id := range warner.Check(ids) {
+		var tags []string
+		for i := range ids {
+			if ids[i] == id {
+				tags = append(tags, els.Index(i).Get("tagName").String())
+			}
+		}
+		js.Global().Get("console").Call("warn", duplicateIDMessage(id, tags))
+	}
+}
+
 type flashEntry struct {
 	el      js.Value
 	timerID js.Value
@@ -46,6 +100,7 @@ type wasmSession struct {
 	hasHotkey    bool
 	sessionCtx   context.Context
 	overlayOwned bool
+	idWarner     *DuplicateIDWarner
 }
 
 func init() {

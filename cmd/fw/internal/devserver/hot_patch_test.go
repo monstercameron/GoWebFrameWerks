@@ -7,6 +7,19 @@ import (
 	"testing"
 )
 
+func TestParseStrictRootCSSVarsQuotedCloseBrace(t *testing.T) {
+	vars, _, ok := parseStrictRootCSSVars(`:root { --content: "}"; --color: red; }`)
+	if !ok {
+		t.Fatal("quoted close brace made valid root CSS fail")
+	}
+	if got, want := vars["--content"], `"}"`; got != want {
+		t.Errorf("content got %q, want %q", got, want)
+	}
+	if got, want := vars["--color"], "red"; got != want {
+		t.Errorf("color got %q, want %q", got, want)
+	}
+}
+
 func TestDiffHotPatchesAllowedChanges(t *testing.T) {
 	prev := `package view
 

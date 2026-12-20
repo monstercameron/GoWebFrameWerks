@@ -326,7 +326,8 @@ func TestUnitMicrotaskDeterministicSynctest(t *testing.T) {
 
 			var ranA, ranNil atomic.Bool
 			rx.ScheduleMicrotask(ctxA, func() { ranA.Store(true) })
-			rx.ScheduleMicrotask(nil, func() { ranNil.Store(true) })
+			nilDone := make(chan struct{})
+			rx.ScheduleMicrotask(nil, func() { ranNil.Store(true); close(nilDone) })
 
 			// Flushing ctxB must NOT drain ctxA or nil runtime queue.
 			rx.FlushMicrotasks(ctxB)
@@ -338,9 +339,11 @@ func TestUnitMicrotaskDeterministicSynctest(t *testing.T) {
 			if !ranA.Load() || ranNil.Load() {
 				t.Fatalf("got (ranA=%v, ranNil=%v), want (true, false)", ranA.Load(), ranNil.Load())
 			}
-			rx.FlushMicrotasks(nil)
+			// A nil context has no Runtime to flush, so its private queue runs on the
+			// automatic drain timer rather than on FlushMicrotasks(nil).
+			<-nilDone
 			if !ranNil.Load() {
-				t.Fatal("got ranNil=false after FlushMicrotasks(nil), want true")
+				t.Fatal("got ranNil=false after the automatic drain, want true")
 			}
 		})
 	})

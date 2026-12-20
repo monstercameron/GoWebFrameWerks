@@ -130,10 +130,10 @@ func TestBugfixSec3SSRHostileBindPropValues(t *testing.T) {
 }
 
 func TestBugfixSec3HydrateRoundTripBindProp(t *testing.T) {
-	for _, val := range []string{"a</b", "a</script>b", "a<!--b", "a]]>b", "10px"} {
+	for _, val := range []string{"a</b", "a</script>b", "a<!--b", "10px"} {
 		t.Run(val, func(t *testing.T) {
 			if err := css.ValidateCSSValue(val); err != nil {
-				t.Skipf("validator rejects %q", val)
+				t.Fatalf("validator rejects %q: %v", val, err)
 			}
 			sig := rx.New(val)
 			mux := router.New()
@@ -146,5 +146,11 @@ func TestBugfixSec3HydrateRoundTripBindProp(t *testing.T) {
 			_ = dom
 			env.AssertNoLeaks()
 		})
+	}
+}
+
+func TestBugfixSec3HydrateRoundTripBindPropRejectsCDATAEnd(t *testing.T) {
+	if err := css.ValidateCSSValue("a]]>b"); err == nil {
+		t.Fatal("ValidateCSSValue accepted a]]>b, want an error")
 	}
 }

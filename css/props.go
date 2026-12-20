@@ -419,6 +419,18 @@ func Bottom(v Length) Rule { return propDecl("bottom", string(v)) }
 // Left sets the left property to its argument.
 func Left(v Length) Rule { return propDecl("left", string(v)) }
 
+// InsetInlineStart sets inset-inline-start to its argument.
+func InsetInlineStart(v Length) Rule { return propDecl("inset-inline-start", string(v)) }
+
+// InsetInlineEnd sets inset-inline-end to its argument.
+func InsetInlineEnd(v Length) Rule { return propDecl("inset-inline-end", string(v)) }
+
+// InsetBlockStart sets inset-block-start to its argument.
+func InsetBlockStart(v Length) Rule { return propDecl("inset-block-start", string(v)) }
+
+// InsetBlockEnd sets inset-block-end to its argument.
+func InsetBlockEnd(v Length) Rule { return propDecl("inset-block-end", string(v)) }
+
 // ZIndex sets z-index to v.
 func ZIndex(v int) Rule { return declRule{prop: "z-index", val: strconv.Itoa(v)} }
 
@@ -427,6 +439,9 @@ func Overflow(v string) Rule { return propDecl("overflow", v) }
 
 // Transition sets the transition property to its argument.
 func Transition(v string) Rule { return propDecl("transition", v) }
+
+// Animation sets the animation property to its argument.
+func Animation(v string) Rule { return propDecl("animation", v) }
 
 // TransitionAll sets transition to all properties over 150 ms with the standard ease curve.
 func TransitionAll() Rule {
@@ -468,6 +483,20 @@ func ListStyle(v string) Rule { return propDecl("list-style", v) }
 
 // Outline sets the outline property to its argument.
 func Outline(v string) Rule { return propDecl("outline", v) }
+
+// OutlineOffset sets outline-offset to its argument.
+func OutlineOffset(v Length) Rule { return propDecl("outline-offset", string(v)) }
+
+// CustomProp declares a local custom property, for example
+// CustomProp("--card-gap", "8px"). Why: name goes through ValidateVarName and
+// the value through ValidateCSSValue, the same audit as every other typed
+// declaration, so a widget no longer needs RawDecl just to set a variable.
+// Read it back with Var(name).
+func CustomProp(name, v string) Rule {
+	mustValidVarName(name)
+	mustValidCSSValue(v)
+	return declRule{prop: name, val: v}
+}
 
 // WhiteSpace sets the white-space property to its argument.
 func WhiteSpace(v string) Rule { return propDecl("white-space", v) }

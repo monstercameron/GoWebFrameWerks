@@ -13,7 +13,6 @@ import (
 	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/css"
-	"github.com/monstercameron/GoWebFrameWerks/devtools"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
@@ -327,6 +326,10 @@ type headManager struct {
 	// titled records that applyTitle wrote document.title, so restoring the base
 	// is needed. A title bound to "" after a value must be restored too.
 	titled bool
+	// docAttrs holds the live html and body attribute bindings, and attrSeq
+	// numbers them so a disposal removes exactly its own binding.
+	docAttrs map[docAttrKey]*docAttrState
+	attrSeq  uint64
 }
 
 func newHeadManager(jg *jsGlobals) *headManager {
@@ -428,6 +431,8 @@ func (hm *headManager) apply(ctx context.Context, d view.HeadDirective) {
 		hm.applyPreload(d.Key, d.Value)
 	case "alternate":
 		hm.applyAlternate(d.Key, d.Value)
+	case view.HTMLAttrKind, view.BodyAttrKind:
+		hm.bindDocAttr(ctx, d)
 	case "jsonld":
 		hm.appendJSONLD(d.Value)
 	case "canonical":
@@ -505,6 +510,9 @@ type wasmRuntime struct {
 	// the last list to settle replays the call (CL-06).
 	hydrateChunks int
 	readyOwner    *rx.Owner
+	htmlBufMu     sync.Mutex
+	htmlBufFree   [4]*htmlBuf
+	htmlBufN      int
 }
 
 const (
@@ -679,6 +687,9 @@ func (rt *wasmRuntime) flushDOMOps() {
 	db.strU16Len = 0
 
 	db.flushOps.Invoke(db.jsOpBuf, opCount, strData)
+	if devhook.Enabled {
+		checkDuplicateIDs(js.Global().Get("document"))
+	}
 	if cap(curStr) <= 1<<20 {
 		db.strBufSpare = curStr[:0]
 	}
@@ -1017,7 +1028,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 	}
 
 	if devhook.Enabled {
-		devtools.Install(rootCtx)
+		installDevtools(rootCtx)
 		devhook.RegisterOwnerDOM(mountEl, devhook.OwnerMeta{
 			ID:   1,
 			Name: "AppRoot(" + selector + ")",
@@ -1243,6 +1254,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		a.onMount(rootCtx)
 	}
 	if devhook.Enabled {
+		checkDuplicateIDs(js.Global().Get("document"))
 		scheduleUnmountedIslandCheck(rt, rootOwner, mountEl)
 	}
 

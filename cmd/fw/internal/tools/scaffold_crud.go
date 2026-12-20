@@ -74,16 +74,24 @@ func ParseCRUDTableSpec(raw string) (CRUDTableSpec, error) {
 	}
 
 	tableSnake := strings.Join(words, "_")
+	// The length limit applies to the derived table name, which can be longer
+	// than the raw input (camelCase word boundaries add underscores).
+	if len(tableSnake) > 64 {
+		return CRUDTableSpec{}, fmt.Errorf("invalid --table %q: derived table name must be at most 64 characters", raw)
+	}
 	slug := strings.Join(words, "-")
 
 	singularWords := make([]string, len(words))
 	copy(singularWords, words)
 	singularWords[len(singularWords)-1] = singularizeCRUDWord(singularWords[len(singularWords)-1])
 
+	// A last word that is already its own singular form (for example "task",
+	// "address" or "bus") is pluralized; a word that singularizes to something
+	// else is already plural and is kept as written.
 	pluralWords := make([]string, len(words))
 	copy(pluralWords, words)
-	if !strings.HasSuffix(pluralWords[len(pluralWords)-1], "s") {
-		pluralWords[len(pluralWords)-1] = pluralizeCRUDWord(pluralWords[len(pluralWords)-1])
+	if last := pluralWords[len(pluralWords)-1]; singularizeCRUDWord(last) == last {
+		pluralWords[len(pluralWords)-1] = pluralizeCRUDWord(last)
 	}
 
 	entity := joinPascalCase(singularWords)
@@ -127,7 +135,7 @@ func singularizeCRUDWord(w string) string {
 		return "bus"
 	case "movies", "cookies", "zombies", "pies", "ties", "dies":
 		return w[:len(w)-1]
-	case "series", "species", "news", "data":
+	case "series", "species", "news", "data", "status":
 		return w
 	}
 	if len(w) > 3 && strings.HasSuffix(w, "ies") {
@@ -149,6 +157,10 @@ func singularizeCRUDWord(w string) string {
 
 func pluralizeCRUDWord(w string) string {
 	if w == "" {
+		return w
+	}
+	switch w {
+	case "series", "species", "news", "data":
 		return w
 	}
 	if len(w) > 1 && strings.HasSuffix(w, "y") {
@@ -210,7 +222,7 @@ func crudTemplateFiles(modName string, spec CRUDTableSpec) map[string]string {
 	}
 
 	return map[string]string{
-		"go.mod":             fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, FrameworkModuleVersion),
+		"go.mod":             fmt.Sprintf("module %s\n\ngo 1.25.0\n\nrequire github.com/monstercameron/GoWebFrameWerks %s\n", modName, PinnedFrameworkVersion()),
 		"assets.go":          crudAssetsTemplate,
 		"dist/.gitkeep":      "",
 		"README.md":          render(crudReadmeTemplate),

@@ -442,6 +442,24 @@ func SkipLink(targetID, label string) h.Node {
 	)
 }
 
+// SkipLinkFn renders the same anchor as SkipLink, with the label read
+// reactively on every evaluation. Use it when the label follows a live locale
+// switch: label is called with the tracked read, so any signal it reads
+// (for example an i18n.BindT getter) updates the text in place. A nil label
+// falls back to the English default used by SkipLink.
+func SkipLinkFn(targetID string, label rx.Getter[string]) h.Node {
+	id := strings.TrimPrefix(targetID, "#")
+	if label == nil {
+		label = func(*rx.Track) string { return "Skip to main content" }
+	}
+	return h.A(
+		h.Href("#"+id),
+		skipLinkStyle,
+		h.Data("fw-skip-link", "1"),
+		h.Text(label),
+	)
+}
+
 // MoveFocusOnRoute moves keyboard focus to targetSelector (falling back to
 // "main, [role='main'], h1" when empty or unmatched) and announces the current
 // document title on route transitions.

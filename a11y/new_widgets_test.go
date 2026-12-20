@@ -537,6 +537,18 @@ func TestToastManagerLifecycleCapAnnouncementsAndAttrs(t *testing.T) {
 	})
 }
 
+func TestToastManagerRegionLabelOption(t *testing.T) {
+	const want = "Notificaciones"
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		tm := a11y.NewToastManager(ctx, a11y.WithRegionLabel(want))
+		return h.Div(tm.Region())
+	})
+
+	if got := dom.ByRole("region", want).Exists(); !got {
+		t.Fatalf("localized toast region exists = %v, want true", got)
+	}
+}
+
 // --- UI-1: ContextMenu ---
 
 func TestContextMenuCoordsShiftF10EscapeAndFocusRestore(t *testing.T) {

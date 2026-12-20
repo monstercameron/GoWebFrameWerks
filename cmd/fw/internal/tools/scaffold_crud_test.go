@@ -56,6 +56,44 @@ func TestParseCRUDTableSpec(t *testing.T) {
 	}
 }
 
+func TestParseCRUDTableSpecPluralAndTableLength(t *testing.T) {
+	cases := []struct {
+		name   string
+		raw    string
+		entity string
+		plural string
+	}{
+		{name: "singular uncountable-looking ss noun", raw: "address", entity: "Address", plural: "Addresses"},
+		{name: "singular us noun", raw: "bus", entity: "Bus", plural: "Buses"},
+		{name: "singular y noun", raw: "category", entity: "Category", plural: "Categories"},
+		{name: "plural stays plural", raw: "tasks", entity: "Task", plural: "Tasks"},
+		{name: "plural ies stays plural", raw: "categories", entity: "Category", plural: "Categories"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParseCRUDTableSpec(tc.raw)
+			if err != nil {
+				t.Fatalf("ParseCRUDTableSpec(%q) unexpected err = %v", tc.raw, err)
+			}
+			if got.Entity != tc.entity || got.EntityPlural != tc.plural {
+				t.Fatalf("ParseCRUDTableSpec(%q) entity/plural = %q/%q, want %q/%q",
+					tc.raw, got.Entity, got.EntityPlural, tc.entity, tc.plural)
+			}
+		})
+	}
+
+	// A camelCase input of 64 characters derives a longer snake_case table
+	// name (one underscore per word boundary), which must still respect the
+	// 64-character table limit.
+	derivedTooLong := strings.Repeat("aB", 32)
+	if _, err := ParseCRUDTableSpec(derivedTooLong); err == nil {
+		t.Fatalf("ParseCRUDTableSpec(%q) expected table length error, got nil", derivedTooLong)
+	}
+	if _, err := ParseCRUDTableSpec(strings.Repeat("a", 64)); err != nil {
+		t.Fatalf("ParseCRUDTableSpec(64 lowercase letters) unexpected err = %v", err)
+	}
+}
+
 func TestScaffoldCRUDCompilesNativeWasmAndVetsClean(t *testing.T) {
 	base := t.TempDir()
 

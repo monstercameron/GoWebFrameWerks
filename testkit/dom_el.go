@@ -11,6 +11,7 @@ import (
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
+	"github.com/monstercameron/GoWebFrameWerks/web/device"
 )
 
 // TestEl wraps a queried headless DOM element for assertions and interactions.
@@ -167,6 +168,12 @@ func (e *TestEl) dispatchEvent(name string, data view.EventData) (prevented bool
 		if cur.kind == kindElement {
 			chain = append(chain, cur)
 		}
+	}
+	// Mirror the browser: a toggle event carries the target's open property,
+	// which the headless DOM keeps as the open boolean attribute.
+	if len(chain) > 0 && name == "toggle" && !data.HasOpen {
+		data.HasOpen = true
+		data.Open = chain[0].bools["open"]
 	}
 	e.dom.mu.RUnlock()
 
@@ -492,6 +499,7 @@ func (e *TestEl) Input(val string) {
 	e.dom.mu.Lock()
 	e.node.value = val
 	e.node.hasValue = true
+	e.node.selSet = false
 	e.node.attrs["value"] = val
 	bv := e.node.bindVal
 	e.dom.mu.Unlock()
@@ -512,6 +520,7 @@ func (e *TestEl) Change(val string) {
 	e.dom.mu.Lock()
 	e.node.value = val
 	e.node.hasValue = true
+	e.node.selSet = false
 	e.node.attrs["value"] = val
 	bv := e.node.bindVal
 	bs := e.node.bindSel
@@ -524,6 +533,33 @@ func (e *TestEl) Change(val string) {
 		bs.Write(val)
 	}
 	e.dispatchEvent("change", view.EventData{Value: val})
+	e.dom.Flush()
+}
+
+// SelectFiles simulates the user choosing files in a file input. It hands the
+// selection to the BindFiles listener, then dispatches a change event whose
+// FilesCount is len(files), so both listeners see the same selection in the
+// same order as the browser delivers them. Calling it with no files clears the
+// selection. A disabled input ignores the selection, as the browser does.
+// Files should come from device.NewMemoryFile.
+func (e *TestEl) SelectFiles(files ...device.File) {
+	e.t.Helper()
+	e.mustExist("SelectFiles")
+
+	e.dom.mu.RLock()
+	disabled := disabledLocked(e.node)
+	bf := e.node.bindFile
+	e.dom.mu.RUnlock()
+	if disabled {
+		return
+	}
+
+	selection := make([]device.File, len(files))
+	copy(selection, files)
+	if bf != nil && bf.OnFiles != nil {
+		bf.OnFiles(selection)
+	}
+	e.dispatchEvent("change", view.EventData{FilesCount: len(selection)})
 	e.dom.Flush()
 }
 

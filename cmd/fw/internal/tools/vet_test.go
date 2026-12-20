@@ -5,7 +5,59 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/diag"
 )
+
+func TestVetIgnoreDirective(t *testing.T) {
+	testCases := []struct {
+		name      string
+		src       string
+		diags     []diag.Diagnostic
+		wantCodes []string
+	}{
+		{
+			name:      "reasoned directive suppresses the next line",
+			src:       "package sample\n//fw:ignore FW-VET-TEST deliberate example\nvar x = 1\n",
+			diags:     []diag.Diagnostic{{Code: "FW-VET-TEST", File: "sample.go", Line: 3}},
+			wantCodes: nil,
+		},
+		{
+			name:      "directive without reason does not suppress and is reported",
+			src:       "package sample\n//fw:ignore FW-VET-TEST\nvar x = 1\n",
+			diags:     []diag.Diagnostic{{Code: "FW-VET-TEST", File: "sample.go", Line: 3}},
+			wantCodes: []string{"FW-VET-TEST", "FW-VET-IGNORE"},
+		},
+		{
+			name:      "directive for another rule does not suppress",
+			src:       "package sample\n//fw:ignore FW-VET-OTHER stale reason\nvar x = 1\n",
+			diags:     []diag.Diagnostic{{Code: "FW-VET-TEST", File: "sample.go", Line: 3}},
+			wantCodes: []string{"FW-VET-TEST", "FW-VET-IGNORE"},
+		},
+		{
+			name:      "directive with no finding is reported as stale",
+			src:       "package sample\n//fw:ignore FW-VET-OTHER stale reason\nvar y = 2\n",
+			diags:     nil,
+			wantCodes: []string{"FW-VET-IGNORE"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "sample.go"), []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got := applyVetIgnores(dir, tc.diags)
+			var codes []string
+			for _, d := range got {
+				codes = append(codes, d.Code)
+			}
+			if strings.Join(codes, ",") != strings.Join(tc.wantCodes, ",") {
+				t.Fatalf("got %v, want %v", codes, tc.wantCodes)
+			}
+		})
+	}
+}
 
 func writeTempGoFile(t *testing.T, dir, rel, src string) {
 	t.Helper()

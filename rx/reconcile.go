@@ -3,7 +3,6 @@ package rx
 import (
 	"context"
 
-	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
 )
 
@@ -48,47 +47,6 @@ func ReconcileEqual[K comparable, T any](
 		stats = reconcileKeyedList(list, fresh, eq)
 	})
 	return stats
-}
-
-// setRowValForce updates r.val unconditionally after the caller already verified
-// inequality with the custom reconcile equality predicate.
-func (l *KeyedList[K, T]) setRowValForce(r *keyedRow[K, T], next T) {
-	checkMemoWrite()
-
-	l.valWriteMu.RLock()
-	r.val.mu.Lock()
-	r.val.val = next
-	r.val.ver.Add(1)
-	head := r.val.subsHead
-	if head == nil {
-		r.val.mu.Unlock()
-		l.valWriteMu.RUnlock()
-		if devhook.Enabled && r.val.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-		}
-		return
-	}
-	if head.nextSub == nil {
-		c := head.comp
-		r.val.mu.Unlock()
-		l.valWriteMu.RUnlock()
-		if devhook.Enabled && r.val.devKey != "" {
-			devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-		}
-		notifySingleSub(c)
-		return
-	}
-	var stackSubs [8]*compNode
-	subs := stackSubs[:0]
-	for e := head; e != nil; e = e.nextSub {
-		subs = append(subs, e.comp)
-	}
-	r.val.mu.Unlock()
-	l.valWriteMu.RUnlock()
-	if devhook.Enabled && r.val.devKey != "" {
-		devhook.RecordCausal(devhook.CausalEvent{Kind: "signal.set", Target: r.val.devKey})
-	}
-	notifySubscribers(subs)
 }
 
 func reconcileKeyedList[K comparable, T any](
@@ -155,7 +113,7 @@ func reconcileKeyedList[K comparable, T any](
 					stats.Unchanged++
 				} else {
 					stats.Updated++
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: true})
 				}
 			}
 			stats.Removed = oldLen - n
@@ -184,7 +142,7 @@ func reconcileKeyedList[K comparable, T any](
 			unlock()
 
 			for _, u := range updates {
-				l.setRowValForce(u.row, u.val)
+				l.applyRowValForce(u)
 			}
 			if orderChanged {
 				l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
@@ -311,7 +269,7 @@ func reconcileKeyedList[K comparable, T any](
 					idxSig = r.index
 				}
 				if valChanged || idxSig != nil {
-					updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: valChanged, idxSig: idxSig})
+					updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: valChanged, idxSig: idxSig})
 				}
 			}
 			stats.Reordered = reordered
@@ -332,7 +290,7 @@ func reconcileKeyedList[K comparable, T any](
 					syncIndexSig(u.row, u.idxSig)
 				}
 				if u.hasVal {
-					l.setRowValForce(u.row, u.val)
+					l.applyRowValForce(u)
 				}
 			}
 			l.emitDerived(keyedListEvent[K]{op: keyedListOpReset})
@@ -443,7 +401,7 @@ func reconcileKeyedList[K comparable, T any](
 					}
 				}
 			} else if !nowEqual {
-				updates = append(updates, keyedRowUpdate[K, T]{row: r, val: item, hasVal: true})
+				updates = append(updates, keyedRowUpdate[K, T]{row: r, gen: r.generation.Load(), val: item, hasVal: true})
 				stats.Unchanged--
 				stats.Updated++
 			}
@@ -476,7 +434,7 @@ func reconcileKeyedList[K comparable, T any](
 				idxSig = staged.index
 			}
 			if valChanged || idxSig != nil {
-				updates = append(updates, keyedRowUpdate[K, T]{row: staged, val: item, hasVal: valChanged, idxSig: idxSig})
+				updates = append(updates, keyedRowUpdate[K, T]{row: staged, gen: staged.generation.Load(), val: item, hasVal: valChanged, idxSig: idxSig})
 			}
 		} else {
 			r := &backing[backIdx]
@@ -523,7 +481,7 @@ func reconcileKeyedList[K comparable, T any](
 			syncIndexSig(u.row, u.idxSig)
 		}
 		if u.hasVal {
-			l.setRowValForce(u.row, u.val)
+			l.applyRowValForce(u)
 		}
 	}
 	if orderChanged {

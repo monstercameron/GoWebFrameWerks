@@ -6,6 +6,68 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.10.0] - 2026-12-20
+
+### Added
+
+- `h.SubmitButton` renders `type="submit"`; `h.Button` is unchanged and still has no default type (#35).
+- `h.DataValue[T]` writes a `data-*` attribute from a string, bool, integer or float (#35).
+- `h.BindIntField` and `h.BindFloatField` bind a typed `validate` number field without a hand-written adapter (#35).
+- `h.FieldGroup` renders a label, the control, an optional description and the field's live error (#35).
+- `h.LongPress` runs a hold action after a set duration and a tap action otherwise, scoped to the mount owner; keyboard activation always runs the tap action (#53).
+- `h.ThrottleLeadingOnly` runs the first activation and drops the rest of the window, with no trailing call (#52).
+- `h.SkipEditable` keeps a shortcut from firing while a text field or contenteditable host has focus; `h.Event.TargetEditable` reports it (#65).
+- `h.Event.Open` and `h.Event.HasOpen` report the resulting open state of a `toggle` event (#50).
+- `h.BindEmptyAttr` keeps a bound attribute present with an empty value instead of removing it, in SSR and on the client (#28).
+- `h.HTMLAttr`, `h.BodyAttr`, `h.BindHTMLAttr` and `h.BindBodyAttr` set attributes on `<html>` and `<body>` (a theme, `color-scheme`) in SSR and on the client; `lang` and `dir` stay with `i18n` (#59).
+- `h.ElRef.SetPointerCapture`, `ReleasePointerCapture` and `HasPointerCapture` (#62).
+- `h.ElRef.Selection`, `SetSelection` and `ReplaceSelection` with `h.TextSelection`, in UTF-16 offsets like the DOM (#79).
+- `css.RangeThumbWebKit`, `RangeTrackWebKit`, `RangeThumbGecko` and `RangeTrackGecko` emit range-input selectors per engine (#62).
+- `css.MediaWidthAtLeast`, `MediaWidthAtMost`, `MediaWidthGreaterThan`, `MediaWidthLessThan`, the height variants and `css.MediaAnd` build media queries without strings (#64).
+- `css.Animation`, `css.InsetInlineStart`, `InsetInlineEnd`, `InsetBlockStart`, `InsetBlockEnd`, `css.OutlineOffset` and `css.CustomProp` (#55).
+- `a11y.WithRegionLabel` names the toast region; `a11y.ToastManager.KeyedItems` returns the toasts as a keyed list for animated rendering (#48, #36).
+- `a11y.DatePicker.SetViewMonth` moves the visible month without selecting a date (#78).
+- `a11y.SkipLinkFn`, and `LabelFn` on `MenuItem`, `ComboboxOption` and `ListboxOption`, read their text when it is displayed, so a locale switch updates them; `validate.Form.FieldErrorWith` does the same for error messages (#40).
+- `rx.KeyedList.RowsRangeSnapshot` copies only the rows in a window; `virtual.List` uses it (#68).
+- `rx.Owner.LiveChildCount` (#22).
+- `virtual.Options.ContainerRef` lets a list observe a scroll container the application owns (#13).
+- `web/device.FilesFromDrop` returns the files of a drop or paste event in order, without copying their contents (#61).
+- `testkit.TestEl.SelectFiles` delivers a file selection to `h.BindFiles` and fires `change` (#73).
+- `testkit.EventData` with `TestEl.DispatchEventData`, `TestDOM.DispatchDocumentEventData` and `DispatchWindowEventData` set pointer, wheel and key fields from outside the module (#69).
+- `testkit.TestEl.Selection`, `SetSelection` and `ReplaceSelection` (#79).
+- `app.WithPublicFiles` serves files from a public folder at their URL paths; `fw export` and the deploy targets copy the folder into the export (#58).
+- `app.WriteBoostFrameContext` takes the request context; boosted frames and server islands carry their CSS and apply it through the CSSOM before the swap (#21).
+- `fw dev --preview <addr>` serves application pages on a second, LAN-reachable address. It serves no dev endpoints, no MCP and no session token; the default listener stays loopback-only (#60).
+- `fw new --experimental` scaffolds a Go 1.27 project with `fwexp` enabled; `fw new` pins the framework version it was built from (#34).
+- `//fw:ignore <RULE> <reason>` on the line before a finding suppresses that one `fw vet` rule; a directive without a reason, or one that suppresses nothing, is reported (#34).
+- `fw vet` rule `FW-VET-MENU-TRIGGER-ID` flags an `h.ID` on the element that carries a menu, context menu or date picker `Trigger()`; `fwdev` builds warn when an element gets two ids (#80).
+- `fw update --tags` and `UpdateOptions.BuildTags` (#32).
+- Migration notes: "Migrating to v1.10.0" in `docs/07-cli-mcp-testing-security.md`.
+
+### Changed
+
+- Clearing a number input bound with `h.BindIntValue`, `BindIntValueFn`, `BindFloatValue` or `BindFloatValueFn` sets the value to 0 and leaves the box empty while typing; before, the old number stayed (#19).
+- `testkit.Env.AssertNoLeaks` reports an `rx.Owner` still attached to the environment's root after the DOMs are disposed, and falls back to counting goroutines when the leak profile is unavailable. A test that hangs work on `env.Ctx()` without disposing it now fails; give it its own scope with `rx.NewRootContext(env.Ctx())` and dispose that in `t.Cleanup` (#22).
+- `rx.ScheduleMicrotask` with a context that has no runtime runs on the automatic timer only; `FlushMicrotasks(nil)` no longer drains it. Microtask and after-commit queues live on the `rx.Runtime` instead of package globals (#27).
+- `fw update` resolves receivers with `go/types`, so a rule fires only on framework types and an application's own method of the same name is left alone. Every rewritten file is type-checked again; an edit that would break the build is reverted and reported as `FW-UPDATE-TYPECHECK`. Files whose types cannot be loaded fall back to name matching and are listed (#32).
+- `fw vet` flags `nil` passed to any tracked `rx` read (`At`, `Len`, `Data` and the rest), not only `Get`; an unproven receiver is a warning (#81).
+- `fw size` checks the untagged and the production dependency graphs and names the graph in each warning (#72).
+- Production client builds no longer link the `devtools` package; `fwdev` builds scan the DOM for duplicate ids after mount and after each flush (#51).
+- A FLIP exit row is `inert` and `aria-hidden` while it animates out, so clicks reach the element under it (#36).
+- CI runs the test suite with `-tags production`, reports per-package coverage floors, and the `fwexp` auth tests block (#23).
+- `.gitattributes` pins LF line endings (#18).
+
+### Fixed
+
+- `parallel`: a worker that fails to start falls back to the main thread once, with one `FW-PARALLEL-FALLBACK` warning; queued tasks and streams run there instead of failing with `FW-PARALLEL-WORKER-DIED` (#11).
+- `rx`: a derived list rebuild and keyed-list row writes read private copies taken under the source lock, so a row removed meanwhile is never read or written (#26).
+- The client's HTML buffer free-list lives on the runtime instead of a package global (#25).
+- A11y: a combobox panel in a portal is positioned in its containing block's coordinates (#56).
+- `fw`: CRUD scaffolds pluralise `address` and `bus` correctly and apply the 64-character limit to the derived table name; a quoted `}` in root CSS variables no longer ends the block (#15).
+- Integration tests that were skipped for #9 and #14 run again; two CSS security tests fail instead of skipping (#18, #24).
+- `docs/12-security-threat-model.md` says `base-uri 'none'`, which is what the server sends (#21).
+- Restaurant demo: undoing a change to an order that had since moved to another table put the order back on its old table, so the table that held it stopped updating its totals. Undo now keeps the order where it is, and the sync test picks orders in a stable order so a seeded run is reproducible.
+
 ## [1.9.0] - 2026-12-20
 
 ### Added

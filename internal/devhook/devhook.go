@@ -174,3 +174,9 @@ func ScaleProfileSnapshot() ScaleProfile { return ScaleProfile{} }
 
 // ResetScaleProfile clears accumulated scale profile metrics (no-op when !fwdev).
 func ResetScaleProfile() {}
+
+// Warn reports a development-only diagnostic (no-op when !fwdev).
+func Warn(msg string) {}
+
+// SetWarnHook registers a listener for Warn messages (no-op when !fwdev).
+func SetWarnHook(fn func(string)) {}

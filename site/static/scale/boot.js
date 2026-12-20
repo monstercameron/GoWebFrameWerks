@@ -175,7 +175,7 @@
   const wasmURL = new URL("./scale.wasm", window.location.href).href;
   const wasmExecURL = new URL("./wasm_exec.js", window.location.href).href;
   const workerURL = new URL("./worker.js", window.location.href).href;
-  const buildHash = "1.9-scale";
+  const buildHash = "1.10-scale";
 
   async function compileWasmModule(url) {
     if (typeof WebAssembly.compileStreaming === "function") {

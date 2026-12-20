@@ -357,6 +357,28 @@ func (dp *DatePicker) Focused(t *rx.Track) CalendarDate { return dp.focused.Get(
 // ViewMonth returns the first day of the displayed month.
 func (dp *DatePicker) ViewMonth(t *rx.Track) CalendarDate { return dp.viewMonth.Get(t) }
 
+// SetViewMonth displays d's month and moves focus to the nearest enabled day
+// in that month without changing the selected date or invoking OnSelect. When
+// that month is already displayed and the focused day is still enabled, focus
+// is kept. It reports false, leaving state unchanged, when d is invalid or no
+// enabled day exists in its month within [Min, Max].
+func (dp *DatePicker) SetViewMonth(d CalendarDate) bool {
+	if !d.Valid() {
+		return false
+	}
+	target := firstOfMonth(d)
+	if cur := dp.focused.Peek(); dp.viewMonth.Peek().Equal(target) && cur.Valid() &&
+		cur.Year == target.Year && cur.Month == target.Month && !dp.isDisabled(cur, rx.Untracked()) {
+		return true
+	}
+	resolved, ok := dp.resolveMonthDate(target, 1)
+	if !ok || resolved.Year != target.Year || resolved.Month != target.Month {
+		return false
+	}
+	dp.moveFocusTo(resolved, false)
+	return true
+}
+
 // MonthGrid returns the complete 42-cell (6-week)
 // calendar grid for the currently displayed month.
 func (dp *DatePicker) MonthGrid(t *rx.Track) []CalendarCell { return dp.monthGrid.Get(t) }

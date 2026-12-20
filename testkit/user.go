@@ -220,6 +220,7 @@ func (u *UserEvent) Type(el *TestEl, text string) {
 			next := cur + key
 			el.node.value = next
 			el.node.hasValue = true
+			el.node.selSet = false
 			bv := el.node.bindVal
 			el.dom.mu.Unlock()
 
@@ -267,6 +268,7 @@ func (u *UserEvent) Clear(el *TestEl) {
 	el.dom.mu.Lock()
 	el.node.value = ""
 	el.node.hasValue = true
+	el.node.selSet = false
 	bv := el.node.bindVal
 	bs := el.node.bindSel
 	el.dom.mu.Unlock()

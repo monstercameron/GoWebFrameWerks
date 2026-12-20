@@ -297,6 +297,7 @@ func (st *flipState) onRowExit(key string, el view.ElementHandle, done func()) b
 	if st.opts.PopLayout {
 		applyPopLayout(el, rect)
 	}
+	markExitingInert(el)
 
 	dur := st.opts.Exit.Duration
 	if dur <= 0 {
@@ -339,6 +340,19 @@ func (st *flipState) onRowExit(key string, el view.ElementHandle, done func()) b
 	})
 
 	return true
+}
+
+// markExitingInert makes a leaving row inert and hidden from assistive tech for
+// the length of its exit animation, matching anim.Presence. Without it, a fading
+// row keeps receiving pointer events over the content beneath it. Handles that
+// cannot write attributes are left unchanged.
+func markExitingInert(el view.ElementHandle) {
+	setter, ok := el.(interface{ SetAttr(name, value string) })
+	if !ok {
+		return
+	}
+	setter.SetAttr("inert", "")
+	setter.SetAttr("aria-hidden", "true")
 }
 
 func (st *flipState) trackActive(key string, anim *graphics.AnimationHandle) {

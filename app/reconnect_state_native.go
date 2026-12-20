@@ -5,6 +5,10 @@ package app
 import "sync"
 
 var (
+	// The native reconnect store intentionally outlives individual App values:
+	// reconnect state is process-local and keyed by the caller's namespace so a
+	// replacement App can resume it. ReconnectStore.Clear removes an entry when
+	// callers no longer need it.
 	nativeReconnectMu    sync.RWMutex
 	nativeReconnectStore = make(map[string]string)
 )

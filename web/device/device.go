@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -93,6 +94,18 @@ func BindFiles(fn func([]File)) view.Item {
 			fn(filesFromRaw(rawFileList))
 		},
 	}
+}
+
+// FilesFromDrop returns the ordered files carried by a drop event's
+// dataTransfer (or a paste event's clipboardData), so a handler on any element
+// can read them. The result is nil when the event carries no files. On js/wasm
+// it reads the DOM event's FileList; on native builds the RawVal given to
+// h.NewEvent may be a []File fixture. The snapshot only keeps File references:
+// no content is copied during dispatch, and bytes are read later through
+// File.Bytes or File.Reader, which honour their context. Reading bytes inside
+// the event handler itself is rejected on js/wasm, so read them after it returns.
+func FilesFromDrop(ev h.Event) []File {
+	return filesFromDropEvent(ev)
 }
 
 // GeoPosition represents a geographic coordinate snapshot from the Geolocation API.

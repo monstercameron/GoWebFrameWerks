@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 )
 
@@ -249,5 +250,25 @@ func TestServerIslandScriptAndHandler(t *testing.T) {
 	h.ServeHTTP(recHead, reqHead)
 	if recHead.Code != http.StatusOK || recHead.Body.Len() != 0 {
 		t.Fatalf("HEAD = %d len=%d, want 200 len=0", recHead.Code, recHead.Body.Len())
+	}
+}
+
+func TestServerIslandHandlerShipsCSSChunk(t *testing.T) {
+	handler := ServerIslandHandler(nil, map[string]ServerIslandFunc{
+		"badge": func(_ context.Context, _ string) (h.Node, error) {
+			return h.Div(css.Style(css.Padding("4px")), h.T("ok")), nil
+		},
+	})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_fw/islands/badge", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(body, `data-fw-css-chunk="partial"`) || !strings.Contains(body, "padding:4px") {
+		t.Fatalf("island response omitted its CSS chunk: %s", body)
+	}
+	if strings.Contains(body, "<style") {
+		t.Fatalf("island response must not emit a bare <style> without a nonce: %s", body)
 	}
 }

@@ -1269,6 +1269,7 @@ func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime
 
 	for _, da := range items.dynAttrs {
 		attrName := da.Name
+		keepEmpty := da.KeepEmpty
 		evalFn := da.Eval
 		kind := attrKindHydrate(attrName)
 		first := true
@@ -1296,7 +1297,7 @@ func bindElemDynProperties(ctx context.Context, owner *rx.Owner, rt *wasmRuntime
 			if jsNil(elJS) {
 				return
 			}
-			if next == "" {
+			if next == "" && !keepEmpty {
 				elJS.Call("removeAttribute", attrName)
 			} else {
 				elJS.Call("setAttribute", attrName, next)
