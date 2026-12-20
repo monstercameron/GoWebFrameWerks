@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 // ResourceState describes the lifecycle state of an async Resource.
@@ -140,7 +141,7 @@ func newBaseResource[T any](ctx context.Context, opts ...ResourceOption[T]) (*Re
 		errSig:       NewEqual[error](nil, sameNilErr),
 	}
 
-	o.OnCleanup(r.Cancel)
+	o.OnCleanup(r.abortFetch)
 	if enc := bootEncoder(&cfg); enc != nil {
 		r.bootKey, r.bootEnc = cfg.key, enc
 	}
@@ -249,7 +250,7 @@ func (r *Resource[T]) startFetch(fn func(context.Context) (T, error)) {
 		r.cancel()
 		r.cancel = nil
 	}
-	fetchCtx, cancel := context.WithCancel(r.ctx)
+	fetchCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(r.ctx))
 	r.cancel = cancel
 	id := r.reqID.Add(1)
 	r.mu.Unlock()
@@ -276,11 +277,7 @@ func (r *Resource[T]) startFetch(fn func(context.Context) (T, error)) {
 		defer cancel()
 		defer func() {
 			if rec := recover(); rec != nil {
-				var cause error
-				if e, ok := rec.(error); ok {
-					cause = e
-				}
-				rerr := errcode.New(errcode.ConcPanic, "panic in rx.Resource fetch", cause)
+				rerr := errcode.FromPanic("panic in rx.Resource fetch", rec)
 				reported := false
 				publishRxBatch(r.ctx, &r.pubMu, func() bool {
 					if r.reqID.Load() != id || r.owner.Disposed() {
@@ -378,7 +375,7 @@ func (r *Resource[T]) Err(t *Track) error {
 // cancelling any in-flight fetch.
 func (r *Resource[T]) Mutate(v T) {
 	publishRxBatch(r.ctx, &r.pubMu, func() bool {
-		r.Cancel()
+		r.abortFetch()
 		return true
 	}, func() {
 		r.valSig.Set(v)
@@ -395,8 +392,30 @@ func (r *Resource[T]) Refetch() {
 	}
 }
 
-// Cancel cancels any in-flight fetch and discards its result.
+// Cancel cancels any in-flight fetch and discards its result. The Resource then returns to
+// its last settled state: ResourceReady with the previous value if it had one, otherwise
+// ResourceUnresolved. It is never left ResourcePending or ResourceRefreshing. Cancel is a
+// no-op on a settled Resource and on a disposed one.
 func (r *Resource[T]) Cancel() {
+	publishRxBatch(r.ctx, &r.pubMu, func() bool {
+		r.abortFetch()
+		return !r.owner.Disposed()
+	}, func() {
+		st := r.stateSig.Peek()
+		if st != ResourcePending && st != ResourceRefreshing {
+			return
+		}
+		if r.hasSig.Peek() {
+			r.stateSig.Set(ResourceReady)
+		} else {
+			r.stateSig.Set(ResourceUnresolved)
+		}
+	})
+}
+
+// abortFetch cancels any in-flight fetch and invalidates its result without touching the
+// published state. Callers that publish their own state use it, and so does owner disposal.
+func (r *Resource[T]) abortFetch() {
 	r.mu.Lock()
 	r.reqID.Add(1)
 	if r.cancel != nil {
@@ -513,7 +532,7 @@ func (a *Action[In, Out]) Submit(in In) {
 			a.cancel()
 			a.cancel = nil
 		}
-		actCtx, cancel := context.WithCancel(a.ctx)
+		actCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(a.ctx))
 		a.cancel = cancel
 		id := a.reqID.Add(1)
 		a.running = true
@@ -525,7 +544,7 @@ func (a *Action[In, Out]) Submit(in In) {
 			a.cancel()
 			a.cancel = nil
 		}
-		actCtx, cancel := context.WithCancel(a.ctx)
+		actCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(a.ctx))
 		a.cancel = cancel
 		id := a.reqID.Add(1)
 		a.running = true
@@ -542,7 +561,7 @@ func (a *Action[In, Out]) Submit(in In) {
 			a.cancel()
 			a.cancel = nil
 		}
-		actCtx, cancel := context.WithCancel(a.ctx)
+		actCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(a.ctx))
 		a.cancel = cancel
 		id := a.reqID.Add(1)
 		a.running = true
@@ -575,11 +594,7 @@ func (a *Action[In, Out]) runOne(in In, id uint64, actCtx context.Context, cance
 		defer cancel()
 		defer func() {
 			if rec := recover(); rec != nil {
-				var cause error
-				if e, ok := rec.(error); ok {
-					cause = e
-				}
-				aerr := errcode.New(errcode.ConcPanic, "panic in rx.Action", cause)
+				aerr := errcode.FromPanic("panic in rx.Action", rec)
 				reported := false
 				publishRxBatch(a.ctx, &a.pubMu, func() bool {
 					a.mu.Lock()
@@ -647,11 +662,7 @@ func (a *Action[In, Out]) runQueue(id uint64, actCtx context.Context, cancel con
 		defer cancel()
 		defer func() {
 			if rec := recover(); rec != nil {
-				var cause error
-				if e, ok := rec.(error); ok {
-					cause = e
-				}
-				aerr := errcode.New(errcode.ConcPanic, "panic in rx.Action", cause)
+				aerr := errcode.FromPanic("panic in rx.Action", rec)
 				reported := false
 				publishRxBatch(a.ctx, &a.pubMu, func() bool {
 					a.mu.Lock()

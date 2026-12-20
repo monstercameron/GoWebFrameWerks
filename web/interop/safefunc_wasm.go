@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"syscall/js"
 
-	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -22,12 +21,7 @@ func newSafeJSFunc(
 		if released.Load() || ctx.Err() != nil || (owner != nil && owner.Disposed()) {
 			return nil
 		}
-		jsutil.EnterEventDispatch()
-		defer jsutil.ExitEventDispatch()
-		if devhook.Enabled {
-			devhook.EnterEventDispatch()
-			defer devhook.LeaveEventDispatch()
-		}
+		defer jsutil.EnterEventDispatch(ctx)()
 		defer func() {
 			if r := recover(); r != nil {
 				ret = nil
@@ -52,7 +46,8 @@ func newSafeJSFunc(
 // Any panic inside fn is recovered, wrapped in *PanicError with a stack trace,
 // and escalated to rx.OwnerFromContext(ctx).ReportError without crashing the Go
 // WebAssembly runtime (returning nil to JavaScript). Calls execute inside
-// jsutil/devhook event-dispatch guards to prevent synchronous Promise deadlocks.
+// the event-dispatch guard of ctx's dispatch scope to prevent synchronous
+// Promise deadlocks.
 //
 // The returned release function is idempotent and automatically registered with
 // rx.Owner.OnCleanup and context.AfterFunc. If fn is nil, ctx is already

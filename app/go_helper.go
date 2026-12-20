@@ -3,10 +3,14 @@ package app
 import (
 	"context"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
-// Go spawns a non-blocking, panic-contained goroutine scoped to ctx.
+// Go spawns a non-blocking, panic-contained goroutine scoped to ctx. The ctx
+// passed to fn is not marked as running inside a DOM event handler, so fn may
+// await promise-backed calls (rpc, web/cache, parallel) even when the handler
+// that called Go is still running.
 // If ctx is nil, context.Background() is used. If ctx.Err() != nil or its
 // associated rx.Owner is already disposed before start, Go returns immediately
 // without running fn.
@@ -55,6 +59,8 @@ func Go(ctx context.Context, fn func(context.Context)) {
 		if ctx.Err() != nil || (owner != nil && owner.Disposed()) {
 			return
 		}
-		fn(ctx)
+		// The work outlives the handler that started it; it must not be
+		// counted as running inside that handler.
+		fn(jsutil.WithoutEventDispatch(ctx))
 	}()
 }

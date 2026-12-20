@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 // Controller is a Lit-style reusable reactive lifecycle unit attached to a
@@ -248,7 +249,7 @@ func (c *AsyncTaskController[T]) Run() {
 		return
 	}
 	prevCancel := c.cancelActive
-	runCtx, runCancel := context.WithCancel(baseCtx)
+	runCtx, runCancel := context.WithCancel(jsutil.WithoutEventDispatch(baseCtx))
 	c.gen++
 	myGen := c.gen
 	c.cancelActive = runCancel
@@ -267,11 +268,7 @@ func (c *AsyncTaskController[T]) Run() {
 		defer func() {
 			runCancel()
 			if rec := recover(); rec != nil {
-				var cause error
-				if e, ok := rec.(error); ok {
-					cause = e
-				}
-				rerr := errcode.New(errcode.ConcPanic, "panic in rx.AsyncTaskController", cause)
+				rerr := errcode.FromPanic("panic in rx.AsyncTaskController", rec)
 				c.mu.Lock()
 				stale := c.gen != myGen
 				if !stale {

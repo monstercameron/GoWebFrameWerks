@@ -3,9 +3,11 @@
 package devhook
 
 import (
+	"context"
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 // RecordCausal appends ev to the causal ring buffer.
@@ -42,32 +44,14 @@ func ResetCausal() {
 	mu.Unlock()
 }
 
-// EnterEventDispatch increments the active synchronous event-dispatch nesting depth.
-func EnterEventDispatch() {
-	eventDispatchDepth.Add(1)
-}
-
-// LeaveEventDispatch decrements the active synchronous event-dispatch nesting depth, clamped at 0.
-func LeaveEventDispatch() {
-	for {
-		cur := eventDispatchDepth.Load()
-		if cur <= 0 {
-			return
-		}
-		if eventDispatchDepth.CompareAndSwap(cur, cur-1) {
-			return
-		}
-	}
-}
-
-// InEventDispatch reports whether code is currently executing inside a synchronous DOM event handler.
-func InEventDispatch() bool {
-	return eventDispatchDepth.Load() > 0
-}
-
-// AssertNotInEventDispatch panics with FW-APP-BLOCKING-HANDLER if called inside a synchronous DOM event handler.
-func AssertNotInEventDispatch(op string) {
-	if !InEventDispatch() {
+// AssertNotInEventDispatch panics with FW-APP-BLOCKING-HANDLER if ctx belongs
+// to a dispatch scope with a synchronous DOM event handler running. The check
+// is per context: work the framework starts through app.Go, rx.Action or
+// rx.Resource runs on a stripped context and is not affected by a handler that
+// is blocked elsewhere. A context that is not derived from the handler's
+// cannot be recognised.
+func AssertNotInEventDispatch(ctx context.Context, op string) {
+	if !jsutil.InEventDispatch(ctx) {
 		return
 	}
 	msg := "blocking operation inside synchronous DOM event handler"

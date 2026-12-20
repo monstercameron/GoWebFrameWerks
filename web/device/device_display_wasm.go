@@ -121,8 +121,8 @@ func Share(ctx context.Context, data ShareData) error {
 	if !ok || nav.Get("share").Type() != js.TypeFunction {
 		return ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.Share")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.Share")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	_, err := awaitPromise(ctx, nav.Call("share", shareDataToJS(data)))
@@ -152,8 +152,8 @@ func RequestFullscreen(ctx context.Context) error {
 	if root.IsUndefined() || root.IsNull() || root.Get("requestFullscreen").Type() != js.TypeFunction {
 		return ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.RequestFullscreen")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.RequestFullscreen")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	_, err := awaitPromise(ctx, root.Call("requestFullscreen"))
@@ -169,8 +169,8 @@ func ExitFullscreen(ctx context.Context) error {
 	if doc.IsUndefined() || doc.IsNull() || doc.Get("exitFullscreen").Type() != js.TypeFunction {
 		return ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.ExitFullscreen")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.ExitFullscreen")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	_, err := awaitPromise(ctx, doc.Call("exitFullscreen"))
@@ -192,8 +192,8 @@ func (w *WakeLockSentinel) Release(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	devhook.AssertNotInEventDispatch("device.WakeLockSentinel.Release")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.WakeLockSentinel.Release")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	w.mu.Lock()
@@ -225,8 +225,8 @@ func RequestWakeLock(ctx context.Context) (*WakeLockSentinel, error) {
 	if wl.IsUndefined() || wl.IsNull() || wl.Get("request").Type() != js.TypeFunction {
 		return nil, ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.RequestWakeLock")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.RequestWakeLock")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	val, err := awaitPromise(ctx, wl.Call("request", "screen"))
@@ -252,8 +252,8 @@ func QueryPermission(ctx context.Context, name string) (string, error) {
 	if perms.IsUndefined() || perms.IsNull() || perms.Get("query").Type() != js.TypeFunction {
 		return "", ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.QueryPermission")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.QueryPermission")
+	if jsutil.InEventDispatch(ctx) {
 		return "", jsutil.ErrBlockingInEventHandler
 	}
 	desc := js.Global().Get("Object").New()

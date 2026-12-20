@@ -337,7 +337,7 @@ func analyzeRouteBudgets(projectDir string, cfg config.Config, opts SizeOptions,
 				if err != nil {
 					return err
 				}
-				routeName := strings.TrimSuffix(filepath.ToSlash(relToRoutes), ".wasm")
+				routeName := trimWasmSuffixFold(filepath.ToSlash(relToRoutes))
 				return evaluateArtifact(routeName, p, "")
 			})
 			if err != nil {

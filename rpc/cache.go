@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -282,7 +283,7 @@ func (c *QueryCache) getOrFetch(ctx context.Context, m *procMeta, input string, 
 }
 
 func (c *QueryCache) revalidateAsync(ctx context.Context, m *procMeta, input string, fetcher func(context.Context) (any, error)) {
-	bgCtx, cancel := context.WithTimeout(withoutFetchVersion(context.WithoutCancel(ctx)), m.timeout)
+	bgCtx, cancel := context.WithTimeout(withoutFetchVersion(context.WithoutCancel(jsutil.WithoutEventDispatch(ctx))), m.timeout)
 	go func() {
 		defer cancel()
 		_, _ = c.doDedup(bgCtx, m, input, fetcher)
@@ -301,7 +302,7 @@ func (c *QueryCache) doDedup(ctx context.Context, m *procMeta, input string, fet
 		fl.mu.Unlock()
 		c.mu.Unlock()
 	} else {
-		flightCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		flightCtx, cancel := context.WithCancel(context.WithoutCancel(jsutil.WithoutEventDispatch(ctx)))
 		ver, hasVer := fetchVersionFromContext(ctx)
 		if !hasVer {
 			c.seq++

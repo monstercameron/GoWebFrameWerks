@@ -314,9 +314,9 @@ func TestCoverMediaAcquisitionErrorsAndLifecycle(t *testing.T) {
 		unsubErr()
 
 		// Blocking inside event dispatch is rejected.
-		jsutil.EnterEventDispatch()
-		_, dispErr := rec.StopAndCollect(context.Background())
-		jsutil.ExitEventDispatch()
+		handlerCtx, exitDispatch := jsutil.WithEventDispatch(context.Background())
+		_, dispErr := rec.StopAndCollect(handlerCtx)
+		exitDispatch()
 		if !errors.Is(dispErr, jsutil.ErrBlockingInEventHandler) {
 			t.Fatalf("StopAndCollect in event dispatch got %v, want ErrBlockingInEventHandler", dispErr)
 		}

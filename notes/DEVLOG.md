@@ -4,6 +4,18 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.9.0 — Sixty-Four Agents and a Stale Backlog (`2026-12-20`)
+
+- **The backlog was mostly done.** 64 narrow tasks went to Codex agents (gpt-6-luna, high effort), one issue item each. 49 came back "already fixed": the umbrella issues' checklists had not been ticked for several releases. Every such claim was checked against the code and an existing regression test before the item was closed. 10 were real fixes.
+- **Narrow agents need a reviewer.** One debouncer fix made `Cancel` wait for a running callback by holding a lock across it, so a callback that cancels its own debouncer hung forever; a three-line test showed main was fine and the fix was not. Another changed `validate`'s `\s` to Go's whitespace set and reported its own new test passing while an existing test asserting the browser's set failed. Both were rejected. A Haiku agent then showed the debouncer race was already closed by a generation check, apart from the documented case of a callback that has already started.
+- **Comparators without the lock.** `rx.NewEqual` ran the user's comparator under the signal's write lock, so a comparator that called `Peek` deadlocked. Custom comparators now run unlocked and retry when the version moved. The first version also routed every `NewMemo` through the retry loop, which cost about 15% on the memo benchmark; gating it on custom comparators brought that back within noise.
+- **Effect panics cost nothing without a boundary.** Recovering in every computation run added about 10% to the effect rerun benchmark. The recover is now installed only once the runtime has an error handler, so applications without an `ErrorBoundary` keep the old path.
+- **The handler mark moved into the context.** The `fw dev` blocking-handler check was one counter for the whole program, so a goroutine started from a handler panicked whenever any handler was running. The mark now lives in a scope stored in the handler's context, and every framework entry point that starts background work strips it. `TypedForm.Submit` builds on that and runs the submit function off the handler.
+- **Sandbox contention.** Eight Codex agents started at once fought over the Windows sandbox's ACL setup on the home directory and stalled on their first shell command. Starting four at a time, 25 seconds apart, with an automatic retry, ran the remaining 29 tasks without a stall.
+- **A blind spot.** `scripts/ci wasm-test` does not run the `app` package's js/wasm tests; client changes in `app` are now also run with `go test -exec gowasmexec ./app`.
+
+---
+
 ## v1.8.1 — One Timer (`2026-12-20`)
 
 - **A race only Linux could see.** v1.8.0 was the first release to run the restaurant module under `go test -race` in CI, and it found the 100 ms service tick and the 1 s measurement flush writing the same counters from two `rx.Every` goroutines. In the browser both run on the one thread, so nothing showed there, and the development machine (windows/arm64) has no race detector. The flush now rides on the service tick.

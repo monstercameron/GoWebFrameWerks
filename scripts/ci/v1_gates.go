@@ -1903,6 +1903,17 @@ func diffAPISnapshots(snap, current apiSnapshot) (breaking []string, added []str
 				continue
 			}
 			if newSig != oldSig {
+				if strings.HasPrefix(k, "type ") {
+					if sb, sa, handled := diffStructSignature(oldSig, newSig, oldSyms, newSyms); handled {
+						for _, b := range sb {
+							breaking = append(breaking, fmt.Sprintf("%s: CHANGED %s: %s", pkg, k, b))
+						}
+						for _, a := range sa {
+							added = append(added, fmt.Sprintf("%s: ADDED %s.%s", pkg, strings.TrimPrefix(k, "type "), strings.TrimPrefix(a, "field ")))
+						}
+						continue
+					}
+				}
 				breaking = append(breaking, fmt.Sprintf("%s: CHANGED %s: %q -> %q", pkg, k, oldSig, newSig))
 			}
 		}

@@ -526,6 +526,9 @@ func refValidatedForm(ctx context.Context, onSubmit func(signupInput) error) h.N
 
 	return h.Form(
 		h.TestID("signup-form"),
+		// The app validates on its own: without novalidate the browser would block the
+		// submit for an invalid email before the handler runs.
+		h.Attr("novalidate", "novalidate"),
 		h.Submit(func() {
 			if !form.Validate() {
 				status.Set("validation_failed")

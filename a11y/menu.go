@@ -19,14 +19,26 @@ type MenuItem struct {
 	Disabled   bool
 	DisabledFn func(*rx.Track) bool
 	// CheckedFn, when non-nil, renders the item with role="menuitemcheckbox"
-	// and a reactive aria-checked attribute.
+	// (or "menuitemradio" when Radio is set) and a reactive aria-checked
+	// attribute.
 	CheckedFn func(*rx.Track) bool
-	OnSelect  func()
+	// Radio marks a CheckedFn item as one choice in a mutually exclusive
+	// group: the role becomes "menuitemradio" and aria-checked is kept. Radio
+	// has no effect without CheckedFn. Selecting a radio item does not uncheck
+	// its siblings; the application state drives every CheckedFn, so the
+	// previous choice unchecks when that state changes. Keyboard navigation
+	// and activation are the same as for checkbox items.
+	Radio    bool
+	OnSelect func()
 }
 
 // MenuOptions configures a headless WAI-ARIA APG Menu controller.
 type MenuOptions struct {
-	Items        []MenuItem
+	Items []MenuItem
+	// TriggerID overrides the generated trigger element id. Set it when the
+	// application already gives the trigger an id, so the two do not conflict;
+	// the menu's aria-labelledby follows the value. Empty means generated.
+	TriggerID    string
 	Loop         *bool // default true
 	PanelAttrs   []h.Item
 	OnSelect     func(idx int, item MenuItem)
@@ -69,9 +81,13 @@ func NewMenu(ctx context.Context, opts MenuOptions) *Menu {
 	for i := range itemRefs {
 		itemRefs[i] = &h.ElRef{}
 	}
+	triggerID := opts.TriggerID
+	if triggerID == "" {
+		triggerID = base + "-trigger"
+	}
 	return &Menu{
 		ctx:          ctx,
-		triggerID:    base + "-trigger",
+		triggerID:    triggerID,
 		menuID:       base,
 		items:        items,
 		panelAttrs:   panelAttrs,
@@ -517,6 +533,9 @@ func (m *Menu) itemItems(idx int) []h.Item {
 	role := "menuitem"
 	if item.CheckedFn != nil {
 		role = "menuitemcheckbox"
+		if item.Radio {
+			role = "menuitemradio"
+		}
 	}
 	attrs := []h.Item{
 		h.ID(m.ItemID(idx)),

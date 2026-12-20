@@ -68,8 +68,8 @@ func getUserMediaPlatform(ctx context.Context, constraints MediaConstraints) (St
 	if md.IsUndefined() || md.IsNull() || !hasJSFunction(md, "getUserMedia") {
 		return nil, ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("media.UserMedia")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "media.UserMedia")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 

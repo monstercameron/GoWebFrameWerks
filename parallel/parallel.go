@@ -945,7 +945,7 @@ func runFallbackTask(ctx context.Context, r taskRunner, in any) (any, error) {
 }
 
 func runFallbackTaskRT(ctx context.Context, quit <-chan struct{}, r taskRunner, in any, rtIn, rtOut bool) (any, error) {
-	devhook.AssertNotInEventDispatch("parallel.Run")
+	devhook.AssertNotInEventDispatch(ctx, "parallel.Run")
 	var (
 		inPayload []byte
 		err       error

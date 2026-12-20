@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/validate"
@@ -48,21 +49,24 @@ func TestTypedFormApplyRPCError(t *testing.T) {
 }
 
 func TestTypedFormSubmitErrorReportsSubmitFailure(t *testing.T) {
-	ctx, root := rx.NewRootContext(context.Background())
-	defer root.Dispose()
-	f := validate.NewTypedForm(ctx, profileForm{})
-	submit := f.Submit(ctx, func(context.Context, profileForm) error {
-		return errors.New("server said no")
-	})
-	submit()
-	if got := f.SubmitError(rx.Untracked()); got != "server said no" {
-		t.Fatalf("SubmitError = %q, want %q", got, "server said no")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+		f := validate.NewTypedForm(ctx, profileForm{})
+		submit := f.Submit(ctx, func(context.Context, profileForm) error {
+			return errors.New("server said no")
+		})
+		submit()
+		synctest.Wait()
+		if got := f.SubmitError(rx.Untracked()); got != "server said no" {
+			t.Fatalf("SubmitError = %q, want %q", got, "server said no")
+		}
 
-	var nilForm *validate.TypedForm[profileForm]
-	if got := nilForm.SubmitError(rx.Untracked()); got != "" {
-		t.Fatalf("nil form SubmitError = %q, want empty", got)
-	}
+		var nilForm *validate.TypedForm[profileForm]
+		if got := nilForm.SubmitError(rx.Untracked()); got != "" {
+			t.Fatalf("nil form SubmitError = %q, want empty", got)
+		}
+	})
 }
 
 func TestTypedFormValueAndStoreReads(t *testing.T) {

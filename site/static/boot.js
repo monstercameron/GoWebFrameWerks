@@ -175,7 +175,7 @@
   const wasmURL = new URL("./app.wasm", window.location.href).href;
   const wasmExecURL = new URL("./wasm_exec.js", window.location.href).href;
   const workerURL = new URL("./worker.js", window.location.href).href;
-  const buildHash = "1.8";
+  const buildHash = "1.9";
 
   async function compileWasmModule(url) {
     if (typeof WebAssembly.compileStreaming === "function") {

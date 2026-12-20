@@ -55,8 +55,8 @@ func Register(ctx context.Context, swURL string) (*Registration, error) {
 	if !ok {
 		return nil, ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("pwa.Register")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "pwa.Register")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
@@ -189,8 +189,8 @@ func (r *Registration) Unregister(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	devhook.AssertNotInEventDispatch("pwa.Unregister")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "pwa.Unregister")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	_, err := awaitPromise(ctx, r.jsReg.Call("unregister"))
@@ -247,8 +247,8 @@ func (p *InstallPrompt) Prompt(ctx context.Context) (bool, error) {
 	if ev.IsUndefined() || ev.IsNull() {
 		return false, ErrNoInstallPrompt
 	}
-	devhook.AssertNotInEventDispatch("pwa.InstallPrompt.Prompt")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "pwa.InstallPrompt.Prompt")
+	if jsutil.InEventDispatch(ctx) {
 		return false, jsutil.ErrBlockingInEventHandler
 	}
 	if _, err := awaitPromise(ctx, ev.Call("prompt")); err != nil {
@@ -331,8 +331,8 @@ func newLeaderCoord(ctx context.Context, name string, onBroadcast func()) leader
 }
 
 func (l *wasmLeaderCoord) withLock(ctx context.Context, fn func() error) error {
-	devhook.AssertNotInEventDispatch("pwa.withLock")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "pwa.withLock")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	if err := ctx.Err(); err != nil {
@@ -435,8 +435,8 @@ type promiseResult struct {
 }
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("pwa.awaitPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "pwa.awaitPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	ch := make(chan promiseResult, 1)
@@ -611,8 +611,8 @@ func readyServiceWorkerRegistration(ctx context.Context) (js.Value, error) {
 	if !ok {
 		return js.Undefined(), ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("pwa.readyServiceWorkerRegistration")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "pwa.readyServiceWorkerRegistration")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	return awaitPromise(ctx, readyPromise)

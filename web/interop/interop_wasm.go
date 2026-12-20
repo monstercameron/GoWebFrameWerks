@@ -210,9 +210,9 @@ func loadScriptPlatform(ctx context.Context, policy ScriptPolicy) error {
 		scriptMu.Unlock()
 		return nil
 	}
-	if jsutil.InEventDispatch() || devhook.InEventDispatch() {
+	if jsutil.InEventDispatch(ctx) {
 		scriptMu.Unlock()
-		devhook.AssertNotInEventDispatch("interop.LoadScript")
+		devhook.AssertNotInEventDispatch(ctx, "interop.LoadScript")
 		return jsutil.ErrBlockingInEventHandler
 	}
 	entry := &scriptEntry{done: make(chan struct{})}
@@ -299,8 +299,8 @@ func awaitScriptEntry(ctx context.Context, entry *scriptEntry) error {
 		return entry.err
 	default:
 	}
-	devhook.AssertNotInEventDispatch("interop.LoadScript")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "interop.LoadScript")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	select {

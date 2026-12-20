@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -415,4 +416,28 @@ func TestResourceAndActionConcurrentNonClobbering(t *testing.T) {
 		})
 	})
 	assertNoGoroutineLeaks(t)
+}
+
+func TestResourcePanicStringKeepsMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, root := rx.NewRootContext(context.Background())
+		defer root.Dispose()
+
+		var caught error
+		root.SetErrorHandler(func(err error) bool {
+			caught = err
+			return true
+		})
+
+		res := rx.NewResource(ctx, func(_ context.Context) (int, error) {
+			panic("boom")
+		})
+		synctest.Wait()
+		if res.State(rx.Untracked()) != rx.ResourceErrored {
+			t.Fatalf("State() = %v, want ResourceErrored", res.State(rx.Untracked()))
+		}
+		if caught == nil || !strings.Contains(caught.Error(), "boom") {
+			t.Fatalf("reported error = %v, want it to contain %q", caught, "boom")
+		}
+	})
 }

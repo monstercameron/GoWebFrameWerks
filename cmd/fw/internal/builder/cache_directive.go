@@ -269,6 +269,12 @@ func detectPublicCacheAuthAccess(fset *token.FileSet, body *ast.BlockStmt) (matc
 	if body == nil {
 		return "", 0
 	}
+	lineFor := func(pos token.Pos) int {
+		if fset == nil {
+			return 0
+		}
+		return fset.Position(pos).Line
+	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		if match != "" || n == nil {
 			return false
@@ -277,12 +283,12 @@ func detectPublicCacheAuthAccess(fset *token.FileSet, body *ast.BlockStmt) (matc
 		case *ast.SelectorExpr:
 			if id, ok := node.X.(*ast.Ident); ok && id.Name == "auth" {
 				match = "auth." + node.Sel.Name
-				line = fset.Position(node.Pos()).Line
+				line = lineFor(node.Pos())
 				return false
 			}
 			if node.Sel != nil && (strings.Contains(node.Sel.Name, "Cookie") || strings.Contains(node.Sel.Name, "Authorization")) {
 				match = node.Sel.Name
-				line = fset.Position(node.Sel.Pos()).Line
+				line = lineFor(node.Sel.Pos())
 				return false
 			}
 		case *ast.Ident:
@@ -291,15 +297,15 @@ func detectPublicCacheAuthAccess(fset *token.FileSet, body *ast.BlockStmt) (matc
 			switch {
 			case strings.Contains(lower, "session"):
 				match = name
-				line = fset.Position(node.Pos()).Line
+				line = lineFor(node.Pos())
 				return false
 			case strings.Contains(name, "Cookie"):
 				match = name
-				line = fset.Position(node.Pos()).Line
+				line = lineFor(node.Pos())
 				return false
 			case strings.Contains(name, "Authorization"):
 				match = name
-				line = fset.Position(node.Pos()).Line
+				line = lineFor(node.Pos())
 				return false
 			}
 		case *ast.BasicLit:

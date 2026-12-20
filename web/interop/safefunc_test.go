@@ -53,12 +53,12 @@ func TestPanicErrorFormattingAndUnwrap(t *testing.T) {
 }
 
 func TestSafeFuncNormalReturnAndEventDispatchGuard(t *testing.T) {
-	ctx, owner := rx.NewRootContext(context.Background())
+	ctx, owner := rx.NewRootContext(jsutil.WithDispatchScope(context.Background()))
 	defer owner.Dispose()
 
 	var sawInDispatch bool
 	jsVal, release := interop.SafeFunc(ctx, func(this any, args []any) any {
-		sawInDispatch = jsutil.InEventDispatch()
+		sawInDispatch = jsutil.InEventDispatch(ctx)
 		prefix, _ := this.(string)
 		if len(args) == 0 {
 			return prefix
@@ -73,7 +73,7 @@ func TestSafeFuncNormalReturnAndEventDispatchGuard(t *testing.T) {
 		t.Fatalf("SafeFunc returned %T, want func(any, []any) any", jsVal)
 	}
 
-	if jsutil.InEventDispatch() {
+	if jsutil.InEventDispatch(ctx) {
 		t.Fatal("expected InEventDispatch() == false before callback")
 	}
 	got := cb("widget", []any{"ready"})
@@ -83,13 +83,13 @@ func TestSafeFuncNormalReturnAndEventDispatchGuard(t *testing.T) {
 	if !sawInDispatch {
 		t.Fatal("expected jsutil.InEventDispatch() == true inside SafeFunc callback")
 	}
-	if jsutil.InEventDispatch() {
+	if jsutil.InEventDispatch(ctx) {
 		t.Fatal("expected jsutil.InEventDispatch() == false after callback")
 	}
 }
 
 func TestSafeFuncPanicRecoveryAndOwnerEscalation(t *testing.T) {
-	rootCtx, rootOwner := rx.NewRootContext(context.Background())
+	rootCtx, rootOwner := rx.NewRootContext(jsutil.WithDispatchScope(context.Background()))
 	defer rootOwner.Dispose()
 
 	childOwner := rootOwner.NewChild()
@@ -118,7 +118,7 @@ func TestSafeFuncPanicRecoveryAndOwnerEscalation(t *testing.T) {
 	if ret := cbStr(nil, nil); ret != nil {
 		t.Fatalf("panicking SafeFunc returned %v, want nil", ret)
 	}
-	if jsutil.InEventDispatch() {
+	if jsutil.InEventDispatch(childCtx) {
 		t.Fatal("InEventDispatch must be reset even after panic")
 	}
 	if ret := cbErr(nil, nil); ret != nil {

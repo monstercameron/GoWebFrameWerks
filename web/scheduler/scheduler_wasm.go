@@ -17,8 +17,8 @@ import (
 )
 
 func yieldPlatform(ctx context.Context) error {
-	devhook.AssertNotInEventDispatch("scheduler.Yield")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "scheduler.Yield")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	if err := ctx.Err(); err != nil {
@@ -34,8 +34,8 @@ func yieldPlatform(ctx context.Context) error {
 }
 
 func postTaskPlatform(ctx context.Context, priority Priority, fn func()) error {
-	devhook.AssertNotInEventDispatch("scheduler.PostTask")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "scheduler.PostTask")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	if err := ctx.Err(); err != nil {
@@ -74,8 +74,8 @@ func postTaskPlatform(ctx context.Context, priority Priority, fn func()) error {
 }
 
 func requestIdlePlatform(ctx context.Context, timeout time.Duration) (IdleDeadline, error) {
-	devhook.AssertNotInEventDispatch("scheduler.RequestIdle")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "scheduler.RequestIdle")
+	if jsutil.InEventDispatch(ctx) {
 		return IdleDeadline{}, jsutil.ErrBlockingInEventHandler
 	}
 	if err := ctx.Err(); err != nil {
@@ -163,8 +163,8 @@ func waitSchedulerPostTask(ctx context.Context, priority Priority) (bool, error)
 }
 
 func awaitPromise(ctx context.Context, p js.Value, onCancel func(), onSettled func()) error {
-	devhook.AssertNotInEventDispatch("scheduler.awaitPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "scheduler.awaitPromise")
+	if jsutil.InEventDispatch(ctx) {
 		if onSettled != nil {
 			onSettled()
 		}
@@ -229,8 +229,8 @@ func awaitPromise(ctx context.Context, p js.Value, onCancel func(), onSettled fu
 }
 
 func waitRequestIdleCallback(ctx context.Context, ricFn js.Value, timeout time.Duration) (IdleDeadline, bool, error) {
-	devhook.AssertNotInEventDispatch("scheduler.RequestIdle")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "scheduler.RequestIdle")
+	if jsutil.InEventDispatch(ctx) {
 		return IdleDeadline{}, true, jsutil.ErrBlockingInEventHandler
 	}
 	ch := make(chan IdleDeadline, 1)
@@ -331,8 +331,8 @@ func waitRequestIdleCallback(ctx context.Context, ricFn js.Value, timeout time.D
 }
 
 func waitTimeout(ctx context.Context, delayMs int) error {
-	devhook.AssertNotInEventDispatch("scheduler.waitTimeout")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "scheduler.waitTimeout")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	if err := ctx.Err(); err != nil {

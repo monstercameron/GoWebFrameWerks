@@ -266,12 +266,16 @@ func (e *TestEl) Click() {
 	}
 
 	var (
-		restore func()
-		changed bool
+		restore     func()
+		changed     bool
+		siblingBind []*view.BindCheckedItem
 	)
 	if kind != "" {
 		e.dom.mu.Lock()
 		restore, changed = e.dom.preActivateLocked(e.node, kind)
+		if kind == "radio" && changed {
+			siblingBind = e.dom.radioSiblingBindsLocked(e.node)
+		}
 		e.dom.mu.Unlock()
 	}
 	var checkedNow bool
@@ -294,6 +298,9 @@ func (e *TestEl) Click() {
 		} else if changed {
 			if chkBind != nil && chkBind.Write != nil {
 				chkBind.Write(checkedNow)
+			}
+			for _, sib := range siblingBind {
+				sib.Write(false)
 			}
 			e.dispatchEvent("change", view.EventData{Checked: checkedNow})
 		}
@@ -534,16 +541,30 @@ func (e *TestEl) Check(checked bool) {
 		delete(e.node.bools, "checked")
 	}
 	bc := e.node.bindChk
+	var siblingBind []*view.BindCheckedItem
+	if checked && checkableKind(e.node) == "radio" {
+		// Selecting a radio unchecks its group, as the browser does.
+		for _, m := range e.dom.radioGroupLocked(e.node) {
+			setCheckedLocked(m, false)
+		}
+		siblingBind = e.dom.radioSiblingBindsLocked(e.node)
+	}
 	e.dom.mu.Unlock()
 
 	if bc != nil && bc.Write != nil {
 		bc.Write(checked)
 	}
+	for _, sib := range siblingBind {
+		sib.Write(false)
+	}
 	e.dispatchEvent("change", view.EventData{Checked: checked})
 	e.dom.Flush()
 }
 
-// Submit dispatches a submit event on the element (or its enclosing form) and
+// Submit submits the element's enclosing form, as requestSubmit does: constraint
+// validation runs first (required, pattern, type and the other constraints the browser
+// checks), and an invalid control blocks the submit event and gets an invalid event
+// instead. Outside a form, Submit dispatches the submit event on the element itself. It
 // flushes reactive updates.
 func (e *TestEl) Submit() {
 	e.t.Helper()
@@ -559,11 +580,11 @@ func (e *TestEl) Submit() {
 	}
 	e.dom.mu.RUnlock()
 
-	target := e
 	if form != nil {
-		target = &TestEl{t: e.t, dom: e.dom, node: form, desc: "form"}
+		e.dom.submitForm(form, nil)
+	} else {
+		e.dispatchEvent("submit", view.EventData{})
 	}
-	target.dispatchEvent("submit", view.EventData{})
 	e.dom.Flush()
 }
 

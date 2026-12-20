@@ -3,9 +3,9 @@ package validate_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/validate"
@@ -155,117 +155,110 @@ func TestTypedFormLifecycleAndLensSync(t *testing.T) {
 }
 
 func TestTypedFormSubmitRPCErrorAndPanicSafety(t *testing.T) {
-	ctx := context.Background()
-	f := validate.NewTypedForm(ctx, profileForm{Age: 20})
-	email := validate.RegisterField(f, "email", profileEmailLens,
-		validate.Required("email required"),
-		validate.Email("invalid email"),
-	)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := validate.NewTypedForm(ctx, profileForm{Age: 20})
+		email := validate.RegisterField(f, "email", profileEmailLens,
+			validate.Required("email required"),
+			validate.Email("invalid email"),
+		)
 
-	var called int
-	submitInvalid := f.Submit(ctx, func(_ context.Context, _ profileForm) error {
-		called++
-		return nil
-	})
-	submitInvalid()
-	if called != 0 {
-		t.Fatalf("fn called %d times on invalid form, want 0", called)
-	}
-	if !email.IsTouched(rx.Untracked()) {
-		t.Fatal("expected Submit to mark fields touched")
-	}
-	if got := email.Error(rx.Untracked()); got != "email required" {
-		t.Fatalf("email Error() = %q, want %q", got, "email required")
-	}
-
-	// Valid submit maps field-keyed RPC errors onto fields.
-	email.Set("taken@example.com")
-	var gotVal profileForm
-	submitFieldErr := f.Submit(ctx, func(_ context.Context, v profileForm) error {
-		gotVal = v
-		if !f.IsSubmitting(rx.Untracked()) {
-			t.Error("expected Submitting() == true inside fn")
+		var called int
+		submitInvalid := f.Submit(ctx, func(_ context.Context, _ profileForm) error {
+			called++
+			return nil
+		})
+		submitInvalid()
+		if called != 0 {
+			t.Fatalf("fn called %d times on invalid form, want 0", called)
 		}
-		return validate.Errors{"email": "email already taken"}
-	})
-	submitFieldErr()
-	if gotVal.Email != "taken@example.com" || gotVal.Age != 20 {
-		t.Fatalf("submitted value = %+v, want email=taken@example.com age=20", gotVal)
-	}
-	if f.IsSubmitting(rx.Untracked()) {
-		t.Fatal("Submitting() = true after return, want false")
-	}
-	if got := email.Error(rx.Untracked()); got != "email already taken" {
-		t.Fatalf("email Error() = %q, want %q", got, "email already taken")
-	}
-	if f.IsValid(rx.Untracked()) {
-		t.Fatal("Valid() = true after RPC field error, want false")
-	}
-	if got := f.SubmitError(rx.Untracked()); got != "" {
-		t.Fatalf("SubmitError() = %q when field error mapped, want empty", got)
-	}
+		if !email.IsTouched(rx.Untracked()) {
+			t.Fatal("expected Submit to mark fields touched")
+		}
+		if got := email.Error(rx.Untracked()); got != "email required" {
+			t.Fatalf("email Error() = %q, want %q", got, "email required")
+		}
 
-	// Non-field error lands in SubmitError().
-	submitGenErr := f.Submit(ctx, func(_ context.Context, _ profileForm) error {
-		return errors.New("network timeout")
-	})
-	submitGenErr()
-	if got := f.SubmitError(rx.Untracked()); got != "network timeout" {
-		t.Fatalf("SubmitError() = %q, want %q", got, "network timeout")
-	}
-
-	// Blur after RPC error must not wipe server error before user edits.
-	email.SetError("server rejected")
-	email.MarkTouched()
-	if got := email.Error(rx.Untracked()); got != "server rejected" {
-		t.Fatalf("email Error() = %q after blur, want server error preserved", got)
-	}
-	// A hand-set error holds the form invalid until the field changes, so the
-	// next Submit runs fn only after the user edits the email.
-	email.Set("retry@example.com")
-
-	// Panic safety: Submitting() resets to false and subsequent submits work.
-	func() {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Fatal("expected panic to propagate")
+		// Valid submit maps field-keyed RPC errors onto fields.
+		email.Set("taken@example.com")
+		var gotVal profileForm
+		submitFieldErr := f.Submit(ctx, func(_ context.Context, v profileForm) error {
+			gotVal = v
+			if !f.IsSubmitting(rx.Untracked()) {
+				t.Error("expected Submitting() == true inside fn")
 			}
-		}()
+			return validate.Errors{"email": "email already taken"}
+		})
+		submitFieldErr()
+		synctest.Wait()
+		if gotVal.Email != "taken@example.com" || gotVal.Age != 20 {
+			t.Fatalf("submitted value = %+v, want email=taken@example.com age=20", gotVal)
+		}
+		if f.IsSubmitting(rx.Untracked()) {
+			t.Fatal("Submitting() = true after return, want false")
+		}
+		if got := email.Error(rx.Untracked()); got != "email already taken" {
+			t.Fatalf("email Error() = %q, want %q", got, "email already taken")
+		}
+		if f.IsValid(rx.Untracked()) {
+			t.Fatal("Valid() = true after RPC field error, want false")
+		}
+		if got := f.SubmitError(rx.Untracked()); got != "" {
+			t.Fatalf("SubmitError() = %q when field error mapped, want empty", got)
+		}
+
+		// Non-field error lands in SubmitError().
+		submitGenErr := f.Submit(ctx, func(_ context.Context, _ profileForm) error {
+			return errors.New("network timeout")
+		})
+		submitGenErr()
+		synctest.Wait()
+		if got := f.SubmitError(rx.Untracked()); got != "network timeout" {
+			t.Fatalf("SubmitError() = %q, want %q", got, "network timeout")
+		}
+
+		// Blur after RPC error must not wipe server error before user edits.
+		email.SetError("server rejected")
+		email.MarkTouched()
+		if got := email.Error(rx.Untracked()); got != "server rejected" {
+			t.Fatalf("email Error() = %q after blur, want server error preserved", got)
+		}
+		// A hand-set error holds the form invalid until the field changes, so the
+		// next Submit runs fn only after the user edits the email.
+		email.Set("retry@example.com")
+
+		// Panic safety: Submitting() resets to false and subsequent submits work.
 		f.Submit(ctx, func(_ context.Context, _ profileForm) error {
 			panic("boom")
 		})()
-	}()
-	if f.IsSubmitting(rx.Untracked()) {
-		t.Fatal("Submitting() = true after panic, want false")
-	}
-
-	// Duplicate concurrent submits are ignored while in flight.
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var runs atomic.Int32
-	submitSlow := f.Submit(ctx, func(_ context.Context, _ profileForm) error {
-		if runs.Add(1) == 1 {
-			close(started)
-			<-release
+		synctest.Wait()
+		if f.IsSubmitting(rx.Untracked()) {
+			t.Fatal("Submitting() = true after panic, want false")
 		}
-		return nil
-	})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+
+		// Duplicate concurrent submits are ignored while in flight.
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var runs atomic.Int32
+		submitSlow := f.Submit(ctx, func(_ context.Context, _ profileForm) error {
+			if runs.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return nil
+		})
 		submitSlow()
-	}()
-	<-started
-	submitSlow() // must be ignored while first submit is in flight
-	close(release)
-	wg.Wait()
-	if got := runs.Load(); got != 1 {
-		t.Fatalf("concurrent submits executed %d times, want 1", got)
-	}
-	if f.IsSubmitting(rx.Untracked()) {
-		t.Fatal("Submitting() = true after slow submit finished, want false")
-	}
+		<-started
+		submitSlow() // must be ignored while first submit is in flight
+		close(release)
+		synctest.Wait()
+		if got := runs.Load(); got != 1 {
+			t.Fatalf("concurrent submits executed %d times, want 1", got)
+		}
+		if f.IsSubmitting(rx.Untracked()) {
+			t.Fatal("Submitting() = true after slow submit finished, want false")
+		}
+	})
 }
 
 func TestTypedFormNumericAdaptersAndOwnerSync(t *testing.T) {

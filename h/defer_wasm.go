@@ -23,7 +23,10 @@ func observeDeferViewport(ctx context.Context, el *ElRef, onVisible func()) (sto
 	ctor := js.Global().Get("IntersectionObserver")
 	if ctor.Type() != js.TypeFunction {
 		// Graceful fallback when IntersectionObserver is unavailable.
-		onVisible()
+		runDeferLoad(ctx, true, func(context.Context) error {
+			onVisible()
+			return nil
+		})
 		return func() {}
 	}
 
@@ -68,7 +71,10 @@ func observeDeferViewport(ctx context.Context, el *ElRef, onVisible func()) (sto
 			// else will trigger the block. Release what was created, then mount.
 			cleanup()
 			stop = func() {}
-			onVisible()
+			runDeferLoad(ctx, true, func(context.Context) error {
+				onVisible()
+				return nil
+			})
 		}
 	}()
 	obs = ctor.New(cb)

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -28,6 +29,31 @@ func TestBugfixIssue15UpperCaseWasmSuffix(t *testing.T) {
 		t.Fatalf("resolveSymMapPath: %v", err)
 	}
 	if want := filepath.FromSlash("out/App.sym.json"); got != want {
+		t.Fatalf("resolveSymMapPath got %q, want %q", got, want)
+	}
+}
+
+func TestBugfixIssue15UpperCaseManifestWasmSuffix(t *testing.T) {
+	dir := t.TempDir()
+	outDir := filepath.Join(dir, "dist")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"assets":{"wasm":"App.WASM"}}`
+	if err := os.WriteFile(filepath.Join(outDir, "fw-manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(outDir, "App.sym.json")
+	if err := os.WriteFile(want, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.App.OutDir = "dist"
+	got, err := resolveSymMapPath(dir, cfg, "")
+	if err != nil {
+		t.Fatalf("resolveSymMapPath: %v", err)
+	}
+	if got != want {
 		t.Fatalf("resolveSymMapPath got %q, want %q", got, want)
 	}
 }

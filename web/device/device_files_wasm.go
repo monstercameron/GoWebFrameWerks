@@ -27,8 +27,8 @@ func (p filePlatform) readBytes(ctx context.Context) ([]byte, error) {
 	if !p.hasJS() {
 		return nil, ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.File.Bytes")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.File.Bytes")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	bufVal, err := awaitPromise(ctx, p.jsVal.Call("arrayBuffer"))

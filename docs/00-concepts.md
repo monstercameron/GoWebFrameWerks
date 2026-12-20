@@ -278,7 +278,7 @@ func RightPureMemos(ctx context.Context, count *rx.Signal[int]) (*rx.Memo[int], 
 
 ### Mistake 5: Believing `h.For` needs a stringable key (`FW-FOR-UNSTRINGABLE-KEY`, retired)
 
-Since v1.8.0 `h.For` and `h.ForSlice` accept a key of any comparable type. Primitive keys and keys that implement `KeyString() string` or `String() string` keep their own text in SSR hydration markers; any other comparable key, such as a plain struct, is interned and given a stable marker for the life of the list. `FW-FOR-UNSTRINGABLE-KEY` stays registered but these helpers no longer raise it, so you do not need to add a `KeyString` method just to use a struct key.
+`h.For` and `h.ForSlice` accept a key of any comparable type. Primitive keys and keys that implement `KeyString() string` or `String() string` keep their own text in SSR hydration markers; any other comparable key, such as a plain struct, is interned and given a stable marker for the life of the list. `FW-FOR-UNSTRINGABLE-KEY` stays registered but these helpers no longer raise it, so you do not need to add a `KeyString` method just to use a struct key.
 
 ```go
 package concepts

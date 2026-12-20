@@ -1393,7 +1393,7 @@ var twStaticUtilitySet = map[string]bool{
 	"capitalize": true, "normal-case": true, "truncate": true, "antialiased": true,
 	"border": true, "rounded": true, "shadow": true, "ring": true, "outline": true,
 	"transition": true, "transform": true, "transform-none": true, "transform-gpu": true,
-	"sr-only": true, "not-sr-only": true,
+	"sr-only": true, "not-sr-only": true, "tabular-nums": true,
 }
 
 var twColorSpecials = map[string]bool{
@@ -1435,7 +1435,7 @@ var twSuggestionCatalog = []string{
 	"rounded", "rounded-none", "rounded-sm", "rounded-md", "rounded-lg", "rounded-xl", "rounded-2xl", "rounded-3xl", "rounded-full",
 	"shadow", "shadow-none", "shadow-sm", "shadow-md", "shadow-lg", "shadow-xl", "shadow-2xl", "shadow-inner",
 	"ring", "outline", "outline-none", "transition", "transition-all", "transition-colors", "transition-opacity", "transition-shadow", "transition-transform",
-	"sr-only", "not-sr-only",
+	"sr-only", "not-sr-only", "tabular-nums",
 	"flex-row", "flex-row-reverse", "flex-col", "flex-col-reverse", "flex-wrap", "flex-wrap-reverse", "flex-nowrap",
 	"flex-1", "flex-auto", "flex-initial", "flex-none",
 	"items-start", "items-center", "items-end", "items-stretch", "items-baseline",
@@ -1915,12 +1915,13 @@ func validateTWUtility(u string) (bool, string) {
 			}
 		}
 		switch val {
-		case "0", "2", "4", "8", "t", "r", "b", "l",
-			"t-0", "r-0", "b-0", "l-0", "t-2", "r-2", "b-2", "l-2",
-			"solid", "dashed", "dotted", "double", "none":
+		case "0", "2", "4", "8", "solid", "dashed", "dotted", "double", "none":
 			return true, ""
 		}
-		return vetIsTWColor(val), ""
+		if vetIsTWColor(val) {
+			return true, ""
+		}
+		return vetIsTWSideBorder(val), ""
 	case "rounded":
 		if _, isBrk, unsafe := vetParseArbitraryValue(val); isBrk {
 			return unsafe == "", unsafe
@@ -2333,6 +2334,28 @@ func vetIsOpacityPercent(s string) bool {
 		n = n*10 + int(c-'0')
 	}
 	return n >= 0 && n <= 100
+}
+
+// vetIsTWSideBorder mirrors css/tw's parseSideBorder: border-{t,r,b,l,x,y,s,e}
+// with an optional width of 0, 2, 4 or 8, or a colour. Keep it in step with
+// css/tw; the drift test in vet_tw_drift_test.go and the root-module test in
+// css/tw guard the pair.
+func vetIsTWSideBorder(val string) bool {
+	if len(val) == 0 || strings.IndexByte("trblxyse", val[0]) < 0 {
+		return false
+	}
+	if len(val) == 1 {
+		return true
+	}
+	if val[1] != '-' || len(val) == 2 {
+		return false
+	}
+	switch rest := val[2:]; rest {
+	case "0", "2", "4", "8":
+		return true
+	default:
+		return vetIsTWColor(rest)
+	}
 }
 
 func vetIsTWColor(name string) bool {

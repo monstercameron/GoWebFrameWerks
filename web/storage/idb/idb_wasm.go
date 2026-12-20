@@ -270,8 +270,8 @@ func classifyJSOpenPanic(r any) error {
 
 // Open opens or upgrades the named IndexedDB database.
 func Open(ctx context.Context, name string, opts OpenOpts) (*DB, error) {
-	devhook.AssertNotInEventDispatch("idb.Open")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "idb.Open")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	if ctx == nil {
@@ -810,8 +810,8 @@ func (db *DB) runTx(ctx context.Context, mode string, writable bool, stores []st
 		return db.runMemTx(writable, stores, fn)
 	}
 
-	devhook.AssertNotInEventDispatch("idb.runTx")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "idb.runTx")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 

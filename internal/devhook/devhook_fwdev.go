@@ -4,7 +4,6 @@ package devhook
 
 import (
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -27,12 +26,11 @@ const (
 var (
 	bootTime = time.Now()
 
-	mu                 sync.RWMutex
-	signals            = make(map[string]SignalEntry)
-	ring               [causalRingSize]CausalEvent
-	ringHead           int
-	ringLen            int
-	eventDispatchDepth atomic.Int32
+	mu       sync.RWMutex
+	signals  = make(map[string]SignalEntry)
+	ring     [causalRingSize]CausalEvent
+	ringHead int
+	ringLen  int
 
 	perfRing        [perfRingSize]PerfSpan
 	perfHead        int

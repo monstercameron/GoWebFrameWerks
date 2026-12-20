@@ -9,6 +9,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -343,11 +344,11 @@ func UseForm[In, Out any](
 		}
 	}
 
-	scopeCtx := ctx
+	scopeCtx := jsutil.WithoutEventDispatch(ctx)
 	owner, hasOwner := rx.OwnerFromContext(ctx)
 	if hasOwner && owner != nil {
 		var cancel context.CancelFunc
-		scopeCtx, cancel = context.WithCancel(ctx)
+		scopeCtx, cancel = context.WithCancel(scopeCtx)
 		if owner.Disposed() {
 			cancel()
 		} else {

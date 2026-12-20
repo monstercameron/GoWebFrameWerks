@@ -65,6 +65,17 @@ func TestBugfixIssue28DeferViewportCallbackPanicReported(t *testing.T) {
 	bugfixIssue28CheckReported(t, *got)
 }
 
+func TestBugfixIssue28DeferViewportFallbackPanicReported(t *testing.T) {
+	bugfixH2SaveGlobal(t, "IntersectionObserver")
+	js.Global().Set("IntersectionObserver", js.Global().Get("Function").New("throw new Error('blocked')"))
+
+	el := newElRef(wasmel.New(js.Global().Get("Object").New()))
+	ctx, got := bugfixIssue28DeferReports(t)
+	observeDeferViewport(ctx, el, func() { panic("boom viewport fallback") })
+
+	bugfixIssue28CheckReported(t, *got)
+}
+
 func TestBugfixIssue28DeferIdleCallbackPanicReported(t *testing.T) {
 	bugfixH2SaveGlobal(t, "requestIdleCallback")
 	bugfixH2SaveGlobal(t, "setTimeout")

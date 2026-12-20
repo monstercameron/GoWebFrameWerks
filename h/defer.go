@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -198,7 +199,7 @@ func Defer(ctx context.Context, opts DeferOptions, render func(ctx context.Conte
 			return
 		}
 
-		loadCtx, cancel := context.WithCancel(curCtx)
+		loadCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(curCtx))
 		mu.Lock()
 		if disposed {
 			mu.Unlock()

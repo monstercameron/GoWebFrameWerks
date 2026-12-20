@@ -99,8 +99,8 @@ func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	if err := ctx.Err(); err != nil {
 		return js.Undefined(), err
 	}
-	devhook.AssertNotInEventDispatch("crypto.awaitPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.awaitPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	ch := make(chan promiseResult, 1)
@@ -235,8 +235,8 @@ func EncryptAESGCM(ctx context.Context, key, plaintext, aad []byte) (ciphertext,
 	if err != nil {
 		return nil, nil, err
 	}
-	devhook.AssertNotInEventDispatch("crypto.EncryptAESGCM")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.EncryptAESGCM")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, nil, jsutil.ErrBlockingInEventHandler
 	}
 	nonce, err = RandomBytes(aesGCMNonceSize)
@@ -299,8 +299,8 @@ func DecryptAESGCM(ctx context.Context, key, nonce, ciphertext, aad []byte) ([]b
 	if err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("crypto.DecryptAESGCM")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.DecryptAESGCM")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
@@ -356,8 +356,8 @@ func GenerateECDSAKeyPair(ctx context.Context) (*ECDSAKeyPair, error) {
 	if err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("crypto.GenerateECDSAKeyPair")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.GenerateECDSAKeyPair")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
@@ -415,8 +415,8 @@ func SignECDSA(ctx context.Context, privateKey, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("crypto.SignECDSA")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.SignECDSA")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
@@ -468,8 +468,8 @@ func VerifyECDSA(ctx context.Context, publicKey, data, sig []byte) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	devhook.AssertNotInEventDispatch("crypto.VerifyECDSA")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.VerifyECDSA")
+	if jsutil.InEventDispatch(ctx) {
 		return false, jsutil.ErrBlockingInEventHandler
 	}
 
@@ -525,8 +525,8 @@ func DeriveKeyPBKDF2(ctx context.Context, password, salt []byte, iterations, key
 	if err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("crypto.DeriveKeyPBKDF2")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.DeriveKeyPBKDF2")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
@@ -572,8 +572,8 @@ func DeriveKeyHKDF(ctx context.Context, secret, salt, info []byte, keyLen int) (
 	if err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("crypto.DeriveKeyHKDF")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "crypto.DeriveKeyHKDF")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 

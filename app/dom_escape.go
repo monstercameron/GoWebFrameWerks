@@ -421,6 +421,9 @@ func writeFastElement(b *strings.Builder, el *view.ElementNode) {
 	if isVoidFastTag(el.Tag) {
 		return
 	}
+	if fastTagIgnoresLeadingLF(el.Tag, el.Items) {
+		b.WriteByte('\n')
+	}
 
 	for _, item := range el.Items {
 		if cn, ok := item.(view.Node); ok {
@@ -431,6 +434,29 @@ func writeFastElement(b *strings.Builder, el *view.ElementNode) {
 	b.WriteString("</")
 	b.WriteString(el.Tag)
 	b.WriteByte('>')
+}
+
+func fastTagIgnoresLeadingLF(tag string, items []view.Item) bool {
+	if !strings.EqualFold(tag, "pre") && !strings.EqualFold(tag, "listing") {
+		return false
+	}
+	for _, item := range items {
+		n, ok := item.(view.Node)
+		if !ok || n == nil {
+			continue
+		}
+		switch node := n.(type) {
+		case view.TextNode:
+			return strings.HasPrefix(node.Content, "\n")
+		case *view.TextNode:
+			return node != nil && strings.HasPrefix(node.Content, "\n")
+		case *view.BindTextNode:
+			return node != nil && node.Eval != nil && strings.HasPrefix(node.Eval(rx.Untracked()), "\n")
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func writeFastChildNode(b *strings.Builder, n view.Node) {

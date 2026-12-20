@@ -72,9 +72,9 @@ func TestClipboardWriteTextAsyncStartsInsideDispatch(t *testing.T) {
 	calls, resolve, _ := fakeClipboardWrite(t)
 	done := make(chan error, 2)
 
-	jsutil.EnterEventDispatch()
-	device.ClipboardWriteTextAsync(context.Background(), "copied", func(err error) { done <- err })
-	jsutil.ExitEventDispatch()
+	handlerCtx, exitDispatch := jsutil.WithEventDispatch(context.Background())
+	device.ClipboardWriteTextAsync(handlerCtx, "copied", func(err error) { done <- err })
+	exitDispatch()
 
 	if got := calls(); got != 1 {
 		t.Fatalf("writeText calls = %d before settle, want 1", got)

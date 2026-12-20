@@ -8,6 +8,7 @@ import (
 	"syscall/js"
 	"testing"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/locks"
 )
@@ -36,6 +37,9 @@ func patchLocksNavigator(t *testing.T, val any) {
 }
 
 func TestLocksWasmRejectsSyncEventDispatch(t *testing.T) {
+	if devhook.Enabled {
+		t.Skip("fwdev panics with FW-APP-BLOCKING-HANDLER before the production error is returned; see app/events_dispatch_scope_fwdev_wasm_test.go")
+	}
 	ctx := context.Background()
 
 	env := js.Global().Get("Function").New(`return (() => {
@@ -58,8 +62,8 @@ func TestLocksWasmRejectsSyncEventDispatch(t *testing.T) {
 	patchLocksNavigator(t, env.Get("nav"))
 
 	func() {
-		jsutil.EnterEventDispatch()
-		defer jsutil.ExitEventDispatch()
+		ctx, exitDispatch := jsutil.WithEventDispatch(ctx)
+		defer exitDispatch()
 
 		err := locks.Request(ctx, "sync-job", locks.Options{}, func(context.Context) error {
 			return nil

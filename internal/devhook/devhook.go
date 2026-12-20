@@ -5,6 +5,8 @@
 // Outside -tags fwdev every function inlines to a no-op with 0 bytes overhead.
 package devhook
 
+import "context"
+
 // Enabled reports whether devhook instrumentation is compiled in; it is false without the fwdev tag.
 const Enabled = false
 
@@ -103,17 +105,8 @@ func CausalSnapshot() []CausalEvent { return nil }
 // ResetCausal does nothing without the fwdev tag.
 func ResetCausal() {}
 
-// EnterEventDispatch marks entry into a synchronous DOM event handler (no-op when !fwdev).
-func EnterEventDispatch() {}
-
-// LeaveEventDispatch marks exit from a synchronous DOM event handler (no-op when !fwdev).
-func LeaveEventDispatch() {}
-
-// InEventDispatch reports whether a synchronous DOM event handler is active (always false when !fwdev).
-func InEventDispatch() bool { return false }
-
-// AssertNotInEventDispatch panics in -tags fwdev if called inside a synchronous DOM event handler (no-op when !fwdev).
-func AssertNotInEventDispatch(op string) {}
+// AssertNotInEventDispatch panics in -tags fwdev if ctx is inside a synchronous DOM event handler (no-op when !fwdev).
+func AssertNotInEventDispatch(ctx context.Context, op string) {}
 
 // NowMs returns a monotonic millisecond timestamp (always 0 when !fwdev).
 func NowMs() float64 { return 0 }

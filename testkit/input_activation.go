@@ -113,18 +113,9 @@ func (d *TestDOM) preActivateLocked(n *domNode, kind string) (restore func(), ch
 		changed = !isCheckedLocked(n)
 		if changed {
 			set(n, true)
-			if name := n.attrs["name"]; name != "" {
-				owner := d.ownerFormLocked(n)
-				var group []*domNode
-				collectNodesDFS(d.root, func(m *domNode) bool {
-					return m != n && m.kind == kindElement && m.tag == "input" &&
-						strings.EqualFold(m.attrs["type"], "radio") && m.attrs["name"] == name &&
-						d.ownerFormLocked(m) == owner
-				}, &group)
-				for _, m := range group {
-					if isCheckedLocked(m) {
-						set(m, false)
-					}
+			for _, m := range d.radioGroupLocked(n) {
+				if isCheckedLocked(m) {
+					set(m, false)
 				}
 			}
 		}
@@ -136,6 +127,37 @@ func (d *TestDOM) preActivateLocked(n *domNode, kind string) (restore func(), ch
 			setCheckedLocked(saved[i].node, saved[i].on)
 		}
 	}, changed
+}
+
+// radioGroupLocked returns the other radios in n's group: same name and same form owner,
+// with n excluded. It returns nil for an unnamed radio, which is its own group. The caller
+// holds d.mu.
+func (d *TestDOM) radioGroupLocked(n *domNode) []*domNode {
+	name := n.attrs["name"]
+	if name == "" {
+		return nil
+	}
+	owner := d.ownerFormLocked(n)
+	var group []*domNode
+	collectNodesDFS(d.root, func(m *domNode) bool {
+		return m != n && m.kind == kindElement && m.tag == "input" &&
+			strings.EqualFold(m.attrs["type"], "radio") && m.attrs["name"] == name &&
+			d.ownerFormLocked(m) == owner
+	}, &group)
+	return group
+}
+
+// radioSiblingBindsLocked returns the bound checked items of the group's radios. A browser
+// unchecks those radios when n is selected, and Click and Check write false through them.
+// The caller holds d.mu.
+func (d *TestDOM) radioSiblingBindsLocked(n *domNode) []*view.BindCheckedItem {
+	var binds []*view.BindCheckedItem
+	for _, m := range d.radioGroupLocked(n) {
+		if m.bindChk != nil && m.bindChk.Write != nil {
+			binds = append(binds, m.bindChk)
+		}
+	}
+	return binds
 }
 
 // activateCheckable runs the post-dispatch half of a checkbox or radio click

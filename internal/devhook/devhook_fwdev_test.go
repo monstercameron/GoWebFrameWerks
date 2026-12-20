@@ -3,11 +3,13 @@
 package devhook
 
 import (
+	"context"
 	"strconv"
 	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 func TestSignalRegistry(t *testing.T) {
@@ -348,41 +350,38 @@ func TestSignalSnapshotRestoreTypedValues(t *testing.T) {
 }
 
 func TestEventDispatchGuard(t *testing.T) {
-	t.Cleanup(func() {
-		for InEventDispatch() {
-			LeaveEventDispatch()
-		}
-	})
+	base := jsutil.WithDispatchScope(context.Background())
 
-	if InEventDispatch() {
-		t.Fatalf("initial InEventDispatch() = true, want false")
-	}
+	// Outside event dispatch, AssertNotInEventDispatch must not panic, with or
+	// without a scope on the context.
+	AssertNotInEventDispatch(base, "fetch")
+	AssertNotInEventDispatch(context.Background(), "fetch")
 
-	// Extra LeaveEventDispatch must clamp cleanly at 0 without underflow.
-	LeaveEventDispatch()
-	if InEventDispatch() {
-		t.Fatalf("InEventDispatch() after stray Leave = true, want false")
-	}
+	handlerCtx, exit := jsutil.WithEventDispatch(base)
+	assertBlockingPanic(t, func() { AssertNotInEventDispatch(handlerCtx, "rpc.CallSync") })
 
-	// Outside event dispatch, AssertNotInEventDispatch must not panic.
-	AssertNotInEventDispatch("fetch")
+	// Work started for the handler runs on a stripped context and is not
+	// reported, while the handler is still active.
+	AssertNotInEventDispatch(jsutil.WithoutEventDispatch(handlerCtx), "rpc.awaitPromise")
 
-	// Nested Enter / Leave tracking.
-	EnterEventDispatch()
-	if !InEventDispatch() {
-		t.Fatalf("InEventDispatch() after Enter = false, want true")
-	}
-	EnterEventDispatch()
-	if !InEventDispatch() {
-		t.Fatalf("InEventDispatch() after nested Enter = false, want true")
-	}
+	// Another goroutine on a context outside the handler's scope is unaffected.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		AssertNotInEventDispatch(base, "rpc.awaitPromise")
+	}()
+	<-done
 
+	exit()
+	AssertNotInEventDispatch(handlerCtx, "fetch")
+}
+
+func assertBlockingPanic(t *testing.T, fn func()) {
+	t.Helper()
 	var recovered any
 	func() {
-		defer func() {
-			recovered = recover()
-		}()
-		AssertNotInEventDispatch("rpc.CallSync")
+		defer func() { recovered = recover() }()
+		fn()
 	}()
 	if recovered == nil {
 		t.Fatalf("AssertNotInEventDispatch inside event dispatch did not panic")
@@ -395,17 +394,6 @@ func TestEventDispatchGuard(t *testing.T) {
 	if !hasCode || code != errcode.Code("FW-APP-BLOCKING-HANDLER") {
 		t.Fatalf("panic code = (%q, %v), want FW-APP-BLOCKING-HANDLER", code, hasCode)
 	}
-
-	LeaveEventDispatch()
-	if !InEventDispatch() {
-		t.Fatalf("InEventDispatch() after outer-1 Leave = false, want true")
-	}
-	LeaveEventDispatch()
-	if InEventDispatch() {
-		t.Fatalf("InEventDispatch() after balanced Leaves = true, want false")
-	}
-
-	AssertNotInEventDispatch("fetch")
 }
 
 func TestPerfTraceAndHooks(t *testing.T) {

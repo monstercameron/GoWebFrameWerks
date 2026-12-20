@@ -270,8 +270,8 @@ func opfsRoot(ctx context.Context) (js.Value, error) {
 	if sm.IsUndefined() || sm.IsNull() {
 		return js.Undefined(), ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("storage.opfs")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "storage.opfs")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	p, err := callOPFSMethod(sm, "getDirectory")
@@ -540,8 +540,8 @@ type promiseResult struct {
 }
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("storage.awaitPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "storage.awaitPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	ch := make(chan promiseResult, 1)

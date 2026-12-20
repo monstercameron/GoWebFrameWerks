@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWerks/web/realtime"
 )
@@ -187,7 +188,7 @@ func SyncList[K comparable, T any](ctx context.Context, list *rx.KeyedList[K, T]
 		return func() {}
 	}
 
-	subCtx, cancel := context.WithCancel(ctx)
+	subCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(ctx))
 	var once sync.Once
 	stop = func() {
 		once.Do(cancel)

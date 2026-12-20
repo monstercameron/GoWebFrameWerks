@@ -73,8 +73,8 @@ func geoOptionsToJS(opts GeoOptions) (js.Value, bool) {
 
 // CurrentPosition requests the current position via navigator.geolocation.getCurrentPosition.
 func CurrentPosition(ctx context.Context) (GeoPosition, error) {
-	devhook.AssertNotInEventDispatch("device.CurrentPosition")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.CurrentPosition")
+	if jsutil.InEventDispatch(ctx) {
 		return GeoPosition{}, jsutil.ErrBlockingInEventHandler
 	}
 	if ctx == nil {

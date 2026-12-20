@@ -6,7 +6,6 @@ import (
 	"context"
 	"sync/atomic"
 
-	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -26,12 +25,7 @@ func newSafeNativeFunc(
 		if released.Load() || ctx.Err() != nil || (owner != nil && owner.Disposed()) {
 			return nil
 		}
-		jsutil.EnterEventDispatch()
-		defer jsutil.ExitEventDispatch()
-		if devhook.Enabled {
-			devhook.EnterEventDispatch()
-			defer devhook.LeaveEventDispatch()
-		}
+		defer jsutil.EnterEventDispatch(ctx)()
 		defer func() {
 			if r := recover(); r != nil {
 				ret = nil

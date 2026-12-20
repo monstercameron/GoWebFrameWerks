@@ -9,7 +9,6 @@ import (
 	"syscall/js"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
-	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 )
 
 const (
@@ -88,8 +87,6 @@ func newHistoryController(mux *Mux, rc *Context, ctx context.Context, onCommit f
 
 	if !win.IsUndefined() && !win.IsNull() {
 		hc.popFn = js.FuncOf(func(_ js.Value, args []js.Value) any {
-			devhook.EnterEventDispatch()
-			defer devhook.LeaveEventDispatch()
 			hc.handlePopState(args)
 			return nil
 		})
@@ -98,8 +95,6 @@ func newHistoryController(mux *Mux, rc *Context, ctx context.Context, onCommit f
 
 		if mux != nil && mux.HashMode() {
 			hc.hashFn = js.FuncOf(func(_ js.Value, _ []js.Value) any {
-				devhook.EnterEventDispatch()
-				defer devhook.LeaveEventDispatch()
 				hc.handleHashChange()
 				return nil
 			})

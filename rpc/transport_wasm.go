@@ -17,7 +17,7 @@ import (
 )
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("rpc.awaitPromise")
+	devhook.AssertNotInEventDispatch(ctx, "rpc.awaitPromise")
 	type result struct {
 		val js.Value
 		err error
@@ -732,7 +732,7 @@ func buildFormData(fields map[string]string, files []MultipartFile) (js.Value, e
 }
 
 func uploadTransport(ctx context.Context, path string, fields map[string]string, files []MultipartFile, onProgress func(sent, total int64), outPtr any) error {
-	devhook.AssertNotInEventDispatch("rpc.uploadTransport")
+	devhook.AssertNotInEventDispatch(ctx, "rpc.uploadTransport")
 	fd, err := buildFormData(fields, files)
 	if err != nil {
 		return err

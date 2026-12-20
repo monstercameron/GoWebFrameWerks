@@ -394,13 +394,14 @@ func checkMemoWrite() {
 
 // Signal holds a fine-grained reactive value of type T.
 type Signal[T any] struct {
-	mu       rwMutex
-	val      T
-	eq       func(a, b T) bool
-	ver      atomicUint64
-	subsHead *depEdge
-	subsTail *depEdge
-	devKey   string
+	mu        rwMutex
+	val       T
+	eq        func(a, b T) bool
+	builtinEq bool
+	ver       atomicUint64
+	subsHead  *depEdge
+	subsTail  *depEdge
+	devKey    string
 }
 
 // New creates a new Signal for a comparable type using == equality.
@@ -408,8 +409,9 @@ type Signal[T any] struct {
 // NewEqual with an explicit equality predicate for those types.
 func New[T comparable](initial T) *Signal[T] {
 	return &Signal[T]{
-		val: initial,
-		eq:  func(a, b T) bool { return a == b },
+		val:       initial,
+		eq:        func(a, b T) bool { return a == b },
+		builtinEq: true,
 	}
 }
 
@@ -570,6 +572,32 @@ func (s *Signal[T]) Peek() T {
 // Set updates the Signal's value and notifies subscribers if the value changed.
 func (s *Signal[T]) Set(next T) {
 	checkMemoWrite()
+	if !s.builtinEq {
+		// The custom comparator may read this Signal (Peek, Get), so it runs
+		// without mu held. The result is only trusted if no write landed in
+		// between; ver is monotonic, so an unchanged ver means cur is still
+		// the stored value. Otherwise retry against the new value.
+		for {
+			s.mu.RLock()
+			cur := s.val
+			ver := s.ver.Load()
+			s.mu.RUnlock()
+			same := s.eq(cur, next)
+			s.mu.Lock()
+			if s.ver.Load() != ver {
+				s.mu.Unlock()
+				continue
+			}
+			if same {
+				s.mu.Unlock()
+				return
+			}
+			s.val = next
+			s.ver.Add(1)
+			notifyAfterSet(&s.mu, s.subsHead, s.devKey)
+			return
+		}
+	}
 
 	s.mu.Lock()
 	unlocked := false
@@ -774,21 +802,28 @@ func (s *Signal[T]) Update(fn func(cur T) T) {
 
 // Memo is a lazy, cached, glitch-free derived reactive computation.
 type Memo[T any] struct {
-	comp *compNode
-	core *memoCore
-	mu   rwMutex
-	val  T
-	eq   func(a, b T) bool
-	fn   func(t *Track) T
+	comp      *compNode
+	core      *memoCore
+	mu        rwMutex
+	val       T
+	eq        func(a, b T) bool
+	builtinEq bool
+	fn        func(t *Track) T
 }
 
 // NewMemo creates a new Memo for a comparable type using == equality.
 func NewMemo[T comparable](ctx context.Context, fn func(t *Track) T) *Memo[T] {
-	return NewMemoEqual(ctx, func(a, b T) bool { return a == b }, fn)
+	return newMemo(ctx, func(a, b T) bool { return a == b }, true, fn)
 }
 
 // NewMemoEqual creates a new Memo with a custom equality predicate.
 func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *Track) T) *Memo[T] {
+	return newMemo(ctx, eq, false, fn)
+}
+
+// newMemo builds a Memo. builtinEq marks the == comparator of NewMemo, which
+// is cheap and cannot re-enter the Memo, so it keeps the single locked compare.
+func newMemo[T any](ctx context.Context, eq func(a, b T) bool, builtinEq bool, fn func(t *Track) T) *Memo[T] {
 	o := mustOwner(ctx)
 	if eq == nil {
 		eq = func(_, _ T) bool { return false }
@@ -796,9 +831,10 @@ func NewMemoEqual[T any](ctx context.Context, eq func(a, b T) bool, fn func(t *T
 	rt := o.rt
 	core := &memoCore{}
 	m := &Memo[T]{
-		core: core,
-		eq:   eq,
-		fn:   fn,
+		core:      core,
+		eq:        eq,
+		builtinEq: builtinEq,
+		fn:        fn,
 	}
 	var c *compNode
 	if rt != nil {
@@ -1036,15 +1072,36 @@ func (m *Memo[T]) evaluate() {
 		})
 	}
 
-	func() {
+	if m.builtinEq {
 		m.mu.Lock()
-		defer m.mu.Unlock()
 		changed := m.core.ver.Load() == 0 || !m.eq(m.val, next)
 		if changed {
 			m.val = next
 			m.core.ver.Add(1)
 		}
-	}()
+		m.mu.Unlock()
+		return
+	}
+	// A custom comparator runs without mu held so it may read other reactive
+	// values. Same version check as Signal.Set: retry if a write landed.
+	for {
+		m.mu.RLock()
+		old := m.val
+		ver := m.core.ver.Load()
+		m.mu.RUnlock()
+		changed := ver == 0 || !m.eq(old, next)
+		m.mu.Lock()
+		if m.core.ver.Load() != ver {
+			m.mu.Unlock()
+			continue
+		}
+		if changed {
+			m.val = next
+			m.core.ver.Add(1)
+		}
+		m.mu.Unlock()
+		return
+	}
 }
 
 // Get returns the Memo's up-to-date value, recomputing lazily if dirty, and tracks t.

@@ -297,7 +297,7 @@ func (v *AsyncValidator) runCheck(
 func callAsyncRule(rule AsyncRule, ctx context.Context, value string) (msg string) {
 	defer func() {
 		if r := recover(); r != nil {
-			msg = errcode.New(errcode.ConcPanic, "validate: async rule panicked", nil).Error()
+			msg = errcode.FromPanic("validate: async rule panicked", r).Error()
 		}
 	}()
 	return rule(ctx, value)

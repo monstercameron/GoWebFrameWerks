@@ -32,8 +32,8 @@ func ClipboardWriteText(ctx context.Context, text string) error {
 	if cb.IsUndefined() || cb.IsNull() {
 		return ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.ClipboardWriteText")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.ClipboardWriteText")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(cb, "writeText", text)
@@ -151,8 +151,8 @@ func ClipboardReadText(ctx context.Context) (string, error) {
 	if cb.IsUndefined() || cb.IsNull() {
 		return "", ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.ClipboardReadText")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.ClipboardReadText")
+	if jsutil.InEventDispatch(ctx) {
 		return "", jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(cb, "readText")
@@ -185,8 +185,8 @@ func ReadClipboardImage(ctx context.Context) (data []byte, mimeType string, err 
 	if cb.IsUndefined() || cb.IsNull() {
 		return nil, "", ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.ReadClipboardImage")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.ReadClipboardImage")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, "", jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(cb, "read")
@@ -306,8 +306,8 @@ func WriteClipboardImage(ctx context.Context, mimeType string, data []byte) erro
 	if writeFn.Type() != js.TypeFunction {
 		return ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.WriteClipboardImage")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.WriteClipboardImage")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 

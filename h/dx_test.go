@@ -3,6 +3,7 @@ package h_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
@@ -121,170 +122,173 @@ var (
 )
 
 func TestBindFieldFieldErrorAndTypedFormEndToEnd(t *testing.T) {
-	if h.BindField(nil) != nil {
-		t.Fatal("BindField(nil) want nil")
-	}
-	if _, ok := h.FieldError(nil).(view.NoneNode); !ok {
-		t.Fatalf("FieldError(nil) got %T, want view.NoneNode", h.FieldError(nil))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		if h.BindField(nil) != nil {
+			t.Fatal("BindField(nil) want nil")
+		}
+		if _, ok := h.FieldError(nil).(view.NoneNode); !ok {
+			t.Fatalf("FieldError(nil) got %T, want view.NoneNode", h.FieldError(nil))
+		}
 
-	ctx := context.Background()
-	emailLens := rx.NewLens(
-		func(s testSignup) string { return s.Email },
-		func(s *testSignup, v string) { s.Email = v },
-	)
-	ageLens := rx.NewLens(
-		func(s testSignup) int { return s.Age },
-		func(s *testSignup, v int) { s.Age = v },
-	)
-	scoreLens := rx.NewLens(
-		func(s testSignup) float64 { return s.Score },
-		func(s *testSignup, v float64) { s.Score = v },
-	)
+		ctx := context.Background()
+		emailLens := rx.NewLens(
+			func(s testSignup) string { return s.Email },
+			func(s *testSignup, v string) { s.Email = v },
+		)
+		ageLens := rx.NewLens(
+			func(s testSignup) int { return s.Age },
+			func(s *testSignup, v int) { s.Age = v },
+		)
+		scoreLens := rx.NewLens(
+			func(s testSignup) float64 { return s.Score },
+			func(s *testSignup, v float64) { s.Score = v },
+		)
 
-	tf := validate.NewTypedForm(ctx, testSignup{Age: 21, Score: 3.5})
-	email := validate.RegisterField(tf, "email", emailLens,
-		validate.Required("email required"),
-		validate.Email("invalid email"),
-	)
-	age := validate.RegisterField(tf, "age", ageLens,
-		validate.Range(18, 120, "invalid age"),
-	)
-	score := validate.RegisterField(tf, "score", scoreLens,
-		validate.Range(0.0, 10.0, "invalid score"),
-	)
+		tf := validate.NewTypedForm(ctx, testSignup{Age: 21, Score: 3.5})
+		email := validate.RegisterField(tf, "email", emailLens,
+			validate.Required("email required"),
+			validate.Email("invalid email"),
+		)
+		age := validate.RegisterField(tf, "age", ageLens,
+			validate.Range(18, 120, "invalid age"),
+		)
+		score := validate.RegisterField(tf, "score", scoreLens,
+			validate.Range(0.0, 10.0, "invalid score"),
+		)
 
-	var gotSubmitted testSignup
-	var submitCount int
-	formEl := h.Form(
-		h.Submit(tf.Submit(ctx, func(_ context.Context, v testSignup) error {
-			submitCount++
-			if !tf.IsSubmitting(rx.Untracked()) {
-				t.Error("expected Submitting()==true during submit callback")
-			}
-			gotSubmitted = v
-			if v.Email == "taken@example.com" {
-				return validate.Errors{"email": "email taken"}
-			}
-			return nil
-		})),
-		h.Input(h.Type("email"), h.BindField(email)),
-		h.FieldError(email, h.Attr("class", "err-msg")),
-		h.Input(h.Type("number"), h.BindField(validate.IntFieldAdapter(age))),
-		h.Input(h.Type("text"), h.BindField(validate.FloatFieldAdapter(score))),
-	).(*view.ElementNode)
+		var gotSubmitted testSignup
+		var submitCount int
+		formEl := h.Form(
+			h.Submit(tf.Submit(ctx, func(_ context.Context, v testSignup) error {
+				submitCount++
+				if !tf.IsSubmitting(rx.Untracked()) {
+					t.Error("expected Submitting()==true during submit callback")
+				}
+				gotSubmitted = v
+				if v.Email == "taken@example.com" {
+					return validate.Errors{"email": "email taken"}
+				}
+				return nil
+			})),
+			h.Input(h.Type("email"), h.BindField(email)),
+			h.FieldError(email, h.Attr("class", "err-msg")),
+			h.Input(h.Type("number"), h.BindField(validate.IntFieldAdapter(age))),
+			h.Input(h.Type("text"), h.BindField(validate.FloatFieldAdapter(score))),
+		).(*view.ElementNode)
 
-	input := formEl.Items[1].(*view.ElementNode)
-	errSpan := formEl.Items[2].(*view.ElementNode)
+		input := formEl.Items[1].(*view.ElementNode)
+		errSpan := formEl.Items[2].(*view.ElementNode)
 
-	var (
-		bindVal     view.BindValueItem
-		blurHandler view.EventHandler
-		ariaInvalid view.DynamicAttr
-		ariaDesc    view.DynamicAttr
-	)
-	for _, it := range input.Items {
-		switch x := it.(type) {
-		case view.BindValueItem:
-			bindVal = x
-		case view.EventHandler:
-			if x.Event == "blur" {
-				blurHandler = x
-			}
-		case view.DynamicAttr:
-			if x.Name == "aria-invalid" {
-				ariaInvalid = x
-			}
-			if x.Name == "aria-describedby" {
-				ariaDesc = x
+		var (
+			bindVal     view.BindValueItem
+			blurHandler view.EventHandler
+			ariaInvalid view.DynamicAttr
+			ariaDesc    view.DynamicAttr
+		)
+		for _, it := range input.Items {
+			switch x := it.(type) {
+			case view.BindValueItem:
+				bindVal = x
+			case view.EventHandler:
+				if x.Event == "blur" {
+					blurHandler = x
+				}
+			case view.DynamicAttr:
+				if x.Name == "aria-invalid" {
+					ariaInvalid = x
+				}
+				if x.Name == "aria-describedby" {
+					ariaDesc = x
+				}
 			}
 		}
-	}
 
-	if bindVal.Read == nil || bindVal.Write == nil || blurHandler.Fn == nil || ariaInvalid.Eval == nil || ariaDesc.Eval == nil {
-		t.Fatal("BindField missing expected bindings on input element")
-	}
-
-	// Verify FieldError element structure.
-	var errID, errRole, errClass string
-	var errText *view.BindTextNode
-	for _, it := range errSpan.Items {
-		switch x := it.(type) {
-		case view.Attr:
-			switch x.Name {
-			case "id":
-				errID = x.Value
-			case "role":
-				errRole = x.Value
-			case "class":
-				errClass = x.Value
-			}
-		case *view.BindTextNode:
-			errText = x
+		if bindVal.Read == nil || bindVal.Write == nil || blurHandler.Fn == nil || ariaInvalid.Eval == nil || ariaDesc.Eval == nil {
+			t.Fatal("BindField missing expected bindings on input element")
 		}
-	}
-	if errSpan.Tag != "span" || errID != "fw-err-email" || errRole != "alert" || errClass != "err-msg" || errText == nil {
-		t.Fatalf("unexpected FieldError span: tag=%q id=%q role=%q class=%q text=%v", errSpan.Tag, errID, errRole, errClass, errText)
-	}
 
-	// Initially untouched and no error.
-	if got := ariaInvalid.Eval(rx.Untracked()); got != "" {
-		t.Fatalf("initial aria-invalid = %q, want empty", got)
-	}
-	if got := ariaDesc.Eval(rx.Untracked()); got != "" {
-		t.Fatalf("initial aria-describedby = %q, want empty", got)
-	}
-	if got := errText.Eval(rx.Untracked()); got != "" {
-		t.Fatalf("initial FieldError text = %q, want empty", got)
-	}
+		// Verify FieldError element structure.
+		var errID, errRole, errClass string
+		var errText *view.BindTextNode
+		for _, it := range errSpan.Items {
+			switch x := it.(type) {
+			case view.Attr:
+				switch x.Name {
+				case "id":
+					errID = x.Value
+				case "role":
+					errRole = x.Value
+				case "class":
+					errClass = x.Value
+				}
+			case *view.BindTextNode:
+				errText = x
+			}
+		}
+		if errSpan.Tag != "span" || errID != "fw-err-email" || errRole != "alert" || errClass != "err-msg" || errText == nil {
+			t.Fatalf("unexpected FieldError span: tag=%q id=%q role=%q class=%q text=%v", errSpan.Tag, errID, errRole, errClass, errText)
+		}
 
-	// Blur empty required field -> touched + error + ARIA wired.
-	blurHandler.Fn(view.EventData{})
-	if got := ariaInvalid.Eval(rx.Untracked()); got != "true" {
-		t.Fatalf("aria-invalid after blur = %q, want %q", got, "true")
-	}
-	if got := ariaDesc.Eval(rx.Untracked()); got != "fw-err-email" {
-		t.Fatalf("aria-describedby after blur = %q, want %q", got, "fw-err-email")
-	}
-	if got := errText.Eval(rx.Untracked()); got != "email required" {
-		t.Fatalf("FieldError text after blur = %q, want %q", got, "email required")
-	}
+		// Initially untouched and no error.
+		if got := ariaInvalid.Eval(rx.Untracked()); got != "" {
+			t.Fatalf("initial aria-invalid = %q, want empty", got)
+		}
+		if got := ariaDesc.Eval(rx.Untracked()); got != "" {
+			t.Fatalf("initial aria-describedby = %q, want empty", got)
+		}
+		if got := errText.Eval(rx.Untracked()); got != "" {
+			t.Fatalf("initial FieldError text = %q, want empty", got)
+		}
 
-	// Typing valid email via BindValueItem clears error and updates Dirty() + Store.
-	bindVal.Write("taken@example.com")
-	if !tf.IsDirty(rx.Untracked()) {
-		t.Fatal("Dirty() = false after input write, want true")
-	}
-	if got := bindVal.Read(rx.Untracked()); got != "taken@example.com" {
-		t.Fatalf("BindValueItem Read = %q, want %q", got, "taken@example.com")
-	}
-	if got := ariaInvalid.Eval(rx.Untracked()); got != "" {
-		t.Fatalf("aria-invalid after fix = %q, want empty", got)
-	}
-	if got := ariaDesc.Eval(rx.Untracked()); got != "" {
-		t.Fatalf("aria-describedby after fix = %q, want empty", got)
-	}
+		// Blur empty required field -> touched + error + ARIA wired.
+		blurHandler.Fn(view.EventData{})
+		if got := ariaInvalid.Eval(rx.Untracked()); got != "true" {
+			t.Fatalf("aria-invalid after blur = %q, want %q", got, "true")
+		}
+		if got := ariaDesc.Eval(rx.Untracked()); got != "fw-err-email" {
+			t.Fatalf("aria-describedby after blur = %q, want %q", got, "fw-err-email")
+		}
+		if got := errText.Eval(rx.Untracked()); got != "email required" {
+			t.Fatalf("FieldError text after blur = %q, want %q", got, "email required")
+		}
 
-	// Submit triggers RPC error mapping onto email field.
-	formEl.Items[0].(view.EventHandler).Fn(view.EventData{})
-	if submitCount != 1 {
-		t.Fatalf("submitCount = %d, want 1", submitCount)
-	}
-	if gotSubmitted.Email != "taken@example.com" || gotSubmitted.Age != 21 || gotSubmitted.Score != 3.5 {
-		t.Fatalf("gotSubmitted = %+v", gotSubmitted)
-	}
-	if tf.IsSubmitting(rx.Untracked()) {
-		t.Fatal("Submitting() = true after submit returned, want false")
-	}
-	if got := errText.Eval(rx.Untracked()); got != "email taken" {
-		t.Fatalf("FieldError text after RPC error = %q, want %q", got, "email taken")
-	}
-	if got := ariaInvalid.Eval(rx.Untracked()); got != "true" {
-		t.Fatalf("aria-invalid after RPC error = %q, want %q", got, "true")
-	}
-	if got := ariaDesc.Eval(rx.Untracked()); got != "fw-err-email" {
-		t.Fatalf("aria-describedby after RPC error = %q, want %q", got, "fw-err-email")
-	}
+		// Typing valid email via BindValueItem clears error and updates Dirty() + Store.
+		bindVal.Write("taken@example.com")
+		if !tf.IsDirty(rx.Untracked()) {
+			t.Fatal("Dirty() = false after input write, want true")
+		}
+		if got := bindVal.Read(rx.Untracked()); got != "taken@example.com" {
+			t.Fatalf("BindValueItem Read = %q, want %q", got, "taken@example.com")
+		}
+		if got := ariaInvalid.Eval(rx.Untracked()); got != "" {
+			t.Fatalf("aria-invalid after fix = %q, want empty", got)
+		}
+		if got := ariaDesc.Eval(rx.Untracked()); got != "" {
+			t.Fatalf("aria-describedby after fix = %q, want empty", got)
+		}
+
+		// Submit triggers RPC error mapping onto email field.
+		formEl.Items[0].(view.EventHandler).Fn(view.EventData{})
+		synctest.Wait()
+		if submitCount != 1 {
+			t.Fatalf("submitCount = %d, want 1", submitCount)
+		}
+		if gotSubmitted.Email != "taken@example.com" || gotSubmitted.Age != 21 || gotSubmitted.Score != 3.5 {
+			t.Fatalf("gotSubmitted = %+v", gotSubmitted)
+		}
+		if tf.IsSubmitting(rx.Untracked()) {
+			t.Fatal("Submitting() = true after submit returned, want false")
+		}
+		if got := errText.Eval(rx.Untracked()); got != "email taken" {
+			t.Fatalf("FieldError text after RPC error = %q, want %q", got, "email taken")
+		}
+		if got := ariaInvalid.Eval(rx.Untracked()); got != "true" {
+			t.Fatalf("aria-invalid after RPC error = %q, want %q", got, "true")
+		}
+		if got := ariaDesc.Eval(rx.Untracked()); got != "fw-err-email" {
+			t.Fatalf("aria-describedby after RPC error = %q, want %q", got, "fw-err-email")
+		}
+	})
 }
 
 func TestDXTextFieldTextForEachAndEach(t *testing.T) {

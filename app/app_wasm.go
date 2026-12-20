@@ -17,6 +17,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/router"
@@ -1002,7 +1003,7 @@ func (a *App) MountContext(ctx context.Context, selector string) error {
 		return errcode.New(errcode.ParallelNoPool, "worker booted without an app.ParallelRunner", nil)
 	}
 
-	rootCtx, rootOwner := rx.NewRootContext(ctx)
+	rootCtx, rootOwner := rx.NewRootContext(jsutil.WithDispatchScope(ctx))
 	defer rootOwner.Dispose()
 
 	rt := newWasmRuntime(a, rootOwner)

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.8.1",
+  "currentVersion": "1.9.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -3908,6 +3908,16 @@
       "version": "1.8.1",
       "date": "2026-12-20",
       "summary": "The restaurant demo publishes its measurements from its one service timer, so the race detector passes on Linux CI.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.9.0",
+      "date": "2026-12-20",
+      "summary": "Form submissions run off the event handler, fw dev no longer crashes on work started from a handler, effect panics reach the nearest ErrorBoundary, a NewEqual comparator may read its own value, and fw vet agrees with css/tw. Two behaviour changes; see Migrating to v1.9.0.",
       "added": [],
       "deprecated": [],
       "renamed": [],

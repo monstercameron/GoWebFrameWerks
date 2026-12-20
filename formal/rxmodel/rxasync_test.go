@@ -178,6 +178,17 @@ func (m *rxAsyncModel) resourceCancel() {
 		return
 	}
 	m.resGen++
+	// Cancel returns an in-flight Resource to its last settled state: Ready with the
+	// previous value, or Unresolved when there is none. A settled Resource is untouched.
+	if m.resState != rx.ResourcePending && m.resState != rx.ResourceRefreshing {
+		return
+	}
+	if m.resHasVal {
+		m.resState = rx.ResourceReady
+	} else {
+		m.resState = rx.ResourceUnresolved
+	}
+	m.resLoading = false
 }
 
 func (m *rxAsyncModel) disposeResourceOwner() {
@@ -628,6 +639,11 @@ type asyncDiffHarness struct {
 	actSpawned chan *flightHandle
 	actFlights []trackedFlight
 	actFrozen  *realActSnapshot
+
+	// done is closed by close so a fetcher still blocked on its gate is released on every
+	// path, including a t.Fatalf that skips the normal teardown.
+	done   chan struct{}
+	closed bool
 }
 
 func newAsyncDiffHarness(t testing.TB, initKey int, keepPrev bool) *asyncDiffHarness {
@@ -645,6 +661,7 @@ func newAsyncDiffHarness(t testing.TB, initKey int, keepPrev bool) *asyncDiffHar
 		actCtx:     actCtx,
 		actOwner:   actOwner,
 		actSpawned: make(chan *flightHandle, 64),
+		done:       make(chan struct{}),
 	}
 
 	var resOpts []rx.ResourceOption[int]
@@ -659,7 +676,12 @@ func newAsyncDiffHarness(t testing.TB, initKey int, keepPrev bool) *asyncDiffHar
 			gate: make(chan asyncOutcome, 1),
 		}
 		h.resSpawned <- fh
-		out := <-fh.gate
+		var out asyncOutcome
+		select {
+		case out = <-fh.gate:
+		case <-h.done:
+			return 0, fctx.Err()
+		}
 		if out.errCode != 0 {
 			return 0, asyncErr{code: out.errCode}
 		}
@@ -673,7 +695,12 @@ func newAsyncDiffHarness(t testing.TB, initKey int, keepPrev bool) *asyncDiffHar
 			gate: make(chan asyncOutcome, 1),
 		}
 		h.actSpawned <- fh
-		out := <-fh.gate
+		var out asyncOutcome
+		select {
+		case out = <-fh.gate:
+		case <-h.done:
+			return 0, actx.Err()
+		}
 		if out.errCode != 0 {
 			return 0, asyncErr{code: out.errCode}
 		}
@@ -696,6 +723,12 @@ func newAsyncDiffHarness(t testing.TB, initKey int, keepPrev bool) *asyncDiffHar
 }
 
 func (h *asyncDiffHarness) close() {
+	if h.closed {
+		return
+	}
+	h.closed = true
+	defer synctest.Wait()
+	defer close(h.done)
 	if h.model.resOwnerAlive {
 		h.resOwner.Dispose()
 	}
@@ -710,7 +743,6 @@ func (h *asyncDiffHarness) close() {
 		f.handle.gate <- asyncOutcome{val: f.handle.arg}
 	}
 	h.actFlights = nil
-	synctest.Wait()
 }
 
 func (h *asyncDiffHarness) stepResourceSourceChange(k int) {
@@ -965,7 +997,7 @@ func TestRxAsyncTargetedScenarios(t *testing.T) {
 		}
 	})
 
-	t.Run("Resource_CancelAndOwnerDisposeFreezeState", func(t *testing.T) {
+	t.Run("Resource_CancelRestoresSettledStateAndOwnerDisposeFreezes", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newAsyncDiffHarness(t, 1, true)
 			defer h.close()
@@ -979,6 +1011,9 @@ func TestRxAsyncTargetedScenarios(t *testing.T) {
 			h.stepResourceCancel()
 			if cancelledCtx.Err() == nil {
 				t.Fatalf("expected Resource.Cancel() to cancel in-flight fetch context")
+			}
+			if got := h.res.State(rx.Untracked()); got != rx.ResourceReady {
+				t.Fatalf("Resource.Cancel() state got %v, want %v (restored settled state)", got, rx.ResourceReady)
 			}
 			h.stepResourceComplete(0, 1) // late error from cancelled gen 2 must be ignored
 
@@ -1130,6 +1165,7 @@ func TestRxAsyncRandomizedDifferentialTraces(t *testing.T) {
 				initKey := 1 + rng.Intn(3)
 				keepPrev := rng.Intn(2) == 1
 				h := newAsyncDiffHarness(t, initKey, keepPrev)
+				defer h.close()
 
 				for step := 0; step < stepsPerTrace; step++ {
 					totalSteps++

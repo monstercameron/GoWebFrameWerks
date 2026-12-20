@@ -129,7 +129,7 @@ func resolveSymMapPath(projectDir string, cfg config.Config, wasmOrSymPath strin
 				return cand, nil
 			}
 			if m.Assets.Wasm != "" {
-				symBase := strings.TrimSuffix(m.Assets.Wasm, ".wasm") + ".sym.json"
+				symBase := trimWasmSuffixFold(m.Assets.Wasm) + ".sym.json"
 				cand := filepath.Join(outDir, symBase)
 				if _, statErr := os.Stat(cand); statErr == nil {
 					return cand, nil

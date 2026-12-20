@@ -127,3 +127,32 @@ func TestAnalyzeSizeRouteBudgetsWildcardAndSecurity(t *testing.T) {
 		t.Fatal("expected error for escaping route budget key")
 	}
 }
+
+func TestAnalyzeSizeUpperCaseWasmRouteSuffix(t *testing.T) {
+	dir := t.TempDir()
+	routesDir := filepath.Join(dir, "dist", "routes")
+	if err := os.MkdirAll(routesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(routesDir, "Admin.WASM"), make([]byte, 123), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.App.ClientPkg = ""
+	rep, err := AnalyzeSizeWithOptions(context.Background(), "", cfg, SizeOptions{
+		RoutesDir:    routesDir,
+		RouteBudgets: map[string]int64{"Admin": 100},
+	})
+	if err != nil {
+		t.Fatalf("AnalyzeSizeWithOptions: %v", err)
+	}
+	if len(rep.Routes) != 1 {
+		t.Fatalf("got %d routes, want 1", len(rep.Routes))
+	}
+	if got, want := rep.Routes[0].Route, "Admin"; got != want {
+		t.Fatalf("route got %q, want %q", got, want)
+	}
+	if rep.Routes[0].BudgetPassed {
+		t.Fatal("got BudgetPassed=true, want false")
+	}
+}

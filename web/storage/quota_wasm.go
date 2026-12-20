@@ -84,8 +84,8 @@ func awaitQuotaPromise(ctx context.Context, p js.Value) (js.Value, error) {
 	if err := ctx.Err(); err != nil {
 		return js.Undefined(), err
 	}
-	devhook.AssertNotInEventDispatch("storage.awaitQuotaPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "storage.awaitQuotaPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	ch := make(chan quotaPromiseResult, 1)
@@ -165,8 +165,8 @@ func estimatePlatform(ctx context.Context) (StorageEstimate, error) {
 	if !ok {
 		return StorageEstimate{Supported: false}, nil
 	}
-	devhook.AssertNotInEventDispatch("storage.Estimate")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "storage.Estimate")
+	if jsutil.InEventDispatch(ctx) {
 		return StorageEstimate{}, jsutil.ErrBlockingInEventHandler
 	}
 	p, supported, err := callQuotaMethod(sm, "estimate")
@@ -208,8 +208,8 @@ func persistPlatform(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	devhook.AssertNotInEventDispatch("storage.Persist")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "storage.Persist")
+	if jsutil.InEventDispatch(ctx) {
 		return false, jsutil.ErrBlockingInEventHandler
 	}
 	p, supported, err := callQuotaMethod(sm, "persist")
@@ -237,8 +237,8 @@ func persistedPlatform(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	devhook.AssertNotInEventDispatch("storage.Persisted")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "storage.Persisted")
+	if jsutil.InEventDispatch(ctx) {
 		return false, jsutil.ErrBlockingInEventHandler
 	}
 	p, supported, err := callQuotaMethod(sm, "persisted")

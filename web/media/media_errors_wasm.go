@@ -19,8 +19,8 @@ type promiseResult struct {
 }
 
 func awaitMediaPromise(ctx context.Context, p js.Value, onLateResolve func(js.Value)) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("media.awaitMediaPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "media.awaitMediaPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	if err := ctx.Err(); err != nil {

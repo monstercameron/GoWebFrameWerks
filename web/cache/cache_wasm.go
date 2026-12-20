@@ -50,8 +50,8 @@ func Open(ctx context.Context, name string) (*Cache, error) {
 	if err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("cache.Open")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.Open")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	val, err := awaitPromise(ctx, caches.Call("open", name))
@@ -73,8 +73,8 @@ func DeleteCache(ctx context.Context, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	devhook.AssertNotInEventDispatch("cache.DeleteCache")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.DeleteCache")
+	if jsutil.InEventDispatch(ctx) {
 		return false, jsutil.ErrBlockingInEventHandler
 	}
 	val, err := awaitPromise(ctx, caches.Call("delete", name))
@@ -93,8 +93,8 @@ func CacheNames(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("cache.CacheNames")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.CacheNames")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	val, err := awaitPromise(ctx, caches.Call("keys"))
@@ -122,8 +122,8 @@ func (c *Cache) Match(ctx context.Context, reqURL string) (Entry, bool, error) {
 	if reqURL == "" {
 		return Entry{}, false, ErrInvalidURL
 	}
-	devhook.AssertNotInEventDispatch("cache.Match")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.Match")
+	if jsutil.InEventDispatch(ctx) {
 		return Entry{}, false, jsutil.ErrBlockingInEventHandler
 	}
 	res, err := awaitPromise(ctx, c.jsCache.Call("match", reqURL))
@@ -180,8 +180,8 @@ func (c *Cache) Put(ctx context.Context, reqURL string, entry Entry) error {
 	if reqURL == "" {
 		return ErrInvalidURL
 	}
-	devhook.AssertNotInEventDispatch("cache.Put")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.Put")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	status := entry.Status
@@ -235,8 +235,8 @@ func (c *Cache) AddAll(ctx context.Context, urls ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	devhook.AssertNotInEventDispatch("cache.AddAll")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.AddAll")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	arr := js.Global().Get("Array").New(len(urls))
@@ -258,8 +258,8 @@ func (c *Cache) Delete(ctx context.Context, reqURL string) (bool, error) {
 	if reqURL == "" {
 		return false, ErrInvalidURL
 	}
-	devhook.AssertNotInEventDispatch("cache.Delete")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.Delete")
+	if jsutil.InEventDispatch(ctx) {
 		return false, jsutil.ErrBlockingInEventHandler
 	}
 	val, err := awaitPromise(ctx, c.jsCache.Call("delete", reqURL))
@@ -274,8 +274,8 @@ func (c *Cache) Keys(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	devhook.AssertNotInEventDispatch("cache.Keys")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.Keys")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	val, err := awaitPromise(ctx, c.jsCache.Call("keys"))
@@ -296,8 +296,8 @@ type promiseResult struct {
 }
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("cache.awaitPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "cache.awaitPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	ch := make(chan promiseResult, 1)

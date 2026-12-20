@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 )
 
 type suspenseBoundaryKey struct{}
@@ -355,7 +356,7 @@ func (am *AsyncMemo[T]) startRun(expectedRunID uint64) {
 	oldCancel, oldProxy, oldWatcher := am.retireRunLocked(am.current)
 
 	id := am.reqID.Add(1)
-	asyncCtx, cancel := context.WithCancel(am.ctx)
+	asyncCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(am.ctx))
 
 	proxyCore := &memoCore{}
 	var proxyID, watcherID uint64
@@ -535,11 +536,7 @@ func (am *AsyncMemo[T]) startRun(expectedRunID uint64) {
 		}
 
 		if panicked {
-			var cause error
-			if e, ok := panicVal.(error); ok {
-				cause = e
-			}
-			rerr := errcode.New(errcode.ConcPanic, "panic in rx.AsyncMemo fetch", cause)
+			rerr := errcode.FromPanic("panic in rx.AsyncMemo fetch", panicVal)
 			reported := false
 			publishRxBatch(am.ctx, &am.pubMu, func() bool {
 				if am.reqID.Load() != id || am.disposedAtomic.Load() || am.owner.Disposed() {

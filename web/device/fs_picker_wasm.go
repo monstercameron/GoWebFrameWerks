@@ -62,8 +62,8 @@ func saveFilePlatform(ctx context.Context, data []byte, opts SaveFileOptions) er
 }
 
 func openFileViaShowPicker(ctx context.Context, win js.Value, opts OpenFileOptions) ([]PickedFile, error) {
-	devhook.AssertNotInEventDispatch("device.OpenFile")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.OpenFile")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	objCtor := js.Global().Get("Object")
@@ -132,8 +132,8 @@ type inputPickerResult struct {
 }
 
 func openFileViaInputFallback(ctx context.Context, opts OpenFileOptions) ([]PickedFile, error) {
-	devhook.AssertNotInEventDispatch("device.OpenFile")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.OpenFile")
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 	if err := ctx.Err(); err != nil {
@@ -295,8 +295,8 @@ func snapshotFileList(filesVal js.Value) []js.Value {
 }
 
 func saveFileViaShowPicker(ctx context.Context, win js.Value, data []byte, opts SaveFileOptions) error {
-	devhook.AssertNotInEventDispatch("device.SaveFile")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.SaveFile")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	objCtor := js.Global().Get("Object")
@@ -489,8 +489,8 @@ func safeCallJS(target js.Value, method string, args ...any) (val js.Value, err 
 }
 
 func awaitPickerPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("device.awaitPickerPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.awaitPickerPromise")
+	if jsutil.InEventDispatch(ctx) {
 		suppressUnhandledPromise(p)
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}

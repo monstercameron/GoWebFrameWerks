@@ -257,6 +257,9 @@ func refE03StoreForm(ctx context.Context) h.Node {
 
 	return h.Form(
 		h.TestID("profile-form"),
+		// The app validates on its own: without novalidate the browser would block the
+		// submit for an invalid email before the handler runs.
+		h.Attr("novalidate", "novalidate"),
 		h.Submit(func() {
 			cur := store.Peek()
 			form.SetField("name", cur.Name)

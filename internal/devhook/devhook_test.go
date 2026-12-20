@@ -2,7 +2,10 @@
 
 package devhook
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestNoOpStubs(t *testing.T) {
 	if Enabled {
@@ -67,16 +70,7 @@ func TestNoOpStubs(t *testing.T) {
 		t.Fatalf("callbacks were invoked under !fwdev build")
 	}
 
-	EnterEventDispatch()
-	if InEventDispatch() {
-		t.Fatalf("InEventDispatch() = true under !fwdev build, want false")
-	}
-	AssertNotInEventDispatch("blocking.op")
-	LeaveEventDispatch()
-	LeaveEventDispatch()
-	if InEventDispatch() {
-		t.Fatalf("InEventDispatch() = true after Leave under !fwdev build, want false")
-	}
+	AssertNotInEventDispatch(context.Background(), "blocking.op")
 
 	RecordListCopy("items", 250)
 	RecordRecompute("comp#1", 3.5)

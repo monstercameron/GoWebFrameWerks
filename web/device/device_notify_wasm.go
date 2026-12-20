@@ -29,8 +29,8 @@ func RequestNotificationPermission(ctx context.Context) (NotificationPermission,
 	if notif.IsUndefined() || notif.IsNull() || !hasJSFunction(notif, "requestPermission") {
 		return NotificationDenied, ErrUnavailable
 	}
-	devhook.AssertNotInEventDispatch("device.RequestNotificationPermission")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.RequestNotificationPermission")
+	if jsutil.InEventDispatch(ctx) {
 		return NotificationDefault, jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(notif, "requestPermission")
@@ -181,8 +181,8 @@ func activeServiceWorkerRegistration(ctx context.Context) (js.Value, bool, error
 	if err != nil || sw.IsUndefined() || sw.IsNull() || !hasJSFunction(sw, "getRegistration") {
 		return js.Undefined(), false, nil
 	}
-	devhook.AssertNotInEventDispatch("device.ShowNotification")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.ShowNotification")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), false, jsutil.ErrBlockingInEventHandler
 	}
 	regP, err := safeCallDeviceJS(sw, "getRegistration")
@@ -351,8 +351,8 @@ func SetAppBadge(ctx context.Context, count int) error {
 	if err != nil {
 		return err
 	}
-	devhook.AssertNotInEventDispatch("device.SetAppBadge")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.SetAppBadge")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(nav, "setAppBadge", count)
@@ -378,8 +378,8 @@ func ClearAppBadge(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	devhook.AssertNotInEventDispatch("device.ClearAppBadge")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.ClearAppBadge")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 	p, err := safeCallDeviceJS(nav, "clearAppBadge")

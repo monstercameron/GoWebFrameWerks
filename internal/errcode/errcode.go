@@ -202,7 +202,7 @@ var catalog = []Spec{
 	{SSRHeadersFlushed, "ssr", "Attempted to write cookies or headers after streaming flush", "Move rpc.SetCookie / rpc.ResponseHeader into a blocking router.Loaded loader or guard.", true, "always-error"},
 	{SSRHeadFlushed, "ssr", "head.* invoked inside a deferred Suspense branch after flush", "Place SEO head.* tags outside deferred h.Suspense boundaries.", true, "always-error"},
 	{SSRStreamErr, "ssr", "Streaming SSR Suspense chunk failed on the server", "Inspect server error handler logs (app.WithErrorHandler) for full cause.", false, "always-error"},
-	{ForUnstringableKey, "for", "No longer raised by h.For/h.ForSlice since v1.8.0: keys of any comparable type are interned", "No action needed; any comparable key works. Implement KeyString() string or String() string only to control the SSR hydration marker text.", false, "always-panic"},
+	{ForUnstringableKey, "for", "No longer raised by h.For/h.ForSlice: keys of any comparable type are interned", "No action needed; any comparable key works. Implement KeyString() string or String() string only to control the SSR hydration marker text.", false, "always-panic"},
 
 	{RouterConflict, "router", "Conflicting route patterns in router.Mux", "Disambiguate overlapping route patterns following Go net/http.ServeMux precedence.", false, "always-panic"},
 	{RouterRedirectLoop, "router", "Router exceeded maximum redirect depth (8)", "Check guard redirect conditions to prevent cyclic redirects.", true, "always-error"},

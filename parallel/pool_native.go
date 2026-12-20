@@ -212,7 +212,7 @@ func (p *Pool) resolveRoundTrip(inOK, outOK bool) (rtIn, rtOut bool, err error) 
 }
 
 func (p *Pool) execTask(ctx context.Context, name string, r taskRunner, in any) (any, error) {
-	devhook.AssertNotInEventDispatch("parallel.Run")
+	devhook.AssertNotInEventDispatch(ctx, "parallel.Run")
 	if p.closed.Load() {
 		return nil, ErrRejected
 	}

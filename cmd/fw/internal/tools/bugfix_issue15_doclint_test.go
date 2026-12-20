@@ -13,6 +13,7 @@ func TestBugfixIssue15CSSCustomPropNotAFlag(t *testing.T) {
 	}{
 		{name: "declaration", prose: "set --brand: #fff", flag: "--brand", want: true},
 		{name: "var reference", prose: "color: var(--brand)", flag: "--brand", want: true},
+		{name: "var reference with whitespace", prose: "color: var( --brand)", flag: "--brand", want: true},
 		{name: "plain flag", prose: "run fw dev --prod-parity", flag: "--prod-parity", want: false},
 		{name: "flag before text", prose: "use --json here", flag: "--json", want: false},
 	}

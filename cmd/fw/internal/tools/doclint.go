@@ -241,5 +241,8 @@ func isCSSCustomPropRef(prose string, start, end int) bool {
 	if end < len(prose) && prose[end] == ':' {
 		return true
 	}
+	for i := start - 1; i >= 0 && (prose[i] == ' ' || prose[i] == '\t' || prose[i] == '\n' || prose[i] == '\r'); i-- {
+		start = i
+	}
 	return start > 0 && prose[start-1] == '('
 }

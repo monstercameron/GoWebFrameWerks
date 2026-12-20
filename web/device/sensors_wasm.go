@@ -167,8 +167,8 @@ func RequestMotionPermission(ctx context.Context) (string, error) {
 		return string(NotificationGranted), nil
 	}
 
-	devhook.AssertNotInEventDispatch("device.RequestMotionPermission")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.RequestMotionPermission")
+	if jsutil.InEventDispatch(ctx) {
 		return "", jsutil.ErrBlockingInEventHandler
 	}
 

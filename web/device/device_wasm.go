@@ -23,8 +23,8 @@ type promiseResult struct {
 }
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("device.awaitPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "device.awaitPromise")
+	if jsutil.InEventDispatch(ctx) {
 		suppressUnhandledPromise(p)
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}

@@ -1092,7 +1092,10 @@ func (b *SSRHeaderBuffer) FlushTo(dst http.Header) {
 		// Cache-Control is a single policy: the buffered value replaces any
 		// default already on dst instead of being appended next to it.
 		if http.CanonicalHeaderKey(k) == "Cache-Control" {
-			dst.Del(k)
+			if len(vals) > 0 {
+				dst.Set(k, vals[len(vals)-1])
+			}
+			continue
 		}
 		for _, v := range vals {
 			dst.Add(k, v)
@@ -1318,9 +1321,6 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
 				return next(ctx, call, in)
 			}
 			scoped := call.Name + ":" + key
-			if val, err, ok := store.Get(ctx, scoped); ok {
-				return val, err
-			}
 			mu.Lock()
 			if f, busy := inflight[scoped]; busy {
 				mu.Unlock()
@@ -1346,6 +1346,11 @@ func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
 				mu.Unlock()
 				close(f.done)
 			}()
+			if val, err, ok := store.Get(ctx, scoped); ok {
+				f.val, f.err = val, err
+				finished = true
+				return val, err
+			}
 			val, err := next(ctx, call, in)
 			if err == nil {
 				_ = store.Set(ctx, scoped, val, nil, ttl)

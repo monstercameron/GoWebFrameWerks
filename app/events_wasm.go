@@ -10,7 +10,6 @@ import (
 	"syscall/js"
 	"time"
 
-	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/internal/wasmel"
@@ -40,6 +39,7 @@ type eventEntry struct {
 
 type elementEventSlot struct {
 	el          js.Value
+	ctx         context.Context // scope of the Bind* callbacks; entries carry their own
 	entries     []*eventEntry
 	onInput     func(el js.Value)
 	onChange    func(el js.Value)
@@ -207,7 +207,7 @@ func (em *eventManager) allocSlot(ctx context.Context, el js.Value) (uint32, *el
 	}
 	em.nextID++
 	id := em.nextID
-	slot := &elementEventSlot{el: el}
+	slot := &elementEventSlot{el: el, ctx: ctx}
 	em.slots[id] = slot
 	em.mu.Unlock()
 
@@ -417,23 +417,16 @@ func (em *eventManager) dispatch(domEvent string, capture bool, ev js.Value) {
 	}
 }
 
-func callBindElCallback(fn func(js.Value), el js.Value) {
-	jsutil.EnterEventDispatch()
-	defer jsutil.ExitEventDispatch()
-	if devhook.Enabled {
-		devhook.EnterEventDispatch()
-		defer devhook.LeaveEventDispatch()
-	}
+// callBindElCallback and callBindVoidCallback mark ctx's dispatch scope for the
+// duration of a synchronous Bind* callback. Work the callback hands to app.Go,
+// rx.Action or rx.Resource runs on a stripped context and is not marked.
+func callBindElCallback(ctx context.Context, fn func(js.Value), el js.Value) {
+	defer jsutil.EnterEventDispatch(ctx)()
 	fn(el)
 }
 
-func callBindVoidCallback(fn func()) {
-	jsutil.EnterEventDispatch()
-	defer jsutil.ExitEventDispatch()
-	if devhook.Enabled {
-		devhook.EnterEventDispatch()
-		defer devhook.LeaveEventDispatch()
-	}
+func callBindVoidCallback(ctx context.Context, fn func()) {
+	defer jsutil.EnterEventDispatch(ctx)()
 	fn()
 }
 
@@ -450,6 +443,7 @@ func (em *eventManager) dispatchOnSlot(id uint32, domEvent, logicalEvent string,
 		onCompStart = slot.onCompStart
 		onCompEnd   = slot.onCompEnd
 		slotEl      = slot.el
+		slotCtx     = slot.ctx
 	)
 	var matched []*eventEntry
 	for _, e := range slot.entries {
@@ -464,19 +458,19 @@ func (em *eventManager) dispatchOnSlot(id uint32, domEvent, logicalEvent string,
 		switch logicalEvent {
 		case "input":
 			if onInput != nil {
-				callBindElCallback(onInput, slotEl)
+				callBindElCallback(slotCtx, onInput, slotEl)
 			}
 		case "change":
 			if onChange != nil {
-				callBindElCallback(onChange, slotEl)
+				callBindElCallback(slotCtx, onChange, slotEl)
 			}
 		case "compositionstart":
 			if onCompStart != nil {
-				callBindVoidCallback(onCompStart)
+				callBindVoidCallback(slotCtx, onCompStart)
 			}
 		case "compositionend":
 			if onCompEnd != nil {
-				callBindElCallback(onCompEnd, slotEl)
+				callBindElCallback(slotCtx, onCompEnd, slotEl)
 			}
 		}
 	}
@@ -552,12 +546,7 @@ func (em *eventManager) invokeEntry(e *eventEntry, ev, target js.Value, stopped 
 }
 
 func (em *eventManager) execUserHandlerSync(e *eventEntry, data view.EventData) {
-	jsutil.EnterEventDispatch()
-	defer jsutil.ExitEventDispatch()
-	if devhook.Enabled {
-		devhook.EnterEventDispatch()
-		defer devhook.LeaveEventDispatch()
-	}
+	defer jsutil.EnterEventDispatch(e.ctx)()
 	em.execUserHandler(e, data)
 }
 

@@ -8,16 +8,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/web/scheduler"
 )
 
 func TestSchedulerWasmRejectsSyncEventDispatch(t *testing.T) {
+	if devhook.Enabled {
+		t.Skip("fwdev panics with FW-APP-BLOCKING-HANDLER before the production error is returned; see app/events_dispatch_scope_fwdev_wasm_test.go")
+	}
 	ctx := context.Background()
 
 	func() {
-		jsutil.EnterEventDispatch()
-		defer jsutil.ExitEventDispatch()
+		ctx, exitDispatch := jsutil.WithEventDispatch(ctx)
+		defer exitDispatch()
 
 		if err := scheduler.Yield(ctx); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
 			t.Fatalf("Yield inside event dispatch = %v, want ErrBlockingInEventHandler", err)

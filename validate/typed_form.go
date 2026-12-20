@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -40,6 +42,7 @@ type TypedForm[T any] struct {
 	valid       *rx.Signal[bool]
 	submitError *rx.Signal[string]
 	inFlight    atomic.Bool
+	runCancel   context.CancelFunc // guarded by mu; cancels the in-flight submission
 }
 
 // NewTypedForm creates a TypedForm[T] backed by rx.NewStoreEqual(initial, nil)
@@ -65,7 +68,8 @@ func NewTypedFormEqual[T any](ctx context.Context, initial T, eq func(a, b T) bo
 		valid:       rx.New(true),
 		submitError: rx.New(""),
 	}
-	if _, hasOwner := rx.OwnerFromContext(ctx); hasOwner {
+	if owner, hasOwner := rx.OwnerFromContext(ctx); hasOwner {
+		owner.OnCleanup(f.cancelRun)
 		rx.WatchSync(ctx, func(t *rx.Track) {
 			cur := f.store.Get(t)
 			f.updateDirtyFromStore(cur)
@@ -289,11 +293,16 @@ func (f *TypedForm[T]) applyRPCError(err error) bool {
 	return true
 }
 
-// Submit returns a zero-argument handler ready for h.Submit(...). Calling it
-// prevents duplicate concurrent submissions, marks all fields touched, runs
-// Validate(), sets Submitting() while invoking fn with the current typed value,
-// maps returned errors via ApplyRPCError or SubmitError, and always resets
-// Submitting() to false (including on panic).
+// Submit returns a zero-argument handler ready for h.Submit(...). The handler
+// synchronously ignores a call while a submission is in flight, clears
+// SubmitError, marks all fields touched, and runs Validate(); an invalid form
+// returns there. A valid form sets Submitting() to true and runs fn on its own
+// goroutine, off the DOM event handler, with the current typed value. fn's
+// context is not marked as inside an event handler. Submitting() stays true
+// until fn returns. Returned field errors are mapped via ApplyRPCError, other
+// errors land in SubmitError, and a panic is reported as FW-CONC-PANIC. The
+// context fn receives is cancelled when the form's owner is disposed or when
+// the context passed to Submit is cancelled.
 func (f *TypedForm[T]) Submit(ctx context.Context, fn func(context.Context, T) error) func() {
 	return func() {
 		if f == nil || fn == nil {
@@ -327,15 +336,53 @@ func (f *TypedForm[T]) Submit(ctx context.Context, fn func(context.Context, T) e
 		}
 
 		f.submitting.Set(true)
-		defer func() {
-			f.submitting.Set(false)
-			f.inFlight.Store(false)
-		}()
+		workCtx, cancel := context.WithCancel(jsutil.WithoutEventDispatch(submitCtx))
+		f.setRunCancel(cancel)
+		go f.runSubmit(workCtx, cancel, fn)
+	}
+}
 
-		if err := fn(submitCtx, f.store.Peek()); err != nil {
-			if !f.applyRPCError(err) {
-				f.submitError.Set(err.Error())
+// setRunCancel records the cancel function of the in-flight submission so the
+// form's owner can cancel it on disposal. At most one submission runs at a time
+// (guarded by inFlight), so a single slot is enough.
+func (f *TypedForm[T]) setRunCancel(cancel context.CancelFunc) {
+	f.mu.Lock()
+	f.runCancel = cancel
+	f.mu.Unlock()
+}
+
+// cancelRun cancels the in-flight submission, if any. It is registered as an
+// owner cleanup once, in NewTypedFormEqual, and holds no lock while cancelling.
+func (f *TypedForm[T]) cancelRun() {
+	f.mu.Lock()
+	cancel := f.runCancel
+	f.runCancel = nil
+	f.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// runSubmit runs fn on its own goroutine, maps its error, and then releases
+// submitting and the in-flight guard. A panic is recovered, reported as a
+// FW-CONC-PANIC error on the form's owner and in SubmitError, and still resets
+// the form. No lock is held while fn runs.
+func (f *TypedForm[T]) runSubmit(ctx context.Context, cancel context.CancelFunc, fn func(context.Context, T) error) {
+	defer cancel()
+	defer func() {
+		if rec := recover(); rec != nil {
+			panicErr := errcode.FromPanic("panic in validate.TypedForm.Submit", rec)
+			f.submitError.Set(panicErr.Error())
+			if owner, ok := rx.OwnerFromContext(f.ctx); ok {
+				owner.ReportError(panicErr)
 			}
+		}
+		f.submitting.Set(false)
+		f.inFlight.Store(false)
+	}()
+	if err := fn(ctx, f.store.Peek()); err != nil {
+		if !f.applyRPCError(err) {
+			f.submitError.Set(err.Error())
 		}
 	}
 }

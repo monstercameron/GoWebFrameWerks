@@ -2,6 +2,24 @@ package tools
 
 import "testing"
 
+func TestBugfixIssue15XLIFFRejectsInvalidLocale(t *testing.T) {
+	cases := []struct {
+		name   string
+		locale string
+	}{
+		{name: "nul", locale: "en\x00US"},
+		{name: "invalid utf8", locale: "en\xffUS"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := renderXLIFF12(tc.locale, nil)
+			if err == nil {
+				t.Fatal("renderXLIFF12 returned nil error, want error")
+			}
+		})
+	}
+}
+
 // TestBugfixIssue15XLIFFRejectsBadEntries covers #15 item 3: duplicate keys
 // produce colliding trans-unit ids, and control characters were silently
 // rewritten to U+FFFD by encoding/xml. Both must be rejected.

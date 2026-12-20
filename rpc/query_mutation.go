@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
 
@@ -679,11 +680,11 @@ func UseMutation[In, Out any](ctx context.Context, def *ActionDef[In, Out], opts
 		}
 	}
 
-	scopeCtx := ctx
+	scopeCtx := jsutil.WithoutEventDispatch(ctx)
 	owner, hasOwner := rx.OwnerFromContext(ctx)
 	if hasOwner && owner != nil {
 		var scopeCancel context.CancelFunc
-		scopeCtx, scopeCancel = context.WithCancel(ctx)
+		scopeCtx, scopeCancel = context.WithCancel(scopeCtx)
 		if owner.Disposed() {
 			scopeCancel()
 		} else {

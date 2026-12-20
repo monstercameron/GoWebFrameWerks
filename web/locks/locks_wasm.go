@@ -115,8 +115,8 @@ func requestPlatform(ctx context.Context, name string, opts Options, fn func(con
 		return defaultManager.Request(ctx, name, opts, fn)
 	}
 
-	devhook.AssertNotInEventDispatch("locks.Request")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "locks.Request")
+	if jsutil.InEventDispatch(ctx) {
 		return jsutil.ErrBlockingInEventHandler
 	}
 
@@ -381,8 +381,8 @@ func queryPlatform(ctx context.Context) (Snapshot, error) {
 		return defaultManager.Query(ctx)
 	}
 
-	devhook.AssertNotInEventDispatch("locks.Query")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "locks.Query")
+	if jsutil.InEventDispatch(ctx) {
 		return Snapshot{}, jsutil.ErrBlockingInEventHandler
 	}
 
@@ -420,8 +420,8 @@ type locksPromiseResult struct {
 }
 
 func awaitLocksPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("locks.awaitLocksPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "locks.awaitLocksPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	ch := make(chan locksPromiseResult, 1)

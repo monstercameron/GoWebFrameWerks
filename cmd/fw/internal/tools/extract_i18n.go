@@ -322,6 +322,9 @@ func matchI18nHelperCall(call *ast.CallExpr, aliases map[string]bool, dot bool) 
 }
 
 func renderXLIFF12(locale string, entries []ExtractedMessage) ([]byte, error) {
+	if !isXMLText(locale) {
+		return nil, fmt.Errorf("xliff: locale has a character XML 1.0 does not allow")
+	}
 	units := make([]xliffTransUnit, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
 	for _, e := range entries {

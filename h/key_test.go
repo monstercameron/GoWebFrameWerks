@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/app"
 	"github.com/monstercameron/GoWebFrameWerks/h"
@@ -239,5 +240,70 @@ func TestKeySignalAndCustomStructKeyAndSSR(t *testing.T) {
 	resp := testkit.RenderSSR(t, app.New(mux), "/")
 	if resp.Status != 200 || !strings.Contains(resp.HTML, "rendered:ssr-key") {
 		t.Fatalf("SSR with h.Key failed: status=%d html=%q", resp.Status, resp.HTML)
+	}
+}
+
+func TestErrorBoundaryCatchesWatchSyncRerunPanic(t *testing.T) {
+	value := rx.New(0)
+	var cleanups int
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		return h.ErrorBoundary(
+			func(error, func()) h.Node { return h.T("fallback") },
+			func(ctx context.Context) h.Node {
+				rx.WatchSync(ctx, func(track *rx.Track) {
+					if value.Get(track) == 1 {
+						panic("watch boom")
+					}
+				})
+				rx.OnCleanup(ctx, func() { cleanups++ })
+				return h.T("child")
+			},
+		)
+	})
+
+	value.Set(1)
+	if got := dom.HTML(); !strings.Contains(got, "fallback") {
+		t.Fatalf("got HTML %q, want fallback", got)
+	}
+	if got := cleanups; got != 1 {
+		t.Fatalf("got cleanup count %d, want 1", got)
+	}
+}
+
+func TestErrorBoundaryFallbackMayUseSignalsDuringPanicReport(t *testing.T) {
+	value := rx.New(0)
+	fallbackRenders := rx.New(0)
+	dom := testkit.Mount(t, func(ctx context.Context) h.Node {
+		return h.ErrorBoundary(
+			func(error, func()) h.Node {
+				fallbackRenders.Set(fallbackRenders.Get(rx.Untracked()) + 1)
+				return h.T("fallback")
+			},
+			func(ctx context.Context) h.Node {
+				rx.WatchSync(ctx, func(track *rx.Track) {
+					if value.Get(track) == 1 {
+						panic("watch boom")
+					}
+				})
+				return h.T("child")
+			},
+		)
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		value.Set(1)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("got a hang while the fallback wrote a signal, want the panic report to finish")
+	}
+	if got := dom.HTML(); !strings.Contains(got, "fallback") {
+		t.Fatalf("got HTML %q, want fallback", got)
+	}
+	if got := fallbackRenders.Get(rx.Untracked()); got < 1 {
+		t.Fatalf("got %d fallback renders, want at least 1", got)
 	}
 }

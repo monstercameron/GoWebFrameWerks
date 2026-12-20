@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"go/ast"
 	"go/token"
 	"os"
 	"path/filepath"
@@ -22,6 +23,18 @@ func TestBugfixIssue15EmptyImagesManifestIsArray(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"images": []`) {
 		t.Fatalf("manifest got %s, want an empty images array", raw)
+	}
+}
+
+func TestBugfixIssue15CacheDirectiveTypedNilFileSet(t *testing.T) {
+	var fset *token.FileSet
+	body := &ast.BlockStmt{List: []ast.Stmt{
+		&ast.ExprStmt{X: &ast.Ident{Name: "session", NamePos: token.Pos(1)}},
+	}}
+
+	match, line := detectPublicCacheAuthAccess(fset, body)
+	if match != "session" || line != 0 {
+		t.Fatalf("detectPublicCacheAuthAccess(typed nil FileSet) got (%q, %d), want (%q, 0)", match, line, "session")
 	}
 }
 

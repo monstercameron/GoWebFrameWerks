@@ -135,8 +135,8 @@ func readyPushManager(ctx context.Context) (js.Value, error) {
 	if !ok {
 		return js.Undefined(), ErrPushUnsupported
 	}
-	devhook.AssertNotInEventDispatch("push.readyPushManager")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "push.readyPushManager")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	reg, err := awaitPromise(ctx, readyPromise)
@@ -320,8 +320,8 @@ type promiseResult struct {
 }
 
 func awaitPromise(ctx context.Context, p js.Value) (js.Value, error) {
-	devhook.AssertNotInEventDispatch("push.awaitPromise")
-	if jsutil.InEventDispatch() {
+	devhook.AssertNotInEventDispatch(ctx, "push.awaitPromise")
+	if jsutil.InEventDispatch(ctx) {
 		return js.Undefined(), jsutil.ErrBlockingInEventHandler
 	}
 	if p.IsUndefined() || p.IsNull() {

@@ -1521,7 +1521,11 @@ func (a *App) buildBootJSON(
 	loaders := make(map[string]any)
 	if matchRes != nil && matchRes.Context != nil {
 		for k, raw := range matchRes.Context.DrainBootData() {
-			loaders[k] = json.RawMessage(raw)
+			if json.Valid(raw) {
+				loaders[k] = json.RawMessage(raw)
+				continue
+			}
+			a.reportError(ctx, errcode.New(errcode.HydrateBootCorrupt, "invalid loader boot JSON", nil))
 		}
 	}
 	var pattern, path string
@@ -1555,7 +1559,11 @@ func (a *App) buildBootJSON(
 		Locale:    locale,
 		Flags:     flags.Snapshot(ctx),
 	}
-	raw, _ := json.Marshal(payload)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		a.reportError(ctx, errcode.New(errcode.HydrateBootCorrupt, "marshal boot JSON", err))
+		return nil
+	}
 	return raw
 }
 

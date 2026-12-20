@@ -11,6 +11,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/errcode"
+	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/rxinternal"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 )
@@ -55,7 +56,7 @@ func MountIslands(ctx context.Context, reg *IslandRegistry) (dispose func()) {
 	parentOwner, hasOwner := rx.OwnerFromContext(ctx)
 	var managerOwner *rx.Owner
 	if !hasOwner || parentOwner == nil {
-		ctx, managerOwner = rx.NewRootContext(ctx)
+		ctx, managerOwner = rx.NewRootContext(jsutil.WithDispatchScope(ctx))
 	} else {
 		if parentOwner.Disposed() {
 			return noop

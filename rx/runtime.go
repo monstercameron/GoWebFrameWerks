@@ -166,8 +166,11 @@ type inboxItem struct {
 
 // Runtime isolates all reactive queues, batching, and boot data per app mount or SSR request.
 type Runtime struct {
-	mu             mutex
-	nextID         atomicUint64
+	mu     mutex
+	nextID atomicUint64
+	// errorHandlers is 1 once any owner in this runtime has an error handler. runCompLocked
+	// defers its panic report only then, so runtimes without boundaries keep the fast path.
+	errorHandlers  atomicUint64
 	batchDepth     int
 	flushing       bool
 	evaluating     int
@@ -495,6 +498,11 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 	// rt.mu and clears c.executing as the panic unwinds, so the caller's unlock stays
 	// balanced. The dependencies are not yet marked unused, so c keeps them and can run again.
 	defer rt.finishRunComp(c, hadDeps)
+	if rt.errorHandlers.Load() != 0 {
+		// Runs before finishRunComp, while rt.mu is still unlocked: the body runs unlocked,
+		// so the boundary's user code (fallback, signal writes) can take rt.mu without deadlock.
+		defer c.reportPanic()
+	}
 	if len(c.cleanups) > 0 {
 		c.runCleanups()
 	}
@@ -535,6 +543,27 @@ func (rt *Runtime) runCompLocked(c *compNode) {
 		return
 	}
 	c.runFn(t)
+}
+
+// reportPanic is deferred by runCompLocked. It must call recover directly, so it is
+// the deferred function itself. A panic that no boundary handles is re-raised.
+func (c *compNode) reportPanic() {
+	value := recover()
+	if value == nil {
+		return
+	}
+	if !c.owner.ReportError(panicError(value)) {
+		panic(value)
+	}
+}
+
+// panicError builds the coded error reported for a recovered reactive panic. The
+// message carries the panic text, so Error() shows it without unwrapping. An error
+// value is kept as the cause. Any other type gets a fixed text, because naming it
+// would need fmt or reflect, which the wasm core avoids. It mirrors
+// h.delegatedPanicError, which h cannot share because h imports rx.
+func panicError(value any) error {
+	return errcode.FromPanic("reactive computation panicked", value)
 }
 
 // postInboxLocked queues a notification that arrived while a flush or evaluation is active.
@@ -899,6 +928,9 @@ func (o *Owner) onTeardown(fn func()) {
 func (o *Owner) SetErrorHandler(fn func(error) bool) {
 	if o == nil {
 		return
+	}
+	if fn != nil && o.rt != nil {
+		o.rt.errorHandlers.Store(1)
 	}
 	o.lock()
 	o.onError = fn

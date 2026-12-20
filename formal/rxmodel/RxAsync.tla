@@ -11,7 +11,7 @@
 (*    * Arbitrary out-of-order async completion (Ready or Errored) with    *)
 (*      strict stale response rejection (respGen # curGen NEVER overwrites *)
 (*      newer Ready/Errored/Loading state)                                 *)
-(*    * Refetch, Cancel, and Owner.Dispose cancellation & state freezing   *)
+(*    * Refetch, Cancel (restores settled state), Owner.Dispose freezing   *)
 (*  - Action (rx.NewAction with ActionLatest monotonic generation):        *)
 (*    * Run(input) -> Pending -> Success(out) / Error(err)                 *)
 (*    * Monotonic submission generation rejecting stale completions        *)
@@ -259,12 +259,18 @@ ResourceCompleteError(req, e) ==
                    resVal, resHasVal, resReadyKey, resDisposedSnap>>
     /\ UNCHANGED actVars
 
-\* R5: Resource.Cancel() invalidates all in-flight generations via reqID.Add(1).
+\* R5: Resource.Cancel() invalidates all in-flight generations via reqID.Add(1) and returns
+\* a pending/refreshing Resource to its last settled state: ready with the previous value,
+\* or unresolved when there is none. A settled Resource keeps its state.
 ResourceCancel ==
     /\ resOwnerAlive
     /\ resGen < MaxGen
     /\ resGen' = resGen + 1
-    /\ UNCHANGED <<resKeepPrev, resOwnerAlive, resSourceKey, resState, resLoading,
+    /\ IF resState \in {"pending", "refreshing"}
+         THEN /\ resState'   = IF resHasVal THEN "ready" ELSE "unresolved"
+              /\ resLoading' = FALSE
+         ELSE UNCHANGED <<resState, resLoading>>
+    /\ UNCHANGED <<resKeepPrev, resOwnerAlive, resSourceKey,
                    resVal, resHasVal, resErr, resInFlight, resAppliedGen,
                    resReadyKey, resLastApply, resDisposedSnap>>
     /\ UNCHANGED actVars

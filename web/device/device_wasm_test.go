@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 	"github.com/monstercameron/GoWebFrameWerks/internal/jsutil"
 	"github.com/monstercameron/GoWebFrameWerks/internal/view"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -748,6 +749,9 @@ func TestPointerLockWasm(t *testing.T) {
 }
 
 func TestShowNotificationWasmInEventDispatchGuard(t *testing.T) {
+	if devhook.Enabled {
+		t.Skip("fwdev panics with FW-APP-BLOCKING-HANDLER before the production error is returned; see app/events_dispatch_scope_fwdev_wasm_test.go")
+	}
 	ctx := context.Background()
 
 	// Simulate Android Chrome: `new Notification(...)` throws TypeError and
@@ -792,8 +796,8 @@ func TestShowNotificationWasmInEventDispatchGuard(t *testing.T) {
 	// Simulate synchronous DOM click handler dispatch in a production build
 	// (jsutil.EnterEventDispatch is always active, even when devhook is disabled).
 	func() {
-		jsutil.EnterEventDispatch()
-		defer jsutil.ExitEventDispatch()
+		ctx, exitDispatch := jsutil.WithEventDispatch(ctx)
+		defer exitDispatch()
 
 		if err := device.ShowNotification(ctx, "Hi", "Body"); !errors.Is(err, jsutil.ErrBlockingInEventHandler) {
 			t.Fatalf("ShowNotification inside event dispatch = %v, want ErrBlockingInEventHandler", err)

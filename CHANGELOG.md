@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.9.0] - 2026-12-20
+
+### Added
+
+- `a11y.MenuOptions.TriggerID` sets the trigger's `id`, so an application's own `h.ID` on the trigger no longer conflicts with the menu's (#13).
+- `a11y.MenuItem.Radio` renders `role="menuitemradio"` with `aria-checked` for mutually exclusive choices; `CheckedFn` items without it stay `menuitemcheckbox` (#70).
+- `css.Decls` accepts `field-sizing` and `-webkit-touch-callout` (#71).
+- Migration notes: "Migrating to v1.9.0" in `docs/07-cli-mcp-testing-security.md`.
+
+### Changed
+
+- `validate.(*TypedForm[T]).Submit` runs the submit function on its own goroutine, off the DOM event handler. The handler still ignores a click while a submission is in flight, marks every field touched and validates synchronously. `fn` gets a context that is not marked as inside a handler and is cancelled when the form's owner is disposed; `Submitting()` stays true until it returns, and a panic is reported as `FW-CONC-PANIC` and resets the form. Tests that call the handler and check the result at once must wait, for example with `synctest.Wait()` (#76).
+- The `fw dev` blocking-handler check (`FW-APP-BLOCKING-HANDLER`) is carried in the context of the handler that is running instead of a program-wide counter. `app.Go`, `rx.Action`, `rx.Resource`, `rx.NewAsyncMemo`, the `rpc` form, mutation, stream and query-cache fetches, and the `h.Defer` load give their work a context without the mark, so that work no longer panics while some other handler runs (#75).
+- A panic in an effect or a watcher reaches the owner's error handler, so `h.ErrorBoundary` shows its fallback, and the reported error keeps the panic's message. Runtimes without an error handler keep the previous fast path; an unhandled panic is re-raised as before (#28).
+- `rx.Resource.Cancel` returns a Pending or Refreshing resource to its last settled state (Ready with the previous value, or Unresolved) instead of leaving it Pending. The formal model in `formal/rxmodel` and its TLA+ spec say the same (#27).
+- `testkit`: `Submit` runs the browser's constraint validation before the submit handler, and clicking a radio input unchecks the rest of its group (#22).
+- `fw vet` accepts every utility `css/tw` accepts, including `tabular-nums` and per-side and axis border widths and colours. A root-module test now fails when the vet corpus and `css/tw` disagree (#77).
+- The API compatibility check treats a new exported field on an exported struct as an addition, so option structs can grow in a minor release (#74).
+
+### Fixed
+
+- `rx.NewEqual` and `rx.NewMemoEqual`: a comparator that reads its own signal or memo no longer deadlocks on native builds. Custom comparators run without the lock and retry if a write landed meanwhile; `rx.New` and `rx.NewMemo` keep the single locked compare (#66).
+- `rpc.IdempotencyMiddleware` claims the key before looking it up, so two concurrent first requests with the same key run the handler once (#9).
+- `rpc.SSRHeaderBuffer.FlushTo` writes `Cache-Control` once, with the last buffered policy, instead of one header per buffered value (#9).
+- The boot payload reports a loader value that is not valid JSON, and a marshal error, as `FW-HYDRATE-BOOT-CORRUPT` instead of silently dropping the whole payload (#21).
+- The fast client mount keeps a leading newline in `<pre>` and `<listing>` text, which the HTML parser would otherwise drop (#25).
+- A panic in the `h.Defer` viewport fallback is reported like other `h.Defer` panics (#28).
+- A recovered panic keeps its message in `rx.Resource`, `rx.Action`, `rx.NewAsyncMemo`, the task controller, `validate`'s async rules and `TypedForm.Submit`: `panic("boom")` is reported as `FW-CONC-PANIC` with the text "boom" instead of without it.
+- `fw`: the XLIFF export rejects a locale XML 1.0 cannot hold; `fw size` and the symbol lookup accept a `.WASM` suffix in any case; the public-cache auth check no longer panics on a nil file set; `fw doclint` sees a CSS custom property inside `var(` when whitespace precedes it (#15).
+- `docs/07-cli-mcp-testing-security.md` is valid UTF-8 again.
+- Site benchmark figures come from the v1.8.1 CI run.
+
 ## [1.8.1] - 2026-12-20
 
 ### Fixed

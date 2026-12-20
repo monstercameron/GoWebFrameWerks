@@ -260,7 +260,7 @@ func (r *Recorder) StopAndCollect(ctx context.Context) ([]byte, error) {
 	if r == nil {
 		return nil, ErrUnavailable
 	}
-	if jsutil.InEventDispatch() {
+	if jsutil.InEventDispatch(ctx) {
 		return nil, jsutil.ErrBlockingInEventHandler
 	}
 
