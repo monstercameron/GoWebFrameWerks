@@ -11,8 +11,14 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/internal/devhook"
 )
 
+// resetBreakState empties every break and probe buffer and removes the platform pause
+// hook for one test, putting the hook back afterwards: the js/wasm build installs the
+// real one at init and the wasm tests in this package rely on it.
 func resetBreakState(t *testing.T) {
 	t.Helper()
+	breakMu.Lock()
+	prevHook := breakPaused
+	breakMu.Unlock()
 	ResetBreaks()
 	ResetProbes()
 	DisableProbes("")
@@ -22,7 +28,7 @@ func resetBreakState(t *testing.T) {
 		ResetBreaks()
 		ResetProbes()
 		DisableProbes("")
-		setBreakPauseHook(nil)
+		setBreakPauseHook(prevHook)
 	})
 }
 
