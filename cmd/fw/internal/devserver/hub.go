@@ -44,6 +44,7 @@ type sessionState struct {
 }
 
 var _ mcpserver.AgentObserveHub = (*AgentHub)(nil)
+var _ mcpserver.AgentDebugHub = (*AgentHub)(nil)
 
 // AgentHub tracks connected browser dev sessions, stores signal snapshots,
 // owner trees, causal traces, and crash reports, and implements mcpserver.RuntimeHub.
@@ -586,6 +587,68 @@ func (h *AgentHub) Profile(ctx context.Context, sessionID string, opts mcpserver
 	}
 	if rep.TopListCopies == nil {
 		rep.TopListCopies = []mcpserver.ListCopyStat{}
+	}
+	return rep, nil
+}
+
+// Breaks implements mcpserver.AgentBreaksHub.
+func (h *AgentHub) Breaks(ctx context.Context, sessionID string, req mcpserver.BreaksRequest) (mcpserver.BreaksReport, error) {
+	var rep mcpserver.BreaksReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "breaks", req, 10*time.Second, &rep)
+	if err != nil {
+		return mcpserver.BreaksReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.Breaks == nil {
+		rep.Breaks = []mcpserver.BreakSnapshot{}
+	}
+	if rep.BreakPoints == nil {
+		rep.BreakPoints = []mcpserver.BreakPointInfo{}
+	}
+	return rep, nil
+}
+
+// ConfigureBreak implements mcpserver.AgentBreakConfigHub.
+func (h *AgentHub) ConfigureBreak(ctx context.Context, sessionID string, req mcpserver.BreakConfigRequest) (mcpserver.BreakConfigResult, error) {
+	var res mcpserver.BreakConfigResult
+	sid, err := h.callSessionRPC(ctx, sessionID, "breakConfig", req, 10*time.Second, &res)
+	if err != nil {
+		return mcpserver.BreakConfigResult{}, err
+	}
+	res.SessionID = sid
+	if res.BreakPoints == nil {
+		res.BreakPoints = []mcpserver.BreakPointInfo{}
+	}
+	return res, nil
+}
+
+// Probes implements mcpserver.AgentProbesHub.
+func (h *AgentHub) Probes(ctx context.Context, sessionID string, req mcpserver.ProbesRequest) (mcpserver.ProbesReport, error) {
+	var rep mcpserver.ProbesReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "probes", req, 10*time.Second, &rep)
+	if err != nil {
+		return mcpserver.ProbesReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.Patterns == nil {
+		rep.Patterns = []string{}
+	}
+	if rep.Records == nil {
+		rep.Records = []mcpserver.ProbeRecord{}
+	}
+	return rep, nil
+}
+
+// Stack implements mcpserver.AgentStackHub.
+func (h *AgentHub) Stack(ctx context.Context, sessionID string) (mcpserver.StackReport, error) {
+	var rep mcpserver.StackReport
+	sid, err := h.callSessionRPC(ctx, sessionID, "stack", map[string]any{}, 10*time.Second, &rep)
+	if err != nil {
+		return mcpserver.StackReport{}, err
+	}
+	rep.SessionID = sid
+	if rep.Goroutines == nil {
+		rep.Goroutines = []mcpserver.GoroutineStack{}
 	}
 	return rep, nil
 }
