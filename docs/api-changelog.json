@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.10.0",
+  "currentVersion": "1.10.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -3928,6 +3928,16 @@
       "version": "1.10.0",
       "date": "2026-12-20",
       "summary": "Forty-two issues in one release: typed form fields without adapters, long press, pointer capture, text selection, html and body attributes, a LAN preview for fw dev, a public folder in export and serving, type-aware fw update, and stricter leak checks. Three behaviour changes; see Migrating to v1.10.0.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.10.1",
+      "date": "2026-12-20",
+      "summary": "the README reports current benchmarks, examples and v1.10 features",
       "added": [],
       "deprecated": [],
       "renamed": [],

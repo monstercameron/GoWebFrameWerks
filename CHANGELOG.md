@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.10.1] - 2026-12-20
+
+### Changed
+
+- README: the benchmark section reports the v1.9.0 "Bench vs React" CI run (2.25x React overall, 3.09x on the 16 update scenarios, 12.71x on the row swap, 1.09x on mount) instead of the v1.2.1 run, with every per-scenario row regenerated; the example list covers all 15 examples; package rows name the v1.10.0 additions; counts and dead links are corrected.
+
 ## [1.10.0] - 2026-12-20
 
 ### Added

@@ -4,6 +4,13 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.10.1 — A README That Matches the Release (`2026-12-20`)
+
+- The README still quoted a v1.2.1 benchmark run, eight minors old. Every figure now comes from the v1.9.0 CI run's results-compare.json, the same file the site's numbers come from, and each geometric mean was recomputed from the per-scenario ratios to check it (overall 2.253, updates 3.093, mount 1.092).
+- Three scenarios have a Vanilla time of 0.0 ms, so their Vanilla ratio is undefined; the README quotes the JSON's overall Vanilla figure and gives no per-group Vanilla figure for updates rather than invent one.
+
+---
+
 ## v1.10.0 — Forty-Two Branches (`2026-12-20`)
 
 - **Forty agents at once filled the disk.** One Codex agent per open issue, all started together, left 882 `go-build` temp directories and a 31.7 GB build cache, and the Windows sandbox stalled on its first shell command once more than about four ran at once. Every issue went to a Haiku agent instead, one worktree each.
