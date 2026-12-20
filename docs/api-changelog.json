@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.8.0",
+  "currentVersion": "1.8.1",
   "versions": [
     {
       "version": "1.0.0",
@@ -3898,6 +3898,16 @@
       "version": "1.8.0",
       "date": "2026-12-20",
       "summary": "Global CSS rules for any selector, router.LinkWith, translatable locale persistence, a non-overshooting spring, h.For with any comparable key, a loader that downloads the Wasm module once in every browser, steadier SSE reconnects, and CI that reports bundle sizes instead of failing on them.",
+      "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.8.1",
+      "date": "2026-12-20",
+      "summary": "The restaurant demo publishes its measurements from its one service timer, so the race detector passes on Linux CI.",
       "added": [],
       "deprecated": [],
       "renamed": [],

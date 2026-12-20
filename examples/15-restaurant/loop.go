@@ -28,9 +28,16 @@ func (s *Store) Start() {
 	raf := graphics.NewRAF()
 	raf.Subscribe(func(dt float64) bool { s.Perf.frame(dt); return true })
 	last := time.Now()
+	lastFlush := last
 	carry := 0.0
+	// One timer runs the clock and publishes the measurements, so a single
+	// goroutine owns the Perf counters on native builds as well as in the browser.
 	rx.Every(s.ctx, tickEvery, func() {
 		now := time.Now()
+		if now.Sub(lastFlush) >= time.Second {
+			lastFlush = now
+			s.Perf.flush(domNodes(), ownerCount())
+		}
 		dt := now.Sub(last).Seconds()
 		last = now
 		dt = min(dt, 1.0)
@@ -63,7 +70,6 @@ func (s *Store) Start() {
 		}
 		s.Perf.TickMs.Set(int(time.Since(now).Microseconds() / 100))
 	})
-	rx.Every(s.ctx, time.Second, func() { s.Perf.flush(domNodes(), ownerCount()) })
 }
 
 // Play starts or resumes the simulation.

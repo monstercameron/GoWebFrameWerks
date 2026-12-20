@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.8.1] - 2026-12-20
+
+### Fixed
+
+- `examples/15-restaurant`: the service loop and the once-a-second measurement flush ran on two `rx.Every` timers, which on native builds are two goroutines writing the same counters. The flush now runs inside the service timer, so one goroutine owns them. The browser was not affected (one thread). The loop test reads the clock before the loop starts.
+
 ## [1.8.0] - 2026-12-20
 
 ### Added

@@ -4,6 +4,12 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.8.1 — One Timer (`2026-12-20`)
+
+- **A race only Linux could see.** v1.8.0 was the first release to run the restaurant module under `go test -race` in CI, and it found the 100 ms service tick and the 1 s measurement flush writing the same counters from two `rx.Every` goroutines. In the browser both run on the one thread, so nothing showed there, and the development machine (windows/arm64) has no race detector. The flush now rides on the service tick.
+
+---
+
 ## v1.8.0 — Green Again (`2026-12-20`)
 
 - **Main had been red since v1.6.27.** Four CI jobs failed on every push from v1.6.27 to v1.7.0 while the Pages deploy and the release kept passing, so nobody looked. The counter example was 3.3 KB over its 4.20 MiB ceiling; `GOOS=js go vet ./...` stopped on the native-only `testkit`; the doc snippet test type-checked the standard library with cgo on, which Linux cannot do for `net`; and Firefox downloaded the Wasm module twice. The release routine now watches the CI run to the end.

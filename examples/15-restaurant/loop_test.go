@@ -24,10 +24,12 @@ func TestStartRunsOneServiceLoop(t *testing.T) {
 		})
 		s.Running.Set(true)
 		s.Speed.Set(1)
+		// Read the clock before the loop starts: after that it belongs to the
+		// loop goroutine until synctest.Wait.
+		start := s.W.Now
 		for range 4 {
 			s.Start()
 		}
-		start := s.W.Now
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
 		elapsed := s.W.Now - start
