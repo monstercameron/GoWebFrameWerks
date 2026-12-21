@@ -1,0 +1,20 @@
+body { margin: 0; font: 14px sans-serif; }
+.row { position: absolute; left: 20px; width: 300px; box-sizing: border-box; margin: 0; }
+#btn { top: 10px; height: 30px; }
+#boom { top: 50px; height: 30px; }
+#throws { top: 90px; height: 30px; }
+#t2 { top: 130px; height: 26px; }
+#t3 { top: 160px; height: 26px; }
+#t1 { top: 190px; height: 26px; }
+#nodigit { top: 220px; height: 26px; }
+#ime { top: 250px; height: 26px; }
+#paste { top: 280px; height: 50px; }
+#hov { top: 340px; height: 30px; background: #eee; }
+#list { top: 380px; padding: 0; list-style: none; }
+#list li { height: 40px; line-height: 40px; background: #cde; border-bottom: 1px solid #fff; box-sizing: border-box; }
+#tap { top: 510px; height: 30px; }
+#scroller { top: 130px; left: 360px; width: 200px; height: 80px; overflow: auto; }
+#tall { height: 400px; }
+#backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 10; }
+#backdrop[hidden] { display: none; }
+#dialog { position: absolute; left: 400px; top: 100px; width: 200px; height: 100px; background: #fff; }

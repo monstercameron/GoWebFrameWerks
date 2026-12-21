@@ -96,20 +96,25 @@ func (s *Server) registerAgentObserveTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_drive",
-		Description: "Execute an ordered sequence of browser actions and assertions (click, type, clear, key, navigate, scroll, assertText, assertVisible, assertNoErrors) against ref IDs or CSS selectors",
-		Mutates:     true,
+		Description: "Execute an ordered sequence of browser actions and assertions against ref IDs or CSS selectors. In a managed browser (fw_browser_open) input goes through the DevTools protocol: events are trusted (isTrusted true), pointer actions are hit tested (a covered target is reported and not sent), and each step reports the element hit, the focus change, console errors and causal events. Actions: click, doubleClick, hover, drag, tap, swipe, wheel, focus, type, clear, key, pressChord, paste, navigate, scroll, assertText, assertVisible, assertNoErrors. A tab a person opened keeps the in-page driver (result trusted:false), which supports click, type, clear, key, navigate, scroll and the asserts. Driving the page is not a source change: it needs the write lease but does not rebuild the app",
+		// Not Mutates: that flag schedules a source rebuild and hot swap after the call
+		// (OnMutate), which reloads the page and loses the state the action just made.
+		// The handler requires the write lease itself, like fw_browser_open.
 		InputSchema: objSchema(map[string]any{
 			"leaseId":   strProp("Active write leaseId"),
 			"sessionId": strProp("Browser session ID (optional if 1 active)"),
 			"actions": map[string]any{
 				"type":        "array",
-				"description": "Ordered list of drive actions to execute",
+				"description": "Ordered list of drive actions to execute. Fields: type, ref or selector (target), text or value (type, paste, assertText), key (key, pressChord such as Control+K), url (navigate), x and y (viewport point or scroll position), toRef, toSelector, toX, toY or dx and dy (drag end, swipe and wheel distance), steps (drag and swipe path points), perKey (type one key at a time), ime (type through IME composition), append (type without replacing), button (left, right, middle), force (send even if the target is covered)",
 				"items": map[string]any{
 					"type": "object",
 				},
 			},
 		}, "actions"),
 		Handler: func(ctx context.Context, args map[string]any) (mcpToolCallResult, *rpcError) {
+			if rpcErr := s.requireWriteLease(args); rpcErr != nil {
+				return mcpToolCallResult{}, rpcErr
+			}
 			if s.opts.Runtime == nil {
 				return s.forwardRuntimeTool(ctx, "fw_drive", args)
 			}
@@ -197,9 +202,6 @@ func (s *Server) registerAgentObserveTools() {
 			}
 			if strings.TrimSpace(rep.Summary) == "" {
 				rep.Summary = formatProfileSummary(rep)
-			}
-			if len(actions) > 0 && s.opts.OnMutate != nil {
-				s.opts.OnMutate()
 			}
 			res := toolOK("", rep)
 			res.Content = append(res.Content, mcpTextContent{

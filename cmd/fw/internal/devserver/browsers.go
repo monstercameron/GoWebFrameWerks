@@ -57,6 +57,10 @@ type ManagedBrowser struct {
 	info      mcpserver.BrowserInfo
 	browser   *cdp.Browser
 	page      *cdp.Session
+	// inputMu serializes trusted input: two fw_drive calls on one page would interleave their pointer and key events.
+	inputMu sync.Mutex
+	// eventsOn is set once Runtime and Log events are enabled for step reports; guarded by inputMu.
+	eventsOn bool
 }
 
 // CDP returns the flattened protocol session attached to the browser's page.

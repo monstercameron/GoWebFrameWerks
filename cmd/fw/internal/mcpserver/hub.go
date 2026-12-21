@@ -187,6 +187,47 @@ type DriveAction struct {
 	URL      string `json:"url,omitempty"`
 	X        *int   `json:"x,omitempty"`
 	Y        *int   `json:"y,omitempty"`
+
+	// The fields below drive trusted input in a managed browser.
+
+	// ToRef, ToSelector, ToX and ToY name where a drag ends; DX and DY give a
+	// drag, swipe or wheel distance in CSS pixels.
+	ToRef      string `json:"toRef,omitempty"`
+	ToSelector string `json:"toSelector,omitempty"`
+	ToX        *int   `json:"toX,omitempty"`
+	ToY        *int   `json:"toY,omitempty"`
+	DX         *int   `json:"dx,omitempty"`
+	DY         *int   `json:"dy,omitempty"`
+	// Steps is how many points a drag or swipe path has (default 10 and 8).
+	Steps int `json:"steps,omitempty"`
+	// Button is "left" (default), "right" or "middle" for click-like actions.
+	Button string `json:"button,omitempty"`
+	// PerKey types one key at a time instead of inserting the whole text.
+	PerKey bool `json:"perKey,omitempty"`
+	// IME types the text through composition updates followed by a commit.
+	IME bool `json:"ime,omitempty"`
+	// Append types at the end of the current value instead of replacing it.
+	Append bool `json:"append,omitempty"`
+	// Force sends the input even when another element covers the target.
+	Force bool `json:"force,omitempty"`
+}
+
+// DriveHit reports what a pointer action reached.
+type DriveHit struct {
+	// Element describes the element on top at the point, such as `button#save.primary "Save"`.
+	Element string `json:"element"`
+	// Covered is true when that element is neither the target nor inside it.
+	Covered bool `json:"covered"`
+	// X and Y are the viewport point the pointer went to, in CSS pixels.
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// DriveFocus reports how document.activeElement changed during an action.
+type DriveFocus struct {
+	Before  string `json:"before"`
+	After   string `json:"after"`
+	Changed bool   `json:"changed"`
 }
 
 // DriveStepResult records the outcome of a single fw_drive action.
@@ -198,11 +239,25 @@ type DriveStepResult struct {
 	DurationMs int64  `json:"durationMs"`
 	Error      string `json:"error,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+	// Trusted is true when the step's input was sent through the DevTools protocol.
+	Trusted bool `json:"trusted,omitempty"`
+	// Hit is set for pointer actions in a managed browser.
+	Hit *DriveHit `json:"hit,omitempty"`
+	// Focus is set for steps that sent trusted input.
+	Focus *DriveFocus `json:"focus,omitempty"`
+	// ConsoleErrors lists console errors and uncaught exceptions raised during the step.
+	ConsoleErrors []string `json:"consoleErrors,omitempty"`
+	// Causal lists the causal events the step set off (needs a fwdev build).
+	Causal []CausalEvent `json:"causal,omitempty"`
 }
 
 // DriveResult summarizes an executed fw_drive action sequence.
 type DriveResult struct {
-	SessionID  string            `json:"sessionId,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	// Trusted is true when the session is a managed browser, so input events
+	// carry isTrusted true. A tab a person opened uses the in-page driver and
+	// reports false.
+	Trusted    bool              `json:"trusted"`
 	Passed     bool              `json:"passed"`
 	DurationMs int64             `json:"durationMs"`
 	Route      string            `json:"route,omitempty"`

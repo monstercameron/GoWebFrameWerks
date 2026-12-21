@@ -558,22 +558,6 @@ func (h *AgentHub) Why(ctx context.Context, sessionID, selector string) (mcpserv
 	return exp, nil
 }
 
-// Drive implements mcpserver.AgentDriveHub.
-func (h *AgentHub) Drive(ctx context.Context, sessionID string, actions []mcpserver.DriveAction) (mcpserver.DriveResult, error) {
-	var res mcpserver.DriveResult
-	sid, err := h.callSessionRPC(ctx, sessionID, "drive", map[string]any{
-		"actions": actions,
-	}, 15*time.Second, &res)
-	if err != nil {
-		return mcpserver.DriveResult{}, err
-	}
-	res.SessionID = sid
-	if res.Steps == nil {
-		res.Steps = []mcpserver.DriveStepResult{}
-	}
-	return res, nil
-}
-
 // Profile implements mcpserver.AgentProfileHub.
 func (h *AgentHub) Profile(ctx context.Context, sessionID string, opts mcpserver.ProfileRequest) (mcpserver.ProfileReport, error) {
 	var rep mcpserver.ProfileReport
