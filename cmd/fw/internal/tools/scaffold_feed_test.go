@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -41,6 +42,19 @@ func TestScaffoldFeedTemplateBuildsNativeAndWasm(t *testing.T) {
 			diff, _ := exec.Command("gofmt", "-d", filepath.Join(result.ProjectDir, filepath.FromSlash(rel))).CombinedOutput()
 			t.Fatalf("generated Go file %s is not gofmt-clean:\n%s", rel, diff)
 		}
+	}
+
+	// The scaffold must point at the released version. Until this release is
+	// published, add a test-only replacement so the generated app can still be
+	// compiled against this checkout.
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("could not locate scaffold test source")
+	}
+	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(source), "..", "..", "..", ".."))
+	testMod := string(mod) + "\nreplace github.com/monstercameron/GoWebFrameWerks => " + filepath.ToSlash(repoRoot) + "\n"
+	if err := os.WriteFile(filepath.Join(result.ProjectDir, "go.mod"), []byte(testMod), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	goCmd := func(args ...string) {

@@ -4,6 +4,14 @@ Tracking notable architectural decisions, bugs uncovered by fuzzing & real Wasm 
 
 ---
 
+## v1.18.0 — One SSR Admission Path (`2026-12-21`)
+
+- v1.17.0 had already introduced render deadlines and per-route timing, while the SSR loader change arrived as a separate optional admission-context extension. Keeping two admission lifecycles would have duplicated deadline and timing behavior. The release composes `AcquireContext` inside the existing SSR run: its returned context reaches loaders, the existing release path owns cleanup, and `WithSSRDeadline`/`WithSSRObserver` remain the sole deadline and observation APIs.
+- Extended CONNECT now covers the server, routed proxy and native dial paths for grpcws, with each HTTP/2 hop configured explicitly; the Chromium probe checks that negotiation on the browser path.
+- The feed template was added to `fw new`; its generated module now pins this release, while its test uses a temporary local replacement only in the test consumer.
+
+---
+
 ## v1.17.1 — Racing the Test, Not the Stream (`2026-12-20`)
 
 - The v1.17.0 release workflow failed on Linux `-race` with three data races, all in tests added for #86. One read a cancel function on the stream goroutine before `SubscribeWith` had returned it, and two read a trace slice that `OnDone` appended to from a `context.AfterFunc` goroutine. The local gate runs on windows/arm64, which has no race detector, so the races only showed in CI. The fixes are test-only: a `ready` channel before the callback calls cancel, and a mutex plus a done channel on the trace. The same audit covered the other new tests of the release (grpcws retirement, queue release, deadline, drain and SSR deadline) and found them synchronized.

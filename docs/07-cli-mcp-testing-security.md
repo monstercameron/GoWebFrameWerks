@@ -47,7 +47,15 @@ Every finite `fw` command supports `--json` (emitting a universal `schemaVersion
 
 ---
 
-## Migrating to v1.17.0
+## Migrating to v1.18.0
+
+The additions are opt-in. Existing admission implementations and HTTP/1.1 WebSocket clients continue to work.
+
+- **SSR admission contexts.** An admission type may implement `AcquireContext(ctx, pattern) (context.Context, func(), error)` in addition to `Acquire`. Werks uses the returned context for route loaders and rendering, and calls its release function when rendering ends. This extends the existing `WithSSRDeadline` and `WithSSRObserver` options: the deadline still includes queue time, while the observer still reports queue, loader and first-byte timing. There is no second deadline or observer API.
+- **HTTP/2 Extended CONNECT.** On Go 1.28, enable `http.Server.HTTP2Config.EnableConnectProtocol` on every server or proxy hop. `grpcws.Server` and `UpstreamProxy` accept CONNECT with `:protocol=websocket`; native clients can opt in with `grpcws.WithExtendedConnect(true)`. The existing HTTP/1.1 Upgrade path remains available. A browser probe can verify the HTTP/2 negotiation in Chromium.
+- **Feed scaffold.** Run `fw new --template=feed` to create the feed application. The generated module pins the released framework version; the included integration guide documents the optional Wire services.
+
+## Migrating to v1.17.0 <!-- fw:history -->
 
 Nothing to change: every addition is opt-in and existing code builds as before. Two stream fixes change timing that code may have relied on by accident.
 

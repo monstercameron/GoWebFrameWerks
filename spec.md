@@ -493,6 +493,7 @@ func WithCrossOriginIsolation(mode ...COEPMode) HandlerOption // Emits COOP: sam
 func WithImagePreviews() HandlerOption                      // Adds img-src 'self' blob: to the CSP so h.ImagePreview can show a dropped or pasted image; the default policy has no img-src
 func WithSSRDeadline(d time.Duration) Option                // App option: SSR deadline counted from the start of the render, so WithSSRAdmission queue time comes out of what loaders get; 0 (default) adds none
 func WithSSRObserver(fn func(SSRAdmissionEvent)) Option     // App option: one event per rendered route with Queue, Loader, FirstByte and Outcome (SSRAdmitted, SSRRejected, SSRCancelled); never called under a lock
+// An SSRAdmission may additionally implement AcquireContext(ctx, pattern) (context.Context, func(), error); its context reaches route loaders and render work, with release called when the render ends.
 
 // h (previews of dropped or pasted files; sanitize.URL still rejects string blob:/data: URLs)
 type PreviewURL struct{ /* unexported */ }                   // Sealed: only created from a file the framework holds; zero value (always on native) renders no src
@@ -641,6 +642,8 @@ type MultipartFile struct { Field, Filename, ContentType string; Size int64; Bod
 func Upload[Out any](ctx context.Context, path string, fields map[string]string, files []MultipartFile, onProgress func(sent, total int64)) (Out, error) // Targets custom HTTP path outside *rpc.Registry completeness validation
 func IdempotencyMiddleware(store IdempotencyStore, ttl time.Duration) Middleware
 ```
+
+- **gRPC-WebSocket over HTTP/2:** `grpcws.Server` and `UpstreamProxy` accept RFC 8441 Extended CONNECT when the host enables `http.Server.HTTP2Config.EnableConnectProtocol`. Native Go 1.28 clients can opt in with `grpcws.WithExtendedConnect(true)`; it never silently falls back to HTTP/1.1. Configure and verify every proxy hop independently. The existing HTTP/1.1 Upgrade transport remains available.
 
 - **Default Codec vs Zero-`reflect` Transport:** By default, `rpc` encodes payloads with Go's stdlib `encoding/json` (which pulls `reflect`, `fmt`, and `encoding/json` into `app.wasm` when `rpc` is imported). Apps requiring a strictly zero-`reflect` client bundle pass a manual `rx.Codec` via `rpc.WithCodec(...)` or use `rpc/grpcws` (`0` `reflect`, `0` `encoding/json`). `rpc.Upload` dispatches directly to a caller-specified HTTP `path` (outside `*rpc.Registry` completeness checks).
 - **Completeness & Transport Security:** `a.Handler()` panics at startup on duplicate names, invalid names (`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`), or any registered RPC lacking a server handler. **Both `Action` and `Query` default to `POST /_fw/rpc/<name>`** (protected by `http.CrossOriginProtection` + `WithTrustedOrigins` + exact `Content-Type` validation; `Cache-Control: no-store`). Explicit `rpc.AllowGET()` + `rpc.MaxGETBytes(1536)` enables `GET` queries (enforcing `Cache-Control: private` unless `rpc.PublicCacheable()`, plus `Sec-Fetch-Site` check). `Action.Call` is **forbidden during SSR `GET`** (`FW-RPC-ACTION-IN-SSR`).

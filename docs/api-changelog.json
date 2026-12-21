@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "module": "github.com/monstercameron/GoWebFrameWerks",
-  "currentVersion": "1.17.1",
+  "currentVersion": "1.18.0",
   "versions": [
     {
       "version": "1.0.0",
@@ -4096,6 +4096,23 @@
       "date": "2026-12-20",
       "summary": "overlays that follow right-to-left text, zoom, sticky headers and modals, rpc streams that stop calling back once cancelled, SSR admission deadlines and timing, gRPC-WebSocket socket retirement and build options, and grpc-go interop tests",
       "added": [],
+      "deprecated": [],
+      "renamed": [],
+      "breaking": [],
+      "migrationHints": []
+    },
+    {
+      "version": "1.18.0",
+      "date": "2026-12-21",
+      "summary": "HTTP/2 Extended CONNECT for grpcws, SSR loader contexts bounded by admission, and fw feed scaffolding",
+      "added": [
+        {
+          "package": "rpc/grpcws",
+          "symbol": "WithExtendedConnect",
+          "kind": "func",
+          "summary": "Opts native grpcws clients into RFC 8441 HTTP/2 Extended CONNECT without HTTP/1.1 fallback."
+        }
+      ],
       "deprecated": [],
       "renamed": [],
       "breaking": [],

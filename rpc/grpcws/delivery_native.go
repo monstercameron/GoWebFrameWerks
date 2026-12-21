@@ -117,7 +117,7 @@ func (s *serverStream) checkDelivery() error {
 // the WebSocket with 1008 exactly once however many streams are denied. It is
 // called with no stream or connection lock held; closing may wait for an
 // in-flight write, which the socket's write timeout bounds.
-func retireOnDenial(enabled bool, cancel context.CancelFunc, ws *wsFrameConn) func() {
+func retireOnDenial(enabled bool, cancel context.CancelFunc, ws wsConn) func() {
 	if !enabled {
 		return nil
 	}
@@ -125,7 +125,7 @@ func retireOnDenial(enabled bool, cancel context.CancelFunc, ws *wsFrameConn) fu
 	return func() {
 		once.Do(func() {
 			cancel()
-			_ = ws.closeWithCode(1008, "session no longer authorized")
+			closeWS(ws, 1008, "session no longer authorized")
 		})
 	}
 }
