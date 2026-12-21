@@ -23,17 +23,7 @@ func TestExtendedConnectServerRoundTrip(t *testing.T) {
 	})
 	ts := httptest.NewUnstartedServer(srv)
 	ts.EnableHTTP2 = true
-	config := reflect.ValueOf(ts.Config).Elem().FieldByName("HTTP2")
-	if !config.IsValid() || config.Kind() != reflect.Pointer {
-		t.Fatal("Go HTTP server does not expose HTTP/2 configuration")
-	}
-	h2Config := reflect.New(config.Type().Elem())
-	connect := h2Config.Elem().FieldByName("EnableConnectProtocol")
-	if !connect.IsValid() || connect.Kind() != reflect.Bool {
-		t.Fatal("Go HTTP/2 server does not expose Extended CONNECT")
-	}
-	connect.SetBool(true)
-	config.Set(h2Config)
+	enableExtendedConnect(t, ts.Config)
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
 	roots := x509.NewCertPool()
@@ -167,10 +157,7 @@ func TestExtendedConnectProxyRoundTrip(t *testing.T) {
 	proxy := NewUpstreamProxy(backend.URL, backend.Client())
 	front := httptest.NewUnstartedServer(proxy)
 	front.EnableHTTP2 = true
-	config := reflect.ValueOf(front.Config).Elem().FieldByName("HTTP2")
-	h2Config := reflect.New(config.Type().Elem())
-	h2Config.Elem().FieldByName("EnableConnectProtocol").SetBool(true)
-	config.Set(h2Config)
+	enableExtendedConnect(t, front.Config)
 	front.StartTLS()
 	t.Cleanup(front.Close)
 	roots := x509.NewCertPool()
@@ -250,6 +237,21 @@ func TestExtendedConnectProxyRoundTrip(t *testing.T) {
 		t.Fatal("proxy omitted response DATA")
 	}
 	_ = requestWriter.Close()
+}
+
+func enableExtendedConnect(t *testing.T, server *http.Server) {
+	t.Helper()
+	config := reflect.ValueOf(server).Elem().FieldByName("HTTP2")
+	if !config.IsValid() || config.Kind() != reflect.Pointer {
+		t.Skip("installed Go runtime does not expose HTTP/2 server configuration")
+	}
+	h2Config := reflect.New(config.Type().Elem())
+	connect := h2Config.Elem().FieldByName("EnableConnectProtocol")
+	if !connect.IsValid() || connect.Kind() != reflect.Bool {
+		t.Skip("installed Go runtime does not support HTTP/2 Extended CONNECT")
+	}
+	connect.SetBool(true)
+	config.Set(h2Config)
 }
 
 func writeMaskedWebSocketMessage(w io.Writer, payload []byte) error {
