@@ -130,6 +130,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	switch cmdName {
 	case "serve", "migrate", "status":
 		return runWireCommand(ctx, cmdName, cmdArgs, jsonOut, configPath, stdout, stderr, emit)
+	case "debug":
+		return runDebugCommand(ctx, wd, cmdArgs, jsonOut, stdin, stdout, stderr, emit)
 	case "version":
 		if len(cmdArgs) != 0 {
 			return emit(exitUsageOrConfig, nil, []diag.Diagnostic{{Code: "FW-CLI-USAGE", Severity: "error", Message: "version takes no arguments"}}, nil)
@@ -168,6 +170,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 				status := "missing"
 				if d.Found {
 					status = d.Path
+				} else if d.Note != "" {
+					status = "missing (" + d.Note + ")"
 				}
 				fmt.Fprintf(stderr, "%-12s required=%-5v %s\n", d.Name, d.Required, status)
 			}
@@ -1688,6 +1692,7 @@ Commands:
   migrate             Plan or apply a reviewed Wire SQL history (plan|apply <file>)
   dev                 Start in-process dev server ([--prod-parity] [--preview <addr>] for an opt-in LAN preview of app pages, [--browser] to open a managed headless browser)
   browser             Open, close or list the dev server's managed headless browsers (open [--url <path>] [--viewport <W>x<H>] | close <sessionId> | list)
+  debug               Step through a Go test or a .fwreplay.json recording in Delve (test <pkg> [-run <re>] | replay <file> --app-factory <expr>; [--break file:line] [--vscode] [--dry-run]; needs dlv)
   mcp                 Start stdio MCP server (hook)`)
 }
 
