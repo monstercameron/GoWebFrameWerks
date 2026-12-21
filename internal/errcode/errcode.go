@@ -119,6 +119,8 @@ const (
 	MCPASTVerify Code = "FW-MCP-AST-VERIFY"
 	// MCPScreenshotUnsupported reports: fw_snapshot includeScreenshot=true returned no screenshot.
 	MCPScreenshotUnsupported Code = "FW-MCP-SCREENSHOT-UNSUPPORTED"
+	// MCPEmulate reports: fw_emulate or fw_matrix could not apply or measure a browser environment.
+	MCPEmulate Code = "FW-MCP-EMULATE"
 	// VetGlobalSignal reports: Package-level mutable rx.Signal in shared/SSR package.
 	VetGlobalSignal Code = "FW-VET-GLOBAL-SIGNAL"
 	// VetEffectSSR reports: rx.Effect writes component state skipped during SSR initial render.
@@ -307,6 +309,7 @@ var catalog = []Spec{
 	{MCPAmbiguousTarget, "mcp", "Ambiguous Go AST edit target", "Specify explicit file paths in fw.json targets.", true, "always-error"},
 	{MCPASTVerify, "mcp", "Generated Go AST edit failed type verification", "Review the dryRun diff and fix target types.", true, "always-error"},
 	{MCPScreenshotUnsupported, "mcp", "fw_snapshot was asked for a screenshot but the runtime returned none", "Call fw_snapshot without includeScreenshot, or use a browser session that captures screenshots.", false, "always-error"},
+	{MCPEmulate, "mcp", "fw_emulate or fw_matrix could not apply or measure a browser environment", "Check the message; if the browser stopped answering, close the session with fw_browser_close and open a new one.", true, "always-error"},
 	{VetGlobalSignal, "vet", "Package-level mutable rx.Signal in shared/SSR package", "Move signal into a component struct or request-scoped rx.Provide.", true, "always-error"},
 	{VetEffectSSR, "vet", "rx.Effect writes component state skipped during SSR initial render", "Use rx.WatchSync for synchronous reactive updates or rx.NewMemo for derived values; reserve rx.Effect for post-mount client side effects.", true, "always-error"},
 

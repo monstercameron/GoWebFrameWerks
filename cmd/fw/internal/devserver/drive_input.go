@@ -74,6 +74,9 @@ func (d *driver) withTouch(ctx context.Context, fn func() error) error {
 		return err
 	}
 	err := fn()
+	if d.keepTouch {
+		return err // fw_emulate turned touch on: leave it on
+	}
 	if offErr := d.page.SetTouchEmulation(ctx, false, 0); offErr != nil && err == nil {
 		err = offErr
 	}

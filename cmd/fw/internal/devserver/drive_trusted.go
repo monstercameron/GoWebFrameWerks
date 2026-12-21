@@ -87,7 +87,7 @@ func (h *AgentHub) driveTrusted(ctx context.Context, sid string, mb *ManagedBrow
 	mb.inputMu.Lock()
 	defer mb.inputMu.Unlock()
 
-	d := &driver{page: mb.page, client: mb.page.Client(), store: mb.store, collector: mb.collector}
+	d := &driver{page: mb.page, client: mb.page.Client(), store: mb.store, collector: mb.collector, keepTouch: mb.env.Touch}
 	started := time.Now()
 	res := mcpserver.DriveResult{SessionID: sid, Trusted: true, Passed: true, Steps: make([]mcpserver.DriveStepResult, 0, len(actions))}
 	d.consoleMark(ctx)
@@ -152,8 +152,10 @@ func targetLabel(act mcpserver.DriveAction) string {
 
 // driver performs the steps of one fw_drive call on a managed page.
 type driver struct {
-	page   *cdp.Session
-	client *cdp.Client
+	// keepTouch is set when fw_emulate turned touch on, so a touch step does not turn it off.
+	keepTouch bool
+	page      *cdp.Session
+	client    *cdp.Client
 	// store and collector are the browser's telemetry, where step console
 	// errors come from; consoleSeq is the last entry already reported.
 	store      *telemetry.Store

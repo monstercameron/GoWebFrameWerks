@@ -102,6 +102,7 @@ func New(opts Options) *Server {
 	s.registerHeadlessTools()
 	s.registerAgentObserveTools()
 	s.registerBrowserTools()
+	s.registerEmulationTools()
 	s.registerDebugTools()
 	s.registerAgentDebugTools()
 	s.registerAgentTelemetryTools()
