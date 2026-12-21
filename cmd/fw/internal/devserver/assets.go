@@ -388,6 +388,12 @@ const clientCoreJS = `(() => {
     return nextId;
   }
 
+  // fw dev names the elements of Chrome's accessibility tree with the same refs.
+  window.__FW_ASSIGN_REFS__ = function(els) {
+    pruneRefs();
+    return els.map((el) => el ? assignRef(el) : "");
+  };
+
   function resolveTarget(ref, selector) {
     if (ref) {
       return refMap.get(ref) || null;
@@ -487,6 +493,11 @@ const clientCoreJS = `(() => {
       if (lbl && typeof lbl.textContent === "string" && lbl.textContent.trim()) {
         return lbl.textContent.trim();
       }
+    }
+    // A control inside its label.
+    if (el.labels && el.labels.length) {
+      const wrapped = (el.labels[0].textContent || "").replace(/\s+/g, " ").trim();
+      if (wrapped) return wrapped;
     }
     const placeholder = safeAttr(el, "placeholder").trim();
     if (placeholder) return placeholder;

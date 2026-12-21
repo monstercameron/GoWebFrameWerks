@@ -517,10 +517,12 @@ func (h *AgentHub) Inspect(ctx context.Context, sessionID string) (mcpserver.Ins
 	return snap, nil
 }
 
-// Snapshot implements mcpserver.AgentSnapshotHub. includeScreenshot works only
-// for browsers the dev server started, because the pixels come from the
-// DevTools protocol (page JavaScript cannot capture them). For a tab a person
-// opened it is an FW-BROWSER-NOT-MANAGED error, never silently ignored.
+// Snapshot implements mcpserver.AgentSnapshotHub. A managed browser answers with
+// Chrome's accessibility tree; any other tab builds the tree itself.
+// includeScreenshot works only for browsers the dev server started, because the
+// pixels come from the DevTools protocol (page JavaScript cannot capture them).
+// For a tab a person opened it is an FW-BROWSER-NOT-MANAGED error, never
+// silently ignored.
 func (h *AgentHub) Snapshot(ctx context.Context, sessionID string, includeScreenshot bool) (mcpserver.DOMSnapshot, error) {
 	var shooter *ManagedBrowser
 	if includeScreenshot {
@@ -529,12 +531,22 @@ func (h *AgentHub) Snapshot(ctx context.Context, sessionID string, includeScreen
 			return mcpserver.DOMSnapshot{}, err
 		}
 	}
-	var snap mcpserver.DOMSnapshot
-	sid, err := h.callSessionRPC(ctx, sessionID, "snapshot", map[string]any{
-		"includeScreenshot": includeScreenshot,
-	}, 10*time.Second, &snap)
+	sid, mb, err := h.sessionBrowser(sessionID)
 	if err != nil {
 		return mcpserver.DOMSnapshot{}, err
+	}
+	var snap mcpserver.DOMSnapshot
+	if mb != nil {
+		if snap, err = h.chromeSnapshot(ctx, mb); err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+	} else {
+		if _, err := h.callSessionRPC(ctx, sid, "snapshot", map[string]any{
+			"includeScreenshot": includeScreenshot,
+		}, 10*time.Second, &snap); err != nil {
+			return mcpserver.DOMSnapshot{}, err
+		}
+		snap.Source, snap.Note = sourcePage, pageSnapshotNote
 	}
 	snap.SessionID = sid
 	if snap.Nodes == nil {

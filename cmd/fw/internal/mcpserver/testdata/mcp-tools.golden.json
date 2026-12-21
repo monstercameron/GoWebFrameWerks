@@ -1,5 +1,21 @@
 [
   {
+    "name": "fw_a11y_audit",
+    "inputSchema": {
+      "properties": {
+        "ref": {
+          "description": "Element ref from fw_snapshot: report only findings in that element",
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Managed browser session ID (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_api",
     "inputSchema": {
       "properties": {

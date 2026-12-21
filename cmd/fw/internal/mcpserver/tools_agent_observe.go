@@ -34,7 +34,7 @@ func (s *Server) registerAgentObserveTools() {
 
 	s.registerTool(toolDef{
 		Name:        "fw_snapshot",
-		Description: "Capture a compact accessibility tree with stable ref IDs (stored in window.__FW_REFS__) for subsequent fw_why and fw_drive calls",
+		Description: "Capture a compact accessibility tree with stable ref IDs (stored in window.__FW_REFS__) for subsequent fw_why and fw_drive calls. In a managed browser it is Chrome's accessibility tree (source chrome), with computed names, descriptions and states; in a tab a person opened the page builds it from tags and attributes (source page)",
 		InputSchema: objSchema(map[string]any{
 			"sessionId":         strProp("Browser session ID (optional if 1 active)"),
 			"includeScreenshot": boolProp("Ask for screenshot data; fails with FW-MCP-SCREENSHOT-UNSUPPORTED when the runtime returns none"),

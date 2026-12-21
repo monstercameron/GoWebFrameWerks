@@ -140,6 +140,10 @@ type DOMSnapshotNode struct {
 	Expanded *bool             `json:"expanded,omitempty"`
 	Selected *bool             `json:"selected,omitempty"`
 	Children []DOMSnapshotNode `json:"children,omitempty"`
+	// Description and Properties (focusable, required, level and other states)
+	// come from Chrome's tree and are empty in a page-built snapshot.
+	Description string         `json:"description,omitempty"`
+	Properties  map[string]any `json:"properties,omitempty"`
 }
 
 // DOMSnapshot is the compact accessibility tree returned by fw_snapshot.
@@ -151,7 +155,12 @@ type DOMSnapshot struct {
 	// Screenshot is a base64-encoded PNG (no data: prefix). It is set only when
 	// fw_snapshot is called with includeScreenshot for a browser the dev server owns.
 	Screenshot string `json:"screenshot,omitempty"`
-	Timestamp  string `json:"timestamp,omitempty"`
+	// Source is "chrome" for Chrome's accessibility tree (managed browsers) and
+	// "page" for the tree the dev client builds from tags and attributes.
+	Source    string `json:"source,omitempty"`
+	Note      string `json:"note,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
 }
 
 // OwnerMeta summarizes the reactive owner metadata attached to a DOM node.
