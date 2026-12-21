@@ -135,6 +135,123 @@ func TestExtendedConnectServerRoundTrip(t *testing.T) {
 	_ = writer.Close()
 }
 
+func TestExtendedConnectProxyRoundTrip(t *testing.T) {
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 || r.URL.Path != "/test.Extended/Echo" {
+			t.Errorf("backend request = %s %s", r.Proto, r.URL.Path)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		message, compressed, consumed, err := DecodeLPM(body, DefaultMaxMessageBytes)
+		if err != nil || compressed || consumed != len(body) {
+			t.Errorf("invalid backend LPM compressed=%v consumed=%d err=%v", compressed, consumed, err)
+			return
+		}
+		response, err := EncodeLPM(append([]byte("proxy:"), message...), false)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Add("Trailer", "Grpc-Status")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(response)
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	backend.EnableHTTP2 = true
+	backend.StartTLS()
+	t.Cleanup(backend.Close)
+	proxy := NewUpstreamProxy(backend.URL, backend.Client())
+	front := httptest.NewUnstartedServer(proxy)
+	front.EnableHTTP2 = true
+	config := reflect.ValueOf(front.Config).Elem().FieldByName("HTTP2")
+	h2Config := reflect.New(config.Type().Elem())
+	h2Config.Elem().FieldByName("EnableConnectProtocol").SetBool(true)
+	config.Set(h2Config)
+	front.StartTLS()
+	t.Cleanup(front.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(front.Certificate())
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}, ForceAttemptHTTP2: true}}
+	t.Cleanup(client.CloseIdleConnections)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	requestBody, requestWriter := io.Pipe()
+	req, err := http.NewRequestWithContext(ctx, http.MethodConnect, front.URL+"/_fw/grpc-ws", requestBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(":protocol", "websocket")
+	req.Header.Set("Origin", front.URL)
+	req.Header.Set("Sec-WebSocket-Protocol", Subprotocol)
+	responseCh := make(chan *http.Response, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		response, err := client.Do(req)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		responseCh <- response
+	}()
+	open, _ := EncodeOpenPayload(OpenPayload{Method: "/test.Extended/Echo"})
+	openFrame, _ := EncodeFrame(Frame{StreamID: 9, Type: FrameOpen, Payload: open})
+	data, _ := EncodeLPM([]byte("request"), false)
+	dataFrame, _ := EncodeFrame(Frame{StreamID: 9, Type: FrameData, Payload: data})
+	halfClose, _ := EncodeFrame(Frame{StreamID: 9, Type: FrameHalfClose})
+	for _, frame := range [][]byte{openFrame, dataFrame, halfClose} {
+		if err := writeMaskedWebSocketMessage(requestWriter, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var response *http.Response
+	select {
+	case response = <-responseCh:
+	case err := <-errCh:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	defer response.Body.Close()
+	if response.ProtoMajor != 2 || response.StatusCode != http.StatusOK || response.Header.Get("Sec-WebSocket-Protocol") != Subprotocol {
+		t.Fatalf("response protocol=%q status=%d", response.Proto, response.StatusCode)
+	}
+	gotData, gotTrailers := false, false
+	for !gotTrailers {
+		payload, err := readUnmaskedWebSocketMessage(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := DecodeFrame(payload, DefaultMaxMessageBytes+64*1024)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch frame.Type {
+		case FrameData:
+			message, _, _, err := DecodeLPM(frame.Payload, DefaultMaxMessageBytes)
+			if err != nil || string(message) != "proxy:request" {
+				t.Fatalf("proxy response = %q, err=%v", message, err)
+			}
+			gotData = true
+		case FrameTrailers:
+			trailers, err := DecodeTrailersPayload(frame.Payload)
+			if err != nil || trailers.Code != OK {
+				t.Fatalf("proxy trailers = %+v, err=%v", trailers, err)
+			}
+			gotTrailers = true
+		default:
+			t.Fatalf("unexpected proxy frame type %v", frame.Type)
+		}
+	}
+	if !gotData {
+		t.Fatal("proxy omitted response DATA")
+	}
+	_ = requestWriter.Close()
+}
+
 func writeMaskedWebSocketMessage(w io.Writer, payload []byte) error {
 	if len(payload) >= 126 {
 		return io.ErrShortBuffer
