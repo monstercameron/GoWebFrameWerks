@@ -324,10 +324,16 @@ func (s *Session) resolveFile(file string) string {
 	return filepath.ToSlash(file)
 }
 
-// Break sets a breakpoint at file:line with an optional Go condition.
+// Break sets a breakpoint at file:line with an optional Go condition. A
+// condition is evaluated on every hit, so it must pass CheckReadOnlyExpr too.
 func (s *Session) Break(ctx context.Context, file string, line int, cond string) (Breakpoint, error) {
 	if strings.TrimSpace(file) == "" || line <= 0 {
 		return Breakpoint{}, errorf(CodeBreakpoint, nil, "a breakpoint needs a file and a line number greater than 0")
+	}
+	if cond != "" {
+		if err := CheckReadOnlyExpr(cond); err != nil {
+			return Breakpoint{}, err
+		}
 	}
 	if err := s.begin(); err != nil {
 		return Breakpoint{}, err

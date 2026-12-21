@@ -167,6 +167,9 @@ func TestFakeDlvSessions(t *testing.T) {
 		if _, err := s.Break(ctx, "nosuchfile.go", 3, ""); codeOf(err) != delve.CodeBreakpoint {
 			t.Fatalf("Break on a missing file = %v, want %s", err, delve.CodeBreakpoint)
 		}
+		if _, err := s.Break(ctx, "other.go", 8, "reset() == nil"); codeOf(err) != delve.CodeEvalRefused {
+			t.Fatalf("a condition that calls = %v, want %s", err, delve.CodeEvalRefused)
+		}
 		if _, err := s.Break(ctx, "other.go", 0, ""); codeOf(err) != delve.CodeBreakpoint {
 			t.Fatalf("Break at line 0 = %v, want %s", err, delve.CodeBreakpoint)
 		}
