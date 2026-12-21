@@ -48,7 +48,14 @@ func startDevServerIn(t *testing.T, root string, maxBrowsers int) *startedServer
 	cfg := config.Default()
 	cfg.Dev.Addr = "127.0.0.1:0"
 	cfg.Dev.MaxBrowsers = maxBrowsers
-	srv, err := New(Options{ProjectDir: dir, Config: cfg, BrowserProfileRoot: root})
+	return startServer(t, Options{ProjectDir: dir, Config: cfg, BrowserProfileRoot: root})
+}
+
+// startServer runs a dev server with opts and stops it on cleanup.
+func startServer(t *testing.T, opts Options) *startedServer {
+	t.Helper()
+	dir, root := opts.ProjectDir, opts.BrowserProfileRoot
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -111,6 +111,7 @@ func New(opts Options) *Server {
 	s.registerComponentTools()
 	s.registerA11yTools()
 	s.registerStylesTools()
+	s.registerBrowserStateTools()
 	s.registerAgentDXTools()
 	s.registerSkillTools()
 	return s

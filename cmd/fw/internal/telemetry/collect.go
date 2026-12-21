@@ -60,24 +60,47 @@ type Collector struct {
 	skip   map[string]bool
 	// syncs carries Sync requests to the event loop.
 	syncs chan chan struct{}
+	// target labels entries from a worker or frame; empty for the page. open
+	// holds its unfinished request IDs, which Stop ends.
+	target string
+	open   map[string]bool
+	// stopOnce makes Stop safe when a closing session and the exit of its
+	// browser both call it.
+	stopOnce sync.Once
 }
 
 // Start subscribes to the page's console, log, audit and network events and
 // enables the protocol domains that produce them. The returned collector runs
 // until Stop is called or the connection closes.
 func Start(ctx context.Context, sess *cdp.Session, store *Store) (*Collector, error) {
+	return start(ctx, sess, store, "")
+}
+
+// StartTarget collects from a worker or child frame session into store,
+// labelling every entry with target. A worker implements fewer domains than a
+// page, so only Runtime is required.
+func StartTarget(ctx context.Context, sess *cdp.Session, store *Store, target string) (*Collector, error) {
+	return start(ctx, sess, store, target)
+}
+
+func start(ctx context.Context, sess *cdp.Session, store *Store, target string) (*Collector, error) {
 	cctx, cancel := context.WithCancel(context.Background())
 	c := &Collector{
 		sess: sess, store: store, cancel: cancel, ctx: cctx,
-		sem:   make(chan struct{}, 4),
-		skip:  make(map[string]bool),
-		syncs: make(chan chan struct{}),
+		sem:    make(chan struct{}, 4),
+		skip:   make(map[string]bool),
+		syncs:  make(chan chan struct{}),
+		target: target,
+		open:   make(map[string]bool),
 	}
 	// Subscribe first: events the browser sends while a domain is being enabled
 	// (for example Log.entryAdded for entries it already holds) must not be lost.
 	c.sub = sess.Subscribe("", 8192)
 	for _, domain := range []string{"Runtime", "Log", "Network", "Audits"} {
 		if err := sess.Enable(ctx, domain); err != nil {
+			if target != "" && domain != "Runtime" {
+				continue
+			}
 			// Audits is missing from some builds; the other domains are enough.
 			if domain == "Audits" && cdp.CodeOf(err) == cdp.CodeUnsupported {
 				continue
@@ -116,9 +139,30 @@ func (c *Collector) Sync(ctx context.Context) error {
 
 // Stop ends collection and waits for the collector's goroutines.
 func (c *Collector) Stop() {
+	c.stopOnce.Do(c.stop)
+}
+
+func (c *Collector) stop() {
 	c.cancel()
 	c.sub.Close()
 	c.wg.Wait()
+	// A worker that went away never reports its requests as finished.
+	for id := range c.open {
+		c.store.FinishRequest(id, nil)
+	}
+}
+
+// key namespaces a request ID, which is unique only within its target.
+func (c *Collector) key(id string) string {
+	if c.target == "" {
+		return id
+	}
+	return c.target + "/" + id
+}
+
+func (c *Collector) addConsole(e ConsoleEntry) {
+	e.Target = c.target
+	c.store.AddConsole(e)
 }
 
 func (c *Collector) loop() {
@@ -268,7 +312,7 @@ func (c *Collector) onConsoleAPI(raw json.RawMessage) {
 	if len(frames) > 0 {
 		e.URL, e.Line = frames[0].URL, frames[0].Line
 	}
-	c.store.AddConsole(e)
+	c.addConsole(e)
 }
 
 func (c *Collector) onException(raw json.RawMessage) {
@@ -302,7 +346,7 @@ func (c *Collector) onException(raw json.RawMessage) {
 	e := ConsoleEntry{Level: "error", Kind: kind, Text: RedactText(text), URL: d.URL, Line: d.LineNumber + 1, Stack: frames}
 	e.Source = Classify(kind, "", text, frames)
 	e.Code = FindCode(text)
-	c.store.AddConsole(e)
+	c.addConsole(e)
 }
 
 func (c *Collector) onLogEntry(raw json.RawMessage) {
@@ -314,17 +358,23 @@ func (c *Collector) onLogEntry(raw json.RawMessage) {
 			URL        string      `json:"url"`
 			LineNumber int         `json:"lineNumber"`
 			StackTrace *stackTrace `json:"stackTrace"`
+			WorkerID   string      `json:"workerId"`
 		} `json:"entry"`
 	}
 	if json.Unmarshal(raw, &p) != nil {
 		return
 	}
 	en := p.Entry
+	// The page's log repeats a worker's messages; the worker's own collector
+	// has them, labelled.
+	if en.WorkerID != "" && c.target == "" {
+		return
+	}
 	frames := en.StackTrace.frames()
 	e := ConsoleEntry{Level: en.Level, Kind: KindLog, Text: RedactText(en.Text), URL: RedactURL(en.URL), Line: en.LineNumber, Stack: frames}
 	e.Source = Classify(KindLog, en.Source, en.Text, frames)
 	e.Code = FindCode(en.Text)
-	c.store.AddConsole(e)
+	c.addConsole(e)
 }
 
 func (c *Collector) onIssue(raw json.RawMessage) {
@@ -361,7 +411,7 @@ func (c *Collector) onIssue(raw json.RawMessage) {
 			e.URL, e.Line = RedactURL(loc.URL), loc.LineNumber+1
 		}
 	}
-	c.store.AddConsole(e)
+	c.addConsole(e)
 }
 
 type requestInfo struct {
@@ -402,7 +452,7 @@ func (c *Collector) onRequest(raw json.RawMessage) {
 	}
 	delete(c.skip, p.RequestID)
 	if p.RedirectResponse != nil {
-		c.store.FinishRequest(p.RequestID, func(e *NetworkEntry, start float64) bool {
+		c.store.FinishRequest(c.key(p.RequestID), func(e *NetworkEntry, start float64) bool {
 			e.Status = int(p.RedirectResponse.Status)
 			e.StatusText = p.RedirectResponse.StatusText
 			e.ResponseHeaders = RedactHeaders(p.RedirectResponse.Headers)
@@ -424,7 +474,11 @@ func (c *Collector) onRequest(raw json.RawMessage) {
 		e.Time = time.Unix(sec, int64((p.WallTime-float64(sec))*1e9)).UTC().Format(time.RFC3339Nano)
 	}
 	longLived := p.Type == "EventSource" || p.Type == "WebSocket"
-	c.store.BeginRequest(p.RequestID, e, p.Timestamp, longLived)
+	e.Target = c.target
+	if c.target != "" {
+		c.open[c.key(p.RequestID)] = true
+	}
+	c.store.BeginRequest(c.key(p.RequestID), e, p.Timestamp, longLived)
 }
 
 func (c *Collector) onResponse(raw json.RawMessage) {
@@ -437,7 +491,7 @@ func (c *Collector) onResponse(raw json.RawMessage) {
 		return
 	}
 	r := p.Response
-	c.store.UpdateRequest(p.RequestID, func(e *NetworkEntry) {
+	c.store.UpdateRequest(c.key(p.RequestID), func(e *NetworkEntry) {
 		e.Status = int(r.Status)
 		e.StatusText = r.StatusText
 		e.MimeType = r.MimeType
@@ -470,8 +524,9 @@ func (c *Collector) onFinished(raw json.RawMessage) {
 		delete(c.skip, p.RequestID)
 		return
 	}
+	delete(c.open, c.key(p.RequestID))
 	var wantBody bool
-	c.store.FinishRequest(p.RequestID, func(e *NetworkEntry, start float64) bool {
+	c.store.FinishRequest(c.key(p.RequestID), func(e *NetworkEntry, start float64) bool {
 		e.Size = int64(p.EncodedDataLength)
 		e.DurationMs = (p.Timestamp - start) * 1000
 		wantBody = (e.Status >= 400 || e.RPC != "") && e.Size <= maxBodyFetch && e.Type != "EventSource"
@@ -506,7 +561,7 @@ func (c *Collector) fetchBody(id string) {
 	}
 	code := bodyCode(out.Body)
 	body := RedactBody(out.Body)
-	c.store.UpdateRequest(id, func(e *NetworkEntry) {
+	c.store.UpdateRequest(c.key(id), func(e *NetworkEntry) {
 		e.ResponseBody = body
 		if code != "" {
 			e.Code = code
@@ -548,7 +603,8 @@ func (c *Collector) onFailed(raw json.RawMessage) {
 	if json.Unmarshal(raw, &p) != nil || c.skip[p.RequestID] {
 		return
 	}
-	c.store.FinishRequest(p.RequestID, func(e *NetworkEntry, start float64) bool {
+	delete(c.open, c.key(p.RequestID))
+	c.store.FinishRequest(c.key(p.RequestID), func(e *NetworkEntry, start float64) bool {
 		e.Failed = true
 		e.ErrorText = p.ErrorText
 		if p.Canceled && e.ErrorText == "" {
@@ -575,7 +631,7 @@ func (c *Collector) onWebSocketCreated(raw json.RawMessage) {
 		c.skip[p.RequestID] = true
 		return
 	}
-	c.store.BeginRequest(p.RequestID, NetworkEntry{Method: "WS", URL: RedactURL(p.URL), Path: u.Path, Type: "WebSocket"}, 0, true)
+	c.store.BeginRequest(c.key(p.RequestID), NetworkEntry{Method: "WS", URL: RedactURL(p.URL), Path: u.Path, Type: "WebSocket", Target: c.target}, 0, true)
 }
 
 func (c *Collector) onWebSocketClosed(raw json.RawMessage) {
@@ -585,7 +641,7 @@ func (c *Collector) onWebSocketClosed(raw json.RawMessage) {
 	if json.Unmarshal(raw, &p) != nil || c.skip[p.RequestID] {
 		return
 	}
-	c.store.FinishRequest(p.RequestID, nil)
+	c.store.FinishRequest(c.key(p.RequestID), nil)
 }
 
 func (c *Collector) onWebSocketHandshake(raw json.RawMessage) {
@@ -598,10 +654,10 @@ func (c *Collector) onWebSocketHandshake(raw json.RawMessage) {
 	}
 	for name, v := range p.Response.Headers {
 		if strings.EqualFold(name, "Sec-WebSocket-Protocol") {
-			c.store.SetSubprotocol(p.RequestID, v)
+			c.store.SetSubprotocol(c.key(p.RequestID), v)
 		}
 	}
-	c.store.UpdateRequest(p.RequestID, func(e *NetworkEntry) {
+	c.store.UpdateRequest(c.key(p.RequestID), func(e *NetworkEntry) {
 		e.Status = int(p.Response.Status)
 		e.StatusText = p.Response.StatusText
 		e.ResponseHeaders = RedactHeaders(p.Response.Headers)
@@ -619,5 +675,5 @@ func (c *Collector) onWebSocketFrame(raw json.RawMessage, dir string) {
 	if json.Unmarshal(raw, &p) != nil || c.skip[p.RequestID] {
 		return
 	}
-	c.store.AddFrame(p.RequestID, dir, int(p.Response.Opcode), p.Response.PayloadData)
+	c.store.AddFrame(c.key(p.RequestID), dir, int(p.Response.Opcode), p.Response.PayloadData)
 }

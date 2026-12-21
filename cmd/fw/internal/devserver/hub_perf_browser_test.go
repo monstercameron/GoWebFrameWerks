@@ -2,9 +2,11 @@ package devserver
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/cdp"
+	"github.com/monstercameron/GoWebFrameWerks/cmd/fw/internal/mcpserver"
 )
 
 // busyLoopScript times a fixed amount of work, so it measures the CPU rate the
@@ -55,4 +57,32 @@ func TestThrottledTraceKeepsFwEmulateInARealBrowser(t *testing.T) {
 	if got, _ := state.(map[string]any)["cpuThrottle"].(float64); got != 4 {
 		t.Errorf("got emulated cpuThrottle %v, want 4", got)
 	}
+}
+
+// Chrome traces the whole browser process, so recordings of two tabs that
+// share one browser must take turns instead of failing.
+func TestTracesOfTwoTabsInOneBrowserTakeTurns(t *testing.T) {
+	if cdp.FindBrowser() == "" {
+		t.Skip("no Chrome, Chromium or Edge found (set FW_CHROME to run this test)")
+	}
+	ss := startMatrixFixture(t)
+	lease := dataOf(t, ss.tool(t, "fw_lease_acquire", map[string]any{"holder": "perf-test", "reason": "test", "ttlSec": 300}))
+	leaseID, _ := lease["leaseId"].(string)
+	open := dataOf(t, ss.tool(t, "fw_browser_open", map[string]any{"leaseId": leaseID}))
+	first, _ := open["sessionId"].(string)
+	tab := dataOf(t, ss.tool(t, "fw_browser_open", map[string]any{"leaseId": leaseID, "sameContext": first}))
+	second, _ := tab["sessionId"].(string)
+
+	var wg sync.WaitGroup
+	for _, sid := range []string{first, second} {
+		wg.Go(func() {
+			_, err := ss.srv.hub.Trace(context.Background(), sid, mcpserver.TraceRequest{
+				RecordOptions: mcpserver.RecordOptions{DurationMs: 500},
+			})
+			if err != nil {
+				t.Errorf("Trace(%s): got %v, want nil", sid, err)
+			}
+		})
+	}
+	wg.Wait()
 }

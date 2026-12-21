@@ -153,6 +153,10 @@
           "description": "Emulate prefers-reduced-motion: reduce",
           "type": "boolean"
         },
+        "sameContext": {
+          "description": "Session ID of a managed browser to open a second tab in",
+          "type": "string"
+        },
         "timeoutMs": {
           "description": "How long to wait for the page to connect (default 30000)",
           "type": "integer"
@@ -1730,6 +1734,67 @@
     }
   },
   {
+    "name": "fw_permissions",
+    "inputSchema": {
+      "properties": {
+        "deny": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "geolocation": {
+          "properties": {
+            "accuracy": {
+              "description": "Metres (default 1)",
+              "type": "number"
+            },
+            "latitude": {
+              "type": "number"
+            },
+            "longitude": {
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "grant": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed to change anything)",
+          "type": "string"
+        },
+        "orientation": {
+          "properties": {
+            "alpha": {
+              "type": "number"
+            },
+            "beta": {
+              "type": "number"
+            },
+            "gamma": {
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "reset": {
+          "description": "Undo this session's permissions and sensor overrides first",
+          "type": "boolean"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_probes",
     "inputSchema": {
       "properties": {
@@ -2263,6 +2328,69 @@
     }
   },
   {
+    "name": "fw_storage",
+    "inputSchema": {
+      "properties": {
+        "area": {
+          "enum": [
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "cacheStorage",
+            "cookies",
+            "serviceWorkers"
+          ],
+          "type": "string"
+        },
+        "cache": {
+          "description": "Cache Storage cache name",
+          "type": "string"
+        },
+        "database": {
+          "description": "IndexedDB database",
+          "type": "string"
+        },
+        "includeValues": {
+          "description": "Return cookie values (still redacted)",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "Storage key, record key, cached URL or cookie name",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed to change anything)",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Most items to return (default 100, at most 500)",
+          "type": "integer"
+        },
+        "op": {
+          "enum": [
+            "list",
+            "get",
+            "clear"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "store": {
+          "description": "IndexedDB object store",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "area"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "fw_styles",
     "inputSchema": {
       "properties": {
@@ -2317,6 +2445,18 @@
         "symFile",
         "trace"
       ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_targets",
+    "inputSchema": {
+      "properties": {
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        }
+      },
       "type": "object"
     }
   },
@@ -2569,6 +2709,58 @@
       },
       "required": [
         "condition"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "fw_webauthn",
+    "inputSchema": {
+      "properties": {
+        "authenticatorId": {
+          "description": "Authenticator from add (default all for list and remove)",
+          "type": "string"
+        },
+        "leaseId": {
+          "description": "Active write leaseId (needed to change anything)",
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "add",
+            "list",
+            "remove",
+            "setUserVerified"
+          ],
+          "type": "string"
+        },
+        "protocol": {
+          "enum": [
+            "ctap2",
+            "u2f"
+          ],
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Session ID from fw_browser_open (optional if 1 active)",
+          "type": "string"
+        },
+        "transport": {
+          "enum": [
+            "internal",
+            "usb",
+            "nfc",
+            "ble"
+          ],
+          "type": "string"
+        },
+        "userVerified": {
+          "description": "Whether user verification succeeds (default true)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op"
       ],
       "type": "object"
     }

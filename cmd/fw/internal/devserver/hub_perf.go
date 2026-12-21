@@ -47,8 +47,9 @@ func (h *AgentHub) Trace(ctx context.Context, sessionID string, req mcpserver.Tr
 	if err != nil {
 		return rep, err
 	}
-	mb.perfMu.Lock()
-	defer mb.perfMu.Unlock()
+	rec := mb.recordingLock()
+	rec.Lock()
+	defer rec.Unlock()
 	path, err := h.recordingPath("traces", ".json")
 	if err != nil {
 		return rep, err
@@ -140,8 +141,9 @@ func (h *AgentHub) CPUProfile(ctx context.Context, sessionID string, req mcpserv
 	if err != nil {
 		return rep, err
 	}
-	mb.perfMu.Lock()
-	defer mb.perfMu.Unlock()
+	rec := mb.recordingLock()
+	rec.Lock()
+	defer rec.Unlock()
 	path, err := h.recordingPath("profiles", ".pb.gz")
 	if err != nil {
 		return rep, err
